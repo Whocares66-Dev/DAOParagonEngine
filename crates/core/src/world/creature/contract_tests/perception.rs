@@ -128,9 +128,9 @@ fn a_newcomer_is_met_within_the_creatures_own_range() {
     }
 }
 
-/// When no template has loaded a creature's stats, perception shall never take in a newcomer, even a friend a metre off:
-/// its range is the constructor's 0.0 until a template's read sets it. [CCCreatureStats::CCCreatureStats 0x0071E940:
-/// 0x0071E970..0x0071E976; FindPerceptionNewcomers 0x006B8540, the query at its own range]
+/// When no template has loaded a creature's stats, perception shall never take in a newcomer, even a friend a metre
+/// off: its range is the constructor's 0.0 until a template's read sets it. [CCCreatureStats::CCCreatureStats
+/// 0x0071E940: 0x0071E970..0x0071E976; FindPerceptionNewcomers 0x006B8540, the query at its own range]
 #[test]
 fn a_creature_no_template_loaded_meets_no_newcomer() {
     let (mut w, area) = world();
@@ -231,9 +231,10 @@ fn put_21_off(w: &mut World, _: &mut Sight, a: u32, _: u32) {
 }
 
 /// When a creature's update finds one it perceives changed as the row says, perception shall immediately let it go with
-/// DISAPPEAR (26), its flag 0 the hostility then and no int, or keep it and queue nothing. [UpdatePerception 0x006B89B0:
-/// the walk 0x006B8AE1, DISAPPEAR 0x006B8BB8, its flag 0x006B8BCA..0x006B8BD4 and no SetInteger, 0x006B8BEA; IsStillPerceived 0x006A8D60: 60.0 on the ground (0x00ADEF18,
-/// Distance2D 0x0067A000), no range and no segment asked (0x006A8E8E)]
+/// DISAPPEAR (26), its flag 0 the hostility then and no int, or keep it and queue nothing. [UpdatePerception
+/// 0x006B89B0: the walk 0x006B8AE1, DISAPPEAR 0x006B8BB8, its flag 0x006B8BCA..0x006B8BD4 and no SetInteger,
+/// 0x006B8BEA; IsStillPerceived 0x006A8D60: 60.0 on the ground (0x00ADEF18, Distance2D 0x0067A000), no range and no
+/// segment asked (0x006A8E8E)]
 #[test]
 fn a_perceived_creature_is_let_go_by_the_rules_of_staying() {
     // (case, its group, the change, DISAPPEAR's flag 0 where it is let go)
@@ -502,8 +503,8 @@ fn the_party_marks_what_it_takes_in() {
 }
 
 /// When perception queues APPEAR or DISAPPEAR, perception shall give the event no creator (-1), its target field and
-/// object 0 the other. [SendPerceptionAppear 0x006AFCF0: 0x006AFD95, 0x006AFDA3, 0x006AFDF7; UpdatePerception 0x006B89B0:
-/// 0x006B8BB8..0x006B8BC2; neither writes +0x24, which GetEventCreator 0x006582A0 reads]
+/// object 0 the other. [SendPerceptionAppear 0x006AFCF0: 0x006AFD95, 0x006AFDA3, 0x006AFDF7; UpdatePerception
+/// 0x006B89B0: 0x006B8BB8..0x006B8BC2; neither writes +0x24, which GetEventCreator 0x006582A0 reads]
 #[test]
 fn perception_events_name_no_creator() {
     let (mut w, area) = world();

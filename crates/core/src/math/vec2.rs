@@ -1,5 +1,5 @@
-//! [`Vec2`]: a vector on the ground. The exe has no two-component vector: this is its `Vector3` or `Math::Vector4f` where
-//! the z is 0 or never read, and each operation is that layout's with z 0.
+//! [`Vec2`]: a vector on the ground. The exe has no two-component vector: this is its `Vector3` or `Math::Vector4f`
+//! where the z is 0 or never read, and each operation is that layout's with z 0.
 
 use std::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
@@ -34,8 +34,8 @@ impl Vec2 {
         [self.x, self.y]
     }
 
-    /// The exe's vector this is the x and y of, with the z given (a copy with z 0 is `Vector3::AngleBetweenRadians`'s at
-    /// 0x004D4C40).
+    /// The exe's vector this is the x and y of, with the z given (a copy with z 0 is `Vector3::AngleBetweenRadians`'s
+    /// at 0x004D4C40).
     pub const fn extend(self, z: f32) -> Vec3 {
         Vec3::new(self.x, self.y, z)
     }
@@ -45,14 +45,15 @@ impl Vec2 {
         self.extend(0.0).dot(o.extend(0.0))
     }
 
-    /// The z of `Vector3::Cross` (0x00451AF0) of the two with z 0: o.y*x - o.x*y, as `Vector3::SignedAngleBetweenRadians`
-    /// takes it for the side one vector is on of another (0x004D4CD5 to 0x004D4CE4). Over 0 where `o` is counterclockwise.
+    /// The z of `Vector3::Cross` (0x00451AF0) of the two with z 0: o.y*x - o.x*y, as
+    /// `Vector3::SignedAngleBetweenRadians` takes it for the side one vector is on of another (0x004D4CD5 to
+    /// 0x004D4CE4). Over 0 where `o` is counterclockwise.
     pub fn cross(self, o: Self) -> f32 {
         self.extend(0.0).cross(o.extend(0.0)).z
     }
 
-    /// `Vector3::Normalized` (0x00451A30) of the vector with z 0, as `Vector3::AngleBetweenRadians` normalises its copies
-    /// (0x004D4C5B): the unit vector, (1, 0) for one whose squared length is 1e-6 or less.
+    /// `Vector3::Normalized` (0x00451A30) of the vector with z 0, as `Vector3::AngleBetweenRadians` normalises its
+    /// copies (0x004D4C5B): the unit vector, (1, 0) for one whose squared length is 1e-6 or less.
     pub fn normalized(self) -> Self {
         self.extend(0.0).normalized().xy()
     }
@@ -64,14 +65,14 @@ impl Vec2 {
         (y * y + x * x) as f32
     }
 
-    /// `Vector3::Magnitude` (0x00451990) with z 0: the square root of y*y + x*x, as `Vector3::Elevation` takes the length
-    /// on the ground (0x004EE5A0).
+    /// `Vector3::Magnitude` (0x00451990) with z 0: the square root of y*y + x*x, as `Vector3::Elevation` takes the
+    /// length on the ground (0x004EE5A0).
     pub fn length(self) -> f32 {
         self.extend(0.0).length()
     }
 
-    /// `Math::Vector4f::DistanceSquaredXY` (0x004EADF0): the difference in single precision (`SUBPS` at 0x004EAE05), then
-    /// dx*dx + dy*dy (`FADDP` at 0x004EAE1B) plus the square of a zero (0x004EAE1D).
+    /// `Math::Vector4f::DistanceSquaredXY` (0x004EADF0): the difference in single precision (`SUBPS` at 0x004EAE05),
+    /// then dx*dx + dy*dy (`FADDP` at 0x004EAE1B) plus the square of a zero (0x004EAE1D).
     pub fn distance_squared(self, o: Self) -> f32 {
         let d = self - o;
         let (x, y) = (f64::from(d.x), f64::from(d.y));
@@ -83,11 +84,12 @@ impl Vec2 {
         self.extend(0.0).distance(o.extend(0.0))
     }
 
-    /// `Geometry::WithinRadius2D` (0x004EB340): whether a circle of radius `ra` about `self` and one of `rb` about `b` meet
-    /// on the ground, edges touching included. The difference is taken in single precision (`SUBPS`, 0x004EB355); dy² + dx²
-    /// is summed on the x87 stack, where the squares are exact, plus 0² (`FLDZ`, 0x004EB377), and stored as a float
-    /// (0x004EB37F); the radii's sum and its square are left unrounded on the stack (0x004EB365 to 0x004EB389). In when the
-    /// stored sum is at most that square (`FCOMPP`, `TEST AH, 0x41`, `JP` at 0x004EB38B to 0x004EB392); a NaN is out.
+    /// `Geometry::WithinRadius2D` (0x004EB340): whether a circle of radius `ra` about `self` and one of `rb` about `b`
+    /// meet on the ground, edges touching included. The difference is taken in single precision (`SUBPS`, 0x004EB355);
+    /// dy² + dx² is summed on the x87 stack, where the squares are exact, plus 0² (`FLDZ`, 0x004EB377), and stored as a
+    /// float (0x004EB37F); the radii's sum and its square are left unrounded on the stack (0x004EB365 to 0x004EB389).
+    /// In when the stored sum is at most that square (`FCOMPP`, `TEST AH, 0x41`, `JP` at 0x004EB38B to 0x004EB392); a
+    /// NaN is out.
     pub fn within_radius(self, ra: f32, b: Self, rb: f32) -> bool {
         let (dx, dy) = (f64::from(self.x - b.x), f64::from(self.y - b.y));
         let squared = (dy * dy + dx * dx) as f32;
@@ -190,11 +192,11 @@ mod tests {
 
     /// `Geometry::WithinRadius2D` 0x004EB340. Circles closer than their radii's sum meet (C0 alone: the `JP` at
     /// 0x004EB392 is not taken), and touching counts (C3 alone at `TEST AH, 0x41`, 0x004EB38F); further apart they do
-    /// not. The difference of the centres is rounded to a float (`SUBPS`, 0x004EB355) before it is squared: 1e8 less -3.5
-    /// is 1e8, so radii 1e8 and 2 meet although the exact distance is beyond their sum. An unordered compare takes the `JP`
-    /// to 0: a NaN anywhere does not meet. The radii's sum is squared (0x004EB389), so radii -1 and -1 reach 2. Each
-    /// difference is squared (0x004EB36D, 0x004EB371) and the radii added (0x004EB368): swapping the circles changes
-    /// nothing, and only the radii's sum counts, not how it is split.
+    /// not. The difference of the centres is rounded to a float (`SUBPS`, 0x004EB355) before it is squared: 1e8 less
+    /// -3.5 is 1e8, so radii 1e8 and 2 meet although the exact distance is beyond their sum. An unordered compare takes
+    /// the `JP` to 0: a NaN anywhere does not meet. The radii's sum is squared (0x004EB389), so radii -1 and -1
+    /// reach 2. Each difference is squared (0x004EB36D, 0x004EB371) and the radii added (0x004EB368): swapping the
+    /// circles changes nothing, and only the radii's sum counts, not how it is split.
     #[test]
     fn circles_meet_at_or_inside_the_sum_of_their_radii() {
         let v = Vec2::new;

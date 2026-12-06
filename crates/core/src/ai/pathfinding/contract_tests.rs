@@ -42,8 +42,9 @@
 //! - G1. A request whose start is within 0.01 m of its goal answers a path of one point (request_path.rs, `request`'s
 //!   doc), Paragon's own rule for the sub-actions' callers; the exe's straight walk (0x0073ED99-0x0073EDDB) answers the
 //!   two ends. No requirement asks it.
-//! - G2. `NearestFree` and `GetSafeLocation` are core's whole (`WalkGrid::nearest_free`, `WalkGrid::get_safe_location`);
-//!   the app gives them its physics scene alone (paragon/src/movement/walk/safe_location.rs `safe_spot`).
+//! - G2. `NearestFree` and `GetSafeLocation` are core's whole (`WalkGrid::nearest_free`,
+//!   `WalkGrid::get_safe_location`); the app gives them its physics scene alone
+//!   (paragon/src/movement/walk/safe_location.rs `safe_spot`).
 //! - G3. `MapAbstractionBuilder` is not ported (its ledger rows not-needed): a layout without its baked coarse levels
 //!   gets none here, where the exe builds them.
 

@@ -1,31 +1,33 @@
-//! Gifts and approval in the game's interface: the party's approval records as the movies read them (`Party.Approval`), the
-//! gift the inventory gives (`GameModeController.GiftItem`), and the floating "approval changed" alert of the notifications
-//! movie (`Party.Alerts`).
+//! Gifts and approval in the game's interface: the party's approval records as the movies read them (`Party.Approval`),
+//! the gift the inventory gives (`GameModeController.GiftItem`), and the floating "approval changed" alert of the
+//! notifications movie (`Party.Alerts`).
 //!
 //! What was taken from where:
 //! - inventory.gfx's ActionScript (FFDec export of the install's movie): `CreatureUtils.GetApprovalInfo` walks
-//!   `Party.Approval.<n>` for the selected character's id (`.ObjectID`, `.Approval`, `.Desc`); a record found is what lets
-//!   a gift be given (`Item.CanGift`: the record there and the item's BaseItemID 109, bitm_base's gift). A gift is given by
-//!   the item's radial menu (`RadialMenu`'s RADIAL_BUTTON_GIFT, shown for a gift in the backpack, disabled without a record)
-//!   or by dropping it on the paperdoll (`PaperDoll.AcceptDrop`): both send `GameModeController.GiftItem <GUI.SelectedChar.ID>
-//!   <item>`, the follower being the one selected in the party bar. The page's approval bar (`ApprovalBar`) observes
-//!   `Party.Approval` and shows the change as its own floating "+N" / "-N" over the bar.
+//!   `Party.Approval.<n>` for the selected character's id (`.ObjectID`, `.Approval`, `.Desc`); a record found is what
+//!   lets a gift be given (`Item.CanGift`: the record there and the item's BaseItemID 109, bitm_base's gift). A gift is
+//!   given by the item's radial menu (`RadialMenu`'s RADIAL_BUTTON_GIFT, shown for a gift in the backpack, disabled
+//!   without a record) or by dropping it on the paperdoll (`PaperDoll.AcceptDrop`): both send
+//!   `GameModeController.GiftItem <GUI.SelectedChar.ID> <item>`, the follower being the one selected in the party bar.
+//!   The page's approval bar (`ApprovalBar`) observes `Party.Approval` and shows the change as its own floating "+N" /
+//!   "-N" over the bar.
 //! - The engine: GiftItemMessage is GameModeGUI's (0x00718210, DAOLib dev/message_handlers.csv), paragon-core's
-//!   `gift_item`; the scripts move the item and change the approval. AdjustFollowerApproval with bNotify queues a type-8
-//!   notification on the party (party+0x330, 0x006298F0, DAOLib dev/script_commands/Party.md), a pending one for the same
-//!   follower taking the amount and going if the sum is 0: here paragon-core's notices, which the rules tell as messages,
-//!   read each frame by [`refresh`] into the alert list.
-//! - notifications.gfx's ActionScript: `NotificationArea` observes `Party.Alerts` and rebuilds every alert on each notice
-//!   (`RemoveAllChildren`), plays each new one's sound and writes `.New` 0 for it (one with `.WasUber` set is shown silent,
-//!   in its "Default" frame); `Alert` writes "<LOC_APPROVAL_INCREASED with .ObjectID.Name> (+N)" (or decreased) from
-//!   `.IntegerArg`, LOC_QUEST_UPDATED or LOC_QUEST_COMPLETED from `.QuestCompleted` for a quest (type 1), fades after five
-//!   seconds and sends `Party.HideAlert <type>`; a quest's click sends `GUI.GoToQuest <.QuestResRef> <.QuestCompleted>`
-//!   first. `UberNotificationArea` observes `Party.UberAlerts`: a head whose `.New` is 1 is played (`UberAlert` reads
-//!   `.Type`, `.QuestName`, `.IntegerArg`, `.CustomText`, `.CustomIcon`) and its `.New` written 0; at the banner's end it
-//!   sends `Party.HideUberAlert`.
-//! - The engine (paragon-alert.md, "For the port" 6 to 9; gui-16 and gui-17 for the record): the party's alert container
-//!   (`Notifications`, party+0x330) holds `Alerts` (+0x68) and `UberAlerts` (+0x84), each an ordered list notified on every
-//!   add, rewrite and removal; `Party.HideAlert` is `RemoveByType` (0x0062F220 → 0x00628970), the first of the type taken off.
+//!   `gift_item`; the scripts move the item and change the approval. AdjustFollowerApproval with bNotify queues a
+//!   type-8 notification on the party (party+0x330, 0x006298F0, DAOLib dev/script_commands/Party.md), a pending one for
+//!   the same follower taking the amount and going if the sum is 0: here paragon-core's notices, which the rules tell
+//!   as messages, read each frame by [`refresh`] into the alert list.
+//! - notifications.gfx's ActionScript: `NotificationArea` observes `Party.Alerts` and rebuilds every alert on each
+//!   notice (`RemoveAllChildren`), plays each new one's sound and writes `.New` 0 for it (one with `.WasUber` set is
+//!   shown silent, in its "Default" frame); `Alert` writes "<LOC_APPROVAL_INCREASED with .ObjectID.Name> (+N)" (or
+//!   decreased) from `.IntegerArg`, LOC_QUEST_UPDATED or LOC_QUEST_COMPLETED from `.QuestCompleted` for a quest (type
+//!   1), fades after five seconds and sends `Party.HideAlert <type>`; a quest's click sends `GUI.GoToQuest
+//!   <.QuestResRef> <.QuestCompleted>` first. `UberNotificationArea` observes `Party.UberAlerts`: a head whose `.New`
+//!   is 1 is played (`UberAlert` reads `.Type`, `.QuestName`, `.IntegerArg`, `.CustomText`, `.CustomIcon`) and its
+//!   `.New` written 0; at the banner's end it sends `Party.HideUberAlert`.
+//! - The engine (paragon-alert.md, "For the port" 6 to 9; gui-16 and gui-17 for the record): the party's alert
+//!   container (`Notifications`, party+0x330) holds `Alerts` (+0x68) and `UberAlerts` (+0x84), each an ordered list
+//!   notified on every add, rewrite and removal; `Party.HideAlert` is `RemoveByType` (0x0062F220 → 0x00628970), the
+//!   first of the type taken off.
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
@@ -37,8 +39,8 @@ use paragon_core::world::codex::CodexUpdate;
 
 use paragon_core::gui::panels::approval::*;
 
-/// The notices' messages, which the rules tell and [`refresh`] reads every frame, with no run condition (a reader skipped
-/// through a pause would read its backlog late).
+/// The notices' messages, which the rules tell and [`refresh`] reads every frame, with no run condition (a reader
+/// skipped through a pause would read its backlog late).
 pub(crate) fn add_notices(app: &mut App) {
     app.add_message::<ApprovalNotice>()
         .add_message::<ItemsReceived>()
@@ -61,8 +63,8 @@ pub(crate) struct Notices<'w, 's> {
     codex: MessageReader<'w, 's, CodexUpdate>,
 }
 
-/// Each frame: the approval records as the world holds them, and the notices the scripts raised taken into the alerts. The
-/// rules are read, not written: the alerts are the tree's.
+/// Each frame: the approval records as the world holds them, and the notices the scripts raised taken into the alerts.
+/// The rules are read, not written: the alerts are the tree's.
 pub fn refresh(
     world: &World,
     tree: Res<SharedTree>,
@@ -70,8 +72,8 @@ pub fn refresh(
     portraits: Res<crate::ui::portrait::PortraitNames>,
     mut told: Notices,
 ) {
-    // The notices, read every frame (nearly always none), each kind in the order raised. The items' alert is one at a time
-    // (0x00628500(3)): any message of it raises it.
+    // The notices, read every frame (nearly always none), each kind in the order raised. The items' alert is one at a
+    // time (0x00628500(3)): any message of it raises it.
     let notices: Vec<(u32, i32)> = told.approvals.read().map(|n| (n.follower, n.amount)).collect();
     let items_received = told.items.read().count() > 0;
     let level_ups: Vec<(u32, bool)> = told.level_ups.read().map(|n| (n.creature, n.set)).collect();
@@ -178,8 +180,8 @@ pub fn refresh(
     }
 }
 
-/// `Party.HideUberAlert`: the banner played (`UberNotificationArea.ClearHeadAlert`) taken off, a quest's small alert in its
-/// place (`Alerts::hide_uber`); `Journal::IsInCompletedPlots` (0x006EBBF0) asked of the world's journal.
+/// `Party.HideUberAlert`: the banner played (`UberNotificationArea.ClearHeadAlert`) taken off, a quest's small alert in
+/// its place (`Alerts::hide_uber`); `Journal::IsInCompletedPlots` (0x006EBBF0) asked of the world's journal.
 pub fn hide_uber(alerts: &mut Alerts, world: &paragon_core::world::World) {
     let journal = &world.plots().journal;
     alerts.hide_uber_alert(world.game_mode_controller().mode(), |resref| {
@@ -191,10 +193,11 @@ pub fn hide_uber(alerts: &mut Alerts, world: &paragon_core::world::World) {
 mod tests {
     use super::*;
 
-    /// While the game is paused (an inventory or a party screen up: `Time<Virtual>` paused, so no fixed step runs and Bevy
-    /// keeps every message written until the pause ends), an approval notice a rule raised on the paused screen
-    /// (AdjustFollowerApproval with bNotify, party+0x330's type 8) shall be shown once: its alert carries the amount raised,
-    /// not that amount again for each frame of the pause (a pending alert of the follower adds the amounts, 0x006298F0).
+    /// While the game is paused (an inventory or a party screen up: `Time<Virtual>` paused, so no fixed step runs and
+    /// Bevy keeps every message written until the pause ends), an approval notice a rule raised on the paused screen
+    /// (AdjustFollowerApproval with bNotify, party+0x330's type 8) shall be shown once: its alert carries the amount
+    /// raised, not that amount again for each frame of the pause (a pending alert of the follower adds the amounts,
+    /// 0x006298F0).
     #[test]
     fn a_notice_raised_on_a_paused_screen_is_shown_once() {
         const AMOUNT: i32 = 5;

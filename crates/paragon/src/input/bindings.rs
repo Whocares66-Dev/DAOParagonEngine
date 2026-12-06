@@ -1,8 +1,8 @@
-//! The keys' devices, files and messages for core's rules ([`paragon_core::input::bindings`]: the actions' keys, a key's
-//! messages, a numbered input's bindings and the state query): the install's keymap and the player's `KeyBindings.ini`
-//! read for [`ActionKeys`], the window's records of the keys and buttons as the frame's events ([`records`]) and Bevy's
-//! keys and buttons as the devices' state ([`Held`]), the messages core's dispatch lets through sent as core's
-//! [`KeyMessage`]s and the frame's numbered inputs kept ([`Inputs`]).
+//! The keys' devices, files and messages for core's rules ([`paragon_core::input::bindings`]: the actions' keys, a
+//! key's messages, a numbered input's bindings and the state query): the install's keymap and the player's
+//! `KeyBindings.ini` read for [`ActionKeys`], the window's records of the keys and buttons as the frame's events
+//! ([`records`]) and Bevy's keys and buttons as the devices' state ([`Held`]), the messages core's dispatch lets
+//! through sent as core's [`KeyMessage`]s and the frame's numbered inputs kept ([`Inputs`]).
 
 use super::word::{held, mouse_code, scancode};
 use bevy::input::ButtonState;
@@ -41,8 +41,8 @@ pub fn keymap_rows(install: &daolib_sys::Index) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The key bindings' files as Paragon reads them, in order: the player's `KeyBindings.ini` (the game's, never written), then
-/// Paragon's own, which the Options screen's OK writes (as options.rs keeps Paragon's options over DragonAge.ini).
+/// The key bindings' files as Paragon reads them, in order: the player's `KeyBindings.ini` (the game's, never written),
+/// then Paragon's own, which the Options screen's OK writes (as options.rs keeps Paragon's options over DragonAge.ini).
 fn key_binding_files() -> impl Iterator<Item = String> {
     [
         crate::ui::options::settings_file(KEY_BINDINGS_FILE),
@@ -54,8 +54,8 @@ fn key_binding_files() -> impl Iterator<Item = String> {
 }
 
 impl ActionKeys {
-    /// The keys as the game starts with them (core's `load`, `ResetKeys` then `LoadKeyBindings`): keymap.gda's rows and the
-    /// key bindings' files.
+    /// The keys as the game starts with them (core's `load`, `ResetKeys` then `LoadKeyBindings`): keymap.gda's rows and
+    /// the key bindings' files.
     pub fn load(install: &daolib_sys::Index) -> Self {
         let mut keys = Self(paragon_core::input::bindings::ActionKeys::load(
             keymap_rows(install),
@@ -65,7 +65,8 @@ impl ActionKeys {
         keys
     }
 
-    /// `LoadKeyBindings` (0x006EA8F0): `LoadFromConfig` over the keys as they are, from each of the key bindings' files.
+    /// `LoadKeyBindings` (0x006EA8F0): `LoadFromConfig` over the keys as they are, from each of the key bindings'
+    /// files.
     pub fn load_key_bindings(&mut self) {
         for ini in key_binding_files() {
             self.load_from_config(&ini);
@@ -146,8 +147,8 @@ impl Inputs {
 pub struct Registered {
     mapper: Mapper,
     bindings: Bindings,
-    /// The keyboard's and the buttons' state as the last frame's read left them, the modifiers of its mouse read and the
-    /// buttons' last presses (core's [`RawInput`]).
+    /// The keyboard's and the buttons' state as the last frame's read left them, the modifiers of its mouse read and
+    /// the buttons' last presses (core's [`RawInput`]).
     raw: RawInput,
 }
 
@@ -164,8 +165,8 @@ pub fn register(keys: Res<ActionKeys>, mut registered: ResMut<Registered>) {
 /// scancode (a key with none is none of the game's), a held key's repeats dropped (DirectInput's buffer has none), a
 /// button by its code before the swap, a wheel's lines as the record's data. Lost against the exe: DirectInput's own
 /// records (winit hands on the window's wheel messages, which need not be cut where the device's records are). A
-/// pixel-unit scroll (a touchpad's, which DirectInput has none of) is Paragon's own: one notch a frame by the sign of the
-/// frame's sum, after the other records.
+/// pixel-unit scroll (a touchpad's, which DirectInput has none of) is Paragon's own: one notch a frame by the sign of
+/// the frame's sum, after the other records.
 fn records<'a>(events: impl IntoIterator<Item = &'a WindowEvent>) -> Vec<Record> {
     let mut records = Vec::new();
     let mut pixels = 0.0;
@@ -202,8 +203,8 @@ fn records<'a>(events: impl IntoIterator<Item = &'a WindowEvent>) -> Vec<Record>
 
 /// The frame's input: the devices' events in `Poll`'s order (core's [`RawInput::poll`] over the frame's [`records`]),
 /// each event's messages through the gate, sent, or while a key is waited for on the Controls tab each event as a raw
-/// input to the remap (core's `Mapper::dispatch`); each numbered input's state through the gate. A mouse button's press is
-/// stamped with the real clock's milliseconds, as DirectInput stamps its records.
+/// input to the remap (core's `Mapper::dispatch`); each numbered input's state through the gate. A mouse button's press
+/// is stamped with the real clock's milliseconds, as DirectInput stamps its records.
 pub fn read(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
@@ -301,8 +302,8 @@ mod tests {
         assert_eq!(engine_mouse_code(MouseButton::Middle, true), Some(mouse::MIDDLE));
     }
 
-    /// `Input::AxisPair` 0x00892670: `Inputs::axis_pair` holds what `read` stored; an input it did not store (barred, or
-    /// no pair) is (0, 0).
+    /// `Input::AxisPair` 0x00892670: `Inputs::axis_pair` holds what `read` stored; an input it did not store (barred,
+    /// or no pair) is (0, 0).
     #[test]
     fn input_axis_pair_answers_what_the_frame_stored_else_zero() {
         let mut inputs = Inputs::default();
@@ -323,9 +324,9 @@ mod tests {
         })
     }
 
-    /// The window's records are DirectInput's, in the order they came (`Poll` 0x008804F0 reads buffered records): a key by
-    /// its scancode, a button by its code before the swap, a wheel's line as a notch's data; a held key's repeat and a
-    /// key the game has no scancode for make none.
+    /// The window's records are DirectInput's, in the order they came (`Poll` 0x008804F0 reads buffered records): a key
+    /// by its scancode, a button by its code before the swap, a wheel's line as a notch's data; a held key's repeat and
+    /// a key the game has no scancode for make none.
     #[test]
     fn the_windows_records_keep_their_order_and_drop_a_held_keys_repeats() {
         let window = Entity::PLACEHOLDER;

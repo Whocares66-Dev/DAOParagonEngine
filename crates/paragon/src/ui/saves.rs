@@ -1,13 +1,14 @@
-//! The save and load screens over Paragon's saves (issue #19, #20): the game's own `saveload` movie, filled as the engine's
-//! `SaveLoadProxy` fills it (DAOLib dev/SAVES.md: the proxy's `SaveFileList` and `HeroList`, `SaveLoad.Mode`, `OpenSlot`,
-//! `CurrentHero`, `ScreenshotPath` per entry; the messages `SetSaveLoadMode`, `SaveGame`, `LoadGame`, `DeleteSaveGame`,
-//! `SelectHero`, `RefreshHeroes`; the movie's own scripts, read from its AS, say which path is read where).
+//! The save and load screens over Paragon's saves (issue #19, #20): the game's own `saveload` movie, filled as the
+//! engine's `SaveLoadProxy` fills it (DAOLib dev/SAVES.md: the proxy's `SaveFileList` and `HeroList`, `SaveLoad.Mode`,
+//! `OpenSlot`, `CurrentHero`, `ScreenshotPath` per entry; the messages `SetSaveLoadMode`, `SaveGame`, `LoadGame`,
+//! `DeleteSaveGame`, `SelectHero`, `RefreshHeroes`; the movie's own scripts, read from its AS, say which path is read
+//! where).
 //!
-//! A save is one of Paragon's own (a JSON file of capture.rs in Paragon's saves folder, with a small sidecar of what the list
-//! shows and the picture the player saw when the menu opened) or one of the original game's in the player's profile, which
-//! can be loaded and never written, changed or deleted. A character's list holds both, newest first. The own saves are
-//! slots 1 and up with kind 0 (the engine's manual); the original's carry their folder's number and a kind of 10 (manual),
-//! 11 (auto) or 12 (quick), which is what the movie hands back with the slot.
+//! A save is one of Paragon's own (a JSON file of capture.rs in Paragon's saves folder, with a small sidecar of what
+//! the list shows and the picture the player saw when the menu opened) or one of the original game's in the player's
+//! profile, which can be loaded and never written, changed or deleted. A character's list holds both, newest first. The
+//! own saves are slots 1 and up with kind 0 (the engine's manual); the original's carry their folder's number and a
+//! kind of 10 (manual), 11 (auto) or 12 (quick), which is what the movie hands back with the slot.
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
@@ -49,16 +50,16 @@ fn meta_path(stem: &str) -> PathBuf {
     crate::save::capture::saves_dir().join(format!("{stem}.meta.json"))
 }
 
-/// The stem of an own save's file by its name, cleaned as `capture::save_file` cleans it: the sidecar and the picture sit
-/// beside the file under the same stem.
+/// The stem of an own save's file by its name, cleaned as `capture::save_file` cleans it: the sidecar and the picture
+/// sit beside the file under the same stem.
 fn file_stem(name: &str) -> String {
     crate::save::capture::save_file(name)
         .file_stem()
         .map_or_else(|| name.to_owned(), |s| s.to_string_lossy().into_owned())
 }
 
-/// A save's name in the list (the record's `Name`): [`paragon_core::gui::panels::saves::list_name`] with the kind's word from the talk
-/// table.
+/// A save's name in the list (the record's `Name`): [`paragon_core::gui::panels::saves::list_name`] with the kind's
+/// word from the talk table.
 fn list_name(talks: &Talks, kind: i32, slot: i32, save_name: &str, area: &str, fallback: &str) -> String {
     let word = kind_word(kind).and_then(|id| talks.string(id)).unwrap_or_default();
     paragon_core::gui::panels::saves::list_name(&word, slot, save_name, area, fallback)
@@ -81,8 +82,8 @@ pub fn own_saves(install: &daolib_sys::Index, talks: &Talks) -> Vec<SaveEntry> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    // The profile's own file lives in the saves' folder when PARAGON_SAVES names it (save/profile.rs `profile_file`): it is
-    // no save, and listed as one it was every character's newest, their details then blank (#506).
+    // The profile's own file lives in the saves' folder when PARAGON_SAVES names it (save/profile.rs `profile_file`):
+    // it is no save, and listed as one it was every character's newest, their details then blank (#506).
     let profile = crate::save::profile::profile_file();
     for entry in dir.filter_map(Result::ok) {
         let path = entry.path();
@@ -130,10 +131,10 @@ pub fn own_saves(install: &daolib_sys::Index, talks: &Talks) -> Vec<SaveEntry> {
     out
 }
 
-/// A character's saves of the original's format: those of the player's profile, which can be loaded and never written, and
-/// Paragon's own, in its saves folder (savewrite.rs), which are written and deleted as the JSON ones are. The four kinds'
-/// folders the proxy lists (0x006D1160 → 0x006D0A50 for kinds 0 to 3); a profile's have a kind of 10 more than the engine's,
-/// an own save the engine's, and a load name with `own:` before it.
+/// A character's saves of the original's format: those of the player's profile, which can be loaded and never written,
+/// and Paragon's own, in its saves folder (savewrite.rs), which are written and deleted as the JSON ones are. The four
+/// kinds' folders the proxy lists (0x006D1160 → 0x006D0A50 for kinds 0 to 3); a profile's have a kind of 10 more than
+/// the engine's, an own save the engine's, and a load name with `own:` before it.
 fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec<SaveEntry> {
     let dates = crate::ui::datetime::dates(install, talks);
     let mut out = Vec::new();
@@ -155,8 +156,9 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
                 continue;
             };
             let met = PathBuf::from(format!("{}.met", das.display()));
-            // A folder with a `.das` is listed whether or not its `.met` reads: with empty metadata then, and dated by the
-            // `.das`'s own write time (`GatherSaves` 0x006D0A50, `AddSaveFileInfo` called at 0x006D0F2C regardless).
+            // A folder with a `.das` is listed whether or not its `.met` reads: with empty metadata then, and dated by
+            // the `.das`'s own write time (`GatherSaves` 0x006D0A50, `AddSaveFileInfo` called at 0x006D0F2C
+            // regardless).
             let meta = std::fs::read(&met)
                 .ok()
                 .and_then(|b| paragon_data::savegame::meta(&b).ok())
@@ -169,8 +171,9 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
                 number,
                 &meta.name,
                 &meta.area,
-                // The `.das` entry's own file name, with its extension (`GatherSaves` 0x006D0A50 hands `AddSaveFileInfo` the entry
-                // the `*.das` search found, whose name is the list name's last resort, 0x006CF6ED).
+                // The `.das` entry's own file name, with its extension (`GatherSaves` 0x006D0A50 hands
+                // `AddSaveFileInfo` the entry the `*.das` search found, whose name is the list name's last resort,
+                // 0x006CF6ED).
                 das.file_name().and_then(|f| f.to_str()).unwrap_or(&name),
             );
             out.push(SaveEntry {
@@ -207,9 +210,10 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
 
 /// The player's characters: those of the profile and those the own saves are of, each with its newest save's details,
 /// newest first: the engine's refresh (0x006CFB60) gathers each character folder's newest save over the four kinds
-/// (0x006CEFF0, `SaveLoadProxy::FindNewestSaveOfKind` 0x006CDE50 once a kind, keeping the newer `*.das`) and inserts each record before the first one older (0x006CEA00, the key at the record's +0x58), the
-/// folders in their listing's order. `for_import`: the module being played ("" before one is loaded), for the hero import's
-/// list (`RefreshHeroes(1)`), which leaves out the heroes whose newest save's modules hold it
+/// (0x006CEFF0, `SaveLoadProxy::FindNewestSaveOfKind` 0x006CDE50 once a kind, keeping the newer `*.das`) and inserts
+/// each record before the first one older (0x006CEA00, the key at the record's +0x58), the folders in their listing's
+/// order. `for_import`: the module being played ("" before one is loaded), for the hero import's list
+/// (`RefreshHeroes(1)`), which leaves out the heroes whose newest save's modules hold it
 /// ([`paragon_core::gui::panels::saves::import_leaves_out`]).
 fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) -> Vec<HeroEntry> {
     let overrides = for_import.and_then(|_| paragon_data::install_data::module_overrides(install));
@@ -328,8 +332,9 @@ fn save_meta(e: &SaveEntry) -> Option<daolib_sys::save::Meta> {
     paragon_data::savegame::meta(&std::fs::read(met).ok()?).ok()
 }
 
-/// A listed save's engine kind and its slot folder's name, by its load name: a profile's (`<hero>/<folder>`, its kind 10
-/// more than the engine's), an own one of the original's format (`own:<hero>/<folder>`) or an own JSON one (`paragon:<stem>`).
+/// A listed save's engine kind and its slot folder's name, by its load name: a profile's (`<hero>/<folder>`, its kind
+/// 10 more than the engine's), an own one of the original's format (`own:<hero>/<folder>`) or an own JSON one
+/// (`paragon:<stem>`).
 fn save_folder(e: &SaveEntry) -> Option<(i32, &str)> {
     if let Some(stem) = e.load.strip_prefix("paragon:") {
         return Some((e.kind, stem));
@@ -339,7 +344,8 @@ fn save_folder(e: &SaveEntry) -> Option<(i32, &str)> {
 }
 
 /// A character's saves, own and original, newest first (`all`: of every kind, as the load screens list them; the save
-/// screen lists the manual saves alone, kind 0, 0x006D1160, and of those the own ones, the only ones it can write over).
+/// screen lists the manual saves alone, kind 0, 0x006D1160, and of those the own ones, the only ones it can write
+/// over).
 fn saves_of(install: &daolib_sys::Index, hero: &str, all: bool, talks: &Talks) -> Vec<SaveEntry> {
     let hero = paragon_core::gui::panels::saves::hero_folder(hero);
     let mut out: Vec<SaveEntry> = own_saves(install, talks)
@@ -361,9 +367,9 @@ fn saves_of(install: &daolib_sys::Index, hero: &str, all: bool, talks: &Talks) -
 
 /// The creature being played as `ChooseHero` (0x006CBF10) reads it: its own name (0x006CC001) and its folder.
 ///
-/// Left: the folder is the engine's folder name made from the name ([`paragon_core::gui::panels::saves::hero_folder`]), not
-/// the save game's own string (`g_clientExoApp` +0x14C, +0x18, read at 0x006CC032), which differs where the name was
-/// taken and a number follows it (`MakeNewHeroFolderName` 0x00645A60). [`list_saves`] finds a hero's saves by that
+/// Left: the folder is the engine's folder name made from the name ([`paragon_core::gui::panels::saves::hero_folder`]),
+/// not the save game's own string (`g_clientExoApp` +0x14C, +0x18, read at 0x006CC032), which differs where the name
+/// was taken and a number follows it (`MakeNewHeroFolderName` 0x00645A60). [`list_saves`] finds a hero's saves by that
 /// cleaned name, so the saves listed are the hero's all the same.
 fn party_hero(world: &paragon_core::world::World) -> paragon_core::gui::views::PartyHero {
     let name = hero_raw_name(world);
@@ -394,8 +400,9 @@ fn hero_raw_name(w: &paragon_core::world::World) -> String {
 pub enum Choose {
     /// The one chosen before stays (the list made again after a save is deleted).
     Keep,
-    /// `SaveLoadProxy::ResetForPregame` (0x006D0720), as the start menu coming up does (`GameModePregame::Enter` 0x0064CB50):
-    /// the choice emptied, then the list's first hero where there is one ([`paragon_core::gui::views::SaveView::reset_for_pregame`]).
+    /// `SaveLoadProxy::ResetForPregame` (0x006D0720), as the start menu coming up does (`GameModePregame::Enter`
+    /// 0x0064CB50): the choice emptied, then the list's first hero where there is one
+    /// ([`paragon_core::gui::views::SaveView::reset_for_pregame`]).
     ResetForPregame,
 }
 
@@ -418,10 +425,10 @@ pub fn refresh(
 }
 
 /// `SaveLoadProxy::ChooseHeroAndRefreshSaves` (0x006D15D0) on the tree: the rule is
-/// [`paragon_core::gui::views::SaveView::choose_hero_and_refresh_saves`], given here the party's hero and the saves' listing
-/// from the install ([`list_saves`], `RefreshSaves` 0x006D1160). The hero list is the one last made (no `RefreshHeroes`).
-/// `LoadGameMessage` (0x006D1E60) and `GameModeDead::Enter` (the call at 0x0076E239) come here; SetMode (0x006D1A50)
-/// makes the same two calls itself (0x006D1A8A, 0x006D1A91), not this function.
+/// [`paragon_core::gui::views::SaveView::choose_hero_and_refresh_saves`], given here the party's hero and the saves'
+/// listing from the install ([`list_saves`], `RefreshSaves` 0x006D1160). The hero list is the one last made (no
+/// `RefreshHeroes`). `LoadGameMessage` (0x006D1E60) and `GameModeDead::Enter` (the call at 0x0076E239) come here;
+/// SetMode (0x006D1A50) makes the same two calls itself (0x006D1A8A, 0x006D1A91), not this function.
 pub fn choose_hero_and_refresh_saves(
     tree: &crate::ui::gui::SharedTree,
     world: &paragon_core::world::World,
@@ -436,8 +443,8 @@ pub fn choose_hero_and_refresh_saves(
     });
 }
 
-/// `SaveLoadProxy::RefreshSaves` (0x006D1160) on the tree: the chosen hero's saves listed again, the New Save entry's class
-/// the party hero's.
+/// `SaveLoadProxy::RefreshSaves` (0x006D1160) on the tree: the chosen hero's saves listed again, the New Save entry's
+/// class the party hero's.
 fn refresh_saves(
     t: &mut paragon_core::gui::tree::Tree,
     world: &paragon_core::world::World,
@@ -458,8 +465,8 @@ fn hero_class_id(t: &paragon_core::gui::tree::Tree) -> i32 {
 }
 
 /// `SaveLoadProxy::HandleMessage_RefreshHeroesMessage` (0x006D0890) on the tree: the rule is
-/// [`paragon_core::gui::tree::Tree::handle_message_refresh_heroes_message`], given here the hero list made from the install
-/// (`RefreshHeroes(0)` 0x006CFB60, [`heroes`] with no module).
+/// [`paragon_core::gui::tree::Tree::handle_message_refresh_heroes_message`], given here the hero list made from the
+/// install (`RefreshHeroes(0)` 0x006CFB60, [`heroes`] with no module).
 fn handle_message_refresh_heroes_message(
     tree: &crate::ui::gui::SharedTree,
     install: &daolib_sys::Index,
@@ -470,9 +477,9 @@ fn handle_message_refresh_heroes_message(
 }
 
 /// `SaveLoadProxy::HandleMessage_RefreshHeroesForImportMessage` (0x006D08A0): the hero list made again for the import
-/// (`RefreshHeroes(1)` 0x006CFB60, [`heroes`] with the module being played), and, the list left with no hero, the creation
-/// screen's ImportEnabled set to 0 ([`paragon_core::gui::panels::saves::import_enabled_after_refresh`]; the screen's attribute is
-/// the tree's `chargen_import` once the screen is open). The saves' list is not made again.
+/// (`RefreshHeroes(1)` 0x006CFB60, [`heroes`] with the module being played), and, the list left with no hero, the
+/// creation screen's ImportEnabled set to 0 ([`paragon_core::gui::panels::saves::import_enabled_after_refresh`]; the
+/// screen's attribute is the tree's `chargen_import` once the screen is open). The saves' list is not made again.
 fn handle_message_refresh_heroes_for_import_message(
     tree: &crate::ui::gui::SharedTree,
     world: &paragon_core::world::World,
@@ -483,16 +490,16 @@ fn handle_message_refresh_heroes_for_import_message(
     heroes_for_import(&mut tree.lock(), heroes);
 }
 
-/// The tree after 0x006D08A0's `RefreshHeroes(1)`: the hero list replaced by `heroes`, ImportEnabled set to 0 where it is
-/// empty; the hero chosen and the saves' list left as they were.
+/// The tree after 0x006D08A0's `RefreshHeroes(1)`: the hero list replaced by `heroes`, ImportEnabled set to 0 where it
+/// is empty; the hero chosen and the saves' list left as they were.
 fn heroes_for_import(t: &mut paragon_core::gui::tree::Tree, heroes: Vec<HeroEntry>) {
     t.chargen_import = paragon_core::gui::panels::saves::import_enabled_after_refresh(t.chargen_import, heroes.len());
     t.saves.heroes = heroes;
 }
 
 /// The current hero's saves listed again (`SaveLoadProxy::RefreshSaves` 0x006D1160): the rule is
-/// [`paragon_core::gui::views::SaveView::refresh_saves`], given here the listing from the install (`GatherSaves` 0x006D0A50,
-/// [`saves_of`]) and the "New Save" entry, its class and time played the hero's.
+/// [`paragon_core::gui::views::SaveView::refresh_saves`], given here the listing from the install (`GatherSaves`
+/// 0x006D0A50, [`saves_of`]) and the "New Save" entry, its class and time played the hero's.
 pub(crate) fn list_saves(
     saves: &mut paragon_core::gui::tree::SaveView,
     class_id: i32,
@@ -579,12 +586,12 @@ pub fn message(
                 .unwrap()
                 .handle_message_select_hero_message(message, |t| refresh_saves(t, world, install, talks));
         }
-        // `<slot> <kind>`: the save the entry stands for, as `HandleMessage_LoadGameMessage` (0x006D1E60) takes it: nothing
-        // while the controller's gate is shut or outside the kind's slots, the click otherwise, the hero chosen again unless
-        // the mode is the load screen's, and kind 2 with slot -1 the proxy's Resume.
-        // The quickload key (keymap.rs's QuickLoad, F9) sends `LoadGameMessage -1 2` to the same handler (0x006D1E60): behind the
-        // gate and with the click like any load, and kind 2 with slot -1 is the proxy's Resume (0x006D1EF6 not taken, the call
-        // to `HandleMessage_ResumeGameMessage` 0x006D15E0), the latest save, not the quicksave slot.
+        // `<slot> <kind>`: the save the entry stands for, as `HandleMessage_LoadGameMessage` (0x006D1E60) takes it:
+        // nothing while the controller's gate is shut or outside the kind's slots, the click otherwise, the hero chosen
+        // again unless the mode is the load screen's, and kind 2 with slot -1 the proxy's Resume. The quickload key
+        // (keymap.rs's QuickLoad, F9) sends `LoadGameMessage -1 2` to the same handler (0x006D1E60): behind the gate
+        // and with the click like any load, and kind 2 with slot -1 is the proxy's Resume (0x006D1EF6 not taken, the
+        // call to `HandleMessage_ResumeGameMessage` 0x006D15E0), the latest save, not the quicksave slot.
         "SaveLoad.LoadGame" | "LoadGameMessage" => {
             let (slot, kind) = (n.first().copied().unwrap_or(-1), n.get(1).copied().unwrap_or(0));
             let mode = tree.lock().saves.mode;
@@ -615,8 +622,8 @@ pub fn message(
                 warn!("save screen: no save at slot {slot} kind {kind}");
             }
         }
-        // `<slot>`: -1 a new one, which takes the open slot; the name is what the movie wrote to `SaveLoad.SaveName`. The
-        // handler's rules (0x006D1C60) are `saving::ask`'s.
+        // `<slot>`: -1 a new one, which takes the open slot; the name is what the movie wrote to `SaveLoad.SaveName`.
+        // The handler's rules (0x006D1C60) are `saving::ask`'s.
         "SaveLoad.SaveGame" => {
             let slot = n.first().copied().unwrap_or(-1);
             let t = tree.lock();
@@ -648,9 +655,9 @@ pub fn message(
             }
         }
         "SaveLoad.DeleteHero" => warn!("save screen: the profile's characters are not deleted"),
-        // The start menu's Resume and the death screen's Load last save (ResumeGame, 0x006D15E0; DAOLib SAVES.md:247): the
-        // rule is `paragon_core::save::ask::resume_game`, given here the party's hero, the install's
-        // listing of the chosen hero's saves (`RefreshSaves` 0x006D1160), the last game played and the file test.
+        // The start menu's Resume and the death screen's Load last save (ResumeGame, 0x006D15E0; DAOLib SAVES.md:247):
+        // the rule is `paragon_core::save::ask::resume_game`, given here the party's hero, the install's listing of the
+        // chosen hero's saves (`RefreshSaves` 0x006D1160), the last game played and the file test.
         "SaveLoad.ResumeGame" => {
             let mut t = tree.lock();
             let t = &mut *t;
@@ -693,10 +700,10 @@ fn last_played() -> Option<String> {
     ))
 }
 
-/// `SaveLoadProxy::CanOpenForRead` (0x006CB910): whether the file opens for reading, as `ECFileAccess::FileAccess` opens it
-/// (GENERIC_READ 0x80000000, OPEN_EXISTING 3: the handle is not -1), then closes it. A file that is there but cannot be
-/// opened fails it, as does one another handle holds for writing: read access shares reading only (0x004C926B). An empty
-/// path fails (0x004C91DA), as the open of one does.
+/// `SaveLoadProxy::CanOpenForRead` (0x006CB910): whether the file opens for reading, as `ECFileAccess::FileAccess`
+/// opens it (GENERIC_READ 0x80000000, OPEN_EXISTING 3: the handle is not -1), then closes it. A file that is there but
+/// cannot be opened fails it, as does one another handle holds for writing: read access shares reading only
+/// (0x004C926B). An empty path fails (0x004C91DA), as the open of one does.
 pub fn can_open_for_read(path: &std::path::Path) -> bool {
     let mut open = std::fs::OpenOptions::new();
     open.read(true);
@@ -722,12 +729,13 @@ fn loadable(load: &str) -> bool {
     }
 }
 
-/// A save or load asked for, done. A load lets the screens go and loads (`savegame::load_game`); a save lets the screens go
-/// and is asked of the loading mode (saving.rs), which writes Paragon's own (capture.rs) with its sidecar and the picture
-/// taken when the menu opened. The load is `LoadGameFromSlot` (0x005DA500), which the LoadGameMessage's handler
-/// (`SaveLoadProxy::HandleMessage_LoadGameMessage` 0x006D1E60) calls at 0x006D1FCE with the hero's save folder, the slot and
-/// the kind the message gave (the save `job.load` names); the load's own unload of the module (`GameModeLoading::UpdateGameLoad`
-/// 0x006C76F0 calls `UnloadModule` at 0x006C78CB) is the world made again in `load_opened`.
+/// A save or load asked for, done. A load lets the screens go and loads (`savegame::load_game`); a save lets the
+/// screens go and is asked of the loading mode (saving.rs), which writes Paragon's own (capture.rs) with its sidecar
+/// and the picture taken when the menu opened. The load is `LoadGameFromSlot` (0x005DA500), which the LoadGameMessage's
+/// handler (`SaveLoadProxy::HandleMessage_LoadGameMessage` 0x006D1E60) calls at 0x006D1FCE with the hero's save folder,
+/// the slot and the kind the message gave (the save `job.load` names); the load's own unload of the module
+/// (`GameModeLoading::UpdateGameLoad` 0x006C76F0 calls `UnloadModule` at 0x006C78CB) is the world made again in
+/// `load_opened`.
 pub fn run_jobs(world: &mut World) {
     let back = std::mem::take(
         &mut world
@@ -779,8 +787,8 @@ pub fn run_jobs(world: &mut World) {
     }
     if let Some(name) = job.load {
         close_screens(world);
-        // `LoadGameFromSlot` (0x005DA500): a save that cannot be read shows the box (strref 0x5B697) and nothing is loaded; a
-        // module that fails to load asks for its own box, if any (`LoadModule` 0x005D95C0, `load_opened`).
+        // `LoadGameFromSlot` (0x005DA500): a save that cannot be read shows the box (strref 0x5B697) and nothing is
+        // loaded; a module that fails to load asks for its own box, if any (`LoadModule` 0x005D95C0, `load_opened`).
         let loaded = match crate::save::savegame::open(&name) {
             Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded),
             Err(e) => {
@@ -804,8 +812,8 @@ pub fn run_jobs(world: &mut World) {
     }
 }
 
-/// An own save of the original's format deleted: its slot's folder, with its `.das.met` and picture, and only ever one inside
-/// Paragon's own characters folder.
+/// An own save of the original's format deleted: its slot's folder, with its `.das.met` and picture, and only ever one
+/// inside Paragon's own characters folder.
 fn delete_own_slot(load: &str) {
     let Some(folder) = daolib_sys::save::find_save(load).and_then(|das| das.parent().map(std::path::Path::to_path_buf))
     else {
@@ -818,10 +826,11 @@ fn delete_own_slot(load: &str) {
     }
 }
 
-/// An own save's sidecar written, for the save named `name` (the file's stem as `capture::save_file` makes it): what the
-/// load list shows of it, as the engine's `.das.met` holds it (0x00648110: the character 16807, the save's name 16808, the
-/// area 16800, the time played, the level and the class; the race 16805 by `GetRacialType`, the gender 16804 by the
-/// appearance's, the background 16806 by property 37, 0x0071AFB0), the area's name being the one the screens show.
+/// An own save's sidecar written, for the save named `name` (the file's stem as `capture::save_file` makes it): what
+/// the load list shows of it, as the engine's `.das.met` holds it (0x00648110: the character 16807, the save's name
+/// 16808, the area 16800, the time played, the level and the class; the race 16805 by `GetRacialType`, the gender 16804
+/// by the appearance's, the background 16806 by property 37, 0x0071AFB0), the area's name being the one the screens
+/// show.
 pub fn write_meta(world: &World, name: &str, save_name: String) {
     if !rules::has_rules(world) {
         return;
@@ -849,16 +858,17 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
     }
 }
 
-/// The world's picture without the interface, put into `into` when it comes (a save's, saving.rs: [`crate::ui::picture`]).
+/// The world's picture without the interface, put into `into` when it comes (a save's, saving.rs:
+/// [`crate::ui::picture`]).
 pub fn shot_into(world: &World, into: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>) {
     if let Some(picture) = world.get_resource::<crate::ui::picture::Picture>() {
         picture.ask(into);
     }
 }
 
-/// The picture of an own save named `name`, written beside it after the save (the engine asks for the slot's `screen.dds`
-/// right after `SaveGame::Write`, DAOLib dev/SAVES.md "A quicksave"): the old one removed, the new one written where there
-/// is one.
+/// The picture of an own save named `name`, written beside it after the save (the engine asks for the slot's
+/// `screen.dds` right after `SaveGame::Write`, DAOLib dev/SAVES.md "A quicksave"): the old one removed, the new one
+/// written where there is one.
 pub fn write_picture(name: &str, picture: Option<Vec<u8>>) {
     write_picture_to(&picture_path(&file_stem(name)), picture);
 }
@@ -878,8 +888,8 @@ fn refresh_world(world: &World) {
     refresh(&tree, rules::rules(world), &install, &talks, Choose::Keep); // DeleteSaveGame's CALL 0x006D174B
 }
 
-/// A game loaded, by the load screen, the death screen's Load last save or the remote control (#159): every screen let go
-/// and the front end the game's, from the start menu too.
+/// A game loaded, by the load screen, the death screen's Load last save or the remote control (#159): every screen let
+/// go and the front end the game's, from the start menu too.
 pub fn into_game(world: &mut World) {
     close_screens(world);
     // Without the interface (PARAGON_GUI=off) there are no screens.
@@ -888,10 +898,10 @@ pub fn into_game(world: &mut World) {
     }
 }
 
-/// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the world
-/// they were over: the loot panel's container, the store, the party picker, the Chanter's board.
-/// The save and load screen's close (GUISaveLoad::Close 0x0072DFB0): SaveLoadProxy::SetMode(0), which sets the mode to 0
-/// and the open slot to -1 and empties the save list ([`paragon_core::gui::views::SaveView::gui_save_load_close`]). The proxy
+/// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the
+/// world they were over: the loot panel's container, the store, the party picker, the Chanter's board. The save and
+/// load screen's close (GUISaveLoad::Close 0x0072DFB0): SaveLoadProxy::SetMode(0), which sets the mode to 0 and the
+/// open slot to -1 and empties the save list ([`paragon_core::gui::views::SaveView::gui_save_load_close`]). The proxy
 /// the exe reaches through its global (0x0072DFB5) is the tree's `saves`.
 pub(crate) fn save_load_close(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.lock().saves.gui_save_load_close();
@@ -907,9 +917,9 @@ pub(crate) fn inventory_show(cx: &mut crate::ui::gui::dispatch::Cx) {
         .show_panel(cx.world, paragon_core::gui::full_screen::Screen::Inventory);
 }
 
-/// The inventory's close (GUIInventory::Close 0x007317B9-0x0073189E; #351's gui-28, reconciled): each active member whose
-/// main hand is empty and whose off hand holds anything but a shield gets it moved to the main hand. The loot panel is
-/// the same scene, so its close does it too. Then [`inventory_let_go`].
+/// The inventory's close (GUIInventory::Close 0x007317B9-0x0073189E; #351's gui-28, reconciled): each active member
+/// whose main hand is empty and whose off hand holds anything but a shield gets it moved to the main hand. The loot
+/// panel is the same scene, so its close does it too. Then [`inventory_let_go`].
 pub(crate) fn inventory_close(cx: &mut crate::ui::gui::dispatch::Cx) {
     crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         paragon_core::game::items::move_lone_off_hands(&mut f.game);
@@ -917,9 +927,9 @@ pub(crate) fn inventory_close(cx: &mut crate::ui::gui::dispatch::Cx) {
     inventory_let_go(&mut cx.tree.lock(), cx.world);
 }
 
-/// The end of the inventory's close (`GUIInventory::Close` 0x007318A4-0x007318ED): the screen's tab goes back to 0 (+0x1F4,
-/// the tab `SetItemListFilterMessage` 0x00731B10 keeps, zeroed at 0x007318C1) and the `Container` token is cleared
-/// (`TokenManager::ClearObject` at 0x007318ED): no container is shown any more.
+/// The end of the inventory's close (`GUIInventory::Close` 0x007318A4-0x007318ED): the screen's tab goes back to 0
+/// (+0x1F4, the tab `SetItemListFilterMessage` 0x00731B10 keeps, zeroed at 0x007318C1) and the `Container` token is
+/// cleared (`TokenManager::ClearObject` at 0x007318ED): no container is shown any more.
 pub(crate) fn inventory_let_go(t: &mut paragon_core::gui::tree::Tree, world: &mut paragon_core::world::World) {
     t.category = 0;
     world.interface_mut().open_container = None;
@@ -991,8 +1001,8 @@ mod tests {
         assert_eq!(list_name(&talks, 1, 2, "", "The Fade", "x"), "The Fade");
     }
 
-    /// `HandleMessage_RefreshHeroesForImportMessage` 0x006D08A0 does no more than `RefreshHeroes(1)` (0x006D08A6) and the
-    /// one ImportEnabled call: the hero list is replaced, the hero chosen and the saves' list stay as they were.
+    /// `HandleMessage_RefreshHeroesForImportMessage` 0x006D08A0 does no more than `RefreshHeroes(1)` (0x006D08A6) and
+    /// the one ImportEnabled call: the hero list is replaced, the hero chosen and the saves' list stay as they were.
     #[test]
     fn refresh_for_import_changes_nothing_but_the_hero_list_and_import() {
         let mut tree = paragon_core::gui::tree::Tree {
@@ -1026,8 +1036,8 @@ mod tests {
         assert_eq!(tree.saves.files.len(), 1);
     }
 
-    /// `RefreshSaves` 0x006D1160: New Save's class is the party hero's (`GetClass` 0x006D13AE into +0xA8) where the hero
-    /// creature is found (0x006D139F), else the 0 the entry is made with.
+    /// `RefreshSaves` 0x006D1160: New Save's class is the party hero's (`GetClass` 0x006D13AE into +0xA8) where the
+    /// hero creature is found (0x006D139F), else the 0 the entry is made with.
     #[test]
     fn refresh_saves_new_save_class_is_the_party_heros() {
         let mut tree = paragon_core::gui::tree::Tree {

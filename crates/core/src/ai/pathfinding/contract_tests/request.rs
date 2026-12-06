@@ -231,7 +231,8 @@ fn a_blocked_start_is_replaced_by_the_fan_search_or_the_creature_moved_by_neares
         .expect("ground within 5 m")
         .xy();
     assert!(g.is_free(near, m.stamp_radius()) && near.distance(blocked) <= 5.0);
-    // The fan finds nothing within 5 m; NearestFree's rows reach a pocket 6 m across the way: the creature is put there.
+    // The fan finds nothing within 5 m; NearestFree's rows reach a pocket 6 m across the way: the creature is put
+    // there.
     let mut g = make(vec![OUTSIDE; 6400], 80);
     let (start, goal) = (centre(&g, 40, 20), centre(&g, 40, 40));
     let pocket = start + Vec2::new(1.5, 6.0);
@@ -530,8 +531,8 @@ fn a_path_whose_start_the_fan_search_found_is_walked_from_its_first_point() {
 }
 
 /// When a path is asked for, the search shall start from the cell `RowOfPoint` and `ColumnOfPoint` give the start (the
-/// grid's padding taken off, the quotient rounded), which on a grid whose padding is not half a cell is not the cell the
-/// point lies over. [Pathfinder::Setup 0x00A4D8E0; RowOfPoint 0x00A49410, ColumnOfPoint 0x00A49440]
+/// grid's padding taken off, the quotient rounded), which on a grid whose padding is not half a cell is not the cell
+/// the point lies over. [Pathfinder::Setup 0x00A4D8E0; RowOfPoint 0x00A49410, ColumnOfPoint 0x00A49440]
 #[test]
 fn a_search_starts_from_the_cell_the_grids_padding_gives_its_start() {
     // The offset grid: base (100, 10), padding 0.1, cells of 0.5.

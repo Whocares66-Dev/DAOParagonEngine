@@ -90,8 +90,8 @@ enum Stand {
 }
 
 /// If the cut's own file names no stage, the stage's name is empty, the speaker missing for a stage at the speaker, or
-/// no entry of the name nearer than the search's start, then the dialogue mode's staging shall immediately set no stage.
-/// [SetStageByTag 0x007D2AA0: 0x007D2ADF, 0x007D2AED, 0x007D2B43, 0x007D2B90, 0x007D2C7D; FindNearestNamedEntry
+/// no entry of the name nearer than the search's start, then the dialogue mode's staging shall immediately set no
+/// stage. [SetStageByTag 0x007D2AA0: 0x007D2ADF, 0x007D2AED, 0x007D2B43, 0x007D2B90, 0x007D2C7D; FindNearestNamedEntry
 /// 0x0067CDD0 at 0x0067CDDC]
 #[test]
 fn a_stage_with_no_cut_stage_name_speaker_or_entry_is_not_set() {

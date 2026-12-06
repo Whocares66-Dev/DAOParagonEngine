@@ -38,8 +38,8 @@ fn put(w: &mut World, area: u32, at: Vec3, body: Body) -> u32 {
     }
 }
 
-/// When a script asks GetObjectsInShape, the area shall immediately answer, as an object array, the objects in the shape
-/// from the location's area's list in its x order, equal x the latest entered first. [`FilterOrGetObjectsInShape`
+/// When a script asks GetObjectsInShape, the area shall immediately answer, as an object array, the objects in the
+/// shape from the location's area's list in its x order, equal x the latest entered first. [`FilterOrGetObjectsInShape`
 /// 0x00670EB0: the list +0x690, `GetAreaById` 0x00671040; the x list's insert 0x00682450]
 #[test]
 fn get_objects_in_shape_walks_the_locations_area_in_x_order() {
@@ -245,7 +245,8 @@ fn excluding_the_dead_leaves_out_whatever_has_no_health() {
 }
 
 /// When a sphere is asked, the area shall immediately keep each object whose personal space's circle comes within fA of
-/// the location's position, measured in x and y alone, the bound kept. [`Vec2::WithinRadius` 0x004EB340 at 0x00671101; the space slot 0x9C at 0x006711AC, `CCCreature::PersonalSpace` 0x006A21A0]
+/// the location's position, measured in x and y alone, the bound kept. [`Vec2::WithinRadius` 0x004EB340 at 0x00671101;
+/// the space slot 0x9C at 0x006711AC, `CCCreature::PersonalSpace` 0x006A21A0]
 #[test]
 fn a_sphere_keeps_what_its_radius_and_the_objects_space_reach() {
     struct Case {
@@ -319,8 +320,8 @@ fn a_cone_of_a_width_outside_0_to_180_keeps_nothing() {
     }
 }
 
-/// When a cone is asked, the area shall immediately keep no object whose personal space's circle is not within fB of the
-/// apex on the ground, the bound kept. [`Geometry::InCone2D` 0x004EB3B0: the reach at 0x004EB3F9]
+/// When a cone is asked, the area shall immediately keep no object whose personal space's circle is not within fB of
+/// the apex on the ground, the bound kept. [`Geometry::InCone2D` 0x004EB3B0: the reach at 0x004EB3F9]
 #[test]
 fn a_cone_reaches_its_length_and_the_objects_space() {
     struct Case {
@@ -503,9 +504,9 @@ fn a_cone_keeps_a_centre_between_its_edges_along_the_locations_bearing() {
 }
 
 /// If an object's centre is not strictly between a cone's edges, then the area shall immediately keep it only if its
-/// circle holds an edge's end strictly inside or meets the edge within its radius. [`InCone2D` 0x004EB3B0 at 0x004EB531,
-/// 0x004EB54B; `SegmentMeetsCircle` 0x004EB240: `<` at 0x004EB2C1, 0x004EB2D4, the foot 0x004EB30A; `FootOnSegment`
-/// 0x004EAF10]
+/// circle holds an edge's end strictly inside or meets the edge within its radius. [`InCone2D` 0x004EB3B0 at
+/// 0x004EB531, 0x004EB54B; `SegmentMeetsCircle` 0x004EB240: `<` at 0x004EB2C1, 0x004EB2D4, the foot 0x004EB30A;
+/// `FootOnSegment` 0x004EAF10]
 #[test]
 fn a_cone_keeps_an_object_outside_its_edges_only_by_its_space_meeting_one() {
     struct Case {
@@ -662,8 +663,8 @@ fn a_cone_reads_an_objects_height_only_when_infinite() {
     }
 }
 
-/// If the shape asked is neither a sphere nor a cone, then the area shall immediately keep nothing. [`FilterOrGetObjectsInShape`
-/// 0x00670EB0, the shape's test at 0x00671101]
+/// If the shape asked is neither a sphere nor a cone, then the area shall immediately keep nothing.
+/// [`FilterOrGetObjectsInShape` 0x00670EB0, the shape's test at 0x00671101]
 #[test]
 fn a_shape_neither_sphere_nor_cone_keeps_nothing() {
     for shape in [0, 3] {

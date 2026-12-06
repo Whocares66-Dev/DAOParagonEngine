@@ -2,16 +2,18 @@
 //!
 //! What was taken from where (DAOLib dev/COMBAT.md, "GM_DEAD", lib-agent-2's reading of GameModeDead; the movie's
 //! ActionScript, FFDec export of the install's deathscreen.gfx):
-//! - The scripts put the game in GM_DEAD (player_core on the last member's death, SetDeathHint first; ShowDeathScreen sets
-//!   CapturedOnDeath and the mode). Entering it rebuilds the save list and shows the scene with `GUIDeath.DeathHint`, the
-//!   StrRef of SetDeathHint's row in its table (205 `deathhints`, or 272 `deathhintsrandom`); leaving it hides it. Saving is
-//!   off in the mode; the world is not paused (perception stops, the rest goes on).
-//! - The movie reads `Party.CapturedOnDeath` (the captured page, its OK) and counts `SaveLoad.SaveFileList` (Load last save
-//!   and Load game are disabled with none). Load last save sends `SaveLoad.ResumeGame`; Load game hides the movie's
-//!   contents and pushes SaveLoad in load mode over it; Quit sends `GameModeController.ShutDownToStartMenuMessage`;
-//!   captured's OK sends `GameModeController.DeathResurrectPartyMessage`, which queues EVENT_TYPE_DEATH_RES_PARTY (61) to
-//!   the module with the controlled creature as object 0 (module_core resurrects the party and goes back to explore). The rules (that
-//!   message, saving being off in the mode) are paragon-core's `screens`; `CapturedOnDeath` is never cleared by the engine.
+//! - The scripts put the game in GM_DEAD (player_core on the last member's death, SetDeathHint first; ShowDeathScreen
+//!   sets CapturedOnDeath and the mode). Entering it rebuilds the save list and shows the scene with
+//!   `GUIDeath.DeathHint`, the StrRef of SetDeathHint's row in its table (205 `deathhints`, or 272 `deathhintsrandom`);
+//!   leaving it hides it. Saving is off in the mode; the world is not paused (perception stops, the rest goes on).
+//! - The movie reads `Party.CapturedOnDeath` (the captured page, its OK) and counts `SaveLoad.SaveFileList` (Load last
+//!   save and Load game are disabled with none). Load last save sends `SaveLoad.ResumeGame`; Load game hides the
+//!   movie's contents and pushes SaveLoad in load mode over it; Quit sends
+//!   `GameModeController.ShutDownToStartMenuMessage`; captured's OK sends
+//!   `GameModeController.DeathResurrectPartyMessage`, which queues EVENT_TYPE_DEATH_RES_PARTY (61) to the module with
+//!   the controlled creature as object 0 (module_core resurrects the party and goes back to explore). The rules (that
+//!   message, saving being off in the mode) are paragon-core's `screens`; `CapturedOnDeath` is never cleared by the
+//!   engine.
 //!
 //! The load screen shows the movie's contents again as it closes (SaveLoad's own `InvokeCallbackMessage DeathScreen
 //! DeathScreen.ShowContents`, seen in play).
@@ -26,8 +28,8 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
 
-/// What the screen reads, kept in the tree while the mode lasts; the save list made for the load as the mode is entered.
-/// Read over the rules; whether the mode was left this frame is answered for [`leave`], which writes it.
+/// What the screen reads, kept in the tree while the mode lasts; the save list made for the load as the mode is
+/// entered. Read over the rules; whether the mode was left this frame is answered for [`leave`], which writes it.
 pub(crate) fn tell(
     tree: Res<SharedTree>,
     world: &World,

@@ -4,8 +4,8 @@
 //!
 //! Sources: the game's files (3,708 copies of `.cut` in the install's readable archives, every one GFF `V4.0` of type
 //! `CUT ` `V1.0`, and the 32,288 `CUT` structs the lines of the 1,718 conversations hold); DAOLib's reading
-//! (`src/dao/core/Cutscene.cpp`, `Cutscene.h` at daa5266); and the exe's own constructors, which this follows where they
-//! differ: `CutscenePlayer::Load` (0x007E1910), `EC::Cutscene::Actor::Actor` (0x007DFC60), `Actor::Action::Action`
+//! (`src/dao/core/Cutscene.cpp`, `Cutscene.h` at daa5266); and the exe's own constructors, which this follows where
+//! they differ: `CutscenePlayer::Load` (0x007E1910), `EC::Cutscene::Actor::Actor` (0x007DFC60), `Actor::Action::Action`
 //! (0x007DA530), the action constructors `Actor::CreateAction` (0x007DDAA0) picks between, and `Curve::Curve`
 //! (0x007D2350) (DAODecomp `src/Conversation/Cutscene.cpp`, `CutscenePlayer.cpp`), named at each field.
 //!
@@ -38,11 +38,11 @@
 //! | 5200 | its actors | list of ACTR | none |
 //!
 //! An actor (ACTR, `Actor::Actor` 0x007DFC60): Name (2), its id (5201, U32), model (5202), creature template (5208),
-//! mapping tag (5216) and whether the mapping is required (5220, U8), the actor its camera aims at (5209, S32), its pose
-//! (5211, S32) and the pose's speed (5212, F32), humanoid (5213, U8), transition delay (5218, F32) and previous pose
-//! (5219, S32), its origin and final placement (5214, 5215, 5221, 5222), its inventory mask (5217, U8), master (5223,
-//! U8), LOD (5224, S32), ambient pattern (5225, S32), scale (5226, F32), the actor it is a crust of (5640, S32) and its
-//! actions (5206, a generic list by reference).
+//! mapping tag (5216) and whether the mapping is required (5220, U8), the actor its camera aims at (5209, S32), its
+//! pose (5211, S32) and the pose's speed (5212, F32), humanoid (5213, U8), transition delay (5218, F32) and previous
+//! pose (5219, S32), its origin and final placement (5214, 5215, 5221, 5222), its inventory mask (5217, U8), master
+//! (5223, U8), LOD (5224, S32), ambient pattern (5225, S32), scale (5226, F32), the actor it is a crust of (5640, S32)
+//! and its actions (5206, a generic list by reference).
 //!
 //! An action (`Action::Action` 0x007DA530): its type (5300, U8, the `CutsceneActionType` the exe makes its class by),
 //! start and stop (5301, 5302, F32, seconds on the cutscene's clock; a stop of 1e10 is its end), category (5304, U8)
@@ -279,8 +279,8 @@ pub struct Cutscene {
     pub shadow_radius: f32,
     /// CutsceneLightOcclusion (5021): whether the sun's shade falls under figures while it plays.
     pub light_occlusion: bool,
-    /// CutsceneLodCurves (5011): the player's LOD position by time, x, y and z in the frame below (the exe reads them as
-    /// such only where there are three, `ReadAreaTagAndLodPosition` 0x007D2E70).
+    /// CutsceneLodCurves (5011): the player's LOD position by time, x, y and z in the frame below (the exe reads them
+    /// as such only where there are three, `ReadAreaTagAndLodPosition` 0x007D2E70).
     pub lod_curves: Vec<Curve>,
     /// 5014: the LOD curves' frame's position.
     pub lod_origin_position: [f32; 3],
@@ -1569,8 +1569,8 @@ mod tests {
         );
     }
 
-    /// `CutscenePlayer::Load` (0x007E1910) reads field 5012's byte with `SETNZ` (0x007E20DB): any byte but 0 shall fire the
-    /// clips' events, not 1 alone, and a byte of 0 shall clear the flag the constructor set (0x007E20D0).
+    /// `CutscenePlayer::Load` (0x007E1910) reads field 5012's byte with `SETNZ` (0x007E20DB): any byte but 0 shall fire
+    /// the clips' events, not 1 alone, and a byte of 0 shall clear the flag the constructor set (0x007E20D0).
     #[test]
     fn the_clip_events_byte_fires_for_any_byte_but_0() {
         for (byte, fires) in [(0, false), (1, true), (2, true), (255, true)] {
@@ -1584,9 +1584,9 @@ mod tests {
 
     /// A field the file lacks shall be what the exe's constructors take: 30 frames a second and a shadow radius of 30,
     /// an area required, clip events and the area's effects on (`CutscenePlayer::Load` 0x007E1910); an actor's pose,
-    /// previous pose, camera and crust targets none, its ambient pattern -1, pose speed and scale 1, humanoid set, every
-    /// inventory slot kept and its orientations the identity (`Actor::Actor` 0x007DFC60); an action's category 0xFF
-    /// (`Action::Action` 0x007DA530) and a look's speed 1 (`ActionHeadtracking` 0x007DA820).
+    /// previous pose, camera and crust targets none, its ambient pattern -1, pose speed and scale 1, humanoid set,
+    /// every inventory slot kept and its orientations the identity (`Actor::Actor` 0x007DFC60); an action's category
+    /// 0xFF (`Action::Action` 0x007DA530) and a look's speed 1 (`ActionHeadtracking` 0x007DA820).
     #[test]
     fn a_field_the_file_lacks_is_the_constructors_default() {
         let mut b = Builder::new(*b"CUT ", *b"V1.0");

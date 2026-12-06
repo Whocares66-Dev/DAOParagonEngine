@@ -1,8 +1,8 @@
 //! An item as the interface's movies read it: its name, icon and texts from its template (`.uti`) and its base item
 //! (bitm_base), with the item's own values from the world, each template and base item read once.
 //!
-//! The views are what `CCItem::RegisterDataTree` (0x007546F0) publishes of an item for the inventory, store, crafting and
-//! quickbar movies; the app hands them to the movies' data tree.
+//! The views are what `CCItem::RegisterDataTree` (0x007546F0) publishes of an item for the inventory, store, crafting
+//! and quickbar movies; the app hands them to the movies' data tree.
 
 use crate::tables::Tables;
 use crate::talk_tables::Talks;
@@ -130,8 +130,8 @@ impl ItemCache {
     }
 }
 
-/// An item as the inventory movie reads it: its name from its template (`.uti`: Name), else its base item's (bitm_base's
-/// NameStrRef); its icon as [`icon_of`] says.
+/// An item as the inventory movie reads it: its name from its template (`.uti`: Name), else its base item's
+/// (bitm_base's NameStrRef); its icon as [`icon_of`] says.
 pub fn item_view(
     w: &paragon_core::world::World,
     install: &daolib_sys::Index,

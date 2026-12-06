@@ -1,4 +1,5 @@
-//! An object's own fields as scripts and the engine read them: the area it names, its name's string reference, its group.
+//! An object's own fields as scripts and the engine read them: the area it names, its name's string reference, its
+//! group.
 
 use super::*;
 use crate::scripting::value::OBJECT_INVALID;
@@ -30,8 +31,9 @@ fn get_area_answers_the_objects_area_id_as_held() {
     }
 }
 
-/// When a script asks GetArea of a world map or a pin, the object shall immediately answer OBJECT_INVALID, though either
-/// is held in an area. [`GETAREA` 0x00655000: `CClientExoApp::GetObjectById` 0x005D5BE0 null for them, -1 pushed]
+/// When a script asks GetArea of a world map or a pin, the object shall immediately answer OBJECT_INVALID, though
+/// either is held in an area. [`GETAREA` 0x00655000: `CClientExoApp::GetObjectById` 0x005D5BE0 null for them, -1
+/// pushed]
 #[test]
 fn get_area_of_a_map_or_a_pin_is_no_area() {
     let (mut w, a) = world();
@@ -86,8 +88,8 @@ fn get_name_strref_answers_the_reference_set_loc_name_gave() {
     }
 }
 
-/// If GetNameStrRef's cell is no object, then the object shall immediately fail the script. [`GETNAMESTRREF` 0x00669370:
-/// `StackPopObject`'s `JNZ` at 0x00669386 not taken, -639 at 0x00669388]
+/// If GetNameStrRef's cell is no object, then the object shall immediately fail the script. [`GETNAMESTRREF`
+/// 0x00669370: `StackPopObject`'s `JNZ` at 0x00669386 not taken, -639 at 0x00669388]
 #[test]
 fn get_name_strref_of_a_cell_that_is_no_object_fails_the_script() {
     let (mut w, _) = world();
@@ -96,8 +98,9 @@ fn get_name_strref_of_a_cell_that_is_no_object_fails_the_script() {
     }
 }
 
-/// When an object is made with no GroupId of its own, the object shall hold group -1, so it is hostile to no group and no
-/// group to it. [`CCObject::CCObject` 0x00699670 +0x3C0, kept where `CCObject::ReadFields` 0x0069AAD0 finds no GroupId]
+/// When an object is made with no GroupId of its own, the object shall hold group -1, so it is hostile to no group and
+/// no group to it. [`CCObject::CCObject` 0x00699670 +0x3C0, kept where `CCObject::ReadFields` 0x0069AAD0 finds no
+/// GroupId]
 #[test]
 fn an_object_without_a_group_is_of_group_minus_one() {
     let (mut w, a) = world();

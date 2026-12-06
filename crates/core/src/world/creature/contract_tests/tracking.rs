@@ -151,8 +151,8 @@ fn the_tracking_range_is_rounded_to_a_float_once() {
     assert_eq!(survival(&w).range.to_bits(), ROUNDED_ONCE);
 }
 
-/// A script command run by `caller` with [`tables`] at hand, as the game always has them: the party's tracking reads them
-/// at each working out (`UpdateSurvival` 0x00631F30, 0x006320F2..0x006321B3).
+/// A script command run by `caller` with [`tables`] at hand, as the game always has them: the party's tracking reads
+/// them at each working out (`UpdateSurvival` 0x00631F30, 0x006320F2..0x006321B3).
 fn call_with_tables(w: &mut World, caller: u32, command: u16, args: &[Value]) {
     let data = tables(None);
     let (ran, _) = crate::test_support::call_with_data(w, Some(&data), caller, command, args, args.len() as u8);

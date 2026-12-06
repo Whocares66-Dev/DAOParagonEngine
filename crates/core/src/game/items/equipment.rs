@@ -932,16 +932,17 @@ fn keeps_style_on_unequip(world: &World, tables: &dyn Data, creature: u32) -> bo
 /// the live slot holds left there.
 /// False where the creature or the item is not (the callers' lookups), or the slot does not take the item.
 ///
-/// The order is `CCCreature::Equip`'s (0x006BC7F0), under the global flags 0x52 for the whole call (no inventory events,
-/// no backpack limit, no new mark):
+/// The order is `CCCreature::Equip`'s (0x006BC7F0), under the global flags 0x52 for the whole call (no inventory
+/// events, no backpack limit, no new mark):
 /// 1. the ammunition step, before anything asks whether the slot takes the item (0x006BC863..0x006BC957): ammunition
 ///    that is not made destroys the set's made ammunition (`DestroyMadeAmmo` 0x006A5CD0), and a main hand item whose
-///    bitm_base `Ammo` (0xE6203B7E) is 0 or another base item is unequipped (`CCCreature::Unequip` 0x006B7690), then the
-///    off hand, read before it;
-/// 2. the move (0x006BC995): its slot chosen, refused or taken; an item already there is a move done with nothing moved;
+///    bitm_base `Ammo` (0xE6203B7E) is 0 or another base item is unequipped (`CCCreature::Unequip` 0x006B7690), then
+///    the off hand, read before it;
+/// 2. the move (0x006BC995): its slot chosen, refused or taken; an item already there is a move done with nothing
+///    moved;
 /// 3. after a move done (0x006BCA49), a melee weapon, shield or staff (bitm_base `Type` 2, 3, 5) unequips the set's
-///    RANGEDAMMO unless it is made (0x006BCAB8..0x006BCB1C), after the new item's EQUIP; then, for a member of the active
-///    party, the tutorial control's `SendEvent(0x42F, slot)` (0x006BCB41..0x006BCBA4);
+///    RANGEDAMMO unless it is made (0x006BCAB8..0x006BCB1C), after the new item's EQUIP; then, for a member of the
+///    active party, the tutorial control's `SendEvent(0x42F, slot)` (0x006BCB41..0x006BCBA4);
 /// 4. moved or not, the stats' `UpdateQuickbarUsable` (0x0071D4A0).
 pub fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32) -> bool {
     if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
@@ -1006,11 +1007,11 @@ fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32
         (slot, set)
     };
     // `Equipment::AddAt` (0x00797AA0) hands an add whose set is not the active one to that set's own storage
-    // (0x00797B20..0x00797B63), and an `EquipmentSet` has the three weapon slots alone (its constructor 0x0080D390): for any
-    // other slot its lookup answers no item (`SlotItemLocation::GetItemAt` 0x007F5170, the slot not below its slot count)
-    // and its placement writes nothing (`SlotItemLocation::SetItemAt` 0x007F5200, the slot not in its map). So such a
-    // move is never one already there (`Equipment::SameKey` 0x007973A0: the sets differ), puts nothing out of the live
-    // slot, and leaves the item out of its old place and in no slot, the move done.
+    // (0x00797B20..0x00797B63), and an `EquipmentSet` has the three weapon slots alone (its constructor 0x0080D390):
+    // for any other slot its lookup answers no item (`SlotItemLocation::GetItemAt` 0x007F5170, the slot not below its
+    // slot count) and its placement writes nothing (`SlotItemLocation::SetItemAt` 0x007F5200, the slot not in its map).
+    // So such a move is never one already there (`Equipment::SameKey` 0x007973A0: the sets differ), puts nothing out of
+    // the live slot, and leaves the item out of its old place and in no slot, the move done.
     let no_slot = set != active && !WEAPON_SLOTS.contains(&slot);
     // Already there: the move is done with nothing moved (0x00762A62).
     if !no_slot && in_slot(game.world, creature, slot, set) == Some(item) {
@@ -1055,11 +1056,11 @@ fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32
         i.owner = creature;
     }
     if in_active {
-        // `CCCreature::OnItemEquipped` (0x006C16E0), which the equipment's add runs for the active set alone (0x00797D10),
-        // the item already in its slot: a two-handed item has whatever the active set's off hand holds unequipped
-        // (`CCCreature::Unequip` 0x006B7690, CALL at 0x006C174E), whatever slot it went to; then an item put in the off hand
-        // has the active set's main hand unequipped where that is two-handed (CALL at 0x006C1798), read after the first.
-        // A stowed set's item runs no on-equip, so nothing in that set is unequipped.
+        // `CCCreature::OnItemEquipped` (0x006C16E0), which the equipment's add runs for the active set alone
+        // (0x00797D10), the item already in its slot: a two-handed item has whatever the active set's off hand holds
+        // unequipped (`CCCreature::Unequip` 0x006B7690, CALL at 0x006C174E), whatever slot it went to; then an item put
+        // in the off hand has the active set's main hand unequipped where that is two-handed (CALL at 0x006C1798), read
+        // after the first. A stowed set's item runs no on-equip, so nothing in that set is unequipped.
         if two_handed(game.world, game.tables(), item)
             && let Some(off) = in_slot(game.world, creature, SLOT_OFFHAND, active)
         {
@@ -1071,8 +1072,8 @@ fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32
         {
             unequip(game, creature, main); // CALL 0x006C1798
         }
-        // The item's stats and properties, outside a load (+0xC58 is 0: 0x006C17E4, 0x006C17ED); the rest of the on-equip,
-        // from the appearance's slot (0x006C1801) to EQUIP, is [`Self::equip_event`]'s.
+        // The item's stats and properties, outside a load (+0xC58 is 0: 0x006C17E4, 0x006C17ED); the rest of the
+        // on-equip, from the appearance's slot (0x006C1801) to EQUIP, is [`Self::equip_event`]'s.
         add_stats(game, creature, item);
         equip_event(game, EVENT_EQUIP, creature, item, slot);
     }
@@ -1081,13 +1082,13 @@ fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32
     Some(slot)
 }
 
-/// The occupant's merge of `ItemLocation::Add` (0x00762240), which an equip is: unless the flags hold 0x1 (0x0076231D), an
-/// arriving item that stacks onto what the slot holds (`CanStack` 0x0076232E, `MergeStack` 0x0076233E), arrows equipped
-/// onto the same arrows, merges into it, and the move is done. Merged whole, the arriving item is destroyed (its slot
-/// 0x198 at 0x00762354); merged in part, the rest goes on the move's list of items put out (0x007623E1), which `Equip`
-/// moves into the backpack (0x006BCA5D, under the call's 0x10). Either way the equipment's hook is told of the stack with
-/// the record's merged byte set (0x0076235D, 0x007623D9), so it runs no on-equip (0x00797D4A: the stack is worn already)
-/// and only its ammunition step. Whether the item merged.
+/// The occupant's merge of `ItemLocation::Add` (0x00762240), which an equip is: unless the flags hold 0x1 (0x0076231D),
+/// an arriving item that stacks onto what the slot holds (`CanStack` 0x0076232E, `MergeStack` 0x0076233E), arrows
+/// equipped onto the same arrows, merges into it, and the move is done. Merged whole, the arriving item is destroyed
+/// (its slot 0x198 at 0x00762354); merged in part, the rest goes on the move's list of items put out (0x007623E1),
+/// which `Equip` moves into the backpack (0x006BCA5D, under the call's 0x10). Either way the equipment's hook is told
+/// of the stack with the record's merged byte set (0x0076235D, 0x007623D9), so it runs no on-equip (0x00797D4A: the
+/// stack is worn already) and only its ammunition step. Whether the item merged.
 fn merged_into_occupant(game: &mut Game<'_>, creature: u32, item: u32, occupant: u32, set: i32) -> bool {
     if game.world.inventory_flags & NO_MERGE != 0 {
         return false;
@@ -1117,8 +1118,8 @@ fn merged_into_occupant(game: &mut Game<'_>, creature: u32, item: u32, occupant:
 ///   0x007611A0) leaves it
 ///   where it was, the move not done.
 ///
-/// After a move done (0x006B7797): ammunition (bitm_base `Type` 7) with a main hand in the set whose `Ammo` is not 0 has
-/// ammunition made (`MakeAmmunition` 0x006A0750, 0x006B7813); then, for a member of the active party, the tutorial
+/// After a move done (0x006B7797): ammunition (bitm_base `Type` 7) with a main hand in the set whose `Ammo` is not 0
+/// has ammunition made (`MakeAmmunition` 0x006A0750, 0x006B7813); then, for a member of the active party, the tutorial
 /// control's `SendEvent(0x42E, slot)` (0x006B782C..0x006B788D). Done or not, the stats' `UpdateQuickbarUsable`
 /// (0x0071D4A0). Whether the move was done.
 pub fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
@@ -1172,8 +1173,9 @@ pub fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
     })
 }
 
-/// An item the move into a slot puts out (`ItemLocation::MoveItemTo`'s displaced list, 0x006BCA5D): out of its slot into its wearer's backpack, its stats off and UNEQUIP at once; made
-/// ammunition is destroyed. Not `CCCreature::Unequip`: no ammunition made, no tutorial event.
+/// An item the move into a slot puts out (`ItemLocation::MoveItemTo`'s displaced list, 0x006BCA5D): out of its slot
+/// into its wearer's backpack, its stats off and UNEQUIP at once; made ammunition is destroyed. Not
+/// `CCCreature::Unequip`: no ammunition made, no tutorial event.
 fn displace(game: &mut Game<'_>, item: u32) {
     if is_made(game.world, item) {
         inventory::remove_and_destroy(game, item);
@@ -1222,9 +1224,10 @@ fn switch_sets(game: &mut Game<'_>, creature: u32, next: i32) {
         else {
             continue;
         };
-        // `CCCreature::Equip` (CALL 0x007979E4) with the set -1 the storage's iterator gives (0x007F4E70). Where it answers 0 (the
-        // creature cannot use the item in the slot) the item goes to the creature's backpack under the flags |= 0x10
-        // (`MoveItemToSlot` 0x00762C40, CALL 0x00797A1F after the flags' OR at 0x007979EB, put back after).
+        // `CCCreature::Equip` (CALL 0x007979E4) with the set -1 the storage's iterator gives (0x007F4E70). Where it
+        // answers 0 (the creature cannot use the item in the slot) the item goes to the creature's backpack under the
+        // flags |= 0x10 (`MoveItemToSlot` 0x00762C40, CALL 0x00797A1F after the flags' OR at 0x007979EB, put back
+        // after).
         let equipped = equip(game, creature, item, slot, -1); // CALL 0x007979E4
         if !equipped {
             inventory::with_flags(game, NO_CAN_ADD, |game| inventory::move_into(game, item, creature)); // CALL 0x00797A1F
@@ -1267,8 +1270,8 @@ pub(crate) fn ammunition(world: &World, creature: u32) -> Option<u32> {
 }
 
 /// The base item of the ammunition in `creature`'s ranged slot of its active set (the slot 2 item's +0x464, which
-/// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60 stores in its projectile's +0x4B0 at 0x006B709A); 0 with none, the
-/// constructor's.
+/// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60 stores in its projectile's +0x4B0 at 0x006B709A); 0 with none,
+/// the constructor's.
 pub(crate) fn ammunition_base_item(world: &World, creature: u32) -> i32 {
     ammunition(world, creature)
         .and_then(|ammo| world.item(ammo))

@@ -1,5 +1,6 @@
-//! What a change of a creature's appearance does: `SetAppearance` (LOD class, stuck projectiles, visuals stopped) and the
-//! model's rebuild `BuildModel` (sound set, effects applied again), and what a worn item's material does to the appearance.
+//! What a change of a creature's appearance does: `SetAppearance` (LOD class, stuck projectiles, visuals stopped) and
+//! the model's rebuild `BuildModel` (sound set, effects applied again), and what a worn item's material does to the
+//! appearance.
 
 use super::*;
 use crate::animation::character::slot_of_inventory_slot;
@@ -22,8 +23,8 @@ const VISUAL_ROW: i32 = 77;
 /// The id of the visual effect [`shown_visual`] puts on a creature.
 const VISUAL_EFFECT_ID: i32 = 1;
 
-/// The LOD class a change files the creature under: filed (class 1) or left as it was; whether the projectiles stuck in the
-/// creature go.
+/// The LOD class a change files the creature under: filed (class 1) or left as it was; whether the projectiles stuck in
+/// the creature go.
 struct Appearance {
     case: &'static str,
     change: Change,
@@ -55,8 +56,8 @@ const APPEARANCES: [Appearance; 6] = [
 ];
 
 /// When a script changes a creature's appearance row, gender, race or a worn item's material, the creature shall
-/// immediately file itself under LOD class 1; the same row and a heraldry do not. [`CCCreature::SetAppearance` 0x006C1400
-/// at 0x006C1551, 0x006C1492; `SetAppearanceType` 0x00674C80; `SetCreatureRacialType` at 0x0065A67E;
+/// immediately file itself under LOD class 1; the same row and a heraldry do not. [`CCCreature::SetAppearance`
+/// 0x006C1400 at 0x006C1551, 0x006C1492; `SetAppearanceType` 0x00674C80; `SetCreatureRacialType` at 0x0065A67E;
 /// `SetItemMaterialType` 0x00756629]
 #[test]
 fn a_change_of_appearance_files_the_creature_under_lod_class_1() {
@@ -190,9 +191,9 @@ const VISUALS: [Visuals; 2] = [
     visuals("loading", Mode::Loading, STAYS_STOPPED),
 ];
 
-/// When a script changes a creature's appearance row, the creature shall immediately stop the visuals of its effects, the
-/// effects kept listed and valid. [`CCCreature::SetAppearance` 0x006C1400 at 0x006C15B9; `RemoveVisualEffects` 0x006A9460
-/// over `StopAllEffectVisuals` 0x007A0750]
+/// When a script changes a creature's appearance row, the creature shall immediately stop the visuals of its effects,
+/// the effects kept listed and valid. [`CCCreature::SetAppearance` 0x006C1400 at 0x006C15B9; `RemoveVisualEffects`
+/// 0x006A9460 over `StopAllEffectVisuals` 0x007A0750]
 #[test]
 fn a_change_of_appearance_stops_the_creatures_effect_visuals() {
     for Visuals { case, mode, .. } in VISUALS {
@@ -260,8 +261,8 @@ const SOUNDS: [(&str, Change, &str); 5] = [
 ];
 
 /// When a changed appearance is built at the row the creature was made with, the creature shall immediately take its
-/// default sound set again; an unchanged rebuild keeps the script's. [`CCCreature::BuildModel` 0x006BDC70 at 0x006BE008,
-/// 0x006BE01C..0x006BE02C; `SetAppearance` 0x006C1400 at 0x006C147F]
+/// default sound set again; an unchanged rebuild keeps the script's. [`CCCreature::BuildModel` 0x006BDC70 at
+/// 0x006BE008, 0x006BE01C..0x006BE02C; `SetAppearance` 0x006C1400 at 0x006C147F]
 #[test]
 fn a_changed_appearance_takes_the_default_sound_set_again_and_an_unchanged_one_does_not() {
     for (case, change, want) in SOUNDS {
@@ -323,8 +324,8 @@ fn a_heraldry_change_applies_the_hand_items_effects_again() {
     assert_eq!(shown, [sword]);
 }
 
-/// When a worn item in an appearance slot gets a new material, the creature shall immediately recheck whether its weapons
-/// are drawn, forced. [`SetItemMaterialType` 0x00756540 at 0x00756634]
+/// When a worn item in an appearance slot gets a new material, the creature shall immediately recheck whether its
+/// weapons are drawn, forced. [`SetItemMaterialType` 0x00756540 at 0x00756634]
 #[test]
 fn a_new_material_rechecks_the_weapons_drawn_for_an_appearance_slot() {
     let mut g = Bench::new();
@@ -352,8 +353,8 @@ const NO_APPEARANCE_SLOT: i32 = 3;
 /// A material of the tables the item given is made of.
 const OTHER_MATERIAL: i32 = 5;
 
-/// When an item in a slot that maps to no appearance slot gets a new material, the creature shall leave its appearance as
-/// it is and recheck no weapons drawn. [`SetItemMaterialType` 0x00756540 at 0x0075660A;
+/// When an item in a slot that maps to no appearance slot gets a new material, the creature shall leave its appearance
+/// as it is and recheck no weapons drawn. [`SetItemMaterialType` 0x00756540 at 0x0075660A;
 /// `CAppearance::SlotOfInventorySlot` 0x007480D0]
 #[test]
 fn a_new_material_of_an_item_with_no_appearance_slot_leaves_the_appearance() {

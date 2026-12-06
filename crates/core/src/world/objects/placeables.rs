@@ -22,9 +22,9 @@ use crate::world::objects::script_commands;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    /// `CCPlaceable::RefreshActionLabels` (0x0074C760): the two texts the pointer shows for the actions its state offers
-    /// (`GetAction` 0 and 1), kept in the placeable's strings as `action_label` and `action_label_2`. Each is the
-    /// text of its row of placeable_interactions (table 100): the `StrRef` (the `DisabledStrRef` for the first when
+    /// `CCPlaceable::RefreshActionLabels` (0x0074C760): the two texts the pointer shows for the actions its state
+    /// offers (`GetAction` 0 and 1), kept in the placeable's strings as `action_label` and `action_label_2`. Each is
+    /// the text of its row of placeable_interactions (table 100): the `StrRef` (the `DisabledStrRef` for the first when
     /// `enabled` is clear) when that is set, else "?" and the row's `Label` (`DisabledLabel` likewise); an action of 0
     /// leaves its label empty. The second always reads the enabled columns. Nothing happens without the rules.
     pub fn refresh_action_labels(&mut self, o: u32, enabled: bool) {
@@ -54,21 +54,22 @@ impl Functions<'_> {
         }
     }
 
-    /// `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back (`OnModelReadyCallback` 0x007520E0) with
-    /// whether it failed: a failed one does nothing. Else the model is placed at the placeable's place (+0x120, 0x00752007) and
-    /// turned by its loaded quaternion (+0x140, 0x00752015, [`crate::world::state::object::place::Place::rotation`]) and given its type's
-    /// `BlendTree` (placeable_types, hash 0x70F463FA, AnimBase slot 0x8C at 0x00752068): the host's drawing. Then the stored
-    /// state is applied again with the instant flag (0x00752076, [`Functions::for_script_set_placeable_state`]), the use
-    /// points are collected (`CollectNodePoints` 0x00751EA0 at 0x0075207D, [`Functions::collect_node_points`]), the activity
-    /// is set to what `IsActive` answers (slot 0x140 at 0x00752096, `CCPlaceable::SetActive` 0x0074F200:
-    /// `CCObject::SetActive` 0x00698CD0, [`crate::world::objects::script_commands::set_active`], which clears a deactivation pending and so
-    /// leaves such a placeable inactive, then the walk patch) and the top height stored (+0x6C8,
-    /// `GetModelTopHeight` 0x0074CC80, which [`super::get_height`] answers from the model's being made). The model-ready byte
-    /// +0x6D4 it sets is read by nothing but the copy (0x007525A4).
+    /// `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back (`OnModelReadyCallback` 0x007520E0)
+    /// with whether it failed: a failed one does nothing. Else the model is placed at the placeable's place (+0x120,
+    /// 0x00752007) and turned by its loaded quaternion (+0x140, 0x00752015,
+    /// [`crate::world::state::object::place::Place::rotation`]) and given its type's `BlendTree` (placeable_types, hash
+    /// 0x70F463FA, AnimBase slot 0x8C at 0x00752068): the host's drawing. Then the stored state is applied again with
+    /// the instant flag (0x00752076, [`Functions::for_script_set_placeable_state`]), the use points are collected
+    /// (`CollectNodePoints` 0x00751EA0 at 0x0075207D, [`Functions::collect_node_points`]), the activity is set to what
+    /// `IsActive` answers (slot 0x140 at 0x00752096, `CCPlaceable::SetActive` 0x0074F200: `CCObject::SetActive`
+    /// 0x00698CD0, [`crate::world::objects::script_commands::set_active`], which clears a deactivation pending and so
+    /// leaves such a placeable inactive, then the walk patch) and the top height stored (+0x6C8, `GetModelTopHeight`
+    /// 0x0074CC80, which [`super::get_height`] answers from the model's being made). The model-ready byte +0x6D4 it
+    /// sets is read by nothing but the copy (0x007525A4).
     ///
     /// The model's entry to the scene (`AddToScene` 0x0074F7A0) comes with it: its collision mask taken and its patch
-    /// stamped the first time ([`Functions::add_to_scene_walk_patch`]) before the state is applied and the activity set, so
-    /// an inactive placeable's stamp is lifted again by its `SetActive(0)`; its door collision and fade last.
+    /// stamped the first time ([`Functions::add_to_scene_walk_patch`]) before the state is applied and the activity
+    /// set, so an inactive placeable's stamp is lifted again by its `SetActive(0)`; its door collision and fade last.
     pub fn on_model_ready(&mut self, o: u32, failed: bool) {
         if failed {
             return;
@@ -89,18 +90,18 @@ impl Functions<'_> {
             // 0x00752096: the whole `SetActive`, not the byte alone.
             script_commands::set_active(&mut self.game, o, active);
         }
-        // The model's entry to the scene (`AddToScene` 0x0074F7A0), which the host's drawing makes with its readiness: its
-        // last act is the door's collision and fade (`UpdateDoorCollision(0)`).
+        // The model's entry to the scene (`AddToScene` 0x0074F7A0), which the host's drawing makes with its readiness:
+        // its last act is the door's collision and fade (`UpdateDoorCollision(0)`).
         self.update_door_collision(o, false);
     }
 
-    /// `CCPlaceable::CollectNodePoints` (0x00751EA0), run once as the placeable's model is made (`OnModelReady` 0x00751FB0 at
-    /// 0x0075207D, the model by then placed at +0x120 and turned by +0x140): each use-point node of the model
-    /// (`GetUsePointCount`, the model object's slot 0x128 at 0x00751EF1, then `GetUsePointNode`, slot 0x12C at 0x00751F1F, for
-    /// each index in turn) gives its world translation and w (the node's slot 0x10 at 0x00751F2D,
+    /// `CCPlaceable::CollectNodePoints` (0x00751EA0), run once as the placeable's model is made (`OnModelReady`
+    /// 0x00751FB0 at 0x0075207D, the model by then placed at +0x120 and turned by +0x140): each use-point node of the
+    /// model (`GetUsePointCount`, the model object's slot 0x128 at 0x00751EF1, then `GetUsePointNode`, slot 0x12C at
+    /// 0x00751F1F, for each index in turn) gives its world translation and w (the node's slot 0x10 at 0x00751F2D,
     /// `ObjectNode::UpdateAndGetWorldTranslation` 0x0055DE20: the fourth column of its world matrix), and
-    /// [`node_point`] of that is added to the placeable's list (+0x698, `push_back` at 0x00751F8B). The list is not emptied
-    /// first, so a model made again adds its points after the ones held.
+    /// [`node_point`] of that is added to the placeable's list (+0x698, `push_back` at 0x00751F8B). The list is not
+    /// emptied first, so a model made again adds its points after the ones held.
     ///
     /// The nodes are the host's ([`crate::world::game::Data::use_points`], in the model's frame), put through the
     /// placement the model was just given: the placeable's place and loaded quaternion.
@@ -134,20 +135,21 @@ impl Functions<'_> {
     }
 }
 
-/// HIDDEN_ROGUE, the ability `CCCreature::CanPerformPlaceableAction` (0x006A8860) asks for (0xFB4 = 4020) before a lock may be picked.
+/// HIDDEN_ROGUE, the ability `CCCreature::CanPerformPlaceableAction` (0x006A8860) asks for (0xFB4 = 4020) before a lock
+/// may be picked.
 const HIDDEN_ROGUE: i32 = 0xFB4;
 /// The lock level under which it may be picked (0x006A8860: placeable +0x5E0, signed, below 10000).
 const PICK_LOCK_LIMIT: i32 = 10_000;
 /// `placeable_interactions`' Unlock row (3), the one primary action 0x006A8860 tests (`CMP AX, 3`).
 const ACTION_UNLOCK: i32 = 3;
 
-/// `CCCreature::CanPerformPlaceableAction` (0x006A8860), what the pointer asks of the placeable under it (`GameModeExplore::
-/// GetObjectCursorName` 0x0070CDA0, the controlled `creature`): `action` is the placeable's primary action (`GetAction` 0).
-/// Any action but Unlock is enabled; an Unlock is enabled when the placeable needs no key (+0x5E4 clear) and its lock is
-/// under 10000 and the creature has HIDDEN_ROGUE, else when the key tagged as the placeable's (+0x574) is in the creature's
-/// backpack (`FindByTag` with the tag as it stands, an empty one too, compared with case). It always ends with
-/// `RefreshActionLabels(enabled)` (0x006A88E2), so the placeable's two label texts take the disabled variants while it
-/// cannot be done.
+/// `CCCreature::CanPerformPlaceableAction` (0x006A8860), what the pointer asks of the placeable under it
+/// (`GameModeExplore:: GetObjectCursorName` 0x0070CDA0, the controlled `creature`): `action` is the placeable's primary
+/// action (`GetAction` 0). Any action but Unlock is enabled; an Unlock is enabled when the placeable needs no key
+/// (+0x5E4 clear) and its lock is under 10000 and the creature has HIDDEN_ROGUE, else when the key tagged as the
+/// placeable's (+0x574) is in the creature's backpack (`FindByTag` with the tag as it stands, an empty one too,
+/// compared with case). It always ends with `RefreshActionLabels(enabled)` (0x006A88E2), so the placeable's two label
+/// texts take the disabled variants while it cannot be done.
 pub fn can_perform_placeable_action(
     world: &mut World,
     data: Option<&dyn Data>,
@@ -164,8 +166,8 @@ pub fn can_perform_placeable_action(
 }
 
 fn placeable_action_enabled(world: &World, creature: u32, placeable: u32, action: i32) -> bool {
-    // The primary action is asked of slot 0x100 with 0 (0x006A8875), whatever key is held: the caller (0x0070CDA0) asks this only
-    // when the secondary key is up.
+    // The primary action is asked of slot 0x100 with 0 (0x006A8875), whatever key is held: the caller (0x0070CDA0) asks
+    // this only when the secondary key is up.
     if action != ACTION_UNLOCK {
         return true;
     }
@@ -178,8 +180,8 @@ fn placeable_action_enabled(world: &World, creature: u32, placeable: u32, action
     if open && c.holds(HIDDEN_ROGUE) {
         return true;
     }
-    // `FindByTag` is given the tag as it stands, an empty one too (0x006A88CD): no emptiness filter. Each item's tag (+0xB8) is
-    // compared exactly, with case (`std::operator==` 0x004C0DE0 at 0x00761408, a `wstring::compare`).
+    // `FindByTag` is given the tag as it stands, an empty one too (0x006A88CD): no emptiness filter. Each item's tag
+    // (+0xB8) is compared exactly, with case (`std::operator==` 0x004C0DE0 at 0x00761408, a `wstring::compare`).
     let key = p.map_or("", |h| h.lock.key.name.as_str());
     world
         .backpack(creature)
@@ -187,14 +189,14 @@ fn placeable_action_enabled(world: &World, creature: u32, placeable: u32, action
         .any(|i| world.get(*i).is_some_and(|i| i.tag == key))
 }
 
-/// `CCPlaceable::RefreshActionLabels` 0x0074C760 is [`Functions::refresh_action_labels`], run at the state change (0x0074FBAA), at
-/// the load's end (`FinishLoad` 0x0075298B, which the host's placeable load calls) and by the cursor's rule
-/// ([`can_perform_placeable_action`], 0x006A88E2). `CCPlaceable::OnAnimEventProjectileLoad` 0x00751410 is
+/// `CCPlaceable::RefreshActionLabels` 0x0074C760 is [`Functions::refresh_action_labels`], run at the state change
+/// (0x0074FBAA), at the load's end (`FinishLoad` 0x0075298B, which the host's placeable load calls) and by the cursor's
+/// rule ([`can_perform_placeable_action`], 0x006A88E2). `CCPlaceable::OnAnimEventProjectileLoad` 0x00751410 is
 /// [`Functions::placeable_on_anim_event_projectile_load`].
 ///
 /// The sound a placeable plays when its container panel opens (`CCPlaceable::PlayOpenContainerSound` 0x0074C2B0, which
-/// `GUIInventory::OnShow` 0x00731280 calls on the panel's container): placeable_types' (table 93) `OpenContainerSound` (hash
-/// 0x98094859) at the placeable's appearance row (+0x4F0), when the cell is set. The exe starts it with
+/// `GUIInventory::OnShow` 0x00731280 calls on the panel's container): placeable_types' (table 93) `OpenContainerSound`
+/// (hash 0x98094859) at the placeable's appearance row (+0x4F0), when the cell is set. The exe starts it with
 /// `ForScript_PlaySound` (0x005BC7F0) with no position, no loop and no parameters: a plain 2D event by name.
 pub(crate) fn open_container_sound(data: Option<&dyn Data>, appearance: i32) -> Option<String> {
     data?
@@ -202,16 +204,16 @@ pub(crate) fn open_container_sound(data: Option<&dyn Data>, appearance: i32) -> 
         .filter(|s| !s.is_empty())
 }
 
-/// `GdaTables::AnimTypeHasFlag` (0x005CA610): true where the animation row is not 0 and the Animations table's `Type` column
-/// (worksheet 0, `CRules::GetInt(0, row, 0x12A02374)`) has a bit of the mask; `CCObject::IsAnimationLooping` (0x00695390) asks
-/// it with mask 1 of an object with no animation base.
+/// `GdaTables::AnimTypeHasFlag` (0x005CA610): true where the animation row is not 0 and the Animations table's `Type`
+/// column (worksheet 0, `CRules::GetInt(0, row, 0x12A02374)`) has a bit of the mask; `CCObject::IsAnimationLooping`
+/// (0x00695390) asks it with mask 1 of an object with no animation base.
 pub(crate) fn anim_type_has_flag(data: &dyn Data, row: i32, mask: i32) -> bool {
     row != 0 && data.m2da_int(0, "Type", row, "").is_some_and(|t| t & mask != 0)
 }
 
-/// `CCPlaceable::IsPickable` (slot 0x190, 0x00750ED0): the interactive byte (+0x42C) with its rooms' state (+0x6E4) in view
-/// ([`crate::world::rooms::placeable_room_in_view`]), which the pick asks of a placeable before slot 0x194 ([`super::placeable::is_usable_now`]). An
-/// absent interactive flag reads as interactive.
+/// `CCPlaceable::IsPickable` (slot 0x190, 0x00750ED0): the interactive byte (+0x42C) with its rooms' state (+0x6E4) in
+/// view ([`crate::world::rooms::placeable_room_in_view`]), which the pick asks of a placeable before slot 0x194
+/// ([`super::placeable::is_usable_now`]). An absent interactive flag reads as interactive.
 pub fn is_pickable(
     placeable: Option<&crate::world::objects::placeable::Placeable>,
     standing: &crate::world::state::standing::Standing,
@@ -219,26 +221,28 @@ pub fn is_pickable(
     interact::interactive(standing) && crate::world::rooms::placeable_room_in_view(placeable)
 }
 
-/// A placeable's treasure rank (+0x6BC, `CCPlaceable::ReadFields` 0x00750370 stores the field Rank there at 0x0075099B),
-/// a field of its own and not a creature's rank (+0x4B0, `Profile::rank`).
+/// A placeable's treasure rank (+0x6BC, `CCPlaceable::ReadFields` 0x00750370 stores the field Rank there at
+/// 0x0075099B), a field of its own and not a creature's rank (+0x4B0, `Profile::rank`).
 pub const TREASURE_RANK: &str = "placeable.container.treasure_rank";
 /// A placeable's treasure category (+0x6C0, the field TreasureCategory), a field of its own and not a creature's
 /// (+0xBD0, `Profile::treasure_category`).
 pub const TREASURE_CATEGORY: &str = "placeable.container.treasure_category";
 
-/// A placeable's saved body-bag flag (+0x600, `SetIsBodyBag` 0x0074BD70; SaveToStruct 0x0074D600 writes it as field 0x40D9, non-zero as 1).
+/// A placeable's saved body-bag flag (+0x600, `SetIsBodyBag` 0x0074BD70; SaveToStruct 0x0074D600 writes it as field
+/// 0x40D9, non-zero as 1).
 pub const IS_BODY_BAG: &str = "placeable.container.is_body_bag";
 impl Functions<'_> {
-    /// Part of `CCPlaceable::SetCurrentHealth`: `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73): at health below 1 a placeable with no items is made not interactive
-    /// (`SetObjectInteractive(0)`), and one whose type is removed when dead (`IsRemovedWhenDead` 0x0074D1B0) has its walk patch taken
-    /// out ([`Functions::lift_walk_patch_at_death`]) and its collision off, which the host reads from the health
+    /// Part of `CCPlaceable::SetCurrentHealth`: `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73): at health below
+    /// 1 a placeable with no items is made not interactive (`SetObjectInteractive(0)`), and one whose type is removed
+    /// when dead (`IsRemovedWhenDead` 0x0074D1B0) has its walk patch taken out
+    /// ([`Functions::lift_walk_patch_at_death`]) and its collision off, which the host reads from the health
     /// ([`placeable_shapes`]); then the health is stored. Anything not a placeable keeps the plain value.
     ///
     /// The health is stored last (0x0074E92F), so `ApplyWalkPatch` (0x0074DBA0) tests the health before the call
     /// (0x0074DBC3): a placeable already dead has no patch to take out, one alive loses it.
     ///
-    /// A save's load hands the saved health to it too (`CCPlaceable::LoadFromStruct` 0x0074FE30, `SetCurrentHealth(v, 1)`
-    /// through slot 0x124), before the placeable enters its area: the lift then finds no grid
+    /// A save's load hands the saved health to it too (`CCPlaceable::LoadFromStruct` 0x0074FE30, `SetCurrentHealth(v,
+    /// 1)` through slot 0x124), before the placeable enters its area: the lift then finds no grid
     /// (`World::apply_walk_patch`'s waiting placeable).
     pub fn set_placeable_current_health(&mut self, o: u32, health: i32) {
         let Some(p) = self.game.world.get(o) else { return };
@@ -251,10 +255,11 @@ impl Functions<'_> {
         }
     }
 
-    /// Part of `CCPlaceable::OnItemAdded`: `CCPlaceable::OnItemAdded` (0x0074BE00): after `ItemPossessor::OnItemAdded` (0x00763390: the item's holder noted, INVENTORY_ADDED
-    /// raised, both the caller's `inventory_event`) the placeable is made interactive again (`CCObject::SetObjectInteractive(1)`
-    /// 0x0069BA70: the byte, then its marker by its slot 0x94), so a container that went quiet empty answers to a use once
-    /// it holds something, and shows the marker where its state offers the opening. Nothing for any other possessor.
+    /// Part of `CCPlaceable::OnItemAdded`: `CCPlaceable::OnItemAdded` (0x0074BE00): after `ItemPossessor::OnItemAdded`
+    /// (0x00763390: the item's holder noted, INVENTORY_ADDED raised, both the caller's `inventory_event`) the placeable
+    /// is made interactive again (`CCObject::SetObjectInteractive(1)` 0x0069BA70: the byte, then its marker by its slot
+    /// 0x94), so a container that went quiet empty answers to a use once it holds something, and shows the marker where
+    /// its state offers the opening. Nothing for any other possessor.
     pub(crate) fn placeable_on_item_added(&mut self, to: u32) {
         if self.game.world.get(to).is_some_and(|p| p.kind == ObjectType::Placeable) {
             shimmer::set_object_interactive(&mut self.game, to, true);
@@ -263,19 +268,21 @@ impl Functions<'_> {
 }
 
 impl Functions<'_> {
-    /// `CCPlaceable::OnAnimEventProjectileLoad` (0x00751410), the animation event "Projectile Load" of a placeable that shoots:
-    /// the first item of its inventory, in its order (`ItemIteratorHandle` 0x007641D0, the loop 0x0075146F..0x007514D2), whose
-    /// base item's bitm_base `Projectile` (column 0x15032BB, `CRules::GetInt` on table 6 at 0x007514B8) is not 0 gives the
-    /// projectile: that prj_base row (+0x4A4), the placeable as its owner (+0x4BC), the item's base item (+0x4B0) and its local
-    /// `ITEM_CRUST` (well-known variable 10, `ForScript_GetLocalInt` at 0x007514EB) as its crust (+0x4AC). It is put on the
-    /// placeable's projectile queue (`CCObject::GetProjectileQueue` 0x006984F0, the push at 0x0075156C; no look-at, which is a
-    /// creature's) and added in the placeable's area (`CCObject::GetArea` 0x00695CD0, `AddProjectile` 0x00679EA0 at 0x0075158C;
-    /// `CProjectile::Start` 0x007E8700 takes the controlled creature's where that is none, `Functions::add_projectile`). Its id, none where no item has a
+    /// `CCPlaceable::OnAnimEventProjectileLoad` (0x00751410), the animation event "Projectile Load" of a placeable that
+    /// shoots: the first item of its inventory, in its order (`ItemIteratorHandle` 0x007641D0, the loop
+    /// 0x0075146F..0x007514D2), whose base item's bitm_base `Projectile` (column 0x15032BB, `CRules::GetInt` on table 6
+    /// at 0x007514B8) is not 0 gives the projectile: that prj_base row (+0x4A4), the placeable as its owner (+0x4BC),
+    /// the item's base item (+0x4B0) and its local `ITEM_CRUST` (well-known variable 10, `ForScript_GetLocalInt` at
+    /// 0x007514EB) as its crust (+0x4AC). It is put on the placeable's projectile queue (`CCObject::GetProjectileQueue`
+    /// 0x006984F0, the push at 0x0075156C; no look-at, which is a creature's) and added in the placeable's area
+    /// (`CCObject::GetArea` 0x00695CD0, `AddProjectile` 0x00679EA0 at 0x0075158C; `CProjectile::Start` 0x007E8700 takes
+    /// the controlled creature's where that is none, `Functions::add_projectile`). Its id, none where no item has a
     /// projectile: nothing is made.
     ///
-    /// The function writes no target, point or source and does not launch it (+0x448 stays the constructor's 0): it is held,
-    /// not flown (`crate::game::effects::projectiles::fly_projectiles`), until a launch pops the queue. Left to their own ports: the
-    /// placeable's animation event that calls this (the host raises only a placeable's sound events) and its launch.
+    /// The function writes no target, point or source and does not launch it (+0x448 stays the constructor's 0): it is
+    /// held, not flown (`crate::game::effects::projectiles::fly_projectiles`), until a launch pops the queue. Left to
+    /// their own ports: the placeable's animation event that calls this (the host raises only a placeable's sound
+    /// events) and its launch.
     pub fn placeable_on_anim_event_projectile_load(&mut self, o: u32) -> Option<u32> {
         let p = self.game.world.holdings(o)?;
         let (item, kind) = p.inventory.iter().find_map(|&item| {
@@ -316,9 +323,10 @@ pub fn is_inventory_empty(p: &crate::game::items::list_item_location::Holdings) 
     p.inventory.is_empty()
 }
 
-/// Part of `CCPlaceable::ShouldShowInteractiveEffect`: `CCPlaceable::ShouldShowInteractiveEffect` (0x0074E940): an interactive placeable that holds items and whose primary action
-/// (`GetAction(0)`, slot 0x100) is 3 or 0xB shows the interactive sparkle (`FinishLoad` 0x007528D0 adds it, or removes the innate
-/// effects, by this). Anything else does not.
+/// Part of `CCPlaceable::ShouldShowInteractiveEffect`: `CCPlaceable::ShouldShowInteractiveEffect` (0x0074E940): an
+/// interactive placeable that holds items and whose primary action (`GetAction(0)`, slot 0x100) is 3 or 0xB shows the
+/// interactive sparkle (`FinishLoad` 0x007528D0 adds it, or removes the innate effects, by this). Anything else does
+/// not.
 pub fn placeable_should_show_interactive_effect(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return false;
@@ -328,8 +336,8 @@ pub fn placeable_should_show_interactive_effect(world: &World, data: Option<&dyn
         && matches!(placeable_action(world, data, o, 0), 3 | 0xB)
 }
 
-/// Part of `CCPlaceable::SetFacingAngle`: `CCPlaceable::SetFacingAngle` (0x0074BB10): the angle a placeable is to turn to (the engine's, degrees), turning begun; `placeable_turn`
-/// does the turning each update.
+/// Part of `CCPlaceable::SetFacingAngle`: `CCPlaceable::SetFacingAngle` (0x0074BB10): the angle a placeable is to turn
+/// to (the engine's, degrees), turning begun; `placeable_turn` does the turning each update.
 pub fn placeable_set_facing_angle(world: &mut World, o: u32, angle: f32) {
     if let Some(p) = world.placeable_mut(o) {
         p.turn_target = angle;
@@ -340,10 +348,10 @@ pub fn placeable_set_facing_angle(world: &mut World, o: u32, angle: f32) {
 /// `placeable_types`, m2da table 93.
 const PLACEABLE_TYPES: i32 = 93; // 0x00750370 finds the table
 
-/// A placeable's turn rate in degrees a second (+0x63C): the constructor's 0 (`InitFields` 0x0074EA90 at 0x0074EC7C), replaced when
-/// `ReadFields` (0x00750370, at 0x007508BF) finds the cell: `placeable_types` (table 93) `TurnRate` (hash 0x5F75A070, a float) at the
-/// row of the placeable's Appearance (+0x4F0). Only the core's Ballista 2 row gives one (20); a placeable told to turn with none
-/// takes its angle at once.
+/// A placeable's turn rate in degrees a second (+0x63C): the constructor's 0 (`InitFields` 0x0074EA90 at 0x0074EC7C),
+/// replaced when `ReadFields` (0x00750370, at 0x007508BF) finds the cell: `placeable_types` (table 93) `TurnRate` (hash
+/// 0x5F75A070, a float) at the row of the placeable's Appearance (+0x4F0). Only the core's Ballista 2 row gives one
+/// (20); a placeable told to turn with none takes its angle at once.
 pub(crate) fn turn_rate(data: Option<&dyn Data>, appearance: i32) -> f32 {
     data.and_then(|d| d.m2da_float(PLACEABLE_TYPES, "TurnRate", appearance, ""))
         .unwrap_or(0.0)
@@ -352,12 +360,12 @@ pub(crate) fn turn_rate(data: Option<&dyn Data>, appearance: i32) -> f32 {
 /// The angle left under which a placeable's turn is over (the float at 0x00B1BC9C, 1e-6, compared at 0x0074CED8).
 const TURN_DONE: f32 = 1e-6;
 
-/// `CCPlaceable::UpdateTurn` (0x0074CE50, run from its update): while turning (+0x6E0), the angle left to the target (+0x6DC)
-/// is wrapped into -180..180 with both ends kept (`Angle::Wrap` 0x004EDD70, so a half turn left of exactly 180 turns the positive
-/// way). At or under 1e-6, or not a number (0x0074CEE3 taken on unordered), or with a turn rate (+0x63C) that is not above 0
-/// (0x0074CEF0, unordered too), the turn ends on the target itself; else the placeable turns by the rate times `dt`, no further
-/// than the angle left (0x0074CEFB), the way of its sign (0x0074CF1D). The facing is set (`SetOrientation`) on every update that
-/// is turning.
+/// `CCPlaceable::UpdateTurn` (0x0074CE50, run from its update): while turning (+0x6E0), the angle left to the target
+/// (+0x6DC) is wrapped into -180..180 with both ends kept (`Angle::Wrap` 0x004EDD70, so a half turn left of exactly 180
+/// turns the positive way). At or under 1e-6, or not a number (0x0074CEE3 taken on unordered), or with a turn rate
+/// (+0x63C) that is not above 0 (0x0074CEF0, unordered too), the turn ends on the target itself; else the placeable
+/// turns by the rate times `dt`, no further than the angle left (0x0074CEFB), the way of its sign (0x0074CF1D). The
+/// facing is set (`SetOrientation`) on every update that is turning.
 pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32, dt: f32) {
     use crate::math::angle::{HALF_TURN, wrap_degrees};
 
@@ -398,38 +406,41 @@ pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32,
 /// `CCPlaceable::AIUpdate` (0x0074D8C0, slot 0x160, the client pass's update of a placeable, every unpaused frame): its
 /// rooms' state worked out, its shown-in-room flag (+0x23C) set from it and the state stored.
 ///
-/// - The state (0 where the placeable is in no area, `CCObject::Area` 0x00695180 null at 0x0074D8DD): with +0x610 set, the
-///   state (+0x100) of the room it stands in (+0x150, `stands_in`: the host's `CCObject::UpdateRoom`, whose `SetRoom`
-///   0x00695D10 keeps the room at +0x41C and its id at +0x150 together), 0 with none; with +0x610 clear, from its RoomIDs
-///   (+0x6A8 first, then +0x6AC; -1 none, and 0 for one that names no room of the area, `CCArea::GetRoomById` 0x0067B430
-///   null at 0x0074D97F and 0x0074D99C): [`InView`](crate::world::rooms::RoomSeen::InView) where either is in view, else
+/// - The state (0 where the placeable is in no area, `CCObject::Area` 0x00695180 null at 0x0074D8DD): with +0x610 set,
+///   the state (+0x100) of the room it stands in (+0x150, `stands_in`: the host's `CCObject::UpdateRoom`, whose
+///   `SetRoom` 0x00695D10 keeps the room at +0x41C and its id at +0x150 together), 0 with none; with +0x610 clear, from
+///   its RoomIDs (+0x6A8 first, then +0x6AC; -1 none, and 0 for one that names no room of the area,
+///   `CCArea::GetRoomById` 0x0067B430 null at 0x0074D97F and 0x0074D99C):
+///   [`InView`](crate::world::rooms::RoomSeen::InView) where either is in view, else
 ///   [`SeenBefore`](crate::world::rooms::RoomSeen::SeenBefore) where either was seen before, else
 ///   [`NeverSeen`](crate::world::rooms::RoomSeen::NeverSeen) (0x0074D9A4-0x0074D9C2).
 /// - +0x610 is `!door`: `InitFields` (0x0074EA90) sets it at 0x0074EC9A and `SetLocation` (0x00750B10) clears it at
-///   0x00750C47, right after it registers the placeable as a door between its rooms (`RegisterDoorBetweenRooms` 0x0068C190,
-///   CALL at 0x00750C39); nothing else writes it but the copy (0x00752373). So `door` is whether the placeable is a
-///   registered door ([`crate::world::rooms::door_of`], which reads the install's state table and so is the host's to ask):
-///   a placeable with RoomIDs that is no door goes by the room it stands in.
-/// - The flag (slot +0x134, `CCPlaceable::SetShownInRoom` 0x0074BDC0, [`crate::world::creature::room_visibility::set_shown_in_room`]): set for a state other
-///   than 0 (0x0074D9F7), unless +0x610 is set and the placeable has no room (+0x41C null, 0x0074D9D9-0x0074D9E9), cleared
-///   otherwise (0x0074DA10). So a placeable is drawn, and its effects emit, in a room in view or seen before.
-/// - The state stored (`SetRoomSeenState` 0x0074BDE0, CALL at 0x0074DA19; [`crate::world::rooms::room_seen_state`]), which its slot 0x1A4 asks
-///   ([`crate::world::rooms::placeable_room_in_view`]).
+///   0x00750C47, right after it registers the placeable as a door between its rooms (`RegisterDoorBetweenRooms`
+///   0x0068C190, CALL at 0x00750C39); nothing else writes it but the copy (0x00752373). So `door` is whether the
+///   placeable is a registered door ([`crate::world::rooms::door_of`], which reads the install's state table and so is
+///   the host's to ask): a placeable with RoomIDs that is no door goes by the room it stands in.
+/// - The flag (slot +0x134, `CCPlaceable::SetShownInRoom` 0x0074BDC0,
+///   [`crate::world::creature::room_visibility::set_shown_in_room`]): set for a state other than 0 (0x0074D9F7), unless
+///   +0x610 is set and the placeable has no room (+0x41C null, 0x0074D9D9-0x0074D9E9), cleared otherwise (0x0074DA10).
+///   So a placeable is drawn, and its effects emit, in a room in view or seen before.
+/// - The state stored (`SetRoomSeenState` 0x0074BDE0, CALL at 0x0074DA19; [`crate::world::rooms::room_seen_state`]),
+///   which its slot 0x1A4 asks ([`crate::world::rooms::placeable_room_in_view`]).
 ///
-/// INFERRED (#169): an area whose rooms the host does not hide (`rooms.engaged` clear: outdoors, a level of no rooms, or no
-/// party in one) has every room in view; and the layout chunk a placeable stands in where it is over no room
+/// INFERRED (#169): an area whose rooms the host does not hide (`rooms.engaged` clear: outdoors, a level of no rooms,
+/// or no party in one) has every room in view; and the layout chunk a placeable stands in where it is over no room
 /// ([`crate::world::rooms::LAYOUT_CHUNK`], whose +0x100 the host does not keep) is in view, as its darkness is 0.
 ///
-/// Done elsewhere: its animation events (`DispatchAnimationEvents` 0x0069A600, at 0x0074D8C9) are the app's clip readers;
-/// the repeat byte +0x6CD cleared (0x0074D9D0) is [`crate::game::traps::on_trigger`]'s once a step; the fade applied
-/// to a placeable shown (`ApplyFade` 0x00695080, at 0x0074D9FD) is the app's drawing of the stored fade; its turn
-/// (`UpdateTurn` 0x0074CE50, at 0x0074DA28) is [`placeable_update_turn`], run in the placeable's world update.
+/// Done elsewhere: its animation events (`DispatchAnimationEvents` 0x0069A600, at 0x0074D8C9) are the app's clip
+/// readers; the repeat byte +0x6CD cleared (0x0074D9D0) is [`crate::game::traps::on_trigger`]'s once a step; the fade
+/// applied to a placeable shown (`ApplyFade` 0x00695080, at 0x0074D9FD) is the app's drawing of the stored fade; its
+/// turn (`UpdateTurn` 0x0074CE50, at 0x0074DA28) is [`placeable_update_turn`], run in the placeable's world update.
 ///
 /// - The darkness: with +0x610 set and a room, the room's darkness now (its slot +0x6C, `CRoom::GetDarknessLevel`
 ///   0x005D33E0, [`crate::world::rooms::RoomVisibility::darkness_of_room`]) against the one kept (+0x65C,
-///   [`room_darkness`]): beyond [`DARKNESS_TOLERANCE`] (`Math::IsWithinTolerance` 0x004EDDE0 at 0x0074D932) it is kept and
-///   answered, for the host to give its model's tint alpha (`GetModelObject` 0x006958D0, slot +0x110 =
-///   `Object::SetTintAlpha` 0x00546970 at 0x0074D95A, [`crate::rendering::scene_object::ObjectTint::set_tint_alpha`]); none otherwise.
+///   [`room_darkness`]): beyond [`DARKNESS_TOLERANCE`] (`Math::IsWithinTolerance` 0x004EDDE0 at 0x0074D932) it is kept
+///   and answered, for the host to give its model's tint alpha (`GetModelObject` 0x006958D0, slot +0x110 =
+///   `Object::SetTintAlpha` 0x00546970 at 0x0074D95A, [`crate::rendering::scene_object::ObjectTint::set_tint_alpha`]);
+///   none otherwise.
 pub fn placeable_ai_update(
     world: &mut World,
     rooms: &crate::world::rooms::RoomVisibility,
@@ -499,8 +510,8 @@ pub fn room_darkness(world: &World, o: u32) -> f32 {
 pub const USE_POINT_NODE: &str = "usrp";
 
 /// A model file's node, as much of it as places the model's use points: its parent's index in the file's order (a
-/// parent is before its children), whether it is a use-point node ([`USE_POINT_NODE`]), and its own translation, rotation
-/// and scale under its parent (`ObjectNodeBlueprint::InitNode` 0x00572230 copies the three to the node).
+/// parent is before its children), whether it is a use-point node ([`USE_POINT_NODE`]), and its own translation,
+/// rotation and scale under its parent (`ObjectNodeBlueprint::InitNode` 0x00572230 copies the three to the node).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModelNode {
     pub parent: Option<usize>,
@@ -511,8 +522,8 @@ pub struct ModelNode {
 }
 
 /// Where a model's use-point nodes are in the model's own frame, at rest, in the file's order: what the host answers
-/// [`Data::use_points`](crate::world::game::Data::use_points) with, for `CCPlaceable::CollectNodePoints` (0x00751EA0) to
-/// place. Each node's place is its translation scaled and turned by its parents' and added to its parent's place.
+/// [`Data::use_points`](crate::world::game::Data::use_points) with, for `CCPlaceable::CollectNodePoints` (0x00751EA0)
+/// to place. Each node's place is its translation scaled and turned by its parents' and added to its parent's place.
 pub fn use_points_of_model(nodes: &[ModelNode]) -> Vec<Vec3> {
     use crate::math::Quat;
     // Each node's place, turn and scale in the model's frame.
@@ -541,8 +552,9 @@ pub fn node_point([x, y, z, w]: [f32; 4]) -> Vec3 {
     Vec3::new(k * x, k * y, k * z)
 }
 
-/// `CCPlaceable::GetNearestPointInList` (0x0074F650): of the placeable's use points (+0x698, `CollectNodePoints` 0x00751EA0,
-/// [`crate::world::objects::placeable::Placeable::use_points`]) the one nearest `from`; with none, the placeable's own place.
+/// `CCPlaceable::GetNearestPointInList` (0x0074F650): of the placeable's use points (+0x698, `CollectNodePoints`
+/// 0x00751EA0, [`crate::world::objects::placeable::Placeable::use_points`]) the one nearest `from`; with none, the
+/// placeable's own place.
 pub fn nearest_use_point(placeable_at: Vec3, points: &[Vec3], from: Vec3) -> Vec3 {
     points
         .iter()
@@ -552,11 +564,11 @@ pub fn nearest_use_point(placeable_at: Vec3, points: &[Vec3], from: Vec3) -> Vec
         .map_or(placeable_at, |(p, _)| p)
 }
 
-/// Where `CommandJumpToObject` (`CSSubActionHandler::JumpToObject` 0x007A3DC0, its placeable branch) puts a creature sent to a
-/// placeable, before the safe-location search, and the way it faces: the placeable's use point nearest the placeable's own place
-/// (its own place where its model has none), turned to face the placeable: the way from the point to the placeable made unit
-/// (`Vector3::Normalized` 0x00451A30 at 0x007A3DE2), so (1, 0, 0) where the point is the place. [`crate::game::party::follow::jump_spot`] answers
-/// this for a placeable.
+/// Where `CommandJumpToObject` (`CSSubActionHandler::JumpToObject` 0x007A3DC0, its placeable branch) puts a creature
+/// sent to a placeable, before the safe-location search, and the way it faces: the placeable's use point nearest the
+/// placeable's own place (its own place where its model has none), turned to face the placeable: the way from the point
+/// to the placeable made unit (`Vector3::Normalized` 0x00451A30 at 0x007A3DE2), so (1, 0, 0) where the point is the
+/// place. [`crate::game::party::follow::jump_spot`] answers this for a placeable.
 pub fn jump_point_of_placeable(world: &World, target: u32) -> Option<(Vec3, Vec3)> {
     world.get(target)?;
     let t_place = world.place(target)?;
@@ -566,10 +578,11 @@ pub fn jump_point_of_placeable(world: &World, target: u32) -> Option<(Vec3, Vec3
     Some((spot, (t_place.position - spot).normalized()))
 }
 
-/// `CCPlaceable::UpdateAILevel` (slot 0x154, 0x0074D840) run for a placeable, from `CCObject::SetLocation` (0x00697042): the level
-/// [`chosen_ai_level`] gives (the placeable active, alive and in the controlled creature's area: the player must exist,
-/// 0x0074D87E) goes to `ForScript_SetAILevel` (0x0064B480, `CALL` at 0x0074D8AE), which honours the lock (+0x2B4). A placeable holds level 0
-/// from its making (`CCPlaceable::InitFields`, `SetAILevel(this, 0)` at 0x0074EF7A). Not a placeable: nothing.
+/// `CCPlaceable::UpdateAILevel` (slot 0x154, 0x0074D840) run for a placeable, from `CCObject::SetLocation`
+/// (0x00697042): the level [`chosen_ai_level`] gives (the placeable active, alive and in the controlled creature's
+/// area: the player must exist, 0x0074D87E) goes to `ForScript_SetAILevel` (0x0064B480, `CALL` at 0x0074D8AE), which
+/// honours the lock (+0x2B4). A placeable holds level 0 from its making (`CCPlaceable::InitFields`, `SetAILevel(this,
+/// 0)` at 0x0074EF7A). Not a placeable: nothing.
 pub fn update_ai_level(world: &mut World, o: u32) {
     let Some(_) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
@@ -587,10 +600,10 @@ pub fn update_ai_level(world: &mut World, o: u32) {
 /// `CCAreaOfEffectObject::CCAreaOfEffectObject` (0x007E6085).
 pub(crate) const INITIAL_AI_LEVEL: i32 = 0;
 
-/// The level [`update_ai_level`] chooses: a placeable that exists (`GetPlaceableById` of its own id gives itself) and is active
-/// (`active`: the +0x70 subobject's slot 0x6C, `CALL EDX` at 0x0074D868, `CCObject::IsActive` 0x00699FA0, vtable 0x00B1BF5C) is at level 0, or 1 if it is alive
-/// (`ForScript_IsDead` 0) and in the area the controlled creature is in (+0x254 against `GetControlledCreatureAreaId`); any
-/// other is -1 (`ForScript_SetAILevel` takes it).
+/// The level [`update_ai_level`] chooses: a placeable that exists (`GetPlaceableById` of its own id gives itself) and
+/// is active (`active`: the +0x70 subobject's slot 0x6C, `CALL EDX` at 0x0074D868, `CCObject::IsActive` 0x00699FA0,
+/// vtable 0x00B1BF5C) is at level 0, or 1 if it is alive (`ForScript_IsDead` 0) and in the area the controlled creature
+/// is in (+0x254 against `GetControlledCreatureAreaId`); any other is -1 (`ForScript_SetAILevel` takes it).
 pub fn chosen_ai_level(active: bool, dead: bool, in_controlled_area: bool) -> i32 {
     match (active, !dead && in_controlled_area) {
         (false, _) => -1,
@@ -599,9 +612,10 @@ pub fn chosen_ai_level(active: bool, dead: bool, in_controlled_area: bool) -> i3
     }
 }
 
-/// `CCPlaceable::SetIsBodyBag` (0x0074BD70): the visibility target and then the state at once, hidden for a flag and shown
-/// without (0x0074BD7E, 0x0074BD87, and 0x0074BD99, 0x0074BDA2; `SetVisibilityImmediate` 0x00695C20 is the second call), then the flag kept (+0x600). The visibility lock (+0x1C8) that
-/// would stop them is never 1 (`set_visibility_target`).
+/// `CCPlaceable::SetIsBodyBag` (0x0074BD70): the visibility target and then the state at once, hidden for a flag and
+/// shown without (0x0074BD7E, 0x0074BD87, and 0x0074BD99, 0x0074BDA2; `SetVisibilityImmediate` 0x00695C20 is the second
+/// call), then the flag kept (+0x600). The visibility lock (+0x1C8) that would stop them is never 1
+/// (`set_visibility_target`).
 pub fn set_is_body_bag(world: &mut World, o: u32, flag: i32) {
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return;
@@ -615,26 +629,27 @@ pub fn set_is_body_bag(world: &mut World, o: u32, flag: i32) {
 }
 
 /// `CCPlaceable::ForScript_SetLocName` (0x0074CFC0, the placeable's vtable slot 0x130): the placeable's name takes the
-/// LocString given whole, its text (the wstring at +8, `std::wstring::operator=` 0x004C2AB0) and its strref (the dword at
-/// +4), each replaced or cleared as the given one has it or not. The exe writes
-/// it twice, to the name attribute (+0xD4, its slot +0x54 at 0x0074CFD9) and to the placeable's own copy (+0x454's +0xC,
-/// 0x0074CFEA..0x0074D011), whose notify (slot +0x24, `Stub::ReturnThis` 0x0079AF30) does nothing: one name here. Every
-/// other class takes CCObject's (`CCObject::ForScript_SetLocName` 0x00699F80: `nameAttribute.Set`), the same store.
+/// LocString given whole, its text (the wstring at +8, `std::wstring::operator=` 0x004C2AB0) and its strref (the dword
+/// at +4), each replaced or cleared as the given one has it or not. The exe writes it twice, to the name attribute
+/// (+0xD4, its slot +0x54 at 0x0074CFD9) and to the placeable's own copy (+0x454's +0xC, 0x0074CFEA..0x0074D011), whose
+/// notify (slot +0x24, `Stub::ReturnThis` 0x0079AF30) does nothing: one name here. Every other class takes CCObject's
+/// (`CCObject::ForScript_SetLocName` 0x00699F80: `nameAttribute.Set`), the same store.
 pub fn for_script_set_loc_name(world: &mut World, o: u32, text: Option<String>, strref: Option<i32>) {
     let Some(p) = world.get_mut(o) else { return };
     p.name = crate::world::state::object::TlkString { strref, text };
 }
 
-/// `CCPlaceable::GetModelTopHeight` (0x0074CC80, stored at +0x6C8 as the model loads): how far above its place a placeable's model
-/// reaches. The `placeable_types` float (hash 0x0DD1F4C1) if the host has the model and the row gives a non-zero one; else the
-/// highest z of the model's bounding box corners minus the placeable's z (+0x128); 0 with no model or no box.
+/// `CCPlaceable::GetModelTopHeight` (0x0074CC80, stored at +0x6C8 as the model loads): how far above its place a
+/// placeable's model reaches. The `placeable_types` float (hash 0x0DD1F4C1) if the host has the model and the row gives
+/// a non-zero one; else the highest z of the model's bounding box corners minus the placeable's z (+0x128); 0 with no
+/// model or no box.
 ///
 /// `corner_z` is the z of each of the eight corners `GetWorldBoundingBoxCorners` (0x00543010) gives, in its order. The
-/// highest starts at the first corner and a later one replaces it only where it is greater (0x0074CD59-0x0074CE07), so a
-/// first corner that is not a number stays.
+/// highest starts at the first corner and a later one replaces it only where it is greater (0x0074CD59-0x0074CE07), so
+/// a first corner that is not a number stays.
 ///
-/// Left: [`super::get_height`] gives no box. The corners are the model object's cached box (+0x13C to +0x154) placed by its
-/// transform, and the code does not settle what the cache holds when `OnModelReady` (0x00751FB0) and `FinishLoad`
+/// Left: [`super::get_height`] gives no box. The corners are the model object's cached box (+0x13C to +0x154) placed by
+/// its transform, and the code does not settle what the cache holds when `OnModelReady` (0x00751FB0) and `FinishLoad`
 /// (0x007528D0) call this: the constructor's flat box (0x0054FB5F, z 0 to 0, so 0 for an upright placeable, as no box
 /// gives here) until `Object::GetBounds` (0x00549B80, its only writer, 0x00549C0C) has run for the model, the mesh's
 /// real box after.
@@ -646,21 +661,23 @@ pub fn model_top_height(table: Option<f32>, corner_z: Option<[f32; 8]>, z: f32) 
     }
 }
 
-/// `CCPlaceable::Covers` (0x0074DC40): whether a point is over a placeable's walk patch for its current state. The patch's rectangle
-/// is its four corner cells (`corners`, each as `Pathfinding::Grid::CellPosition` 0x00A49B70 gives it in the patch's own frame: the
-/// grid's origin (+0, +4) plus the index times the cell size (+0x30) plus the offset +0x38; the calls' (row, column) are (0, 0),
-/// (0, columns - 1), (rows - 1, columns - 1) and (rows - 1, 0), columns +0x20 and rows +0x24, so in x and y the corners run (0, 0),
-/// (max, 0), (max, max), (0, max)) grown by half a cell (+0x30 * 0.5) outward, turned by `Quaternion::FromTo` (0x004EDF80, at
-/// 0x0074DE48) of +y onto the placeable's orientation vector (+0x130) as it is, in 3-D (`Quaternion::RotateVector` 0x004CB6D0), and
-/// moved to the placeable's place, then tested as a polygon in x and y (`Geometry::PointInPolygon2D`). So a placeable faced along
-/// a never-set (0, 0, 0) vector is turned as one faced along +x (FromTo's [`Vec3::normalized_or_x_axis`]), and a tilted one's patch
+/// `CCPlaceable::Covers` (0x0074DC40): whether a point is over a placeable's walk patch for its current state. The
+/// patch's rectangle is its four corner cells (`corners`, each as `Pathfinding::Grid::CellPosition` 0x00A49B70 gives it
+/// in the patch's own frame: the grid's origin (+0, +4) plus the index times the cell size (+0x30) plus the offset
+/// +0x38; the calls' (row, column) are (0, 0), (0, columns - 1), (rows - 1, columns - 1) and (rows - 1, 0), columns
+/// +0x20 and rows +0x24, so in x and y the corners run (0, 0), (max, 0), (max, max), (0, max)) grown by half a cell
+/// (+0x30 * 0.5) outward, turned by `Quaternion::FromTo` (0x004EDF80, at 0x0074DE48) of +y onto the placeable's
+/// orientation vector (+0x130) as it is, in 3-D (`Quaternion::RotateVector` 0x004CB6D0), and moved to the placeable's
+/// place, then tested as a polygon in x and y (`Geometry::PointInPolygon2D`). So a placeable faced along a never-set
+/// (0, 0, 0) vector is turned as one faced along +x (FromTo's [`Vec3::normalized_or_x_axis`]), and a tilted one's patch
 /// is narrowed by the tilt.
 ///
-/// Left: the corners' height. `CellPosition` gives each corner its cell's height (`Grid::CellHeight` 0x00A492D0 at 0x00A49BC9), 0
-/// for a grid with no heights (0x00A492DD); the exe reads a patch with the area grid's own loader (`CCPlaceable::LoadWalkPatches`
-/// 0x007500E0 -> `AreaGridEntry::AreaGridEntry` 0x00A48D90), so a `.pwk` that held heights would give them. The corners are
-/// taken at 0 here: the host's reader hands over no heights ([`crate::ai::pathfinding::placeable_patch::WalkPatch`] holds none), and a
-/// height reaches x and y only through a tilted orientation, a turn about z leaving them as they are.
+/// Left: the corners' height. `CellPosition` gives each corner its cell's height (`Grid::CellHeight` 0x00A492D0 at
+/// 0x00A49BC9), 0 for a grid with no heights (0x00A492DD); the exe reads a patch with the area grid's own loader
+/// (`CCPlaceable::LoadWalkPatches` 0x007500E0 -> `AreaGridEntry::AreaGridEntry` 0x00A48D90), so a `.pwk` that held
+/// heights would give them. The corners are taken at 0 here: the host's reader hands over no heights
+/// ([`crate::ai::pathfinding::placeable_patch::WalkPatch`] holds none), and a height reaches x and y only through a
+/// tilted orientation, a turn about z leaving them as they are.
 pub fn patch_covers(corners: &[Vec2; 4], cell: f32, orientation: Vec3, at: Vec2, point: Vec2) -> bool {
     let h = cell * 0.5;
     let grow = [[-h, -h], [h, -h], [h, h], [-h, h]];
@@ -675,12 +692,13 @@ pub fn patch_covers(corners: &[Vec2; 4], cell: f32, orientation: Vec3, at: Vec2,
     interact::point_in_polygon_2d(point, &poly)
 }
 
-/// `CCPlaceable::Covers` (0x0074DC40): whether a point is over a placeable's walk patch for its current state ([`patch_covers`]),
-/// the patch the host's for the placeable's appearance and state ([`crate::world::game::Data::walk_patch`]). Nothing is covered where there
-/// is no patch for the state (0x0074DC84, 0x0074DC97, 0x0074DCA1) or it has no rows or no columns (0x0074DCAB, 0x0074DCB5).
-/// The corners are the patch's cells (0, 0), (0, columns - 1), (rows - 1, columns - 1) and (rows - 1, 0) by
-/// `Pathfinding::Grid::CellPosition` (0x00A49B70: the index times the cell plus the padding plus the base, on the x87 stack,
-/// rounded once to a float); the place (+0x120) and facing (+0x130) are the placeable's own.
+/// `CCPlaceable::Covers` (0x0074DC40): whether a point is over a placeable's walk patch for its current state
+/// ([`patch_covers`]), the patch the host's for the placeable's appearance and state
+/// ([`crate::world::game::Data::walk_patch`]). Nothing is covered where there is no patch for the state (0x0074DC84,
+/// 0x0074DC97, 0x0074DCA1) or it has no rows or no columns (0x0074DCAB, 0x0074DCB5). The corners are the patch's cells
+/// (0, 0), (0, columns - 1), (rows - 1, columns - 1) and (rows - 1, 0) by `Pathfinding::Grid::CellPosition`
+/// (0x00A49B70: the index times the cell plus the padding plus the base, on the x87 stack, rounded once to a float);
+/// the place (+0x120) and facing (+0x130) are the placeable's own.
 pub fn covers(
     data: Option<&dyn Data>,
     placeable: Option<&crate::world::objects::placeable::Placeable>,
@@ -718,15 +736,15 @@ pub enum Shapes {
     /// A door's: `CCPlaceable::SetCollisionBlocking` (0x0074D350, from 0x0074E850 for BaseType 1 alone) keeps the
     /// shapes and writes one groups mask over all of them (PhysicsObject slot 0x58 -> `PhysicsActor::SetGroupsMask`
     /// 0x0081E5F0, {mask, 0, 0, 0} on every shape): its physics object's groups mask as made (+0x6D8,
-    /// `PhysicsObject::GetGroupsMask` 0x00839080) while its state blocks
-    /// (`DoorBlocks` 0x0074BCC0), else 1, Items. So an open door's shapes leave the walkers' (0x02011134), sight's
-    /// (0x24) and the arrows' (0x1024) masks and stay in the cursor's (the host's `CURSOR_MASK`): its leaf is still clicked.
+    /// `PhysicsObject::GetGroupsMask` 0x00839080) while its state blocks (`DoorBlocks` 0x0074BCC0), else 1, Items. So
+    /// an open door's shapes leave the walkers' (0x02011134), sight's (0x24) and the arrows' (0x1024) masks and stay in
+    /// the cursor's (the host's `CURSOR_MASK`): its leaf is still clicked.
     Door { blocks: bool },
     /// A dead placeable, no door, of a type removed when dead: `CCPlaceable::SetCurrentHealth` (0x0074E8E0) calls
     /// `SetCollisionBlocking(0)` (at 0x0074E92A) and so writes [`DOOR_OPEN_MASK`] over every shape
-    /// ([`set_collision_blocking`] with `blocks` clear): out of the walkers', sight's and the arrows' masks, still clicked.
-    /// Nothing writes another mask over such a placeable's shapes after (`UpdateDoorCollision` 0x0074E850, the only other
-    /// caller of 0x0074D350, is a door's alone).
+    /// ([`set_collision_blocking`] with `blocks` clear): out of the walkers', sight's and the arrows' masks, still
+    /// clicked. Nothing writes another mask over such a placeable's shapes after (`UpdateDoorCollision` 0x0074E850, the
+    /// only other caller of 0x0074D350, is a door's alone).
     Dead,
 }
 
@@ -737,8 +755,8 @@ impl Shapes {
     }
 
     /// The groups mask written over every shape of the placeable, its trigger twins included
-    /// ([`crate::physics::physics_actor::shape_groups_mask`]): a door's by [`set_collision_blocking`], `object_mask` (its
-    /// physics object's groups mask as made, asked of a blocking door alone) or [`DOOR_OPEN_MASK`]; a dead one's
+    /// ([`crate::physics::physics_actor::shape_groups_mask`]): a door's by [`set_collision_blocking`], `object_mask`
+    /// (its physics object's groups mask as made, asked of a blocking door alone) or [`DOOR_OPEN_MASK`]; a dead one's
     /// [`DOOR_OPEN_MASK`]; none where nothing was written and each shape keeps its own.
     pub fn written_mask(self, object_mask: impl FnOnce() -> u32) -> Option<u32> {
         match self {
@@ -753,10 +771,10 @@ impl Shapes {
 /// shapes while its state does not block: Items alone.
 pub const DOOR_OPEN_MASK: u32 = 0x1;
 
-/// `CCPlaceable::SetCollisionBlocking` (0x0074D350): the groups mask written over every shape of a door's physics object
-/// (slot 0x58 -> `PhysicsActor::SetGroupsMask` 0x0081E5F0): `own_mask`, the object's groups mask as made (+0x6D8,
-/// `PhysicsObject::GetGroupsMask` 0x00839080), while `blocks`, else [`DOOR_OPEN_MASK`]. A placeable with no physics object
-/// has nothing written (0x0074D379); the host's is a prop with no shapes.
+/// `CCPlaceable::SetCollisionBlocking` (0x0074D350): the groups mask written over every shape of a door's physics
+/// object (slot 0x58 -> `PhysicsActor::SetGroupsMask` 0x0081E5F0): `own_mask`, the object's groups mask as made
+/// (+0x6D8, `PhysicsObject::GetGroupsMask` 0x00839080), while `blocks`, else [`DOOR_OPEN_MASK`]. A placeable with no
+/// physics object has nothing written (0x0074D379); the host's is a prop with no shapes.
 pub fn set_collision_blocking(blocks: bool, own_mask: u32) -> u32 {
     if blocks { own_mask } else { DOOR_OPEN_MASK }
 }
@@ -771,13 +789,13 @@ pub fn shapes_of(active: bool, door: bool, door_blocks: bool) -> Shapes {
 }
 
 /// A placeable's shapes in the scene ([`shapes_of`] by its active byte), with the collision side of
-/// `CCPlaceable::SetCurrentHealth` (0x0074E8E0): at health below 1 a type removed when dead (`IsRemovedWhenDead` 0x0074D1B0,
-/// `removed_when_dead`) has `SetCollisionBlocking(0)` (0x0074E92A), so its shapes take Items alone ([`Shapes::Dead`]). As the
-/// walk patch's ([`crate::world::doors::patch_lost_dead`]), the state's health stands for the call. An inactive placeable's
-/// shapes are out of the scene all the same.
+/// `CCPlaceable::SetCurrentHealth` (0x0074E8E0): at health below 1 a type removed when dead (`IsRemovedWhenDead`
+/// 0x0074D1B0, `removed_when_dead`) has `SetCollisionBlocking(0)` (0x0074E92A), so its shapes take Items alone
+/// ([`Shapes::Dead`]). As the walk patch's ([`crate::world::doors::patch_lost_dead`]), the state's health stands for
+/// the call. An inactive placeable's shapes are out of the scene all the same.
 ///
-/// Left: a door (BaseType 1) keeps its state's shapes. The call makes no base-type test, but a door's mask is written again
-/// by `UpdateDoorCollision` (0x0074E850: `SetCollisionBlocking(DoorBlocks())`) at its next state change
+/// Left: a door (BaseType 1) keeps its state's shapes. The call makes no base-type test, but a door's mask is written
+/// again by `UpdateDoorCollision` (0x0074E850: `SetCollisionBlocking(DoorBlocks())`) at its next state change
 /// (`ForScript_SetPlaceableState` 0x0074F9D0), at `AddToScene` (0x0074F7A0) and at `ShowRoofsForScene` (0x006403F0), so
 /// which mask a dead door has is the order of those calls, which the health alone does not give; and no door type is
 /// removed when dead (DAOLib dev/PLACEABLES.md: every `StateCnt_Door` type has `RemoveWhenDead` 0).

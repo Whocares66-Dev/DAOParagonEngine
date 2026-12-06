@@ -123,8 +123,8 @@ struct Call {
     on_alternate: bool,
 }
 
-/// A creature standing at `at`, its move update answering as scripted: the walk's (flags 7) from `walk_answers`, then 0,
-/// leaving flag 4 as `flag4_after`; the look-ahead's (flags 9) from `ahead_answers`, then 0, setting flag 4 to
+/// A creature standing at `at`, its move update answering as scripted: the walk's (flags 7) from `walk_answers`, then
+/// 0, leaving flag 4 as `flag4_after`; the look-ahead's (flags 9) from `ahead_answers`, then 0, setting flag 4 to
 /// `ahead_flag4` where given.
 struct Script {
     at: Vec3,
@@ -257,8 +257,8 @@ fn each_place_reached_runs_its_event_at_once_in_order() {
     }
 }
 
-/// When a looped walk reaches its last place, the multi-place walk shall immediately run event 79 there too and make the
-/// first place the next, never ending. [MoveToMultiLocations 0x007A9BD0: 0x007AA13C-0x007AA142]
+/// When a looped walk reaches its last place, the multi-place walk shall immediately run event 79 there too and make
+/// the first place the next, never ending. [MoveToMultiLocations 0x007A9BD0: 0x007AA13C-0x007AA142]
 #[test]
 fn a_loop_goes_round_and_never_ends() {
     let (mut walk, mut line) = on_line(&[2.0, 4.0], true);
@@ -271,9 +271,9 @@ fn a_loop_goes_round_and_never_ends() {
     assert_eq!((s.reached.clone(), walk.current), (vec![(1, 2)], 0));
 }
 
-/// While the creature walks to a place, the multi-place walk shall search the way on from it to the next, so that at the
-/// place the searched path is walked with no search to wait for. [MoveToMultiLocations 0x007A9BD0; CreateAlternatePath
-/// 0x00A63240]
+/// While the creature walks to a place, the multi-place walk shall search the way on from it to the next, so that at
+/// the place the searched path is walked with no search to wait for. [MoveToMultiLocations 0x007A9BD0;
+/// CreateAlternatePath 0x00A63240]
 #[test]
 fn the_next_leg_is_searched_before_the_place_is_reached() {
     let (mut walk, mut line) = on_line(&[5.0, 10.0, 15.0], false);
@@ -302,8 +302,8 @@ fn the_first_run_places_the_count_sets_its_flags_and_makes_the_goals() {
     assert_eq!(walk.places, vec![x(6.0), x(11.0)]);
     assert!(!s.slots.has_alternate_path());
     assert_eq!(s.slots.current(), &vec![1.0], "the primary current");
-    // Over a real walker: an earlier walk's place left in vector 2 is replaced, so a creature that then stands is counted
-    // from its first walk part and fails after more than 1,000 ms of 100 ms updates, the eleventh.
+    // Over a real walker: an earlier walk's place left in vector 2 is replaced, so a creature that then stands is
+    // counted from its first walk part and fails after more than 1,000 ms of 100 ms updates, the eleventh.
     let here = x(2.0);
     let (mut w, mut walker, mut slots) = (
         World::default(),
@@ -354,8 +354,8 @@ fn the_first_goals_take_the_floats_before_they_are_clamped() {
     );
 }
 
-/// When a walk through places is made, the multi-place walk shall make its arrival radius float 0 less float 1 after they
-/// are clamped, never below 0. [MoveToMultiLocations 0x007A9BD0: 0x007A9D58-0x007A9DAB]
+/// When a walk through places is made, the multi-place walk shall make its arrival radius float 0 less float 1 after
+/// they are clamped, never below 0. [MoveToMultiLocations 0x007A9BD0: 0x007A9D58-0x007A9DAB]
 #[test]
 fn the_arrival_radius_is_the_clamped_most_less_least() {
     struct Case {
@@ -448,8 +448,8 @@ fn a_walk_that_goes_on_arrives_within_the_pass_radius() {
     }
 }
 
-/// If the move update answers other than 0 before the last place, then the multi-place walk shall immediately run event 79
-/// for the place, however far, and go on to the next. [MoveToMultiLocations 0x007A9BD0: 0x007A9ED8-0x007AA0C3]
+/// If the move update answers other than 0 before the last place, then the multi-place walk shall immediately run event
+/// 79 for the place, however far, and go on to the next. [MoveToMultiLocations 0x007A9BD0: 0x007A9ED8-0x007AA0C3]
 #[test]
 fn a_failed_move_update_raises_the_event_and_goes_on() {
     let (mut walk, mut s) = script(&[10.0, 20.0, 30.0], false, 0.0);
@@ -554,8 +554,8 @@ fn a_pending_look_ahead_searches_again_only_with_flag_14() {
     }
 }
 
-/// When the look-ahead's search answers, the multi-place walk shall answer 0; on 0 it shall set flag 14 to flag 4, clear
-/// flag 4 and select the primary, else leave the alternate current and in use. [MoveToMultiLocations 0x007A9BD0:
+/// When the look-ahead's search answers, the multi-place walk shall answer 0; on 0 it shall set flag 14 to flag 4,
+/// clear flag 4 and select the primary, else leave the alternate current and in use. [MoveToMultiLocations 0x007A9BD0:
 /// 0x007AA062-0x007AA0AC]
 #[test]
 fn the_look_aheads_answer_keeps_flag_4_in_flag_14_or_leaves_the_alternate_current() {
@@ -696,8 +696,8 @@ fn creating_an_alternate_puts_it_in_use_and_current() {
     );
 }
 
-/// When the primary path is selected, the multi-place walk shall immediately make it current, the alternate kept with its
-/// waypoints and still in use. [internal; SelectPrimaryPath 0x00A632C0]
+/// When the primary path is selected, the multi-place walk shall immediately make it current, the alternate kept with
+/// its waypoints and still in use. [internal; SelectPrimaryPath 0x00A632C0]
 #[test]
 fn selecting_the_primary_keeps_the_alternate_in_use() {
     let primary = vec![Vec3::ZERO, Vec3::X];

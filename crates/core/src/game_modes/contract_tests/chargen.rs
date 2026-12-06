@@ -14,8 +14,8 @@
 //! - [`sound_set`]: the voice page's pick and audition.
 //! - [`commands`]: the script commands that start creation and read a background's defaults.
 //!
-//! A test calls the screen's message handler (or the player's function the handler calls) on a world made by
-//! [`world`] or [`hero_at_row`] (the root's), with what the host would hand it, and reads what the handler answers for the host
+//! A test calls the screen's message handler (or the player's function the handler calls) on a world made by [`world`]
+//! or [`hero_at_row`] (the root's), with what the host would hand it, and reads what the handler answers for the host
 //! to carry out, the events the module hears, and the world.
 //!
 //! Its open items are the root's 7 to 10.

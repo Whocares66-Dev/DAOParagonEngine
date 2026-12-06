@@ -1,13 +1,13 @@
 //! An object given back by a scene: what a conversation's line cut, or a script's cut, does as it lets a creature or a
-//! placeable go (`Conversation::ReleaseObjectFromScene` 0x007F2800, the undoing of `BindObjectForScene` 0x007F2460, which is
-//! [`crate::conversation::participants::bind_effects`]).
+//! placeable go (`Conversation::ReleaseObjectFromScene` 0x007F2800, the undoing of `BindObjectForScene` 0x007F2460,
+//! which is [`crate::conversation::participants::bind_effects`]).
 //!
 //! In order, for a creature: its level of detail put back; placed again (a party member at a safe place near where it
-//! stands, any other on the ground under it); handed back to its ambient behaviour (`AMBIENT_CONTINUE` delivered at once,
-//! [`send_ambient_continue`]) where its ambient system is enabled and it is not in the party pool, else put in its pause; its
-//! movement controller on again; its timer set to now; a spawn-dead creature laid down and its effect's animation played
-//! again. A placeable has its timer set and is snapped to the state it holds. What it plays is handed to the host
-//! ([`ReleaseShown`]).
+//! stands, any other on the ground under it); handed back to its ambient behaviour (`AMBIENT_CONTINUE` delivered at
+//! once, [`send_ambient_continue`]) where its ambient system is enabled and it is not in the party pool, else put in
+//! its pause; its movement controller on again; its timer set to now; a spawn-dead creature laid down and its effect's
+//! animation played again. A placeable has its timer set and is snapped to the state it holds. What it plays is handed
+//! to the host ([`ReleaseShown`]).
 //!
 //! Before that, a participant a line's cut had bound with an ambient pattern has its ambient behaviour restored
 //! ([`restore_ambient`], `Conversation::ReleaseParticipant` 0x007F0790).
@@ -26,18 +26,18 @@ use crate::world::objects::script_commands::GET_SAFE_LOCATION_RADIUS;
 use crate::world::placement;
 use crate::world::state::object::ObjectType;
 
-/// `Conversation::SendAmbientContinue` (0x007F26F0): the creature is told its ambient behaviour may go on, event 0x402 with
-/// itself as target, creator and object 0, at the end of a conversation or a staged scene (`ReleaseLookAt` 0x007F2800). The
-/// exe delivers it at once (`AIMaster::DeliverNow`, 0x007F27A4, which processes it before it returns, 0x0064ADD0): the
-/// creature's ambient handler runs inside the call, before the slot 0x15C call that follows (a creature without ENABLED is
-/// put back on pause, DAOLib AI.md).
+/// `Conversation::SendAmbientContinue` (0x007F26F0): the creature is told its ambient behaviour may go on, event 0x402
+/// with itself as target, creator and object 0, at the end of a conversation or a staged scene (`ReleaseLookAt`
+/// 0x007F2800). The exe delivers it at once (`AIMaster::DeliverNow`, 0x007F27A4, which processes it before it returns,
+/// 0x0064ADD0): the creature's ambient handler runs inside the call, before the slot 0x15C call that follows (a
+/// creature without ENABLED is put back on pause, DAOLib AI.md).
 ///
-/// That call (0x007F27B3) is the creature's own update, `CCCreature::Update` 0x006BE4B0 (slot 0x15C of the creature, the one
-/// the world pass runs; `ReleaseLookAt` sends this to creatures only), out of the pass's order
+/// That call (0x007F27B3) is the creature's own update, `CCCreature::Update` 0x006BE4B0 (slot 0x15C of the creature,
+/// the one the world pass runs; `ReleaseLookAt` sends this to creatures only), out of the pass's order
 /// ([`crate::frame::update_out_of_turn`]): where the release is a conversation's end (`~Conversation` 0x007F0F50 has
 /// set +0x94, so the creature is no longer a participant) it runs with all the time the conversation held the creature,
-/// before `ReleaseLookAt` sets the timer again (0x007F2B0B); where the creature is still a participant (a release between
-/// two lines) it returns at its head.
+/// before `ReleaseLookAt` sets the timer again (0x007F2B0B); where the creature is still a participant (a release
+/// between two lines) it returns at its head.
 ///
 /// Left out: the returns with no application or no AIMaster (0x007F2729, 0x007F2737), which a running game always has.
 /// The update is not run inside this call but at the head of the next world pass, whose hosts hold its parts.
@@ -50,19 +50,21 @@ pub fn send_ambient_continue(game: &mut Game<'_>, creature: u32) {
     frame::update_out_of_turn(game.world, creature); // CALL EDX at 0x007F27B3
 }
 
-/// `AMBIENT_SYSTEM_STATE`, the engine's well-known variable 1 (`ScriptVariableNames::RegisterWellKnown` 0x004E85C0, at 0x004E85F2, registers it
-/// with key 1; `ReleaseLookAt` reads key {0, 1} at 0x007F297D), and its ENABLED bit (`test al, 1` at 0x007F298A).
+/// `AMBIENT_SYSTEM_STATE`, the engine's well-known variable 1 (`ScriptVariableNames::RegisterWellKnown` 0x004E85C0, at
+/// 0x004E85F2, registers it with key 1; `ReleaseLookAt` reads key {0, 1} at 0x007F297D), and its ENABLED bit (`test al,
+/// 1` at 0x007F298A).
 pub(super) const AMBIENT_SYSTEM_STATE: &str = "AMBIENT_SYSTEM_STATE";
 pub(super) const AMBIENT_ENABLED: i32 = 0x01;
 /// `AMBIENT_ANIM_PATTERN`, well-known variable 3 (`ReleaseParticipant` 0x007F0790 writes key {0, 3} at 0x007F0820).
 pub(super) const AMBIENT_ANIM_PATTERN: &str = "AMBIENT_ANIM_PATTERN";
 
-/// The ambient restore of `Conversation::ReleaseParticipant` (0x007F0790, 0x007F07D3..0x007F0833), run before the release when the
-/// participant record's +0x10 (`ambient`: the cut actor's CutsceneActorAmbientAnim, written by `UpdatePoseTransition` 0x007CE490,
-/// -1 where none) is above 0: the creature's AMBIENT_SYSTEM_STATE gets ENABLED (read as `GetLocalInt` key {0, 1}, 0 where unset,
-/// set back with the bit or-ed in) and its AMBIENT_ANIM_PATTERN is that value (key {0, 3}). Answers whether it restored; it
-/// does nothing for an object the world lacks (`GetGameObjectById` null, 0x007F07C4) or one that is not a creature (its
-/// creature cast, slot 0x10 at 0x007F07CD, null: JZ at 0x007F07D1), whose variables are the creature's (+0x2E0).
+/// The ambient restore of `Conversation::ReleaseParticipant` (0x007F0790, 0x007F07D3..0x007F0833), run before the
+/// release when the participant record's +0x10 (`ambient`: the cut actor's CutsceneActorAmbientAnim, written by
+/// `UpdatePoseTransition` 0x007CE490, -1 where none) is above 0: the creature's AMBIENT_SYSTEM_STATE gets ENABLED (read
+/// as `GetLocalInt` key {0, 1}, 0 where unset, set back with the bit or-ed in) and its AMBIENT_ANIM_PATTERN is that
+/// value (key {0, 3}). Answers whether it restored; it does nothing for an object the world lacks (`GetGameObjectById`
+/// null, 0x007F07C4) or one that is not a creature (its creature cast, slot 0x10 at 0x007F07CD, null: JZ at
+/// 0x007F07D1), whose variables are the creature's (+0x2E0).
 pub fn restore_ambient(world: &mut World, creature: u32, ambient: i32) -> bool {
     if ambient <= 0 {
         return false;
@@ -82,16 +84,16 @@ pub fn restore_ambient(world: &mut World, creature: u32, ambient: i32) -> bool {
 /// What `Conversation::ReleaseLookAt` (0x007F2800) plays on a creature it lets go, for the host to play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReleaseShown {
-    /// The pause made the creature's current animation at blend 2.5 (`AnimBase::SetCurrentAnimation(1, 1.0, [0x00B03B08],
-    /// 0.0, "", "", loop 1)`, 0x007F29E0..0x007F2A10), where the creature was not handed to its ambient behaviour. Either way
-    /// the current animation is then applied again (`ReapplyCurrentAnimation` 0x00A5FDA0).
+    /// The pause made the creature's current animation at blend 2.5 (`AnimBase::SetCurrentAnimation(1, 1.0,
+    /// [0x00B03B08], 0.0, "", "", loop 1)`, 0x007F29E0..0x007F2A10), where the creature was not handed to its ambient
+    /// behaviour. Either way the current animation is then applied again (`ReapplyCurrentAnimation` 0x00A5FDA0).
     pub pause: bool,
     /// The row `ReplayEffectAnimation` (0x006964D0, at 0x007F2B22) then plays at once, if any.
     pub replay: Option<i32>,
 }
 
-/// `Conversation::ReleaseLookAt` (0x007F2800): `CCObject::RestoreLodState` (0x006952C0) for any object, then the release
-/// of a creature (slot 0x10's cast) or a placeable (slot 0x24's, 0x007F2850); any other object has nothing more
+/// `Conversation::ReleaseLookAt` (0x007F2800): `CCObject::RestoreLodState` (0x006952C0) for any object, then the
+/// release of a creature (slot 0x10's cast) or a placeable (slot 0x24's, 0x007F2850); any other object has nothing more
 /// (0x007F285C).
 ///
 /// A placeable (0x007F2B2E..0x007F2B57) has its `ObjectTimer` set to now (0x007F2B50) and is snapped to the state it
@@ -100,26 +102,27 @@ pub struct ReleaseShown {
 /// animation's slot 0x68 and its model put at its place and facing (0x007F2A71..0x007F2A8A), which act on the drawn
 /// model.
 ///
-/// A creature, as far as the world holds it (the look-at, the light subset and the appearance's rebuild at 0x007F2881 are
-/// the host's; a creature with no `AnimBase`, 0x007F2871, would skip the placing and the
-/// ambient choice, and every creature the world holds has one):
+/// A creature, as far as the world holds it (the look-at, the light subset and the appearance's rebuild at 0x007F2881
+/// are the host's; a creature with no `AnimBase`, 0x007F2871, would skip the placing and the ambient choice, and every
+/// creature the world holds has one):
 /// - With a controlled creature's area (0x005D6B30 at 0x007F288C): a party-pool member (`CCParty::IsInPartyPool`
 ///   0x006316F0) is put at `CCArea::GetSafeLocation(its place, 20.0 [0x00AE72FC], its mover, reachable 1, &out, snap 1,
-///   creatureCheck 0, 0.0)` (0x007F28B8..0x007F2902), and left where it stands when none is found (`cmp eax, 1`); any other
-///   is put on the ground under its own place (`CCCreature::SnapToGround` 0x006A5DE0 from its own +0x120..+0x128, whose
-///   guard against a far ground compares with the ground cached under that same place, `RefreshGroundCache` 0x006954C0,
-///   so it does not bite here; nothing for a creature in no area of its own, its slot 0xA0 `GetArea` 0x00695CD0, the JZ
-///   at 0x006A5E1F). Both through `SetPosition(p, 0)` (0x00695540), whose snap does nothing: the bind destroyed the
-///   creature's physics controller ([`placement::has_controller`]), and it is not yet made again.
+///   creatureCheck 0, 0.0)` (0x007F28B8..0x007F2902), and left where it stands when none is found (`cmp eax, 1`); any
+///   other is put on the ground under its own place (`CCCreature::SnapToGround` 0x006A5DE0 from its own +0x120..+0x128,
+///   whose guard against a far ground compares with the ground cached under that same place, `RefreshGroundCache`
+///   0x006954C0, so it does not bite here; nothing for a creature in no area of its own, its slot 0xA0 `GetArea`
+///   0x00695CD0, the JZ at 0x006A5E1F). Both through `SetPosition(p, 0)` (0x00695540), whose snap does nothing: the
+///   bind destroyed the creature's physics controller ([`placement::has_controller`]), and it is not yet made again.
 /// - The ambient choice (0x007F294D..0x007F2A35): a creature whose AMBIENT_SYSTEM_STATE has ENABLED and which is not in
 ///   the party pool is sent AMBIENT_CONTINUE (`SendAmbientContinue` 0x007F26F0); any other has the pause made current
-///   ([`ReleaseShown::pause`]). The pool test is skipped with no party (`GetParty` null, 0x007F298E), which a game always has.
+///   ([`ReleaseShown::pause`]). The pool test is skipped with no party (`GetParty` null, 0x007F298E), which a game
+///   always has.
 /// - The movement controller on again (0x007F2A9D) and the physics controller made again (`CreatePhysicsController`
 ///   0x006B1ED0 at 0x007F2B00), with its snap: forced outside the loading mode, so a creature left where it is not safe
 ///   is moved to the nearest place that is ([`crate::world::placement::snap_placement_forced`]).
 /// - The creature's `ObjectTimer` set to now (`ObjectTimer::Update` 0x006FA1D0 at 0x007F2B0B,
-///   [`crate::ai::ai_slice::SliceState::object_timer_update`]): the time it was held is not handed to its next update in
-///   the pass (the update `SendAmbientContinue` calls has read it first, for the creature sent AMBIENT_CONTINUE).
+///   [`crate::ai::ai_slice::SliceState::object_timer_update`]): the time it was held is not handed to its next update
+///   in the pass (the update `SendAmbientContinue` calls has read it first, for the creature sent AMBIENT_CONTINUE).
 /// - `ApplySpawnDead` (0x006BF710, at 0x007F2B12), then `ReplayEffectAnimation` with its answer (0x007F2B22).
 ///
 /// What it plays is told to the host, a [`ReleasePlay`] with `current`, the creature's row before the release where the
@@ -188,8 +191,8 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
         pause: !ambient,
         replay: animation::replay_effect_animation(game.world, Some(game.tables()), creature, play_pause),
     };
-    // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and 0x00696566), which
-    // lets go of the pair; the clip is the host's.
+    // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and
+    // 0x00696566), which lets go of the pair; the clip is the host's.
     if let Some(row) = shown.replay {
         sync_align::after_play(game.world, creature, row, true);
     }
@@ -201,8 +204,8 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     Some(shown)
 }
 
-/// What a release of a creature from a scene ([`release_look_at`], inside the call that lets it go) asks its model to play,
-/// told to the host ([`crate::world::World::tell`]) for its body, in the order of the releases.
+/// What a release of a creature from a scene ([`release_look_at`], inside the call that lets it go) asks its model to
+/// play, told to the host ([`crate::world::World::tell`]) for its body, in the order of the releases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct ReleasePlay {
     /// The creature let go.

@@ -12,15 +12,15 @@ impl WalkGrid {
     }
 
     /// IsFree (`Pathfinding::Grid::CircleClear` 0x00A46FC0) with its two flags: `stamps` counts kind 6 as blocking too
-    /// (flagA, 0x00A470F1), `counted` a placeable count over 0 (flagB, `CellCounter` 0x00A49160, bits 4 and 5; 0x00A47108).
-    /// A grid of no columns or rows is not clear (0x00A46FF4, 0x00A46FFE), and a box whose x is unbounded or not a number
-    /// is (0x00A47053, 0x00A47068: x alone is tested). The cells are those the box of the point +- `r` touches, both
-    /// corners by `RowOfPoint` and `ColumnOfPoint` ([`Self::point_cell`]: a negative index taken as 0, the high corner's
-    /// too, so a box just below the grid's base still tests its first row or column; 0x00A470C2), cells off the grid
-    /// reading 9; a blocking cell (kind 8 and up 0x00A470E3, 7 0x00A470E7) blocks only if its middle ([`Self::centre_of`])
-    /// is within `r` of the point (`Geometry::PointWithinRadius2D` 0x004EB010: the squared distance rounded to a float, at
-    /// most r * r; 0x00A47146) or less than one cell (+0x30) from it (the squared distance rounded to a float, its root
-    /// rounded to a float; 0x00A47192). The height is not used.
+    /// (flagA, 0x00A470F1), `counted` a placeable count over 0 (flagB, `CellCounter` 0x00A49160, bits 4 and 5;
+    /// 0x00A47108). A grid of no columns or rows is not clear (0x00A46FF4, 0x00A46FFE), and a box whose x is unbounded
+    /// or not a number is (0x00A47053, 0x00A47068: x alone is tested). The cells are those the box of the point +- `r`
+    /// touches, both corners by `RowOfPoint` and `ColumnOfPoint` ([`Self::point_cell`]: a negative index taken as 0,
+    /// the high corner's too, so a box just below the grid's base still tests its first row or column; 0x00A470C2),
+    /// cells off the grid reading 9; a blocking cell (kind 8 and up 0x00A470E3, 7 0x00A470E7) blocks only if its middle
+    /// ([`Self::centre_of`]) is within `r` of the point (`Geometry::PointWithinRadius2D` 0x004EB010: the squared
+    /// distance rounded to a float, at most r * r; 0x00A47146) or less than one cell (+0x30) from it (the squared
+    /// distance rounded to a float, its root rounded to a float; 0x00A47192). The height is not used.
     pub fn is_free_with(&self, p: Vec2, r: f32, stamps: bool, counted: bool) -> bool {
         if self.columns <= 0 || self.rows <= 0 {
             return false;
@@ -43,7 +43,8 @@ impl WalkGrid {
                     if point_within_radius_2d(c, p, r) {
                         return false; // 0x00A47146
                     }
-                    // x*x + y*y + 0*0 on the x87 stack, stored as a float (0x00A47172), `_CIsqrt` stored as a float (0x00A4717F).
+                    // x*x + y*y + 0*0 on the x87 stack, stored as a float (0x00A47172), `_CIsqrt` stored as a float
+                    // (0x00A4717F).
                     let d = c - p;
                     let squared = (f64::from(d.x) * f64::from(d.x) + f64::from(d.y) * f64::from(d.y)) as f32;
                     let distance = f64::from(squared).sqrt() as f32;
@@ -56,15 +57,16 @@ impl WalkGrid {
         true
     }
 
-    /// 0x00A471E0 (read 2026-10-24, for the melee ring's near-only places, `CCCreature::RefreshMeleeRing` 0x006AC510): false when
-    /// a cell of kind 7 (0x00A47323) or 8 and up (0x00A4731F), among those the triangle's box touches (both corners as
-    /// [`WalkGrid::is_free_with`]'s, by `RowOfPoint` and `ColumnOfPoint`, a negative index taken as 0; 0x00A47306), has its
-    /// middle (0x00A49B70) in the triangle `t` by `Geometry::PointInTriangle` (0x004EB070: three cross products, each at least 0,
-    /// the winding of a ring's places, centre then two vertices clockwise from +Y; 0x00A4735D). The cell's one test is
-    /// `CellKind` (0x00A47318), so a creature stamp (kind 6) is open whatever the counters' bits. A grid of no columns or rows is not clear (0x00A47222, 0x00A4722C), and a box whose x is
+    /// 0x00A471E0 (read 2026-10-24, for the melee ring's near-only places, `CCCreature::RefreshMeleeRing` 0x006AC510):
+    /// false when a cell of kind 7 (0x00A47323) or 8 and up (0x00A4731F), among those the triangle's box touches (both
+    /// corners as [`WalkGrid::is_free_with`]'s, by `RowOfPoint` and `ColumnOfPoint`, a negative index taken as 0;
+    /// 0x00A47306), has its middle (0x00A49B70) in the triangle `t` by `Geometry::PointInTriangle` (0x004EB070: three
+    /// cross products, each at least 0, the winding of a ring's places, centre then two vertices clockwise from +Y;
+    /// 0x00A4735D). The cell's one test is `CellKind` (0x00A47318), so a creature stamp (kind 6) is open whatever the
+    /// counters' bits. A grid of no columns or rows is not clear (0x00A47222, 0x00A4722C), and a box whose x is
     /// unbounded or not a number is (0x00A47297, 0x00A472AC). The box is `MINPS` and `MAXPS` of a with b, then with c
-    /// (0x00A47257-0x00A47286), which answer their second operand when either is not a number: a not-a-number x in a or b
-    /// drops out of the box, one in c makes it unbounded.
+    /// (0x00A47257-0x00A47286), which answer their second operand when either is not a number: a not-a-number x in a or
+    /// b drops out of the box, one in c makes it unbounded.
     pub fn triangle_clear(&self, t: [Vec2; 3]) -> bool {
         if self.columns <= 0 || self.rows <= 0 {
             return false;

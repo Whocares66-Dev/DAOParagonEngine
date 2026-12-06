@@ -41,8 +41,9 @@ fn cannot_add(world: &World, object: u32) -> Option<i32> {
     world.placeable(object).map(|h| i32::from(h.container.cannot_add_items))
 }
 
-/// The constructor's +0x618 is 1 (`CCPlaceable::InitFields` 0x0074EA90, 0x0074EC94); OpenInventory with bCanAddItems clears
-/// it, so the container emptied after stays usable, while one opened read-only is made not interactive (0x0074E710).
+/// The constructor's +0x618 is 1 (`CCPlaceable::InitFields` 0x0074EA90, 0x0074EC94); OpenInventory with bCanAddItems
+/// clears it, so the container emptied after stays usable, while one opened read-only is made not interactive
+/// (0x0074E710).
 #[test]
 fn init_fields_0x0074ea90_cannot_add_is_cleared_only_by_open_inventory_with_can_add() {
     let mut world = World::default();
@@ -141,8 +142,8 @@ fn open_inventory_0x0065fa40_a_creature_container_opens_without_the_mark() {
     assert_eq!(cannot_add(&world, store), None);
 }
 
-/// OPENINVENTORY 0x0065FA40: an item and a waypoint have no inventory (vtable +0x34 null, the JZ at 0x0065FB0F): nothing is
-/// opened and an open container stays.
+/// OPENINVENTORY 0x0065FA40: an item and a waypoint have no inventory (vtable +0x34 null, the JZ at 0x0065FB0F):
+/// nothing is opened and an open container stays.
 #[test]
 fn open_inventory_0x0065fa40_an_object_without_an_inventory_opens_nothing() {
     let mut world = World::default();
@@ -185,8 +186,8 @@ fn open_inventory_0x0065fa40_no_object_opens_nothing() {
     assert!(!world.interface().open_container_can_add);
 }
 
-/// OPENINVENTORY 0x0065FA40: a player that is no creature (GetCreatureById null, the JZ at 0x0065FAF3) leaves a placeable
-/// unmarked and opens nothing, the placeable's mark as its constructor left it.
+/// OPENINVENTORY 0x0065FA40: a player that is no creature (GetCreatureById null, the JZ at 0x0065FAF3) leaves a
+/// placeable unmarked and opens nothing, the placeable's mark as its constructor left it.
 #[test]
 fn open_inventory_0x0065fa40_a_player_that_is_no_creature_changes_nothing() {
     let mut world = World::default();
@@ -231,8 +232,8 @@ fn reveal_current_map(world: &mut World) -> Vec<Value> {
 }
 
 /// `ScriptCommand::REVEALCURRENTMAP` 0x00665030: the controlled creature's area is filled (SetAllExplored(1) at
-/// 0x0066504B), for the host to fill its grid. A second reveal of the same area leaves it fully explored: one record, as
-/// filling every cell again changes nothing.
+/// 0x0066504B), for the host to fill its grid. A second reveal of the same area leaves it fully explored: one record,
+/// as filling every cell again changes nothing.
 #[test]
 fn revealcurrentmap_0x00665030_reveals_the_controlled_creatures_area_once() {
     let mut world = World::default();
@@ -260,7 +261,8 @@ fn revealcurrentmap_0x00665030_reveals_the_controlled_not_the_heros_area() {
     assert_eq!(world.interface().revealed_maps, [theirs]);
 }
 
-/// No controlled creature, or an area id that is no area object (GetAreaById 0x005D5960 null): nothing (JZ at 0x0066503D).
+/// No controlled creature, or an area id that is no area object (GetAreaById 0x005D5960 null): nothing (JZ at
+/// 0x0066503D).
 #[test]
 fn revealcurrentmap_0x00665030_needs_a_controlled_creature_in_an_area() {
     let mut world = World::default();
@@ -307,8 +309,8 @@ fn item_upgrade_and_fade_map_are_asked_of_the_host() {
     assert_eq!(log, ["gui: item upgrade", "gui: fade map"]);
 }
 
-/// OpenItemUpgradeGUI (0x0065AC40) pops nothing and pushes nothing (the return 0 at 0x0065ACC1 is the command's status):
-/// a value the script had on the stack stays, alone.
+/// OpenItemUpgradeGUI (0x0065AC40) pops nothing and pushes nothing (the return 0 at 0x0065ACC1 is the command's
+/// status): a value the script had on the stack stays, alone.
 #[test]
 fn openitemupgradegui_0x0065ac40_pops_and_pushes_nothing() {
     let mut world = World::default();
@@ -408,8 +410,8 @@ fn begin_slideshow(world: &mut World, arg: Value) -> Result<Vec<Value>, String> 
     .map(|(_, stack)| stack)
 }
 
-/// BeginSlideshow (0x0065DC30): a cell that is no resource fails the command (-639 at 0x0065DC94), and no conversation is
-/// asked for.
+/// BeginSlideshow (0x0065DC30): a cell that is no resource fails the command (-639 at 0x0065DC94), and no conversation
+/// is asked for.
 #[test]
 fn beginslideshow_0x0065dc30_fails_without_a_resource() {
     let mut world = World::default();
@@ -456,8 +458,9 @@ fn beginslideshow_0x0065dc30_asks_nothing_for_a_conversation_that_does_not_open(
     assert_eq!(world.interface().slideshow.as_deref(), Some("cir_slides"));
 }
 
-/// `GameModeDialogData::Create` (0x0068CEE0): the force byte is the caller's (0x0068CF6A). BeginSlideshow passes 1, so its
-/// conversation is filed as the forced slideshow request, never as an unforced BeginConversation one (`world.conversation`).
+/// `GameModeDialogData::Create` (0x0068CEE0): the force byte is the caller's (0x0068CF6A). BeginSlideshow passes 1, so
+/// its conversation is filed as the forced slideshow request, never as an unforced BeginConversation one
+/// (`world.conversation`).
 #[test]
 fn game_mode_dialog_data_create_0x0068cee0_files_a_slideshow_forced() {
     let mut world = World::default();

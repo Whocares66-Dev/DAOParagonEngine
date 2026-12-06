@@ -1,27 +1,29 @@
 //! The dialogue: game mode 4, everything that exists only while a conversation is on screen.
 //!
 //! The exe's `GameModeDialog` (one instance, made by `GameModeController::Initialize` 0x00641870) holds the active
-//! conversation and the line on screen: which line is shown and who speaks it, its timer, the replies offered, the reply
-//! queued, the input lockout, the skip's face fade. [`DialogueMode`] is that object; its [`Screen`] is all of it but the
-//! conversation, which the conversation's walk ([`crate::conversation::walk`]) calls back into as it shows a line.
+//! conversation and the line on screen: which line is shown and who speaks it, its timer, the replies offered, the
+//! reply queued, the input lockout, the skip's face fade. [`DialogueMode`] is that object; its [`Screen`] is all of it
+//! but the conversation, which the conversation's walk ([`crate::conversation::walk`]) calls back into as it shows a
+//! line.
 //!
 //! What happens, in order:
 //! 1. **The request taken** ([`DialogueMode::accept`], `GameModeDialog::AcceptData` 0x0068FDA0 inside the controller's
-//!    take, through [`DialogueHost`]): the file opened, the start probed. Refused (no start line, or an ambient one), the
-//!    start line is played there, so an ambient one becomes a bark, and the mode is not entered; the conversation is not
-//!    deleted, so its end action does not run (0x0068FE22, 0x00640DDC). Accepted, the switch enters the mode and its enter
-//!    plays the start line ([`DialogueMode::enter`], `GameModeDialog::Enter` 0x0068FE40).
-//! 2. **Each line shown** ([`show_line`], `ShowLine` 0x0068E250): the journal's line, and for a line with no cut the speaker
-//!    and the camera partner made participants and the module told event 86; the host plays the voice and reports its
-//!    length, from which the line's timer runs.
-//! 3. **Each frame** ([`DialogueMode::update`], `Update` 0x0068DDD0), in the exe's order: a queued reply taken; the lockout run
-//!    down; a lone continue queued once the voice has finished; the timer run down, the replies offered at 0.
-//! 4. **A reply** ([`DialogueMode::select`] and [`DialogueMode::skip`], the two messages): queued for the next update, which
-//!    takes it (`TakeReply` 0x0068D8F0): journalled, then the walk's `Advance` and the next line played.
-//! 5. **The end** ([`DialogueMode::close`]): the mode marked finished, the conversation held until the controller's next
-//!    update leaves the mode, whose leave deletes it ([`DialogueMode::leave`]: its end action, its participants given
-//!    back). A dialogue that reaches an ambient line is handed to the bark manager instead,
-//!    the mode finished without the end action ([`DialogueMode::hand_to_barks`]).
+//!    take, through [`DialogueHost`]): the file opened, the start probed. Refused (no start line, or an ambient one),
+//!    the start line is played there, so an ambient one becomes a bark, and the mode is not entered; the conversation
+//!    is not deleted, so its end action does not run (0x0068FE22, 0x00640DDC). Accepted, the switch enters the mode and
+//!    its enter plays the start line ([`DialogueMode::enter`], `GameModeDialog::Enter` 0x0068FE40).
+//! 2. **Each line shown** ([`show_line`], `ShowLine` 0x0068E250): the journal's line, and for a line with no cut the
+//!    speaker and the camera partner made participants and the module told event 86; the host plays the voice and
+//!    reports its length, from which the line's timer runs.
+//! 3. **Each frame** ([`DialogueMode::update`], `Update` 0x0068DDD0), in the exe's order: a queued reply taken; the
+//!    lockout run down; a lone continue queued once the voice has finished; the timer run down, the replies offered
+//!    at 0.
+//! 4. **A reply** ([`DialogueMode::select`] and [`DialogueMode::skip`], the two messages): queued for the next update,
+//!    which takes it (`TakeReply` 0x0068D8F0): journalled, then the walk's `Advance` and the next line played.
+//! 5. **The end** ([`DialogueMode::close`]): the mode marked finished, the conversation held until the controller's
+//!    next update leaves the mode, whose leave deletes it ([`DialogueMode::leave`]: its end action, its participants
+//!    given back). A dialogue that reaches an ambient line is handed to the bark manager instead, the mode finished
+//!    without the end action ([`DialogueMode::hand_to_barks`]).
 
 use super::ambient::AmbientDialogs;
 use super::file::ConversationFile;
@@ -36,8 +38,8 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use std::sync::Arc;
 
-/// The object of the call a reply chosen makes into the conversation movie: `Conversation.HandleResponseSelection` (the wide
-/// string at 0x00B0E0E8, pushed at 0x0068D168).
+/// The object of the call a reply chosen makes into the conversation movie: `Conversation.HandleResponseSelection` (the
+/// wide string at 0x00B0E0E8, pushed at 0x0068D168).
 pub const RESPONSE_SELECTION_OBJECT: &str = "Conversation";
 pub const RESPONSE_SELECTION_METHOD: &str = "HandleResponseSelection";
 
@@ -83,9 +85,9 @@ pub struct Screen {
     replies: Vec<Reply>,
     /// The line's timer (+0x2C4).
     timer: LineTimer,
-    /// The line's length is the host's to write (`ShowLine` writes it from `GetVoiceLength` 0x0068E959 or the cut's run time
-    /// 0x0068E5FF, in the call; Paragon's host knows them once it has played the voice or made the cut): until then the timer
-    /// is not run down.
+    /// The line's length is the host's to write (`ShowLine` writes it from `GetVoiceLength` 0x0068E959 or the cut's run
+    /// time 0x0068E5FF, in the call; Paragon's host knows them once it has played the voice or made the cut): until
+    /// then the timer is not run down.
     timer_pending: bool,
     /// A reply queued for the next update (+0x254): an index into the replies.
     queued: Option<usize>,
@@ -93,9 +95,10 @@ pub struct Screen {
     lockout: Lockout,
     /// The skip's face fade (+0x2C9): a voice stopped now has its speaker's face reset at once.
     cancel_fade: CancelFade,
-    /// The line has a voice (the movie's `HasVO`); the voice's speaker; when it ends (pending until it begins, none without
-    /// one or for a line cut's until its speak-line action has started); and whether it has finished with replies other
-    /// than a lone continue (the movie told each such frame, 0x0068CC60). The host's answers to `AnimBase`'s voice questions.
+    /// The line has a voice (the movie's `HasVO`); the voice's speaker; when it ends (pending until it begins, none
+    /// without one or for a line cut's until its speak-line action has started); and whether it has finished with
+    /// replies other than a lone continue (the movie told each such frame, 0x0068CC60). The host's answers to
+    /// `AnimBase`'s voice questions.
     has_voice: bool,
     voice_speaker: Option<u32>,
     voice_until: Option<f32>,
@@ -130,15 +133,15 @@ impl Screen {
     }
 }
 
-/// `Conversation::BeginOnce` (0x007EED30) the first time, `GameModeDialog::BeginConversation` (0x006913E0), reached only
-/// from a line that is shown: the journal's record opened (0x0069156F); the controlled creature's movement controller to
-/// state 0; the hostiles made inactive (`DeactivateHostiles` 0x0068F6B0, its one caller here, after the screen is shown
-/// and before the owner is touched), so the scripts of the lines passed over before this one have run by then and a
-/// conversation that shows no line deactivates none; the mode's input group activated (`Activate` at 0x00691716) and its
-/// `began` byte set, which the leave reads; the lockout 0; with a camera partner and the owner creature both there, the
-/// owner's commands cleared and the owner stopped and turned to face the partner; and last the roofs shown
-/// (`ShowRoofsForScene(false)`, [`crate::game_modes::roof_fade::ShowRoofsForScene`]). The movements are the host's
-/// ([`DialogueMode::take_entry_acts`]).
+/// `Conversation::BeginOnce` (0x007EED30) the first time, `GameModeDialog::BeginConversation` (0x006913E0), reached
+/// only from a line that is shown: the journal's record opened (0x0069156F); the controlled creature's movement
+/// controller to state 0; the hostiles made inactive (`DeactivateHostiles` 0x0068F6B0, its one caller here, after the
+/// screen is shown and before the owner is touched), so the scripts of the lines passed over before this one have run
+/// by then and a conversation that shows no line deactivates none; the mode's input group activated (`Activate` at
+/// 0x00691716) and its `began` byte set, which the leave reads; the lockout 0; with a camera partner and the owner
+/// creature both there, the owner's commands cleared and the owner stopped and turned to face the partner; and last the
+/// roofs shown (`ShowRoofsForScene(false)`, [`crate::game_modes::roof_fade::ShowRoofsForScene`]). The movements are the
+/// host's ([`DialogueMode::take_entry_acts`]).
 pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conversation: &Conversation) {
     talk.world.plots_mut().journal.begin_conversation();
     talk.scripts.with_game(talk.world, &mut |game| {
@@ -173,12 +176,13 @@ pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conve
     world.tell(crate::game_modes::roof_fade::ShowRoofsForScene { restore: false });
 }
 
-/// `GameModeDialog::ShowLine` (0x0068E250) as far as the rules hold it, in its order: the journal's line (the speaker's name
-/// strref and the line's text, `AddConversationLine` 0x006F25E0); the line and its speaker kept; then, for a staged line (not
-/// a slideshow's) with no cut: the speaker and the camera partner made participants, the marked participants removed and
-/// every one released (0x0068E3F1 to 0x0068E43F), and, for a speaker that is a creature, event 86 delivered at once to the
-/// module (0x0068E7E7). A line's cut writes its run time to the timer once the host has made it ([`DialogueMode::cut_line_shown`]);
-/// until then the timer stands at 0. The voice, the gesture and the camera are the host's ([`DialogueMode::take_line_to_voice`]).
+/// `GameModeDialog::ShowLine` (0x0068E250) as far as the rules hold it, in its order: the journal's line (the speaker's
+/// name strref and the line's text, `AddConversationLine` 0x006F25E0); the line and its speaker kept; then, for a
+/// staged line (not a slideshow's) with no cut: the speaker and the camera partner made participants, the marked
+/// participants removed and every one released (0x0068E3F1 to 0x0068E43F), and, for a speaker that is a creature, event
+/// 86 delivered at once to the module (0x0068E7E7). A line's cut writes its run time to the timer once the host has
+/// made it ([`DialogueMode::cut_line_shown`]); until then the timer stands at 0. The voice, the gesture and the camera
+/// are the host's ([`DialogueMode::take_line_to_voice`]).
 pub(super) fn show_line(
     screen: &mut Screen,
     talk: &mut Talk<'_>,
@@ -230,8 +234,8 @@ pub enum SkipDialog {
     Ignored,
     /// The line's cut sought its next skip marker (0x0068DCB1): the replies are not offered.
     Sought,
-    /// No marker sought, and the replies offered. `cut_skipped`: a line's cut was playing and had no marker left, so it is
-    /// marked skipped (its +0x1B4, 0x0068DCCE). `took`: the empty continue taken.
+    /// No marker sought, and the replies offered. `cut_skipped`: a line's cut was playing and had no marker left, so it
+    /// is marked skipped (its +0x1B4, 0x0068DCCE). `took`: the empty continue taken.
     Passed { cut_skipped: bool, took: bool },
 }
 
@@ -322,8 +326,8 @@ impl DialogueMode {
         self.stages_line() && self.shown_file_line().is_some_and(|l| l.cutscene && !l.skip)
     }
 
-    /// The line shown sets its speaker's and the camera partner's look-ats on each other (0x0068E678, 0x0068E6BC): a staged
-    /// line with no cut.
+    /// The line shown sets its speaker's and the camera partner's look-ats on each other (0x0068E678, 0x0068E6BC): a
+    /// staged line with no cut.
     pub fn sets_look_ats(&self) -> bool {
         self.stages_line() && self.shown_file_line().is_some_and(|l| !l.cutscene)
     }
@@ -333,7 +337,8 @@ impl DialogueMode {
         self.file()?.line(line)
     }
 
-    /// The continue waits for its click (+0x1B4): the line's NoVOIngame, cleared where its cut does not play until its voice.
+    /// The continue waits for its click (+0x1B4): the line's NoVOIngame, cleared where its cut does not play until its
+    /// voice.
     pub fn continue_waits_for_click(&self, cut_runs_on: bool) -> bool {
         let no_vo = self.shown_file_line().is_some_and(|l| l.no_vo_in_game);
         continue_waits_for_click(no_vo, cut_runs_on.then_some(false))
@@ -347,7 +352,8 @@ impl DialogueMode {
         })
     }
 
-    /// Each offered reply's text state, as the select message tests it: none for the continue, else whether it has text.
+    /// Each offered reply's text state, as the select message tests it: none for the continue, else whether it has
+    /// text.
     pub fn reply_texts(&self, files: &dyn Files) -> Vec<Option<bool>> {
         self.screen
             .replies
@@ -371,10 +377,10 @@ impl DialogueMode {
         std::mem::take(&mut self.screen.unvoiced)
     }
 
-    /// The host played the shown line's voice (or none): who speaks it, whether it has one, and the line's length, the voice's
-    /// or 1.0 for a NoVOIngame line (`ShowLine` 0x0068E944, 0x0068E959), none for a slideshow's line or one whose speaker is
-    /// gone, whose timer keeps what it held; less the lead (0x0068EC02). The update that showed the line runs its tail on the
-    /// new timer, `dt` its seconds (0x0068E1C7). A line cut's voice and length are the cut's.
+    /// The host played the shown line's voice (or none): who speaks it, whether it has one, and the line's length, the
+    /// voice's or 1.0 for a NoVOIngame line (`ShowLine` 0x0068E944, 0x0068E959), none for a slideshow's line or one
+    /// whose speaker is gone, whose timer keeps what it held; less the lead (0x0068EC02). The update that showed the
+    /// line runs its tail on the new timer, `dt` its seconds (0x0068E1C7). A line cut's voice and length are the cut's.
     pub fn line_voiced(
         &mut self,
         talk: &mut Talk<'_>,
@@ -414,8 +420,8 @@ impl DialogueMode {
         }
     }
 
-    /// A line cut with no voice of its own, its speak-line actions being all the voice it has: the line is not voiced after
-    /// all.
+    /// A line cut with no voice of its own, its speak-line actions being all the voice it has: the line is not voiced
+    /// after all.
     pub fn cut_is_silent(&mut self, line: u32, now: f32) {
         if self.shown_line() == Some(line) && self.screen.has_voice {
             self.screen.has_voice = false;
@@ -452,8 +458,8 @@ impl DialogueMode {
     }
 
     /// `AcceptData` (0x0068FDA0), asked by the controller's take before the old mode is left: the file opened
-    /// (`GameModeDialogData::Create` 0x0068CEE0, `Open` 0x007EF310), the start probed (`Conversation::Start` 0x007F2210, or
-    /// the line `open_at` names, the remote control's), and then:
+    /// (`GameModeDialogData::Create` 0x0068CEE0, `Open` 0x007EF310), the start probed (`Conversation::Start`
+    /// 0x007F2210, or the line `open_at` names, the remote control's), and then:
     /// - refused and not forced: the start line played where there is one, so an ambient start line becomes a bark
     ///   (`PlayStartLine` 0x007F2370 from 0x0068FDF1); the conversation is not deleted, so its end action does not run
     ///   (0x0068FE22, the parcel alone freed at 0x00640DDC); the take drops the request;
@@ -485,9 +491,9 @@ impl DialogueMode {
         true
     }
 
-    /// `Enter` (0x0068FE40), the conversation's part, the mode already 4: the accepted conversation made the active one,
-    /// its participants from now frozen, and its start line played (`PlayStartLine` at 0x0068FE81); a start line that
-    /// does not play finishes the mode (0x0068FEB2), and the leave at the next update deletes the conversation.
+    /// `Enter` (0x0068FE40), the conversation's part, the mode already 4: the accepted conversation made the active
+    /// one, its participants from now frozen, and its start line played (`PlayStartLine` at 0x0068FE81); a start line
+    /// that does not play finishes the mode (0x0068FEB2), and the leave at the next update deletes the conversation.
     pub fn enter(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs) {
         let Some((mut conversation, forced)) = self.accepted.take() else {
             return;
@@ -521,9 +527,9 @@ impl DialogueMode {
     }
 
     /// The dialogue reached an ambient line: `GameModeDialog::EndConversation` (0x0068F640, from
-    /// `LeaveDialogueMode(true)` 0x007EED70) lets the conversation go without deleting it (finished, the state reset), and the
-    /// bark manager takes it (`StartAmbient` 0x006FF9E0), playing the rest of the line. The mode is left at the next update
-    /// with no conversation to delete, so no end action runs.
+    /// `LeaveDialogueMode(true)` 0x007EED70) lets the conversation go without deleting it (finished, the state reset),
+    /// and the bark manager takes it (`StartAmbient` 0x006FF9E0), playing the rest of the line. The mode is left at the
+    /// next update with no conversation to delete, so no end action runs.
     pub fn hand_to_barks(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs, line: u32) {
         let Some(conversation) = self.conversation.take() else {
             return;
@@ -533,11 +539,11 @@ impl DialogueMode {
         barks.start_ambient(talk, conversation, line);
     }
 
-    /// The dialogue gone: `GameModeDialog::MarkFinished` (0x0068D810). The conversation leaves the screen and the mode holds
-    /// it until the controller's next update (0x00641F9A) leaves the mode, whose leave (`GameModeDialog::Leave` 0x006910D0)
-    /// deletes it ([`Self::leave`]: `~Conversation` 0x007F0F50, its end action, its participants given back) after the
-    /// hostiles' reactivation and before the next mode's enter and its event 60. A conversation the mode no longer holds
-    /// as mode 4 (a screen took the mode) is deleted now.
+    /// The dialogue gone: `GameModeDialog::MarkFinished` (0x0068D810). The conversation leaves the screen and the mode
+    /// holds it until the controller's next update (0x00641F9A) leaves the mode, whose leave (`GameModeDialog::Leave`
+    /// 0x006910D0) deletes it ([`Self::leave`]: `~Conversation` 0x007F0F50, its end action, its participants given
+    /// back) after the hostiles' reactivation and before the next mode's enter and its event 60. A conversation the
+    /// mode no longer holds as mode 4 (a screen took the mode) is deleted now.
     pub fn close(&mut self, talk: &mut Talk<'_>) {
         let Some(conversation) = self.conversation.take() else {
             return;
@@ -551,18 +557,18 @@ impl DialogueMode {
     }
 
     /// The dialogue mode's leave deleting its conversation (`GameModeDialog::Leave` 0x006910D0, `~Conversation`
-    /// 0x007F0F50), as the controller's switch calls it ([`FrameHost::delete_conversation`]): the conversation that ended,
-    /// its end action run; nothing where the mode holds none (a conversation handed to the barks).
+    /// 0x007F0F50), as the controller's switch calls it ([`FrameHost::delete_conversation`]): the conversation that
+    /// ended, its end action run; nothing where the mode holds none (a conversation handed to the barks).
     pub fn leave(&mut self, talk: &mut Talk<'_>) {
         if let Some(conversation) = self.ended.take() {
             conversation.end(talk);
         }
     }
 
-    /// A conversation let go with the world it plays in (the start menu's start-over): its participants given back and no
-    /// end action run; one that had ended and waits for the leave is deleted with its end action. No mode is switched:
-    /// the world is about to be made again. A load never meets one: it is a request the controller takes only once the
-    /// dialogue mode has finished and its leave deleted the conversation.
+    /// A conversation let go with the world it plays in (the start menu's start-over): its participants given back and
+    /// no end action run; one that had ended and waits for the leave is deleted with its end action. No mode is
+    /// switched: the world is about to be made again. A load never meets one: it is a request the controller takes only
+    /// once the dialogue mode has finished and its leave deleted the conversation.
     pub fn stop(&mut self, world: &mut World, scripts: &mut dyn Scripts, files: &dyn Files) {
         let mut talk = Talk { world, scripts, files };
         if let Some(mut conversation) = self.conversation.take() {
@@ -574,11 +580,11 @@ impl DialogueMode {
     }
 
     /// `HandleMessage_SelectResponseMessage` (0x0068D050, which the interface's model forwards to,
-    /// `ConversationData::HandleMessage_SelectResponseMessage` 0x0068D260): reply `index` of those offered, chosen. Refused while the lockout
-    /// runs, or where the reply is a continue and the continue does not wait for its click (`waits_for_click`, +0x1B4); an index
-    /// past the replies is refused by `QueueReply` (0x0068D020). Else it is queued for the next update, over any queued, and
-    /// the movie is told (`Conversation.HandleResponseSelection(index)`, an `InvokeCallbackMessage` 0x0068D20D): the call to
-    /// post.
+    /// `ConversationData::HandleMessage_SelectResponseMessage` 0x0068D260): reply `index` of those offered, chosen.
+    /// Refused while the lockout runs, or where the reply is a continue and the continue does not wait for its click
+    /// (`waits_for_click`, +0x1B4); an index past the replies is refused by `QueueReply` (0x0068D020). Else it is
+    /// queued for the next update, over any queued, and the movie is told
+    /// (`Conversation.HandleResponseSelection(index)`, an `InvokeCallbackMessage` 0x0068D20D): the call to post.
     pub fn select(
         &mut self,
         files: &dyn Files,
@@ -602,10 +608,11 @@ impl DialogueMode {
         })
     }
 
-    /// `HandleMessage_SkipDialogMessage` (0x0068DC10): ignored while the lockout runs (0x0068DC5A). Otherwise the face fade is
-    /// cut (+0x2C9); a line's cut playing (`seek`) is asked for its next skip marker, and one found is all the Skip does
-    /// (0x0068DCB1); with none, the replies are offered where the timer has not (`OfferReplies` at 0x0068DCFD), and a first
-    /// reply that is a continue is queued (`TakeReply(0)` 0x0068DD89); with none to take the fade is put back (0x0068DDA3).
+    /// `HandleMessage_SkipDialogMessage` (0x0068DC10): ignored while the lockout runs (0x0068DC5A). Otherwise the face
+    /// fade is cut (+0x2C9); a line's cut playing (`seek`) is asked for its next skip marker, and one found is all the
+    /// Skip does (0x0068DCB1); with none, the replies are offered where the timer has not (`OfferReplies` at
+    /// 0x0068DCFD), and a first reply that is a continue is queued (`TakeReply(0)` 0x0068DD89); with none to take the
+    /// fade is put back (0x0068DDA3).
     ///
     /// The exe takes that continue inside the message's handler (`return TakeReply(0)`), where here it is queued and
     /// the update takes it. The host sends a Skip and runs the update in one system, the take first in the update
@@ -641,8 +648,8 @@ impl DialogueMode {
         SkipDialog::Passed { cut_skipped, took }
     }
 
-    /// The replies of the line shown offered now (`OfferReplies` 0x007F1A40 on +0x2C0, from the timer, a finished cut or a
-    /// Skip). A line passed over is never shown, so nothing is passed on from here.
+    /// The replies of the line shown offered now (`OfferReplies` 0x007F1A40 on +0x2C0, from the timer, a finished cut
+    /// or a Skip). A line passed over is never shown, so nothing is passed on from here.
     fn offer_shown(&mut self, talk: &mut Talk<'_>) {
         let (Some(conversation), Some(line)) = (self.conversation.as_mut(), self.screen.shown) else {
             return;
@@ -650,9 +657,9 @@ impl DialogueMode {
         conversation.offer_replies(talk, line, Some(&mut self.screen));
     }
 
-    /// The line's cut has finished (`CutscenePlayer::IsFinished` 0x007CD290), as `Update` sees it: the replies offered at once
-    /// where the timer has not (0x0068DE8E), and a lone continue that does not wait for its click taken by this update
-    /// (0x0068DED1).
+    /// The line's cut has finished (`CutscenePlayer::IsFinished` 0x007CD290), as `Update` sees it: the replies offered
+    /// at once where the timer has not (0x0068DE8E), and a lone continue that does not wait for its click taken by this
+    /// update (0x0068DED1).
     pub fn cut_finished(&mut self, talk: &mut Talk<'_>, waits_for_click: bool) {
         self.screen.timer_pending = false;
         if self.screen.timer.offer() {
@@ -667,9 +674,9 @@ impl DialogueMode {
     /// One frame of the mode (`GameModeDialog::Update` 0x0068DDD0), in its order:
     /// 1. a queued reply taken (`TakeReply`, 0x0068DDF7);
     /// 2. the lockout run down (0x0068DE0C);
-    /// 3. a line without a cut: once the speaker's voice has finished, a lone continue queued with the lockout started, else the
-    ///    movie told (0x0068DE4E to 0x0068DF0B); a line cut that has finished takes its lone continue now, the lockout started
-    ///    (0x0068DED1, 0x0068DF4A);
+    /// 3. a line without a cut: once the speaker's voice has finished, a lone continue queued with the lockout started,
+    ///    else the movie told (0x0068DE4E to 0x0068DF0B); a line cut that has finished takes its lone continue now, the
+    ///    lockout started (0x0068DED1, 0x0068DF4A);
     /// 4. the timer run down, the replies offered at 0 (0x0068E1C7).
     ///
     /// `held`: a line's cut holds the replies (its own update offers them), so only the lockout and the timer run.
@@ -702,9 +709,9 @@ impl DialogueMode {
         } else {
             let sound_playing = self.screen.voice_until.is_some_and(|t| now < t);
             let finished = staging::voice_finished(sound_playing, voice.face_playing);
-            // The exe tests the offered list alone (0x0068DDD0, GameModeDialog.cpp's `offeredReplies.Count() == 1`), with no
-            // test of the line's timer: a line that is played shows an empty list (`PlayLine`'s `ShowResponses` of none,
-            // 0x007F1EF0), so the list holds a continue only once the offer has put it there.
+            // The exe tests the offered list alone (0x0068DDD0, GameModeDialog.cpp's `offeredReplies.Count() == 1`),
+            // with no test of the line's timer: a line that is played shows an empty list (`PlayLine`'s `ShowResponses`
+            // of none, 0x007F1EF0), so the list holds a continue only once the offer has put it there.
             let lone = staging::lone_reply(self.screen.replies.len(), self.first_reply_empty(talk.files));
             match staging::voice_end(lone, self.screen.has_voice, finished) {
                 VoiceEnd::TakeContinue => {
@@ -726,20 +733,20 @@ impl DialogueMode {
         self.run_timer(talk, dt);
     }
 
-    /// The update's tail (0x0068E1C7): a timer not below 0 runs down by the frame, and at 0 the replies of the line shown are
-    /// offered (`OfferReplies` at 0x0068E210); not while the line's length is still the host's to write.
+    /// The update's tail (0x0068E1C7): a timer not below 0 runs down by the frame, and at 0 the replies of the line
+    /// shown are offered (`OfferReplies` at 0x0068E210); not while the line's length is still the host's to write.
     fn run_timer(&mut self, talk: &mut Talk<'_>, dt: f32) {
         if !self.screen.timer_pending && self.screen.timer.tick(dt) {
             self.offer_shown(talk);
         }
     }
 
-    /// `GameModeDialog::TakeReply` (0x0068D8F0): the offered reply `index` taken. An index past the replies takes nothing
-    /// (0x0068D9DC). A reply with text is journalled as the player's (`AddPlayerConversationLine` 0x006F26B0); then
-    /// `Conversation::Advance` with it, the continue being none (0x0068D9FE), and the NPC line it leads to played; an Advance
-    /// that answers false finishes the mode (`MarkFinished` 0x0068DBD5). The last line's voice is stopped and its revert played
-    /// by the host as the next line is voiced, or as the conversation ends; the next line is voiced afresh even where it is
-    /// the same line.
+    /// `GameModeDialog::TakeReply` (0x0068D8F0): the offered reply `index` taken. An index past the replies takes
+    /// nothing (0x0068D9DC). A reply with text is journalled as the player's (`AddPlayerConversationLine` 0x006F26B0);
+    /// then `Conversation::Advance` with it, the continue being none (0x0068D9FE), and the NPC line it leads to played;
+    /// an Advance that answers false finishes the mode (`MarkFinished` 0x0068DBD5). The last line's voice is stopped
+    /// and its revert played by the host as the next line is voiced, or as the conversation ends; the next line is
+    /// voiced afresh even where it is the same line.
     pub fn take_reply(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs, index: usize) {
         let Some(&reply) = self.screen.replies.get(index) else {
             return;
@@ -804,11 +811,11 @@ impl FrameHost for DialogueHost<'_> {
     }
 }
 
-/// `GameModeDialog::HandleMessage_SelectResponseMessage` (0x0068D050): whether a reply chosen (index `idx` of the offered ones)
-/// is queued. Ignored once the mode is finished (+0x2BC) or while the lockout (+0x258) runs. A reply offered with no text (or
-/// the continue) is not taken this way unless the continue waits for its click (+0x1B4): its continue is taken by skip or by
-/// the voice's end. `offered[i]` is the reply's text state (none for the continue, else whether it has text); an index past
-/// them is handed to `QueueReply`, which refuses it.
+/// `GameModeDialog::HandleMessage_SelectResponseMessage` (0x0068D050): whether a reply chosen (index `idx` of the
+/// offered ones) is queued. Ignored once the mode is finished (+0x2BC) or while the lockout (+0x258) runs. A reply
+/// offered with no text (or the continue) is not taken this way unless the continue waits for its click (+0x1B4): its
+/// continue is taken by skip or by the voice's end. `offered[i]` is the reply's text state (none for the continue, else
+/// whether it has text); an index past them is handed to `QueueReply`, which refuses it.
 pub fn handle_select_response_message(
     finished: bool,
     lockout: f32,

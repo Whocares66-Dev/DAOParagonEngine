@@ -1,7 +1,7 @@
-//! A placeable's type: its row of placeable_types.gda, which a placeable names by its Appearance. Read here are what the
-//! rules ask of the row: the state controller table and blend tree it names, the animation that table gives for a change
-//! from one state to another, the walk-grid patches of its model (`<model>_<appearance>.pwk`, one a state), and its
-//! base type (1 a door).
+//! A placeable's type: its row of placeable_types.gda, which a placeable names by its Appearance. Read here are what
+//! the rules ask of the row: the state controller table and blend tree it names, the animation that table gives for a
+//! change from one state to another, the walk-grid patches of its model (`<model>_<appearance>.pwk`, one a state), and
+//! its base type (1 a door).
 
 use crate::tables::Tables;
 use daolib_sys::Index;
@@ -35,8 +35,8 @@ pub fn blend_tree_of(install: &Index, appearance: i32) -> Option<String> {
 }
 
 /// The animation of cell [from][to] of a state controller table, core's
-/// [`paragon_core::world::doors::get_transition_animation`] (0x00A3BA80) over the table's rows: its state columns are named by
-/// its rows' labels, in row order.
+/// [`paragon_core::world::doors::get_transition_animation`] (0x00A3BA80) over the table's rows: its state columns are
+/// named by its rows' labels, in row order.
 pub fn animation_of(install: &Index, controller: &str, from: i32, to: i32) -> Option<i32> {
     let table = format!("{controller}.gda");
     let count = i32::try_from(install.table_rows(&table).ok()?.len()).ok()?;
@@ -86,9 +86,9 @@ pub fn base_type(install: &Index, appearance: i32) -> Option<i32> {
 /// The groups mask a placeable type's model's physics object answers as `CCPlaceable::AddToScene` (0x0074F7A0) takes it
 /// for the collision mask (+0x6D8): `PhysicsObject::GetGroupsMask` (0x00839080) over the model's `.phy` and `.mmh`, the
 /// first of its node actors' masks that is not 0. A model with no `.phy` has the empty physics object
-/// `Object::AttachToPhysicsScene` (0x0054E880) makes for every model, whose mask is 0. None for a type with no model (an
-/// empty ModelName: the holder answers null, 0x0074F80E) or whose row has no `EnableCollisionEvent` to read (the lookup's
-/// answer tested at 0x0074F7D5).
+/// `Object::AttachToPhysicsScene` (0x0054E880) makes for every model, whose mask is 0. None for a type with no model
+/// (an empty ModelName: the holder answers null, 0x0074F80E) or whose row has no `EnableCollisionEvent` to read (the
+/// lookup's answer tested at 0x0074F7D5).
 pub fn groups_mask(install: &Index, appearance: i32) -> Option<u32> {
     install
         .table_cell("placeable_types.gda", appearance, "EnableCollisionEvent")
@@ -115,8 +115,8 @@ pub fn removed_when_dead(install: &Index, appearance: i32) -> bool {
         .is_ok_and(|n| n != 0.0)
 }
 
-/// The install's placeable types as the walk grid's stamps ask them ([`paragon_core::world::objects::walk_patch`]), each
-/// type's patches read once.
+/// The install's placeable types as the walk grid's stamps ask them ([`paragon_core::world::objects::walk_patch`]),
+/// each type's patches read once.
 pub struct InstallPlaceableTypes {
     install: Arc<Index>,
     patches: std::sync::Mutex<std::collections::HashMap<i32, Option<Arc<Vec<WalkPatch>>>>>,

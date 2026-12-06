@@ -1,7 +1,8 @@
-//! The hero's stats file, `<players><folder>\<folder>.xml`: what `GUI::WriteHeroStatsXml` (0x007B8ED0) writes beside the
-//! hero's pictures at creation's end (0x007FCD0D), at the inventory's close (`GUIInventory::Close` 0x007315E0) and after a
-//! character file (`WriteCharFile` 0x007BE490). The document is TinyXML's, printed by its own `Print` functions; what is
-//! here of those is what this one document needs: a declaration, and elements with attributes and child elements.
+//! The hero's stats file, `<players><folder>\<folder>.xml`: what `GUI::WriteHeroStatsXml` (0x007B8ED0) writes beside
+//! the hero's pictures at creation's end (0x007FCD0D), at the inventory's close (`GUIInventory::Close` 0x007315E0) and
+//! after a character file (`WriteCharFile` 0x007BE490). The document is TinyXML's, printed by its own `Print`
+//! functions; what is here of those is what this one document needs: a declaration, and elements with attributes and
+//! child elements.
 
 use std::path::{Path, PathBuf};
 
@@ -43,14 +44,15 @@ const HEROIC_FIRST_ROW: i32 = 1;
 
 /// What follows the hero's folder in the `Portrait` attribute (0x00B21CA4, pushed at 0x007B939D) and in the `Avatar`
 /// attribute (0x00B21C90, pushed at 0x007B9459): the names of the two pictures `UpdateCharacterPortrait` (0x007B2AF0,
-/// [`crate::interface::paperdoll::update_character_portrait`](crate::gui::paperdoll::update_character_portrait)) writes in the same folder.
+/// [`crate::interface::paperdoll::update_character_portrait`](crate::gui::paperdoll::update_character_portrait)) writes
+/// in the same folder.
 const PORTRAIT_SUFFIX: &str = "_portrait.png";
 const AVATAR_SUFFIX: &str = ".jpg";
 /// What follows the folder in the file's own name (0x00AF2B74, appended at 0x007B904A).
 const FILE_SUFFIX: &str = ".xml";
 
-/// The backdrop a hero's portrait record holds before `SetPortraitBackground` (0x007FF450) writes it: the tint's starting
-/// value, which `PortraitRenderer::ReadPortraitRow` leaves the hero's record with no read (0x007F379B).
+/// The backdrop a hero's portrait record holds before `SetPortraitBackground` (0x007FF450) writes it: the tint's
+/// starting value, which `PortraitRenderer::ReadPortraitRow` leaves the hero's record with no read (0x007F379B).
 const PORTRAIT_TINT_START: f32 = 1.0;
 
 /// One indent of TinyXML's print (the string at 0x00AEEAB0, written once for each level at 0x004B5EE4 and 0x004B5FF0).
@@ -77,7 +79,8 @@ impl Element {
     }
 
     /// `TiXmlElement::SetAttribute` (0x004B5DE0): the value of the attribute of that name where the element has one
-    /// (0x004B5E31), else a new attribute after the others (0x004B5E6D). An int is given as its decimal text (0x004B6E90).
+    /// (0x004B5E31), else a new attribute after the others (0x004B5E6D). An int is given as its decimal text
+    /// (0x004B6E90).
     fn set_attribute(&mut self, name: &str, value: impl ToString) {
         let value = value.to_string();
         match self.attributes.iter_mut().find(|(n, _)| n == name) {
@@ -141,7 +144,8 @@ fn print_attribute(out: &mut String, name: &str, value: &str) {
 
 /// `TiXmlBase::EncodeString` (0x004B5AA0): `&`, `<`, `>`, `"` and `'` as their entities, a character below 0x20 as
 /// `&#xNN;` (the format at 0x004B5B8F), any other as it is. An `&` that begins `&#x` with a character after it is a
-/// character reference kept as written: it is copied up to its `;`, or to the string's last character where it has none.
+/// character reference kept as written: it is copied up to its `;`, or to the string's last character where it has
+/// none.
 fn encode_string(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
@@ -175,9 +179,9 @@ fn encode_string(text: &str) -> String {
 /// What `GUI::WriteHeroStatsXml` (0x007B8ED0) saves: the file's path and its `PlayerCharacter` element.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeroStatsXml {
-    /// `<players><folder>\<folder>.xml` (0x007B8FF3 to 0x007B904A) as `TiXmlDocument::SaveFile` (0x004B63B0) is given it:
-    /// narrowed from the wide string by keeping each character's low byte (0x004C3AE0 at 0x007BA6EF, the byte copied at
-    /// 0x004C3B8D), the bytes taken here as Latin-1.
+    /// `<players><folder>\<folder>.xml` (0x007B8FF3 to 0x007B904A) as `TiXmlDocument::SaveFile` (0x004B63B0) is given
+    /// it: narrowed from the wide string by keeping each character's low byte (0x004C3AE0 at 0x007BA6EF, the byte
+    /// copied at 0x004C3B8D), the bytes taken here as Latin-1.
     pub path: PathBuf,
     /// The document's one element, after its declaration.
     pub player_character: Element,
@@ -194,17 +198,17 @@ impl HeroStatsXml {
         out
     }
 
-    /// The file's bytes: [`Self::text`] through the text stream `SaveFile` opens (`fopen_s` with the mode at 0x00AE0C04,
-    /// 0x004B53E0), which writes each line end as a carriage return and a line feed.
+    /// The file's bytes: [`Self::text`] through the text stream `SaveFile` opens (`fopen_s` with the mode at
+    /// 0x00AE0C04, 0x004B53E0), which writes each line end as a carriage return and a line feed.
     pub fn file_bytes(&self) -> Vec<u8> {
         self.text().replace('\n', "\r\n").into_bytes()
     }
 }
 
 /// `GUI::WriteHeroStatsXml` (0x007B8ED0): the party hero's stats as an XML document, and the file it is saved to.
-/// Nothing where the party's hero is no creature (`GetCreatureById` 0x005D58C0, the `JZ` at 0x007B8F7A). `players` is the
-/// `PLAYERS` alias (0x00ADFBE8 through `Aliases::Find` 0x004CA8D0), the characters' folder, and `folder` the save game's
-/// character folder (`g_clientExoApp` +0x14C, its string at +0x18, 0x007B8F88).
+/// Nothing where the party's hero is no creature (`GetCreatureById` 0x005D58C0, the `JZ` at 0x007B8F7A). `players` is
+/// the `PLAYERS` alias (0x00ADFBE8 through `Aliases::Find` 0x004CA8D0), the characters' folder, and `folder` the save
+/// game's character folder (`g_clientExoApp` +0x14C, its string at +0x18, 0x007B8F88).
 ///
 /// The `PlayerCharacter` element's attributes, in order:
 /// - `Name`, the hero's name (its LocString at +0xD4, 0x007B92D9); `Folder`, the folder; `Portrait` and `Avatar`, the
@@ -228,11 +232,11 @@ impl HeroStatsXml {
 ///   0x007199D0), each a `Spell`, `Talent` or `Skill` with its `Index` in the vector and its `ID`;
 /// - `StatList`: for each of [`STAT_LIST`], an element named by the property's label in properties.gda, with the
 ///   property's `Base` and `Modifier`, truncated;
-/// - `HeroicStatList` and `HeroicPartyStatList`: for each row of HeroicStats and of HeroicPartyStats from row index 1, an
-///   element named by the row's label with the row's `ID` and that property's `Current`, `Base` and `Total` on the hero
-///   (0x006437A0, 0x006436B0, 0x006435C0), truncated; a table not found gives an empty list (0x007B9E64, 0x007BA07E).
-///   The label is read into one string for the whole list (made at 0x007B9E6A), so a row with none takes the row
-///   before's;
+/// - `HeroicStatList` and `HeroicPartyStatList`: for each row of HeroicStats and of HeroicPartyStats from row index 1,
+///   an element named by the row's label with the row's `ID` and that property's `Current`, `Base` and `Total` on the
+///   hero (0x006437A0, 0x006436B0, 0x006435C0), truncated; a table not found gives an empty list (0x007B9E64,
+///   0x007BA07E). The label is read into one string for the whole list (made at 0x007B9E6A), so a row with none takes
+///   the row before's;
 /// - `EquippedItems`, with `ActiveSet` the equipment's active weapon set (0x00797410): a `Slot` for each item of the
 ///   hero's equipment as its iterator walks it (`EquipmentItemIteratorImpl` 0x00797510: the live slots, then set 0's
 ///   store, then set 1's). `Index` is the item's slot. In a slot of 0, 1 or 2 (0x007BA3C9 to 0x007BA3D5) `Set` is the
@@ -241,13 +245,14 @@ impl HeroStatsXml {
 ///   (+0xB8), `StackSize` its stack (+0x5F0) where that is above 1 (0x007BA49B). An item with properties
 ///   (`ForScript_GetItemProperties` 0x00756950 with its sub-items, `PUSH 0x1` at 0x007BA4C2) has an `ItemPropertyList`
 ///   and an `ItemPropertyPowerList`, the one an `ItemProperty` and the other an `ItemPropertyPower` for each property:
-///   its `Index` in the list and as `ID` the property, or its power (`ForScript_GetItemPropertyPower` 0x007556D0 with the
-///   sub-items).
+///   its `Index` in the list and as `ID` the property, or its power (`ForScript_GetItemPropertyPower` 0x007556D0 with
+///   the sub-items).
 ///
 /// Left:
 /// - the tests of the party (0x007B8F45), of the hero's appearance and stats (0x007B91AD, 0x007B91B5) and of the save
 ///   game (0x007B8F82, then the path's length at 0x007B90D6): the party is the player's from the start, every creature
-///   is made with its appearance and stats, and the client is made with its `SaveGame`, so the game cannot reach a miss;
+///   is made with its appearance and stats, and the client is made with its `SaveGame`, so the game cannot reach a
+///   miss;
 /// - the test of the hero's portrait record (0x007B97E0), without which no `Tint` is set: `CCCreature::InitMembers`
 ///   (0x006B4070) makes every creature its record;
 /// - an ability with no row in abi_base, whose `ID` would stay 0 (`CRules::GetInt` 0x00A2CCC0 at 0x007B98B0 writes only
@@ -506,7 +511,8 @@ mod tests {
             .collect()
     }
 
-    /// 0x007B8F7A: the party's hero found as no creature (`GetCreatureById` null) leaves the function with nothing made.
+    /// 0x007B8F7A: the party's hero found as no creature (`GetCreatureById` null) leaves the function with nothing
+    /// made.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_makes_nothing_where_the_hero_is_no_creature() {
         let mut w = World::default();
@@ -516,9 +522,9 @@ mod tests {
         assert_eq!(written(&w, &Fixture::default(), "Ana"), None);
     }
 
-    /// 0x007B8FF3 to 0x007B904A: the file is `<players><folder>\<folder>.xml`. 0x007BA6EF (0x004C3AE0, the byte copied at
-    /// 0x004C3B8D): the path SaveFile is given keeps each wide character's low byte, so one above 0xFF becomes another
-    /// character and one below is itself; the Folder attribute keeps the name.
+    /// 0x007B8FF3 to 0x007B904A: the file is `<players><folder>\<folder>.xml`. 0x007BA6EF (0x004C3AE0, the byte copied
+    /// at 0x004C3B8D): the path SaveFile is given keeps each wide character's low byte, so one above 0xFF becomes
+    /// another character and one below is itself; the Folder attribute keeps the name.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_names_the_file_by_the_folder_narrowed_to_each_characters_low_byte() {
         let w = World::default();
@@ -534,8 +540,8 @@ mod tests {
         assert_eq!(made.player_character.attribute("Folder"), Some("E\u{142}k\u{e9}"));
     }
 
-    /// 0x007B9116 to 0x007B918B and 0x004B5710: the declaration of version 1.0 and encoding UTF-8 on the first line, with
-    /// no byte order mark before it (+0x44 clear), then the one `PlayerCharacter` element, a line end after each.
+    /// 0x007B9116 to 0x007B918B and 0x004B5710: the declaration of version 1.0 and encoding UTF-8 on the first line,
+    /// with no byte order mark before it (+0x44 clear), then the one `PlayerCharacter` element, a line end after each.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_prints_the_declaration_then_the_one_element() {
         let w = World::default();
@@ -548,7 +554,8 @@ mod tests {
         assert_eq!(text.matches("<PlayerCharacter").count(), 1);
     }
 
-    /// 0x007B9320 to 0x007B9800 and the seven LinkEndChild calls after: the attributes and the children in the exe's order.
+    /// 0x007B9320 to 0x007B9800 and the seven LinkEndChild calls after: the attributes and the children in the exe's
+    /// order.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_sets_the_attributes_and_children_in_order() {
         let w = World::default();
@@ -647,10 +654,10 @@ mod tests {
         assert_eq!(player(&nowhere, &data).attribute("Area"), Some(""));
     }
 
-    /// 0x007B9621 to 0x007B9649: the purse of the hero's inventory. 0x007B9680, 0x007B96CE, 0x007B971C, 0x007B976A: health's
-    /// and stamina's current (slot +0x24) and total (slot +0xC), each truncated toward zero. 0x007B978C and 0x007B9232 to
-    /// 0x007B9250: the level (`GetLevel` 0x00630460) and the experience's total truncated. 0x007B97E2 to 0x007B9800: the
-    /// portrait record's backdrop (+0x6C), truncated toward zero, as the tint.
+    /// 0x007B9621 to 0x007B9649: the purse of the hero's inventory. 0x007B9680, 0x007B96CE, 0x007B971C, 0x007B976A:
+    /// health's and stamina's current (slot +0x24) and total (slot +0xC), each truncated toward zero. 0x007B978C and
+    /// 0x007B9232 to 0x007B9250: the level (`GetLevel` 0x00630460) and the experience's total truncated. 0x007B97E2 to
+    /// 0x007B9800: the portrait record's backdrop (+0x6C), truncated toward zero, as the tint.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_writes_money_health_stamina_level_experience_and_tint() {
         let mut w = World::default();
@@ -730,8 +737,8 @@ mod tests {
         assert!(root.child("SkillList").unwrap().children.is_empty());
     }
 
-    /// 0x007B9C95 to 0x007B9E07: six elements for properties 1 to 6, named by table 0x62's label, each with the base and
-    /// the modifier truncated, in that order.
+    /// 0x007B9C95 to 0x007B9E07: six elements for properties 1 to 6, named by table 0x62's label, each with the base
+    /// and the modifier truncated, in that order.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_lists_the_six_attributes_by_label_with_base_and_modifier() {
         let labels = ["Strength", "Dexterity", "Willpower", "Magic", "Cunning", "Constitution"];
@@ -748,9 +755,9 @@ mod tests {
         assert_eq!(pairs(&stats.children[5]), [("Base", "12"), ("Modifier", "0")]);
     }
 
-    /// 0x007B9EA9 to 0x007BA00E and 0x007BA0C3 on: an element for each row from index 1, named by its label, with the row's
-    /// ID and that property's Current, Base and Total; row 0 is in neither list, and a table not found (0x007B9E64,
-    /// 0x007BA07E) or of one row leaves its list empty.
+    /// 0x007B9EA9 to 0x007BA00E and 0x007BA0C3 on: an element for each row from index 1, named by its label, with the
+    /// row's ID and that property's Current, Base and Total; row 0 is in neither list, and a table not found
+    /// (0x007B9E64, 0x007BA07E) or of one row leaves its list empty.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_lists_the_heroic_rows_from_the_second() {
         let data = Fixture::default()
@@ -853,7 +860,8 @@ mod tests {
         );
     }
 
-    /// 0x007BA444 to 0x007BA4A8: ResRef is the item's tag, after Index and Set; StackSize is set only for a stack above 1.
+    /// 0x007BA444 to 0x007BA4A8: ResRef is the item's tag, after Index and Set; StackSize is set only for a stack
+    /// above 1.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_writes_the_items_tag_and_a_stack_above_one() {
         let mut w = World::default();
@@ -882,9 +890,9 @@ mod tests {
         );
     }
 
-    /// 0x007BA4C2 to 0x007BA69C: an item with properties has an ItemPropertyList and an ItemPropertyPowerList, an entry in
-    /// each for every property, its sub-items' too (`PUSH 0x1` at 0x007BA4C2), the power summed over them (`PUSH 0x1` at
-    /// 0x007BA663); an item with none has neither list (0x007BA4DE).
+    /// 0x007BA4C2 to 0x007BA69C: an item with properties has an ItemPropertyList and an ItemPropertyPowerList, an entry
+    /// in each for every property, its sub-items' too (`PUSH 0x1` at 0x007BA4C2), the power summed over them (`PUSH
+    /// 0x1` at 0x007BA663); an item with none has neither list (0x007BA4DE).
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_lists_an_items_properties_and_their_powers() {
         let mut w = World::default();
@@ -918,8 +926,8 @@ mod tests {
         assert!(slots[1].children.is_empty());
     }
 
-    /// 0x004B5ED0: an element is printed on its own line, four spaces in for each level, ` />` closing one with no child
-    /// (0x004B5F4D) and a closing tag on its own line at the element's indent for one with children (0x004B5FD8).
+    /// 0x004B5ED0: an element is printed on its own line, four spaces in for each level, ` />` closing one with no
+    /// child (0x004B5F4D) and a closing tag on its own line at the element's indent for one with children (0x004B5FD8).
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_prints_each_element_on_a_line_indented_by_its_depth() {
         let data = Fixture::default().tables(TableRows::default().int(
@@ -952,8 +960,8 @@ mod tests {
         assert!(!lines[1].ends_with("/>"));
     }
 
-    /// 0x004B5AA0 and 0x004B64F0: an attribute's value is encoded as it is printed (the five entities, a character below
-    /// 0x20 as `&#xNN;`), and one holding a double quote is written between single quotes.
+    /// 0x004B5AA0 and 0x004B64F0: an attribute's value is encoded as it is printed (the five entities, a character
+    /// below 0x20 as `&#xNN;`), and one holding a double quote is written between single quotes.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_encodes_an_attributes_value() {
         let mut w = World::default();

@@ -202,7 +202,8 @@ impl Scene {
         (corpse, bag)
     }
 
-    /// An item made in the corpse's backpack put on it instead, in `slot` of the active set or, with `set`, of that set.
+    /// An item made in the corpse's backpack put on it instead, in `slot` of the active set or, with `set`, of that
+    /// set.
     fn wear(&mut self, corpse: u32, resref: &str, slot: i32, set: Option<i32>) -> u32 {
         let item = self.b.give(corpse, resref, 1);
         self.b
@@ -279,7 +280,8 @@ fn a_refused_move_fails_a_take_all_and_the_rest_go_on() {
         let list: Vec<u32> = items
             .iter()
             .map(|r| {
-                // A count of 1 is the template's own stack (CreateItemsFromTemplate 0x00759612): the stacking ones are counted.
+                // A count of 1 is the template's own stack (CreateItemsFromTemplate 0x00759612): the stacking ones are
+                // counted.
                 let n = match *r {
                     "arrows" => 5,
                     COPPER_ITEM => 30,
@@ -325,8 +327,8 @@ fn a_take_all_from_nothing_answers_done_and_from_no_possessor_failed() {
     );
 }
 
-/// When a take-all takes from a creature, the creature shall immediately leave the other's copper with it and
-/// answer done. [ForScript_MoveAllItems 0x00763570 over CCCreature::GetItemLocation 0x006BA800, Inventory::CreateIterator
+/// When a take-all takes from a creature, the creature shall immediately leave the other's copper with it and answer
+/// done. [ForScript_MoveAllItems 0x00763570 over CCCreature::GetItemLocation 0x006BA800, Inventory::CreateIterator
 /// 0x00740530]
 #[test]
 fn a_take_all_from_a_creature_leaves_its_copper() {
@@ -536,7 +538,8 @@ fn a_take_ones_removal_runs_on_the_holder_at_once() {
 }
 
 /// When the container's take names an item, the placeable shall immediately move it from its holder into its own
-/// inventory, giving no sound. [CCPlaceable::HandleMessage_AcquireItemMessage 0x0074FCC0, ForScript_MoveItem 0x007633F0]
+/// inventory, giving no sound. [CCPlaceable::HandleMessage_AcquireItemMessage 0x0074FCC0, ForScript_MoveItem
+/// 0x007633F0]
 #[test]
 fn the_containers_take_moves_the_item_into_it() {
     let mut s = scene();
@@ -601,8 +604,8 @@ fn the_containers_take_of_nothing_or_into_a_full_container_moves_nothing() {
 
 // A body bag's fill.
 
-/// When a body bag is filled, the creature shall immediately destroy the made ammunition of every weapon set, none of it
-/// reaching the bag. [MoveLootToBag 0x006B9665..0x006B9680, DestroyMadeAmmo 0x006A5CD0]
+/// When a body bag is filled, the creature shall immediately destroy the made ammunition of every weapon set, none of
+/// it reaching the bag. [MoveLootToBag 0x006B9665..0x006B9680, DestroyMadeAmmo 0x006A5CD0]
 #[test]
 fn a_fill_destroys_every_sets_made_ammunition_first() {
     let mut s = scene();
@@ -618,8 +621,8 @@ fn a_fill_destroys_every_sets_made_ammunition_first() {
 }
 
 /// When a body bag is filled, the creature shall immediately move into it each droppable item of its pack, then of its
-/// plot items, then of every weapon set, keeping the rest. [MoveLootToBag 0x006B96EE..0x006B97FC, Inventory::CreateIterator
-/// 0x00740530, ForScript_MoveItemList 0x007634B0]
+/// plot items, then of every weapon set, keeping the rest. [MoveLootToBag 0x006B96EE..0x006B97FC,
+/// Inventory::CreateIterator 0x00740530, ForScript_MoveItemList 0x007634B0]
 #[test]
 fn a_fill_moves_every_droppable_item_into_the_bag() {
     let mut s = scene();
@@ -751,8 +754,8 @@ fn a_fill_queues_the_bags_additions() {
 }
 
 /// When an item is removed from a creature's inventory, the inventory shall immediately take it out of the pack, a plot
-/// item alike, and a copper item as an item, its purse untouched. [Inventory::Remove 0x00740300: 0x00740366, 0x0074038D,
-/// 0x007403EB]
+/// item alike, and a copper item as an item, its purse untouched. [Inventory::Remove 0x00740300: 0x00740366,
+/// 0x0074038D, 0x007403EB]
 #[test]
 fn an_item_removed_from_a_creature_leaves_its_pack() {
     // (case, the item, its stack)
@@ -785,7 +788,8 @@ fn an_item_removed_from_a_creature_leaves_its_pack() {
 // An emptied container.
 
 /// When a body bag that cannot be added to is emptied, the placeable shall immediately make itself not interactive; a
-/// container that can be added to, or that keeps items, stays as it was. [HandleEmptiedContainer 0x0074E710, its +0x618]
+/// container that can be added to, or that keeps items, stays as it was. [HandleEmptiedContainer 0x0074E710, its
+/// +0x618]
 #[test]
 fn an_emptied_body_bag_is_made_not_interactive() {
     let cases = [
@@ -818,8 +822,8 @@ fn an_emptied_body_bag_is_made_not_interactive() {
     }
 }
 
-/// If an emptied body bag's corpse model is the coin bag, then the placeable shall immediately queue its own destroy, and
-/// be destroyed when that event falls due. [HandleEmptiedContainer 0x0074E710 at 0x0074E77C, GetBodyBagModelName
+/// If an emptied body bag's corpse model is the coin bag, then the placeable shall immediately queue its own destroy,
+/// and be destroyed when that event falls due. [HandleEmptiedContainer 0x0074E710 at 0x0074E77C, GetBodyBagModelName
 /// 0x0074CB80 at 0x0074E7A5, `ForScript_DestroyObject(0)` 0x00696A60]
 #[test]
 fn an_emptied_coin_bag_is_destroyed() {
@@ -856,9 +860,9 @@ fn an_emptied_coin_bag_is_destroyed() {
     }
 }
 
-/// When an item leaves a coin bag or a container destroyed when empty and leaves it empty, the container shall queue its
-/// destroy behind the INVENTORY_REMOVED the removal queued, once, and shall still be there until the destroy falls due.
-/// [OnItemRemoved 0x0074FC60: `ItemPossessor::OnItemRemoved` then HandleEmptiedContainer 0x0074E710; its two
+/// When an item leaves a coin bag or a container destroyed when empty and leaves it empty, the container shall queue
+/// its destroy behind the INVENTORY_REMOVED the removal queued, once, and shall still be there until the destroy falls
+/// due. [OnItemRemoved 0x0074FC60: `ItemPossessor::OnItemRemoved` then HandleEmptiedContainer 0x0074E710; its two
 /// `ForScript_DestroyObject(0)` calls 0x00696A60, the second finding the flag set]
 #[test]
 fn an_emptied_containers_destroy_is_queued_behind_the_removal() {
@@ -1136,8 +1140,8 @@ fn plot_copper_plot_recipes_and_copper_outside_the_pool_stay_items() {
     assert_eq!(s.b.w.queue_len(), queued, "no event outside the party");
 }
 
-/// When an item neither copper nor a recipe arrives in a party member's inventory, the inventory shall immediately place
-/// it in the pack and queue INVENTORY_ADDED. [Inventory::Add 0x00740950, the Backpack's add at 0x00740AAD]
+/// When an item neither copper nor a recipe arrives in a party member's inventory, the inventory shall immediately
+/// place it in the pack and queue INVENTORY_ADDED. [Inventory::Add 0x00740950, the Backpack's add at 0x00740AAD]
 #[test]
 fn any_other_item_into_a_party_member_is_placed_and_heard() {
     let mut s = scene();
@@ -1281,9 +1285,9 @@ fn an_arriving_stack_fills_its_like_entries_to_their_size() {
     }
 }
 
-/// When an item arrives, the item location shall immediately merge it only onto another entry of the same tag, material,
-/// ability, mark, damaged, indestructible and properties, its template not compared. [CCItem::CanStack 0x00755CB0,
-/// 0x00755AD2; ItemLocation::Add 0x00762240 passing the item's own cell]
+/// When an item arrives, the item location shall immediately merge it only onto another entry of the same tag,
+/// material, ability, mark, damaged, indestructible and properties, its template not compared. [CCItem::CanStack
+/// 0x00755CB0, 0x00755AD2; ItemLocation::Add 0x00762240 passing the item's own cell]
 #[test]
 fn an_item_merges_only_onto_its_like() {
     use crate::world::World;

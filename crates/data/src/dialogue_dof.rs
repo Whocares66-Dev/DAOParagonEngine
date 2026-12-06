@@ -5,9 +5,9 @@ use paragon_core::rendering::frame_effects::dialogue_dof::{
     DOF_PARAMETER, DOF_PARAMETERS_TABLE, DOF_VALUES_TABLE, dialogue_dof_values,
 };
 
-/// The dialogue's own da_dof's values (`GameModeDialog::InitDepthOfField` 0x0068FA70, core's `dialogue_dof_values`) over
-/// the install's merged tables 203 and 204 (conversation_dof_values, conversation_dof_parameters), each walked by row
-/// index, a place in its rows sorted by ID. A table the install lacks gives no rows, so no values.
+/// The dialogue's own da_dof's values (`GameModeDialog::InitDepthOfField` 0x0068FA70, core's `dialogue_dof_values`)
+/// over the install's merged tables 203 and 204 (conversation_dof_values, conversation_dof_parameters), each walked by
+/// row index, a place in its rows sorted by ID. A table the install lacks gives no rows, so no values.
 pub fn values(install: &daolib_sys::Index) -> Vec<(String, f32)> {
     let rows = install.worksheet_rows(DOF_VALUES_TABLE).unwrap_or_default();
     let value = |row: usize, column: &str| {

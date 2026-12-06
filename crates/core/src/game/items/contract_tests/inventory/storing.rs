@@ -7,8 +7,8 @@ use crate::scripting::commands::names::{
 };
 
 /// When StorePartyInventory is run with a placeable, the item script commands shall immediately move the party's
-/// backpack into it, noting each item as the party's and overwriting an older note. [`StorePartyInventory` 0x00638D10 at
-/// 0x00638E52, 0x00638DE6..0x00638DFC]
+/// backpack into it, noting each item as the party's and overwriting an older note. [`StorePartyInventory` 0x00638D10
+/// at 0x00638E52, 0x00638DE6..0x00638DFC]
 #[test]
 fn store_party_inventory_moves_the_backpack_and_notes_each_item() {
     let mut p = party_scene();
@@ -47,7 +47,8 @@ fn store_party_inventory_leaves_plot_items_and_what_is_worn() {
 }
 
 /// When StorePartyInventory is run with a placeable, the item script commands shall immediately make the placeable
-/// interactive, holding nothing too. [`StorePartyInventory` 0x00638D10: `SetObjectInteractive` 0x0069BA70 at 0x00638E85]
+/// interactive, holding nothing too. [`StorePartyInventory` 0x00638D10: `SetObjectInteractive` 0x0069BA70 at
+/// 0x00638E85]
 #[test]
 fn store_party_inventory_makes_the_placeable_interactive_though_nothing_moved() {
     let mut g = Bench::new();
@@ -231,9 +232,9 @@ fn restore_follower_inventory_puts_back_an_item_the_slot_would_refuse() {
     );
 }
 
-/// If RestoreFollowerInventory is given its follower and placeable the other way round, a store or no creature, then the
-/// item script commands shall immediately restore nothing and push nothing. [`ScriptCommand::RESTOREFOLLOWERINVENTORY`
-/// 0x00665E50 at 0x00665EAF, 0x00665EC1, 0x00665ECC, 0x00665ED0]
+/// If RestoreFollowerInventory is given its follower and placeable the other way round, a store or no creature, then
+/// the item script commands shall immediately restore nothing and push nothing.
+/// [`ScriptCommand::RESTOREFOLLOWERINVENTORY` 0x00665E50 at 0x00665EAF, 0x00665EC1, 0x00665ECC, 0x00665ED0]
 #[test]
 fn restore_follower_inventory_given_the_wrong_objects_restores_nothing() {
     let mut f = follower_scene();

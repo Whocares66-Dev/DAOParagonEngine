@@ -146,9 +146,9 @@ fn the_turn_aims_at_the_move_target_else_the_desired_facing() {
     assert_eq!(direction_to_target(at, at), Vec3::X);
 }
 
-/// Whenever the movement controller turns, it shall turn its facing toward the turn's aim by at most
-/// `180° × dt / (0.4 − 0.28 × |Δ| / 180)` an update, never past it, and a standing turn moves nobody. [TurnTowardMovement
-/// 0x00A63B20: 0x00A63C1D..0x00A63CD1; turn_step]
+/// Whenever the movement controller turns, it shall turn its facing toward the turn's aim by at most `180° × dt / (0.4
+/// − 0.28 × |Δ| / 180)` an update, never past it, and a standing turn moves nobody. [TurnTowardMovement 0x00A63B20:
+/// 0x00A63C1D..0x00A63CD1; turn_step]
 #[test]
 fn each_update_turns_by_the_fast_turns_share() {
     let mut c = MovementController::<()>::default();

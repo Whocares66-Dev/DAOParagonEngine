@@ -6,14 +6,14 @@
 //! What was taken from where:
 //! - The movie (chanters.gfx's ActionScript, FFDec export of the install's movie, class `Chanters`): it observes
 //!   `Journal.ChanterBoard.Header`, counts `Journal.ChanterBoard.ChanterEntries` (GetNumMembers) and reads each entry's
-//!   `.PlotName`, `.JournalText`, `.PlotResRef` and `.Accepted`; Accept sends `Journal.AcceptChantersQuest <index>` and reads
-//!   `.Accepted` straight after, playing the seal and disabling the button when it is 1; Close sends
+//!   `.PlotName`, `.JournalText`, `.PlotResRef` and `.Accepted`; Accept sends `Journal.AcceptChantersQuest <index>` and
+//!   reads `.Accepted` straight after, playing the seal and disabling the button when it is 1; Close sends
 //!   `GUI.HideFullScreenGUI`; `FinishScene` sends `Journal.ClearChanterBoard`.
-//! - The engine (DAOLib dev/GUI.md, "The Chanter's board" and the table of scenes): ShowChantersGUI (0x00662F40) builds the
-//!   board and opens the full-screen GUI, which is GameModeGUI's (the game paused, the GUI context's Escape hiding it);
-//!   AcceptChantersQuestMessage sets the entry's Accepted at once, before the plot flag, so the movie's read after its send
-//!   sees it: here the hook answers the message as it is sent (gui.rs `dispatch`) and the screen's copy of the board is
-//!   made again from the world in the same call.
+//! - The engine (DAOLib dev/GUI.md, "The Chanter's board" and the table of scenes): ShowChantersGUI (0x00662F40) builds
+//!   the board and opens the full-screen GUI, which is GameModeGUI's (the game paused, the GUI context's Escape hiding
+//!   it); AcceptChantersQuestMessage sets the entry's Accepted at once, before the plot flag, so the movie's read after
+//!   its send sees it: here the hook answers the message as it is sent (gui.rs `dispatch`) and the screen's copy of the
+//!   board is made again from the world in the same call.
 //!
 //! - Showing the scene raises EVENT_TYPE_GUI_OPENED with GUI_CHANTERS (22) (gui.rs's scene_events): module_core's
 //!   TUT_CHANTERS_BOARD tutorial.
@@ -40,8 +40,8 @@ pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
     }
 }
 
-/// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is not
-/// played).
+/// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is
+/// not played).
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.lock().close_panel(Screen::Chanters);
     paragon_core::scripting::delivery::functions(cx.world).clear_chanter_board();

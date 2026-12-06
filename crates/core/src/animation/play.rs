@@ -1,6 +1,6 @@
-//! `CCObject::Play` (0x0069B3D0): what a play call of a row does before the animation base is handed it, and what it does
-//! after; the animation requests it queues for the rows whose Type has bit 2 (the look rows), which `CCObject::UpdateMovement`
-//! (0x00697C90) starts and ends.
+//! `CCObject::Play` (0x0069B3D0): what a play call of a row does before the animation base is handed it, and what it
+//! does after; the animation requests it queues for the rows whose Type has bit 2 (the look rows), which
+//! `CCObject::UpdateMovement` (0x00697C90) starts and ends.
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -23,15 +23,15 @@ pub fn is_request_row(data: &dyn Data, row: i32) -> bool {
         != 0
 }
 
-/// `CCObject::GetPlayingAnimation` (0x006956B0): the current animation (+0x13C) of the object's animation base, `current`
-/// where it has one (+0x154, 0x006956BA), else 0 (0x006956C1). A base's current animation is 0, the movement tree, until its
-/// first play (`AnimBase::AnimBase` 0x00A60B50 at 0x00A60C66).
+/// `CCObject::GetPlayingAnimation` (0x006956B0): the current animation (+0x13C) of the object's animation base,
+/// `current` where it has one (+0x154, 0x006956BA), else 0 (0x006956C1). A base's current animation is 0, the movement
+/// tree, until its first play (`AnimBase::AnimBase` 0x00A60B50 at 0x00A60C66).
 pub fn get_playing_animation(current: Option<i32>) -> i32 {
     current.unwrap_or(0)
 }
 
-/// An `AnimationRequest` (the 0x18-byte record the exe queues): the row, the milliseconds a held one lasts (-1 for ever), the
-/// speed, whether the animation base has been handed it, and its timer.
+/// An `AnimationRequest` (the 0x18-byte record the exe queues): the row, the milliseconds a held one lasts (-1 for
+/// ever), the speed, whether the animation base has been handed it, and its timer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Request {
     pub row: i32,
@@ -41,17 +41,17 @@ pub struct Request {
     pub timer: i32,
 }
 
-/// A request's turn: what `UpdateMovement` hands the animation base (its slot 0x58: the row at the speed, weight 1.0) or takes
-/// off it (slot 0x60).
+/// A request's turn: what `UpdateMovement` hands the animation base (its slot 0x58: the row at the speed, weight 1.0)
+/// or takes off it (slot 0x60).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RequestStep {
     Start { row: i32, speed: f32 },
     Stop { row: i32 },
 }
 
-/// An object's queued requests: the once-queue (`CCObject` +0x168, `QueueAnimationRequest` 0x0069A740) and the held queue
-/// (+0x178, 0x0069A6E0). Each is walked from its last to its first (0x00697CFA, 0x00697DE2), so the last queued is handed to
-/// the base first. A component of the object's entity from its first request.
+/// An object's queued requests: the once-queue (`CCObject` +0x168, `QueueAnimationRequest` 0x0069A740) and the held
+/// queue (+0x178, 0x0069A6E0). Each is walked from its last to its first (0x00697CFA, 0x00697DE2), so the last queued
+/// is handed to the base first. A component of the object's entity from its first request.
 #[derive(Clone, Debug, Default, PartialEq, bevy_ecs::component::Component)]
 pub struct Requests {
     pub once: Vec<Request>,
@@ -79,8 +79,8 @@ impl World {
 }
 
 impl Requests {
-    /// Part of `CCObject::Play`: `CCObject::Play`'s queueing (0x0069B3D0 at 0x0069B453): a looping row to the held queue with mode -1, any other to the
-    /// once-queue with mode 0.
+    /// Part of `CCObject::Play`: `CCObject::Play`'s queueing (0x0069B3D0 at 0x0069B453): a looping row to the held
+    /// queue with mode -1, any other to the once-queue with mode 0.
     pub fn queue_play_request(&mut self, row: i32, looping: bool, speed: f32) {
         let request = |mode| Request {
             row,
@@ -96,14 +96,14 @@ impl Requests {
         }
     }
 
-    /// `CCObject::UpdateMovement` (0x00697C90): the queues are passed ([`update`](Self::update)) only for an `active` object
-    /// (+0x2C5, 0x00697CA1) whose playing animation (`GetPlayingAnimation` 0x006956B0, `playing`: none with no animation base,
-    /// else the base's +0x13C) is not 0 (0x00697CC2), so not before the first play nor over the movement tree's row 0; the
-    /// requests wait as they are. An animation to read means a base to hand the requests to, so the pass's own base tests
-    /// (0x00697D35, 0x00697E24, 0x00697E93) hold.
+    /// `CCObject::UpdateMovement` (0x00697C90): the queues are passed ([`update`](Self::update)) only for an `active`
+    /// object (+0x2C5, 0x00697CA1) whose playing animation (`GetPlayingAnimation` 0x006956B0, `playing`: none with no
+    /// animation base, else the base's +0x13C) is not 0 (0x00697CC2), so not before the first play nor over the
+    /// movement tree's row 0; the requests wait as they are. An animation to read means a base to hand the requests to,
+    /// so the pass's own base tests (0x00697D35, 0x00697E24, 0x00697E93) hold.
     ///
-    /// Left to its own port: the call before the test (0x00697CB7, slot +0x118) is `ApplyRootMotion` (`CCObject`'s 0x00695980,
-    /// `CCCreature`'s 0x006A3150), the frame's root motion, which touches no request.
+    /// Left to its own port: the call before the test (0x00697CB7, slot +0x118) is `ApplyRootMotion` (`CCObject`'s
+    /// 0x00695980, `CCCreature`'s 0x006A3150), the frame's root motion, which touches no request.
     pub fn update_movement(&mut self, active: bool, playing: Option<i32>, dt: f32) -> Vec<RequestStep> {
         match playing {
             Some(row) if active && row != 0 => self.update(true, dt),
@@ -111,12 +111,13 @@ impl Requests {
         }
     }
 
-    /// The queues' pass in `CCObject::UpdateMovement` (0x00697C90), for an object that is active and has a playing animation
-    /// (`GetPlayingAnimation` not 0), `base` whether it has an animation base (+0x154), `dt` the frame's seconds. A request
-    /// not yet started, with a base to start it on, is started (0x00697D3D, 0x00697E2C; a held one's timer takes its mode). A
-    /// started once-request's timer takes `ftol(dt * -1000.0)` (the double at 0x00B0ECF8) and it leaves the queue, its
-    /// animation left playing, when that is below 0 (0x00697D8A). A started held request's timer, unless -1, falls by
-    /// `ftol(dt * 1000.0)` (0x00AEBC00), and below 0 it is taken off the base and leaves (0x00697E89).
+    /// The queues' pass in `CCObject::UpdateMovement` (0x00697C90), for an object that is active and has a playing
+    /// animation (`GetPlayingAnimation` not 0), `base` whether it has an animation base (+0x154), `dt` the frame's
+    /// seconds. A request not yet started, with a base to start it on, is started (0x00697D3D, 0x00697E2C; a held one's
+    /// timer takes its mode). A started once-request's timer takes `ftol(dt * -1000.0)` (the double at 0x00B0ECF8) and
+    /// it leaves the queue, its animation left playing, when that is below 0 (0x00697D8A). A started held request's
+    /// timer, unless -1, falls by `ftol(dt * 1000.0)` (0x00AEBC00), and below 0 it is taken off the base and leaves
+    /// (0x00697E89).
     pub fn update(&mut self, base: bool, dt: f32) -> Vec<RequestStep> {
         let mut steps = Vec::new();
         let ms = |sign: f64| (f64::from(dt) * sign) as i32;
@@ -164,8 +165,8 @@ impl Requests {
     }
 }
 
-/// What a play call hands the animation base (`PlayOnAnimBase`): the row shown, its speed, and the blend (the rate 1000 over
-/// the fade's milliseconds where the call gave a code, else as given).
+/// What a play call hands the animation base (`PlayOnAnimBase`): the row shown, its speed, and the blend (the rate 1000
+/// over the fade's milliseconds where the call gave a code, else as given).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Played {
     pub row: i32,
@@ -183,12 +184,13 @@ pub struct Animation<'a> {
     pub step_ms: &'a dyn Fn(i32) -> i32,
 }
 
-/// `CCObject::Play` (0x0069B3D0) of `row` on `object` at `speed` and `blend` (a blend at or under -2.0 is a code: the fade of a
-/// share of the row's step, `Animation::BlendLength` 0x00694FE0, as the rate 1000 over its milliseconds). A row whose Type has
-/// bit 2 is queued as an animation request and nothing is played. Otherwise the row, or for a creature its replacement
-/// (`play_target`), is handed to the base, the pause row's speed first moved by one draw of the C runtime's `rand()` (not on a
-/// replacement). A creature's look-at is resumed after it (slot 0x114, 0x006A53D0, which also runs where there is no base to
-/// play on); nothing is done where neither the row nor its replacement exists. Returns what the base is handed, if anything.
+/// `CCObject::Play` (0x0069B3D0) of `row` on `object` at `speed` and `blend` (a blend at or under -2.0 is a code: the
+/// fade of a share of the row's step, `Animation::BlendLength` 0x00694FE0, as the rate 1000 over its milliseconds). A
+/// row whose Type has bit 2 is queued as an animation request and nothing is played. Otherwise the row, or for a
+/// creature its replacement (`play_target`), is handed to the base, the pause row's speed first moved by one draw of
+/// the C runtime's `rand()` (not on a replacement). A creature's look-at is resumed after it (slot 0x114, 0x006A53D0,
+/// which also runs where there is no base to play on); nothing is done where neither the row nor its replacement
+/// exists. Returns what the base is handed, if anything.
 pub fn play(
     world: &mut World,
     data: &dyn Data,
@@ -220,8 +222,8 @@ pub fn play(
         if animation.base {
             let mut speed = speed;
             if row == PAUSE {
-                // The draw at 0x0069B478, over 100.0 (the double 0x00AED110) as a share: the move is made in doubles and
-                // stored as a float (0x0069B499) before the speed is added to it.
+                // The draw at 0x0069B478, over 100.0 (the double 0x00AED110) as a share: the move is made in doubles
+                // and stored as a float (0x0069B499) before the speed is added to it.
                 let share = f64::from(world.random_mut().crt_rand() % PAUSE_SPEED_DRAWS) / 100.0;
                 speed += (share - PAUSE_SPEED_OFFSET) as f32;
             }
@@ -253,8 +255,9 @@ pub struct AppearClip {
     pub row: i32,
 }
 
-/// The idle row a pooled creature's reset plays at once (`ResetPooledCreature`'s slot 0xB0 call `Play(1, 1.0, -1.0, 1)`,
-/// 0x006ABA30): the host plays row 1 on the creature at the blend code -1.0. Told to the host ([`crate::world::World::tell`]).
+/// The idle row a pooled creature's reset plays at once (`ResetPooledCreature`'s slot 0xB0 call `Play(1, 1.0, -1.0,
+/// 1)`, 0x006ABA30): the host plays row 1 on the creature at the blend code -1.0. Told to the host
+/// ([`crate::world::World::tell`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct IdlePlay {
     /// The creature reset.
@@ -262,8 +265,8 @@ pub struct IdlePlay {
 }
 
 /// The pause a jump to a location plays at once (`CSSubActionHandler::JumpToLocation` 0x007A4100's slot 0xB0 call
-/// `Play(1, 1.0, -2.0, 1)` at 0x007A41F5): the host plays row 1 on the creature at the blend code -2.0, a fade over a fifth
-/// of its length. Told to the host ([`crate::world::World::tell`]).
+/// `Play(1, 1.0, -2.0, 1)` at 0x007A41F5): the host plays row 1 on the creature at the blend code -2.0, a fade over a
+/// fifth of its length. Told to the host ([`crate::world::World::tell`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct PausePlay {
     /// The creature that jumped.
@@ -271,9 +274,9 @@ pub struct PausePlay {
 }
 
 /// An animation a script asked a creature to play over what it does (`PlayAdditiveAnimation`, `PLAYOVERLAYANIMATION`
-/// 0x00659300, which finds the object at 0x00659375): the host plays it on the object's body, where the playing animation and
-/// the clip allow (`CCObject::PlayOverlayAnimation` 0x00696B50). Told to the host ([`crate::world::World::tell`]) in the order
-/// of the calls.
+/// 0x00659300, which finds the object at 0x00659375): the host plays it on the object's body, where the playing
+/// animation and the clip allow (`CCObject::PlayOverlayAnimation` 0x00696B50). Told to the host
+/// ([`crate::world::World::tell`]) in the order of the calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct AdditivePlay {
     /// The object asked.
@@ -284,8 +287,8 @@ pub struct AdditivePlay {
     pub force: bool,
 }
 
-/// What the host was told to play over what a creature does ([`AdditivePlay`]), kept, not taken, in order: (object, row,
-/// forced).
+/// What the host was told to play over what a creature does ([`AdditivePlay`]), kept, not taken, in order: (object,
+/// row, forced).
 #[cfg(test)]
 pub(crate) fn additive_plays_told(world: &crate::world::World) -> Vec<(u32, i32, bool)> {
     world
@@ -346,8 +349,9 @@ mod tests {
         )
     }
 
-    /// 0x0069B478-0x0069B4A8: the pause row's speed is moved by `(rand() % 90) / 100.0 - 0.45` worked in doubles and stored
-    /// as a float (0x0069B499) before the speed is added, one draw of the C runtime's stream a play; another row draws none.
+    /// 0x0069B478-0x0069B4A8: the pause row's speed is moved by `(rand() % 90) / 100.0 - 0.45` worked in doubles and
+    /// stored as a float (0x0069B499) before the speed is added, one draw of the C runtime's stream a play; another row
+    /// draws none.
     #[test]
     fn ccobject_play_moves_the_pauses_speed_by_one_draw_in_doubles() {
         let (mut w, area) = world();
@@ -366,8 +370,9 @@ mod tests {
         assert_eq!(w.random_mut().crt_rand(), other.random_mut().crt_rand());
     }
 
-    /// 0x0069B53B-0x0069B5B5: a creature lacking the row plays the Replacement of the row masked to 16 bits, at the speed given
-    /// and with no pause draw even where the replacement is the pause row; the look-at is resumed after it (0x0069B5F3).
+    /// 0x0069B53B-0x0069B5B5: a creature lacking the row plays the Replacement of the row masked to 16 bits, at the
+    /// speed given and with no pause draw even where the replacement is the pause row; the look-at is resumed after it
+    /// (0x0069B5F3).
     #[test]
     fn ccobject_play_plays_the_replacement_of_the_masked_row() {
         let (mut w, area) = world();
@@ -383,8 +388,8 @@ mod tests {
         assert_eq!(w.random_mut().crt_rand(), other.random_mut().crt_rand());
     }
 
-    /// 0x0069B553: the replacement is taken once; where the creature lacks it too, nothing is played and the look-at is not
-    /// resumed, though the replacement has a replacement the creature has.
+    /// 0x0069B553: the replacement is taken once; where the creature lacks it too, nothing is played and the look-at is
+    /// not resumed, though the replacement has a replacement the creature has.
     #[test]
     fn ccobject_play_takes_the_replacement_once() {
         let (mut w, area) = world();
@@ -394,10 +399,11 @@ mod tests {
         assert_eq!(crate::test_support::look_at_resumes(&w, c), 0);
     }
 
-    /// `CCObject::Play` (0x0069B3D0) queues a request row (Type bit 2) held where `CCObject::IsAnimationLooping` (0x00695390)
-    /// says it loops, else once; that asks the creature's tree before the Type bit (`AnimBase::IsAnimationLooping`
-    /// 0x00A5E940). humanoid_overlay.anb's lookcenter (row 4, Type 2) loops by its node though its Type bit 0 is clear, so it
-    /// is held; a node that plays once, or no tree with the clip and the bit clear, is queued once.
+    /// `CCObject::Play` (0x0069B3D0) queues a request row (Type bit 2) held where `CCObject::IsAnimationLooping`
+    /// (0x00695390) says it loops, else once; that asks the creature's tree before the Type bit
+    /// (`AnimBase::IsAnimationLooping` 0x00A5E940). humanoid_overlay.anb's lookcenter (row 4, Type 2) loops by its node
+    /// though its Type bit 0 is clear, so it is held; a node that plays once, or no tree with the clip and the bit
+    /// clear, is queued once.
     #[test]
     fn ccobject_play_queues_a_request_by_the_trees_loop_flag() {
         struct Tree(crate::test_support::TableRows, Option<bool>);
@@ -415,7 +421,8 @@ mod tests {
                 Some(self.1)
             }
         }
-        /// Fixture: the Animations row of lookcenter, and its Type (bit 2 alone: a request row that does not loop by the table).
+        /// Fixture: the Animations row of lookcenter, and its Type (bit 2 alone: a request row that does not loop by
+        /// the table).
         const LOOK_CENTER: i32 = 4;
         const REQUEST_TYPE: i32 = 2;
         let rows = anim_base(vec![(LOOK_CENTER, REQUEST_TYPE, 0)]).text(
@@ -488,8 +495,8 @@ mod tests {
         }
     }
 
-    /// `CCObject::Play` passes mode -1 (0x0069B60F), which the start copies into the timer (0x00697E63): the countdown is
-    /// skipped (0x00697E70) but -1 is below 0 (0x00697E89), so the request is taken off the base on the next pass.
+    /// `CCObject::Play` passes mode -1 (0x0069B60F), which the start copies into the timer (0x00697E63): the countdown
+    /// is skipped (0x00697E70) but -1 is below 0 (0x00697E89), so the request is taken off the base on the next pass.
     #[test]
     fn queue_animation_request_from_play_has_mode_minus_one() {
         let mut r = Requests::default();
@@ -501,8 +508,9 @@ mod tests {
         assert!(r.held.is_empty());
     }
 
-    /// From its timer of 0, a started once-request takes `ftol(dt * -1000.0)` (0x00697D7C): a pass of under a millisecond
-    /// adds 0 and keeps it, one of a whole millisecond takes it below 0 and it leaves (0x00697D8A), no stop handed to the base.
+    /// From its timer of 0, a started once-request takes `ftol(dt * -1000.0)` (0x00697D7C): a pass of under a
+    /// millisecond adds 0 and keeps it, one of a whole millisecond takes it below 0 and it leaves (0x00697D8A), no stop
+    /// handed to the base.
     #[test]
     fn queue_once_request_leaves_after_a_whole_millisecond() {
         let mut r = Requests::default();
@@ -535,7 +543,8 @@ mod tests {
         }
     }
 
-    /// `UpdateMovement` (0x00697CC2) tests the answer against 0: no base and a base over the movement tree pass no queue alike.
+    /// `UpdateMovement` (0x00697CC2) tests the answer against 0: no base and a base over the movement tree pass no
+    /// queue alike.
     #[test]
     fn get_playing_animation_0x006956b0_no_base_holds_the_requests() {
         let mut r = queued();
@@ -587,8 +596,8 @@ mod tests {
         assert_eq!(r, started);
     }
 
-    /// 0x00697D3D, 0x00697E2C: a request not yet started is handed to the base at its row and speed, and is not counted down
-    /// on that pass (the jumps at 0x00697D71, 0x00697E66).
+    /// 0x00697D3D, 0x00697E2C: a request not yet started is handed to the base at its row and speed, and is not counted
+    /// down on that pass (the jumps at 0x00697D71, 0x00697E66).
     #[test]
     fn update_movement_starts_a_request_without_counting_it_down() {
         let mut r = Requests::default();
@@ -620,8 +629,8 @@ mod tests {
         assert_eq!(started, [4, 2, 3, 1]);
     }
 
-    /// 0x00697D7C: a started once-request's timer gains `ftol(dt * -1000.0)`, truncated toward zero; at 0 it is kept, below
-    /// 0 it leaves the queue with no stop (0x00697D8A).
+    /// 0x00697D7C: a started once-request's timer gains `ftol(dt * -1000.0)`, truncated toward zero; at 0 it is kept,
+    /// below 0 it leaves the queue with no stop (0x00697D8A).
     #[test]
     fn update_movement_counts_down_a_once_request_and_drops_it_unstopped() {
         let mut r = Requests::default();
@@ -662,7 +671,8 @@ mod tests {
         assert_eq!(r.held[0].timer, 88);
     }
 
-    /// 0x00697E89: a held request below 0 after the countdown is taken off the base and leaves on that pass; at 0 it stays.
+    /// 0x00697E89: a held request below 0 after the countdown is taken off the base and leaves on that pass; at 0 it
+    /// stays.
     #[test]
     fn update_movement_stops_a_held_request_below_zero() {
         let mut r = Requests::default();
@@ -678,8 +688,8 @@ mod tests {
         assert!(r.held.is_empty());
     }
 
-    /// 0x00697E73, 0x00697E89: mode -1 skips only the countdown; its -1 is below 0, so it is stopped on the pass after its
-    /// start, even a pass of no time, and not while no animation plays.
+    /// 0x00697E73, 0x00697E89: mode -1 skips only the countdown; its -1 is below 0, so it is stopped on the pass after
+    /// its start, even a pass of no time, and not while no animation plays.
     #[test]
     fn update_movement_stops_a_mode_minus_one_request_on_the_next_pass() {
         let mut r = Requests::default();
@@ -716,8 +726,9 @@ mod tests {
         )
     }
 
-    /// 0x0069B453 and 0x0069B60D: a row whose Type has bit 2 is queued as an animation request and nothing is played: a looping one
-    /// held with mode -1, any other in the once-queue with mode 0; 0x0069B413: a blend over -2.0 is as given.
+    /// 0x0069B453 and 0x0069B60D: a row whose Type has bit 2 is queued as an animation request and nothing is played: a
+    /// looping one held with mode -1, any other in the once-queue with mode 0; 0x0069B413: a blend over -2.0 is as
+    /// given.
     #[test]
     fn ccobject_play_queues_the_rows_with_type_bit_2() {
         let (mut w, area) = world();
@@ -737,8 +748,8 @@ mod tests {
         assert_eq!((played.row, played.speed, played.blend), (22, 1.0, -1.0));
     }
 
-    /// 0x0069B416: the blend code -2.0 fades over a fifth of the row's step (`BlendLength` of `AnimationStepLength`), the rate being
-    /// 1000 over the fade's milliseconds; -3.0 over a twentieth.
+    /// 0x0069B416: the blend code -2.0 fades over a fifth of the row's step (`BlendLength` of `AnimationStepLength`),
+    /// the rate being 1000 over the fade's milliseconds; -3.0 over a twentieth.
     #[test]
     fn ccobject_play_fades_a_blend_code_over_the_step_length() {
         let (mut w, area) = world();
@@ -753,8 +764,8 @@ mod tests {
         assert_eq!(given.blend, -1.999);
     }
 
-    /// 0x0069B460, 0x0069B535 and 0x0069B553: a creature without the row plays its Replacement; an object that is no creature, or a
-    /// creature whose replacement is missing too, plays nothing and does not resume the look-at.
+    /// 0x0069B460, 0x0069B535 and 0x0069B553: a creature without the row plays its Replacement; an object that is no
+    /// creature, or a creature whose replacement is missing too, plays nothing and does not resume the look-at.
     #[test]
     fn ccobject_play_falls_back_to_a_creatures_replacement() {
         let (mut w, area) = world();
@@ -790,8 +801,8 @@ mod tests {
         );
     }
 
-    /// 0x006A53D0 and its jump at 0x006A53DB (`ClearByte_0x250`, slot 0x114 of `CCObject::Play` at 0x0069B5F3): a creature's look-at
-    /// is resumed after every play that is not queued, once for each play.
+    /// 0x006A53D0 and its jump at 0x006A53DB (`ClearByte_0x250`, slot 0x114 of `CCObject::Play` at 0x0069B5F3): a
+    /// creature's look-at is resumed after every play that is not queued, once for each play.
     #[test]
     fn ccreature_clear_byte_0x250_resumes_the_look_at_at_every_play() {
         let (mut w, area) = world();
@@ -803,8 +814,8 @@ mod tests {
         assert_eq!(crate::test_support::look_at_resumes(&w, c), 2);
     }
 
-    /// 0x00695970 (`CCObject::ClearByte_0x250`, the slot 0x114 of an object that is no creature): only the byte is cleared, so a
-    /// play on such an object resumes no look-at.
+    /// 0x00695970 (`CCObject::ClearByte_0x250`, the slot 0x114 of an object that is no creature): only the byte is
+    /// cleared, so a play on such an object resumes no look-at.
     #[test]
     fn ccobject_clear_byte_0x250_resumes_no_look_at() {
         let (mut w, area) = world();
@@ -814,9 +825,9 @@ mod tests {
         assert_eq!(crate::test_support::look_at_resumes(&w, door), 0);
     }
 
-    /// 0x00697C90 (`UpdateMovement`'s request queues, which a play of a bit-2 row feeds): a request is started at the base once, a
-    /// once-request leaves the frame after it began, its animation left playing; a held request is taken off the base when its
-    /// time is over (mode -1, which skips the countdown only, on the next turn).
+    /// 0x00697C90 (`UpdateMovement`'s request queues, which a play of a bit-2 row feeds): a request is started at the
+    /// base once, a once-request leaves the frame after it began, its animation left playing; a held request is taken
+    /// off the base when its time is over (mode -1, which skips the countdown only, on the next turn).
     #[test]
     fn animation_requests_start_once_and_end_by_their_timers() {
         let mut r = Requests::default();
@@ -834,7 +845,8 @@ mod tests {
         // (0x00697E89), so it is taken off the base on that turn too.
         assert_eq!(r.update(true, 0.1), [RequestStep::Stop { row: 21 }]);
         assert!(r.once.is_empty() && r.held.is_empty());
-        // A held request of 150 ms: started, then counted down by the whole milliseconds of each turn, taken off below 0.
+        // A held request of 150 ms: started, then counted down by the whole milliseconds of each turn, taken off
+        // below 0.
         r.queue_play_request(23, true, 1.0);
         r.held[0].mode = 150;
         assert_eq!(r.update(true, 0.1), [RequestStep::Start { row: 23, speed: 1.0 }]);

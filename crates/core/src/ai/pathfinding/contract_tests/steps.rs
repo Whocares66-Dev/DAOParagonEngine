@@ -13,7 +13,8 @@ const COUNTER_ONE: u8 = 0x10;
 /// The charge `MapSuperAbstractionSearchEnvironment::Cost` adds: twice `SuperBlockCells` (0x00A49CB0) on the super-cost
 /// grid, whose first level's blocks are 4 cells.
 const SUPER_SIDE: f32 = (2 * 2 * SUPER_TEST_BLOCK_CELLS) as f32;
-/// The charge `MapAbstractionSearchEnvironment::Cost` adds: twice the first level's block cells (0x00A458FE, 0x00A45A43).
+/// The charge `MapAbstractionSearchEnvironment::Cost` adds: twice the first level's block cells (0x00A458FE,
+/// 0x00A45A43).
 const FIRST_SIDE: f32 = (2 * FIRST_TEST_BLOCK_CELLS) as f32;
 /// A block past the first-cost grid's level.
 const OFF_LEVEL: u32 = 99;
@@ -205,8 +206,8 @@ fn a_diagonal_needs_both_cells_beside_it_steppable_and_neither_a_door() {
     );
 }
 
-/// When two open neighbours tie nearest a walled-off goal, the pathfinder shall end the leg on the one listed first, the
-/// neighbours listed in this order: east, west, south, north. [GetSuccessors 0x00A461A0: the pushes 0x00A4621C to
+/// When two open neighbours tie nearest a walled-off goal, the pathfinder shall end the leg on the one listed first,
+/// the neighbours listed in this order: east, west, south, north. [GetSuccessors 0x00A461A0: the pushes 0x00A4621C to
 /// 0x00A464B9; PushOpenNode 0x00A552E0]
 #[test]
 fn a_walled_off_leg_ends_on_the_neighbour_listed_first_east_west_south_north() {
@@ -239,7 +240,8 @@ fn a_walled_off_leg_ends_on_the_neighbour_listed_first_east_west_south_north() {
 /// each change of direction costs 1 more, so a path of equal steps turns once. [PushOpenNode 0x00A552E0: 0x00A5534D]
 #[test]
 fn a_change_of_direction_costs_a_step_so_the_path_turns_once() {
-    // From (0, 0) to (6, 12) every mix of six diagonal steps and six straight ones costs 15; a zigzag turns eleven times.
+    // From (0, 0) to (6, 12) every mix of six diagonal steps and six straight ones costs 15; a zigzag turns eleven
+    // times.
     let g = open_of(20);
     let path = g.search((0, 0), (6, 12), Mover::default()).expect("a path");
     assert_eq!(path.len(), 13);
@@ -271,8 +273,9 @@ fn a_door_cell_is_kind_7_alone() {
 }
 
 /// When a first-level node's successors are listed, the search environment shall immediately answer its edges in their
-/// order and, with a route mask on two levels, only those whose parent bit is set. [GetSuccessors 0x00A45F20: 0x00A45FD7, 0x00A4606E, 0x00A46070; Neighbours 0x00A4AB80: 0x00A4AB9A, 0x00A4ABA9,
-/// 0x00A4ABD6, 0x00A4AC54, 0x00A4AC6F]
+/// order and, with a route mask on two levels, only those whose parent bit is set. [GetSuccessors 0x00A45F20:
+/// 0x00A45FD7, 0x00A4606E, 0x00A46070; Neighbours 0x00A4AB80: 0x00A4AB9A, 0x00A4ABA9, 0x00A4ABD6, 0x00A4AC54,
+/// 0x00A4AC6F]
 #[test]
 fn a_nodes_successors_are_its_edges_in_order_filtered_by_the_route_mask() {
     struct Successors {
@@ -388,8 +391,9 @@ fn a_route_mask_sets_each_route_entrances_bit_mod_32_in_its_blocks_word() {
 }
 
 /// When a second-level step's cost is asked, the search environment shall immediately answer the octile distance plus
-/// the cell's charges of 2 × SuperBlockCells each, and nothing more onto the goal. [MapSuperAbstractionSearchEnvironment::Cost 0x00A45670: 0x00A4571F, 0x00A4572B, 0x00A45739, 0x00A4574F,
-/// 0x00A4576E, 0x00A45783-0x00A457CE]
+/// the cell's charges of 2 × SuperBlockCells each, and nothing more onto the goal.
+/// [MapSuperAbstractionSearchEnvironment::Cost 0x00A45670: 0x00A4571F, 0x00A4572B, 0x00A45739, 0x00A4574F, 0x00A4576E,
+/// 0x00A45783-0x00A457CE]
 #[test]
 fn a_second_level_step_costs_its_octile_distance_and_its_cells_charges() {
     struct Super {
@@ -449,8 +453,8 @@ fn a_second_level_step_costs_its_octile_distance_and_its_cells_charges() {
 }
 
 /// When a first-level step's cost is asked, the search environment shall immediately answer the octile distance plus
-/// the block's and the cell's charges, and nothing more onto the goal. [MapAbstractionSearchEnvironment::Cost 0x00A457E0: 0x00A45896, 0x00A458AA, 0x00A458D0,
-/// 0x00A458F0-0x00A4590C, 0x00A4592A-0x00A45A51]
+/// the block's and the cell's charges, and nothing more onto the goal. [MapAbstractionSearchEnvironment::Cost
+/// 0x00A457E0: 0x00A45896, 0x00A458AA, 0x00A458D0, 0x00A458F0-0x00A4590C, 0x00A4592A-0x00A45A51]
 #[test]
 fn a_first_level_step_costs_its_octile_distance_its_blocks_and_its_cells_charges() {
     struct First {

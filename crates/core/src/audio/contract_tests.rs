@@ -30,9 +30,9 @@ fn ducking_of(orders: &[&str]) -> (Ducking<u32>, Vec<crate::audio::ducking::Duck
     (Ducking::default(), orders)
 }
 
-/// 1 (to a tolerance; the order of the stages exact). `#duck:music,500,0,2000,-6`: while its event plays the music falls
-/// linearly to 10^(-6/20) over 0.5 s, stays until the event stops, and comes back linearly over 2 s; of two ducks on a
-/// category the smaller gain stands, built again from 1 each frame; a released duck is kept until it is done
+/// 1 (to a tolerance; the order of the stages exact). `#duck:music,500,0,2000,-6`: while its event plays the music
+/// falls linearly to 10^(-6/20) over 0.5 s, stays until the event stops, and comes back linearly over 2 s; of two ducks
+/// on a category the smaller gain stands, built again from 1 each frame; a released duck is kept until it is done
 /// (`SoundDuck::Update` 0x005B6270, `OnStart` 0x005B6240, `UpdateDucking` 0x005BD220, `UpdateDucks` 0x005B90E0, the
 /// manager's keeping 0x005BDB80).
 #[test]
@@ -76,10 +76,10 @@ fn a_duck_lowers_its_category_while_its_event_plays_and_releases_after() {
     assert!((duck_gain("ambient", &gains) - 0.1).abs() < TOLERANCE);
 }
 
-/// 2 (exact). The game mode's ducking events start as the mode is entered and stop as it is left, dialog and cutscene one
-/// for both (`UpdateDucking` 0x005BD220); the pause in explore, combat, death, dialog and cutscene plays `OnGamePause`,
-/// in the interface mode holds the speech instead (`CClientExoApp::SetPaused` 0x005D6740); a category's ducking event
-/// plays while one or more of its sounds are started (0x005BAE7E, 0x005B93D0, 0x005BD4A0).
+/// 2 (exact). The game mode's ducking events start as the mode is entered and stop as it is left, dialog and cutscene
+/// one for both (`UpdateDucking` 0x005BD220); the pause in explore, combat, death, dialog and cutscene plays
+/// `OnGamePause`, in the interface mode holds the speech instead (`CClientExoApp::SetPaused` 0x005D6740); a category's
+/// ducking event plays while one or more of its sounds are started (0x005BAE7E, 0x005B93D0, 0x005BD4A0).
 #[test]
 fn the_modes_the_pause_and_a_categorys_sounds_play_their_ducking_events() {
     let cases: [(&[GameMode], &[&str], &str); 5] = [
@@ -150,8 +150,8 @@ fn a_pause_order_holds_its_category_and_those_under_it() {
     assert!(!category_is_paused("ambient", held));
 }
 
-/// 4 (exact). With the playing sounds of `VOambient`, `VOambient_ss` and `CRambient_ss` at `sound_settings` row 1, a new
-/// ambient voice is refused at resolve; the count is of instances (0x005BA66C, the recount 0x005BDA86).
+/// 4 (exact). With the playing sounds of `VOambient`, `VOambient_ss` and `CRambient_ss` at `sound_settings` row 1, a
+/// new ambient voice is refused at resolve; the count is of instances (0x005BA66C, the recount 0x005BDA86).
 #[test]
 fn an_ambient_voice_beyond_the_limit_is_refused() {
     let playing = [
@@ -173,8 +173,8 @@ fn an_ambient_voice_beyond_the_limit_is_refused() {
 }
 
 /// 5 (exact). Of an event's instances under `UseMaxPlaybacksFix`, the nearest `max playbacks` sound; a farther one is
-/// stopped once more than 0.5 beyond the last kept, and one within the count and within 1.1 x its max distance + 2 starts
-/// again; such a 3-D event that is not head-relative has a fade-in of at least 100 ms (0x005BBFF0, 0x005BAB36).
+/// stopped once more than 0.5 beyond the last kept, and one within the count and within 1.1 x its max distance + 2
+/// starts again; such a 3-D event that is not head-relative has a fade-in of at least 100 ms (0x005BBFF0, 0x005BAB36).
 #[test]
 fn only_the_nearest_instances_of_a_limited_event_sound() {
     let mut group = [
@@ -184,7 +184,8 @@ fn only_the_nearest_instances_of_a_limited_event_sound() {
         at(Vec3::new(20.4, 0.0, 0.0), 2, true),
     ];
     let orders = update_playback_limits(&mut group, Vec3::new(0.0, 0.0, 0.0));
-    // Sorted nearest first: 10 (silent: started again), 20 (kept), 20.4 (within 0.5 of the last kept: left), 30 (stopped).
+    // Sorted nearest first: 10 (silent: started again), 20 (kept), 20.4 (within 0.5 of the last kept: left), 30
+    // (stopped).
     assert_eq!(orders, [LimitOrder::Stop(3), LimitOrder::Start(0)]);
     assert_eq!(limited_fade_in_ms(true, false, 34), LIMITED_MIN_FADE_IN_MS);
     assert_eq!(limited_fade_in_ms(false, false, 34), 34);
@@ -219,8 +220,8 @@ fn each_volume_slider_sets_its_own_categories() {
     assert_eq!(voice_category_gain(false, "footsteps", music, dialog, effects), effects);
 }
 
-/// 7 (exact). StopSound(path) stops every live sound of exactly that path (0x005BA100); a `music` event outside the group
-/// `cutscene` does not play (0x005BAC30).
+/// 7 (exact). StopSound(path) stops every live sound of exactly that path (0x005BA100); a `music` event outside the
+/// group `cutscene` does not play (0x005BAC30).
 #[test]
 fn stop_sound_takes_the_exact_path_and_music_plays_only_from_a_cutscene() {
     use crate::audio::sound_manager::resolves_in_its_group;
@@ -236,8 +237,8 @@ fn stop_sound_takes_the_exact_path_and_music_plays_only_from_a_cutscene() {
 }
 
 /// 8 (exact). A foot sounds at most once per 560 ms of real time and foley once per 260 ms; a stealthed creature's four
-/// movement sounds are at `sound_settings` row 0 (-12 dB); a small or medium creature at model level 3 makes none outside
-/// conversations and cutscenes (0x006B6290, 0x006A2400, 0x007C4A80).
+/// movement sounds are at `sound_settings` row 0 (-12 dB); a small or medium creature at model level 3 makes none
+/// outside conversations and cutscenes (0x006B6290, 0x006A2400, 0x007C4A80).
 #[test]
 fn footsteps_are_spaced_quieted_in_stealth_and_dropped_at_the_far_level() {
     use crate::game::creature_update::should_play_movement_sound;
@@ -301,8 +302,8 @@ fn settle(music: &mut MusicController, host: &mut FakeMusicHost, mode: GameMode)
     }
 }
 
-/// 10 (exact). An area's `MusicPreset` is the theme: the same name lets the music run on untouched; an empty one stops it;
-/// another changes theme and the mode's track is asked again (0x0067C160, 0x005BB510, 0x005C1010).
+/// 10 (exact). An area's `MusicPreset` is the theme: the same name lets the music run on untouched; an empty one stops
+/// it; another changes theme and the mode's track is asked again (0x0067C160, 0x005BB510, 0x005C1010).
 #[test]
 fn an_areas_music_preset_is_the_theme() {
     let mut host = FakeMusicHost::town();
@@ -323,10 +324,10 @@ fn an_areas_music_preset_is_the_theme() {
     assert!(host.plays(MAIN), "the mode's track asked again in the new theme");
 }
 
-/// 11 (exact). A mode change asks for its track: combat `combat` (6.0 s later coming from the interface, a conversation or
-/// a cutscene, cancelled by a mode change), explore and pregame `main`, dialog and cutscene `main` unless one comes from
-/// the other, dead `death`, character creation `chargen`, any other mode nothing (0x005BB630). A `#music:` order asks for
-/// its track at once or after its delay, and with n above 0 hands back to `main` (0x005B9750, 0x005B70C0).
+/// 11 (exact). A mode change asks for its track: combat `combat` (6.0 s later coming from the interface, a conversation
+/// or a cutscene, cancelled by a mode change), explore and pregame `main`, dialog and cutscene `main` unless one comes
+/// from the other, dead `death`, character creation `chargen`, any other mode nothing (0x005BB630). A `#music:` order
+/// asks for its track at once or after its delay, and with n above 0 hands back to `main` (0x005B9750, 0x005B70C0).
 #[test]
 fn the_game_mode_asks_for_its_track() {
     let cases: [(&[GameMode], &str); 9] = [
@@ -416,9 +417,9 @@ fn the_game_mode_asks_for_its_track() {
 }
 
 /// 12 (exact). SetMusicIntensity, a music region's enter or exit, and SetMusicVolumeStateByTag on a region the
-/// controlled creature is in set `music_state` after the delay, the last writer replacing what waits; the delay does not
-/// run while loading, and a region's exit does nothing while loading (0x005B6CD0, 0x005BB630, 0x00799380, 0x00799A80,
-/// 0x00799350).
+/// controlled creature is in set `music_state` after the delay, the last writer replacing what waits; the delay does
+/// not run while loading, and a region's exit does nothing while loading (0x005B6CD0, 0x005BB630, 0x00799380,
+/// 0x00799A80, 0x00799350).
 #[test]
 fn music_state_takes_the_last_writer_after_its_delay() {
     let mut host = FakeMusicHost::town();
@@ -459,8 +460,8 @@ fn music_state_takes_the_last_writer_after_its_delay() {
 }
 
 /// 13 (exact). The listener's point (not a creature) entering a reverb region cross-fades its reverb to the region's;
-/// leaving, to the newest region still holding it, else the area's own; an area made current sets its own at once; a sound
-/// elsewhere is in the preset of the smallest region holding its own place (0x00682020, 0x0079B3D0, 0x0079AB70,
+/// leaving, to the newest region still holding it, else the area's own; an area made current sets its own at once; a
+/// sound elsewhere is in the preset of the smallest region holding its own place (0x00682020, 0x0079B3D0, 0x0079AB70,
 /// 0x006880E0, 0x0067DCB0).
 #[test]
 fn the_listeners_reverb_follows_its_point() {
@@ -488,9 +489,9 @@ fn the_listeners_reverb_follows_its_point() {
     assert_eq!(area.preset_at(Vec2::new(4.0, 0.0)), "closet");
 }
 
-/// 14 (exact). An active sound object starts at its first tick after its area's load and outside loading; StopSoundObject
-/// silences it until its next tick, `SetActive(false)` until activated again (0x007C2150, 0x007C2190, 0x007C1FF0,
-/// 0x007C20F0).
+/// 14 (exact). An active sound object starts at its first tick after its area's load and outside loading;
+/// StopSoundObject silences it until its next tick, `SetActive(false)` until activated again (0x007C2150, 0x007C2190,
+/// 0x007C1FF0, 0x007C20F0).
 #[test]
 fn an_active_sound_object_plays_from_its_first_tick() {
     let mut object = SoundObjectState {

@@ -17,8 +17,9 @@ pub(super) const SHAPE_CONE: i32 = 2;
 
 /// A creature's StealthRadius (+0x7F4): how near a stealthed creature has to be for `GetClusterCenter` to count it. The
 /// constructor's value (`InitMembers` 0x006B4532, the float at 0x00AE7130), which the creature's load replaces with its
-/// field of that name (`CCCreature::ReadFields` 0x006C0B19 and 0x006C0B36); no other code writes it, and no template of the
-/// install carries the field. The creature's writer has no such field (read), so a loaded game's value is the constructor's.
+/// field of that name (`CCCreature::ReadFields` 0x006C0B19 and 0x006C0B36); no other code writes it, and no template of
+/// the install carries the field. The creature's writer has no such field (read), so a loaded game's value is the
+/// constructor's.
 pub(super) const STEALTH_RADIUS: f32 = 3.0;
 
 /// The radius of an ability's area (`GetClusterCenter`, effect_access.md): persistent.gda's (96)
@@ -37,9 +38,9 @@ fn ability_radius(tables: &dyn Data, ability: i32) -> f32 {
     }
 }
 
-/// An engine angle's direction on the ground, `Vector3::FromAngle` (0x004EAE30): the angle negated (`FCHS`) times the double
-/// [`crate::math::angle::RADIANS_PER_DEGREE`], rounded to a float (0x004EAE4F); its sine and cosine (`FSINCOS`) each rounded to a
-/// float, as (sin, cos, 0): (-sin a, cos a, 0).
+/// An engine angle's direction on the ground, `Vector3::FromAngle` (0x004EAE30): the angle negated (`FCHS`) times the
+/// double [`crate::math::angle::RADIANS_PER_DEGREE`], rounded to a float (0x004EAE4F); its sine and cosine (`FSINCOS`)
+/// each rounded to a float, as (sin, cos, 0): (-sin a, cos a, 0).
 pub(crate) fn direction(facing: f32) -> Vec3 {
     let radians = f64::from((-f64::from(facing) * crate::math::angle::RADIANS_PER_DEGREE) as f32);
     Vec3::new(radians.sin() as f32, radians.cos() as f32, 0.0)
@@ -56,25 +57,25 @@ fn facing_along(x: f32, y: f32) -> f32 {
     Vec3::new(x, y, 0.0).to_angle()
 }
 
-/// The facing apply (`ScriptBackend::SetFacing` 0x00655170) of SetFacing, SetFacingPosition and SetFacingObject (0x006551D0,
-/// 0x006556B0, 0x00655790), for the direction `d` they made (posorient.md, "The facing apply"):
+/// The facing apply (`ScriptBackend::SetFacing` 0x00655170) of SetFacing, SetFacingPosition and SetFacingObject
+/// (0x006551D0, 0x006556B0, 0x00655790), for the direction `d` they made (posorient.md, "The facing apply"):
 /// - an object not active (0x00699FA0) stores `d` as it is (`CCObject::SetOrientation` at 0x0065518B): a 3-D direction
 ///   keeps its tilt, a vertical one stays vertical;
-/// - an active creature's movement controller is asked for `d` (`MovementController::SetDesiredFacing` 0x00A638B0, called at
-///   0x006551A8) and its orientation is left as it is: the controller keeps `d` on the ground as its desired facing and,
-///   standing idle and free, goes to its standing turn (state 4), which its updates carry out over the following frames
-///   (`TurnTowardMovement` 0x00A63B20) while the script goes on. The ask is kept on the creature
+/// - an active creature's movement controller is asked for `d` (`MovementController::SetDesiredFacing` 0x00A638B0,
+///   called at 0x006551A8) and its orientation is left as it is: the controller keeps `d` on the ground as its desired
+///   facing and, standing idle and free, goes to its standing turn (state 4), which its updates carry out over the
+///   following frames (`TurnTowardMovement` 0x00A63B20) while the script goes on. The ask is kept on the creature
 ///   ([`combat::CreatureData::facing_asked`]) for the host's walker, whose controller makes the call at its next update
-///   (`MovementController::set_desired_facing_once`, crate::ai::movement); a GetFacing in the same script
-///   still answers the old facing, as the exe's does;
+///   (`MovementController::set_desired_facing_once`, crate::ai::movement); a GetFacing in the same script still answers
+///   the old facing, as the exe's does;
 /// - any other active object takes the angle along it (`Vector::ToAngle`, then slot 0x78): a placeable turns to it
-///   (`CCPlaceable::SetFacingAngle` 0x0074BB10; its turn's first step is taken here with no time, which with a turn rate of 0
-///   (every row but Ballista 2's) ends where the exe's next update does; [`super::placeables::placeable_update_turn`] goes on
-///   each frame), anything else is set to it (`CCObject::SetFacing(float)` 0x00699EB0),
-///   north for a vertical `d`.
+///   (`CCPlaceable::SetFacingAngle` 0x0074BB10; its turn's first step is taken here with no time, which with a turn
+///   rate of 0 (every row but Ballista 2's) ends where the exe's next update does;
+///   [`super::placeables::placeable_update_turn`] goes on each frame), anything else is set to it
+///   (`CCObject::SetFacing(float)` 0x00699EB0), north for a vertical `d`.
 ///
-/// Answers whether the object's orientation was written here, which the host is told as a placing; an active creature's is
-/// not (its controller turns it).
+/// Answers whether the object's orientation was written here, which the host is told as a placing; an active creature's
+/// is not (its controller turns it).
 pub(crate) fn apply_facing(world: &mut World, tables: &dyn Data, id: u32, d: Vec3) -> bool {
     let active = world
         .activity(id)
@@ -109,8 +110,9 @@ pub(crate) fn apply_facing(world: &mut World, tables: &dyn Data, id: u32, d: Vec
 
 /// Whether an object at `at` with personal space `space` is in a shape at a location (`FilterOrGetObjectsInShape`,
 /// 0x00670EB0, its test at 0x00671101; DAOLib dev/script_commands/get_nearest.md, 8cc56dc): a sphere (0x004EB340, the
-/// object's slot 39 its space) or a cone ([`in_cone_2d`] along the location's orientation vector); any other shape holds
-/// nothing. Measured on the ground. Whether the object is active, of the type and (with bExcludeDead) living is the caller's.
+/// object's slot 39 its space) or a cone ([`in_cone_2d`] along the location's orientation vector); any other shape
+/// holds nothing. Measured on the ground. Whether the object is active, of the type and (with bExcludeDead) living is
+/// the caller's.
 fn in_shape(at: Vec3, space: f32, shape: i32, l: &Location, a: f32, b: f32) -> bool {
     match shape {
         SHAPE_SPHERE => within(at, space, l.position, a),
@@ -124,16 +126,16 @@ fn within(at: Vec3, space: f32, centre: Vec3, reach: f32) -> bool {
     at.xy().within_radius(space, centre.xy(), reach)
 }
 
-/// `Geometry::InCone2D` (0x004EB3B0): whether a circle of `space` about `q` is in the cone from `apex` along `orientation`,
-/// `angle` its whole width in degrees and `length` its reach. Refused for a width below 0, above [`CONE_WIDEST`] or NaN
-/// (0x004EB3C9, 0x004EB3DD), and unless the circle is within `length` of the apex (`crate::math::angle::within_radius_2d`,
-/// 0x004EB3F9). The bearing is `crate::math::angle::to_angle` of `orientation` as given (0x004EB40A), the half width the
-/// width times [`CONE_HALF`] rounded to a float; the edges run `length` from the apex ([`direction`], each product with
-/// `length` rounded to a float, added to the apex in single precision: `ADDPS`), the left at the half plus the bearing,
-/// the right at the bearing less the half, each angle rounded to a float. In when the centre lies strictly on the inner
-/// side of both edges, each cross product worked on the x87 stack (the right edge's first, 0x004EB4B6 to 0x004EB4F1; the
-/// left's at 0x004EB4F3 to 0x004EB517; a NaN is not in), else when the circle meets the left edge, then the right
-/// ([`touches_edge`], 0x004EB531 and 0x004EB54B).
+/// `Geometry::InCone2D` (0x004EB3B0): whether a circle of `space` about `q` is in the cone from `apex` along
+/// `orientation`, `angle` its whole width in degrees and `length` its reach. Refused for a width below 0, above
+/// [`CONE_WIDEST`] or NaN (0x004EB3C9, 0x004EB3DD), and unless the circle is within `length` of the apex
+/// (`crate::math::angle::within_radius_2d`, 0x004EB3F9). The bearing is `crate::math::angle::to_angle` of `orientation`
+/// as given (0x004EB40A), the half width the width times [`CONE_HALF`] rounded to a float; the edges run `length` from
+/// the apex ([`direction`], each product with `length` rounded to a float, added to the apex in single precision:
+/// `ADDPS`), the left at the half plus the bearing, the right at the bearing less the half, each angle rounded to a
+/// float. In when the centre lies strictly on the inner side of both edges, each cross product worked on the x87 stack
+/// (the right edge's first, 0x004EB4B6 to 0x004EB4F1; the left's at 0x004EB4F3 to 0x004EB517; a NaN is not in), else
+/// when the circle meets the left edge, then the right ([`touches_edge`], 0x004EB531 and 0x004EB54B).
 pub fn in_cone_2d(q: Vec3, space: f32, apex: Vec3, orientation: Vec3, angle: f32, length: f32) -> bool {
     if !(0.0..=CONE_WIDEST).contains(&angle) || !within(q, space, apex, length) {
         return false;
@@ -153,11 +155,11 @@ pub fn in_cone_2d(q: Vec3, space: f32, apex: Vec3, orientation: Vec3, angle: f32
     touches_edge(p, left, q, space) || touches_edge(p, right, q, space)
 }
 
-/// `Geometry::SegmentMeetsCircle` (0x004EB240): whether a circle of `radius` at `q` touches the segment from `p` to `end`,
-/// on the ground: either end strictly inside it, or the foot of `q` on the segment ([`foot_on_segment`]) at most `radius`
-/// from it. Each end's squared distance from `q` is taken on the x87 stack, the products exact, and stored as a float
-/// (0x004EB28C, 0x004EB2AF), against the square of `radius` stored as a float (0x004EB2A1); the foot's squared distance is
-/// held against that square kept as a double (0x004EB29D, `FCOMP double` 0x004EB30A). A NaN meets nothing.
+/// `Geometry::SegmentMeetsCircle` (0x004EB240): whether a circle of `radius` at `q` touches the segment from `p` to
+/// `end`, on the ground: either end strictly inside it, or the foot of `q` on the segment ([`foot_on_segment`]) at most
+/// `radius` from it. Each end's squared distance from `q` is taken on the x87 stack, the products exact, and stored as
+/// a float (0x004EB28C, 0x004EB2AF), against the square of `radius` stored as a float (0x004EB2A1); the foot's squared
+/// distance is held against that square kept as a double (0x004EB29D, `FCOMP double` 0x004EB30A). A NaN meets nothing.
 pub(crate) fn touches_edge(p: Vec3, end: Vec3, q: Vec3, radius: f32) -> bool {
     let wide = f64::from(radius) * f64::from(radius);
     let r2 = wide as f32;
@@ -172,15 +174,15 @@ pub(crate) fn touches_edge(p: Vec3, end: Vec3, q: Vec3, radius: f32) -> bool {
     within && f64::from(squared) <= wide
 }
 
-/// `Geometry::FootOnSegment` (0x004EAF10): the foot of `q` on the line from `p` to `end`, as whether it lies on the segment
-/// (ends included) and its squared distance from `q` on the ground. The differences `end - p` and `q - p` are taken in
-/// single precision (`SUBPS`, 0x004EAF28 and 0x004EAF39). On the x87 stack, where the products are exact: the whole,
-/// dy² + dx² plus 0² (`FLDZ`, 0x004EAF48), stored as a float (0x004EAF5F); the dot product, y·y' + x·x' summed first, then
-/// z·z', stored as a float (0x004EAF7F); their quotient stored as a float (0x004EAF93), and each of its products with
-/// `end - p` stored as a float (0x004EAFA1 to 0x004EAFB5), less `q - p` in single precision (`SUBPS`, 0x004EAFBE). The
-/// squared distance is fy² + fx² plus the 0², stored as a float (0x004EAFDA). On the segment when 0 is at most the dot
-/// product (0x004EAFDC to 0x004EAFE5) and the dot product at most the whole (`FCOMPP`, 0x004EAFE7 to 0x004EAFEE): a NaN is
-/// off it.
+/// `Geometry::FootOnSegment` (0x004EAF10): the foot of `q` on the line from `p` to `end`, as whether it lies on the
+/// segment (ends included) and its squared distance from `q` on the ground. The differences `end - p` and `q - p` are
+/// taken in single precision (`SUBPS`, 0x004EAF28 and 0x004EAF39). On the x87 stack, where the products are exact: the
+/// whole, dy² + dx² plus 0² (`FLDZ`, 0x004EAF48), stored as a float (0x004EAF5F); the dot product, y·y' + x·x' summed
+/// first, then z·z', stored as a float (0x004EAF7F); their quotient stored as a float (0x004EAF93), and each of its
+/// products with `end - p` stored as a float (0x004EAFA1 to 0x004EAFB5), less `q - p` in single precision (`SUBPS`,
+/// 0x004EAFBE). The squared distance is fy² + fx² plus the 0², stored as a float (0x004EAFDA). On the segment when 0 is
+/// at most the dot product (0x004EAFDC to 0x004EAFE5) and the dot product at most the whole (`FCOMPP`, 0x004EAFE7 to
+/// 0x004EAFEE): a NaN is off it.
 fn foot_on_segment(q: Vec3, p: Vec3, end: Vec3) -> (bool, f32) {
     let (Vec3 { x: px, y: py, z: pz }, Vec3 { x: ex, y: ey, z: ez }, Vec3 { x: qx, y: qy, z: qz }) = (p, end, q);
     let [dx, dy, dz] = [ex - px, ey - py, ez - pz];

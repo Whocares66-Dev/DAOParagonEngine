@@ -5,7 +5,8 @@ use super::table;
 use crate::world::game::Data;
 
 table! { ts_material = 199 {
-    /// The material of levels 0 to 2; 0 where absent, which `ScaleEquippedItems` 0x006A88F0 skips. As each of the eight.
+    /// The material of levels 0 to 2; 0 where absent, which `ScaleEquippedItems` 0x006A88F0 skips. As each of the
+    /// eight.
     material1: Int "Material1" 0xEE7D8E65, absent 0;
     /// Levels 3 to 5.
     material2: Int "Material2" 0xC550DDA6, absent 0;

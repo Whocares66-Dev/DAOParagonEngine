@@ -12,8 +12,8 @@ pub struct Waypoint {
 
 /// A waypoint's map note (`CCWayPoint`): whether it has one, whether it is shown, its icon type and its text.
 /// `CCWayPoint::Load` (0x007C4520) reads HasMapNote, and the rest only where it is set; SetMapPinState
-/// (`ForScript_SetMapPinState` 0x007C4930) writes the enabled flag whether or not there is a note, and GetMapPinState reads
-/// it so.
+/// (`ForScript_SetMapPinState` 0x007C4930) writes the enabled flag whether or not there is a note, and GetMapPinState
+/// reads it so.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MapNote {
     /// HasMapNote (+0x440): 0 as made (`CCWayPoint::CCWayPoint` 0x007C3A30, at 0x007C3AFB).

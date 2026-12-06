@@ -3,10 +3,11 @@
 //! The rules are paragon-core's (`tutorials.rs`, `world.interface.tutorials`): a tutorial plot's flag adds its pages
 //! (SetPlotFlag's tail, AddTutorial), ConsumeTutorial takes the head or all, and the control's enabled and paused flags
 //! follow the game mode (DAOLib PLOTS.md:22). The movie's PopupLayer (lib-agent-2's FFDec listing) observes the token
-//! `Tutorials.TutorialList` and `Tutorials.Enabled`; while the list has entries and Enabled is not 0 it shows the head's
-//! `Tutorials.TutorialList.0.Title`, `.Text` and `.CodexResRef`, and its Next / Close send `Tutorials.ConsumeTutorial` with
-//! 0 (the head) or 1 (all). The token observers are served by value each frame, so the list's own value changes with the
-//! list (its length and head), which wakes the movie as the engine's change notice does.
+//! `Tutorials.TutorialList` and `Tutorials.Enabled`; while the list has entries and Enabled is not 0 it shows the
+//! head's `Tutorials.TutorialList.0.Title`, `.Text` and `.CodexResRef`, and its Next / Close send
+//! `Tutorials.ConsumeTutorial` with 0 (the head) or 1 (all). The token observers are served by value each frame, so the
+//! list's own value changes with the list (its length and head), which wakes the movie as the engine's change notice
+//! does.
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::SharedTree;

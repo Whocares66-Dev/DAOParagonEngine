@@ -4,32 +4,33 @@ use crate::gui::GameMode;
 use crate::world::World;
 
 impl World {
-    /// `CClientExoApp::UnloadModule` (0x005D6A50): the module let go, with everything that is its own. `made` is the world
-    /// of the module that comes next (a save's, or a new game's under the start menu), which stands in this one's place:
-    /// a world here is one module's, so the exe's deletions are this world's objects and state let go whole, in place (the
-    /// Bevy world is kept; its objects are despawned and `made`'s moved in under their ids), with what it told the host that
-    /// the host has not taken, `made`'s told in its place ([`crate::world::told`]). That is the module and its
-    /// objects (the scalar deleting destructor at 0x005D6A78, the id set to -1 at 0x005D6A80); every event waiting
-    /// (`AIMaster::ClearEvents` 0x0064AC80 at 0x005D6A8A empties the list at +0x64, so none of the old module's is
-    /// delivered in the next); the groups' hostility (`GroupHostility` deleted, +0x1B0 nulled, 0x005D6AB4 to 0x005D6AC4);
-    /// and the GUI's highlights (the GUI system's slot 0x28, `DragonAgeGUISystem::Unload` 0x0060EBD0 at 0x005D6A6E:
-    /// `SetAllGuiHighlights(false)` 0x0060EAE0, scene 0x29 of the HUD closed). What is the process's and not the module's
-    /// is carried into `made`: the random streams, which no code of the unload touches, and the achievements, the online
-    /// features' records (`EclipseGame`'s, not the app's module).
+    /// `CClientExoApp::UnloadModule` (0x005D6A50): the module let go, with everything that is its own. `made` is the
+    /// world of the module that comes next (a save's, or a new game's under the start menu), which stands in this one's
+    /// place: a world here is one module's, so the exe's deletions are this world's objects and state let go whole, in
+    /// place (the Bevy world is kept; its objects are despawned and `made`'s moved in under their ids), with what it
+    /// told the host that the host has not taken, `made`'s told in its place ([`crate::world::told`]). That is the
+    /// module and its objects (the scalar deleting destructor at 0x005D6A78, the id set to -1 at 0x005D6A80); every
+    /// event waiting (`AIMaster::ClearEvents` 0x0064AC80 at 0x005D6A8A empties the list at +0x64, so none of the old
+    /// module's is delivered in the next); the groups' hostility (`GroupHostility` deleted, +0x1B0 nulled, 0x005D6AB4
+    /// to 0x005D6AC4); and the GUI's highlights (the GUI system's slot 0x28, `DragonAgeGUISystem::Unload` 0x0060EBD0 at
+    /// 0x005D6A6E: `SetAllGuiHighlights(false)` 0x0060EAE0, scene 0x29 of the HUD closed). What is the process's and
+    /// not the module's is carried into `made`: the random streams, which no code of the unload touches, and the
+    /// achievements, the online features' records (`EclipseGame`'s, not the app's module).
     ///
     /// The host's: the loaded save (+0x14C), deleted unless the loading mode is loading a saved game (`GetLoadingData`
-    /// 0x005D5EA0 and its byte +0x68, 0x005D6ACE to 0x005D6B00), which is its `LoadedGame`, replaced by a load and removed by
-    /// the start-over; what is shown of the old module, which it despawns.
+    /// 0x005D5EA0 and its byte +0x68, 0x005D6ACE to 0x005D6B00), which is its `LoadedGame`, replaced by a load and
+    /// removed by the start-over; what is shown of the old module, which it despawns.
     ///
-    /// Left: the return where there is no module (`GetModule` 0x005D4FC0 null, `JZ` at 0x005D6A5D): a world here always has
-    /// its module, and the host unloads only from a game (a load, the way back to the start menu). `ClearEvents` delivers
-    /// the destroy events (kind 0xB, `ProcessEvent` 0x0064A8C0 at 0x0064ACB0) where it frees the rest: they destroy objects
-    /// that outlived the module's destructor, and none outlives this world. The files and caches let go, which Paragon
-    /// reads through the install's index and keeps none of per module: the rim tree (`RIMTreeManager::Clear` 0x00A59C50),
-    /// `UnloadModuleResources` (0x005D5290: `moduleglobal.rim`, `extradesignerscripts.rim`, the module's talk table), the
-    /// GUI's cached scenes (`UncacheAllScenes` 0x005241A0), the ability chains' cache (`AbilityChains::Clear` 0x0062DA80:
-    /// each answer here is made from the data) and the animation cache (`AnimationManager::FlushCache` 0x0080E2E0, slot
-    /// 0x54 at 0x005D6B1B). The time-in-modes telemetry (`SendTimeInModesTelemetry` 0x00694390): no online service.
+    /// Left: the return where there is no module (`GetModule` 0x005D4FC0 null, `JZ` at 0x005D6A5D): a world here always
+    /// has its module, and the host unloads only from a game (a load, the way back to the start menu). `ClearEvents`
+    /// delivers the destroy events (kind 0xB, `ProcessEvent` 0x0064A8C0 at 0x0064ACB0) where it frees the rest: they
+    /// destroy objects that outlived the module's destructor, and none outlives this world. The files and caches let
+    /// go, which Paragon reads through the install's index and keeps none of per module: the rim tree
+    /// (`RIMTreeManager::Clear` 0x00A59C50), `UnloadModuleResources` (0x005D5290: `moduleglobal.rim`,
+    /// `extradesignerscripts.rim`, the module's talk table), the GUI's cached scenes (`UncacheAllScenes` 0x005241A0),
+    /// the ability chains' cache (`AbilityChains::Clear` 0x0062DA80: each answer here is made from the data) and the
+    /// animation cache (`AnimationManager::FlushCache` 0x0080E2E0, slot 0x54 at 0x005D6B1B). The time-in-modes
+    /// telemetry (`SendTimeInModesTelemetry` 0x00694390): no online service.
     pub fn unload_module(&mut self, mut made: Self) {
         let loading_mode = std::mem::take(&mut self.loading_mode);
         self.replace_objects(&mut made);
@@ -41,13 +42,14 @@ impl World {
         self.take_resource::<crate::conversation::state::ConversationState>(&mut made);
         self.take_resource::<crate::world::state::death_effect::Deaths>(&mut made);
         self.take_resource::<crate::game::combat::perception::Tracking>(&mut made);
-        // The frame clock is the application's (`EclipseGame` +0xB4): a made world with none goes on with the one it had.
+        // The frame clock is the application's (`EclipseGame` +0xB4): a made world with none goes on with the one it
+        // had.
         self.clock_mut().keep_frame_clock(&gone_clock);
         // So is the world timer (+0xD4), which the unload does not touch and a saved game's load alone sets (step 5,
-        // `WorldTimer::Load` 0x00A36010, under the loading state's from-a-save byte +0x68 in `UpdateGameLoad` 0x006C76F0):
-        // the host makes a save's world, its timer loaded, before this unload, so the made world's timer is taken only
-        // while a saved game's load is under way; every other made world (a new game's under the start menu) goes on
-        // with the application's.
+        // `WorldTimer::Load` 0x00A36010, under the loading state's from-a-save byte +0x68 in `UpdateGameLoad`
+        // 0x006C76F0): the host makes a save's world, its timer loaded, before this unload, so the made world's timer
+        // is taken only while a saved game's load is under way; every other made world (a new game's under the start
+        // menu) goes on with the application's.
         let saved_game_loading = self.interface().loading.active && self.save_marks().loaded_from_save();
         if !saved_game_loading {
             self.clock_mut().keep_world_timer(&gone_clock);
@@ -95,33 +97,35 @@ impl World {
         ui.movie.disabled = records.movie.disabled;
     }
 
-    /// `CClientExoApp::ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)`, 0x005DD34A), then GM_PREGAME
-    /// asked for with the pregame data whose scene is 62, the credits, when `credits` is asked and -1 else (0x005DD4F4: `(credits
-    /// ? 0x3f : 0) - 1`). The start-up list ends with it (`GameModeMovie::Finish` 0x006DC040, once; no list at all
-    /// `PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0 goes there directly), the start menu's own command (362) does the same
-    /// with the script's flag. With credits the module's name is kept for the credits file (0x005DD440 to 0x005DD4A1: the
-    /// module's own credits where the install has them, [`crate::gui::mode_effects::return_to_start_menu_credits_name`], named
-    /// by the host's enter, which has the resources and the language). The module's teardown is the pregame enter's, the
-    /// host's.
+    /// `CClientExoApp::ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)`, 0x005DD34A), then
+    /// GM_PREGAME asked for with the pregame data whose scene is 62, the credits, when `credits` is asked and -1 else
+    /// (0x005DD4F4: `(credits ? 0x3f : 0) - 1`). The start-up list ends with it (`GameModeMovie::Finish` 0x006DC040,
+    /// once; no list at all `PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0 goes there directly), the start menu's
+    /// own command (362) does the same with the script's flag. With credits the module's name is kept for the credits
+    /// file (0x005DD440 to 0x005DD4A1: the module's own credits where the install has them,
+    /// [`crate::gui::mode_effects::return_to_start_menu_credits_name`], named by the host's enter, which has the
+    /// resources and the language). The module's teardown is the pregame enter's, the host's.
     ///
-    /// Left: the module-info list's refresh (0x005DD354 to 0x005DD381: `DeleteAll`, `RefreshModuleInfoList` 0x005DCD00 and
-    /// the +0x58 attribute's notify), a list Paragon does not keep: its start menu reads the install's add-ins as it asks.
-    /// The pending module loaded in PREGAME's place (EclipseGame +0x104, +0xF0; 0x005DD388 to 0x005DD3EE): only a command
-    /// line option writes that name (`ProcessCommandLineOption` 0x00404B10, at 0x00404BE2), so shipped play has none. The
-    /// credits scene's null test (slot 0x60 with 0x3E, `JZ` at 0x005DD4C2): the GUI system's constructor always adds the
-    /// scene. The data's failed allocation (`JZ` at 0x005DD4F4). The online offers' reset (0x005DD524 to 0x005DD568,
-    /// `DADM::RequestOfferReset` 0x004A52B0): Paragon makes no online connection and keeps no offers.
+    /// Left: the module-info list's refresh (0x005DD354 to 0x005DD381: `DeleteAll`, `RefreshModuleInfoList` 0x005DCD00
+    /// and the +0x58 attribute's notify), a list Paragon does not keep: its start menu reads the install's add-ins as
+    /// it asks. The pending module loaded in PREGAME's place (EclipseGame +0x104, +0xF0; 0x005DD388 to 0x005DD3EE):
+    /// only a command line option writes that name (`ProcessCommandLineOption` 0x00404B10, at 0x00404BE2), so shipped
+    /// play has none. The credits scene's null test (slot 0x60 with 0x3E, `JZ` at 0x005DD4C2): the GUI system's
+    /// constructor always adds the scene. The data's failed allocation (`JZ` at 0x005DD4F4). The online offers' reset
+    /// (0x005DD524 to 0x005DD568, `DADM::RequestOfferReset` 0x004A52B0): Paragon makes no online connection and keeps
+    /// no offers.
     pub fn return_to_start_menu(&mut self, credits: bool) {
         self.set_paused(false);
-        // `GetModule` (0x005D4FC0 at 0x005DD442, `JZ` at 0x005DD449), then its name (`ForScript_GetName`, CALL at 0x005DD452).
+        // `GetModule` (0x005D4FC0 at 0x005DD442, `JZ` at 0x005DD449), then its name (`ForScript_GetName`, CALL at
+        // 0x005DD452).
         let module = self.get(self.module()).map(|_| self.module_lists().module_name.clone());
         let data = crate::gui::PregameData {
             scene: if credits { 62 } else { -1 }, // 0x005DD4F4
             popup: None,
             credits_module: module.filter(|_| credits), // `TEST EDI` at 0x005DD3FB
         };
-        // Filed with its data, not switched (`SetGameMode(8, 0, data)`, the CALL at 0x005DD51F): the controller's update
-        // takes it.
+        // Filed with its data, not switched (`SetGameMode(8, 0, data)`, the CALL at 0x005DD51F): the controller's
+        // update takes it.
         self.game_mode_controller_mut().set_game_mode(
             GameMode::Pregame,
             false,
@@ -146,8 +150,8 @@ mod tests {
         }
     }
 
-    /// `UnloadModule` (0x005D6A50): the module is deleted with its objects (the deleting destructor at 0x005D6A78, the id
-    /// -1 at 0x005D6A80), so none of them is found after, and the next module's are.
+    /// `UnloadModule` (0x005D6A50): the module is deleted with its objects (the deleting destructor at 0x005D6A78, the
+    /// id -1 at 0x005D6A80), so none of them is found after, and the next module's are.
     #[test]
     fn unload_module_0x005d6a50_lets_the_old_modules_objects_go() {
         let mut w = World::default();
@@ -189,8 +193,8 @@ mod tests {
         );
     }
 
-    /// The group hostility is destroyed (0x005D6AB4 to 0x005D6AC4): a pair a script set hostile in the old module is not
-    /// hostile after.
+    /// The group hostility is destroyed (0x005D6AB4 to 0x005D6AC4): a pair a script set hostile in the old module is
+    /// not hostile after.
     #[test]
     fn unload_module_0x005d6a50_forgets_the_groups_hostility() {
         let mut w = World::default();
@@ -202,8 +206,8 @@ mod tests {
         assert!(!w.hostile(6, 5));
     }
 
-    /// `DragonAgeGUISystem::Unload` (0x0060EBD0, the GUI system's slot 0x28 at 0x005D6A6E) turns every GUI highlight off
-    /// (`SetAllGuiHighlights(false)` 0x0060EAE0).
+    /// `DragonAgeGUISystem::Unload` (0x0060EBD0, the GUI system's slot 0x28 at 0x005D6A6E) turns every GUI highlight
+    /// off (`SetAllGuiHighlights(false)` 0x0060EAE0).
     #[test]
     fn unload_module_0x005d6a50_turns_the_gui_highlights_off() {
         let mut w = World::default();
@@ -271,9 +275,9 @@ mod tests {
         assert_eq!(w.next_due_to().map(|(_, q)| q.event.kind), Some(1003));
     }
 
-    /// The controller is the application's (`CClientExoApp::Initialize` 0x005DC030), which `UnloadModule` never touches: the
-    /// pregame mode whose enter unloads the module is still the mode after it, with what it had queued, not a new game's
-    /// explore.
+    /// The controller is the application's (`CClientExoApp::Initialize` 0x005DC030), which `UnloadModule` never
+    /// touches: the pregame mode whose enter unloads the module is still the mode after it, with what it had queued,
+    /// not a new game's explore.
     #[test]
     fn unload_module_0x005d6a50_keeps_the_game_mode_controller() {
         let mut w = World::default();
@@ -300,9 +304,9 @@ mod tests {
         assert!(w.save_marks().loaded_from_save(), "the marks stand");
     }
 
-    /// `UnloadModule` (0x005D6A50) leaves the world timer, the application's (+0xD4, made once by 0x00A35F30): the module
-    /// made next (a new game's under the start menu) reads on from the time the one let go had reached, whatever its own
-    /// clock was made at.
+    /// `UnloadModule` (0x005D6A50) leaves the world timer, the application's (+0xD4, made once by 0x00A35F30): the
+    /// module made next (a new game's under the start menu) reads on from the time the one let go had reached, whatever
+    /// its own clock was made at.
     #[test]
     fn unload_module_0x005d6a50_keeps_the_applications_world_timer() {
         let mut w = World::default();
@@ -314,8 +318,8 @@ mod tests {
         assert_eq!(w.clock().now, 50.0, "the time the timer runs by goes on");
     }
 
-    /// Under a saved game's load (the loading state begun and its from-a-save byte +0x68 set) the made world's timer is the
-    /// one taken: its step 5 (`WorldTimer::Load` 0x00A36010, `UpdateGameLoad` 0x006C76F0) set it from the save.
+    /// Under a saved game's load (the loading state begun and its from-a-save byte +0x68 set) the made world's timer is
+    /// the one taken: its step 5 (`WorldTimer::Load` 0x00A36010, `UpdateGameLoad` 0x006C76F0) set it from the save.
     #[test]
     fn unload_module_0x005d6a50_takes_a_saved_games_loaded_timer() {
         let mut w = World::default();
@@ -339,8 +343,8 @@ mod tests {
         }
     }
 
-    /// `ReturnToStartMenu` (0x005DD310): GM_PREGAME is filed unforced (`SetGameMode(8, 0, data)` at 0x005DD51F), the mode
-    /// unchanged until the controller's update takes it.
+    /// `ReturnToStartMenu` (0x005DD310): GM_PREGAME is filed unforced (`SetGameMode(8, 0, data)` at 0x005DD51F), the
+    /// mode unchanged until the controller's update takes it.
     #[test]
     fn return_to_start_menu_0x005dd310_files_pregame_unforced() {
         let mut w = World::default();

@@ -1,13 +1,14 @@
-//! Movement's rules as plain data (issue #392): what the exe's movement controller, move update and root motion decide, with
-//! positions as arrays (x, y, z in the game's own space, z up) and no engine, physics or clock in them. The app crate
-//! (`paragon`, movement/walk.rs, scripting/approach.rs, creature/root_motion.rs) reads its components, calls these and writes
-//! the answer back; what comes from PhysX or the walk grid (a sweep's hit, a path) comes in as values it fills.
+//! Movement's rules as plain data (issue #392): what the exe's movement controller, move update and root motion decide,
+//! with positions as arrays (x, y, z in the game's own space, z up) and no engine, physics or clock in them. The app
+//! crate (`paragon`, movement/walk.rs, scripting/approach.rs, creature/root_motion.rs) reads its components, calls
+//! these and writes the answer back; what comes from PhysX or the walk grid (a sweep's hit, a path) comes in as values
+//! it fills.
 //!
 //! The files: [`movement_controller`] the controller's state and its steps, [`speed`] the speed it wants, eases to and
-//! steps by, [`path_follow`] a frame along its path and the facing it keeps, [`anim_controller`] the anim controller (its
-//! appearance, input, flags and the tree's weights), [`transition`] the start, stop and turn clips, [`root_motion`] a
-//! clip's root motion, [`controller`] the creature's capsule and its interaction with other creatures' sweeps; the frame
-//! that runs them is [`frame_step`] and [`frame_update`].
+//! steps by, [`path_follow`] a frame along its path and the facing it keeps, [`anim_controller`] the anim controller
+//! (its appearance, input, flags and the tree's weights), [`transition`] the start, stop and turn clips,
+//! [`root_motion`] a clip's root motion, [`controller`] the creature's capsule and its interaction with other
+//! creatures' sweeps; the frame that runs them is [`frame_step`] and [`frame_update`].
 
 pub mod anim_controller;
 pub mod controller;

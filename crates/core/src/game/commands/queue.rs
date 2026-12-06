@@ -864,9 +864,9 @@ pub fn queue_player_command(game: &mut Game<'_>, object: u32, mut command: Comma
     queue_new_command(game, object, command, -1, front)
 }
 
-/// A test fixture of commands.gda's (table 94) add behaviour columns, the install's 43 rows as Ghilana reads them (core's
-/// 2da.erf, commands.gda): AddBehavior and AddBehaviorSelf both 2 for rows 9, 10, 18, 20, 21, 22, 32, 33, 37, 38 and 40; 2 and
-/// 1 for rows 25 and 31; 0 for row 0; 1 for every other.
+/// A test fixture of commands.gda's (table 94) add behaviour columns, the install's 43 rows as Ghilana reads them
+/// (core's 2da.erf, commands.gda): AddBehavior and AddBehaviorSelf both 2 for rows 9, 10, 18, 20, 21, 22, 32, 33, 37,
+/// 38 and 40; 2 and 1 for rows 25 and 31; 0 for row 0; 1 for every other.
 #[cfg(test)]
 pub(crate) struct CommandsGda;
 

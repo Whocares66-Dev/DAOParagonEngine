@@ -23,8 +23,8 @@ fn scoreboard_entry_call(name: &str, ints: [i32; 5]) -> Vec<Op> {
 /// ADDGENERALSCOREBOARDENTRY 0x00663210 pops the name (0x00663259), then the victories, the defeats and the fatalities
 /// (0x0066328C, 0x006632A4, 0x006632BC), and hands them in that order to ForScript_AddGeneralScoreboardEntry
 /// (0x0072D860, the pushes at 0x00663323 to 0x00663338): each lands in its own field, as given. The fourth int is the
-/// qualified flag and the fifth the dead flag, each any non-zero (`SETNZ DL` at 0x00663320 over the fourth, `SETNZ CL` at
-/// 0x00663319 over the fifth).
+/// qualified flag and the fifth the dead flag, each any non-zero (`SETNZ DL` at 0x00663320 over the fourth, `SETNZ CL`
+/// at 0x00663319 over the fifth).
 #[test]
 fn add_general_scoreboard_entry_0x00663210_adds_the_name_counts_and_flags_in_pop_order() {
     let mut world = World::default();
@@ -95,10 +95,10 @@ fn add_general_scoreboard_entry_0x00663210_appends_without_merging_or_cap() {
     );
 }
 
-/// ADDGENERALSCOREBOARDENTRY 0x00663210: a first cell that is no string fails the command (-639, `JNZ` at 0x00663260 not
-/// taken, 0x00663273) and nothing is added. A cell that is no int at any of the five int pops fails it too (-639, the
-/// `JZ`s to 0x00663262 at 0x00663293, 0x006632AB, 0x006632C3, 0x006632DB and 0x006632F3), the cells before it of their
-/// kind or not.
+/// ADDGENERALSCOREBOARDENTRY 0x00663210: a first cell that is no string fails the command (-639, `JNZ` at 0x00663260
+/// not taken, 0x00663273) and nothing is added. A cell that is no int at any of the five int pops fails it too (-639,
+/// the `JZ`s to 0x00663262 at 0x00663293, 0x006632AB, 0x006632C3, 0x006632DB and 0x006632F3), the cells before it of
+/// their kind or not.
 #[test]
 fn add_general_scoreboard_entry_0x00663210_a_cell_of_the_wrong_kind_fails_and_adds_nothing() {
     let mut world = World::default();
@@ -150,8 +150,8 @@ fn championship_set(world: &World) -> Vec<(usize, BracketEntry)> {
 /// SETCHAMPIONSHIPSCOREBOARDENTRY 0x00663380 pops the id (0x006633C1), the name (0x006633E6), the winner flag
 /// (0x00663419) and the is-player flag (0x00663435) and hands them in that order to
 /// ForScript_SetChampionshipScoreboardEntry (0x0072C210, the pushes at 0x0066346B to 0x00663476), which writes the
-/// slot's three attributes (0x0072C25B, 0x0072C292, 0x0072C2C9). Each flag is any non-zero (`SETNZ DL` at 0x00663468 over
-/// the winner int, `SETNZ CL` at 0x00663460 over the is-player int).
+/// slot's three attributes (0x0072C25B, 0x0072C292, 0x0072C2C9). Each flag is any non-zero (`SETNZ DL` at 0x00663468
+/// over the winner int, `SETNZ CL` at 0x00663460 over the is-player int).
 #[test]
 fn set_championship_scoreboard_entry_0x00663380_writes_the_slots_name_and_flags_in_pop_order() {
     let mut world = World::default();

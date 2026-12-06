@@ -1,6 +1,6 @@
 //! A placeable's fields: what it holds as made (`InitFields` 0x0074EA90), what its template gives it (`ReadFields`
-//! 0x00750370, `InitFromTemplate` 0x0074BB60), its name set by a script (`ForScript_SetLocName` 0x0074CFC0), and what the
-//! scripts' getters answer of them.
+//! 0x00750370, `InitFromTemplate` 0x0074BB60), its name set by a script (`ForScript_SetLocName` 0x0074CFC0), and what
+//! the scripts' getters answer of them.
 
 use super::*;
 use crate::scripting::commands::names::{
@@ -130,8 +130,8 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
     assert_eq!(keys.map(|k| word(&w, p, k)), [0; 4], "as made");
 }
 
-/// When a template gives DieWhenEmpty, the placeable shall immediately keep it, and a non-zero one shall also stop items
-/// being added. [CCPlaceable::ReadFields 0x00750370: 0x00750813, 0x0075081B]
+/// When a template gives DieWhenEmpty, the placeable shall immediately keep it, and a non-zero one shall also stop
+/// items being added. [CCPlaceable::ReadFields 0x00750370: 0x00750813, 0x0075081B]
 #[test]
 fn die_when_empty_is_kept_and_a_set_one_stops_adding() {
     use crate::game::items::loot::{CANNOT_ADD, DESTROY_WHEN_EMPTY};
@@ -170,8 +170,8 @@ fn a_templates_fields_are_written_in_the_functions_order() {
     );
 }
 
-/// When a placeable is made from a template that loads, the placeable shall immediately hold the template's tag, script,
-/// appearance and fields. [CCPlaceable::InitFromTemplate 0x0074BB30, 0x0074BB60]
+/// When a placeable is made from a template that loads, the placeable shall immediately hold the template's tag,
+/// script, appearance and fields. [CCPlaceable::InitFromTemplate 0x0074BB30, 0x0074BB60]
 #[test]
 fn a_placeable_made_from_its_template_holds_the_templates_fields() {
     /// A template `lever.utp` with its own tag, script, state and appearance.
@@ -218,8 +218,9 @@ fn a_placeable_made_from_its_template_holds_the_templates_fields() {
     assert!(seen_standing(&w, made).protection.plot);
 }
 
-/// When a script sets a placeable's name, the placeable shall immediately hold the LocString's text and string reference
-/// whole, what it lacks gone. [CCPlaceable::ForScript_SetLocName 0x0074CFC0: 0x0074CFEF..0x0074CFF5, 0x0074CFFC]
+/// When a script sets a placeable's name, the placeable shall immediately hold the LocString's text and string
+/// reference whole, what it lacks gone. [CCPlaceable::ForScript_SetLocName 0x0074CFC0: 0x0074CFEF..0x0074CFF5,
+/// 0x0074CFFC]
 #[test]
 fn a_name_set_by_a_script_replaces_the_name_whole() {
     let (mut w, p) = made();
@@ -286,7 +287,8 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
             );
         }
     }
-    // GetPlaceableState: the state held, 0 never set, -1 for anything not a placeable; one object popped, one int pushed.
+    // GetPlaceableState: the state held, 0 never set, -1 for anything not a placeable; one object popped, one int
+    // pushed.
     let (mut w, p) = made();
     let ask = |w: &mut World, o: u32| call_with(w, None, OBJECT_INVALID, GET_PLACEABLE_STATE, &[Value::Object(o)]);
     assert_eq!(ask(&mut w, p), [Value::Int(0)], "never set");
@@ -316,11 +318,11 @@ fn the_getters_answer_a_templates_fields() {
     }
 }
 
-/// When an area's instance gives a placeable and a creature a Rank and a TreasureCategory, the placeable shall hold them
-/// as its treasure's, which GetPlaceableTreasureRank and GetPlaceableTreasureCategory answer, and the creature as its
-/// own, which GetCreatureRank and GetCreatureTreasureCategory answer; neither class's getter answers the other's.
-/// [CCPlaceable::ReadFields 0x00750370: +0x6BC at 0x0075099B, +0x6C0; CCCreature::ReadFields 0x006C06F0: +0x4B0, +0xBD0;
-/// GETPLACEABLETREASURERANK 0x0065F220 and GETCREATURERANK 0x0066BB30, each answering 0 for the other class]
+/// When an area's instance gives a placeable and a creature a Rank and a TreasureCategory, the placeable shall hold
+/// them as its treasure's, which GetPlaceableTreasureRank and GetPlaceableTreasureCategory answer, and the creature as
+/// its own, which GetCreatureRank and GetCreatureTreasureCategory answer; neither class's getter answers the other's.
+/// [CCPlaceable::ReadFields 0x00750370: +0x6BC at 0x0075099B, +0x6C0; CCCreature::ReadFields 0x006C06F0: +0x4B0,
+/// +0xBD0; GETPLACEABLETREASURERANK 0x0065F220 and GETCREATURERANK 0x0066BB30, each answering 0 for the other class]
 #[test]
 fn a_rank_and_a_category_are_each_classs_own() {
     use crate::scripting::commands::names::{GET_CREATURE_RANK, GET_CREATURE_TREASURE_CATEGORY};

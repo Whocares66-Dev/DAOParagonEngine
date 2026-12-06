@@ -1,6 +1,6 @@
 //! The roofs' fade (`GameModeController::SetRoofFade` 0x00640250, the controller's `Math::SineFade` at +0xB0): what the
-//! explore camera's controller switches as the camera goes above or below the level's roof cutoff, and a conversation or
-//! a cutscene holds.
+//! explore camera's controller switches as the camera goes above or below the level's roof cutoff, and a conversation
+//! or a cutscene holds.
 
 use crate::math::ease::sine_ease;
 
@@ -10,8 +10,8 @@ pub const ROOF_FADE: f32 = 0.2;
 /// `GameModeController::ShowRoofsForScene` (0x006403F0) called by a scene mode, told to the host that holds the fade
 /// ([`RoofFade::show_roofs_for_scene`]): `restore` false as a conversation begins (`GameModeDialog::BeginConversation`
 /// 0x006913E0, at the first line it shows) and as a cutscene is entered (`GameModeCutscene::Enter` 0x00692980 at
-/// 0x006929F4); true as a conversation that began is left (`GameModeDialog::Leave` 0x006910D0, under its `began` byte) and
-/// as a cutscene is left (`GameModeCutscene::Leave` 0x00692450, after its end script and its camera reset).
+/// 0x006929F4); true as a conversation that began is left (`GameModeDialog::Leave` 0x006910D0, under its `began` byte)
+/// and as a cutscene is left (`GameModeCutscene::Leave` 0x00692450, after its end script and its camera reset).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct ShowRoofsForScene {
     pub restore: bool,
@@ -80,11 +80,11 @@ impl RoofFade {
     }
 
     /// `GameModeController::ShowRoofsForScene` (0x006403F0), the roofs' side: as a conversation or a cutscene begins
-    /// (`GameModeDialog::BeginConversation` 0x006913E0, `GameModeCutscene::Enter` 0x00692980: `restore` false) the value
-    /// is kept (+0xC0) and the roofs shown at once (1); as it ends (`GameModeDialog::Leave` 0x006910D0,
+    /// (`GameModeDialog::BeginConversation` 0x006913E0, `GameModeCutscene::Enter` 0x00692980: `restore` false) the
+    /// value is kept (+0xC0) and the roofs shown at once (1); as it ends (`GameModeDialog::Leave` 0x006910D0,
     /// `GameModeCutscene::Leave` 0x00692450: `restore` true) the kept value is given back at once. Either way the fade
-    /// runs from the value it had (+0xB0) to the new one (+0xB4) over no time (+0xB8 and +0xC4 0), stopped (+0xCC clear),
-    /// so a fade under way is dropped; the controller's own answer (`above`, its +0x9C) is left as it is.
+    /// runs from the value it had (+0xB0) to the new one (+0xB4) over no time (+0xB8 and +0xC4 0), stopped (+0xCC
+    /// clear), so a fade under way is dropped; the controller's own answer (`above`, its +0x9C) is left as it is.
     pub fn show_roofs_for_scene(&mut self, restore: bool) {
         let to = if restore {
             self.saved

@@ -76,8 +76,8 @@ fn a_made_object_stands_on_the_ground_at_the_location_in_the_controlled_creature
     assert!(state_of(&w, c, "ai_level.level").is_some(), "its state restored");
 }
 
-/// When CreateObject is given an event script, the object shall immediately take it in place of its template's; an empty
-/// one leaves the template's. [`CREATEOBJECT` 0x00669550: 0x0066974D-0x00669754, `SetEventScript`; 0x00651A90]
+/// When CreateObject is given an event script, the object shall immediately take it in place of its template's; an
+/// empty one leaves the template's. [`CREATEOBJECT` 0x00669550: 0x0066974D-0x00669754, `SetEventScript`; 0x00651A90]
 #[test]
 fn create_objects_script_takes_the_templates_place_unless_empty() {
     let (mut w, here) = creating_world();
@@ -115,8 +115,9 @@ fn a_new_creature_never_keeps_no_perm_death() {
     assert_eq!(state_of(&w, id, "creature.profile.no_permanent_death"), Some(0));
 }
 
-/// If the controlled creature is in no area, then CreateObject shall immediately make nothing and answer OBJECT_INVALID.
-/// [`CREATEOBJECT` 0x00669550: `CClientExoApp::GetControlledCreatureArea` 0x005D6B30 null, the jump to 0x0066979B]
+/// If the controlled creature is in no area, then CreateObject shall immediately make nothing and answer
+/// OBJECT_INVALID. [`CREATEOBJECT` 0x00669550: `CClientExoApp::GetControlledCreatureArea` 0x005D6B30 null, the jump to
+/// 0x0066979B]
 #[test]
 fn create_object_without_a_controlled_creature_makes_nothing() {
     let mut w = bare_world();
@@ -163,8 +164,9 @@ fn the_create_object_command_pushes_the_creature_made_at_the_location() {
 
 /// When CreateObject makes an object, the object table, the module's tag index and the area's lists shall hold it
 /// immediately, before the call returns: IsObjectValid answers 1, its tag finds it and its area's x list has it.
-/// [`CCArea::CreateObjectFromTemplate` 0x006861F0: the object's constructor takes its id, `SetLocation(this)` at its end
-/// puts it in the area (`CCArea::AddObject` 0x0068BF90); `CCModule::AddObjectToTagIndex` (0x00600270's second half)]
+/// [`CCArea::CreateObjectFromTemplate` 0x006861F0: the object's constructor takes its id, `SetLocation(this)` at its
+/// end puts it in the area (`CCArea::AddObject` 0x0068BF90); `CCModule::AddObjectToTagIndex` (0x00600270's second
+/// half)]
 #[test]
 fn a_made_object_is_found_by_id_and_tag_before_the_call_returns() {
     let (mut w, here) = creating_world();
@@ -213,11 +215,11 @@ impl crate::world::game::Data for Named {
     }
 }
 
-/// When CreateObject makes a creature that no script has named, GetName shall immediately answer the talk table's text of
-/// its template's LocName and GetNameStrRef that LocName's strref; a template with no LocName gives the empty name and -1,
-/// not the tag. [`CCObject::ReadFields` 0x0069AAD0: `ForScript_SetLocName` 0x00699F80 with the LocName read, the default
-/// the name as it stands, called by `CCCreature::ReadFields` 0x006C06F0 at 0x006C0745; `GETNAME` 0x0066BBA0 (`GetText`
-/// 0x004D1EB0), `GETNAMESTRREF` 0x00669370]
+/// When CreateObject makes a creature that no script has named, GetName shall immediately answer the talk table's text
+/// of its template's LocName and GetNameStrRef that LocName's strref; a template with no LocName gives the empty name
+/// and -1, not the tag. [`CCObject::ReadFields` 0x0069AAD0: `ForScript_SetLocName` 0x00699F80 with the LocName read,
+/// the default the name as it stands, called by `CCCreature::ReadFields` 0x006C06F0 at 0x006C0745; `GETNAME` 0x0066BBA0
+/// (`GetText` 0x004D1EB0), `GETNAMESTRREF` 0x00669370]
 #[test]
 fn a_made_creature_is_named_by_its_templates_loc_name() {
     use crate::scripting::commands::names::{GET_NAME, GET_NAME_STRREF};

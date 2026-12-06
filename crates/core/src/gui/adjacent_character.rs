@@ -8,11 +8,12 @@ use crate::world::World;
 /// 0x0060EFE9): script.ldf's `FOLLOWER_STATE_UNAVAILABLE`.
 const WALK_STOPS_ON_FOLLOWER_STATE: i32 = 3;
 
-/// The next or previous of the list from the one given, wrapping; nothing where it is not in the list (`SelectAdjacentCharacter`
-/// 0x0060EE60). A step lands again on the next when the entry is one of the party's summons (`VectorContains` of `summons`, the
-/// party's +0x100, 0x0060EF64); an entry of -1 is taken only when it is the selected creature (0x0060EFBB) or its follower
-/// state is [`WALK_STOPS_ON_FOLLOWER_STATE`] (0x0060EFE9), any other entry at once (0x0060EF8A). The exe loops until one is
-/// taken (back to 0x0060EF34), for ever where none is; the walk here goes round the list once and gives none.
+/// The next or previous of the list from the one given, wrapping; nothing where it is not in the list
+/// (`SelectAdjacentCharacter` 0x0060EE60). A step lands again on the next when the entry is one of the party's summons
+/// (`VectorContains` of `summons`, the party's +0x100, 0x0060EF64); an entry of -1 is taken only when it is the
+/// selected creature (0x0060EFBB) or its follower state is [`WALK_STOPS_ON_FOLLOWER_STATE`] (0x0060EFE9), any other
+/// entry at once (0x0060EF8A). The exe loops until one is taken (back to 0x0060EF34), for ever where none is; the walk
+/// here goes round the list once and gives none.
 fn adjacent_member(
     members: &[u32],
     from: u32,
@@ -40,10 +41,10 @@ fn adjacent_member(
 /// (`MOV dword ptr [EDI + 0x20], 0x5f` at 0x0073C2AD).
 const CHAR_RECORD_OPENED: i32 = 0x5F;
 
-/// `GUI::DragonAgeGUISystem::SelectAdjacentCharacter` (0x0060EE60): the creature the screens' arrows select from `from`, the
-/// one selected (+0x15C). In camp (`IsInCamp` 0x0062F250) the walk is the party's pool (+0x244), else the active party in
-/// its order (+0x234); the summons it steps over are the bar's four slots (+0x100, [`crate::game::party::party_bar::PartyBar::summon_slots`]).
-/// The rule of the walk is [`adjacent_member`].
+/// `GUI::DragonAgeGUISystem::SelectAdjacentCharacter` (0x0060EE60): the creature the screens' arrows select from
+/// `from`, the one selected (+0x15C). In camp (`IsInCamp` 0x0062F250) the walk is the party's pool (+0x244), else the
+/// active party in its order (+0x234); the summons it steps over are the bar's four slots (+0x100,
+/// [`crate::game::party::party_bar::PartyBar::summon_slots`]). The rule of the walk is [`adjacent_member`].
 pub fn select_adjacent_character(world: &World, in_camp: bool, from: u32, next: bool) -> Option<u32> {
     let members = if in_camp {
         crate::game::party::membership::pool(world)
@@ -68,11 +69,11 @@ pub fn char_record_opened(
 }
 
 /// `GUI::GUICharacterRecord::OnShow` (0x0073C1D0): the module's event as the record shows. The creature is the GUI
-/// system's selected one (+0x15C, read at 0x0073C204): `selected_char`, the screens' creature where one was picked apart
-/// from the controlled one, else the controlled creature. [`CHAR_RECORD_OPENED`] (0x0073C2AD) goes to the module at once,
-/// created by it, object 0 that creature (`SetObject(0, …)` 0x0073C2B7, `DeliverNow` 0x0073C2D1): the same event the
-/// arrows send with the record up ([`char_record_opened`]). The rest of the show (the paperdoll made anew, refreshed with
-/// the creature, bound to the movie, mode 0) is the app's paperdoll (ui/paperdoll.rs, ui/stage.rs).
+/// system's selected one (+0x15C, read at 0x0073C204): `selected_char`, the screens' creature where one was picked
+/// apart from the controlled one, else the controlled creature. [`CHAR_RECORD_OPENED`] (0x0073C2AD) goes to the module
+/// at once, created by it, object 0 that creature (`SetObject(0, …)` 0x0073C2B7, `DeliverNow` 0x0073C2D1): the same
+/// event the arrows send with the record up ([`char_record_opened`]). The rest of the show (the paperdoll made anew,
+/// refreshed with the creature, bound to the movie, mode 0) is the app's paperdoll (ui/paperdoll.rs, ui/stage.rs).
 pub fn gui_character_record_on_show(world: &World, selected_char: Option<u32>) -> crate::scripting::events::EventData {
     let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(world.party_state()));
     let module = world.module();
@@ -97,7 +98,8 @@ mod tests {
     ///   nothing is selected;
     /// - 0x0060EF34-0x0060EF45: `(count + direction + index) % count`, one forward for next and one back for previous,
     ///   wrapping past either end;
-    /// - 0x0060EF64-0x0060EF6B: an entry in the party's summons is stepped over, and the next one tried, whichever the way;
+    /// - 0x0060EF64-0x0060EF6B: an entry in the party's summons is stepped over, and the next one tried, whichever the
+    ///   way;
     /// - 0x0060EFBB: an entry of -1 is taken where it is the selected creature itself, its follower state not asked;
     /// - 0x0060EFE4-0x0060EFEC: any other entry of -1 is taken only where `GetFollowerState` of the entry (-1 itself)
     ///   answers [`WALK_STOPS_ON_FOLLOWER_STATE`]; else the walk goes on.
@@ -152,10 +154,10 @@ mod tests {
         }
     }
 
-    /// `HandleMessage_SelectNextCharacterMessage` (0x0060F3B0) is `SelectAdjacentCharacter(1)` (`PUSH 0x1` at 0x0060F3B0):
-    /// the next of the active party from the one selected, never the previous, wrapping from the last to the first. The
-    /// handler answers 1 whatever the step found (0x0060F3B7); with the selected creature not in the walk, the step
-    /// selects nobody (0x0060EF04) and nothing else changes.
+    /// `HandleMessage_SelectNextCharacterMessage` (0x0060F3B0) is `SelectAdjacentCharacter(1)` (`PUSH 0x1` at
+    /// 0x0060F3B0): the next of the active party from the one selected, never the previous, wrapping from the last to
+    /// the first. The handler answers 1 whatever the step found (0x0060F3B7); with the selected creature not in the
+    /// walk, the step selects nobody (0x0060EF04) and nothing else changes.
     #[test]
     fn handle_message_select_next_character_message_0x0060f3b0_steps_forward() {
         let (w, hero, a, b) = party_of_three();
@@ -209,8 +211,8 @@ mod tests {
         );
     }
 
-    /// A member's `SummonedCreatureID` (+0x614) puts its summon on the bar's +0x100, and the walk steps over it, the arrows
-    /// going from the member to the one after the summon.
+    /// A member's `SummonedCreatureID` (+0x614) puts its summon on the bar's +0x100, and the walk steps over it, the
+    /// arrows going from the member to the one after the summon.
     #[test]
     fn select_adjacent_character_0x0060ee60_steps_over_a_members_summon_on_the_bar() {
         let (mut w, hero, a, b) = party_of_three();
@@ -228,8 +230,8 @@ mod tests {
         );
     }
 
-    /// 0x0060EEAF: in camp the walk is the party's pool (+0x244), which holds a follower available but not in the active
-    /// party; out of camp it is the active party (+0x234), which does not.
+    /// 0x0060EEAF: in camp the walk is the party's pool (+0x244), which holds a follower available but not in the
+    /// active party; out of camp it is the active party (+0x234), which does not.
     #[test]
     fn select_adjacent_character_0x0060ee60_walks_the_pool_in_camp_and_the_active_party_elsewhere() {
         let (mut w, _, a, _) = party_of_three();
@@ -249,8 +251,8 @@ mod tests {
         assert!(!walk(false).contains(&c));
     }
 
-    /// 0x0060F003: the creature taken goes to `SetSelectedChar` (0x0060C830), the screens' creature; the controlled creature
-    /// is not changed.
+    /// 0x0060F003: the creature taken goes to `SetSelectedChar` (0x0060C830), the screens' creature; the controlled
+    /// creature is not changed.
     #[test]
     fn select_adjacent_character_0x0060ee60_selects_for_the_screens_and_leaves_control() {
         let (w, hero, _, _) = party_of_three();
@@ -265,8 +267,8 @@ mod tests {
     }
 
     /// 0x0060F01C-0x0060F0AD: with the character record shown, event 0x5F goes to the module at once, created by it,
-    /// object 0 the creature selected; with the record not shown, none. The record's show (0x0073C2AD) and the arrows with
-    /// the record up (0x0060F07D) send the same event.
+    /// object 0 the creature selected; with the record not shown, none. The record's show (0x0073C2AD) and the arrows
+    /// with the record up (0x0060F07D) send the same event.
     #[test]
     fn select_adjacent_character_0x0060ee60_tells_the_module_only_with_the_record_up() {
         let (w, _, a, _) = party_of_three();
@@ -284,9 +286,9 @@ mod tests {
     }
 
     /// `GUICharacterRecord::OnShow` (0x0073C2AD-0x0073C2D1): the show tells the module at once with event 0x5F
-    /// (`EVENT_TYPE_CHAR_RECORD_OPENED`), created by the module and delivered to it. Object 0 is the GUI system's selected
-    /// creature (+0x15C; 0x0073C204, 0x0073C2B7), the one the screens picked, not the controlled one, and it is the
-    /// event's only object.
+    /// (`EVENT_TYPE_CHAR_RECORD_OPENED`), created by the module and delivered to it. Object 0 is the GUI system's
+    /// selected creature (+0x15C; 0x0073C204, 0x0073C2B7), the one the screens picked, not the controlled one, and it
+    /// is the event's only object.
     #[test]
     fn gui_character_record_on_show_0x0073c1d0_object_0_is_the_selected_creature() {
         let (mut w, hero, a, b) = party_of_three();
@@ -302,8 +304,8 @@ mod tests {
         assert_eq!(gui_character_record_on_show(&w, Some(b)).data.objects(), vec![b]);
     }
 
-    /// 0x0073C250: `GetCreatureById`'s answer goes only to the paperdoll's `Refresh` (0x0073C37E). The event's object 0 is
-    /// the id as +0x15C holds it (EBP, pushed at 0x0073C2A0), sent whether or not a creature has it.
+    /// 0x0073C250: `GetCreatureById`'s answer goes only to the paperdoll's `Refresh` (0x0073C37E). The event's object 0
+    /// is the id as +0x15C holds it (EBP, pushed at 0x0073C2A0), sent whether or not a creature has it.
     #[test]
     fn gui_character_record_on_show_0x0073c1d0_sends_the_selected_id_with_no_creature_found() {
         /// Fixture: an id no object has.

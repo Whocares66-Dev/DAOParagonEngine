@@ -1,30 +1,32 @@
 //! The game's frame effects for the vanilla path (#358, #32), from its own `.ffx.xml` files (DAOLib #292, core's
-//! `ffx::Read`; dev/FRAME_EFFECTS.md): which effects run, in what order, with what resources and parameters. frame_draw.rs
-//! draws what this plans each frame, its shaders the ported semantics.
+//! `ffx::Read`; dev/FRAME_EFFECTS.md): which effects run, in what order, with what resources and parameters.
+//! frame_draw.rs draws what this plans each frame, its shaders the ported semantics.
 //!
 //! - **A program** (`Program`) is an effect's file made ready: its float and vector resources, its targets, and its
 //!   `EndFrame` stage as steps: a copy, or a draw of a material's semantic into a surface.
-//! - **The three lists**, what runs of them and their values are core's (`paragon_core::rendering::frame_effects`), in the script world.
+//! - **The three lists**, what runs of them and their values are core's (`paragon_core::rendering::frame_effects`), in
+//!   the script world.
 //!
-//! Only the `EndFrame` stages are driven. The other events fall inside Bevy's main pass: da_copybackbuffer's StaticGeomEnd
-//! copy, da_distortion and da_depth belong to the draw-order program (#293) and Paragon's distortion family keeps its
-//! own way (#395, #369). What the files say they do, for the port of each:
+//! Only the `EndFrame` stages are driven. The other events fall inside Bevy's main pass: da_copybackbuffer's
+//! StaticGeomEnd copy, da_distortion and da_depth belong to the draw-order program (#293) and Paragon's distortion
+//! family keeps its own way (#395, #369). What the files say they do, for the port of each:
 //!
-//! - **StaticGeomEnd** is the program's `StaticEnd` group (`trigger staticgeomend`), after the opaque groups, the water and
-//!   the fading trees, before `Distortion` and `TransparentGeometry`: in Bevy's schedule between `main_opaque_pass_3d` and
-//!   `main_transparent_pass_3d`. Its stages: da_copybackbuffer copies the back buffer to BackBufferCopy (`copy BACKBUFFER
-//!   to BackBufferCopy filter NONE`, a StretchRect, which resolves multisampling), and da_distortion binds null at 1 and
-//!   DistortionMask at 0 (cleared to 0.5, 0.5, 0.5, 0.705, with the back buffer's depth).
+//! - **StaticGeomEnd** is the program's `StaticEnd` group (`trigger staticgeomend`), after the opaque groups, the water
+//!   and the fading trees, before `Distortion` and `TransparentGeometry`: in Bevy's schedule between
+//!   `main_opaque_pass_3d` and `main_transparent_pass_3d`. Its stages: da_copybackbuffer copies the back buffer to
+//!   BackBufferCopy (`copy BACKBUFFER to BackBufferCopy filter NONE`, a StretchRect, which resolves multisampling), and
+//!   da_distortion binds null at 1 and DistortionMask at 0 (cleared to 0.5, 0.5, 0.5, 0.705, with the back buffer's
+//!   depth).
 //! - **da_distortion** then has the `Distortion` and `Distortion_Diffuse` groups draw their meshes into DistortionMask,
-//!   and at DistortionMaskEnd draws DADistortion.mat's ApplyDistortion over the back buffer from BackBufferCopy and the mask,
-//!   copies the back buffer to BackBufferCopy and rebinds the back buffer. distortion_mask.rs has the mask, its draws and
-//!   the composite, in the render graph between the opaque and the transparent pass (#377); the two copies after the
-//!   composite are not driven.
+//!   and at DistortionMaskEnd draws DADistortion.mat's ApplyDistortion over the back buffer from BackBufferCopy and the
+//!   mask, copies the back buffer to BackBufferCopy and rebinds the back buffer. distortion_mask.rs has the mask, its
+//!   draws and the composite, in the render graph between the opaque and the transparent pass (#377); the two copies
+//!   after the composite are not driven.
 //! - **da_depth** (enabled when antialiasing is off, 0x00459230) binds the second target "Depth" (backbuffer index 1,
-//!   autoclear 0.34464, 0.99609, 0.996084, 0.705) at BeginFrame, rebinds it after DistortionMaskEnd and unbinds it at EndFrame:
-//!   the scene shaders' oC1 is the distance over the focal plane. Paragon's depth of field reads Bevy's depth texture and
-//!   works the distance out from it (frame_draw.rs, dao_dof.wesl), so nothing of da_depth is driven; the clear colour matters only to a pixel no
-//!   shader wrote.
+//!   autoclear 0.34464, 0.99609, 0.996084, 0.705) at BeginFrame, rebinds it after DistortionMaskEnd and unbinds it at
+//!   EndFrame: the scene shaders' oC1 is the distance over the focal plane. Paragon's depth of field reads Bevy's depth
+//!   texture and works the distance out from it (frame_draw.rs, dao_dof.wesl), so nothing of da_depth is driven; the
+//!   clear colour matters only to a pixel no shader wrote.
 //!
 //! The file's reading is core's `ffx::Read` (DAOLib FrameEffect.cpp, through daolib-sys), which holds the engine's
 //! parsers: ParseFBEffectEvent 0x00455980, FBParseCopy 0x00460A40 (its filter word is read and no shipped file copies
@@ -33,9 +35,9 @@
 //! OnEndElement 0x00469CC0, ReadElementAttributes 0x00469E60 and OnStartElement 0x0046A1C0. A target's attributes are
 //! core's `RenderTarget` (FBRenderTargetResource::ParseAttribute 0x00461640): its width and height are `parse_size`'s,
 //! and of its flags only the sharing and whether it has a format or depth of its own are acted on, by name, below:
-//! Create 0x00461C00 and AdoptShared 0x00461B30 reuse a registered shared target, and give an unshared one each
-//! load's own texture (`paragon_core::rendering::frame_target`, through `file_read` and `loaded`). Every shipped target is shared and A8R8G8B8 (the depth
-//! one, R32F, is not driven), so a target's format is the frame's.
+//! Create 0x00461C00 and AdoptShared 0x00461B30 reuse a registered shared target, and give an unshared one each load's
+//! own texture (`paragon_core::rendering::frame_target`, through `file_read` and `loaded`). Every shipped target is
+//! shared and A8R8G8B8 (the depth one, R32F, is not driven), so a target's format is the frame's.
 //!
 //! INFERRED (#169): a target's size follows the window where the game bakes `.width` at parse (whether a resize parses
 //! again is unread; frame_draw.rs).
@@ -413,10 +415,10 @@ impl ColourCurves {
 
 /// A colour curve out of the install (`cc_<area>.dds`, `da_defaultcc.dds`; 256 by 1 in the game's files), as stored and
 /// whatever its size, from the file core's `texture_manager_load_file` gives: TextureManager::Load 0x00845D80 takes the
-/// texture as it is, and loads `default_missing` (the global 0x00C39DA0, at 0x008461CA) for a name the install lacks. So
-/// an area naming a curve the game lacks draws through default_missing, not the default curve (GetColorCurveTextureRef
-/// 0x004560D0 takes the default only for no area curve), and so does the start-up's default curve where da_defaultcc is
-/// missing.
+/// texture as it is, and loads `default_missing` (the global 0x00C39DA0, at 0x008461CA) for a name the install lacks.
+/// So an area naming a curve the game lacks draws through default_missing, not the default curve
+/// (GetColorCurveTextureRef 0x004560D0 takes the default only for no area curve), and so does the start-up's default
+/// curve where da_defaultcc is missing.
 fn load_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option<Handle<Image>> {
     let file = texture_manager_load_file(name, |f| install.has(f))?;
     crate::render::stored_texture(&file, install.read_shipped(&file), images)
@@ -425,12 +427,13 @@ fn load_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option
 /// The default colour curve's texture, the string 0x00AE74EC Startup 0x00458B10 loads at 0x00458CDA.
 const DEFAULT_COLOR_CURVE: &str = "da_defaultcc";
 
-/// The frame effects' start: `FrameBufferEffects::Startup` 0x00458B10 (the default curve da_defaultcc, 0x00458CDA, by Load
-/// 0x00458D04 into the default slot 0x00C1EB20, so default_missing where the install lacks it, and the options' detail
-/// level and switch, 0x00458EB0 and 0x00459128), the renderer's standard materials (`LoadStandardMaterials` 0x004F8500 from
-/// `StartRenderer` at 0x00529DDD: DistortionMaskDiffuse.mat's da_distortion), `ScreenFade::CreateEffects` 0x0064C630 and the
-/// dialogue mode's depth of field (`GameModeDialog::InitDepthOfField` 0x0068FA70, the mode made with the game's modes).
-/// da_init, the initial effects the start-up would load, is no resource of the game.
+/// The frame effects' start: `FrameBufferEffects::Startup` 0x00458B10 (the default curve da_defaultcc, 0x00458CDA, by
+/// Load 0x00458D04 into the default slot 0x00C1EB20, so default_missing where the install lacks it, and the options'
+/// detail level and switch, 0x00458EB0 and 0x00459128), the renderer's standard materials (`LoadStandardMaterials`
+/// 0x004F8500 from `StartRenderer` at 0x00529DDD: DistortionMaskDiffuse.mat's da_distortion),
+/// `ScreenFade::CreateEffects` 0x0064C630 and the dialogue mode's depth of field (`GameModeDialog::InitDepthOfField`
+/// 0x0068FA70, the mode made with the game's modes). da_init, the initial effects the start-up would load, is no
+/// resource of the game.
 fn frame_buffer_effects_startup(
     install: Res<crate::world::level::Install>,
     mut images: ResMut<Assets<Image>>,
@@ -465,8 +468,9 @@ fn show_level_alone(
     effects.set_scene_active(&level.0);
 }
 
-/// The curve core puts in force, loaded once it changes (`SetAreaColorCurve` 0x00458990: the area's curve loaded at once,
-/// Load's flags 1, 0x004589B7, from the file core's `texture_manager_load_file` gives); the default where it names none.
+/// The curve core puts in force, loaded once it changes (`SetAreaColorCurve` 0x00458990: the area's curve loaded at
+/// once, Load's flags 1, 0x004589B7, from the file core's `texture_manager_load_file` gives); the default where it
+/// names none.
 fn follow_curve(
     effects: Res<FrameEffects>,
     install: Option<Res<crate::world::level::Install>>,
@@ -495,8 +499,8 @@ fn cache_frame_parameters(cameras: Query<&Projection, With<GameFrameEffects>>, m
     }
 }
 
-/// The frame effects' clocks moved on by the frame's real seconds (`FrameEffects::begin_frame`). They are presentation's,
-/// read each frame by the frame's plan (frame_draw.rs `extract_plan`).
+/// The frame effects' clocks moved on by the frame's real seconds (`FrameEffects::begin_frame`). They are
+/// presentation's, read each frame by the frame's plan (frame_draw.rs `extract_plan`).
 fn tick(
     real: Res<Time<Real>>,
     clock: Res<paragon_core::world::state::timer::WorldClock>,
@@ -680,8 +684,8 @@ mod tests {
         )
     }
 
-    /// CClientOptions::ApplyChangedOptions 0x005E1370: a changed EnableFrameBufferEffects stores the option's byte (+0x4C0,
-    /// 0x005E1A1E) as the switch 0x00C1E8B5 (0x005E1A23): turned off clears it, turned on sets it.
+    /// CClientOptions::ApplyChangedOptions 0x005E1370: a changed EnableFrameBufferEffects stores the option's byte
+    /// (+0x4C0, 0x005E1A1E) as the switch 0x00C1E8B5 (0x005E1A23): turned off clears it, turned on sets it.
     #[test]
     fn client_options_apply_changed_options_0x005e1370_stores_a_changed_frame_effects_option_as_the_switch() {
         let mut effects = FrameEffects::default();
@@ -704,9 +708,9 @@ mod tests {
         assert!(!effects.frame_effects_enabled());
     }
 
-    /// ApplyChangedOptions 0x005E1370: a changed GraphicsDetailLevel goes through SetGraphicsDetailLevel (0x005E1B77), which
-    /// stores the level (0x00458ED3, 0x00BF22C8) an effect's `minlod` is held against; an unchanged one (0x005E1B65) and a
-    /// changed switch leave the level.
+    /// ApplyChangedOptions 0x005E1370: a changed GraphicsDetailLevel goes through SetGraphicsDetailLevel (0x005E1B77),
+    /// which stores the level (0x00458ED3, 0x00BF22C8) an effect's `minlod` is held against; an unchanged one
+    /// (0x005E1B65) and a changed switch leave the level.
     #[test]
     fn client_options_apply_changed_options_0x005e1370_gives_the_frame_effects_a_changed_level() {
         let options = |effects: &str, level: &str| {
@@ -862,8 +866,8 @@ mod tests {
         }
     }
 
-    /// The renderer's start: da_distortion by its material, da_copybackbuffer by its `requires`, both on, the first list in
-    /// layer order; da_distortion has no EndFrame step and adds no target to the plan.
+    /// The renderer's start: da_distortion by its material, da_copybackbuffer by its `requires`, both on, the first
+    /// list in layer order; da_distortion has no EndFrame step and adds no target to the plan.
     #[test]
     fn what_the_renderer_loads_at_its_start() {
         let mut effects = FrameEffects::default();
@@ -961,7 +965,8 @@ mod tests {
 
     /// Create 0x00461C00: every shared target made while a file is read is registered at once (RegisterSharedTarget
     /// 0x00458E50 at 0x00461DCD), in every effect of the file and not only the one asked for, so a shared target with
-    /// nothing to make, in a later effect or a later file, is created by adopting it (0x00461C54) and its effect is there.
+    /// nothing to make, in a later effect or a later file, is created by adopting it (0x00461C54) and its effect is
+    /// there.
     #[test]
     fn create_0x00461c00_a_file_registers_the_shared_targets_of_all_its_effects() {
         let mut shared = SharedTargets::default();
@@ -997,9 +1002,9 @@ mod tests {
     }
 
     /// Create 0x00461C00: an unshared target makes a new texture at each load (CreateRenderTarget at 0x00461D03, named
-    /// with "_FBE" 0x00AE7BC4 and the count 0x00C1EDAC) and is never registered (0x00461DC6), so two loads of one effect
-    /// and a load of another effect naming the same target draw into three textures, each load's own steps naming its
-    /// own. `shared` other than "true" leaves a target unshared.
+    /// with "_FBE" 0x00AE7BC4 and the count 0x00C1EDAC) and is never registered (0x00461DC6), so two loads of one
+    /// effect and a load of another effect naming the same target draw into three textures, each load's own steps
+    /// naming its own. `shared` other than "true" leaves a target unshared.
     #[test]
     fn create_0x00461c00_gives_each_load_its_own_unshared_target() {
         let mut effects = FrameEffects::default();
@@ -1024,8 +1029,8 @@ mod tests {
         assert_eq!(files.0[0].targets[0].name.as_ref(), "T");
     }
 
-    /// Create 0x00461C00: a shared target is the one registered under its name (adopted at 0x00461C54) at every load, so
-    /// two loads of an effect and another effect naming it draw into the one target of that name.
+    /// Create 0x00461C00: a shared target is the one registered under its name (adopted at 0x00461C54) at every load,
+    /// so two loads of an effect and another effect naming it draw into the one target of that name.
     #[test]
     fn create_0x00461c00_keeps_one_shared_target_across_loads() {
         let mut effects = FrameEffects::default();
@@ -1061,8 +1066,8 @@ mod tests {
             .and_then(|effects| effects.into_iter().next())
     }
 
-    /// StartResourceElement 0x00469980: a resource whose first attribute is not `id` (0x004699D8) pushes the error state
-    /// (0x004699E4-0x00469A01), and the effect does not load; `id` matches in any case.
+    /// StartResourceElement 0x00469980: a resource whose first attribute is not `id` (0x004699D8) pushes the error
+    /// state (0x004699E4-0x00469A01), and the effect does not load; `id` matches in any case.
     #[test]
     fn start_resource_element_0x00469980_needs_id_first() {
         assert!(read_resources(r#"<float id="F" value="1"/>"#).is_some());
@@ -1317,8 +1322,9 @@ mod tests {
         );
     }
 
-    /// FBParseCopy 0x00460A40: a "to" after the source is skipped, in any case (_wcsicmp 0x00460AB8), so the destination
-    /// is the first other word and `to` may be left out. A line that ends at the "to" adds nothing (0x00460AD7).
+    /// FBParseCopy 0x00460A40: a "to" after the source is skipped, in any case (_wcsicmp 0x00460AB8), so the
+    /// destination is the first other word and `to` may be left out. A line that ends at the "to" adds nothing
+    /// (0x00460AD7).
     #[test]
     fn fb_parse_copy_0x00460a40_skips_the_to_before_the_destination() {
         for line in ["copy A to B", "copy A TO B", "copy A To B", "copy A B"] {
@@ -1448,8 +1454,8 @@ mod tests {
             .collect()
     }
 
-    /// FBParseBind 0x00460CE0: `bind A` of a render target (kind 0, 0x00460D8C) adds a bind of A at slot 0 with viewport
-    /// mode 0 (FBIBindTarget 0x0045E190 at 0x00460FAA), and the filter's draws after it go into A.
+    /// FBParseBind 0x00460CE0: `bind A` of a render target (kind 0, 0x00460D8C) adds a bind of A at slot 0 with
+    /// viewport mode 0 (FBIBindTarget 0x0045E190 at 0x00460FAA), and the filter's draws after it go into A.
     #[test]
     fn fb_parse_bind_0x00460ce0_binds_a_target_at_slot_0() {
         assert_eq!(the_bind("bind A"), (resource("A"), 0, 0));
@@ -1459,9 +1465,9 @@ mod tests {
         );
     }
 
-    /// FBParseBind 0x00460CE0: `at N` after a target sets the slot to _wtoi(N) (0x00460E6D), so a word that is no number
-    /// is slot 0; "at" matches in any case (0x00460E31). After the slot the state is 3 (0x00460E77), which compares each
-    /// word to "viewport" alone (0x00460E81), so a second `at N` leaves the slot as it is.
+    /// FBParseBind 0x00460CE0: `at N` after a target sets the slot to _wtoi(N) (0x00460E6D), so a word that is no
+    /// number is slot 0; "at" matches in any case (0x00460E31). After the slot the state is 3 (0x00460E77), which
+    /// compares each word to "viewport" alone (0x00460E81), so a second `at N` leaves the slot as it is.
     #[test]
     fn fb_parse_bind_0x00460ce0_reads_the_slot_after_at() {
         for (line, slot) in [
@@ -1534,16 +1540,16 @@ mod tests {
         }
     }
 
-    /// FBParseBind 0x00460CE0: before the subject, a word that is neither a resource nor a keyword is passed over (state
-    /// 0 stays 0, 0x00460E04).
+    /// FBParseBind 0x00460CE0: before the subject, a word that is neither a resource nor a keyword is passed over
+    /// (state 0 stays 0, 0x00460E04).
     #[test]
     fn fb_parse_bind_0x00460ce0_passes_over_unknown_words_before_the_subject() {
         assert_eq!(the_bind("bind Missing A at 1"), (resource("A"), 1, 0));
         assert_eq!(the_bind("bind to the backbuffer").0, BindSubject::BackBuffer);
     }
 
-    /// FBParseBind 0x00460CE0: `viewport original|recalculate|stored` give modes 0, 1 and 2 (0x00460EAF-0x00460EF5), any
-    /// other word 0, and the reading stops after the mode's word (state 8, 0x00460EFD). After `at N` one "viewport"
+    /// FBParseBind 0x00460CE0: `viewport original|recalculate|stored` give modes 0, 1 and 2 (0x00460EAF-0x00460EF5),
+    /// any other word 0, and the reading stops after the mode's word (state 8, 0x00460EFD). After `at N` one "viewport"
     /// leads to the mode (0x00460E93); after a target's name, or before any resource, a first "viewport" leads only to
     /// state 6 (0x00460E5B, 0x00460DD3), which needs another before the mode is read (0x00460EAA).
     #[test]
@@ -1595,8 +1601,8 @@ mod tests {
         vec![(target.to_owned(), path.to_owned())]
     }
 
-    /// FBParseDump 0x00461190: `dump A path` of a render target (kind 0, 0x0046129A) adds one dump of A with the path as
-    /// written (Assign at 0x00461295, FBIDumpRenderTarget 0x0045D8C0 at 0x004612C2); words split at spaces and tabs
+    /// FBParseDump 0x00461190: `dump A path` of a render target (kind 0, 0x0046129A) adds one dump of A with the path
+    /// as written (Assign at 0x00461295, FBIDumpRenderTarget 0x0045D8C0 at 0x004612C2); words split at spaces and tabs
     /// (wcstok's " \t", 0xADEE0C).
     #[test]
     fn fb_parse_dump_0x00461190_dumps_a_target_to_the_path_given() {
@@ -1619,8 +1625,8 @@ mod tests {
         assert_eq!(dumps("dump A F"), dump_of("A", "F"));
     }
 
-    /// FBParseDump 0x00461190: a resource that is no render target (a back buffer resource or a float here) adds nothing
-    /// (0x0046129E to 0x0046133D), with or without a path.
+    /// FBParseDump 0x00461190: a resource that is no render target (a back buffer resource or a float here) adds
+    /// nothing (0x0046129E to 0x0046133D), with or without a path.
     #[test]
     fn fb_parse_dump_0x00461190_dumps_no_other_kind_of_resource() {
         for line in ["dump Depth", "dump Depth d.dds", "dump F", "dump F f.dds"] {
@@ -1634,8 +1640,8 @@ mod tests {
         assert!(dumps("dump").is_empty());
     }
 
-    /// BindTargetToFilter 0x0045D2F0: an unbound texture parameter is bound to the named target (0x0045D396-0x0045D39D),
-    /// which the filter's pass reads.
+    /// BindTargetToFilter 0x0045D2F0: an unbound texture parameter is bound to the named target
+    /// (0x0045D396-0x0045D39D), which the filter's pass reads.
     #[test]
     fn a_texture_parameter_reads_the_target_named() {
         let program = binding(&["Decal0 = One"]);
@@ -1660,7 +1666,8 @@ mod tests {
     }
 
     /// 0x0045D33E: only a render target (kind 0) is bound; a float leaves the parameter unbound. A name of no resource
-    /// is no binding at all: FBParseAssignment refuses the line (its lookup fails, 0x0046085D), so the effect is not read.
+    /// is no binding at all: FBParseAssignment refuses the line (its lookup fails, 0x0046085D), so the effect is not
+    /// read.
     #[test]
     fn a_name_of_no_target_binds_nothing() {
         let program = binding(&["Decal0 = Weight"]);
@@ -1846,8 +1853,8 @@ mod tests {
         assert_eq!(focal_plane(&app), 300.0);
     }
 
-    /// 0x00455D7D-0x00455D80 and 0x00455D8D-0x00455D90: the effect delta time is the frame's real time with a camera and
-    /// without, and an effect's own time advances by it (0x0045EEE0).
+    /// 0x00455D7D-0x00455D80 and 0x00455D8D-0x00455D90: the effect delta time is the frame's real time with a camera
+    /// and without, and an effect's own time advances by it (0x0045EEE0).
     #[test]
     fn renderer_cache_frame_parameters_0x00455d50_steps_the_effects_by_the_frame_time_with_and_without_a_camera() {
         let mut app = frame_app(0.25);

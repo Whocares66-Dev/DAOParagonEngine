@@ -20,10 +20,10 @@
 //!    the path's end, which stops it; the move direction and the desired facing the step leaves; the facing turns.
 //!
 //! In the exe: the first half of `MovementController::Update` 0x00A644E0 (to the call of `UpdateAnimController`
-//! 0x00A63CE0), with `StepPosition` 0x00A63D50, `FollowPath` 0x00A64350, `UpdateSpeed` 0x00A635D0, `SlopeFactor` 0x00A63450,
-//! `AdvanceAlongPath` 0x00A63F40 and `TurnTowardMovement` 0x00A63B20. The second half (the anim controller's update and the
-//! ends of a stop and a standing turn) is the caller's: the controller's one update, `MovementController::update`
-//! (frame_update.rs).
+//! 0x00A63CE0), with `StepPosition` 0x00A63D50, `FollowPath` 0x00A64350, `UpdateSpeed` 0x00A635D0, `SlopeFactor`
+//! 0x00A63450, `AdvanceAlongPath` 0x00A63F40 and `TurnTowardMovement` 0x00A63B20. The second half (the anim
+//! controller's update and the ends of a stop and a standing turn) is the caller's: the controller's one update,
+//! `MovementController::update` (frame_update.rs).
 
 use crate::ai::movement::FollowPathInput;
 use crate::ai::movement::Motion;
@@ -45,8 +45,8 @@ pub struct Frame<'a> {
     pub position: Vec3,
     /// The creature's facing; the step writes the facing it turns to (the record's +0x10).
     pub orientation: Vec3,
-    /// The ground's normal under the creature (the record's +0x20: `CCCreature::UpdateMovement` 0x006BB890 fills it from
-    /// the ground cache; the command steps' record leaves it zero, 0x0069F750).
+    /// The ground's normal under the creature (the record's +0x20: `CCCreature::UpdateMovement` 0x006BB890 fills it
+    /// from the ground cache; the command steps' record leaves it zero, 0x0069F750).
     pub ground_normal: Vec3,
     /// The speed the creature is to go at now (`GetSpeed` 0x00A63120): its table speed for its gait, the follow's
     /// catch-up added, times its movement-rate effects.
@@ -123,12 +123,12 @@ impl<N> MovementController<N> {
         frame.position = stepped.position.extend(height);
     }
 
-    /// A step along the path (`FollowPath` 0x00A64350): the distance left; for a drawn creature (the byte +0x74, tested at
-    /// 0x00A64371; its caller gives the `stop_clip` only for one) the stop clip's travel left where the guard is under that
-    /// distance (0x00A6438D); the speed toward the pace (`UpdateSpeed`); a step of that
-    /// speed's length times the slope factor along the path ([`follow_path`]); the move direction and the desired facing
-    /// it leaves; the stop at the path's end. The step keeps the creature's height between waypoints; reaching one puts
-    /// the creature on it whole (0x00A640D2) and moves the path on (`AdvanceWaypoint` 0x00A63E10). Whether it stopped.
+    /// A step along the path (`FollowPath` 0x00A64350): the distance left; for a drawn creature (the byte +0x74, tested
+    /// at 0x00A64371; its caller gives the `stop_clip` only for one) the stop clip's travel left where the guard is
+    /// under that distance (0x00A6438D); the speed toward the pace (`UpdateSpeed`); a step of that speed's length times
+    /// the slope factor along the path ([`follow_path`]); the move direction and the desired facing it leaves; the stop
+    /// at the path's end. The step keeps the creature's height between waypoints; reaching one puts the creature on it
+    /// whole (0x00A640D2) and moves the path on (`AdvanceWaypoint` 0x00A63E10). Whether it stopped.
     fn follow(&mut self, frame: &mut Frame<'_>, stop_clip: Option<&dyn StopClip<N>>) -> bool {
         let remaining = self.distance_to_end(frame.position);
         let (guard, travel_left) = match stop_clip {

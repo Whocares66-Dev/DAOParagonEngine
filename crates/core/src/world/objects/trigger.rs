@@ -2,11 +2,12 @@
 //! and what its class adds, a trap trigger's trap and a music-volume trigger's enter state. Only a trigger holds one
 //! (a component of its entity, [`World::trigger`](crate::world::World::trigger)).
 //!
-//! The key, a trap trigger's trap and the trap class itself are the exe's shape and are read from no file here: the shipped
-//! game has none of them (lib-agent's count of the install, DAOLib dev/gff3_schema_utt.csv: the 773 `.utt` hold only Tag,
-//! TemplateResRef, EventScript, GroupId and VarTable; the 4,230 trigger instances of the 297 areas have no KeyName,
-//! AutoRemoveKey or Trap* field, and none is of type 2: 1,738 with no Type, 437 of type 3, 1,772 of type 4, 283 of type 5).
-//! They hold their constructors' values, and a save's class 2 makes a trap trigger as `CCTrigger::Create` would.
+//! The key, a trap trigger's trap and the trap class itself are the exe's shape and are read from no file here: the
+//! shipped game has none of them (lib-agent's count of the install, DAOLib dev/gff3_schema_utt.csv: the 773 `.utt` hold
+//! only Tag, TemplateResRef, EventScript, GroupId and VarTable; the 4,230 trigger instances of the 297 areas have no
+//! KeyName, AutoRemoveKey or Trap* field, and none is of type 2: 1,738 with no Type, 437 of type 3, 1,772 of type 4,
+//! 283 of type 5). They hold their constructors' values, and a save's class 2 makes a trap trigger as
+//! `CCTrigger::Create` would.
 
 use crate::math::Vec2;
 use crate::world::objects::placeable::{Key, TrapChecks};
@@ -34,8 +35,8 @@ pub struct Trigger {
 #[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
 pub struct TriggerOutline(pub Vec<Vec2>);
 
-/// The class `CCTrigger::Create` (0x0067A690) makes a trigger as, by the type an area's list or a save gives (the .are's
-/// Type, a save's SavegameAreaTriggerType 16112), with the fields that class adds where this port keeps them.
+/// The class `CCTrigger::Create` (0x0067A690) makes a trigger as, by the type an area's list or a save gives (the
+/// .are's Type, a save's SavegameAreaTriggerType 16112), with the fields that class adds where this port keeps them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum TriggerClass {
     /// `CCTrigger` (type 0, and any type past 5: the switch's default case).
@@ -62,8 +63,8 @@ const SOUNDS: i32 = 4;
 const MUSIC_VOLUME: i32 = 5;
 
 impl TriggerClass {
-    /// The class `CCTrigger::Create` (0x0067A690) makes for `kind`, each with its constructor's fields: 0 to 5 their own
-    /// class, any other the plain trigger (its default case).
+    /// The class `CCTrigger::Create` (0x0067A690) makes for `kind`, each with its constructor's fields: 0 to 5 their
+    /// own class, any other the plain trigger (its default case).
     pub fn made(kind: i32) -> Self {
         match kind {
             TRANSITION => Self::Transition,
@@ -264,8 +265,8 @@ mod tests {
         }
     }
 
-    /// When a trigger is made, its key shall have no tag and not be removed on use, and its first entry shall be to come.
-    /// [`CCTrigger::CCTrigger` 0x0079B0B0: +0x460 at 0x0079B133, +0x47C at 0x0079B150, +0x500 at 0x0079B1F9]
+    /// When a trigger is made, its key shall have no tag and not be removed on use, and its first entry shall be to
+    /// come. [`CCTrigger::CCTrigger` 0x0079B0B0: +0x460 at 0x0079B133, +0x47C at 0x0079B150, +0x500 at 0x0079B1F9]
     #[test]
     fn a_trigger_is_made_with_no_key_and_not_spawned() {
         let made = Trigger::made(0);
@@ -273,8 +274,8 @@ mod tests {
         assert!(!made.lifecycle.spawned);
     }
 
-    /// When a trigger's record field is set by its path, a class's own record shall take it only on a trigger of that class.
-    /// [`CCTriggerAudioMusicVolume::SetEnterState` 0x00799350 writes +0x510 of that class alone]
+    /// When a trigger's record field is set by its path, a class's own record shall take it only on a trigger of that
+    /// class. [`CCTriggerAudioMusicVolume::SetEnterState` 0x00799350 writes +0x510 of that class alone]
     #[test]
     fn a_class_record_is_set_only_on_its_class() {
         let mut music = Trigger::made(MUSIC_VOLUME);

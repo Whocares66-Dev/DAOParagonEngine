@@ -1,6 +1,6 @@
-//! A clip's root motion (`.gad`, core's `gad::GadOf`, DAOLib #287): the gob's translation and rotation keyed through the
-//! clip, which the engine moves a creature by while the clip plays with root motion (native/daolib_shim.h, "A clip's
-//! root motion").
+//! A clip's root motion (`.gad`, core's `gad::GadOf`, DAOLib #287): the gob's translation and rotation keyed through
+//! the clip, which the engine moves a creature by while the clip plays with root motion (native/daolib_shim.h, "A
+//! clip's root motion").
 
 use crate::{Result, ffi, last_error};
 
@@ -66,7 +66,8 @@ impl Gad {
 mod tests {
     use super::Gad;
 
-    /// AnimationHasGobAnim, the root struct's field `AnimClip::HasGobAnim` (0x00A38F20) reads (`PUSH 0xfa8` at 0x00A38F33).
+    /// AnimationHasGobAnim, the root struct's field `AnimClip::HasGobAnim` (0x00A38F20) reads (`PUSH 0xfa8` at
+    /// 0x00A38F33).
     const HAS_GOB_ANIM: u32 = 4008;
     /// AnimationAnimLength, another field of a clip's root struct (`AnimClip::GetLengthMs` 0x00A38ED0).
     const ANIM_LENGTH: u32 = 4009;

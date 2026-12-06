@@ -1,6 +1,6 @@
 //! A mesh faded by a camera-side rule: its materials copied at the first fade, the opacity written on the copy, the
-//! original given back at a model's 1 (the roofs' and the near fade's, camera/; the open doors', world/doors.rs). A roof
-//! keeps its copy: the cutoff never ends a fade (core's `apply_cutoff_to_mesh`).
+//! original given back at a model's 1 (the roofs' and the near fade's, camera/; the open doors', world/doors.rs). A
+//! roof keeps its copy: the cutoff never ends a fade (core's `apply_cutoff_to_mesh`).
 
 use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
@@ -37,13 +37,14 @@ pub(crate) struct FadeAssets<'w> {
 pub(crate) const ENDED_MULTIPLIER: f32 = 1.0;
 
 impl FadeAssets<'_> {
-    /// One mesh at `alpha`: its own copies made at the first fade, blended and under the render state `mode` (the caller's)
-    /// overrides, mml_fOpacityMultiplier the opacity itself (`SetOpacity` 0x004F43C0 writes it over the instance's own).
-    /// A cutoff's `alpha` is one core's `apply_cutoff_to_mesh` fades to, which never ends. A tile's is
-    /// [`set_model_opacity`]'s, whose end gives a faded mesh back as a model's does and leaves one never faded. A model's
-    /// is [`apply_model_opacity`]'s, and at its end the multiplier 1 and the pass's own state (the original given back when
-    /// that is what it has), on a mesh never faded too: `End` (0x004F3200) writes 1 through the instance's parameter where
-    /// it has one (`GetFloatParameter` 0x004F2FD0), and a multiplier other than 1 is one its material gave it.
+    /// One mesh at `alpha`: its own copies made at the first fade, blended and under the render state `mode` (the
+    /// caller's) overrides, mml_fOpacityMultiplier the opacity itself (`SetOpacity` 0x004F43C0 writes it over the
+    /// instance's own). A cutoff's `alpha` is one core's `apply_cutoff_to_mesh` fades to, which never ends. A tile's is
+    /// [`set_model_opacity`]'s, whose end gives a faded mesh back as a model's does and leaves one never faded. A
+    /// model's is [`apply_model_opacity`]'s, and at its end the multiplier 1 and the pass's own state (the original
+    /// given back when that is what it has), on a mesh never faded too: `End` (0x004F3200) writes 1 through the
+    /// instance's parameter where it has one (`GetFloatParameter` 0x004F2FD0), and a multiplier other than 1 is one its
+    /// material gave it.
     pub(crate) fn set(
         &mut self,
         commands: &mut Commands,
@@ -123,8 +124,8 @@ impl FadeAssets<'_> {
         }
     }
 
-    /// Whether a model's fade's end leaves the original's materials as they are: when the original's multiplier is already
-    /// the one `End` leaves. Only a model's fade and a tile's end.
+    /// Whether a model's fade's end leaves the original's materials as they are: when the original's multiplier is
+    /// already the one `End` leaves. Only a model's fade and a tile's end.
     fn ends_as_original(&self, original: &PathMaterials) -> bool {
         let opacity = match &original.vanilla {
             Vanilla::Static(o) => self.statics.get(o).map(|m| m.params.misc.x),
@@ -278,8 +279,8 @@ mod tests {
             .x
     }
 
-    /// 0x004F43C0 writes the opacity over the instance's multiplier: a material whose own is 0.5, given 0.25, is drawn at
-    /// 0.25, not 0.125; the material it shares with others keeps its 0.5.
+    /// 0x004F43C0 writes the opacity over the instance's multiplier: a material whose own is 0.5, given 0.25, is drawn
+    /// at 0.25, not 0.125; the material it shares with others keeps its 0.5.
     #[test]
     fn a_model_below_one_is_drawn_at_the_opacity_itself_not_times_its_own() {
         let (mut world, material, part) = one_mesh(0.5);
@@ -289,7 +290,8 @@ mod tests {
         assert_eq!(own(&world, &material), 0.5);
     }
 
-    /// Mode 4's states (0x00A613B1-0x00A613CB): blend on, SRCALPHA over INVSRCALPHA; the depth test and write untouched.
+    /// Mode 4's states (0x00A613B1-0x00A613CB): blend on, SRCALPHA over INVSRCALPHA; the depth test and write
+    /// untouched.
     #[test]
     fn a_faded_model_blends_over_its_pass_with_its_depth_left() {
         let (mut world, _, part) = one_mesh(1.0);
@@ -329,8 +331,8 @@ mod tests {
         }
     }
 
-    /// End writes 1.0 (0x004F3289), not the material's own: a material whose own multiplier is 0.5, faded and brought back,
-    /// is drawn at 1.
+    /// End writes 1.0 (0x004F3289), not the material's own: a material whose own multiplier is 0.5, faded and brought
+    /// back, is drawn at 1.
     #[test]
     fn the_end_leaves_the_multiplier_at_one_whatever_the_material_had() {
         let (mut world, material, part) = one_mesh(0.5);
@@ -349,8 +351,8 @@ mod tests {
         assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, Draw::opaque()));
     }
 
-    /// End's write of 1.0 (0x004F3289) over a multiplier already 1 changes nothing: a mesh never faded whose material is
-    /// at 1 keeps the material it shares, unblended, and is not marked faded; a NaN given does the same.
+    /// End's write of 1.0 (0x004F3289) over a multiplier already 1 changes nothing: a mesh never faded whose material
+    /// is at 1 keeps the material it shares, unblended, and is not marked faded; a NaN given does the same.
     #[test]
     fn a_mesh_never_faded_already_at_one_keeps_its_shared_material() {
         for given in [MODEL_OPACITY_FULL, 3.0, f32::NAN] {
@@ -414,8 +416,8 @@ mod tests {
         assert_eq!(own(&world, &material), 1.0);
     }
 
-    /// `ApplyCutoffToMesh` 0x00466930 -> `SetOpacity` 0x004F43C0: a roof whose material's own multiplier is 0.5, cut off
-    /// to 0.25, is drawn at 0.25, not 0.125; the material it shares keeps its 0.5.
+    /// `ApplyCutoffToMesh` 0x00466930 -> `SetOpacity` 0x004F43C0: a roof whose material's own multiplier is 0.5, cut
+    /// off to 0.25, is drawn at 0.25, not 0.125; the material it shares keeps its 0.5.
     #[test]
     fn a_roof_cut_off_is_drawn_at_the_cutoff_itself_not_times_its_own() {
         let (mut world, material, part) = one_mesh(0.5);
@@ -438,8 +440,8 @@ mod tests {
         assert_eq!(state, Draw::opaque().faded(FadeMode::Cutoff));
     }
 
-    /// Already in mode 0, `SetMaterialOpacity` succeeds (0x004669B8): the multiplier is the new cutoff on the same copy,
-    /// still blended.
+    /// Already in mode 0, `SetMaterialOpacity` succeeds (0x004669B8): the multiplier is the new cutoff on the same
+    /// copy, still blended.
     #[test]
     fn a_roof_cut_off_again_rewrites_the_opacity_on_its_own_copy() {
         let (mut world, material, part) = one_mesh(1.0);
@@ -472,9 +474,9 @@ mod tests {
         }
     }
 
-    /// 0x005CC894: an opacity away from 1 is not clamped, so 0 is written as 0. `MaterialObjectInstance::Render` 0x004F5840
-    /// then draws none of the faded instance's passes at exactly 0 (0x004F58E8): the state writes neither colour nor
-    /// depth.
+    /// 0x005CC894: an opacity away from 1 is not clamped, so 0 is written as 0. `MaterialObjectInstance::Render`
+    /// 0x004F5840 then draws none of the faded instance's passes at exactly 0 (0x004F58E8): the state writes neither
+    /// colour nor depth.
     #[test]
     fn a_tile_faded_to_zero_draws_nothing() {
         let (mut world, _, part) = one_mesh(1.0);
@@ -528,8 +530,8 @@ mod tests {
         assert_eq!(own(&world, &material), 1.0);
     }
 
-    /// The end (0x005CC9A8-0x005CC9AF) on a mesh in mode 5: `End` gives the pass's own state and a multiplier of 1, at 1
-    /// and within 0.001 of it alike.
+    /// The end (0x005CC9A8-0x005CC9AF) on a mesh in mode 5: `End` gives the pass's own state and a multiplier of 1, at
+    /// 1 and within 0.001 of it alike.
     #[test]
     fn a_faded_tile_given_one_ends_its_fade() {
         for given in [1.0, 0.9995, 1.0005] {
@@ -542,8 +544,8 @@ mod tests {
         }
     }
 
-    /// `End` is called only on an override in mode 5 (0x005CC9A8): a mesh never faded, whose own multiplier is 0.5, given
-    /// 1 keeps its shared material at 0.5, unlike a model's end, which writes 1 on every mesh.
+    /// `End` is called only on an override in mode 5 (0x005CC9A8): a mesh never faded, whose own multiplier is 0.5,
+    /// given 1 keeps its shared material at 0.5, unlike a model's end, which writes 1 on every mesh.
     #[test]
     fn a_tile_never_faded_given_one_is_left_as_it_is() {
         let (mut world, material, part) = one_mesh(0.5);

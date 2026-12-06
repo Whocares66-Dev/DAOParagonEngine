@@ -61,9 +61,10 @@ impl SoundObjectState {
         self.has_instance
     }
 
-    /// `ForScript_StopSoundObject` (0x007C1FF0): with an instance, the playing flag cleared and the event stopped; Active
-    /// is left set, so the tick ([`Self::ai_update_plays`]) starts an active object again. The flag is a latch: nothing
-    /// else clears it, not an event ending or going out of earshot (FMOD's own). Whether the host has an event to stop.
+    /// `ForScript_StopSoundObject` (0x007C1FF0): with an instance, the playing flag cleared and the event stopped;
+    /// Active is left set, so the tick ([`Self::ai_update_plays`]) starts an active object again. The flag is a latch:
+    /// nothing else clears it, not an event ending or going out of earshot (FMOD's own). Whether the host has an event
+    /// to stop.
     pub fn stop_sound_object(&mut self) -> bool {
         if self.has_instance {
             self.playing = false;
@@ -126,10 +127,10 @@ mod tests {
         assert!(!s.has_instance);
     }
 
-    // ReadFields 0x007C21C0 reads Active with the object's own Active as the default (0x007C21FF) and hands it to SetActive
-    // (0x007C2221). A new object is active and not playing, with no event yet (constructor 0x007C1F10: +0x4A0 = 1 at
-    // 0x007C1FAE, +0x4A1 = 0): an Active of 1 (or none) changes nothing, an Active of 0 leaves it inactive and not playing,
-    // and the area's tick then starts only the active one.
+    // ReadFields 0x007C21C0 reads Active with the object's own Active as the default (0x007C21FF) and hands it to
+    // SetActive (0x007C2221). A new object is active and not playing, with no event yet (constructor 0x007C1F10: +0x4A0
+    // = 1 at 0x007C1FAE, +0x4A1 = 0): an Active of 1 (or none) changes nothing, an Active of 0 leaves it inactive and
+    // not playing, and the area's tick then starts only the active one.
     #[test]
     fn reading_active_into_a_new_sound_object_plays_nothing_and_inactive_stays_silent() {
         let mut on = flags(true, false, false, false);
@@ -238,9 +239,10 @@ mod tests {
     }
 
     // 0x007C20F3: with no event instance (+0x440 null) the play jumps to the return: the playing flag is not written,
-    // whether it was clear or set, and there is no event to start. 0x007C2104 and 0x007C213E: with an instance the playing
-    // flag is set and the event started, with no test of the flag first, so a second play starts the event again.
-    // 0x007C20F0 writes +0x4A1 alone, never Active (+0x4A0): an inactive object stays inactive, an active one active.
+    // whether it was clear or set, and there is no event to start. 0x007C2104 and 0x007C213E: with an instance the
+    // playing flag is set and the event started, with no test of the flag first, so a second play starts the event
+    // again. 0x007C20F0 writes +0x4A1 alone, never Active (+0x4A0): an inactive object stays inactive, an active one
+    // active.
     #[test]
     fn play_sound_object_0x007c20f0_sets_playing_and_starts_where_there_is_an_instance() {
         for playing in [false, true] {
@@ -259,11 +261,11 @@ mod tests {
         }
     }
 
-    /// `ForScript_StopSoundObject` (0x007C1FF0) tests the instance (+0x440, 0x007C1FFA) before it clears +0x4A1: without
-    /// one the stop touches nothing, whatever the flags hold, and there is no event to stop. 0x007C1FFE: an object with
-    /// an event instance has its playing flag cleared, and the host is told there is an event to stop (CALL 0x005B9330
-    /// at 0x007C2005); the instance is stopped, not deleted. The playing flag is a latch: a second stop keeps it cleared
-    /// and stops the event again.
+    /// `ForScript_StopSoundObject` (0x007C1FF0) tests the instance (+0x440, 0x007C1FFA) before it clears +0x4A1:
+    /// without one the stop touches nothing, whatever the flags hold, and there is no event to stop. 0x007C1FFE: an
+    /// object with an event instance has its playing flag cleared, and the host is told there is an event to stop (CALL
+    /// 0x005B9330 at 0x007C2005); the instance is stopped, not deleted. The playing flag is a latch: a second stop
+    /// keeps it cleared and stops the event again.
     #[test]
     fn stop_sound_object_0x007c1ff0_clears_playing_and_stops_where_there_is_an_instance() {
         for (active, playing, in_world) in [(false, false, false), (true, true, true), (false, true, false)] {
@@ -280,8 +282,8 @@ mod tests {
         assert!(!s.playing);
     }
 
-    /// 0x007C1FF0 never writes Active (+0x4A0): an active object stopped stays active, and the tick (0x007C2173) starts it
-    /// again; an inactive one stopped stays inactive and is not started.
+    /// 0x007C1FF0 never writes Active (+0x4A0): an active object stopped stays active, and the tick (0x007C2173) starts
+    /// it again; an inactive one stopped stays inactive and is not started.
     #[test]
     fn stop_sound_object_0x007c1ff0_leaves_active_so_the_tick_restarts_an_active_object() {
         for active in [true, false] {
@@ -292,8 +294,8 @@ mod tests {
         }
     }
 
-    // `CCSoundObject::SetActive` (0x007C2190): the value Active already holds (`CMP` / `JZ` at 0x007C219A) changes nothing,
-    // plays and stops nothing, whatever the other flags.
+    // `CCSoundObject::SetActive` (0x007C2190): the value Active already holds (`CMP` / `JZ` at 0x007C219A) changes
+    // nothing, plays and stops nothing, whatever the other flags.
     #[test]
     fn set_active_0x007c2190_the_same_value_does_nothing() {
         for active in [false, true] {

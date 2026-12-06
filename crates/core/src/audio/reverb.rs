@@ -1,24 +1,25 @@
-//! The game's reverb as numbers (DAOLib dev/AUDIO.md, "Reverb"): the presets of `master_reverb.fev`, what a group of the
-//! renderer holds, and the design a reverb effect is built from. No audio device is needed here.
+//! The game's reverb as numbers (DAOLib dev/AUDIO.md, "Reverb"): the presets of `master_reverb.fev`, what a group of
+//! the renderer holds, and the design a reverb effect is built from. No audio device is needed here.
 //!
 //! What the exe does, read (DAOrigins.exe, GOG):
-//! - A preset is a name; `SoundEventInstance::SetReverbPresetName` (0x005B69A0) stores it on the event instance and hands
-//!   it to the event's content (vtable slot +0x8C; the name is the content's +0x70), `SoundEventInstance::ApplyReverbInstance`
-//!   (0x005B69D0) is that content's slot +0x88 (0x005C1B40, [`crate::audio::reverb_groups::reverb_send`]), and
-//!   `SoundManager::SetReverbPresets` (0x005B6B80) the renderer's slot +0x3C (0x005C37F0,
-//!   `crate::audio::reverb_groups::ReverbGroups::set_presets`); each is a forward to the renderer, none holds a rule of its own.
+//! - A preset is a name; `SoundEventInstance::SetReverbPresetName` (0x005B69A0) stores it on the event instance and
+//!   hands it to the event's content (vtable slot +0x8C; the name is the content's +0x70),
+//!   `SoundEventInstance::ApplyReverbInstance` (0x005B69D0) is that content's slot +0x88 (0x005C1B40,
+//!   [`crate::audio::reverb_groups::reverb_send`]), and `SoundManager::SetReverbPresets` (0x005B6B80) the renderer's
+//!   slot +0x3C (0x005C37F0, `crate::audio::reverb_groups::ReverbGroups::set_presets`); each is a forward to the
+//!   renderer, none holds a rule of its own.
 //! - A group's FMOD properties (the 31-dword `FMOD_REVERB_PROPERTIES`) come from the event system's preset of that name
 //!   (vtable +0x64), else "off" (Room -10000), and go to FMOD's global reverb instance `group - 1` (vtable +0x5C): FMOD
 //!   itself is the effect. There is no DSP of the game's: `ReverbChannelGroup_CreateGroupAndDSP` (0x005BFB40) makes a
-//!   `createDSPByType(0x12)` only when its last argument is set, and the renderer's `CreateReverbChannelGroup` passes 0,
-//!   so `ReverbChannelGroup_ApplyToDSP` (0x005BFC70) never runs.
-//! - 0x005BFC70, were there a DSP, sets the fifteen parameters of FMOD's SFX reverb in the order of its switch, 0 to 14:
-//!   DryLevel, Room, RoomHF, RoomRolloffFactor, DecayTime, DecayHFRatio, ReflectionsLevel, ReflectionsDelay, ReverbLevel,
-//!   ReverbDelay, Diffusion, Density, HFReference, RoomLF, LFReference (the names are FMOD 4's `FMOD_DSP_SFXREVERB`
-//!   enum, INFERRED from the count and the order the file keeps). The same fifteen are [`ReverbProps`]: the file's
-//!   fourteen and the dry level, which no preset sets and which is 0.
-//! - Routing is [`crate::audio::reverb_groups::reverb_send`]: an event is wet into exactly one instance at full send (Room 0 on the
-//!   channel's send), the others muted, and the gui, music and master groups' events dry.
+//!   `createDSPByType(0x12)` only when its last argument is set, and the renderer's `CreateReverbChannelGroup` passes
+//!   0, so `ReverbChannelGroup_ApplyToDSP` (0x005BFC70) never runs.
+//! - 0x005BFC70, were there a DSP, sets the fifteen parameters of FMOD's SFX reverb in the order of its switch, 0 to
+//!   14: DryLevel, Room, RoomHF, RoomRolloffFactor, DecayTime, DecayHFRatio, ReflectionsLevel, ReflectionsDelay,
+//!   ReverbLevel, ReverbDelay, Diffusion, Density, HFReference, RoomLF, LFReference (the names are FMOD 4's
+//!   `FMOD_DSP_SFXREVERB` enum, INFERRED from the count and the order the file keeps). The same fifteen are
+//!   [`ReverbProps`]: the file's fourteen and the dry level, which no preset sets and which is 0.
+//! - Routing is [`crate::audio::reverb_groups::reverb_send`]: an event is wet into exactly one instance at full send
+//!   (Room 0 on the channel's send), the others muted, and the gui, music and master groups' events dry.
 //!
 //! What the exe does not say, and FMOD's closed code decides, is INFERRED here and in [`ReverbDesign`]: how the fifteen
 //! values shape the sound. They follow the I3DL2 / EAX conventions FMOD's reverb is documented to take its names from.
@@ -88,9 +89,10 @@ impl ReverbProps {
         lf_reference: 250.0,
     };
 
-    /// The preset of the name `force_generic`, which `ReverbChannelGroup_SetPreset` (0x005C23E0) builds itself instead of
-    /// asking the event system (the name compared exactly, 0x005C24FD): Room -1000, RoomHF -100, decay 1.49 s at 0.83,
-    /// reflections -2602 after 0.007 s, reverb 200 after 0.011 s, diffusion and density 100, references 5000 and 250 Hz.
+    /// The preset of the name `force_generic`, which `ReverbChannelGroup_SetPreset` (0x005C23E0) builds itself instead
+    /// of asking the event system (the name compared exactly, 0x005C24FD): Room -1000, RoomHF -100, decay 1.49 s at
+    /// 0.83, reflections -2602 after 0.007 s, reverb 200 after 0.011 s, diffusion and density 100, references 5000 and
+    /// 250 Hz.
     pub const GENERIC: Self = Self {
         dry: 0,
         room: -1000,
@@ -152,8 +154,8 @@ pub fn millibels_to_gain(mb: i32) -> f32 {
     10f32.powf(mb as f32 / 2000.0)
 }
 
-/// What a reverb effect is built from: the I3DL2 mapping of [`ReverbProps`] onto a pre-delayed feedback delay network with
-/// early taps (INFERRED throughout: FMOD's reverb is closed, the exe only hands it the values).
+/// What a reverb effect is built from: the I3DL2 mapping of [`ReverbProps`] onto a pre-delayed feedback delay network
+/// with early taps (INFERRED throughout: FMOD's reverb is closed, the exe only hands it the values).
 ///
 /// - Levels (I3DL2): the early reflections are `room + reflections` mB and the late reverberation `room + reverb` mB,
 ///   both relative to the room level; the wet signal's high frequencies are `room_hf` mB down from it, above
@@ -163,8 +165,8 @@ pub fn millibels_to_gain(mb: i32) -> f32 {
 /// - Delays: the first reflection at `reflect_delay`, the late reverberation `reverb_delay` after it.
 /// - Diffusion sets the strength of the allpass stages before the network (0 to 0.7 as 0 to 100 %); density scales the
 ///   network's delay lengths (100 % the shortest, 0 % one and a half times as long).
-/// - `room_rolloff` (a 3-D distance rolloff of FMOD's own reverbs, which the game's mix does not use) and the low-frequency
-///   pair (`room_lf`, `lf_reference`) are not modelled.
+/// - `room_rolloff` (a 3-D distance rolloff of FMOD's own reverbs, which the game's mix does not use) and the
+///   low-frequency pair (`room_lf`, `lf_reference`) are not modelled.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReverbDesign {
     /// Whether anything sounds.
@@ -236,10 +238,12 @@ impl ReverbPresets {
         }
     }
 
-    /// What `ReverbChannelGroup_SetPreset` (0x005C23E0) sends for a name: nothing asked for an empty one (0x005C2540), so
-    /// the properties stay the starting "off"; `force_generic`, compared exactly (0x005C24FD), is the generic preset's own;
-    /// any other name goes to the event system's `getReverbPreset` (vtable +0x64, whose result is not tested), which
-    /// leaves "off" in place for a name it does not know. Names compare without case (INFERRED: FMOD's own lookup, `EventSystem::getReverbPreset` (vtable slot 0x64 called at 0x005C26B2, the name from FMOD's header order and DAOLib AUDIO.md), is closed code).
+    /// What `ReverbChannelGroup_SetPreset` (0x005C23E0) sends for a name: nothing asked for an empty one (0x005C2540),
+    /// so the properties stay the starting "off"; `force_generic`, compared exactly (0x005C24FD), is the generic
+    /// preset's own; any other name goes to the event system's `getReverbPreset` (vtable +0x64, whose result is not
+    /// tested), which leaves "off" in place for a name it does not know. Names compare without case (INFERRED: FMOD's
+    /// own lookup, `EventSystem::getReverbPreset` (vtable slot 0x64 called at 0x005C26B2, the name from FMOD's header
+    /// order and DAOLib AUDIO.md), is closed code).
     pub fn resolve(&self, name: &str) -> ReverbProps {
         if name.is_empty() {
             return ReverbProps::OFF;
@@ -254,11 +258,12 @@ impl ReverbPresets {
     }
 }
 
-/// The preset name `ReverbChannelGroup_SetPreset` (0x005C23E0) builds itself (the wide string it compares with at 0x005C24FD).
+/// The preset name `ReverbChannelGroup_SetPreset` (0x005C23E0) builds itself (the wide string it compares with at
+/// 0x005C24FD).
 pub const FORCE_GENERIC: &str = "force_generic";
 
-/// What each group holds now, with the fade between presets (`ReverbChannelGroup_UpdateFade` 0x005C09A0): the host's side
-/// of core's [`ReverbGroups`], which keeps the names and the fade's clock.
+/// What each group holds now, with the fade between presets (`ReverbChannelGroup_UpdateFade` 0x005C09A0): the host's
+/// side of core's [`ReverbGroups`], which keeps the names and the fade's clock.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GroupProps {
     sets: [ReverbSet; 4],
@@ -270,8 +275,8 @@ pub struct GroupProps {
 impl GroupProps {
     /// One frame, after `groups` has been set and its fade updated. Each set of a group's preset
     /// (`ReverbChannelGroup_SetPreset` 0x005C23E0), even of the name it holds, takes the new target (0x005C2715): one
-    /// sent at once makes start and target that preset (0x005C2729), so its fade blends the preset with itself; one that
-    /// fades starts from the properties the group has (0x005C275C), so a change during a fade is continuous. The
+    /// sent at once makes start and target that preset (0x005C2729), so its fade blends the preset with itself; one
+    /// that fades starts from the properties the group has (0x005C275C), so a change during a fade is continuous. The
     /// properties are the blend at the fade's progress (`ReverbChannelGroup_UpdateFade` 0x005C09A0), the target when
     /// none runs. Returns the properties of groups 1 to 3.
     pub fn step(&mut self, groups: &ReverbGroups, presets: &ReverbPresets) -> [ReverbProps; INSTANCES] {
@@ -307,8 +312,8 @@ mod group_tests {
         props
     }
 
-    // ReverbChannelGroup_SetPreset 0x005C23E0: an empty name asks for nothing (off stays), `force_generic` (exact) is built
-    // in, an unknown name leaves off, a known one is the event system's.
+    // ReverbChannelGroup_SetPreset 0x005C23E0: an empty name asks for nothing (off stays), `force_generic` (exact) is
+    // built in, an unknown name leaves off, a known one is the event system's.
     #[test]
     fn reverb_channel_group_set_preset_resolves_empty_generic_unknown_and_known_names() {
         let mut presets = ReverbPresets::default();
@@ -367,7 +372,8 @@ mod group_tests {
         assert_eq!(props.step(&groups, &presets)[0], ReverbProps::OFF);
     }
 
-    // ReverbChannelGroup_UpdateFade 0x005C09A0 mid-fade (0x005C0A16..0x005C0CC6): each field is start + (target - start)
+    // ReverbChannelGroup_UpdateFade 0x005C09A0 mid-fade (0x005C0A16..0x005C0CC6): each field is start + (target -
+    // start)
     // * (1 - remaining). A quarter of the fade run is a quarter of the way, and the integers are cut toward zero.
     #[test]
     fn update_fade_blends_each_field_at_one_less_the_fade_still_to_run() {
@@ -414,8 +420,8 @@ mod group_tests {
         assert_eq!(held.step(&groups, &presets)[2], b);
     }
 
-    // Every frame of a fade, the last included, the group's current properties go to FMOD instance group - 1 (+0x11C set
-    // to +0x1A0 - 1, vtable +0x5C, 0x005C0D2A..0x005C0D42); the other instances keep theirs.
+    // Every frame of a fade, the last included, the group's current properties go to FMOD instance group - 1 (+0x11C
+    // set to +0x1A0 - 1, vtable +0x5C, 0x005C0D2A..0x005C0D42); the other instances keep theirs.
     #[test]
     fn update_fade_sends_the_group_to_instance_group_minus_one_every_frame_including_the_last() {
         let (presets, hall, cave) = hall_and_cave();
@@ -460,8 +466,9 @@ mod group_tests {
         );
     }
 
-    // Any gate but 0 (a time, the default -1 the caller turns into REVERB_BLEND_S, or NaN, which the FCOMP at 0x005C2709
-    // finds unordered) starts from the group's current properties (0x005C275C): nothing changes until the fade steps.
+    // Any gate but 0 (a time, the default -1 the caller turns into REVERB_BLEND_S, or NaN, which the FCOMP at
+    // 0x005C2709 finds unordered) starts from the group's current properties (0x005C275C): nothing changes until the
+    // fade steps.
     #[test]
     fn reverb_channel_group_set_preset_fades_from_where_the_group_is_for_any_other_gate() {
         let (presets, hall, cave) = hall_and_cave();
@@ -610,8 +617,8 @@ pub const TAPS: [(f32, f32); 6] = [
 
 pub const ALLPASS: [usize; 2] = [142, 107];
 
-/// The samples between recomputations of the line coefficients while the length scale glides: our reverb's own design (FMOD's
-/// reverb DSP is closed, so the exe holds no value to cite).
+/// The samples between recomputations of the line coefficients while the length scale glides: our reverb's own design
+/// (FMOD's reverb DSP is closed, so the exe holds no value to cite).
 pub const REFRESH_EVERY: usize = 256;
 
 /// The effect: the early taps and the late network, fed by the wet input.
@@ -686,8 +693,8 @@ impl Fdn {
         self.late_gain = 0.0;
     }
 
-    /// The per-line loop gains from the decay time and the one-pole low-pass that gives the high-frequency decay: a line
-    /// of gain `g` at low and `h` at high frequencies is `g (1 - k) / (1 - k z^-1)` with `k = (g - h) / (g + h)`.
+    /// The per-line loop gains from the decay time and the one-pole low-pass that gives the high-frequency decay: a
+    /// line of gain `g` at low and `h` at high frequencies is `g (1 - k) / (1 - k z^-1)` with `k = (g - h) / (g + h)`.
     fn coefficients(&mut self) {
         for (i, ms) in LINE_MS.iter().enumerate() {
             // Milliseconds to seconds, then to samples.

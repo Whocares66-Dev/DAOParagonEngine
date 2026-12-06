@@ -12,8 +12,8 @@ use crate::scripting::value::OBJECT_INVALID;
 fn get_object_by_tag_answers_the_latest_registered_first() {
     struct Registered {
         name: &'static str,
-        /// The objects made under "gate" (0 a placeable in a, 1 a creature in b, 2 a waypoint in a), then SetTag of these
-        /// indices to "gate" (3 a placeable first tagged "door").
+        /// The objects made under "gate" (0 a placeable in a, 1 a creature in b, 2 a waypoint in a), then SetTag of
+        /// these indices to "gate" (3 a placeable first tagged "door").
         set_tag: &'static [usize],
         found: &'static [usize],
     }
@@ -46,8 +46,8 @@ fn get_object_by_tag_answers_the_latest_registered_first() {
     }
 }
 
-/// When GetObjectByTag is asked for a tag, the module shall immediately compare the tag's first 64 UTF-16 units with the
-/// registered tags' first 64, case and all. [`CCModule::FindTagIndex` 0x005FF370: the `CMP DX, word ptr [ECX]` at
+/// When GetObjectByTag is asked for a tag, the module shall immediately compare the tag's first 64 UTF-16 units with
+/// the registered tags' first 64, case and all. [`CCModule::FindTagIndex` 0x005FF370: the `CMP DX, word ptr [ECX]` at
 /// 0x005FF3FB; `ECString::Left(tag, 0x40)` at 0x00601893 and in 0x005FF450, 0x00602689..0x00602699]
 #[test]
 fn get_object_by_tag_compares_the_first_64_units_with_their_case() {
@@ -91,10 +91,10 @@ struct ByTag {
     found: u32,
 }
 
-/// If GetObjectByTag is asked for an nth outside the tag's run (past its last, onto another tag's entry, past the index's
-/// end, or negative), then the module shall immediately answer OBJECT_INVALID. [`CCModule::ForScript_GetObjectByTag`
-/// 0x005FF450: nth added to the run's first entry at 0x005FF4BC as an unsigned sum, the entry's `==` test at 0x005FF51D,
-/// the index's end at 0x005FF4DC, -1 at 0x005FF553]
+/// If GetObjectByTag is asked for an nth outside the tag's run (past its last, onto another tag's entry, past the
+/// index's end, or negative), then the module shall immediately answer OBJECT_INVALID.
+/// [`CCModule::ForScript_GetObjectByTag` 0x005FF450: nth added to the run's first entry at 0x005FF4BC as an unsigned
+/// sum, the entry's `==` test at 0x005FF51D, the index's end at 0x005FF4DC, -1 at 0x005FF553]
 #[test]
 fn an_nth_outside_the_tags_run_finds_nothing() {
     let (mut w, a) = world();
@@ -147,8 +147,8 @@ fn get_object_by_tag_pops_the_tag_then_the_nth() {
 
 /// When GetObjectByTag is asked after an area list's swap, the module shall immediately find what is in memory (the
 /// module, the areas of the list and their objects, the party's members and what they hold) and none of the objects the
-/// swap let go. [the module's tag index `CCModule` +0x198; `CSAreaList::~CSAreaList` 0x006FBEE0 destroying the old list's
-/// areas and objects, each leaving the index at 0x00600270]
+/// swap let go. [the module's tag index `CCModule` +0x198; `CSAreaList::~CSAreaList` 0x006FBEE0 destroying the old
+/// list's areas and objects, each leaving the index at 0x00600270]
 #[test]
 fn get_object_by_tag_finds_what_is_in_memory_after_a_swap() {
     let (mut w, _) = world();
@@ -180,8 +180,8 @@ fn get_object_by_tag_finds_what_is_in_memory_after_a_swap() {
     }
 }
 
-/// A row of SetTag(o, tag): the object, the tag, the tag it then has, and whether it is then the first of "guard" (the older
-/// of two guards it is, made first).
+/// A row of SetTag(o, tag): the object, the tag, the tag it then has, and whether it is then the first of "guard" (the
+/// older of two guards it is, made first).
 struct Retag {
     name: &'static str,
     who: fn(&World, u32, u32) -> u32,
@@ -267,8 +267,8 @@ fn set_tag_gives_the_tag_and_puts_the_object_first_under_it() {
     }
 }
 
-/// If SetTag's object is an area, the module, the party or an id of nothing, or "player" is given to a placeable, then the
-/// object shall immediately keep its tag. [`SETTAG` 0x006693E0, the object's cast and the creature's character
+/// If SetTag's object is an area, the module, the party or an id of nothing, or "player" is given to a placeable, then
+/// the object shall immediately keep its tag. [`SETTAG` 0x006693E0, the object's cast and the creature's character
 /// type]
 #[test]
 fn set_tag_leaves_what_is_not_an_object_and_player_to_a_creature() {
@@ -291,8 +291,8 @@ fn set_tag_leaves_what_is_not_an_object_and_player_to_a_creature() {
     assert_eq!(by_tag(&mut w, "elsewhere", 0), OBJECT_INVALID);
 }
 
-/// A row of the engine's GetObjectIdByTag: what is registered (type, tag) in order, the asked tag, type and skip, and the
-/// index found.
+/// A row of the engine's GetObjectIdByTag: what is registered (type, tag) in order, the asked tag, type and skip, and
+/// the index found.
 struct ById {
     name: &'static str,
     registered: &'static [(ObjectType, &'static str)],

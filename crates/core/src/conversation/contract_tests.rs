@@ -1,12 +1,12 @@
 //! The conversation's requirements (the conversation as the exe has it, GOG 1.05), each the description of the one test
 //! that checks it, a file a mechanism under `contract_tests/`. A test files a request as BeginConversation does
 //! (`World::ask_conversation`), takes it as the game mode controller's update does (`World::update_game_mode` with
-//! [`DialogueHost`]: `AcceptData` inside the take, the start line in the enter, the deletion in the leave), voices a line as
-//! the host does ([`DialogueMode::line_voiced`]), sends the two messages ([`DialogueMode::select`], [`DialogueMode::skip`]),
-//! runs the mode's and the bark manager's updates, or calls the conversation's own rule a script command or the cutscene
-//! calls, and reads what a script, the player, the host or a save is given: the scripts run and their globals, the plot
-//! flags set, the journal, the game mode, who stands still, the events told, the lines and replies shown, the barks the
-//! host is asked to play, the save's list.
+//! [`DialogueHost`]: `AcceptData` inside the take, the start line in the enter, the deletion in the leave), voices a
+//! line as the host does ([`DialogueMode::line_voiced`]), sends the two messages ([`DialogueMode::select`],
+//! [`DialogueMode::skip`]), runs the mode's and the bark manager's updates, or calls the conversation's own rule a
+//! script command or the cutscene calls, and reads what a script, the player, the host or a save is given: the scripts
+//! run and their globals, the plot flags set, the journal, the game mode, who stands still, the events told, the lines
+//! and replies shown, the barks the host is asked to play, the save's list.
 //!
 //! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). The components are the exe's: the
 //! conversation (`Conversation`), the dialogue mode (`GameModeDialog`), the bark manager (`CAmbientDialogManager`) and
@@ -64,8 +64,8 @@ struct Ran {
     seen: Vec<u32>,
 }
 
-/// The scripts and plots of these tests: every script runs and answers what `returns` says (none by default) but those in
-/// `fails`, which cannot be run; a plot flag reads as set where `flags` holds it.
+/// The scripts and plots of these tests: every script runs and answers what `returns` says (none by default) but those
+/// in `fails`, which cannot be run; a plot flag reads as set where `flags` holds it.
 #[derive(Default)]
 struct Book {
     owner: u32,
@@ -165,8 +165,8 @@ fn script(name: &str) -> Check {
     }
 }
 
-/// A conversation named "talk" of `lines`, opening at the first of `starts` that is available, its end action the script
-/// "end".
+/// A conversation named "talk" of `lines`, opening at the first of `starts` that is available, its end action the
+/// script "end".
 fn file(lines: Vec<Option<FileLine>>, starts: &[u32]) -> ConversationFile {
     ConversationFile {
         name: "talk".into(),
@@ -177,8 +177,8 @@ fn file(lines: Vec<Option<FileLine>>, starts: &[u32]) -> ConversationFile {
     }
 }
 
-/// A world with the hero (the party's leader and the controlled creature) at the origin and the conversation's owner a metre
-/// away, active, in one area; the dialogue mode and the bark manager; the install holding the conversation.
+/// A world with the hero (the party's leader and the controlled creature) at the origin and the conversation's owner a
+/// metre away, active, in one area; the dialogue mode and the bark manager; the install holding the conversation.
 struct Stage {
     world: World,
     book: Book,
@@ -250,8 +250,9 @@ impl Stage {
         rule(&mut self.mode, &mut self.barks, &mut talk)
     }
 
-    /// The controller's update at a frame's head (`GameModeController::Update` 0x00641F90): a request waiting taken, its
-    /// conversation offered to the dialogue mode and the mode entered; a finished mode left, its conversation deleted.
+    /// The controller's update at a frame's head (`GameModeController::Update` 0x00641F90): a request waiting taken,
+    /// its conversation offered to the dialogue mode and the mode entered; a finished mode left, its conversation
+    /// deleted.
     fn take(&mut self) {
         let mut host = DialogueHost {
             mode: &mut self.mode,
@@ -263,8 +264,8 @@ impl Stage {
         self.world.update_game_mode(&mut host);
     }
 
-    /// The host voices the line shown: a voice of `seconds` where there is one, which begins at once; the line's length its
-    /// voice's, or 1.0 for a NoVOIngame line.
+    /// The host voices the line shown: a voice of `seconds` where there is one, which begins at once; the line's length
+    /// its voice's, or 1.0 for a NoVOIngame line.
     fn voice(&mut self, seconds: Option<f32>) {
         if !self.mode.take_line_to_voice() {
             return;
@@ -283,8 +284,8 @@ impl Stage {
         }
     }
 
-    /// One frame of the dialogue mode, `dt` seconds on, then the next frame's head: the controller's update, which leaves
-    /// the mode where this frame finished it.
+    /// One frame of the dialogue mode, `dt` seconds on, then the next frame's head: the controller's update, which
+    /// leaves the mode where this frame finished it.
     fn update(&mut self, dt: f32) {
         self.now += dt;
         let now = self.now;
@@ -328,7 +329,8 @@ impl Stage {
         self.barks.update(&mut talk, dt, voice_done);
     }
 
-    /// The lines the host was asked to play over their speakers, by text, and the barks ended, by owner, since the last call.
+    /// The lines the host was asked to play over their speakers, by text, and the barks ended, by owner, since the last
+    /// call.
     fn bark_events(&mut self) -> (Vec<u32>, Vec<u32>) {
         let mut played = Vec::new();
         let mut ended = Vec::new();

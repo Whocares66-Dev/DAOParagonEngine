@@ -8,10 +8,11 @@
 //! stop and its turn end as soon as the step allows. Both are updated here; the creature's side (its animation player,
 //! its root motion, its capsule) answers through [`MovementAnimation`] and places the creature after the update.
 //!
-//! What it holds: nothing of its own. The state is the controller's ([`MovementController`]: its state, its path) and its
-//! animation controller's ([`MovementAnimController`]: the mode and the clip it plays, the stop clip its clips last named,
-//! the start's lock); a step is handed the creature's [`Frame`] and writes the creature's new place and facing into it.
-//! Every change of the mode is made here, through [`MovementAnimController::set_mode`], with the enter it runs.
+//! What it holds: nothing of its own. The state is the controller's ([`MovementController`]: its state, its path) and
+//! its animation controller's ([`MovementAnimController`]: the mode and the clip it plays, the stop clip its clips last
+//! named, the start's lock); a step is handed the creature's [`Frame`] and writes the creature's new place and facing
+//! into it. Every change of the mode is made here, through [`MovementAnimController::set_mode`], with the enter it
+//! runs.
 //!
 //! What happens, in order ([`MovementController::update`]), for a creature that is drawn:
 //! 0. the combat byte taken from the creature's trees: turning it on cuts a start to the loops and a stop or a turn to
@@ -62,7 +63,8 @@ pub trait MovementAnimation<N>: StopClip<N> {
     /// Whether the transition clip held is still carried by its root motion; once it is not, the clip has run out or a
     /// stop of its own cut it (the anim controller's Done, `EndTransition` 0x00A6BF70).
     fn transition_carried(&self) -> bool;
-    /// `CCObject::IsRootMotionClipHeld` (0x00695670): a clip's root motion holds the creature (any clip's: a swing's too).
+    /// `CCObject::IsRootMotionClipHeld` (0x00695670): a clip's root motion holds the creature (any clip's: a swing's
+    /// too).
     fn root_motion_clip_held(&self) -> bool;
     /// How long the clip on `node` has played, whole milliseconds (`AnimBase::GetAnimationTime` 0x00A5F1E0).
     fn played_ms(&self, node: &N) -> i32;
@@ -101,8 +103,8 @@ pub trait MovementAnimation<N>: StopClip<N> {
 /// What a frame's update leaves for the creature's side to place it by.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Updated {
-    /// Whether the controller had a state to step (`MovementController::Update`'s answer, its `local_11`): the capsule is
-    /// moved and the facing set only then.
+    /// Whether the controller had a state to step (`MovementController::Update`'s answer, its `local_11`): the capsule
+    /// is moved and the facing set only then.
     pub stepped: bool,
     /// The facing the frame turned to, where it turned.
     pub turned: Option<Vec3>,
@@ -238,9 +240,9 @@ impl<N> MovementController<N> {
         self.anim.holds(kind)
     }
 
-    /// `SetCombat` (0x00A6BE40) from the creature's trees ([`MovementAnimation::combat_tree`]): turned on under a start,
-    /// the clip is let go and the loops begin (`SetMode(2)`, `OnEnterMotionMode` 0x00A6A830); under a stop or a turn, the
-    /// clip is let go for the pause (`SetMode(1)`, `OnEnterIdleMode` 0x00A6B6C0).
+    /// `SetCombat` (0x00A6BE40) from the creature's trees ([`MovementAnimation::combat_tree`]): turned on under a
+    /// start, the clip is let go and the loops begin (`SetMode(2)`, `OnEnterMotionMode` 0x00A6A830); under a stop or a
+    /// turn, the clip is let go for the pause (`SetMode(1)`, `OnEnterIdleMode` 0x00A6B6C0).
     fn set_combat(&mut self, animation: &mut dyn MovementAnimation<N>) {
         let Some(cut) = self.anim.set_combat(animation.combat_tree()) else {
             return;
@@ -290,8 +292,8 @@ impl<N> MovementController<N> {
 
     /// The transition clip held whose root motion has run out, or which a stop of its own cut, ends (`EndTransition`
     /// 0x00A6BF70): a start goes on to the loops while the controller moves, or to the stop where its path ended under
-    /// it (mode 2 with state 3: mode 8); a stop or a turn goes to the pause, a stop ending its state with it. Answers the
-    /// node of the clip that ended: the main clip a creature may be left on.
+    /// it (mode 2 with state 3: mode 8); a stop or a turn goes to the pause, a stop ending its state with it. Answers
+    /// the node of the clip that ended: the main clip a creature may be left on.
     fn end_carried_transition(
         &mut self,
         animation: &mut dyn MovementAnimation<N>,
@@ -309,7 +311,8 @@ impl<N> MovementController<N> {
                 let remaining = self.distance_to_end(at);
                 *began = self.enter_stop(animation, remaining);
             }
-            // The loops under a controller gone idle fall to the pause (`UpdateNoMotion` 0x00A6BCC0, mode 2 in state 0).
+            // The loops under a controller gone idle fall to the pause (`UpdateNoMotion` 0x00A6BCC0, mode 2 in state
+            // 0).
             EndsIn::Motion => {
                 self.anim.set_mode(Mode::Idle);
             }
@@ -338,17 +341,18 @@ impl<N> MovementController<N> {
             && self.enter_stop(animation, NO_DISTANCE)
     }
 
-    /// A new move cuts a stop or a turn at once: its clip and its root motion (`UpdateMotion` from mode 8 or 0x10 to the
-    /// start, `PlayTransition`'s reset of the clip held, 0x00A6A2B0), the controller back to idle to set off.
+    /// A new move cuts a stop or a turn at once: its clip and its root motion (`UpdateMotion` from mode 8 or 0x10 to
+    /// the start, `PlayTransition`'s reset of the clip held, 0x00A6A2B0), the controller back to idle to set off.
     fn cut_for_a_new_move(&mut self, animation: &mut dyn MovementAnimation<N>) {
         self.clear_transition(animation);
         self.set_state(Motion::Idle);
     }
 
-    /// A script's facing ask (`ScriptBackend::SetFacing` 0x00655170 for an active creature), made of the controller once
-    /// ([`MovementController::set_desired_facing_once`]) after a move given this frame has set off, so the move keeps the
-    /// state as it does in the exe, where the move's start follows the script's call. Where the standing turn begins, its
-    /// clip does (`EnterTurnInPlace` 0x00A6AFF0, entered by the anim controller's update in state 4). Whether a clip began.
+    /// A script's facing ask (`ScriptBackend::SetFacing` 0x00655170 for an active creature), made of the controller
+    /// once ([`MovementController::set_desired_facing_once`]) after a move given this frame has set off, so the move
+    /// keeps the state as it does in the exe, where the move's start follows the script's call. Where the standing turn
+    /// begins, its clip does (`EnterTurnInPlace` 0x00A6AFF0, entered by the anim controller's update in state 4).
+    /// Whether a clip began.
     fn take_facing_asked(&mut self, animation: &mut dyn MovementAnimation<N>, asked: Vec3, drawn: bool) -> bool {
         let held_clip = animation.root_motion_clip_held();
         match self.set_desired_facing_once(asked, drawn, held_clip) {
@@ -377,10 +381,10 @@ impl<N> MovementController<N> {
     /// The path's end (`SetState(3)` by the stop's band, 0x00A643E6, or on the last waypoint, 0x00A644B4): the anim
     /// controller's stop. A start clip under way is let end first while it is locked (its event 23, `MvmtLock`, until
     /// its 24 keeps mode 4 from the stop, `UpdateNoMotion` 0x00A6BCC0); one not locked is cut for the stop by the cuts
-    /// after. A path that ends in the frame it sets off plays no stop: the anim controller is still in its idle (mode 1),
-    /// where `UpdateNoMotion` enters none, and no start, the state 3 giving no move flags (`Update` 0x00A6BF00). With a
-    /// clip its root motion carries the creature the rest of the way; without one the controller's own step puts it at
-    /// the path's end (`AdvanceAlongPath` 0x00A63F40). Whether a clip began.
+    /// after. A path that ends in the frame it sets off plays no stop: the anim controller is still in its idle (mode
+    /// 1), where `UpdateNoMotion` enters none, and no start, the state 3 giving no move flags (`Update` 0x00A6BF00).
+    /// With a clip its root motion carries the creature the rest of the way; without one the controller's own step puts
+    /// it at the path's end (`AdvanceAlongPath` 0x00A63F40). Whether a clip began.
     fn stop_at_paths_end(
         &mut self,
         animation: &mut dyn MovementAnimation<N>,
@@ -403,12 +407,12 @@ impl<N> MovementController<N> {
     /// - From mode 1 (`SetMode(4)`, `EnterStart` 0x00A6AE30): a run out of combat plays its start by the angle to its
     ///   way; else (a walk, a fight) its cycle.
     /// - A start under way begun again for a run (0x00A6BDB1..0x00A6BDF5): the start clip played less than a quarter
-    ///   second and the target speed a run's this frame but not the last, as a walk set off and turned to a run at once.
-    ///   With the start held the speed is the target at once (`UpdateSpeed` 0x00A635D0 in mode 4), so the flags carry the
-    ///   forward or backward bit (a strafe, +0x6F, holds no start: `EnterStart` ends it at once). `SetMode(4, 0)` from
-    ///   mode 4: `PlayTransition` (0x00A6A300) clears the clip held (`ClearTransition` 0x00A6A2B0), `OnEnterStartMode`
-    ///   (0x00A6B710) forgets the stop clip named and the loops' phase, and `EnterStart` takes the run's start by this
-    ///   frame's way.
+    ///   second and the target speed a run's this frame but not the last, as a walk set off and turned to a run at
+    ///   once. With the start held the speed is the target at once (`UpdateSpeed` 0x00A635D0 in mode 4), so the flags
+    ///   carry the forward or backward bit (a strafe, +0x6F, holds no start: `EnterStart` ends it at once). `SetMode(4,
+    ///   0)` from mode 4: `PlayTransition` (0x00A6A300) clears the clip held (`ClearTransition` 0x00A6A2B0),
+    ///   `OnEnterStartMode` (0x00A6B710) forgets the stop clip named and the loops' phase, and `EnterStart` takes the
+    ///   run's start by this frame's way.
     fn update_motion(
         &mut self,
         animation: &mut dyn MovementAnimation<N>,
@@ -442,10 +446,10 @@ impl<N> MovementController<N> {
     /// finds no motion bit: in states 0 and 3, which give no move flags, with an anim controller. Its standing turn is
     /// the ask before the step, its fade the loops' weights after, its stop from the loops the path's end; the cuts are
     /// here. Whether a clip began.
-    /// - A start clip (mode 4) the controller no longer moves under falls to a stop unless the clip has locked it (`+0x6E`
-    ///   set by event 23 until event 24): the start is cut where the creature is and the stop clip played (`SetMode(8)` ->
-    ///   `EnterStop` 0x00A6AD50, from mode 4). A tap of a key shorter than the clip's first moments is a stop, not a
-    ///   whole start.
+    /// - A start clip (mode 4) the controller no longer moves under falls to a stop unless the clip has locked it
+    ///   (`+0x6E` set by event 23 until event 24): the start is cut where the creature is and the stop clip played
+    ///   (`SetMode(8)` -> `EnterStop` 0x00A6AD50, from mode 4). A tap of a key shorter than the clip's first moments is
+    ///   a stop, not a whole start.
     /// - A stop or turn clip (mode 8 or 0x10) held while the controller has gone to state 0 (a walk dropped, a turn's
     ///   command ended) is let go for the pause (`SetMode(1)`: `OnEnterIdleMode` 0x00A6B6C0, `ClearTransition`
     ///   0x00A6A2B0 then `EnterIdle` 0x00A6ABF0, whose pause plays only over the movement's own clip).
@@ -480,10 +484,10 @@ impl<N> MovementController<N> {
     }
 
     /// The update's tail (0x00A64575..0x00A645FD): a standing turn ends once the frame's `facing` faces it and no
-    /// root-motion clip holds the creature or it is not drawn ([`Self::end_turn_when_faced`]); a stop ends once the anim
-    /// controller plays no start, stop or turn (its mode's bits 0x1C, `plays_transition`), at once for a creature not
-    /// drawn, its `SetDesiredFacing` (0x00A645A1) making its own test of the root-motion clip held: another clip's (a
-    /// swing's) holds the turn off ([`Self::end_stop`]). Whether a stop ended.
+    /// root-motion clip holds the creature or it is not drawn ([`Self::end_turn_when_faced`]); a stop ends once the
+    /// anim controller plays no start, stop or turn (its mode's bits 0x1C, `plays_transition`), at once for a creature
+    /// not drawn, its `SetDesiredFacing` (0x00A645A1) making its own test of the root-motion clip held: another clip's
+    /// (a swing's) holds the turn off ([`Self::end_stop`]). Whether a stop ended.
     fn end_turn_or_stop(&mut self, drawn: bool, root_clip_held: bool, plays_transition: bool, facing: Vec3) -> bool {
         self.end_turn_when_faced(drawn, root_clip_held, facing);
         let over = self.stop_over(drawn, plays_transition);
@@ -495,11 +499,11 @@ impl<N> MovementController<N> {
         over
     }
 
-    /// The anim input pushed and the anim controller updated (`UpdateAnimController` 0x00A63CE0, after the step, whatever
-    /// clip plays; core's [`Self::update_anim_controller`]): the input's height is the creature's as the update began,
-    /// and the combat byte the combat tree's. The loops are weighed by its flags (`ComputeMoveFlags` 0x00A6A0B0) while no
-    /// start clip holds them back; the cycles' shares are recorded afresh each frame. A creature with no anim controller has
-    /// nothing pushed or weighed.
+    /// The anim input pushed and the anim controller updated (`UpdateAnimController` 0x00A63CE0, after the step,
+    /// whatever clip plays; core's [`Self::update_anim_controller`]): the input's height is the creature's as the
+    /// update began, and the combat byte the combat tree's. The loops are weighed by its flags (`ComputeMoveFlags`
+    /// 0x00A6A0B0) while no start clip holds them back; the cycles' shares are recorded afresh each frame. A creature
+    /// with no anim controller has nothing pushed or weighed.
     fn push_input_and_play_loops(&mut self, animation: &mut dyn MovementAnimation<N>, z: f32, ms: i32) {
         // The cycles weighed by the tree's weights are recorded afresh each frame the controller runs.
         self.anim.move_shares.clear();

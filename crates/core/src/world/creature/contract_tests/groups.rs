@@ -333,12 +333,12 @@ struct Saved {
     rows: &'static [(i32, &'static [i32])],
 }
 
-/// When a game is saved, the creature shall immediately write every row its table holds, each whole and listing its groups
-/// in ascending order: a new game's rows of groups 0, 1 and 2, each group a script filed as the higher of a pair, and
-/// after a load the loaded rows alone, a group a row lists above its own kept. [GroupHostility::Save 0x0064C260;
-/// HostilityRow::Save 0x0064B690: the group 0x0064B6A4, the list sized 0x0064B6E3-0x0064B6F4, element i 0x0064B718, an
-/// empty row 0x0064B6FD; GroupHostility::Load 0x0064C310: ClearHostility 0x0064BE80 lets group 0's row go too;
-/// HostilityRow::Load 0x0064BD20 adds every element by AddHostileGroup 0x0064BC00]
+/// When a game is saved, the creature shall immediately write every row its table holds, each whole and listing its
+/// groups in ascending order: a new game's rows of groups 0, 1 and 2, each group a script filed as the higher of a
+/// pair, and after a load the loaded rows alone, a group a row lists above its own kept. [GroupHostility::Save
+/// 0x0064C260; HostilityRow::Save 0x0064B690: the group 0x0064B6A4, the list sized 0x0064B6E3-0x0064B6F4, element i
+/// 0x0064B718, an empty row 0x0064B6FD; GroupHostility::Load 0x0064C310: ClearHostility 0x0064BE80 lets group 0's row
+/// go too; HostilityRow::Load 0x0064BD20 adds every element by AddHostileGroup 0x0064BC00]
 #[test]
 fn a_save_holds_every_row_of_the_table_whole() {
     #[rustfmt::skip]
@@ -508,10 +508,10 @@ fn a_reaction_override_of_1_is_hostile_and_any_other_value_not() {
 }
 
 /// When either of two creatures of different groups has its override's set word at 1, IsObjectHostile shall answer from
-/// both value words, a creature whose set word is 0 counting too; a set word other than 1 (an instance's GroupOverridden
-/// of 2) leaves IsObjectHostile to the groups, while the group test takes any set word but 0. [IsCreatureHostile 0x0064B900:
-/// `reactionOverrideSet == 1` of either, then `reactionOverrideValue == 1` of either; IsCreatureHostileToGroup 0x0064B9E0:
-/// `!= 0`; ReadFields 0x0069AAD0 reads the two bytes apart]
+/// both value words, a creature whose set word is 0 counting too; a set word other than 1 (an instance's
+/// GroupOverridden of 2) leaves IsObjectHostile to the groups, while the group test takes any set word but 0.
+/// [IsCreatureHostile 0x0064B900: `reactionOverrideSet == 1` of either, then `reactionOverrideValue == 1` of either;
+/// IsCreatureHostileToGroup 0x0064B9E0: `!= 0`; ReadFields 0x0069AAD0 reads the two bytes apart]
 #[test]
 fn either_set_word_of_1_asks_both_value_words() {
     let (mut w, area) = world();

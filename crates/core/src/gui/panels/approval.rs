@@ -23,8 +23,8 @@ pub const ALERT_LEVEL_UP: i32 = 4;
 /// add-ins' list scripts hand their items over (DAOLib dev/LOAD_EVENTS.md "The add-ins' list scripts (PRCSCR)").
 const ALERT_ITEMS_RECEIVED: i32 = 3;
 
-/// The alert types the other `Notifications::Add*` functions make (the type is the Alert's first member, +0x58): 5 money
-/// (`AddMoney` 0x00629690), 6 a tactics slot gained (`AddTacticsSlotAlert` 0x00629870), 7 an ability learned
+/// The alert types the other `Notifications::Add*` functions make (the type is the Alert's first member, +0x58): 5
+/// money (`AddMoney` 0x00629690), 6 a tactics slot gained (`AddTacticsSlotAlert` 0x00629870), 7 an ability learned
 /// (`AddAbilityAlert` 0x00629DC0, `AddUberAbilityAlert` 0x006291C0). The screenshot's 0 (`AddScreenshotAlert`
 /// 0x00629C20), the offer's 9 (`AddOfferAlert` 0x00629AB0) and the connection lost's 12 (`AddConnectionLostAlert`
 /// 0x00629B20) are not made: their only callers, the online options' TakeScreenshot, the DLC store's

@@ -102,7 +102,8 @@ fn a_frame_switches_then_runs_the_passes_then_the_modes_update() {
 }
 
 /// Whenever the current mode is Cutscene, Fixed, Loading, Movie, CharGen or PartyPicker, the game mode controller shall
-/// never update an object in a frame; in every other mode it shall. [Update 0x00641F90: slot +0x48 at 0x00641FA8, each mode's slot 18]
+/// never update an object in a frame; in every other mode it shall. [Update 0x00641F90: slot +0x48 at 0x00641FA8, each
+/// mode's slot 18]
 #[test]
 fn the_frame_updates_objects_only_in_a_mode_that_runs_the_world() {
     use GameMode::*;
@@ -166,8 +167,8 @@ fn the_frame_delivers_queued_events_only_where_the_world_runs_and_in_character_c
 }
 
 /// When a mode's update gives an order, the game mode controller shall first step it in the next frame's object pass;
-/// an order an input handler gave before the frame is stepped in that frame. [EclipseGame::Update 0x00412EB0: input before
-/// CClientExoApp::FrameUpdate 0x005D7560; Update 0x00641F90: UpdateObjects, then the mode's slot 8]
+/// an order an input handler gave before the frame is stepped in that frame. [EclipseGame::Update 0x00412EB0: input
+/// before CClientExoApp::FrameUpdate 0x005D7560; Update 0x00641F90: UpdateObjects, then the mode's slot 8]
 #[test]
 fn an_order_the_modes_update_gives_is_met_by_the_next_frames_object_pass() {
     let mut w = hero_listed(world());
@@ -192,8 +193,8 @@ fn an_order_the_modes_update_gives_is_met_by_the_next_frames_object_pass() {
 }
 
 /// When a frame enters a cut, the game mode controller shall hold the world clock at that frame's time, the frame's
-/// clock being advanced before the switch. [CClientExoApp::FrameUpdate 0x005D7560: EC::WorldTimer::Advance 0x00A35A10 before Update
-/// 0x00641F90]
+/// clock being advanced before the switch. [CClientExoApp::FrameUpdate 0x005D7560: EC::WorldTimer::Advance 0x00A35A10
+/// before Update 0x00641F90]
 #[test]
 fn the_frames_clock_advances_before_the_switch() {
     let mut w = world();

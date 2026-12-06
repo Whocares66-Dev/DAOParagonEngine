@@ -43,8 +43,8 @@ pub use crate::tables::crafting_recipes::ID as TABLE_RECIPES;
 pub const BASE_ITEM_RECIPE: i32 = 108;
 
 impl World {
-    /// The recipes the party's `Inventory` has learnt (`CCParty+0x20C`, its list +0x38), in the order learnt: the list a
-    /// craft asks and the crafting screen shows. None without a party.
+    /// The recipes the party's `Inventory` has learnt (`CCParty+0x20C`, its list +0x38), in the order learnt: the list
+    /// a craft asks and the crafting screen shows. None without a party.
     pub fn party_recipes(&self) -> &[i32] {
         self.holdings(self.party()).map_or(&[], |p| &p.recipes)
     }
@@ -57,9 +57,9 @@ impl World {
     }
 }
 
-/// `Inventory::LearnRecipe` (0x007408B0): `recipe` appended to the list of the `Inventory` `holder` keeps (a creature's own,
-/// or the party object's) unless the list holds it (`IndexOf` == -1, then `push_back`). The list's change notice (its
-/// slot +0x24) is the interface's, which reads the list again.
+/// `Inventory::LearnRecipe` (0x007408B0): `recipe` appended to the list of the `Inventory` `holder` keeps (a creature's
+/// own, or the party object's) unless the list holds it (`IndexOf` == -1, then `push_back`). The list's change notice
+/// (its slot +0x24) is the interface's, which reads the list again.
 pub(crate) fn learn_recipe(world: &mut World, holder: u32, recipe: i32) {
     if let Some(list) = world.holdings_mut(holder).map(|o| &mut o.recipes)
         && !list.contains(&recipe)
@@ -102,10 +102,11 @@ pub fn recipe_row(tables: &dyn Data, id: i32) -> Option<RecipeRow> {
     })
 }
 
-/// The screen's Create (`GUICrafting.CraftItem <recipe> <character>`): the craft, then EVENT_TYPE_CRAFT_ITEM delivered at
-/// once to the module, from the module, with the character as object 0 and no target field (`AIMaster::DeliverNow`
+/// The screen's Create (`GUICrafting.CraftItem <recipe> <character>`): the craft, then EVENT_TYPE_CRAFT_ITEM delivered
+/// at once to the module, from the module, with the character as object 0 and no target field (`AIMaster::DeliverNow`
 /// 0x0064AD80 at 0x0072649C; the module's handler sets none, so its script reads -1). Nothing without the party's
-/// `Inventory`. Whether an item was made; the event is raised either way, the craft's answer not being read (0x00726478).
+/// `Inventory`. Whether an item was made; the event is raised either way, the craft's answer not being read
+/// (0x00726478).
 pub fn craft_item(game: &mut Game<'_>, recipe: i32, character: u32) -> bool {
     if game.world.get(game.world.party()).is_none() {
         return false;
@@ -119,8 +120,8 @@ pub fn craft_item(game: &mut Game<'_>, recipe: i32, character: u32) -> bool {
     made
 }
 
-/// How many of a tag the party's backpack holds (`ItemLocation::CountByTag` 0x007615F0): a stack's size where it stacks,
-/// else 1 each; the tag compared exactly, case included (0x00761657).
+/// How many of a tag the party's backpack holds (`ItemLocation::CountByTag` 0x007615F0): a stack's size where it
+/// stacks, else 1 each; the tag compared exactly, case included (0x00761657).
 pub fn backpack_count(world: &World, tables: &dyn Data, tag: &str) -> i32 {
     world
         .party_backpack()

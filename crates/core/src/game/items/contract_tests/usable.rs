@@ -1,10 +1,11 @@
-//! The items' requirements: usable. Whether a creature can use an item (`CCCreature::ForScript_CanUseItem` 0x006AE8B0 and what it
-//! is made of: the requirements 0x00755270 and 0x006ACEB0, the restrictions 0x006ACF60, the equipment layout 0x006A3EB0, the
-//! places held for an item's use 0x007A8600), whether a slot takes an item (`CanEquipItemInSlot` 0x006AF630), the numbers
-//! a hand's weapon gives a script (0x006A8680, 0x006A86F0, 0x006A87E0), the weapon style and the appearance rebuild
-//! (`SetAppearance` 0x006C1400, `BuildModel` 0x006BDC70), what a worn hand item is given (0x006C16E0) and the on-hit events
-//! a blow raises (0x006A6080). The mechanisms are the files beside: `can_use`, `requirement`, `restriction`, `reservation`,
-//! `layout`, `tooltip`, `can_equip`, `hand`, `style`, `appearance`, `hand_items` and `on_hit`.
+//! The items' requirements: usable. Whether a creature can use an item (`CCCreature::ForScript_CanUseItem` 0x006AE8B0
+//! and what it is made of: the requirements 0x00755270 and 0x006ACEB0, the restrictions 0x006ACF60, the equipment
+//! layout 0x006A3EB0, the places held for an item's use 0x007A8600), whether a slot takes an item (`CanEquipItemInSlot`
+//! 0x006AF630), the numbers a hand's weapon gives a script (0x006A8680, 0x006A86F0, 0x006A87E0), the weapon style and
+//! the appearance rebuild (`SetAppearance` 0x006C1400, `BuildModel` 0x006BDC70), what a worn hand item is given
+//! (0x006C16E0) and the on-hit events a blow raises (0x006A6080). The mechanisms are the files beside: `can_use`,
+//! `requirement`, `restriction`, `reservation`, `layout`, `tooltip`, `can_equip`, `hand`, `style`, `appearance`,
+//! `hand_items` and `on_hit`.
 //!
 //! The interface's questions (the requirement lines of a tooltip, the movie's can-use question) are lodged here, the
 //! interface's at its rollout.
@@ -37,11 +38,13 @@ mod tooltip;
 
 /// GDA table 161, `equipmentlayout` (`CCCreature::LoadEquipmentLayout` 0x006A3EB0).
 const EQUIPMENT_LAYOUT: i32 = 161;
-/// Combat Magic (ability 0x427F), which makes a strength requirement read as magic (`CCItem::GetRequirement` 0x00755270).
+/// Combat Magic (ability 0x427F), which makes a strength requirement read as magic (`CCItem::GetRequirement`
+/// 0x00755270).
 const COMBAT_MAGIC: i32 = 17_023;
 /// The event an item's restriction script is run on (`MeetsItemPropertyCondition` 0x006ACF60).
 const EVENT_RESTRICTION: i32 = crate::scripting::event_types::item_ontest_usable::KIND;
-/// An item's property that ignores its requirements: globals.gda row 18's `Value` in [`sheets`] (`CCItem::IgnoresRequirements`).
+/// An item's property that ignores its requirements: globals.gda row 18's `Value` in [`sheets`]
+/// (`CCItem::IgnoresRequirements`).
 const IGNORES: i32 = 10_000;
 /// A restriction of itemprps in [`sheets`]: IPType 3, ConditionScript "cond_500", named by string 200.
 const RESTRICTION_PROPERTY: i32 = 500;
@@ -188,10 +191,11 @@ fn set_ignore_global(sheets: &mut Sheets, value: f32) {
 }
 
 /// The tables of the requirement tests. [`DEMANDING_BASE`] asks [`STRENGTH_ASKED`] strength and [`DEXTERITY_ASKED`]
-/// dexterity; `properties` names strength (string 100) and magic (101), dexterity only by its label "Dex"; the restriction
-/// [`RESTRICTION_PROPERTY`] is named (string 200), 501 only labelled, [`NOT_A_RESTRICTION`] is of another type;
-/// `equipmentlayout` gives every creature the slots 0xFF and the tag "dog" 0x100 alone; globals.gda's ignore-requirements
-/// cell holds [`IGNORES`]. Material 7 is of the rule 3, whose first mod adds 2 to either requirement.
+/// dexterity; `properties` names strength (string 100) and magic (101), dexterity only by its label "Dex"; the
+/// restriction [`RESTRICTION_PROPERTY`] is named (string 200), 501 only labelled, [`NOT_A_RESTRICTION`] is of another
+/// type; `equipmentlayout` gives every creature the slots 0xFF and the tag "dog" 0x100 alone; globals.gda's
+/// ignore-requirements cell holds [`IGNORES`]. Material 7 is of the rule 3, whose first mod adds 2 to either
+/// requirement.
 fn sheets() -> Sheets {
     use crate::game::items::can_use::{REQUIRES, RESTRICTION};
     use crate::game::items::{BITM_BASE, MATERIAL_TYPES};
@@ -273,8 +277,8 @@ fn stranger_and_item(g: &mut Bench, resref: &str) -> (u32, u32) {
     (g.stranger(), g.loose(resref))
 }
 
-/// A creature outside the party with a sword in its main hand, made as a script does, active, its own sound set its default:
-/// the creature and the sword.
+/// A creature outside the party with a sword in its main hand, made as a script does, active, its own sound set its
+/// default: the creature and the sword.
 fn built(g: &mut Bench) -> (u32, u32) {
     let c = g.stranger();
     g.w.activity_mut(c).unwrap().active = true;
@@ -288,8 +292,8 @@ fn built(g: &mut Bench) -> (u32, u32) {
 const DRAGON: i32 = 4;
 /// The appearance row of a humanoid in the test tables (apr_base's CombatModelTree "combat_humanoid").
 const HUMANOID: i32 = 0;
-/// Another humanoid row, which a test gives the tree "combat_humanoid.anb" (the row 0's model kind is not a humanoid's to
-/// `BuildModel`, 0x006BDD57).
+/// Another humanoid row, which a test gives the tree "combat_humanoid.anb" (the row 0's model kind is not a humanoid's
+/// to `BuildModel`, 0x006BDD57).
 const OTHER_HUMANOID: i32 = 1;
 /// A gender, a race, a heraldry and a material that differ from those of a creature and its sword made in the tests.
 const NEW_GENDER: i32 = 2;
@@ -297,8 +301,8 @@ const NEW_RACE: i32 = 3;
 const HERALDRY: i32 = 2;
 const MATERIAL: i32 = 2;
 
-/// What is done to a creature wearing a sword in its main hand: the script commands that set its appearance row, gender,
-/// race, or a worn or an unworn item's heraldry or material, and a rebuild of its model asked changed or not.
+/// What is done to a creature wearing a sword in its main hand: the script commands that set its appearance row,
+/// gender, race, or a worn or an unworn item's heraldry or material, and a rebuild of its model asked changed or not.
 #[derive(Clone, Copy)]
 enum Change {
     AppearanceRow(i32),

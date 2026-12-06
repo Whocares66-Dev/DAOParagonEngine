@@ -101,8 +101,8 @@ fn an_end_with_no_region_is_no_path_at_once() {
 }
 
 /// When a long route's driver runs its tenth call, the pathfinder shall answer 4 for the replan between the slices that
-/// grow the path; a route of 25 second-level nodes or fewer answers a slice there. [Step 0x00A4E1B0: 0x00A4E2A3-0x00A4E2D3;
-/// ReplanLongRoute 0x00A4DDA0]
+/// grow the path; a route of 25 second-level nodes or fewer answers a slice there. [Step 0x00A4E1B0:
+/// 0x00A4E2A3-0x00A4E2D3; ReplanLongRoute 0x00A4DDA0]
 #[test]
 fn a_long_routes_tenth_call_is_the_replans_4() {
     let g = strip(LONG_STRIP);
@@ -141,8 +141,9 @@ fn a_long_routes_tenth_call_is_the_replans_4() {
     );
 }
 
-/// When a follower's waypoint is given on the calls that run the setup, the pathfinder shall never let it change a later
-/// answer: the calls answer as a search whose follower was at 0. [internal; Step 0x00A4E1B0: 0x00A4E1E6, 0x00A4E287]
+/// When a follower's waypoint is given on the calls that run the setup, the pathfinder shall never let it change a
+/// later answer: the calls answer as a search whose follower was at 0. [internal; Step 0x00A4E1B0: 0x00A4E1E6,
+/// 0x00A4E287]
 #[test]
 fn a_follower_given_during_the_setup_is_forgotten() {
     let g = strip(8);
@@ -247,8 +248,8 @@ fn after_a_door_the_search_sets_up_the_first_level_again_and_starts_the_legs_ove
 }
 
 /// When a search finishes at its goal, the pathfinder shall answer waypoints from the start to the goal, each to within
-/// 0.1 mm, the goal's own cell never a waypoint. [Collapse 0x00A4C2A0; SmoothWindow 0x00A4CE40; CornerPass 0x00A4D110; RunLeg
-/// 0x00A4D1F0]
+/// 0.1 mm, the goal's own cell never a waypoint. [Collapse 0x00A4C2A0; SmoothWindow 0x00A4CE40; CornerPass 0x00A4D110;
+/// RunLeg 0x00A4D1F0]
 #[test]
 fn a_finished_path_runs_from_the_exact_start_to_the_exact_goal() {
     let mut g = open_of(20);
@@ -270,8 +271,8 @@ fn a_finished_path_runs_from_the_exact_start_to_the_exact_goal() {
     );
 }
 
-/// When the look-ahead's timer is restarted, the walk grid shall answer 0 at once and then the seconds since the restart
-/// on the grid's clock. [internal; LookAheadApproach 0x00A62C90; AbstractSearch::Search 0x00A53440]
+/// When the look-ahead's timer is restarted, the walk grid shall answer 0 at once and then the seconds since the
+/// restart on the grid's clock. [internal; LookAheadApproach 0x00A62C90; AbstractSearch::Search 0x00A53440]
 #[test]
 fn the_look_aheads_timer_reads_the_grids_clock_from_its_restart() {
     let now = Arc::new(std::sync::Mutex::new(5.0_f64));

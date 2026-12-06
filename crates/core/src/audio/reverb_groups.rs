@@ -63,13 +63,13 @@ impl ReverbGroups {
     }
 
     /// `SetReverbChannelGroupPreset` (0x005C30A0) over `ReverbChannelGroup_SetPreset` (0x005C23E0): a group 1 to 3
-    /// takes the name; a `time` not at least 0 (below 0, or NaN: the FCOM at 0x005C30F5) becomes [`REVERB_BLEND_S`]; the
-    /// gate is that time, and 0 sends the preset at once while any other fades to it from the properties the group has.
-    /// Either way the group's fade starts (1.0 remaining, stored at 0x005C26FA before the gate is tested and cleared by
-    /// neither branch), and it always runs [`REVERB_BLEND_S`]: the gate only chooses between the two. Group 0 and groups
-    /// beyond are refused (0x005C30C2, 0x005C30C6). The host resolves the name to FMOD's properties (`force_generic` its
-    /// own, else the event system's preset, else "off") and keeps the start and target, taking a new target at each set
-    /// ([`Self::last_set`]).
+    /// takes the name; a `time` not at least 0 (below 0, or NaN: the FCOM at 0x005C30F5) becomes [`REVERB_BLEND_S`];
+    /// the gate is that time, and 0 sends the preset at once while any other fades to it from the properties the group
+    /// has. Either way the group's fade starts (1.0 remaining, stored at 0x005C26FA before the gate is tested and
+    /// cleared by neither branch), and it always runs [`REVERB_BLEND_S`]: the gate only chooses between the two. Group
+    /// 0 and groups beyond are refused (0x005C30C2, 0x005C30C6). The host resolves the name to FMOD's properties
+    /// (`force_generic` its own, else the event system's preset, else "off") and keeps the start and target, taking a
+    /// new target at each set ([`Self::last_set`]).
     ///
     /// Left out: the null vector, null group and checked-index guards (0x005C30A6, 0x005C30E1, 0x005C30DA), the groups
     /// here being fixed arrays; the unused third argument and the 0.0 handed on (0x005C310D), read by neither function;
@@ -93,9 +93,9 @@ impl ReverbGroups {
         Some(apply)
     }
 
-    /// `SetReverbPresets` (0x005C37F0): the three configured names (+0x48, 0x1C apart up to 0x54), each set on its group,
-    /// 1 to 3, at once. The list is of any length: a name past its end is empty (the wstring built at 0x005C3834 and
-    /// assigned only below the size, 0x005C384A), and names beyond the third are ignored.
+    /// `SetReverbPresets` (0x005C37F0): the three configured names (+0x48, 0x1C apart up to 0x54), each set on its
+    /// group, 1 to 3, at once. The list is of any length: a name past its end is empty (the wstring built at 0x005C3834
+    /// and assigned only below the size, 0x005C384A), and names beyond the third are ignored.
     pub fn set_reverb_presets(&mut self, names: &[String]) {
         for (i, configured) in self.configured.iter_mut().enumerate() {
             *configured = names.get(i).cloned().unwrap_or_default();
@@ -107,9 +107,9 @@ impl ReverbGroups {
     }
 
     /// `CContentRenderer_FMOD::SetReverb` (0x005C35F0), the listener's preset: group 1 takes `name` (`time` as given).
-    /// If group 2 or 3 held `name`, that group takes group 1's old name instead, with a fade whatever the caller
-    /// passed (-1), when the old name is one of the configured three; otherwise (the old name is not configured) groups 2
-    /// and 3 take the configured names other than `name`, in order, with the caller's `time`. If no other group held
+    /// If group 2 or 3 held `name`, that group takes group 1's old name instead, with a fade whatever the caller passed
+    /// (-1), when the old name is one of the configured three; otherwise (the old name is not configured) groups 2 and
+    /// 3 take the configured names other than `name`, in order, with the caller's `time`. If no other group held
     /// `name`, nothing more. Returns whether group 1 was set.
     pub fn set_reverb(&mut self, name: &str, time: f32) -> bool {
         let old = self.names[1].clone();
@@ -166,10 +166,10 @@ pub fn blend(start: f32, target: f32, progress: f64) -> f32 {
     (start + (f64::from(target) - start) * progress) as f32
 }
 
-/// `ReverbChannelGroup_BlendInt` (0x005BFC00): `start + (target - start) * progress`, truncated toward zero (`_ftol2_sse`
-/// 0x008E34F0). Only `start` is rounded to a float first (0x005BFC04); `target` is loaded as it is (0x005BFC12), the sum
-/// is worked at the x87's double precision and rounded to a float once (0x005BFC24) before it is truncated. The
-/// progress is `1 - remaining` as it stands on the stack (0x005BFC10).
+/// `ReverbChannelGroup_BlendInt` (0x005BFC00): `start + (target - start) * progress`, truncated toward zero
+/// (`_ftol2_sse` 0x008E34F0). Only `start` is rounded to a float first (0x005BFC04); `target` is loaded as it is
+/// (0x005BFC12), the sum is worked at the x87's double precision and rounded to a float once (0x005BFC24) before it is
+/// truncated. The progress is `1 - remaining` as it stands on the stack (0x005BFC10).
 pub fn blend_int(start: i32, target: i32, progress: f64) -> i32 {
     let start = f64::from(start as f32);
     let blended = (start + (f64::from(target) - start) * progress) as f32;
@@ -187,17 +187,17 @@ pub enum ReverbSend {
     Instance(u8),
 }
 
-/// The dry flag (+0xCC) [`reverb_send`] takes: set when the event's parent group is named `gui`, `music` or `master` (`Play`,
-/// compared as whole strings), and for a voice of the music (whose events are made with their reverb wet at -60 dB, DAOLib
-/// dev/AUDIO.md, "Music": the same silence).
+/// The dry flag (+0xCC) [`reverb_send`] takes: set when the event's parent group is named `gui`, `music` or `master`
+/// (`Play`, compared as whole strings), and for a voice of the music (whose events are made with their reverb wet at
+/// -60 dB, DAOLib dev/AUDIO.md, "Music": the same silence).
 pub fn reverb_dry(path: &str, music: bool) -> bool {
     let parent = path.rsplit('/').nth(1).unwrap_or("");
     music || matches!(parent, "gui" | "music" | "master")
 }
 
 /// `ApplyReverbInstance` (0x005C1B40) and `SetEventReverbInstance` (0x005BE6A0). The instance is the index of the group
-/// holding the event's own preset (+0x70) when it has one and a group holds it, else group 1, less one; a result outside
-/// 0 to 3, or `dry`, leaves the event muted on all of them.
+/// holding the event's own preset (+0x70) when it has one and a group holds it, else group 1, less one; a result
+/// outside 0 to 3, or `dry`, leaves the event muted on all of them.
 pub fn reverb_send(path: &str, event_preset: &str, dry: bool, groups: &ReverbGroups) -> ReverbSend {
     if path.contains("audio_cat") {
         return ReverbSend::Authored;
@@ -222,7 +222,8 @@ mod mixer_tests {
     use crate::audio::ducking::parse_duck_order;
     use crate::audio::mixer::pause_names;
 
-    // 0x005B9BD7 and 0x005B9D20: each name is tried for a duck, a pause and a music order in turn, so one name may hold all.
+    // 0x005B9BD7 and 0x005B9D20: each name is tried for a duck, a pause and a music order in turn, so one name may hold
+    // all.
     #[test]
     fn one_name_is_read_for_a_duck_a_pause_and_a_music_order_alike() {
         let name = "#duck:music,1,2,3,-6#pause:x#music:y";
@@ -287,8 +288,8 @@ mod tests {
     /// - the target is taken as the integer it is (0x005BFC12): from 0 toward 2^24 + 1 by just under 2^-24 the blend is
     ///   1 - 2^-48, which the float rounds to 1; a target rounded to 2^24 first would give 1 - 2^-24, cut to 0;
     /// - the blend is worked at double precision and rounded to a float once (0x005BFC24): 1 + 25165824 * (2/3 as a
-    ///   float) is 16777217.5, which rounds to 16777218; rounding the product first (16777216) would give a tie, kept at
-    ///   16777216;
+    ///   float) is 16777217.5, which rounds to 16777218; rounding the product first (16777216) would give a tie, kept
+    ///   at 16777216;
     /// - the start is rounded to a float before the blend (0x005BFC04): 2^24 + 1 enters as 2^24, even at progress 0.
     #[test]
     fn blend_int_runs_from_the_start_at_nought_to_the_target_at_one() {
@@ -408,11 +409,11 @@ mod tests {
     /// 1. Group 1 takes the name with the caller's time, and true comes back.
     /// 2. Neither group 2 nor 3 holds the name: they keep their presets.
     /// 3. Group 2 is looked at before group 3: with both holding the name, only group 2 takes the old one.
-    /// 4. The old name read before group 1 is set, and configured: the group that held the name takes it, faded to (-1).
-    ///    The names `SetReverbPresets` configured are the ones swapped: group 1's old "a" is configured, so the group
-    ///    holding the new name takes it.
-    /// 5. The old name not configured: groups 2 and 3 take, in order, the configured names other than the name, with the
-    ///    caller's time.
+    /// 4. The old name read before group 1 is set, and configured: the group that held the name takes it, faded to
+    ///    (-1). The names `SetReverbPresets` configured are the ones swapped: group 1's old "a" is configured, so the
+    ///    group holding the new name takes it.
+    /// 5. The old name not configured: groups 2 and 3 take, in order, the configured names other than the name, with
+    ///    the caller's time.
     /// 6. The refill stops once group 3 is set: with no configured name equal to the name, the third is never used.
     /// 7. The names compare exactly: "B" is not "b", so group 2 holding "b" is not touched.
     #[test]
@@ -469,7 +470,8 @@ mod tests {
     }
 
     // On success every live event's send is applied again (0x005B77F0..0x005B7825, ApplyReverbInstance 0x005B69D0): one
-    // with no preset of its own follows group 1, now holding the new name, and one whose preset a group holds stays there.
+    // with no preset of its own follows group 1, now holding the new name, and one whose preset a group holds stays
+    // there.
     #[test]
     fn sound_manager_set_reverb_preset_resends_every_event_by_the_new_groups() {
         let mut g = abc();
@@ -500,9 +502,9 @@ mod tests {
         assert_eq!(reverb_send("x/amb/drip", "b", false, &g), ReverbSend::Instance(1));
     }
 
-    // The name kept as the manager's current preset (+0x74, 0x005B782F) is the name group 1 holds after the call, a swap
-    // or a refill of groups 2 and 3 included. It returns the renderer's bool (0x005B77C5, 0x005B7836): true, group 1
-    // being always set, whatever the name.
+    // The name kept as the manager's current preset (+0x74, 0x005B782F) is the name group 1 holds after the call, a
+    // swap or a refill of groups 2 and 3 included. It returns the renderer's bool (0x005B77C5, 0x005B7836): true, group
+    // 1 being always set, whatever the name.
     #[test]
     fn sound_manager_set_reverb_preset_keeps_the_name_group_one_holds_and_answers_true() {
         let mut g = abc();
@@ -598,8 +600,8 @@ mod tests {
     }
 
     // 0x005BFB40 makes its reverb DSP only when the last argument is set (0x005BFBA0), and CreateReverbChannelGroup
-    // 0x005C4140 always passes 0 (0x005C41DA): no group carries a DSP of the game's, and the only reverb an event reaches
-    // is one of FMOD's global instances, one for each of groups 1 to 3.
+    // 0x005C4140 always passes 0 (0x005C41DA): no group carries a DSP of the game's, and the only reverb an event
+    // reaches is one of FMOD's global instances, one for each of groups 1 to 3.
     #[test]
     fn create_group_and_dsp_gives_no_group_a_dsp_so_every_send_is_one_of_fmods_instances() {
         let mut g = ReverbGroups::default();
@@ -763,7 +765,8 @@ mod tests {
         assert_eq!(g.name(2), "cave");
     }
 
-    // SetReverb 0x005C35F0 over it: the listener's cut (0) and the swap's fade (-1) each reach their own group as given.
+    // SetReverb 0x005C35F0 over it: the listener's cut (0) and the swap's fade (-1) each reach their own group as
+    // given.
     #[test]
     fn set_reverb_channel_group_preset_under_set_reverb_cuts_group_one_and_fades_the_swap() {
         let mut g = abc();
@@ -773,10 +776,11 @@ mod tests {
         assert_eq!((g.fade_progress(1), g.fade_progress(3)), (Some(0.0), Some(0.0)));
     }
 
-    /// FindReverbChannelGroupIndex 0x005C18C0, a row each: a group holding the name is found at its index; the search runs
-    /// from group 0 up and stops at the first match, so the lowest index holding the name wins; std::operator== on the
-    /// whole string, so another case, a prefix or a longer name does not match; no group holding the name, nothing is
-    /// found; group 0 is searched too: it never takes a preset, so the empty name every group starts with finds index 0.
+    /// FindReverbChannelGroupIndex 0x005C18C0, a row each: a group holding the name is found at its index; the search
+    /// runs from group 0 up and stops at the first match, so the lowest index holding the name wins; std::operator== on
+    /// the whole string, so another case, a prefix or a longer name does not match; no group holding the name, nothing
+    /// is found; group 0 is searched too: it never takes a preset, so the empty name every group starts with finds
+    /// index 0.
     #[test]
     fn find_reverb_channel_group_index_finds_the_lowest_group_holding_the_whole_name() {
         let mut g = ReverbGroups::default();
@@ -812,9 +816,9 @@ mod tests {
     }
 
     /// ReverbChannelGroup_BlendFloat 0x005BFC40, a row each: with the fade just started (+0x198 at 1, progress 0) the
-    /// field is the start; with the fade done (+0x198 at 0, progress 1) the target exactly; in between, start + (target -
-    /// start) * progress, linear in the progress; no clamp and no abs: a target below the start and negative values blend
-    /// the same way.
+    /// field is the start; with the fade done (+0x198 at 0, progress 1) the target exactly; in between, start +
+    /// (target - start) * progress, linear in the progress; no clamp and no abs: a target below the start and negative
+    /// values blend the same way.
     #[test]
     fn blend_runs_linearly_from_the_start_to_the_target_exactly() {
         for (start, target, progress, want) in [
@@ -855,9 +859,10 @@ mod tests {
     ///   (JL at 0x005BE6EA). The dry byte's -1 (0x005C1B86) does it even for an event whose own preset a group holds.
     /// - An instance of 0 to 2 is sent to alone (Room 0 with flag 0x10 << instance, 0x005BE6F8..0x005BE706): the group
     ///   holding the event's preset, less one (0x005C1B7A).
-    /// - No preset of the event's own (+0x84 is 0, 0x005C1B5F): group 1 (0x005C1B5A), instance 0, whatever group 1 holds.
-    /// - A preset no group holds: the search answers false (JZ at 0x005C1B74) and the group stays 1, instance 0. The name
-    ///   is compared exactly, so another case is not found.
+    /// - No preset of the event's own (+0x84 is 0, 0x005C1B5F): group 1 (0x005C1B5A), instance 0, whatever group 1
+    ///   holds.
+    /// - A preset no group holds: the search answers false (JZ at 0x005C1B74) and the group stays 1, instance 0. The
+    ///   name is compared exactly, so another case is not found.
     #[test]
     fn an_event_sends_to_exactly_one_reverb_unless_authored_or_dry() {
         let g = abc();
@@ -878,8 +883,8 @@ mod tests {
         assert_eq!(reverb_send("amb/x", "", false, &none), ReverbSend::Instance(0));
     }
 
-    /// The music themes pass -1 (0x005C303C, 0x005C4F76, 0x005C4FC0), and so does an event of a `gui`, `music` or `master`
-    /// group through the dry byte (+0xCC): dry, whatever their preset.
+    /// The music themes pass -1 (0x005C303C, 0x005C4F76, 0x005C4FC0), and so does an event of a `gui`, `music` or
+    /// `master` group through the dry byte (+0xCC): dry, whatever their preset.
     #[test]
     fn set_event_reverb_instance_music_and_dry_groups_are_dry() {
         let g = abc();
@@ -900,8 +905,8 @@ mod tests {
         );
     }
 
-    /// `ApplyReverbInstance` 0x005C1B40: a path with `audio_cat` returns before `SetEventReverbInstance` (0x005C1B9A), so
-    /// the authored sends are kept even where the dry byte (+0xCC) is set or a group holds the event's preset.
+    /// `ApplyReverbInstance` 0x005C1B40: a path with `audio_cat` returns before `SetEventReverbInstance` (0x005C1B9A),
+    /// so the authored sends are kept even where the dry byte (+0xCC) is set or a group holds the event's preset.
     #[test]
     fn apply_reverb_instance_keeps_an_audio_cat_events_sends_over_dry_and_preset() {
         let g = abc();
@@ -924,8 +929,8 @@ mod tests {
         assert_eq!(reverb_send("audio/cat/x", "", false, &g), ReverbSend::Instance(0));
     }
 
-    /// `FindReverbChannelGroupIndex` (0x005C18C0) takes the first group holding the name: a preset on groups 2 and 3 sends to
-    /// instance 1 only.
+    /// `FindReverbChannelGroupIndex` (0x005C18C0) takes the first group holding the name: a preset on groups 2 and 3
+    /// sends to instance 1 only.
     #[test]
     fn set_event_reverb_instance_takes_the_first_group_holding_the_preset() {
         let mut g = ReverbGroups::default();

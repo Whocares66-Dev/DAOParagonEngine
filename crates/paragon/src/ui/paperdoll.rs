@@ -1,39 +1,41 @@
 //! The paperdoll of the book's screens (issue #19): the figure of the selected party member in the left page of the
-//! inventory and the character record, which the game draws behind the movie's window (GUIPaperdoll in mode 0, lib-agent-2's
-//! reading in DAOLib dev/GUI.md and the note cgstage-scene: its own scene, `SceneCamera`, the rig `el_lr_new_day2` and the
-//! probe `el_lp_outside_day`, the portrait renderer's).
+//! inventory and the character record, which the game draws behind the movie's window (GUIPaperdoll in mode 0,
+//! lib-agent-2's reading in DAOLib dev/GUI.md and the note cgstage-scene: its own scene, `SceneCamera`, the rig
+//! `el_lr_new_day2` and the probe `el_lp_outside_day`, the portrait renderer's).
 //!
-//! How the engine shows it (read in the exe, #189): the paperdoll's scene renders into a texture of its own, which the page's
-//! movie draws as one of its pictures. When the paperdoll is given its movie (0x007BC600) it asks the movie for a target in
-//! place of its picture named `paperdoll` (0x0051A5D0: the movie's image resource of that name is looked up, a render target
-//! named `paperdoll<n>` is made, and the resource is given that texture at the picture's own size); Setup (0x007BB890, mode
-//! 0) makes the scene's renderer over that target (0x0045AE70). So the figure is drawn at the picture's depth in the page's
-//! movie: what the movie draws over the picture is over the figure, and the movies after the page's (the tooltips) are over
-//! it too.
+//! How the engine shows it (read in the exe, #189): the paperdoll's scene renders into a texture of its own, which the
+//! page's movie draws as one of its pictures. When the paperdoll is given its movie (0x007BC600) it asks the movie for
+//! a target in place of its picture named `paperdoll` (0x0051A5D0: the movie's image resource of that name is looked
+//! up, a render target named `paperdoll<n>` is made, and the resource is given that texture at the picture's own size);
+//! Setup (0x007BB890, mode
+//! 0) makes the scene's renderer over that target (0x0045AE70). So the figure is drawn at the picture's depth in the
+//! page's movie: what the movie draws over the picture is over the figure, and the movies after the page's (the
+//! tooltips) are over it too.
 //!
 //! Here as there: a copy of the member's figure (as the portraits' studio makes one, gui_portrait.rs: meshes, bones and
-//! materials, put 1000 m aside on a render layer of its own) is lit by the portrait's rig and seen by a camera into an image
-//! of the target's size, 270 by 459 (the paperdoll's +0x2D4 and +0x2D8, given its constructor 0x007BFE10 by the inventory's
-//! OnShow 0x00731280 and the record's 0x0073C1D0). The page's movie is given a texture of that size as its picture
-//! `paperdoll` when it is made (paragon-gui's `Gui::bind_bitmap`, the Ruffle fork's bitmap handle set from outside, #191),
-//! and the render world copies the image into it each frame (`copy_figure`): so the figure is drawn in the movie's own
-//! order, under the text over the window and the movies after it, on either render path. The camera looks at the figure
-//! from the front, turned by the turn buttons and a drag (the messages `Paperdoll.RotatePaperdoll*`, gui_stage.rs's
-//! `Stage::yaw`). The copy is made again whenever the figure is (an item equipped changes its meshes).
+//! materials, put 1000 m aside on a render layer of its own) is lit by the portrait's rig and seen by a camera into an
+//! image of the target's size, 270 by 459 (the paperdoll's +0x2D4 and +0x2D8, given its constructor 0x007BFE10 by the
+//! inventory's OnShow 0x00731280 and the record's 0x0073C1D0). The page's movie is given a texture of that size as its
+//! picture `paperdoll` when it is made (paragon-gui's `Gui::bind_bitmap`, the Ruffle fork's bitmap handle set from
+//! outside, #191), and the render world copies the image into it each frame (`copy_figure`): so the figure is drawn in
+//! the movie's own order, under the text over the window and the movies after it, on either render path. The camera
+//! looks at the figure from the front, turned by the turn buttons and a drag (the messages
+//! `Paperdoll.RotatePaperdoll*`, gui_stage.rs's `Stage::yaw`). The copy is made again whenever the figure is (an item
+//! equipped changes its meshes).
 //!
-//! The framing is `UpdateCamera`'s (0x007B38A0, preset 0, outside creation): a 40 degree view (0x00C0FD78), pitched down 10
-//! degrees (0x00C0FD80), the subject the appearance's `Height` times 1.1 (Shale's 2.1, appearance type 0xE's 3.8), the camera back
-//! by half of it over the tangent of half the view, times 1.1 (0x00C0FD64), from the point half the subject up ([`Framing`]). The
-//! backdrop is the renderer's clear colour, black (0, 0, 0, 1 given `SetClearColor` 0x004597B0 by `Setup`; as the running game
-//! shows it, in the inventory and the character record alike, #166).
+//! The framing is `UpdateCamera`'s (0x007B38A0, preset 0, outside creation): a 40 degree view (0x00C0FD78), pitched
+//! down 10 degrees (0x00C0FD80), the subject the appearance's `Height` times 1.1 (Shale's 2.1, appearance type 0xE's
+//! 3.8), the camera back by half of it over the tangent of half the view, times 1.1 (0x00C0FD64), from the point half
+//! the subject up ([`Framing`]). The backdrop is the renderer's clear colour, black (0, 0, 0, 1 given `SetClearColor`
+//! 0x004597B0 by `Setup`; as the running game shows it, in the inventory and the character record alike, #166).
 //!
 //! Character creation's paperdoll keeps a second one of this kind for the picture of its figure, the hero's
 //! `<folder>.jpg` (`UpdateCharGenScreenshot` 0x007C0190): `char_gen_screenshot`, which the creation stage runs.
 //!
-//! Inferred: the model box term of the distance, `GetWorldBoundingBoxCorners` 0x00543010 giving a character no extent (the figure
-//! fills 85% of the window in the running game's inventory, which the distance without the box gives); the texture of a movie made
-//! before the figure is drawn into it, and a page with no figure, show the camera's clear or nothing (the engine's target
-//! with nothing in it was not read).
+//! Inferred: the model box term of the distance, `GetWorldBoundingBoxCorners` 0x00543010 giving a character no extent
+//! (the figure fills 85% of the window in the running game's inventory, which the distance without the box gives); the
+//! texture of a movie made before the figure is drawn into it, and a page with no figure, show the camera's clear or
+//! nothing (what the engine's target shows with nothing in it has no decompile).
 
 use crate::render::material::character::DaoCharacter;
 use crate::ui::gui::SharedTree;
@@ -101,9 +103,9 @@ impl Plugin for PaperdollPlugin {
     }
 }
 
-/// The paperdoll's render target, which the page's movies are given as their picture `paperdoll` (gui.rs), shared by the
-/// main world and the render world: the texture (Rgba8Unorm, gamma as the movies' pictures are), and the camera's image
-/// copied into it while a page with a paperdoll is up.
+/// The paperdoll's render target, which the page's movies are given as their picture `paperdoll` (gui.rs), shared by
+/// the main world and the render world: the texture (Rgba8Unorm, gamma as the movies' pictures are), and the camera's
+/// image copied into it while a page with a paperdoll is up.
 #[derive(Resource, Clone, Default)]
 pub(crate) struct FigureTarget(Arc<Mutex<Target>>);
 
@@ -114,7 +116,8 @@ struct Target {
 }
 
 impl FigureTarget {
-    /// The texture, made on `device` the first time it is asked for (the one target serves both pages: one is up at a time).
+    /// The texture, made on `device` the first time it is asked for (the one target serves both pages: one is up at a
+    /// time).
     pub(crate) fn texture(&self, device: &wgpu::Device) -> wgpu::Texture {
         self.0
             .lock()
@@ -216,8 +219,8 @@ pub(crate) struct Figures<'w, 's> {
 }
 
 /// The page with a paperdoll up and the member it shows; the page's `OnShow` (the inventory's 0x00731280, the record's
-/// 0x0073C1D0) makes its paperdoll anew (0x007BFE10) as the page comes up, drawing the world's random numbers. The figure
-/// is [`paperdoll`]'s.
+/// 0x0073C1D0) makes its paperdoll anew (0x007BFE10) as the page comes up, drawing the world's random numbers. The
+/// figure is [`paperdoll`]'s.
 fn show_page(
     tree: Res<SharedTree>,
     mut view: ResMut<View>,
@@ -255,8 +258,9 @@ fn paperdoll(
 ) {
     let page = screen.is_some();
     if !page {
-        // No page with a paperdoll up: nothing is kept (the record's Close 0x0073BF30 deletes its paperdoll and its show 0x0073C1D0
-        // makes it anew; `UpdatePaperdoll` 0x0073BF60, the per-frame `GUIPaperdoll::Update`, is this system's frame).
+        // No page with a paperdoll up: nothing is kept (the record's Close 0x0073BF30 deletes its paperdoll and its
+        // show 0x0073C1D0 makes it anew; `UpdatePaperdoll` 0x0073BF60, the per-frame `GUIPaperdoll::Update`, is this
+        // system's frame).
         target.set_figure(None);
         if let Some(made) = view.made.take() {
             for e in [made.camera, made.light] {
@@ -390,8 +394,8 @@ fn paperdoll(
     let who = rules.get(member);
     let gender = paragon_core::world::creature::appearance::gender(rules.creature(member));
     let appearance = rules.model_state(member).map_or(0, |m| m.appearance);
-    // The height the member's appearance keeps (core's `appearance::height`: what its sizing stored); a member never sized
-    // reads its row's at its gender.
+    // The height the member's appearance keeps (core's `appearance::height`: what its sizing stored); a member never
+    // sized reads its row's at its gender.
     let stored = rules.creature(member).and_then(|c| c.appearance_height);
     let apr_height = stored.unwrap_or_else(|| {
         paragon_core::world::area::height_from_apr_base(
@@ -407,8 +411,8 @@ fn paperdoll(
     });
     let shale = who.is_some_and(|o| o.tag.eq_ignore_ascii_case(SHALE_TAG));
     let framing = framing(apr_height, shale, appearance == TYPE_E);
-    // The look point is half the subject up from the feet (`s_cameraHeightOffset` 0x00C38AF0 is 0 in the file); the camera is
-    // `distance` back from it along the look, which points down `PITCH_DEGREES` from the figure's front.
+    // The look point is half the subject up from the feet (`s_cameraHeightOffset` 0x00C38AF0 is 0 in the file); the
+    // camera is `distance` back from it along the look, which points down `PITCH_DEGREES` from the figure's front.
     let centre = origin + a.up * (framing.half + framing.offset);
     let back = a.direction * PITCH_DEGREES.to_radians().cos() - a.up * PITCH_DEGREES.to_radians().sin();
     let place = centre + back * framing.distance;
@@ -473,8 +477,9 @@ fn dress(
             commands.entity(d).insert(skin);
         }
     }
-    // The copy draws level 0 whatever the figure's band: `RefreshPaperCreature` gives its clone `SetUnavailableLevels(0xE)`
-    // (0x007B86B3, CALL 0x00695220 at 0x007B86BE), where the figure in the world shows the meshes of its band's level.
+    // The copy draws level 0 whatever the figure's band: `RefreshPaperCreature` gives its clone
+    // `SetUnavailableLevels(0xE)` (0x007B86B3, CALL 0x00695220 at 0x007B86BE), where the figure in the world shows the
+    // meshes of its band's level.
     let clone_level = lod_of_band_unavailable(None, CLONE_UNAVAILABLE_LEVELS); // CALL 0x00A5D5D5
     if let Some(lods) = parts.models.of(pair.root) {
         for (&own, &copied) in &of {
@@ -594,8 +599,8 @@ fn write_surface(padded: &[u8], path: &std::path::Path) {
 
 /// `GUIPaperdoll::UpdateCharGenScreenshot` (0x007C0190) in the app. Its callers are the creation screen's first
 /// appearance scene (0x00739D20) and the two commands that make the paper creature's figure and make it again
-/// (`CommandCreateCreature::Execute` 0x007C0BF0, `CommandApplyMorph::Execute` 0x007C1390): here it runs once each figure
-/// the stage makes is drawn. Core makes the screenshot paperdoll and puts its draw flag up; the app then
+/// (`CommandCreateCreature::Execute` 0x007C0BF0, `CommandApplyMorph::Execute` 0x007C1390): here it runs once each
+/// figure the stage makes is drawn. Core makes the screenshot paperdoll and puts its draw flag up; the app then
 /// - makes the paperdoll's renderer the first time: a target of [`CHAR_GEN_SCREENSHOT_SIZE`] cleared to
 ///   [`CHAR_GEN_SCREENSHOT_CLEAR_COLOR`] and the scene's camera where `UpdateCamera` puts it;
 /// - makes its paper creature again (`SetCreature` 0x007BC110): a copy of the stage's figure as it is drawn, at the
@@ -805,8 +810,9 @@ mod tests {
     use super::*;
 
     /// `GUIPaperdoll::BindToMovie` 0x007BC600 asks `GuiMovie::BindRenderTargetImage` 0x0051A5D0 for a target of the
-    /// paperdoll's size (+0x2D4, +0x2D8, 0x007BC667): the texture given the movie's picture is made that size. Checked on
-    /// the descriptor, not on a device: a software adapter made on a test thread beside others crashed the test binary.
+    /// paperdoll's size (+0x2D4, +0x2D8, 0x007BC667): the texture given the movie's picture is made that size. Checked
+    /// on the descriptor, not on a device: a software adapter made on a test thread beside others crashed the test
+    /// binary.
     #[test]
     fn bind_render_target_image_0x0051a5d0_makes_the_paperdolls_target_its_size() {
         let size = FigureTarget::descriptor().size;
@@ -814,15 +820,15 @@ mod tests {
         assert_eq!(size.depth_or_array_layers, 1);
     }
 
-    /// `GUIPaperdoll::BindToMovie` 0x007BC600 binds the movie's picture named `paperdoll` (the wide string at 0x00AECC9C,
-    /// pushed at 0x007BC659) as the render target.
+    /// `GUIPaperdoll::BindToMovie` 0x007BC600 binds the movie's picture named `paperdoll` (the wide string at
+    /// 0x00AECC9C, pushed at 0x007BC659) as the render target.
     #[test]
     fn bind_to_movie_0x007bc600_binds_the_picture_named_paperdoll() {
         assert_eq!(PICTURE, "paperdoll");
     }
 
-    /// `BindToMovie` 0x007BC600 with no movie gives `SetTextureHandle` 0x007BBF80 a null handle (0x007BC639, 0x007BC640):
-    /// what the paperdoll held is let go.
+    /// `BindToMovie` 0x007BC600 with no movie gives `SetTextureHandle` 0x007BBF80 a null handle (0x007BC639,
+    /// 0x007BC640): what the paperdoll held is let go.
     #[test]
     fn bind_to_movie_0x007bc600_with_no_movie_clears_the_paperdolls_texture() {
         let target = FigureTarget::default();
@@ -832,8 +838,8 @@ mod tests {
         assert!(target.0.lock().unwrap().texture.is_none());
     }
 
-    /// `BindToMovie` 0x007BC600 with a movie hands `SetTextureHandle` 0x007BBF80 the new target (0x007BC695), which replaces
-    /// the one held before.
+    /// `BindToMovie` 0x007BC600 with a movie hands `SetTextureHandle` 0x007BBF80 the new target (0x007BC695), which
+    /// replaces the one held before.
     #[test]
     fn bind_to_movie_0x007bc600_with_a_movie_replaces_the_held_texture() {
         let target = FigureTarget::default();

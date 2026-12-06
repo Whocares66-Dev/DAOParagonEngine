@@ -24,9 +24,9 @@ fn trimmed(s: &str) -> String {
 
 /// `AddInsManager::ToAddInRecord` (0x005F3AB0): the working entry made a record. The UID, the module, the title, the
 /// description, the rating and its description, the URL and the release date trimmed; the image trimmed, or
-/// [`DEFAULT_IMAGE`] where the item named none; the version, the game version and the publisher as they are; the type by
-/// `wcstol`; the priority, the switches as read. `release_date` is the item's date as `ParseReleaseDate` (0x004AA890)
-/// leaves it, read only for an item of a non-zero format (`ParseAddInItem` 0x005F65C0 calls it).
+/// [`DEFAULT_IMAGE`] where the item named none; the version, the game version and the publisher as they are; the type
+/// by `wcstol`; the priority, the switches as read. `release_date` is the item's date as `ParseReleaseDate`
+/// (0x004AA890) leaves it, read only for an item of a non-zero format (`ParseAddInItem` 0x005F65C0 calls it).
 pub fn to_add_in_record(item: &AddInItem, release_date: impl Fn(&str) -> Option<String>) -> AddInRecord {
     let date = if item.format != 0 {
         release_date(&item.release_date).unwrap_or_else(|| item.release_date.clone())
@@ -64,9 +64,9 @@ pub fn to_add_in_record(item: &AddInItem, release_date: impl Fn(&str) -> Option<
     }
 }
 
-/// `AddInsManager::FindAddInFolder` (0x005F0A90): the add-in's folder under the profile's `AddIns\` first, then under the
-/// install's: found with something in it in either, found empty, or in neither. A folder found empty in the profile's
-/// still has the install's looked at.
+/// `AddInsManager::FindAddInFolder` (0x005F0A90): the add-in's folder under the profile's `AddIns\` first, then under
+/// the install's: found with something in it in either, found empty, or in neither. A folder found empty in the
+/// profile's still has the install's looked at.
 pub fn find_add_in_folder(profile_add_ins: Option<&Path>, install_add_ins: &Path, uid: &str) -> AddInFolder {
     let mut found = AddInFolder::Missing;
     for root in profile_add_ins.into_iter().chain([install_add_ins]) {
@@ -82,10 +82,10 @@ pub fn find_add_in_folder(profile_add_ins: Option<&Path>, install_add_ins: &Path
     found
 }
 
-/// The add-in manager's records from an AddIns.xml's bytes (`LoadAddIns` 0x005FA760): each item read in `locale`, made a
-/// record with its date by `release_date`, kept or not by its completeness and its folder (`folder`), authorized where
-/// `authorized` says, and the load's end run with `has_resource` (core's `load_add_ins`). None where the file does not
-/// read as an add-in list.
+/// The add-in manager's records from an AddIns.xml's bytes (`LoadAddIns` 0x005FA760): each item read in `locale`, made
+/// a record with its date by `release_date`, kept or not by its completeness and its folder (`folder`), authorized
+/// where `authorized` says, and the load's end run with `has_resource` (core's `load_add_ins`). None where the file
+/// is not an add-in list.
 pub fn load_add_ins(
     xml: &[u8],
     locale: &str,
@@ -117,11 +117,11 @@ pub fn load_add_ins(
 }
 
 /// The add-in manager's records as `LoadAddIns` (0x005FA760) loads them at the start: the player's settings' AddIns.xml
-/// (the profile's `Settings\`, [`daolib_sys::profile_folder`]) in the game's language, each item's folder looked for under
-/// the profile's `AddIns\` and the install's (`EclipseGame` 0x0040F000's `ADDINS` and `BUILD_ADDINS`), authorized where the
-/// install reads the add-in whole (where the exe asks the offer manager's entitlements, Paragon asks the content manager),
-/// its release date made by `release_date`. None where there is no settings file or it does not parse, as the exe's load
-/// leaves the list empty.
+/// (the profile's `Settings\`, [`daolib_sys::profile_folder`]) in the game's language, each item's folder looked for
+/// under the profile's `AddIns\` and the install's (`EclipseGame` 0x0040F000's `ADDINS` and `BUILD_ADDINS`), authorized
+/// where the install reads the add-in whole (where the exe asks the offer manager's entitlements, Paragon asks the
+/// content manager), its release date made by `release_date`. None where there is no settings file or it does not
+/// parse, as the exe's load leaves the list empty.
 pub fn records(
     install: &daolib_sys::Index,
     game: &Path,

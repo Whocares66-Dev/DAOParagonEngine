@@ -67,8 +67,8 @@ const NORMAL: u32 = 3091;
 const CELLS: u32 = 3092;
 const HEIGHTS: u32 = 3093;
 const SECTOR_SIZE: u32 = 3094;
-/// The sector size where the struct has no field 3094 (AbstractSectorSize): `MapAbstraction::Load` (0x00A4A9F0) reads it
-/// by `ReadDword` with the default 0x10 it stores before the call (`mov dword ptr [esp+0x1c], 0x10` at 0x00A4AAA6).
+/// The sector size where the struct has no field 3094 (AbstractSectorSize): `MapAbstraction::Load` (0x00A4A9F0) reads
+/// it by `ReadDword` with the default 0x10 it stores before the call (`mov dword ptr [esp+0x1c], 0x10` at 0x00A4AAA6).
 const DEFAULT_SECTOR_SIZE: i32 = 16;
 const SECTORS: u32 = 3095;
 const MEMORY: u32 = 3096;

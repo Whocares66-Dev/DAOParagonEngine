@@ -88,9 +88,10 @@ fn a_placeables_first_placing_queues_spawn_once() {
     assert_eq!(spawns(&w), [p], "the one switched off never spawns");
 }
 
-/// Whenever the pick asks a placeable, the placeable shall answer pickable exactly when it is interactive and its rooms'
-/// state is in view; before its first update, the placeable's rooms' state shall be in view.
-/// [CCPlaceable::IsPickable 0x00750ED0: 0x00750ED7, 0x00750EDE, 0x00750EE4, 0x00750EE6; InitFields 0x0074EA90: 0x0074EFB2]
+/// Whenever the pick asks a placeable, the placeable shall answer pickable exactly when it is interactive and its
+/// rooms' state is in view; before its first update, the placeable's rooms' state shall be in view.
+/// [CCPlaceable::IsPickable 0x00750ED0: 0x00750ED7, 0x00750EDE, 0x00750EE4, 0x00750EE6; InitFields 0x0074EA90:
+/// 0x0074EFB2]
 #[test]
 fn a_placeable_is_pickable_interactive_and_in_view() {
     #[rustfmt::skip]

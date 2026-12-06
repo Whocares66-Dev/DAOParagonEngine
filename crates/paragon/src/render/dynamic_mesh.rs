@@ -2,11 +2,11 @@
 //! written over the vertex buffer they already have.
 //!
 //! The game fills such vertices into a dynamic vertex buffer made once and locked each frame: the particle pools' one
-//! buffer (`ParticleVertexPool`, its buffer at +0x24, unlocked through the driver's slot 0x15C by `Unlock` 0x00562500), a
-//! weapon trail's dynamic stream (+0x1B4). Bevy has no such buffer: a `Mesh` changed through `Assets::get_mut` is
-//! extracted again whole, its allocation freed and a new one made and filled (`allocate_and_free_meshes`), and every draw
-//! of it queued anew. Done to every emitter, splat, cloth and trail every frame, that was the render thread's largest
-//! cost (#400: about 6 ms of allocation, with the frame's bins and bind groups rebuilt).
+//! buffer (`ParticleVertexPool`, its buffer at +0x24, unlocked through the driver's slot 0x15C by `Unlock` 0x00562500),
+//! a weapon trail's dynamic stream (+0x1B4). Bevy has no such buffer: a `Mesh` changed through `Assets::get_mut` is
+//! extracted again whole, its allocation freed and a new one made and filled (`allocate_and_free_meshes`), and every
+//! draw of it queued anew. Done to every emitter, splat, cloth and trail every frame, that was the render thread's
+//! largest cost (#400: about 6 ms of allocation, with the frame's bins and bind groups rebuilt).
 //!
 //! Here a mesh whose vertex count, attributes and indices stay keeps its allocation: the asset is written without
 //! change detection, its vertices packed as Bevy lays them out, and the render world writes the bytes over the mesh's
@@ -37,8 +37,8 @@ pub(crate) struct VertexWrites(pub(crate) Vec<VertexWrite>);
 impl VertexWrites {
     /// A mesh's vertex attributes set, and its indices where given. In place (the asset unchanged to Bevy, the bytes
     /// recorded for the render world) when the mesh already holds every attribute in the same format, each value list
-    /// is its vertex count long, its vertex size keeps a buffer write's alignment, and the indices given are the ones it
-    /// has; else through the asset's change, and Bevy allocates it anew. Returns whether it was written in place.
+    /// is its vertex count long, its vertex size keeps a buffer write's alignment, and the indices given are the ones
+    /// it has; else through the asset's change, and Bevy allocates it anew. Returns whether it was written in place.
     pub(crate) fn write(
         &mut self,
         meshes: &mut Assets<Mesh>,
@@ -247,8 +247,8 @@ mod tests {
         assert_eq!(modified, 1);
     }
 
-    /// A mesh written in place and then given a new shape in the same frame is filled by its new allocation: the earlier
-    /// bytes are not written over it.
+    /// A mesh written in place and then given a new shape in the same frame is filled by its new allocation: the
+    /// earlier bytes are not written over it.
     #[test]
     fn a_new_shape_drops_the_frames_earlier_write() {
         let mut meshes = Assets::<Mesh>::default();

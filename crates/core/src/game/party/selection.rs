@@ -434,11 +434,11 @@ pub fn selection_filtered(world: &World, tables: &dyn Data, mask: i32) -> Vec<u3
 }
 
 /// Whether an object is in a room a member stands in (`CCParty::IsObjectInMemberRoom` 0x00637460, called by
-/// `CCPlaceable::IsWithinCameraRange` 0x0074CA20 alone): the rooms of `members` (`GatherMemberRooms` 0x00635FD0, none of
-/// -1; with its flag the exe first refreshes each member's room, the host's to do before asking), and the object's own
-/// room (+0x150) is one of them, or, for a placeable (the only class whose slot 0x24 `AsPlaceable` answers itself),
-/// either of its RoomIDs (+0x6A8, +0x6AC, [`crate::world::rooms::ROOM_1`] and `ROOM_2`), so a RoomID of -1 matches none.
-/// `room_of` is the host's room of an object (+0x150), none where it stands in none.
+/// `CCPlaceable::IsWithinCameraRange` 0x0074CA20 alone): the rooms of `members` (`GatherMemberRooms` 0x00635FD0, none
+/// of -1; with its flag the exe first refreshes each member's room, the host's to do before asking), and the object's
+/// own room (+0x150) is one of them, or, for a placeable (the only class whose slot 0x24 `AsPlaceable` answers itself),
+/// either of its RoomIDs (+0x6A8, +0x6AC, [`crate::world::rooms::ROOM_1`] and `ROOM_2`), so a RoomID of -1 matches
+/// none. `room_of` is the host's room of an object (+0x150), none where it stands in none.
 pub fn is_object_in_member_room(world: &World, members: &[u32], room_of: impl Fn(u32) -> Option<i32>, o: u32) -> bool {
     let rooms = crate::world::rooms::gather_member_rooms(members, &room_of);
     let ids = world.get(o).map_or([None, None], |_| {

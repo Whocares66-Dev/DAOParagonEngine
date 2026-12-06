@@ -6,15 +6,15 @@
 //! EnvAreaCutoffHeight (3129, the ChunkManager's +0x78) in a level of rooms (ChunkManager +0x7C = 2, the controller's
 //! +0x9D, 0x0067B860), else 5.5 m (0x0076FD30). As the answer changes, the game-mode controller's fade (0x00640250,
 //! +0xB0) runs to 0 (above) or 1 over 0.2 s (0x00C0E040), at once when the view is reset behind the leader
-//! (0x00770FF0), its value start + (end - start)(1 + sin(pi t - pi/2)) / 2 (0x005CC4D0, 0x005CBC90). The area's
-//! update (0x0068AF30) hands it to its world's cutoff (0x00538060 -> 0x004670C0), which holds it at 1 unless the
-//! system is on (its +0x4C, the level's EnvAreaCutoffSystemEnabled, 3134, read into ChunkManager +0x74 and defaulting to
-//! a level of rooms, copied at 0x005C9788) and gives it to every mesh node of the scene the cut-away test passes
-//! (0x00466F40 -> 0x00466930): its material's opacity set to it (Graphics::SetMaterialOpacity; a material without the
-//! parameter is switched to a blended one), and the node hidden at 0. The test is the mesh's +0x1C9 (its slot +0x8C,
-//! 0x0055B460), which the mesh takes from its blueprint's +0x1A8 (slot 0xA8, 0x0055B972), where the mesh loader keeps
-//! MMHMeshCutAway (6193, 0x00595058-0x00595069; the cut-away meshes are named MshFade_), core's MeshRef::cutAway here.
-//! A conversation or a cutscene shows the roofs while it lasts (0x006403F0).
+//! (0x00770FF0), its value start + (end - start)(1 + sin(pi t - pi/2)) / 2 (0x005CC4D0, 0x005CBC90). The area's update
+//! (0x0068AF30) hands it to its world's cutoff (0x00538060 -> 0x004670C0), which holds it at 1 unless the system is on
+//! (its +0x4C, the level's EnvAreaCutoffSystemEnabled, 3134, read into ChunkManager +0x74 and defaulting to a level of
+//! rooms, copied at 0x005C9788) and gives it to every mesh node of the scene the cut-away test passes (0x00466F40 ->
+//! 0x00466930): its material's opacity set to it (Graphics::SetMaterialOpacity; a material without the parameter is
+//! switched to a blended one), and the node hidden at 0. The test is the mesh's +0x1C9 (its slot +0x8C, 0x0055B460),
+//! which the mesh takes from its blueprint's +0x1A8 (slot 0xA8, 0x0055B972), where the mesh loader keeps MMHMeshCutAway
+//! (6193, 0x00595058-0x00595069; the cut-away meshes are named MshFade_), core's MeshRef::cutAway here. A conversation
+//! or a cutscene shows the roofs while it lasts (0x006403F0).
 //!
 //! The cutoff's value reaches more than the roofs. 0x004670C0 stores it in the global 0x00BF73FC before it looks at its
 //! own switch, so the SpeedTree draws see the roofs' fade in every level ([`SceneCutoff`]): below 1 the first forest's
@@ -27,11 +27,11 @@
 //!
 //! The emitters take it too: the visitor (0x00466F40) writes the scene's value (its +0x48, the one the meshes are
 //! given: 1 while the system is off) into the opacity (+0x4E0) of the emitter nodes (kinds 6 and 7 the sprite emitters,
-//! 0x13 the mesh emitter, 0x14 tested with them at 0x00466F9D, 0x16 the emitter group, which gives it to each of its emitters,
-//! `ObjectNodeEmitterGroup::SetEmitterCutoffOpacity` 0x0053D790) of an object whose flags have bit 8, which a room's
-//! placed model gets from its EnvModelCutAwayOverride (3109) of 2 (0x0053A510 -> Object slot 0x148, 0x00546650, which
-//! also sets every mesh of it cut away; 1 clears them all): the candles, fires, torches and sun beams placed in rooms
-//! (`emitter_cutoff_opacity`, render/vfx/emitter.rs, reading [`RoofFade`]'s `shown`).
+//! 0x13 the mesh emitter, 0x14 tested with them at 0x00466F9D, 0x16 the emitter group, which gives it to each of its
+//! emitters, `ObjectNodeEmitterGroup::SetEmitterCutoffOpacity` 0x0053D790) of an object whose flags have bit 8, which a
+//! room's placed model gets from its EnvModelCutAwayOverride (3109) of 2 (0x0053A510 -> Object slot 0x148, 0x00546650,
+//! which also sets every mesh of it cut away; 1 clears them all): the candles, fires, torches and sun beams placed in
+//! rooms (`emitter_cutoff_opacity`, render/vfx/emitter.rs, reading [`RoofFade`]'s `shown`).
 
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
@@ -91,8 +91,8 @@ impl Cutoff {
             .is_none_or(|(eye, focus)| self.above(eye.z - focus.z))
     }
 
-    /// The level's, from its layout (none: off). A chunked layout has no rooms (`CCObject::IsInChunkedArea` 0x00695150 is its
-    /// area's `IsChunkedLayout`, which is the layout's `chunked`).
+    /// The level's, from its layout (none: off). A chunked layout has no rooms (`CCObject::IsInChunkedArea` 0x00695150
+    /// is its area's `IsChunkedLayout`, which is the layout's `chunked`).
     pub fn of(layout: Option<&daolib_sys::LevelLayout>) -> Self {
         let Some(layout) = layout else { return Self::default() };
         let rooms = !layout.chunked;
@@ -113,8 +113,9 @@ impl Cutoff {
     }
 }
 
-/// The game-mode controller's roof fade, `paragon_core::game_modes::roof_fade::RoofFade`, as a resource. Its `shown` is the scene's
-/// cutoff (EclipseUmbraScene +0x48, 0x004670C0): what the cut-away meshes and the cut-away objects' emitters are given.
+/// The game-mode controller's roof fade, `paragon_core::game_modes::roof_fade::RoofFade`, as a resource. Its `shown` is
+/// the scene's cutoff (EclipseUmbraScene +0x48, 0x004670C0): what the cut-away meshes and the cut-away objects'
+/// emitters are given.
 #[derive(Resource, Default, Deref, DerefMut)]
 pub(crate) struct RoofFade(paragon_core::game_modes::roof_fade::RoofFade);
 
@@ -316,8 +317,8 @@ mod tests {
         view(world, OVER, false);
     }
 
-    /// The visitor's test (0x00466F40) is the mesh's cut-away byte as 0x0055B460 returns it: a mesh whose byte is set is
-    /// given the scene's cutoff; one whose byte is clear is passed by, whatever the cutoff.
+    /// The visitor's test (0x00466F40) is the mesh's cut-away byte as 0x0055B460 returns it: a mesh whose byte is set
+    /// is given the scene's cutoff; one whose byte is clear is passed by, whatever the cutoff.
     #[test]
     fn a_mesh_is_given_the_cutoff_exactly_when_its_cut_away_byte_is_set() {
         let mut world = world();
@@ -500,7 +501,8 @@ mod tests {
         }
     }
 
-    /// 0x004670D8: with the system off the scene's cutoff is 1 whatever it is given: the roof is neither faded nor hidden.
+    /// 0x004670D8: with the system off the scene's cutoff is 1 whatever it is given: the roof is neither faded nor
+    /// hidden.
     #[test]
     fn with_the_system_off_the_roofs_are_held_at_one() {
         let mut world = world();
@@ -555,8 +557,8 @@ mod tests {
         assert_eq!(drawn(&world, roof).0, 0.5);
     }
 
-    /// The emitters of a cut-away object take the value held (+0x48, through 0x00466F40): 1 while the system is off, the
-    /// fade's while it is on.
+    /// The emitters of a cut-away object take the value held (+0x48, through 0x00466F40): 1 while the system is off,
+    /// the fade's while it is on.
     #[test]
     fn cut_away_emitters_take_the_held_cutoff() {
         use paragon_core::rendering::emitter::emitter_cutoff_opacity;
@@ -585,8 +587,8 @@ mod tests {
         assert_eq!(drawn(&world, wall), (1.0, Draw::opaque()));
     }
 
-    /// 0x00466FA5: a node of any other kind (here one with no mesh material, as an emitter's or a light's) is passed by:
-    /// at 0 it is not hidden.
+    /// 0x00466FA5: a node of any other kind (here one with no mesh material, as an emitter's or a light's) is passed
+    /// by: at 0 it is not hidden.
     #[test]
     fn a_node_of_another_kind_is_passed_by_at_zero() {
         let mut world = world();
@@ -623,8 +625,8 @@ mod tests {
         assert_eq!(drawn(&world, roof), (1.0, Draw::opaque()));
     }
 
-    /// 0x0046696D-0x00466975: at 1 the roof is shown and nothing is done to its material, which keeps its last fade, still
-    /// blended (no End is called).
+    /// 0x0046696D-0x00466975: at 1 the roof is shown and nothing is done to its material, which keeps its last fade,
+    /// still blended (no End is called).
     #[test]
     fn a_roof_back_at_one_keeps_its_last_fade() {
         let mut world = world();

@@ -1,15 +1,16 @@
-//! The world's walk grids, by area (`Pathfinding::World`'s `AreaGridMap`): the one place a rule finds the grid of the area an
-//! object stands in, so a stamp is written inside the call that causes it and the next question in the same step reads it.
+//! The world's walk grids, by area (`Pathfinding::World`'s `AreaGridMap`): the one place a rule finds the grid of the
+//! area an object stands in, so a stamp is written inside the call that causes it and the next question in the same
+//! step reads it.
 //!
 //! What happens, in order:
 //! 1. An area's layout is read and its grid handed in with the install's placeable types ([`World::set_walk_grid`],
-//!    `AreaGridMap::AddAreaGrid` 0x00A48E30). Paragon reads the grid of the area shown alone, so the grid of the area left
-//!    goes ([`AreaGrids::insert`], `RemoveAreaGrid` 0x00A48730); the area's placeables then stamp what their own entries
-//!    and the areas' restore stamp in the exe ([`World::restore_walk_patches`]).
+//!    `AreaGridMap::AddAreaGrid` 0x00A48E30). Paragon reads the grid of the area shown alone, so the grid of the area
+//!    left goes ([`AreaGrids::insert`], `RemoveAreaGrid` 0x00A48730); the area's placeables then stamp what their own
+//!    entries and the areas' restore stamp in the exe ([`World::restore_walk_patches`]).
 //! 2. Every rule asks for the grid of an area, or of the area an object is in (`AreaGridMap::Find` 0x00A486A0: the
 //!    object's area id, +0x254), at the point it reads or writes it; an area with no grid answers none.
-//! 3. A stamp that the other readers of the grid copy (a placeable's patch, a trap's or an area effect's counter, a grid
-//!    handed in) moves the revision on ([`AreaGrids::revision`]); a creature's stamp and a search's lift do not.
+//! 3. A stamp that the other readers of the grid copy (a placeable's patch, a trap's or an area effect's counter, a
+//!    grid handed in) moves the revision on ([`AreaGrids::revision`]); a creature's stamp and a search's lift do not.
 //!
 //! The grids hold no saved state: a load reads the layout again and the objects stamp it again.
 
@@ -24,21 +25,21 @@ use std::sync::Arc;
 /// or rows: the `1.0f` it starts its answer with.
 pub const NO_GRID_CLEARANCE: f32 = 1.0;
 
-/// The pathfinder's mover (`Pathfinding::Pathfinder` +0xC4, the size, and +0xC0, the stamp class: the one pathfinder the
-/// pathfinding world holds), as the last search left it: `CCObject::RequestPath` (0x0073EA80) sets
-/// the creature's personal space and ghost flag (daodecomp `CCObjectPath.cpp:63-64`, after its answer-1 return) and
-/// `Pathfinding::World::StepPath` (0x00A467A0) the path's radius, the stamp radius, before each search slice. The straight
-/// walks asked outside a search (`Pathfinding::World::CanWalkStraight` 0x00A46710, `CanWalkStraightInArea` 0x00A46760)
-/// read it, whoever asks ([`World::can_walk_straight`]). The constructor (0x00A4E3A0) clears the class and leaves the
-/// size unwritten: 0 here before any search (inferred, #169).
+/// The pathfinder's mover (`Pathfinding::Pathfinder` +0xC4, the size, and +0xC0, the stamp class: the one pathfinder
+/// the pathfinding world holds), as the last search left it: `CCObject::RequestPath` (0x0073EA80) sets the creature's
+/// personal space and ghost flag (daodecomp `CCObjectPath.cpp:63-64`, after its answer-1 return) and
+/// `Pathfinding::World::StepPath` (0x00A467A0) the path's radius, the stamp radius, before each search slice. The
+/// straight walks asked outside a search (`Pathfinding::World::CanWalkStraight` 0x00A46710, `CanWalkStraightInArea`
+/// 0x00A46760) read it, whoever asks ([`World::can_walk_straight`]). The constructor (0x00A4E3A0) clears the class and
+/// leaves the size unwritten: 0 here before any search (inferred, #169).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PathfinderMover {
     pub size: f32,
     pub class: u8,
 }
 
-/// The walk grids of the areas whose layouts are read, by area id, and what the install says of the placeable types that
-/// stamp them.
+/// The walk grids of the areas whose layouts are read, by area id, and what the install says of the placeable types
+/// that stamp them.
 #[derive(Default)]
 pub struct AreaGrids {
     grids: BTreeMap<u32, WalkGrid>,
@@ -125,8 +126,8 @@ impl World {
 
     /// `Pathfinding::World::CanWalkStraight` (0x00A46710) and `CanWalkStraightInArea` (0x00A46760): the straight walk
     /// ([`WalkGrid::straight_walk`]) on the grid of `area` (`AreaGridMap::Find` 0x00A486A0; none answers false,
-    /// 0x00A46728-0x00A4674E, 0x00A46771-0x00A46799) with the two flags as passed, for the pathfinder's mover as the last
-    /// search left it ([`PathfinderMover`]), not the asker's.
+    /// 0x00A46728-0x00A4674E, 0x00A46771-0x00A46799) with the two flags as passed, for the pathfinder's mover as the
+    /// last search left it ([`PathfinderMover`]), not the asker's.
     pub fn can_walk_straight(&self, area: u32, from: Vec3, to: Vec3, flag_a: bool, ignore_counter: bool) -> bool {
         let m = self.walk_grids.mover;
         self.walk_grids
@@ -174,8 +175,9 @@ impl World {
     }
 
     /// `area`'s layout read: its grid in place of the area left's, with the install's placeable `types`
-    /// (`AreaGridMap::AddAreaGrid` 0x00A48E30). The objects already in the area, placeables and stationary areas of effect, stamp it as the exe's did into a grid that
-    /// was there from the area's load on ([`World::restore_walk_patches`]): a grid read again starts with no stamp.
+    /// (`AreaGridMap::AddAreaGrid` 0x00A48E30). The objects already in the area, placeables and stationary areas of
+    /// effect, stamp it as the exe's did into a grid that was there from the area's load on
+    /// ([`World::restore_walk_patches`]): a grid read again starts with no stamp.
     pub fn set_walk_grid(&mut self, area: u32, grid: WalkGrid, types: Arc<dyn PlaceableTypes>) {
         self.walk_grids.insert(area, grid, types);
         self.restore_walk_patches(area);
@@ -205,8 +207,8 @@ mod tests {
     }
 
     /// A search that draws from both is handed the grid of the area its object is in beside the scripts' streams, and
-    /// what it draws is drawn from the world's streams: the next draw after the call follows the call's. An object in an
-    /// area with no grid is handed none, the streams still.
+    /// what it draws is drawn from the world's streams: the next draw after the call follows the call's. An object in
+    /// an area with no grid is handed none, the streams still.
     #[test]
     fn a_search_has_its_areas_grid_beside_the_streams_and_its_draws_stay_drawn() {
         const CELLS: usize = 4;
@@ -251,8 +253,8 @@ mod tests {
     }
 
     /// When a walk line's segment is cast in an area, the area shall give it its grid's clearance as the climb, and 1.0
-    /// where it has no grid or one of no columns or rows. [GetGridClearance 0x0067C950 -> World::GetClearance 0x00A46830:
-    /// `result = 1.0f`, the grid's +0x34 only where its columns and rows are above 0]
+    /// where it has no grid or one of no columns or rows. [GetGridClearance 0x0067C950 -> World::GetClearance
+    /// 0x00A46830: `result = 1.0f`, the grid's +0x34 only where its columns and rows are above 0]
     #[test]
     fn an_areas_clearance_is_its_grids_and_1_with_none() {
         /// Fixture: the clearance the layout writes.

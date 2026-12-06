@@ -2,10 +2,11 @@
 //! the navbar's button and the key (`ToggleFullScreenGUIMessage Tactics`) over the selected character.
 //!
 //! The screen's rules are core's (`paragon_core::ai::tactics::screen`); this file carries the movie's calls to them
-//! while the world is lent to the movies (the movies run inside `drive`, as the engine's `Messages::Send` and fscommands
-//! run inside the ActionScript call): its messages and attribute writes land in the creature's own tactics at once, its
-//! questions are answered from the world, and the selected member's view in the interface tree is taken again after a
-//! change so the movie reads back what it wrote. Also here, what needs the install: an item template's name and icon.
+//! while the world is lent to the movies (the movies run inside `drive`, as the engine's `Messages::Send` and
+//! fscommands run inside the ActionScript call): its messages and attribute writes land in the creature's own tactics
+//! at once, its questions are answered from the world, and the selected member's view in the interface tree is taken
+//! again after a change so the movie reads back what it wrote. Also here, what needs the install: an item template's
+//! name and icon.
 
 use paragon_core::ai::tactics::party_tactics::PartyTactics;
 use paragon_core::ai::tactics::screen::{self, TOKEN};
@@ -27,8 +28,8 @@ fn refresh_view(tree: &mut Tree, world: &paragon_core::world::World) {
     }
 }
 
-/// The screen's messages (`<TOKEN>.<name> <args>`), handled on the selected creature's tactics in the world. True where it
-/// was one of the six.
+/// The screen's messages (`<TOKEN>.<name> <args>`), handled on the selected creature's tactics in the world. True where
+/// it was one of the six.
 pub(crate) fn message(
     message: &str,
     tree: &crate::ui::gui::SharedTree,
@@ -56,8 +57,8 @@ pub(crate) fn message(
     handled
 }
 
-/// The movie's `SetValue` of a path below the tactics' token, written into the selected creature's tactics in the world.
-/// True where the path was one of them.
+/// The movie's `SetValue` of a path below the tactics' token, written into the selected creature's tactics in the
+/// world. True where the path was one of them.
 pub(crate) fn set_value(tree: &mut Tree, world: &mut paragon_core::world::World, path: &str, value: &str) -> bool {
     let Some(rest) = path.strip_prefix(TOKEN).and_then(|r| r.strip_prefix('.')) else {
         return false;

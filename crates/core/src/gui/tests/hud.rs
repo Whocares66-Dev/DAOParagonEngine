@@ -41,9 +41,9 @@ fn the_hud_follows_the_mode_and_the_panels() {
     assert_eq!(views::hud_on_mode(GameMode::Dialog, false, false, 0), views::Hud::Down);
 }
 
-/// `SwitchMode` (0x00641D30) tells the GUI system at the switch, after the enter: a load's mode closes the HUD before its
-/// first event, so a status line the loading mode's POSTLOADEXIT sends (area_core's area name) is lost, as the exe's
-/// `FindMovie` (0x0063C26E) finds no floaty layer; back in explore the HUD is up and a line is shown.
+/// `SwitchMode` (0x00641D30) tells the GUI system at the switch, after the enter: a load's mode closes the HUD before
+/// its first event, so a status line the loading mode's POSTLOADEXIT sends (area_core's area name) is lost, as the
+/// exe's `FindMovie` (0x0063C26E) finds no floaty layer; back in explore the HUD is up and a line is shown.
 #[test]
 fn the_switch_closes_the_hud_before_the_new_modes_events() {
     let mut world = World::default();
@@ -96,8 +96,9 @@ fn display_status_message_0x006623e0_sends_the_text_and_colour_as_popped() {
     );
 }
 
-/// DISPLAYSTATUSMESSAGE 0x006623E0: a first cell that is no string fails the command (-639, 0x0066244C) before the layer is
-/// called; a second cell that is no int fails it too (-639, the JZ at 0x00662465) and the popped message is not sent.
+/// DISPLAYSTATUSMESSAGE 0x006623E0: a first cell that is no string fails the command (-639, 0x0066244C) before the
+/// layer is called; a second cell that is no int fails it too (-639, the JZ at 0x00662465) and the popped message is
+/// not sent.
 #[test]
 fn display_status_message_0x006623e0_a_cell_of_the_wrong_kind_fails() {
     let mut world = World::default();
@@ -121,9 +122,10 @@ fn display_status_message_0x006623e0_pushes_nothing() {
     assert_eq!(run_status(&mut world, status_call(s("b"), int(1))).unwrap(), []);
 }
 
-/// area_core's POSTLOADEXIT (event 39) shows the area's name by DisplayStatusMessage (0x006623E0) while the loading mode has
-/// closed the HUD (`CloseHud` 0x00606CF0): `GUIFloatyLayer::DisplayStatusMessage` (0x0063C260) finds no floaty movie and the
-/// line is lost, never shown when the HUD comes back. With the HUD up, or only hidden, the line goes to the layer.
+/// area_core's POSTLOADEXIT (event 39) shows the area's name by DisplayStatusMessage (0x006623E0) while the loading
+/// mode has closed the HUD (`CloseHud` 0x00606CF0): `GUIFloatyLayer::DisplayStatusMessage` (0x0063C260) finds no floaty
+/// movie and the line is lost, never shown when the HUD comes back. With the HUD up, or only hidden, the line goes to
+/// the layer.
 #[test]
 fn a_status_line_is_lost_while_the_hud_is_closed() {
     use crate::gui::FloatyRequest;
@@ -149,7 +151,8 @@ fn a_status_line_is_lost_while_the_hud_is_closed() {
             colour: WHITE as u32,
         }]
     );
-    // BeginTargeting's "Target Required" (0x0070BA30) goes the same way: refused either way, shown only with the HUD up.
+    // BeginTargeting's "Target Required" (0x0070BA30) goes the same way: refused either way, shown only with the HUD
+    // up.
     let mut ui = Interface {
         target_required: true,
         hud_closed: true,
@@ -162,9 +165,9 @@ fn a_status_line_is_lost_while_the_hud_is_closed() {
     assert_eq!(ui.floaties.len(), 1);
 }
 
-/// `GUIFloatyLayer::DisplayStatusMessage` (0x0063C260) with the movie found: one call of two arguments, the text as given
-/// and then the colour (PUSH 0x2 at 0x0063C2B6). The Escape menu's `HideHud` (0x00606D50) keeps the movies, so a line
-/// shown under it still goes through.
+/// `GUIFloatyLayer::DisplayStatusMessage` (0x0063C260) with the movie found: one call of two arguments, the text as
+/// given and then the colour (PUSH 0x2 at 0x0063C2B6). The Escape menu's `HideHud` (0x00606D50) keeps the movies, so a
+/// line shown under it still goes through.
 #[test]
 fn a_status_line_is_one_call_of_its_text_and_colour() {
     use crate::gui::FloatyRequest;
@@ -268,9 +271,9 @@ fn tint(world: &World) -> (bool, Option<f32>) {
     (effect.enabled(), effect.float("Amount"))
 }
 
-/// `FB_SETEFFECTRESOURCE` (0x00651880): the effect's name, the resource's name, then the float popped, and the value set
-/// before the command returns; a pop that fails (StackPopString 0x00A2F4C0, StackPopFloat 0x00A2F410) fails the command
-/// with -639 (0x006518FE), nothing set.
+/// `FB_SETEFFECTRESOURCE` (0x00651880): the effect's name, the resource's name, then the float popped, and the value
+/// set before the command returns; a pop that fails (StackPopString 0x00A2F4C0, StackPopFloat 0x00A2F410) fails the
+/// command with -639 (0x006518FE), nothing set.
 #[test]
 fn fb_set_effect_resource_0x00651880_pops_effect_resource_then_value() {
     let mut world = world_with_a_tint();
@@ -294,9 +297,9 @@ fn run_fb_set_effect_enabled(world: &mut World, pushed: Vec<Op>) -> Result<Vec<V
     call(world, pushed, FB_SET_EFFECT_ENABLED, 2)
 }
 
-/// `FB_SETEFFECTENABLED` (0x006519B0): the effect's name popped first (StackPopString, CALL 0x00A2F4C0 at 0x006519FA), then
-/// the int (StackPopInteger, CALL 0x00A2F3C0 at 0x00651A26); any non-zero is on (`CMP` / `SETNZ` at 0x00651A47..0x00651A4C),
-/// 0 off, switched before the command returns.
+/// `FB_SETEFFECTENABLED` (0x006519B0): the effect's name popped first (StackPopString, CALL 0x00A2F4C0 at 0x006519FA),
+/// then the int (StackPopInteger, CALL 0x00A2F3C0 at 0x00651A26); any non-zero is on (`CMP` / `SETNZ` at
+/// 0x00651A47..0x00651A4C), 0 off, switched before the command returns.
 #[test]
 fn fb_set_effect_enabled_0x006519b0_pops_the_effect_then_the_flag() {
     let mut world = world_with_a_tint();
@@ -306,8 +309,8 @@ fn fb_set_effect_enabled_0x006519b0_pops_the_effect_then_the_flag() {
     }
 }
 
-/// A name that is no string (`JNZ` at 0x00651A01, 0x00651A14), or a flag that is no int (`JZ` at 0x00651A2D to 0x00651A03),
-/// fails the command with -639; nothing is switched.
+/// A name that is no string (`JNZ` at 0x00651A01, 0x00651A14), or a flag that is no int (`JZ` at 0x00651A2D to
+/// 0x00651A03), fails the command with -639; nothing is switched.
 #[test]
 fn fb_set_effect_enabled_0x006519b0_fails_on_a_cell_of_the_wrong_kind() {
     for pushed in [
@@ -322,8 +325,8 @@ fn fb_set_effect_enabled_0x006519b0_fails_on_a_cell_of_the_wrong_kind() {
     }
 }
 
-/// With both pops taken the command answers 0 (`XOR EAX,EAX` at 0x00651A68) and pushes nothing, whatever the effects hold:
-/// the world here has no current list, and a name not found (0x00651A37, 0x00651A45) is passed over.
+/// With both pops taken the command answers 0 (`XOR EAX,EAX` at 0x00651A68) and pushes nothing, whatever the effects
+/// hold: the world here has no current list, and a name not found (0x00651A37, 0x00651A45) is passed over.
 #[test]
 fn fb_set_effect_enabled_0x006519b0_answers_zero_and_pushes_nothing() {
     let mut world = World::default();
@@ -338,8 +341,8 @@ fn floaty_icon_call(creature: Op, icon: Op) -> Vec<Op> {
 
 /// SHOWFLOATYICON 0x00662DB0: a creature's icon asked of the layer with the name as given (ShowFloatyIcon 0x0063FCF0,
 /// called at 0x00662E64), case and spaces kept. It pops the object first (0x00662E02) and the name second (0x00662E26):
-/// the arguments swapped fail at the object's pop. It passes an empty name to the layer as any other (no test of the name
-/// before 0x00662E64): the layer's call is what removes the creature's icon.
+/// the arguments swapped fail at the object's pop. It passes an empty name to the layer as any other (no test of the
+/// name before 0x00662E64): the layer's call is what removes the creature's icon.
 #[test]
 fn show_floaty_icon_0x00662db0_asks_the_layer_for_a_creature_s_icon_as_named() {
     use crate::gui::FloatyRequest;
@@ -425,8 +428,8 @@ fn show_floaty_icon_0x00662db0_pushes_nothing() {
     }
 }
 
-/// #356: ShowFloatyIcon (0x00662DB0) asks the layer for a creature's icon only; DisplayStatusMessage (0x006623E0) for the
-/// status line; SignalDamage (0x00662310) for the arrow, damager first, only between two creatures.
+/// #356: ShowFloatyIcon (0x00662DB0) asks the layer for a creature's icon only; DisplayStatusMessage (0x006623E0) for
+/// the status line; SignalDamage (0x00662310) for the arrow, damager first, only between two creatures.
 #[test]
 fn floaty_requests_queue_for_the_layer() {
     use crate::gui::FloatyRequest;
@@ -507,9 +510,9 @@ fn floaty_args(object: u32, text: &str, style: i32, colour: i32, duration: f32) 
 }
 
 /// The message's constructor (0x0064F5D0) stores each argument as given, none swapped (0x0064F617-0x0064F631): the
-/// object (+0x4), a placeable's id as well as a creature's, at 0x0064F617; the text (+0x8) unaltered at 0x0064F61A, case,
-/// spaces and the empty string kept; the style (+0x24) at 0x0064F631 with no range test, one past the five styles and a
-/// negative one kept; the colour's 32 bits (+0x28) at 0x0064F62E, the high byte kept; the duration (+0x2C) at
+/// object (+0x4), a placeable's id as well as a creature's, at 0x0064F617; the text (+0x8) unaltered at 0x0064F61A,
+/// case, spaces and the empty string kept; the style (+0x24) at 0x0064F631 with no range test, one past the five styles
+/// and a negative one kept; the colour's 32 bits (+0x28) at 0x0064F62E, the high byte kept; the duration (+0x2C) at
 /// 0x0064F61F/0x0064F627, zero and negative kept; and distinct values come out where given.
 #[test]
 fn display_floaty_message_stores_each_argument_as_given() {
@@ -556,7 +559,8 @@ fn display_floaty_message_stores_each_argument_as_given() {
 }
 
 /// `ScriptCommand::DISPLAYFLOATYMESSAGE` (0x00662180): a call of 4 arguments pops no duration (`CMP argc,4 / JLE` at
-/// 0x00662258) and sends 0.0 (`FLDZ` 0x006621C0); the value under its arguments stays on the stack, and nothing is pushed.
+/// 0x00662258) and sends 0.0 (`FLDZ` 0x006621C0); the value under its arguments stays on the stack, and nothing is
+/// pushed.
 #[test]
 fn display_floaty_message_0x00662180_four_arguments_take_a_duration_of_zero() {
     use crate::gui::FloatyRequest;
@@ -591,8 +595,8 @@ fn display_floaty_message_0x00662180_four_arguments_take_a_duration_of_zero() {
     );
 }
 
-/// 0x00662180 pushes nothing: a full call of 5 leaves only what lay under its arguments (the return at 0x006622EB is the
-/// command's, not the script's).
+/// 0x00662180 pushes nothing: a full call of 5 leaves only what lay under its arguments (the return at 0x006622EB is
+/// the command's, not the script's).
 #[test]
 fn display_floaty_message_0x00662180_pushes_nothing() {
     let mut world = World::default();

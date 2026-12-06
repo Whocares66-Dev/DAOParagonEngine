@@ -1,7 +1,7 @@
 //! What an FMOD event plays, as read from the projects (DAOLib dev/AUDIO.md, section 2, and dev/PARAGON_AUDIO.md, "The
 //! answers"): which of a layer's instances its parameter's value takes, how an instance repeats, which entry of a
-//! definition is played next, and the orders an event's parameters carry. FMOD's own code is closed: these are the host's
-//! rules for the files' fields, over plain values the host reads from a project.
+//! definition is played next, and the orders an event's parameters carry. FMOD's own code is closed: these are the
+//! host's rules for the files' fields, over plain values the host reads from a project.
 
 /// FMOD_MODE's 3-D bit (`FMOD_3D`): the event is heard from a place, else as it is.
 pub const MODE_3D: u32 = 0x10;
@@ -10,9 +10,9 @@ pub const MODE_3D: u32 = 0x10;
 /// property 19 for 0x40000): the position is an offset from the listener.
 pub const MODE_HEAD_RELATIVE: u32 = 0x0004_0000;
 
-/// FMOD_MODE's custom rolloff bit (`FMOD_3D_CUSTOMROLLOFF`): the event rolls off along its own curve out to its farthest
-/// distance; any other kind (log, linear) by the usual law from the nearest, which fades but does not end (DAOLib
-/// dev/AUDIO.md, "VO is 3-D at its speaker").
+/// FMOD_MODE's custom rolloff bit (`FMOD_3D_CUSTOMROLLOFF`): the event rolls off along its own curve out to its
+/// farthest distance; any other kind (log, linear) by the usual law from the nearest, which fades but does not end
+/// (DAOLib dev/AUDIO.md, "VO is 3-D at its speaker").
 pub const MODE_CUSTOM_ROLLOFF: u32 = 0x0400_0000;
 
 /// The least distance an event out of earshot is judged against, metres: a reach below it is taken as it.
@@ -27,9 +27,9 @@ const LEAST_RANGE: f32 = 1e-6;
 /// The least distance along x two of an envelope's points are taken to be apart when a value between them is asked.
 const LEAST_SPAN: f32 = 1e-9;
 
-/// The play mode of a sound definition whose entry the game chooses ("programmer selected"): the VO projects' templates'
-/// definitions, their property set 0 (DAOLib dev/AUDIO.md, "VO as the engine plays it"; the value read from the files, its
-/// meaning from the select-index callback 0x005BF000 the template's content registers).
+/// The play mode of a sound definition whose entry the game chooses ("programmer selected"): the VO projects'
+/// templates' definitions, their property set 0 (DAOLib dev/AUDIO.md, "VO as the engine plays it"; the value read from
+/// the files, its meaning from the select-index callback 0x005BF000 the template's content registers).
 pub const PROGRAMMER_SELECTED: u32 = 5;
 
 /// How often a random entry is drawn again where the play mode forbids the last one, before the first is taken.
@@ -51,8 +51,8 @@ pub enum Repeat {
 impl Repeat {
     /// How an instance repeats (lib-agent, read in fmod_event.dll and BioWare's FMOD notes): a simple event plays once;
     /// the instance's loop mode (`mode`) is 0 for a loop cut off at its stop, 2 for a loop that plays to its end at its
-    /// stop (not told apart here), and 1 for a one-shot, the only mode that spawns: its `loop_mode` of 1 chains the next
-    /// spawn without a gap (the main music's seamless loop), else it starts the definition's waves again at random
+    /// stop (not told apart here), and 1 for a one-shot, the only mode that spawns: its `loop_mode` of 1 chains the
+    /// next spawn without a gap (the main music's seamless loop), else it starts the definition's waves again at random
     /// between the definition's spawn times whenever the most is above 1 (a one-shot spawning between 1 and 1 ms plays
     /// once in the game: jowan_mage, mage_end, beraht).
     pub fn of(simple: bool, mode: u32, loop_mode: u32, spawn_min: u32, spawn_max: u32) -> Self {
@@ -77,13 +77,13 @@ impl Repeat {
     }
 }
 
-/// The entry of a sound definition to play, its index among `weights` (each entry's weight, 0 counted as 1): by the play
-/// mode (0 sequential, 1 random, 2 random no repeat, 3 sequential no repeat) the next after `last`, or one drawn by weight
-/// (`rand` in [0, 1)), not `last` where the mode says so and there is a choice. A [`PROGRAMMER_SELECTED`] definition plays
-/// the entry the event's content chose, `selected` (a template's line, `SetSoundDefIndex` 0x005BEFA0, handed to FMOD by
-/// the callback 0x005BF000 for every such definition of the event), none where it has no such entry (no list of the
-/// game's is longer than its definition: DAOLib's census over the 1,378 VO projects); with no line chosen it is drawn as
-/// mode 1. None for no entries.
+/// The entry of a sound definition to play, its index among `weights` (each entry's weight, 0 counted as 1): by the
+/// play mode (0 sequential, 1 random, 2 random no repeat, 3 sequential no repeat) the next after `last`, or one drawn
+/// by weight (`rand` in [0, 1)), not `last` where the mode says so and there is a choice. A [`PROGRAMMER_SELECTED`]
+/// definition plays the entry the event's content chose, `selected` (a template's line, `SetSoundDefIndex` 0x005BEFA0,
+/// handed to FMOD by the callback 0x005BF000 for every such definition of the event), none where it has no such entry
+/// (no list of the game's is longer than its definition: DAOLib's census over the 1,378 VO projects); with no line
+/// chosen it is drawn as mode 1. None for no entries.
 pub fn pick_entry(
     play_mode: u32,
     weights: &[u32],
@@ -178,15 +178,15 @@ pub fn max_distance(mode: u32, max_distance: f32) -> f32 {
     }
 }
 
-/// Whether an event heard from a place is not started for its distance: beyond its reach, a reach under a metre taken as
-/// one. The host's bound in place of FMOD's virtual voices: an event out of earshot is not played at all.
+/// Whether an event heard from a place is not started for its distance: beyond its reach, a reach under a metre taken
+/// as one. The host's bound in place of FMOD's virtual voices: an event out of earshot is not played at all.
 pub fn out_of_earshot(distance: f32, reach: f32) -> bool {
     distance > reach.max(LEAST_REACH)
 }
 
-/// A `#music:` order of an event's parameters (DAOLib dev/AUDIO.md, "Music" section 6; `ParseEventParameters` 0x005B9750
-/// parses them as the instance is made, 0x005BAC80 gives the track to the controller's PlayTrack, 0x005B70C0, as it
-/// starts).
+/// A `#music:` order of an event's parameters (DAOLib dev/AUDIO.md, "Music" section 6; `ParseEventParameters`
+/// 0x005B9750 parses them as the instance is made, 0x005BAC80 gives the track to the controller's PlayTrack,
+/// 0x005B70C0, as it starts).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MusicOrder {
     pub track: String,
@@ -196,17 +196,19 @@ pub struct MusicOrder {
     pub delay: f32,
 }
 
-/// The order a parameter's name carries, none for a name that is no `#music:` order, as `ParseEventParameters` (0x005B9750)
-/// reads `#music:<track>[,<n>[,<ms>]]` onto the instance; `delay` is the instance's delay (+0xB8) before it.
+/// The order a parameter's name carries, none for a name that is no `#music:` order, as `ParseEventParameters`
+/// (0x005B9750) reads `#music:<track>[,<n>[,<ms>]]` onto the instance; `delay` is the instance's delay (+0xB8) before
+/// it.
 ///
-/// The first comma's place in the order's rest ([`crate::audio::mixer::order_rest`]) is found before the rest's spaces are removed
-/// (0x005B9D90, then `ReplaceAll` at 0x005B9DDA), and the track (+0x98) is as many characters of the spaceless rest
-/// (`Left` at 0x005B9E14; all of it where there is no comma, `Left` 0x004C30F0 clamping -1 to the length), so a space before the
-/// comma keeps as many characters past it. The hand-back to `main` (+0xB4) is cleared (0x005B9E51) and, past the first comma
-/// of the spaceless rest, set where the number there (`ForScript_StringToInt` 0x004C0950, [`crate::scripting::strings::wcstol`]) is 1 or more
-/// (`JLE` at 0x005B9EBD) and the track is neither `combat` nor `main` (`FUN_004c0e50`, a case-sensitive not-equal, at
-/// 0x005B9EE1 and 0x005B9F15). Past the next comma the number there (`ForScript_StringToFloat`, [`crate::scripting::strings::wcstod_f32`]) times
-/// 0.001 (0x00AE7118) is the delay in seconds; with no comma there the delay is left as it was (0x005B9F87).
+/// The first comma's place in the order's rest ([`crate::audio::mixer::order_rest`]) is found before the rest's spaces
+/// are removed (0x005B9D90, then `ReplaceAll` at 0x005B9DDA), and the track (+0x98) is as many characters of the
+/// spaceless rest (`Left` at 0x005B9E14; all of it where there is no comma, `Left` 0x004C30F0 clamping -1 to the
+/// length), so a space before the comma keeps as many characters past it. The hand-back to `main` (+0xB4) is cleared
+/// (0x005B9E51) and, past the first comma of the spaceless rest, set where the number there (`ForScript_StringToInt`
+/// 0x004C0950, [`crate::scripting::strings::wcstol`]) is 1 or more (`JLE` at 0x005B9EBD) and the track is neither
+/// `combat` nor `main` (`FUN_004c0e50`, a case-sensitive not-equal, at 0x005B9EE1 and 0x005B9F15). Past the next comma
+/// the number there (`ForScript_StringToFloat`, [`crate::scripting::strings::wcstod_f32`]) times 0.001 (0x00AE7118) is
+/// the delay in seconds; with no comma there the delay is left as it was (0x005B9F87).
 pub fn parse_music_order(name: &str, delay: f32) -> Option<MusicOrder> {
     let rest = crate::audio::mixer::order_rest(name, crate::audio::mixer::MUSIC_PREFIX)?;
     let cut = rest.chars().position(|c| c == ',');
@@ -233,9 +235,9 @@ pub fn parse_music_order(name: &str, delay: f32) -> Option<MusicOrder> {
     })
 }
 
-/// The music order an event's instance holds once `ParseEventParameters` (0x005B9750) has read all its parameter names: each
-/// `#music:` order writes the instance's one track, hand-back and delay over the last ([`parse_music_order`]), so the last
-/// order stands, with an earlier order's delay where it gives none. The instance's delay is 0 before any (the
+/// The music order an event's instance holds once `ParseEventParameters` (0x005B9750) has read all its parameter names:
+/// each `#music:` order writes the instance's one track, hand-back and delay over the last ([`parse_music_order`]), so
+/// the last order stands, with an earlier order's delay where it gives none. The instance's delay is 0 before any (the
 /// constructor's `FLDZ` stored at 0x005BA2C2, `SoundEventInstance::SoundEventInstance` 0x005BA240).
 pub fn music_order<'a>(parameters: impl Iterator<Item = &'a str>) -> Option<MusicOrder> {
     parameters.fold(None, |held: Option<MusicOrder>, name| {
@@ -244,10 +246,10 @@ pub fn music_order<'a>(parameters: impl Iterator<Item = &'a str>) -> Option<Musi
     })
 }
 
-/// What `SoundEventInstance::Start` (0x005BAC80) hands the music controller's `PlayTrack` (0x005B70C0) as an instance starts,
-/// whoever starts it: the instance's music order ([`music_order`]) where its track is not empty (the track's length, +0xAC,
-/// tested at 0x005BACD7), right after `OnStart` (0x005BACD2) and before the event itself is started, so an event that then
-/// fails to start has handed its track all the same.
+/// What `SoundEventInstance::Start` (0x005BAC80) hands the music controller's `PlayTrack` (0x005B70C0) as an instance
+/// starts, whoever starts it: the instance's music order ([`music_order`]) where its track is not empty (the track's
+/// length, +0xAC, tested at 0x005BACD7), right after `OnStart` (0x005BACD2) and before the event itself is started, so
+/// an event that then fails to start has handed its track all the same.
 pub fn start_track<'a>(parameters: impl Iterator<Item = &'a str>) -> Option<MusicOrder> {
     music_order(parameters).filter(|o| !o.track.is_empty())
 }
@@ -316,8 +318,9 @@ mod tests {
         );
     }
 
-    // SetSoundDefIndex 0x005BEFA0 and the select-index callback 0x005BF000: a programmer-selected definition plays the entry
-    // of the line's place in its template's list, whatever was played last, and draws nothing; an entry it lacks, none.
+    // SetSoundDefIndex 0x005BEFA0 and the select-index callback 0x005BF000: a programmer-selected definition plays the
+    // entry of the line's place in its template's list, whatever was played last, and draws nothing; an entry it lacks,
+    // none.
     #[test]
     fn a_programmer_selected_definition_plays_the_lines_own_entry() {
         let never = || -> f32 { panic!("a chosen entry draws nothing") };
@@ -383,8 +386,9 @@ mod tests {
         assert!(!out_of_earshot(0.9, 0.2), "a reach under a metre is a metre");
     }
 
-    /// 0x005B9D90, 0x005B9DDA, 0x005B9E14: the track is as many characters of the spaceless rest as the first comma's place
-    /// before the spaces were removed, so a space before the comma keeps a character past it; with no comma, all of it.
+    /// 0x005B9D90, 0x005B9DDA, 0x005B9E14: the track is as many characters of the spaceless rest as the first comma's
+    /// place before the spaces were removed, so a space before the comma keeps a character past it; with no comma, all
+    /// of it.
     #[test]
     fn a_music_track_is_cut_at_the_commas_place_before_the_spaces_went() {
         assert_eq!(parse_music_order("volume", 0.0), None);
@@ -397,8 +401,9 @@ mod tests {
         assert_eq!(parse_music_order("x#music:stinger", 0.0).unwrap().track, ":stinger");
     }
 
-    /// 0x005B9E51..0x005B9F6B: the hand-back is cleared, then set where the integer past the first comma (`wcstol`) is 1 or
-    /// more and the track is, case and all, neither `combat` nor `main` (the not-equal tests at 0x005B9EE1 and 0x005B9F15).
+    /// 0x005B9E51..0x005B9F6B: the hand-back is cleared, then set where the integer past the first comma (`wcstol`) is
+    /// 1 or more and the track is, case and all, neither `combat` nor `main` (the not-equal tests at 0x005B9EE1 and
+    /// 0x005B9F15).
     #[test]
     fn a_music_order_hands_back_for_a_count_of_one_or_more_on_a_track_not_combat_or_main() {
         let back = |name: &str| parse_music_order(name, 0.0).unwrap().return_to_main;
@@ -414,8 +419,8 @@ mod tests {
         assert!(back("#music:COMBAT,2"));
     }
 
-    /// 0x005B9F87 and 0x005B9FD9: past the next comma the number times 0.001 (0x00AE7118) is the delay in seconds; with no
-    /// comma there the instance's delay is kept.
+    /// 0x005B9F87 and 0x005B9FD9: past the next comma the number times 0.001 (0x00AE7118) is the delay in seconds; with
+    /// no comma there the instance's delay is kept.
     #[test]
     fn a_music_delay_is_its_third_field_in_thousandths_or_the_one_before() {
         let delay = |name: &str, held: f32| parse_music_order(name, held).unwrap().delay;
@@ -426,8 +431,8 @@ mod tests {
         assert_eq!(delay("#music:stinger,1,", 2.0), 0.0, "an empty field is wcstod's 0");
     }
 
-    /// SoundEventInstance::Start 0x005BACD7..0x005BAD02: an instance whose track is not empty hands its order to `PlayTrack`;
-    /// an empty track (`JZ` at 0x005BACDE on its length) or no order hands nothing.
+    /// SoundEventInstance::Start 0x005BACD7..0x005BAD02: an instance whose track is not empty hands its order to
+    /// `PlayTrack`; an empty track (`JZ` at 0x005BACDE on its length) or no order hands nothing.
     #[test]
     fn a_start_hands_a_non_empty_track_and_nothing_else() {
         assert_eq!(
@@ -449,8 +454,8 @@ mod tests {
         assert_eq!(start_track(std::iter::empty()), None);
     }
 
-    /// 0x005BACF9: the order handed is the instance's one (+0x98, +0xB4, +0xB8): the last `#music:` order, an earlier delay
-    /// kept; a last order with an empty track hands nothing even where an earlier had one.
+    /// 0x005BACF9: the order handed is the instance's one (+0x98, +0xB4, +0xB8): the last `#music:` order, an earlier
+    /// delay kept; a last order with an empty track hands nothing even where an earlier had one.
     #[test]
     fn a_start_hands_the_last_music_order_with_an_earlier_delay() {
         let order = start_track(["#music:first,0,250", "#music:second,1"].into_iter()).unwrap();
@@ -461,8 +466,8 @@ mod tests {
         assert_eq!(start_track(["#music:first,1", "#music:"].into_iter()), None);
     }
 
-    /// 0x005B9E2A..0x005B9FDF over the walk: each order writes the instance's one track, hand-back and delay, so the last
-    /// stands, keeping an earlier delay where it gives none; names that are no order change nothing.
+    /// 0x005B9E2A..0x005B9FDF over the walk: each order writes the instance's one track, hand-back and delay, so the
+    /// last stands, keeping an earlier delay where it gives none; names that are no order change nothing.
     #[test]
     fn the_last_music_order_of_an_event_stands_with_an_earlier_delay() {
         assert_eq!(music_order(["volume"].into_iter()), None);

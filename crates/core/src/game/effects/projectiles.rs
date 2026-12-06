@@ -241,10 +241,10 @@ pub(crate) fn load_attack_projectile(
 /// [`crate::game::combat::ability::projectile_launched`] does and which pops the id given here): it flies from now
 /// (+0x448 = 2, 0x006985C6), and one made from ammunition spends one (the owner's slot 0xF4, a creature's
 /// `ConsumeAmmunition`, [`crate::game::items::equipment::shot_fired`]). Then its first flying update's `Launch`
-/// (0x007E80E0), done here at once: it leaves from the place it was held at (its hold node, [`caster_hold_node`], with the hold's offset,
-/// and that node's turn, [`Flying::released_from`]; the owner's hand height where no node is posed), and for an attack
-/// record of a miss (3) its aim is turned to a point past the target and its target cleared (`ScatterMissAim`
-/// 0x007E76D0, called at 0x007E822A).
+/// (0x007E80E0), done here at once: it leaves from the place it was held at (its hold node, [`caster_hold_node`], with
+/// the hold's offset, and that node's turn, [`Flying::released_from`]; the owner's hand height where no node is posed),
+/// and for an attack record of a miss (3) its aim is turned to a point past the target and its target cleared
+/// (`ScatterMissAim` 0x007E76D0, called at 0x007E822A).
 pub(crate) fn launch_projectile(game: &mut Game<'_>, id: u32) {
     let Some(p) = game.world.projectile(id).cloned() else {
         return;

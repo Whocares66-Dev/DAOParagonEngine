@@ -37,8 +37,8 @@ fn settled(direction: Vec3, length: f32, yaw: f32) -> PlayerSteering {
     s
 }
 
-/// When the keys are read, the steering shall immediately give x as right less left and y as forward less back, each way
-/// 1.0 running and 0.5 walking, and z 0. [ReadInput 0x00763A10: 0x00763A4B-0x00763C02; the walk scale 0x00AE7104]
+/// When the keys are read, the steering shall immediately give x as right less left and y as forward less back, each
+/// way 1.0 running and 0.5 walking, and z 0. [ReadInput 0x00763A10: 0x00763A4B-0x00763C02; the walk scale 0x00AE7104]
 #[test]
 fn the_keys_give_right_less_left_and_forward_less_back_at_the_gaits_value() {
     struct Case {
@@ -185,7 +185,8 @@ fn a_key_direction_clears_the_cameras_trail() {
 }
 
 /// When a new direction is eased from the kept one, the steering shall immediately turn it the short way by at most 360
-/// degrees a second of the frame's time, unless the two are 100 or more apart. [LimitTurnRate 0x00763850: 0x00763898-0x007639E6]
+/// degrees a second of the frame's time, unless the two are 100 or more apart. [LimitTurnRate 0x00763850:
+/// 0x00763898-0x007639E6]
 #[test]
 fn the_direction_turns_at_most_360_degrees_a_second_unless_it_snaps() {
     struct Case {

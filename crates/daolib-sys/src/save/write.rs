@@ -454,8 +454,9 @@ fn trigger(a: &mut Arena, t: &SavedTrigger, whole: bool) -> sys::dl_sv_trigger {
     o.orientation = t.orientation;
     o.active = u8::from(t.active);
     o.event_script = a.s(&t.event_script);
-    // The points as the save keeps them (16101: x, y and z of each, less the position). An older save of Paragon's kept x
-    // and y of each, absolute, which is not the engine's: none is given then, and a trigger the file has keeps its own.
+    // The points as the save keeps them (16101: x, y and z of each, less the position). An older save of Paragon's kept
+    // x and y of each, absolute, which is not the engine's: none is given then, and a trigger the file has keeps its
+    // own.
     (o.geometry, o.point_count) = if whole {
         a.v(t.geometry.clone())
     } else {
@@ -967,8 +968,8 @@ impl Meta {
         m.area = a.s(&self.area);
         m.name = a.s(&self.name);
         m.character = a.s(&self.character);
-        // The module lists, both or neither (`WriteMetadata` writes 0x41A9 and 0x41AA together): written when the module
-        // list is given, which a played game's never is empty; the file's own ride along otherwise.
+        // The module lists, both or neither (`WriteMetadata` writes 0x41A9 and 0x41AA together): written when the
+        // module list is given, which a played game's never is empty; the file's own ride along otherwise.
         if !self.modules.is_empty() {
             m.modules = a.s(&self.modules);
             m.module_overrides = a.s(&self.module_overrides);

@@ -5,23 +5,24 @@
 /// The interface's own cursor (`GUISystem` +0x104, "standard" from its constructor, 0x00524379).
 pub const STANDARD: &str = "standard";
 
-/// `GUISystem::SetCursor` 0x00523960: the name the platform's set (slot 0x3C, 0x00415490) is given for `name`. The empty
-/// name (0x00ADEF14, compared exactly) is the interface's own cursor, `interface` (`GUISystem` +0x104), passed as it is,
-/// itself empty included; any other name is passed unchanged.
+/// `GUISystem::SetCursor` 0x00523960: the name the platform's set (slot 0x3C, 0x00415490) is given for `name`. The
+/// empty name (0x00ADEF14, compared exactly) is the interface's own cursor, `interface` (`GUISystem` +0x104), passed as
+/// it is, itself empty included; any other name is passed unchanged.
 pub fn set_cursor<'a>(name: &'a str, interface: &'a str) -> &'a str {
     if name.is_empty() { interface } else { name }
 }
 
-/// The interface's default cursor (`GUISystem` +0x104), as `ScaleformManager::Update` (0x00516760) sets it each frame through
-/// the GUI system's slot 0x114 (`DragonAgeGUISystem::SetDefaultCursorName` 0x0060BBC0):
+/// The interface's default cursor (`GUISystem` +0x104), as `ScaleformManager::Update` (0x00516760) sets it each frame
+/// through the GUI system's slot 0x114 (`DragonAgeGUISystem::SetDefaultCursorName` 0x0060BBC0):
 /// - with the pointer over no movie and no movie holding a button (`MouseOverInterface` 0x00511420): "standard";
-/// - else the cursor its capture movie (the one that took a press, +0xA0) last asked for through `SetCursor` (0x0051C420),
-///   or, where there is none, that of the topmost movie under the pointer (the back of the manager's hit list, +0x80);
-///   with neither, nothing is set and the last one stays (even while dragging);
+/// - else the cursor its capture movie (the one that took a press, +0xA0) last asked for through `SetCursor`
+///   (0x0051C420), or, where there is none, that of the topmost movie under the pointer (the back of the manager's hit
+///   list, +0x80); with neither, nothing is set and the last one stays (even while dragging);
 /// - each name set goes through [`set_default_cursor_name`], which makes it "hand2" while the interface drags.
 ///
-/// So a movie's own rollover cursor (the quickbar's "Hand", a text field's "ibeam") reaches the screen only where a mode asks
-/// for the empty name: over the interface in explore and combat ([`early`]), and always in the modes of the base `GameMode`.
+/// So a movie's own rollover cursor (the quickbar's "Hand", a text field's "ibeam") reaches the screen only where a
+/// mode asks for the empty name: over the interface in explore and combat ([`early`]), and always in the modes of the
+/// base `GameMode`.
 pub fn interface_default(
     under: bool,
     capture: Option<String>,
@@ -45,8 +46,8 @@ pub const DRAG_CURSOR: &str = "hand2";
 
 /// `GUI::DragonAgeGUISystem::SetDefaultCursorName` (0x0060BBC0), the GUI system's slot 0x114: the name the interface's
 /// default cursor (`GUISystem` +0x104, stored whole by `GUISystem::SetDefaultCursorName` 0x005239B0) becomes. While the
-/// interface is dragging (`GUI.Dragging`, the attribute at +0x194, read by 0x00838210) it is [`DRAG_CURSOR`], whatever is
-/// given; else the name given.
+/// interface is dragging (`GUI.Dragging`, the attribute at +0x194, read by 0x00838210) it is [`DRAG_CURSOR`], whatever
+/// is given; else the name given.
 pub fn set_default_cursor_name(name: String, dragging: bool) -> String {
     if dragging { DRAG_CURSOR.to_owned() } else { name }
 }
@@ -60,8 +61,9 @@ pub enum Early {
     Pick,
 }
 
-/// `panning` is the middle button's pan with the tactical camera: whether the grab is under way. `over` and `object` are the
-/// pointer over the interface and the cursor object (+0xCC, a portrait's party member or the pick's creature) set.
+/// `panning` is the middle button's pan with the tactical camera: whether the grab is under way. `over` and `object`
+/// are the pointer over the interface and the cursor object (+0xCC, a portrait's party member or the pick's creature)
+/// set.
 pub fn early(panning: Option<bool>, over: bool, object: bool, aiming: bool) -> Early {
     if let Some(grabbing) = panning {
         return Early::Name(if grabbing { "panning" } else { "panning1" });
@@ -86,16 +88,16 @@ pub enum Picked {
     Nothing,
 }
 
-/// The select button's held cursor (0x0070F7D3) and the act button's armed one on the ground (0x0070FFD9), the string at
-/// 0x00B16978.
+/// The select button's held cursor (0x0070F7D3) and the act button's armed one on the ground (0x0070FFD9), the string
+/// at 0x00B16978.
 pub const STANDARD_PRESSED: &str = "standard_pressed";
 
 /// The ground's cursor where it cannot be walked to (the string at 0x00B166E8, 0x0071009F).
 pub const INVALID_MOVE: &str = "invalid_move";
 
 /// `selecting` the select button held (input 0x4B `Pre_Selection`, 0x0070F7CA); `object` the cursor object (+0xCC) with
-/// whether `GetObjectById` finds it (0x0070FE39); `walkable` the pick's record set (+0xD0) on ground it may walk to (+0xD4);
-/// `move_pressed` the pre-move byte (0x00C35E77).
+/// whether `GetObjectById` finds it (0x0070FE39); `walkable` the pick's record set (+0xD0) on ground it may walk to
+/// (+0xD4); `move_pressed` the pre-move byte (0x00C35E77).
 pub fn explore_pick(selecting: bool, object: Option<(u32, bool)>, walkable: bool, move_pressed: bool) -> Picked {
     if selecting {
         return Picked::Name(STANDARD_PRESSED);
@@ -109,11 +111,13 @@ pub fn explore_pick(selecting: bool, object: Option<(u32, bool)>, walkable: bool
     }
 }
 
-/// What a frame of 0x0070F600 does to the explore mode's cursor hover (`animation::look_at::CursorHover`, +0x9C and +0xB0).
+/// What a frame of 0x0070F600 does to the explore mode's cursor hover (`animation::look_at::CursorHover`, +0x9C and
+/// +0xB0).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum HoverStep {
-    /// Not reached: the pan's name returns first (0x0070F6E2), as do the select button's "standard_pressed" (0x0070F7EF)
-    /// and an aimed ability's shapes (0x0070F800 not taken), and a cursor object `GetObjectById` does not find (0x0070FE39).
+    /// Not reached: the pan's name returns first (0x0070F6E2), as do the select button's "standard_pressed"
+    /// (0x0070F7EF) and an aimed ability's shapes (0x0070F800 not taken), and a cursor object `GetObjectById` does not
+    /// find (0x0070FE39).
     Untouched,
     /// `ClearCursorLookTarget` (0x0070BF00): over the interface with no cursor object (0x0070F735) and on the ground
     /// (0x0070FFC7, 0x0071000F).
@@ -122,9 +126,10 @@ pub enum HoverStep {
     Hover,
 }
 
-/// The hover's step from what the choice reads in its order: `panning` the pan's branch taken ([`early`]'s `panning` some),
-/// `over` the pointer over the interface, `object` the cursor object (+0xCC) set, with whether `GetObjectById` finds it,
-/// `selecting` the select button held (input 0x4B `Pre_Selection`) and `aiming` an ability aimed (`g_abilityTargeting`).
+/// The hover's step from what the choice reads in its order: `panning` the pan's branch taken ([`early`]'s `panning`
+/// some), `over` the pointer over the interface, `object` the cursor object (+0xCC) set, with whether `GetObjectById`
+/// finds it, `selecting` the select button held (input 0x4B `Pre_Selection`) and `aiming` an ability aimed
+/// (`g_abilityTargeting`).
 pub fn cursor_hover_step(panning: bool, over: bool, object: Option<bool>, selecting: bool, aiming: bool) -> HoverStep {
     if panning {
         return HoverStep::Untouched;
@@ -145,7 +150,8 @@ pub fn cursor_hover_step(panning: bool, over: bool, object: Option<bool>, select
 /// Which cursor a mode's `UpdateCursorShape` (its slot 0x70) asks for each frame.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum ModeCursor {
-    /// `GameModeExplore`'s (0x0070F600, `GameModeCombat` inheriting it): chosen by what is under the pointer ([`early`]).
+    /// `GameModeExplore`'s (0x0070F600, `GameModeCombat` inheriting it): chosen by what is under the pointer
+    /// ([`early`]).
     Pick,
     /// `GameModeDialog`'s (0x0068CD50, a conversation's, a cutscene's and a movie's): the idle cursor ([`Idle`]).
     Idle,
@@ -156,8 +162,8 @@ pub enum ModeCursor {
 }
 
 /// `GameMode::UpdateCursorShape` (0x00694800) and its overrides: the cursor `mode` asks for. The base's is every mode
-/// that does not override it: the loading, GUI, character creation, party picker, fixed, fly-camera, dead and start-menu
-/// modes.
+/// that does not override it: the loading, GUI, character creation, party picker, fixed, fly-camera, dead and
+/// start-menu modes.
 pub fn update_cursor_shape(mode: crate::gui::GameMode) -> ModeCursor {
     use crate::gui::GameMode;
     match mode {
@@ -169,20 +175,21 @@ pub fn update_cursor_shape(mode: crate::gui::GameMode) -> ModeCursor {
 
 /// `GameMode::UpdateIdleCursor` (0x00694880), the cursor of a conversation, a cutscene and a movie (their slot 0x70 is
 /// `GameModeDialog`'s 0x0068CD50): "standard" on each frame the pointer is not where it was, "hidden_cursor" each frame
-/// once it has not moved for over 3 s, set directly, not through the interface's default. Each mode's own (+0x74..+0x7C of its
-/// GameMode), seeded by every enter (`GameMode::Enter` 0x00694AE0: +0x74 the 3.0 at 0x00B0EB34, 0x00694BE0; +0x78 and
-/// +0x7C the pointer, `Input::AxisPair` of input 0x2B, 0x00694C02 and 0x00694C08): idle for the 3 s already and the
-/// pointer where it is, so a still pointer is hidden on the mode's first frame (the still path, 0x0069490E, over 3.0).
-/// The host seeds it ([`Self::enter`]) on each switch into a mode as it is published (`GameMode::has_enter`).
+/// once it has not moved for over 3 s, set directly, not through the interface's default. Each mode's own (+0x74..+0x7C
+/// of its GameMode), seeded by every enter (`GameMode::Enter` 0x00694AE0: +0x74 the 3.0 at 0x00B0EB34, 0x00694BE0;
+/// +0x78 and +0x7C the pointer, `Input::AxisPair` of input 0x2B, 0x00694C02 and 0x00694C08): idle for the 3 s already
+/// and the pointer where it is, so a still pointer is hidden on the mode's first frame (the still path, 0x0069490E,
+/// over 3.0). The host seeds it ([`Self::enter`]) on each switch into a mode as it is published
+/// (`GameMode::has_enter`).
 #[derive(Default)]
 pub struct Idle {
     at: Option<(i32, i32)>,
     still: f32,
 }
 
-/// The seconds a still pointer is shown for (the float 3.0 at 0x00B0EB34): `UpdateIdleCursor` (0x00694880) hides it once
-/// the idle time is over this (the compare at 0x00694920), and `GameMode::Enter` (0x00694AE0) seeds the idle time with it
-/// (loaded at 0x00694BD6, stored at 0x00694BE0).
+/// The seconds a still pointer is shown for (the float 3.0 at 0x00B0EB34): `UpdateIdleCursor` (0x00694880) hides it
+/// once the idle time is over this (the compare at 0x00694920), and `GameMode::Enter` (0x00694AE0) seeds the idle time
+/// with it (loaded at 0x00694BD6, stored at 0x00694BE0).
 pub const IDLE_HIDE_TIME: f32 = 3.0;
 
 impl Idle {
@@ -206,17 +213,17 @@ impl Idle {
     }
 }
 
-/// The time between two cursor picks, seconds: the float 1/15 (0x3D888889) at 0x00B16148, which `GameModeExplore::Update`
-/// (0x00712F90) loads at 0x0071305C into the pick's countdown (+0x6E4) as it picks.
+/// The time between two cursor picks, seconds: the float 1/15 (0x3D888889) at 0x00B16148, which
+/// `GameModeExplore::Update` (0x00712F90) loads at 0x0071305C into the pick's countdown (+0x6E4) as it picks.
 pub const PICK_INTERVAL_SECONDS: f32 = 1.0 / 15.0;
 
-/// The pointer's position while it has none in the world (`AxisPair(CursorPosition)` -1 on both: the cursor held or out of the
-/// client area, `OnWindowMessage` 0x00414970), compared at 0x00713094 and 0x0071309A.
+/// The pointer's position while it has none in the world (`AxisPair(CursorPosition)` -1 on both: the cursor held or out
+/// of the client area, `OnWindowMessage` 0x00414970), compared at 0x00713094 and 0x0071309A.
 pub const NO_POINTER: (i32, i32) = (-1, -1);
 
-/// `GameModeExplore::CastCursorRay` (0x0070B590), its first test: whether the ray is cast from `AxisPair(CursorPosition)`'s
-/// pixel. Each coordinate is compared with -1 and one at or below it casts nothing (0x0070B5CF..0x0070B5E0, `JLE`), so the
-/// window's first row and column (0) are cast and [`NO_POINTER`] is not.
+/// `GameModeExplore::CastCursorRay` (0x0070B590), its first test: whether the ray is cast from
+/// `AxisPair(CursorPosition)`'s pixel. Each coordinate is compared with -1 and one at or below it casts nothing
+/// (0x0070B5CF..0x0070B5E0, `JLE`), so the window's first row and column (0) are cast and [`NO_POINTER`] is not.
 pub fn cast_cursor_ray((x, y): (i32, i32)) -> bool {
     x > NO_POINTER.0 && y > NO_POINTER.1
 }
@@ -226,11 +233,11 @@ pub fn cast_cursor_ray((x, y): (i32, i32)) -> bool {
 pub struct PickCountdown(f32);
 
 impl PickCountdown {
-    /// `GameModeExplore::Update` (0x00712F90, 0x0071302D to 0x007130A6): the frame `dt` is taken off the countdown; where it
-    /// is then below 0, or an ability is being aimed (`g_abilityTargeting`, 0x00713053), the cursor is picked (`UpdateCursor`
-    /// 0x0070F270 and `UpdateHighlightedObject` 0x0070D6E0) and the countdown set to [`PICK_INTERVAL_SECONDS`]. After it, with
-    /// the pointer at [`NO_POINTER`], the countdown is -1 (the float at 0x00AE2E00, 0x007130A6), so the next frame picks.
-    /// Answers whether this frame picks.
+    /// `GameModeExplore::Update` (0x00712F90, 0x0071302D to 0x007130A6): the frame `dt` is taken off the countdown;
+    /// where it is then below 0, or an ability is being aimed (`g_abilityTargeting`, 0x00713053), the cursor is picked
+    /// (`UpdateCursor` 0x0070F270 and `UpdateHighlightedObject` 0x0070D6E0) and the countdown set to
+    /// [`PICK_INTERVAL_SECONDS`]. After it, with the pointer at [`NO_POINTER`], the countdown is -1 (the float at
+    /// 0x00AE2E00, 0x007130A6), so the next frame picks. Answers whether this frame picks.
     pub fn explore_update(&mut self, dt: f32, aiming: bool, pointer: (i32, i32)) -> bool {
         self.0 -= dt;
         let pick = self.0 < 0.0 || aiming;
@@ -245,9 +252,10 @@ impl PickCountdown {
 }
 
 /// The explore and combat modes' countdowns, one each: the controller makes them two mode objects
-/// (`GameModeController::Initialize` 0x00641870, `modes[0]` a `GameModeExplore`, `modes[1]` a `GameModeCombat`), each with its own +0x6E4,
-/// 0 as made (`GameModeExplore::GameModeExplore` 0x00713920) and not stored by `Enter` (0x0070E820), so a switch between the
-/// two goes on with the entered mode's countdown as that mode left it. The host's pick in any other mode runs on explore's.
+/// (`GameModeController::Initialize` 0x00641870, `modes[0]` a `GameModeExplore`, `modes[1]` a `GameModeCombat`), each
+/// with its own +0x6E4, 0 as made (`GameModeExplore::GameModeExplore` 0x00713920) and not stored by `Enter`
+/// (0x0070E820), so a switch between the two goes on with the entered mode's countdown as that mode left it. The host's
+/// pick in any other mode runs on explore's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PickCountdowns {
     explore: PickCountdown,
@@ -273,8 +281,8 @@ mod tests {
     /// not empty goes to the platform's set as it was given (0x005239A6), its case and its spaces kept, whatever the
     /// interface's own cursor is; the empty name (0x00ADEF14) is replaced by the interface's own cursor, +0x104
     /// (0x00523988), whatever that holds, the empty cursor a movie's `SetCursor` (0x0051C420) left included, not
-    /// "standard". While dragging, the interface's default is "hand2" (`interface_default`), and the empty name is given
-    /// it; a name asked for is not.
+    /// "standard". While dragging, the interface's default is "hand2" (`interface_default`), and the empty name is
+    /// given it; a name asked for is not.
     #[test]
     fn set_cursor_0x00523960_gives_the_empty_name_the_interfaces_cursor() {
         for (name, interface, want) in [
@@ -289,7 +297,8 @@ mod tests {
         ] {
             assert_eq!(set_cursor(name, interface), want, "{name:?} {interface:?}");
         }
-        // The interface's default as `ScaleformManager::Update` makes it from a topmost movie that asked for the empty name.
+        // The interface's default as `ScaleformManager::Update` makes it from a topmost movie that asked for the empty
+        // name.
         let interface = interface_default(true, None, Some(s("")), false, s(STANDARD));
         assert_eq!(set_cursor("", &interface), "");
         let interface = interface_default(true, None, Some(s("ibeam")), true, s(STANDARD));
@@ -298,8 +307,8 @@ mod tests {
     }
 
     /// `DragonAgeGUISystem::SetDefaultCursorName` 0x0060BBC0: while `GUI.Dragging` (+0x194) is set, the name stored is
-    /// "hand2" whatever is given: a movie's own cursor, "standard" and the empty name alike; with no drag the name given
-    /// goes to `GUISystem::SetDefaultCursorName` 0x005239B0 as it is, the empty name included.
+    /// "hand2" whatever is given: a movie's own cursor, "standard" and the empty name alike; with no drag the name
+    /// given goes to `GUISystem::SetDefaultCursorName` 0x005239B0 as it is, the empty name included.
     #[test]
     fn set_default_cursor_name_0x0060bbc0_stores_the_closed_hand_while_dragging() {
         assert_eq!(DRAG_CURSOR, "hand2");
@@ -309,21 +318,22 @@ mod tests {
         }
     }
 
-    /// `ScaleformManager::Update` 0x00516760's default cursor, a row each (the pointer under a movie, the capture movie's
-    /// cursor, the front movie's, dragging, the default kept, the default after):
-    /// - with no movie under the pointer and no capture (`MouseOverInterface` 0x00511420 false, the jump at 0x0051684B),
-    ///   the default is set to "standard" (0x00AE0DB8, slot 0x114 at 0x005168E2), whatever was kept and whatever a front
-    ///   movie asked for: the pointer left every movie, the movie's last request is no longer shown;
+    /// `ScaleformManager::Update` 0x00516760's default cursor, a row each (the pointer under a movie, the capture
+    /// movie's cursor, the front movie's, dragging, the default kept, the default after):
+    /// - with no movie under the pointer and no capture (`MouseOverInterface` 0x00511420 false, the jump at
+    ///   0x0051684B), the default is set to "standard" (0x00AE0DB8, slot 0x114 at 0x005168E2), whatever was kept and
+    ///   whatever a front movie asked for: the pointer left every movie, the movie's last request is no longer shown;
     /// - 0x0051687A..0x00516898: a capture movie (+0xA0) gives its cursor over the front movie's, and with the pointer
     ///   over no movie, since the capture alone makes `MouseOverInterface` true (0x00511438): a press taken by a movie
     ///   keeps that movie's cursor wherever the pointer goes;
     /// - 0x0051686D..0x005168AF: over the interface with no capture, the default is the front movie's cursor (the hit
     ///   list's back), its empty name included: a movie's own rollover cursor (the quickbar's hand) is what the pointer
     ///   shows over it;
-    /// - `TEST EDX, EDX / JZ` at 0x0051689C: over the interface with no capture and an empty hit list nothing is set, slot
-    ///   0x114 (0x0060BBC0) is not called, and the kept default stays as it is, an empty one too, even while dragging;
-    /// - each of the three sets goes through slot 0x114 (`SetDefaultCursorName` 0x0060BBC0): while dragging every one is
-    ///   [`DRAG_CURSOR`], "standard" included.
+    /// - `TEST EDX, EDX / JZ` at 0x0051689C: over the interface with no capture and an empty hit list nothing is set,
+    ///   slot 0x114 (0x0060BBC0) is not called, and the kept default stays as it is, an empty one too, even while
+    ///   dragging;
+    /// - each of the three sets goes through slot 0x114 (`SetDefaultCursorName` 0x0060BBC0): while dragging every one
+    ///   is [`DRAG_CURSOR`], "standard" included.
     #[test]
     fn update_0x00516760_sets_the_default_cursor() {
         let (hand, pan, ibeam, empty) = (Some("Hand"), Some("panning_h"), Some("ibeam"), Some(""));
@@ -358,8 +368,9 @@ mod tests {
         assert_eq!(early(None, true, false, false), Early::Interface);
     }
 
-    /// What outranks the interface's cursor in the explore mode: the middle button's pan, then an ability being aimed; and
-    /// a cursor object (a party member under a portrait) sends the choice to the object's own cursor, not the movie's.
+    /// What outranks the interface's cursor in the explore mode: the middle button's pan, then an ability being aimed;
+    /// and a cursor object (a party member under a portrait) sends the choice to the object's own cursor, not the
+    /// movie's.
     #[test]
     fn the_pan_the_aim_and_a_portrait_outrank_the_interface_cursor() {
         assert_eq!(early(Some(true), true, false, true), Early::Name("panning"));
@@ -413,8 +424,8 @@ mod tests {
         assert_eq!(explore_pick(false, Some((4, true)), false, false), Picked::Object(4));
     }
 
-    /// 0x0070F7B0-0x0070F7EF: the select button held is "standard_pressed" whatever is under the cursor, and the hover is
-    /// not reached.
+    /// 0x0070F7B0-0x0070F7EF: the select button held is "standard_pressed" whatever is under the cursor, and the hover
+    /// is not reached.
     #[test]
     fn update_cursor_shape_0x0070f600_select_held_is_standard_pressed() {
         for object in [None, Some((4, true)), Some((4, false))] {
@@ -497,7 +508,8 @@ mod tests {
         );
     }
 
-    /// 0x0070FE3F-0x0070FFAE: an object found steps the hover and takes the object's own cursor (`GetObjectCursorName`).
+    /// 0x0070FE3F-0x0070FFAE: an object found steps the hover and takes the object's own cursor
+    /// (`GetObjectCursorName`).
     #[test]
     fn update_cursor_shape_0x0070f600_an_object_takes_its_own_cursor_and_hovers() {
         assert_eq!(explore_pick(false, Some((9, true)), false, true), Picked::Object(9));
@@ -586,9 +598,9 @@ mod tests {
         assert_eq!(frame(&mut idle, true, (1, 1), 0.1), Some("hidden_cursor"));
     }
 
-    /// `GameModeDialog::UpdateCursorShape` (0x0068CD50), a conversation's, a cutscene's and a movie's cursor, is the idle
-    /// cursor (0x00694880): "standard" on a frame the pointer moved, nothing while it is still up to the hide time,
-    /// "hidden_cursor" once it is still past it.
+    /// `GameModeDialog::UpdateCursorShape` (0x0068CD50), a conversation's, a cutscene's and a movie's cursor, is the
+    /// idle cursor (0x00694880): "standard" on a frame the pointer moved, nothing while it is still up to the hide
+    /// time, "hidden_cursor" once it is still past it.
     #[test]
     fn update_cursor_shape_0x0068cd50_is_the_idle_cursor() {
         let mut idle = Idle::default();
@@ -599,8 +611,9 @@ mod tests {
         assert_eq!(frame(&mut idle, false, (3, 3), 0.1), Some(STANDARD));
     }
 
-    /// `GameMode::UpdateIdleCursor` 0x00694880: a pointer moved in either coordinate alone (0x006948C7, 0x006948D0) sets
-    /// "standard" and the idle time back to 0 (0x006948E1), even when the idle time was already past the hide time.
+    /// `GameMode::UpdateIdleCursor` 0x00694880: a pointer moved in either coordinate alone (0x006948C7, 0x006948D0)
+    /// sets "standard" and the idle time back to 0 (0x006948E1), even when the idle time was already past the hide
+    /// time.
     #[test]
     fn update_idle_cursor_0x00694880_a_move_in_either_axis_shows_standard_and_restarts() {
         let mut idle = Idle::default();
@@ -611,8 +624,8 @@ mod tests {
         assert_eq!(idle.step((5, 5), 2.0), None);
     }
 
-    /// `GameMode::UpdateIdleCursor` 0x00694880: a still pointer adds dt to the idle time and is hidden only once the sum
-    /// is strictly over `IDLE_HIDE_TIME` (0x00694920, TEST AH,0x41 at 0x00694928).
+    /// `GameMode::UpdateIdleCursor` 0x00694880: a still pointer adds dt to the idle time and is hidden only once the
+    /// sum is strictly over `IDLE_HIDE_TIME` (0x00694920, TEST AH,0x41 at 0x00694928).
     #[test]
     fn update_idle_cursor_0x00694880_hides_only_over_the_hide_time() {
         let mut idle = Idle::default();
@@ -632,8 +645,8 @@ mod tests {
         assert_eq!(idle.step((2, 3), IDLE_HIDE_TIME), None);
     }
 
-    /// `GameMode::UpdateIdleCursor` 0x00694880: once over the hide time, every still frame sets "hidden_cursor" again; the
-    /// still path never resets the idle time.
+    /// `GameMode::UpdateIdleCursor` 0x00694880: once over the hide time, every still frame sets "hidden_cursor" again;
+    /// the still path never resets the idle time.
     #[test]
     fn update_idle_cursor_0x00694880_keeps_hiding_every_still_frame() {
         let mut idle = Idle::default();
@@ -645,8 +658,8 @@ mod tests {
         }
     }
 
-    /// `GameMode::UpdateIdleCursor` 0x00694880: the pointer is stored on both paths (0x00694973, 0x00694976), so the next
-    /// frame compares with this one's, not with where it was when last shown or hidden.
+    /// `GameMode::UpdateIdleCursor` 0x00694880: the pointer is stored on both paths (0x00694973, 0x00694976), so the
+    /// next frame compares with this one's, not with where it was when last shown or hidden.
     #[test]
     fn update_idle_cursor_0x00694880_stores_the_pointer_every_frame() {
         let mut idle = Idle::default();
@@ -661,8 +674,9 @@ mod tests {
         assert_eq!(idle.step((0, 0), 0.0), Some("hidden_cursor"));
     }
 
-    /// `GameModeDialog::UpdateCursorShape` (0x0068CD50) hands its dt to the idle cursor unchanged (0x0068CD55): the still
-    /// time grows by exactly each frame's dt, so still frames summing to the hide time show nothing and one more hides.
+    /// `GameModeDialog::UpdateCursorShape` (0x0068CD50) hands its dt to the idle cursor unchanged (0x0068CD55): the
+    /// still time grows by exactly each frame's dt, so still frames summing to the hide time show nothing and one more
+    /// hides.
     #[test]
     fn update_cursor_shape_0x0068cd50_passes_dt_unchanged() {
         let mut idle = Idle::default();
@@ -695,8 +709,8 @@ mod tests {
         assert_eq!(set_cursor("", "ibeam"), "ibeam");
     }
 
-    /// The modes that override slot 0x70 do not take the base's empty name: explore and combat pick by what is under the
-    /// pointer (0x0070F600), a conversation, a cutscene and a movie have the idle cursor (0x0068CD50).
+    /// The modes that override slot 0x70 do not take the base's empty name: explore and combat pick by what is under
+    /// the pointer (0x0070F600), a conversation, a cutscene and a movie have the idle cursor (0x0068CD50).
     #[test]
     fn update_cursor_shape_0x00694800_is_overridden_by_explore_combat_and_the_idle_modes() {
         use crate::gui::GameMode;
@@ -726,8 +740,9 @@ mod tests {
         v.to_owned()
     }
 
-    /// `GameModeExplore::Update` (0x00712F90, 0x0071302D to 0x00713071): the frame's dt is taken off the countdown; below 0 the
-    /// cursor is picked and the countdown is set to 1/15 s (0x00B16148); while it is 0 or more nothing is picked.
+    /// `GameModeExplore::Update` (0x00712F90, 0x0071302D to 0x00713071): the frame's dt is taken off the countdown;
+    /// below 0 the cursor is picked and the countdown is set to 1/15 s (0x00B16148); while it is 0 or more nothing is
+    /// picked.
     #[test]
     fn game_mode_explore_update_0x00712f90_picks_once_the_countdown_runs_below_zero() {
         let mut countdown = PickCountdown::default();
@@ -746,8 +761,8 @@ mod tests {
         assert!(countdown.explore_update(PICK_INTERVAL_SECONDS * 0.2, false, pointer));
     }
 
-    /// 0x0071304E to 0x0071305A: while an ability is aimed (`g_abilityTargeting` not 0) the cursor is picked every frame, the
-    /// countdown being set back to the interval each time, so the frame after the aim ends does not pick.
+    /// 0x0071304E to 0x0071305A: while an ability is aimed (`g_abilityTargeting` not 0) the cursor is picked every
+    /// frame, the countdown being set back to the interval each time, so the frame after the aim ends does not pick.
     #[test]
     fn game_mode_explore_update_0x00712f90_picks_every_frame_while_an_ability_is_aimed() {
         let mut countdown = PickCountdown::default();
@@ -762,8 +777,8 @@ mod tests {
         );
     }
 
-    /// 0x00713094 to 0x007130A6: with the cursor position (input 0x2B) at -1 on both axes, the countdown is set to -1 after the
-    /// pick's test, so the next frame picks whatever its dt; at -1 on only one axis it is not.
+    /// 0x00713094 to 0x007130A6: with the cursor position (input 0x2B) at -1 on both axes, the countdown is set to -1
+    /// after the pick's test, so the next frame picks whatever its dt; at -1 on only one axis it is not.
     #[test]
     fn game_mode_explore_update_0x00712f90_a_pointer_at_minus_one_picks_the_next_frame() {
         let mut countdown = PickCountdown::default();
@@ -779,9 +794,10 @@ mod tests {
         assert!(!countdown.explore_update(0.0, false, (10, 20)));
     }
 
-    /// `GameModeController::Initialize` (0x00641870) makes the explore and combat modes two objects, each with its own countdown (+0x6E4,
-    /// `GameModeExplore::Update` 0x00712F90), which `Enter` 0x0070E820 leaves as it stands: after a switch the combat mode
-    /// picks by its own countdown, not by the one explore ran down, and back in explore explore's goes on where it was.
+    /// `GameModeController::Initialize` (0x00641870) makes the explore and combat modes two objects, each with its own
+    /// countdown (+0x6E4, `GameModeExplore::Update` 0x00712F90), which `Enter` 0x0070E820 leaves as it stands: after a
+    /// switch the combat mode picks by its own countdown, not by the one explore ran down, and back in explore
+    /// explore's goes on where it was.
     #[test]
     fn game_mode_explore_update_0x00712f90_explore_and_combat_count_down_apart() {
         use crate::gui::GameMode;
@@ -800,7 +816,8 @@ mod tests {
         );
     }
 
-    /// `CastCursorRay` 0x0070B590 (0x0070B5CF..0x0070B5E0): a coordinate at or below -1 casts nothing, either axis alone.
+    /// `CastCursorRay` 0x0070B590 (0x0070B5CF..0x0070B5E0): a coordinate at or below -1 casts nothing, either axis
+    /// alone.
     #[test]
     fn cast_cursor_ray_0x0070b590_a_negative_coordinate_casts_nothing() {
         assert!(!cast_cursor_ray(NO_POINTER));
@@ -819,8 +836,8 @@ mod tests {
         assert!(cast_cursor_ray((1919, 1079)));
     }
 
-    /// 0x00713045 to 0x0071304C: the compare with 0 is unordered for a NaN countdown and the parity jump takes it to the
-    /// targeting test: no pick unless an ability is aimed.
+    /// 0x00713045 to 0x0071304C: the compare with 0 is unordered for a NaN countdown and the parity jump takes it to
+    /// the targeting test: no pick unless an ability is aimed.
     #[test]
     fn game_mode_explore_update_0x00712f90_a_nan_countdown_does_not_pick() {
         let mut countdown = PickCountdown::default();

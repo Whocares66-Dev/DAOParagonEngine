@@ -1,8 +1,8 @@
 //! An effect playing (`CCVisualEffect`): the host of core's phases (`paragon_core::rendering::visual_effect::phases`),
-//! which say which phase it is in and what a clip's end or a stop does. Here the phase's clip is played: cross-faded onto
-//! the effect's nodes' transforms and its emitters', lights' and VFX meshes' live values, its events fired, its end
-//! reported to core; and the effect is despawned when core says it goes. Each update an effect that is not crust-bound
-//! is put where core's `follow_owner` says.
+//! which say which phase it is in and what a clip's end or a stop does. Here the phase's clip is played: cross-faded
+//! onto the effect's nodes' transforms and its emitters', lights' and VFX meshes' live values, its events fired, its
+//! end reported to core; and the effect is despawned when core says it goes. Each update an effect that is not
+//! crust-bound is put where core's `follow_owner` says.
 
 use crate::render::material::effects::DaoVfxMesh;
 use crate::render::vfx::asset::{EffectAsset, WHITE};
@@ -27,11 +27,11 @@ use std::sync::Arc;
 const BLEND_RATE: f32 = 3.0;
 
 /// An object's frame delta (core's `scene_object::frame_delta`, `Object::GetFrameDelta` 0x005502D0) from the animation
-/// manager's two (`AnimationManager::Update` 0x0080E280, `GetFrameDelta` 0x00810340), as the frame's `FrameStep` left them
-/// on the animation clock: the game step, 0 while the manager is paused (its byte +0x94: core's
-/// `WorldClock::animation_pause`, which the world clocks' changes set), or for an object with the real clock's flag 0x2000
-/// (`real_clock`) the pause-independent step, which goes on. The object's own speed (+0x2E8) is the one its constructor
-/// gives, which nothing changes.
+/// manager's two (`AnimationManager::Update` 0x0080E280, `GetFrameDelta` 0x00810340), as the frame's `FrameStep` left
+/// them on the animation clock: the game step, 0 while the manager is paused (its byte +0x94: core's
+/// `WorldClock::animation_pause`, which the world clocks' changes set), or for an object with the real clock's flag
+/// 0x2000 (`real_clock`) the pause-independent step, which goes on. The object's own speed (+0x2E8) is the one its
+/// constructor gives, which nothing changes.
 pub(crate) fn object_delta(animation: &Time<crate::frame::Animation>, real_clock: bool) -> f32 {
     use paragon_core::rendering::scene_object::{ANIMATION_SPEED, PAUSE_ANIMATE, frame_delta};
     let flags = if real_clock { PAUSE_ANIMATE } else { 0 };
@@ -63,8 +63,8 @@ pub struct VisualEffect {
     pub(crate) bound: Vec<(usize, u32)>,
     /// An instant effect's time left (FitDurationToVisual 0x0079FA70: made temporary), then stopped.
     pub(crate) stop_after: Option<f32>,
-    /// Taken off its holder (the visual's handle cleared, 0x007A0150): no longer a candidate for the top effect, though an
-    /// impact-only one plays on.
+    /// Taken off its holder (the visual's handle cleared, 0x007A0150): no longer a candidate for the top effect, though
+    /// an impact-only one plays on.
     pub(crate) removed: bool,
     /// Whether `remote_materials` has seen it attached, and removed.
     pub(crate) remote_attached: bool,
@@ -88,42 +88,43 @@ pub struct VisualEffect {
     pub(crate) step: f32,
     /// The object it is on.
     pub(crate) owner: Entity,
-    /// The game objects it is held against, its owner and its crust target, by which an object's removal and deactivation
-    /// end it (`VfxManager::RemoveEffectsOfObject` 0x0079EC20); none for an effect no game object placed.
+    /// The game objects it is held against, its owner and its crust target, by which an object's removal and
+    /// deactivation end it (`VfxManager::RemoveEffectsOfObject` 0x0079EC20); none for an effect no game object placed.
     pub(crate) objects: paragon_core::rendering::visual_effect::ending::EffectObjects,
     /// Its model's scale (the owner object's +0x5C the sprite fill squares).
     pub(crate) scale: f32,
     /// Its model's alpha (a projectile's removal fade), times every particle's.
     pub(crate) opacity: f32,
-    /// A room model whose owner has Object flag bit 8 (`RoomEffect::cut_away`): the area's cutoff is its emitters' opacity.
+    /// A room model whose owner has Object flag bit 8 (`RoomEffect::cut_away`): the area's cutoff is its emitters'
+    /// opacity.
     pub(crate) cut_away: bool,
-    /// The flag bits set on its model object beyond its row's PauseAnimate: [`paragon_core::game::effects::paperdoll::PAPER_COPY_FLAGS`] on a copy
-    /// on the paperdoll's figure (`CopyEquipmentToPaperCreature` 0x007B8BD2), else none.
+    /// The flag bits set on its model object beyond its row's PauseAnimate:
+    /// [`paragon_core::game::effects::paperdoll::PAPER_COPY_FLAGS`] on a copy on the paperdoll's figure
+    /// (`CopyEquipmentToPaperCreature` 0x007B8BD2), else none.
     pub(crate) object_flags: u32,
     pub(crate) lights: Vec<LightSim>,
     /// Its VFX mesh nodes' drawings, each copy's, whose colour its clips drive ([`drive_material_colour`]).
     pub(crate) vfx_meshes: Vec<VfxMeshNode>,
     /// The owner's shapes the emitters with an attachment are born on, bound once at the effect's start.
     pub(crate) shapes: Vec<BoundShape>,
-    /// By item: the bone (lower case) whose shapes a crust effect's type-4 emitters are born on, the parent of the owner's hook
-    /// node (0x0054B760; inferred, see `simulate_emitters`).
-    /// Then by copy (see `extra_nodes`).
+    /// By item: the bone (lower case) whose shapes a crust effect's type-4 emitters are born on, the parent of the
+    /// owner's hook node (0x0054B760; inferred, see `simulate_emitters`). Then by copy (see `extra_nodes`).
     pub(crate) bones: Vec<Vec<Option<String>>>,
-    /// The shapes a non-crust effect's type-4 emitters are born on: those of the actor its owner follows, bound once at the
-    /// effect's start (`bind_emitters_to_followed_actor_shapes`, start.rs, 0x00548A70).
+    /// The shapes a non-crust effect's type-4 emitters are born on: those of the actor its owner follows, bound once at
+    /// the effect's start (`bind_emitters_to_followed_actor_shapes`, start.rs, 0x00548A70).
     pub(crate) followed: Vec<BoundShape>,
     /// The place an effect at a location is made at (its owner, gone with it): see [`LocationAnchor`].
     pub(crate) anchor: Option<Entity>,
-    /// Its remote material's live values: the model's, as its clips' channels 33 to 35 write them (RemoteMaterialTintColor,
-    /// FresnelFalloff and Alpha are bound live to the remote material's own fields: lib-agent-2's reading, 0x0055D9A0,
-    /// 0x00542A50).
+    /// Its remote material's live values: the model's, as its clips' channels 33 to 35 write them
+    /// (RemoteMaterialTintColor, FresnelFalloff and Alpha are bound live to the remote material's own fields:
+    /// lib-agent-2's reading, 0x0055D9A0, 0x00542A50).
     pub(crate) remote: Option<daolib_sys::RemoteMaterial>,
 }
 
 #[cfg(test)]
 impl VisualEffect {
-    /// An effect of `phases` on `owner` with no nodes and nothing to draw, started and playing its duration, as the tests
-    /// of what stops an effect begin.
+    /// An effect of `phases` on `owner` with no nodes and nothing to draw, started and playing its duration, as the
+    /// tests of what stops an effect begin.
     pub(crate) fn bare(phases: [Option<PhaseClip>; 4], owner: Entity) -> Self {
         let asset = Arc::new(EffectAsset {
             phases,
@@ -170,8 +171,8 @@ impl VisualEffect {
     }
 }
 
-/// The node of an item's `copy`th copy (the first, `nodes`, is every item's; a crust hook's others are `extra`). An item
-/// with no such copy gives its first.
+/// The node of an item's `copy`th copy (the first, `nodes`, is every item's; a crust hook's others are `extra`). An
+/// item with no such copy gives its first.
 pub(crate) fn node_of(nodes: &[Entity], extra: &[(usize, usize, Entity)], item: usize, copy: usize) -> Option<Entity> {
     if copy > 0
         && let Some(&(_, _, n)) = extra.iter().find(|&&(i, c, _)| i == item && c == copy)
@@ -181,20 +182,20 @@ pub(crate) fn node_of(nodes: &[Entity], extra: &[(usize, usize, Entity)], item: 
     nodes.get(item).copied()
 }
 
-/// A VFX mesh node's drawing in an effect (a node whose blueprint is a VFX mesh's, `ObjectNodeVFXMesh`): the item its node is,
-/// the entity drawing its chunk, and its material of its own once a clip has driven its colour.
+/// A VFX mesh node's drawing in an effect (a node whose blueprint is a VFX mesh's, `ObjectNodeVFXMesh`): the item its
+/// node is, the entity drawing its chunk, and its material of its own once a clip has driven its colour.
 pub(crate) struct VfxMeshNode {
     pub(crate) item: usize,
     pub(crate) entity: Entity,
     pub(crate) own: Option<Handle<DaoVfxMesh>>,
 }
 
-/// `ObjectNodeVFXMesh::GetExportValue` (0x00559FC0): a clip's MaterialColor channel (tag 36, 0x00559FCF) is bound to the
-/// VFX mesh node's own colour (+0x1D0), which each draw of the node gives its submission's +0xD0
+/// `ObjectNodeVFXMesh::GetExportValue` (0x00559FC0): a clip's MaterialColor channel (tag 36, 0x00559FCF) is bound to
+/// the VFX mesh node's own colour (+0x1D0), which each draw of the node gives its submission's +0xD0
 /// (`ObjectNodeVFXMesh::RenderPasses` 0x0055AAD0), the shader's aur_vExternalColor
-/// ([`crate::render::vfx::asset::EffectMesh::material_colour`]). Each node of `item` (a crust hook's copies alike) takes
-/// `value`: the colour is the node's alone, so its material is made its own the first time, from the one it shares with
-/// every node of its material object.
+/// ([`crate::render::vfx::asset::EffectMesh::material_colour`]). Each node of `item` (a crust hook's copies alike)
+/// takes `value`: the colour is the node's alone, so its material is made its own the first time, from the one it
+/// shares with every node of its material object.
 fn drive_material_colour(
     commands: &mut Commands,
     nodes: &mut [VfxMeshNode],
@@ -282,8 +283,8 @@ pub(crate) fn advance_phase(effect: &mut VisualEffect) {
 }
 
 /// `VfxManager::StartHeldEffect` (0x0079D810, core's `EffectLife::start_held`). The mode 2 the exe writes to an effect
-/// whose load has not finished (0x0079D83A) has no case here: an effect is placed whole as it is made, so its maker starts
-/// it then (`picker_stage`'s crust).
+/// whose load has not finished (0x0079D83A) has no case here: an effect is placed whole as it is made, so its maker
+/// starts it then (`picker_stage`'s crust).
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) fn start_held_effect(effect: &mut VisualEffect) {
     if let Some(change) = effect.life.start_held() {
@@ -307,8 +308,8 @@ pub(crate) fn stop(commands: &mut Commands, entity: Entity, effect: &mut VisualE
     }
 }
 
-/// An entity an effect owns: its nodes, its root, the entities drawing its emitters and the anchor of one at a location.
-/// They go with the effect (`linked_spawn`), whatever the way it ends.
+/// An entity an effect owns: its nodes, its root, the entities drawing its emitters and the anchor of one at a
+/// location. They go with the effect (`linked_spawn`), whatever the way it ends.
 #[derive(Component)]
 #[relationship(relationship_target = EffectParts)]
 pub(crate) struct PartOf(pub(crate) Entity);
@@ -481,16 +482,16 @@ pub(crate) fn advance_effects(
                 }
             }
         }
-        // Each bound channel, its controller's value from the active clips (core's `channel_value`: 0x00544F30, 0x00544410),
-        // a normal clip that does not key it counting as the channel's rest, as nothing active does: so a phase's values do
-        // not outlast it (#237).
+        // Each bound channel, its controller's value from the active clips (core's `channel_value`: 0x00544F30,
+        // 0x00544410), a normal clip that does not key it counting as the channel's rest, as nothing active does: so a
+        // phase's values do not outlast it (#237).
         for at in 0..effect.bound.len() {
             let (item, parameter) = effect.bound[at];
             // The field the item's node answers for the tag (`ObjectNode::GetExportValue` 0x0055DBE0), where the tag is
             // none of its kind's own.
             let field = get_export_value(parameter);
-            // A GOB or box tag is the effect object's field, not the node's (0x0055DC14 to 0x0055DC51): no node moves by
-            // it. The object's place and turn are its attachment's, which sets both again at each update before the
+            // A GOB or box tag is the effect object's field, not the node's (0x0055DC14 to 0x0055DC51): no node moves
+            // by it. The object's place and turn are its attachment's, which sets both again at each update before the
             // nodes are made (`ObjectAttachDependency::Update` 0x00568ECB, 0x00568EDE), as the root's parent places it
             // here; its scale and box are not driven (left: core's `get_export_value`).
             if matches!(field, Some(ExportValue::Object(_))) {
@@ -562,8 +563,8 @@ pub(crate) fn clip_of_phase(asset: &EffectAsset, phase: Phase) -> Option<&PhaseC
     asset.phases[phase.clip_slot()?].as_ref()
 }
 
-/// A channel's rest (the first word of its entry, 0x00544410): what it drives as the model gives it. A translation's
-/// is no offset. A tag of the effect object's (`ObjectNode::GetExportValue` 0x0055DBE0: GOB and box tags) has none here:
+/// A channel's rest (the first word of its entry, 0x00544410): what it drives as the model gives it. A translation's is
+/// no offset. A tag of the effect object's (`ObjectNode::GetExportValue` 0x0055DBE0: GOB and box tags) has none here:
 /// it is not a node's, and [`advance_effects`] drives nothing by it.
 fn rest_value(effect: &VisualEffect, item: usize, parameter: u32) -> [f32; 4] {
     let model = &effect.asset.effect;
@@ -597,11 +598,11 @@ fn rest_value(effect: &VisualEffect, item: usize, parameter: u32) -> [f32; 4] {
 }
 
 /// `VfxManager::SyncEffectToOwner` (0x0079D580) each update, for every effect that follows its owner
-/// ([`VisualEffect::follows`]): core's `follow_owner` gives its place in the level, its owner's position and, unless its
-/// row is `FixedOrientation`, its owner's orientation (a fixed one keeps the orientation an effect is made with,
-/// `UNTURNED`). The effect's root stays its owner's child, so it moves with its owner in the same frame; it is given the
-/// local transform that puts it at that place at its own scale, so neither the owner's scale nor a turn of a fixed row's
-/// owner reaches it. Run before the transforms are propagated, after everything that moves an owner.
+/// ([`VisualEffect::follows`]): core's `follow_owner` gives its place in the level, its owner's position and, unless
+/// its row is `FixedOrientation`, its owner's orientation (a fixed one keeps the orientation an effect is made with,
+/// `UNTURNED`). The effect's root stays its owner's child, so it moves with its owner in the same frame; it is given
+/// the local transform that puts it at that place at its own scale, so neither the owner's scale nor a turn of a fixed
+/// row's owner reaches it. Run before the transforms are propagated, after everything that moves an owner.
 pub(crate) fn follow_owners(
     effects: Query<&VisualEffect>,
     mut transforms: ParamSet<(TransformHelper, Query<&mut Transform>)>,
@@ -774,8 +775,8 @@ mod tests {
     }
 
     /// `ObjectNodeVFXMesh::GetExportValue` (0x00559FC0): tag 36 rests at the VFX mesh node's own colour, its +0x1D0 as
-    /// `Instantiate` (0x0057D010) copied it from the blueprint's MMHMeshMaterialColor; an item with no VFX mesh binds nothing
-    /// (`ObjectNode::GetExportValue` answers none above tag 27, 0x0055DBE9), and is left at white.
+    /// `Instantiate` (0x0057D010) copied it from the blueprint's MMHMeshMaterialColor; an item with no VFX mesh binds
+    /// nothing (`ObjectNode::GetExportValue` answers none above tag 27, 0x0055DBE9), and is left at white.
     #[test]
     fn a_vfx_meshs_material_colour_rests_at_its_nodes() {
         let mut effect = effect_with(vec![
@@ -789,10 +790,10 @@ mod tests {
         assert_eq!(rest_value(&effect, 1, tag::MATERIAL_COLOUR), WHITE);
     }
 
-    /// The AoE indicator's case (fxg_aoe_p's Indicator, a VFX mesh node exporting `indicator_materialcolor`, tag 36): its
-    /// clip's MaterialColor is the node's colour (`ObjectNodeVFXMesh::GetExportValue` 0x00559FC0), which each draw gives the
-    /// shader (`RenderPasses` 0x0055AAD0, the submission's +0xD0). The node's colour is its own: the material it shared with
-    /// every node of its material object keeps the model's colour.
+    /// The AoE indicator's case (fxg_aoe_p's Indicator, a VFX mesh node exporting `indicator_materialcolor`, tag 36):
+    /// its clip's MaterialColor is the node's colour (`ObjectNodeVFXMesh::GetExportValue` 0x00559FC0), which each draw
+    /// gives the shader (`RenderPasses` 0x0055AAD0, the submission's +0xD0). The node's colour is its own: the material
+    /// it shared with every node of its material object keeps the model's colour.
     #[test]
     fn a_clips_material_colour_colours_its_vfx_mesh() {
         let rest = [0.25, 0.5, 0.75, 1.0];
@@ -862,8 +863,8 @@ mod tests {
         }
     }
 
-    /// An effect of `phases` placed on an owner (placed held where `hold`), with one burst emitter's sim on its one item, so
-    /// a clip's event at its start is seen as the emitter armed. Answers the world and the effect's entity.
+    /// An effect of `phases` placed on an owner (placed held where `hold`), with one burst emitter's sim on its one
+    /// item, so a clip's event at its start is seen as the emitter armed. Answers the world and the effect's entity.
     fn placed(phases: [Option<PhaseClip>; 4], hold: bool) -> (World, Entity) {
         let emitter = daolib_sys::Emitter {
             kind: 1,
@@ -881,10 +882,10 @@ mod tests {
         (ecs, entity)
     }
 
-    /// An effect's and a trail's step shall be the animation manager's game step of the frame, the frame clock's step capped
-    /// at 0.1 s and scaled by the frame's time scale, and none while the manager is paused; a PauseAnimate row's shall be
-    /// the manager's pause-independent step, which runs on under the pause. [`Object::GetFrameDelta` 0x005502D0 (flag
-    /// 0x2000); `AnimationManager::GetFrameDelta` 0x00810340; `AnimationManager::Update` 0x0080E280]
+    /// An effect's and a trail's step shall be the animation manager's game step of the frame, the frame clock's step
+    /// capped at 0.1 s and scaled by the frame's time scale, and none while the manager is paused; a PauseAnimate row's
+    /// shall be the manager's pause-independent step, which runs on under the pause. [`Object::GetFrameDelta`
+    /// 0x005502D0 (flag 0x2000); `AnimationManager::GetFrameDelta` 0x00810340; `AnimationManager::Update` 0x0080E280]
     #[test]
     fn an_effects_step_is_the_animation_managers_and_a_pause_animate_rows_runs_on_under_the_pause() {
         /// Fixture: a frame's step on the frame clock, and a stall longer than the cap.
@@ -936,8 +937,8 @@ mod tests {
     }
 
     /// `FinishPlacement` (0x0079D9F0) advances an effect not placed held (`AdvancePhase` 0x007EAC30 from phase 0, CALL
-    /// 0x0079DA7B) into the first phase its tree has: its cast where it has one, else the next it has; and that phase plays
-    /// from its start (its event there fires with the first step).
+    /// 0x0079DA7B) into the first phase its tree has: its cast where it has one, else the next it has; and that phase
+    /// plays from its start (its event there fires with the first step).
     #[test]
     fn finish_placement_advances_an_effect_into_its_first_phase() {
         let (mut ecs, entity) = placed([Some(bursting(1.0)), Some(clip(1.0)), None, None], false);
@@ -950,8 +951,9 @@ mod tests {
         assert_eq!(effect(&mut ecs, entity).life.phase(), DURATION);
     }
 
-    /// `FinishPlacement` does not advance an effect placed held (+0x448 1: 0x0079DA72-0x0079DA79): it is in no phase, so no
-    /// clip of it plays: its cast's event at the start does not fire, and it does not move on past its cast's length.
+    /// `FinishPlacement` does not advance an effect placed held (+0x448 1: 0x0079DA72-0x0079DA79): it is in no phase,
+    /// so no clip of it plays: its cast's event at the start does not fire, and it does not move on past its cast's
+    /// length.
     #[test]
     fn finish_placement_leaves_a_held_effect_in_no_phase() {
         let (mut ecs, entity) = placed([Some(bursting(0.3)), Some(clip(1.0)), None, None], true);
@@ -961,9 +963,9 @@ mod tests {
         assert!(!made.emitters[0].is_armed());
     }
 
-    /// A held effect placed is marked placed with its phase still 0 (0x0079DA87), so `StartHeldEffect` (0x0079D810) advances
-    /// it into its first phase from that phase's start: however long it waited, its cast's event at the start then fires and
-    /// the cast plays its whole length before the effect moves on.
+    /// A held effect placed is marked placed with its phase still 0 (0x0079DA87), so `StartHeldEffect` (0x0079D810)
+    /// advances it into its first phase from that phase's start: however long it waited, its cast's event at the start
+    /// then fires and the cast plays its whole length before the effect moves on.
     #[test]
     fn start_held_effect_enters_the_first_phase_from_its_start() {
         let (mut ecs, entity) = placed([Some(bursting(0.35)), Some(clip(1.0)), None, None], true);
@@ -983,8 +985,8 @@ mod tests {
         assert_eq!(effect(&mut ecs, entity).life.phase(), IMPACT);
     }
 
-    /// `StartHeldEffect` on an effect already in a phase (0x0079D827: its phase is not 0) does nothing: it is neither moved
-    /// on nor started over.
+    /// `StartHeldEffect` on an effect already in a phase (0x0079D827: its phase is not 0) does nothing: it is neither
+    /// moved on nor started over.
     #[test]
     fn start_held_effect_leaves_a_playing_effect_as_it_is() {
         let (mut ecs, entity) = placed([Some(bursting(1.0)), Some(clip(1.0)), None, None], false);
@@ -999,9 +1001,9 @@ mod tests {
         assert_eq!(phase, CAST);
     }
 
-    /// `PartyPickerEntry::EndEffect` with `immediate` (0x00765400, as `SetOpeningPoses` 0x00766BA8 calls it) on an effect just
-    /// placed held: `StartHeldEffect` advances it from phase 0 into its cast, then `AdvancePhase` (CALL 0x0076545C) takes it
-    /// on to the next phase its tree has, so the cast is not played.
+    /// `PartyPickerEntry::EndEffect` with `immediate` (0x00765400, as `SetOpeningPoses` 0x00766BA8 calls it) on an
+    /// effect just placed held: `StartHeldEffect` advances it from phase 0 into its cast, then `AdvancePhase` (CALL
+    /// 0x0076545C) takes it on to the next phase its tree has, so the cast is not played.
     #[test]
     fn a_held_effect_started_and_advanced_at_once_skips_its_first_phase() {
         let (mut ecs, entity) = placed([Some(bursting(1.0)), None, Some(clip(1.0)), None], true);
@@ -1038,8 +1040,8 @@ mod tests {
         assert_eq!(fitted_duration(&flash, TEMPORARY, 10.0), Some((TEMPORARY, 0.5)));
     }
 
-    /// An effect of `phases` at 0.7 s and weight 0.5: started and in `phase`, or (`hold`) placed held and unstarted, the
-    /// exe's phase 0.
+    /// An effect of `phases` at 0.7 s and weight 0.5: started and in `phase`, or (`hold`) placed held and unstarted,
+    /// the exe's phase 0.
     fn playing(phases: [Option<PhaseClip>; 4], phase: Phase, hold: bool) -> VisualEffect {
         // The object it is on: an entity of its own world (the start reads neither it nor the root).
         let owner = World::new().spawn_empty().id();
@@ -1050,8 +1052,8 @@ mod tests {
         effect
     }
 
-    /// StartHeldEffect 0x0079D810: an effect placed held and unstarted (mode 3, phase 0) is advanced once (0x0079D832), into
-    /// its cast (SetPhase(1), 0x007EAC40), the clip from its start.
+    /// StartHeldEffect 0x0079D810: an effect placed held and unstarted (mode 3, phase 0) is advanced once (0x0079D832),
+    /// into its cast (SetPhase(1), 0x007EAC40), the clip from its start.
     #[test]
     fn an_unstarted_effect_starts_at_its_cast() {
         let mut e = playing(
@@ -1086,8 +1088,8 @@ mod tests {
         assert_eq!((e.life.phase(), e.time, e.weight), (CAST, 0.3, 0.9));
     }
 
-    /// EndEffect(immediate) 0x00765400: after the start, AdvancePhase once more (0x0076545C) takes the effect past its cast
-    /// to the next phase its tree has.
+    /// EndEffect(immediate) 0x00765400: after the start, AdvancePhase once more (0x0076545C) takes the effect past its
+    /// cast to the next phase its tree has.
     #[test]
     fn an_advance_after_the_start_leaves_the_cast() {
         let mut e = playing(
@@ -1143,8 +1145,8 @@ mod tests {
         }
     }
 
-    /// FadeOutPhaseAnimation(501) 0x007EACFD: the duration's clip, left for the cessation, fades from the time and weight it
-    /// had.
+    /// FadeOutPhaseAnimation(501) 0x007EACFD: the duration's clip, left for the cessation, fades from the time and
+    /// weight it had.
     #[test]
     fn advance_phase_fades_the_duration_into_the_cessation() {
         let e = advanced(
@@ -1155,8 +1157,8 @@ mod tests {
         assert_eq!((leaving.time, leaving.weight), (0.7, 0.5));
     }
 
-    /// The fade is the update's: SetWeightById(501, 0, 3.0) 0x007E99DF, the duration's weight falling at the blend rate a
-    /// frame while the cessation's rises.
+    /// The fade is the update's: SetWeightById(501, 0, 3.0) 0x007E99DF, the duration's weight falling at the blend rate
+    /// a frame while the cessation's rises.
     #[test]
     fn the_duration_left_by_advance_phase_fades_at_the_blend_rate() {
         let (mut world, entity) = world_playing([None, None, Some(clip(2.0)), Some(clip(5.0))], DURATION, 0.5);
@@ -1259,7 +1261,8 @@ mod tests {
         world.get::<VisualEffect>(entity).expect("the effect plays on")
     }
 
-    /// 0x0079E3FE: an unstarted effect (phase 0) is destroyed (0x0079E44B), even with an impact-only tree or a cessation.
+    /// 0x0079E3FE: an unstarted effect (phase 0) is destroyed (0x0079E44B), even with an impact-only tree or a
+    /// cessation.
     #[test]
     fn an_unstarted_effect_is_destroyed() {
         for phases in [
@@ -1312,8 +1315,8 @@ mod tests {
         assert_eq!((e.life.phase(), e.time, e.weight), (CESSATION, 0.7, 0.5));
     }
 
-    /// SetPhase(4) 0x0079E43F succeeding: from the cast, impact or duration the effect enters its cessation, its clip from
-    /// its start (PlayPhaseAnimation 0x007E9950), and stays.
+    /// SetPhase(4) 0x0079E43F succeeding: from the cast, impact or duration the effect enters its cessation, its clip
+    /// from its start (PlayPhaseAnimation 0x007E9950), and stays.
     #[test]
     fn a_stopped_effect_enters_its_cessation() {
         for phase in [CAST, IMPACT, DURATION] {
@@ -1436,8 +1439,8 @@ mod tests {
         animation_frame(world, STEP);
     }
 
-    /// An effect at 0.7 s and weight 0.5 in its impact, moved on to its duration (SetPhase 0x007EAB50 through AdvancePhase
-    /// 0x007EAC30), then `frames` frames of [`STEP`].
+    /// An effect at 0.7 s and weight 0.5 in its impact, moved on to its duration (SetPhase 0x007EAB50 through
+    /// AdvancePhase 0x007EAC30), then `frames` frames of [`STEP`].
     fn entered_duration(frames: usize) -> VisualEffect {
         let (mut world, entity) = world_playing([None, Some(clip(1.0)), Some(clip(5.0)), None], IMPACT, 0.5);
         advance_phase(&mut world.get_mut::<VisualEffect>(entity).unwrap());
@@ -1451,8 +1454,8 @@ mod tests {
         e
     }
 
-    /// PlayPhaseAnimation 0x007E9950: the phase's clip plays from its start (offset 0.0, 0x007E9980) and from no weight,
-    /// whatever the clip before had.
+    /// PlayPhaseAnimation 0x007E9950: the phase's clip plays from its start (offset 0.0, 0x007E9980) and from no
+    /// weight, whatever the clip before had.
     #[test]
     fn a_phase_clip_plays_from_its_start() {
         let e = entered_duration(0);
@@ -1489,7 +1492,8 @@ mod tests {
         assert!(bound(&world, entity).is_empty());
     }
 
-    /// AcquireTrackRow 0x0054D380: the entry's clip has its tracks bound to the exports (0x0054D48D), every one of them.
+    /// AcquireTrackRow 0x0054D380: the entry's clip has its tracks bound to the exports (0x0054D48D), every one of
+    /// them.
     #[test]
     fn a_weighted_clip_has_every_channel_bound() {
         let channels = [(0, tag::TRANSLATION), (1, tag::TRANSLATION), (1, tag::GOB_TRANSLATION)];
@@ -1507,8 +1511,8 @@ mod tests {
         assert!(bound(&world, entity).is_empty());
     }
 
-    /// UpdateWeights 0x008143A7-0x008143B5: the weight tested is the one the frame's step leaves, so a clip from no weight
-    /// is bound the first frame it fades in.
+    /// UpdateWeights 0x008143A7-0x008143B5: the weight tested is the one the frame's step leaves, so a clip from no
+    /// weight is bound the first frame it fades in.
     #[test]
     fn a_clip_is_bound_the_frame_its_weight_steps_above_zero() {
         let channels = [(0, tag::TRANSLATION)];
@@ -1566,7 +1570,8 @@ mod tests {
         );
     }
 
-    /// Where a node starts in the gate's tests: away from its rest and from any key, so a node no controller wrote is plain.
+    /// Where a node starts in the gate's tests: away from its rest and from any key, so a node no controller wrote is
+    /// plain.
     const UNTOUCHED: Vec3 = Vec3::new(9.0, 9.0, 9.0);
 
     /// `count` nodes for the effect `entity`, each at [`UNTOUCHED`] with its rest at the origin.
@@ -1604,8 +1609,8 @@ mod tests {
         assert_eq!(translation_of(&world, nodes[0]), Vec3::new(1.0, 2.0, 3.0));
     }
 
-    /// 0x0054429E-0x005442A2: a channel no row keys is false after every row, and its controller is skipped: the node is
-    /// left as it is, not put to its rest.
+    /// 0x0054429E-0x005442A2: a channel no row keys is false after every row, and its controller is skipped: the node
+    /// is left as it is, not put to its rest.
     #[test]
     fn any_track_has_key_0x00544270_a_channel_no_clip_keys_is_left_as_it_is() {
         let (mut world, entity) = world_playing([None, Some(keyed(&[(0, tag::TRANSLATION)])), None, None], IMPACT, 0.5);
@@ -1626,9 +1631,9 @@ mod tests {
         assert_eq!(translation_of(&world, nodes[0]), UNTOUCHED);
     }
 
-    /// 0x00544299-0x005442A0: every row is walked, so a channel keyed only by the second active clip (the cessation over
-    /// the fading duration) is driven as one keyed only by the first is. Each is then the tree's mean (BlendTreeFloat
-    /// 0x00544410) of its key and, for the clip not keying it, its rest: half the key at equal weights.
+    /// 0x00544299-0x005442A0: every row is walked, so a channel keyed only by the second active clip (the cessation
+    /// over the fading duration) is driven as one keyed only by the first is. Each is then the tree's mean
+    /// (BlendTreeFloat 0x00544410) of its key and, for the clip not keying it, its rest: half the key at equal weights.
     #[test]
     fn any_track_has_key_0x00544270_a_key_in_any_row_drives_the_channel() {
         let duration = Some(keyed(&[(0, tag::TRANSLATION)]));
@@ -1642,9 +1647,9 @@ mod tests {
         }
     }
 
-    /// FadeOutPhaseAnimation 0x007E99D0 under StopEffect (0x0079E436): the duration's weight falls by the blend rate (the
-    /// 3.0 at 0x00AE7130, 0x007E99DF) each step while its time runs on, toward 0 (FLDZ 0x007E99F3), and a clip at 0 is out
-    /// of the blend.
+    /// FadeOutPhaseAnimation 0x007E99D0 under StopEffect (0x0079E436): the duration's weight falls by the blend rate
+    /// (the 3.0 at 0x00AE7130, 0x007E99DF) each step while its time runs on, toward 0 (FLDZ 0x007E99F3), and a clip at
+    /// 0 is out of the blend.
     #[test]
     fn fade_out_phase_animation_0x007e99d0_falls_to_no_weight_and_leaves_the_blend() {
         let (mut world, entity) = world_playing([None, None, Some(clip(2.0)), Some(clip(5.0))], DURATION, 0.5);
@@ -1684,8 +1689,8 @@ mod tests {
         assert_eq!(translation_of(&world, nodes[0]), Vec3::new(0.75, 1.5, 2.25));
     }
 
-    /// 0x007E99DD and SetWeightById 0x00A5C840: with no clip for the duration's row nothing fades, by either caller, and
-    /// the cessation is entered as ever.
+    /// 0x007E99DD and SetWeightById 0x00A5C840: with no clip for the duration's row nothing fades, by either caller,
+    /// and the cessation is entered as ever.
     #[test]
     fn fade_out_phase_animation_0x007e99d0_without_a_duration_clip_fades_nothing() {
         let phases = || [Some(clip(1.0)), None, None, Some(clip(0.5))];
@@ -1701,7 +1706,8 @@ mod tests {
 
     /// `ObjectNode::GetExportValue` (0x0055DBE0): a channel of a node tag (0, 1, 27) is bound to the node's own field
     /// (0x0055DBFC to 0x0055DC0C) and moves it; one of an object tag (2, 3, 4, 5, 26) is bound to a field of the node's
-    /// object (the pointer read from node +0x154, 0x0055DC14 to 0x0055DC4C), so the node that exports it stays as it is.
+    /// object (the pointer read from node +0x154, 0x0055DC14 to 0x0055DC4C), so the node that exports it stays as it
+    /// is.
     #[test]
     fn a_node_tag_moves_its_node_and_an_object_tag_moves_none() {
         let channels = [

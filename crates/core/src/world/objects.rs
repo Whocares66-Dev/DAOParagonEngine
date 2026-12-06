@@ -10,26 +10,35 @@
 //! `Location` and their kin map at the boundary ([`crate::game::commands::mirror_facing`], DAOLib
 //! dev/script_commands/posorient.md).
 //!
-//! `CCObject`, the base of every object, is held as [`crate::world::state::object::Object`] and these modules; its functions by address:
+//! `CCObject`, the base of every object, is held as [`crate::world::state::object::Object`] and these modules; its
+//! functions by address:
 //! - `GetNameText` 0x00640310: Object.name.text.clone().unwrap() (SetName/GetName).
 //! - `SetOrientation` 0x00694CE0: Object.facing in degrees, vector (-sin, cos) (objects.rs head, commands/interact.rs).
 //! - `CreateAnimBase` 0x00694DB0: host model/animation set; cited scripting/commands/combat/creature_state.rs.
-//! - `OnAnimationEvent` 0x00694EE0: the clip-event ids dispatch (9, 10, 11, 13, 16, 33, 38): the host raises them, core consumes by id (swing.rs, cast.rs, end_shared.rs, anim_event_vfx_instant).
+//! - `OnAnimationEvent` 0x00694EE0: the clip-event ids dispatch (9, 10, 11, 13, 16, 33, 38): the host raises them, core
+//!   consumes by id (swing.rs, cast.rs, end_shared.rs, anim_event_vfx_instant).
 //! - `GetAppliedFade` 0x00695140: party::scene_alpha.
 //! - `GetObjectById` 0x00695C80: World::get.
 //! - `GetArea` 0x00695CD0: Object.area.
-//! - `ApplyCameraShake` 0x00695FE0: camera.rs CameraShake::apply_camera_shake, on the shakes the world tells the host (CameraShakeApplied).
-//! - `ReplayEffectAnimation` 0x006964D0: effects/animation.rs: the top effect's row, TransitionTo up to five times to a loop.
-//! - `MoveLinkedObjects` 0x006969F0: aoe.rs move_linked_objects (every frame's diff, creatures_moved); the jump's carry is carry_attached.
+//! - `ApplyCameraShake` 0x00695FE0: camera.rs CameraShake::apply_camera_shake, on the shakes the world tells the host
+//!   (CameraShakeApplied).
+//! - `ReplayEffectAnimation` 0x006964D0: effects/animation.rs: the top effect's row, TransitionTo up to five times to a
+//!   loop.
+//! - `MoveLinkedObjects` 0x006969F0: aoe.rs move_linked_objects (every frame's diff, creatures_moved); the jump's carry
+//!   is carry_attached.
 //! - `RunScriptWithEvent` 0x00697310: scripting/events.rs dispatch: the event parked while the script runs.
 //! - `FindEventEntry` 0x00697350: World::listen/unlisten (a flat list in registration order).
-//! - `OnPositionChanged` 0x00697AE0: MoveLinkedObjects done; ResortObjectByX is CCArea's (the World batch); the model position is the host's.
+//! - `OnPositionChanged` 0x00697AE0: MoveLinkedObjects done; ResortObjectByX is CCArea's (the World batch); the model
+//!   position is the host's.
 //! - `UnregisterEventListener` 0x006983A0: World::unlisten.
 //! - `RemoveAttachedObject` 0x006983D0: the AoE's owner link is its only attachment (aoe.rs); the list is derived.
-//! - `GetProjectileQueue` 0x006984F0: end_shared.rs LoadedShots (the object's projectile queue: a creature's, and a shooting placeable's, placeables.rs).
+//! - `GetProjectileQueue` 0x006984F0: end_shared.rs LoadedShots (the object's projectile queue: a creature's, and a
+//!   shooting placeable's, placeables.rs).
 //! - `AddAttachedObject` 0x00698C70: aoe.rs (AoeData.owner, attach 0x007E64D0).
-//! - `SetSceneControlled` 0x00698E50: party.rs scene_controlled_list: the list derived, an active creature or placeable with its model loaded.
-//! - `CCObject (ctor)` 0x00699670: Object defaults (facing 0, active, interactive 1, destroyable, team -1, interaction radius 0); the group id default -1 is not kept (see report).
+//! - `SetSceneControlled` 0x00698E50: party.rs scene_controlled_list: the list derived, an active creature or placeable
+//!   with its model loaded.
+//! - `CCObject (ctor)` 0x00699670: Object defaults (facing 0, active, interactive 1, destroyable, team -1, interaction
+//!   radius 0); the group id default -1 is not kept (see report).
 //! - `SetFacingAngle` 0x00699EB0: Object.facing in degrees; the vector (sin(-a), cos(-a), 0).
 //! - `ForScript_SetLocName` 0x00699F80: Object.name.text.clone().unwrap().
 //! - `SetAILevel` 0x00699FC0: `AiLevel::level` (ai_level::ccobject_set_ai_level).
@@ -37,8 +46,10 @@
 //! - `ForScript_Engine_SetImmortal` 0x00699FE0: `Protection::immortal`.
 //! - `ForScript_SetGroupId` 0x00699FF0: `Allegiance::group`.
 //! - `GetObjectInteractive` 0x0069A020: `Interaction::interactive`, on as made.
-//! - `GetStrikePoint` 0x0069A090: Object.position (base: the position), combat/melee_ring.rs striking_point's fallthrough.
-//! - `MeleeRingSpot` 0x0069A0E0: [`melee_ring_spot`] (base: the position, +0x120..+0x12C), the use approach's spot (carry_out/step.rs).
+//! - `GetStrikePoint` 0x0069A090: Object.position (base: the position), combat/melee_ring.rs striking_point's
+//!   fallthrough.
+//! - `MeleeRingSpot` 0x0069A0E0: [`melee_ring_spot`] (base: the position, +0x120..+0x12C), the use approach's spot
+//!   (carry_out/step.rs).
 //! - `DispatchAnimationEvents` 0x0069A600: party.rs Scene / swing.rs (cited).
 //! - `GetPreviousCommand` 0x0073C5E0: Object.previous (commands/queue.rs).
 //! - `GetCommandByIndex` 0x0073C6D0: scripting/commands/creature_commands/command_queue.rs 536 over the queue.
@@ -67,8 +78,8 @@ pub mod scene;
 #[cfg(test)]
 mod tests;
 
-/// What an object's `GetHeight(0)` (slot 0x1B0) answers: how far above its place `CCObject::UpdateRoom` (0x00695D70, the
-/// call at 0x00695DA5) starts the ray that finds its room. By class:
+/// What an object's `GetHeight(0)` (slot 0x1B0) answers: how far above its place `CCObject::UpdateRoom` (0x00695D70,
+/// the call at 0x00695DA5) starts the ray that finds its room. By class:
 /// - a creature (`CCCreature::GetHeight` 0x006A1A30): its appearance's height (`[+0x7B0]+0x64`, 0x006A1A6B), which
 ///   `CAppearance::SizeFromAprBase` (0x00748A40) stored from its apr_base row: `Height`, or `Height_F` where the
 ///   appearance's gender byte +0x50 was 2 at that call (0x00748A7C), 1.8 where the row has none (the float at
@@ -97,15 +108,17 @@ pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f
     }
 }
 
-/// `CCObject::MeleeRingSpot` (0x0069A0E0, slot 0x98): the base answer of where an asker stands at `target`, kept by every
-/// class but the creature (`CCCreature::MeleeRingSpot` 0x006A8EE0, [`crate::game::combat::melee_ring::melee_ring_place`]) and the
-/// placeable (`CCPlaceable::MeleeRingSpot` 0x0074F240, the use spot): the object's own position, the 16 bytes at +0x120 copied
-/// whole (0x0069A0E9 `MOVAPS`), and always found (0x0069A0F3 `MOV AL, 0x1`), whoever asks and whatever the other arguments.
-/// None for a creature or a placeable, whose own slot answers.
+/// `CCObject::MeleeRingSpot` (0x0069A0E0, slot 0x98): the base answer of where an asker stands at `target`, kept by
+/// every class but the creature (`CCCreature::MeleeRingSpot` 0x006A8EE0,
+/// [`crate::game::combat::melee_ring::melee_ring_place`]) and the placeable (`CCPlaceable::MeleeRingSpot` 0x0074F240,
+/// the use spot): the object's own position, the 16 bytes at +0x120 copied whole (0x0069A0E9 `MOVAPS`), and always
+/// found (0x0069A0F3 `MOV AL, 0x1`), whoever asks and whatever the other arguments. None for a creature or a placeable,
+/// whose own slot answers.
 ///
-/// Left: the fourth float of the copy (+0x12C, the position vector's padding), which no caller reads, Paragon's position
-/// being three floats; and the re-ask of `ApproachMelee` after a barred path (0x007AA81E, the 5th argument 1), which only a
-/// target that is the walker's path blocker gets, and that is a placeable (`CCCreature::PathBlocker` 0x006A7E10).
+/// Left: the fourth float of the copy (+0x12C, the position vector's padding), which no caller reads, Paragon's
+/// position being three floats; and the re-ask of `ApproachMelee` after a barred path (0x007AA81E, the 5th argument 1),
+/// which only a target that is the walker's path blocker gets, and that is a placeable (`CCCreature::PathBlocker`
+/// 0x006A7E10).
 pub fn melee_ring_spot(target: &Object, place: &Place) -> Option<Vec3> {
     match target.kind {
         ObjectType::Creature | ObjectType::Placeable => None,
@@ -113,12 +126,13 @@ pub fn melee_ring_spot(target: &Object, place: &Place) -> Option<Vec3> {
     }
 }
 
-/// `CCCreature::GetHeight` (0x006A1A30, slot 0x1B0) whole, for a host that has the parts at hand: the appearance object's
-/// height (`[+0x7B0]+0x64`, 0x006A1A6B; `appearance` none where +0x7B0 is null) where it has one and `use_appearance` is
-/// false (0x006A1A63, 0x006A1A69); else the `head` node's z over the model's own (`head`: the node's world place, slot 8 at
-/// 0x006A1B21, less the model's, slot 0x34's +8 at 0x006A1B39), or [`crate::game::combat::attack::line_of_sight::DEFAULT_HEAD`] where there is no model, no
-/// animation base or no such node (0x006A1A8F, 0x006A1A9D, 0x006A1AAE, 0x006A1AF6). [`get_height`] is the argument 0 with
-/// the appearance always made, [`crate::game::combat::attack::line_of_sight::head_height`] the argument 1.
+/// `CCCreature::GetHeight` (0x006A1A30, slot 0x1B0) whole, for a host that has the parts at hand: the appearance
+/// object's height (`[+0x7B0]+0x64`, 0x006A1A6B; `appearance` none where +0x7B0 is null) where it has one and
+/// `use_appearance` is false (0x006A1A63, 0x006A1A69); else the `head` node's z over the model's own (`head`: the
+/// node's world place, slot 8 at 0x006A1B21, less the model's, slot 0x34's +8 at 0x006A1B39), or
+/// [`crate::game::combat::attack::line_of_sight::DEFAULT_HEAD`] where there is no model, no animation base or no such
+/// node (0x006A1A8F, 0x006A1A9D, 0x006A1AAE, 0x006A1AF6). [`get_height`] is the argument 0 with the appearance always
+/// made, [`crate::game::combat::attack::line_of_sight::head_height`] the argument 1.
 pub fn creature_get_height(appearance: Option<f32>, use_appearance: bool, head: Option<f32>) -> f32 {
     match appearance {
         Some(height) if !use_appearance => height,

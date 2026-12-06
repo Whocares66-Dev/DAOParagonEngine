@@ -1,7 +1,8 @@
-//! What an item asks of a creature, as the tooltip's lines say it: `GetItemRequirements` (GuiFSCommand 0x00715440, read in
-//! Ghidra; gui-18, gui-19). A movie's fscommand is answered at once and the host has no script world, so what only a script can
-//! answer (`MeetsItemPropertyCondition`, 0x006ACF60) is asked ahead while a screen is up ([`conditions`]), once for each creature,
-//! item and restriction (the exe asks again at each call; the answers are kept until the screens close).
+//! What an item asks of a creature, as the tooltip's lines say it: `GetItemRequirements` (GuiFSCommand 0x00715440, read
+//! in Ghidra; gui-18, gui-19). A movie's fscommand is answered at once and the host has no script world, so what only a
+//! script can answer (`MeetsItemPropertyCondition`, 0x006ACF60) is asked ahead while a screen is up ([`conditions`]),
+//! once for each creature, item and restriction (the exe asks again at each call; the answers are kept until the
+//! screens close).
 //!
 //! The rule itself is the script crate's (`items/can_use.rs`), which has what it infers.
 
@@ -13,11 +14,11 @@ use bevy::prelude::*;
 use daolib_sys::Index;
 use paragon_core::gui::tree::Tree;
 
-/// `GetItemRequirements`' answer ([`paragon_core::game::items::can_use::get_item_requirements`], 0x00715440) for the tree's item and the creature
-/// the id names (`GetCreatureById` 0x005D58C0, at 0x007155CB) among those the screens show: a party member, or the
-/// screens' outsider (a follower of the pool the camp's arrows reached). The restrictions' scripts are answered from what
-/// was asked ahead ([`ask_item_property_conditions`]). Any other creature of the world is not in the tree and is answered
-/// as none: the movies ask for the creature whose screen is up.
+/// `GetItemRequirements`' answer ([`paragon_core::game::items::can_use::get_item_requirements`], 0x00715440) for the
+/// tree's item and the creature the id names (`GetCreatureById` 0x005D58C0, at 0x007155CB) among those the screens
+/// show: a party member, or the screens' outsider (a follower of the pool the camp's arrows reached). The restrictions'
+/// scripts are answered from what was asked ahead ([`ask_item_property_conditions`]). Any other creature of the world
+/// is not in the tree and is answered as none: the movies ask for the creature whose screen is up.
 pub fn answer(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: i64) -> String {
     let item = tree.item(item);
     let data = InstallData::new(install, Some(talks));
@@ -42,10 +43,11 @@ pub fn answer(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: 
     paragon_core::game::items::can_use::get_item_requirements(&data, item, creature)
 }
 
-/// Part of `CCCreature::MeetsItemPropertyCondition`: `MeetsItemPropertyCondition` (0x006ACF60) asked ahead for each member, the screens' outsider, and each item a screen shows that has a restriction: the
-/// creature's +0xC70 cleared, the row's `ConditionScript` run on it at once with event 70 (object 0 the item, object 1 the creature,
-/// int 0 the property), and only exactly 1 passes. What was asked is kept until no screen is up. Exclusive: the scripts run
-/// on the rules' world.
+/// Part of `CCCreature::MeetsItemPropertyCondition`: `MeetsItemPropertyCondition` (0x006ACF60) asked ahead for each
+/// member, the screens' outsider, and each item a screen shows that has a restriction: the creature's +0xC70 cleared,
+/// the row's `ConditionScript` run on it at once with event 70 (object 0 the item, object 1 the creature, int 0 the
+/// property), and only exactly 1 passes. What was asked is kept until no screen is up. Exclusive: the scripts run on
+/// the rules' world.
 pub(crate) fn ask_item_property_conditions(world: &mut World) {
     if !world.contains_resource::<Talks>() {
         return;

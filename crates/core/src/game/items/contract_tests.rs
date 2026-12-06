@@ -19,13 +19,13 @@
 //! # The helpers
 //!
 //! One set-up for the whole area, the store's and crafting's requirements and the store commands' tests too: a
-//! [`Bench`] holds a world, its tables and its scripts by name ([`Named`]). [`Bench::new`] is the items' world (the hero
-//! in the party, its area, the item tables [`Tables`]); [`Bench::over`] is a world and tables of a test's own (the
+//! [`Bench`] holds a world, its tables and its scripts by name ([`Named`]). [`Bench::new`] is the items' world (the
+//! hero in the party, its area, the item tables [`Tables`]); [`Bench::over`] is a world and tables of a test's own (the
 //! loot's, the store's [`scene`], crafting's). A script command is called through [`Bench::call`] or
-//! [`Bench::call_over`] (a cell under its arguments), and through [`Bench::run_command`] or
-//! [`Bench::run_command_over`] where the cells or the tables are the test's own; a rule through [`Bench::with`] (or
-//! [`Bench::with_tables`], [`Bench::with_printed`]). What the scripts printed is read through [`Bench::printed`]; what
-//! the recorder heard through [`Bench::heard`].
+//! [`Bench::call_over`] (a cell under its arguments), and through [`Bench::run_command`] or [`Bench::run_command_over`]
+//! where the cells or the tables are the test's own; a rule through [`Bench::with`] (or [`Bench::with_tables`],
+//! [`Bench::with_printed`]). What the scripts printed is read through [`Bench::printed`]; what the recorder heard
+//! through [`Bench::heard`].
 //!
 //! The scripts' recorder ("rec", every bench's) prints, for each event its object runs: the event's number, its ints 0
 //! and 1, its creator, its target, its objects 0 and 1, and the object's active weapon set, as eight lines.
@@ -221,8 +221,8 @@ pub(crate) const REMOVED: i32 = 7;
 const DEFAULT_BACKPACK: i32 = super::loot::BACKPACK_MAX as i32;
 /// A recipe the "recipe" template teaches.
 const RECIPE: i32 = 7;
-/// The base items of the templates the bench adds beside the item tables' own: a crossbow and its bolts, a staff and its
-/// bolt (bitm_base rows of [`Tables::new`]).
+/// The base items of the templates the bench adds beside the item tables' own: a crossbow and its bolts, a staff and
+/// its bolt (bitm_base rows of [`Tables::new`]).
 const CROSSBOW: i32 = 20;
 pub(crate) const BOLTS: i32 = 28;
 const STAFF: i32 = 21;
@@ -344,7 +344,8 @@ impl Tables {
         ] {
             t.items.insert(resref.into(), item(base, material, resref));
         }
-        // A robe with +2 Willpower and a fire brand; a duplicate property is dropped and one with power 0 kept (the template load, `CCItem::ReadFields` 0x007572D0, drops only -1s and an id the item has).
+        // A robe with +2 Willpower and a fire brand; a duplicate property is dropped and one with power 0 kept (the
+        // template load, `CCItem::ReadFields` 0x007572D0, drops only -1s and an id the item has).
         t.items.insert(
             "wise_robe".into(),
             ItemTemplate {
@@ -412,8 +413,8 @@ impl Data for Tables {
             .count();
         (count > 0).then_some(count as i32)
     }
-    /// globals.gda: row 18 (`ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`) of the `Value` column (hash 0x3FC13DE1) holds 10000,
-    /// which `CCItem::IgnoresRequirements` (0x00755E50) reads; no other cell.
+    /// globals.gda: row 18 (`ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`) of the `Value` column (hash 0x3FC13DE1) holds
+    /// 10000, which `CCItem::IgnoresRequirements` (0x00755E50) reads; no other cell.
     fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
         use crate::game::items::can_use::{GLOBAL_VALUE_COLUMN, IGNORE_REQUIREMENTS_ROW};
         ((table, column_hash, row) == (crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, IGNORE_REQUIREMENTS_ROW))
@@ -659,8 +660,8 @@ fn command_over(
 
 /// A world, its tables and its scripts: the one set-up every requirement of the items and trade area builds. A script
 /// command is called through [`Bench::call`] (or [`Bench::call_over`], a cell under its arguments), a rule through
-/// [`Bench::with`] (or [`Bench::with_tables`], other tables than the bench's), and what the scripts printed is read through
-/// [`Bench::printed`] or, for "rec", [`Bench::heard`].
+/// [`Bench::with`] (or [`Bench::with_tables`], other tables than the bench's), and what the scripts printed is read
+/// through [`Bench::printed`] or, for "rec", [`Bench::heard`].
 pub(crate) struct Bench<T = Tables> {
     pub(crate) w: World,
     pub(crate) area: u32,
@@ -1019,8 +1020,8 @@ impl<T: Data> Bench<T> {
 
 // The store's bench: a hero with a purse and a store loaded from a template, over the store's tables.
 
-/// The store's tables: bitm_base StackSize (row 27 arrows 99, the rest 1); the templates "sword" (cost 7), "arrows" (11)
-/// and "potion" (100).
+/// The store's tables: bitm_base StackSize (row 27 arrows 99, the rest 1); the templates "sword" (cost 7), "arrows"
+/// (11) and "potion" (100).
 pub(crate) struct StoreTables;
 
 impl Data for StoreTables {

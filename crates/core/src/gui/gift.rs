@@ -5,12 +5,14 @@ use crate::scripting::commands::Functions;
 /// EVENT_TYPE_GIFT_ITEM (script.ldf).
 const GIFT_ITEM: i32 = 82;
 
-/// The gift screen's give (GiftItemMessage, GameModeGUI::HandleMessage 0x00718210): an EVENT_TYPE_GIFT_ITEM (0x52, the store at
-/// 0x0071828C), the item its object 0, from the hero to the follower, and nothing else, no check of the item or the follower:
-/// the follower's `rules_core` reckons the approval and the module's handler moves the item (approval_h's
-/// Approval_HandleGift, sp_module_item_acq). The exe delivers it at once (`AIMaster::DeliverNow`, the CALL at 0x007182A6), so
-/// its handler has run when the message returns, then drains the events due (`AIMaster::Update(0)`, the CALL at 0x007182B8:
-/// the unbudgeted drain, [`crate::vm::events::dispatch`](crate::scripting::events::dispatch)), which the frame's own drain would otherwise do later.
+/// The gift screen's give (GiftItemMessage, GameModeGUI::HandleMessage 0x00718210): an EVENT_TYPE_GIFT_ITEM (0x52, the
+/// store at 0x0071828C), the item its object 0, from the hero to the follower, and nothing else, no check of the item
+/// or the follower: the follower's `rules_core` reckons the approval and the module's handler moves the item
+/// (approval_h's Approval_HandleGift, sp_module_item_acq). The exe delivers it at once (`AIMaster::DeliverNow`, the
+/// CALL at 0x007182A6), so its handler has run when the message returns, then drains the events due
+/// (`AIMaster::Update(0)`, the CALL at 0x007182B8: the unbudgeted drain,
+/// [`crate::vm::events::dispatch`](crate::scripting::events::dispatch)), which the frame's own drain would otherwise do
+/// later.
 pub fn gift_item(f: &mut Functions<'_>, follower: u32, item: u32) {
     let mut event = crate::scripting::events::EventData::new(GIFT_ITEM);
     event.creator = f.game.world.hero();
@@ -27,8 +29,8 @@ mod tests {
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
-    /// The gift screen's give is an EVENT_TYPE_GIFT_ITEM to the follower with the item as its object 0 (0x00718210), delivered
-    /// at once.
+    /// The gift screen's give is an EVENT_TYPE_GIFT_ITEM to the follower with the item as its object 0 (0x00718210),
+    /// delivered at once.
     #[test]
     fn a_gift_is_an_event_to_the_follower() {
         let mut w = World::default();
@@ -56,10 +58,10 @@ mod tests {
         }
     }
 
-    /// `GameModeGUI::HandleMessage_GiftItemMessage` (0x00718210): `AIMaster::DeliverNow` (the CALL at 0x007182A6) runs the
-    /// follower's handler before the message returns, so nothing is left queued; then the message drains the events due,
-    /// unbudgeted (`AIMaster::Update(0)`, the CALL at 0x007182B8): one already waiting, due now, runs inside the call,
-    /// after the follower's handler.
+    /// `GameModeGUI::HandleMessage_GiftItemMessage` (0x00718210): `AIMaster::DeliverNow` (the CALL at 0x007182A6) runs
+    /// the follower's handler before the message returns, so nothing is left queued; then the message drains the events
+    /// due, unbudgeted (`AIMaster::Update(0)`, the CALL at 0x007182B8): one already waiting, due now, runs inside the
+    /// call, after the follower's handler.
     #[test]
     fn gift_item_delivers_at_once_then_drains_the_events_due() {
         let mut w = World::default();

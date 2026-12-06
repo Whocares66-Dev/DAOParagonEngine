@@ -1,5 +1,6 @@
 //! An item's material, its rune slots and the runes in them, and the cost counted from them: `SetItemMaterialType`
-//! (0x00669F90, `CCItem::SetMaterialType` 0x00756540), the rune messages (0x00759B00, 0x00759C60) and `RecalculateCost` 0x00755430.
+//! (0x00669F90, `CCItem::SetMaterialType` 0x00756540), the rune messages (0x00759B00, 0x00759C60) and `RecalculateCost`
+//! 0x00755430.
 
 use super::*;
 use crate::game::crafting::BASE_ITEM_RECIPE;
@@ -11,7 +12,8 @@ use crate::scripting::commands::names::{
 use crate::tables::{itemprps, materialrules};
 use crate::world::properties::MODIFIER;
 
-/// The material type the cost cases are made of, and the effect type of the passive rows of the robe's property (modify property).
+/// The material type the cost cases are made of, and the effect type of the passive rows of the robe's property (modify
+/// property).
 const COSTED: i32 = 95;
 const MODIFY_PROPERTY: i32 = 1012;
 /// The rune slots a material gives where a rune's tables name two (the "slotted" type) and one (the tenfold's).
@@ -37,8 +39,8 @@ fn sword_with_two_slots(b: &mut Bench) -> (u32, u32) {
     (sword, rune)
 }
 
-/// The materials and rune counts the runes' cases read: material 60 of materialrules row 5 (a multiplier of 3 and two rune slots), 61 of
-/// row 0 (one slot) and the base item row 2 given no slots of its own.
+/// The materials and rune counts the runes' cases read: material 60 of materialrules row 5 (a multiplier of 3 and two
+/// rune slots), 61 of row 0 (one slot) and the base item row 2 given no slots of its own.
 fn rune_tables(b: &mut Bench) {
     b.data.ints.insert((BITM_BASE, "runecount".into(), LONGSWORD), 0);
     b.data.ints.insert((MATERIAL_TYPES, "material".into(), LEATHER), 5);
@@ -59,8 +61,9 @@ enum Holder {
     Carrier,
 }
 
-/// When a script sets an item's material type, the item script commands shall immediately hold the material, whoever holds the item or no
-/// one, pushing nothing. [`ForScript_SetItemMaterialType` 0x00756540 at 0x007565BE; `SetItemMaterialType` 0x00669F90 at 0x0066A043]
+/// When a script sets an item's material type, the item script commands shall immediately hold the material, whoever
+/// holds the item or no one, pushing nothing. [`ForScript_SetItemMaterialType` 0x00756540 at 0x007565BE;
+/// `SetItemMaterialType` 0x00669F90 at 0x0066A043]
 #[test]
 fn a_material_set_by_a_script_is_held_whoever_holds_the_item() {
     for (holder, material) in [(Holder::No, 7), (Holder::Chest, 8), (Holder::Carrier, 9)] {
@@ -85,9 +88,9 @@ fn a_material_set_by_a_script_is_held_whoever_holds_the_item() {
     }
 }
 
-/// When a script reads an item's material type and progression, the item script commands shall immediately answer the attributes as they
-/// stand: the template's, then whatever they are changed to. [`GetItemMaterialType` 0x00669F20 at 0x00669F64; `GetItemMaterialProgression`
-/// 0x0066A060 at 0x0066A0A4]
+/// When a script reads an item's material type and progression, the item script commands shall immediately answer the
+/// attributes as they stand: the template's, then whatever they are changed to. [`GetItemMaterialType` 0x00669F20 at
+/// 0x00669F64; `GetItemMaterialProgression` 0x0066A060 at 0x0066A0A4]
 #[test]
 fn an_items_material_and_progression_are_answered_as_they_stand() {
     const PROGRESSION: i32 = 45;
@@ -104,8 +107,9 @@ fn an_items_material_and_progression_are_answered_as_they_stand() {
     assert_eq!(b.call(c, GET_ITEM_MATERIAL_PROGRESSION, &[O(boots)]), [I(CHANGED)]);
 }
 
-/// When a script sets the material of boots carried and not worn, the item script commands shall immediately leave every creature's armour
-/// as it was. [`ForScript_SetItemMaterialType` 0x00756540 at 0x00756587, 0x007565C0 (the wearer's test); `ApplyItemStats` 0x0071B3C0]
+/// When a script sets the material of boots carried and not worn, the item script commands shall immediately leave
+/// every creature's armour as it was. [`ForScript_SetItemMaterialType` 0x00756540 at 0x00756587, 0x007565C0 (the
+/// wearer's test); `ApplyItemStats` 0x0071B3C0]
 #[test]
 fn a_material_set_on_an_unworn_item_changes_no_stats() {
     const ARMOUR_PROPERTY: i32 = 11;
@@ -121,9 +125,9 @@ fn a_material_set_on_an_unworn_item_changes_no_stats() {
     assert!((armour(&b) - before).abs() < 1e-6);
 }
 
-/// When an item's material is set, the item shall immediately hold as many rune slots as the material gives, an unchanged count
-/// keeping its runes and a rune past a smaller count destroyed. [`CCItem::SetMaterialType` 0x00756540 at 0x0075664E, 0x007566A1,
-/// 0x007566B3; `GetRuneSlotCount` 0x00753D90]
+/// When an item's material is set, the item shall immediately hold as many rune slots as the material gives, an
+/// unchanged count keeping its runes and a rune past a smaller count destroyed. [`CCItem::SetMaterialType` 0x00756540
+/// at 0x0075664E, 0x007566A1, 0x007566B3; `GetRuneSlotCount` 0x00753D90]
 #[test]
 fn a_material_gives_the_item_its_rune_slots_and_destroys_the_runes_past_them() {
     let mut b = bench();
@@ -154,7 +158,8 @@ fn a_material_gives_the_item_its_rune_slots_and_destroys_the_runes_past_them() {
     assert!(b.w.get(rune).is_none(), "the rune past the slots is destroyed");
 }
 
-/// A case of SetItemMaterialType on boots whose rune slots are given: the slots made of the rune, and the material after.
+/// A case of SetItemMaterialType on boots whose rune slots are given: the slots made of the rune, and the material
+/// after.
 struct Slotted {
     case: &'static str,
     slots: fn(u32) -> Vec<u32>,
@@ -167,8 +172,9 @@ impl Slotted {
     }
 }
 
-/// When a script sets the material of an item, the item script commands shall immediately set it unless a rune is attached in any
-/// slot. [`SetItemMaterialType` 0x00669F90 at 0x0066A013 to 0x0066A03A, 0x0066A033 (the jump on a filled slot), 0x0066A043]
+/// When a script sets the material of an item, the item script commands shall immediately set it unless a rune is
+/// attached in any slot. [`SetItemMaterialType` 0x00669F90 at 0x0066A013 to 0x0066A03A, 0x0066A033 (the jump on a
+/// filled slot), 0x0066A043]
 #[test]
 fn a_material_is_not_set_on_an_item_with_a_rune_attached() {
     const NEW_MATERIAL: i32 = 82;
@@ -212,9 +218,9 @@ enum Sword {
     NoSlots,
 }
 
-/// If a rune is attached to a slot past the end, a filled slot, an item with no slots or an id that is no item, then the item shall
-/// immediately refuse and leave slots and rune as they were. [`HandleMessage_AttachRuneToItemMessage` 0x00759B00 at 0x00759B6E,
-/// 0x00759B7C, 0x00759B84, 0x00759B9B, 0x00759BB0]
+/// If a rune is attached to a slot past the end, a filled slot, an item with no slots or an id that is no item, then
+/// the item shall immediately refuse and leave slots and rune as they were. [`HandleMessage_AttachRuneToItemMessage`
+/// 0x00759B00 at 0x00759B6E, 0x00759B7C, 0x00759B84, 0x00759B9B, 0x00759BB0]
 #[test]
 fn a_rune_is_refused_a_slot_it_cannot_take_and_stays_where_it_was() {
     use Rune::{Absent, Creature, Held};
@@ -272,9 +278,9 @@ impl Attached {
     }
 }
 
-/// When a rune is attached to an empty slot, the item shall immediately hold the rune's id there, the rune taken out of the party's
-/// backpack where it was. [`HandleMessage_AttachRuneToItemMessage` 0x00759B00 at 0x00759BA8, 0x00759BE4, 0x00759BF8;
-/// `ForScript_RemoveItem` 0x00762100 at 0x007621B6]
+/// When a rune is attached to an empty slot, the item shall immediately hold the rune's id there, the rune taken out of
+/// the party's backpack where it was. [`HandleMessage_AttachRuneToItemMessage` 0x00759B00 at 0x00759BA8, 0x00759BE4,
+/// 0x00759BF8; `ForScript_RemoveItem` 0x00762100 at 0x007621B6]
 #[test]
 fn a_rune_attached_to_an_empty_slot_is_held_by_the_item() {
     let cases = [
@@ -303,8 +309,8 @@ fn a_rune_attached_to_an_empty_slot_is_held_by_the_item() {
     }
 }
 
-/// When an item is attached to itself as a rune, the item shall immediately hold its own id in the slot. [`HandleMessage_AttachRuneToItemMessage`
-/// 0x00759B00, which has no test that the rune is not the item]
+/// When an item is attached to itself as a rune, the item shall immediately hold its own id in the slot.
+/// [`HandleMessage_AttachRuneToItemMessage` 0x00759B00, which has no test that the rune is not the item]
 #[test]
 fn an_item_is_not_refused_as_its_own_rune() {
     let mut b = bench();
@@ -331,9 +337,9 @@ fn modify_creators(b: &Bench, c: u32) -> Vec<u32> {
         .collect()
 }
 
-/// When a rune with a passive property is attached to a worn robe, the creature shall immediately hold the rune's effect with the
-/// robe as its creator. [`CCItem::ApplyProperties` 0x00759A40 passing the outer item down; `RemoveCreatedEffects` 0x00757B90;
-/// `AttachRuneToItemMessage` 0x00759B00 at 0x00759BC8, 0x00759BE6]
+/// When a rune with a passive property is attached to a worn robe, the creature shall immediately hold the rune's
+/// effect with the robe as its creator. [`CCItem::ApplyProperties` 0x00759A40 passing the outer item down;
+/// `RemoveCreatedEffects` 0x00757B90; `AttachRuneToItemMessage` 0x00759B00 at 0x00759BC8, 0x00759BE6]
 #[test]
 fn a_runes_effects_belong_to_the_item_it_is_in() {
     let mut b = bench();
@@ -398,9 +404,10 @@ impl Arrange {
     }
 }
 
-/// If a rune is detached from a slot past the end, an empty slot, a slot whose id is no item or while the party has no inventory, then the item
-/// shall immediately refuse and keep its slots as they were. [`HandleMessage_DetachRuneFromItemMessage` 0x00759C60 at 0x00759CCE, 0x00759CDE,
-/// 0x00759CE4, 0x00759D1E, 0x00759D33, 0x00759D4B]
+/// If a rune is detached from a slot past the end, an empty slot, a slot whose id is no item or while the party has no
+/// inventory, then the item shall immediately refuse and keep its slots as they were.
+/// [`HandleMessage_DetachRuneFromItemMessage` 0x00759C60 at 0x00759CCE, 0x00759CDE, 0x00759CE4, 0x00759D1E, 0x00759D33,
+/// 0x00759D4B]
 #[test]
 fn a_rune_is_not_detached_from_a_slot_that_holds_none_or_without_a_party() {
     use Arrange::{Absent, Attached, Creature, Empty, NoSlots, PartyGone};
@@ -426,8 +433,8 @@ fn a_rune_is_not_detached_from_a_slot_that_holds_none_or_without_a_party() {
 }
 
 /// When a rune is detached, the item shall immediately empty the slot and the party's backpack hold the rune, with no
-/// items-received alert and one INVENTORY_ADDED to the controlled creature. [`HandleMessage_DetachRuneFromItemMessage` 0x00759C60
-/// at 0x00759D85, 0x00759DBB; the flags 0x14 and 0x006313A0 testing 0x2 alone]
+/// items-received alert and one INVENTORY_ADDED to the controlled creature. [`HandleMessage_DetachRuneFromItemMessage`
+/// 0x00759C60 at 0x00759D85, 0x00759DBB; the flags 0x14 and 0x006313A0 testing 0x2 alone]
 #[test]
 fn a_rune_detached_goes_to_the_partys_backpack_quietly() {
     let mut b = bench();
@@ -455,8 +462,9 @@ fn a_rune_detached_goes_to_the_partys_backpack_quietly() {
     assert_eq!(added(&b).last(), Some(&hero));
 }
 
-/// If the party's inventory learns a rune detached from an item instead of holding it, then the item shall keep the rune in its slot and leave
-/// the global flags as they were. [`HandleMessage_DetachRuneFromItemMessage` 0x00759C60 at 0x00759D9A, 0x00759DF8]
+/// If the party's inventory learns a rune detached from an item instead of holding it, then the item shall keep the
+/// rune in its slot and leave the global flags as they were. [`HandleMessage_DetachRuneFromItemMessage` 0x00759C60 at
+/// 0x00759D9A, 0x00759DF8]
 #[test]
 fn a_detach_the_partys_inventory_cannot_add_leaves_the_rune_in_its_slot() {
     let mut b = bench();
@@ -469,8 +477,9 @@ fn a_detach_the_partys_inventory_cannot_add_leaves_the_rune_in_its_slot() {
     assert_eq!(b.w.inventory_flags, 0);
 }
 
-/// When a script adds an item as a sub item or removes one, the item script commands shall immediately attach or detach the rune as the rune
-/// messages do. [`ADDITEMSUBITEM` 0x00654E40, `REMOVEITEMSUBITEM` 0x00654F30 (commands 822 and 823)]
+/// When a script adds an item as a sub item or removes one, the item script commands shall immediately attach or detach
+/// the rune as the rune messages do. [`ADDITEMSUBITEM` 0x00654E40, `REMOVEITEMSUBITEM` 0x00654F30 (commands 822 and
+/// 823)]
 #[test]
 fn the_sub_item_commands_send_the_item_the_rune_messages() {
     let mut b = bench();
@@ -537,11 +546,12 @@ impl Stock {
     }
 }
 
-/// A sword listing three properties (the priced one twice) with powers 3, 5 and 2, and the cost counted of it at base cost 10: the priced
-/// property's BaseCost times 3 and times 2.
+/// A sword listing three properties (the priced one twice) with powers 3, 5 and 2, and the cost counted of it at base
+/// cost 10: the priced property's BaseCost times 3 and times 2.
 const PRICED_SWORD: Stock = sword(10).listing(&[PRICED, UNPRICED, PRICED], &[3, 5, 2]);
 const PRICED_SWORD_COST: i32 = 10 + PRICED_COST * 3 + PRICED_COST * 2;
-/// Arrows listing a property and no power (the lists of two lengths), and arrows listing it at power 1 (cut with the rest).
+/// Arrows listing a property and no power (the lists of two lengths), and arrows listing it at power 1 (cut with the
+/// rest).
 const UNPAIRED: Stock = arrows(100).listing(&[PRICED], &[]);
 const ARROWS_CUT: Stock = arrows(80).listing(&[PRICED], &[1]);
 
@@ -564,9 +574,10 @@ impl Cost {
     }
 }
 
-/// When an item's cost is counted, the item shall hold its base cost times its material's multiplier plus each property's BaseCost
-/// times its power, ammunition's cut to a third. [`CCItem::RecalculateCost` 0x00755430 at 0x00755433, 0x00755443, 0x007554AC to
-/// 0x007554D1, 0x00755526, 0x0075552C to 0x007555D5, 0x007555E3 to 0x00755642, 0x007555ED, 0x007555F8]
+/// When an item's cost is counted, the item shall hold its base cost times its material's multiplier plus each
+/// property's BaseCost times its power, ammunition's cut to a third. [`CCItem::RecalculateCost` 0x00755430 at
+/// 0x00755433, 0x00755443, 0x007554AC to 0x007554D1, 0x00755526, 0x0075552C to 0x007555D5, 0x007555E3 to 0x00755642,
+/// 0x007555ED, 0x007555F8]
 #[test]
 fn an_items_cost_is_its_base_cost_times_its_material_plus_its_properties() {
     use Rules::{NoMultiplier, NoRow, Row5};
@@ -625,8 +636,9 @@ fn an_items_cost_is_its_base_cost_times_its_material_plus_its_properties() {
     }
 }
 
-/// When an item's cost is counted, the item shall immediately add each rune's own cost last, after the ammunition cut and past lists of two
-/// lengths, nothing for an empty slot or a rune that is gone. [`CCItem::RecalculateCost` 0x00755430 at 0x00755644, 0x0075568F, 0x007556A2]
+/// When an item's cost is counted, the item shall immediately add each rune's own cost last, after the ammunition cut
+/// and past lists of two lengths, nothing for an empty slot or a rune that is gone. [`CCItem::RecalculateCost`
+/// 0x00755430 at 0x00755644, 0x0075568F, 0x007556A2]
 #[test]
 fn an_items_runes_add_their_own_cost_after_the_rest() {
     let cases = [
@@ -651,8 +663,8 @@ fn an_items_runes_add_their_own_cost_after_the_rest() {
     }
 }
 
-/// A case of a cost the running game gave: the base cost, the material's multiplier, the property's BaseCost and power, whether the item is
-/// ammunition, and the cost the game counted.
+/// A case of a cost the running game gave: the base cost, the material's multiplier, the property's BaseCost and power,
+/// whether the item is ammunition, and the cost the game counted.
 struct Measured {
     case: &'static str,
     base_cost: i32,
@@ -662,8 +674,9 @@ struct Measured {
     want: i32,
 }
 
-/// When an item's cost is counted, the item shall hold the figures the running game counted: 66500 for Drakeskin with a property of
-/// 2500 at power 5, 1320 for arrows of a save. [`CCItem::RecalculateCost` 0x00755430, measured by DAOLib in the running game]
+/// When an item's cost is counted, the item shall hold the figures the running game counted: 66500 for Drakeskin with a
+/// property of 2500 at power 5, 1320 for arrows of a save. [`CCItem::RecalculateCost` 0x00755430, measured by DAOLib in
+/// the running game]
 #[test]
 fn an_items_cost_matches_the_games_own_figures() {
     const DRAKESKIN: f32 = 18.0;
@@ -708,9 +721,9 @@ fn an_items_cost_matches_the_games_own_figures() {
     }
 }
 
-/// When a script changes an item's material, the item shall immediately count its cost again, and a script's added property and changed stack
-/// shall leave it as it was. [`CCItem::RecalculateCost` 0x00755430 from `SetMaterialType` 0x007566DC; `AddProperty` 0x00756800 and
-/// `SetStackSize` 0x00752BA0, which do not call it]
+/// When a script changes an item's material, the item shall immediately count its cost again, and a script's added
+/// property and changed stack shall leave it as it was. [`CCItem::RecalculateCost` 0x00755430 from `SetMaterialType`
+/// 0x007566DC; `AddProperty` 0x00756800 and `SetStackSize` 0x00752BA0, which do not call it]
 #[test]
 fn a_cost_is_counted_again_by_a_material_and_not_by_a_property_or_a_stack() {
     const PRICED_ONE: i32 = 1002;
@@ -754,8 +767,8 @@ fn a_cost_is_counted_again_by_a_material_and_not_by_a_property_or_a_stack() {
     );
 }
 
-/// When a rune is attached to an item or detached from it, the item shall immediately count its cost again with the rune's own cost.
-/// [`CCItem::RecalculateCost` 0x00755430 from 0x00759BF3 and 0x00759DCE]
+/// When a rune is attached to an item or detached from it, the item shall immediately count its cost again with the
+/// rune's own cost. [`CCItem::RecalculateCost` 0x00755430 from 0x00759BF3 and 0x00759DCE]
 #[test]
 fn a_cost_is_counted_again_by_a_rune_attached_or_detached() {
     let mut b = bench();

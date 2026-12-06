@@ -1,18 +1,20 @@
-//! The body tilt's rules (issue #72, #392; creature/tilt.rs is the Bevy side): lib-agent-2's reading of the engine (GOG exe):
-//! the per-frame routine 0x006A7AE0 over the target 0x006A7520, DAOLib dev/PATHFINDING.md (the tilt section).
+//! The body tilt's rules (issue #72, #392; creature/tilt.rs is the Bevy side): lib-agent-2's reading of the engine (GOG
+//! exe): the per-frame routine 0x006A7AE0 over the target 0x006A7520, DAOLib dev/PATHFINDING.md (the tilt section).
 //!
-//! - **The target:** each ground normal n gives q = ShortestArc(Z, n) * Rz(heading); the pitch is the elevation of q's forward
-//!   axis, the roll the twist left once the yaw and pitch are peeled off (positive pitch nose up, positive roll right side
-//!   down). Precision 0: the one normal at the creature. Precision 1: GroundHeight's normals at pos +- facing * PerSpace,
-//!   from the creature's height up, the two (pitch, roll) pairs averaged; a missed ray gives 0 and 0. Clamped to the limits.
-//! - **The slew,** per axis: cur += sign(d) * min(w * k * dt, |d|), w = 180 (1 - t) + 720 t degrees a second, t = min(|d| /
-//!   180, 1); k 0.2 running, 0.8 walking, 0.1 standing with a root-motion clip held, 1 otherwise ([`rate`]).
+//! - **The target:** each ground normal n gives q = ShortestArc(Z, n) * Rz(heading); the pitch is the elevation of q's
+//!   forward axis, the roll the twist left once the yaw and pitch are peeled off (positive pitch nose up, positive roll
+//!   right side down). Precision 0: the one normal at the creature. Precision 1: GroundHeight's normals at pos +-
+//!   facing * PerSpace, from the creature's height up, the two (pitch, roll) pairs averaged; a missed ray gives 0
+//!   and 0. Clamped to the limits.
+//! - **The slew,** per axis: cur += sign(d) * min(w * k * dt, |d|), w = 180 (1 - t) + 720 t degrees a second, t =
+//!   min(|d| / 180, 1); k 0.2 running, 0.8 walking, 0.1 standing with a root-motion clip held, 1 otherwise ([`rate`]).
 //!
-//! - **When the target is taken:** only while the creature's placement mark is set ([`Tilt`]); after `BuildModel` the tilt snaps.
+//! - **When the target is taken:** only while the creature's placement mark is set ([`Tilt`]); after `BuildModel` the
+//!   tilt snaps.
 //!
-//! The rate factor is chosen by the creature's movement mode (+0xB20) at 0x006A7AF7 to 0x006A7B26: mode 2 the float at 0x00C021E4
-//! (0.2), mode 1 the one at 0x00C021E8 (0.8), and mode 0 with a root-motion clip held (`IsRootMotionClipHeld` 0x00695670, the
-//! animation set's +0xC0) the one at 0x00C021EC (0.1); else 1.
+//! The rate factor is chosen by the creature's movement mode (+0xB20) at 0x006A7AF7 to 0x006A7B26: mode 2 the float at
+//! 0x00C021E4 (0.2), mode 1 the one at 0x00C021E8 (0.8), and mode 0 with a root-motion clip held
+//! (`IsRootMotionClipHeld` 0x00695670, the animation set's +0xC0) the one at 0x00C021EC (0.1); else 1.
 
 use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
@@ -53,8 +55,8 @@ pub fn weight(distance: f32) -> f32 {
 /// `UpdateBodyTilt` 0x006A7AE0 compares each axis's distance with, 0x006A7BAC and 0x006A7C4C).
 pub const ON_TARGET: f32 = 1e-6;
 
-/// An axis's step toward its target, degrees (`UpdateBodyTilt` 0x006A7AE0, 0x006A7B86 to 0x006A7CBA): within [`ON_TARGET`]
-/// it is put on the target, else it moves toward it by `w * rate * dt`, not past it.
+/// An axis's step toward its target, degrees (`UpdateBodyTilt` 0x006A7AE0, 0x006A7B86 to 0x006A7CBA): within
+/// [`ON_TARGET`] it is put on the target, else it moves toward it by `w * rate * dt`, not past it.
 pub fn step(current: f32, target: f32, w: f32, rate: f32, dt: f32) -> f32 {
     let d = target - current;
     if d.abs() < ON_TARGET {
@@ -78,14 +80,14 @@ pub const STATE_WALKING: u8 = 1;
 /// Running (`CMP EAX, 0x2` at 0x006A7AF7).
 pub const STATE_RUNNING: u8 = 2;
 
-/// The slew's rate factor (`UpdateBodyTilt` 0x006A7AE0, 0x006A7AF7 to 0x006A7B26), by the creature's movement state (+0xB20)
-/// alone, no speed read: 0.2 running (2), 0.8 walking (1), 0.1 standing (0) with a root-motion clip held
-/// (`IsRootMotionClipHeld` 0x00695670, asked only then, 0x006A7B17), 1 otherwise: stopping (3) and a standing turn (4) too,
-/// a clip held or not (`JNZ` at 0x006A7B13 keeps the 1 stored at 0x006A7AF3).
+/// The slew's rate factor (`UpdateBodyTilt` 0x006A7AE0, 0x006A7AF7 to 0x006A7B26), by the creature's movement state
+/// (+0xB20) alone, no speed read: 0.2 running (2), 0.8 walking (1), 0.1 standing (0) with a root-motion clip held
+/// (`IsRootMotionClipHeld` 0x00695670, asked only then, 0x006A7B17), 1 otherwise: stopping (3) and a standing turn (4)
+/// too, a clip held or not (`JNZ` at 0x006A7B13 keeps the 1 stored at 0x006A7AF3).
 ///
-/// The tilt it slews is read by the exe from the model's quaternion (`AnimBase::GetOrientation` at 0x006A7B35, its yaw at
-/// 0x006A7B3F) and written back with that yaw; here [`Tilt`] keeps the pitch and roll themselves and the app turns a body
-/// node under the creature, whose own transform holds the yaw, so no quaternion is read back or rebuilt.
+/// The tilt it slews is read by the exe from the model's quaternion (`AnimBase::GetOrientation` at 0x006A7B35, its yaw
+/// at 0x006A7B3F) and written back with that yaw; here [`Tilt`] keeps the pitch and roll themselves and the app turns a
+/// body node under the creature, whose own transform holds the yaw, so no quaternion is read back or rebuilt.
 pub fn rate(state: u8, root_motion_clip_held: bool) -> f32 {
     match state {
         STATE_RUNNING => RATE_RUNNING,
@@ -95,8 +97,9 @@ pub fn rate(state: u8, root_motion_clip_held: bool) -> f32 {
     }
 }
 
-/// The (pitch, roll) in degrees a creature at `at` of orientation vector `orientation` is to tilt to: its limits (raised to [`LYING`] with a
-/// precision of 1 while it lies dying), by the normal `probe` finds under a point (the physics scene's), clamped.
+/// The (pitch, roll) in degrees a creature at `at` of orientation vector `orientation` is to tilt to: its limits
+/// (raised to [`LYING`] with a precision of 1 while it lies dying), by the normal `probe` finds under a point (the
+/// physics scene's), clamped.
 pub fn target(
     probe: impl Fn(Vec3) -> Option<Vec3>,
     p: Params,
@@ -108,7 +111,8 @@ pub fn target(
     let (pitch, roll) = match precision {
         0 => probe(at).map_or((0.0, 0.0), |n| sample(n, orientation)),
         1 => {
-            // The orientation vector times the personal space (`Vector3::Scale3` of +0x130, 0x006A7520), ahead and behind.
+            // The orientation vector times the personal space (`Vector3::Scale3` of +0x130, 0x006A7520), ahead and
+            // behind.
             let forward = orientation.xy() * p.space;
             let lift = at.z + p.height;
             let (ahead, behind) = ((at.xy() + forward).extend(lift), (at.xy() - forward).extend(lift));
@@ -126,14 +130,15 @@ pub fn target(
     (clamp_to_limit(pitch, limits.0), clamp_to_limit(roll, limits.1))
 }
 
-/// An angle held to ±`limit` as `UpdateTerrainTilt` (0x006A7520) does it, pitch at 0x006A78F4 and roll at 0x006A7953: `v` is
-/// the angle where it is above `-limit`, else `-limit`; `limit` where `v` is not below it (a NaN `limit` too), else the angle
-/// where it is above `-limit`, else `-limit`. A negative limit gives the limit itself (no panic, as `f32::clamp` would), and a
-/// NaN angle gives `-limit`.
+/// An angle held to ±`limit` as `UpdateTerrainTilt` (0x006A7520) does it, pitch at 0x006A78F4 and roll at 0x006A7953:
+/// `v` is the angle where it is above `-limit`, else `-limit`; `limit` where `v` is not below it (a NaN `limit` too),
+/// else the angle where it is above `-limit`, else `-limit`. A negative limit gives the limit itself (no panic, as
+/// `f32::clamp` would), and a NaN angle gives `-limit`.
 pub fn clamp_to_limit(angle: f32, limit: f32) -> f32 {
     let low = -limit;
     let v = if low < angle { angle } else { low };
-    // Below the limit: the angle or -limit; not below it, or unordered with it (a NaN limit): the limit (0x006A792A's JP).
+    // Below the limit: the angle or -limit; not below it, or unordered with it (a NaN limit): the limit (0x006A792A's
+    // JP).
     if v < limit {
         if low < angle { angle } else { low }
     } else {
@@ -141,7 +146,8 @@ pub fn clamp_to_limit(angle: f32, limit: f32) -> f32 {
     }
 }
 
-/// The limits and precision a creature tilts by: its appearance's, or while it lies dying at least [`LYING`] and precision 1.
+/// The limits and precision a creature tilts by: its appearance's, or while it lies dying at least [`LYING`] and
+/// precision 1.
 pub fn limits_of(p: &Params, lying: bool) -> ((f32, f32), i32) {
     if lying {
         ((p.pitch.max(LYING), p.roll.max(LYING)), 1)
@@ -150,16 +156,18 @@ pub fn limits_of(p: &Params, lying: bool) -> ((f32, f32), i32) {
     }
 }
 
-/// A creature's body tilt as `CCCreature` keeps it: the tilt now (read from the model's orientation in the exe), the target
-/// (+0xB30, +0xB34), the slew weights (+0xB38, +0xB3C) and the placement mark (+0xB40 dirty, +0xB41 apply at once).
+/// A creature's body tilt as `CCCreature` keeps it: the tilt now (read from the model's orientation in the exe), the
+/// target (+0xB30, +0xB34), the slew weights (+0xB38, +0xB3C) and the placement mark (+0xB40 dirty, +0xB41 apply at
+/// once).
 ///
-/// The target is not found every frame: `UpdateTerrainTilt` (0x006A7520) takes it only while the mark is set, on a full update
-/// outside the dialog and cutscene modes, and clears it at its end (0x006A7ACB). The mark is set by
-/// [`mark_placement_dirty`](Self::mark_placement_dirty) (`CCCreature::MarkPlacementDirty` 0x0069EE60, the only setter), which
-/// the exe calls from `Play` on a change of the animation's `State` (`played`, 0x006AA884), from
-/// `OnPositionChanged` (0x006B60F1) and `OnOrientationChanged` (0x006A019C) with no snap, and from `BuildModel` (0x006BE1E1)
-/// with it ([`built`](Self::built)). With the snap set the weights are left alone and `UpdateBodyTilt` (0x006A7AE0) puts the
-/// tilt on its target (0x006A7BCD, 0x006A7C57) instead of slewing; the snap flag is never cleared but by the next mark.
+/// The target is not found every frame: `UpdateTerrainTilt` (0x006A7520) takes it only while the mark is set, on a full
+/// update outside the dialog and cutscene modes, and clears it at its end (0x006A7ACB). The mark is set by
+/// [`mark_placement_dirty`](Self::mark_placement_dirty) (`CCCreature::MarkPlacementDirty` 0x0069EE60, the only setter),
+/// which the exe calls from `Play` on a change of the animation's `State` (`played`, 0x006AA884), from
+/// `OnPositionChanged` (0x006B60F1) and `OnOrientationChanged` (0x006A019C) with no snap, and from `BuildModel`
+/// (0x006BE1E1) with it ([`built`](Self::built)). With the snap set the weights are left alone and `UpdateBodyTilt`
+/// (0x006A7AE0) puts the tilt on its target (0x006A7BCD, 0x006A7C57) instead of slewing; the snap flag is never cleared
+/// but by the next mark.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tilt {
     pitch: f32,
@@ -171,25 +179,27 @@ pub struct Tilt {
 }
 
 impl Tilt {
-    /// A creature as `BuildModel` leaves it (0x006BE1E1: marked, to apply at once); the constructor's (0x006BA523 to 0x006BA549)
-    /// target, weights and tilt are 0.
+    /// A creature as `BuildModel` leaves it (0x006BE1E1: marked, to apply at once); the constructor's (0x006BA523 to
+    /// 0x006BA549) target, weights and tilt are 0.
     pub fn built() -> Self {
         let mut tilt = Self::default();
         tilt.mark_placement_dirty(true);
         tilt
     }
 
-    /// `CCCreature::MarkPlacementDirty` (0x0069EE60): the target is to be found again, and `at_once` rewrites the snap flag.
+    /// `CCCreature::MarkPlacementDirty` (0x0069EE60): the target is to be found again, and `at_once` rewrites the snap
+    /// flag.
     pub fn mark_placement_dirty(&mut self, at_once: bool) {
         self.dirty = true;
         self.at_once = at_once;
     }
 
-    /// Part of `CCCreature::Play`: `CCCreature::Play` (0x006AA7E0) of an animation the creature has: the mark (0x006AA884, no snap) when the new animation's
-    /// `State` is 1 (`iVar3 == 1`) or is not the one of the animation it leaves (`GetAnimState`, [`super::rows::state_of`](crate::world::objects::placeable::state_of)).
-    /// Left: the app calls this for each play its clip set records, which counts a replacement's clip played for a row the
-    /// creature lacks (no mark in the exe, the JZ at 0x006AA852) and the plays made on the animation base without this
-    /// function; telling them apart needs each of the clip set's callers read against its own exe function.
+    /// Part of `CCCreature::Play`: `CCCreature::Play` (0x006AA7E0) of an animation the creature has: the mark
+    /// (0x006AA884, no snap) when the new animation's `State` is 1 (`iVar3 == 1`) or is not the one of the animation it
+    /// leaves (`GetAnimState`, [`super::rows::state_of`](crate::world::objects::placeable::state_of)). Left: the app
+    /// calls this for each play its clip set records, which counts a replacement's clip played for a row the creature
+    /// lacks (no mark in the exe, the JZ at 0x006AA852) and the plays made on the animation base without this function;
+    /// telling them apart needs each of the clip set's callers read against its own exe function.
     pub fn mark_placement_on_state_change(&mut self, old_state: i32, new_state: i32) {
         if new_state == super::rows::STATE_LYING || old_state != new_state {
             self.mark_placement_dirty(false);
@@ -201,10 +211,10 @@ impl Tilt {
         (self.pitch, self.roll)
     }
 
-    /// One full update of the creature (`UpdateBodyTilt` 0x006A7AE0, whose first call is `UpdateTerrainTilt` 0x006A7520): with the
-    /// mark set, no dialog or cutscene mode (0x006A7548) and an area (0x006A75EB), `target` finds the target, the weights follow
-    /// it unless the snap flag is set, and the mark is cleared; then the tilt slews to the target at `rate`, or snaps to it.
-    /// Answers the tilt when it moved.
+    /// One full update of the creature (`UpdateBodyTilt` 0x006A7AE0, whose first call is `UpdateTerrainTilt`
+    /// 0x006A7520): with the mark set, no dialog or cutscene mode (0x006A7548) and an area (0x006A75EB), `target` finds
+    /// the target, the weights follow it unless the snap flag is set, and the mark is cleared; then the tilt slews to
+    /// the target at `rate`, or snaps to it. Answers the tilt when it moved.
     pub fn update(
         &mut self,
         mode: crate::gui::GameMode,
@@ -268,8 +278,8 @@ mod tests {
     /// Limits wide enough to leave any angle as it is.
     const WIDE: (f32, f32) = (90.0, 90.0);
 
-    /// UpdateTerrainTilt (0x006A753C-0x006A7555): in the dialog and cutscene modes, or with no mark, no target is taken and the
-    /// mark stays for the first update after.
+    /// UpdateTerrainTilt (0x006A753C-0x006A7555): in the dialog and cutscene modes, or with no mark, no target is taken
+    /// and the mark stays for the first update after.
     #[test]
     fn no_target_is_taken_in_dialog_or_cutscene_or_unmarked() {
         let asked = Cell::new(0);
@@ -301,8 +311,8 @@ mod tests {
         );
     }
 
-    /// The appearance's limits and precision; lying (State 1) raises each limit to at least LYING (0x00C021D8) and sets the
-    /// precision to 1 (0x006A75A0-0x006A75D3), a limit already above it kept.
+    /// The appearance's limits and precision; lying (State 1) raises each limit to at least LYING (0x00C021D8) and sets
+    /// the precision to 1 (0x006A75A0-0x006A75D3), a limit already above it kept.
     #[test]
     fn lying_raises_the_limits_to_at_least_lying_and_the_precision_to_one() {
         let p = Params {
@@ -344,8 +354,8 @@ mod tests {
         assert_eq!(*asked.borrow(), [at]);
     }
 
-    /// Precision 1: the ground ahead and behind by the personal space, raised by the height, the one ahead first; the two
-    /// pairs averaged (0.5 at 0x006A78CF), and (0, 0) where either misses (0x006A7792, 0x006A77DD).
+    /// Precision 1: the ground ahead and behind by the personal space, raised by the height, the one ahead first; the
+    /// two pairs averaged (0.5 at 0x006A78CF), and (0, 0) where either misses (0x006A7792, 0x006A77DD).
     #[test]
     fn precision_one_averages_ahead_and_behind_and_a_miss_is_level() {
         let p = Params {
@@ -375,8 +385,8 @@ mod tests {
     }
 
     /// The height the probes are raised by is the creature's `GetHeight(0)` (slot 0x1B0, 0x006A7603 to 0x006A7617): its
-    /// appearance's Height, Height_F for a female, 1.8 where the row has none (0x00AFEBA0); the space is `PersonalSpace` (slot
-    /// 0x9C, 0x006A76D4): the row's PerSpace, 0.6 where it has none (0x00AF7618).
+    /// appearance's Height, Height_F for a female, 1.8 where the row has none (0x00AFEBA0); the space is
+    /// `PersonalSpace` (slot 0x9C, 0x006A76D4): the row's PerSpace, 0.6 where it has none (0x00AF7618).
     #[test]
     fn the_probes_take_the_creatures_own_height_and_personal_space() {
         use crate::world::World;
@@ -510,8 +520,9 @@ mod tests {
         );
     }
 
-    /// CCCreature::BuildModel 0x006BDC70 (MarkPlacementDirty(1) at 0x006BE1E1) and UpdateBodyTilt 0x006A7AE0 (0x006A7BCD): after a
-    /// creature is built its tilt snaps to the target on the first full update instead of slewing.
+    /// CCCreature::BuildModel 0x006BDC70 (MarkPlacementDirty(1) at 0x006BE1E1) and UpdateBodyTilt 0x006A7AE0
+    /// (0x006A7BCD): after a creature is built its tilt snaps to the target on the first full update instead of
+    /// slewing.
     #[test]
     fn cccreature_build_model_tilt_snaps_to_its_target() {
         let mut tilt = Tilt::built();
@@ -520,8 +531,8 @@ mod tests {
         assert_eq!(tilt.current(), (12.0, -3.0));
     }
 
-    /// UpdateTerrainTilt 0x006A7520 (the gate 0x006A754E, the clear 0x006A7ACB): the target is found only while the mark is set,
-    /// so a creature that stands still keeps its last target.
+    /// UpdateTerrainTilt 0x006A7520 (the gate 0x006A754E, the clear 0x006A7ACB): the target is found only while the
+    /// mark is set, so a creature that stands still keeps its last target.
     #[test]
     fn cccreature_update_terrain_tilt_finds_the_target_only_while_marked() {
         let asked = Cell::new(0);
@@ -543,8 +554,8 @@ mod tests {
         assert!(tilt.current().0 < 10.0);
     }
 
-    /// CCCreature::Play 0x006AA7E0 (MarkPlacementDirty(0) at 0x006AA884): marked when the new animation has State 1 or a State other
-    /// than the one left's, not otherwise.
+    /// CCCreature::Play 0x006AA7E0 (MarkPlacementDirty(0) at 0x006AA884): marked when the new animation has State 1 or
+    /// a State other than the one left's, not otherwise.
     #[test]
     fn cccreature_play_marks_the_tilt_on_a_change_of_state() {
         let marked = |old, new| {
@@ -562,10 +573,10 @@ mod tests {
         assert!(!marked(2, 2));
     }
 
-    /// CCCreature::Play 0x006AA7E0: the mark is `MarkPlacementDirty(0)` (PUSH 0x0 at 0x006AA880), which rewrites the snap flag, and a
-    /// play to the State it leaves makes none. So a creature just built (marked to snap) whose first play is of a row with the
-    /// State of row 0 (`GetPlayingAnimation` 0x006956B0 answers 0 before any play) still snaps to its target, and one whose
-    /// first play changes the State slews to it.
+    /// CCCreature::Play 0x006AA7E0: the mark is `MarkPlacementDirty(0)` (PUSH 0x0 at 0x006AA880), which rewrites the
+    /// snap flag, and a play to the State it leaves makes none. So a creature just built (marked to snap) whose first
+    /// play is of a row with the State of row 0 (`GetPlayingAnimation` 0x006956B0 answers 0 before any play) still
+    /// snaps to its target, and one whose first play changes the State slews to it.
     #[test]
     fn cccreature_play_to_the_same_state_keeps_the_snap_a_build_asked() {
         let first = |old, new| {
@@ -578,8 +589,8 @@ mod tests {
         assert!(first(0, 2).is_some_and(|pitch| pitch < 10.0), "marked with no snap");
     }
 
-    /// UpdateBodyTilt 0x006A7AE0 (the slew, weights from 0x006A7A35): with no snap the tilt moves toward its target by the weight
-    /// (180 degrees a second for a small distance) times the rate and the time, and not past it.
+    /// UpdateBodyTilt 0x006A7AE0 (the slew, weights from 0x006A7A35): with no snap the tilt moves toward its target by
+    /// the weight (180 degrees a second for a small distance) times the rate and the time, and not past it.
     #[test]
     fn cccreature_update_body_tilt_slews_by_weight_rate_and_time() {
         let mut tilt = Tilt::default();
@@ -593,9 +604,9 @@ mod tests {
         assert_eq!(tilt.current().0, 10.0);
     }
 
-    /// UpdateBodyTilt 0x006A7AE0, the rate factor (0x006A7AF7 to 0x006A7B26) by the movement state +0xB20: 2 the float at
-    /// 0x00C021E4, 1 the one at 0x00C021E8, 0 with a root-motion clip held the one at 0x00C021EC; else 1, a clip held or not,
-    /// stopping (3) and a standing turn (4) too.
+    /// UpdateBodyTilt 0x006A7AE0, the rate factor (0x006A7AF7 to 0x006A7B26) by the movement state +0xB20: 2 the float
+    /// at 0x00C021E4, 1 the one at 0x00C021E8, 0 with a root-motion clip held the one at 0x00C021EC; else 1, a clip
+    /// held or not, stopping (3) and a standing turn (4) too.
     #[test]
     fn cccreature_update_body_tilt_picks_its_rate_by_the_movement_state() {
         for held in [false, true] {
@@ -609,8 +620,8 @@ mod tests {
         assert_eq!((RATE_RUNNING, RATE_WALKING, RATE_ROOT_MOTION), (0.2, 0.8, 0.1));
     }
 
-    /// UpdateBodyTilt 0x006A7AE0 calls UpdateTerrainTilt 0x006A7520 first (0x006A7AE6): a mark set before the update is slewed
-    /// toward on that very update.
+    /// UpdateBodyTilt 0x006A7AE0 calls UpdateTerrainTilt 0x006A7520 first (0x006A7AE6): a mark set before the update is
+    /// slewed toward on that very update.
     #[test]
     fn cccreature_update_body_tilt_takes_the_target_before_it_slews() {
         let mut tilt = Tilt::default();
@@ -622,8 +633,8 @@ mod tests {
         assert!(roll > 0.0 && roll < 10.0, "{roll}");
     }
 
-    /// UpdateBodyTilt 0x006A7AE0 (0x006A7BCD, 0x006A7C57): with the snap flag set both axes go on the target whatever the
-    /// distance, rate and time, no time at all too.
+    /// UpdateBodyTilt 0x006A7AE0 (0x006A7BCD, 0x006A7C57): with the snap flag set both axes go on the target whatever
+    /// the distance, rate and time, no time at all too.
     #[test]
     fn cccreature_update_body_tilt_snaps_both_axes_whatever_the_rate_and_time() {
         let mut tilt = Tilt::default();
@@ -634,8 +645,8 @@ mod tests {
         );
     }
 
-    /// UpdateBodyTilt 0x006A7AE0 (0x006A7BAC, 0x006A7C4C): an axis nearer its target than ON_TARGET (0x00B0F2A4) is put on it
-    /// exactly, whatever the weight; one farther moves by the weight.
+    /// UpdateBodyTilt 0x006A7AE0 (0x006A7BAC, 0x006A7C4C): an axis nearer its target than ON_TARGET (0x00B0F2A4) is put
+    /// on it exactly, whatever the weight; one farther moves by the weight.
     #[test]
     fn cccreature_update_body_tilt_puts_an_axis_within_on_target_on_it() {
         let target = 5.0 + ON_TARGET / 2.0;
@@ -644,8 +655,8 @@ mod tests {
         assert_eq!(step(0.0, 4.0 * ON_TARGET, 0.0, 1.0, 0.01), 0.0, "no weight, no move");
     }
 
-    /// UpdateBodyTilt 0x006A7AE0 (0x006A7BD6 to 0x006A7CA8): min(weight * rate * dt, distance) toward the target, down when it is
-    /// below, never past it.
+    /// UpdateBodyTilt 0x006A7AE0 (0x006A7BD6 to 0x006A7CA8): min(weight * rate * dt, distance) toward the target, down
+    /// when it is below, never past it.
     #[test]
     fn cccreature_update_body_tilt_slews_down_and_up_without_passing() {
         assert!((step(10.0, 0.0, 180.0, 1.0, 0.01) - 8.2).abs() < 1e-4);
@@ -654,8 +665,8 @@ mod tests {
         assert_eq!(step(-10.0, -9.0, 720.0, 1.0, 1.0), -9.0);
     }
 
-    /// UpdateBodyTilt 0x006A7AE0: the pitch slews by its weight (+0xB38), the roll by its own (+0xB3C): a near pitch arrives
-    /// while a far roll, with the heavier weight, is still moving.
+    /// UpdateBodyTilt 0x006A7AE0: the pitch slews by its weight (+0xB38), the roll by its own (+0xB3C): a near pitch
+    /// arrives while a far roll, with the heavier weight, is still moving.
     #[test]
     fn cccreature_update_body_tilt_slews_each_axis_by_its_own_weight() {
         let mut tilt = Tilt::default();
@@ -669,8 +680,8 @@ mod tests {
         assert!((weight(100.0) - 480.0).abs() < 1e-3);
     }
 
-    /// UpdateBodyTilt 0x006A7AE0 (0x006A7CC4 to 0x006A7CE8): with neither axis changed the model is not set; it is set when
-    /// either moves.
+    /// UpdateBodyTilt 0x006A7AE0 (0x006A7CC4 to 0x006A7CE8): with neither axis changed the model is not set; it is set
+    /// when either moves.
     #[test]
     fn cccreature_update_body_tilt_leaves_the_model_when_nothing_moves() {
         let mut tilt = Tilt::default();
@@ -685,8 +696,9 @@ mod tests {
         assert_eq!(level.update(GameMode::Explore, true, 1.0, 0.01, || (0.0, 0.0)), None);
     }
 
-    /// CCCreature::OnOrientationChanged 0x006A0190 (MarkPlacementDirty(0) at 0x006A019C): a new facing marks the tilt with no
-    /// snap, so the next full update takes a new target and slews to it, a built creature's pending snap replaced by the slew.
+    /// CCCreature::OnOrientationChanged 0x006A0190 (MarkPlacementDirty(0) at 0x006A019C): a new facing marks the tilt
+    /// with no snap, so the next full update takes a new target and slews to it, a built creature's pending snap
+    /// replaced by the slew.
     #[test]
     fn cccreature_on_orientation_changed_marks_the_tilt_to_slew() {
         let asked = Cell::new(0);
@@ -714,8 +726,8 @@ mod tests {
         assert!(pitch < 10.0, "the snap is replaced by the slew: {pitch}");
     }
 
-    /// CCCreature::MarkPlacementDirty 0x0069EE60 (0x0069EE64): the mark is set whichever the argument, and marking a creature
-    /// already marked leaves it marked, so the next full update takes a target once.
+    /// CCCreature::MarkPlacementDirty 0x0069EE60 (0x0069EE64): the mark is set whichever the argument, and marking a
+    /// creature already marked leaves it marked, so the next full update takes a target once.
     #[test]
     fn cccreature_mark_placement_dirty_sets_the_mark_whatever_the_argument() {
         for at_once in [false, true] {
@@ -733,8 +745,8 @@ mod tests {
         }
     }
 
-    /// CCCreature::MarkPlacementDirty 0x0069EE60 (0x0069EE6B): the snap flag is written with the argument every time, so the last
-    /// mark decides: true then false slews, false then true snaps.
+    /// CCCreature::MarkPlacementDirty 0x0069EE60 (0x0069EE6B): the snap flag is written with the argument every time,
+    /// so the last mark decides: true then false slews, false then true snaps.
     #[test]
     fn cccreature_mark_placement_dirty_rewrites_the_snap_flag_both_ways() {
         let mut tilt = Tilt::default();

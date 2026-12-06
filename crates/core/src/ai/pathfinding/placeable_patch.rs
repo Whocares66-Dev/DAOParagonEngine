@@ -15,8 +15,8 @@ use crate::world::placement::SafeSearch;
 /// What `CCPlaceable::GetPatchUseSpot` (0x0074DFB0) answers its caller, `MeleeRingSpot` (0x0074F240).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum PatchUseSpot {
-    /// 0: no spot from the patch (none for the state, or a user inside the rectangle far from its centre); the caller makes
-    /// the circle about the placeable.
+    /// 0: no spot from the patch (none for the state, or a user inside the rectangle far from its centre); the caller
+    /// makes the circle about the placeable.
     Ring,
     /// -1: the user stays where it is (`out` the user).
     Stay,
@@ -24,15 +24,15 @@ enum PatchUseSpot {
     Spots([Vec2; 3]),
 }
 
-/// How far a melee ring's spot is searched for safe ground about it (`MeleeRingSpot` 0x0074F240 pushes the radius at its
-/// `GetSafeLocation` call, 0x0074F591): for a door the float at 0x00AE7538 (0x0074F54A takes it).
+/// How far a melee ring's spot is searched for safe ground about it (`MeleeRingSpot` 0x0074F240 pushes the radius at
+/// its `GetSafeLocation` call, 0x0074F591): for a door the float at 0x00AE7538 (0x0074F54A takes it).
 const DOOR_SPOT_REACH: f32 = 1.5;
 /// How far any other melee ring's spot is searched (the float at 0x00AE7130, 0x0074F54C).
 pub(crate) const SPOT_REACH: f32 = 3.0;
 
-/// One state's walk-grid patch of a placeable (DAOLib's `navigation::PatchesOf`, a `.pwk`; the host reads the file): its
-/// cells (row by row, a byte each, the kind the low four bits) in the placeable's own space, a cell's point base + index *
-/// cell + padding.
+/// One state's walk-grid patch of a placeable (DAOLib's `navigation::PatchesOf`, a `.pwk`; the host reads the file):
+/// its cells (row by row, a byte each, the kind the low four bits) in the placeable's own space, a cell's point base +
+/// index * cell + padding.
 #[derive(Clone, Debug, Default)]
 pub struct WalkPatch {
     pub columns: i32,
@@ -57,8 +57,8 @@ impl WalkGrid {
     /// its square to the corner's distance. Else the spot is that edge point pushed away from the centre, along the
     /// unit vector from the centre in the plane (the edge point and the centre both at the user's z, 0x0074E301 and
     /// 0x0074E308), by the user's PersonalSpace, the template's InteractRadius and the door's extra: 0.75 of the
-    /// patch's long side up to 2.5 m, or 0.25 where the door's local string 12 is set and not "none" (0x0074D250, an area
-    /// transition: [`UseRing::area_transition`]). A user nearer the centre than the spot would be stays at the
+    /// patch's long side up to 2.5 m, or 0.25 where the door's local string 12 is set and not "none" (0x0074D250, an
+    /// area transition: [`UseRing::area_transition`]). A user nearer the centre than the spot would be stays at the
     /// user. The two other spots are the centre moved along the facing, turned to the line's side, by InteractRadius +
     /// PersonalSpace + 0.5 + its alignment with the line (`|facing . line|`) and back the other way, no door extra.
     fn get_patch_use_spot(
@@ -95,8 +95,9 @@ impl WalkGrid {
             )
             + Vec2::new(MARGIN, MARGIN);
         let centre = (lo + hi) * 0.5;
-        // The segment from the centre to the user against the rectangle's edges, from its first corner through
-        // (lo.x, hi.y), the last corner and (hi.x, lo.y) back to the first (0x0074E286, 0x0074E2AA, 0x0074E2CE, 0x0074E2F2): the first edge it meets.
+        // The segment from the centre to the user against the rectangle's edges, from its first corner through (lo.x,
+        // hi.y), the last corner and (hi.x, lo.y) back to the first (0x0074E286, 0x0074E2AA, 0x0074E2CE, 0x0074E2F2):
+        // the first edge it meets.
         let corners = [lo, Vec2::new(lo.x, hi.y), hi, Vec2::new(hi.x, lo.y)];
         let hit = corners
             .iter()
@@ -105,7 +106,8 @@ impl WalkGrid {
         let Some(edge) = hit else {
             // A user it meets no edge of is inside: it stays where it is (-1) when nearer the centre than the first
             // corner, in space (`DistanceSquared` 0x0045B080 at 0x0074E598 and 0x0074E5AB): the centre at the user's z
-            // (0x0074E301), the corner at the placeable's. Else it answers 0: the circle 0x0074F240 makes about the placeable.
+            // (0x0074E301), the corner at the placeable's. Else it answers 0: the circle 0x0074F240 makes about the
+            // placeable.
             let centre = centre.extend(dz);
             let inside = local_user.extend(dz).distance_squared(centre) < lo.extend(0.0).distance_squared(centre);
             let answer = if inside { PatchUseSpot::Stay } else { PatchUseSpot::Ring };
@@ -114,9 +116,9 @@ impl WalkGrid {
         // `Vector3::Normalized` (0x00451A30 at 0x0074E38C) of the edge point less the centre, both at the user's z
         // (0x0074E301, 0x0074E308): a way in the plane.
         let out = (edge - centre).extend(0.0).normalized();
-        // `GetPatchUseSpot` 0x0074DFB0: 0x0074E39A the door, 0x0074E3AC `HasLosMask`'s answer; an area transition's the float 0.25
-        // at 0x00AFF3E8 (0x0074E3DD), another door's the long side x the doubles 3.0 (0x00AF0C38) and 0.25 (0x00AE7FE8), at
-        // most the float 2.5 (0x00B03B08, past the double at 0x00B1BD60).
+        // `GetPatchUseSpot` 0x0074DFB0: 0x0074E39A the door, 0x0074E3AC `HasLosMask`'s answer; an area transition's the
+        // float 0.25 at 0x00AFF3E8 (0x0074E3DD), another door's the long side x the doubles 3.0 (0x00AF0C38) and 0.25
+        // (0x00AE7FE8), at most the float 2.5 (0x00B03B08, past the double at 0x00B1BD60).
         let extra = match (ring.door, ring.area_transition) {
             // 0x0074DFB0: the float at 0x00AFF3E8.
             (true, true) => 0.25,
@@ -139,27 +141,29 @@ impl WalkGrid {
         )
     }
 
-    /// `CCPlaceable::MeleeRingSpot` (0x0074F240, slot 0x98, DAOLib dev/PLACEABLES.md (a)): where a user at `user` walks to to
-    /// use a placeable at `at` (+0x120) facing `facing`, `patch` its state's walk patch.
+    /// `CCPlaceable::MeleeRingSpot` (0x0074F240, slot 0x98, DAOLib dev/PLACEABLES.md (a)): where a user at `user` walks
+    /// to to use a placeable at `at` (+0x120) facing `facing`, `patch` its state's walk patch.
     ///
-    /// GetPatchUseSpot (0x0074DFB0, `get_patch_use_spot`) gives the spots: a user it leaves where it is (-1, a user inside
-    /// the rectangle near its centre, or nearer than the line spot) is the answer at once (0x0074F62B); its three spots
-    /// (1) are the line spot, the near side and the far side, the user's z theirs. Where it gives none (0, no patch or a
-    /// user inside the rectangle far from its centre) the one spot is on the circle of [`UseRing::circle`] about the
-    /// placeable (0x0074F2F9..0x0074F3B8): the user, at the placeable's z, within it (`DistanceSquared` 0x0045B080 against
-    /// the radius squared, `<=`), else the placeable moved toward the user by the radius (`Vector3::Normalized`
-    /// 0x00451A30); that circle's radius then stands for the PersonalSpace in the last reach.
+    /// GetPatchUseSpot (0x0074DFB0, `get_patch_use_spot`) gives the spots: a user it leaves where it is (-1, a user
+    /// inside the rectangle near its centre, or nearer than the line spot) is the answer at once (0x0074F62B); its
+    /// three spots (1) are the line spot, the near side and the far side, the user's z theirs. Where it gives none (0,
+    /// no patch or a user inside the rectangle far from its centre) the one spot is on the circle of
+    /// [`UseRing::circle`] about the placeable (0x0074F2F9..0x0074F3B8): the user, at the placeable's z, within it
+    /// (`DistanceSquared` 0x0045B080 against the radius squared, `<=`), else the placeable moved toward the user by the
+    /// radius (`Vector3::Normalized` 0x00451A30); that circle's radius then stands for the PersonalSpace in the last
+    /// reach.
     ///
     /// The first spot tried that is free (`MovementPath::IsFree` 0x00A62A90, the user's own stamp radius:
-    /// [`Mover::stamp_radius`] of its PersonalSpace) and, for a door, seen (`sees`, `Combat::LineOfSight` 0x0067C750 with the
-    /// spot at its grid height, 0x0074F430) is asked GetSafeLocation (0x0073E370 at 0x0074F591) within 1.5 m for a door, 3
-    /// m else, snap 1, reachable 0, no creature check, minimum radius 0: the answer where it finds one. `retry` (the 5th
-    /// argument) skips the line spot and the near side (0x0074F407, 0x0074F47D): only the far side is tried, and a
-    /// placeable with no three spots tries none. Else GetSafeLocation about the placeable's place, its own z, within
-    /// max(the half diagonal, 1) + 0.5 + that PersonalSpace (or circle) + InteractRadius (0x0074F5A3..0x0074F618), snap 0,
-    /// reachable 0: its answer, none being `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`. Each GetSafeLocation's candidate is
-    /// IsLocationSafe's (0x0073DE70, [`WalkGrid::is_location_safe_in`] over `scene` and the user's `probe`): the point
-    /// asked at its z (put on the ground where snapped), a ring point at its grid height.
+    /// [`Mover::stamp_radius`] of its PersonalSpace) and, for a door, seen (`sees`, `Combat::LineOfSight` 0x0067C750
+    /// with the spot at its grid height, 0x0074F430) is asked GetSafeLocation (0x0073E370 at 0x0074F591) within 1.5 m
+    /// for a door, 3 m else, snap 1, reachable 0, no creature check, minimum radius 0: the answer where it finds one.
+    /// `retry` (the 5th argument) skips the line spot and the near side (0x0074F407, 0x0074F47D): only the far side is
+    /// tried, and a placeable with no three spots tries none. Else GetSafeLocation about the placeable's place, its own
+    /// z, within max(the half diagonal, 1) + 0.5 + that PersonalSpace (or circle) + InteractRadius
+    /// (0x0074F5A3..0x0074F618), snap 0, reachable 0: its answer, none being `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
+    /// Each GetSafeLocation's candidate is IsLocationSafe's (0x0073DE70, [`WalkGrid::is_location_safe_in`] over `scene`
+    /// and the user's `probe`): the point asked at its z (put on the ground where snapped), a ring point at its grid
+    /// height.
     pub fn melee_ring_spot(
         &self,
         patch: Option<&WalkPatch>,
@@ -194,8 +198,8 @@ impl WalkGrid {
             size: ring.personal_space,
             ..Mover::default()
         };
-        // GetSafeLocation with reachable 0 and snap 0 about `p`, given at `z`: IsLocationSafe at the point (its z) and the
-        // rings' (their grid heights).
+        // GetSafeLocation with reachable 0 and snap 0 about `p`, given at `z`: IsLocationSafe at the point (its z) and
+        // the rings' (their grid heights).
         let safe_about = |p: Vec2, z: f32, reach: f32| {
             let ask = SafeLocationAsk {
                 min_radius: 0.0,
@@ -222,8 +226,8 @@ impl WalkGrid {
                 safe_about(p, z, if ring.door { DOOR_SPOT_REACH } else { SPOT_REACH })
             })
             .or_else(|| {
-                // `_CIsqrt` of the half diagonal squared (0x0074F5A7), at least 1 (0x0074F5B4), then 0.5 (0x00AE70F8), the
-                // PersonalSpace (or circle) and InteractRadius summed on the x87 stack (0x0074F5D4..0x0074F5E8).
+                // `_CIsqrt` of the half diagonal squared (0x0074F5A7), at least 1 (0x0074F5B4), then 0.5 (0x00AE70F8),
+                // the PersonalSpace (or circle) and InteractRadius summed on the x87 stack (0x0074F5D4..0x0074F5E8).
                 let half_diagonal = half_diagonal_squared.sqrt().max(1.0);
                 let reach = (f64::from(half_diagonal) + 0.5 + f64::from(space) + f64::from(ring.interact)) as f32;
                 safe_about(at.xy(), at.z, reach)
@@ -231,13 +235,14 @@ impl WalkGrid {
     }
 
     /// The level's cell under each of a placeable's patch's cells, with the patch cell's kind, as
-    /// `Pathfinding::World::StampPatch` (0x00A46CC0) and `StampPlaceablePatch` (0x00A46E60) visit them: column by column
-    /// (+0x20, the outer loop), row by row within (+0x24), each cell's point (`Grid::CellPosition` 0x00A49B70 on the patch:
-    /// the index times the cell plus the padding plus the base, rounded once to a float; its height the patch's, which
-    /// `WalkPatch` has none of, so 0) turned by `Quaternion::FromTo` (0x004EDF80) from `UnitY` (0x004EDE20) to the facing
-    /// (`RotateVector` 0x004CB6D0) and moved to the place (`ADDPS` at 0x00A46DB3). A facing of no length is turned as +x
-    /// is (`FromTo` makes it unit by [`Vec3::normalized_or_x_axis`]), one opposite +y a half turn about +z. The patch
-    /// cell's kind is its `CellKind` (0x00A49070 at 0x00A46E18): 9 where the patch holds no byte for it.
+    /// `Pathfinding::World::StampPatch` (0x00A46CC0) and `StampPlaceablePatch` (0x00A46E60) visit them: column by
+    /// column (+0x20, the outer loop), row by row within (+0x24), each cell's point (`Grid::CellPosition` 0x00A49B70 on
+    /// the patch: the index times the cell plus the padding plus the base, rounded once to a float; its height the
+    /// patch's, which `WalkPatch` has none of, so 0) turned by `Quaternion::FromTo` (0x004EDF80) from `UnitY`
+    /// (0x004EDE20) to the facing (`RotateVector` 0x004CB6D0) and moved to the place (`ADDPS` at 0x00A46DB3). A facing
+    /// of no length is turned as +x is (`FromTo` makes it unit by [`Vec3::normalized_or_x_axis`]), one opposite +y a
+    /// half turn about +z. The patch cell's kind is its `CellKind` (0x00A49070 at 0x00A46E18): 9 where the patch holds
+    /// no byte for it.
     pub(super) fn footprint(&self, patch: &WalkPatch, at: Vec2, facing: Vec2) -> Vec<(i32, i32, u8)> {
         let turn = Quat::from_to(Vec3::Y, facing.extend(0.0));
         // `CellPosition` (0x00A49BA9-0x00A49BC2): on the x87 stack, one rounding to a float.
@@ -254,8 +259,8 @@ impl WalkGrid {
                     .cells
                     .get((row * patch.columns + column) as usize)
                     .map_or(OFF_GRID, |b| b & 0x0F);
-                // The level's cell by RowOfPoint and ColumnOfPoint (0x00A49410, 0x00A49440 at 0x00A46DBD): a point below the base
-                // reads row or column 0.
+                // The level's cell by RowOfPoint and ColumnOfPoint (0x00A49410, 0x00A49440 at 0x00A46DBD): a point
+                // below the base reads row or column 0.
                 let (r, c) = self.point_cell(point);
                 out.push((r, c, kind));
             }
@@ -273,9 +278,9 @@ impl WalkGrid {
         }
     }
 
-    /// A patch's count taken off (`StampPlaceablePatch` 0x00A46E60, mode 1, as `UnstampTrapPatch` 0x0074E640 calls it, the
-    /// PUSH 1 at 0x0074E664): one off the counter under every cell of the patch, to the floor of 0. No record says whether
-    /// the count is on: a trap that sprang and is then undetected takes it off a second time.
+    /// A patch's count taken off (`StampPlaceablePatch` 0x00A46E60, mode 1, as `UnstampTrapPatch` 0x0074E640 calls it,
+    /// the PUSH 1 at 0x0074E664): one off the counter under every cell of the patch, to the floor of 0. No record says
+    /// whether the count is on: a trap that sprang and is then undetected takes it off a second time.
     pub fn uncount_patch(&mut self, patch: &WalkPatch, at: Vec2, facing: Vec2) {
         for (row, column, _) in self.footprint(patch, at, facing) {
             self.remove_counter(row, column);
@@ -283,9 +288,9 @@ impl WalkGrid {
     }
 }
 
-/// `Geometry::PointWithinRadius2D` (0x004EB010): whether `a` is within `r` of `b` in x and y. The squared distance, y*y +
-/// x*x + 0*0 on the x87 stack, is stored as a float (0x004EB04C) and compared with r * r unrounded (0x004EB058): at most
-/// r * r is within (0x004EB05F, the JP taking greater and not a number to false).
+/// `Geometry::PointWithinRadius2D` (0x004EB010): whether `a` is within `r` of `b` in x and y. The squared distance,
+/// y*y + x*x + 0*0 on the x87 stack, is stored as a float (0x004EB04C) and compared with r * r unrounded (0x004EB058):
+/// at most r * r is within (0x004EB05F, the JP taking greater and not a number to false).
 pub(super) fn point_within_radius_2d(a: Vec2, b: Vec2, r: f32) -> bool {
     let d = a - b;
     let squared = (f64::from(d.y) * f64::from(d.y) + f64::from(d.x) * f64::from(d.x)) as f32;
@@ -296,8 +301,8 @@ pub(super) fn point_within_radius_2d(a: Vec2, b: Vec2, r: f32) -> bool {
 /// The cross product of the two directions is rounded to a float (0x0074BBEF) and a zero one (parallel segments) meets
 /// nothing. The two parameters, `t` along p and `u` along q, are each a numerator rounded to a float over that cross
 /// product, rounded to a float (0x0074BC34, 0x0074BC4E); either outside 0 to 1 meets nothing (not a number passes, as
-/// the x87 compares do). The point is `p0 + t (p1 - p0)`, each axis rounded to a float. The x87's extended intermediates
-/// are f64 here.
+/// the x87 compares do). The point is `p0 + t (p1 - p0)`, each axis rounded to a float. The x87's extended
+/// intermediates are f64 here.
 pub fn segment_intersection_2d(p0: Vec2, p1: Vec2, q0: Vec2, q1: Vec2) -> Option<Vec2> {
     let f = |v: f32| f64::from(v);
     let (dpx, dpy) = (f(p1.x) - f(p0.x), f(p1.y) - f(p0.y));

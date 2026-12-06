@@ -1,10 +1,10 @@
 //! Where the game's core meets DAOLib: the install's files read into core's plain values, with no Bevy (issue #392).
 //!
-//! paragon-core holds the game's rules and reads no file; DAOLib, through daolib-sys, reads the game's formats and holds
-//! no rule. Each module here reads something of the player's install and gives it as the plain value a rule of core
-//! takes, so the app, a tool and a test all get the same reading. Nothing here needs a running game: there is no Bevy
-//! type, no level being played and no log (a read that fails comes back to its caller). The app (crates/paragon) keeps
-//! the readers that make Bevy's values and the answers only a running game has.
+//! paragon-core holds the game's rules and reads no file; DAOLib, through daolib-sys, reads the game's formats and
+//! holds no rule. Each module here reads something of the player's install and gives it as the plain value a rule of
+//! core takes, so the app, a tool and a test all get the same reading. Nothing here needs a running game: there is no
+//! Bevy type, no level being played and no log (a read that fails comes back to its caller). The app (crates/paragon)
+//! keeps the readers that make Bevy's values and the answers only a running game has.
 //!
 //! - [`add_ins`]: the add-in manager's records, from the settings' AddIns.xml and the add-ins' folders.
 //! - [`campaign`]: a campaign's info files (the campaign's own and its add-ins') as the module's script variables.

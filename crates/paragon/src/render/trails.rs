@@ -1,5 +1,5 @@
-//! Weapon trails (issue #181), as the engine's `ObjectNodeWeapontrail` draws them (read in the GOG exe). The node's state
-//! and its update are core's (`paragon_core::rendering::weapon_trail`); here its ribbon:
+//! Weapon trails (issue #181), as the engine's `ObjectNodeWeapontrail` draws them (read in the GOG exe). The node's
+//! state and its update are core's (`paragon_core::rendering::weapon_trail`); here its ribbon:
 //!
 //! - **The ribbon**: one strip of twice the entries' vertices: the edge points in a dynamic stream (+0x1B4), and in a
 //!   static one (+0x1B8) each entry's colour white and its uv (i / (entries - 1), 0) and (i / (entries - 1), 1). The

@@ -7,11 +7,11 @@ use crate::world::World;
 use crate::world::state::object::ObjectType;
 use std::collections::HashMap;
 
-/// Functions of systems Paragon does not have, by number and argument count: their arguments
-/// taken, nothing done, nothing returned.
-/// A creature's quickbars as its stats' party data keeps them (DAOLib dev/script_commands/inventory.md, SetQuickslot 748 to
-/// LockQuickslotBar 329): five bars of 50 slots, each an ability and the item it is used from (OBJECT_INVALID for none),
-/// the current bar (+0x1B0) and the lock (the party data's own attribute).
+/// Functions of systems Paragon does not have, by number and argument count: their arguments taken, nothing done,
+/// nothing returned. A creature's quickbars as its stats' party data keeps them (DAOLib
+/// dev/script_commands/inventory.md, SetQuickslot 748 to LockQuickslotBar 329): five bars of 50 slots, each an ability
+/// and the item it is used from (OBJECT_INVALID for none), the current bar (+0x1B0) and the lock (the party data's own
+/// attribute).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Quickbar {
     /// (bar, slot) to the slot's one record.
@@ -20,13 +20,14 @@ pub struct Quickbar {
     pub locked: bool,
     /// The ability instances' `Error` (AbilityInstance +0x88, its `IsError` +0x78 being it other than -1), by the
     /// instance's ability and item tag, as `PublishQuickslotReasons` (0x0071D2B0) last set them through
-    /// `CreatureAbilities::SetInstanceError` (0x0062AFD0): what the movie's `QuickSlots` entries read, entry n being the
-    /// instance `FindInstance` gives for slot n's ability and tag (`RebuildMovieQuickSlots` 0x0062E680). An instance no
-    /// publish has reached is the constructor's (0x0075A230): `IsError` 0, `Error` -1, as [`Self::error`] answers.
+    /// `CreatureAbilities::SetInstanceError` (0x0062AFD0): what the movie's `QuickSlots` entries read, entry n being
+    /// the instance `FindInstance` gives for slot n's ability and tag (`RebuildMovieQuickSlots` 0x0062E680). An
+    /// instance no publish has reached is the constructor's (0x0075A230): `IsError` 0, `Error` -1, as [`Self::error`]
+    /// answers.
     pub errors: HashMap<(i32, String), i32>,
-    /// The ability instances whose `PendingActivation` (AbilityInstance +0x168) is set, by the instance's ability and item
-    /// tag as [`Self::errors`] is keyed: what [`refresh_queued_abilities`] last left (`RefreshReadyFlags` 0x0062E7D0). An
-    /// instance no pass has reached is the constructor's, not pending.
+    /// The ability instances whose `PendingActivation` (AbilityInstance +0x168) is set, by the instance's ability and
+    /// item tag as [`Self::errors`] is keyed: what [`refresh_queued_abilities`] last left (`RefreshReadyFlags`
+    /// 0x0062E7D0). An instance no pass has reached is the constructor's, not pending.
     pub pending: Vec<(i32, String)>,
     /// The uses the last pass found queued or under way (the party data's own list, copied from the pass's at
     /// 0x0062E7D0's end): each use-ability command's ability (its int 0) and item (its object 1).
@@ -53,8 +54,8 @@ impl Default for Quickbar {
 
 impl Quickbar {
     /// `CreatureAbilities::HasQuickslotFor` (0x0062ACA0): whether the CURRENT bar has a slot of `ability` (a call by
-    /// `SetQuickslot`'s first-free search, 0x0071F32D) that is for the item tag given, an empty tag matching any slot of the
-    /// ability, a given one the slot's tag, compared exactly (the exe's wide-string `==`, case-sensitive).
+    /// `SetQuickslot`'s first-free search, 0x0071F32D) that is for the item tag given, an empty tag matching any slot
+    /// of the ability, a given one the slot's tag, compared exactly (the exe's wide-string `==`, case-sensitive).
     pub fn has_quickslot_for(&self, ability: i32, tag: &str) -> bool {
         self.slots
             .iter()
@@ -66,8 +67,8 @@ impl Quickbar {
         self.errors.get(&(ability, tag.to_owned())).copied().unwrap_or(-1)
     }
 
-    /// Whether the instance of `ability` used from the item of `tag` shows `PendingActivation`: as the party's pass last
-    /// left it ([`refresh_queued_abilities`]), not pending where no pass set it.
+    /// Whether the instance of `ability` used from the item of `tag` shows `PendingActivation`: as the party's pass
+    /// last left it ([`refresh_queued_abilities`]), not pending where no pass set it.
     pub fn pending(&self, ability: i32, tag: &str) -> bool {
         self.pending.iter().any(|(a, t)| *a == ability && t == tag)
     }
@@ -97,8 +98,8 @@ pub struct QuickSlot {
     /// The reason `CanUseAbility` last gave for the slot (+0x64, a talk-table id; -1 for none), as the refresh
     /// (0x0071D1B0) keeps it. Not saved: a loaded or new record starts at -1.
     pub reason: i32,
-    /// The last refresh changed `reason` (+0x68): a publish with any record so marked refreshes them all first. A loaded or
-    /// new record starts marked (0x00629FD0).
+    /// The last refresh changed `reason` (+0x68): a publish with any record so marked refreshes them all first. A
+    /// loaded or new record starts marked (0x00629FD0).
     pub changed: bool,
 }
 
@@ -125,10 +126,10 @@ impl QuickSlot {
 /// Whether the slot `slot` of `o`'s current bar may be used now, as the quickbar's refresh asks it (0x0071D1B0 for one
 /// record, stepped round-robin by 0x0071D4A0; DAOLib dev/GUI.md, "Which slots are usable"): `CanUseAbility` for the
 /// slot's ability with the slot's own tag (the record's +4, pushed as the tag by 0x0071D1B0;
-/// [`crate::game::abilities::gate::can_use_ability`], whose order is the exe's). Err is the reason the record keeps at +0x64 (a
-/// talk-table id; none where nothing was written, such as a cooldown with no stray reason of the conditions); an empty
-/// slot, or a creature without bars, answers Err(None). A usable slot's record keeps a stray reason too, which nothing
-/// shows for a usable slot, so Ok carries none.
+/// [`crate::game::abilities::gate::can_use_ability`], whose order is the exe's). Err is the reason the record keeps at
+/// +0x64 (a talk-table id; none where nothing was written, such as a cooldown with no stray reason of the conditions);
+/// an empty slot, or a creature without bars, answers Err(None). A usable slot's record keeps a stray reason too, which
+/// nothing shows for a usable slot, so Ok carries none.
 pub fn quickslot_usable(
     f: &mut crate::scripting::commands::Functions<'_>,
     o: u32,
@@ -147,21 +148,21 @@ pub fn quickslot_usable(
 
 /// `AbilityChains::RebuildMovieQuickSlots` (0x0062E680, through `CCCreatureStats::RebuildQuickbar` 0x00719AB0, which
 /// `SetSelectedChar` 0x0060C830, the SetQuickslot message's handler 0x006A74B0 and the creature's per-frame
-/// `RefreshIsInParty` 0x006BD4D0 call): only while the party data is dirty (0x0062E688), which it clears (0x0062E7B9), each
-/// slot of the current bar with an ability finds its (ability, tag) instance (`FindInstance`) and, where there is none and the
-/// slot's resref (+0x20, the template of its item) is not empty (`CResRef::IsNotEmpty` 0x0062E750), makes it
-/// (`CreateAbilityInstance` 0x0062D960 with the slot's ability, tag and resref). The instance is made in the list of the
-/// ability's type, the item abilities' ([`crate::game::party::item_abilities::create_ability_instance`]), with no source item; a
-/// later slot of the same ability and tag finds it. So an item slot without a template and with no instance from the pack
-/// never gets one, and the reasons published for it (`PublishQuickslotReasons`) reach nothing.
+/// `RefreshIsInParty` 0x006BD4D0 call): only while the party data is dirty (0x0062E688), which it clears (0x0062E7B9),
+/// each slot of the current bar with an ability finds its (ability, tag) instance (`FindInstance`) and, where there is
+/// none and the slot's resref (+0x20, the template of its item) is not empty (`CResRef::IsNotEmpty` 0x0062E750), makes
+/// it (`CreateAbilityInstance` 0x0062D960 with the slot's ability, tag and resref). The instance is made in the list of
+/// the ability's type, the item abilities' ([`crate::game::party::item_abilities::create_ability_instance`]), with no
+/// source item; a later slot of the same ability and tag finds it. So an item slot without a template and with no
+/// instance from the pack never gets one, and the reasons published for it (`PublishQuickslotReasons`) reach nothing.
 ///
-/// Left: `CreateAbilityInstance` makes the instance in the list of any type (`GetInstanceList` 0x00629F90 at 0x0062DA3F), so
-/// a spell, talent or skill the creature does not have, in a slot with a resref, would get one too. Only an item's slot
-/// has a resref: the script's SetQuickslot passes none (0x0066B690) and `SetQuickslot` (0x0071F230) finds one only for a
-/// tag, a save holds the slot's own, and the movie's message gives a slot's `RefTemplate`, which only an item
-/// slot has. Those three lists are the creature's own abilities here, not instances, so none is made. Also left: the
-/// movie's `QuickSlots` entry n written with the instance or null (the virtual call at 0x0062E796); the tree reads each
-/// slot from the bar.
+/// Left: `CreateAbilityInstance` makes the instance in the list of any type (`GetInstanceList` 0x00629F90 at
+/// 0x0062DA3F), so a spell, talent or skill the creature does not have, in a slot with a resref, would get one too.
+/// Only an item's slot has a resref: the script's SetQuickslot passes none (0x0066B690) and `SetQuickslot` (0x0071F230)
+/// finds one only for a tag, a save holds the slot's own, and the movie's message gives a slot's `RefTemplate`, which
+/// only an item slot has. Those three lists are the creature's own abilities here, not instances, so none is made. Also
+/// left: the movie's `QuickSlots` entry n written with the instance or null (the virtual call at 0x0062E796); the tree
+/// reads each slot from the bar.
 pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
     let Some(keys) = f
         .game
@@ -201,13 +202,13 @@ pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
 
 /// `CCCreatureStats::UpdateQuickbarUsable` (0x0071D4A0), one step of the quickbar's usable marks, called by the party's
 /// per-frame GUI pass for each member ([`update_quickbars`]) and by an equip, an unequip, a drop, a quickslot set and a
-/// weapon-set switch (`CCCreature::Equip` 0x006BC7F0, `Unequip` 0x006B7690, the messages' handlers 0x006A72E0, 0x006A74B0,
-/// 0x006AB380):
+/// weapon-set switch (`CCCreature::Equip` 0x006BC7F0, `Unequip` 0x006B7690, the messages' handlers 0x006A72E0,
+/// 0x006A74B0, 0x006AB380):
 /// - nothing for a creature without the party's data (+0x1B4, 0x0071D4B4), nor for one that is neither the controlled
 ///   creature (0x0071D4F3) nor the interface's selected character (0x0071D4F7, 0x0071D50F);
 /// - the one slot at the cursor's position in the current bar refreshed (`RefreshQuickslotUsable(0)`);
-/// - the cursor moved on while it is below the bar's slot count less one (an unsigned compare, 0x0071D53E: an empty bar's
-///   cursor only counts on); else the reasons published (`PublishQuickslotReasons`) and the cursor put back to 0.
+/// - the cursor moved on while it is below the bar's slot count less one (an unsigned compare, 0x0071D53E: an empty
+///   bar's cursor only counts on); else the reasons published (`PublishQuickslotReasons`) and the cursor put back to 0.
 ///
 /// So the marks the movie reads lag behind: a slot's reason is asked once a cycle, and all are shown at its end.
 pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
@@ -236,29 +237,30 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
     f.game.world.interface_mut().quickbar_cursor.insert(o, next);
 }
 
-/// `GUI::DragonAgeGUISystem::SetSelectedChar` (0x0060C830) as the world takes it: the GUI system's `SelectedChar` attribute
-/// (+0x15C, set through its slot 0x54 at 0x0060C847) made `creature`, the interface's selected character; then, for a
-/// creature the app has (`GetCreatureById` 0x005D58C0, JZ at 0x0060C85E), its stats' quickbar: one step of the usable
-/// marks ([`update_quickbar_usable`], 0x0060C873, which the new selection lets through) and the bar's rebuild
-/// ([`rebuild_movie_quick_slots`] through `RebuildQuickbar` 0x00719AB0, 0x0060C87A); both do nothing for a creature
-/// without the party's data, as an id the app does not have. The third call, `RefreshCreatureAttributes` (0x0071E300,
-/// 0x0060C881), keeps nothing here: the stats' attribute mirror is worked out where it is read (perception.rs). The tree's
-/// side, the screens' creature, is [`super::tree::Tree::set_selected_char`], which asks for this
-/// ([`super::tree::Tree::selected_asks`]).
+/// `GUI::DragonAgeGUISystem::SetSelectedChar` (0x0060C830) as the world takes it: the GUI system's `SelectedChar`
+/// attribute (+0x15C, set through its slot 0x54 at 0x0060C847) made `creature`, the interface's selected character;
+/// then, for a creature the app has (`GetCreatureById` 0x005D58C0, JZ at 0x0060C85E), its stats' quickbar: one step of
+/// the usable marks ([`update_quickbar_usable`], 0x0060C873, which the new selection lets through) and the bar's
+/// rebuild ([`rebuild_movie_quick_slots`] through `RebuildQuickbar` 0x00719AB0, 0x0060C87A); both do nothing for a
+/// creature without the party's data, as an id the app does not have. The third call, `RefreshCreatureAttributes`
+/// (0x0071E300, 0x0060C881), keeps nothing here: the stats' attribute mirror is worked out where it is read
+/// (perception.rs). The tree's side, the screens' creature, is [`super::tree::Tree::set_selected_char`], which asks for
+/// this ([`super::tree::Tree::selected_asks`]).
 pub fn set_selected_char(f: &mut Functions<'_>, creature: u32) {
     f.game.world.interface_mut().selected_char = Some(creature);
     update_quickbar_usable(f, creature);
     rebuild_movie_quick_slots(f, creature);
 }
 
-/// The quickbar part of the creature's client update (slot 0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0), once a frame
-/// for every creature whose client update runs this frame ([`crate::world::World::client_secs`]: on `ClientAIMaster`'s list
-/// and past the throttle) and gets into its Combatant = 0 block
+/// The quickbar part of the creature's client update (slot 0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0), once a
+/// frame for every creature whose client update runs this frame ([`crate::world::World::client_secs`]: on
+/// `ClientAIMaster`'s list and past the throttle) and gets into its Combatant = 0 block
 /// ([`crate::game::creature_update::client_update_combatant_block`]): one step of the usable marks
-/// ([`update_quickbar_usable`], CALL 0x006BD6B0), then the bar's rebuild ([`rebuild_movie_quick_slots`], CALL 0x006BD6BE).
-/// Both do nothing for a creature without the party's data. So the controlled creature and the selected character, shown,
-/// take two steps a frame where the party's GUI pass runs too ([`update_quickbars`]), and one in the modes where it does not.
-/// `seconds` is the frame's, asked of the client pass only for whether the creature's update runs.
+/// ([`update_quickbar_usable`], CALL 0x006BD6B0), then the bar's rebuild ([`rebuild_movie_quick_slots`], CALL
+/// 0x006BD6BE). Both do nothing for a creature without the party's data. So the controlled creature and the selected
+/// character, shown, take two steps a frame where the party's GUI pass runs too ([`update_quickbars`]), and one in the
+/// modes where it does not. `seconds` is the frame's, asked of the client pass only for whether the creature's update
+/// runs.
 pub fn update_quickbars_in_client_update(f: &mut Functions<'_>, seconds: f32) {
     let ids: Vec<u32> = f
         .game
@@ -277,16 +279,16 @@ pub fn update_quickbars_in_client_update(f: &mut Functions<'_>, seconds: f32) {
     }
 }
 
-/// The quickbar part of `CCParty::UpdateMemberGuiStats` (0x0062FD60, each frame of the explore, combat, GUI and creation
-/// modes' updates: `GameModeExplore::Update` 0x00712F90, which `GameModeCombat::Update` 0x0076E6C0 calls, `GameModeGUI`
-/// 0x00717FA0, `GameModeCharGen` 0x007193C0): [`update_quickbar_usable`] for each member of the active party in its order,
-/// or of the pool while the party is in camp, then its pool member's state
-/// ([`crate::game::creature_update::refresh_pool_member_state`]); and the party's purse, told to the module when written (0x0062FE98).
-/// The other calls of the pass keep nothing here: the stats' attribute mirror (`RefreshCreatureAttributes` 0x0071E300, CALL
-/// 0x0062FE15) is worked out where it is read (perception.rs), the command strings (`RefreshCommandDisplayStrings`
-/// 0x006AE550, CALL 0x0062FF67) by the tree's refresh, and the observers of the inventory's attributes (0x0062FE4C,
-/// 0x0062FE73, 0x0062FEA6) are the tree's own polling. Last for each member, the uses it has queued mark their abilities
-/// pending ([`refresh_queued_abilities`], CALL 0x0062FF80).
+/// The quickbar part of `CCParty::UpdateMemberGuiStats` (0x0062FD60, each frame of the explore, combat, GUI and
+/// creation modes' updates: `GameModeExplore::Update` 0x00712F90, which `GameModeCombat::Update` 0x0076E6C0 calls,
+/// `GameModeGUI` 0x00717FA0, `GameModeCharGen` 0x007193C0): [`update_quickbar_usable`] for each member of the active
+/// party in its order, or of the pool while the party is in camp, then its pool member's state
+/// ([`crate::game::creature_update::refresh_pool_member_state`]); and the party's purse, told to the module when
+/// written (0x0062FE98). The other calls of the pass keep nothing here: the stats' attribute mirror
+/// (`RefreshCreatureAttributes` 0x0071E300, CALL 0x0062FE15) is worked out where it is read (perception.rs), the
+/// command strings (`RefreshCommandDisplayStrings` 0x006AE550, CALL 0x0062FF67) by the tree's refresh, and the
+/// observers of the inventory's attributes (0x0062FE4C, 0x0062FE73, 0x0062FEA6) are the tree's own polling. Last for
+/// each member, the uses it has queued mark their abilities pending ([`refresh_queued_abilities`], CALL 0x0062FF80).
 /// The pass does not rebuild a bar: only `UpdateQuickbarUsable` is called here (CCParty.cpp:862). The rebuild is the
 /// creature's own update's ([`update_quickbars_in_client_update`]), the selected character's set
 /// ([`set_selected_char`]) and the SetQuickslot message's.
@@ -301,8 +303,8 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
     for o in members {
         if f.game.world.get(o).is_some() {
             update_quickbar_usable(f, o); // CALL 0x0062FE23
-            // The pool member's state, whatever the creature's own update does (CALL 0x0062FE2A): the GUI mode, whose world
-            // stands still, takes a member's changed effects here.
+            // The pool member's state, whatever the creature's own update does (CALL 0x0062FE2A): the GUI mode, whose
+            // world stands still, takes a member's changed effects here.
             crate::game::creature_update::refresh_pool_member_state(f.game.world, f.game.tables, o);
             // 0x0062FE98: the Money attribute's change byte, cleared as it is tested; the event once per pass.
             if crate::game::party::member_gui_stats::take_money_changed(f.game.world, o) && !money_told {
@@ -314,14 +316,14 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
     }
 }
 
-/// `CCCreatureStats::RefreshQueuedAbilities` (0x0071E1D0, the last call of `CCParty::UpdateMemberGuiStats` for each member,
-/// 0x0062FF80) with `CreatureAbilities::RefreshReadyFlags` (0x0062E7D0): nothing for stats without their party data
-/// (+0x1B4 null). The uses are gathered: each use-ability command (type 0x19) in the creature's queue, then the command
-/// under way where it is one, by its ability (the command's int 0) and its item (its object 1). For each, the ability
-/// instance `FindInstance` gives for the ability and the item's tag (no tag where the id names no item, `QueuedItemTag`)
-/// has its `PendingActivation` (+0x168) set to whether its cooldown's time left is exactly 0 (no timer counts as 0), its
-/// Status is 0 and its IsError (+0x78) is 0; IsWarning (+0x98), the fourth term, is written by nothing in the
-/// exe and stays the constructor's 0. Then each use of the last pass's list that is not in this one
+/// `CCCreatureStats::RefreshQueuedAbilities` (0x0071E1D0, the last call of `CCParty::UpdateMemberGuiStats` for each
+/// member, 0x0062FF80) with `CreatureAbilities::RefreshReadyFlags` (0x0062E7D0): nothing for stats without their party
+/// data (+0x1B4 null). The uses are gathered: each use-ability command (type 0x19) in the creature's queue, then the
+/// command under way where it is one, by its ability (the command's int 0) and its item (its object 1). For each, the
+/// ability instance `FindInstance` gives for the ability and the item's tag (no tag where the id names no item,
+/// `QueuedItemTag`) has its `PendingActivation` (+0x168) set to whether its cooldown's time left is exactly 0 (no timer
+/// counts as 0), its Status is 0 and its IsError (+0x78) is 0; IsWarning (+0x98), the fourth term, is written by
+/// nothing in the exe and stays the constructor's 0. Then each use of the last pass's list that is not in this one
 /// (`AbilityChains::CollectEntriesNotIn` 0x0062E2C0, compared by ability and item id) has its instance's flag cleared,
 /// and this pass's list is kept for the next. So a use still queued whose ability is cooling, switched on or refused
 /// shows no pending mark, and an ability whose use ended or was removed loses its mark at the next pass.
@@ -399,10 +401,10 @@ pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
     bar.last_queued = list;
 }
 
-/// `CCCreatureStats::RefreshQuickslotUsable(all)` (0x0071D1B0): each record of the current bar (`Some(at)`: only the one
-/// at that position) asked `CanUseAbility` with its ability and tag, a reason of -1 before the ask; the reason kept
-/// (+0x64) and the record marked changed where it differs from the one kept before (+0x68). Whether it may be used is not
-/// kept: the reason is what is shown.
+/// `CCCreatureStats::RefreshQuickslotUsable(all)` (0x0071D1B0): each record of the current bar (`Some(at)`: only the
+/// one at that position) asked `CanUseAbility` with its ability and tag, a reason of -1 before the ask; the reason kept
+/// (+0x64) and the record marked changed where it differs from the one kept before (+0x68). Whether it may be used is
+/// not kept: the reason is what is shown.
 fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
     let Some(keys) = f.game.world.interface().quickbars.get(&o).map(Quickbar::current_slots) else {
         return;
@@ -435,9 +437,9 @@ fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
     }
 }
 
-/// `CCCreatureStats::PublishQuickslotReasons` (0x0071D2B0): where any record of the current bar is marked changed, all are
-/// refreshed first (`RefreshQuickslotUsable(1)` at 0x0071D369); then each record's reason is set on its ability instance
-/// (`SetInstanceError` 0x0062AFD0), in the bar's order, so of two records of one instance the later's stands.
+/// `CCCreatureStats::PublishQuickslotReasons` (0x0071D2B0): where any record of the current bar is marked changed, all
+/// are refreshed first (`RefreshQuickslotUsable(1)` at 0x0071D369); then each record's reason is set on its ability
+/// instance (`SetInstanceError` 0x0062AFD0), in the bar's order, so of two records of one instance the later's stands.
 fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
     let Some(bar) = f.game.world.interface().quickbars.get(&o) else {
         return;
@@ -465,10 +467,10 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
     }
 }
 
-/// Whether a creature has the party's per-member data (`CCCreatureStats`+0x1B4: its quickbars, and what IsAbilityAvailable
-/// asks for): the party data is the quickbars here, made by [`ensure_party_data`] where a creature joins the pool and
-/// dropped where it leaves ([`crate::game::party::item_abilities::on_leave_pool`]), so a creature in the pool without it is
-/// one whose join did not run (a test's).
+/// Whether a creature has the party's per-member data (`CCCreatureStats`+0x1B4: its quickbars, and what
+/// IsAbilityAvailable asks for): the party data is the quickbars here, made by [`ensure_party_data`] where a creature
+/// joins the pool and dropped where it leaves ([`crate::game::party::item_abilities::on_leave_pool`]), so a creature in
+/// the pool without it is one whose join did not run (a test's).
 pub(crate) fn has_party_data(world: &World, o: u32) -> bool {
     world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && world.interface().quickbars.contains_key(&o)
 }
@@ -478,8 +480,9 @@ pub(crate) fn has_party_data(world: &World, o: u32) -> bool {
 /// that has it (the pointer at +0x1B4 not null, 0x0071CD0C) is left as it is. Nothing for anything but a creature. The
 /// instances the exe seeds from the creature's four ability lists (`AddOrUpdateInstance`, 0x0062D760) are not a list
 /// here: a creature's own ability has its instance whatever the bars did, and the item abilities' are the party's
-/// `item_abilities`, made by the pack ([`crate::game::party::item_abilities`]) and the rebuild ([`rebuild_movie_quick_slots`]). The
-/// creature's heroic properties are made with it (`LoadHeroicDefinitions`, 0x007966D0).
+/// `item_abilities`, made by the pack ([`crate::game::party::item_abilities`]) and the rebuild
+/// ([`rebuild_movie_quick_slots`]). The creature's heroic properties are made with it (`LoadHeroicDefinitions`,
+/// 0x007966D0).
 pub(crate) fn ensure_party_data(world: &mut World, o: u32) {
     if world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && !world.interface().quickbars.contains_key(&o) {
         world.interface_mut().quickbars.insert(o, Default::default());
@@ -490,22 +493,23 @@ pub(crate) fn ensure_party_data(world: &mut World, o: u32) {
     }
 }
 
-/// SetQuickslot's rule (CCCreatureStats 0x0071F230), the script command's (748, 0x0066B690, which passes no template), the
-/// interface's (`GUI.SelectedChar.SetQuickslot`, CCCreature::HandleMessage(SetQuickslotMessage) 0x006A74B0, reached from
-/// `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30, which passes the message's template) alike. In the exe's order,
-/// for a creature with party data (0x0071F278):
+/// SetQuickslot's rule (CCCreatureStats 0x0071F230), the script command's (748, 0x0066B690, which passes no template),
+/// the interface's (`GUI.SelectedChar.SetQuickslot`, CCCreature::HandleMessage(SetQuickslotMessage) 0x006A74B0, reached
+/// from `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30, which passes the message's template) alike. In
+/// the exe's order, for a creature with party data (0x0071F278):
 /// 1. ability 0 empties `slot` (`ClearQuickslot` 0x0062C0F0) and nothing more (0x0071F287);
 /// 2. given a tag and no template, the item of the ability and tag is found in the creature's backpack
-///    (`CCCreature::FindAbilityItem` 0x006A6400) and its template is the slot's (0x0071F2C0); none found, the slot is not set
-///    (0x0071F2E5). A given template is taken as it is, whether or not an item is held;
+///    (`CCCreature::FindAbilityItem` 0x006A6400) and its template is the slot's (0x0071F2C0); none found, the slot is
+///    not set (0x0071F2E5). A given template is taken as it is, whether or not an item is held;
 /// 3. a passive ability (abi_base UseType 3) is refused (0x0071F30C);
-/// 4. `slot` -1 is the first free: nothing if the current bar holds the ability for the tag (`HasQuickslotFor` 0x0062ACA0,
-///    0x0071F334), else `NextFreeQuickslot` 0x0062AD80 from 9 for a skill (AbilityType 3) and 0 for any other;
+/// 4. `slot` -1 is the first free: nothing if the current bar holds the ability for the tag (`HasQuickslotFor`
+///    0x0062ACA0, 0x0071F334), else `NextFreeQuickslot` 0x0062AD80 from 9 for a skill (AbilityType 3) and 0 for any
+///    other;
 /// 5. a slot above 49 is refused (0x0071F363);
 /// 6. given a tag, the tutorial control hears event 0x428 (0x0071F3A6), before the slot changes;
-/// 7. the slot holds `ability` and the tag as given and the template lower-cased (0x0071F458..0x0071F46F), a record already in
-///    the slot keeping its reason and changed mark (0x0071F3EE), a new one the constructor's (0x00629FD0, marked changed), and
-///    the bar is to be rebuilt (0x0071F47C);
+/// 7. the slot holds `ability` and the tag as given and the template lower-cased (0x0071F458..0x0071F46F), a record
+///    already in the slot keeping its reason and changed mark (0x0071F3EE), a new one the constructor's (0x00629FD0,
+///    marked changed), and the bar is to be rebuilt (0x0071F47C);
 /// 8. the ability it held before, an item ability (type 4) the creature has no source for any more, is let go of
 ///    (0x0071F4A5, `RemoveAbility(ability, 4, tag, 2)`, [`drop_item_ability`]).
 pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag: &str, template: &str) {
@@ -519,10 +523,10 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
         bar.slots.remove(&(current, slot));
         return;
     }
-    // The item the slot is used from: the pack's, found by its ability and tag (`FindAbilityItem` 0x006A6400: the first item of
-    // the ability whose tag matches without case, else the first item of the ability). The exe keeps only its template; the
-    // item's id is the slot's record here (what the interface reads of an item that may be gone), so it is found whenever a
-    // tag is given.
+    // The item the slot is used from: the pack's, found by its ability and tag (`FindAbilityItem` 0x006A6400: the first
+    // item of the ability whose tag matches without case, else the first item of the ability). The exe keeps only its
+    // template; the item's id is the slot's record here (what the interface reads of an item that may be gone), so it
+    // is found whenever a tag is given.
     let item = if tag.is_empty() {
         OBJECT_INVALID
     } else {
@@ -552,8 +556,8 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
             return;
         }
         let from = if skill { 9 } else { 0 };
-        // `NextFreeQuickslot` (0x0062AD80, 0x0062ADDE): an empty bar answers max(from, 1), so slot 0 is only reached when the bar
-        // holds keys above it.
+        // `NextFreeQuickslot` (0x0062AD80, 0x0062ADDE): an empty bar answers max(from, 1), so slot 0 is only reached
+        // when the bar holds keys above it.
         let from = if bar.slots.keys().any(|(b, _)| *b == current) {
             from
         } else {
@@ -574,8 +578,9 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
     let Some(bar) = f.game.world.interface_mut().quickbars.get_mut(&o) else {
         return;
     };
-    // The slot's record (`MapFindValue` 0x005D0AB0): one there is reused, its ability and tag kept for the end (0x0071F3EE)
-    // and its reason and mark (+0x64, +0x68) left as they are; else a new one, the constructor's (0x00629FD0), is put in.
+    // The slot's record (`MapFindValue` 0x005D0AB0): one there is reused, its ability and tag kept for the end
+    // (0x0071F3EE) and its reason and mark (+0x64, +0x68) left as they are; else a new one, the constructor's
+    // (0x00629FD0), is put in.
     let key = (current, slot);
     let before = bar.slots.get(&key).map(|r| (r.ability, r.tag.clone()));
     let record = bar.slots.entry(key).or_insert_with(|| QuickSlot::ability(ability));
@@ -594,11 +599,11 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
 }
 
 /// `CCCreature::HandleMessage_SetQuickslotMessage` (0x006A74B0), the creature's SetQuickslotMessage (the interface's
-/// `GUI.SelectedChar.SetQuickslot`, by `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30): SetQuickslot's rule
-/// ([`set_quickslot`], 0x006A74F3) with the message's slot (+8), ability (+0xC), tag (+0x10) and template (+0x2C), then the
-/// bar's rebuild (`RebuildQuickbar` 0x00719AB0 at 0x006A7501, [`rebuild_movie_quick_slots`]) and one step of its usable
-/// marks (`UpdateQuickbarUsable` 0x0071D4A0 at 0x006A750F, [`update_quickbar_usable`]), whether or not the slot was set.
-/// The message is always handled (`MOV AL,1` at 0x006A7515).
+/// `GUI.SelectedChar.SetQuickslot`, by `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30): SetQuickslot's
+/// rule ([`set_quickslot`], 0x006A74F3) with the message's slot (+8), ability (+0xC), tag (+0x10) and template (+0x2C),
+/// then the bar's rebuild (`RebuildQuickbar` 0x00719AB0 at 0x006A7501, [`rebuild_movie_quick_slots`]) and one step of
+/// its usable marks (`UpdateQuickbarUsable` 0x0071D4A0 at 0x006A750F, [`update_quickbar_usable`]), whether or not the
+/// slot was set. The message is always handled (`MOV AL,1` at 0x006A7515).
 pub fn handle_message_set_quickslot_message(
     f: &mut Functions<'_>,
     o: u32,
@@ -612,11 +617,12 @@ pub fn handle_message_set_quickslot_message(
     update_quickbar_usable(f, o);
 }
 
-/// `GameModeExplore::HandleMessage_SetQuickslotMessage` (0x0070BE30), the explore mode's SetQuickslotMessage (the interface's
-/// `GUI.SelectedChar.SetQuickslot`): the message's creature (+4) is looked up (`GetCreatureById` 0x005D58C0 at 0x0070BE3F, an
-/// object of that id whose type is creature) and, found, handed the message ([`handle_message_set_quickslot_message`],
-/// 0x006A74B0 at 0x0070BE4B); an id that is no creature does nothing, not even the bar's rebuild (the JZ at 0x0070BE46). The
-/// message is always handled (`MOV AL,1` at 0x0070BE50): the answer is true.
+/// `GameModeExplore::HandleMessage_SetQuickslotMessage` (0x0070BE30), the explore mode's SetQuickslotMessage (the
+/// interface's `GUI.SelectedChar.SetQuickslot`): the message's creature (+4) is looked up (`GetCreatureById` 0x005D58C0
+/// at 0x0070BE3F, an object of that id whose type is creature) and, found, handed the message
+/// ([`handle_message_set_quickslot_message`], 0x006A74B0 at 0x0070BE4B); an id that is no creature does nothing, not
+/// even the bar's rebuild (the JZ at 0x0070BE46). The message is always handled (`MOV AL,1` at 0x0070BE50): the answer
+/// is true.
 pub fn game_mode_explore_handle_message_set_quickslot_message(
     f: &mut Functions<'_>,
     o: u32,
@@ -636,12 +642,12 @@ pub fn game_mode_explore_handle_message_set_quickslot_message(
 }
 
 /// `CCCreature::HandleMessage_SwitchWeaponSetMessage` (0x006AB380), the quickbar's swap (the movie's
-/// `GUI.SelectedChar.SwitchWeaponSet`): where the command the creature is doing (`GetCurrentCommandType` 0x0073C600, 0 for
-/// none) is an attack ([`crate::game::commands::ATTACK`], 0x006AB388) or an ability ([`crate::game::commands::USE_ABILITY`], 0x006AB38D), its commands are
-/// cleared the hard way (`ClearAllCommands(1, 0)` 0x0073C930 at 0x006AB398: a static one stays); then the next weapon set
-/// (`ForScript_SwitchWeaponSet(-1)` 0x006A8FA0 at 0x006AB3A1, `PUSH -0x1` at 0x006AB39D), and one step of the
-/// quickbar's usable marks (`UpdateQuickbarUsable` 0x0071D4A0 at 0x006AB3B3). The message is always handled (`MOV AL,1`
-/// at 0x006AB3B8).
+/// `GUI.SelectedChar.SwitchWeaponSet`): where the command the creature is doing (`GetCurrentCommandType` 0x0073C600, 0
+/// for none) is an attack ([`crate::game::commands::ATTACK`], 0x006AB388) or an ability
+/// ([`crate::game::commands::USE_ABILITY`], 0x006AB38D), its commands are cleared the hard way (`ClearAllCommands(1,
+/// 0)` 0x0073C930 at 0x006AB398: a static one stays); then the next weapon set (`ForScript_SwitchWeaponSet(-1)`
+/// 0x006A8FA0 at 0x006AB3A1, `PUSH -0x1` at 0x006AB39D), and one step of the quickbar's usable marks
+/// (`UpdateQuickbarUsable` 0x0071D4A0 at 0x006AB3B3). The message is always handled (`MOV AL,1` at 0x006AB3B8).
 pub fn handle_message_switch_weapon_set_message(f: &mut Functions<'_>, o: u32) {
     if matches!(
         crate::game::commands::current_command_type(f.game.world, o),
@@ -654,10 +660,10 @@ pub fn handle_message_switch_weapon_set_message(f: &mut Functions<'_>, o: u32) {
     update_quickbar_usable(f, o);
 }
 
-/// What `SetQuickslot` does with the ability a slot held (0x0071F480..0x0071F4B1): an item ability (`GetAbilityType` 0x00719990, abi_base
-/// AbilityType 4) with no source left (`HasAbilitySource` 0x0071C0A0) goes through `RemoveAbility(ability, 4, tag, 2)`
-/// (0x0071EF00): the creature's type-4 vector keeps the ability and only its instance for the tag is let go of
-/// ([`crate::game::abilities::giving`]).
+/// What `SetQuickslot` does with the ability a slot held (0x0071F480..0x0071F4B1): an item ability (`GetAbilityType`
+/// 0x00719990, abi_base AbilityType 4) with no source left (`HasAbilitySource` 0x0071C0A0) goes through
+/// `RemoveAbility(ability, 4, tag, 2)` (0x0071EF00): the creature's type-4 vector keeps the ability and only its
+/// instance for the tag is let go of ([`crate::game::abilities::giving`]).
 fn drop_item_ability(f: &mut Functions<'_>, o: u32, ability: i32, tag: &str) {
     let data = f.game.tables;
     if data
@@ -687,9 +693,9 @@ fn party_quickbar(world: &mut World, o: u32) -> Option<&mut Quickbar> {
     Some(world.interface_mut().quickbars.entry(o).or_default())
 }
 
-/// `CreatureAbilities::RemoveQuickslotsFor` (0x0062BFA0), which `CreatureAbilities::RemoveAbility` (0x0062CF60) runs for an ability lost: in
-/// the creature's CURRENT bar (+0x1B0) only, each slot whose instance is `ability` (and, given a tag, an item ability of that tag)
-/// is emptied. A creature without party data has no bars to clear.
+/// `CreatureAbilities::RemoveQuickslotsFor` (0x0062BFA0), which `CreatureAbilities::RemoveAbility` (0x0062CF60) runs
+/// for an ability lost: in the creature's CURRENT bar (+0x1B0) only, each slot whose instance is `ability` (and, given
+/// a tag, an item ability of that tag) is emptied. A creature without party data has no bars to clear.
 pub fn remove_quickslots_for(world: &mut World, o: u32, ability: i32, tag: Option<&str>) {
     let Some(bar) = party_quickbar(world, o) else { return };
     let current = bar.current;
@@ -727,12 +733,13 @@ pub struct SavedQuickslot {
 }
 
 /// A party member's quick bars as the stats' load puts them (`CreatureAbilities::LoadQuickbars` 0x0062C3D0, read for
-/// #196): each of the five lists is its bar, each slot keyed by its SavegameQuickslotNumber (the writer 0x0062B1E0 always
-/// writes it; the load takes the list index where it is absent) and kept the first where two share a key (the map's
-/// insert); the bar shown (SavegameCurentQbar) where below 5, and the lock. A slot used from an item names the item by tag
-/// and template: the slot keeps them as its copies, and its item is the one of that tag in the backpack (the GUI ability
-/// record found by tag, 0x0062A300), or none where it is gone, the slot kept and greyed (CanUseAbility's 244342; DAOLib
-/// dev/GUI.md, "The quickbar: ... a slot's item"). The party data's auto level-up (16329) is read by the same load.
+/// #196): each of the five lists is its bar, each slot keyed by its SavegameQuickslotNumber (the writer 0x0062B1E0
+/// always writes it; the load takes the list index where it is absent) and kept the first where two share a key (the
+/// map's insert); the bar shown (SavegameCurentQbar) where below 5, and the lock. A slot used from an item names the
+/// item by tag and template: the slot keeps them as its copies, and its item is the one of that tag in the backpack
+/// (the GUI ability record found by tag, 0x0062A300), or none where it is gone, the slot kept and greyed
+/// (CanUseAbility's 244342; DAOLib dev/GUI.md, "The quickbar: ... a slot's item"). The party data's auto level-up
+/// (16329) is read by the same load.
 pub fn load_quickbars(
     world: &mut World,
     id: u32,
@@ -761,8 +768,8 @@ pub fn load_quickbars(
             continue;
         }
         let mut slot = QuickSlot::ability(q.ability);
-        // The tag (0x3fb8) is always assigned and the template (0x3fbf) always set lowercased, whether or not the tag is
-        // empty (0x0062C3D0, CResRef::SetFromWideCString at 0x0062C486 on).
+        // The tag (0x3fb8) is always assigned and the template (0x3fbf) always set lowercased, whether or not the tag
+        // is empty (0x0062C3D0, CResRef::SetFromWideCString at 0x0062C486 on).
         slot.tag = q.item_tag.clone();
         slot.template = q.template.to_ascii_lowercase();
         if !q.item_tag.is_empty() {
@@ -781,15 +788,15 @@ pub fn load_quickbars(
     }
     bar.locked = locked;
     world.interface_mut().quickbars.insert(id, bar);
-    // The party data's auto level-up (16329, read as a signed byte by `LoadQuickbars` 0x0062C3D0 and set on +0x30): 0, 1
-    // or 2 (forced), what GetAutoLevelUp answers and the level-up screen reads.
+    // The party data's auto level-up (16329, read as a signed byte by `LoadQuickbars` 0x0062C3D0 and set on +0x30): 0,
+    // 1 or 2 (forced), what GetAutoLevelUp answers and the level-up screen reads.
     world.interface_mut().auto_level_up.insert(id, auto_level_up);
 }
 
 /// A creature's quick bars as the writer 0x0062B1E0 puts them: per bar its list (SavegameQuickslots, then 1 to 4), each
-/// slot its ability, its item's tag and template (an item used from: the slot's copies, kept when the item is gone; DAOLib
-/// dev/GUI.md, "The quickbar: ... a slot's item"), and its slot number (the bar's map key, always written), in slot order.
-/// Empty for a creature without party data.
+/// slot its ability, its item's tag and template (an item used from: the slot's copies, kept when the item is gone;
+/// DAOLib dev/GUI.md, "The quickbar: ... a slot's item"), and its slot number (the bar's map key, always written), in
+/// slot order. Empty for a creature without party data.
 pub fn save_quickbars(world: &World, id: u32) -> Vec<SavedQuickslot> {
     let Some(bars) = world.interface().quickbars.get(&id) else {
         return Vec::new();
@@ -805,8 +812,8 @@ pub fn save_quickbars(world: &World, id: u32) -> Vec<SavedQuickslot> {
                 ability: s.ability,
                 item_tag: live.map_or_else(|| s.tag.clone(), |i| i.tag.clone()),
                 template: live.map_or_else(|| s.template.clone(), |i| i.resref.clone()),
-                // The key (node+0xC) of every slot, a slot loaded without a number too, which the load keyed by its index
-                // in its list (0x0062B1E0 at 0x0062B36C writes it whenever the struct has the field, as it does).
+                // The key (node+0xC) of every slot, a slot loaded without a number too, which the load keyed by its
+                // index in its list (0x0062B1E0 at 0x0062B36C writes it whenever the struct has the field, as it does).
                 number: Some(number),
                 bar,
             }
@@ -825,9 +832,9 @@ pub struct SavedQuickbarState {
     pub auto_level_up: i32,
 }
 
-/// The bar shown, the lock and the auto level-up as `CreatureAbilities::SaveQuickbars` (0x0062B1E0, 0x0062B3F3..0x0062B476)
-/// writes them; none for a creature without party data, which writes no quick bar (`SaveToStruct` tests +0x1B4 at
-/// 0x0071BCC7).
+/// The bar shown, the lock and the auto level-up as `CreatureAbilities::SaveQuickbars` (0x0062B1E0,
+/// 0x0062B3F3..0x0062B476) writes them; none for a creature without party data, which writes no quick bar
+/// (`SaveToStruct` tests +0x1B4 at 0x0071BCC7).
 pub fn save_quickbars_state(world: &World, id: u32) -> Option<SavedQuickbarState> {
     let bar = world.interface().quickbars.get(&id)?;
     Some(SavedQuickbarState {
@@ -876,8 +883,8 @@ mod tests {
         s
     }
 
-    /// `HasQuickslotFor` 0x0062ACA0 looks in the current bar's map only (+0x14C + 20 x +0x1B0): a slot of the ability on
-    /// another bar is not found, and switching to that bar finds it.
+    /// `HasQuickslotFor` 0x0062ACA0 looks in the current bar's map only (+0x14C + 20 x +0x1B0): a slot of the ability
+    /// on another bar is not found, and switching to that bar finds it.
     #[test]
     fn has_quickslot_for_0x0062aca0_looks_in_the_current_bar_only() {
         let mut bar = Quickbar::default();
@@ -918,7 +925,8 @@ mod tests {
         assert!(bar.has_quickslot_for(8, "gen_im_potion"));
     }
 
-    /// 0x0062AD14/0x0062AD18: an empty tag matches a slot of the ability whatever tag the slot holds, an item's or none.
+    /// 0x0062AD14/0x0062AD18: an empty tag matches a slot of the ability whatever tag the slot holds, an item's or
+    /// none.
     #[test]
     fn has_quickslot_for_0x0062aca0_an_empty_tag_matches_any_slot_of_the_ability() {
         let mut bar = Quickbar::default();
@@ -982,7 +990,8 @@ mod tests {
         v
     }
 
-    /// 0x0062BFAE: only the current bar's map (+0x14C + 20 x +0x1B0) is walked: slots of the ability on other bars stay.
+    /// 0x0062BFAE: only the current bar's map (+0x14C + 20 x +0x1B0) is walked: slots of the ability on other bars
+    /// stay.
     #[test]
     fn remove_quickslots_for_0x0062bfa0_clears_the_current_bar_only() {
         let (mut w, c) = bar_holding(
@@ -997,7 +1006,8 @@ mod tests {
         assert_eq!(held(&w, c), [((0, 1), 7, String::new()), ((3, 1), 7, "p".to_string())]);
     }
 
-    /// 0x0062C018: a slot is emptied only when its ability is the one given; another ability's slot stays, even of the tag.
+    /// 0x0062C018: a slot is emptied only when its ability is the one given; another ability's slot stays, even of the
+    /// tag.
     #[test]
     fn remove_quickslots_for_0x0062bfa0_keeps_other_abilities_slots() {
         let (mut w, c) = bar_holding(
@@ -1012,8 +1022,8 @@ mod tests {
         assert_eq!(held(&w, c), [((0, 1), 8, "p".to_string()), ((0, 2), 8, String::new())]);
     }
 
-    /// `std::operator==` 0x004C0DE0 (0x0062C02C): given a tag, only the ability's slots of exactly that tag go; one of another
-    /// tag, of the tag in another case, or of no item stays.
+    /// `std::operator==` 0x004C0DE0 (0x0062C02C): given a tag, only the ability's slots of exactly that tag go; one of
+    /// another tag, of the tag in another case, or of no item stays.
     #[test]
     fn remove_quickslots_for_0x0062bfa0_a_given_tag_must_equal_the_slots() {
         let (mut w, c) = bar_holding(
@@ -1075,8 +1085,8 @@ mod tests {
         );
     }
 
-    /// `CCCreatureStats::EnsurePartyData` 0x0071CCD0: a creature joining the pool has party data made (0x0071CD0C: none yet),
-    /// one that has it keeps what it holds; a creature outside the pool has none, so `IsAbilityAvailable` and
+    /// `CCCreatureStats::EnsurePartyData` 0x0071CCD0: a creature joining the pool has party data made (0x0071CD0C: none
+    /// yet), one that has it keeps what it holds; a creature outside the pool has none, so `IsAbilityAvailable` and
     /// `SetAutoLevelUp` see none; a thing that is no creature gets none.
     #[test]
     fn ensure_party_data_0x0071ccd0_makes_it_once_and_only_at_the_join() {
@@ -1125,7 +1135,8 @@ mod tests {
         }
     }
 
-    /// A world with the hero (a pool member with a quickbar) and the tutorial script, which keeps the event's type on the module.
+    /// A world with the hero (a pool member with a quickbar) and the tutorial script, which keeps the event's type on
+    /// the module.
     struct Rig {
         w: World,
         scripts: Table,
@@ -1234,8 +1245,8 @@ mod tests {
                 .insert((0, slot), s);
         }
 
-        /// The hero's instance of the potion ability (`item` its source item, OBJECT_INVALID for none), the ability in its type-4
-        /// vector as `AddAbility` (0x0071EAC0) left it, and a queued use of it.
+        /// The hero's instance of the potion ability (`item` its source item, OBJECT_INVALID for none), the ability in
+        /// its type-4 vector as `AddAbility` (0x0071EAC0) left it, and a queued use of it.
         fn hold_instance(&mut self, tag: &str, item: u32) {
             self.w
                 .abilities_mut(self.hero)
@@ -1292,8 +1303,9 @@ mod tests {
         }
     }
 
-    /// SetQuickslot (0x0071F230) tells the training mode (event 0x428, 0x0071F3A6) when an item's slot is set, once the slot is
-    /// accepted, and not for an ability of the creature's own (the send is gated by the tag, 0x0071F369) nor for a refused set.
+    /// SetQuickslot (0x0071F230) tells the training mode (event 0x428, 0x0071F3A6) when an item's slot is set, once the
+    /// slot is accepted, and not for an ability of the creature's own (the send is gated by the tag, 0x0071F369) nor
+    /// for a refused set.
     #[test]
     fn set_quickslot_0x0071f230_tells_the_training_of_an_item_slot_only() {
         let mut r = Rig::new();
@@ -1313,8 +1325,8 @@ mod tests {
         assert_eq!(r.slot(3).map(|s| s.ability), Some(POTION));
     }
 
-    /// A given template is the slot's, lower-cased, without an item being held (0x0071F296: only a missing template sends the
-    /// search for the item); no template and no item to give one means nothing is set (0x0071F2E5).
+    /// A given template is the slot's, lower-cased, without an item being held (0x0071F296: only a missing template
+    /// sends the search for the item); no template and no item to give one means nothing is set (0x0071F2E5).
     #[test]
     fn set_quickslot_0x0071f230_takes_a_given_template_and_needs_an_item_for_none() {
         let mut r = Rig::new();
@@ -1340,10 +1352,10 @@ mod tests {
         assert_eq!(r.slot(5).map(|s| s.template.as_str()), Some("gen_im_potion"));
     }
 
-    /// The ability a slot held, an item ability the creature has no source for (0x0071F4A5: `RemoveAbility(ability, 4, tag, 2)`):
-    /// its instance is destroyed with the slot's bar entries (`CreatureAbilities::RemoveAbility` 0x0062CF60), and its queued uses are
-    /// dropped (`RemoveQueuedAbilityCommands` 0x0071E0D0). Kind 2 skips the vector's erase (the jump at 0x0071EF66 past the erase at 0x0071EFD5),
-    /// so the creature still has the ability.
+    /// The ability a slot held, an item ability the creature has no source for (0x0071F4A5: `RemoveAbility(ability, 4,
+    /// tag, 2)`): its instance is destroyed with the slot's bar entries (`CreatureAbilities::RemoveAbility`
+    /// 0x0062CF60), and its queued uses are dropped (`RemoveQueuedAbilityCommands` 0x0071E0D0). Kind 2 skips the
+    /// vector's erase (the jump at 0x0071EF66 past the erase at 0x0071EFD5), so the creature still has the ability.
     #[test]
     fn set_quickslot_0x0071f230_lets_go_of_a_replaced_item_ability_with_no_source() {
         let mut r = Rig::new();
@@ -1364,13 +1376,13 @@ mod tests {
         );
     }
 
-    /// `RemoveAbility` (0x0071EF00) lets go of an item ability a slot held only where it should, a row each: the instance is
-    /// only reset (no source item) while another slot of the current bar still shows the ability for the tag
-    /// (`CreatureAbilities::RemoveAbility` 0x0062CF60: `HasQuickslotFor` then `ResetAttributes` 0x00759FA0), the queued uses
-    /// going all the same; it does nothing at all for an ability the creature's type-4 vector lacks (`HasAbility` 0x0071BEC0,
-    /// its answer tested at 0x0071EF5B), so an instance kept for a slot after its ability was taken as a whole stays when
-    /// the slot is replaced, and the queued uses stay too; an item ability that still has a source is not let go of
-    /// (0x0071F4A1: `HasAbilitySource` true skips the removal).
+    /// `RemoveAbility` (0x0071EF00) lets go of an item ability a slot held only where it should, a row each: the
+    /// instance is only reset (no source item) while another slot of the current bar still shows the ability for the
+    /// tag (`CreatureAbilities::RemoveAbility` 0x0062CF60: `HasQuickslotFor` then `ResetAttributes` 0x00759FA0), the
+    /// queued uses going all the same; it does nothing at all for an ability the creature's type-4 vector lacks
+    /// (`HasAbility` 0x0071BEC0, its answer tested at 0x0071EF5B), so an instance kept for a slot after its ability was
+    /// taken as a whole stays when the slot is replaced, and the queued uses stay too; an item ability that still has a
+    /// source is not let go of (0x0071F4A1: `HasAbilitySource` true skips the removal).
     #[test]
     fn set_quickslot_0x0071f230_keeps_or_resets_a_replaced_item_abilitys_instance() {
         // (case, the slots holding the item ability, it has a source, the creature lost the ability, queued uses left)
@@ -1400,8 +1412,8 @@ mod tests {
         }
     }
 
-    /// An ability that is not an item's is not let go of (0x0071F490: `GetAbilityType` is not 4): a slot of the creature's own
-    /// ability replaced leaves an instance without a source and the queue alone.
+    /// An ability that is not an item's is not let go of (0x0071F490: `GetAbilityType` is not 4): a slot of the
+    /// creature's own ability replaced leaves an instance without a source and the queue alone.
     #[test]
     fn set_quickslot_0x0071f230_keeps_a_replaced_ability_that_is_not_an_items() {
         let mut r = Rig::new();
@@ -1412,12 +1424,12 @@ mod tests {
         assert_eq!(r.queued_uses(), 1);
     }
 
-    /// `NextFreeQuickslot` 0x0062AD80: SetQuickslot with slot -1 answers, for the current bar's keys, (0x0062ADDE) on an
-    /// empty bar slot 1 (max(from, 1)), 0 only being reached where the bar holds keys above it; (0x0062ADD3) `from` itself
-    /// below the bar's smallest key (a skill's `from` is 9); (0x0062AE97, 0x0062AEAE, 0x0062AEE6) the walk passes
-    /// neighbouring keys and gaps at or below `from`, and answers max(from, lower key + 1) at the first gap above it;
-    /// (0x0062AF34..0x0062AF43) with no gap above `from`, max(from, largest key + 1), keys at or below a skill's 9 with
-    /// nothing above leaving it 9.
+    /// `NextFreeQuickslot` 0x0062AD80: SetQuickslot with slot -1 answers, for the current bar's keys, (0x0062ADDE) on
+    /// an empty bar slot 1 (max(from, 1)), 0 only being reached where the bar holds keys above it; (0x0062ADD3) `from`
+    /// itself below the bar's smallest key (a skill's `from` is 9); (0x0062AE97, 0x0062AEAE, 0x0062AEE6) the walk
+    /// passes neighbouring keys and gaps at or below `from`, and answers max(from, lower key + 1) at the first gap
+    /// above it; (0x0062AF34..0x0062AF43) with no gap above `from`, max(from, largest key + 1), keys at or below a
+    /// skill's 9 with nothing above leaving it 9.
     #[test]
     fn next_free_quickslot_0x0062ad80_answers_the_first_free_key_from_from() {
         // (case, the bar's keys, the ability set at slot -1, the slot it lands in)
@@ -1497,8 +1509,9 @@ mod tests {
         assert!(!r.w.interface().quickbars.contains_key(&c));
     }
 
-    /// 0x0071F287 (`ClearQuickslot` 0x0062C0F0): ability 0 empties the current bar's slot and nothing more: another bar's
-    /// slot of that number stays, the bar is not marked dirty, and a slot above 49 or -1 clears nothing (0x0062C0F8).
+    /// 0x0071F287 (`ClearQuickslot` 0x0062C0F0): ability 0 empties the current bar's slot and nothing more: another
+    /// bar's slot of that number stays, the bar is not marked dirty, and a slot above 49 or -1 clears nothing
+    /// (0x0062C0F8).
     #[test]
     fn set_quickslot_0x0071f230_ability_0_clears_the_current_bars_slot_only() {
         let mut r = Rig::new();
@@ -1516,8 +1529,8 @@ mod tests {
     }
 
     /// 0x0071F296..0x0071F2E5: given a tag and no template, the template is the resref of the item `FindAbilityItem`
-    /// (0x006A6400) finds for the ability and tag (the tag matched without case), stored lower-cased; with no item of the
-    /// ability nothing is set: no slot, no training event, the bar not marked dirty.
+    /// (0x006A6400) finds for the ability and tag (the tag matched without case), stored lower-cased; with no item of
+    /// the ability nothing is set: no slot, no training event, the bar not marked dirty.
     #[test]
     fn set_quickslot_0x0071f230_without_a_template_takes_the_found_items() {
         let mut r = Rig::new();
@@ -1534,8 +1547,8 @@ mod tests {
         assert_eq!(r.heard(), Some(0x428));
     }
 
-    /// 0x0071F30C: a passive ability (abi_base UseType 3) is refused before anything changes: the slot's record, the bar's
-    /// dirty flag and the training are left as they are.
+    /// 0x0071F30C: a passive ability (abi_base UseType 3) is refused before anything changes: the slot's record, the
+    /// bar's dirty flag and the training are left as they are.
     #[test]
     fn set_quickslot_0x0071f230_refuses_a_passive_ability() {
         let mut r = Rig::new();
@@ -1588,8 +1601,8 @@ mod tests {
         assert_eq!(r.slot(0).map(|s| s.ability), Some(SPELL + 10));
     }
 
-    /// 0x0071F363 (`JA`, unsigned): a slot above 49, given (50, or a negative one other than -1) or found on a full bar,
-    /// is refused, before the training event.
+    /// 0x0071F363 (`JA`, unsigned): a slot above 49, given (50, or a negative one other than -1) or found on a full
+    /// bar, is refused, before the training event.
     #[test]
     fn set_quickslot_0x0071f230_refuses_a_slot_above_49() {
         let mut r = Rig::new();
@@ -1608,12 +1621,12 @@ mod tests {
         assert_eq!(r.heard(), None);
     }
 
-    /// SetQuickslot (0x0071F230) writes the slot's record, each a section: 0x0071F458..0x0071F46F: it holds the ability, the
-    /// tag as given (case kept) and the template lower-cased, with a tag or without one; 0x0071F3EC..0x0071F3FD: a record
-    /// already in the slot is reused, so its kept reason (+0x64) and changed mark (+0x68) stay as they were;
-    /// 0x0071F3FF..0x0071F441 (`QuickslotEntry::QuickslotEntry` 0x00629FD0): a slot with no record gets a new one, its
-    /// reason -1 (0x0062A01B) and marked changed (0x0062A022); 0x0071F47C: a set slot marks the party data dirty (+0x2C), so
-    /// the bar is rebuilt.
+    /// SetQuickslot (0x0071F230) writes the slot's record, each a section: 0x0071F458..0x0071F46F: it holds the
+    /// ability, the tag as given (case kept) and the template lower-cased, with a tag or without one;
+    /// 0x0071F3EC..0x0071F3FD: a record already in the slot is reused, so its kept reason (+0x64) and changed mark
+    /// (+0x68) stay as they were; 0x0071F3FF..0x0071F441 (`QuickslotEntry::QuickslotEntry` 0x00629FD0): a slot with no
+    /// record gets a new one, its reason -1 (0x0062A01B) and marked changed (0x0062A022); 0x0071F47C: a set slot marks
+    /// the party data dirty (+0x2C), so the bar is rebuilt.
     #[test]
     fn set_quickslot_0x0071f230_writes_the_slots_record() {
         let mut r = Rig::new();
@@ -1696,8 +1709,8 @@ mod tests {
         assert!(crate::game::party::item_abilities::instance_of(&r.w, hero, POTION, "Potion").is_some());
     }
 
-    /// 0x006A750F (`UpdateQuickbarUsable` 0x0071D4A0): one step of the usable marks for the controlled creature, its cursor
-    /// moving on from 0 while below the bar's slot count less one, then back to 0.
+    /// 0x006A750F (`UpdateQuickbarUsable` 0x0071D4A0): one step of the usable marks for the controlled creature, its
+    /// cursor moving on from 0 while below the bar's slot count less one, then back to 0.
     #[test]
     fn handle_message_set_quickslot_message_0x006a74b0_steps_the_usable_marks() {
         let mut r = Rig::new();
@@ -1726,8 +1739,8 @@ mod tests {
         );
     }
 
-    /// 0x006A74F8..0x006A750F follow the set unconditionally: a slot SetQuickslot refuses (above 49, 0x0071F363) still has
-    /// the dirty bar rebuilt and the cursor stepped.
+    /// 0x006A74F8..0x006A750F follow the set unconditionally: a slot SetQuickslot refuses (above 49, 0x0071F363) still
+    /// has the dirty bar rebuilt and the cursor stepped.
     #[test]
     fn handle_message_set_quickslot_message_0x006a74b0_rebuilds_and_steps_after_a_refused_set() {
         let mut r = Rig::new();
@@ -1754,9 +1767,10 @@ mod tests {
         assert!(!r.w.interface().quickbar_cursor.contains_key(&c));
     }
 
-    /// `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30 (0x0070BE3F, 0x0070BE4B): an id that is a creature has
-    /// the message handed to its handler (0x006A74B0) as it is: the slot holds the message's ability, tag and lower-cased
-    /// template, the bar is rebuilt (clean, the item ability's instance made) and the usable cursor stepped.
+    /// `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30 (0x0070BE3F, 0x0070BE4B): an id that is a
+    /// creature has the message handed to its handler (0x006A74B0) as it is: the slot holds the message's ability, tag
+    /// and lower-cased template, the bar is rebuilt (clean, the item ability's instance made) and the usable cursor
+    /// stepped.
     #[test]
     fn game_mode_explore_handle_message_set_quickslot_message_0x0070be30_hands_a_creature_the_message() {
         let mut r = Rig::new();
@@ -1780,9 +1794,10 @@ mod tests {
         );
     }
 
-    /// `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30, 0x0070BE46 (`GetCreatureById` 0x005D58C0 null): an
-    /// object that is no creature is not handed the message, nor is an id no object has (a creature gone, its bar still
-    /// kept): a bar kept under its id is neither set, rebuilt nor stepped, though dirty, and the hero's own bar is untouched.
+    /// `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30, 0x0070BE46 (`GetCreatureById` 0x005D58C0 null):
+    /// an object that is no creature is not handed the message, nor is an id no object has (a creature gone, its bar
+    /// still kept): a bar kept under its id is neither set, rebuilt nor stepped, though dirty, and the hero's own bar
+    /// is untouched.
     #[test]
     fn game_mode_explore_handle_message_set_quickslot_message_0x0070be30_ignores_what_is_no_creature() {
         for case in ["an object that is no creature", "an id no object has"] {
@@ -1826,8 +1841,8 @@ mod tests {
         assert!(r.explore(0x7FFF_FFF0, 3, SPELL, "", ""), "no object");
     }
 
-    /// `HandleMessage_SwitchWeaponSetMessage` 0x006AB380 (0x006AB388, 0x006AB398): a creature attacking has its commands
-    /// cleared the hard way, the queued ones and the one under way, before the switch.
+    /// `HandleMessage_SwitchWeaponSetMessage` 0x006AB380 (0x006AB388, 0x006AB398): a creature attacking has its
+    /// commands cleared the hard way, the queued ones and the one under way, before the switch.
     #[test]
     fn handle_message_switch_weapon_set_message_0x006ab380_clears_an_attack() {
         let mut r = Rig::new();
@@ -1851,7 +1866,8 @@ mod tests {
     }
 
     /// 0x006AB390: any other command, or none, is left as it is, the one under way and the queue; the type asked is the
-    /// command under way's alone (`GetCurrentCommandType` 0x0073C600), so an attack queued and not begun clears nothing.
+    /// command under way's alone (`GetCurrentCommandType` 0x0073C600), so an attack queued and not begun clears
+    /// nothing.
     #[test]
     fn handle_message_switch_weapon_set_message_0x006ab380_leaves_other_commands() {
         let mut r = Rig::new();
@@ -2007,8 +2023,8 @@ mod tests {
         assert_eq!(marks(&w, hero, (0, 0)), (7, true), "nor when all are");
     }
 
-    /// 0x0071D21B..0x0071D22E: with all = 0 only the record whose rank in the bar's slot order is the cursor (+0x1BC) is
-    /// asked, not the record of that slot number; the others keep their reason and their mark.
+    /// 0x0071D21B..0x0071D22E: with all = 0 only the record whose rank in the bar's slot order is the cursor (+0x1BC)
+    /// is asked, not the record of that slot number; the others keep their reason and their mark.
     #[test]
     fn refresh_quickslot_usable_0x0071d1b0_asks_only_the_record_at_the_cursor() {
         let (mut w, hero) = refresh_bar(
@@ -2026,8 +2042,8 @@ mod tests {
         assert_eq!(marks(&w, hero, (0, 9)), (-1, false));
     }
 
-    /// 0x0071D214: with all = 1 (the publish's call, 0x0071D369, where a record is marked changed) every record of the bar
-    /// is asked; the cursor's, asked again, now keeps the same reason, so its mark is cleared.
+    /// 0x0071D214: with all = 1 (the publish's call, 0x0071D369, where a record is marked changed) every record of the
+    /// bar is asked; the cursor's, asked again, now keeps the same reason, so its mark is cleared.
     #[test]
     fn refresh_quickslot_usable_0x0071d1b0_with_all_asks_every_record() {
         let slots = [
@@ -2052,8 +2068,8 @@ mod tests {
     }
 
     /// 0x0071D258..0x0071D26C: the reason is -1 before the ask and is kept as `CanUseAbility` leaves it: its refusal's
-    /// reason (no item, 0x0071CF28); -1 where it writes nothing (ability 0, 0x0071CED6; a cooldown with no stray reason,
-    /// 0x0071D126; a usable ability), replacing the reason kept before.
+    /// reason (no item, 0x0071CF28); -1 where it writes nothing (ability 0, 0x0071CED6; a cooldown with no stray
+    /// reason, 0x0071D126; a usable ability), replacing the reason kept before.
     #[test]
     fn refresh_quickslot_usable_0x0071d1b0_keeps_the_reason_written_or_minus_1() {
         const COOLING: i32 = 504;
@@ -2083,7 +2099,8 @@ mod tests {
     }
 
     /// 0x0071D265..0x0071D26C: the reason is kept whatever `CanUseAbility` answers, so a usable ability keeps the stray
-    /// reason its use conditions wrote (melee failing at 0x0071C41D before shield passes): a staff and a shield in hand.
+    /// reason its use conditions wrote (melee failing at 0x0071C41D before shield passes): a staff and a shield in
+    /// hand.
     #[test]
     fn refresh_quickslot_usable_0x0071d1b0_a_usable_ability_keeps_its_stray_reason() {
         let (mut w, hero) = refresh_bar(
@@ -2141,8 +2158,8 @@ mod tests {
         assert_eq!(marks(&w, hero, (0, 2)), (-1, false), "-1 again");
     }
 
-    /// 0x0071D24C: the record's own tag (+4) is the tag asked, so of two slots of one item ability only the one whose tag
-    /// the creature has a source for escapes the no-item reason.
+    /// 0x0071D24C: the record's own tag (+4) is the tag asked, so of two slots of one item ability only the one whose
+    /// tag the creature has a source for escapes the no-item reason.
     #[test]
     fn refresh_quickslot_usable_0x0071d1b0_asks_with_the_records_tag() {
         let (mut w, hero) = refresh_bar(
@@ -2197,8 +2214,8 @@ mod tests {
         })
     }
 
-    /// 0x0060C847: the GUI system's `SelectedChar` (+0x15C) is set to the id passed before `GetCreatureById` (0x0060C857)
-    /// is asked, so an id the app does not have is the selection too.
+    /// 0x0060C847: the GUI system's `SelectedChar` (+0x15C) is set to the id passed before `GetCreatureById`
+    /// (0x0060C857) is asked, so an id the app does not have is the selection too.
     #[test]
     fn set_selected_char_0x0060c830_sets_the_selected_character() {
         let (mut w, _, c) = selectable(&[]);
@@ -2210,8 +2227,8 @@ mod tests {
     }
 
     /// 0x0060C873: one step of the usable marks for the creature, which the new selection lets through
-    /// `UpdateQuickbarUsable` (0x0071D50F): the record at the cursor refreshed and the cursor moved on. The same step asked
-    /// before the selection, of a creature neither controlled nor selected, does nothing.
+    /// `UpdateQuickbarUsable` (0x0071D50F): the record at the cursor refreshed and the cursor moved on. The same step
+    /// asked before the selection, of a creature neither controlled nor selected, does nothing.
     #[test]
     fn set_selected_char_0x0060c830_steps_the_new_selections_usable_marks() {
         let (mut w, _, c) = selectable(&[
@@ -2227,8 +2244,8 @@ mod tests {
         assert_eq!(marks(&w, c, (0, 1)), (-1, false), "one record a step");
     }
 
-    /// 0x0060C87A: the creature's dirty bar is rebuilt (`RebuildQuickbar` 0x00719AB0 → 0x0062E680): its item slot with a
-    /// template gets its instance, with no source item, and the bar is clean.
+    /// 0x0060C87A: the creature's dirty bar is rebuilt (`RebuildQuickbar` 0x00719AB0 → 0x0062E680): its item slot with
+    /// a template gets its instance, with no source item, and the bar is clean.
     #[test]
     fn set_selected_char_0x0060c830_rebuilds_a_dirty_bar() {
         let (mut w, _, c) = selectable(&[((0, 0), item_slot(POTION, "p", "p_resref"))]);
@@ -2257,8 +2274,8 @@ mod tests {
     }
 
     /// 0x0060C85E (no creature by the id) and the party data's null tests (0x0071D4B4, 0x00719AB6): an unknown id or a
-    /// creature without the party's data gets no quickbar work, no cursor and no bar; the controlled creature's bar is not
-    /// touched for it.
+    /// creature without the party's data gets no quickbar work, no cursor and no bar; the controlled creature's bar is
+    /// not touched for it.
     #[test]
     fn set_selected_char_0x0060c830_does_no_quickbar_work_without_party_data() {
         let (mut w, hero, c) = selectable(&[]);
@@ -2278,7 +2295,8 @@ mod tests {
         );
     }
 
-    /// The hero and one member active, and one member AVAILABLE (in the pool, out of the active party), all in one area.
+    /// The hero and one member active, and one member AVAILABLE (in the pool, out of the active party), all in one
+    /// area.
     fn gui_party() -> (World, u32, u32, u32) {
         let (mut w, area) = world();
         let hero = w.hero();
@@ -2304,9 +2322,9 @@ mod tests {
             .collect()
     }
 
-    /// `CCCreature::RefreshIsInParty` (0x006BD4D0), its Combatant = 0 block: the creature's quickbar takes one step of its
-    /// usable marks (CALL 0x006BD6B0) and its dirty bar is rebuilt (CALL 0x006BD6BE), each client update that runs; a
-    /// creature without the party's data gets neither.
+    /// `CCCreature::RefreshIsInParty` (0x006BD4D0), its Combatant = 0 block: the creature's quickbar takes one step of
+    /// its usable marks (CALL 0x006BD6B0) and its dirty bar is rebuilt (CALL 0x006BD6BE), each client update that runs;
+    /// a creature without the party's data gets neither.
     #[test]
     fn refresh_is_in_party_0x006bd4d0_steps_and_rebuilds_the_quickbar() {
         let (mut w, hero, member, _) = gui_party();
@@ -2328,8 +2346,8 @@ mod tests {
         );
     }
 
-    /// 0x006BD4DF: a frame `ThrottleUpdate` holds back returns before the block, so the quickbar takes no step and stays
-    /// dirty; the next update that passes takes one step, not the frames it missed.
+    /// 0x006BD4DF: a frame `ThrottleUpdate` holds back returns before the block, so the quickbar takes no step and
+    /// stays dirty; the next update that passes takes one step, not the frames it missed.
     #[test]
     fn refresh_is_in_party_0x006bd4d0_a_throttled_frame_leaves_the_quickbar() {
         let (mut w, hero, _, _) = gui_party();
@@ -2372,8 +2390,9 @@ mod tests {
         assert_eq!(w.interface().quickbar_cursor.get(&hero), Some(&2));
     }
 
-    /// `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FD8F-0x0062FDA7): outside camp the pass walks the active party
-    /// (+0x234), so a pool member out of it is not refreshed; in camp (+0x2E0) it walks the pool (+0x244), that member too.
+    /// `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FD8F-0x0062FDA7): outside camp the pass walks the active
+    /// party (+0x234), so a pool member out of it is not refreshed; in camp (+0x2E0) it walks the pool (+0x244), that
+    /// member too.
     #[test]
     fn update_member_gui_stats_0x0062fd60_walks_the_active_party_or_in_camp_the_pool() {
         let (mut w, hero, member, benched) = gui_party();
@@ -2399,8 +2418,8 @@ mod tests {
         assert!(!dirty(&w, benched), "in camp the pool is walked");
     }
 
-    /// `CCParty::UpdateMemberGuiStats` (0x0062FDF3-0x0062FE00): an id that `GetCreatureById` does not find is skipped, and the
-    /// members after it are still walked.
+    /// `CCParty::UpdateMemberGuiStats` (0x0062FDF3-0x0062FE00): an id that `GetCreatureById` does not find is skipped,
+    /// and the members after it are still walked.
     #[test]
     fn update_member_gui_stats_0x0062fd60_skips_an_id_that_is_no_creature() {
         let (mut w, hero, member, _) = gui_party();
@@ -2421,8 +2440,8 @@ mod tests {
     }
 
     /// `CCParty::UpdateMemberGuiStats` (CALL 0x0062FE23): each member's quickbar takes one step of its usable marks
-    /// (`UpdateQuickbarUsable` 0x0071D4A0), which moves the controlled creature's cursor and leaves a member that is neither
-    /// controlled nor the selected character alone.
+    /// (`UpdateQuickbarUsable` 0x0071D4A0), which moves the controlled creature's cursor and leaves a member that is
+    /// neither controlled nor the selected character alone.
     #[test]
     fn update_member_gui_stats_0x0062fd60_steps_each_members_quickbar() {
         let (mut w, hero, member, _) = gui_party();
@@ -2441,11 +2460,11 @@ mod tests {
         assert_eq!(w.interface().quickbar_cursor.get(&hero), Some(&2));
     }
 
-    /// While a party member has a use of an ability queued or under way, and that ability's cooldown has no time left, it
-    /// is not switched on and the quickbar holds no reason against it, the party's interface pass shall mark the ability
-    /// pending; while its cooldown runs it shall not; and when the use has left the queue the next pass shall clear the
-    /// mark. [CCParty::UpdateMemberGuiStats 0x0062FD60: 0x0062FF80; RefreshQueuedAbilities 0x0071E1D0; RefreshReadyFlags
-    /// 0x0062E7D0; CollectEntriesNotIn 0x0062E2C0]
+    /// While a party member has a use of an ability queued or under way, and that ability's cooldown has no time left,
+    /// it is not switched on and the quickbar holds no reason against it, the party's interface pass shall mark the
+    /// ability pending; while its cooldown runs it shall not; and when the use has left the queue the next pass shall
+    /// clear the mark. [CCParty::UpdateMemberGuiStats 0x0062FD60: 0x0062FF80; RefreshQueuedAbilities 0x0071E1D0;
+    /// RefreshReadyFlags 0x0062E7D0; CollectEntriesNotIn 0x0062E2C0]
     #[test]
     fn a_queued_use_marks_its_ability_pending_until_it_leaves_the_queue() {
         let (mut w, hero, _, _) = gui_party();
@@ -2482,9 +2501,10 @@ mod tests {
         assert!(!pending(&w), "queued, but its cooldown has time left");
     }
 
-    /// `CCParty::UpdateMemberGuiStats` (CALL 0x0062FE2A): each member's pool state is refreshed (`RefreshPoolMemberState`
-    /// 0x006BBCB0), with no test of the creature's own update: a member with `Combatant` (+0xBD4) set, whose update skips
-    /// the refresh, takes its changed effects here (the dirty byte cleared, `CanChangeEquipment` written).
+    /// `CCParty::UpdateMemberGuiStats` (CALL 0x0062FE2A): each member's pool state is refreshed
+    /// (`RefreshPoolMemberState` 0x006BBCB0), with no test of the creature's own update: a member with `Combatant`
+    /// (+0xBD4) set, whose update skips the refresh, takes its changed effects here (the dirty byte cleared,
+    /// `CanChangeEquipment` written).
     #[test]
     fn update_member_gui_stats_0x0062fd60_refreshes_the_pool_state_whatever_the_creatures_update() {
         let (mut w, _, member, _) = gui_party();
@@ -2498,8 +2518,9 @@ mod tests {
         assert!(w.creature_data(member).gear.can_change_equipment);
     }
 
-    /// `CCParty::UpdateMemberGuiStats` (0x0062FE94, 0x0062FF26-0x0062FF57): a written purse raises EVENT_TYPE_PARTY_MONEY_CHANGED
-    /// to the module, created by it, with the money (the Money record's +0x90) as its integer 0.
+    /// `CCParty::UpdateMemberGuiStats` (0x0062FE94, 0x0062FF26-0x0062FF57): a written purse raises
+    /// EVENT_TYPE_PARTY_MONEY_CHANGED to the module, created by it, with the money (the Money record's +0x90) as its
+    /// integer 0.
     #[test]
     fn update_member_gui_stats_0x0062fd60_tells_the_module_the_written_purse() {
         let (mut w, _, member, _) = gui_party();
@@ -2509,8 +2530,8 @@ mod tests {
         assert_eq!(money_events(&mut w), [(module, module, vec![7])]);
     }
 
-    /// `CCParty::UpdateMemberGuiStats` (0x0062FE98): with no purse written since the last pass, no money event, whatever the
-    /// purse holds.
+    /// `CCParty::UpdateMemberGuiStats` (0x0062FE98): with no purse written since the last pass, no money event,
+    /// whatever the purse holds.
     #[test]
     fn update_member_gui_stats_0x0062fd60_raises_no_money_event_without_a_write() {
         let (mut w, _, member, _) = gui_party();
@@ -2523,8 +2544,8 @@ mod tests {
     }
 
     impl Rig {
-        /// SetQuickslot (748) run as a script with `args` in the script's order, `below` pushed first under them: whether
-        /// the run succeeded and the stack it leaves.
+        /// SetQuickslot (748) run as a script with `args` in the script's order, `below` pushed first under them:
+        /// whether the run succeeded and the stack it leaves.
         fn set_quickslot_command(
             &mut self,
             args: &[crate::scripting::value::Value],
@@ -2548,8 +2569,8 @@ mod tests {
     }
 
     /// `ScriptCommand::SETQUICKSLOT` 0x0066B690 pops the object, the slot, the ability and the tag in that order
-    /// (0x0066B6E1..0x0066B737) and gives SetQuickslot the slot and the ability (0x0066B7B6..0x0066B7B7): the creature's
-    /// current bar's slot holds the ability.
+    /// (0x0066B6E1..0x0066B737) and gives SetQuickslot the slot and the ability (0x0066B7B6..0x0066B7B7): the
+    /// creature's current bar's slot holds the ability.
     #[test]
     fn set_quickslot_0x0066b690_sets_the_creatures_slot_from_its_arguments() {
         let mut r = Rig::new();
@@ -2598,8 +2619,8 @@ mod tests {
         );
     }
 
-    /// 0x0066B72A (`CMP argc,3 / JLE`): a call of three arguments pops no tag; the slot holds the ability with no item, and
-    /// the stack under the arguments is left as it was.
+    /// 0x0066B72A (`CMP argc,3 / JLE`): a call of three arguments pops no tag; the slot holds the ability with no item,
+    /// and the stack under the arguments is left as it was.
     #[test]
     fn set_quickslot_0x0066b690_three_arguments_give_an_empty_tag() {
         let mut r = Rig::new();
@@ -2692,9 +2713,9 @@ mod tests {
         }
     }
 
-    /// `RebuildMovieQuickSlots` 0x0062E680 makes no instance for: (0x0062E686) a bar that is not dirty, not rebuilt; (0x0062E750)
-    /// a slot whose resref is empty; (0x0062E731..0x0062E735) a record with ability 0, whatever its tag and template. The
-    /// bar is clean after it.
+    /// `RebuildMovieQuickSlots` 0x0062E680 makes no instance for: (0x0062E686) a bar that is not dirty, not rebuilt;
+    /// (0x0062E750) a slot whose resref is empty; (0x0062E731..0x0062E735) a record with ability 0, whatever its tag
+    /// and template. The bar is clean after it.
     #[test]
     fn rebuild_movie_quick_slots_0x0062e680_makes_no_instance_where_it_has_none_to_make() {
         // (case, the slot, whether the bar is dirty before)
@@ -2727,8 +2748,8 @@ mod tests {
         assert!(!r.bar().dirty, "a bar that made an instance");
     }
 
-    /// 0x0062E763: an item ability's slot with a template and no instance gets one, of the slot's tag, with no source item
-    /// (the constructor's SourceItem -1, 0x0075A230).
+    /// 0x0062E763: an item ability's slot with a template and no instance gets one, of the slot's tag, with no source
+    /// item (the constructor's SourceItem -1, 0x0075A230).
     #[test]
     fn rebuild_movie_quick_slots_0x0062e680_makes_the_slots_item_instance_with_no_source() {
         let mut r = Rig::new();
@@ -2739,8 +2760,8 @@ mod tests {
         assert_eq!(r.item_instances(), [(POTION, "Potion".to_string(), OBJECT_INVALID)]);
     }
 
-    /// 0x0062E749: an instance `FindInstance` finds (the tag equal without case) is kept as it is, its source item with it,
-    /// and no second one is made.
+    /// 0x0062E749: an instance `FindInstance` finds (the tag equal without case) is kept as it is, its source item with
+    /// it, and no second one is made.
     #[test]
     fn rebuild_movie_quick_slots_0x0062e680_keeps_an_instance_found() {
         let mut r = Rig::new();
@@ -2760,8 +2781,8 @@ mod tests {
         assert_eq!(r.item_instances(), [(POTION, "potion".to_string(), 7)]);
     }
 
-    /// 0x0062E69D..0x0062E6A6: only the current bar (+0x1B0) is walked; another bar's slot gets no instance until its bar
-    /// is the current one.
+    /// 0x0062E69D..0x0062E6A6: only the current bar (+0x1B0) is walked; another bar's slot gets no instance until its
+    /// bar is the current one.
     #[test]
     fn rebuild_movie_quick_slots_0x0062e680_walks_the_current_bar_only() {
         let mut r = Rig::new();
@@ -2829,8 +2850,9 @@ mod tests {
     }
 
     /// An item slot holds its item by object id with copies of its tag and template (DAOLib dev/GUI.md, "The quickbar:
-    /// ... a slot's item"): the item gone, the slot stays with its copies, greyed with CanUseAbility's 244342; another item
-    /// of the same tag does not take its place (the item is resolved by id only); ability 0 empties the slot and its copies.
+    /// ... a slot's item"): the item gone, the slot stays with its copies, greyed with CanUseAbility's 244342; another
+    /// item of the same tag does not take its place (the item is resolved by id only); ability 0 empties the slot and
+    /// its copies.
     #[test]
     fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
         let mut world = World::default();
@@ -2886,13 +2908,14 @@ mod tests {
             "the id stays"
         );
         assert_eq!(bar.slots[&(0, 7)].tag, "GEN_IM_POTION", "the copies stay");
-        // The item gone, its instance with it: no source of the ability for the slot's tag (`HasAbilitySource` 0x0071C0A0).
+        // The item gone, its instance with it: no source of the ability for the slot's tag (`HasAbilitySource`
+        // 0x0071C0A0).
         assert_eq!(
             usable(&mut world, 7),
             Err(Some(crate::game::abilities::gate::REASON_NO_ITEM))
         );
-        // Another of the tag in the pack gives the pool its instance again; the slot is asked by its tag (the record's, pushed
-        // by 0x0071D1B0), not its item id, so it is usable.
+        // Another of the tag in the pack gives the pool its instance again; the slot is asked by its tag (the record's,
+        // pushed by 0x0071D1B0), not its item id, so it is usable.
         potion(&mut world);
         assert_eq!(usable(&mut world, 7), Ok(()));
         assert_eq!(usable(&mut world, 8), Err(None), "an empty slot");
@@ -2902,8 +2925,8 @@ mod tests {
     }
 
     /// The quickbars (inventory.md, 748 / 330 / 328 / 329): only a pool member has them; slot -1 takes the first free
-    /// slot and nothing for an ability already there, a slot above 49 is refused, ability 0 empties, the getter reads the
-    /// current bar, a bar of 5 is not taken, a negative lock unlocks; SetPhysicsController writes PHYSICS_DISABLED.
+    /// slot and nothing for an ability already there, a slot above 49 is refused, ability 0 empties, the getter reads
+    /// the current bar, a bar of 5 is not taken, a negative lock unlocks; SetPhysicsController writes PHYSICS_DISABLED.
     #[test]
     fn quickbars_are_the_party_datas() {
         let mut world = World::default();
@@ -2967,8 +2990,8 @@ mod tests {
         assert!(!world.interface().quickbars[&hero].locked);
     }
 
-    /// A lost ability leaves the CURRENT bar only (`RemoveQuickslotsFor` 0x0062BFA0 walks the bar +0x1B0 names), and no other
-    /// ability's slot.
+    /// A lost ability leaves the CURRENT bar only (`RemoveQuickslotsFor` 0x0062BFA0 walks the bar +0x1B0 names), and no
+    /// other ability's slot.
     #[test]
     fn a_lost_ability_is_emptied_from_the_current_quickbar_only() {
         let mut world = World::default();
@@ -3057,8 +3080,8 @@ mod saved_tests {
         assert_eq!(written, [(5, Some(0)), (7, Some(2)), (10, Some(4)), (8, Some(9))]);
     }
 
-    /// `LoadQuickbars` 0x0062C3D0 (0x0062C420..0x0062C588): each of the five lists fills its own bar, and each list's index
-    /// counts its own elements only, whatever the order the bars' slots come in.
+    /// `LoadQuickbars` 0x0062C3D0 (0x0062C420..0x0062C588): each of the five lists fills its own bar, and each list's
+    /// index counts its own elements only, whatever the order the bars' slots come in.
     #[test]
     fn load_quickbars_0x0062c3d0_fills_each_bar_from_its_own_list() {
         let mut world = World::default();
@@ -3076,7 +3099,8 @@ mod saved_tests {
         assert_eq!(got, [((0, 0), 1), ((0, 1), 3), ((2, 0), 4), ((4, 0), 2), ((4, 1), 5)]);
     }
 
-    /// `LoadQuickbars` 0x0062C3D0 (0x0062C507..0x0062C543): a saved number keys the slot whatever its place in the list.
+    /// `LoadQuickbars` 0x0062C3D0 (0x0062C507..0x0062C543): a saved number keys the slot whatever its place in the
+    /// list.
     #[test]
     fn load_quickbars_0x0062c3d0_a_saved_number_keys_the_slot() {
         let mut world = World::default();
@@ -3095,9 +3119,9 @@ mod saved_tests {
         assert!(!slots.contains_key(&(0, 0)) && !slots.contains_key(&(0, 1)));
     }
 
-    /// `LoadQuickbars` 0x0062C3D0: a slot is a new record (`QuickslotEntry` 0x00629FD0: reason -1, marked changed) with the
-    /// ability, the tag as saved (0x0062C4DA, its case kept) and the template lower-cased (0x0062C502); and the load leaves
-    /// the bar to be rebuilt (+0x2C, 0x0062C554).
+    /// `LoadQuickbars` 0x0062C3D0: a slot is a new record (`QuickslotEntry` 0x00629FD0: reason -1, marked changed) with
+    /// the ability, the tag as saved (0x0062C4DA, its case kept) and the template lower-cased (0x0062C502); and the
+    /// load leaves the bar to be rebuilt (+0x2C, 0x0062C554).
     #[test]
     fn load_quickbars_0x0062c3d0_makes_a_new_record_and_marks_the_bar_dirty() {
         let mut world = World::default();
@@ -3121,10 +3145,10 @@ mod saved_tests {
         assert!(bar.dirty);
     }
 
-    /// `LoadQuickbars` 0x0062C3D0 sets the bar shown, the lock and the auto level-up: the current bar is taken where below 5
-    /// (0x0062C5B9, `JGE`, a signed test, so a negative one is taken too; 5 and above leave the bar shown as it was, 0 for
-    /// a new creature); the lock is set from its byte (0x0062C602) and the auto level-up kept as read, signed (0x0062C64E),
-    /// 0, 1 and 2 alike.
+    /// `LoadQuickbars` 0x0062C3D0 sets the bar shown, the lock and the auto level-up: the current bar is taken where
+    /// below 5 (0x0062C5B9, `JGE`, a signed test, so a negative one is taken too; 5 and above leave the bar shown as it
+    /// was, 0 for a new creature); the lock is set from its byte (0x0062C602) and the auto level-up kept as read,
+    /// signed (0x0062C64E), 0, 1 and 2 alike.
     #[test]
     fn load_quickbars_0x0062c3d0_sets_the_current_bar_the_lock_and_the_auto_level_up() {
         let mut world = World::default();
@@ -3187,8 +3211,9 @@ mod saved_tests {
         assert_eq!(save_quickbars_state(&world, hero).map(|s| s.auto_level_up), Some(0));
     }
 
-    /// `SaveQuickbars` 0x0062B1E0 (0x0062B220..0x0062B3ED): each bar's slots go to its own list, bar 0 to 4, each list in
-    /// ascending slot order (the map's walk); an empty bar writes nothing and leaves the others as they are (0x0062B266).
+    /// `SaveQuickbars` 0x0062B1E0 (0x0062B220..0x0062B3ED): each bar's slots go to its own list, bar 0 to 4, each list
+    /// in ascending slot order (the map's walk); an empty bar writes nothing and leaves the others as they are
+    /// (0x0062B266).
     #[test]
     fn save_quickbars_0x0062b1e0_writes_each_bar_in_slot_order() {
         let mut world = World::default();
@@ -3218,8 +3243,8 @@ mod saved_tests {
         );
     }
 
-    /// `SaveQuickbars` 0x0062B1E0 (0x0062B2C4..0x0062B31E): a slot writes its ability, the tag it keeps (0x3FB8) and the
-    /// template it keeps (0x3FBF, record+0x20), the copies standing where the item is gone.
+    /// `SaveQuickbars` 0x0062B1E0 (0x0062B2C4..0x0062B31E): a slot writes its ability, the tag it keeps (0x3FB8) and
+    /// the template it keeps (0x3FBF, record+0x20), the copies standing where the item is gone.
     #[test]
     fn save_quickbars_0x0062b1e0_writes_the_ability_tag_and_template() {
         let mut world = World::default();
@@ -3323,9 +3348,9 @@ mod saved_tests {
     }
 
     /// `SetQuickslotBar` 0x00719AE0 (0x00719AFB, 0x00719B07): a bar from 0 to 4 other than the current becomes the
-    /// current, and the bar is to be rebuilt. 0x00719AF4: the bar that is current already changes nothing, so a clean bar
-    /// stays clean. 0x00719AF9 (`JGE` 5): a bar of QUICKBARS or more is refused, the current bar and the flag kept; the
-    /// compare is signed, so a negative bar is taken and the bar marked dirty.
+    /// current, and the bar is to be rebuilt. 0x00719AF4: the bar that is current already changes nothing, so a clean
+    /// bar stays clean. 0x00719AF9 (`JGE` 5): a bar of QUICKBARS or more is refused, the current bar and the flag kept;
+    /// the compare is signed, so a negative bar is taken and the bar marked dirty.
     #[test]
     fn set_quickslot_bar_0x00719ae0_takes_a_bar_below_5_and_refuses_the_rest() {
         // (case, the current bar, the bar asked for, the bar after and whether it is to be rebuilt)
@@ -3410,8 +3435,8 @@ mod saved_tests {
         }
     }
 
-    /// 0x0071C62A: only the current bar is read; another bar's slot of the same number is not, and making that bar current
-    /// gives its ability.
+    /// 0x0071C62A: only the current bar is read; another bar's slot of the same number is not, and making that bar
+    /// current gives its ability.
     #[test]
     fn get_quickslot_0x0066b800_reads_the_current_bar_only() {
         let (mut world, hero) = hero_with_bar(0);

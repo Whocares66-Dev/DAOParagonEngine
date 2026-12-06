@@ -10,11 +10,11 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::rendering::lights::LightId;
 
-/// What a cutscene's light actions (33 radius, 34 intensity, 35 colour: `EC::Cutscene::Actor::SetLightRadius` 0x007D0B80,
-/// `SetLightIntensity` 0x007D0C80, `SetLightColor` 0x007D0C00) last wrote to the lights of an actor's model, on the
-/// actor's entity; nothing restores them (the reading of the cut's destructors). Its presence is also the priority mark:
-/// `Actor::SetModel` (call 0x007DEAA4) marks every light of the model (`MarkPriority`, 0x0053CC30, node +0x194), and
-/// nothing clears the mark.
+/// What a cutscene's light actions (33 radius, 34 intensity, 35 colour: `EC::Cutscene::Actor::SetLightRadius`
+/// 0x007D0B80, `SetLightIntensity` 0x007D0C80, `SetLightColor` 0x007D0C00) last wrote to the lights of an actor's
+/// model, on the actor's entity; nothing restores them (the reading of the cut's destructors). Its presence is also the
+/// priority mark: `Actor::SetModel` (call 0x007DEAA4) marks every light of the model (`MarkPriority`, 0x0053CC30, node
+/// +0x194), and nothing clears the mark.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct CutLight(pub(crate) paragon_core::conversation::cutscene::step::Light);
 

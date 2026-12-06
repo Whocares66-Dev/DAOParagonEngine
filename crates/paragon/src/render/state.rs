@@ -94,12 +94,12 @@ pub struct Draw {
     /// ZWRITEENABLE, effective only with the test on.
     pub depth_write: bool,
     pub depth_compare: CompareFunction,
-    /// CULL_CW culls what Bevy's `Face::Back` does and CULL_CCW `Face::Front`: the Z-up root is a rotation (determinant +1)
-    /// and indices are not reversed on load, and Direct3D and WebGPU both judge winding as seen on screen (HairAlphaPass3.sta
-    /// says "Cull front-facing polys" over CULL_CCW). CULL_NONE is `None`.
+    /// CULL_CW culls what Bevy's `Face::Back` does and CULL_CCW `Face::Front`: the Z-up root is a rotation (determinant
+    /// +1) and indices are not reversed on load, and Direct3D and WebGPU both judge winding as seen on screen
+    /// (HairAlphaPass3.sta says "Cull front-facing polys" over CULL_CCW). CULL_NONE is `None`.
     pub cull: Option<Face>,
-    /// ALPHABLENDENABLE: the blend, with the alpha's own factors only where SEPARATEALPHABLENDENABLE is on (else the alpha
-    /// takes the colour's, as Direct3D 9 does).
+    /// ALPHABLENDENABLE: the blend, with the alpha's own factors only where SEPARATEALPHABLENDENABLE is on (else the
+    /// alpha takes the colour's, as Direct3D 9 does).
     pub blend: Option<BlendState>,
     /// COLORWRITEMASK, the low four bits red, green, blue, alpha.
     pub color_write_mask: u32,
@@ -129,8 +129,8 @@ impl Draw {
 }
 
 /// Who fades a model, and so which render state the fade overrides its first pass with (`MaterialStateOverride`'s mode,
-/// 0x004F4D20; the callers' `AddState` calls). Every mode blends SRCALPHA over INVSRCALPHA and is entered only from idle;
-/// the exact-0 skip is the instance's own rule (`MaterialObjectInstance::Render`, 0x004F5840), not the mode's.
+/// 0x004F4D20; the callers' `AddState` calls). Every mode blends SRCALPHA over INVSRCALPHA and is entered only from
+/// idle; the exact-0 skip is the instance's own rule (`MaterialObjectInstance::Render`, 0x004F5840), not the mode's.
 // The tile mode has no caller yet: a tile is not faded. The trees' pipeline holds no `Draw` and takes the tree mode's
 // blend and depth write on its own (material.rs's DaoTree).
 #[allow(dead_code)]
@@ -139,11 +139,11 @@ pub enum FadeMode {
     /// Mode 0: the roof cutoff (`EclipseUmbraScene::ApplyCutoffToMesh`, 0x00466930; states 0x004669C5-0x004669F6): the
     /// depth write is left as the pass has it.
     Cutoff,
-    /// Mode 2: SpeedTree materials (`SpeedTreeModel::CreateMaterials`, 0x0052D870: on the leaf cards', the leaf meshes',
-    /// the fronds' and the branches' alike, 0x0052DBFA-0x0052DCF9): depth write off.
+    /// Mode 2: SpeedTree materials (`SpeedTreeModel::CreateMaterials`, 0x0052D870: on the leaf cards', the leaf
+    /// meshes', the fronds' and the branches' alike, 0x0052DBFA-0x0052DCF9): depth write off.
     Tree,
-    /// Mode 4: a creature's or a model's opacity (`AnimBase::ApplyModelOpacity`, 0x00A61280; states 0x00A613B1-0x00A613CB),
-    /// the near fade's and a corpse's: depth write left as it is.
+    /// Mode 4: a creature's or a model's opacity (`AnimBase::ApplyModelOpacity`, 0x00A61280; states
+    /// 0x00A613B1-0x00A613CB), the near fade's and a corpse's: depth write left as it is.
     Model,
     /// Mode 5: a chunk tile's model (`ChunkTile::SetModelOpacity`, 0x005CC7D0; 0x005CC8BC-0x005CC906): depth test on,
     /// depth write off, and a depth bias of -0.00001 if its flag is set, else 0.
@@ -176,8 +176,8 @@ impl FadeMode {
 }
 
 impl Draw {
-    /// The state the pass is drawn under while a model is faded by `mode`: the pass's own, with the blend, and the depth
-    /// state the mode sets (see [`FadeMode`]). Modes 1 and 3 have no user.
+    /// The state the pass is drawn under while a model is faded by `mode`: the pass's own, with the blend, and the
+    /// depth state the mode sets (see [`FadeMode`]). Modes 1 and 3 have no user.
     pub fn faded(self, mode: FadeMode) -> Self {
         let faded = Self {
             blend: Some(FadeMode::blend()),
@@ -245,9 +245,9 @@ impl Draw {
     }
 }
 
-/// Sets a specialised pipeline to a pass's state: the faces culled, the depth write, compare and bias, the blend and the
-/// colour write mask. Bevy's depth is reverse-Z, so the bias pushes the other way: the slope scale is negated, and the
-/// constant (INFERRED, #169: DEPTHBIAS is a fraction of the 24-bit range of Direct3D 9's buffer) likewise.
+/// Sets a specialised pipeline to a pass's state: the faces culled, the depth write, compare and bias, the blend and
+/// the colour write mask. Bevy's depth is reverse-Z, so the bias pushes the other way: the slope scale is negated, and
+/// the constant (INFERRED, #169: DEPTHBIAS is a fraction of the 24-bit range of Direct3D 9's buffer) likewise.
 pub fn apply(descriptor: &mut RenderPipelineDescriptor, draw: &Draw) {
     descriptor.primitive.cull_mode = draw.cull;
     if let Some(depth) = descriptor.depth_stencil.as_mut() {
@@ -379,10 +379,10 @@ const TEXFILT_LINEAR: u32 = 7;
 const BORDER_OPAQUE_WHITE: u32 = 0xFFFF_FFFF;
 const BORDER_OPAQUE_BLACK: u32 = 0xFF00_0000;
 
-/// A texture's sampler as its pass sets it, in the engine's codes: the addressing in U, V and W, the three filters and the
-/// border colour. A type nothing sets keeps what the device's state cache was reset to (`D3DStateCache::Reset`,
-/// 0x0086F550: every sampler wrapped, point-filtered, no mip filter, border colour 0), though DefaultState.sta, under every
-/// pass, sets the addressing and filters of all 16 stages.
+/// A texture's sampler as its pass sets it, in the engine's codes: the addressing in U, V and W, the three filters and
+/// the border colour. A type nothing sets keeps what the device's state cache was reset to (`D3DStateCache::Reset`,
+/// 0x0086F550: every sampler wrapped, point-filtered, no mip filter, border colour 0), though DefaultState.sta, under
+/// every pass, sets the addressing and filters of all 16 stages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Sampler {
     address: [u32; 3],
@@ -404,8 +404,8 @@ impl Sampler {
         border: 0,
     };
 
-    /// Linear and clamped: what every lit family's state gives smpLightmap (DAMshOpqe1S.sta and its kin, DATerrain.sta),
-    /// for the lightmaps Bevy's own `Lightmap` reads, which no pass of the game's draws.
+    /// Linear and clamped: what every lit family's state gives smpLightmap (DAMshOpqe1S.sta and its kin,
+    /// DATerrain.sta), for the lightmaps Bevy's own `Lightmap` reads, which no pass of the game's draws.
     pub const LINEAR_CLAMP: Self = Self {
         address: [TEXADD_CLAMP; 3],
         ..Self::LINEAR_WRAP
@@ -426,9 +426,9 @@ impl Sampler {
 
     /// The sampler as Bevy's `Image` holds it. No anisotropy: the engine refuses SAMP_MAXANISOTROPY from a file
     /// (0x004F9EB8), and the device starts every sampler at the driver's +0x10C (set to 1 by D3DGraphicsDriver's
-    /// constructor, 0x0086BAD5; slot 94, 0x0086B510, sets it, and slot 95, 0x0086B520, gives it, as the reset at 0x0086FD5E
-    /// reads it), so TEXFILT_ANISOTROPIC filters as Direct3D 9 does at 1, linearly (DAOLib dev/SCENE.md). A mip filter of
-    /// TEXFILT_NONE samples the largest picture alone.
+    /// constructor, 0x0086BAD5; slot 94, 0x0086B510, sets it, and slot 95, 0x0086B520, gives it, as the reset at
+    /// 0x0086FD5E reads it), so TEXFILT_ANISOTROPIC filters as Direct3D 9 does at 1, linearly (DAOLib dev/SCENE.md). A
+    /// mip filter of TEXFILT_NONE samples the largest picture alone.
     pub fn descriptor(self) -> ImageSamplerDescriptor {
         let [u, v, w] = self.address.map(address_mode);
         let bordered = self.address.contains(&TEXADD_BORDER);
@@ -450,8 +450,9 @@ impl Sampler {
     }
 }
 
-/// SAMP_ADDRESSU, V and W. TEXADD_MIRRORONCE (mirrored once about 0, then clamped) has no wgpu mode and no shipped state
-/// names it (states.erf's 178 files): within -1 to 1, where it differs from the clamp, it mirrors as MirrorRepeat does.
+/// SAMP_ADDRESSU, V and W. TEXADD_MIRRORONCE (mirrored once about 0, then clamped) has no wgpu mode and no shipped
+/// state names it (states.erf's 178 files): within -1 to 1, where it differs from the clamp, it mirrors as MirrorRepeat
+/// does.
 fn address_mode(code: u32) -> ImageAddressMode {
     match code {
         TEXADD_MIRROR | TEXADD_MIRROR_ONCE => ImageAddressMode::MirrorRepeat,
@@ -462,8 +463,9 @@ fn address_mode(code: u32) -> ImageAddressMode {
 }
 
 /// SAMP_MAGFILTER, MINFILTER and MIPFILTER: TEXFILT_POINT and TEXFILT_NONE nearest, the rest (LINEAR, ANISOTROPIC at an
-/// anisotropy of 1, PYRAMIDALQUAD, GAUSSIANQUAD) linear. NONE is no filter only as a mip filter ([`Sampler::descriptor`]
-/// clamps the level); as a min or mag filter (BSSRDFBlur.sta's stage 0) Direct3D 9 takes it as point.
+/// anisotropy of 1, PYRAMIDALQUAD, GAUSSIANQUAD) linear. NONE is no filter only as a mip filter
+/// ([`Sampler::descriptor`] clamps the level); as a min or mag filter (BSSRDFBlur.sta's stage 0) Direct3D 9 takes it as
+/// point.
 fn filter(code: u32) -> ImageFilterMode {
     match code {
         TEXFILT_NONE | TEXFILT_POINT => ImageFilterMode::Nearest,
@@ -534,8 +536,8 @@ mod sampler_tests {
         assert_eq!(modes, [ImageAddressMode::Repeat; 3]);
     }
 
-    /// Sky.sta's smpCelestialBody: BORDER in U and V with border colour 0, transparent black, so the moon's picture ends at
-    /// its edge; the shadow maps' BORDER is opaque white.
+    /// Sky.sta's smpCelestialBody: BORDER in U and V with border colour 0, transparent black, so the moon's picture
+    /// ends at its edge; the shadow maps' BORDER is opaque white.
     #[test]
     fn sky_celestial_body_borders_transparent_and_the_shadow_maps_white() {
         let celestial_body = Sampler::of(&states(&[
@@ -560,7 +562,8 @@ mod sampler_tests {
         assert_eq!(shadow.descriptor().border_color, white);
     }
 
-    /// DefaultState.sta's stages: linear and mipmapped; anisotropy stays 1 whatever the filter (0x004F9EB8, 0x0086BAD5).
+    /// DefaultState.sta's stages: linear and mipmapped; anisotropy stays 1 whatever the filter (0x004F9EB8,
+    /// 0x0086BAD5).
     #[test]
     fn the_default_stages_are_linear_and_never_anisotropic() {
         for sampler in [Sampler::LINEAR_WRAP, Sampler::LINEAR_CLAMP] {
@@ -647,8 +650,8 @@ mod tests {
         assert!(draw(&state(&[(SRC_BLEND, 12)])).blend.is_none());
     }
 
-    /// The compare is turned for reverse-Z: the game's LESSEQUAL (nearer or as near) is Bevy's GREATEREQUAL, and the others
-    /// likewise; the symmetric ones stay.
+    /// The compare is turned for reverse-Z: the game's LESSEQUAL (nearer or as near) is Bevy's GREATEREQUAL, and the
+    /// others likewise; the symmetric ones stay.
     #[test]
     fn the_depth_compare_is_turned_for_reverse_z() {
         let of = |code| draw(&state(&[(Z_FUNC, code)])).depth_compare;
@@ -667,7 +670,8 @@ mod tests {
         );
     }
 
-    /// ALPHATESTENABLE, ALPHAFUNC and ALPHAREF: Static1_Punch's state tests GREATER than 127; a pixel passes by the function.
+    /// ALPHATESTENABLE, ALPHAFUNC and ALPHAREF: Static1_Punch's state tests GREATER than 127; a pixel passes by the
+    /// function.
     #[test]
     fn the_alpha_test_is_read_and_compares() {
         let d = draw(&state(&[(ALPHA_TEST_ENABLE, 1), (ALPHA_FUNC, 30), (ALPHA_REF, 127)]));
@@ -682,8 +686,8 @@ mod tests {
         assert_eq!(AlphaTest::uniform(None), bevy::math::Vec4::ZERO);
     }
 
-    /// A fade installs the blend and the mode's depth state on the pass's own: the roof and a model leave the depth write
-    /// as it is, a tree and a tile switch it off, a tile also tests depth and biases when flagged.
+    /// A fade installs the blend and the mode's depth state on the pass's own: the roof and a model leave the depth
+    /// write as it is, a tree and a tile switch it off, a tile also tests depth and biases when flagged.
     #[test]
     fn a_fade_overrides_by_its_mode() {
         let opaque = draw(&state(&[(Z_WRITE_ENABLE, 1), (Z_ENABLE, 1)]));
@@ -715,8 +719,8 @@ mod tests {
         assert_eq!(other.faded(FadeMode::Tree).blend, Some(blend));
     }
 
-    /// Mode 2's ZWRITEENABLE 0 (0x0052DC30): a pass that writes depth does not while faded; the depth test, its compare,
-    /// the cull and the alpha test are the pass's (the override names no other state).
+    /// Mode 2's ZWRITEENABLE 0 (0x0052DC30): a pass that writes depth does not while faded; the depth test, its
+    /// compare, the cull and the alpha test are the pass's (the override names no other state).
     #[test]
     fn create_materials_0x0052d870_mode_2_turns_the_depth_write_off_and_leaves_the_rest() {
         assert!(!FadeMode::Tree.depth_write(true) && !FadeMode::Tree.depth_write(false));
@@ -751,10 +755,10 @@ mod tests {
         assert!(matches!(draw(&state(&[])).alpha_mode(), AlphaMode::Opaque));
     }
 
-    /// ParseDeviceStateName (0x004F93B0) gives the other 33 names the indices 1, 2, 12 to 31, 34, 36 to 45 (DS_FILLMODE,
-    /// DS_SHADEMODE, the fog, stencil, clip and multisample states, DS_SCISSORTESTENABLE, the CCW stencil states, the
-    /// further colour write masks, DS_BLENDFACTOR, DS_SRGBWRITEENABLE): a state set there is none of the ones a pass's
-    /// pipeline is read from.
+    /// ParseDeviceStateName (0x004F93B0) gives the other 33 names the indices 1, 2, 12 to 31, 34, 36 to 45
+    /// (DS_FILLMODE, DS_SHADEMODE, the fog, stencil, clip and multisample states, DS_SCISSORTESTENABLE, the CCW stencil
+    /// states, the further colour write masks, DS_BLENDFACTOR, DS_SRGBWRITEENABLE): a state set there is none of the
+    /// ones a pass's pipeline is read from.
     #[test]
     fn parse_device_state_name_0x004f93b0_keeps_the_other_names_off_the_indices_read() {
         let others: Vec<(usize, u32)> = [1, 2]

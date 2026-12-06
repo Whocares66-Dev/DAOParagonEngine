@@ -1,11 +1,11 @@
-//! The marks a save and a load leave for the holders they run: the words other areas read to know "this is a save's load",
-//! "a save is being written" and "this area is being built from the save tree". They decide nothing here; each holder's
-//! writer and reader asks them.
+//! The marks a save and a load leave for the holders they run: the words other areas read to know "this is a save's
+//! load", "a save is being written" and "this area is being built from the save tree". They decide nothing here; each
+//! holder's writer and reader asks them.
 //!
 //! - **Loaded from a save** (`GameModeLoadingState`+0x68): copied in when the loading mode takes a saved game's load
 //!   (`GameModeLoading::AcceptData` 0x006C6D90, after `SetLoadKind`), zeroed when any later load of any kind begins
-//!   (`GameModeLoadingState::Begin` 0x006C50B0). It stays set through the load's steps, the area steps after them and the
-//!   play after those: its readers are all on load paths (an object's reader reads its commands only under it,
+//!   (`GameModeLoadingState::Begin` 0x006C50B0). It stays set through the load's steps, the area steps after them and
+//!   the play after those: its readers are all on load paths (an object's reader reads its commands only under it,
 //!   `CCObject::LoadFromStruct` 0x00698ED0; the hero's reader its play time, 0x0069DBB0; the area steps pick the save's
 //!   event numbers by it, 0x006C8EF0; the party's placement keeps the saved places, 0x006C73C0).
 //! - **A save is being written** (+0x70, the save worker's step): set when the loading mode takes a save
@@ -52,7 +52,8 @@ impl SaveMarks {
         self.writing
     }
 
-    /// Whether `area` is being built from the save tree, so that its triggers and areas of effect raise no ENTER or EXIT.
+    /// Whether `area` is being built from the save tree, so that its triggers and areas of effect raise no ENTER or
+    /// EXIT.
     pub fn built_from_tree(&self, area: u32) -> bool {
         self.built_from_tree.contains(&area)
     }
@@ -72,8 +73,8 @@ impl SaveMarks {
         self.built_from_tree.clear();
     }
 
-    /// A load of any kind begins (`GameModeLoadingState::Begin` 0x006C50B0): both words zeroed. The areas' words are the
-    /// areas' and are left.
+    /// A load of any kind begins (`GameModeLoadingState::Begin` 0x006C50B0): both words zeroed. The areas' words are
+    /// the areas' and are left.
     pub(crate) fn begin_load(&mut self) {
         self.loaded_from_save = false;
         self.writing = false;

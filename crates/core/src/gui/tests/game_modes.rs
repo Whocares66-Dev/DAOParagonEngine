@@ -54,9 +54,9 @@ fn set_game_mode_invalid_only_fills_the_base_slot() {
     assert!(world.next_given_to().is_none());
 }
 
-/// A full-screen screen is GameModeGUI (#202): GetGameMode answers 3, the event goes to the module on enter and on leave
-/// (new, old), the standing base mode comes back, a second screen is no switch and the pause is given back only if the
-/// mode took it (0x007189A4).
+/// A full-screen screen is GameModeGUI (#202): GetGameMode answers 3, the event goes to the module on enter and on
+/// leave (new, old), the standing base mode comes back, a second screen is no switch and the pause is given back only
+/// if the mode took it (0x007189A4).
 #[test]
 fn a_full_screen_screen_is_the_gui_mode() {
     let mut world = World::default();
@@ -99,8 +99,8 @@ fn a_conversation_interrupts_the_gui_mode() {
     assert_eq!(told(&mut world), [(change, GameMode::Explore, vec![GameMode::Dialog])]);
 }
 
-/// `GameModeGUI::SetFinished` (0x00717BA0) only marks the mode finished: the controller's take goes to the standing base
-/// slot (+0x8C), so the screen entered from combat goes back to combat and one entered from explore to explore.
+/// `GameModeGUI::SetFinished` (0x00717BA0) only marks the mode finished: the controller's take goes to the standing
+/// base slot (+0x8C), so the screen entered from combat goes back to combat and one entered from explore to explore.
 #[test]
 fn set_finished_0x00717ba0_leaves_for_the_standing_base_mode() {
     for base in [GameMode::Explore, GameMode::Combat] {
@@ -130,7 +130,8 @@ fn set_finished_0x00717ba0_takes_a_base_filed_under_the_screen() {
     assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
 }
 
-/// The finish is the GUI mode's: once a cutscene took mode 3 away there is no GUI mode to finish, and the cutscene stays.
+/// The finish is the GUI mode's: once a cutscene took mode 3 away there is no GUI mode to finish, and the cutscene
+/// stays.
 #[test]
 fn set_finished_0x00717ba0_finishes_nothing_once_the_gui_mode_is_gone() {
     let mut world = World::default();
@@ -142,9 +143,9 @@ fn set_finished_0x00717ba0_finishes_nothing_once_the_gui_mode_is_gone() {
 }
 
 /// A script's cutscene takes no request while it plays (GameModeCutscene's slots 10 and 12 false, 11 only once ended:
-/// DAOLib dev/CUTSCENES.md "Who takes it"): a conversation asked during it waits on the stack, the world stays held, and
-/// the cut's end takes it before the base slot, cutscene to dialogue with no explore between (event 60: 4, 5). A base
-/// request is filed and waits; with nothing on the stack the end takes the standing base.
+/// DAOLib dev/CUTSCENES.md "Who takes it"): a conversation asked during it waits on the stack, the world stays held,
+/// and the cut's end takes it before the base slot, cutscene to dialogue with no explore between (event 60: 4, 5). A
+/// base request is filed and waits; with nothing on the stack the end takes the standing base.
 #[test]
 fn a_request_made_in_a_cutscene_waits_for_its_end() {
     let mut world = World::default();
@@ -186,9 +187,10 @@ fn a_request_made_in_a_cutscene_waits_for_its_end() {
     assert!(world.game_mode_controller().requests().is_empty() && !world.world_held());
 }
 
-/// `GameModeLoadingState::Begin` (0x006C50B0) returns at once where the active byte is set (0x006C50B9): a begin during a load
-/// keeps the flags the load has set. The interruptible byte is the mode's, not Begin's: the forced request the begin files takes
-/// the mode through `SwitchMode` (0x00641D30) again, and the loading mode's enter clears it (0x006C5966).
+/// `GameModeLoadingState::Begin` (0x006C50B0) returns at once where the active byte is set (0x006C50B9): a begin during
+/// a load keeps the flags the load has set. The interruptible byte is the mode's, not Begin's: the forced request the
+/// begin files takes the mode through `SwitchMode` (0x00641D30) again, and the loading mode's enter clears it
+/// (0x006C5966).
 #[test]
 fn game_mode_loading_state_begin_keeps_the_fields_of_a_load_under_way() {
     /// Fixture: a load's request kind.
@@ -201,9 +203,10 @@ fn game_mode_loading_state_begin_keeps_the_fields_of_a_load_under_way() {
     assert!(!world.interface().loading.interruptible);
 }
 
-/// A load's routine ends by setting the kind 6 (`SetLoadKind` 0x006C63F0 through the mode's slot +0x38: a game load's last phase
-/// 0x006C8328, the light loading's end 0x006C868D, the area list swap's 0x006C8E57), whose case runs `BeginFade` (0x006C64C4):
-/// the camera's re-target at the controlled creature is due, for a saved game's load and an area transition alike.
+/// A load's routine ends by setting the kind 6 (`SetLoadKind` 0x006C63F0 through the mode's slot +0x38: a game load's
+/// last phase 0x006C8328, the light loading's end 0x006C868D, the area list swap's 0x006C8E57), whose case runs
+/// `BeginFade` (0x006C64C4): the camera's re-target at the controlled creature is due, for a saved game's load and an
+/// area transition alike.
 #[test]
 fn the_area_load_steps_kind_runs_the_fade_after_every_load() {
     let area_load_steps = crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32;
@@ -237,8 +240,9 @@ fn no_fade_without_a_load() {
     assert_eq!(world.interface().loading_kind, 0);
 }
 
-/// `SetLoadKind`'s case 6 calls neither `UseWorldMapAsScreen` (0x006C6060) nor `SetScreen`: a transition's world map stays the
-/// load's screen through its load steps, and a saved game's load (its case sets screen 0x0E) never asks for it.
+/// `SetLoadKind`'s case 6 calls neither `UseWorldMapAsScreen` (0x006C6060) nor `SetScreen`: a transition's world map
+/// stays the load's screen through its load steps, and a saved game's load (its case sets screen 0x0E) never asks for
+/// it.
 #[test]
 fn the_area_load_steps_keep_the_screen_the_load_chose() {
     let mut world = World::default();
@@ -253,8 +257,9 @@ fn the_area_load_steps_keep_the_screen_the_load_chose() {
     assert!(!world.interface().loading_world_map_asked);
 }
 
-/// The game mode controller's save gate (0x006CB740) refuses the loading states 2 and 3 alone: once a saved game's load has
-/// reached its area's load steps (kind 6), a script's DoAutoSave in the area's load events is taken, as in the game.
+/// The game mode controller's save gate (0x006CB740) refuses the loading states 2 and 3 alone: once a saved game's load
+/// has reached its area's load steps (kind 6), a script's DoAutoSave in the area's load events is taken, as in the
+/// game.
 #[test]
 fn an_autosave_is_taken_in_a_saved_games_load_steps() {
     let mut world = World::default();
@@ -341,8 +346,8 @@ fn can_save_or_load_0x006cb740_is_shut_in_a_saved_games_load_and_while_saving_an
     assert!(!crate::gui::may_autosave(&world));
 }
 
-/// `GameModeLoading::GetLoadKind` (0x006C58D0, `MOV AX,[ECX+0x84]; RET`) answers the kind last set, as stored, and changes
-/// nothing: the gate that reads it (0x006CB740) leaves it as it was, and asking twice answers the same.
+/// `GameModeLoading::GetLoadKind` (0x006C58D0, `MOV AX,[ECX+0x84]; RET`) answers the kind last set, as stored, and
+/// changes nothing: the gate that reads it (0x006CB740) leaves it as it was, and asking twice answers the same.
 #[test]
 fn get_load_kind_0x006c58d0_answers_the_kind_last_set_and_changes_nothing() {
     use crate::gui::mode_effects::LoadKind;
@@ -367,8 +372,8 @@ fn get_load_kind_0x006c58d0_answers_the_kind_last_set_and_changes_nothing() {
     assert!(crate::gui::may_autosave(&world));
 }
 
-/// Only a request for 9 counts (`CMP dword ptr [EAX], 0x9` at 0x006403A7): a cutscene's, a movie's or the party picker's
-/// waiting on the stack leaves the gate open.
+/// Only a request for 9 counts (`CMP dword ptr [EAX], 0x9` at 0x006403A7): a cutscene's, a movie's or the party
+/// picker's waiting on the stack leaves the gate open.
 #[test]
 fn can_save_or_load_0x006cb740_ignores_requests_for_other_modes() {
     let mut world = World::default();
@@ -379,10 +384,10 @@ fn can_save_or_load_0x006cb740_ignores_requests_for_other_modes() {
     assert!(crate::gui::may_autosave(&world));
 }
 
-/// `GameModeController::TakeRequest` (0x00640C60) with the loading mode current: it takes a request only when slot 11 (`IsFinished`
-/// 0x006C51E0) or slot 12 (`IsInterruptible` 0x006C58C0, with the stack not empty) answers true; a load under way answers false to
-/// both, so a stack mode's request waits on the stack and a base mode's in the base slot until the load ends, and the stack is
-/// taken first.
+/// `GameModeController::TakeRequest` (0x00640C60) with the loading mode current: it takes a request only when slot 11
+/// (`IsFinished` 0x006C51E0) or slot 12 (`IsInterruptible` 0x006C58C0, with the stack not empty) answers true; a load
+/// under way answers false to both, so a stack mode's request waits on the stack and a base mode's in the base slot
+/// until the load ends, and the stack is taken first.
 #[test]
 fn a_request_made_in_a_load_waits_for_the_loads_end() {
     let mut world = World::default();
@@ -412,8 +417,8 @@ fn conversation_request(file: &str) -> crate::gui::ConversationRequest {
     }
 }
 
-/// `GameModeDialog::AcceptData` (0x0068FDA0) answering false (no conversation in the data, 0x0068FDBE): the controller does not
-/// switch, and a conversation asked in explore leaves the mode as it was, with no event 60.
+/// `GameModeDialog::AcceptData` (0x0068FDA0) answering false (no conversation in the data, 0x0068FDBE): the controller
+/// does not switch, and a conversation asked in explore leaves the mode as it was, with no event 60.
 #[test]
 fn accept_data_0x0068fda0_refused_switches_no_mode() {
     let mut world = World::default();
@@ -431,8 +436,8 @@ fn accept_data_0x0068fda0_refused_switches_no_mode() {
     assert!(world.game_mode_controller().requests().is_empty());
 }
 
-/// `AcceptData` (0x0068FDA0) answering true (`Conversation::Start` accepted it, 0x0068FE3A): the take's switch to dialogue
-/// mode (4), forced, its event 60 telling the mode left.
+/// `AcceptData` (0x0068FDA0) answering true (`Conversation::Start` accepted it, 0x0068FE3A): the take's switch to
+/// dialogue mode (4), forced, its event 60 telling the mode left.
 #[test]
 fn accept_data_0x0068fda0_accepted_enters_dialogue_mode() {
     let mut world = World::default();
@@ -481,8 +486,8 @@ fn accept_data_0x0068fda0_takes_a_request_off_the_queue_at_a_cuts_end() {
     );
 }
 
-/// A refusal of a conversation taken off the queue (an ambient opening, or none, 0x0068FE33 false): the take drops it and
-/// goes on to the next request on the queue, here a second conversation, accepted in the same take.
+/// A refusal of a conversation taken off the queue (an ambient opening, or none, 0x0068FE33 false): the take drops it
+/// and goes on to the next request on the queue, here a second conversation, accepted in the same take.
 #[test]
 fn accept_data_0x0068fda0_refused_off_the_queue_takes_the_next() {
     let mut world = World::default();
@@ -506,8 +511,8 @@ fn accept_data_0x0068fda0_refused_off_the_queue_takes_the_next() {
 }
 
 /// `GameModeDialog::EndConversation` (0x0068F640): the mode's own conversation gone ambient marks the mode finished
-/// (`MarkFinished` 0x0068D810 at 0x0068F6A2), so the controller's take leaves dialogue mode for the mode asked during it,
-/// and with nothing asked for the standing base slot.
+/// (`MarkFinished` 0x0068D810 at 0x0068F6A2), so the controller's take leaves dialogue mode for the mode asked during
+/// it, and with nothing asked for the standing base slot.
 #[test]
 fn end_conversation_0x0068f640_finished_mode_is_left_for_the_next_request() {
     let mut world = World::default();
@@ -676,9 +681,9 @@ fn a_request_made_in_a_conversation_waits_for_its_end() {
     );
 }
 
-/// `GameModeCharGen::IsInterruptible` (0x00719260, the CMP at 0x00719262): character creation takes a request filed on the
-/// stack while its finished byte is clear, and not once it is finished, which `IsFinished` (0x00719250) takes instead. The byte is
-/// set by `SetFinished` (0x00719290) and cleared by each enter (0x0071956A).
+/// `GameModeCharGen::IsInterruptible` (0x00719260, the CMP at 0x00719262): character creation takes a request filed on
+/// the stack while its finished byte is clear, and not once it is finished, which `IsFinished` (0x00719250) takes
+/// instead. The byte is set by `SetFinished` (0x00719290) and cleared by each enter (0x0071956A).
 #[test]
 fn game_mode_chargen_is_interruptible_lets_the_controller_take_a_request() {
     let mut world = World::default();
@@ -710,10 +715,10 @@ fn game_mode_chargen_is_interruptible_lets_the_controller_take_a_request() {
     );
 }
 
-/// `GameModeCharGen::IsFinished` (0x00719250, `MOV AL, [ECX + 0x86]`) answers the mode's finished byte as it is: clear after the
-/// enter (0x0071956A), so the take's gate (`TakeRequest` 0x00640C60, slot 11 at 0x00640C92) does not take a request on its word;
-/// set by `SetFinished` (0x00719290, through the full screen's finish), so the gate takes it, with or without a request on the
-/// stack, though the mode is no longer interruptible.
+/// `GameModeCharGen::IsFinished` (0x00719250, `MOV AL, [ECX + 0x86]`) answers the mode's finished byte as it is: clear
+/// after the enter (0x0071956A), so the take's gate (`TakeRequest` 0x00640C60, slot 11 at 0x00640C92) does not take a
+/// request on its word; set by `SetFinished` (0x00719290, through the full screen's finish), so the gate takes it, with
+/// or without a request on the stack, though the mode is no longer interruptible.
 #[test]
 fn game_mode_chargen_is_finished_answers_the_finished_byte() {
     let mut world = World::default();
@@ -735,9 +740,10 @@ fn game_mode_chargen_is_finished_answers_the_finished_byte() {
     );
 }
 
-/// `GameModeLoading::IsInterruptible` (0x006C58C0, `MOV AL, [ECX+0x148]`) is the loading mode's slot 12, which the take's gate
-/// (`TakeRequest` 0x00640C60, 0x00640CAE and 0x00640CC1) asks of a mode not finished: with the byte set, a request waiting on
-/// the stack is taken during the load; with it clear, the request waits. With the stack empty the base slot still waits.
+/// `GameModeLoading::IsInterruptible` (0x006C58C0, `MOV AL, [ECX+0x148]`) is the loading mode's slot 12, which the
+/// take's gate (`TakeRequest` 0x00640C60, 0x00640CAE and 0x00640CC1) asks of a mode not finished: with the byte set, a
+/// request waiting on the stack is taken during the load; with it clear, the request waits. With the stack empty the
+/// base slot still waits.
 #[test]
 fn game_mode_loading_is_interruptible_lets_the_take_have_a_stacked_request() {
     /// Fixture: a load's request kind.
@@ -802,8 +808,8 @@ fn set_game_mode_0x006414a0_files_a_base_mode_in_the_base_slot_replacing_the_las
     assert_eq!(w.game_mode_controller().mode(), GameMode::Dead);
 }
 
-/// `SetGameMode` (0x006414A0): a base mode whose +0x68 byte is set (combat) turns saving off as it is asked for, before any
-/// take (0x006416B2..0x006416C8); explore's leaves the flag as it was.
+/// `SetGameMode` (0x006414A0): a base mode whose +0x68 byte is set (combat) turns saving off as it is asked for, before
+/// any take (0x006416B2..0x006416C8); explore's leaves the flag as it was.
 #[test]
 fn set_game_mode_0x006414a0_turns_saving_off_for_a_no_saving_base_mode_at_once() {
     let mut w = World::default();
@@ -839,8 +845,8 @@ fn set_game_mode_0x006414a0_files_minus_one_with_its_force_in_the_base_slot() {
     assert!(w.game_mode_controller().requests().is_empty());
 }
 
-/// `SetGameMode` (0x006414A0): a mode that is no base mode goes on the controller's stack with its force (`InsertRequest`
-/// at 0x006415B6), and the base slot is left as it was.
+/// `SetGameMode` (0x006414A0): a mode that is no base mode goes on the controller's stack with its force
+/// (`InsertRequest` at 0x006415B6), and the base slot is left as it was.
 #[test]
 fn set_game_mode_0x006414a0_puts_a_stack_mode_on_the_stack_leaving_the_base_slot() {
     let mut w = World::default();
@@ -865,8 +871,8 @@ fn set_game_mode_0x006414a0_puts_a_stack_mode_on_the_stack_leaving_the_base_slot
     assert_eq!(filed, [(GameMode::PartyPicker, true)]);
 }
 
-/// `SetGameMode` (0x006414A0) files with `InsertRequest(request, 0)` (0x00641220: at the front of a non-empty stack) and the
-/// take reads the back, so the stack is first in, first out: the first asked is the first taken.
+/// `SetGameMode` (0x006414A0) files with `InsertRequest(request, 0)` (0x00641220: at the front of a non-empty stack)
+/// and the take reads the back, so the stack is first in, first out: the first asked is the first taken.
 #[test]
 fn set_game_mode_0x006414a0_stack_requests_are_taken_first_in_first_out() {
     let mut w = World::default();
@@ -904,8 +910,8 @@ fn insert_request_0x00641220_files_a_request_on_an_empty_stack() {
     assert!(w.game_mode_controller().requests().is_empty());
 }
 
-/// `InsertRequest(request, 0)` (0x00641220) puts a request in front of those waiting (`insert` at begin, 0x00641270), and
-/// the take reads the back: the first asked is the first taken, the later one left waiting.
+/// `InsertRequest(request, 0)` (0x00641220) puts a request in front of those waiting (`insert` at begin, 0x00641270),
+/// and the take reads the back: the first asked is the first taken, the later one left waiting.
 #[test]
 fn insert_request_0x00641220_the_first_asked_is_the_first_taken() {
     for (first, second) in [
@@ -928,7 +934,8 @@ fn insert_request_0x00641220_the_first_asked_is_the_first_taken() {
     }
 }
 
-/// `InsertRequest` (0x00641220) only inserts: a request for a mode already waiting is filed beside it, none is replaced.
+/// `InsertRequest` (0x00641220) only inserts: a request for a mode already waiting is filed beside it, none is
+/// replaced.
 #[test]
 fn insert_request_0x00641220_never_drops_a_waiting_request() {
     let mut w = in_dialogue_with_an_empty_stack();

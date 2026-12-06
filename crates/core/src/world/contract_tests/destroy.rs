@@ -7,9 +7,10 @@ use super::*;
 const DELAY_MS: i32 = 1_000;
 const DELAY_S: f64 = 1.0;
 
-/// When a script asks DestroyObject, the object shall exist and answer IsObjectValid until its destroy event is delivered,
-/// a second ask meanwhile queuing nothing, so the first delay stands. [`CCObject::ForScript_DestroyObject` 0x00696A60 (+0x2BD
-/// tested and set), `AddEventDeltaTime(0, ms, self, self, 0xB)` 0x0064ACE0; `CCObject::EventHandler` 0x00698A50]
+/// When a script asks DestroyObject, the object shall exist and answer IsObjectValid until its destroy event is
+/// delivered, a second ask meanwhile queuing nothing, so the first delay stands. [`CCObject::ForScript_DestroyObject`
+/// 0x00696A60 (+0x2BD tested and set), `AddEventDeltaTime(0, ms, self, self, 0xB)` 0x0064ACE0; `CCObject::EventHandler`
+/// 0x00698A50]
 #[test]
 fn destroy_object_leaves_the_object_until_its_event() {
     let (mut w, area) = world();
@@ -34,9 +35,9 @@ struct Decided {
     destroyed: bool,
 }
 
-/// When an object's destroy event is delivered, the object shall be destroyed if it is destroyable then, whatever it was
-/// when asked, and else kept with its request standing. [`CCObject::EventHandler` 0x00698A50: 0xB at 0x00698B41, +0x2BC
-/// at 0x00698B46, `JZ` at 0x00698B4D, slot +0xFC at 0x00698B5B, slot 0 at 0x00698B65]
+/// When an object's destroy event is delivered, the object shall be destroyed if it is destroyable then, whatever it
+/// was when asked, and else kept with its request standing. [`CCObject::EventHandler` 0x00698A50: 0xB at 0x00698B41,
+/// +0x2BC at 0x00698B46, `JZ` at 0x00698B4D, slot +0xFC at 0x00698B5B, slot 0 at 0x00698B65]
 #[test]
 fn a_destroy_is_decided_by_destroyable_at_delivery() {
     #[rustfmt::skip]
@@ -60,8 +61,9 @@ fn a_destroy_is_decided_by_destroyable_at_delivery() {
     }
 }
 
-/// If a destroy was refused at its delivery, then a later DestroyObject on that object shall never queue a destroy, though
-/// it is made destroyable since. [`CCObject::ForScript_DestroyObject` 0x00696A60 tests +0x2BD, which 0x00698A50 leaves set]
+/// If a destroy was refused at its delivery, then a later DestroyObject on that object shall never queue a destroy,
+/// though it is made destroyable since. [`CCObject::ForScript_DestroyObject` 0x00696A60 tests +0x2BD, which 0x00698A50
+/// leaves set]
 #[test]
 fn a_refused_destroy_is_final() {
     let (mut w, area) = world();
@@ -104,9 +106,10 @@ fn set_destroyable_stores_whether_the_value_is_non_zero() {
     }
 }
 
-/// If DestroyObject, SetDestroyable or IsDestroyable is asked of an area, the module or the party, then the object shall
-/// immediately answer 0 and destroy, set and request nothing. [`CClientExoApp::GetObjectById` 0x005D5BE0's cast in
-/// `SETDESTROYABLE` 0x00659AB0, `ISDESTROYABLE` 0x00659A50 and `CCObject::ForScript_DestroyObject` 0x00696A60's caller]
+/// If DestroyObject, SetDestroyable or IsDestroyable is asked of an area, the module or the party, then the object
+/// shall immediately answer 0 and destroy, set and request nothing. [`CClientExoApp::GetObjectById` 0x005D5BE0's cast
+/// in `SETDESTROYABLE` 0x00659AB0, `ISDESTROYABLE` 0x00659A50 and `CCObject::ForScript_DestroyObject` 0x00696A60's
+/// caller]
 #[test]
 fn an_area_the_module_and_the_party_are_never_destroyed() {
     let (mut w, area) = world();
@@ -164,9 +167,10 @@ fn a_destroyed_object_is_gone_from_every_list_when_its_event_returns() {
     assert_eq!(held(&w), [false; 4]);
 }
 
-/// When an object is destroyed, the object shall immediately be gone from the object table, every object attached to it lose its owner, one attached to another keep its, and it leave its owner's list.
-/// [`~CCObject` 0x0069A140: `CGameObjectArray::RemoveObject` at 0x0069A3C7, the owner links 0x0069A330-0x0069A36B,
-/// `VectorRemoveValue` at 0x0069A31E]
+/// When an object is destroyed, the object shall immediately be gone from the object table, every object attached to it
+/// lose its owner, one attached to another keep its, and it leave its owner's list. [`~CCObject` 0x0069A140:
+/// `CGameObjectArray::RemoveObject` at 0x0069A3C7, the owner links 0x0069A330-0x0069A36B, `VectorRemoveValue` at
+/// 0x0069A31E]
 #[test]
 fn a_destroyed_object_leaves_the_table_and_its_attachments() {
     let (mut w, area) = world();

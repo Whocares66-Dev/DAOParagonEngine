@@ -12,17 +12,17 @@
 //! turn of its own, turned about Z alone by the heading of node ⊗ room, scaled evenly, tinted.
 //! Every instance of a tree shares its mesh (the seed is fixed, 1), so Bevy batches them.
 //!
-//! Drawn: the branches, the fronds and the leaf cards, and the 360° billboard, by the game's
-//! SpeedTree shaders (material.rs's DaoTree). Each
-//! instance's level of detail is the engine's ([`tree_levels`]): its near and far (0x0052E260), its
-//! level from the eye's distance (0x00536010), and what SpeedTree's GetLodValues gives at that level
-//! (0x0052CD60), which the baker asked the DLL for: the geometry's level per part, the fronds' and
-//! leaves' alpha reference and the billboard's fade. An instance's size is its box's scaled half-diagonal
-//! (0x0052E360), scaled by the graphics detail's factor (0x0052E8F0). `_bsh_` and `_gra_` models have no billboards
-//! (0x00533F18). The wind is the DLL's own CSpeedWind, baked into a table by tools/spt_bake (`--wind`) and read by
-//! time in dao_tree.wesl ([`wind_table`]; issue #382). The trees' winds are the DLL's (`SpeedTree::UpdateWinds` 0x0052ED90 calls
-//! its CSpeedWind::Advance), not the exe's own CSpeedTreeWind (0x00A56BC0; ported as core's speedtree_wind for the world's
-//! wind): the two differ (the DLL's leaf angles are not the exe's, its start differs), so the table stays. Not yet: leaf meshes, the sun's shadows.
+//! Drawn: the branches, the fronds and the leaf cards, and the 360° billboard, by the game's SpeedTree shaders
+//! (material.rs's DaoTree). Each instance's level of detail is the engine's ([`tree_levels`]): its near and far
+//! (0x0052E260), its level from the eye's distance (0x00536010), and what SpeedTree's GetLodValues gives at that level
+//! (0x0052CD60), which the baker asked the DLL for: the geometry's level per part, the fronds' and leaves' alpha
+//! reference and the billboard's fade. An instance's size is its box's scaled half-diagonal (0x0052E360), scaled by the
+//! graphics detail's factor (0x0052E8F0). `_bsh_` and `_gra_` models have no billboards (0x00533F18). The wind is the
+//! DLL's own CSpeedWind, baked into a table by tools/spt_bake (`--wind`) and read by time in dao_tree.wesl
+//! ([`wind_table`]; issue #382). The trees' winds are the DLL's (`SpeedTree::UpdateWinds` 0x0052ED90 calls its
+//! CSpeedWind::Advance), not the exe's own CSpeedTreeWind (0x00A56BC0; ported as core's speedtree_wind for the world's
+//! wind): the two differ (the DLL's leaf angles are not the exe's, its start differs), so the table stays. Not yet:
+//! leaf meshes, the sun's shadows.
 
 use crate::render::material::{
     tree::ATTRIBUTE_TREE_B, tree::ATTRIBUTE_TREE_CENTRE, tree::ATTRIBUTE_TREE_LEAF, tree::ATTRIBUTE_TREE_N,
@@ -820,9 +820,9 @@ pub struct TreeLod {
     levels: Arc<TreeLevels>,
 }
 
-/// Each instance's level of detail as the engine takes it each frame (0x00536010): 1 within near,
-/// 0 past far, between them 1 - (d² - near²)/(far² - near²), d the eye's distance from the tree's
-/// foot. near² and far² are multiplied by the squared factor [`apply_tree_camera`] keeps (0x00BF73F8, 0x0052E8F0). Each part then shows the mesh of its level,
+/// Each instance's level of detail as the engine takes it each frame (0x00536010): 1 within near, 0 past far, between
+/// them 1 - (d² - near²)/(far² - near²), d the eye's distance from the tree's foot. near² and far² are multiplied by
+/// the squared factor [`apply_tree_camera`] keeps (0x00BF73F8, 0x0052E8F0). Each part then shows the mesh of its level,
 /// or none, and gives the shader its alpha reference or fade by its MeshTag (dao_tree.wesl). A cut-away tree is not
 /// hidden here: [`tree_cut_fade`] dims it.
 fn tree_levels(
@@ -997,11 +997,12 @@ fn tree_billboard_light(cameras: Query<&GlobalTransform, With<PathCamera>>, mut 
 /// with `g_fAlphaMultiplier` [`cut_alpha`] and the material in the transparent class, so the branches, fronds, leaf
 /// cards and leaf meshes, whose pixel shaders write their alpha by it, show as ghosts: each kind's draw turns on its
 /// material's fade override (`SetMaterialOpacity` mode 2, 0x00534D86 and on), which `SpeedTreeModel::CreateMaterials`
-/// (0x0052D870) gave all four, the branch's too, blending SRCALPHA over INVSRCALPHA with no depth write (render/state.rs's
-/// `FadeMode::Tree`, whatever SPT_Branch.sta says). The billboards are not faded: `DrawFadedInstances` selects only kinds
-/// 1, 2, 4 and 8 (`SelectKind` 0x0052DD60 at 0x00534D63, 0x00534D9F, 0x00534DDB, 0x00534E17), and CreateMaterials
-/// overrides only those four materials. The multiplier dims the draw through that override: SRCBLEND SRCALPHA over
-/// DESTBLEND INVSRCALPHA (0x0052DC1A, 0x0052DC25) weights each pixel by the alpha its shader writes.
+/// (0x0052D870) gave all four, the branch's too, blending SRCALPHA over INVSRCALPHA with no depth write
+/// (render/state.rs's `FadeMode::Tree`, whatever SPT_Branch.sta says). The billboards are not faded:
+/// `DrawFadedInstances` selects only kinds 1, 2, 4 and 8 (`SelectKind` 0x0052DD60 at 0x00534D63, 0x00534D9F,
+/// 0x00534DDB, 0x00534E17), and CreateMaterials overrides only those four materials. The multiplier dims the draw
+/// through that override: SRCBLEND SRCALPHA over DESTBLEND INVSRCALPHA (0x0052DC1A, 0x0052DC25) weights each pixel by
+/// the alpha its shader writes.
 fn tree_cut_fade(
     cutoff: Res<crate::camera::cutoff::SceneCutoff>,
     added: Query<(), Added<TreeLod>>,
@@ -1031,8 +1032,8 @@ fn tree_cut_fade(
 }
 
 /// `SpeedTree::SetCameraAndLodFactor` (0x0052E8F0), which the exe calls when the frame's camera is applied
-/// (`ApplyCamera` 0x004597D0, `ResolveVisibilityAndDraw` 0x00467050): the squared factor [`tree_levels`] multiplies near²
-/// and far² by is [`TreeLodFactor`], core's, refreshed here from the path camera's fov and the game mode (no mode
+/// (`ApplyCamera` 0x004597D0, `ResolveVisibilityAndDraw` 0x00467050): the squared factor [`tree_levels`] multiplies
+/// near² and far² by is [`TreeLodFactor`], core's, refreshed here from the path camera's fov and the game mode (no mode
 /// controller is mode -1 as `GetGameMode` 0x005D5E70 answers). A camera that is not a perspective one is not chosen:
 /// the factor keeps its value. The graphics detail's factor (`g_treeLodFactor`) is the one `SetGraphicsDetailLevel`
 /// (0x00458EB0) wrote for the level last applied (core's `lod_factor` of the maps' level).
@@ -1074,18 +1075,18 @@ struct Parts {
     collision: Arc<Vec<daolib_sys::TreeObject>>,
 }
 
-/// The trees' collision, which the walk grid's step gives the area's scene (`ground::attach_to_physics_scene`): vanilla makes
-/// it when a tree is placed (`EC::CExteriorChunk::BuildTreeForests` 0x005CBDE0, the call at 0x005CC005 to
+/// The trees' collision, which the walk grid's step gives the area's scene (`ground::attach_to_physics_scene`): vanilla
+/// makes it when a tree is placed (`EC::CExteriorChunk::BuildTreeForests` 0x005CBDE0, the call at 0x005CC005 to
 /// `SpeedTreeInstance::AttachToPhysicsScene` 0x00531E90, which calls `CreatePhysicsActor` 0x005313E0 unless the scene's
-/// static physics is loaded, 0x00531EAD), for every tree with a collision object. The exe skips the 0x005CC005 call
-/// for a chunk whose room id (+0x14) is -3 (the compare at 0x005CBFE6), the id `EC::ChunkManager::LoadLayoutChunk`
-/// (0x005C82C0) makes the layout chunk with (the PUSH -0x3 at 0x005C833E); the rooms [`spawn`] is given carry no such id,
-/// so no tree here is held back by it (#169).
+/// static physics is loaded, 0x00531EAD), for every tree with a collision object. The exe skips the 0x005CC005 call for
+/// a chunk whose room id (+0x14) is -3 (the compare at 0x005CBFE6), the id `EC::ChunkManager::LoadLayoutChunk`
+/// (0x005C82C0) makes the layout chunk with (the PUSH -0x3 at 0x005C833E); the rooms [`spawn`] is given carry no such
+/// id, so no tree here is held back by it (#169).
 #[derive(Resource, Default)]
 pub struct TreeActors(pub Vec<daolib_sys::TreeActor>);
 
-/// Places the level's trees and grass under `root` (the level's root, in the game's space); the collision of those with any
-/// collision object is returned.
+/// Places the level's trees and grass under `root` (the level's root, in the game's space); the collision of those with
+/// any collision object is returned.
 pub fn spawn(
     commands: &mut Commands,
     install: &Index,
@@ -1134,8 +1135,8 @@ pub fn spawn(
                 .collect(),
             leaves: (0..tree.leaves.len()).map(|l| add(leaf_mesh(tree, l))).collect(),
             leaf_meshes: (0..tree.leaves.len()).map(|l| add(leaf_solid_mesh(tree, l))).collect(),
-            // Compute (0x00533F18) sets the model's +0xD58 from its name, and BuildBillboards and DrawBillboards skip such a
-            // model. INFERRED (#169): that the name (+0x1C8) is the .spt's file name.
+            // Compute (0x00533F18) sets the model's +0xD58 from its name, and BuildBillboards and DrawBillboards skip
+            // such a model. INFERRED (#169): that the name (+0x1C8) is the .spt's file name.
             billboard: add(tree
                 .billboard
                 .as_ref()
@@ -1217,8 +1218,8 @@ pub fn spawn(
             scale: Vec3::splat(tree.scale),
         };
         // g_vColorMultiplier is the instance's EnvTreeColorTint alone (DAOLib dev/TREES.md, 4: 0x5CBFD5 copies the .rml
-        // node's tint into the instance, `SpeedTreeModel::SetInstanceConstants`, 0x0052DFA0, writes it to +0xC5C per part drawn); the level's EnvTreeColorLevelTint is
-        // read into the controller list and never reaches the draw.
+        // node's tint into the instance, `SpeedTreeModel::SetInstanceConstants`, 0x0052DFA0, writes it to +0xC5C per
+        // part drawn); the level's EnvTreeColorLevelTint is read into the controller list and never reaches the draw.
         if !tree_parts.collision.is_empty() {
             actors.push(daolib_sys::TreeActor {
                 objects: tree_parts.collision.clone(),
@@ -1728,7 +1729,8 @@ mod tests {
         assert_eq!(indices(&mesh), vec![0, 1, 2]);
     }
 
-    /// 0x0052C9D0..0x0052CB99: a mesh leaf adds one vertex per mesh vertex, in the mesh's order, after the leaves before.
+    /// 0x0052C9D0..0x0052CB99: a mesh leaf adds one vertex per mesh vertex, in the mesh's order, after the leaves
+    /// before.
     #[test]
     fn mesh_leaves_vertices_follow_in_leaf_order() {
         let mut first = leaf([0.0; 3], 0);

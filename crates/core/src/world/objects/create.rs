@@ -21,10 +21,11 @@ use crate::world::pool;
 use crate::world::pool::PARKING;
 use crate::world::state::object::ObjectType;
 
-/// `CCArea::CreateObject` (0x00687830) as the script's `CreateObject` handler (0x00669550) uses it; the remote's spawn is the same function with `no_perm_death` 0. The area asked is the
-/// controlled creature's, not the location's: where it has a pool of the template (+0x1D0, [`crate::world::pool`]) the
-/// creature is one taken from it (`take_pooled`), else a new one is made. The handler then, for a creature that
-/// has a pool reference, runs `ResetPooledCreature` again and keeps a non-zero `bNoPermDeath` as its +0xBD8.
+/// `CCArea::CreateObject` (0x00687830) as the script's `CreateObject` handler (0x00669550) uses it; the remote's spawn
+/// is the same function with `no_perm_death` 0. The area asked is the controlled creature's, not the location's: where
+/// it has a pool of the template (+0x1D0, [`crate::world::pool`]) the creature is one taken from it (`take_pooled`),
+/// else a new one is made. The handler then, for a creature that has a pool reference, runs `ResetPooledCreature` again
+/// and keeps a non-zero `bNoPermDeath` as its +0xBD8.
 pub fn create_object(
     game: &mut Game<'_>,
     kind: i32,
@@ -36,8 +37,8 @@ pub fn create_object(
 ) -> u32 {
     let name = pool::pool_key(template);
     // The controlled creature's area (`CClientExoApp::GetControlledCreatureArea` 0x005D6B30, ID 10549): `CREATEOBJECT`
-    // (0x00669550) with no area makes nothing and answers OBJECT_INVALID (the jump to 0x0066979B with the result still -1);
-    // there is no fallback to the location's area.
+    // (0x00669550) with no area makes nothing and answers OBJECT_INVALID (the jump to 0x0066979B with the result still
+    // -1); there is no fallback to the location's area.
     let Some(area) = game
         .world
         .object(selection::controlled(game.world.party_state()))
@@ -116,10 +117,10 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                 at.orientation = l.vector();
             }
             game.world.set_loaded_active(id, active);
-            // A made object is out of the scene until something shows it: `CCObject`'s constructor (0x00699670) zeroes the
-            // shown byte (+0x18C), the visibility target (+0x18D) and the fade's alpha (+0x190). `SetActive` (0x00698CD0)
-            // then asks the band pass for its `SetVisible(1)` (0x0069A950), which fades it in over half a second in explore
-            // and combat and shows it at once in any other mode (`party::set_visible`).
+            // A made object is out of the scene until something shows it: `CCObject`'s constructor (0x00699670) zeroes
+            // the shown byte (+0x18C), the visibility target (+0x18D) and the fade's alpha (+0x190). `SetActive`
+            // (0x00698CD0) then asks the band pass for its `SetVisible(1)` (0x0069A950), which fades it in over half a
+            // second in explore and combat and shows it at once in any other mode (`party::set_visible`).
             let made_active = active && matches!(k, ObjectType::Creature | ObjectType::Placeable);
             if made_active {
                 game.world.make_unshown(id);
@@ -135,8 +136,8 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                 game.world
                     .set_object_field(id, key, crate::world::state::record::Value::Int(v));
             }
-            // The template's appearance sized with its gender (`CAppearance::ReadFromGff3` 0x00748AE0: `SetGender`, then
-            // `SizeFromAprBase` 0x00748A40).
+            // The template's appearance sized with its gender (`CAppearance::ReadFromGff3` 0x00748AE0: `SetGender`,
+            // then `SizeFromAprBase` 0x00748A40).
             let data = game.tables();
             crate::world::creature::appearance::size_from_apr_base(game.world, data, id);
             let template_abilities = t.abilities;
@@ -155,10 +156,11 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                 &template_abilities,
                 crate::game::abilities::giving::Acquisition::Live,
             );
-            // The template read by its class: a placeable's (`CCPlaceable::ReadFields` 0x00750370, from the template's load
-            // 0x0074BB30: its records' fields by name and its setters, in the function's order), a creature's
+            // The template read by its class: a placeable's (`CCPlaceable::ReadFields` 0x00750370, from the template's
+            // load 0x0074BB30: its records' fields by name and its setters, in the function's order), a creature's
             // (`CCCreature::ReadFields` 0x006C06F0, from `LoadTemplate` 0x006A27B0), whose first step is CCObject's
-            // (`CCObject::ReadFields` 0x0069AAD0 at 0x006C0745: GroupId, TeamId, Plot, Immortal, IsDestroyable, the name).
+            // (`CCObject::ReadFields` 0x0069AAD0 at 0x006C0745: GroupId, TeamId, Plot, Immortal, IsDestroyable, the
+            // name).
             let d = game.tables();
             let file = format!("{name}.{extension}");
             if k == ObjectType::Placeable {
@@ -179,10 +181,11 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                 inventory::load_items_from_template(game, id, &name, true);
             }
             // The loaded object's slot 0x158, `RestoreState`, runs before SetLocation (0x00686320): a creature's is
-            // 0x006A8AC0 (the AI level, the hero and follower handling, the hostility cache); a placeable's is 0x007500D0,
-            // `SetTrapDetected(+0x5EC, 1)`, the flag set to itself and its stamp asked of an area the object does not have
-            // yet (+0x254 is the constructor's none until SetLocation, so `StampPlaceablePatch` 0x00A46E60 finds no
-            // grid): nothing to do here ([`crate::world::World::for_script_set_trap_detected`] finds no grid either).
+            // 0x006A8AC0 (the AI level, the hero and follower handling, the hostility cache); a placeable's is
+            // 0x007500D0, `SetTrapDetected(+0x5EC, 1)`, the flag set to itself and its stamp asked of an area the
+            // object does not have yet (+0x254 is the constructor's none until SetLocation, so `StampPlaceablePatch`
+            // 0x00A46E60 finds no grid): nothing to do here ([`crate::world::World::for_script_set_trap_detected`]
+            // finds no grid either).
             if k == ObjectType::Creature {
                 restore_state::restore_state(game.world, id);
             }
@@ -210,14 +213,15 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
 
 /// The pooled branch of `CCArea::CreateObject` (0x00687830, GOG): the first creature of the pool that is available
 /// (`CreaturePoolRef::GetAvailable` 0x0069E310) is made unavailable (0x0069E300), `ResetPooledCreature` (0x006AB900,
-/// `reset_pooled_creature`) and `CCObject::SetPosition(location, 0)` (0x00695540: the place stored as given, its z
-/// the location's, then `CCCreature::OnPositionChanged` 0x006B5EF0, which snaps to the ground only through a physics
+/// `reset_pooled_creature`) and `CCObject::SetPosition(location, 0)` (0x00695540: the place stored as given, its z the
+/// location's, then `CCCreature::OnPositionChanged` 0x006B5EF0, which snaps to the ground only through a physics
 /// controller, +0x770, and a parked creature has none: `SetActive(false)` destroyed it). Then the handler's orientation
 /// and `SetActive(bSpawnActive)` (0x006B5D90), whose activation makes the controller (`CreatePhysicsController`
-/// 0x006B1ED0, with the forced snap outside the loading mode: [`crate::world::placement::snap_placement_forced`] as `make_object` has it), and the
-/// override script (0x00669550). A pooled creature sends no SPAWN (DAOLib dev/LOAD_EVENTS.md). A pool with none available gives
-/// null (`CCArea::CreateObject` 0x00687830: EBP, the result, is set only to the object made or the pooled creature taken and
-/// moved to EAX at the exit, 0x0068787E, 0x0068792A, 0x00687953), which the script command's result is as OBJECT_INVALID.
+/// 0x006B1ED0, with the forced snap outside the loading mode: [`crate::world::placement::snap_placement_forced`] as
+/// `make_object` has it), and the override script (0x00669550). A pooled creature sends no SPAWN (DAOLib
+/// dev/LOAD_EVENTS.md). A pool with none available gives null (`CCArea::CreateObject` 0x00687830: EBP, the result, is
+/// set only to the object made or the pooled creature taken and moved to EAX at the exit, 0x0068787E, 0x0068792A,
+/// 0x00687953), which the script command's result is as OBJECT_INVALID.
 fn take_pooled(game: &mut Game<'_>, area: u32, name: &str, l: Location, script: &str, active: bool) -> u32 {
     let Some(id) = game.world.first_available_pooled(area, name) else {
         return OBJECT_INVALID;
@@ -251,13 +255,13 @@ fn take_pooled(game: &mut Game<'_>, area: u32, name: &str, l: Location, script: 
     id
 }
 
-/// `CCCreature::ResetPooledCreature` (0x006AB900): for a creature with a pool reference that is not available (it has just
-/// been taken), its health (property 7) and its property 8 set to their totals (`SetCurrent(p, total, 1)`, 0x0071B320:
-/// the health handler runs, so a corpse is revived by it, `OnHealthChanged` 0x006BC4B0), its team taken out of the area's
-/// team of the current one and put in the original's, and its slot 0xB0 `Play(1, 1.0, -1.0, 1)` (the idle row at once,
-/// which stands a corpse up: the host's, from its health). The original team (+0x3C8) is the team the creature had before
-/// a script first changed it: `ReadFields` stores the saved TeamId into +0x3C4 and +0x3C8 alike (0x0069B154; DAOLib
-/// dev/COMBAT.md), so a loaded creature's original team is its team at the load.
+/// `CCCreature::ResetPooledCreature` (0x006AB900): for a creature with a pool reference that is not available (it has
+/// just been taken), its health (property 7) and its property 8 set to their totals (`SetCurrent(p, total, 1)`,
+/// 0x0071B320: the health handler runs, so a corpse is revived by it, `OnHealthChanged` 0x006BC4B0), its team taken out
+/// of the area's team of the current one and put in the original's, and its slot 0xB0 `Play(1, 1.0, -1.0, 1)` (the idle
+/// row at once, which stands a corpse up: the host's, from its health). The original team (+0x3C8) is the team the
+/// creature had before a script first changed it: `ReadFields` stores the saved TeamId into +0x3C4 and +0x3C8 alike
+/// (0x0069B154; DAOLib dev/COMBAT.md), so a loaded creature's original team is its team at the load.
 ///
 /// Not ported: a null stats object (+0x7C4, `JZ` at 0x006AB935) skipping both `SetCurrent` calls. Every pooled
 /// creature is made from a creature template by `CreatePoolCreatures` ([`create_pool_creatures`]), and
@@ -272,13 +276,12 @@ pub(crate) fn reset_pooled_creature(game: &mut Game<'_>, id: u32) {
             life::property(game.world, game.tables(), id, property, crate::world::properties::TOTAL).unwrap_or(0.0);
         life::set_property(game, id, property, crate::world::properties::CURRENT, total);
     }
-    // 0x006AB9F6: the creature's area (slot 0xA0), when it has one, takes it out of its team (RemoveObjectFromTeam) and the
-    // current team becomes the original (0x006AB9FB, unconditional: the team its last template or instance read gave it,
-    // the constructor's -1 where none gave one) and puts it back at the end of that team's list (AddObjectToTeam), as
-    // `SetTeamId` does.
-    // With no area (slot 0xA0 null, `JZ 0x006ABA10` at 0x006AB9EA: `GetArea` 0x00695CD0 answers null too where the area
-    // id names an object that is not an area) the team is left as it is: the copy of the original into the current
-    // team is made inside the area's branch.
+    // 0x006AB9F6: the creature's area (slot 0xA0), when it has one, takes it out of its team (RemoveObjectFromTeam) and
+    // the current team becomes the original (0x006AB9FB, unconditional: the team its last template or instance read
+    // gave it, the constructor's -1 where none gave one) and puts it back at the end of that team's list
+    // (AddObjectToTeam), as `SetTeamId` does. With no area (slot 0xA0 null, `JZ 0x006ABA10` at 0x006AB9EA: `GetArea`
+    // 0x00695CD0 answers null too where the area id names an object that is not an area) the team is left as it is: the
+    // copy of the original into the current team is made inside the area's branch.
     if game.world.area(id).is_some() {
         let original = game
             .world
@@ -291,19 +294,20 @@ pub(crate) fn reset_pooled_creature(game: &mut Game<'_>, id: u32) {
     game.world.tell(crate::animation::play::IdlePlay { creature: id });
 }
 
-/// `CCArea::CreatePool` (0x00687410) for the script's `CreatePool` (0x006598D0, DAOLib dev/script_commands/objects.md), in
-/// the controlled creature's area: the pool opened with its slots empty (`World::open_pool`; the creatures come at the
-/// load's step 5, [`create_pool_creatures`]). Answers whether it made one.
+/// `CCArea::CreatePool` (0x00687410) for the script's `CreatePool` (0x006598D0, DAOLib dev/script_commands/objects.md),
+/// in the controlled creature's area: the pool opened with its slots empty (`World::open_pool`; the creatures come at
+/// the load's step 5, [`create_pool_creatures`]). Answers whether it made one.
 pub fn create_pool(world: &mut World, area: u32, template: &str, size: i32) -> bool {
     world.get(area).is_some() && world.create_pool(area, template, size)
 }
 
 /// `CCArea::CreatePoolCreatures` (0x00687570, from the area load's step 5, 0x006C9186): for each pool of the area, each
-/// slot still empty gets a creature made from the template (`CreateObjectFromTemplate` type 6) at [`PARKING`], its id put
-/// in the slot, a pool reference ensured (0x0069FCC0), tagged `pool_<template><index>` and `SetActive(false)` (slot
-/// 0x140), which makes it available ([`crate::world::objects::script_commands::set_active`]). A template that does not load leaves its slot empty. The
-/// template, the reference's name and the tag's stem are the pool's key (the map node's string, copied at 0x0068762A):
-/// the resource's text as `CreatePool` made it (`ResRef::ToString`, lower case), not as the script wrote it.
+/// slot still empty gets a creature made from the template (`CreateObjectFromTemplate` type 6) at [`PARKING`], its id
+/// put in the slot, a pool reference ensured (0x0069FCC0), tagged `pool_<template><index>` and `SetActive(false)` (slot
+/// 0x140), which makes it available ([`crate::world::objects::script_commands::set_active`]). A template that does not
+/// load leaves its slot empty. The template, the reference's name and the tag's stem are the pool's key (the map node's
+/// string, copied at 0x0068762A): the resource's text as `CreatePool` made it (`ResRef::ToString`, lower case), not as
+/// the script wrote it.
 ///
 /// Not ported:
 /// - A map entry whose vector is null (`JZ` at 0x00687612) skipped: `CreatePool` (0x00687410) and `AddPooledObject`

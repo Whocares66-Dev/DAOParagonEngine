@@ -5,11 +5,12 @@
 //! stand in (DAOLib dev/COMBAT.md, the ATTACK_IMPACT and death event notes; dev/ITEMS.md, the body bags' decay).
 //!
 //! The game's flows (level 6), each the description of the one test that checks it, a file a flow under
-//! `contract_tests/`: a click to an arrival (`click`), an attack to the loot on its victim (`attack`), a fight saved and
-//! loaded (`save`), and the frame itself, its steps in order (`frame`). A flow is built only from what its areas' requirements state: each step is asked through the
-//! boundary its area's requirement asks it through, and the test asserts the steps' order over a trace of the frames
-//! ([`crate::test_support::trace`]), not only where the flow ends. A flow is run through core's frame
-//! ([`crate::frame::walk_frame`]) and nothing else, so it cannot be green by its own scene's order.
+//! `contract_tests/`: a click to an arrival (`click`), an attack to the loot on its victim (`attack`), a fight saved
+//! and loaded (`save`), and the frame itself, its steps in order (`frame`). A flow is built only from what its areas'
+//! requirements state: each step is asked through the boundary its area's requirement asks it through, and the test
+//! asserts the steps' order over a trace of the frames ([`crate::test_support::trace`]), not only where the flow ends.
+//! A flow is run through core's frame ([`crate::frame::walk_frame`]) and nothing else, so it cannot be green by its own
+//! scene's order.
 //!
 //! Each requirement is one sentence, `[scope] [condition] the game shall <timing> <response>. [evidence]`, its evidence
 //! the areas' requirements it rests on, by their tests' names, and the exe's functions where a step is the exe's. The
@@ -31,11 +32,11 @@
 //! two events of one step are listed in the order they ran, nested runs included.
 //!
 //! A frame of the scene is core's frame walked ([`crate::frame::walk_frame`], the stage's `walk`: the clock advanced to
-//! the frame's end, the switch, the client pass, the drain, each object's update, the area step, the mode's update), the
-//! stage's bodies its host parts (the client pass's clip events and movement, each creature's commands' step); then the
-//! fighters' playheads moved by the frame, as the animation task's after the game's update; then the host's death clip,
-//! begun for a creature that died in the frame (the app's `die`, paragon/src/scripting/death.rs, which plays a dead
-//! creature's death and gives its length to `game::effects::death::play_death`).
+//! the frame's end, the switch, the client pass, the drain, each object's update, the area step, the mode's update),
+//! the stage's bodies its host parts (the client pass's clip events and movement, each creature's commands' step); then
+//! the fighters' playheads moved by the frame, as the animation task's after the game's update; then the host's death
+//! clip, begun for a creature that died in the frame (the app's `die`, paragon/src/scripting/death.rs, which plays a
+//! dead creature's death and gives its length to `game::effects::death::play_death`).
 //!
 //! # Open list
 //!
@@ -190,8 +191,8 @@ pub(super) enum Seen {
     Is(Fact),
 }
 
-/// How near its point a walk that arrived has put its creature, metres: the search may move the goal to the nearest free
-/// spot of the grid's half-metre cells (the walks' requirements' `ARRIVED_WITHIN`).
+/// How near its point a walk that arrived has put its creature, metres: the search may move the goal to the nearest
+/// free spot of the grid's half-metre cells (the walks' requirements' `ARRIVED_WITHIN`).
 pub(super) const ARRIVED_WITHIN: f32 = 0.5;
 /// How far from [`START`] the hero counts as having left it, metres.
 const LEFT_BY: f32 = 0.1;
@@ -211,8 +212,8 @@ pub(super) struct Scene {
 
 /// The flows' one set-up: the stage on open ground, the hero at [`START`] made a creature of the stage (alive, active,
 /// its timer stepped as by an update behind it, a bare body), its script the scene's; and for a [`Role::Fighter`] its
-/// recorded body with the swing clip and the foe [`IN_REACH`] along +x carrying [`LOOT_COPPER`], every creature's personal
-/// space a human's.
+/// recorded body with the swing clip and the foe [`IN_REACH`] along +x carrying [`LOOT_COPPER`], every creature's
+/// personal space a human's.
 pub(super) fn scene(role: Role) -> Scene {
     let mut stage = Stage::new();
     stage.give_open_ground();
@@ -532,8 +533,8 @@ impl Scene {
     // ---- A save and a load ----
 
     /// What a save of the scene holds: each followed creature's commands (`CCObject::SaveToStruct` 0x00697EE0 through
-    /// `World::saved_commands`), the AI master's queue (`AIMaster::WriteEventQueue` 0x0064A9D0) handed back as the records
-    /// a load reads, the world timer and the time played.
+    /// `World::saved_commands`), the AI master's queue (`AIMaster::WriteEventQueue` 0x0064A9D0) handed back as the
+    /// records a load reads, the world timer and the time played.
     pub(super) fn saved(&self) -> Saved {
         let w = &self.stage.w;
         let commands = [Some(self.hero), self.foe]
@@ -572,8 +573,8 @@ impl Scene {
         }
     }
 
-    /// A scene of `role` loaded from `saved`, in the load's order (the open list's item 5): the scene made again, so its
-    /// creatures stand as the save's list makes them under the same ids; their commands read; the clocks read; the
+    /// A scene of `role` loaded from `saved`, in the load's order (the open list's item 5): the scene made again, so
+    /// its creatures stand as the save's list makes them under the same ids; their commands read; the clocks read; the
     /// queue appended.
     pub(super) fn load(role: Role, saved: &Saved) -> Self {
         let mut scene = scene(role);

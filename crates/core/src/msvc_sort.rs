@@ -1,9 +1,9 @@
-//! `std::sort` as the exe's MSVC library has it (`std::_Sort` 0x007C51D0), for the places where the order of elements the
-//! predicate calls equal is seen: an introsort that hands a range of 32 or fewer to an insertion sort (stable), splits a
-//! larger one by `_Unguarded_partition` (a median of three, or of nine above 40 elements, as the pivot) and falls back to
-//! a heap sort when its depth allowance (`ideal`, the length to begin with, three quarters of it each split) is spent.
-//! Each helper is the exe's: `_Insertion_sort` (over `_Rotate`), `_Median`, `_Med3`, `_Make_heap`, `_Sort_heap`,
-//! `_Adjust_heap`, `_Push_heap`.
+//! `std::sort` as the exe's MSVC library has it (`std::_Sort` 0x007C51D0), for the places where the order of elements
+//! the predicate calls equal is seen: an introsort that hands a range of 32 or fewer to an insertion sort (stable),
+//! splits a larger one by `_Unguarded_partition` (a median of three, or of nine above 40 elements, as the pivot) and
+//! falls back to a heap sort when its depth allowance (`ideal`, the length to begin with, three quarters of it each
+//! split) is spent. Each helper is the exe's: `_Insertion_sort` (over `_Rotate`), `_Median`, `_Med3`, `_Make_heap`,
+//! `_Sort_heap`, `_Adjust_heap`, `_Push_heap`.
 
 /// A range of this many elements or fewer is insertion-sorted (`std::_Sort` 0x007C51D0 tests `iVar2 < 0x21`).
 const INSERTION_MAX: usize = 32;
@@ -45,7 +45,8 @@ fn sort_range<T: Copy>(v: &mut [T], mut first: usize, mut last: usize, mut ideal
     }
 }
 
-/// `_Insertion_sort`: each element goes before the run of earlier ones it is less than (the front if less than the first).
+/// `_Insertion_sort`: each element goes before the run of earlier ones it is less than (the front if less than the
+/// first).
 fn insertion_sort<T: Copy>(v: &mut [T], less: &impl Fn(&T, &T) -> bool) {
     for middle in 1..v.len() {
         let at = if less(&v[middle], &v[0]) {
@@ -93,7 +94,8 @@ fn median<T: Copy>(v: &mut [T], first: usize, mid: usize, last: usize, less: &im
     }
 }
 
-/// `_Unguarded_partition`: the range equal to the pivot, as `(start, end)`, with smaller elements before it and greater after.
+/// `_Unguarded_partition`: the range equal to the pivot, as `(start, end)`, with smaller elements before it and greater
+/// after.
 fn unguarded_partition<T: Copy>(
     v: &mut [T],
     first: usize,
@@ -117,7 +119,8 @@ fn unguarded_partition<T: Copy>(
         }
     }
     loop {
-        // The scan up from `pg` over the elements equal to the pivot or greater; it stops at the end or at a smaller one.
+        // The scan up from `pg` over the elements equal to the pivot or greater; it stops at the end or at a smaller
+        // one.
         if pg < last {
             if less(&v[pm], &v[pg]) {
                 pg += 1;
@@ -231,8 +234,8 @@ mod tests {
         *seed >> 33
     }
 
-    // std::_Sort 0x007C51D0 orders by the predicate for every length, through insertion sort (32 or fewer), the partition and
-    // the heap fallback.
+    // std::_Sort 0x007C51D0 orders by the predicate for every length, through insertion sort (32 or fewer), the
+    // partition and the heap fallback.
     #[test]
     fn std_sort_orders_by_the_predicate_at_every_length() {
         let mut seed = 7;
@@ -250,8 +253,8 @@ mod tests {
         assert!(v.windows(2).all(|w| w[0].0 <= w[1].0));
     }
 
-    // `_Insertion_sort` moves an element only past those it is strictly less than: equals keep their order (a range of 32 or
-    // fewer).
+    // `_Insertion_sort` moves an element only past those it is strictly less than: equals keep their order (a range of
+    // 32 or fewer).
     #[test]
     fn std_sort_keeps_the_order_of_equals_in_a_range_of_32_or_fewer() {
         let mut seed = 11;

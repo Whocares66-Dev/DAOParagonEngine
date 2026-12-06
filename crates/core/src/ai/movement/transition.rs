@@ -1,12 +1,14 @@
-//! The movement controller's transition rules (#353, #351): which start, stop and turn clip a move takes and how its root
-//! motion is scaled, as `MovementController` and `MovementAnimController` choose them (DAOLib dev/ANIMATION.md, "Transition
-//! clips"). The app's movement/transition.rs keeps the clips read from the install and the walker they are played on.
+//! The movement controller's transition rules (#353, #351): which start, stop and turn clip a move takes and how its
+//! root motion is scaled, as `MovementController` and `MovementAnimController` choose them (DAOLib dev/ANIMATION.md,
+//! "Transition clips"). The app's movement/transition.rs keeps the clips read from the install and the walker they are
+//! played on.
 
 use crate::math::angle::{HALF_TURN, wrap_degrees};
 use crate::math::{Quat, TOLERANCE, Vec3};
 
-/// The stop clip's row as the chooser gives it to `EnterStop` (`GetTransitionClipId` 0x00A69BA0 with argument 1): the last one
-/// event 25 named, none for none or the pause. s_startStopEnabled (0x00C1CFAC) is on and the strafing byte (+0x6F) off.
+/// The stop clip's row as the chooser gives it to `EnterStop` (`GetTransitionClipId` 0x00A69BA0 with argument 1): the
+/// last one event 25 named, none for none or the pause. s_startStopEnabled (0x00C1CFAC) is on and the strafing byte
+/// (+0x6F) off.
 pub fn stop_row(named: i32) -> Option<i32> {
     let id = get_transition_clip_id(true, false, true, 0, 0, named);
     (id != 0).then_some(id)
@@ -15,10 +17,12 @@ pub fn stop_row(named: i32) -> Option<i32> {
 /// The least a stop's travel is scaled to, and the part of it the stop band counts from (double 0x00AE7FE8).
 const STOP_TRAVEL_FLOOR: f32 = 0.25;
 
-/// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0): a quarter (the double 0x00AE7FE8, [`STOP_TRAVEL_FLOOR`]) of the
-/// length of `end`, the end translation (the clip node's +0x20..+0x28) of the clip `GetTransitionClipId` (0x00A69BA0, argument
-/// 0) names; 0 with no such clip (`GetNodeById` 0x00A5E390 answering none, 0x00A6AD09). The squares are summed x, y then z on
-/// the x87 stack and rounded to a float once (0x00A6AD24), the root rounded to a float (0x00A6AD2F) before the quarter is taken.
+/// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0): a quarter (the double 0x00AE7FE8, [`STOP_TRAVEL_FLOOR`]) of
+/// the length of `end`, the end translation (the clip node's +0x20..+0x28) of the clip `GetTransitionClipId`
+/// (0x00A69BA0, argument
+/// 0) names; 0 with no such clip (`GetNodeById` 0x00A5E390 answering none, 0x00A6AD09). The squares are summed x, y
+/// then z on the x87 stack and rounded to a float once (0x00A6AD24), the root rounded to a float (0x00A6AD2F) before
+/// the quarter is taken.
 pub fn stop_trigger_guard(end: Option<Vec3>) -> f32 {
     end.map_or(0.0, |end| {
         let (x, y, z) = (f64::from(end.x), f64::from(end.y), f64::from(end.z));
@@ -31,8 +35,8 @@ pub fn stop_trigger_guard(end: Option<Vec3>) -> f32 {
 /// The stop clip's translation scale (`EnterStop` 0x00A6AD50): with nothing less than 0 left (`0 > remaining` or NaN
 /// jumps past it, 0x00A6AD90: exactly 0 left is scaled), its travel made the distance left (the division is unguarded,
 /// 0x00A6ADD3), a quarter of it at least (the double 0x00AE7FE8: a ratio under it is raised to it, 0x00A6ADE4; a NaN
-/// ratio is kept), with no upper bound; 1 with less than 0 left. A clip that moves nothing is never given (`transition_clip`
-/// in walk.rs: no stop clip), so the division by a travel of 0 is not met.
+/// ratio is kept), with no upper bound; 1 with less than 0 left. A clip that moves nothing is never given
+/// (`transition_clip` in walk.rs: no stop clip), so the division by a travel of 0 is not met.
 pub fn stop_translation_scale(remaining: f32, travel: f32) -> f32 {
     if remaining >= 0.0 {
         let ratio = remaining / travel;
@@ -47,11 +51,12 @@ pub fn stop_translation_scale(remaining: f32, travel: f32) -> f32 {
 }
 
 /// The start's clip row and yaw scale (`EnterStart` 0x00A6AE30) for `angle`, the degrees between the move's direction
-/// and the facing (`Vector::AngleBetween`), `left` its side (the turn bit 4) and `running` the target speed at the run's
-/// (`IsRunSpeed` 0x00A69C70): under 45 degrees (0x00B59A6C) the straight start, 84 `pauserunf` or 85 `pausewalkf`; to
-/// 157.5 (0x00B59A70) the 90-degree ones, 91/92 run right/left, 93/94 walk, the clip's turn scaled by angle / 90; beyond,
-/// the 180-degree ones, 87/88 and 89/90, by angle / 180. A start backwards is [`START_BACKWARD_ROW`]
-/// ([`super::movement_controller::MovementController::start_clip`] chooses it by the move flags first).
+/// and the facing (`Vector::AngleBetween`), `left` its side (the turn bit 4) and `running` the target speed at the
+/// run's (`IsRunSpeed` 0x00A69C70): under 45 degrees (0x00B59A6C) the straight start, 84 `pauserunf` or 85
+/// `pausewalkf`; to 157.5 (0x00B59A70) the 90-degree ones, 91/92 run right/left, 93/94 walk, the clip's turn scaled by
+/// angle / 90; beyond, the 180-degree ones, 87/88 and 89/90, by angle / 180. A start backwards is
+/// [`START_BACKWARD_ROW`] ([`super::movement_controller::MovementController::start_clip`] chooses it by the move flags
+/// first).
 pub fn start_row(angle: f32, left: bool, running: bool) -> (i32, f32) {
     let side = i32::from(left);
     let walk = 2 * i32::from(!running);
@@ -64,7 +69,8 @@ pub fn start_row(angle: f32, left: bool, running: bool) -> (i32, f32) {
     }
 }
 
-/// The start of a move backwards (`EnterStart` 0x00A6AE30, the move flags' bit 2: 0x56 `pausewalkb`), its turn unscaled.
+/// The start of a move backwards (`EnterStart` 0x00A6AE30, the move flags' bit 2: 0x56 `pausewalkb`), its turn
+/// unscaled.
 pub const START_BACKWARD_ROW: i32 = 86;
 /// A clip's turn or travel as it is: the scale 1 `EnterStart` begins with (0x00A6AE36).
 pub const UNSCALED: f32 = 1.0;
@@ -86,14 +92,15 @@ pub fn restarts_start(played_ms: i32, previous_target: f32, target: f32, run_spe
         && crate::ai::movement::is_run_speed(target, run_speed)
 }
 
-/// `MovementAnimController::UpdateMotion`'s head (0x00A6BD88..0x00A6BD98), in every mode: the stop clip named (+0x60) is
-/// forgotten where the move flags' backward bit (2) differs from the flags `Update` (0x00A6BF00) kept last frame (+0x44).
+/// `MovementAnimController::UpdateMotion`'s head (0x00A6BD88..0x00A6BD98), in every mode: the stop clip named (+0x60)
+/// is forgotten where the move flags' backward bit (2) differs from the flags `Update` (0x00A6BF00) kept last frame
+/// (+0x44).
 pub fn forgets_stop_row(flags: &crate::ai::movement::MoveFlags, kept: &crate::ai::movement::MoveFlags) -> bool {
     flags.backward != kept.backward
 }
 
-/// The start clip's translation scale (`EnterStart`): its travel shortened to the distance left when that is less, never
-/// lengthened.
+/// The start clip's translation scale (`EnterStart`): its travel shortened to the distance left when that is less,
+/// never lengthened.
 pub fn start_translation_scale(remaining: f32, travel: f32) -> f32 {
     if remaining > 0.0 && remaining < travel {
         remaining / travel
@@ -106,8 +113,8 @@ pub fn start_translation_scale(remaining: f32, travel: f32) -> f32 {
 /// 0x00B596E0, the float 0.999999 widened, compared at 0x00A6A3AE: a weight at it, under it or NaN is not).
 const FULL_WEIGHT: f32 = 0.999_999;
 
-/// The blend `PlayTransition` (0x00A6A300) hands `AnimBase::SetCurrentAnimation` (0x00A5FCC0) with the movement tree's row
-/// 0 (the float at 0x00B03B08, pushed at 0x00A6A406, 0x00A6A63D and 0x00A6A733): a rate in weight a second, which
+/// The blend `PlayTransition` (0x00A6A300) hands `AnimBase::SetCurrentAnimation` (0x00A5FCC0) with the movement tree's
+/// row 0 (the float at 0x00B03B08, pushed at 0x00A6A406, 0x00A6A63D and 0x00A6A733): a rate in weight a second, which
 /// `AnimBase::PlayCurrentAnimation` (0x00A5F9C0) fades the animation left at (its `SetWeightById` at 0x00A5FBA9).
 pub const LEFT_ANIMATION_RATE: f32 = 2.5;
 
@@ -123,28 +130,31 @@ pub enum LeftFade {
 /// What `PlayTransition` does to the animation base once its clip plays ([`play_transition`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Handover {
-    /// How many times the movement tree's row 0 is made the current animation (`AnimBase::SetCurrentAnimation` 0x00A5FCC0).
+    /// How many times the movement tree's row 0 is made the current animation (`AnimBase::SetCurrentAnimation`
+    /// 0x00A5FCC0).
     pub records: u32,
     /// The blend the animation that was current fades out over.
     pub left: LeftFade,
 }
 
-/// `MovementAnimController::PlayTransition` (0x00A6A300) once its clip plays (0x00A6A39A on): how the tree is handed from
-/// the animation that was current (`current`, AnimBase +0x13C) to the transition clip, by the weight (`next_weight`,
-/// `AnimBase::GetWeightById` 0x00A5F810 at 0x00A6A3A9) of the next animation (`next`, +0x140, read at 0x00A6A3A0).
+/// `MovementAnimController::PlayTransition` (0x00A6A300) once its clip plays (0x00A6A39A on): how the tree is handed
+/// from the animation that was current (`current`, AnimBase +0x13C) to the transition clip, by the weight
+/// (`next_weight`, `AnimBase::GetWeightById` 0x00A5F810 at 0x00A6A3A9) of the next animation (`next`, +0x140, read at
+/// 0x00A6A3A0).
 ///
 /// - With the next animation wholly in (over [`FULL_WEIGHT`]) row 0 is made current twice: at 0x00A6A417, whose
-///   `PlayCurrentAnimation` (0x00A5F9C0) sets the animation left to 0 at [`LEFT_ANIMATION_RATE`] (0x00A5FBA9), and in the
-///   tail at 0x00A6A744, which finds row 0 left and fades nothing (`SetWeightById` 0x00A5C840 does nothing for row 0,
-///   0x00A5C84F). Between them the tail sets the next animation to 0 over the tree's blend (0x00A6A6CE), so an animation left
-///   that is its own next one (a loop: the pause) goes out over the tree's blend.
-/// - Else row 0 is made current once, in the tail, after the next animation is set to 0 over the tree's blend: the animation
-///   left, the next one or not, goes out at [`LEFT_ANIMATION_RATE`].
-/// - With row 0 already current no animation is left (0x00A5C84F): the movement tree's own clips go out with its `Motion`
-///   weight, over the tree's blend (0x00A6A795).
+///   `PlayCurrentAnimation` (0x00A5F9C0) sets the animation left to 0 at [`LEFT_ANIMATION_RATE`] (0x00A5FBA9), and in
+///   the tail at 0x00A6A744, which finds row 0 left and fades nothing (`SetWeightById` 0x00A5C840 does nothing for row
+///   0, 0x00A5C84F). Between them the tail sets the next animation to 0 over the tree's blend (0x00A6A6CE), so an
+///   animation left that is its own next one (a loop: the pause) goes out over the tree's blend.
+/// - Else row 0 is made current once, in the tail, after the next animation is set to 0 over the tree's blend: the
+///   animation left, the next one or not, goes out at [`LEFT_ANIMATION_RATE`].
+/// - With row 0 already current no animation is left (0x00A5C84F): the movement tree's own clips go out with its
+///   `Motion` weight, over the tree's blend (0x00A6A795).
 ///
-/// Every path ends in the tail (0x00A6A6B9): the three `FindBlendCurve` (0x00A5F350) branches find no curve in the shipped
-/// game, whose `.tbi` pairs are keyed by clip file names no tree holds (DAOLib dev/ANIMATION.md, "The .tbi files").
+/// Every path ends in the tail (0x00A6A6B9): the three `FindBlendCurve` (0x00A5F350) branches find no curve in the
+/// shipped game, whose `.tbi` pairs are keyed by clip file names no tree holds (DAOLib dev/ANIMATION.md, "The .tbi
+/// files").
 pub fn play_transition(current: i32, next: i32, next_weight: f32) -> Handover {
     let full = next_weight > FULL_WEIGHT;
     let left = if current == 0 || (full && next == current) {
@@ -173,11 +183,11 @@ pub struct IdlePause {
     pub next: i32,
 }
 
-/// `MovementAnimController::EnterIdle` (0x00A6ABF0) on the animation base: where the current animation (`current`, AnimBase
-/// +0x13C) is the movement tree's row 0 (0x00A6AC25), the pause (row 1) is played by `AnimBase::SetCurrentAnimation`
-/// (0x00A5FCC0 at 0x00A6AC81) at speed 1 from its start over the tree's blend (+0x50), and then stored as the next
-/// animation too (+0x140, 0x00A6ACA8), whatever the play itself made the next one. Any other current animation (a scripted
-/// one, a cast: the `JNZ` at 0x00A6AC2C) is left with its previous and next: none.
+/// `MovementAnimController::EnterIdle` (0x00A6ABF0) on the animation base: where the current animation (`current`,
+/// AnimBase +0x13C) is the movement tree's row 0 (0x00A6AC25), the pause (row 1) is played by
+/// `AnimBase::SetCurrentAnimation` (0x00A5FCC0 at 0x00A6AC81) at speed 1 from its start over the tree's blend (+0x50),
+/// and then stored as the next animation too (+0x140, 0x00A6ACA8), whatever the play itself made the next one. Any
+/// other current animation (a scripted one, a cast: the `JNZ` at 0x00A6AC2C) is left with its previous and next: none.
 ///
 /// The rest of the function is the controller's and the tree's: the lean reset (`LeanController::Reset` 0x00A6E200 at
 /// 0x00A6AC1D, `MovementController::hard_stop` and the app's idle frames), the tree's weight to 0 over the blend (slot
@@ -198,7 +208,8 @@ pub fn turn_row(angle: f32, left: bool) -> Option<i32> {
     (angle > TURN_CLIP_ANGLE).then_some(if left { 61 } else { 59 })
 }
 
-/// The degrees a turn clip's length is made to turn by a second out of combat (`EnterTurnInPlace`, the float at 0x00B59A78).
+/// The degrees a turn clip's length is made to turn by a second out of combat (`EnterTurnInPlace`, the float at
+/// 0x00B59A78).
 const TURN_DEGREES_PER_SECOND: f32 = 120.0;
 /// The same with the anim controller's combat byte (+0x6C), the float at 0x00B59A7C.
 const COMBAT_TURN_DEGREES_PER_SECOND: f32 = 240.0;
@@ -223,8 +234,8 @@ pub fn turn_rate(length_ms: i32, angle: f32, combat: bool) -> f32 {
     if f64::from(most) < rate { most } else { rate as f32 }
 }
 
-/// A standing turn's clip as `EnterTurnInPlace` plays it: its play rate (`PlayTransition` 0x00A6A300) and the root motion's
-/// yaw scale (`RootMotion::SetYawScale` 0x00A65D10).
+/// A standing turn's clip as `EnterTurnInPlace` plays it: its play rate (`PlayTransition` 0x00A6A300) and the root
+/// motion's yaw scale (`RootMotion::SetYawScale` 0x00A65D10).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TurnClip {
     pub rate: f32,
@@ -232,11 +243,12 @@ pub struct TurnClip {
 }
 
 /// `MovementAnimController::EnterTurnInPlace` (0x00A6AFF0) for the clip found for the turn's row ([`turn_row`], then
-/// `AnimBase::GetNodeById` 0x00A5E390; none found, or 30 degrees or under, or no turn bit, is `EndTransition` 0x00A6BF70, the
-/// caller's): `angle` is `Vector3::AngleBetween` (0x004D4C90) of the anim input's facing and desired facing, `combat` the anim
-/// controller's combat byte (+0x6C). The rate is [`turn_rate`] of the clip's whole milliseconds (`GetLengthMs`); the yaw
-/// scale [`turn_yaw_scale`] of the yaw (`Quaternion::Yaw` 0x004EE310) of the clip's gob rotation at those milliseconds
-/// (`AnimClip::GetGobRotation` 0x00A38F70, the identity where it has no track).
+/// `AnimBase::GetNodeById` 0x00A5E390; none found, or 30 degrees or under, or no turn bit, is `EndTransition`
+/// 0x00A6BF70, the caller's): `angle` is `Vector3::AngleBetween` (0x004D4C90) of the anim input's facing and desired
+/// facing, `combat` the anim controller's combat byte (+0x6C). The rate is [`turn_rate`] of the clip's whole
+/// milliseconds (`GetLengthMs`); the yaw scale [`turn_yaw_scale`] of the yaw (`Quaternion::Yaw` 0x004EE310) of the
+/// clip's gob rotation at those milliseconds (`AnimClip::GetGobRotation` 0x00A38F70, the identity where it has no
+/// track).
 pub fn enter_turn_in_place(clip: &impl super::root_motion::GobClip, angle: f32, combat: bool) -> TurnClip {
     let length_ms = super::root_motion::length_ms(clip);
     let end_yaw = super::root_motion::rotation_ms(clip, length_ms).yaw();
@@ -257,18 +269,18 @@ pub fn turn_yaw_scale(angle: f32, end_yaw: f32) -> f32 {
     }
 }
 
-/// The run loops' Animations rows (the five dwords at 0x00B59A84, which the vector at 0x00C4C89C holds): a clip of one of
-/// these raising event 25 names the stop only while the run weighs at least the walk ([`takes_set_transition`]).
+/// The run loops' Animations rows (the five dwords at 0x00B59A84, which the vector at 0x00C4C89C holds): a clip of one
+/// of these raising event 25 names the stop only while the run weighs at least the walk ([`takes_set_transition`]).
 pub const RUN_LOOP_ROWS: [i32; 5] = [70, 71, 72, 66, 65];
 
-/// The walk loops' Animations rows (the eight dwords at 0x00B59A98, which the vector at 0x00C4C8AC holds): a clip of one of
-/// these raising event 25 names the stop only while the walk weighs at least the run and the forward walk at least the
-/// backward ([`takes_set_transition`]).
+/// The walk loops' Animations rows (the eight dwords at 0x00B59A98, which the vector at 0x00C4C8AC holds): a clip of
+/// one of these raising event 25 names the stop only while the walk weighs at least the run and the forward walk at
+/// least the backward ([`takes_set_transition`]).
 pub const WALK_LOOP_ROWS: [i32; 8] = [56, 79, 78, 57, 52, 55, 54, 53];
 
 /// The movement tree's weights `OnAnimEvent` (0x00A6BFA0) reads by name (`AnimBase::GetWeight` 0x00A5EFA0): `paramRun`
-/// (0x00C4C5D8), `paramWalk` (0x00C4C5F4), `paramWalkForward` (0x00C4C62C) and `paramWalkBackward` (0x00C4C610). A tree with
-/// no weights answers 0 for each.
+/// (0x00C4C5D8), `paramWalk` (0x00C4C5F4), `paramWalkForward` (0x00C4C62C) and `paramWalkBackward` (0x00C4C610). A tree
+/// with no weights answers 0 for each.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoopWeights {
     pub run: f32,
@@ -277,18 +289,18 @@ pub struct LoopWeights {
     pub backward: f32,
 }
 
-/// `MovementAnimController::OnAnimEvent` (0x00A6BFA0) case 0x19 (`MvmtSetTransition`): whether the row the event's text names
-/// (+0x1C) is stored as the stop to play next (+0x60), by the row of the clip raising it (`GetAnimId` 0x005CB780 of the
-/// event's clip name, +0x18; `raising`):
-/// - one of [`RUN_LOOP_ROWS`] (`VectorContains` 0x008663A0 at 0x00A6C0FF): only in the anim controller's mode 2 (+0x54, the
-///   loops played: `moving_mode`) and with `paramWalk` not above `paramRun` (`FCOMP` / `TEST AH, 0x41` at 0x00A6C134..0x00A6C13D:
-///   an unordered compare stores too);
-/// - else one of [`WALK_LOOP_ROWS`] (0x00A6C152): only in mode 2, with `paramRun` not above `paramWalk` (0x00A6C187..0x00A6C190)
-///   and `paramWalkBackward` not above `paramWalkForward` (0x00A6C1B8..0x00A6C1C1);
+/// `MovementAnimController::OnAnimEvent` (0x00A6BFA0) case 0x19 (`MvmtSetTransition`): whether the row the event's text
+/// names (+0x1C) is stored as the stop to play next (+0x60), by the row of the clip raising it (`GetAnimId` 0x005CB780
+/// of the event's clip name, +0x18; `raising`):
+/// - one of [`RUN_LOOP_ROWS`] (`VectorContains` 0x008663A0 at 0x00A6C0FF): only in the anim controller's mode 2 (+0x54,
+///   the loops played: `moving_mode`) and with `paramWalk` not above `paramRun` (`FCOMP` / `TEST AH, 0x41` at
+///   0x00A6C134..0x00A6C13D: an unordered compare stores too);
+/// - else one of [`WALK_LOOP_ROWS`] (0x00A6C152): only in mode 2, with `paramRun` not above `paramWalk`
+///   (0x00A6C187..0x00A6C190) and `paramWalkBackward` not above `paramWalkForward` (0x00A6C1B8..0x00A6C1C1);
 /// - any other clip's (a start's, a stop's) at once (0x00A6C1CB).
 ///
-/// The branch for row 0x37 (0x00A6C1C8..0x00A6C233: the walk dominant and the backward walk at least the forward) is not
-/// ported: 55 is in [`WALK_LOOP_ROWS`], whose test comes first, so no clip reaches it.
+/// The branch for row 0x37 (0x00A6C1C8..0x00A6C233: the walk dominant and the backward walk at least the forward) is
+/// not ported: 55 is in [`WALK_LOOP_ROWS`], whose test comes first, so no clip reaches it.
 pub fn takes_set_transition(raising: i32, moving_mode: bool, w: LoopWeights) -> bool {
     // `FCOMP` sets C0 or C3 (the `TEST AH, 0x41`) for below, equal and unordered: all but above.
     let not_above = |a: f32, b: f32| a.partial_cmp(&b) != Some(std::cmp::Ordering::Greater);
@@ -318,14 +330,15 @@ pub enum EndsIn {
     Idle,
 }
 
-/// `MovementAnimController::EndTransition` (0x00A6BF70): the mode `SetMode` (0x00A6BC40) is given as a transition ends, by
-/// the mode it ends in (+0x54, `kind`): a start (4) goes on to the loops (mode 2, 0x00A6BF8C), a stop (8) or a turn (0x10) to
-/// the pause (mode 1, 0x00A6BF82). It ends a transition whose clip has run out (`OnAnimEvent` 0x00A6BFA0, 0x00A6C035) and
-/// one with no clip to play (`PlayTransition` 0x00A6A300 at 0x00A6A390, and `EnterStart`, `EnterStop` and
-/// `EnterTurnInPlace` with no node for the row).
+/// `MovementAnimController::EndTransition` (0x00A6BF70): the mode `SetMode` (0x00A6BC40) is given as a transition ends,
+/// by the mode it ends in (+0x54, `kind`): a start (4) goes on to the loops (mode 2, 0x00A6BF8C), a stop (8) or a turn
+/// (0x10) to the pause (mode 1, 0x00A6BF82). It ends a transition whose clip has run out (`OnAnimEvent` 0x00A6BFA0,
+/// 0x00A6C035) and one with no clip to play (`PlayTransition` 0x00A6A300 at 0x00A6A390, and `EnterStart`, `EnterStop`
+/// and `EnterTurnInPlace` with no node for the row).
 ///
-/// In any other mode the function does nothing (the `JNZ` at 0x00A6BF80): that is no transition, which no [`Kind`] is, and
-/// the app calls this only for a transition. `SetMode`'s second argument is 0 on both paths; only mode 2's handler reads it.
+/// In any other mode the function does nothing (the `JNZ` at 0x00A6BF80): that is no transition, which no [`Kind`] is,
+/// and the app calls this only for a transition. `SetMode`'s second argument is 0 on both paths; only mode 2's handler
+/// reads it.
 pub fn end_transition(kind: Kind) -> EndsIn {
     match kind {
         Kind::Start => EndsIn::Motion,
@@ -355,25 +368,26 @@ pub enum NoMotion {
     /// `SetMode(1, 0)`: the pause (`OnEnterIdleMode` 0x00A6B6C0: `EnterIdle` 0x00A6ABF0 and the clip held let go,
     /// `ClearTransition` 0x00A6A2B0).
     Idle,
-    /// `SetMode(0x10, 0)`: the standing turn (`OnEnterTurnMode` 0x00A6B780, from mode 1, plays `EnterTurnInPlace` 0x00A6AFF0).
+    /// `SetMode(0x10, 0)`: the standing turn (`OnEnterTurnMode` 0x00A6B780, from mode 1, plays `EnterTurnInPlace`
+    /// 0x00A6AFF0).
     Turn,
-    /// `DeactivateWhenFaded` (0x00A69DF0, the tail jump at 0x00A6BD23): the tree's weights zeroed and the controller made
-    /// inactive once the tree has faded.
+    /// `DeactivateWhenFaded` (0x00A69DF0, the tail jump at 0x00A6BD23): the tree's weights zeroed and the controller
+    /// made inactive once the tree has faded.
     Fade,
 }
 
-/// `MovementAnimController::UpdateNoMotion` (0x00A6BCC0), by the anim controller's `mode` (+0x54) and the controller's `state`
-/// it was told (+0x13C):
+/// `MovementAnimController::UpdateNoMotion` (0x00A6BCC0), by the anim controller's `mode` (+0x54) and the controller's
+/// `state` it was told (+0x13C):
 /// - the loops (2): in state 3 the stop (0x00A6BCCB), in any other the pause (0x00A6BD76);
 /// - a start (4): the stop, unless the start clip has locked it (`start_locked`, +0x6E: its event 23 until its 24,
 ///   0x00A6BCE8);
-/// - the pause (1): out of combat (`combat`, the combat byte +0x6C), with a turn bit in the flags (`turning`, `TEST [+0x40],
-///   0xC` at 0x00A6BD08) and in state 4, the standing turn; else `DeactivateWhenFaded`;
+/// - the pause (1): out of combat (`combat`, the combat byte +0x6C), with a turn bit in the flags (`turning`, `TEST
+///   [+0x40], 0xC` at 0x00A6BD08) and in state 4, the standing turn; else `DeactivateWhenFaded`;
 /// - a stop (8) or a turn (0x10): the pause in state 0 (0x00A6BD50, 0x00A6BD6B), else nothing.
 ///
-/// Mode 8 first stops the loops once the tree's `paramMotion` weight is under 1e-6 (`AnimBase::GetWeight` 0x00A5EFA0 against
-/// the float at 0x00B59AB8, then `StopLeafClips` 0x00A69AA0), whatever the state: Paragon keeps no such weight, and the app
-/// stops the loops as the creature leaves its walk (movement/walk.rs).
+/// Mode 8 first stops the loops once the tree's `paramMotion` weight is under 1e-6 (`AnimBase::GetWeight` 0x00A5EFA0
+/// against the float at 0x00B59AB8, then `StopLeafClips` 0x00A69AA0), whatever the state: Paragon keeps no such weight,
+/// and the app stops the loops as the creature leaves its walk (movement/walk.rs).
 pub fn update_no_motion(
     mode: AnimMode,
     state: super::Motion,
@@ -394,8 +408,8 @@ pub fn update_no_motion(
     }
 }
 
-/// A transition clip under way: its kind, its anim_base row (`MovementAnimController` +0x5C) and `node`, where the app's
-/// animation graph plays it.
+/// A transition clip under way: its kind, its anim_base row (`MovementAnimController` +0x5C) and `node`, where the
+/// app's animation graph plays it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Held<N = ()> {
     pub kind: Kind,
@@ -404,13 +418,14 @@ pub struct Held<N = ()> {
 }
 
 /// The controller's fast turn (`MovementController::TurnTowardMovement` 0x00A63B20), run in every state but idle: the
-/// creature's `orientation` (its frame's +0x10) turned toward the desired facing `toward`. A zero `toward` turns nothing
-/// (0x00A63B6A..0x00A63B9C). The angle is `Angle::Wrap` (0x004EDD70, to -180 and 180) of the two's `Vector3::ToAngle`
-/// (0x004EE570) bearings' difference; at or under 1e-6 (the float at 0x00B596B8) nothing turns. Else the turn is at most dt x
-/// 180 degrees / (0.4 - 0.28 |angle| / 180) seconds ([`crate::game_modes::staging::turn_step`]), never past the angle, made by
-/// `Quaternion::FromYawPitchRoll` (0x004EE200) of it, `RotateVector` (0x004CB6D0) of the orientation and `Vector3::Normalized`
-/// (0x00451A30), which the frame keeps (0x00A63CC3..0x00A63CD1). `ms` is the frame's whole milliseconds (the frame's +0x30,
-/// `FILD` at 0x00A63C1D), made seconds by the double 0.001 (0x00AE7118) and stored as a float (0x00A63C26):
+/// creature's `orientation` (its frame's +0x10) turned toward the desired facing `toward`. A zero `toward` turns
+/// nothing (0x00A63B6A..0x00A63B9C). The angle is `Angle::Wrap` (0x004EDD70, to -180 and 180) of the two's
+/// `Vector3::ToAngle` (0x004EE570) bearings' difference; at or under 1e-6 (the float at 0x00B596B8) nothing turns. Else
+/// the turn is at most dt x 180 degrees / (0.4 - 0.28 |angle| / 180) seconds
+/// ([`crate::game_modes::staging::turn_step`]), never past the angle, made by `Quaternion::FromYawPitchRoll`
+/// (0x004EE200) of it, `RotateVector` (0x004CB6D0) of the orientation and `Vector3::Normalized` (0x00451A30), which the
+/// frame keeps (0x00A63CC3..0x00A63CD1). `ms` is the frame's whole milliseconds (the frame's +0x30, `FILD` at
+/// 0x00A63C1D), made seconds by the double 0.001 (0x00AE7118) and stored as a float (0x00A63C26):
 /// [`crate::ai::movement::ms_seconds`].
 pub fn fast_turn(orientation: Vec3, toward: Vec3, ms: i32) -> Vec3 {
     if toward == Vec3::ZERO {
@@ -426,13 +441,15 @@ pub fn fast_turn(orientation: Vec3, toward: Vec3, ms: i32) -> Vec3 {
         .normalized()
 }
 
-/// The side a transition turns to (`MovementAnimController::ComputeMoveFlags` 0x00A6A0B0, 0x00A6A0BD..0x00A6A127): to the
-/// left, bit 4, where the z of `facing` x `toward` (`Vector3::Cross` 0x00451AF0) is above 0; else to the right, bit 8.
+/// The side a transition turns to (`MovementAnimController::ComputeMoveFlags` 0x00A6A0B0, 0x00A6A0BD..0x00A6A127): to
+/// the left, bit 4, where the z of `facing` x `toward` (`Vector3::Cross` 0x00451AF0) is above 0; else to the right,
+/// bit 8.
 pub fn turns_left(facing: Vec3, toward: Vec3) -> bool {
     facing.cross(toward).z > 0.0
 }
 
-/// The anim controller's mode while a stop clip plays (`MovementAnimController` +0x54 against 8, `GetTransitionClipId` 0x00A69BA0).
+/// The anim controller's mode while a stop clip plays (`MovementAnimController` +0x54 against 8, `GetTransitionClipId`
+/// 0x00A69BA0).
 pub const ANIM_MODE_STOP: i32 = 8;
 
 /// anim_base's `pause` row: a clip id of 1 is answered as none (`GetTransitionClipId` 0x00A69BC8).
@@ -440,10 +457,10 @@ const PAUSE_CLIP_ID: i32 = 1;
 
 /// `MovementAnimController::GetTransitionClipId` (0x00A69BA0): the transition clip the controller names, 0 for none.
 /// `enabled` is the global s_startStopEnabled (0x00C1CFAC) and `strafing` the byte at +0x6F, either of which (off, set)
-/// answers none (0x00A69BA8, 0x00A69BAD). With `entering` (the stack argument, nonzero: `EnterStop` passes 1) the answer
-/// is `named`, the id the last anim event 0x19 gave (+0x60); with it 0 (`StopClipTravelLeft`, `StopTriggerGuard`) and the
-/// controller in mode 8 with a clip playing (`playing`, +0x5C, nonzero) it is that clip (0x00A69BB9, 0x00A69BBB, 0x00A69BC0). The
-/// pause becomes none (0x00A69BC8).
+/// answers none (0x00A69BA8, 0x00A69BAD). With `entering` (the stack argument, nonzero: `EnterStop` passes 1) the
+/// answer is `named`, the id the last anim event 0x19 gave (+0x60); with it 0 (`StopClipTravelLeft`,
+/// `StopTriggerGuard`) and the controller in mode 8 with a clip playing (`playing`, +0x5C, nonzero) it is that clip
+/// (0x00A69BB9, 0x00A69BBB, 0x00A69BC0). The pause becomes none (0x00A69BC8).
 pub fn get_transition_clip_id(
     enabled: bool,
     strafing: bool,
@@ -463,16 +480,17 @@ pub fn get_transition_clip_id(
     if id == PAUSE_CLIP_ID { 0 } else { id }
 }
 
-/// The travel a stop or start clip has left (`MovementController::StopClipTravelLeft` 0x00A636B0): the distance from the
-/// clip's gob translation at its playhead (`AnimClip::GetGobTranslation`; the clip's start, time 0, for the clip
-/// the anim controller names by id, `GetTransitionClipId` 0x00A69BA0, else the held clip's own time when the controller is
-/// stopping, state 3) to its end translation (the clip node's +0x20, the gob translation at its length), a 4-vector
-/// distance with w 0, so metres. `end` and `at` are those two translations; `at` is `None` where the clip has no gob track
-/// (the call fails). It is 0 when the controller has no anim controller (+0x74 0), its speed (+0xE0) is not above 0 (a
-/// stopping controller's is 0 at once, state 3), there is no clip (no id and not stopping, or none held), or the clip has no
-/// gob track. The caller picks the clip and the playhead; the controller's approach tests (ApproachGoalMoved 0x007A50F0,
-/// FollowPath 0x00A64350 through [`crate::ai::movement`]'s stop band) take this in place of 0. The speed test is `0 < speed`
-/// (0x00A636CE `FCOMP`, `TEST AH,5; JP` past on equal, under or unordered), so a NaN speed is 0 too.
+/// The travel a stop or start clip has left (`MovementController::StopClipTravelLeft` 0x00A636B0): the distance from
+/// the clip's gob translation at its playhead (`AnimClip::GetGobTranslation`; the clip's start, time 0, for the clip
+/// the anim controller names by id, `GetTransitionClipId` 0x00A69BA0, else the held clip's own time when the controller
+/// is stopping, state 3) to its end translation (the clip node's +0x20, the gob translation at its length), a 4-vector
+/// distance with w 0, so metres. `end` and `at` are those two translations; `at` is `None` where the clip has no gob
+/// track (the call fails). It is 0 when the controller has no anim controller (+0x74 0), its speed (+0xE0) is not above
+/// 0 (a stopping controller's is 0 at once, state 3), there is no clip (no id and not stopping, or none held), or the
+/// clip has no gob track. The caller picks the clip and the playhead; the controller's approach tests
+/// (ApproachGoalMoved 0x007A50F0, FollowPath 0x00A64350 through [`crate::ai::movement`]'s stop band) take this in place
+/// of 0. The speed test is `0 < speed` (0x00A636CE `FCOMP`, `TEST AH,5; JP` past on equal, under or unordered), so a
+/// NaN speed is 0 too.
 pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(Vec3, Option<Vec3>)>) -> f32 {
     if !has_anim || speed.is_nan() || speed <= 0.0 {
         return 0.0;
@@ -518,8 +536,8 @@ mod tests {
         assert!(stop_trigger_guard(Some(Vec3::new(-0.1, -0.2, -0.3))) > 0.0);
     }
 
-    /// The clip measured is `GetTransitionClipId`'s (0x00A69BA0) with argument 0 (0x00A6ACF3): the stop clip held in mode 8
-    /// (+0x5C), else the one event 25 named (+0x60); the pause is none, so the guard is 0.
+    /// The clip measured is `GetTransitionClipId`'s (0x00A69BA0) with argument 0 (0x00A6ACF3): the stop clip held in
+    /// mode 8 (+0x5C), else the one event 25 named (+0x60); the pause is none, so the guard is 0.
     #[test]
     fn stop_trigger_guard_0x00a6acf0_measures_the_clip_the_chooser_names() {
         assert_eq!(
@@ -584,8 +602,8 @@ mod tests {
         }
     }
 
-    /// 0x00A6AEBE (`TEST AH, 5` / `JP`) and 0x00A6AEDA (`TEST AH, 0x41` / `JNZ`): a NaN angle is neither under 45 nor under
-    /// 157.5, so it takes the 180-degree start, its yaw scale NaN.
+    /// 0x00A6AEBE (`TEST AH, 5` / `JP`) and 0x00A6AEDA (`TEST AH, 0x41` / `JNZ`): a NaN angle is neither under 45 nor
+    /// under 157.5, so it takes the 180-degree start, its yaw scale NaN.
     #[test]
     fn enter_start_0x00a6ae30_nan_angle_takes_the_180_degree_start() {
         let (row, yaw) = start_row(f32::NAN, false, true);
@@ -594,8 +612,8 @@ mod tests {
         assert_eq!(start_row(f32::NAN, true, false).0, 90);
     }
 
-    /// The side is the turn bit 4 (`ComputeMoveFlags` 0x00A6A0B0: z of facing x desired facing above 0), read at 0x00A6AE99;
-    /// a right turn or no turn (z 0, the move straight ahead or straight behind) adds nothing.
+    /// The side is the turn bit 4 (`ComputeMoveFlags` 0x00A6A0B0: z of facing x desired facing above 0), read at
+    /// 0x00A6AE99; a right turn or no turn (z 0, the move straight ahead or straight behind) adds nothing.
     #[test]
     fn enter_start_0x00a6ae30_side_is_the_left_turn_bit() {
         let facing = Vec3::new(0.0, 1.0, 0.0);
@@ -613,8 +631,8 @@ mod tests {
         );
     }
 
-    /// 0x00A6AE90..0x00A6AEA4: run or walk is `IsRunSpeed` (0x00A69C70) of the input's target speed (+0x138), so a walk's
-    /// pace a follower's catch-up lifts to the run speed takes the run's start, and one under the run speed less
+    /// 0x00A6AE90..0x00A6AEA4: run or walk is `IsRunSpeed` (0x00A69C70) of the input's target speed (+0x138), so a
+    /// walk's pace a follower's catch-up lifts to the run speed takes the run's start, and one under the run speed less
     /// [`crate::math::TOLERANCE`] the walk's.
     #[test]
     fn enter_start_0x00a6ae30_runs_by_the_target_speed() {
@@ -627,8 +645,8 @@ mod tests {
         assert_eq!(start(f32::NAN), 85);
     }
 
-    /// 0x00A6AF70..0x00A6AF9A: the travel shortened to the distance left only where 0 < remaining < travel; nothing or less
-    /// left, a NaN distance, or the travel or more left keeps 1 (0x00A6AE3D).
+    /// 0x00A6AF70..0x00A6AF9A: the travel shortened to the distance left only where 0 < remaining < travel; nothing or
+    /// less left, a NaN distance, or the travel or more left keeps 1 (0x00A6AE3D).
     #[test]
     fn enter_start_0x00a6ae30_shortens_the_travel_to_the_distance_left() {
         assert_eq!(start_translation_scale(1.0, 2.0), 0.5);
@@ -690,7 +708,8 @@ mod tests {
         assert_eq!(stop_row(74), Some(74));
     }
 
-    /// A clip as `EnterTurnInPlace` reads it: its length and its gob rotation (none: no rotation track), the same at any time.
+    /// A clip as `EnterTurnInPlace` reads it: its length and its gob rotation (none: no rotation track), the same at
+    /// any time.
     struct TurnFixture {
         seconds: f32,
         rotation: Option<Quat>,
@@ -736,7 +755,8 @@ mod tests {
         }
     }
 
-    /// 0x00A6B09B..0x00A6B0AD: a 0.8 s clip is made to last angle / 120 seconds: 90 degrees at 0.8 / 0.75, 180 at 0.8 / 1.5.
+    /// 0x00A6B09B..0x00A6B0AD: a 0.8 s clip is made to last angle / 120 seconds: 90 degrees at 0.8 / 0.75, 180 at 0.8 /
+    /// 1.5.
     #[test]
     fn enter_turn_in_place_0x00a6aff0_rate_makes_the_clip_last_angle_over_120() {
         let clip = turning_clip(0.8, 90.0);
@@ -855,8 +875,8 @@ mod tests {
         assert!(o.angle_between(target) < 1e-3, "{o:?}");
     }
 
-    /// 0x00A63B20: the turn is the orientation turned by `FromYawPitchRoll` and normalised (0x00451A30): it stays on the
-    /// ground and unit, whichever way it turns.
+    /// 0x00A63B20: the turn is the orientation turned by `FromYawPitchRoll` and normalised (0x00451A30): it stays on
+    /// the ground and unit, whichever way it turns.
     #[test]
     fn turn_toward_movement_0x00a63b20_keeps_the_orientation_unit_on_the_ground() {
         let ms = 2 * FIXTURE_FRAME_MS;
@@ -878,8 +898,9 @@ mod tests {
         assert_eq!(fast_turn(o, o, FIXTURE_SECOND_MS), o);
     }
 
-    /// 0x00A63C2A..0x00A63C81: the most a frame turns is dt x 180 / (0.4 - 0.28 |angle| / 180) degrees, in the angle's sign,
-    /// and an angle under that is turned whole: a quarter turn over 16 ms is 0.016 x 180 / 0.26 degrees, either way.
+    /// 0x00A63C2A..0x00A63C81: the most a frame turns is dt x 180 / (0.4 - 0.28 |angle| / 180) degrees, in the angle's
+    /// sign, and an angle under that is turned whole: a quarter turn over 16 ms is 0.016 x 180 / 0.26 degrees, either
+    /// way.
     #[test]
     fn turn_toward_movement_0x00a63b20_turns_at_most_the_frames_step_in_the_angles_sign() {
         let dt = crate::ai::movement::ms_seconds(FIXTURE_FRAME_MS);
@@ -906,8 +927,8 @@ mod tests {
         assert!((turned.to_angle() - 0.01).abs() < 1e-4, "{}", turned.to_angle());
     }
 
-    /// 0x00A63C1D..0x00A63C26: the frame's time is its whole milliseconds times 0.001, so a turn over 16 ms is the turn of
-    /// `ms_seconds(16)` seconds, and none at all over 0 ms.
+    /// 0x00A63C1D..0x00A63C26: the frame's time is its whole milliseconds times 0.001, so a turn over 16 ms is the turn
+    /// of `ms_seconds(16)` seconds, and none at all over 0 ms.
     #[test]
     fn turn_toward_movement_0x00a63b20_takes_the_frames_whole_milliseconds() {
         let target = Vec3::from_angle(90.0);
@@ -921,8 +942,8 @@ mod tests {
         assert!(fast_turn(Vec3::Y, target, 0).to_angle().abs() < 1e-6);
     }
 
-    /// `UpdateMotion` 0x00A6BD80: the start is begun again only under 250 ms played (`JGE` at 0x00A6BDC7: 250 itself is past
-    /// it), only from a target that is not a run's (0x00A6BDDC) to one that is (0x00A6BDEF).
+    /// `UpdateMotion` 0x00A6BD80: the start is begun again only under 250 ms played (`JGE` at 0x00A6BDC7: 250 itself is
+    /// past it), only from a target that is not a run's (0x00A6BDDC) to one that is (0x00A6BDEF).
     #[test]
     fn update_motion_0x00a6bd80_restarts_a_start_turned_to_a_run_in_its_first_quarter_second() {
         assert!(restarts_start(0, FIXTURE_WALK, FIXTURE_RUN, FIXTURE_RUN));
@@ -954,7 +975,8 @@ mod tests {
         assert!(restarts_start(0, 0.0, FIXTURE_RUN, FIXTURE_RUN));
     }
 
-    /// 0x00A6BD88..0x00A6BD98: only the backward bit (2) is compared; the forward, turn, strafe and height bits are not.
+    /// 0x00A6BD88..0x00A6BD98: only the backward bit (2) is compared; the forward, turn, strafe and height bits are
+    /// not.
     #[test]
     fn update_motion_0x00a6bd80_forgets_the_stop_row_on_the_backward_bit_alone() {
         let none = crate::ai::movement::MoveFlags::NONE;
@@ -998,9 +1020,9 @@ mod tests {
     /// Fixture: a one-shot animation's row.
     const FIXTURE_ONE_SHOT_ROW: i32 = 103;
 
-    /// `PlayTransition` 0x00A6A300 with the next animation over 0.999999 (0x00A6A3AE, not jumping at 0x00A6A3B9): row 0 is
-    /// made current at 0x00A6A417 and again at 0x00A6A744. The animation left, its own next one, is set to 0 by the tail over
-    /// the tree's blend (0x00A6A6CE) after the first call's fade.
+    /// `PlayTransition` 0x00A6A300 with the next animation over 0.999999 (0x00A6A3AE, not jumping at 0x00A6A3B9): row 0
+    /// is made current at 0x00A6A417 and again at 0x00A6A744. The animation left, its own next one, is set to 0 by the
+    /// tail over the tree's blend (0x00A6A6CE) after the first call's fade.
     #[test]
     fn play_transition_0x00a6a300_records_row_0_twice_with_the_next_animation_wholly_in() {
         assert_eq!(
@@ -1012,9 +1034,9 @@ mod tests {
         );
     }
 
-    /// 0x00A6A3B9 (`TEST AH, 0x41; JNZ`): a weight at the double at 0x00B596E0, under it, or NaN is not wholly in. Row 0 is
-    /// made current once, in the tail (0x00A6A744), whose `PlayCurrentAnimation` sets the animation left to 0 at 2.5
-    /// (0x00A5FBA9) after the tail's own set.
+    /// 0x00A6A3B9 (`TEST AH, 0x41; JNZ`): a weight at the double at 0x00B596E0, under it, or NaN is not wholly in. Row
+    /// 0 is made current once, in the tail (0x00A6A744), whose `PlayCurrentAnimation` sets the animation left to 0 at
+    /// 2.5 (0x00A5FBA9) after the tail's own set.
     #[test]
     fn play_transition_0x00a6a300_records_row_0_once_with_the_next_animation_not_wholly_in() {
         let once = Handover {
@@ -1036,8 +1058,8 @@ mod tests {
         assert_eq!((idle.row, idle.next), (1, 1));
     }
 
-    /// 0x00A6AC2C: with any current animation but row 0 (the pause itself, a scripted one-shot, a row below 0) the `JNZ`
-    /// skips the play and the store of the next animation.
+    /// 0x00A6AC2C: with any current animation but row 0 (the pause itself, a scripted one-shot, a row below 0) the
+    /// `JNZ` skips the play and the store of the next animation.
     #[test]
     fn enter_idle_0x00a6abf0_leaves_another_animation_playing() {
         for current in [FIXTURE_LOOP_ROW, FIXTURE_ONE_SHOT_ROW, -1, i32::MAX] {
@@ -1045,8 +1067,9 @@ mod tests {
         }
     }
 
-    /// The first `SetCurrentAnimation` (0x00A6A417) sets the animation left to 0 at 2.5 (0x00A5FBA9); the tail's set over the
-    /// tree's blend (0x00A6A6CE) is of the next animation, so an animation left that is not the next one keeps the 2.5.
+    /// The first `SetCurrentAnimation` (0x00A6A417) sets the animation left to 0 at 2.5 (0x00A5FBA9); the tail's set
+    /// over the tree's blend (0x00A6A6CE) is of the next animation, so an animation left that is not the next one keeps
+    /// the 2.5.
     #[test]
     fn play_transition_0x00a6a300_leaves_an_animation_that_is_not_the_next_one_at_its_own_rate() {
         assert_eq!(
@@ -1058,15 +1081,17 @@ mod tests {
         );
     }
 
-    /// The blend handed to `SetCurrentAnimation` is the float at 0x00B03B08, 2.5, and the weight tested the float 0.999999.
+    /// The blend handed to `SetCurrentAnimation` is the float at 0x00B03B08, 2.5, and the weight tested the float
+    /// 0.999999.
     #[test]
     fn play_transition_0x00a6a300_constants() {
         assert_eq!(LEFT_ANIMATION_RATE, 2.5);
         assert_eq!(FULL_WEIGHT, 0.999_999);
     }
 
-    /// With row 0 current no animation is left (`SetWeightById` 0x00A5C840 does nothing for row 0, 0x00A5C84F): the movement
-    /// tree's clip goes out with its `Motion` weight, over the tree's blend (0x00A6A795), whatever the next animation weighs.
+    /// With row 0 current no animation is left (`SetWeightById` 0x00A5C840 does nothing for row 0, 0x00A5C84F): the
+    /// movement tree's clip goes out with its `Motion` weight, over the tree's blend (0x00A6A795), whatever the next
+    /// animation weighs.
     #[test]
     fn play_transition_0x00a6a300_over_the_movement_tree_fades_over_the_trees_blend() {
         assert_eq!(play_transition(0, FIXTURE_LOOP_ROW, 0.0).left, LeftFade::Tree);
@@ -1131,8 +1156,8 @@ mod tests {
         }
     }
 
-    /// 55 (0x37) is a walk loop: its walk-set test (0x00A6C152) comes before the 0x37 branch, so a backward walk dominant does
-    /// not let it name the stop.
+    /// 55 (0x37) is a walk loop: its walk-set test (0x00A6C152) comes before the 0x37 branch, so a backward walk
+    /// dominant does not let it name the stop.
     #[test]
     fn on_anim_event_0x00a6bfa0_row_55_is_tested_as_a_walk_loop() {
         assert!(WALK_LOOP_ROWS.contains(&0x37));
@@ -1146,8 +1171,8 @@ mod tests {
 
     const STATES: [Motion; 4] = [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning];
 
-    /// 0x00A6BCCB..0x00A6BCDC: the loops in state 3 go to the stop (`SetMode(8, 0)`), whatever the combat byte, the turn
-    /// bits or the start's lock.
+    /// 0x00A6BCCB..0x00A6BCDC: the loops in state 3 go to the stop (`SetMode(8, 0)`), whatever the combat byte, the
+    /// turn bits or the start's lock.
     #[test]
     fn update_no_motion_0x00a6bcc0_the_loops_stop_in_state_3() {
         for (combat, turning, locked) in [(false, false, false), (true, true, true)] {
@@ -1193,8 +1218,8 @@ mod tests {
         }
     }
 
-    /// 0x00A6BD02..0x00A6BD1B: the pause goes to the standing turn (`SetMode(0x10, 0)`) out of combat, with a turn bit, in
-    /// state 4.
+    /// 0x00A6BD02..0x00A6BD1B: the pause goes to the standing turn (`SetMode(0x10, 0)`) out of combat, with a turn bit,
+    /// in state 4.
     #[test]
     fn update_no_motion_0x00a6bcc0_the_pause_turns_out_of_combat_in_state_4() {
         assert_eq!(
@@ -1209,8 +1234,8 @@ mod tests {
         );
     }
 
-    /// 0x00A6BD06, 0x00A6BD0C, 0x00A6BD15 -> 0x00A6BD23: in combat, with no turn bit, or in another state, the pause runs
-    /// `DeactivateWhenFaded`.
+    /// 0x00A6BD06, 0x00A6BD0C, 0x00A6BD15 -> 0x00A6BD23: in combat, with no turn bit, or in another state, the pause
+    /// runs `DeactivateWhenFaded`.
     #[test]
     fn update_no_motion_0x00a6bcc0_the_pause_otherwise_fades() {
         let idle = AnimMode::Idle;
@@ -1266,8 +1291,8 @@ mod tests {
         c
     }
 
-    /// `CCCreature::DropWalk` (0x006A2A20) sets state 0 under a stop or turn clip: the anim controller's next frame lets it
-    /// go for the pause; under a start not locked it drops to a stop, under a locked one it waits.
+    /// `CCCreature::DropWalk` (0x006A2A20) sets state 0 under a stop or turn clip: the anim controller's next frame
+    /// lets it go for the pause; under a start not locked it drops to a stop, under a locked one it waits.
     #[test]
     fn update_no_motion_0x00a6bcc0_a_dropped_walk_ends_the_clip_held() {
         for kind in [Kind::Stop, Kind::Turn] {
@@ -1284,8 +1309,8 @@ mod tests {
         assert_eq!(w.update_no_motion(&MoveFlags::NONE), NoMotion::Stay);
     }
 
-    /// A stop asked of the loops (`PlayerSteering::StopMoving` 0x00763810: state 3, no clip held) is mode 2 in state 3: the
-    /// stop is entered; in the pause, the tree fades. The mode is the anim controller's own, whatever the state.
+    /// A stop asked of the loops (`PlayerSteering::StopMoving` 0x00763810: state 3, no clip held) is mode 2 in state 3:
+    /// the stop is entered; in the pause, the tree fades. The mode is the anim controller's own, whatever the state.
     #[test]
     fn update_no_motion_0x00a6bcc0_reads_the_controllers_mode_and_state() {
         let mut w = MovementController::<()>::default();
@@ -1300,8 +1325,8 @@ mod tests {
         assert_eq!(holding(Kind::Turn).anim.mode().kind(), AnimMode::Transition(Kind::Turn));
     }
 
-    /// 0x00A6BD08: either turn bit of the flags (`MoveFlags::turning`, 4 or 8) is the turn the pause enters in state 4; the
-    /// height bit alone is not.
+    /// 0x00A6BD08: either turn bit of the flags (`MoveFlags::turning`, 4 or 8) is the turn the pause enters in state 4;
+    /// the height bit alone is not.
     #[test]
     fn update_no_motion_0x00a6bcc0_either_turn_bit_turns_the_pause() {
         let mut w = MovementController::<()>::default();
@@ -1324,8 +1349,8 @@ mod tests {
 mod clip_id_tests {
     use super::*;
 
-    /// `GetTransitionClipId` (0x00A69BA8, 0x00A69BAD): start/stop clips switched off, or the controller strafing, name no
-    /// clip, whatever the argument, the mode or the ids.
+    /// `GetTransitionClipId` (0x00A69BA8, 0x00A69BAD): start/stop clips switched off, or the controller strafing, name
+    /// no clip, whatever the argument, the mode or the ids.
     #[test]
     fn get_transition_clip_id_0x00a69ba0_names_none_switched_off_or_strafing() {
         for entering in [false, true] {
@@ -1335,8 +1360,8 @@ mod clip_id_tests {
         }
     }
 
-    /// `GetTransitionClipId` (0x00A69BB3 to 0x00A69BC2): `EnterStop`'s argument 1 takes the id anim event 0x19 named (+0x60),
-    /// even in mode 8 with a stop clip playing.
+    /// `GetTransitionClipId` (0x00A69BB3 to 0x00A69BC2): `EnterStop`'s argument 1 takes the id anim event 0x19 named
+    /// (+0x60), even in mode 8 with a stop clip playing.
     #[test]
     fn get_transition_clip_id_0x00a69ba0_entering_takes_the_named_id() {
         assert_eq!(get_transition_clip_id(true, false, true, ANIM_MODE_STOP, 7, 4), 4);
@@ -1344,8 +1369,8 @@ mod clip_id_tests {
         assert_eq!(get_transition_clip_id(true, false, true, ANIM_MODE_STOP, 0, 4), 4);
     }
 
-    /// `GetTransitionClipId` (0x00A69BB5-0x00A69BC0): with the argument 0, mode 8 and a clip playing (+0x5C) name that clip,
-    /// even with no id named; another mode, or nothing playing, names the id named.
+    /// `GetTransitionClipId` (0x00A69BB5-0x00A69BC0): with the argument 0, mode 8 and a clip playing (+0x5C) name that
+    /// clip, even with no id named; another mode, or nothing playing, names the id named.
     #[test]
     fn get_transition_clip_id_0x00a69ba0_travel_queries_take_the_playing_stop_clip() {
         assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 7, 4), 7);
@@ -1355,7 +1380,8 @@ mod clip_id_tests {
         assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 0, 0), 0);
     }
 
-    /// `GetTransitionClipId` (0x00A69BC5-0x00A69BCA): the pause's id is none, whether it was playing or named; only 1 is.
+    /// `GetTransitionClipId` (0x00A69BC5-0x00A69BCA): the pause's id is none, whether it was playing or named; only 1
+    /// is.
     #[test]
     fn get_transition_clip_id_0x00a69ba0_answers_the_pause_as_none() {
         assert_eq!(

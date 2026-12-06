@@ -14,11 +14,12 @@ use paragon_data::item_views::{ItemCache, gone_item_view, item_view};
 use paragon_data::tables::Tables;
 
 /// The party's per-frame quickbar step (`CCParty::UpdateMemberGuiStats` 0x0062FD60, from the explore, combat, GUI and
-/// creation modes' updates): `paragon_core::gui::quickbar::update_quickbars`, one slot of each member's bar asked `CanUseAbility` and the
-/// reasons published once a bar's cycle ends (0x0071D4A0), before the tree reads them. The interface's selected character,
-/// which the step also refreshes, is the screens' creature (the tree's), handed to the world first: each `SetSelectedChar`
-/// (0x0060C830) the tree took since the last frame, in order (`paragon_core::gui::quickbar::set_selected_char`), then the one it holds.
-/// Exclusive: the step is a rule over the whole world.
+/// creation modes' updates): `paragon_core::gui::quickbar::update_quickbars`, one slot of each member's bar asked
+/// `CanUseAbility` and the reasons published once a bar's cycle ends (0x0071D4A0), before the tree reads them. The
+/// interface's selected character, which the step also refreshes, is the screens' creature (the tree's), handed to the
+/// world first: each `SetSelectedChar` (0x0060C830) the tree took since the last frame, in order
+/// (`paragon_core::gui::quickbar::set_selected_char`), then the one it holds. Exclusive: the step is a rule over the
+/// whole world.
 pub(super) fn quickbars_update(world: &mut World) {
     use paragon_core::gui::GameMode;
 
@@ -51,8 +52,8 @@ pub(super) fn quickbars_update(world: &mut World) {
     rules::with_game(world, paragon_core::gui::quickbar::update_quickbars);
 }
 
-/// The party's selection changed (`CCParty::OnSelectionChanged` 0x00637220, which ends by resetting the screens' selected
-/// character, 0x00637430): sent by [`announce_selection_change`] from core's flag, read by [`refresh_tree`].
+/// The party's selection changed (`CCParty::OnSelectionChanged` 0x00637220, which ends by resetting the screens'
+/// selected character, 0x00637430): sent by [`announce_selection_change`] from core's flag, read by [`refresh_tree`].
 #[derive(Message)]
 pub(super) struct SelectionChanged;
 
@@ -66,8 +67,8 @@ pub(super) fn announce_selection_change(
     }
 }
 
-/// What [`refresh_tree`], which reads the rules, leaves for [`refreshed`] to write, in the same system (piped: the read and
-/// the writes run as one, in this frame).
+/// What [`refresh_tree`], which reads the rules, leaves for [`refreshed`] to write, in the same system (piped: the read
+/// and the writes run as one, in this frame).
 pub(super) struct Refreshed {
     /// The loading screen is the world map's movie (`LoadScreen::world_map`).
     world_map: bool,
@@ -159,9 +160,9 @@ pub(super) fn refresh_tree(
     {
         debug!("gui: reply icons {:?}", c.responses);
     }
-    // The loot panel's container and its canAdd: what OpenInventory opened, while it is still there.
-    // (The movie's own write of GUIInventory.ShowContainer 0 at its last close gives way when OpenInventory's message is
-    // handled, core's `Tree::handle_screen_ask`.)
+    // The loot panel's container and its canAdd: what OpenInventory opened, while it is still there. (The movie's own
+    // write of GUIInventory.ShowContainer 0 at its last close gives way when OpenInventory's message is handled, core's
+    // `Tree::handle_screen_ask`.)
     let shown = handle_message_show_container_gui_message(w);
     let shown_before = tree.container.take();
     tree.container = shown.map(|(c, can_add)| {
@@ -243,7 +244,8 @@ pub(super) fn refresh_tree(
             })
             .collect()
     } else if inventory_up || tree.full_screens.base() == Screen::Store {
-        // The inventory's and the store's backpack views are over the backpack's location alone (0x00731330, 0x007296B0).
+        // The inventory's and the store's backpack views are over the backpack's location alone (0x00731330,
+        // 0x007296B0).
         paragon_core::gui::panels::item_list::refresh(
             views(w.party_backpack(), &mut item_names),
             paragon_core::gui::panels::item_list::ItemFilter::from_key(tree.category),
@@ -254,8 +256,8 @@ pub(super) fn refresh_tree(
     } else {
         Vec::new()
     };
-    // The inventory's plot items' view (0x007313A2): the plot items' location, which no tab filters and nothing sorts but
-    // by its constructor's mode.
+    // The inventory's plot items' view (0x007313A2): the plot items' location, which no tab filters and nothing sorts
+    // but by its constructor's mode.
     tree.plot_items = if inventory_up && !fake_loot() {
         paragon_core::gui::panels::item_list::refresh(
             views(w.party_plot_items(), &mut item_names),
@@ -295,10 +297,10 @@ pub(super) fn refresh_tree(
                 ),
             }
         });
-    // GUIItemUpgrade::OnShow (0x00730280) fills the two lists, the members' stored (inactive weapon set) item ids, and Close
-    // (0x00730440) empties them; here they are made while the screen is up and dropped with it.
-    // The item upgrade's lists (upgrade.rs): the backpack in its own order, and the items of the weapon sets of each creature of the
-    // party pool, in the pool's order (`OnShow` walks CCParty +0x244), each with its owner.
+    // GUIItemUpgrade::OnShow (0x00730280) fills the two lists, the members' stored (inactive weapon set) item ids, and
+    // Close (0x00730440) empties them; here they are made while the screen is up and dropped with it. The item
+    // upgrade's lists (upgrade.rs): the backpack in its own order, and the items of the weapon sets of each creature of
+    // the party pool, in the pool's order (`OnShow` walks CCParty +0x244), each with its owner.
     tree.upgrade = tree.up(Screen::ItemUpgrade).then(|| {
         let backpack = w
             .backpack(w.party())
@@ -327,8 +329,8 @@ pub(super) fn refresh_tree(
         );
     }
     *last_container = tree.container.as_ref().map(|c| c.id);
-    // The cutscene mode's subtitle (`Cutscene.SubtitleText`, `GameModeCutscene::SetSubtitle` 0x00691FF0), while a script's
-    // cut plays.
+    // The cutscene mode's subtitle (`Cutscene.SubtitleText`, `GameModeCutscene::SetSubtitle` 0x00691FF0), while a
+    // script's cut plays.
     tree.subtitle = cutscenes
         .playing
         .as_ref()
@@ -336,7 +338,8 @@ pub(super) fn refresh_tree(
         .and_then(|_| w.conversation_state().cutscene_mode.subtitle().shown(tree.subtitles))
         .and_then(|id| talks.string(id))
         .unwrap_or_default();
-    // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws one.
+    // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws
+    // one.
     if let Ok(text) = std::env::var("PARAGON_GUI_TEXT") {
         tree.written
             .insert("GUI.TooltipText".into(), text.replace("\\r", "\r").replace("\\n", "\n"));
@@ -350,8 +353,8 @@ pub(super) fn refresh_tree(
     // Both answer blank unless commands.gda's row (table 0x5E) of the command's type has DisplayInGUI (0x749A882A,
     // 0x00744AD0, 0x00743B5A). An ability's use (type 0x19, with its data) gives its abi_base row's name (NameStrRef,
     // 0x3273F70D, else "?(" and its Label, ")") and, with an item (the command's object 1, `GetItemById`), the item's
-    // icon (`CCItem::GetIconName` 0x00743990, the +0x570 attribute) in place of the ability's Icon (0xBCDDB871); another
-    // command its row's StrRef (0x406341BE, else "?(" Label ")") and Icon.
+    // icon (`CCItem::GetIconName` 0x00743990, the +0x570 attribute) in place of the ability's Icon (0xBCDDB871);
+    // another command its row's StrRef (0x406341BE, else "?(" Label ")") and Icon.
     let shown = |c: &paragon_core::game::commands::CommandData, items: &mut ItemCache| -> (String, String) {
         let cell = |table: i32, row: i32, column: &str| install.0.worksheet_cell(table, row, column).ok();
         let number = |table, row, column: &str| cell(table, row, column).and_then(|c| c.number());
@@ -359,7 +362,8 @@ pub(super) fn refresh_tree(
         let mut icon = |item| item_view(w, &install.0, &talks, items, item).map(|item| item.icon);
         paragon_core::gui::views::command_strings(c, &number, &text, &|string| talks.string(string), &mut icon) // 0x006AE58A, 0x006AE5C0, 0x00743BC8
     };
-    // The bar `CCParty::RebuildBar` builds (0x00635B60), called at 0x0063623B by `SetPartyLeader` and at 0x006373B5 by `OnSelectionChanged`.
+    // The bar `CCParty::RebuildBar` builds (0x00635B60), called at 0x0063623B by `SetPartyLeader` and at 0x006373B5 by
+    // `OnSelectionChanged`.
     let bar = paragon_core::game::party::party_bar::party_bar(w); // 0x0063623B, 0x006373B5
     let ids = bar.members.clone();
     let data = crate::scripting::install_data::InstallData::new(&install.0, Some(&talks));
@@ -391,9 +395,9 @@ pub(super) fn refresh_tree(
         } else {
             Default::default()
         };
-        // CCCreature 0x006ACBC0, which GuiExternal::CanLevelUpFromCharacterSheet 0x00713FE0 answers: attribute, skill or
-        // talent points, or a specialisation point with a specialisation open (#302). The achievements it asks are the
-        // script world's, seeded from the player's profile at the world's start (scripting.rs `seed_achievements`).
+        // CCCreature 0x006ACBC0, which GuiExternal::CanLevelUpFromCharacterSheet 0x00713FE0 answers: attribute, skill
+        // or talent points, or a specialisation point with a specialisation open (#302). The achievements it asks are
+        // the script world's, seeded from the player's profile at the world's start (scripting.rs `seed_achievements`).
         let can_level_up = paragon_core::world::properties::can_level_up(w, &data, id);
         let layout = paragon_core::game::items::can_use::equipment_layout(&data, &o.tag); // 0x006A3EB0, called at 0x006AC064
         let orders = w.orders(id)?;
@@ -422,15 +426,17 @@ pub(super) fn refresh_tree(
                 })
                 .clone(),
             gender: paragon_core::world::creature::appearance::gender(Some(c)),
-            // `[[+0xC60]] == 1` (CCCombatData's state) as the floaty layer reads `IsInCombat` (floaty.rs): `combat_state` 1.
-            // The token `InCombat` is the attribute at +0x624 (`CCCreature::InitMembers` 0x006B4DB4, named at 0x006B5297), which `SetCombatState`
-            // (0x006AE0A0) sets to `state == 1` (0x006AE0D7 to 0x006AE0E9) with the state's own write.
+            // `[[+0xC60]] == 1` (CCCombatData's state) as the floaty layer reads `IsInCombat` (floaty.rs):
+            // `combat_state` 1. The token `InCombat` is the attribute at +0x624 (`CCCreature::InitMembers` 0x006B4DB4,
+            // named at 0x006B5297), which `SetCombatState` (0x006AE0A0) sets to `state == 1` (0x006AE0D7 to 0x006AE0E9)
+            // with the state's own write.
             in_combat: c.combat.is_in_combat(),
             ability_upkeep_cost: c.ability_upkeep_cost,
             equipment_locked: !c.gear.can_change_equipment,
             equipment_layout: layout.layout,
             can_switch_weapon_sets: layout.can_switch_weapon_sets,
-            // The party data's attribute `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0) reads, which `CCParty::Add` writes.
+            // The party data's attribute `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0) reads, which `CCParty::Add`
+            // writes.
             auto_level: w.interface().auto_level_up_of(id) != 0,
             can_level_up,
             portrait_level_up: w.interface().can_level_up.contains(&id),
@@ -459,8 +465,8 @@ pub(super) fn refresh_tree(
                 &data,
                 w.property(id, 27, paragon_core::world::properties::PropertyValue::Base) as i32,
             ),
-            // `Stats.ClassName`: the class's name, cla_ (table 3) NameStrRef of the class (property 27, its total) in the
-            // talk table, set by CCCreatureStats's producer (0x0071E300) when the class changes (0x00719FC0).
+            // `Stats.ClassName`: the class's name, cla_ (table 3) NameStrRef of the class (property 27, its total) in
+            // the talk table, set by CCCreatureStats's producer (0x0071E300) when the class changes (0x00719FC0).
             class_name: class_names
                 .entry(w.property(id, 27, paragon_core::world::properties::PropertyValue::Total) as i32)
                 .or_insert_with_key(|class| {
@@ -476,8 +482,9 @@ pub(super) fn refresh_tree(
         })
     };
     tree.members = ids.iter().filter_map(|&id| view(id)).collect();
-    // The party's pool (+0x244), `Party.PoolMembers`, each a creature's view (a member of the bar's is the one just made),
-    // and the bar's summons (+0x100, `Party.Summons`), a slot each, as the bar's rebuild stores them (0x00635F2E).
+    // The party's pool (+0x244), `Party.PoolMembers`, each a creature's view (a member of the bar's is the one just
+    // made), and the bar's summons (+0x100, `Party.Summons`), a slot each, as the bar's rebuild stores them
+    // (0x00635F2E).
     let pool: Vec<Member> = paragon_core::game::party::membership::pool(w)
         .into_iter()
         .filter_map(|id| tree.members.iter().find(|m| m.id == id).cloned().or_else(|| view(id)))
@@ -486,10 +493,11 @@ pub(super) fn refresh_tree(
     tree.summons = bar.summon_slots().map(&mut view);
     tree.selectable_members = bar.selectable;
     tree.selected_count = bar.selected;
-    // The creature the creation screen works on, which StartCharGen publishes as `CharGenCreature` (0x0066B0E0, its +0x18
-    // under that token; DAOLib dev/CHARGEN.md, "The creature"): the hero, whom each of the screen's events changes at once.
-    // Its tokens are a creature's own, read live, so the pages read the points the scripts left (`Attributes.34`, `35`,
-    // `36`) and the attributes as each assignment changes them (AttributeAdjuster observes `Attributes.<n>.Total`).
+    // The creature the creation screen works on, which StartCharGen publishes as `CharGenCreature` (0x0066B0E0, its
+    // +0x18 under that token; DAOLib dev/CHARGEN.md, "The creature"): the hero, whom each of the screen's events
+    // changes at once. Its tokens are a creature's own, read live, so the pages read the points the scripts left
+    // (`Attributes.34`, `35`, `36`) and the attributes as each assignment changes them (AttributeAdjuster observes
+    // `Attributes.<n>.Total`).
     tree.chargen_creature = if tree.front_end == 1 { view(w.hero()) } else { None };
     let module_name = paragon_core::gui::system::gui_external_get_current_module_name(w);
     if tree.module_name != module_name {
@@ -513,9 +521,9 @@ pub(super) fn refresh_tree(
     };
     // The GUI elements a tutorial's script marked (`HighlightGuiElement`), the movies' `GUI.GuiHighlights`.
     tree.gui_highlights = w.interface().gui_highlights;
-    // `GuiFSCommand::GetObjectNameByID` (0x007160B0) answers any object's name (`GetObjectById`, its +0xD4 attribute): the movie asks
-    // for the pool's, the tactics screen's per-follower targets and conditions, and for the objects a row's TargetID and
-    // ConditionID name, which a follower that left the pool may still be.
+    // `GuiFSCommand::GetObjectNameByID` (0x007160B0) answers any object's name (`GetObjectById`, its +0xD4 attribute):
+    // the movie asks for the pool's, the tactics screen's per-follower targets and conditions, and for the objects a
+    // row's TargetID and ConditionID name, which a follower that left the pool may still be.
     tree.object_names = tree.pool_members.iter().map(|m| (m.id, m.name.clone())).collect();
     for member in paragon_core::game::party::membership::pool(w) {
         let rows = paragon_core::ai::tactics::party_tactics::PartyTactics::of(w, member).map_or(&[][..], |t| t.rows());
@@ -540,11 +548,11 @@ pub(super) fn refresh_tree(
     tree.map_zoom = w.interface().map_zoom;
     tree.legend_visible = w.interface().legend_visible;
     tree.sort = w.party_state().backpack_sort;
-    // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but for the
-    // screens' arrows): its current bar's slots, as the party data's QuickSlots list is rebuilt from the
-    // bar (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's
-    // ability row read once. An item slot shows its item (0x0062D760: SourceItem, its tag, name and template, and the item's
-    // own icon in place of the ability's).
+    // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but
+    // for the screens' arrows): its current bar's slots, as the party data's QuickSlots list is rebuilt from the bar
+    // (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's
+    // ability row read once. An item slot shows its item (0x0062D760: SourceItem, its tag, name and template, and the
+    // item's own icon in place of the ability's).
     let mut slots = vec![Slot::default(); paragon_core::gui::quickbar::QUICKSLOTS as usize];
     if let Some(bar) = w.interface().quickbars.get(&selected_id) {
         for (&(b, n), record) in &bar.slots {
@@ -575,10 +583,10 @@ pub(super) fn refresh_tree(
         }
     }
     // How much of its cooldown an ability instance has left: its own timer's fraction left as the timer holds it (the
-    // entry's +0x34, which the instance's `CooldownPercentage` is bound to, AbilityInstance.cpp:99). The timer is the one of
-    // the instance's ability and item tag (`AddAbility` binds `FindOrCreate(ability, tag)`; `CooldownManager::Find`
-    // 0x0071C250 matches the ability exactly and the tag without case), so two instances of one ability from items of
-    // different tags each show their own; an instance with no timer shows 0.
+    // entry's +0x34, which the instance's `CooldownPercentage` is bound to, AbilityInstance.cpp:99). The timer is the
+    // one of the instance's ability and item tag (`AddAbility` binds `FindOrCreate(ability, tag)`;
+    // `CooldownManager::Find` 0x0071C250 matches the ability exactly and the tag without case), so two instances of one
+    // ability from items of different tags each show their own; an instance with no timer shows 0.
     let cooling = |ability: i32, tag: &str| -> f32 {
         w.abilities(selected_id).map_or(0.0, |o| {
             o.cooldowns()
@@ -611,7 +619,8 @@ pub(super) fn refresh_tree(
             slot.cooling = cooling(slot.ability, &tag);
             slot.pending = slot.ability != 0 && pending(slot.ability, &tag);
             // The slot's ability instance's IsError and Error, as the quickbar's step last published them
-            // (`PublishQuickslotReasons` 0x0071D2B0 through `SetInstanceError` 0x0062AFD0: IsError is Error other than -1).
+            // (`PublishQuickslotReasons` 0x0071D2B0 through `SetInstanceError` 0x0062AFD0: IsError is Error other than
+            // -1).
             let error = w
                 .interface()
                 .quickbars
@@ -631,8 +640,9 @@ pub(super) fn refresh_tree(
             slot
         })
         .collect();
-    // GUIInventory's backpack view's entries' `AbilityInstance` (`Refresh` 0x007FB9CB): the selected character's instance
-    // (`GetAbilityGuiInfo` 0x00719A70) for each entry's ability and tag, read as the quickbar's slots read theirs.
+    // GUIInventory's backpack view's entries' `AbilityInstance` (`Refresh` 0x007FB9CB): the selected character's
+    // instance (`GetAbilityGuiInfo` 0x00719A70) for each entry's ability and tag, read as the quickbar's slots read
+    // theirs.
     let instances = tree
         .backpack_items
         .iter()
@@ -668,7 +678,8 @@ pub(super) fn refresh_tree(
         })
         .collect();
     tree.backpack_instances = instances;
-    // `Refresh`'s write back (0x007FB8CF): an entry newly acquired through an item folded into it makes its own item so.
+    // `Refresh`'s write back (0x007FB8CF): an entry newly acquired through an item folded into it makes its own item
+    // so.
     let marked: Vec<paragon_core::gui::tree::ItemView> = tree
         .backpack_items
         .iter()
@@ -685,8 +696,8 @@ pub(super) fn refresh_tree(
     }
 }
 
-/// [`refresh_tree`]'s writes: the loading screen told whether it is the world map's movie and that its movie closed, and the
-/// entries shown newly acquired kept for the write-back.
+/// [`refresh_tree`]'s writes: the loading screen told whether it is the world map's movie and that its movie closed,
+/// and the entries shown newly acquired kept for the write-back.
 pub(super) fn refreshed(
     In(refreshed): In<Refreshed>,
     mut load_screen: ResMut<crate::ui::loadscreen::LoadScreen>,
@@ -701,9 +712,9 @@ pub(super) fn refreshed(
     }
 }
 
-/// `Refresh`'s write-back (0x007FB8CF, core's [`NewlyAcquiredShown`]): the items [`refresh_tree`] showed newly acquired made
-/// so in the world, right after the refresh that read them. A frame with none leaves the world unchanged. Exclusive: the
-/// write-back changes the rules' objects.
+/// `Refresh`'s write-back (0x007FB8CF, core's [`NewlyAcquiredShown`]): the items [`refresh_tree`] showed newly acquired
+/// made so in the world, right after the refresh that read them. A frame with none leaves the world unchanged.
+/// Exclusive: the write-back changes the rules' objects.
 pub(super) fn write_back_newly_acquired(world: &mut World) {
     if !rules::has_rules(world)
         || world
@@ -739,7 +750,8 @@ fn ability_slot(install: &daolib_sys::Index, talks: &Talks, ability: i32) -> Slo
             columns.insert(column, n);
         }
     }
-    // `AbilityTemplate` is the slot's GUI record (`GuiAbilityRecords::Find` 0x0062C730), whose UseType is held to 1 to 4.
+    // `AbilityTemplate` is the slot's GUI record (`GuiAbilityRecords::Find` 0x0062C730), whose UseType is held to 1
+    // to 4.
     let data = crate::scripting::install_data::InstallData::new(install, None);
     if let Some(use_type) = paragon_core::game::combat::gui_ability_record_use_type(&data, ability) {
         columns.insert("UseType", use_type as f32);

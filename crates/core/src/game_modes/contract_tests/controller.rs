@@ -280,7 +280,8 @@ fn a_refused_conversation_under_a_panel_leaves_the_panel() {
 }
 
 /// While a conversation, a cut, a movie, the party picker or a saved game's load is not finished, the controller shall
-/// never take a request. [TakeRequest 0x00640C60; IsFinished: 0x00561A60, 0x006922D0, 0x006DC3A0, 0x0076AAB0, 0x006C51E0]
+/// never take a request. [TakeRequest 0x00640C60; IsFinished: 0x00561A60, 0x006922D0, 0x006DC3A0, 0x0076AAB0,
+/// 0x006C51E0]
 #[test]
 fn an_unfinished_holding_mode_takes_no_request() {
     for start in [
@@ -361,8 +362,8 @@ struct Cleared {
 }
 
 /// When the front end, or a load that is not a save, is entered, the controller shall immediately discard every queued
-/// request; any other mode shall keep them. [SwitchMode 0x00641D30: ClearRequests at 0x00641EAB, the tests at 0x00641EA0
-/// and 0x00641EA7]
+/// request; any other mode shall keep them. [SwitchMode 0x00641D30: ClearRequests at 0x00641EAB, the tests at
+/// 0x00641EA0 and 0x00641EA7]
 #[test]
 fn entering_the_front_end_or_a_load_discards_the_queue() {
     use crate::save::ask::{SaveAsked, SaveKind};
@@ -409,8 +410,8 @@ fn a_data_modes_request_with_no_data_is_dropped_and_ends_the_take() {
 
 /// If the start menu is asked for with no data, as a script's SetGameMode(GM_PREGAME) asks for it, then the controller
 /// shall drop the request at the next update and stay in the mode; asked with its data, as ReturnToStartMenu asks, it
-/// shall enter the start menu at the next update. [GameModePregame slot 9 `Stub::ReturnTrue`; TakeRequest 0x00640C60: the
-/// return 0 after slot 0x24; ScriptCommand::SETGAMEMODE 0x0065E4E0 `SetGameMode(mode, 0, 0)`; ReturnToStartMenu
+/// shall enter the start menu at the next update. [GameModePregame slot 9 `Stub::ReturnTrue`; TakeRequest 0x00640C60:
+/// the return 0 after slot 0x24; ScriptCommand::SETGAMEMODE 0x0065E4E0 `SetGameMode(mode, 0, 0)`; ReturnToStartMenu
 /// 0x005DD310 at 0x005DD51F]
 #[test]
 fn the_start_menu_asked_without_its_data_is_dropped() {
@@ -473,9 +474,9 @@ struct Second {
     base: (GameMode, bool),
 }
 
-/// When the mode left gives way to its base request and its leave files a request, the controller shall enter the leave's
-/// oldest request in that same switch. [SwitchMode 0x00641D30: the second TakeRequest at 0x00641DE9, the force at
-/// 0x00641EB7]
+/// When the mode left gives way to its base request and its leave files a request, the controller shall enter the
+/// leave's oldest request in that same switch. [SwitchMode 0x00641D30: the second TakeRequest at 0x00641DE9, the force
+/// at 0x00641EB7]
 #[test]
 fn a_request_the_leave_files_replaces_the_base_request_in_the_same_switch() {
     use GameMode::*;

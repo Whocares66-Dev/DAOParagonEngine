@@ -11,10 +11,10 @@ use paragon_core::rendering::emitter::splats::{SplatRecord, fill_splats};
 use paragon_core::rendering::splat_object_vertex_pool::splat_object_vertex_pool;
 
 /// An emitter's splats into their mesh (`FillSplats` 0x00540090, `SetSlotColour` 0x00562C90): a slot of the vertex pool
-/// to each live splat, its uvs and triangles as the pool lays them out ([`splat_object_vertex_pool`] 0x00562760), the frame
-/// the record's, the colour [`fill_splats`]' bytes (out of 255, as the vertex's D3DCOLOR is read). With no splats, or an
-/// age map that colours none, nothing is drawn.
-/// Written over the mesh's own buffer while the splats keep their count (`render::dynamic_mesh`, #400).
+/// to each live splat, its uvs and triangles as the pool lays them out ([`splat_object_vertex_pool`] 0x00562760), the
+/// frame the record's, the colour [`fill_splats`]' bytes (out of 255, as the vertex's D3DCOLOR is read). With no
+/// splats, or an age map that colours none, nothing is drawn. Written over the mesh's own buffer while the splats keep
+/// their count (`render::dynamic_mesh`, #400).
 pub(crate) fn draw_splats(
     records: &[SplatRecord],
     colour_multiplier: [f32; 4],
@@ -177,8 +177,8 @@ mod tests {
         *world.get::<Visibility>(entity).unwrap()
     }
 
-    /// FillSplats 0x005400AF, 0x00540173: with no live splat, or an age map with no keys, nothing is filled, and the mesh is
-    /// not drawn; a live splat with keys is.
+    /// FillSplats 0x005400AF, 0x00540173: with no live splat, or an age map with no keys, nothing is filled, and the
+    /// mesh is not drawn; a live splat with keys is.
     #[test]
     fn nothing_is_drawn_with_no_splat_or_no_age_keys() {
         let keyed = splat_emitter(vec![key(0.0, [1.0; 4])]);
@@ -199,7 +199,8 @@ mod tests {
         f32::from(n) / 255.0
     }
 
-    /// FillSplats 0x00540090: the vertex's colour is the splat's bytes (0.5, 0.25, 0.75 cut to 127, 63, 191) out of 255.
+    /// FillSplats 0x00540090: the vertex's colour is the splat's bytes (0.5, 0.25, 0.75 cut to 127, 63, 191) out
+    /// of 255.
     #[test]
     fn a_vertex_keeps_its_splats_red_green_and_blue() {
         let emitter = splat_emitter(vec![key(0.0, [0.5, 0.25, 0.75, 1.0])]);

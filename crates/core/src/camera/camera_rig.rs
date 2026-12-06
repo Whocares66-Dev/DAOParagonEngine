@@ -2373,8 +2373,8 @@ mod tests {
         }
     }
 
-    /// `SetPosition` (0x006C45F0) run on through the blend: no seconds set the place at once, a move to where it already
-    /// is blends nothing, and a move with seconds blends linearly (ease 0) to land exactly on its target.
+    /// `SetPosition` (0x006C45F0) run on through the blend: no seconds set the place at once, a move to where it
+    /// already is blends nothing, and a move with seconds blends linearly (ease 0) to land exactly on its target.
     #[test]
     fn a_position_with_no_seconds_is_set_at_once_and_one_with_seconds_blends() {
         let mut rig = CameraRig::default();

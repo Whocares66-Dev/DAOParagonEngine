@@ -1,8 +1,8 @@
 //! A placeable as a container: what it holds (`IsInventoryEmpty` 0x006A4500), an item arriving (`OnItemAdded`
-//! 0x0074BE00), being emptied (`HandleEmptiedContainer` 0x0074E710), its interactive marker (`ShouldShowInteractiveEffect`
-//! 0x0074E940 behind `SetObjectInteractive` 0x0069BA70), its open sound (`PlayOpenContainerSound` 0x0074C2B0), a body
-//! bag (`SetIsBodyBag` 0x0074BD70) and a trap's projectile taken from what it holds (`OnAnimEventProjectileLoad`
-//! 0x00751410).
+//! 0x0074BE00), being emptied (`HandleEmptiedContainer` 0x0074E710), its interactive marker
+//! (`ShouldShowInteractiveEffect` 0x0074E940 behind `SetObjectInteractive` 0x0069BA70), its open sound
+//! (`PlayOpenContainerSound` 0x0074C2B0), a body bag (`SetIsBodyBag` 0x0074BD70) and a trap's projectile taken from
+//! what it holds (`OnAnimEventProjectileLoad` 0x00751410).
 
 use super::*;
 use crate::scripting::commands::names::{
@@ -275,8 +275,8 @@ fn an_opened_container_plays_its_types_open_sound() {
     );
 }
 
-/// When SetIsBodyBag(flag) is called, the placeable shall immediately keep the flag as given and be hidden at once for a
-/// flag set and shown at once for 0, with no fade. [CCPlaceable::SetIsBodyBag 0x0074BD70: 0x0074BD7E, 0x0074BD87,
+/// When SetIsBodyBag(flag) is called, the placeable shall immediately keep the flag as given and be hidden at once for
+/// a flag set and shown at once for 0, with no fade. [CCPlaceable::SetIsBodyBag 0x0074BD70: 0x0074BD7E, 0x0074BD87,
 /// 0x0074BD8C, 0x0074BD99, 0x0074BDA2, 0x0074BDA7; SetVisibilityImmediate 0x00695C20, 0x00695C53]
 #[test]
 fn a_body_bags_flag_hides_it_at_once_and_its_clearing_shows_it() {

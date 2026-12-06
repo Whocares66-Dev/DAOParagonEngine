@@ -1,5 +1,6 @@
-//! The views the interface's data tree holds (issue #19; moved from the app's tree.rs, #392): a creature of the party, an item,
-//! a quest, a save, a store, as the movies read them. Plain data, and the text each answers for a path below it.
+//! The views the interface's data tree holds (issue #19; moved from the app's tree.rs, #392): a creature of the party,
+//! an item, a quest, a save, a store, as the movies read them. Plain data, and the text each answers for a path below
+//! it.
 
 use std::collections::HashMap;
 
@@ -16,15 +17,17 @@ pub struct Member {
     pub tag: String,
     /// The `Portrait` token: the name of its picture, once there is one.
     pub portrait: Option<String>,
-    /// `PortraitProperties.PortraitTint`: the backdrop the ring shows behind the picture, its portraits row's, which the
-    /// record takes from the table when its renderer is made (0x007F3740); the hero's is the constant 1, the table skipped for its tag
-    /// (`JZ` at 0x007F379B), until the appearance page's Background slider writes it (`SetPortraitBackground` 0x007FF450).
+    /// `PortraitProperties.PortraitTint`: the backdrop the ring shows behind the picture, its portraits row's, which
+    /// the record takes from the table when its renderer is made (0x007F3740); the hero's is the constant 1, the table
+    /// skipped for its tag (`JZ` at 0x007F379B), until the appearance page's Background slider writes it
+    /// (`SetPortraitBackground` 0x007FF450).
     pub portrait_tint: i32,
     /// Property (the attribute's number) to (current, total); the depletable ones have a current, the others read -1.
     pub attributes: HashMap<i32, (f32, f32)>,
     /// Property to (base, modifier): what `Attributes.N.Base` and `.Modifier` read.
     pub bases: HashMap<i32, (f32, f32)>,
-    /// Whether the quickbar's lock keeps it from items with an ability ([`crate::game::items::can_use::quickbar_locked_out`]).
+    /// Whether the quickbar's lock keeps it from items with an ability
+    /// ([`crate::game::items::can_use::quickbar_locked_out`]).
     pub quickbar_locked_out: bool,
     pub class_has_mana: bool,
     /// `Stats.ClassName`: the class's name in the talk table.
@@ -33,15 +36,16 @@ pub struct Member {
     pub race: i32,
     /// `Stats.RaceName`: the race's name as `CCCreatureStats::SetRacialType` (0x00719EB0) sets it when the race is set.
     pub race_name: String,
-    /// Its gender, as `GetGender` answers it (`CCCreature::GetGender` 0x006A3650: the appearance record's byte +0x50; 2 female).
+    /// Its gender, as `GetGender` answers it (`CCCreature::GetGender` 0x006A3650: the appearance record's byte +0x50; 2
+    /// female).
     pub gender: i32,
     /// Whether the creature is in combat (`InCombat`), and its auto level-up switch (`Stats.AutoLevelUp`).
     pub in_combat: bool,
     /// `AbilityUpkeepCost` (creature+0x754): minus the reserve of the sustained abilities, which the bar draws.
     pub ability_upkeep_cost: f32,
-    /// `SetCanChangeEquipment(FALSE)` (creature +0x5F4, the attribute `CanChangeEquipment` that `CCCreature::InitMembers` 0x006B4DB4 files
-    /// under the creature's token, which the save writer stores as SavegameCreatureCanChangeEquipment): the paperdoll and the
-    /// inventory lock their slots.
+    /// `SetCanChangeEquipment(FALSE)` (creature +0x5F4, the attribute `CanChangeEquipment` that
+    /// `CCCreature::InitMembers` 0x006B4DB4 files under the creature's token, which the save writer stores as
+    /// SavegameCreatureCanChangeEquipment): the paperdoll and the inventory lock their slots.
     pub equipment_locked: bool,
     /// The `EquipmentLayout` token (creature +0x634, `CCCreature::LoadEquipmentLayout` 0x006A3EB0's `Layout`).
     pub equipment_layout: u32,
@@ -51,7 +55,8 @@ pub struct Member {
     pub auto_level: bool,
     /// Whether it can level up from its sheet (`CanLevelUpFromCharacterSheet`).
     pub can_level_up: bool,
-    /// The creature's stored level-up flag (+0xB84, `UpdateCanLevelUp` 0x006ACA10), the party bar's `PortraitLevelUp` mark.
+    /// The creature's stored level-up flag (+0xB84, `UpdateCanLevelUp` 0x006ACA10), the party bar's `PortraitLevelUp`
+    /// mark.
     pub portrait_level_up: bool,
     /// The slot to item map of what it wears in its active weapon set, and which set that is.
     pub equipment: HashMap<i32, ItemView>,
@@ -71,10 +76,10 @@ pub struct Member {
 }
 
 /// One of a creature's effect icons (`EffectDisplayEntry`, filled by `SyncFromEffect` 0x006A4360): `AbilityID` and
-/// `IsConsideredHostile`, which the effect bar reads (the movie's own `GetValue`s), and the entry's `RemainingPercent` and
-/// `RemainingTime`: `(duration - elapsed) / duration` (0 for a duration of 0, a permanent effect, and so for a sustained
-/// ability's icon) and the milliseconds left (`SyncFromEffect` 0x006A4360, which `GameModeExplore::Update` 0x00712F90 runs
-/// on the controlled creature every frame through `CCCreature::UpdateAbilityEffectStatus` 0x006BCF50).
+/// `IsConsideredHostile`, which the effect bar reads (the movie's own `GetValue`s), and the entry's `RemainingPercent`
+/// and `RemainingTime`: `(duration - elapsed) / duration` (0 for a duration of 0, a permanent effect, and so for a
+/// sustained ability's icon) and the milliseconds left (`SyncFromEffect` 0x006A4360, which `GameModeExplore::Update`
+/// 0x00712F90 runs on the controlled creature every frame through `CCCreature::UpdateAbilityEffectStatus` 0x006BCF50).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EffectIcon {
     pub ability: i32,
@@ -83,12 +88,12 @@ pub struct EffectIcon {
     pub remaining_ms: i32,
 }
 
-/// What `CCCreature::RefreshEffectList` (0x006B9470) lists for a creature: the effects `EffectsHolder::GetAbilityEffects`
-/// (0x00A64FA0) collects, one icon per ability, in the holder's order. A matcher rejects an effect when its test equals
-/// the matcher's flag (`CGameEffect::MatchesAll` 0x00A64770): an ability of 0, a duration type of INSTANT (1), a type of 4
-/// (visual), 6 or 10; and `EffectsHolder::CollectEffects` (0x00A64D80) adds a duration type of 5 (innate) or 6 (death) and
-/// an invalid effect. An icon's hostility is the effects table's `BConsiderHostile` at the effect's type
-/// (`CGameEffect::ConsidersHostile` 0x00A653B0, table 0x88).
+/// What `CCCreature::RefreshEffectList` (0x006B9470) lists for a creature: the effects
+/// `EffectsHolder::GetAbilityEffects` (0x00A64FA0) collects, one icon per ability, in the holder's order. A matcher
+/// rejects an effect when its test equals the matcher's flag (`CGameEffect::MatchesAll` 0x00A64770): an ability of 0, a
+/// duration type of INSTANT (1), a type of 4 (visual), 6 or 10; and `EffectsHolder::CollectEffects` (0x00A64D80) adds a
+/// duration type of 5 (innate) or 6 (death) and an invalid effect. An icon's hostility is the effects table's
+/// `BConsiderHostile` at the effect's type (`CGameEffect::ConsidersHostile` 0x00A653B0, table 0x88).
 pub fn effect_icons<'a>(
     effects: impl IntoIterator<Item = &'a EffectData>,
     hostile_type: impl Fn(i32) -> bool,
@@ -129,13 +134,13 @@ pub struct Slot {
     pub columns: HashMap<&'static str, f32>,
     /// What is left of its cooldown, 0 ready and (0,1] cooling (`CooldownPercentage`).
     pub cooling: f32,
-    /// The engine's "cannot use now" (the disabled overlay) and its reason, a string reference (0 for none): the one rule
-    /// the commands' checks run too (`crate::gui::quickbar::quickslot_usable`; DAOLib dev/ABILITIES.md, "Why an ability is
-    /// greyed").
+    /// The engine's "cannot use now" (the disabled overlay) and its reason, a string reference (0 for none): the one
+    /// rule the commands' checks run too (`crate::gui::quickbar::quickslot_usable`; DAOLib dev/ABILITIES.md, "Why an
+    /// ability is greyed").
     pub unusable: bool,
     pub error: i32,
-    /// The ability instance's Status (`SetAbilityGuiAttribute` 0x00719A40): 1 for a sustained ability switched on, which
-    /// the slot's ActiveHighlight shows.
+    /// The ability instance's Status (`SetAbilityGuiAttribute` 0x00719A40): 1 for a sustained ability switched on,
+    /// which the slot's ActiveHighlight shows.
     pub status: i32,
     /// The ability instance's PendingActivation (+0x168): a use of it is queued or under way and it could be used now
     /// (`crate::gui::quickbar::refresh_queued_abilities`), which the slot's pending highlight shows.
@@ -146,8 +151,8 @@ pub struct Slot {
     pub ref_template: String,
 }
 
-/// The conversation shown, as the movie reads it (`Conversation.*`): the NPC line, the replies with their icons, whether the
-/// replies are offered yet.
+/// The conversation shown, as the movie reads it (`Conversation.*`): the NPC line, the replies with their icons,
+/// whether the replies are offered yet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConversationView {
     pub line: String,
@@ -163,8 +168,9 @@ pub struct ConversationView {
     pub slideshow: bool,
 }
 
-/// An item as the inventory movie reads it (`<token>.ID`, `.Name`, `.Icon`, ...): what `GetItemAttributes` (0x007141F0) reads of the item through its getters, `GetDescription` (0x007141A0, the +0x51C text), `GetIconName` (0x00743990, the +0x570 string) and
-/// `GetRuneSlotMask` (0x007532D0, +0x4D8).
+/// An item as the inventory movie reads it (`<token>.ID`, `.Name`, `.Icon`, ...): what `GetItemAttributes` (0x007141F0)
+/// reads of the item through its getters, `GetDescription` (0x007141A0, the +0x51C text), `GetIconName` (0x00743990,
+/// the +0x570 string) and `GetRuneSlotMask` (0x007532D0, +0x4D8).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemView {
     pub id: u32,
@@ -184,8 +190,8 @@ pub struct ItemView {
     pub material: i32,
     /// Its `MaterialProgression` (item +0x50C, registered by `CCItem::RegisterDataTree` 0x007546F0 at 0x00754914).
     pub material_progress: i32,
-    /// Its `SizeX` and `SizeY` (item +0x550, +0x560): `CItem::GetInventorySize` 0x00A66570 of its base item, set once by
-    /// `CCItem::RegisterDataTree` (0x007546F0, the call at 0x0075473A and the sets at 0x00754771, 0x00754787).
+    /// Its `SizeX` and `SizeY` (item +0x550, +0x560): `CItem::GetInventorySize` 0x00A66570 of its base item, set once
+    /// by `CCItem::RegisterDataTree` (0x007546F0, the call at 0x0075473A and the sets at 0x00754771, 0x00754787).
     pub size: [i32; 2],
     /// Its ability (`AbilityID`, item +0x660), as the item holds it: 200000 (`NO_ITEM_ABILITY`) for none.
     pub ability: i32,
@@ -194,7 +200,8 @@ pub struct ItemView {
     /// Its template's InvSubgroup (item +0x5BC), which the lists' sort by type orders by (item_order.rs).
     pub sub_group: i32,
     pub irremovable: bool,
-    /// Its trade state (item +0x5C0: 1 just bought from a store, 2 just sold to one), the store screen's prices read it.
+    /// Its trade state (item +0x5C0: 1 just bought from a store, 2 just sold to one), the store screen's prices read
+    /// it.
     pub store_flag: i32,
     /// Item +0x620.
     pub newly_acquired: bool,
@@ -205,12 +212,13 @@ pub struct ItemView {
     /// The entry's `GroupSize` (`FilteredGroupedItemView::Entry` +0x68): how many items of a stacking group the list's
     /// entry stands for, set by item_list.rs; 0 on an item not listed.
     pub group_size: i32,
-    /// The ability (item +0x660) and tag (+0xB8) the entry's `AbilityInstance` (`Entry` +0x78) is looked up by: the ones of
-    /// the item of its group `Refresh` walked last (0x007FB9CB, after every item); set by item_list.rs.
+    /// The ability (item +0x660) and tag (+0xB8) the entry's `AbilityInstance` (`Entry` +0x78) is looked up by: the
+    /// ones of the item of its group `Refresh` walked last (0x007FB9CB, after every item); set by item_list.rs.
     pub instance_key: (i32, String),
     /// A store holds it in infinite supply.
     pub infinite: bool,
-    /// bitm_base's RuneSlots of its base item (item +0x4D8, `RuneSlotMask`, 0x007532D0): the equipment slots a rune fits.
+    /// bitm_base's RuneSlots of its base item (item +0x4D8, `RuneSlotMask`, 0x007532D0): the equipment slots a rune
+    /// fits.
     pub rune_mask: i32,
     /// Its rune slots (item +0x4BC, `RuneSlots`), each the rune in it or none.
     pub runes: Vec<Option<Self>>,
@@ -259,16 +267,17 @@ pub struct ContainerView {
     pub tag: String,
     pub name: String,
     pub items: Vec<ItemView>,
-    /// Whether the panel takes items put into it (`CanAddItemsToContainer`: not a body's or a chest OpenInventory shut to it).
+    /// Whether the panel takes items put into it (`CanAddItemsToContainer`: not a body's or a chest OpenInventory shut
+    /// to it).
     pub can_add: bool,
     /// `ContainerHasPlotItems` (`GUIInventory` +0x23C), set as the panel shows: every entry a plot item
     /// ([`super::panels::item_list::gui_inventory_on_show`]).
     pub has_plot_items: bool,
 }
 
-/// What the movies read of the paperdoll (`Paperdoll.CameraMode`, `Paperdoll.PaperCreature.*`).
-/// The store the store screen shows (`Store`, the token OpenStoreMessage binds): its name, its mark-up and mark-down (in
-/// percent, which the movie prices the items by) and what it holds, as the screen's category filter lists it.
+/// What the movies read of the paperdoll (`Paperdoll.CameraMode`, `Paperdoll.PaperCreature.*`). The store the store
+/// screen shows (`Store`, the token OpenStoreMessage binds): its name, its mark-up and mark-down (in percent, which the
+/// movie prices the items by) and what it holds, as the screen's category filter lists it.
 #[derive(Clone, Debug, Default)]
 pub struct StoreView {
     pub id: u32,
@@ -314,8 +323,8 @@ pub struct QuestView {
     pub description: String,
     pub completed: bool,
     pub updated: bool,
-    /// `AreaTag` (the entry's +0x100, `JournalEntry` 0x006EBD60): the area the quest sends the player to, which the area
-    /// and world maps read of the active quest (`Journal.ActivePlot.AreaTag`) to mark it.
+    /// `AreaTag` (the entry's +0x100, `JournalEntry` 0x006EBD60): the area the quest sends the player to, which the
+    /// area and world maps read of the active quest (`Journal.ActivePlot.AreaTag`) to mark it.
     pub area: String,
     /// `OfferId` (the entry's +0x180).
     pub offer_id: String,
@@ -330,8 +339,8 @@ pub struct GroupView {
     /// `Priority`, an unsigned 16-bit attribute: its text is the number as `Convert::Uint16ToString` (0x006F4E40) gives
     /// it, so a group no quest was yet filed under reads 65535.
     pub priority: u16,
-    /// `ExpandedInCurrentQuests` and `ExpandedInCompletedQuests`: whether the journal shows the group open in each list,
-    /// which the movie writes as the player opens and closes it and a save keeps (0x408F, 0x4090).
+    /// `ExpandedInCurrentQuests` and `ExpandedInCompletedQuests`: whether the journal shows the group open in each
+    /// list, which the movie writes as the player opens and closes it and a save keeps (0x408F, 0x4090).
     pub expanded_in_current: bool,
     pub expanded_in_completed: bool,
 }
@@ -365,7 +374,8 @@ pub struct JournalView {
     /// The quest `SetActiveQuest` marked.
     pub active: String,
     /// The conversation history (`Journal.Conversations`), the journal's records as it keeps them (`World`'s
-    /// `journal.conversations`, newest first): each line its speaker's name id, its text's id and whether it is the player's.
+    /// `journal.conversations`, newest first): each line its speaker's name id, its text's id and whether it is the
+    /// player's.
     pub conversations: Vec<Vec<[u32; 3]>>,
 }
 
@@ -387,8 +397,8 @@ impl QuestView {
     }
 }
 
-/// One save of the list the save and load screens show (`SaveLoad.SaveFileList.<n>.*`), a `SaveFileInfo` of the indexed-pointer
-/// list attribute (members named by their decimal index, `GetMemberName` 0x006CD870).
+/// One save of the list the save and load screens show (`SaveLoad.SaveFileList.<n>.*`), a `SaveFileInfo` of the
+/// indexed-pointer list attribute (members named by their decimal index, `GetMemberName` 0x006CD870).
 #[derive(Clone, Debug, Default)]
 pub struct SaveEntry {
     pub name: String,
@@ -410,11 +420,11 @@ pub struct SaveEntry {
     pub at: u64,
 }
 
-/// One character of the hero list (`SaveLoad.HeroList.<n>.*`). The fields are the attributes `HeroInfo::HeroInfo` 0x006CCF30
-/// registers by name (Level, Name, Class, ClassID, Race, Gender, Background, LastPlayed, TimePlayed, LastLocation, Screenshot),
-/// read from the newest save's `.das.met` (`ReadMetaName` 0x006CC090, the name at 0x41A7); the list is an indexed-pointer
-/// attribute whose members are named by their decimal index (`IndexedPointerMemberLookup::GetMemberName` 0x006CDA80), which
-/// the tree's path segments are.
+/// One character of the hero list (`SaveLoad.HeroList.<n>.*`). The fields are the attributes `HeroInfo::HeroInfo`
+/// 0x006CCF30 registers by name (Level, Name, Class, ClassID, Race, Gender, Background, LastPlayed, TimePlayed,
+/// LastLocation, Screenshot), read from the newest save's `.das.met` (`ReadMetaName` 0x006CC090, the name at 0x41A7);
+/// the list is an indexed-pointer attribute whose members are named by their decimal index
+/// (`IndexedPointerMemberLookup::GetMemberName` 0x006CDA80), which the tree's path segments are.
 #[derive(Clone, Debug, Default)]
 pub struct HeroEntry {
     /// `Name` (HeroInfo +0x70): the character's name as its newest save's `.das.met` holds it ([`read_meta_name`]).
@@ -442,17 +452,18 @@ pub struct SaveView {
     pub hero: String,
     pub heroes: Vec<HeroEntry>,
     pub files: Vec<SaveEntry>,
-    /// `SaveLoad.OpenSlot`: the next free slot, 0 where there is none.
-    /// `SaveLoadProxy` +0x6C (the attribute the constructor 0x006D2230 registers by that name, 0x006D2437), -1 once the saves
-    /// are cleared ([`SaveView::clear_saves`]).
+    /// `SaveLoad.OpenSlot`: the next free slot, 0 where there is none. `SaveLoadProxy` +0x6C (the attribute the
+    /// constructor 0x006D2230 registers by that name, 0x006D2437), -1 once the saves are cleared
+    /// ([`SaveView::clear_saves`]).
     pub open_slot: i32,
-    /// `SaveLoad.ImportItemIssues` (`SaveLoadProxy` +0x170, a bool attribute with observer notice registered by that name in
-    /// `SaveLoadProxy::SaveLoadProxy` 0x006D2230, false at first, 0x006D23C9): an item of a hero imported in character
-    /// creation could not be made from its template (`ItemLocation::LoadItemList` 0x007626C0, the call at 0x00762880).
+    /// `SaveLoad.ImportItemIssues` (`SaveLoadProxy` +0x170, a bool attribute with observer notice registered by that
+    /// name in `SaveLoadProxy::SaveLoadProxy` 0x006D2230, false at first, 0x006D23C9): an item of a hero imported in
+    /// character creation could not be made from its template (`ItemLocation::LoadItemList` 0x007626C0, the call at
+    /// 0x00762880).
     pub import_item_issues: bool,
-    /// `SaveLoad.CurrentHero` (+0xBC) where `ChooseHero` (0x006CBF10) gave it the party's hero's own name (`Set` through
-    /// slot 0x54 at 0x006CC016); none where it holds a listed hero's Name, which [`SaveView::current_hero`] finds by the
-    /// folder chosen.
+    /// `SaveLoad.CurrentHero` (+0xBC) where `ChooseHero` (0x006CBF10) gave it the party's hero's own name (`Set`
+    /// through slot 0x54 at 0x006CC016); none where it holds a listed hero's Name, which [`SaveView::current_hero`]
+    /// finds by the folder chosen.
     pub hero_name: Option<String>,
 }
 
@@ -472,10 +483,10 @@ impl SaveView {
     pub const CLEARED_SLOT: i32 = -1;
 
     /// `GUI::GUISaveLoad::Close` 0x0072DFB0, the save and load screen's close after the scene's own (`GUIScene::Close`
-    /// 0x00A55910, the scene hooks' work): `SaveLoadProxy::SetMode(0)` (0x006D1A50, the call at 0x0072DFC2), which stores
-    /// the mode (0x006D1A65) and, the mode being 0, clears the saves (0x006D1AA4 not taken, [`SaveView::clear_saves`]). The
-    /// hero chosen and the hero list are not touched. The mode attribute's notice to its observers (slot +0x24,
-    /// 0x006D1A6E) is the movie's reading of `SaveLoad.Mode`.
+    /// 0x00A55910, the scene hooks' work): `SaveLoadProxy::SetMode(0)` (0x006D1A50, the call at 0x0072DFC2), which
+    /// stores the mode (0x006D1A65) and, the mode being 0, clears the saves (0x006D1AA4 not taken,
+    /// [`SaveView::clear_saves`]). The hero chosen and the hero list are not touched. The mode attribute's notice to
+    /// its observers (slot +0x24, 0x006D1A6E) is the movie's reading of `SaveLoad.Mode`.
     pub fn gui_save_load_close(&mut self) {
         // Mode 0 neither chooses a hero nor lists the saves, so neither is given.
         self.set_mode(crate::gui::panels::saves::MODE_NONE, None, |_| {});
@@ -486,8 +497,8 @@ impl SaveView {
     /// (`ChooseHero` 0x006CBF10, the call at 0x006D1A8A, [`SaveView::choose_hero`] with `party_hero`) and then list the
     /// saves again (`RefreshSaves` 0x006D1160, the call at 0x006D1A91, `refresh_saves`), the two calls
     /// [`SaveView::choose_hero_and_refresh_saves`] makes; mode 0 clears the saves ([`SaveView::clear_saves`],
-    /// 0x006D1AA8); another mode does nothing more. `party_hero` and `refresh_saves` are used by the load and save modes
-    /// alone.
+    /// 0x006D1AA8); another mode does nothing more. `party_hero` and `refresh_saves` are used by the load and save
+    /// modes alone.
     ///
     /// Not carried: the mode attribute's notice to its observers (slot +0x24 at 0x006D1A6E) is the movie's reading of
     /// `SaveLoad.Mode`, which the tree reads from `mode` itself; the three reads of the attribute (0x006D1A72,
@@ -502,9 +513,10 @@ impl SaveView {
         }
     }
 
-    /// `SaveLoadProxy::HandleMessage_SetSaveLoadModeMessage` 0x006D1C40: the message's mode (its dword at +4, 0x006D1C44)
-    /// handed to [`SaveView::set_mode`] (`SetMode` 0x006D1A50, the call at 0x006D1C48), `party_hero` and `refresh_saves`
-    /// passed on as SetMode takes them; the message is handled whatever the mode (`MOV AL, 0x1` at 0x006D1C4D).
+    /// `SaveLoadProxy::HandleMessage_SetSaveLoadModeMessage` 0x006D1C40: the message's mode (its dword at +4,
+    /// 0x006D1C44) handed to [`SaveView::set_mode`] (`SetMode` 0x006D1A50, the call at 0x006D1C48), `party_hero` and
+    /// `refresh_saves` passed on as SetMode takes them; the message is handled whatever the mode (`MOV AL, 0x1` at
+    /// 0x006D1C4D).
     pub fn handle_message_set_save_load_mode_message(
         &mut self,
         mode: i32,
@@ -515,31 +527,32 @@ impl SaveView {
         true
     }
 
-    /// `SaveLoadProxy::ClearSaves` 0x006CF4E0: the open slot (+0x6C) is set to [`SaveView::CLEARED_SLOT`] (0x006CF4EC) and
-    /// the save list (+0x134) is emptied (`DestroyAll` 0x006CF534), whose notice (slot +0x24, 0x006CF541) is the movie's
-    /// reading of `SaveLoad.SaveFileList`. The three slot attributes beside it (+0x7C, +0x8C, +0x9C, set at 0x006CF4F9,
-    /// 0x006CF50C and 0x006CF51F) have no name the movie reads and are not kept here.
+    /// `SaveLoadProxy::ClearSaves` 0x006CF4E0: the open slot (+0x6C) is set to [`SaveView::CLEARED_SLOT`] (0x006CF4EC)
+    /// and the save list (+0x134) is emptied (`DestroyAll` 0x006CF534), whose notice (slot +0x24, 0x006CF541) is the
+    /// movie's reading of `SaveLoad.SaveFileList`. The three slot attributes beside it (+0x7C, +0x8C, +0x9C, set at
+    /// 0x006CF4F9, 0x006CF50C and 0x006CF51F) have no name the movie reads and are not kept here.
     pub fn clear_saves(&mut self) {
         self.open_slot = Self::CLEARED_SLOT;
         self.files.clear();
     }
 
-    /// The open slot `RefreshSaves` (0x006D1160) sets once a hero is chosen, before the listing (`PUSH 0x1` at 0x006D11B4):
-    /// what OpenSlot keeps where the hero's folder is empty and nothing is gathered.
+    /// The open slot `RefreshSaves` (0x006D1160) sets once a hero is chosen, before the listing (`PUSH 0x1` at
+    /// 0x006D11B4): what OpenSlot keeps where the hero's folder is empty and nothing is gathered.
     pub const REFRESHED_SLOT: i32 = 1;
 
     /// `SaveLoadProxy::RefreshSaves` (0x006D1160): the saves of the hero chosen listed again.
-    /// - The saves are cleared first ([`SaveView::clear_saves`], 0x006D1191); with no current hero (CurrentHero +0xBC empty,
-    ///   [`SaveView::current_hero`], 0x006D11A5) nothing more: the list empty, OpenSlot -1.
+    /// - The saves are cleared first ([`SaveView::clear_saves`], 0x006D1191); with no current hero (CurrentHero +0xBC
+    ///   empty, [`SaveView::current_hero`], 0x006D11A5) nothing more: the list empty, OpenSlot -1.
     /// - OpenSlot is set to [`SaveView::REFRESHED_SLOT`] (0x006D11B6).
-    /// - Where the hero's folder (CurrentHeroDir +0xE4, [`SaveView::hero`]) is not empty (0x006D1200), `gather` lists its
-    ///   saves (`GatherSaves` 0x006D0A50), and OpenSlot takes the free manual slot of those listed, the kind 0 ones
-    ///   ([`crate::gui::panels::saves::free_manual_slot`], kind 0's gather at 0x006D1217, set at 0x006D122A), in every mode:
-    ///   `gather`'s flag is false in the save mode, which lists the manual saves alone (kind 0, 0x006D123A), true in
-    ///   another, which lists the autosaves, quicksave and post-campaign save too (kinds 1 to 3, 0x006D124D, 0x006D126F,
-    ///   0x006D1290). A profile's saves, which Paragon lists under kinds of 10 more and never writes, take no slot here.
-    /// - In the save mode (0x006D12B1), `new_save` (the "New Save" entry, slot -1, made at 0x006D1302, given the folder) goes
-    ///   first in the list (`InsertAt` 0x006CE860 at index 0), with or without a folder.
+    /// - Where the hero's folder (CurrentHeroDir +0xE4, [`SaveView::hero`]) is not empty (0x006D1200), `gather` lists
+    ///   its saves (`GatherSaves` 0x006D0A50), and OpenSlot takes the free manual slot of those listed, the kind 0 ones
+    ///   ([`crate::gui::panels::saves::free_manual_slot`], kind 0's gather at 0x006D1217, set at 0x006D122A), in every
+    ///   mode: `gather`'s flag is false in the save mode, which lists the manual saves alone (kind 0, 0x006D123A), true
+    ///   in another, which lists the autosaves, quicksave and post-campaign save too (kinds 1 to 3, 0x006D124D,
+    ///   0x006D126F, 0x006D1290). A profile's saves, which Paragon lists under kinds of 10 more and never writes, take
+    ///   no slot here.
+    /// - In the save mode (0x006D12B1), `new_save` (the "New Save" entry, slot -1, made at 0x006D1302, given the
+    ///   folder) goes first in the list (`InsertAt` 0x006CE860 at index 0), with or without a folder.
     ///
     /// Not carried: the slots kinds 1 to 3 gather (+0x7C, +0x8C, +0x9C, each 1 first at 0x006D11C5, 0x006D11DA and
     /// 0x006D11EF) have no name the movie reads and are not kept here, as [`SaveView::clear_saves`] says; the list's
@@ -565,19 +578,21 @@ impl SaveView {
         }
     }
 
-    /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90): ImportItemIssues (+0x170) takes `value` (0x006CBAA2), then the attribute
-    /// tells its observers (vtable slot +0x24, 0x006CBAAB), whose notice is the movie's reading of `SaveLoad.ImportItemIssues`.
+    /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90): ImportItemIssues (+0x170) takes `value` (0x006CBAA2), then the
+    /// attribute tells its observers (vtable slot +0x24, 0x006CBAAB), whose notice is the movie's reading of
+    /// `SaveLoad.ImportItemIssues`.
     pub fn set_flag_0x170(&mut self, value: bool) {
         self.import_item_issues = value;
     }
 
-    /// `SaveLoadProxy::ResetForPregame` (0x006D0720), the start menu's hero choice once the list is made again: CurrentHero
-    /// (+0xBC) and CurrentHeroDir (+0xE4) are both emptied first (`Attribute<ECString>::Set` through slot 0x54, 0x006D077C
-    /// and 0x006D07BA), then the list's first hero becomes the current one, its name and its folder (0x006D086F). An empty
-    /// list (0x006D07DB, 0x006D07E9 taken) leaves the choice empty, not the one chosen before as `ChooseHero` would.
-    /// `hero` holds the folder the list is keyed by (HeroInfo +0x98, set into CurrentHeroDir at 0x006D086F); CurrentHero
-    /// takes the entry's Name (HeroInfo +0x70's string, assigned at 0x006D0824), which [`SaveView::current_hero`] answers.
-    /// `RefreshHeroes(0)` (0x006D074B) is the caller's here: it reads the install, and the list is given made again.
+    /// `SaveLoadProxy::ResetForPregame` (0x006D0720), the start menu's hero choice once the list is made again:
+    /// CurrentHero (+0xBC) and CurrentHeroDir (+0xE4) are both emptied first (`Attribute<ECString>::Set` through slot
+    /// 0x54, 0x006D077C and 0x006D07BA), then the list's first hero becomes the current one, its name and its folder
+    /// (0x006D086F). An empty list (0x006D07DB, 0x006D07E9 taken) leaves the choice empty, not the one chosen before as
+    /// `ChooseHero` would. `hero` holds the folder the list is keyed by (HeroInfo +0x98, set into CurrentHeroDir at
+    /// 0x006D086F); CurrentHero takes the entry's Name (HeroInfo +0x70's string, assigned at 0x006D0824), which
+    /// [`SaveView::current_hero`] answers. `RefreshHeroes(0)` (0x006D074B) is the caller's here: it reads the install,
+    /// and the list is given made again.
     ///
     /// Not carried: the Name is assigned straight into CurrentHero's string with the attribute's +8 word beside it
     /// (0x006D0824, 0x006D0837), not through `Set`, so no notice goes out; the tree is read on demand and keeps neither
@@ -592,10 +607,10 @@ impl SaveView {
     }
 
     /// `SaveLoad.CurrentHero` (`SaveLoadProxy` +0xBC): the Name of the listed hero whose folder is the one chosen, as
-    /// `ResetForPregame` (0x006D0720) and `ChooseHero` (0x006CBF10) copy the first entry's Name attribute (HeroInfo +0x70,
-    /// its string at +0x7C, `wstring::operator=` at 0x006D0824) beside its folder (+0x98 into CurrentHeroDir at
-    /// 0x006D086F); the folder itself where no listed hero has it. Where `ChooseHero` gave it the party's hero's own name
-    /// ([`SaveView::hero_name`]), that name.
+    /// `ResetForPregame` (0x006D0720) and `ChooseHero` (0x006CBF10) copy the first entry's Name attribute (HeroInfo
+    /// +0x70, its string at +0x7C, `wstring::operator=` at 0x006D0824) beside its folder (+0x98 into CurrentHeroDir at
+    /// 0x006D086F); the folder itself where no listed hero has it. Where `ChooseHero` gave it the party's hero's own
+    /// name ([`SaveView::hero_name`]), that name.
     pub fn current_hero(&self) -> &str {
         if let Some(name) = &self.hero_name {
             return name;
@@ -606,12 +621,12 @@ impl SaveView {
             .map_or(&self.hero, |h| &h.name)
     }
 
-    /// `SaveLoadProxy::ChooseHero` (0x006CBF10), the first call of `ChooseHeroAndRefreshSaves` (0x006D15D0), on the hero list
-    /// as it stands (it is not made again):
-    /// - the list's first hero where there is one (0x006CBF35): its Name into CurrentHero (0x006CBF74) and its folder into
-    ///   CurrentHeroDir (+0x98, 0x006CBFCA); an empty list leaves both as chosen before;
-    /// - then, where the party and its hero object exist (0x006CBFD9, 0x006CBFF2), `party_hero` over it: the hero object's
-    ///   name into CurrentHero (0x006CC016) and the save game's folder into CurrentHeroDir (0x006CC036).
+    /// `SaveLoadProxy::ChooseHero` (0x006CBF10), the first call of `ChooseHeroAndRefreshSaves` (0x006D15D0), on the
+    /// hero list as it stands (it is not made again):
+    /// - the list's first hero where there is one (0x006CBF35): its Name into CurrentHero (0x006CBF74) and its folder
+    ///   into CurrentHeroDir (+0x98, 0x006CBFCA); an empty list leaves both as chosen before;
+    /// - then, where the party and its hero object exist (0x006CBFD9, 0x006CBFF2), `party_hero` over it: the hero
+    ///   object's name into CurrentHero (0x006CC016) and the save game's folder into CurrentHeroDir (0x006CC036).
     ///
     /// The hero list is left as it is.
     ///
@@ -619,8 +634,9 @@ impl SaveView {
     /// - the list's Name is assigned straight into CurrentHero's string with the Name attribute's +8 word beside it
     ///   (0x006CBF74, 0x006CBF87), not through `Set`, so no notice goes out; the tree is read on demand
     ///   ([`SaveView::current_hero`]) and keeps neither the word nor a notice;
-    /// - the list's default entry (0x00C357C8 at 0x006CBF59 and 0x006CBFAD) and `_invalid_parameter_noinfo` (0x006CBF4F,
-    ///   0x006CBFA3) are not reachable: the tests at 0x006CBF27 and 0x006CBF35 have already left for an empty list;
+    /// - the list's default entry (0x00C357C8 at 0x006CBF59 and 0x006CBFAD) and `_invalid_parameter_noinfo`
+    ///   (0x006CBF4F, 0x006CBFA3) are not reachable: the tests at 0x006CBF27 and 0x006CBF35 have already left for an
+    ///   empty list;
     /// - the null test on the entry's Name attribute (0x006CBF64, 0x006CBF7B): the list holds the `HeroInfo`s `AddHero`
     ///   (0x006CEA00) allocates, never a null.
     pub fn choose_hero(&mut self, party_hero: Option<PartyHero>) {
@@ -635,9 +651,9 @@ impl SaveView {
     }
 
     /// `SaveLoadProxy::ChooseHeroAndRefreshSaves` (0x006D15D0): `ChooseHero` (0x006CBF10, the call at 0x006D15D3,
-    /// [`SaveView::choose_hero`] with `party_hero`), then `RefreshSaves` (0x006D1160, the tail jump at 0x006D15DB) on the
-    /// same proxy, `refresh_saves`, which lists the saves of the hero just chosen. The hero list is not made again (no
-    /// `RefreshHeroes` 0x006CFB60) and the mode is not touched.
+    /// [`SaveView::choose_hero`] with `party_hero`), then `RefreshSaves` (0x006D1160, the tail jump at 0x006D15DB) on
+    /// the same proxy, `refresh_saves`, which lists the saves of the hero just chosen. The hero list is not made again
+    /// (no `RefreshHeroes` 0x006CFB60) and the mode is not touched.
     pub fn choose_hero_and_refresh_saves(
         &mut self,
         party_hero: Option<PartyHero>,
@@ -647,28 +663,31 @@ impl SaveView {
         refresh_saves(self);
     }
 
-    /// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850, `ret 0x10`: the hero's and the save's places in the lists, whether
-    /// only the looks are taken, whether the saves are listed again): creation's ImportHero and UpdateHeroAppearance.
+    /// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850, `ret 0x10`: the hero's and the save's places in the lists,
+    /// whether only the looks are taken, whether the saves are listed again): creation's ImportHero and
+    /// UpdateHeroAppearance.
     /// - ImportItemIssues (+0x170) is cleared first, whatever follows (`MOV byte ptr [EAX], 0x0` at 0x006D1863 and the
     ///   attribute's notice through slot +0x24 at 0x006D186D, as [`SaveView::set_flag_0x170`] does).
-    /// - The hero list's entry becomes the current hero, its name and its folder (CurrentHero +0xC8, CurrentHeroDir +0xE4,
-    ///   0x006D18B4 and 0x006D1903; `hero` here is the folder the list is keyed by). An index past the list reads through
-    ///   the list's default pointer (0x006D1891 taken: 0x00C357C8, no entry), which nothing the movie sends reaches; the
-    ///   current hero is left.
+    /// - The hero list's entry becomes the current hero, its name and its folder (CurrentHero +0xC8, CurrentHeroDir
+    ///   +0xE4, 0x006D18B4 and 0x006D1903; `hero` here is the folder the list is keyed by). An index past the list
+    ///   reads through the list's default pointer (0x006D1891 taken: 0x00C357C8, no entry), which nothing the movie
+    ///   sends reaches; the current hero is left.
     /// - `refresh` lists that hero's saves again (`RefreshSaves` 0x006D1160, 0x006D190A not taken).
     /// - An empty save list or an index past it answers false with nothing loaded (0x006D1925, 0x006D192F, 0x006D193E,
     ///   0x006D194E).
     /// - Else the entry's save is loaded and put in creation's hero (`import`: `LoadFromSlot` 0x006461B0, `ParseData`
     ///   0x006488A0 and `CreateHeroFromChargen` 0x0069DF10, the call at 0x006D19E4, each failing at 0x006D19C5,
-    ///   0x006D19D0, 0x006D19EB); `import` answers the folder the imported hero is given (`CreateCharacterFolder` 0x00645FC0 on the save's emptied folder
-    ///   name, 0x006D1A00), which becomes the current hero (0x006D1A2C), or none where it failed.
+    ///   0x006D19D0, 0x006D19EB); `import` answers the folder the imported hero is given (`CreateCharacterFolder`
+    ///   0x00645FC0 on the save's emptied folder name, 0x006D1A00), which becomes the current hero (0x006D1A2C), or
+    ///   none where it failed.
     ///
     /// Not carried:
-    /// - CurrentHero's own string (+0xC8, assigned at 0x006D18B4 with the Name attribute's word beside it, 0x006D18C7) keeps
-    ///   the listed hero's Name after a done import, while CurrentHeroDir is the new folder; [`SaveView::current_hero`]
-    ///   answers by the folder, so the new folder's name there. Nothing reads it so: the load and save screen, whose movie
-    ///   reads `SaveLoad.CurrentHero`, opens through `SetMode` (0x006D1A50), whose `ChooseHero` (0x006CBF10) writes both
-    ///   again (0x006CBF74, 0x006CC016) with a hero listed or a party's hero, and creation has the party's hero.
+    /// - CurrentHero's own string (+0xC8, assigned at 0x006D18B4 with the Name attribute's word beside it, 0x006D18C7)
+    ///   keeps the listed hero's Name after a done import, while CurrentHeroDir is the new folder;
+    ///   [`SaveView::current_hero`] answers by the folder, so the new folder's name there. Nothing reads it so: the
+    ///   load and save screen, whose movie reads `SaveLoad.CurrentHero`, opens through `SetMode` (0x006D1A50), whose
+    ///   `ChooseHero` (0x006CBF10) writes both again (0x006CBF74, 0x006CC016) with a hero listed or a party's hero, and
+    ///   creation has the party's hero.
     /// - The two bytes at +0x180 and +0x181 (0x006D1957, 0x006D1960) say which import runs and are cleared before the
     ///   return (0x006D1A37, 0x006D1A3E): they hold nothing once the call is over.
     /// - The client's `SaveGame` (+0x14C, the test at 0x006D197A) is made with the client and is never null here.
@@ -718,8 +737,8 @@ impl SaveEntry {
     }
 }
 
-/// `HeroInfo::ReadMetaName` (0x006CC090): a hero's `Name` is the `.das.met`'s character name (its field 0x41A7, read with
-/// the empty string as the default, 0x006CC0B3), `character` here, the empty string where the file has none. The
+/// `HeroInfo::ReadMetaName` (0x006CC090): a hero's `Name` is the `.das.met`'s character name (its field 0x41A7, read
+/// with the empty string as the default, 0x006CC0B3), `character` here, the empty string where the file has none. The
 /// caller, `SaveLoadProxy::AddHero` (0x006CEA00), gives a name left empty, by that or by no `.das.met` at all, the
 /// character's folder (0x006CEEFF, 0x006CEF0E).
 pub fn read_meta_name(character: &str, folder: &str) -> String {
@@ -730,8 +749,8 @@ pub fn read_meta_name(character: &str, folder: &str) -> String {
 /// 0x006CC630).
 pub const GENDERS_TABLE: i32 = 0x5C;
 
-/// The hash of the name of the genders' `Name` column, the immediate `HeroInfo::ReadMetaGender` hands the table's getter
-/// (`PUSH 0xb22d0123` at 0x006CC647).
+/// The hash of the name of the genders' `Name` column, the immediate `HeroInfo::ReadMetaGender` hands the table's
+/// getter (`PUSH 0xb22d0123` at 0x006CC647).
 pub const GENDER_NAME_HASH: u32 = 0xB22D_0123;
 
 /// `HeroInfo::ReadMetaGender` (0x006CC570): a hero's `Gender` is the text of the string the genders' table
@@ -757,8 +776,8 @@ pub fn read_meta_gender(
         .unwrap_or_default()
 }
 
-/// The classes' table (m2da_base 3), the one `SaveLoadProxy::ReadMetaClass` asks `GdaStore::FindTable` for (`PUSH 0x3` at
-/// 0x006CC3C9).
+/// The classes' table (m2da_base 3), the one `SaveLoadProxy::ReadMetaClass` asks `GdaStore::FindTable` for (`PUSH 0x3`
+/// at 0x006CC3C9).
 pub const CLASSES_TABLE: i32 = 3;
 
 /// The hash of the name of the classes' `NameStrRef` column, the immediate `SaveLoadProxy::ReadMetaClass` hands the
@@ -769,10 +788,10 @@ pub const CLASS_NAME_HASH: u32 = 0x3273_F70D;
 /// ([`CLASSES_TABLE`]) names in its `NameStrRef` column ([`CLASS_NAME_HASH`]) at the row whose ID is the `.das.met`'s
 /// class (its field 0x41A3, read as a dword with 0 as the default, 0x006CC37A to 0x006CC3B2, which is also handed back
 /// as the class ID, 0x006CC3BE), `class` here. The name is first made the empty string (0x006CC325 to 0x006CC375) and
-/// stays so where the install has no such table (`JZ` at 0x006CC3D2) or the table's int getter by row ID and column hash
-/// (its slot +0x28, `CALL EDX` at 0x006CC3EB) answers false, no such row or cell (`JZ` at 0x006CC3EF); else it is the
-/// string of the id the getter wrote (0x006CC3F1 to 0x006CC40D). `name`: that getter, by table, row ID and column hash;
-/// `string`: the talk table's text of an id.
+/// stays so where the install has no such table (`JZ` at 0x006CC3D2) or the table's int getter by row ID and column
+/// hash (its slot +0x28, `CALL EDX` at 0x006CC3EB) answers false, no such row or cell (`JZ` at 0x006CC3EF); else it is
+/// the string of the id the getter wrote (0x006CC3F1 to 0x006CC40D). `name`: that getter, by table, row ID and column
+/// hash; `string`: the talk table's text of an id.
 ///
 /// Left: the exe keeps the string's id in the LocString (0x004D1C70, 0x00401E90) for the interface to resolve, where
 /// the hero list here holds the text itself, the empty string where the talk table has none. The field is read from
@@ -801,16 +820,16 @@ pub const RACE_LABEL_HASH: u32 = 0xB49C_A166;
 /// `HeroInfo::ReadMetaBackground` (0x006CC6A0): a hero's `Background` is the text of the string the backgrounds' names'
 /// table ([`BACKGROUND_NAMES_TABLE`]) names at the row whose ID is the `.das.met`'s background (its field 0x41A6, read
 /// as a dword with 0 as the default, 0x006CC761 to 0x006CC793), `background` here, in the column named as the race is
-/// labelled: the races' table ([`RACES_TABLE`], `PUSH 0x5` at 0x006CC7A1) gives its `Label` ([`RACE_LABEL_HASH`]) at the row whose ID is the
-/// `.das.met`'s race (field 0x41A5, 0x006CC72E to 0x006CC75C), `race` here, by its string getter by row ID and column
-/// hash (its slot +0x20, `CALL EDX` at 0x006CC7FA); the label has its A to Z lowered (`String::ToLowerAscii`
-/// 0x004C3970, at 0x006CC809) and its UTF-16 text hashed (`Crc32Wide` 0x004CA9A0 through 0x004C1150, at 0x006CC820),
-/// and that hash is the column the names' table's int getter (its slot +0x28, `CALL EDX` at 0x006CC82C) is asked for.
-/// The background is first made the empty string (0x006CC6DC to 0x006CC71B) and stays so where the install lacks
-/// either table (`JZ` at 0x006CC7C2 and 0x006CC7CA), the race has no label (`JZ` at 0x006CC7FE) or the names' table
-/// has no such row or cell (`JZ` at 0x006CC846); else it is the string of the id the getter wrote (0x006CC848 to
-/// 0x006CC861). `label`: the string getter and `name`: the int getter, each by table, row ID and column hash;
-/// `string`: the talk table's text of an id.
+/// labelled: the races' table ([`RACES_TABLE`], `PUSH 0x5` at 0x006CC7A1) gives its `Label` ([`RACE_LABEL_HASH`]) at
+/// the row whose ID is the `.das.met`'s race (field 0x41A5, 0x006CC72E to 0x006CC75C), `race` here, by its string
+/// getter by row ID and column hash (its slot +0x20, `CALL EDX` at 0x006CC7FA); the label has its A to Z lowered
+/// (`String::ToLowerAscii` 0x004C3970, at 0x006CC809) and its UTF-16 text hashed (`Crc32Wide` 0x004CA9A0 through
+/// 0x004C1150, at 0x006CC820), and that hash is the column the names' table's int getter (its slot +0x28, `CALL EDX` at
+/// 0x006CC82C) is asked for. The background is first made the empty string (0x006CC6DC to 0x006CC71B) and stays so
+/// where the install lacks either table (`JZ` at 0x006CC7C2 and 0x006CC7CA), the race has no label (`JZ` at 0x006CC7FE)
+/// or the names' table has no such row or cell (`JZ` at 0x006CC846); else it is the string of the id the getter wrote
+/// (0x006CC848 to 0x006CC861). `label`: the string getter and `name`: the int getter, each by table, row ID and column
+/// hash; `string`: the talk table's text of an id.
 ///
 /// Left: the exe keeps the string's id in the LocString (0x004D1C70, 0x00401E90) for the interface to resolve, where
 /// the hero list here holds the text itself, the empty string where the talk table has none. The fields are read from
@@ -863,21 +882,21 @@ pub enum Hud {
     /// All seven up (`ShowHud`, slot 0x6C): explore and combat.
     #[default]
     Up,
-    /// NavBar, ArmyControl, Minimap, Portraits and Quickbar shown, FloatyLayer and Notifications hidden: the GUI mode over a
-    /// full-screen panel or a box, creation over a panel, a save's load.
+    /// NavBar, ArmyControl, Minimap, Portraits and Quickbar shown, FloatyLayer and Notifications hidden: the GUI mode
+    /// over a full-screen panel or a box, creation over a panel, a save's load.
     Panel,
     /// All seven down (`HideHud` 0x00606D50 or `CloseHud` 0x00606CF0).
     Down,
 }
 
-/// The load kind whose loading mode keeps the HUD over it: the loading object's slot 0x34 compared with 3 (`CMP AX, 0x3` at
-/// 0x0060BCDA in `OnGameModeChanged` 0x0060BC60).
+/// The load kind whose loading mode keeps the HUD over it: the loading object's slot 0x34 compared with 3 (`CMP AX,
+/// 0x3` at 0x0060BCDA in `OnGameModeChanged` 0x0060BC60).
 pub const LOADING_KIND_HUD_KEPT: i32 = 3;
 
-/// What `DragonAgeGUISystem::OnGameModeChanged` (0x0060BC60) does with the HUD. Explore and combat show it; the GUI mode and
-/// creation keep it over one of the twelve panels (`IsFullScreenPanelShown` 0x00606DB0), as does the GUI mode with a box up
-/// (+0x1FA) and a save's load (the loading mode's state 3), with the floaty layer and the alerts hidden; the GUI mode with
-/// neither hides it (`HideHud` 0x00606D50), any other mode closes it (`CloseHud` 0x00606CF0).
+/// What `DragonAgeGUISystem::OnGameModeChanged` (0x0060BC60) does with the HUD. Explore and combat show it; the GUI
+/// mode and creation keep it over one of the twelve panels (`IsFullScreenPanelShown` 0x00606DB0), as does the GUI mode
+/// with a box up (+0x1FA) and a save's load (the loading mode's state 3), with the floaty layer and the alerts hidden;
+/// the GUI mode with neither hides it (`HideHud` 0x00606D50), any other mode closes it (`CloseHud` 0x00606CF0).
 pub fn hud_on_mode(mode: super::GameMode, panel: bool, popup: bool, loading_kind: i32) -> Hud {
     use super::GameMode;
     match mode {
@@ -889,8 +908,9 @@ pub fn hud_on_mode(mode: super::GameMode, panel: bool, popup: bool, loading_kind
     }
 }
 
-/// Whether the mode switch's down HUD was closed, not hidden: the GUI mode with neither a panel nor a box hides it (`HideHud`),
-/// any other mode closes it (`CloseHud` 0x00606CF0, `CloseScene` of each of the seven by slot 0x38: their movies are dropped).
+/// Whether the mode switch's down HUD was closed, not hidden: the GUI mode with neither a panel nor a box hides it
+/// (`HideHud`), any other mode closes it (`CloseHud` 0x00606CF0, `CloseScene` of each of the seven by slot 0x38: their
+/// movies are dropped).
 pub fn hud_closed_on_mode(mode: super::GameMode, hud: Hud) -> bool {
     hud == Hud::Down && mode != super::GameMode::Gui
 }
@@ -916,19 +936,20 @@ impl Invoke {
         }
     }
 
-    /// Whether the call is a stop of its movie: a posted `StopMovieMessage` (`GuiFSCommand::StopMovie` 0x0051CBF0), which
-    /// carries the movie's name alone and waits here as `_root.FinishSceneFromGame` with no argument, the call
+    /// Whether the call is a stop of its movie: a posted `StopMovieMessage` (`GuiFSCommand::StopMovie` 0x0051CBF0),
+    /// which carries the movie's name alone and waits here as `_root.FinishSceneFromGame` with no argument, the call
     /// `StopMovie` 0x00511940 ends in.
     pub fn is_stop_movie(&self) -> bool {
         self.object == "_root" && self.method == "FinishSceneFromGame" && self.argument.is_none()
     }
 
-    /// `GUI::DragonAgeGUISystem::HandleMessage_InvokeCallbackMessage` (0x0060ED40), the call it makes, from the message's
-    /// text `<movie> <function path> [<argument>]`: `object.method` of the path (`_root` where the path has no dot) on the
-    /// movie named (its `.swf` or `.gfx` dropped and lowercased, as the host names its movies). The argument is the rest of
-    /// the line, the message's +0x3C trimmed of spaces and tabs (`ECString::Trim` 0x004C3310 with " \t", 0x0060ED69), and
-    /// is always passed as one string argument (type 5, 0x0060EDC1; the count 1 at 0x0060EDF8): empty where there is none,
-    /// or where it is only spaces and tabs (the exe's `substr` throws there). None for a text with no path.
+    /// `GUI::DragonAgeGUISystem::HandleMessage_InvokeCallbackMessage` (0x0060ED40), the call it makes, from the
+    /// message's text `<movie> <function path> [<argument>]`: `object.method` of the path (`_root` where the path has
+    /// no dot) on the movie named (its `.swf` or `.gfx` dropped and lowercased, as the host names its movies). The
+    /// argument is the rest of the line, the message's +0x3C trimmed of spaces and tabs (`ECString::Trim` 0x004C3310
+    /// with " \t", 0x0060ED69), and is always passed as one string argument (type 5, 0x0060EDC1; the count 1 at
+    /// 0x0060EDF8): empty where there is none, or where it is only spaces and tabs (the exe's `substr` throws there).
+    /// None for a text with no path.
     ///
     /// Left to the host: the call is made only on a movie that is loaded (`ScaleformManager::FindMovie` 0x00511730, the
     /// test at 0x0060ED60): a call for a movie that is not is dropped where the host plays its invokes.
@@ -949,24 +970,24 @@ impl Invoke {
     }
 }
 
-/// `GUI::ScaleformManager::HandleMessage_StopMovieMessage` 0x00511A50: the message's name (its +4) is given to `StopMovie`
-/// 0x00511940 (the call at 0x00511A58), and the message is answered handled (AL 1 at 0x00511A5D) whether or not a movie
-/// was stopped.
+/// `GUI::ScaleformManager::HandleMessage_StopMovieMessage` 0x00511A50: the message's name (its +4) is given to
+/// `StopMovie` 0x00511940 (the call at 0x00511A58), and the message is answered handled (AL 1 at 0x00511A5D) whether or
+/// not a movie was stopped.
 ///
-/// `loaded` is the names of the manager's movies, hidden ones too, in its order. The answer's first part is the place in
-/// it of the movie to stop: the first whose name is the message's exactly (`FindMovie` 0x00511730, the compare at
+/// `loaded` is the names of the manager's movies, hidden ones too, in its order. The answer's first part is the place
+/// in it of the movie to stop: the first whose name is the message's exactly (`FindMovie` 0x00511730, the compare at
 /// 0x00511785), none when no loaded movie has the name, and then the stop is dropped: it does not wait for a movie of
 /// that name to be loaded (0x00511952). The second part is the handler's answer.
 ///
 /// Not here: the message pointer on the stack and `RET 0x4` (0x00511A5F) are the message registry's calling convention.
-/// Paragon's posted stop is an entry of the tree's `invokes` ([`Invoke::is_stop_movie`]) that carries the name itself, so
-/// there is no `+4` to add (0x00511A54).
+/// Paragon's posted stop is an entry of the tree's `invokes` ([`Invoke::is_stop_movie`]) that carries the name itself,
+/// so there is no `+4` to add (0x00511A54).
 pub fn handle_message_stop_movie_message(name: &str, loaded: &[&str]) -> (Option<usize>, bool) {
     (loaded.iter().position(|movie| *movie == name), true)
 }
 
-/// The object of PlayOutro's call into a movie: the `_root` of the path `_root.PlayScene` (the ASCII string at 0x00AF5510,
-/// pushed at 0x00511A10).
+/// The object of PlayOutro's call into a movie: the `_root` of the path `_root.PlayScene` (the ASCII string at
+/// 0x00AF5510, pushed at 0x00511A10).
 pub const PLAY_OUTRO_OBJECT: &str = "_root";
 /// The method of PlayOutro's call: the `PlayScene` of the same path (0x00AF5510).
 pub const PLAY_OUTRO_METHOD: &str = "PlayScene";
@@ -974,11 +995,11 @@ pub const PLAY_OUTRO_METHOD: &str = "PlayScene";
 pub const PLAY_OUTRO_SCENE: &str = "Outro";
 
 /// `GUI::ScaleformManager::PlayOutro` 0x005119F0: the movie named is told to play its outro. `outro_played` is what
-/// `FindMovie` (0x00511730) gave for `name`: the found movie's outro byte (+0x101), or None with no movie of that name among
-/// those the manager plays, where nothing is done (the JZ at 0x00511A02). For a movie found, the answer is the call to make
-/// into it now, `_root.PlayScene("Outro")` with that one string argument (0x00511A2F), and the byte is set (0x00511A34),
-/// whatever it was: from then `MovieRecord::Step` (0x0051AE72) reads the movie's `_root.WaitingToBeStopped` each frame and
-/// closes the scene it names.
+/// `FindMovie` (0x00511730) gave for `name`: the found movie's outro byte (+0x101), or None with no movie of that name
+/// among those the manager plays, where nothing is done (the JZ at 0x00511A02). For a movie found, the answer is the
+/// call to make into it now, `_root.PlayScene("Outro")` with that one string argument (0x00511A2F), and the byte is set
+/// (0x00511A34), whatever it was: from then `MovieRecord::Step` (0x0051AE72) reads the movie's
+/// `_root.WaitingToBeStopped` each frame and closes the scene it names.
 ///
 /// Left: the call's result slot, zeroed at 0x00511A17, is never read. `GuiMovie::Invoke` (0x00518850) is a jump to the
 /// view's slot 0x48, Scaleform's own, which the host's player stands in for. The byte is written after the call returns
@@ -999,11 +1020,12 @@ pub const NPC_LINE_FINISHED_OBJECT: &str = "Conversation";
 /// The method of the line-finished call: the `OnNPCLineFinished` of the same path (0x00B0E070, pushed at 0x0068CCCA).
 pub const NPC_LINE_FINISHED_METHOD: &str = "OnNPCLineFinished";
 
-/// `GUI::InvokeConversationOnNPCLineFinished` 0x0068CC60: the conversation movie is told a line's voice has finished. `loaded`
-/// is the names of the manager's movies; with none named [`CONVERSATION_MOVIE`] (`FindMovie` 0x00511730 null, the JZ at
-/// 0x0068CCBF) nothing is done. Otherwise the answer is the call to make into it now, `Conversation.OnNPCLineFinished` with
-/// no arguments (the count 0 and null array at 0x0068CCC1). It keeps nothing: every call that finds the movie makes the call
-/// again, the movie's own `m_bDoCallback` being what lets only the first do its work.
+/// `GUI::InvokeConversationOnNPCLineFinished` 0x0068CC60: the conversation movie is told a line's voice has finished.
+/// `loaded` is the names of the manager's movies; with none named [`CONVERSATION_MOVIE`] (`FindMovie` 0x00511730 null,
+/// the JZ at 0x0068CCBF) nothing is done. Otherwise the answer is the call to make into it now,
+/// `Conversation.OnNPCLineFinished` with no arguments (the count 0 and null array at 0x0068CCC1). It keeps nothing:
+/// every call that finds the movie makes the call again, the movie's own `m_bDoCallback` being what lets only the first
+/// do its work.
 ///
 /// Left: the result slot zeroed at 0x0068CCD1 is never read; `GuiMovie::Invoke` (0x00518850) is the view's slot 0x48,
 /// Scaleform's own, which the host's player stands in for.
@@ -1013,21 +1035,21 @@ pub fn invoke_conversation_on_npc_line_finished(loaded: &[&str]) -> Option<Invok
         .then(|| Invoke::new(CONVERSATION_MOVIE, NPC_LINE_FINISHED_OBJECT, NPC_LINE_FINISHED_METHOD))
 }
 
-/// Character creation's movie, as `FindMovie` is asked for it by the go-back handler (`s_charGenScreenName`, 0x00C36490,
-/// pushed at 0x007192A9): the creation scene's movie, chargen.gfx.
+/// Character creation's movie, as `FindMovie` is asked for it by the go-back handler (`s_charGenScreenName`,
+/// 0x00C36490, pushed at 0x007192A9): the creation scene's movie, chargen.gfx.
 pub const CHARGEN_MOVIE: &str = "chargen";
-/// The object of the go-back call: the `CharGen` of the path `CharGen.GoBack` (the ASCII string at 0x00B1744C, pushed at
-/// 0x007192C0).
+/// The object of the go-back call: the `CharGen` of the path `CharGen.GoBack` (the ASCII string at 0x00B1744C, pushed
+/// at 0x007192C0).
 pub const CHARGEN_GO_BACK_OBJECT: &str = "CharGen";
 /// The method of the go-back call: the `GoBack` of the same path (0x00B1744C).
 pub const CHARGEN_GO_BACK_METHOD: &str = "GoBack";
 
 /// `GameModeCharGen::HandleMessage_CharGenGoBackMessage` 0x007192A0: the creation movie is told to go back a page.
-/// `chargen_up` is whether `FindMovie` (0x00511730) finds [`CHARGEN_MOVIE`] among the loaded movies; with none (the JZ at
-/// 0x007192B5) nothing is done. Otherwise the answer's first part is the call to make into it now, `CharGen.GoBack` with no
-/// arguments (the count 0 and the null array pushed at 0x007192B7, 0x007192B9). The second part is the handler's answer:
-/// handled (AL 1 at 0x007192D4) whether or not the movie was found. The handler reads no field of the message and keeps
-/// no state.
+/// `chargen_up` is whether `FindMovie` (0x00511730) finds [`CHARGEN_MOVIE`] among the loaded movies; with none (the JZ
+/// at 0x007192B5) nothing is done. Otherwise the answer's first part is the call to make into it now, `CharGen.GoBack`
+/// with no arguments (the count 0 and the null array pushed at 0x007192B7, 0x007192B9). The second part is the
+/// handler's answer: handled (AL 1 at 0x007192D4) whether or not the movie was found. The handler reads no field of the
+/// message and keeps no state.
 ///
 /// Left: the result slot zeroed at 0x007192C7 is never read; `GuiMovie::Invoke` (0x00518850) is the view's slot 0x48,
 /// Scaleform's own, which the host's player stands in for.
@@ -1036,17 +1058,17 @@ pub fn handle_message_char_gen_go_back_message(chargen_up: bool) -> (Option<Invo
     (invoke, true)
 }
 
-/// The interface's external drag (`StartDraggingMessage` 0x0060F3D0, `StopDraggingMessage` 0x0060F5E0): the GUI's dragging
-/// attribute (`GUI.Dragging`, +0x194, which turns the cursor to hand2), the front movie recorded when it began (+0x234), and
-/// the work the host does in the movies: the Tooltips movie told to follow the pointer (`Tooltips.StartDragging`, and joined
-/// to the manager's drag list, 0x005159A0, which sends it the pointer's moves and releases) and the recorded movie told it
-/// has ended (`Behaviour.DragAndDropable.StopExternalDrag`).
+/// The interface's external drag (`StartDraggingMessage` 0x0060F3D0, `StopDraggingMessage` 0x0060F5E0): the GUI's
+/// dragging attribute (`GUI.Dragging`, +0x194, which turns the cursor to hand2), the front movie recorded when it began
+/// (+0x234), and the work the host does in the movies: the Tooltips movie told to follow the pointer
+/// (`Tooltips.StartDragging`, and joined to the manager's drag list, 0x005159A0, which sends it the pointer's moves and
+/// releases) and the recorded movie told it has ended (`Behaviour.DragAndDropable.StopExternalDrag`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExternalDrag {
     /// `GUI.Dragging`.
     pub active: bool,
-    /// The `StartDraggingMessage`'s two floats (its +4 and +8), which `HandleMessage_StartDraggingMessage` 0x0060F3D0 widens
-    /// to doubles (0x0060F53E-0x0060F554) and hands to `Tooltips.StartDragging` as its two arguments.
+    /// The `StartDraggingMessage`'s two floats (its +4 and +8), which `HandleMessage_StartDraggingMessage` 0x0060F3D0
+    /// widens to doubles (0x0060F53E-0x0060F554) and hands to `Tooltips.StartDragging` as its two arguments.
     pub at: (f32, f32),
     /// The movie in front when the drag began; none when no movie was up.
     pub from: Option<String>,
@@ -1057,7 +1079,8 @@ pub struct ExternalDrag {
     pub tell_tooltips: bool,
     /// The movie to tell `StopExternalDrag`, if the exe tells one.
     pub end: Option<String>,
-    /// The `StopDraggingMessage`'s bool (its +4), the one value `StopExternalDrag` is called with (a GFx bool, 0x0060F648-0x0060F669).
+    /// The `StopDraggingMessage`'s bool (its +4), the one value `StopExternalDrag` is called with (a GFx bool,
+    /// 0x0060F648-0x0060F669).
     pub end_value: bool,
 }
 
@@ -1071,8 +1094,8 @@ impl ExternalDrag {
         self.ending = false;
     }
 
-    /// `StopDragging` (`HandleMessage_StopDraggingMessage` 0x0060F5E0): the attribute cleared and the host asked to end, the
-    /// message's bool kept for the call it makes.
+    /// `StopDragging` (`HandleMessage_StopDraggingMessage` 0x0060F5E0): the attribute cleared and the host asked to
+    /// end, the message's bool kept for the call it makes.
     pub fn stop(&mut self, value: bool) {
         self.active = false;
         self.end_value = value;
@@ -1080,9 +1103,9 @@ impl ExternalDrag {
         self.beginning = false;
     }
 
-    /// The host's turn, with the movie in front now (the last under the pointer). A begin records it and has Tooltips told;
-    /// an end tells the front movie if there is one, else the one recorded (0x0060F5E0 tests both, and tells nothing when
-    /// neither exists), and clears the record.
+    /// The host's turn, with the movie in front now (the last under the pointer). A begin records it and has Tooltips
+    /// told; an end tells the front movie if there is one, else the one recorded (0x0060F5E0 tests both, and tells
+    /// nothing when neither exists), and clears the record.
     pub fn settle(&mut self, front: Option<String>) {
         if self.beginning {
             self.beginning = false;
@@ -1103,8 +1126,8 @@ pub const START_DRAGGING_BUTTON: u8 = 0;
 /// A call `HandleMessage_StartDraggingMessage` 0x0060F3D0 makes on the Tooltips movie.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StartDraggingCall {
-    /// A press of this button at the pointer, sent to the movie's view itself (event type 2, 0x0060F4B9, through the view's
-    /// slot 0x98 at 0x0060F4F6) and not through `GuiMovie::MouseDown`, so the movie's held mask is not touched.
+    /// A press of this button at the pointer, sent to the movie's view itself (event type 2, 0x0060F4B9, through the
+    /// view's slot 0x98 at 0x0060F4F6) and not through `GuiMovie::MouseDown`, so the movie's held mask is not touched.
     Press(u8),
     /// A mouse move to the pointer (`GuiMovie::SendMouseMove` 0x00518860 with the inside flag 1, 0x0060F51E).
     Move,
@@ -1115,8 +1138,8 @@ pub enum StartDraggingCall {
 }
 
 /// `GUI::DragonAgeGUISystem::HandleMessage_StartDraggingMessage` 0x0060F3D0, what it does to the Tooltips movie when
-/// `FindMovie` answers one (0x0060F478), in its order: a left press at the pointer, a move to the same point, a zero-time
-/// step, then `Tooltips.StartDragging` with the message's two floats (`at`, its +4 and +8) widened to doubles
+/// `FindMovie` answers one (0x0060F478), in its order: a left press at the pointer, a move to the same point, a
+/// zero-time step, then `Tooltips.StartDragging` with the message's two floats (`at`, its +4 and +8) widened to doubles
 /// (0x0060F53E-0x0060F554). The attribute and the record of the front movie are [`ExternalDrag::start`] and
 /// [`ExternalDrag::settle`].
 ///
@@ -1133,9 +1156,9 @@ pub fn handle_message_start_dragging_message(at: (f32, f32)) -> [StartDraggingCa
     ]
 }
 
-/// `GUI.DragData`'s fields as the constructor leaves them (`DragData::DragData` 0x0060DD80, which names each attribute by the CRC of
-/// its name): the eight strings empty, the rest 0 or false. The movies fill them for the drag they begin; this is what a field
-/// holds before that. None for a name the object has no attribute under.
+/// `GUI.DragData`'s fields as the constructor leaves them (`DragData::DragData` 0x0060DD80, which names each attribute
+/// by the CRC of its name): the eight strings empty, the rest 0 or false. The movies fill them for the drag they begin;
+/// this is what a field holds before that. None for a name the object has no attribute under.
 pub fn drag_data_default(field: &str) -> Option<&'static str> {
     // The string attributes `DragData::DragData` 0x0060DD80 makes, each from an empty wstring (0x0060DD80).
     const STRINGS: [&str; 8] = [
@@ -1167,21 +1190,24 @@ pub fn drag_data_default(field: &str) -> Option<&'static str> {
     }
 }
 
-/// `GUIBookback` (scene 0x3B; `SetShowBlack` 0x00716A00 and `SetShowContents` 0x00716A20 only set the two attributes below; both false from the constructor 0x007178B0).
+/// `GUIBookback` (scene 0x3B; `SetShowBlack` 0x00716A00 and `SetShowContents` 0x00716A20 only set the two attributes
+/// below; both false from the constructor 0x007178B0).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BookBack {
     /// `ShowContents` (+0xC0): 0 on a fresh show (0x007169D0), on the close (0x00717090) and when the book is hidden
-    /// (`SetShowBookBack` 0x0060B1A0), 1 only on `ShowBookContents` (0x00716A40), which the book's own frame 2 sends. The pages
-    /// wait on it (`BookContents.SetupShowContents`).
+    /// (`SetShowBookBack` 0x0060B1A0), 1 only on `ShowBookContents` (0x00716A40), which the book's own frame 2 sends.
+    /// The pages wait on it (`BookContents.SetupShowContents`).
     pub show_contents: bool,
-    /// `ShowBlack` (+0xD0): 1 while the world map is the loading screen (0x006C60D5), 0 on the world map's close (0x0072EF61).
+    /// `ShowBlack` (+0xD0): 1 while the world map is the loading screen (0x006C60D5), 0 on the world map's close
+    /// (0x0072EF61).
     pub show_black: bool,
-    /// Scene 0x3C (BookFront) shown: up with a book screen (`ShowBookFront`, 0x007170C0, which the book's movies send), down on
-    /// `HideBookFront` (0x00717100), which the book's movie sends, and by `CloseInGameScenes` (0x006065C0, with the back, 0x3B); the
-    /// book's going (`SetShowBookBack(false)`, 0x0060B1A0) closes neither scene.
+    /// Scene 0x3C (BookFront) shown: up with a book screen (`ShowBookFront`, 0x007170C0, which the book's movies send),
+    /// down on `HideBookFront` (0x00717100), which the book's movie sends, and by `CloseInGameScenes` (0x006065C0, with
+    /// the back, 0x3B); the book's going (`SetShowBookBack(false)`, 0x0060B1A0) closes neither scene.
     pub front_up: bool,
-    /// Scene 0x3B (BookBack) shown: up with a book screen, down on `HideBookBack` (0x00717120, the movie's outro end) unless
-    /// `ShowBookBack` is still set (what `SetShowBookBack(false)`, 0x0060B1A0, clears), and by `CloseInGameScenes` (0x006065C0).
+    /// Scene 0x3B (BookBack) shown: up with a book screen, down on `HideBookBack` (0x00717120, the movie's outro end)
+    /// unless `ShowBookBack` is still set (what `SetShowBookBack(false)`, 0x0060B1A0, clears), and by
+    /// `CloseInGameScenes` (0x006065C0).
     pub back_up: bool,
 }
 
@@ -1192,8 +1218,9 @@ impl BookBack {
         self.back_up = true;
     }
 
-    /// The book went away (`SetShowBookBack(false)`, 0x0060B1A0): it sets the attribute, the contents hidden and the blur, and closes
-    /// neither scene (the movie's `HideBookBack` and `HideBookFront` do, [`Self::hide_book_back`], [`Self::hide_book_front`]).
+    /// The book went away (`SetShowBookBack(false)`, 0x0060B1A0): it sets the attribute, the contents hidden and the
+    /// blur, and closes neither scene (the movie's `HideBookBack` and `HideBookFront` do, [`Self::hide_book_back`],
+    /// [`Self::hide_book_front`]).
     pub fn book_hidden(&mut self) {
         self.show_contents = false;
     }
@@ -1211,9 +1238,10 @@ impl BookBack {
         self.front_up = false;
     }
 
-    /// `HideBookBackMessage` (0x00717120): hides scene 0x3B unless `GetShowBookBack` (0x00610B50) is true, as it is while a
-    /// book screen is up; the hide (`DragonAgeGUISystem::CloseScene` 0x00606650) runs the scene's close ([`Self::close`])
-    /// only on a scene that is shown (+0xBC, 0x00606665), so a back already down keeps its contents as they were.
+    /// `HideBookBackMessage` (0x00717120): hides scene 0x3B unless `GetShowBookBack` (0x00610B50) is true, as it is
+    /// while a book screen is up; the hide (`DragonAgeGUISystem::CloseScene` 0x00606650) runs the scene's close
+    /// ([`Self::close`]) only on a scene that is shown (+0xBC, 0x00606665), so a back already down keeps its contents
+    /// as they were.
     pub fn hide_book_back(&mut self, show_book_back: bool) {
         if !show_book_back && self.back_up {
             self.close();
@@ -1221,8 +1249,8 @@ impl BookBack {
     }
 
     /// `GUI::GUIBookback::Close` (0x00717090): the base close takes scene 0x3B down (`GUIScene::Close` 0x00A55910) and
-    /// ShowContents (+0xC0) goes to 0 (0x007170BB). Its third step, the blur behind the book off (`ScreenFade::SetBlurState`
-    /// mode 2, 0x007170A5), is the frame effects' and follows the back's going down
+    /// ShowContents (+0xC0) goes to 0 (0x007170BB). Its third step, the blur behind the book off
+    /// (`ScreenFade::SetBlurState` mode 2, 0x007170A5), is the frame effects' and follows the back's going down
     /// ([`crate::rendering::frame_effects::FrameEffects::follow_book`]).
     pub fn close(&mut self) {
         self.back_up = false;
@@ -1231,8 +1259,9 @@ impl BookBack {
 }
 
 /// A float attribute's text, as the data tree answers a movie: `Attribute<float>::GetText` (0x005E6110, and the
-/// instantiations' GetTextInto 0x005E60E0, 0x0073B340, GetText 0x0073B370) is `String::FromFloat` (0x00458520), a wide `stringstream << float` at the C++ default (six significant digits, `%g`:
-/// `33.3333`, `1e+006`, no trailing zeros, and an exponent only below 1e-4 or from 1e6).
+/// instantiations' GetTextInto 0x005E60E0, 0x0073B340, GetText 0x0073B370) is `String::FromFloat` (0x00458520), a wide
+/// `stringstream << float` at the C++ default (six significant digits, `%g`: `33.3333`, `1e+006`, no trailing zeros,
+/// and an exponent only below 1e-4 or from 1e6).
 pub fn number(n: f32) -> String {
     // The exe's stream operator formats through its statically linked Visual C++ CRT. Its float conversion
     // (0x009071FF) gives a non-finite the digits "1#INF", "1#QNAN", "1#SNAN" or, for the sign-set default NaN alone,
@@ -1281,9 +1310,9 @@ pub fn number(n: f32) -> String {
 }
 
 impl ItemView {
-    /// A path below the item's token: the members `CCItem::RegisterDataTree` (0x007546F0) names on the item's data tree, each
-    /// the item's attribute as it holds it (the `AddMember` and `SetMemberName` pairs, 0x00754845 to 0x0075523C), and the
-    /// object's own (ID, Tag, Name, ObjectID).
+    /// A path below the item's token: the members `CCItem::RegisterDataTree` (0x007546F0) names on the item's data
+    /// tree, each the item's attribute as it holds it (the `AddMember` and `SetMemberName` pairs, 0x00754845 to
+    /// 0x0075523C), and the object's own (ID, Tag, Name, ObjectID).
     pub fn field(&self, rest: &[&str]) -> Option<String> {
         let flag = |b: bool| Some(u8::from(b).to_string());
         match rest {
@@ -1304,8 +1333,9 @@ impl ItemView {
             ["SizeX"] => Some(self.size[0].to_string()),
             ["SizeY"] => Some(self.size[1].to_string()),
             ["StackingGroupID"] => Some(self.stacking_group.to_string()),
-            // The attribute +0x660 itself (registered at 0x00754C48): an item with none holds 200000, ITEM_ABILITY_INVALID
-            // (ItemUtils.as), from its template's load; any other value, 0 included, is read as it is.
+            // The attribute +0x660 itself (registered at 0x00754C48): an item with none holds 200000,
+            // ITEM_ABILITY_INVALID (ItemUtils.as), from its template's load; any other value, 0 included, is read as it
+            // is.
             ["AbilityID"] => Some(self.ability.to_string()),
             ["Irremovable"] => flag(self.irremovable),
             ["StoreFlag"] => Some(self.store_flag.to_string()),
@@ -1335,8 +1365,8 @@ impl ItemView {
 }
 
 /// What `CCCreature::RefreshCommandDisplayStrings` (0x006AE550) gives a command: its name and icon by
-/// `Command::GetDisplayName` (0x00744A80) and `GetIconName` (0x00743B20). `number` and `text` read a worksheet's cell (table,
-/// row, column), `string` is the talk table and `item_icon` an item's icon (`CCItem::GetIconName` 0x00743990).
+/// `Command::GetDisplayName` (0x00744A80) and `GetIconName` (0x00743B20). `number` and `text` read a worksheet's cell
+/// (table, row, column), `string` is the talk table and `item_icon` an item's icon (`CCItem::GetIconName` 0x00743990).
 pub fn command_strings(
     c: &crate::game::commands::CommandData,
     number: &dyn Fn(i32, i32, &str) -> Option<f64>,
@@ -1375,10 +1405,10 @@ pub struct CommandDisplayStrings {
     pub pending: (String, String),
 }
 
-/// `CCCreature::RefreshCommandDisplayStrings` (0x006AE550): the command under way (`GetCurrentCommand` 0x0073C5F0) gives
-/// the current action's name and icon, and the front of the queue (+0x2CC, `std::list::front` 0x00697BF0) the pending
-/// one's. Where there is no command, the name and icon are blank (0x006AE5CF, 0x006AE703). `strings` gives a command's
-/// `GetDisplayName` and `GetIconName` ([`command_strings`]).
+/// `CCCreature::RefreshCommandDisplayStrings` (0x006AE550): the command under way (`GetCurrentCommand` 0x0073C5F0)
+/// gives the current action's name and icon, and the front of the queue (+0x2CC, `std::list::front` 0x00697BF0) the
+/// pending one's. Where there is no command, the name and icon are blank (0x006AE5CF, 0x006AE703). `strings` gives a
+/// command's `GetDisplayName` and `GetIconName` ([`command_strings`]).
 pub fn refresh_command_display_strings(
     current: Option<&crate::game::commands::CommandData>,
     queue: &std::collections::VecDeque<crate::game::commands::CommandData>,
@@ -1394,9 +1424,9 @@ pub fn refresh_command_display_strings(
 /// (`GdaStore::FindTable(5)`).
 pub const RACES_TABLE: i32 = 5;
 
-/// What `CCCreatureStats::SetRacialType` (0x00719EB0, CALL from `CCCreature::SetRacialType` at 0x006A7D74) gives the stats'
-/// `RaceName`: the race's row's `Name` (column hash 0xB22D0123) as the string id of the LocString, shown as its text; where
-/// the row or cell is missing, the LocString is given the text "Failed race name lookup!".
+/// What `CCCreatureStats::SetRacialType` (0x00719EB0, CALL from `CCCreature::SetRacialType` at 0x006A7D74) gives the
+/// stats' `RaceName`: the race's row's `Name` (column hash 0xB22D0123) as the string id of the LocString, shown as its
+/// text; where the row or cell is missing, the LocString is given the text "Failed race name lookup!".
 pub fn race_name(name: Option<f64>, string: impl Fn(u32) -> Option<String>) -> String {
     match name {
         Some(strref) => string(strref as u32).unwrap_or_default(),
@@ -1408,11 +1438,12 @@ pub fn race_name(name: Option<f64>, string: impl Fn(u32) -> Option<String>) -> S
 /// builds before `LocString::AssignText`).
 pub const FAILED_RACE_NAME: &str = "Failed race name lookup!";
 
-/// commands.gda, the table (0x5E) `Command::GetDisplayName` 0x00744A80 reads a command's DisplayInGUI, StrRef and Icon from
-/// (`CRules::GetBool(0x5e, type, 0x749a882a)` at 0x00744AD0).
+/// commands.gda, the table (0x5E) `Command::GetDisplayName` 0x00744A80 reads a command's DisplayInGUI, StrRef and Icon
+/// from (`CRules::GetBool(0x5e, type, 0x749a882a)` at 0x00744AD0).
 pub const COMMANDS_TABLE: i32 = 0x5E;
 
-/// The fraction of the HUD's bars (the app's ui/hud.rs): `current / total`, 0 where the total is not above 0, within 0 and 1.
+/// The fraction of the HUD's bars (the app's ui/hud.rs): `current / total`, 0 where the total is not above 0, within 0
+/// and 1.
 pub fn fill_of(current: f32, total: f32) -> f32 {
     if total > 0.0 {
         (current / total).clamp(0.0, 1.0)
@@ -1425,8 +1456,8 @@ pub fn fill_of(current: f32, total: f32) -> f32 {
 mod tests {
     use super::Invoke;
 
-    /// InvokeCallback 0x0060ED40: the call is `object.method` of the path on the movie named, its argument the rest of the
-    /// line trimmed of spaces and tabs (0x0060ED69), always one string (0x0060EDC1).
+    /// InvokeCallback 0x0060ED40: the call is `object.method` of the path on the movie named, its argument the rest of
+    /// the line trimmed of spaces and tabs (0x0060ED69), always one string (0x0060EDC1).
     #[test]
     fn invoke_callback_0x0060ed40_calls_the_path_with_the_trimmed_rest() {
         let call = Invoke::invoke_callback("PopupLayer.swf _root.DialogBoxCallback0 \t yes no \t").unwrap();
@@ -1438,8 +1469,8 @@ mod tests {
         assert_eq!(call.argument.as_deref(), Some("yes no"), "only the ends are cut");
     }
 
-    /// InvokeCallback 0x0060ED40: with no argument, or one of only spaces and tabs, the call still passes one string, empty;
-    /// a path with no dot is `_root`'s; a text with no path is no call.
+    /// InvokeCallback 0x0060ED40: with no argument, or one of only spaces and tabs, the call still passes one string,
+    /// empty; a path with no dot is `_root`'s; a text with no path is no call.
     #[test]
     fn invoke_callback_0x0060ed40_passes_an_empty_string_and_roots_a_bare_name() {
         let call = Invoke::invoke_callback("quickbar Quickbar.SwitchWeaponSet").unwrap();
@@ -1454,8 +1485,8 @@ mod tests {
         assert_eq!(Invoke::invoke_callback("map"), None);
     }
 
-    /// PlayOutro 0x005119F0 with no movie of the name (FindMovie 0x00511730 gives null, the JZ at 0x00511A02): no call is
-    /// made, and there is no outro byte to set.
+    /// PlayOutro 0x005119F0 with no movie of the name (FindMovie 0x00511730 gives null, the JZ at 0x00511A02): no call
+    /// is made, and there is no outro byte to set.
     #[test]
     fn play_outro_0x005119f0_does_nothing_with_no_movie_of_the_name() {
         assert_eq!(super::play_outro("load_town", None), None);
@@ -1663,10 +1694,10 @@ mod tests {
         }
     }
 
-    /// Deleting a DragData through its second base (0x0060E690) or its third (0x0060E6A0), both to 0x0060E820, or through
-    /// its interface's thunk 0x0060E6B0, destroys every attribute and its SmartObject base (~DragData 0x0060E6C0, 0x005C5B30):
-    /// nothing of one drag outlives it, so the next drag's fields read as the constructor leaves them (0x0060DD80), however
-    /// many drags came before.
+    /// Deleting a DragData through its second base (0x0060E690) or its third (0x0060E6A0), both to 0x0060E820, or
+    /// through its interface's thunk 0x0060E6B0, destroys every attribute and its SmartObject base (~DragData
+    /// 0x0060E6C0, 0x005C5B30): nothing of one drag outlives it, so the next drag's fields read as the constructor
+    /// leaves them (0x0060DD80), however many drags came before.
     #[test]
     fn a_deleted_drag_leaves_no_field_to_the_next() {
         let strings = [
@@ -1770,8 +1801,8 @@ mod tests {
         assert_eq!(b, once);
     }
 
-    /// `HeroInfo::ReadMetaName` (0x006CC090) reads the `.das.met`'s character name (field 0x41A7) into the hero's Name: the
-    /// list shows the name as typed, not the folder the character is saved under.
+    /// `HeroInfo::ReadMetaName` (0x006CC090) reads the `.das.met`'s character name (field 0x41A7) into the hero's Name:
+    /// the list shows the name as typed, not the folder the character is saved under.
     #[test]
     fn read_meta_name_0x006cc090_is_the_metas_character_name() {
         assert_eq!(read_meta_name("Lyna Mahariel", "LynaMahariel"), "Lyna Mahariel");
@@ -1784,8 +1815,9 @@ mod tests {
         assert_eq!(entry.field(&["Name"]).as_deref(), Some("Lyna Mahariel"));
     }
 
-    /// A `.das.met` with no field 0x41A7 reads the read's default, the empty string (0x006CC0B3), as no `.das.met` at all
-    /// leaves Name; `SaveLoadProxy::AddHero` (0x006CEEFF, 0x006CEF0E) then gives the empty Name the character's folder.
+    /// A `.das.met` with no field 0x41A7 reads the read's default, the empty string (0x006CC0B3), as no `.das.met` at
+    /// all leaves Name; `SaveLoadProxy::AddHero` (0x006CEEFF, 0x006CEF0E) then gives the empty Name the character's
+    /// folder.
     #[test]
     fn read_meta_name_0x006cc090_leaves_an_absent_name_to_the_folder() {
         assert_eq!(read_meta_name("", "Lyna"), "Lyna");
@@ -1831,9 +1863,9 @@ mod tests {
         assert_eq!(entry.field(&["Gender"]).as_deref(), Some("Female"));
     }
 
-    /// With no genders' table (`JZ` at 0x006CC63B) or no such row or cell (`JZ` at 0x006CC653) the gender stays the empty
-    /// string it was first made (0x006CC599), and no string is looked up; an id the talk table has no text for gives a
-    /// string with no text: the gender is empty.
+    /// With no genders' table (`JZ` at 0x006CC63B) or no such row or cell (`JZ` at 0x006CC653) the gender stays the
+    /// empty string it was first made (0x006CC599), and no string is looked up; an id the talk table has no text for
+    /// gives a string with no text: the gender is empty.
     #[test]
     fn read_meta_gender_0x006cc570_is_empty_where_the_table_has_no_such_cell_or_the_string_no_text() {
         let no_string = |_: u32| -> Option<String> { panic!("no string is looked up without a cell") };
@@ -1891,8 +1923,8 @@ mod tests {
     }
 
     /// With no classes' table (`JZ` at 0x006CC3D2) the class stays the empty string it was first made (0x006CC325), and
-    /// no string is looked up; with no row of that ID or no `NameStrRef` cell (`JZ` at 0x006CC3EF) the class is empty; an
-    /// id the talk table has no text for gives an empty class too.
+    /// no string is looked up; with no row of that ID or no `NameStrRef` cell (`JZ` at 0x006CC3EF) the class is empty;
+    /// an id the talk table has no text for gives an empty class too.
     #[test]
     fn read_meta_class_0x006cc300_is_empty_where_the_table_has_no_such_cell() {
         let no_string = |_: u32| -> Option<String> { panic!("no string is looked up without a cell") };
@@ -1901,8 +1933,8 @@ mod tests {
         assert_eq!(read_meta_class(1, |_, _, _| Some(902), class_text), "");
     }
 
-    /// A `.das.met` without the class field reads 0 (0x006CC38B), and row ID 0 is looked up like any other: a table that
-    /// has a row 0 names it.
+    /// A `.das.met` without the class field reads 0 (0x006CC38B), and row ID 0 is looked up like any other: a table
+    /// that has a row 0 names it.
     #[test]
     fn read_meta_class_0x006cc300_looks_up_row_0_for_an_absent_class() {
         assert_eq!(read_meta_class(0, class_name, class_text), "Zero");
@@ -1960,8 +1992,9 @@ mod tests {
     }
 
     /// The names' table (210, 0x006CC7B4) is asked for the row whose ID is the `.das.met`'s background (`PUSH EBX` at
-    /// 0x006CC829) in the column whose hash is the CRC-32 of the label's UTF-16 text (0x006CC820), once: a race labelled
-    /// `name` asks for the column whose hash the exe holds for `Name`, and one labelled `label` for 0xB49CA166.
+    /// 0x006CC829) in the column whose hash is the CRC-32 of the label's UTF-16 text (0x006CC820), once: a race
+    /// labelled `name` asks for the column whose hash the exe holds for `Name`, and one labelled `label` for
+    /// 0xB49CA166.
     #[test]
     fn read_meta_background_0x006cc6a0_asks_the_names_table_for_the_metas_background_in_the_labels_column() {
         let asked = std::cell::RefCell::new(Vec::new());
@@ -2038,8 +2071,8 @@ mod tests {
         assert_eq!(read_meta_background(4, 6, other, background_name, no_string), "");
     }
 
-    /// The name read is assigned over the destination (wstring operator= at 0x006CC0EB): the Name is the meta's text alone,
-    /// with nothing of the folder or a name before it.
+    /// The name read is assigned over the destination (wstring operator= at 0x006CC0EB): the Name is the meta's text
+    /// alone, with nothing of the folder or a name before it.
     #[test]
     fn read_meta_name_0x006cc090_replaces_the_name_whole() {
         let mut entry = HeroEntry {
@@ -2056,8 +2089,8 @@ mod tests {
         );
     }
 
-    /// The Name ReadMetaName fills is only shown: choosing the hero makes its folder current (`ResetForPregame` 0x006D086F,
-    /// `ImportHeroFromSave` 0x006D18B4), so a name a folder cannot hold still finds its saves.
+    /// The Name ReadMetaName fills is only shown: choosing the hero makes its folder current (`ResetForPregame`
+    /// 0x006D086F, `ImportHeroFromSave` 0x006D18B4), so a name a folder cannot hold still finds its saves.
     #[test]
     fn read_meta_name_0x006cc090_leaves_the_list_keyed_by_folder() {
         let hero = |character: &str, folder: &str| HeroEntry {
@@ -2107,8 +2140,8 @@ mod tests {
     };
 
     /// `CCItem::RegisterDataTree` (0x007546F0): SizeX and SizeY are `CItem::GetInventorySize` (0x00A66570, the call at
-    /// 0x0075473A) of the base item, stored at 0x00754771 and 0x00754787: the row's width and height, -1 each where bitm_base
-    /// lacks the row.
+    /// 0x0075473A) of the base item, stored at 0x00754771 and 0x00754787: the row's width and height, -1 each where
+    /// bitm_base lacks the row.
     #[test]
     fn register_data_tree_0x007546f0_sizes_are_the_base_items_inventory_size() {
         let sized = ItemView {
@@ -2125,8 +2158,8 @@ mod tests {
         assert_eq!(rowless.field(&["SizeY"]).as_deref(), Some("-1"));
     }
 
-    /// 0x00754C48: AbilityID is the attribute +0x660 as the item holds it: `NO_ITEM_ABILITY` for none, and 0 or any other
-    /// value as it is, not turned into 200000.
+    /// 0x00754C48: AbilityID is the attribute +0x660 as the item holds it: `NO_ITEM_ABILITY` for none, and 0 or any
+    /// other value as it is, not turned into 200000.
     #[test]
     fn register_data_tree_0x007546f0_ability_id_is_the_items_own() {
         for ability in [crate::game::items::can_use::NO_ITEM_ABILITY, 0, 10, -3] {
@@ -2144,8 +2177,8 @@ mod tests {
     /// RuneSlotMask (+0x4D8, registered at 0x00754FE7), the mask the view was given from bitm_base's RuneSlots
     /// (0x007547D6); the flags read 0 or 1 and the numbers as they are: Damaged, Unique, NewlyAcquired, Irremovable,
     /// Indestructible, InfiniteStock, DefaultAmmo (0x00754DE4 to 0x00755183), StackSize, Cost, StoreFlag, RecipeID;
-    /// Description (+0x51C, 0x0075497B) and Icon (+0x570, set from the icon string +0x48C at 0x0075479F and registered at
-    /// 0x00754AB0), the item's description and its icon's name.
+    /// Description (+0x51C, 0x0075497B) and Icon (+0x570, set from the icon string +0x48C at 0x0075479F and registered
+    /// at 0x00754AB0), the item's description and its icon's name.
     #[test]
     fn register_data_tree_0x007546f0_scalar_members_read_as_the_item_holds_them() {
         let item = ItemView {
@@ -2183,8 +2216,8 @@ mod tests {
         }
     }
 
-    /// Properties (+0x680, 0x00754EB2), PropertyPowers (+0x69C, 0x00754F19) and RuneSlots (+0x4BC, 0x00754F80) are lists: a
-    /// count, then each member by its index; an empty rune slot reads nothing.
+    /// Properties (+0x680, 0x00754EB2), PropertyPowers (+0x69C, 0x00754F19) and RuneSlots (+0x4BC, 0x00754F80) are
+    /// lists: a count, then each member by its index; an empty rune slot reads nothing.
     #[test]
     fn register_data_tree_0x007546f0_lists_read_by_index() {
         let item = ItemView {
@@ -2207,8 +2240,8 @@ mod tests {
         assert_eq!(item.field(&["RuneSlots", "1"]).as_deref(), Some("40"));
     }
 
-    /// The registrations end with RecipeID (0x0075523C): the base item's Type and ShowMaterial, cached at 0x007547FF and
-    /// 0x00754822 under no name, and any other name are no members, nor is anything below a scalar member.
+    /// The registrations end with RecipeID (0x0075523C): the base item's Type and ShowMaterial, cached at 0x007547FF
+    /// and 0x00754822 under no name, and any other name are no members, nor is anything below a scalar member.
     #[test]
     fn register_data_tree_0x007546f0_names_no_other_member() {
         let item = attribute_item();
@@ -2241,8 +2274,8 @@ mod tests {
         }
     }
 
-    /// `HeroInfo::HeroInfo` (0x006CCF30) copies the folder it is given into +0x98 (0x006CCFE3), the key choosing the hero
-    /// makes current (`ResetForPregame` 0x006D086F), and leaves Name empty: only AddHero fills it afterwards.
+    /// `HeroInfo::HeroInfo` (0x006CCF30) copies the folder it is given into +0x98 (0x006CCFE3), the key choosing the
+    /// hero makes current (`ResetForPregame` 0x006D086F), and leaves Name empty: only AddHero fills it afterwards.
     #[test]
     fn hero_info_0x006ccf30_keeps_the_folder_given() {
         let entry = new_hero("Surana");
@@ -2260,8 +2293,8 @@ mod tests {
         assert_eq!(v.hero, "Surana");
     }
 
-    /// A save and load screen as it stands open: the mode given, a hero chosen, two heroes and two saves listed, a free slot
-    /// named.
+    /// A save and load screen as it stands open: the mode given, a hero chosen, two heroes and two saves listed, a free
+    /// slot named.
     fn open_save_load(mode: i32) -> SaveView {
         SaveView {
             mode,
@@ -2287,8 +2320,8 @@ mod tests {
         party_named(folder, folder)
     }
 
-    /// `SaveLoadProxy::SetMode` 0x006D1A50 on `v` with no party, counting the runs of the refresh it is handed (0x006D1A91)
-    /// and the mode that sees.
+    /// `SaveLoadProxy::SetMode` 0x006D1A50 on `v` with no party, counting the runs of the refresh it is handed
+    /// (0x006D1A91) and the mode that sees.
     fn set_mode_counting(v: &mut SaveView, mode: i32) -> (u32, Option<i32>) {
         let mut runs = 0;
         let mut seen = None;
@@ -2325,9 +2358,9 @@ mod tests {
         }
     }
 
-    /// ChooseHero runs before RefreshSaves (0x006D1A8A before 0x006D1A91), in the save and the load mode: the refresh sees
-    /// the hero just chosen, the party's hero where there is one (0x006CBFF2), else the hero list's first (0x006CBF35), not
-    /// the one chosen before.
+    /// ChooseHero runs before RefreshSaves (0x006D1A8A before 0x006D1A91), in the save and the load mode: the refresh
+    /// sees the hero just chosen, the party's hero where there is one (0x006CBFF2), else the hero list's first
+    /// (0x006CBF35), not the one chosen before.
     #[test]
     fn set_mode_0x006d1a50_chooses_the_hero_before_the_refresh() {
         use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
@@ -2363,8 +2396,8 @@ mod tests {
         }
     }
 
-    /// Mode 0 (`TEST EAX, EAX` at 0x006D1AA2) clears the saves (ClearSaves 0x006D1AA8: open slot -1, list empty), runs no
-    /// hero choice or refresh, and keeps the hero and the hero list.
+    /// Mode 0 (`TEST EAX, EAX` at 0x006D1AA2) clears the saves (ClearSaves 0x006D1AA8: open slot -1, list empty), runs
+    /// no hero choice or refresh, and keeps the hero and the hero list.
     #[test]
     fn set_mode_0x006d1a50_mode_0_clears_without_refreshing() {
         use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE};
@@ -2377,8 +2410,8 @@ mod tests {
         assert!(v.import_item_issues);
     }
 
-    /// A mode neither 0, 1 nor 2 (0x006D1AA4 taken) only stores itself: no refresh, no clear, the list, open slot and hero
-    /// kept.
+    /// A mode neither 0, 1 nor 2 (0x006D1AA4 taken) only stores itself: no refresh, no clear, the list, open slot and
+    /// hero kept.
     #[test]
     fn set_mode_0x006d1a50_another_mode_only_stores_itself() {
         use crate::gui::panels::saves::MODE_SAVE;
@@ -2392,7 +2425,8 @@ mod tests {
         }
     }
 
-    /// The mode is stored (0x006D1A65) before the refresh runs (0x006D1A91): RefreshSaves sees the new mode, not the old.
+    /// The mode is stored (0x006D1A65) before the refresh runs (0x006D1A91): RefreshSaves sees the new mode, not the
+    /// old.
     #[test]
     fn set_mode_0x006d1a50_the_refresh_sees_the_new_mode() {
         use crate::gui::panels::saves::{MODE_LOAD, MODE_SAVE};
@@ -2403,12 +2437,12 @@ mod tests {
     }
 
     /// `GUISaveLoad::Close` 0x0072DFB0 calls `SaveLoadProxy::SetMode` with 0 (`PUSH 0x0` at 0x0072DFC0, stored at
-    /// 0x006D1A65): the mode is 0 after, from the save mode and from the load mode. Mode 0 is SetMode's clear (0x006D1AA4
-    /// not taken, `ClearSaves` 0x006CF4E0, `DestroyAll` at 0x006CF534), not its refresh: the save list is empty after and
-    /// none is made again. ClearSaves sets OpenSlot (+0x6C) to -1 (`PUSH -0x1` at 0x006CF4EC), whatever free slot it named,
-    /// and none where it named none (0). SetMode(0) runs neither ChooseHero nor RefreshSaves (0x006D1A88-0x006D1A91 skipped)
-    /// and ClearSaves writes the slot attributes and the list alone: the hero chosen, the hero list and ImportItemIssues
-    /// stay as they were. A close of a screen already closed changes nothing more.
+    /// 0x006D1A65): the mode is 0 after, from the save mode and from the load mode. Mode 0 is SetMode's clear
+    /// (0x006D1AA4 not taken, `ClearSaves` 0x006CF4E0, `DestroyAll` at 0x006CF534), not its refresh: the save list is
+    /// empty after and none is made again. ClearSaves sets OpenSlot (+0x6C) to -1 (`PUSH -0x1` at 0x006CF4EC), whatever
+    /// free slot it named, and none where it named none (0). SetMode(0) runs neither ChooseHero nor RefreshSaves
+    /// (0x006D1A88-0x006D1A91 skipped) and ClearSaves writes the slot attributes and the list alone: the hero chosen,
+    /// the hero list and ImportItemIssues stay as they were. A close of a screen already closed changes nothing more.
     #[test]
     fn gui_save_load_close_0x0072dfb0_clears_the_saves_and_sets_the_mode_to_0() {
         use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE, ModeEffect, mode_effect};
@@ -2494,7 +2528,8 @@ mod tests {
         }
     }
 
-    /// Mode 0 clears the saves (ClearSaves 0x006D1AA8): open slot -1, list empty, no refresh, the hero and hero list kept.
+    /// Mode 0 clears the saves (ClearSaves 0x006D1AA8): open slot -1, list empty, no refresh, the hero and hero list
+    /// kept.
     #[test]
     fn handle_message_set_save_load_mode_message_0x006d1c40_mode_0_clears_the_saves() {
         use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE};
@@ -2571,8 +2606,8 @@ mod tests {
         v.files.iter().map(|e| e.name.as_str()).collect()
     }
 
-    /// `RefreshSaves` 0x006D1160 calls `ClearSaves` (0x006D1191) first: nothing listed before survives, only what the gather
-    /// answers is listed.
+    /// `RefreshSaves` 0x006D1160 calls `ClearSaves` (0x006D1191) first: nothing listed before survives, only what the
+    /// gather answers is listed.
     #[test]
     fn refresh_saves_0x006d1160_drops_the_old_list_first() {
         let mut v = refreshing(crate::gui::panels::saves::MODE_LOAD, "Surana");
@@ -2583,8 +2618,8 @@ mod tests {
         assert!(v.files.is_empty());
     }
 
-    /// 0x006D11A5: with no current hero (CurrentHero +0xBC empty) the refresh ends after the clear: nothing gathered, the
-    /// list empty and OpenSlot -1, and the save mode gets no New Save entry.
+    /// 0x006D11A5: with no current hero (CurrentHero +0xBC empty) the refresh ends after the clear: nothing gathered,
+    /// the list empty and OpenSlot -1, and the save mode gets no New Save entry.
     #[test]
     fn refresh_saves_0x006d1160_with_no_hero_leaves_the_list_cleared() {
         for mode in [
@@ -2625,9 +2660,9 @@ mod tests {
         assert_eq!(v.open_slot, SaveView::REFRESHED_SLOT);
     }
 
-    /// 0x006D1217 and 0x006D122A: the hero's folder is gathered and OpenSlot takes kind 0's free manual slot, in the load
-    /// mode as in the save mode: the lowest from 1 no listed manual save has (`GatherSaves` 0x006D0FB9), a gap first, and
-    /// the saves of the kinds 1 to 3 take none of them.
+    /// 0x006D1217 and 0x006D122A: the hero's folder is gathered and OpenSlot takes kind 0's free manual slot, in the
+    /// load mode as in the save mode: the lowest from 1 no listed manual save has (`GatherSaves` 0x006D0FB9), a gap
+    /// first, and the saves of the kinds 1 to 3 take none of them.
     #[test]
     fn refresh_saves_0x006d1160_open_slot_is_the_free_manual_slot_in_every_mode() {
         for mode in [
@@ -2693,8 +2728,9 @@ mod tests {
         }
     }
 
-    /// 0x006D12B1 and 0x006D13FE: the save mode puts New Save (slot -1, kind 0) first, before the gathered saves, and with
-    /// an empty folder too; the load mode adds none. New Save's -1 takes no manual slot: OpenSlot is the gathered saves'.
+    /// 0x006D12B1 and 0x006D13FE: the save mode puts New Save (slot -1, kind 0) first, before the gathered saves, and
+    /// with an empty folder too; the load mode adds none. New Save's -1 takes no manual slot: OpenSlot is the gathered
+    /// saves'.
     #[test]
     fn refresh_saves_0x006d1160_new_save_goes_first_in_the_save_mode_alone() {
         let mut v = refreshing(crate::gui::panels::saves::MODE_SAVE, "Surana");
@@ -2715,8 +2751,8 @@ mod tests {
         assert_eq!(names(&v), ["0/2"]);
     }
 
-    /// The callers choose the hero before the refresh (`ChooseHeroAndRefreshSaves` 0x006D15D0): the folder gathered is the
-    /// one just chosen, and the hero list itself is left as it is.
+    /// The callers choose the hero before the refresh (`ChooseHeroAndRefreshSaves` 0x006D15D0): the folder gathered is
+    /// the one just chosen, and the hero list itself is left as it is.
     #[test]
     fn refresh_saves_0x006d1160_after_choose_hero_gathers_the_chosen_folder() {
         let mut v = refreshing(crate::gui::panels::saves::MODE_LOAD, "Cousland");
@@ -2741,7 +2777,8 @@ mod tests {
     }
 
     /// `ChooseHeroAndRefreshSaves` 0x006D15D0 calls `ChooseHero` (0x006D15D3) and `RefreshSaves` (0x006D15DB), never
-    /// `RefreshHeroes` 0x006CFB60: the hero list is not made again nor changed, and its first hero as it stands is chosen.
+    /// `RefreshHeroes` 0x006CFB60: the hero list is not made again nor changed, and its first hero as it stands is
+    /// chosen.
     #[test]
     fn choose_hero_and_refresh_saves_0x006d15d0_keeps_the_hero_list_as_it_is() {
         let mut v = open_save_load(crate::gui::panels::saves::MODE_LOAD);
@@ -2756,8 +2793,8 @@ mod tests {
         assert_eq!((v.files.len(), v.open_slot), (2, 3));
     }
 
-    /// 0x006D15D0's first call is `ChooseHero` (0x006D15D3): the list's first hero is chosen, the party's hero over it where
-    /// there is one, and an empty list with no party hero keeps the one chosen before.
+    /// 0x006D15D0's first call is `ChooseHero` (0x006D15D3): the list's first hero is chosen, the party's hero over it
+    /// where there is one, and an empty list with no party hero keeps the one chosen before.
     #[test]
     fn choose_hero_and_refresh_saves_0x006d15d0_chooses_the_hero_as_choose_hero_does() {
         let mut v = open_save_load(crate::gui::panels::saves::MODE_LOAD);
@@ -2771,8 +2808,8 @@ mod tests {
         assert_eq!(v.hero, "Aeducan", "an empty list keeps the choice");
     }
 
-    /// No branch lies between the two calls (0x006D15D3 to 0x006D15DB): `RefreshSaves` runs exactly once each time, also
-    /// where the choice did not change the hero or had nothing to choose from.
+    /// No branch lies between the two calls (0x006D15D3 to 0x006D15DB): `RefreshSaves` runs exactly once each time,
+    /// also where the choice did not change the hero or had nothing to choose from.
     #[test]
     fn choose_hero_and_refresh_saves_0x006d15d0_refreshes_the_saves_once_whatever_was_chosen() {
         let mut runs = 0;
@@ -2786,8 +2823,8 @@ mod tests {
         assert_eq!(runs, 3, "an empty list and no party hero");
     }
 
-    /// `RefreshSaves` (the jump at 0x006D15DB) comes after `ChooseHero` (0x006D15D3) on the same proxy: the hero it lists
-    /// the saves of is the one just chosen, not the one before, and what it writes stays on the view.
+    /// `RefreshSaves` (the jump at 0x006D15DB) comes after `ChooseHero` (0x006D15D3) on the same proxy: the hero it
+    /// lists the saves of is the one just chosen, not the one before, and what it writes stays on the view.
     #[test]
     fn choose_hero_and_refresh_saves_0x006d15d0_refreshes_after_the_choice_on_the_same_proxy() {
         let mut v = open_save_load(crate::gui::panels::saves::MODE_LOAD);
@@ -2819,8 +2856,9 @@ mod tests {
         assert_eq!(v.current_hero(), "Lyna: the Dalish", "CurrentHero");
     }
 
-    /// `ChooseHero` 0x006CBF10 with an empty list and no game: both CurrentHero and CurrentHeroDir stay as chosen before
-    /// (0x006CBF27 and 0x006CBF35 jump to 0x006CBFCC, 0x006CBFD9 leaves), unlike `ResetForPregame`, which empties them.
+    /// `ChooseHero` 0x006CBF10 with an empty list and no game: both CurrentHero and CurrentHeroDir stay as chosen
+    /// before (0x006CBF27 and 0x006CBF35 jump to 0x006CBFCC, 0x006CBFD9 leaves), unlike `ResetForPregame`, which
+    /// empties them.
     #[test]
     fn choose_hero_0x006cbf10_an_empty_list_keeps_the_hero_chosen_before() {
         let mut v = open_save_load(crate::gui::panels::saves::MODE_LOAD);
@@ -2838,8 +2876,8 @@ mod tests {
         assert_eq!(v.current_hero(), "");
     }
 
-    /// In play (0x006CBFD9, 0x006CBFF2) CurrentHero is the hero object's own name (0x006CC016), not the folder and not the
-    /// Name a listed hero of that folder has.
+    /// In play (0x006CBFD9, 0x006CBFF2) CurrentHero is the hero object's own name (0x006CC016), not the folder and not
+    /// the Name a listed hero of that folder has.
     #[test]
     fn choose_hero_0x006cbf10_current_hero_is_the_party_heros_own_name() {
         let mut v = SaveView {
@@ -2906,7 +2944,8 @@ mod tests {
         );
     }
 
-    /// The list's first, taken again out of play (0x006CBF74), puts its Name over a name the party's hero gave CurrentHero.
+    /// The list's first, taken again out of play (0x006CBF74), puts its Name over a name the party's hero gave
+    /// CurrentHero.
     #[test]
     fn choose_hero_0x006cbf10_out_of_play_the_lists_name_replaces_the_party_heros() {
         let mut v = SaveView {
@@ -2937,8 +2976,8 @@ mod tests {
         assert_eq!(v.current_hero(), "Lyna: the Dalish");
     }
 
-    /// ChooseHero only reads the hero list (no `RefreshHeroes`, no write to +0x150's entries): in and out of play the list
-    /// is the same after, in the same order.
+    /// ChooseHero only reads the hero list (no `RefreshHeroes`, no write to +0x150's entries): in and out of play the
+    /// list is the same after, in the same order.
     #[test]
     fn choose_hero_0x006cbf10_leaves_the_hero_list() {
         let mut v = SaveView {
@@ -2990,8 +3029,8 @@ mod tests {
         assert!(!v.import_item_issues, "cleared when the import succeeds");
     }
 
-    /// `ImportHeroFromSave` (0x006D1850): the entry at the hero index becomes the current hero, CurrentHeroDir its folder
-    /// (+0x98, 0x006D1903) and CurrentHero its Name (+0x70, 0x006D18B4), even when the load that follows fails.
+    /// `ImportHeroFromSave` (0x006D1850): the entry at the hero index becomes the current hero, CurrentHeroDir its
+    /// folder (+0x98, 0x006D1903) and CurrentHero its Name (+0x70, 0x006D18B4), even when the load that follows fails.
     #[test]
     fn import_hero_from_save_0x006d1850_makes_the_chosen_hero_current() {
         let mut v = SaveView {
@@ -3008,9 +3047,9 @@ mod tests {
         assert_eq!(v.current_hero(), "Lyna: the Dalish", "CurrentHero");
     }
 
-    /// `ImportHeroFromSave` (0x006D1850): with the refresh argument set (0x006D1905), `RefreshSaves` (0x006D1160, the call at
-    /// 0x006D190E) runs after the hero is chosen, so it lists the new hero's saves and the save index is read from that
-    /// list; unset, the list is not made again.
+    /// `ImportHeroFromSave` (0x006D1850): with the refresh argument set (0x006D1905), `RefreshSaves` (0x006D1160, the
+    /// call at 0x006D190E) runs after the hero is chosen, so it lists the new hero's saves and the save index is read
+    /// from that list; unset, the list is not made again.
     #[test]
     fn import_hero_from_save_0x006d1850_lists_the_chosen_heros_saves_when_asked() {
         let mut v = SaveView {
@@ -3059,8 +3098,8 @@ mod tests {
         assert_eq!(asked.as_deref(), Some("Surana/Slot_2"), "the list is left as it was");
     }
 
-    /// `ImportHeroFromSave` (0x006D1850): an empty save list (0x006D1925, 0x006D192F) or a save index at or past its length
-    /// (0x006D194E) answers false with nothing loaded; the chosen hero stays current.
+    /// `ImportHeroFromSave` (0x006D1850): an empty save list (0x006D1925, 0x006D192F) or a save index at or past its
+    /// length (0x006D194E) answers false with nothing loaded; the chosen hero stays current.
     #[test]
     fn import_hero_from_save_0x006d1850_loads_nothing_past_the_saves() {
         let mut v = SaveView {
@@ -3075,9 +3114,9 @@ mod tests {
         assert_eq!(v.hero, "Surana");
     }
 
-    /// `ImportHeroFromSave` (0x006D1850): the save loaded is the one at the save index (`At` at 0x006D1983 and 0x006D1991);
-    /// a failed load, parse or import (0x006D19C5, 0x006D19D0, 0x006D19EB) answers false and leaves CurrentHeroDir the
-    /// chosen hero's folder.
+    /// `ImportHeroFromSave` (0x006D1850): the save loaded is the one at the save index (`At` at 0x006D1983 and
+    /// 0x006D1991); a failed load, parse or import (0x006D19C5, 0x006D19D0, 0x006D19EB) answers false and leaves
+    /// CurrentHeroDir the chosen hero's folder.
     #[test]
     fn import_hero_from_save_0x006d1850_loads_the_save_at_the_index() {
         let mut v = SaveView {
@@ -3101,10 +3140,10 @@ mod tests {
         assert_eq!(v.hero, "Surana", "a failed import leaves the chosen hero's folder");
     }
 
-    /// `ImportHeroFromSave` (0x006D1850): a done import makes the folder made for the imported hero (`CreateCharacterFolder`
-    /// 0x00645FC0) CurrentHeroDir (0x006D1A2C) and answers true (0x006D1A2E). The save's folder name is emptied first
-    /// (0x006D1A00), so the folder is an unused one (`MakeNewHeroFolderName` 0x00645A60, the call at 0x00645FFC): not the
-    /// folder of the hero imported from, which has its saves.
+    /// `ImportHeroFromSave` (0x006D1850): a done import makes the folder made for the imported hero
+    /// (`CreateCharacterFolder` 0x00645FC0) CurrentHeroDir (0x006D1A2C) and answers true (0x006D1A2E). The save's
+    /// folder name is emptied first (0x006D1A00), so the folder is an unused one (`MakeNewHeroFolderName` 0x00645A60,
+    /// the call at 0x00645FFC): not the folder of the hero imported from, which has its saves.
     #[test]
     fn import_hero_from_save_0x006d1850_a_done_import_makes_its_folder_current() {
         use crate::gui::panels::saves::make_new_hero_folder_name;
@@ -3124,8 +3163,9 @@ mod tests {
         assert_eq!(v.hero, "Surana1", "CurrentHeroDir is the new folder");
     }
 
-    /// `ResetForPregame` (0x006D0720) with no hero listed: CurrentHero and CurrentHeroDir are both set empty (0x006D077C,
-    /// 0x006D07BA) and the list's tests (0x006D07DB, 0x006D07E9) skip the rest: the hero chosen before is gone.
+    /// `ResetForPregame` (0x006D0720) with no hero listed: CurrentHero and CurrentHeroDir are both set empty
+    /// (0x006D077C, 0x006D07BA) and the list's tests (0x006D07DB, 0x006D07E9) skip the rest: the hero chosen before is
+    /// gone.
     #[test]
     fn reset_for_pregame_0x006d0720_an_empty_list_leaves_both_empty() {
         let mut v = SaveView {
@@ -3137,8 +3177,8 @@ mod tests {
         assert_eq!(v.current_hero(), "", "CurrentHero");
     }
 
-    /// `ResetForPregame` (0x006D0720): CurrentHeroDir takes the first entry's folder (+0x98, 0x006D086F) and CurrentHero its
-    /// Name (+0x70's string, 0x006D0824), which differ for a name a folder cannot hold.
+    /// `ResetForPregame` (0x006D0720): CurrentHeroDir takes the first entry's folder (+0x98, 0x006D086F) and
+    /// CurrentHero its Name (+0x70's string, 0x006D0824), which differ for a name a folder cannot hold.
     #[test]
     fn reset_for_pregame_0x006d0720_takes_the_first_heros_name_and_folder() {
         let mut v = SaveView {
@@ -3167,8 +3207,8 @@ mod tests {
         assert_eq!(v.current_hero(), "Aeducan");
     }
 
-    /// `ResetForPregame` (0x006D0720) runs `RefreshHeroes(0)` (0x006D074B) before it chooses: the choice is the first of the
-    /// list as it then stands, not of the one before it was made again.
+    /// `ResetForPregame` (0x006D0720) runs `RefreshHeroes(0)` (0x006D074B) before it chooses: the choice is the first
+    /// of the list as it then stands, not of the one before it was made again.
     #[test]
     fn reset_for_pregame_0x006d0720_chooses_from_the_list_made_again() {
         let mut v = SaveView {
@@ -3182,8 +3222,8 @@ mod tests {
         assert_eq!(v.current_hero(), "Mahariel");
     }
 
-    /// `ChooseHero` 0x006CBF10 in play (0x006CBFD9, 0x006CBFF2): the party's hero is chosen over the list's first, whether
-    /// or not the list holds it, and an empty list does not stop it.
+    /// `ChooseHero` 0x006CBF10 in play (0x006CBFD9, 0x006CBFF2): the party's hero is chosen over the list's first,
+    /// whether or not the list holds it, and an empty list does not stop it.
     #[test]
     fn choose_hero_0x006cbf10_the_party_hero_is_chosen_in_play() {
         let mut v = open_save_load(crate::gui::panels::saves::MODE_SAVE);
@@ -3196,11 +3236,11 @@ mod tests {
         assert_eq!(v.hero, "Mahariel");
     }
 
-    /// `HeroInfo::HeroInfo` (0x006CCF30) starts its attributes empty or zero: Level and ClassID are int attributes built
-    /// from a zeroed local (0x006CCFA7, 0x006CD028), both read 0; Name, LastPlayed, TimePlayed, Screenshot and LastLocation
-    /// are ECString attributes built from empty wstrings (0x006CCFC5, 0x006CD0BF, 0x006CD0E7, 0x006CD10F, 0x006CD137);
-    /// Class, Race, Gender and Background are TlkString attributes built from default LocStrings (0x006CD002, 0x006CD047,
-    /// 0x006CD06F, 0x006CD097): empty.
+    /// `HeroInfo::HeroInfo` (0x006CCF30) starts its attributes empty or zero: Level and ClassID are int attributes
+    /// built from a zeroed local (0x006CCFA7, 0x006CD028), both read 0; Name, LastPlayed, TimePlayed, Screenshot and
+    /// LastLocation are ECString attributes built from empty wstrings (0x006CCFC5, 0x006CD0BF, 0x006CD0E7, 0x006CD10F,
+    /// 0x006CD137); Class, Race, Gender and Background are TlkString attributes built from default LocStrings
+    /// (0x006CD002, 0x006CD047, 0x006CD06F, 0x006CD097): empty.
     #[test]
     fn hero_info_0x006ccf30_starts_its_attributes_empty_or_zero() {
         let entry = new_hero("Surana");
@@ -3222,7 +3262,8 @@ mod tests {
         }
     }
 
-    /// Exactly the 11 names are registered (0x006CD187 to 0x006CD555); any other, or one in another case, finds nothing.
+    /// Exactly the 11 names are registered (0x006CD187 to 0x006CD555); any other, or one in another case, finds
+    /// nothing.
     #[test]
     fn hero_info_0x006ccf30_answers_exactly_its_eleven_names() {
         let entry = new_hero("Surana");
@@ -3236,8 +3277,8 @@ mod tests {
         assert_eq!(entry.field(&["Name", "Name"]), None, "a member has no members");
     }
 
-    /// Each name reads its own member: LastLocation +0x20C (0x006CD4DA) and Screenshot +0x1E4 (0x006CD539) are not swapped
-    /// though stored the other way round; LastPlayed +0x194, TimePlayed +0x1BC; the ints read as decimal text.
+    /// Each name reads its own member: LastLocation +0x20C (0x006CD4DA) and Screenshot +0x1E4 (0x006CD539) are not
+    /// swapped though stored the other way round; LastPlayed +0x194, TimePlayed +0x1BC; the ints read as decimal text.
     #[test]
     fn hero_info_0x006ccf30_maps_each_name_to_its_own_field() {
         let entry = HeroEntry {
@@ -3277,7 +3318,8 @@ mod tests {
         assert_eq!(negative.field(&["Level"]).as_deref(), Some("-1"));
     }
 
-    /// The folder (+0x98) is a plain wstring, not registered (0x006CCFE3): no name reads it, not even one like a folder's.
+    /// The folder (+0x98) is a plain wstring, not registered (0x006CCFE3): no name reads it, not even one like a
+    /// folder's.
     #[test]
     fn hero_info_0x006ccf30_registers_no_name_for_the_folder() {
         let entry = new_hero("UniqueFolder");
@@ -3290,8 +3332,8 @@ mod tests {
         }
     }
 
-    /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90) stores its argument in ImportItemIssues (+0x170, the write at 0x006CBAA2),
-    /// true or false whatever the flag held, and the value stays until the next call.
+    /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90) stores its argument in ImportItemIssues (+0x170, the write at
+    /// 0x006CBAA2), true or false whatever the flag held, and the value stays until the next call.
     #[test]
     fn save_load_proxy_set_flag_0x170_0x006cba90_stores_the_value_given() {
         let mut v = SaveView::default();
@@ -3306,10 +3348,11 @@ mod tests {
     }
 
     /// A float attribute reads as the engine's `stringstream << float` writes it (String::FromFloat 0x00458520), as
-    /// `Attribute<float>::GetTextInto` (0x005E60E0) and `Attribute<float, CustomStorage>::GetTextInto` (0x0073B340) write
-    /// it: six significant digits, no padding or trailing zeros, whole numbers bare, plain from 1e-4 up to 1e6, and
-    /// outside that an exponent of a sign and three digits (`__cftoe2_l` 0x008EEA64). The six-digit rounding decides the
-    /// style (999999.7 rounds to 1.00000e6, so it takes the exponent). Zero is "0" and negative zero keeps its sign.
+    /// `Attribute<float>::GetTextInto` (0x005E60E0) and `Attribute<float, CustomStorage>::GetTextInto` (0x0073B340)
+    /// write it: six significant digits, no padding or trailing zeros, whole numbers bare, plain from 1e-4 up to 1e6,
+    /// and outside that an exponent of a sign and three digits (`__cftoe2_l` 0x008EEA64). The six-digit rounding
+    /// decides the style (999999.7 rounds to 1.00000e6, so it takes the exponent). Zero is "0" and negative zero keeps
+    /// its sign.
     #[test]
     fn a_float_attribute_reads_as_the_engines_stream_writes_it() {
         for (value, text) in [
@@ -3349,8 +3392,8 @@ mod tests {
     }
 
     /// 0x005E60E0, 0x0073B340 (after Get 0x007359F0) and `GetText` 0x0073B370 store the getter's value as a float (FSTP
-    /// float at 0x005E60E7, 0x0073B347, 0x0073B3CD) before FromFloat formats it, so the text is the six-digit rounding of
-    /// the f32, not of a wider value.
+    /// float at 0x005E60E7, 0x0073B347, 0x0073B3CD) before FromFloat formats it, so the text is the six-digit rounding
+    /// of the f32, not of a wider value.
     #[test]
     fn get_text_formats_the_value_as_an_f32() {
         for (value, text) in [
@@ -3371,8 +3414,8 @@ mod tests {
         }
     }
 
-    /// A non-finite float is written as the CRT writes it (0x009071FF), by 0x005E60E0, 0x0073B340 and 0x0073B370: `1.#INF`
-    /// with its sign, `1.#QNAN`, `1.#SNAN` with their signs, and `-1.#IND` for the sign-set default NaN alone.
+    /// A non-finite float is written as the CRT writes it (0x009071FF), by 0x005E60E0, 0x0073B340 and 0x0073B370:
+    /// `1.#INF` with its sign, `1.#QNAN`, `1.#SNAN` with their signs, and `-1.#IND` for the sign-set default NaN alone.
     #[test]
     fn get_text_writes_the_crt_text_for_a_non_finite_value() {
         assert_eq!(number(f32::INFINITY), "1.#INF");
@@ -3392,8 +3435,8 @@ mod tests {
     }
 
     /// `Attribute<float>::GetText` (0x005E6110) and `Attribute<float, CustomStorage>::GetText` (0x0073B370) build their
-    /// string empty (0x005E6151, 0x0073B3B1) before FromFloat fills it, so the text is the number alone, and asking again
-    /// gives the same text, never the old text with more appended.
+    /// string empty (0x005E6151, 0x0073B3B1) before FromFloat fills it, so the text is the number alone, and asking
+    /// again gives the same text, never the old text with more appended.
     #[test]
     fn get_text_returns_only_the_floats_text() {
         for (value, text) in [
@@ -3409,9 +3452,9 @@ mod tests {
         }
     }
 
-    /// `CCCreature::RefreshEffectList` 0x006B9470 lists only what `EffectsHolder::GetAbilityEffects` 0x00A64FA0 collects
-    /// (0x006B94B3): no icon for an ability of 0, an instant, innate or death duration, a type of 4, 6 or 10, or an invalid
-    /// effect.
+    /// `CCCreature::RefreshEffectList` 0x006B9470 lists only what `EffectsHolder::GetAbilityEffects` 0x00A64FA0
+    /// collects (0x006B94B3): no icon for an ability of 0, an instant, innate or death duration, a type of 4, 6 or 10,
+    /// or an invalid effect.
     #[test]
     fn refresh_effect_list_0x006b9470_lists_only_the_collected_ability_effects() {
         let effect = |ability, duration_type, kind| EffectData {
@@ -3452,11 +3495,11 @@ mod tests {
         );
     }
 
-    /// `CCCreature::RefreshEffectList` 0x006B9470, a row each: it empties the list (DestroyAll at 0x006B94CF) before it fills
-    /// it again, so an ability whose effects are gone keeps no icon; it skips an effect whose ability is already seen
-    /// (VectorContains at 0x006B9542), one icon per ability however many of its effects are on; it walks the collected
-    /// effects from index 0 up (0x006B9503-0x006B95ED) and appends (0x006B95E1), so the icons keep the effects' order, an
-    /// ability where its first effect stands.
+    /// `CCCreature::RefreshEffectList` 0x006B9470, a row each: it empties the list (DestroyAll at 0x006B94CF) before it
+    /// fills it again, so an ability whose effects are gone keeps no icon; it skips an effect whose ability is already
+    /// seen (VectorContains at 0x006B9542), one icon per ability however many of its effects are on; it walks the
+    /// collected effects from index 0 up (0x006B9503-0x006B95ED) and appends (0x006B95E1), so the icons keep the
+    /// effects' order, an ability where its first effect stands.
     #[test]
     fn refresh_effect_list_0x006b9470_lists_one_icon_per_ability_in_the_effects_order() {
         let rows = [
@@ -3504,8 +3547,8 @@ mod tests {
         assert_eq!(icons[0].remaining_ms, 5000);
     }
 
-    /// The seen abilities are those of collected effects alone (VectorContains runs on what GetAbilityEffects 0x00A64FA0
-    /// gave): an ability's instant or invalid effect left out does not keep its lasting one from the list.
+    /// The seen abilities are those of collected effects alone (VectorContains runs on what GetAbilityEffects
+    /// 0x00A64FA0 gave): an ability's instant or invalid effect left out does not keep its lasting one from the list.
     #[test]
     fn refresh_effect_list_0x006b9470_lets_an_uncollected_effect_claim_no_ability() {
         let mut instant = permanent_effect(5);
@@ -3542,10 +3585,10 @@ mod tests {
 
     /// SyncFromEffect 0x006A4360, a row each: the entry's AbilityID is the effect's ability (effect+0x44, 0x006A4377);
     /// RemainingPercent is (duration - elapsed) / duration (0x006A438A-0x006A43A4), 0 for a duration of 0 (FLDZ at
-    /// 0x006A4386), for a permanent effect and for a timed one of no length alike, never a division by 0; RemainingTime is
-    /// duration - elapsed in milliseconds (0x006A43B0-0x006A43C0): a permanent effect's elapsed time never grows (AgeEffect
-    /// 0x007A0B10 adds it to duration type 2 alone), so its icon reads 0, and an effect past its end reads nothing left,
-    /// never a negative amount, as AgeEffect ends it once duration - elapsed <= 0.
+    /// 0x006A4386), for a permanent effect and for a timed one of no length alike, never a division by 0; RemainingTime
+    /// is duration - elapsed in milliseconds (0x006A43B0-0x006A43C0): a permanent effect's elapsed time never grows
+    /// (AgeEffect 0x007A0B10 adds it to duration type 2 alone), so its icon reads 0, and an effect past its end reads
+    /// nothing left, never a negative amount, as AgeEffect ends it once duration - elapsed <= 0.
     #[test]
     fn sync_from_effect_0x006a4360_reads_the_ability_and_what_is_left() {
         let rows = [
@@ -3576,8 +3619,8 @@ mod tests {
         }
     }
 
-    /// SyncFromEffect 0x006A4360: IsConsideredHostile is `CGameEffect::ConsidersHostile` 0x00A653B0, the effects table's
-    /// BConsiderHostile at the effect's type: the icon asks it of the effect's own type.
+    /// SyncFromEffect 0x006A4360: IsConsideredHostile is `CGameEffect::ConsidersHostile` 0x00A653B0, the effects
+    /// table's BConsiderHostile at the effect's type: the icon asks it of the effect's own type.
     #[test]
     fn sync_from_effect_0x006a4360_asks_hostility_of_the_effects_type() {
         let mut hostile = timed_effect(100, 20.0, 5.0);
@@ -3589,8 +3632,9 @@ mod tests {
         assert!(!icons[1].hostile);
     }
 
-    /// The book's scenes follow the messages as the exe's handlers do (0x007170C0, 0x00717100, 0x00717120): the back scene
-    /// outlives a HideBookBack while a book screen is up, the front is not shown during the world map's destination leg.
+    /// The book's scenes follow the messages as the exe's handlers do (0x007170C0, 0x00717100, 0x00717120): the back
+    /// scene outlives a HideBookBack while a book screen is up, the front is not shown during the world map's
+    /// destination leg.
     #[test]
     fn book_scenes_follow_their_messages() {
         let mut b = BookBack::default();
@@ -3648,11 +3692,11 @@ mod tests {
         }
     }
 
-    /// `~GUIBookback` (0x00717150) only releases the scene: its two attributes ShowContents (+0xC0) and ShowBlack (+0xD0)
-    /// and its GUIScene base go, with nothing done on the way. The scene's state has nothing to release and nothing that
-    /// outlives it. Its scalar deleting destructor (0x00717510) and that destructor's adjustor thunks for its other bases
-    /// (0x00717200, `this` - 0x8; 0x007171E0, `this` - 0x1C; 0x007171F0, `this` - 0x20) run that same destructor on the
-    /// whole object, whichever base it is destroyed through.
+    /// `~GUIBookback` (0x00717150) only releases the scene: its two attributes ShowContents (+0xC0) and ShowBlack
+    /// (+0xD0) and its GUIScene base go, with nothing done on the way. The scene's state has nothing to release and
+    /// nothing that outlives it. Its scalar deleting destructor (0x00717510) and that destructor's adjustor thunks for
+    /// its other bases (0x00717200, `this` - 0x8; 0x007171E0, `this` - 0x1C; 0x007171F0, `this` - 0x20) run that same
+    /// destructor on the whole object, whichever base it is destroyed through.
     #[test]
     fn the_bookback_scene_goes_with_nothing_left_behind() {
         assert!(!std::mem::needs_drop::<BookBack>());
@@ -3675,9 +3719,9 @@ mod tests {
         assert_ne!(TypeId::of::<BookBack>(), TypeId::of::<ConversationView>());
     }
 
-    /// `GUIBookback::GetClassInfo` (0x00717210) names `GUIScene::GetClassInfo` (0x00619AF0) as its parent, so a bookback is
-    /// a scene. It is shown and hidden as a scene (scene 0x3B): a book screen puts it up, and the movie's `HideBookBack`
-    /// (0x00717120) takes it down once the book has gone.
+    /// `GUIBookback::GetClassInfo` (0x00717210) names `GUIScene::GetClassInfo` (0x00619AF0) as its parent, so a
+    /// bookback is a scene. It is shown and hidden as a scene (scene 0x3B): a book screen puts it up, and the movie's
+    /// `HideBookBack` (0x00717120) takes it down once the book has gone.
     #[test]
     fn a_bookback_is_a_scene_shown_and_hidden_as_one() {
         let mut b = BookBack::default();
@@ -3689,8 +3733,8 @@ mod tests {
     }
 
     /// `GUIBookback::GUIBookback` (0x007178B0) makes ShowContents (+0xC0) and ShowBlack (+0xD0) from a zeroed byte
-    /// (0x00717963, 0x00717977): a new bookback has both false. It makes it a scene through `GUIScene` (0x00A55AC0), which
-    /// starts it not shown: neither the back (0x3B) nor the front (0x3C) is up until a book screen shows them.
+    /// (0x00717963, 0x00717977): a new bookback has both false. It makes it a scene through `GUIScene` (0x00A55AC0),
+    /// which starts it not shown: neither the back (0x3B) nor the front (0x3C) is up until a book screen shows them.
     #[test]
     fn gui_bookback_0x007178b0_starts_with_both_attributes_false_and_neither_scene_up() {
         let mut b = BookBack::default();
@@ -3702,9 +3746,9 @@ mod tests {
         assert!(b.back_up && b.front_up, "a book screen shows both");
     }
 
-    /// `HideBookBackMessage` (0x00717120): `GetShowBookBack` (slot 0x68, 0x00717130) false, so scene 0x3B is hidden (slot
-    /// 0x38 with 0x3B, 0x00717147). A shown scene is closed (`CloseScene` 0x00606650 into `GUIBookback::Close` 0x00717090),
-    /// which puts ShowContents to 0 too (0x007170BB); ShowBlack and the front stay.
+    /// `HideBookBackMessage` (0x00717120): `GetShowBookBack` (slot 0x68, 0x00717130) false, so scene 0x3B is hidden
+    /// (slot 0x38 with 0x3B, 0x00717147). A shown scene is closed (`CloseScene` 0x00606650 into `GUIBookback::Close`
+    /// 0x00717090), which puts ShowContents to 0 too (0x007170BB); ShowBlack and the front stay.
     #[test]
     fn hide_book_back_message_0x00717120_hides_the_back_when_show_book_back_is_clear() {
         for (show_contents, show_black, front_up) in [(false, false, false), (true, true, true), (true, false, true)] {
@@ -3744,8 +3788,8 @@ mod tests {
         }
     }
 
-    /// `HideBookBackMessage` (0x00717120): `GetShowBookBack` true jumps past the hide (JNZ at 0x00717134): nothing changes,
-    /// a shown back stays shown and a hidden one stays hidden.
+    /// `HideBookBackMessage` (0x00717120): `GetShowBookBack` true jumps past the hide (JNZ at 0x00717134): nothing
+    /// changes, a shown back stays shown and a hidden one stays hidden.
     #[test]
     fn hide_book_back_message_0x00717120_leaves_everything_while_show_book_back_is_set() {
         for (show_contents, show_black, front_up, back_up) in [
@@ -3767,9 +3811,9 @@ mod tests {
 
     /// `GUIBookback`'s scalar deleting destructor (0x00717510, through `~GUIBookback` 0x00717150) destroys only its own
     /// object's ShowContents (+0xC0) and ShowBlack (+0xD0); the copy constructor (0x00717240) copies both (0x00717276,
-    /// 0x00717288), set or not, and only reads its const source; `GUIBookback::Clone` (0x007174A0) makes a new object by
-    /// it: the copy carries both attributes as the original holds them, and setting either on one leaves the other as it
-    /// was.
+    /// 0x00717288), set or not, and only reads its const source; `GUIBookback::Clone` (0x007174A0) makes a new object
+    /// by it: the copy carries both attributes as the original holds them, and setting either on one leaves the other
+    /// as it was.
     #[test]
     fn a_cloned_bookback_carries_both_attributes_and_is_its_own_object() {
         for (contents, black) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -3796,8 +3840,8 @@ mod tests {
     }
 
     /// `GUIBookback::SetShowBlack` (0x00716A00) sets ShowBlack (+0xD0) and `SetShowContents` (0x00716A20) ShowContents
-    /// (+0xC0) to the value given, whatever it held, from false at the constructor (0x007178B0): on and off, and the same
-    /// value twice keeps it. Each touches its byte alone: the other and the two book scenes stay as they were.
+    /// (+0xC0) to the value given, whatever it held, from false at the constructor (0x007178B0): on and off, and the
+    /// same value twice keeps it. Each touches its byte alone: the other and the two book scenes stay as they were.
     #[test]
     fn set_show_black_0x00716a00_and_set_show_contents_0x00716a20_set_their_attribute_alone() {
         let fresh = BookBack::default();
@@ -3837,7 +3881,8 @@ mod tests {
         }
     }
 
-    /// Its caller `SetShowBookBack(false)` (0x0060B1A0) calls it with false: the contents go, ShowBlack and the scenes stay.
+    /// Its caller `SetShowBookBack(false)` (0x0060B1A0) calls it with false: the contents go, ShowBlack and the scenes
+    /// stay.
     #[test]
     fn set_show_contents_0x00716a20_false_from_the_books_going() {
         let mut b = BookBack {
@@ -3860,7 +3905,8 @@ mod tests {
         assert!(!b.show_contents, "false again stays false");
     }
 
-    /// `HandleMessage_ShowBookFrontMessage` (0x007170C0) with no world map (GetWorldMap null, 0x007170CD) shows scene 0x3C.
+    /// `HandleMessage_ShowBookFrontMessage` (0x007170C0) with no world map (GetWorldMap null, 0x007170CD) shows scene
+    /// 0x3C.
     #[test]
     fn show_book_front_message_0x007170c0_shows_the_front_with_no_world_map() {
         let mut b = BookBack::default();
@@ -3880,8 +3926,8 @@ mod tests {
         }
     }
 
-    /// Travel state 2 (on the way to the destination, the jump to 0x007170EF) skips the scene call: the front stays as it was, up or
-    /// down.
+    /// Travel state 2 (on the way to the destination, the jump to 0x007170EF) skips the scene call: the front stays as
+    /// it was, up or down.
     #[test]
     fn show_book_front_message_0x007170c0_leaves_the_front_during_travel_state_two() {
         for front_up in [false, true] {
@@ -3924,8 +3970,8 @@ mod tests {
         }
     }
 
-    /// 0x0060F3D0 gives a loaded Tooltips four calls in this order: a press of the left button to the view (event type 2,
-    /// button 0, 0x0060F4F6), a move to the same point (0x0060F51E), a zero-time step (0x0060F532), then the invoke
+    /// 0x0060F3D0 gives a loaded Tooltips four calls in this order: a press of the left button to the view (event type
+    /// 2, button 0, 0x0060F4F6), a move to the same point (0x0060F51E), a zero-time step (0x0060F532), then the invoke
     /// (0x0060F56E).
     #[test]
     fn handle_message_start_dragging_message_presses_moves_steps_then_invokes() {
@@ -3949,7 +3995,8 @@ mod tests {
         assert_ne!(calls[3], StartDraggingCall::Invoke([0.1, 0.0]));
     }
 
-    /// The floats a message leaves in the drag (`drag_message`) are the ones the invoke is made with, in the message's order.
+    /// The floats a message leaves in the drag (`drag_message`) are the ones the invoke is made with, in the message's
+    /// order.
     #[test]
     fn handle_message_start_dragging_message_invokes_with_what_the_message_held() {
         let mut tree = crate::gui::tree::Tree::default();
@@ -3958,8 +4005,8 @@ mod tests {
         assert_eq!(calls[3], StartDraggingCall::Invoke([7.0, 9.25]));
     }
 
-    /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a drag
-    /// that began with no movie up and ends with none tells no one.
+    /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a
+    /// drag that began with no movie up and ends with none tells no one.
     #[test]
     fn a_drag_ends_by_telling_the_movie_it_began_in() {
         let mut d = ExternalDrag::default();
@@ -3980,10 +4027,10 @@ mod tests {
     }
 
     /// `HandleMessage_StopMovieMessage` 0x00511A50 gives the message's name to `StopMovie` (0x00511A54-0x00511A58): the
-    /// loaded movie of that name is the one stopped, through `FindMovie` 0x00511730 the first in the manager's order whose
-    /// name is equal (0x0051178C), and the compare is exact (0x00511785): another case, a prefix or an added extension
-    /// finds none. With no loaded movie of the name `StopMovie` 0x00511940 does nothing (the branch at 0x00511952). The
-    /// message is handled (AL 1 at 0x00511A5D) whether a movie was found or not.
+    /// loaded movie of that name is the one stopped, through `FindMovie` 0x00511730 the first in the manager's order
+    /// whose name is equal (0x0051178C), and the compare is exact (0x00511785): another case, a prefix or an added
+    /// extension finds none. With no loaded movie of the name `StopMovie` 0x00511940 does nothing (the branch at
+    /// 0x00511952). The message is handled (AL 1 at 0x00511A5D) whether a movie was found or not.
     #[test]
     fn handle_message_stop_movie_message_stops_the_first_movie_of_the_exact_name() {
         // (case, the message's name, the movies loaded, the one stopped)
@@ -4068,9 +4115,9 @@ mod tests {
         }
     }
 
-    /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 tells the front movie (the manager's list not empty and its last not
-    /// null, 0x0060F628-0x0060F63C) ahead of the one recorded when the drag began (+0x234, 0x0060F63E); with neither a
-    /// front movie nor a recorded one it tells no one (0x0060F646 jumps past the call).
+    /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 tells the front movie (the manager's list not empty and its last
+    /// not null, 0x0060F628-0x0060F63C) ahead of the one recorded when the drag began (+0x234, 0x0060F63E); with
+    /// neither a front movie nor a recorded one it tells no one (0x0060F646 jumps past the call).
     #[test]
     fn handle_message_stop_dragging_message_tells_the_front_movie_then_the_recorded_one() {
         // (case, the movie the drag began in, the message's bool, the movie in front at the end, who is told)
@@ -4143,8 +4190,8 @@ mod tests {
     };
     use std::collections::HashMap;
 
-    /// `CCCreatureStats::SetRacialType` (0x00719EB0): the race's `Name` string id gives `RaceName` its text (empty where the
-    /// talk table has none); a race with no row or cell gives the text "Failed race name lookup!".
+    /// `CCCreatureStats::SetRacialType` (0x00719EB0): the race's `Name` string id gives `RaceName` its text (empty
+    /// where the talk table has none); a race with no row or cell gives the text "Failed race name lookup!".
     #[test]
     fn set_racial_type_0x00719eb0_names_the_race_or_says_the_lookup_failed() {
         /// Fixture: a string id the races table names.
@@ -4198,9 +4245,9 @@ mod tests {
         }
     }
 
-    /// The commands fixture: table 0x5E's rows 4 (another type), 5 (a type with no DisplayInGUI cell) and `USE_ABILITY`, and
-    /// abi_base's (table 1) rows 30 to 33, with `DisplayInGUI` on the first and last of them `shown` or not; rows 8 to 10
-    /// are other types with DisplayInGUI and a StrRef of 0, a Label alone, and nothing.
+    /// The commands fixture: table 0x5E's rows 4 (another type), 5 (a type with no DisplayInGUI cell) and
+    /// `USE_ABILITY`, and abi_base's (table 1) rows 30 to 33, with `DisplayInGUI` on the first and last of them `shown`
+    /// or not; rows 8 to 10 are other types with DisplayInGUI and a StrRef of 0, a Label alone, and nothing.
     fn commands_sheet(shown: bool) -> Sheet {
         let shown = if shown { 1.0 } else { 0.0 };
         let use_ability = crate::game::commands::USE_ABILITY;
@@ -4229,23 +4276,23 @@ mod tests {
             .text(1, 33, "Label", "Missing")
     }
 
-    /// `Command::GetDisplayName` 0x00744A80 and `GetIconName` 0x00743B20, a row each (the name and the icon expected where
-    /// given):
+    /// `Command::GetDisplayName` 0x00744A80 and `GetIconName` 0x00743B20, a row each (the name and the icon expected
+    /// where given):
     ///
-    /// - with DisplayInGUI unset on the type's row of table 0x5E (the JZ at 0x00744AED and 0x00743B87), or the type with
-    ///   no row, both are empty, whatever the type, though the row or the ability has a string, a Label or an Icon, for
-    ///   another command and for an ability's use, item or none (0x00744AD0, 0x00743B5A);
-    /// - an ability's use is named by the talk table's text of NameStrRef on the abi_base (table 1) row its int 0 names,
-    ///   not by its commands.gda row's StrRef (0x00744B0E to 0x00744B38); a NameStrRef of 0 or none (zeroed at
-    ///   0x00744B03) shows "?(", the ability row's Label, ")", never the commands.gda row's StrRef or Label (0x00744B42 to
-    ///   0x00744BBC);
-    /// - an ability's use shows the item's icon (`CCItem::GetIconName` 0x00743990) of the item its object 1 names in place
-    ///   of the ability's Icon (0x00743BAE to 0x00743BD7); with no such item found, or no object 1 (`GetObject` gives -1),
-    ///   the Icon of abi_base (table 1) at the row its int 0 names (0x00743BEB to 0x00743C19);
+    /// - with DisplayInGUI unset on the type's row of table 0x5E (the JZ at 0x00744AED and 0x00743B87), or the type
+    ///   with no row, both are empty, whatever the type, though the row or the ability has a string, a Label or an
+    ///   Icon, for another command and for an ability's use, item or none (0x00744AD0, 0x00743B5A);
+    /// - an ability's use is named by the talk table's text of NameStrRef on the abi_base (table 1) row its int 0
+    ///   names, not by its commands.gda row's StrRef (0x00744B0E to 0x00744B38); a NameStrRef of 0 or none (zeroed at
+    ///   0x00744B03) shows "?(", the ability row's Label, ")", never the commands.gda row's StrRef or Label (0x00744B42
+    ///   to 0x00744BBC);
+    /// - an ability's use shows the item's icon (`CCItem::GetIconName` 0x00743990) of the item its object 1 names in
+    ///   place of the ability's Icon (0x00743BAE to 0x00743BD7); with no such item found, or no object 1 (`GetObject`
+    ///   gives -1), the Icon of abi_base (table 1) at the row its int 0 names (0x00743BEB to 0x00743C19);
     /// - another type with DisplayInGUI shows its own row's Icon of table 0x5E, never an item's nor abi_base's
-    ///   (0x00743C03 to 0x00743C19), and is named by the talk table's text of its own row's StrRef, whatever its ints name
-    ///   (0x00744BFE to 0x00744C23 and 0x00744B38); a StrRef of 0 or none (zeroed at 0x00744C14) shows "?(", its row's
-    ///   Label, ")", with no Label "?()" (0x00744C29 to 0x00744CC5).
+    ///   (0x00743C03 to 0x00743C19), and is named by the talk table's text of its own row's StrRef, whatever its ints
+    ///   name (0x00744BFE to 0x00744C23 and 0x00744B38); a StrRef of 0 or none (zeroed at 0x00744C14) shows "?(", its
+    ///   row's Label, ")", with no Label "?()" (0x00744C29 to 0x00744CC5).
     #[test]
     fn get_display_name_0x00744a80_and_get_icon_name_0x00743b20_by_the_commands_row() {
         use crate::game::commands::USE_ABILITY;
@@ -4445,8 +4492,8 @@ mod tests {
         }
     }
 
-    /// 0x00743BAE to 0x00743BD7: an ability's use asks for the item its object 1 names (`GetObject(1)`, `GetItemById`) and,
-    /// that item found, shows the item's icon (`CCItem::GetIconName` 0x00743990) in place of the ability's Icon.
+    /// 0x00743BAE to 0x00743BD7: an ability's use asks for the item its object 1 names (`GetObject(1)`, `GetItemById`)
+    /// and, that item found, shows the item's icon (`CCItem::GetIconName` 0x00743990) in place of the ability's Icon.
     #[test]
     fn get_icon_name_0x00743b20_shows_the_item_named_by_object_1() {
         let sheet = commands_sheet(true);
@@ -4520,8 +4567,8 @@ mod tests {
         );
     }
 
-    /// The strings come through `command_strings` (GetDisplayName 0x00744A80, GetIconName 0x00743B20): a pending command
-    /// whose row lacks DisplayInGUI shows blank, as one under way with it shows its row.
+    /// The strings come through `command_strings` (GetDisplayName 0x00744A80, GetIconName 0x00743B20): a pending
+    /// command whose row lacks DisplayInGUI shows blank, as one under way with it shows its row.
     #[test]
     fn refresh_command_display_strings_0x006ae550_takes_each_commands_display_name_and_icon() {
         let sheet = Sheet::default()

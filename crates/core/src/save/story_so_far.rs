@@ -5,10 +5,12 @@
 //! 0x006489A0): here the list is the world's, which a load makes from the save and a new game makes empty.
 //!
 //! Two recorders append to it, never anything else, and no rule of the game reads it back:
-//! - a script's `LOGSTORYEVENT` (`ForScript_LogStoryEvent` 0x00643BF0, [`crate::world::World::for_script_log_story_event`]);
-//! - a new level of the hero (`RecordStorySoFarLevelUp` 0x00646740, [`crate::world::World::record_story_so_far_level_up`]),
-//!   at character creation's end and at a level-up the hero ended (`HandleMessage_CharGenEndMessage` 0x007FCA90) and at
-//!   the hero's automatic level-up (`STARTCHARGEN` 0x0066B0E0).
+//! - a script's `LOGSTORYEVENT` (`ForScript_LogStoryEvent` 0x00643BF0,
+//!   [`crate::world::World::for_script_log_story_event`]);
+//! - a new level of the hero (`RecordStorySoFarLevelUp` 0x00646740,
+//!   [`crate::world::World::record_story_so_far_level_up`]), at character creation's end and at a level-up the hero
+//!   ended (`HandleMessage_CharGenEndMessage` 0x007FCA90) and at the hero's automatic level-up (`STARTCHARGEN`
+//!   0x0066B0E0).
 //!
 //! Its export beside the save (`ExportStorySoFar` 0x00643F30, ledger not-needed) feeds the online service.
 
@@ -25,11 +27,14 @@ use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
 pub struct StoryEvent {
     /// The event id (field 0x424B, `SetUInt32` at 0x00643CA8).
     pub id: u32,
-    /// The play time's whole seconds as `ForScript_GetPlayTime` (0x0069D340) answers it at the log (field 0x424C, 0x00643CBA).
+    /// The play time's whole seconds as `ForScript_GetPlayTime` (0x0069D340) answers it at the log (field 0x424C,
+    /// 0x00643CBA).
     pub play_time: u32,
-    /// The UTC time of the log, in seconds since 1970 (`_time64` at 0x00643C77; field 0x424D, `SetUInt64` at 0x00643CDC).
+    /// The UTC time of the log, in seconds since 1970 (`_time64` at 0x00643C77; field 0x424D, `SetUInt64` at
+    /// 0x00643CDC).
     pub logged_at: u64,
-    /// The screenshot's string (field 0x424E, `SetStringById` at 0x00643CEF): "" from a script (`LOGSTORYEVENT` 0x00666E13).
+    /// The screenshot's string (field 0x424E, `SetStringById` at 0x00643CEF): "" from a script (`LOGSTORYEVENT`
+    /// 0x00666E13).
     pub screenshot: String,
 }
 
@@ -42,8 +47,9 @@ pub struct StoryItem {
     pub resref: String,
     /// The item's stack (+0x5F0, 16993).
     pub stack: i32,
-    /// Each of its properties, its runes' with them (`CCItem::CollectProperties` 0x00756950 with the sub-items), and the
-    /// property's power summed over the item and its runes (`CCItem::SumPropertyPower` 0x007556D0): 16994 and 16995.
+    /// Each of its properties, its runes' with them (`CCItem::CollectProperties` 0x00756950 with the sub-items), and
+    /// the property's power summed over the item and its runes (`CCItem::SumPropertyPower` 0x007556D0): 16994
+    /// and 16995.
     pub properties: Vec<(u32, u32)>,
 }
 
@@ -51,8 +57,8 @@ pub struct StoryItem {
 /// (0x00646740) sets it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StoryLevelUp {
-    /// [`LEVEL_UP_EVENT_BASE`] and the level (16971); the play time's whole seconds (16972); the UTC time, seconds since
-    /// 1970 (16973).
+    /// [`LEVEL_UP_EVENT_BASE`] and the level (16971); the play time's whole seconds (16972); the UTC time, seconds
+    /// since 1970 (16973).
     pub id: u32,
     pub play_time: u32,
     pub logged_at: u64,
@@ -99,16 +105,16 @@ pub(crate) fn utc_now() -> u64 {
 }
 
 impl World {
-    /// `SaveGame::RecordStorySoFarLevelUp` (0x00646740): the party's hero's level recorded in the story so far, once per
-    /// level. Nothing where the hero is no creature (`GetCreatureById`), or where a record of the list already has the
-    /// hero's level (`GetDword(level, SavegameStorySoFarLevel, 0)` against `GetLevel` 0x00630460, the walk over every
-    /// element). Else a record appended at the end ([`StoryLevelUp`]):
-    /// - its id [`LEVEL_UP_EVENT_BASE`] plus the level, the play time's whole seconds (`ForScript_GetPlayTime` 0x0069D340)
-    ///   and the UTC time (`_time64`);
+    /// `SaveGame::RecordStorySoFarLevelUp` (0x00646740): the party's hero's level recorded in the story so far, once
+    /// per level. Nothing where the hero is no creature (`GetCreatureById`), or where a record of the list already has
+    /// the hero's level (`GetDword(level, SavegameStorySoFarLevel, 0)` against `GetLevel` 0x00630460, the walk over
+    /// every element). Else a record appended at the end ([`StoryLevelUp`]):
+    /// - its id [`LEVEL_UP_EVENT_BASE`] plus the level, the play time's whole seconds (`ForScript_GetPlayTime`
+    ///   0x0069D340) and the UTC time (`_time64`);
     /// - the text of the name of the module's current area (`CCModule::CurrentArea` 0x005FE470, its LocString's
     ///   `GetText`), "" with no area;
-    /// - the level, the money of the hero's inventory, health's and mana or stamina's current and total, the experience's
-    ///   total (each `int()` of the property's float, 0 for a property the creature lacks);
+    /// - the level, the money of the hero's inventory, health's and mana or stamina's current and total, the
+    ///   experience's total (each `int()` of the property's float, 0 for a property the creature lacks);
     /// - its spells, talents and skills (`GetAbilityVector` 2, 1 and 3), each in its list's order;
     /// - the six attributes ([`crate::gui::levelup::ATTRIBUTES`]): base and modifier;
     /// - the items of its equipment as the equipment's iterator walks them (the live slots, then each stored set's), an
@@ -118,10 +124,10 @@ impl World {
     /// `data` reads the area's name from the talk tables.
     ///
     /// Left, as the game cannot reach them: the exits for no party and no story-so-far struct or list in the tree (the
-    /// party is the player's from the start, and the list here is always there); and the stop after the append where the
-    /// app has no player or the hero no stats, inventory or equipment (`!g_clientExoApp->player || !hero->stats...`),
-    /// which would leave a record of nothing but 0xFF: a game is played with its player, and every creature is made with
-    /// all three.
+    /// party is the player's from the start, and the list here is always there); and the stop after the append where
+    /// the app has no player or the hero no stats, inventory or equipment (`!g_clientExoApp->player ||
+    /// !hero->stats...`), which would leave a record of nothing but 0xFF: a game is played with its player, and every
+    /// creature is made with all three.
     pub fn record_story_so_far_level_up(&mut self, data: Option<&dyn Data>) {
         let hero = self.hero();
         if self
@@ -234,8 +240,8 @@ mod tests {
         i
     }
 
-    /// A hero's level recorded (0x00646740): one record, its id 100000 plus the level, the level and the play time's whole
-    /// seconds, at the end of the list.
+    /// A hero's level recorded (0x00646740): one record, its id 100000 plus the level, the level and the play time's
+    /// whole seconds, at the end of the list.
     #[test]
     fn record_story_so_far_level_up_0x00646740_records_the_heros_level() {
         let mut w = World::default();

@@ -288,8 +288,8 @@ fn a_skip_resets_the_faces_until_a_skip_that_takes_nothing_or_a_new_conversation
     }
 }
 
-/// When a line starts, the dialogue mode's staging shall immediately send CREATURE_ENTERS_DIALOGUE (86) exactly when the
-/// line has no cut and its speaker is a creature. [ShowLine 0x0068E250, the no-cut branch; AIMaster::DeliverNow]
+/// When a line starts, the dialogue mode's staging shall immediately send CREATURE_ENTERS_DIALOGUE (86) exactly when
+/// the line has no cut and its speaker is a creature. [ShowLine 0x0068E250, the no-cut branch; AIMaster::DeliverNow]
 #[test]
 fn a_no_cut_line_of_a_creature_sends_event_86() {
     /// The line's cut.

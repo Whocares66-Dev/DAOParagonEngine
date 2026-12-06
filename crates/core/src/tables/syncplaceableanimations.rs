@@ -37,8 +37,8 @@ table! { syncplaceableanimations = 123 {
     exit_sync: Int "ExitSync" 0xA717B7E2, absent 0, not shipped;
 } }
 
-/// The row's clip columns as `CSSubActionHandler::GetInteractionAnimation` 0x007A4BC0 reads them for an interaction with
-/// a placeable.
+/// The row's clip columns as `CSSubActionHandler::GetInteractionAnimation` 0x007A4BC0 reads them for an interaction
+/// with a placeable.
 pub const INTERACTION: Interaction = Interaction {
     table: ID,
     enter,

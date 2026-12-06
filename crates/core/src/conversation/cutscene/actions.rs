@@ -4,8 +4,8 @@ use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
 use crate::math::Quat;
 use crate::math::Vec3;
 
-/// The kinds of action an actor's list holds (`Actor::CreateAction` 0x007DDAA0 switches on the field 5300 byte; any other value
-/// makes no action). The number is the file's.
+/// The kinds of action an actor's list holds (`Actor::CreateAction` 0x007DDAA0 switches on the field 5300 byte; any
+/// other value makes no action). The number is the file's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ActionKind {
@@ -80,32 +80,32 @@ impl ActionKind {
 /// 0x007DD35F), past any cut's end.
 pub const MADE_STOP: f32 = 1e10;
 
-/// The stop an action of `kind_type` keeps once it is made. `Action::Action` (0x007DA530) reads the file's stop into +0x8;
-/// a spoken line's constructor (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0, FSTP [ESI+0x8] at 0x007DC3EC) and a face's
-/// (`ActionAnimateFace::ActionAnimateFace` 0x007DD1B0, CALL to the base at 0x007DD1E7, FSTP [ESI+0x8] at 0x007DD367: both
-/// branches past the face's load, JE at 0x007DD348 and 0x007DD34E, land on the FLD) then overwrite it with [`MADE_STOP`],
-/// whatever the file wrote, so the line or face is live to the cut's end and its file stop is never one of the step's
-/// times. Every other kind keeps the file's stop.
+/// The stop an action of `kind_type` keeps once it is made. `Action::Action` (0x007DA530) reads the file's stop into
+/// +0x8; a spoken line's constructor (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0, FSTP [ESI+0x8] at 0x007DC3EC) and
+/// a face's (`ActionAnimateFace::ActionAnimateFace` 0x007DD1B0, CALL to the base at 0x007DD1E7, FSTP [ESI+0x8] at
+/// 0x007DD367: both branches past the face's load, JE at 0x007DD348 and 0x007DD34E, land on the FLD) then overwrite it
+/// with [`MADE_STOP`], whatever the file wrote, so the line or face is live to the cut's end and its file stop is never
+/// one of the step's times. Every other kind keeps the file's stop.
 ///
-/// The rest of the line's constructor is the host's when the voice is asked for: the line's NoVOIngame (5565, 0x007DC2DD)
-/// skips what follows; the voice's event is `Conversation::BuildVoiceOverName` (0x007F2B70, CALL 0x007DC329) of the line's
-/// string reference in the bank of field 5563, which only a line with a Text field builds and only an event that resolves
-/// plays (`SoundEventInstance::Resolve` 0x005BA530, its instance freed where it does not, 0x007DC385), on the actor's emitter
-/// (`SoundEmitter::AttachInstance` 0x005B9520).
+/// The rest of the line's constructor is the host's when the voice is asked for: the line's NoVOIngame (5565,
+/// 0x007DC2DD) skips what follows; the voice's event is `Conversation::BuildVoiceOverName` (0x007F2B70, CALL
+/// 0x007DC329) of the line's string reference in the bank of field 5563, which only a line with a Text field builds and
+/// only an event that resolves plays (`SoundEventInstance::Resolve` 0x005BA530, its instance freed where it does not,
+/// 0x007DC385), on the actor's emitter (`SoundEmitter::AttachInstance` 0x005B9520).
 ///
 /// Left to the host: the event that does not resolve (0x007DC383) is the host's voice lookup finding no clip, and the
 /// emitter (0x007DC3B0) the speaker its request names, both over the bank's files. The line's face name (+0x28: field
 /// 5562's string at 0x007DC214, overwritten at 0x007DC334 with `BuildVoiceOverName`'s line name, `<strref>` with the
-/// event's own `_f` or `_m`) is the host's from the clip it found, whose name ends the same; its load by the face manager
-/// (slot 0x20 at 0x007DC3CC) is a prefetch the host's lookup by name does when the face plays. The bank's project
-/// (`CutscenePlayer::LoadSoundProject` 0x007D8140 at 0x007DC2FA) is not loaded: the host plays a cut's events from the
-/// whole bank. The head move (field 5564, +0x68) and the begun bytes (+0x60..+0x62, cleared at 0x007DC27A) are the
-/// reader's and the step's.
+/// event's own `_f` or `_m`) is the host's from the clip it found, whose name ends the same; its load by the face
+/// manager (slot 0x20 at 0x007DC3CC) is a prefetch the host's lookup by name does when the face plays. The bank's
+/// project (`CutscenePlayer::LoadSoundProject` 0x007D8140 at 0x007DC2FA) is not loaded: the host plays a cut's events
+/// from the whole bank. The head move (field 5564, +0x68) and the begun bytes (+0x60..+0x62, cleared at 0x007DC27A) are
+/// the reader's and the step's.
 ///
 /// The rest of the face's constructor is the reader's and the host's: the face's name is its localised string's
-/// reference (read at 0x007DD23B) with `_m` added, the head move (field 5564, +0x64, 0x007DD336) and the begun byte (+0x60,
-/// cleared at 0x007DD2DF) are the reader's and the step's, and the face manager's `LoadAnimSet` (slot 0x20, CALL at
-/// 0x007DD35D) is a prefetch the host's lookup by name does when the face plays.
+/// reference (read at 0x007DD23B) with `_m` added, the head move (field 5564, +0x64, 0x007DD336) and the begun byte
+/// (+0x60, cleared at 0x007DD2DF) are the reader's and the step's, and the face manager's `LoadAnimSet` (slot 0x20,
+/// CALL at 0x007DD35D) is a prefetch the host's lookup by name does when the face plays.
 pub fn made_stop(kind_type: u8, stop: f32) -> f32 {
     if kind_type == ActionKind::SpeakLine as u8 || kind_type == ActionKind::AnimateFace as u8 {
         MADE_STOP
@@ -114,11 +114,11 @@ pub fn made_stop(kind_type: u8, stop: f32) -> f32 {
     }
 }
 
-/// Whether a spoken line asks for a voice at all (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0): not with its NoVOIngame
-/// byte set (field 5565, the JNZ at 0x007DC2E3 past the event), not without a Text field (`text` none, JZ at 0x007DC312:
-/// no event name built, so no instance at 0x007DC33D), and not without a bank, whose name `<bank>/VO/<strref>` no event
-/// of the game resolves (`Resolve` false at 0x007DC383). The event the host then looks for is
-/// [`crate::conversation::voice::build_voice_over_name`]'s.
+/// Whether a spoken line asks for a voice at all (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0): not with its
+/// NoVOIngame byte set (field 5565, the JNZ at 0x007DC2E3 past the event), not without a Text field (`text` none, JZ at
+/// 0x007DC312: no event name built, so no instance at 0x007DC33D), and not without a bank, whose name
+/// `<bank>/VO/<strref>` no event of the game resolves (`Resolve` false at 0x007DC383). The event the host then looks
+/// for is [`crate::conversation::voice::build_voice_over_name`]'s.
 pub fn action_speak_line_voice(text: u32, bank: &str, no_vo_in_game: bool) -> bool {
     !no_vo_in_game && text != u32::MAX && !bank.is_empty()
 }
@@ -126,50 +126,53 @@ pub fn action_speak_line_voice(text: u32, bank: &str, no_vo_in_game: bool) -> bo
 /// Whether an action begins at one run, `local` seconds into it and `dt` since the actor's last run: only when
 /// `local < 0.001` (the double at 0x00B23130) and `local - dt <= 0` (against the float zero at 0x00ADE210). One window,
 /// tested by the same branches in three updates:
-/// - `ActionSpeakLine::Update` (0x007CF840, 0x007CF877..0x007CF8B1) starts its line's voice; the player's +0x118 byte it
-///   also tests is written by its constructors alone, as 0. A line first run later never sounds: the rest of the update
-///   only goes on with what is already begun. Once begun it is not begun again (the action's +0x48, tested at 0x007CF8B7
-///   and set at 0x007CF8C5).
+/// - `ActionSpeakLine::Update` (0x007CF840, 0x007CF877..0x007CF8B1) starts its line's voice; the player's +0x118 byte
+///   it also tests is written by its constructors alone, as 0. A line first run later never sounds: the rest of the
+///   update only goes on with what is already begun. Once begun it is not begun again (the action's +0x48, tested at
+///   0x007CF8B7 and set at 0x007CF8C5).
 /// - `ActionAnimateFace::Update` (0x007CE9A0: `local` at 0x007CE9B3, `local - dt` at 0x007CE9C8, +0x118 at 0x007CE9DA)
-///   begins its face. A run outside it takes the seek path, which acts only in the player's state 5 (0x007CEA56), the scrub
-///   the player never enters: so a face first run late never plays and is never moved.
+///   begins its face. A run outside it takes the seek path, which acts only in the player's state 5 (0x007CEA56), the
+///   scrub the player never enters: so a face first run late never plays and is never moved.
 /// - `ActionPlayMovie::Update` (0x007CE740) starts its movie ([`movie_step`]).
 pub fn first_run_starts(local: f32, dt: f32) -> bool {
     local < FIRST_RUN_WINDOW && local - dt <= 0.0
 }
 
-/// The seconds into an action within which a run is its first (the double 0.001 at 0x00B23130), for a spoken line, a face
-/// and a movie.
+/// The seconds into an action within which a run is its first (the double 0.001 at 0x00B23130), for a spoken line, a
+/// face and a movie.
 const FIRST_RUN_WINDOW: f32 = 0.001;
 
-/// `EC::Cutscene::Actor::ActionSpeakLine::Update` (0x007CF840): the subtitle a line's first run ([`first_run_starts`]) hands
-/// the cutscene's GUI (`GameModeCutscene::SetSubtitle` 0x00691FF0, CALL at 0x007CFA94), the line's string reference; a line
-/// with none hands the empty text, which shows nothing in place of the line before. Only that run sets it: a line run later,
-/// or one whose start a seek passed over, leaves the subtitle as it was. Set anew, the text is shown even where the same
-/// line's was cleared before (`ClearSubtitle` 0x006920B0 only empties the GUI's text): the host forgets that clearing.
+/// `EC::Cutscene::Actor::ActionSpeakLine::Update` (0x007CF840): the subtitle a line's first run ([`first_run_starts`])
+/// hands the cutscene's GUI (`GameModeCutscene::SetSubtitle` 0x00691FF0, CALL at 0x007CFA94), the line's string
+/// reference; a line with none hands the empty text, which shows nothing in place of the line before. Only that run
+/// sets it: a line run later, or one whose start a seek passed over, leaves the subtitle as it was. Set anew, the text
+/// is shown even where the same line's was cleared before (`ClearSubtitle` 0x006920B0 only empties the GUI's text): the
+/// host forgets that clearing.
 ///
 /// Left to the host or out: a line cut's first run hands the same text to the conversation's GUI instead
 /// (`GameModeDialog::SetNPCLine` 0x0068CED0, CALL 0x007CFAB7, mode 4), which the conversation's own view of its line
 /// already shows (`ConversationView::line`); the log at 0x007CFABC is behind `Stub::ReturnFalse`; the face's seek at
-/// 0x007CFB59 needs the player's state 5 while seeking, where the step leaves a spoken line out ([`skips_when_seeking`](crate::conversation::cutscene::actor::skips_when_seeking));
-/// with no movie capture (`IsCapturingMovie` 0x0068CD60, CALL 0x007CF96F) the face is always handed the line's event.
+/// 0x007CFB59 needs the player's state 5 while seeking, where the step leaves a spoken line out
+/// ([`skips_when_seeking`](crate::conversation::cutscene::actor::skips_when_seeking)); with no movie capture
+/// (`IsCapturingMovie` 0x0068CD60, CALL 0x007CF96F) the face is always handed the line's event.
 pub fn action_speak_line_update(text: u32) -> Option<u32> {
     (text != u32::MAX).then_some(text)
 }
 
-/// `ActionJumpToPlace::OnBind` (0x007CD3C0): once per action after its actor is bound, the jump is made at once (`Update(0, 0)`) when
-/// the action starts at or before 0, so the actor stands there before the first step.
+/// `ActionJumpToPlace::OnBind` (0x007CD3C0): once per action after its actor is bound, the jump is made at once
+/// (`Update(0, 0)`) when the action starts at or before 0, so the actor stands there before the first step.
 pub fn jump_applies_at_bind(start: f32) -> bool {
     start <= 0.0
 }
 
 /// `ActionPlayAnimation::UndoAppliedGad` (0x007D10B0): a clip's last direct step (`applied`: the delta and the turn
-/// `ApplyGadStep` 0x007D92E0 kept at +0x90 and +0xA0) given back: the actor's place less the delta, its orientation times
-/// the conjugate of the turn it multiplied in (`cur x conj(applied)`); then the record is reset (`ResetAppliedGad` CALL
-/// 0x007D113E). None for a clip with ExtendGad (the file's byte at +0x82, 0x007D10D5), whose direct steps before its end
-/// stay. The function also asks PlayGad (+0x80, 0x007D10C3) and BlendGad (+0x81, 0x007D10CC); a record is only ever made
-/// by the direct step of a clip with PlayGad and without BlendGad (a blended one goes to the blend list), and one never
-/// made is the reset's zero delta and identity, which gives nothing back: so ExtendGad alone decides.
+/// `ApplyGadStep` 0x007D92E0 kept at +0x90 and +0xA0) given back: the actor's place less the delta, its orientation
+/// times the conjugate of the turn it multiplied in (`cur x conj(applied)`); then the record is reset
+/// (`ResetAppliedGad` CALL 0x007D113E). None for a clip with ExtendGad (the file's byte at +0x82, 0x007D10D5), whose
+/// direct steps before its end stay. The function also asks PlayGad (+0x80, 0x007D10C3) and BlendGad (+0x81,
+/// 0x007D10CC); a record is only ever made by the direct step of a clip with PlayGad and without BlendGad (a blended
+/// one goes to the blend list), and one never made is the reset's zero delta and identity, which gives nothing back: so
+/// ExtendGad alone decides.
 pub fn undo_applied_gad(
     extend_gad: bool,
     applied: (Vec3, Quat),
@@ -183,9 +186,10 @@ pub fn undo_applied_gad(
     Some((local_position - delta, local_orientation * turn.conjugate()))
 }
 
-/// `ActionMakeActiveCamera::Update` (0x007D11E0): an id of -1 leaves the player's active camera as it is; any other id sets it to
-/// the actor of that id (`FindActorById` 0x007D0470, the first of it), which clears it if there is none. The camera is
-/// held by its actor's id, the first actor of an id being that id's: `ids` are the actors' ids, `current` the camera's.
+/// `ActionMakeActiveCamera::Update` (0x007D11E0): an id of -1 leaves the player's active camera as it is; any other id
+/// sets it to the actor of that id (`FindActorById` 0x007D0470, the first of it), which clears it if there is none. The
+/// camera is held by its actor's id, the first actor of an id being that id's: `ids` are the actors' ids, `current` the
+/// camera's.
 pub fn make_active_camera(current: Option<u32>, ids: &[u32], id: i32) -> Option<u32> {
     if id == -1 {
         return current;
@@ -194,20 +198,21 @@ pub fn make_active_camera(current: Option<u32>, ids: &[u32], id: i32) -> Option<
     ids.contains(&id).then_some(id)
 }
 
-/// `ActionSnapToWalkmesh::Update` (0x007DCD50): where the actor's world position, snapped to the walkmesh, differs from where it
-/// is, both its base place (+0x90) and its current stage-local place move by that difference. `snapped` is the snapped world
-/// position or none where the snap failed; answers the new (base, local) places.
+/// `ActionSnapToWalkmesh::Update` (0x007DCD50): where the actor's world position, snapped to the walkmesh, differs from
+/// where it is, both its base place (+0x90) and its current stage-local place move by that difference. `snapped` is the
+/// snapped world position or none where the snap failed; answers the new (base, local) places.
 pub fn snap_to_walkmesh(world: Vec3, snapped: Option<Vec3>, base: Vec3, local: Vec3) -> Option<(Vec3, Vec3)> {
     let s = snapped?;
     let d = s - world;
     Some((base + d, local + d))
 }
 
-/// `ActionLinkToActor::Update` (0x007D3CF0), the offset of a link that uses one (UseOffset, +0x30): the linked actor's stage-local
-/// place less its origin's (`CutsceneActorOriginPos`, actor +0xE0), turned by the inverse of its origin's orientation (+0xF0), and
-/// its stage-local orientation turned the same way (`conj(origin) x local`). It is the offset `Object::AttachToObjectNode`
-/// (0x0054D860) is given, which `ObjectAttachDependency::Update` (0x00568DB0) puts at the node's place plus the node's turn of
-/// the translation, the node's orientation times the rotation. Without UseOffset the link has no offset: the model sits on its node.
+/// `ActionLinkToActor::Update` (0x007D3CF0), the offset of a link that uses one (UseOffset, +0x30): the linked actor's
+/// stage-local place less its origin's (`CutsceneActorOriginPos`, actor +0xE0), turned by the inverse of its origin's
+/// orientation (+0xF0), and its stage-local orientation turned the same way (`conj(origin) x local`). It is the offset
+/// `Object::AttachToObjectNode` (0x0054D860) is given, which `ObjectAttachDependency::Update` (0x00568DB0) puts at the
+/// node's place plus the node's turn of the translation, the node's orientation times the rotation. Without UseOffset
+/// the link has no offset: the model sits on its node.
 pub fn link_offset(
     local_position: Vec3,
     local_orientation: Quat,
@@ -221,9 +226,9 @@ pub fn link_offset(
     )
 }
 
-/// Whether a link is attached at a local time (`ActionLinkToActor::Update` 0x007D3CF0, `ActionLinkToActor::Unlink` 0x007D1150):
-/// every live update attaches the model, and the update with `stop - start <= tLocal` detaches it again (0x007D4015), so it is
-/// seen only on the frames before its length. Reset and the destructor detach too.
+/// Whether a link is attached at a local time (`ActionLinkToActor::Update` 0x007D3CF0, `ActionLinkToActor::Unlink`
+/// 0x007D1150): every live update attaches the model, and the update with `stop - start <= tLocal` detaches it again
+/// (0x007D4015), so it is seen only on the frames before its length. Reset and the destructor detach too.
 pub fn link_attached(start: f32, stop: f32, t_local: f32) -> bool {
     t_local < stop - start
 }
@@ -231,15 +236,15 @@ pub fn link_attached(start: f32, stop: f32, t_local: f32) -> bool {
 /// The extension a movie action's name takes when it has none (the wide string at 0x00B235F8, PUSH at 0x007DCFBC).
 pub const MOVIE_EXTENSION: &str = ".bik";
 
-/// `EC::Cutscene::Actor::ActionPlayMovie::ActionPlayMovie` (0x007DCF20): the name a movie action's player is asked for, from
-/// the file's field 5740 (0x166C, read at 0x007DCF8C..0x007DCFA8): as written where it holds a "." anywhere (`find('.')` at
-/// 0x007DCFB3, `JGE` at 0x007DCFBA), else with [`MOVIE_EXTENSION`] appended (0x007DCFC8..0x007DCFD5). The started byte
-/// (+0x44) begins clear (0x007DD031).
+/// `EC::Cutscene::Actor::ActionPlayMovie::ActionPlayMovie` (0x007DCF20): the name a movie action's player is asked for,
+/// from the file's field 5740 (0x166C, read at 0x007DCF8C..0x007DCFA8): as written where it holds a "." anywhere
+/// (`find('.')` at 0x007DCFB3, `JGE` at 0x007DCFBA), else with [`MOVIE_EXTENSION`] appended (0x007DCFC8..0x007DCFD5).
+/// The started byte (+0x44) begins clear (0x007DD031).
 ///
 /// Left to the host: a name with no ":" is looked up among the folder sources (`ResolveFilePath` 0x004C5950, CALL at
-/// 0x007DCFFF), the host's install lookup; outside the seeking state (player +0x94 not 5, 0x007DD00D) the graphics' movie
-/// player (slot +0xC0) is handed the name ahead of the start (its slot 0, CALL at 0x007DD02D), which the host does as the
-/// movie starts.
+/// 0x007DCFFF), the host's install lookup; outside the seeking state (player +0x94 not 5, 0x007DD00D) the graphics'
+/// movie player (slot +0xC0) is handed the name ahead of the start (its slot 0, CALL at 0x007DD02D), which the host
+/// does as the movie starts.
 pub fn action_play_movie(movie: &str) -> String {
     if movie.contains('.') {
         movie.to_owned()
@@ -248,11 +253,11 @@ pub fn action_play_movie(movie: &str) -> String {
     }
 }
 
-/// What `ActionPlayMovie::Update` (0x007CE740) does in a step (its state 5 branch, which does nothing, is never entered): the
-/// first step at or before `dt` into the action ([`first_run_starts`]' window) starts the movie and the OnMovie ducking sound; once
-/// started, a step at or past the action's length (`stop - start <= tLocal`) stops it and goes no further; every other step
-/// moves the movie on to `tLocal`. The run that starts the movie falls through to the advance (0x007CE809 -> 0x007CE80D),
-/// so it is moved on in the same run, never only started.
+/// What `ActionPlayMovie::Update` (0x007CE740) does in a step (its state 5 branch, which does nothing, is never
+/// entered): the first step at or before `dt` into the action ([`first_run_starts`]' window) starts the movie and the
+/// OnMovie ducking sound; once started, a step at or past the action's length (`stop - start <= tLocal`) stops it and
+/// goes no further; every other step moves the movie on to `tLocal`. The run that starts the movie falls through to the
+/// advance (0x007CE809 -> 0x007CE80D), so it is moved on in the same run, never only started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MovieStep {
     StartAndAdvance,
@@ -281,17 +286,18 @@ pub fn movie_step(started: bool, t_local: f32, dt: f32, length: f32) -> MovieSte
 /// action's started byte (+0x44) cleared (0x007CE909: `action`, its actor and action, out of the cut's `started`), so a
 /// later run in its start window starts the movie again. It never reads the started byte: it acts on a movie action
 /// that never started as on one that plays. Three callers reach it:
-/// - `ActionPlayMovie::Update` (0x007CE740) at the movie's length (0x007CE867), for that action ([`player::starts`](crate::conversation::cutscene::player::starts), which
-///   has cleared the byte within its own run already);
+/// - `ActionPlayMovie::Update` (0x007CE740) at the movie's length (0x007CE867), for that action
+///   ([`player::starts`](crate::conversation::cutscene::player::starts), which has cleared the byte within its own run
+///   already);
 /// - `Actor::ResetActions` (0x007D0B20, slot +0xC of every action) as the clock seeks to a skip marker
-///   (`CutscenePlayer::Update` 0x007E3D30 in state 3, CALLs at 0x007E4354 and 0x007E4365, before the seek's `Step`), for
-///   every movie action of the cut;
+///   (`CutscenePlayer::Update` 0x007E3D30 in state 3, CALLs at 0x007E4354 and 0x007E4365, before the seek's `Step`),
+///   for every movie action of the cut;
 /// - `ActionPlayMovie::Reset` (0x007CE920, slot +0x8) from `Actor::Reset` (0x007D8920) at the cut's teardown
 ///   (`CutscenePlayer::Teardown` 0x007E10A0, the state set to 7 at 0x007E10E3 first), for every movie action.
 ///
 /// Its test of the player's state against 5 (the JZ at 0x007CE8B6, which skips all of it) is not ported: the player
-/// enters state 5 only with bit 4 of its +0x99 (0x007E3FA3), which none of its writers sets, and each caller above runs in
-/// state 3 or 7.
+/// enters state 5 only with bit 4 of its +0x99 (0x007E3FA3), which none of its writers sets, and each caller above runs
+/// in state 3 or 7.
 pub fn action_play_movie_stop(
     sounds: &mut Vec<crate::gui::sound::SoundRequest>,
     started: &mut std::collections::HashSet<(usize, usize)>,
@@ -304,12 +310,14 @@ pub fn action_play_movie_stop(
 }
 
 /// `EC::Cutscene::Actor::ActionSound::Stop` (0x007CD2D0), a sound action's slot +0xC, as a seek's `Actor::ResetActions`
-/// (0x007D0B20) runs it on every action before the seek's step: its instance is stopped (`SoundEventInstance::Stop`, CALL
-/// 0x005B9330: the host's) and its started byte (+0x48) cleared (0x007CD2E1: `action`, its actor and action, out of the cut's
-/// `started`), so the sound's next live run ([`player::starts`](crate::conversation::cutscene::player::starts), `ActionSound::Update` 0x007D3100) starts it again from its
-/// beginning: a run of a frame's step after the seek, the seek's own step running none of it. An action with no instance (no event path: the constructor 0x007DA670 makes none) is left as it is, and its
-/// update leaves at its own test of the instance (`TEST ECX, ECX` at 0x007D3233, `JZ` at 0x007D3235) before the byte's
-/// compare at 0x007D324A.
+/// (0x007D0B20) runs it on every action before the seek's step: its instance is stopped (`SoundEventInstance::Stop`,
+/// CALL 0x005B9330: the host's) and its started byte (+0x48) cleared (0x007CD2E1: `action`, its actor and action, out
+/// of the cut's `started`), so the sound's next live run
+/// ([`player::starts`](crate::conversation::cutscene::player::starts), `ActionSound::Update` 0x007D3100) starts it
+/// again from its beginning: a run of a frame's step after the seek, the seek's own step running none of it. An action
+/// with no instance (no event path: the constructor 0x007DA670 makes none) is left as it is, and its update leaves at
+/// its own test of the instance (`TEST ECX, ECX` at 0x007D3233, `JZ` at 0x007D3235) before the byte's compare at
+/// 0x007D324A.
 pub fn action_sound_stop(started: &mut std::collections::HashSet<(usize, usize)>, action: (usize, usize)) {
     started.remove(&action); // MOV byte ptr [ESI + 0x48], 0x0 at 0x007CD2E1
 }
@@ -325,18 +333,20 @@ pub struct FaceStop {
     pub cancel_fade: bool,
 }
 
-/// `EC::Cutscene::Actor::ActionAnimateFace::~ActionAnimateFace` (0x007D98D0), for every face action of a cut let go: its
-/// actor's face player (`GetFacialAnimationPlayer` 0x007CE3A0), whatever face it plays, a voice's or the cut's, is stopped
-/// (`StopAnimation`, slot 0x1C, CALL at 0x007D9932) with its first argument 0 and its second set where the player's skipped
-/// byte (+0x119, [`skip`](crate::conversation::cutscene::cutscene_player::CutscenePlayer::skip)) is clear (`SETZ` at 0x007D992A), so a voice attached to a playing face is stopped unless the cut
-/// was skipped past its run time; then where the player's +0x1B4 byte (`stop_on_release`, [`player::shows_continue`](crate::conversation::cutscene::player::shows_continue)) is
-/// set (0x007D9944) its fade is cancelled. A second face action of the same actor finds the face stopped already and only
-/// sets the rest flag and cancels again, which changes nothing.
+/// `EC::Cutscene::Actor::ActionAnimateFace::~ActionAnimateFace` (0x007D98D0), for every face action of a cut let go:
+/// its actor's face player (`GetFacialAnimationPlayer` 0x007CE3A0), whatever face it plays, a voice's or the cut's, is
+/// stopped (`StopAnimation`, slot 0x1C, CALL at 0x007D9932) with its first argument 0 and its second set where the
+/// player's skipped byte (+0x119, [`skip`](crate::conversation::cutscene::cutscene_player::CutscenePlayer::skip)) is
+/// clear (`SETZ` at 0x007D992A), so a voice attached to a playing face is stopped unless the cut was skipped past its
+/// run time; then where the player's +0x1B4 byte (`stop_on_release`,
+/// [`player::shows_continue`](crate::conversation::cutscene::player::shows_continue)) is set (0x007D9944) its fade is
+/// cancelled. A second face action of the same actor finds the face stopped already and only sets the rest flag and
+/// cancels again, which changes nothing.
 ///
 /// Left: an actor with no face player (the JZ at 0x007D9913), which the app's face glue does nothing for; the face
-/// resource handed back to the manager (slot 0x24, CALL at 0x007D995F), the app's face sets being cached for the run; and
-/// the action's own storage (its begun byte at 0x007D9964, its three strings, `Action::~Action` at 0x007D9995), which is
-/// dropped with the cut.
+/// resource handed back to the manager (slot 0x24, CALL at 0x007D995F), the app's face sets being cached for the run;
+/// and the action's own storage (its begun byte at 0x007D9964, its three strings, `Action::~Action` at 0x007D9995),
+/// which is dropped with the cut.
 pub fn action_animate_face_destructor(skipped: bool, stop_on_release: bool) -> FaceStop {
     FaceStop {
         rest: false,
@@ -357,8 +367,8 @@ pub struct SpeakLineStop {
 
 /// `EC::Cutscene::Actor::ActionSpeakLine::~ActionSpeakLine` (0x007D9760, daodecomp Cutscene.cpp:5134-5172), for every
 /// spoken line of a cut let go: its actor's face player stopped as [`action_animate_face_destructor`] stops it
-/// (`StopAnimation(false, !playedThrough)`, then `CancelFadeOut` where the player's +0x1B4 byte is set); then the line's
-/// voice event, where it holds one, freed where +0x1B4 is set (a cut skipped to its end:
+/// (`StopAnimation(false, !playedThrough)`, then `CancelFadeOut` where the player's +0x1B4 byte is set); then the
+/// line's voice event, where it holds one, freed where +0x1B4 is set (a cut skipped to its end:
 /// `HandleMessage_SkipCutsceneMessage` 0x00691D60 sets it at 0x00691E32), else pinned to play out. So a cut skipped
 /// partway silences the line it was speaking, and a cut that reached its end lets its line finish.
 ///
@@ -376,9 +386,10 @@ pub fn action_speak_line_destructor(played_through: bool, stop_on_release: bool)
 /// cut's sounds) is emptied and the instances to stop are answered. Each action holding an instance (+0x28, the JZ at
 /// 0x007D91DE) takes it off its actor's list (`VectorRemoveValue` at 0x007D91F4) and lets go of it (0x007D922E) on both
 /// branches, so the cut holds none after and a later cut's seek, release or emitter never reaches a sound of this one.
-/// Where the player's +0x1B4 byte is set (`stop`, the "(Continue.)" flag, [`player::shows_continue`](crate::conversation::cutscene::player::shows_continue); the JNZ at
-/// 0x007D9209) the instance is destroyed (`~SoundEventInstance` 0x005BA350, which stops it with the event's fade): every
-/// sound is answered. Where it is clear the instance is pinned (`PinProject(true)` 0x005BAF30: its +0xBE byte, by which
+/// Where the player's +0x1B4 byte is set (`stop`, the "(Continue.)" flag,
+/// [`player::shows_continue`](crate::conversation::cutscene::player::shows_continue); the JNZ at 0x007D9209) the
+/// instance is destroyed (`~SoundEventInstance` 0x005BA350, which stops it with the event's fade): every sound is
+/// answered. Where it is clear the instance is pinned (`PinProject(true)` 0x005BAF30: its +0xBE byte, by which
 /// `SoundManager::Update` 0x005BD880 destroys it once it has stopped) and plays out with no owner: none is answered but
 /// the host's loops.
 ///
@@ -387,9 +398,9 @@ pub fn action_speak_line_destructor(played_through: bool, stop_on_release: bool)
 /// of; so a looping sound, which would not end, is stopped with its cut.
 ///
 /// Left: the second null test of +0x28 (0x007D921A), the field tested at 0x007D91D4 and not written between; the
-/// project `PinProject` loads (`SoundManager::LoadProject` at 0x005BAFF3), the host playing a cut's events from the whole
-/// bank ([`crate::audio::sound_set`]'s `load_project`); the path's string (0x007D923D) and the base's destructor (0x007D9040),
-/// which ownership does.
+/// project `PinProject` loads (`SoundManager::LoadProject` at 0x005BAFF3), the host playing a cut's events from the
+/// whole bank ([`crate::audio::sound_set`]'s `load_project`); the path's string (0x007D923D) and the base's destructor
+/// (0x007D9040), which ownership does.
 pub fn action_sound_destructor<T>(kept: &mut Vec<T>, stop: bool, loops: impl Fn(&T) -> bool) -> Vec<T> {
     let mut stopped = std::mem::take(kept); // CALL 0x007D91F4, MOV dword ptr [ESI + 0x28], 0x0 at 0x007D922E
     if !stop {
@@ -401,11 +412,12 @@ pub fn action_sound_destructor<T>(kept: &mut Vec<T>, stop: bool, loops: impl Fn(
 /// `EC::Cutscene::Actor::ActionChangeVisibility::Reset` (0x007D44D0), run by the action's destructor (0x007DBAE0): the
 /// visibility its actor is set back to (`Actor::SetVisible` 0x007D4220). With a creature mapped (`GetMappedCreature`
 /// 0x007CDD10: the actor's object id through `GetCreatureById` 0x005D58C0, which answers none for an object that is no
-/// creature) it is the creature's `IsActive` (slot 0x6C of the holder at +0x70, CALL at 0x007D44E7, `CCObject::IsActive`
-/// 0x00699FA0: active with no deactivation pending); with none it is visible (`PUSH 0x1` at 0x007D44F7).
+/// creature) it is the creature's `IsActive` (slot 0x6C of the holder at +0x70, CALL at 0x007D44E7,
+/// `CCObject::IsActive` 0x00699FA0: active with no deactivation pending); with none it is visible (`PUSH 0x1` at
+/// 0x007D44F7).
 ///
-/// `GetMappedCreature`'s own tests, an id of -1 (0x007CDD16) and no client app (0x007CDD21), are `object` being none: an
-/// actor bound to nothing has no id, and the app exists while a cut plays.
+/// `GetMappedCreature`'s own tests, an id of -1 (0x007CDD16) and no client app (0x007CDD21), are `object` being none:
+/// an actor bound to nothing has no id, and the app exists while a cut plays.
 pub fn action_change_visibility_reset(world: &crate::world::World, object: Option<u32>) -> bool {
     object
         .filter(|&object| {
@@ -432,16 +444,16 @@ pub enum GoreTaker {
     Model,
 }
 
-/// `EC::Cutscene::Actor::ActionSetGore::Update` (0x007CFCA0), every live update: what takes the action's level (its +0x28).
-/// With a creature mapped (`GetMappedCreature` 0x007CDD10: the actor's object id through `GetCreatureById` 0x005D58C0,
-/// none for an object that is no creature) it is that creature's appearance (the CALLs at 0x007CFCC3 and 0x007CFCD1).
-/// With none (the JZ at 0x007CFCB0) it is the model `Actor::GetEntity` (0x007CF410, at 0x007CFCDE) gives, where it gives
-/// one (the JZ at 0x007CFCE5). For an actor with an object id that is the same lookup again, so none; for one with no id
-/// it is the figure at the actor's +0x1E0, which `Actor::Bind` (0x007E36B0) assembles from the creature template only for
-/// an actor that names no model (the name's length at +0x3C zero, 0x007E3889, and the template's at +0x1D8 not,
-/// 0x007E3902): an actor that names a model has the bare model at +0x154 instead (0x007E38B5, 0x007E38F7), which
-/// `GetEntity` does not answer, and takes no gore. The host puts the level on the figure it drew for the actor, if it
-/// drew one (the template's model not made leaves +0x1E0 null, 0x007E3947).
+/// `EC::Cutscene::Actor::ActionSetGore::Update` (0x007CFCA0), every live update: what takes the action's level (its
+/// +0x28). With a creature mapped (`GetMappedCreature` 0x007CDD10: the actor's object id through `GetCreatureById`
+/// 0x005D58C0, none for an object that is no creature) it is that creature's appearance (the CALLs at 0x007CFCC3 and
+/// 0x007CFCD1). With none (the JZ at 0x007CFCB0) it is the model `Actor::GetEntity` (0x007CF410, at 0x007CFCDE) gives,
+/// where it gives one (the JZ at 0x007CFCE5). For an actor with an object id that is the same lookup again, so none;
+/// for one with no id it is the figure at the actor's +0x1E0, which `Actor::Bind` (0x007E36B0) assembles from the
+/// creature template only for an actor that names no model (the name's length at +0x3C zero, 0x007E3889, and the
+/// template's at +0x1D8 not, 0x007E3902): an actor that names a model has the bare model at +0x154 instead (0x007E38B5,
+/// 0x007E38F7), which `GetEntity` does not answer, and takes no gore. The host puts the level on the figure it drew for
+/// the actor, if it drew one (the template's model not made leaves +0x1E0 null, 0x007E3947).
 ///
 /// Left: the creature with no appearance (+0x7B0 null, the JZ at 0x007CFCBA), whose model would take the level
 /// straight: every creature of the world has its appearance's gore ([`crate::world::World::set_gore`]).
@@ -460,25 +472,26 @@ pub fn action_set_gore_update(
     }
 }
 
-/// One place a stage camera looks at, for [`apply_look_at_height`]: its ground delta (`GetGroundDelta` 0x007DC890) and the height of the actor
-/// that jumped to it (`FindActorJumpedToPlaceAt` 0x007D0360 then `GetHeight`), none when no actor did.
+/// One place a stage camera looks at, for [`apply_look_at_height`]: its ground delta (`GetGroundDelta` 0x007DC890) and
+/// the height of the actor that jumped to it (`FindActorJumpedToPlaceAt` 0x007D0360 then `GetHeight`), none when no
+/// actor did.
 #[derive(Clone, Copy, Debug)]
 pub struct LookPlace {
     pub ground_delta: f32,
     pub actor_height: Option<f32>,
 }
 
-/// The places a stage camera's LookingAtSecondary names (`Stage::GetCameraPose` 0x007D1EA0, the `Split` at 0x007D2117): the
-/// text cut at each space, the one delimiter (the literal at 0x00AF0CA4 is a space and its terminator), an empty part
-/// between two spaces or at either end left out (`ECString::Split` 0x004C4C20 keeps a part only where it has a
+/// The places a stage camera's LookingAtSecondary names (`Stage::GetCameraPose` 0x007D1EA0, the `Split` at 0x007D2117):
+/// the text cut at each space, the one delimiter (the literal at 0x00AF0CA4 is a space and its terminator), an empty
+/// part between two spaces or at either end left out (`ECString::Split` 0x004C4C20 keeps a part only where it has a
 /// character). A backslash or a colon is part of a tag.
 pub fn look_at_seconds(names: &str) -> impl Iterator<Item = &str> {
     names.split(' ').filter(|tag| !tag.is_empty())
 }
 
-/// `ActionJumpToCamera::ApplyLookAtHeight` (0x007DE060): the camera's z added for a LookingAtType of 1 or 3. Each place an actor
-/// jumped to counts: its ground delta, and for type 1 the actor's height less 1.75; the sum is divided by the count (a sum of none
-/// is 0). `places` are the primary then each secondary, in order.
+/// `ActionJumpToCamera::ApplyLookAtHeight` (0x007DE060): the camera's z added for a LookingAtType of 1 or 3. Each place
+/// an actor jumped to counts: its ground delta, and for type 1 the actor's height less 1.75; the sum is divided by the
+/// count (a sum of none is 0). `places` are the primary then each secondary, in order.
 pub fn apply_look_at_height(looking_at_type: u8, places: &[LookPlace]) -> f32 {
     let (mut sum, mut count) = (0.0f32, 0u32);
     for place in places {
@@ -505,18 +518,20 @@ pub struct PitchPlaces {
     pub place_b: Vec3,
 }
 
-/// `ApplyLookAtPitch` (0x007DE220) for a camera at `position` turned `orientation` (the stage-placed pose, a LookingAtType of 2): the
-/// new (position, orientation). With d the camera's z less A's, the z becomes `z + d * (heightA / 1.75) - d + groundDeltaA`
-/// (0x007DE35C..0x007DE387, the z's sum at 0x007DE3B5). The pitch is `atan(vertical / horizontal)`: the vertical part `heightB - 1.75 + groundDeltaB` less
-/// that lift (0x007DE3AF..0x007DE3C1), the horizontal the x and y length of B less the camera's old position projected on the
+/// `ApplyLookAtPitch` (0x007DE220) for a camera at `position` turned `orientation` (the stage-placed pose, a
+/// LookingAtType of 2): the new (position, orientation). With d the camera's z less A's, the z becomes `z + d *
+/// (heightA / 1.75) - d + groundDeltaA` (0x007DE35C..0x007DE387, the z's sum at 0x007DE3B5). The pitch is
+/// `atan(vertical / horizontal)`: the vertical part `heightB - 1.75 + groundDeltaB` less that lift
+/// (0x007DE3AF..0x007DE3C1), the horizontal the x and y length of B less the camera's old position projected on the
 /// camera's forward (`Vector3::ProjectOnto`, the z taken as 0, 0x007DE3D1); the camera's turn is multiplied on the left
-/// by that angle about its own X axis (`FromAxisAngle` 0x004CBC40 of `GetXAxis` 0x004CBCE0, `Multiply` 0x007DE434).
-/// As on the x87: `heightB - 1.75 + groundDeltaB` is rounded to a float only once it is whole (0x007DE3B9), and the lift is taken
-/// from it into a double (0x007DE3C5); the horizontal's squared sum is rounded to a float before `_CIsqrt` (0x007DE3D7), and the
-/// double vertical over it rounded to a float before `_CIatan` (0x007DE3F0), which works it wide and whose answer is rounded
-/// to a float (0x007DE3FD). The places come in as world positions: the caller puts each stage place by the stage's pose
-/// with [`set_stage_place`](crate::conversation::cutscene::actor::set_stage_place), this function's `RotateVector` and `ADDPS` (0x007DE2E3..0x007DE329). Its fourth lane (+0xAC,
-/// 0x007DE2E8) is summed and never read, and the z's `FLDZ` square (0x007DE3D1) adds nothing: neither is written here.
+/// by that angle about its own X axis (`FromAxisAngle` 0x004CBC40 of `GetXAxis` 0x004CBCE0, `Multiply` 0x007DE434). As
+/// on the x87: `heightB - 1.75 + groundDeltaB` is rounded to a float only once it is whole (0x007DE3B9), and the lift
+/// is taken from it into a double (0x007DE3C5); the horizontal's squared sum is rounded to a float before `_CIsqrt`
+/// (0x007DE3D7), and the double vertical over it rounded to a float before `_CIatan` (0x007DE3F0), which works it wide
+/// and whose answer is rounded to a float (0x007DE3FD). The places come in as world positions: the caller puts each
+/// stage place by the stage's pose with [`set_stage_place`](crate::conversation::cutscene::actor::set_stage_place),
+/// this function's `RotateVector` and `ADDPS` (0x007DE2E3..0x007DE329). Its fourth lane (+0xAC, 0x007DE2E8) is summed
+/// and never read, and the z's `FLDZ` square (0x007DE3D1) adds nothing: neither is written here.
 pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -> (Vec3, Quat) {
     let wide = f64::from;
     let Vec3 { x: px, y: py, z: pz } = position;
@@ -644,8 +659,8 @@ mod tests {
         }
     }
 
-    /// `~ActionSpeakLine` 0x007D9760: a cut skipped to its end (+0x1B4 set) frees its line's voice, one let go otherwise pins
-    /// it to play out; its face is stopped as a face action's destructor stops it, whatever the bytes.
+    /// `~ActionSpeakLine` 0x007D9760: a cut skipped to its end (+0x1B4 set) frees its line's voice, one let go
+    /// otherwise pins it to play out; its face is stopped as a face action's destructor stops it, whatever the bytes.
     #[test]
     fn action_speak_line_destructor_0x007d9760_frees_the_voice_only_of_a_cut_skipped_to_its_end() {
         for played_through in [false, true] {
@@ -660,9 +675,9 @@ mod tests {
         }
     }
 
-    /// The face's voice is stopped only with a face still playing (`StopAnimation` 0x0084EC40 answers whether it stopped
-    /// one): a second face action's destructor finds the face stopped, so it stops no voice and its fade goes on as the
-    /// first stop began it.
+    /// The face's voice is stopped only with a face still playing (`StopAnimation` 0x0084EC40 answers whether it
+    /// stopped one): a second face action's destructor finds the face stopped, so it stops no voice and its fade goes
+    /// on as the first stop began it.
     #[test]
     fn action_animate_face_destructor_twice_stops_the_face_once() {
         let mut pose = crate::animation::face::FacePose::new([Some(0)]);
@@ -751,7 +766,8 @@ mod tests {
         );
     }
 
-    /// `ActionMakeActiveCamera::Update` (0x007D11E0): an id no actor has stores `FindActorById`'s null, clearing the camera.
+    /// `ActionMakeActiveCamera::Update` (0x007D11E0): an id no actor has stores `FindActorById`'s null, clearing the
+    /// camera.
     #[test]
     fn make_active_camera_clears_the_camera_for_a_missing_id() {
         assert_eq!(make_active_camera(Some(11), &[10, 11], 99), None);
@@ -759,7 +775,8 @@ mod tests {
         assert_eq!(make_active_camera(Some(10), &[], 10), None);
     }
 
-    /// `UndoAppliedGad` (0x007D10B0): a clip with ExtendGad (0x007D10D5) gives nothing back; one without gives its record.
+    /// `UndoAppliedGad` (0x007D10B0): a clip with ExtendGad (0x007D10D5) gives nothing back; one without gives its
+    /// record.
     #[test]
     fn undo_applied_gad_not_for_an_extended_clip() {
         let applied = (Vec3::new(1.0, 0.0, 0.0), Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0));
@@ -776,8 +793,8 @@ mod tests {
         assert_eq!(place, Vec3::new(2.0, 5.0, 2.5));
     }
 
-    /// `UndoAppliedGad` (0x007D10B0): the turn is `cur x conj(applied)`, the current turn the left operand of `Multiply`
-    /// (CALL 0x007D112B), so it undoes a step that multiplied the applied turn on the right.
+    /// `UndoAppliedGad` (0x007D10B0): the turn is `cur x conj(applied)`, the current turn the left operand of
+    /// `Multiply` (CALL 0x007D112B), so it undoes a step that multiplied the applied turn on the right.
     #[test]
     fn undo_applied_gad_multiplies_the_conjugate_on_the_right() {
         let before = Quat::from_yaw_pitch_roll(40.0, 10.0, -5.0);
@@ -789,8 +806,8 @@ mod tests {
         assert!(!near_turn(turn, swapped), "the current turn is the left operand");
     }
 
-    /// `UndoAppliedGad` (0x007D10B0) takes the turn back by `Quaternion::Conjugate` (0x004CBCB0, x, y and z negated), not the
-    /// inverse: an applied turn that is not unit is not cancelled, the result scaled by its squared length.
+    /// `UndoAppliedGad` (0x007D10B0) takes the turn back by `Quaternion::Conjugate` (0x004CBCB0, x, y and z negated),
+    /// not the inverse: an applied turn that is not unit is not cancelled, the result scaled by its squared length.
     #[test]
     fn undo_applied_gad_uses_the_conjugate_not_the_inverse() {
         let applied = (Vec3::ZERO, Quat::from_xyzw(0.0, 0.0, 0.0, 2.0));
@@ -800,8 +817,8 @@ mod tests {
         assert!(near_turn(turn, doubled), "{turn:?}");
     }
 
-    /// Fixture for `ActionChangeVisibility::Reset` (0x007D44D0): a world with one object of `kind` in an area, its active
-    /// byte and its pending deactivation as given.
+    /// Fixture for `ActionChangeVisibility::Reset` (0x007D44D0): a world with one object of `kind` in an area, its
+    /// active byte and its pending deactivation as given.
     fn reset_world(
         kind: crate::world::state::object::ObjectType,
         active: bool,
@@ -851,8 +868,8 @@ mod tests {
         assert!(action_change_visibility_reset(&w, Some(c)), "no object");
     }
 
-    /// 0x007CFCA0 with a creature mapped (`GetMappedCreature` 0x007CDD10 non-null, 0x007CFCAE): the creature's appearance
-    /// takes the level (`CAppearance::SetGore` at 0x007CFCC3), whatever names the actor's file gives it.
+    /// 0x007CFCA0 with a creature mapped (`GetMappedCreature` 0x007CDD10 non-null, 0x007CFCAE): the creature's
+    /// appearance takes the level (`CAppearance::SetGore` at 0x007CFCC3), whatever names the actor's file gives it.
     #[test]
     fn action_set_gore_update_0x007cfca0_a_mapped_creatures_appearance_takes_the_level() {
         let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
@@ -871,8 +888,8 @@ mod tests {
         );
     }
 
-    /// 0x007CFCC3 hands the level to `CAppearance::SetGore` (0x00747C40): within 0 and 1 it is stored as given, below 0 as
-    /// 0, above 1 as 1.
+    /// 0x007CFCC3 hands the level to `CAppearance::SetGore` (0x00747C40): within 0 and 1 it is stored as given, below 0
+    /// as 0, above 1 as 1.
     #[test]
     fn action_set_gore_update_0x007cfca0_the_appearance_stores_the_level_within_0_and_1() {
         let (mut w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
@@ -906,8 +923,9 @@ mod tests {
         assert_eq!(action_set_gore_update(&w, None, "", "template"), Some(GoreTaker::Model));
     }
 
-    /// An unmapped actor that names a model has the bare model at +0x154 (0x007E38B5, 0x007E38F7) and no figure at +0x1E0,
-    /// template or not (the JZ at 0x007E388D skips the template): `GetEntity` answers null and nothing takes the level.
+    /// An unmapped actor that names a model has the bare model at +0x154 (0x007E38B5, 0x007E38F7) and no figure at
+    /// +0x1E0, template or not (the JZ at 0x007E388D skips the template): `GetEntity` answers null and nothing takes
+    /// the level.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actor_that_names_a_model_takes_nothing() {
         let (w, _) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
@@ -923,8 +941,8 @@ mod tests {
         assert_eq!(action_set_gore_update(&w, None, "", ""), None);
     }
 
-    /// 0x007D44D0 writes nothing itself: the creature's activity is as it was after the ask (its effects are `SetVisible`'s,
-    /// which it only answers for).
+    /// 0x007D44D0 writes nothing itself: the creature's activity is as it was after the ask (its effects are
+    /// `SetVisible`'s, which it only answers for).
     #[test]
     fn action_change_visibility_reset_0x007d44d0_changes_nothing() {
         let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, true);
@@ -933,8 +951,8 @@ mod tests {
         assert!(o.active && o.deactivating);
     }
 
-    /// `Actor::CreateAction` 0x007DDAA0, the jump table at 0x007DDB06/0x007DDB0D: each of the 27 cases makes the action of its
-    /// own class, number for number.
+    /// `Actor::CreateAction` 0x007DDAA0, the jump table at 0x007DDB06/0x007DDB0D: each of the 27 cases makes the action
+    /// of its own class, number for number.
     #[test]
     fn create_action_0x007ddaa0_makes_each_kind_of_its_number() {
         let cases: [(u8, ActionKind); 27] = [
@@ -971,8 +989,8 @@ mod tests {
         }
     }
 
-    /// 0x007DDAFA..0x007DDB00 (`ADD EAX,-4`, `CMP EAX,0x2B`, `JA` to the null answer) and the table's default: below 4, above
-    /// 47 and every gap inside make no action; of all 256 bytes exactly the 27 cases make one.
+    /// 0x007DDAFA..0x007DDB00 (`ADD EAX,-4`, `CMP EAX,0x2B`, `JA` to the null answer) and the table's default: below 4,
+    /// above 47 and every gap inside make no action; of all 256 bytes exactly the 27 cases make one.
     #[test]
     fn create_action_0x007ddaa0_makes_nothing_of_any_other_byte() {
         for n in [0u8, 1, 2, 3, 48, 49, 100, 255] {
@@ -985,7 +1003,8 @@ mod tests {
         assert_eq!(made, ActionKind::ALL.len());
     }
 
-    /// 0x007DDADA: the type byte read with a default of 0, so an action with no type field makes nothing and leaves the list.
+    /// 0x007DDADA: the type byte read with a default of 0, so an action with no type field makes nothing and leaves the
+    /// list.
     #[test]
     fn create_action_0x007ddaa0_an_action_with_no_type_makes_nothing() {
         assert_eq!(ActionKind::from_number(0), None);
@@ -1028,8 +1047,8 @@ mod tests {
         assert_eq!(movie_step(true, 6.0, 0.1, 5.0), MovieStep::Stop);
     }
 
-    /// `ActionPlayMovie::Update` 0x007CE740: started, a run before its length moves the movie on (slot 0x24 at 0x007CE82C)
-    /// and does not stop it, the start window not looked at again.
+    /// `ActionPlayMovie::Update` 0x007CE740: started, a run before its length moves the movie on (slot 0x24 at
+    /// 0x007CE82C) and does not stop it, the start window not looked at again.
     #[test]
     fn play_movie_update_advances_before_its_length() {
         assert_eq!(movie_step(true, 2.0, 0.1, 5.0), MovieStep::Advance);
@@ -1077,8 +1096,8 @@ mod cutscene_tests {
     use crate::math::Quat;
     use crate::math::Vec3;
 
-    /// `ActionSpeakLine::Update` (0x007CF840): the text its first run hands `SetSubtitle` (CALL 0x007CFA94) is the line's
-    /// (`LocString::GetText` of +0x70, 0x007CFA32), empty for a line with no string reference.
+    /// `ActionSpeakLine::Update` (0x007CF840): the text its first run hands `SetSubtitle` (CALL 0x007CFA94) is the
+    /// line's (`LocString::GetText` of +0x70, 0x007CFA32), empty for a line with no string reference.
     #[test]
     fn action_speak_line_update_0x007cf840_gives_the_subtitle_the_lines_text() {
         assert_eq!(action_speak_line_update(321), Some(321));
@@ -1110,8 +1129,9 @@ mod cutscene_tests {
         }
     }
 
-    /// Actor::Advance 0x007DA40F: with the step's flag clear (a seek) the actions whose slot 0x18 answers true (0x00B232E0, 0x00B23608,
-    /// 0x00B231F0, 0x00B232B8: AnimateFace, PlayMovie, Sound, SpeakLine) are not updated; the base's answers false.
+    /// Actor::Advance 0x007DA40F: with the step's flag clear (a seek) the actions whose slot 0x18 answers true
+    /// (0x00B232E0, 0x00B23608, 0x00B231F0, 0x00B232B8: AnimateFace, PlayMovie, Sound, SpeakLine) are not updated; the
+    /// base's answers false.
     #[test]
     fn actor_advance_skips_the_four_kinds_that_skip_when_seeking() {
         use crate::conversation::cutscene::actor::skips_when_seeking;
@@ -1131,8 +1151,8 @@ mod cutscene_tests {
     }
 
     /// When a stage camera names secondary places, each shall be the text between spaces, an empty part left out, and a
-    /// backslash or a colon shall not cut a tag. [Stage::GetCameraPose 0x007D1EA0: the Split at 0x007D2117 with the literal
-    /// at 0x00AF0CA4; ECString::Split 0x004C4C20]
+    /// backslash or a colon shall not cut a tag. [Stage::GetCameraPose 0x007D1EA0: the Split at 0x007D2117 with the
+    /// literal at 0x00AF0CA4; ECString::Split 0x004C4C20]
     #[test]
     fn a_stage_cameras_secondary_places_are_its_text_cut_at_spaces_alone() {
         use crate::conversation::cutscene::actions::look_at_seconds;
@@ -1164,8 +1184,8 @@ mod cutscene_tests {
         );
     }
 
-    /// ApplyLookAtHeight 0x007DE060 (CMP [ECX],1 at 0x007DE0B3 and 0x007DE181, FSUB double [0x00AF7EF0]): only type 1 adds
-    /// each counted actor's height less 1.75; type 3 takes the ground alone.
+    /// ApplyLookAtHeight 0x007DE060 (CMP [ECX],1 at 0x007DE0B3 and 0x007DE181, FSUB double [0x00AF7EF0]): only type 1
+    /// adds each counted actor's height less 1.75; type 3 takes the ground alone.
     #[test]
     fn apply_look_at_height_0x007de060_type_1_adds_the_actors_height_over_the_look_at_height() {
         let places = [
@@ -1196,8 +1216,8 @@ mod cutscene_tests {
         );
     }
 
-    /// ApplyLookAtHeight 0x007DE060 (JBE 0x007DE1E5): with no place an actor jumped to the count is 0 and the lift is the
-    /// untouched sum, 0, whatever the places' ground.
+    /// ApplyLookAtHeight 0x007DE060 (JBE 0x007DE1E5): with no place an actor jumped to the count is 0 and the lift is
+    /// the untouched sum, 0, whatever the places' ground.
     #[test]
     fn apply_look_at_height_0x007de060_no_place_counted_lifts_nothing() {
         for kind in [1, 3] {
@@ -1209,8 +1229,8 @@ mod cutscene_tests {
         }
     }
 
-    /// ApplyLookAtHeight 0x007DE060 takes the jumped actor's GetHeight: one with no record lifts a type 1 camera by its ground
-    /// delta alone (1.75 less 1.75), one with a record by its height less 1.75 too.
+    /// ApplyLookAtHeight 0x007DE060 takes the jumped actor's GetHeight: one with no record lifts a type 1 camera by its
+    /// ground delta alone (1.75 less 1.75), one with a record by its height less 1.75 too.
     #[test]
     fn get_height_0x007ce5e0_an_actor_with_no_record_adds_only_its_ground_delta() {
         let place = |record| LookPlace {
@@ -1221,8 +1241,9 @@ mod cutscene_tests {
         assert!((apply_look_at_height(1, &[place(Some(2.25))]) - 1.0).abs() < 1e-6);
     }
 
-    /// Its callers through FindActorById 0x007D0470: `CollectDependencies` (0x007D7180) adds the first actor of a shared id and
-    /// nothing for an id no actor has; `ActionMakeActiveCamera::Update` (0x007D11E0) clears the camera on an id no actor has.
+    /// Its callers through FindActorById 0x007D0470: `CollectDependencies` (0x007D7180) adds the first actor of a
+    /// shared id and nothing for an id no actor has; `ActionMakeActiveCamera::Update` (0x007D11E0) clears the camera on
+    /// an id no actor has.
     #[test]
     fn find_actor_by_id_callers_take_the_first_and_drop_a_missing_id() {
         let ids = [10, 11, 11];
@@ -1250,12 +1271,13 @@ mod cutscene_tests {
         a.to_array().iter().zip(b.to_array()).all(|(x, y)| (x - y).abs() < 1e-5)
     }
 
-    /// ApplyLookAtPitch 0x007DE220 (0x007DE35C..0x007DE439): the camera's z gains d * (heightA / 1.75) - d + groundDeltaA, d being its
-    /// z less place A's; its turn is multiplied by the pitch atan(vertical / horizontal) about its own X axis.
+    /// ApplyLookAtPitch 0x007DE220 (0x007DE35C..0x007DE439): the camera's z gains d * (heightA / 1.75) - d +
+    /// groundDeltaA, d being its z less place A's; its turn is multiplied by the pitch atan(vertical / horizontal)
+    /// about its own X axis.
     #[test]
     fn apply_look_at_pitch_lifts_the_camera_and_tilts_it_toward_the_place() {
-        // A camera 2 m above place A, looking along +y; place B 10 m ahead. Actor A is as tall as the default, so the height
-        // lift is only the ground delta; B's actor is 2.75 m, so the vertical part is 1 m less the lift of 0.5.
+        // A camera 2 m above place A, looking along +y; place B 10 m ahead. Actor A is as tall as the default, so the
+        // height lift is only the ground delta; B's actor is 2.75 m, so the vertical part is 1 m less the lift of 0.5.
         let places = PitchPlaces {
             height_a: 1.75,
             ground_delta_a: 0.5,
@@ -1279,7 +1301,8 @@ mod cutscene_tests {
         assert!((position.z - 4.0).abs() < 1e-5, "{position:?}");
     }
 
-    /// ApplyLookAtPitch 0x007DE220 writes only the camera's z (+0x58, 0x007DE430): its x and y come back as they went in.
+    /// ApplyLookAtPitch 0x007DE220 writes only the camera's z (+0x58, 0x007DE430): its x and y come back as they went
+    /// in.
     #[test]
     fn apply_look_at_pitch_0x007de220_keeps_the_cameras_x_and_y() {
         let places = PitchPlaces {
@@ -1322,8 +1345,8 @@ mod cutscene_tests {
         assert!((position.z - 2.25).abs() < 1e-6, "{position:?}");
     }
 
-    /// 0x007DE27C, 0x007DE295: the lift is A's actor's height and A's ground delta; B's ground delta and height do not move the
-    /// camera, and an actor with no record (`GetHeight` 0x007CE5E0's default) scales d by one.
+    /// 0x007DE27C, 0x007DE295: the lift is A's actor's height and A's ground delta; B's ground delta and height do not
+    /// move the camera, and an actor with no record (`GetHeight` 0x007CE5E0's default) scales d by one.
     #[test]
     fn apply_look_at_pitch_0x007de220_lifts_by_as_ground_delta_not_bs() {
         let at = Vec3::new(0.0, 0.0, 2.0);
@@ -1343,11 +1366,12 @@ mod cutscene_tests {
         assert!((position.z - 2.75).abs() < 1e-6, "{position:?}");
     }
 
-    /// 0x007DE3AB..0x007DE3F8: the pitch is atan(vertical / horizontal), vertical heightB - 1.75 + groundDeltaB less the
-    /// lift; the camera's forward comes to that angle above the horizontal.
+    /// 0x007DE3AB..0x007DE3F8: the pitch is atan(vertical / horizontal), vertical heightB - 1.75 + groundDeltaB less
+    /// the lift; the camera's forward comes to that angle above the horizontal.
     #[test]
     fn apply_look_at_pitch_0x007de220_pitches_by_the_atan_of_bs_rise_less_the_lift_over_the_distance() {
-        // The camera at A, so the lift is A's ground delta, 0.25; B's actor rises 1 over the default and its ground 0.5.
+        // The camera at A, so the lift is A's ground delta, 0.25; B's actor rises 1 over the default and its ground
+        // 0.5.
         let places = PitchPlaces {
             ground_delta_a: 0.25,
             ground_delta_b: 0.5,
@@ -1369,8 +1393,8 @@ mod cutscene_tests {
         assert!((turn.y_axis().z.asin() - expected).abs() < 1e-5, "{:?}", turn.y_axis());
     }
 
-    /// 0x007DE356 before 0x007DE430: the horizontal is measured from the camera's position before its lift. With a camera
-    /// already pitched, its forward has a z, so the lifted position would project differently.
+    /// 0x007DE356 before 0x007DE430: the horizontal is measured from the camera's position before its lift. With a
+    /// camera already pitched, its forward has a z, so the lifted position would project differently.
     #[test]
     fn apply_look_at_pitch_0x007de220_measures_the_horizontal_from_the_unlifted_camera() {
         let a = 0.3f32;
@@ -1395,8 +1419,8 @@ mod cutscene_tests {
         assert!(!quat_near(turn, wrong), "{turn:?}");
     }
 
-    /// `Vector3::ProjectOnto` 0x0076EA20 onto `GetYAxis` 0x004CBD30: only the part of the way to B along the camera's forward
-    /// counts, so B set aside sideways pitches the camera the same.
+    /// `Vector3::ProjectOnto` 0x0076EA20 onto `GetYAxis` 0x004CBD30: only the part of the way to B along the camera's
+    /// forward counts, so B set aside sideways pitches the camera the same.
     #[test]
     fn apply_look_at_pitch_0x007de220_counts_only_the_way_to_b_along_the_cameras_forward() {
         let ahead = PitchPlaces {
@@ -1416,8 +1440,8 @@ mod cutscene_tests {
     }
 
     /// 0x007DE405..0x007DE44F: the new turn is `FromAxisAngle` 0x004CBC40 about the camera's own X axis (`GetXAxis`
-    /// 0x004CBCE0) by the pitch, multiplied on the left of the old turn (`Multiply` 0x004CB640, the pitch first). A camera
-    /// turned in yaw pitches up about its own right, not the world's +x.
+    /// 0x004CBCE0) by the pitch, multiplied on the left of the old turn (`Multiply` 0x004CB640, the pitch first). A
+    /// camera turned in yaw pitches up about its own right, not the world's +x.
     #[test]
     fn apply_look_at_pitch_0x007de220_puts_the_pitch_about_the_cameras_own_x_on_the_left() {
         let orientation = Quat::from_rotation_z(0.7);
@@ -1438,8 +1462,8 @@ mod cutscene_tests {
         assert!((tilted.x * forward.y - tilted.y * forward.x).abs() < 1e-5, "{tilted:?}");
     }
 
-    /// A vertical of nothing (B's actor of the default height, no ground deltas, the camera at A's height): a pitch of 0
-    /// leaves the turn as it was.
+    /// A vertical of nothing (B's actor of the default height, no ground deltas, the camera at A's height): a pitch of
+    /// 0 leaves the turn as it was.
     #[test]
     fn apply_look_at_pitch_0x007de220_with_nothing_to_rise_keeps_the_turn() {
         let orientation = Quat::from_rotation_z(0.7);
@@ -1448,10 +1472,11 @@ mod cutscene_tests {
         assert_eq!(position, Vec3::new(0.0, 0.0, 0.0));
     }
 
-    /// 0x007DE3AB..0x007DE3FD: `heightB - 1.75 + groundDeltaB` is worked wide and rounded to a float once (0x007DE3B9), not
-    /// after each step; the vertical over the float horizontal is rounded to a float (0x007DE3F0) and its arctangent, worked
-    /// wide, to a float (0x007DE3FD). A height of 0.1 and a ground delta of 1.65: as floats 0.1 - 1.75 rounds to -1.65 and
-    /// the sum is 0, no pitch; worked wide it is -3 * 2^-27, and the camera pitches down by that over the 10 m.
+    /// 0x007DE3AB..0x007DE3FD: `heightB - 1.75 + groundDeltaB` is worked wide and rounded to a float once (0x007DE3B9),
+    /// not after each step; the vertical over the float horizontal is rounded to a float (0x007DE3F0) and its
+    /// arctangent, worked wide, to a float (0x007DE3FD). A height of 0.1 and a ground delta of 1.65: as floats 0.1 -
+    /// 1.75 rounds to -1.65 and the sum is 0, no pitch; worked wide it is -3 * 2^-27, and the camera pitches down by
+    /// that over the 10 m.
     #[test]
     fn apply_look_at_pitch_0x007de220_rounds_bs_rise_once_and_the_quotient_before_the_arctangent() {
         let (height_b, ground_delta_b) = (0.1f32, 1.65f32);
@@ -1515,8 +1540,8 @@ mod cutscene_tests {
     /// Fixture: a type byte `CreateAction` 0x007DDAA0's switch has no case for.
     const UNMADE_KIND: u8 = 5;
 
-    /// The strip reads only the henchman's list (+0x22C): another actor's animations, its first or later, all stay; with the
-    /// henchman second in the list, the first actor's are kept too.
+    /// The strip reads only the henchman's list (+0x22C): another actor's animations, its first or later, all stay;
+    /// with the henchman second in the list, the first actor's are kept too.
     #[test]
     fn apply_henchman_actions_0x007df120_strips_animations_only_from_the_henchman() {
         let other = vec![act(ActionKind::PlayAnimation, 'a'), act(ActionKind::PlayAnimation, 'b')];
@@ -1529,8 +1554,8 @@ mod cutscene_tests {
         assert_eq!(actors[BYSTANDER], [act(ActionKind::SpeakLine, 'c')]);
     }
 
-    /// `Actor::AddAction` 0x007DEAC0 pushes only what `CreateAction` 0x007DDAA0 made (0x007DEAD6): a template action of a type its
-    /// switch has no case for is not added, and the ones around it still are, in order.
+    /// `Actor::AddAction` 0x007DEAC0 pushes only what `CreateAction` 0x007DDAA0 made (0x007DEAD6): a template action of
+    /// a type its switch has no case for is not added, and the ones around it still are, in order.
     #[test]
     fn apply_henchman_actions_0x007df120_adds_no_template_action_create_action_makes_nothing_of() {
         assert_eq!(ActionKind::from_number(UNMADE_KIND), None);
@@ -1555,8 +1580,8 @@ mod cutscene_tests {
         );
     }
 
-    /// 0x007DF2D8: the henchman's walk runs down to index 0, so a head-tracking action aimed at 0xEE6B2800 goes wherever it sits,
-    /// first, among its own or among the template's; the others keep their order.
+    /// 0x007DF2D8: the henchman's walk runs down to index 0, so a head-tracking action aimed at 0xEE6B2800 goes
+    /// wherever it sits, first, among its own or among the template's; the others keep their order.
     #[test]
     fn apply_henchman_actions_0x007df120_removes_every_henchman_aimed_look_from_the_henchman() {
         let mut actors = vec![vec![
@@ -1586,8 +1611,8 @@ mod euler_tests {
         }
     }
 
-    /// `ActionPlayMovie::Stop` (0x007CE880): `ForScript_StopSound("audio_categories/ducking/OnMovie")` (CALL 0x005BA100 at
-    /// 0x007CE8F3), once for each call, after what was asked before it.
+    /// `ActionPlayMovie::Stop` (0x007CE880): `ForScript_StopSound("audio_categories/ducking/OnMovie")` (CALL 0x005BA100
+    /// at 0x007CE8F3), once for each call, after what was asked before it.
     #[test]
     fn action_play_movie_stop_0x007ce880_stops_the_on_movie_ducking() {
         let earlier = crate::gui::sound::SoundRequest::Stop { event: "a".into() };

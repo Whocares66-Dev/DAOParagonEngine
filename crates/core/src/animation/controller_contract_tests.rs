@@ -29,10 +29,10 @@ use crate::test_support::{creature, world};
 /// A tolerance for the continuous values.
 const NEAR: f32 = 1e-4;
 
-/// Property 1, setting off (`EnterStart` 0x00A6AE30, `PlayTransition` 0x00A6A300, `EndTransition` 0x00A6BF70): the start
-/// row by the angle between the way and the facing, its side and the gait, at the thresholds too; its turn scaled by the
-/// angle over 90 or 180 and its travel shortened to the distance left; a move backwards starts with row 86; with no start
-/// clip the loops play at once. Exact: the rows and the mode. Tolerance: the scales.
+/// Property 1, setting off (`EnterStart` 0x00A6AE30, `PlayTransition` 0x00A6A300, `EndTransition` 0x00A6BF70): the
+/// start row by the angle between the way and the facing, its side and the gait, at the thresholds too; its turn scaled
+/// by the angle over 90 or 180 and its travel shortened to the distance left; a move backwards starts with row 86; with
+/// no start clip the loops play at once. Exact: the rows and the mode. Tolerance: the scales.
 #[test]
 fn a_creature_sets_off_with_the_start_its_way_chooses_or_the_loops() {
     // (angle, left, running) -> row, the angle's scale.
@@ -81,11 +81,11 @@ fn a_creature_sets_off_with_the_start_its_way_chooses_or_the_loops() {
     assert_eq!(w.motion, Motion::Moving);
 }
 
-/// Property 2, stopping and turning (`EnterStop` 0x00A6AD50, `EnterTurnInPlace` 0x00A6AFF0, `UpdateNoMotion` 0x00A6BCC0):
-/// a stop's travel is scaled to the distance left, a quarter of it at least, whole for a negative distance; with no stop
-/// clip named the stop is the pause at once. A standing turn over 30 degrees plays row 61 to the left or 59 to the right,
-/// at most at 1.3, its turn made the angle; at 30 degrees or under no clip. Exact: the rows, clip or none. Tolerance: the
-/// scales and the rate.
+/// Property 2, stopping and turning (`EnterStop` 0x00A6AD50, `EnterTurnInPlace` 0x00A6AFF0, `UpdateNoMotion`
+/// 0x00A6BCC0): a stop's travel is scaled to the distance left, a quarter of it at least, whole for a negative
+/// distance; with no stop clip named the stop is the pause at once. A standing turn over 30 degrees plays row 61 to the
+/// left or 59 to the right, at most at 1.3, its turn made the angle; at 30 degrees or under no clip. Exact: the rows,
+/// clip or none. Tolerance: the scales and the rate.
 #[test]
 fn a_stop_scales_its_clip_to_the_way_left_and_a_turn_over_30_degrees_plays_a_clip() {
     assert!((stop_translation_scale(1.0, 2.0) - 0.5).abs() < NEAR);
@@ -114,8 +114,8 @@ fn a_stop_scales_its_clip_to_the_way_left_and_a_turn_over_30_degrees_plays_a_cli
 /// Property 3, a transition's end and the playing row (`EndTransition` 0x00A6BF70, `OnEnterMotionMode` 0x00A6A830,
 /// `EnterIdle` 0x00A6ABF0, `UpdateMotion` 0x00A6BD80, `OnAnimEvent` 0x00A6BFA0): a start ends in the loops, a stop or a
 /// turn in the pause; the loops are the movement tree's row 0, and the pause takes row 1 over it; a locked start is not
-/// cut by the stop; a walk's start under 250 ms old is begun again for a run; event 25 from a loop names the stop only in
-/// the loops and only while that loop is the heavier, from any other clip always. Exact: all of it.
+/// cut by the stop; a walk's start under 250 ms old is begun again for a run; event 25 from a loop names the stop only
+/// in the loops and only while that loop is the heavier, from any other clip always. Exact: all of it.
 #[test]
 fn a_transition_ends_in_its_mode_and_the_loops_name_their_stop_only_while_they_weigh_most() {
     assert_eq!(end_transition(Kind::Start), EndsIn::Motion);
@@ -176,11 +176,11 @@ fn a_transition_ends_in_its_mode_and_the_loops_name_their_stop_only_while_they_w
     }
 }
 
-/// Property 4, the loops (`UpdateMotionWeights` 0x00A6B7A0, `ComputeRunBlend` 0x00A69B50, `SetRunLeanWeights` 0x00A69BD0,
-/// `UpdateStrafeWeights` 0x00A6B9B0, `ComputePlayRate` 0x00A6AA70): the run's weight is the speed over the run speed past
-/// the walk speed (1 in combat, 0 backward), the walk the rest; the straight leaves 1 - |lean| and the lean on its side;
-/// a strafe's straight share (90 - a) / 90 forward, none from 89 to 91; one rate for every leaf. Tolerance: weights and
-/// rates. Exact: which side of each threshold.
+/// Property 4, the loops (`UpdateMotionWeights` 0x00A6B7A0, `ComputeRunBlend` 0x00A69B50, `SetRunLeanWeights`
+/// 0x00A69BD0, `UpdateStrafeWeights` 0x00A6B9B0, `ComputePlayRate` 0x00A6AA70): the run's weight is the speed over the
+/// run speed past the walk speed (1 in combat, 0 backward), the walk the rest; the straight leaves 1 - |lean| and the
+/// lean on its side; a strafe's straight share (90 - a) / 90 forward, none from 89 to 91; one rate for every leaf.
+/// Tolerance: weights and rates. Exact: which side of each threshold.
 #[test]
 fn the_loops_are_weighed_by_speed_and_lean_and_play_at_one_rate() {
     assert_eq!(run_blend(1.5, 2.0, 5.0, false, false), 0.0, "at a walk");
@@ -221,10 +221,10 @@ fn the_loops_are_weighed_by_speed_and_lean_and_play_at_one_rate() {
 }
 
 /// Property 5, a clip's own motion (`RootMotion::Update` 0x00A65ED0, `AnimBase::SetAnimationPaused` 0x00A5D820,
-/// `CCCreature::UpdateMovement` 0x006BB890): the creature stands at its place at the play plus the clip's translation at
-/// t, turned by its facing and scaled; t goes on by trunc(ms x rate x the pause factor), so a paused animation's clip and
-/// its root motion stand still together and a step under 1 ms moves nothing; at the clip's length the record lets go.
-/// Exact: t, held or not, moved or not. Tolerance: the place.
+/// `CCCreature::UpdateMovement` 0x006BB890): the creature stands at its place at the play plus the clip's translation
+/// at t, turned by its facing and scaled; t goes on by trunc(ms x rate x the pause factor), so a paused animation's
+/// clip and its root motion stand still together and a step under 1 ms moves nothing; at the clip's length the record
+/// lets go. Exact: t, held or not, moved or not. Tolerance: the place.
 #[test]
 fn a_clips_root_motion_carries_the_creature_and_stops_while_its_animation_is_paused() {
     let from = Vec3::new(1.0, 2.0, 0.0);
@@ -246,9 +246,10 @@ fn a_clips_root_motion_carries_the_creature_and_stops_while_its_animation_is_pau
 }
 
 /// Property 6, targets (`RootMotion::Update` 0x00A65ED0, `StartRootMotionLunge` 0x006A3C50, `ClearRootMotionFlags`
-/// 0x006A3CD0, `RootMotion::Reset` 0x00A65CF0): before its end time a target place is eased toward by min(1, ms / (E - t))
-/// of what is left, the frame's own ms over the time left once t has gone on by the frame's step; a swing's lunge holds no clip and eases to its target over 500 ms; a reset with no
-/// clip held does nothing; cleared flags stop the ease. Exact: what runs. Tolerance: the eased place.
+/// 0x006A3CD0, `RootMotion::Reset` 0x00A65CF0): before its end time a target place is eased toward by min(1, ms / (E -
+/// t)) of what is left, the frame's own ms over the time left once t has gone on by the frame's step; a swing's lunge
+/// holds no clip and eases to its target over 500 ms; a reset with no clip held does nothing; cleared flags stop the
+/// ease. Exact: what runs. Tolerance: the eased place.
 #[test]
 fn a_target_is_eased_toward_by_the_frames_share_of_the_time_left_and_a_lunge_runs_without_a_clip() {
     let target = Vec3::new(0.0, 0.0, 0.0);
@@ -272,10 +273,10 @@ fn a_target_is_eased_toward_by_the_frames_share_of_the_time_left_and_a_lunge_run
     assert!((place.x - 1.0 / 3.0).abs() < NEAR, "{place:?}");
 }
 
-/// Property 7, where it looks (`LookAt::Update` 0x006CAD80, `InitializeLookAtThresholds` 0x006C9E80): the first slot that
-/// exists, is within its range and in front of the eyes is the target, in the order attack target, conversation, cursor,
-/// glance; the controlled creature never glances; another starts glancing at the player on a roll below the chance; a dead
-/// creature's look-at does nothing. Exact: the choice.
+/// Property 7, where it looks (`LookAt::Update` 0x006CAD80, `InitializeLookAtThresholds` 0x006C9E80): the first slot
+/// that exists, is within its range and in front of the eyes is the target, in the order attack target, conversation,
+/// cursor, glance; the controlled creature never glances; another starts glancing at the player on a roll below the
+/// chance; a dead creature's look-at does nothing. Exact: the choice.
 #[test]
 fn it_looks_at_the_first_slot_near_and_in_front_and_only_others_glance() {
     const PLAYER: u32 = 7;
@@ -321,10 +322,10 @@ fn it_looks_at_the_first_slot_near_and_in_front_and_only_others_glance() {
 }
 
 /// Property 8, how it turns and when it stops (`PartLookAtController::Update` 0x007F53E0, `LookAt::Apply` 0x006CA990,
-/// `LookAt::Disable` 0x006C9E60, `ResetToNeutral` 0x006CAB90, `SetCombatTrees` 0x006A7F30): the body, then the head, then
-/// the eyes take their share, a part off sending nothing on; each part's pose is three weights summing to 1; disabled it
-/// returns, and once nothing is left it is off; a reset to neutral restarts an automatic look-at; in combat the eyes and
-/// head are off. Exact: the state. Tolerance: the weights.
+/// `LookAt::Disable` 0x006C9E60, `ResetToNeutral` 0x006CAB90, `SetCombatTrees` 0x006A7F30): the body, then the head,
+/// then the eyes take their share, a part off sending nothing on; each part's pose is three weights summing to 1;
+/// disabled it returns, and once nothing is left it is off; a reset to neutral restarts an automatic look-at; in combat
+/// the eyes and head are off. Exact: the state. Tolerance: the weights.
 #[test]
 fn the_parts_share_the_turn_body_head_eyes_and_a_returning_look_at_ends_off() {
     let mut parts = Parts::new(PartConfig::shipped(), [Some(1.0); 3]);
@@ -357,11 +358,11 @@ fn the_parts_share_the_turn_body_head_eyes_and_a_returning_look_at_ends_off() {
     assert_eq!(switches.in_use(), [false, false, false]);
 }
 
-/// Property 9, the tie (`CCCreature::OnAttachPointEvent` 0x0069E5B0, `SyncAlign::SetRate` 0x007C1690, `ReverseIfPositive`
-/// 0x007C1A30, `StepToGoal` 0x007C1880, `CCCreature::OnCommandStarted` 0x006A00B0): event 34 with a rate over 99 ties the
-/// creature to its partner's hook at once; its command's start unties it and clears its root motion's flags; a command's
-/// end reverses a running tie to -10, which steps it back to the root motion's place and unties it within 0.1. Exact:
-/// tied, attached, untied.
+/// Property 9, the tie (`CCCreature::OnAttachPointEvent` 0x0069E5B0, `SyncAlign::SetRate` 0x007C1690,
+/// `ReverseIfPositive` 0x007C1A30, `StepToGoal` 0x007C1880, `CCCreature::OnCommandStarted` 0x006A00B0): event 34 with a
+/// rate over 99 ties the creature to its partner's hook at once; its command's start unties it and clears its root
+/// motion's flags; a command's end reverses a running tie to -10, which steps it back to the root motion's place and
+/// unties it within 0.1. Exact: tied, attached, untied.
 #[test]
 fn a_tie_holds_the_creature_on_its_partner_until_a_command_unties_or_reverses_it() {
     let (mut w, area) = world();
@@ -393,7 +394,8 @@ fn a_tie_holds_the_creature_on_its_partner_until_a_command_unties_or_reverses_it
 }
 
 /// Property 10, the order in a frame (`CCCreature::AIUpdate` 0x006BD4D0, `CCObject::UpdateMovement` 0x00697C90): a clip
-/// played in frame N holds the creature at once, and its root motion first moves it in the next update. Exact: the order.
+/// played in frame N holds the creature at once, and its root motion first moves it in the next update. Exact: the
+/// order.
 #[test]
 fn a_clip_played_in_a_frame_first_moves_its_creature_in_the_next_update() {
     let from = Vec3::new(3.0, 0.0, 0.0);
@@ -504,9 +506,9 @@ fn update(w: &mut MovementController<()>, at: Vec3, clips: &mut Stage) {
 }
 
 /// Property 6, what survives a play (`RootMotion::Start` 0x00A65BD0, `StartRootMotionLunge` 0x006A3C50,
-/// `AnimBase::SetAnimationPaused` 0x00A5D820): the record is the creature's from its making; a play replaces the clip (none
-/// for a clip with no gob track) and the time, and leaves the placement's target, its end time, the three flags and the
-/// pause; a lunge sets its target and flags beside a clip held. Exact: which fields survive.
+/// `AnimBase::SetAnimationPaused` 0x00A5D820): the record is the creature's from its making; a play replaces the clip
+/// (none for a clip with no gob track) and the time, and leaves the placement's target, its end time, the three flags
+/// and the pause; a lunge sets its target and flags beside a clip held. Exact: which fields survive.
 #[test]
 fn a_new_play_keeps_the_targets_the_end_time_the_flags_and_the_pause() {
     let (mut w, area) = world();
@@ -540,8 +542,8 @@ fn a_new_play_keeps_the_targets_the_end_time_the_flags_and_the_pause() {
 }
 
 /// Property 6, the flags' end (`Commands::EndShared` 0x00746900, `Commands::AttackEnd` 0x00746B30 ->
-/// `CCCreature::ClearRootMotionFlags` 0x006A3CD0): every command's end clears the creature's ease and no-clip flags, the clip
-/// held kept; an attack's end zeroes the end time with them. Exact: the flags and the end time.
+/// `CCCreature::ClearRootMotionFlags` 0x006A3CD0): every command's end clears the creature's ease and no-clip flags,
+/// the clip held kept; an attack's end zeroes the end time with them. Exact: the flags and the end time.
 #[test]
 fn a_commands_end_clears_the_flags_and_an_attacks_end_its_end_time_too() {
     let (mut w, area) = world();
@@ -646,10 +648,10 @@ fn a_resume_enables_an_off_look_at_and_leaves_a_returning_one() {
     assert_eq!(off.mode(), LookMode::Off, "no animation object: nothing");
 }
 
-/// Property 7, the slots a conversation writes (`~Conversation` 0x007F0F50, `CAmbientDialogManager::PlayLine` 0x006FE4A0,
-/// `EndEntry` 0x006FF020, `ShowLine` 0x0068E250): a line with no cut makes its speaker and listener each the other's slot 1;
-/// the conversation's end clears the slot of each participant only; a bark's line sets it again; a creature is never its own
-/// target (`SetTargetSlot` 0x006CA950). Exact: the slot.
+/// Property 7, the slots a conversation writes (`~Conversation` 0x007F0F50, `CAmbientDialogManager::PlayLine`
+/// 0x006FE4A0, `EndEntry` 0x006FF020, `ShowLine` 0x0068E250): a line with no cut makes its speaker and listener each
+/// the other's slot 1; the conversation's end clears the slot of each participant only; a bark's line sets it again; a
+/// creature is never its own target (`SetTargetSlot` 0x006CA950). Exact: the slot.
 #[test]
 fn a_conversation_writes_slot_1_of_its_speaker_and_listener_alone() {
     let (mut w, area) = world();

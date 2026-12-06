@@ -1,9 +1,10 @@
-//! A character made as the character creation screen makes one (DAOLib dev/CHARGEN.md, lib-agent-2's reading of GUICharGen): each
-//! choice an event run at once on the module, the module its creator and the hero object 0, in the screen's order: start,
-//! gender, race, class, background, voice, attributes, abilities, name, end. sys_chargen (through sp_module and module_core)
-//! applies each to the hero; its end sends the module MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the origin's
-//! area (`World::ask_area_transition`) once the dispatcher delivers it. This is what the choices are and the events they make; the
-//! app (`paragon`, scripting/chargen.rs) runs them on the script world.
+//! A character made as the character creation screen makes one (DAOLib dev/CHARGEN.md, lib-agent-2's reading of
+//! GUICharGen): each choice an event run at once on the module, the module its creator and the hero object 0, in the
+//! screen's order: start, gender, race, class, background, voice, attributes, abilities, name, end. sys_chargen
+//! (through sp_module and module_core) applies each to the hero; its end sends the module MODULE_CHARGEN_DONE, whose
+//! Campaign_ChargenDone asks for the origin's area (`World::ask_area_transition`) once the dispatcher delivers it. This
+//! is what the choices are and the events they make; the app (`paragon`, scripting/chargen.rs) runs them on the script
+//! world.
 
 use crate::game_modes::chargen::gui_char_gen::UNNAMED_HERO;
 
@@ -60,10 +61,10 @@ pub const CHOICES: [i32; 5] = [
 ];
 
 impl Chargen {
-    /// `CharGenEnd`'s int 1, the movie's exit point (DAOLib dev/CHARGEN.md, "CharGenEnd's int 1"): 1 BASIC, the Quick Play,
-    /// where sys_chargen levels the character automatically (`AL_DoAutoLevelUp` spends the points left by its tables); 2
-    /// ADVANCED, every page, where the player has spent them and nothing is levelled for him. A character with nothing
-    /// spent by its maker is a Quick Play's.
+    /// `CharGenEnd`'s int 1, the movie's exit point (DAOLib dev/CHARGEN.md, "CharGenEnd's int 1"): 1 BASIC, the Quick
+    /// Play, where sys_chargen levels the character automatically (`AL_DoAutoLevelUp` spends the points left by its
+    /// tables); 2 ADVANCED, every page, where the player has spent them and nothing is levelled for him. A character
+    /// with nothing spent by its maker is a Quick Play's.
     pub fn exit_point(&self) -> i32 {
         if let Some(exit) = self.exit {
             exit
@@ -116,9 +117,9 @@ impl Chargen {
 }
 
 /// What the paperdoll keeps of the player's picks while the screen is up, for the character file it writes
-/// (`GUIPaperdoll`'s `CharData`, 0x007B7A60: the attribute points at +0xDC, the abilities at +0xF0; DAOLib dev/CHARGEN.md).
-/// The screen's own handlers (0x007FCD90, 0x007FCE60) raise the script events; the paperdoll listens to the same messages
-/// and keeps this.
+/// (`GUIPaperdoll`'s `CharData`, 0x007B7A60: the attribute points at +0xDC, the abilities at +0xF0; DAOLib
+/// dev/CHARGEN.md). The screen's own handlers (0x007FCD90, 0x007FCE60) raise the script events; the paperdoll listens
+/// to the same messages and keeps this.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Picks {
     /// Points spent per attribute id, in the id's order (a `std::map`): a refund to zero takes the entry out.
@@ -128,10 +129,10 @@ pub struct Picks {
 }
 
 impl Picks {
-    /// `CharGenAssignAttribute <creature> <attribute> <points>` as the paperdoll takes it (`HandleMessage_CharGenAssignAttribute`
-    /// 0x007B70C0): the points are added to the attribute's (negative for a refund) and an entry that comes to 0 is erased;
-    /// an attribute not there yet is inserted with the points as given, even 0. The sum is a 32-bit add that wraps
-    /// (`ADD EDX,[ESI+0x10]` 0x007B7139).
+    /// `CharGenAssignAttribute <creature> <attribute> <points>` as the paperdoll takes it
+    /// (`HandleMessage_CharGenAssignAttribute` 0x007B70C0): the points are added to the attribute's (negative for a
+    /// refund) and an entry that comes to 0 is erased; an attribute not there yet is inserted with the points as given,
+    /// even 0. The sum is a 32-bit add that wraps (`ADD EDX,[ESI+0x10]` 0x007B7139).
     pub fn assign_attribute(&mut self, attribute: u32, points: i32) {
         match self.attributes.get_mut(&attribute) {
             Some(total) => {
@@ -146,8 +147,9 @@ impl Picks {
         }
     }
 
-    /// `CharGenAssignAbility <creature> <ability> <kind>` as the paperdoll takes it (0x007B8900): a negative id takes the
-    /// ability back (its absolute value is removed), any other is added once. The kind (the message's +0xC) is not read.
+    /// `CharGenAssignAbility <creature> <ability> <kind>` as the paperdoll takes it (0x007B8900): a negative id takes
+    /// the ability back (its absolute value is removed), any other is added once. The kind (the message's +0xC) is not
+    /// read.
     pub fn assign_ability(&mut self, ability: i32) {
         if ability < 0 {
             let taken = ability.unsigned_abs();

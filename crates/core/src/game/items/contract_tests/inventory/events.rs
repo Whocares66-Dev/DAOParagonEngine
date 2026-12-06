@@ -1,5 +1,5 @@
-//! Who is told when an item arrives in or leaves a holder: a placeable, a creature outside the party; the newly-acquired
-//! mark.
+//! Who is told when an item arrives in or leaves a holder: a placeable, a creature outside the party; the
+//! newly-acquired mark.
 
 use super::*;
 use crate::game::effects::{DURATION_INNATE, EffectData, shimmer::TYPE_INTERACTIVE_MARKER};
@@ -29,9 +29,9 @@ fn a_placeable_is_told_of_an_item_arriving_and_leaving() {
 }
 
 /// When an item arrives in or leaves an owner, the inventory shall queue the event with no target field, from the owner
-/// and to it, and INVENTORY_REMOVED shall carry the flags' bit 0x20 as its flag 0 where INVENTORY_ADDED carries no flag.
-/// [`RaiseInventoryAddedEvent` 0x00763100: +0x24 the owner, no +0x28, `AddEventDeltaTime(0, 0, owner, owner, 10)` at
-/// 0x007631EC; `RaiseInventoryRemovedEvent` 0x00763240: `SetFlag(0, flags >> 5 & 1)` 0x00763301..0x00763311]
+/// and to it, and INVENTORY_REMOVED shall carry the flags' bit 0x20 as its flag 0 where INVENTORY_ADDED carries no
+/// flag. [`RaiseInventoryAddedEvent` 0x00763100: +0x24 the owner, no +0x28, `AddEventDeltaTime(0, 0, owner, owner, 10)`
+/// at 0x007631EC; `RaiseInventoryRemovedEvent` 0x00763240: `SetFlag(0, flags >> 5 & 1)` 0x00763301..0x00763311]
 #[test]
 fn an_inventory_event_names_no_target_and_the_removal_says_the_flags_bit_0x20() {
     // (case, the flags' bit 0x20 held, the removal's flags)
@@ -190,9 +190,9 @@ fn a_creature_outside_the_party_is_told_nothing() {
 const PLAIN_ITEMS: bool = false;
 const PLOT_ITEMS: bool = true;
 
-/// When the screen clears an item's newly-acquired mark, the inventory shall immediately clear the mark of every item of
-/// its stacking group in its list, other groups and the other list keeping theirs. [`ClearNewlyAcquiredFlag` 0x00731B70
-/// at 0x00731BF5, 0x00731C4D, 0x00731C9B, 0x00731CF5]
+/// When the screen clears an item's newly-acquired mark, the inventory shall immediately clear the mark of every item
+/// of its stacking group in its list, other groups and the other list keeping theirs. [`ClearNewlyAcquiredFlag`
+/// 0x00731B70 at 0x00731BF5, 0x00731C4D, 0x00731C9B, 0x00731CF5]
 #[test]
 fn clearing_newly_acquired_clears_the_items_group_in_its_own_list() {
     for (case, plot) in [("the backpack", PLAIN_ITEMS), ("the plot items", PLOT_ITEMS)] {

@@ -1,8 +1,8 @@
-//! The plots and the journal: the plot manager's flags (`PLMR`, the party's 16400: every plot the game knows, by
-//! GUID, read by 0x0075E300) and the journal (`JRNL`, the campaign's 16504), read by `Journal::ReadFromSave`
-//! (0x006F7290) in the order the groups, the active quests (AddPlot), the completed ones (AddPlot with completed forced,
-//! then CompletePlot), the orphans, the plot destinations, the conversations (in reverse list order), the story text,
-//! and last the marked quest (SetActivePlot with 16510, at 0x006F81F5, which finds the entry of that resref or none).
+//! The plots and the journal: the plot manager's flags (`PLMR`, the party's 16400: every plot the game knows, by GUID,
+//! read by 0x0075E300) and the journal (`JRNL`, the campaign's 16504), read by `Journal::ReadFromSave` (0x006F7290) in
+//! the order the groups, the active quests (AddPlot), the completed ones (AddPlot with completed forced, then
+//! CompletePlot), the orphans, the plot destinations, the conversations (in reverse list order), the story text, and
+//! last the marked quest (SetActivePlot with 16510, at 0x006F81F5, which finds the entry of that resref or none).
 //!
 //! A value a quest or another of the journal's structs lacks is the loader's own default, 0 or empty; a string
 //! reference none where the field is absent.

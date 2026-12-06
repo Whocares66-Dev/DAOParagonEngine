@@ -2,9 +2,10 @@
 //! table, the AI master's queue and passes, the client master's shown list, the base object, its variables; the module,
 //! the area list, the area and its lists, teams, rooms, creature tree and pools, an area's load and a transition), each
 //! the description of the one test that checks it, a file a mechanism under `contract_tests/`. A test changes the world
-//! as a script does (the script commands, through [`call`]), as the frame does (the clock's advance and the controller's
-//! switch, [`frame`]; the AI master's drain, [`drain`]), as an area's load or a transition does, or as a save's load
-//! does, and reads what a script reads, an event a script hears, what the host is told or what a save writes.
+//! as a script does (the script commands, through [`call`]), as the frame does (the clock's advance and the
+//! controller's switch, [`frame`]; the AI master's drain, [`drain`]), as an area's load or a transition does, or as a
+//! save's load does, and reads what a script reads, an event a script hears, what the host is told or what a save
+//! writes.
 //!
 //! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). Every test is set up and reads the
 //! world through this file (its set-ups, its calls and its readers), so a change to what a rule is given or how the
@@ -27,8 +28,8 @@
 //!   type, resource, tag and area, and its own steps of `SetLocation` and `RemoveFromArea`).
 //! - `the variable table`: `world/state/script_variables.rs` and the local variable commands of
 //!   `scripting/commands/machine/local_variables.rs` (`ScriptVariableTable`).
-//! - `the module`: `world/module.rs` and GetModule and GetObjectByTag in `scripting/commands/machine/object_identity.rs`
-//!   (`CCModule`: the tag index, the module's own events).
+//! - `the module`: `world/module.rs` and GetModule and GetObjectByTag in
+//!   `scripting/commands/machine/object_identity.rs` (`CCModule`: the tag index, the module's own events).
 //! - `the area list`: `world/area_list.rs` (`CSAreaList`: the lists, the current one, the per-frame step).
 //! - `the area`: `world/area.rs`, `world/area_objects.rs`, `world/area_index.rs`, `world/area/creature_tree.rs`,
 //!   `world/pool.rs`, `world/rooms.rs` (`CCArea`: its load, its object lists, teams, searches, creature tree, pools,
@@ -42,14 +43,14 @@
 //! - `CCCreature::SetLocation` and `RemoveFromArea`'s own steps are the creature's
 //!   (world/creature/contract_tests/set_location.rs).
 //! - The world map and the explored map (`WorldMap`, `ExploredAreaMap`) are the world map's page's.
-//! - Left in place in this area's files, as other areas' tests, each for that area's rollout: the placeables' and plots'
-//!   (world/objects/tests.rs, placeables.rs, plot_actions.rs; the codex's in world/codex.rs), the conversations', the
-//!   effects', combat's, the commands' and the creature's (named in each group's mapping); movement's (the physics
-//!   controllers, capsules and the creature contact test of world/placement.rs) and pathfinding's (its
-//!   `is_segment_clear_of_creatures` there); scripting events' (an object's SPAWN at its read and a trigger's first entry,
-//!   world/area.rs) and the script commands' (world/game.rs, world/objects/script_commands.rs); items' (an item's
-//!   destructor, world/state/object_table.rs); animation's (the anim controller's release, world/objects/scene.rs); the
-//!   input's (hover and use, world/interact.rs).
+//! - Left in place in this area's files, as other areas' tests, each for that area's rollout: the placeables' and
+//!   plots' (world/objects/tests.rs, placeables.rs, plot_actions.rs; the codex's in world/codex.rs), the
+//!   conversations', the effects', combat's, the commands' and the creature's (named in each group's mapping);
+//!   movement's (the physics controllers, capsules and the creature contact test of world/placement.rs) and
+//!   pathfinding's (its `is_segment_clear_of_creatures` there); scripting events' (an object's SPAWN at its read and a
+//!   trigger's first entry, world/area.rs) and the script commands' (world/game.rs, world/objects/script_commands.rs);
+//!   items' (an item's destructor, world/state/object_table.rs); animation's (the anim controller's release,
+//!   world/objects/scene.rs); the input's (hover and use, world/interact.rs).
 //!
 //! # Open list
 //!
@@ -58,11 +59,11 @@
 //!
 //! The clock, the queue and the passes:
 //! 1. Due times are seconds, not the exe's (day, whole millisecond). The exe files an event at `WorldTime` plus the
-//!    delay, a (day, ms) pair compared by `CompareTimes` 0x00A35BE0; `Queued::at` is an `f64` of `WorldClock::now`, which is
-//!    not quantised (world/state/ai_master.rs `add_event_delta_time_by`, `insert_now`, `insert_later`). Two events
-//!    queued in different frames for the same millisecond tie in the exe and are decided by the insert rule; here they
-//!    need not tie. queue.rs puts every event at whole milliseconds, where both agree; a sub-millisecond pair's order
-//!    is not asked.
+//!    delay, a (day, ms) pair compared by `CompareTimes` 0x00A35BE0; `Queued::at` is an `f64` of `WorldClock::now`,
+//!    which is not quantised (world/state/ai_master.rs `add_event_delta_time_by`, `insert_now`, `insert_later`). Two
+//!    events queued in different frames for the same millisecond tie in the exe and are decided by the insert rule;
+//!    here they need not tie. queue.rs puts every event at whole milliseconds, where both agree; a sub-millisecond
+//!    pair's order is not asked.
 //! 2. The update lists are rebuilt each frame in id order: `ai_slice::sync_lists` appends the objects that joined a
 //!    level in id order; the exe changes a level's list only in `AIMaster::SetAILevel` 0x0064B400 and `ClearAILevel`,
 //!    in call order. object_pass.rs's round robin asks two objects listed in id order, where both agree.
@@ -106,16 +107,16 @@
 //!     module (`world::area::module_events_due`, the app's gate); the exe sends them from `CCModule::Load` 0x00605430
 //!     when New Game's `LoadModule` runs. Paragon's side:
 //!     module::open_12_the_module_events_are_sent_with_the_first_area_alone.
-//! 13. Settled at family 1's visit: with nobody controlled, or the controlled creature in no area, the area load's steps
-//!     raise neither AREALOAD_SPECIAL, PRELOADEXIT nor POSTLOADEXIT, as `GameModeLoading::AreaLoadSteps` 0x006C8EF0 asks
-//!     at steps 3, 4 and 8 (area_load.rs).
+//! 13. Settled at family 1's visit: with nobody controlled, or the controlled creature in no area, the area load's
+//!     steps raise neither AREALOAD_SPECIAL, PRELOADEXIT nor POSTLOADEXIT, as `GameModeLoading::AreaLoadSteps`
+//!     0x006C8EF0 asks at steps 3, 4 and 8 (area_load.rs).
 //! 14. The arrival's read (`GameModeLoading::UpdateAreaTransition` 0x006C7380 running `ReadArrivalPoint` 0x006C7080)
 //!     has no one core function: transition.rs states the rule over the pieces the app's host joins
 //!     (world/transition.rs `is_current_area`, `same_list`, `arrival_load_kind`, `World::update_area_transition`)
 //!     through a closure. Settled when the read is one core function the loading mode calls.
 //! 15. A post-campaign save's move of the hero (`GameModeLoading::Worker` 0x006C6520 state 5) leaves the trigger's EXIT
-//!     and ENTER queued for the save's queue write (state 7, 0x006C6943). save_entry.rs asserts that they are queued, in
-//!     that order; their delivery after the save is left to the loading mode's requirements (game modes).
+//!     and ENTER queued for the save's queue write (state 7, 0x006C6943). save_entry.rs asserts that they are queued,
+//!     in that order; their delivery after the save is left to the loading mode's requirements (game modes).
 //! 16. Two creatures on one spot: the tree's build keeps the join order for a tie (0x00686D3D) and the walk order over
 //!     the tie follows from the private build (world/area/creature_tree.rs `CreatureTree::build`); no requirement pins
 //!     which of the two a query meets first until it is measured in the running game or the build is reachable.
@@ -180,8 +181,8 @@ mod visibility;
 
 // ---- The world ----
 
-/// A world, its area, and the hero standing in it, inactive (it perceives and is perceived by none, and takes no turn of
-/// its own), the time slice's real clock still: what most tests start from.
+/// A world, its area, and the hero standing in it, inactive (it perceives and is perceived by none, and takes no turn
+/// of its own), the time slice's real clock still: what most tests start from.
 pub(super) fn world() -> (World, u32) {
     let (mut w, area) = crate::test_support::world();
     w.slice_mut().set_clock(|| 0);
@@ -297,8 +298,8 @@ pub(super) fn position_of(w: &World, id: u32) -> Vec3 {
 
 // ---- The time and the queue's set-ups ----
 
-/// The world timer's reading, as a save writes it (`EC::WorldTimer::Save` 0x00A35FD0 writes `WorldTime` 0x00A35AF0): the day
-/// and the milliseconds into it.
+/// The world timer's reading, as a save writes it (`EC::WorldTimer::Save` 0x00A35FD0 writes `WorldTime` 0x00A35AF0):
+/// the day and the milliseconds into it.
 pub(super) fn clock(w: &World) -> (i32, i32) {
     w.world_timer()
 }
@@ -366,9 +367,9 @@ pub(super) fn tutorial_paused(w: &World) -> bool {
     w.interface().tutorials.paused
 }
 
-/// `mode` asked for and entered by the controller's update (`SetGameMode` 0x006414A0, `TakeRequest` 0x00640C60, `SwitchMode`
-/// 0x00641D30). A base mode asked for ends the mode under way first (a conversation's or a cut's `MarkFinished`, the picker's
-/// closing step): none of those gives way to a request before it is finished.
+/// `mode` asked for and entered by the controller's update (`SetGameMode` 0x006414A0, `TakeRequest` 0x00640C60,
+/// `SwitchMode` 0x00641D30). A base mode asked for ends the mode under way first (a conversation's or a cut's
+/// `MarkFinished`, the picker's closing step): none of those gives way to a request before it is finished.
 pub(super) fn switch_mode(w: &mut World, mode: crate::gui::GameMode) {
     if mode.is_base() {
         w.mark_dialogue_finished();
@@ -411,8 +412,8 @@ pub(super) fn event_of(w: &World, kind: i32) -> crate::scripting::events::EventD
     event
 }
 
-/// `AIMaster::AddEventDeltaTime` (0x0064ACE0) as an engine caller calls it: `event` (to run `script`) queued to `to`, due
-/// `days` and `ms` from now; whether it was queued.
+/// `AIMaster::AddEventDeltaTime` (0x0064ACE0) as an engine caller calls it: `event` (to run `script`) queued to `to`,
+/// due `days` and `ms` from now; whether it was queued.
 pub(super) fn queue_event(
     w: &mut World,
     to: u32,
@@ -586,8 +587,9 @@ pub(super) fn draws_ahead(w: &World, bound: i32, n: usize) -> Vec<i32> {
 /// A frame's milliseconds where a set-up does not count them.
 const FRAME_MS_UNCOUNTED: f32 = 16.0;
 
-/// One frame's level pass of `ms` milliseconds of world time (`AIMaster::UpdateObjects` 0x0064B010), each object's update
-/// costing `cost_us` of real time: the objects updated but the hero, in order, each with the milliseconds it was told.
+/// One frame's level pass of `ms` milliseconds of world time (`AIMaster::UpdateObjects` 0x0064B010), each object's
+/// update costing `cost_us` of real time: the objects updated but the hero, in order, each with the milliseconds it was
+/// told.
 pub(super) fn level_pass(
     w: &mut World,
     clock: &std::sync::atomic::AtomicI64,
@@ -620,7 +622,8 @@ pub(super) fn client_step(w: &World, id: u32, step: f32) -> Option<f32> {
     w.client_secs(id, step)
 }
 
-/// The seconds the client master updates the projectile manager with this frame of `step` seconds; none where it does not.
+/// The seconds the client master updates the projectile manager with this frame of `step` seconds; none where it does
+/// not.
 pub(super) fn projectile_step(w: &World, step: f32) -> Option<f32> {
     w.projectile_update_secs(step)
 }
@@ -701,8 +704,8 @@ pub(super) fn call_declared(w: &mut World, command: u16, args: &[Value]) -> Vec<
     call(w, module, command, args)
 }
 
-/// A script command run by `caller` over an install whose every template loads ([`crate::test_support::EveryTemplate`]),
-/// as CreateObject needs one; what it leaves on the stack.
+/// A script command run by `caller` over an install whose every template loads
+/// ([`crate::test_support::EveryTemplate`]), as CreateObject needs one; what it leaves on the stack.
 pub(super) fn call_made(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
     let data = Some(&crate::test_support::EveryTemplate as &dyn crate::world::game::Data);
     let (ran, stack) = crate::test_support::call_with_data(w, data, caller, command, args, args.len() as u8);
@@ -761,7 +764,8 @@ pub(super) fn event_set_int(w: &mut World, cell: Value, n: i32) -> Value {
     set.into_iter().next().expect("SetEventInteger leaves its event")
 }
 
-/// An event cell of `kind` holding `n` as its first int, as a script's Event(kind) then SetEventInteger(e, 0, n) make it.
+/// An event cell of `kind` holding `n` as its first int, as a script's Event(kind) then SetEventInteger(e, 0, n) make
+/// it.
 pub(super) fn event_holding(w: &mut World, kind: i32, n: i32) -> Value {
     let made = event_cell(w, kind);
     event_set_int(w, made, n)
@@ -901,8 +905,8 @@ pub(super) fn tutorial_control(w: &World) -> &crate::gui::tutorials::TutorialCon
     &w.interface().tutorials
 }
 
-/// A creature whose template declares the local int COUNT (1) and UNTOUCHED (2) and the float RATE (1.5), in [`world`]'s
-/// area.
+/// A creature whose template declares the local int COUNT (1) and UNTOUCHED (2) and the float RATE (1.5), in
+/// [`world`]'s area.
 pub(super) fn declared_creature() -> (World, u32) {
     let (mut w, area) = world();
     let c = creature(&mut w, area, "c", Vec3::ZERO);
@@ -1021,8 +1025,8 @@ pub(super) fn fade_frame_of(w: &mut World, seconds: f32, game_seconds: f32) {
     crate::world::objects::scene::tick_scene(w, seconds, game_seconds);
 }
 
-/// Nobody controlled: the selection emptied, as before the hero joins (`CClientExoApp::GetControlledCreature` 0x005D5CC0
-/// null).
+/// Nobody controlled: the selection emptied, as before the hero joins (`CClientExoApp::GetControlledCreature`
+/// 0x005D5CC0 null).
 pub(super) fn nobody_controlled(w: &mut World) {
     w.party_state_mut().selection.put(&[]);
 }
@@ -1133,9 +1137,9 @@ pub(super) fn band(w: &World, o: u32) -> Option<i32> {
     crate::rendering::lod_band::band(w, o)
 }
 
-/// Whether the creature `o`'s effects were applied again or taken off since the last look, the mark cleared: the holder's
-/// slot 0x34 (`CCCreature::MarkEffectsDirty` 0x0069EB30), which `ApplyAllEffects` (0x007A17D0) runs once whatever the
-/// holder lists (0x007A16C5).
+/// Whether the creature `o`'s effects were applied again or taken off since the last look, the mark cleared: the
+/// holder's slot 0x34 (`CCCreature::MarkEffectsDirty` 0x0069EB30), which `ApplyAllEffects` (0x007A17D0) runs once
+/// whatever the holder lists (0x007A16C5).
 pub(super) fn effects_marked(w: &mut World, o: u32) -> bool {
     w.creature_mut(o)
         .is_some_and(|c| std::mem::replace(&mut c.timers.effects_dirty, false))
@@ -1219,7 +1223,8 @@ pub(super) fn queued_command(w: &mut World, o: u32, kind: i32, is_static: bool) 
     w.orders_mut(o).expect("the object").commands.push_back(command);
 }
 
-/// `o`'s effects, as (type, creator, duration type, its script ints, duration ms, elapsed ms), the invalidated left out.
+/// `o`'s effects, as (type, creator, duration type, its script ints, duration ms, elapsed ms), the invalidated left
+/// out.
 pub(super) fn effects_of(w: &World, o: u32) -> Vec<(i32, u32, i32, Vec<i32>, i32, i32)> {
     w.effects(o)
         .expect("the object")
@@ -1274,8 +1279,8 @@ pub(super) fn activation_clip_lengths() -> crate::test_support::Clips {
         .length(crate::test_support::ANY, 1, 3.3)
 }
 
-/// A script's SetObjectActive(o, active, animation, vfx), with [`activation_clip_lengths`] at hand, over an int 9 the test
-/// left beneath: what the stack holds after.
+/// A script's SetObjectActive(o, active, animation, vfx), with [`activation_clip_lengths`] at hand, over an int 9 the
+/// test left beneath: what the stack holds after.
 pub(super) fn set_object_active(w: &mut World, o: u32, active: bool, animation: i32, vfx: i32) -> Vec<Value> {
     use crate::scripting::machine::{Machine, Op};
     #[rustfmt::skip]
@@ -1342,8 +1347,9 @@ pub(super) fn joins_party(w: &mut World, c: u32) {
     crate::game::party::membership::set_follower_state(w, c, crate::game::party::membership::ACTIVE);
 }
 
-/// A host for CreateObject: ground at 7 m everywhere, and the templates `wolf.utc` (tagged grey_wolf, script wolf_core),
-/// `chest.utp` (all defaults) and `lever.utp` (tagged the_lever, script lever_script, plot 1, appearance 12).
+/// A host for CreateObject: ground at 7 m everywhere, and the templates `wolf.utc` (tagged grey_wolf, script
+/// wolf_core), `chest.utp` (all defaults) and `lever.utp` (tagged the_lever, script lever_script, plot 1, appearance
+/// 12).
 pub(super) struct Templates;
 
 impl crate::world::game::Data for Templates {
@@ -1389,8 +1395,8 @@ pub(super) fn spot(area: u32) -> crate::game::commands::Location {
 }
 
 /// The engine's CreateObject (`CREATEOBJECT` 0x00669550 through `CCArea::CreateObject` 0x00687830) of the type bits
-/// `kind` from `template` at `at`, with `script` as its event script, active or not, and `no_perm_death`, `data` the host
-/// (none: every template loads with defaults); the id made, or OBJECT_INVALID.
+/// `kind` from `template` at `at`, with `script` as its event script, active or not, and `no_perm_death`, `data` the
+/// host (none: every template loads with defaults); the id made, or OBJECT_INVALID.
 pub(super) fn create(
     w: &mut World,
     data: Option<&dyn crate::world::game::Data>,
@@ -1446,8 +1452,8 @@ pub(super) fn object_count(w: &World) -> usize {
     w.ids().len()
 }
 
-/// A host whose ground is at [`GROUND_Z`] everywhere and whose safe search for SetPosition finds (1, 1) on it within its
-/// reach, or nothing; `asked` keeps where it was asked.
+/// A host whose ground is at [`GROUND_Z`] everywhere and whose safe search for SetPosition finds (1, 1) on it within
+/// its reach, or nothing; `asked` keeps where it was asked.
 pub(super) struct Ground {
     pub(super) finds: bool,
     pub(super) asked: std::cell::RefCell<Vec<Vec3>>,
@@ -1617,8 +1623,8 @@ pub(super) fn set_loc_name(w: &mut World, o: u32, strref: i32) {
     );
 }
 
-/// A script command run by `caller` over `cells` pushed as they are (the last on top) with `args` arguments: whether the
-/// script went on, and the stack it leaves.
+/// A script command run by `caller` over `cells` pushed as they are (the last on top) with `args` arguments: whether
+/// the script went on, and the stack it leaves.
 pub(super) fn run_cells(w: &mut World, caller: u32, command: u16, cells: &[Value], args: u8) -> (bool, Vec<Value>) {
     use crate::scripting::machine::Host;
     let mut machine = crate::scripting::machine::Machine::default();
@@ -1649,8 +1655,8 @@ pub(super) fn hostile_to_group(w: &World, group: i32, o: u32) -> bool {
     crate::game::combat::hostile_to_group(w, group, o)
 }
 
-/// A load's reading of `o`'s placement struct (`CCObject::LoadPlacementFromStruct` 0x00697B50): field 5's quaternion, or
-/// none where the struct lacks it (the object's own rotation its default).
+/// A load's reading of `o`'s placement struct (`CCObject::LoadPlacementFromStruct` 0x00697B50): field 5's quaternion,
+/// or none where the struct lacks it (the object's own rotation its default).
 pub(super) fn placement_loaded(w: &mut World, o: u32, rotation: Option<crate::math::Quat>) {
     let x = w.place_mut(o).expect("the object");
     let q = rotation.unwrap_or(x.rotation);
@@ -1662,7 +1668,8 @@ pub(super) fn loaded_waypoint(w: &mut World, area: u32, at: Vec3, rotation: crat
     crate::world::area::add_waypoint(w, area, None, "wp", "wp", at, true, rotation)
 }
 
-/// `o`'s rotation as held (`CCObject` +0x140) and the rotation a save writes of it (`CCObject::SaveToStruct` 0x00697EE0).
+/// `o`'s rotation as held (`CCObject` +0x140) and the rotation a save writes of it (`CCObject::SaveToStruct`
+/// 0x00697EE0).
 pub(super) fn rotations(w: &World, o: u32) -> (crate::math::Quat, crate::math::Quat) {
     let x = w.get(o).expect("the object");
     let x_place = w.place(o).expect("the object");
@@ -1774,8 +1781,8 @@ pub(super) fn x_lists_kept(w: &mut World) {
     w.carry_areas_by_x();
 }
 
-/// The script's SetLocation of `object` into `area` at `at` (`ScriptCommand::SETLOCATION` 0x0065B3B0 through the class's
-/// SetLocation).
+/// The script's SetLocation of `object` into `area` at `at` (`ScriptCommand::SETLOCATION` 0x0065B3B0 through the
+/// class's SetLocation).
 pub(super) fn script_moves(w: &mut World, object: u32, area: u32, at: Vec3) {
     crate::game::commands::script_commands::set_location(&mut functions(w).game, object, area, at, None);
 }
@@ -1803,8 +1810,8 @@ pub(super) fn mobiles(w: &World, area: u32) -> Vec<u32> {
     w.mobile_objects(area).to_vec()
 }
 
-/// The area's creature list as GetCreaturesInAOE walks it (`CCAreaOfEffectObject::GetCreaturesInAOE`): an area of effect
-/// made in `area` that each of `creatures` stands in, and the creatures it answers, in the list's order.
+/// The area's creature list as GetCreaturesInAOE walks it (`CCAreaOfEffectObject::GetCreaturesInAOE`): an area of
+/// effect made in `area` that each of `creatures` stands in, and the creatures it answers, in the list's order.
 pub(super) fn creatures_listed(w: &mut World, area: u32, creatures: &[u32]) -> Vec<u32> {
     let aoe = object(w, area, ObjectType::AreaOfEffect, "aoe", Vec3::ZERO);
     w.insert_part(aoe, crate::game::combat::aoe::AoeData::default());
@@ -1843,8 +1850,8 @@ pub(super) fn object_of(v: &Value) -> u32 {
     }
 }
 
-/// The objects of `area` nearest `at` of the kinds given, `count` asked, as the outward sweep over the area's x list finds
-/// them (`CCArea::GetNearestObjectsToLocation` 0x00684DD0).
+/// The objects of `area` nearest `at` of the kinds given, `count` asked, as the outward sweep over the area's x list
+/// finds them (`CCArea::GetNearestObjectsToLocation` 0x00684DD0).
 pub(super) fn nearest(w: &World, area: u32, at: Vec3, kinds: &[ObjectType], count: usize) -> Vec<u32> {
     let mask = kinds.iter().fold(0u32, |m, &k| m | k.bit() as u32);
     let info = |id: u32| {
@@ -1938,8 +1945,8 @@ pub(super) fn module_loads(w: &mut World, from_save: bool) -> crate::scripting::
     crate::world::area::send_module_events(w, from_save)
 }
 
-/// The module's stage names as `CCModule::Load` (0x00605430) leaves them after its GETCHARSTAGE, from the stage area and
-/// party picker table `given` (as SetPartyPickerStage gives them): (area, table).
+/// The module's stage names as `CCModule::Load` (0x00605430) leaves them after its GETCHARSTAGE, from the stage area
+/// and party picker table `given` (as SetPartyPickerStage gives them): (area, table).
 pub(super) fn stage_names(given: (&str, &str)) -> (String, String) {
     let mut w = bare_world();
     w.interface_mut().party_picker_area = given.0.into();
@@ -2036,9 +2043,9 @@ pub(super) fn list_of_two() -> World {
     w
 }
 
-/// What one area's read makes, in `CCArea::ReadFromSave`'s order (0x006882C0): a waypoint and a trigger entering as they
-/// are read (the trigger's SetLocation with its SPAWN), a placeable and a creature made to wait; the restored ones marked
-/// spawned. Answers the area and its (waypoint, trigger, placeable, creature).
+/// What one area's read makes, in `CCArea::ReadFromSave`'s order (0x006882C0): a waypoint and a trigger entering as
+/// they are read (the trigger's SetLocation with its SPAWN), a placeable and a creature made to wait; the restored ones
+/// marked spawned. Answers the area and its (waypoint, trigger, placeable, creature).
 pub(super) fn read_area(w: &mut World, tag: &str, restored: bool) -> (u32, [u32; 4]) {
     let area = crate::world::area::add_area_object(w, None, tag, "", Default::default(), None);
     let waypoint = object(w, area, ObjectType::Waypoint, "wp", Vec3::new(4.0, 0.0, 0.0));
@@ -2055,7 +2062,8 @@ pub(super) fn read_area(w: &mut World, tag: &str, restored: bool) -> (u32, [u32;
     (area, [waypoint, trigger, placeable, creature])
 }
 
-/// The objects of `areas` made and waiting for their models entering their areas (`CCArea::AddWaitingObjects` 0x0067F420).
+/// The objects of `areas` made and waiting for their models entering their areas (`CCArea::AddWaitingObjects`
+/// 0x0067F420).
 pub(super) fn waiting_enter(w: &mut World, areas: &[u32]) {
     w.enter_waiting_objects(areas, &crate::game::NoTables);
 }
@@ -2068,7 +2076,8 @@ pub(super) fn spawns(w: &mut World) -> Vec<u32> {
         .collect()
 }
 
-/// An object of `kind` made in no area with its events all switched on, restored from a save (`restored`) or made fresh.
+/// An object of `kind` made in no area with its events all switched on, restored from a save (`restored`) or made
+/// fresh.
 pub(super) fn unplaced(w: &mut World, kind: ObjectType, restored: bool) -> u32 {
     let id = object(w, crate::scripting::value::OBJECT_INVALID, kind, "p", Vec3::ZERO);
     w.script_state_mut(id).expect("the object").disabled_events.clear();
@@ -2125,8 +2134,8 @@ pub(super) fn get_orientation(w: &mut World, caller: u32, o: u32) -> Vec<Value> 
     )
 }
 
-/// A command of (object, vector) run by `o` as a script's ACTION runs it: the vector one argument of three floats, x pushed
-/// first, the object on top.
+/// A command of (object, vector) run by `o` as a script's ACTION runs it: the vector one argument of three floats, x
+/// pushed first, the object on top.
 pub(super) fn with_vector(w: &mut World, o: u32, command: u16, v: Vec3) {
     let mut ops: Vec<Op> = v.to_array().iter().map(|&c| Op::Const(Value::Float(c))).collect();
     ops.push(Op::Const(Value::Object(o)));
@@ -2217,8 +2226,8 @@ pub(super) const RESOURCE_TEXT: u8 = crate::world::area::RESOURCE_TEXT;
 /// A VarTable's entries: ints, floats, and texts with their type.
 pub(super) type VarTable<'a> = (&'a [(&'a str, i64)], &'a [(&'a str, f32)], &'a [(&'a str, u8, &'a str)]);
 
-/// `locals` with `table` read over them (`ScriptVariableTable::ReadFromGff3` 0x00704240), the changed byte set as `changed`
-/// asks (an instance's 1, an area's own 0).
+/// `locals` with `table` read over them (`ScriptVariableTable::ReadFromGff3` 0x00704240), the changed byte set as
+/// `changed` asks (an instance's 1, an area's own 0).
 pub(super) fn read_vartable(
     locals: &mut crate::world::state::script_variables::Locals,
     table: VarTable<'_>,
@@ -2620,8 +2629,8 @@ pub(super) fn told_placed(w: &mut World) -> Vec<u32> {
 
 // ---- The transitions', rooms', pools' and creature tree's set-ups ----
 
-/// The layout of rooms 1, 2 and 3, each seeing the others; 1 and 2 joined, 2 and 3 joined, and with `round`, 1 and 3 joined
-/// too.
+/// The layout of rooms 1, 2 and 3, each seeing the others; 1 and 2 joined, 2 and 3 joined, and with `round`, 1 and 3
+/// joined too.
 pub(super) fn three_rooms(round: bool) -> crate::world::rooms::RoomVisibility {
     use std::collections::HashMap;
     let sees = HashMap::from([(1, vec![2, 3]), (2, vec![1, 3]), (3, vec![1, 2])]);
@@ -2633,8 +2642,8 @@ pub(super) fn three_rooms(round: bool) -> crate::world::rooms::RoomVisibility {
     crate::world::rooms::RoomVisibility::for_level("level".into(), sees, connects)
 }
 
-/// A door's state table (`placeable_states`): state [`OPEN`], and state [`SHUT`], which blocks sight (BlockVis, the row's
-/// last cell).
+/// A door's state table (`placeable_states`): state [`OPEN`], and state [`SHUT`], which blocks sight (BlockVis, the
+/// row's last cell).
 pub(super) struct Doors;
 
 impl crate::world::game::Data for Doors {
@@ -2654,7 +2663,8 @@ impl crate::world::game::Data for Doors {
 pub(super) const OPEN: i32 = 0;
 pub(super) const SHUT: i32 = 1;
 
-/// A door between rooms 2 and 3 of `area`, standing in `state`, made by the area's read and entered with its placeables.
+/// A door between rooms 2 and 3 of `area`, standing in `state`, made by the area's read and entered with its
+/// placeables.
 pub(super) fn door(w: &mut World, area: u32, state: i32) -> u32 {
     let id = w.add_waiting(None, ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
     w.model_state_mut(id).unwrap().appearance = 1;
@@ -2670,8 +2680,8 @@ pub(super) fn door(w: &mut World, area: u32, state: i32) -> u32 {
     id
 }
 
-/// One frame of the area's rooms (`CCArea::Update` 0x0068AF30): the seen states worked out where due, then each room's fade
-/// stepped by `dt` (`CRoom::UpdateDarkness` 0x005D2DF0). Whether the states were worked out.
+/// One frame of the area's rooms (`CCArea::Update` 0x0068AF30): the seen states worked out where due, then each room's
+/// fade stepped by `dt` (`CRoom::UpdateDarkness` 0x005D2DF0). Whether the states were worked out.
 pub(super) fn rooms_frame(
     w: &mut World,
     area: u32,
@@ -2727,8 +2737,8 @@ pub(super) fn in_list_l() -> (World, u32) {
     (w, a)
 }
 
-/// A campaign of two lists, "l" holding a, b and c in that order and "m" holding d, the party in a, which alone is built:
-/// (world, a).
+/// A campaign of two lists, "l" holding a, b and c in that order and "m" holding d, the party in a, which alone is
+/// built: (world, a).
 pub(super) fn campaign() -> (World, u32) {
     let mut w = bare_world();
     lists(
@@ -2777,8 +2787,8 @@ pub(super) fn load_kind(w: &World) -> i32 {
     w.interface().loading_kind
 }
 
-/// The waypoint the arrival names, found as `ReadArrivalPoint` finds it (`GetWaypointIdByTag` 0x005FF890): its place and
-/// its turn.
+/// The waypoint the arrival names, found as `ReadArrivalPoint` finds it (`GetWaypointIdByTag` 0x005FF890): its place
+/// and its turn.
 pub(super) fn arrival_waypoint(w: &World, tag: &str) -> Option<(Vec3, crate::math::Quat)> {
     crate::world::transition::find_waypoint(w, tag)
 }
@@ -2837,8 +2847,9 @@ pub(super) fn party_crossing() -> (World, u32, u32, u32) {
     (w, hero, ally, new)
 }
 
-/// `GameModeLoading::PlaceParty` (0x006C73C0) at `arrival`, `safe` standing for `CCArea::GetSafeLocation` (asked with the
-/// member and its spot): the creatures the pause row was played on, and the members asked of `safe` with their spots.
+/// `GameModeLoading::PlaceParty` (0x006C73C0) at `arrival`, `safe` standing for `CCArea::GetSafeLocation` (asked with
+/// the member and its spot): the creatures the pause row was played on, and the members asked of `safe` with their
+/// spots.
 pub(super) fn place_party(
     w: &mut World,
     arrival: crate::world::transition::Arrival,
@@ -3013,8 +3024,8 @@ pub(super) fn save_entry(
     crate::world::transition::module_write_to_save_entry(w, kind, tables).map(|e| (e.area_list, e.area, e.creature))
 }
 
-/// The install's post-campaign entry table (post_game_save) holding `cells`: its one row, as the shipped table has it, so
-/// the save's readers find the table.
+/// The install's post-campaign entry table (post_game_save) holding `cells`: its one row, as the shipped table has it,
+/// so the save's readers find the table.
 fn entry_table(cells: &crate::test_support::TableRows) -> crate::test_support::TableRows {
     use crate::world::transition::POST_CAMPAIGN_ENTRY_ROW;
     let mut table = cells.clone();
@@ -3115,8 +3126,8 @@ pub(super) fn list_cursor(w: &World) -> usize {
     w.module_lists().area_cursor
 }
 
-/// The area of the list made as `CSAreaList::LoadAreas` (0x006FABB0) makes it: under the id asked for it, the save tree's
-/// id `saved` where it holds one.
+/// The area of the list made as `CSAreaList::LoadAreas` (0x006FABB0) makes it: under the id asked for it, the save
+/// tree's id `saved` where it holds one.
 pub(super) fn list_area_made(w: &mut World, tag: &str, saved: Option<u32>) -> u32 {
     let asked = crate::world::transition::area_id_asked(w, tag, saved);
     crate::world::area::add_area_object(w, asked, tag, "", Default::default(), None)
@@ -3164,8 +3175,8 @@ pub(super) fn element(name: Option<&str>, id: Option<u32>) -> (Option<String>, O
     (name.map(str::to_owned), id)
 }
 
-/// A list's file read (`CSAreaList::ReadAreas` 0x006FBFF0) with the save tree's tags `tags` (the lowered name to the tree's
-/// tag): each entry's (area, Area_ID, list).
+/// A list's file read (`CSAreaList::ReadAreas` 0x006FBFF0) with the save tree's tags `tags` (the lowered name to the
+/// tree's tag): each entry's (area, Area_ID, list).
 pub(super) fn read_areas(
     elements: &[(Option<String>, Option<u32>)],
     tags: impl Fn(&str) -> Option<String>,
@@ -3263,8 +3274,8 @@ pub(super) fn decapitated(w: &mut World, id: u32) {
     w.creature_data_mut(id).decapitated = true;
 }
 
-/// `c`'s corpse decayed to its end: dead for 59 s of a 60 s decay with its death effect raised, then 2 s of decay and the
-/// destroys due run (`UpdateCorpseDecay` 0x006BC670, `DecayCorpse` 0x006B98E0).
+/// `c`'s corpse decayed to its end: dead for 59 s of a 60 s decay with its death effect raised, then 2 s of decay and
+/// the destroys due run (`UpdateCorpseDecay` 0x006BC670, `DecayCorpse` 0x006B98E0).
 pub(super) fn decayed(w: &mut World, c: u32) {
     w.set_dead_for_test(c, true);
     w.creature_data_mut(c).decay.dead_ms = 59_000.0;
@@ -3370,8 +3381,8 @@ pub(super) fn get_resref(w: &mut World, caller: u32, o: u32) -> Value {
     .clone()
 }
 
-/// `id`'s pool reference made available or not (`CreaturePoolRef::SetAvailable` 0x0069E300), as a deactivation or a take
-/// leaves it.
+/// `id`'s pool reference made available or not (`CreaturePoolRef::SetAvailable` 0x0069E300), as a deactivation or a
+/// take leaves it.
 pub(super) fn pool_available(w: &mut World, id: u32, on: bool) {
     w.set_pool_available(id, on);
 }
@@ -3507,8 +3518,8 @@ pub(super) fn seen_of(
     rooms.iter().map(|&r| vis.state.get(&r).copied()).collect()
 }
 
-/// The hero in an area of its own, the area's creature tree to be built without it (it stands in no room): (world, hero,
-/// area).
+/// The hero in an area of its own, the area's creature tree to be built without it (it stands in no room): (world,
+/// hero, area).
 pub(super) fn tree_area() -> (World, u32, u32) {
     let mut w = bare_world();
     let hero = w.hero();

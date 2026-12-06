@@ -13,8 +13,8 @@ struct Target {
     alpha: f32,
 }
 
-/// When an object's fade is stepped, the object shall immediately take as its target 1 for an object asked shown and 0 for
-/// one asked hidden, but 1 for a creature asked hidden while nobody is controlled. [`CCObject::GetFadeTargetAlpha`
+/// When an object's fade is stepped, the object shall immediately take as its target 1 for an object asked shown and 0
+/// for one asked hidden, but 1 for a creature asked hidden while nobody is controlled. [`CCObject::GetFadeTargetAlpha`
 /// 0x00695A60: slot 0x10 at 0x00695A6C, `GetControlledCreature` 0x005D5CC0, `FLD1` 0x00695A7D, +0x18D at 0x00695A88]
 #[test]
 fn a_fade_goes_toward_1_shown_and_0_hidden_but_1_for_a_creature_with_nobody_controlled() {
@@ -107,8 +107,8 @@ fn a_fade_moves_by_the_frames_whole_milliseconds_over_500() {
         fade_frame(&mut w, ms);
         assert_eq!(alpha(&w, p), down(from, ms), "{ms} ms");
     }
-    // The milliseconds are the seconds times the double 1000 truncated, not the float product: the largest float under a
-    // whole millisecond's seconds moves by the millisecond before.
+    // The milliseconds are the seconds times the double 1000 truncated, not the float product: the largest float under
+    // a whole millisecond's seconds moves by the millisecond before.
     for ms in 1..200u32 {
         let mut x = (f64::from(ms) / 1000.0) as f32;
         while f64::from(x) * 1000.0 >= f64::from(ms) {
@@ -227,8 +227,8 @@ struct TargetSet {
 }
 
 /// When the engine sets an object's visibility target, the object shall move no alpha in the call and fade toward the
-/// target from where it stands at the following client updates. [`CCObject::SetVisibilityTarget` 0x00695C00 writes +0x18D
-/// alone at 0x00695C11; `UpdateFade` 0x00695A90; `OnAnimEventAnimationDone` 0x0074D200 sets it hidden for a dead
+/// target from where it stands at the following client updates. [`CCObject::SetVisibilityTarget` 0x00695C00 writes
+/// +0x18D alone at 0x00695C11; `UpdateFade` 0x00695A90; `OnAnimEventAnimationDone` 0x0074D200 sets it hidden for a dead
 /// placeable removed when dead]
 #[test]
 fn a_visibility_target_moves_nothing_in_the_call_and_the_fade_follows_it() {
@@ -306,9 +306,10 @@ fn a_show_or_hide_at_once_puts_the_alpha_at_the_target() {
     }
 }
 
-/// When an object is put at once at alpha 1, the object shall immediately store 1 as its fade, so a creature whose corpse
-/// fade ended at 0 is drawn whole; put at 0, it shall store no fade of the corpse's. [`CCObject::SetVisibilityImmediate`
-/// 0x00695C20 hands `SetFade` 0x00695060 the target's alpha, not its argument, at 0x00695C6E]
+/// When an object is put at once at alpha 1, the object shall immediately store 1 as its fade, so a creature whose
+/// corpse fade ended at 0 is drawn whole; put at 0, it shall store no fade of the corpse's.
+/// [`CCObject::SetVisibilityImmediate` 0x00695C20 hands `SetFade` 0x00695060 the target's alpha, not its argument, at
+/// 0x00695C6E]
 #[test]
 fn a_show_at_once_stores_the_whole_alpha_as_the_objects_fade() {
     let (mut w, _) = fading_world();
@@ -338,8 +339,8 @@ fn a_show_at_once_stores_the_whole_alpha_as_the_objects_fade() {
     assert_eq!(corpse_fade(&w, c), Some(0.5));
 }
 
-/// When the camera asks an object's applied fade, the object shall immediately answer its alpha as it stands, unscaled by
-/// its alpha effects, changing nothing, and 1 for an id of no object. [`CCObject::GetAppliedFade` 0x00695140;
+/// When the camera asks an object's applied fade, the object shall immediately answer its alpha as it stands, unscaled
+/// by its alpha effects, changing nothing, and 1 for an id of no object. [`CCObject::GetAppliedFade` 0x00695140;
 /// `CameraRig::GetObjectFade` 0x006C2550: `FLD1` 0x006C2555, `JZ` 0x006C2568]
 #[test]
 fn the_applied_fade_is_the_alpha_as_it_stands() {
@@ -366,9 +367,10 @@ struct Controlled {
     listed: bool,
 }
 
-/// Whenever a creature, or a placeable whose model has loaded, is active, the object shall hold it on the scene-controlled
-/// list once; inactive, destroyed or of any other kind, off it. [`CCObject::SetSceneControlled` 0x00698E50: the flag from
-/// 0x006C149C and 0x00752679, 0x00698E6A, 0x00698E86, 0x00698E9A, 0x00698EB9; `~CCObject` at 0x0069A488]
+/// Whenever a creature, or a placeable whose model has loaded, is active, the object shall hold it on the
+/// scene-controlled list once; inactive, destroyed or of any other kind, off it. [`CCObject::SetSceneControlled`
+/// 0x00698E50: the flag from 0x006C149C and 0x00752679, 0x00698E6A, 0x00698E86, 0x00698E9A, 0x00698EB9; `~CCObject` at
+/// 0x0069A488]
 #[test]
 fn an_active_creature_or_loaded_placeable_is_scene_controlled() {
     #[rustfmt::skip]

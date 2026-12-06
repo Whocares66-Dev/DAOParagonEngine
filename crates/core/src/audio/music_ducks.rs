@@ -7,12 +7,13 @@ pub const ON_EXPLORE_MUSIC: &str = "audio_categories/ducking/OnExploreMusic";
 /// The combat music's ducking event (the string at 0x00AFEE08).
 pub const ON_COMBAT_MUSIC: &str = "audio_categories/ducking/OnCombatMusic";
 
-/// `SoundEventInstance::GetEventPath` (0x005B6860): the name an instance of an event goes by, which `ForScript_StopSound`
-/// compares. It is the path the content loaded the event by, kept as it was given (`CContent_FMOD::LoadEvent` 0x005C3390
-/// copies it into the content's +0x1C), whole for an event of its own path. For a voice line played through a template
-/// (the content's sound-definition index 0 or more, 0x005B68DA) the template's name, what follows the path's last slash
-/// past its first character, is replaced by the line's (`template_line`, the name `SetSoundDefIndex` 0x005BEFA0 stored),
-/// so the line goes by its folder as the template was loaded (lower case) and its own name.
+/// `SoundEventInstance::GetEventPath` (0x005B6860): the name an instance of an event goes by, which
+/// `ForScript_StopSound` compares. It is the path the content loaded the event by, kept as it was given
+/// (`CContent_FMOD::LoadEvent` 0x005C3390 copies it into the content's +0x1C), whole for an event of its own path. For
+/// a voice line played through a template (the content's sound-definition index 0 or more, 0x005B68DA) the template's
+/// name, what follows the path's last slash past its first character, is replaced by the line's (`template_line`, the
+/// name `SetSoundDefIndex` 0x005BEFA0 stored), so the line goes by its folder as the template was loaded (lower case)
+/// and its own name.
 pub fn get_event_path(loaded: &str, template_line: Option<&str>) -> String {
     match (template_line, loaded.rfind('/')) {
         (Some(line), Some(slash)) if slash > 0 => format!("{}{line}", &loaded[..=slash]),
@@ -23,34 +24,36 @@ pub fn get_event_path(loaded: &str, template_line: Option<&str>) -> String {
 /// Whether `ScriptBackend::ForScript_StopSound` (0x005BA100) stops an instance: its name ([`get_event_path`]) equal to
 /// the one asked as `std::operator==` compares (0x005BA1A9, `TEST AL,AL` at 0x005BA1B0): the same characters, case and
 /// all, so a name differing in case or in its slashes stops nothing. Every instance the manager holds is walked (+0xAC,
-/// 0x005BA13B..0x005BA1F4), whoever started it (`SoundEventInstance::Start` puts each that sounds there, 0x005BAE4D), and
-/// each that matches is stopped.
+/// 0x005BA13B..0x005BA1F4), whoever started it (`SoundEventInstance::Start` puts each that sounds there, 0x005BAE4D),
+/// and each that matches is stopped.
 pub fn stop_sound_matches(instance: &str, asked: &str) -> bool {
     instance == asked
 }
 
-/// The music controller's ducking: the track it last saw sounding (+0x93 whether a theme played, +0x00 its track's name)
-/// and the instances of the ducking events playing, each by its own number: the music's own, and the game modes'
-/// ([`Ducking::update_ducking`](crate::audio::ducking::Ducking::update_ducking)), which the manager plays and stops the same way.
+/// The music controller's ducking: the track it last saw sounding (+0x93 whether a theme played, +0x00 its track's
+/// name) and the instances of the ducking events playing, each by its own number: the music's own, and the game modes'
+/// ([`Ducking::update_ducking`](crate::audio::ducking::Ducking::update_ducking)), which the manager plays and stops the
+/// same way.
 #[derive(Default, Debug)]
 pub struct MusicDucks {
     pub track: Option<String>,
     pub instances: Vec<(u32, &'static str)>,
     next: u32,
-    /// The music's options gain the last [`MusicDucks::apply_volume_options`] applied (the manager's +0x66 and +0x70, the
-    /// disabled byte and the slider, kept at 0x005BC7BF..0x005BC7D3); none before the first.
+    /// The music's options gain the last [`MusicDucks::apply_volume_options`] applied (the manager's +0x66 and +0x70,
+    /// the disabled byte and the slider, kept at 0x005BC7BF..0x005BC7D3); none before the first.
     options_gain: Option<f32>,
 }
 
 impl MusicDucks {
-    /// `SoundManager::ApplyVolumeOptions` (0x005BC2F0), its music block: where the music's option differs from the one last
-    /// applied (the slider by `FUCOMPP`, a NaN differing, or the disabled byte: 0x005BC6E1..0x005BC6F0) the controller takes
-    /// the new gain, and where the option's dB is -60 or less (the double at 0x00AFEE58, `TEST AH,0x41` at 0x005BC75C;
-    /// a disabled music is -60, the float at 0x00AFEBBC) both music ducking events are stopped (`ForScript_StopSound`
-    /// 0x005BA100 of `OnCombatMusic`, then `OnExploreMusic`, 0x005BC77E and 0x005BC7AD). The option comes here as its gain
-    /// (`DecibelsToGain` 0x005B6110 of that dB, the controller's +0x84), which is 0 exactly where the dB is -60 or less
-    /// ([`decibels_to_gain`](crate::audio::event_properties::decibels_to_gain)'s floor of 0.001), so a silent gain stands for the test; a change between two silent options
-    /// stops what is already stopped, as [`MusicDucks::update_ducks`] plays neither while the gain is 0.
+    /// `SoundManager::ApplyVolumeOptions` (0x005BC2F0), its music block: where the music's option differs from the one
+    /// last applied (the slider by `FUCOMPP`, a NaN differing, or the disabled byte: 0x005BC6E1..0x005BC6F0) the
+    /// controller takes the new gain, and where the option's dB is -60 or less (the double at 0x00AFEE58, `TEST
+    /// AH,0x41` at 0x005BC75C; a disabled music is -60, the float at 0x00AFEBBC) both music ducking events are stopped
+    /// (`ForScript_StopSound` 0x005BA100 of `OnCombatMusic`, then `OnExploreMusic`, 0x005BC77E and 0x005BC7AD). The
+    /// option comes here as its gain (`DecibelsToGain` 0x005B6110 of that dB, the controller's +0x84), which is 0
+    /// exactly where the dB is -60 or less ([`decibels_to_gain`](crate::audio::event_properties::decibels_to_gain)'s
+    /// floor of 0.001), so a silent gain stands for the test; a change between two silent options stops what is already
+    /// stopped, as [`MusicDucks::update_ducks`] plays neither while the gain is 0.
     pub fn apply_volume_options(&mut self, music_gain: f32) {
         if self.options_gain == Some(music_gain) {
             return;
@@ -63,9 +66,10 @@ impl MusicDucks {
     }
 
     /// `MusicController::UpdateDucks` (0x005BCCD0): nothing unless the track sounding, or whether one does, has changed
-    /// (0x005BCD2F, 0x005BCD3E). Then with `main` sounding `OnExploreMusic` plays and `OnCombatMusic` stops, with `combat`
-    /// the other way round, but only while the music's options gain (+0x84) is above 0 (0x005BCD69, 0x005BCDE9): at or
-    /// below it neither changes. With another track, or none sounding, both stop. The track is kept either way (0x005BCF19).
+    /// (0x005BCD2F, 0x005BCD3E). Then with `main` sounding `OnExploreMusic` plays and `OnCombatMusic` stops, with
+    /// `combat` the other way round, but only while the music's options gain (+0x84) is above 0 (0x005BCD69,
+    /// 0x005BCDE9): at or below it neither changes. With another track, or none sounding, both stop. The track is kept
+    /// either way (0x005BCF19).
     pub fn update_ducks(&mut self, track: Option<&str>, music_gain: f32) {
         if self.track.as_deref() == track {
             return;
@@ -88,8 +92,8 @@ impl MusicDucks {
         self.track = track.map(str::to_owned);
     }
 
-    /// `ForScript_PlaySound` (0x005BC7F0): a new instance every time, with its own ducks, even while another of the event
-    /// plays.
+    /// `ForScript_PlaySound` (0x005BC7F0): a new instance every time, with its own ducks, even while another of the
+    /// event plays.
     pub fn play_sound(&mut self, path: &'static str) {
         self.instances.push((self.next, path));
         self.next += 1;
@@ -114,8 +118,8 @@ mod mixer_tests {
     use crate::audio::mixer::slider_gain;
     use crate::audio::mixer::voice_category_gain;
 
-    // ApplyVolumeOptions 0x005BC347..0x005BC365 (and the same at 0x005BC449, 0x005BC716): an option's gain is its slider's,
-    // or -60 dB's (the float at 0x00AFEBBC) where its disabled byte is set, whatever the slider.
+    // ApplyVolumeOptions 0x005BC347..0x005BC365 (and the same at 0x005BC449, 0x005BC716): an option's gain is its
+    // slider's, or -60 dB's (the float at 0x00AFEBBC) where its disabled byte is set, whatever the slider.
     #[test]
     fn apply_volume_options_takes_a_disabled_option_as_silent_whatever_its_slider() {
         use crate::audio::voice::options_gain;
@@ -136,8 +140,8 @@ mod mixer_tests {
         assert_eq!(of("dog_ambient"), effects);
     }
 
-    // 0x005BC754..0x005BC7AD: a music option changed to -60 dB or less (a slider at or below 0.01, or disabled: the float
-    // at 0x00AFEBBC) stops every instance of OnCombatMusic and OnExploreMusic.
+    // 0x005BC754..0x005BC7AD: a music option changed to -60 dB or less (a slider at or below 0.01, or disabled: the
+    // float at 0x00AFEBBC) stops every instance of OnCombatMusic and OnExploreMusic.
     #[test]
     fn a_silenced_music_option_stops_both_music_ducking_events() {
         for silent in [
@@ -188,8 +192,9 @@ mod mixer_tests {
         assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
     }
 
-    // 0x005BC6E1..0x005BC6F0 and 0x005BC7BF..0x005BC7D3: only a changed option acts; the same one again does nothing, so an
-    // event played after a silencing is not stopped by the same silent option applied again, and is by a later silencing.
+    // 0x005BC6E1..0x005BC6F0 and 0x005BC7BF..0x005BC7D3: only a changed option acts; the same one again does nothing,
+    // so an event played after a silencing is not stopped by the same silent option applied again, and is by a later
+    // silencing.
     #[test]
     fn the_same_music_option_applied_again_does_nothing() {
         let mut m = MusicDucks::default();
@@ -237,15 +242,16 @@ mod ducking_tests {
         assert!(m.playing().is_empty());
     }
 
-    /// `MusicController::UpdateDucks` 0x005BCCD0, a row each (the tracks sounding with the music's gain, from none, then
-    /// the events playing):
+    /// `MusicController::UpdateDucks` 0x005BCCD0, a row each (the tracks sounding with the music's gain, from none,
+    /// then the events playing):
     /// - 0x005BCD4B..0x005BCDC6, 0x005BCE91: to `main` with the gain above 0, explore plays and combat stops;
     /// - 0x005BCDCB..0x005BCE46, 0x005BCE91: to `combat` with the gain above 0, combat plays and explore stops;
     /// - 0x005BCD74, 0x005BCDF4 → 0x005BCEAA: at a gain at or below 0 neither changes; what was on stays on;
     /// - 0x005BCF19, 0x005BCF26: the track is kept even when the gain held the events; a later gain starts nothing;
     /// - 0x005BCE48..0x005BCEA5: another track sounding stops both;
     /// - 0x005BCD61, 0x005BCDE1 → 0x005BCEB0: the theme no longer sounding stops both, whatever the gain;
-    /// - std::operator== 0x004C0E10 against 0x00AFEBD8 and 0x00AFED3C: the track names are compared exactly, case and all;
+    /// - std::operator== 0x004C0E10 against 0x00AFEBD8 and 0x00AFED3C: the track names are compared exactly, case and
+    ///   all;
     /// - a replay while the event still plays adds a second instance; ForScript_StopSound 0x005BA100 stops every one.
     #[test]
     fn update_ducks_0x005bccd0_plays_the_tracks_duck_on_a_change() {
@@ -294,7 +300,8 @@ mod ducking_tests {
     }
 
     // ForScript_StopSound 0x005BA160..0x005BA1F4: the walk covers every instance held, each that matches stopped
-    // (0x005BA1D9), so every instance of the event ends, not the first alone, and the others play on (the JZ at 0x005BA1B0).
+    // (0x005BA1D9), so every instance of the event ends, not the first alone, and the others play on (the JZ at
+    // 0x005BA1B0).
     #[test]
     fn stop_sound_ends_every_instance_of_the_event_and_leaves_the_others() {
         let mut m = MusicDucks::default();
@@ -316,8 +323,8 @@ mod ducking_tests {
         assert_eq!(m.playing(), vec![ON_CUTSCENE]);
     }
 
-    // GetEventPath 0x005B6860, which StopByPath 0x005BA100 compares: an event of its own path goes by the path it was loaded
-    // by, whole and in its case (no sound-definition index, 0x005B68DA).
+    // GetEventPath 0x005B6860, which StopByPath 0x005BA100 compares: an event of its own path goes by the path it was
+    // loaded by, whole and in its case (no sound-definition index, 0x005B68DA).
     #[test]
     fn get_event_path_0x005b6860_an_event_of_its_own_goes_by_its_loaded_path_whole() {
         assert_eq!(get_event_path("GLO_GUI/Gui/click", None), "GLO_GUI/Gui/click");
@@ -332,8 +339,8 @@ mod ducking_tests {
     }
 
     // GetEventPath 0x005B6860 with the content's sound-definition index set (a line played through a template): the
-    // template's name after the last slash is the line's, the folder as the template was loaded (lower case), so the line's
-    // own path in another case does not stop it.
+    // template's name after the last slash is the line's, the folder as the template was loaded (lower case), so the
+    // line's own path in another case does not stop it.
     #[test]
     fn get_event_path_0x005b6860_a_template_line_goes_by_its_folder_and_its_own_name() {
         let name = get_event_path("bhm100_jowan/vo/VOconversation", Some("36667_m"));
@@ -391,8 +398,8 @@ mod tests {
     use crate::gui::GameMode;
     use crate::math::Vec3;
 
-    /// `ForScript_PlaySound` 0x005BC7F0 makes a new instance at each call (0x005BC83A): two plays of the same path are two
-    /// instances, each its own, both sounding.
+    /// `ForScript_PlaySound` 0x005BC7F0 makes a new instance at each call (0x005BC83A): two plays of the same path are
+    /// two instances, each its own, both sounding.
     #[test]
     fn for_script_play_sound_makes_a_new_instance_every_call() {
         let mut m = MusicDucks::default();

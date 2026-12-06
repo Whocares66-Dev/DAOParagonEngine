@@ -11,13 +11,15 @@ impl Functions<'_> {
         self.console_execute(line, false)
     }
 
-    /// `ExpandNestedCommands` (0x00841660, called at 0x0084261F): the line with each `[command]` replaced by its answer. A line
-    /// starting `trace` (0x00840FB0 against 0x00B2B110, case-sensitive) is not expanded. Else each `[` (0x008417C1) with a `]` after it (0x008417F8) gives the text before it, a space (0x00AF0CA4), and, when
-    /// the command inside, itself expanded (0x008418DC), is not empty, its answer (the console's Execute with the flag 1,
+    /// `ExpandNestedCommands` (0x00841660, called at 0x0084261F): the line with each `[command]` replaced by its
+    /// answer. A line starting `trace` (0x00840FB0 against 0x00B2B110, case-sensitive) is not expanded. Else each `[`
+    /// (0x008417C1) with a `]` after it (0x008417F8) gives the text before it, a space (0x00AF0CA4), and, when the
+    /// command inside, itself expanded (0x008418DC), is not empty, its answer (the console's Execute with the flag 1,
     /// 0x0084191B) and a space; the text after the last `]` follows. One trailing carriage return or newline is cut
-    /// (0x00841727, 0x0084174D, 0x00841A62, 0x00841A89; the cut itself 0x00841A98). A `[` with no `]` after it ends the scan (0x008417FF). Not done: the exe's scan
-    /// for `]` is never moved back to the next `[` after a pair (0x008419B6 keeps EBX), so a line with a `]` before a `[`
-    /// or with a second pair makes it loop for ever; here the scan goes on past each pair.
+    /// (0x00841727, 0x0084174D, 0x00841A62, 0x00841A89; the cut itself 0x00841A98). A `[` with no `]` after it ends the
+    /// scan (0x008417FF). Not done: the exe's scan for `]` is never moved back to the next `[` after a pair (0x008419B6
+    /// keeps EBX), so a line with a `]` before a `[` or with a second pair makes it loop for ever; here the scan goes
+    /// on past each pair.
     fn expand_nested_commands(&mut self, text: &str) -> Result<String, String> {
         let mut result = String::new();
         if text.is_empty() {
@@ -50,14 +52,14 @@ impl Functions<'_> {
         Ok(result)
     }
 
-    /// The console's Execute (slot 4, 0x008425C0; the flag is the second argument, set for a nested command): an empty line
-    /// answers ""; otherwise the line is expanded (`expand_nested_commands`), the command word runs from the first
+    /// The console's Execute (slot 4, 0x008425C0; the flag is the second argument, set for a nested command): an empty
+    /// line answers ""; otherwise the line is expanded (`expand_nested_commands`), the command word runs from the first
     /// character that is not a space, tab or newline (0x00AF029C; 0x0084264A) to the next one (0x0084265E), and the
     /// text after the whitespace that follows the word (0x008426AF), to the line's end, is its argument, "" when
     /// nothing but whitespace follows. A line of only whitespace makes the exe's `substr` throw (0x00842678): `Err`
     /// here. The word is lower-cased and looked up among the registered ones, which the shipped exe has three of
-    /// (`RegisterConsoleCommand` 0x00844920's call sites): `refreshmoduleresources`, `addrecipe` and `runscript`.
-    /// Any other answers `ERROR: Cannot execute function "<the line as given>"` (0x00B2B128 and 0x00B2B16C, joined at
+    /// (`RegisterConsoleCommand` 0x00844920's call sites): `refreshmoduleresources`, `addrecipe` and `runscript`. Any
+    /// other answers `ERROR: Cannot execute function "<the line as given>"` (0x00B2B128 and 0x00B2B16C, joined at
     /// 0x008427D4), or "" with the flag set (0x00842762). With the flag 0 the console prints the answer (its slot 12,
     /// 0x008428B5): there is no console here, so it is logged.
     fn console_execute(&mut self, line: &str, quiet: bool) -> Result<String, String> {
@@ -78,9 +80,9 @@ impl Functions<'_> {
             // 0x00616A90: answers its line. The module's resources are not cached here (the host reads the install's on
             // each load), so there is nothing to refresh [I: the refresh itself was not read].
             "refreshmoduleresources" => "Module Resources Refreshed".to_owned(),
-            // 0x00616C70: the answer is first the usage; with a non-empty argument (0x004C0E80) and the party's inventory
-            // (party +0x20C) the argument's int (ForScript_StringToInt) is learnt (`Inventory::LearnRecipe` 0x007408B0:
-            // appended unless known) and the answer is "Added recipe %d".
+            // 0x00616C70: the answer is first the usage; with a non-empty argument (0x004C0E80) and the party's
+            // inventory (party +0x20C) the argument's int (ForScript_StringToInt) is learnt (`Inventory::LearnRecipe`
+            // 0x007408B0: appended unless known) and the answer is "Added recipe %d".
             "addrecipe" => {
                 if rest.is_empty() || self.game.world.get(self.game.world.party()).is_none() {
                     "AddRecipe [recipe ID]".to_owned()
@@ -94,15 +96,15 @@ impl Functions<'_> {
             // 0x006D8130 (read here, GOG): the script is the argument up to its first whitespace; "<it>.ncs" not found
             // (Resources::Find 0x004C5E40 at 0x006D8277) answers "Failure: No such script" (0x00B11444); else it is run
             // at once (`CVirtualMachine::RunScript` 0x00A31E70 at 0x006D8409) on the controlled creature
-            // (`[[app+0xD0]+0x5C]`, valid when not -1), with no event, and the answer is "Success" (0x00ADE42C) whatever
-            // the run did. With no module (0x005D4FC0) it answers "FAILURE" (0x00B03B0C), which a running script never
-            // meets. Before the run, the text after the script's name is written to the module's local string
-            // `RUNSCRIPT_VAR` (`ForScript_SetLocalString` 0x00703E30 at 0x006D83ED, on the module's table +0x394):
-            // the argument from the first character that is not whitespace (0x004C10C0 at 0x006D8356) after the
-            // name's end, to the argument's end (0x006D8371), "" (0x00ADEF14 at 0x006D839A) where there is none; with
-            // no whitespace in the argument the search starts at 0 (0x006D833F), so the text is the whole argument,
-            // the name itself. The write's create flag is 0 (0x006D83D1; `FindOrCreateVariable` 0x00703BF0 adds a
-            // record only with it set), so only a module that already has the variable takes it, marked changed
+            // (`[[app+0xD0]+0x5C]`, valid when not -1), with no event, and the answer is "Success" (0x00ADE42C)
+            // whatever the run did. With no module (0x005D4FC0) it answers "FAILURE" (0x00B03B0C), which a running
+            // script never meets. Before the run, the text after the script's name is written to the module's local
+            // string `RUNSCRIPT_VAR` (`ForScript_SetLocalString` 0x00703E30 at 0x006D83ED, on the module's table
+            // +0x394): the argument from the first character that is not whitespace (0x004C10C0 at 0x006D8356) after
+            // the name's end, to the argument's end (0x006D8371), "" (0x00ADEF14 at 0x006D839A) where there is none;
+            // with no whitespace in the argument the search starts at 0 (0x006D833F), so the text is the whole
+            // argument, the name itself. The write's create flag is 0 (0x006D83D1; `FindOrCreateVariable` 0x00703BF0
+            // adds a record only with it set), so only a module that already has the variable takes it, marked changed
             // (the flag 1 at 0x006D83CF, the record's +0x10).
             "runscript" => {
                 let name_end = rest.find(SPACE);
@@ -161,8 +163,8 @@ mod tests {
         Op::Const(Value::String(Arc::from(s)))
     }
 
-    /// The one script there is, `echo`: it prints the module's local string RUNSCRIPT_VAR as it reads it, then the object
-    /// it runs on.
+    /// The one script there is, `echo`: it prints the module's local string RUNSCRIPT_VAR as it reads it, then the
+    /// object it runs on.
     struct Echo;
 
     impl crate::scripting::events::Scripts for Echo {
@@ -211,7 +213,8 @@ mod tests {
         world
     }
 
-    /// The line given to DEBUG_ConsoleCommand by a script: the answer, and what `echo` printed (none where it did not run).
+    /// The line given to DEBUG_ConsoleCommand by a script: the answer, and what `echo` printed (none where it did not
+    /// run).
     fn console(world: &mut World, line: &str) -> (String, Vec<String>) {
         let script = Arc::new(Script::assemble(
             "test",
@@ -248,8 +251,8 @@ mod tests {
             .cloned()
     }
 
-    /// 0x006D8130: the script's name is the argument up to its first space, tab or newline (0x004C1090 with 0x00AF029C at
-    /// 0x006D8204, the substr at 0x006D821C), the whole argument with none (0x006D8246).
+    /// 0x006D8130: the script's name is the argument up to its first space, tab or newline (0x004C1090 with 0x00AF029C
+    /// at 0x006D8204, the substr at 0x006D821C), the whole argument with none (0x006D8246).
     #[test]
     fn command_run_script_0x006d8130_names_the_script_by_the_argument_up_to_its_first_whitespace() {
         let mut world = World::default();
@@ -271,8 +274,8 @@ mod tests {
         assert_eq!(console(&mut world, "runscript echo,more").0, "Failure: No such script");
     }
 
-    /// 0x006D8130: "<name>.ncs" not found (0x006D8277) answers "Failure: No such script" (0x00B11444 at 0x006D82BB) before
-    /// the write and the run: nothing runs and the module's variable keeps its value, unchanged.
+    /// 0x006D8130: "<name>.ncs" not found (0x006D8277) answers "Failure: No such script" (0x00B11444 at 0x006D82BB)
+    /// before the write and the run: nothing runs and the module's variable keeps its value, unchanged.
     #[test]
     fn command_run_script_0x006d8130_answers_no_such_script_and_writes_nothing() {
         let mut world = world_with_the_variable();
@@ -284,8 +287,8 @@ mod tests {
         assert!(!module.locals.is_changed(LocalKind::Text, RUNSCRIPT_VAR));
     }
 
-    /// 0x006D8130: the script found is run at once (0x006D8409) on the controlled creature ([[app+0xD0]+0x5C], 0x006D83B4)
-    /// and the answer is "Success" (0x00ADE42C at 0x006D8458).
+    /// 0x006D8130: the script found is run at once (0x006D8409) on the controlled creature ([[app+0xD0]+0x5C],
+    /// 0x006D83B4) and the answer is "Success" (0x00ADE42C at 0x006D8458).
     #[test]
     fn command_run_script_0x006d8130_runs_the_script_on_the_controlled_creature_and_answers_success() {
         let mut world = World::default();
@@ -331,9 +334,9 @@ mod tests {
         }
     }
 
-    /// 0x006D8130 with `FindOrCreateVariable` 0x00703BF0: the write's create flag is 0 (0x006D83D1), so a module without
-    /// the variable stays without it, the script running all the same; one that has it takes the text marked changed
-    /// (the flag 1 at 0x006D83CF, the record's +0x10 at 0x00703E5C).
+    /// 0x006D8130 with `FindOrCreateVariable` 0x00703BF0: the write's create flag is 0 (0x006D83D1), so a module
+    /// without the variable stays without it, the script running all the same; one that has it takes the text marked
+    /// changed (the flag 1 at 0x006D83CF, the record's +0x10 at 0x00703E5C).
     #[test]
     fn command_run_script_0x006d8130_writes_runscript_var_only_where_the_module_has_it_and_marks_it_changed() {
         let mut world = World::default();
@@ -362,9 +365,9 @@ mod tests {
         );
     }
 
-    /// Console::ExecuteCommand 0x008425C0: a line that is not empty (0x00842602) but is only spaces, tabs and newlines once
-    /// expanded has no word: the search at 0x0084264A finds none and the substr at 0x00842678 throws, so nothing runs
-    /// and no answer is given.
+    /// Console::ExecuteCommand 0x008425C0: a line that is not empty (0x00842602) but is only spaces, tabs and newlines
+    /// once expanded has no word: the search at 0x0084264A finds none and the substr at 0x00842678 throws, so nothing
+    /// runs and no answer is given.
     #[test]
     fn console_execute_0x008425c0_fails_on_a_line_of_only_whitespace() {
         let mut world = World::default();
@@ -387,9 +390,9 @@ mod tests {
         assert_eq!(f.game.world.party_recipes(), [5]);
     }
 
-    /// Console::ExecuteCommand 0x008425C0: with the flag clear the answer is printed (PrintAt, slot +0x30, at 0x0084287C for
-    /// an unknown word and 0x008428D2 for a registered one; logged here, under the line as given); a nested command,
-    /// run with the flag set, prints nothing (0x008428B5, 0x00842762).
+    /// Console::ExecuteCommand 0x008425C0: with the flag clear the answer is printed (PrintAt, slot +0x30, at
+    /// 0x0084287C for an unknown word and 0x008428D2 for a registered one; logged here, under the line as given); a
+    /// nested command, run with the flag set, prints nothing (0x008428B5, 0x00842762).
     #[test]
     fn console_execute_0x008425c0_prints_only_the_unflagged_answer() {
         let mut world = World::default();
@@ -431,7 +434,8 @@ mod tests {
         )
     }
 
-    /// The command's script run with `cells` pushed under it (the first on top): whether the run failed, and the stack left.
+    /// The command's script run with `cells` pushed under it (the first on top): whether the run failed, and the stack
+    /// left.
     fn run_with(world: &mut World, cells: &[Value]) -> (bool, Vec<Value>) {
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
@@ -447,8 +451,9 @@ mod tests {
         (failed, machine.stack().to_vec())
     }
 
-    /// DEBUG_ConsoleCommand 0x0064E990: the line is popped by StackPopString (0x0064E9E7); a cell that is no string, or none,
-    /// fails the command with -639 (0x0064E9EE..0x0064EA13) before the console is called: nothing runs, no answer is pushed.
+    /// DEBUG_ConsoleCommand 0x0064E990: the line is popped by StackPopString (0x0064E9E7); a cell that is no string, or
+    /// none, fails the command with -639 (0x0064E9EE..0x0064EA13) before the console is called: nothing runs, no answer
+    /// is pushed.
     #[test]
     fn console_command_0x0064e990_fails_on_a_cell_that_is_no_string() {
         let (mut world, _) = crate::test_support::world();
@@ -461,8 +466,8 @@ mod tests {
         assert!(stack.is_empty(), "{stack:?}");
     }
 
-    /// DEBUG_ConsoleCommand 0x0064E990: the line goes to the console's Execute (slot +0x10 of 0x008445D0, 0x0064EA27), so the
-    /// command it names takes effect: "addrecipe 12" learns recipe 12, once per call.
+    /// DEBUG_ConsoleCommand 0x0064E990: the line goes to the console's Execute (slot +0x10 of 0x008445D0, 0x0064EA27),
+    /// so the command it names takes effect: "addrecipe 12" learns recipe 12, once per call.
     #[test]
     fn console_command_0x0064e990_runs_the_line_through_the_console() {
         assert_eq!(run("addrecipe 12").1, vec![12]);
@@ -488,9 +493,9 @@ mod tests {
     }
 
     /// Console::ExecuteCommand 0x008425C0: the command word starts at the first character that is not a space, tab or
-    /// newline (0x0084264A) and ends at the next one (0x0084265E); the argument starts at the first character after the word
-    /// that is not whitespace (0x008426AF) and runs to the line's end, "" where the word ends the line (0x008426A0) or only
-    /// whitespace follows (0x008426B7).
+    /// newline (0x0084264A) and ends at the next one (0x0084265E); the argument starts at the first character after the
+    /// word that is not whitespace (0x008426AF) and runs to the line's end, "" where the word ends the line
+    /// (0x008426A0) or only whitespace follows (0x008426B7).
     #[test]
     fn console_execute_0x008425c0_splits_the_word_and_its_argument_at_whitespace_runs() {
         assert_eq!(run(" \t addrecipe  \n 12"), ("Added recipe 12".into(), vec![12]));
@@ -500,9 +505,10 @@ mod tests {
         assert_eq!(run("runscript\t\tfoo").0, "Failure: No such script");
     }
 
-    /// 0x008425C0: the registered command's answer is the console's result (0x00842745), printed unless the flag is set (0x008428B5, here
-    /// logged: the result string's inline or heap buffer, 0x00842848, is not a thing in Rust); an empty line answers "" (0x00842608); an unknown command answers the error with the line as given, and
-    /// a command nested in brackets (quiet, 0x00842762) that is unknown answers "".
+    /// 0x008425C0: the registered command's answer is the console's result (0x00842745), printed unless the flag is set
+    /// (0x008428B5, here logged: the result string's inline or heap buffer, 0x00842848, is not a thing in Rust); an
+    /// empty line answers "" (0x00842608); an unknown command answers the error with the line as given, and a command
+    /// nested in brackets (quiet, 0x00842762) that is unknown answers "".
     #[test]
     fn console_execute_0x008425c0_answers_an_unknown_command_with_the_given_line() {
         assert_eq!(run("").0, "");
@@ -510,8 +516,8 @@ mod tests {
         assert_eq!(run("[nosuch] x").0, "ERROR: Cannot execute function \"[nosuch] x\"");
     }
 
-    /// Console::ExpandNestedCommands 0x00841660, called by 0x008425C0 at 0x0084261F: each `[command]` is run and replaced by its
-    /// answer, between spaces, before the line is parsed. The line stays as given in the error text.
+    /// Console::ExpandNestedCommands 0x00841660, called by 0x008425C0 at 0x0084261F: each `[command]` is run and
+    /// replaced by its answer, between spaces, before the line is parsed. The line stays as given in the error text.
     #[test]
     fn expand_nested_commands_0x00841660_runs_a_bracketed_command_and_splices_its_answer() {
         // "addrecipe [addrecipe 7]": the inner learns 7 and answers "Added recipe 7", which is the outer's argument.
@@ -528,14 +534,15 @@ mod tests {
         assert_eq!(run("addrecipe 3\n"), ("Added recipe 3".into(), vec![3]));
     }
 
-    /// Console::ExpandNestedCommands 0x00841660, its scan and its string reads. A line is empty (0x008416CC) or not; a `trace` line is not
-    /// scanned (0x008416DC); the scan reads each char (0x00841793, 0x0084179E, 0x008417C1 for `[`, 0x008417C9 and 0x008417D5 for the
-    /// closing search, 0x008417F8 for `]`, 0x008417FF and 0x008419BD for the loops) and a pair's inner text runs when it is not empty
-    /// (0x008418FE). The last char of the result, a carriage return (0x00841727, 0x00841A62) or a newline (0x0084174D, 0x00841A89), is
-    /// cut once; reading it from an empty result (0x00841705, 0x0084172B, 0x00841A40, 0x00841A66) and the inline or heap buffer choices
-    /// (0x0084170A, 0x00841719, 0x00841730, 0x0084173F, 0x008417A4, 0x008417DB, 0x00841A45, 0x00841A54, 0x00841A6D, 0x00841A7C) are the
-    /// exe's string layout, which Rust's strings do not have.
-    /// The inner command runs through the console's Execute at 0x0084191B, and the result's last char is cut at 0x00841A98.
+    /// Console::ExpandNestedCommands 0x00841660, its scan and its string reads. A line is empty (0x008416CC) or not; a
+    /// `trace` line is not scanned (0x008416DC); the scan reads each char (0x00841793, 0x0084179E, 0x008417C1 for `[`,
+    /// 0x008417C9 and 0x008417D5 for the closing search, 0x008417F8 for `]`, 0x008417FF and 0x008419BD for the loops)
+    /// and a pair's inner text runs when it is not empty (0x008418FE). The last char of the result, a carriage return
+    /// (0x00841727, 0x00841A62) or a newline (0x0084174D, 0x00841A89), is cut once; reading it from an empty result
+    /// (0x00841705, 0x0084172B, 0x00841A40, 0x00841A66) and the inline or heap buffer choices (0x0084170A, 0x00841719,
+    /// 0x00841730, 0x0084173F, 0x008417A4, 0x008417DB, 0x00841A45, 0x00841A54, 0x00841A6D, 0x00841A7C) are the exe's
+    /// string layout, which Rust's strings do not have. The inner command runs through the console's Execute at
+    /// 0x0084191B, and the result's last char is cut at 0x00841A98.
     #[test]
     fn expand_nested_commands_0x00841660_cuts_one_trailing_cr_or_lf_and_runs_an_inner_command_once() {
         assert_eq!(run("refreshmoduleresources\r").0, "Module Resources Refreshed");

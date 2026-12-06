@@ -2,20 +2,22 @@
 
 use crate::gui::GameMode;
 
-// --- The game's own category pauses -------------------------------------------------------------------------------------
+// --- The game's own category pauses
+// -------------------------------------------------------------------------------------
 
-/// The categories `CClientExoApp::SetPaused` (0x005D6740) holds in the GUI mode (mode 3): the speech, so a full-screen screen
-/// is quiet of it (0x005D687B, 0x005D68B1, 0x005D68E3), and gives back at every unpause (0x005D6956, 0x005D698C, 0x005D69C2).
+/// The categories `CClientExoApp::SetPaused` (0x005D6740) holds in the GUI mode (mode 3): the speech, so a full-screen
+/// screen is quiet of it (0x005D687B, 0x005D68B1, 0x005D68E3), and gives back at every unpause (0x005D6956, 0x005D698C,
+/// 0x005D69C2).
 pub const PAUSE_SPEECH_CATEGORIES: [&str; 3] = ["VOambient", "VOconversation", "VOnarration"];
 
-/// The categories `GameModePartyPicker::Enter` (0x0076CF40) holds, and `Leave` (0x0076BEC0) gives back: the ambience under the
-/// picker's stage (0x0076C0B8, 0x0076C0F0, 0x0076CFD5, 0x0076D00B).
+/// The categories `GameModePartyPicker::Enter` (0x0076CF40) holds, and `Leave` (0x0076BEC0) gives back: the ambience
+/// under the picker's stage (0x0076C0B8, 0x0076C0F0, 0x0076CFD5, 0x0076D00B).
 pub const PARTY_PICKER_CATEGORIES: [&str; 2] = ["ambient", "vfxamb_combat"];
 
-/// The category a category sits under, below `master`'s own (`audio_categories.fev`: of `master`'s 20 children three have one
-/// each, nothing is deeper), by lower-case name. `EventCategoryI::setPaused` (`fmod_event.dll` 0x10008D10) pauses the category's
-/// own channel group, which was added under its parent's (0x10008555), so a pause reaches the children (that FMOD Ex's
-/// `ChannelGroup::setPaused` holds the groups beneath is inferred, DAOLib dev/AUDIO.md).
+/// The category a category sits under, below `master`'s own (`audio_categories.fev`: of `master`'s 20 children three
+/// have one each, nothing is deeper), by lower-case name. `EventCategoryI::setPaused` (`fmod_event.dll` 0x10008D10)
+/// pauses the category's own channel group, which was added under its parent's (0x10008555), so a pause reaches the
+/// children (that FMOD Ex's `ChannelGroup::setPaused` holds the groups beneath is inferred, DAOLib dev/AUDIO.md).
 pub fn parent_category(category: &str) -> Option<&'static str> {
     match category.to_ascii_lowercase().as_str() {
         "vfxamb_combat" => Some("vfxambient"),
@@ -25,11 +27,12 @@ pub fn parent_category(category: &str) -> Option<&'static str> {
     }
 }
 
-/// The gain a category's voices take from the ducks standing, by lower-case category name (`CContentRenderer_FMOD::SetCategory`
-/// 0x005C3A80): a duck on a named category is stored on it and, the same update, on each of its direct children and no
-/// deeper (the child set at +0x2C, 0x005C3BF7; [`parent_category`] has the tree), the lesser gain standing (0x005C3BB3); a duck
-/// with no category name is stored on every category (the empty-name walk, 0x005C3A90, under [`ALL_CATEGORIES`]).
-/// `ducks` is what [`set_category`] stored, where no named gain is above the empty name's.
+/// The gain a category's voices take from the ducks standing, by lower-case category name
+/// (`CContentRenderer_FMOD::SetCategory` 0x005C3A80): a duck on a named category is stored on it and, the same update,
+/// on each of its direct children and no deeper (the child set at +0x2C, 0x005C3BF7; [`parent_category`] has the tree),
+/// the lesser gain standing (0x005C3BB3); a duck with no category name is stored on every category (the empty-name
+/// walk, 0x005C3A90, under [`ALL_CATEGORIES`]). `ducks` is what [`set_category`] stored, where no named gain is above
+/// the empty name's.
 pub fn duck_gain(category: &str, ducks: &std::collections::HashMap<String, f32>) -> f32 {
     let held = |name: &str| ducks.get(name).copied().unwrap_or(1.0);
     held(category)
@@ -37,8 +40,8 @@ pub fn duck_gain(category: &str, ducks: &std::collections::HashMap<String, f32>)
         .min(held(ALL_CATEGORIES))
 }
 
-/// The name a duck gives for every category at once: the empty name `SetCategory` takes (the name's length at +0x14 zero,
-/// 0x005C3A8C).
+/// The name a duck gives for every category at once: the empty name `SetCategory` takes (the name's length at +0x14
+/// zero, 0x005C3A8C).
 pub const ALL_CATEGORIES: &str = "";
 
 /// `CContentRenderer_FMOD::SetCategory` (0x005C3A80), its gain (the category node's +0x20), into the frame's gains by
@@ -51,11 +54,12 @@ pub const ALL_CATEGORIES: &str = "";
 ///
 /// A category that holds nothing here holds what the last empty-name write gave, 1 before any.
 ///
-/// Left: the options' volume (+0x24, written with no compare to the category and its children, 0x005C3BC3 and 0x005C3C85),
-/// which `ApplyVolumeOptions` (0x005BC2F0) alone passes and [`voice_category_gain`](crate::audio::mixer::voice_category_gain) gives; the pitch (+0x28, the largest
-/// magnitude kept, 0x005C3BF0), which no duck the game plays has ([`parse_duck_order`](crate::audio::ducking::parse_duck_order)); and the answer, false for a
-/// name the category table lacks (0x005C3B7C), which no caller reads (0x005BD571): such a name is held here and no
-/// voice reads it.
+/// Left: the options' volume (+0x24, written with no compare to the category and its children, 0x005C3BC3 and
+/// 0x005C3C85), which `ApplyVolumeOptions` (0x005BC2F0) alone passes and
+/// [`voice_category_gain`](crate::audio::mixer::voice_category_gain) gives; the pitch (+0x28, the largest magnitude
+/// kept, 0x005C3BF0), which no duck the game plays has ([`parse_duck_order`](crate::audio::ducking::parse_duck_order));
+/// and the answer, false for a name the category table lacks (0x005C3B7C), which no caller reads (0x005BD571): such a
+/// name is held here and no voice reads it.
 pub fn set_category(ducks: &mut std::collections::HashMap<String, f32>, name: &str, gain: f32) {
     if name == ALL_CATEGORIES {
         ducks.clear();
@@ -75,10 +79,10 @@ pub fn category_is_paused(category: &str, paused: impl Fn(&str) -> bool) -> bool
     paused(&lower) || parent_category(&lower).is_some_and(&paused)
 }
 
-/// What `SetPaused(paused)` does to the sound manager's categories when the game's pause flag really changes (a call that
-/// changes nothing returns first, 0x005D6757): pausing in the GUI mode holds the speech categories, and unpausing, in any
-/// mode, lets them go (the other modes play or stop the `OnGamePause` duck, which is the ducking's). The answer is the
-/// categories and the flag given to `SoundManager::SetCategoryPaused` (0x005B7540), or none.
+/// What `SetPaused(paused)` does to the sound manager's categories when the game's pause flag really changes (a call
+/// that changes nothing returns first, 0x005D6757): pausing in the GUI mode holds the speech categories, and unpausing,
+/// in any mode, lets them go (the other modes play or stop the `OnGamePause` duck, which is the ducking's). The answer
+/// is the categories and the flag given to `SoundManager::SetCategoryPaused` (0x005B7540), or none.
 pub fn set_paused_categories(paused: bool, mode: GameMode) -> Option<(&'static [&'static str], bool)> {
     match (paused, mode) {
         (true, GameMode::Gui) => Some((&PAUSE_SPEECH_CATEGORIES, true)),
@@ -87,7 +91,8 @@ pub fn set_paused_categories(paused: bool, mode: GameMode) -> Option<(&'static [
     }
 }
 
-/// What a switch of the game mode does to the categories: `GameModePartyPicker::Enter` holds the ambience, `Leave` lets it go.
+/// What a switch of the game mode does to the categories: `GameModePartyPicker::Enter` holds the ambience, `Leave` lets
+/// it go.
 pub fn party_picker_categories(from: GameMode, to: GameMode) -> Option<(&'static [&'static str], bool)> {
     match (from == GameMode::PartyPicker, to == GameMode::PartyPicker) {
         (false, true) => Some((&PARTY_PICKER_CATEGORIES, true)),
@@ -102,9 +107,9 @@ mod tests {
     use crate::audio::ducking::Ducking;
     use crate::audio::ducking::parse_duck_order;
 
-    // CContentRenderer_FMOD::SetCategory 0x005C3A80: a named duck reaches the category and its direct children (0x005C3BF7),
-    // not its parent or other categories; an empty name reaches every category (0x005C3A90): the gains as `duck_gain`
-    // reads them from the ducks held.
+    // CContentRenderer_FMOD::SetCategory 0x005C3A80: a named duck reaches the category and its direct children
+    // (0x005C3BF7), not its parent or other categories; an empty name reaches every category (0x005C3A90): the gains as
+    // `duck_gain` reads them from the ducks held.
     #[test]
     fn duck_gain_takes_the_category_its_parent_or_all_the_lesser_standing() {
         let ducks = |entries: &[(&str, f32)]| -> std::collections::HashMap<String, f32> {
@@ -128,10 +133,10 @@ mod tests {
     ///   holds, so the smallest of several stands in either order;
     /// - 0x005C3BF7..0x005C3C7A: the gain goes by the same test to each direct child (the set at +0x2C); a child's own
     ///   duck stays on the child, and is not the parent's;
-    /// - 0x005C3AF1..0x005C3AF3: the empty name writes every category with no compare: what was ducked lower comes up to
-    ///   it, and the later of two such writes stands, not the smaller;
-    /// - 0x005C3AF1 then 0x005C3BB3: after an empty-name write a named duck is compared with the gain that write gave; the
-    ///   others keep the empty name's;
+    /// - 0x005C3AF1..0x005C3AF3: the empty name writes every category with no compare: what was ducked lower comes up
+    ///   to it, and the later of two such writes stands, not the smaller;
+    /// - 0x005C3AF1 then 0x005C3BB3: after an empty-name write a named duck is compared with the gain that write gave;
+    ///   the others keep the empty name's;
     /// - 0x005C3B54..0x005C3CF1: only the named node and its child set are written.
     #[test]
     fn set_category_ducks_the_category_and_its_children_and_an_empty_name_all() {
@@ -196,7 +201,8 @@ mod tests {
     }
 
     // SoundManager::UpdateDucking 0x005BD56C: the frame starts with the empty name at gain 1, then the ducks are stored
-    // through SetCategory: a category ducked last frame and not this one is back at 1, and a parent's duck is its child's.
+    // through SetCategory: a category ducked last frame and not this one is back at 1, and a parent's duck is its
+    // child's.
     #[test]
     fn a_frames_ducks_are_stored_from_every_category_at_1() {
         let mut d: Ducking<u32> = Ducking::default();
@@ -216,14 +222,14 @@ mod tests {
     }
 }
 
-/// The sound manager's contracts, through core's public API only (DAOLib dev/AUDIO.md; the exe's addresses in each name).
-/// A refactor that breaks one of these changes what is heard, so the test names the exe function it holds.
+/// The sound manager's contracts, through core's public API only (DAOLib dev/AUDIO.md; the exe's addresses in each
+/// name). A refactor that breaks one of these changes what is heard, so the test names the exe function it holds.
 #[cfg(test)]
 mod audio_tests {
     use crate::gui::GameMode;
 
-    /// CClientExoApp::SetPaused 0x005D6740: pausing in the GUI mode holds the three speech categories, unpausing releases them in
-    /// every mode, and pausing in any other mode holds none (it plays the OnGamePause duck instead).
+    /// CClientExoApp::SetPaused 0x005D6740: pausing in the GUI mode holds the three speech categories, unpausing
+    /// releases them in every mode, and pausing in any other mode holds none (it plays the OnGamePause duck instead).
     #[test]
     fn client_exo_app_set_paused_categories() {
         use crate::audio::categories::set_paused_categories;
@@ -243,7 +249,8 @@ mod audio_tests {
         assert_eq!(set_paused_categories(false, GameMode::Gui), Some((&speech[..], false)));
     }
 
-    /// GameModePartyPicker::Enter 0x0076CF40 and Leave 0x0076BEC0: entering holds `ambient` and `vfxamb_combat`, leaving releases them.
+    /// GameModePartyPicker::Enter 0x0076CF40 and Leave 0x0076BEC0: entering holds `ambient` and `vfxamb_combat`,
+    /// leaving releases them.
     #[test]
     fn game_mode_party_picker_enter_and_leave_hold_the_ambience() {
         use crate::audio::categories::party_picker_categories;
@@ -263,8 +270,8 @@ mod audio_tests {
         );
     }
 
-    /// GameModePartyPicker::Leave 0x0076BEC0: `SetCategoryPaused(.., false)` on `ambient` (0x0076C0B8) and `vfxamb_combat`
-    /// (0x0076C0F0), whatever mode the picker gives way to; leaving any other mode does not touch them.
+    /// GameModePartyPicker::Leave 0x0076BEC0: `SetCategoryPaused(.., false)` on `ambient` (0x0076C0B8) and
+    /// `vfxamb_combat` (0x0076C0F0), whatever mode the picker gives way to; leaving any other mode does not touch them.
     #[test]
     fn game_mode_party_picker_leave_0x0076bec0_unpauses_the_ambience_for_any_next_mode() {
         use crate::audio::categories::PARTY_PICKER_CATEGORIES;
@@ -286,8 +293,8 @@ mod audio_tests {
         }
     }
 
-    /// EventCategoryI::setPaused (fmod_event.dll 0x10008D10) on a channel group under its parent's (0x10008555): a pause reaches
-    /// the three categories that have a parent, and no others; the child's own pause is its own.
+    /// EventCategoryI::setPaused (fmod_event.dll 0x10008D10) on a channel group under its parent's (0x10008555): a
+    /// pause reaches the three categories that have a parent, and no others; the child's own pause is its own.
     #[test]
     fn event_category_set_paused_reaches_the_children() {
         use crate::audio::categories::category_is_paused;

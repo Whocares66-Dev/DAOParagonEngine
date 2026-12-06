@@ -43,8 +43,8 @@ fn ids_up(t: &Tree) -> Vec<i32> {
 }
 
 /// Property 4 (0x0060AEB0): every scene shown by id is one the scripts are told of, with its id as the event's integer:
-/// the HUD's seven in explore, the book's back with a book screen, the loading screen, character creation's; and 2 marks
-/// the inventory as a container's view. Nothing at the start menu, which has no module.
+/// the HUD's seven in explore, the book's back with a book screen, the loading screen, character creation's; and 2
+/// marks the inventory as a container's view. Nothing at the start menu, which has no module.
 #[test]
 fn every_scene_shown_by_id_is_told_with_its_id() {
     let mut t = in_game(&[]);
@@ -127,7 +127,8 @@ fn set_full_screen_leaves_the_scene_alone_on_the_stack() {
     assert_eq!(w.game_mode_controller().mode(), GameMode::Gui);
 }
 
-/// Property 6: the world map is refused at its GUI status 0, nothing changed; a name that is no scene pops every screen.
+/// Property 6: the world map is refused at its GUI status 0, nothing changed; a name that is no scene pops every
+/// screen.
 #[test]
 fn set_full_screen_refuses_the_world_map_at_status_0_and_pops_all_for_no_scene() {
     let mut t = in_game(&[Screen::Journal]);
@@ -178,8 +179,8 @@ fn toggle_of_the_top_hides_all_and_ends_the_gui_mode() {
     );
 }
 
-/// Property 6 (0x00610D20, 0x00610CE0): a push leaves the scenes under it up and asks no mode; a scene pushed while up is
-/// on the stack twice, closed by the first pop.
+/// Property 6 (0x00610D20, 0x00610CE0): a push leaves the scenes under it up and asks no mode; a scene pushed while up
+/// is on the stack twice, closed by the first pop.
 #[test]
 fn push_keeps_the_scenes_under_it_and_a_second_push_stacks_twice() {
     let mut w = world_in(GameMode::Gui);
@@ -222,8 +223,8 @@ fn emptying_the_stack_by_pop_or_hide_ends_the_gui_mode() {
     assert!(w.mode_finished());
 }
 
-/// Property 6 (0x006117B0, 0x00611890, 0x00613B40): Tab cycles only a lone ring scene, wrapping both ways, and shows the
-/// neighbour alone; the ring is 0, 8, 9, 0xF, 0x11, 0x14; the last ring scene shown starts at the inventory.
+/// Property 6 (0x006117B0, 0x00611890, 0x00613B40): Tab cycles only a lone ring scene, wrapping both ways, and shows
+/// the neighbour alone; the ring is 0, 8, 9, 0xF, 0x11, 0x14; the last ring scene shown starts at the inventory.
 #[test]
 fn tab_cycles_only_a_lone_ring_scene() {
     let cases = [
@@ -262,8 +263,8 @@ fn tab_cycles_only_a_lone_ring_scene() {
     assert_eq!(t.handle_message_display_last_full_screen_gui_message(), Screen::Journal);
 }
 
-/// Property 7 (0x0060BC60): the HUD's seven shown in explore and combat, five kept over a panel or a box in the GUI mode
-/// and in a save's load, all hidden in the GUI mode otherwise, closed in any other mode.
+/// Property 7 (0x0060BC60): the HUD's seven shown in explore and combat, five kept over a panel or a box in the GUI
+/// mode and in a save's load, all hidden in the GUI mode otherwise, closed in any other mode.
 #[test]
 fn the_hud_follows_the_mode_change() {
     let mut ui = Interface::default();
@@ -369,10 +370,10 @@ fn show_dialog_box_from_game() -> Invoke {
     Invoke::new("popuplayer", "PopupLayer", "ShowDialogBoxFromGame")
 }
 
-/// Property 8 (0x0060BB60, 0x0060FB50): a movie's own box (`GUI.ShowDialogBox`) at the start menu, in character creation
-/// and in the game, the popup layer down (a pop closed it): its scene is shown, not pushed, its movie is up and the front
-/// (`popup`) and told to show the box, and no mode is asked for. The box's close leaves the scene up and the mode as it
-/// was, and lets the pointer and the keys go.
+/// Property 8 (0x0060BB60, 0x0060FB50): a movie's own box (`GUI.ShowDialogBox`) at the start menu, in character
+/// creation and in the game, the popup layer down (a pop closed it): its scene is shown, not pushed, its movie is up
+/// and the front (`popup`) and told to show the box, and no mode is asked for. The box's close leaves the scene up and
+/// the mode as it was, and lets the pointer and the keys go.
 #[test]
 fn a_movies_box_shows_the_popup_layer_in_every_front_end() {
     for (front_end, mode) in [
@@ -438,8 +439,8 @@ fn the_popup_layer_is_up_from_the_start_and_asks_for_no_mode() {
     );
 }
 
-/// Property 8 (0x0060F240, 0x0060BB60): the popup layer on the stack (a box shown in explore) is closed by a pop of every
-/// screen like any other, its movie told; the next box shows it again.
+/// Property 8 (0x0060F240, 0x0060BB60): the popup layer on the stack (a box shown in explore) is closed by a pop of
+/// every screen like any other, its movie told; the next box shows it again.
 #[test]
 fn a_popup_layer_popped_is_shown_again_by_the_next_box() {
     let mut t = in_game(&[]);
@@ -466,8 +467,8 @@ fn invoke_callback_calls_the_function_with_one_trimmed_string() {
     assert_eq!(call.argument.as_deref(), Some("hello there"));
 }
 
-/// Property 10 (0x0060C830, 0x0060C890): `SetSelectedChar` makes the creature the screens' and has its quickbar rebuilt;
-/// the GUI mode's enter selects the follower a message left, once, else the controlled creature.
+/// Property 10 (0x0060C830, 0x0060C890): `SetSelectedChar` makes the creature the screens' and has its quickbar
+/// rebuilt; the GUI mode's enter selects the follower a message left, once, else the controlled creature.
 #[test]
 fn the_selected_character_is_set_and_its_quickbar_rebuilt() {
     let mut t = in_game(&[]);
@@ -481,9 +482,9 @@ fn the_selected_character_is_set_and_its_quickbar_rebuilt() {
     assert_eq!(t.selected_char, None, "the follower is taken once");
 }
 
-/// Property 7 (0x00606DB0): what keeps part of the HUD in the GUI mode is one of the twelve panels shown, whether it is the
-/// stack's base or pushed over another, and the loot panel (the inventory's scene in its container view); the menus keep
-/// none.
+/// Property 7 (0x00606DB0): what keeps part of the HUD in the GUI mode is one of the twelve panels shown, whether it is
+/// the stack's base or pushed over another, and the loot panel (the inventory's scene in its container view); the menus
+/// keep none.
 #[test]
 fn a_panel_shown_anywhere_on_the_stack_or_the_loot_panel_keeps_the_hud() {
     assert!(!in_game(&[]).is_full_screen_panel_shown());
@@ -494,8 +495,8 @@ fn a_panel_shown_anywhere_on_the_stack_or_the_loot_panel_keeps_the_hud() {
     assert!(t.is_full_screen_panel_shown());
 }
 
-/// Property 6 (0x0060C670, 0x0060C530): a script's OpenInventory sets the inventory full screen as the container's view:
-/// alone on the stack, the GUI mode asked for it, the scene told with the container's integer, the movie's own
+/// Property 6 (0x0060C670, 0x0060C530): a script's OpenInventory sets the inventory full screen as the container's
+/// view: alone on the stack, the GUI mode asked for it, the scene told with the container's integer, the movie's own
 /// `ShowContainer` write of its last close given way; another screen set full screen pops it.
 #[test]
 fn a_container_opens_the_inventory_alone_on_the_stack() {

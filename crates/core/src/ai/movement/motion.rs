@@ -1,8 +1,8 @@
-//! The movement controller's run blend and motion class (`MovementAnimController`, #368; read for #351 as DAOLib dev/ANIMATION.md's
-//! "movement tree" and the reconciled readings of the animation controllers).
+//! The movement controller's run blend and motion class (`MovementAnimController`, #368; read for #351 as DAOLib
+//! dev/ANIMATION.md's "movement tree" and the reconciled readings of the animation controllers).
 //!
-//! The tree's `Run` weight is the controller's run blend, and `Walk` the rest; the motion class is what the transitions,
-//! the start and stop clips and the animation events ask for.
+//! The tree's `Run` weight is the controller's run blend, and `Walk` the rest; the motion class is what the
+//! transitions, the start and stop clips and the animation events ask for.
 //!
 //! The run's lean into a turn (#353; `LeanController`, read for #351: its update 0x00A6DEE0, its decay 0x00A6DDC0,
 //! and the movement controller's weights 0x00A6B7A0 → 0x00A69BD0).
@@ -22,9 +22,10 @@ use crate::math::Vec2;
 // The run blend and motion class were the app's creature/motion.rs, the lean its creature/lean.rs (#392).
 
 /// The run blend (`ComputeRunBlend`, 0x00A69B50): 0 going backward, 1 in combat, else the speed over Game_RunSpeed once
-/// it is past Game_WalkSpeed and 0 below (a NaN speed too: the unordered compare, 0x00A69B7C), not clamped. The divisor is
-/// the run speed as it is (`FDIV [ECX + 0x34]`, 0x00A69B81), with no floor (the app loads no run speed of 0: it falls to
-/// the walk speed). The x87 stack slot the answer passes through (0x00A69B54..0x00A69B90) is the compiler's, not a rule.
+/// it is past Game_WalkSpeed and 0 below (a NaN speed too: the unordered compare, 0x00A69B7C), not clamped. The divisor
+/// is the run speed as it is (`FDIV [ECX + 0x34]`, 0x00A69B81), with no floor (the app loads no run speed of 0: it
+/// falls to the walk speed). The x87 stack slot the answer passes through (0x00A69B54..0x00A69B90) is the compiler's,
+/// not a rule.
 pub fn run_blend(speed: f32, walk_speed: f32, run_speed: f32, combat: bool, backward: bool) -> f32 {
     if backward {
         0.0
@@ -37,8 +38,8 @@ pub fn run_blend(speed: f32, walk_speed: f32, run_speed: f32, combat: bool, back
     }
 }
 
-/// The weights `MovementAnimController::UpdateMotionWeights` (0x00A6B7A0) sets on the movement tree for one frame. A name it
-/// does not set this frame is `None`: the tree keeps the weight it had.
+/// The weights `MovementAnimController::UpdateMotionWeights` (0x00A6B7A0) sets on the movement tree for one frame. A
+/// name it does not set this frame is `None`: the tree keeps the weight it had.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotionWeights {
     /// `walkb`: 1 while moving backward (the move flags' bit 2). Paragon loads no `walkb` for the exploring tree.
@@ -47,8 +48,8 @@ pub struct MotionWeights {
     pub walk_forward: Option<f32>,
     /// `runf`: 1 - |lean| for a forward move out of combat, 1 in combat.
     pub run_forward: Option<f32>,
-    /// `runleanl` and `runleanr` (`SetRunLeanWeights` 0x00A69BD0): for a forward move out of combat, the lean's negative and
-    /// positive parts, both 0 while neither turn bit is set.
+    /// `runleanl` and `runleanr` (`SetRunLeanWeights` 0x00A69BD0): for a forward move out of combat, the lean's
+    /// negative and positive parts, both 0 while neither turn bit is set.
     pub run_lean: Option<(f32, f32)>,
     /// `SetRunLeanWeights` reset the lean controller (0x00A6E200): a forward move out of combat with neither turn bit.
     pub reset_lean: bool,
@@ -62,11 +63,11 @@ pub struct MotionWeights {
     pub walk_backward_group: f32,
 }
 
-/// `MovementAnimController::UpdateMotionWeights` (0x00A6B7A0), the weights it sets from the move flags (`ComputeMoveFlags`
-/// 0x00A6A0B0), the combat flag (+0x6C) and the animation's speed (+0x134):
-/// - backward (bit 2): `walkb` 1; else forward (bit 1): in combat `runf` 1, out of it `walkf` and `runf` 1 - |lean| and the
-///   lean's sides (`SetRunLeanWeights` 0x00A69BD0), the lean `lean()` (`ComputeRunLean` 0x00A6A9A0) asked only while a turn
-///   bit (4 or 8) is set, else 0 and the lean controller reset; neither bit sets none of these;
+/// `MovementAnimController::UpdateMotionWeights` (0x00A6B7A0), the weights it sets from the move flags
+/// (`ComputeMoveFlags` 0x00A6A0B0), the combat flag (+0x6C) and the animation's speed (+0x134):
+/// - backward (bit 2): `walkb` 1; else forward (bit 1): in combat `runf` 1, out of it `walkf` and `runf` 1 - |lean| and
+///   the lean's sides (`SetRunLeanWeights` 0x00A69BD0), the lean `lean()` (`ComputeRunLean` 0x00A6A9A0) asked only
+///   while a turn bit (4 or 8) is set, else 0 and the lean controller reset; neither bit sets none of these;
 /// - always `paramRun` the run blend ([`run_blend`], 0 while backward), `paramWalk` the rest, and `paramWalkForward` /
 ///   `paramWalkBackward` 1 and 0 by the backward bit.
 pub fn update_motion_weights(
@@ -115,13 +116,13 @@ pub fn update_motion_weights(
 }
 
 /// `MovementAnimController::ComputeRunLean` (0x00A6A9A0): the lean of the run's turn, asked of the lean controller
-/// ([`Lean::update`], `LeanController::Update` 0x00A6DEE0, which decays it, `Decay` 0x00A6DDC0, where it answers 0 with a
-/// lean left: 0x00A6AA2A..0x00A6AA45) only out of combat (+0x6C), with both run lean clips in the current tree
+/// ([`Lean::update`], `LeanController::Update` 0x00A6DEE0, which decays it, `Decay` 0x00A6DDC0, where it answers 0 with
+/// a lean left: 0x00A6AA2A..0x00A6AA45) only out of combat (+0x6C), with both run lean clips in the current tree
 /// (`HasAnimationById` of rows 0x42 and 0x41; `lean_clips`), at the run speed (`IsRunSpeed` 0x00A69C70 of the speed the
-/// animation is given, `speeds` holding it and the run speed) and with neither strafe bit (0x10, 0x20). Else 0, the controller
-/// left as it was: its heading and lean are not touched.
-/// The exe's null check on the controller (+0x14, 0x00A6A9AA) is not ported: the caller's controller always holds a
-/// [`Lean`] (`MovementController`, movement_controller.rs).
+/// animation is given, `speeds` holding it and the run speed) and with neither strafe bit (0x10, 0x20). Else 0, the
+/// controller left as it was: its heading and lean are not touched. The exe's null check on the controller (+0x14,
+/// 0x00A6A9AA) is not ported: the caller's controller always holds a [`Lean`] (`MovementController`,
+/// movement_controller.rs).
 pub fn compute_run_lean(
     lean: &mut Lean,
     lean_clips: bool,
@@ -142,14 +143,14 @@ pub fn compute_run_lean(
     lean.update(ms, heading)
 }
 
-/// A full lean at a turn of about 90 degrees a second: the double at 0x00B59BF0 (bytes 0x3FF921FA20000000), which is
-/// pi / 2 cut to a float's 24 bits, 1.5707952, not `FRAC_PI_2` (1.5707964; `LeanController::Update` 0x00A6DEE0 divides the
+/// A full lean at a turn of about 90 degrees a second: the double at 0x00B59BF0 (bytes 0x3FF921FA20000000), which is pi
+/// / 2 cut to a float's 24 bits, 1.5707952, not `FRAC_PI_2` (1.5707964; `LeanController::Update` 0x00A6DEE0 divides the
 /// angle by this times the frame's seconds).
 const FULL_TURN: f32 = f64::from_bits(0x3FF9_21FA_2000_0000) as f32;
 /// The rate's caps, per millisecond: toward the turn (the double at 0x00B0FC00, `Update` 0x00A6E162) and on a reversal
 /// or a decay (the double at 0x00AF70B0, which `Update` 0x00A6E144 and `Decay` 0x00A6DE05 multiply the milliseconds by
-/// as doubles). Each double holds a float widened, not the decimal: 0x3F60624DE0000000 is 0.002f (0.0020000000949949026)
-/// and 0x3FA99999A0000000 is 0.05f (0.05000000074505806).
+/// as doubles). Each double holds a float widened, not the decimal: 0x3F60624DE0000000 is 0.002f
+/// (0.0020000000949949026) and 0x3FA99999A0000000 is 0.05f (0.05000000074505806).
 const RATE_CAP: f64 = 0.002_f32 as f64;
 const RATE_CAP_REVERSE: f64 = 0.05_f32 as f64;
 /// The rate's growth a frame (0x00B03BE8).
@@ -170,20 +171,21 @@ pub struct Lean {
 }
 
 impl Lean {
-    /// `LeanController::Update` (0x00A6DEE0) with the frame's whole milliseconds and the creature's heading (a unit vector
-    /// in the ground's plane), with its caller's decay folded in (`ComputeRunLean` 0x00A6AA2A..0x00A6AA45: an answer of 0
-    /// with a lean left decays it, [`Self::decay`]). Returns the lean.
-    /// - No heading yet (the stored one all 0, 0x00A6DEEE..0x00A6DF0B): the heading kept, the lean (0: only a reset or a
-    ///   new controller has none) answered.
-    /// - The angle from the old heading (`acos` of their dot, taken wide and clamped to [-1, 1], 0x00A6DF2B..0x00A6DFA3,
-    ///   kept as a float) in thousandths flooring to 0 (0x00A6DFCC..0x00A6DFE7): the heading kept, the decay.
-    /// - Else the target is the angle over [`FULL_TURN`] times the frame's seconds (the product not rounded, 0x00A6E02A;
-    ///   0 ms divides to infinity), clamped to [0, 1], negated where the z of old x new is above 0 (a left turn,
-    ///   0x00A6E0CF); the heading kept. A target equal to the lean zeroes the step (+0x24, 0x00A6E1D9) and answers it.
-    ///   Else the step is the frame's seconds where it was 0, else half as much again (as a double), on a reversal (the
-    ///   lean and target of opposite signs, 0x00A6E11A..0x00A6E13E) no less than [`RATE_CAP_REVERSE`] a millisecond, else
-    ///   no more than [`RATE_CAP`] (0x00A6E144..0x00A6E180); the lean moves toward the target by it, stored as the target
-    ///   where it would reach or pass it (0x00A6E183..0x00A6E1CB).
+    /// `LeanController::Update` (0x00A6DEE0) with the frame's whole milliseconds and the creature's heading (a unit
+    /// vector in the ground's plane), with its caller's decay folded in (`ComputeRunLean` 0x00A6AA2A..0x00A6AA45: an
+    /// answer of 0 with a lean left decays it, [`Self::decay`]). Returns the lean.
+    /// - No heading yet (the stored one all 0, 0x00A6DEEE..0x00A6DF0B): the heading kept, the lean (0: only a reset or
+    ///   a new controller has none) answered.
+    /// - The angle from the old heading (`acos` of their dot, taken wide and clamped to [-1, 1],
+    ///   0x00A6DF2B..0x00A6DFA3, kept as a float) in thousandths flooring to 0 (0x00A6DFCC..0x00A6DFE7): the heading
+    ///   kept, the decay.
+    /// - Else the target is the angle over [`FULL_TURN`] times the frame's seconds (the product not rounded,
+    ///   0x00A6E02A; 0 ms divides to infinity), clamped to [0, 1], negated where the z of old x new is above 0 (a left
+    ///   turn, 0x00A6E0CF); the heading kept. A target equal to the lean zeroes the step (+0x24, 0x00A6E1D9) and
+    ///   answers it. Else the step is the frame's seconds where it was 0, else half as much again (as a double), on a
+    ///   reversal (the lean and target of opposite signs, 0x00A6E11A..0x00A6E13E) no less than [`RATE_CAP_REVERSE`] a
+    ///   millisecond, else no more than [`RATE_CAP`] (0x00A6E144..0x00A6E180); the lean moves toward the target by it,
+    ///   stored as the target where it would reach or pass it (0x00A6E183..0x00A6E1CB).
     ///
     /// The exe's +2^32 on a millisecond count below 0 (0x00A6E000) is not ported, as in [`Self::decay`].
     pub fn update(&mut self, ms: i32, heading: Vec2) -> f32 {
@@ -225,13 +227,13 @@ impl Lean {
         self.value
     }
 
-    /// `LeanController::Decay` (0x00A6DDC0), the frame's whole milliseconds `ms`: a lean of 0 is answered as it is, the step
-    /// (+0x24) kept (0x00A6DDCA). Else the step is the frame's seconds where it was 0 (0x00A6DDEC), else half as much again,
-    /// capped at [`RATE_CAP_REVERSE`] a millisecond (0x00A6DE05..0x00A6DE23: both products are doubles', compared before
-    /// the store rounds the one kept to a float, the grown step kept where it is not over the cap); and the lean (+0x20)
-    /// moves toward 0 by the step, stopping at 0 (0x00A6DE26..0x00A6DE6B). Answers the lean.
-    /// The exe's +2^32 on a millisecond count below 0 (0x00A6DDE6, 0x00A6DDFF) is not ported: the count is `ftol` of the
-    /// frame's time, never below 0 (`CCCreature::UpdateMovement` 0x006BB8B0, [`crate::ai::movement::controller_ms`]).
+    /// `LeanController::Decay` (0x00A6DDC0), the frame's whole milliseconds `ms`: a lean of 0 is answered as it is, the
+    /// step (+0x24) kept (0x00A6DDCA). Else the step is the frame's seconds where it was 0 (0x00A6DDEC), else half as
+    /// much again, capped at [`RATE_CAP_REVERSE`] a millisecond (0x00A6DE05..0x00A6DE23: both products are doubles',
+    /// compared before the store rounds the one kept to a float, the grown step kept where it is not over the cap); and
+    /// the lean (+0x20) moves toward 0 by the step, stopping at 0 (0x00A6DE26..0x00A6DE6B). Answers the lean. The exe's
+    /// +2^32 on a millisecond count below 0 (0x00A6DDE6, 0x00A6DDFF) is not ported: the count is `ftol` of the frame's
+    /// time, never below 0 (`CCCreature::UpdateMovement` 0x006BB8B0, [`crate::ai::movement::controller_ms`]).
     pub fn decay(&mut self, ms: i32) -> f32 {
         if self.value == 0.0 {
             return self.value;
@@ -313,8 +315,8 @@ mod tests {
         }
     }
 
-    /// 0x00A6B7BC: the backward bit sets `walkb` 1 and nothing of the forward branch, the lean not asked, even with the forward
-    /// and turn bits set and out of combat.
+    /// 0x00A6B7BC: the backward bit sets `walkb` 1 and nothing of the forward branch, the lean not asked, even with the
+    /// forward and turn bits set and out of combat.
     #[test]
     fn backward_sets_walkb_alone_and_asks_no_lean() {
         for combat in [false, true] {
@@ -365,7 +367,8 @@ mod tests {
         }
     }
 
-    /// `SetRunLeanWeights` (0x00A69BD0) of a forward move out of combat: the sides (`runleanl`, `runleanr`) and the reset.
+    /// `SetRunLeanWeights` (0x00A69BD0) of a forward move out of combat: the sides (`runleanl`, `runleanr`) and the
+    /// reset.
     fn set_run_lean_weights(turn_left: bool, turn_right: bool, lean: f32) -> MotionWeights {
         update_motion_weights(&flags(true, false, turn_left, turn_right), false, 3.0, 1.5, 4.0, || {
             lean
@@ -414,7 +417,8 @@ mod tests {
         assert_eq!(now.left, 0.0);
     }
 
-    /// 0x00A6B7E9: with neither bit no direction or lean weight is set, the lean neither asked nor reset; the params are.
+    /// 0x00A6B7E9: with neither bit no direction or lean weight is set, the lean neither asked nor reset; the params
+    /// are.
     #[test]
     fn neither_bit_sets_only_the_params() {
         let w = update_motion_weights(&flags(false, false, true, false), false, 0.0, 1.5, 4.0, || {
@@ -431,8 +435,8 @@ mod tests {
         );
     }
 
-    /// 0x00A6B8C5..0x00A6B92E: `paramRun` the run blend of the speed (0 going backward, 1 in combat, unclamped past the walk
-    /// speed), `paramWalk` the rest, in every branch.
+    /// 0x00A6B8C5..0x00A6B92E: `paramRun` the run blend of the speed (0 going backward, 1 in combat, unclamped past the
+    /// walk speed), `paramWalk` the rest, in every branch.
     #[test]
     fn param_run_is_the_run_blend_and_param_walk_the_rest() {
         let w = update_motion_weights(&flags(true, false, false, false), false, 6.0, 1.5, 4.0, || 0.0);
@@ -445,7 +449,8 @@ mod tests {
         assert_eq!((w.run, w.walk), (0.0, 1.0));
     }
 
-    /// 0x00A6B930..0x00A6B99C: `paramWalkBackward` 1 and `paramWalkForward` 0 going backward, the other way round otherwise.
+    /// 0x00A6B930..0x00A6B99C: `paramWalkBackward` 1 and `paramWalkForward` 0 going backward, the other way round
+    /// otherwise.
     #[test]
     fn the_walk_groups_follow_the_backward_bit() {
         let back = update_motion_weights(&flags(false, true, false, false), false, 1.0, 1.5, 4.0, || 0.0);
@@ -466,8 +471,8 @@ mod tests {
         Vec2::new(-angle.sin(), angle.cos())
     }
 
-    /// `ComputeRunLean` (0x00A6A9A0) for a forward run with `turn` flags, out of combat with both clips at the run speed
-    /// unless said.
+    /// `ComputeRunLean` (0x00A6A9A0) for a forward run with `turn` flags, out of combat with both clips at the run
+    /// speed unless said.
     fn run_lean(lean: &mut Lean, flags: &MoveFlags, combat: bool, clips: bool, speed: f32, heading: Vec2) -> f32 {
         compute_run_lean(lean, clips, combat, flags, (speed, LEAN_RUN), LEAN_MS, heading)
     }
@@ -481,8 +486,8 @@ mod tests {
         lean
     }
 
-    /// `EnterStop` 0x00A6AD50 calls `LeanController::Reset` (0x00A6AD65 -> 0x00A6E200): the lean, its rate and its heading are
-    /// forgotten, so the first heading after it only records and leans nothing.
+    /// `EnterStop` 0x00A6AD50 calls `LeanController::Reset` (0x00A6AD65 -> 0x00A6E200): the lean, its rate and its
+    /// heading are forgotten, so the first heading after it only records and leans nothing.
     #[test]
     fn enter_stop_0x00a6ad50_resets_the_lean_controller() {
         let mut lean = leaning();
@@ -568,8 +573,8 @@ mod tests {
         assert!((got + LEAN_DT).abs() < 1e-6, "{got}");
     }
 
-    /// 0x00A6A9EC, 0x00A6AA13..0x00A6AA20: the gate is of the speed given against the run speed, and the milliseconds and
-    /// the heading go to the controller as given: a 50 ms frame's first step is 0.05.
+    /// 0x00A6A9EC, 0x00A6AA13..0x00A6AA20: the gate is of the speed given against the run speed, and the milliseconds
+    /// and the heading go to the controller as given: a 50 ms frame's first step is 0.05.
     #[test]
     fn compute_run_lean_passes_its_speed_milliseconds_and_heading() {
         let f = flags(true, false, true, false);
@@ -742,7 +747,8 @@ mod tests {
         assert_eq!(still.rate, 0.3);
     }
 
-    /// 0x00A6DFE7: a turn just over a thousandth of a radian is a turn, not a decay: a lean of 0 leaves it by the first step.
+    /// 0x00A6DFE7: a turn just over a thousandth of a radian is a turn, not a decay: a lean of 0 leaves it by the first
+    /// step.
     #[test]
     fn update_from_a_thousandth_of_a_radian_is_a_turn() {
         let mut lean = lean_from(0.0, 0.0);
@@ -750,8 +756,8 @@ mod tests {
         assert_eq!(lean.rate, frame_seconds(20));
     }
 
-    /// 0x00A6E016..0x00A6E02C: a frame of 0 ms has no floor under its seconds: the target is a full lean, the first step 0
-    /// (the lean stays), a grown step kept over the reversal's cap of 0.
+    /// 0x00A6E016..0x00A6E02C: a frame of 0 ms has no floor under its seconds: the target is a full lean, the first
+    /// step 0 (the lean stays), a grown step kept over the reversal's cap of 0.
     #[test]
     fn update_of_a_zero_ms_frame_targets_a_full_lean() {
         let mut first = lean_from(0.5, 0.0);
@@ -824,7 +830,8 @@ mod tests {
         assert_eq!(lean.rate, 0.0);
     }
 
-    /// 0x00A6E11A..0x00A6E13E, 0x00A6E144..0x00A6E180: on a reversal the step is the larger of 1.5 x step and 0.05 x ms.
+    /// 0x00A6E11A..0x00A6E13E, 0x00A6E144..0x00A6E180: on a reversal the step is the larger of 1.5 x step and 0.05 x
+    /// ms.
     #[test]
     fn update_reversal_step_is_at_least_the_reverse_cap() {
         // Grown 0.6 under the cap 1.0: the cap.

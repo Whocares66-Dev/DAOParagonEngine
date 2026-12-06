@@ -1,7 +1,8 @@
-//! The rules that choose which of the gate's groups are on: the movies' commands ([`ContextCommand`], DAOLib dev/GUI.md's
-//! fscommand table), each game mode's group ([`mode_group`]), the tutorial's ([`training_group`]) and the cursor's
-//! ([`explore_update_input_context`] in the explore and combat modes, [`update_input_context`] in the others). The mode
-//! switch and the frame apply them (explore.rs); the app hands in the movies' commands and what the pick found.
+//! The rules that choose which of the gate's groups are on: the movies' commands ([`ContextCommand`], DAOLib
+//! dev/GUI.md's fscommand table), each game mode's group ([`mode_group`]), the tutorial's ([`training_group`]) and the
+//! cursor's ([`explore_update_input_context`] in the explore and combat modes, [`update_input_context`] in the others).
+//! The mode switch and the frame apply them (explore.rs); the app hands in the movies' commands and what the pick
+//! found.
 
 use super::modes::{InputModes, Slot};
 use super::tables::Group;
@@ -53,8 +54,8 @@ impl ContextCommand {
     }
 
     /// `EnableGameMessage`'s (0x0051C1B0) and `BlockGameMessage`'s (0x0051C2A0) split of its argument, untrimmed: the
-    /// group is what comes before the first space (`wstring::find` 0x0051C1FD, 0x0051C2ED), the text all after it. With no space the find gives npos, so the group is
-    /// the whole argument and, npos + 1 wrapping to 0, so is the text.
+    /// group is what comes before the first space (`wstring::find` 0x0051C1FD, 0x0051C2ED), the text all after it. With
+    /// no space the find gives npos, so the group is the whole argument and, npos + 1 wrapping to 0, so is the text.
     fn group_and_text(args: &str) -> (String, String) {
         let (group, text) = args.split_once(' ').unwrap_or((args, args));
         (group.to_owned(), text.to_owned())
@@ -137,9 +138,10 @@ pub fn mode_group(mode: GameMode, level_up: bool) -> Option<Group> {
     })
 }
 
-/// What the tutorial's input group does this frame (`Some(true)` push, `Some(false)` pop): `SetTrainingMode` (0x00692E90) pushes
-/// `TrainingTutorialMode` when a session begins (`was` 0, `training` not) in explore or combat (the game mode 0 or 1, 0x00692F7B),
-/// Explore's Enter (`entered`) pushes it while the mode is set, and a session ending (`training` 0 after one) pops it.
+/// What the tutorial's input group does this frame (`Some(true)` push, `Some(false)` pop): `SetTrainingMode`
+/// (0x00692E90) pushes `TrainingTutorialMode` when a session begins (`was` 0, `training` not) in explore or combat (the
+/// game mode 0 or 1, 0x00692F7B), Explore's Enter (`entered`) pushes it while the mode is set, and a session ending
+/// (`training` 0 after one) pops it.
 pub fn training_group(entered: bool, mode: GameMode, training: i32, was: i32) -> Option<bool> {
     if training == 0 {
         return (was != 0).then_some(false);
@@ -147,9 +149,9 @@ pub fn training_group(entered: bool, mode: GameMode, training: i32, was: i32) ->
     (mode.is_explore_or_combat() && (entered || was == 0)).then_some(true)
 }
 
-/// `GameMode::UpdateInputContext` (0x00694730), the cursor's group in every mode but explore and combat: with the pointer
-/// over the interface (its slot 0x11C, the CALL at 0x00694766) `CursorOverGUI` is activated in the cursor's slot
-/// (0x0069479B), else deactivated from it (0x006947D0), so a cursor group the explore mode left stays.
+/// `GameMode::UpdateInputContext` (0x00694730), the cursor's group in every mode but explore and combat: with the
+/// pointer over the interface (its slot 0x11C, the CALL at 0x00694766) `CursorOverGUI` is activated in the cursor's
+/// slot (0x0069479B), else deactivated from it (0x006947D0), so a cursor group the explore mode left stays.
 pub fn update_input_context(modes: &mut InputModes, over_gui: bool) {
     if over_gui {
         modes.activate(Slot::Cursor, Group::CursorOverGUI);
@@ -167,10 +169,11 @@ pub struct ExploreCursor {
     pub dragging: bool,
     /// The pointer over the interface (its slot 0x11C).
     pub over_gui: bool,
-    /// The cursor object (+0xCC), a portrait's creature among them; one with no object counts as none (`GetObjectById`).
+    /// The cursor object (+0xCC), a portrait's creature among them; one with no object counts as none
+    /// (`GetObjectById`).
     pub object: Option<u32>,
-    /// The pick's record there (+0xD0, which `UpdateCursor` 0x0070F270 keeps for ground alone) and its walkable byte set
-    /// (+0xD4).
+    /// The pick's record there (+0xD0, which `UpdateCursor` 0x0070F270 keeps for ground alone) and its walkable byte
+    /// set (+0xD4).
     pub walkable_ground: bool,
     /// While an ability is aimed (`g_abilityTargeting`): `AimRecordValid`'s answer for the pick's record (+0xD0,
     /// 0x0070F030) and the aim's target type (`GetAimTargetType` 0x0070ABE0).
@@ -184,28 +187,32 @@ pub struct CursorContext {
     pub disarm: bool,
 }
 
-/// Whether a creature under the cursor makes the party's group (`CursorOverPartyMember`, or `CursorOverPortrait` over the
-/// interface) in [`explore_update_input_context`] (0x00710120): the controlled creature, dead or alive, else a living one
-/// in the party (`IsInParty` 0x00631830). Only these contexts bind `SelectPartyMemberUnderCursorMessage` (0x0070C0B0).
+/// Whether a creature under the cursor makes the party's group (`CursorOverPartyMember`, or `CursorOverPortrait` over
+/// the interface) in [`explore_update_input_context`] (0x00710120): the controlled creature, dead or alive, else a
+/// living one in the party (`IsInParty` 0x00631830). Only these contexts bind `SelectPartyMemberUnderCursorMessage`
+/// (0x0070C0B0).
 pub fn is_cursor_party_member(w: &crate::world::World, id: u32) -> bool {
     id == crate::game::party::selection::controlled(w.party_state())
         || (!w.creature_dead(id) && crate::game::party::membership::in_party(w, id))
 }
 
-/// `GameModeExplore::UpdateInputContext` (0x00710120), the combat mode's too: the cursor's group, the first that holds of
+/// `GameModeExplore::UpdateInputContext` (0x00710120), the combat mode's too: the cursor's group, the first that holds
+/// of
 ///
-/// - the camera's look, `CursorLookMode`, and a box dragged, `DragSelectMode`: both clear the pre-move byte and end there
-///   (0x0071016C, 0x007101CC, the JMPs to 0x007108EB);
+/// - the camera's look, `CursorLookMode`, and a box dragged, `DragSelectMode`: both clear the pre-move byte and end
+///   there (0x0071016C, 0x007101CC, the JMPs to 0x007108EB);
 /// - the interface with no cursor object: `TargetingModeOverGUI` while aiming, else `CursorOverGUI` (0x0071025B);
 /// - the aim: `TargetingModeOverValidTarget` where `AimRecordValid` takes the pick's record or `ValidTarget` the cursor
 ///   object (0x00710312, 0x00710329; no object is refused, 0x0070D557), else `TargetingModeOverInvalidTarget`;
 /// - no object: `CursorOverStaticGeometry` over walkable ground, else `CursorOverNull` (0x0071082F);
-/// - a creature (type 6): the controlled one, then a living party member (`IsInParty` 0x00631830), `CursorOverPortrait` over
-///   the interface else `CursorOverPartyMember`; any other dead one (slot 0x1D0) `CursorOverUsableObject`; a hostile one
-///   (its cached IsHostile attribute, +0x4E8, read at 0x007105C0 and 0x00710621: the byte the group's change and the
-///   hostility refresh write, not a hostility worked out now) `CursorOverHostileNPC`, else `CursorOverFriendlyNPC`;
+/// - a creature (type 6): the controlled one, then a living party member (`IsInParty` 0x00631830), `CursorOverPortrait`
+///   over the interface else `CursorOverPartyMember`; any other dead one (slot 0x1D0) `CursorOverUsableObject`; a
+///   hostile one (its cached IsHostile attribute, +0x4E8, read at 0x007105C0 and 0x00710621: the byte the group's
+///   change and the hostility refresh write, not a hostility worked out now) `CursorOverHostileNPC`, else
+///   `CursorOverFriendlyNPC`;
 /// - a placeable (type 10): `CursorOverUsableObject` with its interactive byte (+0x42C, which the object's constructor
-///   makes 1 at 0x006999AF until a template or a script changes it), else `CursorOverNull`; any other object `CursorOverNull`.
+///   makes 1 at 0x006999AF until a template or a script changes it), else `CursorOverNull`; any other object
+///   `CursorOverNull`.
 ///
 /// An aim clears the byte (0x00710228), and every choice but the first two clears it unless the ground is walkable
 /// (0x007108D2-0x007108E4). The byte is never set here.
@@ -276,8 +283,8 @@ mod tests {
     /// Fixture: a tutorial session's number.
     const SESSION: i32 = 3;
 
-    /// A world with a living controlled hero, a living party member, a living friend, a living foe (another group with a
-    /// hostile reaction), a dead stranger and a placeable.
+    /// A world with a living controlled hero, a living party member, a living friend, a living foe (another group with
+    /// a hostile reaction), a dead stranger and a placeable.
     struct Cast {
         w: crate::world::World,
         hero: u32,
@@ -432,8 +439,8 @@ mod tests {
         }
     }
 
-    /// 0x007103DC-0x00710481: the controlled creature is a party member even dead; 0x0071049B-0x007104E3: any other dead
-    /// creature is `CursorOverUsableObject`, a party member too.
+    /// 0x007103DC-0x00710481: the controlled creature is a party member even dead; 0x0071049B-0x007104E3: any other
+    /// dead creature is `CursorOverUsableObject`, a party member too.
     #[test]
     fn update_input_context_0x00710120_the_controlled_creature_is_a_party_member_even_dead() {
         let mut c = cast();
@@ -504,8 +511,8 @@ mod tests {
         }
     }
 
-    /// 0x007108D2-0x007108E4: after any choice but the look and the drag, the byte is cleared unless the ground is walkable;
-    /// it is never set.
+    /// 0x007108D2-0x007108E4: after any choice but the look and the drag, the byte is cleared unless the ground is
+    /// walkable; it is never set.
     #[test]
     fn update_input_context_0x00710120_closes_by_clearing_the_byte_off_walkable_ground() {
         let c = cast();
@@ -533,14 +540,14 @@ mod tests {
     /// Each game mode's group, the one its enter activates in slot 0 (0x00890CA0) and its leave deactivates from it
     /// (0x00890DB0), by its name:
     /// - `GameModePartyPicker::Enter` (0x0076CF40, Activate at 0x0076CF9C) and `Leave` (0x0076BEC0, Deactivate at
-    ///   0x0076C12D): "GameModePartyPicker" (0x00B12F6C); once the mode has switched away, the group in force is the next
-    ///   mode's, never the picker's.
+    ///   0x0076C12D): "GameModePartyPicker" (0x00B12F6C); once the mode has switched away, the group in force is the
+    ///   next mode's, never the picker's.
     /// - `GameModePregame::Enter` (0x0064CB50, at 0x0064CBDA): "GameModePregame" (0x00B06C18), with or without a
     ///   level-up byte.
-    /// - `GameModeDialog::BeginConversation` (0x006913E0, at 0x00691716): "GameModeDialog" (0x00B0E600), with or without
-    ///   a level-up under way.
-    /// - `GameModeGUI::Enter` (0x007187D0, at 0x00718847 in slot 0, 0x00718838) and `Leave` (0x007188C0, at 0x00718916):
-    ///   "GameModeGUI" (0x00B133C0), whether or not a level-up is under way.
+    /// - `GameModeDialog::BeginConversation` (0x006913E0, at 0x00691716): "GameModeDialog" (0x00B0E600), with or
+    ///   without a level-up under way.
+    /// - `GameModeGUI::Enter` (0x007187D0, at 0x00718847 in slot 0, 0x00718838) and `Leave` (0x007188C0, at
+    ///   0x00718916): "GameModeGUI" (0x00B133C0), whether or not a level-up is under way.
     /// - `GameModeFlyCam::Leave` (0x0076D560, at 0x0076D5AF from slot 0, 0x0076D59A): "GameModeFlyCam" (0x00B133D8),
     ///   leaving that slot empty.
     /// - `GameModeExplore::Enter` (0x0070E820, `Activate("GameModeExplore")` at 0x0070E8C8): the explore mode's group.
@@ -581,8 +588,8 @@ mod tests {
         }
     }
 
-    /// `Deactivate` (0x00890DB0) empties the slot only when it holds the named group: the fly camera's and the dead mode's
-    /// leaves keep a different group in the game mode's slot, and do not touch the interface's slot.
+    /// `Deactivate` (0x00890DB0) empties the slot only when it holds the named group: the fly camera's and the dead
+    /// mode's leaves keep a different group in the game mode's slot, and do not touch the interface's slot.
     #[test]
     fn a_game_modes_leave_keeps_another_group_in_the_slot() {
         for group in [Group::GameModeFlyCam, Group::GameModeDead] {
@@ -599,8 +606,8 @@ mod tests {
         ContextCommand::parse("BlockGameMessagesByDefault", name).unwrap()
     }
 
-    /// The enter's push of `TrainingTutorialMode` (0x0070EA6D) where a training is under way, in explore and in combat, even
-    /// with the session not new; none without one.
+    /// The enter's push of `TrainingTutorialMode` (0x0070EA6D) where a training is under way, in explore and in combat,
+    /// even with the session not new; none without one.
     #[test]
     fn game_mode_explore_enter_0x0070e820_pushes_the_training_group_for_a_session() {
         assert_eq!(training_group(true, GameMode::Explore, SESSION, SESSION), Some(true));
@@ -667,8 +674,8 @@ mod tests {
         assert!(!modes.allows_text("Z"));
     }
 
-    /// The tutorial's input group follows `SetTrainingMode`: pushed when a session begins in explore or combat and when explore or
-    /// combat is entered while it is set, never in another mode, popped when the session ends.
+    /// The tutorial's input group follows `SetTrainingMode`: pushed when a session begins in explore or combat and when
+    /// explore or combat is entered while it is set, never in another mode, popped when the session ends.
     #[test]
     fn training_tutorial_mode_is_pushed_by_a_session_in_explore_or_combat_and_popped_when_it_ends() {
         assert_eq!(training_group(false, GameMode::Explore, SESSION, 0), Some(true));
@@ -728,7 +735,8 @@ mod tests {
         assert_eq!(cursor(&modes), Some(Group::CursorOverGUI.into()));
     }
 
-    /// Activate (0x00890CA0) refuses a group in the set: with `CursorOverGUI` pushed, the cursor's slot keeps its group.
+    /// Activate (0x00890CA0) refuses a group in the set: with `CursorOverGUI` pushed, the cursor's slot keeps its
+    /// group.
     #[test]
     fn update_input_context_0x00694730_leaves_the_slot_when_cursor_over_gui_is_pushed() {
         let mut modes = InputModes::default();
@@ -1107,8 +1115,8 @@ mod tests {
         );
     }
 
-    /// `Push` 0x00890D40 adds to a set and `Pop` 0x0088F8B0 removes from it: two filters in a row, then one empty, leave
-    /// the group off; an empty filter with the group off pops nothing else.
+    /// `Push` 0x00890D40 adds to a set and `Pop` 0x0088F8B0 removes from it: two filters in a row, then one empty,
+    /// leave the group off; an empty filter with the group off pops nothing else.
     #[test]
     fn filter_keyboard_input_pushes_once_however_many_filters_and_one_empty_pops_it() {
         let (_, modes) = filter(InputModes::default(), 1, "abc");

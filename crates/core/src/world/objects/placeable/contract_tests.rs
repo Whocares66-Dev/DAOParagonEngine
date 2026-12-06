@@ -1,10 +1,10 @@
-//! The placeable's requirements (scratch-tools pages/placeables.md, the placeable's half: what a door, a chest, a lever or
-//! a body bag does as the exe has it, GOG 1.05), each the description of the one test that checks it, a file a mechanism
-//! under `contract_tests/`: its state change, its actions and use, its fields and getters, its health, its container,
-//! its placing and frame update, the points it offers, its walk patch, its trap and its door. A test reaches the game
-//! through the area's one helper file ([`super::contract_support`]): a script command run as a script runs it, a rule
-//! called on the call into the game it gives, the install a requirement names; and reads what a script, the pointer, the
-//! walk grid, the host or a save is given.
+//! The placeable's requirements (scratch-tools pages/placeables.md, the placeable's half: what a door, a chest, a lever
+//! or a body bag does as the exe has it, GOG 1.05), each the description of the one test that checks it, a file a
+//! mechanism under `contract_tests/`: its state change, its actions and use, its fields and getters, its health, its
+//! container, its placing and frame update, the points it offers, its walk patch, its trap and its door. A test reaches
+//! the game through the area's one helper file ([`super::contract_support`]): a script command run as a script runs it,
+//! a rule called on the call into the game it gives, the install a requirement names; and reads what a script, the
+//! pointer, the walk grid, the host or a save is given.
 //!
 //! Each requirement is in the crate's form ([contract tests](crate#contract-tests)).
 //!

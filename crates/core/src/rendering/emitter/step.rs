@@ -601,8 +601,8 @@ mod tests {
         assert!(!sim.armed);
     }
 
-    /// The fall of gravity (0x005AC7D1-0x005AC81E's rule, [`Particle::advance`]) over eleven steps of a burst: the place
-    /// falls by 0.5 x 9.8 x t^2, and the velocity never takes it.
+    /// The fall of gravity (0x005AC7D1-0x005AC81E's rule, [`Particle::advance`]) over eleven steps of a burst: the
+    /// place falls by 0.5 x 9.8 x t^2, and the velocity never takes it.
     #[test]
     fn gravity_moves_the_place_not_the_velocity() {
         let emitter = Emitter {

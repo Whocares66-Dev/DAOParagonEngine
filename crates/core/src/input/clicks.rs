@@ -17,9 +17,9 @@ pub const DOUBLE_CLICK_MS: u32 = 200;
 pub struct ClickTimes(HashMap<u16, u32>);
 
 impl ClickTimes {
-    /// A press of the button `code` at `at` milliseconds (DirectInput's time stamp, the record's +8): a double click where
-    /// the time since the button's last press is under [`DOUBLE_CLICK_MS`] (an unsigned difference, so a clock that
-    /// wrapped round counts as long ago), the stored time then zeroed (0x0088029E) so the next press is a press;
+    /// A press of the button `code` at `at` milliseconds (DirectInput's time stamp, the record's +8): a double click
+    /// where the time since the button's last press is under [`DOUBLE_CLICK_MS`] (an unsigned difference, so a clock
+    /// that wrapped round counts as long ago), the stored time then zeroed (0x0088029E) so the next press is a press;
     /// else a press, its time stored (0x008802E7).
     pub fn press(&mut self, code: u16, at: u32) -> Trigger {
         let last = self.0.entry(code).or_default();
@@ -52,8 +52,8 @@ mod tests {
         assert_eq!(clicks.press(mouse::LEFT, T + DOUBLE_CLICK_MS), Trigger::Press);
     }
 
-    /// 0x0088029E: the double click zeroes the stored time, so a third quick press is a press again, and a fourth after it
-    /// a double click.
+    /// 0x0088029E: the double click zeroes the stored time, so a third quick press is a press again, and a fourth after
+    /// it a double click.
     #[test]
     fn the_press_after_a_double_click_is_a_press() {
         let mut clicks = ClickTimes::default();

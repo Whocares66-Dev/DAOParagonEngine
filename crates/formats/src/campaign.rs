@@ -2,9 +2,9 @@
 //! module's script variables, the campaign's tree of areas and the packages it lists. The single player campaign's is
 //! `modules\single player\singleplayer.cif`; an add-in's is its module folder's `<uid>.cif`.
 //!
-//! Sources: the game's files (the install's 49 `.cif`: the campaign's, 40 add-ins' and 8 offers', every one GFF
-//! `V4.0` of type `CIF `); DAOLib's reading (`src/dao/core/Campaign.cpp`, `Campaign.h` at daa5266, DAOLib #168); and the
-//! exe's readers, which this follows where they differ: `CCModule::LoadCampaignCif` (0x00604E30) and
+//! Sources: the game's files (the install's 49 `.cif`: the campaign's, 40 add-ins' and 8 offers', every one GFF `V4.0`
+//! of type `CIF `); DAOLib's reading (`src/dao/core/Campaign.cpp`, `Campaign.h` at daa5266, DAOLib #168); and the exe's
+//! readers, which this follows where they differ: `CCModule::LoadCampaignCif` (0x00604E30) and
 //! `ScriptVariableTable::ReadFromListField17000` (0x00704F60, DAODecomp `src/Scripting/ScriptVariableTable.cpp`).
 //!
 //! # The file
@@ -23,10 +23,10 @@
 //!
 //! `ReadFromListField17000` reads each element's kind as a byte and its value, a generic field, as the kind asks: an
 //! int's or a player's value its dword, a float's its float, a string's or a resource's its string, and an object's its
-//! dword where the value is a U32 and OBJECT_INVALID (-1) otherwise; it sets nothing for another kind. Over the 49 files
-//! (3,828 variables: 3,247 ints, 233 strings, 261 objects, 87 resources), every int's value is an S32, every string's
-//! and resource's a String, and every object's unset, so an object reads OBJECT_INVALID; no file has a float or a
-//! player. A value that is not of the type its kind reads (none in those files) is read here as the kind's zero.
+//! dword where the value is a U32 and OBJECT_INVALID (-1) otherwise; it sets nothing for another kind. Over the 49
+//! files (3,828 variables: 3,247 ints, 233 strings, 261 objects, 87 resources), every int's value is an S32, every
+//! string's and resource's a String, and every object's unset, so an object reads OBJECT_INVALID; no file has a float
+//! or a player. A value that is not of the type its kind reads (none in those files) is read here as the kind's zero.
 
 use crate::bytes::ReadError;
 use crate::gff4;

@@ -3,8 +3,8 @@
 //! order when the hero's gender changes, and answers a string by its id from the first table that holds it. The tables
 //! are read and searched by paragon-formats ([`tlk`], [`talk_tables`]).
 //!
-//! Nothing is logged here: where the tables cannot be read, [`Talks::new`] and [`Talks::set_female`] give the error back
-//! for the caller to report.
+//! Nothing is logged here: where the tables cannot be read, [`Talks::new`] and [`Talks::set_female`] give the error
+//! back for the caller to report.
 
 use daolib_sys::{Index, Strings};
 use paragon_formats::gff3::{LocString, NO_STRREF};

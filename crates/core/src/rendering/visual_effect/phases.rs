@@ -462,8 +462,8 @@ mod tests {
         (life.phase(), fade)
     }
 
-    /// `AdvancePhase` (0x007EAC30), asked from outside a clip's end, case by case: the phase it goes to from where it is,
-    /// and whether the duration's clip fades out. From unstarted it tries the cast (0x007EAC40), then 2, 3, 4
+    /// `AdvancePhase` (0x007EAC30), asked from outside a clip's end, case by case: the phase it goes to from where it
+    /// is, and whether the duration's clip fades out. From unstarted it tries the cast (0x007EAC40), then 2, 3, 4
     /// (0x007EAC54, 0x007EAC8C, 0x007EACD1); from a phase, only the later ones; from the cessation or done it is done
     /// (0x007EAD0F). Only the duration's clip left for the cessation fades (0x007EACFD).
     #[test]

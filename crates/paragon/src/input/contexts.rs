@@ -5,11 +5,12 @@
 //!   hosts as they run and applied at the next frame's start.
 //! - **The tutorial's** ([`training`]): `TrainingTutorialMode` pushed as a training session begins in explore or combat
 //!   and popped as it ends (`SetTrainingMode` 0x00692E90).
-//! - **The effects'** ([`effect_groups`]): a disabled controlled creature's two groups (0x0069F200), on the party's ask.
+//! - **The effects'** ([`effect_groups`]): a disabled controlled creature's two groups (0x0069F200), on the party's
+//!   ask.
 //! - **The cursor's** ([`cursor`]), each frame after the mode's update: what the pick found handed to core's
 //!   `update_cursor_input_context` (0x00710120 in explore and combat, 0x00694730 in the others).
-//! - **What follows a mode change outside the gate** ([`mode_changed`]): the scene camera's clip planes and its resets, at
-//!   the switch (crate::modes).
+//! - **What follows a mode change outside the gate** ([`mode_changed`]): the scene camera's clip planes and its resets,
+//!   at the switch (crate::modes).
 
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
 use crate::scripting::install_data::{InstallData, as_data};
@@ -63,10 +64,10 @@ pub struct ModeContext {
 /// published (crate::modes; the game's start is a switch from no mode): the fly camera's Enter (0x0076D4A0) and Leave
 /// (0x0076D560) set the scene camera's clip planes; leaving a movie or a cutscene asks the explore camera to reset
 /// (`RequestCameraReset` 0x006949C0, from 0x006DBE20 and the cutscene's leave: the controller's reset byte alone,
-/// [`crate::camera::CameraTarget::Reset`]); the enters of the loading mode, character creation, the dialogue, the cutscene,
-/// the death mode and the fly camera clear the camera's pull-in (`SetCollisionMode(0, true)` 0x006C2890, core's
-/// `enter_clears_pull_in`); a load of kind 3 entered from a dialogue or a cutscene re-targets the camera (0x006C59BB).
-/// Run in `StateTransition`, after the mode's enter hooks.
+/// [`crate::camera::CameraTarget::Reset`]); the enters of the loading mode, character creation, the dialogue, the
+/// cutscene, the death mode and the fly camera clear the camera's pull-in (`SetCollisionMode(0, true)` 0x006C2890,
+/// core's `enter_clears_pull_in`); a load of kind 3 entered from a dialogue or a cutscene re-targets the camera
+/// (0x006C59BB). Run in `StateTransition`, after the mode's enter hooks.
 pub fn mode_changed(
     mut switches: MessageReader<StateTransitionEvent<GameMode>>,
     interface: Res<paragon_core::gui::Interface>,
@@ -96,8 +97,8 @@ pub fn mode_changed(
     }
 }
 
-/// `SetTrainingMode` (0x00692E90): a session begun in explore or combat pushes `TrainingTutorialMode` (0x00692FBE), its end
-/// pops it (0x006930A2), as the world's training session changes ([`training_group`]).
+/// `SetTrainingMode` (0x00692E90): a session begun in explore or combat pushes `TrainingTutorialMode` (0x00692FBE), its
+/// end pops it (0x006930A2), as the world's training session changes ([`training_group`]).
 pub fn training(
     interface: Res<paragon_core::gui::Interface>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
@@ -129,9 +130,10 @@ pub fn effect_groups(world: &mut World) {
 }
 
 /// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the
-/// others), from what this frame's pick found: the camera's look latch, the drag box, the pointer over the interface, the
-/// cursor's object (a portrait's creature among them) and ground, and the aim's judgement of the pick's record. The group is
-/// the input gate's own state, set every frame. Exclusive: the group is judged over the cursor's object in the rules.
+/// others), from what this frame's pick found: the camera's look latch, the drag box, the pointer over the interface,
+/// the cursor's object (a portrait's creature among them) and ground, and the aim's judgement of the pick's record. The
+/// group is the input gate's own state, set every frame. Exclusive: the group is judged over the cursor's object in the
+/// rules.
 pub fn cursor(world: &mut World, scene: &mut SystemState<CursorScene>) {
     if !rules::has_rules(world) {
         return;
@@ -234,8 +236,8 @@ mod tests {
     /// Fixture: a training session's number.
     const SESSION: i32 = 3;
 
-    /// `SetTrainingMode` (0x00692E90): a session begun in explore pushes `TrainingTutorialMode` (0x00692FBE) and its end
-    /// pops it (0x006930A2).
+    /// `SetTrainingMode` (0x00692E90): a session begun in explore pushes `TrainingTutorialMode` (0x00692FBE) and its
+    /// end pops it (0x006930A2).
     #[test]
     fn a_training_session_pushes_the_tutorials_group_while_it_lasts() {
         let mut app = App::new();
@@ -284,10 +286,11 @@ mod tests {
         ));
     }
 
-    /// A movie's command on the groups is applied after the frame's read, at the frame's Contexts step: the key pressed in
-    /// the frame the command is applied in passes the groups as they were, and from the next frame the new groups gate it.
-    /// [`InputMapper::Dispatch` 0x0087D690 gates a frame's events against the groups as the dispatch began; the movies'
-    /// fscommands `BlockGameMessagesByDefault` 0x0051C390 and `PushContext` 0x005205A0 change them for the next]
+    /// A movie's command on the groups is applied after the frame's read, at the frame's Contexts step: the key pressed
+    /// in the frame the command is applied in passes the groups as they were, and from the next frame the new groups
+    /// gate it. [`InputMapper::Dispatch` 0x0087D690 gates a frame's events against the groups as the dispatch began;
+    /// the movies' fscommands `BlockGameMessagesByDefault` 0x0051C390 and `PushContext` 0x005205A0 change them for the
+    /// next]
     #[test]
     fn a_movies_context_command_gates_from_the_next_frame() {
         use crate::input::KeyMessage;

@@ -1,11 +1,12 @@
 //! The items' requirements: the inventory. What a holder's list does with an item that arrives, leaves or is counted
-//! (`ListItemLocation` 0x007CA5E0..0x007CAC30, `ItemLocation::Add` 0x00762240 and `Remove` 0x007619E0, `Inventory` 0x0073F600
-//! and its `RemoveByTag` 0x00740430, `MoveItemTo` 0x00762990), who is told (`RaiseInventoryAddedEvent` 0x00763100; what the
-//! party's `OnItemAdded` 0x006313A0 and `OnItemRemoved` 0x00631470 do is the party's tree's), what a script reads and does through the inventory's commands
-//! (`CountItemsByTag` 0x00666210, `MoveItem` 0x00665EF0, `SetMaxInventorySize` 0x0066C340, `StorePartyInventory` 0x00665CF0 and
-//! the rest), and the purse (`Money` 0x007C9F50..0x007CA240). The mechanisms are the files beside: `list`, `removal`, `events`,
-//! `script`, `storing` and `purse`. A copper arriving in a party member's inventory, a recipe item and the way alike entries
-//! merge are loot.rs's.
+//! (`ListItemLocation` 0x007CA5E0..0x007CAC30, `ItemLocation::Add` 0x00762240 and `Remove` 0x007619E0, `Inventory`
+//! 0x0073F600 and its `RemoveByTag` 0x00740430, `MoveItemTo` 0x00762990), who is told (`RaiseInventoryAddedEvent`
+//! 0x00763100; what the party's `OnItemAdded` 0x006313A0 and `OnItemRemoved` 0x00631470 do is the party's tree's), what
+//! a script reads and does through the inventory's commands (`CountItemsByTag` 0x00666210, `MoveItem` 0x00665EF0,
+//! `SetMaxInventorySize` 0x0066C340, `StorePartyInventory` 0x00665CF0 and the rest), and the purse (`Money`
+//! 0x007C9F50..0x007CA240). The mechanisms are the files beside: `list`, `removal`, `events`, `script`, `storing` and
+//! `purse`. A copper arriving in a party member's inventory, a recipe item and the way alike entries merge are
+//! loot.rs's.
 
 use super::*;
 use crate::game::data_arrays::{Int, Object};

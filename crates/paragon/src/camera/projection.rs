@@ -1,23 +1,24 @@
-//! The area camera's projection as the game builds it, the pixel-aspect factor, and the cursor's pick as the segment the
-//! game casts (`Renderer::PerspectiveCamera`, DAOLib's read of the renderer's cameras).
+//! The area camera's projection as the game builds it, the pixel-aspect factor, and the cursor's pick as the segment
+//! the game casts (`Renderer::PerspectiveCamera`, DAOLib's read of the renderer's cameras).
 //!
 //! - **The projection** (`BuildProjection` 0x00A25AD0, the builder 0x004D3A60): the stored field of view is the whole
 //!   vertical angle; with `c = 1 / tan(fov / 2)`, m00 = c / (aspect x factor), m11 = c, m22 = far / (near - far), m23 =
-//!   near x far / (near - far), m32 = -1: right-handed, looking down -Z, depth 0 at the near plane and 1 at the far one.
-//!   Bevy builds its own from the camera's `PerspectiveProjection` (the same angle and aspect; reversed depth and no far
-//!   plane, which the picture does not show); the tests hold the game's matrix to check the pick against.
+//!   near x far / (near - far), m32 = -1: right-handed, looking down -Z, depth 0 at the near plane and 1 at the far
+//!   one. Bevy builds its own from the camera's `PerspectiveProjection` (the same angle and aspect; reversed depth and
+//!   no far plane, which the picture does not show); the tests hold the game's matrix to check the pick against.
 //! - **The pixel-aspect factor** (`GetAspectCorrection` 0x00A25AA0, the driver's +0x7368, set by
-//!   `UpdateAspectCorrection` 0x0086A500): multiplies the aspect only, never the angle, in the projection (0x00A25AF7), the
-//!   frustum corners (0x00A25D77) and the screen ray (0x00A263C5); the area's camera only (the portraits' and the
-//!   paperdoll's have it off). 1.0 in a window and at the native mode; (display w/h) / (back buffer w/h) in a fullscreen
-//!   mode the display stretches, when that is over 5 per cent from 1 and `DisableAspectRatioCorrection` is 0. Paragon has no
-//!   stretched fullscreen, so [`PixelAspect`] is 1.0 and the camera's projection is Bevy's own; the factor is applied
-//!   where Paragon casts the game's pick, and the tree culler (which reads the plain aspect, 0x00A24404) needs none.
-//! - **The pick is a segment** (`SceneCamera::ScreenPointToRay` 0x00537870, thunk of `UnprojectScreenPoint` 0x00A262D0): a pixel to `nx = 2x / w - 1`, `ny = 1 - 2y / h`, the
-//!   near point at `(nx, ny)` scaled by `d tan(fov / 2)` (x also by the aspect and the factor) at `d` = the near plane,
-//!   z = -d, and the far one likewise at the far plane, each through the camera's world matrix. A near or far of exactly 0
-//!   is replaced by 0.1 (0x00A2635B-0x00A26395). The area's near and far are 0.15 and 4000 (render-30), so nothing
-//!   beyond 4000 m is met.
+//!   `UpdateAspectCorrection` 0x0086A500): multiplies the aspect only, never the angle, in the projection (0x00A25AF7),
+//!   the frustum corners (0x00A25D77) and the screen ray (0x00A263C5); the area's camera only (the portraits' and the
+//!   paperdoll's have it off). 1.0 in a window and at the native mode; (display w/h) / (back buffer w/h) in a
+//!   fullscreen mode the display stretches, when that is over 5 per cent from 1 and `DisableAspectRatioCorrection`
+//!   is 0. Paragon has no stretched fullscreen, so [`PixelAspect`] is 1.0 and the camera's projection is Bevy's own;
+//!   the factor is applied where Paragon casts the game's pick, and the tree culler (which reads the plain aspect,
+//!   0x00A24404) needs none.
+//! - **The pick is a segment** (`SceneCamera::ScreenPointToRay` 0x00537870, thunk of `UnprojectScreenPoint`
+//!   0x00A262D0): a pixel to `nx = 2x / w - 1`, `ny = 1 - 2y / h`, the near point at `(nx, ny)` scaled by `d tan(fov /
+//!   2)` (x also by the aspect and the factor) at `d` = the near plane, z = -d, and the far one likewise at the far
+//!   plane, each through the camera's world matrix. A near or far of exactly 0 is replaced by 0.1
+//!   (0x00A2635B-0x00A26395). The area's near and far are 0.15 and 4000 (render-30), so nothing beyond 4000 m is met.
 
 use bevy::prelude::*;
 use paragon_core::camera::{AREA_NEAR, NDC_HALF};
@@ -29,9 +30,9 @@ use paragon_core::rendering::scene_camera::plane;
 /// camera's on-screen test reads too.
 pub const AREA_FAR: f32 = 4000.0;
 
-/// The scene camera's near and far planes now: the area's ([`AREA_NEAR`], [`AREA_FAR`]) until the fly camera mode is entered, its own
-/// while it lasts, and 0.25 and 4000 after it (`GameModeFlyCam::Enter` 0x0076D4A0, `Leave` 0x0076D560). The camera's projection and
-/// the cursor's pick both read it ([`apply_clip`], [`cursor_segment`]).
+/// The scene camera's near and far planes now: the area's ([`AREA_NEAR`], [`AREA_FAR`]) until the fly camera mode is
+/// entered, its own while it lasts, and 0.25 and 4000 after it (`GameModeFlyCam::Enter` 0x0076D4A0, `Leave`
+/// 0x0076D560). The camera's projection and the cursor's pick both read it ([`apply_clip`], [`cursor_segment`]).
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct SceneClip {
     pub near: f32,
@@ -47,7 +48,8 @@ impl Default for SceneClip {
     }
 }
 
-/// The scene camera's projection takes the clip planes the mode switches set (0x0076D560's call through the camera's slot 0x18).
+/// The scene camera's projection takes the clip planes the mode switches set (0x0076D560's call through the camera's
+/// slot 0x18).
 pub fn apply_clip(
     clip: Res<SceneClip>,
     mut cameras: Query<&mut Projection, With<crate::render::render_path::PathCamera>>,
@@ -63,18 +65,19 @@ pub fn apply_clip(
     }
 }
 
-/// The scene camera's float +0x138 (`ICameraInternal::SetFloat138` 0x00465690, read back by `GetFloat138` 0x004656A0): 0 from
-/// the camera's constructor (0x00465E71), then what `CClientExoApp::FrameUpdate` (0x005D7560) gives it each frame
-/// ([`frame_update_split_blend`]). The sun's shadow maps read it (`ShadowMaps::UpdateSplits` 0x00453740, render/shadow.rs).
+/// The scene camera's float +0x138 (`ICameraInternal::SetFloat138` 0x00465690, read back by `GetFloat138` 0x004656A0):
+/// 0 from the camera's constructor (0x00465E71), then what `CClientExoApp::FrameUpdate` (0x005D7560) gives it each
+/// frame ([`frame_update_split_blend`]). The sun's shadow maps read it (`ShadowMaps::UpdateSplits` 0x00453740,
+/// render/shadow.rs).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct SplitBlend(pub f32);
 
-/// The part of `CClientExoApp::FrameUpdate` (0x005D7560) at 0x005D7729 to 0x005D776A, after the camera has its pose: the
-/// scene camera's float is 0 in a cutscene or a conversation, 1 less the rig's eased zoom while the rig holds an orbit, and
-/// left as it is otherwise (`paragon_core::rendering::scene_camera::frame_update_split_blend`). The rig holds an orbit while the explore
-/// controller runs: `ApplyOrbit` (0x0076EFA0) starts it in the controller's update, which only explore and combat call
-/// (`GameModeExplore::UpdateCamera` 0x0070B6C0), and every switch of mode clears the rig's behaviours
-/// (`GameModeController::SwitchMode` 0x00641D30, its call of `ClearBehaviours` at 0x00641E7E).
+/// The part of `CClientExoApp::FrameUpdate` (0x005D7560) at 0x005D7729 to 0x005D776A, after the camera has its pose:
+/// the scene camera's float is 0 in a cutscene or a conversation, 1 less the rig's eased zoom while the rig holds an
+/// orbit, and left as it is otherwise (`paragon_core::rendering::scene_camera::frame_update_split_blend`). The rig
+/// holds an orbit while the explore controller runs: `ApplyOrbit` (0x0076EFA0) starts it in the controller's update,
+/// which only explore and combat call (`GameModeExplore::UpdateCamera` 0x0070B6C0), and every switch of mode clears the
+/// rig's behaviours (`GameModeController::SwitchMode` 0x00641D30, its call of `ClearBehaviours` at 0x00641E7E).
 pub fn frame_update_split_blend(
     game: Res<super::GameCamera>,
     mode: Res<State<paragon_core::gui::GameMode>>,
@@ -89,8 +92,8 @@ pub fn frame_update_split_blend(
     }
 }
 
-/// The pixel-aspect factor of the area's camera (`D3DGraphicsDriver` +0x7368): 1.0 unless a stretched fullscreen mode sets it
-/// ([`pixel_aspect`]).
+/// The pixel-aspect factor of the area's camera (`D3DGraphicsDriver` +0x7368): 1.0 unless a stretched fullscreen mode
+/// sets it ([`pixel_aspect`]).
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct PixelAspect(pub f32);
 
@@ -127,9 +130,9 @@ fn camera_space(fov: f32, aspect: f32, factor: f32, near: f32, far: f32, ndc: Ve
 }
 
 /// The segment the game casts for the cursor at `at` (the window's logical pixels): `UnprojectScreenPoint` (0x00A262D0)
-/// on the camera as it stands, from its near plane to its far one ([`SceneClip`]). The angle and the aspect are the projection's
-/// own (Bevy's matrix, the angle and the aspect it was built from), so the camera's viewport (a pillarbox's) is the
-/// aspect's.
+/// on the camera as it stands, from its near plane to its far one ([`SceneClip`]). The angle and the aspect are the
+/// projection's own (Bevy's matrix, the angle and the aspect it was built from), so the camera's viewport (a
+/// pillarbox's) is the aspect's.
 pub fn cursor_segment(
     camera: &Camera,
     eye: &GlobalTransform,
@@ -153,11 +156,11 @@ pub fn cursor_segment(
     })
 }
 
-/// The camera's projection (`ICameraInternal::ProjectToScreen` 0x00465BB0): the picture's pixel of a point in Bevy's space,
-/// y down, the viewport's offset not added, and whether it is in front (clip z at or past the near plane, never behind the
-/// camera; Bevy's reversed depth puts that at 0 < z <= 1). It does not say whether the pixel is inside the picture. `size`
-/// is the picture's size in pixels. None only where the point has no projection at all (Bevy's NaN), not for a point behind
-/// the camera, whose pixel is still given.
+/// The camera's projection (`ICameraInternal::ProjectToScreen` 0x00465BB0): the picture's pixel of a point in Bevy's
+/// space, y down, the viewport's offset not added, and whether it is in front (clip z at or past the near plane, never
+/// behind the camera; Bevy's reversed depth puts that at 0 < z <= 1). It does not say whether the pixel is inside the
+/// picture. `size` is the picture's size in pixels. None only where the point has no projection at all (Bevy's NaN),
+/// not for a point behind the camera, whose pixel is still given.
 pub(crate) fn project_to_screen(camera: &Camera, eye: &GlobalTransform, size: Vec2, at: Vec3) -> Option<(Vec2, bool)> {
     let ndc = camera.world_to_ndc(eye, at)?;
     // x = (ndc.x * 0.5 + 0.5) * width, y = (0.5 - ndc.y * 0.5) * height (the viewport's slots 0x14 and 0x18).
@@ -165,18 +168,19 @@ pub(crate) fn project_to_screen(camera: &Camera, eye: &GlobalTransform, size: Ve
         (ndc.x * NDC_HALF + NDC_HALF) * size.x,
         (NDC_HALF - ndc.y * NDC_HALF) * size.y,
     );
-    // 0x0063C0A0: onScreen is z >= 0 in the game's depth (0 at the near plane, no upper bound: a point past
-    // the far plane counts), tested on the clip z before the divide by w (FLDZ / FCOMP at 0x00465C5A, the divide at
-    // 0x00465C79), so a point behind the camera is never in front. Bevy's depth is reversed and infinite, near / distance:
-    // 1 at the near plane, toward 0 far off and negative behind, so that is 0 < z <= 1.
+    // 0x0063C0A0: onScreen is z >= 0 in the game's depth (0 at the near plane, no upper bound: a point past the far
+    // plane counts), tested on the clip z before the divide by w (FLDZ / FCOMP at 0x00465C5A, the divide at
+    // 0x00465C79), so a point behind the camera is never in front. Bevy's depth is reversed and infinite, near /
+    // distance: 1 at the near plane, toward 0 far off and negative behind, so that is 0 < z <= 1.
     Some((px, ndc.z > 0.0 && ndc.z <= 1.0))
 }
 
 /// `World::IsObjectOnScreen` (0x007C4D20) for the host's own camera: the point `at` in Bevy's space (the object's place
 /// +0x120, with the caller's offset added where it gives one, 0x007C4D61) is in front ([`project_to_screen`], the flag
-/// tested at 0x007C4DD2) and its whole pixel (`ProjectToScreenInt` 0x00465700 truncates each axis toward zero) inside the
-/// client rectangle of `size` from (0, 0), `margin` pixels in from each side (`Rect::ContainsPointWithMargin` 0x0070A9B0 at
-/// 0x007C4E04). The explore camera's own asks go through core's `View::on_screen`, the same rule on its own frame.
+/// tested at 0x007C4DD2) and its whole pixel (`ProjectToScreenInt` 0x00465700 truncates each axis toward zero) inside
+/// the client rectangle of `size` from (0, 0), `margin` pixels in from each side (`Rect::ContainsPointWithMargin`
+/// 0x0070A9B0 at 0x007C4E04). The explore camera's own asks go through core's `View::on_screen`, the same rule on its
+/// own frame.
 ///
 /// Left: the null-object check (0x007C4D31), since every caller here holds the place it asks about.
 pub(crate) fn is_object_on_screen(
@@ -262,8 +266,8 @@ mod tests {
         app.world().resource::<SplitBlend>().0
     }
 
-    /// `FrameUpdate` (0x005D774C): while the explore camera orbits, the scene camera's float is 1 less the rig's eased zoom
-    /// (+0x24, 0 tactical to 1 close), in explore and in combat: 1 in the tactical view, 0 in the close one.
+    /// `FrameUpdate` (0x005D774C): while the explore camera orbits, the scene camera's float is 1 less the rig's eased
+    /// zoom (+0x24, 0 tactical to 1 close), in explore and in combat: 1 in the tactical view, 0 in the close one.
     /// `ICameraInternal::SetFloat138` (0x00465690): the camera's float +0x138 takes the value given exactly, between
     /// the ends as well, with no rounding or clamp; each set replaces the last, whether larger or smaller, and nothing
     /// of an earlier value is kept.
@@ -306,9 +310,9 @@ mod tests {
         }
     }
 
-    /// `FrameUpdate` (0x005D774A): with no orbit on the rig, outside a cutscene and a conversation, the camera's slot 0x24 is
-    /// not called and the float stays what the last call left. A mode the explore controller does not run in has no orbit
-    /// (`SwitchMode` 0x00641E7E clears the rig's behaviours), nor has the free camera.
+    /// `FrameUpdate` (0x005D774A): with no orbit on the rig, outside a cutscene and a conversation, the camera's slot
+    /// 0x24 is not called and the float stays what the last call left. A mode the explore controller does not run in
+    /// has no orbit (`SwitchMode` 0x00641E7E clears the rig's behaviours), nor has the free camera.
     #[test]
     fn the_camera_keeps_its_float_with_no_orbit() {
         use paragon_core::gui::GameMode;
@@ -333,7 +337,8 @@ mod tests {
         far: BUILT_FAR,
     };
 
-    /// Fixture: [`screen_camera`] with a target of [`SCREEN`] pixels at a scale of 1, so a pixel has a place in its viewport.
+    /// Fixture: [`screen_camera`] with a target of [`SCREEN`] pixels at a scale of 1, so a pixel has a place in its
+    /// viewport.
     fn pick_camera() -> (Camera, GlobalTransform) {
         let (mut camera, eye) = screen_camera();
         camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
@@ -359,8 +364,8 @@ mod tests {
         (SCREEN_FOV * 0.5).tan()
     }
 
-    /// `UnprojectScreenPoint` (0x00A2632C to 0x00A26355): the pixel's x is 2 * (x / width - 0.5), so the viewport's left
-    /// edge is -1, its centre 0 and its right edge 1, times the point's half width.
+    /// `UnprojectScreenPoint` (0x00A2632C to 0x00A26355): the pixel's x is 2 * (x / width - 0.5), so the viewport's
+    /// left edge is -1, its centre 0 and its right edge 1, times the point's half width.
     #[test]
     fn unproject_maps_the_pixels_x_across_the_width_to_minus_one_to_one() {
         let wide = BUILT_NEAR * pick_half() * SCREEN.x / SCREEN.y;
@@ -385,8 +390,8 @@ mod tests {
         assert!((y(450.0) + high * 0.5).abs() < 1e-5);
     }
 
-    /// `UnprojectScreenPoint` (FCHS at 0x00A263F0 and 0x00A26463): in the camera's space the near point's z is minus the
-    /// near distance and the far point's minus the far one, whatever the pixel.
+    /// `UnprojectScreenPoint` (FCHS at 0x00A263F0 and 0x00A26463): in the camera's space the near point's z is minus
+    /// the near distance and the far point's minus the far one, whatever the pixel.
     #[test]
     fn unproject_puts_the_points_at_minus_the_near_and_minus_the_far() {
         for pixel in [Vec2::new(400.0, 300.0), Vec2::new(0.0, 0.0), Vec2::new(650.0, 420.0)] {
@@ -412,11 +417,11 @@ mod tests {
         assert_eq!(stretched.to.y, top.to.y);
     }
 
-    /// `UnprojectScreenPoint` (0x00A263C5 to 0x00A263E7, 0x00A26438 to 0x00A2645A): a point's x is the pixel's x times the
-    /// distance times the tangent, times the aspect (+0x144) and the aspect-correction factor (`GetAspectCorrection`
-    /// 0x00A25AA0): the factor widens x and touches neither y nor z. `GetAspectCorrection` (JZ at 0x00A25AA8, FLD1 at
-    /// 0x00A25AC3): a camera with the flag clear has a factor of exactly 1, so its projection is that of its aspect alone,
-    /// whatever the driver holds (the factor 1.0 here).
+    /// `UnprojectScreenPoint` (0x00A263C5 to 0x00A263E7, 0x00A26438 to 0x00A2645A): a point's x is the pixel's x times
+    /// the distance times the tangent, times the aspect (+0x144) and the aspect-correction factor
+    /// (`GetAspectCorrection` 0x00A25AA0): the factor widens x and touches neither y nor z. `GetAspectCorrection` (JZ
+    /// at 0x00A25AA8, FLD1 at 0x00A25AC3): a camera with the flag clear has a factor of exactly 1, so its projection is
+    /// that of its aspect alone, whatever the driver holds (the factor 1.0 here).
     #[test]
     fn unproject_scales_x_by_the_aspect_and_the_correction_factor() {
         let aspect = SCREEN.x / SCREEN.y;
@@ -462,8 +467,8 @@ mod tests {
         assert!(close(centre.to, Vec3::new(0.0, 0.0, -BUILT_FAR)));
     }
 
-    /// `SceneCamera::ScreenPointToRay` (0x00537870) casts between the planes the camera holds now: a new far moves only the
-    /// far point, a new near only the near one.
+    /// `SceneCamera::ScreenPointToRay` (0x00537870) casts between the planes the camera holds now: a new far moves only
+    /// the far point, a new near only the near one.
     #[test]
     fn screen_point_to_ray_casts_between_the_planes_stored_now() {
         let pixel = Vec2::new(650.0, 120.0);
@@ -490,8 +495,8 @@ mod tests {
         assert_eq!(near.from.z, -2.0);
     }
 
-    /// `UnprojectScreenPoint` (0x00A26359 to 0x00A26395, the float at 0x00AE7BD8): a near distance of exactly 0 is 0.1 and
-    /// so is a far one of exactly 0, each on its own; any other distance is the one stored.
+    /// `UnprojectScreenPoint` (0x00A26359 to 0x00A26395, the float at 0x00AE7BD8): a near distance of exactly 0 is 0.1
+    /// and so is a far one of exactly 0, each on its own; any other distance is the one stored.
     #[test]
     fn unproject_takes_a_zero_plane_as_a_tenth() {
         let top = Vec2::new(400.0, 0.0);
@@ -509,8 +514,9 @@ mod tests {
         assert_eq!((small.from.z, small.to.z), (-0.01, -0.05));
     }
 
-    /// `UnprojectScreenPoint` (0x00A26468 to 0x00A264B3, 0x00A264B6 to 0x00A2650E): each point leaves as a position (w 1)
-    /// through the camera's world matrix (+0xC0, `MultiplyVector4` 0x004D3730), its rotation and its translation both.
+    /// `UnprojectScreenPoint` (0x00A26468 to 0x00A264B3, 0x00A264B6 to 0x00A2650E): each point leaves as a position
+    /// (w 1) through the camera's world matrix (+0xC0, `MultiplyVector4` 0x004D3730), its rotation and its translation
+    /// both.
     #[test]
     fn unproject_gives_both_points_in_the_world() {
         let (camera, _) = pick_camera();
@@ -534,9 +540,9 @@ mod tests {
         assert!(close(centre.from, at + Vec3::new(-BUILT_NEAR, 0.0, 0.0)));
     }
 
-    /// `UnprojectScreenPoint`: the far point is the near one scaled from the eye by far over near (the same pixel pair and
-    /// tangent times each distance, 0x00A263B7 and 0x00A26419), so the segment lies on the pixel's ray from the eye; the
-    /// centre pixel's is the camera's forward axis.
+    /// `UnprojectScreenPoint`: the far point is the near one scaled from the eye by far over near (the same pixel pair
+    /// and tangent times each distance, 0x00A263B7 and 0x00A26419), so the segment lies on the pixel's ray from the
+    /// eye; the centre pixel's is the camera's forward axis.
     #[test]
     fn unproject_casts_along_the_pixels_ray_from_the_eye() {
         for pixel in [Vec2::new(0.0, 0.0), Vec2::new(650.0, 120.0), Vec2::new(90.0, 555.0)] {
@@ -575,8 +581,8 @@ mod tests {
     /// Fixture: no margins, as most of the exe's callers ask.
     const NO_MARGIN: [f32; 2] = [0.0; 2];
 
-    /// Fixture: Bevy's camera as the game's is set up (reversed, infinite, the area's near plane), at the origin looking
-    /// down -z, y up.
+    /// Fixture: Bevy's camera as the game's is set up (reversed, infinite, the area's near plane), at the origin
+    /// looking down -z, y up.
     fn screen_camera() -> (Camera, GlobalTransform) {
         let mut camera = Camera::default();
         #[allow(deprecated)] // Bevy's own camera projection: reversed, infinite.
@@ -600,9 +606,9 @@ mod tests {
         is_object_on_screen(&camera, &eye, SCREEN, at, margin)
     }
 
-    /// `IsObjectOnScreen` (0x007C4D20): with no offset the point tested is the place itself (JZ at 0x007C4D57), so a place
-    /// just below the client is off it; with an offset it is the place plus the offset (ADDPS at 0x007C4D61), so the same
-    /// place with a metre up added is on.
+    /// `IsObjectOnScreen` (0x007C4D20): with no offset the point tested is the place itself (JZ at 0x007C4D57), so a
+    /// place just below the client is off it; with an offset it is the place plus the offset (ADDPS at 0x007C4D61), so
+    /// the same place with a metre up added is on.
     #[test]
     fn is_object_on_screen_tests_the_place_itself() {
         let place = at_pixel(Vec2::new(400.0, 600.25), 10.0);
@@ -610,8 +616,9 @@ mod tests {
         assert!(seen(place + Vec3::Y, NO_MARGIN));
     }
 
-    /// 0x007C4D20: a point behind the camera is never on the screen, though its mirrored pixel is inside the client (the
-    /// in-front flag is the clip z before the divide, `ProjectToScreen` 0x00465C5A; clear, it returns false at 0x007C4DD2).
+    /// 0x007C4D20: a point behind the camera is never on the screen, though its mirrored pixel is inside the client
+    /// (the in-front flag is the clip z before the divide, `ProjectToScreen` 0x00465C5A; clear, it returns false at
+    /// 0x007C4DD2).
     #[test]
     fn is_object_on_screen_is_false_behind_the_camera() {
         let ahead = at_pixel(Vec2::new(300.0, 200.0), 5.0);
@@ -628,15 +635,15 @@ mod tests {
         assert!(!seen(Vec3::new(0.0, 0.0, -AREA_NEAR / 2.0), NO_MARGIN));
     }
 
-    /// 0x007C4D20: no far bound (the flag at 0x00465C5A has none): a point past the far plane whose pixel is inside is on
-    /// the screen.
+    /// 0x007C4D20: no far bound (the flag at 0x00465C5A has none): a point past the far plane whose pixel is inside is
+    /// on the screen.
     #[test]
     fn is_object_on_screen_has_no_far_bound() {
         assert!(seen(at_pixel(Vec2::new(400.0, 300.0), AREA_FAR * 10.0), NO_MARGIN));
     }
 
-    /// 0x007C4D20: the pixel is truncated toward zero (`ProjectToScreenInt` 0x00465700, `_ftol2_sse` 0x008E34F0): a quarter
-    /// pixel left of or above the client is pixel 0 and on it; a pixel and a quarter off is not.
+    /// 0x007C4D20: the pixel is truncated toward zero (`ProjectToScreenInt` 0x00465700, `_ftol2_sse` 0x008E34F0): a
+    /// quarter pixel left of or above the client is pixel 0 and on it; a pixel and a quarter off is not.
     #[test]
     fn is_object_on_screen_truncates_the_pixel_toward_zero() {
         assert!(seen(at_pixel(Vec2::new(-0.25, 300.0), 10.0), NO_MARGIN));
@@ -645,8 +652,8 @@ mod tests {
         assert!(!seen(at_pixel(Vec2::new(400.0, -1.25), 10.0), NO_MARGIN));
     }
 
-    /// 0x007C4D20 (`Rect::ContainsPointWithMargin` 0x0070A9B0 at 0x007C4E04, on the client from (0, 0)): the whole pixel
-    /// from the margin on, up to short of the size less it, each axis with its own margin, y down from the top.
+    /// 0x007C4D20 (`Rect::ContainsPointWithMargin` 0x0070A9B0 at 0x007C4E04, on the client from (0, 0)): the whole
+    /// pixel from the margin on, up to short of the size less it, each axis with its own margin, y down from the top.
     #[test]
     fn is_object_on_screen_keeps_the_margins_off_each_side() {
         let margin = [10.0, 20.0];
@@ -696,8 +703,8 @@ mod tests {
         }
     }
 
-    /// 0x00465674 (MOV byte [ECX+0x30], 1): every call marks the projection dirty, so the camera is rebuilt with the planes
-    /// set, from the area's at the start, and again on a call with the same planes as the last.
+    /// 0x00465674 (MOV byte [ECX+0x30], 1): every call marks the projection dirty, so the camera is rebuilt with the
+    /// planes set, from the area's at the start, and again on a call with the same planes as the last.
     #[test]
     fn set_near_far_marks_the_projection_to_be_rebuilt() {
         let (mut app, camera) = clip_app();
@@ -719,8 +726,8 @@ mod tests {
     }
 
     /// 0x00465750 is a load and a return: reading the near plane (`ICameraInternal::GetNear`, FLD [ECX+0x130], through
-    /// `SceneClip`) does not mark the projection dirty (+0x30), so a projection changed since is not rebuilt, and the far
-    /// plane stays as set.
+    /// `SceneClip`) does not mark the projection dirty (+0x30), so a projection changed since is not rebuilt, and the
+    /// far plane stays as set.
     #[test]
     fn get_near_changes_nothing() {
         let (mut app, camera) = clip_app();
@@ -742,8 +749,8 @@ mod tests {
     }
 
     /// `SceneCamera::SetNearFar` (0x00537780) forwards both planes to the inner camera's `SetNearFar` (slot +0x18,
-    /// 0x00465670) in order, near first, far second (0x00537783-0x00537797), neither clamped nor swapped, even a near past
-    /// the far: the planes read back and the camera's projection are exactly those passed.
+    /// 0x00465670) in order, near first, far second (0x00537783-0x00537797), neither clamped nor swapped, even a near
+    /// past the far: the planes read back and the camera's projection are exactly those passed.
     #[test]
     fn scene_camera_set_near_far_forwards_both_planes_in_order() {
         let (mut app, camera) = clip_app();
@@ -778,7 +785,8 @@ mod tests {
         }
     }
 
-    /// `ICameraInternal::GetProjectionMatrix` (0x00465AA0) through the scene camera: the matrix its projection gives now.
+    /// `ICameraInternal::GetProjectionMatrix` (0x00465AA0) through the scene camera: the matrix its projection gives
+    /// now.
     fn get_projection_matrix(app: &App, camera: Entity) -> Mat4 {
         let projection = app
             .world()
@@ -794,8 +802,8 @@ mod tests {
     }
 
     /// 0x00465AAC to 0x00465ABC: a projection marked dirty by `SetNearFar` (0x00465670) is rebuilt through the camera's
-    /// slot +0xA0 before it is read, so the matrix read after new planes is that of the new planes: the near plane set is
-    /// the one at the near depth (Bevy's reversed depth: 1), and the one before it no longer is.
+    /// slot +0xA0 before it is read, so the matrix read after new planes is that of the new planes: the near plane set
+    /// is the one at the near depth (Bevy's reversed depth: 1), and the one before it no longer is.
     #[test]
     fn get_projection_matrix_rebuilds_a_dirty_projection_from_the_planes_set() {
         let (mut app, camera) = clip_app();
@@ -811,9 +819,9 @@ mod tests {
         assert_ne!(first, second);
     }
 
-    /// 0x00465ABC and the JZ at 0x00465AB0: the dirty flag is cleared by the rebuild, so later reads with no set between
-    /// do not rebuild: a projection changed since stays as it is, not rebuilt from the planes stored, and every read gives the same
-    /// matrix.
+    /// 0x00465ABC and the JZ at 0x00465AB0: the dirty flag is cleared by the rebuild, so later reads with no set
+    /// between do not rebuild: a projection changed since stays as it is, not rebuilt from the planes stored, and every
+    /// read gives the same matrix.
     #[test]
     fn get_projection_matrix_does_not_rebuild_a_clean_projection() {
         let (mut app, camera) = clip_app();
@@ -832,8 +840,8 @@ mod tests {
         assert_eq!(planes(&app, camera).0, 3.0);
     }
 
-    /// `CastCursorRay` 0x0070B590: the ray's origin is the pixel's near point (the slot +0x44's first output, pushed as the
-    /// origin at 0x0070B66E) and its direction the far point less the near one made unit (SUBPS at 0x0070B64C,
+    /// `CastCursorRay` 0x0070B590: the ray's origin is the pixel's near point (the slot +0x44's first output, pushed as
+    /// the origin at 0x0070B66E) and its direction the far point less the near one made unit (SUBPS at 0x0070B64C,
     /// `Vector3::Normalized` 0x00451A30): the far point's distance is not kept.
     #[test]
     fn cast_cursor_ray_0x0070b590_starts_at_the_near_point_along_the_unit_direction_to_the_far() {

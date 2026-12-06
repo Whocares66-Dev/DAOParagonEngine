@@ -6,8 +6,8 @@ use daolib_sys::Index;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Where a picture is: which atlas, and its rectangle in it as fractions (left, top, width, height; `OffsetAndScale`, which
-/// the reader 0x00526E80 keeps with the sheet's index; it never reads `OriginalImageSize`).
+/// Where a picture is: which atlas, and its rectangle in it as fractions (left, top, width, height; `OffsetAndScale`,
+/// which the reader 0x00526E80 keeps with the sheet's index; it never reads `OriginalImageSize`).
 #[derive(Clone, Debug)]
 struct Entry {
     atlas: String,
@@ -24,24 +24,26 @@ pub struct Atlases {
     registered: Option<Arc<std::sync::Mutex<HashMap<String, Image>>>>,
 }
 
-/// The reader of the atlases' sheets (`ScaleformAtlasReader`): the atlas a picture is on, and every picture read so far.
+/// The reader of the atlases' sheets (`ScaleformAtlasReader`): the atlas a picture is on, and every picture read so
+/// far.
 #[derive(Default)]
 pub struct AtlasReader {
-    /// The last `AtlasTexture` read, of any sheet before (the engine keeps the picture's index into the atlases' list, the
-    /// list's length less one; empty, index -1, before any).
+    /// The last `AtlasTexture` read, of any sheet before (the engine keeps the picture's index into the atlases' list,
+    /// the list's length less one; empty, index -1, before any).
     atlas: String,
     entries: HashMap<String, Entry>,
 }
 
 impl AtlasReader {
-    /// A sheet's text: [`AtlasReader::start_element`] for each element that opens, its attributes decoded as the XML parser
-    /// gives them.
+    /// A sheet's text: [`AtlasReader::start_element`] for each element that opens, its attributes decoded as the XML
+    /// parser gives them.
     pub fn read_sheet(&mut self, text: &str) {
         for tag in text.split('<').skip(1) {
             if tag.starts_with(['/', '?', '!']) {
                 continue;
             }
-            // The tag ends at the first `>` outside a quoted value: [`attributes`] stops there, a `>` inside a value stays.
+            // The tag ends at the first `>` outside a quoted value: [`attributes`] stops there, a `>` inside a value
+            // stays.
             let end = tag
                 .find(|c: char| c.is_whitespace() || c == '/' || c == '>')
                 .unwrap_or(tag.len());
@@ -49,14 +51,14 @@ impl AtlasReader {
         }
     }
 
-    /// `ScaleformAtlasReader::StartElement` 0x00526E80. `AtlasTexture` makes its `Name` the atlas the pictures after it are
-    /// on. `SourceTexture` files its `Name` with that atlas and its `OffsetAndScale`, four numbers set to 0 (0x00526F8A) and
-    /// then each extracted by the wide stream's `>> float` (0x00454300, called four times from 0x00526FDA); a failed
-    /// extraction sets the stream's failbit, so it and every extraction after it leave their 0 in place; the first filed
-    /// under a name stays (the insert
-    /// 0x00526830 returns the existing node on an equal key, 0x00526DAC). An attribute missing is empty
-    /// (`StringMap::FindOrDefault` 0x00680000), so a picture with no name is filed under "". Any other element is
-    /// nothing. The names are matched exactly; the atlas is kept lower case, the case Paragon reads its file by.
+    /// `ScaleformAtlasReader::StartElement` 0x00526E80. `AtlasTexture` makes its `Name` the atlas the pictures after it
+    /// are on. `SourceTexture` files its `Name` with that atlas and its `OffsetAndScale`, four numbers set to 0
+    /// (0x00526F8A) and then each extracted by the wide stream's `>> float` (0x00454300, called four times from
+    /// 0x00526FDA); a failed extraction sets the stream's failbit, so it and every extraction after it leave their 0 in
+    /// place; the first filed under a name stays (the insert 0x00526830 returns the existing node on an equal key,
+    /// 0x00526DAC). An attribute missing is empty (`StringMap::FindOrDefault` 0x00680000), so a picture with no name is
+    /// filed under "". Any other element is nothing. The names are matched exactly; the atlas is kept lower case, the
+    /// case Paragon reads its file by.
     pub fn start_element(&mut self, element: &str, attributes: &HashMap<String, String>) {
         let get = |key: &str| attributes.get(key).map_or("", String::as_str);
         match element {
@@ -132,9 +134,9 @@ fn decode(value: &str) -> String {
     out
 }
 
-/// Four numbers as `ScaleformAtlasReader::StartElement` 0x00526E80 reads them, a wide string stream's `>> float` four times
-/// into zeros (0x00526F8A): each skips white space and reads a sign, digits, a point, digits, an exponent; one that reads no
-/// digit, or an exponent with no digit, fails and leaves its number, and every one after it, 0.
+/// Four numbers as `ScaleformAtlasReader::StartElement` 0x00526E80 reads them, a wide string stream's `>> float` four
+/// times into zeros (0x00526F8A): each skips white space and reads a sign, digits, a point, digits, an exponent; one
+/// that reads no digit, or an exponent with no digit, fails and leaves its number, and every one after it, 0.
 fn stream_floats(text: &str) -> [f32; 4] {
     let mut out = [0.0; 4];
     let mut rest = text;
@@ -158,8 +160,8 @@ fn stream_floats(text: &str) -> [f32; 4] {
             let sign = at + 1 + usize::from(matches!(b.get(at + 1), Some(b'+' | b'-')));
             at = digits(sign);
             if at == sign {
-                // An exponent with no digit: the library's reader has taken the `e` and gives up the whole number, so the
-                // read fails (the MSVC `num_get`, not in the exe's named code; no sheet of the game writes one).
+                // An exponent with no digit: the library's reader has taken the `e` and gives up the whole number, so
+                // the read fails (the MSVC `num_get`, not in the exe's named code; no sheet of the game writes one).
                 break;
             }
         }
@@ -171,8 +173,8 @@ fn stream_floats(text: &str) -> [f32; 4] {
 
 impl Atlases {
     pub fn new(index: Arc<Index>) -> Self {
-        // One reader for every sheet, as the engine's: its atlases' list (the manager's vector, +0x38) is not reset between
-        // them.
+        // One reader for every sheet, as the engine's: its atlases' list (the manager's vector, +0x38) is not reset
+        // between them.
         let mut reader = AtlasReader::default();
         for name in load_order(index.names()) {
             let Ok(bytes) = index.read(&name) else { continue };
@@ -186,8 +188,8 @@ impl Atlases {
         }
     }
 
-    /// Another over the same lists, read once (issue #93: every movie opened read them all again), with no atlas decoded
-    /// and no pictures registered.
+    /// Another over the same lists, read once (issue #93: every movie opened read them all again), with no atlas
+    /// decoded and no pictures registered.
     pub fn fresh(&self) -> Self {
         Self {
             index: self.index.clone(),
@@ -231,7 +233,8 @@ impl Atlases {
     }
 
     fn unsized_picture(&mut self, name: &str) -> Option<Image> {
-        // `FILE:<path>`: a picture of a file on disk (a save's screenshot, `screen.dds`), the engine's loader reading it itself.
+        // `FILE:<path>`: a picture of a file on disk (a save's screenshot, `screen.dds`), the engine's loader reading
+        // it itself.
         if let Some(path) = name
             .get(..5)
             .filter(|p| p.eq_ignore_ascii_case("file:"))
@@ -257,8 +260,8 @@ impl Atlases {
         // The atlases by the name as the movie gives it; the files, which the install finds without case.
         self.image(&exact)
             .or_else(|| self.index.read(&name).ok().and_then(|b| decode_dds(&b)))
-            // The area map's mask (`mapmask`, which the movie erases the picture's border with) is in no archive the game has
-            // here: left out, nothing is erased (the engine's missing-texture picture would erase it all).
+            // The area map's mask (`mapmask`, which the movie erases the picture's border with) is in no archive the
+            // game has here: left out, nothing is erased (the engine's missing-texture picture would erase it all).
             .or_else(|| {
                 (name == "mapmask.dds").then(|| Image {
                     width: 1,
@@ -296,9 +299,9 @@ impl Atlases {
     }
 }
 
-/// The sheets in the order they load (`GUI::ScaleformManager::LoadAtlasDescriptors` 0x00515A70): among every `.xml`, a name
-/// holding `atl_shared_` goes to the front of the atlases, one holding `atl_` to their end, one holding `ats_` to its own list,
-/// and that list loads first.
+/// The sheets in the order they load (`GUI::ScaleformManager::LoadAtlasDescriptors` 0x00515A70): among every `.xml`, a
+/// name holding `atl_shared_` goes to the front of the atlases, one holding `atl_` to their end, one holding `ats_` to
+/// its own list, and that list loads first.
 pub fn load_order(names: impl Iterator<Item = String>) -> Vec<String> {
     let (mut ats, mut atl) = (Vec::new(), Vec::new());
     for name in names.filter(|n| n.ends_with(".xml")) {
@@ -436,8 +439,8 @@ pub fn decode_dds(d: &[u8]) -> Option<Image> {
 mod tests {
     use super::*;
 
-    /// 0x00515A70: `ats_` first, the shared sheets next with the later listed first, then the rest as listed; a name holding the
-    /// prefix anywhere counts, and only `.xml` files.
+    /// 0x00515A70: `ats_` first, the shared sheets next with the later listed first, then the rest as listed; a name
+    /// holding the prefix anywhere counts, and only `.xml` files.
     #[test]
     fn the_sheets_load_in_the_engines_order() {
         let names = [
@@ -499,8 +502,8 @@ mod tests {
         );
     }
 
-    /// 0x00515B82, 0x00515BA1, 0x00515BBA: `atl_shared_`, `atl_` and `ats_` are tried in turn and the first match alone places
-    /// the name: one holding `atl_` and `ats_` is an atlas, one holding `ats_` and `atl_shared_` a shared one.
+    /// 0x00515B82, 0x00515BA1, 0x00515BBA: `atl_shared_`, `atl_` and `ats_` are tried in turn and the first match alone
+    /// places the name: one holding `atl_` and `ats_` is an atlas, one holding `ats_` and `atl_shared_` a shared one.
     #[test]
     fn a_name_goes_only_to_the_first_list_it_matches() {
         assert_eq!(
@@ -554,7 +557,8 @@ mod tests {
         assert_eq!(r.entry("b").unwrap().0, "two.dds");
     }
 
-    /// The atlases' list (+0x38) outlives a sheet: a picture before a sheet's first `AtlasTexture` is on the previous sheet's last.
+    /// The atlases' list (+0x38) outlives a sheet: a picture before a sheet's first `AtlasTexture` is on the previous
+    /// sheet's last.
     #[test]
     fn the_atlas_carries_over_to_the_next_sheet() {
         let r = read(&[
@@ -609,8 +613,8 @@ mod tests {
         assert_eq!(r.entry("gap").unwrap().1, [1.0, 0.0, 0.0, 0.0]);
     }
 
-    /// `>> float` takes the number at the front and stops where its characters end; the read of what follows fails. A sign,
-    /// a leading or trailing point and an exponent with digits are the number's.
+    /// `>> float` takes the number at the front and stops where its characters end; the read of what follows fails. A
+    /// sign, a leading or trailing point and an exponent with digits are the number's.
     #[test]
     fn a_read_takes_the_numeric_prefix_only() {
         let r = read(&[r#"<SourceTexture Name="a" OffsetAndScale="0.5x 1 1 1"/>
@@ -621,8 +625,8 @@ mod tests {
         assert_eq!(r.entry("forms").unwrap().1, [-0.5, 2.0, 10.0, 0.25]);
     }
 
-    /// The library's float reader takes the `e` and, with no digit after it, gives up the whole number: that read fails,
-    /// its number stays 0 and so does every one after it.
+    /// The library's float reader takes the `e` and, with no digit after it, gives up the whole number: that read
+    /// fails, its number stays 0 and so does every one after it.
     #[test]
     fn an_exponent_with_no_digit_fails_the_read() {
         let r = read(&[r#"<SourceTexture Name="first" OffsetAndScale="1e 2 3 4"/>
@@ -645,8 +649,8 @@ mod tests {
         assert_eq!(r.entry("c"), Some(("x.dds", [1.0; 4])));
     }
 
-    /// The parser hands StartElement each attribute whole and decoded: `Name` is not found inside another attribute's name,
-    /// an entity is its character, and a `>` inside a quoted value is the value's and does not end the tag.
+    /// The parser hands StartElement each attribute whole and decoded: `Name` is not found inside another attribute's
+    /// name, an entity is its character, and a `>` inside a quoted value is the value's and does not end the tag.
     #[test]
     fn an_attribute_is_matched_by_its_whole_name() {
         let r = read(&[

@@ -206,8 +206,8 @@ pub struct ClipEvent {
     pub kind: ClipEventKind,
     /// The file of the clip that raised it: the movement's animation tells its own clips by it.
     pub clip: Arc<str>,
-    /// The mark's text: a hand, a rate, a node's name, a row, by its kind; made once with the clip, shared by every mark
-    /// crossed.
+    /// The mark's text: a hand, a rate, a node's name, a row, by its kind; made once with the clip, shared by every
+    /// mark crossed.
     pub text: Arc<str>,
 }
 
@@ -367,13 +367,13 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
 /// A deathblow's clip reached the mark that plays its second clip (`CCCreature::OnDeathblowAttackEvent` 0x006AABB0 for
 /// 31, `CCCreature::OnAnimEventDeathblowDieMerge` 0x006BFC80 for 32); whether the event was taken.
 ///
-/// The row is the creature's own deathblow attack for the weapons it holds (31,
-/// `GetDeathblowAttackAnimationId` 0x006A9140: 0x150 to 0x152), or the death its killer's weapons give (32,
-/// `GetKillerDeathAnimation` 0x006BF8A0: 0x16C to 0x16E, the killer the creator of the first death effect it holds).
-/// With a row, the creature's root motion is let go (`ResetRootMotion` 0x006A2150) and the row played at speed 1.0 with
-/// the weight jumping at once (`Play(row, 1.0, -1.0, 0)`): both are the host's, asked in that order. With none (no weapon
-/// set that has one, no killer that is a creature) nothing is done and the event is not taken, so it goes on to the
-/// reader every object has, which has no case for it.
+/// The row is the creature's own deathblow attack for the weapons it holds (31, `GetDeathblowAttackAnimationId`
+/// 0x006A9140: 0x150 to 0x152), or the death its killer's weapons give (32, `GetKillerDeathAnimation` 0x006BF8A0: 0x16C
+/// to 0x16E, the killer the creator of the first death effect it holds). With a row, the creature's root motion is let
+/// go (`ResetRootMotion` 0x006A2150) and the row played at speed 1.0 with the weight jumping at once (`Play(row, 1.0,
+/// -1.0, 0)`): both are the host's, asked in that order. With none (no weapon set that has one, no killer that is a
+/// creature) nothing is done and the event is not taken, so it goes on to the reader every object has, which has no
+/// case for it.
 fn on_deathblow_clip_event(world: &mut crate::world::World, creature: u32, kind: ClipEventKind) -> bool {
     let Some((attack, death)) = crate::game::effects::death::killer_rows(world, creature) else {
         return false;
@@ -442,8 +442,8 @@ mod tests {
     }
 
     /// When a deathblow's clip reaches its mark 31 the creature shall let go its root motion and play, at once, the
-    /// deathblow attack of the weapons it holds; at its mark 32, the death its killer's weapons give; a creature with no
-    /// such row (no weapons that have one, no killer) shall play nothing (`OnDeathblowAttackEvent` 0x006AABB0,
+    /// deathblow attack of the weapons it holds; at its mark 32, the death its killer's weapons give; a creature with
+    /// no such row (no weapons that have one, no killer) shall play nothing (`OnDeathblowAttackEvent` 0x006AABB0,
     /// `OnAnimEventDeathblowDieMerge` 0x006BFC80).
     #[test]
     fn a_deathblows_marks_play_the_attackers_and_the_victims_second_clips() {

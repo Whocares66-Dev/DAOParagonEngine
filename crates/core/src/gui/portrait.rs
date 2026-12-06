@@ -1,6 +1,6 @@
-//! The portraits' and the paperdoll's rules: which portrait is a picture of the install and which is drawn, the expression
-//! a portrait holds, and how the paperdoll's camera frames its subject. The app's ui/portrait.rs and ui/paperdoll.rs keep the
-//! cameras, the render targets and the tables' reads.
+//! The portraits' and the paperdoll's rules: which portrait is a picture of the install and which is drawn, the
+//! expression a portrait holds, and how the paperdoll's camera frames its subject. The app's ui/portrait.rs and
+//! ui/paperdoll.rs keep the cameras, the render targets and the tables' reads.
 
 use super::tree::Tree;
 use crate::math::angle::degrees_to_radians;
@@ -19,7 +19,8 @@ pub const FAR: f32 = 200.0;
 /// The margin over the distance that fits the subject (`s_fitMargin` 0x00C0FD64).
 const FIT_MARGIN: f32 = 1.1;
 
-/// The subject's height is the appearance's `Height` times this (`UpdateCamera` 0x007B38A0, the double at 0x00AFEDB0, FMUL at 0x007B3C36).
+/// The subject's height is the appearance's `Height` times this (`UpdateCamera` 0x007B38A0, the double at 0x00AFEDB0,
+/// FMUL at 0x007B3C36).
 const SUBJECT_SCALE: f32 = 1.1;
 
 /// Shale's subject height (`s_shaleSubjectHeight` 0x00B219C0).
@@ -31,11 +32,12 @@ const SHALE_OFFSET: f32 = -0.1;
 /// The subject height of appearance type 0xE (0x00B219BC).
 const TYPE_E_SUBJECT_HEIGHT: f32 = 3.8;
 
-/// What `GUIPaperdoll::UpdateCamera` (0x007B38A0, preset 0, outside creation) works out of the subject: half its height (the look
-/// point's height over the feet), the look point's own offset, and the camera's distance from it: half the height over the
-/// tangent of half the field of view, times the fit margin. The model's bounding box (`GetWorldBoundingBoxCorners`
-/// 0x00543010, whose half width the engine adds to the distance) is not used: a character's gives none, as the running game's
-/// inventory shows (the figure fills 85% of the window, which the formula without the box gives).
+/// What `GUIPaperdoll::UpdateCamera` (0x007B38A0, preset 0, outside creation) works out of the subject: half its height
+/// (the look point's height over the feet), the look point's own offset, and the camera's distance from it: half the
+/// height over the tangent of half the field of view, times the fit margin. The model's bounding box
+/// (`GetWorldBoundingBoxCorners` 0x00543010, whose half width the engine adds to the distance) is not used: a
+/// character's gives none, as the running game's inventory shows (the figure fills 85% of the window, which the formula
+/// without the box gives).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Framing {
     pub half: f32,
@@ -61,16 +63,17 @@ pub fn framing(appearance_height: f32, shale: bool, type_e: bool) -> Framing {
 
 /// The distance that fits half a subject's height in a vertical view of `fov` degrees (`UpdateCamera` 0x007B38A0): the
 /// view is made radians there, by the double at 0x00AF14C0 (`FMUL` at 0x007B3CB5), and halved (the double 0.5 at
-/// 0x00AE70F8); the half height over that angle's tangent, times the fit margin (`FMUL` by `s_fitMargin` at 0x007B3CE5).
+/// 0x00AE70F8); the half height over that angle's tangent, times the fit margin (`FMUL` by `s_fitMargin` at
+/// 0x007B3CE5).
 pub fn fit_distance(half: f32, fov: f32) -> f32 {
     half / (degrees_to_radians(fov) * 0.5).tan() * FIT_MARGIN
 }
 
-/// The paper creature's portrait settings the appearance page's portrait sliders have moved (0x32 to 0x39): the values the
-/// movie wrote, as `GUIPaperdoll::SetPortrait*` store them in the creature's +0x598 record (LookUpDown 0x007FF310, TurnLeftRight
-/// 0x007FF350, CameraDistance 0x007FF390, MoveLeftRight 0x007FF3D0, MoveUpDown 0x007FF410, Background 0x007FF450, Expression
-/// 0x007FF4E0), each ending in `CCCreature::RenderPortrait`. The Background setter also writes the party hero's own
-/// record (0x007FF450): [`background_set`].
+/// The paper creature's portrait settings the appearance page's portrait sliders have moved (0x32 to 0x39): the values
+/// the movie wrote, as `GUIPaperdoll::SetPortrait*` store them in the creature's +0x598 record (LookUpDown 0x007FF310,
+/// TurnLeftRight 0x007FF350, CameraDistance 0x007FF390, MoveLeftRight 0x007FF3D0, MoveUpDown 0x007FF410, Background
+/// 0x007FF450, Expression 0x007FF4E0), each ending in `CCCreature::RenderPortrait`. The Background setter also writes
+/// the party hero's own record (0x007FF450): [`background_set`].
 pub fn paper_moves(tree: &Tree) -> Vec<(u8, f32)> {
     super::panels::appearance::moved(&tree.appearance.sliders, &tree.written)
         .into_iter()
@@ -84,12 +87,13 @@ const LAST_PORTRAIT_SLIDER: u8 = 0x39;
 
 /// The message a set of the Background slider sends the world, with the value: there
 /// `GUIPaperdoll::SetPortraitBackground` (0x007FF450) puts it in the party hero's record
-/// ([`crate::game_modes::chargen::gui_paperdoll::set_portrait_background`]), the paper creature's being the slider's own value.
+/// ([`crate::game_modes::chargen::gui_paperdoll::set_portrait_background`]), the paper creature's being the slider's
+/// own value.
 pub const BACKGROUND_SET: &str = "GUICharGen.PortraitBackground";
 
-/// The value the movie sets at `path` where that is the Background slider's (`GUICharGen.AppearanceSliders.<n>.Value` of
-/// the slider 0x38): what its setter, `GUIPaperdoll::SetPortraitBackground` (0x007FF450), is called with, at each set and
-/// not only a changed one.
+/// The value the movie sets at `path` where that is the Background slider's (`GUICharGen.AppearanceSliders.<n>.Value`
+/// of the slider 0x38): what its setter, `GUIPaperdoll::SetPortraitBackground` (0x007FF450), is called with, at each
+/// set and not only a changed one.
 pub fn background_set(tree: &Tree, path: &str, value: &str) -> Option<f32> {
     let at: usize = path
         .strip_prefix("GUICharGen.AppearanceSliders.")?
@@ -110,10 +114,10 @@ pub fn member_tint(background: Option<f32>, row: impl FnOnce() -> i32) -> i32 {
 /// The row index Render's static-portrait search starts at: `MOV EBP, 0x1` (0x007F47A7), so row 0 is never examined.
 const OVERRIDE_START_INDEX: usize = 1;
 
-/// A creature's static portrait, the override check of `PortraitRenderer::Render` (0x007F46E0, 0x007F4775-0x007F4803): the
-/// first of the table's rows from index 1 (`EBP = 1`, 0x007F47A7) whose Appearance is the creature's appearance type (+0x58,
-/// 0x007F47D4) gives its Override (0x007F47FC), and a non-empty one is the portrait (0x007F47FE). The search stops at that
-/// row whatever its Override, and no appearance type is left out.
+/// A creature's static portrait, the override check of `PortraitRenderer::Render` (0x007F46E0, 0x007F4775-0x007F4803):
+/// the first of the table's rows from index 1 (`EBP = 1`, 0x007F47A7) whose Appearance is the creature's appearance
+/// type (+0x58, 0x007F47D4) gives its Override (0x007F47FC), and a non-empty one is the portrait (0x007F47FE). The
+/// search stops at that row whatever its Override, and no appearance type is left out.
 pub fn static_portrait<R: Copy>(
     rows: &[R],
     appearance_of: impl Fn(R) -> Option<i32>,
@@ -134,23 +138,24 @@ const TAG_PLAYER: &str = "player";
 /// The paper creature's tag (`g_TagPaperdoll` 0x00C3907C).
 pub const TAG_PAPERDOLL: &str = "paperdoll";
 
-/// The portraits row a renderer starts with, and where `ReadPortraitRow` (0x007F3740) and PlaceCamera's appearance search
-/// (0x007F31DC) start: the constructor (0x007F3D80) sets +0xD48 to 1, and both searches count from `EBX`/`EDI` = 1, so row 0
-/// is never examined.
+/// The portraits row a renderer starts with, and where `ReadPortraitRow` (0x007F3740) and PlaceCamera's appearance
+/// search (0x007F31DC) start: the constructor (0x007F3D80) sets +0xD48 to 1, and both searches count from `EBX`/`EDI` =
+/// 1, so row 0 is never examined.
 const RENDERER_START_INDEX: usize = 1;
 
-/// The value PlaceCamera's callers pass where the row is to give it: 65505.0 (0x477FE100: Render 0x007F46E0 passes it for
-/// every value of a creature framed by its row, and for the lights of the hero and the paper creature; PlaceCamera compares
-/// each parameter with the double at 0x00B1D9C8, 0x007F3234).
+/// The value PlaceCamera's callers pass where the row is to give it: 65505.0 (0x477FE100: Render 0x007F46E0 passes it
+/// for every value of a creature framed by its row, and for the lights of the hero and the paper creature; PlaceCamera
+/// compares each parameter with the double at 0x00B1D9C8, 0x007F3234).
 pub const UNSET: f32 = 65505.0;
 
 /// The appearance type PlaceCamera never searches the table for when the renderer's row is the start row: 15, Human
 /// (apr_base; `CMP word ptr [EAX + 0x58], 0xf`, 0x007F31A9).
 const APPEARANCE_HUMAN: i32 = 15;
 
-/// The renderer's row (+0xD48), as `ReadPortraitRow` (0x007F3740) sets it when the renderer is made: the first row index from
-/// 1 whose Tag, lower-cased (`String::ToLowerAscii`), is the creature's tag lower-cased; else the start row. The hero's tag
-/// (the tags differ, 0x004C0E50, is false) skips the search: its row is the start row whatever the table has.
+/// The renderer's row (+0xD48), as `ReadPortraitRow` (0x007F3740) sets it when the renderer is made: the first row
+/// index from 1 whose Tag, lower-cased (`String::ToLowerAscii`), is the creature's tag lower-cased; else the start row.
+/// The hero's tag (the tags differ, 0x004C0E50, is false) skips the search: its row is the start row whatever the table
+/// has.
 fn renderer_row(row_count: usize, tag_of: impl Fn(usize) -> Option<String>, tag: &str) -> usize {
     if tag == TAG_PLAYER {
         return RENDERER_START_INDEX;
@@ -165,9 +170,9 @@ fn renderer_row(row_count: usize, tag_of: impl Fn(usize) -> Option<String>, tag:
 /// 0x00AEA918, `PUSH 0xaea918` at 0x00739EE4).
 const DEFAULT_LABEL: &str = "default";
 
-/// The row index `GUICharGen::HandleMessage_CharGenStartAppearanceSceneMessage` (0x00739D20) copies the paper creature's
-/// portrait record from: the first, from index 0 (`XOR EBX,EBX` at 0x00739EB9), whose Label (the column of hash
-/// 0xB49CA166, 0x00739EDA; not the Tag) is [`DEFAULT_LABEL`] without regard to case (`EqualsNoCase` 0x004C0A50 at
+/// The row index `GUICharGen::HandleMessage_CharGenStartAppearanceSceneMessage` (0x00739D20) copies the paper
+/// creature's portrait record from: the first, from index 0 (`XOR EBX,EBX` at 0x00739EB9), whose Label (the column of
+/// hash 0xB49CA166, 0x00739EDA; not the Tag) is [`DEFAULT_LABEL`] without regard to case (`EqualsNoCase` 0x004C0A50 at
 /// 0x00739EFF; `MOV EBP,EBX` at 0x00739F2B); with none, [`DEFAULT_ROW_ELSE`].
 fn default_row(row_count: usize, label_of: impl Fn(usize) -> Option<String>) -> usize {
     (0..row_count)
@@ -179,10 +184,10 @@ fn default_row(row_count: usize, label_of: impl Fn(usize) -> Option<String>) -> 
 /// (`PUSH EBP`, 0x00739F52 on).
 const DEFAULT_ROW_ELSE: usize = 1;
 
-/// PlaceCamera's forcing flag (0x007F3130, 0x007F3175-0x007F31D1): never for the paper creature (0x007F317A); otherwise set
-/// when the appearance type (+0x58) is not the original type (+0x5A, `SETNZ` at 0x007F319B), or when the renderer's row is
-/// still the start row (0x007F31A0), the type is not Human (0x007F31A9) and the tag is not the hero's (0x007F31BB). The tags
-/// are compared exactly (`std::wstring::compare`, 0x004C0E50).
+/// PlaceCamera's forcing flag (0x007F3130, 0x007F3175-0x007F31D1): never for the paper creature (0x007F317A); otherwise
+/// set when the appearance type (+0x58) is not the original type (+0x5A, `SETNZ` at 0x007F319B), or when the renderer's
+/// row is still the start row (0x007F31A0), the type is not Human (0x007F31A9) and the tag is not the hero's
+/// (0x007F31BB). The tags are compared exactly (`std::wstring::compare`, 0x004C0E50).
 pub fn camera_forced(tag: &str, renderer_row: usize, appearance: i32, original: i32) -> bool {
     if tag == TAG_PAPERDOLL {
         return false;
@@ -210,9 +215,9 @@ fn camera_row(
         .unwrap_or(renderer_row)
 }
 
-/// One of PlaceCamera's eight values (pitch, turn, distance, up, sideways, the lights' X, Y, Z; 0x007F3231-0x007F3381): the
-/// row's where it was passed [`UNSET`] or the flag is set, else the value passed. A cell that cannot be read leaves the
-/// value passed (the read writes nothing).
+/// One of PlaceCamera's eight values (pitch, turn, distance, up, sideways, the lights' X, Y, Z; 0x007F3231-0x007F3381):
+/// the row's where it was passed [`UNSET`] or the flag is set, else the value passed. A cell that cannot be read leaves
+/// the value passed (the read writes nothing).
 fn camera_value(passed: f32, forced: bool, row: impl FnOnce() -> Option<f32>) -> f32 {
     if passed == UNSET || forced {
         row().unwrap_or(passed)
@@ -225,22 +230,24 @@ fn camera_value(passed: f32, forced: bool, row: impl FnOnce() -> Option<f32>) ->
 /// 0x007F3393): 0.0.
 const PORTRAIT_DISTANCE_BIAS: f32 = 0.0;
 
-/// What PlaceCamera scales the biased distance by before dividing it by the view (the double 30.0 at 0x00AF7068, `FMUL` at
-/// 0x007F33A0), so the camera stands 30 / [`PORTRAIT_FOV`] times the row's distance off the head.
+/// What PlaceCamera scales the biased distance by before dividing it by the view (the double 30.0 at 0x00AF7068, `FMUL`
+/// at 0x007F33A0), so the camera stands 30 / [`PORTRAIT_FOV`] times the row's distance off the head.
 const PORTRAIT_DISTANCE_SCALE: f64 = 30.0;
 
-/// The portrait camera's view in degrees (`s_fovDegrees` 0x00C11C4C): the distance is divided by it (`FDIV` at 0x007F33A6)
-/// and the camera is given it in radians (0x007F36A6-0x007F36C5).
+/// The portrait camera's view in degrees (`s_fovDegrees` 0x00C11C4C): the distance is divided by it (`FDIV` at
+/// 0x007F33A6) and the camera is given it in radians (0x007F36A6-0x007F36C5).
 pub const PORTRAIT_FOV: f32 = 10.0;
 
-/// The portrait camera's near plane (the float at 0x00ADEEA8, the first argument of the camera's slot +0x18, 0x007F36F7).
+/// The portrait camera's near plane (the float at 0x00ADEEA8, the first argument of the camera's slot +0x18,
+/// 0x007F36F7).
 pub const PORTRAIT_NEAR: f32 = 0.15;
 
-/// The portrait camera's far plane (the float at 0x00AE7534, the second argument of the camera's slot +0x18, 0x007F36F7).
+/// The portrait camera's far plane (the float at 0x00AE7534, the second argument of the camera's slot +0x18,
+/// 0x007F36F7).
 pub const PORTRAIT_FAR: f32 = 40.0;
 
-/// Where `PortraitRenderer::PlaceCamera` (0x007F3130) puts the camera, in the portrait scene's frame (the game's axes, the
-/// figure at its origin).
+/// Where `PortraitRenderer::PlaceCamera` (0x007F3130) puts the camera, in the portrait scene's frame (the game's axes,
+/// the figure at its origin).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraPlace {
     /// The eye.
@@ -252,20 +259,21 @@ pub struct CameraPlace {
 
 /// `PortraitRenderer::PlaceCamera` (0x007F3130), the camera, for a pose and the place of the figure's `head` node
 /// (`CCCreature::HeadTransform` 0x006A1EF0), taken after the figure is turned ([`figure_facing`], 0x007F35CD before
-/// 0x007F35D9); a figure with no such node leaves the buffer as PlaceCamera set it, the origin (0x007F356C-0x007F357C), so
-/// `None` is the figure's own place. The distance D = ((bias + distance) * 30) / view (0x007F3393-
-/// 0x007F33B2) as a float; R = (0, D, 0) turned by `FromYawPitchRoll(0, pitch, 0)` (0x004EE200, `RotateVector` 0x004CB6D0);
-/// the camera's axes A = `FromYawPitchRoll(ToAngle(-R), -pitch, 0)` (0x004EE570, 0x007F3424); the eye R, plus A's X axis
-/// normalised times the sideways adjust (`GetXAxis` 0x004CBCE0, 0x007F3429-0x007F3495), plus A's Z axis normalised times the
-/// up adjust (`GetZAxis` 0x004CBD80, 0x007F348B-0x007F34E7), plus the head (0x007F35F9-0x007F3632); the camera's turn A
+/// 0x007F35D9); a figure with no such node leaves the buffer as PlaceCamera set it, the origin (0x007F356C-0x007F357C),
+/// so `None` is the figure's own place. The distance D = ((bias + distance) * 30) / view (0x007F3393- 0x007F33B2) as a
+/// float; R = (0, D, 0) turned by `FromYawPitchRoll(0, pitch, 0)` (0x004EE200, `RotateVector` 0x004CB6D0); the camera's
+/// axes A = `FromYawPitchRoll(ToAngle(-R), -pitch, 0)` (0x004EE570, 0x007F3424); the eye R, plus A's X axis normalised
+/// times the sideways adjust (`GetXAxis` 0x004CBCE0, 0x007F3429-0x007F3495), plus A's Z axis normalised times the up
+/// adjust (`GetZAxis` 0x004CBD80, 0x007F348B-0x007F34E7), plus the head (0x007F35F9-0x007F3632); the camera's turn A
 /// times `FromYawPitchRoll(0, 90, 0)` (`Multiply` 0x004CB640 at 0x007F350D), handed over conjugated (0x007F353C).
 ///
-/// Left to the app or out: the row's reads are [`Pose::of_rows`]; the lights' two nodes take the pose's `light` (0x007F3650-
-/// 0x007F3699), their own places read first (0x007F363C, 0x007F364E) and overwritten whole; the view and the planes are
-/// [`PORTRAIT_FOV`], [`PORTRAIT_NEAR`] and [`PORTRAIT_FAR`]; the viewport (0x007F3732) is the render target's size, which
-/// Bevy's camera takes from its target. Not ported, as shipped play does not reach them: a missing portraits table
-/// (0x007F3154; Render 0x007F46E0 reads the same table first), a head transform whose w is not 1 (0x007F35E4; a node's
-/// place has w 1) and a renderer with no camera (0x007F36A0; Setup 0x007F3E20 makes it before Render).
+/// Left to the app or out: the row's reads are [`Pose::of_rows`]; the lights' two nodes take the pose's `light`
+/// (0x007F3650- 0x007F3699), their own places read first (0x007F363C, 0x007F364E) and overwritten whole; the view and
+/// the planes are [`PORTRAIT_FOV`], [`PORTRAIT_NEAR`] and [`PORTRAIT_FAR`]; the viewport (0x007F3732) is the render
+/// target's size, which Bevy's camera takes from its target. Not ported, as shipped play does not reach them: a missing
+/// portraits table (0x007F3154; Render 0x007F46E0 reads the same table first), a head transform whose w is not 1
+/// (0x007F35E4; a node's place has w 1) and a renderer with no camera (0x007F36A0; Setup 0x007F3E20 makes it before
+/// Render).
 pub fn place_camera(pose: &Pose, head: Option<Vec3>) -> CameraPlace {
     let distance = ((f64::from(PORTRAIT_DISTANCE_BIAS) + f64::from(pose.distance)) * PORTRAIT_DISTANCE_SCALE
         / f64::from(PORTRAIT_FOV)) as f32;
@@ -282,35 +290,37 @@ pub fn place_camera(pose: &Pose, head: Option<Vec3>) -> CameraPlace {
     }
 }
 
-/// The way PlaceCamera turns the portrait's figure (`CCObject::SetOrientation` 0x00694CE0 at 0x007F35CD): (sin(-r), cos(-r), 0)
-/// of the rotation r in degrees, made radians by the double at 0x00AF14C0 and stored as a float (0x007F358B) before
-/// `FSINCOS` (0x007F3593): `Vector3::FromAngle` (0x004EAE30) written out in place, the vector whose bearing is r.
+/// The way PlaceCamera turns the portrait's figure (`CCObject::SetOrientation` 0x00694CE0 at 0x007F35CD): (sin(-r),
+/// cos(-r), 0) of the rotation r in degrees, made radians by the double at 0x00AF14C0 and stored as a float
+/// (0x007F358B) before `FSINCOS` (0x007F3593): `Vector3::FromAngle` (0x004EAE30) written out in place, the vector whose
+/// bearing is r.
 pub fn figure_facing(rotation: f32) -> Vec3 {
     Vec3::from_angle(rotation)
 }
 
-/// What `PortraitRenderer::Setup` names a renderer's target by before the creature's tag (`Setup::s_namePrefix`, the pointer
-/// at 0x00C11C48 to the wide string at 0x00B246B4, pushed at 0x007F3F30).
+/// What `PortraitRenderer::Setup` names a renderer's target by before the creature's tag (`Setup::s_namePrefix`, the
+/// pointer at 0x00C11C48 to the wide string at 0x00B246B4, pushed at 0x007F3F30).
 const PORTRAIT_NAME_PREFIX: &str = "portrait_";
 
-/// The side of a portrait in pixels: `PUSH 0x92` twice for the driver's viewport (0x007F3E91, 0x007F3E96, from the corner
-/// (0, 0) with depths 0.0 to 1.0) and twice for the target `CreateRenderTarget` (0x00847330) makes (0x007F3F8A, 0x007F3F8F).
+/// The side of a portrait in pixels: `PUSH 0x92` twice for the driver's viewport (0x007F3E91, 0x007F3E96, from the
+/// corner (0, 0) with depths 0.0 to 1.0) and twice for the target `CreateRenderTarget` (0x00847330) makes (0x007F3F8A,
+/// 0x007F3F8F).
 pub const PORTRAIT_SIZE: u32 = 0x92;
 
 /// The colour the portrait's off-screen renderer clears its target to: the four floats `Setup` gives
 /// `Renderer::SetClearColor` (0x004597B0), all `FLDZ` (0x007F4165-0x007F4189): black, and transparent.
 pub const PORTRAIT_CLEAR_COLOR: [f32; 4] = [0.0; 4];
 
-/// The portrait scene's flag at +0x8C, which `Setup` sets (`MOV byte ptr [ECX + 0x8c], 0x1`, 0x007F41A4): the scene keeps
-/// its target's alpha, each blended pass leaving the larger of the pixel's and the target's.
+/// The portrait scene's flag at +0x8C, which `Setup` sets (`MOV byte ptr [ECX + 0x8c], 0x1`, 0x007F41A4): the scene
+/// keeps its target's alpha, each blended pass leaving the larger of the pixel's and the target's.
 pub const PORTRAIT_SCENE_KEEPS_ALPHA: bool = true;
 
 /// The model the portrait scene's light rig (`portrait_lightrig`, renderer +0x10) is loaded from: the wide string at
 /// 0x00B21D6C (`PUSH` at 0x007F404A), given to the graphics' slot +0x80 at 0x007F4082.
 pub const PORTRAIT_LIGHT_RIG: &str = "el_lr_new_day2";
 
-/// The model the portrait scene's light probe (`portrait_lightprobe`, renderer +0x14) is loaded from: the wide string at
-/// 0x00B21D1C (`PUSH` at 0x007F40AF), given to the graphics' slot +0x80 at 0x007F40EB.
+/// The model the portrait scene's light probe (`portrait_lightprobe`, renderer +0x14) is loaded from: the wide string
+/// at 0x00B21D1C (`PUSH` at 0x007F40AF), given to the graphics' slot +0x80 at 0x007F40EB.
 pub const PORTRAIT_LIGHT_PROBE: &str = "el_lp_outside_day";
 
 /// What `PortraitRenderer::Setup` (0x007F3E20) settles of a new renderer from its creature.
@@ -326,11 +336,11 @@ pub struct Setup {
     pub gender: i32,
 }
 
-/// `PortraitRenderer::Setup` (0x007F3E20), what it settles that is no device's: the target's name, [`PORTRAIT_NAME_PREFIX`],
-/// the creature's tag as it stands (+0xB8, `FUN_004c35f0` at 0x007F3F36; no case change) and the count of the renderers
-/// set up before it (`Setup::s_counter` 0x00C3905C, read at 0x007F3F0F and raised at 0x007F3F1C whatever follows,
-/// appended in decimal by `FUN_004c3580` at 0x007F3F4F); and the clone's appearance type and gender, the creature's own.
-/// The name is handed over as the creature's `Portrait` token at once (0x007F3FD5).
+/// `PortraitRenderer::Setup` (0x007F3E20), what it settles that is no device's: the target's name,
+/// [`PORTRAIT_NAME_PREFIX`], the creature's tag as it stands (+0xB8, `FUN_004c35f0` at 0x007F3F36; no case change) and
+/// the count of the renderers set up before it (`Setup::s_counter` 0x00C3905C, read at 0x007F3F0F and raised at
+/// 0x007F3F1C whatever follows, appended in decimal by `FUN_004c3580` at 0x007F3F4F); and the clone's appearance type
+/// and gender, the creature's own. The name is handed over as the creature's `Portrait` token at once (0x007F3FD5).
 ///
 /// The rest of Setup is the app's, by the consts here: a target and a viewport of [`PORTRAIT_SIZE`], cleared to
 /// [`PORTRAIT_CLEAR_COLOR`], in a scene of its own that keeps its alpha ([`PORTRAIT_SCENE_KEEPS_ALPHA`]) with the rig
@@ -342,11 +352,11 @@ pub struct Setup {
 /// the one target after, which the movie shows live under the one name; the app's picture is a copy of the target the
 /// movie loads by name, so each picture is set up anew and takes a new name, or the movie would keep the old copy. The
 /// clone's animation base (`CCObject::CreateAnimBase` 0x00694DB0 with kind 8, 0x007F4000) is the engine's player of the
-/// expression clip: the app's figure plays nothing, its bones are put where the clip has them. The clone kept from the AI
-/// (slot +0x144 with 0 at 0x007F401A, `AIMaster::ClearAILevel` 0x0064B240) and its fade reset (`ResetFade` 0x006951D0):
-/// the app's figure is no object of the world and nothing fades it. Not ported, as shipped play does not reach them: a
-/// camera `operator new` could not make (0x007F3EAF), a scene the graphics did not give (0x007F402D) and a target the
-/// device did not give (0x007F414E).
+/// expression clip: the app's figure plays nothing, its bones are put where the clip has them. The clone kept from the
+/// AI (slot +0x144 with 0 at 0x007F401A, `AIMaster::ClearAILevel` 0x0064B240) and its fade reset (`ResetFade`
+/// 0x006951D0): the app's figure is no object of the world and nothing fades it. Not ported, as shipped play does not
+/// reach them: a camera `operator new` could not make (0x007F3EAF), a scene the graphics did not give (0x007F402D) and
+/// a target the device did not give (0x007F414E).
 pub fn setup(counter: &mut u32, tag: &str, appearance: i32, gender: i32) -> Setup {
     let count = *counter;
     *counter = count.wrapping_add(1);
@@ -366,8 +376,8 @@ const EXPRESSION_CLIP_FEMALE: i32 = 0x2A6;
 /// The gender byte that takes the female clip (`CMP AL, 0x2`, 0x007F48DD).
 pub const GENDER_FEMALE: i32 = 2;
 
-/// The expression clip Render (0x007F46E0) poses a figure of `gender` by (0x007F48D3-0x007F48E1): the female one for gender 2,
-/// the male one for any other.
+/// The expression clip Render (0x007F46E0) poses a figure of `gender` by (0x007F48D3-0x007F48E1): the female one for
+/// gender 2, the male one for any other.
 fn expression_clip(gender: i32) -> i32 {
     if gender == GENDER_FEMALE {
         EXPRESSION_CLIP_FEMALE
@@ -392,18 +402,19 @@ pub struct RefreshClone<T> {
     pub clip: Option<i32>,
 }
 
-/// `PortraitRenderer::RefreshClone` (0x007F4440): the renderer's clone (+0x20) dressed anew from a copy of the creature's
-/// appearance and posed for the picture.
+/// `PortraitRenderer::RefreshClone` (0x007F4440): the renderer's clone (+0x20) dressed anew from a copy of the
+/// creature's appearance and posed for the picture.
 ///
 /// - `worn` is what the creature wears, each item's inventory slot given by `inventory_slot`. The items drawn in the
 ///   appearance slots [`CLONE_BARE_SLOTS`] are taken off the copy (0x007F44B2-0x007F4514) before it is loaded
-///   (`CCCreature::LoadAppearance` 0x006C1E00 at 0x007F45A3): the clone holds no weapon and is bare-headed with the hair
-///   its helmet hides; every other item stays.
+///   (`CCCreature::LoadAppearance` 0x006C1E00 at 0x007F45A3): the clone holds no weapon and is bare-headed with the
+///   hair its helmet hides; every other item stays.
 /// - The clone is posed only where the creature's appearance type (+0x58, `appearance`) is its original one (+0x5A,
 ///   `original`; `CMP CX, AX` at 0x007F45F0) and it is a humanoid (`ForScript_IsHumanoid` 0x006A25A0 at 0x007F45FF,
 ///   `humanoid`); the clip is then [`expression_clip`] of its `gender` (0x007F4612-0x007F4623), played from its start
 ///   (slot +0xB0 at 0x007F464E) and pinned at the record's expression time (+0x7C at 0x007F4681, [`Pose::expression`];
-///   `AnimBase::SetAnimationTimeById` 0x00A5C980). A creature changed into another shape, or no humanoid, is given no clip.
+///   `AnimBase::SetAnimationTimeById` 0x00A5C980). A creature changed into another shape, or no humanoid, is given no
+///   clip.
 ///
 /// The clone's appearance type and gender for its clips (`SetAppearanceType` 0x00A63D10 at 0x007F4536) and its level 0
 /// alone (`SetUnavailableLevels` with 0xE at 0x007F454B) are as [`setup`] gives them. Its model's gore threshold is put
@@ -414,11 +425,12 @@ pub struct RefreshClone<T> {
 /// creature's own untouched; the return for a renderer with no creature or no scene (0x007F448D-0x007F4498), which
 /// Render (0x007F46E0) rules out by calling Setup first; the clone's script local 0xB set to 1 (`ForScript_SetLocalInt`
 /// 0x00703DB0 at 0x007F457A), the clone kept out of the AI (slot +0x144 with 0 at 0x007F455B), its animation base made
-/// anew (`CreateAnimBase` 0x00694DB0 with 8) and its fade reset (`ResetFade` 0x006951D0 at 0x007F45D7): the host's figure
-/// is no object of the world, runs no script, plays nothing (its bones are put where the clip has them at that time) and
-/// is faded by nothing. The texture manager's byte +0xA8 cleared for the load and put back (0x007F4584-0x007F45AF): the
-/// host reads the picture once the figure's materials have settled. And the developer's time `s_expressionTimeOverride`
-/// (0x00C39058, 0x007F4652), which stands in for the record's only where it is not zero: nothing shipped writes it.
+/// anew (`CreateAnimBase` 0x00694DB0 with 8) and its fade reset (`ResetFade` 0x006951D0 at 0x007F45D7): the host's
+/// figure is no object of the world, runs no script, plays nothing (its bones are put where the clip has them at that
+/// time) and is faded by nothing. The texture manager's byte +0xA8 cleared for the load and put back
+/// (0x007F4584-0x007F45AF): the host reads the picture once the figure's materials have settled. And the developer's
+/// time `s_expressionTimeOverride` (0x00C39058, 0x007F4652), which stands in for the record's only where it is not
+/// zero: nothing shipped writes it.
 pub fn refresh_clone<T>(
     worn: Vec<T>,
     inventory_slot: impl Fn(&T) -> i32,
@@ -452,8 +464,9 @@ pub fn rendering_moves(mut moves: Vec<(u8, f32)>) -> Vec<(u8, f32)> {
 pub const DEFAULT_APPEARANCE_HEIGHT: f32 = 1.8;
 
 /// A portrait's pose: its portraits-table row's camera (pitch, rotation in degrees, distance in metres, up and sideways
-/// offsets), its lights' place, its expression and its backdrop's tint, as PlaceCamera (0x007F3130) and the renderer's row
-/// (`ReadPortraitRow` 0x007F3740) give them, the record's where the portrait sliders moved them ([`Pose::apply_moves`]).
+/// offsets), its lights' place, its expression and its backdrop's tint, as PlaceCamera (0x007F3130) and the renderer's
+/// row (`ReadPortraitRow` 0x007F3740) give them, the record's where the portrait sliders moved them
+/// ([`Pose::apply_moves`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     pub pitch: f32,
@@ -461,8 +474,9 @@ pub struct Pose {
     pub distance: f32,
     pub z: f32,
     pub x: f32,
-    /// LightXAdjust, LightYAdjust, LightZAdjust: where the lights' rig and the probe stand in the scene's frame (`PlaceCamera`
-    /// gives both nodes, +0x10 and +0x14, the position of its last three parameters whatever the camera does).
+    /// LightXAdjust, LightYAdjust, LightZAdjust: where the lights' rig and the probe stand in the scene's frame
+    /// (`PlaceCamera` gives both nodes, +0x10 and +0x14, the position of its last three parameters whatever the camera
+    /// does).
     pub light: Vec3,
     /// The Expression column: the time, in seconds, the portrait expression clip is held at.
     pub expression: f32,
@@ -483,18 +497,18 @@ impl Pose {
         tint: 1,
     };
 
-    /// A creature's portrait pose (`row_count` rows of the portraits table, read by index through `text` and `number`): the
-    /// camera and lights PlaceCamera (0x007F3130) gives it, the tint and expression its renderer's row gives it
+    /// A creature's portrait pose (`row_count` rows of the portraits table, read by index through `text` and `number`):
+    /// the camera and lights PlaceCamera (0x007F3130) gives it, the tint and expression its renderer's row gives it
     /// (`ReadPortraitRow` 0x007F3740).
     ///
-    /// Two rows, picked apart. The renderer's (+0xD48) is its Tag's, else the start row (index 1), and the hero's is always the
-    /// start row ([`renderer_row`]); the tint and the expression are that row's, but the hero keeps tint 1 and expression 0.0
-    /// with no read (0x007F379B). PlaceCamera's own starts as the renderer's and is forced to the appearance type's row
-    /// ([`camera_forced`], [`camera_row`]): every value is read from it where forced, else only those passed unset
-    /// ([`camera_value`]). Render (0x007F46E0) passes the hero's and the paper creature's camera from their record (`record`,
-    /// the save's: pitch, turn, distance, up and sideways as Render gives them; else the Default row's, as character creation
-    /// copies it, 0x00739D20), X the other way, and every other value unset. `appearance` is the creature's appearance type
-    /// (+0x58) and `original` its original one (+0x5A).
+    /// Two rows, picked apart. The renderer's (+0xD48) is its Tag's, else the start row (index 1), and the hero's is
+    /// always the start row ([`renderer_row`]); the tint and the expression are that row's, but the hero keeps tint 1
+    /// and expression 0.0 with no read (0x007F379B). PlaceCamera's own starts as the renderer's and is forced to the
+    /// appearance type's row ([`camera_forced`], [`camera_row`]): every value is read from it where forced, else only
+    /// those passed unset ([`camera_value`]). Render (0x007F46E0) passes the hero's and the paper creature's camera
+    /// from their record (`record`, the save's: pitch, turn, distance, up and sideways as Render gives them; else the
+    /// Default row's, as character creation copies it, 0x00739D20), X the other way, and every other value unset.
+    /// `appearance` is the creature's appearance type (+0x58) and `original` its original one (+0x5A).
     pub fn of_rows(
         row_count: usize,
         text: impl Fn(usize, &str) -> Option<String>,
@@ -513,11 +527,12 @@ impl Pose {
             appearance,
         );
         let d = Self::DEFAULT;
-        // The values Render passes PlaceCamera: the record's camera for the hero and the paper creature, X given the other way
-        // (the record's H times -1.0, the double at 0x00AF0E48), and the unset marker for the rest.
+        // The values Render passes PlaceCamera: the record's camera for the hero and the paper creature, X given the
+        // other way (the record's H times -1.0, the double at 0x00AF0E48), and the unset marker for the rest.
         let passed = if framed_by_record(tag) {
             record.unwrap_or_else(|| {
-                // The record character creation copies from the Default row ([`default_row`]; 0x00739FDB to 0x0073A042).
+                // The record character creation copies from the Default row ([`default_row`]; 0x00739FDB to
+                // 0x0073A042).
                 let default = default_row(row_count, |i| text(i, "Label"));
                 let copied = |column: &str, fallback: f32| number(default, column).unwrap_or(fallback);
                 (
@@ -531,8 +546,8 @@ impl Pose {
         } else {
             (UNSET, UNSET, UNSET, UNSET, UNSET)
         };
-        // A value still unset is one the table has no cell for, where the game would place the camera at the marker: the
-        // Default row's values ([`Pose::DEFAULT`]) stand in.
+        // A value still unset is one the table has no cell for, where the game would place the camera at the marker:
+        // the Default row's values ([`Pose::DEFAULT`]) stand in.
         let value = |passed: f32, column: &str, fallback: f32| {
             let v = camera_value(passed, forced, || number(camera, column));
             if v == UNSET { fallback } else { v }
@@ -555,8 +570,8 @@ impl Pose {
             } else {
                 renderer_value("Expression", d.expression)
             },
-            // The record's PortraitTint (+0x6C), set by 0x007F3740 from the renderer's row; for the hero the table step is
-            // skipped (0x004C0E50 on `g_TagPlayer`) and the record takes the tint's starting value, 1.
+            // The record's PortraitTint (+0x6C), set by 0x007F3740 from the renderer's row; for the hero the table step
+            // is skipped (0x004C0E50 on `g_TagPlayer`) and the record takes the tint's starting value, 1.
             tint: if hero {
                 d.tint
             } else {
@@ -565,10 +580,10 @@ impl Pose {
         }
     }
 
-    /// The record's fields the sliders write, as the setters and getters have them (0x007FE900 to 0x007FE9C0): the pitch (Look
-    /// Up / Down, +0x58), the turn (+0x5C), the camera's distance (+0x60), the move left / right (+0x64, which Render gives the
-    /// camera the other way: `x`), the move up / down (+0x68, `z`), the backdrop (+0x6C, `PortraitTint`) and the expression
-    /// (+0x7C).
+    /// The record's fields the sliders write, as the setters and getters have them (0x007FE900 to 0x007FE9C0): the
+    /// pitch (Look Up / Down, +0x58), the turn (+0x5C), the camera's distance (+0x60), the move left / right (+0x64,
+    /// which Render gives the camera the other way: `x`), the move up / down (+0x68, `z`), the backdrop (+0x6C,
+    /// `PortraitTint`) and the expression (+0x7C).
     pub fn apply_moves(&mut self, moves: &[(u8, f32)]) {
         for &(id, v) in moves {
             match id {
@@ -584,9 +599,9 @@ impl Pose {
         }
     }
 
-    /// A portrait slider's value as the record holds it, the inverse of [`Pose::apply_moves`]: the getters 0x007FE900 (pitch),
-    /// 0x007FE920 (turn), 0x007FE940 (distance), 0x007FE960 (left / right), 0x007FE980 (up / down), 0x007FE9A0 (background),
-    /// 0x007FE9C0 (expression).
+    /// A portrait slider's value as the record holds it, the inverse of [`Pose::apply_moves`]: the getters 0x007FE900
+    /// (pitch), 0x007FE920 (turn), 0x007FE940 (distance), 0x007FE960 (left / right), 0x007FE980 (up / down), 0x007FE9A0
+    /// (background), 0x007FE9C0 (expression).
     pub fn slider_value(&self, id: u8) -> Option<f32> {
         Some(match id {
             0x32 => self.pitch,
@@ -601,9 +616,9 @@ impl Pose {
     }
 }
 
-/// Whether Render (0x007F46E0) frames a creature of `tag` by its own record: the paperdoll's (`g_TagPaperdoll` 0x00C3907C,
-/// 0x007F494F) and the hero's (`g_TagPlayer` 0x00C39060, 0x007F4969); any other is framed by its row (every parameter the
-/// unset marker, 0x007F4977).
+/// Whether Render (0x007F46E0) frames a creature of `tag` by its own record: the paperdoll's (`g_TagPaperdoll`
+/// 0x00C3907C, 0x007F494F) and the hero's (`g_TagPlayer` 0x00C39060, 0x007F4969); any other is framed by its row (every
+/// parameter the unset marker, 0x007F4977).
 fn framed_by_record(tag: &str) -> bool {
     tag.eq_ignore_ascii_case(TAG_PLAYER) || tag.eq_ignore_ascii_case(TAG_PAPERDOLL)
 }
@@ -625,8 +640,8 @@ mod tests {
         }
     }
 
-    /// The Background slider's setter (0x007FF450) runs at each set of that slider's value, with the value set, and for no
-    /// other slider or path: the slider is the one added with id 0x38 (0x0073A438), wherever it stands in the list.
+    /// The Background slider's setter (0x007FF450) runs at each set of that slider's value, with the value set, and for
+    /// no other slider or path: the slider is the one added with id 0x38 (0x0073A438), wherever it stands in the list.
     #[test]
     fn a_set_of_the_background_slider_is_its_setters_call() {
         let mut tree = Tree::default();
@@ -646,8 +661,8 @@ mod tests {
         assert_eq!(background_set(&tree, "GUI.TooltipText", "4"), None);
     }
 
-    /// The hero's portrait shows the backdrop SetPortraitBackground (0x007FF450) wrote its record (0x007FF4D5) in place of
-    /// its row's; a creature whose record the setter never wrote shows its row's (ReadPortraitRow 0x007F3740).
+    /// The hero's portrait shows the backdrop SetPortraitBackground (0x007FF450) wrote its record (0x007FF4D5) in place
+    /// of its row's; a creature whose record the setter never wrote shows its row's (ReadPortraitRow 0x007F3740).
     #[test]
     fn a_written_backdrop_is_the_one_the_portrait_shows() {
         assert_eq!(member_tint(Some(12.0), || 1), 12);
@@ -665,7 +680,8 @@ mod tests {
         assert_eq!(framing(2.0, false, false).distance, fit_distance(1.1, FOV));
     }
 
-    /// `UpdateCamera` 0x007B38A0: the camera stands back by half the subject over the tangent of half the field of view, times the fit.
+    /// `UpdateCamera` 0x007B38A0: the camera stands back by half the subject over the tangent of half the field of
+    /// view, times the fit.
     #[test]
     fn the_distance_fits_half_the_subject_in_half_the_view() {
         let f = framing(DEFAULT_APPEARANCE_HEIGHT, false, false);
@@ -694,8 +710,8 @@ mod tests {
         assert_eq!(FOV, 40.0);
     }
 
-    /// Render (0x007F46E0) searches the portraits table from row index 1 (0x007F47A7): row 0 is never examined, even when its
-    /// Appearance is the creature's.
+    /// Render (0x007F46E0) searches the portraits table from row index 1 (0x007F47A7): row 0 is never examined, even
+    /// when its Appearance is the creature's.
     #[test]
     fn the_static_portrait_search_never_reads_row_0() {
         let (rows, app, over) = table(&[(Some(30), "portrait_bear"), (None, ""), (Some(31), "portrait_wolf")]);
@@ -744,8 +760,8 @@ mod tests {
         assert_eq!(static_portrait(&rows, &app, &over, 0).as_deref(), Some("portrait_00"));
     }
 
-    /// A row whose Appearance cell read (slot +0x48, 0x007F47C2) does not return 1 is passed over (`CMP AL, 0x1`, `JNZ`,
-    /// 0x007F47C4), and the search goes on to the next row.
+    /// A row whose Appearance cell read (slot +0x48, 0x007F47C2) does not return 1 is passed over (`CMP AL, 0x1`,
+    /// `JNZ`, 0x007F47C4), and the search goes on to the next row.
     #[test]
     fn a_row_with_no_appearance_never_matches() {
         let (rows, app, over) = table(&[(None, ""), (None, "portrait_x"), (Some(5), "portrait_05")]);
@@ -763,8 +779,9 @@ mod tests {
         assert_eq!(expression_clip(3), EXPRESSION_CLIP_MALE);
     }
 
-    /// A portraits table as the shipped portraits.gda lays it out where it matters: row 0 blank, row 1 the Default row, then a
-    /// companion's Tag row and rows keyed by appearance only (bear 9, spider 57; a Human row to show it is not searched).
+    /// A portraits table as the shipped portraits.gda lays it out where it matters: row 0 blank, row 1 the Default row,
+    /// then a companion's Tag row and rows keyed by appearance only (bear 9, spider 57; a Human row to show it is not
+    /// searched).
     fn portraits() -> Vec<(&'static str, Option<i32>)> {
         vec![
             ("", Some(0)),
@@ -785,7 +802,8 @@ mod tests {
         (renderer, camera, forced)
     }
 
-    /// ReadPortraitRow (0x007F3740) searches from index 1, so the row at index 1 is examined, and compares the tags lower-cased.
+    /// ReadPortraitRow (0x007F3740) searches from index 1, so the row at index 1 is examined, and compares the tags
+    /// lower-cased.
     #[test]
     fn the_renderers_row_is_the_first_tag_match_from_index_1() {
         let rows = [("x", Some(0)), ("first", Some(0)), ("first", Some(0))];
@@ -800,8 +818,8 @@ mod tests {
         assert_eq!(renderer_row(rows.len(), tag, "none"), RENDERER_START_INDEX);
     }
 
-    /// The hero's renderer never searches the table (0x004C0E50 on `g_TagPlayer`): a `player` row (Darkspawn Chronicles'
-    /// portraits_drk has one) is not its row.
+    /// The hero's renderer never searches the table (0x004C0E50 on `g_TagPlayer`): a `player` row (Darkspawn
+    /// Chronicles' portraits_drk has one) is not its row.
     #[test]
     fn the_heros_renderer_row_is_the_start_row_whatever_the_table() {
         let rows = [("", Some(0)), ("default", Some(0)), (TAG_PLAYER, Some(0))];
@@ -818,15 +836,15 @@ mod tests {
         assert_eq!(place_camera_row("gen00fl_morrigan", 3, 3), (2, 2, false));
     }
 
-    /// A shapechanged companion (+0x58 not +0x5A) is forced to its shape's row (0x007F319B): Morrigan as a spider is framed by
-    /// the spider's row, while her tint and expression stay her Tag row's (the renderer's).
+    /// A shapechanged companion (+0x58 not +0x5A) is forced to its shape's row (0x007F319B): Morrigan as a spider is
+    /// framed by the spider's row, while her tint and expression stay her Tag row's (the renderer's).
     #[test]
     fn a_shapechanged_companion_is_framed_by_its_shapes_row() {
         assert_eq!(place_camera_row("gen00fl_morrigan", 57, 3), (2, 4, true));
     }
 
-    /// A shapechanged hero is forced too, and so takes its camera from its shape's row rather than its record; with no row of
-    /// that shape it is framed by the start row.
+    /// A shapechanged hero is forced too, and so takes its camera from its shape's row rather than its record; with no
+    /// row of that shape it is framed by the start row.
     #[test]
     fn a_shapechanged_hero_is_framed_by_its_shapes_row() {
         assert_eq!(place_camera_row(TAG_PLAYER, 9, 3), (1, 3, true));
@@ -838,7 +856,8 @@ mod tests {
         );
     }
 
-    /// A creature with no Tag row is forced to its appearance's row, but a Human (15) is not (0x007F31A9) and keeps the start row.
+    /// A creature with no Tag row is forced to its appearance's row, but a Human (15) is not (0x007F31A9) and keeps the
+    /// start row.
     #[test]
     fn an_untagged_creature_takes_its_appearances_row_but_a_human() {
         assert_eq!(place_camera_row("bhm600cr_wolf", 9, 9), (1, 3, true));
@@ -860,7 +879,8 @@ mod tests {
         assert_eq!(place_camera_row(TAG_PAPERDOLL, 9, 9), (1, 1, false));
     }
 
-    /// Each value is the row's where passed unset or forced, else the value passed; a cell that cannot be read leaves it.
+    /// Each value is the row's where passed unset or forced, else the value passed; a cell that cannot be read leaves
+    /// it.
     #[test]
     fn a_value_is_the_rows_where_unset_or_forced() {
         assert_eq!(camera_value(UNSET, false, || Some(0.6)), 0.6);
@@ -870,8 +890,8 @@ mod tests {
         assert_eq!(camera_value(UNSET, false, || None), UNSET);
     }
 
-    /// A portraits table of (Tag, PortraitTint, Expression) rows, any cell possibly missing, and the tint and expression
-    /// `ReadPortraitRow` (0x007F3740) gives a creature of `tag` from it.
+    /// A portraits table of (Tag, PortraitTint, Expression) rows, any cell possibly missing, and the tint and
+    /// expression `ReadPortraitRow` (0x007F3740) gives a creature of `tag` from it.
     fn tint_and_expression(rows: &[(Option<&str>, Option<f32>, Option<f32>)], tag: &str) -> (i32, f32) {
         let pose = Pose::of_rows(
             rows.len(),
@@ -888,8 +908,8 @@ mod tests {
         (pose.tint, pose.expression)
     }
 
-    /// The hero (the tags compared exactly, 0x007F3794) reads nothing: tint 1 and expression 0.0 (0x007F3772-0x007F3790),
-    /// even where a row is tagged `player` or the start row has values.
+    /// The hero (the tags compared exactly, 0x007F3794) reads nothing: tint 1 and expression 0.0
+    /// (0x007F3772-0x007F3790), even where a row is tagged `player` or the start row has values.
     #[test]
     fn the_hero_keeps_tint_1_and_expression_0_with_no_read() {
         let rows = [
@@ -901,8 +921,8 @@ mod tests {
         assert_eq!((Pose::DEFAULT.tint, Pose::DEFAULT.expression), (1, 0.0));
     }
 
-    /// The tint and the expression are the renderer's row's: its Tag's, matched lower-cased (0x007F381A-0x007F3842), from
-    /// index 1 (0x007F38A3-0x007F38C6).
+    /// The tint and the expression are the renderer's row's: its Tag's, matched lower-cased (0x007F381A-0x007F3842),
+    /// from index 1 (0x007F38A3-0x007F38C6).
     #[test]
     fn the_tint_and_expression_are_the_tag_rows() {
         let rows = [
@@ -918,8 +938,8 @@ mod tests {
         );
     }
 
-    /// The constructor (0x007F3D80) starts the renderer's row at 1 (0x007F3DEF): a creature with no Tag row, and the hero
-    /// (whose read is skipped), keep index 1, never row 0.
+    /// The constructor (0x007F3D80) starts the renderer's row at 1 (0x007F3DEF): a creature with no Tag row, and the
+    /// hero (whose read is skipped), keep index 1, never row 0.
     #[test]
     fn a_new_renderer_starts_at_row_1() {
         assert_eq!(RENDERER_START_INDEX, 1);
@@ -965,8 +985,8 @@ mod tests {
         assert_eq!(tint_and_expression(&rows, "y"), (3, 0.0));
     }
 
-    /// A creature whose appearance type is not its original one is forced (`SETNZ` at 0x007F319B), whatever its row, its
-    /// type or its tag, the hero's too; one whose type is its original one, on its own Tag row, is not.
+    /// A creature whose appearance type is not its original one is forced (`SETNZ` at 0x007F319B), whatever its row,
+    /// its type or its tag, the hero's too; one whose type is its original one, on its own Tag row, is not.
     #[test]
     fn a_changed_appearance_type_forces_the_row_read() {
         assert!(camera_forced("gen00fl_morrigan", 2, 57, 3));
@@ -975,8 +995,8 @@ mod tests {
         assert!(!camera_forced("gen00fl_morrigan", 2, 57, 57));
     }
 
-    /// On the start row a type other than Human forces the read for any tag but the hero's (0x007F31A0-0x007F31C2); off the
-    /// start row it does not.
+    /// On the start row a type other than Human forces the read for any tag but the hero's (0x007F31A0-0x007F31C2); off
+    /// the start row it does not.
     #[test]
     fn the_start_row_forces_a_non_human_but_not_the_hero() {
         assert!(camera_forced("bhm600cr_wolf", RENDERER_START_INDEX, 9, 9));
@@ -990,8 +1010,9 @@ mod tests {
         assert!(!camera_forced("bhm600cr_wolf", 2, 9, 9));
     }
 
-    /// The forced search starts at index 1 (0x007F31DC), passes over a row whose Appearance cannot be read (0x007F3204),
-    /// and takes the first match (0x007F3229); with none it keeps the renderer's row (0x007F322D), and unforced it reads none.
+    /// The forced search starts at index 1 (0x007F31DC), passes over a row whose Appearance cannot be read
+    /// (0x007F3204), and takes the first match (0x007F3229); with none it keeps the renderer's row (0x007F322D), and
+    /// unforced it reads none.
     #[test]
     fn the_forced_search_takes_the_first_readable_match_from_index_1() {
         let cells = [Some(9), None, Some(9), Some(9)];
@@ -1077,7 +1098,8 @@ mod tests {
         assert!(same(place.view, expected), "{:?}", place.view);
     }
 
-    /// The head's place is added to the eye last (0x007F35F9-0x007F3632): it moves the eye whole and leaves the turn alone.
+    /// The head's place is added to the eye last (0x007F35F9-0x007F3632): it moves the eye whole and leaves the turn
+    /// alone.
     #[test]
     fn the_heads_place_is_added_to_the_eye() {
         let head = Vec3::new(1.0, 2.0, 3.0);
@@ -1098,8 +1120,8 @@ mod tests {
         assert!(near(place.eye, Vec3::new(0.0, 3.0, 0.0)), "{:?}", place.eye);
     }
 
-    /// The X adjust moves the eye along the camera's own right (its axes' X, normalised), the Z adjust along its up (its
-    /// axes' Z) (0x007F3429-0x007F34E7). Facing back along -Y, its right is -X.
+    /// The X adjust moves the eye along the camera's own right (its axes' X, normalised), the Z adjust along its up
+    /// (its axes' Z) (0x007F3429-0x007F34E7). Facing back along -Y, its right is -X.
     #[test]
     fn the_adjusts_move_the_eye_along_the_cameras_right_and_up() {
         let place = place_camera(&camera(0.0, 1.0, 0.2, 0.1), Some(Vec3::ZERO));
@@ -1136,8 +1158,8 @@ mod tests {
         assert_eq!(default_row(3, label(&["defaults", "a", "default"])), 2);
     }
 
-    /// 0x00739DA5 / 0x00739F52: with no Label "default" the copy is from row index 1, and a Label that cannot be read is
-    /// passed over.
+    /// 0x00739DA5 / 0x00739F52: with no Label "default" the copy is from row index 1, and a Label that cannot be read
+    /// is passed over.
     #[test]
     fn default_row_is_index_1_where_no_label_is_default() {
         assert_eq!(DEFAULT_ROW_ELSE, 1);
@@ -1147,8 +1169,9 @@ mod tests {
         assert_eq!(default_row(3, |i| (i == 2).then(|| "default".to_owned())), 2);
     }
 
-    /// 0x00739EDA: the column read is the Label, not the Tag. The paper creature's camera, with no record of a save, is the
-    /// Label "Default" row's (0x00739F61-0x00739FD9), though another row's Tag is "default"; X is given the other way.
+    /// 0x00739EDA: the column read is the Label, not the Tag. The paper creature's camera, with no record of a save, is
+    /// the Label "Default" row's (0x00739F61-0x00739FD9), though another row's Tag is "default"; X is given the other
+    /// way.
     #[test]
     fn the_paper_creatures_camera_is_the_label_default_rows_not_the_tags() {
         let rows = [("", ""), ("x", "default"), ("Default", "")];
@@ -1178,8 +1201,8 @@ mod tests {
         );
     }
 
-    /// The lights are placed at the row's LightX/Y/Z (0x007F3650-0x007F3699): Render passes them unset even for the hero,
-    /// whose camera is its record's.
+    /// The lights are placed at the row's LightX/Y/Z (0x007F3650-0x007F3699): Render passes them unset even for the
+    /// hero, whose camera is its record's.
     #[test]
     fn the_lights_are_the_rows_even_where_the_camera_is_the_records() {
         let tags = ["", "default"];
@@ -1207,8 +1230,8 @@ mod tests {
         assert_eq!((PORTRAIT_NEAR, PORTRAIT_FAR), (0.15, 40.0));
     }
 
-    /// The camera's view is s_fovDegrees (0x00C11C4C), 10 degrees (0x007F36A6-0x007F36D7), the view also the divisor of the
-    /// distance.
+    /// The camera's view is s_fovDegrees (0x00C11C4C), 10 degrees (0x007F36A6-0x007F36D7), the view also the divisor of
+    /// the distance.
     #[test]
     fn the_portrait_camera_has_ten_degrees_of_view() {
         assert_eq!(PORTRAIT_FOV, 10.0);
@@ -1219,9 +1242,9 @@ mod tests {
         ));
     }
 
-    /// Setup (0x007F3E20) names the target the prefix `portrait_` (0x00C11C48, pushed at 0x007F3F30), the creature's tag
-    /// (+0xB8) and the count in decimal (0x007F3F4F). Its concatenation (FUN_004c35f0 at 0x007F3F36) changes no case: the
-    /// tag is in the name as it stands. It takes the global count as it was for the name and raises it by one
+    /// Setup (0x007F3E20) names the target the prefix `portrait_` (0x00C11C48, pushed at 0x007F3F30), the creature's
+    /// tag (+0xB8) and the count in decimal (0x007F3F4F). Its concatenation (FUN_004c35f0 at 0x007F3F36) changes no
+    /// case: the tag is in the name as it stands. It takes the global count as it was for the name and raises it by one
     /// (0x007F3F0F-0x007F3F1F): the first renderer takes 0, each later one the next number, whatever the tag, the same
     /// creature's too. It hands the target's name over as the creature's Portrait token (slot +0x54 with +0xD4C at
     /// 0x007F3FD5): the token is the name itself, so the movie's `img://<token>` asks for the target.
@@ -1257,8 +1280,8 @@ mod tests {
         assert!(!made.name.contains('.'), "a bare name, no extension");
     }
 
-    /// Setup gives the clone the creature's appearance type as it stands (+0x58, 0x007F3FE3) and its gender (0x007F3FE7),
-    /// as they are (`SetAppearanceType` 0x00A63D10 at 0x007F3FF4), and neither enters the name.
+    /// Setup gives the clone the creature's appearance type as it stands (+0x58, 0x007F3FE3) and its gender
+    /// (0x007F3FE7), as they are (`SetAppearanceType` 0x00A63D10 at 0x007F3FF4), and neither enters the name.
     #[test]
     fn setup_gives_the_clone_the_creatures_type_and_gender() {
         let mut counter = 0;
@@ -1306,8 +1329,8 @@ mod pose_tests {
     use super::*;
 
     /// The appearance page's portrait sliders write the paper creature's portrait settings (SetPortrait*, 0x007FF310 to
-    /// 0x007FF4E0): a slider moved changes its own field of the camera and no other, and the sideways one reaches the camera
-    /// the other way (Render, 0x007F46E0).
+    /// 0x007FF4E0): a slider moved changes its own field of the camera and no other, and the sideways one reaches the
+    /// camera the other way (Render, 0x007F46E0).
     #[test]
     fn a_portrait_slider_moves_its_own_field() {
         let before = Pose::DEFAULT;
@@ -1334,8 +1357,8 @@ mod pose_tests {
         assert_eq!(pose.distance, before.distance);
     }
 
-    /// One portrait slider of the appearance page and what the record keeps for it (the getters 0x007FE900 to 0x007FE9C0,
-    /// the setters 0x007FF310 to 0x007FF4E0), as the tests below check them one rule at a time.
+    /// One portrait slider of the appearance page and what the record keeps for it (the getters 0x007FE900 to
+    /// 0x007FE9C0, the setters 0x007FF310 to 0x007FF4E0), as the tests below check them one rule at a time.
     struct PortraitSlider {
         /// The slider's name, with the getter, setter and RenderPortrait call addresses it is read from.
         name: &'static str,
@@ -1343,7 +1366,8 @@ mod pose_tests {
         /// The pose's field the slider writes.
         get: fn(&Pose) -> f32,
         set: fn(&mut Pose, f32),
-        /// Whether the camera takes the record's value the other way (`x`: Render, 0x007F49C9), so the pose holds it negated.
+        /// Whether the camera takes the record's value the other way (`x`: Render, 0x007F49C9), so the pose holds it
+        /// negated.
         negated: bool,
         /// Values the setter is given and the getter returns: no rounding, no clamp, no scale, no sign change.
         values: &'static [f32],
@@ -1425,9 +1449,9 @@ mod pose_tests {
         ]
     }
 
-    /// Each portrait slider's setter stores the value it is given as the record's field as it is (no rounding, no clamp, no
-    /// scale, no sign change; the camera's sideways move is held negated, as Render takes it the other way), and its getter
-    /// returns the record's field as stored.
+    /// Each portrait slider's setter stores the value it is given as the record's field as it is (no rounding, no
+    /// clamp, no scale, no sign change; the camera's sideways move is held negated, as Render takes it the other way),
+    /// and its getter returns the record's field as stored.
     #[test]
     fn a_portrait_sliders_setter_stores_the_value_and_its_getter_returns_it_as_stored() {
         for s in portrait_sliders() {
@@ -1488,9 +1512,9 @@ mod pose_tests {
         }
     }
 
-    /// Each portrait setter ends in CCCreature::RenderPortrait: the paper creature's portrait is made again whenever the
-    /// movie moves the slider. The moves the portrait is made again for are the paper moves; the slider moved shows in them
-    /// with its new value, and moved again it shows the next one.
+    /// Each portrait setter ends in CCCreature::RenderPortrait: the paper creature's portrait is made again whenever
+    /// the movie moves the slider. The moves the portrait is made again for are the paper moves; the slider moved shows
+    /// in them with its new value, and moved again it shows the next one.
     #[test]
     fn moving_a_portrait_slider_has_the_portrait_made_again() {
         for s in portrait_sliders() {
@@ -1540,8 +1564,9 @@ mod pose_tests {
         }
     }
 
-    /// SetPortraitBackground (0x007FF450) stores the value it is given as the paper creature's backdrop (record +0x6C; FLD
-    /// at 0x007FF465, the attribute's Set at 0x007FF477), which the Background slider's getter (0x007FE9A0) reads back.
+    /// SetPortraitBackground (0x007FF450) stores the value it is given as the paper creature's backdrop (record +0x6C;
+    /// FLD at 0x007FF465, the attribute's Set at 0x007FF477), which the Background slider's getter (0x007FE9A0) reads
+    /// back.
     #[test]
     fn the_background_setter_stores_the_value_as_given() {
         for v in [1.0, 2.0, 7.0, 20.0] {
@@ -1582,8 +1607,9 @@ mod pose_tests {
         );
     }
 
-    /// SetPortraitBackground (0x007FF450) calls no CCCreature::RenderPortrait (0x0069ED50), unlike the six other portrait
-    /// setters: the Background slider moved alone asks for no new picture, and moved with another only that other does.
+    /// SetPortraitBackground (0x007FF450) calls no CCCreature::RenderPortrait (0x0069ED50), unlike the six other
+    /// portrait setters: the Background slider moved alone asks for no new picture, and moved with another only that
+    /// other does.
     #[test]
     fn moving_the_background_slider_alone_does_not_render_the_portrait_again() {
         let mut tree = Tree::default();
@@ -1609,7 +1635,8 @@ mod pose_tests {
         assert_eq!(rendering_moves(paper_moves(&tree)), vec![(0x39, 0.1)]);
     }
 
-    /// The paperdoll and the hero are framed by their own record (0x007F4954, 0x007F496E); every other creature by its row.
+    /// The paperdoll and the hero are framed by their own record (0x007F4954, 0x007F496E); every other creature by its
+    /// row.
     #[test]
     fn the_paperdoll_and_the_hero_are_framed_by_their_record() {
         assert!(framed_by_record("paperdoll"));
@@ -1618,8 +1645,9 @@ mod pose_tests {
         assert!(!framed_by_record(""));
     }
 
-    /// RefreshClone (0x007F4440) poses the clone where its appearance type (+0x58) is its original one (+0x5A, 0x007F45F0)
-    /// and it is a humanoid (0x007F45FF): a creature in its own shape and humanoid is given the expression clip.
+    /// RefreshClone (0x007F4440) poses the clone where its appearance type (+0x58) is its original one (+0x5A,
+    /// 0x007F45F0) and it is a humanoid (0x007F45FF): a creature in its own shape and humanoid is given the expression
+    /// clip.
     #[test]
     fn refresh_clone_poses_a_humanoid_in_its_own_shape() {
         assert_eq!(clip_of(1, 1, true, 1), Some(EXPRESSION_CLIP_MALE));
@@ -1668,8 +1696,8 @@ mod pose_tests {
         refresh_clone(slots.to_vec(), |slot| *slot, 1, 1, true, 1).wears
     }
 
-    /// RefreshClone (0x007F4440) empties appearance slots 5, 3 and 4 of the copy (0x007F44B2-0x007F4514): the inventory's
-    /// main hand (0), off hand (1), ranged ammunition (2) and head (5) are the items drawn there
+    /// RefreshClone (0x007F4440) empties appearance slots 5, 3 and 4 of the copy (0x007F44B2-0x007F4514): the
+    /// inventory's main hand (0), off hand (1), ranged ammunition (2) and head (5) are the items drawn there
     /// (`CAppearance::SlotOfInventorySlot` 0x007480D0), so the clone wears none of them.
     #[test]
     fn refresh_clone_takes_off_the_weapons_and_the_helmet() {
@@ -1689,9 +1717,9 @@ mod pose_tests {
         assert_eq!(wears_of(&[3, 5, 9]), [3, 9]);
     }
 
-    /// RefreshClone (0x007F4440): the slots are emptied (0x007F44B2-0x007F4514) whatever the pose test at 0x007F45F0 then
-    /// finds. A creature that wears nothing gives a clone that wears nothing and its clip all the same; a changed shape
-    /// and a creature that is no humanoid lose their weapons and helmet as any other.
+    /// RefreshClone (0x007F4440): the slots are emptied (0x007F44B2-0x007F4514) whatever the pose test at 0x007F45F0
+    /// then finds. A creature that wears nothing gives a clone that wears nothing and its clip all the same; a changed
+    /// shape and a creature that is no humanoid lose their weapons and helmet as any other.
     #[test]
     fn refresh_clone_dresses_and_poses_apart() {
         let bare = refresh_clone(Vec::<i32>::new(), |slot| *slot, 1, 1, true, GENDER_FEMALE);

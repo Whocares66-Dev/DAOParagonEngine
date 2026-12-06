@@ -24,7 +24,8 @@ pub(super) fn face_heads(
     mut materials: ResMut<Assets<DaoCharacter>>,
 ) {
     for (entity, face) in &faces {
-        // The weights the face player of the figure this face belongs to last gave its material (`ApplyPose` 0x0084F550).
+        // The weights the face player of the figure this face belongs to last gave its material (`ApplyPose`
+        // 0x0084F550).
         let weights = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent))
             .find_map(|e| players.get(e).ok())
             .map_or([0.0; 8], crate::creature::face::FaceRig::emotions);
@@ -102,10 +103,10 @@ pub struct DaoCharacterParams {
     /// mml_fAgeBlendWeight[3] to [5] (variant 4): the age normal map's weight, [3] and [4] against the two emotion
     /// masks and [5].w everywhere.
     pub age_normal: [Vec4; 3],
-    /// x 1 for the Ch2 family (Char2.vsh with a Ch2 pixel shader, Character.mat's L2 and L3 semantics) and for Face2.psh
-    /// (Face.mat's LOD2 and LOD3, variant 4): lit by the vertex's normal, no normal map. y 1 where a cloth (variant 9)
-    /// has a heraldry map (bound in the noise slot). z 1 for Weapon1.psh, whose gore is read at the UV times two without the
-    /// model-space mirroring of the Ch1, Ch2 and Cloth families.
+    /// x 1 for the Ch2 family (Char2.vsh with a Ch2 pixel shader, Character.mat's L2 and L3 semantics) and for
+    /// Face2.psh (Face.mat's LOD2 and LOD3, variant 4): lit by the vertex's normal, no normal map. y 1 where a cloth
+    /// (variant 9) has a heraldry map (bound in the noise slot). z 1 for Weapon1.psh, whose gore is read at the UV
+    /// times two without the model-space mirroring of the Ch1, Ch2 and Cloth families.
     pub family: Vec4,
     /// The pass state's alpha test (`state::AlphaTest::uniform`): x the function's code, y the reference over 255, z 1
     /// where tested.
@@ -271,13 +272,14 @@ pub struct DaoCharacter {
     #[texture(25)]
     #[sampler(26)]
     pub brow_stubble_normal: Handle<Image>,
-    /// smpGore (s8), the 3D map of the blood the creature's gore level reads (`creature/gore.rs`): gore_default.dds as stored.
+    /// smpGore (s8), the 3D map of the blood the creature's gore level reads (`creature/gore.rs`): gore_default.dds as
+    /// stored.
     #[texture(27, dimension = "3d")]
     #[sampler(28)]
     pub gore: Handle<Image>,
-    /// smpRemoteMaterialDecal (s11): the texture an effect's remote material lays on the figure (`mml_tRMPDecal`, laid by
-    /// `vfx/remote.rs`): the model's decal as stored, which the lerp's colour is the tint times and its weight the alpha of.
-    /// White where none is laid.
+    /// smpRemoteMaterialDecal (s11): the texture an effect's remote material lays on the figure (`mml_tRMPDecal`, laid
+    /// by `vfx/remote.rs`): the model's decal as stored, which the lerp's colour is the tint times and its weight the
+    /// alpha of. White where none is laid.
     #[texture(29)]
     #[sampler(30)]
     pub remote_decal: Handle<Image>,
@@ -426,10 +428,11 @@ mod remote_material_tests {
         );
     }
 
-    /// `Graphics::ProvideBufferParameter` 0x004F8A10, usage 0x15: boolean 4, the shaders' switch for the remote material
-    /// block, is the drawn object's byte +0x2FC (0x004F8C3E), clear until a remote material is laid (0x0054645C). Here the
-    /// switch is the alpha in the second vector's x, which `dao_character.wesl`'s `remote` takes as off at 0 or less: a
-    /// material that never had a remote material, and one whose remote material is taken off, have it off.
+    /// `Graphics::ProvideBufferParameter` 0x004F8A10, usage 0x15: boolean 4, the shaders' switch for the remote
+    /// material block, is the drawn object's byte +0x2FC (0x004F8C3E), clear until a remote material is laid
+    /// (0x0054645C). Here the switch is the alpha in the second vector's x, which `dao_character.wesl`'s `remote` takes
+    /// as off at 0 or less: a material that never had a remote material, and one whose remote material is taken off,
+    /// have it off.
     #[test]
     fn the_remote_block_is_off_with_no_remote_material() {
         assert!(DaoCharacterParams::default().rmp[1].x <= 0.0);
@@ -437,8 +440,8 @@ mod remote_material_tests {
     }
 
     /// `Graphics::ProvideBufferParameter` 0x004F8A10, usage 0x15: with a remote material laid the object's +0x2FC is 1
-    /// (0x0054645C) and boolean 4 carries it (0x004F8C4B), so the block runs. Here the laid material's alpha reaches the
-    /// switch as it is, with or without an owner colour, whatever the tint, falloff and inversion.
+    /// (0x0054645C) and boolean 4 carries it (0x004F8C4B), so the block runs. Here the laid material's alpha reaches
+    /// the switch as it is, with or without an owner colour, whatever the tint, falloff and inversion.
     #[test]
     fn the_remote_block_is_on_with_a_remote_material_laid() {
         let r = remote([0.0, 0.0, 0.0, 0.0], 0.0, false, 0.5);

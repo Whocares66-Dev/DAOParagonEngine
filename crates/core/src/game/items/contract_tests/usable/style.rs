@@ -1,12 +1,12 @@
-//! The weapon style a creature has from its hands, and when it is chosen again: at an equip, a load, an unequip, and a rebuild of
-//! a changed appearance.
+//! The weapon style a creature has from its hands, and when it is chosen again: at an equip, a load, an unequip, and a
+//! rebuild of a changed appearance.
 
 use super::*;
 use crate::game::combat::combat_data::WeaponSet;
 use crate::scripting::commands::names::GET_WEAPON_STYLE;
 
-/// The weapon in each hand (a template, none for an empty hand), the style chosen and the weapon set record (none where the
-/// record is not asked).
+/// The weapon in each hand (a template, none for an empty hand), the style chosen and the weapon set record (none where
+/// the record is not asked).
 struct Hands {
     case: &'static str,
     main: Option<&'static str>,
@@ -69,8 +69,8 @@ fn a_creatures_weapon_style_follows_its_hands() {
     }
 }
 
-/// When a creature whose appearance has no humanoid combat tree equips a weapon, the creature shall keep the weapon style
-/// it had. [`CCCreature::RefreshWeaponStyleTrees` 0x006B8D40]
+/// When a creature whose appearance has no humanoid combat tree equips a weapon, the creature shall keep the weapon
+/// style it had. [`CCCreature::RefreshWeaponStyleTrees` 0x006B8D40]
 #[test]
 fn a_creature_that_is_no_humanoid_keeps_its_style() {
     let mut g = Bench::new();

@@ -1,5 +1,6 @@
-//! CanUseItem as a script runs it and as the interface asks it, and the steps of the rule that are not a requirement or a
-//! restriction: a damaged item, a locked quickbar, the slots of the creature's layout, a stack used in full by others.
+//! CanUseItem as a script runs it and as the interface asks it, and the steps of the rule that are not a requirement or
+//! a restriction: a damaged item, a locked quickbar, the slots of the creature's layout, a stack used in full by
+//! others.
 
 use super::*;
 use crate::game::items::can_use::NO_ITEM_ABILITY;
@@ -200,8 +201,8 @@ fn a_stack_used_in_full_by_others_is_free_only_to_a_creature_holding_a_place() {
 }
 
 /// When CanUseItem is asked of a pool member that meets a requirement, has the item's ability, a passing restriction, a
-/// slot and a free stack, the creature shall immediately accept the item. [`CCCreature::ForScript_CanUseItem` 0x006AE8B0
-/// at 0x006AEC0C]
+/// slot and a free stack, the creature shall immediately accept the item. [`CCCreature::ForScript_CanUseItem`
+/// 0x006AE8B0 at 0x006AEC0C]
 #[test]
 fn an_item_that_passes_every_step_is_used() {
     let mut g = usable_game();

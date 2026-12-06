@@ -1,5 +1,5 @@
-//! The places held for an item's use: a stack is not used by more creatures than it has items. A place is made where an item
-//! ability's use is pending and let go where it ends.
+//! The places held for an item's use: a stack is not used by more creatures than it has items. A place is made where an
+//! item ability's use is pending and let go where it ends.
 
 use super::*;
 use crate::game::items::can_use::{release_for_use, reserve_for_use};
@@ -13,8 +13,8 @@ enum Held {
     Last,
 }
 
-/// The places other creatures hold, the creature's own, the stack, and what the use gets: its answer and whether the creature
-/// joined the list.
+/// The places other creatures hold, the creature's own, the stack, and what the use gets: its answer and whether the
+/// creature joined the list.
 struct Joins {
     case: &'static str,
     others: u32,
@@ -162,8 +162,9 @@ const RELEASES: [Release; 4] = [
     release("holding none", &[3, 5], &[3, 5]),
 ];
 
-/// When an item ability's use ends, the item shall immediately let go of every place of the creature, keeping the others'
-/// in their order. [`Commands::UseAbilityEnd` 0x00746BA0 at 0x00746CDE; `CCItem::ReleaseReservation` 0x006AEC10]
+/// When an item ability's use ends, the item shall immediately let go of every place of the creature, keeping the
+/// others' in their order. [`Commands::UseAbilityEnd` 0x00746BA0 at 0x00746CDE; `CCItem::ReleaseReservation`
+/// 0x006AEC10]
 #[test]
 fn a_use_that_ends_lets_go_of_every_place_of_the_creature() {
     for Release { case, before, after } in RELEASES {

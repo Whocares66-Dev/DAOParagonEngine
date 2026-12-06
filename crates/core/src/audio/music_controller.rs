@@ -4,19 +4,19 @@
 //!
 //! What happens, in order:
 //! - an area's load end names the theme ([`MusicController::set_theme`]): the same name changes nothing, an empty one
-//!   stops the music, another changes theme and has the next update ask for the mode's track again; leaving an area sets
-//!   the `music_state` to 0 at once ([`MusicController::set_intensity`]);
+//!   stops the music, another changes theme and has the next update ask for the mode's track again; leaving an area
+//!   sets the `music_state` to 0 at once ([`MusicController::set_intensity`]);
 //! - a sound's `#music:` order asks for a track at once or after its delay ([`MusicController::play_track`]);
-//! - once a frame ([`MusicController::update`], 0x005BB630): the pending `music_state` counts down (not while loading) and
-//!   is applied; in an unchanged mode the pending track counts down and is asked for; on a mode change the pending track
-//!   is cancelled and the mode's track asked for; then the theme's own update.
+//! - once a frame ([`MusicController::update`], 0x005BB630): the pending `music_state` counts down (not while loading)
+//!   and is applied; in an unchanged mode the pending track counts down and is asked for; on a mode change the pending
+//!   track is cancelled and the mode's track asked for; then the theme's own update.
 //!
 //! Left out: the one-shot theme (+0x92 and +0x38, `Update`'s return at 0x005BB9B3), which no caller sets (every
-//! `SetTheme` passes false: 0x005BB9C8, 0x005BBA5D, 0x005BBB00's, 0x0064CC88, 0x0067C1F8); `RestartTheme` as a load ends
-//! (0x005BB6D1), which reloads only a theme whose project file changed ([`crate::audio::music_theme`]'s head); and the
-//! "music system disabled" option (+0x91, the client option at +0x3D0), which no option here sets. The volume a theme taken
-//! is given again (`SetVolume` 0x005B7130: the controller's own 1.0 times the options' music volume) is the host mixer's,
-//! which lays the options' volume on every music voice.
+//! `SetTheme` passes false: 0x005BB9C8, 0x005BBA5D, 0x005BBB00's, 0x0064CC88, 0x0067C1F8); `RestartTheme` as a load
+//! ends (0x005BB6D1), which reloads only a theme whose project file changed ([`crate::audio::music_theme`]'s head); and
+//! the "music system disabled" option (+0x91, the client option at +0x3D0), which no option here sets. The volume a
+//! theme taken is given again (`SetVolume` 0x005B7130: the controller's own 1.0 times the options' music volume) is the
+//! host mixer's, which lays the options' volume on every music voice.
 
 use crate::audio::event::MusicOrder;
 use crate::audio::music_theme::{COMBAT, DEATH, MAIN, MusicHost, THEME_CHANGE_FRAMES, Theme};
@@ -69,9 +69,10 @@ impl MusicController {
         theme.is_playing(host, true).then(|| theme.current_track())
     }
 
-    /// `SetTheme` (0x005BB510): an empty name stops the theme (`StopTheme` 0x005B7080; nothing kept changes); the name kept changes nothing (a
-    /// theme asked for the first time is never the one kept); else the theme changes over [`THEME_CHANGE_FRAMES`] frames,
-    /// the name is kept where the theme takes it, and the next update asks for the mode's track again either way.
+    /// `SetTheme` (0x005BB510): an empty name stops the theme (`StopTheme` 0x005B7080; nothing kept changes); the name
+    /// kept changes nothing (a theme asked for the first time is never the one kept); else the theme changes over
+    /// [`THEME_CHANGE_FRAMES`] frames, the name is kept where the theme takes it, and the next update asks for the
+    /// mode's track again either way.
     pub fn set_theme(&mut self, name: &str, host: &mut impl MusicHost) {
         if name.is_empty() {
             if let Some(theme) = &mut self.theme {
@@ -89,8 +90,9 @@ impl MusicController {
         self.last_mode = GameMode::Invalid;
     }
 
-    /// `PlayTrack` (0x005B70C0), a sound's `#music:` order as it starts: refused with no theme; a delay of 0 or less asks
-    /// the theme at once (`SetTrack` 0x005B7110, which forwards to the theme with a theme and does nothing without); a longer one waits in the controller, a mode change cancelling it.
+    /// `PlayTrack` (0x005B70C0), a sound's `#music:` order as it starts: refused with no theme; a delay of 0 or less
+    /// asks the theme at once (`SetTrack` 0x005B7110, which forwards to the theme with a theme and does nothing
+    /// without); a longer one waits in the controller, a mode change cancelling it.
     pub fn play_track(&mut self, order: &MusicOrder) {
         let Some(theme) = &mut self.theme else { return };
         if order.delay <= 0.0 {
@@ -104,8 +106,8 @@ impl MusicController {
         }
     }
 
-    /// `ReturnToMainIfFlagged` (0x005B73F0), as a cut's skip finds no marker left: a track that hands back to `main` does
-    /// so now, forced (clearing its hand-back).
+    /// `ReturnToMainIfFlagged` (0x005B73F0), as a cut's skip finds no marker left: a track that hands back to `main`
+    /// does so now, forced (clearing its hand-back).
     pub fn return_to_main_if_flagged(&mut self) {
         if let Some(theme) = &mut self.theme
             && theme.returns_to_main()
@@ -119,8 +121,8 @@ impl MusicController {
         self.pending_state = Some(order);
     }
 
-    /// `Update` (0x005BB630), once a frame with the sound manager's mode: nothing without a theme. The module's head gives
-    /// the order.
+    /// `Update` (0x005BB630), once a frame with the sound manager's mode: nothing without a theme. The module's head
+    /// gives the order.
     pub fn update(&mut self, mode: GameMode, dt: f32, host: &mut impl MusicHost) {
         let Some(theme) = &mut self.theme else { return };
         if mode != GameMode::Loading
@@ -234,7 +236,8 @@ mod tests {
     }
 
     // ReturnToMainIfFlagged 0x005B73F0 (from a cut's skip with no marker left): only the playing track's hand-back
-    // (+0x15C, `GetReturnToMainOnEnd` 0x005C3A50) asks for `main`, forced (clearing it); none, nothing; no theme, nothing.
+    // (+0x15C, `GetReturnToMainOnEnd` 0x005C3A50) asks for `main`, forced (clearing it); none, nothing; no theme,
+    // nothing.
     #[test]
     fn a_cuts_skip_returns_to_main_only_from_a_hand_back_track() {
         let mut host = FakeMusicHost::town();

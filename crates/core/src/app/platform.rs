@@ -1,8 +1,8 @@
-//! The platform's cursor clip (`Eclipse::PlatformWin32`): the window's cursor confined to the client area or let go, across
-//! the window's messages, and which edge of the window the cursor is at; where the main window is placed, and the window
-//! its device asks for (windowed, or exclusive full screen at a mode of the display), and an exclusive device lost to the
-//! app's deactivation and reset at its reactivation. The host gives it the window's events
-//! and the display's modes and applies its answers.
+//! The platform's cursor clip (`Eclipse::PlatformWin32`): the window's cursor confined to the client area or let go,
+//! across the window's messages, and which edge of the window the cursor is at; where the main window is placed, and
+//! the window its device asks for (windowed, or exclusive full screen at a mode of the display), and an exclusive
+//! device lost to the app's deactivation and reset at its reactivation. The host gives it the window's events and the
+//! display's modes and applies its answers.
 
 use crate::gui::panels::options::{DisplayMode, ListedMode, full_screen_mode};
 
@@ -16,9 +16,9 @@ pub enum CursorClip {
 
 /// The platform's cursor clip state (`Eclipse::PlatformWin32`): `full_screen`, the +0x5F byte that `CreateMainWindow`
 /// (0x00416760, 0x00416854) copies from the client options' +0x410, `VideoOptions.FullScreen` (its name given at
-/// `CClientOptions::CClientOptions` 0x005E7DD0); `clipped`, the +0x5D byte that `ClipCursorToWindow` (0x00413900) sets and
-/// `UnclipCursor` (0x004139A0) clears. The cursor held by the orbit (the platform's +0x5E, set by slot 13 0x00414630) is
-/// the camera's `cursor_held`.
+/// `CClientOptions::CClientOptions` 0x005E7DD0); `clipped`, the +0x5D byte that `ClipCursorToWindow` (0x00413900) sets
+/// and `UnclipCursor` (0x004139A0) clears. The cursor held by the orbit (the platform's +0x5E, set by slot 13
+/// 0x00414630) is the camera's `cursor_held`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Platform {
     pub full_screen: bool,
@@ -26,19 +26,19 @@ pub struct Platform {
 }
 
 impl Platform {
-    /// `Eclipse::PlatformWin32::ClipCursorToWindow` (0x00413900, the platform's vtable +0x2C): the cursor clipped to the
-    /// window's client area (the window's rect less half the width's border on each side and below, and the client's height
-    /// above that, 0x00413927-0x00413959: winit's Confined), unless the cursor is held, when the clip is kept for the
-    /// hold's release in place of being applied (+0x5E, 0x0041395B: +0x34 to +0x40 written). The clip is marked set
-    /// either way (+0x5D). The grab mode to apply, if any.
+    /// `Eclipse::PlatformWin32::ClipCursorToWindow` (0x00413900, the platform's vtable +0x2C): the cursor clipped to
+    /// the window's client area (the window's rect less half the width's border on each side and below, and the
+    /// client's height above that, 0x00413927-0x00413959: winit's Confined), unless the cursor is held, when the clip
+    /// is kept for the hold's release in place of being applied (+0x5E, 0x0041395B: +0x34 to +0x40 written). The clip
+    /// is marked set either way (+0x5D). The grab mode to apply, if any.
     pub fn clip_cursor_to_window(&mut self, held: bool) -> Option<CursorClip> {
         self.clipped = true;
         (!held).then_some(CursorClip::Confined)
     }
 
-    /// `Eclipse::PlatformWin32::UnclipCursor` (0x004139A0, the platform's vtable +0x30): a clip of the platform's own (+0x5D)
-    /// is let go (`ClipCursor(NULL)`) unless the cursor is held (+0x5E), and marked gone either way; with none, nothing. The
-    /// grab mode to apply, if any.
+    /// `Eclipse::PlatformWin32::UnclipCursor` (0x004139A0, the platform's vtable +0x30): a clip of the platform's own
+    /// (+0x5D) is let go (`ClipCursor(NULL)`) unless the cursor is held (+0x5E), and marked gone either way; with none,
+    /// nothing. The grab mode to apply, if any.
     pub fn unclip_cursor(&mut self, held: bool) -> Option<CursorClip> {
         if !self.clipped {
             return None;
@@ -54,19 +54,19 @@ impl Platform {
     /// cursor is hidden (`ShowCursor(FALSE)`, 0x004146EC) and the hold marked (0x004146F4). Whether the hold was taken
     /// here: the cursor is to be hidden and clipped where it is exactly then.
     ///
-    /// Left to the window: the rect's place (0x00414640-0x004146A6, the device's client point moved to the screen by the
-    /// window's rect, half its width's border and the client's height) is the cursor's own, which the window's lock
+    /// Left to the window: the rect's place (0x00414640-0x004146A6, the device's client point moved to the screen by
+    /// the window's rect, half its width's border and the client's height) is the cursor's own, which the window's lock
     /// keeps without the arithmetic; and the clip read into +0x34 (`GetClipCursor`, 0x00414663) is only read back by
     /// [`Self::release_cursor`] under the platform's own clip (+0x5D), where it is the client area.
     pub fn hold_cursor(&self, held: &mut bool) -> bool {
         !std::mem::replace(held, true)
     }
 
-    /// `Eclipse::PlatformWin32::ReleaseCursor` (0x00414700, the platform's vtable +0x38): the orbit's hold (+0x5E) let go.
-    /// With the platform's own clip set (+0x5D) the clip kept for the hold (+0x34: the client area, which `HoldCursor`
-    /// 0x00414630 read with GetClipCursor or `ClipCursorToWindow` wrote while held) is given back, else none
-    /// (0x00414709-0x00414717); the cursor is shown and the hold cleared (0x00414737-0x0041473F). Not held, nothing
-    /// (0x00414703). The grab mode to apply, if any: the cursor is shown exactly when one is returned.
+    /// `Eclipse::PlatformWin32::ReleaseCursor` (0x00414700, the platform's vtable +0x38): the orbit's hold (+0x5E) let
+    /// go. With the platform's own clip set (+0x5D) the clip kept for the hold (+0x34: the client area, which
+    /// `HoldCursor` 0x00414630 read with GetClipCursor or `ClipCursorToWindow` wrote while held) is given back, else
+    /// none (0x00414709-0x00414717); the cursor is shown and the hold cleared (0x00414737-0x0041473F). Not held,
+    /// nothing (0x00414703). The grab mode to apply, if any: the cursor is shown exactly when one is returned.
     ///
     /// Left to the window: the raw input device's point written back from +0x94, the last WM_MOUSEMOVE client point
     /// (`SetHeldCursorPoint` 0x0087DF00 on the device `Input::DeviceStates::Get` 0x00402C30 and `GetRawInputDevice`
@@ -80,8 +80,8 @@ impl Platform {
         })
     }
 
-    /// The cursor's part of `PumpMessages` (0x004147B0): the window's clip made again each frame when the platform is full
-    /// screen (+0x5F set: vtable +0x2C, [`Self::clip_cursor_to_window`]), let go when it is not (+0x30,
+    /// The cursor's part of `PumpMessages` (0x004147B0): the window's clip made again each frame when the platform is
+    /// full screen (+0x5F set: vtable +0x2C, [`Self::clip_cursor_to_window`]), let go when it is not (+0x30,
     /// [`Self::unclip_cursor`]), 0x004147CB-0x004147DD.
     pub fn pump_cursor(&mut self, held: bool) -> Option<CursorClip> {
         if self.full_screen {
@@ -91,8 +91,9 @@ impl Platform {
         }
     }
 
-    /// The cursor's part of `Eclipse::PlatformWin32::OnWindowMessage` (0x00414970), the window procedure, for `message`.
-    /// `held` is the orbit's hold (+0x5E), let go here when the window is deactivated. The grab mode to apply, if any.
+    /// The cursor's part of `Eclipse::PlatformWin32::OnWindowMessage` (0x00414970), the window procedure, for
+    /// `message`. `held` is the orbit's hold (+0x5E), let go here when the window is deactivated. The grab mode to
+    /// apply, if any.
     ///
     /// - WM_MOVE (3), WM_SIZE (5) and WM_SETFOCUS (7): the cursor clipped to the window when full screen (+0x5F, vtable
     ///   +0x2C, 0x00414B70-0x00414B81), else nothing. WM_CREATE (1) shares the case and does nothing: it comes from
@@ -179,9 +180,10 @@ const CURSOR_EDGE_NEAR: i32 = 1;
 /// 0x00413A13 and 0x00413A43).
 const CURSOR_EDGE_FAR: i32 = 1;
 
-/// `Eclipse::PlatformWin32::GetCursorEdge` (0x004139C0): which edge of the window the cursor is at, from its client point
-/// (`GetCursorPos` then `ScreenToClient` on the window +0x48; `None`, the exe's false, where either fails). Each axis is
-/// -1 under 1, 1 from the back buffer's width (graphics slot 0x40) or height (slot 0x3C) less 1, else 0: [x, y], y down.
+/// `Eclipse::PlatformWin32::GetCursorEdge` (0x004139C0): which edge of the window the cursor is at, from its client
+/// point (`GetCursorPos` then `ScreenToClient` on the window +0x48; `None`, the exe's false, where either fails). Each
+/// axis is -1 under 1, 1 from the back buffer's width (graphics slot 0x40) or height (slot 0x3C) less 1, else 0: [x,
+/// y], y down.
 pub fn get_cursor_edge(client: Option<[i32; 2]>, back_buffer: [i32; 2]) -> Option<[i32; 2]> {
     let edge = |v: i32, size: i32| {
         if v < CURSOR_EDGE_NEAR {
@@ -208,13 +210,13 @@ pub fn make_window_position(desktop: [i32; 2], window: [i32; 2]) -> [i32; 2] {
 /// smaller one to 200 (0x00865BBA, 0x00865BC2) and sizes the window's client area to the result (`SetWindowPos`).
 pub const LEAST_WINDOWED_SIDE: u32 = 200;
 
-/// How a windowed device's back buffer takes its size from the request: `FitCreationParametersToMode` (0x00866E00)'s size
-/// option (the sixth of its match options), kept as asked (1) or the adapter's mode nearest it (2,
+/// How a windowed device's back buffer takes its size from the request: `FitCreationParametersToMode` (0x00866E00)'s
+/// size option (the sixth of its match options), kept as asked (1) or the adapter's mode nearest it (2,
 /// `FindClosestDisplayResolution` 0x00866250). A full-screen device's is always the nearest mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowedSize {
-    /// The start's: `D3DGraphicsDriverManager::AcquireGraphicsDriver` (0x00865860) asks 1 for a windowed device and 2 for
-    /// a full-screen one (`windowed ? 1 : 2`).
+    /// The start's: `D3DGraphicsDriverManager::AcquireGraphicsDriver` (0x00865860) asks 1 for a windowed device and 2
+    /// for a full-screen one (`windowed ? 1 : 2`).
     Kept,
     /// `D3DGraphicsDriver::SetDisplayMode` (0x0086ADF0)'s, after an OK or Alt+Enter: 2 either way.
     Nearest,
@@ -230,8 +232,9 @@ pub enum DeviceWindow {
     FullScreen(ListedMode),
 }
 
-/// The window the device asks for `mode`, from the default adapter's display (adapter 0, the one every request names and
-/// `ScoreModeAgainstRequest` 0x00866410 prefers: the primary display), its `listed` modes and the rate it runs at now:
+/// The window the device asks for `mode`, from the default adapter's display (adapter 0, the one every request names
+/// and `ScoreModeAgainstRequest` 0x00866410 prefers: the primary display), its `listed` modes and the rate it runs at
+/// now:
 ///
 /// - Full screen: an exclusive device at the mode [`full_screen_mode`] picks (the size nearest the asked, the refresh
 ///   nearest the desktop's: `FitCreationParametersToMode` 0x00866E00), or None where the display lists none of the
@@ -242,7 +245,8 @@ pub enum DeviceWindow {
 ///
 /// The start (`EclipseGame::InitializeGraphics` 0x0040E4F0 -> `IGraphicsInternal::StartRenderer` 0x00529C70) asks the
 /// options' ResolutionWidth and ResolutionHeight (the command line's size in their place), windowed where FullScreen
-/// (+0x410) is 0, with [`WindowedSize::Kept`]; an OK's or Alt+Enter's `SetDisplayMode` asks with [`WindowedSize::Nearest`].
+/// (+0x410) is 0, with [`WindowedSize::Kept`]; an OK's or Alt+Enter's `SetDisplayMode` asks with
+/// [`WindowedSize::Nearest`].
 pub fn device_window(
     mode: DisplayMode,
     windowed_size: WindowedSize,
@@ -364,9 +368,9 @@ mod tests {
         ]
     }
 
-    /// With FullScreen set, the start (StartRenderer 0x00529C70 -> AcquireGraphicsDriver 0x00865860) shall make the device
-    /// an exclusive full-screen one at the display's mode nearest the asked size, at the refresh nearest the desktop's,
-    /// never a window (#575).
+    /// With FullScreen set, the start (StartRenderer 0x00529C70 -> AcquireGraphicsDriver 0x00865860) shall make the
+    /// device an exclusive full-screen one at the display's mode nearest the asked size, at the refresh nearest the
+    /// desktop's, never a window (#575).
     #[test]
     fn a_full_screen_start_asks_exclusive_full_screen_at_the_nearest_mode() {
         let modes = display();
@@ -381,7 +385,8 @@ mod tests {
         );
     }
 
-    /// A full-screen device shall not be asked where the display lists no mode of the format: the window is left as it is.
+    /// A full-screen device shall not be asked where the display lists no mode of the format: the window is left as it
+    /// is.
     #[test]
     fn a_full_screen_device_with_no_mode_listed_asks_nothing() {
         assert_eq!(
@@ -390,8 +395,8 @@ mod tests {
         );
     }
 
-    /// AcquireGraphicsDriver 0x00865860 shall keep a windowed start's size as asked (its size option 1), not the display's
-    /// nearest mode.
+    /// AcquireGraphicsDriver 0x00865860 shall keep a windowed start's size as asked (its size option 1), not the
+    /// display's nearest mode.
     #[test]
     fn a_windowed_start_keeps_the_asked_size() {
         assert_eq!(
@@ -403,8 +408,8 @@ mod tests {
         );
     }
 
-    /// SetDisplayMode 0x0086ADF0 shall give a windowed device the display's mode nearest the asked size (its size option
-    /// 2), and the asked size where the display lists none.
+    /// SetDisplayMode 0x0086ADF0 shall give a windowed device the display's mode nearest the asked size (its size
+    /// option 2), and the asked size where the display lists none.
     #[test]
     fn set_display_mode_gives_a_window_the_nearest_listed_size() {
         assert_eq!(
@@ -442,9 +447,9 @@ mod tests {
         );
     }
 
-    /// When the app is deactivated with an exclusive full-screen device, the device shall be lost: the display given back
-    /// the desktop's mode and the window minimised (the Direct3D 9 runtime for a device without D3DCREATE_NOWINDOWCHANGES,
-    /// ChooseBehaviorFlags 0x00865610), its mode kept (#576).
+    /// When the app is deactivated with an exclusive full-screen device, the device shall be lost: the display given
+    /// back the desktop's mode and the window minimised (the Direct3D 9 runtime for a device without
+    /// D3DCREATE_NOWINDOWCHANGES, ChooseBehaviorFlags 0x00865610), its mode kept (#576).
     #[test]
     fn deactivation_loses_an_exclusive_device_at_its_mode() {
         let mut device = ExclusiveDevice::default();
@@ -492,8 +497,8 @@ mod tests {
         );
     }
 
-    /// A reactivation followed by a deactivation (both within one frame's messages, or apart) shall lose the device again
-    /// at the mode it was reset at.
+    /// A reactivation followed by a deactivation (both within one frame's messages, or apart) shall lose the device
+    /// again at the mode it was reset at.
     #[test]
     fn a_reactivation_then_a_deactivation_lose_the_device_again() {
         let mut device = ExclusiveDevice::default();
@@ -509,8 +514,8 @@ mod tests {
     /// (GetCursorPos or ScreenToClient failed) is false, no edge. x under 1 (0 or off the left) is -1; x from the back
     /// buffer's width less 1 (slot 0x40), on or past it, is 1; under it 0. y under 1 is -1 (the top: y counts down); y
     /// from the back buffer's height less 1 (slot 0x3C) is 1 (the bottom); under it 0. Each axis on its own, x against
-    /// the width and y against the height (a corner is both; a point past the height but inside the width is not a right
-    /// edge).
+    /// the width and y against the height (a corner is both; a point past the height but inside the width is not a
+    /// right edge).
     #[test]
     fn get_cursor_edge_0x004139c0_reads_each_axis_against_the_back_buffer() {
         const HD: [i32; 2] = [1920, 1080];
@@ -549,15 +554,15 @@ mod tests {
     }
 
     /// `PumpMessages` (0x004147D5) each frame, a row each (full screen, clipped, held; the clip asked; clipped after):
-    /// - Full screen (+0x5F set): vtable +0x2C, `ClipCursorToWindow` 0x00413900, clips the cursor to the window's client
-    ///   area (0x0041398E) and marks the clip (+0x5D, 0x00413995), every frame again, not only the first.
+    /// - Full screen (+0x5F set): vtable +0x2C, `ClipCursorToWindow` 0x00413900, clips the cursor to the window's
+    ///   client area (0x0041398E) and marks the clip (+0x5D, 0x00413995), every frame again, not only the first.
     /// - With the cursor held (+0x5E), `ClipCursorToWindow` keeps the rect for the hold's release (0x00413971) and
     ///   applies no clip, but still marks it (+0x5D, 0x0041397E).
-    /// - Not full screen: vtable +0x30, `UnclipCursor` 0x004139A0, lets go of the platform's own clip (`ClipCursor(NULL)`)
-    ///   and clears the mark; the cursor held, it releases nothing (the `CMP [+0x5E]` skips `ClipCursor`), so the orbit's
-    ///   lock stays, but the mark is cleared.
-    /// - Not full screen and nothing clipped by the platform: `UnclipCursor` does nothing, so a frame does not touch the
-    ///   cursor's grab (a grab made elsewhere is not released).
+    /// - Not full screen: vtable +0x30, `UnclipCursor` 0x004139A0, lets go of the platform's own clip
+    ///   (`ClipCursor(NULL)`) and clears the mark; the cursor held, it releases nothing (the `CMP [+0x5E]` skips
+    ///   `ClipCursor`), so the orbit's lock stays, but the mark is cleared.
+    /// - Not full screen and nothing clipped by the platform: `UnclipCursor` does nothing, so a frame does not touch
+    ///   the cursor's grab (a grab made elsewhere is not released).
     #[test]
     fn pump_messages_0x004147b0_clips_full_screen_and_lets_go_windowed() {
         use CursorClip::{Confined, None as Free};
@@ -577,8 +582,8 @@ mod tests {
         }
     }
 
-    /// The hold and the clip together: a clip marked during a hold is applied on the first frame after the hold ends, and
-    /// a windowed frame after a full-screen clip lets it go once only.
+    /// The hold and the clip together: a clip marked during a hold is applied on the first frame after the hold ends,
+    /// and a windowed frame after a full-screen clip lets it go once only.
     #[test]
     fn a_clip_marked_while_held_is_applied_once_the_hold_ends() {
         let mut p = platform(true, false);

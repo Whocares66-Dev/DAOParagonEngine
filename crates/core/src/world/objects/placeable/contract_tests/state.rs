@@ -1,6 +1,6 @@
-//! A placeable's state change (`ForScript_SetPlaceableState` 0x0074F9D0) as a script's SetPlaceableState, a use's answer,
-//! a model's arrival, a conversation's release and a load make it: what is stored, the transition asked of the model,
-//! the transition byte, the interactive byte, the labels, and the dead placeable removed.
+//! A placeable's state change (`ForScript_SetPlaceableState` 0x0074F9D0) as a script's SetPlaceableState, a use's
+//! answer, a model's arrival, a conversation's release and a load make it: what is stored, the transition asked of the
+//! model, the transition byte, the interactive byte, the labels, and the dead placeable removed.
 
 use super::*;
 use crate::conversation::scene_objects;
@@ -103,9 +103,9 @@ fn a_state_change_asks_the_model_for_the_transition_from_the_old_state() {
     assert_eq!(look(&w, p), Some(Look::Transition { from: 1, to: 3 }));
 }
 
-/// When SetPlaceableState is given a state, the placeable shall take its low 16 bits as the state: one that differs from
-/// the held state only above them names the held state and changes nothing. [ForScript_SetPlaceableState 0x0074F9D0:
-/// `CMP AX, BP` at 0x0074F9ED]
+/// When SetPlaceableState is given a state, the placeable shall take its low 16 bits as the state: one that differs
+/// from the held state only above them names the held state and changes nothing. [ForScript_SetPlaceableState
+/// 0x0074F9D0: `CMP AX, BP` at 0x0074F9ED]
 #[test]
 fn a_state_is_asked_by_its_low_sixteen_bits() {
     let mut w = World::default();
@@ -207,8 +207,8 @@ fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_lea
     functions(&mut w, &FourStates, None).for_script_set_placeable_state(plot, 3, false);
     assert_eq!(super::super::placeable_action(&w, Some(&FourStates), plot, 0), 0);
     assert_eq!(interactive_byte(&w, plot), 1);
-    // The door install: a destroyed door offers nothing; a later state with actions does not give it back; an item added
-    // does (`OnItemAdded` 0x0074BE00).
+    // The door install: a destroyed door offers nothing; a later state with actions does not give it back; an item
+    // added does (`OnItemAdded` 0x0074BE00).
     let (mut w, p, _) = stage(CHEST, CLOSED);
     set_state(&mut w, p, DESTROYED);
     assert!(!interactive(&w, p));
@@ -366,7 +366,8 @@ fn a_models_arrival_applies_the_stored_state_at_once_then_the_activity() {
         deactivating: bool,
         after: Arrived,
     }
-    /// What the arrival leaves: the state, its look, the interactive byte, the activity, the activity handed to the host.
+    /// What the arrival leaves: the state, its look, the interactive byte, the activity, the activity handed to the
+    /// host.
     #[derive(Debug, PartialEq)]
     struct Arrived(i32, Option<Look>, Option<i32>, bool, usize);
     const fn row(
@@ -455,9 +456,9 @@ fn a_failed_model_applies_nothing() {
     assert!(!destroy_pending(&w, p));
 }
 
-/// If a placeable's model arrives while its health is below 1 and its type is removed when dead, then the placeable shall
-/// immediately queue its destroy with no delay. [OnModelReady 0x00751FB0; ForScript_SetPlaceableState 0x0074FAB2, slot
-/// 0x198 given 0]
+/// If a placeable's model arrives while its health is below 1 and its type is removed when dead, then the placeable
+/// shall immediately queue its destroy with no delay. [OnModelReady 0x00751FB0; ForScript_SetPlaceableState 0x0074FAB2,
+/// slot 0x198 given 0]
 #[test]
 fn a_dead_placeable_of_a_removed_type_is_destroyed_as_its_model_arrives() {
     #[rustfmt::skip]
@@ -509,7 +510,8 @@ fn an_animations_end_clears_the_transition_and_removes_a_dead_placeable_3_s_on()
             assert_eq!(destroy_due(&w, p), due, "{case}: the first deadline stands");
         }
     }
-    // #296: the Alienage's gate (404, removed when dead) bashed to death goes from its animation's end, not its state's set.
+    // #296: the Alienage's gate (404, removed when dead) bashed to death goes from its animation's end, not its state's
+    // set.
     let gate = removed_when_dead(404);
     let mut w = World::default().with_clock(|c| c.now = ENDED_AT);
     let p = standing(&mut w, 404, 0);

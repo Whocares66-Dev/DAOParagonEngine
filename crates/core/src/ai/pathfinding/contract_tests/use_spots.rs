@@ -237,7 +237,8 @@ fn the_melee_spot_tries_the_line_spot_then_the_sides() {
         seen.len() == 3 && seen.iter().zip(want).all(|(p, w)| near(Some(*p), w)),
         "{seen:?}"
     );
-    // A user of PersonalSpace 2 finds the line spot shut by a wall 0.56 m off; the near side unseen, the far side taken.
+    // A user of PersonalSpace 2 finds the line spot shut by a wall 0.56 m off; the near side unseen, the far side
+    // taken.
     let mut g = open_of(20);
     g.set_kind(11, 16, BLOCKED_KIND);
     let ring = UseRing {

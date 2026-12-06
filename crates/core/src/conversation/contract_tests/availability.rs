@@ -1,6 +1,7 @@
-//! The conversation's requirements: a line tested (`IsLineAvailable` 0x007F0D30: its condition script, its plot flag, its
-//! visibility and the count of lines passed over), lines marked as played, and a list searched for its first available line
-//! (`FirstAvailable` 0x007F1100, `FirstAvailableReply` 0x007F11F0) as the walk does from a reply to the line below.
+//! The conversation's requirements: a line tested (`IsLineAvailable` 0x007F0D30: its condition script, its plot flag,
+//! its visibility and the count of lines passed over), lines marked as played, and a list searched for its first
+//! available line (`FirstAvailable` 0x007F1100, `FirstAvailableReply` 0x007F11F0) as the walk does from a reply to the
+//! line below.
 
 use super::*;
 use crate::conversation::globals::ConversationGlobals;
@@ -12,9 +13,9 @@ use crate::conversation::walk::{Answer, advance};
 /// The conversation's owner in these tests.
 const OWNER: u32 = 7;
 
-/// Scripts that answer by name ("yes" 1, "no" 0, "minus" -1, "large" 0x10000, "void" no int, "set" 1 after setting flag 1
-/// of plot "p"; any other cannot be run), and log each run (`run <name>`) and each plot flag asked (`ask <plot> <flag>
-/// <owner>`) in order. A flag reads as set where `set` holds it.
+/// Scripts that answer by name ("yes" 1, "no" 0, "minus" -1, "large" 0x10000, "void" no int, "set" 1 after setting flag
+/// 1 of plot "p"; any other cannot be run), and log each run (`run <name>`) and each plot flag asked (`ask <plot>
+/// <flag> <owner>`) in order. A flag reads as set where `set` holds it.
 #[derive(Default)]
 struct Probe {
     log: Vec<String>,
@@ -88,8 +89,8 @@ fn g((parameter, ambient): (i32, bool)) -> ConversationGlobals {
     ConversationGlobals { parameter, ambient }
 }
 
-/// When the take tests the starting lines, the conversation shall immediately test them in file order, each its condition
-/// script with its parameter, then its plot flag, and take the first available. [IsLineAvailable 0x007F0D30,
+/// When the take tests the starting lines, the conversation shall immediately test them in file order, each its
+/// condition script with its parameter, then its plot flag, and take the first available. [IsLineAvailable 0x007F0D30,
 /// RunLineConditionScript 0x007F0420, FirstAvailable 0x007F1100]
 #[test]
 fn starting_lines_are_tried_in_order_each_script_then_plot() {
@@ -156,9 +157,9 @@ fn a_line_tested_runs_its_script_then_asks_its_plot_without_short_circuit() {
     }
 }
 
-/// When a line's condition script runs for the owner, the conversation shall immediately count it met only if it ran and
-/// answered an int other than 0; with no script, met unrun. [RunLineConditionScript
-/// 0x007F0420: 0x007F04E7, 0x007F04F2, 0x007F0502, 0x007F051D, 0x007F0528; GetLineConditionScript 0x007EF850]
+/// When a line's condition script runs for the owner, the conversation shall immediately count it met only if it ran
+/// and answered an int other than 0; with no script, met unrun. [RunLineConditionScript 0x007F0420: 0x007F04E7,
+/// 0x007F04F2, 0x007F0502, 0x007F051D, 0x007F0528; GetLineConditionScript 0x007EF850]
 #[test]
 fn a_condition_script_holds_on_a_non_zero_int() {
     // (case, the script, met)
@@ -188,8 +189,8 @@ fn a_condition_script_holds_on_a_non_zero_int() {
     }
 }
 
-/// A case of the two globals a condition leaves: those before, the line's ambient byte, its script and parameter, what the
-/// script saw (none: no script) and what is left after.
+/// A case of the two globals a condition leaves: those before, the line's ambient byte, its script and parameter, what
+/// the script saw (none: no script) and what is left after.
 type Globals = (
     &'static str,
     (i32, bool),
@@ -308,7 +309,8 @@ fn a_condition_sets_the_parameter_and_the_ambient_flag_its_script_reads() {
     );
 }
 
-/// A case of a plot condition: the line's plot, flag and test, the flag the plots hold set, met, and whether it was asked.
+/// A case of a plot condition: the line's plot, flag and test, the flag the plots hold set, met, and whether it was
+/// asked.
 type Plotted = (
     &'static str,
     &'static str,
@@ -372,9 +374,10 @@ fn a_plot_condition_holds_when_the_flag_meets_its_test() {
     }
 }
 
-/// When a line is tested, the conversation shall immediately refuse a once-a-conversation line whose index it used and a
-/// once-a-game line whose text the party has seen. [WasLineUsedThisConversation 0x007F05B0: 0x007F05F8, 0x007F0605;
-/// WasLineSeenInGame 0x007F0C80: 0x007F0CC9, 0x007F0CEC, 0x007F0CF8; IsLineAvailable 0x007F0D30: 0x007F0DEA, 0x007F0DF6]
+/// When a line is tested, the conversation shall immediately refuse a once-a-conversation line whose index it used and
+/// a once-a-game line whose text the party has seen. [WasLineUsedThisConversation 0x007F05B0: 0x007F05F8, 0x007F0605;
+/// WasLineSeenInGame 0x007F0C80: 0x007F0CC9, 0x007F0CEC, 0x007F0CF8; IsLineAvailable 0x007F0D30: 0x007F0DEA,
+/// 0x007F0DF6]
 #[test]
 fn a_once_line_is_refused_once_used_or_seen() {
     // (case, visibility, text, index, the indices this conversation used, the texts the party saw, available)
@@ -428,9 +431,9 @@ fn a_once_line_is_refused_once_used_or_seen() {
     );
 }
 
-/// When a line is played, the conversation shall immediately record it by its visibility: a once-a-game line's text in the
-/// party's seen list once, first spoken first; a once-a-conversation line's index.
-/// [MarkLineSeenInGame 0x007F1700, MarkLineUsedThisConversation 0x007F1640: 0x007F1695; CCParty::WriteToSave 0x006343A0]
+/// When a line is played, the conversation shall immediately record it by its visibility: a once-a-game line's text in
+/// the party's seen list once, first spoken first; a once-a-conversation line's index. [MarkLineSeenInGame 0x007F1700,
+/// MarkLineUsedThisConversation 0x007F1640: 0x007F1695; CCParty::WriteToSave 0x006343A0]
 #[test]
 fn a_line_played_is_recorded_by_its_visibility() {
     // (case, visibility, each line played as (index, text), the indices used after, the party's seen texts after)
@@ -474,8 +477,8 @@ fn a_line_played_is_recorded_by_its_visibility() {
     }
 }
 
-/// If 1000 or more lines have been passed over in a row, then the conversation shall immediately hold no line available.
-/// [IsLineAvailable 0x007F0D30: `CMP 0x3E8; SETC BL` at 0x007F0D6B; Conversation +0x90]
+/// If 1000 or more lines have been passed over in a row, then the conversation shall immediately hold no line
+/// available. [IsLineAvailable 0x007F0D30: `CMP 0x3E8; SETC BL` at 0x007F0D6B; Conversation +0x90]
 #[test]
 fn no_line_is_available_from_the_pass_limit_on() {
     // (case, lines passed over, a plain line available)
@@ -535,8 +538,8 @@ type Search = (
     &'static [&'static str],
 );
 
-/// When the conversation searches a list for a line of a kind, it shall immediately answer the first available one of that
-/// kind in list order, testing none after it or of the other kind. [FirstAvailable 0x007F1100: 0x007F11B5,
+/// When the conversation searches a list for a line of a kind, it shall immediately answer the first available one of
+/// that kind in list order, testing none after it or of the other kind. [FirstAvailable 0x007F1100: 0x007F11B5,
 /// 0x007F11C8, 0x007F11CA, 0x007F11DA; FirstAvailableReply 0x007F11F0: 0x007F12A5, 0x007F12B8, 0x007F12CA; GetLine
 /// 0x0068D840]
 #[test]
@@ -681,7 +684,8 @@ fn a_search_answers_the_first_available_line_of_its_kind_in_list_order() {
     assert!(probe.ran().is_empty(), "the NPC child's condition not run");
 }
 
-/// An NPC line with `children`; with `fails`, its plot condition fails (flag 1 of plot "p" tested set, which no case sets).
+/// An NPC line with `children`; with `fails`, its plot condition fails (flag 1 of plot "p" tested set, which no case
+/// sets).
 fn npc_below(children: &[u32], fails: bool) -> Option<FileLine> {
     let mut l = Some(npc(1, children));
     if fails {
@@ -695,9 +699,9 @@ fn npc_below(children: &[u32], fails: bool) -> Option<FileLine> {
     l
 }
 
-/// When the walk leaves an NPC line by a reply, the conversation shall immediately go on to the first available NPC child of
-/// that reply in its listed order, every child searched; with none, to no line. [Advance 0x007F1910: 0x007F197E,
-/// 0x007F19B9; LineChildCount 0x007EF5B0: 0x007EF5F1, 0x007EF5FC; LineChildren 0x007EF610: 0x007EF652]
+/// When the walk leaves an NPC line by a reply, the conversation shall immediately go on to the first available NPC
+/// child of that reply in its listed order, every child searched; with none, to no line. [Advance 0x007F1910:
+/// 0x007F197E, 0x007F19B9; LineChildCount 0x007EF5B0: 0x007EF5F1, 0x007EF5FC; LineChildren 0x007EF610: 0x007EF652]
 #[test]
 fn a_reply_leads_to_its_first_available_npc_child_in_listed_order() {
     let r = |children: &[u32]| Some(reply(1, children));

@@ -112,15 +112,15 @@ impl Plugin for DaoMaterialPlugin {
     }
 }
 
-/// The value of each parameter a material object's pass reads, by lower-case name, as `MaterialObject::ApplyParamDefaults`
-/// (0x005028C0) leaves them: the object's own where it has one of the pass parameter's kind (the engine keeps one table
-/// per kind and asks `Has*Parameter` of that one, the name as written: core's `has_float_parameter` 0x004FF3F0 and
-/// its kin), else what the definition's parameter holds
-/// unset (`Pass parameter::unset`: a Float its Default or 0, a Vector4f its one group or zeros, an array its groups cut
-/// to Size or zeros, a matrix its Default or the identity, a texture its default's name). A parameter of the object the
-/// pass does not have is kept as written. Internal parameters, which the engine fills, are left out. The instance's own
-/// values, of the pass parameter's name and kind, are over the object's (`ApplyPassParameters` 0x004F3340, which asks
-/// the instance first, 0x004F339A; core's `apply_pass_parameters`).
+/// The value of each parameter a material object's pass reads, by lower-case name, as
+/// `MaterialObject::ApplyParamDefaults` (0x005028C0) leaves them: the object's own where it has one of the pass
+/// parameter's kind (the engine keeps one table per kind and asks `Has*Parameter` of that one, the name as written:
+/// core's `has_float_parameter` 0x004FF3F0 and its kin), else what the definition's parameter holds unset (`Pass
+/// parameter::unset`: a Float its Default or 0, a Vector4f its one group or zeros, an array its groups cut to Size or
+/// zeros, a matrix its Default or the identity, a texture its default's name). A parameter of the object the pass does
+/// not have is kept as written. Internal parameters, which the engine fills, are left out. The instance's own values,
+/// of the pass parameter's name and kind, are over the object's (`ApplyPassParameters` 0x004F3340, which asks the
+/// instance first, 0x004F339A; core's `apply_pass_parameters`).
 pub fn parameter_values(
     pass: &[daolib_sys::PassParameter],
     object: &[daolib_sys::MaoParameter],
@@ -140,8 +140,8 @@ pub fn parameter_values(
                 .map(|o| o.name.as_str()),
             &p.name,
         );
-        // `pass` is in the order `ApplyMaterialDefaults` 0x00502BB0 visits (the last semantic's last pass first): a name
-        // of a kind is filled at its first visit, and the object has it from then on (0x00502C84).
+        // `pass` is in the order `ApplyMaterialDefaults` 0x00502BB0 visits (the last semantic's last pass first): a
+        // name of a kind is filled at its first visit, and the object has it from then on (0x00502C84).
         let first = filled.insert((p.name.as_str(), p.kind.to_ascii_lowercase()));
         if !own && first && !p.unset.is_empty() {
             values.insert(name, p.unset.clone());
@@ -251,8 +251,8 @@ pub fn vector(value: &str) -> Option<Vec4> {
     paragon_core::rendering::material_instance::vector(value).map(Vec4::from_array)
 }
 
-/// The draw state of a pass by its state file's name ("Clouds.sta"): the file over DefaultState.sta mapped (`state::draw`),
-/// or Direct3D's defaults where the install has no such file.
+/// The draw state of a pass by its state file's name ("Clouds.sta"): the file over DefaultState.sta mapped
+/// (`state::draw`), or Direct3D's defaults where the install has no such file.
 pub fn pass_draw(definitions: &daolib_sys::Materials, file: &str) -> Draw {
     definitions.state(file).map_or_else(
         || {
@@ -289,8 +289,8 @@ mod shader_tests {
             .collect()
     }
 
-    /// Every shader of ours parses as WESL (the WGSL with imports Bevy compiles them as), with no GPU: a syntax slip in a
-    /// shader would otherwise show only when its family first draws. Names and types are not checked; wgpu does that.
+    /// Every shader of ours parses as WESL (the WGSL with imports Bevy compiles them as), with no GPU: a syntax slip in
+    /// a shader would otherwise show only when its family first draws. Names and types are not checked; wgpu does that.
     #[test]
     fn every_shader_of_ours_parses() {
         let mut bad = Vec::new();
@@ -304,7 +304,8 @@ mod shader_tests {
 
     /// A shader's `import paragon::<path>::<module>::<item>` is the embedded file `src/<path>/<module>.wesl`
     /// (`embedded_asset!` keys each by its place under src/): a file moved without its importers fixed leaves the
-    /// family that imports it uncompiled and its meshes undrawn (the rooms after #350's move), which nothing else checks.
+    /// family that imports it uncompiled and its meshes undrawn (the rooms after #350's move), which nothing else
+    /// checks.
     #[test]
     fn every_shader_import_of_ours_names_a_shader_there_is() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -355,8 +356,9 @@ mod parameter_tests {
         }
     }
 
-    /// ApplyParamDefaults (0x005028C0): a parameter the object has in the table of its kind (HasFloatParameter 0x004FF3F0,
-    /// HasVector4Parameter 0x004FF370) is set to nothing (0x0050299E, 0x005029FA): the object's value is kept.
+    /// ApplyParamDefaults (0x005028C0): a parameter the object has in the table of its kind (HasFloatParameter
+    /// 0x004FF3F0, HasVector4Parameter 0x004FF370) is set to nothing (0x0050299E, 0x005029FA): the object's value is
+    /// kept.
     #[test]
     fn apply_param_defaults_0x005028c0_an_objects_own_value_of_the_kind_is_kept() {
         let pass = [pass("mml_fA", "Float", "0.5"), pass("mml_vB", "Vector4f", "0 0 0 0")];
@@ -402,8 +404,8 @@ mod parameter_tests {
         assert_eq!(values["mml_fa"], "0.5");
     }
 
-    /// ApplyParamDefaults (0x005028C0) asks only the table of the parameter's own kind: an object's value of another kind
-    /// under the same name is another table's, so the definition's unset value is set (0x005015D0 for a Vector4f).
+    /// ApplyParamDefaults (0x005028C0) asks only the table of the parameter's own kind: an object's value of another
+    /// kind under the same name is another table's, so the definition's unset value is set (0x005015D0 for a Vector4f).
     #[test]
     fn apply_param_defaults_0x005028c0_a_value_of_another_kind_does_not_count() {
         let pass = [pass("mml_vB", "Vector4f", "0 0 0 0")];

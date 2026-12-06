@@ -1,10 +1,10 @@
-//! Cloth (issue #363; DAOLib dev/SCENE.md section 8, the exe read as `ObjectNodeCloth` 0x00563950 and `ClothWind` 0x00586850):
-//! the banners, flags and tent cloth of a level, a model's `nclt` nodes.
+//! Cloth (issue #363; DAOLib dev/SCENE.md section 8, the exe read as `ObjectNodeCloth` 0x00563950 and `ClothWind`
+//! 0x00586850): the banners, flags and tent cloth of a level, a model's `nclt` nodes.
 //!
 //! - **The game**: PhysX 2.x cloth (a cooked mesh, `PhysicsCloth::CreateNxCloth` 0x008308B0) under the node, drawn from
-//!   the simulated vertices every frame with an identity world matrix (the vertices are PhysX's, in world space; only the
-//!   texture coordinates come from the rest mesh, 0x005651F0). Collision is always off (0x00830C30), the file's flags
-//!   set gravity, bending and damping, the attachments (0x008304F0) hold the cloth: to the physics shapes of the
+//!   the simulated vertices every frame with an identity world matrix (the vertices are PhysX's, in world space; only
+//!   the texture coordinates come from the rest mesh, 0x005651F0). Collision is always off (0x00830C30), the file's
+//!   flags set gravity, bending and damping, the attachments (0x008304F0) hold the cloth: to the physics shapes of the
 //!   object (types 1 and 2) or by a vertex of its own (type 3). The wind is the level's: each cloth takes the `.wnd`'s
 //!   cloth block once, at its first update (the sample interval is 10000 s, 0x00AFB900), and runs [`GustTrain`]
 //!   (`ClothWind::Update`) from then on, handing the cloth `direction * strength` as its external acceleration, one
@@ -779,8 +779,8 @@ mod tests {
         assert!(moved_from_rest(&app, cloth));
     }
 
-    /// `SetClothSimulationInTree` (0x005429E0) recurses through every child (0x00542A0F to 0x00542A3A): the root and each
-    /// cloth at any depth below it are switched, a cloth outside the tree is not.
+    /// `SetClothSimulationInTree` (0x005429E0) recurses through every child (0x00542A0F to 0x00542A3A): the root and
+    /// each cloth at any depth below it are switched, a cloth outside the tree is not.
     #[test]
     fn set_cloth_simulation_in_tree_0x005429e0_reaches_every_cloth_at_any_depth() {
         let mut app = world_with(None);
@@ -803,8 +803,8 @@ mod tests {
     }
 
     /// `ObjectNodeCloth::Update` (0x00563950): with +0x447 clear (`DisableSimulation` 0x00563590) the update leaves at
-    /// 0x00563AD3 before the wind and the steps, so the cloth keeps its pose and its wind does not run; switched on again
-    /// (`EnableSimulation` 0x00563570) it steps.
+    /// 0x00563AD3 before the wind and the steps, so the cloth keeps its pose and its wind does not run; switched on
+    /// again (`EnableSimulation` 0x00563570) it steps.
     #[test]
     fn object_node_cloth_0x00563950_a_cloth_switched_off_keeps_its_pose_until_switched_on() {
         let mut app = world_with(Some(block()));

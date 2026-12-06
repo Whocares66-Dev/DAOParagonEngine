@@ -3,8 +3,8 @@
 //! capture) share and DAOLib's typed writer writes. The model stays daolib-sys's until the writer is Paragon's (#565,
 //! stage 4's writing half); only the reading is paragon-formats'.
 //!
-//! The records are taken field for field. Where paragon-formats gives a field as none (the struct lacks it, or, where the
-//! engine's loader asks `IsFieldUnset`, leaves it unset) the model takes:
+//! The records are taken field for field. Where paragon-formats gives a field as none (the struct lacks it, or, where
+//! the engine's loader asks `IsFieldUnset`, leaves it unset) the model takes:
 //! - none, where the model's field is an `Option` too: the load keeps the object's own value, and DAOLib's typed writer
 //!   leaves the file's field as it is;
 //! - the value the engine's loader takes for none, where paragon-formats' doc names one (a creature's importance, the
@@ -193,8 +193,8 @@ fn save_of(s: read::Save, file: &Arc<[u8]>) -> Result<model::Save, String> {
     let area_tags = s.area_tags().map(str::to_owned).collect();
     let hero = s.hero.ok_or("the save has no hero (SavegamePlayerCharChar)")?;
     let has_party = s.party.is_some();
-    // The model's own maker gives a new party's map settings (1.0 and false, `CreateParty` 0x0069D200), which the player's
-    // load leaves where the save has no zoom (`CCPlayer::LoadFromSavegame` 0x0069DBB0, 0x0069DC53).
+    // The model's own maker gives a new party's map settings (1.0 and false, `CreateParty` 0x0069D200), which the
+    // player's load leaves where the save has no zoom (`CCPlayer::LoadFromSavegame` 0x0069DBB0, 0x0069DC53).
     let mut save = model::Save::from_parts(
         campaign(s.campaign),
         creature(hero),

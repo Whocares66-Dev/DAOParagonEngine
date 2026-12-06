@@ -132,8 +132,8 @@ mod tests {
         assert_eq!(effect(&saved_effect(&e)), e);
     }
 
-    /// Property 9: the invalid word, the started byte and the visual's handle are not written; a loaded effect is valid,
-    /// not started and shows nothing until its holder's placement applies it.
+    /// Property 9: the invalid word, the started byte and the visual's handle are not written; a loaded effect is
+    /// valid, not started and shows nothing until its holder's placement applies it.
     #[test]
     fn p9_a_save_leaves_out_the_invalid_word_the_started_byte_and_the_visual() {
         let mut e = full();
@@ -144,8 +144,8 @@ mod tests {
         assert_eq!(loaded.visual, Visual::None);
     }
 
-    /// Property 9: the priority written is `GetAnimationPriority`'s (0x00A65380, at 0x00A6555D): 999 for a death-duration
-    /// effect, 0 for a scripted type with no animation, else its own.
+    /// Property 9: the priority written is `GetAnimationPriority`'s (0x00A65380, at 0x00A6555D): 999 for a
+    /// death-duration effect, 0 for a scripted type with no animation, else its own.
     #[test]
     fn p9_a_save_writes_the_animation_priority_the_effect_ranks_by() {
         let e = full();

@@ -11,15 +11,16 @@ use crate::audio::mixer::without_spaces;
 use crate::audio::music_ducks::MusicDucks;
 use crate::gui::GameMode;
 
-// --- The ducking (SoundDuck 0x005B6270, SoundManager::UpdateDucking 0x005BD220, MusicController::UpdateDucks 0x005BCCD0) ---
+// --- The ducking (SoundDuck 0x005B6270, SoundManager::UpdateDucking 0x005BD220, MusicController::UpdateDucks
+// 0x005BCCD0) ---
 //
 // A duck is an order in an event's parameter names, `#duck:<category>,<attack ms>,<hold ms>,<release ms>,<dB>`, taken
 // as the event's instance is made; while the event plays its category's gain goes down to 10^(dB/20) over the attack
 // (1 - (1 - G)·t/A), holds there while the event plays and for the hold after it stops, then comes back over the
 // release (G + (1 - G)·t/R); starting the event again (`SoundDuck::OnStart` 0x005B6240) goes back to the attack from 0
 // only from the release or the end: in the attack it goes on, in the hold it holds on from 0. Of several ducks on a
-// category the smallest gain wins (0x005C3A80). The host says which sources play (the engine's events by the mode and the
-// pause, the music's, the voices'); [`Ducking`] keeps their envelopes by the host's key.
+// category the smallest gain wins (0x005C3A80). The host says which sources play (the engine's events by the mode and
+// the pause, the music's, the voices'); [`Ducking`] keeps their envelopes by the host's key.
 
 /// One `#duck:` order.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,19 +32,21 @@ pub struct DuckOrder {
     pub gain: f32,
 }
 
-/// A `#duck:` order of an event's parameter name (`SoundEventInstance::ParseEventParameters` 0x005B9750). The order's rest
-/// ([`order_rest`]) before its first comma, its spaces removed (0x005B98BB, 0x005B9922), is the category (the whole rest where
-/// it has no comma: `Left` with `Find`'s -1, which `ECString::Left` 0x004C30F0 clamps to the length). Each of the attack, hold and release
-/// (+0x24, +0x28, +0x2C) is then the number the rest past the next comma starts with (`ForScript_StringToFloat` 0x004C09D0,
-/// [`crate::scripting::strings::wcstod_f32`]) times 0.001 to seconds, and the dB after them (+0x1C) a gain by `Audio::DecibelsToGain`
-/// (0x005B6110, [`decibels_to_gain`]); where a comma is missing the rest is kept and read again (`past_comma`), so the last
-/// number present stands for those after it. An order with a negative release, hold or attack, or a gain outside 0 to 1, is
-/// dropped, not kept on the instance (the tests at 0x005B9B24..0x005B9B50, the record deleted and the project's name logged
-/// instead of the `push_back` into +0x78).
+/// A `#duck:` order of an event's parameter name (`SoundEventInstance::ParseEventParameters` 0x005B9750). The order's
+/// rest ([`order_rest`]) before its first comma, its spaces removed (0x005B98BB, 0x005B9922), is the category (the
+/// whole rest where it has no comma: `Left` with `Find`'s -1, which `ECString::Left` 0x004C30F0 clamps to the length).
+/// Each of the attack, hold and release (+0x24, +0x28, +0x2C) is then the number the rest past the next comma starts
+/// with (`ForScript_StringToFloat` 0x004C09D0, [`crate::scripting::strings::wcstod_f32`]) times 0.001 to seconds, and
+/// the dB after them (+0x1C) a gain by `Audio::DecibelsToGain` (0x005B6110, [`decibels_to_gain`]); where a comma is
+/// missing the rest is kept and read again (`past_comma`), so the last number present stands for those after it. An
+/// order with a negative release, hold or attack, or a gain outside 0 to 1, is dropped, not kept on the instance (the
+/// tests at 0x005B9B24..0x005B9B50, the record deleted and the project's name logged instead of the `push_back` into
+/// +0x78).
 ///
-/// The optional sixth field, the duck's pitch (+0x20, which `SoundDuck::Update` 0x005B6270 ramps and `SetCategory` 0x005C3A80
-/// keeps the largest of), is not kept: of the game's events only `audio_categories/CustomDucking/TestDuck` has one, and nothing
-/// in the exe plays it (DAOLib dev/AUDIO.md, "What each does"), so no duck the game makes moves a pitch.
+/// The optional sixth field, the duck's pitch (+0x20, which `SoundDuck::Update` 0x005B6270 ramps and `SetCategory`
+/// 0x005C3A80 keeps the largest of), is not kept: of the game's events only `audio_categories/CustomDucking/TestDuck`
+/// has one, and nothing in the exe plays it (DAOLib dev/AUDIO.md, "What each does"), so no duck the game makes moves a
+/// pitch.
 pub fn parse_duck_order(name: &str) -> Option<DuckOrder> {
     let rest = order_rest(name, DUCK_PREFIX)?;
     let category = without_spaces(rest.find(',').map_or(rest, |cut| &rest[..cut]));
@@ -64,7 +67,8 @@ pub fn parse_duck_order(name: &str) -> Option<DuckOrder> {
 
 /// The float 0.001 the parse multiplies a duck's attack, hold and release by, milliseconds to seconds: the exe's is the
 /// double at 0x00AE7118 (`FMUL` at 0x005B997B, 0x005B99E1 and 0x005B9A47; the music delay's at 0x005B9FD9), which holds
-/// this float widened, and the product of two floats is exact in a double, so the float product rounds to the same float.
+/// this float widened, and the product of two floats is exact in a double, so the float product rounds to the same
+/// float.
 pub(super) const MS_TO_SECONDS: f32 = 0.001;
 
 /// A duck's stage (+0x40; the exe's idle stage 0 is not kept: a duck is made and started at once).
@@ -103,8 +107,9 @@ impl DuckEnvelope {
         }
     }
 
-    /// `SoundDuck::OnStart` (0x005B6240): the stopped flag is cleared and the timer zeroed unless it is attacking (0x005B624A); a
-    /// release or a finished duck goes to the attack (0x005B6254, 0x005B6258, 0x005B625D), a hold stays a hold.
+    /// `SoundDuck::OnStart` (0x005B6240): the stopped flag is cleared and the timer zeroed unless it is attacking
+    /// (0x005B624A); a release or a finished duck goes to the attack (0x005B6254, 0x005B6258, 0x005B625D), a hold stays
+    /// a hold.
     pub fn on_start(&mut self) {
         self.stopped = false;
         if self.stage != DuckStage::Attack {
@@ -126,8 +131,8 @@ impl DuckEnvelope {
         (self.stage != DuckStage::Finished).then_some(self.gain)
     }
 
-    /// `SoundDuck::Update` (0x005B6270): one step of the stage's timer, at most one change of stage, the timer zeroed by
-    /// each; true as the release ends.
+    /// `SoundDuck::Update` (0x005B6270): one step of the stage's timer, at most one change of stage, the timer zeroed
+    /// by each; true as the release ends.
     /// - the attack (0x005B6327): gain 1 - (1 - G)·t/A; past the attack (t > A, 0x005B6363) it holds at G from 0;
     /// - the hold (0x005B62EE): its timer runs only once the event has stopped; at the hold (t >= H, 0x005B6311) the
     ///   release begins from 0, the gain still G;
@@ -178,9 +183,11 @@ pub const ON_DEATH: &str = "audio_categories/ducking/OnDeath";
 pub const ON_CUTSCENE: &str = "audio_categories/ducking/OnCutscene";
 /// The event played through a load (the string at 0x00AFEF60).
 pub const ON_GAME_LOADING: &str = "audio_categories/ducking/OnGameLoading";
-/// The pause's ducking event (`CClientExoApp::SetPaused` 0x005D6740, the string at 0x00B004E0; [`Ducking::set_paused`]).
+/// The pause's ducking event (`CClientExoApp::SetPaused` 0x005D6740, the string at 0x00B004E0;
+/// [`Ducking::set_paused`]).
 pub const ON_GAME_PAUSE: &str = "audio_categories/ducking/OnGamePause";
-/// The event a movie plays as it is asked for (the string at 0x00B11538, `ForScript_PlayMovie` 0x006DC680's PUSH at 0x006DC6D5).
+/// The event a movie plays as it is asked for (the string at 0x00B11538, `ForScript_PlayMovie` 0x006DC680's PUSH at
+/// 0x006DC6D5).
 pub const ON_MOVIE: &str = "audio_categories/ducking/OnMovie";
 
 /// The marker in an `audio_categories` event's path naming the category it ducks for (the string
@@ -191,10 +198,10 @@ const CATEGORY_DUCKING: &str = "/CategoryDucking/";
 /// sounds of that category are started; what it ducks are its own `#duck:` orders.
 ///
 /// What happens, in order: the events are found once, as the manager starts (`LoadCategoryDuckingEvents` 0x005BCF60);
-/// each sound's start raises its category's count (`SoundEventInstance::Start` 0x005BAE7E, once the event plays) and each
-/// stop lowers it (`SoundEventInstance::Stop` 0x005B93D0, whether the sound still played or not, the destructor's stop
-/// too); each frame (`SoundManager::UpdateDucking` 0x005BD486..0x005BD52C) an event whose count is 1 or more is started
-/// and one whose count is below 1 stopped.
+/// each sound's start raises its category's count (`SoundEventInstance::Start` 0x005BAE7E, once the event plays) and
+/// each stop lowers it (`SoundEventInstance::Stop` 0x005B93D0, whether the sound still played or not, the destructor's
+/// stop too); each frame (`SoundManager::UpdateDucking` 0x005BD486..0x005BD52C) an event whose count is 1 or more is
+/// started and one whose count is below 1 stopped.
 ///
 /// The count is the exe's: a sound stopped by a script and then deleted by the manager is stopped twice and lowers it
 /// twice, so the count can fall below 0 and a later sound of the category then plays without its ducking.
@@ -212,9 +219,9 @@ struct CategoryDuckingEvent {
 }
 
 impl CategoryDucking {
-    /// `LoadCategoryDuckingEvents` (0x005BCF60) over the event paths of the `audio_categories` project: each path holding
-    /// [`CATEGORY_DUCKING`] past its first character is the event of the category that follows it, as the project spells
-    /// it. A category named twice keeps its first event (`std::map::insert` leaves a key it holds).
+    /// `LoadCategoryDuckingEvents` (0x005BCF60) over the event paths of the `audio_categories` project: each path
+    /// holding [`CATEGORY_DUCKING`] past its first character is the event of the category that follows it, as the
+    /// project spells it. A category named twice keeps its first event (`std::map::insert` leaves a key it holds).
     pub fn load<'a>(paths: impl IntoIterator<Item = &'a str>) -> Self {
         let mut events: Vec<CategoryDuckingEvent> = Vec::new();
         for path in paths {
@@ -260,11 +267,11 @@ impl CategoryDucking {
 pub struct Ducking<K> {
     running: std::collections::HashMap<K, (bool, Vec<DuckEnvelope>)>,
     pub music: MusicDucks,
-    /// The mode `update_ducking` last ran with (+0x60, the manager's mode before this frame's: 0x005BD8C5); before any, the
-    /// mode the mixer's own starts at.
+    /// The mode `update_ducking` last ran with (+0x60, the manager's mode before this frame's: 0x005BD8C5); before any,
+    /// the mode the mixer's own starts at.
     last_mode: GameMode,
-    /// The game's pause flag (`CClientExoApp` +0xD8) as [`Ducking::set_paused`] last saw it: the host's world keeps the flag
-    /// itself, and its change is what the sounds are made at.
+    /// The game's pause flag (`CClientExoApp` +0xD8) as [`Ducking::set_paused`] last saw it: the host's world keeps the
+    /// flag itself, and its change is what the sounds are made at.
     game_paused: bool,
 }
 
@@ -280,20 +287,20 @@ impl<K> Default for Ducking<K> {
 }
 
 impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
-    /// `SoundManager::UpdateDucking` (0x005BD220), with the frame's mode (+0x5C), the music's track sounding and its options
-    /// gain. Only as the mode changes from the last frame's (+0x60, 0x005BD265):
-    /// - the mode entered plays its event (the table at 0x005BD618): `OnDeath` for death (2, 0x005BD30D), `OnCutscene` for a
-    ///   conversation (4) unless it comes from a cutscene (0x005BD286) and for a cutscene (5) unless it comes from a
-    ///   conversation (0x005BD2CB), `OnGameLoading` for a load (9, 0x005BD33E); no other mode has one;
-    /// - then the mode left stops its own (the table at 0x005BD638): `OnDeath` (0x005BD3FF), `OnCutscene` unless the other
-    ///   of the two is entered (0x005BD39C, 0x005BD3CF), `OnGameLoading` (0x005BD433).
+    /// `SoundManager::UpdateDucking` (0x005BD220), with the frame's mode (+0x5C), the music's track sounding and its
+    /// options gain. Only as the mode changes from the last frame's (+0x60, 0x005BD265):
+    /// - the mode entered plays its event (the table at 0x005BD618): `OnDeath` for death (2, 0x005BD30D), `OnCutscene`
+    ///   for a conversation (4) unless it comes from a cutscene (0x005BD286) and for a cutscene (5) unless it comes
+    ///   from a conversation (0x005BD2CB), `OnGameLoading` for a load (9, 0x005BD33E); no other mode has one;
+    /// - then the mode left stops its own (the table at 0x005BD638): `OnDeath` (0x005BD3FF), `OnCutscene` unless the
+    ///   other of the two is entered (0x005BD39C, 0x005BD3CF), `OnGameLoading` (0x005BD433).
     ///
-    /// A play is a new instance with its own ducks (`ForScript_PlaySound` 0x005BC7F0), a stop ends every instance of the
-    /// event (`ForScript_StopSound` 0x005BA100), whose ducks then hold and release on their own. Then, every frame, the
-    /// music's ducks ([`MusicDucks::update_ducks`], 0x005BD481). The rest of the frame is [`Ducking::step`].
+    /// A play is a new instance with its own ducks (`ForScript_PlaySound` 0x005BC7F0), a stop ends every instance of
+    /// the event (`ForScript_StopSound` 0x005BA100), whose ducks then hold and release on their own. Then, every frame,
+    /// the music's ducks ([`MusicDucks::update_ducks`], 0x005BD481). The rest of the frame is [`Ducking::step`].
     ///
-    /// Then the category ducking events (0x005BD486..0x005BD52C) are the host's to play while [`CategoryDucking::sounding`]
-    /// names them, as the sources it hands [`Ducking::step`].
+    /// Then the category ducking events (0x005BD486..0x005BD52C) are the host's to play while
+    /// [`CategoryDucking::sounding`] names them, as the sources it hands [`Ducking::step`].
     pub fn update_ducking(&mut self, mode: GameMode, track: Option<&str>, music_gain: f32) {
         let last = std::mem::replace(&mut self.last_mode, mode);
         if last != mode {
@@ -322,18 +329,19 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
     }
 
     /// `CClientExoApp::SetPaused` (0x005D6740), what it does to the sound once the pause is let (the flag itself, the
-    /// training mode's refusal and the clocks are [`crate::world::World::set_paused`]'s): given the game's flag and the mode it is
-    /// in, nothing where the flag is as it was (0x005D677A). The sounds are made at the change, not held by the state:
-    /// - a pause in explore, combat, death, a conversation or a cutscene (modes 0, 1, 2, 4, 5: 0x005D67FC..0x005D6812) plays
-    ///   `OnGamePause` (`ForScript_PlaySound` at 0x005D683C: a new instance with its own ducks, as the modes' events are
-    ///   played by [`Ducking::update_ducking`]), and in the GUI mode (3, 0x005D684E) holds the speech categories; in any
-    ///   other mode it does neither;
+    /// training mode's refusal and the clocks are [`crate::world::World::set_paused`]'s): given the game's flag and the
+    /// mode it is in, nothing where the flag is as it was (0x005D677A). The sounds are made at the change, not held by
+    /// the state:
+    /// - a pause in explore, combat, death, a conversation or a cutscene (modes 0, 1, 2, 4, 5: 0x005D67FC..0x005D6812)
+    ///   plays `OnGamePause` (`ForScript_PlaySound` at 0x005D683C: a new instance with its own ducks, as the modes'
+    ///   events are played by [`Ducking::update_ducking`]), and in the GUI mode (3, 0x005D684E) holds the speech
+    ///   categories; in any other mode it does neither;
     /// - an unpause, whatever the mode then is, stops every instance of `OnGamePause` (`ForScript_StopSound` at
     ///   0x005D691D) and lets the speech go.
     ///
     /// So a pause held into another mode (a screen opened over the player's pause, whose own `SetPaused(1)` changes
-    /// nothing) keeps its duck until the unpause, and one begun in a screen starts none on the way back. The answer is the
-    /// categories and the flag for the host to give `SoundManager::SetCategoryPaused` ([`set_paused_categories`]).
+    /// nothing) keeps its duck until the unpause, and one begun in a screen starts none on the way back. The answer is
+    /// the categories and the flag for the host to give `SoundManager::SetCategoryPaused` ([`set_paused_categories`]).
     ///
     /// Left: the `UserPaused` attribute (+0xE8, set to byPlayer at 0x005D69FA), which only a binding reads, and the
     /// paused ticks (+0xF8 and +0xFC, 0x005D6A07 and 0x005D6A1D), which only the shutdown telemetry (0x005D5640) reads.
@@ -363,9 +371,9 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
         self.running.get(source).is_some_and(|(playing, _)| *playing)
     }
 
-    /// A source started (again): its orders from its event, the attack from 0 (0x005B9170 → 0x005B6240). A duck the event
-    /// already made is restarted by `OnStart`; else the orders are made as the instance is (`orders`, asked only then).
-    /// How many envelopes it has.
+    /// A source started (again): its orders from its event, the attack from 0 (0x005B9170 → 0x005B6240). A duck the
+    /// event already made is restarted by `OnStart`; else the orders are made as the instance is (`orders`, asked only
+    /// then). How many envelopes it has.
     pub fn start(&mut self, source: K, orders: impl FnOnce() -> Vec<DuckOrder>) -> usize {
         let envelopes: Vec<DuckEnvelope> = match self.running.remove(&source) {
             Some((_, mut old)) if !old.is_empty() => {
@@ -379,18 +387,19 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
         count
     }
 
-    /// The end of `SoundManager::UpdateDucking` (0x005BD52E..0x005BD5D2): every category's duck back to 1 (`SetCategory` of
-    /// the empty name with gain 1, 0x005BD56C), then each instance's ducks updated by dt
+    /// The end of `SoundManager::UpdateDucking` (0x005BD52E..0x005BD5D2): every category's duck back to 1
+    /// (`SetCategory` of the empty name with gain 1, 0x005BD56C), then each instance's ducks updated by dt
     /// (`SoundEventInstance::UpdateDucks` 0x005B90E0, called at 0x005BD5C8), the sources in `on` playing and the others
-    /// stopped; each duck's gain stored by [`set_category`] (0x005C3A80): of several ducks on a category the smallest gain
-    /// wins. The frame's gains by category.
+    /// stopped; each duck's gain stored by [`set_category`] (0x005C3A80): of several ducks on a category the smallest
+    /// gain wins. The frame's gains by category.
     ///
-    /// `SoundEventInstance::UpdateDucks` (0x005B90E0, daodecomp SoundManager.cpp) stores every duck of every live instance
-    /// each frame, a finished one too (its gain 1 and pitch 0 from the release's end, `SoundDuck::Update` 0x005B6270), the
-    /// instances in the manager's order (+0xAC, appended at their start). Here the sources are walked in no kept order and a
-    /// finished duck stores nothing: the same frame, as a named category keeps the smaller gain whatever the order and a
-    /// stored 1 lowers nothing. They would differ only for a duck with no category name, which writes over every category;
-    /// none of the install's 7,880 `#duck:` orders has an empty category (a census of every `.fev`).
+    /// `SoundEventInstance::UpdateDucks` (0x005B90E0, daodecomp SoundManager.cpp) stores every duck of every live
+    /// instance each frame, a finished one too (its gain 1 and pitch 0 from the release's end, `SoundDuck::Update`
+    /// 0x005B6270), the instances in the manager's order (+0xAC, appended at their start). Here the sources are walked
+    /// in no kept order and a finished duck stores nothing: the same frame, as a named category keeps the smaller gain
+    /// whatever the order and a stored 1 lowers nothing. They would differ only for a duck with no category name, which
+    /// writes over every category; none of the install's 7,880 `#duck:` orders has an empty category (a census of every
+    /// `.fev`).
     pub fn step(&mut self, on: &[K], dt: f32) -> std::collections::HashMap<String, f32> {
         let mut gains: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
         set_category(&mut gains, ALL_CATEGORIES, 1.0); // 0x005BD56C
@@ -427,15 +436,16 @@ mod ducking_tests {
         // A positive dB is capped at 1 by DecibelsToGain (0x005B6110): a duck never boosts.
         assert_eq!(parse_duck_order("#duck:ambient,500,0,1000,6").unwrap().gain, 1.0);
         assert!(parse_duck_order("#music:bhm_mage_end").is_none());
-        // 0x005B9AB8: the field after the release is a dB, given as a gain by `DecibelsToGain`; junk after the number is
-        // ignored.
+        // 0x005B9AB8: the field after the release is a dB, given as a gain by `DecibelsToGain`; junk after the number
+        // is ignored.
         let gain = |order: &str| parse_duck_order(order).unwrap().gain;
         assert_eq!(gain("#duck:music,1,1,1,-12 x"), decibels_to_gain(-12.0));
         assert_eq!(gain("#duck:music,1,1,1,"), decibels_to_gain(0.0));
     }
 
-    /// `ParseEventParameters` 0x005B9750: a negative release (0x005B9B26), hold (0x005B9B30) or attack (0x005B9B3A) drops the
-    /// order instead of keeping it on the instance; zero is kept. The optional sixth field (the pitch) changes nothing kept.
+    /// `ParseEventParameters` 0x005B9750: a negative release (0x005B9B26), hold (0x005B9B30) or attack (0x005B9B3A)
+    /// drops the order instead of keeping it on the instance; zero is kept. The optional sixth field (the pitch)
+    /// changes nothing kept.
     #[test]
     fn an_order_with_a_negative_time_is_dropped() {
         assert!(parse_duck_order("#duck:music,500,0,-1,-6").is_none(), "release");
@@ -448,7 +458,8 @@ mod ducking_tests {
         );
     }
 
-    /// 0x005B98A4..0x005B9922: the category is the rest before the first comma with its spaces removed; other blanks stay.
+    /// 0x005B98A4..0x005B9922: the category is the rest before the first comma with its spaces removed; other blanks
+    /// stay.
     #[test]
     fn a_duck_category_is_the_rest_before_the_first_comma_without_spaces() {
         assert_eq!(parse_duck_order("#duck: mu sic ,1,1,1,-6").unwrap().category, "music");
@@ -457,8 +468,8 @@ mod ducking_tests {
         assert_eq!(parse_duck_order("x#duck:music,1,1,1,-6").unwrap().category, ":music");
     }
 
-    /// 0x005B997B, 0x005B99E1, 0x005B9A47: each time is the number its field starts with (`wcstod`: blanks skipped, junk
-    /// after it ignored, 0 for none) times 0.001 (0x00AE7118).
+    /// 0x005B997B, 0x005B99E1, 0x005B9A47: each time is the number its field starts with (`wcstod`: blanks skipped,
+    /// junk after it ignored, 0 for none) times 0.001 (0x00AE7118).
     #[test]
     fn a_duck_time_is_the_number_its_field_starts_with_in_thousandths() {
         let o = parse_duck_order("#duck:music,  500ms,x,1e3 ,-6").unwrap();
@@ -467,7 +478,8 @@ mod ducking_tests {
         assert_eq!(o.release, 1000.0 * MS_TO_SECONDS);
     }
 
-    /// 0x005B9994: a missing comma keeps the rest, which is read again: the last number present fills the fields after it.
+    /// 0x005B9994: a missing comma keeps the rest, which is read again: the last number present fills the fields after
+    /// it.
     #[test]
     fn a_missing_duck_field_reads_the_last_number_again() {
         let o = parse_duck_order("#duck:music,500,250").unwrap();
@@ -544,7 +556,8 @@ mod ducking_tests {
         assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
     }
 
-    // 0x005B62F8..0x005B6322: stopped, the hold counts; at t >= H (equality too) the release begins from 0, gain still G.
+    // 0x005B62F8..0x005B6322: stopped, the hold counts; at t >= H (equality too) the release begins from 0, gain still
+    // G.
     #[test]
     fn the_hold_counts_once_stopped_and_releases_at_its_length() {
         let mut e = envelope(1.0, 0.5, 2.0, 0.5);
@@ -701,9 +714,9 @@ mod ducking_tests {
         assert_eq!(m.playing(), vec![ON_DEATH], "a name in another case stops nothing");
     }
 
-    /// Each ducking mode's event, played entering the mode and stopped leaving it: 0x005BD30D plays OnDeath entering mode
-    /// 2, 0x005BD3FF stops it; 0x005BD286, 0x005BD2CB play OnCutscene entering 4 or 5, 0x005BD39C, 0x005BD3CF stop it;
-    /// 0x005BD33E plays OnGameLoading entering 9, 0x005BD433 stops it.
+    /// Each ducking mode's event, played entering the mode and stopped leaving it: 0x005BD30D plays OnDeath entering
+    /// mode 2, 0x005BD3FF stops it; 0x005BD286, 0x005BD2CB play OnCutscene entering 4 or 5, 0x005BD39C, 0x005BD3CF stop
+    /// it; 0x005BD33E plays OnGameLoading entering 9, 0x005BD433 stops it.
     #[test]
     fn each_ducking_mode_plays_its_event_and_leaving_stops_it() {
         for (path, event) in [
@@ -719,8 +732,8 @@ mod ducking_tests {
         }
     }
 
-    // 0x005BD288, 0x005BD2CD, 0x005BD39F, 0x005BD3D2: between a conversation and a cutscene OnCutscene is neither played nor
-    // stopped: the same instance runs on, either way.
+    // 0x005BD288, 0x005BD2CD, 0x005BD39F, 0x005BD3D2: between a conversation and a cutscene OnCutscene is neither
+    // played nor stopped: the same instance runs on, either way.
     #[test]
     fn on_cutscene_runs_on_between_a_conversation_and_a_cutscene() {
         let mut d = ducking_after(&[GameMode::Dialog]);
@@ -733,7 +746,8 @@ mod ducking_tests {
         assert!(d.music.playing().is_empty());
     }
 
-    // The jump tables at 0x005BD618 and 0x005BD638, and 0x005BD279, 0x005BD38F for modes outside 2..9: no other mode has one.
+    // The jump tables at 0x005BD618 and 0x005BD638, and 0x005BD279, 0x005BD38F for modes outside 2..9: no other mode
+    // has one.
     #[test]
     fn no_other_mode_has_a_ducking_event() {
         let others = [
@@ -766,8 +780,8 @@ mod ducking_tests {
         assert_eq!(d.music.playing(), vec![ON_DEATH]);
     }
 
-    // ForScript_PlaySound 0x005BC7F0 makes a new instance at each entry, its ducks its own: the earlier instance's, stopped
-    // by ForScript_StopSound 0x005BA100, release on beside the new one's attack, not restarted by it.
+    // ForScript_PlaySound 0x005BC7F0 makes a new instance at each entry, its ducks its own: the earlier instance's,
+    // stopped by ForScript_StopSound 0x005BA100, release on beside the new one's attack, not restarted by it.
     #[test]
     fn a_mode_entered_again_plays_a_new_instance_beside_the_old_ones_release() {
         let mut d = ducking_after(&[GameMode::Dead]);
@@ -790,8 +804,8 @@ mod ducking_tests {
         assert_eq!(d.running.len(), 2);
     }
 
-    // 0x005BD52E..0x005BD5D2: every category back to 1, then each instance's ducks updated by dt, the smallest winning; a
-    // category whose ducks are all over has none, so it is back at 1.
+    // 0x005BD52E..0x005BD5D2: every category back to 1, then each instance's ducks updated by dt, the smallest winning;
+    // a category whose ducks are all over has none, so it is back at 1.
     #[test]
     fn each_frame_the_gains_come_only_from_the_ducks_stepped() {
         let mut d: Ducking<Source> = Ducking::default();
@@ -809,7 +823,8 @@ mod ducking_tests {
         assert!(d.running.is_empty());
     }
 
-    // 0x005B9170 → 0x005B6240: a source started again revives its own ducks by OnStart; a new one takes its event's orders.
+    // 0x005B9170 → 0x005B6240: a source started again revives its own ducks by OnStart; a new one takes its event's
+    // orders.
     #[test]
     fn a_start_revives_the_ducks_kept_and_makes_new_ones_from_the_orders() {
         let mut d: Ducking<Source> = Ducking::default();
@@ -826,8 +841,8 @@ mod ducking_tests {
     /// What `SetPaused` gives `SoundManager::SetCategoryPaused`: the speech, in the exe's order.
     const SPEECH: [&str; 3] = ["VOambient", "VOconversation", "VOnarration"];
 
-    /// `CClientExoApp::SetPaused` 0x005D6740: a pause in explore, combat, death, a conversation or a cutscene (modes 0, 1,
-    /// 2, 4, 5: 0x005D67FC..0x005D6812) plays one instance of OnGamePause (0x005D683C) and pauses no category.
+    /// `CClientExoApp::SetPaused` 0x005D6740: a pause in explore, combat, death, a conversation or a cutscene (modes 0,
+    /// 1, 2, 4, 5: 0x005D67FC..0x005D6812) plays one instance of OnGamePause (0x005D683C) and pauses no category.
     #[test]
     fn set_paused_0x005d6740_a_pause_in_the_ducking_modes_plays_on_game_pause() {
         for mode in [
@@ -851,8 +866,8 @@ mod ducking_tests {
         assert!(d.music.playing().is_empty());
     }
 
-    /// A pause in any other mode plays nothing and pauses nothing (only 0, 1, 2, 4, 5 reach 0x005D6814 and only 3 passes
-    /// 0x005D6851), yet the pause is made: the unpause after it is a change.
+    /// A pause in any other mode plays nothing and pauses nothing (only 0, 1, 2, 4, 5 reach 0x005D6814 and only 3
+    /// passes 0x005D6851), yet the pause is made: the unpause after it is a change.
     #[test]
     fn set_paused_0x005d6740_a_pause_in_another_mode_does_nothing_to_the_sound() {
         for mode in [
@@ -871,8 +886,8 @@ mod ducking_tests {
         }
     }
 
-    /// Every unpause stops OnGamePause (0x005D691D) and releases the speech (0x005D6956, 0x005D698C, 0x005D69C2), whatever
-    /// the mode the pause began in or the mode now.
+    /// Every unpause stops OnGamePause (0x005D691D) and releases the speech (0x005D6956, 0x005D698C, 0x005D69C2),
+    /// whatever the mode the pause began in or the mode now.
     #[test]
     fn set_paused_0x005d6740_every_unpause_stops_the_duck_and_releases_the_speech() {
         for (from, to) in [
@@ -890,8 +905,8 @@ mod ducking_tests {
     }
 
     /// The duck is the change's: a pause begun in explore keeps OnGamePause, the same instance, through a screen opened
-    /// over it (whose own SetPaused(1) changes nothing, 0x005D677A) and back, until the unpause; a pause begun in the GUI
-    /// mode starts none when the mode is explore again.
+    /// over it (whose own SetPaused(1) changes nothing, 0x005D677A) and back, until the unpause; a pause begun in the
+    /// GUI mode starts none when the mode is explore again.
     #[test]
     fn set_paused_0x005d6740_the_duck_lasts_from_its_pause_to_the_unpause() {
         let mut d: Ducking<Source> = Ducking::default();
@@ -931,8 +946,8 @@ mod ducking_tests {
         assert_eq!(d.set_paused(true, GameMode::Gui), None);
     }
 
-    /// ForScript_PlaySound (0x005BC7F0, called at 0x005D683C) makes a new instance at each pause, with its own ducks: the
-    /// pause after an unpause is not the instance the unpause stopped.
+    /// ForScript_PlaySound (0x005BC7F0, called at 0x005D683C) makes a new instance at each pause, with its own ducks:
+    /// the pause after an unpause is not the instance the unpause stopped.
     #[test]
     fn set_paused_0x005d6740_each_pause_plays_a_new_instance() {
         let mut d: Ducking<Source> = Ducking::default();
@@ -959,14 +974,14 @@ mod ducking_tests {
     }
 }
 
-/// The sound manager's contracts, through core's public API only (DAOLib dev/AUDIO.md; the exe's addresses in each name).
-/// A refactor that breaks one of these changes what is heard, so the test names the exe function it holds.
+/// The sound manager's contracts, through core's public API only (DAOLib dev/AUDIO.md; the exe's addresses in each
+/// name). A refactor that breaks one of these changes what is heard, so the test names the exe function it holds.
 #[cfg(test)]
 mod audio_tests {
     use crate::math::Vec3;
 
-    /// SetSoundSet 0x006BD0E0 at 0x006BD1EB: a project with `Disable2DAProbabilities` at 1 raises the creature's flag (+0x969),
-    /// and nothing lowers it, though its set is changed; a thing that is not a creature has none.
+    /// SetSoundSet 0x006BD0E0 at 0x006BD1EB: a project with `Disable2DAProbabilities` at 1 raises the creature's flag
+    /// (+0x969), and nothing lowers it, though its set is changed; a thing that is not a creature has none.
     #[test]
     fn set_sound_set_disable_2da_probabilities_flag_is_raised_and_stays() {
         use crate::world::World;
@@ -984,16 +999,18 @@ mod audio_tests {
         assert!(!ignores_2da_probabilities(&world, 999_999));
     }
 
-    /// The vegetation rustle's trigger (`PlayVegetationSound`): the squared 3-D distance from the last rustle is compared with the
-    /// threshold (0x006A55C9: taken, a return, unless the threshold is below the squared distance), so a climb counts, and a creature
-    /// that goes away and comes back to the place rustles nowhere. The callers pass no position (0x006A557D: the creature's own).
+    /// The vegetation rustle's trigger (`PlayVegetationSound`): the squared 3-D distance from the last rustle is
+    /// compared with the threshold (0x006A55C9: taken, a return, unless the threshold is below the squared distance),
+    /// so a climb counts, and a creature that goes away and comes back to the place rustles nowhere. The callers pass
+    /// no position (0x006A557D: the creature's own).
     #[test]
     fn vegetation_rustle_is_due_by_the_squared_3d_distance_0x006a55c9() {
         use crate::game::creature_update::Rustle;
         let mut r = Rustle::default();
         r.rustled(Vec3::ZERO, 50); // threshold 0.8 + 0.004 * 50 = 1.0
         assert!((r.threshold - 1.0).abs() < 1e-6);
-        // 0.9 m along the ground: squared 0.81, not past 1.0; the same by the horizontal distance a path would have summed to 1.2.
+        // 0.9 m along the ground: squared 0.81, not past 1.0; the same by the horizontal distance a path would have
+        // summed to 1.2.
         assert!(!r.due(Vec3::new(0.9, 0.0, 0.0), 3));
         // 0.9 m horizontally and 0.5 m up: squared 1.06, past it (the 2-D distance would not have been).
         assert!(r.due(Vec3::new(0.9, 0.0, 0.5), 3));
@@ -1003,11 +1020,12 @@ mod audio_tests {
         assert!(!r.due(Vec3::ZERO, 3));
     }
 
-    /// A vegetation row of 0 or less ends the call before anything is renewed (0x006A55DA): the place and the threshold stay, so the
-    /// first step onto vegetation after bare ground rustles at once, with the table present (0x006A55E7, 0x006A55FE: the install always
-    /// has sound_vegetation_type.gda). Past the checks the call renews both whether or not the table has a sound for the row
-    /// (0x006A562D), the threshold as `0.8 + 0.004 * (rand() % 100)` of the C runtime's 15-bit generator (0x006A5655); the movement
-    /// sound's own gate (0x006A5557) is asked by the caller before any of it.
+    /// A vegetation row of 0 or less ends the call before anything is renewed (0x006A55DA): the place and the threshold
+    /// stay, so the first step onto vegetation after bare ground rustles at once, with the table present (0x006A55E7,
+    /// 0x006A55FE: the install always has sound_vegetation_type.gda). Past the checks the call renews both whether or
+    /// not the table has a sound for the row (0x006A562D), the threshold as `0.8 + 0.004 * (rand() % 100)` of the C
+    /// runtime's 15-bit generator (0x006A5655); the movement sound's own gate (0x006A5557) is asked by the caller
+    /// before any of it.
     #[test]
     fn vegetation_rustle_renews_only_in_vegetation_0x006a55da() {
         use crate::game::creature_update::Rustle;

@@ -9,8 +9,8 @@ use crate::test_support::trace::Trace;
 const EVENTS: [(Who, i32); 2] = [(Who::Hero, command_pending::KIND), (Who::Hero, HEARTBEAT2)];
 /// The facts of the flow.
 const FACTS: [Fact; 2] = [Fact::AttackUnderWay, Fact::HeartbeatQueued];
-/// Fixture: the hero's heartbeat interval, seconds: its update queues HEARTBEAT2 once its time is strictly past it, a few
-/// frames into the attack.
+/// Fixture: the hero's heartbeat interval, seconds: its update queues HEARTBEAT2 once its time is strictly past it, a
+/// few frames into the attack.
 const HEARTBEAT_EVERY: f32 = 0.2;
 
 /// The fight as the flow saves it: the attack under way, its swing begun (so its COMMAND_PENDING has run), and the

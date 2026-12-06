@@ -1,6 +1,6 @@
 //! A room's definition (`<level>_<room>.rml`, in the level's `.rim`): its place and turn, the rooms seen from it and
-//! those it opens onto, the rooms whose lights reach it, the models placed in it with their lightmaps, and its SpeedTree
-//! trees and grass.
+//! those it opens onto, the rooms whose lights reach it, the models placed in it with their lightmaps, and its
+//! SpeedTree trees and grass.
 //!
 //! Sources: the game's files (6,738 of the install's `.rml` read by DAOLib, DAOLib #182 and #186); DAOLib's reading
 //! (`level::RoomOf`, `src/dao/core/Level.cpp` at daa5266), whose fields, types and defaults this follows; and the exe's
@@ -21,12 +21,12 @@
 //!
 //! A room's own number is not in the file: the layout's room list gives it ([`crate::level::layout::LevelRoom`]), the
 //! number its name ends in. A placed model's fields: Position (4), Orientation (5), EnvModelScale (3059, F32),
-//! EnvModelFile (3063, String, the model's name with no extension), EnvModelCutAwayOverride (3109, U8), EnvModelInstanceID
-//! (3320, String), EnvModelLightmapList (3326: each a part (3235, String), its atlas (3323, String) and its offset and
-//! scale (3324, four floats)), EnvModelDefaultAnimation (3504, String), EnvModelBlendTreeName (3505, String) and
-//! EnvModelUserParamList (3506: each a name (3507, String) and four floats (3508)). A tree's: Position, Orientation,
-//! EnvTreeScale (3356, F32), EnvTreeModel (3357, S32, an index into the layout's trees), EnvTreeColorTint (3375, four
-//! floats) and EnvTreeDrawDistance (3379, S8; 20 files lack it).
+//! EnvModelFile (3063, String, the model's name with no extension), EnvModelCutAwayOverride (3109, U8),
+//! EnvModelInstanceID (3320, String), EnvModelLightmapList (3326: each a part (3235, String), its atlas (3323, String)
+//! and its offset and scale (3324, four floats)), EnvModelDefaultAnimation (3504, String), EnvModelBlendTreeName (3505,
+//! String) and EnvModelUserParamList (3506: each a name (3507, String) and four floats (3508)). A tree's: Position,
+//! Orientation, EnvTreeScale (3356, F32), EnvTreeModel (3357, S32, an index into the layout's trees), EnvTreeColorTint
+//! (3375, four floats) and EnvTreeDrawDistance (3379, S8; 20 files lack it).
 
 use crate::bytes::ReadError;
 use crate::gff4;

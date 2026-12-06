@@ -22,7 +22,8 @@ pub struct Entrance {
     pub edges: Vec<(u32, u8)>,
     /// On the first level of a two-level grid, the index of the covering second-level entrance within its parent block
     /// (the block `MapAbstraction::ParentBlock` 0x00A49D10 gives): the byte as the layout holds it and
-    /// `MapAbstraction::ParentEntrance` reads it (MOVZX at 0x00A49F54), [`NO_PARENT_ENTRANCE`] for none (DAOLib's -1, #215).
+    /// `MapAbstraction::ParentEntrance` reads it (MOVZX at 0x00A49F54), [`NO_PARENT_ENTRANCE`] for none (DAOLib's -1,
+    /// #215).
     pub parent: u8,
 }
 
@@ -62,16 +63,16 @@ impl WalkGrid {
     /// flood from cell (`row`, `column`) reaches. None for a cell of kind 9 or more (`IsWalkableCell` 0x00A49C50 at
     /// 0x00A4B1D2) and for one cut off from every counted entrance (0x00A4B9D4).
     ///
-    /// The flood keeps to the block-sized square the cell is in, its corner the cell's row and column rounded down to
-    /// a multiple of the side (0x00A4B1FA-0x00A4B21B), not `block`'s corner. It is a queue: each popped cell's place in
-    /// its square (its row there times the side plus its column there, 0x00A4B216-0x00A4B219) is compared with the place
-    /// of each of `block`'s entrances in its own block, in their order (the place byte at 0x00A4B329,
-    /// 0x00A4B2ED-0x00A4B45A); `RegionOfCell` (0x00A4BA20), the one caller, asks with the cell's own block, where the two
-    /// squares are one. An entrance there counts when it has two edges or more (0x00A4B352), or exactly one whose far
-    /// end has two or more (`Neighbours` 0x00A4AB80, 0x00A4B41D); the first counted one is the answer. Then the cell's
-    /// neighbours below, above, left and right, in that order (0x00A4B460, 0x00A4B5C2, 0x00A4B71A, 0x00A4B86B), each
-    /// inside the square, not yet queued, and reached by [`Self::can_step_coarse`] (0x00A49BF0) from the popped cell,
-    /// are queued and marked.
+    /// The flood keeps to the block-sized square the cell is in, its corner the cell's row and column rounded down to a
+    /// multiple of the side (0x00A4B1FA-0x00A4B21B), not `block`'s corner. It is a queue: each popped cell's place in
+    /// its square (its row there times the side plus its column there, 0x00A4B216-0x00A4B219) is compared with the
+    /// place of each of `block`'s entrances in its own block, in their order (the place byte at 0x00A4B329,
+    /// 0x00A4B2ED-0x00A4B45A); `RegionOfCell` (0x00A4BA20), the one caller, asks with the cell's own block, where the
+    /// two squares are one. An entrance there counts when it has two edges or more (0x00A4B352), or exactly one whose
+    /// far end has two or more (`Neighbours` 0x00A4AB80, 0x00A4B41D); the first counted one is the answer. Then the
+    /// cell's neighbours below, above, left and right, in that order (0x00A4B460, 0x00A4B5C2, 0x00A4B71A, 0x00A4B86B),
+    /// each inside the square, not yet queued, and reached by [`Self::can_step_coarse`] (0x00A49BF0) from the popped
+    /// cell, are queued and marked.
     ///
     /// Left: the exe's bounds checks on its queue, its marks and the place bytes (every CALL 0x008E11F2), which change
     /// no answer; the edge counts, the exe's over its packed edge bytes and here over the edges DAOLib kept
@@ -131,8 +132,8 @@ impl WalkGrid {
     }
 
     /// A first-level block's parent block (`MapAbstraction::ParentBlock` 0x00A49D10): none on a grid of one level (the
-    /// block records only the first level's, 0x00A49D23-0x00A49D2C). Else (column / 2) + ((columns + 1) / 2) * (row / 2)
-    /// (0x00A49D34-0x00A49D63), the column and row the block's in the first level and the width the first level's
+    /// block records only the first level's, 0x00A49D23-0x00A49D2C). Else (column / 2) + ((columns + 1) / 2) * (row
+    /// / 2) (0x00A49D34-0x00A49D63), the column and row the block's in the first level and the width the first level's
     /// columns (+4) halved rounding up (LEA EAX, [ECX + 1] at 0x00A49D44, then SAR); each halving truncates.
     pub(super) fn parent_block(&self, block: u32) -> Option<u32> {
         let [first, _, ..] = self.levels.as_slice() else {
@@ -161,15 +162,16 @@ impl WalkGrid {
 
     /// A cell as the second level's place byte holds it (0x00A4A8E0, lib-agent-2's pf3 section 1b): in sixteenths of
     /// the super block `block`, the column the high nibble and the row the low, truncated; read back (0x00A49F70) as
-    /// the block's corner plus the side times the nibble over 16. The corner and side are [`Self::super_block_corner`]'s,
-    /// as both functions take them. (The engine truncates real coordinates; the cell's own are used here: a cell is a
-    /// fraction of a nibble's width at most.)
+    /// the block's corner plus the side times the nibble over 16. The corner and side are
+    /// [`Self::super_block_corner`]'s, as both functions take them. (The engine truncates real coordinates; the cell's
+    /// own are used here: a cell is a fraction of a nibble's width at most.)
     pub fn super_place(&self, block: u32, cell: (i32, i32)) -> (i32, i32) {
         let Some((top, left, side)) = self.super_block_corner(block) else {
             return cell;
         };
-        // 0x00A4A9D8 `AND BL, 0xf` and 0x00A4A9DB `SHL AL, 0x4`: each nibble is the truncated sixteenth's low four bits, so a
-        // cell off its block wraps round it (no clamp; the bounds test at 0x00A4A9CD is the byte's index alone).
+        // 0x00A4A9D8 `AND BL, 0xf` and 0x00A4A9DB `SHL AL, 0x4`: each nibble is the truncated sixteenth's low four
+        // bits, so a cell off its block wraps round it (no clamp; the bounds test at 0x00A4A9CD is the byte's index
+        // alone).
         let nibble = |v: i32| (16 * v / side) & NIBBLE_MASK;
         (
             top + side * nibble(cell.0 - top) / 16,
@@ -177,8 +179,8 @@ impl WalkGrid {
         )
     }
 
-    /// `Pathfinding::MapAbstraction::SuperBlockCells` (0x00A49CB0): a second-level block's side in cells, twice the first
-    /// level's (`MOV EAX, [ECX]` / `ADD EAX, EAX`); 0 on a grid with no coarse level.
+    /// `Pathfinding::MapAbstraction::SuperBlockCells` (0x00A49CB0): a second-level block's side in cells, twice the
+    /// first level's (`MOV EAX, [ECX]` / `ADD EAX, EAX`); 0 on a grid with no coarse level.
     pub fn super_block_cells(&self) -> i32 {
         self.levels.first().map_or(0, |first| first.block_cells * 2)
     }
@@ -197,14 +199,14 @@ impl WalkGrid {
         Some((block / wide * side, block % wide * side, side))
     }
 
-    /// `Pathfinding::MapAbstraction::SuperEntranceCell` (0x00A49F70): the place of entrance `k` of super block
-    /// `block`, as (row, column); the exe's first out is the column and its second the row. The exe decodes the
-    /// entrance's place byte: the column's sixteenth in the high nibble and the row's in the low (0x00A49FEE-0x00A4A030),
-    /// each as the super block's corner plus [`Self::super_block_cells`] times the nibble over 16, truncated
+    /// `Pathfinding::MapAbstraction::SuperEntranceCell` (0x00A49F70): the place of entrance `k` of super block `block`,
+    /// as (row, column); the exe's first out is the column and its second the row. The exe decodes the entrance's place
+    /// byte: the column's sixteenth in the high nibble and the row's in the low (0x00A49FEE-0x00A4A030), each as the
+    /// super block's corner plus [`Self::super_block_cells`] times the nibble over 16, truncated
     /// (0x00A4A042-0x00A4A079). DAOLib's grid reader decodes the same way when it reads the file, so a second-level
     /// entrance's cell already is that place. A block past the second level's (its index in the block offsets at or
-    /// past their count, 0x00A49F7A-0x00A49F96, so every block on a grid of one level) gives (0, 0).
-    /// Left: an entrance its block does not have, where the exe reads whatever byte lies there; here it is (0, 0).
+    /// past their count, 0x00A49F7A-0x00A49F96, so every block on a grid of one level) gives (0, 0). Left: an entrance
+    /// its block does not have, where the exe reads whatever byte lies there; here it is (0, 0).
     pub fn super_entrance_cell(&self, block: u32, k: u8) -> (i32, i32) {
         self.levels
             .get(1)
@@ -212,15 +214,16 @@ impl WalkGrid {
             .map_or((0, 0), |e| (e.row, e.column))
     }
 
-    /// MapAbstraction::FindChildEntrance (0x00A4A080): the first level's entrance under a super node, in the child blocks
-    /// of its block, top left, bottom left, top right, bottom right in that order, the first entrance whose parent is the
-    /// node's entrance. Where the first level's columns are odd and `goal_block` (the goal's first-level block, which
-    /// the caller 0x00A4D8E0 passes in as `*outBlock`, read at 0x00A4A0D6-0x00A4A0E9) is in the last column, only the
-    /// left two are tried: the right two, from a super node in the last column, would wrap to the next row, and that
-    /// test is the goal's, not the node's. A candidate block is the raw index `base + dc + dr * columns`; off the grid
-    /// it has no entrances (EntranceCount, 0x00A49CC0). The base is 2 * (columns * (block / wide) + block % wide), `wide`
-    /// the first level's columns halved rounding up (0x00A4A089-0x00A4A0C4), not the second level's own columns. An
-    /// entrance is matched by its parent byte ([`Self::parent_entrance`], 0x00A4A124), so on a grid of one level none is.
+    /// MapAbstraction::FindChildEntrance (0x00A4A080): the first level's entrance under a super node, in the child
+    /// blocks of its block, top left, bottom left, top right, bottom right in that order, the first entrance whose
+    /// parent is the node's entrance. Where the first level's columns are odd and `goal_block` (the goal's first-level
+    /// block, which the caller 0x00A4D8E0 passes in as `*outBlock`, read at 0x00A4A0D6-0x00A4A0E9) is in the last
+    /// column, only the left two are tried: the right two, from a super node in the last column, would wrap to the next
+    /// row, and that test is the goal's, not the node's. A candidate block is the raw index `base + dc + dr * columns`;
+    /// off the grid it has no entrances (EntranceCount, 0x00A49CC0). The base is 2 * (columns * (block / wide) + block
+    /// % wide), `wide` the first level's columns halved rounding up (0x00A4A089-0x00A4A0C4), not the second level's own
+    /// columns. An entrance is matched by its parent byte ([`Self::parent_entrance`], 0x00A4A124), so on a grid of one
+    /// level none is.
     pub fn find_child_entrance(&self, node: (u32, u8), goal_block: u32) -> Option<(u32, u8)> {
         let first = self.levels.first()?;
         let (wide, super_block) = ((first.columns + 1) / 2, node.0 as i32);
@@ -243,10 +246,10 @@ impl WalkGrid {
     /// (0x00A49E30) reads it back. The byte is (row % side) * side + column % side, each remainder signed (IDIV at
     /// 0x00A4A8AD and 0x00A4A8BA) and the sum kept to its low byte (`IMUL byte` at 0x00A4A8B1, `ADD CL, DL` at
     /// 0x00A4A8C1); read back as the block's corner (its column block % columns, its row block / columns, times the
-    /// side) plus the byte % side across and the byte / side down (0x00A49E9F-0x00A49ED4). So a cell in its block is its
-    /// own place, and one off it lands where its remainders fall in the block. The exe also pushes the entrance and its
-    /// old byte (+0x48) for `RestoreEntrancePlaces` (0x00A4A260) to put back; here no place is written, the override
-    /// lasting only as long as the search that is handed the cell. None on a grid with no coarse level.
+    /// side) plus the byte % side across and the byte / side down (0x00A49E9F-0x00A49ED4). So a cell in its block is
+    /// its own place, and one off it lands where its remainders fall in the block. The exe also pushes the entrance and
+    /// its old byte (+0x48) for `RestoreEntrancePlaces` (0x00A4A260) to put back; here no place is written, the
+    /// override lasting only as long as the search that is handed the cell. None on a grid with no coarse level.
     pub fn override_entrance_place(&self, block: u32, cell: (i32, i32)) -> Option<(i32, i32)> {
         let first = self.levels.first()?;
         let side = first.block_cells;

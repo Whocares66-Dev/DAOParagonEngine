@@ -35,8 +35,9 @@ fn a_loaded_placement_keeps_the_files_quaternion_and_faces_along_its_y_axis() {
 }
 
 /// If a load's placement struct holds no quaternion, then the object shall immediately keep the rotation it has, the
-/// constructor's identity for one never loaded, and face along its Y axis, (0, 1, 0). [`CCObject::LoadPlacementFromStruct`
-/// 0x00697B50: field 5 read with +0x140 as its default, 0x00697B98-0x00697BA8; the identity at 0x006997E3]
+/// constructor's identity for one never loaded, and face along its Y axis, (0, 1, 0).
+/// [`CCObject::LoadPlacementFromStruct` 0x00697B50: field 5 read with +0x140 as its default, 0x00697B98-0x00697BA8; the
+/// identity at 0x006997E3]
 #[test]
 fn a_loaded_placement_without_a_quaternion_keeps_the_rotation() {
     let (mut w, a) = world();
@@ -47,9 +48,9 @@ fn a_loaded_placement_without_a_quaternion_keeps_the_rotation() {
     assert_eq!(orientation_of(&w, p), Vec3::new(0.0, 1.0, 0.0));
 }
 
-/// When a load reads a creature's rotation, the object shall immediately give it the bearing of the quaternion's turned Y
-/// axis as its facing, a tilt about x leaving the bearing. [`CCObject` +0x130 from the quaternion's Y axis, 0x00698F7C;
-/// `Vector3::ToAngle` 0x004EE570]
+/// When a load reads a creature's rotation, the object shall immediately give it the bearing of the quaternion's turned
+/// Y axis as its facing, a tilt about x leaving the bearing. [`CCObject` +0x130 from the quaternion's Y axis,
+/// 0x00698F7C; `Vector3::ToAngle` 0x004EE570]
 #[test]
 fn a_loaded_creature_faces_along_the_quaternions_y_axis() {
     let turned = Quat::from_yaw_pitch_roll(40.0, 0.0, 0.0);
@@ -59,12 +60,12 @@ fn a_loaded_creature_faces_along_the_quaternions_y_axis() {
     assert_eq!(loaded_facing(tilted), tilted.y_axis().to_angle());
 }
 
-/// When a save writes an object's rotation, the object shall immediately write its model's turn, or for an object with no
-/// model the yaw and elevation of its orientation with no roll. [`CCObject::SaveToStruct` 0x00697EE0:
+/// When a save writes an object's rotation, the object shall immediately write its model's turn, or for an object with
+/// no model the yaw and elevation of its orientation with no roll. [`CCObject::SaveToStruct` 0x00697EE0:
 /// `AnimBase::GetOrientation` 0x00A5CD00 at 0x00697F57, else `FromYawPitchRoll(ToAngle, Elevation, 0)` of +0x130,
 /// 0x00697F5E..0x00697F81; a creature's model takes the yaw alone, `AnimBase::SetFacingFromDirection` 0x00A5CBE0; a
-/// placeable's model is made with its loaded quaternion, `CCPlaceable::OnModelReady` 0x00751FB0 at 0x00752015, and turned
-/// keeping pitch and roll, `CCObject::OnOrientationChanged` 0x006955C0]
+/// placeable's model is made with its loaded quaternion, `CCPlaceable::OnModelReady` 0x00751FB0 at 0x00752015, and
+/// turned keeping pitch and roll, `CCObject::OnOrientationChanged` 0x006955C0]
 #[test]
 fn a_saved_rotation_is_the_models_turn_or_without_a_model_its_vector_with_no_roll() {
     /// The tolerance of a vector read back through a quaternion made of angles.

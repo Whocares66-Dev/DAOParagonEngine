@@ -99,7 +99,8 @@ fn the_speed_steps_only_while_moving_with_a_way() {
 }
 
 /// The movement controller shall make an update's step the speed times its whole milliseconds times the double at
-/// 0x00AE7118, the float 0.001 widened, rounded to a float once, signed and unclamped. [StepLength 0x00A63100: 0x00A6310A]
+/// 0x00AE7118, the float 0.001 widened, rounded to a float once, signed and unclamped. [StepLength 0x00A63100:
+/// 0x00A6310A]
 #[test]
 fn the_step_is_the_speed_times_the_whole_milliseconds() {
     struct Case {

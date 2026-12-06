@@ -11,7 +11,8 @@ use bevy::mesh::Indices;
 use bevy::prelude::*;
 use paragon_core::rendering::emitter::fill as rules;
 
-/// The particle pools' budget, each frame (`ParticleVertexPool` 0x00562500, 0x00562560, 0x00562570): core's, as a resource.
+/// The particle pools' budget, each frame (`ParticleVertexPool` 0x00562500, 0x00562560, 0x00562570): core's, as a
+/// resource.
 #[derive(Resource, Default)]
 pub(crate) struct QuadBudget(pub(crate) rules::QuadBudget);
 
@@ -249,8 +250,8 @@ mod tests {
         assert!(write_quads(&mesh, Vec::new(), &mut meshes, &mut VertexWrites::default()).is_none());
     }
 
-    /// A sprite's quad carries its particle's axes to the distortion's vertex as stored; a ribbon's (no normal) are made
-    /// from its half-width and its joint's velocity.
+    /// A sprite's quad carries its particle's axes to the distortion's vertex as stored; a ribbon's (no normal) are
+    /// made from its half-width and its joint's velocity.
     #[test]
     fn a_quads_facing_is_its_particles_axes_or_a_ribbons_made_ones() {
         let sprite = quad_at(Vec3::ZERO);

@@ -1,6 +1,7 @@
-//! The floaty layer's host (#356): the game's `floatylayer.gfx` given what the engine gives it. The layer, its floaties, the
-//! frame's lists and who makes the floaties are paragon-core's (`gui/floaty.rs`, with the reading); here are the camera's
-//! view, what the layer asks of the frame ([`Frame`]), the system that runs the frame's pass, and the lists' delivery to the movie.
+//! The floaty layer's host (#356): the game's `floatylayer.gfx` given what the engine gives it. The layer, its
+//! floaties, the frame's lists and who makes the floaties are paragon-core's (`gui/floaty.rs`, with the reading); here
+//! are the camera's view, what the layer asks of the frame ([`Frame`]), the system that runs the frame's pass, and the
+//! lists' delivery to the movie.
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::render::glow::ObjectGlow;
@@ -35,8 +36,9 @@ fn external(array: BatchArray) -> ExternalValue {
     }
 }
 
-/// The batch given to the movie: the action bars' direct calls, the arrays, then `FloatyLayer.ProcessBatchUpdates()` once if
-/// any was set (0x0063F96B), and the status lines' calls (0x0063C260: a string and the colour as an unsigned number).
+/// The batch given to the movie: the action bars' direct calls, the arrays, then `FloatyLayer.ProcessBatchUpdates()`
+/// once if any was set (0x0063F96B), and the status lines' calls (0x0063C260: a string and the colour as an unsigned
+/// number).
 pub(crate) fn deliver(batch: Batch, gui: &mut paragon_gui::player::Gui) {
     for (id, value, held) in &batch.bars {
         gui.invoke(
@@ -90,9 +92,9 @@ struct View {
     level: bevy::math::Affine3A,
     /// The stage's size the movie told (`GUI.UpdateFloatyLayerStageSize`), which places are scaled to (0x0063C0FD).
     stage: Option<(f32, f32)>,
-    /// The explore controller's pivot in the game's space: its focus (slot 0x30, `GetFocus` 0x0076EC30) and its pivot offset (slot
-    /// 0x34, `GetPivotOffset` 0x0076F640) summed, the point `GetOffscreenIndicatorPosition` draws its line from (0x006960C0).
-    /// None with the level viewer's free camera, which has no controller.
+    /// The explore controller's pivot in the game's space: its focus (slot 0x30, `GetFocus` 0x0076EC30) and its pivot
+    /// offset (slot 0x34, `GetPivotOffset` 0x0076F640) summed, the point `GetOffscreenIndicatorPosition` draws its line
+    /// from (0x006960C0). None with the level viewer's free camera, which has no controller.
     pivot: Option<Vec3>,
 }
 
@@ -111,10 +113,11 @@ impl View {
         crate::camera::projection::is_object_on_screen(&self.camera, &self.eye, self.size, self.bevy(game), [0.0; 2])
     }
 
-    /// `GetOffscreenIndicatorPosition` (0x006960C0): the place projected, or, where the line to it from a point ahead of
-    /// the pivot crosses a side of the view, that crossing projected. The point is the explore controller's slots 0x30 and 0x34
-    /// summed (0x006960C0 at its `Camera` reads: `GetFocus` and `GetPivotOffset`), [`View::pivot`]; with the free camera, which
-    /// has none, a metre along the look. (The running game's arrow: x 1681.3 against 1681, a thug behind the camera at 1.75 m.)
+    /// `GetOffscreenIndicatorPosition` (0x006960C0): the place projected, or, where the line to it from a point ahead
+    /// of the pivot crosses a side of the view, that crossing projected. The point is the explore controller's slots
+    /// 0x30 and 0x34 summed (0x006960C0 at its `Camera` reads: `GetFocus` and `GetPivotOffset`), [`View::pivot`]; with
+    /// the free camera, which has none, a metre along the look. (The running game's arrow: x 1681.3 against 1681, a
+    /// thug behind the camera at 1.75 m.)
     fn get_offscreen_indicator_position(&self, game: Vec3) -> (i32, i32) {
         let at = self.bevy(game);
         let from = self
@@ -138,7 +141,8 @@ struct Frame<'a> {
     data: InstallData<'a>,
     /// The apr_base heights read, by appearance and whether a woman's.
     heights: &'a std::cell::RefCell<HashMap<(i32, bool), Option<f32>>>,
-    /// The area is a level of rooms (`CCArea::IsCurrentAreaRoomLevel`, the layout's +0x7C == 2: the camera controller's +0x9D).
+    /// The area is a level of rooms (`CCArea::IsCurrentAreaRoomLevel`, the layout's +0x7C == 2: the camera controller's
+    /// +0x9D).
     room_level: bool,
     /// Where the rooms of the objects are cast ([`crate::movement::ground::Ground::room_of`]).
     ground: Option<&'a crate::movement::ground::Ground>,
@@ -234,9 +238,9 @@ impl paragon_core::gui::floaty::Frame for Frame<'_> {
             .is_some_and(|g| g.ray_clear(from.to_array(), to.to_array(), mask))
     }
 
-    /// The appearance's apr_base row's Height, Height_F for a woman (`CAppearance::SizeFromAprBase` 0x00748A40), read once.
-    /// Measured in the running game from the message clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an
-    /// ogre 3.03.
+    /// The appearance's apr_base row's Height, Height_F for a woman (`CAppearance::SizeFromAprBase` 0x00748A40), read
+    /// once. Measured in the running game from the message clips' places and the arrow's: an elf woman 1.55, a human
+    /// man 1.75, an ogre 3.03.
     fn apr_base_height(&self, appearance: i32, female: bool) -> Option<f32> {
         *self
             .heights
@@ -265,11 +269,10 @@ pub(crate) struct FloatyPlugin;
 impl Plugin for FloatyPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(crate::ui::FloatyLayerPlayed)
-            // The markers read what the explore update set (`UpdateSelectedTargetMarker` 0x00712700 at 0x007130B5, before
-            // `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC).
-            // The floaty layer's update is the interface's (`FloatyLayer::Update` 0x0063E5B0, in `UpdateGUI`).
-            // `UpdateGUI` 0x005D5460 runs no floaty pass in the loading mode: the requests wait, nothing is made, removed or
-            // batched.
+            // The markers read what the explore update set (`UpdateSelectedTargetMarker` 0x00712700 at 0x007130B5,
+            // before `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC). The floaty layer's update is the interface's
+            // (`FloatyLayer::Update` 0x0063E5B0, in `UpdateGUI`). `UpdateGUI` 0x005D5460 runs no floaty pass in the
+            // loading mode: the requests wait, nothing is made, removed or batched.
             .add_systems(
                 Update,
                 take_requests
@@ -288,8 +291,8 @@ struct Names {
     heights: std::cell::RefCell<HashMap<(i32, bool), Option<f32>>>,
 }
 
-/// The scripts' floaty requests taken for [`update`] in a frame it has a camera to make them in (else they wait). Drained
-/// every frame, nearly always empty.
+/// The scripts' floaty requests taken for [`update`] in a frame it has a camera to make them in (else they wait).
+/// Drained every frame, nearly always empty.
 fn take_requests(
     mut interface: ResMut<paragon_core::gui::Interface>,
     cameras: Query<&Camera, With<PathCamera>>,
@@ -299,8 +302,9 @@ fn take_requests(
     Some(std::mem::take(&mut interface.floaties))
 }
 
-/// The frame's floaties: the scripts' requests ([`take_requests`]), the markers, the barks, then the layer's pass and its
-/// lists to the tree for the movie (gui.rs `drive`). The rules are read, not written: the layer is this system's own.
+/// The frame's floaties: the scripts' requests ([`take_requests`]), the markers, the barks, then the layer's pass and
+/// its lists to the tree for the movie (gui.rs `drive`). The rules are read, not written: the layer is this system's
+/// own.
 fn update(
     In(requests): In<Option<Vec<paragon_core::gui::FloatyRequest>>>,
     time: Res<Time>,
@@ -402,9 +406,9 @@ fn update(
     // The layer's scene shown (`ShowScene(0x2F)` by `ShowHud` 0x00606CA0, or its open): its `OnShow` (0x00725200).
     layer.scene_shown(scene_up, &frame, options.plot_assist);
     layer.requests_taken(&frame, &options, requests);
-    // The explore update gives every object's marker its call, `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC, with
-    // the highlight key's `IsDown`; each reads its highlighted byte (+0x42D), which the pick set (controls.rs `update_cursor`,
-    // `UpdateHighlightedObject` 0x0070D6E0 at 0x00713071).
+    // The explore update gives every object's marker its call, `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC,
+    // with the highlight key's `IsDown`; each reads its highlighted byte (+0x42D), which the pick set (controls.rs
+    // `update_cursor`, `UpdateHighlightedObject` 0x0070D6E0 at 0x00713071).
     layer.markers(&frame, glow.key, &options); // 0x0070D340 at 0x007130EC
     // The barks' lines (`CAmbientDialogManager::PlayLine` 0x006FE4A0), and the ended barks' (`EndEntry` 0x006FF020).
     let playing: HashSet<u64> = barks.iter().map(|(entity, _, _)| entity.to_bits()).collect();
@@ -443,8 +447,8 @@ mod tests {
     use super::*;
 
     /// 0x006960C0's planes are the view's sides, each through the frustum's apex and two neighbouring corners (the
-    /// `Cross` / `SetFromPointNormal` pairs 0x00696287-0x0069639B): the plane holds the three points, and its facing does not
-    /// move where a line crosses it.
+    /// `Cross` / `SetFromPointNormal` pairs 0x00696287-0x0069639B): the plane holds the three points, and its facing
+    /// does not move where a line crosses it.
     #[test]
     fn get_offscreen_indicator_position_0x006960c0_a_side_holds_the_eye_and_two_corners() {
         let (eye, a, b) = (Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0));

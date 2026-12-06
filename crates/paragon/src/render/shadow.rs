@@ -2,32 +2,32 @@
 //! (GOG; Renderer::ShadowMaps and the functions about it, 0x00451790 to 0x00455800) and in the
 //! listings DAOElgaraShaders keeps (build/scratch/materials/listings):
 //!
-//! - The frame's order is `ShadowMaps::Update` 0x00453900 (the sun's way, `UpdateSplits`, `ResetMatrices`, the blur width reset to 0.35),
-//!   then per map `StartPartition` 0x00453440 (the eased fit), `Partition::BeginFrame` 0x00453710 and `ComputeLightSpaceBounds`
-//!   0x004534A0 (the slice's box in the sun's frame, which the caster box is clamped to), each below.
-//! - Two maps of the sun, `kShadowMaps_SetPartitions` (0x00455580 asks Renderer::ShadowMaps::
-//!   SetPartitions, 0x00455420): a near one for the view from the camera's near plane to 10 m and
-//!   a far one from 10 m to 30 m (sqrt of the 900 at 0x00BF20B4), 512 a side at graphics detail 1
-//!   and 2 and 1024 at 3, none at 0 (0x00BF20E0, set from VideoOptions.GraphicsDetailLevel by
-//!   SetGraphicsDetailLevel 0x00458EB0 through SetDetailLevel 0x004556E0). The options' detail is
-//!   given at start-up (0x0040E5F9, in 0x0040E4F0) before the renderer starts (the same function's
-//!   call of IGraphicsInternal slot 1, StartRenderer 0x00529C70, which makes the maps: Create at
-//!   0x00529DD1), so SetDetailLevel only stores it (0x004557A0) and Create takes its size from it and
-//!   always the reaches 10 and 30 (0x004555E6). Only a detail changed while the game runs gives the
-//!   reaches 5 and 15, 7 and 20, 10 and 30 for 1 to 3 (0x004556E0); Paragon's `apply` follows them
-//!   (core's `ShadowMaps::reaches`). UpdateSplits (0x00453740) widens the reaches (n' = n + d, f' = f + d, d = a*(20-n))
-//!   only when the camera's float +0x138 `a` is above 0.4; that float is 0 from the camera's constructor (0x00465E71) and its
-//!   writer, SetFloat138 (0x00465690), is the camera's slot 0x24, which `CClientExoApp::FrameUpdate` (0x005D7560) calls each
-//!   frame through the scene camera's own slot 0x24 (0x005377D0): 0 in a cutscene or a conversation, 1 less the explore
-//!   camera's eased zoom while it orbits. So the reaches stay 10 and 30 in the close view and go out once the eased zoom
-//!   (0 tactical to 1 close) is under 0.6, to 20 and 40 in the tactical view (`far_reach`).
-//! - Who casts is each mesh's own flag (#425): `MarkNodeInPartition` 0x00454D70 takes a node with a sphere, no flag 0x400
-//!   and its casts-shadow slot true (+0x20; for a mesh 0x0055B450, the model's MMHMeshCastRuntimeShadow read by
-//!   `ReadMeshBlueprint` 0x00594F5A, DAOLib #322), drawn by pssmmesh.vsh and pssmskinmesh.vsh. A figure's meshes
-//!   set it (hm_arm_medd's ArmorM1); a placeable's that sets it casts too, a room's or a level model's never (`casts_into_sun_maps`); the pssmtree* shaders
-//!   exist and never draw, and a building's shadow is the lightmaps' alpha. The
-//!   level's shaders read them (static1 and its variants, prop1, terrain1 to 3, spt_branch and
-//!   spt_fronds: dao_shadow.wesl), the figures' own do not.
+//! - The frame's order is `ShadowMaps::Update` 0x00453900 (the sun's way, `UpdateSplits`, `ResetMatrices`, the blur
+//!   width reset to 0.35), then per map `StartPartition` 0x00453440 (the eased fit), `Partition::BeginFrame` 0x00453710
+//!   and `ComputeLightSpaceBounds` 0x004534A0 (the slice's box in the sun's frame, which the caster box is clamped to),
+//!   each below.
+//! - Two maps of the sun, `kShadowMaps_SetPartitions` (0x00455580 asks Renderer::ShadowMaps:: SetPartitions,
+//!   0x00455420): a near one for the view from the camera's near plane to 10 m and a far one from 10 m to 30 m (sqrt of
+//!   the 900 at 0x00BF20B4), 512 a side at graphics detail 1 and 2 and 1024 at 3, none at 0 (0x00BF20E0, set from
+//!   VideoOptions.GraphicsDetailLevel by SetGraphicsDetailLevel 0x00458EB0 through SetDetailLevel 0x004556E0). The
+//!   options' detail is given at start-up (0x0040E5F9, in 0x0040E4F0) before the renderer starts (the same function's
+//!   call of IGraphicsInternal slot 1, StartRenderer 0x00529C70, which makes the maps: Create at 0x00529DD1), so
+//!   SetDetailLevel only stores it (0x004557A0) and Create takes its size from it and always the reaches 10 and 30
+//!   (0x004555E6). Only a detail changed while the game runs gives the reaches 5 and 15, 7 and 20, 10 and 30 for 1 to 3
+//!   (0x004556E0); Paragon's `apply` follows them (core's `ShadowMaps::reaches`). UpdateSplits (0x00453740) widens the
+//!   reaches (n' = n + d, f' = f + d, d = a*(20-n)) only when the camera's float +0x138 `a` is above 0.4; that float is
+//!   0 from the camera's constructor (0x00465E71) and its writer, SetFloat138 (0x00465690), is the camera's slot 0x24,
+//!   which `CClientExoApp::FrameUpdate` (0x005D7560) calls each frame through the scene camera's own slot 0x24
+//!   (0x005377D0): 0 in a cutscene or a conversation, 1 less the explore camera's eased zoom while it orbits. So the
+//!   reaches stay 10 and 30 in the close view and go out once the eased zoom (0 tactical to 1 close) is under 0.6, to
+//!   20 and 40 in the tactical view (`far_reach`).
+//! - Who casts is each mesh's own flag (#425): `MarkNodeInPartition` 0x00454D70 takes a node with a sphere, no flag
+//!   0x400 and its casts-shadow slot true (+0x20; for a mesh 0x0055B450, the model's MMHMeshCastRuntimeShadow read by
+//!   `ReadMeshBlueprint` 0x00594F5A, DAOLib #322), drawn by pssmmesh.vsh and pssmskinmesh.vsh. A figure's meshes set it
+//!   (hm_arm_medd's ArmorM1); a placeable's that sets it casts too, a room's or a level model's never
+//!   (`casts_into_sun_maps`); the pssmtree* shaders exist and never draw, and a building's shadow is the lightmaps'
+//!   alpha. The level's shaders read them (static1 and its variants, prop1, terrain1 to 3, spt_branch and spt_fronds:
+//!   dao_shadow.wesl), the figures' own do not.
 //! - The sun's way (0x00452A90): the scene light's direction, normalised, with its z set to
 //!   -cos 0.6 (0x00BF2090) whenever acos z is more than 0.6, which for a sun going down is always,
 //!   and normalised again: the shadows fall at most some 50 degrees from straight down, so a low
@@ -52,19 +52,19 @@
 //!   only when the detail [0x00BF22C8] is at least 2 (0x004518E0 to 0x004518F0). The far map is
 //!   never blurred (its receivers read only its depth, which the blur leaves as it is).
 //!
-//! Stand-ins: the maps are Bevy's cascades of a shadow-only sun, their matrices replaced by the
-//! engine's fit; which objects the light's camera reports is Umbra's (occlusion and cells included,
-//! 0x00452E90) and is here every caster whose sphere meets the camera's box (own design, standing in for Umbra, whose query is
-//! closed: the box is the one `SetUpLightCamera` 0x00452F90 builds, the spheres are those of the objects the exe marks with `MarkObjectInPartition`
-//! 0x00454BD0, one a creature and one a mesh for any other model); a figure's
-//! sphere is the sphere about its meshes' bounds (render/lights.rs takes them; the engine asks the
-//! object, vfunction 0x88, not read); an invisible caster (flag 0x10000, drawn into the map and not the main
-//! pass: ADNodeInvisibleShadowCasterAffinity::Matches 0x0046E750) is only a node the main camera does not see
-//! (MarkNodeInPartition 0x00454E75 sets it when the camera's visibility bit 0x20 is clear), which Bevy's shadow pass already draws
-//! from outside the main view. What a script or the engine hides has node flags 0x100 or 0x200, which make the node
-//! invisible to Umbra (SyncUmbraProperties 0x0053AD40), so the sun's camera never reports it and it casts nothing, here as
-//! there. Nothing keeps a hidden node a caster. Bevy's shadow pass culls back
-//! faces, the game's front (CULL_CW). PARAGON_NO_SUN_SHADOWS leaves them out.
+//! Stand-ins: the maps are Bevy's cascades of a shadow-only sun, their matrices replaced by the engine's fit; which
+//! objects the light's camera reports is Umbra's (occlusion and cells included, 0x00452E90) and is here every caster
+//! whose sphere meets the camera's box (own design, standing in for Umbra, whose query is closed: the box is the one
+//! `SetUpLightCamera` 0x00452F90 builds, the spheres are those of the objects the exe marks with
+//! `MarkObjectInPartition` 0x00454BD0, one a creature and one a mesh for any other model); a figure's sphere is the
+//! sphere about its meshes' bounds (render/lights.rs takes them; the engine asks the object, vfunction 0x88, which has
+//! no decompile); an invisible caster (flag 0x10000, drawn into the map and not the main pass:
+//! ADNodeInvisibleShadowCasterAffinity::Matches 0x0046E750) is only a node the main camera does not see
+//! (MarkNodeInPartition 0x00454E75 sets it when the camera's visibility bit 0x20 is clear), which Bevy's shadow pass
+//! already draws from outside the main view. What a script or the engine hides has node flags 0x100 or 0x200, which
+//! make the node invisible to Umbra (SyncUmbraProperties 0x0053AD40), so the sun's camera never reports it and it casts
+//! nothing, here as there. Nothing keeps a hidden node a caster. Bevy's shadow pass culls back faces, the game's front
+//! (CULL_CW). PARAGON_NO_SUN_SHADOWS leaves them out.
 
 use crate::camera::projection::SplitBlend;
 use crate::vector::{ToCore, ToGlam};
@@ -116,8 +116,8 @@ impl Plugin for SunShadowPlugin {
     }
 }
 
-/// The level's shaders' shadow module (dao_shadow.wesl), held so their imports resolve, and given its blur switch again where
-/// the level changes.
+/// The level's shaders' shadow module (dao_shadow.wesl), held so their imports resolve, and given its blur switch again
+/// where the level changes.
 #[derive(Resource)]
 struct ShadowLibrary(Handle<Shader>);
 
@@ -137,9 +137,9 @@ fn load_library(mut commands: Commands, assets: Res<AssetServer>, quality: Res<Q
     ));
 }
 
-/// The sun's maps: the flag and level the options give (`paragon_core::rendering::shadow_maps`: `SetEnabled` 0x00451800, set at the start and
-/// again where the options change, `CClientOptions::ApplyChangedOptions` 0x005E1370 in ui/options_menu.rs); from them the maps'
-/// side and the near map's blur are core's `ShadowMaps::maps`.
+/// The sun's maps: the flag and level the options give (`paragon_core::rendering::shadow_maps`: `SetEnabled`
+/// 0x00451800, set at the start and again where the options change, `CClientOptions::ApplyChangedOptions` 0x005E1370 in
+/// ui/options_menu.rs); from them the maps' side and the near map's blur are core's `ShadowMaps::maps`.
 #[derive(Resource, Clone, Copy, PartialEq, Eq)]
 pub struct Quality(pub ShadowMaps);
 
@@ -174,8 +174,8 @@ struct Sorted;
 #[derive(Component)]
 struct Dome;
 
-/// Each room's dynamic shadow (EnvRoomDynShadowEnabled, DynamicShadowVectorGame), read from its `.rml`: the focus room's
-/// is what a room level's shadows follow.
+/// Each room's dynamic shadow (EnvRoomDynShadowEnabled, DynamicShadowVectorGame), read from its `.rml`: the focus
+/// room's is what a room level's shadows follow.
 pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun::DynShadow> {
     let gff = daolib_sys::Gff4::parse(rml).ok()?;
     let enabled = gff.int(&[], 3055)? != 0;
@@ -247,17 +247,18 @@ fn classify(
     }
 }
 
-/// The far map's reach as the exe's globals hold it: the override a playing cut's shadow range puts there (0x007E21A0) and the far
-/// reach squared `UpdateSplits` reads (0x00453761), core's [`ShadowReach`].
+/// The far map's reach as the exe's globals hold it: the override a playing cut's shadow range puts there (0x007E21A0)
+/// and the far reach squared `UpdateSplits` reads (0x00453761), core's [`ShadowReach`].
 #[derive(Resource, Default)]
 pub struct Reach(pub ShadowReach);
 
-/// One `ShadowMaps::Update` (0x00453900) of the far reach: `UpdateSplits` (0x00453740) gives the far map its far from the far
-/// reach squared, then `ResetMatrices` (0x00452CB0) lets a cut's range override it. With the maps off only the first frame
-/// runs `ResetMatrices` (core's `ShadowReach::update_frame`). A level changed while the game runs stores its
-/// far first (`SetDetailLevel` 0x004556E0). The far is held to the camera's far in `fit`, where the maps are set to the figures.
-/// Both reaches move out by the camera's float +0x138 ([`SplitBlend`], which `CClientExoApp::FrameUpdate` 0x005D7560 has set
-/// for the frame before the scene is drawn) where it is above 0.4 (0x00453778 on: core's `update_splits_widened`).
+/// One `ShadowMaps::Update` (0x00453900) of the far reach: `UpdateSplits` (0x00453740) gives the far map its far from
+/// the far reach squared, then `ResetMatrices` (0x00452CB0) lets a cut's range override it. With the maps off only the
+/// first frame runs `ResetMatrices` (core's `ShadowReach::update_frame`). A level changed while the game runs stores
+/// its far first (`SetDetailLevel` 0x004556E0). The far is held to the camera's far in `fit`, where the maps are set to
+/// the figures. Both reaches move out by the camera's float +0x138 ([`SplitBlend`], which `CClientExoApp::FrameUpdate`
+/// 0x005D7560 has set for the frame before the scene is drawn) where it is above 0.4 (0x00453778 on: core's
+/// `update_splits_widened`).
 fn far_reach(
     quality: Res<Quality>,
     blend: Res<SplitBlend>,
@@ -370,8 +371,8 @@ fn fit(
     };
     let world_from_level = root.to_matrix();
     let level_from_world = root.affine().inverse();
-    // One sphere an object (MarkObjectInPartition 0x00454BD0, core's `mark_object_in_partition`): about its shown meshes'
-    // own spheres, with its casting meshes as its nodes (a mesh not shown is a hidden node).
+    // One sphere an object (MarkObjectInPartition 0x00454BD0, core's `mark_object_in_partition`): about its shown
+    // meshes' own spheres, with its casting meshes as its nodes (a mesh not shown is a hidden node).
     let mut parts: HashMap<Entity, (Vec<(Vec3, f32)>, Vec<PartitionNode>)> = HashMap::new();
     for (mesh, global, aabb, shown) in &casters {
         // The object is the creature or the hero above the mesh (or the mesh itself).
@@ -451,13 +452,13 @@ fn fit(
             };
             let mut map_cascades = Vec::with_capacity(slices.len());
             for (index, (near, far)) in slices.into_iter().enumerate() {
-                // `Partition::BeginFrame` (0x00453710): the slice's corners and centre (core's `build_frustum`), then the hull
-                // and its margin (core's `build_light_space_hull`: `ComputeLightSpaceBounds` 0x004534A0, the box of the
-                // slice's eight corners through the light's view).
+                // `Partition::BeginFrame` (0x00453710): the slice's corners and centre (core's `build_frustum`), then
+                // the hull and its margin (core's `build_light_space_hull`: `ComputeLightSpaceBounds` 0x004534A0, the
+                // box of the slice's eight corners through the light's view).
                 let slice = build_frustum(&view_camera, near, far);
                 let (hull, margin) = build_light_space_hull(&sun_frame, &slice.corners);
-                // The slice's light camera (`SetUpLightCamera` 0x00452F90, core's `light_camera`) about its centre and its
-                // first far corner (+0x110), its axes the exe's: not the sun frame's.
+                // The slice's light camera (`SetUpLightCamera` 0x00452F90, core's `light_camera`) about its centre and
+                // its first far corner (+0x110), its axes the exe's: not the sun frame's.
                 let [.., toward_sun] = axes;
                 let [_, _, _, _, far_corner, ..] = slice.corners;
                 let camera = paragon_core::rendering::light_camera::set_up_light_camera(
@@ -469,8 +470,8 @@ fn fit(
                 let mut cast = false;
                 for (sphere, nodes) in &marked {
                     let sphere = *sphere;
-                    // Only an object the light camera's query reports is marked (`MarkObjectInPartition` 0x00454BD0 is the
-                    // query's callback): here, one whose sphere the camera meets.
+                    // Only an object the light camera's query reports is marked (`MarkObjectInPartition` 0x00454BD0 is
+                    // the query's callback): here, one whose sphere the camera meets.
                     if sphere.is_some_and(|(centre, radius)| !camera.meets_sphere(centre.core(), radius)) {
                         continue;
                     }
@@ -498,8 +499,8 @@ mod tests {
     use super::*;
 
     /// `UpdateSplits` (0x00453740) reads the camera's float +0x138 (its slot 0x98, at 0x00453751) that `FrameUpdate`
-    /// (0x005D7560) set this frame: at the camera's 0 the sun's maps reach 10 and 30 m, at 1 (the tactical view) 20 and 40,
-    /// and back at 0 (a cutscene, a conversation) 10 and 30 again.
+    /// (0x005D7560) set this frame: at the camera's 0 the sun's maps reach 10 and 30 m, at 1 (the tactical view) 20 and
+    /// 40, and back at 0 (a cutscene, a conversation) 10 and 30 again.
     #[test]
     fn the_suns_maps_reach_further_by_the_cameras_float() {
         let mut app = App::new();
@@ -668,8 +669,8 @@ mod tests {
         assert_eq!(fade(30.0), 0.0);
     }
 
-    /// 0x00452DF3: the reaches are the partitions' own far planes as `UpdateSplits` (0x00453740) left them: the cascades'
-    /// far bounds, which `far_reach` widens with the camera's float.
+    /// 0x00452DF3: the reaches are the partitions' own far planes as `UpdateSplits` (0x00453740) left them: the
+    /// cascades' far bounds, which `far_reach` widens with the camera's float.
     #[test]
     fn stop_partition_takes_the_reaches_from_the_partitions_far_planes() {
         let body = sun_shadow_taps_body();
@@ -696,9 +697,9 @@ mod tests {
         );
     }
 
-    /// 0x00452461 to 0x00452467: the texture matrix's third row is (0, 0, 1, 0) and its fourth (0, 0, 0, 1), so the depth
-    /// a receiver compares is the map's own clip depth, not scaled or offset (1 less it only turns Bevy's reverse Z into
-    /// the game's).
+    /// 0x00452461 to 0x00452467: the texture matrix's third row is (0, 0, 1, 0) and its fourth (0, 0, 0, 1), so the
+    /// depth a receiver compares is the map's own clip depth, not scaled or offset (1 less it only turns Bevy's reverse
+    /// Z into the game's).
     #[test]
     fn the_receivers_depth_is_the_maps_own() {
         let body = map_place_body();
@@ -719,8 +720,8 @@ mod tests {
         assert_ne!(level.clip_from_world, tilted.clip_from_world);
     }
 
-    /// FitProjection (0x00453240) eases the bounds before it calls 0x004523B0: the map's matrix is over the eased bounds,
-    /// so the eased least corner lands at clip (-1, -1), not this frame's.
+    /// FitProjection (0x00453240) eases the bounds before it calls 0x004523B0: the map's matrix is over the eased
+    /// bounds, so the eased least corner lands at clip (-1, -1), not this frame's.
     #[test]
     fn the_maps_matrix_is_over_the_eased_bounds() {
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];
@@ -760,8 +761,8 @@ mod tests {
         assert!((m.project_point3(Vec3::new(5.0, 2.0, 3.0)).x - 1.0).abs() < 1e-6);
     }
 
-    /// 0x004524D0: y by 2/(bottom-top) and -(top+bottom)/(bottom-top); FitProjection (0x00453240) gives top floor(min y)
-    /// and bottom ceil(max y), so min y goes to -1 and max y to +1.
+    /// 0x004524D0: y by 2/(bottom-top) and -(top+bottom)/(bottom-top); FitProjection (0x00453240) gives top floor(min
+    /// y) and bottom ceil(max y), so min y goes to -1 and max y to +1.
     #[test]
     fn the_orthographic_takes_the_boxs_min_y_to_minus_one_and_max_y_to_one() {
         let m = ortho_of(BOX_MIN, BOX_MAX);
@@ -809,8 +810,8 @@ mod tests {
         }
     }
 
-    /// 0x00453367 and 0x0045335D: the depth is the bounds' own min z to max z, unrounded and with no least thickness, so an
-    /// inverted z gives a negative depth scale.
+    /// 0x00453367 and 0x0045335D: the depth is the bounds' own min z to max z, unrounded and with no least thickness,
+    /// so an inverted z gives a negative depth scale.
     #[test]
     fn the_depth_is_the_bounds_own_even_inverted() {
         let thin = ortho_of(Vec3::new(0.0, 0.0, 2.0), Vec3::new(1.0, 1.0, 2.0001));
@@ -832,8 +833,9 @@ mod tests {
         }
     }
 
-    /// Fixture: the level at the world's origin, a view at the origin looking along +x (z up), a sun going straight down
-    /// with the maps reaching 10 and 30 m, and one caster, a 1 m cube; `fit` alone runs. The view's key starts empty.
+    /// Fixture: the level at the world's origin, a view at the origin looking along +x (z up), a sun going straight
+    /// down with the maps reaching 10 and 30 m, and one caster, a 1 m cube; `fit` alone runs. The view's key starts
+    /// empty.
     fn sun_app(enabled: bool, caster: Vec3) -> (App, Entity, Entity, Entity) {
         let mut app = App::new();
         app.add_systems(Update, fit);
@@ -894,9 +896,9 @@ mod tests {
     /// The same caster 3 m to the side.
     const TO_THE_SIDE: Vec3 = Vec3::new(9.5, 3.0, 0.0);
 
-    /// `StartPartition` (0x00453440 to 0x00453447): with the maps off no partition is started, so nothing is eased or kept;
-    /// once on again, a map eases from the bounds it had before (FitProjection 0x00453240), not from where a caster went
-    /// while the maps were off.
+    /// `StartPartition` (0x00453440 to 0x00453447): with the maps off no partition is started, so nothing is eased or
+    /// kept; once on again, a map eases from the bounds it had before (FitProjection 0x00453240), not from where a
+    /// caster went while the maps were off.
     #[test]
     fn with_the_maps_off_no_partition_is_started() {
         let (mut off, view, sun, _) = sun_app(false, ACROSS_THE_CUT);
@@ -934,8 +936,8 @@ mod tests {
         );
     }
 
-    /// 0x00453473 to 0x00453484: each start fits its own partition, which eases from its own last bounds. A still caster
-    /// leaves each map as its first frame made it, though the two maps' bounds differ.
+    /// 0x00453473 to 0x00453484: each start fits its own partition, which eases from its own last bounds. A still
+    /// caster leaves each map as its first frame made it, though the two maps' bounds differ.
     #[test]
     fn each_map_eases_from_its_own_last_bounds() {
         let (mut app, view, sun, _) = sun_app(true, ACROSS_THE_CUT);
@@ -948,8 +950,9 @@ mod tests {
     }
 
     /// `Partition::SetUmbraCameraParameters` (0x00451790): the light's camera sees a square image, the map's size (the
-    /// descriptor's +4) a side both ways (pushed twice, 0x004517AB and 0x004517AC). So one texel is the same either way:
-    /// the box's longer side over the map's size, whether the box is wide or tall, 512 at levels 1 and 2 and 1024 at 3.
+    /// descriptor's +4) a side both ways (pushed twice, 0x004517AB and 0x004517AC). So one texel is the same either
+    /// way: the box's longer side over the map's size, whether the box is wide or tall, 512 at levels 1 and 2 and 1024
+    /// at 3.
     #[test]
     fn the_light_cameras_image_is_square_at_the_maps_size() {
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];

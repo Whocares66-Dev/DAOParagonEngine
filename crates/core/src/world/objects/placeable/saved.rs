@@ -3,16 +3,16 @@
 //! 0x0074D600), each over its base's ([`crate::world::state::object::saved`]).
 //!
 //! What happens, in order, as the exe has it:
-//! - The save's read ([`load_from_struct`]): the object marked restored (no SPAWN), its state stored before anything else,
-//!   then the base's fields, then MaxHealth and the health through their setters, Useable through `SetObjectInteractive`
-//!   and IsBodyBag through `SetIsBodyBag` (each with the current value where the struct lacks the field), the corpse, the
-//!   treasure, the lock, the plot giver through `SetPlotGiver`, the trap's detected byte and difficulties, and last the
-//!   items, with the interactive byte as it was before them.
+//! - The save's read ([`load_from_struct`]): the object marked restored (no SPAWN), its state stored before anything
+//!   else, then the base's fields, then MaxHealth and the health through their setters, Useable through
+//!   `SetObjectInteractive` and IsBodyBag through `SetIsBodyBag` (each with the current value where the struct lacks
+//!   the field), the corpse, the treasure, the lock, the plot giver through `SetPlotGiver`, the trap's detected byte
+//!   and difficulties, and last the items, with the interactive byte as it was before them.
 //! - The save's write ([`save_to_struct`]): the base's fields, the health, the state, Useable, IsBodyBag as `!= 0`, the
 //!   corpse, the treasure, the lock, the plot giver, the items, the team, the interaction radius and the trap.
-//! - The template's read and the instance's ([`read_fields`]): the base's fields, the records' fields the template has, the
-//!   health through `SetCurrentHealth` whether it has it or not, MaxHealth, IsBodyBag, Useable over what the health did,
-//!   Static's plot and DieWhenEmpty's lock on adding.
+//! - The template's read and the instance's ([`read_fields`]): the base's fields, the records' fields the template has,
+//!   the health through `SetCurrentHealth` whether it has it or not, MaxHealth, IsBodyBag, Useable over what the health
+//!   did, Static's plot and DieWhenEmpty's lock on adding.
 //!
 //! Every field is named by its record's line or by a handle here; the struct's template places them, so the order of a
 //! write is not the file's.
@@ -49,8 +49,8 @@ pub const STATIC: Handle<i32> = Handle::template("Static", Width::U8);
 /// The Static value that makes a placeable plot (`CMP` with 1 at 0x0075073F).
 const STATIC_MAKES_PLOT: i32 = 1;
 
-/// `CCPlaceable::LoadFromStruct` (0x0074FE30): a placeable's save struct over the object its template and instance made, in
-/// the function's order; nothing for an object that is not a placeable.
+/// `CCPlaceable::LoadFromStruct` (0x0074FE30): a placeable's save struct over the object its template and instance
+/// made, in the function's order; nothing for an object that is not a placeable.
 pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mut dyn LoadLists) {
     if game.world.get(id).is_none_or(|o| o.kind != ObjectType::Placeable) {
         return;
@@ -66,8 +66,9 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
     };
     // MaxHealth through SetMaxHealth (slot 0x12C at 0x0074FE96, a plain store 0x00750F70), the current one the default.
     p.durability.max_health = Durability::MAX_HEALTH.read_save(s).unwrap_or(p.durability.max_health);
-    // The health through `SetCurrentHealth(v, 1)` (slot 0x124 at 0x0074FEC6) whether the struct has it or not: below 1 an
-    // empty placeable is made not interactive, and the walk patch's lift finds no grid, the placeable not yet in its area.
+    // The health through `SetCurrentHealth(v, 1)` (slot 0x124 at 0x0074FEC6) whether the struct has it or not: below 1
+    // an empty placeable is made not interactive, and the walk patch's lift finds no grid, the placeable not yet in its
+    // area.
     let health = Durability::HEALTH.read_save(s).unwrap_or(p.durability.health);
     through_functions(game, |f| f.set_placeable_current_health(id, health));
     let interactive = game.world.standing(id).is_some_and(|o| o.interaction.interactive);
@@ -91,8 +92,8 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
         }
         record::read_save(&mut p.trap, s); // DCDetectCheck, DCDisarmCheck
     }
-    // The items (16223, its inventory's slot 0x18 at 0x007500AB) with the interactive byte taken before them (0x0075008B)
-    // and put back after (0x007500AD): each item's add makes the placeable interactive, the marker kept.
+    // The items (16223, its inventory's slot 0x18 at 0x007500AB) with the interactive byte taken before them
+    // (0x0075008B) and put back after (0x007500AD): each item's add makes the placeable interactive, the marker kept.
     let interactive = game.world.standing(id).is_some_and(|o| o.interaction.interactive);
     lists.items(game, id);
     if let Some(o) = game.world.standing_mut(id) {
@@ -132,11 +133,12 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
 /// (`CResGFF::ReadFieldBYTE` 0x00A36E90, `ReadFieldSHORT` 0x00A36F70, `ReadFieldINT` 0x00A37050), so a field the source
 /// lacks sets nothing; nothing for an object that is not a placeable.
 ///
-/// - The records' fields stored as read: AutoRemoveKey, KeyName, PickLock, KeyRequired (the lock), LocPopupText, TrapDisarm,
-///   TrapDetection, TrapFlag (the trap), LootableObjectId, Rank, TreasureCategory (the container), RoomID1 and RoomID2.
-/// - Health goes through `SetCurrentHealth` (0x0074E8E0, slot 0x124, at 0x00750491) whether the source has it or not, its
-///   low word signed (`MOVSX` at 0x00750485): below 1 the placeable, which holds no item yet (the template's are loaded at
-///   0x00750973, after), is made not interactive. MaxHealth is stored as read (0x007504B9).
+/// - The records' fields stored as read: AutoRemoveKey, KeyName, PickLock, KeyRequired (the lock), LocPopupText,
+///   TrapDisarm, TrapDetection, TrapFlag (the trap), LootableObjectId, Rank, TreasureCategory (the container), RoomID1
+///   and RoomID2.
+/// - Health goes through `SetCurrentHealth` (0x0074E8E0, slot 0x124, at 0x00750491) whether the source has it or not,
+///   its low word signed (`MOVSX` at 0x00750485): below 1 the placeable, which holds no item yet (the template's are
+///   loaded at 0x00750973, after), is made not interactive. MaxHealth is stored as read (0x007504B9).
 /// - Useable is read after it with the interactive byte as its default (0x007506D4) and stored as `!= 0` (SETNZ at
 ///   0x007506FF), so a template's Useable stands over the health's, and an instance's over the template's.
 /// - Static of exactly 1 makes it plot, over the Plot the base read.
@@ -145,16 +147,16 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
 /// Left, each the host's or not held:
 /// - `SetIsBodyBag`'s hiding of a placeable whose template says IsBodyBag: the flag alone is kept, since the making's
 ///   `SetActive` then decides what is shown, which is not ported with it.
-/// - The marker `SetObjectInteractive` gives a usable placeable at this read: Useable is stored, and the marker comes with
-///   the placeable's first state change or item; giving it here takes an effect id at every placeable's making, a change
-///   of its own to compare with the game first.
+/// - The marker `SetObjectInteractive` gives a usable placeable at this read: Useable is stored, and the marker comes
+///   with the placeable's first state change or item; giving it here takes an effect id at every placeable's making, a
+///   change of its own to compare with the game first.
 /// - Static forced to 0 where +0x624 is 1 (0x0075072D): `InitFields` sets +0x624 to whether the object's id (+4) is -1
 ///   (0x0074EF1D), and every object of the world has an id.
 /// - TrapDisarmable, TrapDetectable, TrapOneShot, TrapType, TrapCreator, ArtMode, Static's own word and GroundPile's:
 ///   nothing ported reads them.
 /// - InitialState, which the host stores from the instance (no `.utp` has one); Appearance and the `placeable_types`
-///   cells by it (BaseType, the turn rate, the state controller), the walk patches and the template's items: the host's,
-///   which needs the install's files.
+///   cells by it (BaseType, the turn rate, the state controller), the walk patches and the template's items: the
+///   host's, which needs the install's files.
 pub fn read_fields(game: &mut Game<'_>, id: u32, s: &dyn Source) {
     if game.world.get(id).is_none_or(|o| o.kind != ObjectType::Placeable) {
         return;

@@ -1,22 +1,24 @@
-//! The explore mode's input (`GameModeExplore`'s input part and its statics, which the combat mode shares by deriving from
-//! it): what the gate's slots hold as the game moves between modes, the two seconds of filter after a conversation or a
-//! cutscene, the move click's pressed byte, and the cursor's group each frame.
+//! The explore mode's input (`GameModeExplore`'s input part and its statics, which the combat mode shares by deriving
+//! from it): what the gate's slots hold as the game moves between modes, the two seconds of filter after a conversation
+//! or a cutscene, the move click's pressed byte, and the cursor's group each frame.
 //!
 //! What happens, in order:
 //!
-//! 1. **A mode switch** (`GameModeController::SwitchMode` 0x00641D30 calls the old mode's Leave, then the new one's Enter):
-//!    the old mode's group leaves the gate's game-mode slot and the new one's goes in ([`mode_group`]). Leaving explore or
-//!    combat (`GameModeExplore::Leave` 0x00711480) ends the aim unless the next mode is explore or combat, and pops the
-//!    filter; entering them (`GameModeExplore::Enter` 0x0070E820) clears the pressed byte when coming from another mode,
-//!    sets the filter's two seconds when coming from a conversation or a cutscene and pushes the filter while any time is
-//!    left, and pushes the tutorial's group while a training is under way.
-//! 2. **Each frame of the mode** (`GameModeExplore::Update` 0x00712F90): the aim is checked (`CheckTargeting` 0x00711E80),
-//!    then the filter's time runs down and the filter is popped when it runs out.
-//! 3. **The messages of a click**, handled as they are dispatched, before the frame's update: the act button's press arms
-//!    the move (`PreMoveCharacterToLocationMessage` 0x0070AAF0), its release walks to the ground under the cursor where it
-//!    was armed (`MoveCharacterToLocationMessage` 0x0070C9A0). Which of them arrive is the cursor's group's doing.
-//! 4. **The cursor's group** (`UpdateInputContext` 0x00710120, at the end of the update): chosen from what the pick found
-//!    ([`explore_update_input_context`]); in every other mode only `CursorOverGUI` is given or taken (0x00694730).
+//! 1. **A mode switch** (`GameModeController::SwitchMode` 0x00641D30 calls the old mode's Leave, then the new one's
+//!    Enter): the old mode's group leaves the gate's game-mode slot and the new one's goes in ([`mode_group`]). Leaving
+//!    explore or combat (`GameModeExplore::Leave` 0x00711480) ends the aim unless the next mode is explore or combat,
+//!    and pops the filter; entering them (`GameModeExplore::Enter` 0x0070E820) clears the pressed byte when coming from
+//!    another mode, sets the filter's two seconds when coming from a conversation or a cutscene and pushes the filter
+//!    while any time is left, and pushes the tutorial's group while a training is under way.
+//! 2. **Each frame of the mode** (`GameModeExplore::Update` 0x00712F90): the aim is checked (`CheckTargeting`
+//!    0x00711E80), then the filter's time runs down and the filter is popped when it runs out.
+//! 3. **The messages of a click**, handled as they are dispatched, before the frame's update: the act button's press
+//!    arms the move (`PreMoveCharacterToLocationMessage` 0x0070AAF0), its release walks to the ground under the cursor
+//!    where it was armed (`MoveCharacterToLocationMessage` 0x0070C9A0). Which of them arrive is the cursor's group's
+//!    doing.
+//! 4. **The cursor's group** (`UpdateInputContext` 0x00710120, at the end of the update): chosen from what the pick
+//!    found ([`explore_update_input_context`]); in every other mode only `CursorOverGUI` is given or taken
+//!    (0x00694730).
 
 use super::contexts::{ExploreCursor, explore_update_input_context, mode_group, update_input_context};
 use super::modes::Slot;
@@ -40,8 +42,9 @@ pub struct ExploreInput {
     /// target. The mode's update stores the attack target whenever there is one ([`World::store_pending_target`]), and
     /// the mode's Enter (0x0070E820, which the combat mode's enter runs too) puts -1 in it.
     pending_target: Option<u32>,
-    /// `g_selectedTarget` (0x00C06794): the object the target-cycling messages last selected (`GameModeExplore::SelectTarget`
-    /// 0x0070D030), read by the actions on the selected target and the hover's and the look-at's slot 2.
+    /// `g_selectedTarget` (0x00C06794): the object the target-cycling messages last selected
+    /// (`GameModeExplore::SelectTarget` 0x0070D030), read by the actions on the selected target and the hover's and the
+    /// look-at's slot 2.
     pub selected_target: Option<u32>,
 }
 
@@ -75,23 +78,24 @@ impl ExploreInput {
 }
 
 impl World {
-    /// The input's share of a mode switch (`GameModeController::SwitchMode` 0x00641D30): the old mode's Leave, then the new
-    /// one's Enter, on the gate and the explore mode's statics.
+    /// The input's share of a mode switch (`GameModeController::SwitchMode` 0x00641D30): the old mode's Leave, then the
+    /// new one's Enter, on the gate and the explore mode's statics.
     pub(crate) fn switch_input_mode(&mut self, left: GameMode, entered: GameMode) {
         let level_up = self.interface().chargen.level_up;
         let training = self.interface().training_mode;
         let input = self.input_mut();
-        // The old mode's Leave takes its group if it is still there. CharGen's takes only `GameModeCharGen` (the name at
-        // 0x00B12FF0 pushed at 0x007196B7 for the `Deactivate` at 0x007196E6), so a level-up's stays until the next enter
-        // replaces it. The conversation's is its leave's own, under its `began` byte (`World::dialogue_mode_leave`).
+        // The old mode's Leave takes its group if it is still there. CharGen's takes only `GameModeCharGen` (the name
+        // at 0x00B12FF0 pushed at 0x007196B7 for the `Deactivate` at 0x007196E6), so a level-up's stays until the next
+        // enter replaces it. The conversation's is its leave's own, under its `began` byte
+        // (`World::dialogue_mode_leave`).
         if let Some(group) = mode_group(left, false).filter(|_| left != GameMode::Dialog) {
             input.modes.deactivate(Slot::GameMode, group);
         }
         if left.is_explore_or_combat() {
             input.explore_leave(entered);
         }
-        // The new mode's Enter puts its group (character creation's the level-up's where its byte +0x84 is set, the test
-        // at 0x00719575). The conversation's enter puts none: its group goes on as its first line is shown
+        // The new mode's Enter puts its group (character creation's the level-up's where its byte +0x84 is set, the
+        // test at 0x00719575). The conversation's enter puts none: its group goes on as its first line is shown
         // (`BeginConversation` 0x006913E0, the `Activate` at 0x00691716), which may be frames later or never.
         if let Some(group) = mode_group(entered, level_up).filter(|_| entered != GameMode::Dialog) {
             input.modes.activate(Slot::GameMode, group);
@@ -123,8 +127,8 @@ impl World {
     }
 
     /// `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4, after `UpdateSelectedTargetMarker`): the
-    /// controlled creature's attack target, where it has one (`AttackTargetById` != -1, the jump at 0x007130CF), stored as
-    /// the pending target (+0xBC); with none the last one stays.
+    /// controlled creature's attack target, where it has one (`AttackTargetById` != -1, the jump at 0x007130CF), stored
+    /// as the pending target (+0xBC); with none the last one stays.
     pub fn store_pending_target(&mut self) {
         let controlled = crate::game::party::selection::controlled(self.party_state()); // 0x007130C0 and 0x007130D7
         let attack = crate::gui::explore_target_marker::attack_target(self, controlled); // 0x007130C8, 0x007130DF
@@ -161,8 +165,9 @@ pub fn update_explore_input(f: &mut crate::scripting::commands::Functions<'_>, d
 
 impl super::InputState {
     /// `GameModeExplore::Leave` (0x00711480), its input part: the aim ended unless the next mode is explore or combat
-    /// (`EndTargeting` at 0x00711567, behind the tests at 0x00711555 and 0x00711559), and the filter popped (0x00711640),
-    /// its time left as it is. The explore group's own `Deactivate` (0x0071153F) is the switch's ([`mode_group`]).
+    /// (`EndTargeting` at 0x00711567, behind the tests at 0x00711555 and 0x00711559), and the filter popped
+    /// (0x00711640), its time left as it is. The explore group's own `Deactivate` (0x0071153F) is the switch's
+    /// ([`mode_group`]).
     fn explore_leave(&mut self, entered: GameMode) {
         if !entered.is_explore_or_combat() {
             self.aim.end();
@@ -171,11 +176,11 @@ impl super::InputState {
     }
 
     /// `GameModeExplore::Enter` (0x0070E820), its input part: the pending target forgotten from whatever mode
-    /// (0x0070E92F: `MOV [ESI+0xBC], -1`); from a mode other than explore or combat (0x0070E92D) the pressed byte cleared
-    /// (0x0070E943); from a conversation (4) or a cutscene (5) the filter's time set (0x0070E96B, 0x0070E97B), and the
-    /// filter pushed whenever time is left (0x0070E9B4), so time left from an earlier entry pushes it again; the
-    /// tutorial's group pushed while a training is under way (0x0070EA6D). The look target it forgets there (0x0070E93E)
-    /// is already gone, the leave having cleared it.
+    /// (0x0070E92F: `MOV [ESI+0xBC], -1`); from a mode other than explore or combat (0x0070E92D) the pressed byte
+    /// cleared (0x0070E943); from a conversation (4) or a cutscene (5) the filter's time set (0x0070E96B, 0x0070E97B),
+    /// and the filter pushed whenever time is left (0x0070E9B4), so time left from an earlier entry pushes it again;
+    /// the tutorial's group pushed while a training is under way (0x0070EA6D). The look target it forgets there
+    /// (0x0070E93E) is already gone, the leave having cleared it.
     fn explore_enter(&mut self, left: GameMode, training: i32) {
         self.explore.pending_target = None;
         if !left.is_explore_or_combat() {
@@ -192,8 +197,8 @@ impl super::InputState {
         }
     }
 
-    /// The filter's time run down (0x00712FD4 to 0x00713023): while it is counting it loses `dt`, and the frame that leaves
-    /// it at 0 or below pops the filter and stores 0.
+    /// The filter's time run down (0x00712FD4 to 0x00713023): while it is counting it loses `dt`, and the frame that
+    /// leaves it at 0 or below pops the filter and stores 0.
     fn run_down_filter(&mut self, dt: f32) {
         if self.explore.filter_left == 0.0 {
             return;
@@ -207,9 +212,10 @@ impl super::InputState {
 }
 
 impl World {
-    /// `CCCreature::RefreshInputEffectGroups` (0x0069F200, [`crate::game::creature_update::refresh_input_effect_groups`])
-    /// on the gate for each creature the party asked it of since the last call
-    /// ([`crate::game::party::selection::take_input_group_refreshes`]); `data` the install's tables.
+    /// `CCCreature::RefreshInputEffectGroups` (0x0069F200,
+    /// [`crate::game::creature_update::refresh_input_effect_groups`]) on the gate for each creature the party asked it
+    /// of since the last call ([`crate::game::party::selection::take_input_group_refreshes`]); `data` the install's
+    /// tables.
     pub fn refresh_input_effect_groups(&mut self, data: Option<&dyn crate::world::game::Data>) {
         let refreshes = crate::game::party::selection::take_input_group_refreshes(self);
         if refreshes.is_empty() {
@@ -258,8 +264,9 @@ mod tests {
         assert!(!filtered(&w));
     }
 
-    /// From a mode not 4 or 5 the filter is pushed only with time left (0x0070E983-0x0070E990): left from an earlier entry
-    /// (the timer runs only in the explore update), pushed again; the leave (0x00711640) pops it and keeps the time.
+    /// From a mode not 4 or 5 the filter is pushed only with time left (0x0070E983-0x0070E990): left from an earlier
+    /// entry (the timer runs only in the explore update), pushed again; the leave (0x00711640) pops it and keeps the
+    /// time.
     #[test]
     fn time_left_from_an_earlier_entry_filters_again() {
         let mut w = World::default();
@@ -270,8 +277,8 @@ mod tests {
         assert!(filtered(&w), "the 2 s are still left");
     }
 
-    /// `GameModeExplore::Update` (0x00712FD4 to 0x00713023): the timer loses each frame's dt; while above 0 the filter stays,
-    /// the frame that leaves it at 0 pops it, and it is stored back at 0, so a later entry pushes nothing.
+    /// `GameModeExplore::Update` (0x00712FD4 to 0x00713023): the timer loses each frame's dt; while above 0 the filter
+    /// stays, the frame that leaves it at 0 pops it, and it is stored back at 0, so a later entry pushes nothing.
     #[test]
     fn the_filter_runs_out_after_two_seconds_of_the_mode() {
         let mut w = world_in(GameMode::Explore);
@@ -286,8 +293,8 @@ mod tests {
         assert!(!filtered(&w));
     }
 
-    /// `GameModeExplore::Leave` (0x00711480, the tests at 0x0071154F): leaving for any mode but explore or combat ends the
-    /// aim; explore to combat keeps it.
+    /// `GameModeExplore::Leave` (0x00711480, the tests at 0x0071154F): leaving for any mode but explore or combat ends
+    /// the aim; explore to combat keeps it.
     #[test]
     fn leaving_explore_for_another_mode_ends_the_aim() {
         let request = || crate::gui::explore_targeting::ScriptTarget {
@@ -310,8 +317,8 @@ mod tests {
         );
     }
 
-    /// `GameModeExplore::Enter` (0x0070E92D-0x0070E943): from any mode but explore and combat the pressed byte is cleared;
-    /// from either it stays.
+    /// `GameModeExplore::Enter` (0x0070E92D-0x0070E943): from any mode but explore and combat the pressed byte is
+    /// cleared; from either it stays.
     #[test]
     fn entering_explore_from_another_mode_forgets_the_press() {
         let mut w = World::default();
@@ -331,8 +338,8 @@ mod tests {
         assert!(w.input().modes.is_pushed(Group::TrainingTutorialMode));
     }
 
-    /// Each mode's Leave takes its group from the game mode's slot and the next one's Enter puts its own; the combat mode's
-    /// group is its own though its enter runs explore's.
+    /// Each mode's Leave takes its group from the game mode's slot and the next one's Enter puts its own; the combat
+    /// mode's group is its own though its enter runs explore's.
     #[test]
     fn a_switch_moves_the_game_mode_slot_to_the_new_modes_group() {
         let mut w = World::default();
@@ -354,8 +361,8 @@ mod tests {
         assert_eq!(w.input().modes.slot(Slot::GameMode), None, "loading has no group");
     }
 
-    /// `GameModeExplore::Enter` (0x0070E820, 0x0070E92F: `MOV [ESI+0xBC], -1`) forgets the pending target, the combat mode's
-    /// enter too (it runs the explore mode's).
+    /// `GameModeExplore::Enter` (0x0070E820, 0x0070E92F: `MOV [ESI+0xBC], -1`) forgets the pending target, the combat
+    /// mode's enter too (it runs the explore mode's).
     #[test]
     fn game_mode_explore_enter_0x0070e820_forgets_the_pending_target() {
         let mut w = World::default();
@@ -369,8 +376,9 @@ mod tests {
         assert_eq!(w.input().explore.pending_target(), None);
     }
 
-    /// `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4): the controlled creature's attack target is stored as
-    /// the pending target (+0xBC) each frame it has one; with none (-1, the jump at 0x007130CF) the last one stays.
+    /// `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4): the controlled creature's attack target is
+    /// stored as the pending target (+0xBC) each frame it has one; with none (-1, the jump at 0x007130CF) the last one
+    /// stays.
     #[test]
     fn game_mode_explore_update_0x00712f90_stores_the_controlled_creatures_attack_target() {
         let mut w = World::default();
@@ -396,8 +404,8 @@ mod tests {
         );
     }
 
-    /// `MoveCharacterToLocationMessage` (0x0070C9A0): unarmed, the Click; armed, a walk to walkable ground with a living
-    /// controlled creature, and the byte cleared, so a second release clicks.
+    /// `MoveCharacterToLocationMessage` (0x0070C9A0): unarmed, the Click; armed, a walk to walkable ground with a
+    /// living controlled creature, and the byte cleared, so a second release clicks.
     #[test]
     fn a_release_walks_only_after_its_press_over_walkable_ground() {
         let mut w = World::default();

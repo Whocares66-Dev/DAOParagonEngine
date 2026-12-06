@@ -24,8 +24,8 @@ fn an_item_arriving_is_placed_before_its_first_alike_entry_or_last() {
     );
 }
 
-/// When an item is placed in a list, the item location shall immediately give it the stacking group of the entry it goes
-/// beside, else the last entry's plus 1, else 1. [`ListItemLocation::FindLocationFor` 0x007CA5E0, `InsertItem`
+/// When an item is placed in a list, the item location shall immediately give it the stacking group of the entry it
+/// goes beside, else the last entry's plus 1, else 1. [`ListItemLocation::FindLocationFor` 0x007CA5E0, `InsertItem`
 /// 0x007CAC30 at 0x007CAC74..0x007CAC81]
 #[test]
 fn a_placed_item_takes_the_stacking_group_of_its_place() {
@@ -152,9 +152,9 @@ fn a_creatures_backpack_is_listed_before_its_plot_items() {
     assert_eq!(items.to_vec(), [O(robe), O(shield), O(plot)]);
 }
 
-/// When the party's backpack or plot items are listed (the inventory's two views, `GUIInventory::OnShow` 0x00731280 over
-/// `GetBackpack` and `GetPlotItems`), the inventory shall give the backpack no plot item and the plot items nothing else,
-/// each in its list's order. [`Inventory::FindLocationFor` 0x0073F710]
+/// When the party's backpack or plot items are listed (the inventory's two views, `GUIInventory::OnShow` 0x00731280
+/// over `GetBackpack` and `GetPlotItems`), the inventory shall give the backpack no plot item and the plot items
+/// nothing else, each in its list's order. [`Inventory::FindLocationFor` 0x0073F710]
 #[test]
 fn the_partys_backpack_and_plot_items_are_listed_apart() {
     let p = party_scene();
@@ -162,8 +162,8 @@ fn the_partys_backpack_and_plot_items_are_listed_apart() {
     assert_eq!(p.g.w.party_plot_items(), [p.plot]);
 }
 
-/// When a stack arrives at a creature's inventory, the inventory shall immediately merge it only onto a stack of its own
-/// list, a plot stack never taking a plain one. [`ItemLocation::Add` 0x00762240 at 0x007623F9,
+/// When a stack arrives at a creature's inventory, the inventory shall immediately merge it only onto a stack of its
+/// own list, a plot stack never taking a plain one. [`ItemLocation::Add` 0x00762240 at 0x007623F9,
 /// `Inventory::FindLocationFor` 0x0073F710]
 #[test]
 fn a_stack_merges_only_within_the_creatures_own_list() {
@@ -295,8 +295,8 @@ fn a_move_into_the_list_the_item_is_in_is_done_and_moves_nothing() {
     assert_eq!((queued(&g, ADDED), queued(&g, REMOVED)), (added, removed));
 }
 
-/// When a worn item is moved into its wearer's backpack, the inventory shall immediately take it out of its slot and put
-/// it in the backpack. [`MoveItemTo` 0x00762990: the item's location, not its holder, is tested at 0x00762A26]
+/// When a worn item is moved into its wearer's backpack, the inventory shall immediately take it out of its slot and
+/// put it in the backpack. [`MoveItemTo` 0x00762990: the item's location, not its holder, is tested at 0x00762A26]
 #[test]
 fn a_worn_item_moved_into_its_wearers_backpack_leaves_its_slot() {
     let mut g = Bench::new();
@@ -309,8 +309,8 @@ fn a_worn_item_moved_into_its_wearers_backpack_leaves_its_slot() {
 }
 
 /// If a move's destination or item is missing, then the inventory shall immediately refuse the move, even under the
-/// flags that skip the room test, the item staying where it was and no one told. [`MoveItemTo` 0x00762990 at 0x00762A18,
-/// 0x00762A20]
+/// flags that skip the room test, the item staying where it was and no one told. [`MoveItemTo` 0x00762990 at
+/// 0x00762A18, 0x00762A20]
 #[test]
 fn a_move_of_nothing_or_to_nowhere_is_refused() {
     let mut g = Bench::new();
@@ -345,8 +345,8 @@ fn a_refused_move_leaves_the_item_and_tells_no_one() {
     assert_eq!((queued(&g, ADDED), queued(&g, REMOVED)), (added, removed));
 }
 
-/// When a held stack is moved to another holder, the inventory shall immediately move the whole stack, telling the first
-/// holder INVENTORY_REMOVED and the second INVENTORY_ADDED. [`MoveItemTo` 0x00762990 at 0x00762ABA..0x00762AEE]
+/// When a held stack is moved to another holder, the inventory shall immediately move the whole stack, telling the
+/// first holder INVENTORY_REMOVED and the second INVENTORY_ADDED. [`MoveItemTo` 0x00762990 at 0x00762ABA..0x00762AEE]
 #[test]
 fn a_move_takes_the_whole_stack_and_tells_both_holders() {
     let mut g = Bench::new();
@@ -419,9 +419,9 @@ fn a_re_added_stack_merges_onto_the_entry_that_now_takes_it() {
     assert_eq!((queued(&g, ADDED).len(), queued(&g, REMOVED).len()), events);
 }
 
-/// When a list's save is written, the item location shall set its most slots as MaxItems (16226) after its list, whatever
-/// they are (a script's limit, no room, no limit), wherever the struct has the field. [`ListItemLocation::SaveItemList`
-/// 0x007CA810: `SetInt32(0x3F62)` at 0x007CA840, no `HasField` before it]
+/// When a list's save is written, the item location shall set its most slots as MaxItems (16226) after its list,
+/// whatever they are (a script's limit, no room, no limit), wherever the struct has the field.
+/// [`ListItemLocation::SaveItemList` 0x007CA810: `SetInt32(0x3F62)` at 0x007CA840, no `HasField` before it]
 #[test]
 fn a_lists_save_writes_its_most_slots_as_max_items() {
     use crate::save::labels::MAX_ITEMS;

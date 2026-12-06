@@ -1,12 +1,12 @@
-//! The cursor's pick (`GameModeExplore`'s 0x0070EAA0 over `World::Raycast`'s classified hits, 0x00648B70; DAOLib dev/GUI.md,
-//! "The cursor's pick"): what a hit is by its shape's groups, and which of the ray's hits is taken. The app casts the ray,
-//! names each shape's owner and judges each object met.
+//! The cursor's pick (`GameModeExplore`'s 0x0070EAA0 over `World::Raycast`'s classified hits, 0x00648B70; DAOLib
+//! dev/GUI.md, "The cursor's pick"): what a hit is by its shape's groups, and which of the ray's hits is taken. The app
+//! casts the ray, names each shape's owner and judges each object met.
 
 /// The groups of a creature's coarse selection actor (0x006A1730: "CoarseSelectionActor", groups 0x20000).
 pub const SELECTION: u32 = 0x2_0000;
-/// The group bit of a shape that is not walkable: `ReadPHYShape` gives a shape it from its file's Nonwalkable byte (`AND
-/// EAX, 0x1000000` at 0x0058A136), and `World::Raycast` (0x006497A0) writes the record's byte +0x18 as the groups' byte
-/// +0x23 (bits 24 to 31) inverted and masked to its low bit, `~bit 24` (0x0064992B-0x00649933).
+/// The group bit of a shape that is not walkable: `ReadPHYShape` gives a shape it from its file's Nonwalkable byte
+/// (`AND EAX, 0x1000000` at 0x0058A136), and `World::Raycast` (0x006497A0) writes the record's byte +0x18 as the
+/// groups' byte +0x23 (bits 24 to 31) inverted and masked to its low bit, `~bit 24` (0x0064992B-0x00649933).
 pub const NONWALKABLE: u32 = 0x0100_0000;
 /// The groups the classifier takes for an object: Items, Creatures, Placeables and the selection group (0x00648B70).
 const OBJECT_GROUPS: u32 = 0x1 | 0x2 | 0x4 | SELECTION;
@@ -16,15 +16,15 @@ const GROUND_GROUPS: u32 = 0x20 | 0x8;
 /// One thing the cursor's ray met, as World::Raycast's classifier (0x00648B70) kinds it from the shape's groups.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Met {
-    /// Kind 1: static geometry (0x20) or a trigger's group (0x8); walkable unless the shape is Nonwalkable (the record's
-    /// byte +0x18, `~bit 24`, 0x0064992B-0x00649933).
+    /// Kind 1: static geometry (0x20) or a trigger's group (0x8); walkable unless the shape is Nonwalkable (the
+    /// record's byte +0x18, `~bit 24`, 0x0064992B-0x00649933).
     Ground { walkable: bool, at: [f32; 3] },
     /// Kind 2: Items, Creatures, Placeables or the selection group (0x1, 0x2, 0x4, 0x20000) on a shape with an owner.
     Object(u32),
-    /// Anything else the mask meets, an object's group with no owner among them: the classifier writes no kind, and
-    /// the record keeps the one already in the buffer. INFERRED (#169): taken as kind 0, neither. With it the record's
-    /// object id (+0x14), which `World::Raycast` writes whatever the kind (`result.objectId = hit.objectId`): the shape's
-    /// owner, none for a shape with none.
+    /// Anything else the mask meets, an object's group with no owner among them: the classifier writes no kind, and the
+    /// record keeps the one already in the buffer. INFERRED (#169): taken as kind 0, neither. With it the record's
+    /// object id (+0x14), which `World::Raycast` writes whatever the kind (`result.objectId = hit.objectId`): the
+    /// shape's owner, none for a shape with none.
     Other(Option<u32>),
 }
 
@@ -118,8 +118,8 @@ pub enum Picked {
     Nothing,
 }
 
-/// `GameModeExplore::PickUnderCursor` (0x0070EAA0, ID 16269; DAOLib dev/GUI.md "The cursor's pick") over the ray's hits,
-/// nearest first:
+/// `GameModeExplore::PickUnderCursor` (0x0070EAA0, ID 16269; DAOLib dev/GUI.md "The cursor's pick") over the ray's
+/// hits, nearest first:
 ///
 /// - **Ground** (kind 1): in a room never seen (`CCArea::RoomAt`, the room's +0x100 at 0), unwalkable ground with flag
 ///   B is taken and the walk goes on, anything else ends the walk with no ground taken; elsewhere the ground is taken,
@@ -143,10 +143,10 @@ pub enum Picked {
 /// at 0x0070EDBE, stored at 0x0070EDC1): the shape's owner, or none.
 ///
 /// Left: the returns with the pointer over the interface (0x0070EAC1), with no area (0x0070EB0A) and with no party
-/// (0x0070EBAD), which leave +0x6E8 as it was, are the caller's not to ask; an object's id naming no object (0x0070EBE2,
-/// 0x0070ED62), which the exe answers as that record, does not arise, a shape leaving the scene with its object; nor
-/// does a selection hit on what is no creature (0x0070EC2F), the selection group being a creature's actor's alone
-/// (0x006A1730).
+/// (0x0070EBAD), which leave +0x6E8 as it was, are the caller's not to ask; an object's id naming no object
+/// (0x0070EBE2, 0x0070ED62), which the exe answers as that record, does not arise, a shape leaving the scene with its
+/// object; nor does a selection hit on what is no creature (0x0070EC2F), the selection group being a creature's actor's
+/// alone (0x006A1730).
 pub fn pick(
     hits: &[Hit],
     flag_b: bool,
@@ -243,10 +243,10 @@ pub fn creature_verdict(
     }
 }
 
-/// `GameModeExplore::UpdateCursor` (0x0070F270): what is under the cursor after a pick, built anew each time (+0xCC to -1,
-/// +0xD0 and +0xD4 to 0 at 0x0070F287-0x0070F29B). A portrait's creature (`GUITargetedPlayer`, neither 0 nor -1:
-/// [`crate::gui::system::targeted_player`]) is the object whatever the pick met (0x0070F2A7-0x0070F2C0). Otherwise an object
-/// the pick took is the object (kind 2, 0x0070F2B7). Ground the pick took (kind 1, 0x0070F2C8) is kept, with
+/// `GameModeExplore::UpdateCursor` (0x0070F270): what is under the cursor after a pick, built anew each time (+0xCC to
+/// -1, +0xD0 and +0xD4 to 0 at 0x0070F287-0x0070F29B). A portrait's creature (`GUITargetedPlayer`, neither 0 nor -1:
+/// [`crate::gui::system::targeted_player`]) is the object whatever the pick met (0x0070F2A7-0x0070F2C0). Otherwise an
+/// object the pick took is the object (kind 2, 0x0070F2B7). Ground the pick took (kind 1, 0x0070F2C8) is kept, with
 /// `GameModeExplore::CanMoveTo`'s (0x0070C840) answer for it as its walkable byte (+0xD4, 0x0070F2DB), not the record's
 /// own; `can_move_to` gets the point and the record's byte. Nothing picked is nothing.
 pub fn update_cursor(
@@ -266,9 +266,9 @@ pub fn update_cursor(
     }
 }
 
-/// `GameModeExplore::UpdateHighlightedObject` (0x0070D6E0), after each pick (0x00713071, right on `UpdateCursor`): where
-/// the object last highlighted (+0x6F0) and the cursor object (+0xCC), each as `GetObjectById` (0x005D5BE0) finds it, are
-/// not the same, the old one is given `SetHighlighted(0)` (slot 0x1AC) and +0x6F0 set to -1, then the new one
+/// `GameModeExplore::UpdateHighlightedObject` (0x0070D6E0), after each pick (0x00713071, right on `UpdateCursor`):
+/// where the object last highlighted (+0x6F0) and the cursor object (+0xCC), each as `GetObjectById` (0x005D5BE0) finds
+/// it, are not the same, the old one is given `SetHighlighted(0)` (slot 0x1AC) and +0x6F0 set to -1, then the new one
 /// `SetHighlighted(1)` and +0x6F0 its id. Neither found, nothing is done: +0x6F0 keeps the id of one since gone.
 pub fn update_highlighted_object(world: &mut crate::world::World, cursor: Option<u32>) {
     let old = world
@@ -290,8 +290,8 @@ pub fn update_highlighted_object(world: &mut crate::world::World, cursor: Option
 }
 
 /// Slot 0x1AC: `CCObject::SetHighlighted` (0x00694E10) writes the object's byte (+0x42D); a creature's
-/// (`CCCreature::SetHighlighted` 0x0069FFB0) also gives the same to its recorded body bag (+0x790) where `GetPlaceableById`
-/// (0x005D5B40) finds it and it is still a body bag (+0x600, 0x0069FFD4).
+/// (`CCCreature::SetHighlighted` 0x0069FFB0) also gives the same to its recorded body bag (+0x790) where
+/// `GetPlaceableById` (0x005D5B40) finds it and it is still a body bag (+0x600, 0x0069FFD4).
 fn set_highlighted(world: &mut crate::world::World, id: u32, on: bool) {
     let Some(m) = world.model_state_mut(id) else { return };
     m.highlighted = on;
@@ -320,8 +320,9 @@ mod tests {
     /// answer, the cursor's answer, whether CanMoveTo was asked):
     /// - 0x0070F287-0x0070F29B: the answer is built anew each pick, so a pick that met nothing leaves nothing, and no
     ///   CanMoveTo is asked.
-    /// - 0x0070F2A7-0x0070F2C0: a portrait's creature is the object over the pick's ground or object, and CanMoveTo is not
-    ///   asked; with no portrait, the object the pick took is the cursor object (0x0070F2B7-0x0070F2C0), unasked too.
+    /// - 0x0070F2A7-0x0070F2C0: a portrait's creature is the object over the pick's ground or object, and CanMoveTo is
+    ///   not asked; with no portrait, the object the pick took is the cursor object (0x0070F2B7-0x0070F2C0), unasked
+    ///   too.
     /// - 0x0070F2C8-0x0070F2DB: the pick's ground is kept at its point, its walkable byte CanMoveTo's answer, which is
     ///   given the point and the record's own byte: a walkable record CanMoveTo refuses is not walkable.
     #[test]
@@ -956,7 +957,8 @@ mod tests {
         bag
     }
 
-    /// 0x0070D70D-0x0070D70F: the same object last highlighted and under the cursor: nothing is called and +0x6F0 stays.
+    /// 0x0070D70D-0x0070D70F: the same object last highlighted and under the cursor: nothing is called and +0x6F0
+    /// stays.
     #[test]
     fn update_highlighted_object_0x0070d6e0_the_same_object_changes_nothing() {
         let (mut w, a, _, _) = highlight_world();
@@ -971,8 +973,8 @@ mod tests {
         assert_eq!(w.interface().highlighted_object, Some(a));
     }
 
-    /// 0x0070D711-0x0070D747: from one object to another, the old one's byte (+0x42D) is cleared, the new one's set, and
-    /// +0x6F0 names the new.
+    /// 0x0070D711-0x0070D747: from one object to another, the old one's byte (+0x42D) is cleared, the new one's set,
+    /// and +0x6F0 names the new.
     #[test]
     fn update_highlighted_object_0x0070d6e0_moves_the_highlight_to_the_cursor_object() {
         let (mut w, a, b, _) = highlight_world();
@@ -995,7 +997,8 @@ mod tests {
         assert_eq!(w.interface().highlighted_object, None);
     }
 
-    /// 0x0070D713: +0x6F0 naming an object gone (`GetObjectById` null) has nothing cleared; the new object is set and named.
+    /// 0x0070D713: +0x6F0 naming an object gone (`GetObjectById` null) has nothing cleared; the new object is set and
+    /// named.
     #[test]
     fn update_highlighted_object_0x0070d6e0_a_gone_object_is_passed_over() {
         let (mut w, a, b, _) = highlight_world();
@@ -1033,8 +1036,9 @@ mod tests {
         assert!(lit(&w, a));
     }
 
-    /// `CCCreature::SetHighlighted` (0x0069FFB0): the creature's recorded bag (+0x790) that is still a body bag (+0x600) is
-    /// given the same value, set with the creature and cleared with it; +0x6F0 names the creature, not the bag.
+    /// `CCCreature::SetHighlighted` (0x0069FFB0): the creature's recorded bag (+0x790) that is still a body bag
+    /// (+0x600) is given the same value, set with the creature and cleared with it; +0x6F0 names the creature, not the
+    /// bag.
     #[test]
     fn set_highlighted_0x0069ffb0_a_creatures_body_bag_follows_it() {
         let (mut w, a, b, _) = highlight_world();

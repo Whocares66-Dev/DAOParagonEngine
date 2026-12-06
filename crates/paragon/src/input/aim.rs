@@ -3,9 +3,10 @@
 //! tables and scripts, the pick under the cursor is handed to the aim's click, and the aim's mark is placed for the
 //! renderer. Read in the GOG exe:
 //!
-//! - **The order** (`GameModeExplore::HandleMessage_PerformAbilityMessage` 0x00711B50, which a quickbar slot's click and
-//!   its key both send: Quickbar.as `ActivateQuickslot` presses the slot): core's `handle_message_perform_ability_message`
-//!   chooses the caster, the keyboard's target, the caster's attack target or the aim ([`perform_ability`]).
+//! - **The order** (`GameModeExplore::HandleMessage_PerformAbilityMessage` 0x00711B50, which a quickbar slot's click
+//!   and its key both send: Quickbar.as `ActivateQuickslot` presses the slot): core's
+//!   `handle_message_perform_ability_message` chooses the caster, the keyboard's target, the caster's attack target or
+//!   the aim ([`perform_ability`]).
 //! - **The click** (`PerformAbilityOnTargetUnderCursorMessage` 0x007116C0, the select button's release, bound in the
 //!   valid-target context alone; input/clicks.rs): a portrait's creature (`GUITargetedPlayer` 0x00C35FF0) is used on if
 //!   `valid_target` takes it, else nothing; otherwise the cursor object if taken; otherwise, wherever the pick met
@@ -134,8 +135,8 @@ fn take_script_request(
     }
 }
 
-/// `DeliverTargetEvent` (0x0070D8D0) and `EndTargeting` (0x007113F0): the script's event for a pick of `target` (none for the
-/// ground) at `point`, run at once on its receiver, and the aim ended.
+/// `DeliverTargetEvent` (0x0070D8D0) and `EndTargeting` (0x007113F0): the script's event for a pick of `target` (none
+/// for the ground) at `point`, run at once on its receiver, and the aim ended.
 fn deliver_target_event(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
@@ -155,7 +156,8 @@ fn deliver_target_event(
     world.input_mut().aim.end();
 }
 
-/// A pick of `target` at `point` for the aim: its ability used (`UseAbility` 0x00711680), or its script's event delivered.
+/// A pick of `target` at `point` for the aim: its ability used (`UseAbility` 0x00711680), or its script's event
+/// delivered.
 fn pick_for_aim(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
@@ -185,10 +187,11 @@ fn pick_for_aim(
     }
 }
 
-/// `PerformAbilityOnPlayerMessage` (0x00711940, a party member by id: a portrait's) and `PerformAbilityOnSelectedTargetMessage`
-/// (0x00711A00, `g_selectedTarget`): the aim picks the object where `ValidTarget` takes it for the aim's target type
-/// (`GetAimTargetType`), as the click on it does (0x007116C0): the ability used on it (its point the zero vector), or the
-/// script's event delivered with the object's position. Nothing where no aim is up, or the object is not there or not taken.
+/// `PerformAbilityOnPlayerMessage` (0x00711940, a party member by id: a portrait's) and
+/// `PerformAbilityOnSelectedTargetMessage` (0x00711A00, `g_selectedTarget`): the aim picks the object where
+/// `ValidTarget` takes it for the aim's target type (`GetAimTargetType`), as the click on it does (0x007116C0): the
+/// ability used on it (its point the zero vector), or the script's event delivered with the object's position. Nothing
+/// where no aim is up, or the object is not there or not taken.
 pub fn perform_on_object(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
@@ -227,8 +230,8 @@ fn perform_on_selected(
     }
 }
 
-/// `GameModeExplore::UseAbility` (0x00711680), core's `input::aim::use_ability` with the install's scripts and data: the
-/// order given (`Orders::UseAbility` 0x007F6690, the item with it), on `target` or at `point`, and the aim ended.
+/// `GameModeExplore::UseAbility` (0x00711680), core's `input::aim::use_ability` with the install's scripts and data:
+/// the order given (`Orders::UseAbility` 0x007F6690, the item with it), on `target` or at `point`, and the aim ended.
 fn use_ability(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
@@ -326,7 +329,8 @@ fn aim_area(
                 scale: aim.scale,
                 generation: aim.generation,
             };
-            // The room at the centre (`RoomAt` 0x0067B3A0) and its mask (+0x278), the query core's `mark_aimed_area` makes.
+            // The room at the centre (`RoomAt` 0x0067B3A0) and its mask (+0x278), the query core's `mark_aimed_area`
+            // makes.
             let query = Some(
                 ground
                     .as_deref()

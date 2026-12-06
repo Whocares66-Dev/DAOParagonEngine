@@ -1,11 +1,12 @@
-//! The look-at's rules (issue #392; creature/lookat.rs is the Bevy side): where a creature's body, head and eyes turn, how far and
-//! how fast, who it glances at and the weights of the clips that show it. Lib-agent-2's reading of the engine (DAOLib
-//! dev/ANIMATION.md "Look-at"), checked here in the exe: `PartLookAtController::Update` 0x007F53E0, `LookAt::Apply` 0x006CA990 and
-//! `ApplyPart` 0x006CA150, `PartConfig::Load` 0x007F5C40, `LookAt::Update` 0x006CAD80 (the glance decision, the candidates, the
-//! turn-speed multiplier), `GetObjectEyePlacement` 0x006CABF0, `FillAttackTargetSlot` 0x006CACD0.
+//! The look-at's rules (issue #392; creature/lookat.rs is the Bevy side): where a creature's body, head and eyes turn,
+//! how far and how fast, who it glances at and the weights of the clips that show it. Lib-agent-2's reading of the
+//! engine (DAOLib dev/ANIMATION.md "Look-at"), checked here in the exe: `PartLookAtController::Update` 0x007F53E0,
+//! `LookAt::Apply` 0x006CA990 and `ApplyPart` 0x006CA150, `PartConfig::Load` 0x007F5C40, `LookAt::Update` 0x006CAD80
+//! (the glance decision, the candidates, the turn-speed multiplier), `GetObjectEyePlacement` 0x006CABF0,
+//! `FillAttackTargetSlot` 0x006CACD0.
 //!
-//! Angles are radians from the creature's facing: the yaw toward +x negative as the game measures it (0 straight ahead), the
-//! pitch up positive.
+//! Angles are radians from the creature's facing: the yaw toward +x negative as the game measures it (0 straight
+//! ahead), the pitch up positive.
 
 use crate::conversation::cutscene::actor_realign::Realign;
 use crate::math::angle::{RADIANS_PER_DEGREE, degrees_to_radians};
@@ -18,8 +19,8 @@ use std::f32::consts::{PI, TAU};
 const TABLE_LOOK_AT: i32 = 229;
 const TABLE_GLOBALS: i32 = 105;
 
-/// The controllers' order in the look-at (`LookAt::GetPartConfig` 0x007F6350: the settings row is the index). `LookAt::Apply`
-/// (0x006CA990) runs them the other way round, the body first.
+/// The controllers' order in the look-at (`LookAt::GetPartConfig` 0x007F6350: the settings row is the index).
+/// `LookAt::Apply` (0x006CA990) runs them the other way round, the body first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
     Eyes = 0,
@@ -44,9 +45,9 @@ pub struct RawRow {
     pub max_allowed_pitch: f32,
 }
 
-/// A part's settings as `LookAt::PartConfig::Load` (0x007F5C40) leaves them: every angle and speed in radians, the slow and fast
-/// angles as the cosine of half of them (so they compare with a quaternion's dot), and the most it may turn in yaw and in pitch
-/// held to the range its clips cover.
+/// A part's settings as `LookAt::PartConfig::Load` (0x007F5C40) leaves them: every angle and speed in radians, the slow
+/// and fast angles as the cosine of half of them (so they compare with a quaternion's dot), and the most it may turn in
+/// yaw and in pitch held to the range its clips cover.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PartConfig {
     /// +0, +4, +8: the animation rows of the centre, up and down clips.
@@ -68,19 +69,19 @@ pub struct PartConfig {
 }
 
 impl PartConfig {
-    /// `PartConfig::Load`'s arithmetic over a row's values: degrees to radians (the constant 0.017453279 at 0x00AF14C0); the slow
-    /// and fast angles to cos(a / 2); then the most allowed is held to the least of itself (not under 0), the range's end and the
-    /// range's start negated (0x007F5E43 to 0x007F5F9F), for yaw and for pitch.
+    /// `PartConfig::Load`'s arithmetic over a row's values: degrees to radians (the constant 0.017453279 at
+    /// 0x00AF14C0); the slow and fast angles to cos(a / 2); then the most allowed is held to the least of itself (not
+    /// under 0), the range's end and the range's start negated (0x007F5E43 to 0x007F5F9F), for yaw and for pitch.
     pub fn from_row(r: RawRow) -> Self {
         let rad = |d: f32| (f64::from(d) * RADIANS_PER_DEGREE) as f32;
-        // The degree multiply (0x007F5DED, the double at 0x00AF14C0) is stored as a float, the 0.5 multiply (the double at
-        // 0x00AE70F8) is stored as a float again (0x007F5DFB), and only then is _CIcos (0x007F5E03) taken.
+        // The degree multiply (0x007F5DED, the double at 0x00AF14C0) is stored as a float, the 0.5 multiply (the double
+        // at 0x00AE70F8) is stored as a float again (0x007F5DFB), and only then is _CIcos (0x007F5E03) taken.
         let cos_half = |d: f32| (f64::from(rad(d)) * 0.5) as f32;
         let cos_half = |d: f32| f64::from(cos_half(d)).cos() as f32;
         let (min_yaw, max_yaw, min_pitch, max_pitch) =
             (rad(r.min_yaw), rad(r.max_yaw), rad(r.min_pitch), rad(r.max_pitch));
-        // The range's end is held to not under 0 again after the min with it (0x007F5E92 to 0x007F5E99), before the min with the
-        // range's start negated.
+        // The range's end is held to not under 0 again after the min with it (0x007F5E92 to 0x007F5E99), before the min
+        // with the range's start negated.
         let held = |allowed: f32, max: f32, min: f32| max.min(allowed.max(0.0)).max(0.0).min(-min);
         Self {
             rows: r.rows,
@@ -97,8 +98,9 @@ impl PartConfig {
         }
     }
 
-    /// Part of `LookAt::EnsureConfigsLoaded`: `EnsureConfigsLoaded` (0x007F62F0) reading a part's row of table 229 (the IDs 0, 1 and 2 are the eyes, head and body, the
-    /// `Controller` column naming them); none where the install has no such row.
+    /// Part of `LookAt::EnsureConfigsLoaded`: `EnsureConfigsLoaded` (0x007F62F0) reading a part's row of table 229 (the
+    /// IDs 0, 1 and 2 are the eyes, head and body, the `Controller` column naming them); none where the install has no
+    /// such row.
     pub fn load_part_config(data: &dyn Data, which: Which) -> Option<Self> {
         let row = which as i32;
         let int = |c: &str| data.m2da_int(TABLE_LOOK_AT, c, row, "");
@@ -154,51 +156,55 @@ impl PartConfig {
     }
 }
 
-/// What was last written to a part's clips (`SetWeight` 0xA5C840 and `SetTime` 0xA5C980, ctrl +0x30 to +0x3C): the weights of
-/// the centre, up and down clips, and the time all three are set to, in seconds. It moves only when the controller writes
-/// (see [`Controller::update`]), so it can trail the part's own turn by less than [`WRITE_THRESHOLD`].
+/// What was last written to a part's clips (`SetWeight` 0xA5C840 and `SetTime` 0xA5C980, ctrl +0x30 to +0x3C): the
+/// weights of the centre, up and down clips, and the time all three are set to, in seconds. It moves only when the
+/// controller writes (see [`Controller::update`]), so it can trail the part's own turn by less than
+/// [`WRITE_THRESHOLD`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pose {
     pub weights: [f32; 3],
     pub time: f32,
 }
 
-/// The least a weight or the time must have moved from what was written for the clips to be written again (the double at
-/// 0x00B10B98, tested at 0x007F58D8, 0x007F58FA, 0x007F591C and 0x007F593C). Each change is stored as a float and compared with
-/// the double as it is, so a change of the float nearest 0.0001, just under it, is still too small.
+/// The least a weight or the time must have moved from what was written for the clips to be written again (the double
+/// at 0x00B10B98, tested at 0x007F58D8, 0x007F58FA, 0x007F591C and 0x007F593C). Each change is stored as a float and
+/// compared with the double as it is, so a change of the float nearest 0.0001, just under it, is still too small.
 pub const WRITE_THRESHOLD: f64 = 0.0001;
 
-/// The step above which a part snaps to its target (the qword at 0x00AFFE90, compared at 0x007F5637): 0x3FF921FB60000000, the
-/// float pi/2 widened (1.5707963705062866), not the double pi/2, so a step of exactly the float pi/2 still turns.
+/// The step above which a part snaps to its target (the qword at 0x00AFFE90, compared at 0x007F5637):
+/// 0x3FF921FB60000000, the float pi/2 widened (1.5707963705062866), not the double pi/2, so a step of exactly the float
+/// pi/2 still turns.
 pub const SNAP_STEP: f64 = std::f32::consts::FRAC_PI_2 as f64;
 
-/// One animation frame in seconds (`g_secondsPerAnimationFrame`): the clips' first frame is a placeholder, so a sweep's time runs
-/// from here to the clip's end (`NormalizedToClipTime`, 0x007F53C0).
+/// One animation frame in seconds (`g_secondsPerAnimationFrame`): the clips' first frame is a placeholder, so a sweep's
+/// time runs from here to the clip's end (`NormalizedToClipTime`, 0x007F53C0).
 pub const FRAME_SECONDS: f32 = 1.0 / 30.0;
 
-/// `PartLookAtController::NormalizedToClipTime` (0x007F53C0): the clips' time for `u`, the sweep's place from 0 at the least yaw
-/// to 1 at the most: the sweep's length (`sweep_length`, the controller's +0x20, the clips' length less the placeholder frame)
-/// times `u`, plus one frame (the double at 0x00B231B8, [`FRAME_SECONDS`] widened). The product is not rounded before the frame
-/// is added (`FMUL` then `FADD` at 0x007F53C3 and 0x007F53C7); the sum is stored as a float once (`FSTP` 0x007F53CD).
+/// `PartLookAtController::NormalizedToClipTime` (0x007F53C0): the clips' time for `u`, the sweep's place from 0 at the
+/// least yaw to 1 at the most: the sweep's length (`sweep_length`, the controller's +0x20, the clips' length less the
+/// placeholder frame) times `u`, plus one frame (the double at 0x00B231B8, [`FRAME_SECONDS`] widened). The product is
+/// not rounded before the frame is added (`FMUL` then `FADD` at 0x007F53C3 and 0x007F53C7); the sum is stored as a
+/// float once (`FSTP` 0x007F53CD).
 pub fn normalized_to_clip_time(sweep_length: f32, u: f32) -> f32 {
     (f64::from(sweep_length) * f64::from(u) + f64::from(FRAME_SECONDS)) as f32
 }
 
-/// The sweep's length `PartLookAtController::StartClips` (0x007F5A20) stores (+0x20) for a part whose centre clip, the row
-/// `center_row`, lasts `center_seconds`. It is the centre clip's length in whole milliseconds (`AnimBase::GetNodeLengthById`
-/// 0x00A5F7A0 at 0x007F5AC8, [`super::get_node_length_by_id`]), in seconds (the double 0.001 at 0x00AE7118,
-/// [`crate::ai::ai_slice::SECONDS_PER_MS`]), less the placeholder frame (the double at 0x00B231B8, [`FRAME_SECONDS`] widened).
-/// It is worked wide and stored as a float once (0x007F5AD7 to 0x007F5AEE). The length is asked only of a clip the creature
-/// has (the JZ at 0x007F5AB9), so it is the clip's own seconds in whole milliseconds by either of `GetNodeLengthById`'s
-/// ways (`AnimClip::GetLengthMs` 0x00A38ED0, or `GetNodeLengthByName` 0x00A5EE50's truncation at 0x00A5EEA6).
+/// The sweep's length `PartLookAtController::StartClips` (0x007F5A20) stores (+0x20) for a part whose centre clip, the
+/// row `center_row`, lasts `center_seconds`. It is the centre clip's length in whole milliseconds
+/// (`AnimBase::GetNodeLengthById` 0x00A5F7A0 at 0x007F5AC8, [`super::get_node_length_by_id`]), in seconds (the double
+/// 0.001 at 0x00AE7118, [`crate::ai::ai_slice::SECONDS_PER_MS`]), less the placeholder frame (the double at 0x00B231B8,
+/// [`FRAME_SECONDS`] widened). It is worked wide and stored as a float once (0x007F5AD7 to 0x007F5AEE). The length is
+/// asked only of a clip the creature has (the JZ at 0x007F5AB9), so it is the clip's own seconds in whole milliseconds
+/// by either of `GetNodeLengthById`'s ways (`AnimClip::GetLengthMs` 0x00A38ED0, or `GetNodeLengthByName` 0x00A5EE50's
+/// truncation at 0x00A5EEA6).
 pub fn start_clips_sweep_length(center_row: i32, center_seconds: f32) -> f32 {
     let ms = super::get_node_length_by_id(center_row, Some(center_seconds), true);
     (f64::from(ms) * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
 }
 
-/// One part's controller: the exe's `PartLookAtController` (0x44 bytes; `Update` 0x007F53E0). It holds where the part is turned to
-/// (a quaternion from the creature's facing), the speed it turns at (-1 for none begun), and the settings' speeds times the
-/// look-at's multiplier.
+/// One part's controller: the exe's `PartLookAtController` (0x44 bytes; `Update` 0x007F53E0). It holds where the part
+/// is turned to (a quaternion from the creature's facing), the speed it turns at (-1 for none begun), and the settings'
+/// speeds times the look-at's multiplier.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Controller {
     pub config: PartConfig,
@@ -209,19 +215,20 @@ pub struct Controller {
     /// +8 and +0xC: the settings' speeds times the multiplier (`SetTurnSpeedMultiplier` 0x006C9F10).
     min_speed: f32,
     max_speed: f32,
-    /// +0x20 where +0x1C (the creature has the part's centre clip, `HasAnimationById` 0x00A5D920) is set: the centre clip's length
-    /// in seconds less the placeholder frame ([`start_clips_sweep_length`]). A part without clips stays at the identity.
+    /// +0x20 where +0x1C (the creature has the part's centre clip, `HasAnimationById` 0x00A5D920) is set: the centre
+    /// clip's length in seconds less the placeholder frame ([`start_clips_sweep_length`]). A part without clips stays
+    /// at the identity.
     sweep_length: Option<f32>,
     /// What the clips were last given (+0x30 to +0x3C, all 0 as the constructor leaves them).
     written: Pose,
 }
 
 impl Controller {
-    /// `PartLookAtController`'s constructor (0x007F5BC0: the settings' speeds, the turn speed -1, the identity quaternion, nothing
-    /// written) and, where it has an owner, `StartClips` (0x007F5A20): `clip_length`, the centre clip's length in seconds, is
-    /// `Some` where the creature has the part's centre clip (`HasAnimationById` of the centre row alone, 0x007F5A9C), the sweep
-    /// then [`start_clips_sweep_length`], and one update with the identity and the write forced puts the clips at the centre
-    /// (the playing itself is the host's, from [`Self::pose`]).
+    /// `PartLookAtController`'s constructor (0x007F5BC0: the settings' speeds, the turn speed -1, the identity
+    /// quaternion, nothing written) and, where it has an owner, `StartClips` (0x007F5A20): `clip_length`, the centre
+    /// clip's length in seconds, is `Some` where the creature has the part's centre clip (`HasAnimationById` of the
+    /// centre row alone, 0x007F5A9C), the sweep then [`start_clips_sweep_length`], and one update with the identity and
+    /// the write forced puts the clips at the centre (the playing itself is the host's, from [`Self::pose`]).
     pub fn new(config: PartConfig, clip_length: Option<f32>) -> Self {
         let mut c = Self {
             config,
@@ -262,42 +269,47 @@ impl Controller {
         self.written.time
     }
 
-    /// The part's blend timer back to -1.0 (+0x24, +0x68, +0xAC of the look-at: `Enable` 0x006CAB00, `ResetToNeutral` 0x006CAB90).
+    /// The part's blend timer back to -1.0 (+0x24, +0x68, +0xAC of the look-at: `Enable` 0x006CAB00, `ResetToNeutral`
+    /// 0x006CAB90).
     pub fn forget_turn(&mut self) {
         self.speed = -1.0;
     }
 
     /// `PartLookAtController::StartClips` (0x007F5A20) on a controller that has run: where the part has its centre clip
-    /// (`HasAnimationById` of the centre row, the byte at +0x1C) the clips are begun again and one update with a dt of 0, the
-    /// part's own quaternion (+0x24 to +0x30, 0x007F5B72) and the write forced (`PUSH 1` at 0x007F5B75, the last argument of
-    /// the `Update` call) puts them at where the part is. A part without clips does nothing (the JZ at 0x007F5AB9).
+    /// (`HasAnimationById` of the centre row, the byte at +0x1C) the clips are begun again and one update with a dt of
+    /// 0, the part's own quaternion (+0x24 to +0x30, 0x007F5B72) and the write forced (`PUSH 1` at 0x007F5B75, the last
+    /// argument of the `Update` call) puts them at where the part is. A part without clips does nothing (the JZ at
+    /// 0x007F5AB9).
     ///
-    /// Left: the exe asks `HasAnimationById` (0x007F5A9C) and the centre clip's length (0x007F5AC8) anew on each call, so a
-    /// tree `CCCreature::ApplyAnimationTree` (0x006B5B30) has just added can give a part its clips or another length. Paragon's
-    /// host reads a creature's look clips once, from its appearance's trees (`make`, crates/paragon/src/creature/lookat.rs),
-    /// so the answer stored at [`Self::new`] is the one read here. The stops and plays of the three clip nodes (slot +0x60
-    /// at 0x007F5A54 to 0x007F5A76, slot +0x58 at 0x007F5B12 to 0x007F5B70: the centre at weight 1, up and down at 0) are
-    /// the host's too, which plays the clips from [`Self::pose`] as the forced update leaves it.
+    /// Left: the exe asks `HasAnimationById` (0x007F5A9C) and the centre clip's length (0x007F5AC8) anew on each call,
+    /// so a tree `CCCreature::ApplyAnimationTree` (0x006B5B30) has just added can give a part its clips or another
+    /// length. Paragon's host reads a creature's look clips once, from its appearance's trees (`make`,
+    /// crates/paragon/src/creature/lookat.rs), so the answer stored at [`Self::new`] is the one read here. The stops
+    /// and plays of the three clip nodes (slot +0x60 at 0x007F5A54 to 0x007F5A76, slot +0x58 at 0x007F5B12 to
+    /// 0x007F5B70: the centre at weight 1, up and down at 0) are the host's too, which plays the clips from
+    /// [`Self::pose`] as the forced update leaves it.
     pub fn start_clips(&mut self) {
         if self.sweep_length.is_some() {
             self.step(0.0, self.current, true);
         }
     }
 
-    /// `SetTurnSpeedMultiplier` (0x006C9F10), one part's share: the settings' speeds times `k`, the turn in hand forgotten.
+    /// `SetTurnSpeedMultiplier` (0x006C9F10), one part's share: the settings' speeds times `k`, the turn in hand
+    /// forgotten.
     pub fn set_turn_speed_multiplier(&mut self, k: f32) {
         self.min_speed = self.config.min_speed * k;
         self.max_speed = self.config.max_speed * k;
         self.speed = -1.0;
     }
 
-    /// `PartLookAtController::Update` (0x007F53E0), given the quaternion the part is to look along (from the creature's facing): the
-    /// target limited as the settings allow, the part turned toward it at a speed from the angle left to turn (a snap where
-    /// the step passes a right angle or reaches it), its yaw and pitch held to the range the clips cover. The clips are written
-    /// only when a weight or the time has moved by [`WRITE_THRESHOLD`] from what they were given, or when the write is forced
-    /// (the fifth argument, which every caller of `LookAt::Apply`, 0x006CAB24, 0x006CAB69, 0x006CABBB, 0x006CB30A and 0x007D0E9A,
-    /// passes as 0, and `StartClips` as 1). The write itself (`SetWeightById` 0x00A5C840 and `SetAnimationTimeById` 0x00A5C980
-    /// on the creature's animation, 0x007F597C to 0x007F5A0A) is left to the host, which plays [`Self::pose`].
+    /// `PartLookAtController::Update` (0x007F53E0), given the quaternion the part is to look along (from the creature's
+    /// facing): the target limited as the settings allow, the part turned toward it at a speed from the angle left to
+    /// turn (a snap where the step passes a right angle or reaches it), its yaw and pitch held to the range the clips
+    /// cover. The clips are written only when a weight or the time has moved by [`WRITE_THRESHOLD`] from what they were
+    /// given, or when the write is forced (the fifth argument, which every caller of `LookAt::Apply`, 0x006CAB24,
+    /// 0x006CAB69, 0x006CABBB, 0x006CB30A and 0x007D0E9A, passes as 0, and `StartClips` as 1). The write itself
+    /// (`SetWeightById` 0x00A5C840 and `SetAnimationTimeById` 0x00A5C980 on the creature's animation, 0x007F597C to
+    /// 0x007F5A0A) is left to the host, which plays [`Self::pose`].
     pub fn update(&mut self, dt: f32, target: Quat) {
         self.step(dt, target, false);
     }
@@ -313,18 +325,20 @@ impl Controller {
         // Worked wide and stored as a float once (0x007F55BA to 0x007F55CD).
         let t = (1.0 - (f64::from(dot) - f64::from(cfg.cos_fast)) / (f64::from(cfg.cos_slow) - f64::from(cfg.cos_fast)))
             as f32;
-        // Held to 0..1 by two compares (0x007F55D7, 0x007F55E4): not above 0, a NaN with it, is 0; then not below 1 is 1.
+        // Held to 0..1 by two compares (0x007F55D7, 0x007F55E4): not above 0, a NaN with it, is 0; then not below 1
+        // is 1.
         let t = if t > 0.0 { t.min(1.0) } else { 0.0 };
         // Wide again, one store (0x007F55F9 to 0x007F5606).
         let candidate =
             ((f64::from(self.max_speed) - f64::from(self.min_speed)) * f64::from(t) + f64::from(self.min_speed)) as f32;
-        // The speed only rises while a turn lasts: the one held is kept only where the candidate is below it (0x007F5611, the
-        // `jp` after `test ah, 5`), so a NaN candidate replaces it.
+        // The speed only rises while a turn lasts: the one held is kept only where the candidate is below it
+        // (0x007F5611, the `jp` after `test ah, 5`), so a NaN candidate replaces it.
         if candidate.partial_cmp(&self.speed) != Some(std::cmp::Ordering::Less) {
             self.speed = candidate;
         }
         let step = self.speed * dt;
-        // The step is a float (stored at 0x007F562F), so its half (0x007F5648, stored as a float at 0x007F564E) is exact.
+        // The step is a float (stored at 0x007F562F), so its half (0x007F5648, stored as a float at 0x007F564E) is
+        // exact.
         if f64::from(step) > SNAP_STEP || (f64::from(step) * 0.5).cos() as f32 <= dot {
             self.current = q;
             self.speed = -1.0;
@@ -342,8 +356,9 @@ impl Controller {
         let yaw = yaw.max(cfg.min_yaw).min(cfg.max_yaw);
         let pitch = pitch.max(cfg.min_pitch).min(cfg.max_pitch);
         self.current = Quat::from_yaw_pitch(yaw, pitch);
-        // The pitch over the end of the range on its side (0x007F584B to 0x007F586A), the centre 1 less that (0x007F5872).
-        // The divisions here and the sweep's are the exe's, unguarded: the shipped table's ranges are all -45..45.
+        // The pitch over the end of the range on its side (0x007F584B to 0x007F586A), the centre 1 less that
+        // (0x007F5872). The divisions here and the sweep's are the exe's, unguarded: the shipped table's ranges are all
+        // -45..45.
         let (up, down) = if pitch > 0.0 {
             (pitch / cfg.max_pitch, 0.0)
         } else {
@@ -377,12 +392,12 @@ fn yaw_pitch(q: Quat) -> (f32, f32) {
     (degrees_to_radians(q.yaw()), degrees_to_radians(q.pitch()))
 }
 
-/// The target limited as the controller limits it (`PartLookAtController::Update` 0x007F53E0, 0x007F5456 to 0x007F5599): one
-/// limit on the whole rotation's angle, `a * MaxAllowedYaw + (1 - a) * MaxAllowedPitch`, where `a` is |z| of the normalised cross
-/// product of the neutral forward and the target's (the constant at 0x00C11C80 is (0, 0, 1): read in the data), so a turn about
-/// the vertical takes the yaw limit and one about a horizontal axis the pitch limit. A target whose |w| is under cos(limit / 2) is
-/// rebuilt as that angle about the same axis (`FromAxisAngle` 0x004CBC40), taken to its yaw and pitch and put together again
-/// with no roll.
+/// The target limited as the controller limits it (`PartLookAtController::Update` 0x007F53E0, 0x007F5456 to
+/// 0x007F5599): one limit on the whole rotation's angle, `a * MaxAllowedYaw + (1 - a) * MaxAllowedPitch`, where `a` is
+/// |z| of the normalised cross product of the neutral forward and the target's (the constant at 0x00C11C80 is (0, 0,
+/// 1): read in the data), so a turn about the vertical takes the yaw limit and one about a horizontal axis the pitch
+/// limit. A target whose |w| is under cos(limit / 2) is rebuilt as that angle about the same axis (`FromAxisAngle`
+/// 0x004CBC40), taken to its yaw and pitch and put together again with no roll.
 pub fn limit_target(target: Quat, cfg: &PartConfig) -> Quat {
     // `GetYAxis` of the target and `Vector3::Normalized` (0x00451A30) of it and of the cross: a target looking straight
     // ahead or straight back has no cross, and its axis is (1, 0, 0).
@@ -402,10 +417,11 @@ pub fn limit_target(target: Quat, cfg: &PartConfig) -> Quat {
     Quat::from_yaw_pitch_roll(limited.yaw(), limited.pitch(), 0.0)
 }
 
-/// Which parts are on: the three bytes at +8 (eyes, head, body) and the alternate three at +0xB that the look-at uses while a shot
-/// is loaded (+0xE; `LookAt::Apply` 0x006CA990). Made (`InitState` 0x006C9F80) with the eyes and head on and the body off in both;
-/// the stance switch (`CCCreature::SetCombatTrees` 0x006A7F30) puts the eyes and head off in the first set for combat and on out of
-/// it; the loaded shot's set has the body on and the eyes and head off (`end_shared.rs`: the projectile load sets it).
+/// Which parts are on: the three bytes at +8 (eyes, head, body) and the alternate three at +0xB that the look-at uses
+/// while a shot is loaded (+0xE; `LookAt::Apply` 0x006CA990). Made (`InitState` 0x006C9F80) with the eyes and head on
+/// and the body off in both; the stance switch (`CCCreature::SetCombatTrees` 0x006A7F30) puts the eyes and head off in
+/// the first set for combat and on out of it; the loaded shot's set has the body on and the eyes and head off
+/// (`end_shared.rs`: the projectile load sets it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Switches {
     pub primary: [bool; 3],
@@ -430,8 +446,8 @@ impl Switches {
         if self.loaded { self.alternate } else { self.primary }
     }
 
-    /// Part of `CCCreature::SetCombatTrees`: `CCCreature::SetCombatTrees` (0x006A7F30): byte +0xA (body) is stored 0 (0x006A7FC7), bytes 8 and 9 are 1 out of combat and
-    /// 0 in it (0x006A7FCA).
+    /// Part of `CCCreature::SetCombatTrees`: `CCCreature::SetCombatTrees` (0x006A7F30): byte +0xA (body) is stored 0
+    /// (0x006A7FC7), bytes 8 and 9 are 1 out of combat and 0 in it (0x006A7FCA).
     pub fn set_parts_for_combat(&mut self, combat: bool) {
         // 0x006A7FC7: the body byte (+0xA) is stored 0, the eyes and head after it (0x006A7FCA).
         let [eyes, head, body] = &mut self.primary;
@@ -441,12 +457,13 @@ impl Switches {
     }
 }
 
-/// The |w| from which a part that is off counts as at neutral and is left as it is (`ApplyPart` 0x006CA150: the double at
-/// 0x00AFF3D0, 0.9999, that the part's float |w| is compared with at 0x006CA1C3, so the test is made in double; a NaN is left too).
+/// The |w| from which a part that is off counts as at neutral and is left as it is (`ApplyPart` 0x006CA150: the double
+/// at 0x00AFF3D0, 0.9999, that the part's float |w| is compared with at 0x006CA1C3, so the test is made in double; a
+/// NaN is left too).
 const AT_NEUTRAL_W: f64 = 0.9999;
 
-/// The body, the head and the eyes of a creature: the three controllers `LookAt::Apply` (0x006CA990) runs in turn, each handed
-/// what the one before left: the target times the conjugate of where that part now is (`ApplyPart` 0x006CA150).
+/// The body, the head and the eyes of a creature: the three controllers `LookAt::Apply` (0x006CA990) runs in turn, each
+/// handed what the one before left: the target times the conjugate of where that part now is (`ApplyPart` 0x006CA150).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Parts {
     pub eyes: Controller,
@@ -456,8 +473,8 @@ pub struct Parts {
 }
 
 impl Parts {
-    /// The three controllers for these settings (eyes, head, body) and the length in seconds of the centre clip of those that
-    /// have one (`StartClips` 0x007F5A20).
+    /// The three controllers for these settings (eyes, head, body) and the length in seconds of the centre clip of
+    /// those that have one (`StartClips` 0x007F5A20).
     pub fn new(config: [PartConfig; 3], clip_lengths: [Option<f32>; 3]) -> Self {
         Self {
             eyes: Controller::new(config[0], clip_lengths[0]),
@@ -474,8 +491,8 @@ impl Parts {
         }
     }
 
-    /// `LookAt::StartPartClips` (0x006C9EF0): `StartClips` of the three controllers (at +0x10, +0x54 and +0x98), the eyes', head's and
-    /// body's, in the order the struct holds them.
+    /// `LookAt::StartPartClips` (0x006C9EF0): `StartClips` of the three controllers (at +0x10, +0x54 and +0x98), the
+    /// eyes', head's and body's, in the order the struct holds them.
     pub fn start_part_clips(&mut self) {
         for c in [&mut self.eyes, &mut self.head, &mut self.body] {
             c.start_clips();
@@ -489,14 +506,15 @@ impl Parts {
         }
     }
 
-    /// `LookAt::Apply` (0x006CA990) with the target rotation: the body, the head and the eyes in turn. A part that is on is
-    /// updated to the target it is handed; one that is off is sent to neutral (updated to the identity, unless it is there
-    /// already, 0x006CA1AA, when it hands nothing on); either way the next part's target is this one's times the conjugate of
-    /// where this one is. Answers what is left of the target after the three (the exe's local quaternion that `ApplyPart` updates
-    /// in place, 0x006CAA41 `LEA EAX, [ESP + 0x10]`), which `Aim::finish_apply` tests.
-    /// Not ported: `ApplyDegreeTuning` (0x007F5FB0, the call at 0x006CA9C0) rebuilds the parts' settings from their copies in
-    /// degrees only with the byte 0x00C39099 set, which nothing in the game sets; the global enable byte 0x00C03944 (0x006CA9A3)
-    /// is 1 in the data and written by nothing. The mode 0 exit (0x006CA996) is the callers', who hold the mode.
+    /// `LookAt::Apply` (0x006CA990) with the target rotation: the body, the head and the eyes in turn. A part that is
+    /// on is updated to the target it is handed; one that is off is sent to neutral (updated to the identity, unless it
+    /// is there already, 0x006CA1AA, when it hands nothing on); either way the next part's target is this one's times
+    /// the conjugate of where this one is. Answers what is left of the target after the three (the exe's local
+    /// quaternion that `ApplyPart` updates in place, 0x006CAA41 `LEA EAX, [ESP + 0x10]`), which `Aim::finish_apply`
+    /// tests. Not ported: `ApplyDegreeTuning` (0x007F5FB0, the call at 0x006CA9C0) rebuilds the parts' settings from
+    /// their copies in degrees only with the byte 0x00C39099 set, which nothing in the game sets; the global enable
+    /// byte 0x00C03944 (0x006CA9A3) is 1 in the data and written by nothing. The mode 0 exit (0x006CA996) is the
+    /// callers', who hold the mode.
     pub fn apply(&mut self, target: Quat, dt: f32) -> Quat {
         let on = self.switches.in_use();
         let mut rest = target;
@@ -518,9 +536,10 @@ impl Parts {
     }
 }
 
-/// The globals table's numbers the glances read (`GetGlobalFloat` of table 105, column Value; 0x00A2CD70): rows 0 and 1 the time
-/// between decisions in ms, 2 the percent chance to look at the player, 3 to 6 the turn speed multipliers' ranges, 9 and 10 the
-/// distance limits of the player-select and nearby-NPC slots. A row the install lacks reads 0, as the exe's default is.
+/// The globals table's numbers the glances read (`GetGlobalFloat` of table 105, column Value; 0x00A2CD70): rows 0 and 1
+/// the time between decisions in ms, 2 the percent chance to look at the player, 3 to 6 the turn speed multipliers'
+/// ranges, 9 and 10 the distance limits of the player-select and nearby-NPC slots. A row the install lacks reads 0, as
+/// the exe's default is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Globals {
     pub min_time: f32,
@@ -530,8 +549,8 @@ pub struct Globals {
     pub away_speed: (f32, f32),
     pub player_select_distance: f32,
     pub nearby_distance: f32,
-    /// Rows 7 and 8 (`MIN_/MAX_DELAY_BEFORE_PLAYER_LOOKAT`, ms): the wait before the controlled creature looks at the object under
-    /// the cursor (`GameModeExplore::UpdateCursorShape` 0x0070FED1-0x0070FF7C).
+    /// Rows 7 and 8 (`MIN_/MAX_DELAY_BEFORE_PLAYER_LOOKAT`, ms): the wait before the controlled creature looks at the
+    /// object under the cursor (`GameModeExplore::UpdateCursorShape` 0x0070FED1-0x0070FF7C).
     pub hover_delay: (f32, f32),
 }
 
@@ -565,7 +584,8 @@ impl Globals {
     }
 
     /// The squared distance limits of the four candidate slots (`InitializeLookAtThresholds` 0x006C9E80, the array at
-    /// 0x00C35784): the attack target's and slot 1's 65505.0, the player-select's and the nearby NPC's the globals squared.
+    /// 0x00C35784): the attack target's and slot 1's 65505.0, the player-select's and the nearby NPC's the globals
+    /// squared.
     pub fn slot_limits(&self) -> [f32; 4] {
         [
             SLOT_LIMIT,
@@ -579,17 +599,17 @@ impl Globals {
 /// The squared distance of the first two slots (0x477FE100 = 65505.0, about 256 m).
 pub const SLOT_LIMIT: f32 = 65505.0;
 
-/// What `LookAt::FillAttackTargetSlot` (0x006CACD0) leaves in the `aimInfo` the eye placement functions take: the crust hook to try
-/// first (+0, the front projectile's +0x4A8 when it has a target; 0 as the caller makes it otherwise), and the point to look at
-/// in place of any object's eyes (+4, the projectile's destination when it has no target).
+/// What `LookAt::FillAttackTargetSlot` (0x006CACD0) leaves in the `aimInfo` the eye placement functions take: the crust
+/// hook to try first (+0, the front projectile's +0x4A8 when it has a target; 0 as the caller makes it otherwise), and
+/// the point to look at in place of any object's eyes (+4, the projectile's destination when it has no target).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AimInfo {
     pub hook: u32,
     pub point: Option<Vec3>,
 }
 
-/// A model as the host last posed it, what `GetModelEyePlacement` (0x006CA450) reads of it: its crust hooks (id, world place,
-/// world rotation; the first of an id is the node `FindCrustHookNode` finds) and its own world rotation.
+/// A model as the host last posed it, what `GetModelEyePlacement` (0x006CA450) reads of it: its crust hooks (id, world
+/// place, world rotation; the first of an id is the node `FindCrustHookNode` finds) and its own world rotation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelPose {
     pub hooks: Vec<(i32, Vec3, Quat)>,
@@ -611,7 +631,8 @@ impl ModelPose {
     }
 }
 
-/// What the eye placement functions fill in, each part only where they write it (a part they leave is the caller's own).
+/// What the eye placement functions fill in, each part only where they write it (a part they leave is the caller's
+/// own).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EyePlacement {
     /// outPos: the eyes.
@@ -622,23 +643,24 @@ pub struct EyePlacement {
     pub up: Option<Quat>,
 }
 
-/// The rotation `GetModelEyePlacement` turns a hook-5 node by, `s_modelEyeRotation` (0x00C35794), made by the static initializer
-/// 0x00AD1570: `FromYawPitchRoll(yaw -180 (the float at 0x00B10810), pitch 0, roll -90 (0x00B10B8C))`.
+/// The rotation `GetModelEyePlacement` turns a hook-5 node by, `s_modelEyeRotation` (0x00C35794), made by the static
+/// initializer 0x00AD1570: `FromYawPitchRoll(yaw -180 (the float at 0x00B10810), pitch 0, roll -90 (0x00B10B8C))`.
 pub fn model_eye_rotation() -> Quat {
     // The floats at 0x00B10810 (-180) and 0x00B10B8C (-90).
     Quat::from_yaw_pitch_roll(-180.0, 0.0, -90.0)
 }
 
-/// The crust hooks tried in turn when `aimInfo` names none that the model has (0x006CA4AC to 0x006CA4E6): node 5 (the one
-/// whose rotation the offset is taken from), else 6, else 1.
+/// The crust hooks tried in turn when `aimInfo` names none that the model has (0x006CA4AC to 0x006CA4E6): node 5 (the
+/// one whose rotation the offset is taken from), else 6, else 1.
 pub const EYE_HOOKS: [i32; 3] = [5, 6, 1];
 
-/// `LookAt::GetModelEyePlacement` (0x006CA450), through `GetModelEyePlacementThiscall` (0x006CAAD0). `aim`'s point answers first, for
-/// any model (0x006CA46C: only the place). With no model, none. The node is the model's hook `aim.hook` when `aim` is given and
-/// the model has it (the hook-5 flag stays clear), else hook 5 (flag set), 6, 1; none of them, none. The place is the node's
-/// world place, the rotation the model's own, and the offset (`outUp`): when the hook-5 flag is set and the body part is off or has
-/// no clips (0x006CA568 to 0x006CA597), `conj(model) * ((node * s_modelEyeRotation) * conj(head's rotation))` (0x006CA5BB to
-/// 0x006CA643; the head's is the controller at +0x78), else no turn.
+/// `LookAt::GetModelEyePlacement` (0x006CA450), through `GetModelEyePlacementThiscall` (0x006CAAD0). `aim`'s point
+/// answers first, for any model (0x006CA46C: only the place). With no model, none. The node is the model's hook
+/// `aim.hook` when `aim` is given and the model has it (the hook-5 flag stays clear), else hook 5 (flag set), 6, 1;
+/// none of them, none. The place is the node's world place, the rotation the model's own, and the offset (`outUp`):
+/// when the hook-5 flag is set and the body part is off or has no clips (0x006CA568 to 0x006CA597), `conj(model) *
+/// ((node * s_modelEyeRotation) * conj(head's rotation))` (0x006CA5BB to 0x006CA643; the head's is the controller at
+/// +0x78), else no turn.
 pub fn model_eye_placement(
     pose: Option<&ModelPose>,
     parts: Option<&Parts>,
@@ -675,9 +697,9 @@ pub fn model_eye_placement(
     })
 }
 
-/// `LookAt::GetObjectEyePlacement` (0x006CABF0): the model's placement where it gives one, else (0x006CAC3F) the object's own place
-/// (+0x120), the orientation `FromYawPitchRoll(ToAngle(facing), Elevation(facing), 0)` of its facing vector (+0x130), and no
-/// turn.
+/// `LookAt::GetObjectEyePlacement` (0x006CABF0): the model's placement where it gives one, else (0x006CAC3F) the
+/// object's own place (+0x120), the orientation `FromYawPitchRoll(ToAngle(facing), Elevation(facing), 0)` of its facing
+/// vector (+0x130), and no turn.
 pub fn object_eye_placement(
     pose: Option<&ModelPose>,
     position: Vec3,
@@ -692,19 +714,19 @@ pub fn object_eye_placement(
     })
 }
 
-/// `EC::Cutscene::Actor::GetModelPlacement` (0x007D07A0): a cut actor's eyes for its head tracking. It asks the actor's model
-/// with no aim (`GetModelEyePlacement` 0x006CA450, the call at 0x007D07D9, `aimInfo` 0). Where the model gives none
-/// (0x007D07E3), it gives the actor's own `position` (`Actor::GetPosition` 0x007CDD30, 0x007D07F3) and `orientation`
-/// (`Actor::GetOrientation` 0x007CDEA0, 0x007D0809), whole and not just the yaw of its facing, and no turn for the offset
-/// (`Vector4f::UnitW` 0x004CC020, 0x007D082B). `RealignOrientation` (0x007D0850) takes all three for the actor itself;
-/// `ActionHeadtracking::Update` (0x007D0D00, the call at 0x007D0E13) asks only the place, of the actor looked at, and reads no
-/// more of the answer.
+/// `EC::Cutscene::Actor::GetModelPlacement` (0x007D07A0): a cut actor's eyes for its head tracking. It asks the actor's
+/// model with no aim (`GetModelEyePlacement` 0x006CA450, the call at 0x007D07D9, `aimInfo` 0). Where the model gives
+/// none (0x007D07E3), it gives the actor's own `position` (`Actor::GetPosition` 0x007CDD30, 0x007D07F3) and
+/// `orientation` (`Actor::GetOrientation` 0x007CDEA0, 0x007D0809), whole and not just the yaw of its facing, and no
+/// turn for the offset (`Vector4f::UnitW` 0x004CC020, 0x007D082B). `RealignOrientation` (0x007D0850) takes all three
+/// for the actor itself; `ActionHeadtracking::Update` (0x007D0D00, the call at 0x007D0E13) asks only the place, of the
+/// actor looked at, and reads no more of the answer.
 ///
-/// Left: `resetFirst` (0x007D07B4, `ReleaseModelHandle` 0x007D0750), which `RealignOrientation` passes with the actor's +0x161 set.
-/// It resets the engine's model (`ResetModel` 0x007CE410), releases the handle's references and clears +0x162
-/// (`Realign::applied`). The host keeps no model handle: the pose is read new from the script world at each call. The cleared
-/// +0x162 is read only by `RealignOrientation` with +0x161 clear, and the host makes that call once after a step's times, so the
-/// next read follows the next `Step`'s own clear (0x007DD532).
+/// Left: `resetFirst` (0x007D07B4, `ReleaseModelHandle` 0x007D0750), which `RealignOrientation` passes with the actor's
+/// +0x161 set. It resets the engine's model (`ResetModel` 0x007CE410), releases the handle's references and clears
+/// +0x162 (`Realign::applied`). The host keeps no model handle: the pose is read new from the script world at each
+/// call. The cleared +0x162 is read only by `RealignOrientation` with +0x161 clear, and the host makes that call once
+/// after a step's times, so the next read follows the next `Step`'s own clear (0x007DD532).
 pub fn get_model_placement(
     pose: Option<&ModelPose>,
     parts: Option<&Parts>,
@@ -718,11 +740,12 @@ pub fn get_model_placement(
     })
 }
 
-/// Where another object's eyes are for the candidate slots (`GetObjectEyePlacement` with `aim`, outPos alone): its model's hook, else
-/// its own place. The model is the object's whatever its class (`CCObject::GetCurrentModel` 0x006958D0 reads the AnimBase every
-/// object with a model makes, `CreateAnimBase` 0x00694DB0, a placeable's too), so a placeable is aimed at its hook 5, 6 or 1, and
-/// the slot's distance and in-front tests measure to it (`LookAt::Update` 0x006CAD80, LookAt.cpp:722). Of the install's 486
-/// placeable models 278 have hook 1 and one (plc_dummystraw_01_0) hook 5; the rest have none and give their origin.
+/// Where another object's eyes are for the candidate slots (`GetObjectEyePlacement` with `aim`, outPos alone): its
+/// model's hook, else its own place. The model is the object's whatever its class (`CCObject::GetCurrentModel`
+/// 0x006958D0 reads the AnimBase every object with a model makes, `CreateAnimBase` 0x00694DB0, a placeable's too), so a
+/// placeable is aimed at its hook 5, 6 or 1, and the slot's distance and in-front tests measure to it (`LookAt::Update`
+/// 0x006CAD80, LookAt.cpp:722). Of the install's 486 placeable models 278 have hook 1 and one (plc_dummystraw_01_0)
+/// hook 5; the rest have none and give their origin.
 pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) -> Option<Vec3> {
     let (_, at, model) = (world.get(object)?, world.place(object)?, world.model_state(object)?);
     let pose = ModelPose::of(&model.posed);
@@ -731,11 +754,11 @@ pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) 
     Some(object_eye_placement(Some(&pose), at.position, facing, None, aim).position)
 }
 
-/// What `LookAt::FillAttackTargetSlot` (0x006CACD0) makes of a creature's attack-target slot (slot 0): `slot` the object it holds
-/// (the creature's attack target, the combat data's +4, none for -1), and `aim` the `aimInfo` it fills. A loaded shot's front
-/// projectile (+0x158's queue) decides: with a target (its +0x4C0 not -1) the slot is that id, even for an object gone from the
-/// world, and `aim.hook` its +0x4A8; with none the slot is the creature itself and `aim.point` the projectile's destination
-/// (+0x4E0).
+/// What `LookAt::FillAttackTargetSlot` (0x006CACD0) makes of a creature's attack-target slot (slot 0): `slot` the
+/// object it holds (the creature's attack target, the combat data's +4, none for -1), and `aim` the `aimInfo` it fills.
+/// A loaded shot's front projectile (+0x158's queue) decides: with a target (its +0x4C0 not -1) the slot is that id,
+/// even for an object gone from the world, and `aim.hook` its +0x4A8; with none the slot is the creature itself and
+/// `aim.point` the projectile's destination (+0x4E0).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AttackSlot {
     pub slot: Option<u32>,
@@ -776,12 +799,13 @@ pub fn angles(eye: Vec3, facing: f32, p: Vec3) -> (f32, f32) {
     (yaw, f32::atan2(d[2], d[0].hypot(d[1])))
 }
 
-/// The four candidate slots in order (attack target, 1, player-select, glance), the first whose object is under its slot's squared
-/// distance limit ([`Globals::slot_limits`], tested strictly) and in front of the creature: the dot product of `forward` (`LookAt::
-/// Update` 0x006CAD80, 0x006CAFBA to 0x006CB0A8: (0, 1, 0) turned by the orientation times the eye offset, [`Aim::place`]) and the
-/// unit direction to the object's eyes (`Vector3::Normalized` 0x00451A30, so a direction under 1 mm is (1, 0, 0)) is above 0. Each
-/// slot comes with its object's eyes (none for an empty slot). The place of the one chosen is what the look-at is given as its
-/// target (`SetTargetPosition` 0x006CA100); `Aim::recompute` makes the angles.
+/// The four candidate slots in order (attack target, 1, player-select, glance), the first whose object is under its
+/// slot's squared distance limit ([`Globals::slot_limits`], tested strictly) and in front of the creature: the dot
+/// product of `forward` (`LookAt:: Update` 0x006CAD80, 0x006CAFBA to 0x006CB0A8: (0, 1, 0) turned by the orientation
+/// times the eye offset, [`Aim::place`]) and the unit direction to the object's eyes (`Vector3::Normalized` 0x00451A30,
+/// so a direction under 1 mm is (1, 0, 0)) is above 0. Each slot comes with its object's eyes (none for an empty slot).
+/// The place of the one chosen is what the look-at is given as its target (`SetTargetPosition` 0x006CA100);
+/// `Aim::recompute` makes the angles.
 pub fn pick(eye: Vec3, forward: Vec3, slots: [Option<Vec3>; 4], limits: [f32; 4]) -> Option<Vec3> {
     slots.into_iter().zip(limits).find_map(|(place, limit)| {
         let p = place?;
@@ -793,9 +817,10 @@ pub fn pick(eye: Vec3, forward: Vec3, slots: [Option<Vec3>; 4], limits: [f32; 4]
     })
 }
 
-/// `Lod::IsModelLevelAtMost2OrNull` (0x007C4970): whether `LookAt::Update` runs in full. `level` is the creature's model level of
-/// detail (`GetModelLodLevel` 0x00695DE0: -1 for a model it has not, the dword at model +0x150 otherwise), none for no object
-/// (a null pointer, 0x007C4973). True for none; false when the level is above 2 (the signed compare at 0x007C4982).
+/// `Lod::IsModelLevelAtMost2OrNull` (0x007C4970): whether `LookAt::Update` runs in full. `level` is the creature's
+/// model level of detail (`GetModelLodLevel` 0x00695DE0: -1 for a model it has not, the dword at model +0x150
+/// otherwise), none for no object (a null pointer, 0x007C4973). True for none; false when the level is above 2 (the
+/// signed compare at 0x007C4982).
 pub fn model_level_at_most_2_or_null(level: Option<i32>) -> bool {
     // 0x007C4970: CMP EAX, 2 (at 0x007C4982).
     level.is_none_or(|level| level <= 2)
@@ -813,10 +838,11 @@ pub enum Mode {
     Returning,
 }
 
-/// The seconds `ResetToNeutral` (and `ResetToNeutralNoRestart` 0x006CAB40) hand their `Apply`: the float 0x461C3C00 (9999.0) it pushes at 0x006CABBB, long enough to snap every part.
+/// The seconds `ResetToNeutral` (and `ResetToNeutralNoRestart` 0x006CAB40) hand their `Apply`: the float 0x461C3C00
+/// (9999.0) it pushes at 0x006CABBB, long enough to snap every part.
 const RESET_TO_NEUTRAL_DT: f32 = 9999.0;
-/// The `LookAt::Apply` tail's bound on the leftover rotation's x (the double 0x00B10B98: 0.0001, as [`WRITE_THRESHOLD`]); the
-/// float x is compared with it in double (0x006CAA68).
+/// The `LookAt::Apply` tail's bound on the leftover rotation's x (the double 0x00B10B98: 0.0001, as
+/// [`WRITE_THRESHOLD`]); the float x is compared with it in double (0x006CAA68).
 const RETURN_DONE_ABOVE: f64 = 0.0001;
 /// The lower bound on the leftover rotation's w (the double 0x00AFF3D0: 0.9999), compared in double (0x006CAA9A).
 const RETURN_DONE_W_MIN: f64 = 0.9999;
@@ -826,8 +852,8 @@ const RETURN_DONE_W_MAX: f64 = 1.0001;
 /// The limit of the aim's yaw and pitch in degrees (the floats at 0x00B10B8C and 0x00B00618: -90 and 90).
 pub const AIM_LIMIT_DEGREES: f32 = 90.0;
 
-/// An aim angle held to [-90, 90] as `RecomputeTargetRotation` (0x006CA2F9 to 0x006CA38C) holds it: at or under -90, and a NaN
-/// (the unordered compare takes the `<=` branch, 0x006CA343), is -90; at or over 90 is 90.
+/// An aim angle held to [-90, 90] as `RecomputeTargetRotation` (0x006CA2F9 to 0x006CA38C) holds it: at or under -90,
+/// and a NaN (the unordered compare takes the `<=` branch, 0x006CA343), is -90; at or over 90 is 90.
 pub fn clamp_degrees(degrees: f32) -> f32 {
     if degrees <= -AIM_LIMIT_DEGREES || degrees.is_nan() {
         -AIM_LIMIT_DEGREES
@@ -839,8 +865,8 @@ pub fn clamp_degrees(degrees: f32) -> f32 {
 }
 
 /// The look-at's aim: the quaternion its three controllers are given (`LookAt` +0x15C), and what it is rebuilt from.
-/// `LookAt::InitState` (0x006C9F80): mode off, no target, the neutral the identity (the constructors, 0x006CA690 and 0x006CA800),
-/// the aim dirty, the look-at enabled and the eye offset not kept.
+/// `LookAt::InitState` (0x006C9F80): mode off, no target, the neutral the identity (the constructors, 0x006CA690 and
+/// 0x006CA800), the aim dirty, the look-at enabled and the eye offset not kept.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aim {
     pub mode: Mode,
@@ -856,8 +882,8 @@ pub struct Aim {
     pub enabled: bool,
     /// +0xE0: the creature's eyes (`SetEyePlacement` 0x006CA040).
     eye: Vec3,
-    /// +0x100: the creature's orientation there, +0x110: the eye offset rotation, and +0xF0 their product, which the aim is taken
-    /// from (the target is turned by its inverse).
+    /// +0x100: the creature's orientation there, +0x110: the eye offset rotation, and +0xF0 their product, which the
+    /// aim is taken from (the target is turned by its inverse).
     orientation: Quat,
     offset: Quat,
     reference: Quat,
@@ -865,7 +891,8 @@ pub struct Aim {
     /// 0x006CAD80 passes none for it then). `GameModeDialog::ShowLine` (0x0068E6A0, 0x0068E6E4) sets it for a line's
     /// speaker and listener after clearing the offset; a conversation's end clears both (0x007F1071, 0x007F1083).
     keep_offset: bool,
-    /// `CCCreature` +0x76C: the creature updates its look-at (`UpdateLookAt` 0x0069EAF0; `SetLookAtEnabled` 0x0069EA50).
+    /// `CCCreature` +0x76C: the creature updates its look-at (`UpdateLookAt` 0x0069EAF0; `SetLookAtEnabled`
+    /// 0x0069EA50).
     updating: bool,
 }
 
@@ -883,16 +910,17 @@ impl Default for Aim {
             offset: Quat::IDENTITY,
             reference: Quat::IDENTITY,
             keep_offset: false,
-            // `CCCreature::CCCreature` (0x006B9ED0) writes the byte 1 (`MOV byte ptr [ESI + 0x76C], 1`, 0x006BA383; the 0x006BA385 the register named lies inside that instruction): it starts on.
+            // `CCCreature::CCCreature` (0x006B9ED0) writes the byte 1 (`MOV byte ptr [ESI + 0x76C], 1`, 0x006BA383; the
+            // 0x006BA385 the register named lies inside that instruction): it starts on.
             updating: true,
         }
     }
 }
 
 impl Aim {
-    /// `SetNeutralOffset` (0x006C9FE0; `CCCreature::SetLookAtOffset` 0x0069EAC0 is the creature's call of it on its look-at): the neutral as a yaw
-    /// and a pitch **in degrees** (roll 0), `Quaternion::FromYawPitchRoll` (0x004EE200), the aim to be rebuilt. It only aims while no slot has a
-    /// target.
+    /// `SetNeutralOffset` (0x006C9FE0; `CCCreature::SetLookAtOffset` 0x0069EAC0 is the creature's call of it on its
+    /// look-at): the neutral as a yaw and a pitch **in degrees** (roll 0), `Quaternion::FromYawPitchRoll` (0x004EE200),
+    /// the aim to be rebuilt. It only aims while no slot has a target.
     pub fn set_neutral_offset(&mut self, yaw_degrees: f32, pitch_degrees: f32) {
         self.neutral = Quat::from_yaw_pitch_roll(yaw_degrees, pitch_degrees, 0.0);
         self.dirty = true;
@@ -903,8 +931,8 @@ impl Aim {
         self.target.is_some()
     }
 
-    /// `SetTargetPosition` (0x006CA100): whether there is a target, and where when there is (the place is kept when none is
-    /// given); the aim to be rebuilt.
+    /// `SetTargetPosition` (0x006CA100): whether there is a target, and where when there is (the place is kept when
+    /// none is given); the aim to be rebuilt.
     pub fn set_target_position(&mut self, target: Option<Vec3>) {
         if target.is_some() {
             self.target = target;
@@ -924,8 +952,8 @@ impl Aim {
         self.dirty
     }
 
-    /// `SetEyePlacement` (0x006CA040): each given part is stored (the eyes, the creature's orientation there, the eye offset
-    /// rotation), the reference is the orientation times the offset, and the aim is to be rebuilt.
+    /// `SetEyePlacement` (0x006CA040): each given part is stored (the eyes, the creature's orientation there, the eye
+    /// offset rotation), the reference is the orientation times the offset, and the aim is to be rebuilt.
     pub fn set_eye_placement(&mut self, eye: Option<Vec3>, orientation: Option<Quat>, offset: Option<Quat>) {
         self.eye = eye.unwrap_or(self.eye);
         self.orientation = orientation.unwrap_or(self.orientation);
@@ -940,20 +968,21 @@ impl Aim {
     }
 
     /// The placement `LookAt::Update` (0x006CAD80) gives each frame from the creature's model (`GetObjectEyePlacement`
-    /// 0x006CABF0, 0x006CAE34 to 0x006CAE5E): its eyes and orientation, and the offset the model's eye hook gives (`model_offset`;
-    /// the identity where the hook gives none), which a kept offset does not take (the exe passes no offset then and the one it
-    /// keeps is its local identity). Returns the forward the candidates are tested against: (0, 1, 0) turned by the orientation
-    /// times that offset (0x006CAE6B, `Multiply` 0x004CB640 then `RotateVector`).
+    /// 0x006CABF0, 0x006CAE34 to 0x006CAE5E): its eyes and orientation, and the offset the model's eye hook gives
+    /// (`model_offset`; the identity where the hook gives none), which a kept offset does not take (the exe passes no
+    /// offset then and the one it keeps is its local identity). Returns the forward the candidates are tested against:
+    /// (0, 1, 0) turned by the orientation times that offset (0x006CAE6B, `Multiply` 0x004CB640 then `RotateVector`).
     pub fn place(&mut self, eye: Vec3, orientation: Quat, model_offset: Quat) -> Vec3 {
         let offset = (!self.keep_offset).then_some(model_offset);
         self.set_eye_placement(Some(eye), Some(orientation), offset);
         (orientation * offset.unwrap_or(Quat::IDENTITY)).rotate(Vec3::new(0.0, 1.0, 0.0))
     }
 
-    /// The placement `Actor::RealignOrientation` (0x007D0850) gives a cut's head tracking each step: the eyes and the orientation from
-    /// `GetModelPlacement` (0x007D07A0, the call at 0x007D091A), the model's eye offset `model_offset` passed only when the actor's
-    /// flags say so ([`Realign::realign_orientation`], the dot of the offset with the one held, `Dot4`
-    /// 0x004CB3B0), else none, which leaves the held offset (`SetEyePlacement` 0x006CA040, the call at 0x007D09A7).
+    /// The placement `Actor::RealignOrientation` (0x007D0850) gives a cut's head tracking each step: the eyes and the
+    /// orientation from `GetModelPlacement` (0x007D07A0, the call at 0x007D091A), the model's eye offset `model_offset`
+    /// passed only when the actor's flags say so ([`Realign::realign_orientation`], the dot of the offset with the one
+    /// held, `Dot4` 0x004CB3B0), else none, which leaves the held offset (`SetEyePlacement` 0x006CA040, the call at
+    /// 0x007D09A7).
     pub fn realign_placement(&mut self, eye: Vec3, orientation: Quat, model_offset: Quat, realign: &mut Realign) {
         let offset = realign
             .realign_orientation(model_offset.dot(self.offset))
@@ -961,25 +990,27 @@ impl Aim {
         self.set_eye_placement(Some(eye), Some(orientation), offset);
     }
 
-    /// A line's speaker or listener (`GameModeDialog::ShowLine` 0x0068E694 to 0x0068E6E4): the offset cleared and kept so.
+    /// A line's speaker or listener (`GameModeDialog::ShowLine` 0x0068E694 to 0x0068E6E4): the offset cleared and kept
+    /// so.
     pub fn hold_clear_offset(&mut self) {
         self.clear_eye_offset_rotation();
         self.keep_offset = true;
     }
 
-    /// A conversation's end for a participant (`Conversation::~Conversation` 0x007F1071, 0x007F1083): the offset cleared and
-    /// no longer kept.
+    /// A conversation's end for a participant (`Conversation::~Conversation` 0x007F1071, 0x007F1083): the offset
+    /// cleared and no longer kept.
     pub fn release_offset(&mut self) {
         self.clear_eye_offset_rotation();
         self.keep_offset = false;
     }
 
-    /// `RecomputeTargetRotation` (0x006CA250), when the aim is dirty: in automatic mode with a target, the direction from the
-    /// eyes to it (`Vector3::Normalized` 0x00451A30, (1, 0, 0) under 1 mm) as a yaw and a pitch in degrees (`ToAngle`, `Elevation`) made one
-    /// quaternion (`FromYawPitchRoll`), left-multiplied by the conjugate of the reference (0x006CA2D5 to 0x006CA2E6: the reference
-    /// on the left) and normalized (`Quaternion::Normalize` 0x0068CB00); that product's yaw and pitch in degrees each held to
-    /// [-90, 90] ([`clamp_degrees`]), and made a quaternion again; with no target the neutral; in any other mode the identity.
-    /// Clears the dirty byte and returns the aim.
+    /// `RecomputeTargetRotation` (0x006CA250), when the aim is dirty: in automatic mode with a target, the direction
+    /// from the eyes to it (`Vector3::Normalized` 0x00451A30, (1, 0, 0) under 1 mm) as a yaw and a pitch in degrees
+    /// (`ToAngle`, `Elevation`) made one quaternion (`FromYawPitchRoll`), left-multiplied by the conjugate of the
+    /// reference (0x006CA2D5 to 0x006CA2E6: the reference on the left) and normalized (`Quaternion::Normalize`
+    /// 0x0068CB00); that product's yaw and pitch in degrees each held to [-90, 90] ([`clamp_degrees`]), and made a
+    /// quaternion again; with no target the neutral; in any other mode the identity. Clears the dirty byte and returns
+    /// the aim.
     pub fn recompute_target_rotation(&mut self) -> Quat {
         if !self.dirty {
             return self.rotation;
@@ -999,8 +1030,9 @@ impl Aim {
         self.rotation
     }
 
-    /// `LookAt::Disable` (0x006C9E60): a look-at that is on (mode not 0) goes to returning (mode 2) and its aim is to be rebuilt, which
-    /// is neutral (`RecomputeTargetRotation` makes the identity of any mode but 1). The next `Apply` turns the parts toward it.
+    /// `LookAt::Disable` (0x006C9E60): a look-at that is on (mode not 0) goes to returning (mode 2) and its aim is to
+    /// be rebuilt, which is neutral (`RecomputeTargetRotation` makes the identity of any mode but 1). The next `Apply`
+    /// turns the parts toward it.
     pub fn disable(&mut self) {
         if self.mode != Mode::Off {
             self.mode = Mode::Returning;
@@ -1008,13 +1040,13 @@ impl Aim {
         }
     }
 
-    /// The tail of `LookAt::Apply` (0x006CA990, 0x006CAA59 to 0x006CAAA7): in returning mode (2), once what the three parts left of
-    /// the aim (`rest`, [`Parts::apply`]'s answer) is near neutral, its x under 0.0001 (the compare at 0x006CAA75, a signed
-    /// one, not an absolute value, and the only component of the three xyz that is tested) and its w over 0.9999 and under 1.0001
-    /// (0x006CAA9A, 0x006CAA8D; the doubles at 0x00AFF3D0, 0x00B10B90, 0x00B10B98), the mode is 0, off: the parts stay where that
-    /// `Apply` left them until the look-at is resumed. A NaN in either leaves the mode as it is (the unordered compare exits,
-    /// 0x006CAA8D's JP, and 0x006CAA75's JNZ on C3). The x compare is made three times on the same two registers (0x006CAA6E,
-    /// 0x006CAA77, 0x006CAA80): one test.
+    /// The tail of `LookAt::Apply` (0x006CA990, 0x006CAA59 to 0x006CAAA7): in returning mode (2), once what the three
+    /// parts left of the aim (`rest`, [`Parts::apply`]'s answer) is near neutral, its x under 0.0001 (the compare at
+    /// 0x006CAA75, a signed one, not an absolute value, and the only component of the three xyz that is tested) and its
+    /// w over 0.9999 and under 1.0001 (0x006CAA9A, 0x006CAA8D; the doubles at 0x00AFF3D0, 0x00B10B90, 0x00B10B98), the
+    /// mode is 0, off: the parts stay where that `Apply` left them until the look-at is resumed. A NaN in either leaves
+    /// the mode as it is (the unordered compare exits, 0x006CAA8D's JP, and 0x006CAA75's JNZ on C3). The x compare is
+    /// made three times on the same two registers (0x006CAA6E, 0x006CAA77, 0x006CAA80): one test.
     pub fn finish_apply(&mut self, rest: Quat) {
         let (x, w) = (f64::from(rest.x), f64::from(rest.w));
         if self.mode == Mode::Returning && x < RETURN_DONE_ABOVE && RETURN_DONE_W_MIN < w && w < RETURN_DONE_W_MAX {
@@ -1022,10 +1054,10 @@ impl Aim {
         }
     }
 
-    /// `LookAt::Apply` (0x006CA990) once for each of `steps`, its length the dt, in order: the look steps a cut's head tracking
-    /// takes in one update (`ActionHeadtracking::Update` 0x007D0D00, the CALL at 0x007D0E9A in its loop), or a creature's one
-    /// of a frame. Each makes the aim, turns the parts and tests the return's end; an `Apply` of a look-at that is off (mode
-    /// 0, the test at 0x006CA996) does nothing, so none follows a step that ended it.
+    /// `LookAt::Apply` (0x006CA990) once for each of `steps`, its length the dt, in order: the look steps a cut's head
+    /// tracking takes in one update (`ActionHeadtracking::Update` 0x007D0D00, the CALL at 0x007D0E9A in its loop), or a
+    /// creature's one of a frame. Each makes the aim, turns the parts and tests the return's end; an `Apply` of a
+    /// look-at that is off (mode 0, the test at 0x006CA996) does nothing, so none follows a step that ended it.
     pub fn apply_steps(&mut self, parts: &mut Parts, steps: &[f32]) {
         for &dt in steps {
             if self.mode == Mode::Off {
@@ -1036,9 +1068,9 @@ impl Aim {
         }
     }
 
-    /// `Enable` (0x006CAB00, from `ResumeLookAt` 0x006A0040 and `ResetToNeutral`): a look-at not in mode 1 goes to mode 1 with the aim
-    /// dirty, one `Apply` with a dt of 0 follows (0x006CAB24), and the three parts' turns are forgotten (the timers at +0x24, +0x68,
-    /// +0xAC to -1.0: 0x006CAB29 to 0x006CAB3A). In mode 1 already it does nothing.
+    /// `Enable` (0x006CAB00, from `ResumeLookAt` 0x006A0040 and `ResetToNeutral`): a look-at not in mode 1 goes to mode
+    /// 1 with the aim dirty, one `Apply` with a dt of 0 follows (0x006CAB24), and the three parts' turns are forgotten
+    /// (the timers at +0x24, +0x68, +0xAC to -1.0: 0x006CAB29 to 0x006CAB3A). In mode 1 already it does nothing.
     pub fn enable(&mut self, parts: &mut Parts) {
         if self.mode != Mode::Automatic {
             self.mode = Mode::Automatic;
@@ -1048,13 +1080,13 @@ impl Aim {
         }
     }
 
-    /// `ResetToNeutral` (0x006CAB90): when the look-at is on, the mode is Returning and the aim dirty (0x006CAB9C's test, skipped
-    /// for mode 0); then one `Apply` (0x006CABBB) with a dt of 9999 s, which does nothing in mode 0 (the first test of
-    /// `LookAt::Apply`, 0x006CA990: the parts stay as they are, so a part left turned is not snapped) and otherwise snaps every part to neutral
-    /// with the aim a returning look-at has. The global enable `Apply` also tests (the byte 0x00C03944) is set in the data (1)
-    /// and written by nothing, so it never stops it. The parts' turns are forgotten, the mode goes off, and an automatic
-    /// look-at is enabled again (`Enable`, 0x006CAB00: `CMP EDI, 1` at 0x006CABC6 and the tail jump at 0x006CABE5, the state
-    /// being 0 by then).
+    /// `ResetToNeutral` (0x006CAB90): when the look-at is on, the mode is Returning and the aim dirty (0x006CAB9C's
+    /// test, skipped for mode 0); then one `Apply` (0x006CABBB) with a dt of 9999 s, which does nothing in mode 0 (the
+    /// first test of `LookAt::Apply`, 0x006CA990: the parts stay as they are, so a part left turned is not snapped) and
+    /// otherwise snaps every part to neutral with the aim a returning look-at has. The global enable `Apply` also tests
+    /// (the byte 0x00C03944) is set in the data (1) and written by nothing, so it never stops it. The parts' turns are
+    /// forgotten, the mode goes off, and an automatic look-at is enabled again (`Enable`, 0x006CAB00: `CMP EDI, 1` at
+    /// 0x006CABC6 and the tail jump at 0x006CABE5, the state being 0 by then).
     pub fn reset_to_neutral(&mut self, parts: &mut Parts) {
         let was = self.mode;
         self.reset_to_neutral_no_restart(parts);
@@ -1063,9 +1095,10 @@ impl Aim {
         }
     }
 
-    /// `LookAt::ResetToNeutralNoRestart` (0x006CAB40): `ResetToNeutral` (above) without its tail: a look-at that is on has its mode Returning
-    /// and the aim dirty (the `CMP [ESI + 0xDC], 0` test), one `Apply` (which does nothing in mode 0) snaps every part to neutral, the mode goes off and the
-    /// parts' turns are forgotten (+0x24, +0x68, +0xAC at -1.0), and an automatic look-at is not enabled again.
+    /// `LookAt::ResetToNeutralNoRestart` (0x006CAB40): `ResetToNeutral` (above) without its tail: a look-at that is on
+    /// has its mode Returning and the aim dirty (the `CMP [ESI + 0xDC], 0` test), one `Apply` (which does nothing in
+    /// mode 0) snaps every part to neutral, the mode goes off and the parts' turns are forgotten (+0x24, +0x68, +0xAC
+    /// at -1.0), and an automatic look-at is not enabled again.
     pub fn reset_to_neutral_no_restart(&mut self, parts: &mut Parts) {
         if self.mode != Mode::Off {
             self.mode = Mode::Returning;
@@ -1076,9 +1109,9 @@ impl Aim {
         self.mode = Mode::Off;
     }
 
-    /// `CCCreature::SetLookAtEnabled` (0x0069EA50): turning it off, from on, returns the look-at to neutral; the byte is then
-    /// set either way. While it is off the look-at is not updated at all (`UpdateLookAt` 0x0069EAF0), and turning it on does
-    /// nothing else.
+    /// `CCCreature::SetLookAtEnabled` (0x0069EA50): turning it off, from on, returns the look-at to neutral; the byte
+    /// is then set either way. While it is off the look-at is not updated at all (`UpdateLookAt` 0x0069EAF0), and
+    /// turning it on does nothing else.
     pub fn set_look_at_enabled(&mut self, on: bool, parts: &mut Parts) {
         if self.updating && !on {
             self.reset_to_neutral(parts);
@@ -1092,17 +1125,18 @@ impl Aim {
     }
 }
 
-/// What the camera asks of the controlled creature's resting look (`GameModeExplore::UpdateLookAtOffset` 0x0070B7D0, each frame from
-/// `UpdateCamera` 0x0070B6C0), as the (yaw, pitch) in degrees it hands `SetLookAtOffset`: the camera rig's heading and pitch
-/// (`view` the way the rig looks, the quaternion at rig +0x90's yaw and pitch) minus the creature's facing (`facing`, CCObject
-/// +0x130: `Vector3::ToAngle` 0x004EE570 = atan2(-x, y) and `Elevation` 0x004EE5A0 = atan2(z, hypot(x, y))), each brought into
-/// -180..180 (`Angle::Wrap`). Both are 0 with no rig (`view` none), under `FreeLookMode` (input 25), and when the yaw is more than 120
-/// degrees off (double 0x00AFE6B8); the pitch alone is 0 where the camera is above the roof cutoff (`above_roof_cutoff`: the
-/// explore controller's slot 0x38, `CameraControllerExplore::IsCameraAboveRoofCutoff` 0x0076F6E0, the rig's place more than the
-/// area's cutoff height over the orbit's focus; not the tactical view's flag, which is the slots 0x3C and 0x44).
-/// The rig quaternion's `Quaternion::Yaw` (0x004EE310) is atan2(-2(xy - wz), 1 - 2(x^2 + z^2)) times 180/pi (the doubles -2.0 at 0x00AF2660
-/// and 57.29578 at 0x00AF0E50), the y axis `GetYAxis` (0x004CBD30) gives, through `ToAngle`'s atan2(-x, y); `Pitch` (0x004EE370) is the
-/// same axis' `Elevation`: `view` is that axis.
+/// What the camera asks of the controlled creature's resting look (`GameModeExplore::UpdateLookAtOffset` 0x0070B7D0,
+/// each frame from `UpdateCamera` 0x0070B6C0), as the (yaw, pitch) in degrees it hands `SetLookAtOffset`: the camera
+/// rig's heading and pitch (`view` the way the rig looks, the quaternion at rig +0x90's yaw and pitch) minus the
+/// creature's facing (`facing`, CCObject +0x130: `Vector3::ToAngle` 0x004EE570 = atan2(-x, y) and `Elevation`
+/// 0x004EE5A0 = atan2(z, hypot(x, y))), each brought into -180..180 (`Angle::Wrap`). Both are 0 with no rig (`view`
+/// none), under `FreeLookMode` (input 25), and when the yaw is more than 120 degrees off (double 0x00AFE6B8); the pitch
+/// alone is 0 where the camera is above the roof cutoff (`above_roof_cutoff`: the explore controller's slot 0x38,
+/// `CameraControllerExplore::IsCameraAboveRoofCutoff` 0x0076F6E0, the rig's place more than the area's cutoff height
+/// over the orbit's focus; not the tactical view's flag, which is the slots 0x3C and 0x44). The rig quaternion's
+/// `Quaternion::Yaw` (0x004EE310) is atan2(-2(xy - wz), 1 - 2(x^2 + z^2)) times 180/pi (the doubles -2.0 at 0x00AF2660
+/// and 57.29578 at 0x00AF0E50), the y axis `GetYAxis` (0x004CBD30) gives, through `ToAngle`'s atan2(-x, y); `Pitch`
+/// (0x004EE370) is the same axis' `Elevation`: `view` is that axis.
 pub fn controlled_look_offset(
     view: Option<Vec3>,
     facing: Vec3,
@@ -1128,9 +1162,9 @@ pub fn controlled_look_offset(
     (yaw, if above_roof_cutoff { 0.0 } else { pitch })
 }
 
-/// `LookAt::SetTargetSlot` (0x006CA950, through `CCCreature::SetLookAtTarget` 0x0069EAA0): what a look-at slot (+0x14C + 4 x slot)
-/// holds when `object` is put in it by the creature `own`: the object, but none where it is the creature itself (-1 stored,
-/// 0x006CA963 to 0x006CA969), so a creature is never its own target.
+/// `LookAt::SetTargetSlot` (0x006CA950, through `CCCreature::SetLookAtTarget` 0x0069EAA0): what a look-at slot
+/// (+0x14C + 4 x slot) holds when `object` is put in it by the creature `own`: the object, but none where it is the
+/// creature itself (-1 stored, 0x006CA963 to 0x006CA969), so a creature is never its own target.
 pub fn set_target_slot(own: u32, object: u32) -> Option<u32> {
     (object != own).then_some(object)
 }
@@ -1144,9 +1178,9 @@ pub enum Slot2 {
     Clear,
 }
 
-/// The explore mode's cursor hover timer (`GameModeExplore::UpdateCursorShape` 0x0070F600, 0x0070FE21-0x0070FF82): +0x9C the object
-/// hovered last frame and +0xB0 the countdown, in ms, to looking at it. Slot 2's other writer is `SelectTarget` (0x0070D147); the
-/// last of the two wins.
+/// The explore mode's cursor hover timer (`GameModeExplore::UpdateCursorShape` 0x0070F600, 0x0070FE21-0x0070FF82):
+/// +0x9C the object hovered last frame and +0xB0 the countdown, in ms, to looking at it. Slot 2's other writer is
+/// `SelectTarget` (0x0070D147); the last of the two wins.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CursorHover {
     hovered: Option<u32>,
@@ -1155,10 +1189,11 @@ pub struct CursorHover {
 }
 
 impl CursorHover {
-    /// One frame with `under` the object under the cursor (+0xCC, with its stealth word +0x7F0 nonzero as the flag), none when the
-    /// cursor is on the ground or the interface. The same object counts the delay down by the frame's ms (truncated, 0x0070FE5E) and, a frame after it
-    /// is at 0, gives the look, once; another object is remembered with a fresh delay, `RandomBelow(max - min)
-    /// + min` ms (globals rows 8 and 7), unless it is stealthed, which clears the look.
+    /// One frame with `under` the object under the cursor (+0xCC, with its stealth word +0x7F0 nonzero as the flag),
+    /// none when the cursor is on the ground or the interface. The same object counts the delay down by the frame's ms
+    /// (truncated, 0x0070FE5E) and, a frame after it is at 0, gives the look, once; another object is remembered with a
+    /// fresh delay, `RandomBelow(max - min) + min` ms (globals rows 8 and 7), unless it is stealthed, which clears the
+    /// look.
     pub fn update(
         &mut self,
         dt: f32,
@@ -1170,9 +1205,9 @@ impl CursorHover {
             return self.clear_cursor_look_target();
         };
         if self.hovered == Some(id) {
-            // 0x0070FE4F: a countdown of 1 or more is counted down by the step's ms (`FMUL` by 1000.0, 0x00AEBC00, `_ftol`'s
-            // truncation, 0x0070FE58) and held at 0 (0x0070FE67 to 0x0070FE74), the look not given in that frame; a countdown
-            // of 0 gives it (0x0070FE7F to 0x0070FE9E) and goes to -1.
+            // 0x0070FE4F: a countdown of 1 or more is counted down by the step's ms (`FMUL` by 1000.0, 0x00AEBC00,
+            // `_ftol`'s truncation, 0x0070FE58) and held at 0 (0x0070FE67 to 0x0070FE74), the look not given in that
+            // frame; a countdown of 0 gives it (0x0070FE7F to 0x0070FE9E) and goes to -1.
             if self.countdown > 0 {
                 self.countdown = (self.countdown - (dt * 1000.0) as i32).max(0);
             } else if self.countdown == 0 {
@@ -1190,18 +1225,19 @@ impl CursorHover {
         None
     }
 
-    /// `ClearCursorLookTarget` (0x0070BF00): with an object remembered, forgets it and clears slot 2; else nothing (so the cursor
-    /// never undoes what `SelectTarget` put there). Called too from the mode's enter and leave.
+    /// `ClearCursorLookTarget` (0x0070BF00): with an object remembered, forgets it and clears slot 2; else nothing (so
+    /// the cursor never undoes what `SelectTarget` put there). Called too from the mode's enter and leave.
     pub fn clear_cursor_look_target(&mut self) -> Option<Slot2> {
         self.hovered.take().map(|_| Slot2::Clear)
     }
 }
 
-/// A creature's glances (`LookAt::Update` 0x006CAD80): who it looks at (slot 3) and the milliseconds to its next decision; the
-/// multiplier it draws on its turn speeds is kept by the parts (`PartLookAtController::speedMultiplier`, [`Parts::
-/// set_turn_speed_multiplier`]). Its random numbers are the engine's two streams ([`Randoms`]): the decision's roll and the
-/// time to the next from the shared stream (`RandomBelow` 0x0053DF70), the multiplier on gaining a target from the look-at's own
-/// (`s_randomSeed`, 0x00C35780) and on losing one from the shared stream again (`RandomUnitFloat` 0x0053DEF0).
+/// A creature's glances (`LookAt::Update` 0x006CAD80): who it looks at (slot 3) and the milliseconds to its next
+/// decision; the multiplier it draws on its turn speeds is kept by the parts (`PartLookAtController::speedMultiplier`,
+/// [`Parts:: set_turn_speed_multiplier`]). Its random numbers are the engine's two streams ([`Randoms`]): the
+/// decision's roll and the time to the next from the shared stream (`RandomBelow` 0x0053DF70), the multiplier on
+/// gaining a target from the look-at's own (`s_randomSeed`, 0x00C35780) and on losing one from the shared stream again
+/// (`RandomUnitFloat` 0x0053DEF0).
 #[derive(Clone, Debug, Default)]
 pub struct Glance {
     /// The object it glances at (slot 3 of the four candidate slots, `LookAt::SetTargetSlot` 0x006CA950).
@@ -1211,11 +1247,12 @@ pub struct Glance {
 }
 
 impl Glance {
-    /// The glance decision of the automatic mode: the controlled creature has none (its slot 3 is cleared); a creature whose slot 3
-    /// is empty or the controlled creature's counts its countdown down (the frame's milliseconds, truncated) and at 0 rolls 0 to 99:
-    /// under the percent chance (70) it looks at the controlled creature if it was not, and under half of it goes on looking if it
-    /// was; otherwise it looks away. The next decision is a draw below the span of the two times, plus the least (1500 to 3999 ms).
-    /// A slot 3 holding anything else is left alone and counts nothing.
+    /// The glance decision of the automatic mode: the controlled creature has none (its slot 3 is cleared); a creature
+    /// whose slot 3 is empty or the controlled creature's counts its countdown down (the frame's milliseconds,
+    /// truncated) and at 0 rolls 0 to 99: under the percent chance (70) it looks at the controlled creature if it was
+    /// not, and under half of it goes on looking if it was; otherwise it looks away. The next decision is a draw below
+    /// the span of the two times, plus the least (1500 to 3999 ms). A slot 3 holding anything else is left alone and
+    /// counts nothing.
     pub fn decide(&mut self, dt: f32, controlled: bool, player: u32, globals: &Globals, rng: &mut Randoms) {
         if controlled {
             self.target = None;
@@ -1238,14 +1275,15 @@ impl Glance {
         self.next = rng.random_below((most - least).max(0) as u32) as i32 + least;
     }
 
-    /// The tail of `LookAt::Update` (0x006CAD80, 0x006CB1AB to 0x006CB2FC), run by every update of a near owner whatever the mode
-    /// (the mode 1 block only finds the target, 0x006CAE34): the multiplier on the turn speeds is drawn as a target is acquired
-    /// (`least + (most - least) * r` of the look-at's own stream, 0.75 to 1) or lost (0.4 to 0.6, the shared stream's unit), against
-    /// whether the aim had one (+0x130, [`Aim::is_aimed`], which a far update's `SetTargetPosition` clears too), and set on the parts
-    /// (`SetTurnSpeedMultiplier` 0x006C9F10); then the target is the aim's (`SetTargetPosition` 0x006CA100 at 0x006CB2FC). Returns
-    /// the multiplier when one was drawn. The two globals are floats and so is the unit (stored as one at 0x006CB221 and
-    /// 0x0053DF1A), but their difference, its product with the unit and the sum are carried in double (the `FSTP double` at
-    /// 0x006CB1EE, 0x006CB229, 0x006CB2AE and 0x006CB2BE) and rounded to a float once, at the end (0x006CB247, 0x006CB2DC).
+    /// The tail of `LookAt::Update` (0x006CAD80, 0x006CB1AB to 0x006CB2FC), run by every update of a near owner
+    /// whatever the mode (the mode 1 block only finds the target, 0x006CAE34): the multiplier on the turn speeds is
+    /// drawn as a target is acquired (`least + (most - least) * r` of the look-at's own stream, 0.75 to 1) or lost (0.4
+    /// to 0.6, the shared stream's unit), against whether the aim had one (+0x130, [`Aim::is_aimed`], which a far
+    /// update's `SetTargetPosition` clears too), and set on the parts (`SetTurnSpeedMultiplier` 0x006C9F10); then the
+    /// target is the aim's (`SetTargetPosition` 0x006CA100 at 0x006CB2FC). Returns the multiplier when one was drawn.
+    /// The two globals are floats and so is the unit (stored as one at 0x006CB221 and 0x0053DF1A), but their
+    /// difference, its product with the unit and the sum are carried in double (the `FSTP double` at 0x006CB1EE,
+    /// 0x006CB229, 0x006CB2AE and 0x006CB2BE) and rounded to a float once, at the end (0x006CB247, 0x006CB2DC).
     pub fn acquire(
         &self,
         aim: &mut Aim,
@@ -1273,8 +1311,8 @@ impl Glance {
     }
 }
 
-/// The dt `LookAt::Update` (0x006CAD80) applies an aimed automatic look-at with when its owner's model is above level of
-/// detail 2, so it reaches neutral at once (0x006CADE8).
+/// The dt `LookAt::Update` (0x006CAD80) applies an aimed automatic look-at with when its owner's model is above level
+/// of detail 2, so it reaches neutral at once (0x006CADE8).
 pub const FAR_SNAP_SECONDS: f32 = 9999.0;
 
 /// What a creature's look-at does this frame before its target is chosen.
@@ -1290,11 +1328,12 @@ pub enum LookStep {
     Run,
 }
 
-/// `CCCreature::UpdateLookAt` (0x0069EAF0) and the head of `LookAt::Update` (0x006CAD80), in the exe's order. The creature's
-/// updating byte (+0x76C) is tested first, and with it zero nothing runs at all (the JZ at 0x0069EAFA, before
-/// `LookAt::Update` is called at 0x0069EB16). Then a dead owner returns at once (0x006CADD3). An owner whose model is above
-/// level of detail 2 is applied to neutral at once if it is automatic and aimed, else left (0x006CADE8). Returning (mode 2)
-/// makes no placement, decision or candidate (they are in the mode 1 block, 0x006CADFD), so it applies toward neutral.
+/// `CCCreature::UpdateLookAt` (0x0069EAF0) and the head of `LookAt::Update` (0x006CAD80), in the exe's order. The
+/// creature's updating byte (+0x76C) is tested first, and with it zero nothing runs at all (the JZ at 0x0069EAFA,
+/// before `LookAt::Update` is called at 0x0069EB16). Then a dead owner returns at once (0x006CADD3). An owner whose
+/// model is above level of detail 2 is applied to neutral at once if it is automatic and aimed, else left (0x006CADE8).
+/// Returning (mode 2) makes no placement, decision or candidate (they are in the mode 1 block, 0x006CADFD), so it
+/// applies toward neutral.
 pub fn update_look_at(updating: bool, dead: bool, far: bool, automatic_aimed: bool, returning: bool) -> LookStep {
     if !updating || dead {
         LookStep::Hold
@@ -1386,8 +1425,9 @@ mod tests {
         }
     }
 
-    /// LookAt::PartConfig::Load 0x007F5C40: the centre, up and down clip rows are the part's row's integers (slot +0x28 at
-    /// 0x007F5C5F, 0x007F5C72, 0x007F5C85, into +0, +4, +8), kept as they are; the floats are read from the same row.
+    /// LookAt::PartConfig::Load 0x007F5C40: the centre, up and down clip rows are the part's row's integers (slot +0x28
+    /// at 0x007F5C5F, 0x007F5C72, 0x007F5C85, into +0, +4, +8), kept as they are; the floats are read from the same
+    /// row.
     #[test]
     fn part_config_load_0x007f5c40_reads_the_clip_rows_as_integers() {
         let data = look_at_row(
@@ -1421,8 +1461,8 @@ mod tests {
         assert!(PartConfig::load_part_config(&data, Which::Eyes).is_none());
     }
 
-    /// LookAt::PartConfig::Load 0x007F5C40: the range ends and the speeds are each the degrees times the double at 0x00AF14C0
-    /// (not pi / 180), rounded to a float once (0x007F5D69 to 0x007F5DE5).
+    /// LookAt::PartConfig::Load 0x007F5C40: the range ends and the speeds are each the degrees times the double at
+    /// 0x00AF14C0 (not pi / 180), rounded to a float once (0x007F5D69 to 0x007F5DE5).
     #[test]
     fn part_config_load_0x007f5c40_turns_degrees_to_radians_by_the_exes_constant() {
         assert_ne!(RADIANS_PER_DEGREE, std::f64::consts::PI / 180.0);
@@ -1443,9 +1483,9 @@ mod tests {
         );
     }
 
-    /// LookAt::PartConfig::Load 0x007F5C40: the slow and fast angles are cos(a / 2): radians stored as a float, halved by the
-    /// double 0.5 at 0x00AE70F8 and stored as a float, the cosine (_CIcos 0x008E6020) stored as a float (0x007F5DEB to
-    /// 0x007F5E41).
+    /// LookAt::PartConfig::Load 0x007F5C40: the slow and fast angles are cos(a / 2): radians stored as a float, halved
+    /// by the double 0.5 at 0x00AE70F8 and stored as a float, the cosine (_CIcos 0x008E6020) stored as a float
+    /// (0x007F5DEB to 0x007F5E41).
     #[test]
     fn part_config_load_0x007f5c40_keeps_the_cosine_of_half_the_slow_and_fast_angles() {
         let c = PartConfig::from_row(RawRow {
@@ -1463,11 +1503,11 @@ mod tests {
         assert!(c.cos_slow > c.cos_fast);
     }
 
-    /// LookAt::PartConfig::Load 0x007F5C40: the allowed yaw is min(max(allowed, 0), end), then min(max(that, 0), -start)
-    /// (0x007F5E43 to 0x007F5EE3): inside the range it is kept, past the end it is the end, below 0 it is 0, past the start
-    /// negated it is that, even where that is below 0. A range's end below 0 holds the allowed turn at 0 (0x007F5E92 to
-    /// 0x007F5E99: the row (20, -45, -10)). The allowed pitch is held to the pitch range by the same rule (0x007F5EE5 to
-    /// 0x007F5F9F), and neither range touches the other's.
+    /// LookAt::PartConfig::Load 0x007F5C40: the allowed yaw is min(max(allowed, 0), end), then min(max(that, 0),
+    /// -start) (0x007F5E43 to 0x007F5EE3): inside the range it is kept, past the end it is the end, below 0 it is 0,
+    /// past the start negated it is that, even where that is below 0. A range's end below 0 holds the allowed turn at 0
+    /// (0x007F5E92 to 0x007F5E99: the row (20, -45, -10)). The allowed pitch is held to the pitch range by the same
+    /// rule (0x007F5EE5 to 0x007F5F9F), and neither range touches the other's.
     #[test]
     fn part_config_load_0x007f5c40_holds_the_allowed_turn_to_its_range() {
         let rad = degrees_to_radians;
@@ -1511,8 +1551,8 @@ mod tests {
         assert_eq!(pitch(10.0, 15.0, 45.0), -rad(15.0));
     }
 
-    /// Fixture: a look-at table whose rows 0, 1 and 2 each have their own values: clip rows 10r + 1 to 10r + 3 and a max speed of
-    /// 100 + r degrees a second.
+    /// Fixture: a look-at table whose rows 0, 1 and 2 each have their own values: clip rows 10r + 1 to 10r + 3 and a
+    /// max speed of 100 + r degrees a second.
     fn look_at_table() -> crate::test_support::TableRows {
         (0..3).fold(crate::test_support::TableRows::default(), |t, row| {
             t.int(TABLE_LOOK_AT, "LookCenterAnimation", row, 10 * row + 1)
@@ -1655,8 +1695,8 @@ mod tests {
     /// A yaw of exactly 120 is kept with its pitch: `TEST AH,0x41` (0x0070B8F8) skips the zeroing on equal.
     #[test]
     fn update_look_at_offset_exactly_120_degrees_is_kept() {
-        // Vectors near a heading, x stepped by ulps (`ToAngle` rounds its radians to a float, so not every degree value is
-        // reached: a pair whose headings differ by exactly the target is searched for instead).
+        // Vectors near a heading, x stepped by ulps (`ToAngle` rounds its radians to a float, so not every degree value
+        // is reached: a pair whose headings differ by exactly the target is searched for instead).
         let near = |heading: f32, z: f32| {
             let base = Vec3::from_angle(heading);
             (-3000..3000i32).map(move |d| Vec3::new(f32::from_bits(base.x.to_bits().wrapping_add_signed(d)), base.y, z))
@@ -1677,8 +1717,8 @@ mod tests {
         }
     }
 
-    /// While the camera is above the area's roof cutoff over its focus, the controlled creature's resting look shall keep
-    /// its yaw and take no pitch. [UpdateLookAtOffset 0x0070B7D0: the controller's slot 0x38 at 0x0070B91D,
+    /// While the camera is above the area's roof cutoff over its focus, the controlled creature's resting look shall
+    /// keep its yaw and take no pitch. [UpdateLookAtOffset 0x0070B7D0: the controller's slot 0x38 at 0x0070B91D,
     /// IsCameraAboveRoofCutoff 0x0076F6E0]
     #[test]
     fn a_camera_above_the_roof_cutoff_drops_only_the_looks_pitch() {
@@ -1690,8 +1730,8 @@ mod tests {
         assert!((yaw - 90.0).abs() < 0.01, "{yaw}");
     }
 
-    /// `LookAt::SetNeutralOffset` (0x006C9FE0): the neutral is `FromYawPitchRoll(yaw, pitch, 0)` (0x006CA003) of the arguments in
-    /// the order given, in degrees, with no roll.
+    /// `LookAt::SetNeutralOffset` (0x006C9FE0): the neutral is `FromYawPitchRoll(yaw, pitch, 0)` (0x006CA003) of the
+    /// arguments in the order given, in degrees, with no roll.
     #[test]
     fn set_neutral_offset_0x006c9fe0_is_the_yaw_then_the_pitch_in_degrees() {
         let mut aim = automatic();
@@ -1704,8 +1744,8 @@ mod tests {
         assert!((pitch - 20f32.to_radians()).abs() < 1e-4, "{pitch}");
     }
 
-    /// `LookAt::SetNeutralOffset` (0x006C9FE0): the aim is marked dirty (+0x144 = 1, 0x006CA02E), so an aim already rebuilt takes
-    /// the new neutral at its next rebuild.
+    /// `LookAt::SetNeutralOffset` (0x006C9FE0): the aim is marked dirty (+0x144 = 1, 0x006CA02E), so an aim already
+    /// rebuilt takes the new neutral at its next rebuild.
     #[test]
     fn set_neutral_offset_0x006c9fe0_marks_the_aim_to_be_rebuilt() {
         let mut aim = automatic();
@@ -1720,7 +1760,8 @@ mod tests {
     }
 
     /// `LookAt::SetNeutralOffset` (0x006C9FE0): the neutral is aimed at only by an automatic look-at with no target
-    /// (`RecomputeTargetRotation` 0x006CA250): one with a target keeps the target's aim, and a returning one the identity.
+    /// (`RecomputeTargetRotation` 0x006CA250): one with a target keeps the target's aim, and a returning one the
+    /// identity.
     #[test]
     fn set_neutral_offset_0x006c9fe0_does_not_turn_an_aim_at_a_target() {
         let target = Vec3::new(3.0, 4.0, 1.0);
@@ -1814,8 +1855,8 @@ mod tests {
         assert_ne!(want, unturned, "the orientation is kept");
     }
 
-    /// `LookAt::Update` (0x006CAD80) passes no offset to `SetEyePlacement` when the offset is kept (+0x16D), so the cleared
-    /// offset a line's speaker holds stays while the eyes and orientation follow the model.
+    /// `LookAt::Update` (0x006CAD80) passes no offset to `SetEyePlacement` when the offset is kept (+0x16D), so the
+    /// cleared offset a line's speaker holds stays while the eyes and orientation follow the model.
     #[test]
     fn set_eye_placement_0x006ca040_a_kept_offset_is_not_replaced_by_the_model() {
         let eye = Vec3::new(1.0, 1.0, 0.0);
@@ -1872,8 +1913,8 @@ mod tests {
         assert!(!plain.is_dirty());
     }
 
-    /// The hover: a delay of 250 to 500 ms on a new object, the look given once when it ends, a stealthed object and the ground
-    /// clear it, and the cursor leaving with nothing given clears nothing.
+    /// The hover: a delay of 250 to 500 ms on a new object, the look given once when it ends, a stealthed object and
+    /// the ground clear it, and the cursor leaving with nothing given clears nothing.
     #[test]
     fn the_cursor_looks_after_its_delay_once() {
         let globals = Globals::shipped();
@@ -1961,8 +2002,8 @@ mod tests {
         }
     }
 
-    /// GameModeExplore::UpdateCursorShape 0x0070F600, the hover countdown (0x0070FE4F to 0x0070FE9E): the frame the countdown
-    /// reaches 0 does not give the look; the next does, once.
+    /// GameModeExplore::UpdateCursorShape 0x0070F600, the hover countdown (0x0070FE4F to 0x0070FE9E): the frame the
+    /// countdown reaches 0 does not give the look; the next does, once.
     #[test]
     fn update_cursor_shape_0x0070f600_gives_the_look_the_frame_after_the_countdown_reaches_zero() {
         // 250 to 499 ms at 100 ms a frame: three to five frames to 0, the look on the frame after.
@@ -1998,8 +2039,8 @@ mod tests {
         assert!((FEWEST_FRAMES..=MOST_FRAMES_TAKEN).contains(&frames), "{frames}");
     }
 
-    /// 0x0070FEA9-0x0070FF7C: a new object is remembered with a countdown of `RandomBelow(max - min) + min`, the globals
-    /// rows 8 and 7 each truncated to an int, drawn from the shared stream.
+    /// 0x0070FEA9-0x0070FF7C: a new object is remembered with a countdown of `RandomBelow(max - min) + min`, the
+    /// globals rows 8 and 7 each truncated to an int, drawn from the shared stream.
     #[test]
     fn update_cursor_shape_0x0070f600_draws_a_new_objects_delay_from_the_truncated_globals() {
         let globals = Globals {
@@ -2019,7 +2060,8 @@ mod tests {
         assert_eq!(rng, expected);
     }
 
-    /// 0x0070FEB8-0x0070FEC7: a new object whose stealth word (+0x7F0) is set calls `ClearCursorLookTarget` and draws no delay.
+    /// 0x0070FEB8-0x0070FEC7: a new object whose stealth word (+0x7F0) is set calls `ClearCursorLookTarget` and draws
+    /// no delay.
     #[test]
     fn update_cursor_shape_0x0070f600_clears_the_look_for_a_stealthed_new_object() {
         let globals = Globals::shipped();
@@ -2037,8 +2079,8 @@ mod tests {
         Parts::new(PartConfig::shipped(), has_clips.map(|h| h.then_some(6.0)))
     }
 
-    /// `ActionHeadtracking::Update` (0x007D0D00): each look step is one `LookAt::Apply` of its length (CALL 0x007D0E9A), one
-    /// after another; with no step there is no `Apply` and nothing turns.
+    /// `ActionHeadtracking::Update` (0x007D0D00): each look step is one `LookAt::Apply` of its length (CALL
+    /// 0x007D0E9A), one after another; with no step there is no `Apply` and nothing turns.
     #[test]
     fn action_headtracking_0x007d0d00_applies_each_step_in_turn_and_none_without_one() {
         let mut aim = automatic();
@@ -2059,8 +2101,8 @@ mod tests {
     }
 
     /// `LookAt::Apply` does nothing for a look-at that is off (mode 0, the test at 0x006CA996): the steps
-    /// `ActionHeadtracking::Update` (0x007D0D00) hands one turn nothing, and a returning look-at that a step ends in off takes
-    /// none of the steps after it.
+    /// `ActionHeadtracking::Update` (0x007D0D00) hands one turn nothing, and a returning look-at that a step ends in
+    /// off takes none of the steps after it.
     #[test]
     fn action_headtracking_0x007d0d00_steps_of_a_look_at_that_is_off_turn_nothing() {
         let mut aim = automatic();
@@ -2081,9 +2123,9 @@ mod tests {
         assert_eq!((returning, two_parts), (one, one_parts));
     }
 
-    /// `ActionHeadtracking::Update` (0x007D0D00) on its first update with no target: `SetNeutralOffset(0, 0)` (CALL 0x007D0D6D)
-    /// and `SetTargetPosition(0, 0)` (CALL 0x007D0D76) leave a look-at that had an offset and a target aimed at the neutral
-    /// itself, with no target.
+    /// `ActionHeadtracking::Update` (0x007D0D00) on its first update with no target: `SetNeutralOffset(0, 0)` (CALL
+    /// 0x007D0D6D) and `SetTargetPosition(0, 0)` (CALL 0x007D0D76) leave a look-at that had an offset and a target
+    /// aimed at the neutral itself, with no target.
     #[test]
     fn action_headtracking_0x007d0d00_no_target_clears_the_neutral_offset_and_the_target() {
         let mut aim = automatic();
@@ -2098,9 +2140,9 @@ mod tests {
         );
     }
 
-    /// `ActionHeadtracking::Update` (0x007D0D00) aims the look-at each update: with a target at the place alone of the target
-    /// actor's placement (`GetModelPlacement` CALL 0x007D0E13, `SetTargetPosition(1, pos)` CALL 0x007D0E27), with none at no
-    /// target (the two zeroes pushed at 0x007D0E21), so toward the neutral.
+    /// `ActionHeadtracking::Update` (0x007D0D00) aims the look-at each update: with a target at the place alone of the
+    /// target actor's placement (`GetModelPlacement` CALL 0x007D0E13, `SetTargetPosition(1, pos)` CALL 0x007D0E27),
+    /// with none at no target (the two zeroes pushed at 0x007D0E21), so toward the neutral.
     #[test]
     fn action_headtracking_0x007d0d00_aims_at_the_targets_place_or_at_none() {
         let place = Vec3::new(3.0, 4.0, 1.0);
@@ -2126,8 +2168,9 @@ mod tests {
         }
     }
 
-    /// The table's rows come out as `PartConfig::Load` leaves them: radians, the slow and fast angles as cosines of half, and the most
-    /// allowed held to the clips' range (a row allowing more than the range covers is cut to it, a negative one to 0).
+    /// The table's rows come out as `PartConfig::Load` leaves them: radians, the slow and fast angles as cosines of
+    /// half, and the most allowed held to the clips' range (a row allowing more than the range covers is cut to it, a
+    /// negative one to 0).
     #[test]
     fn a_row_is_loaded_in_radians_and_held_to_the_range() {
         let [eyes, head, body] = PartConfig::shipped();
@@ -2161,7 +2204,8 @@ mod tests {
         assert_eq!(c.allowed_pitch, 0.0);
     }
 
-    /// A turn about the vertical takes the yaw limit, one about a horizontal axis the pitch limit, a slanted one the blend.
+    /// A turn about the vertical takes the yaw limit, one about a horizontal axis the pitch limit, a slanted one the
+    /// blend.
     #[test]
     fn the_limit_blends_by_the_axis() {
         let head = PartConfig::shipped()[HEAD];
@@ -2177,8 +2221,8 @@ mod tests {
         assert_eq!(limit_target(inside, &head), inside);
     }
 
-    /// The head's speed is its slow speed for a small turn and its fast one for a big one, and it never goes under what it has
-    /// reached while a turn lasts; the eyes are flat at 360 degrees a second.
+    /// The head's speed is its slow speed for a small turn and its fast one for a big one, and it never goes under what
+    /// it has reached while a turn lasts; the eyes are flat at 360 degrees a second.
     #[test]
     fn a_part_turns_at_a_speed_from_the_angle_left() {
         let mut head = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
@@ -2210,10 +2254,11 @@ mod tests {
         c.angles().0.to_degrees()
     }
 
-    /// `LookAt::SetTurnSpeedMultiplier` (0x006C9F10): each of the three controllers takes its own settings' MinSpeed and MaxSpeed
-    /// (settings +0x24, +0x28) times the multiplier (0x006C9F1A, 0x006C9F3B, 0x006C9F5E): the eyes, the head and the body,
-    /// flat at 10, 20 and 30 degrees a second, turn 10, 20 and 30 degrees in half a second at a multiplier of 2. A part whose
-    /// speeds differ has both scaled: its slow speed for a small turn, its fast one for a big one.
+    /// `LookAt::SetTurnSpeedMultiplier` (0x006C9F10): each of the three controllers takes its own settings' MinSpeed
+    /// and MaxSpeed (settings +0x24, +0x28) times the multiplier (0x006C9F1A, 0x006C9F3B, 0x006C9F5E): the eyes, the
+    /// head and the body, flat at 10, 20 and 30 degrees a second, turn 10, 20 and 30 degrees in half a second at a
+    /// multiplier of 2. A part whose speeds differ has both scaled: its slow speed for a small turn, its fast one for a
+    /// big one.
     #[test]
     fn set_turn_speed_multiplier_0x006c9f10_scales_each_parts_own_speeds() {
         let mut p = Parts::new(
@@ -2234,8 +2279,8 @@ mod tests {
                 yaw_degrees(c)
             );
         }
-        // Slow 10, fast 40: a 2 degree turn (inside the slow angle) goes at the slow speed, a 60 degree one (past the fast angle) at
-        // the fast speed, both doubled.
+        // Slow 10, fast 40: a 2 degree turn (inside the slow angle) goes at the slow speed, a 60 degree one (past the
+        // fast angle) at the fast speed, both doubled.
         let mut small = Controller::new(speed_config(10.0, 40.0), Some(6.0));
         small.set_turn_speed_multiplier(2.0);
         small.update(0.01, Quat::from_yaw_pitch(2f32.to_radians(), 0.0));
@@ -2250,8 +2295,9 @@ mod tests {
         assert!((yaw_degrees(&big) - 20.0).abs() < 1e-2, "fast: {}", yaw_degrees(&big));
     }
 
-    /// `LookAt::SetTurnSpeedMultiplier` (0x006C9F10): the speeds are the settings' (read from [controller + 4] each call) times
-    /// the multiplier, so a second call replaces the first: 2 then 3 turns a 10 degree a second part 30 degrees in a second, not 60.
+    /// `LookAt::SetTurnSpeedMultiplier` (0x006C9F10): the speeds are the settings' (read from [controller + 4] each
+    /// call) times the multiplier, so a second call replaces the first: 2 then 3 turns a 10 degree a second part 30
+    /// degrees in a second, not 60.
     #[test]
     fn set_turn_speed_multiplier_0x006c9f10_does_not_compound() {
         let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
@@ -2262,8 +2308,9 @@ mod tests {
     }
 
     /// `LookAt::SetTurnSpeedMultiplier` (0x006C9F10): each part's turn speed goes back to -1.0 (0x006C9F30, 0x006C9F4D,
-    /// 0x006C9F72), so the next update takes the speed its angle gives even below what the turn had reached: a part that reached
-    /// its fast 40 degrees a second goes on at its slow 10 for a small turn after the call, and at 40 without it.
+    /// 0x006C9F72), so the next update takes the speed its angle gives even below what the turn had reached: a part
+    /// that reached its fast 40 degrees a second goes on at its slow 10 for a small turn after the call, and at 40
+    /// without it.
     #[test]
     fn set_turn_speed_multiplier_0x006c9f10_forgets_the_turn_in_hand() {
         let started = || {
@@ -2291,8 +2338,8 @@ mod tests {
         );
     }
 
-    /// The body turns first, takes what its limits allow (45 degrees of yaw), and hands the rest to the head, which hands what it
-    /// cannot take to the eyes: the three add up to the target.
+    /// The body turns first, takes what its limits allow (45 degrees of yaw), and hands the rest to the head, which
+    /// hands what it cannot take to the eyes: the three add up to the target.
     #[test]
     fn each_part_is_handed_what_the_one_before_left() {
         let mut p = parts([true; 3]);
@@ -2313,8 +2360,8 @@ mod tests {
         assert!(p.head.angles().0.abs() < 1e-3 && p.eyes.angles().0.abs() < 1e-3);
     }
 
-    /// A part without its clips stays at neutral and hands the whole target on; one switched off (the eyes and head in combat) goes
-    /// home, the next part getting what is left.
+    /// A part without its clips stays at neutral and hands the whole target on; one switched off (the eyes and head in
+    /// combat) goes home, the next part getting what is left.
     #[test]
     fn a_part_without_clips_or_switched_off_hands_the_target_on() {
         let mut p = parts([true, false, true]);
@@ -2339,16 +2386,16 @@ mod tests {
         assert!(p.head.angles().0.abs() < 0.03);
     }
 
-    /// Fixture for `ApplyPart` (0x006CA150): a controller of 10 degrees a second with room every way, snapped to `at` (a step of 100
-    /// degrees passes the right angle).
+    /// Fixture for `ApplyPart` (0x006CA150): a controller of 10 degrees a second with room every way, snapped to `at`
+    /// (a step of 100 degrees passes the right angle).
     fn controller_at(at: Quat) -> Controller {
         let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
         c.update(10.0, at);
         c
     }
 
-    /// Fixture for `ApplyPart` (0x006CA150): three parts with the eyes and the head off and at neutral (so `Apply` passes them by
-    /// and hands the target on whole), and the body, switched `on` or off, at `at`.
+    /// Fixture for `ApplyPart` (0x006CA150): three parts with the eyes and the head off and at neutral (so `Apply`
+    /// passes them by and hands the target on whole), and the body, switched `on` or off, at `at`.
     fn body_alone(on: bool, at: Quat) -> Parts {
         let mut p = Parts::new([speed_config(10.0, 10.0); 3], [Some(6.0); 3]);
         p.switches.primary = [false, false, on];
@@ -2356,8 +2403,9 @@ mod tests {
         p
     }
 
-    /// `ApplyPart` (0x006CA150): a part that is on is updated toward the target it is handed (`PartLookAtController::Update`
-    /// 0x007F53E0 at 0x006CA192 with the dt): 1 degree in 0.1 s at 10 degrees a second, as the controller alone turns.
+    /// `ApplyPart` (0x006CA150): a part that is on is updated toward the target it is handed
+    /// (`PartLookAtController::Update` 0x007F53E0 at 0x006CA192 with the dt): 1 degree in 0.1 s at 10 degrees a second,
+    /// as the controller alone turns.
     #[test]
     fn apply_part_0x006ca150_turns_a_part_that_is_on_toward_its_target() {
         let target = Quat::from_yaw_pitch(30f32.to_radians(), 0.0);
@@ -2369,8 +2417,8 @@ mod tests {
         assert!((yaw_degrees(&p.body) - 1.0).abs() < 1e-2, "{}", yaw_degrees(&p.body));
     }
 
-    /// `ApplyPart` (0x006CA150): after the update the target is replaced by the target times the conjugate of where the part now
-    /// is (`Quaternion::Multiply` 0x004CB640 at 0x006CA220, the target first), not of where it was.
+    /// `ApplyPart` (0x006CA150): after the update the target is replaced by the target times the conjugate of where the
+    /// part now is (`Quaternion::Multiply` 0x004CB640 at 0x006CA220, the target first), not of where it was.
     #[test]
     fn apply_part_0x006ca150_hands_on_the_target_times_the_conjugate_of_the_part() {
         let target = Quat::from_yaw_pitch(30f32.to_radians(), 10f32.to_radians());
@@ -2384,8 +2432,8 @@ mod tests {
         assert_ne!(rest, now.conjugate() * target, "the target on the left");
     }
 
-    /// `ApplyPart` (0x006CA150): a part that is off with |w| at least 0.9999 ([`AT_NEUTRAL_W`], 0x006CA1C3) is left as it is, and
-    /// the target goes on unchanged.
+    /// `ApplyPart` (0x006CA150): a part that is off with |w| at least 0.9999 ([`AT_NEUTRAL_W`], 0x006CA1C3) is left as
+    /// it is, and the target goes on unchanged.
     #[test]
     fn apply_part_0x006ca150_leaves_a_part_that_is_off_at_neutral() {
         let near = Quat::from_yaw_pitch(1f32.to_radians(), 0.0);
@@ -2400,8 +2448,9 @@ mod tests {
         }
     }
 
-    /// `ApplyPart` (0x006CA150): a part that is off and not at neutral is updated toward the identity (`UnitW`, the update at
-    /// 0x006CA203), and the target it was handed, not the identity, is then times the conjugate of where the part is.
+    /// `ApplyPart` (0x006CA150): a part that is off and not at neutral is updated toward the identity (`UnitW`, the
+    /// update at 0x006CA203), and the target it was handed, not the identity, is then times the conjugate of where the
+    /// part is.
     #[test]
     fn apply_part_0x006ca150_sends_a_part_that_is_off_back_and_takes_it_from_the_target() {
         let start = Quat::from_yaw_pitch(30f32.to_radians(), 0.0);
@@ -2420,8 +2469,9 @@ mod tests {
         );
     }
 
-    /// `ApplyPart` (0x006CA150): the at-neutral test is the part's float |w| against the double 0.9999 ([`AT_NEUTRAL_W`], FCOMP
-    /// double at 0x006CA1C3), so a part whose |w| is the f32 nearest 0.9999, just under it, is not at neutral and is sent back.
+    /// `ApplyPart` (0x006CA150): the at-neutral test is the part's float |w| against the double 0.9999
+    /// ([`AT_NEUTRAL_W`], FCOMP double at 0x006CA1C3), so a part whose |w| is the f32 nearest 0.9999, just under it, is
+    /// not at neutral and is sent back.
     #[test]
     fn apply_part_0x006ca150_tests_neutral_against_the_double() {
         let nearest = AT_NEUTRAL_W as f32;
@@ -2443,15 +2493,16 @@ mod tests {
         6.0 - FRAME_SECONDS
     }
 
-    /// PartLookAtController::NormalizedToClipTime 0x007F53C0: the sweep's start is one frame in (the double at 0x00B231B8), past the
-    /// placeholder first frame.
+    /// PartLookAtController::NormalizedToClipTime 0x007F53C0: the sweep's start is one frame in (the double at
+    /// 0x00B231B8), past the placeholder first frame.
     #[test]
     fn normalized_to_clip_time_0x007f53c0_the_start_is_one_frame_in() {
         assert_eq!(normalized_to_clip_time(sweep_of_six(), 0.0), FRAME_SECONDS);
         assert_eq!(normalized_to_clip_time(0.0, 0.7), FRAME_SECONDS);
     }
 
-    /// PartLookAtController::NormalizedToClipTime 0x007F53C0: the sweep's end is the clips' whole length, the sweep plus the frame.
+    /// PartLookAtController::NormalizedToClipTime 0x007F53C0: the sweep's end is the clips' whole length, the sweep
+    /// plus the frame.
     #[test]
     fn normalized_to_clip_time_0x007f53c0_the_end_is_the_clips_length() {
         let end = normalized_to_clip_time(sweep_of_six(), 1.0);
@@ -2459,8 +2510,8 @@ mod tests {
         assert_eq!(end, (f64::from(sweep_of_six()) + f64::from(FRAME_SECONDS)) as f32);
     }
 
-    /// PartLookAtController::NormalizedToClipTime 0x007F53C0: linear in u (FMUL 0x007F53C3, FADD 0x007F53C7), nothing clamped: a u
-    /// outside 0..1 goes past the ends.
+    /// PartLookAtController::NormalizedToClipTime 0x007F53C0: linear in u (FMUL 0x007F53C3, FADD 0x007F53C7), nothing
+    /// clamped: a u outside 0..1 goes past the ends.
     #[test]
     fn normalized_to_clip_time_0x007f53c0_is_linear_and_unclamped() {
         let s = 3.0;
@@ -2472,8 +2523,8 @@ mod tests {
         );
     }
 
-    /// PartLookAtController::NormalizedToClipTime 0x007F53C0: the product is added to the frame unrounded and the sum is stored
-    /// as a float once (0x007F53CD). Some u then differs from rounding the product to a float first.
+    /// PartLookAtController::NormalizedToClipTime 0x007F53C0: the product is added to the frame unrounded and the sum
+    /// is stored as a float once (0x007F53CD). Some u then differs from rounding the product to a float first.
     #[test]
     fn normalized_to_clip_time_0x007f53c0_rounds_once() {
         let s = sweep_of_six();
@@ -2491,9 +2542,9 @@ mod tests {
         assert!(differs, "no u tells one rounding from two");
     }
 
-    /// PartLookAtController::Update 0x007F53E0 hands NormalizedToClipTime the clamped yaw's place in the sweep,
-    /// (yaw - min) / (max - min). Straight ahead, the middle of a symmetric range, the time is the sweep's half exactly. Turned
-    /// past either end, it is the sweep's start or its end.
+    /// PartLookAtController::Update 0x007F53E0 hands NormalizedToClipTime the clamped yaw's place in the sweep, (yaw -
+    /// min) / (max - min). Straight ahead, the middle of a symmetric range, the time is the sweep's half exactly.
+    /// Turned past either end, it is the sweep's start or its end.
     #[test]
     fn normalized_to_clip_time_0x007f53c0_update_hands_it_the_yaws_place() {
         let cfg = PartConfig::shipped()[HEAD];
@@ -2514,8 +2565,8 @@ mod tests {
         );
     }
 
-    /// The clips' pose: the yaw sets the time in the clips from -45 degrees at their start to +45 at their end, the pitch the
-    /// up or the down clip's weight and the centre the rest.
+    /// The clips' pose: the yaw sets the time in the clips from -45 degrees at their start to +45 at their end, the
+    /// pitch the up or the down clip's weight and the centre the rest.
     #[test]
     fn the_pose_is_the_sweep_and_the_weights() {
         let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
@@ -2531,14 +2582,15 @@ mod tests {
         assert!((c.pose().weights[2] - 5.0 / 45.0).abs() < 1e-3);
     }
 
-    /// 0x007F58AC to 0x007F593C: the clips are written only when a weight or the time moved by 0.0001 from what they hold; the
-    /// constructor's `StartClips` forces the first write (the centre, weight 1).
+    /// 0x007F58AC to 0x007F593C: the clips are written only when a weight or the time moved by 0.0001 from what they
+    /// hold; the constructor's `StartClips` forces the first write (the centre, weight 1).
     #[test]
     fn the_clips_are_written_only_on_a_change() {
         let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
         assert_eq!(c.pose().weights, [1.0, 0.0, 0.0], "StartClips' forced write");
         let held = c.pose();
-        // A turn of a hundredth of a degree moves the time by 6 s x (0.01 / 90) = 0.0007 s: under the weights' 0.0001, over the time's.
+        // A turn of a hundredth of a degree moves the time by 6 s x (0.01 / 90) = 0.0007 s: under the weights' 0.0001,
+        // over the time's.
         c.update(10.0, Quat::from_yaw_pitch(0.001f32.to_radians(), 0.0));
         assert_eq!(c.pose(), held, "a time moved by less than 0.0001 is not written");
         c.update(10.0, Quat::from_yaw_pitch(1.0f32.to_radians(), 0.0));
@@ -2549,9 +2601,9 @@ mod tests {
         );
     }
 
-    /// The aim is rebuilt only when asked for: a target set looks at it (yaw and pitch each held to a quarter turn, taken against
-    /// the reference: the creature's orientation times the eye offset), and losing it falls back to the neutral offset, never to
-    /// the last target (`RecomputeTargetRotation` 0x006CA250).
+    /// The aim is rebuilt only when asked for: a target set looks at it (yaw and pitch each held to a quarter turn,
+    /// taken against the reference: the creature's orientation times the eye offset), and losing it falls back to the
+    /// neutral offset, never to the last target (`RecomputeTargetRotation` 0x006CA250).
     #[test]
     fn an_aim_follows_its_target_and_falls_back_to_the_neutral() {
         let mut aim = automatic();
@@ -2573,8 +2625,9 @@ mod tests {
         assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY);
     }
 
-    /// The target is turned by the creature's orientation, so a creature facing its target has no turn to make, and one turned
-    /// 0.5 rad from it has that turn; the eye offset turns the reference too, and clearing it (a line's start) puts it back.
+    /// The target is turned by the creature's orientation, so a creature facing its target has no turn to make, and one
+    /// turned 0.5 rad from it has that turn; the eye offset turns the reference too, and clearing it (a line's start)
+    /// puts it back.
     #[test]
     fn the_aim_is_taken_against_the_orientation_and_the_eye_offset() {
         let mut aim = automatic();
@@ -2612,8 +2665,8 @@ mod tests {
     }
 
     /// `SetLookAtEnabled` (0x0069EA50): turning an updating look-at off calls `ResetToNeutral` (0x006CAB90, the CALL at
-    /// 0x0069EA77), which snaps the parts to neutral and enables an automatic look-at again, so its mode goes on as it was;
-    /// then the byte is cleared (0x0069EA7C).
+    /// 0x0069EA77), which snaps the parts to neutral and enables an automatic look-at again, so its mode goes on as it
+    /// was; then the byte is cleared (0x0069EA7C).
     #[test]
     fn set_look_at_enabled_0x0069ea50_off_from_on_returns_to_neutral() {
         let mut p = parts([true; 3]);
@@ -2636,8 +2689,8 @@ mod tests {
         assert!(!off.is_updating());
     }
 
-    /// `SetLookAtEnabled` (0x0069EA50): turning it on, from on (JNZ at 0x0069EA63) or from off (0x0069EA87), sets the byte
-    /// and nothing else: the parts stay turned and the mode as it was.
+    /// `SetLookAtEnabled` (0x0069EA50): turning it on, from on (JNZ at 0x0069EA63) or from off (0x0069EA87), sets the
+    /// byte and nothing else: the parts stay turned and the mode as it was.
     #[test]
     fn set_look_at_enabled_0x0069ea50_on_only_sets_the_byte() {
         let mut p = parts([true; 3]);
@@ -2657,8 +2710,8 @@ mod tests {
         assert_eq!(aim.mode, Mode::Automatic);
     }
 
-    /// `SetLookAtEnabled` (0x0069EA50): turning it off while it is off (the byte clear, JZ at 0x0069EA5A) does not reset it:
-    /// what is turned stays turned.
+    /// `SetLookAtEnabled` (0x0069EA50): turning it off while it is off (the byte clear, JZ at 0x0069EA5A) does not
+    /// reset it: what is turned stays turned.
     #[test]
     fn set_look_at_enabled_0x0069ea50_off_from_off_does_not_reset() {
         let mut p = parts([true; 3]);
@@ -2673,8 +2726,8 @@ mod tests {
         assert!(!aim.is_updating());
     }
 
-    /// `CCCreature::CCCreature` (0x006B9ED0) sets the updating byte +0x76C to 1 (0x006BA383): a new creature's look-at updates,
-    /// and the first `SetLookAtEnabled(false)` (0x0069EA50) finds it on and resets it to neutral.
+    /// `CCCreature::CCCreature` (0x006B9ED0) sets the updating byte +0x76C to 1 (0x006BA383): a new creature's look-at
+    /// updates, and the first `SetLookAtEnabled(false)` (0x0069EA50) finds it on and resets it to neutral.
     #[test]
     fn cc_creature_0x006b9ed0_starts_the_look_at_updating() {
         assert!(Aim::default().is_updating());
@@ -2686,9 +2739,9 @@ mod tests {
         assert!(angle_of(p.head.current()) < 1e-6, "the first off resets");
     }
 
-    /// `Actor::RealignOrientation` (0x007D0850): `SetEyePlacement` (the call at 0x007D09A7) always takes the eye and the orientation,
-    /// and the model's offset only when the flags pass it; else the look-at keeps the offset it holds. The dot is of the model's
-    /// offset with the one held (`Dot4` 0x004CB3B0 on +0x110, 0x007D0935), not with no turn.
+    /// `Actor::RealignOrientation` (0x007D0850): `SetEyePlacement` (the call at 0x007D09A7) always takes the eye and
+    /// the orientation, and the model's offset only when the flags pass it; else the look-at keeps the offset it holds.
+    /// The dot is of the model's offset with the one held (`Dot4` 0x004CB3B0 on +0x110, 0x007D0935), not with no turn.
     #[test]
     fn realign_orientation_0x007d0850_places_the_eyes_and_passes_the_offset_as_the_flags_say() {
         let held = Quat::from_yaw_pitch_roll(40.0, 0.0, 0.0);
@@ -2777,8 +2830,9 @@ mod tests {
         assert!((1500..4000).contains(&g.next), "{}", g.next);
     }
 
-    /// `CCCreature::GetLookAt` (0x0069E9D0) makes the look-at only while +0x768 is null (the JNZ at 0x0069E9FB) and returns
-    /// the one held after (0x0069EA2C): what a caller set on it is still there for the next, not put back to the starting state.
+    /// `CCCreature::GetLookAt` (0x0069E9D0) makes the look-at only while +0x768 is null (the JNZ at 0x0069E9FB) and
+    /// returns the one held after (0x0069EA2C): what a caller set on it is still there for the next, not put back to
+    /// the starting state.
     #[test]
     fn get_look_at_0x0069e9d0_keeps_the_look_at_it_made() {
         let mut aim = automatic();
@@ -2858,8 +2912,8 @@ mod tests {
         assert_eq!(p.body.pose(), Pose::default(), "a part with no clips is not written");
     }
 
-    /// LookAt::Apply 0x006CA990: in mode 0 it returns at once (0x006CA996), so ResetToNeutralNoRestart's Apply on a look-at that is
-    /// off leaves a turned part where it is; on any other mode it snaps it.
+    /// LookAt::Apply 0x006CA990: in mode 0 it returns at once (0x006CA996), so ResetToNeutralNoRestart's Apply on a
+    /// look-at that is off leaves a turned part where it is; on any other mode it snaps it.
     #[test]
     fn look_at_apply_0x006ca990_does_nothing_in_mode_0() {
         let turned = Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 0.0, 0.0);
@@ -2902,9 +2956,9 @@ mod tests {
         }
     }
 
-    /// A point ahead is yaw 0, one to the creature's left (the game's +x negative: facing 0 is along +y) is positive about
-    /// the exe's sign; the first of the four slots near enough (strictly under its squared limit) and in front (the dot of the forward and
-    /// the unit direction above 0, 0x006CB0A8) is the aim.
+    /// A point ahead is yaw 0, one to the creature's left (the game's +x negative: facing 0 is along +y) is positive
+    /// about the exe's sign; the first of the four slots near enough (strictly under its squared limit) and in front
+    /// (the dot of the forward and the unit direction above 0, 0x006CB0A8) is the aim.
     #[test]
     fn the_aim_is_the_first_slot_in_front_and_in_range() {
         let eye = Vec3::new(0.0, 0.0, 1.6);
@@ -2949,13 +3003,15 @@ mod tests {
         let up = Vec3::new(0.0, 0.0, 1.0);
         assert!(pick(eye, up, [Some(Vec3::new(0.0, 0.5, 3.6)), None, None, None], limits).is_some());
         assert!(pick(eye, up, [Some(Vec3::new(0.0, 0.5, 0.6)), None, None, None], limits).is_none());
-        // A direction under 1 mm is the normalizer's (1, 0, 0) (0x00451A64): in front of a forward along x, not of one along y.
+        // A direction under 1 mm is the normalizer's (1, 0, 0) (0x00451A64): in front of a forward along x, not of one
+        // along y.
         assert!(pick(eye, Vec3::new(1.0, 0.0, 0.0), [Some(eye), None, None, None], limits).is_some());
         assert!(pick(eye, ahead, [Some(eye), None, None, None], limits).is_none());
     }
 
-    /// The eyes are the model's crust hook 5, else 6, else 1; a model with none has its object's own place (0x006CA4AC to 0x006CA4E6,
-    /// 0x006CAC26 to 0x006CAC3F); the hook `aimInfo` names is tried first, and its point beats any model (0x006CA46C).
+    /// The eyes are the model's crust hook 5, else 6, else 1; a model with none has its object's own place (0x006CA4AC
+    /// to 0x006CA4E6, 0x006CAC26 to 0x006CAC3F); the hook `aimInfo` names is tried first, and its point beats any model
+    /// (0x006CA46C).
     #[test]
     fn the_eyes_are_the_first_eye_hook_the_model_has() {
         let at = |x| Vec3::new(x, 0.0, 1.7);
@@ -3002,8 +3058,9 @@ mod tests {
         );
     }
 
-    /// `ECDynArray::At` (0x00544CB0) with index 0 from `FindCrustHookNode` (0x00547D20): of a hook id the model has more than once,
-    /// the node found is the first in the model's order (0x00544CCB to 0x00544CCD), as the host wrote `crust_nodes`.
+    /// `ECDynArray::At` (0x00544CB0) with index 0 from `FindCrustHookNode` (0x00547D20): of a hook id the model has
+    /// more than once, the node found is the first in the model's order (0x00544CCB to 0x00544CCD), as the host wrote
+    /// `crust_nodes`.
     #[test]
     fn at_0x00544cb0_the_first_node_of_a_hook_id_is_the_one_found() {
         use crate::world::World;
@@ -3021,8 +3078,9 @@ mod tests {
         assert_eq!(eyes_of(&world, creature, Some(&named)), Some(Vec3::new(1.0, 0.0, 0.0)));
     }
 
-    /// `LookAt::GetObjectEyePlacement` (0x006CABF0) asks the object's current model (`CCObject::GetCurrentModel` 0x006958D0)
-    /// whatever its class: a placeable posed with hook 1 has its eyes there, not at its origin; one with no hook has its origin.
+    /// `LookAt::GetObjectEyePlacement` (0x006CABF0) asks the object's current model (`CCObject::GetCurrentModel`
+    /// 0x006958D0) whatever its class: a placeable posed with hook 1 has its eyes there, not at its origin; one with no
+    /// hook has its origin.
     #[test]
     fn at_0x006cabf0_a_placeables_eyes_are_its_models_hook() {
         use crate::world::World;
@@ -3035,8 +3093,8 @@ mod tests {
         assert_eq!(eyes_of(&world, chest, None), Some(Vec3::new(9.0, 9.0, 0.6)));
     }
 
-    /// `ECDynArray::At` (0x00544CB0): an id with no node gives no element (JNC 0x00544CC9), so `FindCrustHookNode` finds nothing
-    /// and the next eye hook is tried; past the end of the model's hooks nothing is read.
+    /// `ECDynArray::At` (0x00544CB0): an id with no node gives no element (JNC 0x00544CC9), so `FindCrustHookNode`
+    /// finds nothing and the next eye hook is tried; past the end of the model's hooks nothing is read.
     #[test]
     fn at_0x00544cb0_a_hook_id_the_model_lacks_finds_no_node() {
         let pose = ModelPose {
@@ -3058,8 +3116,8 @@ mod tests {
         assert_eq!(model_eye_placement(Some(&only_one), None, Some(&named)), None);
     }
 
-    /// `ECDynArray::At` (0x00544CB0): an array never allocated (begin null, JZ 0x00544CB9) gives no element, so a creature with no
-    /// crust nodes has no hook of any id and its eyes are its own place.
+    /// `ECDynArray::At` (0x00544CB0): an array never allocated (begin null, JZ 0x00544CB9) gives no element, so a
+    /// creature with no crust nodes has no hook of any id and its eyes are its own place.
     #[test]
     fn at_0x00544cb0_a_model_with_no_nodes_finds_no_hook() {
         use crate::world::World;
@@ -3077,8 +3135,9 @@ mod tests {
     }
 
     /// The model's rotation is the eyes' orientation and, from hook 5 with the body part off or clipless, the offset is
-    /// `conj(model) * ((hook * s_modelEyeRotation) * conj(head))` (0x006CA5BB to 0x006CA643); from another hook, or with the body
-    /// part running, none. A model with none posed has the object's facing for its orientation, pitch included (0x006CAC3F).
+    /// `conj(model) * ((hook * s_modelEyeRotation) * conj(head))` (0x006CA5BB to 0x006CA643); from another hook, or
+    /// with the body part running, none. A model with none posed has the object's facing for its orientation, pitch
+    /// included (0x006CAC3F).
     #[test]
     fn the_eye_offset_comes_from_hook_five_through_the_models_rotation() {
         let model = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
@@ -3139,8 +3198,8 @@ mod tests {
         assert_eq!(fallback.up, Some(Quat::IDENTITY));
     }
 
-    /// 0x006CA250: the reference is on the left (conj(reference) * aim), a direction under 1 mm is (1, 0, 0) (yaw -90), and a NaN
-    /// angle is held at -90.
+    /// 0x006CA250: the reference is on the left (conj(reference) * aim), a direction under 1 mm is (1, 0, 0) (yaw -90),
+    /// and a NaN angle is held at -90.
     #[test]
     fn the_aim_takes_the_reference_on_the_left_and_the_exes_degenerate_cases() {
         let reference = Quat::from_yaw_pitch_roll(40.0, 25.0, 10.0);
@@ -3175,9 +3234,9 @@ mod tests {
         );
     }
 
-    /// The decision draws a roll of 100 and the time to the next from the shared stream (38, then 7719 from its launch state): a
-    /// roll under 70 looks at the player, the next time is 1500 plus the draw below 2500; the controlled creature has none, and a
-    /// creature glancing at someone else counts nothing.
+    /// The decision draws a roll of 100 and the time to the next from the shared stream (38, then 7719 from its launch
+    /// state): a roll under 70 looks at the player, the next time is 1500 plus the draw below 2500; the controlled
+    /// creature has none, and a creature glancing at someone else counts nothing.
     #[test]
     fn a_glance_is_decided_from_the_shared_stream() {
         let globals = Globals::shipped();
@@ -3208,8 +3267,8 @@ mod tests {
         assert!(g.target.is_none());
     }
 
-    /// The multiplier is drawn as a target is gained (0.75 to 1, the look-at's own stream) or lost (0.4 to 0.6, the shared one),
-    /// and only then; the two streams are not each other's.
+    /// The multiplier is drawn as a target is gained (0.75 to 1, the look-at's own stream) or lost (0.4 to 0.6, the
+    /// shared one), and only then; the two streams are not each other's.
     #[test]
     fn the_multiplier_is_drawn_as_a_target_is_gained_or_lost() {
         let globals = Globals::shipped();
@@ -3286,7 +3345,8 @@ mod tests {
         assert_eq!(rng, before, "no target had, none found: no draw");
     }
 
-    /// LookAt::Update 0x006CAD80: the controlled creature's slot 3 is cleared (0x006CB083) and its countdown left, with no draw.
+    /// LookAt::Update 0x006CAD80: the controlled creature's slot 3 is cleared (0x006CB083) and its countdown left, with
+    /// no draw.
     #[test]
     fn look_at_update_0x006cad80_the_controlled_creature_has_no_glance() {
         let globals = Globals::shipped();
@@ -3304,8 +3364,8 @@ mod tests {
         assert_eq!(rng, before);
     }
 
-    /// LookAt::Update 0x006CAD80: a slot 3 holding someone other than the controlled creature counts nothing and decides nothing
-    /// (0x006CAF34).
+    /// LookAt::Update 0x006CAD80: a slot 3 holding someone other than the controlled creature counts nothing and
+    /// decides nothing (0x006CAF34).
     #[test]
     fn look_at_update_0x006cad80_a_glance_at_someone_else_is_left() {
         let globals = Globals::shipped();
@@ -3319,8 +3379,9 @@ mod tests {
         assert_eq!(rng, before);
     }
 
-    /// LookAt::Update 0x006CAD80: above 0 the countdown drops by the float dt times the double 1000, truncated (0x006CAF44 to
-    /// 0x006CAF54): 0.029 as a float is 0.0289999991..., so 28 ms (a float product would round to 29). No decision, no draw.
+    /// LookAt::Update 0x006CAD80: above 0 the countdown drops by the float dt times the double 1000, truncated
+    /// (0x006CAF44 to 0x006CAF54): 0.029 as a float is 0.0289999991..., so 28 ms (a float product would round to 29).
+    /// No decision, no draw.
     #[test]
     fn look_at_update_0x006cad80_counts_the_glance_down_in_double() {
         let globals = Globals::shipped();
@@ -3341,9 +3402,10 @@ mod tests {
         assert_eq!(rng, before);
     }
 
-    /// LookAt::Update 0x006CAD80: at 0 or below a roll below 100 of the shared stream decides, under trunc(global 2) to look at the
-    /// controlled creature when not looking and under trunc(global 2) >> 1 to go on when looking, else slot 3 is cleared; the next
-    /// countdown is drawn after the roll, below trunc(g1) - trunc(g0), plus trunc(g0) (0x006CAF5F to 0x006CB077).
+    /// LookAt::Update 0x006CAD80: at 0 or below a roll below 100 of the shared stream decides, under trunc(global 2) to
+    /// look at the controlled creature when not looking and under trunc(global 2) >> 1 to go on when looking, else slot
+    /// 3 is cleared; the next countdown is drawn after the roll, below trunc(g1) - trunc(g0), plus trunc(g0)
+    /// (0x006CAF5F to 0x006CB077).
     #[test]
     fn look_at_update_0x006cad80_decides_a_glance_from_two_draws() {
         let globals = Globals {
@@ -3373,8 +3435,9 @@ mod tests {
         assert_eq!(seen, [[true; 2]; 2]);
     }
 
-    /// LookAt::Update 0x006CAD80: the slots are tried in order and a failing one does not stop the search; a candidate at exactly
-    /// its squared limit fails (strictly under, 0x006CB12A), one behind fails, and the next in front and near wins.
+    /// LookAt::Update 0x006CAD80: the slots are tried in order and a failing one does not stop the search; a candidate
+    /// at exactly its squared limit fails (strictly under, 0x006CB12A), one behind fails, and the next in front and
+    /// near wins.
     #[test]
     fn look_at_update_0x006cad80_tries_every_slot_in_order() {
         let eye = Vec3::ZERO;
@@ -3390,8 +3453,9 @@ mod tests {
         assert_eq!(pick(eye, forward, [slots[0], slots[1], None, None], limits), None);
     }
 
-    /// LookAt::Update 0x006CAD80, the tail: an aim with no target that finds one draws g3 + (g4 - g3) * r from the look-at's own
-    /// stream (0x006CB1C3 to 0x006CB252), the shared stream untouched, sets it on the parts, and the target is the aim's.
+    /// LookAt::Update 0x006CAD80, the tail: an aim with no target that finds one draws g3 + (g4 - g3) * r from the
+    /// look-at's own stream (0x006CB1C3 to 0x006CB252), the shared stream untouched, sets it on the parts, and the
+    /// target is the aim's.
     #[test]
     fn look_at_update_0x006cad80_draws_the_look_multiplier_on_gaining_a_target() {
         let globals = Globals::shipped();
@@ -3412,9 +3476,9 @@ mod tests {
         assert!(aim.is_aimed());
     }
 
-    /// LookAt::Update 0x006CAD80, the tail: an aim that had a target and finds none (as every update outside mode 1 does) draws
-    /// g5 + (g6 - g5) * RandomUnitFloat of the shared stream (0x006CB282 to 0x006CB2E7) and sets it on the parts; no change in
-    /// having one draws nothing.
+    /// LookAt::Update 0x006CAD80, the tail: an aim that had a target and finds none (as every update outside mode 1
+    /// does) draws g5 + (g6 - g5) * RandomUnitFloat of the shared stream (0x006CB282 to 0x006CB2E7) and sets it on the
+    /// parts; no change in having one draws nothing.
     #[test]
     fn look_at_update_0x006cad80_draws_the_away_multiplier_on_losing_a_target() {
         let globals = Globals::shipped();
@@ -3445,9 +3509,9 @@ mod tests {
         assert_eq!((rng, parts), before);
     }
 
-    /// LookAt::Update 0x006CAD80, the tail: both multipliers are the float globals and the float unit carried in double (the
-    /// `FSTP double` at 0x006CB229 and 0x006CB2BE) and rounded to a float once (0x006CB247, 0x006CB2DC), draw after draw, each
-    /// from its own stream: gaining draws the look-at's alone, losing the shared one alone.
+    /// LookAt::Update 0x006CAD80, the tail: both multipliers are the float globals and the float unit carried in double
+    /// (the `FSTP double` at 0x006CB229 and 0x006CB2BE) and rounded to a float once (0x006CB247, 0x006CB2DC), draw
+    /// after draw, each from its own stream: gaining draws the look-at's alone, losing the shared one alone.
     #[test]
     fn look_at_update_0x006cad80_carries_the_multiplier_in_double() {
         let globals = Globals {
@@ -3474,8 +3538,8 @@ mod tests {
         }
     }
 
-    /// LookAt::Update 0x006CAD80, the tail: `SetTargetPosition(found, place)` (0x006CB2FC) sets the aim's target, which the automatic
-    /// aim then turns toward, or clears it, the aim then the neutral.
+    /// LookAt::Update 0x006CAD80, the tail: `SetTargetPosition(found, place)` (0x006CB2FC) sets the aim's target, which
+    /// the automatic aim then turns toward, or clears it, the aim then the neutral.
     #[test]
     fn look_at_update_0x006cad80_hands_the_target_to_the_aim() {
         let globals = Globals::shipped();
@@ -3507,8 +3571,8 @@ mod tests {
         }
     }
 
-    /// Lod::IsModelLevelAtMost2OrNull 0x007C4970: a far-LOD creature (level above 2) skips the look-at; no object and a model not made
-    /// run it.
+    /// Lod::IsModelLevelAtMost2OrNull 0x007C4970: a far-LOD creature (level above 2) skips the look-at; no object and a
+    /// model not made run it.
     #[test]
     fn lod_is_model_level_at_most_2_or_null_0x007c4970() {
         assert!(model_level_at_most_2_or_null(None));
@@ -3517,8 +3581,8 @@ mod tests {
         assert!(!model_level_at_most_2_or_null(Some(3)));
     }
 
-    /// `RecomputeTargetRotation` (0x006CA250): a look-at not in automatic mode (+0xDC not 1, 0x006CA25C) aims at the identity
-    /// (`UnitW`, 0x006CA415), whatever its target and neutral.
+    /// `RecomputeTargetRotation` (0x006CA250): a look-at not in automatic mode (+0xDC not 1, 0x006CA25C) aims at the
+    /// identity (`UnitW`, 0x006CA415), whatever its target and neutral.
     #[test]
     fn look_at_recompute_target_rotation_0x006ca250_is_the_identity_out_of_automatic() {
         for mode in [Mode::Off, Mode::Returning] {
@@ -3530,8 +3594,8 @@ mod tests {
         }
     }
 
-    /// `RecomputeTargetRotation` (0x006CA250): an automatic look-at with no target (+0x130 = 0) aims at its neutral (+0x134,
-    /// 0x006CA3D8), as it is, not turned by the reference.
+    /// `RecomputeTargetRotation` (0x006CA250): an automatic look-at with no target (+0x130 = 0) aims at its neutral
+    /// (+0x134, 0x006CA3D8), as it is, not turned by the reference.
     #[test]
     fn look_at_recompute_target_rotation_0x006ca250_is_the_neutral_with_no_target() {
         let mut aim = automatic();
@@ -3548,9 +3612,10 @@ mod tests {
         );
     }
 
-    /// `RecomputeTargetRotation` (0x006CA250): with a target, the direction from the eyes to it as `FromYawPitchRoll(ToAngle,
-    /// Elevation, 0)`, left-multiplied by the conjugate of the reference (`Multiply` 0x004CB640 at 0x006CA2E6, the conjugate
-    /// first) and normalized (0x006CA310), then its yaw and pitch made a turn again.
+    /// `RecomputeTargetRotation` (0x006CA250): with a target, the direction from the eyes to it as
+    /// `FromYawPitchRoll(ToAngle, Elevation, 0)`, left-multiplied by the conjugate of the reference (`Multiply`
+    /// 0x004CB640 at 0x006CA2E6, the conjugate first) and normalized (0x006CA310), then its yaw and pitch made a turn
+    /// again.
     #[test]
     fn look_at_recompute_target_rotation_0x006ca250_takes_the_reference_on_the_left() {
         let reference = Quat::from_yaw_pitch_roll(40.0, 25.0, 10.0);
@@ -3581,8 +3646,8 @@ mod tests {
         );
     }
 
-    /// `RecomputeTargetRotation` (0x006CA250) clears the rebuild byte on every path (+0x144 = 0 at 0x006CA3CB, 0x006CA408,
-    /// 0x006CA43E): with a target, with none, and out of automatic.
+    /// `RecomputeTargetRotation` (0x006CA250) clears the rebuild byte on every path (+0x144 = 0 at 0x006CA3CB,
+    /// 0x006CA408, 0x006CA43E): with a target, with none, and out of automatic.
     #[test]
     fn look_at_recompute_target_rotation_0x006ca250_clears_the_rebuild_flag() {
         for (mode, target) in [
@@ -3599,8 +3664,9 @@ mod tests {
         }
     }
 
-    /// `RecomputeTargetRotation` (0x006CA250): a target behind the eyes gives a yaw past 90 degrees, held to 90 (the floats at
-    /// 0x00B10B8C and 0x00B00618) on the side it lies, and the aim is that held yaw and the pitch with no roll.
+    /// `RecomputeTargetRotation` (0x006CA250): a target behind the eyes gives a yaw past 90 degrees, held to 90 (the
+    /// floats at 0x00B10B8C and 0x00B00618) on the side it lies, and the aim is that held yaw and the pitch with no
+    /// roll.
     #[test]
     fn look_at_recompute_target_rotation_0x006ca250_holds_a_target_behind_to_ninety() {
         for (x, held) in [(-1.0, AIM_LIMIT_DEGREES), (1.0, -AIM_LIMIT_DEGREES)] {
@@ -3622,8 +3688,9 @@ mod tests {
         );
     }
 
-    /// `RecomputeTargetRotation` (0x006CA250): a NaN yaw or pitch is held to -90 (the unordered compare takes the at-or-under
-    /// branch, `TEST AH, 0x41` at 0x006CA340 and 0x006CA368), so a target with a NaN aims at yaw -90 and pitch -90.
+    /// `RecomputeTargetRotation` (0x006CA250): a NaN yaw or pitch is held to -90 (the unordered compare takes the
+    /// at-or-under branch, `TEST AH, 0x41` at 0x006CA340 and 0x006CA368), so a target with a NaN aims at yaw -90 and
+    /// pitch -90.
     #[test]
     fn look_at_recompute_target_rotation_0x006ca250_holds_a_nan_to_minus_ninety() {
         assert_eq!(clamp_degrees(f32::NAN), -AIM_LIMIT_DEGREES);
@@ -3639,7 +3706,8 @@ mod tests {
         );
     }
 
-    /// LookAt::RecomputeTargetRotation 0x006CA250: the yaw and pitch are held to [-90, 90] degrees, a NaN being -90 (0x006CA343).
+    /// LookAt::RecomputeTargetRotation 0x006CA250: the yaw and pitch are held to [-90, 90] degrees, a NaN being -90
+    /// (0x006CA343).
     #[test]
     fn look_at_recompute_target_rotation_0x006ca250_holds_the_angles_to_ninety() {
         assert_eq!(clamp_degrees(f32::NAN), -90.0);
@@ -3689,8 +3757,9 @@ mod tests {
         p.turn.conjugate() * ((p.hooks[0].2 * model_eye_rotation()) * parts.head.current().conjugate())
     }
 
-    /// LookAt::GetModelEyePlacementThiscall 0x006CAAD0: the look-at it is called on (ECX, pushed at 0x006CAAE9) is the config the
-    /// offset reads: with its body on and with clips, hook 5 gives no turn; with the body off, the turned offset.
+    /// LookAt::GetModelEyePlacementThiscall 0x006CAAD0: the look-at it is called on (ECX, pushed at 0x006CAAE9) is the
+    /// config the offset reads: with its body on and with clips, hook 5 gives no turn; with the body off, the turned
+    /// offset.
     #[test]
     fn look_at_get_model_eye_placement_thiscall_0x006caad0_the_look_at_is_the_config() {
         let p = eye_pose(5);
@@ -3706,8 +3775,8 @@ mod tests {
         assert_ne!(up(&off), Some(Quat::IDENTITY));
     }
 
-    /// LookAt::GetModelEyePlacementThiscall 0x006CAAD0: its answer is GetModelEyePlacement's for the same arguments (0x006CAAEA), as
-    /// GetObjectEyePlacement (0x006CABF0) takes it where the model gives one.
+    /// LookAt::GetModelEyePlacementThiscall 0x006CAAD0: its answer is GetModelEyePlacement's for the same arguments
+    /// (0x006CAAEA), as GetObjectEyePlacement (0x006CABF0) takes it where the model gives one.
     #[test]
     fn look_at_get_model_eye_placement_thiscall_0x006caad0_answers_what_the_model_gives() {
         let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
@@ -3760,8 +3829,8 @@ mod tests {
         );
     }
 
-    /// LookAt::GetModelEyePlacement 0x006CA450: hook 5 named by `aimInfo` leaves the flag clear (0x006CA493, 0x006CA4AC), so its
-    /// offset is no turn; found in the fallback, it is turned.
+    /// LookAt::GetModelEyePlacement 0x006CA450: hook 5 named by `aimInfo` leaves the flag clear (0x006CA493,
+    /// 0x006CA4AC), so its offset is no turn; found in the fallback, it is turned.
     #[test]
     fn look_at_get_model_eye_placement_0x006ca450_hook_5_named_gives_no_offset() {
         let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
@@ -3797,8 +3866,9 @@ mod tests {
         (Vec3::new(-4.0, 7.0, 0.5), Quat::from_yaw_pitch_roll(45.0, 15.0, -10.0))
     }
 
-    /// Actor::GetModelPlacement 0x007D07A0: a model with an eye hook gives the whole placement (GetModelEyePlacement 0x006CA450
-    /// true, the JNZ at 0x007D07E3 jumps past the GetPosition and GetOrientation calls to the return at 0x007D0846).
+    /// Actor::GetModelPlacement 0x007D07A0: a model with an eye hook gives the whole placement (GetModelEyePlacement
+    /// 0x006CA450 true, the JNZ at 0x007D07E3 jumps past the GetPosition and GetOrientation calls to the return at
+    /// 0x007D0846).
     #[test]
     fn actor_get_model_placement_0x007d07a0_a_model_with_an_eye_hook_gives_it_all() {
         let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
@@ -3812,8 +3882,8 @@ mod tests {
         }
     }
 
-    /// Actor::GetModelPlacement 0x007D07A0: the model is asked with no aim (aimInfo 0, the PUSH at 0x007D07C6), so the hooks
-    /// are tried 5, then 6, then 1.
+    /// Actor::GetModelPlacement 0x007D07A0: the model is asked with no aim (aimInfo 0, the PUSH at 0x007D07C6), so the
+    /// hooks are tried 5, then 6, then 1.
     #[test]
     fn actor_get_model_placement_0x007d07a0_asks_the_hooks_with_no_aim() {
         let (place, turn) = actor_at();
@@ -3862,9 +3932,9 @@ mod tests {
         assert_eq!(six.up, Some(Quat::IDENTITY));
     }
 
-    /// Actor::GetModelPlacement 0x007D07A0: asked the place alone, as ActionHeadtracking::Update asks of the actor looked at (the
-    /// call at 0x007D0E13, rotation and third null), it gives the same place: the model's eye hook, else the actor's own
-    /// position (0x007D07F3), whatever the look-at's parts and the actor's orientation.
+    /// Actor::GetModelPlacement 0x007D07A0: asked the place alone, as ActionHeadtracking::Update asks of the actor
+    /// looked at (the call at 0x007D0E13, rotation and third null), it gives the same place: the model's eye hook, else
+    /// the actor's own position (0x007D07F3), whatever the look-at's parts and the actor's orientation.
     #[test]
     fn actor_get_model_placement_0x007d07a0_the_place_alone_is_the_same_place() {
         let (place, turn) = actor_at();
@@ -3886,8 +3956,8 @@ mod tests {
         );
     }
 
-    /// LookAt::GetModelEyePlacement 0x006CA450: the offset is no turn only where the body part is on in the set in use (+0xA, or
-    /// +0xD while +0xE is set) and has its clips (+0xB4) (0x006CA57E to 0x006CA597).
+    /// LookAt::GetModelEyePlacement 0x006CA450: the offset is no turn only where the body part is on in the set in use
+    /// (+0xA, or +0xD while +0xE is set) and has its clips (+0xB4) (0x006CA57E to 0x006CA597).
     #[test]
     fn look_at_get_model_eye_placement_0x006ca450_a_body_on_with_clips_gives_no_offset() {
         let p = eye_pose(5);
@@ -3925,8 +3995,8 @@ mod tests {
             .all(|(p, q)| (p - q).abs() < 1e-5)
     }
 
-    /// LookAt::GetObjectEyePlacement 0x006CABF0: where the model gives a placement (the JNZ at 0x006CAC26), that is the answer, and
-    /// none of the object's own place, facing or the identity up is used.
+    /// LookAt::GetObjectEyePlacement 0x006CABF0: where the model gives a placement (the JNZ at 0x006CAC26), that is the
+    /// answer, and none of the object's own place, facing or the identity up is used.
     #[test]
     fn look_at_get_object_eye_placement_0x006cabf0_takes_the_models_placement() {
         let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
@@ -3943,8 +4013,9 @@ mod tests {
         assert_eq!(eyes.up, Some(Quat::IDENTITY), "hook 6: no turn");
     }
 
-    /// LookAt::GetObjectEyePlacement 0x006CABF0: an aim point answers first through the model call (GetModelEyePlacement 0x006CA450,
-    /// 0x006CA46C), with or without a model: the position is the point, the rotation and up not written.
+    /// LookAt::GetObjectEyePlacement 0x006CABF0: an aim point answers first through the model call
+    /// (GetModelEyePlacement 0x006CA450, 0x006CA46C), with or without a model: the position is the point, the rotation
+    /// and up not written.
     #[test]
     fn look_at_get_object_eye_placement_0x006cabf0_answers_an_aim_point_first() {
         let point = Vec3::new(7.0, 8.0, 9.0);
@@ -3966,8 +4037,8 @@ mod tests {
         }
     }
 
-    /// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement (no model, or one with none of hooks 5, 6 and 1, the aim's
-    /// own hook missing too) the position is the object's place (+0x120, 0x006CAC33).
+    /// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement (no model, or one with none of hooks 5, 6 and
+    /// 1, the aim's own hook missing too) the position is the object's place (+0x120, 0x006CAC33).
     #[test]
     fn look_at_get_object_eye_placement_0x006cabf0_falls_back_to_the_objects_place() {
         let place = Vec3::new(40.0, 50.0, 60.0);
@@ -3978,8 +4049,9 @@ mod tests {
         }
     }
 
-    /// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement the rotation is `FromYawPitchRoll(ToAngle(facing),
-    /// Elevation(facing), 0)` (0x006CAC41 to 0x006CAC9F): +y no turn, -x a yaw of 90 degrees, +y raised by 45 degrees a pitch of 45.
+    /// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement the rotation is
+    /// `FromYawPitchRoll(ToAngle(facing), Elevation(facing), 0)` (0x006CAC41 to 0x006CAC9F): +y no turn, -x a yaw of 90
+    /// degrees, +y raised by 45 degrees a pitch of 45.
     #[test]
     fn look_at_get_object_eye_placement_0x006cabf0_turns_by_the_facing() {
         let rotation = |facing: Vec3| {
@@ -4002,8 +4074,8 @@ mod tests {
         ));
     }
 
-    /// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement the up is `Vector4f::UnitW` (0x006CACA6), the identity, even
-    /// where the head is turned (the model's hook-5 offset is not taken).
+    /// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement the up is `Vector4f::UnitW` (0x006CACA6), the
+    /// identity, even where the head is turned (the model's hook-5 offset is not taken).
     #[test]
     fn look_at_get_object_eye_placement_0x006cabf0_has_no_turn_without_a_model_placement() {
         let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
@@ -4093,8 +4165,8 @@ mod tests {
         );
     }
 
-    /// LookAt::FillAttackTargetSlot 0x006CACD0: a front projectile with a target puts that target in the slot (0x006CAD20), over the
-    /// combat target, and its hook (+0x4A8) in the aim info (0x006CAD18), with no point.
+    /// LookAt::FillAttackTargetSlot 0x006CACD0: a front projectile with a target puts that target in the slot
+    /// (0x006CAD20), over the combat target, and its hook (+0x4A8) in the aim info (0x006CAD18), with no point.
     #[test]
     fn look_at_fill_attack_target_slot_0x006cacd0_takes_a_shots_target_and_hook() {
         let (mut world, archer, _foe) = archer_with_foe();
@@ -4109,7 +4181,8 @@ mod tests {
         );
     }
 
-    /// LookAt::FillAttackTargetSlot 0x006CACD0: only -1 is tested (0x006CAD05), so a target id that is in no world fills the slot.
+    /// LookAt::FillAttackTargetSlot 0x006CACD0: only -1 is tested (0x006CAD05), so a target id that is in no world
+    /// fills the slot.
     #[test]
     fn look_at_fill_attack_target_slot_0x006cacd0_keeps_a_target_gone_from_the_world() {
         let (mut world, archer, _foe) = archer_with_foe();
@@ -4120,8 +4193,9 @@ mod tests {
         assert_eq!(filled.aim.hook, 5);
     }
 
-    /// LookAt::FillAttackTargetSlot 0x006CACD0: a front projectile with no target puts its destination (+0x4E0) in the aim info's point
-    /// and the creature's own id in the slot (0x006CAD63); the hook stays the caller's 0, whatever the projectile's.
+    /// LookAt::FillAttackTargetSlot 0x006CACD0: a front projectile with no target puts its destination (+0x4E0) in the
+    /// aim info's point and the creature's own id in the slot (0x006CAD63); the hook stays the caller's 0, whatever the
+    /// projectile's.
     #[test]
     fn look_at_fill_attack_target_slot_0x006cacd0_aims_a_targetless_shot_at_its_point() {
         let (mut world, archer, _foe) = archer_with_foe();
@@ -4139,9 +4213,10 @@ mod tests {
         );
     }
 
-    /// LookAt::Update 0x006CAD80: every candidate's eyes are asked with the aim info `FillAttackTargetSlot` filled (0x006CB0A5, the
-    /// `GetObjectEyePlacement` at 0x006CB116): a shot with no target makes slot 0 the creature itself, whose eyes are then the
-    /// shot's point, and every other candidate's too; with no point a candidate's eyes are its own.
+    /// LookAt::Update 0x006CAD80: every candidate's eyes are asked with the aim info `FillAttackTargetSlot` filled
+    /// (0x006CB0A5, the `GetObjectEyePlacement` at 0x006CB116): a shot with no target makes slot 0 the creature itself,
+    /// whose eyes are then the shot's point, and every other candidate's too; with no point a candidate's eyes are its
+    /// own.
     #[test]
     fn look_at_update_0x006cad80_asks_every_candidates_eyes_with_the_aim_info() {
         let (mut world, archer, foe) = archer_with_foe();
@@ -4157,8 +4232,8 @@ mod tests {
         assert_eq!(eyes_of(&world, foe, Some(&filled.aim)), Some(point));
     }
 
-    /// LookAt::FillAttackTargetSlot 0x006CACD0: only the queue's front decides (`std::list::front`, 0x006CACEC): a second shot loaded
-    /// after it is not looked at.
+    /// LookAt::FillAttackTargetSlot 0x006CACD0: only the queue's front decides (`std::list::front`, 0x006CACEC): a
+    /// second shot loaded after it is not looked at.
     #[test]
     fn look_at_fill_attack_target_slot_0x006cacd0_reads_the_front_shot_alone() {
         let (mut world, archer, _foe) = archer_with_foe();
@@ -4178,8 +4253,8 @@ mod tests {
         );
     }
 
-    /// LookAt::Update 0x006CAD80: the forward the candidates are tested against is (0, 1, 0) turned by orientation * eye offset; a kept
-    /// offset is none there.
+    /// LookAt::Update 0x006CAD80: the forward the candidates are tested against is (0, 1, 0) turned by orientation *
+    /// eye offset; a kept offset is none there.
     #[test]
     fn look_at_update_0x006cad80_forwards_orientation_times_offset() {
         let mut aim = Aim::default();
@@ -4256,8 +4331,8 @@ mod tests {
         let mut automatic = automatic();
         automatic.finish_apply(Quat::IDENTITY);
         assert_eq!(automatic.mode, Mode::Automatic);
-        // The tail tests what the parts left (x under 0.0001, w within 0.9999 and 1.0001, 0x006CAA75 and 0x006CAA8D), not the aim:
-        // a returning look-at whose parts are still turned goes on.
+        // The tail tests what the parts left (x under 0.0001, w within 0.9999 and 1.0001, 0x006CAA75 and 0x006CAA8D),
+        // not the aim: a returning look-at whose parts are still turned goes on.
         let mut returning = returning_aim();
         // A turn of 80 degrees, which the parts do not make in 0.01 s, so a rest is left.
         let turned = Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 0.0, 0.0);
@@ -4286,8 +4361,8 @@ mod tests {
         assert_eq!(parts, parts_before);
     }
 
-    /// LookAt::Enable 0x006CAB00: off or returning, the mode becomes 1 and the aim is rebuilt as automatic mode makes it (0x006CAB18,
-    /// 0x006CAB1E, then Apply's recompute): with no target, the neutral.
+    /// LookAt::Enable 0x006CAB00: off or returning, the mode becomes 1 and the aim is rebuilt as automatic mode makes
+    /// it (0x006CAB18, 0x006CAB1E, then Apply's recompute): with no target, the neutral.
     #[test]
     fn look_at_enable_0x006cab00_turns_off_and_returning_to_automatic() {
         for mode in [Mode::Off, Mode::Returning] {
@@ -4304,8 +4379,8 @@ mod tests {
         }
     }
 
-    /// LookAt::Enable 0x006CAB00: its Apply has a dt of 0 and no forced write (0x006CAB10 to 0x006CAB24): a part turned away from
-    /// the new aim does not move, and its clips are not written again.
+    /// LookAt::Enable 0x006CAB00: its Apply has a dt of 0 and no forced write (0x006CAB10 to 0x006CAB24): a part turned
+    /// away from the new aim does not move, and its clips are not written again.
     #[test]
     fn look_at_enable_0x006cab00_applies_with_no_time() {
         let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
@@ -4318,8 +4393,9 @@ mod tests {
         assert_eq!(parts.head.pose(), pose);
     }
 
-    /// LookAt::Enable 0x006CAB00: the three turn timers go to -1.0 after its Apply (0x006CAB29 to 0x006CAB35): a speed raised by a far
-    /// target is forgotten, so a near target is then turned toward at the slow speed. Without the Enable the raised speed is kept.
+    /// LookAt::Enable 0x006CAB00: the three turn timers go to -1.0 after its Apply (0x006CAB29 to 0x006CAB35): a speed
+    /// raised by a far target is forgotten, so a near target is then turned toward at the slow speed. Without the
+    /// Enable the raised speed is kept.
     #[test]
     fn look_at_enable_0x006cab00_forgets_the_parts_turn_speeds() {
         let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
@@ -4345,8 +4421,8 @@ mod tests {
         parts
     }
 
-    /// LookAt::Apply 0x006CA990: a dirty aim is rebuilt before the parts are applied (0x006CA9B0 to 0x006CA9B9); a clean one keeps
-    /// the rotation it holds.
+    /// LookAt::Apply 0x006CA990: a dirty aim is rebuilt before the parts are applied (0x006CA9B0 to 0x006CA9B9); a
+    /// clean one keeps the rotation it holds.
     #[test]
     fn look_at_apply_0x006ca990_rebuilds_a_dirty_aim_only() {
         let mut aim = automatic();
@@ -4361,8 +4437,8 @@ mod tests {
         assert_ne!(aim.recompute_target_rotation(), first);
     }
 
-    /// LookAt::Apply 0x006CA990: the body (0x006CAA19), then the head (0x006CAA37), then the eyes (0x006CAA54), each handed the
-    /// running quaternion the one before updated: the target times the conjugate of where that part now is.
+    /// LookAt::Apply 0x006CA990: the body (0x006CAA19), then the head (0x006CAA37), then the eyes (0x006CAA54), each
+    /// handed the running quaternion the one before updated: the target times the conjugate of where that part now is.
     #[test]
     fn look_at_apply_0x006ca990_runs_body_head_eyes_each_on_what_the_last_left() {
         let target = Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 20.0, 0.0);
@@ -4379,8 +4455,8 @@ mod tests {
         assert_ne!(parts.body.current(), Quat::IDENTITY);
     }
 
-    /// LookAt::Apply 0x006CA990: the parts' switches are the set at +0xB while a shot is loaded (+0xE), else the set at +8; eyes, head,
-    /// body in that order of bytes (0x006CA9C5 to 0x006CA9CE).
+    /// LookAt::Apply 0x006CA990: the parts' switches are the set at +0xB while a shot is loaded (+0xE), else the set at
+    /// +8; eyes, head, body in that order of bytes (0x006CA9C5 to 0x006CA9CE).
     #[test]
     fn look_at_apply_0x006ca990_reads_the_loaded_set_while_a_shot_is_loaded() {
         let target = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
@@ -4398,13 +4474,13 @@ mod tests {
         assert_eq!(parts.eyes.current(), Quat::IDENTITY);
     }
 
-    /// LookAt::Apply 0x006CA990 through ApplyPart 0x006CA150: a part that is off goes back to neutral; one off and at neutral hands
-    /// the target on untouched.
+    /// LookAt::Apply 0x006CA990 through ApplyPart 0x006CA150: a part that is off goes back to neutral; one off and at
+    /// neutral hands the target on untouched.
     #[test]
     fn look_at_apply_0x006ca990_sends_a_part_that_is_off_to_neutral() {
         let target = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
-        // The body off, so the head is the first part on and takes the turn (a body that is on takes it first and leaves the
-        // head none).
+        // The body off, so the head is the first part on and takes the turn (a body that is on takes it first and
+        // leaves the head none).
         let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
         parts.switches.primary = [true, true, false];
         parts.apply(target, LONG_FRAME);
@@ -4446,9 +4522,9 @@ mod tests {
         }
     }
 
-    /// PartLookAtController::StartClips 0x007F5A20: the part has clips where the creature has its centre clip (HasAnimationById of
-    /// the settings' first row alone, 0x007F5A9C, the byte stored at 0x007F5AA5), and the sweep is from that clip's length
-    /// (GetNodeLengthById of the same row, 0x007F5AC8).
+    /// PartLookAtController::StartClips 0x007F5A20: the part has clips where the creature has its centre clip
+    /// (HasAnimationById of the settings' first row alone, 0x007F5A9C, the byte stored at 0x007F5AA5), and the sweep is
+    /// from that clip's length (GetNodeLengthById of the same row, 0x007F5AC8).
     #[test]
     fn start_clips_0x007f5a20_the_centre_clip_decides() {
         let cfg = PartConfig::shipped()[HEAD];
@@ -4466,8 +4542,8 @@ mod tests {
         );
     }
 
-    /// PartLookAtController::StartClips 0x007F5A20: the sweep is the centre clip's whole milliseconds (truncated) times 0.001
-    /// (0x00AE7118), less the frame (0x00B231B8), stored as a float once (0x007F5AEE).
+    /// PartLookAtController::StartClips 0x007F5A20: the sweep is the centre clip's whole milliseconds (truncated) times
+    /// 0.001 (0x00AE7118), less the frame (0x00B231B8), stored as a float once (0x007F5AEE).
     #[test]
     fn start_clips_0x007f5a20_the_sweep_is_whole_milliseconds_less_a_frame() {
         // 2.0009 s is 2000 ms: the part of a millisecond is dropped.
@@ -4492,8 +4568,8 @@ mod tests {
         );
     }
 
-    /// PartLookAtController::StartClips 0x007F5A20: one Update of dt 0 toward the part's own quaternion, the write forced
-    /// (0x007F5B75): a pose held back by the threshold is written where the part is, and the part does not move.
+    /// PartLookAtController::StartClips 0x007F5A20: one Update of dt 0 toward the part's own quaternion, the write
+    /// forced (0x007F5B75): a pose held back by the threshold is written where the part is, and the part does not move.
     #[test]
     fn start_clips_0x007f5a20_writes_the_pose_where_the_part_stands() {
         let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
@@ -4508,8 +4584,8 @@ mod tests {
         assert!((after_yaw - yaw).abs() < 1e-6 && (after_pitch - pitch).abs() < 1e-6);
     }
 
-    /// PartLookAtController::StartClips 0x007F5A20: a part without its centre clip is not updated (the JZ at 0x007F5AB9): nothing
-    /// is written and it stays at the identity.
+    /// PartLookAtController::StartClips 0x007F5A20: a part without its centre clip is not updated (the JZ at
+    /// 0x007F5AB9): nothing is written and it stays at the identity.
     #[test]
     fn start_clips_0x007f5a20_a_part_without_clips_is_left() {
         let mut c = Controller::new(PartConfig::shipped()[HEAD], None);
@@ -4518,9 +4594,9 @@ mod tests {
         assert_eq!(c.current(), Quat::IDENTITY);
     }
 
-    /// PartLookAtController::StartClips 0x007F5A20 from the constructor (0x007F5BC0): from the identity and an all-zero pose, a
-    /// new part with clips is written at the centre, weights 1, 0, 0 and the time mid-sweep. LookAt::StartPartClips (0x006C9EF0)
-    /// starts all three parts.
+    /// PartLookAtController::StartClips 0x007F5A20 from the constructor (0x007F5BC0): from the identity and an all-zero
+    /// pose, a new part with clips is written at the centre, weights 1, 0, 0 and the time mid-sweep.
+    /// LookAt::StartPartClips (0x006C9EF0) starts all three parts.
     #[test]
     fn start_clips_0x007f5a20_a_new_part_is_written_at_the_centre() {
         let cfg = PartConfig::shipped();
@@ -4544,9 +4620,9 @@ mod tests {
         }
     }
 
-    /// PartLookAtController::PartLookAtController 0x007F5BC0: the speeds are the settings' own (+0x24 and +0x28 copied at
-    /// 0x007F5C15 to 0x007F5C1E, the multiplier at +8 1.0): a far target is turned toward at the most speed, a near one at the
-    /// least, as a part given a multiplier of 1 turns.
+    /// PartLookAtController::PartLookAtController 0x007F5BC0: the speeds are the settings' own (+0x24 and +0x28 copied
+    /// at 0x007F5C15 to 0x007F5C1E, the multiplier at +8 1.0): a far target is turned toward at the most speed, a near
+    /// one at the least, as a part given a multiplier of 1 turns.
     #[test]
     fn part_look_at_controller_0x007f5bc0_turns_at_the_settings_speeds() {
         let cfg = speed_config(10.0, 100.0);
@@ -4568,8 +4644,8 @@ mod tests {
         }
     }
 
-    /// PartLookAtController::PartLookAtController 0x007F5BC0: the turn speed starts at -1 (0x007F5C21), no turn begun, so the
-    /// first update's speed is the one its angle calls for, even the least.
+    /// PartLookAtController::PartLookAtController 0x007F5BC0: the turn speed starts at -1 (0x007F5C21), no turn begun,
+    /// so the first update's speed is the one its angle calls for, even the least.
     #[test]
     fn part_look_at_controller_0x007f5bc0_no_turn_is_begun() {
         let mut c = Controller::new(speed_config(10.0, 100.0), Some(6.0));
@@ -4599,16 +4675,17 @@ mod tests {
                 }
             }
         }
-        // PartLookAtController::PartLookAtController 0x007F5BC0 with no centre clip (StartClips' JZ at 0x007F5AB9): nothing
-        // is written, the pose stays all 0 (+0x34 to +0x40, 0x007F5C09 to 0x007F5C12) for every part of a look-at made so.
+        // PartLookAtController::PartLookAtController 0x007F5BC0 with no centre clip (StartClips' JZ at 0x007F5AB9):
+        // nothing is written, the pose stays all 0 (+0x34 to +0x40, 0x007F5C09 to 0x007F5C12) for every part of a
+        // look-at made so.
         let parts = Parts::new(PartConfig::shipped(), [None; 3]);
         for part in [&parts.eyes, &parts.head, &parts.body] {
             assert_eq!(part.pose(), Pose::default());
         }
     }
 
-    /// Fixture: a row with the range and limits of 90 degrees every way, the given speeds (degrees a second), a slow angle of
-    /// 10 degrees and a fast one of 25.
+    /// Fixture: a row with the range and limits of 90 degrees every way, the given speeds (degrees a second), a slow
+    /// angle of 10 degrees and a fast one of 25.
     fn raw_row_of(min_speed: f32, max_speed: f32) -> RawRow {
         RawRow {
             rows: [1, 2, 3],
@@ -4625,7 +4702,8 @@ mod tests {
         }
     }
 
-    /// Fixture: a part's settings with a yaw range from `min_yaw` to `max_yaw` degrees and 10 degrees a second at either speed.
+    /// Fixture: a part's settings with a yaw range from `min_yaw` to `max_yaw` degrees and 10 degrees a second at
+    /// either speed.
     fn yaw_range_config(min_yaw: f32, max_yaw: f32) -> PartConfig {
         PartConfig::from_row(RawRow {
             min_yaw,
@@ -4634,8 +4712,8 @@ mod tests {
         })
     }
 
-    /// PartLookAtController::Update 0x007F53E0: a part without its clips (+0x1C clear, 0x007F53F4) is put at the identity
-    /// (UnitW, 0x007F53F6) and nothing else is done: no turn, no pose written.
+    /// PartLookAtController::Update 0x007F53E0: a part without its clips (+0x1C clear, 0x007F53F4) is put at the
+    /// identity (UnitW, 0x007F53F6) and nothing else is done: no turn, no pose written.
     #[test]
     fn part_look_at_controller_update_0x007f53e0_a_part_without_clips_stays_at_the_identity() {
         let mut c = Controller::new(PartConfig::shipped()[HEAD], None);
@@ -4647,9 +4725,9 @@ mod tests {
         }
     }
 
-    /// PartLookAtController::Update 0x007F53E0: the target's limit is a * MaxAllowedYaw + (1 - a) * MaxAllowedPitch, a being |z|
-    /// of the turn's axis (0x007F5456 to 0x007F54E9). A target past it (|w| below cos(limit / 2), 0x007F5528) is cut to that
-    /// angle about its own axis with no roll; one inside is kept as it is.
+    /// PartLookAtController::Update 0x007F53E0: the target's limit is a * MaxAllowedYaw + (1 - a) * MaxAllowedPitch, a
+    /// being |z| of the turn's axis (0x007F5456 to 0x007F54E9). A target past it (|w| below cos(limit / 2), 0x007F5528)
+    /// is cut to that angle about its own axis with no roll; one inside is kept as it is.
     #[test]
     fn part_look_at_controller_update_0x007f53e0_a_target_past_the_limit_is_cut_to_it() {
         // 45 degrees allowed about the vertical, 10 about a horizontal axis.
@@ -4685,8 +4763,8 @@ mod tests {
     }
 
     /// PartLookAtController::Update 0x007F53E0: the speed is min + (max - min) * f, f being 1 - (|dot| - cos_fast) /
-    /// (cos_slow - cos_fast) held to 0..1 (0x007F55BA to 0x007F5606): the least speed nearer than the slow angle, the most
-    /// beyond the fast one, between them in between.
+    /// (cos_slow - cos_fast) held to 0..1 (0x007F55BA to 0x007F5606): the least speed nearer than the slow angle, the
+    /// most beyond the fast one, between them in between.
     #[test]
     fn part_look_at_controller_update_0x007f53e0_the_speed_blends_between_the_slow_and_fast_angles() {
         let cfg = speed_config(10.0, 100.0);
@@ -4709,8 +4787,9 @@ mod tests {
         assert!((between - (10.0 + 90.0 * f) * 0.1).abs() < 0.01, "{between} {f}");
     }
 
-    /// PartLookAtController::Update 0x007F53E0: the speed is kept where the new one is below it (0x007F5611). A turn begun
-    /// fast goes on at that speed though little is left, while a part that begins the same small turn goes at its slow speed.
+    /// PartLookAtController::Update 0x007F53E0: the speed is kept where the new one is below it (0x007F5611). A turn
+    /// begun fast goes on at that speed though little is left, while a part that begins the same small turn goes at its
+    /// slow speed.
     #[test]
     fn part_look_at_controller_update_0x007f53e0_the_speed_only_rises_while_a_turn_lasts() {
         let cfg = speed_config(10.0, 100.0);
@@ -4737,9 +4816,9 @@ mod tests {
         );
     }
 
-    /// PartLookAtController::Update 0x007F53E0: the part snaps to the target where the step is over a right angle (0x007F5637)
-    /// or cos(step / 2) <= |dot| (0x007F5667), and the speed goes back to -1 (0x007F5726): the next turn begins from its own
-    /// speed.
+    /// PartLookAtController::Update 0x007F53E0: the part snaps to the target where the step is over a right angle
+    /// (0x007F5637) or cos(step / 2) <= |dot| (0x007F5667), and the speed goes back to -1 (0x007F5726): the next turn
+    /// begins from its own speed.
     #[test]
     fn part_look_at_controller_update_0x007f53e0_a_step_reaching_the_target_snaps_and_forgets_the_speed() {
         // Two whole turns in one step: cos(step / 2) is 1, above any dot, so the right angle alone snaps it.
@@ -4755,9 +4834,9 @@ mod tests {
         assert!((yaw_degrees(&c) - 21.0).abs() < 0.01, "{}", yaw_degrees(&c));
     }
 
-    /// PartLookAtController::Update 0x007F53E0 (0x007F5637): the snap compares the float step with the qword at 0x00AFFE90,
-    /// 0x3FF921FB60000000, the float pi/2 widened: a step of exactly the float pi/2 is not over it and turns; the next float
-    /// snaps.
+    /// PartLookAtController::Update 0x007F53E0 (0x007F5637): the snap compares the float step with the qword at
+    /// 0x00AFFE90, 0x3FF921FB60000000, the float pi/2 widened: a step of exactly the float pi/2 is not over it and
+    /// turns; the next float snaps.
     #[test]
     fn part_look_at_controller_update_0x007f53e0_the_snap_step_is_the_float_right_angle() {
         assert_eq!(SNAP_STEP.to_bits(), 0x3FF9_21FB_6000_0000);
@@ -4770,8 +4849,9 @@ mod tests {
         assert!(f64::from(f32::from_bits(right.to_bits() + 1)) > SNAP_STEP);
     }
 
-    /// PartLookAtController::Update 0x007F53E0: a step short of the target turns by speed x dt about the cross of the two forward
-    /// axes (0x007F5674 to 0x007F5706): from neutral, a yaw target turns the yaw alone, a pitch target the pitch alone.
+    /// PartLookAtController::Update 0x007F53E0: a step short of the target turns by speed x dt about the cross of the
+    /// two forward axes (0x007F5674 to 0x007F5706): from neutral, a yaw target turns the yaw alone, a pitch target the
+    /// pitch alone.
     #[test]
     fn part_look_at_controller_update_0x007f53e0_a_short_step_turns_toward_the_target() {
         let cfg = speed_config(10.0, 10.0);
@@ -4794,8 +4874,9 @@ mod tests {
         );
     }
 
-    /// PartLookAtController::Update 0x007F53E0: the yaw and the pitch are held to their ranges, the least first and then the
-    /// most (0x007F5755 to 0x007F57EB), so a range upside down puts the part at its upper end, whatever the target.
+    /// PartLookAtController::Update 0x007F53E0: the yaw and the pitch are held to their ranges, the least first and
+    /// then the most (0x007F5755 to 0x007F57EB), so a range upside down puts the part at its upper end, whatever the
+    /// target.
     #[test]
     fn part_look_at_controller_update_0x007f53e0_the_upper_end_wins_an_upside_down_range() {
         let mut inside = Controller::new(yaw_range_config(-20.0, 20.0), Some(6.0));
@@ -4822,8 +4903,8 @@ mod tests {
         );
     }
 
-    /// PartLookAtController::Update 0x007F53E0: up is pitch / max_pitch above 0, down pitch / min_pitch at or below it, and the
-    /// centre 1 less the one set (0x007F5841 to 0x007F5879).
+    /// PartLookAtController::Update 0x007F53E0: up is pitch / max_pitch above 0, down pitch / min_pitch at or below it,
+    /// and the centre 1 less the one set (0x007F5841 to 0x007F5879).
     #[test]
     fn part_look_at_controller_update_0x007f53e0_the_weights_are_the_pitch_over_its_end() {
         let cfg = speed_config(10.0, 10.0);
@@ -4847,9 +4928,9 @@ mod tests {
         assert_eq!((centre, up), (1.0 - down, 0.0));
     }
 
-    /// PartLookAtController::Update 0x007F53E0: the clips' time is NormalizedToClipTime (0x007F53C0) of the yaw's place in its
-    /// range, (yaw - min) / (max - min) (0x007F587D to 0x007F5897): the middle of the range is the sweep's half, three quarters
-    /// of the way up it three quarters of the sweep, the ends its start and its end.
+    /// PartLookAtController::Update 0x007F53E0: the clips' time is NormalizedToClipTime (0x007F53C0) of the yaw's place
+    /// in its range, (yaw - min) / (max - min) (0x007F587D to 0x007F5897): the middle of the range is the sweep's half,
+    /// three quarters of the way up it three quarters of the sweep, the ends its start and its end.
     #[test]
     fn part_look_at_controller_update_0x007f53e0_the_time_is_the_yaws_place_in_its_range() {
         let cfg = speed_config(10.0, 10.0);
@@ -4867,9 +4948,9 @@ mod tests {
         assert!(near(at(90.0), normalized_to_clip_time(sweep, 1.0)), "{}", at(90.0));
     }
 
-    /// PartLookAtController::Update 0x007F53E0: without the force, the pose is kept where the three weights and the time have
-    /// each changed by less than the double 0.0001 at 0x00B10B98 (0x007F58B2 to 0x007F593C); one of them changing by that or
-    /// more writes all four.
+    /// PartLookAtController::Update 0x007F53E0: without the force, the pose is kept where the three weights and the
+    /// time have each changed by less than the double 0.0001 at 0x00B10B98 (0x007F58B2 to 0x007F593C); one of them
+    /// changing by that or more writes all four.
     #[test]
     fn part_look_at_controller_update_0x007f53e0_the_pose_is_written_when_any_of_it_moved_by_the_threshold() {
         // The changes are compared with the double, which the float nearest it lies under.
@@ -4884,7 +4965,8 @@ mod tests {
             Quat::from_yaw_pitch(0.001f32.to_radians(), 0.001f32.to_radians()),
         );
         assert_eq!(c.pose(), held);
-        // A degree of yaw: the time moves 6 s / 180; the up weight, still under the threshold itself, is written with it.
+        // A degree of yaw: the time moves 6 s / 180; the up weight, still under the threshold itself, is written with
+        // it.
         c.update(100.0, Quat::from_yaw_pitch(1f32.to_radians(), 0.001f32.to_radians()));
         let written = c.pose();
         assert!(moved(written.time, held.time), "{written:?}");
@@ -4901,7 +4983,8 @@ mod tests {
     }
 
     /// PartLookAtController::Update 0x007F53E0: the force flag ([EBP+0x1C], 0x007F58A0), which StartClips passes as 1
-    /// (0x007F5B75), writes the pose whatever the change: one held back by the threshold is written where the part stands.
+    /// (0x007F5B75), writes the pose whatever the change: one held back by the threshold is written where the part
+    /// stands.
     #[test]
     fn part_look_at_controller_update_0x007f53e0_a_forced_update_writes_whatever_the_change() {
         let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
@@ -4939,7 +5022,8 @@ mod tests {
         );
     }
 
-    /// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60, 0x006B72DD: the look-at's +0x0B..+0x0D become 0, 0, 1 and +0x0E 1.
+    /// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60, 0x006B72DD: the look-at's +0x0B..+0x0D become 0, 0, 1 and
+    /// +0x0E 1.
     #[test]
     fn on_anim_event_projectile_load_sets_the_loaded_look_at_parts() {
         let mut shots = crate::game::end_shared::LoadedShots::default();
@@ -4996,7 +5080,8 @@ mod tests {
         }
     }
 
-    /// Parts with all three clips, all three switched on, turned mid-way toward a big turn (a short frame: every part still turning).
+    /// Parts with all three clips, all three switched on, turned mid-way toward a big turn (a short frame: every part
+    /// still turning).
     fn turning_parts() -> Parts {
         let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
         parts.switches.primary = [true; 3];
@@ -5004,8 +5089,9 @@ mod tests {
         parts
     }
 
-    /// LookAt::ResetToNeutral 0x006CAB90: an automatic look-at ends automatic, through the tail jump to Enable (0x006CABE5) on the mode 0
-    /// just written: one Apply of the automatic aim with a dt of 0, the turns forgotten again.
+    /// LookAt::ResetToNeutral 0x006CAB90: an automatic look-at ends automatic, through the tail jump to Enable
+    /// (0x006CABE5) on the mode 0 just written: one Apply of the automatic aim with a dt of 0, the turns forgotten
+    /// again.
     #[test]
     fn reset_to_neutral_0x006cab90_enables_an_automatic_look_at_again() {
         let mut parts = turning_parts();
@@ -5020,8 +5106,8 @@ mod tests {
         assert_eq!(parts, expected);
     }
 
-    /// LookAt::ResetToNeutral 0x006CAB90: the three turn timers (+0x24, +0x68, +0xAC) are -1.0 after it in every mode (0x006CABC9 to
-    /// 0x006CABDA), an off look-at's too, though nothing was applied.
+    /// LookAt::ResetToNeutral 0x006CAB90: the three turn timers (+0x24, +0x68, +0xAC) are -1.0 after it in every mode
+    /// (0x006CABC9 to 0x006CABDA), an off look-at's too, though nothing was applied.
     #[test]
     fn reset_to_neutral_0x006cab90_forgets_the_turns_in_every_mode() {
         let parts = turning_parts();
@@ -5040,8 +5126,9 @@ mod tests {
         assert_eq!(returning, expected, "returning");
     }
 
-    /// LookAt::ResetToNeutral 0x006CAB90 then Enable 0x006CAB00: Enable's Apply has a dt of 0 (0x006CAB24), so the parts the reset
-    /// left at neutral stay there even where the automatic aim is a turned neutral offset (`SetNeutralOffset` 0x006C9FE0).
+    /// LookAt::ResetToNeutral 0x006CAB90 then Enable 0x006CAB00: Enable's Apply has a dt of 0 (0x006CAB24), so the
+    /// parts the reset left at neutral stay there even where the automatic aim is a turned neutral offset
+    /// (`SetNeutralOffset` 0x006C9FE0).
     #[test]
     fn reset_to_neutral_0x006cab90_leaves_the_parts_at_neutral_through_enable() {
         let mut parts = turning_parts();

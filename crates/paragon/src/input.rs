@@ -5,15 +5,16 @@
 //! The engine's input is read whole and built here as one plugin ([`InputPlugin`]), each frame in `PreUpdate` after
 //! Bevy's own input, in the order of `EclipseGame::Update` (0x00412EB0: the dispatch, then the mode's update):
 //!
-//! 1. [`InputSet::Read`]: the devices' events, each event's messages through the gate, sent as [`KeyMessage`]s, and each
-//!    numbered input's state through the gate, kept in [`Inputs`] (bindings.rs, from tables.rs, the exe's
+//! 1. [`InputSet::Read`]: the devices' events, each event's messages through the gate, sent as [`KeyMessage`]s, and
+//!    each numbered input's state through the gate, kept in [`Inputs`] (bindings.rs, from tables.rs, the exe's
 //!    registrations). The gate is the groups as the last frame's end left them.
-//! 2. [`clicks::ClickMessages`]: the clicks' messages handled by the explore mode (clicks.rs), on the last update's pick.
+//! 2. [`clicks::ClickMessages`]: the clicks' messages handled by the explore mode (clicks.rs), on the last update's
+//!    pick.
 //! 3. The mode's update reads them: the camera's look, the cursor's pick and the drag box (`GameModeExplore::Update`
 //!    0x00712F90 calls `UpdateCursor` and `UpdateDragSelect`, which read `AxisPair(CursorPosition)` and `IsDown`).
-//! 4. [`InputSet::Contexts`]: the movies' commands, the tutorial's and the effects' groups, then the cursor's group from
-//!    what the pick and the drag found (contexts.rs): the next frame's gate (`GameMode::Update`'s `UpdateInputContext`,
-//!    slot 0x74, comes after the explore update's own work).
+//! 4. [`InputSet::Contexts`]: the movies' commands, the tutorial's and the effects' groups, then the cursor's group
+//!    from what the pick and the drag found (contexts.rs): the next frame's gate (`GameMode::Update`'s
+//!    `UpdateInputContext`, slot 0x74, comes after the explore update's own work).
 //!
 //! Systems read [`Inputs`] and [`KeyMessage`] in place of the keyboard and mouse.
 //!
@@ -67,8 +68,9 @@ impl Plugin for InputPlugin {
                     .in_set(crate::frame::InputDispatchSet)
                     .run_if(resource_exists::<crate::world::level::Install>),
             )
-            // The order above: Read, then the mode's update (controls.rs runs it after Read), then Contexts. Read itself
-            // can't come after the mode's update, which reads it: that cycle stopped the app at start (bf81490e).
+            // The order above: Read, then the mode's update (controls.rs runs it after Read), then Contexts. Read
+            // itself can't come after the mode's update, which reads it: that cycle stopped the app at start
+            // (bf81490e).
             .configure_sets(PreUpdate, InputSet::Read.after(bevy::input::InputSystems))
             .configure_sets(PreUpdate, clicks::ClickMessages.after(InputSet::Read))
             .configure_sets(
@@ -102,8 +104,8 @@ impl Plugin for InputPlugin {
                     .in_set(crate::frame::ModeUpdateSet)
                     .before(crate::movement::steer::drive_leader),
             )
-            // `UserTogglePauseMessage` is handled as the input is dispatched (0x00412EB0), so the frame's world timer and
-            // world pass already find the game paused (`FrameUpdate` 0x005D757E).
+            // `UserTogglePauseMessage` is handled as the input is dispatched (0x00412EB0), so the frame's world timer
+            // and world pass already find the game paused (`FrameUpdate` 0x005D757E).
             .add_systems(Update, user_pause.in_set(crate::frame::InputDispatchSet));
     }
 }
@@ -113,14 +115,14 @@ mod game_mode_explore {
     use crate::scripting::rules;
     use bevy::ecs::system::{SystemParam, SystemState};
 
-    /// `GameModeExplore::Update` (0x00712F90, which combat's update runs too): first the aim's check and the post-cutscene
-    /// filter's time (core's `update_explore_input`, by the mode's seconds, which the game's pause does not stop); the
-    /// selected target's marker, then the pending target (core's `store_pending_target`); after the
+    /// `GameModeExplore::Update` (0x00712F90, which combat's update runs too): first the aim's check and the
+    /// post-cutscene filter's time (core's `update_explore_input`, by the mode's seconds, which the game's pause does
+    /// not stop); the selected target's marker, then the pending target (core's `store_pending_target`); after the
     /// interaction markers and before the drag select and the steering, `CClientExoApp::SetPaused(1, 0)` (the call at
-    /// 0x00713135, byPlayer 0) every frame one of the pausing inputs is down (`paragon_core::input::target_mode_down`). It
-    /// only pauses (a held key does not toggle) and the world's training-mode refusal is of an unpause. Run in explore or
-    /// combat alone (its run condition, crate::modes).
-    /// Exclusive: the mode's update runs the rules over the whole world (the aim's check, the target marker).
+    /// 0x00713135, byPlayer 0) every frame one of the pausing inputs is down (`paragon_core::input::target_mode_down`).
+    /// It only pauses (a held key does not toggle) and the world's training-mode refusal is of an unpause. Run in
+    /// explore or combat alone (its run condition, crate::modes). Exclusive: the mode's update runs the rules over the
+    /// whole world (the aim's check, the target marker).
     pub(super) fn update(world: &mut World, frame: &mut SystemState<ExploreFrame>) {
         if !rules::has_rules(world) {
             return;
@@ -155,11 +157,11 @@ mod game_mode_explore {
 }
 
 /// `UserTogglePauseMessage` (`GameModeController::HandleMessage` 0x006403C0): `CClientExoApp::SetPaused(!paused, user)`
-/// (0x005D6740), one flag for the game whoever paused, which the game's clock follows at the next frame's head (the pause's
-/// sound event, `OnGamePause`, is ducking.rs's). The gate lets it through in the modes that take it.
-/// It is the one caller that passes byPlayer (0x006403C7): the world takes the unpause (or refuses it, in a training mode
-/// whose step does not wait for event 1069; the popup is refreshed from the world's list, not here).
-/// Exclusive: the pause's change runs the rules over the whole world (the mode told, the training's refusal).
+/// (0x005D6740), one flag for the game whoever paused, which the game's clock follows at the next frame's head (the
+/// pause's sound event, `OnGamePause`, is ducking.rs's). The gate lets it through in the modes that take it. It is the
+/// one caller that passes byPlayer (0x006403C7): the world takes the unpause (or refuses it, in a training mode whose
+/// step does not wait for event 1069; the popup is refreshed from the world's list, not here). Exclusive: the pause's
+/// change runs the rules over the whole world (the mode told, the training's refusal).
 fn user_pause(
     world: &mut World,
     messages: &mut bevy::ecs::system::SystemState<MessageReader<'static, 'static, KeyMessage>>,

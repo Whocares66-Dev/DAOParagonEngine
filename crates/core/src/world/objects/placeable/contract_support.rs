@@ -1,6 +1,6 @@
 //! The placeables-and-plots area's one helper file: the set-up, the calls and the reads its requirements share (the
-//! placeable's, the door's, the trap's, the plot manager's and the journal's), a section a subject. A requirement's file
-//! adds nothing of its own here but through the area's keeper.
+//! placeable's, the door's, the trap's, the plot manager's and the journal's), a section a subject. A requirement's
+//! file adds nothing of its own here but through the area's keeper.
 //!
 //! One way to reach the game: [`functions`] gives a call into the game over a world with the game's data and scripts;
 //! [`run_command`] runs a script command in such a call as a script's ACTION runs it; a rule is a method called on the
@@ -43,8 +43,8 @@ fn command_script(command: u16, args: &[Value]) -> Arc<Script> {
     Arc::new(Script::assemble("contract", ops))
 }
 
-/// Script command `command` run by `caller` with `args` (the first on top) in the call `f`, as a script's ACTION runs it;
-/// what it left on the stack.
+/// Script command `command` run by `caller` with `args` (the first on top) in the call `f`, as a script's ACTION runs
+/// it; what it left on the stack.
 pub(crate) fn run_command(f: &mut Functions<'_>, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
     let mut machine = Machine::default();
     machine.caller = caller;
@@ -119,9 +119,10 @@ pub(crate) const REMOVED_DOOR: i32 = 3;
 pub(crate) const EVENT_USE: i32 = 14;
 pub(crate) const EVENT_TRAP_TRIGGERED: i32 = 16;
 
-/// The install's tables for these placeables: placeable_types' BaseType and RemoveWhenDead, the state table above (Unlock
-/// leads to closed, Open to opened or, with the variation, opened away, Close to closed; Destroy offered by the closed
-/// state as its second action), the transitions (closed to opened does not loop, opened to closed loops, the rest none).
+/// The install's tables for these placeables: placeable_types' BaseType and RemoveWhenDead, the state table above
+/// (Unlock leads to closed, Open to opened or, with the variation, opened away, Close to closed; Destroy offered by the
+/// closed state as its second action), the transitions (closed to opened does not loop, opened to closed loops, the
+/// rest none).
 pub(crate) struct Doors;
 
 /// [`Doors`]' one value.
@@ -388,7 +389,8 @@ pub(crate) fn labels(w: &World, p: u32) -> (Option<String>, Option<String>) {
     )
 }
 
-/// When `o`'s destroy falls due, if one is queued, as the clock's seconds: the queue's millisecond less now's, from now.
+/// When `o`'s destroy falls due, if one is queued, as the clock's seconds: the queue's millisecond less now's, from
+/// now.
 pub(crate) fn destroy_due(w: &World, o: u32) -> Option<f64> {
     crate::world::destroy::due_at(w, o).map(|ms| w.clock().now + (ms - w.world_ms()) as f64 / 1000.0)
 }
@@ -614,8 +616,8 @@ impl Data for Offers {
     }
 }
 
-/// The install of the unlock's labels: every state offers Unlock as Action0 and nothing as Action1; placeable_interactions
-/// has no StrRef, so a label is "?" and the name of the column read.
+/// The install of the unlock's labels: every state offers Unlock as Action0 and nothing as Action1;
+/// placeable_interactions has no StrRef, so a label is "?" and the name of the column read.
 pub(crate) struct UnlockLabels;
 
 impl Data for UnlockLabels {
@@ -1029,8 +1031,8 @@ pub(crate) fn quest_plot(guid: &str, resref: &str, name: u32, flags: Vec<PlotFla
 }
 
 /// The game's plots, each named by its own string id:
-/// - "quest" (type 1, priority 0, name 10): 0 text 100; 1 ends, text 101; 2 no text; 3 text 103; 5 points at "door"; 6 stops
-///   pointing at it; 256 defined. Its script `plot_script`.
+/// - "quest" (type 1, priority 0, name 10): 0 text 100; 1 ends, text 101; 2 no text; 3 text 103; 5 points at "door"; 6
+///   stops pointing at it; 256 defined. Its script `plot_script`.
 /// - "part" (type 1, parent "quest"): 0 text 200; 1 ends, text 201.
 /// - "grouped" (type 1, under the heading "heading"): 0 text 300.  "heading": type 14.
 /// - "codex_art" (codex type, priority 0): 0 text 400; 1 text 401; 3 no text.

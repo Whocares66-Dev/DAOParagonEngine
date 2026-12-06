@@ -18,10 +18,10 @@ type Converted = Result<Arc<Vec<u8>>, String>;
 /// crafting screen's, #216, on the main thread), by its file name. The conversion is a function of the install's files
 /// alone (the movie and the atlases' pictures its tags name), so the copy is the same as a conversion at the open.
 ///
-/// This is the exe's map of movie definitions (`ScaleformManager` +0x18, filled by `GetMovieDef` 0x005146E0), kept for the
-/// whole run where the exe lets a definition go. Left unported, for that reason, is the exe's choice of when one goes:
-/// `GUIScene::OnNotified` 0x00A55A70, on a change of the scene's "Cached" attribute (scene +0xA8), asks the GUI system
-/// for the scene's id by its name (slot 0x30, `SceneIdByName` 0x00523ED0) and has it `CacheScene` (slot 0x50,
+/// This is the exe's map of movie definitions (`ScaleformManager` +0x18, filled by `GetMovieDef` 0x005146E0), kept for
+/// the whole run where the exe lets a definition go. Left unported, for that reason, is the exe's choice of when one
+/// goes: `GUIScene::OnNotified` 0x00A55A70, on a change of the scene's "Cached" attribute (scene +0xA8), asks the GUI
+/// system for the scene's id by its name (slot 0x30, `SceneIdByName` 0x00523ED0) and has it `CacheScene` (slot 0x50,
 /// 0x00524140: the id joins the list at system +0x6C and the definition is loaded ahead) when the attribute is set, or
 /// `UncacheScene` (slot 0x54, 0x00524070: the id leaves the list and the definition is erased unless the movie is up)
 /// when it is clear; the list's one reader, `CloseScreen` 0x00523FF0, erases a closed scene's definition unless its id
@@ -58,8 +58,8 @@ pub(super) fn converted(index: &Arc<daolib_sys::Index>, file: &str) -> Converted
     })
 }
 
-/// `ScaleformManager::PlayOutro` 0x005119F0 on a movie that is played: the call `paragon_core::gui::views::play_outro` answers,
-/// made into its player, and its outro byte set.
+/// `ScaleformManager::PlayOutro` 0x005119F0 on a movie that is played: the call `paragon_core::gui::views::play_outro`
+/// answers, made into its player, and its outro byte set.
 pub(super) fn play_outro_now(gui: &mut Gui, name: &str, outro_played: &mut bool) {
     if let Some(call) = paragon_core::gui::views::play_outro(name, Some(outro_played)) {
         let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
@@ -72,7 +72,8 @@ pub(super) fn play_outro_now(gui: &mut Gui, name: &str, outro_played: &mut bool)
 pub(super) enum MovieView {
     /// The view already made for the name, returned as it is (the map at +0x44, 0x005149D2-0x00514A04).
     Kept,
-    /// A new view to make; made, it is the movie's (`Movie::gui`), so the next ask is `Kept` (the insert at 0x00514AC0).
+    /// A new view to make; made, it is the movie's (`Movie::gui`), so the next ask is `Kept` (the insert at
+    /// 0x00514AC0).
     Made,
     /// None: the movie's definition could not be got (0x00514A2A), and that is kept (`kept_movie`).
     NoView,
@@ -80,9 +81,9 @@ pub(super) enum MovieView {
     NoManager,
 }
 
-/// `ScaleformManager::CreateMovieView` 0x00514940, for a movie whose view is made (`made`) or failed to be (`failed`), with the
-/// manager up or not (`manager_on`). The manager is up once the GPU device is shared and stays so, so a made view is kept
-/// whatever is asked first.
+/// `ScaleformManager::CreateMovieView` 0x00514940, for a movie whose view is made (`made`) or failed to be (`failed`),
+/// with the manager up or not (`manager_on`). The manager is up once the GPU device is shared and stays so, so a made
+/// view is kept whatever is asked first.
 pub(super) fn create_movie_view(made: bool, failed: bool, manager_on: bool) -> MovieView {
     if made {
         MovieView::Kept
@@ -95,9 +96,9 @@ pub(super) fn create_movie_view(made: bool, failed: bool, manager_on: bool) -> M
     }
 }
 
-/// The movie `file` as `make` makes it, the first time it is asked for, then the one kept, a failure too: the definitions'
-/// map of `ScaleformManager::GetMovieDef` 0x005146E0 (+0x10), which keeps what `GFxLoader::CreateMovie` gave, none
-/// included, so that `CreateMovieView` 0x00514940 loads a movie once however many views are made of it.
+/// The movie `file` as `make` makes it, the first time it is asked for, then the one kept, a failure too: the
+/// definitions' map of `ScaleformManager::GetMovieDef` 0x005146E0 (+0x10), which keeps what `GFxLoader::CreateMovie`
+/// gave, none included, so that `CreateMovieView` 0x00514940 loads a movie once however many views are made of it.
 fn kept_movie(file: &str, make: impl FnOnce() -> Converted) -> Converted {
     let cell = CONVERTED
         .lock()
@@ -127,8 +128,8 @@ pub(super) fn convert_ahead(index: Arc<daolib_sys::Index>, movies: Vec<String>) 
 pub(crate) struct MovieNames(pub(super) Vec<String>);
 
 /// A movie's picture: a texture of the window's size with no bytes of its own, which wgpu clears to zero (transparent
-/// black) before its first use; the movie's frames are copied into it on the GPU. One filled on the CPU was 8 MB a movie
-/// at 1920 by 1080, 33 movies made and uploaded at every start (issue #93).
+/// black) before its first use; the movie's frames are copied into it on the GPU. One filled on the CPU was 8 MB a
+/// movie at 1920 by 1080, 33 movies made and uploaded at every start (issue #93).
 pub(super) fn blank_image(size: (u32, u32)) -> Image {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
     let mut image = Image::new_uninit(
@@ -158,16 +159,18 @@ pub(super) struct Movie {
     /// The movie's own stage size, which its layout code is told (`_root.OriginalStageWidth`).
     pub(super) own: (u32, u32),
     pub(super) elapsed: f32,
-    /// The movie's time scale (`GuiMovie` +0x30), its player's [`Hook`]'s: set by its `SetTimeScale`, its step's dt times it.
+    /// The movie's time scale (`GuiMovie` +0x30), its player's [`Hook`]'s: set by its `SetTimeScale`, its step's dt
+    /// times it.
     pub(super) time_scale: Arc<Mutex<f32>>,
     /// The steps its `AdvanceFrame`s asked for (their times), its player's [`Hook`]'s: taken after its step (`drive`).
     pub(super) advances: Arc<Mutex<Vec<f32>>>,
     pub(super) started: bool,
-    /// The last press of each button: when (the movie's clock), where; and whether the press under way was a double click.
+    /// The last press of each button: when (the movie's clock), where; and whether the press under way was a double
+    /// click.
     pub(super) last_press: [Option<(f32, (f64, f64))>; 3],
     pub(super) double: [bool; 3],
-    /// The buttons this movie was sent the press of and not yet the release (see `drive`: the release is the movie's whatever
-    /// the pointer does meanwhile, as the manager's capture movie gets it, 0x00512340).
+    /// The buttons this movie was sent the press of and not yet the release (see `drive`: the release is the movie's
+    /// whatever the pointer does meanwhile, as the manager's capture movie gets it, 0x00512340).
     pub(super) held: [bool; 3],
     /// The paperdoll's frame art has been hidden (see `PAPERDOLL_ART`).
     pub(super) art_hidden: bool,
@@ -183,7 +186,8 @@ pub(super) struct Movie {
     pub(super) finished: bool,
     /// The scene is hidden (HideMovie done): frozen until shown again.
     pub(super) hid: bool,
-    /// The movie is in the manager's hit list this frame: a visible shape of it is under the pointer (`MoviesUnderPoint`).
+    /// The movie is in the manager's hit list this frame: a visible shape of it is under the pointer
+    /// (`MoviesUnderPoint`).
     pub(super) over: bool,
 }
 
@@ -207,11 +211,11 @@ pub(super) const HUD: [&str; 15] = [
     "popuplayer",
 ];
 
-/// The clip over each page movie's paperdoll window that holds the window's frame art (365 by 485 round the 270 by 459 window;
-/// the movies name no clip, so by the instance names Ruffle gives them, which are the file's). The game's picture shows the figure
-/// on black between the page's own frame, the art being no part of what is drawn there (the figure's window is the movie's
-/// picture `paperdoll`, given the figure's render target, gui::paperdoll.rs), so it is hidden. These are also the movies whose
-/// picture `paperdoll` is that target.
+/// The clip over each page movie's paperdoll window that holds the window's frame art (365 by 485 round the 270 by 459
+/// window; the movies name no clip, so by the instance names Ruffle gives them, which are the file's). The game's
+/// picture shows the figure on black between the page's own frame, the art being no part of what is drawn there (the
+/// figure's window is the movie's picture `paperdoll`, given the figure's render target, gui::paperdoll.rs), so it is
+/// hidden. These are also the movies whose picture `paperdoll` is that target.
 pub(super) const PAPERDOLL_ART: [(&str, &str); 2] = [
     ("inventory", "_root.instance29"),
     ("characterrecord", "_root.instance37"),
@@ -276,18 +280,18 @@ pub(super) fn spawn_nodes(
 pub(crate) const GUI_MOVIE_CURSOR: &str = "standard";
 
 /// `GuiMovie::GuiMovie` 0x0051A040, the record `OpenMovie` 0x00514B10 makes around a view it has just made. The movie's
-/// cursor (+0xE4) starts as [`GUI_MOVIE_CURSOR`] (0x0051A15C), whatever a movie of that name closed before had asked for,
-/// and the view is told three things before its first frame, in this order: `_root.Filename`, the movie's name as a string
-/// (0x0051A24E), then `_root.OriginalStageWidth` and `_root.OriginalStageHeight` as numbers (0x0051A28D, 0x0051A2AF),
-/// the movie's own stage size, which `OpenMovie` reads from the movie's definition (0x00514BAA, 0x00514BB9), not the
-/// window's. The answer is those three, for the view's making.
+/// cursor (+0xE4) starts as [`GUI_MOVIE_CURSOR`] (0x0051A15C), whatever a movie of that name closed before had asked
+/// for, and the view is told three things before its first frame, in this order: `_root.Filename`, the movie's name as
+/// a string (0x0051A24E), then `_root.OriginalStageWidth` and `_root.OriginalStageHeight` as numbers (0x0051A28D,
+/// 0x0051A2AF), the movie's own stage size, which `OpenMovie` reads from the movie's definition (0x00514BAA,
+/// 0x00514BB9), not the window's. The answer is those three, for the view's making.
 ///
-/// Left to Rust and to what Paragon already has: the view's reference count (0x0051A091, 0x0051A2C7), which `Movie::gui`
-/// owns; the fields only other functions read (0x0051A098..0x0051A0C3, 0x0051A109, 0x0051A17A..0x0051A186) and the empty
-/// containers (0x0051A0C6..0x0051A157); the screen-sized render target of a movie whose flags have bit 0 (0x0051A1C6),
-/// where every movie here draws into its own image of the view's size (`Movie::image`); the view's user data and the
-/// call after it (0x0051A1FD, 0x0051A207), for which `Hook` carries the movie's name; and the name's narrowing
-/// (0x0051A212).
+/// Left to Rust and to what Paragon already has: the view's reference count (0x0051A091, 0x0051A2C7), which
+/// `Movie::gui` owns; the fields only other functions read (0x0051A098..0x0051A0C3, 0x0051A109, 0x0051A17A..0x0051A186)
+/// and the empty containers (0x0051A0C6..0x0051A157); the screen-sized render target of a movie whose flags have bit 0
+/// (0x0051A1C6), where every movie here draws into its own image of the view's size (`Movie::image`); the view's user
+/// data and the call after it (0x0051A1FD, 0x0051A207), for which `Hook` carries the movie's name; and the name's
+/// narrowing (0x0051A212).
 pub(crate) fn gui_movie(tree: &mut Tree, name: &str, stage: (u32, u32)) -> [(String, InitValue); 3] {
     tree.cursors.insert(name.to_owned(), GUI_MOVIE_CURSOR.to_owned());
     [
@@ -298,9 +302,9 @@ pub(crate) fn gui_movie(tree: &mut Tree, name: &str, stage: (u32, u32)) -> [(Str
 }
 
 /// A button released on a movie (`GuiMovie::MouseUp` 0x00518A50): the ups [`pointer::mouse_up`] gives, in its order, a
-/// double click's up as button + 4 and then the plain one. Each goes to the movie's listeners; the plain left one is also
-/// Ruffle's own release at the point, for its hit areas, so it comes after the double click's up as the exe's second
-/// event does (0x00518B87 after 0x00518B01).
+/// double click's up as button + 4 and then the plain one. Each goes to the movie's listeners; the plain left one is
+/// also Ruffle's own release at the point, for its hit areas, so it comes after the double click's up as the exe's
+/// second event does (0x00518B87 after 0x00518B01).
 pub(super) fn button_up(gui: &mut Gui, held: &mut [bool; 3], double: &mut [bool; 3], id: u8, x: f64, y: f64) {
     for up in pointer::mouse_up(id, pointer::held_mask(*held, *double)) {
         if up == 0 {
@@ -312,8 +316,9 @@ pub(super) fn button_up(gui: &mut Gui, held: &mut [bool; 3], double: &mut [bool;
     (*held, *double) = pointer::after_mouse_up(*held, *double);
 }
 
-/// `StopMovie` 0x00511940 on a movie: applies the calls [`pointer::stop_movie`] gives, in its order. `at` is the pointer in
-/// the viewport (`MouseToViewport` 0x00510850's answer); a movie with no player is not found, and nothing is done.
+/// `StopMovie` 0x00511940 on a movie: applies the calls [`pointer::stop_movie`] gives, in its order. `at` is the
+/// pointer in the viewport (`MouseToViewport` 0x00510850's answer); a movie with no player is not found, and nothing is
+/// done.
 pub(super) fn stop_movie(movie: &mut Movie, at: (i32, i32)) {
     let mask = pointer::held_mask(movie.held, movie.double);
     let calls = pointer::stop_movie(movie.gui.is_some(), mask, at);
@@ -353,15 +358,15 @@ mod tests {
         assert_eq!(create_movie_view(false, false, true), MovieView::Made);
     }
 
-    /// `ScaleformManager::CreateMovieView` 0x00514940: a view already made for the name is returned as it is, no second one
-    /// made (0x005149D2-0x00514A04).
+    /// `ScaleformManager::CreateMovieView` 0x00514940: a view already made for the name is returned as it is, no second
+    /// one made (0x005149D2-0x00514A04).
     #[test]
     fn create_movie_view_0x00514940_returns_the_view_made_for_the_name() {
         assert_eq!(create_movie_view(true, false, true), MovieView::Kept);
     }
 
-    /// `ScaleformManager::CreateMovieView` 0x00514940: a view made is stored under its name (0x00514AC0), so the next ask
-    /// for it returns that view; a movie that failed is not made again.
+    /// `ScaleformManager::CreateMovieView` 0x00514940: a view made is stored under its name (0x00514AC0), so the next
+    /// ask for it returns that view; a movie that failed is not made again.
     #[test]
     fn create_movie_view_0x00514940_stores_the_view_it_makes() {
         assert_eq!(create_movie_view(false, false, true), MovieView::Made);
@@ -370,8 +375,8 @@ mod tests {
         assert_eq!(create_movie_view(false, true, true), MovieView::NoView);
     }
 
-    /// `ScaleformManager::CreateMovieView` 0x00514940 gets the definition through `GetMovieDef` 0x005146E0, whose map (+0x10)
-    /// keeps it by name: a movie is loaded once however many views are made of it.
+    /// `ScaleformManager::CreateMovieView` 0x00514940 gets the definition through `GetMovieDef` 0x005146E0, whose map
+    /// (+0x10) keeps it by name: a movie is loaded once however many views are made of it.
     #[test]
     fn create_movie_view_0x00514940_loads_a_movie_once() {
         let made = std::cell::Cell::new(0);
@@ -392,8 +397,8 @@ mod tests {
     }
 
     /// `ScaleformManager::CreateMovieView` 0x00514940: a definition that cannot be got makes no view (0x00514A2A), and
-    /// `GetMovieDef` 0x005146E0 keeps the none it was given (the insert at 0x005148D0 follows `CreateMovie` 0x0051488C with no test of its result), so asking again makes none
-    /// either and does not load the movie again.
+    /// `GetMovieDef` 0x005146E0 keeps the none it was given (the insert at 0x005148D0 follows `CreateMovie` 0x0051488C
+    /// with no test of its result), so asking again makes none either and does not load the movie again.
     #[test]
     fn create_movie_view_0x00514940_makes_no_view_of_a_movie_that_failed() {
         let made = std::cell::Cell::new(0);
@@ -457,8 +462,8 @@ mod tests {
     }
 
     /// 0x0051A040 sets `_root.OriginalStageWidth` and `_root.OriginalStageHeight` as numbers (type 3, 0x0051A27E and
-    /// 0x0051A2A0): the width and height it was passed, the movie's own stage size (`OpenMovie` 0x00514BAA, 0x00514BB9),
-    /// not swapped.
+    /// 0x0051A2A0): the width and height it was passed, the movie's own stage size (`OpenMovie` 0x00514BAA,
+    /// 0x00514BB9), not swapped.
     #[test]
     fn gui_movie_0x0051a040_gives_the_movies_own_stage_size() {
         let mut tree = Tree::default();

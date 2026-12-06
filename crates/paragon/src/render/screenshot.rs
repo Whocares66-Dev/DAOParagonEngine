@@ -1,12 +1,13 @@
-//! The screenshot key: `TakeScreenshotMessage` (bound to the Screenshot action, which `keymap.gda` gives Sysrq) names a file in the
-//! documents' `Screenshots\User\` and queues the request, and the frame's end writes what was queued
-//! (`paragon_core::app::screenshot`: `HandleMessage_TakeScreenshotMessage` 0x00642050, `Renderer::SaveQueuedScreenshots` 0x0045A500).
-//! The window's picture is the frame as drawn, the interface over it; a queue with a surface of its own (a renderer that draws to a
-//! texture, a portrait's) writes that texture instead, through `Screenshot::image`.
+//! The screenshot key: `TakeScreenshotMessage` (bound to the Screenshot action, which `keymap.gda` gives Sysrq) names a
+//! file in the documents' `Screenshots\User\` and queues the request, and the frame's end writes what was queued
+//! (`paragon_core::app::screenshot`: `HandleMessage_TakeScreenshotMessage` 0x00642050,
+//! `Renderer::SaveQueuedScreenshots` 0x0045A500). The window's picture is the frame as drawn, the interface over it; a
+//! queue with a surface of its own (a renderer that draws to a texture, a portrait's) writes that texture instead,
+//! through `Screenshot::image`.
 //!
-//! What the exe's handler also does is not here: the story and achievement folders (the message's text names them; nothing in
-//! Paragon sends one), the file's embedded description (the hero, date, type and the like, `JPGFileAccess::WriteExifIfAny`), and
-//! the crop of a request's rectangle (none is given).
+//! What the exe's handler also does is not here: the story and achievement folders (the message's text names them;
+//! nothing in Paragon sends one), the file's embedded description (the hero, date, type and the like,
+//! `JPGFileAccess::WriteExifIfAny`), and the crop of a request's rectangle (none is given).
 
 use crate::input::KeyMessage;
 use bevy::prelude::*;
@@ -76,8 +77,8 @@ fn take(mut messages: MessageReader<KeyMessage>, mut screenshots: ResMut<Screens
 }
 
 /// `SaveQueuedScreenshots` after the frame: each queued request written, in order, and the queue emptied. A frame the
-/// loading task draws writes none (`IGraphicsInternal::RenderFrame` 0x0052A600 returns before its `SaveScreenshots`): the
-/// requests wait for the first frame with the world back on. A movie's frame writes them as any other.
+/// loading task draws writes none (`IGraphicsInternal::RenderFrame` 0x0052A600 returns before its `SaveScreenshots`):
+/// the requests wait for the first frame with the world back on. A movie's frame writes them as any other.
 fn save_queued(
     mut commands: Commands,
     mut screenshots: ResMut<Screenshots>,

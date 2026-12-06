@@ -297,8 +297,8 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
     }
     // Which search: standing, moving, moving with no direction (the normalizer's (1, 0, 0) negated, not the facing),
     // listed by a conversation but not bound (`IsMoving` 0x00A630E0 still answers moving); and one held by a scene
-    // (`BindObjectForScene` 0x007F2460 turns its movement controller off at 0x007F25BD and destroys its physics controller
-    // at 0x007F25EE) has no controller to snap: as given, nothing searched.
+    // (`BindObjectForScene` 0x007F2460 turns its movement controller off at 0x007F25BD and destroys its physics
+    // controller at 0x007F25EE) has no controller to snap: as given, nothing searched.
     let mut w = World::default();
     let hero = hero_in_an_area(&mut w);
     w.place_mut(hero).unwrap().set_facing(33.0);

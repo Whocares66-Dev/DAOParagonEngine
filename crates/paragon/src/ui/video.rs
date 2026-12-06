@@ -4,32 +4,35 @@
 //! clock reaches its time, and the sound is a stream the audio device pulls from what the thread has decoded.
 //!
 //! As the engine plays them (lib-agent-2's readings, DAOLib dev/ on the movie's path and player):
-//! - the script command PlayMovie (173, ForScript_PlayMovie 0x006DC680) queues the name as given, extension and all,
-//!   (a non-empty one) and asks for game mode 10 whatever the name (GameModeMovie: no world pass, slot 18 false, but no
-//!   hold of the world clocks either: its Enter 0x006DBDA0 calls no `SetWorldClocksStopped`, so delayed events and effects'
-//!   ends fall due through it; not interruptible); the queue is played one movie at a time while the mode is 10 (its Update
-//!   0x006DC200), and when it is empty `Finish` (0x006DC040) ends the mode: the controller's take, the stack first, then the
-//!   base slot (`MovieMode::finish` clears +0x84, the controller's update takes). A name that resolves to no file is skipped silently;
+//! - the script command PlayMovie (173, ForScript_PlayMovie 0x006DC680) queues the name as given, extension and all, (a
+//!   non-empty one) and asks for game mode 10 whatever the name (GameModeMovie: no world pass, slot 18 false, but no
+//!   hold of the world clocks either: its Enter 0x006DBDA0 calls no `SetWorldClocksStopped`, so delayed events and
+//!   effects' ends fall due through it; not interruptible); the queue is played one movie at a time while the mode is
+//!   10 (its Update 0x006DC200), and when it is empty `Finish` (0x006DC040) ends the mode: the controller's take, the
+//!   stack first, then the base slot (`MovieMode::finish` clears +0x84, the controller's update takes). A name that
+//!   resolves to no file is skipped silently;
 //! - a cut's APBM (type 42, field 5740) appends ".bik" to a name with no "." (0x007DCF20) and plays through the same
-//!   player, the cut's clock and voices going on under it. It has no stop time (1e10 never ends it): the movie ends with
-//!   itself or with the cut (0x007CE880);
+//!   player, the cut's clock and voices going on under it. It has no stop time (1e10 never ends it): the movie ends
+//!   with itself or with the cut (0x007CE880);
 //! - the interface's PlayMovie fscommand opens a Flash movie, not a Bink one: not here;
 //! - the name is looked up as a bare file name among the folder sources by priority (ResolveFilePath 0x004C5950),
 //!   which core's Install answers (`Index::file`): override and add-ins, then the module's, then the core package's,
 //!   the current language's `locale` before `data\movies` in each (DAOLib dev/CUTSCENES.md, "A movie (.bik) as the
 //!   engine plays it");
 //! - the sound is Bink's own through DirectSound, at full volume and outside the music (OnMovie ducks nothing, mode 10
-//!   leaves the music alone); no subtitles; each frame cleared to black with one aspect-fit, centred quad (`MoviePlayerInternal::OpenMovie`
-//!   0x00469120: the movie's aspect against the back buffer's, bars on the side that is longer, never covering: the
-//!   cover flag (+0x44) is cleared by the constructor 0x00468D00 and set only by `SetCropToFill` 0x004682D0, which
-//!   nothing in the exe is seen to call, so it is not kept). `Update` 0x004685A0's pacing (BinkWait, frames
-//!   skipped while behind, the end clearing the playing flag) is the clock above; a cut's movie, its time the player's external
-//!   clock, jumps to a key frame once a key interval behind it (`paragon_core::video::movie_player::update`), picture and sound. A looping movie (+0x46)
-//!   is never opened: both `Play` callers (`GameModeMovie::StartMovie` 0x006DBEF0 at 0x006DBFB5, the cut's movie action at
-//!   0x007CE7C1) pass 0.
+//!   leaves the music alone); no subtitles; each frame cleared to black with one aspect-fit, centred quad
+//!   (`MoviePlayerInternal::OpenMovie` 0x00469120: the movie's aspect against the back buffer's, bars on the side that
+//!   is longer, never covering: the cover flag (+0x44) is cleared by the constructor 0x00468D00 and set only by
+//!   `SetCropToFill` 0x004682D0, which nothing in the exe is seen to call, so it is not kept). `Update` 0x004685A0's
+//!   pacing (BinkWait, frames skipped while behind, the end clearing the playing flag) is the clock above; a cut's
+//!   movie, its time the player's external clock, jumps to a key frame once a key interval behind it
+//!   (`paragon_core::video::movie_player::update`), picture and sound. A looping movie (+0x46) is never opened: both
+//!   `Play` callers (`GameModeMovie::StartMovie` 0x006DBEF0 at 0x006DBFB5, the cut's movie action at 0x007CE7C1)
+//!   pass 0.
 //!
-//! The skip (SkipMovieMessage, which Paragon's input sends for Space or Escape) stops the current movie, and is refused while
-//! the ini's [Movies] FirstRun is set (0x006DC130), which the start menu's mode clears (`GameModePregame::Enter` 0x0064CB50 (at 0x0064CCE2)).
+//! The skip (SkipMovieMessage, which Paragon's input sends for Space or Escape) stops the current movie, and is refused
+//! while the ini's [Movies] FirstRun is set (0x006DC130), which the start menu's mode clears (`GameModePregame::Enter`
+//! 0x0064CB50 (at 0x0064CCE2)).
 
 use crate::audio::audio_device::AddDeviceAudio;
 use crate::scripting::rules;
@@ -73,7 +76,8 @@ pub enum Origin {
     Script,
     /// A cut's APBM: the cut goes on under it.
     Cutscene,
-    /// The start-up list, before the start menu (the movie mode's own queue, mode 10 asked for at the start); its end goes to the start menu (`MovieMode::return_to_start_menu`).
+    /// The start-up list, before the start menu (the movie mode's own queue, mode 10 asked for at the start); its end
+    /// goes to the start menu (`MovieMode::return_to_start_menu`).
     Startup,
 }
 
@@ -102,9 +106,9 @@ impl Movies {
         self.queue.push_back(request);
     }
 
-    /// A cut's skip (`SkipCutsceneMessage`, 0x00691D60 -> 0x007CF2E0) resets its actions, which stops the movie of its APBM
-    /// that plays (0x007CE880), and a movie whose start the skip passes over is never started (DAOLib dev/CUTSCENES.md, "A
-    /// movie (.bik) as the engine plays it").
+    /// A cut's skip (`SkipCutsceneMessage`, 0x00691D60 -> 0x007CF2E0) resets its actions, which stops the movie of its
+    /// APBM that plays (0x007CE880), and a movie whose start the skip passes over is never started (DAOLib
+    /// dev/CUTSCENES.md, "A movie (.bik) as the engine plays it").
     pub fn skip_cut(&mut self) {
         if self
             .active
@@ -256,9 +260,9 @@ struct Active {
     clock: f32,
     /// A cut's movie: the cut it plays for, closed when that cut is gone or replaced.
     cut: Option<String>,
-    /// A cut's movie: the cut's time when it began. The cut's time since is the player's external clock (+0x48, which the
-    /// cut's movie action sets each step): the movie runs on its own clock (BinkWait) and jumps ahead to a key frame when
-    /// it falls a key interval behind that one (`paragon_core::video::movie_player::update`).
+    /// A cut's movie: the cut's time when it began. The cut's time since is the player's external clock (+0x48, which
+    /// the cut's movie action sets each step): the movie runs on its own clock (BinkWait) and jumps ahead to a key
+    /// frame when it falls a key interval behind that one (`paragon_core::video::movie_player::update`).
     cut_began: Option<f32>,
     /// The file's Bink header, which the key frames come from; none where it could not be read (no jump is made).
     header: Option<paragon_core::video::movie_player::BinkHeader>,
@@ -321,9 +325,9 @@ fn decode(mut video: Video, frames: SyncSender<Frame>, stream: Arc<Stream>, fail
 }
 
 /// `SkipMovieMessage` (Escape or Space) while a movie plays skips it, unless `[Movies] FirstRun` is set
-/// (`GameModeMovie::HandleMessage_SkipMovieMessage` 0x006DC130: `Finish` only with `ClientOptions`+0x540 clear). Not a cut's
-/// movie: the message is let through by the movie mode's group alone, and a cut plays its movie in cutscene mode, whose skip
-/// is the cut's (cutscene.rs), which stops the movie with it.
+/// (`GameModeMovie::HandleMessage_SkipMovieMessage` 0x006DC130: `Finish` only with `ClientOptions`+0x540 clear). Not a
+/// cut's movie: the message is let through by the movie mode's group alone, and a cut plays its movie in cutscene mode,
+/// whose skip is the cut's (cutscene.rs), which stops the movie with it.
 fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies: ResMut<Movies>) {
     let asked = keys.read().any(|m| *m == crate::input::KeyMessage::SkipMovie);
     if movies
@@ -341,9 +345,9 @@ fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies: ResMut<Mo
     }
 }
 
-/// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared and the options saved (Paragon's own file:
-/// `ui::options::commit`), so the next run's movies can be skipped. Run at the start menu's enter (`OnEnter`, the switch's
-/// own point: crate::modes).
+/// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared and the options saved
+/// (Paragon's own file: `ui::options::commit`), so the next run's movies can be skipped. Run at the start menu's enter
+/// (`OnEnter`, the switch's own point: crate::modes).
 fn end_first_run(mut movies: ResMut<Movies>) {
     let mut options = crate::ui::options::load();
     if options.end_first_run() {
@@ -353,27 +357,30 @@ fn end_first_run(mut movies: ResMut<Movies>) {
     movies.first_run = Some(false);
 }
 
-/// The game's start (`PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0, from `EclipseGame::InitializeGame`): the start-up list
-/// ([`paragon_core::gui::panels::options::Options::startup_movies`], each name queued by `QueueMovie`) is played in the movie mode,
-/// which `PlayStartupMovies` 0x006DC730 asks for with `ForScript_PlayMovie("")`, and its end (`GameModeMovie::Finish` 0x006DC040,
-/// once) is `ReturnToStartMenu(0)` (0x005DD310: unpaused first, then GM_PREGAME, [`play`]); with no list the game goes straight
-/// there. The menu's movie waits on the list (gui.rs `front_end`'s `movie_playing`).
+/// The game's start (`PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0, from `EclipseGame::InitializeGame`): the
+/// start-up list ([`paragon_core::gui::panels::options::Options::startup_movies`], each name queued by `QueueMovie`) is
+/// played in the movie mode, which `PlayStartupMovies` 0x006DC730 asks for with `ForScript_PlayMovie("")`, and its end
+/// (`GameModeMovie::Finish` 0x006DC040, once) is `ReturnToStartMenu(0)` (0x005DD310: unpaused first, then GM_PREGAME,
+/// [`play`]); with no list the game goes straight there. The menu's movie waits on the list (gui.rs `front_end`'s
+/// `movie_playing`).
 ///
-/// Left: the three states in which the exe goes to the start menu without asking for the list, none of which Paragon has.
-/// The byte at `EngineServices`+0xE4 being 1 (0x005DD5BC) is the run with no interface: `EclipseGame::IsInputSuspended`
-/// 0x004028A0 reads the same byte, and with it set `CreateGUISystem` 0x004063B0 makes no GUI system and `Update` 0x00412EB0
-/// dispatches no input; its constructor clears it (0x004C0080) and Paragon always has its interface. A length above 0 at
-/// `EclipseGame`+0x158 (0x005DD5C9) is the name the `runcutscene` launch option stored in the string at +0x144
-/// (`ProcessCommandLineOption` 0x00404B10, at 0x00404EC8). `CClientExoApp`+0x204 being 0 (0x005DD5D2) is the `autoload` or
-/// `prcreboot` launch option (0x00404C79, 0x00404CA7; the constructor sets 1 at 0x005DC732). Paragon reads none of those
-/// options, and its own shortcuts past the menu (main.rs) do not come here at all.
+/// Left: the three states in which the exe goes to the start menu without asking for the list, none of which Paragon
+/// has. The byte at `EngineServices`+0xE4 being 1 (0x005DD5BC) is the run with no interface:
+/// `EclipseGame::IsInputSuspended` 0x004028A0 reads the same byte, and with it set `CreateGUISystem` 0x004063B0 makes
+/// no GUI system and `Update` 0x00412EB0 dispatches no input; its constructor clears it (0x004C0080) and Paragon always
+/// has its interface. A length above 0 at `EclipseGame`+0x158 (0x005DD5C9) is the name the `runcutscene` launch option
+/// stored in the string at +0x144 (`ProcessCommandLineOption` 0x00404B10, at 0x00404EC8). `CClientExoApp`+0x204 being 0
+/// (0x005DD5D2) is the `autoload` or `prcreboot` launch option (0x00404C79, 0x00404CA7; the constructor sets 1 at
+/// 0x005DC732). Paragon reads none of those options, and its own shortcuts past the menu (main.rs) do not come here at
+/// all.
 pub fn start_up(world: &mut World) {
     let names = crate::ui::options::load().startup_movies();
     start_with(world, names);
 }
 
 fn start_with(world: &mut World, names: Vec<String>) {
-    // `PlayStartupMovies` 0x006DC730: false with no list or the no-movies byte set, and the game goes to the start menu.
+    // `PlayStartupMovies` 0x006DC730: false with no list or the no-movies byte set, and the game goes to the start
+    // menu.
     if !rules::rules_mut(world).play_startup_movies(&names) {
         info!("start-up movies: none");
         rules::rules_mut(world).return_to_start_menu(false);
@@ -388,8 +395,8 @@ fn start_with(world: &mut World, names: Vec<String>) {
     }
 }
 
-/// The script's queue (`GameModeMovie::QueueMovie` 0x006DC660 queues at once, whatever the mode; the mode's Update plays it).
-/// Drained every frame, nearly always empty.
+/// The script's queue (`GameModeMovie::QueueMovie` 0x006DC660 queues at once, whatever the mode; the mode's Update
+/// plays it). Drained every frame, nearly always empty.
 fn take(mut movies: ResMut<Movies>, mut interface: ResMut<paragon_core::gui::Interface>) {
     for name in std::mem::take(&mut interface.movies) {
         movies.push(Request {
@@ -415,7 +422,8 @@ fn blank(info: &VideoInfo) -> Image {
     image
 }
 
-/// The movie file's Bink header (what `BinkOpen` reads for the player): its fixed part, then as much more as it says it holds.
+/// The movie file's Bink header (what `BinkOpen` reads for the player): its fixed part, then as much more as it says it
+/// holds.
 fn read_header(path: &std::path::Path) -> Option<paragon_core::video::movie_player::BinkHeader> {
     use paragon_core::video::movie_player::{BINK_HEADER_LEN, BinkHeader};
     use std::io::Read;
@@ -455,14 +463,14 @@ struct PlayFrame<'w, 's> {
 }
 
 /// The movie mode's update (`GameModeMovie::Update` 0x006DC200): the movie playing ended where it is over, the next one
-/// begun, and the mode finished with the queue empty. Exclusive: the finish is the rules' world's (`Finish` 0x006DC040 asks
-/// the start menu, which reads the module); the mode is read first, the movies played, then the finish made.
+/// begun, and the mode finished with the queue empty. Exclusive: the finish is the rules' world's (`Finish` 0x006DC040
+/// asks the start menu, which reads the module); the mode is read first, the movies played, then the finish made.
 fn play(world: &mut World, frame: &mut bevy::ecs::system::SystemState<PlayFrame>) {
     if !rules::has_rules(world) {
         return;
     }
-    // A script's movie plays only in its mode (`GameModeMovie::Update` 0x006DC200 pops the queue): one asked under a cut or a
-    // conversation waits for the mode, which waits on the controller's stack.
+    // A script's movie plays only in its mode (`GameModeMovie::Update` 0x006DC200 pops the queue): one asked under a
+    // cut or a conversation waits for the mode, which waits on the controller's stack.
     let movie_mode = rules::rules(world).game_mode_controller().mode() == GameMode::Movie;
     let Ok(params) = frame.get_mut(world) else {
         return;
@@ -470,8 +478,8 @@ fn play(world: &mut World, frame: &mut bevy::ecs::system::SystemState<PlayFrame>
     let finished = play_movies(params, movie_mode);
     frame.apply(world);
     if finished {
-        // The OnMovie ducking stopped, +0x84 cleared, and the start-up list's start menu asked for once; the request is taken
-        // by the controller's update (CALL 0x00641F9A, `World::tick`).
+        // The OnMovie ducking stopped, +0x84 cleared, and the start-up list's start menu asked for once; the request is
+        // taken by the controller's update (CALL 0x00641F9A, `World::tick`).
         rules::rules_mut(world).finish_movie(); // CALL 0x006DC040 at 0x006DC2F0
     }
 }
@@ -618,10 +626,11 @@ fn play_movies(frame: PlayFrame, movie_mode: bool) -> bool {
             ended: false,
         });
     }
-    // `Finish` (0x006DC040) with the queue empty: the mode is over (+0x84 cleared, `IsFinished` 0x006DC3A0) and the controller
-    // takes the next, the stack first, then the base slot. A PlayMovie with an empty name asks the mode with nothing queued,
-    // which ends so at its first update. The world's clock runs on through the mode: only its pass is skipped
-    // (`World::update_held`), so a delayed event or an effect's end due meanwhile comes at the first pass after.
+    // `Finish` (0x006DC040) with the queue empty: the mode is over (+0x84 cleared, `IsFinished` 0x006DC3A0) and the
+    // controller takes the next, the stack first, then the base slot. A PlayMovie with an empty name asks the mode with
+    // nothing queued, which ends so at its first update. The world's clock runs on through the mode: only its pass is
+    // skipped (`World::update_held`), so a delayed event or an effect's end due meanwhile comes at the first pass
+    // after.
     let script_left = movies
         .active
         .iter()
@@ -706,14 +715,15 @@ fn present(
     if let Some(frame) = show {
         active.next = frame.number + 1; // BinkNextFrame (0x00468759)
         // Not the last frame (0x004686FC), a movie a key interval behind its external clock goes to the key frame past
-        // where it should be (0x00468727..0x0046874A): that frame is the one due next, at its time, and the frames and the
-        // sound before it are passed over (`BinkGoto` moves the whole movie, its sound with its picture).
+        // where it should be (0x00468727..0x0046874A): that frame is the one due next, at its time, and the frames and
+        // the sound before it are passed over (`BinkGoto` moves the whole movie, its sound with its picture).
         if let Some(header) = &active.header
             && let Some(key) = paragon_core::video::movie_player::update(header, external, next, frame.number)
         {
             let at = (key - 1) as f32 * header.frame_rate_div as f32 / header.frame_rate.max(1) as f32;
             if let Some(stream) = &active.stream {
-                // What is queued begins at the movie's time; what the thread decodes after is dropped up to the key frame's.
+                // What is queued begins at the movie's time; what the thread decodes after is dropped up to the key
+                // frame's.
                 *stream.skip_to.lock().unwrap() = f64::from(at);
                 let gone = ((at - active.clock).max(0.0) * stream.rate as f32) as usize * usize::from(stream.channels);
                 let mut samples = stream.samples.lock().unwrap();
@@ -755,8 +765,8 @@ fn present(
 
 /// How a movie's sound plays (`ApplyVolume` 0x00468270, on each movie as it opens): with the sound on (+0x54, which the
 /// constructor `MoviePlayerInternal::MoviePlayerInternal` 0x00468D00 sets at 0x00468D87 and the audio options keep,
-/// [`paragon_core::video::movie_player::sound_enabled`]) at Bink's full volume (+0x50 = 0x8000 at 0x00468D7D), with it off
-/// at volume 0; let go with the movie.
+/// [`paragon_core::video::movie_player::sound_enabled`]) at Bink's full volume (+0x50 = 0x8000 at 0x00468D7D), with it
+/// off at volume 0; let go with the movie.
 pub fn movie_playback(sound: bool) -> PlaybackSettings {
     PlaybackSettings {
         muted: !sound,
@@ -799,7 +809,8 @@ mod tests {
         assert_eq!(settings.volume, bevy::audio::Volume::Linear(1.0));
     }
 
-    /// ApplyVolume 0x00468270 with the sound off (+0x54 clear, the sound effects disabled or at 0): the movie is silent.
+    /// ApplyVolume 0x00468270 with the sound off (+0x54 clear, the sound effects disabled or at 0): the movie is
+    /// silent.
     #[test]
     fn a_movie_opened_with_the_sound_off_is_silent() {
         assert!(movie_playback(false).muted);
@@ -872,10 +883,10 @@ mod start_tests {
         app
     }
 
-    /// With no start-up list (`PlayStartupMovies` 0x006DC730 answers false: nothing queued) the game goes straight to the start
-    /// menu (`PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0, the CALL at 0x005DD5EA): `ReturnToStartMenu(0)` 0x005DD310,
-    /// unpaused first (`SetPaused(0, 0)` at 0x005DD34A), then GM_PREGAME filed unforced with the scene -1, no credits
-    /// (0x005DD4F4), and no movie mode asked for.
+    /// With no start-up list (`PlayStartupMovies` 0x006DC730 answers false: nothing queued) the game goes straight to
+    /// the start menu (`PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0, the CALL at 0x005DD5EA):
+    /// `ReturnToStartMenu(0)` 0x005DD310, unpaused first (`SetPaused(0, 0)` at 0x005DD34A), then GM_PREGAME filed
+    /// unforced with the scene -1, no credits (0x005DD4F4), and no movie mode asked for.
     #[test]
     fn no_list_goes_to_the_start_menu_unpaused() {
         let mut app = app();
@@ -915,9 +926,9 @@ mod start_tests {
 
     /// The list is played in the movie mode (mode 10 asked for at the start) and ends at the start menu, once
     /// (`GameModeMovie::Finish` 0x006DC040 clears +0x14 as it calls `ReturnToStartMenu(0)`).
-    /// `PlayStartupMoviesOrReturnToStartMenu` (0x005DD5A0) returns with no start menu asked for when `PlayStartupMovies` answers
-    /// true (the JNZ at 0x005DD5E4): the names queued in their order (0x006DC7E7) and mode 10 filed (`ForScript_PlayMovie`,
-    /// 0x006DC835), not GM_PREGAME.
+    /// `PlayStartupMoviesOrReturnToStartMenu` (0x005DD5A0) returns with no start menu asked for when
+    /// `PlayStartupMovies` answers true (the JNZ at 0x005DD5E4): the names queued in their order (0x006DC7E7) and mode
+    /// 10 filed (`ForScript_PlayMovie`, 0x006DC835), not GM_PREGAME.
     #[test]
     fn the_list_is_asked_in_mode_ten_and_marks_its_end_for_the_start_menu() {
         let mut app = app();

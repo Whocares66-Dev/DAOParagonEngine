@@ -1,17 +1,17 @@
 //! A creature's projectile drawn as the engine's `CProjectile` draws it (DAOLib dev/EFFECTS.md, "5. A projectile at
 //! impact"; dev/COMBAT.md, "An arrow's flight"): an arrow's prj_base ModelName (`w_arr_la01a_0` for row 1) made at the
-//! shot's ProjectileLoad and held at the shooter's Prop01 (0x007E6F70, at (0, 0, ProjectileOffset) in the node, the main
-//! hand's bitm_base cell, with the ammunition's crust effect placed on it), detached at ProjectileFire (0x007E80E0), then
-//! moved each update and turned along its velocity (0x007E9170); an ability's from its launch. Each is core's world object
-//! (`paragon_core::game::effects::projectiles`), read each frame. At the arrival (0x007E90B0, told by the projectile
-//! manager's update: abilities.rs's `abilities_frame`) it is made a child of the object it ends on at that object's aim hook
-//! (0x007E79D0), or left where it stopped; it stays prj_base's ImpactTimeout and fades with AlphaFade
-//! (render/vfx/projectile.rs's `Landed`, states 3 and 4), then is deleted. Its sounds are creature_sound.rs's
-//! (`ProjectileSound`).
+//! shot's ProjectileLoad and held at the shooter's Prop01 (0x007E6F70, at (0, 0, ProjectileOffset) in the node, the
+//! main hand's bitm_base cell, with the ammunition's crust effect placed on it), detached at ProjectileFire
+//! (0x007E80E0), then moved each update and turned along its velocity (0x007E9170); an ability's from its launch. Each
+//! is core's world object (`paragon_core::game::effects::projectiles`), read each frame. At the arrival (0x007E90B0,
+//! told by the projectile manager's update: abilities.rs's `abilities_frame`) it is made a child of the object it ends
+//! on at that object's aim hook (0x007E79D0), or left where it stopped; it stays prj_base's ImpactTimeout and fades
+//! with AlphaFade (render/vfx/projectile.rs's `Landed`, states 3 and 4), then is deleted. Its sounds are
+//! creature_sound.rs's (`ProjectileSound`).
 //!
-//! The projectiles no creature owns (FireProjectile and FireHomingProjectile, 0x00661C70; a placeable's shot, 0x00751410)
-//! are drawn by [`draw_fired`]: the model at the object's place, turned along its flight, and its crust effect (+0x4AC)
-//! placed on it (0x007E6F70).
+//! The projectiles no creature owns (FireProjectile and FireHomingProjectile, 0x00661C70; a placeable's shot,
+//! 0x00751410) are drawn by [`draw_fired`]: the model at the object's place, turned along its flight, and its crust
+//! effect (+0x4AC) placed on it (0x007E6F70).
 
 use crate::scripting::{ObjectDrawings, rules};
 use crate::transforms::node_named;
@@ -40,14 +40,15 @@ pub struct ArrowSeen {
 
 #[derive(Clone, Copy, Debug)]
 pub enum ArrowPhase {
-    /// Made and held at the shooter's Prop01 (state 1), each frame until it leaves: at `at` in the node's frame, its crust
-    /// effect placed on it (`paragon_core::game::effects::projectiles::attach_to_hold_node`, 0x007E6F70).
+    /// Made and held at the shooter's Prop01 (state 1), each frame until it leaves: at `at` in the node's frame, its
+    /// crust effect placed on it (`paragon_core::game::effects::projectiles::attach_to_hold_node`, 0x007E6F70).
     Held { at: Vec3 },
     /// In flight at `at` (the game's space), its velocity's way `heading`.
     Flying { at: Vec3, heading: Vec3 },
-    /// Arrived at `at`. `target` is the object it sticks in (the creature it hit, or an object that stopped it), none for a
-    /// wall, a miss's flight or a row that does not stay (`paragon_core::game::effects::projectiles::arrive`, 0x007E90FF); `kept` where it stays where
-    /// it stopped (its result 5 or 3), else it is put into the target at its hook.
+    /// Arrived at `at`. `target` is the object it sticks in (the creature it hit, or an object that stopped it), none
+    /// for a wall, a miss's flight or a row that does not stay (`paragon_core::game::effects::projectiles::arrive`,
+    /// 0x007E90FF); `kept` where it stays where it stopped (its result 5 or 3), else it is put into the target at its
+    /// hook.
     Arrived {
         at: Vec3,
         heading: Vec3,
@@ -66,7 +67,8 @@ struct Drawn {
     row: i32,
     flying: bool,
     landed: bool,
-    /// The creature or object it is stuck in: made a child of its model at its arrival (the exe's +0x441, +0x4C0 the target).
+    /// The creature or object it is stuck in: made a child of its model at its arrival (the exe's +0x441, +0x4C0 the
+    /// target).
     stuck_in: Option<u32>,
     /// Its crust effect (+0x4AC), 0 for none.
     crust: i32,
@@ -135,19 +137,21 @@ impl Plugin for ArrowsPlugin {
 struct DrawFiredSet;
 
 /// The model turned along `heading`: its +y, the way it points (the arrow's tip, as a spell projectile's way,
-/// scripting/abilities.rs). Inferred: the turn 0x007E9170 makes (its roll) is not read; the shortest arc from +y is taken.
+/// scripting/abilities.rs). Inferred: the turn 0x007E9170 makes (its roll) is not read; the shortest arc from +y is
+/// taken.
 fn along(heading: Vec3) -> Quat {
     Quat::from_rotation_arc(Vec3::Y, heading.try_normalize().unwrap_or(Vec3::Y))
 }
 
-/// What the launch starts on the model (0x007E80E0): its tree's anim 501, vfxduration, which plays its emitters and lights
-/// (render/vfx/start.rs's ModelEffect; a staff's bolt is emitters alone, an arrow has none). Its weapon trail is [`arrow_trails`]'.
+/// What the launch starts on the model (0x007E80E0): its tree's anim 501, vfxduration, which plays its emitters and
+/// lights (render/vfx/start.rs's ModelEffect; a staff's bolt is emitters alone, an arrow has none). Its weapon trail is
+/// [`arrow_trails`]'.
 fn launched(install: &daolib_sys::Index, row: i32) -> crate::render::vfx::ModelEffect {
     crate::render::vfx::ModelEffect(model_of(install, row).unwrap_or_default())
 }
 
-/// Each creature's projectile's frame, as its world object stands: made in the hand, moved in flight, and at its arrival
-/// (the messages of the frame) put into what it ends on and left to `Landed`.
+/// Each creature's projectile's frame, as its world object stands: made in the hand, moved in flight, and at its
+/// arrival (the messages of the frame) put into what it ends on and left to `Landed`.
 fn draw_arrows(
     mut commands: Commands,
     mut seen: MessageReader<ArrowSeen>,
@@ -155,8 +159,8 @@ fn draw_arrows(
     install: Res<Install>,
     objects: ObjectDrawings,
     mut drawn: Query<(Entity, &mut Drawn)>,
-    // The arrows' transforms written, and the target's hook brought up to date (the helper reads every `Transform`): one
-    // at a time.
+    // The arrows' transforms written, and the target's hook brought up to date (the helper reads every `Transform`):
+    // one at a time.
     mut places: ParamSet<(
         Query<&mut Transform, With<Drawn>>,
         bevy::transform::helper::TransformHelper,
@@ -274,11 +278,12 @@ fn draw_arrows(
                         .entity(entity)
                         .insert(crate::render::vfx::Landed::of_row(&install.0, ev.row));
                     // Stuck in the object it ends on: a child of its model at its hook (+0x4A8, picked at its load by
-                    // `projectile_manager::start_hook`); a model without that hook gives hook 1, CrustHook1 (0x007E6F4A); none,
-                    // and it is not attached: 0x007E7A12. The hook's world place and turn are brought up to date before they are
-                    // read (`StickInTarget` 0x007E79D0 calls `UpdateAndGetWorldRotation` 0x0055DB10, and the attachment's update
-                    // `EnsureTransformsUpdated` on the node it hangs from): a target drawn or moved this frame gives its hook
-                    // where it stands ([`crate::transforms::world_transform`]).
+                    // `projectile_manager::start_hook`); a model without that hook gives hook 1, CrustHook1
+                    // (0x007E6F4A); none, and it is not attached: 0x007E7A12. The hook's world place and turn are
+                    // brought up to date before they are read (`StickInTarget` 0x007E79D0 calls
+                    // `UpdateAndGetWorldRotation` 0x0055DB10, and the attachment's update `EnsureTransformsUpdated` on
+                    // the node it hangs from): a target drawn or moved this frame gives its hook where it stands
+                    // ([`crate::transforms::world_transform`]).
                     let Some(hook) = target
                         .and_then(|t| objects.entity(t))
                         .and_then(|e| {
@@ -299,10 +304,11 @@ fn draw_arrows(
                     if let Ok((_, mut d)) = drawn.get_mut(entity) {
                         d.stuck_in = target;
                     }
-                    // Its place and turn in the hook (`paragon_core::game::effects::projectiles::stick_in_target`, 0x007E79D0). The model's spawnhook and
-                    // impacthook as world places where the arrow stands this frame: their places in the arrow's model, turned
-                    // and moved by its place (its transform is written this frame, its GlobalTransform not yet). `kept` is the
-                    // attack's result 5 or 3: a stop blocks the shot (core's projectile step), a miss keeps its 3.
+                    // Its place and turn in the hook (`paragon_core::game::effects::projectiles::stick_in_target`,
+                    // 0x007E79D0). The model's spawnhook and impacthook as world places where the arrow stands this
+                    // frame: their places in the arrow's model, turned and moved by its place (its transform is written
+                    // this frame, its GlobalTransform not yet). `kept` is the attack's result 5 or 3: a stop blocks the
+                    // shot (core's projectile step), a miss keeps its 3.
                     let rotation = along(heading);
                     let arrow_at = globals.get(entity).ok().map(|g| g.affine().inverse());
                     let model_place = |name: &str| {
@@ -418,8 +424,8 @@ struct FiredObject {
     flying: Option<Option<Quat>>,
 }
 
-/// A projectile of the area shown that has no drawing yet: its object, its prj_base row (+0x4A4), its crust effect (+0x4AC),
-/// its place and its turn.
+/// A projectile of the area shown that has no drawing yet: its object, its prj_base row (+0x4A4), its crust effect
+/// (+0x4AC), its place and its turn.
 struct NewFired {
     id: u32,
     row: i32,
@@ -436,8 +442,8 @@ struct FiredSeen {
     new: Vec<NewFired>,
 }
 
-/// [`FiredSeen`] read from the rules' world: of each drawn projectile not landed, its object; then each projectile core's
-/// `drawn_projectile` draws in the area `shown` (flying, in no area or the one shown) that has no drawing.
+/// [`FiredSeen`] read from the rules' world: of each drawn projectile not landed, its object; then each projectile
+/// core's `drawn_projectile` draws in the area `shown` (flying, in no area or the one shown) that has no drawing.
 fn fired_seen<'a>(
     world: &paragon_core::world::World,
     drawn: impl IntoIterator<Item = &'a Fired>,
@@ -483,16 +489,16 @@ fn fired_seen<'a>(
     seen
 }
 
-/// One frame of the script world's projectiles drawn from what [`fired_seen`] read, `model` and `landed` reading prj_base.
-/// Each `CProjectile` drawn in the area shown (core's `drawn_projectile`: flying, in no area or the one shown) gets its model,
-/// as `LoadModel` (0x007E7390) loads row +0x4A4's ModelName (the string at +0xC of its cache entry) and the launch
-/// (0x007E80E0) plays its anim 501 (the ModelEffect), under the level's root at its object's place (+0x4D0, the source, for a
-/// script's: `AttachToHoldNode` 0x007E6F70 sets the position there at 0x007E705D, as it has no owner +0x4BC to hold it). Each
-/// frame the drawn model follows its object, turned as the flight turns it
-/// ([`paragon_core::game::combat::projectile::Flying::rotation`]). Its crust effect (+0x4AC, not 0) is placed on it, a visual
-/// effect row owned by the projectile at scale 1 (`VfxManager::Place` from 0x007E7062, `FLD1` at 0x007E706E): asked the frame
-/// after the model is made, once its nodes (and crust hooks) are drawn. Its object landed or gone (the impact destroys it,
-/// `land_projectiles`), it stays where it was last seen and `Landed` runs it, as for an arrow.
+/// One frame of the script world's projectiles drawn from what [`fired_seen`] read, `model` and `landed` reading
+/// prj_base. Each `CProjectile` drawn in the area shown (core's `drawn_projectile`: flying, in no area or the one
+/// shown) gets its model, as `LoadModel` (0x007E7390) loads row +0x4A4's ModelName (the string at +0xC of its cache
+/// entry) and the launch (0x007E80E0) plays its anim 501 (the ModelEffect), under the level's root at its object's
+/// place (+0x4D0, the source, for a script's: `AttachToHoldNode` 0x007E6F70 sets the position there at 0x007E705D, as
+/// it has no owner +0x4BC to hold it). Each frame the drawn model follows its object, turned as the flight turns it
+/// ([`paragon_core::game::combat::projectile::Flying::rotation`]). Its crust effect (+0x4AC, not 0) is placed on it, a
+/// visual effect row owned by the projectile at scale 1 (`VfxManager::Place` from 0x007E7062, `FLD1` at 0x007E706E):
+/// asked the frame after the model is made, once its nodes (and crust hooks) are drawn. Its object landed or gone (the
+/// impact destroys it, `land_projectiles`), it stays where it was last seen and `Landed` runs it, as for an arrow.
 fn fired_frame(
     commands: &mut Commands,
     seen: FiredSeen,
@@ -545,9 +551,9 @@ fn fired_frame(
     }
 }
 
-/// What becomes of an arrow's drawing whose world object went with no arrival drawn: one still in the hand was let go by its
-/// command's end (`Commands::ReleaseLookAtAndProjectiles` 0x00745D70 hands it to `RemoveProjectile` 0x00679B90, which
-/// destroys it with no impact and no fade) and goes; one in flight lands where it is.
+/// What becomes of an arrow's drawing whose world object went with no arrival drawn: one still in the hand was let go
+/// by its command's end (`Commands::ReleaseLookAtAndProjectiles` 0x00745D70 hands it to `RemoveProjectile` 0x00679B90,
+/// which destroys it with no impact and no fade) and goes; one in flight lands where it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Gone {
     Released,
@@ -583,11 +589,11 @@ fn remove_projectiles(
     }
 }
 
-/// The arrows stuck in a creature whose appearance changed go at once: `CProjectileManager::RemoveProjectilesStuckInTarget`
-/// (0x00679A00, from `CCCreature::SetAppearance` 0x006C15AA) calls the manager's slot 0, `RemoveProjectile` (0x00679B90,
-/// vtable 0x00B0D928), on each projectile that is stuck (+0x441) with the creature its target (+0x4C0), which destroys it
-/// with no fade. Core tells the creature as a [`StuckRemoval`] at the change; a creature told twice is one removal, its
-/// arrows gone at the first.
+/// The arrows stuck in a creature whose appearance changed go at once:
+/// `CProjectileManager::RemoveProjectilesStuckInTarget` (0x00679A00, from `CCCreature::SetAppearance` 0x006C15AA) calls
+/// the manager's slot 0, `RemoveProjectile` (0x00679B90, vtable 0x00B0D928), on each projectile that is stuck (+0x441)
+/// with the creature its target (+0x4C0), which destroys it with no fade. Core tells the creature as a [`StuckRemoval`]
+/// at the change; a creature told twice is one removal, its arrows gone at the first.
 fn unstick_arrows(mut commands: Commands, mut removals: MessageReader<StuckRemoval>, arrows: Query<(Entity, &Drawn)>) {
     if removals.is_empty() {
         return;
@@ -600,9 +606,9 @@ fn unstick_arrows(mut commands: Commands, mut removals: MessageReader<StuckRemov
     }
 }
 
-/// Every projectile's drawing gone at once, with no fade, as core clears the projectiles (`RemoveAllProjectiles` 0x006799A0,
-/// [`ProjectilesCleared`]): each id goes to `RemoveProjectile` (0x00679B90), which deletes it whatever its state, so an arrow
-/// stuck in its target or fading (states 3 and 4) goes with one held or in flight.
+/// Every projectile's drawing gone at once, with no fade, as core clears the projectiles (`RemoveAllProjectiles`
+/// 0x006799A0, [`ProjectilesCleared`]): each id goes to `RemoveProjectile` (0x00679B90), which deletes it whatever its
+/// state, so an arrow stuck in its target or fading (states 3 and 4) goes with one held or in flight.
 fn clear_drawings(
     mut commands: Commands,
     mut cleared: MessageReader<ProjectilesCleared>,
@@ -616,9 +622,9 @@ fn clear_drawings(
     }
 }
 
-/// An arrow's weapon trails (the arrow's `Cylinder01`; trails.rs), as core's `weapon_trails_on` says: off in the hand, on
-/// in flight, off at the arrival to fade out, and never with a crust effect. Each frame, as the model's nodes are made after
-/// the arrow.
+/// An arrow's weapon trails (the arrow's `Cylinder01`; trails.rs), as core's `weapon_trails_on` says: off in the hand,
+/// on in flight, off at the arrival to fade out, and never with a crust effect. Each frame, as the model's nodes are
+/// made after the arrow.
 fn arrow_trails(
     arrows: Query<(Entity, &Drawn)>,
     children: Query<&Children>,
@@ -631,9 +637,9 @@ fn arrow_trails(
 }
 
 /// `CProjectile::StopAttachedEffect` (0x007E6860, from `Arrive` 0x007E90B0 at 0x007E90C7): the effect placed on a
-/// projectile (+0x480, its crust: `PlacedEffect`) is stopped as it arrives, not at once (`VfxManager::Remove` 0x0079EAE0
-/// with 0), so it plays its cessation while the model stays. The model's own effect (`ModelEffect`, held) plays on until
-/// the stay is over (`Landed`).
+/// projectile (+0x480, its crust: `PlacedEffect`) is stopped as it arrives, not at once (`VfxManager::Remove`
+/// 0x0079EAE0 with 0), so it plays its cessation while the model stays. The model's own effect (`ModelEffect`, held)
+/// plays on until the stay is over (`Landed`).
 fn stop_attached_effect(
     mut commands: Commands,
     arrived: Query<Entity, (Added<crate::render::vfx::Landed>, Or<(With<Drawn>, With<Fired>)>)>,
@@ -682,8 +688,8 @@ mod tests {
     }
 
     /// `ReleaseLookAtAndProjectiles` (0x00745D70): a command's end destroys the shooter's arrow held in the hand
-    /// (`RemoveProjectile` 0x00679B90 at 0x00745DB0), and its drawing goes with it; an arrow whose object stands is kept,
-    /// and one in flight whose object went with no arrival lands where it is.
+    /// (`RemoveProjectile` 0x00679B90 at 0x00745DB0), and its drawing goes with it; an arrow whose object stands is
+    /// kept, and one in flight whose object went with no arrival lands where it is.
     #[test]
     fn an_arrow_whose_object_went_is_let_go_from_the_hand_and_lands_in_flight() {
         /// Fixture: an object id the world does not hold.
@@ -722,8 +728,8 @@ mod tests {
     /// Fixture: the crust effect the script asks for.
     const CRUST: i32 = 1043;
 
-    /// `FireProjectile` (193, 0x00661C70) run as a script runs it: from `source` to `point`, with the crust `CRUST`, no wide
-    /// angle and no event target; the projectile's id.
+    /// `FireProjectile` (193, 0x00661C70) run as a script runs it: from `source` to `point`, with the crust `CRUST`, no
+    /// wide angle and no event target; the projectile's id.
     fn fire(world: &mut paragon_core::world::World, source: Vec3, point: Vec3) -> u32 {
         use paragon_core::scripting::{
             machine::{Machine, Op, Script},
@@ -783,10 +789,10 @@ mod tests {
         );
     }
 
-    /// A script's projectile is drawn (issue #50: FireProjectile and FireHomingProjectile made it and landed it, and nothing
-    /// drew it): its prj_base model under the level's root at its source (`AttachToHoldNode` 0x007E6F70 with no owner), its
-    /// crust effect placed on it once its model is drawn (0x007E7062), and at its landing it is left to `Landed` where it
-    /// stopped, drawn once.
+    /// A script's projectile is drawn (issue #50: FireProjectile and FireHomingProjectile made it and landed it, and
+    /// nothing drew it): its prj_base model under the level's root at its source (`AttachToHoldNode` 0x007E6F70 with no
+    /// owner), its crust effect placed on it once its model is drawn (0x007E7062), and at its landing it is left to
+    /// `Landed` where it stopped, drawn once.
     #[test]
     fn a_projectile_a_script_fires_is_drawn_from_its_source_to_its_landing() {
         let mut world = paragon_core::world::World::default();
@@ -843,8 +849,8 @@ mod tests {
     }
 
     /// `Arrive` (0x007E90B0) stops the effect placed on the projectile, not at once (`StopAttachedEffect` 0x007E6860 at
-    /// 0x007E90C7: `VfxManager::Remove` with 0), so it goes into its cessation as the projectile arrives; the model's own
-    /// effect plays on, as does the crust of an arrow still in flight and an effect on anything else.
+    /// 0x007E90C7: `VfxManager::Remove` with 0), so it goes into its cessation as the projectile arrives; the model's
+    /// own effect plays on, as does the crust of an arrow still in flight and an effect on anything else.
     #[test]
     fn arrive_0x007e90b0_stops_the_effect_placed_on_the_projectile_and_not_its_models() {
         use crate::render::vfx::playing::VisualEffect;

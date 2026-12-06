@@ -1,11 +1,12 @@
-//! The frame's two passes over objects: the AI master's level pass (whose update lists, in what order, under what budget,
-//! with what time) and the client master's walk of the shown objects, and the gates the frame asks before either.
+//! The frame's two passes over objects: the AI master's level pass (whose update lists, in what order, under what
+//! budget, with what time) and the client master's walk of the shown objects, and the gates the frame asks before
+//! either.
 
 use super::*;
 use crate::gui::GameMode;
 
-/// An update's real cost past the lowest level's budget (`AIMaster::UpdateObjects` 0x0064B010 reads the budgets from the
-/// table ending at 0x00B06B0C): after one such update the level's time is spent.
+/// An update's real cost past the lowest level's budget (`AIMaster::UpdateObjects` 0x0064B010 reads the budgets from
+/// the table ending at 0x00B06B0C): after one such update the level's time is spent.
 const OVER_LEVEL_0_US: i64 = crate::ai::ai_slice::LEVEL_BUDGET_US[0] + 1;
 /// A frame's milliseconds where a test does not count them.
 const FRAME_MS: f32 = 16.0;
@@ -13,8 +14,8 @@ const FRAME_MS: f32 = 16.0;
 const STEP: f32 = 0.016;
 
 /// When the level pass runs, the AI master shall update each active object of the update lists in its level's turn,
-/// level 4 first and 0 last, and never an inactive one. [`AIMaster::UpdateObjects` 0x0064B010: the levels from 4 down, slot
-/// +0x15C called at 0x0064B160 only where the active byte +0x2C5 is set]
+/// level 4 first and 0 last, and never an inactive one. [`AIMaster::UpdateObjects` 0x0064B010: the levels from 4 down,
+/// slot +0x15C called at 0x0064B160 only where the active byte +0x2C5 is set]
 #[test]
 fn an_object_is_updated_in_its_levels_turn_and_only_while_active() {
     let mut w = bare_world();
@@ -30,9 +31,9 @@ fn an_object_is_updated_in_its_levels_turn_and_only_while_active() {
     assert_eq!(ran, [high, low]);
 }
 
-/// When the level pass updates an object, the AI master shall tell it the world time since its own last update, 0 at its
-/// first, not the frame's. [`ObjectTimer::Update` 0x006FA1D0 at the head of each class's `Update`; the pass hands down no
-/// time, 0x0064B160]
+/// When the level pass updates an object, the AI master shall tell it the world time since its own last update, 0 at
+/// its first, not the frame's. [`ObjectTimer::Update` 0x006FA1D0 at the head of each class's `Update`; the pass hands
+/// down no time, 0x0064B160]
 #[test]
 fn an_object_is_told_the_world_time_since_its_own_last_update() {
     let mut w = bare_world();
@@ -88,12 +89,13 @@ fn a_level_past_its_budget_serves_its_objects_round_robin() {
     }
 }
 
-/// Ids given out of the order the objects join their level's list: a later object takes a lower id than the one before it.
+/// Ids given out of the order the objects join their level's list: a later object takes a lower id than the one before
+/// it.
 const JOIN_IDS: [u32; 3] = [100, 300, 200];
 
-/// When the level pass runs, the AI master shall update a level's objects in the order they joined its update list, from
-/// the one after its cursor round to the cursor, whatever their ids. [`LevelList::AddUnique` 0x0064B2B0 (`push_back`);
-/// `LevelList::NextObject` 0x0064AC10 (the cursor stepped before it reads, wrapping at the end);
+/// When the level pass runs, the AI master shall update a level's objects in the order they joined its update list,
+/// from the one after its cursor round to the cursor, whatever their ids. [`LevelList::AddUnique` 0x0064B2B0
+/// (`push_back`); `LevelList::NextObject` 0x0064AC10 (the cursor stepped before it reads, wrapping at the end);
 /// `AIMaster::UpdateObjects` 0x0064B010 (the level ends where `NextObject` gives its first object again)]
 #[test]
 fn a_levels_objects_are_updated_in_the_order_they_joined_not_by_id() {
@@ -113,7 +115,8 @@ const DRAW_BOUND: i32 = 1_000;
 
 /// When the objects of a level each draw from `Random` in their updates, the AI master shall have them take the one
 /// stream's values in the order it updates them. [`AIMaster::UpdateObjects` 0x0064B010: each object's update (slot
-/// +0x15C at 0x0064B160) in turn; `Random` 0x0064EAB0 draws from the process's one `RandomGenerator` (`Next` 0x004E7050)]
+/// +0x15C at 0x0064B160) in turn; `Random` 0x0064EAB0 draws from the process's one `RandomGenerator` (`Next`
+/// 0x004E7050)]
 #[test]
 fn a_frames_draws_are_taken_in_the_order_the_pass_updates() {
     let mut w = bare_world();
@@ -125,8 +128,8 @@ fn a_frames_draws_are_taken_in_the_order_the_pass_updates() {
 }
 
 /// When an object is made active again, the AI master shall tell its first update after it the time since it was made
-/// active, not the time spent inactive. [`CCObject::SetActive` 0x00698CD0 steps the timer at 0x00698E17; `ObjectTimer::Update`
-/// 0x006FA1D0]
+/// active, not the time spent inactive. [`CCObject::SetActive` 0x00698CD0 steps the timer at 0x00698E17;
+/// `ObjectTimer::Update` 0x006FA1D0]
 #[test]
 fn time_spent_inactive_is_not_handed_to_an_object() {
     let mut w = bare_world();
@@ -260,9 +263,9 @@ struct WalkRow {
     held: bool,
 }
 
-/// While the game is paused, a cut holds the clocks or the mode does not run the world, the client master shall hold its
-/// walk of the shown objects; a conversation holds none of it. [`GameModeController::Update` 0x00641F90 at 0x00641FA8,
-/// `ClientAIMaster::Update` 0x0064A2D0's paused branch 0x0064A100]
+/// While the game is paused, a cut holds the clocks or the mode does not run the world, the client master shall hold
+/// its walk of the shown objects; a conversation holds none of it. [`GameModeController::Update` 0x00641F90 at
+/// 0x00641FA8, `ClientAIMaster::Update` 0x0064A2D0's paused branch 0x0064A100]
 #[test]
 fn the_frames_gates_hold_the_client_masters_walk() {
     #[rustfmt::skip]
@@ -293,8 +296,8 @@ fn the_frames_gates_hold_the_client_masters_walk() {
 }
 
 /// When the frame's update switches into a mode that does not run the world, the AI master shall hold the objects'
-/// updates in that same frame, and let them go in the frame that switches out. [`GameModeController::Update` 0x00641F90:
-/// `SwitchMode` at 0x00641F9A before the mode's slot +0x48 is asked at 0x00641FA8]
+/// updates in that same frame, and let them go in the frame that switches out. [`GameModeController::Update`
+/// 0x00641F90: `SwitchMode` at 0x00641F9A before the mode's slot +0x48 is asked at 0x00641FA8]
 #[test]
 fn the_switch_comes_before_the_worlds_gate_is_asked() {
     let mut w = bare_world();
@@ -318,8 +321,8 @@ struct Projectiles {
 }
 
 /// Whenever the client master runs, it shall update the projectile manager with the world timer's frame step only where
-/// the step is above 0; a paused, held or worldless frame updates none. [`ClientAIMaster::Update` 0x0064A2D0: the paused
-/// branch returns at 0x0064A314, the test at 0x0064A4D2..0x0064A4DB, `CProjectileManager::Update` 0x00679D20]
+/// the step is above 0; a paused, held or worldless frame updates none. [`ClientAIMaster::Update` 0x0064A2D0: the
+/// paused branch returns at 0x0064A314, the test at 0x0064A4D2..0x0064A4DB, `CProjectileManager::Update` 0x00679D20]
 #[test]
 fn the_projectiles_fly_by_the_frames_step_above_0() {
     #[rustfmt::skip]

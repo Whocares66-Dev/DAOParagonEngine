@@ -2,10 +2,10 @@
 //!
 //! Scaleform's `GFxMovieView` has `SetVariable`, `GetVariable` and `Invoke`, which the engine calls (`_root.PlayScene`,
 //! `TokenManager.PerformBatchTokenReplacements`, ...), and GFx's own extensions to ActionScript 2 (`Mouse.LEFT`,
-//! `Mouse.getTopMostEntity`, the engine's mouse events). Ruffle's ActionScript machine is private to `ruffle_core`; what
-//! it offers an embedder is `ExternalInterface`. So a script is put at the head of every movie's first frame
-//! (`as/bridge.as`, compiled by `tools/bridge_as.py` to `bridge.bin`: read that file for what it does) that
-//! registers callbacks the embedder calls (`Player::call_internal_interface`):
+//! `Mouse.getTopMostEntity`, the engine's mouse events). Ruffle's ActionScript machine is private to `ruffle_core`;
+//! what it offers an embedder is `ExternalInterface`. So a script is put at the head of every movie's first frame
+//! (`as/bridge.as`, compiled by `tools/bridge_as.py` to `bridge.bin`: read that file for what it does) that registers
+//! callbacks the embedder calls (`Player::call_internal_interface`):
 //!
 //! - `daoSet`, `daoGet`, `daoInvoke`: the engine's calls in;
 //! - `daoMouse(kind, button)`: the engine's mouse events to the movies' `Mouse` listeners, with the engine's button
@@ -13,9 +13,9 @@
 //! - `daoOver`: whether the mouse is over something that takes it; `daoTarget`: the path of the topmost entity there;
 //!   `daoHit(x, y)`: whether a visible shape is under a stage point (the view's `HitTest`);
 //!
-//! and defines the properties `_root.fsc_retval` and `fsc_retval2` (the answer to an `fscommand`, which the game's script
-//! reads right after the call and Ruffle's `fscommand` hook cannot set: the getter asks the embedder), `Mouse.LEFT`,
-//! `RIGHT` and `MIDDLE`, and `Mouse.getTopMostEntity`.
+//! and defines the properties `_root.fsc_retval` and `fsc_retval2` (the answer to an `fscommand`, which the game's
+//! script reads right after the call and Ruffle's `fscommand` hook cannot set: the getter asks the embedder),
+//! `Mouse.LEFT`, `RIGHT` and `MIDDLE`, and `Mouse.getTopMostEntity`.
 //!
 //! The script is ActionScript 2 compiled to bytecode once, not by the build, so the build needs no JDK.
 

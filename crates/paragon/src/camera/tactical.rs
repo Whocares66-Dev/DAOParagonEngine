@@ -1,7 +1,7 @@
-//! The tactical view (#336): the ground under a window point for the middle button's grab. The pan's rules (the arrows, the
-//! screen's edge, the tests that hold the view still or bring it back to the party, the party's height) are
-//! `paragon_core::camera`'s: `tactical_step` (`PlayerPan` 0x007703F0, `KeepInView` 0x00770BB0, `PullToParty` 0x0076FDD0;
-//! #336), `edge_pan` and `party_height`.
+//! The tactical view (#336): the ground under a window point for the middle button's grab. The pan's rules (the arrows,
+//! the screen's edge, the tests that hold the view still or bring it back to the party, the party's height) are
+//! `paragon_core::camera`'s: `tactical_step` (`PlayerPan` 0x007703F0, `KeepInView` 0x00770BB0, `PullToParty`
+//! 0x0076FDD0; #336), `edge_pan` and `party_height`.
 
 use bevy::prelude::*;
 

@@ -1,17 +1,17 @@
-//! The game's own interface, played (issue #19, the Ruffle experiment): the install's Flash movies drawn over the frame,
-//! with the engine's side of them. Built with the `gui` feature; `PARAGON_GUI=<movie>[,<movie>...]` plays those
+//! The game's own interface, played (issue #19, the Ruffle experiment): the install's Flash movies drawn over the
+//! frame, with the engine's side of them. Built with the `gui` feature; `PARAGON_GUI=<movie>[,<movie>...]` plays those
 //! (`mainmenu`, `quickbar`, `conversation`, ...), `hud` the quickbar, the portraits and the minimap, which then take
 //! the place of the placeholder in hud.rs.
 //!
 //! A movie is Scaleform's `.gfx` (Flash 8, ActionScript 2) made a plain SWF (paragon-gui's `gfx`: its pictures cut from
-//! the install's atlases) and played by Ruffle on Bevy's own GPU device. On the vanilla path the movies are drawn in turn
-//! over the game's frame, after its effects and grade, as the engine draws them into its back buffer (#179, paragon-gui's
-//! layers.rs), so their blend modes act on the scene; else each into a texture of Ruffle's, which a render-world system
-//! copies into the image a UI node shows. The window's pointer is the movie's, in pixels, and the movie is given
-//! the window's size (NoScale, centred, as the engine does: `Stage.width` is the window's).
+//! the install's atlases) and played by Ruffle on Bevy's own GPU device. On the vanilla path the movies are drawn in
+//! turn over the game's frame, after its effects and grade, as the engine draws them into its back buffer (#179,
+//! paragon-gui's layers.rs), so their blend modes act on the scene; else each into a texture of Ruffle's, which a
+//! render-world system copies into the image a UI node shows. The window's pointer is the movie's, in pixels, and the
+//! movie is given the window's size (NoScale, centred, as the engine does: `Stage.width` is the window's).
 //!
-//! The engine's side: the movie's `fscommand`s and `ExternalInterface` calls read the data tree (gui::tree.rs: the party,
-//! the quickbar), and the token observers it queues are served every frame as the engine serves them
+//! The engine's side: the movie's `fscommand`s and `ExternalInterface` calls read the data tree (gui::tree.rs: the
+//! party, the quickbar), and the token observers it queues are served every frame as the engine serves them
 //! (`Gui::pump_tokens`), so the bars, the names and the slots show live values. `img://` pictures are served from the
 //! install's atlases and textures, the game's missing-texture picture for a name not found.
 
@@ -65,7 +65,8 @@ pub(crate) struct Shared(Arc<SharedInner>);
 struct SharedInner {
     /// Bevy's GPU, taken from the render world once it exists.
     device: Mutex<Option<Device>>,
-    /// Each movie's frame (Ruffle's texture) and the image it is copied to, when the movies are not drawn over the frame.
+    /// Each movie's frame (Ruffle's texture) and the image it is copied to, when the movies are not drawn over the
+    /// frame.
     frames: Mutex<Vec<Option<(paragon_gui::player::wgpu::Texture, AssetId<Image>)>>>,
     /// The movies drawn over the game's frame (#179).
     layers: Layers,
@@ -81,8 +82,8 @@ pub(crate) struct InterfaceFrame {
 #[derive(Resource, Default)]
 pub struct GuiCalls(pub Arc<Mutex<Vec<String>>>);
 
-/// The messages the movies send the engine (`SendMessage GameModeController.PerformAbility ...`) that no one answered as they
-/// were sent, taken by `actions`.
+/// The messages the movies send the engine (`SendMessage GameModeController.PerformAbility ...`) that no one answered
+/// as they were sent, taken by `actions`.
 #[derive(Resource, Default, Clone)]
 struct Messages(Arc<Mutex<Vec<String>>>);
 
@@ -99,8 +100,8 @@ impl SharedTree {
 
 pub struct GuiPlugin(pub Vec<String>);
 
-/// The data tree's refresh, [`refresh_tree`] piped to [`refreshed`]: a piped system is named by a set, as a system with an
-/// input or an output is no set of its own.
+/// The data tree's refresh, [`refresh_tree`] piped to [`refreshed`]: a piped system is named by a set, as a system with
+/// an input or an output is no set of its own.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 struct TreeRefreshSet;
 
@@ -198,12 +199,14 @@ impl Plugin for GuiPlugin {
                     .chain()
                     .in_set(crate::frame::InterfaceUpdateSet),
             )
-            // A save or a load needs the whole world; it runs where an area transition does (transition.rs), after the frame.
+            // A save or a load needs the whole world; it runs where an area transition does (transition.rs), after the
+            // frame.
             .add_systems(Last, crate::ui::saves::run_jobs)
-            // The mode switch's HUD is made in the frame of the switch, before the movies advance: the engine's mode enter hides
-            // it as the switch is made (CloseHud 0x00606CF0, HideHud 0x00606D50). A conversation's opening lines run before the
-            // switch (GameModeDialog::AcceptData 0x0068FDA0 calls Conversation::Start first), and an alert they raise must find
-            // the notifications already down, as it does in the engine, where no frame is drawn between.
+            // The mode switch's HUD is made in the frame of the switch, before the movies advance: the engine's mode
+            // enter hides it as the switch is made (CloseHud 0x00606CF0, HideHud 0x00606D50). A conversation's opening
+            // lines run before the switch (GameModeDialog::AcceptData 0x0068FDA0 calls Conversation::Start first), and
+            // an alert they raise must find the notifications already down, as it does in the engine, where no frame is
+            // drawn between.
             .add_systems(
                 Update,
                 hud_on_mode_change
@@ -303,7 +306,8 @@ impl Plugin for GuiPlugin {
                 // After the vanilla view's frame effects and grade, before the frame goes to the window.
                 .add_systems(
                     Core3d,
-                    // The order of the frame's last steps (render/frame_space.rs): the UI nodes, these movies, the Gamma ramp.
+                    // The order of the frame's last steps (render/frame_space.rs): the UI nodes, these movies, the
+                    // Gamma ramp.
                     interface_over_frame
                         .after(Core3dSystems::PostProcess)
                         .after(bevy::ui_render::ui_pass)

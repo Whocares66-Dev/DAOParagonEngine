@@ -1,10 +1,10 @@
-//! The 16:9 pillarbox of conversations and cutscenes: on a window wider than 16:9, entering either mode gives the area's
-//! camera and every interface movie a centred 16:9 rectangle, and leaving gives them the whole window back
-//! (IGraphicsInternal slots 63 and 64, 0x005273B0 and 0x005274C0, called by GameModeDialog::Enter 0x0068FE4C and
-//! Leave 0x0069110D, GameModeCutscene::Enter 0x006929B6 and Leave 0x006924A0). On a narrower window nothing changes.
+//! The 16:9 pillarbox of conversations and cutscenes: on a window wider than 16:9, entering either mode gives the
+//! area's camera and every interface movie a centred 16:9 rectangle, and leaving gives them the whole window back
+//! (IGraphicsInternal slots 63 and 64, 0x005273B0 and 0x005274C0, called by GameModeDialog::Enter 0x0068FE4C and Leave
+//! 0x0069110D, GameModeCutscene::Enter 0x006929B6 and Leave 0x006924A0). On a narrower window nothing changes.
 //!
-//! The rectangle ([`crate::app::screenshot::rectangle`]) is worked out once, on entering. A resize inside the mode gives the
-//! camera the whole window and leaves the interface where it was, as slot 17 (0x00527A70) does.
+//! The rectangle ([`crate::app::screenshot::rectangle`]) is worked out once, on entering. A resize inside the mode
+//! gives the camera the whole window and leaves the interface where it was, as slot 17 (0x00527A70) does.
 
 use crate::app::screenshot::{Rectangle, rectangle};
 
@@ -55,8 +55,8 @@ impl Pillarbox {
     /// two whole numbers divided and rounded once (0x00A25A36..0x00A25A42).
     ///
     /// The rectangle itself (ICameraInternal::SetViewport 0x004655B0, at 0x00A25A31) is the host's camera's viewport,
-    /// which it sets from [`Pillarbox::camera`]; the projection's dirty flag (+0x30, 0x00A25A3A) has no counterpart, the cut's and
-    /// the conversation's cameras writing their field of view from the aspect every frame.
+    /// which it sets from [`Pillarbox::camera`]; the projection's dirty flag (+0x30, 0x00A25A3A) has no counterpart,
+    /// the cut's and the conversation's cameras writing their field of view from the aspect every frame.
     fn set_viewport(&mut self, width: u32, height: u32) {
         if width != 0 && height != 0 {
             self.aspect = Some((f64::from(width) / f64::from(height)) as f32);

@@ -3,20 +3,21 @@
 use crate::gui::GameMode;
 use crate::math::Vec3;
 
-// --- A sounds region's sound object (CCSoundObjectPannable, 0x4E0 bytes) -------------------------------------------------
+// --- A sounds region's sound object (CCSoundObjectPannable, 0x4E0 bytes)
+// -------------------------------------------------
 
 /// The float 4.0 at 0x00ADEF1C: the margin a sounds region's radius has beyond its farthest corner (the constructor
-/// 0x0079B550 stores it at +0x534, `Load` adds it), and how far the listener moves before a pannable object is placed again
-/// before its time (0x007C3034).
+/// 0x0079B550 stores it at +0x534, `Load` adds it), and how far the listener moves before a pannable object is placed
+/// again before its time (0x007C3034).
 pub const PANNABLE_MARGIN: f32 = 4.0;
 
-/// The float 0.06 (0x3D75C28F): the seconds a pannable object waits before it is placed again, compared as the double at
-/// 0x00B0E1F0 (0x007C3027), which is this float widened (0x3FAEB851E0000000), and the timer a placing leaves (the float at
-/// 0x00B225A8, 0x007C30FC). One value, so a timer a placing left is due at the next tick, whatever its time.
+/// The float 0.06 (0x3D75C28F): the seconds a pannable object waits before it is placed again, compared as the double
+/// at 0x00B0E1F0 (0x007C3027), which is this float widened (0x3FAEB851E0000000), and the timer a placing leaves (the
+/// float at 0x00B225A8, 0x007C30FC). One value, so a timer a placing left is due at the next tick, whatever its time.
 const PANNABLE_WAIT_S: f32 = 0.06;
 
-/// The seconds per step of the timer's random start (0x007C305E): the double at 0x00B225B8, the float 0x399D4951 widened
-/// (0x3F33A92A20000000).
+/// The seconds per step of the timer's random start (0x007C305E): the double at 0x00B225B8, the float 0x399D4951
+/// widened (0x3F33A92A20000000).
 const PANNABLE_JITTER_STEP_S: f32 = 0.000_299_999_99;
 
 /// What the random start is lowered by (0x007C3064): the double at 0x00B225B0, the float 0.005 widened
@@ -30,12 +31,13 @@ const PANNABLE_JITTER_STEPS: u32 = 100;
 /// again (0x007C3070).
 const PANNABLE_MIN_MOVE: f32 = 0.25;
 
-/// The float 10000 at 0x00AFB900: the nearest distance `GetNearestPointOnOutline` starts from; no corner farther counts.
+/// The float 10000 at 0x00AFB900: the nearest distance `GetNearestPointOnOutline` starts from; no corner farther
+/// counts.
 const OUTLINE_SEARCH_START: f32 = 10000.0;
 
 /// A sounds region's radius (`CCTriggerAudioVolume::Load` 0x0079A490, +0x530): the distance from its place (+0x120) to
-/// the farthest of its corners (`at` - corner, each distance a float; a corner not nearer than the radius so far replaces
-/// it, so a NaN does), plus [`PANNABLE_MARGIN`]; the margin alone with no corners.
+/// the farthest of its corners (`at` - corner, each distance a float; a corner not nearer than the radius so far
+/// replaces it, so a NaN does), plus [`PANNABLE_MARGIN`]; the margin alone with no corners.
 pub fn audio_volume_radius(at: Vec3, corners: &[Vec3]) -> f32 {
     let mut radius = 0.0f32;
     for &corner in corners {
@@ -45,11 +47,12 @@ pub fn audio_volume_radius(at: Vec3, corners: &[Vec3]) -> f32 {
     radius + PANNABLE_MARGIN
 }
 
-/// `CCTrigger::GetNearestPointOnOutline` (0x00798DE0): the point of the outline (each corner to the next, the last to the
-/// first) nearest `point`, in 3D. On each edge `a` to `b` the share t = (p - a) . (b - a) / |b - a|² (each sum a float):
-/// over 1 gives `a` + (`b` - `a`), under 0 gives `a`, else `a` + t (`b` - `a`); a NaN share gives a NaN point, never taken. The
-/// first point strictly nearer than any before (from [`OUTLINE_SEARCH_START`]) is the answer; none (no corners, or all
-/// 10000 or more away) gives (0, 0, 0). The trigger's cache of the last point asked (+0x4E0, +0x4F0) answers the same.
+/// `CCTrigger::GetNearestPointOnOutline` (0x00798DE0): the point of the outline (each corner to the next, the last to
+/// the first) nearest `point`, in 3D. On each edge `a` to `b` the share t = (p - a) . (b - a) / |b - a|² (each sum a
+/// float): over 1 gives `a` + (`b` - `a`), under 0 gives `a`, else `a` + t (`b` - `a`); a NaN share gives a NaN point,
+/// never taken. The first point strictly nearer than any before (from [`OUTLINE_SEARCH_START`]) is the answer; none (no
+/// corners, or all 10000 or more away) gives (0, 0, 0). The trigger's cache of the last point asked (+0x4E0, +0x4F0)
+/// answers the same.
 pub fn get_nearest_point_on_outline(outline: &[Vec3], point: Vec3) -> Vec3 {
     let mut best = (OUTLINE_SEARCH_START, Vec3::ZERO);
     let n = outline.len();
@@ -97,8 +100,8 @@ pub struct PannableRegion<'a> {
     pub outline: &'a [Vec3],
 }
 
-/// A sounds region's sound object's own state (`CCSoundObjectPannable`, constructor 0x007C2B20 zeroes both): the listener's
-/// place at the last placing (+0x4C0) and the seconds since (+0x4D0).
+/// A sounds region's sound object's own state (`CCSoundObjectPannable`, constructor 0x007C2B20 zeroes both): the
+/// listener's place at the last placing (+0x4C0) and the seconds since (+0x4D0).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pannable {
     pub listener_at: Vec3,
@@ -107,16 +110,17 @@ pub struct Pannable {
 
 impl Pannable {
     /// `CCSoundObjectPannable::AIUpdate` (0x007C2EE0), with an event instance and a region (else nothing, not even the
-    /// timer): the timer gains `seconds`, then the base tick runs ([`SoundObjectState::ai_update_plays`](crate::audio::sound_object::SoundObjectState::ai_update_plays), the host's).
-    /// Not while loading ([`GameMode::Loading`], the manager's +0x5C), and only while the listener is within the event's
-    /// `max_distance` (instance +0x10) of the region's radius (distance to its place less `max_distance` not above the
-    /// radius; a NaN passes): with the listener inside the region (`inside`, the area's list at +0x368 of the sounds
-    /// regions holding it, `CCArea::UpdateTriggersAtListener` 0x00682020) the event is at the listener, timer untouched.
-    /// Else, once the timer is 0.06 or more or the listener has moved more than 4 since the last placing, the timer restarts
-    /// at `rand() % 100` x 0.0003 - 0.005 (`rand` drawn only then), and if that move is over 0.25 the listener's place is
-    /// kept, the event goes to the outline's nearest point ([`get_nearest_point_on_outline`]) at the listener's height,
-    /// facing the listener ([`Vec3::normalized`]), and the timer is set to 0.06. Otherwise the event stays where it
-    /// was.
+    /// timer): the timer gains `seconds`, then the base tick runs
+    /// ([`SoundObjectState::ai_update_plays`](crate::audio::sound_object::SoundObjectState::ai_update_plays), the
+    /// host's). Not while loading ([`GameMode::Loading`], the manager's +0x5C), and only while the listener is within
+    /// the event's `max_distance` (instance +0x10) of the region's radius (distance to its place less `max_distance`
+    /// not above the radius; a NaN passes): with the listener inside the region (`inside`, the area's list at +0x368 of
+    /// the sounds regions holding it, `CCArea::UpdateTriggersAtListener` 0x00682020) the event is at the listener,
+    /// timer untouched. Else, once the timer is 0.06 or more or the listener has moved more than 4 since the last
+    /// placing, the timer restarts at `rand() % 100` x 0.0003 - 0.005 (`rand` drawn only then), and if that move is
+    /// over 0.25 the listener's place is kept, the event goes to the outline's nearest point
+    /// ([`get_nearest_point_on_outline`]) at the listener's height, facing the listener ([`Vec3::normalized`]), and the
+    /// timer is set to 0.06. Otherwise the event stays where it was.
     pub fn ai_update(
         &mut self,
         seconds: f32,
@@ -169,9 +173,9 @@ mod tests {
     use crate::audio::tests_support::fields;
 
     // CCSoundObjectPannable::CreateEventInstance 0x007C2750 (FLD1, FSTP to block +0x30 at 0x007C2778): after the base
-    // step, the cone's outside volume is 1, whether or not the base step applied the object's fields. The 1 replaces what
-    // the base step left, so a ConeVolume of -60 dB, which silences a plain object's outside volume, leaves a pannable
-    // one's at 1.
+    // step, the cone's outside volume is 1, whether or not the base step applied the object's fields. The 1 replaces
+    // what the base step left, so a ConeVolume of -60 dB, which silences a plain object's outside volume, leaves a
+    // pannable one's at 1.
     #[test]
     fn a_pannable_objects_cone_outside_volume_is_1_after_the_step() {
         for m in [0.0, -1.0, f32::NAN, 0.5, 3.0] {
@@ -302,7 +306,8 @@ mod tests {
         assert_eq!(beyond.listener_at, Vec3::ZERO);
     }
 
-    /// 0x007C2FC7-0x007C2FF9: inside the region the event is at the listener every tick; timer and kept place untouched.
+    /// 0x007C2FC7-0x007C2FF9: inside the region the event is at the listener every tick; timer and kept place
+    /// untouched.
     #[test]
     fn inside_its_region_a_pannable_object_is_at_the_listener() {
         let kept = Vec3::new(1.0, 2.0, 3.0);
@@ -381,9 +386,9 @@ mod tests {
         assert_eq!(p.timer, -PANNABLE_JITTER_OFFSET_S, "the timer restarted all the same");
     }
 
-    /// 0x007C3085-0x007C3102: a move over 0.25 keeps the listener's place, puts the event at the outline's nearest point
-    /// at the listener's height facing the listener, and sets the timer to 0.06. Constructor 0x007C2B20: kept place
-    /// (0, 0, 0) and timer 0, so a listener away from the origin is placed at once.
+    /// 0x007C3085-0x007C3102: a move over 0.25 keeps the listener's place, puts the event at the outline's nearest
+    /// point at the listener's height facing the listener, and sets the timer to 0.06. Constructor 0x007C2B20: kept
+    /// place (0, 0, 0) and timer 0, so a listener away from the origin is placed at once.
     #[test]
     fn a_pannable_object_moves_to_its_outlines_nearest_point_facing_the_listener() {
         let mut p = kept_at_20();
@@ -416,8 +421,8 @@ mod tests {
     }
 
     /// 0x007C30FC and 0x007C3027: the float 0.06 a placing leaves is the double 0.06 it is compared with (that float
-    /// widened, 0x00B0E1F0), so the next tick restarts the timer even with no time. (Paragon held the double as the exact
-    /// 0.06, above the float, and had such a tick wait.)
+    /// widened, 0x00B0E1F0), so the next tick restarts the timer even with no time. (Paragon held the double as the
+    /// exact 0.06, above the float, and had such a tick wait.)
     #[test]
     fn after_a_placing_the_next_tick_looks_again_even_with_no_time() {
         let listener = Vec3::new(20.0, 3.0, 5.0);

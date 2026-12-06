@@ -198,8 +198,8 @@ fn a_finished_cut_offers_its_lines_replies_at_once() {
 
 // ---- The continue and the player's inputs.
 
-/// If a voiced line offers a lone continue, then the dialogue mode shall take it at the update after its voice ends, and
-/// never on a click. [Update 0x0068DDD0; HandleMessage_SelectResponseMessage 0x0068D050]
+/// If a voiced line offers a lone continue, then the dialogue mode shall take it at the update after its voice ends,
+/// and never on a click. [Update 0x0068DDD0; HandleMessage_SelectResponseMessage 0x0068D050]
 #[test]
 fn a_voiced_lines_lone_continue_is_taken_when_its_voice_ends() {
     let lines = vec![Some(npc(10, &[1])), Some(reply(0, &[2])), Some(npc(12, &[]))];
@@ -240,8 +240,9 @@ fn a_reply_is_refused_for_a_second_after_a_continue_taken_by_itself() {
     assert!(s.select(0), "after it");
 }
 
-/// If a NoVOIngame line offers a lone continue, then the dialogue mode shall make it wait for its click, unless the line's
-/// cut plays on past its voice. [OfferReplies 0x007F1E19; ShowResponses 0x00690B70: 0x00690BB4; AddResponse 0x00690810]
+/// If a NoVOIngame line offers a lone continue, then the dialogue mode shall make it wait for its click, unless the
+/// line's cut plays on past its voice. [OfferReplies 0x007F1E19; ShowResponses 0x00690B70: 0x00690BB4; AddResponse
+/// 0x00690810]
 #[test]
 fn a_no_voice_lines_continue_waits_for_its_click() {
     // (case, NoVOIngame, the cut's play-until-voice byte, waits)
@@ -305,9 +306,9 @@ fn a_finished_dialogue_refuses_a_reply_chosen() {
 
 // ---- How a reply reads.
 
-/// When a reply is offered, the dialogue mode shall show one with empty text as icon 0 and the continue text (empty unless
-/// the continue waits for its click), and ask no icon label for it. [AddResponse 0x00690810: 0x00690860, 0x00690AD3,
-/// 0x00690AFF, 0x00690B0E, 0x00690B10]
+/// When a reply is offered, the dialogue mode shall show one with empty text as icon 0 and the continue text (empty
+/// unless the continue waits for its click), and ask no icon label for it. [AddResponse 0x00690810: 0x00690860,
+/// 0x00690AD3, 0x00690AFF, 0x00690B0E, 0x00690B10]
 #[test]
 fn an_empty_reply_shows_icon_0_and_the_continue_text() {
     // (case, its own icon, the continue text, what is shown)
@@ -328,9 +329,9 @@ fn an_empty_reply_shows_icon_0_and_the_continue_text() {
     }
 }
 
-/// When a reply with text is offered, the dialogue mode shall show "(label) text" for an icon above 0, keeping the icon,
-/// and its text alone, asking no label, for an icon of 0 or below. [AddResponse 0x00690810: 0x0069091B, 0x0069092E..
-/// 0x006909E6]
+/// When a reply with text is offered, the dialogue mode shall show "(label) text" for an icon above 0, keeping the
+/// icon, and its text alone, asking no label, for an icon of 0 or below. [AddResponse 0x00690810: 0x0069091B,
+/// 0x0069092E.. 0x006909E6]
 #[test]
 fn a_worded_reply_brackets_its_icons_label_before_its_text() {
     // (case, the icon, its label, what is shown)
@@ -358,9 +359,9 @@ fn a_worded_reply_brackets_its_icons_label_before_its_text() {
     }
 }
 
-/// When a reply's icon is labelled, the dialogue mode shall read "???" without table 202, the row's StrRef text where it is
-/// not 0 (empty included), else "?" and the row's Name. [GetReplyIconLabel 0x0068CD80: 0x0068CDD8, 0x0068CDED, 0x0068CDF7,
-/// 0x0068CE20, 0x0068CE6B]
+/// When a reply's icon is labelled, the dialogue mode shall read "???" without table 202, the row's StrRef text where
+/// it is not 0 (empty included), else "?" and the row's Name. [GetReplyIconLabel 0x0068CD80: 0x0068CDD8, 0x0068CDED,
+/// 0x0068CDF7, 0x0068CE20, 0x0068CE6B]
 #[test]
 fn a_reply_icons_label_is_its_strrefs_text_or_its_name() {
     let text = |found: Option<&'static str>| move |_: u32| found.map(str::to_owned);
@@ -401,8 +402,9 @@ fn a_reply_icons_label_is_its_strrefs_text_or_its_name() {
     }
 }
 
-/// When Paragon draws a line's text itself, the conversation shall show it with the designer tags replaced in order and the
-/// markup dropped, the words and brackets kept. [ReplaceDesignerTags 0x0051F110; inferred: the movie's htmlText unstyled]
+/// When Paragon draws a line's text itself, the conversation shall show it with the designer tags replaced in order and
+/// the markup dropped, the words and brackets kept. [ReplaceDesignerTags 0x0051F110; inferred: the movie's htmlText
+/// unstyled]
 #[test]
 fn a_line_drawn_by_paragon_shows_the_markup_taken() {
     let world = World::default();
@@ -569,9 +571,9 @@ fn a_lines_voice_asks_only_for_the_female_event() {
     }
 }
 
-/// When a line's voice is named, the conversation shall take the female voice where the party's leader is a woman, never
-/// by the hero's or the speaker's gender; no leader object is male. [BuildVoiceOverName 0x007F2B70: +0x1E8 at 0x007F2C06,
-/// 0x007F2C1F, 0x007F2C2A]
+/// When a line's voice is named, the conversation shall take the female voice where the party's leader is a woman,
+/// never by the hero's or the speaker's gender; no leader object is male. [BuildVoiceOverName 0x007F2B70: +0x1E8 at
+/// 0x007F2C06, 0x007F2C1F, 0x007F2C2A]
 #[test]
 fn a_lines_voice_follows_the_party_leaders_gender() {
     let mut world = World::default();
@@ -598,9 +600,9 @@ fn a_lines_voice_follows_the_party_leaders_gender() {
 
 // ---- The close-up and the owner's turn.
 
-/// When a no-cut line places its close-up, the dialogue mode shall stand the camera 0.9 m from a creature speaker's eyes
-/// toward its partner swung 15°, the way taken as +x where it is under 1e-3 m. [PlaceDialogueCamera 0x0068D4B0: 0x0068D543,
-/// 0x0068D584, 0x0068D629, 0x0068D641; Vector3::Normalized 0x00451A30]
+/// When a no-cut line places its close-up, the dialogue mode shall stand the camera 0.9 m from a creature speaker's
+/// eyes toward its partner swung 15°, the way taken as +x where it is under 1e-3 m. [PlaceDialogueCamera 0x0068D4B0:
+/// 0x0068D543, 0x0068D584, 0x0068D629, 0x0068D641; Vector3::Normalized 0x00451A30]
 #[test]
 fn the_close_up_stands_along_the_way_to_the_partner() {
     // (case, facing, eyes, partner, the camera's x and y, and z where asked; tolerance 1e-4)
@@ -649,9 +651,9 @@ fn the_close_up_stands_along_the_way_to_the_partner() {
     assert!(from.y < 0.0);
 }
 
-/// When a dialogue begins, the dialogue mode shall immediately turn the owner toward the camera partner, to +x where the
-/// two stand 1e-3 m apart or closer. [BeginConversation 0x006913E0: SetDesiredFacing at 0x006917D6; Vector3::Normalized
-/// 0x00451A30: 0x00451A61]
+/// When a dialogue begins, the dialogue mode shall immediately turn the owner toward the camera partner, to +x where
+/// the two stand 1e-3 m apart or closer. [BeginConversation 0x006913E0: SetDesiredFacing at 0x006917D6;
+/// Vector3::Normalized 0x00451A30: 0x00451A61]
 #[test]
 fn a_dialogue_turns_its_owner_to_the_partner() {
     // (case, the partner, the facing)

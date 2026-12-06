@@ -10,7 +10,8 @@
 //! - [`animation`], [`audio`], [`camera`], [`conversation`], [`input`], [`gui`], [`game_modes`]: each subsystem's
 //!   rules, the app playing what they decide.
 //! - [`rendering`], [`physics`], [`video`]: what the renderer, the physics scene and the movie player are told.
-//! - [`save`]: saving and loading a game: the asks, the save's and the load's order of steps, the marks the holders read.
+//! - [`save`]: saving and loading a game: the asks, the save's and the load's order of steps, the marks the holders
+//!   read.
 //! - [`tables`]: the game's data tables, each column a rule reads declared once.
 //! - [`app`], [`frame`]: the application's own state, and the frame's order.
 //! - [`math`], [`random`], [`msvc_sort`]: the exe's own arithmetic, random numbers and sort, kept exact.
@@ -64,8 +65,8 @@ pub const TABLE_APPEARANCE: i32 = 2;
 /// The global table (`CRules::GetGlobalFloat` 0x00A2CD70 reads table 0x69, 105) as `Data` answers it.
 pub const TABLE_GLOBAL: i32 = 105;
 
-/// `CRules::GetGlobalFloat(row, column_hash, default)`: the float cell of the global table, the default where the table or the
-/// cell is missing.
+/// `CRules::GetGlobalFloat(row, column_hash, default)`: the float cell of the global table, the default where the table
+/// or the cell is missing.
 pub fn global_float(data: Option<&dyn crate::world::game::Data>, row: i32, column_hash: i32, default: f32) -> f32 {
     data.and_then(|d| d.m2da_float_hashed(TABLE_GLOBAL, column_hash, row))
         .unwrap_or(default)
@@ -81,9 +82,10 @@ pub fn number_text(value: f64, float: bool) -> String {
 }
 
 /// `Gui_Get2DACellAsString` 0x0051C580: a table cell's text, by its column's type. A number is an int (type 1,
-/// `ForScript_IntToString` 0x004C2B10 at 0x0051C5D2), a bool (type 3, 0 or 1, 0x0051C631) or, with `float`, a float (type
-/// 2, `ForScript_FloatToString` 0x004C2B80 at 0x0051C603, `%f`) ([`number_text`]). A text is a string or a resource (types 0
-/// and 4, slot +0x30 at 0x0051C656), unchanged. A cell of neither, any other type, writes nothing (0x0051C646).
+/// `ForScript_IntToString` 0x004C2B10 at 0x0051C5D2), a bool (type 3, 0 or 1, 0x0051C631) or, with `float`, a float
+/// (type 2, `ForScript_FloatToString` 0x004C2B80 at 0x0051C603, `%f`) ([`number_text`]). A text is a string or a
+/// resource (types 0 and 4, slot +0x30 at 0x0051C656), unchanged. A cell of neither, any other type, writes nothing
+/// (0x0051C646).
 pub fn gui_get_2da_cell_as_string(number: Option<f64>, text: Option<&str>, float: bool) -> Option<String> {
     match (number, text) {
         (Some(v), _) => Some(number_text(v, float)),
@@ -104,10 +106,10 @@ mod tables_tests {
         )
     }
 
-    /// `CRules::GetGlobalFloat` (0x00A2CD70) reads table 0x69 alone (`PUSH 0x69` at 0x00A2CD78): another table's cell at
-    /// the same row and column hash is not answered. The cell at the row and column hash given, written over the default
-    /// by the table's getter (slot +0x24, 0x00A2CD99), is returned; the row and the hash are not swapped. With no global
-    /// table (the JZ at 0x00A2CD81) or no such cell (the getter leaves the argument), the default as given.
+    /// `CRules::GetGlobalFloat` (0x00A2CD70) reads table 0x69 alone (`PUSH 0x69` at 0x00A2CD78): another table's cell
+    /// at the same row and column hash is not answered. The cell at the row and column hash given, written over the
+    /// default by the table's getter (slot +0x24, 0x00A2CD99), is returned; the row and the hash are not swapped. With
+    /// no global table (the JZ at 0x00A2CD81) or no such cell (the getter leaves the argument), the default as given.
     #[test]
     fn get_global_float_0x00a2cd70_answers_the_global_tables_cell_or_the_default() {
         assert_eq!(TABLE_GLOBAL, 0x69);
@@ -122,8 +124,8 @@ mod tables_tests {
     }
 
     /// `Gui_Get2DACellAsString` 0x0051C580, a row each (the number, the text, a float column, the text written):
-    /// - an int cell (type 1) is written by `ForScript_IntToString` (0x0051C5D2) as plain signed decimal: no padding, no
-    ///   '+', no decimals; a bool cell (type 3) as "1" when set and "0" when not (SETNZ at 0x0051C631, then
+    /// - an int cell (type 1) is written by `ForScript_IntToString` (0x0051C5D2) as plain signed decimal: no padding,
+    ///   no '+', no decimals; a bool cell (type 3) as "1" when set and "0" when not (SETNZ at 0x0051C631, then
     ///   `ForScript_IntToString`);
     /// - a float cell (type 2) by `ForScript_FloatToString` with `%f` (0x0051C603): '-' only when negative, exactly six
     ///   decimals, a whole value included; the column's type, not the value, decides the text (0x0051C5AC, 0x0051C5DC);
@@ -163,10 +165,10 @@ mod tables_tests {
 /// `CCVisualEffect::LoadFromRow` (0x007EA809) and `SaveLoadProxy::RefreshHeroes` (0x006CFB60).
 pub const SPACE_AND_TAB: [char; 2] = [' ', '\t'];
 
-/// `ECBase::ECString::Trim` (0x004C3310): the text from its first character not in `chars` (`find_first_not_of(chars, 0)`,
-/// 0x004C10C0 at 0x004C3325) through its last one (`find_last_not_of(chars, npos)`, 0x004C1120 at 0x004C3331), cut by
-/// `substr(first, last + 1 - first)` (0x004C3250 at 0x004C3348). Only the ends are cut; what lies between is kept as it
-/// is. An empty set cuts nothing (0x004C06E0 answers the first position when the set's length is 0, 0x004C0736).
+/// `ECBase::ECString::Trim` (0x004C3310): the text from its first character not in `chars` (`find_first_not_of(chars,
+/// 0)`, 0x004C10C0 at 0x004C3325) through its last one (`find_last_not_of(chars, npos)`, 0x004C1120 at 0x004C3331), cut
+/// by `substr(first, last + 1 - first)` (0x004C3250 at 0x004C3348). Only the ends are cut; what lies between is kept as
+/// it is. An empty set cuts nothing (0x004C06E0 answers the first position when the set's length is 0, 0x004C0736).
 ///
 /// Where every character is in the set (the empty text among them) both searches answer npos, and `substr(npos, 1)` is
 /// past the text's end: the exe's `substr` throws `std::out_of_range` there. That is `None`. The first search alone
@@ -193,24 +195,24 @@ pub const CASED_CHARACTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqr
 /// packet's disassembly, which ends at 0x004C3D2E]).
 pub const LOWERCASE_CHARACTERS: &str = "abcdefghijklmnopqrstuvwxyz0123456789'_-";
 
-/// What `addAtDot` adds to the set of `ECString::RemoveInvalidCharacters` (0x004C3CF0): `@` and `.`, the dword 0x002E0040
-/// the function stores at the set's end.
+/// What `addAtDot` adds to the set of `ECString::RemoveInvalidCharacters` (0x004C3CF0): `@` and `.`, the dword
+/// 0x002E0040 the function stores at the set's end.
 pub const AT_DOT_CHARACTERS: &str = "@.";
 
-/// What `addPunctuation` adds to the set of `ECString::RemoveInvalidCharacters` (0x004C3CF0): `.`, `'`, `,`, `_`, `-` and a
-/// space, the dwords 0x0027002E, 0x005F002C and 0x0020002D the function stores at the set's end.
+/// What `addPunctuation` adds to the set of `ECString::RemoveInvalidCharacters` (0x004C3CF0): `.`, `'`, `,`, `_`, `-`
+/// and a space, the dwords 0x0027002E, 0x005F002C and 0x0020002D the function stores at the set's end.
 pub const PUNCTUATION_CHARACTERS: &str = ".',_- ";
 
 /// `ECBase::ECString::RemoveInvalidCharacters` (0x004C3CF0): the text with every character not in the set dropped. The
-/// set is [`LOWERCASE_CHARACTERS`] where `lowercase` is set, else [`CASED_CHARACTERS`], with [`AT_DOT_CHARACTERS`] after
-/// it for `add_at_dot` and [`PUNCTUATION_CHARACTERS`] after that for `add_punctuation`. With `lowercase`, each `A` to `Z`
-/// (above 0x40 and below 0x5B) is first made its lowercase letter (+0x20); no other character's case is touched, so an
-/// uppercase letter not ASCII is dropped. The rest keep their order.
+/// set is [`LOWERCASE_CHARACTERS`] where `lowercase` is set, else [`CASED_CHARACTERS`], with [`AT_DOT_CHARACTERS`]
+/// after it for `add_at_dot` and [`PUNCTUATION_CHARACTERS`] after that for `add_punctuation`. With `lowercase`, each
+/// `A` to `Z` (above 0x40 and below 0x5B) is first made its lowercase letter (+0x20); no other character's case is
+/// touched, so an uppercase letter not ASCII is dropped. The rest keep their order.
 ///
-/// The exe asks `wcschr(set, c)` of each character, and `wcschr` finds the set's terminator for a NUL: a NUL in the text
-/// is kept. The exe goes over UTF-16 units; no set holds a surrogate, so a character beyond the BMP is dropped whole as
-/// here. The bool it answers is no caller's: each one reads the edited text only (`ModuleInfo::LoadFromCif` 0x005D78BA,
-/// `SaveGame::Write` 0x00646377, `SaveGame::MakeNewHeroFolderName` 0x00645B15).
+/// The exe asks `wcschr(set, c)` of each character, and `wcschr` finds the set's terminator for a NUL: a NUL in the
+/// text is kept. The exe goes over UTF-16 units; no set holds a surrogate, so a character beyond the BMP is dropped
+/// whole as here. The bool it answers is no caller's: each one reads the edited text only (`ModuleInfo::LoadFromCif`
+/// 0x005D78BA, `SaveGame::Write` 0x00646377, `SaveGame::MakeNewHeroFolderName` 0x00645B15).
 pub fn remove_invalid_characters(text: &str, lowercase: bool, add_at_dot: bool, add_punctuation: bool) -> String {
     let base = if lowercase {
         LOWERCASE_CHARACTERS
@@ -247,8 +249,8 @@ mod ec_string_tests {
     /// - with the callers' set (0x00ADEE0C, a space and a tab) a newline or carriage return is not cut, and a text with
     ///   no set character at either end comes back whole;
     /// - 0x004C06E0 with a set of length 0 answers the start position (0x004C0736): an empty set cuts nothing;
-    /// - a text of only set characters, or none, leaves both searches at npos, and `substr(npos, 1)` (0x004C3348) throws
-    ///   `std::out_of_range`: `None`.
+    /// - a text of only set characters, or none, leaves both searches at npos, and `substr(npos, 1)` (0x004C3348)
+    ///   throws `std::out_of_range`: `None`.
     #[test]
     fn trim_0x004c3310_cuts_the_sets_characters_at_the_ends() {
         let (tab, xy, none): (&[char], &[char], &[char]) = (&SPACE_AND_TAB, &['x', 'y'], &[]);
@@ -279,8 +281,8 @@ mod ec_string_tests {
     ///   `a-z0-9'_-`, so the apostrophe, underscore and hyphen are kept, which the cased set drops; only ASCII capitals
     ///   are lowered: `É` stays as it is, is in no set, and is dropped;
     /// - with `addAtDot` `@` and `.` (0x002E0040) join the set, with either base set; with `addPunctuation` `.`, `'`,
-    ///   `,`, `_`, `-` and a space (0x0027002E, 0x005F002C, 0x0020002D), `@` not; the additions stack, the base set then
-    ///   `@.` then the punctuation;
+    ///   `,`, `_`, `-` and a space (0x0027002E, 0x005F002C, 0x0020002D), `@` not; the additions stack, the base set
+    ///   then `@.` then the punctuation;
     /// - `wcschr(set, c)` finds the set's terminator for a NUL: a NUL in the text is kept;
     /// - nothing is put in place of what is dropped: a text with nothing valid comes back empty, as does the empty text
     ///   (the early return at 0x004C3D15);
@@ -322,12 +324,12 @@ mod ec_string_tests {
     }
 
     /// `String::ToLowerAscii` (0x004C3970) is Paragon's `str::to_ascii_lowercase` at each of its callers' ports
-    /// (`load_anim_names`, `find_follower_ani_hack_entry`, `items`' column hash, `is_package_loaded`); this pins that rule.
-    /// 0x004C39FB to 0x004C3A04: a unit from 'A' to 'Z' (unit - 0x41 at most 0x19) is lowered by 0x20; 0x004C3A02: the
-    /// `JA` past the add leaves every other unit as it is: the neighbours '@' and '[', digits, lower case and letters
-    /// that are not ASCII (an 'É' stays 'É'). 0x004C39AE to 0x004C3A2B: the result is sized to the source's length and
-    /// each unit is written at its own index, so the empty text gives the empty text. 0x004C3A2D: the lowered text is a
-    /// new string, `out`, which is returned; the source is only read (through EBX).
+    /// (`load_anim_names`, `find_follower_ani_hack_entry`, `items`' column hash, `is_package_loaded`); this pins that
+    /// rule. 0x004C39FB to 0x004C3A04: a unit from 'A' to 'Z' (unit - 0x41 at most 0x19) is lowered by 0x20;
+    /// 0x004C3A02: the `JA` past the add leaves every other unit as it is: the neighbours '@' and '[', digits, lower
+    /// case and letters that are not ASCII (an 'É' stays 'É'). 0x004C39AE to 0x004C3A2B: the result is sized to the
+    /// source's length and each unit is written at its own index, so the empty text gives the empty text. 0x004C3A2D:
+    /// the lowered text is a new string, `out`, which is returned; the source is only read (through EBX).
     #[test]
     fn to_lower_ascii_0x004c3970_lowers_a_to_z_alone() {
         for (text, want) in [

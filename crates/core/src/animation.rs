@@ -54,17 +54,18 @@ pub struct StepRows<'a> {
     pub transition_to: &'a dyn Fn(i32) -> i32,
     /// The time in ms of the row's clip event with this id (`ClipEventsEntry::GetEventTimeMs`), if it has one.
     pub event_ms: &'a dyn Fn(i32, i32) -> Option<i32>,
-    /// The killer's deathblow attack row (`GetDeathblowAttackAnimationId`) and death row (`GetKillerDeathAnimation`), where
-    /// the creature has a killer.
+    /// The killer's deathblow attack row (`GetDeathblowAttackAnimationId`) and death row (`GetKillerDeathAnimation`),
+    /// where the creature has a killer.
     pub killer: Option<(i32, i32)>,
 }
 
-/// `AnimBase::GetNodeLengthById` (0x00A5F7A0): the length in ms of the clip an animation row plays. 0 for row 0 (0x00A5F7AD); the
-/// length of the node the creature's own trees have for the row (0x00A5F7BF), `own_seconds` truncated to whole milliseconds
-/// (`AnimClip::GetLengthMs` 0x00A38ED0: the float times the double 1000.0 at 0x00AEBC00, a product exact before the
-/// truncation, so no length a float step under a millisecond rounds up to it); else, where the row has an AnimName
-/// (`GdaTables::GetAnimName` 0x005CB720's found flag, 0x00A5F7FB), [`crate::game::cast::MISSING_NODE_MS`], as
-/// `GetNodeLengthByName` (0x00A5EE50) answers it where no tree has the clip; else 0.
+/// `AnimBase::GetNodeLengthById` (0x00A5F7A0): the length in ms of the clip an animation row plays. 0 for row 0
+/// (0x00A5F7AD); the length of the node the creature's own trees have for the row (0x00A5F7BF), `own_seconds` truncated
+/// to whole milliseconds (`AnimClip::GetLengthMs` 0x00A38ED0: the float times the double 1000.0 at 0x00AEBC00, a
+/// product exact before the truncation, so no length a float step under a millisecond rounds up to it); else, where the
+/// row has an AnimName (`GdaTables::GetAnimName` 0x005CB720's found flag, 0x00A5F7FB),
+/// [`crate::game::cast::MISSING_NODE_MS`], as `GetNodeLengthByName` (0x00A5EE50) answers it where no tree has the clip;
+/// else 0.
 pub fn get_node_length_by_id(row: i32, own_seconds: Option<f32>, has_anim_name: bool) -> i32 {
     if row == 0 {
         return 0;
@@ -76,21 +77,22 @@ pub fn get_node_length_by_id(row: i32, own_seconds: Option<f32>, has_anim_name: 
     }
 }
 
-/// The mask `AnimBase::IsAnimationLooping` (0x00A5E940) asks the Animations table's `Type` with (`GdaTables::AnimTypeHasFlag`,
-/// `PUSH 0x1` at 0x00A5E9A7 and 0x00A5E9C3): bit 0, the row loops.
+/// The mask `AnimBase::IsAnimationLooping` (0x00A5E940) asks the Animations table's `Type` with
+/// (`GdaTables::AnimTypeHasFlag`, `PUSH 0x1` at 0x00A5E9A7 and 0x00A5E9C3): bit 0, the row loops.
 pub const ANIM_TYPE_LOOPS: i32 = 1;
 
-/// What an object's model says of the clip of an animation row, for [`is_animation_looping`]: `None` where the object has no
-/// model (`AnimBase` +0x18's +4 null, 0x00A5E947); `Some(None)` where none of its trees has the row's own clip
+/// What an object's model says of the clip of an animation row, for [`is_animation_looping`]: `None` where the object
+/// has no model (`AnimBase` +0x18's +4 null, 0x00A5E947); `Some(None)` where none of its trees has the row's own clip
 /// (`FindTreeNameForClip` 0x00A5E730 null); `Some(Some(loops))` the clip node's flag in the first tree that has it
 /// (`IsAnimationNodeLooping`, the model's slot 0x78, to `ModelAnimationTree::IsLooping` 0x00813CA0: see
 /// [`trees::is_looping`]).
 pub type ClipNodeLoops = Option<Option<bool>>;
 
-/// `AnimBase::IsAnimationLooping` (0x00A5E940): whether the clip of an animation row loops. With no model, the Animations
-/// table's `Type` has [`ANIM_TYPE_LOOPS`] (`AnimTypeHasFlag` 0x005CA610, 0x00A5E9C6: false for row 0). With one, a row with
-/// no AnimName (`GdaTables::GetAnimName` 0x005CB720's found flag, 0x00A5E966) does not loop; else the clip node's own flag in
-/// the first tree that has the clip decides (0x00A5E998), and where no tree has it the table's bit again (0x00A5E9AA).
+/// `AnimBase::IsAnimationLooping` (0x00A5E940): whether the clip of an animation row loops. With no model, the
+/// Animations table's `Type` has [`ANIM_TYPE_LOOPS`] (`AnimTypeHasFlag` 0x005CA610, 0x00A5E9C6: false for row 0). With
+/// one, a row with no AnimName (`GdaTables::GetAnimName` 0x005CB720's found flag, 0x00A5E966) does not loop; else the
+/// clip node's own flag in the first tree that has the clip decides (0x00A5E998), and where no tree has it the table's
+/// bit again (0x00A5E9AA).
 pub fn is_animation_looping(data: &dyn Data, row: i32, model: ClipNodeLoops) -> bool {
     let type_loops = || crate::world::objects::placeables::anim_type_has_flag(data, row, ANIM_TYPE_LOOPS);
     let Some(node) = model else {
@@ -115,10 +117,10 @@ pub fn body_animation_loops(data: &dyn Data, trees: Option<&trees::TreeSet>, row
     is_animation_looping(data, row, trees.and_then(|t| data.clip_loops(t, row)))
 }
 
-/// `CCCreature::AnimationLength` (0x00694E50): the length in ms of the clip a creature plays for an animation row. 0 for a
-/// creature with no animation object (`animated` false: its +0x154 null, the test at 0x00694E56), whatever the row; else
-/// the object's [`get_node_length_by_id`] (the tail jump at 0x00694E5A) of the row, with its own node's length in seconds
-/// and whether the row has an AnimName.
+/// `CCCreature::AnimationLength` (0x00694E50): the length in ms of the clip a creature plays for an animation row. 0
+/// for a creature with no animation object (`animated` false: its +0x154 null, the test at 0x00694E56), whatever the
+/// row; else the object's [`get_node_length_by_id`] (the tail jump at 0x00694E5A) of the row, with its own node's
+/// length in seconds and whether the row has an AnimName.
 pub fn animation_length(animated: bool, row: i32, own_seconds: Option<f32>, has_anim_name: bool) -> i32 {
     if !animated {
         return 0;
@@ -126,24 +128,26 @@ pub fn animation_length(animated: bool, row: i32, own_seconds: Option<f32>, has_
     get_node_length_by_id(row, own_seconds, has_anim_name)
 }
 
-/// `AnimBase::GetAnimationTimeById` (0x00A5F980) through `AnimBase::GetAnimationTime` (0x00A5F1E0): how far a clip has played,
-/// whole milliseconds (the seconds the animation's slot 0x3C answers, the getter of the time its slot 0x38 sets for
-/// `AnimBase::SetAnimationTime` 0x00A5F100, times 1000.0 at 0x00A5F21A and truncated by 0x008E34F0); 0 for a clip not
-/// playing (no row, no name, no tree for it: 0x00A5F9B5, 0x00A5F234).
+/// `AnimBase::GetAnimationTimeById` (0x00A5F980) through `AnimBase::GetAnimationTime` (0x00A5F1E0): how far a clip has
+/// played, whole milliseconds (the seconds the animation's slot 0x3C answers, the getter of the time its slot 0x38 sets
+/// for `AnimBase::SetAnimationTime` 0x00A5F100, times 1000.0 at 0x00A5F21A and truncated by 0x008E34F0); 0 for a clip
+/// not playing (no row, no name, no tree for it: 0x00A5F9B5, 0x00A5F234).
 pub fn animation_time_ms(seconds: Option<f32>) -> i32 {
     seconds.map_or(0, |s| (s * crate::ai::ai_slice::MS_PER_SECOND) as i32)
 }
 
-/// `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780): the time in whole milliseconds (the seconds x 1000.0, 0x00AEBC00,
-/// truncated) of the first event of the clip with this id, in the file's order; none for no such event (-1 in the exe).
+/// `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780): the time in whole milliseconds (the seconds x 1000.0,
+/// 0x00AEBC00, truncated) of the first event of the clip with this id, in the file's order; none for no such event (-1
+/// in the exe).
 pub fn event_time_ms(events: impl IntoIterator<Item = (u32, f64)>, id: u32) -> Option<i32> {
     // 0x00AEBC00 is 1000.0, the product truncated by 0x008E34F0.
     events.into_iter().find(|e| e.0 == id).map(|e| (e.1 * 1000.0) as i32)
 }
 
-/// `CCCreature::GetDeathblowAttackAnimationId` (0x006A9140): the row of a creature's deathblow attack, from its weapon set
-/// (`CCCombatData` +0x1C, read by 0x00616C20): one weapon with or without a shield (the records 0x00C38C40 and 0x00C38C7C)
-/// 0x150, two-handed (0x00C38CB8, set by 0x00AD3100) 0x151, dual (0x00C38CF4, set by 0x00AD31A0) 0x152; none, 0.
+/// `CCCreature::GetDeathblowAttackAnimationId` (0x006A9140): the row of a creature's deathblow attack, from its weapon
+/// set (`CCCombatData` +0x1C, read by 0x00616C20): one weapon with or without a shield (the records 0x00C38C40 and
+/// 0x00C38C7C) 0x150, two-handed (0x00C38CB8, set by 0x00AD3100) 0x151, dual (0x00C38CF4, set by 0x00AD31A0) 0x152;
+/// none, 0.
 pub fn get_deathblow_attack_animation_id(record: crate::game::combat::combat_data::WeaponSet) -> i32 {
     use crate::game::combat::combat_data::WeaponSet;
     match record {
@@ -154,8 +158,8 @@ pub fn get_deathblow_attack_animation_id(record: crate::game::combat::combat_dat
     }
 }
 
-/// `CCCreature::GetKillerDeathAnimation` (0x006BF8A0) for a killer with this weapon-set record: 0x16C, 0x16D or 0x16E as
-/// `deathblow_attack_row`'s 0x150 to 0x152; 0 for any other record (the exe's EDI cleared at 0x006BF8D2).
+/// `CCCreature::GetKillerDeathAnimation` (0x006BF8A0) for a killer with this weapon-set record: 0x16C, 0x16D or 0x16E
+/// as `deathblow_attack_row`'s 0x150 to 0x152; 0 for any other record (the exe's EDI cleared at 0x006BF8D2).
 pub fn get_killer_death_animation(record: crate::game::combat::combat_data::WeaponSet) -> i32 {
     match get_deathblow_attack_animation_id(record) {
         0 => 0,
@@ -197,8 +201,8 @@ pub fn animation_step_length(rows: &StepRows, row: i32) -> i32 {
     sum
 }
 
-/// The state of an animation row (`GdaTables::GetAnimState`, anim_base's `State`), and a row's looping and TransitionTo, as
-/// the transition walks below read them.
+/// The state of an animation row (`GdaTables::GetAnimState`, anim_base's `State`), and a row's looping and
+/// TransitionTo, as the transition walks below read them.
 pub struct StateRows<'a> {
     /// anim_base's `State` of the row; 0 for none.
     pub state: &'a dyn Fn(i32) -> i32,
@@ -206,8 +210,8 @@ pub struct StateRows<'a> {
     pub transition_to: &'a dyn Fn(i32) -> i32,
 }
 
-/// The first looping row along TransitionTo from `row`, five steps at most; `row` itself where it loops, and the row reached
-/// after the five where none does (`CCCreature::ChooseAmbientIdle` 0x006A26D0 walks it so, 0x006A2750).
+/// The first looping row along TransitionTo from `row`, five steps at most; `row` itself where it loops, and the row
+/// reached after the five where none does (`CCCreature::ChooseAmbientIdle` 0x006A26D0 walks it so, 0x006A2750).
 pub fn first_looping_row(rows: &StateRows, row: i32) -> i32 {
     let mut at = row;
     if (rows.loops)(at) {
@@ -222,11 +226,11 @@ pub fn first_looping_row(rows: &StateRows, row: i32) -> i32 {
     at
 }
 
-/// `CCCreature::SkipToStateLoop` (0x00696060), which `ExecuteEffect` (0x007AAC10, at 0x007AACFD) runs on the effect's row
-/// when the effect's flag asks for no skip, with the creature's next animation (`CCObject::GetNextAnimation`) as `current`:
-/// where the effect's row `effect` is not looping and shares the non-zero state of `current`, the loop of that state: the
-/// first looping row along TransitionTo, at most five steps, and the row reached after the fifth where none loops. Else
-/// `effect` itself.
+/// `CCCreature::SkipToStateLoop` (0x00696060), which `ExecuteEffect` (0x007AAC10, at 0x007AACFD) runs on the effect's
+/// row when the effect's flag asks for no skip, with the creature's next animation (`CCObject::GetNextAnimation`) as
+/// `current`: where the effect's row `effect` is not looping and shares the non-zero state of `current`, the loop of
+/// that state: the first looping row along TransitionTo, at most five steps, and the row reached after the fifth where
+/// none loops. Else `effect` itself.
 pub fn skip_to_state_loop(rows: &StateRows, current: i32, effect: i32) -> i32 {
     let state = (rows.state)(current);
     if state != (rows.state)(effect) || state == 0 || (rows.loops)(effect) {
@@ -263,8 +267,8 @@ mod tests {
     /// Fixture: `CLIP_SECONDS` in whole milliseconds.
     const CLIP_MS: i32 = 2267;
 
-    /// Fixture: an Animations table (worksheet 0) of rows with a Type and, where given, an AnimName; and the model's answer
-    /// for a creature's clip.
+    /// Fixture: an Animations table (worksheet 0) of rows with a Type and, where given, an AnimName; and the model's
+    /// answer for a creature's clip.
     struct AnimRows {
         rows: &'static [(i32, i32, Option<&'static str>)],
         model: ClipNodeLoops,
@@ -349,8 +353,8 @@ mod tests {
         }
     }
 
-    /// `CCObject::IsAnimationLooping` 0x00695390 over a creature: the host's model answer goes through this rule. A clip no
-    /// tree has falls to the row's Type bit; a node decides over it; no model takes the bit.
+    /// `CCObject::IsAnimationLooping` 0x00695390 over a creature: the host's model answer goes through this rule. A
+    /// clip no tree has falls to the row's Type bit; a node decides over it; no model takes the bit.
     #[test]
     fn cc_object_is_animation_looping_0x00695390_asks_is_animation_looping_0x00a5e940() {
         let loops = |model: ClipNodeLoops, row: i32| {
@@ -376,8 +380,8 @@ mod tests {
         assert!(!loops(None, 0));
     }
 
-    /// `AnimBase::GetAnimationTime` 0x00A5F1E0: the time played in whole milliseconds, truncated (0x00A5F21A, 0x008E34F0); 0
-    /// for no clip playing (0x00A5F9B5).
+    /// `AnimBase::GetAnimationTime` 0x00A5F1E0: the time played in whole milliseconds, truncated (0x00A5F21A,
+    /// 0x008E34F0); 0 for no clip playing (0x00A5F9B5).
     #[test]
     fn get_animation_time_0x00a5f1e0_truncates_to_whole_milliseconds() {
         assert_eq!(animation_time_ms(Some(CLIP_SECONDS)), CLIP_MS);
@@ -434,9 +438,10 @@ mod tests {
                 get_node_length_by_id(row, own, named)
             );
         }
-        // With an animation object: an own node is its whole milliseconds, its AnimName not asked (`AnimClip::GetLengthMs`
-        // 0x00A38ED0); a missing node is `MISSING_NODE_MS` where the row is named (`GetNodeLengthByName` 0x00A5EE50,
-        // past 0x00A5F7FB), else 0; row 0 is 0 (0x00A5F7AD), whatever its node or name.
+        // With an animation object: an own node is its whole milliseconds, its AnimName not asked
+        // (`AnimClip::GetLengthMs` 0x00A38ED0); a missing node is `MISSING_NODE_MS` where the row is named
+        // (`GetNodeLengthByName` 0x00A5EE50, past 0x00A5F7FB), else 0; row 0 is 0 (0x00A5F7AD), whatever its node or
+        // name.
         for (row, own, named, ms) in [
             (ROW, Some(CLIP_SECONDS), true, CLIP_MS),
             (ROW, Some(CLIP_SECONDS), false, CLIP_MS),
@@ -454,10 +459,10 @@ mod tests {
         }
     }
 
-    /// The conjure of `Commands::UseAbilityStart` (0x00743F50) over `AnimationLength` (0x00694E50, called at 0x007445F8 and
-    /// 0x0074460B): a creature with no model measures its start and loop clips at 0, so its conjure with loops and no
-    /// command time is 0 s (each clip 0, by 0x00694E5F) and with a command time only that time; a conjure clip named but
-    /// missing from the trees counts −1000 ms; a clip of its own counts its length.
+    /// The conjure of `Commands::UseAbilityStart` (0x00743F50) over `AnimationLength` (0x00694E50, called at 0x007445F8
+    /// and 0x0074460B): a creature with no model measures its start and loop clips at 0, so its conjure with loops and
+    /// no command time is 0 s (each clip 0, by 0x00694E5F) and with a command time only that time; a conjure clip named
+    /// but missing from the trees counts −1000 ms; a clip of its own counts its length.
     #[test]
     fn animation_length_0x00694e50_measures_the_conjures_clips() {
         use crate::game::cast::MISSING_NODE_MS;
@@ -484,8 +489,8 @@ mod tests {
         );
     }
 
-    /// The rows of the step-length tests: 10 runs on into 11 and then the loop 12; 20 is the deathblow attack row, 21 the
-    /// killer's death row.
+    /// The rows of the step-length tests: 10 runs on into 11 and then the loop 12; 20 is the deathblow attack row, 21
+    /// the killer's death row.
     fn step_length(r: i32) -> i32 {
         match r {
             10 => 1000,
@@ -523,7 +528,8 @@ mod tests {
         }
     }
 
-    /// 0x006957B8 to 0x006957D0: a looping row is its own length; its events are not asked, its TransitionTo not followed.
+    /// 0x006957B8 to 0x006957D0: a looping row is its own length; its events are not asked, its TransitionTo not
+    /// followed.
     #[test]
     fn animation_step_length_0x006957a0_a_looping_row_is_its_own_length() {
         assert_eq!(animation_step_length(&step_rows(&never_asked), 12), 4000);
@@ -552,8 +558,8 @@ mod tests {
         }
     }
 
-    /// 0x006957DE and 0x006957FA to 0x0069582B: a row with neither event, or with no node (its events then not asked), sums
-    /// its length and its TransitionTo's on to the first looping row, whose own length is not added.
+    /// 0x006957DE and 0x006957FA to 0x0069582B: a row with neither event, or with no node (its events then not asked),
+    /// sums its length and its TransitionTo's on to the first looping row, whose own length is not added.
     #[test]
     fn animation_step_length_0x006957a0_other_rows_sum_up_to_the_first_loop() {
         assert_eq!(animation_step_length(&step_rows(&no_events), 10), 1000 + 300);
@@ -607,8 +613,8 @@ mod tests {
         assert_eq!(animation_step_length(&step_rows(&missing), 10), 1000 + 300);
     }
 
-    /// The rows of the state-loop tests: 10 to 13 are of state 4, 20 of state 5, 30 and 31 of none (0), -1 of a row with no
-    /// State; 12 loops, and each row's TransitionTo is the next row.
+    /// The rows of the state-loop tests: 10 to 13 are of state 4, 20 of state 5, 30 and 31 of none (0), -1 of a row
+    /// with no State; 12 loops, and each row's TransitionTo is the next row.
     fn skip_state(r: i32) -> i32 {
         match r {
             10..=13 => 4,
@@ -665,8 +671,8 @@ mod tests {
         assert_eq!(skip_to_state_loop(&rows, 200, 200), 204);
     }
 
-    /// `ChooseAmbientIdle`'s walk (0x006A2750): a looping row is itself, else the first loop along TransitionTo, five steps
-    /// at most.
+    /// `ChooseAmbientIdle`'s walk (0x006A2750): a looping row is itself, else the first loop along TransitionTo, five
+    /// steps at most.
     #[test]
     fn first_looping_row_walks_at_most_five_steps() {
         assert_eq!(first_looping_row(&skip_rows(), 12), 12);
@@ -712,8 +718,8 @@ mod tests {
     }
 }
 
-/// Contracts of what a creature's animation reads of its killer and its state rows, through core's public API (the exe's
-/// address in each name): `AnimationStepLength` 0x006957A0, `GetDeathblowAttackAnimationId` 0x006A9140 and
+/// Contracts of what a creature's animation reads of its killer and its state rows, through core's public API (the
+/// exe's address in each name): `AnimationStepLength` 0x006957A0, `GetDeathblowAttackAnimationId` 0x006A9140 and
 /// `SkipToStateLoop` 0x00696060.
 #[cfg(test)]
 mod animation_tests {
@@ -771,10 +777,11 @@ mod animation_tests {
         (victim, killer)
     }
 
-    /// 0x006957EC and 0x006957FA (`AnimationStepLength`): a row whose clip has event 0x1F is its own length and the length of the
-    /// deathblow attack row of its creature's weapon set (0x150 one weapon, 0x151 two-handed, 0x152 dual); event 0x20 its own and
-    /// the death row of its killer's (0x16C, 0x16D, 0x16E); neither, the sum along TransitionTo. 0x006957AC is the base missing (the
-    /// host's: no step), 0x006957C5 a looping row's own length, 0x006957DE no node: the sum, 0x00695826 and 0x0069582B the sum's end.
+    /// 0x006957EC and 0x006957FA (`AnimationStepLength`): a row whose clip has event 0x1F is its own length and the
+    /// length of the deathblow attack row of its creature's weapon set (0x150 one weapon, 0x151 two-handed, 0x152
+    /// dual); event 0x20 its own and the death row of its killer's (0x16C, 0x16D, 0x16E); neither, the sum along
+    /// TransitionTo. 0x006957AC is the base missing (the host's: no step), 0x006957C5 a looping row's own length,
+    /// 0x006957DE no node: the sum, 0x00695826 and 0x0069582B the sum's end.
     #[test]
     fn animation_step_length_adds_the_deathblow_rows_of_the_event_branch() {
         let (mut w, area) = world();
@@ -881,9 +888,9 @@ mod animation_tests {
         assert_eq!(killer_rows(&w, victim), Some((0, 0)));
     }
 
-    /// 0x006BF900 to 0x006BF965: the killer is the creator of the first death effect (type 7) the creature holds. An effect of
-    /// another type ahead of it is passed over (the TypeIs(7) matcher), and the record is the first collected one's creator
-    /// (`*local_78`, 0x006BF963), so a later death effect's creator gives nothing.
+    /// 0x006BF900 to 0x006BF965: the killer is the creator of the first death effect (type 7) the creature holds. An
+    /// effect of another type ahead of it is passed over (the TypeIs(7) matcher), and the record is the first collected
+    /// one's creator (`*local_78`, 0x006BF963), so a later death effect's creator gives nothing.
     #[test]
     fn get_killer_death_animation_reads_the_first_death_effects_creator() {
         let (mut w, area) = world();

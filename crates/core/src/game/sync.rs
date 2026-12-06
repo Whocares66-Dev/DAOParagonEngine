@@ -623,10 +623,10 @@ mod tests {
         assert_eq!(end_ms(0.1, 2000), 200);
     }
 
-    /// A knockdown (effect 1014) through [`placement`]: with no distance its victim turns to face the knocker and is not
-    /// moved, over the record's 0.25 s; EFFECT_FLOAT_KNOCKBACK_DISTANCE (float 2) moves it that far back from the knocker,
-    /// and a negative one pulls it to that distance on the line between them; the knocker's own effect, with no
-    /// partner, places nothing.
+    /// A knockdown (effect 1014) through [`placement`]: with no distance its victim turns to face the knocker and is
+    /// not moved, over the record's 0.25 s; EFFECT_FLOAT_KNOCKBACK_DISTANCE (float 2) moves it that far back from the
+    /// knocker, and a negative one pulls it to that distance on the line between them; the knocker's own effect, with
+    /// no partner, places nothing.
     #[test]
     fn a_knockdown_turns_its_victim_to_the_knocker_and_its_distance_moves_it() {
         let mut w = World::default();
@@ -650,11 +650,11 @@ mod tests {
         assert_eq!(placement(&w, &ROWS, ogre, &effect(1014, ogre, 0, OBJECT_INVALID)), None);
     }
 
-    /// The placement `ComputeClipPlacement` (0x007A5A30) gives an interaction's clip (sub-action 53, `InteractWithObject`
-    /// 0x007A6EA0 through `PlayClipWithPlacement` 0x007A6C10; its record is the one `DeathblowParams` zeroes, so no float
-    /// 2, no point and no ground height): the sync row `row` of `table` (123 or 124), the initiator being the record's
-    /// byte +4. None where the actor is its own partner or the partner is gone, as the exe's two flags stay clear
-    /// (0x007A5AC3).
+    /// The placement `ComputeClipPlacement` (0x007A5A30) gives an interaction's clip (sub-action 53,
+    /// `InteractWithObject` 0x007A6EA0 through `PlayClipWithPlacement` 0x007A6C10; its record is the one
+    /// `DeathblowParams` zeroes, so no float 2, no point and no ground height): the sync row `row` of `table` (123 or
+    /// 124), the initiator being the record's byte +4. None where the actor is its own partner or the partner is gone,
+    /// as the exe's two flags stay clear (0x007A5AC3).
     #[test]
     fn an_interaction_clip_is_placed_by_the_partners_row_and_the_role() {
         const TABLE123: crate::test_support::Tables = crate::test_support::Tables {

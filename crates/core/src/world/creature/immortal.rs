@@ -37,10 +37,11 @@ pub fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
     }
 }
 
-/// A saved object's immortal flag (SavegameObjectImmortal 16220) as the save load puts it back: `CCObject::LoadFromStruct`
-/// (0x00698ED0) stores the byte alone (+0x2BC), as the template's is (area.rs), not `set_immortal`'s property write. So a
-/// follower the save has immortal keeps Health's minimum at 0, as seen in the original (`SetCreatureProperty` health 0
-/// took it to 0, dead with no death effect), where after `Engine_SetImmortal(1)` the same write stopped at 1.
+/// A saved object's immortal flag (SavegameObjectImmortal 16220) as the save load puts it back:
+/// `CCObject::LoadFromStruct` (0x00698ED0) stores the byte alone (+0x2BC), as the template's is (area.rs), not
+/// `set_immortal`'s property write. So a follower the save has immortal keeps Health's minimum at 0, as seen in the
+/// original (`SetCreatureProperty` health 0 took it to 0, dead with no death effect), where after
+/// `Engine_SetImmortal(1)` the same write stopped at 1.
 pub fn restore_immortal(world: &mut crate::world::World, o: u32, v: i32) {
     if let Some(x) = world.object_standing_mut(o) {
         x.protection.immortal = v;

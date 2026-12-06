@@ -1,5 +1,6 @@
-//! The orbit (issue #335): the cursor held while the mouse's drag lasts. The drag and the turn keys through the engine's lag are
-//! `paragon_core::camera`'s (`CameraController`'s `ReadInput`, `CameraRig`'s `UpdateOrbit`); the reading is kept here.
+//! The orbit (issue #335): the cursor held while the mouse's drag lasts. The drag and the turn keys through the
+//! engine's lag are `paragon_core::camera`'s (`CameraController`'s `ReadInput`, `CameraRig`'s `UpdateOrbit`); the
+//! reading is kept here.
 //!
 //! The mouse's orbit (#335), as `CameraControllerBase::ReadInput` (0x007EDC60) reads it and the base update
 //! (0x007EEB70) hands it on: once the right button's drag has latched (controls.rs), the frame's whole mickeys of x and
@@ -8,16 +9,16 @@
 //! 0x007EE4A4); Home adds 0.4 to the tilt's and End takes it away (0x007EE4C3, 0x00AE7128). The base update writes both
 //! negated into the scene camera's +0x44 and +0x48 (the tilt's zeroed in the tactical view), and the orbit
 //! (SceneCamera::Update 0x006C2C20) turns them through its lag into the yaw from +x toward +y and the angle from
-//! straight above (its place by 0x004D4990: r (sin p cos y, sin p sin y, cos p)). So a mickey turns the camera by
-//! 0.006 radians in all at any frame rate (the rate is the frame's mickeys over the frame's time, and the lag spends
-//! it over that time and after): the mouse moved right turns the view right, moved down (DirectInput's +y, as raw
-//! input's) lowers that angle, the camera rising over the pivot and looking down more. While the drag lasts the
-//! window's cursor is hidden and clipped to the pixel it is on (Eclipse::PlatformWin32 slot 13, 0x00414630, called at
-//! 0x007EDFFB: GetClipCursor, ClipCursor to a 1 x 1 rect, ShowCursor(FALSE)), and shown again where it was held on
-//! the release (slot 14, 0x00414700, called at 0x007EE023: the clip given back, ShowCursor(TRUE)).
-//! The camera runs on the frame's real time, the game's pause not stopping it: `CClientExoApp::FrameUpdate` (0x005D7560)
-//! hands `GameModeController::Update` the frame clock's step (`EclipseGame` +0xB4, stepped from the real clock by
-//! `FrameStep` 0x004025C0, neither paused nor scaled), which `GameMode::Update` (0x00694640) gives `UpdateCamera` and
+//! straight above (its place by 0x004D4990: r (sin p cos y, sin p sin y, cos p)). So a mickey turns the camera by 0.006
+//! radians in all at any frame rate (the rate is the frame's mickeys over the frame's time, and the lag spends it over
+//! that time and after): the mouse moved right turns the view right, moved down (DirectInput's +y, as raw input's)
+//! lowers that angle, the camera rising over the pivot and looking down more. While the drag lasts the window's cursor
+//! is hidden and clipped to the pixel it is on (Eclipse::PlatformWin32 slot 13, 0x00414630, called at 0x007EDFFB:
+//! GetClipCursor, ClipCursor to a 1 x 1 rect, ShowCursor(FALSE)), and shown again where it was held on the release
+//! (slot 14, 0x00414700, called at 0x007EE023: the clip given back, ShowCursor(TRUE)). The camera runs on the frame's
+//! real time, the game's pause not stopping it: `CClientExoApp::FrameUpdate` (0x005D7560) hands
+//! `GameModeController::Update` the frame clock's step (`EclipseGame` +0xB4, stepped from the real clock by `FrameStep`
+//! 0x004025C0, neither paused nor scaled), which `GameMode::Update` (0x00694640) gives `UpdateCamera` and
 //! `GameModeExplore::UpdateCamera` (0x0070B6C0) the rig's `Update`; vanilla orbits while paused (Eluvian, 2026-10-30).
 
 use super::GameCamera;
@@ -25,8 +26,8 @@ use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 /// `Eclipse::PlatformWin32::ReleaseCursor` (slot 14, 0x00414700): the hold let go, the cursor shown and given the clip
-/// the platform's rule returns ([`paragon_core::app::platform::Platform::release_cursor`]: the window's client area while the
-/// platform's own clip is set, else none); nothing when it is not held (+0x5E, 0x00414703).
+/// the platform's rule returns ([`paragon_core::app::platform::Platform::release_cursor`]: the window's client area
+/// while the platform's own clip is set, else none); nothing when it is not held (+0x5E, 0x00414703).
 pub(crate) fn release_cursor(
     game: &mut GameCamera,
     platform: paragon_core::app::platform::Platform,
@@ -41,10 +42,10 @@ pub(crate) fn release_cursor(
     }
 }
 
-/// The window's cursor hidden and clipped where it is while the orbit lasts (`hold`), and given back after: `HoldCursor`
-/// (PlatformWin32 slot 13, 0x00414630; winit's Locked is the same 1 x 1 clip at the cursor's place), nothing when it is
-/// already held (+0x5E, 0x00414636: [`paragon_core::app::platform::Platform::hold_cursor`]), and [`release_cursor`] (slot 14,
-/// 0x00414700).
+/// The window's cursor hidden and clipped where it is while the orbit lasts (`hold`), and given back after:
+/// `HoldCursor` (PlatformWin32 slot 13, 0x00414630; winit's Locked is the same 1 x 1 clip at the cursor's place),
+/// nothing when it is already held (+0x5E, 0x00414636: [`paragon_core::app::platform::Platform::hold_cursor`]), and
+/// [`release_cursor`] (slot 14, 0x00414700).
 pub(super) fn hold_cursor(
     game: &mut GameCamera,
     hold: bool,
@@ -70,7 +71,8 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::input::bindings::{NO_CURSOR_POINT, held_cursor_point};
 
-    /// A world with the camera (`held` its +0x5E) and a primary window's cursor (no device: the window is a plain entity).
+    /// A world with the camera (`held` its +0x5E) and a primary window's cursor (no device: the window is a plain
+    /// entity).
     fn world(held: bool, options: CursorOptions) -> (World, Entity) {
         let mut world = World::new();
         world.insert_resource(GameCamera {
@@ -162,8 +164,8 @@ mod tests {
         assert_eq!(NO_CURSOR_POINT, (-1, -1));
     }
 
-    /// The hold and its release (`ReleaseCursor` 0x00414700) with no platform clip (+0x5D clear): `ClipCursor(NULL)`, the
-    /// cursor shown, the hold gone, the point the client's again; a second hold after it holds again.
+    /// The hold and its release (`ReleaseCursor` 0x00414700) with no platform clip (+0x5D clear): `ClipCursor(NULL)`,
+    /// the cursor shown, the hold gone, the point the client's again; a second hold after it holds again.
     #[test]
     fn a_released_hold_frees_the_cursor_and_can_be_held_again() {
         let (mut world, window) = world(false, free());

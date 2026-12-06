@@ -1,20 +1,22 @@
-//! The journal and the codex (issue #19): the game's own `journal` movie over what the plots hold. The engine's journal is
-//! derived from plot flags as they are set (paragon-core's `journal_flag`: a quest plot, entry type 1 of plottypes, takes
-//! the text of the flag set); the codex is the journal's own (paragon-core's world/codex.rs: its groups and entries made at the
-//! plots' load, scripting/plots.rs `fill_journal`, each entry unlocked by a flag's text and Updated until read). Names and
-//! texts are the talk table's.
+//! The journal and the codex (issue #19): the game's own `journal` movie over what the plots hold. The engine's journal
+//! is derived from plot flags as they are set (paragon-core's `journal_flag`: a quest plot, entry type 1 of plottypes,
+//! takes the text of the flag set); the codex is the journal's own (paragon-core's world/codex.rs: its groups and
+//! entries made at the plots' load, scripting/plots.rs `fill_journal`, each entry unlocked by a flag's text and Updated
+//! until read). Names and texts are the talk table's.
 //!
-//! Read from the movie's own scripts (`Journal.PlotList`, `CompletedPlots`, `PlotGroups`, `CodexGroups` and their members,
-//! DAOLib dev/gui_data_paths.csv, dev/PLOTS.md) and from what Eluvian's journal tool answers in a save of the original.
-//! A quest's attributes are the entry's own (`JournalEntry` 0x006EBD60: ResRef, Name, Description, ParentPlot, AreaTag,
-//! Completed, PlotGroup, Updated, OfferId), set by `Journal::UpdateEntry` (0x006F5040); no part of the text is cut into an
-//! objective. A finished plot takes with it what `Journal::CompletePlot` (0x006F5380) and `CompletePlotGroup` (0x006F5DA0) move
-//! (paragon-core's world/plots.rs). The conversation history (`Journal.Conversations`) is the journal's records as core keeps
-//! them (`Journal::BeginConversationRecord` 0x006F4A40 and the two line adders), their string ids given to the movie as they are.
+//! Read from the movie's own scripts (`Journal.PlotList`, `CompletedPlots`, `PlotGroups`, `CodexGroups` and their
+//! members, DAOLib dev/gui_data_paths.csv, dev/PLOTS.md) and from what Eluvian's journal tool answers in a save of the
+//! original. A quest's attributes are the entry's own (`JournalEntry` 0x006EBD60: ResRef, Name, Description,
+//! ParentPlot, AreaTag, Completed, PlotGroup, Updated, OfferId), set by `Journal::UpdateEntry` (0x006F5040); no part of
+//! the text is cut into an objective. A finished plot takes with it what `Journal::CompletePlot` (0x006F5380) and
+//! `CompletePlotGroup` (0x006F5DA0) move (paragon-core's world/plots.rs). The conversation history
+//! (`Journal.Conversations`) is the journal's records as core keeps them (`Journal::BeginConversationRecord` 0x006F4A40
+//! and the two line adders), their string ids given to the movie as they are.
 //!
-//! The scene (`GUIJournal`, scene 9, one object for the whole game, built with the GUI system, 0x007083F0) keeps what the movie
-//! selected and what a notice points at ([`Scene`]): its show fills the groups (0x00708280), its close clears the three notices
-//! and keeps the selection (0x00707CB0), so a reopened journal lands where it was left and a quest alert on its quest.
+//! The scene (`GUIJournal`, scene 9, one object for the whole game, built with the GUI system, 0x007083F0) keeps what
+//! the movie selected and what a notice points at ([`Scene`]): its show fills the groups (0x00708280), its close clears
+//! the three notices and keeps the selection (0x00707CB0), so a reopened journal lands where it was left and a quest
+//! alert on its quest.
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::SharedTree;
@@ -23,8 +25,8 @@ use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::journal::take_group_writes;
 use paragon_core::gui::tree::{CodexGroupView, CodexView, GroupView, QuestView};
 
-/// The scene shown (`SetFullScreenGUI Journal`, every path to it): what it reads is made now, before the movie's first frame, and
-/// its show runs on it (0x00708280, the journal being the world's).
+/// The scene shown (`SetFullScreenGUI Journal`, every path to it): what it reads is made now, before the movie's first
+/// frame, and its show runs on it (0x00708280, the journal being the world's).
 pub(crate) fn on_show(tree: &SharedTree, journal: &paragon_core::world::plots::journal::Journal, talks: &Talks) {
     let view = view_of(journal, talks);
     let mut t = tree.lock();
@@ -84,11 +86,11 @@ pub fn journal_view(
 fn view_of(j: &paragon_core::world::plots::journal::Journal, talks: &Talks) -> paragon_core::gui::tree::JournalView {
     let plots_view: Vec<QuestView> = j.in_progress.iter().map(|e| quest(talks, e)).collect();
     let completed: Vec<QuestView> = j.completed.iter().map(|e| quest(talks, e)).collect();
-    // `Journal.PlotGroups` is the journal's whole list of groups (the attribute `Journal::Journal` 0x006F6350 files under
-    // that name), in its order: every heading plot the plots' load found and, last, the group "" it adds for the quests
-    // filed under none (`UNSORTED_QUESTS_NAME`, 0x0075E281), whether or not a quest is filed under it yet. Each is the
-    // record's own: its Name (+0x80, the string id `AddPlotGroup` 0x006F1DF0 last gave it) as the talk table has it,
-    // empty for none; its Priority (+0xD4), the id it was given when a quest was first filed under it
+    // `Journal.PlotGroups` is the journal's whole list of groups (the attribute `Journal::Journal` 0x006F6350 files
+    // under that name), in its order: every heading plot the plots' load found and, last, the group "" it adds for the
+    // quests filed under none (`UNSORTED_QUESTS_NAME`, 0x0075E281), whether or not a quest is filed under it yet. Each
+    // is the record's own: its Name (+0x80, the string id `AddPlotGroup` 0x006F1DF0 last gave it) as the talk table has
+    // it, empty for none; its Priority (+0xD4), the id it was given when a quest was first filed under it
     // (`PlotGroup::AssignIdIfUnset` 0x006EB5C0) or the one a save set (0x006F73B0), 0xFFFF unset; its two Expanded
     // flags. (The screen's own list sorts them and leaves out a group with no quest.)
     let groups: Vec<GroupView> = j
@@ -141,8 +143,8 @@ fn view_of(j: &paragon_core::world::plots::journal::Journal, talks: &Talks) -> p
 }
 
 /// The journal's messages: the active quest marked (`Journal::SetActivePlot` 0x006F4080), a codex entry read
-/// (`HandleMessage_MarkCodexAsReadMessage` 0x006EEA50), every entry read (`HandleMessage_MarkAllCodexAsReadMessage` 0x006ED620).
-/// True where it was one.
+/// (`HandleMessage_MarkCodexAsReadMessage` 0x006EEA50), every entry read (`HandleMessage_MarkAllCodexAsReadMessage`
+/// 0x006ED620). True where it was one.
 pub fn message(message: &str, journal: &mut paragon_core::world::plots::journal::Journal) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     match name {

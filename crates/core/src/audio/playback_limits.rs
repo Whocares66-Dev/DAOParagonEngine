@@ -2,18 +2,21 @@
 
 use crate::math::Vec3;
 
-// --- Playback limits (SoundManager::UpdatePlaybackLimits 0x005BBFF0, SoundEventInstance::LessByDistance 0x005B6180) ---
+// --- Playback limits (SoundManager::UpdatePlaybackLimits 0x005BBFF0, SoundEventInstance::LessByDistance 0x005B6180)
+// ---
 
-/// The fade-in the engine gives an event under the max-playbacks fix when it is 3-D and not head-relative and its own is
-/// shorter (the literal 0x64 at 0x005BAB4B in `Resolve` 0x005BA530): ms. It is the fade-in, not the fade-out the table's
-/// label for this fix speaks of (`sound_settings` row 8, which the exe never reads): the field compared and written is
-/// the properties' +0x44 (`[ESP+0x6C]` of the block at `ESP+0x28`), which `CContent_FMOD::SetEventProperties` (0x005BEC30)
-/// gives FMOD as property 0x24, the fade-in; the fade-out is +0x48, property 0x25.
+/// The fade-in the engine gives an event under the max-playbacks fix when it is 3-D and not head-relative and its own
+/// is shorter (the literal 0x64 at 0x005BAB4B in `Resolve` 0x005BA530): ms. It is the fade-in, not the fade-out the
+/// table's label for this fix speaks of (`sound_settings` row 8, which the exe never reads): the field compared and
+/// written is the properties' +0x44 (`[ESP+0x6C]` of the block at `ESP+0x28`), which
+/// `CContent_FMOD::SetEventProperties` (0x005BEC30) gives FMOD as property 0x24, the fade-in; the fade-out is +0x48,
+/// property 0x25.
 pub const LIMITED_MIN_FADE_IN_MS: i32 = 100;
 
 /// `Resolve` 0x005BA530, after the event is registered for limits (0x005BAB36-0x005BAB5F): the fade-in its event gets.
-/// Only a 3-D event (+0x14 is 1) that is not head-relative (+0x24 is 0), with a fade-in under [`LIMITED_MIN_FADE_IN_MS`]
-/// (`JGE` past the store), is raised (then `SetEventProperties`); the fade-out is left as it is.
+/// Only a 3-D event (+0x14 is 1) that is not head-relative (+0x24 is 0), with a fade-in under
+/// [`LIMITED_MIN_FADE_IN_MS`] (`JGE` past the store), is raised (then `SetEventProperties`); the fade-out is left as it
+/// is.
 pub fn limited_fade_in_ms(is_3d: bool, head_relative: bool, fade_in_ms: i32) -> i32 {
     if is_3d && !head_relative && fade_in_ms < LIMITED_MIN_FADE_IN_MS {
         LIMITED_MIN_FADE_IN_MS
@@ -68,11 +71,11 @@ const LIMIT_START_SLACK: f64 = 2.0;
 ///
 /// `group` is the engine's vector of the event's instances, and is left sorted nearest first, as the exe sorts its
 /// vector in place (so the next pass starts from this order); the orders are for indices of the sorted group, whose
-/// [`LimitedVoice::key`] names the instance. The sort
-/// is the exe's own `std::sort` (`std::_Sort` 0x007C51D0, [`crate::msvc_sort`]), so which of two instances at exactly
-/// the same distance is nearer is the exe's: the group's order up to 32 instances, the introsort's beyond. The distance
-/// (instance +0xC4) is the square root of the squared offsets summed at the x87's double precision (0x005BC0E3..0x005BC0FD)
-/// and stored as a float (0x005BC0FF) before `_CIsqrt`.
+/// [`LimitedVoice::key`] names the instance. The sort is the exe's own `std::sort` (`std::_Sort` 0x007C51D0,
+/// [`crate::msvc_sort`]), so which of two instances at exactly the same distance is nearer is the exe's: the group's
+/// order up to 32 instances, the introsort's beyond. The distance (instance +0xC4) is the square root of the squared
+/// offsets summed at the x87's double precision (0x005BC0E3..0x005BC0FD) and stored as a float (0x005BC0FF) before
+/// `_CIsqrt`.
 pub fn update_playback_limits(group: &mut [LimitedVoice], listener: Vec3) -> Vec<LimitOrder> {
     let mut limit = 0;
     let mut by_distance: Vec<(f32, LimitedVoice)> = Vec::with_capacity(group.len());
@@ -155,8 +158,8 @@ mod tests {
         );
     }
 
-    // The same pass leaves an instance stopped on purpose (+0xC0) alone, neither stopped past the limit nor started within
-    // it, and one just beyond the nth's distance (under 0.5 m).
+    // The same pass leaves an instance stopped on purpose (+0xC0) alone, neither stopped past the limit nor started
+    // within it, and one just beyond the nth's distance (under 0.5 m).
     #[test]
     fn a_limit_never_touches_what_was_stopped_on_purpose_or_ties_within_half_a_metre() {
         let mut far = limited(30.0, true);
@@ -175,9 +178,9 @@ mod tests {
         assert!(update_playback_limits(&mut [far, near], Vec3::ZERO).is_empty());
     }
 
-    /// Where an event under the max-playbacks fix is 3-D and not head-relative, the engine shall raise its fade-in to 100
-    /// ms where it is shorter, and leave a longer one, a head-relative event's and a 2-D event's as they are. [Resolve
-    /// 0x005BA530: 0x005BAB36-0x005BAB5F, the properties' +0x44]
+    /// Where an event under the max-playbacks fix is 3-D and not head-relative, the engine shall raise its fade-in to
+    /// 100 ms where it is shorter, and leave a longer one, a head-relative event's and a 2-D event's as they are.
+    /// [Resolve 0x005BA530: 0x005BAB36-0x005BAB5F, the properties' +0x44]
     #[test]
     fn a_limited_3d_events_fade_in_is_at_least_a_tenth_of_a_second() {
         assert_eq!(limited_fade_in_ms(true, false, 0), 100);

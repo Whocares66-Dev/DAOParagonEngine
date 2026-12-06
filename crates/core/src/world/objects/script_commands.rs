@@ -28,22 +28,23 @@ use crate::world::objects::placeables;
 use crate::world::placement;
 use crate::world::state::object::ObjectType;
 
-/// What `ScriptCommand::SETLOCATIONFACING` (0x0065B6F0) multiplies the direction's y by (`FMUL double ptr [0x00AF0E48]` at
-/// 0x0065B74E): the script facing's mirror of the engine's `Vector3::FromAngle`.
+/// What `ScriptCommand::SETLOCATIONFACING` (0x0065B6F0) multiplies the direction's y by (`FMUL double ptr [0x00AF0E48]`
+/// at 0x0065B74E): the script facing's mirror of the engine's `Vector3::FromAngle`.
 pub const SET_LOCATION_FACING_Y_SCALE: f32 = -1.0;
 
-/// `ScriptCommand::SETLOCATIONFACING` (0x0065B6F0): the location with its orientation vector (+0x10) replaced by the script
-/// facing's direction, `Vector3::FromAngle(fFacing)` (CALL 0x004EAE30 at 0x0065B745, (-sin a, cos a, 0)) with its y times
-/// [`SET_LOCATION_FACING_Y_SCALE`] (0x0065B74E), so (-sin a, -cos a, 0): any z the orientation had is lost
+/// `ScriptCommand::SETLOCATIONFACING` (0x0065B6F0): the location with its orientation vector (+0x10) replaced by the
+/// script facing's direction, `Vector3::FromAngle(fFacing)` (CALL 0x004EAE30 at 0x0065B745, (-sin a, cos a, 0)) with
+/// its y times [`SET_LOCATION_FACING_Y_SCALE`] (0x0065B74E), so (-sin a, -cos a, 0): any z the orientation had is lost
 /// (`MOVAPS` at 0x0065B764). The position and the area are kept.
 pub fn set_location_facing(l: Location, facing: f32) -> Location {
     let Vec3 { x, y, .. } = Vec3::from_angle(facing);
     l.with_vector(Vec3::new(x, y * SET_LOCATION_FACING_Y_SCALE, 0.0))
 }
 
-/// `ScriptCommand::SETLOCATIONORIENTATION` (0x0065B860): the location with its orientation vector (+0x10) replaced by the
-/// vector given, made unit by `Vector3::Normalized` (CALL 0x00451A30 at 0x0065B8C0) and stored whole (`MOVAPS` at 0x0065B8D1):
-/// a z is kept, the length is not, and one of squared length 1e-6 or less is (1, 0, 0). The position and the area are kept.
+/// `ScriptCommand::SETLOCATIONORIENTATION` (0x0065B860): the location with its orientation vector (+0x10) replaced by
+/// the vector given, made unit by `Vector3::Normalized` (CALL 0x00451A30 at 0x0065B8C0) and stored whole (`MOVAPS` at
+/// 0x0065B8D1): a z is kept, the length is not, and one of squared length 1e-6 or less is (1, 0, 0). The position and
+/// the area are kept.
 pub fn set_location_orientation(l: Location, v: Vec3) -> Location {
     l.with_vector(v.normalized())
 }
@@ -56,8 +57,8 @@ pub(crate) const PLAYER: u8 = 0x15;
 /// -1 of `OR ESI, 0xffffffff` at 0x00656FE6.
 pub(crate) const NO_TABLE_PLAYER: u64 = u32::MAX as u64;
 
-/// The radius of the movement path `ISLOCATIONSAFE` (0x0065AF40) builds, `MovementPath::SetRadius(0.5, -1)`: a literal, no
-/// creature's PerSpace (the script command has no object).
+/// The radius of the movement path `ISLOCATIONSAFE` (0x0065AF40) builds, `MovementPath::SetRadius(0.5, -1)`: a literal,
+/// no creature's PerSpace (the script command has no object).
 pub(crate) const LOCATION_SAFE_RADIUS: f32 = 0.5;
 /// GetSafeLocation's search radius (0x0065B0D0 pushes the float at 0x00AE72FC).
 pub(crate) const GET_SAFE_LOCATION_RADIUS: f32 = 20.0;
@@ -66,8 +67,8 @@ pub(crate) const GET_SAFE_LOCATION_RADIUS: f32 = 20.0;
 pub(crate) const SAFE_POSITION_REACH: f32 = 5.0;
 /// The squared move a creature's body is put back on the ground after: the double at 0x00AF70B0, which holds the float
 /// 0.05 widened (its bytes 0x3FA99999A0000000, 0.05000000074505806) and which `CCCreature::OnPositionChanged`
-/// (0x006B5F51, `FCOMP qword`) compares `DistanceSquared` (0x0045B080) with: a squared move of exactly the float 0.05 is
-/// not above it.
+/// (0x006B5F51, `FCOMP qword`) compares `DistanceSquared` (0x0045B080) with: a squared move of exactly the float 0.05
+/// is not above it.
 pub(crate) const SNAP_MOVE_SQUARED: f64 = 0.05_f32 as f64;
 
 /// A placeable's or trap's int field by its getter's number (and setter's, 0 for none), its path
@@ -87,31 +88,31 @@ pub(crate) const FIELDS: &[(u16, u16, &str, i32)] = &[
         crate::world::objects::placeables::TREASURE_CATEGORY,
         0,
     ),
-    // AutoRemoveKey and PickLock: every placeable has its constructor's values from its making (its `Lock`'s `Default`).
-    // GetPlaceableAutoRemoveKey 0x0065F020 (+0x5E8), GetPlaceableKeyRequired 0x0065F080 (+0x5E4), GetPlaceablePickLockLevel
-    // 0x0065F1C0 (+0x5E0): each by `GetPlaceableById`, 0 for anything else.
+    // AutoRemoveKey and PickLock: every placeable has its constructor's values from its making (its `Lock`'s
+    // `Default`). GetPlaceableAutoRemoveKey 0x0065F020 (+0x5E8), GetPlaceableKeyRequired 0x0065F080 (+0x5E4),
+    // GetPlaceablePickLockLevel 0x0065F1C0 (+0x5E0): each by `GetPlaceableById`, 0 for anything else.
     (GET_PLACEABLE_AUTO_REMOVE_KEY, 0, "placeable.lock.key.auto_remove", 0),
     (GET_PLACEABLE_PICK_LOCK_LEVEL, 0, "placeable.lock.pick_lock", 0),
     (GET_PLACEABLE_KEY_REQUIRED, 0, "placeable.lock.key_required", 0),
     (GET_TRAP_DISARM_DIFFICULTY, 0, "placeable.trap.checks.disarm", 0),
     (GET_TRAP_DETECTION_DIFFICULTY, 0, "placeable.trap.checks.detection", 0),
     (PRINT_INTEGER, 751, "map_marker.plot_giver", 0),
-    // SetPlaceableHealth 0x0065A250 (`script_commands::set_health`: the object's slot 0x124, a creature's or a placeable's).
+    // SetPlaceableHealth 0x0065A250 (`script_commands::set_health`: the object's slot 0x124, a creature's or a
+    // placeable's).
     (PRINT_INTEGER, 234, HEALTH_PATH, 0),
     // Its name's string id; -1 where the host gives none.
     (GET_NAME_STRREF, 0, "name.strref", -1),
 ];
 
-/// The fields a placeable alone has: the getters answer 0 and the setter does nothing for
-/// anything else. The trap's (GetTrapDetectionDifficulty, GetTrapDisarmDifficulty,
-/// SetTrapDetected), a trigger's trap too (DAOLib dev/script_commands/inventory.md, 0x00668A20 and
-/// 0x0074FBD0; SetTrapDetected's walk-grid patch for the pathfinder, 0x0074E5E0, is the grid's,
-/// `WalkGrid::for_script_set_trap_detected`, applied by the host from the state);
-/// and the placeable's own (placeables.md, each by `GetPlaceableById`): its state (-1 for anything
-/// else, `NOT_PLACEABLE`), base type, AutoRemoveKey, KeyRequired, KeyName, PickLock, Rank,
-/// TreasureCategory and LocPopupText. SetPlaceableState (0x0065EE60) finds its object with `GetPlaceableById`
-/// (0x005D5B40, the `JZ` at 0x0065EEA6) and leaves anything else alone, as SetPlaceableActionResult (0x0065EEC0, the `JZ`
-/// at 0x0065EF2E) does; GetPlaceableAction (0x0065EF60, the `JZ` at 0x0065EF94) answers 0 for anything else.
+/// The fields a placeable alone has: the getters answer 0 and the setter does nothing for anything else. The trap's
+/// (GetTrapDetectionDifficulty, GetTrapDisarmDifficulty, SetTrapDetected), a trigger's trap too (DAOLib
+/// dev/script_commands/inventory.md, 0x00668A20 and 0x0074FBD0; SetTrapDetected's walk-grid patch for the pathfinder,
+/// 0x0074E5E0, is the grid's, `WalkGrid::for_script_set_trap_detected`, applied by the host from the state); and the
+/// placeable's own (placeables.md, each by `GetPlaceableById`): its state (-1 for anything else, `NOT_PLACEABLE`), base
+/// type, AutoRemoveKey, KeyRequired, KeyName, PickLock, Rank, TreasureCategory and LocPopupText. SetPlaceableState
+/// (0x0065EE60) finds its object with `GetPlaceableById` (0x005D5B40, the `JZ` at 0x0065EEA6) and leaves anything else
+/// alone, as SetPlaceableActionResult (0x0065EEC0, the `JZ` at 0x0065EF2E) does; GetPlaceableAction (0x0065EF60, the
+/// `JZ` at 0x0065EF94) answers 0 for anything else.
 pub(crate) const PLACEABLE_ONLY: &[u16] = &[
     SET_PLACEABLE_ACTION_RESULT,
     GET_PLACEABLE_ACTION,
@@ -130,7 +131,8 @@ pub(crate) const PLACEABLE_ONLY: &[u16] = &[
     GET_PLACEABLE_POPUP_TEXT,
 ];
 
-/// The fields whose getters answer 0 for anything not a `CCObject` (GetNameStrref; HasConversation's own handler alike).
+/// The fields whose getters answer 0 for anything not a `CCObject` (GetNameStrref; HasConversation's own handler
+/// alike).
 pub(crate) const OBJECT_ONLY: &[u16] = &[GET_NAME_STRREF];
 
 /// What `GetPlaceableState` (0x0065F590, placeables.md) answers for an object that is not a
@@ -153,9 +155,9 @@ pub(crate) fn get_plot_summary(text: &str) -> &str {
     let Some(start) = text.find(OPEN).map(|i| i + OPEN.len()) else {
         return "";
     };
-    // 0x00664256: both tags are found from position 0, and substr's count is the unsigned close - (open + length): a close
-    // tag before the open tag's end wraps it to a huge count, which substr clamps to the text's end, so the rest of the text
-    // after the open tag comes back.
+    // 0x00664256: both tags are found from position 0, and substr's count is the unsigned close - (open + length): a
+    // close tag before the open tag's end wraps it to a huge count, which substr clamps to the text's end, so the rest
+    // of the text after the open tag comes back.
     text.find("</summary>").map_or("", |end| {
         if end >= start {
             &text[start..end]
@@ -165,8 +167,8 @@ pub(crate) fn get_plot_summary(text: &str) -> &str {
     })
 }
 
-/// The last model level of detail `Lod::IsModelLevelAtMost2` (0x007C4990) lets through: `CMP EAX, 0x2` at 0x007C499F, `SETLE`
-/// at 0x007C49A2 (signed, so no model's -1 is in).
+/// The last model level of detail `Lod::IsModelLevelAtMost2` (0x007C4990) lets through: `CMP EAX, 0x2` at 0x007C499F,
+/// `SETLE` at 0x007C49A2 (signed, so no model's -1 is in).
 pub(crate) const VFX_INSTANT_LAST_MODEL_LEVEL: i32 = 2;
 
 /// `CCObject::OnAnimEventVFXInstant` (0x00696DE0), the animation event 38 "VFXInstant" of a clip: the event's string is
@@ -196,18 +198,20 @@ pub fn anim_event_vfx_instant(game: &mut Game<'_>, object: u32, text: &str) {
 }
 
 /// `SetActive` of an object at once (CCCreature 0x006B5D90, the body of SetObjectActive without its animation). A
-/// creature in the active party is not deactivated: it only clears its +0x421 (0x00631830, 0x006B5D9C-0x006B5DC6, DAOLib
-/// dev/PARTY.md), so it stays active with its commands. A deactivation pending is cleared either way (0x00698CD0), and a
-/// deactivation's ClearAllCommands(1, 1) ends a static command under way too (ClearCurrentCommand 0x0073C730), the death's
-/// ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's. Activating a creature that is
-/// active with a deactivation pending only takes the pending mark away (0x006B5DD2 +0x2C5 and 0x006B5DDB +0x421 both set, +0x421
-/// cleared and the call returns): its scene, commands and the rest are left as they are.
+/// creature in the active party is not deactivated: it only clears its +0x421 (0x00631830, 0x006B5D9C-0x006B5DC6,
+/// DAOLib dev/PARTY.md), so it stays active with its commands. A deactivation pending is cleared either way
+/// (0x00698CD0), and a deactivation's ClearAllCommands(1, 1) ends a static command under way too (ClearCurrentCommand
+/// 0x0073C730), the death's ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's.
+/// Activating a creature that is active with a deactivation pending only takes the pending mark away (0x006B5DD2 +0x2C5
+/// and 0x006B5DDB +0x421 both set, +0x421 cleared and the call returns): its scene, commands and the rest are left as
+/// they are.
 ///
 /// Everything is done inside the call with the game's tables, as the exe does it: the deactivating tail's
 /// `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, between the visuals' stop and the clear of the
 /// commands), the activation's `ResumeEffects` (CALL 0x006978F0 at 0x00698E22, after the scene) and a show's
-/// `ApplyAllEffects` (`SetVisible` 0x0069A950, CALL at 0x0069AA02), and the activation's snap (`CreatePhysicsController`
-/// 0x006B1ED0 at 0x006B5ECD, `SnapToGround(1)`), which asks the host's ground and safe places through the tables.
+/// `ApplyAllEffects` (`SetVisible` 0x0069A950, CALL at 0x0069AA02), and the activation's snap
+/// (`CreatePhysicsController` 0x006B1ED0 at 0x006B5ECD, `SnapToGround(1)`), which asks the host's ground and safe
+/// places through the tables.
 ///
 /// Left:
 /// - `PlaceObstacle` (0x006A3BC0 at 0x006B5E27) and `MovementPath::LiftObstacle` (0x00A627D0 at 0x006B5E30) of
@@ -226,7 +230,8 @@ pub fn anim_event_vfx_instant(game: &mut Game<'_>, object: u32, text: &str) {
 ///   inactive object is held at the frame's clock ([`crate::ai::ai_slice::begin_frame`]), which reads the same after
 ///   the reactivation. The object's own timer, by which its effects count, is updated here as the exe's is.
 /// - The scene-controlled list's `VectorIndexOf`, `push_back` and `VectorRemoveValue` (0x00698DB6, 0x00698DCA,
-///   0x00698E01): the list is derived from the objects' activity ([`crate::world::objects::scene::scene_controlled_list`]).
+///   0x00698E01): the list is derived from the objects' activity
+///   ([`crate::world::objects::scene::scene_controlled_list`]).
 ///
 /// A sound object's slot 0x140 is not `CCObject::SetActive` but `CCSoundObject::SetActive(unsigned char)` (0x007C2090,
 /// [`World::sound_set_in_world`]), which never calls the base: its in-world flag (+0x4A2) alone is set, the active
@@ -257,9 +262,9 @@ fn object_set_active(game: &mut Game<'_>, o: u32, active: bool) {
     }
     if !kept {
         changed = crate::world::state::object::set_object_active(game.world, o, active); // CCObject::SetActive 0x00698CD0
-        // Then, changed or not, the object's slot 0x154 (`CALL EDX` at 0x00698D5A), before its `SetVisible`: a creature's
-        // or a placeable's `UpdateAILevel`, which reads the byte just written (a placeable's level is -1 while inactive),
-        // any other class's `Stub::NoOp` (0x005BDCF0).
+        // Then, changed or not, the object's slot 0x154 (`CALL EDX` at 0x00698D5A), before its `SetVisible`: a
+        // creature's or a placeable's `UpdateAILevel`, which reads the byte just written (a placeable's level is -1
+        // while inactive), any other class's `Stub::NoOp` (0x005BDCF0).
         ai_level::request_ai_level_update(game.world, o);
     }
     if changed {
@@ -272,19 +277,19 @@ fn object_set_active(game: &mut Game<'_>, o: u32, active: bool) {
     // way ended as cleared whatever it is ([`World::clear_all_commands_with`], 0x0073C730 with a4 and a5 1), its
     // COMMAND_COMPLETE queued.
     if !active && changed {
-        // The tail's slot 0x8C (`RemoveVisualEffects`, CALL at 0x00698E35; the creature's 0x006A9460 also sets its selection
-        // ring row 0, which the host's ring follows from the object's activity: render/vfx/rings.rs), whose holder part is
-        // `StopAllEffectVisuals` (0x007A0750); it comes before `ClearAllCommands`.
+        // The tail's slot 0x8C (`RemoveVisualEffects`, CALL at 0x00698E35; the creature's 0x006A9460 also sets its
+        // selection ring row 0, which the host's ring follows from the object's activity: render/vfx/rings.rs), whose
+        // holder part is `StopAllEffectVisuals` (0x007A0750); it comes before `ClearAllCommands`.
         crate::game::effects::stop_all_effect_visuals(game.world, o);
-        // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two, with the
-        // game's tables, which say what is sync.
+        // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two,
+        // with the game's tables, which say what is sync.
         sync_pair::remove_sync_effects(game, o);
         let tables = game.tables();
         game.world.clear_all_commands_with(tables, o, true, true);
     }
     if !kept && game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-        // `CCCreature::SetActive` (0x006B5D90) lets go of the creature's pair right after `CCObject::SetActive`: `SetRate(0)`
-        // at 0x006B5E0B and `StopPartnerRate` at 0x006B5E12.
+        // `CCCreature::SetActive` (0x006B5D90) lets go of the creature's pair right after `CCObject::SetActive`:
+        // `SetRate(0)` at 0x006B5E0B and `StopPartnerRate` at 0x006B5E12.
         sync_align::set_rate(game.world, o, 0.0); // CALL 0x007C1690 at 0x006B5E0B
         sync_align::stop_partner_rate(game.world, o); // CALL 0x007C1EA0 at 0x006B5E12
     }
@@ -292,14 +297,15 @@ fn object_set_active(game: &mut Game<'_>, o: u32, active: bool) {
         // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87): the scene follows the activity.
         crate::world::objects::scene::active_changed(game, o, active);
         if active && changed {
-            // The activating tail of `CCObject::SetActive`: `ResumeEffects` (CALL 0x006978F0 at 0x00698E22) for an activation
-            // that changed the byte, after the scene and before the creature's own part goes on.
+            // The activating tail of `CCObject::SetActive`: `ResumeEffects` (CALL 0x006978F0 at 0x00698E22) for an
+            // activation that changed the byte, after the scene and before the creature's own part goes on.
             suspend::resume_effects(game, o);
         }
-        // Then the creature's triggers, inside the call (`RefreshTriggerMembership`, CALL 0x006B2F70 at 0x006B5E86, when it has an area):
-        // activating finds those it stands in, deactivating none, their ENTER and EXIT queued (`AddEventNow`, run when
-        // `AIMaster::Update` 0x0064AF00 drains the list), the set itself at once, so `IsInTrigger` and `IsInAOE` read it
-        // before the next frame (DAOLib dev/PARTY.md, "A creature's triggers are refreshed in the call").
+        // Then the creature's triggers, inside the call (`RefreshTriggerMembership`, CALL 0x006B2F70 at 0x006B5E86,
+        // when it has an area): activating finds those it stands in, deactivating none, their ENTER and EXIT queued
+        // (`AddEventNow`, run when `AIMaster::Update` 0x0064AF00 drains the list), the set itself at once, so
+        // `IsInTrigger` and `IsInAOE` read it before the next frame (DAOLib dev/PARTY.md, "A creature's triggers are
+        // refreshed in the call").
         if game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
             crate::game::combat::aoe::refresh_trigger_membership(game.world, o);
         }
@@ -308,19 +314,20 @@ fn object_set_active(game: &mut Game<'_>, o: u32, active: bool) {
         // The death's ExecuteEffect went with the clear: its DEATH waits for the command again, which only an update of
         // the creature active again queues (`crate::game::effects::death::death_command_ended`).
         crate::game::effects::death::death_command_ended(game.world, o);
-        // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes available
-        // again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless its head is gone (the appearance's +0x5D, the
-        // Decapitate event 0x006AAC20; [`crate::game::combat::CreatureData::decapitated`], the byte the event sets).
+        // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes
+        // available again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless its head is gone (the appearance's
+        // +0x5D, the Decapitate event 0x006AAC20; [`crate::game::combat::CreatureData::decapitated`], the byte the
+        // event sets).
         let headless = game.world.creature(o).is_some_and(|c| c.decapitated);
         if !headless {
             game.world.set_pool_available(o, true);
         }
     }
     // The last of 0x006B5D90: a change of the active byte (+0x2C5 before the call against the argument, SETNZ at
-    // 0x006B5DF3) to active makes the creature's physics controller (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at
-    // 0x006B5ECD), to inactive destroys it (0x0069EDC0 at 0x006B5ED7). The controller is the creature's state
-    // ([`crate::world::placement::has_controller`]); what the build does besides is its `SnapToGround(1)` (0x006B1790) outside the
-    // loading mode (game mode 9 places it as it stands), a move made through `SetPosition(spot, 0)`.
+    // 0x006B5DF3) to active makes the creature's physics controller (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0
+    // at 0x006B5ECD), to inactive destroys it (0x0069EDC0 at 0x006B5ED7). The controller is the creature's state
+    // ([`crate::world::placement::has_controller`]); what the build does besides is its `SnapToGround(1)` (0x006B1790)
+    // outside the loading mode (game mode 9 places it as it stands), a move made through `SetPosition(spot, 0)`.
     if active && changed && game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
         let data = game.tables;
         game.world.create_physics_controller(data, o);
@@ -335,12 +342,12 @@ pub(crate) fn pop_objects(m: &mut Machine) -> Result<Vec<u32>, String> {
     }
 }
 
-/// `ScriptCommand::SETHEALTH` (0x0065A250), SetPlaceableHealth: the object found by `GetObjectById` (an area, the module
-/// or the party none), its slot 0x124 called with the value's low 16 bits sign-extended (`MOVSX ECX, word` at 0x0065A298)
-/// and the flag 1 (0x0065A2A5). A creature's is `CCCreature::SetCurrentHealth` (0x006A7DD0): property 7's current, which
-/// kills at 0 as any health change does; a placeable's `CCPlaceable::SetCurrentHealth` (0x0074E8E0). Any other object
-/// gets its own class's slot 0x124, while GetHealth's slot 0x120 answers a waypoint 1 and every other object -1
-/// (`World::health_of`), so Paragon stores no value for it.
+/// `ScriptCommand::SETHEALTH` (0x0065A250), SetPlaceableHealth: the object found by `GetObjectById` (an area, the
+/// module or the party none), its slot 0x124 called with the value's low 16 bits sign-extended (`MOVSX ECX, word` at
+/// 0x0065A298) and the flag 1 (0x0065A2A5). A creature's is `CCCreature::SetCurrentHealth` (0x006A7DD0): property 7's
+/// current, which kills at 0 as any health change does; a placeable's `CCPlaceable::SetCurrentHealth` (0x0074E8E0). Any
+/// other object gets its own class's slot 0x124, while GetHealth's slot 0x120 answers a waypoint 1 and every other
+/// object -1 (`World::health_of`), so Paragon stores no value for it.
 pub fn set_health(game: &mut Game<'_>, o: u32, value: i32) {
     let value = i32::from(value as i16); // 0x0065A298
     match game.world.object(o).map(|x| x.kind) {
@@ -362,14 +369,14 @@ pub fn set_health(game: &mut Game<'_>, o: u32, value: i32) {
 pub const HASHED_M2DA_NO_TABLE: i32 = -1;
 
 impl World {
-    /// `CCObject::QueueJumpToLocation` (0x0073D080): a JumpToLocation (command 10) for an object, queued as `QueueNewCommand`
-    /// (0x0073D000) does with its type's add behaviour (`commands::queue`). Its place is `position` in `area`, its second
-    /// vector the object's own orientation now (+0x130: the facing it holds), flag 0 `reachable` (the jump's safe spot is
-    /// asked reachable, 0x007A4100; `CommandJumpToLocation` 0x00670010 sets it too), at the front of the queue or the back
-    /// (its fourth argument, QueueNewCommand's third: `MOV EDX,[ESP+0x2C]` at 0x0073D112), static or not (its fifth, the
-    /// command's +0xC: `MOV ECX,[ESP+0x30]` at 0x0073D10E), never the player's (`PUSH 0x0` at 0x0073D11A).
-    /// The party follow's far-behind jump asks (spot, area, 1, 1, 0): reachable, in front, not static (0x00761133, DAOLib
-    /// dev/PARTY.md). False where there is no such object.
+    /// `CCObject::QueueJumpToLocation` (0x0073D080): a JumpToLocation (command 10) for an object, queued as
+    /// `QueueNewCommand` (0x0073D000) does with its type's add behaviour (`commands::queue`). Its place is `position`
+    /// in `area`, its second vector the object's own orientation now (+0x130: the facing it holds), flag 0 `reachable`
+    /// (the jump's safe spot is asked reachable, 0x007A4100; `CommandJumpToLocation` 0x00670010 sets it too), at the
+    /// front of the queue or the back (its fourth argument, QueueNewCommand's third: `MOV EDX,[ESP+0x2C]` at
+    /// 0x0073D112), static or not (its fifth, the command's +0xC: `MOV ECX,[ESP+0x30]` at 0x0073D10E), never the
+    /// player's (`PUSH 0x0` at 0x0073D11A). The party follow's far-behind jump asks (spot, area, 1, 1, 0): reachable,
+    /// in front, not static (0x00761133, DAOLib dev/PARTY.md). False where there is no such object.
     pub(crate) fn queue_jump_to_location(
         &mut self,
         tables: &dyn Data,
@@ -397,7 +404,8 @@ impl World {
             ..CommandData::default()
         };
         command.set_flag(0, reachable);
-        // Override -1: commands.gda's add behaviour of the jump's row, read through `data` as QueueCommand reads it (0x0073CD10).
+        // Override -1: commands.gda's add behaviour of the jump's row, read through `data` as QueueCommand reads it
+        // (0x0073CD10).
         let mut f = delivery::functions(self);
         f.game.tables = Some(tables);
         crate::game::commands::queue::queue_new_command(&mut f.game, object, command, -1, front)
@@ -409,11 +417,11 @@ impl World {
         set_active(&mut delivery::functions(self).game, o, active);
     }
 
-    /// The snap `CCCreature::CreatePhysicsController` (0x006B1ED0) ends with where it builds a controller (its gates are
-    /// [`crate::world::placement::has_controller`]'s, which [`crate::world::placement::snap_placement_forced`] asks): `SnapToGround(1)` outside the
-    /// loading mode (the game mode +0x78 tested against 9 at 0x006B21B8, CALL 0x006B1790 at 0x006B21C2), the creature placed
-    /// as it stands in it (0x006B21C9). A snap
-    /// that moves the creature does so as its `SetPosition(spot, 0)` does: kept for the host and its regions refreshed.
+    /// The snap `CCCreature::CreatePhysicsController` (0x006B1ED0) ends with where it builds a controller (its gates
+    /// are [`crate::world::placement::has_controller`]'s, which [`crate::world::placement::snap_placement_forced`]
+    /// asks): `SnapToGround(1)` outside the loading mode (the game mode +0x78 tested against 9 at 0x006B21B8, CALL
+    /// 0x006B1790 at 0x006B21C2), the creature placed as it stands in it (0x006B21C9). A snap that moves the creature
+    /// does so as its `SetPosition(spot, 0)` does: kept for the host and its regions refreshed.
     pub(crate) fn create_physics_controller(&mut self, data: Option<&dyn Data>, o: u32) {
         if self.game_mode_controller().mode() == crate::gui::GameMode::Loading {
             return;
@@ -434,22 +442,23 @@ impl World {
         crate::game::combat::aoe::position_set(self, o, at);
     }
 
-    /// `GameModes::ClearType2EffectVisualsInArea` (0x007F2FF0), run by dialogue mode's enter (0x0068FE40) and the cutscene's
-    /// (0x00692980): each object of the module's current area (`CurrentArea` 0x005FE470, the caller's:
-    /// [`crate::game::party::selection::current_area`]) that its slot 0x94 (`ShouldShowInteractiveEffect`, `CALL EAX` at 0x007F309D)
-    /// answers for has the visuals of its valid type 2 effects stopped (`StopEffectVisualsMatching` 0x007A07F0 with
-    /// `TypeIs` 2, CALL at 0x007F30E3: [`crate::game::effects::shimmer::hide`]). An object the slot answers false
-    /// for keeps its visuals (`JZ` at 0x007F30A1). The slot by class:
+    /// `GameModes::ClearType2EffectVisualsInArea` (0x007F2FF0), run by dialogue mode's enter (0x0068FE40) and the
+    /// cutscene's (0x00692980): each object of the module's current area (`CurrentArea` 0x005FE470, the caller's:
+    /// [`crate::game::party::selection::current_area`]) that its slot 0x94 (`ShouldShowInteractiveEffect`, `CALL EAX`
+    /// at 0x007F309D) answers for has the visuals of its valid type 2 effects stopped (`StopEffectVisualsMatching`
+    /// 0x007A07F0 with `TypeIs` 2, CALL at 0x007F30E3: [`crate::game::effects::shimmer::hide`]). An object the slot
+    /// answers false for keeps its visuals (`JZ` at 0x007F30A1). The slot by class:
     /// - a creature's (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840,
-    ///   [`crate::world::creature::effect_queries::creature_should_show_interactive_effect`]) is answered from the world, so its visuals
-    ///   are stopped here: a lootable corpse's, a live creature's never;
+    ///   [`crate::world::creature::effect_queries::creature_should_show_interactive_effect`]) is answered from the
+    ///   world, so its visuals are stopped here: a lootable corpse's, a live creature's never;
     /// - a placeable's (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940,
-    ///   [`crate::world::objects::placeables::placeable_should_show_interactive_effect`]) asks its state's primary action
-    ///   of the placeable state table, `data` (the frame host's), so its visuals are stopped here too, in the same walk;
+    ///   [`crate::world::objects::placeables::placeable_should_show_interactive_effect`]) asks its state's primary
+    ///   action of the placeable state table, `data` (the frame host's), so its visuals are stopped here too, in the
+    ///   same walk;
     /// - any other class's is `CCObject`'s `ReturnFalse` (0x005C5E80): nothing of it is stopped.
     ///
-    /// The exe's list is the area's +0x690, here the objects whose area is this one (the same set unless an object's area
-    /// field and that list differ, which nothing makes).
+    /// The exe's list is the area's +0x690, here the objects whose area is this one (the same set unless an object's
+    /// area field and that list differ, which nothing makes).
     pub(crate) fn clear_type2_effect_visuals_in_area(&mut self, area: u32, data: Option<&dyn Data>) {
         let objects: Vec<(u32, ObjectType)> = self
             .objects()
@@ -471,15 +480,15 @@ impl World {
 }
 
 /// A conversation begun at its first shown line (BeginConversation 0x006913E0 -> `GameModeDialog::DeactivateHostiles`
-/// 0x0068F6B0, its only caller; both branches, forced or not), not the dialogue mode's enter. It walks `ClientAIMaster`'s
-/// id list (app+0xC4: the objects set visible and not yet faded out, in the order each was put on it,
-/// [`World::visible_order`]) and takes the creatures that are not dead (IsDead 0x006A3660, slot 0x1D0), whose cached
-/// IsHostile (+0x4E8, [`crate::game::combat::perception::cache_hostility`]: the party's group's hostility to the creature's
-/// group when it was last grouped, not the matrix now) is set, and which are active (`CCObject::IsActive` 0x00699FA0, the
-/// +0x70 interface's slot 0x6C: active and no deactivation pending). Each is deactivated ([`set_active`], slot 0x140, its
-/// effects' visuals and sync effects taken off inside the call) and put on the list (+0x1B8) even where the party
-/// exception left it active. The list is not emptied here (`ResetConversationState` 0x0068F420 clears another vector,
-/// +0x1A4): only [`reactivate_hostiles`] does.
+/// 0x0068F6B0, its only caller; both branches, forced or not), not the dialogue mode's enter. It walks
+/// `ClientAIMaster`'s id list (app+0xC4: the objects set visible and not yet faded out, in the order each was put on
+/// it, [`World::visible_order`]) and takes the creatures that are not dead (IsDead 0x006A3660, slot 0x1D0), whose
+/// cached IsHostile (+0x4E8, [`crate::game::combat::perception::cache_hostility`]: the party's group's hostility to the
+/// creature's group when it was last grouped, not the matrix now) is set, and which are active (`CCObject::IsActive`
+/// 0x00699FA0, the +0x70 interface's slot 0x6C: active and no deactivation pending). Each is deactivated
+/// ([`set_active`], slot 0x140, its effects' visuals and sync effects taken off inside the call) and put on the list
+/// (+0x1B8) even where the party exception left it active. The list is not emptied here (`ResetConversationState`
+/// 0x0068F420 clears another vector, +0x1A4): only [`reactivate_hostiles`] does.
 pub(crate) fn deactivate_hostiles(game: &mut Game<'_>) {
     for id in game.world.visible_order().to_vec() {
         let world = &*game.world;
@@ -675,7 +684,8 @@ mod tests {
         assert_eq!(rows, [&[16][..], &[12][..]]);
     }
 
-    /// `Lod::IsModelLevelAtMost2` (0x007C4990, JZ at 0x00696E4A): a model drawn above level 2 gets nothing; level 2 passes.
+    /// `Lod::IsModelLevelAtMost2` (0x007C4990, JZ at 0x00696E4A): a model drawn above level 2 gets nothing; level 2
+    /// passes.
     #[test]
     fn on_anim_event_vfx_instant_0x00696de0_skips_a_model_above_level_2() {
         let (mut w, area) = world();
@@ -702,7 +712,8 @@ mod tests {
         assert_eq!(w.visuals().played_once().len(), 1);
     }
 
-    /// 0x00696E67, 0x00696E80, 0x00696E87, 0x00696E8F: a type-4 effect, duration type 1 (instant), duration 0, int 0 the row.
+    /// 0x00696E67, 0x00696E80, 0x00696E87, 0x00696E8F: a type-4 effect, duration type 1 (instant), duration 0, int 0
+    /// the row.
     #[test]
     fn on_anim_event_vfx_instant_0x00696de0_makes_an_instant_visual_effect_of_the_row() {
         let (mut w, area) = world();
@@ -716,8 +727,9 @@ mod tests {
         assert_eq!(e.script.ints(), [1514]);
     }
 
-    /// 0x00696E9D: the creator is the object itself where it is no area of effect. `AddEffect` 0x007A1A20 on the object's
-    /// own holder: the visual is played once on it and, instant, not kept after the holder's next age (0x007A0B10).
+    /// 0x00696E9D: the creator is the object itself where it is no area of effect. `AddEffect` 0x007A1A20 on the
+    /// object's own holder: the visual is played once on it and, instant, not kept after the holder's next age
+    /// (0x007A0B10).
     #[test]
     fn on_anim_event_vfx_instant_0x00696de0_adds_to_the_objects_holder_and_keeps_nothing() {
         let (mut w, area) = world();
@@ -780,8 +792,8 @@ mod tests {
         assert_eq!(kinds(&w, c), [JUMP_TO_LOCATION]);
     }
 
-    /// SetVector(0, position) at 0x0073D0DD and SetObject(0, area) at 0x0073D109: the place is the position given in the
-    /// area given, not the object's own.
+    /// SetVector(0, position) at 0x0073D0DD and SetObject(0, area) at 0x0073D109: the place is the position given in
+    /// the area given, not the object's own.
     #[test]
     fn queue_jump_to_location_0x0073d080_goes_to_the_position_in_the_area_given() {
         let (mut w, area) = world();
@@ -800,8 +812,8 @@ mod tests {
         assert_eq!((at.area, at.position), (other, Vec3::new(3.0, 4.0, 5.0)));
     }
 
-    /// SetVector(1, this+0x130) at 0x0073D0E2..0x0073D0ED: the second vector is the object's orientation when queued, a copy
-    /// a later turn leaves as it was.
+    /// SetVector(1, this+0x130) at 0x0073D0E2..0x0073D0ED: the second vector is the object's orientation when queued, a
+    /// copy a later turn leaves as it was.
     #[test]
     fn queue_jump_to_location_0x0073d080_keeps_the_orientation_it_had_when_queued() {
         let (mut w, area) = world();
@@ -835,8 +847,8 @@ mod tests {
         assert!(!queue[1].flag(0));
     }
 
-    /// The fourth argument is QueueNewCommand's third (`MOV EDX,[ESP+0x2C]` at 0x0073D112): 1 queues the jump ahead of what
-    /// waits, 0 behind it.
+    /// The fourth argument is QueueNewCommand's third (`MOV EDX,[ESP+0x2C]` at 0x0073D112): 1 queues the jump ahead of
+    /// what waits, 0 behind it.
     #[test]
     fn queue_jump_to_location_0x0073d080_goes_in_front_or_at_the_back() {
         let (mut w, area) = world();
@@ -848,7 +860,8 @@ mod tests {
         assert_eq!(kinds(&w, c), [JUMP_TO_LOCATION, WAIT, JUMP_TO_LOCATION]);
     }
 
-    /// The fifth argument is the command's static mark (`MOV ECX,[ESP+0x30]` at 0x0073D10E, stored at +0xC by 0x0073D032).
+    /// The fifth argument is the command's static mark (`MOV ECX,[ESP+0x30]` at 0x0073D10E, stored at +0xC by
+    /// 0x0073D032).
     #[test]
     fn queue_jump_to_location_0x0073d080_is_static_as_the_caller_asks() {
         let (mut w, area) = world();
@@ -890,8 +903,8 @@ mod tests {
         assert!(raised.iter().all(|e| e.1 != PLAYER_COMMAND_ADDED));
     }
 
-    /// `PUSH -0x1` at 0x0073D118: commands.gda's add behaviour of row 10 is read, its hard clear dropping the non-static
-    /// commands waiting and keeping the static one; with no table nothing is cleared.
+    /// `PUSH -0x1` at 0x0073D118: commands.gda's add behaviour of row 10 is read, its hard clear dropping the
+    /// non-static commands waiting and keeping the static one; with no table nothing is cleared.
     #[test]
     fn queue_jump_to_location_0x0073d080_clears_by_the_jumps_row_first() {
         let (mut w, area) = world();
@@ -975,8 +988,8 @@ mod tests {
     }
 
     /// `EffectsHolder::GetTopEffectAnimationPriority` (0x0079F270) answers the top effect's animation priority
-    /// (`GetAnimationPriority` 0x00A65380, its stored +0x38): above 0, SetObjectActive (0x006618B0) skips the clip and the
-    /// object goes inactive at once.
+    /// (`GetAnimationPriority` 0x00A65380, its stored +0x38): above 0, SetObjectActive (0x006618B0) skips the clip and
+    /// the object goes inactive at once.
     #[test]
     fn get_top_effect_animation_priority_0x0079f270_answers_the_tops_priority() {
         assert!(!deactivation_animated(vec![shown_effect(1)]));
@@ -995,9 +1008,9 @@ mod tests {
         assert!(!deactivation_animated(vec![death]));
     }
 
-    /// With no top effect (`SafePointer::Get` null, `JZ` at 0x0079F287) `GetTopEffectAnimationPriority` (0x0079F270) answers 0:
-    /// an effect of priority 0 is no top, and one of a type above the native ones with no animation has priority 0 whatever it
-    /// stores (0x00A65380), so SetObjectActive (0x006618B0) plays the animation.
+    /// With no top effect (`SafePointer::Get` null, `JZ` at 0x0079F287) `GetTopEffectAnimationPriority` (0x0079F270)
+    /// answers 0: an effect of priority 0 is no top, and one of a type above the native ones with no animation has
+    /// priority 0 whatever it stores (0x00A65380), so SetObjectActive (0x006618B0) plays the animation.
     #[test]
     fn get_top_effect_animation_priority_0x0079f270_answers_0_without_a_top() {
         assert!(deactivation_animated(vec![shown_effect(0)]));
@@ -1034,10 +1047,10 @@ mod orientation_tests {
     use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
-    /// `CCCreature::RefreshMeleeRing` 0x006AC5BF: the ring's facing is `SignedAngleBetween(+0x130, UnitY)`, whose size is
-    /// `AngleBetweenUnit` (0x004D4B80: acos of the 3-D dot, not normalized, clamped at 0x004D4B88..0x004D4BCC), so acos(y).
-    /// It is the yaw only for a horizontal unit vector: a tilted one reads wider, a short one wider, a long one as straight
-    /// ahead, and (0, 0, 0) as +90 (east of the nose).
+    /// `CCCreature::RefreshMeleeRing` 0x006AC5BF: the ring's facing is `SignedAngleBetween(+0x130, UnitY)`, whose size
+    /// is `AngleBetweenUnit` (0x004D4B80: acos of the 3-D dot, not normalized, clamped at 0x004D4B88..0x004D4BCC), so
+    /// acos(y). It is the yaw only for a horizontal unit vector: a tilted one reads wider, a short one wider, a long
+    /// one as straight ahead, and (0, 0, 0) as +90 (east of the nose).
     #[test]
     fn refresh_melee_ring_takes_its_facing_from_the_vector_in_3d() {
         let (mut w, area) = world();
@@ -1071,8 +1084,9 @@ mod orientation_tests {
         );
     }
 
-    /// `CCCreature::OnOrientationChanged` 0x006A0190 runs `CCObject::OnOrientationChanged` 0x006955C0 first (0x006A0193): a
-    /// creature turned to a new facing, tilted or not, has a model that takes that facing's yaw alone and stays level.
+    /// `CCCreature::OnOrientationChanged` 0x006A0190 runs `CCObject::OnOrientationChanged` 0x006955C0 first
+    /// (0x006A0193): a creature turned to a new facing, tilted or not, has a model that takes that facing's yaw alone
+    /// and stays level.
     #[test]
     fn cccreature_on_orientation_changed_turns_the_model_by_the_yaw_alone() {
         let (mut w, area) = world();
@@ -1094,15 +1108,16 @@ mod orientation_tests {
         }
     }
 
-    /// `placeable_types` with one row's `TurnRate` (hash 0x5F75A070, read by `CCPlaceable::ReadFields` 0x00750370 at 0x007508BF).
+    /// `placeable_types` with one row's `TurnRate` (hash 0x5F75A070, read by `CCPlaceable::ReadFields` 0x00750370 at
+    /// 0x007508BF).
     fn turner(rate: f32) -> crate::test_support::TableRows {
         crate::test_support::TableRows::default().float(93, "TurnRate", crate::test_support::ANY, rate)
     }
 
-    /// `ScriptBackend::SetFacing` (0x00655170) on an active placeable gives it `CCPlaceable::SetFacingAngle` (0x0074BB10), and
-    /// `CCPlaceable::UpdateTurn` (0x0074CE50, from `CCPlaceable::AIUpdate` 0x0074D8C0 at 0x0074DA28) turns it each update at its
-    /// placeable_types TurnRate (Ballista 2's 20 degrees a second): not at once, never past the angle. A type with no rate takes
-    /// the angle at once (0x0074CEF2).
+    /// `ScriptBackend::SetFacing` (0x00655170) on an active placeable gives it `CCPlaceable::SetFacingAngle`
+    /// (0x0074BB10), and `CCPlaceable::UpdateTurn` (0x0074CE50, from `CCPlaceable::AIUpdate` 0x0074D8C0 at 0x0074DA28)
+    /// turns it each update at its placeable_types TurnRate (Ballista 2's 20 degrees a second): not at once, never past
+    /// the angle. A type with no rate takes the angle at once (0x0074CEF2).
     #[test]
     fn set_facing_turns_a_placeable_over_time_at_its_turn_rate() {
         for (rate, after_one_second) in [(20.0, 20.0), (0.0, 90.0)] {
@@ -1142,8 +1157,8 @@ mod orientation_tests {
 /// conversation's begin deactivated (`DeactivateHostiles` 0x0068F6B0, at its first shown line) activated again, through
 /// the mode switch as the game runs it.
 ///
-/// `GameModeDialog::DeactivateHostiles` (0x0068F6B0), from `BeginConversation` (0x006913E0): over `ClientAIMaster`'s id list,
-/// each creature alive, cached hostile and active is deactivated (slot 0x140 with 0) and put on the +0x1B8 list.
+/// `GameModeDialog::DeactivateHostiles` (0x0068F6B0), from `BeginConversation` (0x006913E0): over `ClientAIMaster`'s id
+/// list, each creature alive, cached hostile and active is deactivated (slot 0x140 with 0) and put on the +0x1B8 list.
 #[cfg(test)]
 mod hostiles_tests {
     use crate::gui::GameMode;
@@ -1202,8 +1217,8 @@ mod hostiles_tests {
         );
     }
 
-    /// Slot +0x140 with 1 (0x0068F800) for each listed object that exists, with no test of its death: one that died during
-    /// the conversation is activated as one alive.
+    /// Slot +0x140 with 1 (0x0068F800) for each listed object that exists, with no test of its death: one that died
+    /// during the conversation is activated as one alive.
     #[test]
     fn reactivate_hostiles_0x0068f7a0_activates_each_listed_object_dead_or_alive() {
         let (mut w, area) = scene();
@@ -1218,8 +1233,8 @@ mod hostiles_tests {
         assert!(active(&w, dying));
     }
 
-    /// An id that resolves to no object any more (`GetObjectById` null, the JZ at 0x0068F7F4) is skipped and the walk goes
-    /// on: the listed object after it is activated.
+    /// An id that resolves to no object any more (`GetObjectById` null, the JZ at 0x0068F7F4) is skipped and the walk
+    /// goes on: the listed object after it is activated.
     #[test]
     fn reactivate_hostiles_0x0068f7a0_skips_an_object_gone_and_goes_on() {
         let (mut w, area) = scene();
@@ -1251,8 +1266,9 @@ mod hostiles_tests {
         assert!(!active(&w, c));
     }
 
-    /// The walk is the list's order, index 0 upward (ESI from 0 at 0x0068F7BF, stepped at 0x0068F804): the order the enter
-    /// listed the objects in, so each is activated, and its effects resumed inside its `SetActive`, in that order.
+    /// The walk is the list's order, index 0 upward (ESI from 0 at 0x0068F7BF, stepped at 0x0068F804): the order the
+    /// enter listed the objects in, so each is activated, and its effects resumed inside its `SetActive`, in that
+    /// order.
     #[test]
     fn reactivate_hostiles_0x0068f7a0_activates_in_the_lists_order() {
         use crate::game::effects::visuals::VisualOrder;
@@ -1277,8 +1293,8 @@ mod hostiles_tests {
         assert_eq!(activated, listed);
     }
 
-    /// Only the listed objects are activated: one made inactive during the conversation by another cause, not on the list,
-    /// stays inactive when the mode is left.
+    /// Only the listed objects are activated: one made inactive during the conversation by another cause, not on the
+    /// list, stays inactive when the mode is left.
     #[test]
     fn reactivate_hostiles_0x0068f7a0_leaves_an_object_not_listed_inactive() {
         let (mut w, area) = scene();
@@ -1293,8 +1309,8 @@ mod hostiles_tests {
         assert!(!active(&w, friend));
     }
 
-    /// Alive (0x0068F734), cached hostile (0x0068F74C) and active (0x0068F75B): slot 0x140 with 0 (0x0068F769) and the id
-    /// pushed on +0x1B8 (0x0068F782).
+    /// Alive (0x0068F734), cached hostile (0x0068F74C) and active (0x0068F75B): slot 0x140 with 0 (0x0068F769) and the
+    /// id pushed on +0x1B8 (0x0068F782).
     #[test]
     fn deactivate_hostiles_0x0068f6b0_deactivates_and_lists_a_living_active_hostile() {
         let (mut w, area) = scene();
@@ -1306,8 +1322,8 @@ mod hostiles_tests {
         assert_eq!(w.dialog_deactivated, [c]);
     }
 
-    /// The byte read is the cached IsHostile (+0x4E8, JZ at 0x0068F74C): a creature grouped friendly and then made hostile
-    /// in the matrix, its cache not refreshed, stays active and unlisted.
+    /// The byte read is the cached IsHostile (+0x4E8, JZ at 0x0068F74C): a creature grouped friendly and then made
+    /// hostile in the matrix, its cache not refreshed, stays active and unlisted.
     #[test]
     fn deactivate_hostiles_0x0068f6b0_reads_the_cached_hostility_not_the_matrix() {
         let (mut w, area) = scene();
@@ -1330,8 +1346,8 @@ mod hostiles_tests {
         assert!(w.dialog_deactivated.is_empty());
     }
 
-    /// `CCObject::IsActive` false (JZ at 0x0068F75B): a hostile already inactive, or active with a deactivation pending, is
-    /// not deactivated again nor listed; the pending mark stays.
+    /// `CCObject::IsActive` false (JZ at 0x0068F75B): a hostile already inactive, or active with a deactivation
+    /// pending, is not deactivated again nor listed; the pending mark stays.
     #[test]
     fn deactivate_hostiles_0x0068f6b0_skips_a_hostile_not_active() {
         let (mut w, area) = scene();
@@ -1346,7 +1362,8 @@ mod hostiles_tests {
         assert!(p.active && p.deactivating);
     }
 
-    /// Slot 0x10 null for what is not a creature (JZ at 0x0068F71B): a placeable carrying the hostile byte is left alone.
+    /// Slot 0x10 null for what is not a creature (JZ at 0x0068F71B): a placeable carrying the hostile byte is left
+    /// alone.
     #[test]
     fn deactivate_hostiles_0x0068f6b0_skips_an_object_not_a_creature() {
         let (mut w, area) = scene();
@@ -1357,8 +1374,8 @@ mod hostiles_tests {
         assert_eq!(w.dialog_deactivated, [c], "the walk goes on past it");
     }
 
-    /// The push follows slot 0x140 whatever it did: a hostile party member, kept active by `SetActive`'s party exception, is
-    /// listed all the same.
+    /// The push follows slot 0x140 whatever it did: a hostile party member, kept active by `SetActive`'s party
+    /// exception, is listed all the same.
     #[test]
     fn deactivate_hostiles_0x0068f6b0_lists_a_party_member_it_could_not_deactivate() {
         let (mut w, area) = scene();
@@ -1372,8 +1389,8 @@ mod hostiles_tests {
         assert_eq!(w.dialog_deactivated, [ally]);
     }
 
-    /// The walk is `ClientAIMaster`'s order (GetNext 0x0071C190), not the ids'; each push appends after what the list holds,
-    /// which is not emptied here.
+    /// The walk is `ClientAIMaster`'s order (GetNext 0x0071C190), not the ids'; each push appends after what the list
+    /// holds, which is not emptied here.
     #[test]
     fn deactivate_hostiles_0x0068f6b0_lists_in_the_masters_order_after_what_is_held() {
         let (mut w, area) = scene();
@@ -1401,8 +1418,8 @@ mod hostiles_tests {
     }
 }
 
-/// `CCObject::SetActive` (0x00698CD0), through [`set_active`] (the class's slot 0x140: `CCCreature::SetActive` 0x006B5D90,
-/// `CCPlaceable::SetActive` 0x0074F200), for objects outside the active party.
+/// `CCObject::SetActive` (0x00698CD0), through [`set_active`] (the class's slot 0x140: `CCCreature::SetActive`
+/// 0x006B5D90, `CCPlaceable::SetActive` 0x0074F200), for objects outside the active party.
 #[cfg(test)]
 mod clear_type2_effect_visuals_in_area_tests {
     use crate::game::data_arrays::{DataArrays, Lists};
@@ -1508,9 +1525,9 @@ mod clear_type2_effect_visuals_in_area_tests {
         assert!(w.visuals().stops().is_empty());
     }
 
-    /// A placeable's slot 0x94 (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) answering true, for a primary action
-    /// of 3 and of 0xB with items held: its type 2 visual is stopped inside the enter, in the same walk as a corpse's
-    /// (0x007F309D, 0x007F30E3).
+    /// A placeable's slot 0x94 (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) answering true, for a primary
+    /// action of 3 and of 0xB with items held: its type 2 visual is stopped inside the enter, in the same walk as a
+    /// corpse's (0x007F309D, 0x007F30E3).
     #[test]
     fn clear_type2_effect_visuals_in_area_0x007f2ff0_stops_a_lootable_placeables_type_2_visual() {
         for action in [3, 0xB] {
@@ -1524,8 +1541,8 @@ mod clear_type2_effect_visuals_in_area_tests {
         }
     }
 
-    /// `JZ` at 0x007F30A1 for a placeable: holding nothing (0x0074E962), not interactive (0x0074E94C) or offering another
-    /// primary action (0x0074E980), it keeps its type 2 visual.
+    /// `JZ` at 0x007F30A1 for a placeable: holding nothing (0x0074E962), not interactive (0x0074E94C) or offering
+    /// another primary action (0x0074E980), it keeps its type 2 visual.
     #[test]
     fn clear_type2_effect_visuals_in_area_0x007f2ff0_spares_a_placeable_that_shows_no_interactive_effect() {
         let (mut w, area) = world();
@@ -1555,8 +1572,8 @@ mod clear_type2_effect_visuals_in_area_tests {
         assert!(w.visuals().stops().is_empty());
     }
 
-    /// The matcher is `TypeIs` 2 (0x651810 with 2, pushed at 0x007F30CE): a visual effect, type 4, on a holder whose type 2
-    /// visual is stopped keeps its own, on a creature and on a placeable.
+    /// The matcher is `TypeIs` 2 (0x651810 with 2, pushed at 0x007F30CE): a visual effect, type 4, on a holder whose
+    /// type 2 visual is stopped keeps its own, on a creature and on a placeable.
     #[test]
     fn clear_type2_effect_visuals_in_area_0x007f2ff0_matches_type_2_alone() {
         let (mut w, area) = world();
@@ -1570,8 +1587,8 @@ mod clear_type2_effect_visuals_in_area_tests {
         assert_eq!(stopped(&w, p), [false, true]);
     }
 
-    /// `StopEffectVisualsMatching` adds `InvalidWordIs` 0 (0x6953E0, pushed at 0x007A0820): an invalid type 2 effect keeps
-    /// its visual, on a creature and on a placeable.
+    /// `StopEffectVisualsMatching` adds `InvalidWordIs` 0 (0x6953E0, pushed at 0x007A0820): an invalid type 2 effect
+    /// keeps its visual, on a creature and on a placeable.
     #[test]
     fn clear_type2_effect_visuals_in_area_0x007f2ff0_leaves_an_invalid_effect_alone() {
         let (mut w, area) = world();
@@ -1588,8 +1605,8 @@ mod clear_type2_effect_visuals_in_area_tests {
         assert_eq!(w.visuals().stops().len(), 2);
     }
 
-    /// `RemoveVisualEffect` (0x007A0150) leaves an effect with no visual made alone (the handle's test at 0x007A0162): nothing
-    /// is marked and the host is handed no stop.
+    /// `RemoveVisualEffect` (0x007A0150) leaves an effect with no visual made alone (the handle's test at 0x007A0162):
+    /// nothing is marked and the host is handed no stop.
     #[test]
     fn clear_type2_effect_visuals_in_area_0x007f2ff0_hands_no_stop_for_a_visual_not_made() {
         let (mut w, area) = world();
@@ -1605,8 +1622,8 @@ mod clear_type2_effect_visuals_in_area_tests {
         assert!(w.visuals().stops().is_empty());
     }
 
-    /// The list walked is the current area's (+0x690 of `CurrentArea` 0x005FE470, 0x007F3040 to 0x007F3045): an object of
-    /// another area keeps its type 2 visual.
+    /// The list walked is the current area's (+0x690 of `CurrentArea` 0x005FE470, 0x007F3040 to 0x007F3045): an object
+    /// of another area keeps its type 2 visual.
     #[test]
     fn clear_type2_effect_visuals_in_area_0x007f2ff0_walks_the_current_area_alone() {
         let (mut w, area) = world();
@@ -1661,7 +1678,8 @@ mod creature_set_active_tests {
     /// Fixture: the safe spot the host's search answers.
     const FOUND: Vec3 = Vec3::new(4.0, 5.0, GROUND);
 
-    /// A host with ground everywhere at [`GROUND`] and a safe-place search that answers [`FOUND`], counting its searches.
+    /// A host with ground everywhere at [`GROUND`] and a safe-place search that answers [`FOUND`], counting its
+    /// searches.
     #[derive(Default)]
     struct Ground {
         searches: Cell<usize>,
@@ -1719,8 +1737,8 @@ mod creature_set_active_tests {
         c
     }
 
-    /// 0x006B5DCB-0x006B5DE6: an activation of a creature active with a deactivation pending clears the mark and returns:
-    /// its commands are kept and no controller is made, so it is not snapped.
+    /// 0x006B5DCB-0x006B5DE6: an activation of a creature active with a deactivation pending clears the mark and
+    /// returns: its commands are kept and no controller is made, so it is not snapped.
     #[test]
     fn creature_set_active_0x006b5d90_an_activation_while_pending_only_clears_the_mark() {
         let (mut w, area) = world();
@@ -1736,8 +1754,8 @@ mod creature_set_active_tests {
         assert_eq!(host.searches.get(), 0);
     }
 
-    /// 0x006B5D9C-0x006B5DC6: a party member is not deactivated: its mark is cleared and it stays active with its commands;
-    /// its pool reference is not made available.
+    /// 0x006B5D9C-0x006B5DC6: a party member is not deactivated: its mark is cleared and it stays active with its
+    /// commands; its pool reference is not made available.
     #[test]
     fn creature_set_active_0x006b5d90_a_party_member_only_has_its_mark_cleared() {
         let (mut w, area) = world();
@@ -1756,8 +1774,8 @@ mod creature_set_active_tests {
         assert!(!w.get_pool_available(c));
     }
 
-    /// 0x006B5DF8: otherwise `CCObject::SetActive` runs: the byte written, the mark cleared, and a deactivation's clear of
-    /// the commands.
+    /// 0x006B5DF8: otherwise `CCObject::SetActive` runs: the byte written, the mark cleared, and a deactivation's clear
+    /// of the commands.
     #[test]
     fn creature_set_active_0x006b5d90_otherwise_runs_the_objects_set_active() {
         let (mut w, area) = world();
@@ -1770,8 +1788,9 @@ mod creature_set_active_tests {
         assert!(w.orders(c).unwrap().commands.is_empty());
     }
 
-    /// `SetRate(0)` (0x006B5E0B) and `StopPartnerRate` (0x006B5E12) after the base call: a deactivated creature's pair is let
-    /// go, the partner's record no longer bound to a running rate; a party member, which returns before, keeps its pair.
+    /// `SetRate(0)` (0x006B5E0B) and `StopPartnerRate` (0x006B5E12) after the base call: a deactivated creature's pair
+    /// is let go, the partner's record no longer bound to a running rate; a party member, which returns before, keeps
+    /// its pair.
     #[test]
     fn creature_set_active_0x006b5d90_lets_go_of_the_pair_but_for_a_party_member() {
         let (mut w, area) = world();
@@ -1787,8 +1806,8 @@ mod creature_set_active_tests {
         assert!(!w.sync_rate_runs(a));
     }
 
-    /// `RefreshTriggerMembership` (0x006B5E86) inside the call for a creature in an area: deactivated it is in no trigger,
-    /// activated again it is in the one it stands in, the set read at once.
+    /// `RefreshTriggerMembership` (0x006B5E86) inside the call for a creature in an area: deactivated it is in no
+    /// trigger, activated again it is in the one it stands in, the set read at once.
     #[test]
     fn creature_set_active_0x006b5d90_refreshes_the_triggers_inside_the_call() {
         let (mut w, area) = world();
@@ -1809,8 +1828,8 @@ mod creature_set_active_tests {
         assert!(w.creature_data(c).regions.contains(&t));
     }
 
-    /// 0x006B5E8B-0x006B5EAB: a deactivation makes a pool reference available, whether the byte changed or not, unless the
-    /// creature's head is gone.
+    /// 0x006B5E8B-0x006B5EAB: a deactivation makes a pool reference available, whether the byte changed or not, unless
+    /// the creature's head is gone.
     #[test]
     fn creature_set_active_0x006b5d90_a_deactivation_makes_the_pool_reference_available_unless_headless() {
         let (mut w, area) = world();
@@ -1837,9 +1856,9 @@ mod creature_set_active_tests {
         assert!(!w.get_pool_available(active), "an activation leaves it");
     }
 
-    /// 0x006B5ECD -> `CreatePhysicsController` (0x006B1ED0): a change to active outside the loading mode snaps the creature
-    /// with `SnapToGround(1)` (0x006B21C2), the search run whatever the overlap, to the spot found; in the loading mode
-    /// (0x006B21B8) it stays where it stands.
+    /// 0x006B5ECD -> `CreatePhysicsController` (0x006B1ED0): a change to active outside the loading mode snaps the
+    /// creature with `SnapToGround(1)` (0x006B21C2), the search run whatever the overlap, to the spot found; in the
+    /// loading mode (0x006B21B8) it stays where it stands.
     #[test]
     fn creature_set_active_0x006b5d90_an_activation_snaps_outside_the_loading_mode() {
         let (mut w, area) = world();
@@ -1871,9 +1890,9 @@ mod creature_set_active_tests {
         assert_eq!(host.searches.get(), 0);
     }
 
-    /// The snap moves the creature through its own `CCObject::SetPosition(spot, 0)` (CALL 0x00695540 at 0x006B18FD), whose
-    /// `OnPositionChanged` refreshes the triggers where it lands: after the call the creature is in the trigger about the
-    /// spot found, not only those where it stood.
+    /// The snap moves the creature through its own `CCObject::SetPosition(spot, 0)` (CALL 0x00695540 at 0x006B18FD),
+    /// whose `OnPositionChanged` refreshes the triggers where it lands: after the call the creature is in the trigger
+    /// about the spot found, not only those where it stood.
     #[test]
     fn creature_set_active_0x006b5d90_the_activations_snap_refreshes_the_triggers_where_it_lands() {
         let (mut w, area) = world();
@@ -1895,8 +1914,8 @@ mod creature_set_active_tests {
         assert!(w.creature_data(c).regions.contains(&t));
     }
 
-    /// The script's SetObjectActive(TRUE) (0x006618B0, slot 0x140(1)) on an inactive creature reaches the controller's build
-    /// with the host's ground: the creature is snapped inside the command.
+    /// The script's SetObjectActive(TRUE) (0x006618B0, slot 0x140(1)) on an inactive creature reaches the controller's
+    /// build with the host's ground: the creature is snapped inside the command.
     #[test]
     fn creature_set_active_0x006b5d90_a_scripts_activation_snaps_the_creature() {
         use crate::scripting::{
@@ -1926,8 +1945,8 @@ mod creature_set_active_tests {
         assert_eq!(host.searches.get(), 1);
     }
 
-    /// 0x006B5ED7, `DestroyPhysicsController`: a change to inactive leaves the creature with no controller, which a later
-    /// activation makes again.
+    /// 0x006B5ED7, `DestroyPhysicsController`: a change to inactive leaves the creature with no controller, which a
+    /// later activation makes again.
     #[test]
     fn creature_set_active_0x006b5d90_a_deactivation_destroys_the_controller() {
         let (mut w, area) = world();
@@ -1940,11 +1959,11 @@ mod creature_set_active_tests {
     }
 }
 
-/// `ScriptCommand::SETHEALTH` (0x0065A250), SetPlaceableHealth: the object found by `GetObjectById` (0x005D5BE0), its slot
-/// 0x124 called with the value's low 16 bits and the flag 1; nothing pushed.
+/// `ScriptCommand::SETHEALTH` (0x0065A250), SetPlaceableHealth: the object found by `GetObjectById` (0x005D5BE0), its
+/// slot 0x124 called with the value's low 16 bits and the flag 1; nothing pushed.
 ///
-/// `ScriptCommand::GETMAXHEALTH` (0x0065A2C0), Deprecated_GetMaxHealth: the object found by `GetObjectById` (0x005D5BE0),
-/// its slot 0x128's int pushed; -1 (0x0065A2E8) where none is found.
+/// `ScriptCommand::GETMAXHEALTH` (0x0065A2C0), Deprecated_GetMaxHealth: the object found by `GetObjectById`
+/// (0x005D5BE0), its slot 0x128's int pushed; -1 (0x0065A2E8) where none is found.
 #[cfg(test)]
 mod health_tests {
     use crate::game::combat::HEALTH;
@@ -2108,7 +2127,8 @@ mod health_tests {
         call(w, hero, DEPRECATED_GET_MAX_HEALTH, &[Value::Object(o)])
     }
 
-    /// `CCCreature::GetMaxHealth` (0x006AB530): Health's total, base and modifier, truncated (0x008E34F0); not the current.
+    /// `CCCreature::GetMaxHealth` (0x006AB530): Health's total, base and modifier, truncated (0x008E34F0); not the
+    /// current.
     #[test]
     fn get_max_health_is_a_creatures_health_total_truncated() {
         let (mut w, area) = health_world();
@@ -2120,8 +2140,8 @@ mod health_tests {
         assert_eq!(get_max_health(&mut w, c), [Value::Int(50)]);
     }
 
-    /// Slot 0x128 of any other object, a waypoint or an item: -1. 0x0065A2F2: `GetObjectById` answers null for an area, the
-    /// module and the party, and the -1 of 0x0065A2E8 is pushed; an id not found answers -1.
+    /// Slot 0x128 of any other object, a waypoint or an item: -1. 0x0065A2F2: `GetObjectById` answers null for an area,
+    /// the module and the party, and the -1 of 0x0065A2E8 is pushed; an id not found answers -1.
     #[test]
     fn get_max_health_is_minus_1_for_what_is_no_creature_or_placeable() {
         let (mut w, area) = world();

@@ -14,11 +14,12 @@
 //!
 //! The countdown, as `CCCreature::ResetTwitchCountdown` (0x006A59D0) sets it (DAOLib dev/ANIMATION.md 1.2):
 //!
-//! The countdown (+0x7E0, milliseconds) is `v + rand() % ftol(v * 0.5) + initial`, `v` a `globals.gda` row's `Value`: the
-//! GUI game mode's row 15 (`IDLE_TIME_GUI_MS`) whoever the creature is, else a party member's row 12, a creature hostile
-//! to the controlled one's row 13 and any other's row 14. It is set at the creature's load (`CCCreature::OnCreated`,
-//! 0x006C2118, with [`load_offset_ms`]), at every command's end (`EndShared` 0x00746900, initial 0) and when it has run out
-//! (`CCCreature::UpdateIdleTwitch` 0x006AB6E0 at 0x006AB8E0, initial 0, on every path out of the expired countdown).
+//! The countdown (+0x7E0, milliseconds) is `v + rand() % ftol(v * 0.5) + initial`, `v` a `globals.gda` row's `Value`:
+//! the GUI game mode's row 15 (`IDLE_TIME_GUI_MS`) whoever the creature is, else a party member's row 12, a creature
+//! hostile to the controlled one's row 13 and any other's row 14. It is set at the creature's load
+//! (`CCCreature::OnCreated`, 0x006C2118, with [`load_offset_ms`]), at every command's end (`EndShared` 0x00746900,
+//! initial 0) and when it has run out (`CCCreature::UpdateIdleTwitch` 0x006AB6E0 at 0x006AB8E0, initial 0, on every
+//! path out of the expired countdown).
 
 use crate::game::commands::{CommandData, PLAY_ANIMATION};
 use crate::gui::GameMode;
@@ -31,16 +32,17 @@ use crate::world::game::Data;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct TwitchCountdown(pub i32);
 
-/// A creature one of whose commands ended since its last twitch pass (`EndShared` 0x00746900 calls `ResetTwitchCountdown`
-/// 0x006A59D0 at 0x00746A90): its next pass rolls the countdown again first ([`Frame::command_ended`]). The exe rolls it
-/// inside the end; the roll reads the tables (the countdown's base) that the end's world does not hold, so the
-/// pass does it. A marker of the creature's entity until that pass takes it ([`World::take_twitch_reset`]).
+/// A creature one of whose commands ended since its last twitch pass (`EndShared` 0x00746900 calls
+/// `ResetTwitchCountdown` 0x006A59D0 at 0x00746A90): its next pass rolls the countdown again first
+/// ([`Frame::command_ended`]). The exe rolls it inside the end; the roll reads the tables (the countdown's base) that
+/// the end's world does not hold, so the pass does it. A marker of the creature's entity until that pass takes it
+/// ([`World::take_twitch_reset`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct TwitchReset;
 
 impl World {
-    /// A command of the object of id `id` ended: its next twitch pass rolls the countdown again ([`TwitchReset`]); nothing
-    /// for an id naming no object.
+    /// A command of the object of id `id` ended: its next twitch pass rolls the countdown again ([`TwitchReset`]);
+    /// nothing for an id naming no object.
     pub(crate) fn reset_twitch(&mut self, id: u32) {
         self.insert_part(id, TwitchReset);
     }
@@ -110,9 +112,9 @@ pub fn countdown_ms(base: i32, rand: u32, initial: i32) -> i32 {
 }
 
 /// The `initial` of a creature's load (`CCCreature::OnCreated` 0x006C2010, at 0x006C2118; its other parts are
-/// [`crate::world::creature::model_loaded::on_created`]'s): `rand() % 5000` for one not hostile to the controlled creature, so
-/// the friendlies of an area do not twitch together; the hostile row's value, negated (-6000), for a hostile, so a
-/// spawned hostile twitches within 0 to 3 s.
+/// [`crate::world::creature::model_loaded::on_created`]'s): `rand() % 5000` for one not hostile to the controlled
+/// creature, so the friendlies of an area do not twitch together; the hostile row's value, negated (-6000), for a
+/// hostile, so a spawned hostile twitches within 0 to 3 s.
 pub fn load_offset_ms(data: &dyn Data, hostile_to_controlled: bool, rand: u32) -> i32 {
     if hostile_to_controlled {
         -row_ms(data, HOSTILE_ROW)
@@ -137,18 +139,19 @@ pub fn has_blend_tree_ability(modal: &[i32], blend_tree: impl Fn(i32) -> Option<
     modal.iter().any(|&a| blend_tree(a).is_some_and(|t| !t.is_empty()))
 }
 
-/// Whether `PickPauseTwitchAnimation` (0x006A01E0) gives a twitch: in the explore, combat and GUI modes, 0 (none) in any other.
+/// Whether `PickPauseTwitchAnimation` (0x006A01E0) gives a twitch: in the explore, combat and GUI modes, 0 (none) in
+/// any other.
 pub fn picks_twitch(mode: GameMode) -> bool {
     matches!(mode, GameMode::Explore | GameMode::Combat | GameMode::Gui)
 }
 
-/// What an expired countdown queues for a creature that passes `UpdateIdleTwitch`'s tests (0x006AB7E2 to 0x006AB8C5), at
-/// the back of its queue, in order:
+/// What an expired countdown queues for a creature that passes `UpdateIdleTwitch`'s tests (0x006AB7E2 to 0x006AB8C5),
+/// at the back of its queue, in order:
 /// - while the combat trees are on (the mover's byte +0xF9, creature +0xB29, which `SetCombatTrees` sets through
 ///   `MovementController::SetCombatSpeed` 0xA631D0), a PlayAnimation 111 `unarmed_exit` with flag 3 set;
-/// - the twitch `row`, `pick_pause_twitch`'s, where it is not 0 (0x006AB848): a PlayAnimation with int 2 (nLoops) -1, int
-///   5 (the lead) 400 ms, flag 4 (play next) and flag 7 (interruptible) set. Here the commands' ints are [animation,
-///   nLoops, play next, blend in, next, lead] (`PlayingAnimation::new`).
+/// - the twitch `row`, `pick_pause_twitch`'s, where it is not 0 (0x006AB848): a PlayAnimation with int 2 (nLoops) -1,
+///   int 5 (the lead) 400 ms, flag 4 (play next) and flag 7 (interruptible) set. Here the commands' ints are
+///   [animation, nLoops, play next, blend in, next, lead] (`PlayingAnimation::new`).
 pub fn queued_commands(combat_trees: bool, row: i32) -> Vec<CommandData> {
     let mut queued = Vec::new();
     if combat_trees {
@@ -179,8 +182,8 @@ pub fn queued_commands(combat_trees: bool, row: i32) -> Vec<CommandData> {
     queued
 }
 
-/// `PickPauseTwitchAnimation` (0x006A01E0): in the explore, combat and GUI modes (0, 1 and 3) row 640 + `rand() % 5`, the
-/// C runtime's draw taken only then; 0 in any other mode, with no draw.
+/// `PickPauseTwitchAnimation` (0x006A01E0): in the explore, combat and GUI modes (0, 1 and 3) row 640 + `rand() % 5`,
+/// the C runtime's draw taken only then; 0 in any other mode, with no draw.
 pub fn pick_pause_twitch_animation(mode: GameMode, random: &mut crate::random::Randoms) -> i32 {
     if picks_twitch(mode) {
         // 0x006A01E0: `rand() % 5 + 0x280`.
@@ -190,11 +193,11 @@ pub fn pick_pause_twitch_animation(mode: GameMode, random: &mut crate::random::R
     }
 }
 
-/// What the host knows of one creature's frame for [`update`]: the milliseconds since its last pass, its playing animation
-/// (`GetPlayingAnimation` 0x006956B0, the row `SetCurrentAnimation` 0x00A5FCC0 recorded: the movement controller's 0 while
-/// it moves, a death's row once dead), whether its combat trees are on, whether a command of it ended since the last
-/// pass ([`TwitchReset`]). Which of its two calls this is (the ambient branch's or the statue block's) is the turn's
-/// (`crate::world_update::Turn`), not the twitch's.
+/// What the host knows of one creature's frame for [`update`]: the milliseconds since its last pass, its playing
+/// animation (`GetPlayingAnimation` 0x006956B0, the row `SetCurrentAnimation` 0x00A5FCC0 recorded: the movement
+/// controller's 0 while it moves, a death's row once dead), whether its combat trees are on, whether a command of it
+/// ended since the last pass ([`TwitchReset`]). Which of its two calls this is (the ambient branch's or the statue
+/// block's) is the turn's (`crate::world_update::Turn`), not the twitch's.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub elapsed_ms: i32,
@@ -203,15 +206,16 @@ pub struct Frame {
     pub command_ended: bool,
 }
 
-/// The controlled creature and the game mode, which every creature's twitch reads. The party's members are read from the
-/// world where the twitch asks for them (0x006AB749), not per creature beforehand.
+/// The controlled creature and the game mode, which every creature's twitch reads. The party's members are read from
+/// the world where the twitch asks for them (0x006AB749), not per creature beforehand.
 #[derive(Clone, Copy, Debug)]
 pub struct Party {
     pub controlled: u32,
     pub mode: GameMode,
 }
 
-/// The AI level from which a creature twitches with no party member near (`CMP EAX, 0x2` at 0x006AB744, `JGE` past the search).
+/// The AI level from which a creature twitches with no party member near (`CMP EAX, 0x2` at 0x006AB744, `JGE` past the
+/// search).
 const TWITCH_ALWAYS_LEVEL: i32 = 2;
 
 /// The squared range the twitch asks `CCParty::FindMemberWithinRange2D` for: the float 2500.0 at 0x00B0FC58 (loaded at
@@ -219,24 +223,26 @@ const TWITCH_ALWAYS_LEVEL: i32 = 2;
 const TWITCH_RANGE_SQUARED: f32 = 2500.0;
 
 /// The engine's idle twitch (lib-agent-2, animidle 1.2: `CCCreature::UpdateIdleTwitch`, 0x006AB6E0): a creature out of
-/// combat, in its pause (base animation row 1) with no current command, plays one of the twitches when its countdown has
-/// run out.
+/// combat, in its pause (base animation row 1) with no current command, plays one of the twitches when its countdown
+/// has run out.
 ///
 /// The tests are the exe's, in its order (0x006AB708 to 0x006AB793): not in the combat state (0x006A2580), the pause
-/// the base animation (0x006956B0 == 1), no current command (0x0073C600), and below AI level 2 a party member within 50 m
-/// on the ground (0x006AB749: 0x00630120, squared 2500); the countdown ([`countdown_ms`],
-/// `ResetTwitchCountdown` 0x006A59D0) then runs down by the frame's time, so what it keeps while the creature is busy is
-/// not lost. It is called only where the creature's turn calls it ([`crate::world_update::Turn::twitch_in_ambient`](crate::frame::Turn::twitch_in_ambient),
-/// [`crate::world_update::Turn::twitch_in_statue_block`](crate::frame::Turn::twitch_in_statue_block)), and tests none of the update's own conditions. `elapsed_ms` is the
-/// update's `ObjectTimer` milliseconds, all the time since its last update.
+/// the base animation (0x006956B0 == 1), no current command (0x0073C600), and below AI level 2 a party member within 50
+/// m on the ground (0x006AB749: 0x00630120, squared 2500); the countdown ([`countdown_ms`], `ResetTwitchCountdown`
+/// 0x006A59D0) then runs down by the frame's time, so what it keeps while the creature is busy is not lost. It is
+/// called only where the creature's turn calls it
+/// ([`crate::world_update::Turn::twitch_in_ambient`](crate::frame::Turn::twitch_in_ambient),
+/// [`crate::world_update::Turn::twitch_in_statue_block`](crate::frame::Turn::twitch_in_statue_block)), and tests none
+/// of the update's own conditions. `elapsed_ms` is the update's `ObjectTimer` milliseconds, all the time since its last
+/// update.
 ///
 /// The countdown is rolled at the creature's load (`OnCreated` 0x006C2118, its initial offset), at every command's end
-/// (`EndShared`, [`TwitchReset`]) and when it runs out, whatever else happens then (0x006AB8DC). When it runs out
-/// and the creature has no active ability with a blend tree (0x0071A530), the weapons are first brought to the area's
-/// WeaponsDrawn (0x006A8580(0, 0), read 2026-10-23: a Sheathing queued at the back, a draw (int 0 = 1) where WeaponsDrawn
-/// says so, else the toggle (2), with no delay, and no twitch follows); a creature with a weapon drawn (0x007C34C0) stays;
-/// else the commands [`queued_commands`] gives are queued at the back, a PlayAnimation 111
-/// while the combat trees are on and the twitch itself, which then runs as any PlayAnimation does. `rand()` is the C
+/// (`EndShared`, [`TwitchReset`]) and when it runs out, whatever else happens then (0x006AB8DC). When it runs out and
+/// the creature has no active ability with a blend tree (0x0071A530), the weapons are first brought to the area's
+/// WeaponsDrawn (0x006A8580(0, 0), read 2026-10-23: a Sheathing queued at the back, a draw (int 0 = 1) where
+/// WeaponsDrawn says so, else the toggle (2), with no delay, and no twitch follows); a creature with a weapon drawn
+/// (0x007C34C0) stays; else the commands [`queued_commands`] gives are queued at the back, a PlayAnimation 111 while
+/// the combat trees are on and the twitch itself, which then runs as any PlayAnimation does. `rand()` is the C
 /// runtime's (`Randoms::crt_rand`), a stream of its own.
 pub fn update(world: &mut World, object: u32, party: &Party, frame: &Frame, data: &dyn Data) {
     let mut countdown = world.twitch_countdown(object).map(|c| c.0);
@@ -278,15 +284,16 @@ fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &
         return;
     }
     // The tests in the exe's order, each returning (0x006AB708 to 0x006AB793): out of combat by the combat state
-    // (0x006A2580), not by the stance (a drawn creature keeps the combat trees); the pause the base animation; no command.
+    // (0x006A2580), not by the stance (a drawn creature keeps the combat trees); the pause the base animation; no
+    // command.
     let idle = !world.creature(object).is_some_and(|c| c.combat.is_in_combat())
         && frame.playing == Some(crate::game::performing::PAUSE_ROW) // GetPlayingAnimation 0x006956B0 == 1, at 0x006AB71F
         && world.orders(object).is_some_and(|q| q.current.is_none() && q.commands.is_empty());
     if !idle {
         return;
     }
-    // Below AI level 2, a party member within 50 m on the ground (`CCParty::FindMemberWithinRange2D` 0x00630120, CALL at
-    // 0x006AB777): the party's list is read here, the one place the twitch needs it.
+    // Below AI level 2, a party member within 50 m on the ground (`CCParty::FindMemberWithinRange2D` 0x00630120, CALL
+    // at 0x006AB777): the party's list is read here, the one place the twitch needs it.
     let Some(at) = world.place(object).map(|p| p.position) else {
         return;
     };
@@ -315,8 +322,8 @@ fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &
         for command in queued_commands(frame.combat_trees, row) {
             world.add_command(object, command);
         }
-        // A queued twitch disables the creature's look-at (0x006AB8CC `GetLookAt`, 0x006AB8D7 `LookAt::Disable`): it goes
-        // back to neutral for the twitch. No twitch (0x006AB848), no disable.
+        // A queued twitch disables the creature's look-at (0x006AB8CC `GetLookAt`, 0x006AB8D7 `LookAt::Disable`): it
+        // goes back to neutral for the twitch. No twitch (0x006AB848), no disable.
         if row != 0
             && let Some(look) = world.look_at(object)
         {
@@ -341,7 +348,8 @@ mod tests {
             .float_hashed(crate::TABLE_GLOBAL, VALUE_COLUMN, 15, 5_000.0)
     }
 
-    /// The wait is never shorter than its row and never longer than half again (0x006A59D0), for every kind of creature.
+    /// The wait is never shorter than its row and never longer than half again (0x006A59D0), for every kind of
+    /// creature.
     #[test]
     fn a_countdown_is_its_row_plus_up_to_half_again() {
         for rand in [0, 1, 4_999, 32_767, u32::MAX] {
@@ -412,9 +420,9 @@ mod tests {
         assert!(!has_blend_tree_ability(&[], |_| panic!("no ability is read")));
     }
 
-    /// The twitch is one of the five rows, a one-shot that gives way to a clear and ends once its play-next step starts;
-    /// it is queued only in the modes that have one; and a creature still in its combat trees first plays the unarmed exit
-    /// (0x006AB7E2 to 0x006AB8C5, 0x006A01E0).
+    /// The twitch is one of the five rows, a one-shot that gives way to a clear and ends once its play-next step
+    /// starts; it is queued only in the modes that have one; and a creature still in its combat trees first plays the
+    /// unarmed exit (0x006AB7E2 to 0x006AB8C5, 0x006A01E0).
     #[test]
     fn a_twitch_is_queued_in_its_modes_after_the_unarmed_exit_where_the_combat_trees_are_on() {
         let mut random = crate::random::Randoms::default();
@@ -449,7 +457,8 @@ mod idle_twitch_tests {
     use crate::test_support::{creature, world};
     use crate::{game::commands::PLAY_ANIMATION, gui::GameMode};
 
-    /// globals.gda's rows 12 to 15, the idle waits, in its Value column (0x3FC13DE1): the shipped 12000, 6000, 10000, 5000.
+    /// globals.gda's rows 12 to 15, the idle waits, in its Value column (0x3FC13DE1): the shipped 12000, 6000,
+    /// 10000, 5000.
     fn no_tables() -> crate::test_support::TableRows {
         crate::test_support::TableRows::default()
             .float_hashed(crate::TABLE_GLOBAL, 0x3FC1_3DE1, 12, 12_000.0)
@@ -458,8 +467,9 @@ mod idle_twitch_tests {
             .float_hashed(crate::TABLE_GLOBAL, 0x3FC1_3DE1, 15, 5_000.0)
     }
 
-    /// What one expired countdown did: the rows it queued, the countdown after, the stream as it was before, and the row the
-    /// countdown is taken from (the creature is no party member; `hostile` its hostility to the controlled creature).
+    /// What one expired countdown did: the rows it queued, the countdown after, the stream as it was before, and the
+    /// row the countdown is taken from (the creature is no party member; `hostile` its hostility to the controlled
+    /// creature).
     struct Expired {
         rows: Vec<i32>,
         countdown: i32,
@@ -470,11 +480,12 @@ mod idle_twitch_tests {
         creature: u32,
     }
 
-    /// A creature in its pause, idle, its countdown run out, the hero beside it; the twitch's update run once in `mode`. It
-    /// passes every test before the twitch as the exe has them: not in the combat state (0x006AB70F), the pause playing
-    /// (0x006AB71F), no current command (0x006AB738), below AI level 2 (0x006AB747) with the party there (0x006AB752) and a
-    /// member within 50 m (0x006AB77E), the countdown out (0x006AB799), no blend-tree ability (0x006AB7B8), the weapons as the
-    /// template has them (0x006AB7C9) and sheathed (0x006AB7DC), the combat trees off (0x006AB7EA).
+    /// A creature in its pause, idle, its countdown run out, the hero beside it; the twitch's update run once in
+    /// `mode`. It passes every test before the twitch as the exe has them: not in the combat state (0x006AB70F), the
+    /// pause playing (0x006AB71F), no current command (0x006AB738), below AI level 2 (0x006AB747) with the party there
+    /// (0x006AB752) and a member within 50 m (0x006AB77E), the countdown out (0x006AB799), no blend-tree ability
+    /// (0x006AB7B8), the weapons as the template has them (0x006AB7C9) and sheathed (0x006AB7DC), the combat trees off
+    /// (0x006AB7EA).
     fn expire(mode: GameMode) -> Expired {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
@@ -510,8 +521,8 @@ mod idle_twitch_tests {
     }
 
     /// The twitch's `LookAt::Disable` (0x006AB8D7) and `CCCreature::SetAnimationPaused`'s (0x0069F590: `Disable` at
-    /// 0x0069F5AC, `LookAt::Enable` 0x006CAB00 at 0x0069F5B6) act on the same look-at, each at its call: a resume after a
-    /// twitch's disable leaves the look-at enabled.
+    /// 0x0069F5AC, `LookAt::Enable` 0x006CAB00 at 0x0069F5B6) act on the same look-at, each at its call: a resume after
+    /// a twitch's disable leaves the look-at enabled.
     #[test]
     fn update_idle_twitch_disable_and_set_animation_paused_0x0069f590_keep_their_order() {
         let mut e = expire(GameMode::Explore);
@@ -521,10 +532,10 @@ mod idle_twitch_tests {
         assert_eq!(crate::test_support::look_at_switches(&e.world, c), [false, true]);
     }
 
-    /// `UpdateIdleTwitch` 0x006AB83F: in the explore, combat and GUI modes the twitch's pick (`PickPauseTwitchAnimation`
-    /// 0x006A01E0, `rand() % 5`) is drawn first and the next countdown (`ResetTwitchCountdown` 0x006AB8E0) second, from the same
-    /// stream: the twitch is the first draw's row and the countdown the second draw's. The twitch disables the look-at
-    /// (0x006AB8D7 `LookAt::Disable`).
+    /// `UpdateIdleTwitch` 0x006AB83F: in the explore, combat and GUI modes the twitch's pick
+    /// (`PickPauseTwitchAnimation` 0x006A01E0, `rand() % 5`) is drawn first and the next countdown
+    /// (`ResetTwitchCountdown` 0x006AB8E0) second, from the same stream: the twitch is the first draw's row and the
+    /// countdown the second draw's. The twitch disables the look-at (0x006AB8D7 `LookAt::Disable`).
     #[test]
     fn update_idle_twitch_draws_the_pick_before_the_countdown() {
         for mode in [GameMode::Explore, GameMode::Combat, GameMode::Gui] {
@@ -537,9 +548,9 @@ mod idle_twitch_tests {
         }
     }
 
-    /// `UpdateIdleTwitch` 0x006AB848 (`PickPauseTwitchAnimation` 0x006A01E0 answering 0): in any other mode no twitch is
-    /// queued, the look-at is left (0x006AB8D3 not reached) and the pick draws nothing, so the countdown takes the stream's
-    /// first draw.
+    /// `UpdateIdleTwitch` 0x006AB848 (`PickPauseTwitchAnimation` 0x006A01E0 answering 0): in any other mode no twitch
+    /// is queued, the look-at is left (0x006AB8D3 not reached) and the pick draws nothing, so the countdown takes the
+    /// stream's first draw.
     #[test]
     fn update_idle_twitch_draws_no_pick_outside_its_modes() {
         for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Dead] {
@@ -552,8 +563,8 @@ mod idle_twitch_tests {
     }
 
     /// `UpdateIdleTwitch` 0x006AB71F: the twitch needs the playing animation (`GetPlayingAnimation` 0x006956B0, the row
-    /// `SetCurrentAnimation` recorded) to be the pause, row 1. The movement controller's own row (0, while a creature moves) or a
-    /// death's row is not, so neither twitches, with no test of moving or dead of its own.
+    /// `SetCurrentAnimation` recorded) to be the pause, row 1. The movement controller's own row (0, while a creature
+    /// moves) or a death's row is not, so neither twitches, with no test of moving or dead of its own.
     #[test]
     fn update_idle_twitch_0x006ab6e0_needs_the_recorded_pause() {
         /// Fixture: a death row the creature last played.
@@ -606,8 +617,8 @@ mod idle_twitch_tests {
         (countdown.unwrap(), before, *w.random())
     }
 
-    /// 0x006C20E9-0x006C2118: one not hostile to the controlled creature starts from `rand() % 5000`, the stream's first draw,
-    /// and the countdown's own draw (`ResetTwitchCountdown` 0x006A59D0) is the second.
+    /// 0x006C20E9-0x006C2118: one not hostile to the controlled creature starts from `rand() % 5000`, the stream's
+    /// first draw, and the countdown's own draw (`ResetTwitchCountdown` 0x006A59D0) is the second.
     #[test]
     fn on_created_0x006c2010_a_friendly_offset_is_the_first_draw_mod_5000() {
         let (countdown, before, after) = first_roll(false);
@@ -619,8 +630,9 @@ mod idle_twitch_tests {
         assert_eq!(after, stream, "two draws");
     }
 
-    /// 0x006C20F9-0x006C2118: a hostile starts from minus its row 13 value (`GetGlobalFloat(13, Value, 0.0)` truncated, NEG at
-    /// 0x006C2113) with no `rand()` of its own: the countdown's draw is the stream's first, and only one is taken.
+    /// 0x006C20F9-0x006C2118: a hostile starts from minus its row 13 value (`GetGlobalFloat(13, Value, 0.0)` truncated,
+    /// NEG at 0x006C2113) with no `rand()` of its own: the countdown's draw is the stream's first, and only one is
+    /// taken.
     #[test]
     fn on_created_0x006c2010_a_hostile_offset_draws_nothing() {
         let (countdown, before, after) = first_roll(true);
@@ -645,8 +657,8 @@ mod idle_twitch_tests {
         )
     }
 
-    /// One pass of the twitch: a creature beside the hero, set up by `setup`, its pause playing, in the explore mode; what
-    /// the pass left.
+    /// One pass of the twitch: a creature beside the hero, set up by `setup`, its pause playing, in the explore mode;
+    /// what the pass left.
     struct Pass {
         world: crate::world::World,
         creature: u32,
@@ -712,8 +724,8 @@ mod idle_twitch_tests {
         }
     }
 
-    /// 0x006AB70F: a creature in the combat state (`IsInCombat` 0x006A2580, the combat data's state 1) neither twitches nor
-    /// runs its countdown down.
+    /// 0x006AB70F: a creature in the combat state (`IsInCombat` 0x006A2580, the combat data's state 1) neither twitches
+    /// nor runs its countdown down.
     #[test]
     fn update_idle_twitch_skips_a_creature_in_combat() {
         let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |w, c| {
@@ -726,8 +738,8 @@ mod idle_twitch_tests {
         assert!(crate::test_support::look_at_switches(&p.world, p.creature).is_empty());
     }
 
-    /// 0x006AB738: a creature with a current command (`GetCurrentCommandType` 0x0073C600 not 0) neither twitches nor runs
-    /// its countdown down.
+    /// 0x006AB738: a creature with a current command (`GetCurrentCommandType` 0x0073C600 not 0) neither twitches nor
+    /// runs its countdown down.
     #[test]
     fn update_idle_twitch_skips_a_creature_with_a_command() {
         let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |w, c| {
@@ -744,8 +756,9 @@ mod idle_twitch_tests {
         );
     }
 
-    /// 0x006AB744-0x006AB77E: below AI level 2 a creature needs a party member strictly within 50 m on the ground (squared
-    /// 2500.0, 0x00B0FC58); without one its countdown waits. At AI level 2 the search is skipped, and it twitches anyway.
+    /// 0x006AB744-0x006AB77E: below AI level 2 a creature needs a party member strictly within 50 m on the ground
+    /// (squared 2500.0, 0x00B0FC58); without one its countdown waits. At AI level 2 the search is skipped, and it
+    /// twitches anyway.
     #[test]
     fn update_idle_twitch_below_ai_level_2_needs_a_member_within_50_m() {
         let far = Vec3::new(50.0, 0.0, 0.0);
@@ -767,8 +780,8 @@ mod idle_twitch_tests {
         assert_eq!(always.queued().len(), 1);
     }
 
-    /// 0x006AB784-0x006AB799: the frame's milliseconds come off the countdown; while it stays above 0 nothing is queued and
-    /// nothing is drawn. At exactly 0 it has run out.
+    /// 0x006AB784-0x006AB799: the frame's milliseconds come off the countdown; while it stays above 0 nothing is queued
+    /// and nothing is drawn. At exactly 0 it has run out.
     #[test]
     fn update_idle_twitch_runs_the_countdown_down_by_the_frame() {
         let p = pass(Vec3::ZERO, 500, 200, false, &no_tables(), |_, _| {});
@@ -780,8 +793,8 @@ mod idle_twitch_tests {
         assert!(out.countdown.unwrap() > 0);
     }
 
-    /// 0x006AB7B8: an active ability with a blend tree (`HasActiveBlendTreeAbility` 0x0071A530) stops the twitch and the
-    /// weapons' recheck; the countdown is still rolled again (0x006AB8E0), from the stream's first draw.
+    /// 0x006AB7B8: an active ability with a blend tree (`HasActiveBlendTreeAbility` 0x0071A530) stops the twitch and
+    /// the weapons' recheck; the countdown is still rolled again (0x006AB8E0), from the stream's first draw.
     #[test]
     fn update_idle_twitch_a_blend_tree_ability_queues_nothing_and_rerolls() {
         let p = pass(Vec3::ZERO, 0, 100, false, &blend_trees(), |w, c| {
@@ -794,8 +807,8 @@ mod idle_twitch_tests {
         assert_eq!(p.countdown, Some(p.rerolled_first()));
     }
 
-    /// 0x006AB7C9: weapons not as the template has them get `RecheckWeaponsDrawn(0, 0)`'s Sheathing (int 0 1, a draw, for a
-    /// drawn template) and no twitch; the countdown is rolled again.
+    /// 0x006AB7C9: weapons not as the template has them get `RecheckWeaponsDrawn(0, 0)`'s Sheathing (int 0 1, a draw,
+    /// for a drawn template) and no twitch; the countdown is rolled again.
     #[test]
     fn update_idle_twitch_a_recheck_queues_the_sheathing_instead_of_a_twitch() {
         let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |w, c| {
@@ -811,8 +824,8 @@ mod idle_twitch_tests {
         assert_eq!(p.countdown, Some(p.rerolled_first()));
     }
 
-    /// 0x006AB7DC: a creature with its weapons drawn (`WeaponsDrawn` 0x007C34C0), as its template has them, queues nothing;
-    /// the countdown is rolled again.
+    /// 0x006AB7DC: a creature with its weapons drawn (`WeaponsDrawn` 0x007C34C0), as its template has them, queues
+    /// nothing; the countdown is rolled again.
     #[test]
     fn update_idle_twitch_a_drawn_weapon_queues_nothing() {
         let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |w, c| {
@@ -826,8 +839,8 @@ mod idle_twitch_tests {
         assert_eq!(p.countdown, Some(p.rerolled_first()));
     }
 
-    /// 0x006AB7E2-0x006AB8C5: with the combat trees on, the silent PlayAnimation 111 with flag 3 is queued first, then the
-    /// twitch: its row, nLoops -1, play next, the 400 ms lead, interruptible (flag 7), silent.
+    /// 0x006AB7E2-0x006AB8C5: with the combat trees on, the silent PlayAnimation 111 with flag 3 is queued first, then
+    /// the twitch: its row, nLoops -1, play next, the 400 ms lead, interruptible (flag 7), silent.
     #[test]
     fn update_idle_twitch_queues_the_unarmed_exit_then_the_twitch() {
         let p = pass(Vec3::ZERO, 0, 100, true, &no_tables(), |_, _| {});

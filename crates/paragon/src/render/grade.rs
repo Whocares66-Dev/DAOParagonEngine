@@ -1,9 +1,10 @@
 //! The game's colour grade (da_hsvmatrix, read by lib-agent in play and in the exe, 2026-10-17; read 2026-11-01 too:
-//! CCArea::ApplyAreaDataGrade 0x0067AFD0), for the vanilla path: the picture through a colour matrix (HSLMatrix.vsh: the
-//! area's brightness times its contrast times a saturation matrix, turned about the grey axis by its hue, plus half of one
-//! less the contrast) and then each channel through the area's own curve (HSLMatrix.psh; `cc_<area>.dds`, 256 by 1, a curve
-//! a channel). Both come from the area's row of areadata.gda, found by its AREA_ID (an area gives its own; PARAGON_AREA_ID gives it when a level is shown alone). The effect itself is a
-//! program as the others are (frame.rs); this is its row and its matrix. Where it sits in the frame: frame_space.rs.
+//! CCArea::ApplyAreaDataGrade 0x0067AFD0), for the vanilla path: the picture through a colour matrix (HSLMatrix.vsh:
+//! the area's brightness times its contrast times a saturation matrix, turned about the grey axis by its hue, plus half
+//! of one less the contrast) and then each channel through the area's own curve (HSLMatrix.psh; `cc_<area>.dds`, 256 by
+//! 1, a curve a channel). Both come from the area's row of areadata.gda, found by its AREA_ID (an area gives its own;
+//! PARAGON_AREA_ID gives it when a level is shown alone). The effect itself is a program as the others are (frame.rs);
+//! this is its row and its matrix. Where it sits in the frame: frame_space.rs.
 
 use bevy::prelude::*;
 use daolib_sys::Index;

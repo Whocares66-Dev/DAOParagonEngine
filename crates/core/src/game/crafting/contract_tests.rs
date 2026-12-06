@@ -1,6 +1,6 @@
 //! Crafting's requirements (`Inventory::CraftRecipe` 0x0073FE00 and the screen's Create,
-//! `GUICrafting::HandleMessage_CraftItemMessage` 0x00726430; a recipe learnt, `Inventory::LearnRecipe` 0x007408B0), each
-//! the description of the one test that checks it, in the form of the store's (crates/core/src/game/store/
+//! `GUICrafting::HandleMessage_CraftItemMessage` 0x00726430; a recipe learnt, `Inventory::LearnRecipe` 0x007408B0),
+//! each the description of the one test that checks it, in the form of the store's (crates/core/src/game/store/
 //! contract_tests.rs). A test crafts as the screen's Create does ([`craft_item`]) and reads what the player's backpack
 //! holds and what the module's script hears.
 
@@ -353,7 +353,8 @@ fn a_craft_counts_the_backpacks_items_of_the_exact_tag() {
 
 /// When the Create message is handled, the crafting screen shall immediately deliver CRAFT_ITEM (102) to the module,
 /// from the module with no target, object 0 the message's character, whether anything was made or not.
-/// [HandleMessage_CraftItemMessage 0x00726478..0x007264F3: +0x24 at 0x007264E2, no +0x28; AIMaster::DeliverNow 0x0064AD80]
+/// [HandleMessage_CraftItemMessage 0x00726478..0x007264F3: +0x24 at 0x007264E2, no +0x28; AIMaster::DeliverNow
+/// 0x0064AD80]
 #[test]
 fn the_create_message_delivers_craft_item_to_the_module() {
     assert_eq!(EVENT_CRAFT_ITEM, 0x66);

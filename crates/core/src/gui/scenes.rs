@@ -1,26 +1,27 @@
 //! The game's scenes: every screen the interface can put up, as `DragonAgeGUISystem`'s constructor (0x00613B40) makes
-//! them, sixty-one `GUIScene`s filed by id (`GUISystem::AddScene` 0x005240D0). A scene is a name (what the messages that
-//! open and close screens give), the movie it plays, the layer its movie is drawn and hit-tested in, what its show and
-//! close do besides (its behaviour mask), and the flags its movie's record is opened with.
+//! them, sixty-one `GUIScene`s filed by id (`GUISystem::AddScene` 0x005240D0). A scene is a name (what the messages
+//! that open and close screens give), the movie it plays, the layer its movie is drawn and hit-tested in, what its show
+//! and close do besides (its behaviour mask), and the flags its movie's record is opened with.
 //!
-//! This table is the one place those facts are kept: the full-screen stack names its scenes by them ([`super::full_screen`]),
-//! the scripts are told a scene's id as it is shown ([`super::system::gui_opened`]), and the movies' host draws, steps and
-//! routes the pointer by a movie's layer and flags (paragon-gui's pointer rules ask [`by_movie`]).
+//! This table is the one place those facts are kept: the full-screen stack names its scenes by them
+//! ([`super::full_screen`]), the scripts are told a scene's id as it is shown ([`super::system::gui_opened`]), and the
+//! movies' host draws, steps and routes the pointer by a movie's layer and flags (paragon-gui's pointer rules ask
+//! [`by_movie`]).
 //!
 //! What a scene's show and close do, in the exe's order (`GUIScene::OnShow` 0x00A55820, `GUIScene::Close` 0x00A55910;
 //! every panel's own show and close ends in these):
-//! 1. show: the world's drawing off for a scene with [`Behaviour::world_off`]; its movie opened on its layer; the "Click"
-//!    sound for [`Behaviour::click`]; the scene marked shown; the book's back raised for [`Behaviour::book`];
-//! 2. close: the world's drawing back; the movie played out (`PlayScene("Outro")`) for [`Behaviour::outro`], else closed
-//!    at once; the scene marked not shown either way; the book's back let go.
+//! 1. show: the world's drawing off for a scene with [`Behaviour::world_off`]; its movie opened on its layer; the
+//!    "Click" sound for [`Behaviour::click`]; the scene marked shown; the book's back raised for [`Behaviour::book`];
+//! 2. close: the world's drawing back; the movie played out (`PlayScene("Outro")`) for [`Behaviour::outro`], else
+//!    closed at once; the scene marked not shown either way; the book's back let go.
 
 /// What a scene's show and close also do: its `b` (`GUIScene` +0xA0, the constructor's fourth argument), whose bits the
 /// show and the close each test on their own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Behaviour(u8);
 
-/// The bit of a scene's behaviour that has the world not drawn while it is up: `GUIScene::OnShow` tests it at 0x00A55850,
-/// `GUIScene::Close` at 0x00A55919.
+/// The bit of a scene's behaviour that has the world not drawn while it is up: `GUIScene::OnShow` tests it at
+/// 0x00A55850, `GUIScene::Close` at 0x00A55919.
 pub const SCENE_B_WORLD_OFF: u8 = 1;
 /// The bit whose scene plays the interface sound row 2, "Click", as it is shown: tested at 0x00A5587C.
 pub const SCENE_B_CLICK: u8 = 2;
@@ -136,8 +137,8 @@ pub const HUD: [i32; 7] = [
 
 /// The constructor's sixty-one scenes (DAOLib dev/GUI.md "Table of the 61 scenes", checked from the constructor calls):
 /// id, name, movie, layer, behaviour, flags. The skills' and the spells' scenes play `abilities`, the file their shows
-/// give them (`GUISkills::OnShow` 0x0072FBB0, `GUISpellsTalents::OnShow` 0x0072FF10), not their constructors' (`skills`,
-/// which the install has not, and none).
+/// give them (`GUISkills::OnShow` 0x0072FBB0, `GUISpellsTalents::OnShow` 0x0072FF10), not their constructors'
+/// (`skills`, which the install has not, and none).
 pub static SCENES: [Scene; 61] = [
     row(0x00, "CharacterRecord", "characterrecord", 3, 10, 0),
     row(0x01, "CharGen", "chargen", 3, 0, 0),
@@ -213,14 +214,14 @@ pub fn by_name(name: &str) -> Option<&'static Scene> {
     SCENES.iter().find(|s| s.name == name)
 }
 
-/// The scene whose movie this is: the first of the two that share `abilities` (the skills' scene comes after the spells'
-/// in the table, so the spells' row is the one answered). None for a movie no scene plays.
+/// The scene whose movie this is: the first of the two that share `abilities` (the skills' scene comes after the
+/// spells' in the table, so the spells' row is the one answered). None for a movie no scene plays.
 pub fn by_movie(movie: &str) -> Option<&'static Scene> {
     SCENES.iter().find(|s| s.movie == movie)
 }
 
-/// The row of the interface sounds a scene with [`Behaviour::click`] plays as it is shown (the `PUSH 0x2` at 0x00A55898,
-/// `GUIManager::PlayGUISound`'s row).
+/// The row of the interface sounds a scene with [`Behaviour::click`] plays as it is shown (the `PUSH 0x2` at
+/// 0x00A55898, `GUIManager::PlayGUISound`'s row).
 pub const SCENE_SHOW_SOUND_ROW: i32 = 2;
 /// The sound's name in that row (the wide string at 0xB05DAC, pushed at 0x00A55885).
 pub const SCENE_SHOW_SOUND: &str = "Click";
@@ -230,10 +231,11 @@ pub const SCENE_SHOW_SOUND: &str = "Click";
 pub struct SceneShow {
     /// The world is not drawn (the graphics' slot 0x98 with 0, 0x00A55869), before the movie is shown.
     pub world_off: bool,
-    /// The interface sound [`SCENE_SHOW_SOUND_ROW`], [`SCENE_SHOW_SOUND`] is played (0x00A558A9), after the movie is shown.
-    pub click: bool,
-    /// `SetShowBookBack(true)` (0x00A558E9), then `ShowScene` of the book's back (0x00A558FB), after the scene is marked
+    /// The interface sound [`SCENE_SHOW_SOUND_ROW`], [`SCENE_SHOW_SOUND`] is played (0x00A558A9), after the movie is
     /// shown.
+    pub click: bool,
+    /// `SetShowBookBack(true)` (0x00A558E9), then `ShowScene` of the book's back (0x00A558FB), after the scene is
+    /// marked shown.
     pub book_back_up: bool,
 }
 
@@ -285,8 +287,8 @@ pub fn gui_scene_close(b: u8) -> SceneClose {
 mod tests {
     use super::*;
 
-    /// The constructor files sixty-one scenes, each under its own id (`AddScene` 0x005240D0 refuses an id taken), and each
-    /// name is found back by `SceneIdByName`.
+    /// The constructor files sixty-one scenes, each under its own id (`AddScene` 0x005240D0 refuses an id taken), and
+    /// each name is found back by `SceneIdByName`.
     #[test]
     fn dragon_age_gui_system_files_sixty_one_scenes_each_under_its_own_id() {
         let mut ids: Vec<i32> = SCENES.iter().map(|s| s.id).collect();
@@ -332,8 +334,8 @@ mod tests {
         assert_eq!(f("quickbar"), 0);
     }
 
-    /// Each bit of the show and the close is read on its own (0x00A55850, 0x00A5587C, 0x00A558BF; 0x00A55919, 0x00A55934,
-    /// 0x00A5595E), and what the show switches off the close of the same mask gives back.
+    /// Each bit of the show and the close is read on its own (0x00A55850, 0x00A5587C, 0x00A558BF; 0x00A55919,
+    /// 0x00A55934, 0x00A5595E), and what the show switches off the close of the same mask gives back.
     #[test]
     fn the_show_and_the_close_follow_each_bit_on_its_own() {
         for b in 0..16u8 {

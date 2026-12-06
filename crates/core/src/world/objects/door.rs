@@ -10,8 +10,8 @@
 //! 3. a conversation or a cutscene beginning or ending (`GameModeController::ShowRoofsForScene` 0x006403F0,
 //!    [`Functions::show_doors_for_scene`], which the host calls as the scene's mode comes and goes).
 //!
-//! Between them an alpha effect may write the same fade scale, and keeps it until the next. The door's physics shapes are
-//! the host's (`crates/paragon`'s `movement/ground.rs`), which follows [`door_blocks`] each frame.
+//! Between them an alpha effect may write the same fade scale, and keeps it until the next. The door's physics shapes
+//! are the host's (`crates/paragon`'s `movement/ground.rs`), which follows [`door_blocks`] each frame.
 
 use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
@@ -22,8 +22,8 @@ use crate::world::objects::placeable::{base_type, state_row};
 /// `placeable_types.BaseType` of a door (`CCPlaceable` +0x638).
 pub const DOOR_BASE_TYPE: i32 = 1;
 
-/// The fade scale of a door drawn open (`s_doorOpenModelValue` 0x00C0CBC8): the game draws Redcliffe's open gate at this
-/// opacity, and the shut one opaque.
+/// The fade scale of a door drawn open (`s_doorOpenModelValue` 0x00C0CBC8): the game draws Redcliffe's open gate at
+/// this opacity, and the shut one opaque.
 pub const OPEN_DOOR_ALPHA: f32 = 0.6;
 
 /// Whether `o` is a door: a placeable whose BaseType byte (+0x638, [`base_type`]) is [`DOOR_BASE_TYPE`], the one test
@@ -43,8 +43,8 @@ pub fn door_blocks(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
 impl Functions<'_> {
     /// `CCPlaceable::UpdateDoorCollision(inScene)` (0x0074E850), for a door only: its fade scale (the object's one,
     /// `SetFadeScale` through the holder's slot 0x5C) becomes [`OPEN_DOOR_ALPHA`] when it does not block and either
-    /// `in_scene` is set or the game is in neither a conversation nor a cutscene, else 1.0. The collision the same answer
-    /// gives (`SetCollisionBlocking` 0x0074D350) is the host's physics.
+    /// `in_scene` is set or the game is in neither a conversation nor a cutscene, else 1.0. The collision the same
+    /// answer gives (`SetCollisionBlocking` 0x0074D350) is the host's physics.
     pub(crate) fn update_door_collision(&mut self, o: u32, in_scene: bool) {
         if !is_door(self.game.world, self.game.tables, o) {
             return;
@@ -60,10 +60,11 @@ impl Functions<'_> {
         }
     }
 
-    /// `GameModeController::ShowRoofsForScene(restore)` (0x006403F0), the doors' side: every placeable of the controlled
-    /// creature's area has its door collision and fade written again, with `in_scene` set only when the scene ends
-    /// (`restore`) while the mode is still a conversation or a cutscene: so a door is drawn opaque through a scene and by
-    /// its state after it. The host calls this as a conversation or a cutscene begins (`restore` false) and ends (true).
+    /// `GameModeController::ShowRoofsForScene(restore)` (0x006403F0), the doors' side: every placeable of the
+    /// controlled creature's area has its door collision and fade written again, with `in_scene` set only when the
+    /// scene ends (`restore`) while the mode is still a conversation or a cutscene: so a door is drawn opaque through a
+    /// scene and by its state after it. The host calls this as a conversation or a cutscene begins (`restore` false)
+    /// and ends (true).
     pub fn show_doors_for_scene(&mut self, restore: bool) {
         let scene_mode = matches!(
             self.game.world.game_mode_controller().mode(),

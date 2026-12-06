@@ -1,10 +1,11 @@
 //! The language the install is in, as the exe names it.
 //!
 //! `Language::ReadInstalledCode` (0x00402270) reads the string value `Language` of `HKLM\SOFTWARE\BioWare\Dragon Age`
-//! into a 256-byte buffer, so 128 UTF-16 units with the terminator at most (the host reads the registry; [`installed_code`] is what it makes of the answer), and `Language::CodeToLocaleName` (0x00402390) turns that code to
-//! the locale folder's name, comparing without case against the nine codes at 0x00ADE188..0x00ADE208. A code that isn't one
-//! of them gives no locale. `SetUpFileAliases` (0x0040F000) searches the installed locale first, then "en-us", for the
-//! language entries (the voice-over language and the talk tables).
+//! into a 256-byte buffer, so 128 UTF-16 units with the terminator at most (the host reads the registry;
+//! [`installed_code`] is what it makes of the answer), and `Language::CodeToLocaleName` (0x00402390) turns that code to
+//! the locale folder's name, comparing without case against the nine codes at 0x00ADE188..0x00ADE208. A code that isn't
+//! one of them gives no locale. `SetUpFileAliases` (0x0040F000) searches the installed locale first, then "en-us", for
+//! the language entries (the voice-over language and the talk tables).
 
 /// The bytes `ReadInstalledCode` gives `RegQueryValueExW` for the value (cbData set to 0x100 at 0x00402270).
 pub const INSTALLED_CODE_BYTES: usize = 0x100;
@@ -86,8 +87,8 @@ mod tests {
         }
     }
 
-    /// SetUpFileAliases 0x0040F000: the installed locale first, then "en-us"; an unknown code gives "en-us" alone and an
-    /// English install has it twice.
+    /// SetUpFileAliases 0x0040F000: the installed locale first, then "en-us"; an unknown code gives "en-us" alone and
+    /// an English install has it twice.
     #[test]
     fn code_to_locale_name_0x00402390_feeds_the_search_with_english_last() {
         assert_eq!(locale_search_order("FR"), ["fr-fr", "en-us"]);
@@ -108,7 +109,8 @@ mod tests {
     /// - 0x00402349: a read of 0 bytes wraps (cbData - 1) above 0xFF, and a read of more than the buffer's 0x100 bytes
     ///   leaves the code empty; exactly 0x100 bytes is accepted, so a value filling the buffer is read whole; 1 byte is
     ///   too.
-    /// - `ECString::Assign` 0x004C2AD0, called at 0x00402352: the value is taken as a wide C string, up to its first NUL.
+    /// - `ECString::Assign` 0x004C2AD0, called at 0x00402352: the value is taken as a wide C string, up to its first
+    ///   NUL.
     /// - The code read feeds CodeToLocaleName (0x00402390) in SetUpFileAliases: a registry "DE" names "de-de".
     #[test]
     fn read_installed_code_0x00402270_takes_a_value_of_1_to_0x100_bytes_up_to_its_first_nul() {

@@ -1,7 +1,7 @@
-//! What a level's meshes are drawn with and how the camera is set up (dev/FEASIBILITY.md, "Decisions"): the game's shaders
-//! ported family by family, each mesh carrying its [`Vanilla`] material ([`PathMaterials`]), which is put on the entity as
-//! the mesh's `MeshMaterial3d` (the game's shader where its family is ported, a Bevy stand-in otherwise), and the camera
-//! made the game's: its 8-bit gamma frame, forward, no tonemapping.
+//! What a level's meshes are drawn with and how the camera is set up (dev/FEASIBILITY.md, "Decisions"): the game's
+//! shaders ported family by family, each mesh carrying its [`Vanilla`] material ([`PathMaterials`]), which is put on
+//! the entity as the mesh's `MeshMaterial3d` (the game's shader where its family is ported, Bevy's own material
+//! otherwise), and the camera made the game's: its 8-bit gamma frame, forward, no tonemapping.
 
 use crate::render::material::character::DaoCharacter;
 use crate::render::material::distortion::DaoDistortion;
@@ -73,9 +73,9 @@ pub struct AreaLook {
     pub water_fog: Vec4,
 }
 
-/// A fog the atmosphere is given over the area's own: the record `Graphics::SetFogOverride` (0x005389B0) copies into its
-/// globals (0x005389BE sets the flag 0x00C31882, then colour at 0x00C318B0, intensity 0x00C318C0, cap 0x00C318C4, zenith
-/// 0x00C318C8), a cutscene's SetFog action's (`ActionSetFog::Update` passes it, `Reset` passes none).
+/// A fog the atmosphere is given over the area's own: the record `Graphics::SetFogOverride` (0x005389B0) copies into
+/// its globals (0x005389BE sets the flag 0x00C31882, then colour at 0x00C318B0, intensity 0x00C318C0, cap 0x00C318C4,
+/// zenith 0x00C318C8), a cutscene's SetFog action's (`ActionSetFog::Update` passes it, `Reset` passes none).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FogRecord {
     pub colour: Vec3,
@@ -89,8 +89,8 @@ pub struct FogRecord {
 #[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub struct SetFogOverride(pub Option<FogRecord>);
 
-/// The atmosphere's fog override (flag 0x00C31882 and the record): while one stands, `UpdateSky` (0x00538FA0 at 0x00538FFC)
-/// puts it over the area's atmosphere each frame and recomputes, so the area's own fog does not show.
+/// The atmosphere's fog override (flag 0x00C31882 and the record): while one stands, `UpdateSky` (0x00538FA0 at
+/// 0x00538FFC) puts it over the area's atmosphere each frame and recomputes, so the area's own fog does not show.
 #[derive(Resource, Default, Debug)]
 pub struct FogOverride(pub Option<FogRecord>);
 
@@ -112,12 +112,12 @@ pub struct AreaLayout(pub Option<daolib_sys::LevelLayout>);
 pub struct SkyRedraw(pub bool);
 
 /// The area's live atmosphere as a script set it (`SetAtmosphere` 0x00664A10, `SetAtmosphereRGB` 0x00664D60,
-/// `ResetAtmosphere` 0x00664E80: each marks the live block changed, +0x84, and `UpdateSky` 0x00538FA0 draws from it): when
-/// the sets on the controlled creature's area change, or a new level's layout comes while sets stand, the area's look is
-/// made again from the layout with the sets over it (core's `rendering::atmosphere::live_value`), the sky dome's and the
-/// clouds' materials take their constants, and [`update_sky`] is told to write the fog. Not written: the water's sky and
-/// fog constants and the trees' and effects' materials, which keep the look they were made with. The sets are read from
-/// the rules by [`atmosphere_sets`]; none where there are no rules.
+/// `ResetAtmosphere` 0x00664E80: each marks the live block changed, +0x84, and `UpdateSky` 0x00538FA0 draws from it):
+/// when the sets on the controlled creature's area change, or a new level's layout comes while sets stand, the area's
+/// look is made again from the layout with the sets over it (core's `rendering::atmosphere::live_value`), the sky
+/// dome's and the clouds' materials take their constants, and [`update_sky`] is told to write the fog. Not written: the
+/// water's sky and fog constants and the trees' and effects' materials, which keep the look they were made with. The
+/// sets are read from the rules by [`atmosphere_sets`]; none where there are no rules.
 fn script_atmosphere(
     In(sets): In<Option<Vec<(i32, [f32; 3])>>>,
     layout: Res<AreaLayout>,
@@ -163,12 +163,13 @@ fn atmosphere_sets(world: &World) -> Option<Vec<(i32, [f32; 3])>> {
     Some(w.interface().atmosphere_of(area).to_vec())
 }
 
-/// Takes the fog in force to the materials that were made with the area's (`UpdateSky` applies it to the atmosphere every
-/// frame; the materials here carry it as their constants, set as they are made, so a change is written to them): when a
-/// cutscene gives or ends an override, or a new area's look comes. The static, terrain, vista and tree materials take it whole
-/// (mml_vFogParams: colour and the intensity squared, one less the cap, the flag), the sky dome's its colour, cap and
-/// zenith, a character's only where it was made fogged (a portrait's scene has none: portrait.rs), the VFX materials' as
-/// `fog_to_materials` has them. Materials made while an override stands have the area's own until the next change.
+/// Takes the fog in force to the materials that were made with the area's (`UpdateSky` applies it to the atmosphere
+/// every frame; the materials here carry it as their constants, set as they are made, so a change is written to them):
+/// when a cutscene gives or ends an override, or a new area's look comes. The static, terrain, vista and tree materials
+/// take it whole (mml_vFogParams: colour and the intensity squared, one less the cap, the flag), the sky dome's its
+/// colour, cap and zenith, a character's only where it was made fogged (a portrait's scene has none: portrait.rs), the
+/// VFX materials' as `fog_to_materials` has them. Materials made while an override stands have the area's own until the
+/// next change.
 fn update_sky(
     mut asked: MessageReader<SetFogOverride>,
     mut over: ResMut<FogOverride>,
@@ -219,8 +220,8 @@ fn update_sky(
     level_fog!(terrains, false);
     level_fog!(vistas, false);
     level_fog!(trees, false);
-    // A character's only where it was made fogged: a portrait's scene has none (portrait.rs), and a material made in a level
-    // without fog is not told from it.
+    // A character's only where it was made fogged: a portrait's scene has none (portrait.rs), and a material made in a
+    // level without fog is not told from it.
     level_fog!(characters, true);
     // The sky dome: its colour (alpha 1), one less the cap and the zenith in radians (`sky_params`).
     if let Some((colour, _, cap)) = fog {
@@ -260,9 +261,9 @@ pub struct PathMaterials {
     pub instance: Option<u32>,
 }
 
-/// A mesh's Bevy lightmap, on the entity as `Lightmap` only where Bevy reads it: the stand-in materials. The game's ported
-/// shaders bind the lightmap themselves, and Bevy makes a mesh bind group per lightmap and metadata slab every frame
-/// (`prepare_mesh_bind_groups`, 4 to 5 ms of the render thread in Eamon's hall).
+/// A mesh's Bevy lightmap, on the entity as `Lightmap` only where Bevy reads it: Bevy's own materials. The game's
+/// ported shaders bind the lightmap themselves, and Bevy makes a mesh bind group per lightmap and metadata slab every
+/// frame (`prepare_mesh_bind_groups`, 4 to 5 ms of the render thread in Eamon's hall).
 #[derive(Component, Clone)]
 pub struct PathLightmap(pub bevy::pbr::Lightmap);
 
@@ -322,8 +323,8 @@ fn apply_materials(
     }
 }
 
-/// The multisampling the game's device is made with: VideoOptions.AntialiasingLevel, the sample count of the back buffer
-/// (DragonAge.ini; 0 or 1 none), as far as Bevy has it (2, 4, 8).
+/// The multisampling the game's device is made with: VideoOptions.AntialiasingLevel, the sample count of the back
+/// buffer (DragonAge.ini; 0 or 1 none), as far as Bevy has it (2, 4, 8).
 fn game_msaa() -> Msaa {
     match crate::ui::options::load().number("VideoOptions.AntialiasingLevel") as u32 {
         0 | 1 => Msaa::Off,
@@ -382,8 +383,8 @@ mod tests {
         assert_eq!(look.fog_now(&FogOverride(None)), area);
     }
 
-    /// An app with the area's fog and the atmosphere's override as the render path keeps them, no device: the asset stores
-    /// `update_sky` writes to are plain, empty resources.
+    /// An app with the area's fog and the atmosphere's override as the render path keeps them, no device: the asset
+    /// stores `update_sky` writes to are plain, empty resources.
     fn atmosphere() -> App {
         let mut app = App::new();
         app.insert_resource(AreaLook {
@@ -435,7 +436,8 @@ mod tests {
         assert_eq!(fog_in_force(&app), Some((Vec3::Y, RECORD_INTENSITY, RECORD_CAP)));
     }
 
-    /// 0x005389C5..0x005389E4: the record's colour, intensity, cap and zenith are what the override holds, each as given.
+    /// 0x005389C5..0x005389E4: the record's colour, intensity, cap and zenith are what the override holds, each as
+    /// given.
     #[test]
     fn the_override_keeps_the_records_colour_intensity_cap_and_zenith() {
         let mut app = atmosphere();

@@ -1,7 +1,8 @@
-//! Dates and durations as the interface writes them: `DateTimeLocalization` over table 0xA2 `datetimelocalization` (0x0061FBA0 to
-//! 0x006208D0, lib-agent's reconciled batch 01; ApplyDateTimeFormat read in Ghidra). A row by its LocalizationTag, the player's
-//! locale falling back to en-us (0x0061FD34, 0x0061FD5C). Paragon plays in en-us (as `bindings.rs`), and the times are the local
-//! time, as the exe's `localtime` call. The patterns' rules, and the row search, are paragon-core's `panels::datetime`.
+//! Dates and durations as the interface writes them: `DateTimeLocalization` over table 0xA2 `datetimelocalization`
+//! (0x0061FBA0 to 0x006208D0, lib-agent's reconciled batch 01; ApplyDateTimeFormat read in Ghidra). A row by its
+//! LocalizationTag, the player's locale falling back to en-us (0x0061FD34, 0x0061FD5C). Paragon plays in en-us (as
+//! `bindings.rs`), and the times are the local time, as the exe's `localtime` call. The patterns' rules, and the row
+//! search, are paragon-core's `panels::datetime`.
 
 use crate::conversation::dialogue::talks::Talks;
 use daolib_sys::Index;

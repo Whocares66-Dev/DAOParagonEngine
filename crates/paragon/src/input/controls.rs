@@ -1,15 +1,15 @@
 //! The mouse in the world: the cursor's pick (the engine's, `UpdateCursor` 0x0070F270 over the ray through the physics
-//! scene), the camera's hold on the act button, and the select button's drag box. What a click then does is its messages'
-//! (input/clicks.rs), which the mapper sends and the cursor's group lets through.
+//! scene), the camera's hold on the act button, and the select button's drag box. What a click then does is its
+//! messages' (input/clicks.rs), which the mapper sends and the cursor's group lets through.
 //!
 //! - **The buttons:** the right button acts and the left selects, swapped where the options' `SwapMouseButtons` is set
 //!   (ClientOptions +0x350 through 0x00838210, which swaps DirectInput's 0x0C and 0x0D both for events, 0x00880230, and
 //!   for the polled query, 0x0087E13B): [`MouseButtons`].
 //! - **The look** is the act button held: the camera's (`CameraControllerBase::ReadInput` 0x007EDC60) latches once the
-//!   mouse's x and y motion, summed with their signs (input 11 plus input 12, as whole mickeys into its +0x18, 0x007EDEB7
-//!   and 0x007EDEDE), is more than 30 mickeys either way (`DelayCameraLookOffset`, ClientOptions +0x634 rounded by
-//!   0x008E34F0), the motion before it dropped ([`Orbit`]). While it is latched the cursor's group is `CursorLookMode`
-//!   (0x00710120), which lets no click through.
+//!   mouse's x and y motion, summed with their signs (input 11 plus input 12, as whole mickeys into its +0x18,
+//!   0x007EDEB7 and 0x007EDEDE), is more than 30 mickeys either way (`DelayCameraLookOffset`, ClientOptions +0x634
+//!   rounded by 0x008E34F0), the motion before it dropped ([`Orbit`]). While it is latched the cursor's group is
+//!   `CursorLookMode` (0x00710120), which lets no click through.
 //! - **The target under the cursor** (#256) is the engine's: the cursor's ray through the physics scene and the pick's
 //!   walk over its hits (`cursor_pick`; DAOLib dev/GUI.md, "The cursor's pick"). UpdateCursor (0x0070F270) lets the
 //!   attribute GUITargetedPlayer (0x00C35FF0), when neither 0 nor -1, stand for the pick's answer; it is set with the
@@ -53,9 +53,9 @@ impl Default for MouseButtons {
 
 /// The mouse's options as the camera's input read takes them (`CameraControllerBase::ReadInput` 0x007EDC60): the
 /// sensitivity scaling the orbit's mickeys (ClientOptions +0x360, `MouseSensitivity`), and the turn and the tilt turned
-/// the other way (+0x330 `InvertXAxis`, +0x340 `InvertYAxis`, 0x007EE482 and 0x007EE4A4); the zoom's
-/// (+0x370, `MouseZoomSensitivity`: the wheel's step, `CameraControllerExplore::Update` 0x007714B0, and the zoom keys'
-/// rate, 0x007EE1E0); the screen's edge panning the tactical view (+0x1F8, `GameOptions.ScreenEdgePanning`, 0x007EE53D).
+/// the other way (+0x330 `InvertXAxis`, +0x340 `InvertYAxis`, 0x007EE482 and 0x007EE4A4); the zoom's (+0x370,
+/// `MouseZoomSensitivity`: the wheel's step, `CameraControllerExplore::Update` 0x007714B0, and the zoom keys' rate,
+/// 0x007EE1E0); the screen's edge panning the tactical view (+0x1F8, `GameOptions.ScreenEdgePanning`, 0x007EE53D).
 #[derive(Resource, Clone, Copy)]
 pub struct MouseOptions {
     pub sensitivity: f32,
@@ -98,8 +98,8 @@ pub struct Orbit {
 #[derive(Resource, Default)]
 pub struct GroundClick(pub Option<Vec3>);
 
-/// What is under the cursor this frame (`GameModeExplore::UpdateCursor` 0x0070F270, ID 16280, each frame from the mode's
-/// update 0x00712F90 at 0x0071306A): the cursor object (explore +0xCC), else the ground met (+0xD0) and whether
+/// What is under the cursor this frame (`GameModeExplore::UpdateCursor` 0x0070F270, ID 16280, each frame from the
+/// mode's update 0x00712F90 at 0x0071306A): the cursor object (explore +0xCC), else the ground met (+0xD0) and whether
 /// `GameModeExplore::CanMoveTo` (0x0070C840) lets it be walked to (+0xD4). The attribute `GUITargetedPlayer`
 /// (0x00C35FF0), a portrait's rollover, stands for the object when neither 0 nor -1 (0x0070F2A2-0x0070F2C0). The pick
 /// answers nothing over the interface (0x0070EAAC). Read by the act button's release, the cursor's shape (cursor.rs)
@@ -136,9 +136,9 @@ impl UnderCursor {
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LastPick(pub Option<u32>);
 
-/// The mode's update's pick ([`update_cursor`]), after the frame's click messages (`EclipseGame::Update` 0x00412EB0: the
-/// input's dispatch, then `FrameUpdate`, whose mode update calls `UpdateCursor` 0x0070F270): a click acts on the pick the
-/// last update made.
+/// The mode's update's pick ([`update_cursor`]), after the frame's click messages (`EclipseGame::Update` 0x00412EB0:
+/// the input's dispatch, then `FrameUpdate`, whose mode update calls `UpdateCursor` 0x0070F270): a click acts on the
+/// pick the last update made.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Pick;
 
@@ -186,13 +186,13 @@ pub struct CursorFrame<'w, 's> {
     last: Res<'w, LastPick>,
 }
 
-/// The pick (`UpdateCursor` 0x0070F270; [`UnderCursor`]). At most 15 times a second, as
-/// the mode's update's countdown lets it ([`paragon_core::input::cursor::PickCountdowns`]: +0x6E4, 0x0071302D..0x007130A6, the
-/// explore and combat modes' each their own), by
-/// the mode's seconds, which run while the game is paused (the frame clock, [`crate::frame::Frame`]: a paused move order needs the pick, #519),
-/// at every frame while an ability is aimed, and on the frame after one with no pointer in the window. Between runs the last
-/// answer stands, and so do the cursor shape's and the look-at hover's (their own dt is the frame's: INFERRED, that
-/// `UpdateCursorShape` is called every frame). Exclusive: the highlight it moves is the rules' objects' own.
+/// The pick (`UpdateCursor` 0x0070F270; [`UnderCursor`]). At most 15 times a second, as the mode's update's countdown
+/// lets it ([`paragon_core::input::cursor::PickCountdowns`]: +0x6E4, 0x0071302D..0x007130A6, the explore and combat
+/// modes' each their own), by the mode's seconds, which run while the game is paused (the frame clock,
+/// [`crate::frame::Frame`]: a paused move order needs the pick, #519), at every frame while an ability is aimed, and on
+/// the frame after one with no pointer in the window. Between runs the last answer stands, and so do the cursor shape's
+/// and the look-at hover's (their own dt is the frame's: INFERRED, that `UpdateCursorShape` is called every frame).
+/// Exclusive: the highlight it moves is the rules' objects' own.
 pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
     if !rules::has_rules(world) {
         return;
@@ -202,7 +202,8 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
             return;
         };
         let w = rules::rules(world);
-        // `AxisPair(CursorPosition)` (input 0x2B, 0x0071308F): -1 on both with the cursor held or out of the client area.
+        // `AxisPair(CursorPosition)` (input 0x2B, 0x0071308F): -1 on both with the cursor held or out of the client
+        // area.
         let point = f
             .inputs
             .axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
@@ -224,9 +225,9 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
             if f.over.over {
                 break 'pick Picked::Nothing;
             }
-            // `CastCursorRay` (0x0070B590): the ray is cast from `AxisPair(CursorPosition)` (input 0x2B, 0x00892670), the
-            // window's pixels as ints; a negative one casts nothing (core `input::cursor::cast_cursor_ray`). The point is -1
-            // on both with the cursor held or out of the client area (`OnWindowMessage` 0x00414970,
+            // `CastCursorRay` (0x0070B590): the ray is cast from `AxisPair(CursorPosition)` (input 0x2B, 0x00892670),
+            // the window's pixels as ints; a negative one casts nothing (core `input::cursor::cast_cursor_ray`). The
+            // point is -1 on both with the cursor held or out of the client area (`OnWindowMessage` 0x00414970,
             // `bindings::held_cursor_point`).
             let (x, y) = point;
             let (true, Some((camera, eye))) = (
@@ -242,8 +243,8 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
                 break 'pick Picked::Nothing;
             };
             // With no scene in reach the pick has no records: no object and no ground (0x0070EB21 -> 0x0070EDF2), so
-            // nothing is under the cursor and a click finds nowhere to walk (clicks.rs). No walk grid, mesh or terrain is
-            // asked in its place.
+            // nothing is under the cursor and a click finds nowhere to walk (clicks.rs). No walk grid, mesh or terrain
+            // is asked in its place.
             let Some(collision) = f.scene.scene() else {
                 kept = Some(None); // MOV dword ptr [EBX + 0x6e8], ESI at 0x0070EDF2
                 break 'pick Picked::Nothing;
@@ -292,11 +293,12 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
     }
 }
 
-/// `GameModeExplore::CanMoveTo` (0x0070C840) for the pick's ground record: the record is ground (kind 1) and its walkable byte
-/// (+0x18) set, the party and a controlled creature with its area and movement exist, and `CCArea::IsLocationSafe`
-/// (0x0073DE70, creatureCheck 0) passes for the controlled creature's movement: the grid's IsFree at the point
-/// ([`crate::movement::walk::is_location_safe`], the mover's radius half its movement parameters' +4) and the ray across its
-/// footprint over the level's shapes and the other creatures' controllers. A level with no walk grid has no IsFree to fail.
+/// `GameModeExplore::CanMoveTo` (0x0070C840) for the pick's ground record: the record is ground (kind 1) and its
+/// walkable byte (+0x18) set, the party and a controlled creature with its area and movement exist, and
+/// `CCArea::IsLocationSafe` (0x0073DE70, creatureCheck 0) passes for the controlled creature's movement: the grid's
+/// IsFree at the point ([`crate::movement::walk::is_location_safe`], the mover's radius half its movement parameters'
+/// +4) and the ray across its footprint over the level's shapes and the other creatures' controllers. A level with no
+/// walk grid has no IsFree to fail.
 fn can_move_to(
     walkable_byte: bool,
     mover_exists: bool,
@@ -395,7 +397,8 @@ fn pick_system(
     })
 }
 
-/// What the cursor's pick needs of the world beside the script objects: the collision scene, the rooms' seen states, and the explore camera and the area's cutoff (the pick's flag B).
+/// What the cursor's pick needs of the world beside the script objects: the collision scene, the rooms' seen states,
+/// and the explore camera and the area's cutoff (the pick's flag B).
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct PickScene<'w, 's> {
     ground: Option<Res<'w, crate::movement::ground::Ground>>,
@@ -457,9 +460,9 @@ impl Pointer<'_, '_> {
 pub type Creatures<'w, 's> = Query<'w, 's, (Entity, &'static Draws, &'static GlobalTransform, &'static Visibility)>;
 
 /// The creatures' shapes in the physics scene, the half of `World::RaycastObjectIds` (0x00648FC0) the level's scene
-/// ([`crate::movement::ground::Ground::object_ids`]) does not hold: each creature's selection capsule ([`selection_capsule`],
-/// group 0x20000, the living's) and its model's body capsules (group 0x2, the living's and the dead's), active and drawn
-/// creatures only, as the cursor's pick takes them ([`creature_bodies`]).
+/// ([`crate::movement::ground::Ground::object_ids`]) does not hold: each creature's selection capsule
+/// ([`selection_capsule`], group 0x20000, the living's) and its model's body capsules (group 0x2, the living's and the
+/// dead's), active and drawn creatures only, as the cursor's pick takes them ([`creature_bodies`]).
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct CreatureShapes<'w, 's> {
     creatures: Creatures<'w, 's>,
@@ -469,13 +472,15 @@ pub struct CreatureShapes<'w, 's> {
     globals: Query<'w, 's, &'static GlobalTransform>,
 }
 
-/// The group of a creature's model's body shapes: the Creatures bit of the Items and Creatures pair `World::ClassifyHit` tests
-/// in a hit's groups (`TEST AL, 0x3` at 0x00648B77; DAOLib dev/COLLISION.md's table: the `.phy` flag "Creatures").
+/// The group of a creature's model's body shapes: the Creatures bit of the Items and Creatures pair
+/// `World::ClassifyHit` tests in a hit's groups (`TEST AL, 0x3` at 0x00648B77; DAOLib dev/COLLISION.md's table: the
+/// `.phy` flag "Creatures").
 const BODY_GROUP: u32 = 0x2;
 
 impl CreatureShapes<'_, '_> {
-    /// The shapes read out of the app's world, for a rule over the whole world that asks them within it (the projectiles'
-    /// flight, scripting/abilities.rs): each creature not hidden, its object, its place and its model's body capsules.
+    /// The shapes read out of the app's world, for a rule over the whole world that asks them within it (the
+    /// projectiles' flight, scripting/abilities.rs): each creature not hidden, its object, its place and its model's
+    /// body capsules.
     pub fn held(&self) -> HeldShapes {
         HeldShapes(
             self.creatures
@@ -495,8 +500,8 @@ impl CreatureShapes<'_, '_> {
 pub struct HeldShapes(Vec<(u32, Vec3, Vec<(Vec3, Vec3, f32)>)>);
 
 impl HeldShapes {
-    /// The creatures whose shapes the segment from `from` to `to` (the game's coordinates) meets under `mask`, each with how
-    /// far along the segment its nearest shape is met, nearest first;
+    /// The creatures whose shapes the segment from `from` to `to` (the game's coordinates) meets under `mask`, each
+    /// with how far along the segment its nearest shape is met, nearest first;
     pub fn object_ids(
         &self,
         w: &paragon_core::world::World,
@@ -528,7 +533,8 @@ impl HeldShapes {
                     .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
                     .filter(|_| w.activity(*id).is_some_and(|a| a.active))?;
                 let (ps, height) = body_size(install, w.creature(*id), w.model_state(*id)?);
-                // The creature's selection actor, posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
+                // The creature's selection actor, posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at
+                // 0x006AA8CE).
                 let selection = (mask & paragon_core::input::pick::SELECTION != 0 && !w.creature_dead(*id))
                     .then(|| selection_capsule(*at, ps, height)); // posed by 0x006A6FF0 at 0x006AA8CE
                 let bodies: &[(Vec3, Vec3, f32)] = if mask & BODY_GROUP != 0 { capsules } else { &[] };
@@ -555,8 +561,8 @@ impl PickScene<'_, '_> {
         body_capsules(&self.figures, &self.shapes, &self.globals, creature)
     }
 
-    /// The scene the pick is cast through: the area's one scene (`CastCursorRay` 0x0070B590), its placeables' shapes alone
-    /// where the level has no static physics.
+    /// The scene the pick is cast through: the area's one scene (`CastCursorRay` 0x0070B590), its placeables' shapes
+    /// alone where the level has no static physics.
     fn scene(&self) -> Option<&crate::movement::ground::Ground> {
         self.ground.as_deref()
     }
@@ -573,7 +579,8 @@ impl PickScene<'_, '_> {
     }
 
     /// The creature the pick passes over (0x0070EC41 to 0x0070EC88, core's `pick_skips`): by the explore camera
-    /// controller's `IsTacticalCamera` (slot 0x3C, 0x0076EF50) and the targeting attribute (`g_abilityTargeting` 0x00C35F60).
+    /// controller's `IsTacticalCamera` (slot 0x3C, 0x0076EF50) and the targeting attribute (`g_abilityTargeting`
+    /// 0x00C35F60).
     fn skips(&self, w: &paragon_core::world::World) -> u32 {
         let tactical = self.camera.as_ref().is_some_and(|c| c.is_tactical_view());
         paragon_core::gui::system::pick_skips(w, tactical, w.input().aim.is_in_targeting_mode())
@@ -632,11 +639,11 @@ pub(crate) fn body_size(
     (radius, height)
 }
 
-/// A creature's selection capsule (`CCCreature`'s "CoarseSelectionActor", made by 0x006A1730 and re-posed by 0x006A6FF0;
-/// DAOLib dev/GUI.md, "Creatures in the cursor's mask"): a kinematic capsule of radius PerSpace `ps` and cylinder
-/// height Height `h`, groups 0x20000, spanning z' to z' + h + 2 ps above the feet at z, with z' = z - 1.8 ps for a
-/// living creature with 2 ps > h, z - 1.6 ps for one with 2 ps <= h (0x00B004D8, 0x00B010F0); a dead one's, z - h,
-/// does not count, the selection hit being for the living only. As the segment between the hemispheres' centres
+/// A creature's selection capsule (`CCCreature`'s "CoarseSelectionActor", made by 0x006A1730 and re-posed by
+/// 0x006A6FF0; DAOLib dev/GUI.md, "Creatures in the cursor's mask"): a kinematic capsule of radius PerSpace `ps` and
+/// cylinder height Height `h`, groups 0x20000, spanning z' to z' + h + 2 ps above the feet at z, with z' = z - 1.8 ps
+/// for a living creature with 2 ps > h, z - 1.6 ps for one with 2 ps <= h (0x00B004D8, 0x00B010F0); a dead one's, z -
+/// h, does not count, the selection hit being for the living only. As the segment between the hemispheres' centres
 /// (Bevy is Y up). INFERRED (#169): that 0x006A6FF0 runs every frame (the pose is taken as current) and that the
 /// capsule's matrix is a translation alone.
 pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32) {
@@ -665,7 +672,8 @@ fn creature_bodies<'a>(
     creatures: impl Iterator<Item = (Entity, &'a Draws, &'a GlobalTransform, &'a Visibility)>,
 ) -> Vec<(u32, f32, bool)> {
     creatures
-        // The pick passes over an object the camera rig is fading (`IsFadedObject`, 0x0070EAA0, the call at 0x0070EBF4).
+        // The pick passes over an object the camera rig is fading (`IsFadedObject`, 0x0070EAA0, the call at
+        // 0x0070EBF4).
         .filter(|(e, _, _, v)| **v != Visibility::Hidden && !faded(*e))
         .filter_map(|(entity, drawn, at, _)| {
             let c = active_creature(w, *drawn)?;
@@ -708,9 +716,9 @@ fn cursor_pick(
     trace: Option<&mut Vec<String>>,
 ) -> Picked {
     let game = |v: Vec3| crate::coords::to_game(v).to_array();
-    // The cast starts at the camera's near point and runs on without a length: CastCursorRay (0x0070B590) unprojects the
-    // pixel to the near and far points only to find the direction, and World::Raycast
-    // gets an origin and that direction (0x0070B683). Nothing nearer than the near plane is met; beyond the far plane is.
+    // The cast starts at the camera's near point and runs on without a length: CastCursorRay (0x0070B590) unprojects
+    // the pixel to the near and far points only to find the direction, and World::Raycast gets an origin and that
+    // direction (0x0070B683). Nothing nearer than the near plane is met; beyond the far plane is.
     let Some(ray) = cast.ray() else {
         return Picked::Nothing;
     };
@@ -771,13 +779,13 @@ fn cursor_pick(
         }),
     );
     hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-    // The creatures' shapes are in the one scene World::Raycast reads, so its buffer of 0x20 (0x00649948) holds them and
-    // the scene's together: the nearest 32 of both. Their ids are the creatures' and the placeables' apart, and each
-    // creature gives one body hit, so no more of Raycast's keep rule (core's `raycast`) falls on the merge.
+    // The creatures' shapes are in the one scene World::Raycast reads, so its buffer of 0x20 (0x00649948) holds them
+    // and the scene's together: the nearest 32 of both. Their ids are the creatures' and the placeables' apart, and
+    // each creature gives one body hit, so no more of Raycast's keep rule (core's `raycast`) falls on the merge.
     hits.truncate(crate::movement::ground::CURSOR_HITS);
     // `CCArea::RoomAt` (0x0067B3A0, the area layout's slot +8 at +0x658: `IAreaLayout::RoomAt` 0x005D1E00, read
-    // 2026-11-07) of the ground's point, as `Ground::room_at` has it (placeable shapes skipped, the room list, the layout chunk):
-    // its room's seen state (+0x100) 0, never seen.
+    // 2026-11-07) of the ground's point, as `Ground::room_at` has it (placeable shapes skipped, the room list, the
+    // layout chunk): its room's seen state (+0x100) 0, never seen.
     let hidden_room = |at: [f32; 3]| {
         scene.rooms.state_of(collision.room_at(at)) == Some(paragon_core::world::rooms::RoomSeen::NeverSeen)
     };
@@ -796,19 +804,20 @@ fn cursor_pick(
 ///
 /// - none by its id (`GetObjectById`): the walk ends with it, nothing picked;
 /// - passed over unless its byte +0x23C is set and its slot 0x190 answers true. A placeable's +0x23C is set by
-///   0x0074D8C0 (slot 0x160, through slot 0x134, 0x0074BDC0, `paragon_core::world::objects::placeables::placeable_ai_update`) when its rooms are seen,
-///   and its slot 0x190 (0x00750ED0) is its interactive byte +0x42C with its rooms' state +0x6E4 (0x0074BDE0, the same
-///   update) 1, in view (`paragon_core::world::objects::placeables::is_pickable`). A
-///   creature's +0x23C is its own (in a room under 0.7 dark, DAOLib dev/EFFECTS.md), here its being drawn (the bodies),
-///   and its slot 0x190 (0x006BA810) `(+0x42C && !stealth +0x7F0) || +0x4F8`. So a placeable that is not interactive
-///   is passed over, and the ray goes on through it to what is behind;
+///   0x0074D8C0 (slot 0x160, through slot 0x134, 0x0074BDC0,
+///   `paragon_core::world::objects::placeables::placeable_ai_update`) when its rooms are seen, and its slot 0x190
+///   (0x00750ED0) is its interactive byte +0x42C with its rooms' state +0x6E4 (0x0074BDE0, the same update) 1, in view
+///   (`paragon_core::world::objects::placeables::is_pickable`). A creature's +0x23C is its own (in a room under 0.7
+///   dark, DAOLib dev/EFFECTS.md), here its being drawn (the bodies), and its slot 0x190 (0x006BA810) `(+0x42C &&
+///   !stealth +0x7F0) || +0x4F8`. So a placeable that is not interactive is passed over, and the ray goes on through it
+///   to what is behind;
 /// - a creature: core's `creature_verdict` (the one selected creature passed over outside the tactical camera and an
 ///   aim, a dead one with no lootable body bag, one the aim at the ground refuses; else as its slot 0x194, its
 ///   interactive byte, answers);
 /// - a placeable: picked when slot 0x194 (0x00750F90: +0x42C and not +0x6CC) answers, else nothing at all, ground
 ///   included. SetPlaceableState (0x0074F9D0) sets +0x6CC when 0x00695390 answers false for the new state's animation
-///   and clears it when true, and the animation-done handler (0x0074D200) clears it: `Placeable::transition_playing`, kept in the
-///   core and read through `paragon_core::world::objects::placeable::is_usable_now`.
+///   and clears it when true, and the animation-done handler (0x0074D200) clears it: `Placeable::transition_playing`,
+///   kept in the core and read through `paragon_core::world::objects::placeable::is_usable_now`.
 fn object_verdict(
     w: &paragon_core::world::World,
     install: &daolib_sys::Index,
@@ -831,8 +840,8 @@ fn object_verdict(
             if w.model_state(id).is_some_and(|m| m.shown_in_room)
                 && paragon_core::world::objects::placeables::is_pickable(w.placeable(id), standing)
             {
-                // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it answers
-                // false and the walk ends with nothing picked.
+                // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it
+                // answers false and the walk ends with nothing picked.
                 let usable = paragon_core::world::objects::placeable::is_usable_now(w.placeable(id), standing); // 0x00750F90, called at 0x0070ED90
                 if usable { Verdict::Take } else { Verdict::Stop }
             } else {
@@ -843,8 +852,8 @@ fn object_verdict(
     }
 }
 
-/// What the core's action rules ask of the app (`paragon_core::gui::explore_actions::ActionHost`): the install's game data, and which creatures have
-/// a conversation (the dialogue marks).
+/// What the core's action rules ask of the app (`paragon_core::gui::explore_actions::ActionHost`): the install's game
+/// data, and which creatures have a conversation (the dialogue marks).
 pub struct ClickHost<'a> {
     data: crate::scripting::install_data::InstallData<'a>,
     talkers: Vec<u32>,
@@ -869,9 +878,9 @@ impl paragon_core::gui::explore_actions::ActionHost for ClickHost<'_> {
     }
 }
 
-/// The act button's release on an object (`PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830), the core's
-/// rules (core `gui/explore_actions.rs`): the kind the object offers, carried out by the selected members, the orders'
-/// events run at once on the scripts ([`crate::scripting::with_world_functions`]).
+/// The act button's release on an object (`PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830), the
+/// core's rules (core `gui/explore_actions.rs`): the kind the object offers, carried out by the selected members, the
+/// orders' events run at once on the scripts ([`crate::scripting::with_world_functions`]).
 pub(crate) fn act_on(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
@@ -891,8 +900,8 @@ pub(crate) fn act_on(
     });
 }
 
-/// The primary click's kind for a creature (0x0070CAD0, ID 16224): the core's [`paragon_core::primary_kind`], with `has_dialog`
-/// the target's conversation.
+/// The primary click's kind for a creature (0x0070CAD0, ID 16224): the core's [`paragon_core::primary_kind`], with
+/// `has_dialog` the target's conversation.
 pub fn creature_kind(
     w: &paragon_core::world::World,
     install: &daolib_sys::Index,
@@ -910,17 +919,17 @@ pub fn creature_kind(
 /// with Shift those already selected are kept, even off the screen. At the release a list that is not empty replaces
 /// the selection and control goes to its first member in the party's order; an empty one keeps the selection (a box
 /// never deselects). Under 4 pixels it is a click (hud.rs `pick`). The outline is GraphicsStructures::SelectionBox, an
-/// opaque gold (0xFF, 0xCC, 0x00) screen-space rectangle (the GUI system keeps it at +0xDC, made by its constructor 0x00524240
-/// with the arguments 255, 204, 0, 255 and given out by `GUISystem::GetSelectionBox` 0x00524650). The rule is the core's
-/// `DragSelect::update_drag_select` (`UpdateDragSelect` 0x00712450). Inferred (#169): the colour's channel order. The gate
-/// at slot 0x40 of the camera controller ([[app+0x114]+0x60], 0x0071248A) is not ported: the explore controller's answers
-/// true, and `drag_box` runs in the explore and combat modes alone.
+/// opaque gold (0xFF, 0xCC, 0x00) screen-space rectangle (the GUI system keeps it at +0xDC, made by its constructor
+/// 0x00524240 with the arguments 255, 204, 0, 255 and given out by `GUISystem::GetSelectionBox` 0x00524650). The rule
+/// is the core's `DragSelect::update_drag_select` (`UpdateDragSelect` 0x00712450). Inferred (#169): the colour's
+/// channel order. The gate at slot 0x40 of the camera controller ([[app+0x114]+0x60], 0x0071248A) is not ported: the
+/// explore controller's answers true, and `drag_box` runs in the explore and combat modes alone.
 #[derive(Resource, Default)]
 pub struct DragBox {
     /// The box select's state, its points in the window's pixels as `AxisPair(CursorPosition)` gives them.
     select: paragon_core::gui::explore_drag_select::DragSelect,
-    /// The interface took the press this hold began with, so the game's input never saw it: the hold is not a drag's until
-    /// the button is up (the exe's GUI input context keeps the press from the explore mode's `IsDown`, #253).
+    /// The interface took the press this hold began with, so the game's input never saw it: the hold is not a drag's
+    /// until the button is up (the exe's GUI input context keeps the press from the explore mode's `IsDown`, #253).
     interface_hold: bool,
 }
 
@@ -989,8 +998,8 @@ pub(crate) fn drag_box(
     // The targeting contexts bind no drag while an ability is aimed (0x00710120).
     let aimed = state.input().aim.is_in_targeting_mode();
     world.try_resource_scope(|world, mut drag: Mut<DragBox>| {
-        // The drag is the explore mode's update (0x00712450, from 0x00712F90), and its leave hides the box (0x0071160B: the
-        // box's visible byte +0x78 cleared): in another mode no press begins one.
+        // The drag is the explore mode's update (0x00712450, from 0x00712F90), and its leave hides the box (0x0071160B:
+        // the box's visible byte +0x78 cleared): in another mode no press begins one.
         if !explore {
             if drag.select.has_start() {
                 *drag = DragBox::default();
@@ -1006,21 +1015,21 @@ pub(crate) fn drag_box(
             return;
         };
         // The box's points are `AxisPair(CursorPosition)` (input 0x2B, 0x00892670), ints in the window's pixels
-        // (`UpdateDragSelect` 0x00712450 reads it for the start, the test and the corners). It is read whether or not the
-        // pointer is in the window: the exe has no test of it (0x00712677, corners always from AxisPair), so a drag goes on
-        // past the window's edge.
+        // (`UpdateDragSelect` 0x00712450 reads it for the start, the test and the corners). It is read whether or not
+        // the pointer is in the window: the exe has no test of it (0x00712677, corners always from AxisPair), so a drag
+        // goes on past the window's edge.
         let (x, y) = f
             .inputs
             .axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
         let cursor = [x, y];
-        // The interface takes a press in the frame's Update, after this system (#253): the hold that press began is not the
-        // game's input, so the mode never sees `DragSelect` down for it (the exe's GUI context), and a drag begun under it
-        // ends.
+        // The interface takes a press in the frame's Update, after this system (#253): the hold that press began is not
+        // the game's input, so the mode never sees `DragSelect` down for it (the exe's GUI context), and a drag begun
+        // under it ends.
         if f.gui.took_press(f.buttons.select) {
             drag.interface_hold = true;
         }
-        // The drag is held while `DragSelect` (input 48, 0x30) or `InclusiveDragSelect` (49, 0x31) is down (0x00712450, to
-        // 0x007124D9).
+        // The drag is held while `DragSelect` (input 48, 0x30) or `InclusiveDragSelect` (49, 0x31) is down (0x00712450,
+        // to 0x007124D9).
         let mut held = f.inputs.is_down(paragon_core::input::tables::NumberedInput::DragSelect)
             || f.inputs
                 .is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
@@ -1029,24 +1038,24 @@ pub(crate) fn drag_box(
         }
         held &= !drag.interface_hold;
         // The start is taken on the first frame the input is down with no start, with no press-edge test. The targeting
-        // contexts bind no drag while an ability is aimed, and the interface's own press is not the game's input: neither
-        // begins a hold.
+        // contexts bind no drag while an ability is aimed, and the interface's own press is not the game's input:
+        // neither begins a hold.
         held &= drag.select.has_start() || (!f.gui.0 && !aimed);
         // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.
         let inclusive = f
             .inputs
             .is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
         let camera = f.cameras.iter().find(|(c, _)| c.is_active);
-        // The creature's origin projected to the window's whole physical pixel, as the exe's test takes it (0x007123B4, all
-        // ints); none behind the camera.
+        // The creature's origin projected to the window's whole physical pixel, as the exe's test takes it (0x007123B4,
+        // all ints); none behind the camera.
         let project = |m: u32| {
             let (camera, eye) = camera?;
             let (_, place) = f.creatures.get(f.objects.entity(m)?).ok()?;
             let p = camera.world_to_viewport(eye, place.translation()).ok()?;
             Some(f.pointer.pixel(p).as_ivec2().to_array())
         };
-        // The rule projects the members only while a drag is under way: each drawn object's projection is made then, before
-        // the rule runs over the whole world.
+        // The rule projects the members only while a drag is under way: each drawn object's projection is made then,
+        // before the rule runs over the whole world.
         let dragging = drag.select.dragging();
         let projected: std::collections::HashMap<u32, [i32; 2]> = if dragging {
             f.creatures
@@ -1103,8 +1112,8 @@ mod tests {
     use super::*;
     use crate::vector::ToCore;
 
-    /// `GUISystem::GUISystem` 0x00524240 makes the selection box with 0xFF, 0xCC, 0, 0xFF (0x005243CD-0x005243DF): the drag
-    /// box's outline is an opaque gold, and is hidden until a drag.
+    /// `GUISystem::GUISystem` 0x00524240 makes the selection box with 0xFF, 0xCC, 0, 0xFF (0x005243CD-0x005243DF): the
+    /// drag box's outline is an opaque gold, and is hidden until a drag.
     #[test]
     fn gui_system_0x00524240_makes_the_selection_box_opaque_gold() {
         use bevy::ecs::system::RunSystemOnce;
@@ -1147,7 +1156,8 @@ mod tests {
     use paragon_core::world::World;
     use paragon_core::world::state::object::ObjectType;
 
-    /// A 10 by 10 grid with one blocked cell (kind 9), a free spot, the blocked cell's spot, and a mover's probe of half 0.35.
+    /// A 10 by 10 grid with one blocked cell (kind 9), a free spot, the blocked cell's spot, and a mover's probe of
+    /// half 0.35.
     fn can_move_to_fixture() -> (
         paragon_core::ai::pathfinding::grid::WalkGrid,
         [f32; 3],
@@ -1335,10 +1345,10 @@ mod tests {
         assert!((top(0.85, 2.0) - 2.34).abs() < 1e-4);
     }
 
-    /// `CCCreature::CreateCoarseSelectionActor` (0x006A1730): MakeCapsuleBody's first float is the appearance's PerSpace
-    /// (+0x60, 0x006A1803): the capsule's radius is PerSpace, whatever the height. Its second float is GetHeight(0),
-    /// the appearance's Height (+0x64, 0x006A1A6B): the cylinder between the hemispheres' centres is Height long,
-    /// upright.
+    /// `CCCreature::CreateCoarseSelectionActor` (0x006A1730): MakeCapsuleBody's first float is the appearance's
+    /// PerSpace (+0x60, 0x006A1803): the capsule's radius is PerSpace, whatever the height. Its second float is
+    /// GetHeight(0), the appearance's Height (+0x64, 0x006A1A6B): the cylinder between the hemispheres' centres is
+    /// Height long, upright.
     #[test]
     fn create_coarse_selection_actor_0x006a1730_the_radius_is_per_space_and_the_cylinder_the_height() {
         for (ps, h) in [(0.35, 1.75), (0.85, 2.0), (0.5, 0.5)] {
@@ -1412,8 +1422,8 @@ mod tests {
         assert!((met[1].1 - 9.8).abs() < 1e-3);
     }
 
-    /// Once made it is posed by UpdateCoarseSelectionActor (0x006A6FF0 at 0x006A19C3), not left where MakeCapsuleBody put
-    /// it: it stands over the creature's feet wherever they are, its bottom 1.8 PS below them for 2 PS > H.
+    /// Once made it is posed by UpdateCoarseSelectionActor (0x006A6FF0 at 0x006A19C3), not left where MakeCapsuleBody
+    /// put it: it stands over the creature's feet wherever they are, its bottom 1.8 PS below them for 2 PS > H.
     #[test]
     fn create_coarse_selection_actor_0x006a1730_it_is_posed_over_the_feet() {
         let feet = Vec3::new(3.0, 2.0, -4.0);

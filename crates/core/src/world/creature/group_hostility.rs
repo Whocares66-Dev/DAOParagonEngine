@@ -1,7 +1,7 @@
-//! `GroupHostility`: which groups are hostile to which, and its save. The exe keeps a table of rows sorted by group, each
-//! row a group and the sorted list of the groups it is hostile to (`HostilityRow`, its +0 the group and +4 the list):
-//! a pair is filed in the row of its higher group, the groups compared unsigned, so a negative group, the -1 an object is
-//! made with, is above every other.
+//! `GroupHostility`: which groups are hostile to which, and its save. The exe keeps a table of rows sorted by group,
+//! each row a group and the sorted list of the groups it is hostile to (`HostilityRow`, its +0 the group and +4 the
+//! list): a pair is filed in the row of its higher group, the groups compared unsigned, so a negative group, the -1 an
+//! object is made with, is above every other.
 
 use crate::world::World;
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,8 +11,8 @@ const GROUP_PC: u32 = 0;
 const GROUP_HOSTILE: u32 = 1;
 const GROUP_FRIENDLY: u32 = 2;
 
-/// The group table (`AIMaster`'s `GroupHostility`, its rows at +0): each row by its group, the rows and each row's list in
-/// ascending order of the groups as unsigned (`FindOrCreateHostilityRow` 0x0064BF00 files a row by a binary search,
+/// The group table (`AIMaster`'s `GroupHostility`, its rows at +0): each row by its group, the rows and each row's list
+/// in ascending order of the groups as unsigned (`FindOrCreateHostilityRow` 0x0064BF00 files a row by a binary search,
 /// `HostilityRow::AddHostileGroup` 0x0064BC00 a group by its place in the sorted list, a group held already left).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupHostility {
@@ -22,10 +22,10 @@ pub struct GroupHostility {
 impl Default for GroupHostility {
     /// The table as a new game holds it once module_core's MODULE_LOAD has run: the constructor's row of group 0, empty
     /// (`GroupHostility::GroupHostility` 0x0064BDE0), and the two pairs the script sets through
-    /// `ForScript_SetGroupHostility` (0x0064C060), GROUP_HOSTILE hostile to the player's group and to GROUP_FRIENDLY, each in
-    /// GROUP_HOSTILE's or GROUP_FRIENDLY's row. The world is made with it, so a world no module script has run in (a test's)
-    /// answers as a new game; the script's own sets then find the pairs held and change nothing, and a save's load replaces
-    /// the whole table.
+    /// `ForScript_SetGroupHostility` (0x0064C060), GROUP_HOSTILE hostile to the player's group and to GROUP_FRIENDLY,
+    /// each in GROUP_HOSTILE's or GROUP_FRIENDLY's row. The world is made with it, so a world no module script has run
+    /// in (a test's) answers as a new game; the script's own sets then find the pairs held and change nothing, and a
+    /// save's load replaces the whole table.
     fn default() -> Self {
         let mut table = Self {
             rows: BTreeMap::from([(GROUP_PC, BTreeSet::new())]),
@@ -45,11 +45,12 @@ impl GroupHostility {
         a != b && self.rows.get(&a.max(b)).is_some_and(|row| row.contains(&a.min(b)))
     }
 
-    /// `GroupHostility::ForScript_SetGroupHostility` (0x0064C060): nothing for a group with itself, nor where `value` is the
-    /// hostility held (the raw int against GetGroupHostility's 0 or 1, 0x0064C085); else the higher group's row, made where
-    /// there is none (`FindOrCreateHostilityRow` 0x0064BF00), takes the lower for a value of 1 (`AddHostileGroup` 0x0064BC00)
-    /// and lets it go for any other (`RemoveHostileGroup` 0x0064BB10), the row kept however empty. True where it went past
-    /// those tests, as the exe then refreshes perception for the two groups (`RefreshPerceptionForGroupChange` 0x0064B750).
+    /// `GroupHostility::ForScript_SetGroupHostility` (0x0064C060): nothing for a group with itself, nor where `value`
+    /// is the hostility held (the raw int against GetGroupHostility's 0 or 1, 0x0064C085); else the higher group's row,
+    /// made where there is none (`FindOrCreateHostilityRow` 0x0064BF00), takes the lower for a value of 1
+    /// (`AddHostileGroup` 0x0064BC00) and lets it go for any other (`RemoveHostileGroup` 0x0064BB10), the row kept
+    /// however empty. True where it went past those tests, as the exe then refreshes perception for the two groups
+    /// (`RefreshPerceptionForGroupChange` 0x0064B750).
     fn set(&mut self, a: u32, b: u32, value: i32) -> bool {
         if a == b || i32::from(self.hostile(a, b)) == value {
             return false;
@@ -76,10 +77,10 @@ impl World {
         self.hostility.set(a as u32, b as u32, value)
     }
 
-    /// The table as the save keeps it (SavegameGroupList, `GroupHostility::SaveHostility`, its template `Save` 0x0064C260):
-    /// every row in the table's order, each written whole by `HostilityRow::Save` (0x0064B690: the group as 0x4043, every
-    /// group of its list as the list 0x4044, an empty row too), here in the model the writers lay over their format. A row
-    /// a load gave a group not below its own keeps it and writes it.
+    /// The table as the save keeps it (SavegameGroupList, `GroupHostility::SaveHostility`, its template `Save`
+    /// 0x0064C260): every row in the table's order, each written whole by `HostilityRow::Save` (0x0064B690: the group
+    /// as 0x4043, every group of its list as the list 0x4044, an empty row too), here in the model the writers lay over
+    /// their format. A row a load gave a group not below its own keeps it and writes it.
     pub fn saved_hostility_rows(&self) -> Vec<(i32, Vec<i32>)> {
         self.hostility
             .rows
@@ -88,12 +89,12 @@ impl World {
             .collect()
     }
 
-    /// The table a save keeps made again (`GroupHostility::Load` 0x0064C310): every row let go (`ClearHostility` 0x0064BE80,
-    /// group 0's too), then a row for each saved one, its group raw from 0x4043 and each element of the list 0x4044 added by
-    /// `HostilityRow::AddHostileGroup` (0x0064BC00, from `HostilityRow::Load` 0x0064BD20), sorted and once, whatever its
-    /// group: a row holding nothing is kept, and one listing a group not below its own keeps that group, which no
-    /// hostility test asks of it. The exe pushes each row at the end (0x0064C3AA), in the save's order, which its writer
-    /// made ascending; two saved rows of one group are one row here.
+    /// The table a save keeps made again (`GroupHostility::Load` 0x0064C310): every row let go (`ClearHostility`
+    /// 0x0064BE80, group 0's too), then a row for each saved one, its group raw from 0x4043 and each element of the
+    /// list 0x4044 added by `HostilityRow::AddHostileGroup` (0x0064BC00, from `HostilityRow::Load` 0x0064BD20), sorted
+    /// and once, whatever its group: a row holding nothing is kept, and one listing a group not below its own keeps
+    /// that group, which no hostility test asks of it. The exe pushes each row at the end (0x0064C3AA), in the save's
+    /// order, which its writer made ascending; two saved rows of one group are one row here.
     pub fn restore_hostility(&mut self, rows: &[(i32, Vec<i32>)]) {
         self.hostility.rows.clear();
         for (group, listed) in rows {

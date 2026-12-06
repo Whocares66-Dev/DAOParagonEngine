@@ -703,8 +703,8 @@ mod sys {
         pub cheat_used: u8,
         pub map_zoom: f32,
         pub map_legend: u8,
-        // The add-ins and the id pools (dl_sv_add_in, dl_sv_id_pool), which the reader gave and the writer does not take
-        // (it keeps the original's): null here.
+        // The add-ins and the id pools (dl_sv_add_in, dl_sv_id_pool), which the reader gave and the writer does not
+        // take (it keeps the original's): null here.
         pub add_ins: *const c_void,
         pub add_in_count: u32,
         pub id_pools: *const c_void,
@@ -920,8 +920,8 @@ pub struct SavedItem {
     /// ItemPropertyVFXID (1018): the visual effect each property put on its holder, parallel to `properties`.
     #[serde(default)]
     pub property_vfx: Vec<i32>,
-    /// The on-hit property whose visual is shown (SavegameItemCurrentVFXPropertyID 16233 and ...Power 16234), none where the
-    /// save lacks them.
+    /// The on-hit property whose visual is shown (SavegameItemCurrentVFXPropertyID 16233 and ...Power 16234), none
+    /// where the save lacks them.
     #[serde(default)]
     pub current_vfx: Option<i32>,
     #[serde(default)]
@@ -939,7 +939,8 @@ pub struct Stat {
     pub modifier: f32,
     /// A depletable's current value (health, mana, stamina).
     pub current: Option<f32>,
-    /// A depletable's regeneration properties out of combat and in it (SavegameStatRegen 16304, SavegameStatComRegen 16303).
+    /// A depletable's regeneration properties out of combat and in it (SavegameStatRegen 16304, SavegameStatComRegen
+    /// 16303).
     #[serde(default)]
     pub regen: Option<i32>,
     #[serde(default)]
@@ -948,8 +949,8 @@ pub struct Stat {
 
 /// A quickbar slot (`CQS1`): its ability, the item it is used from (by tag and template, empty for none), its slot
 /// (`SavegameQuickslotNumber`, the bar's map key; none for a slot without one, which the load 0x0062C3D0 keys by its
-/// index in its list, DAOLib #248; the game's writer 0x0062B1E0 always writes one) and its bar (0 to 4: the list it was in, SavegameQuickslots and
-/// SavegameQuickslots1 to 4; the load 0x0062C3D0).
+/// index in its list, DAOLib #248; the game's writer 0x0062B1E0 always writes one) and its bar (0 to 4: the list it was
+/// in, SavegameQuickslots and SavegameQuickslots1 to 4; the load 0x0062C3D0).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Quickslot {
     pub ability: i32,
@@ -1043,7 +1044,8 @@ pub struct SavedCreature {
     pub pool_name: String,
     /// A pool member's availability byte (0x405F, the pool object's +0x1C): none where the save has none.
     pub pool_available: Option<bool>,
-    /// False where the save has no stats list for it (core's `stats` none: the template's Combatant flag is set, the writer saves combatants' stats only): the template's stats stay. Not "never active".
+    /// False where the save has no stats list for it (core's `stats` none: the template's Combatant flag is set, the
+    /// writer saves combatants' stats only): the template's stats stay. Not "never active".
     pub has_stats: bool,
     pub spells: Vec<i32>,
     pub talents: Vec<i32>,
@@ -1051,27 +1053,27 @@ pub struct SavedCreature {
     pub modal_abilities: Vec<i32>,
     pub stats: Vec<Stat>,
     pub heroic_stats: Vec<Stat>,
-    /// SavegameHeroicPartyStatList (16352): the party-wide properties (ids 2000 and up), one shared set kept in the hero's
-    /// record alone; `Stat::property` is the id less 2000.
+    /// SavegameHeroicPartyStatList (16352): the party-wide properties (ids 2000 and up), one shared set kept in the
+    /// hero's record alone; `Stat::property` is the id less 2000.
     #[serde(default)]
     pub heroic_party_stats: Vec<Stat>,
     pub quickslots: Vec<Quickslot>,
-    /// Whether it has the quick bars (a `CPS1`: the party's per-member data), the bar shown (SavegameCurentQbar) and the
-    /// bar's lock (SavegameLockQbar).
+    /// Whether it has the quick bars (a `CPS1`: the party's per-member data), the bar shown (SavegameCurentQbar) and
+    /// the bar's lock (SavegameLockQbar).
     #[serde(default)]
     pub has_quickbar: bool,
     #[serde(default)]
     pub current_quickbar: i32,
     #[serde(default)]
     pub quickbar_locked: bool,
-    /// Its auto level-up (SavegameAutoLevelUp 16329, party data +0x30, read as a signed byte by `LoadQuickbars` 0x0062C3D0):
-    /// 0 off, 1 on, 2 forced (the scripts' value for a follower who levels itself). A save of Paragon's older JSON kept a
-    /// bool, always false.
+    /// Its auto level-up (SavegameAutoLevelUp 16329, party data +0x30, read as a signed byte by `LoadQuickbars`
+    /// 0x0062C3D0): 0 off, 1 on, 2 forced (the scripts' value for a follower who levels itself). A save of Paragon's
+    /// older JSON kept a bool, always false.
     #[serde(deserialize_with = "state_or_bool")]
     pub auto_level_up: i32,
-    /// The hero's module history (the party creature's 16339 and 16340, writers `GetModuleListWithCurrent` 0x0062A3B0 and
-    /// `GetModuleOverrideListWithCurrent` 0x0062A560): ";"-ended names, "" where the creature has none. An imported hero
-    /// brings the modules it has played; a write adds the current one to the first.
+    /// The hero's module history (the party creature's 16339 and 16340, writers `GetModuleListWithCurrent` 0x0062A3B0
+    /// and `GetModuleOverrideListWithCurrent` 0x0062A560): ";"-ended names, "" where the creature has none. An imported
+    /// hero brings the modules it has played; a write adds the current one to the first.
     #[serde(default)]
     pub module_names: String,
     #[serde(default)]
@@ -1093,22 +1095,24 @@ pub struct SavedCreature {
     pub commands: Vec<SavedCommand>,
     #[serde(default)]
     pub current_command: Option<SavedCommand>,
-    /// The sub-actions of the command under way: none where the save has no action queue struct (a save of Paragon's own
-    /// does not keep them), a list, perhaps empty, where it has.
+    /// The sub-actions of the command under way: none where the save has no action queue struct (a save of Paragon's
+    /// own does not keep them), a list, perhaps empty, where it has.
     #[serde(default)]
     pub current_subactions: Option<Vec<SavedSubaction>>,
     /// Its tactics, where the save has a table (SavegameTacticsHasTable).
     #[serde(default)]
     pub tactics: Option<SavedTactics>,
-    /// The hero's portrait camera (SavegamePlayerPortrait*): none where the save has none, and for every other creature.
+    /// The hero's portrait camera (SavegamePlayerPortrait*): none where the save has none, and for every other
+    /// creature.
     #[serde(default)]
     pub portrait: Option<SavedPortrait>,
     /// SavegameObjectLoopingAnimation (16256, 0x3F80): the row its animation hands on to when saved (its next
     /// animation, +0x140, written by `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2), which
-    /// `CCObject::LoadFromStruct` (0x00698ED0) plays again: a creature saved sitting sits (#566). paragon-formats' reader
-    /// gives it for the hero, the pool and an area's creatures alike, Paragon's capture gives it from the creature's body,
-    /// and its write lays it over the file (paragon-data's `write_looping_animations`, #571: DAOLib's typed writer does not
-    /// carry it). None where the struct has no such field and in a record of Paragon's own model from before it was kept.
+    /// `CCObject::LoadFromStruct` (0x00698ED0) plays again: a creature saved sitting sits (#566). paragon-formats'
+    /// reader gives it for the hero, the pool and an area's creatures alike, Paragon's capture gives it from the
+    /// creature's body, and its write lays it over the file (paragon-data's `write_looping_animations`, #571: DAOLib's
+    /// typed writer does not carry it). None where the struct has no such field and in a record of Paragon's own model
+    /// from before it was kept.
     #[serde(default)]
     pub looping_animation: Option<u32>,
 }
@@ -1159,16 +1163,17 @@ pub struct SavedPlaceable {
     pub max_health: f32,
     pub event_script: String,
     pub items: Vec<SavedItem>,
-    /// MaxItems (16226), None where the record has none: `ListItemLocation::LoadItemList` (0x007CA990) reads it with the
-    /// current limit as the default and sets whatever it reads, 0 and below included (slot 0x54, no test at 0x007CA9C6).
+    /// MaxItems (16226), None where the record has none: `ListItemLocation::LoadItemList` (0x007CA990) reads it with
+    /// the current limit as the default and sets whatever it reads, 0 and below included (slot 0x54, no test at
+    /// 0x007CA9C6).
     pub max_items: Option<i32>,
     pub treasure_group: i32,
     pub rank: i32,
     pub team: i32,
     pub pick_lock: i32,
     pub trap_detected: bool,
-    /// SavegameObjectDCDetectCheck (16260, +0x644) and DCDisarmCheck (16261, +0x648): the trap's difficulties, kept where the
-    /// record has them.
+    /// SavegameObjectDCDetectCheck (16260, +0x644) and DCDisarmCheck (16261, +0x648): the trap's difficulties, kept
+    /// where the record has them.
     #[serde(default)]
     pub detect_check: Option<i32>,
     #[serde(default)]
@@ -1178,12 +1183,12 @@ pub struct SavedPlaceable {
     /// SavegamePlaceableLootableObject (16602, +0x664): a body bag's creature.
     #[serde(default)]
     pub lootable_object: Option<u32>,
-    /// SavegameObjectLootableCreatureAppearanceType (16257, +0x668): the appearance a body bag keeps of its creature, which
-    /// names its model once the corpse has decayed (0x0074CB30, 0x0074CB80).
+    /// SavegameObjectLootableCreatureAppearanceType (16257, +0x668): the appearance a body bag keeps of its creature,
+    /// which names its model once the corpse has decayed (0x0074CB30, 0x0074CB80).
     #[serde(default)]
     pub lootable_appearance: Option<u16>,
-    /// SavegameObjectInteractionRadius (16262, +0x3CC): how near a user comes to use it, the instance's or the template's
-    /// (`CCObject::LoadFromStruct` 0x00698ED0 reads it back where the record has it, 0x006993D5).
+    /// SavegameObjectInteractionRadius (16262, +0x3CC): how near a user comes to use it, the instance's or the
+    /// template's (`CCObject::LoadFromStruct` 0x00698ED0 reads it back where the record has it, 0x006993D5).
     #[serde(default)]
     pub interaction_radius: Option<f32>,
     pub effects: Vec<SavedEffect>,
@@ -1202,8 +1207,8 @@ pub struct SavedPlaceable {
 
 /// A struct of an original's save held with the file's bytes, so that a record can keep the struct it was read from
 /// between the save's read and the object's load: the place paragon-formats' GFF4 reader gives it back from
-/// (`gff4::File::struct_at`, its template's index and its offset in the bytes). paragon-data's `fields::with_saved_struct`
-/// reads it.
+/// (`gff4::File::struct_at`, its template's index and its offset in the bytes). paragon-data's
+/// `fields::with_saved_struct` reads it.
 #[derive(Clone)]
 pub struct SavedStruct {
     pub file: std::sync::Arc<[u8]>,
@@ -1235,10 +1240,10 @@ pub struct SavedTrigger {
     pub orientation: [f32; 4],
     pub active: bool,
     pub event_script: String,
-    /// The outline (SavegameAreaTriggerGeometry 16101, a list of vec3): each point less the trigger's `position`, as the
-    /// engine writes it (0x00799E10) and its load adds the position back (0x0079A7E0). A save of Paragon's from before its
-    /// lists were whole kept x and y of each point in one list, absolute, which is read as none: its load takes the file's
-    /// trigger (`overlay_area`).
+    /// The outline (SavegameAreaTriggerGeometry 16101, a list of vec3): each point less the trigger's `position`, as
+    /// the engine writes it (0x00799E10) and its load adds the position back (0x0079A7E0). A save of Paragon's from
+    /// before its lists were whole kept x and y of each point in one list, absolute, which is read as none: its load
+    /// takes the file's trigger (`overlay_area`).
     #[serde(deserialize_with = "points_or_older")]
     pub geometry: Vec<[f32; 3]>,
     pub vars: Vec<Var>,
@@ -1248,7 +1253,8 @@ pub struct SavedTrigger {
     pub current_command: Option<SavedCommand>,
     #[serde(default)]
     pub current_subactions: Option<Vec<SavedSubaction>>,
-    /// A reverb or sounds region's preset (TRAR, TRAV; SavegameAreaTriggerReverbPreset 16108): none for the other kinds.
+    /// A reverb or sounds region's preset (TRAR, TRAV; SavegameAreaTriggerReverbPreset 16108): none for the other
+    /// kinds.
     #[serde(default)]
     pub reverb: Option<String>,
     /// A sounds region's sound objects (TRAV; 16111), as the region holds them.
@@ -1258,8 +1264,8 @@ pub struct SavedTrigger {
     #[serde(default)]
     pub music: Option<SavedMusic>,
     /// SavegameAreaTriggerType (16112), the class the engine makes it by (`CCTrigger::Create` 0x0067A690): 0 a plain
-    /// trigger, 1 a transition, 2 a trap (each from its template), 3 a reverb region, 4 a reverb region with sounds, 5 a
-    /// music region. None in a save of Paragon's from before the kinds were kept.
+    /// trigger, 1 a transition, 2 a trap (each from its template), 3 a reverb region, 4 a reverb region with sounds, 5
+    /// a music region. None in a save of Paragon's from before the kinds were kept.
     #[serde(default)]
     pub trigger_type: Option<i32>,
 }
@@ -1274,8 +1280,8 @@ pub struct SavedMusic {
     pub exit_delay_s: f32,
 }
 
-/// A sound object (`SND1`, `CCSoundObject`) as its save holds it (0x007C2970 writes it, 0x007C2BE0 makes the object from
-/// it alone): the fields of an area's `SoundList` entry, placed, with its Active flag as it was left. A script's
+/// A sound object (`SND1`, `CCSoundObject`) as its save holds it (0x007C2970 writes it, 0x007C2BE0 makes the object
+/// from it alone): the fields of an area's `SoundList` entry, placed, with its Active flag as it was left. A script's
 /// `ActivateSoundByTag` changes that flag.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedSound {
@@ -1368,8 +1374,8 @@ pub struct SavedStore {
     pub max_items: Option<i32>,
 }
 
-/// A trigger's points as a save of Paragon's keeps them: a list of points, or the one list of absolute x and y an older one
-/// wrote (read as none; its load takes the file's trigger).
+/// A trigger's points as a save of Paragon's keeps them: a list of points, or the one list of absolute x and y an older
+/// one wrote (read as none; its load takes the file's trigger).
 fn points_or_older<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<[f32; 3]>, D::Error> {
     #[derive(serde::Deserialize)]
     #[serde(untagged)]
@@ -1416,32 +1422,34 @@ pub struct SavedArea {
     #[serde(default)]
     pub aoe_objects: Vec<SavedAoe>,
     pub sounds: usize,
-    /// Its sound objects (SavegameAreaSounds 16019) as the save holds them: `sounds` of them, or none in a save of Paragon's
-    /// from before they were kept (the area's own then).
+    /// Its sound objects (SavegameAreaSounds 16019) as the save holds them: `sounds` of them, or none in a save of
+    /// Paragon's from before they were kept (the area's own then).
     #[serde(default)]
     pub sound_objects: Vec<SavedSound>,
     /// Its stores (SavegameAreaStores 16017).
     #[serde(default, deserialize_with = "stores_or_count")]
     pub stores: Vec<SavedStore>,
-    /// SavegameAreaMap (16016): the explored grid, `W * H / 8 + 1` bytes, bit `y * W + x` (LSB first) of the cell in row y
-    /// and column x of the 6 m cells over the area's map rectangle (exe 0x007C9620, 0x007C9580).
+    /// SavegameAreaMap (16016): the explored grid, `W * H / 8 + 1` bytes, bit `y * W + x` (LSB first) of the cell in
+    /// row y and column x of the 6 m cells over the area's map rectangle (exe 0x007C9620, 0x007C9580).
     #[serde(default)]
     pub explored: Vec<u8>,
-    /// SavegameAreaMinImportance (AreaMinImportance, 16020): the creature filter the area was saved with (CCArea +0x23C), read by
-    /// the creature loader (0x00683820). None for a save of Paragon's from before this was kept: it keeps every creature it holds.
+    /// SavegameAreaMinImportance (AreaMinImportance, 16020): the creature filter the area was saved with (CCArea
+    /// +0x23C), read by the creature loader (0x00683820). None for a save of Paragon's from before this was kept: it
+    /// keeps every creature it holds.
     #[serde(default)]
     pub min_creature_importance: Option<i32>,
-    /// Whether the struct holds every list of the area, as an original save's does: the area's load then takes each list
-    /// from it and none from the .are (`CCArea::ReadFromSave` 0x006882C0; the creatures' importance aside). False in a save
-    /// of Paragon's from before its lists were whole (no sound objects, no reverb regions, the stores as a count).
+    /// Whether the struct holds every list of the area, as an original save's does: the area's load then takes each
+    /// list from it and none from the .are (`CCArea::ReadFromSave` 0x006882C0; the creatures' importance aside). False
+    /// in a save of Paragon's from before its lists were whole (no sound objects, no reverb regions, the stores as a
+    /// count).
     #[serde(default)]
     pub whole: bool,
 }
 
 impl SavedArea {
-    /// Whether the engine takes the struct (core's `Area::Used`): `CCArea::Load` 0x0068B1B0 reads its ObjectID (0x0068B341
-    /// `PUSH 0x17`, its default 0 from 0x0068B347) and at 0x0068B350 `CMP EAX,-0x1` / 0x0068B353 `JZ 0x0068b377` leaves the struct null for
-    /// -1, so every list is read from the .are alone.
+    /// Whether the engine takes the struct (core's `Area::Used`): `CCArea::Load` 0x0068B1B0 reads its ObjectID
+    /// (0x0068B341 `PUSH 0x17`, its default 0 from 0x0068B347) and at 0x0068B350 `CMP EAX,-0x1` / 0x0068B353 `JZ
+    /// 0x0068b377` leaves the struct null for -1, so every list is read from the .are alone.
     pub fn used(&self) -> bool {
         self.id != u32::MAX
     }
@@ -1475,21 +1483,22 @@ pub struct SavedParty {
     pub selected: u32,
     pub leader: u32,
     pub approval: Vec<(i32, i32)>,
-    /// Each approval record's description (APRV's Desc), a string reference, by follower id; a record without one is absent.
+    /// Each approval record's description (APRV's Desc), a string reference, by follower id; a record without one is
+    /// absent.
     #[serde(default)]
     pub approval_desc: Vec<(i32, u32)>,
-    /// The party picker's status, the scripts' PP_GUI_STATUS (PRTY field 16274: 0 no use, 1 read only, 2 use), which the HUD's
-    /// Change Party button reads; 2 where a save has none (the engine's default, DAOLib Savegame.h).
+    /// The party picker's status, the scripts' PP_GUI_STATUS (PRTY field 16274: 0 no use, 1 read only, 2 use), which
+    /// the HUD's Change Party button reads; 2 where a save has none (the engine's default, DAOLib Savegame.h).
     #[serde(default = "picker_default")]
     pub picker_gui_status: i32,
-    /// HoldPositions (16293) and RunInDriveMode (16294), None where the save lacks the field (`CCParty::Load` 0x00637D50
-    /// leaves the party's value then).
+    /// HoldPositions (16293) and RunInDriveMode (16294), None where the save lacks the field (`CCParty::Load`
+    /// 0x00637D50 leaves the party's value then).
     #[serde(default)]
     pub hold_positions: Option<bool>,
     #[serde(default)]
     pub run_in_drive_mode: Option<bool>,
-    /// The party's QuickbarLocked (16292) and AutoLevelDefault (16291), which `CCParty::Load` (0x00637D50) takes as true only
-    /// for the byte 1, and only where the field is present.
+    /// The party's QuickbarLocked (16292) and AutoLevelDefault (16291), which `CCParty::Load` (0x00637D50) takes as
+    /// true only for the byte 1, and only where the field is present.
     #[serde(default)]
     pub quickbar_locked: Option<bool>,
     #[serde(default)]
@@ -1497,27 +1506,27 @@ pub struct SavedParty {
     /// The backpack's sort (SavegamePartyBackpackSort 16299: 0 by type, 1 by name, 2 newest first), 0 where absent.
     #[serde(default)]
     pub backpack_sort: i32,
-    /// The quick bar's expansion (SavegameQbarExpansionValue 16310, the party's QuickbarExpandValue): the pixels its handle is
-    /// dragged past the 14 slots, 0 where absent.
+    /// The quick bar's expansion (SavegameQbarExpansionValue 16310, the party's QuickbarExpandValue): the pixels its
+    /// handle is dragged past the 14 slots, 0 where absent.
     #[serde(default)]
     pub quickbar_expand: f32,
     /// The stored items (SavegamePartyItemStorageList 16288, CCParty +0x434), by item id.
     #[serde(default)]
     pub stored_items: Vec<SavedStoredItem>,
-    /// The ids of the items newly acquired (SavegamePartyNewItemList 16290: the backpack's and the plot items' with item
-    /// +0x620 set, `CCParty::WriteToSave` 0x006343A0).
+    /// The ids of the items newly acquired (SavegamePartyNewItemList 16290: the backpack's and the plot items' with
+    /// item +0x620 set, `CCParty::WriteToSave` 0x006343A0).
     #[serde(default)]
     pub new_items: Vec<u32>,
     pub plots: Vec<SavedPlot>,
     pub seen_lines: Vec<u32>,
-    /// The journal's unread codex entries (SavegameJournalUnreadCodexList 16521, PLMR field 0x4089), as the plot manager
-    /// writes them (0x0075CE00): wide strings, kept as the save has them.
+    /// The journal's unread codex entries (SavegameJournalUnreadCodexList 16521, PLMR field 0x4089), as the plot
+    /// manager writes them (0x0075CE00): wide strings, kept as the save has them.
     #[serde(default)]
     pub unread_codex: Vec<String>,
 }
 
-/// An item the party took from a member or from its backpack (`StoreFollowerInventory`, `StorePartyInventory`) and where it
-/// goes back: a `PTIT` of 16288 (item 16284, owner 16285, slot 16286, weapon set 16287).
+/// An item the party took from a member or from its backpack (`StoreFollowerInventory`, `StorePartyInventory`) and
+/// where it goes back: a `PTIT` of 16288 (item 16284, owner 16285, slot 16286, weapon set 16287).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedStoredItem {
     pub item: u32,
@@ -1546,16 +1555,17 @@ pub struct SavedQuest {
     pub offer_id: Option<String>,
 }
 
-/// A world map's own saved state (`MAPO`, template 15): its tag, where the party is on it and the route being travelled.
+/// A world map's own saved state (`MAPO`, template 15): its tag, where the party is on it and the route being
+/// travelled.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedWorldMapMap {
     /// `SavegameWorldmapMapTag` (16784).
     pub tag: String,
-    /// `SavegameWorldmapMapPlayerLoc` (16785): the area string of the player's pin (the pin's +0x158, written by 0x007C639C),
-    /// which the loader matches to the first pin of that area (0x007C5D60); "" for none.
+    /// `SavegameWorldmapMapPlayerLoc` (16785): the area string of the player's pin (the pin's +0x158, written by
+    /// 0x007C639C), which the loader matches to the first pin of that area (0x007C5D60); "" for none.
     pub player: String,
-    /// `SavegameWorldmapMapTravelPathBefore` (16796) and `...After` (16797): the route's points before a random encounter and
-    /// after it (the map's +0xFC and +0x118), each point's x and y (16794, 16795).
+    /// `SavegameWorldmapMapTravelPathBefore` (16796) and `...After` (16797): the route's points before a random
+    /// encounter and after it (the map's +0xFC and +0x118), each point's x and y (16794, 16795).
     pub before: Vec<(f32, f32)>,
     pub after: Vec<(f32, f32)>,
 }
@@ -1579,8 +1589,8 @@ pub struct SavedJournalGroup {
 pub struct SavedCampaign {
     pub id: u32,
     pub resource: String,
-    /// SavegameCreatureTimeBeforeDecay (16499): the global time a corpse stays, in ms (core: 60000 where the save lacks it); none in
-    /// Paragon's own saves, which keep none.
+    /// SavegameCreatureTimeBeforeDecay (16499): the global time a corpse stays, in ms (core: 60000 where the save lacks
+    /// it); none in Paragon's own saves, which keep none.
     #[serde(default)]
     pub creature_time_before_decay: Option<i32>,
     /// The module's variables.
@@ -1595,8 +1605,8 @@ pub struct SavedCampaign {
     pub groups: Vec<(i32, Vec<i32>)>,
     pub journal_active: Vec<SavedQuest>,
     pub journal_completed: Vec<SavedQuest>,
-    /// The journal's third list (Journal +0x44, `SavegameJournalOrphans` 16522, 0x408A): parts `AddEntry` filed before their
-    /// quest was in the journal. None in Paragon's saves from before it was kept.
+    /// The journal's third list (Journal +0x44, `SavegameJournalOrphans` 16522, 0x408A): parts `AddEntry` filed before
+    /// their quest was in the journal. None in Paragon's saves from before it was kept.
     #[serde(default)]
     pub journal_bare: Vec<SavedQuest>,
     /// The plot actions (id, state, count, updated).
@@ -1608,8 +1618,8 @@ pub struct SavedCampaign {
     pub plot_actions_set: Option<i32>,
     /// The world map's primary map, and where the party is on it.
     pub world_map: String,
-    /// The world map's secondary map (`SavegameWorldmapSecondaryMap` 16782, read into `WorldMap` +0x78 by 0x00701250): the
-    /// one the map's toggle swaps to, "" for none (and in a Paragon save from before it was kept).
+    /// The world map's secondary map (`SavegameWorldmapSecondaryMap` 16782, read into `WorldMap` +0x78 by 0x00701250):
+    /// the one the map's toggle swaps to, "" for none (and in a Paragon save from before it was kept).
     #[serde(default)]
     pub world_map_secondary: String,
     /// The world map's GUI status (0 no use, 1 read only, 2 use) and each pin's state by map tag and pin tag (the map
@@ -1618,51 +1628,52 @@ pub struct SavedCampaign {
     pub world_map_gui: i32,
     #[serde(default)]
     pub world_map_pins: Vec<(String, String, i32)>,
-    /// The pins whose "activated once" flag is set (field 16792, the engine's pin +0x1B8: DAOLib dev/script_commands/arrays.md,
-    /// "A journey as the engine runs it"), by map tag and pin tag. `None` in a save of Paragon's older JSON, which kept no flag:
-    /// the world takes a pin that is not "not active" as having been active.
+    /// The pins whose "activated once" flag is set (field 16792, the engine's pin +0x1B8: DAOLib
+    /// dev/script_commands/arrays.md, "A journey as the engine runs it"), by map tag and pin tag. `None` in a save of
+    /// Paragon's older JSON, which kept no flag: the world takes a pin that is not "not active" as having been active.
     #[serde(default)]
     pub world_map_activated: Option<Vec<(String, String)>>,
-    /// Each map's player pin and route (`MapObject`'s saver 0x007C61B0 and loader 0x007C7DD0: fields 16784, 16785, 16796,
-    /// 16797). Empty in a save of Paragon's older JSON, which kept none.
+    /// Each map's player pin and route (`MapObject`'s saver 0x007C61B0 and loader 0x007C7DD0: fields 16784, 16785,
+    /// 16796, 16797). Empty in a save of Paragon's older JSON, which kept none.
     #[serde(default)]
     pub world_map_maps: Vec<SavedWorldMapMap>,
-    /// The pins saved with their flash on (field 16789, 0x4195 == 1; `MapLocation::LoadFromSave` 0x007F7090), by map tag and pin
-    /// tag. Empty in a save of Paragon's older JSON, which kept none.
+    /// The pins saved with their flash on (field 16789, 0x4195 == 1; `MapLocation::LoadFromSave` 0x007F7090), by map
+    /// tag and pin tag. Empty in a save of Paragon's older JSON, which kept none.
     #[serde(default)]
     pub world_map_flashing: Vec<(String, String)>,
-    /// The pins saved with a name of non-empty text (field 16798, 0x419E), by map tag and pin tag, with its string reference.
+    /// The pins saved with a name of non-empty text (field 16798, 0x419E), by map tag and pin tag, with its string
+    /// reference.
     #[serde(default)]
     pub world_map_pin_names: Vec<(String, String, u32)>,
-    /// The pins saved with a non-zero `LastState` (field 16793, 0x4199, the pin's +0x98: read by `MapLocation::LoadFromSave`
-    /// 0x007F7090 at 0x007F7198, written by `MapLocation::SaveToStruct` 0x007F6B60 at 0x007F6BF7), by map tag and pin tag,
-    /// with the value. Empty in a save of Paragon's older JSON, which kept none.
+    /// The pins saved with a non-zero `LastState` (field 16793, 0x4199, the pin's +0x98: read by
+    /// `MapLocation::LoadFromSave` 0x007F7090 at 0x007F7198, written by `MapLocation::SaveToStruct` 0x007F6B60 at
+    /// 0x007F6BF7), by map tag and pin tag, with the value. Empty in a save of Paragon's older JSON, which kept none.
     #[serde(default)]
     pub world_map_pin_last_states: Vec<(String, String, i32)>,
     /// The last pin clicked (`SavegameWorldmapLastPinClicked` 16791, read into `WorldMap` +0xB8 by 0x00701250).
     #[serde(default)]
     pub world_map_last_pin: u32,
-    /// The journal's plot destinations (SavegameJournalPlotDestinationList 16513): each object tag the map points to, and
-    /// the GUIDs of the plots naming it (16514, 16515).
+    /// The journal's plot destinations (SavegameJournalPlotDestinationList 16513): each object tag the map points to,
+    /// and the GUIDs of the plots naming it (16514, 16515).
     #[serde(default)]
     pub plot_destinations: Vec<(String, Vec<String>)>,
-    /// The journal's PlotGroups (the GROU list, SavegameJournalGroupList 16525), each added on a load by `Journal::AddPlotGroup`
-    /// (0x006F7290, 0x006F73B0).
+    /// The journal's PlotGroups (the GROU list, SavegameJournalGroupList 16525), each added on a load by
+    /// `Journal::AddPlotGroup` (0x006F7290, 0x006F73B0).
     #[serde(default)]
     pub journal_groups: Vec<SavedJournalGroup>,
-    /// The journal's conversations, the newest first (SavegameJournalConversationList 16516): each its lines in the order
-    /// said, as [speaker's name strref (0 for the player's), line strref, reply (1 for the player's)] (16518 to 16520;
-    /// `Journal::AddConversationLine` 0x006F25E0, `AddPlayerConversationLine` 0x006F26B0). The "story so far" the
-    /// journal's screen shows.
+    /// The journal's conversations, the newest first (SavegameJournalConversationList 16516): each its lines in the
+    /// order said, as [speaker's name strref (0 for the player's), line strref, reply (1 for the player's)] (16518 to
+    /// 16520; `Journal::AddConversationLine` 0x006F25E0, `AddPlayerConversationLine` 0x006F26B0). The "story so far"
+    /// the journal's screen shows.
     #[serde(default)]
     pub journal_conversations: Vec<Vec<[u32; 3]>>,
-    /// The journal's active (marked) quest (SavegameJournal's own SavegameJournalResRef, 16510): its plot's resref, or ""
-    /// for none (DAOLib dev/SAVES.md).
+    /// The journal's active (marked) quest (SavegameJournal's own SavegameJournalResRef, 16510): its plot's resref, or
+    /// "" for none (DAOLib dev/SAVES.md).
     #[serde(default)]
     pub journal_marked: String,
-    /// The journal's story text (SavegameJournalStoryText 16511, 0x407F; Journal+0x1A4, `Journal::WriteToSave` 0x006ED770 and
-    /// `ReadFromSave` 0x006F7290): its string id, none where the save has none (core's kNoStrref) or is a Paragon save from before
-    /// it was kept.
+    /// The journal's story text (SavegameJournalStoryText 16511, 0x407F; Journal+0x1A4, `Journal::WriteToSave`
+    /// 0x006ED770 and `ReadFromSave` 0x006F7290): its string id, none where the save has none (core's kNoStrref) or is
+    /// a Paragon save from before it was kept.
     #[serde(default)]
     pub journal_story_text: Option<u32>,
     /// The barks the ambient dialogue manager had under way (`SavegameAmbientDialog*` 16530, 0x4093 to 0x4096;
@@ -1697,8 +1708,8 @@ pub struct Meta {
     /// leaves the file's.
     #[serde(default)]
     pub story: String,
-    /// The modules the save was made in (16809, "single player;") and their overrides (16810, "SP;"), which the hero import
-    /// lists a hero by (`SaveLoadProxy::RefreshHeroes` 0x006CFB60); a write leaves the file's.
+    /// The modules the save was made in (16809, "single player;") and their overrides (16810, "SP;"), which the hero
+    /// import lists a hero by (`SaveLoadProxy::RefreshHeroes` 0x006CFB60); a write leaves the file's.
     #[serde(default)]
     pub modules: String,
     #[serde(default)]
@@ -1715,30 +1726,31 @@ pub struct Save {
     pub campaign: SavedCampaign,
     pub hero: SavedCreature,
     pub party: SavedParty,
-    /// Whether the file had a PartyList (16003), which `GetPartyListStruct` (0x00642F60) answers no struct without: the hero
-    /// import refuses such a save (`CreateHeroFromChargen` 0x0069DF70). A save of Paragon's own always has one.
+    /// Whether the file had a PartyList (16003), which `GetPartyListStruct` (0x00642F60) answers no struct without: the
+    /// hero import refuses such a save (`CreateHeroFromChargen` 0x0069DF70). A save of Paragon's own always has one.
     #[serde(default = "has_party_by_default")]
     pub has_party: bool,
     /// The seconds played (SavegamePlayerTimePlayed).
     pub seconds_played: i32,
-    /// The build that wrote the save (SavegameVersion's BuildNumber 16770) and its SaveVersionInternal (16771), which a load
-    /// checks (`SaveGame::IsSupportedVersion` 0x00645510: [`Save::supported`]); 0 for a save of Paragon's own.
+    /// The build that wrote the save (SavegameVersion's BuildNumber 16770) and its SaveVersionInternal (16771), which a
+    /// load checks (`SaveGame::IsSupportedVersion` 0x00645510: [`Save::supported`]); 0 for a save of Paragon's own.
     pub build: i32,
     #[serde(default)]
     pub save_version: i32,
     /// Whether a cheat was used (SavegameVersion's SavegameCheatUsed 16007 = 0x3E87): `SetCheatUsedFlag` (0x00643570)
-    /// sets it on the game's save and nothing clears it, so a game loaded from a save that has it goes on having it. A save
-    /// written before the field existed has none (the default), as an old save of the original does.
+    /// sets it on the game's save and nothing clears it, so a game loaded from a save that has it goes on having it. A
+    /// save written before the field existed has none (the default), as an old save of the original does.
     #[serde(default)]
     pub cheat_used: bool,
-    /// The player's area-map zoom and legend (PLYR's SavegamePlayerMapZoom 16295 and MapLegend 16296, `CCPlayer` +0x64 and
-    /// +0x74). A save written before they were kept has a new party's, 1.0 and false (`CreateParty` 0x0069D200), which is
-    /// what the engine's load leaves where the fields are not there (0x0069DC53).
+    /// The player's area-map zoom and legend (PLYR's SavegamePlayerMapZoom 16295 and MapLegend 16296, `CCPlayer` +0x64
+    /// and +0x74). A save written before they were kept has a new party's, 1.0 and false (`CreateParty` 0x0069D200),
+    /// which is what the engine's load leaves where the fields are not there (0x0069DC53).
     #[serde(default = "new_party_map_zoom")]
     pub map_zoom: f32,
     #[serde(default)]
     pub map_legend: bool,
-    /// The add-ins the save was made with (SavegameAddIns 16006), read from an original's file; Paragon's own keep none.
+    /// The add-ins the save was made with (SavegameAddIns 16006), read from an original's file; Paragon's own keep
+    /// none.
     #[serde(default)]
     pub add_ins: Vec<SavedAddIn>,
     /// The tags of the areas the save keeps.
@@ -1750,9 +1762,9 @@ pub struct Save {
     /// The last id of the world database's group 0 (SavegameWorldDBLastID): where the game numbered the
     /// objects it made, so the next is one more.
     pub last_object_id: u32,
-    /// Every id pool the save holds (SavegameWorldDatabase 16500, a WDBE each): the pool's number and its last id, in file
-    /// order. Read from an original's file; a Paragon save from before they were kept has none, and its `last_object_id`
-    /// stands for pool 0.
+    /// Every id pool the save holds (SavegameWorldDatabase 16500, a WDBE each): the pool's number and its last id, in
+    /// file order. Read from an original's file; a Paragon save from before they were kept has none, and its
+    /// `last_object_id` stands for pool 0.
     #[serde(default)]
     pub id_pools: Vec<(u32, u32)>,
     /// The AI master's queue: the events still to come, by the world timer.
@@ -1810,17 +1822,17 @@ impl Save {
         }
     }
 
-    /// Whether the engine's load takes the save (`SaveGame::Read` 0x00645650 asks `SaveGame::IsSupportedVersion` 0x00645510,
-    /// DAOLib dev/SAVES.md, "What a load refuses"): its SaveVersionInternal at 0 or more and its BuildNumber at 8183 or
-    /// more (the byte at 0xC347A8 that would waive the build's test is never set).
+    /// Whether the engine's load takes the save (`SaveGame::Read` 0x00645650 asks `SaveGame::IsSupportedVersion`
+    /// 0x00645510, DAOLib dev/SAVES.md, "What a load refuses"): its SaveVersionInternal at 0 or more and its
+    /// BuildNumber at 8183 or more (the byte at 0xC347A8 that would waive the build's test is never set).
     pub fn supported(&self) -> bool {
         const FIRST_BUILD: i32 = 8183;
         self.save_version >= 0 && self.build >= FIRST_BUILD
     }
 
-    /// The area the save keeps under a tag (the case not minded, as `CSAreaList::FindArea` 0x006FA910 finds it); none if
-    /// it keeps none, or keeps one whose ObjectID is -1, which the engine ignores whole (`CCArea::Load` 0x0068B1B0 passes
-    /// no struct then, and the area is built from its .are alone).
+    /// The area the save keeps under a tag (the case not minded, as `CSAreaList::FindArea` 0x006FA910 finds it); none
+    /// if it keeps none, or keeps one whose ObjectID is -1, which the engine ignores whole (`CCArea::Load` 0x0068B1B0
+    /// passes no struct then, and the area is built from its .are alone).
     pub fn area(&self, tag: &str) -> Option<SavedArea> {
         self.areas
             .iter()
@@ -1836,9 +1848,10 @@ pub fn slot_folder(characters: &Path, character: &str, slot: &str) -> std::path:
     characters.join(character).join("Saves").join(slot)
 }
 
-/// The `.das` of a slot's folder (its name is the save's, `savegame` for an autosave), as `SaveGame::FindSave` (0x00645E00)
-/// takes it: `FindFiles` (0x00645EEC) lists the `*.das` entries sorted by `DirectoryEntry::operator<` (name without regard
-/// to case, then size, then time), and the front alone is tested: none where it is a folder or empty.
+/// The `.das` of a slot's folder (its name is the save's, `savegame` for an autosave), as `SaveGame::FindSave`
+/// (0x00645E00) takes it: `FindFiles` (0x00645EEC) lists the `*.das` entries sorted by `DirectoryEntry::operator<`
+/// (name without regard to case, then size, then time), and the front alone is tested: none where it is a folder or
+/// empty.
 pub fn slot_file(folder: &Path) -> Option<std::path::PathBuf> {
     let mut entries: Vec<_> = std::fs::read_dir(folder)
         .ok()?
@@ -1859,7 +1872,8 @@ pub fn slot_file(folder: &Path) -> Option<std::path::PathBuf> {
     (m.is_file() && m.len() > 0).then_some(path)
 }
 
-/// The folder the profile keeps its characters in, `Characters` of [`crate::profile_folder`]; none where it does not exist.
+/// The folder the profile keeps its characters in, `Characters` of [`crate::profile_folder`]; none where it does not
+/// exist.
 pub fn characters_dir() -> Option<std::path::PathBuf> {
     crate::profile_folder()
         .map(|r| r.join("Characters"))
@@ -1868,8 +1882,8 @@ pub fn characters_dir() -> Option<std::path::PathBuf> {
 
 /// The `.das` of a saved game named `<character>/<slot>` (`Hero/Slot_4`, `Hero/AutoSave_1`) in the profile.
 ///
-/// A name with `own:` before it (`own:Hero/Slot_4`) is one of Paragon's own saves, in [`own_characters_dir`]; any other is
-/// the profile's.
+/// A name with `own:` before it (`own:Hero/Slot_4`) is one of Paragon's own saves, in [`own_characters_dir`]; any other
+/// is the profile's.
 pub fn find_save(name: &str) -> Option<std::path::PathBuf> {
     let (own, name) = match name.strip_prefix("own:") {
         Some(rest) => (true, rest),
@@ -1930,8 +1944,8 @@ mod quest_tests {
 mod area_tests {
     use super::SavedArea;
 
-    /// `CCArea::Load` (0x0068B1B0) leaves the area's struct only for an ObjectID of -1; core now reads an absent ObjectID as 0
-    /// (the engine's default, 0x0068B347), so such a struct is taken.
+    /// `CCArea::Load` (0x0068B1B0) leaves the area's struct only for an ObjectID of -1; core now reads an absent
+    /// ObjectID as 0 (the engine's default, 0x0068B347), so such a struct is taken.
     #[test]
     fn a_saved_area_is_taken_unless_its_id_is_minus_one() {
         let area = |id| SavedArea {

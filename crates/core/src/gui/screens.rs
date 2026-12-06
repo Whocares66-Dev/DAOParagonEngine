@@ -1,12 +1,12 @@
 //! Which of the game's scenes are up, as the GUI system holds them, and the system's small messages over the tree.
 //!
-//! A scene is up when its own show has run and no close or hide since (`GUIScene` +0xBC): the full-screen scenes by their
-//! stack ([`super::full_screen`]); the HUD's seven by the last mode change and the interface key; the conversation's, the
-//! death screen's, the loading and saving screens' and the book's by the state that showed them ([`Tree::screen_open`]).
-//! [`Tree::scenes_up`] lists every scene up by its id, which the scripts are told of as each comes up
-//! ([`super::system::gui_opened`], EVENT_TYPE_GUI_OPENED from `ShowScene` 0x0060AEB0). The rest of this file is the
-//! system's messages that are not the stack's: an attribute a movie sets, the book's and the drag's messages, the save
-//! screen's hero, the credits and the pregame mode's enter.
+//! A scene is up when its own show has run and no close or hide since (`GUIScene` +0xBC): the full-screen scenes by
+//! their stack ([`super::full_screen`]); the HUD's seven by the last mode change and the interface key; the
+//! conversation's, the death screen's, the loading and saving screens' and the book's by the state that showed them
+//! ([`Tree::screen_open`]). [`Tree::scenes_up`] lists every scene up by its id, which the scripts are told of as each
+//! comes up ([`super::system::gui_opened`], EVENT_TYPE_GUI_OPENED from `ShowScene` 0x0060AEB0). The rest of this file
+//! is the system's messages that are not the stack's: an attribute a movie sets, the book's and the drag's messages,
+//! the save screen's hero, the credits and the pregame mode's enter.
 
 use super::full_screen::Screen;
 use super::mode_effects::{CreditEntry, return_to_start_menu_credits_name};
@@ -47,10 +47,10 @@ pub fn is_hud_movie(movie: &str) -> bool {
 
 /// Whether a movie's scene is hidden and kept rather than closed when it goes down (`HideScene` 0x006066F0, the scene's
 /// hide-keep 0x00A55990): the HUD's seven (`HideHud` 0x00606D50; `CloseHud` 0x00606CF0 closes them instead,
-/// [`crate::gui::views::hud_closed_on_mode`]), the slideshow (0x00610880 and its hide), and the tooltips, which are up the
-/// whole run (shown by `CClientExoApp::Initialize` 0x005DB7F0 at 0x005DC150, closed only by `ShutdownGame` 0x005D7180). Not the conversation's: its show closes
-/// the old movie first (`GUIConversation::OnShow` 0x00733840 calls `GUISystem::CloseScreen("conversation")`), so each
-/// show is a fresh movie.
+/// [`crate::gui::views::hud_closed_on_mode`]), the slideshow (0x00610880 and its hide), and the tooltips, which are up
+/// the whole run (shown by `CClientExoApp::Initialize` 0x005DB7F0 at 0x005DC150, closed only by `ShutdownGame`
+/// 0x005D7180). Not the conversation's: its show closes the old movie first (`GUIConversation::OnShow` 0x00733840 calls
+/// `GUISystem::CloseScreen("conversation")`), so each show is a fresh movie.
 pub fn hidden_not_closed(movie: &str) -> bool {
     is_hud_movie(movie) || movie_of_any(&[scenes::SLIDESHOW, scenes::TOOLTIPS], movie)
 }
@@ -62,8 +62,8 @@ fn movie_of_any(ids: &[i32], movie: &str) -> bool {
 
 impl Tree {
     /// `HandleMessage_ToggleMainInterfaceMessage` (0x00606720): the byte +0x1F8 (the interface is shown; 1 from the
-    /// constructor, 0x00613CD6) picks the call, 0 `ShowHud` and 1 `HideHud`, and is then flipped. The byte is kept as its
-    /// opposite, `interface_hidden`.
+    /// constructor, 0x00613CD6) picks the call, 0 `ShowHud` and 1 `HideHud`, and is then flipped. The byte is kept as
+    /// its opposite, `interface_hidden`.
     pub fn toggle_main_interface(&mut self) -> HudCall {
         let call = if self.interface_hidden {
             HudCall::Show
@@ -74,8 +74,8 @@ impl Tree {
         call
     }
 
-    /// Whether a movie's scene is up: a full-screen scene while it is shown (the inventory's also for the loot panel), the
-    /// others by the state that shows them, and a movie that is no scene's always.
+    /// Whether a movie's scene is up: a full-screen scene while it is shown (the inventory's also for the loot panel),
+    /// the others by the state that shows them, and a movie that is no scene's always.
     pub fn screen_open(&self, name: &str) -> bool {
         let tree = self;
         if tree.interface_hidden && is_hud_movie(name) {
@@ -93,21 +93,23 @@ impl Tree {
             }
             // GameModeDead's scene, up while the mode lasts.
             "deathscreen" => game && tree.game_mode == GameMode::Dead,
-            // Scenes 0x3C and 0x3B, each its own movie (BookBack under the book's pages by its layer, BookFront over them).
+            // Scenes 0x3C and 0x3B, each its own movie (BookBack under the book's pages by its layer, BookFront over
+            // them).
             "bookfront" => tree.bookback.front_up,
             "bookback" => tree.bookback.back_up,
             // After the start-up movies.
             "startmenu2" => tree.front_end == START_MENU && !tree.movie_playing,
             "chargen" => tree.front_end == CREATION,
-            // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5).
-            // A script's cutscene shows the Conversation scene, not the Cutscene one (0x05, cutscene.gfx): GameModeCutscene's
-            // enter calls the GUI's slot 0x88 (0x00692BE7), `ShowScene(4)` (0x00610860), and its leave slot 0x8C,
-            // `CloseConversation` (0x00610870, `CloseScene(4)`). The movie's subtitle is the cut's line.
+            // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4,
+            // GM_CUTSCENE 5). A script's cutscene shows the Conversation scene, not the Cutscene one (0x05,
+            // cutscene.gfx): GameModeCutscene's enter calls the GUI's slot 0x88 (0x00692BE7), `ShowScene(4)`
+            // (0x00610860), and its leave slot 0x8C, `CloseConversation` (0x00610870, `CloseScene(4)`). The movie's
+            // subtitle is the cut's line.
             "conversation" => {
                 tree.game_mode.is_dialog_or_cutscene() && !tree.conversation.as_ref().is_some_and(|c| c.slideshow)
             }
-            // BeginSlideshow's conversation shows the Slideshow scene (0x30) in its place (dialogue mode's enter 0x006913E0:
-            // the force byte +0x20D takes GUI slot 0x90, 0x00610880 = ShowScene(0x30)).
+            // BeginSlideshow's conversation shows the Slideshow scene (0x30) in its place (dialogue mode's enter
+            // 0x006913E0: the force byte +0x20D takes GUI slot 0x90, 0x00610880 = ShowScene(0x30)).
             "slideshow" => {
                 tree.game_mode == GameMode::Dialog && tree.conversation.as_ref().is_some_and(|c| c.slideshow)
             }
@@ -116,10 +118,10 @@ impl Tree {
             "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
             // The Saving scene, from the save's mode's enter until its movie's outro has ended.
             "savescreen" => tree.saving_up,
-            // The HUD's scenes as the last mode change left them ([`crate::gui::views::hud_on_mode`]), and in GM_DEAD not at
-            // all (the running game's scene list in the mode: Tooltips, PopupLayer and DeathScreen alone). The alerts are
-            // not shown in a conversation, and in explore and combat a training mode under way hides them (the mode
-            // change's HUD: the tutorial control's +0x88 != 0, then `HideScene(0x2C)`).
+            // The HUD's scenes as the last mode change left them ([`crate::gui::views::hud_on_mode`]), and in GM_DEAD
+            // not at all (the running game's scene list in the mode: Tooltips, PopupLayer and DeathScreen alone). The
+            // alerts are not shown in a conversation, and in explore and combat a training mode under way hides them
+            // (the mode change's HUD: the tutorial control's +0x88 != 0, then `HideScene(0x2C)`).
             "notifications" => {
                 game && tree.game_mode != GameMode::Dead
                     && tree.hud == Hud::Up
@@ -127,8 +129,8 @@ impl Tree {
             }
             "quickbar" | "portraits" | "minimap" | "navbar" => game && tree.hud != Hud::Down,
             "armycontrol" => tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
-            // `CloseHud` (0x00606CF0) closes the floaty layer with the rest of the seven in every mode but explore, combat,
-            // the GUI, creation, loading and the party picker's.
+            // `CloseHud` (0x00606CF0) closes the floaty layer with the rest of the seven in every mode but explore,
+            // combat, the GUI, creation, loading and the party picker's.
             "floatylayer" => tree.game_mode != GameMode::Dead && tree.hud == Hud::Up,
             // The popup layer's scene is shown for the whole run (`CClientExoApp::Initialize` 0x005DB7F0,
             // [`Tree::client_initialize_scenes`]) and again by a box where a pop closed it (0x0060BB60), whatever the
@@ -142,10 +144,10 @@ impl Tree {
         }
     }
 
-    /// Every scene up by its id (script.ldf's `GUI_*`), each with whether it is the inventory as a container's view: what
-    /// `ShowScene` (0x0060AEB0) raises EVENT_TYPE_GUI_OPENED for as each comes up, with a module loaded (so not at the start
-    /// menu, whose pregame mode unloads the module, 0x0064CB9F). The popup layer is not counted, nor the tooltips (both shown
-    /// for the whole run by `CClientExoApp::Initialize` 0x005DB7F0, with no module loaded).
+    /// Every scene up by its id (script.ldf's `GUI_*`), each with whether it is the inventory as a container's view:
+    /// what `ShowScene` (0x0060AEB0) raises EVENT_TYPE_GUI_OPENED for as each comes up, with a module loaded (so not at
+    /// the start menu, whose pregame mode unloads the module, 0x0064CB9F). The popup layer is not counted, nor the
+    /// tooltips (both shown for the whole run by `CClientExoApp::Initialize` 0x005DB7F0, with no module loaded).
     pub fn scenes_up(&self) -> Vec<(i32, bool)> {
         if self.front_end == START_MENU {
             return Vec::new();
@@ -163,24 +165,27 @@ impl Tree {
     }
 
     /// `GuiFSCommand::SetValue` 0x0051BD40: the path up to the first space, the rest the value (with no space both the
-    /// whole argument; [`super::gui::gui_fs_command_set_value`](crate::gui::system::gui_fs_command_set_value)), set on the attribute (nothing for a path the tree lacks);
-    /// nothing is answered. What a player's or party's attribute needs of the world is the message returned.
+    /// whole argument; [`super::gui::gui_fs_command_set_value`](crate::gui::system::gui_fs_command_set_value)), set on
+    /// the attribute (nothing for a path the tree lacks); nothing is answered. What a player's or party's attribute
+    /// needs of the world is the message returned.
     pub fn set_value(&mut self, args: &str) -> Option<String> {
         let (path, value) = super::system::gui_fs_command_set_value(args);
         self.set_attribute(path, value)
     }
 
-    /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0: the UTF-8 argument, to its first NUL, cut as `SetValue` cuts it and the
-    /// value decoded to 16-bit units ([`super::gui::gui_fs_command_set_value_unicode`](crate::gui::system::gui_fs_command_set_value_unicode)), set on the attribute as
-    /// [`Self::set_value`] sets it (slot +0x28, 0x0051F872; nothing for a path the tree lacks); nothing is answered.
+    /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0: the UTF-8 argument, to its first NUL, cut as `SetValue` cuts it and
+    /// the value decoded to 16-bit units
+    /// ([`super::gui::gui_fs_command_set_value_unicode`](crate::gui::system::gui_fs_command_set_value_unicode)), set on
+    /// the attribute as [`Self::set_value`] sets it (slot +0x28, 0x0051F872; nothing for a path the tree lacks);
+    /// nothing is answered.
     pub fn set_value_unicode(&mut self, args: &str) -> Option<String> {
         let (path, value) = super::system::gui_fs_command_set_value_unicode(args);
         self.set_attribute(path, &value)
     }
 
-    /// The attribute the path names set from the value (the slot +0x28 that `SetValue` 0x0051BD40 calls at 0x0051BDED and
-    /// `SetValueUnicode` 0x0051F6E0 at 0x0051F872). What a player's or party's attribute needs of the world is the message
-    /// returned.
+    /// The attribute the path names set from the value (the slot +0x28 that `SetValue` 0x0051BD40 calls at 0x0051BDED
+    /// and `SetValueUnicode` 0x0051F6E0 at 0x0051F872). What a player's or party's attribute needs of the world is the
+    /// message returned.
     pub fn set_attribute(&mut self, path: &str, value: &str) -> Option<String> {
         let tree = self;
         // A number attribute takes NaN (a layout not yet made) as 0.
@@ -196,8 +201,8 @@ impl Tree {
             return Some(format!("{path} {value}"));
         }
         if matches!(path, "Party.QuickbarLocked" | "Party.QuickbarExpandValue") {
-            // The party's attributes (CCParty +0x94 and +0xB4, saved as 16292 and 16310), set in the world by the message
-            // and read back through the tree.
+            // The party's attributes (CCParty +0x94 and +0xB4, saved as 16292 and 16310), set in the world by the
+            // message and read back through the tree.
             if path == "Party.QuickbarLocked" {
                 tree.quickbar_locked = matches!(value, "true" | "1");
             } else {
@@ -224,15 +229,15 @@ impl Tree {
     }
 
     /// The book's messages, which bookback.gfx and bookfront.gfx send: `GUIBookback.ShowBookContents` (0x00716A40: the
-    /// pages may show), `ShowBookFront` (0x007170C0), `HideBookFront` (0x00717100) and `HideBookBack` (0x00717120, at the
-    /// end of the book's outro). True where it was one of them. `travel_state` is the world map's travel state, which the
-    /// front's show reads.
+    /// pages may show), `ShowBookFront` (0x007170C0), `HideBookFront` (0x00717100) and `HideBookBack` (0x00717120, at
+    /// the end of the book's outro). True where it was one of them. `travel_state` is the world map's travel state,
+    /// which the front's show reads.
     ///
-    /// `GUI::GUIBookback::RegisterHandler_ShowBookContentsMessage` (0x007172A0) is this routing for its message: the class
-    /// `ShowBookContentsMessage` (its name, `GetName` 0x00716C90) is registered to GUIBookback's `HandleMessage`
+    /// `GUI::GUIBookback::RegisterHandler_ShowBookContentsMessage` (0x007172A0) is this routing for its message: the
+    /// class `ShowBookContentsMessage` (its name, `GetName` 0x00716C90) is registered to GUIBookback's `HandleMessage`
     /// (0x00716A40). `RegisterHandler_ShowBookFrontMessage` (0x00717320) is the same for `ShowBookFrontMessage`
-    /// (0x007170C0, [`crate::gui::views::BookBack::show_book_front`]), `RegisterHandler_HideBookFrontMessage` (0x007173A0) for
-    /// `HideBookFrontMessage` (0x00717100, [`crate::gui::views::BookBack::hide_book_front`]) and
+    /// (0x007170C0, [`crate::gui::views::BookBack::show_book_front`]), `RegisterHandler_HideBookFrontMessage`
+    /// (0x007173A0) for `HideBookFrontMessage` (0x00717100, [`crate::gui::views::BookBack::hide_book_front`]) and
     /// `RegisterHandler_HideBookBackMessage` (0x00717420) for `HideBookBackMessage` (0x00717120,
     /// [`crate::gui::views::BookBack::hide_book_back`]).
     pub fn book_message(&mut self, message: &str, travel_state: u8) -> bool {
@@ -251,17 +256,18 @@ impl Tree {
         true
     }
 
-    /// The book's show and hide on `GUIBookback`'s switches: going away, or going up on a back not shown, it starts with
-    /// its contents hidden (`SetShowBookBack(false)` 0x0060B1CD, OnShow 0x007169D0, Close 0x00717090), until its frame 2 asks for them
-    /// ([`Self::book_message`]). The world map serving as the loading screen (`GameModeLoading::UseWorldMapAsScreen`
-    /// 0x006C60D5) turns the black backing on, its close (0x0072EF61) off. `was_up` and `was_map` are the book's and the
-    /// world map's state at the last call, kept by the caller.
+    /// The book's show and hide on `GUIBookback`'s switches: going away, or going up on a back not shown, it starts
+    /// with its contents hidden (`SetShowBookBack(false)` 0x0060B1CD, OnShow 0x007169D0, Close 0x00717090), until its
+    /// frame 2 asks for them ([`Self::book_message`]). The world map serving as the loading screen
+    /// (`GameModeLoading::UseWorldMapAsScreen` 0x006C60D5) turns the black backing on, its close (0x0072EF61) off.
+    /// `was_up` and `was_map` are the book's and the world map's state at the last call, kept by the caller.
     pub fn book_scene(&mut self, was_up: &mut bool, was_map: &mut bool) {
         let t = self;
         let up = t.book_up();
         if up != *was_up {
             *was_up = up;
-            // `SetShowBookBack` (0x0060B1A0): the book's scenes shown with the screen, its contents hidden when it goes.
+            // `SetShowBookBack` (0x0060B1A0): the book's scenes shown with the screen, its contents hidden when it
+            // goes.
             if up {
                 // OnShow (0x007169D0) hides the contents only on a back not yet shown (+0xBC, JNZ 0x007169DA);
                 // `SetShowBookBack(true)` itself leaves them (JNZ 0x0060B1BC).
@@ -284,9 +290,9 @@ impl Tree {
     }
 
     /// The external drag's messages, as `DragonAgeGUISystem` registers them: `StartDraggingMessage` to its handler
-    /// 0x0060F3D0 (`RegisterHandler_StartDraggingMessage` 0x0060F9A0) and `StopDraggingMessage` to 0x0060F5E0. `GUI.Dragging`
-    /// is set or cleared; the movies' side (Tooltips told, the front movie recorded and told) is the host's, where the
-    /// pointer is. True where the message was one of them.
+    /// 0x0060F3D0 (`RegisterHandler_StartDraggingMessage` 0x0060F9A0) and `StopDraggingMessage` to 0x0060F5E0.
+    /// `GUI.Dragging` is set or cleared; the movies' side (Tooltips told, the front movie recorded and told) is the
+    /// host's, where the pointer is. True where the message was one of them.
     pub fn drag_message(&mut self, message: &str) -> bool {
         let mut words = message.split_whitespace();
         match words.next() {
@@ -309,13 +315,13 @@ impl Tree {
         }
     }
 
-    /// `SaveLoad.SelectHero <n>` (`SaveLoadProxy::HandleMessage_SelectHeroMessage` 0x006D1790): the hero the save screen lists
-    /// the saves of, an index of 0 or more inside the hero list (0x006D179D, 0x006D17C6) with a hero there (0x006D17E9) taken
-    /// (its name and save folder, one value here: the ledger's note on 0x006D1817). The engine delivers a movie's `SendMessage`
-    /// synchronously (0x0051B5E0 → `Messages::Send` 0x004D20C0; DAOLib dev/GUI.md), and saveload's `ConfirmHero` plays the
-    /// Load scene straight after its send, whose `PlayerName_mc` reads `SaveLoad.CurrentHero` as it is made (SaveLoad.as).
-    /// The caller lists the saves again at once, for any index, a bad one included (`RefreshSaves` called unconditionally,
-    /// 0x006D1838). An index past the list is left.
+    /// `SaveLoad.SelectHero <n>` (`SaveLoadProxy::HandleMessage_SelectHeroMessage` 0x006D1790): the hero the save
+    /// screen lists the saves of, an index of 0 or more inside the hero list (0x006D179D, 0x006D17C6) with a hero there
+    /// (0x006D17E9) taken (its name and save folder, one value here: the ledger's note on 0x006D1817). The engine
+    /// delivers a movie's `SendMessage` synchronously (0x0051B5E0 → `Messages::Send` 0x004D20C0; DAOLib dev/GUI.md),
+    /// and saveload's `ConfirmHero` plays the Load scene straight after its send, whose `PlayerName_mc` reads
+    /// `SaveLoad.CurrentHero` as it is made (SaveLoad.as). The caller lists the saves again at once, for any index, a
+    /// bad one included (`RefreshSaves` called unconditionally, 0x006D1838). An index past the list is left.
     pub fn hero_selected(&mut self, message: &str) {
         if let Some(h) = message
             .strip_prefix("SaveLoad.SelectHero ")
@@ -323,16 +329,17 @@ impl Tree {
             .and_then(|i| self.saves.heroes.get(i))
         {
             self.saves.hero = h.folder.clone();
-            // CurrentHero takes the entry's Name with it, over a name `ChooseHero` (0x006CBF10) gave it from the party's
-            // hero (0x006CC016).
+            // CurrentHero takes the entry's Name with it, over a name `ChooseHero` (0x006CBF10) gave it from the
+            // party's hero (0x006CC016).
             self.saves.hero_name = None;
         }
     }
 
     /// `SaveLoadProxy::HandleMessage_SelectHeroMessage` (0x006D1790): the hero at the message's index is chosen
-    /// ([`Tree::hero_selected`]), then the saves are listed again (`RefreshSaves` 0x006D1160, called at 0x006D1838 whatever
-    /// the index), `refresh_saves` being the caller's listing from the install. The hero list is not made again (no
-    /// `RefreshHeroes` 0x006CFB60) and the mode is not touched. The message is handled (`MOV AL, 1` at 0x006D183E).
+    /// ([`Tree::hero_selected`]), then the saves are listed again (`RefreshSaves` 0x006D1160, called at 0x006D1838
+    /// whatever the index), `refresh_saves` being the caller's listing from the install. The hero list is not made
+    /// again (no `RefreshHeroes` 0x006CFB60) and the mode is not touched. The message is handled (`MOV AL, 1` at
+    /// 0x006D183E).
     pub fn handle_message_select_hero_message(&mut self, message: &str, refresh_saves: impl FnOnce(&mut Self)) -> bool {
         self.hero_selected(message);
         refresh_saves(self);
@@ -340,10 +347,11 @@ impl Tree {
     }
 
     /// `SaveLoadProxy::HandleMessage_RefreshHeroesMessage` (0x006D0890): the hero list made again, every character's
-    /// (`RefreshHeroes(0)` 0x006CFB60, the `PUSH 0` at 0x006D0890: no narrowing for the import), `heroes` being the caller's
-    /// making of it from the install. `RefreshHeroes` empties the list first (`ClearHeroList` 0x006CE9D0, the list at +0x150
-    /// alone), so the list is `heroes` and nothing of the one before; the hero chosen, the mode and the saves' list stay as
-    /// they were (no `RefreshSaves` 0x006D1160). The message is handled (`MOV AL, 1` at 0x006D0897).
+    /// (`RefreshHeroes(0)` 0x006CFB60, the `PUSH 0` at 0x006D0890: no narrowing for the import), `heroes` being the
+    /// caller's making of it from the install. `RefreshHeroes` empties the list first (`ClearHeroList` 0x006CE9D0, the
+    /// list at +0x150 alone), so the list is `heroes` and nothing of the one before; the hero chosen, the mode and the
+    /// saves' list stay as they were (no `RefreshSaves` 0x006D1160). The message is handled (`MOV AL, 1` at
+    /// 0x006D0897).
     ///
     /// Left: the `RET 0x4` (0x006D0899) pops the message's pointer, which the handler never reads; here the message is
     /// matched by its name before the call.
@@ -352,22 +360,22 @@ impl Tree {
         true
     }
 
-    /// The save screen's description as the movie wrote it (`SaveLoad.SaveName`, the proxy's +0x10C): the name a manual save
-    /// is begun with.
+    /// The save screen's description as the movie wrote it (`SaveLoad.SaveName`, the proxy's +0x10C): the name a manual
+    /// save is begun with.
     pub const SAVE_NAME: &str = "SaveLoad.SaveName";
 
     /// `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60) once its save is begun
-    /// ([`crate::save::ask::ask_for_save`] gave the slot, `BeginSave` 0x005D7FC0 called at 0x006D1E0C):
-    /// the description (+0x10C, [`Tree::SAVE_NAME`]) set to the empty string (slot 0x54 at 0x006D1E1D), then
-    /// `SetMode(0)` (0x006D1A50, the CALL at 0x006D1E23: the mode 0 and the saves cleared). A kind other than 0 also empties
-    /// the description before the save (0x006D1DEC), which is why only a manual save is begun with one.
+    /// ([`crate::save::ask::ask_for_save`] gave the slot, `BeginSave` 0x005D7FC0 called at 0x006D1E0C): the description
+    /// (+0x10C, [`Tree::SAVE_NAME`]) set to the empty string (slot 0x54 at 0x006D1E1D), then `SetMode(0)` (0x006D1A50,
+    /// the CALL at 0x006D1E23: the mode 0 and the saves cleared). A kind other than 0 also empties the description
+    /// before the save (0x006D1DEC), which is why only a manual save is begun with one.
     pub fn save_game_begun(&mut self) {
         self.written.insert(Self::SAVE_NAME.to_owned(), String::new());
         self.saves.set_mode(crate::gui::panels::saves::MODE_NONE, None, |_| {});
     }
 
-    /// The start menu's Credits: `GameModePregame.RefreshCreditEntries` makes the list (0x0064D7A0, `entries` its making),
-    /// `GameModePregame.ShowCredits <n>` shows entry n (0x0064D050). True where it was one.
+    /// The start menu's Credits: `GameModePregame.RefreshCreditEntries` makes the list (0x0064D7A0, `entries` its
+    /// making), `GameModePregame.ShowCredits <n>` shows entry n (0x0064D050). True where it was one.
     pub fn credit_message(&mut self, message: &str, entries: impl FnOnce() -> Vec<CreditEntry>) -> bool {
         if message == "GameModePregame.RefreshCreditEntries" {
             self.credit_entries = entries();
@@ -393,29 +401,31 @@ impl Tree {
         true
     }
 
-    /// `GameModePregame::Enter` (0x0064CB50) on the tree, the start menu shown: the scene the pregame data holds (+0x84) is
-    /// pushed when it is not -1 (`CMP -1` at 0x0064CCCF, `ShowAndPushScene` 0x00610CE0 at 0x0064CCD7), and taken, so the menu
-    /// shown again pushes nothing. The data's scene is the credits' (62) or -1 and no other: `ReturnToStartMenu` (0x005DD310,
-    /// [`crate::world::World::return_to_start_menu`]) and a failed load ([`crate::world::World::fail_load`]) are all that make the data, and a
-    /// tree no enter was filed on holds 0, which is none too. The credits are shown with the file `ReturnToStartMenu` names
-    /// (0x005DD403 to 0x005DD4CF, [`return_to_start_menu_credits_name`] over the module's name it kept,
-    /// `pregame_credits_module`, the options' `language` and the resource manager's `has_resource`): the base game's `dao`
-    /// unless the module has its own. Answers the
-    /// theme the enter sets, [`PREGAME_THEME`] (`SetTheme` 0x005BB510 with false at 0x0064CC91), for the host's music.
+    /// `GameModePregame::Enter` (0x0064CB50) on the tree, the start menu shown: the scene the pregame data holds
+    /// (+0x84) is pushed when it is not -1 (`CMP -1` at 0x0064CCCF, `ShowAndPushScene` 0x00610CE0 at 0x0064CCD7), and
+    /// taken, so the menu shown again pushes nothing. The data's scene is the credits' (62) or -1 and no other:
+    /// `ReturnToStartMenu` (0x005DD310, [`crate::world::World::return_to_start_menu`]) and a failed load
+    /// ([`crate::world::World::fail_load`]) are all that make the data, and a tree no enter was filed on holds 0, which
+    /// is none too. The credits are shown with the file `ReturnToStartMenu` names (0x005DD403 to 0x005DD4CF,
+    /// [`return_to_start_menu_credits_name`] over the module's name it kept, `pregame_credits_module`, the options'
+    /// `language` and the resource manager's `has_resource`): the base game's `dao` unless the module has its own.
+    /// Answers the theme the enter sets, [`PREGAME_THEME`] (`SetTheme` 0x005BB510 with false at 0x0064CC91), for the
+    /// host's music.
     ///
-    /// The rest of the enter is where its state is: the base enter, the box of the data (+0x88, `ShowPopup` at 0x0064CCC4)
-    /// and the cleared requests in `World::switch_taken`; the input group in [`crate::input::contexts::mode_group`];
-    /// `ResetForPregame` (0x006D0720 at 0x0064CC20) in [`crate::gui::views::SaveView::reset_for_pregame`]; `[Movies] FirstRun`
-    /// cleared and saved (0x0064CCE2) in the options' `end_first_run`; the start menu's
-    /// scene shown (the GUI system's slot 0x78, `ShowStartMenu` 0x00610820, at 0x0064CC0F) is the tree's `front_end` 0.
+    /// The rest of the enter is where its state is: the base enter, the box of the data (+0x88, `ShowPopup` at
+    /// 0x0064CCC4) and the cleared requests in `World::switch_taken`; the input group in
+    /// [`crate::input::contexts::mode_group`]; `ResetForPregame` (0x006D0720 at 0x0064CC20) in
+    /// [`crate::gui::views::SaveView::reset_for_pregame`]; `[Movies] FirstRun` cleared and saved (0x0064CCE2) in the
+    /// options' `end_first_run`; the start menu's scene shown (the GUI system's slot 0x78, `ShowStartMenu` 0x00610820,
+    /// at 0x0064CC0F) is the tree's `front_end` 0.
     ///
-    /// Left: the module's unload (`UnloadModule` 0x005D6A50 at 0x0064CB9F), the host's start over, which makes the script
-    /// world again from the install's files; `ShowStartMenuContents` cleared (the bool at +0x8C, slot 0x54 with 0 at
-    /// 0x0064CB88), which `GameModePregame::Update` (0x0064CD20) sets again once the core rim files are loaded: nothing
-    /// loads under Paragon's menu, so the tree answers it 1 at once; the movie player stopped (`g_graphics` slot 0xC0, its
-    /// slot 0x18 at 0x0064CC3C): `GameModeMovie::Finish` (0x006DC040) stops it before the menu's mode is asked for, and the
-    /// host's menu waits on `movie_playing`; and the player's slot 0x30 with 1 (0x0064CC57; 0 at the leave, 0x0064CFAD),
-    /// a flag of the exe's movie player that Paragon's video has not.
+    /// Left: the module's unload (`UnloadModule` 0x005D6A50 at 0x0064CB9F), the host's start over, which makes the
+    /// script world again from the install's files; `ShowStartMenuContents` cleared (the bool at +0x8C, slot 0x54 with
+    /// 0 at 0x0064CB88), which `GameModePregame::Update` (0x0064CD20) sets again once the core rim files are loaded:
+    /// nothing loads under Paragon's menu, so the tree answers it 1 at once; the movie player stopped (`g_graphics`
+    /// slot 0xC0, its slot 0x18 at 0x0064CC3C): `GameModeMovie::Finish` (0x006DC040) stops it before the menu's mode is
+    /// asked for, and the host's menu waits on `movie_playing`; and the player's slot 0x30 with 1 (0x0064CC57; 0 at the
+    /// leave, 0x0064CFAD), a flag of the exe's movie player that Paragon's video has not.
     pub fn game_mode_pregame_enter(&mut self, language: &str, has_resource: impl Fn(&str) -> bool) -> &'static str {
         let credits = Screen::Credits.id();
         let module = self.pregame_credits_module.take();
@@ -465,8 +475,8 @@ mod tests {
         t
     }
 
-    /// A book scene's close (the book bit, 8, tested at 0x00A5595E) calls `SetShowBookBack(false)` (GUI system slot 0x64
-    /// with 0, 0x00A55987): `GUI.ShowBookBack` reads 0 and the book's contents are hidden (0x0060B1D1).
+    /// A book scene's close (the book bit, 8, tested at 0x00A5595E) calls `SetShowBookBack(false)` (GUI system slot
+    /// 0x64 with 0, 0x00A55987): `GUI.ShowBookBack` reads 0 and the book's contents are hidden (0x0060B1D1).
     #[test]
     fn gui_scene_close_0x00a55910_of_a_book_scene_clears_show_book_back() {
         let mut t = book_tree();
@@ -482,8 +492,8 @@ mod tests {
     }
 
     /// `GameModePregame::Enter` (0x0064CB50) pushes the data's scene when it is not -1 (`CMP -1` at 0x0064CCCF,
-    /// `ShowAndPushScene` at 0x0064CCD7): `ReturnToStartMenu(TRUE)`'s scene, the credits', is up over the start menu with
-    /// the base game's credits file.
+    /// `ShowAndPushScene` at 0x0064CCD7): `ReturnToStartMenu(TRUE)`'s scene, the credits', is up over the start menu
+    /// with the base game's credits file.
     #[test]
     fn game_mode_pregame_enter_0x0064cb50_pushes_the_credits_the_data_holds() {
         let mut w = World::default();
@@ -502,8 +512,8 @@ mod tests {
         assert_eq!(t.credits_name, credits_file_name(BASE_CREDITS_ENTRY, "en-us"));
     }
 
-    /// `ReturnToStartMenu(TRUE)` (0x005DD310) with a module whose credits are a resource: the credits scene the pregame mode
-    /// pushes shows the module's file (0x005DD49C, written to the scene at 0x005DD4CF), not `dao`'s.
+    /// `ReturnToStartMenu(TRUE)` (0x005DD310) with a module whose credits are a resource: the credits scene the pregame
+    /// mode pushes shows the module's file (0x005DD49C, written to the scene at 0x005DD4CF), not `dao`'s.
     #[test]
     fn return_to_start_menu_0x005dd310_shows_the_modules_credits_where_it_has_them() {
         let mut w = World::default();
@@ -582,8 +592,8 @@ mod tests {
         assert!(t.full_screens.is_empty());
     }
 
-    /// `GameModePregame::Enter` (0x0064CB50) pushes the scene of the data the enter took (+0x84, 0x0064CCC9): the menu shown
-    /// again with no new request pushes nothing, and a new request with credits pushes them again.
+    /// `GameModePregame::Enter` (0x0064CB50) pushes the scene of the data the enter took (+0x84, 0x0064CCC9): the menu
+    /// shown again with no new request pushes nothing, and a new request with credits pushes them again.
     #[test]
     fn game_mode_pregame_enter_0x0064cb50_pushes_the_data_scene_once() {
         let credits = Screen::Credits.id();
@@ -626,7 +636,8 @@ mod tests {
         assert!(was_up);
     }
 
-    /// A fresh show sets ShowContents (+0xC0) to 0 (slot +0x54 with 0, 0x007169F2), whatever it held: the movie reads 0.
+    /// A fresh show sets ShowContents (+0xC0) to 0 (slot +0x54 with 0, 0x007169F2), whatever it held: the movie
+    /// reads 0.
     #[test]
     fn on_show_0x007169d0_hides_the_contents_on_a_fresh_show() {
         let mut t = book_tree();
@@ -664,8 +675,8 @@ mod tests {
         assert!(t.bookback.show_contents && t.bookback.back_up);
     }
 
-    /// `HideBookBack` (0x00717120) with no book screen up runs `GUIBookback::Close` (0x00717090): the back goes down and the
-    /// movie reads ShowContents 0; with the book up the message closes nothing.
+    /// `HideBookBack` (0x00717120) with no book screen up runs `GUIBookback::Close` (0x00717090): the back goes down
+    /// and the movie reads ShowContents 0; with the book up the message closes nothing.
     #[test]
     fn close_0x00717090_from_the_hide_book_back_message() {
         let mut t = book_tree();
@@ -699,8 +710,8 @@ mod tests {
         assert!(!t.bookback.back_up);
     }
 
-    /// `SetShowBookBack(false)` gives scene 0x3B `SetShowContents(false)` (0x0060B1D1): the contents go, while ShowBlack
-    /// and both book scenes stay as they were.
+    /// `SetShowBookBack(false)` gives scene 0x3B `SetShowContents(false)` (0x0060B1D1): the contents go, while
+    /// ShowBlack and both book scenes stay as they were.
     #[test]
     fn set_show_book_back_0x0060b1a0_false_hides_only_the_contents() {
         let mut t = book_tree();
@@ -723,8 +734,8 @@ mod tests {
         assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("0"));
     }
 
-    /// `SetShowBookBack(true)` jumps past SetShowContents (JNZ 0x0060B1BC), and the back's OnShow (0x007169D0) does nothing
-    /// on a back still shown: the book coming back up during its outro keeps the contents as they are.
+    /// `SetShowBookBack(true)` jumps past SetShowContents (JNZ 0x0060B1BC), and the back's OnShow (0x007169D0) does
+    /// nothing on a back still shown: the book coming back up during its outro keeps the contents as they are.
     #[test]
     fn set_show_book_back_0x0060b1a0_true_leaves_the_contents() {
         let mut t = book_tree();
@@ -753,9 +764,9 @@ mod tests {
         assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("1"));
     }
 
-    /// `GUIConversation::OnShow` (0x00733840) closes the conversation's movie (the GUI system's slot 0x48, CloseScreen, at
-    /// 0x0073385B, with the scene's filename +0x74) before the base show: the conversation is closed, not hidden and kept,
-    /// so each show is a fresh movie. The main interface's seven are hidden and kept.
+    /// `GUIConversation::OnShow` (0x00733840) closes the conversation's movie (the GUI system's slot 0x48, CloseScreen,
+    /// at 0x0073385B, with the scene's filename +0x74) before the base show: the conversation is closed, not hidden and
+    /// kept, so each show is a fresh movie. The main interface's seven are hidden and kept.
     #[test]
     fn the_conversation_is_closed_on_its_show_not_kept() {
         assert!(!hidden_not_closed("conversation"));
@@ -802,9 +813,10 @@ mod tests {
         }
     }
 
-    /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0 sets the attribute the path names (slot +0x28, 0x0051F872) from the value
-    /// decoded to 16-bit units (`DecodeString` 0x0090ED00 at 0x0051F811): the basic plane's characters reach the attribute
-    /// as they are, one beyond it as U+FFFD (0x0090ED27); with no space the attribute takes the whole argument.
+    /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0 sets the attribute the path names (slot +0x28, 0x0051F872) from the
+    /// value decoded to 16-bit units (`DecodeString` 0x0090ED00 at 0x0051F811): the basic plane's characters reach the
+    /// attribute as they are, one beyond it as U+FFFD (0x0090ED27); with no space the attribute takes the whole
+    /// argument.
     #[test]
     fn set_value_unicode_0x0051f6e0_sets_the_attribute_from_the_decoded_value() {
         let mut t = Tree::default();
@@ -831,8 +843,8 @@ mod tests {
         }
     }
 
-    /// SetValue and 0x0051F6E0 (`SetValueUnicode`) answer nothing and touch only the attribute named: no other attribute
-    /// changes.
+    /// SetValue and 0x0051F6E0 (`SetValueUnicode`) answer nothing and touch only the attribute named: no other
+    /// attribute changes.
     #[test]
     fn set_value_0x0051bd40_answers_nothing_and_touches_nothing_else() {
         for unicode in [false, true] {
@@ -852,8 +864,8 @@ mod tests {
         }
     }
 
-    /// `GUIStore::Close` (0x00729820) releases its list attributes (0x0072992F, 0x0072993A): once the store screen is closed
-    /// its StoreView lists nothing.
+    /// `GUIStore::Close` (0x00729820) releases its list attributes (0x0072992F, 0x0072993A): once the store screen is
+    /// closed its StoreView lists nothing.
     #[test]
     fn gui_store_close_0x00729820_releases_the_store_list() {
         let mut t = Tree::default();
@@ -869,9 +881,9 @@ mod tests {
     }
 
     /// `RegisterHandler_StartDraggingMessage` 0x0060F9A0: `StartDraggingMessage` is registered to
-    /// `HandleMessage_StartDraggingMessage` 0x0060F3D0 (stored at 0x0060F9BF, registered at 0x0060FA25), so the message is
-    /// handled and the external drag begins: `GUI.Dragging` set (+0x194's slot 0x54 with 1, 0x0060F40F) and the host asked
-    /// to begin.
+    /// `HandleMessage_StartDraggingMessage` 0x0060F3D0 (stored at 0x0060F9BF, registered at 0x0060FA25), so the message
+    /// is handled and the external drag begins: `GUI.Dragging` set (+0x194's slot 0x54 with 1, 0x0060F40F) and the host
+    /// asked to begin.
     #[test]
     fn register_handler_start_dragging_message_0x0060f9a0_routes_the_message_to_its_handler() {
         let mut tree = Tree::default();
@@ -883,7 +895,8 @@ mod tests {
         assert!(!drag.ending);
     }
 
-    /// 0x0060F3D0 hands `Tooltips.StartDragging` the message's two floats, +4 then +8 (0x0060F53E-0x0060F554), not the pointer.
+    /// 0x0060F3D0 hands `Tooltips.StartDragging` the message's two floats, +4 then +8 (0x0060F53E-0x0060F554), not the
+    /// pointer.
     #[test]
     fn handle_message_start_dragging_message_keeps_the_messages_two_floats_in_order() {
         let mut tree = Tree::default();
@@ -893,7 +906,8 @@ mod tests {
         assert_eq!(tree.drag.at, (7.0, 9.25));
     }
 
-    /// A StartDragging message without values holds 0.0 and 0.0 (`CreateDefault` 0x00607EA0), so Tooltips is told 0 and 0.
+    /// A StartDragging message without values holds 0.0 and 0.0 (`CreateDefault` 0x00607EA0), so Tooltips is told 0
+    /// and 0.
     #[test]
     fn handle_message_start_dragging_message_without_values_gives_zeros() {
         let mut tree = Tree::default();
@@ -954,8 +968,8 @@ mod tests {
     }
 
     /// `RegisterHandler_StopDraggingMessage` 0x0060FA30: `StopDraggingMessage` is registered to
-    /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 (stored at 0x0060FA4F, registered at 0x0060FAB5), so the message is
-    /// handled and the external drag ends: `GUI.Dragging` cleared and the host asked to end it.
+    /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 (stored at 0x0060FA4F, registered at 0x0060FAB5), so the message
+    /// is handled and the external drag ends: `GUI.Dragging` cleared and the host asked to end it.
     #[test]
     fn register_handler_stop_dragging_message_0x0060fa30_routes_the_message_to_its_handler() {
         let mut tree = Tree::default();
@@ -967,7 +981,8 @@ mod tests {
         assert!(!drag.beginning);
     }
 
-    /// 0x0060FA30 registers the handler for `StopDraggingMessage` alone: another message does not end a drag in progress.
+    /// 0x0060FA30 registers the handler for `StopDraggingMessage` alone: another message does not end a drag in
+    /// progress.
     #[test]
     fn register_handler_stop_dragging_message_0x0060fa30_routes_no_other_message() {
         let mut tree = Tree::default();
@@ -979,8 +994,8 @@ mod tests {
         assert!(!drag.ending);
     }
 
-    /// The two registrations (0x0060F9A0, 0x0060FA30) go to separate handlers: a drag started and then stopped before the
-    /// host's turn is left ended, not still beginning.
+    /// The two registrations (0x0060F9A0, 0x0060FA30) go to separate handlers: a drag started and then stopped before
+    /// the host's turn is left ended, not still beginning.
     #[test]
     fn register_handler_stop_dragging_message_0x0060fa30_ends_a_drag_the_start_handler_began() {
         let mut tree = Tree::default();
@@ -992,10 +1007,10 @@ mod tests {
         assert!(!drag.beginning, "the begin is withdrawn");
     }
 
-    /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 passes the message's bool byte (+4, 0x0060F64C) as the GFx bool of
-    /// `StopExternalDrag`: a byte not 0 is true, and a message with no value (`CreateDefault` 0x00607F10) false. 0x0060F5E0 also takes Tooltips off the manager's drag list
-    /// (`StopDragging` 0x005129F0): the list is made from `GUI.Dragging`, which the stop clears whatever its bool, and the
-    /// message is handled either way (returns 1).
+    /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 passes the message's bool byte (+4, 0x0060F64C) as the GFx bool
+    /// of `StopExternalDrag`: a byte not 0 is true, and a message with no value (`CreateDefault` 0x00607F10) false.
+    /// 0x0060F5E0 also takes Tooltips off the manager's drag list (`StopDragging` 0x005129F0): the list is made from
+    /// `GUI.Dragging`, which the stop clears whatever its bool, and the message is handled either way (returns 1).
     #[test]
     fn handle_message_stop_dragging_message_passes_the_messages_bool() {
         for (message, value) in [
@@ -1013,8 +1028,8 @@ mod tests {
         }
     }
 
-    /// A script's cutscene, like a conversation, closes the HUD (OnGameModeChanged 0x0060BC60 → CloseHud 0x00606CF0): no
-    /// approval notice and no floaty text is up in it, and both come back with the explore mode.
+    /// A script's cutscene, like a conversation, closes the HUD (OnGameModeChanged 0x0060BC60 → CloseHud 0x00606CF0):
+    /// no approval notice and no floaty text is up in it, and both come back with the explore mode.
     #[test]
     fn a_cutscene_closes_the_notices_and_the_floaty_layer() {
         let hud = |mode| Tree {
@@ -1032,8 +1047,8 @@ mod tests {
         assert!(t.screen_open("notifications") && t.screen_open("floatylayer"));
     }
 
-    /// `ShowConversation` (0x00610860) is `ShowScene(4)` alone: the cut's enter brings up the Conversation scene, not the
-    /// Slideshow (0x30, slot 0x90's 0x00610880), and the HUD is not brought up with it.
+    /// `ShowConversation` (0x00610860) is `ShowScene(4)` alone: the cut's enter brings up the Conversation scene, not
+    /// the Slideshow (0x30, slot 0x90's 0x00610880), and the HUD is not brought up with it.
     #[test]
     fn show_conversation_0x00610860_shows_the_conversation_scene_alone() {
         let t = Tree {
@@ -1064,7 +1079,8 @@ mod tests {
     }
 
     /// `GameModeDialog::EndConversation` (0x0068F640) calls the GUI's slot 0x8C (0x0068F697), `CloseConversation`
-    /// (0x00610870, `CloseScene(4)`): the conversation scene up in dialogue mode goes once the mode is left for explore.
+    /// (0x00610870, `CloseScene(4)`): the conversation scene up in dialogue mode goes once the mode is left for
+    /// explore.
     #[test]
     fn end_conversation_0x0068f640_closes_the_conversation_scene() {
         assert!(dialog_tree(false).screen_open("conversation"));
@@ -1077,8 +1093,8 @@ mod tests {
         assert!(!left.screen_open("conversation"));
     }
 
-    /// `ShowSlideshow` (0x00610880) is `ShowScene(0x30)` (PUSH 0x30 at 0x00610885, slot +0x34): a slideshow's conversation
-    /// brings up the Slideshow scene in the Conversation's place.
+    /// `ShowSlideshow` (0x00610880) is `ShowScene(0x30)` (PUSH 0x30 at 0x00610885, slot +0x34): a slideshow's
+    /// conversation brings up the Slideshow scene in the Conversation's place.
     #[test]
     fn show_slideshow_0x00610880_shows_the_slideshow_in_the_conversations_place() {
         let t = dialog_tree(true);
@@ -1086,7 +1102,8 @@ mod tests {
         assert!(!t.screen_open("conversation"));
     }
 
-    /// 0x00610880 shows scene 0x30, not 4: the scenes the scripts are told of (ShowScene's GUI_OPENED) hold the slideshow's.
+    /// 0x00610880 shows scene 0x30, not 4: the scenes the scripts are told of (ShowScene's GUI_OPENED) hold the
+    /// slideshow's.
     #[test]
     fn show_slideshow_0x00610880_reports_scene_0x30_not_4() {
         let up = dialog_tree(true).scenes_up();
@@ -1094,7 +1111,8 @@ mod tests {
         assert!(!up.iter().any(|&(id, _)| id == scenes::CONVERSATION));
     }
 
-    /// 0x00610880 goes through `ShowScene` (slot +0x34), whose scenes are hidden, not closed: the slideshow's movie is kept.
+    /// 0x00610880 goes through `ShowScene` (slot +0x34), whose scenes are hidden, not closed: the slideshow's movie is
+    /// kept.
     #[test]
     fn show_slideshow_0x00610880_shows_a_scene_hidden_not_closed() {
         assert!(hidden_not_closed("slideshow"));
@@ -1112,8 +1130,9 @@ mod tests {
         assert!(!up.iter().any(|&(id, _)| id == scenes::SLIDESHOW));
     }
 
-    /// `CloseConversation` (0x00610870) closes scene 4 (`CloseScene`, slot 0x38), not hides it (slot 0x3C): the conversation
-    /// is not among the scenes whose movies are kept down, while the slideshow (0x30) and the HUD's seven are.
+    /// `CloseConversation` (0x00610870) closes scene 4 (`CloseScene`, slot 0x38), not hides it (slot 0x3C): the
+    /// conversation is not among the scenes whose movies are kept down, while the slideshow (0x30) and the HUD's seven
+    /// are.
     #[test]
     fn close_conversation_0x00610870_closes_rather_than_hides() {
         assert!(!hidden_not_closed("conversation"));
@@ -1158,7 +1177,8 @@ mod tests {
         }
     }
 
-    /// 0x0060BC75/0x0060BC82: explore and combat show the HUD (`ShowHud`, slot 0x6C), all seven up, panel or box or not.
+    /// 0x0060BC75/0x0060BC82: explore and combat show the HUD (`ShowHud`, slot 0x6C), all seven up, panel or box or
+    /// not.
     #[test]
     fn on_game_mode_changed_0x0060bc60_shows_the_hud_in_explore_and_combat() {
         for mode in [GameMode::Explore, GameMode::Combat] {
@@ -1173,8 +1193,8 @@ mod tests {
         }
     }
 
-    /// 0x0060BD95..0x0060BDCA: with a training mode under way, explore and combat hide the alerts (`HideScene(0x2C)`) after
-    /// the show; the other six stay up. Without one the alerts are up.
+    /// 0x0060BD95..0x0060BDCA: with a training mode under way, explore and combat hide the alerts (`HideScene(0x2C)`)
+    /// after the show; the other six stay up. Without one the alerts are up.
     #[test]
     fn on_game_mode_changed_0x0060bc60_training_hides_the_alerts_in_explore_and_combat() {
         for mode in [GameMode::Explore, GameMode::Combat] {
@@ -1188,8 +1208,8 @@ mod tests {
         }
     }
 
-    /// 0x0060BC88..0x0060BC9F: the GUI mode and creation with a full-screen panel up keep the HUD over it: five shown, the
-    /// floaty layer and the alerts hidden, nothing closed.
+    /// 0x0060BC88..0x0060BC9F: the GUI mode and creation with a full-screen panel up keep the HUD over it: five shown,
+    /// the floaty layer and the alerts hidden, nothing closed.
     #[test]
     fn on_game_mode_changed_0x0060bc60_a_panel_keeps_the_hud_in_the_gui_mode_and_creation() {
         for mode in [GameMode::Gui, GameMode::CharGen] {
@@ -1201,7 +1221,8 @@ mod tests {
         assert_eq!((ui.hud, ui.hud_closed), (Hud::Down, true));
     }
 
-    /// 0x0060BCA6..0x0060BCB4: a box (+0x1FA) keeps the HUD in the GUI mode alone; creation with a box and no panel closes it.
+    /// 0x0060BCA6..0x0060BCB4: a box (+0x1FA) keeps the HUD in the GUI mode alone; creation with a box and no panel
+    /// closes it.
     #[test]
     fn on_game_mode_changed_0x0060bc60_a_box_keeps_the_hud_in_the_gui_mode_only() {
         let (ui, tree) = switched(GameMode::Gui, false, true, 0, false);
@@ -1213,7 +1234,8 @@ mod tests {
         }
     }
 
-    /// 0x0060BCB8..0x0060BCDE: the loading mode keeps the HUD for a load of kind 3 (a save's) and closes it for any other.
+    /// 0x0060BCB8..0x0060BCDE: the loading mode keeps the HUD for a load of kind 3 (a save's) and closes it for any
+    /// other.
     #[test]
     fn on_game_mode_changed_0x0060bc60_a_saves_load_keeps_the_hud() {
         let kept = crate::gui::views::LOADING_KIND_HUD_KEPT;
@@ -1228,8 +1250,8 @@ mod tests {
         assert_eq!((ui.hud, ui.hud_closed), (Hud::Down, true));
     }
 
-    /// 0x0060BCF0..0x0060BD0A: with nothing keeping it, the GUI mode hides the HUD (`HideHud`, slot 0x74), its movies kept,
-    /// and every other mode closes it (`CloseHud`, slot 0x70), its movies dropped.
+    /// 0x0060BCF0..0x0060BD0A: with nothing keeping it, the GUI mode hides the HUD (`HideHud`, slot 0x74), its movies
+    /// kept, and every other mode closes it (`CloseHud`, slot 0x70), its movies dropped.
     #[test]
     fn on_game_mode_changed_0x0060bc60_hides_in_the_gui_mode_and_closes_elsewhere() {
         let (ui, tree) = switched(GameMode::Gui, false, false, 0, false);
@@ -1257,8 +1279,8 @@ mod tests {
         }
     }
 
-    /// `SetTrainingMode` (0x00692E90) runs the mode change again after a change (0x0069316A): in explore the alerts go with
-    /// training on and come back with it off, the HUD shown throughout.
+    /// `SetTrainingMode` (0x00692E90) runs the mode change again after a change (0x0069316A): in explore the alerts go
+    /// with training on and come back with it off, the HUD shown throughout.
     #[test]
     fn on_game_mode_changed_0x0060bc60_follows_a_training_change() {
         let (mut ui, mut tree) = switched(GameMode::Explore, false, false, 0, false);
@@ -1275,9 +1297,9 @@ mod tests {
         assert!(tree.screen_open("notifications"));
     }
 
-    /// `CloseHud` (0x00606CF0) closes all seven of the HUD's scenes by slot 0x38 (0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29, 0x2C),
-    /// not the floaty layer and the alerts alone: in every mode the switch sends to it none of [`HUD_MOVIES`] is up and
-    /// the HUD is marked closed (its movies dropped). Back in explore all seven are up again.
+    /// `CloseHud` (0x00606CF0) closes all seven of the HUD's scenes by slot 0x38 (0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29,
+    /// 0x2C), not the floaty layer and the alerts alone: in every mode the switch sends to it none of [`HUD_MOVIES`] is
+    /// up and the HUD is marked closed (its movies dropped). Back in explore all seven are up again.
     #[test]
     fn close_hud_0x00606cf0_closes_all_seven_hud_scenes() {
         let tree = |mode| Tree {
@@ -1308,9 +1330,9 @@ mod tests {
     }
 
     /// `GameModeCutscene::Leave` (0x00692450) calls the GUI's slot 0x8C (0x0069260E), `CloseConversation` (0x00610870,
-    /// `CloseScene(4)`): the conversation scene its enter showed (slot 0x88, `ShowScene(4)`) goes as the cut is left for
-    /// explore. `GameModeCutscene::Enter` (0x00692980) calls the GUI's slot 0x88 (0x00692BE7), `ShowScene(4)` (0x00610860):
-    /// the conversation scene, down in explore, is up once the cut's mode is entered.
+    /// `CloseScene(4)`): the conversation scene its enter showed (slot 0x88, `ShowScene(4)`) goes as the cut is left
+    /// for explore. `GameModeCutscene::Enter` (0x00692980) calls the GUI's slot 0x88 (0x00692BE7), `ShowScene(4)`
+    /// (0x00610860): the conversation scene, down in explore, is up once the cut's mode is entered.
     #[test]
     fn enter_0x00692980_shows_and_leave_0x00692450_closes_the_conversation_scene() {
         let tree = |mode| Tree {
@@ -1324,8 +1346,8 @@ mod tests {
     }
 
     /// `GUIBookback::RegisterMessageHandlers` (0x00717530) registers ShowBookContents to its handler 0x00716A40
-    /// (0x007172A0): the message is taken and the pages may show. ShowBookFront is registered to 0x007170C0 (0x00717320):
-    /// the front is shown.
+    /// (0x007172A0): the message is taken and the pages may show. ShowBookFront is registered to 0x007170C0
+    /// (0x00717320): the front is shown.
     #[test]
     fn register_message_handlers_0x00717530_routes_show_book_contents_and_front() {
         let mut tree = Tree::default();
@@ -1340,8 +1362,8 @@ mod tests {
         assert!(tree.bookback.front_up);
     }
 
-    /// The ShowBookFront handler (0x007170C0) takes the message even when it does not show the front, while the world map
-    /// travels to an event.
+    /// The ShowBookFront handler (0x007170C0) takes the message even when it does not show the front, while the world
+    /// map travels to an event.
     #[test]
     fn register_message_handlers_0x00717530_show_book_front_is_taken_while_travelling() {
         let mut tree = Tree::default();
@@ -1491,9 +1513,9 @@ mod tests {
         tree
     }
 
-    /// 0x006D0890 → `RefreshHeroes(0)` (CALL at 0x006D0892): `ClearHeroList` (0x006CE9D0, the call at 0x006CFBA1) empties the
-    /// list before it is made again, so it holds the heroes made now alone, in the order made; a hero no longer found is
-    /// gone, and none found leaves it empty.
+    /// 0x006D0890 → `RefreshHeroes(0)` (CALL at 0x006D0892): `ClearHeroList` (0x006CE9D0, the call at 0x006CFBA1)
+    /// empties the list before it is made again, so it holds the heroes made now alone, in the order made; a hero no
+    /// longer found is gone, and none found leaves it empty.
     #[test]
     fn handle_message_refresh_heroes_message_0x006d0890_makes_the_hero_list_again_whole() {
         let mut tree = two_heroes_listed();
@@ -1534,7 +1556,8 @@ mod tests {
         );
     }
 
-    /// 0x006D1790 after 0x006D0890: `SelectHero`'s index is into the list as made again, so it takes the new list's hero.
+    /// 0x006D1790 after 0x006D0890: `SelectHero`'s index is into the list as made again, so it takes the new list's
+    /// hero.
     #[test]
     fn handle_message_select_hero_message_0x006d1790_indexes_the_list_made_again() {
         let mut tree = two_heroes_listed();
@@ -1556,9 +1579,9 @@ mod tests {
         assert_eq!(tree.saves.current_hero(), "Lyna: the Dalish");
     }
 
-    /// `ChooseHero` (0x006CBF10) in play gives CurrentHero the party's hero's own name (0x006CC016), which the movie reads
-    /// as `SaveLoad.CurrentHero`; a hero then selected in the list (0x006D1790) puts its Name over it (0x006D17EB), and a
-    /// bad index leaves the party's.
+    /// `ChooseHero` (0x006CBF10) in play gives CurrentHero the party's hero's own name (0x006CC016), which the movie
+    /// reads as `SaveLoad.CurrentHero`; a hero then selected in the list (0x006D1790) puts its Name over it
+    /// (0x006D17EB), and a bad index leaves the party's.
     #[test]
     fn handle_message_select_hero_message_0x006d1790_takes_the_listed_name_over_the_party_heros() {
         let mut tree = two_heroes();
@@ -1575,7 +1598,8 @@ mod tests {
         assert_eq!(tree.get("SaveLoad.CurrentHeroDir").as_deref(), Some("Aedan_ Cousland"));
     }
 
-    /// 0x006D1790: a negative index (JL at 0x006D179D) or one at or past the length (JNC at 0x006D17C6) leaves the hero.
+    /// 0x006D1790: a negative index (JL at 0x006D179D) or one at or past the length (JNC at 0x006D17C6) leaves the
+    /// hero.
     #[test]
     fn handle_message_select_hero_message_0x006d1790_leaves_the_hero_for_a_bad_index() {
         for message in [
@@ -1590,8 +1614,8 @@ mod tests {
         }
     }
 
-    /// 0x006D1790: `RefreshSaves` (0x006D1160, the call at 0x006D1838) runs for every index, a bad one included, and after
-    /// the choice, so it lists the new hero's saves.
+    /// 0x006D1790: `RefreshSaves` (0x006D1160, the call at 0x006D1838) runs for every index, a bad one included, and
+    /// after the choice, so it lists the new hero's saves.
     #[test]
     fn handle_message_select_hero_message_0x006d1790_lists_the_saves_after_the_choice() {
         for (message, listed) in [
@@ -1673,8 +1697,8 @@ mod tests {
         t
     }
 
-    /// The mode is finished first (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3): in character creation
-    /// with the hero's folder made, the controller's next update leaves creation for the base mode.
+    /// The mode is finished first (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3): in character
+    /// creation with the hero's folder made, the controller's next update leaves creation for the base mode.
     #[test]
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_finishes_character_creation() {
         let mut world = World::default();

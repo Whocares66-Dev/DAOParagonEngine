@@ -9,8 +9,8 @@ use crate::world::destroy::{DESTROY_EVENT, due_at};
 const FINITE: bool = false;
 const INFINITE: bool = true;
 
-/// One row of a removal: the stack held, whether it is infinite, the count asked, the count answered and what stays (the
-/// stack left, or none where the whole item went). An infinite stack keeps its count and gives any count above 0.
+/// One row of a removal: the stack held, whether it is infinite, the count asked, the count answered and what stays
+/// (the stack left, or none where the whole item went). An infinite stack keeps its count and gives any count above 0.
 struct Take {
     case: &'static str,
     stack: i32,
@@ -154,7 +154,8 @@ const SPLITS: [Split; 11] = [
 
 /// When n is split off a held stack, the item shall immediately make a new item of n and leave the stack less n, an
 /// infinite one losing none; for n outside the stack of a finite item it makes none. [`CCItem::SplitOff` 0x00759740 at
-/// 0x0075976D, 0x007597DA, 0x007597EB, 0x0075982C] Where the copy stands until it is moved is open item N4 (the head's open list): Paragon puts it in the original's holder, and the test asserts only the original's place.
+/// 0x0075976D, 0x007597DA, 0x007597EB, 0x0075982C] Where the copy stands until it is moved is open item N4 (the head's
+/// open list): Paragon puts it in the original's holder, and the test asserts only the original's place.
 #[test]
 fn a_split_makes_an_item_of_n_and_takes_n_from_a_finite_stack() {
     for Split {
@@ -347,8 +348,8 @@ fn a_copys_properties_have_no_kept_effect_or_visual() {
 }
 
 /// When a held item is taken out of its holder, the inventory shall immediately remove it from its list, leave it
-/// existing and held by no one, and tell the holder INVENTORY_REMOVED. [`ForScript_RemoveItem` 0x00762100 at 0x0076218F,
-/// `Remove` 0x007619E0]
+/// existing and held by no one, and tell the holder INVENTORY_REMOVED. [`ForScript_RemoveItem` 0x00762100 at
+/// 0x0076218F, `Remove` 0x007619E0]
 #[test]
 fn an_item_taken_from_its_holder_exists_held_by_no_one() {
     let mut g = Bench::new();
@@ -480,7 +481,8 @@ fn remove_item_tells_the_holder_before_the_destroy() {
 }
 
 /// When RemoveItem is run on an item held by no one, the item script commands shall immediately destroy it.
-/// [`ScriptCommand:: REMOVEITEMFROMINVENTORY` 0x0066C400 at 0x0066C4CC, `ForScript_RemoveItem` 0x00762100 at 0x007621B6]
+/// [`ScriptCommand:: REMOVEITEMFROMINVENTORY` 0x0066C400 at 0x0066C4CC, `ForScript_RemoveItem` 0x00762100 at
+/// 0x007621B6]
 #[test]
 fn remove_item_destroys_an_item_held_by_no_one() {
     let mut g = Bench::new();
@@ -514,8 +516,8 @@ const BY_TAG: [(&str, &str, Option<i32>, usize); 6] = [
     ("another tag", "bolts", Some(-1), 0),
 ];
 
-/// When RemoveItemsByTag is run on a creature, the item script commands shall immediately destroy up to the count of the
-/// backpack's items of the exact tag, pushing nothing. [`ScriptCommand::REMOVEITEMSBYTAG` 0x006660C0 at 0x00666161,
+/// When RemoveItemsByTag is run on a creature, the item script commands shall immediately destroy up to the count of
+/// the backpack's items of the exact tag, pushing nothing. [`ScriptCommand::REMOVEITEMSBYTAG` 0x006660C0 at 0x00666161,
 /// `ItemLocation::RemoveByTag` 0x00761B30 at 0x00761B9D, 0x00761BFD]
 #[test]
 fn remove_items_by_tag_destroys_up_to_the_count_of_the_exact_tag() {
@@ -535,8 +537,8 @@ fn remove_items_by_tag_destroys_up_to_the_count_of_the_exact_tag() {
     }
 }
 
-/// If RemoveItemsByTag is run on what holds no items, then the item script commands shall immediately remove nothing and
-/// push nothing. [`ScriptCommand::REMOVEITEMSBYTAG` 0x006660C0 at 0x00666189, 0x006661D9]
+/// If RemoveItemsByTag is run on what holds no items, then the item script commands shall immediately remove nothing
+/// and push nothing. [`ScriptCommand::REMOVEITEMSBYTAG` 0x006660C0 at 0x00666189, 0x006661D9]
 #[test]
 fn remove_items_by_tag_on_a_non_possessor_removes_nothing() {
     let mut g = Bench::new();
@@ -549,9 +551,10 @@ fn remove_items_by_tag_on_a_non_possessor_removes_nothing() {
     assert!(!g.gone(sword));
 }
 
-/// When RemoveItemsByTag is run on a creature, the creature shall immediately ask its worn items of the tag only for the
-/// count the backpack lacks, none for no count. [`CCCreature::TakeItemsByTag` 0x006B3410 at 0x006B348B, 0x006B34A7] The
-/// short backpack's match left destroyed by no one is open item N2 (the head's open list), asserted as the exe does it.
+/// When RemoveItemsByTag is run on a creature, the creature shall immediately ask its worn items of the tag only for
+/// the count the backpack lacks, none for no count. [`CCCreature::TakeItemsByTag` 0x006B3410 at 0x006B348B, 0x006B34A7]
+/// The short backpack's match left destroyed by no one is open item N2 (the head's open list), asserted as the exe does
+/// it.
 #[test]
 fn remove_items_by_tag_asks_the_equipment_only_for_what_the_backpack_lacks() {
     let mut g = Bench::new();
@@ -582,7 +585,8 @@ const WALKS: [(&str, i32, bool, bool); 2] = [
 ];
 
 /// When RemoveItemsByTag is run on a creature, the inventory shall immediately take the matches of its backpack, then
-/// those of its plot items, never its money. [`Inventory::RemoveByTag` 0x00740430 at 0x00740477, 0x007404BB, 0x007404C0]
+/// those of its plot items, never its money. [`Inventory::RemoveByTag` 0x00740430 at 0x00740477, 0x007404BB,
+/// 0x007404C0]
 #[test]
 fn remove_items_by_tag_walks_the_backpack_then_the_plot_items_and_never_the_money() {
     for (case, count, plain_gone, plot_gone) in WALKS {
@@ -650,9 +654,9 @@ const STACKED: [Stacked; 2] = [
 ];
 
 /// When RemoveItemsByTag with a count of 2 is run, the item location shall immediately take each match for what is left
-/// of the count, splitting it off a larger stack, an infinite one (which keeps its stack) and made ammunition alike: the
-/// walk asks an item nothing but its stack. [`ItemLocation::RemoveByTag` 0x00761B30, `ItemLocation::Remove` 0x007619E0
-/// at 0x00761A88, 0x00761AAE; made ammunition is passed over by RemoveItem's handler alone, 0x0066C496]
+/// of the count, splitting it off a larger stack, an infinite one (which keeps its stack) and made ammunition alike:
+/// the walk asks an item nothing but its stack. [`ItemLocation::RemoveByTag` 0x00761B30, `ItemLocation::Remove`
+/// 0x007619E0 at 0x00761A88, 0x00761AAE; made ammunition is passed over by RemoveItem's handler alone, 0x0066C496]
 #[test]
 fn remove_items_by_tag_splits_the_count_off_an_infinite_or_made_stack() {
     for Stacked {
@@ -698,9 +702,9 @@ fn remove_items_by_tag_destroys_each_match_by_an_event_due_now() {
     assert!(g.w.get(sword).is_none(), "its event 0xB destroys it");
 }
 
-/// If an item is not destroyable, then the item script commands shall immediately take it out of its holder, its destroy
-/// event destroying nothing. [`ScriptBackend::ForScript_RemoveItemsByTag` 0x007621E0, `CCItem::ForScript_DestroyObject`
-/// 0x00752C90 at 0x00752CA7]
+/// If an item is not destroyable, then the item script commands shall immediately take it out of its holder, its
+/// destroy event destroying nothing. [`ScriptBackend::ForScript_RemoveItemsByTag` 0x007621E0,
+/// `CCItem::ForScript_DestroyObject` 0x00752C90 at 0x00752CA7]
 #[test]
 fn an_item_not_destroyable_is_taken_out_and_kept() {
     let mut g = Bench::new();
@@ -718,8 +722,8 @@ const PACKED: bool = true;
 const NOT_PACKED: bool = false;
 
 /// When the interface drops an item, the inventory shall immediately take it out of its pack or slot and delete it, and
-/// answer done; an id that is no item is refused. [`CCCreature::HandleMessage_DropItemMessage` 0x006A72E0 at 0x006A732A,
-/// 0x006A735B, 0x006A738F]
+/// answer done; an id that is no item is refused. [`CCCreature::HandleMessage_DropItemMessage` 0x006A72E0 at
+/// 0x006A732A, 0x006A735B, 0x006A738F]
 #[test]
 fn a_dropped_item_is_deleted_wherever_it_is() {
     for (case, slot, packed) in [
@@ -800,7 +804,8 @@ const OWNERS: [Owner; 2] = [
 
 /// When RemoveItemsByTag with a count the backpack cannot fill is run on a creature or the party, the inventory shall
 /// immediately ask the plot items for the whole count again, not what is left. [`Inventory::RemoveByTag` 0x00740430 at
-/// 0x007404B9, 0x007404CF] The backpack's match taken out and left destroyed by no one (by the party's) is open item N2 (the head's open list), asserted as the exe does it.
+/// 0x007404B9, 0x007404CF] The backpack's match taken out and left destroyed by no one (by the party's) is open item N2
+/// (the head's open list), asserted as the exe does it.
 #[test]
 fn remove_items_by_tag_asks_the_plot_items_for_the_whole_count_when_the_backpack_is_short() {
     for Owner { case, of } in OWNERS {

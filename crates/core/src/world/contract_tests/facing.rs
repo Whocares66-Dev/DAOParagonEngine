@@ -51,8 +51,8 @@ fn the_angle_between_objects_turns_counterclockwise_from_the_first_ones_facing()
     );
 }
 
-/// If GetAngleBetweenObjects is asked of an id of nothing, an area, the module or the party, as either object, then the object
-/// shall immediately answer 0. [`GETANGLEBETWEENOBJECTS` 0x00655910, `CClientExoApp::GetObjectById` 0x005D5BE0]
+/// If GetAngleBetweenObjects is asked of an id of nothing, an area, the module or the party, as either object, then the
+/// object shall immediately answer 0. [`GETANGLEBETWEENOBJECTS` 0x00655910, `CClientExoApp::GetObjectById` 0x005D5BE0]
 #[test]
 fn the_angle_between_objects_is_zero_for_what_is_no_placed_object() {
     let (mut w, area) = world();
@@ -71,8 +71,8 @@ struct Oriented {
     held: Vec3,
 }
 
-/// When a script asks SetOrientation(o, v), the object shall immediately hold v made unit with its tilt kept, a vector shorter
-/// than 1e-3 held as east (1, 0, 0). [`SETORIENTATION` 0x00655340, `CCObject::SetOrientation` 0x00694CE0]
+/// When a script asks SetOrientation(o, v), the object shall immediately hold v made unit with its tilt kept, a vector
+/// shorter than 1e-3 held as east (1, 0, 0). [`SETORIENTATION` 0x00655340, `CCObject::SetOrientation` 0x00694CE0]
 #[test]
 fn set_orientation_holds_the_unit_vector_with_its_tilt() {
     #[rustfmt::skip]
@@ -107,8 +107,8 @@ struct FacingPoint {
     held: Vec3,
 }
 
-/// When a script asks SetFacingPosition(o, p) of an object that is not active, the object shall immediately hold the 3-D
-/// unit direction from o to p, its tilt kept, east for a p at o. [`SETFACINGPOSITION` 0x006556B0,
+/// When a script asks SetFacingPosition(o, p) of an object that is not active, the object shall immediately hold the
+/// 3-D unit direction from o to p, its tilt kept, east for a p at o. [`SETFACINGPOSITION` 0x006556B0,
 /// `ScriptBackend::SetFacing` 0x00655170: `SetOrientation` at 0x0065518B]
 #[test]
 fn set_facing_position_turns_the_object_to_face_the_point() {
@@ -151,9 +151,9 @@ fn set_facing_position_sets_another_active_objects_facing_along_the_point() {
     assert!(orientation_of(&w, wp).z.abs() < 1e-5, "the tilt is not kept");
 }
 
-/// If SetOrientation or SetFacingPosition is asked of an area, the module, the party or no object, then the object shall
-/// immediately leave every orientation as it was and nothing placed, pushing nothing. [`SETORIENTATION` 0x00655340,
-/// `SETFACINGPOSITION` 0x006556B0]
+/// If SetOrientation or SetFacingPosition is asked of an area, the module, the party or no object, then the object
+/// shall immediately leave every orientation as it was and nothing placed, pushing nothing. [`SETORIENTATION`
+/// 0x00655340, `SETFACINGPOSITION` 0x006556B0]
 #[test]
 fn set_orientation_and_set_facing_position_leave_what_is_no_placed_object() {
     for command in [SET_ORIENTATION, SET_FACING_POSITION] {
@@ -196,8 +196,8 @@ fn set_orientation_pops_an_object_and_a_vector_and_pushes_nothing() {
     assert!(near(orientation_of(&w, c), Vec3::new(0.6, 0.8, 0.0)));
 }
 
-/// When a script asks GetOrientation(o), the object shall immediately pop one object and push o's orientation vector as held,
-/// or (0, 0, 0) for no object, an area, the module or the party. [`GETORIENTATION` 0x00655290]
+/// When a script asks GetOrientation(o), the object shall immediately pop one object and push o's orientation vector as
+/// held, or (0, 0, 0) for no object, an area, the module or the party. [`GETORIENTATION` 0x00655290]
 #[test]
 fn get_orientation_pushes_the_vector_as_held() {
     let (mut w, area) = world();
@@ -242,8 +242,8 @@ struct FacingObject {
     vector: Vec3,
 }
 
-/// When a script asks SetFacingObject(a, b, invert) of an a that is not active, the object shall immediately hold the 3-D
-/// unit direction from a to b (the opposite for invert 0), its height kept, and tell the host a was placed.
+/// When a script asks SetFacingObject(a, b, invert) of an a that is not active, the object shall immediately hold the
+/// 3-D unit direction from a to b (the opposite for invert 0), its height kept, and tell the host a was placed.
 /// [SetFacingObject 0x00655790, `ScriptBackend::SetFacing` 0x00655170: `SetOrientation` at 0x0065518B]
 #[test]
 fn set_facing_object_turns_the_facer_toward_the_target() {
@@ -280,8 +280,8 @@ fn set_facing_object_turns_the_facer_toward_the_target() {
     }
 }
 
-/// If SetFacingObject's facer or target is no object, an area, the module or the party, then the object shall immediately
-/// turn nothing and tell the host of no placing. [SetFacingObject 0x00655790]
+/// If SetFacingObject's facer or target is no object, an area, the module or the party, then the object shall
+/// immediately turn nothing and tell the host of no placing. [SetFacingObject 0x00655790]
 #[test]
 fn set_facing_object_turns_nothing_for_what_is_no_placed_object() {
     let (mut w, area) = world();
@@ -370,8 +370,8 @@ struct Stored {
 }
 
 /// When a script sets an object's facing, the object shall immediately take FromAngle of the float as given, its y
-/// negated for bMirrorYAxis exactly 1, z 0: an inactive creature stores that direction. [SetFacing 0x006551D0: FromAngle
-/// 0x004EAE30 at 0x0065523B, the `JNZ` at 0x00655248, 0x0065524E, the apply 0x00655170 at 0x00655272]
+/// negated for bMirrorYAxis exactly 1, z 0: an inactive creature stores that direction. [SetFacing 0x006551D0:
+/// FromAngle 0x004EAE30 at 0x0065523B, the `JNZ` at 0x00655248, 0x0065524E, the apply 0x00655170 at 0x00655272]
 #[test]
 fn set_facing_stores_from_angle_of_the_float() {
     #[rustfmt::skip]
@@ -405,8 +405,9 @@ fn set_facing_stores_from_angle_of_the_float() {
     }
 }
 
-/// When a script sets the facing of an object that is not active and asks it back with the same bMirrorYAxis, the object
-/// shall immediately answer the facing set, within 0.001, in -180..180. [SetFacing 0x006551D0, GetFacing 0x00655090]
+/// When a script sets the facing of an object that is not active and asks it back with the same bMirrorYAxis, the
+/// object shall immediately answer the facing set, within 0.001, in -180..180. [SetFacing 0x006551D0, GetFacing
+/// 0x00655090]
 #[test]
 fn a_facing_set_reads_back() {
     use crate::scripting::commands::names::{GET_FACING, SET_FACING};
@@ -430,8 +431,8 @@ fn a_facing_set_reads_back() {
     }
 }
 
-/// A row of SetFacing on an active creature: the facing and bMirrorYAxis given, and the engine angle of the direction its
-/// movement controller is asked for.
+/// A row of SetFacing on an active creature: the facing and bMirrorYAxis given, and the engine angle of the direction
+/// its movement controller is asked for.
 struct Turned {
     case: &'static str,
     facing: f32,
@@ -441,8 +442,8 @@ struct Turned {
 
 /// When a script sets an active creature's facing, the object shall ask the creature's movement controller for the
 /// direction and leave the creature's orientation as it is: the controller turns it over the frames that follow, and a
-/// GetFacing in the same script still answers the old facing. [SetFacing 0x006551D0: the apply 0x00655170 at 0x00655272,
-/// `MovementController::SetDesiredFacing` 0x00A638B0 called at 0x006551A8]
+/// GetFacing in the same script still answers the old facing. [SetFacing 0x006551D0: the apply 0x00655170 at
+/// 0x00655272, `MovementController::SetDesiredFacing` 0x00A638B0 called at 0x006551A8]
 #[test]
 fn set_facing_asks_an_active_creatures_controller_and_leaves_its_orientation() {
     use crate::scripting::commands::names::SET_FACING;

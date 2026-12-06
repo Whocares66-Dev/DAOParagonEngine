@@ -144,9 +144,9 @@ fn print_integer_is_not_a_state() {
     call(&mut w, c, PRINT_INTEGER, &[I(7), I(0)]);
 }
 
-/// GetPerceivedCreatureList's answer: the object array it pushed. GetPerceivedCreatureList (0x00670D40) pops the
-/// object (0x00670D6F), then the filter (0x00670D9B), and pushes one object array (0x00670E46), which every test through
-/// this asserts (a stack of anything else panics); no object's answer is an array too
+/// GetPerceivedCreatureList's answer: the object array it pushed. GetPerceivedCreatureList (0x00670D40) pops the object
+/// (0x00670D6F), then the filter (0x00670D9B), and pushes one object array (0x00670E46), which every test through this
+/// asserts (a stack of anything else panics); no object's answer is an array too
 /// (`get_perceived_creature_list_0x00670d40_is_empty_for_anything_not_a_creature`).
 fn perceived_list(w: &mut World, caller: u32, o: u32, filter: i32) -> Vec<Value> {
     match &call(w, caller, GET_PERCEIVED_CREATURE_LIST, &[O(o), I(filter)])[..] {

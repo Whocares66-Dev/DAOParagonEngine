@@ -1,47 +1,51 @@
 //! Character creation's appearance page (#165): the slider groups and the sliders its right panel lists
-//! (`GUICharGen.AppearanceSliderGroups`, `GUICharGen.AppearanceSliders`), which the engine's GUIPaperdoll builds for the
-//! hero's race and gender.
+//! (`GUICharGen.AppearanceSliderGroups`, `GUICharGen.AppearanceSliders`), which the engine's GUIPaperdoll builds for
+//! the hero's race and gender.
 //!
 //! What was taken from where:
 //! - The movie (chargen.gfx, AppearanceSoundSetScene.as:240-278, 390-492): it counts the groups and lists each one's
-//!   `.Name` and observes its `.Enabled`; for the group chosen it counts the sliders and, for each whose `.Group` is that
-//!   group, reads `.Name`, `.Value`, `.Min`, `.Max` and `.Integral`, observes `.Value` and writes a moved slider's value to
-//!   it (SetValue). Group 9 is the voice list (SoundSetList_mc, from the sound set tables), no sliders.
-//! - The engine, read in the GOG exe (disassembly, DAOLib's tools/daoexe.py; DAOLib dev/CHARGEN.md, "The appearance sliders
-//!   and chargenmorphcfg.xml"): the groups are made with their talk-table names in this order at 0x0073B81B (374691 Preset,
-//!   374692, 374704, 374712, 374721, 374731, ...). 0x0080ADA0 builds the slider definitions, each an id, a talk-table label
-//!   (374693 to 374757), a range, an integral flag and a getter and setter on the head; which it builds hangs on the
-//!   creature (0x006A3650 at 0x0080C407: a male takes the beard and the stubble, a female the make-up). CharGenStartAppearance
-//!   SceneMessage (0x00739D20) then adds them to the screen at 0x0073A0B1 to 0x0073A44C through 0x00739B10(id, group), which
-//!   leaves an id 0x0080ADA0 did not build: that call list is the order and the groups here. The list sliders' ranges are
-//!   chargenmorphcfg.xml's lists' counts (core's preset::ReadMorphConfig).
-//! - The running game (Eluvian's `data` on the tree, 2026-10-22, after CharGenStartAppearanceScene, for a human male and
-//!   female, an elf male and a dwarf male): the names, groups, ranges and integral flags as listed here, the same as read, and
-//!   the first values read back from the preset as 0x00805F20 does (below).
+//!   `.Name` and observes its `.Enabled`; for the group chosen it counts the sliders and, for each whose `.Group` is
+//!   that group, reads `.Name`, `.Value`, `.Min`, `.Max` and `.Integral`, observes `.Value` and writes a moved slider's
+//!   value to it (SetValue). Group 9 is the voice list (SoundSetList_mc, from the sound set tables), no sliders.
+//! - The engine, read in the GOG exe (disassembly, DAOLib's tools/daoexe.py; DAOLib dev/CHARGEN.md, "The appearance
+//!   sliders and chargenmorphcfg.xml"): the groups are made with their talk-table names in this order at 0x0073B81B
+//!   (374691 Preset, 374692, 374704, 374712, 374721, 374731, ...). 0x0080ADA0 builds the slider definitions, each an
+//!   id, a talk-table label (374693 to 374757), a range, an integral flag and a getter and setter on the head; which it
+//!   builds hangs on the creature (0x006A3650 at 0x0080C407: a male takes the beard and the stubble, a female the
+//!   make-up). CharGenStartAppearance SceneMessage (0x00739D20) then adds them to the screen at 0x0073A0B1 to
+//!   0x0073A44C through 0x00739B10(id, group), which leaves an id 0x0080ADA0 did not build: that call list is the order
+//!   and the groups here. The list sliders' ranges are chargenmorphcfg.xml's lists' counts (core's
+//!   preset::ReadMorphConfig).
+//! - The running game (Eluvian's `data` on the tree, 2026-10-22, after CharGenStartAppearanceScene, for a human male
+//!   and female, an elf male and a dwarf male): the names, groups, ranges and integral flags as listed here, the same
+//!   as read, and the first values read back from the preset as 0x00805F20 does (below).
 //!
 //!
-//! The head the sliders make (#172): the engine's editor, GUIPaperdoll's, read in the GOG exe (Ghidra over DAOrigins.exe).
+//! The head the sliders make (#172): the engine's editor, GUIPaperdoll's, read in the GOG exe (Ghidra over
+//! DAOrigins.exe).
 //! - A preset is loaded by 0x0080AC50: the editor reset (0x00808040: the values 0, the intensities 1, eyebrows -1), the
 //!   preset's parts, tints, targets and material values taken (0x00809F50), the sliders' values read back from them
-//!   (0x00805F20), and the sliders' own targets taken out again (0x0080AB30, through 0x00808510 with every value 0), what is
-//!   left kept as the preset's own (+0x1E8).
-//! - A slider's value is kept as the engine stores it (+0x1F8 + 4 * id): a morph slider's as a target weight, `weight` here
-//!   (0x007FEBB0, with the race and gender's scales of 0x007FDD00), shown to the movie through `shown` (0x007FE9E0); the
-//!   others as the movie gives it.
+//!   (0x00805F20), and the sliders' own targets taken out again (0x0080AB30, through 0x00808510 with every value 0),
+//!   what is left kept as the preset's own (+0x1E8).
+//! - A slider's value is kept as the engine stores it (+0x1F8 + 4 * id): a morph slider's as a target weight, `weight`
+//!   here (0x007FEBB0, with the race and gender's scales of 0x007FDD00), shown to the movie through `shown`
+//!   (0x007FE9E0); the others as the movie gives it.
 //! - Every change queues CommandCreateMorph (0x00802BF0), which makes the head from a copy of the editor (0x007C11D0 ->
-//!   0x00809980): the preset's own targets, each morph slider's pair of targets (0x00808510: its negative half's weight on
-//!   one, its positive half's on the other), the eye and nose shapes (0x007FE330, 0x007FE650: one target of a race and
-//!   gender's list, with its weight), then a beard takes the jaw and chin shapes out (the 18 targets at 0x00809980), a man
-//!   loses the make-up, a woman the beard, and a woman or an elf the stubble. Core composes it (preset::ComposeHead) and the
-//!   figure is made again with it.
-//! - The list sliders' setters (hair, beard, colours, eyebrows, stubble, skin, make-up) are DAOLib dev/CHARGEN.md's table,
-//!   "Choices and colours" (read), and their first values are read back as 0x00805F20 does: an entry's place in its list.
+//!   0x00809980): the preset's own targets, each morph slider's pair of targets (0x00808510: its negative half's weight
+//!   on one, its positive half's on the other), the eye and nose shapes (0x007FE330, 0x007FE650: one target of a race
+//!   and gender's list, with its weight), then a beard takes the jaw and chin shapes out (the 18 targets at
+//!   0x00809980), a man loses the make-up, a woman the beard, and a woman or an elf the stubble. Core composes it
+//!   (preset::ComposeHead) and the figure is made again with it.
+//! - The list sliders' setters (hair, beard, colours, eyebrows, stubble, skin, make-up) are DAOLib dev/CHARGEN.md's
+//!   table, "Choices and colours" (read), and their first values are read back as 0x00805F20 does: an entry's place in
+//!   its list.
 //!
-//! A pair slider's value read back is one target's weight less its pair's (0x00805F20 at 0x00805F69 on: the positive target's
-//! less the negative's); the slider setters 0x00809980 calls with a beard (0 into the mouth, cheek, chin and jaw sliders)
-//! only store the slider (SetMouthHeight 0x00803300: the weight into +0x1F8 and a queued update), the targets having been
-//! written by ApplySliderValues (0x00808510) before. Left: the tattoos (0x22 to 0x24: their list is the paperdoll's +0x2C4 vector, which 0x00805F20 walks), the head swapped alone on the
-//! figure (the engine's ApplyMorph keeps the figure and its animation; here the figure is made again).
+//! A pair slider's value read back is one target's weight less its pair's (0x00805F20 at 0x00805F69 on: the positive
+//! target's less the negative's); the slider setters 0x00809980 calls with a beard (0 into the mouth, cheek, chin and
+//! jaw sliders) only store the slider (SetMouthHeight 0x00803300: the weight into +0x1F8 and a queued update), the
+//! targets having been written by ApplySliderValues (0x00808510) before. Left: the tattoos (0x22 to 0x24: their list is
+//! the paperdoll's +0x2C4 vector, which 0x00805F20 walks), the head swapped alone on the figure (the engine's
+//! ApplyMorph keeps the figure and its animation; here the figure is made again).
 
 use daolib_sys::{HeadPreset, Index, Morph, MorphConfig};
 
@@ -70,8 +74,8 @@ pub(crate) fn preset_head(m: &Morph) -> PresetHead<'_> {
     }
 }
 
-/// What the head is made from: the race and gender, the preset's file, the sliders as built (their read-back values) and
-/// the ones the movie has moved since, with their new values.
+/// What the head is made from: the race and gender, the preset's file, the sliders as built (their read-back values)
+/// and the ones the movie has moved since, with their new values.
 pub(crate) struct HeadOf<'a> {
     pub(crate) config: &'a MorphConfig,
     pub(crate) race: i32,
@@ -100,9 +104,9 @@ pub(crate) fn apply_edit(edit: &Edit, p: &mut HeadPreset) {
 }
 
 /// What the editor's reset (core's [`reset_morph_editor`], 0x00808040) and the preset's load (`LoadHeadPresetFile`,
-/// 0x00809F50) leave in the recipe beyond the file: the reset's edits, read against what the file alone composes, then the
-/// load's race rule applied last: a Dalish elf and a dwarf commoner wear the first tattoo (`SetTattoo(1.0)`, 0x008039B0,
-/// core's [`set_tattoo`] from the reset's value with the reset's intensity).
+/// 0x00809F50) leave in the recipe beyond the file: the reset's edits, read against what the file alone composes, then
+/// the load's race rule applied last: a Dalish elf and a dwarf commoner wear the first tattoo (`SetTattoo(1.0)`,
+/// 0x008039B0, core's [`set_tattoo`] from the reset's value with the reset's intensity).
 pub(crate) fn loaded_edits(
     install: &Index,
     preset: &[u8],
@@ -137,10 +141,10 @@ const HEAD_FILE_BASE: &str = "hm_pcc_b01.mor";
 /// original holds it.
 const HERO_MORPH_NAME: &str = "Head_Morph";
 
-/// One slider target set as SetSliderTargetWeight (0x00807F10) sets it, with keep false (0x00807F94 tests it): the mesh's
-/// base target (UH_UEM_BASa_0 for a UEM_ target, UH_ULM_BASa_0 for ULM_, else UH_UHM_BASa_0: the mesh argument 1, 2, 0 of
-/// 0x00807F9D to 0x00807FE1) takes the target's old weight back (the add at 0x00807FC6), then minus the new weight
-/// (the add at 0x00808001), and the target is set (0x00808024).
+/// One slider target set as SetSliderTargetWeight (0x00807F10) sets it, with keep false (0x00807F94 tests it): the
+/// mesh's base target (UH_UEM_BASa_0 for a UEM_ target, UH_ULM_BASa_0 for ULM_, else UH_UHM_BASa_0: the mesh argument
+/// 1, 2, 0 of 0x00807F9D to 0x00807FE1) takes the target's old weight back (the add at 0x00807FC6), then minus the new
+/// weight (the add at 0x00808001), and the target is set (0x00808024).
 fn slider_target(p: &mut HeadPreset, name: &str, weight: f32) {
     let base = slider_base_of(name);
     let weight_of = |p: &mut HeadPreset, name: &str| {
@@ -168,11 +172,11 @@ pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>)
     let tattoos = tattoo_list(head.race, head.background, config.list("tattoos", rg));
     let moved = |id: u8| head.moved.iter().find(|(i, _)| *i == id).map(|(_, v)| *v);
     let first = |id: u8| head.sliders.iter().find(|s| s.id == id);
-    // The value a slider stands at (the editor's): the movie's made the editor's, else the one read back. A beard's zeroing of
-    // the thirteen mouth, cheek, chin and jaw sliders comes after the head's sliders are applied (`BuildMorphRecipe` 0x00809980:
-    // `ApplySliderValues` at 0x008099BC first, the setters at 0x00809B1D onward store the zero in the slider and queue an update,
-    // not rewriting the targets), so the head is composed from the values the sliders stand at, and only the eighteen targets
-    // below are taken out of it.
+    // The value a slider stands at (the editor's): the movie's made the editor's, else the one read back. A beard's
+    // zeroing of the thirteen mouth, cheek, chin and jaw sliders comes after the head's sliders are applied
+    // (`BuildMorphRecipe` 0x00809980: `ApplySliderValues` at 0x008099BC first, the setters at 0x00809B1D onward store
+    // the zero in the slider and queue an update, not rewriting the targets), so the head is composed from the values
+    // the sliders stand at, and only the eighteen targets below are taken out of it.
     let stored = |id: u8| -> Option<f32> {
         match moved(id) {
             Some(v) if is_weight(id) => Some(weight(rg, id, v)),
@@ -182,7 +186,8 @@ pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>)
     };
     let entry = |kind: &str, at: f32| entry_of(config.list(kind, rg), at);
     // The sliders' own targets out (0x0080AB30), then weighed from the values (core's apply_slider_values, 0x00808510),
-    // each through SetSliderTargetWeight (0x00807F10), which keeps the mesh's base target at minus the sum of the targets.
+    // each through SetSliderTargetWeight (0x00807F10), which keeps the mesh's base target at minus the sum of the
+    // targets.
     for (name, w) in apply_slider_values(rg, stored) {
         slider_target(&mut p, name, w);
     }
@@ -193,8 +198,8 @@ pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>)
     let mut beard = first(0x2A).map_or(String::new(), |s| entry("beards", s.stored));
     for &(id, v) in head.moved {
         match id {
-            // The hair: its model into part 2, and its cut c (not 0) as HairM1's g_vFacialHairWeights component c + 3, the
-            // old hair's set back to 0.
+            // The hair: its model into part 2, and its cut c (not 0) as HairM1's g_vFacialHairWeights component c + 3,
+            // the old hair's set back to 0.
             0x29 => {
                 p.set_part(2, &entry("hairs", v));
                 let cut = |at: f32| entry("hair_cuts", at).parse::<i32>().unwrap_or(0);
@@ -265,8 +270,8 @@ pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>)
             _ => {}
         }
     }
-    // The tattoo: a moved Tattoo slider through core's set_tattoo (SetTattoo 0x008039B0), with the intensity it stands at;
-    // an intensity alone goes to the standing tattoo's component where the Tattoo slider stands at a tattoo (core's
+    // The tattoo: a moved Tattoo slider through core's set_tattoo (SetTattoo 0x008039B0), with the intensity it stands
+    // at; an intensity alone goes to the standing tattoo's component where the Tattoo slider stands at a tattoo (core's
     // set_tattoo_intensity, SetTattooIntensity 0x00803C80).
     let was = first(0x22).map_or(RESET_TATTOO, |s| s.stored);
     let intensity = moved(0x24)
@@ -281,8 +286,8 @@ pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>)
     {
         p.set_value(face, TATTOO_PARAMETERS, component, intensity);
     }
-    // What the build takes out of the recipe and sets in it (core's build_morph_recipe, 0x00809980): a beard's jaw and chin
-    // targets through `SetSliderTargetWeight` with keep false ([`slider_target`]), then the gender's setters.
+    // What the build takes out of the recipe and sets in it (core's build_morph_recipe, 0x00809980): a beard's jaw and
+    // chin targets through `SetSliderTargetWeight` with keep false ([`slider_target`]), then the gender's setters.
     let models = p.models();
     let held = |name: &str| {
         models

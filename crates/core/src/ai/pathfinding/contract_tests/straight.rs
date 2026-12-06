@@ -349,9 +349,10 @@ fn a_straight_walk_is_sampled_by_its_3d_length_along_the_ground() {
 }
 
 /// When a straight walk is asked of an area, the pathfinding world shall immediately answer false where the area has no
-/// grid, whatever the flags, else the grid's walk under the caller's flags for the pathfinder's mover as the last search
-/// left it, whoever asks. [World::CanWalkStraight 0x00A46710: 0x00A46728-0x00A4674E; CanWalkStraightInArea 0x00A46760:
-/// 0x00A46771-0x00A46799; the pathfinder's +0xC4 and +0xC0, set by RequestPath 0x0073EA80 and StepPath 0x00A467A0]
+/// grid, whatever the flags, else the grid's walk under the caller's flags for the pathfinder's mover as the last
+/// search left it, whoever asks. [World::CanWalkStraight 0x00A46710: 0x00A46728-0x00A4674E; CanWalkStraightInArea
+/// 0x00A46760: 0x00A46771-0x00A46799; the pathfinder's +0xC4 and +0xC0, set by RequestPath 0x0073EA80 and StepPath
+/// 0x00A467A0]
 #[test]
 fn an_areas_straight_walk_is_its_grids_for_the_pathfinders_mover_and_false_with_no_grid() {
     struct Cell {

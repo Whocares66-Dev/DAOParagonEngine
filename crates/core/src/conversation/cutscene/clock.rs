@@ -1,10 +1,11 @@
 //! A cut's clock: the real seconds a cut has played, shown on the cut's own frames.
 //!
-//! The player's update hands the clock the frame's seconds (the frame clock's, which neither the world timer's stop nor the
-//! game's pause touches: `GameModeCutscene::Update` 0x00692C60, `GameModeDialog::Update` 0x0068DDD0). In order, each update:
+//! The player's update hands the clock the frame's seconds (the frame clock's, which neither the world timer's stop nor
+//! the game's pause touches: `GameModeCutscene::Update` 0x00692C60, `GameModeDialog::Update` 0x0068DDD0). In order,
+//! each update:
 //! 1. the first two updates add nothing (a warm-up), the first stepping with `playAll` clear;
-//! 2. a pending jump to a skip marker moves the seconds up to it, the actions to be stopped and the step to pass over what
-//!    sounds;
+//! 2. a pending jump to a skip marker moves the seconds up to it, the actions to be stopped and the step to pass over
+//!    what sounds;
 //! 3. the frame shown is the nearest to the seconds, held at the last frame the first time it is reached (the cut has
 //!    ended), and the time shown is that frame over the frames a second.
 //!
@@ -155,9 +156,9 @@ mod tests {
     use crate::conversation::cutscene::tests_support::FRAME;
     use crate::conversation::cutscene::tests_support::SHORT;
 
-    /// `Update` 0x007E4386..0x007E4392: the frame is ftol(acc * fps + 0.5) worked on the x87 stack. At 30 frames a second,
-    /// 0.35 s (the float 0.3499999940395355) is 10.4999998 frames, so frame 10; worked in floats the product rounds to 10.5
-    /// and the frame would be 11.
+    /// `Update` 0x007E4386..0x007E4392: the frame is ftol(acc * fps + 0.5) worked on the x87 stack. At 30 frames a
+    /// second, 0.35 s (the float 0.3499999940395355) is 10.4999998 frames, so frame 10; worked in floats the product
+    /// rounds to 10.5 and the frame would be 11.
     #[test]
     fn update_0x007e4386_rounds_to_the_frame_unrounded_by_floats() {
         let mut clock = Clock::new(30.0, 10.0);

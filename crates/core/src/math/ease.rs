@@ -11,15 +11,15 @@ pub const SINE_EASE_HALF_PI: f64 = std::f32::consts::FRAC_PI_2 as f64;
 
 /// `Math::SineEase` (0x005CBC90): the value `t` of the way from `from` to `to` along a sine, from + (to - from) *
 /// (sin(pi t - pi / 2) + 1) / 2, slow at both ends. The x87 code rounds to a float where it stores one: the angle
-/// (0x005CBCA0), the sine `_CIsin` (0x008E8990) gives of it (0x005CBCAD), the share (sine + 1) * 0.5 (0x005CBCC5), and the
-/// value, whose difference, product and sum are held in the register (0x005CBCCD to 0x005CBCD9).
+/// (0x005CBCA0), the sine `_CIsin` (0x008E8990) gives of it (0x005CBCAD), the share (sine + 1) * 0.5 (0x005CBCC5), and
+/// the value, whose difference, product and sum are held in the register (0x005CBCCD to 0x005CBCD9).
 pub fn sine_ease(from: f32, to: f32, t: f32) -> f32 {
     let share = sine_share(t);
     ((f64::from(to) - f64::from(from)) * f64::from(share) + f64::from(from)) as f32
 }
 
-/// The share of the way both sine eases take at `t`, (sin(pi t - pi / 2) + 1) / 2, rounded to a float where the x87 code
-/// stores one: the angle, its sine (`_CIsin` 0x008E8990) and the share (`SineEase` 0x005CBCA0 to 0x005CBCC5,
+/// The share of the way both sine eases take at `t`, (sin(pi t - pi / 2) + 1) / 2, rounded to a float where the x87
+/// code stores one: the angle, its sine (`_CIsin` 0x008E8990) and the share (`SineEase` 0x005CBCA0 to 0x005CBCC5,
 /// `SineEaseVector` 0x0076EE84 to 0x0076EEB6).
 fn sine_share(t: f32) -> f32 {
     let angle = (f64::from(t) * SINE_EASE_PI - SINE_EASE_HALF_PI) as f32;
@@ -27,9 +27,10 @@ fn sine_share(t: f32) -> f32 {
     ((f64::from(sine) + 1.0) * 0.5) as f32
 }
 
-/// `Math::SineEaseVector` (0x0076EE60): the point `t` of the way from `from` to `to` along the sine of [`sine_ease`], each
-/// axis from + share * (to - from). The share is [`sine_share`]'s float; the rest is in floats: the difference by `SUBPS`
-/// (0x0076EEA5), each axis's product stored as a float (0x0076EEC8 to 0x0076EEDA), the sum by `ADDPS` (0x0076EEE3).
+/// `Math::SineEaseVector` (0x0076EE60): the point `t` of the way from `from` to `to` along the sine of [`sine_ease`],
+/// each axis from + share * (to - from). The share is [`sine_share`]'s float; the rest is in floats: the difference by
+/// `SUBPS` (0x0076EEA5), each axis's product stored as a float (0x0076EEC8 to 0x0076EEDA), the sum by `ADDPS`
+/// (0x0076EEE3).
 pub fn sine_ease_vector(from: Vec3, to: Vec3, t: f32) -> Vec3 {
     from + (to - from) * sine_share(t)
 }
@@ -40,9 +41,9 @@ mod tests {
     use crate::world::rooms::{FADE_SECONDS, SineFade};
 
     /// 0x005CBC90: at t 0 the sine is -1, the share 0, and the value is `from` to the bit; at t 1 the sine is 1, the
-    /// share 1, and the value is `to`; at a half the angle is 0, the share 0.5: the midpoint. 0x005CBCA0-0x005CBCC5: the
-    /// angle, the sine and the share are floats where stored. At a half the angle is 0 and the share a half to the bit; at
-    /// 1 the angle is half of pi's float, whose sine stored as a float is 1, so the value is `to` to the bit.
+    /// share 1, and the value is `to`; at a half the angle is 0, the share 0.5: the midpoint. 0x005CBCA0-0x005CBCC5:
+    /// the angle, the sine and the share are floats where stored. At a half the angle is 0 and the share a half to the
+    /// bit; at 1 the angle is half of pi's float, whose sine stored as a float is 1, so the value is `to` to the bit.
     #[test]
     fn sine_ease_runs_from_from_through_the_midpoint_to_to() {
         for (from, to, t, want, exact) in [
@@ -111,9 +112,9 @@ mod tests {
         assert_ne!(sine_ease(1.0, to, 0.5), 0.5);
     }
 
-    /// 0x0076EE60: at t 0 the share is 0 and the point is `from` to the bit on every axis; at t 1 the share is 1 and the
-    /// point is `to`; at a half every axis is at its midpoint. Each axis takes the same share of its own way: a quarter
-    /// in, (1 - sqrt(1/2)) / 2, under a straight line.
+    /// 0x0076EE60: at t 0 the share is 0 and the point is `from` to the bit on every axis; at t 1 the share is 1 and
+    /// the point is `to`; at a half every axis is at its midpoint. Each axis takes the same share of its own way: a
+    /// quarter in, (1 - sqrt(1/2)) / 2, under a straight line.
     #[test]
     fn sine_ease_vector_runs_every_axis_by_the_same_share() {
         let (from, to) = (Vec3::new(1.5, -2.25, 7.0), Vec3::new(-4.0, 9.0, 0.5));
@@ -147,8 +148,8 @@ mod tests {
 
     /// 0x0076EE69-0x0076EEB6 are 0x005CBC90's share: each axis is the scalar ease of that axis. 0x0076EEA5-0x0076EEE3:
     /// the difference, each axis's product and the sum are floats (`SUBPS`, the float stores, `ADDPS`), so each axis is
-    /// from + (to - from) * share in floats to the bit, the share being the scalar ease's from 0 to 1; the scalar ease's
-    /// own value, held in the register, is rounded once and may differ in the last bit.
+    /// from + (to - from) * share in floats to the bit, the share being the scalar ease's from 0 to 1; the scalar
+    /// ease's own value, held in the register, is rounded once and may differ in the last bit.
     #[test]
     fn sine_ease_vector_0x0076ee60_adds_the_float_product_of_the_scalar_share_on_each_axis() {
         for (from, to) in [
@@ -168,8 +169,9 @@ mod tests {
     }
 
     /// The ease does not clamp t (0x0076EE69-0x0076EE8C: no compare before the sine), so a t past 1 turns back from
-    /// `to`; `VectorEase::Update` (0x0076F7F0, `Camera::step_ease`) holds the share at 1 instead, and `SineFade::Advance`
-    /// (0x005CC4D0) clamps the elapsed time to the length, so a step past the end lands the fade on `to` and no further.
+    /// `to`; `VectorEase::Update` (0x0076F7F0, `Camera::step_ease`) holds the share at 1 instead, and
+    /// `SineFade::Advance` (0x005CC4D0) clamps the elapsed time to the length, so a step past the end lands the fade on
+    /// `to` and no further.
     #[test]
     fn sine_ease_leaves_the_clamp_to_its_callers() {
         let at = sine_ease_vector(Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), 1.5);

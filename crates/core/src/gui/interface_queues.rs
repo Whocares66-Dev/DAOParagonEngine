@@ -11,8 +11,8 @@ pub fn take_post_campaign_save(world: &mut crate::world::World) -> bool {
     std::mem::take(&mut world.interface_mut().post_campaign_save_asked)
 }
 
-/// The approval notices told the interface (the floating "approval changed" text) and not yet taken, taken: follower and
-/// amount.
+/// The approval notices told the interface (the floating "approval changed" text) and not yet taken, taken: follower
+/// and amount.
 #[cfg(test)]
 pub(crate) fn take_approval_notices(world: &mut crate::world::World) -> Vec<(u32, i32)> {
     world
@@ -22,7 +22,8 @@ pub(crate) fn take_approval_notices(world: &mut crate::world::World) -> Vec<(u32
         .collect()
 }
 
-/// The level-up marks told the interface (`Notifications::SetLevelUp`'s calls) and not yet taken, taken: creature and flag.
+/// The level-up marks told the interface (`Notifications::SetLevelUp`'s calls) and not yet taken, taken: creature and
+/// flag.
 #[cfg(test)]
 pub(crate) fn take_level_up_notices(world: &mut crate::world::World) -> Vec<(u32, bool)> {
     world
@@ -95,7 +96,8 @@ mod tests {
     use crate::world::state::object::ObjectType;
 
     /// The money notice (`Notifications::AddMoney`) is raised for a member of the active party, with bNotify and a
-    /// change: AddGold's amount (0x0066AC04), SetGold's difference (0x0066AB16); never for a creature outside the party.
+    /// change: AddGold's amount (0x0066AC04), SetGold's difference (0x0066AB16); never for a creature outside the
+    /// party.
     #[test]
     fn money_changes_raise_the_notice_for_the_active_party_only() {
         use crate::gui::AlertRequest::Money;

@@ -56,9 +56,10 @@ impl Profile {
         Ok(out)
     }
 
-    /// The player's profile, `Settings\Profile.dap` of the profile folder ([`crate::profile_folder`]: PARAGON_DOCUMENTS, else
-    /// the Documents folder's). None where there is no file or it can't be read: the engine then answers false to every
-    /// achievement (`GetHasAchievementByID` 0x00651CF0). Only read; Paragon never writes it.
+    /// The player's profile, `Settings\Profile.dap` of the profile folder ([`crate::profile_folder`]:
+    /// PARAGON_DOCUMENTS, else the Documents folder's). None where there is no file or it can't be read: the engine
+    /// then answers false to every achievement (`GetHasAchievementByID` 0x00651CF0). Only read; Paragon never writes
+    /// it.
     pub fn read_player() -> Option<Self> {
         let bytes = player_profile_paths().into_iter().find_map(|p| std::fs::read(p).ok())?;
         Self::parse(&bytes).ok()

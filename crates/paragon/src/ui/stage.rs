@@ -1,38 +1,40 @@
 //! The stage behind character creation's movies (issue #17): a real area, `char_stage` (layout oth999d, the module's
-//! SharedCharacterStage, which the party picker shares), seen by the game camera while the creation screen is up, with the
-//! hero's figure on it. lib-agent-2's reading of GUIPaperdoll in its chargen mode (the paperdoll is put in mode 1, which
-//! drives the game camera over that area instead of a scene of its own; notes cgstage-scene and cgstage-figure, DAOLib
-//! dev/CHARGEN.md and dev/GUI.md):
+//! SharedCharacterStage, which the party picker shares), seen by the game camera while the creation screen is up, with
+//! the hero's figure on it. lib-agent-2's reading of GUIPaperdoll in its chargen mode (the paperdoll is put in mode 1,
+//! which drives the game camera over that area instead of a scene of its own; notes cgstage-scene and cgstage-figure,
+//! DAOLib dev/CHARGEN.md and dev/GUI.md):
 //!
-//! - The camera has two presets (UpdateCamera, 0x007B38A0): 0, the whole body, for every page but the appearance one, and 1,
-//!   the head, for that page (`Paperdoll.SetCameraPreset`). Vertical field of view 45 degrees, looking along -y and 10 degrees
-//!   down. Preset 0 is 2.52 m from the figure's middle (1.9 m high) and 0.7 m to the right of it, so the figure stands left of
-//!   the middle (the panel is on the right); preset 1 is the head bone's place and (-0.19, +0.640, +0.063). The first is set
-//!   at once; a switch is the paperdoll's own blend, not the rig's eased one (`PaperdollCamera`): UpdateCamera gives the rig
-//!   its place and orientation with 0 seconds, and `Update` (0x007B4BB0) moves the current place to the target each frame
-//!   by `Vector3::Lerp` and `Quaternion::Slerp` at the fraction elapsed / (`cameraBlendExtraSeconds` + 4.0), the extra being
-//!   0 (0x00C38AEC, read twice, never written), into 0x170/0x1A0, which it hands to `CameraRig::SetPosition` and
-//!   `SetOrientation` (0 seconds each, `paragon_core::camera::CameraRig`). The lerp is from the current place, not the start,
-//!   so the camera speeds up (its own curve, kept), and past 4 s it snaps to the target. In the head preset the drag's second
-//!   number pitches the camera about the head (0x007B2430).
+//! - The camera has two presets (UpdateCamera, 0x007B38A0): 0, the whole body, for every page but the appearance one,
+//!   and 1, the head, for that page (`Paperdoll.SetCameraPreset`). Vertical field of view 45 degrees, looking along -y
+//!   and 10 degrees down. Preset 0 is 2.52 m from the figure's middle (1.9 m high) and 0.7 m to the right of it, so the
+//!   figure stands left of the middle (the panel is on the right); preset 1 is the head bone's place and (-0.19,
+//!   +0.640, +0.063). The first is set at once; a switch is the paperdoll's own blend, not the rig's eased one
+//!   (`PaperdollCamera`): UpdateCamera gives the rig its place and orientation with 0 seconds, and `Update`
+//!   (0x007B4BB0) moves the current place to the target each frame by `Vector3::Lerp` and `Quaternion::Slerp` at the
+//!   fraction elapsed / (`cameraBlendExtraSeconds` + 4.0), the extra being 0 (0x00C38AEC, read twice, never written),
+//!   into 0x170/0x1A0, which it hands to `CameraRig::SetPosition` and `SetOrientation` (0 seconds each,
+//!   `paragon_core::camera::CameraRig`). The lerp is from the current place, not the start, so the camera speeds up
+//!   (its own curve, kept), and past 4 s it snaps to the target. In the head preset the drag's second number pitches
+//!   the camera about the head (0x007B2430).
 //! - The figure is a creature of its own (tag "paperdoll"), made as the hero's looks stand (race, gender, class and
-//!   background rebuild it whole: the scripts' events change the hero, `character::hero_look` reads it), at the waypoint
-//!   `char_chargen`. Its turn at first is `Quaternion::FromYawPitchRoll` (0x004EE200: about +z, then +x, then +y, each
-//!   axis-angle by 0x004CBC40, multiplied by 0x004CB640) of the waypoint's +0x130, +0x134 and +0x138 taken as degrees
-//!   (Setup 0x007BB890, at 0x007BB9D6). Those are the object's orientation, its facing as a vector (DAOLib
-//!   dev/ANIMATION.md: ToAngle of +0x130 is a creature's facing), (-0.5, 0.866, 0) for the waypoint's turn of 30 degrees:
-//!   so the figure stands turned half a degree, not 30, and faces the camera. The turn buttons turn it 25 degrees a
-//!   second, a drag by 0.8 of a pixel a degree, each after that first turn (`Rc = Rc * YPR(...)`); the camera stays. It stands in its pause (animation 1), with a twitch (640 to 644) each 10 to 49 seconds,
-//!   none in the head preset, and no look-at.
-//! - The intro cutscene `sp_module_start` plays before creation is not played here: creation opens at New Game and the cutscene
-//!   is ended as it opens (the game plays it first; the end of it is what opens the screen there).
+//!   background rebuild it whole: the scripts' events change the hero, `character::hero_look` reads it), at the
+//!   waypoint `char_chargen`. Its turn at first is `Quaternion::FromYawPitchRoll` (0x004EE200: about +z, then +x, then
+//!   +y, each axis-angle by 0x004CBC40, multiplied by 0x004CB640) of the waypoint's +0x130, +0x134 and +0x138 taken as
+//!   degrees (Setup 0x007BB890, at 0x007BB9D6). Those are the object's orientation, its facing as a vector (DAOLib
+//!   dev/ANIMATION.md: ToAngle of +0x130 is a creature's facing), (-0.5, 0.866, 0) for the waypoint's turn of 30
+//!   degrees: so the figure stands turned half a degree, not 30, and faces the camera. The turn buttons turn it 25
+//!   degrees a second, a drag by 0.8 of a pixel a degree, each after that first turn (`Rc = Rc * YPR(...)`); the camera
+//!   stays. It stands in its pause (animation 1), with a twitch (640 to 644) each 10 to 49 seconds, none in the head
+//!   preset, and no look-at.
+//! - The intro cutscene `sp_module_start` plays before creation is not played here: creation opens at New Game and the
+//!   cutscene is ended as it opens (the game plays it first; the end of it is what opens the screen there).
 //!
-//! The directions are the exe's: the buttons' (0x007B2310, 0x007B23A0), the drag's yaw (negated first float) and the pitch (the second
-//! float added as it comes, about the camera's x axis; `Quaternion::FromAxisAngle` 0x004CBC40 is the usual half-angle form), and the
-//! movies send the mouse's change times -0.8 for both. A waypoint's +0x130 is its orientation quaternion's y axis
-//! (`CCObject::ReadFields` 0x0069AAD0 at 0x0069AC72: `Quaternion::GetYAxis` 0x004CBD30 into `SetOrientation`), its turn applied to +y
-//! (checked against the picture: vanilla's figure faces the camera at first, and `Paperdoll.RotatePaperdollCamera -60` turns it 60
-//! degrees to face the screen's right).
+//! The directions are the exe's: the buttons' (0x007B2310, 0x007B23A0), the drag's yaw (negated first float) and the
+//! pitch (the second float added as it comes, about the camera's x axis; `Quaternion::FromAxisAngle` 0x004CBC40 is the
+//! usual half-angle form), and the movies send the mouse's change times -0.8 for both. A waypoint's +0x130 is its
+//! orientation quaternion's y axis (`CCObject::ReadFields` 0x0069AAD0 at 0x0069AC72: `Quaternion::GetYAxis` 0x004CBD30
+//! into `SetOrientation`), its turn applied to +y (checked against the picture: vanilla's figure faces the camera at
+//! first, and `Paperdoll.RotatePaperdollCamera -60` turns it 60 degrees to face the screen's right).
 
 use crate::creature::clipset::ClipSet;
 use crate::scripting::performer::Performer;
@@ -110,7 +112,8 @@ impl Stage {
     /// The book's figure's turn about the vertical, degrees (`Quaternion::Yaw` 0x004EE310 of its orientation): the
     /// constructor's ([`paragon_core::gui::paperdoll::CONSTRUCTED_YAW`], which the book's `Setup` 0x007BB890 in mode 0
     /// leaves and `RefreshPaperCreature` hands the paper creature's model, 0x007B8762), then the buttons' and the
-    /// drag's. The book's page makes its paperdoll as it shows ([`Stage::construct`]), so creation's turn is never read.
+    /// drag's. The book's page makes its paperdoll as it shows ([`Stage::construct`]), so creation's turn is never
+    /// read.
     pub fn yaw(&self) -> f32 {
         self.doll.orientation.yaw()
     }
@@ -153,9 +156,9 @@ fn open(tree: &SharedTree) -> bool {
     tree.lock().front_end == 1
 }
 
-/// The module's shared character stage is switched to while creation or the party picker is up (`0x00707040` sets its byte +0x45C, and
-/// leaving clears it), which `CCModule::CurrentArea` (0x005FE470) answers before the controlled creature's area. The stage
-/// area is found over the rules; [`set_stage_area`] keeps it.
+/// The module's shared character stage is switched to while creation or the party picker is up (`0x00707040` sets its
+/// byte +0x45C, and leaving clears it), which `CCModule::CurrentArea` (0x005FE470) answers before the controlled
+/// creature's area. The stage area is found over the rules; [`set_stage_area`] keeps it.
 fn switch_stage(tree: Res<SharedTree>, world: &World) -> Option<u32> {
     let up = {
         let tree = tree.lock();
@@ -188,8 +191,8 @@ fn end_intro(tree: Res<SharedTree>, mut cutscenes: ResMut<crate::conversation::c
     }
 }
 
-/// The hero given default_player.utc's race, gender, appearance and equipment, as `CCPlayer::LoadCreatureFromTemplate` gives
-/// them (creation's opening, and the reset that makes the hero again, `ResetForCharGen` 0x0069E120).
+/// The hero given default_player.utc's race, gender, appearance and equipment, as `CCPlayer::LoadCreatureFromTemplate`
+/// gives them (creation's opening, and the reset that makes the hero again, `ResetForCharGen` 0x0069E120).
 pub(crate) fn dress_as_default_player(world: &mut paragon_core::world::World, install: &daolib_sys::Index, hero: u32) {
     // No script runs: the creation screen's figure is dressed, not equipped through the scripts.
     crate::scripting::install_data::with_install_data(world, install, |f| {
@@ -229,8 +232,8 @@ fn open_creation(world: &mut World) {
         if open && !stage.was_open {
             // Creation opens: its paperdoll made anew (`GUICharGen::OnShow` 0x007354D0), then `Setup` (0x007BB890): the
             // camera placed at once, the figure at its mark as the waypoint has it (the shown area's waypoint
-            // `char_chargen`, or that waypoint's place and turn as the area's file has them, `MARK` and `MARK_TURN`, while
-            // no area is shown).
+            // `char_chargen`, or that waypoint's place and turn as the area's file has them, `MARK` and `MARK_TURN`,
+            // while no area is shown).
             let mark = world
                 .resource::<AreaToShow>()
                 .0
@@ -266,8 +269,8 @@ fn open_creation(world: &mut World) {
     });
 }
 
-/// The figure as the hero's looks stand while creation is up ([`open_creation`] has said so this frame): made when they first
-/// are, made again when they change; gone when the screen is.
+/// The figure as the hero's looks stand while creation is up ([`open_creation`] has said so this frame): made when they
+/// first are, made again when they change; gone when the screen is.
 fn keep_figure(
     world: &World,
     install: Res<crate::world::level::Install>,
@@ -298,7 +301,8 @@ fn keep_figure(
             .map_or((0, 1), |r| (r.appearance, r.gender)),
     };
     info!("character creation: the paperdoll made (appearance {appearance}, gender {gender})");
-    // The hero's visual effects the table marks for the paperdoll, worn by the figure (CopyEquipmentToPaperCreature 0x007B8950).
+    // The hero's visual effects the table marks for the paperdoll, worn by the figure (CopyEquipmentToPaperCreature
+    // 0x007B8950).
     let held: Vec<i64> = paragon_core::game::effects::held_pictures(world, world.hero())
         .into_iter()
         .map(|(_, row)| row)
@@ -324,9 +328,9 @@ fn keep_figure(
 /// `GUIPaperdoll::SetModelParts3And4Flag(false)` (0x007B2D80): the object flag bit 0 cleared of the models wielded in
 /// appearance slots 3 and 4 ([`paragon_core::gui::paperdoll::set_model_parts_3_and_4_flag`]), and
 /// `Object::OnFlagsChanged` (0x005489A0) then sets every renderable node's hidden flag 0x200 (paragon-core's
-/// `scene_object`). The exe tests the creature's animation-base flag 2 first (`AnimBaseWield`'s constructor
-/// 0x00A66880 sets it, as the head and parts kinds' do; the creation figure is a hero, a parts-kind model, so it is always
-/// set). Nothing calls it with true: the weapons are shown again only by the figure made anew.
+/// `scene_object`). The exe tests the creature's animation-base flag 2 first (`AnimBaseWield`'s constructor 0x00A66880
+/// sets it, as the head and parts kinds' do; the creation figure is a hero, a parts-kind model, so it is always set).
+/// Nothing calls it with true: the weapons are shown again only by the figure made anew.
 fn set_model_parts_3_and_4_hidden(wielded: &crate::world::level::creature_spawn::Weapons, commands: &mut Commands) {
     let hidden = paragon_core::gui::paperdoll::set_model_parts_3_and_4_flag(wielded.0.iter().map(|w| w.slot));
     for i in hidden {
@@ -335,10 +339,12 @@ fn set_model_parts_3_and_4_hidden(wielded: &crate::world::level::creature_spawn:
 }
 
 /// The weapons of a figure just drawn are hidden where the paperdoll's camera mode is the head's, and left shown in the
-/// whole body's: `CommandApplyMorph::Execute` (0x007C1390, [`paragon_core::game_modes::chargen::gui_paperdoll::command_apply_morph_execute`]) calls
-/// `SetModelParts3And4Flag(false)` at 0x007C14B5 once the figure is made again, in that mode alone. The command that first
-/// makes the creature (0x007C0BF0) comes to the same: in creation it runs `UpdateCamera(1)` in that mode and nothing in
-/// the other. A figure standing as the head's preset is taken has them hidden by `UpdateCamera` itself (`camera`).
+/// whole body's: `CommandApplyMorph::Execute` (0x007C1390,
+/// [`paragon_core::game_modes::chargen::gui_paperdoll::command_apply_morph_execute`]) calls
+/// `SetModelParts3And4Flag(false)` at 0x007C14B5 once the figure is made again, in that mode alone. The command that
+/// first makes the creature (0x007C0BF0) comes to the same: in creation it runs `UpdateCamera(1)` in that mode and
+/// nothing in the other. A figure standing as the head's preset is taken has them hidden by `UpdateCamera` itself
+/// (`camera`).
 fn hide_wielded(
     stage: Res<Stage>,
     weapons: Query<
@@ -362,8 +368,8 @@ fn hide_wielded(
     }
 }
 
-/// The figure turned as the buttons and the drag have it: the model's share of `GUIPaperdoll::SetOrientation` (0x007B22A0,
-/// the paper creature's model given the turn the paperdoll stored, its slot +0x1C at 0x007B22EE).
+/// The figure turned as the buttons and the drag have it: the model's share of `GUIPaperdoll::SetOrientation`
+/// (0x007B22A0, the paper creature's model given the turn the paperdoll stored, its slot +0x1C at 0x007B22EE).
 fn turn_figure(
     stage: Res<Stage>,
     mut figures: Query<(&mut Transform, Option<&mut crate::world::level::hero::Walker>), With<Paperdoll>>,
@@ -376,13 +382,14 @@ fn turn_figure(
     }
 }
 
-/// The idle twitch (the paperdoll's update, 0x007B4BB0; [`paragon_core::gui::paperdoll::Paperdoll::twitch`] has its wait
-/// and its draws, from the C runtime's `rand`): the row drawn is played where the figure has a clip for it, and the pause
-/// put back at its end. Its seconds are the mode's update's (`GameModeCharGen::Update` 0x007193C0 hands its `dt` to
-/// `UpdatePaperdoll`, the CALL at 0x0071940E), which `FrameUpdate` takes from the frame's own clock (the game's +0xB4, slot 8,
-/// 0x005D759B), not the world timer: they run while character creation's mode pauses the world. The wait runs and the
-/// draws are taken only while a screen with a paperdoll is up ([`paragon_core::gui::paperdoll::update_runs`]): creation's,
-/// whose figure plays the row, and the book's inventory and record, whose still copy plays none.
+/// The idle twitch (the paperdoll's update, 0x007B4BB0; [`paragon_core::gui::paperdoll::Paperdoll::twitch`] has its
+/// wait and its draws, from the C runtime's `rand`): the row drawn is played where the figure has a clip for it, and
+/// the pause put back at its end. Its seconds are the mode's update's (`GameModeCharGen::Update` 0x007193C0 hands its
+/// `dt` to `UpdatePaperdoll`, the CALL at 0x0071940E), which `FrameUpdate` takes from the frame's own clock (the game's
+/// +0xB4, slot 8, 0x005D759B), not the world timer: they run while character creation's mode pauses the world. The wait
+/// runs and the draws are taken only while a screen with a paperdoll is up
+/// ([`paragon_core::gui::paperdoll::update_runs`]): creation's, whose figure plays the row, and the book's inventory
+/// and record, whose still copy plays none.
 fn twitch_figure(
     time: Res<Time<Real>>,
     tree: Res<SharedTree>,
@@ -454,9 +461,9 @@ fn tell_tree(
     tree.paperdoll.tint = pose.tint;
 }
 
-/// The camera over the stage: `UpdateCamera`'s targets when due, then the paperdoll's blend, given to the rig and the rig's
-/// place to the game camera. Its seconds are the frame's, as the twitch's ([`twitch_figure`]): the world's pause in character
-/// creation does not stop the blend.
+/// The camera over the stage: `UpdateCamera`'s targets when due, then the paperdoll's blend, given to the rig and the
+/// rig's place to the game camera. Its seconds are the frame's, as the twitch's ([`twitch_figure`]): the world's pause
+/// in character creation does not stop the blend.
 fn camera(
     time: Res<Time<Real>>,
     tree: Res<SharedTree>,
@@ -482,8 +489,8 @@ fn camera(
             .iter()
             .find_map(|figure| crate::transforms::head_transform(figure, &children, &names, &transforms))
             .map(|head| crate::coords::to_game(head).core());
-        // The exe calls `UpdateCamera` again as the creature is made (the command that makes it, 0x007C0BF0); here it stays
-        // due until the head's preset has a figure to take the head of.
+        // The exe calls `UpdateCamera` again as the creature is made (the command that makes it, 0x007C0BF0); here it
+        // stays due until the head's preset has a figure to take the head of.
         let done = stage.update_camera(head);
         stage.recamera = !done;
         // `UpdateCamera` for a preset other than the whole body's ends in `SetModelParts3And4Flag(false)` (0x007B38A0's

@@ -3,7 +3,8 @@
 use crate::gui::GameMode;
 use crate::math::Vec3;
 
-// --- Occlusion (SoundManager::TestOcclusion 0x005B7220, SoundEventInstance::SmoothOcclusion 0x005B6EB0, SoundOcclusionCache::Query 0x00A2C700) ---
+// --- Occlusion (SoundManager::TestOcclusion 0x005B7220, SoundEventInstance::SmoothOcclusion 0x005B6EB0,
+// SoundOcclusionCache::Query 0x00A2C700) ---
 //
 // The engine casts a ray from the listener to the event itself (`World::CollectRayHits` 0x00648BD0 under mask 0x1024,
 // every shape met) and folds the shapes' factors into a direct occlusion in 0 to 1, which it smooths at 1.2 per second
@@ -26,17 +27,17 @@ const NEAR: f32 = 0.05;
 /// A static hit within this of an earlier one's `reach` is full occlusion (0x00AE7104).
 const CLOSE: f32 = 0.5;
 
-/// Whether an event of this category (lower case) is occludable: `Load` (0x005BAB98..0x005BABBC) clears the flag for the
-/// conversation and narration voices, which are heard as spoken to the player.
+/// Whether an event of this category (lower case) is occludable: `Load` (0x005BAB98..0x005BABBC) clears the flag for
+/// the conversation and narration voices, which are heard as spoken to the player.
 pub fn occludable_category(category: &str) -> bool {
     !matches!(category, "voconversation" | "vonarration")
 }
 
-/// `CCCreature::PlayMovementSoundInstance` (0x006AA940): the occludable byte (+0xBD) a footstep's or a foley's slot instance
-/// is given before it is stopped, resolved and started: set (0x006AA98C), and cleared where the creature is the controlled
-/// one (`IsControlled` 0x006A7D30, the party's controlled creature, 0x006AA99C). `Load` may clear it again for a voice
-/// category ([`occludable_category`]); nothing sets it back. The instance stays 3-D at the body's emitter either way: only
-/// the occlusion test (`TestOcclusion` 0x005B7220, [`occlusion_passes_gates`]) is refused.
+/// `CCCreature::PlayMovementSoundInstance` (0x006AA940): the occludable byte (+0xBD) a footstep's or a foley's slot
+/// instance is given before it is stopped, resolved and started: set (0x006AA98C), and cleared where the creature is
+/// the controlled one (`IsControlled` 0x006A7D30, the party's controlled creature, 0x006AA99C). `Load` may clear it
+/// again for a voice category ([`occludable_category`]); nothing sets it back. The instance stays 3-D at the body's
+/// emitter either way: only the occlusion test (`TestOcclusion` 0x005B7220, [`occlusion_passes_gates`]) is refused.
 pub fn play_movement_sound_instance(controlled: bool, category: &str) -> bool {
     !controlled && occludable_category(category)
 }
@@ -71,10 +72,10 @@ pub fn occluder_reach(point: Vec3) -> f32 {
 
 /// The direct occlusion of the shapes a ray met (`SoundOcclusionCache::Query` 0x00A2C700's fold), in the order met:
 /// `occ + (1 - occ) f` for each shape's factor f, worked on the x87 stack and stored as a float each step (0x00A2CAAE..
-/// 0x00A2CABE), stopping once it is 1 or more (0x00A2CACF). A static shape within half a metre of an earlier static one's
-/// reach is f = 1 (the exe's own test, whatever its intent); else its factor is its edge angle over 45, times the surface's
-/// `LowOcclusionFactor` x [`LOW_FACTOR_SCALE`] where its row is read. The answer is the fold
-/// where it is below 1 and 1 otherwise, a NaN included (0x00A2CAEF..0x00A2CAF6: `JP` takes both 1 or more and unordered to the 1).
+/// 0x00A2CABE), stopping once it is 1 or more (0x00A2CACF). A static shape within half a metre of an earlier static
+/// one's reach is f = 1 (the exe's own test, whatever its intent); else its factor is its edge angle over 45, times the
+/// surface's `LowOcclusionFactor` x [`LOW_FACTOR_SCALE`] where its row is read. The answer is the fold where it is
+/// below 1 and 1 otherwise, a NaN included (0x00A2CAEF..0x00A2CAF6: `JP` takes both 1 or more and unordered to the 1).
 pub fn direct_occlusion(hits: &[Occluder]) -> f32 {
     let mut occlusion = 0.0f32;
     let mut reaches: Vec<f32> = Vec::new();
@@ -161,18 +162,18 @@ impl OcclusionState {
         self.applied
     }
 
-    /// Whether this is the sound's first test, taken as it starts; asking ends it (the exe's start call, 0x005BAC80, is the
-    /// one with `atStart` set).
+    /// Whether this is the sound's first test, taken as it starts; asking ends it (the exe's start call, 0x005BAC80, is
+    /// the one with `atStart` set).
     pub fn take_start(&mut self) -> bool {
         std::mem::take(&mut self.fresh)
     }
 
-    /// `SoundManager::TestOcclusion` (0x005B7220) past its gates (the manager's occlusion switch, the instance's occludable
-    /// byte, the mode, the instance being 3-D: the caller's). At its start a sound beyond 1.25 times its max distance is not
-    /// tested (0x005B72BF, the double at 0x00AFEBD0). Later one the event reports inaudible, whose occlusion is not 1.0,
-    /// is not tested and snaps at its next test (0x005B730A, 0x005B72F9, 0x005B7306); at its start it is. A ray of no
-    /// length (0.05 or less, 0x005B7370) gives occlusion 0; else the roll against `s_testPercent` (0x005B7385) lets the
-    /// ray be cast or not.
+    /// `SoundManager::TestOcclusion` (0x005B7220) past its gates (the manager's occlusion switch, the instance's
+    /// occludable byte, the mode, the instance being 3-D: the caller's). At its start a sound beyond 1.25 times its max
+    /// distance is not tested (0x005B72BF, the double at 0x00AFEBD0). Later one the event reports inaudible, whose
+    /// occlusion is not 1.0, is not tested and snaps at its next test (0x005B730A, 0x005B72F9, 0x005B7306); at its
+    /// start it is. A ray of no length (0.05 or less, 0x005B7370) gives occlusion 0; else the roll against
+    /// `s_testPercent` (0x005B7385) lets the ray be cast or not.
     pub fn test_occlusion(&mut self, at_start: bool, i: &TestInputs) -> Verdict {
         if at_start && f64::from(i.max) * START_REACH < f64::from(i.start_distance) {
             return Verdict::Return;
@@ -190,8 +191,8 @@ impl OcclusionState {
         }
     }
 
-    /// The end of a test that gave a direct occlusion (0x005B73C7): it is the target; when the snap is set the applied value
-    /// goes onto it (`SmoothOcclusion(-1.0)`, 0x00AE2E00) and the flag is cleared.
+    /// The end of a test that gave a direct occlusion (0x005B73C7): it is the target; when the snap is set the applied
+    /// value goes onto it (`SmoothOcclusion(-1.0)`, 0x00AE2E00) and the flag is cleared.
     pub fn store(&mut self, direct: f32) {
         self.target = direct;
         if self.snap {
@@ -200,13 +201,13 @@ impl OcclusionState {
         }
     }
 
-    /// `SoundEventInstance::SmoothOcclusion` (0x005B6EB0), run for every instance each frame before its test. The applied value
-    /// (+0x2C) equal to the target (+0x24) returns at once (0x005B6EBD, `JNP` to the `RET` at 0x005B6F53, past everything
-    /// below). Otherwise: with `dt` above 0 (0x005B6ED2: `dt` of 0 or less, or not a number, jumps to the snap) it moves toward
-    /// the target by `dt` x 1.2 per second (0x00AFEBC0) and stays there unless it passed it (0x005B6F05, 0x005B6F27); else it
-    /// is the target (0x005B6F2D). Then the reverb part (0x005B6F33: +0x30 = +0x28, `SetOcclusion`) runs; the reverb
-    /// occlusion is 0 on every path that writes it (0x005B7370, `Query`'s flag), so it has nothing to apply here and the
-    /// voice takes the direct value alone.
+    /// `SoundEventInstance::SmoothOcclusion` (0x005B6EB0), run for every instance each frame before its test. The
+    /// applied value (+0x2C) equal to the target (+0x24) returns at once (0x005B6EBD, `JNP` to the `RET` at 0x005B6F53,
+    /// past everything below). Otherwise: with `dt` above 0 (0x005B6ED2: `dt` of 0 or less, or not a number, jumps to
+    /// the snap) it moves toward the target by `dt` x 1.2 per second (0x00AFEBC0) and stays there unless it passed it
+    /// (0x005B6F05, 0x005B6F27); else it is the target (0x005B6F2D). Then the reverb part (0x005B6F33: +0x30 = +0x28,
+    /// `SetOcclusion`) runs; the reverb occlusion is 0 on every path that writes it (0x005B7370, `Query`'s flag), so it
+    /// has nothing to apply here and the voice takes the direct value alone.
     pub fn smooth_occlusion(&mut self, dt: f32) {
         if self.applied == self.target {
             return;
@@ -230,8 +231,8 @@ impl OcclusionState {
 }
 
 /// The gates of `SoundManager::TestOcclusion` (0x005B7220), each a return that leaves the instance alone: the manager's
-/// occlusion switch (+0x55, 0x005B7235), the instance's occludable byte (+0xBD, 0x005B7242), the mode not being the party
-/// picker's (0x005B724C: 0xC) and the instance being 3-D (+0x18 equal to 1, 0x005B7256).
+/// occlusion switch (+0x55, 0x005B7235), the instance's occludable byte (+0xBD, 0x005B7242), the mode not being the
+/// party picker's (0x005B724C: 0xC) and the instance being 3-D (+0x18 equal to 1, 0x005B7256).
 pub fn occlusion_passes_gates(enabled: bool, occludable: bool, mode: GameMode, spatial: bool) -> bool {
     enabled && occludable && mode != GameMode::PartyPicker && spatial
 }
@@ -281,11 +282,11 @@ mod occlusion_tests {
     /// - 0x00A2C913: a placeable's factor is its OcclusionFactor; one with no object gives 0 and leaves the fold alone;
     /// - 0x00A2C92B: a tree's factor is its edge angle over 45;
     /// - 0x00A2CA5A..0x00A2CAA2: a static shape's angle over 45, times LowOcclusionFactor x 0.01 where the row is read;
-    /// - 0x00A2C9E2: a static reach strictly within 0.5 of an earlier one's is a factor of 1; at 0.5 or more it is scaled;
-    ///   any earlier static reach counts, not only the last; a tree or a placeable between has no reach;
+    /// - 0x00A2C9E2: a static reach strictly within 0.5 of an earlier one's is a factor of 1; at 0.5 or more it is
+    ///   scaled; any earlier static reach counts, not only the last; a tree or a placeable between has no reach;
     /// - 0x00A2C93B: a shape of none of the three kinds is a factor of 0;
-    /// - 0x00A2CACF and 0x00A2CAEF: the walk stops at the first shape that brings it to 1 or more, and the answer is 1, a
-    ///   later shape counting for nothing;
+    /// - 0x00A2CACF and 0x00A2CAEF: the walk stops at the first shape that brings it to 1 or more, and the answer is 1,
+    ///   a later shape counting for nothing;
     /// - 0x00A2CAF6: an unordered compare takes the JP to the 1, so a fold that is not a number answers 1.
     #[test]
     fn query_0x00a2c700_folds_each_factor_into_what_is_left() {
@@ -442,7 +443,8 @@ mod occlusion_tests {
     }
 
     // SmoothOcclusion 0x005B6F07, 0x005B6F29 → 0x005B6F2D: a step past the target lands on it, rising or falling.
-    // 0x005B6F05 (falling) and 0x005B6F27 (rising) keep a step that lands exactly on the target; then 0x005B6EBD holds it.
+    // 0x005B6F05 (falling) and 0x005B6F27 (rising) keep a step that lands exactly on the target; then 0x005B6EBD holds
+    // it.
     #[test]
     fn a_step_past_or_onto_the_target_lands_on_it_and_holds() {
         for (from, target) in [(0.0, 0.5), (1.0, 0.25)] {
@@ -472,8 +474,8 @@ mod occlusion_tests {
         assert_eq!(s.test_occlusion(false, &far), Verdict::Query);
     }
 
-    // 0x005B72F9, 0x005B7306 and 0x005B730A: an inaudible sound is not tested later unless fully occluded, and then it snaps;
-    // at its start it is tested all the same.
+    // 0x005B72F9, 0x005B7306 and 0x005B730A: an inaudible sound is not tested later unless fully occluded, and then it
+    // snaps; at its start it is tested all the same.
     #[test]
     fn an_inaudible_sound_is_tested_at_its_start_and_later_only_when_fully_occluded() {
         let mut s = OcclusionState::default();
@@ -545,8 +547,8 @@ mod occlusion_tests {
         assert_eq!(s.applied(), 0.6, "the target the last store gave is still the target");
     }
 
-    // 0x005B72A4..0x005B72BF: at its start, a sound whose position is beyond 1.25 times its max from the listener is not
-    // tested, and the reach test runs before the inaudible test, so the snap flag is not set by it.
+    // 0x005B72A4..0x005B72BF: at its start, a sound whose position is beyond 1.25 times its max from the listener is
+    // not tested, and the reach test runs before the inaudible test, so the snap flag is not set by it.
     #[test]
     fn the_start_reach_test_returns_before_the_inaudible_test_and_sets_no_snap() {
         let mut s = occlusion_at(0.2, 0.2);
@@ -556,8 +558,8 @@ mod occlusion_tests {
         assert_eq!(s.applied(), 0.2, "no snap was set: the result only becomes the target");
     }
 
-    // SoundManager::Update 0x005BD952 then 0x005BDBEB: each call smooths the instance by its dt first and tests it after, so
-    // the test's answer is only the target of the next call's glide.
+    // SoundManager::Update 0x005BD952 then 0x005BDBEB: each call smooths the instance by its dt first and tests it
+    // after, so the test's answer is only the target of the next call's glide.
     #[test]
     fn update_0x005bd880_smooths_an_instance_by_dt_before_it_tests_it() {
         let mut s = occlusion_at(0.0, 1.0);
@@ -572,14 +574,15 @@ mod occlusion_tests {
             0.0,
             "the next call glides to the new target and stops on it"
         );
-        // An instance that never played is smoothed as well (the call is before `IsPlaying`): at its target, nothing moves.
+        // An instance that never played is smoothed as well (the call is before `IsPlaying`): at its target, nothing
+        // moves.
         let mut idle = OcclusionState::default();
         idle.smooth_occlusion(0.25);
         assert_eq!(idle.applied(), 0.0);
     }
 
-    // SoundManager::Update 0x005BDBE3: the walk's test passes `atStart` false (PUSH 0x0), so a playing instance beyond the
-    // start's reach is still tested, and an inaudible one is not.
+    // SoundManager::Update 0x005BDBE3: the walk's test passes `atStart` false (PUSH 0x0), so a playing instance beyond
+    // the start's reach is still tested, and an inaudible one is not.
     #[test]
     fn update_0x005bd880_tests_a_playing_instance_as_past_its_start() {
         let mut s = OcclusionState::default();
@@ -592,8 +595,8 @@ mod occlusion_tests {
         assert_eq!(s.test_occlusion(at_start, &quiet), Verdict::Return);
     }
 
-    // SoundManager::Update 0x005BD9EC: an instance that is not playing has its snap byte (+0xC1) set, so the first test once
-    // it plays lands at once instead of gliding.
+    // SoundManager::Update 0x005BD9EC: an instance that is not playing has its snap byte (+0xC1) set, so the first test
+    // once it plays lands at once instead of gliding.
     #[test]
     fn update_0x005bd880_an_instance_that_was_not_playing_snaps_at_its_next_test() {
         let mut s = OcclusionState::default();
@@ -642,15 +645,16 @@ mod occlusion_tests {
         );
     }
 
-    // SoundOcclusionCache::Query 0x00A2C700, the fold of what the ray met. 0x00A2C74E and 0x00A2C773: with no area there is no
-    // ray and the occlusion is 0 (an empty list here); 0x00A2C863 and 0x00A2C898: no hits, 0; 0x00A2C8BA and 0x00A2C8C6 are the
-    // hit vector's bounds (Rust's slices). The cache of eight rays (0x00A2C79B, 0x00A2C7AE, 0x00A2C7BF, 0x00A2C7CC, 0x00A2C7FB,
-    // 0x00A2C80F, 0x00A2C81A, 0x00A2CB11) only hands back the value an earlier cast of the same two points gave, which the
-    // fold gives again from the same hits. 0x00A2C8E0, 0x00A2C8F3 and 0x00A2C904: a placeable's factor, 0 for no object or one
-    // that is not a placeable; 0x00A2C926: a tree's angle over 45; 0x00A2C93B: a static shape, else 0. 0x00A2C9AF, 0x00A2C9B3,
-    // 0x00A2C9C3, 0x00A2C9ED, 0x00A2C9FD, 0x00A2CA0C, 0x00A2CA20 and 0x00A2CA35: the list of earlier static lengths and the
-    // 0.5 test; 0x00A2CA58: near gives 1; 0x00A2CA7E and 0x00A2CA96: the surface row scales the angle where it is read.
-    // 0x00A2CACF, 0x00A2CAE5 and 0x00A2CAF6: the walk stops at 1 and answers 1.
+    // SoundOcclusionCache::Query 0x00A2C700, the fold of what the ray met. 0x00A2C74E and 0x00A2C773: with no area
+    // there is no ray and the occlusion is 0 (an empty list here); 0x00A2C863 and 0x00A2C898: no hits, 0; 0x00A2C8BA
+    // and 0x00A2C8C6 are the hit vector's bounds (Rust's slices). The cache of eight rays (0x00A2C79B, 0x00A2C7AE,
+    // 0x00A2C7BF, 0x00A2C7CC, 0x00A2C7FB, 0x00A2C80F, 0x00A2C81A, 0x00A2CB11) only hands back the value an earlier cast
+    // of the same two points gave, which the fold gives again from the same hits. 0x00A2C8E0, 0x00A2C8F3 and
+    // 0x00A2C904: a placeable's factor, 0 for no object or one that is not a placeable; 0x00A2C926: a tree's angle over
+    // 45; 0x00A2C93B: a static shape, else 0. 0x00A2C9AF, 0x00A2C9B3, 0x00A2C9C3, 0x00A2C9ED, 0x00A2C9FD, 0x00A2CA0C,
+    // 0x00A2CA20 and 0x00A2CA35: the list of earlier static lengths and the 0.5 test; 0x00A2CA58: near gives 1;
+    // 0x00A2CA7E and 0x00A2CA96: the surface row scales the angle where it is read. 0x00A2CACF, 0x00A2CAE5 and
+    // 0x00A2CAF6: the walk stops at 1 and answers 1.
     #[test]
     fn the_query_folds_what_the_ray_meets_and_the_same_hits_give_the_same_answer() {
         assert_eq!(direct_occlusion(&[]), 0.0);

@@ -1,17 +1,18 @@
-//! The paperdoll in its game-camera mode (`GUIPaperdoll` with +0x140 = 1: character creation's stage, where it drives the
-//! game's camera over a real area rather than a scene of its own): the camera's two presets and its blend between them, the
-//! drag's pitch, the figure's turn by the buttons and the drag, and its idle twitch. The app's ui/stage.rs keeps the figure,
-//! the area, the bones and the systems.
+//! The paperdoll in its game-camera mode (`GUIPaperdoll` with +0x140 = 1: character creation's stage, where it drives
+//! the game's camera over a real area rather than a scene of its own): the camera's two presets and its blend between
+//! them, the drag's pitch, the figure's turn by the buttons and the drag, and its idle twitch. The app's ui/stage.rs
+//! keeps the figure, the area, the bones and the systems.
 //!
 //! - The camera has two presets (`UpdateCamera` 0x007B38A0): 0, the whole body, and 1, the head
-//!   (`Paperdoll.SetCameraPreset`). The first call puts it at its target; a later one begins the paperdoll's own blend, not
-//!   the rig's eased one: `Update` (0x007B4BB0) moves the current place to the target each frame by `Vector3::Lerp` and
-//!   `Quaternion::Slerp` at the fraction elapsed over the blend's seconds, from the current place, not the start, so the
-//!   camera speeds up, and past those seconds it is the target. In the head preset the drag's second number pitches the
-//!   camera about the head (0x007B2430).
+//!   (`Paperdoll.SetCameraPreset`). The first call puts it at its target; a later one begins the paperdoll's own blend,
+//!   not the rig's eased one: `Update` (0x007B4BB0) moves the current place to the target each frame by `Vector3::Lerp`
+//!   and `Quaternion::Slerp` at the fraction elapsed over the blend's seconds, from the current place, not the start,
+//!   so the camera speeds up, and past those seconds it is the target. In the head preset the drag's second number
+//!   pitches the camera about the head (0x007B2430).
 //! - The figure's first turn is `Quaternion::FromYawPitchRoll` of its waypoint's orientation vector taken as degrees
-//!   (Setup 0x007BB890, at 0x007BB9D6), so a waypoint turned 30 degrees, facing (-0.5, 0.866, 0), leaves the figure turned
-//!   half a degree: it faces the camera. The buttons and the drag turn it from there, each by a quaternion multiplied on.
+//!   (Setup 0x007BB890, at 0x007BB9D6), so a waypoint turned 30 degrees, facing (-0.5, 0.866, 0), leaves the figure
+//!   turned half a degree: it faces the camera. The buttons and the drag turn it from there, each by a quaternion
+//!   multiplied on.
 
 use super::full_screen::Screen;
 use super::portrait::fit_distance;
@@ -32,8 +33,8 @@ pub const PITCH: f32 = -10.0;
 const YAW: f32 = 180.0;
 /// The subject's height in character creation, metres (the float at 0x00B219E0, `FLD` at 0x007B3AD0).
 const SUBJECT_HEIGHT: f32 = 1.9;
-/// How far the camera stands along its own x axis from the figure's middle in the whole-body preset, taken off the place
-/// (`s_bodyShiftScale` 0x00C0FD68, mode 1 only): the camera 0.7 m to its right, the figure left of the middle.
+/// How far the camera stands along its own x axis from the figure's middle in the whole-body preset, taken off the
+/// place (`s_bodyShiftScale` 0x00C0FD68, mode 1 only): the camera 0.7 m to its right, the figure left of the middle.
 const BODY_SHIFT: f32 = -0.7;
 /// The head preset's distance from the head, metres (`s_headDistance` 0x00C0FD6C).
 const HEAD_DISTANCE: f32 = 0.65;
@@ -47,10 +48,11 @@ const CAMERA_HEIGHT_OFFSET: f32 = 0.0;
 /// A switch of preset blends over these seconds (the double at 0x00AF0C88, added to `s_cameraBlendExtraSeconds`
 /// 0x00C38AEC, zeroed data nothing writes; `FADD` at 0x007B4CE5).
 const BLEND_SECONDS: f32 = 4.0;
-/// The blend does nothing once the current place is within this squared distance of the target (the float at 0x00B217F0,
-/// `FCOMP` at 0x007B4CB4).
+/// The blend does nothing once the current place is within this squared distance of the target (the float at
+/// 0x00B217F0, `FCOMP` at 0x007B4CB4).
 const ARRIVED_SQUARED: f32 = 1e-6;
-/// The camera's pitch limits in the drag, degrees (the doubles at 0x00AFEE58 and 0x00AE7D48, 0x007B2523 and 0x007B2542).
+/// The camera's pitch limits in the drag, degrees (the doubles at 0x00AFEE58 and 0x00AE7D48, 0x007B2523 and
+/// 0x007B2542).
 const PITCH_MIN: f32 = -60.0;
 const PITCH_MAX: f32 = 10.0;
 /// The head's preset (`Paperdoll.CameraMode`, the attribute at +0x144).
@@ -79,17 +81,17 @@ const FRONT_END_CREATION: u8 = 1;
 /// The front end in the game, where the book's screens show ([`Tree::front_end`]).
 const FRONT_END_GAME: u8 = 2;
 
-/// Whether `GUIPaperdoll::Update` (0x007B4BB0) runs this frame: only a screen that is shown and has a paperdoll calls it.
-/// Creation's does (`GUICharGen::UpdatePaperdoll` 0x007343C0, from `GameModeCharGen::Update` 0x007193C0 and, for scene 1,
-/// `GameModeGUI::Update` at 0x00718033), and the book's two with a paperdoll do, the inventory (scene 8, 0x0071800C) and
-/// the character record (scene 0, 0x0071805A), both through 0x0073BF60, each only while its scene's shown byte (+0xBC)
-/// is set and its paperdoll is made. With no such screen up there is no paperdoll: no wait runs down and `rand` is not
-/// drawn.
+/// Whether `GUIPaperdoll::Update` (0x007B4BB0) runs this frame: only a screen that is shown and has a paperdoll calls
+/// it. Creation's does (`GUICharGen::UpdatePaperdoll` 0x007343C0, from `GameModeCharGen::Update` 0x007193C0 and, for
+/// scene 1, `GameModeGUI::Update` at 0x00718033), and the book's two with a paperdoll do, the inventory (scene 8,
+/// 0x0071800C) and the character record (scene 0, 0x0071805A), both through 0x0073BF60, each only while its scene's
+/// shown byte (+0xBC) is set and its paperdoll is made. With no such screen up there is no paperdoll: no wait runs down
+/// and `rand` is not drawn.
 ///
 /// What `Update` does beside the twitch ([`Paperdoll::twitch`]) and the camera's blend ([`PaperdollCamera::update`]):
 /// - The twitch played (slot +0xB0 at 0x007B4C35) and the creature's animation events dispatched (0x0069A600 at
-///   0x007B4C82) are the app's: creation's figure is a creature of the world, which plays the row (ui/stage.rs) and whose
-///   events the world's own pass dispatches. The book's figure is a still copy of the member's (ui/paperdoll.rs,
+///   0x007B4C82) are the app's: creation's figure is a creature of the world, which plays the row (ui/stage.rs) and
+///   whose events the world's own pass dispatches. The book's figure is a still copy of the member's (ui/paperdoll.rs,
 ///   `copy_of`), with no animation of its own: its wait runs down and its draws are taken, as with no creature
 ///   (0x007B4C0D), but no twitch is played on it. Left: it needs an animated paper creature in the book's scene.
 /// - In mode 1 the module's area is updated (`CCArea::Update` 0x0068AF30 at 0x007B4E20): the stage is the world's
@@ -97,7 +99,8 @@ const FRONT_END_GAME: u8 = 2;
 ///   0x00619060) are the app's frame too.
 /// - The queue of paperdoll commands (+0x2DC, the front one run each frame by its slot +4 and removed once its byte +4
 ///   is clear, 0x007B4E4B on) is not kept: the app builds the figure again from the hero's look whenever it changes
-///   ([`crate::game_modes::chargen::gui_paperdoll::command_apply_morph_execute`]), which comes to the queue's end state.
+///   ([`crate::game_modes::chargen::gui_paperdoll::command_apply_morph_execute`]), which comes to the queue's end
+///   state.
 pub fn update_runs(tree: &Tree) -> bool {
     match tree.front_end {
         FRONT_END_CREATION => true,
@@ -116,14 +119,15 @@ fn button_turn(frame_ms: f32) -> f32 {
 }
 
 /// The wait to a twitch from a draw of the C runtime's `rand`: the draw modulo [`TWITCH_WAIT_SPAN`], whole seconds, and
-/// [`TWITCH_WAIT_LEAST`] more (the constructor 0x007BFE10 at 0x007C0082..0x007C009B, `Update` 0x007B4BB0 at 0x007B4C57).
+/// [`TWITCH_WAIT_LEAST`] more (the constructor 0x007BFE10 at 0x007C0082..0x007C009B, `Update` 0x007B4BB0 at
+/// 0x007B4C57).
 fn twitch_wait(draw: u32) -> f32 {
     (draw % TWITCH_WAIT_SPAN) as f32 + TWITCH_WAIT_LEAST
 }
 
 /// The paperdoll's first turn from its waypoint's (Setup 0x007BB890, at 0x007BB9D6): `Quaternion::FromYawPitchRoll`
-/// (0x004EE200) of the waypoint's orientation vector (+0x130, +0x134, +0x138: its facing, the y axis of its turn), taken
-/// as yaw, pitch and roll in degrees.
+/// (0x004EE200) of the waypoint's orientation vector (+0x130, +0x134, +0x138: its facing, the y axis of its turn),
+/// taken as yaw, pitch and roll in degrees.
 fn first_turn(waypoint: Vec3) -> Quat {
     Quat::from_yaw_pitch_roll(waypoint.x, waypoint.y, waypoint.z)
 }
@@ -133,10 +137,10 @@ fn first_turn(waypoint: Vec3) -> Quat {
 const HIDDEN_SLOTS: std::ops::Range<i32> = 3..5;
 
 /// `GUIPaperdoll::SetModelParts3And4Flag(false)` (0x007B2D80): the weapons wielded, given as their appearance slots,
-/// that are hidden (the weapon model's slot +0xA0 called with 1 at 0x007B2DD4): those in slots 3 and 4, each on its own;
-/// a slot with no weapon is passed over (0x007B2DBC) and the walk goes on. Its callers all pass false (`UpdateCamera`
-/// pushes 0 at 0x007B3A66, `CommandApplyMorph::Execute` at 0x007C14B5): the weapons are shown again only by the figure
-/// made anew.
+/// that are hidden (the weapon model's slot +0xA0 called with 1 at 0x007B2DD4): those in slots 3 and 4, each on its
+/// own; a slot with no weapon is passed over (0x007B2DBC) and the walk goes on. Its callers all pass false
+/// (`UpdateCamera` pushes 0 at 0x007B3A66, `CommandApplyMorph::Execute` at 0x007C14B5): the weapons are shown again
+/// only by the figure made anew.
 pub fn set_model_parts_3_and_4_flag(slots: impl IntoIterator<Item = i32>) -> Vec<usize> {
     slots
         .into_iter()
@@ -161,9 +165,9 @@ pub struct Target {
 /// Preset 0: the pivot is the place raised by half the subject's height; the camera stands there, drawn back along the
 /// orientation's y by the distance that fits the height ([`fit_distance`]) and shifted along its x.
 ///
-/// Any other preset: the pivot is the head's place (`CCCreature::HeadTransform`); the camera has the paperdoll's own x and
-/// y, not the head's, and the head's height with its offset, drawn back by the head's distance and shifted along x. With
-/// no creature (`head` none) the exe leaves at once (the jump at the head of that branch): no target.
+/// Any other preset: the pivot is the head's place (`CCCreature::HeadTransform`); the camera has the paperdoll's own x
+/// and y, not the head's, and the head's height with its offset, drawn back by the head's distance and shifted along x.
+/// With no creature (`head` none) the exe leaves at once (the jump at the head of that branch): no target.
 pub fn target_of(position: Vec3, preset: u8, head: Option<Vec3>) -> Option<Target> {
     if preset == 0 {
         return Some(body_target(position, BODY_SHIFT));
@@ -219,8 +223,8 @@ pub struct PaperdollCamera {
 }
 
 impl PaperdollCamera {
-    /// The rig is given a place and an orientation at once, as the paperdoll does (`SetPosition`, `SetOrientation` with 0
-    /// seconds).
+    /// The rig is given a place and an orientation at once, as the paperdoll does (`SetPosition`, `SetOrientation` with
+    /// 0 seconds).
     fn put(&mut self, place: Vec3, orientation: Quat) {
         self.rig.set_position([place.x, place.y, place.z, 0.0], 0.0, 0);
         self.rig.set_orientation(orientation, 0.0, true);
@@ -238,7 +242,8 @@ impl PaperdollCamera {
     }
 
     /// `UpdateCamera`'s end in the paperdoll's mode 1 (0x007B38A0): the field of view at once; the first call puts the
-    /// camera at its target, a later one begins the blend to it (the current place stays); the pitch is back at [`PITCH`].
+    /// camera at its target, a later one begins the blend to it (the current place stays); the pitch is back at
+    /// [`PITCH`].
     pub fn set_camera_target(&mut self, target: Target) {
         self.pitch = PITCH;
         self.rig.set_fov(FOV, 0.0, 0);
@@ -285,11 +290,11 @@ impl PaperdollCamera {
         self.put(next.0, next.1);
     }
 
-    /// The drag's pitch (`HandleMessage_RotatePaperdollCameraMessage`, 0x007B2430): a blend under way ends and the rig is
-    /// given the target; in the head preset (and only there) the pitch changes by `delta` degrees held between
-    /// [`PITCH_MIN`] and [`PITCH_MAX`], made radians by the double at 0x00AF14C0 (`FMUL` at 0x007B2584), and the current
-    /// orientation turns by it about its own x axis normalized (`FromAxisAngle` 0x004CBC40), the current place about the
-    /// pivot, and the rig is given those.
+    /// The drag's pitch (`HandleMessage_RotatePaperdollCameraMessage`, 0x007B2430): a blend under way ends and the rig
+    /// is given the target; in the head preset (and only there) the pitch changes by `delta` degrees held between
+    /// [`PITCH_MIN`] and [`PITCH_MAX`], made radians by the double at 0x00AF14C0 (`FMUL` at 0x007B2584), and the
+    /// current orientation turns by it about its own x axis normalized (`FromAxisAngle` 0x004CBC40), the current place
+    /// about the pivot, and the rig is given those.
     pub fn rotate(&mut self, preset: u8, delta: f32) {
         if self.blending.take().is_some()
             && let Some(target) = self.target
@@ -335,8 +340,8 @@ pub struct Paperdoll {
 /// 0x00B21F10, `PUSH` at 0x007C0213).
 const CHAR_GEN_SCREENSHOT_NAME: &str = "CharGenScreenshot";
 
-/// The screenshot's render target in pixels, across and down: `PUSH 0x100` at 0x007C0275 and `PUSH 0x200` at 0x007C0270,
-/// the width and the height `CreateRenderTarget` (0x00847330) is given.
+/// The screenshot's render target in pixels, across and down: `PUSH 0x100` at 0x007C0275 and `PUSH 0x200` at
+/// 0x007C0270, the width and the height `CreateRenderTarget` (0x00847330) is given.
 pub const CHAR_GEN_SCREENSHOT_SIZE: (u32, u32) = (0x100, 0x200);
 
 /// The colour the screenshot paperdoll's renderer (+0x80) clears its target to: the four floats given
@@ -410,8 +415,8 @@ impl Paperdoll {
     ///
     /// Every time, the screenshot paperdoll is given the paper creature (`SetCreature(creature, 0, 0, 0)` 0x007BC110 at
     /// 0x007C03FC: a creature of its own made from it, its figure built in the screenshot's scene and framed,
-    /// [`CharGenScreenshot::camera`]), and its scene's draw flag is put up (+0x11, 0x007C0453): the figure is drawn into
-    /// the target once, at the frame's end.
+    /// [`CharGenScreenshot::camera`]), and its scene's draw flag is put up (+0x11, 0x007C0453): the figure is drawn
+    /// into the target once, at the frame's end.
     ///
     /// The app's (ui/paperdoll.rs): the target, the camera, and the figure, a copy of the paper creature's as it is
     /// drawn. The exe lends the paper creature's appearance its model's head morph (the model's slot +0xE4 into
@@ -423,8 +428,8 @@ impl Paperdoll {
     ///   no paperdoll made) and a paperdoll `operator new` could not make (0x007C0303): the game does not reach them;
     /// - the second paperdoll's byte +0xD9 cleared (0x007C032B), which closes its `HandleMessage_UpdatePortraitMessage`
     ///   (0x007BC6C0): no message is sent to the second paperdoll here, so nothing reads it;
-    /// - the flags `CreateRenderTarget` is given after the size (1, 3, 0, 1, 0: 0x007C0268 to 0x007C026E), the device's:
-    ///   the app's target is a texture of its camera.
+    /// - the flags `CreateRenderTarget` is given after the size (1, 3, 0, 1, 0: 0x007C0268 to 0x007C026E), the
+    ///   device's: the app's target is a texture of its camera.
     pub fn update_char_gen_screenshot(
         &mut self,
         paper_creature: bool,
@@ -451,11 +456,11 @@ impl Paperdoll {
 impl Paperdoll {
     /// `GUI::GUIPaperdoll::GUIPaperdoll` (0x007BFE10), made anew each time a screen with a paperdoll shows (creation,
     /// the inventory, the character record): the figure at the origin (+0x130, 0x007BFFA7) turned by
-    /// `FromYawPitchRoll(`[`CONSTRUCTED_YAW`]`, 0, 0)` (+0x120, 0x007BFFA0), the whole body's preset (+0x144), the camera's
-    /// pitch at [`PITCH`] (+0x164, 0x007BFFF5) and its first call due (+0x1C4 = 1, 0x007C0071). The wait to the first
-    /// twitch is drawn as `Update` draws each later one: `rand() % 0x28` + 10 seconds (the C runtime's `rand` at
-    /// 0x007C007B, stored to +0x1CC at 0x007C00AE). Creation's `Setup` then puts it at its waypoint ([`Self::opened`]).
-    /// The buttons' speed it stores at +0x11C is [`TURN_SPEED`].
+    /// `FromYawPitchRoll(`[`CONSTRUCTED_YAW`]`, 0, 0)` (+0x120, 0x007BFFA0), the whole body's preset (+0x144), the
+    /// camera's pitch at [`PITCH`] (+0x164, 0x007BFFF5) and its first call due (+0x1C4 = 1, 0x007C0071). The wait to
+    /// the first twitch is drawn as `Update` draws each later one: `rand() % 0x28` + 10 seconds (the C runtime's `rand`
+    /// at 0x007C007B, stored to +0x1CC at 0x007C00AE). Creation's `Setup` then puts it at its waypoint
+    /// ([`Self::opened`]). The buttons' speed it stores at +0x11C is [`TURN_SPEED`].
     ///
     /// Left:
     /// - the `FADD` of 2^32 for a negative remainder (0x007C0095): the remainder of an unsigned `DIV` by 0x28 is never
@@ -481,8 +486,8 @@ impl Paperdoll {
         }
     }
 
-    /// The creation screen opens: the camera's first call again, due at once in the whole-body preset, and the figure at
-    /// its waypoint (its place and orientation vector) where the area has one.
+    /// The creation screen opens: the camera's first call again, due at once in the whole-body preset, and the figure
+    /// at its waypoint (its place and orientation vector) where the area has one.
     pub fn opened(&mut self, waypoint: Option<(Vec3, Vec3)>) {
         self.camera.reset();
         self.recamera = true;
@@ -494,8 +499,8 @@ impl Paperdoll {
     }
 
     /// `UpdateCamera` (0x007B38A0) for the preset held: the pitch back at [`PITCH`] (stored before anything else), then
-    /// the targets ([`target_of`]) and the camera put or its blend begun ([`PaperdollCamera::set_camera_target`]). False
-    /// where the head's preset has no creature to take the head of: the exe leaves there, the camera as it was.
+    /// the targets ([`target_of`]) and the camera put or its blend begun ([`PaperdollCamera::set_camera_target`]).
+    /// False where the head's preset has no creature to take the head of: the exe leaves there, the camera as it was.
     pub fn update_camera(&mut self, head: Option<Vec3>) -> bool {
         self.camera.pitch = PITCH;
         let Some(target) = target_of(self.position, self.preset, head) else {
@@ -505,31 +510,31 @@ impl Paperdoll {
         true
     }
 
-    /// Whether an `UpdateCamera` (0x007B38A0) that has run hides the figure's weapons: any preset but the whole body's ends in
-    /// `SetModelParts3And4Flag(false)` (0x007B3A9D, the `preset == 0` test's else branch at 0x007B392C); the body's leaves
-    /// them as they are.
+    /// Whether an `UpdateCamera` (0x007B38A0) that has run hides the figure's weapons: any preset but the whole body's
+    /// ends in `SetModelParts3And4Flag(false)` (0x007B3A9D, the `preset == 0` test's else branch at 0x007B392C); the
+    /// body's leaves them as they are.
     pub fn hides_weapons(&self) -> bool {
         self.preset != 0
     }
 
-    /// `GUIPaperdoll::SetOrientation` (0x007B22A0): the figure's turn stored as it is given, its four floats copied with no
-    /// normalizing (+0x120 to +0x12C, 0x007B22A4 to 0x007B22C4), then handed to the paper creature's model where there is
-    /// a creature (`CCObject::GetModelObject` 0x006958D0, the model's slot +0x1C, 0x007B22EE). The app's figure is that
-    /// model: it takes [`Self::orientation`] as it stands (ui/stage.rs, `turn_figure`).
+    /// `GUIPaperdoll::SetOrientation` (0x007B22A0): the figure's turn stored as it is given, its four floats copied
+    /// with no normalizing (+0x120 to +0x12C, 0x007B22A4 to 0x007B22C4), then handed to the paper creature's model
+    /// where there is a creature (`CCObject::GetModelObject` 0x006958D0, the model's slot +0x1C, 0x007B22EE). The app's
+    /// figure is that model: it takes [`Self::orientation`] as it stands (ui/stage.rs, `turn_figure`).
     pub fn set_orientation(&mut self, orientation: Quat) {
         self.orientation = orientation;
     }
 
     /// The figure turned about the vertical by `degrees`: its orientation times `FromYawPitchRoll(degrees, 0, 0)`
-    /// (`Quaternion::Multiply` 0x004CB640, as the three handlers call it), set by [`Self::set_orientation`] (each handler's
-    /// call of 0x007B22A0).
+    /// (`Quaternion::Multiply` 0x004CB640, as the three handlers call it), set by [`Self::set_orientation`] (each
+    /// handler's call of 0x007B22A0).
     fn turn(&mut self, degrees: f32) {
         self.set_orientation(self.orientation * Quat::from_yaw_pitch_roll(degrees, 0.0, 0.0));
     }
 
-    /// A `Paperdoll.*` message of the movies: the camera's preset, the figure turned by the buttons (a message each frame
-    /// they are held, a frame's turn each) or by a drag. `frame_ms` is the frame's time in milliseconds, as the buttons'
-    /// handlers read it (the graphics' +0x48). True where the message was one of them.
+    /// A `Paperdoll.*` message of the movies: the camera's preset, the figure turned by the buttons (a message each
+    /// frame they are held, a frame's turn each) or by a drag. `frame_ms` is the frame's time in milliseconds, as the
+    /// buttons' handlers read it (the graphics' +0x48). True where the message was one of them.
     pub fn message(&mut self, message: &str, frame_ms: f32) -> bool {
         let Some(rest) = message.strip_prefix("Paperdoll.") else {
             return false;
@@ -546,9 +551,10 @@ impl Paperdoll {
             // about the vertical, `Right` (0x007B23A0) by the negation: the Left button is the positive turn.
             "RotatePaperdollLeft" => self.turn(button_turn(frame_ms)),
             "RotatePaperdollRight" => self.turn(button_turn(-frame_ms)),
-            // The movies (inventory, character record and creation: `onMouseDrag`) send the mouse's change in x and then
-            // in y, each already scaled; the engine turns the figure by the negation of the first about the vertical, and
-            // the second is the camera's pitch change in degrees (0x007B2430 reads the message's floats at +4 and +8).
+            // The movies (inventory, character record and creation: `onMouseDrag`) send the mouse's change in x and
+            // then in y, each already scaled; the engine turns the figure by the negation of the first about the
+            // vertical, and the second is the camera's pitch change in degrees (0x007B2430 reads the message's floats
+            // at +4 and +8).
             "RotatePaperdollCamera" => {
                 self.turn(-numbers.first().copied().unwrap_or(0.0));
                 let pitch = numbers.get(1).copied().unwrap_or(0.0);
@@ -561,10 +567,10 @@ impl Paperdoll {
         true
     }
 
-    /// The idle twitch's share of `Update` (0x007B4BB0): the wait runs down by `dt` seconds in any preset but the head's;
-    /// once it is spent a twitch is drawn, row 0x280 + `rand() % 5`, and then the next wait, `rand() % 0x28` + 10 seconds
-    /// more. `rand` is the C runtime's. The row drawn is answered, for the figure to play (the exe plays it at speed 1
-    /// with the blend code -2.0, 0x007B4C16).
+    /// The idle twitch's share of `Update` (0x007B4BB0): the wait runs down by `dt` seconds in any preset but the
+    /// head's; once it is spent a twitch is drawn, row 0x280 + `rand() % 5`, and then the next wait, `rand() % 0x28` +
+    /// 10 seconds more. `rand` is the C runtime's. The row drawn is answered, for the figure to play (the exe plays it
+    /// at speed 1 with the blend code -2.0, 0x007B4C16).
     pub fn twitch(&mut self, dt: f32, mut rand: impl FnMut() -> u32) -> Option<i32> {
         if self.preset != HEAD_PRESET {
             self.twitch_in -= dt;
@@ -597,8 +603,8 @@ pub struct CharacterPortrait {
 
 /// `GUI::GUIPaperdoll::UpdateCharacterPortrait` (0x007B2AF0): the hero's two pictures written into the hero's folder.
 /// - The hero's folder is named and made first, paper creature or none (`SaveGame::CreateCharacterFolder` 0x00645FC0 at
-///   0x007B2B3E, [`create_character_folder`] with `folder`, `players`, `new_folder_name` and `create_directory`; its answer
-///   is not looked at).
+///   0x007B2B3E, [`create_character_folder`] with `folder`, `players`, `new_folder_name` and `create_directory`; its
+///   answer is not looked at).
 /// - With no paper creature (the paperdoll's +0x5C, `JZ` at 0x007B2B4F: `paper_creature`) nothing more is done.
 /// - Where the paper creature has a portrait renderer (creature +0x78C, 0x007B2B5C) with its renderer and its creature
 ///   (`SavePortraitImage`'s tests of +0x1C and +0xD40, 0x007F3B98 and 0x007F3BA2: `portrait_renderer`), its portrait is
@@ -607,18 +613,18 @@ pub struct CharacterPortrait {
 ///   0x007B2B88, `SaveQueuedScreenshots` 0x0045A500 on its +0x1C).
 /// - Where the paperdoll has its screenshot paperdoll (+0x30C, 0x007B2C94: `screenshot_paperdoll`, the one
 ///   `UpdateCharGenScreenshot` 0x007C0190 makes with a render target of its own), the figure is queued on that
-///   paperdoll's scene's renderer (+0x84, then +0x84) as `<players><folder>\<folder>.jpg` (`%ls%ls\%ls.jpg` 0x00B06A64 at
-///   0x007B2C67, the image format 4, JPG, `PUSH 0x4` at 0x007B2CB7) and written at once (0x007B2D22).
+///   paperdoll's scene's renderer (+0x84, then +0x84) as `<players><folder>\<folder>.jpg` (`%ls%ls\%ls.jpg` 0x00B06A64
+///   at 0x007B2C67, the image format 4, JPG, `PUSH 0x4` at 0x007B2CB7) and written at once (0x007B2D22).
 ///
 /// The call between them, in the paperdoll's mode 1 (+0x140, 0x007B2C7F), is `g_graphics`' slot +0x60 (0x007B2C92;
-/// `IGraphicsInternal`'s vtable 0x00AF6D2C holds the folded getter of +0x5C there, 0x00874E40), whose answer is dropped:
-/// nothing is done by it.
+/// `IGraphicsInternal`'s vtable 0x00AF6D2C holds the folded getter of +0x5C there, 0x00874E40), whose answer is
+/// dropped: nothing is done by it.
 ///
 /// Left: the tests of the client, its party and its save-game object (0x007B2BA1, 0x007B2BBD, 0x007B2BC3, and the same
-/// three in `SavePortraitImage`, 0x007F3B07 to 0x007F3B30, and the save's at 0x007B2B36 and 0x007B2BD0). The paperdoll's
-/// callers run inside a game, where the client is made with its `SaveGame` (+0x14C) and the party is the player's from the
-/// start, so the game cannot reach a miss; the name `hero` (0x00B21950) is what a miss of the save alone would leave the
-/// files called.
+/// three in `SavePortraitImage`, 0x007F3B07 to 0x007F3B30, and the save's at 0x007B2B36 and 0x007B2BD0). The
+/// paperdoll's callers run inside a game, where the client is made with its `SaveGame` (+0x14C) and the party is the
+/// player's from the start, so the game cannot reach a miss; the name `hero` (0x00B21950) is what a miss of the save
+/// alone would leave the files called.
 pub fn update_character_portrait(
     folder: &mut Option<String>,
     players: &Path,
@@ -648,10 +654,10 @@ pub fn update_character_portrait(
 mod tests {
     use super::*;
 
-    /// `set_model_parts_3_and_4_flag`, the cases of 0x007B2D80: the walk from slot 3 while below 5 hides the main hand's
-    /// weapon (3) and the off hand's (4); only slots 3 and 4 are walked (`GetWeapon` 0x00A66B40 gives none outside them), so
-    /// weapons elsewhere stay; and (0x007B2DBC) a slot with no weapon is passed over and the walk goes on, so an off hand
-    /// alone is still hidden, and no weapons at all hides nothing.
+    /// `set_model_parts_3_and_4_flag`, the cases of 0x007B2D80: the walk from slot 3 while below 5 hides the main
+    /// hand's weapon (3) and the off hand's (4); only slots 3 and 4 are walked (`GetWeapon` 0x00A66B40 gives none
+    /// outside them), so weapons elsewhere stay; and (0x007B2DBC) a slot with no weapon is passed over and the walk
+    /// goes on, so an off hand alone is still hidden, and no weapons at all hides nothing.
     #[test]
     fn set_model_parts_3_and_4_flag_hides_the_weapons_of_slots_3_and_4_alone() {
         assert_eq!(set_model_parts_3_and_4_flag([3, 4]), vec![0, 1]);
@@ -690,7 +696,8 @@ mod tests {
         assert!(turn.y_axis().angle_between_unit_degrees(Vec3::Y) < 1.1);
     }
 
-    /// `HandleMessage_RotatePaperdollLeftMessage` 0x007B2310 turns by +angle, `Right` 0x007B23A0 by -angle, about the vertical.
+    /// `HandleMessage_RotatePaperdollLeftMessage` 0x007B2310 turns by +angle, `Right` 0x007B23A0 by -angle, about the
+    /// vertical.
     #[test]
     fn the_left_button_is_the_positive_turn() {
         let mut stage = doll();
@@ -705,9 +712,9 @@ mod tests {
         assert!((turned(&stage) + TURN_SPEED).abs() < 1e-3, "and two back");
     }
 
-    /// `SetOrientation` (0x007B22A0) copies the four floats it is given (0x007B22A4 to 0x007B22C4) and does nothing else to
-    /// them: a turn that is not of unit length is kept as it is, not normalized. The turn stored (+0x120) is what the
-    /// model is handed (0x007B22EE), so the figure reads it as it stands.
+    /// `SetOrientation` (0x007B22A0) copies the four floats it is given (0x007B22A4 to 0x007B22C4) and does nothing
+    /// else to them: a turn that is not of unit length is kept as it is, not normalized. The turn stored (+0x120) is
+    /// what the model is handed (0x007B22EE), so the figure reads it as it stands.
     #[test]
     fn set_orientation_0x007b22a0_stores_the_turn_as_given() {
         let mut stage = doll();
@@ -716,8 +723,8 @@ mod tests {
         assert_eq!(stage.orientation, given, "not normalized");
     }
 
-    /// The rotate handlers (0x007B2310, 0x007B23A0) multiply their turn onto the orientation stored at +0x120 and hand the
-    /// product back to `SetOrientation`: the next turn builds on the turn as given, not on a normalized copy.
+    /// The rotate handlers (0x007B2310, 0x007B23A0) multiply their turn onto the orientation stored at +0x120 and hand
+    /// the product back to `SetOrientation`: the next turn builds on the turn as given, not on a normalized copy.
     #[test]
     fn set_orientation_0x007b22a0_the_next_turn_builds_on_the_turn_stored() {
         let mut stage = doll();
@@ -731,14 +738,14 @@ mod tests {
         );
     }
 
-    /// Fixture: the turn of a frame of 1000 ms, 1000 x 25 x the double at 0x00AE7118 (the float 0.001 widened), rounded to
-    /// a float: one step above 25.
+    /// Fixture: the turn of a frame of 1000 ms, 1000 x 25 x the double at 0x00AE7118 (the float 0.001 widened), rounded
+    /// to a float: one step above 25.
     const SECOND_TURN: f32 = 25.000_002;
 
-    /// While a turn button is held, the paper doll shall turn by the frame's milliseconds times its speed (+0x11C) times
-    /// the double at 0x00AE7118, the float 0.001 widened, on the x87 stack, rounded to a float once: a second's frame
-    /// turns 25.000002, not the 25 the double nearest 0.001 would give. [RotatePaperdollLeft 0x007B2310: 0x007B2327,
-    /// 0x007B233A, 0x007B2340]
+    /// While a turn button is held, the paper doll shall turn by the frame's milliseconds times its speed (+0x11C)
+    /// times the double at 0x00AE7118, the float 0.001 widened, on the x87 stack, rounded to a float once: a second's
+    /// frame turns 25.000002, not the 25 the double nearest 0.001 would give. [RotatePaperdollLeft 0x007B2310:
+    /// 0x007B2327, 0x007B233A, 0x007B2340]
     #[test]
     fn rotate_paperdoll_left_0x007b2310_turns_the_time_times_the_speed_rounded_once() {
         assert_eq!(button_turn(1000.0), SECOND_TURN);
@@ -1021,8 +1028,8 @@ mod tests {
         assert!(stage.message("Paperdoll.RotatePaperdollCamera 3 -2", 0.0));
     }
 
-    /// `HandleMessage_SetCameraPresetMessage` 0x007B49B0 calls `UpdateCamera` with the message's preset (+4): the preset
-    /// is the stage's, and the camera is retargeted for it.
+    /// `HandleMessage_SetCameraPresetMessage` 0x007B49B0 calls `UpdateCamera` with the message's preset (+4): the
+    /// preset is the stage's, and the camera is retargeted for it.
     #[test]
     fn a_set_camera_preset_message_retargets_the_camera_to_its_preset() {
         let mut stage = doll();
@@ -1044,8 +1051,8 @@ mod tests {
         assert!(stage.message("Paperdoll.SetCameraPreset 0", 0.0));
     }
 
-    /// `HandleMessage_UpdatePortraitMessage` 0x007BC6C0: `MOV AL,1` at 0x007BC792 on every path, and the render asked for
-    /// (0x007BC74C) is the studio's to answer.
+    /// `HandleMessage_UpdatePortraitMessage` 0x007BC6C0: `MOV AL,1` at 0x007BC792 on every path, and the render asked
+    /// for (0x007BC74C) is the studio's to answer.
     #[test]
     fn an_update_portrait_message_is_always_handled() {
         let mut stage = doll();
@@ -1059,9 +1066,9 @@ mod tests {
         assert!(stage.reportrait);
     }
 
-    /// `GUIPaperdoll::RegisterTokens` (0x007BD030) registers the SetCameraPresetMessage factory (0x007BBD40 at 0x007BD269),
-    /// so the movie's `Paperdoll.SetCameraPreset <n>` is taken and its handler (0x007B49B0) puts the camera in preset n:
-    /// the head's, then the body's again.
+    /// `GUIPaperdoll::RegisterTokens` (0x007BD030) registers the SetCameraPresetMessage factory (0x007BBD40 at
+    /// 0x007BD269), so the movie's `Paperdoll.SetCameraPreset <n>` is taken and its handler (0x007B49B0) puts the
+    /// camera in preset n: the head's, then the body's again.
     #[test]
     fn register_tokens_0x007bd030_set_camera_preset_is_taken() {
         let mut stage = doll();
@@ -1102,9 +1109,9 @@ mod tests {
         assert_eq!(t.pivot, head);
     }
 
-    /// The constructor 0x007BFE10: +0x120 is `FromYawPitchRoll(30, 0, 0)` (the float at 0x00ADEBCC, 0x007BFFA0); +0x130..+0x138
-    /// zeroed (0x007BFFA5..0x007BFFBA); the camera-mode attribute +0x144 starts at 0, the whole body (0x007BFFD1); +0x164 is
-    /// -10 (0x00B217E8, 0x007BFFEF).
+    /// The constructor 0x007BFE10: +0x120 is `FromYawPitchRoll(30, 0, 0)` (the float at 0x00ADEBCC, 0x007BFFA0);
+    /// +0x130..+0x138 zeroed (0x007BFFA5..0x007BFFBA); the camera-mode attribute +0x144 starts at 0, the whole body
+    /// (0x007BFFD1); +0x164 is -10 (0x00B217E8, 0x007BFFEF).
     #[test]
     fn gui_paperdoll_0x007bfe10_starts_turned_thirty_degrees_at_the_origin_in_the_whole_body_pitched_down() {
         let doll = Paperdoll::new(|| 0);
@@ -1149,8 +1156,8 @@ mod tests {
         assert!(((start.conjugate() * doll.orientation).yaw() - TURN_SPEED).abs() < 1e-3);
     }
 
-    /// The screens' `OnShow` (0x007354D0, 0x00731280, 0x0073C1D0) each make a paperdoll anew: a turned figure and a spent
-    /// wait do not carry over to the next screen's.
+    /// The screens' `OnShow` (0x007354D0, 0x00731280, 0x0073C1D0) each make a paperdoll anew: a turned figure and a
+    /// spent wait do not carry over to the next screen's.
     #[test]
     fn gui_paperdoll_0x007bfe10_a_new_paperdoll_keeps_nothing_of_the_last() {
         let mut doll = Paperdoll::new(|| 0);
@@ -1251,8 +1258,8 @@ mod tests {
         assert!(stage.hides_weapons());
     }
 
-    /// 0x007B3FCC: in mode 1 the field of view is set at once, 45 degrees in character creation, on the first call and on
-    /// a later one alike (the later one blends the place, not the view).
+    /// 0x007B3FCC: in mode 1 the field of view is set at once, 45 degrees in character creation, on the first call and
+    /// on a later one alike (the later one blends the place, not the view).
     #[test]
     fn update_camera_0x007b38a0_sets_the_field_of_view_at_once_on_every_call() {
         let mut cam = PaperdollCamera::default();
@@ -1276,7 +1283,8 @@ mod tests {
         assert!(!cam.blending());
     }
 
-    /// 0x007B4057: a later call begins the blend at 0 seconds (+0x1C0 = 1, +0x1C8 = 0) and leaves the camera where it is.
+    /// 0x007B4057: a later call begins the blend at 0 seconds (+0x1C0 = 1, +0x1C8 = 0) and leaves the camera where it
+    /// is.
     #[test]
     fn update_camera_0x007b38a0_later_call_begins_the_blend_from_where_the_camera_is() {
         let mut cam = PaperdollCamera::default();
@@ -1296,9 +1304,10 @@ mod tests {
         ));
     }
 
-    /// 0x007B38A0, the head's branch: the camera's x and y start from the paperdoll's own place (+0x130 copied to +0x180);
-    /// only its height is the head's. A head off the figure's mark moves the pivot, not the camera across the floor. The
-    /// branch leaves at once with no creature, after the pitch is set back; the body's needs none in character creation.
+    /// 0x007B38A0, the head's branch: the camera's x and y start from the paperdoll's own place (+0x130 copied to
+    /// +0x180); only its height is the head's. A head off the figure's mark moves the pivot, not the camera across the
+    /// floor. The branch leaves at once with no creature, after the pitch is set back; the body's needs none in
+    /// character creation.
     #[test]
     fn the_head_presets_camera_keeps_the_paperdolls_own_x_and_y_and_needs_a_creature() {
         let over = target_of(mark(), 1, Some(Vec3::new(1.0, 2.0, 2.4))).unwrap();
@@ -1363,8 +1372,8 @@ mod tests {
     }
 
     /// Only a shown screen with a paperdoll calls `Update`: creation's (0x007343C0 from 0x007193C0 and 0x00718033), the
-    /// inventory's (scene 8, 0x0071800C) and the character record's (scene 0, 0x0071805A). The start menu, the game with
-    /// no screen up and the book's other pages have no paperdoll to update.
+    /// inventory's (scene 8, 0x0071800C) and the character record's (scene 0, 0x0071805A). The start menu, the game
+    /// with no screen up and the book's other pages have no paperdoll to update.
     #[test]
     fn update_0x007b4bb0_runs_only_while_a_screen_with_a_paperdoll_is_up() {
         let tree = |front_end, screen| {
@@ -1451,9 +1460,9 @@ mod tests {
         assert_eq!(stage.twitch_in, -0.25 + 3.0 + 10.0, "43 % 40, and ten more");
     }
 
-    /// 0x007B4C0D: with no creature only the play is jumped over; the row's draw is already taken and the wait's follows
-    /// (0x007B4C37). The rule takes no creature: both draws happen on every twitch and the row is answered for whoever
-    /// has a figure to play it.
+    /// 0x007B4C0D: with no creature only the play is jumped over; the row's draw is already taken and the wait's
+    /// follows (0x007B4C37). The rule takes no creature: both draws happen on every twitch and the row is answered for
+    /// whoever has a figure to play it.
     #[test]
     fn update_0x007b4bb0_takes_both_draws_whether_or_not_there_is_a_creature() {
         let mut stage = Paperdoll::new(|| 0);
@@ -1468,8 +1477,9 @@ mod tests {
         assert_eq!(stage.twitch_in, 3.0 + 10.0);
     }
 
-    /// 0x007B4C94 and 0x007B4CB4: with no blend under way nothing moves; with one under way and the current place within
-    /// 1e-6 squared of the target, the step is jumped over whole: the camera stays and the blend's flag stays set.
+    /// 0x007B4C94 and 0x007B4CB4: with no blend under way nothing moves; with one under way and the current place
+    /// within 1e-6 squared of the target, the step is jumped over whole: the camera stays and the blend's flag stays
+    /// set.
     #[test]
     fn update_0x007b4bb0_leaves_the_camera_with_no_blend_or_at_its_target() {
         let mut cam = PaperdollCamera::default();
@@ -1486,9 +1496,9 @@ mod tests {
         assert!(cam.blending(), "the flag +0x1C0 is not cleared by an arrived camera");
     }
 
-    /// 0x007B4CC8..0x007B4DCF: the seconds gain `dt` and are kept; up to 4 the place is lerped and the orientation slerped
-    /// by elapsed / 4 from where they are, not from the blend's start, and the blend stays under way. At exactly 4
-    /// seconds the fraction is 1 (the compare at 0x007B4CF3 takes the lerp where 4 is not below the seconds).
+    /// 0x007B4CC8..0x007B4DCF: the seconds gain `dt` and are kept; up to 4 the place is lerped and the orientation
+    /// slerped by elapsed / 4 from where they are, not from the blend's start, and the blend stays under way. At
+    /// exactly 4 seconds the fraction is 1 (the compare at 0x007B4CF3 takes the lerp where 4 is not below the seconds).
     #[test]
     fn update_0x007b4bb0_lerps_from_the_current_place_by_the_seconds_over_four() {
         let (mut cam, body, head) = blending_camera();
@@ -1525,8 +1535,8 @@ mod tests {
         assert!(!cam.blending());
     }
 
-    /// 0x007B4DE6 and 0x007B4E03 (0x007B4D57 for the snap): each step hands the rig the place and the orientation with 0
-    /// seconds, so the rig holds them at once, with no blend of its own.
+    /// 0x007B4DE6 and 0x007B4E03 (0x007B4D57 for the snap): each step hands the rig the place and the orientation with
+    /// 0 seconds, so the rig holds them at once, with no blend of its own.
     #[test]
     fn update_0x007b4bb0_gives_the_rig_each_steps_place_and_orientation_at_once() {
         let (mut cam, body, head) = blending_camera();
@@ -1581,8 +1591,8 @@ mod tests {
         assert_eq!(dirs, [Path::new("players").join("Aeducan")]);
     }
 
-    /// CreateCharacterFolder 0x00645FC0 from 0x007B2B3E: a game with no hero folder (+0x2C zero) is given an unused name
-    /// (0x00645FFC), which stays the game's, and `<players><folder>` is made (0x0064608F).
+    /// CreateCharacterFolder 0x00645FC0 from 0x007B2B3E: a game with no hero folder (+0x2C zero) is given an unused
+    /// name (0x00645FFC), which stays the game's, and `<players><folder>` is made (0x0064608F).
     #[test]
     fn update_character_portrait_0x007b2af0_names_a_game_with_no_folder() {
         let (answer, folder, dirs) = portrait(None, true, true, true, true);
@@ -1595,8 +1605,8 @@ mod tests {
         );
     }
 
-    /// CreateCharacterFolder 0x00645FC0: a game that has its folder keeps the name (JNZ at 0x00645FF5, no new name asked
-    /// for); the folder is made again and the pictures are named by it.
+    /// CreateCharacterFolder 0x00645FC0: a game that has its folder keeps the name (JNZ at 0x00645FF5, no new name
+    /// asked for); the folder is made again and the pictures are named by it.
     #[test]
     fn update_character_portrait_0x007b2af0_keeps_a_folder_the_game_has() {
         let mut folder = Some("Cousland2".to_owned());
@@ -1698,9 +1708,9 @@ mod tests {
     }
 
     /// 0x007C01D3 to 0x007C0255: the first call makes the screenshot paperdoll (+0x30C), its target named
-    /// `CharGenScreenshot` and the counter's value in decimal, and raises the counter (0x007C022F). 0x007C01D9: with the
-    /// screenshot paperdoll made already the making is jumped over: the same one and its name are kept, the counter is
-    /// not raised and `rand` is not drawn again. 0x007C021E to 0x007C022F: the counter is the function's static
+    /// `CharGenScreenshot` and the counter's value in decimal, and raises the counter (0x007C022F). 0x007C01D9: with
+    /// the screenshot paperdoll made already the making is jumped over: the same one and its name are kept, the counter
+    /// is not raised and `rand` is not drawn again. 0x007C021E to 0x007C022F: the counter is the function's static
     /// (0x00C38BE4), so another paperdoll's first screenshot takes the next count.
     #[test]
     fn update_char_gen_screenshot_0x007c0190_makes_the_paperdoll_named_by_the_counter_once() {

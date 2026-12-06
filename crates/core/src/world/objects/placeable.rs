@@ -1,22 +1,23 @@
 //! A placeable's state machine: what a door, a chest, a lever or a body bag is doing, and what a user may do to it.
 //!
 //! A placeable (`CCPlaceable`) is in one state of its type's state table (`PlaceableStateTable` 0x00A3BBB0, the
-//! `StateController` of its `placeable_types` row). The state's row says which two actions a user may take, which state each
-//! action's success leads to, the animation from every state to every other, and whether the state blocks sight (a closed
-//! door). A lock is no state of the engine: a locked door is a row that offers Unlock and not Open.
+//! `StateController` of its `placeable_types` row). The state's row says which two actions a user may take, which state
+//! each action's success leads to, the animation from every state to every other, and whether the state blocks sight (a
+//! closed door). A lock is no state of the engine: a locked door is a row that offers Unlock and not Open.
 //!
 //! What happens, in order:
-//! 1. A user's use (the command's `UseObject` 0x007A78F0, the chain's) asks [`placeable_action`] for the two actions the
-//!    current state offers, refuses any other, and stores the one asked as the action in use ([`Placeable::begin_use`]); the
-//!    placeable's script hears USE.
+//! 1. A user's use (the command's `UseObject` 0x007A78F0, the chain's) asks [`placeable_action`] for the two actions
+//!    the current state offers, refuses any other, and stores the one asked as the action in use
+//!    ([`Placeable::begin_use`]); the placeable's script hears USE.
 //! 2. The script answers with SetPlaceableActionResult ([`Functions::set_placeable_action_result`], 0x0074FC10): on
 //!    success the row's result for that action becomes the state; the action in use is cleared either way.
-//! 3. A state change ([`Functions::for_script_set_placeable_state`], 0x0074F9D0) makes all its effects before it returns:
-//!    the transition asked of the model ([`Look`]), the state stored, a door's collision and fade
-//!    ([`Functions::update_door_collision`]), a state that offers no action made not interactive, the action labels made
-//!    again, and the old state's walk patch lifted and the new one's stamped ([`crate::world::objects::walk_patch`]).
-//! 4. The transition's end ([`placeable_animation_done`], 0x0074D200) makes the placeable usable again, and removes a dead
-//!    one whose type is removed when dead.
+//! 3. A state change ([`Functions::for_script_set_placeable_state`], 0x0074F9D0) makes all its effects before it
+//!    returns: the transition asked of the model ([`Look`]), the state stored, a door's collision and fade
+//!    ([`Functions::update_door_collision`]), a state that offers no action made not interactive, the action labels
+//!    made again, and the old state's walk patch lifted and the new one's stamped
+//!    ([`crate::world::objects::walk_patch`]).
+//! 4. The transition's end ([`placeable_animation_done`], 0x0074D200) makes the placeable usable again, and removes a
+//!    dead one whose type is removed when dead.
 //!
 //! The at-once change (the model's arrival, a conversation letting it go, a load) plays the state's idle with no
 //! transition and destroys a dead placeable of a type removed when dead at once.
@@ -46,9 +47,9 @@ pub struct Placeable {
     /// A transition that does not loop is playing (+0x6CC): while it plays the placeable cannot be used.
     transition_playing: bool,
     /// A door's state change is under way (+0x6B0, a dword): set by `ForScript_SetPlaceableState` (0x0074F9D0) for a
-    /// placeable whose BaseType is a door's (`CMP byte [ESI+0x638], 1` at 0x0074F9FD, the store at 0x0074FA06), whatever
-    /// the change plays and at once or not, and cleared where its animation ends (`OnAnimationEvent` 0x0074C360, the
-    /// animation-done event 13). Its one reader is the physics trigger report's stay
+    /// placeable whose BaseType is a door's (`CMP byte [ESI+0x638], 1` at 0x0074F9FD, the store at 0x0074FA06),
+    /// whatever the change plays and at once or not, and cleared where its animation ends (`OnAnimationEvent`
+    /// 0x0074C360, the animation-done event 13). Its one reader is the physics trigger report's stay
     /// ([`crate::game::traps::controller_stays`]). Off as made.
     door_moving: bool,
     /// The trap's detected word (+0x5EC), as SetTrapDetected stored it: the glow and the walk grid's placeable counter
@@ -86,26 +87,27 @@ pub struct Placeable {
     pub base_type: Option<i32>,
     /// Its first entry (+0x6D0): 0 as made (0x0074ECB0).
     pub lifecycle: crate::world::state::object::Lifecycle,
-    /// Whether it has no model: its appearance's ModelName is empty (a body bag's too), so its model holder never answers
-    /// one (`CCObject::GetAnimation` 0x0069A000, the `CALL EAX` of slot 0x60 at 0x00697F4A in `SaveToStruct` 0x00697EE0).
-    /// Off as made; set by the host that draws it, which reads the appearance.
+    /// Whether it has no model: its appearance's ModelName is empty (a body bag's too), so its model holder never
+    /// answers one (`CCObject::GetAnimation` 0x0069A000, the `CALL EAX` of slot 0x60 at 0x00697F4A in `SaveToStruct`
+    /// 0x00697EE0). Off as made; set by the host that draws it, which reads the appearance.
     pub no_model: bool,
     /// Its use points (+0x698): where its model's use-point nodes stood, in the game's space, when the model was made
     /// (`CCPlaceable::CollectNodePoints` 0x00751EA0,
-    /// [`collect_node_points`](crate::scripting::commands::Functions::collect_node_points)), in the model's order; none as
-    /// made. Nothing moves them after: a placeable moved since keeps the points of where it was made.
+    /// [`collect_node_points`](crate::scripting::commands::Functions::collect_node_points)), in the model's order; none
+    /// as made. Nothing moves them after: a placeable moved since keeps the points of where it was made.
     pub use_points: Vec<crate::math::Vec3>,
 }
 
-// `CCPlaceable`'s records, each a concern of the fields `CCPlaceable::InitFields` (0x0074EA90) makes: EBX is 0 and EBP -1 there.
+// `CCPlaceable`'s records, each a concern of the fields `CCPlaceable::InitFields` (0x0074EA90) makes: EBX is 0 and EBP
+// -1 there.
 
 /// A placeable's lock (`CCPlaceable`): how hard it is to pick and whether a key opens it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lock {
     /// PickLock (+0x5E0): 10 as made (0x0074ECC8).
     pub pick_lock: i32,
-    /// KeyRequired (+0x5E4), the word as stored (GetPlaceableKeyRequired answers it whole), a key needed where it is not 0:
-    /// 0 as made (0x0074ECD2).
+    /// KeyRequired (+0x5E4), the word as stored (GetPlaceableKeyRequired answers it whole), a key needed where it is
+    /// not 0: 0 as made (0x0074ECD2).
     pub key_required: i32,
     /// The key that opens it.
     pub key: Key,
@@ -141,8 +143,8 @@ crate::record! { Lock {
 pub struct Key {
     /// KeyName (`CCPlaceable` +0x574, `CCTrigger` +0x460): empty as made.
     pub name: String,
-    /// AutoRemoveKey (`CCPlaceable` +0x5E8, `CCTrigger` +0x47C), the word as stored (GetPlaceableAutoRemoveKey answers it
-    /// whole), the key taken where it is not 0.
+    /// AutoRemoveKey (`CCPlaceable` +0x5E8, `CCTrigger` +0x47C), the word as stored (GetPlaceableAutoRemoveKey answers
+    /// it whole), the key taken where it is not 0.
     pub auto_remove: i32,
 }
 
@@ -156,9 +158,9 @@ impl Key {
         }
     }
 
-    /// A trigger's key as `CCTrigger::CCTrigger` (0x0079B0B0) makes it: no tag (+0x460, the empty wstring of 0x0079B133),
-    /// not removed on use (+0x47C stored 0 at 0x0079B150). `CCTrigger::ReadFields` (0x007993C0) reads KeyName over it and
-    /// AutoRemoveKey where the struct has one.
+    /// A trigger's key as `CCTrigger::CCTrigger` (0x0079B0B0) makes it: no tag (+0x460, the empty wstring of
+    /// 0x0079B133), not removed on use (+0x47C stored 0 at 0x0079B150). `CCTrigger::ReadFields` (0x007993C0) reads
+    /// KeyName over it and AutoRemoveKey where the struct has one.
     pub fn trigger() -> Self {
         Self {
             name: String::new(),
@@ -205,22 +207,23 @@ crate::record! { TrapChecks {
     disarm: Int, template "TrapDisarm" I32, save OBJECT_DC_DISARM_CHECK I32;
 } }
 
-/// What a placeable holds as a container (`CCPlaceable`): whether it is a body bag and whose, whether it may be added to
-/// or goes when emptied, and the treasure its loot is rolled by.
+/// What a placeable holds as a container (`CCPlaceable`): whether it is a body bag and whose, whether it may be added
+/// to or goes when emptied, and the treasure its loot is rolled by.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Container {
-    /// IsBodyBag (+0x600), the dword `SetIsBodyBag` stores as given (0x0074BD8C), a body bag where it is not 0: 0 as made
-    /// (0x0074ECF0).
+    /// IsBodyBag (+0x600), the dword `SetIsBodyBag` stores as given (0x0074BD8C), a body bag where it is not 0: 0 as
+    /// made (0x0074ECF0).
     pub is_body_bag: i32,
     /// DieWhenEmpty (+0x614): off as made (0x0074ECFC).
     pub die_when_empty: bool,
-    /// Whether nothing may be put in it (+0x618): on as made (0x0074EC94), so a container emptied before it is ever opened
-    /// so is made not interactive (`HandleEmptiedContainer` 0x0074E710); only `OpenInventory` clears it, and the save does
-    /// not keep it (`SaveToStruct` 0x0074D600 writes no +0x618).
+    /// Whether nothing may be put in it (+0x618): on as made (0x0074EC94), so a container emptied before it is ever
+    /// opened so is made not interactive (`HandleEmptiedContainer` 0x0074E710); only `OpenInventory` clears it, and the
+    /// save does not keep it (`SaveToStruct` 0x0074D600 writes no +0x618).
     pub cannot_add_items: bool,
     /// The creature whose body bag it is (+0x664): OBJECT_INVALID as made (0x0074EED0), none.
     pub lootable_object: Option<u32>,
-    /// The body bag's appearance as `GetBodyBagModelName` cached it (+0x668, a word): 0 as made (0x0074EED6), none cached.
+    /// The body bag's appearance as `GetBodyBagModelName` cached it (+0x668, a word): 0 as made (0x0074EED6), none
+    /// cached.
     pub body_bag_appearance: i32,
     /// Rank (+0x6BC), the treasure's rank: 0 as made (0x0074EF94).
     pub treasure_rank: i32,
@@ -282,9 +285,9 @@ pub struct Rooms {
     pub room_1: i32,
     /// The second (+0x6AC): -1 as made (0x0074EF03).
     pub room_2: i32,
-    /// Its rooms' state as its last update stored it (+0x6E4, `SetRoomSeenState` 0x0074BDE0), worked out again each update
-    /// and kept nowhere else: in view as made (`InitFields` 0x0074EA90 stores 1 at 0x0074EFB2), so a placeable is
-    /// pickable before its first update, and a first update that finds it in view changes nothing.
+    /// Its rooms' state as its last update stored it (+0x6E4, `SetRoomSeenState` 0x0074BDE0), worked out again each
+    /// update and kept nowhere else: in view as made (`InitFields` 0x0074EA90 stores 1 at 0x0074EFB2), so a placeable
+    /// is pickable before its first update, and a first update that finds it in view changes nothing.
     pub seen: crate::world::rooms::RoomSeen,
 }
 
@@ -344,8 +347,8 @@ impl Placeable {
         ]
     }
 
-    /// One field of the placeable's records stored by its path (`lock.pick_lock`), as [`crate::world::state::record::set`]
-    /// stores one; false for a path no record of the placeable has.
+    /// One field of the placeable's records stored by its path (`lock.pick_lock`), as
+    /// [`crate::world::state::record::set`] stores one; false for a path no record of the placeable has.
     pub fn set_field(&mut self, path: &str, value: crate::world::state::record::Value) -> bool {
         use crate::world::state::record::{Value, set};
         let (name, rest) = path.split_once('.').unwrap_or((path, ""));
@@ -394,8 +397,8 @@ impl Placeable {
     }
 }
 
-/// What a state change asks of the placeable's model (`ForScript_SetPlaceableState` 0x0074F9D0, the play calls at 0x0074FA3E
-/// and 0x0074FA9E): the transition \[from\]\[to\] then the idle \[to\]\[to\], or the idle alone at once.
+/// What a state change asks of the placeable's model (`ForScript_SetPlaceableState` 0x0074F9D0, the play calls at
+/// 0x0074FA3E and 0x0074FA9E): the transition \[from\]\[to\] then the idle \[to\]\[to\], or the idle alone at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
     /// A script's change: the transition from the state left, then the new state's idle (`SetNextAnimation`).
@@ -454,8 +457,8 @@ impl Placeable {
         self.transition_playing = false;
     }
 
-    /// The trap's detected word as a save stores it (field 0x3F83, read by `LoadFromStruct` 0x0074FE30); the walk grid's
-    /// count is applied again by the areas' restore (`RestoreState` 0x007500D0, [`World::set_walk_grid`]).
+    /// The trap's detected word as a save stores it (field 0x3F83, read by `LoadFromStruct` 0x0074FE30); the walk
+    /// grid's count is applied again by the areas' restore (`RestoreState` 0x007500D0, [`World::set_walk_grid`]).
     pub fn load_trap_detected(&mut self, detected: i32) {
         self.trap_detected = detected;
     }
@@ -472,13 +475,14 @@ impl Placeable {
         self.action_in_use = action;
     }
 
-    /// `ForScript_SetTrapDetected` (0x0074FBD0), the word's side: stored; whether it changed. The glow is drawn from the
-    /// word; the walk grid's count is [`World::for_script_set_trap_detected`]'s.
+    /// `ForScript_SetTrapDetected` (0x0074FBD0), the word's side: stored; whether it changed. The glow is drawn from
+    /// the word; the walk grid's count is [`World::for_script_set_trap_detected`]'s.
     pub(crate) fn set_trap_detected(&mut self, detected: i32) -> bool {
         std::mem::replace(&mut self.trap_detected, detected) != detected
     }
 
-    /// `AddToScene` (0x0074F7A0): the model's groups mask taken where the mask is still the constructor's; whether it was.
+    /// `AddToScene` (0x0074F7A0): the model's groups mask taken where the mask is still the constructor's; whether it
+    /// was.
     pub(crate) fn take_collision_mask(&mut self, groups_mask: u32) -> bool {
         let first = self.collision_mask.is_none();
         if first {
@@ -487,9 +491,9 @@ impl Placeable {
         first
     }
 
-    /// The state change's own words, in the exe's order (0x0074F9D0): the model asked to play `look`; for a transition, the
-    /// transition byte set when it does not loop and cleared when it does (`loops`: none where there is no transition
-    /// clip, which leaves the byte); the state stored.
+    /// The state change's own words, in the exe's order (0x0074F9D0): the model asked to play `look`; for a transition,
+    /// the transition byte set when it does not loop and cleared when it does (`loops`: none where there is no
+    /// transition clip, which leaves the byte); the state stored.
     fn change(&mut self, look: Look, loops: Option<bool>, state: i32) {
         self.look = Some(look);
         self.looks = self.looks.wrapping_add(1);
@@ -515,7 +519,8 @@ struct RowAction {
     variation_result: u16,
 }
 
-/// The "no result" of a row (0xFFFF, `PlaceableStateTable::GetActionResult` 0x00A3BB16): a table's -1 read as its 16 bits.
+/// The "no result" of a row (0xFFFF, `PlaceableStateTable::GetActionResult` 0x00A3BB16): a table's -1 read as its 16
+/// bits.
 const NO_RESULT: u16 = 0xFFFF;
 
 impl StateRow {
@@ -543,14 +548,15 @@ impl StateRow {
         self.actions.iter().any(|a| a.action != 0)
     }
 
-    /// Whether the state blocks sight (BlockVis): a door between rooms cuts their sight in it (`DoorBlocks` 0x0074BCC0).
+    /// Whether the state blocks sight (BlockVis): a door between rooms cuts their sight in it (`DoorBlocks`
+    /// 0x0074BCC0).
     pub fn blocks_sight(&self) -> bool {
         self.blocks_sight
     }
 
-    /// The state the success of `action` leads to (`PlaceableStateTable::GetActionResult` 0x00A3BB10): the first of the two
-    /// actions equal to it (an action of 0, negative or past 16 bits matches none), its result or its variation's; none for
-    /// no match or a result of 0xFFFF.
+    /// The state the success of `action` leads to (`PlaceableStateTable::GetActionResult` 0x00A3BB10): the first of the
+    /// two actions equal to it (an action of 0, negative or past 16 bits matches none), its result or its variation's;
+    /// none for no match or a result of 0xFFFF.
     pub fn result_of(&self, action: i32, variation: bool) -> Option<i32> {
         let entry = self
             .actions
@@ -565,8 +571,8 @@ impl StateRow {
     }
 }
 
-/// A placeable's row for a state (its current one by default): none where the tables or its type's state table are not at
-/// hand.
+/// A placeable's row for a state (its current one by default): none where the tables or its type's state table are not
+/// at hand.
 pub(crate) fn state_row(world: &World, data: Option<&dyn Data>, o: u32, state: Option<i32>) -> Option<StateRow> {
     world.get(o)?;
     let state = state.unwrap_or_else(|| state_of(world.placeable(o)));
@@ -581,7 +587,8 @@ pub fn state_of(placeable: Option<&Placeable>) -> i32 {
 }
 
 /// `CCPlaceable::GetAction` (slot +0x100, 0x0074C720): the action its current state offers, `index` 0 or 1, 0 with no
-/// state table. A Destroy (4) reads as none on a plot object (0x0074C744): a plot placeable cannot be destroyed by a click.
+/// state table. A Destroy (4) reads as none on a plot object (0x0074C744): a plot placeable cannot be destroyed by a
+/// click.
 pub fn placeable_action(world: &World, data: Option<&dyn Data>, o: u32, index: usize) -> i32 {
     let action = state_row(world, data, o, None).map_or(0, |row| row.action(index));
     action_unless_plot(world.standing(o), action)
@@ -594,15 +601,16 @@ pub fn action_unless_plot(standing: Option<&crate::world::state::standing::Stand
     if action == DESTROY && plot { 0 } else { action }
 }
 
-/// Whether a placeable's type is removed once it is dead (`IsRemovedWhenDead` 0x0074D1B0: `placeable_types.RemoveWhenDead`).
+/// Whether a placeable's type is removed once it is dead (`IsRemovedWhenDead` 0x0074D1B0:
+/// `placeable_types.RemoveWhenDead`).
 pub(crate) fn removed_when_dead(data: Option<&dyn Data>, appearance: i32) -> bool {
     data.and_then(|d| d.m2da_int(PLACEABLE_TYPES, "RemoveWhenDead", appearance, ""))
         .unwrap_or(0)
         != 0
 }
 
-/// `CCPlaceable::IsUsableNow` (slot 0x194, 0x00750F90): interactive (an absent byte reads as interactive) and no transition
-/// that does not loop playing.
+/// `CCPlaceable::IsUsableNow` (slot 0x194, 0x00750F90): interactive (an absent byte reads as interactive) and no
+/// transition that does not loop playing.
 pub fn is_usable_now(placeable: Option<&Placeable>, standing: &crate::world::state::standing::Standing) -> bool {
     !placeable.is_some_and(Placeable::transition_playing) && crate::world::interact::interactive(standing)
 }
@@ -623,10 +631,10 @@ pub fn base_type(world: &World, data: Option<&dyn Data>, o: u32) -> i32 {
     byte & 0xFF
 }
 
-/// The end of the placeable's animation (`CCPlaceable::OnAnimEventAnimationDone` 0x0074D200): the transition byte cleared;
-/// a dead placeable of a type removed when dead faded out (`SetVisibilityTarget(0)`) and destroyed 3 s on, so the 3 s run
-/// from the end of its last transition. A destroy already pending keeps its own time. The host calls this where the clip
-/// ends.
+/// The end of the placeable's animation (`CCPlaceable::OnAnimEventAnimationDone` 0x0074D200): the transition byte
+/// cleared; a dead placeable of a type removed when dead faded out (`SetVisibilityTarget(0)`) and destroyed 3 s on, so
+/// the 3 s run from the end of its last transition. A destroy already pending keeps its own time. The host calls this
+/// where the clip ends.
 pub fn placeable_animation_done(world: &mut World, data: Option<&dyn Data>, o: u32) {
     let appearance = world.model_state(o).map_or(0, |m| m.appearance);
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
@@ -657,12 +665,12 @@ impl Functions<'_> {
         self.for_script_set_placeable_state(o, state, false);
     }
 
-    /// `CCPlaceable::ForScript_SetPlaceableState(state, atOnce)` (0x0074F9D0): the whole of a state change, every effect made
-    /// before it returns, in this order:
+    /// `CCPlaceable::ForScript_SetPlaceableState(state, atOnce)` (0x0074F9D0): the whole of a state change, every
+    /// effect made before it returns, in this order:
     /// 1. Nothing for a placeable with no state table, or for the state it is in unless at once.
-    /// 2. The model asked to play: not at once, the transition \[old\]\[new\] then the idle (the transition byte set when the
-    ///    transition does not loop, cleared when it does); at once, the idle alone, and a dead placeable of a type removed
-    ///    when dead destroyed at once.
+    /// 2. The model asked to play: not at once, the transition \[old\]\[new\] then the idle (the transition byte set
+    ///    when the transition does not loop, cleared when it does); at once, the idle alone, and a dead placeable of a
+    ///    type removed when dead destroyed at once.
     /// 3. A placeable naming a room (either RoomID not -1) in an area sets the area's rooms to be worked out again
     ///    (+0x608, 0x0074FAF7: [`crate::world::World::mark_rooms_changed`]); the state stored, 0 for a value past the
     ///    table's rows (0x0074FB0D).
@@ -670,15 +678,15 @@ impl Functions<'_> {
     /// 5. A state that offers no action makes the placeable not interactive (`SetObjectInteractive(0)`, 0x0074FBA1).
     /// 6. The action labels made again (0x0074FBAA).
     ///
-    /// 7. The old state's walk patch lifted (0x0074FB27) whether or not the placeable is in an area or active, and in an
-    ///    area the new state's stamped after the door's collision (0x0074FB4E): an inactive placeable's state change puts
-    ///    its patch on the grid as the exe's does.
+    /// 7. The old state's walk patch lifted (0x0074FB27) whether or not the placeable is in an area or active, and in
+    ///    an area the new state's stamped after the door's collision (0x0074FB4E): an inactive placeable's state change
+    ///    puts its patch on the grid as the exe's does.
     ///
-    /// The rooms' dirty byte (0x0074FAF7) is set in the call: a state set on a placeable that names a room has its area's
-    /// rooms worked out again.
+    /// The rooms' dirty byte (0x0074FAF7) is set in the call: a state set on a placeable that names a room has its
+    /// area's rooms worked out again.
     pub(crate) fn for_script_set_placeable_state(&mut self, o: u32, state: i32, at_once: bool) {
-        // The state asked is its low 16 bits, unsigned: the compare with the held state is `CMP AX, BP` (0x0074F9ED) and
-        // every later use takes the word.
+        // The state asked is its low 16 bits, unsigned: the compare with the held state is `CMP AX, BP` (0x0074F9ED)
+        // and every later use takes the word.
         let state = i32::from(state as u16);
         let Some(p) = self.game.world.placeable(o) else {
             return;
@@ -743,17 +751,18 @@ impl Functions<'_> {
         self.refresh_action_labels(o, true);
     }
 
-    /// `CCPlaceable::SnapToCurrentState` (0x0074FBC0): the state it is in applied again at once, as a conversation letting
-    /// the placeable go does (`Conversation::ReleaseLookAt` 0x007F2800).
+    /// `CCPlaceable::SnapToCurrentState` (0x0074FBC0): the state it is in applied again at once, as a conversation
+    /// letting the placeable go does (`Conversation::ReleaseLookAt` 0x007F2800).
     pub(crate) fn snap_to_current_state(&mut self, o: u32) {
         if let Some(state) = self.game.world.get(o).map(|_| state_of(self.game.world.placeable(o))) {
             self.for_script_set_placeable_state(o, state, true);
         }
     }
 
-    /// `CCPlaceable::ForScript_SetPlaceableActionResult(action, success, variation)` (0x0074FC10): the script's answer to a
-    /// use. On success the state becomes the current row's result for `action` (the variation's when `variation` is set);
-    /// nothing changes when the row has not that action or its result is none. The action in use is cleared in every case.
+    /// `CCPlaceable::ForScript_SetPlaceableActionResult(action, success, variation)` (0x0074FC10): the script's answer
+    /// to a use. On success the state becomes the current row's result for `action` (the variation's when `variation`
+    /// is set); nothing changes when the row has not that action or its result is none. The action in use is cleared in
+    /// every case.
     pub(crate) fn placeable_action_result(&mut self, o: u32, action: i32, success: bool, variation: bool) {
         let to = state_row(self.game.world, self.game.tables, o, None).and_then(|row| row.result_of(action, variation));
         if let Some(placeable) = self.game.world.placeable_mut(o) {

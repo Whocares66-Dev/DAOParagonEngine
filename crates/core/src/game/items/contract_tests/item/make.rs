@@ -1,5 +1,5 @@
-//! An item made from a template: what CreateItemOnObject makes and registers, what the template puts in the item, and the
-//! item lists of a creature's, a placeable's and a store's template.
+//! An item made from a template: what CreateItemOnObject makes and registers, what the template puts in the item, and
+//! the item lists of a creature's, a placeable's and a store's template.
 
 use super::*;
 use crate::game::effects::property_vfx::NO_PROPERTY_VFX;
@@ -8,10 +8,10 @@ use crate::game::items::runes::RUNE_ENABLED;
 use crate::game::store::{StoreMark, StoreStock, StoreTemplate};
 use crate::scripting::commands::names::LOAD_ITEMS_FROM_TEMPLATE;
 
-/// If CreateItemOnObject is given a resource that has no template, then the item script commands shall immediately answer
-/// OBJECT_INVALID, make no object and leave the global item flags as they were. [`ScriptCommand::CREATEITEMONOBJECT`
-/// 0x00673630, the refusal at 0x006737DB; `CreateItemsFromTemplate` 0x007595A0 at 0x007595DF; `CreateFromTemplate` 0x00757EB0
-/// at 0x00757F22, 0x00757FA8; `LoadTemplate` 0x00755820 at 0x00755909]
+/// If CreateItemOnObject is given a resource that has no template, then the item script commands shall immediately
+/// answer OBJECT_INVALID, make no object and leave the global item flags as they were.
+/// [`ScriptCommand::CREATEITEMONOBJECT` 0x00673630, the refusal at 0x006737DB; `CreateItemsFromTemplate` 0x007595A0 at
+/// 0x007595DF; `CreateFromTemplate` 0x00757EB0 at 0x00757F22, 0x00757FA8; `LoadTemplate` 0x00755820 at 0x00755909]
 #[test]
 fn create_item_on_object_with_no_template_makes_nothing() {
     let mut b = bench();
@@ -31,9 +31,9 @@ fn create_item_on_object_with_no_template_makes_nothing() {
     assert_eq!(b.w.inventory_flags, 0);
 }
 
-/// When CreateItemOnObject asks for a count above 1, the item script commands shall immediately make full stacks of the StackSize
-/// and the rest, one item each where the item does not stack. [`CreateItemsFromTemplate` 0x007595A0 at 0x00759612, 0x0075963A,
-/// 0x00759651, 0x007596BD, 0x00759621]
+/// When CreateItemOnObject asks for a count above 1, the item script commands shall immediately make full stacks of the
+/// StackSize and the rest, one item each where the item does not stack. [`CreateItemsFromTemplate` 0x007595A0 at
+/// 0x00759612, 0x0075963A, 0x00759651, 0x007596BD, 0x00759621]
 #[test]
 fn create_item_on_object_makes_full_stacks_and_then_the_rest() {
     let cases: [(&str, &str, i32, &[i32]); 9] = [
@@ -54,9 +54,9 @@ fn create_item_on_object_makes_full_stacks_and_then_the_rest() {
     }
 }
 
-/// When CreateItemOnObject makes more than one item, the item shall hold none of the script variables the template gave the
-/// first, which keeps them. [`CreateItemsFromTemplate` 0x007595A0 at 0x00759698 and 0x00759706, `CopyFrom` 0x007589D0 with its
-/// second argument 0]
+/// When CreateItemOnObject makes more than one item, the item shall hold none of the script variables the template gave
+/// the first, which keeps them. [`CreateItemsFromTemplate` 0x007595A0 at 0x00759698 and 0x00759706, `CopyFrom`
+/// 0x007589D0 with its second argument 0]
 #[test]
 fn every_item_made_after_the_first_is_a_copy_without_the_templates_variables() {
     let mut b = bench();
@@ -80,9 +80,9 @@ fn every_item_made_after_the_first_is_a_copy_without_the_templates_variables() {
     }
 }
 
-/// When CreateItemOnObject is given a tag, the item script commands shall immediately give every item it makes that tag, of a
-/// template that stacks and of one that does not. [`CreateFromTemplate` 0x00757EB0 at 0x00757F65; `CopyFrom` 0x007589D0 at
-/// 0x00759698, 0x00759706]
+/// When CreateItemOnObject is given a tag, the item script commands shall immediately give every item it makes that
+/// tag, of a template that stacks and of one that does not. [`CreateFromTemplate` 0x00757EB0 at 0x00757F65; `CopyFrom`
+/// 0x007589D0 at 0x00759698, 0x00759706]
 #[test]
 fn create_item_on_object_gives_every_item_it_makes_the_tag() {
     let mut b = bench();
@@ -97,9 +97,9 @@ fn create_item_on_object_gives_every_item_it_makes_the_tag() {
     }
 }
 
-/// When CreateItemOnObject is given a tag, the item script commands shall immediately register the item under it as the newest of
-/// that tag, "player" refused and an empty tag keeping the template's. [`CreateFromTemplate` 0x00757EB0 at 0x00757F28, 0x00757F59,
-/// 0x00757F65, 0x00757F85; `CCObject::SetTag` 0x00696590]
+/// When CreateItemOnObject is given a tag, the item script commands shall immediately register the item under it as the
+/// newest of that tag, "player" refused and an empty tag keeping the template's. [`CreateFromTemplate` 0x00757EB0 at
+/// 0x00757F28, 0x00757F59, 0x00757F65, 0x00757F85; `CCObject::SetTag` 0x00696590]
 #[test]
 fn create_item_on_object_registers_the_item_under_its_tag_as_the_newest() {
     let cases = [
@@ -123,9 +123,9 @@ fn create_item_on_object_registers_the_item_under_its_tag_as_the_newest() {
     }
 }
 
-/// When CreateItemOnObject makes several items, the item script commands shall immediately answer the last one made, the
-/// first made being first in the backpack. [`CreateItemsFromTemplate` 0x007595A0 at 0x00759602, 0x007596A6, 0x00759712;
-/// `VectorBackOrDefault` 0x0066DF50 at 0x0067385E]
+/// When CreateItemOnObject makes several items, the item script commands shall immediately answer the last one made,
+/// the first made being first in the backpack. [`CreateItemsFromTemplate` 0x007595A0 at 0x00759602, 0x007596A6,
+/// 0x00759712; `VectorBackOrDefault` 0x0066DF50 at 0x0067385E]
 #[test]
 fn create_item_on_object_answers_the_last_item_made() {
     let mut b = bench();
@@ -137,9 +137,10 @@ fn create_item_on_object_answers_the_last_item_made() {
     assert_eq!(stacks(&b, &rest), [STACK_SIZE], "the full stack made first");
 }
 
-/// When a template makes an item, the item shall immediately hold the template's base item, variation, material, progression,
-/// heraldry, recipe, subgroup, base cost, damaged and unique flags. [`CCItem::ReadFields` 0x007572D0 at 0x00757532, 0x00757558,
-/// 0x007575A8, 0x0075760F, 0x00757433, 0x007578CD, 0x00757910, 0x007578FF, 0x00757875, 0x00757889]
+/// When a template makes an item, the item shall immediately hold the template's base item, variation, material,
+/// progression, heraldry, recipe, subgroup, base cost, damaged and unique flags. [`CCItem::ReadFields` 0x007572D0 at
+/// 0x00757532, 0x00757558, 0x007575A8, 0x0075760F, 0x00757433, 0x007578CD, 0x00757910, 0x007578FF, 0x00757875,
+/// 0x00757889]
 #[test]
 fn an_item_made_from_a_template_holds_the_templates_fields() {
     let mut b = bench();
@@ -173,9 +174,9 @@ fn an_item_made_from_a_template_holds_the_templates_fields() {
     assert_eq!(&*b.w.get(item).unwrap().tag, "full_tag");
 }
 
-/// When a template makes an item, the item shall immediately hold its base cost times its material's multiplier as its cost and one
-/// empty rune slot for each slot its material gives. [`CCItem::ReadFields` 0x007572D0 at 0x0075795C, `RecalculateCost` 0x00755430;
-/// `SetItemMaterialType` 0x00756540 at 0x00757558]
+/// When a template makes an item, the item shall immediately hold its base cost times its material's multiplier as its
+/// cost and one empty rune slot for each slot its material gives. [`CCItem::ReadFields` 0x007572D0 at 0x0075795C,
+/// `RecalculateCost` 0x00755430; `SetItemMaterialType` 0x00756540 at 0x00757558]
 #[test]
 fn an_item_made_from_a_template_is_counted_and_sized_for_runes_by_its_material() {
     let mut b = bench();
@@ -214,9 +215,9 @@ impl Listed {
     }
 }
 
-/// When a template makes an item, the item shall immediately hold the template's properties in order, passing over an id or a power
-/// of -1 and an id it already holds, and keeping a power of 0. [`CCItem::ReadFields` 0x007572D0 at 0x0075775E, 0x00757776,
-/// 0x007577A0, 0x007577A8; `AddProperty` 0x00756800]
+/// When a template makes an item, the item shall immediately hold the template's properties in order, passing over an
+/// id or a power of -1 and an id it already holds, and keeping a power of 0. [`CCItem::ReadFields` 0x007572D0 at
+/// 0x0075775E, 0x00757776, 0x007577A0, 0x007577A8; `AddProperty` 0x00756800]
 #[test]
 fn an_item_made_from_a_template_holds_its_properties_but_the_ones_it_passes_over() {
     let cases = [
@@ -240,8 +241,8 @@ fn an_item_made_from_a_template_holds_its_properties_but_the_ones_it_passes_over
     }
 }
 
-/// When a template gives a negative ability, the item shall hold the no-ability value instead, any other ability as read.
-/// [`CCItem::ReadFields` 0x007572D0 at 0x007575ED, 0x007575EF; `InitDefaults` 0x00752E90 at 0x00752ECC]
+/// When a template gives a negative ability, the item shall hold the no-ability value instead, any other ability as
+/// read. [`CCItem::ReadFields` 0x007572D0 at 0x007575ED, 0x007575EF; `InitDefaults` 0x00752E90 at 0x00752ECC]
 #[test]
 fn an_item_made_from_a_template_holds_a_negative_ability_as_no_ability() {
     for (read, kept) in [(-1, NO_ITEM_ABILITY), (-7, NO_ITEM_ABILITY), (0, 0), (300, 300)] {
@@ -252,9 +253,9 @@ fn an_item_made_from_a_template_holds_a_negative_ability_as_no_ability() {
     }
 }
 
-/// When a template is made with or without its extension, the item shall be the same template's, an item whose template has no
-/// tag staying untagged. [`CCItem::LoadTemplate` 0x00755820 at 0x00755892 to 0x007558D1, 0x00755A45; the load given no tag at
-/// 0x00757F0F; `CCObject::ReadFields` 0x0069AAD0]
+/// When a template is made with or without its extension, the item shall be the same template's, an item whose template
+/// has no tag staying untagged. [`CCItem::LoadTemplate` 0x00755820 at 0x00755892 to 0x007558D1, 0x00755A45; the load
+/// given no tag at 0x00757F0F; `CCObject::ReadFields` 0x0069AAD0]
 #[test]
 fn a_template_is_found_with_or_without_its_extension_and_its_empty_tag_stays_empty() {
     let cases = [
@@ -275,9 +276,9 @@ fn a_template_is_found_with_or_without_its_extension_and_its_empty_tag_stays_emp
     }
 }
 
-/// When a template makes an item that lists properties, the item shall immediately hold no owner, no flag set, every count at 0
-/// and no property visual shown. [`CCItem::InitDefaults` 0x00752E90 at 0x00752F5C, 0x00752FD8, 0x00752FE2 and the fields
-/// +0x620, +0x5D0, +0x5E0, +0x5C0, +0x650, +0x5A8, +0x5B8, +0x5BC, +0x670]
+/// When a template makes an item that lists properties, the item shall immediately hold no owner, no flag set, every
+/// count at 0 and no property visual shown. [`CCItem::InitDefaults` 0x00752E90 at 0x00752F5C, 0x00752FD8, 0x00752FE2
+/// and the fields +0x620, +0x5D0, +0x5E0, +0x5C0, +0x650, +0x5A8, +0x5B8, +0x5BC, +0x670]
 #[test]
 fn an_item_made_from_a_template_starts_with_the_defaults_of_a_new_item() {
     let mut b = bench();
@@ -295,9 +296,9 @@ fn an_item_made_from_a_template_starts_with_the_defaults_of_a_new_item() {
     assert!(i.property_vfx.effects.iter().all(|&id| id == -1));
 }
 
-/// When LoadItemsFromTemplate is given a creature, the item script commands shall immediately put the template's equipped items on
-/// it, and its backpack's too for any flag but 0. [`ScriptCommand:: LOADITEMSFROMTEMPLATE` 0x0065D8A0 at 0x0065D8EA, 0x0065D912,
-/// 0x0065D93E, 0x0065D964; `CCCreature::LoadItemsFromTemplate` 0x006C1E30]
+/// When LoadItemsFromTemplate is given a creature, the item script commands shall immediately put the template's
+/// equipped items on it, and its backpack's too for any flag but 0. [`ScriptCommand:: LOADITEMSFROMTEMPLATE` 0x0065D8A0
+/// at 0x0065D8EA, 0x0065D912, 0x0065D93E, 0x0065D964; `CCCreature::LoadItemsFromTemplate` 0x006C1E30]
 #[test]
 fn load_items_from_template_puts_the_templates_items_on_the_creature_given() {
     let cases: [(&str, i32, &[i32], usize); 2] = [
@@ -318,8 +319,9 @@ fn load_items_from_template_puts_the_templates_items_on_the_creature_given() {
     }
 }
 
-/// When LoadItemsFromTemplate is given a creature that wears items, the item script commands shall immediately destroy them and
-/// wear the template's, their numbers counted once. [`CCCreature:: LoadItemsFromTemplate` 0x006C1E30; `ApplyItemStats` 0x0071B3C0]
+/// When LoadItemsFromTemplate is given a creature that wears items, the item script commands shall immediately destroy
+/// them and wear the template's, their numbers counted once. [`CCCreature:: LoadItemsFromTemplate` 0x006C1E30;
+/// `ApplyItemStats` 0x0071B3C0]
 #[test]
 fn load_items_from_template_replaces_what_the_creature_wears() {
     let mut b = bench();
@@ -343,8 +345,9 @@ fn load_items_from_template_replaces_what_the_creature_wears() {
     assert!(held.iter().all(|i| b.w.get(*i).is_none()));
 }
 
-/// If LoadItemsFromTemplate is given an object that is no creature, then the item script commands shall immediately leave what
-/// it holds, give it no items and push nothing. [`ScriptCommand::LOADITEMSFROMTEMPLATE` 0x0065D8A0 at 0x0065D959]
+/// If LoadItemsFromTemplate is given an object that is no creature, then the item script commands shall immediately
+/// leave what it holds, give it no items and push nothing. [`ScriptCommand::LOADITEMSFROMTEMPLATE` 0x0065D8A0 at
+/// 0x0065D959]
 #[test]
 fn load_items_from_template_given_no_creature_gives_nothing() {
     let mut b = bench();
@@ -366,8 +369,8 @@ fn load_items_from_template_given_no_creature_gives_nothing() {
     assert!(b.w.holdings(c).unwrap().equipped.is_empty() && b.w.backpack(c).is_empty());
 }
 
-/// How a case of the items a creature's template cannot have it use differs: the robe is damaged, or is armour asking 14 of
-/// property 1 (as the tables give it), with or without the ignore-requirements property.
+/// How a case of the items a creature's template cannot have it use differs: the robe is damaged, or is armour asking
+/// 14 of property 1 (as the tables give it), with or without the ignore-requirements property.
 #[derive(Clone, Copy)]
 enum Robe {
     Damaged,
@@ -375,9 +378,9 @@ enum Robe {
     HeavyIgnoring,
 }
 
-/// If a creature's template gives it an item it cannot use, then the creature shall carry the item in its backpack and not wear
-/// it, a requirement failing only for a member of the party's pool. [`CCCreature::LoadEquipItemList` 0x006BCC30,
-/// `CanEquipItemInSlot` 0x006AF630, `CanUseItem` 0x006AE8B0; `CCItem::IgnoresRequirements` 0x00755E50]
+/// If a creature's template gives it an item it cannot use, then the creature shall carry the item in its backpack and
+/// not wear it, a requirement failing only for a member of the party's pool. [`CCCreature::LoadEquipItemList`
+/// 0x006BCC30, `CanEquipItemInSlot` 0x006AF630, `CanUseItem` 0x006AE8B0; `CCItem::IgnoresRequirements` 0x00755E50]
 #[test]
 fn a_template_item_its_creature_cannot_use_is_carried_and_not_worn() {
     use Robe::{Damaged, Heavy, HeavyIgnoring};
@@ -434,9 +437,9 @@ fn a_template_item_its_creature_cannot_use_is_carried_and_not_worn() {
     }
 }
 
-/// When a placeable is loaded from its template, the placeable shall immediately hold the template's items in the list's order,
-/// each owned by it, an entry with no item skipped. [`CCPlaceable` load of its `ItemList` 0x007503A0 through the list loader
-/// 0x00761EC0]
+/// When a placeable is loaded from its template, the placeable shall immediately hold the template's items in the
+/// list's order, each owned by it, an entry with no item skipped. [`CCPlaceable` load of its `ItemList` 0x007503A0
+/// through the list loader 0x00761EC0]
 #[test]
 fn a_placeable_loaded_from_its_template_holds_the_templates_items() {
     let mut b = bench();
@@ -517,9 +520,9 @@ const DROPPABLE: Held = Held { droppable: true, ..OWN };
 const STEALABLE: Held = Held { stealable: true, ..OWN };
 const INFINITE: Held = Held { infinite: true, ..OWN };
 
-/// When an entry of an item list gives a field, the item shall immediately hold it over its own, each field apart and one the
-/// entry lacks left as the item made it. [`CCItem::ReadEntryFields` 0x00753710 at 0x00753725, 0x0075378D, 0x007537A5, 0x007537E1;
-/// `SetStackSize` 0x00752BA0]
+/// When an entry of an item list gives a field, the item shall immediately hold it over its own, each field apart and
+/// one the entry lacks left as the item made it. [`CCItem::ReadEntryFields` 0x00753710 at 0x00753725, 0x0075378D,
+/// 0x007537A5, 0x007537E1; `SetStackSize` 0x00752BA0]
 #[test]
 fn an_entry_of_an_item_list_sets_the_fields_it_gives_over_the_items_own() {
     use Given::{Apart, Droppable, Infinite, Nothing, Stack};
@@ -548,8 +551,9 @@ fn an_entry_of_an_item_list_sets_the_fields_it_gives_over_the_items_own() {
     }
 }
 
-/// When two entries of an item list give a stack of one stackable item, the item shall immediately be one stack of both, the
-/// stack set before the add. [`CCItem::ReadEntryFields` 0x00753710 at 0x00753800 before `Backpack::Add` 0x00762240]
+/// When two entries of an item list give a stack of one stackable item, the item shall immediately be one stack of
+/// both, the stack set before the add. [`CCItem::ReadEntryFields` 0x00753710 at 0x00753800 before `Backpack::Add`
+/// 0x00762240]
 #[test]
 fn an_entrys_stack_is_set_before_the_add_merges_it() {
     let items = loaded_from_list(&[
@@ -566,9 +570,9 @@ fn an_entrys_stack_is_set_before_the_add_merges_it() {
     assert_eq!(items[0].stack, 7);
 }
 
-/// When a store is loaded, the store shall immediately stock each entry of its template as an item of the entry's Infinite flag and
-/// the item's own stack. Lodged here, the store's at its rollout. [`Store::ReadFields` 0x007EBDD0 into the entry reader 0x00761EC0,
-/// `CCItem::ReadEntryFields` 0x00753710]
+/// When a store is loaded, the store shall immediately stock each entry of its template as an item of the entry's
+/// Infinite flag and the item's own stack. Lodged here, the store's at its rollout. [`Store::ReadFields` 0x007EBDD0
+/// into the entry reader 0x00761EC0, `CCItem::ReadEntryFields` 0x00753710]
 #[test]
 fn a_store_stocks_its_templates_entries_as_an_item_list_does() {
     let mut w = World::default();
@@ -612,8 +616,8 @@ const SWORD_STRREF: i32 = 1357;
 /// The talk table's text of [`SWORD_STRREF`].
 const SWORD_TEXT: &str = "Longsword";
 
-/// A host with the item templates [`SWORD`], whose fields by name hold its LocalizedName, and `plain`, whose hold no name,
-/// and a talk table of the sword's one string.
+/// A host with the item templates [`SWORD`], whose fields by name hold its LocalizedName, and `plain`, whose hold no
+/// name, and a talk table of the sword's one string.
 struct NamedItems;
 
 impl crate::world::game::Data for NamedItems {
@@ -647,10 +651,10 @@ impl crate::world::game::Data for NamedItems {
 }
 
 /// When an item is made from its template, GetName shall immediately answer the talk table's text of its template's
-/// LocalizedName and GetNameStrRef that strref; a template with no name leaves the text the read began with, `<CCItem>`,
-/// and -1. [`CCItem::ReadFields` 0x007572D0: `SetText(L"<CCItem>")`, then `CCObject::ReadFields` 0x0069AAD0 (LocName), then
-/// `ForScript_SetLocName` with LocalizedName read over the name as it stands; `GETNAME` 0x0066BBA0, `GETNAMESTRREF`
-/// 0x00669370]
+/// LocalizedName and GetNameStrRef that strref; a template with no name leaves the text the read began with,
+/// `<CCItem>`, and -1. [`CCItem::ReadFields` 0x007572D0: `SetText(L"<CCItem>")`, then `CCObject::ReadFields` 0x0069AAD0
+/// (LocName), then `ForScript_SetLocName` with LocalizedName read over the name as it stands; `GETNAME` 0x0066BBA0,
+/// `GETNAMESTRREF` 0x00669370]
 #[test]
 fn an_item_made_from_its_template_is_named_by_its_localized_name() {
     use crate::game::items::inventory::UNREAD_ITEM_NAME;

@@ -7,15 +7,16 @@
 //! drawn from the bag by the C runtime's `rand` (`rand() % size`) and leaves it; an empty bag is dropped, and the next
 //! play fills a new one with every line but the last played, so no line plays twice in a row across a refill.
 //!
-//! The bags live in the entry of the sound project the set names: `AddSoundSetEntries` finds it (`WStringMap::Find` 0x005B8060,
-//! called at 0x005B89AF) and does nothing where the manager holds no such project; `LoadSoundSet` 0x005B80B0 is only a
-//! project group's property getter (its slot 5, `CContentBank_FMOD::GetGroupProperty` 0x005C2290), not a registration.
-//! Projects come in by `LoadProject` 0x005BA220 (`SyncProjects` 0x005BB040, a conversation's start) and go by `UnloadProject`
-//! 0x005B8630 (`SyncProjects`, a creature's destruction, a conversation's end), taking their bags with them: a project is
-//! held once for each load of its name ([`SoundSetBags::load_project`]) and goes at the unload of its last
-//! ([`SoundSetBags::unload_project`]). The creatures' loads and unloads reach the host in the order the exe made the
-//! calls, one message type of [`ProjectStep`]s told it ([`crate::world::World::tell`]). A set whose project is not held (its load failed) gets
-//! no bag, so an entry of several lines plays none of them and draws nothing.
+//! The bags live in the entry of the sound project the set names: `AddSoundSetEntries` finds it (`WStringMap::Find`
+//! 0x005B8060, called at 0x005B89AF) and does nothing where the manager holds no such project; `LoadSoundSet`
+//! 0x005B80B0 is only a project group's property getter (its slot 5, `CContentBank_FMOD::GetGroupProperty` 0x005C2290),
+//! not a registration. Projects come in by `LoadProject` 0x005BA220 (`SyncProjects` 0x005BB040, a conversation's start)
+//! and go by `UnloadProject` 0x005B8630 (`SyncProjects`, a creature's destruction, a conversation's end), taking their
+//! bags with them: a project is held once for each load of its name ([`SoundSetBags::load_project`]) and goes at the
+//! unload of its last ([`SoundSetBags::unload_project`]). The creatures' loads and unloads reach the host in the order
+//! the exe made the calls, one message type of [`ProjectStep`]s told it ([`crate::world::World::tell`]). A set whose
+//! project is not held (its load failed) gets no bag, so an entry of several lines plays none of them and draws
+//! nothing.
 
 use std::collections::HashMap;
 
@@ -41,15 +42,16 @@ pub struct SoundSetBags {
 }
 
 impl SoundSetBags {
-    /// `SoundManager::LoadProject` (0x005BA220, its worker `SoundProjectMap::LoadProject` 0x005B9620): a project held is
-    /// held once more (`ADD dword ptr [EAX + 0x20], 0x1` at 0x005B9689) whatever `exists` says, the map being asked
+    /// `SoundManager::LoadProject` (0x005BA220, its worker `SoundProjectMap::LoadProject` 0x005B9620): a project held
+    /// is held once more (`ADD dword ptr [EAX + 0x20], 0x1` at 0x005B9689) whatever `exists` says, the map being asked
     /// first (0x005B965F); one not held is made and kept at [`SOLE_HOLDER`] where its file loads (`exists`, the bank's
-    /// answer at 0x005B96C2), and is not kept where it does not (0x005B96C8). Answers whether the project is held after.
+    /// answer at 0x005B96C2), and is not kept where it does not (0x005B96C8). Answers whether the project is held
+    /// after.
     ///
-    /// Left: the empty name (0x005B9629), which `ForScript_SetSoundSet` turns away itself (0x006BD173); `music` while the
-    /// manager's music is off (0x005B9650), no creature's set; and the precache (0x005B96F7), which this caller does not
-    /// ask (the 0 pushed at 0x006BD179). The manager with no project map (+0x94 null, 0x005BA228): it is made with the
-    /// manager. The callers that are not a creature's (a sound event's instance 0x005BA530 and 0x005BAF30,
+    /// Left: the empty name (0x005B9629), which `ForScript_SetSoundSet` turns away itself (0x006BD173); `music` while
+    /// the manager's music is off (0x005B9650), no creature's set; and the precache (0x005B96F7), which this caller
+    /// does not ask (the 0 pushed at 0x006BD179). The manager with no project map (+0x94 null, 0x005BA228): it is made
+    /// with the manager. The callers that are not a creature's (a sound event's instance 0x005BA530 and 0x005BAF30,
     /// `SyncProjects` 0x005BB040, a conversation's start 0x006913E0, a bark's 0x006FE4A0, a cutscene's 0x007D8140): the
     /// host plays their events from the whole bank and loads no project for them, as [`Self::unload_project`] counts
     /// only the creatures' holds.
@@ -67,14 +69,14 @@ impl SoundSetBags {
     /// `SoundManager::UnloadProject` (0x005B8630, its worker 0x005B82A0): a project not held answers false and nothing
     /// changes (0x005B82BC); one held by more than one load is held once less (`ADD EAX, -0x1` at 0x005B82EE); the last
     /// load's unload takes it out of the map (0x005B8309) and destroys it (slot 0, 0x005B8316:
-    /// `CContentBank_FMOD::~CContentBank_FMOD` 0x005C0940 into `CContentBank::~CContentBank` 0x005BE080), and with it its
-    /// entries' bags (+0x24, 0x005BE0C5) and their last played lines (+0x38, 0x005BE0D6), so the set loaded again starts
-    /// with no bag and no line to leave out. Both of those answer true.
+    /// `CContentBank_FMOD::~CContentBank_FMOD` 0x005C0940 into `CContentBank::~CContentBank` 0x005BE080), and with it
+    /// its entries' bags (+0x24, 0x005BE0C5) and their last played lines (+0x38, 0x005BE0D6), so the set loaded again
+    /// starts with no bag and no line to leave out. Both of those answer true.
     ///
     /// Left: `force`, which lets a project go whatever its count (0x005B82E7): every caller passes 0 (0x005BA4AF,
-    /// 0x005BB297, 0x006912B6, 0x006BB3DB, 0x006BD144, 0x006FF0CB, 0x007E1278). The manager with no project map
-    /// (+0x94 null, 0x005B8638): it is made with the manager. The callers that are not a creature's (a sound event's
-    /// instance 0x005BA350, `SyncProjects` 0x005BB040, a conversation's end 0x006910D0, a bark's 0x006FF020, a cutscene's
+    /// 0x005BB297, 0x006912B6, 0x006BB3DB, 0x006BD144, 0x006FF0CB, 0x007E1278). The manager with no project map (+0x94
+    /// null, 0x005B8638): it is made with the manager. The callers that are not a creature's (a sound event's instance
+    /// 0x005BA350, `SyncProjects` 0x005BB040, a conversation's end 0x006910D0, a bark's 0x006FF020, a cutscene's
     /// 0x007E10A0): the host plays their events from the whole bank and loads no project for them, so here only the
     /// creatures' holds are counted (0x006BD14D, 0x006BB3E4).
     pub fn unload_project(&mut self, name: &str) -> bool {
@@ -91,8 +93,8 @@ impl SoundSetBags {
         true
     }
 
-    /// `PickRandomSoundSetEntry` (0x005B8890): a line of the bag by `rand() % size`, taken out of it (the rest keep their
-    /// order) and kept as the last played. No bag, or an empty one (dropped here, as the exe erases it): `None`.
+    /// `PickRandomSoundSetEntry` (0x005B8890): a line of the bag by `rand() % size`, taken out of it (the rest keep
+    /// their order) and kept as the last played. No bag, or an empty one (dropped here, as the exe erases it): `None`.
     pub fn pick_random_sound_set_entry(&mut self, randoms: &mut Randoms, set: &str, entry: i32) -> Option<i32> {
         let key = (set.to_owned(), entry);
         let bag = self.bags.get_mut(&key)?;
@@ -129,10 +131,10 @@ impl SoundSetBags {
     }
 }
 
-/// One call the creatures make on the sound manager's projects, for the host's audio to carry out, told to it in the order
-/// the calls were made ([`crate::world::World::tell`]): `ForScript_SetSoundSet` unloads the set it replaces (0x006BD14D)
-/// before it loads the new one (0x006BD182), and a creature's destructor unloads (0x006BB3E4) between the steps asked
-/// before and after it.
+/// One call the creatures make on the sound manager's projects, for the host's audio to carry out, told to it in the
+/// order the calls were made ([`crate::world::World::tell`]): `ForScript_SetSoundSet` unloads the set it replaces
+/// (0x006BD14D) before it loads the new one (0x006BD182), and a creature's destructor unloads (0x006BB3E4) between the
+/// steps asked before and after it.
 #[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub enum ProjectStep {
     /// `UnloadProject` (0x005B8630) of the set a creature leaves: [`SoundSetBags::unload_project`].
@@ -174,10 +176,10 @@ pub struct EntryTables {
     pub modifier: Option<f32>,
 }
 
-/// The line `ForScript_PlaySoundSet` plays (a string reference of `sse_<set>`), or none. An entry of one line plays that
-/// line; of more, the shuffle bag gives it (a refill when it is empty and every line has a row). Then the probability:
-/// the override where it isn't 0; else 1 when the creature ignores probabilities, else the entry's `Probability` times
-/// the count's modifier where the entry uses it; nothing at 0 or below; and the line plays when
+/// The line `ForScript_PlaySoundSet` plays (a string reference of `sse_<set>`), or none. An entry of one line plays
+/// that line; of more, the shuffle bag gives it (a refill when it is empty and every line has a row). Then the
+/// probability: the override where it isn't 0; else 1 when the creature ignores probabilities, else the entry's
+/// `Probability` times the count's modifier where the entry uses it; nothing at 0 or below; and the line plays when
 /// `(RandomBelow(100) + 1) / 100` is not above it.
 pub fn choose_line(
     bags: &mut SoundSetBags,
@@ -211,9 +213,10 @@ pub fn choose_line(
         return None;
     }
     let mut p = tables.override_probability;
-    // A probability of 0 and the creature's flag (+0x969, tested at 0x006B59B7) make it 1 and skip the test below; any other
-    // probability, a NaN included (0x006B59A6 treats an unordered compare as nonzero), goes through the test at 0x006B5A74
-    // (`FCOMP` / `TEST AH,5` / `JP`), which returns for a value at or below 0, or a NaN, before the roll is drawn.
+    // A probability of 0 and the creature's flag (+0x969, tested at 0x006B59B7) make it 1 and skip the test below; any
+    // other probability, a NaN included (0x006B59A6 treats an unordered compare as nonzero), goes through the test at
+    // 0x006B5A74 (`FCOMP` / `TEST AH,5` / `JP`), which returns for a value at or below 0, or a NaN, before the roll is
+    // drawn.
     if p == 0.0 && tables.ignores_probabilities {
         p = 1.0;
     } else {
@@ -248,8 +251,9 @@ pub fn for_script_play_sound_set_gate(entry: i32, force: bool, voice_playing: bo
     Some(forced)
 }
 
-/// `SetSoundSet`'s test (0x006BD1EB) of what `LoadSoundSet` gave: the creature's flag (+0x969) is raised only for a property
-/// found and equal to 1; none found (no project, no such group property: 0x005B80F3 not taken) or any other value is not.
+/// `SetSoundSet`'s test (0x006BD1EB) of what `LoadSoundSet` gave: the creature's flag (+0x969) is raised only for a
+/// property found and equal to 1; none found (no project, no such group property: 0x005B80F3 not taken) or any other
+/// value is not.
 pub fn disables_2da_probabilities(property: Option<i32>) -> bool {
     property == Some(1)
 }
@@ -261,9 +265,10 @@ pub struct SoundSetVoice {
     /// The line's voice event, `BuildVoiceOverName`'s (CALL at 0x0069FED3).
     pub event: String,
     /// Whether the creature's voice is stopped, its face's fade cut, before the line plays (`StopVoice(false, true)` at
-    /// 0x0069FF12): a forced line's (0x0069FEFA) where the model has a voice (`HasVoice`, 0x0069FF03: with none there is
-    /// nothing to stop), whether or not the line's event then sounds. An unforced line's voice replaces the creature's
-    /// only where it plays (`PlayVoice`'s keepPrevious, the 1 pushed at 0x0069FF40), and leaves the face's fade.
+    /// 0x0069FF12): a forced line's (0x0069FEFA) where the model has a voice (`HasVoice`, 0x0069FF03: with none there
+    /// is nothing to stop), whether or not the line's event then sounds. An unforced line's voice replaces the
+    /// creature's only where it plays (`PlayVoice`'s keepPrevious, the 1 pushed at 0x0069FF40), and leaves the face's
+    /// fade.
     pub stop_previous: bool,
     /// The reverb preset the voice's event is given (`PlayVoice`'s last argument, pushed at 0x0069FF3F): the name the
     /// creature's body emitter holds (+0x870, whose first member it is: `SoundEmitter::SetReverbPresetName` 0x005B76B0
@@ -297,12 +302,12 @@ pub fn play_sound_set_voice(
 mod load_tests {
     use super::*;
 
-    /// `SoundManager::LoadSoundSet` 0x005B80B0 (the lookup at 0x005B80F3, the property's getter called at 0x005B8109) and
-    /// `SetSoundSet` 0x006BD1EB: only a found property of 1 raises the creature's flag. 0x005B80CD / 0x005B80F3: a set
-    /// whose project is not held (or held as null) answers false (0x005B8111) before the getter is called, so nothing is
-    /// read and the flag stays down. 0x005B8109: a held project's answer is its `GetGroupProperty`'s, forwarded
-    /// unchanged. The value as found, a float property's bits included (1.0's are not 1), decides; a group or property
-    /// that is not there is `None`.
+    /// `SoundManager::LoadSoundSet` 0x005B80B0 (the lookup at 0x005B80F3, the property's getter called at 0x005B8109)
+    /// and `SetSoundSet` 0x006BD1EB: only a found property of 1 raises the creature's flag. 0x005B80CD / 0x005B80F3: a
+    /// set whose project is not held (or held as null) answers false (0x005B8111) before the getter is called, so
+    /// nothing is read and the flag stays down. 0x005B8109: a held project's answer is its `GetGroupProperty`'s,
+    /// forwarded unchanged. The value as found, a float property's bits included (1.0's are not 1), decides; a group or
+    /// property that is not there is `None`.
     #[test]
     fn load_sound_set_0x005b80b0_raises_the_flag_only_for_a_found_property_of_one() {
         for value in [-1, 0, 1, 2, 0x100, i32::MIN, i32::MAX] {
@@ -471,8 +476,8 @@ mod tests {
     }
 
     /// 0x005B89AF / 0x005B89B8: a set whose project the manager does not hold (never loaded, its load failed at
-    /// 0x005B96C8, or unloaded) gets no bag: the draw after it gives nothing and draws nothing, and a held project's bag
-    /// is left whole. Loaded, the same call makes the bag.
+    /// 0x005B96C8, or unloaded) gets no bag: the draw after it gives nothing and draws nothing, and a held project's
+    /// bag is left whole. Loaded, the same call makes the bag.
     #[test]
     fn add_sound_set_entries_0x005b8970_a_set_with_no_project_gets_no_bag() {
         let (mut bags, mut r) = (holding(&["ss_a", "ss_gone"]), Randoms::default());
@@ -492,9 +497,9 @@ mod tests {
         drain_expecting(&mut bags, &mut r, "ss_a", 1, &[3, 4]);
     }
 
-    /// `ForScript_PlaySoundSet` 0x006B5740 (0x006B595A, 0x006B5968, 0x006B5987): an entry of several lines in a set with
-    /// no project gets no bag, so no line plays and neither the bag's `rand` nor the probability's roll is drawn; an
-    /// entry of one line (0x006B58C6) asks no bag and plays.
+    /// `ForScript_PlaySoundSet` 0x006B5740 (0x006B595A, 0x006B5968, 0x006B5987): an entry of several lines in a set
+    /// with no project gets no bag, so no line plays and neither the bag's `rand` nor the probability's roll is drawn;
+    /// an entry of one line (0x006B58C6) asks no bag and plays.
     #[test]
     fn add_sound_set_entries_0x005b8970_no_project_plays_no_line_of_several_and_draws_nothing() {
         let (mut bags, mut r) = (SoundSetBags::default(), Randoms::default());
@@ -538,7 +543,8 @@ mod tests {
         drain_expecting(&mut bags, &mut r, "ss_x", 1, &[4, 4, 5, 6, 3]);
     }
 
-    /// 0x005B8A2C / 0x005B8A63: every line equal to the entry's last played is left out of the refill, each of its copies.
+    /// 0x005B8A2C / 0x005B8A63: every line equal to the entry's last played is left out of the refill, each of its
+    /// copies.
     #[test]
     fn add_sound_set_entries_0x005b8970_leaves_out_every_copy_of_the_last_played() {
         let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
@@ -558,13 +564,14 @@ mod tests {
         let mut model = r;
         let first = [5, 6][model.crt_rand() as usize % 2];
         drain_expecting(&mut bags, &mut r, "ss_x", 1, &[5, 6]);
-        // The last played is the second line drawn, the one not drawn first; the refill leaves it out and keeps the rest.
+        // The last played is the second line drawn, the one not drawn first; the refill leaves it out and keeps the
+        // rest.
         bags.add_sound_set_entries("ss_x", 1, &[NO_LAST_PLAYED, 5, 6]);
         drain_expecting(&mut bags, &mut r, "ss_x", 1, &[NO_LAST_PLAYED, first]);
     }
 
-    /// 0x005B89AF / 0x005B89C9: the bag made and the last played compared are the (set, entry)'s own: a line last played
-    /// on one is kept in another's bag, and a bag made for one leaves the others' as they are.
+    /// 0x005B89AF / 0x005B89C9: the bag made and the last played compared are the (set, entry)'s own: a line last
+    /// played on one is kept in another's bag, and a bag made for one leaves the others' as they are.
     #[test]
     fn add_sound_set_entries_0x005b8970_is_per_set_and_entry() {
         let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
@@ -578,8 +585,8 @@ mod tests {
         drain_expecting(&mut bags, &mut r, "ss_b", 2, &[9]);
     }
 
-    /// `WStringMap::Find` 0x005B8060 (0x005B809E): a key the map holds gives that key's own value, matched exactly, so a
-    /// set whose name is a prefix of another's, or differs only in case, finds nothing of the other's.
+    /// `WStringMap::Find` 0x005B8060 (0x005B809E): a key the map holds gives that key's own value, matched exactly, so
+    /// a set whose name is a prefix of another's, or differs only in case, finds nothing of the other's.
     #[test]
     fn w_string_map_find_0x005b8060_a_held_key_gives_its_own_value() {
         let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
@@ -726,7 +733,8 @@ mod tests {
 
     /// 0x005B8316 (`CContentBank::~CContentBank` 0x005BE080): the project destroyed takes its entries' bags (+0x24,
     /// 0x005BE0C5) and their last played lines (+0x38, 0x005BE0D6): loaded again, its entry has no bag, and its first
-    /// refill leaves out only lines of `NO_LAST_PLAYED`, the line played before the unload kept. Another project's are whole.
+    /// refill leaves out only lines of `NO_LAST_PLAYED`, the line played before the unload kept. Another project's are
+    /// whole.
     #[test]
     fn unload_project_0x005b8630_the_project_takes_its_bags_and_last_played_lines() {
         let (mut bags, mut r) = (SoundSetBags::default(), Randoms::default());
@@ -815,8 +823,8 @@ mod tests {
         assert!(bags.unload_project("ss_b"));
     }
 
-    /// 0x005B96C2 / 0x005B96E0 / 0x005B96FF: a project not held whose file loads is kept in the map and the call answers
-    /// true; it is held once (`SOLE_HOLDER`, 0x005BE066), so its entries get bags and one unload lets it go.
+    /// 0x005B96C2 / 0x005B96E0 / 0x005B96FF: a project not held whose file loads is kept in the map and the call
+    /// answers true; it is held once (`SOLE_HOLDER`, 0x005BE066), so its entries get bags and one unload lets it go.
     #[test]
     fn load_project_0x005ba220_a_project_whose_file_loads_is_kept_with_one_holder() {
         let (mut bags, mut r) = (SoundSetBags::default(), Randoms::default());
@@ -937,8 +945,8 @@ mod tests {
         }
     }
 
-    /// `ForScript_PlaySoundSet` 0x006B5740: a probability that is NaN (0x006B5A74, `TEST AH,5 / JP`) returns before the roll
-    /// is drawn, so the shared generator stays where it was.
+    /// `ForScript_PlaySoundSet` 0x006B5740: a probability that is NaN (0x006B5A74, `TEST AH,5 / JP`) returns before the
+    /// roll is drawn, so the shared generator stays where it was.
     #[test]
     fn for_script_play_sound_set_0x006b5740_a_nan_probability_draws_no_roll() {
         let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
@@ -974,8 +982,8 @@ mod tests {
     }
 
     /// `ForScript_PlaySoundSet` 0x006B5740's gate, a row each (entry, the caller's force, the voice playing, the set):
-    /// - 0x006B5774 / 0x006B578C: entry 18 is forced whatever the caller's force, so the voice playing does not stop it;
-    ///   any other keeps the caller's;
+    /// - 0x006B5774 / 0x006B578C: entry 18 is forced whatever the caller's force, so the voice playing does not stop
+    ///   it; any other keeps the caller's;
     /// - 0x006B579F..0x006B57B6: an unforced line stops while the creature's voice plays; a forced one goes on;
     /// - 0x006B57BC: a creature with no set stops, forced or not.
     #[test]
@@ -1172,7 +1180,8 @@ mod tests {
     }
 
     /// 0x006B5AB3..0x006B5AC4: `PlaySoundSetVoice` is handed the force byte as 0x006B578C left it, so entry 18's line
-    /// stops the creature's voice though the caller forced nothing; another entry's stops it only on the caller's force.
+    /// stops the creature's voice though the caller forced nothing; another entry's stops it only on the caller's
+    /// force.
     #[test]
     fn for_script_play_sound_set_0x006b5740_hands_the_voice_the_adjusted_force() {
         let stops = |entry: i32, force: bool| {
@@ -1257,8 +1266,8 @@ mod tests {
         assert_eq!(*asked.borrow(), ["ss_x/VO/12_f"]);
     }
 
-    /// 0x0069FED3 asks `BuildVoiceOverName` (0x007F2B70) for both names (the event path's string at 0x0069FEC7, the line
-    /// name's at 0x0069FEC2): the voice's event is the event path, bank and all, not the bare line name.
+    /// 0x0069FED3 asks `BuildVoiceOverName` (0x007F2B70) for both names (the event path's string at 0x0069FEC7, the
+    /// line name's at 0x0069FEC2): the voice's event is the event path, bank and all, not the bare line name.
     #[test]
     fn play_sound_set_voice_0x0069fe50_plays_the_event_path_not_the_line_name() {
         let v = play_sound_set_voice("ss_x", 12, false, true, |_| true, "");

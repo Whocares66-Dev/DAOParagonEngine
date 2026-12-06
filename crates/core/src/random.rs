@@ -7,7 +7,8 @@
 //! ([`Randoms::from_entropy`]).
 //!
 //! A test that needs a fixed stream takes [`Randoms::default`], the exe's state at its first instant: `RandomFloat`'s
-//! launch state (the exe's too, every launch) and `Random`'s fixed initial words, which the exe overwrites with entropy.
+//! launch state (the exe's too, every launch) and `Random`'s fixed initial words, which the exe overwrites with
+//! entropy.
 
 /// A 15-bit draw's scale to [0, 1]: the double at 0x00AF7EB0, which holds 1/32767 as a float, widened (a little under
 /// the double 1/32767). `RandomUnitFloat` (`FMUL` at 0x0053DF14), `RandomFloat` (0x0064EB4C), the look-at's own stream
@@ -40,9 +41,11 @@ const LCG_INCREMENT: u32 = 0x0026_9EC3;
 const LCG_SHIFT: u32 = 16;
 /// The mask of the drawn bits (`AND EAX, 0x7fff` at 0x00A62B05 in `MovementPath::RandomWaitMs` 0x00A62AE0).
 const LCG_MASK: u32 = 0x7FFF;
-/// The wait's lower bound in ms (`s_randomWaitMinMs` 0x00C1CEC4, read at 0x00A62AE5 in `MovementPath::RandomWaitMs` 0x00A62AE0), data of 200.
+/// The wait's lower bound in ms (`s_randomWaitMinMs` 0x00C1CEC4, read at 0x00A62AE5 in `MovementPath::RandomWaitMs`
+/// 0x00A62AE0), data of 200.
 const WAIT_MIN_MS: u32 = 200;
-/// The wait's upper bound in ms (`s_randomWaitMaxMs` 0x00C1CEC8, read at 0x00A62AFC in `MovementPath::RandomWaitMs` 0x00A62AE0), data of 400.
+/// The wait's upper bound in ms (`s_randomWaitMaxMs` 0x00C1CEC8, read at 0x00A62AFC in `MovementPath::RandomWaitMs`
+/// 0x00A62AE0), data of 400.
 const WAIT_MAX_MS: u32 = 400;
 
 /// The streams, one resource of the Bevy world under [`World`](crate::world::World) (#532): the rules reach it through
@@ -60,27 +63,29 @@ pub struct Randoms {
     /// - `CClientExoApp::Initialize` (0x005DB7F0): the clock, once at start-up ([`Randoms::from_entropy`]);
     /// - `GUI::GUIMap::StampBrush` (0x0072F040): the bits of the stamp's `x * 10 + y`, before its one draw, for every
     ///   explored cell the map's mask is stamped with (`crate::gui::panels::fog::stamp_angle`);
-    /// - `CutsceneShake_MakeNoise` (0x00A3C530, a type 0 noise) and `CutsceneShake_MakeOctaveNoise` (0x00A3C1E0, types 1
-    ///   and 2: the shake's seed, then each octave's own drawn seed), as a shake action is made
+    /// - `CutsceneShake_MakeNoise` (0x00A3C530, a type 0 noise) and `CutsceneShake_MakeOctaveNoise` (0x00A3C1E0, types
+    ///   1 and 2: the shake's seed, then each octave's own drawn seed), as a shake action is made
     ///   (`crate::conversation::cutscene::shake::noise`);
-    /// - `GraphicsStructures::SpeedTreeInstance::SpeedTreeInstance` (0x00531D00) and `EC::CExteriorChunk::BuildTreeForests`
-    ///   (0x005CBDE0), as the trees are made: not here, the trees being the host's baked drawing with no rule of theirs.
+    /// - `GraphicsStructures::SpeedTreeInstance::SpeedTreeInstance` (0x00531D00) and
+    ///   `EC::CExteriorChunk::BuildTreeForests` (0x005CBDE0), as the trees are made: not here, the trees being the
+    ///   host's baked drawing with no rule of theirs.
     crt: u32,
     /// The stream at 0x00C31994 that `RandomBelow` (0x0053DF70) and `RandomUnitFloat` (0x0053DEF0) draw: the same MSVC
-    /// generator, never seeded (0 at launch), and shared with the particle's birth (0x0053F980). The look-at's glance roll and its
-    /// look-away speed draw it (0x006CAD80).
+    /// generator, never seeded (0 at launch), and shared with the particle's birth (0x0053F980). The look-at's glance
+    /// roll and its look-away speed draw it (0x006CAD80).
     shared: u32,
-    /// The look-at's own: the function-local `s_randomSeed` of `LookAt::Update` (0x00C35780, read and written only at 0x006CB1C3
-    /// and 0x006CB1D6), 0 at launch, drawn for the turn-speed multiplier on gaining a target.
+    /// The look-at's own: the function-local `s_randomSeed` of `LookAt::Update` (0x00C35780, read and written only at
+    /// 0x006CB1C3 and 0x006CB1D6), 0 at launch, drawn for the turn-speed multiplier on gaining a target.
     look_at: u32,
-    /// `g_randomSymmetricSeed` (0x00C36C10, 0 at launch): the same generator, drawn by `RandomSymmetric` (0x0073D540: the jump's
-    /// landing angle, `JumpToObject` 0x007A3C80) and by the walk grid's fan search (0x0073DF70).
+    /// `g_randomSymmetricSeed` (0x00C36C10, 0 at launch): the same generator, drawn by `RandomSymmetric` (0x0073D540:
+    /// the jump's landing angle, `JumpToObject` 0x007A3C80) and by the walk grid's fan search (0x0073DF70).
     symmetric: u32,
-    /// `RandomWaitMs::s_seed` (0x00C4C364, 0 at launch; nothing else writes it): the same generator, drawn by the in-the-way wait.
+    /// `RandomWaitMs::s_seed` (0x00C4C364, 0 at launch; nothing else writes it): the same generator, drawn by the
+    /// in-the-way wait.
     wait: u32,
-    /// `ChooseAwayGoal::s_randomSeed` (0x00C389D8, read and written only by `CSSubActionHandler::ChooseAwayGoal` 0x007A5450 at
-    /// 0x007A54CE..0x007A54DE and 0x007A5623..0x007A5633): the same generator, drawn for the away goal's spin and jitter. Taken
-    /// as 0 at launch, as the other function-local seeds are.
+    /// `ChooseAwayGoal::s_randomSeed` (0x00C389D8, read and written only by `CSSubActionHandler::ChooseAwayGoal`
+    /// 0x007A5450 at 0x007A54CE..0x007A54DE and 0x007A5623..0x007A5633): the same generator, drawn for the away goal's
+    /// spin and jitter. Taken as 0 at launch, as the other function-local seeds are.
     away_goal: u32,
 }
 
@@ -145,8 +150,8 @@ impl Randoms {
         (self.crt >> 16) & 0x7FFF
     }
 
-    /// `RandomBelow(n)` (0x0053DF70): the shared stream's next 15 bits modulo `n` (a roll of 100 for the look-at's glance). `n` of
-    /// 0 is a divide fault in the exe; here 0, with no draw.
+    /// `RandomBelow(n)` (0x0053DF70): the shared stream's next 15 bits modulo `n` (a roll of 100 for the look-at's
+    /// glance). `n` of 0 is a divide fault in the exe; here 0, with no draw.
     pub fn random_below(&mut self, n: u32) -> u32 {
         if n == 0 {
             return 0;
@@ -169,10 +174,11 @@ impl Randoms {
         (f64::from((self.look_at >> 16) & 0x7FFF) * UNIT_SCALE) as f32
     }
 
-    /// `RandomSymmetric(n)` (0x0073D540): the next 15 bits of the stream at 0x00C36C10 modulo 2n, less n, so from -n to n - 1
-    /// for a positive n. The divisor is `n + n` wrapped (`LEA` at 0x0073D563) and the division signed (`IDIV` at 0x0073D566),
-    /// so the remainder keeps the draw's sign and a negative n gives `draw % -2n - n`, from -n up; the `SUB` at 0x0073D56B
-    /// wraps. A divisor of 0 (n of 0 or `i32::MIN`) is a divide fault in the exe; here 0, with no draw.
+    /// `RandomSymmetric(n)` (0x0073D540): the next 15 bits of the stream at 0x00C36C10 modulo 2n, less n, so from -n to
+    /// n - 1 for a positive n. The divisor is `n + n` wrapped (`LEA` at 0x0073D563) and the division signed (`IDIV` at
+    /// 0x0073D566), so the remainder keeps the draw's sign and a negative n gives `draw % -2n - n`, from -n up; the
+    /// `SUB` at 0x0073D56B wraps. A divisor of 0 (n of 0 or `i32::MIN`) is a divide fault in the exe; here 0, with no
+    /// draw.
     pub fn symmetric(&mut self, n: i32) -> i32 {
         let divisor = n.wrapping_mul(2);
         if divisor == 0 {
@@ -183,8 +189,8 @@ impl Randoms {
         draw.wrapping_rem(divisor).wrapping_sub(n)
     }
 
-    /// The next 15 bits of the stream at 0x00C36C10 (`RandomSymmetric`'s, 0x0073D540) modulo `n`, as `CCArea::FanSearch` draws
-    /// its jitter inline (0x0073E0AD to 0x0073E0EA). `n` of 0 answers 0 with no draw.
+    /// The next 15 bits of the stream at 0x00C36C10 (`RandomSymmetric`'s, 0x0073D540) modulo `n`, as
+    /// `CCArea::FanSearch` draws its jitter inline (0x0073E0AD to 0x0073E0EA). `n` of 0 answers 0 with no draw.
     pub fn symmetric_stream_below(&mut self, n: u32) -> u32 {
         if n == 0 {
             return 0;
@@ -193,16 +199,16 @@ impl Randoms {
         ((self.symmetric >> LCG_SHIFT) & LCG_MASK) % n
     }
 
-    /// `MovementPath::RandomWaitMs` (0x00A62AE0): the next 15 bits of its own stream modulo the span of the wait's bounds, plus the
-    /// lower. The bounds (`s_randomWaitMinMs` 0x00C1CEC4 = 200, `s_randomWaitMaxMs` 0x00C1CEC8 = 400, initialised data nothing
-    /// writes) give 200 to 399 ms.
+    /// `MovementPath::RandomWaitMs` (0x00A62AE0): the next 15 bits of its own stream modulo the span of the wait's
+    /// bounds, plus the lower. The bounds (`s_randomWaitMinMs` 0x00C1CEC4 = 200, `s_randomWaitMaxMs` 0x00C1CEC8 = 400,
+    /// initialised data nothing writes) give 200 to 399 ms.
     pub fn random_wait_ms(&mut self) -> i32 {
         self.wait = self.wait.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT); // 0x00A62AEB, 0x00A62AF1
         (((self.wait >> LCG_SHIFT) & LCG_MASK) % (WAIT_MAX_MS - WAIT_MIN_MS) + WAIT_MIN_MS) as i32
     }
 
-    /// `CSSubActionHandler::ChooseAwayGoal`'s draw (0x007A5450, inline at 0x007A54CE and 0x007A5623): the next 15 bits of its
-    /// own stream ([`Self::away_goal`]'s) modulo `n`. `n` of 0 answers 0 with no draw.
+    /// `CSSubActionHandler::ChooseAwayGoal`'s draw (0x007A5450, inline at 0x007A54CE and 0x007A5623): the next 15 bits
+    /// of its own stream ([`Self::away_goal`]'s) modulo `n`. `n` of 0 answers 0 with no draw.
     pub fn away_goal_below(&mut self, n: u32) -> u32 {
         if n == 0 {
             return 0;
@@ -232,9 +238,9 @@ impl Randoms {
         self.words.iter().fold(0, |x, w| x ^ w)
     }
 
-    /// `Random(n)` (0x0064EAB0): n = 0 answers 0 with no draw, else the next value modulo n. The exe's `DIV` is unsigned
-    /// (0x0064EAEA), so a negative n divides by 2^32 - |n|, and the remainder is then negated (0x0064EAF2): the draw is
-    /// made and the answer is minus a remainder.
+    /// `Random(n)` (0x0064EAB0): n = 0 answers 0 with no draw, else the next value modulo n. The exe's `DIV` is
+    /// unsigned (0x0064EAEA), so a negative n divides by 2^32 - |n|, and the remainder is then negated (0x0064EAF2):
+    /// the draw is made and the answer is minus a remainder.
     pub fn below(&mut self, n: i32) -> i32 {
         if n == 0 {
             return 0;
@@ -265,8 +271,8 @@ fn the_inline_draw_is_the_symmetric_streams() {
 
 #[cfg(test)]
 mod tests {
-    /// `RandomSymmetric` (0x0073D540) draws from -n to n - 1 on the generator the CRT's `rand` is: from launch state 0 its first draw
-    /// is the known 38 of `srand(0)`.
+    /// `RandomSymmetric` (0x0073D540) draws from -n to n - 1 on the generator the CRT's `rand` is: from launch state 0
+    /// its first draw is the known 38 of `srand(0)`.
     #[test]
     fn the_symmetric_draw_stays_within_its_bound_and_follows_the_crt_stream() {
         let mut r = Randoms::default();
@@ -274,8 +280,9 @@ mod tests {
         assert!((0..1000).all(|_| (-360..360).contains(&r.symmetric(360))));
     }
 
-    /// `RandomSymmetric` (0x0073D540, 0x0073D549 to 0x0073D554) steps the stream at 0x00C36C10 once per call, whatever n is,
-    /// and the step persists: the stream it leaves is the one the next draw of the same stream (FanSearch's) takes up.
+    /// `RandomSymmetric` (0x0073D540, 0x0073D549 to 0x0073D554) steps the stream at 0x00C36C10 once per call, whatever
+    /// n is, and the step persists: the stream it leaves is the one the next draw of the same stream (FanSearch's)
+    /// takes up.
     #[test]
     fn each_symmetric_draw_steps_the_shared_stream_once_for_any_n() {
         for n in [360, 1, -5, 0x4000_0000, i32::MAX] {
@@ -290,8 +297,8 @@ mod tests {
         }
     }
 
-    /// The draw is bits 16 to 30 of `seed * 0x343FD + 0x269EC3` (0x0073D549 to 0x0073D55C): with 2n of 32768 the modulus
-    /// leaves the draw whole, so the answer is the draw less n, step after step from launch state 0.
+    /// The draw is bits 16 to 30 of `seed * 0x343FD + 0x269EC3` (0x0073D549 to 0x0073D55C): with 2n of 32768 the
+    /// modulus leaves the draw whole, so the answer is the draw less n, step after step from launch state 0.
     #[test]
     fn the_symmetric_draw_is_the_generators_fifteen_bits() {
         let mut r = Randoms::default();
@@ -320,8 +327,8 @@ mod tests {
         );
     }
 
-    /// A negative n divides signed by a negative 2n (IDIV at 0x0073D566): the draw is never negative, so the remainder is
-    /// the draw modulo |2n|, and less n the answer is from |n| to 3|n| - 1.
+    /// A negative n divides signed by a negative 2n (IDIV at 0x0073D566): the draw is never negative, so the remainder
+    /// is the draw modulo |2n|, and less n the answer is from |n| to 3|n| - 1.
     #[test]
     fn a_negative_n_answers_the_draw_modulo_minus_two_n_less_n() {
         let mut r = Randoms::default();
@@ -332,7 +339,8 @@ mod tests {
     }
 
     /// The doubling wraps (LEA at 0x0073D563) and so does the subtraction (SUB at 0x0073D56B): n of 0x40000000 divides
-    /// by i32::MIN, which leaves the draw whole; n of i32::MAX divides by -2, and the remainder less i32::MAX stays in range.
+    /// by i32::MIN, which leaves the draw whole; n of i32::MAX divides by -2, and the remainder less i32::MAX stays in
+    /// range.
     #[test]
     fn the_doubling_and_the_subtraction_wrap() {
         let mut r = Randoms::default();
@@ -355,8 +363,8 @@ mod tests {
 
     use super::*;
 
-    /// When the game is launched, RandomFloat's state shall be 0, so a launch's first RandomFloat is the draw 38 (bits 16
-    /// to 30 of 0 * 0x343FD + 0x269EC3) times the scale, and every launch's sequence is the same. [0x00C349AC is
+    /// When the game is launched, RandomFloat's state shall be 0, so a launch's first RandomFloat is the draw 38 (bits
+    /// 16 to 30 of 0 * 0x343FD + 0x269EC3) times the scale, and every launch's sequence is the same. [0x00C349AC is
     /// zero-filled at load; `MOV EAX, [0x00C349AC]; IMUL EAX, EAX, 0x343FD; ADD EAX, 0x269EC3` at 0x0064EB21]
     #[test]
     fn random_float_begins_as_the_exes_launch_does_and_stays_in_range() {
@@ -367,9 +375,9 @@ mod tests {
         }
     }
 
-    /// `RandomFloat` (0x0064EB20) steps its state at 0x00C349AC by `state * 0x343FD + 0x269EC3`, wrapping (0x0064EB21 to
-    /// 0x0064EB31), from [`FLOAT_LAUNCH`], and each number is the new state's bits 16 to 30 times the double at 0x00AF7EB0,
-    /// rounded to a float (0x0064EB36 to 0x0064EB52): call after call, the exe's sequence exactly.
+    /// `RandomFloat` (0x0064EB20) steps its state at 0x00C349AC by `state * 0x343FD + 0x269EC3`, wrapping (0x0064EB21
+    /// to 0x0064EB31), from [`FLOAT_LAUNCH`], and each number is the new state's bits 16 to 30 times the double at
+    /// 0x00AF7EB0, rounded to a float (0x0064EB36 to 0x0064EB52): call after call, the exe's sequence exactly.
     #[test]
     fn random_float_0x0064eb20_steps_its_state_and_scales_bits_16_to_30() {
         let mut r = Randoms::default();
@@ -400,8 +408,8 @@ mod tests {
         assert!(low && high, "both ends reached");
     }
 
-    /// `RandomFloat`'s state is its own (0x00C349AC, read and written only by 0x0064EB20): drawing every other stream leaves
-    /// its sequence where it was, and drawing it leaves theirs.
+    /// `RandomFloat`'s state is its own (0x00C349AC, read and written only by 0x0064EB20): drawing every other stream
+    /// leaves its sequence where it was, and drawing it leaves theirs.
     #[test]
     fn random_float_0x0064eb20_shares_no_stream() {
         let mut busy = Randoms::default();
@@ -427,8 +435,8 @@ mod tests {
         assert_eq!(drawn.symmetric(16384), fresh.symmetric(16384));
     }
 
-    /// A load goes on from where the stream stood, not from a fixed seed: a state handed on carries the sequence (the exe
-    /// reseeds neither stream), where a fresh default repeats it from the start.
+    /// A load goes on from where the stream stood, not from a fixed seed: a state handed on carries the sequence (the
+    /// exe reseeds neither stream), where a fresh default repeats it from the start.
     #[test]
     fn a_carried_stream_goes_on_and_a_fresh_one_repeats() {
         let mut run = Randoms::default();
@@ -439,8 +447,8 @@ mod tests {
         assert_ne!(Randoms::default().unit(), carried_next);
     }
 
-    /// The C runtime's `rand` is its own stream, the classic LCG from seed 1: its first draws are the textbook ones, and
-    /// moving it leaves `RandomFloat` and `Random` where they were.
+    /// The C runtime's `rand` is its own stream, the classic LCG from seed 1: its first draws are the textbook ones,
+    /// and moving it leaves `RandomFloat` and `Random` where they were.
     #[test]
     fn the_crt_rand_is_a_stream_of_its_own() {
         let mut r = Randoms::default();
@@ -450,8 +458,9 @@ mod tests {
         assert_eq!((r.unit(), r.next_word()), (untouched.unit(), untouched.next_word()));
     }
 
-    /// `srand` (0x008E6A81) writes the seed over the C runtime's state and nothing else: the next draw is the seed's first
-    /// (`srand(0)` gives 38, `srand(1)` 41), whatever was drawn before, and the other streams are where they were.
+    /// `srand` (0x008E6A81) writes the seed over the C runtime's state and nothing else: the next draw is the seed's
+    /// first (`srand(0)` gives 38, `srand(1)` 41), whatever was drawn before, and the other streams are where they
+    /// were.
     #[test]
     fn srand_0x008e6a81_restarts_the_crt_stream_from_its_seed_alone() {
         let mut r = Randoms::default();
@@ -477,8 +486,8 @@ mod tests {
         );
     }
 
-    /// The shared stream and the look-at's own are two generators from 0: the first draws are the textbook ones (41, 18467) of
-    /// the MSVC LCG, each stream moves alone, and a unit is that draw times the double at 0x00AF7EB0.
+    /// The shared stream and the look-at's own are two generators from 0: the first draws are the textbook ones
+    /// (41, 18467) of the MSVC LCG, each stream moves alone, and a unit is that draw times the double at 0x00AF7EB0.
     #[test]
     fn the_shared_and_look_at_streams_are_their_own() {
         let mut r = Randoms::default();
@@ -491,9 +500,10 @@ mod tests {
         assert_eq!(fresh.random_below(0), 0);
     }
 
-    /// `RandomUnitFloat` (0x0053DEF0) steps the shared state at 0x00C31994 once a call, `state * 0x343FD + 0x269EC3` wrapping
-    /// (0x0053DEF6 to 0x0053DF01), from 0 at launch, and each number is the new state's bits 16 to 30 (0x0053DF06,
-    /// 0x0053DF09) times the double at 0x00AF7EB0, rounded to a float (0x0053DF1A): call after call, the exe's sequence.
+    /// `RandomUnitFloat` (0x0053DEF0) steps the shared state at 0x00C31994 once a call, `state * 0x343FD + 0x269EC3`
+    /// wrapping (0x0053DEF6 to 0x0053DF01), from 0 at launch, and each number is the new state's bits 16 to 30
+    /// (0x0053DF06, 0x0053DF09) times the double at 0x00AF7EB0, rounded to a float (0x0053DF1A): call after call, the
+    /// exe's sequence.
     #[test]
     fn random_unit_float_0x0053def0_steps_the_shared_state_and_scales_bits_16_to_30() {
         let mut r = Randoms::default();
@@ -505,8 +515,8 @@ mod tests {
         }
     }
 
-    /// `RandomUnitFloat` and `RandomBelow` (0x0053DF70) draw one stream (0x00C31994): from launch the first two draws are 38
-    /// and 7719 whichever function takes each, and the interleaved sequence is the single stream's.
+    /// `RandomUnitFloat` and `RandomBelow` (0x0053DF70) draw one stream (0x00C31994): from launch the first two draws
+    /// are 38 and 7719 whichever function takes each, and the interleaved sequence is the single stream's.
     #[test]
     fn random_unit_float_0x0053def0_shares_its_stream_with_random_below() {
         let mut r = Randoms::default();
@@ -528,9 +538,9 @@ mod tests {
         }
     }
 
-    /// `RandomBelow(n)` (0x0053DF70) steps the shared state at 0x00C31994 once a call, `state * 0x343FD + 0x269EC3` wrapping
-    /// (0x0053DF75 to 0x0053DF80), from 0 at launch, and answers the new state's bits 16 to 30 modulo n, unsigned (`DIV` at
-    /// 0x0053DF8F): call after call, the exe's sequence, whatever n each call is given.
+    /// `RandomBelow(n)` (0x0053DF70) steps the shared state at 0x00C31994 once a call, `state * 0x343FD + 0x269EC3`
+    /// wrapping (0x0053DF75 to 0x0053DF80), from 0 at launch, and answers the new state's bits 16 to 30 modulo n,
+    /// unsigned (`DIV` at 0x0053DF8F): call after call, the exe's sequence, whatever n each call is given.
     #[test]
     fn random_below_0x0053df70_steps_the_shared_state_and_takes_bits_16_to_30_modulo_n() {
         let mut r = Randoms::default();
@@ -543,8 +553,8 @@ mod tests {
         }
     }
 
-    /// The answer is always below n; for n above 32767 it is the 15-bit draw itself (38, then 7719, from launch); n of 1
-    /// answers 0 but still steps the stream.
+    /// The answer is always below n; for n above 32767 it is the 15-bit draw itself (38, then 7719, from launch); n of
+    /// 1 answers 0 but still steps the stream.
     #[test]
     fn random_below_0x0053df70_is_below_n_and_the_draw_itself_past_15_bits() {
         let mut r = Randoms::default();
@@ -588,8 +598,9 @@ mod tests {
         }
     }
 
-    /// The number runs from 0 (a draw of 0) to 32767 times the double at 0x00AF7EB0 (a draw of 0x7FFF): that product is a
-    /// little under 1, but the float store (0x0053DF1A) rounds it to 1, so both 0 and 1 are reached and nothing past them.
+    /// The number runs from 0 (a draw of 0) to 32767 times the double at 0x00AF7EB0 (a draw of 0x7FFF): that product is
+    /// a little under 1, but the float store (0x0053DF1A) rounds it to 1, so both 0 and 1 are reached and nothing past
+    /// them.
     #[test]
     fn random_unit_float_0x0053def0_runs_from_zero_to_one_inclusive() {
         let top = (32767.0 * UNIT_SCALE) as f32;
@@ -628,9 +639,9 @@ mod tests {
         (((z << q) ^ z) >> (k - s)) ^ ((z & (0xFFFF_FFFF << (32 - k))) << s)
     }
 
-    /// Each word steps on its own component, as the constructor (0x004E7510) sets the degrees 31/29/28/25, the left shifts
-    /// 6/2/13/3 and the shifts 20/12/7/15: from the launch words the four words step to 0x12D8C633, 0x248EDB6D, 0x99997AAB
-    /// and 0x7CFE724D, and the first value is their XOR.
+    /// Each word steps on its own component, as the constructor (0x004E7510) sets the degrees 31/29/28/25, the left
+    /// shifts 6/2/13/3 and the shifts 20/12/7/15: from the launch words the four words step to 0x12D8C633, 0x248EDB6D,
+    /// 0x99997AAB and 0x7CFE724D, and the first value is their XOR.
     #[test]
     fn each_word_steps_by_its_own_component() {
         assert_eq!(COMPONENTS, [(31, 6, 20), (29, 2, 12), (28, 13, 7), (25, 3, 15)]);
@@ -654,8 +665,8 @@ mod tests {
         assert_ne!(first, WORDS_LAUNCH.iter().fold(0, |x, w| x ^ w));
     }
 
-    /// A word's next value comes from that word alone: over many calls the stream is the XOR of four streams each stepped
-    /// apart from the others.
+    /// A word's next value comes from that word alone: over many calls the stream is the XOR of four streams each
+    /// stepped apart from the others.
     #[test]
     fn the_words_step_apart_from_one_another() {
         let mut r = Randoms::default();
@@ -668,8 +679,8 @@ mod tests {
         }
     }
 
-    /// The new words are written back (0x004E7088, 0x004E70A4, 0x004E70BF, 0x004E70D4): the next call goes on from them,
-    /// so it gives the sequence's second value, and two generators in the same state give the same sequence.
+    /// The new words are written back (0x004E7088, 0x004E70A4, 0x004E70BF, 0x004E70D4): the next call goes on from
+    /// them, so it gives the sequence's second value, and two generators in the same state give the same sequence.
     #[test]
     fn the_state_carries_to_the_next_call() {
         let mut r = Randoms::default();
@@ -759,8 +770,8 @@ mod tests {
         assert_ne!(drawn, first);
     }
 
-    /// Seed sets the parameters Next steps by, the mask all ones << (32 - k) and the right shift k - s: the stream after
-    /// seeding goes on by them, draw after draw.
+    /// Seed sets the parameters Next steps by, the mask all ones << (32 - k) and the right shift k - s: the stream
+    /// after seeding goes on by them, draw after draw.
     #[test]
     fn the_stream_after_seeding_steps_by_the_seeded_masks_and_shifts() {
         let seeds = [0x0BAD_F00D, 0xCAFE_BABE, 0x0F0F_0F0F, 0xFEDC_BA98];
@@ -837,8 +848,9 @@ mod tests {
         }
     }
 
-    /// `MovementPath::RandomWaitMs` (0x00A62AE0, 0x00A62AEB to 0x00A62AF6): each wait steps its own seed (0x00C4C364) once by the
-    /// MSVC generator from 0, and the step persists into the next call: from launch the draws are the CRT's 38, 7719, 21238, 2437.
+    /// `MovementPath::RandomWaitMs` (0x00A62AE0, 0x00A62AEB to 0x00A62AF6): each wait steps its own seed (0x00C4C364)
+    /// once by the MSVC generator from 0, and the step persists into the next call: from launch the draws are the CRT's
+    /// 38, 7719, 21238, 2437.
     #[test]
     fn random_wait_ms_steps_its_own_seed_once_per_call() {
         let mut r = Randoms::default();
@@ -863,8 +875,8 @@ mod tests {
         }
     }
 
-    /// 0x00A62B0A to 0x00A62B13: the draw modulo the bounds' span (`s_randomWaitMaxMs` - `s_randomWaitMinMs`, 400 - 200), plus
-    /// the lower: the first wait is 238 ms, and the waits cover 200 to 399 ms and nothing else.
+    /// 0x00A62B0A to 0x00A62B13: the draw modulo the bounds' span (`s_randomWaitMaxMs` - `s_randomWaitMinMs`, 400 -
+    /// 200), plus the lower: the first wait is 238 ms, and the waits cover 200 to 399 ms and nothing else.
     #[test]
     fn random_wait_ms_answers_the_draw_modulo_the_span_plus_the_lower_bound() {
         let mut r = Randoms::default();
@@ -878,8 +890,9 @@ mod tests {
         );
     }
 
-    /// The wait's stream (0x00C4C364) is not the shared one (0x00C31994) `RandomBelow` (0x0053DF70) draws: `ReactToCreatureInTheWay`
-    /// (0x007A3A20) rolls on the shared stream and then waits on its own, and neither draw moves the other's stream.
+    /// The wait's stream (0x00C4C364) is not the shared one (0x00C31994) `RandomBelow` (0x0053DF70) draws:
+    /// `ReactToCreatureInTheWay` (0x007A3A20) rolls on the shared stream and then waits on its own, and neither draw
+    /// moves the other's stream.
     #[test]
     fn random_wait_ms_and_random_below_keep_their_own_streams() {
         let mut r = Randoms::default();
@@ -901,8 +914,8 @@ mod tests {
         );
     }
 
-    /// `ChooseAwayGoal::s_randomSeed` (0x00C389D8): the MSVC generator on a seed of its own, from 0 its first draw the known 38,
-    /// modulo the bound; it moves neither the shared stream nor `Random`.
+    /// `ChooseAwayGoal::s_randomSeed` (0x00C389D8): the MSVC generator on a seed of its own, from 0 its first draw the
+    /// known 38, modulo the bound; it moves neither the shared stream nor `Random`.
     #[test]
     fn choose_away_goal_0x007a5450_draws_its_own_stream() {
         let mut r = Randoms::default();

@@ -77,16 +77,16 @@ const WEAPON_SLOTS: [i32; 3] = [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO];
 pub(crate) use crate::tables::bitm_base::ID as BITM_BASE;
 pub use crate::tables::materialtypes::ID as MATERIAL_TYPES;
 
-/// `GUIInventory::HandleMessage_ClearNewlyAcquiredFlagMessage` (0x00731B70): the item's NewlyAcquired off (0x00731BC3), and,
-/// where it is in one of the party inventory's two lists, the same of every item of that list with the same
+/// `GUIInventory::HandleMessage_ClearNewlyAcquiredFlagMessage` (0x00731B70): the item's NewlyAcquired off (0x00731BC3),
+/// and, where it is in one of the party inventory's two lists, the same of every item of that list with the same
 /// `StackingGroupID` (+0x600) as its own: the backpack's (the inventory's +0x8, 0x00731BF5) or the plot items' (+0x18,
-/// 0x00731C9D). The list an item is in is [`inventory::InventoryList::of`]'s, plot before copper (`Inventory::FindLocationFor`
-/// 0x0073F710). An item anywhere else (worn, in the money's location, elsewhere) is the only one cleared, and an id that is
-/// not an item's (`GetItemById` 0x005D5870) clears nothing.
+/// 0x00731C9D). The list an item is in is [`inventory::InventoryList::of`]'s, plot before copper
+/// (`Inventory::FindLocationFor` 0x0073F710). An item anywhere else (worn, in the money's location, elsewhere) is the
+/// only one cleared, and an id that is not an item's (`GetItemById` 0x005D5870) clears nothing.
 ///
-/// Left: the handled answer (AL = 1, 0x00731D41), which Paragon's caller gives itself; the `ItemIteratorHandle` (0x00731C07),
-/// the exe's way of walking a list; and the group's compare as 32 bits (0x00731C4D), the same as the f32's `==` for the
-/// whole numbers the groups are.
+/// Left: the handled answer (AL = 1, 0x00731D41), which Paragon's caller gives itself; the `ItemIteratorHandle`
+/// (0x00731C07), the exe's way of walking a list; and the group's compare as 32 bits (0x00731C4D), the same as the
+/// f32's `==` for the whole numbers the groups are.
 pub fn clear_newly_acquired(world: &mut World, item: u32) {
     use inventory::InventoryList;
     let Some(i) = world.item(item) else {
@@ -118,19 +118,19 @@ pub(crate) const EVENT_UNEQUIP: i32 = crate::scripting::event_types::unequip::KI
 /// no inventory events, no "Items received" alert, `Backpack::CanAdd` skipped, the `CanAdd` and `CanRemove` wrappers
 /// skipped, and the events delivered at once.
 pub(crate) const NO_EVENTS: u32 = 0x2;
-/// Bit 0 of the global item flags: `ItemLocation::Add` (0x00762240, the test at 0x0076231D on the flags' low byte) skips both
-/// merges, the occupant's and the iterator's, and places the item as its own entry.
+/// Bit 0 of the global item flags: `ItemLocation::Add` (0x00762240, the test at 0x0076231D on the flags' low byte)
+/// skips both merges, the occupant's and the iterator's, and places the item as its own entry.
 pub(crate) const NO_MERGE: u32 = 0x1;
 pub(crate) const NO_ALERT: u32 = 0x4;
 pub(crate) const NO_CAN_ADD: u32 = 0x10;
-/// Bit 3 of the global item flags, which `ItemLocation::AddItemTo` (0x00762B90) sets around its add (`g_inventoryFlags | 8`) and
-/// `ItemLocation::MoveItemToSlot` (0x00762C40) around its move (0x00762CA2); no rule ported reads it.
+/// Bit 3 of the global item flags, which `ItemLocation::AddItemTo` (0x00762B90) sets around its add (`g_inventoryFlags
+/// | 8`) and `ItemLocation::MoveItemToSlot` (0x00762C40) around its move (0x00762CA2); no rule ported reads it.
 pub(crate) const ADD_ITEM_TO: u32 = 0x8;
 
-/// `ItemLocation::AddItemTo` (0x00762B90): the item placed in `to`'s inventory with the global item flags |= 8 around the add
-/// ([`ADD_ITEM_TO`], read by no rule ported), so an item that can stack merges onto what is there. No `can_add` test of its own: the
-/// caller's flags say (0x10 skips it); what does not fit is placed. The store's close (0x007EC8B0) adds each item it took out so, under
-/// the flags 0x10 (its calls at 0x007ECD6D and 0x007ECE33).
+/// `ItemLocation::AddItemTo` (0x00762B90): the item placed in `to`'s inventory with the global item flags |= 8 around
+/// the add ([`ADD_ITEM_TO`], read by no rule ported), so an item that can stack merges onto what is there. No `can_add`
+/// test of its own: the caller's flags say (0x10 skips it); what does not fit is placed. The store's close (0x007EC8B0)
+/// adds each item it took out so, under the flags 0x10 (its calls at 0x007ECD6D and 0x007ECE33).
 pub(crate) fn add_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     crate::game::items::inventory::with_flags(game, ADD_ITEM_TO, |game| {
         crate::game::items::inventory::add_item(game, item, to)
@@ -144,8 +144,8 @@ pub(crate) const DELIVER_NOW: u32 = 0x400;
 /// 0x202 (DAOLib dev/ITEMS.md).
 pub(crate) const NO_AMMO: u32 = 0x200;
 
-/// Bit 7 of the global inventory flags, which `CCCreature::OnItemEquipped` (0x006C16E0) hands the EQUIP event as its int 1
-/// (0x006C194B); `OnItemUnequipped` (0x006C19F0) gives UNEQUIP no int 1. The inventory screen's equip sets it
+/// Bit 7 of the global inventory flags, which `CCCreature::OnItemEquipped` (0x006C16E0) hands the EQUIP event as its
+/// int 1 (0x006C194B); `OnItemUnequipped` (0x006C19F0) gives UNEQUIP no int 1. The inventory screen's equip sets it
 /// ([`equip_item_gui`]).
 pub(crate) const EQUIP_EVENT_FLAG: u32 = 0x80;
 /// Bit 5 of the global inventory flags, which `ItemPossessor::RaiseInventoryRemovedEvent` (0x00763240) hands the
@@ -158,7 +158,8 @@ pub(crate) const OPTION_BACKPACK: i32 = 0;
 pub(crate) const OPTION_EQUIPPED: i32 = 2;
 
 /// The on-hit property id of a template that has none: the default of the template load's read (`PUSH 0x30d40` at
-/// 0x00757626 in `CCItem::ReadFields` 0x007572D0) and the id it adds no property for (`CMP EBX, 0x30d40` at 0x00757657).
+/// 0x00757626 in `CCItem::ReadFields` 0x007572D0) and the id it adds no property for (`CMP EBX, 0x30d40` at
+/// 0x00757657).
 pub const NO_ON_HIT_PROPERTY: i32 = 200_000;
 
 /// An item template (`.uti`) as an item is made from it.
@@ -195,17 +196,18 @@ pub struct ItemTemplate {
     /// gives every template the reads' defaults, for which the load adds nothing.
     pub on_hit: (i32, i32),
     /// Its CraftingRecipeID: a recipe's row of crafting_recipes (the template load 0x007572D0 reads it at 0x0075760F
-    /// into the item's +0x670, the data tree's `RecipeID`; DAOLib dev/ITEMS.md, 806d525; 0 where the template has none).
+    /// into the item's +0x670, the data tree's `RecipeID`; DAOLib dev/ITEMS.md, 806d525; 0 where the template has
+    /// none).
     pub crafting_recipe: i32,
     /// Its InvSubgroup (the template load reads it into the item's +0x5BC, 0x007572D0 at 0x0075741A; the inventory
     /// and store lists' "sort by type" orders by it, 0x007F8410): 0 where the template has none.
     pub sub_group: i32,
 }
 
-/// One of a creature template's items: its `.uti`, its slot (the entry's GFF3 struct ID, an
-/// `INVENTORY_SLOT_*`; 255 in the backpack's list), its weapon set (SetNumber, -1 where absent),
-/// the entry's StackSize, Droppable, Stealable and Infinite, each over the item's own where the entry has it (none where
-/// it has not: `CCItem::ReadEntryFields` 0x00753710 reads each with the item's own value as the default).
+/// One of a creature template's items: its `.uti`, its slot (the entry's GFF3 struct ID, an `INVENTORY_SLOT_*`; 255 in
+/// the backpack's list), its weapon set (SetNumber, -1 where absent), the entry's StackSize, Droppable, Stealable and
+/// Infinite, each over the item's own where the entry has it (none where it has not: `CCItem::ReadEntryFields`
+/// 0x00753710 reads each with the item's own value as the default).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TemplateItem {
     pub resref: String,
@@ -249,14 +251,15 @@ pub struct ItemData {
     /// events, is never used up by a shot, is destroyed (not packed) where it is taken off, and is never saved.
     pub made: bool,
     /// The item's template could not be read, so its base item, variation and the rest of what the template gives are
-    /// unknown: an add-in's items without the player's plain copy of the add-in (they are enciphered). The engine has no such
-    /// item (an item is made from its template, and the save's item struct holds neither base item nor variation:
-    /// `CCItem::LoadFromStruct` 0x00758340 reads the struct over an item `CreateFromTemplate` made); this reader keeps it
-    /// in its slot or pack all the same, and a creature's looks leave it out (`creature::character::worn_items`).
+    /// unknown: an add-in's items without the player's plain copy of the add-in (they are enciphered). The engine has
+    /// no such item (an item is made from its template, and the save's item struct holds neither base item nor
+    /// variation: `CCItem::LoadFromStruct` 0x00758340 reads the struct over an item `CreateFromTemplate` made); this
+    /// reader keeps it in its slot or pack all the same, and a creature's looks leave it out
+    /// (`creature::character::worn_items`).
     pub no_template: bool,
     pub heraldry: i32,
-    /// The item's NewlyAcquired (+0x620): set when it is added to the party's inventory unless the global flags hold 0x40
-    /// (`CCParty` OnItemAdded 0x006313A0, DAOLib dev/ITEMS.md), cleared by the inventory screen
+    /// The item's NewlyAcquired (+0x620): set when it is added to the party's inventory unless the global flags hold
+    /// 0x40 (`CCParty` OnItemAdded 0x006313A0, DAOLib dev/ITEMS.md), cleared by the inventory screen
     /// (`GUIInventory::ClearNewlyAcquiredFlag` 0x00731B70). Not saved [I: no field of a save was found].
     pub newly_acquired: bool,
     /// What a store visit has done to it (item +0x5C0, `StoreFlag`): kept on the item, not per store, and not saved.
@@ -276,15 +279,17 @@ pub struct ItemData {
     /// OBJECT_INVALID for an empty one (the exe's -1); sized by the material's setter (runes.rs).
     pub runes: Vec<u32>,
     /// The creatures a use of the item (an item ability) holds a place for (+0x6EC): made at a use's pending step
-    /// (`CCItem::AddReservationIfAbsent` 0x007A83C0) and let go at its end (0x006AEC10 and the end handler 0x00746BA0), so that a
-    /// stack is not used by more creatures than it has items; not saved.
+    /// (`CCItem::AddReservationIfAbsent` 0x007A83C0) and let go at its end (0x006AEC10 and the end handler 0x00746BA0),
+    /// so that a stack is not used by more creatures than it has items; not saved.
     pub reservations: Vec<u32>,
-    /// The visual effects its properties put on it (effects/property_vfx.rs); saved as ItemPropertyVFXID (1018) and the current property (16233, 16234).
+    /// The visual effects its properties put on it (effects/property_vfx.rs); saved as ItemPropertyVFXID (1018) and the
+    /// current property (16233, 16234).
     pub property_vfx: PropertyVfx,
 }
 
-/// The item's property visuals as the engine keeps them (`CCItem` +0x6CC, +0x6D8, +0x6DC): the id of the visual effect each
-/// property put on its holder (parallel to the properties, -1 for none), and the one on-hit property whose visual is shown.
+/// The item's property visuals as the engine keeps them (`CCItem` +0x6CC, +0x6D8, +0x6DC): the id of the visual effect
+/// each property put on its holder (parallel to the properties, -1 for none), and the one on-hit property whose visual
+/// is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PropertyVfx {
     pub effects: Vec<i32>,
@@ -304,8 +309,8 @@ impl Default for PropertyVfx {
     }
 }
 
-/// An item's properties (ItemProperties, their powers and effect ids), the crafting recipe and the infinite flag: the lists
-/// of the engine's item object, kept so that a save written again holds them.
+/// An item's properties (ItemProperties, their powers and effect ids), the crafting recipe and the infinite flag: the
+/// lists of the engine's item object, kept so that a save written again holds them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemProps {
     pub properties: Vec<i32>,
@@ -313,25 +318,26 @@ pub struct ItemProps {
     pub property_effects: Vec<i32>,
     pub crafting_recipe: i32,
     pub infinite: bool,
-    /// The item's `StackingGroupID` (+0x600), the y of its Position in a container's list (`ItemContainer::Save` 0x00761D10
-    /// writes it, `InsertItem` 0x007CAC30 sets it back): kept as a save has it. In play a new place in a list is given the
-    /// last entry's group plus 1, or 1 in an empty list (`ListItemLocation::FindLocationFor` 0x007CA5E0, stored by
-    /// `AddAt` 0x007CAC30: `inventory.rs`'s `ListPlace::End`). The exe holds it as an unsigned int (the save's y cut to
-    /// one, `ListItemLocation::PositionToLocation` 0x007CA6C0); a save's whole values read the same as this float.
+    /// The item's `StackingGroupID` (+0x600), the y of its Position in a container's list (`ItemContainer::Save`
+    /// 0x00761D10 writes it, `InsertItem` 0x007CAC30 sets it back): kept as a save has it. In play a new place in a
+    /// list is given the last entry's group plus 1, or 1 in an empty list (`ListItemLocation::FindLocationFor`
+    /// 0x007CA5E0, stored by `AddAt` 0x007CAC30: `inventory.rs`'s `ListPlace::End`). The exe holds it as an unsigned
+    /// int (the save's y cut to one, `ListItemLocation::PositionToLocation` 0x007CA6C0); a save's whole values read the
+    /// same as this float.
     pub stacking_group: f32,
 }
 
 impl ItemData {
     pub fn of(t: &ItemTemplate) -> Self {
-        // The template's list goes through the same appender as AddItemProperty (`CCItem::AddProperty` 0x00756800, called by
-        // the template load `CCItem::ReadFields` 0x007572D0 at 0x007577A8 and 0x007577D3; ITEMS.md), which refuses an id the
-        // item has. The load adds every entry whose id and power are not -1 (0x007577A0): a power of 0 stays, as the origins'
-        // armour's ignore-requirements property (10000, power 0) has it. The command's own filter (an id and a power above 0)
-        // is not the load's.
-        // After the list's entries the load adds one more property, the template's on-hit id and power, where the id is
-        // not 200000 and the power is above 0 (0x00757657, 0x0075766D), through the same appender (0x007577D3), with no
-        // -1 test of its own. It does so inside the PropertiesList's branch (0x0075768E): every item template of the
-        // install has the list, so a template without one is not told apart here.
+        // The template's list goes through the same appender as AddItemProperty (`CCItem::AddProperty` 0x00756800,
+        // called by the template load `CCItem::ReadFields` 0x007572D0 at 0x007577A8 and 0x007577D3; ITEMS.md), which
+        // refuses an id the item has. The load adds every entry whose id and power are not -1 (0x007577A0): a power of
+        // 0 stays, as the origins' armour's ignore-requirements property (10000, power 0) has it. The command's own
+        // filter (an id and a power above 0) is not the load's. After the list's entries the load adds one more
+        // property, the template's on-hit id and power, where the id is not 200000 and the power is above 0
+        // (0x00757657, 0x0075766D), through the same appender (0x007577D3), with no -1 test of its own. It does so
+        // inside the PropertiesList's branch (0x0075768E): every item template of the install has the list, so a
+        // template without one is not told apart here.
         let mut properties: Vec<(i32, i32)> = Vec::new();
         let on_hit = (t.on_hit.0 != NO_ON_HIT_PROPERTY && t.on_hit.1 > 0).then_some(t.on_hit);
         for p in t.properties.iter().filter(|p| p.0 != -1 && p.1 != -1).chain(&on_hit) {
@@ -346,8 +352,8 @@ impl ItemData {
             material_progress: t.material_progress,
             stack: t.stack.max(1),
             owner: OBJECT_INVALID,
-            // The template load reads Droppable with the default 0 (`CCItem::ReadFields` 0x007572D0 at its `Droppable` read, no
-            // `.uti` of the install holds the field): whatever makes an item says whether it is droppable.
+            // The template load reads Droppable with the default 0 (`CCItem::ReadFields` 0x007572D0 at its `Droppable`
+            // read, no `.uti` of the install holds the field): whatever makes an item says whether it is droppable.
             droppable: false,
             stealable: false,
             indestructible: false,
@@ -363,8 +369,8 @@ impl ItemData {
             value: t.cost,
             base_cost: t.cost,
             sub_group: t.sub_group,
-            // `CCItem::ReadFields` (0x007572D0) reads AbilityID over the item's own (`InitDefaults`' 200000) and gives a
-            // negative one 200000 (`JGE` 0x007575ED, 0x007575EF): a template's item never has a negative ability.
+            // `CCItem::ReadFields` (0x007572D0) reads AbilityID over the item's own (`InitDefaults`' 200000) and gives
+            // a negative one 200000 (`JGE` 0x007575ED, 0x007575EF): a template's item never has a negative ability.
             ability: if t.ability < 0 {
                 can_use::NO_ITEM_ABILITY
             } else {
@@ -384,10 +390,10 @@ impl ItemData {
     }
 }
 
-/// `CCItem::EventHandler` (0x00753B10), the item's own part of the engine's destroy event 0xB: a destroyable item that has a
-/// possessor is first taken from it (`ForScript_RemoveItem(item, -1)` 0x00762100: UNEQUIP where it was worn, INVENTORY_REMOVED
-/// to its holder), and only then does `CCObject::EventHandler` (0x00698A50) destroy it (`World::next_due_event`). The caller has
-/// made the destroyable test.
+/// `CCItem::EventHandler` (0x00753B10), the item's own part of the engine's destroy event 0xB: a destroyable item that
+/// has a possessor is first taken from it (`ForScript_RemoveItem(item, -1)` 0x00762100: UNEQUIP where it was worn,
+/// INVENTORY_REMOVED to its holder), and only then does `CCObject::EventHandler` (0x00698A50) destroy it
+/// (`World::next_due_event`). The caller has made the destroyable test.
 pub(crate) fn remove_before_destroy(world: &mut World, item: u32) {
     if world.get(item).is_some_and(|o| o.kind == ObjectType::Item) {
         world.with_installed_tables(|f| crate::game::items::inventory::take_item(&mut f.game, item));
@@ -426,12 +432,12 @@ pub(crate) fn active_set(world: &World, creature: u32) -> i32 {
     world.creature(creature).map_or(0, |o| o.gear.active_weapon_set)
 }
 
-/// A creature's weapon set switched as `CommandSwitchWeaponSet`'s sub-action 22 does it
-/// (the handler `CSSubActionHandler::SwitchWeaponSet` 0x007A1ED0, which does nothing, -3, for an owner that is not a creature, else
-/// `CCCreature::ForScript_SwitchWeaponSet` 0x006A8FA0, commands.md): -1 the next set after the
-/// active one, a set past the creature's two (compared unsigned) nothing. With the caller's scripts and
-/// tables, so the switch's UNEQUIP and EQUIP reach the creature's script: player_core's handlers take a
-/// conditioned mode off and put the item set's bonus on (#321).
+/// A creature's weapon set switched as `CommandSwitchWeaponSet`'s sub-action 22 does it (the handler
+/// `CSSubActionHandler::SwitchWeaponSet` 0x007A1ED0, which does nothing, -3, for an owner that is not a creature, else
+/// `CCCreature::ForScript_SwitchWeaponSet` 0x006A8FA0, commands.md): -1 the next set after the active one, a set past
+/// the creature's two (compared unsigned) nothing. With the caller's scripts and tables, so the switch's UNEQUIP and
+/// EQUIP reach the creature's script: player_core's handlers take a conditioned mode off and put the item set's bonus
+/// on (#321).
 pub fn switch_weapon_set(game: &mut Game<'_>, creature: u32, set: i32) {
     let next = if set == -1 {
         (active_set(game.world, creature) + 1) % SETS
@@ -443,8 +449,8 @@ pub fn switch_weapon_set(game: &mut Game<'_>, creature: u32, set: i32) {
     }
 }
 
-/// The weapon sets a creature's equipment has (`Equipment::GetSetCount` 0x007977B0 of a creature's two sets): a switch to
-/// one not below it returns at once (`SwitchToSet` 0x0079780C).
+/// The weapon sets a creature's equipment has (`Equipment::GetSetCount` 0x007977B0 of a creature's two sets): a switch
+/// to one not below it returns at once (`SwitchToSet` 0x0079780C).
 const SETS: i32 = 2;
 
 /// The set a set number names: a number not below the count (-1 included) is the active set (the lookup 0x00797C00,
@@ -457,10 +463,11 @@ fn resolve_set(world: &World, creature: u32, set: i32) -> i32 {
     }
 }
 
-/// What an object holds in a slot of a weapon set, `Equipment::GetItemAt` (0x00797C00): a set not below the count (compared
-/// unsigned, -1 included, 0x00797C13) is the active one (+0x10, 0x00797C18); the active set's slots are the live ones (+0x24,
-/// `ItemLocation::GetItemAt` at 0x00797C2F), any other set's are that set's own storage (+0x48, `SlotItemLocation::ItemIn` at
-/// 0x00797C5E), which has the three weapon slots alone (`EquipmentSet` 0x0080D390), so any other slot of it holds nothing.
+/// What an object holds in a slot of a weapon set, `Equipment::GetItemAt` (0x00797C00): a set not below the count
+/// (compared unsigned, -1 included, 0x00797C13) is the active one (+0x10, 0x00797C18); the active set's slots are the
+/// live ones (+0x24, `ItemLocation::GetItemAt` at 0x00797C2F), any other set's are that set's own storage (+0x48,
+/// `SlotItemLocation::ItemIn` at 0x00797C5E), which has the three weapon slots alone (`EquipmentSet` 0x0080D390), so
+/// any other slot of it holds nothing.
 fn in_slot(world: &World, creature: u32, slot: i32, set: i32) -> Option<u32> {
     let o = world.holdings(creature)?;
     if set == active_set(world, creature) || !(0..SETS).contains(&set) {
@@ -471,8 +478,8 @@ fn in_slot(world: &World, creature: u32, slot: i32, set: i32) -> Option<u32> {
 }
 
 /// What a creature holds in its active set's main and off hands, each by bitm_base's `Type` and whether its
-/// `EquippableSlots` is 1, the main hand's bit alone (`CItem::IsTwoHanded`, 0x00A664C0); none for an empty hand. Over the
-/// world and the tables alone.
+/// `EquippableSlots` is 1, the main hand's bit alone (`CItem::IsTwoHanded`, 0x00A664C0); none for an empty hand. Over
+/// the world and the tables alone.
 pub(crate) fn hands_of(world: &World, tables: &dyn Data, creature: u32) -> (Option<(i32, bool)>, Option<(i32, bool)>) {
     let set = active_set(world, creature);
     let of = |slot| {
@@ -497,10 +504,10 @@ pub(crate) fn hand_types(world: &World, tables: &dyn Data, creature: u32) -> (i3
     )
 }
 
-/// `GetItemStat` (`ForScript_GetItemStat` 0x00753CE0): itemstats at the base item's row, the stat's column (itemstatdefines' Label, the column
-/// `CCItem::GetStatColumnHash` 0x007530A0 names: the Label lowercased),
-/// times materialrules at the material's row (materialtypes' Material) and the same column; a
-/// multiplier of 0 or less, or none, counts as 1.
+/// `GetItemStat` (`ForScript_GetItemStat` 0x00753CE0): itemstats at the base item's row, the stat's column
+/// (itemstatdefines' Label, the column `CCItem::GetStatColumnHash` 0x007530A0 names: the Label lowercased), times
+/// materialrules at the material's row (materialtypes' Material) and the same column; a multiplier of 0 or less, or
+/// none, counts as 1.
 pub(crate) fn stat_of(tables: &dyn Data, base_item: i32, material_type: i32, stat: i32) -> f32 {
     let label = itemstatdefines::label(tables, stat);
     let value = itemstats::stat(tables, &label, base_item);
@@ -529,11 +536,12 @@ pub(crate) fn material_type_material(tables: &dyn Data, material_type: i32) -> i
 
 /// The stats an item adds to its wearer's properties at the scale 1, as `CCCreatureStats::ApplyItemStats` (0x0071B3C0)
 /// works them out: by (property, amount), one for each itemstatdefines row (in row order) whose CreatureProp is not 0
-/// (`JZ` at 0x0071B4D2: a negative one counts), an amount of 0 kept (its `AddModifier` is made all the same). The amount is
-/// itemstats at the base item's row, the column the row's Label lowercased names (0 where it cannot be read, or the row
-/// has no Label), times materialrules at the row of materialtypes' Material for the item's material (0 where it cannot be
-/// read, and row 0 is asked too: no test of it, unlike `GetItemStat`'s) and the same column: a multiplier that cannot be
-/// read is 1 (stored before the read, 0x0071B555), and one at or below 0 is made 1 (`FCOMP`, `TEST AH,1` at 0x0071B573).
+/// (`JZ` at 0x0071B4D2: a negative one counts), an amount of 0 kept (its `AddModifier` is made all the same). The
+/// amount is itemstats at the base item's row, the column the row's Label lowercased names (0 where it cannot be read,
+/// or the row has no Label), times materialrules at the row of materialtypes' Material for the item's material (0 where
+/// it cannot be read, and row 0 is asked too: no test of it, unlike `GetItemStat`'s) and the same column: a multiplier
+/// that cannot be read is 1 (stored before the read, 0x0071B555), and one at or below 0 is made 1 (`FCOMP`, `TEST AH,1`
+/// at 0x0071B573).
 ///
 /// The rows are the table's own, by index (its count, slot +0x14 at 0x0071B474). The exe ends the call where any of the
 /// four tables is missing (0x0071B449..0x0071B467), which the install never is; a `Data` that answers no row count (not
@@ -582,7 +590,8 @@ pub fn give_placeable_items(game: &mut Game<'_>, placeable: u32, utp: &str) {
 }
 
 /// What an equip or unequip from the interface asks of the host: whether it was done, and the `sound_gui` row to play
-/// as `PlayGUISound(row, "Click")` (`None` where no sound plays), and whether the inventory movie flashes its full overlay.
+/// as `PlayGUISound(row, "Click")` (`None` where no sound plays), and whether the inventory movie flashes its full
+/// overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GuiItemMove {
     pub done: bool,
@@ -617,8 +626,8 @@ pub fn unequip_sound_row(item_type: i32, variation: i32) -> i32 {
     }
 }
 
-/// The base item's `Type` and `SoundVariation`, which choose an equip's and an unequip's sound row. The messages ask them
-/// of the item they found (0x006BE330, 0x006BC050); no item is a type and a variation of 0, the rows' fallback.
+/// The base item's `Type` and `SoundVariation`, which choose an equip's and an unequip's sound row. The messages ask
+/// them of the item they found (0x006BE330, 0x006BC050); no item is a type and a variation of 0, the rows' fallback.
 fn sound_cells(world: &World, tables: &dyn Data, item: u32) -> (i32, i32) {
     let Some(item) = world.item(item) else {
         return (0, 0);
@@ -649,9 +658,9 @@ pub fn equip_item_gui(game: &mut Game<'_>, creature: u32, item: u32, slot: i32) 
     }
 }
 
-/// `GUI.SelectedChar.UnequipItem <item>` (`UnequipItemMessage`, 0x006BC050): the click plays first, whatever comes of the
-/// unequip; an unequip the backpack refused flashes the inventory's full overlay (`Inventory.FlashFullOverlay`). An id
-/// that is not an item's (`GetItemById` 0x005D5870: an object of type 7 alone) is neither unequipped nor sounded.
+/// `GUI.SelectedChar.UnequipItem <item>` (`UnequipItemMessage`, 0x006BC050): the click plays first, whatever comes of
+/// the unequip; an unequip the backpack refused flashes the inventory's full overlay (`Inventory.FlashFullOverlay`). An
+/// id that is not an item's (`GetItemById` 0x005D5870: an object of type 7 alone) is neither unequipped nor sounded.
 pub fn unequip_item_gui(game: &mut Game<'_>, creature: u32, item: u32) -> GuiItemMove {
     if game.world.get(item).is_none_or(|o| o.kind != ObjectType::Item) {
         return GuiItemMove::default();
@@ -665,11 +674,11 @@ pub fn unequip_item_gui(game: &mut Game<'_>, creature: u32, item: u32) -> GuiIte
     }
 }
 
-/// `CCItem::HandleMessage_RepairItemMessage` (0x00752CD0): the item is no longer damaged (its attribute +0x5E0, the field saved
-/// as Damaged, set 0 through the attribute's vtable +0x54) and the interface plays row 0x4D, "Click". The message is
-/// `GUI::RepairItemMessage`, whose `Create` 0x00607BD0 has no caller but the by-name registration (0x006130EF, from
-/// `DragonAgeGUISystem` 0x00613B40): nothing in the exe's code posts it, so the shipped game never sends it. The handler is
-/// ported for the by-name path alone (ledger: left).
+/// `CCItem::HandleMessage_RepairItemMessage` (0x00752CD0): the item is no longer damaged (its attribute +0x5E0, the
+/// field saved as Damaged, set 0 through the attribute's vtable +0x54) and the interface plays row 0x4D, "Click". The
+/// message is `GUI::RepairItemMessage`, whose `Create` 0x00607BD0 has no caller but the by-name registration
+/// (0x006130EF, from `DragonAgeGUISystem` 0x00613B40): nothing in the exe's code posts it, so the shipped game never
+/// sends it. The handler is ported for the by-name path alone (ledger: left).
 pub fn repair_item_gui(world: &mut World, item: u32) -> GuiItemMove {
     let Some(data) = world.item_mut(item) else {
         return GuiItemMove::default();
@@ -688,9 +697,9 @@ pub const REPAIR_SOUND_ROW: i32 = 0x4D;
 /// The inventory's close (`GUIInventory::Close` 0x007315E0, 0x007317B9-0x0073189E): for each active party member whose
 /// active set's main hand is empty and whose off hand holds anything but a shield (bitm_base `Type` 3, `TYPE_SHIELD`),
 /// that item is unequipped (`CCCreature::Unequip` 0x006B7690) and equipped in the main hand of the active set
-/// (`CCCreature::Equip(item, 0, -1)` 0x006BC7F0), so its UNEQUIP and EQUIP reach the scripts. The unequip's result is not
-/// looked at (0x00731872), and the equip is the plain one (its flags 0x52, 0x006BC83B, not the wrappers' bypass 0x100): a
-/// main hand that does not take the item leaves it in the backpack.
+/// (`CCCreature::Equip(item, 0, -1)` 0x006BC7F0), so its UNEQUIP and EQUIP reach the scripts. The unequip's result is
+/// not looked at (0x00731872), and the equip is the plain one (its flags 0x52, 0x006BC83B, not the wrappers' bypass
+/// 0x100): a main hand that does not take the item leaves it in the backpack.
 pub fn move_lone_off_hands(game: &mut Game<'_>) {
     for member in crate::game::party::membership::members(game.world) {
         let set = active_set(game.world, member);
@@ -711,7 +720,8 @@ pub fn move_lone_off_hands(game: &mut Game<'_>) {
 }
 
 /// Ammunition made again for a creature's weapon sets where a load restored its equipment (made ammunition is never
-/// saved): the ammunition step of every add to the equipment (`Equipment::OnItemAdded` 0x00797D10), for each set's items.
+/// saved): the ammunition step of every add to the equipment (`Equipment::OnItemAdded` 0x00797D10), for each set's
+/// items.
 pub fn make_ammo(game: &mut Game<'_>, creature: u32) {
     for set in 0..SETS {
         crate::game::items::equipment::default_ammo(game, creature, set);
@@ -719,8 +729,9 @@ pub fn make_ammo(game: &mut Game<'_>, creature: u32) {
 }
 
 /// `GUI.SelectedChar.DropItem <item>`: the item out of whoever holds it and destroyed (the panel's destroy;
-/// `CCCreature::HandleMessage_DropItemMessage` 0x006A72E0): `ForScript_RemoveItem(item, -1)` with the global flag 0x400 set, so
-/// its INVENTORY_REMOVED and UNEQUIP are delivered at once. The store's sale and purchase destroy an item the same way.
+/// `CCCreature::HandleMessage_DropItemMessage` 0x006A72E0): `ForScript_RemoveItem(item, -1)` with the global flag 0x400
+/// set, so its INVENTORY_REMOVED and UNEQUIP are delivered at once. The store's sale and purchase destroy an item the
+/// same way.
 pub fn destroy_item(game: &mut Game<'_>, item: u32) {
     crate::game::items::inventory::with_flags(game, DELIVER_NOW, |game| {
         crate::game::items::inventory::remove_and_destroy(game, item);
@@ -730,8 +741,8 @@ pub fn destroy_item(game: &mut Game<'_>, item: u32) {
 /// `CCCreature::HandleMessage_DropItemMessage` (0x006A72E0) on the creature the screen shows: the item destroyed
 /// ([`destroy_item`]), then the creature's quickbar step (`UpdateQuickbarUsable` 0x0071D4A0).
 ///
-/// An id that is no item (`GetItemById` answering 0, 0x006A732A) is neither destroyed nor answered done. The removal itself
-/// cannot refuse for an item that exists: `CanRemoveChecked` passes any non-null item (`ItemLocation::CanRemove`
+/// An id that is no item (`GetItemById` answering 0, 0x006A732A) is neither destroyed nor answered done. The removal
+/// itself cannot refuse for an item that exists: `CanRemoveChecked` passes any non-null item (`ItemLocation::CanRemove`
 /// answers `item != 0`), and `ForScript_RemoveItem` (0x00762100) answers success for one with no holder.
 pub fn drop_item_gui(game: &mut Game<'_>, creature: u32, item: u32) -> GuiItemMove {
     if game.world.item(item).is_none() {
@@ -794,9 +805,9 @@ mod items_tests {
         item
     }
 
-    /// GetArea (223, `ScriptCommand::GetAreaOrAttackTarget` 0x00655000) reads the object's own area dword (`MOV ESI, [EAX+0x254]`,
-    /// 0x00655048) and makes no call to the holder: a held item answers the area it holds, whatever its holder's, and an item
-    /// with no holder or one in the party's pool answers its own too.
+    /// GetArea (223, `ScriptCommand::GetAreaOrAttackTarget` 0x00655000) reads the object's own area dword (`MOV ESI,
+    /// [EAX+0x254]`, 0x00655048) and makes no call to the holder: a held item answers the area it holds, whatever its
+    /// holder's, and an item with no holder or one in the party's pool answers its own too.
     #[test]
     fn get_area_0x00655000_reads_a_held_items_own_area() {
         let (mut w, area) = world();
@@ -817,9 +828,9 @@ mod items_tests {
         );
     }
 
-    /// `UserTogglePauseMessage` (0x006403C0) in a paused training mode whose step waits for 1069: the toggle asks for the
-    /// unpause (0x006403D6 SETZ) with byPlayer 1 (0x006403C7), so SetPaused sends the step its event (0x005D67CF), which
-    /// genev_tutorial hears before the call returns, and the game goes on.
+    /// `UserTogglePauseMessage` (0x006403C0) in a paused training mode whose step waits for 1069: the toggle asks for
+    /// the unpause (0x006403D6 SETZ) with byPlayer 1 (0x006403C7), so SetPaused sends the step its event (0x005D67CF),
+    /// which genev_tutorial hears before the call returns, and the game goes on.
     #[test]
     fn user_toggle_pause_0x006403c0_sends_the_waiting_step_its_unpause_event() {
         let mut r = Bench::new();
@@ -831,13 +842,13 @@ mod items_tests {
         assert_eq!(r.tutorial_int("kind"), Some(crate::world::TRAINING_UNPAUSE));
     }
 
-    /// `TutorialControl::SendEvent` (0x00693290), from the player's unpause (`SetPaused` 0x005D67CF): past its gates it asks for
-    /// the controlled creature and, there being one (0x006932F8), runs genev_tutorial on it at once, before the call returns:
-    /// the script's event targets the creature (DeliverEventScript gives an untargeted event its object) and has no creator
-    /// (`CScriptEvent::CScriptEvent` 0x0069BAC0), its int 0 the training mode. Nothing is left queued. With no controlled
-    /// creature nothing is sent, and the unpause still goes on (0x005D67CF goes on to the unpause whatever SendEvent did). The gates: the
-    /// player's unpause passes no event (0x006932BE); no training mode (0x006932D3) or another awaited type (0x006932E3) sends
-    /// nothing.
+    /// `TutorialControl::SendEvent` (0x00693290), from the player's unpause (`SetPaused` 0x005D67CF): past its gates it
+    /// asks for the controlled creature and, there being one (0x006932F8), runs genev_tutorial on it at once, before
+    /// the call returns: the script's event targets the creature (DeliverEventScript gives an untargeted event its
+    /// object) and has no creator (`CScriptEvent::CScriptEvent` 0x0069BAC0), its int 0 the training mode. Nothing is
+    /// left queued. With no controlled creature nothing is sent, and the unpause still goes on (0x005D67CF goes on to
+    /// the unpause whatever SendEvent did). The gates: the player's unpause passes no event (0x006932BE); no training
+    /// mode (0x006932D3) or another awaited type (0x006932E3) sends nothing.
     #[test]
     fn send_event_0x00693290_runs_genev_tutorial_on_the_controlled_creature_at_once() {
         let mut r = Bench::new();
@@ -878,12 +889,12 @@ mod items_tests {
         assert_eq!(r.tutorial_int("kind"), None);
     }
 
-    /// `CCCreatureStats::UpdateQuickbarUsable` (0x0071D4A0) is a round-robin: each call asks `CanUseAbility` of the one slot at
-    /// the cursor and moves the cursor on (0x0071D53E), and only the call that ends the cycle publishes the reasons to the
-    /// ability instances (`PublishQuickslotReasons` 0x0071D2B0, `SetInstanceError` 0x0062AFD0). So an item slot whose item is
-    /// gone shows its reason only once every slot of the bar has been asked. A creature neither controlled (0x0071D4F3) nor
-    /// selected (0x0071D4F7: none selected; 0x0071D50F: another) is not refreshed, the selected one is; a creature with no bars
-    /// (0x0071D4B4) is left alone.
+    /// `CCCreatureStats::UpdateQuickbarUsable` (0x0071D4A0) is a round-robin: each call asks `CanUseAbility` of the one
+    /// slot at the cursor and moves the cursor on (0x0071D53E), and only the call that ends the cycle publishes the
+    /// reasons to the ability instances (`PublishQuickslotReasons` 0x0071D2B0, `SetInstanceError` 0x0062AFD0). So an
+    /// item slot whose item is gone shows its reason only once every slot of the bar has been asked. A creature neither
+    /// controlled (0x0071D4F3) nor selected (0x0071D4F7: none selected; 0x0071D50F: another) is not refreshed, the
+    /// selected one is; a creature with no bars (0x0071D4B4) is left alone.
     #[test]
     fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
         let mut r = Bench::new();
@@ -897,7 +908,8 @@ mod items_tests {
             bar.slots.insert((0, n), slot);
         }
         r.w.interface_mut().quickbars.insert(hero, bar);
-        // The bar is rebuilt each frame by the creature's update (`RefreshIsInParty` 0x006BD4D0): its item instances exist.
+        // The bar is rebuilt each frame by the creature's update (`RefreshIsInParty` 0x006BD4D0): its item instances
+        // exist.
         r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
         let errors = |w: &World| -> Vec<i32> {
             let bar = &w.interface().quickbars[&hero];
@@ -941,12 +953,13 @@ mod items_tests {
         assert!(!r.w.interface().quickbars.contains_key(&bare));
     }
 
-    /// `AbilityChains::RebuildMovieQuickSlots` (0x0062E680) makes the instance of an item slot's ability only while the party
-    /// data is dirty (0x0062E688, cleared at 0x0062E7B0) and only for a slot whose resref (+0x20) is not empty
-    /// (`CResRef::IsNotEmpty` 0x0062E750, the test before `CreateAbilityInstance` 0x0062E763). `PublishQuickslotReasons`
-    /// (0x0071D2B0) reaches an instance through `SetInstanceError` (0x0062AFD0), which sets nothing where `FindInstance` finds
-    /// none: so a slot of an item with no template shows no reason, and a slot given its template after the rebuild has none
-    /// until `SetQuickslotBar` (0x00719B07) or `SetQuickslot` (0x0071F47C) marks the bar dirty again.
+    /// `AbilityChains::RebuildMovieQuickSlots` (0x0062E680) makes the instance of an item slot's ability only while the
+    /// party data is dirty (0x0062E688, cleared at 0x0062E7B0) and only for a slot whose resref (+0x20) is not empty
+    /// (`CResRef::IsNotEmpty` 0x0062E750, the test before `CreateAbilityInstance` 0x0062E763).
+    /// `PublishQuickslotReasons` (0x0071D2B0) reaches an instance through `SetInstanceError` (0x0062AFD0), which sets
+    /// nothing where `FindInstance` finds none: so a slot of an item with no template shows no reason, and a slot given
+    /// its template after the rebuild has none until `SetQuickslotBar` (0x00719B07) or `SetQuickslot` (0x0071F47C)
+    /// marks the bar dirty again.
     #[test]
     fn rebuild_movie_quick_slots_0x0062e680_makes_an_item_instance_only_for_a_slot_with_a_resref_while_dirty() {
         let mut r = Bench::new();
@@ -992,9 +1005,9 @@ mod items_tests {
         assert_eq!(cycle(&mut r)[0], crate::game::abilities::gate::REASON_NO_ITEM);
     }
 
-    /// `CAppearance::SlotOfInventorySlot` (0x007480D0), `Items::MaskToSlot` (0x00A66490), `SetSlotFromItem` (0x00748DA0) and
-    /// `ClearInventorySlot` (0x007489C0): the appearance slot an item's looks go in, and what equip and unequip write there (the
-    /// heraldry list a save keeps, GFF4 0x3FC6).
+    /// `CAppearance::SlotOfInventorySlot` (0x007480D0), `Items::MaskToSlot` (0x00A66490), `SetSlotFromItem`
+    /// (0x00748DA0) and `ClearInventorySlot` (0x007489C0): the appearance slot an item's looks go in, and what equip
+    /// and unequip write there (the heraldry list a save keeps, GFF4 0x3FC6).
     #[test]
     fn slot_of_inventory_slot_and_mask_to_slot_pick_the_appearance_slot_that_equip_and_unequip_write() {
         /// Fixture: a chest item's base item and variation.
@@ -1026,7 +1039,8 @@ mod items_tests {
         let mut looks = SlotLooks::default();
         looks.set_slot_from_item(CHEST, BASE_ITEM, VARIATION, HERALDRY, MATERIAL);
         assert_eq!((looks.heraldry[0], looks.material[0]), (Some(HERALDRY), MATERIAL));
-        // The base item and variation are kept too (0x00748DA0: SetSlotBaseItem, SetSlotVariation), read by 0x00747CF0, 0x00747D30.
+        // The base item and variation are kept too (0x00748DA0: SetSlotBaseItem, SetSlotVariation), read by 0x00747CF0,
+        // 0x00747D30.
         assert_eq!(
             (looks.get_slot_base_item(0), looks.get_slot_variation(0)),
             (BASE_ITEM, VARIATION)

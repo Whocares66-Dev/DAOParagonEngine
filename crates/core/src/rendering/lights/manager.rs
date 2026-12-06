@@ -524,8 +524,8 @@ mod tests {
         })
     }
 
-    /// `ChooseLightsOf` (0x004654E0): a mesh, a cloth and kind 8 take lights; the flag 0x4000 lights it as a figure, else
-    /// as the level's, a prop where its owner has the flag 0x10000; any other kind takes none.
+    /// `ChooseLightsOf` (0x004654E0): a mesh, a cloth and kind 8 take lights; the flag 0x4000 lights it as a figure,
+    /// else as the level's, a prop where its owner has the flag 0x10000; any other kind takes none.
     #[test]
     fn a_renderable_is_lit_by_its_kind_and_flags() {
         let cases = [

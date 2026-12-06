@@ -1,13 +1,13 @@
 //! The angles' own rules: the wrap into a range and the doubles the exe turns degrees and radians by.
 
-/// The half turn callers bring an angle into with [`wrap_degrees`], from its negative to it: the float -180 at 0x00B10810
-/// and its positive twin, as `CameraRig::GetYawDegrees` passes them (0x006C21E4).
+/// The half turn callers bring an angle into with [`wrap_degrees`], from its negative to it: the float -180 at
+/// 0x00B10810 and its positive twin, as `CameraRig::GetYawDegrees` passes them (0x006C21E4).
 pub const HALF_TURN: f32 = 180.0;
 
-/// `Angle::Wrap` (0x004EDD70): an angle in degrees brought into [`min`, `max`] by adding or taking off whole turns of 360 one
-/// at a time, so an angle already inside is untouched, to the bit, and the ends themselves stay (-180 is -180, not 180). The
-/// steering, turning and look-at callers pass -180 and 180. A value that is not finite is answered as it is (the exe's loop
-/// would never end).
+/// `Angle::Wrap` (0x004EDD70): an angle in degrees brought into [`min`, `max`] by adding or taking off whole turns of
+/// 360 one at a time, so an angle already inside is untouched, to the bit, and the ends themselves stay (-180 is -180,
+/// not 180). The steering, turning and look-at callers pass -180 and 180. A value that is not finite is answered as it
+/// is (the exe's loop would never end).
 pub fn wrap_degrees(mut angle: f32, min: f32, max: f32) -> f32 {
     if !angle.is_finite() || !min.is_finite() || !max.is_finite() || max - min < 360.0 {
         return angle;
@@ -42,8 +42,8 @@ pub fn degrees_to_radians(degrees: f32) -> f32 {
 mod tests {
     use super::*;
 
-    /// The wrapped angle is the same direction, inside the range, and one already inside is not touched; the range's own
-    /// ends stay where they are (0x004EDD70 tests `<` and `>`).
+    /// The wrapped angle is the same direction, inside the range, and one already inside is not touched; the range's
+    /// own ends stay where they are (0x004EDD70 tests `<` and `>`).
     #[test]
     fn wrap_keeps_the_direction_and_the_range_ends() {
         for a in [-725.0f32, -540.0, -181.0, 0.0, 90.0, 179.5, 181.0, 360.0, 1000.0] {
@@ -100,8 +100,8 @@ mod tests {
         assert_eq!(wrap_degrees(340.0, -HALF_TURN, HALF_TURN), -20.0);
     }
 
-    /// Each step is stored as a float (0x004EDD93, 0x004EDDC8): -0.000001 plus 360 rounds to 360 itself, which is not above
-    /// 360, so the answer is 360 and not 359.999999.
+    /// Each step is stored as a float (0x004EDD93, 0x004EDDC8): -0.000001 plus 360 rounds to 360 itself, which is not
+    /// above 360, so the answer is 360 and not 359.999999.
     #[test]
     fn wrap_0x004edd70_rounds_each_turn_to_a_float() {
         assert_eq!(wrap_degrees(-1.0e-6, 0.0, 360.0), 360.0);
@@ -117,7 +117,8 @@ mod tests {
         assert_eq!(degrees_to_radians(0.0), 0.0);
     }
 
-    /// An unordered compare skips the add loop (JNZ at 0x004EDD8B) and returns before the subtract loop (JNP at 0x004EDDBB).
+    /// An unordered compare skips the add loop (JNZ at 0x004EDD8B) and returns before the subtract loop (JNP at
+    /// 0x004EDDBB).
     #[test]
     fn wrap_0x004edd70_answers_nan_as_nan() {
         assert!(wrap_degrees(f32::NAN, -HALF_TURN, HALF_TURN).is_nan());

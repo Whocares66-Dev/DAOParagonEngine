@@ -1,32 +1,36 @@
 //! Cycling the explore mode's target with the messages `SelectNext/PreviousCreatureTargetMessage`,
-//! `...HostileTargetMessage` and `...UsableObjectMessage` (`GameModeExplore::HandleMessage_*` 0x0070EE10 .. 0x0070F580):
-//! (`SelectNextCreatureTargetMessage` 0x0070EE10, `SelectPreviousCreatureTargetMessage` 0x0070EE90, `SelectNextHostileTargetMessage`
-//! 0x0070F400, `SelectPreviousHostileTargetMessage` 0x0070F480, `SelectNextUsableObjectMessage` 0x0070F500,
-//! `SelectPreviousUsableObjectMessage` 0x0070F580), the core's candidate rules and sorted step (`paragon_core::gui::target_cycle::step_sorted_target`, 0x007C52C0), with the host's answers
+//! `...HostileTargetMessage` and `...UsableObjectMessage` (`GameModeExplore::HandleMessage_*` 0x0070EE10 ..
+//! 0x0070F580): (`SelectNextCreatureTargetMessage` 0x0070EE10, `SelectPreviousCreatureTargetMessage` 0x0070EE90,
+//! `SelectNextHostileTargetMessage` 0x0070F400, `SelectPreviousHostileTargetMessage` 0x0070F480,
+//! `SelectNextUsableObjectMessage` 0x0070F500, `SelectPreviousUsableObjectMessage` 0x0070F580), the core's candidate
+//! rules and sorted step (`paragon_core::gui::target_cycle::step_sorted_target`, 0x007C52C0), with the host's answers
 //! (screen x, distance, the primary action's kind) built here from the camera and the script world.
 //!
-//! The rule each handler's iterator asks of an object is `AreaObjectsIterator::IsCandidate` (0x007C4C90, a call through the
-//! iterator's function slot), here the closure the handler passes.
+//! The rule each handler's iterator asks of an object is `AreaObjectsIterator::IsCandidate` (0x007C4C90, a call through
+//! the iterator's function slot), here the closure the handler passes.
 //!
 //! Each handler is `StepSortedTarget` over the objects its rule accepts, from `g_selectedTarget` (0x00C06794), then
 //! `GameModeExplore::SelectTarget` (0x0070D030) with the id it gives. Here that is core's
 //! `ExploreInput::selected_target`, whose change gives the controlled creature's look-at its slot 2
-//! (`SetLookAtTarget(id, 2)` 0x0070D147, creature/lookat.rs `controlled_look`), and which aim.rs reads as `g_selectedTarget`.
+//! (`SetLookAtTarget(id, 2)` 0x0070D147, creature/lookat.rs `controlled_look`), and which aim.rs reads as
+//! `g_selectedTarget`.
 //!
-//! No key sends these messages: neither keymap.gda nor `RegisterActions` binds one of the six (Tab is `HighlightObjects`),
-//! so they come from whatever writes a [`KeyMessage`] (the remote control, the interface's messages, a pad's binding).
+//! No key sends these messages: neither keymap.gda nor `RegisterActions` binds one of the six (Tab is
+//! `HighlightObjects`), so they come from whatever writes a [`KeyMessage`] (the remote control, the interface's
+//! messages, a pad's binding).
 //!
-//! The primary action kind (0x0070CAD0) of an object is the core's, through [`creature_kind`]; the slot 0x6C of its +0x70
-//! holder is `CCObject::IsActive` (0x00699FA0, `Activity::is_active`); +0x23C is its shown-in-room flag
+//! The primary action kind (0x0070CAD0) of an object is the core's, through [`creature_kind`]; the slot 0x6C of its
+//! +0x70 holder is `CCObject::IsActive` (0x00699FA0, `Activity::is_active`); +0x23C is its shown-in-room flag
 //! (`ModelState::shown_in_room`), a placeable's made by its update from its rooms (`CCPlaceable::AIUpdate` 0x0074D8C0,
-//! `paragon_core::world::objects::placeables::placeable_ai_update`).
-//! INFERRED (#169): the object's position taken as its origin. Not ported of
-//! `SelectTarget`: the byte +0x6EC kept while input 0x46 or 0x3D is down, which nothing reads (it is written by `SelectTarget` and the
-//! constructor and the mode's copy, and is read by no function of the mode). `SelectTarget`'s other
-//! effects are [`paragon_core::gui::target_cycle::select_target`]'s: the "targeted" console line (logged, as the console is: there is no console window), the hover
-//! object (while a target is selected the mode's `UpdateHoverObject` 0x0070D170 returns at once, so the hover stays on it: glow.rs
-//! `hover`), and the look-at (creature/lookat.rs). `GetTargetingStartObjectId` (0x0070C7D0,
-//! [`paragon_core::gui::target_cycle::get_targeting_start_object_id`]) is the pad's targeting mode's, not these handlers'.
+//! `paragon_core::world::objects::placeables::placeable_ai_update`). INFERRED (#169): the object's position taken as
+//! its origin. Not ported of `SelectTarget`: the byte +0x6EC kept while input 0x46 or 0x3D is down, which nothing reads
+//! (it is written by `SelectTarget` and the constructor and the mode's copy, and is read by no function of the mode).
+//! `SelectTarget`'s other effects are [`paragon_core::gui::target_cycle::select_target`]'s: the "targeted" console line
+//! (logged, as the console is: there is no console window), the hover object (while a target is selected the mode's
+//! `UpdateHoverObject` 0x0070D170 returns at once, so the hover stays on it: glow.rs `hover`), and the look-at
+//! (creature/lookat.rs). `GetTargetingStartObjectId` (0x0070C7D0,
+//! [`paragon_core::gui::target_cycle::get_targeting_start_object_id`]) is the pad's targeting mode's, not these
+//! handlers'.
 
 use crate::input::KeyMessage;
 use crate::input::controls::creature_kind;
@@ -53,8 +57,8 @@ fn pending_can_glow(
     }
 }
 
-/// The name `SelectTarget`'s console line gives an object (`GetName` of its +0xB8, 0x0070D0D6): what a script named it, else its tag
-/// (the template's name is the interface's to read).
+/// The name `SelectTarget`'s console line gives an object (`GetName` of its +0xB8, 0x0070D0D6): what a script named it,
+/// else its tag (the template's name is the interface's to read).
 fn object_name(o: &paragon_core::world::state::object::Object) -> String {
     o.name.text.clone().unwrap_or_else(|| o.tag.clone())
 }
@@ -72,9 +76,10 @@ fn request(text: &str) -> Option<(TargetRule, i32)> {
     })
 }
 
-/// A selected target gone from the world is dropped, as the engine's object id would stop resolving.
-/// The candidates are collected as `StepSortedTarget` does through its iterator's collector (the call at 0x007C5308, `AreaObjectsIterator::CollectCandidates` 0x007C5430).
-/// Read over the rules; the target it selects, if the messages asked for any, is kept by [`select_cycled`].
+/// A selected target gone from the world is dropped, as the engine's object id would stop resolving. The candidates are
+/// collected as `StepSortedTarget` does through its iterator's collector (the call at 0x007C5308,
+/// `AreaObjectsIterator::CollectCandidates` 0x007C5430). Read over the rules; the target it selects, if the messages
+/// asked for any, is kept by [`select_cycled`].
 pub fn cycle(
     world: &World,
     mut messages: MessageReader<KeyMessage>,
@@ -109,11 +114,11 @@ pub fn cycle(
         if !in_area.contains(&id) || candidates.iter().any(|c| c.id == id) {
             continue;
         }
-        // The rules ask the type themselves where they ask it: the hostile's (0x0070EF20) reads no type byte, so whatever
-        // has a primary action kind is its candidate.
+        // The rules ask the type themselves where they ask it: the hostile's (0x0070EF20) reads no type byte, so
+        // whatever has a primary action kind is its candidate.
         let is_creature = o.kind == paragon_core::world::state::object::ObjectType::Creature;
-        // `GetPrimaryActionKind` (0x0070CAD0, called at 0x0070EF2A and 0x0070EFAA) is not 0: the core's kind for any type,
-        // a placeable's 8 only where it is interactive and offers an action.
+        // `GetPrimaryActionKind` (0x0070CAD0, called at 0x0070EF2A and 0x0070EFAA) is not 0: the core's kind for any
+        // type, a placeable's 8 only where it is interactive and offers an action.
         let dialog = is_creature && paragon_core::conversation::asking::conversation_resref(w, id).is_some();
         let has_primary_action = creature_kind(w, &install.0, id, dialog) != 0;
         let position = at.translation();
@@ -123,9 +128,9 @@ pub fn cycle(
             size.is_some_and(|s| crate::camera::projection::is_object_on_screen(camera, eye, s, position, [0.0; 2]));
         candidates.push(Candidate {
             id,
-            // `World::ObjectScreenX` (0x007C4EB0): the camera's integer projection of the place (slot 0x48, CALL 0x007C4F1D),
-            // its x truncated as `_ftol2` does, in front or not (the flag is never read); only x's initial 0 where
-            // nothing projects (0x007C4F1F).
+            // `World::ObjectScreenX` (0x007C4EB0): the camera's integer projection of the place (slot 0x48, CALL
+            // 0x007C4F1D), its x truncated as `_ftol2` does, in front or not (the flag is never read); only x's initial
+            // 0 where nothing projects (0x007C4F1F).
             screen_x: size
                 .and_then(|s| crate::camera::projection::project_to_screen(camera, eye, s, position))
                 .map_or(0, |(p, _)| p.x as i32),
@@ -222,11 +227,11 @@ pub fn select_cycled(In(selected): In<Option<Option<u32>>>, mut input: ResMut<pa
     }
 }
 
-/// The explore mode's action messages on a target, and the pad's target modes: `PerformSecondaryActionOnTargetUnderCursorMessage` (0x00713300, Shift and
-/// the act button's release) on the object under the cursor, and `PerformDefaultActionOnTargetMessage` (0x00713350) and
-/// `PerformSecondaryActionOnTargetMessage` (0x00713390) on the target the cycling messages selected (`g_selectedTarget`): the
-/// object's primary or secondary kind, carried out as a click does (core `gui/explore_actions.rs`). An object gone does
-/// nothing.
+/// The explore mode's action messages on a target, and the pad's target modes:
+/// `PerformSecondaryActionOnTargetUnderCursorMessage` (0x00713300, Shift and the act button's release) on the object
+/// under the cursor, and `PerformDefaultActionOnTargetMessage` (0x00713350) and `PerformSecondaryActionOnTargetMessage`
+/// (0x00713390) on the target the cycling messages selected (`g_selectedTarget`): the object's primary or secondary
+/// kind, carried out as a click does (core `gui/explore_actions.rs`). An object gone does nothing.
 pub fn perform_actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
     if !rules::has_rules(world) {
         return;
@@ -240,9 +245,10 @@ pub fn perform_actions(world: &mut World, frame: &mut SystemState<ActionFrame>) 
     };
     for m in &messages {
         let (target, secondary) = match m {
-            // The pad's targeting modes select the object they begin from: `ActivateLinearTargetModeMessage` (0x0070D650,
-            // [`paragon_core::gui::target_cycle::handle_message_activate_linear_target_mode_message`]) and `ActivateAnalogTargetModeMessage`
-            // (0x0070D680, [`paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message`]).
+            // The pad's targeting modes select the object they begin from: `ActivateLinearTargetModeMessage`
+            // (0x0070D650, [`paragon_core::gui::target_cycle::handle_message_activate_linear_target_mode_message`]) and
+            // `ActivateAnalogTargetModeMessage` (0x0070D680,
+            // [`paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message`]).
             KeyMessage::Other(text @ ("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage")) => {
                 let w = rules::rules(world);
                 let pending = w.input().explore.pending_target();
@@ -326,8 +332,8 @@ pub struct ActionFrame<'w, 's> {
 mod tests {
     use super::*;
 
-    /// `World::ObjectScreenX` (0x007C4EB0) keeps the projection's own x for a place behind the camera (the in-front flag
-    /// is never read, 0x007C4F1F): the shared projection answers it, where Bevy's viewport projection refused it.
+    /// `World::ObjectScreenX` (0x007C4EB0) keeps the projection's own x for a place behind the camera (the in-front
+    /// flag is never read, 0x007C4F1F): the shared projection answers it, where Bevy's viewport projection refused it.
     #[test]
     fn object_screen_x_0x007c4eb0_projects_a_place_behind_the_camera() {
         /// Fixture: the picture's size in pixels.
@@ -343,7 +349,8 @@ mod tests {
         let clip_from_view = Mat4::perspective_infinite_reverse_rh(FOV, SIZE.x / SIZE.y, NEAR);
         camera.computed.clip_from_view = clip_from_view;
         let eye = GlobalTransform::IDENTITY;
-        // The key is the projection's x whatever the in-front flag says (it isn't read), not the 0 a refused projection gave.
+        // The key is the projection's x whatever the in-front flag says (it isn't read), not the 0 a refused projection
+        // gave.
         let (pixel, _) =
             crate::camera::projection::project_to_screen(&camera, &eye, SIZE, BEHIND).expect("it projects");
         assert!(pixel.x.is_finite() && pixel.x as i32 != 0);

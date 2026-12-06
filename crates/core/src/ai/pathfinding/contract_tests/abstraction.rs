@@ -1,9 +1,10 @@
 //! The map abstraction: the baked coarse levels read as the searches read them. A cell's block and region
-//! (`BlockOfCell` 0x00A49C70, `RegionOfCell` 0x00A4BA20, `FloodFindRegion` 0x00A4B190), an entrance's count, cell, parent
-//! and children (`EntranceCount` 0x00A49CC0, `EntranceCell` 0x00A49E30, `ParentEntrance` 0x00A49F00, `ParentBlock`
-//! 0x00A49D10, `FindChildEntrance` 0x00A4A080), a super entrance's place (`SuperEntranceCell` 0x00A49F70), and the ends'
-//! places a search overwrites and puts back (`OverrideEntrancePlace` 0x00A4A840, `OverrideSuperEntrancePlace`
-//! 0x00A4A8E0, `RestoreEntrancePlaces` 0x00A4A260, `RestoreSuperEntrancePlaces` 0x00A4A3B0).
+//! (`BlockOfCell` 0x00A49C70, `RegionOfCell` 0x00A4BA20, `FloodFindRegion` 0x00A4B190), an entrance's count, cell,
+//! parent and children (`EntranceCount` 0x00A49CC0, `EntranceCell` 0x00A49E30, `ParentEntrance` 0x00A49F00,
+//! `ParentBlock` 0x00A49D10, `FindChildEntrance` 0x00A4A080), a super entrance's place (`SuperEntranceCell`
+//! 0x00A49F70), and the ends' places a search overwrites and puts back (`OverrideEntrancePlace` 0x00A4A840,
+//! `OverrideSuperEntrancePlace` 0x00A4A8E0, `RestoreEntrancePlaces` 0x00A4A260, `RestoreSuperEntrancePlaces`
+//! 0x00A4A3B0).
 
 use super::*;
 use crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE;
@@ -48,7 +49,8 @@ fn a_coarse_routes_nodes_stand_at_their_entrances_cells() {
 }
 
 /// When a cell is made an entrance's place, the map abstraction shall answer (row mod side, column mod side) on the
-/// entrance's block's corner, its row × side + column stored in a byte. [OverrideEntrancePlace 0x00A4A840: 0x00A4A8A6-0x00A4A8C6]
+/// entrance's block's corner, its row × side + column stored in a byte. [OverrideEntrancePlace 0x00A4A840:
+/// 0x00A4A8A6-0x00A4A8C6]
 #[test]
 fn an_entrances_place_is_the_cells_remainders_in_its_block_in_a_byte() {
     struct Place {
@@ -381,8 +383,8 @@ fn a_super_place_is_kept_in_sixteenths_of_its_block() {
 }
 
 /// When a super entrance's cell is asked, the map abstraction shall answer its place as (row, column) on its super
-/// block's corner, and (0, 0) for a block past the second level or on a grid of one level. [SuperEntranceCell 0x00A49F70:
-/// 0x00A49F7A-0x00A49FAD, 0x00A49FEE-0x00A4A079; SuperBlockCells 0x00A49CB0]
+/// block's corner, and (0, 0) for a block past the second level or on a grid of one level. [SuperEntranceCell
+/// 0x00A49F70: 0x00A49F7A-0x00A49FAD, 0x00A49FEE-0x00A4A079; SuperBlockCells 0x00A49CB0]
 #[test]
 fn a_super_entrances_cell_is_its_place_on_its_blocks_corner() {
     let g = super_grid(4, 4, 2, 8, &[&[], &[(11, 2), (13, 5)]]);

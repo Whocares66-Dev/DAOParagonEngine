@@ -1,6 +1,6 @@
-//! Starting the effects: the script world's visual effects on the objects drawn, a projectile's model and a room's, each
-//! made an [`VisualEffect`] with its nodes (emitters, lights, crust hooks) under its owner, and the owner's shapes the
-//! emitters are born on (`BindEmittersToPhysics` 0x0054DD80).
+//! Starting the effects: the script world's visual effects on the objects drawn, a projectile's model and a room's,
+//! each made an [`VisualEffect`] with its nodes (emitters, lights, crust hooks) under its owner, and the owner's shapes
+//! the emitters are born on (`BindEmittersToPhysics` 0x0054DD80).
 
 use crate::creature::model_parts::{CrustHook, PhysicsPart};
 use crate::render::material::{effects::ATTRIBUTE_VFX_BINORMAL, effects::ATTRIBUTE_VFX_FRAME};
@@ -43,10 +43,11 @@ pub(crate) struct BoundShape {
 #[derive(Component, Clone, Debug)]
 pub struct ModelEffect(pub String);
 
-/// A visual effects row the engine itself places on an object, no script's effect behind it: a projectile's crust effect
-/// (+0x4AC), which its start places on it (`CProjectile::AttachToHoldNode` 0x007E6F70: `VfxManager::Get` and `Place` from
-/// 0x007E7062, the params the row, the projectile's id as owner and a scale of 1, `FLD1` at 0x007E706E; the effect kept at
-/// +0x480). It plays from its first phase as any placed effect (`FinishPlacement` 0x0079D9F0) and is stopped with its owner.
+/// A visual effects row the engine itself places on an object, no script's effect behind it: a projectile's crust
+/// effect (+0x4AC), which its start places on it (`CProjectile::AttachToHoldNode` 0x007E6F70: `VfxManager::Get` and
+/// `Place` from 0x007E7062, the params the row, the projectile's id as owner and a scale of 1, `FLD1` at 0x007E706E;
+/// the effect kept at +0x480). It plays from its first phase as any placed effect (`FinishPlacement` 0x0079D9F0) and is
+/// stopped with its owner.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct PlacedEffect(pub i64);
 
@@ -58,7 +59,8 @@ pub struct RoomEffect {
     pub model: String,
     pub scale: f32,
     /// The record's user params (EnvModelUserParamList): an emitter that names one has its material's
-    /// mml_vUserColorMultiplier set to its value (0x005413E0, `paragon_core::physics::object_node::set_user_parameters`).
+    /// mml_vUserColorMultiplier set to its value (0x005413E0,
+    /// `paragon_core::physics::object_node::set_user_parameters`).
     pub params: Vec<(String, [f32; 4])>,
     /// Its EnvModelCutAwayOverride is 2: the slot 0x148 call (0x00546650) set its owner's Object flag bit 8 (+0x258),
     /// so the area's cutoff writes its emitters' opacity (+0x4E0; DAOLib dev/CAMERA.md, "Object flag 8").
@@ -85,8 +87,8 @@ pub(crate) struct OwnerParts<'w, 's> {
 
 /// What [`plan_effects`] reads for [`start_effects`] besides the rules' orders ([`VisualOrder`]): the objects whose
 /// graphics are placed this frame (0x00697830 makes the pictures of the effects an object holds as its graphics are
-/// placed: a drawing come to draw its object), the figures whose weapons changed, the area shown last frame, and the stops
-/// of pictures spawned this frame, which wait a frame for their entity.
+/// placed: a drawing come to draw its object), the figures whose weapons changed, the area shown last frame, and the
+/// stops of pictures spawned this frame, which wait a frame for their entity.
 #[derive(SystemParam)]
 pub(crate) struct PictureEvents<'w, 's> {
     placed: Query<'w, 's, &'static Draws, Added<Draws>>,
@@ -96,18 +98,19 @@ pub(crate) struct PictureEvents<'w, 's> {
     carried: Local<'s, Vec<((u32, i32), bool)>>,
 }
 
-/// The area slots of the creatures' move orders (core `move_marker`, `UpdatePartyAreaSlot` 0x006AE780): each held one is
-/// a "Movement Indicator" (vfx 30000) drawn at the place walked to.
+/// The area slots of the creatures' move orders (core `move_marker`, `UpdatePartyAreaSlot` 0x006AE780): each held one
+/// is a "Movement Indicator" (vfx 30000) drawn at the place walked to.
 #[derive(Resource, Default)]
 pub(crate) struct MoveMarkers(paragon_core::game::move_marker::AreaSlots);
 
-/// Each creature's area slot brought up to date, as its update does; and the party's members' slots let go as dialogue mode
-/// or a script's cutscene begins (`GameModeDialog::Enter` 0x0068FE40 and `GameModeCutscene::Enter` 0x00692980, step 8:
-/// `CCParty::RemoveMembersAreaEntries` 0x006300B0, `CCCreature::ReleaseAreaSlot` 0x006A0D40 of each member of the active party,
-/// +0x234; at every enter, a cut following a cut too: each switch published since the last frame into a mode whose enter
-/// does it, `GameMode::releases_party_area_slots`, crate::modes), the update then reserving again for whoever still has a
-/// move target. The slots are taken out of [`MoveMarkers`] for the update over the rules by [`take_move_markers`] and put
-/// back by [`keep_move_markers`]; answers whether any was asked of, which marks the markers changed.
+/// Each creature's area slot brought up to date, as its update does; and the party's members' slots let go as dialogue
+/// mode or a script's cutscene begins (`GameModeDialog::Enter` 0x0068FE40 and `GameModeCutscene::Enter` 0x00692980,
+/// step 8: `CCParty::RemoveMembersAreaEntries` 0x006300B0, `CCCreature::ReleaseAreaSlot` 0x006A0D40 of each member of
+/// the active party, +0x234; at every enter, a cut following a cut too: each switch published since the last frame into
+/// a mode whose enter does it, `GameMode::releases_party_area_slots`, crate::modes), the update then reserving again
+/// for whoever still has a move target. The slots are taken out of [`MoveMarkers`] for the update over the rules by
+/// [`take_move_markers`] and put back by [`keep_move_markers`]; answers whether any was asked of, which marks the
+/// markers changed.
 pub(crate) fn update_move_markers(
     In(mut slots): In<paragon_core::game::move_marker::AreaSlots>,
     world: &World,
@@ -185,7 +188,8 @@ fn bind_shapes(
             let key = shape.node.to_ascii_lowercase();
             let Some(&node) = nodes.get(&key) else { continue };
             let list = own.entry(key).or_default();
-            // Any shape whose allow-emitter-spawn flag is set is bound, whatever its kind (BindToPhysicsShapes, 0x00542166).
+            // Any shape whose allow-emitter-spawn flag is set is bound, whatever its kind (BindToPhysicsShapes,
+            // 0x00542166).
             if shape.allow_emitter_spawn {
                 let q = shape.rotation;
                 let local = Affine3A::from_rotation_translation(
@@ -203,24 +207,24 @@ fn bind_shapes(
 /// The attachment type bound to the actor the owner follows (`CMP dword ptr [ESI], 0x4` at 0x00548BD6).
 pub(crate) const FOLLOWED_ACTOR_ATTACHMENT: u32 = 4;
 
-/// `Object::BindEmittersToFollowedActorShapes` (0x00548A70): the shapes a non-crust effect's type-4 emitters are born on.
-/// An effect with a crust map binds none here (0x00548A95; its type-4 emitters are the crust route's, [`hook_bones`]). Else
-/// the effect follows its owner (its first dependency's target object, +4 as `AttachToObjectNode` 0x0054D915 compares it,
-/// 0x00548AC8), and the owner's first attach dependency with a node (slot 0x18, true for an `ObjectAttachDependency`,
-/// 0x00548B32; the node at +8, 0x00548B3C, the one `Dependency::SetTarget` 0x00568C5D found by name) is Bevy's hierarchy: the
-/// node is the owner's parent (`parent`), on the object it follows (the nearest ancestor that `is_object`). The actor bound
-/// is that of the node's parent (+0x170, written by `ObjectNode::AddChild` 0x0055F074; read at 0x00548B49, its
-/// `ObjectNode::GetPhysicsActor` 0x0053CBF0 called at 0x00548B60), so the
-/// shapes are those of the followed object's own parts (`bind`, [`bind_shapes`]) that the bone carries (`name`, compared
-/// without case) and that allow emitter spawn (`BindToPhysicsShapes` 0x00542166); a weapon in hand is born over its hand's
-/// bone. Every type-4 emitter of the effect binds them (0x00548BD6); an owner attached to nothing (the level's own objects)
-/// binds none, and none bound is the exe's false (a node with no parent, or a parent with no actor: 0x00548B55, and
-/// `BindToPhysicsShapes` binds nothing to no actor, 0x00542104).
+/// `Object::BindEmittersToFollowedActorShapes` (0x00548A70): the shapes a non-crust effect's type-4 emitters are born
+/// on. An effect with a crust map binds none here (0x00548A95; its type-4 emitters are the crust route's,
+/// [`hook_bones`]). Else the effect follows its owner (its first dependency's target object, +4 as `AttachToObjectNode`
+/// 0x0054D915 compares it, 0x00548AC8), and the owner's first attach dependency with a node (slot 0x18, true for an
+/// `ObjectAttachDependency`, 0x00548B32; the node at +8, 0x00548B3C, the one `Dependency::SetTarget` 0x00568C5D found
+/// by name) is Bevy's hierarchy: the node is the owner's parent (`parent`), on the object it follows (the nearest
+/// ancestor that `is_object`). The actor bound is that of the node's parent (+0x170, written by `ObjectNode::AddChild`
+/// 0x0055F074; read at 0x00548B49, its `ObjectNode::GetPhysicsActor` 0x0053CBF0 called at 0x00548B60), so the shapes
+/// are those of the followed object's own parts (`bind`, [`bind_shapes`]) that the bone carries (`name`, compared
+/// without case) and that allow emitter spawn (`BindToPhysicsShapes` 0x00542166); a weapon in hand is born over its
+/// hand's bone. Every type-4 emitter of the effect binds them (0x00548BD6); an owner attached to nothing (the level's
+/// own objects) binds none, and none bound is the exe's false (a node with no parent, or a parent with no actor:
+/// 0x00548B55, and `BindToPhysicsShapes` binds nothing to no actor, 0x00542104).
 ///
-/// Left to the caller's loop (`BindEmittersToPhysics` 0x0054DF0C calls this once for each type-4 attachment of an emitter not
-/// yet bound, and each call appends, 0x00548BEC): an emitter here has one attachment and binds each shape once. The arrays'
-/// default slots (0x00548B24, 0x00548BAF) and the null object (0x00548A7B) are the exe's own guards: slices and an effect
-/// that exists have neither.
+/// Left to the caller's loop (`BindEmittersToPhysics` 0x0054DF0C calls this once for each type-4 attachment of an
+/// emitter not yet bound, and each call appends, 0x00548BEC): an emitter here has one attachment and binds each shape
+/// once. The arrays' default slots (0x00548B24, 0x00548BAF) and the null object (0x00548A7B) are the exe's own guards:
+/// slices and an effect that exists have neither.
 pub(crate) fn bind_emitters_to_followed_actor_shapes(
     crust: bool,
     items: &[daolib_sys::EffectItem],
@@ -254,9 +258,10 @@ pub(crate) fn bind_emitters_to_followed_actor_shapes(
         .collect()
 }
 
-/// By item and then by copy, the bone a crust effect's type-4 emitters are born on (0x0054B760): the parent of the owner's
-/// hook node that the copy is paired with (the copy's own, as [`spawn_effect`] pairs them), by its name in lower case;
-/// none where the pairing was refused ([`hooks_pair`]: no copy has an attach dependency to read the hook from).
+/// By item and then by copy, the bone a crust effect's type-4 emitters are born on (0x0054B760): the parent of the
+/// owner's hook node that the copy is paired with (the copy's own, as [`spawn_effect`] pairs them), by its name in
+/// lower case; none where the pairing was refused ([`hooks_pair`]: no copy has an attach dependency to read the hook
+/// from).
 fn hook_bones(
     asset: &EffectAsset,
     owner_hooks: &[(u8, Entity)],
@@ -293,11 +298,12 @@ fn hook_bones(
         .collect()
 }
 
-/// `Object::AttachEffectObject` (0x00543BD0), the owner model's slot 0xDC, which `AttachToOwnerModel` (0x0079D690) calls
-/// for a crust-attached effect ([`crate::render::vfx::remote::crust_attached`]): the effect's root is moved from the owner
-/// to the owner's node named GOB ([`paragon_core::rendering::visual_effect::placement::attach_effect_object`], over the owner's nodes depth
-/// first, each before its children), a child of it with no offset; where the owner has no such node the effect is
-/// attached to nothing and stays in the level's space. Its hooks are already paired with the owner's by [`spawn_effect`].
+/// `Object::AttachEffectObject` (0x00543BD0), the owner model's slot 0xDC, which `AttachToOwnerModel` (0x0079D690)
+/// calls for a crust-attached effect ([`crate::render::vfx::remote::crust_attached`]): the effect's root is moved from
+/// the owner to the owner's node named GOB
+/// ([`paragon_core::rendering::visual_effect::placement::attach_effect_object`], over the owner's nodes depth first,
+/// each before its children), a child of it with no offset; where the owner has no such node the effect is attached to
+/// nothing and stays in the level's space. Its hooks are already paired with the owner's by [`spawn_effect`].
 fn attach_effect_object(
     commands: &mut Commands,
     effect: &VisualEffect,
@@ -331,11 +337,12 @@ fn hooks_of(owner_hooks: &[(u8, Entity)], id: u8) -> impl Iterator<Item = Entity
 }
 
 /// Whether a crust effect's hook copies are paired with the owner's hooks: `CrustHookMap::AttachObject` (0x00562FE0)
-/// pairs none where `HasSameNodeCounts` (0x00562E50, [`paragon_core::rendering::visual_effect::placement::has_same_node_counts`]) refuses, the
-/// effect's map asked about the owner's (0x00543C10-0x00543C27). The effect's map holds every copy made of every hook
-/// item, under the item's id (`ObjectNodeCrustBlueprint::InstantiateHook` 0x005B3180 files each copy with
-/// `Object::AddCrustNode` 0x0054EA50; the node `Instantiate` 0x005B3080 hangs the copies on is filed nowhere), so two
-/// hook items of one id hold twice the owner's hooks of it and the whole pairing is refused, every id's.
+/// pairs none where `HasSameNodeCounts` (0x00562E50,
+/// [`paragon_core::rendering::visual_effect::placement::has_same_node_counts`]) refuses, the effect's map asked about
+/// the owner's (0x00543C10-0x00543C27). The effect's map holds every copy made of every hook item, under the item's id
+/// (`ObjectNodeCrustBlueprint::InstantiateHook` 0x005B3180 files each copy with `Object::AddCrustNode` 0x0054EA50; the
+/// node `Instantiate` 0x005B3080 hangs the copies on is filed nowhere), so two hook items of one id hold twice the
+/// owner's hooks of it and the whole pairing is refused, every id's.
 fn hooks_pair(items: &[daolib_sys::EffectItem], crust: bool, counts: &[usize], owner_hooks: &[(u8, Entity)]) -> bool {
     let own: Vec<u8> = items
         .iter()
@@ -350,8 +357,8 @@ fn hooks_pair(items: &[daolib_sys::EffectItem], crust: bool, counts: &[usize], o
 /// By item, how many copies of it the effect makes: a crust hook's subtree is made once per hook of its id on the owner
 /// (`ObjectNodeCrustBlueprint::Instantiate` 0x005B3080: one copy per `CrustHookMap::GetNodeCount`, 0x00562E10), so none
 /// where the owner has no hook of the id; any other node, one. A copy pairs with the owner's hook of its own index
-/// (`CrustHookMap::AttachObject` 0x00562FE0: the parent's node i with the child's node i, unless [`hooks_pair`] refuses;
-/// `DetachObject` 0x00563270 and `Tidy` 0x005633C0 are the entities' despawn).
+/// (`CrustHookMap::AttachObject` 0x00562FE0: the parent's node i with the child's node i, unless [`hooks_pair`]
+/// refuses; `DetachObject` 0x00563270 and `Tidy` 0x005633C0 are the entities' despawn).
 fn copy_counts(items: &[daolib_sys::EffectItem], crust: bool, hooks: impl Fn(u8) -> usize) -> Vec<usize> {
     items
         .iter()
@@ -420,10 +427,10 @@ pub(crate) fn take_effect_orders(
     Some(orders)
 }
 
-/// A picture to start, as [`plan_effects`] found it: its object (the area, for one at a location), its effect's id on the
-/// object (none for an instant one or the engine's own placement), its row, its place where it is at a location, what its
-/// effect gives its visual, the entity the object is drawn by, the creature's appearance (0 for every other kind) and the
-/// wearer of a wielded item.
+/// A picture to start, as [`plan_effects`] found it: its object (the area, for one at a location), its effect's id on
+/// the object (none for an instant one or the engine's own placement), its row, its place where it is at a location,
+/// what its effect gives its visual, the entity the object is drawn by, the creature's appearance (0 for every other
+/// kind) and the wearer of a wielded item.
 pub(crate) struct PictureStart {
     object: u32,
     id: Option<i32>,
@@ -435,8 +442,8 @@ pub(crate) struct PictureStart {
     wearer: Option<u32>,
 }
 
-/// What [`start_effects`] does with the effects in a frame, read over the rules by [`plan_effects`]: each effect playing that
-/// ends and how, and the pictures to start, in order.
+/// What [`start_effects`] does with the effects in a frame, read over the rules by [`plan_effects`]: each effect
+/// playing that ends and how, and the pictures to start, in order.
 pub(crate) struct EffectPlan {
     /// The area shown, whose scene draws the effects at a location.
     area: u32,
@@ -444,8 +451,9 @@ pub(crate) struct EffectPlan {
     starts: Vec<PictureStart>,
 }
 
-/// What the rules told since the last frame ([`take_effect_orders`]) read over the rules for [`start_effects`]: the effects
-/// that end, and the pictures to make with what each is drawn on. None where nothing was told and nothing changed.
+/// What the rules told since the last frame ([`take_effect_orders`]) read over the rules for [`start_effects`]: the
+/// effects that end, and the pictures to make with what each is drawn on. None where nothing was told and nothing
+/// changed.
 pub(crate) fn plan_effects(
     In(orders): In<Option<EffectOrders>>,
     world: &World,
@@ -465,11 +473,11 @@ pub(crate) fn plan_effects(
         engine_placed,
     } = orders?;
     let w = rules::rules(world);
-    // The world's events since the last frame. The engine makes an effect's picture at its apply and stops it at its removal
-    // (0x007A00A0, 0x0079FC10; 0x007A0150), takes an object's off at its deactivation and makes them again at its activation
-    // (`CCObject::SetActive` 0x00698CD0: slot +0x8C, 0x0079EC20; `ResumeEffects` 0x006978F0), and an object's graphics placed
-    // makes the pictures of the effects it holds (0x00697830); nothing walks the held effects each frame, so neither does this.
-    // The area shown: the one whose scene draws, its located effects with it.
+    // The world's events since the last frame. The engine makes an effect's picture at its apply and stops it at its
+    // removal (0x007A00A0, 0x0079FC10; 0x007A0150), takes an object's off at its deactivation and makes them again at
+    // its activation (`CCObject::SetActive` 0x00698CD0: slot +0x8C, 0x0079EC20; `ResumeEffects` 0x006978F0), and an
+    // object's graphics placed makes the pictures of the effects it holds (0x00697830); nothing walks the held effects
+    // each frame, so neither does this. The area shown: the one whose scene draws, its located effects with it.
     let area = seen.shown.0.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
     let placed: Vec<u32> = seen.placed.iter().filter_map(|d| d.id(world)).collect();
     let rewielded: Vec<Entity> = seen
@@ -497,8 +505,8 @@ pub(crate) fn plan_effects(
     }
     let mut held: HashMap<u32, Entity> = HashMap::new();
     // A weapon, shield or ammunition its wielder has equipped is an owner of its own for the effects added to the item
-    // (AddItemVisualEffect): the weapon model `get_model_object` gives it (`CCItem::GetModelObject` 0x00753E70), drawn by
-    // its appearance slot. By item: its wearer, whose id the weapon model answers for the item's crust rows
+    // (AddItemVisualEffect): the weapon model `get_model_object` gives it (`CCItem::GetModelObject` 0x00753E70), drawn
+    // by its appearance slot. By item: its wearer, whose id the weapon model answers for the item's crust rows
     // (`EffectObjects::create`).
     let mut items: HashMap<u32, u32> = HashMap::new();
     let mut wielded_now: Vec<u32> = Vec::new();
@@ -526,21 +534,21 @@ pub(crate) fn plan_effects(
     }
     // The entity an object is drawn by: a wielded item's holder, else the object's own entity.
     let drawn = |id: u32| held.get(&id).copied().or_else(|| index.entity(id));
-    // Stops first: an object destroyed has its effects stopped, their cessation played (`RemoveEffectsOfObject(id, true)`
-    // 0x0079EC20, called by `~CCObject` 0x0069A440), a creature's taken off at once (`~CCCreature` 0x006BB37C passes false:
-    // `VisualOrder::Removal`); an effect's picture stopped plays its cessation (0x007A0150); an object made
-    // inactive has its pictures taken off at once, no cessation (slot +0x8C); the area left takes its located effects with it.
-    // A stop for a picture spawned this very frame (applied and taken off before it was drawn: a conjure's effect of 0 s, an
-    // Instant ability's, issue #137) waits a frame for the entity, then plays its cessation as the engine's effect object does.
-    // Only a stop told after the effect's show is that picture's: one told before it was the earlier picture's, as when
-    // an object made inactive is made active again (`SetActive` 0x00698CD0: the pictures taken off by slot +0x8C, made
-    // anew by `ResumeEffects` 0x006978F0), and the picture made again stays.
+    // Stops first: an object destroyed has its effects stopped, their cessation played (`RemoveEffectsOfObject(id,
+    // true)` 0x0079EC20, called by `~CCObject` 0x0069A440), a creature's taken off at once (`~CCCreature` 0x006BB37C
+    // passes false: `VisualOrder::Removal`); an effect's picture stopped plays its cessation (0x007A0150); an object
+    // made inactive has its pictures taken off at once, no cessation (slot +0x8C); the area left takes its located
+    // effects with it. A stop for a picture spawned this very frame (applied and taken off before it was drawn: a
+    // conjure's effect of 0 s, an Instant ability's, issue #137) waits a frame for the entity, then plays its cessation
+    // as the engine's effect object does. Only a stop told after the effect's show is that picture's: one told before
+    // it was the earlier picture's, as when an object made inactive is made active again (`SetActive` 0x00698CD0: the
+    // pictures taken off by slot +0x8C, made anew by `ResumeEffects` 0x006978F0), and the picture made again stays.
     let removed_owners: Vec<(Entity, bool)> = removals
         .iter()
         .filter_map(|&(id, gracefully)| drawn(id).map(|owner| (owner, gracefully)))
         .collect();
-    // Each stop by its effect, with whether it is immediate (the holder's keep byte, 0x007A0169: destroyed, no cessation).
-    // The stops carried from the last frame may wait again.
+    // Each stop by its effect, with whether it is immediate (the holder's keep byte, 0x007A0169: destroyed, no
+    // cessation). The stops carried from the last frame may wait again.
     let carried_before: Vec<(u32, i32)> = seen.carried.iter().map(|&(key, _)| key).collect();
     let mut endings = Endings::new(
         removals,
@@ -560,9 +568,9 @@ pub(crate) fn plan_effects(
     let mut have: std::collections::HashSet<(u32, i32)> = std::collections::HashSet::new();
     let mut ends: Vec<(Entity, Ending)> = Vec::new();
     for (entity, effect) in &playing {
-        // Core's endings (`RemoveEffectsOfObject` 0x0079EC20, `RemoveVfx` 0x00695360, the area's contents): an effect no
-        // game object placed is matched by the entity it is drawn on; a marker released (`ReleaseAreaSlot` 0x006A0D40)
-        // stops its effect.
+        // Core's endings (`RemoveEffectsOfObject` 0x0079EC20, `RemoveVfx` 0x00695360, the area's contents): an effect
+        // no game object placed is matched by the entity it is drawn on; a marker released (`ReleaseAreaSlot`
+        // 0x006A0D40) stops its effect.
         let owner = effect.owner;
         let drawn_on = Ending::strongest(removed_owners.iter().filter(|r| r.0 == owner).map(|r| r.1));
         let marker_released = effect.key.is_some_and(|key| {
@@ -580,19 +588,20 @@ pub(crate) fn plan_effects(
             }
         }
     }
-    // The pictures to make: each effect applied; every effect an object holds as its graphics are placed, it is made active, or
-    // a weapon of it is wielded; the located effects of an area entered; a marker held.
+    // The pictures to make: each effect applied; every effect an object holds as its graphics are placed, it is made
+    // active, or a weapon of it is wielded; the located effects of an area entered; a marker held.
     let mut starts: Vec<(u32, Option<i32>, i64, Option<(paragon_core::math::Vec3, f32)>)> = Vec::new();
     let want =
         |starts: &mut Vec<_>, have: &mut std::collections::HashSet<(u32, i32)>, object: u32, id: i32, row: i64| {
             let Some(o) = w.activity(object) else { return };
-            // An inactive object draws none of its effects (issue #92). SetActive(false) (0x00698CD0) hides the object (slot
-            // +0x13C, 0x0069A950) and calls slot +0x8C, which through 0x0079EC20 takes every client effect whose owner (+0x450)
-            // or crust target (+0x454) it is off its owner at once (0x0079DF10: detached and pooled, no cessation); the hide's
-            // slot +0x108 (0x0069A950 out of explore and combat, 0x00695A90 at the fade's end) calls +0x8C again. The effect's
-            // placing (0x00697830) makes no picture unless the owner's graphics object (+0x154) is placed (0x00694FC0) or its
-            // slot +0x14 answers; its activation makes them (`VisualOrder::Activity`). An owner with no area makes none
-            // (0x0069786C: `SEffectsHolder_CreateVisual`, slot 0xA0 null), nor one whose graphics are not placed (0x00697879).
+            // An inactive object draws none of its effects (issue #92). SetActive(false) (0x00698CD0) hides the object
+            // (slot +0x13C, 0x0069A950) and calls slot +0x8C, which through 0x0079EC20 takes every client effect whose
+            // owner (+0x450) or crust target (+0x454) it is off its owner at once (0x0079DF10: detached and pooled, no
+            // cessation); the hide's slot +0x108 (0x0069A950 out of explore and combat, 0x00695A90 at the fade's end)
+            // calls +0x8C again. The effect's placing (0x00697830) makes no picture unless the owner's graphics object
+            // (+0x154) is placed (0x00694FC0) or its slot +0x14 answers; its activation makes them
+            // (`VisualOrder::Activity`). An owner with no area makes none (0x0069786C: `SEffectsHolder_CreateVisual`,
+            // slot 0xA0 null), nor one whose graphics are not placed (0x00697879).
             let located = object == area;
             let graphics_placed = drawn(object).is_some();
             if !located && (!o.active || !paragon_core::game::effects::draws_its_visuals(w, object, graphics_placed)) {
@@ -601,14 +610,15 @@ pub(crate) fn plan_effects(
             if !have.insert((object, id)) {
                 return;
             }
-            // An effect applied at a location is drawn at its place, turned by its orientation's yaw (`ApplyEffectAtLocation`
-            // 0x0065C9AF: vector 0 the place, vector 1 the orientation).
+            // An effect applied at a location is drawn at its place, turned by its orientation's yaw
+            // (`ApplyEffectAtLocation` 0x0065C9AF: vector 0 the place, vector 1 the orientation).
             let listed = w.effects(object);
             let place = located.then(|| listed?.valid_of(id)).flatten().and_then(|e| {
                 e.script
                     .vectors()
                     .first()
-                    // The location's facing, as GETFACINGFROMLOCATION reads it from its orientation vector (CALL 0x0065B697).
+                    // The location's facing, as GETFACINGFROMLOCATION reads it from its orientation vector (CALL
+                    // 0x0065B697).
                     .map(|&at| (at, e.script.vectors().get(1).map_or(0.0, |&v| v.to_angle()))) // CALL 0x0065B697
             });
             starts.push((object, Some(id), row, place));
@@ -626,7 +636,8 @@ pub(crate) fn plan_effects(
         }
     }
     // A held area slot is a marker of the area, drawn at its place until released (`ReserveAreaSlot` 0x006A0CE0 places
-    // `CCArea::PlacePooledVfx` 0x00685E50's row 30000, `ReleaseAreaSlot` 0x006A0D40 hides it); its key is the slot's serial.
+    // `CCArea::PlacePooledVfx` 0x00685E50's row 30000, `ReleaseAreaSlot` 0x006A0D40 hides it); its key is the slot's
+    // serial.
     if markers_moved || area_entered {
         for &(id, at) in &held_markers {
             if have.insert((area, id)) {
@@ -647,8 +658,8 @@ pub(crate) fn plan_effects(
     let instants: Vec<(u32, i64, Option<(paragon_core::math::Vec3, f32)>, VisualLook)> = asked
         .into_iter()
         .filter_map(|(target, e)| {
-            // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a holder whose
-            // model level of detail (`GetModelLodLevel`, as `lod_of_band` draws it) is above 2.
+            // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a
+            // holder whose model level of detail (`GetModelLodLevel`, as `lod_of_band` draws it) is above 2.
             let level =
                 paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(w, target))
                     as i32; // 0x007A00DA
@@ -664,9 +675,9 @@ pub(crate) fn plan_effects(
             Some((target, i64::from(*e.script.ints().first()?), place, VisualLook::of(&e)))
         })
         .collect();
-    // What each picture gives its visual besides the row (`GetVisualParams` 0x0079F540): read from the effect it was made for,
-    // which an effect already gone from its holder (applied and removed before it was drawn) no longer has; an instant one brings
-    // its own.
+    // What each picture gives its visual besides the row (`GetVisualParams` 0x0079F540): read from the effect it was
+    // made for, which an effect already gone from its holder (applied and removed before it was drawn) no longer has;
+    // an instant one brings its own.
     let starts: Vec<_> = starts
         .into_iter()
         .map(|(object, id, row, place)| {
@@ -680,8 +691,9 @@ pub(crate) fn plan_effects(
                 .into_iter()
                 .map(|(object, row, place, look)| (object, None, row, place, look)),
         )
-        // The engine's own placements (`VfxManager::Place` on the object, no effect behind them and no `ShouldStartEffectVisual`
-        // test): the row alone, with no effect's look (`GetVisualParams` 0x0079F540 reads one from an effect).
+        // The engine's own placements (`VfxManager::Place` on the object, no effect behind them and no
+        // `ShouldStartEffectVisual` test): the row alone, with no effect's look (`GetVisualParams` 0x0079F540 reads one
+        // from an effect).
         .chain(
             engine_placed
                 .into_iter()
@@ -706,9 +718,9 @@ pub(crate) fn plan_effects(
     Some(EffectPlan { area, ends, starts })
 }
 
-/// Starts each visual effect the script world keeps on an object drawn, and the instant ones it
-/// handed over; stops each whose effect is gone from its holder (death takes a crust: effects.rs). What the rules told
-/// is taken by [`take_effect_orders`] and read over the rules by [`plan_effects`]; here the pictures are made and ended.
+/// Starts each visual effect the script world keeps on an object drawn, and the instant ones it handed over; stops each
+/// whose effect is gone from its holder (death takes a crust: effects.rs). What the rules told is taken by
+/// [`take_effect_orders`] and read over the rules by [`plan_effects`]; here the pictures are made and ended.
 pub(crate) fn start_effects(
     In(plan): In<Option<EffectPlan>>,
     mut commands: Commands,
@@ -798,9 +810,9 @@ pub(crate) fn start_effects(
         effect.life = kept_life_of(&effect.asset);
         spawn_visual(&mut commands, Name::new(format!("vfx {} on {owner}", model.0)), effect);
     }
-    // The rows the engine places on an object itself (a projectile's crust effect): made as an engine placement of the row on
-    // that owner, its size 0 as it is no creature (slot 39), at the scale of 1 times the size's ratio (`LoadFromRow`
-    // 0x007EA550); a crust row on an owner with no crust hooks draws nothing (0x00579EB0), as below.
+    // The rows the engine places on an object itself (a projectile's crust effect): made as an engine placement of the
+    // row on that owner, its size 0 as it is no creature (slot 39), at the scale of 1 times the size's ratio
+    // (`LoadFromRow` 0x007EA550); a crust row on an owner with no crust hooks draws nothing (0x00579EB0), as below.
     for (owner, placed) in &placed_rows {
         let Some((asset, ratio)) = library.effect(&install.0, &definitions.0, &mut assets, &look, placed.0, 0.0) else {
             continue;
@@ -890,8 +902,8 @@ pub(crate) fn start_effects(
         let Some((asset, ratio)) = tinted else {
             continue;
         };
-        // `LoadFromRow` (0x007EA550) scales the visual by the params' scale times the owner's size ratio (FMUL at 0x007EAA4E, then
-        // `VfxObject::SetScale`, CALL 0x007EAA5F).
+        // `LoadFromRow` (0x007EA550) scales the visual by the params' scale times the owner's size ratio (FMUL at
+        // 0x007EAA4E, then `VfxObject::SetScale`, CALL 0x007EAA5F).
         let scale = look_of.scale * ratio;
         // A crust row applied at a location draws nothing (DAOLib EFFECTS.md, "A crust row at a location draws
         // nothing", #225): the area's holder (0x0067C070) makes the area the owner with a crust target of 0, the maker
@@ -921,8 +933,8 @@ pub(crate) fn start_effects(
         // space (0x0079D410: under the area's scene, the location's position and orientation; no hook).
         let anchor = at_location.then(|| {
             let (at, facing) = place.unwrap_or_default();
-            // The maker keeps the place while the effect is unstarted (`SetPosition` 0x007E9A10, CALL 0x0079E8F8) and the
-            // placement's end puts the area's effect there (CALL 0x0079DA9C): it stands where it was made.
+            // The maker keeps the place while the effect is unstarted (`SetPosition` 0x007E9A10, CALL 0x0079E8F8) and
+            // the placement's end puts the area's effect there (CALL 0x0079DA9C): it stands where it was made.
             let drawn_at = at;
             commands
                 .spawn((
@@ -961,8 +973,9 @@ pub(crate) fn start_effects(
             id.map(|id| (object, id)),
             scale,
         );
-        // The objects it is held against (`VfxManager::CreateEffect` 0x0079E8A0): the area of an effect at a location is no
-        // object the client finds, so it gives no model; a drawn item is its wearer's (the only items drawn are wielded).
+        // The objects it is held against (`VfxManager::CreateEffect` 0x0079E8A0): the area of an effect at a location
+        // is no object the client finds, so it gives no model; a drawn item is its wearer's (the only items drawn are
+        // wielded).
         let model = if at_location { None } else { wearer.or(Some(object)) };
         effect.objects = EffectObjects::create(object, crust, model);
         // Not crust-bound, on an object: it follows its owner (`SyncEffectToOwner` 0x0079D580).
@@ -1009,7 +1022,8 @@ pub(crate) fn start_effects(
     }
 }
 
-/// What an effect gives its visual besides its row: the params `CGameEffect::GetVisualParams` (0x0079F540) reads from it.
+/// What an effect gives its visual besides its row: the params `CGameEffect::GetVisualParams` (0x0079F540) reads from
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct VisualLook {
     /// The scale ([`paragon_core::game::effects::EffectData::visual_scale`]).
@@ -1034,8 +1048,8 @@ impl VisualLook {
 }
 
 /// On the character creation paperdoll's figure: the visual effects rows it wears, as `CopyEquipmentToPaperCreature`
-/// (0x007B8950) chose them from the hero's (`paragon_core::game::effects::paperdoll::paperdoll_effect_rows`), started by
-/// [`start_paperdoll_effects`] once the figure is drawn.
+/// (0x007B8950) chose them from the hero's (`paragon_core::game::effects::paperdoll::paperdoll_effect_rows`), started
+/// by [`start_paperdoll_effects`] once the figure is drawn.
 #[derive(Component, Clone, Debug, Default)]
 pub struct PaperEffects(pub Vec<i64>);
 
@@ -1045,8 +1059,9 @@ pub(crate) struct PaperEffectsStarted;
 
 /// Starts the effects the paperdoll's figure wears, once, each held on the figure (`DuplicateAttachedEffects` copies
 /// them to the figure as they play on the hero). The copies' burst emitters (emit type 1) are hidden (the second loop
-/// of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`): they are not drawn, so the host drops them. The
-/// other emitters are presimulated for 2 s (slot +0x88 with (1, 2.0), 0x007B8CCF): [`paragon_core::game::effects::paperdoll::paper_emitter`].
+/// of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`): they are not drawn, so the host drops them.
+/// The other emitters are presimulated for 2 s (slot +0x88 with (1, 2.0), 0x007B8CCF):
+/// [`paragon_core::game::effects::paperdoll::paper_emitter`].
 pub(crate) fn start_paperdoll_effects(
     mut commands: Commands,
     install: Res<Install>,
@@ -1070,8 +1085,9 @@ pub(crate) fn start_paperdoll_effects(
 ) {
     let Ok(level_root) = roots.single() else { return };
     for (owner, figure, tree, rows) in &figures {
-        // The paperdoll's figure once it is drawn; a party picker's stage clone (`GameModePartyPicker::CreateStageClone`
-        // 0x007662A0 makes the same call, at 0x007664E0) once its draw has given it its tree.
+        // The paperdoll's figure once it is drawn; a party picker's stage clone
+        // (`GameModePartyPicker::CreateStageClone` 0x007662A0 makes the same call, at 0x007664E0) once its draw has
+        // given it its tree.
         let appearance = match (figure, tree) {
             (Some(figure), _) if figure.drawn => figure.appearance,
             (None, Some(tree)) => tree.appearance,
@@ -1091,9 +1107,10 @@ pub(crate) fn start_paperdoll_effects(
             let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
                 continue;
             };
-            // `DuplicateAttachedEffects` (0x0079EF50, the call at 0x007B8B3F) copies only the hero's effects with +0x440 == 1
-            // (the compare at 0x0079F00A..): the crust-attached ones (`AttachToOwnerModel` 0x0079D690 sets it), and whose node
-            // is the hero's (+0x14 of the node's owner is the hero, `fromObject`), as every effect held in the hero's list is.
+            // `DuplicateAttachedEffects` (0x0079EF50, the call at 0x007B8B3F) copies only the hero's effects with
+            // +0x440 == 1 (the compare at 0x0079F00A..): the crust-attached ones (`AttachToOwnerModel` 0x0079D690 sets
+            // it), and whose node is the hero's (+0x14 of the node's owner is the hero, `fromObject`), as every effect
+            // held in the hero's list is.
             if !crate::render::vfx::remote::crust_attached(&asset) {
                 continue;
             }
@@ -1278,7 +1295,8 @@ pub(crate) fn spawn_effect(
                 Transform::IDENTITY,
                 Visibility::Hidden,
                 NoFrustumCulling,
-                // Its sort centre, moved to its quads each frame (#380); `calculate_bounds` leaves out what is never culled.
+                // Its sort centre, moved to its quads each frame (#380); `calculate_bounds` leaves out what is never
+                // culled.
                 Aabb::default(),
                 ChildOf(level_root),
             ));
@@ -1397,10 +1415,11 @@ mod tests {
     use crate::vector::ToCore;
     use daolib_sys::EffectItem;
 
-    /// When a switch into the dialogue or the cutscene mode is published, the party's members' area slots shall be let go
-    /// in that frame, a cut following a cut included, and the same update reserve anew for a member still ordered to move;
-    /// a frame with no switch, or a switch into another mode, shall keep them. [CCParty::RemoveMembersAreaEntries
-    /// 0x006300B0 at GameModeDialog::Enter 0x0068FECB and GameModeCutscene::Enter 0x00692BFA; UpdatePartyAreaSlot 0x006AE780]
+    /// When a switch into the dialogue or the cutscene mode is published, the party's members' area slots shall be let
+    /// go in that frame, a cut following a cut included, and the same update reserve anew for a member still ordered to
+    /// move; a frame with no switch, or a switch into another mode, shall keep them. [CCParty::RemoveMembersAreaEntries
+    /// 0x006300B0 at GameModeDialog::Enter 0x0068FECB and GameModeCutscene::Enter 0x00692BFA; UpdatePartyAreaSlot
+    /// 0x006AE780]
     #[test]
     fn a_scenes_switch_lets_the_partys_area_slots_go_in_its_frame() {
         use paragon_core::game::commands::{CommandData, FLAG_PLAYER, Location, MOVE_TO_LOCATION};
@@ -1453,10 +1472,10 @@ mod tests {
     struct Ended(Vec<Vec<(Entity, Ending)>>);
 
     /// When an object is destroyed in a frame, the effects drawn on its drawing shall be stopped in that frame, a
-    /// placeable's with their cessation played: one held against the object, and one no game object placed, matched by the
-    /// drawing it is drawn on, which is found by the destroyed object's id through the frame though the object's entity is
-    /// gone. An effect drawn on another object's drawing shall be kept. [`RemoveEffectsOfObject` 0x0079EC20, called by
-    /// `~CCObject` 0x0069A440 with stopGracefully true]
+    /// placeable's with their cessation played: one held against the object, and one no game object placed, matched by
+    /// the drawing it is drawn on, which is found by the destroyed object's id through the frame though the object's
+    /// entity is gone. An effect drawn on another object's drawing shall be kept. [`RemoveEffectsOfObject` 0x0079EC20,
+    /// called by `~CCObject` 0x0069A440 with stopGracefully true]
     #[test]
     fn a_destroyed_owners_effects_are_stopped_in_the_frame_of_the_destroy() {
         use crate::scripting::objects::{despawn_gone, mark_gone, spawn_drawing};
@@ -1587,14 +1606,15 @@ mod tests {
         }
     }
 
-    /// The effects to make that [`take_effect_orders`] handed out in each frame, none for a frame it handed out nothing.
+    /// The effects to make that [`take_effect_orders`] handed out in each frame, none for a frame it handed out
+    /// nothing.
     #[derive(Resource, Default)]
     struct Taken(Vec<Option<Vec<(u32, i32, i32)>>>);
 
-    /// When the rules' world is replaced (by a world moved in, or by a module's unload: a load, a new game) while no level
-    /// is drawn, the orders to the effects' pictures the replaced world told and the host has not yet taken shall be let
-    /// go with it: the first frame with a level drawn shall take only what the new world told. [`ClientExoApp::UnloadModule`
-    /// 0x005D6A50 lets the old module's objects go, and with them the effects they held]
+    /// When the rules' world is replaced (by a world moved in, or by a module's unload: a load, a new game) while no
+    /// level is drawn, the orders to the effects' pictures the replaced world told and the host has not yet taken shall
+    /// be let go with it: the first frame with a level drawn shall take only what the new world told.
+    /// [`ClientExoApp::UnloadModule` 0x005D6A50 lets the old module's objects go, and with them the effects they held]
     #[test]
     fn orders_told_by_a_replaced_rules_world_are_let_go_with_it() {
         use paragon_core::game::effects::visuals::Order;
@@ -1803,7 +1823,8 @@ mod tests {
     /// Fixture: a tint an effect gives its visual.
     const FIXTURE_TINT: [f32; 3] = [0.5, 0.25, 1.0];
 
-    /// `GetVisualParams` (0x0079F540) as the host takes it: the effect's scale and tint, the defaults for an effect with none.
+    /// `GetVisualParams` (0x0079F540) as the host takes it: the effect's scale and tint, the defaults for an effect
+    /// with none.
     #[test]
     fn get_visual_params_reach_the_visual() {
         let none = VisualLook::of(&paragon_core::game::effects::EffectData::default());
@@ -1822,8 +1843,8 @@ mod tests {
         assert_eq!(look.tint, Some(Vec3::from_array(FIXTURE_TINT).extend(1.0)));
     }
 
-    /// `ResumeEffects` (0x006978F0): an object made active or placed makes the pictures of the effects it holds that show one,
-    /// and none of a stopped one.
+    /// `ResumeEffects` (0x006978F0): an object made active or placed makes the pictures of the effects it holds that
+    /// show one, and none of a stopped one.
     #[test]
     fn resume_effects_0x006978f0_makes_the_held_effects_pictures() {
         /// Fixture: a visual effects row.
@@ -1955,8 +1976,8 @@ mod tests {
         assert_eq!(bound(false, &items, HELD, creature_shapes()), [BONE_NAME]);
     }
 
-    /// 0x00548B32-0x00548B43, 0x00548C18: the first attach dependency with a node is the one used; the object followed is
-    /// the nearest one above the node, the search going no further.
+    /// 0x00548B32-0x00548B43, 0x00548C18: the first attach dependency with a node is the one used; the object followed
+    /// is the nearest one above the node, the search going no further.
     #[test]
     fn bind_emitters_to_followed_actor_shapes_uses_the_first_attach_dependency() {
         let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
@@ -1969,8 +1990,8 @@ mod tests {
         assert_eq!(asked, Some(entity(BONE)));
     }
 
-    /// 0x00548B49-0x00548B62: the actor is the one at the node's +0x170, the node's parent bone's: only the shapes on that
-    /// bone, compared without case.
+    /// 0x00548B49-0x00548B62: the actor is the one at the node's +0x170, the node's parent bone's: only the shapes on
+    /// that bone, compared without case.
     #[test]
     fn bind_emitters_to_followed_actor_shapes_binds_the_nodes_bone_shapes() {
         let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
@@ -1993,7 +2014,8 @@ mod tests {
         assert!(bound(false, &emitting(1), HELD, creature_shapes()).is_empty());
     }
 
-    /// 0x00548B4F-0x00548B55: a node with no actor (no bone above it to name) binds nothing, and nothing bound is false.
+    /// 0x00548B4F-0x00548B55: a node with no actor (no bone above it to name) binds nothing, and nothing bound is
+    /// false.
     #[test]
     fn bind_emitters_to_followed_actor_shapes_binds_nothing_for_a_node_with_no_actor() {
         let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
@@ -2011,7 +2033,8 @@ mod tests {
         assert!(bound(false, &items, BONE, creature_shapes()).is_empty());
     }
 
-    /// 0x00548BF1: the result is true when any shape is bound: shapes bound where the bone carries one, none where it does not.
+    /// 0x00548BF1: the result is true when any shape is bound: shapes bound where the bone carries one, none where it
+    /// does not.
     #[test]
     fn bind_emitters_to_followed_actor_shapes_is_true_when_a_shape_binds() {
         let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
@@ -2095,8 +2118,8 @@ mod tests {
         ecs.get::<ChildOf>(e).expect("a parent").parent()
     }
 
-    /// The owner's nodes of `names`, each under the node at its `parents` index (the owner itself where none), spawned in
-    /// order; then an effect with a crust hook node spawned on the owner, which holds no hooks, and attached to it.
+    /// The owner's nodes of `names`, each under the node at its `parents` index (the owner itself where none), spawned
+    /// in order; then an effect with a crust hook node spawned on the owner, which holds no hooks, and attached to it.
     /// Answers the world, the effect, the owner's nodes and the level's root.
     fn attached_to(names: &[&str], parents: &[Option<usize>]) -> (World, VisualEffect, Vec<Entity>, Entity) {
         let items = vec![item(None, None), item(Some(0), Some(HOOK))];
@@ -2116,9 +2139,9 @@ mod tests {
         (ecs, made, nodes, level_root)
     }
 
-    /// 0x00543C2C-0x00543C92: the effect is attached at the owner's node named "GOB" (the owner's `FindNodeByName`, CALL
-    /// 0x00543C52; the effect's `AttachToObjectNode`, CALL 0x00543C92), not at the owner itself: its root is the GOB
-    /// node's child, wherever the node is under the owner, and its own nodes stay under its root.
+    /// 0x00543C2C-0x00543C92: the effect is attached at the owner's node named "GOB" (the owner's `FindNodeByName`,
+    /// CALL 0x00543C52; the effect's `AttachToObjectNode`, CALL 0x00543C92), not at the owner itself: its root is the
+    /// GOB node's child, wherever the node is under the owner, and its own nodes stay under its root.
     #[test]
     fn attach_effect_object_hangs_the_whole_at_the_owners_gob() {
         let gob = paragon_core::rendering::visual_effect::placement::EFFECT_OBJECT_NODE;
@@ -2138,8 +2161,8 @@ mod tests {
         assert_eq!(parent(&ecs, made.root), nodes[2]);
     }
 
-    /// An owner with no node named GOB gives a null node, which `AttachToObjectNode` refuses (0x0054D898): the effect is
-    /// attached to nothing, neither the owner nor any node of it.
+    /// An owner with no node named GOB gives a null node, which `AttachToObjectNode` refuses (0x0054D898): the effect
+    /// is attached to nothing, neither the owner nor any node of it.
     #[test]
     fn attach_effect_object_without_a_gob_attaches_to_nothing_of_the_owner() {
         let (ecs, made, nodes, level_root) = attached_to(&["body", "GOBLIN"], &[None, Some(0)]);
@@ -2194,8 +2217,8 @@ mod tests {
         assert_eq!(made.extra_nodes.len(), 2);
     }
 
-    /// `CrustHookMap::AttachObject` (0x00562FE0) walks the effect's ids only (0x0056304A-0x00563251): the owner's hooks of
-    /// an id no node of the effect carries are given no node of it.
+    /// `CrustHookMap::AttachObject` (0x00562FE0) walks the effect's ids only (0x0056304A-0x00563251): the owner's hooks
+    /// of an id no node of the effect carries are given no node of it.
     #[test]
     fn attach_object_leaves_the_owners_hooks_of_other_ids_bare() {
         let items = vec![item(None, None), item(Some(0), Some(HOOK))];
@@ -2274,9 +2297,9 @@ mod tests {
         }
     }
 
-    /// A copy left unpaired keeps its place in the effect: the crust node `Instantiate` hangs the copies on and the copy
-    /// itself both carry the item's transform (`InitNode` 0x00572230 at 0x005B30E0 and 0x005B31BF), so it is applied
-    /// twice, where a paired copy takes its hook's place instead.
+    /// A copy left unpaired keeps its place in the effect: the crust node `Instantiate` hangs the copies on and the
+    /// copy itself both carry the item's transform (`InitNode` 0x00572230 at 0x005B30E0 and 0x005B31BF), so it is
+    /// applied twice, where a paired copy takes its hook's place instead.
     #[test]
     fn has_same_node_counts_refusing_leaves_a_copy_its_own_transform_twice() {
         let mut moved = item(Some(0), Some(HOOK));

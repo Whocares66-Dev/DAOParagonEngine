@@ -28,8 +28,8 @@ const HOSTILE: RingInputs = RingInputs { hostile: true, ..SEEN };
 const MEMBER: RingInputs = RingInputs { party: true, ..SEEN };
 
 /// When the creature chooses its selection ring, the creature shall immediately pick none in a mode hiding rings, or
-/// dead or inactive, else its standing's row (party, sight, hostility, combat, cursor, 0x15); a party member's row shall
-/// be the selected one for every member of the party's selection, the controlled one or not. [UpdateSelectionRing
+/// dead or inactive, else its standing's row (party, sight, hostility, combat, cursor, 0x15); a party member's row
+/// shall be the selected one for every member of the party's selection, the controlled one or not. [UpdateSelectionRing
 /// 0x006AAC50: 0x006AAC5B-0x006AAC75, IsSelected 0x006316D0 at 0x006AACBA, 0x006AAD10, 0x006AAD5F; SetCursorTargeted
 /// 0x006AAE00: 0x006AAE04]
 #[test]

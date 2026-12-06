@@ -1,7 +1,7 @@
-//! The 16:9 pillarbox of conversations and cutscenes: on a window wider than 16:9, entering either mode gives the area's
-//! camera and every interface movie a centred 16:9 rectangle, and leaving gives them the whole window back
-//! (IGraphicsInternal slots 63 and 64, 0x005273B0 and 0x005274C0, called by GameModeDialog::Enter 0x0068FE4C and
-//! Leave 0x0069110D, GameModeCutscene::Enter 0x006929B6 and Leave 0x006924A0). On a narrower window nothing changes: the
+//! The 16:9 pillarbox of conversations and cutscenes: on a window wider than 16:9, entering either mode gives the
+//! area's camera and every interface movie a centred 16:9 rectangle, and leaving gives them the whole window back
+//! (IGraphicsInternal slots 63 and 64, 0x005273B0 and 0x005274C0, called by GameModeDialog::Enter 0x0068FE4C and Leave
+//! 0x0069110D, GameModeCutscene::Enter 0x006929B6 and Leave 0x006924A0). On a narrower window nothing changes: the
 //! movies' own bars do that side (cutscene.rs's `Letterbox`).
 //!
 //! The rectangle is worked out once, on entering. A resize inside the mode gives the camera the whole window and leaves

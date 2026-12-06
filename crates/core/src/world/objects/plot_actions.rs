@@ -19,8 +19,8 @@ pub struct PlotActions {
     pub new_set: bool,
     /// The shown list: an action's id in each slot, 0 for an empty slot. Empty while the set is 0.
     pub shown: Vec<i32>,
-    /// The engine's actions (ArmyInfo, one per plotactiondefines row with an ID and an ActionSet) in the table's row order:
-    /// (id, ActionSet). Loaded from the data tables once.
+    /// The engine's actions (ArmyInfo, one per plotactiondefines row with an ID and an ActionSet) in the table's row
+    /// order: (id, ActionSet). Loaded from the data tables once.
     pub table: Vec<(i32, i32)>,
     /// The actions' cooldowns under way, by action id (`ArmyInfo` +0x9C, +0xA0, +0xB0 and +0xC0 to +0xE0).
     pub cooldowns: HashMap<i32, Cooldown>,
@@ -34,8 +34,8 @@ pub struct Cooldown {
     pub remaining: f32,
     /// `CooldownPercent` (+0xB0): the part left, 1 when set.
     pub percent: f32,
-    /// The event sent when it ends (+0xC0), who sends it (+0xC4, the script's caller) and who gets it (+0xC8), and the script
-    /// the event runs in place of the target's own (+0xCC), empty for none.
+    /// The event sent when it ends (+0xC0), who sends it (+0xC4, the script's caller) and who gets it (+0xC8), and the
+    /// script the event runs in place of the target's own (+0xCC), empty for none.
     pub event: i32,
     pub caller: u32,
     pub target: u32,
@@ -61,8 +61,8 @@ impl Default for PlotActions {
 /// plotactiondefines' number in the data tables (`LoadArmyInfosFromGda` 0x006FDA30: `PUSH 0x8e` at 0x006FDA69).
 const PLOT_ACTION_DEFINES: i32 = 0x8E;
 
-/// An action's count (`Health`, ArmyInfo +0x7C) as `ArmyInfo::ArmyInfo` (0x006FCBD0) makes it, before a script sets one:
-/// -1, which the bar's movie shows as no counter.
+/// An action's count (`Health`, ArmyInfo +0x7C) as `ArmyInfo::ArmyInfo` (0x006FCBD0) makes it, before a script sets
+/// one: -1, which the bar's movie shows as no counter.
 pub const ARMY_INFO_DEFAULT_COUNT: i32 = -1;
 
 /// The number of slots the set's list is padded to (ForScript_SetPlotActionSet 0x006FDB40: `5 - size` empty entries).
@@ -70,17 +70,18 @@ const PLOT_ACTION_SLOTS: usize = 5;
 
 impl PlotActions {
     /// The engine's action list from the rows of plotactiondefines, `(ID, ActionSet)` in the merged table's row order
-    /// (`ArmyControl::LoadArmyInfosFromGda` 0x006FDA30, ID 15874): an `ArmyInfo` only for a row whose ID and ActionSet are
-    /// both non-zero, so an action with no set is never on the bar.
+    /// (`ArmyControl::LoadArmyInfosFromGda` 0x006FDA30, ID 15874): an `ArmyInfo` only for a row whose ID and ActionSet
+    /// are both non-zero, so an action with no set is never on the bar.
     pub fn load_table(&mut self, rows: impl IntoIterator<Item = (i32, i32)>) {
         self.table = rows.into_iter().filter(|&(id, set)| id != 0 && set != 0).collect();
     }
 
-    /// `ArmyControl::LoadArmyInfosFromGda` (0x006FDA30): plotactiondefines ([`PLOT_ACTION_DEFINES`], `FindTable(0x8E)` at
-    /// 0x006FDA6E) walked by row index (0x006FDA94-0x006FDB22), each row's ID and ActionSet read (slot +0x48 at 0x006FDAA6
-    /// and 0x006FDABC). A row both cells of which are read and non-zero is an action, in row order ([`Self::load_table`]);
-    /// any other is passed by. With no table the list stays empty. Each action starts as `ArmyInfo::ArmyInfo` (0x006FCBD0)
-    /// makes it: state 0, count [`ARMY_INFO_DEFAULT_COUNT`], not Updated, no cooldown.
+    /// `ArmyControl::LoadArmyInfosFromGda` (0x006FDA30): plotactiondefines ([`PLOT_ACTION_DEFINES`], `FindTable(0x8E)`
+    /// at 0x006FDA6E) walked by row index (0x006FDA94-0x006FDB22), each row's ID and ActionSet read (slot +0x48 at
+    /// 0x006FDAA6 and 0x006FDABC). A row both cells of which are read and non-zero is an action, in row order
+    /// ([`Self::load_table`]); any other is passed by. With no table the list stays empty. Each action starts as
+    /// `ArmyInfo::ArmyInfo` (0x006FCBD0) makes it: state 0, count [`ARMY_INFO_DEFAULT_COUNT`], not Updated, no
+    /// cooldown.
     pub fn load_army_infos_from_gda(&mut self, data: &dyn crate::world::game::Data) {
         let rows = (0..data.m2da_rows(PLOT_ACTION_DEFINES, "").unwrap_or(0)).filter_map(|i| {
             let id = data.m2da_row_id(PLOT_ACTION_DEFINES, i, "")?;
@@ -109,7 +110,8 @@ impl PlotActions {
         }
     }
 
-    /// `ArmyControl::FindArmyInfoById` (0x006FCA50): the action of that id in the list, the last if the table repeats one.
+    /// `ArmyControl::FindArmyInfoById` (0x006FCA50): the action of that id in the list, the last if the table repeats
+    /// one.
     fn find_army_info_by_id(&self, id: i32) -> Option<usize> {
         self.table.iter().rposition(|&(i, _)| i == id)
     }
@@ -134,8 +136,9 @@ impl PlotActions {
         }
     }
 
-    /// Part of `ScriptBackend::ForScript_SETPLOTACTIONCOOLDOWN`: `ForScript_SETPLOTACTIONCOOLDOWN` (0x006FCF40): for an action in the list and a time of 0 or more, the cooldown starts
-    /// at that time, 1.0 of it left, with the event to send when it ends. Any other call does nothing.
+    /// Part of `ScriptBackend::ForScript_SETPLOTACTIONCOOLDOWN`: `ForScript_SETPLOTACTIONCOOLDOWN` (0x006FCF40): for an
+    /// action in the list and a time of 0 or more, the cooldown starts at that time, 1.0 of it left, with the event to
+    /// send when it ends. Any other call does nothing.
     pub fn set_plot_action_cooldown(
         &mut self,
         id: i32,
@@ -161,10 +164,11 @@ impl PlotActions {
         }
     }
 
-    /// `ArmyInfo::ReadFromSave` (0x006FD0B0): one action as its saved struct gives it. The state (0x41CD, 0 where absent) and
-    /// the count (0x41CE, 0 where absent) are stored as they are (0x006FD0F0, 0x006FD10C), none of [`Self::set_state`]'s work
-    /// done: no Updated flag from the state, no slot of the shown list touched. The Updated flag is set to the saved byte
-    /// only where the struct has the field (0x41CF, HasField at 0x006FD10E, the setter at 0x006FD144); `None` leaves it.
+    /// `ArmyInfo::ReadFromSave` (0x006FD0B0): one action as its saved struct gives it. The state (0x41CD, 0 where
+    /// absent) and the count (0x41CE, 0 where absent) are stored as they are (0x006FD0F0, 0x006FD10C), none of
+    /// [`Self::set_state`]'s work done: no Updated flag from the state, no slot of the shown list touched. The Updated
+    /// flag is set to the saved byte only where the struct has the field (0x41CF, HasField at 0x006FD10E, the setter at
+    /// 0x006FD144); `None` leaves it.
     pub fn read_from_save(&mut self, id: i32, state: i32, count: i32, updated: Option<bool>) {
         self.states.insert(id, state);
         self.counts.insert(id, count);
@@ -179,10 +183,10 @@ impl PlotActions {
         }
     }
 
-    /// The actions as `ArmyControl::WriteToSave` (0x006FCAE0) writes them to the list 0x41CB: every action of the list, in
-    /// its order (the loop over +0x58 from 0x006FCB2F), each as `ArmyInfo::WriteToSave` (0x006FC680) lays it down,
-    /// `[id, state, count, updated]` (0x41CC to 0x41CF): an action no script has touched too, with the constructor's state
-    /// 0, count [`ARMY_INFO_DEFAULT_COUNT`] and no Updated (`ArmyInfo::ArmyInfo` 0x006FCBD0).
+    /// The actions as `ArmyControl::WriteToSave` (0x006FCAE0) writes them to the list 0x41CB: every action of the list,
+    /// in its order (the loop over +0x58 from 0x006FCB2F), each as `ArmyInfo::WriteToSave` (0x006FC680) lays it down,
+    /// `[id, state, count, updated]` (0x41CC to 0x41CF): an action no script has touched too, with the constructor's
+    /// state 0, count [`ARMY_INFO_DEFAULT_COUNT`] and no Updated (`ArmyInfo::ArmyInfo` 0x006FCBD0).
     pub fn saved_army_infos(&self) -> Vec<[i32; 4]> {
         self.table
             .iter()
@@ -198,14 +202,14 @@ impl PlotActions {
     }
 
     /// `ArmyControl::ReadFromSave` (0x006FDCF0): the control as the save's struct gives it, over the action list
-    /// [`Self::load_army_infos_from_gda`] made. Each saved action `[id, state, count, updated]` (the list 0x41CB, its id
-    /// 0x41CC) is read into the action of that id ([`Self::read_from_save`], CALL 0x006FDD94) where the list has one
-    /// ([`Self::find_army_info_by_id`], 0x006FCA50 through its thunk at 0x006FDD84, null skipped at 0x006FDD8B); one the list lacks is passed by. Then
-    /// Enabled is the saved byte (0x41C9, `SETNZ` at 0x006FDDC0 into +0x94 at 0x006FDDD6), and SetPlotActionSet is
-    /// called with the saved set (0x41CA, CALL 0x006FDDE7, [`Self::set_set`]), which builds the shown list from the
-    /// states just read. Both words were written as 16 bits (`SetUInt16` in `WriteToSave` 0x006FCAE0) and are read as a
-    /// byte (`GetUInt8`, the set's `movzx eax, al` at 0x006FDDE1): a set above 255 comes back as its low byte, which no
-    /// shipped set is.
+    /// [`Self::load_army_infos_from_gda`] made. Each saved action `[id, state, count, updated]` (the list 0x41CB, its
+    /// id 0x41CC) is read into the action of that id ([`Self::read_from_save`], CALL 0x006FDD94) where the list has one
+    /// ([`Self::find_army_info_by_id`], 0x006FCA50 through its thunk at 0x006FDD84, null skipped at 0x006FDD8B); one
+    /// the list lacks is passed by. Then Enabled is the saved byte (0x41C9, `SETNZ` at 0x006FDDC0 into +0x94 at
+    /// 0x006FDDD6), and SetPlotActionSet is called with the saved set (0x41CA, CALL 0x006FDDE7, [`Self::set_set`]),
+    /// which builds the shown list from the states just read. Both words were written as 16 bits (`SetUInt16` in
+    /// `WriteToSave` 0x006FCAE0) and are read as a byte (`GetUInt8`, the set's `movzx eax, al` at 0x006FDDE1): a set
+    /// above 255 comes back as its low byte, which no shipped set is.
     pub fn army_control_read_from_save(&mut self, actions: &[[i32; 4]], enabled: bool, set: i32) {
         for &[id, state, count, updated] in actions {
             if self.find_army_info_by_id(id).is_some() {
@@ -216,9 +220,9 @@ impl PlotActions {
         self.set_set(i32::from(set as u8));
     }
 
-    /// SetPlotActionState (ForScript_SetPlotActionState 0x006FD150): the state is stored; from 0 or 2 to 1 the action is
-    /// flagged Updated; to 0 it leaves its slot (the slot empties, the rest do not close up); from 0 to anything else it
-    /// takes the first empty slot, whatever its set (no test of the set is read there), where the list has any.
+    /// SetPlotActionState (ForScript_SetPlotActionState 0x006FD150): the state is stored; from 0 or 2 to 1 the action
+    /// is flagged Updated; to 0 it leaves its slot (the slot empties, the rest do not close up); from 0 to anything
+    /// else it takes the first empty slot, whatever its set (no test of the set is read there), where the list has any.
     pub fn set_state(&mut self, id: i32, state: i32) {
         // `FindArmyInfoById` (0x006FCA50) finds none for an id the list lacks: nothing is stored.
         if self.find_army_info_by_id(id).is_none() {
@@ -242,8 +246,8 @@ impl PlotActions {
 }
 
 impl Functions<'_> {
-    /// The plot actions' list loaded from plotactiondefines ([`PlotActions::load_army_infos_from_gda`]) the first time it is
-    /// needed.
+    /// The plot actions' list loaded from plotactiondefines ([`PlotActions::load_army_infos_from_gda`]) the first time
+    /// it is needed.
     pub(crate) fn plot_action_table(&mut self) {
         if self.game.world.plots().actions.table.is_empty()
             && let Some(d) = self.game.tables
@@ -256,9 +260,10 @@ impl Functions<'_> {
 /// The event type a click on a plot action sends (`HandleMessage_UsePlotActionMessage` 0x006FC480 sets +0x20 to 0x44).
 const USE_PLOT_ACTION: i32 = 0x44;
 
-/// The event a click on plot action `id` sends (`ArmyControl::HandleMessage_UsePlotActionMessage` 0x006FC480): made by the
-/// controlled creature (its object id, the attribute at creature+4, set at 0x006FC535), int 0 the action's id, the target
-/// (+0x28) left invalid from the constructor. The caller delivers it at once to the creature's area (creature+0x254).
+/// The event a click on plot action `id` sends (`ArmyControl::HandleMessage_UsePlotActionMessage` 0x006FC480): made by
+/// the controlled creature (its object id, the attribute at creature+4, set at 0x006FC535), int 0 the action's id, the
+/// target (+0x28) left invalid from the constructor. The caller delivers it at once to the creature's area
+/// (creature+0x254).
 pub fn use_plot_action_event(controlled: u32, id: i32) -> crate::scripting::events::EventData {
     let mut e = crate::scripting::events::EventData::new(USE_PLOT_ACTION);
     e.creator = controlled;
@@ -284,11 +289,12 @@ pub fn handle_message_use_plot_action_message(
 }
 
 impl Functions<'_> {
-    /// `CCModule::Update` (0x005FE800) as the mode's update reaches it: `GameMode::Update` (0x00694640) calls it only where
-    /// there is a module (0x006946AC) and the mode's slot 20 answers true (0x006946B9; [`crate::gui::GameMode::updates_module`]), so
-    /// not in a load, a full-screen screen or the party picker. It updates the module's current area (`CCArea::Update`
-    /// 0x0068AF30, which the app runs: the cutoff it hands the scene is camera/cutoff.rs's, `RoomsSeen` and the rooms' fade are
-    /// world/rooms.rs's, and its layout update is the engine's own streaming of the area's chunks, which Bevy's assets replace) and then the army's cooldowns.
+    /// `CCModule::Update` (0x005FE800) as the mode's update reaches it: `GameMode::Update` (0x00694640) calls it only
+    /// where there is a module (0x006946AC) and the mode's slot 20 answers true (0x006946B9;
+    /// [`crate::gui::GameMode::updates_module`]), so not in a load, a full-screen screen or the party picker. It
+    /// updates the module's current area (`CCArea::Update` 0x0068AF30, which the app runs: the cutoff it hands the
+    /// scene is camera/cutoff.rs's, `RoomsSeen` and the rooms' fade are world/rooms.rs's, and its layout update is the
+    /// engine's own streaming of the area's chunks, which Bevy's assets replace) and then the army's cooldowns.
     pub fn update_module(&mut self, dt: f32) {
         if self.game.world.module() == crate::scripting::value::OBJECT_INVALID
             || !self.game.world.game_mode_controller().mode().updates_module()
@@ -298,15 +304,15 @@ impl Functions<'_> {
         self.update_army_cooldowns(dt);
     }
 
-    /// `ArmyControl::UpdateCooldowns` (0x006FC7B0, from `CCModule::Update` 0x005FE82E each frame): with the game not paused (the
-    /// client app's byte +0xD8: the pause, `CClientExoApp::SetPaused` 0x005D6740 writes it at 0x005D6769) and a controlled creature, each action in
-    /// the shown list (ArmyControl +0x68, the list `SetPlotActionSet` 0x006FDB40 builds, read at 0x006FC7F2; not the whole
-    /// table at +0x58, so an action not shown keeps its time) with time left (0 < it, 0x006FC850)
-    /// loses `dt` (never below 0) and its percent is what is left of the whole; one that reaches 0 sends its event, at once
-    /// (`AIMaster::DeliverNow(caller, target, 10, event)`), made by the controlled creature (+0x24, 0x006FC97C), int 0 the
-    /// action's id (its +0x5C, `SetInteger(0, ..)` 0x006FC9D7) and the script, where it has one, the event's own script
-    /// (+0x2C, 0x006FC9EC: where the wstring's length +0xE0 is not 0), run in place of the target's. The cooldown stays at 0
-    /// afterwards, so the event is sent once.
+    /// `ArmyControl::UpdateCooldowns` (0x006FC7B0, from `CCModule::Update` 0x005FE82E each frame): with the game not
+    /// paused (the client app's byte +0xD8: the pause, `CClientExoApp::SetPaused` 0x005D6740 writes it at 0x005D6769)
+    /// and a controlled creature, each action in the shown list (ArmyControl +0x68, the list `SetPlotActionSet`
+    /// 0x006FDB40 builds, read at 0x006FC7F2; not the whole table at +0x58, so an action not shown keeps its time) with
+    /// time left (0 < it, 0x006FC850) loses `dt` (never below 0) and its percent is what is left of the whole; one that
+    /// reaches 0 sends its event, at once (`AIMaster::DeliverNow(caller, target, 10, event)`), made by the controlled
+    /// creature (+0x24, 0x006FC97C), int 0 the action's id (its +0x5C, `SetInteger(0, ..)` 0x006FC9D7) and the script,
+    /// where it has one, the event's own script (+0x2C, 0x006FC9EC: where the wstring's length +0xE0 is not 0), run in
+    /// place of the target's. The cooldown stays at 0 afterwards, so the event is sent once.
     fn update_army_cooldowns(&mut self, dt: f32) {
         if self.game.world.paused() {
             return;
@@ -355,7 +361,8 @@ mod tests {
         a
     }
 
-    /// Actions 1 to 4 of set 1 and 5, 6 of set 2, with the states given (stored as a load stores them, no slot touched).
+    /// Actions 1 to 4 of set 1 and 5, 6 of set 2, with the states given (stored as a load stores them, no slot
+    /// touched).
     fn with_states(states: &[(i32, i32)]) -> PlotActions {
         let mut a = PlotActions::default();
         a.load_table([(1, 1), (5, 2), (2, 1), (3, 1), (6, 2), (4, 1)]);
@@ -489,8 +496,8 @@ mod tests {
         assert!(w.plots().actions.new_set);
     }
 
-    /// `SETPLOTACTIONSET` (0x006658E0): one integer popped (0x006658EB) and nothing pushed (0x0066591B), the stack below kept;
-    /// a non-integer on top fails the call (0xFFFFFD81 at 0x006658F4) and the set is left as it was.
+    /// `SETPLOTACTIONSET` (0x006658E0): one integer popped (0x006658EB) and nothing pushed (0x0066591B), the stack
+    /// below kept; a non-integer on top fails the call (0xFFFFFD81 at 0x006658F4) and the set is left as it was.
     #[test]
     fn set_plot_action_set_0x006658e0_pops_one_int_and_pushes_nothing() {
         let defines = Defines(vec![(Some(4), Some(2))]);
@@ -514,8 +521,8 @@ mod tests {
         assert_eq!(w.plots().actions.set, 2);
     }
 
-    /// A plot-action command run over `w` with `pushed` on the stack, the last pushed on top, and `data` the host's tables
-    /// (none: the world's own): whether the call succeeded and the stack after.
+    /// A plot-action command run over `w` with `pushed` on the stack, the last pushed on top, and `data` the host's
+    /// tables (none: the world's own): whether the call succeeded and the stack after.
     fn run_action(
         w: &mut crate::world::World,
         command: u16,
@@ -640,8 +647,8 @@ mod tests {
         assert!(w.plots().actions.enabled);
     }
 
-    /// ForScript_SetPlotActionsEnabled (0x006FC450) writes the one byte: the set, the list, states, counts, NewActionSet
-    /// and the action table are as they were, disabled or not.
+    /// ForScript_SetPlotActionsEnabled (0x006FC450) writes the one byte: the set, the list, states, counts,
+    /// NewActionSet and the action table are as they were, disabled or not.
     #[test]
     fn set_plot_actions_enabled_0x00665930_touches_only_enabled() {
         let (mut w, _, _) = army();
@@ -657,8 +664,8 @@ mod tests {
         assert_eq!(a.table, before.table);
     }
 
-    /// The attribute's notification (slot +0x24 at 0x006FC46B): the next reader sees the flag just set, so the army bar's
-    /// `ArmyControl.Enabled`, of a view made from the control after the call, answers 0 and then 1.
+    /// The attribute's notification (slot +0x24 at 0x006FC46B): the next reader sees the flag just set, so the army
+    /// bar's `ArmyControl.Enabled`, of a view made from the control after the call, answers 0 and then 1.
     #[test]
     fn set_plot_actions_enabled_0x006fc450_its_readers_see_the_flag_at_once() {
         use crate::gui::panels::army::{ArmyView, get};
@@ -708,8 +715,8 @@ mod tests {
         assert_eq!(stack, [I(9)]);
     }
 
-    /// A non-int first (on top) fails the call (0xFFFFFD81 at 0x00665997) and sets nothing; a non-int state fails it (the
-    /// `JZ` at 0x006659B3) and the action's state is left.
+    /// A non-int first (on top) fails the call (0xFFFFFD81 at 0x00665997) and sets nothing; a non-int state fails it
+    /// (the `JZ` at 0x006659B3) and the action's state is left.
     #[test]
     fn set_plot_action_state_0x00665980_a_non_int_argument_fails() {
         // (case, the stack)
@@ -723,8 +730,8 @@ mod tests {
         }
     }
 
-    /// Through ForScript_SetPlotActionState (0x006FD150): 0 to 1 takes the first empty slot and flags Updated; back to 0
-    /// empties the slot.
+    /// Through ForScript_SetPlotActionState (0x006FD150): 0 to 1 takes the first empty slot and flags Updated; back to
+    /// 0 empties the slot.
     #[test]
     fn set_plot_action_state_0x00665980_raises_and_hides_on_the_shown_list() {
         let (mut w, _, _) = army();
@@ -773,8 +780,8 @@ mod tests {
         assert_eq!(stack, [I(9)]);
     }
 
-    /// A non-int id (on top) fails the call (0xFFFFFD81 at 0x00665A67) and stores no count; a non-int count fails it (the
-    /// `JZ` at 0x00665A83) and the action's count is left.
+    /// A non-int id (on top) fails the call (0xFFFFFD81 at 0x00665A67) and stores no count; a non-int count fails it
+    /// (the `JZ` at 0x00665A83) and the action's count is left.
     #[test]
     fn set_plot_action_count_0x00665a50_a_non_int_argument_fails() {
         // (case, the stack)
@@ -892,7 +899,8 @@ mod tests {
         }
     }
 
-    /// 0x006FD08F: `FindArmyInfoById` null returns the 0 of 0x006FD086, not the default -1, a count kept for the id or not.
+    /// 0x006FD08F: `FindArmyInfoById` null returns the 0 of 0x006FD086, not the default -1, a count kept for the id or
+    /// not.
     #[test]
     fn get_plot_action_count_0x006fd080_an_id_the_list_lacks_answers_0() {
         let (mut w, _, _) = army();
@@ -929,8 +937,8 @@ mod tests {
         assert_eq!(a.set, before.set);
     }
 
-    /// One int popped (0x00665ABF), the action's count pushed (0x00665AFA) over the value below: what SetPlotActionCount
-    /// stored, 0 and negatives too.
+    /// One int popped (0x00665ABF), the action's count pushed (0x00665AFA) over the value below: what
+    /// SetPlotActionCount stored, 0 and negatives too.
     #[test]
     fn get_plot_action_count_0x00665ab0_pushes_the_stored_count() {
         for count in [5, 0, -3] {
@@ -985,8 +993,8 @@ mod tests {
         assert_eq!(stack, [I(8)]);
     }
 
-    /// One int popped (0x006659EF), the action's state pushed (0x00665A2A) over the value below: what SetPlotActionState
-    /// stored, 0 and negatives too.
+    /// One int popped (0x006659EF), the action's state pushed (0x00665A2A) over the value below: what
+    /// SetPlotActionState stored, 0 and negatives too.
     #[test]
     fn get_plot_action_state_0x006659e0_pushes_the_stored_state() {
         for state in [1, 7, -3, 0] {
@@ -1017,8 +1025,8 @@ mod tests {
         assert_eq!(stack, [I(0)]);
     }
 
-    /// `ForScript_GetPlotActionState` (0x006FD020): an action of the list answers its state as last stored (+0x6C read at
-    /// 0x006FD034), the one SetPlotActionState set, every action by its own.
+    /// `ForScript_GetPlotActionState` (0x006FD020): an action of the list answers its state as last stored (+0x6C read
+    /// at 0x006FD034), the one SetPlotActionState set, every action by its own.
     #[test]
     fn for_script_get_plot_action_state_0x006fd020_answers_the_stored_state() {
         let mut a = PlotActions::default();
@@ -1040,8 +1048,8 @@ mod tests {
         assert_eq!(a.get_plot_action_state(4), 0);
     }
 
-    /// An id `FindArmyInfoById` (0x006FCA50) does not find answers 0 (ESI zeroed at 0x006FD026, returned at 0x006FD03D),
-    /// a state stored for it all the same; an action with no ActionSet is not in the list (`load_table`).
+    /// An id `FindArmyInfoById` (0x006FCA50) does not find answers 0 (ESI zeroed at 0x006FD026, returned at
+    /// 0x006FD03D), a state stored for it all the same; an action with no ActionSet is not in the list (`load_table`).
     #[test]
     fn for_script_get_plot_action_state_0x006fd020_an_id_not_in_the_list_answers_0() {
         let mut a = PlotActions::default();
@@ -1080,8 +1088,8 @@ mod tests {
         assert_eq!(stack, [I(3)]);
     }
 
-    /// A plotactiondefines of its own: each row's ID and ActionSet cell, `None` for a cell whose getter (the table's slot
-    /// +0x48, 0x006FDAA6 and 0x006FDABC) answers false.
+    /// A plotactiondefines of its own: each row's ID and ActionSet cell, `None` for a cell whose getter (the table's
+    /// slot +0x48, 0x006FDAA6 and 0x006FDABC) answers false.
     struct Defines(Vec<(Option<i32>, Option<i32>)>);
 
     impl crate::world::game::Data for Defines {
@@ -1302,8 +1310,8 @@ mod tests {
         assert_eq!(a.shown, [1, 0, 0, 0, 0]);
     }
 
-    /// 0x006FD2FF-0x006FD32F: from 0 to anything else the action takes the first empty slot, whatever its set; not twice,
-    /// and not where no slot is empty.
+    /// 0x006FD2FF-0x006FD32F: from 0 to anything else the action takes the first empty slot, whatever its set; not
+    /// twice, and not where no slot is empty.
     #[test]
     fn set_plot_action_state_0x006fd150_raised_from_0_takes_the_first_empty_slot() {
         let mut a = three();
@@ -1427,8 +1435,8 @@ mod tests {
         assert_eq!(a.cooldowns[&1].remaining, 5.0);
     }
 
-    /// `ScriptCommand::SETPLOTACTIONCOOLDOWN` (0x00665B20) passes the command's caller (its +8) as the cooldown's +0xC4 and
-    /// the popped object as its target (+0xC8).
+    /// `ScriptCommand::SETPLOTACTIONCOOLDOWN` (0x00665B20) passes the command's caller (its +8) as the cooldown's +0xC4
+    /// and the popped object as its target (+0xC8).
     #[test]
     fn set_plot_action_cooldown_0x006fcf40_the_caller_is_the_scripts() {
         let (mut w, hero, target) = army();
@@ -1452,8 +1460,8 @@ mod tests {
         assert_eq!(c.script, "named");
     }
 
-    /// `ScriptCommand::SETPLOTACTIONCOOLDOWN` (0x00665B20): with five arguments it pops the id, the seconds, the event, the
-    /// target and the script (0x00665B5D-0x00665BD7), and pushes nothing (`XOR EAX,EAX` at 0x00665C53).
+    /// `ScriptCommand::SETPLOTACTIONCOOLDOWN` (0x00665B20): with five arguments it pops the id, the seconds, the event,
+    /// the target and the script (0x00665B5D-0x00665BD7), and pushes nothing (`XOR EAX,EAX` at 0x00665C53).
     #[test]
     fn set_plot_action_cooldown_0x00665b20_pops_five_and_pushes_nothing() {
         let (mut w, hero, target) = army();
@@ -1526,9 +1534,9 @@ mod tests {
         assert!(w.plots().actions.cooldowns.is_empty());
     }
 
-    /// A world for `ArmyControl::UpdateCooldowns` (0x006FC7B0): a controlled hero, a target with the script "t", and the
-    /// actions 1 and 2 of set 1 and 3 of set 2; 1 and 3 have state 1 and set 1 is shown, so the shown list is [1, 0, 0, 0, 0]
-    /// (2, state 0, and 3, of set 2, are not on it).
+    /// A world for `ArmyControl::UpdateCooldowns` (0x006FC7B0): a controlled hero, a target with the script "t", and
+    /// the actions 1 and 2 of set 1 and 3 of set 2; 1 and 3 have state 1 and set 1 is shown, so the shown list is [1,
+    /// 0, 0, 0, 0] (2, state 0, and 3, of set 2, are not on it).
     fn army() -> (crate::world::World, u32, u32) {
         let (mut w, area) = crate::test_support::world();
         let hero = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
@@ -1610,8 +1618,9 @@ mod tests {
     }
 
     /// When the player clicks an empty slot of the plot action bar, the army control shall immediately send the use
-    /// event with the action id 0, as for any slot of the list. [HandleMessage_UsePlotActionMessage 0x006FC480: the test
-    /// at 0x006FC4ED is of a null entry; SetPlotActionSet 0x006FDB40 pads the list with the default ArmyInfo(0, 0)]
+    /// event with the action id 0, as for any slot of the list. [HandleMessage_UsePlotActionMessage 0x006FC480: the
+    /// test at 0x006FC4ED is of a null entry; SetPlotActionSet 0x006FDB40 pads the list with the default ArmyInfo(0,
+    /// 0)]
     #[test]
     fn a_click_on_an_empty_plot_action_slot_sends_the_event_with_action_0() {
         let (w, hero, _) = clicking();
@@ -1619,7 +1628,8 @@ mod tests {
         assert_eq!((e.kind, e.creator, e.data.ints()), (USE_PLOT_ACTION, hero, &[0][..]));
     }
 
-    /// 0x006FC4DD and 0x006FC4D1: a slot past the list's end, or a list with nothing in it (set 0), reads the null default.
+    /// 0x006FC4DD and 0x006FC4D1: a slot past the list's end, or a list with nothing in it (set 0), reads the null
+    /// default.
     #[test]
     fn use_plot_action_message_0x006fc480_slot_past_the_end_sends_nothing() {
         let (mut w, _, _) = clicking();
@@ -1722,7 +1732,8 @@ mod tests {
         assert!(queued(&w).is_empty());
     }
 
-    /// 0x006FC7F2: the list walked is the shown one (+0x68), so an action of another set (3) or of state 0 (2) keeps its time.
+    /// 0x006FC7F2: the list walked is the shown one (+0x68), so an action of another set (3) or of state 0 (2) keeps
+    /// its time.
     #[test]
     fn update_cooldowns_0x006fc7b0_counts_down_only_the_shown_actions() {
         let (mut w, _, target) = army();
@@ -1794,8 +1805,8 @@ mod tests {
         assert_eq!(queued(&w).len(), 1);
     }
 
-    /// 0x006FC968-0x006FCA11: the event is of the cooldown's type, made by the controlled creature, int 0 the action's id,
-    /// no target of its own (the receiver stands in), for the cooldown's target, not the caller.
+    /// 0x006FC968-0x006FCA11: the event is of the cooldown's type, made by the controlled creature, int 0 the action's
+    /// id, no target of its own (the receiver stands in), for the cooldown's target, not the caller.
     #[test]
     fn update_cooldowns_0x006fc7b0_event_is_the_cooldowns_from_the_controlled_creature() {
         let (mut w, hero, target) = army();
@@ -1814,7 +1825,8 @@ mod tests {
         assert_eq!(q.event.target, crate::scripting::value::OBJECT_INVALID);
     }
 
-    /// 0x006FC9DC-0x006FC9EF: the cooldown's script is the event's own script (+0x2C), not its string 0; with none, none.
+    /// 0x006FC9DC-0x006FC9EF: the cooldown's script is the event's own script (+0x2C), not its string 0; with none,
+    /// none.
     #[test]
     fn update_cooldowns_0x006fc7b0_the_script_is_the_events_own() {
         let (mut w, _, target) = army();
@@ -1831,8 +1843,8 @@ mod tests {
         assert_eq!(queued(&w)[0].script, None);
     }
 
-    /// `AIMaster::DeliverNow` (0x006FCA11): the ended cooldown's event runs inside the call, on the target's own script, and
-    /// nothing waits on the queue.
+    /// `AIMaster::DeliverNow` (0x006FCA11): the ended cooldown's event runs inside the call, on the target's own
+    /// script, and nothing waits on the queue.
     #[test]
     fn update_cooldowns_0x006fc7b0_delivers_the_ended_cooldown_at_once() {
         let (mut w, _, target) = army();
@@ -1862,8 +1874,9 @@ mod tests {
         assert_eq!(local(f.game.world, target, "own"), 0);
     }
 
-    /// 0x006FCA1B/0x006FC820: the list's size and entry are read again at each step, after the earlier slot's event has run
-    /// (`DeliverNow` 0x006FCA11), so an action that event's script takes off the list (state 0) keeps its time this frame.
+    /// 0x006FCA1B/0x006FC820: the list's size and entry are read again at each step, after the earlier slot's event has
+    /// run (`DeliverNow` 0x006FCA11), so an action that event's script takes off the list (state 0) keeps its time this
+    /// frame.
     #[test]
     fn update_cooldowns_0x006fc7b0_reads_the_list_again_after_each_event() {
         let (mut w, _, target) = army();
@@ -1965,8 +1978,8 @@ mod tests {
         assert!(a.shown.is_empty());
     }
 
-    /// 0x006FDDE1: the saved set is read as a byte (`GetUInt8`, `movzx eax, al`), so a set above 255 comes back as its low
-    /// byte.
+    /// 0x006FDDE1: the saved set is read as a byte (`GetUInt8`, `movzx eax, al`), so a set above 255 comes back as its
+    /// low byte.
     #[test]
     fn army_control_read_from_save_0x006fdcf0_reads_the_set_as_a_byte() {
         let mut a = with_states(&[(1, 1)]);
@@ -1976,9 +1989,9 @@ mod tests {
     }
 
     /// When a game is saved, the plot actions control shall write every action of its list in the list's order, one no
-    /// script has touched with the constructor's state 0, count -1 and no Updated. [ArmyControl::WriteToSave 0x006FCAE0:
-    /// the list 0x41CB sized to +0x58's count, element i its ArmyInfo; ArmyInfo::WriteToSave 0x006FC680; ArmyInfo::ArmyInfo
-    /// 0x006FCBD0]
+    /// script has touched with the constructor's state 0, count -1 and no Updated. [ArmyControl::WriteToSave
+    /// 0x006FCAE0: the list 0x41CB sized to +0x58's count, element i its ArmyInfo; ArmyInfo::WriteToSave 0x006FC680;
+    /// ArmyInfo::ArmyInfo 0x006FCBD0]
     #[test]
     fn write_to_save_0x006fcae0_writes_every_action_in_the_lists_order() {
         let mut a = PlotActions::default();
@@ -1998,8 +2011,8 @@ mod tests {
         assert_eq!(a.get_plot_action_state(1), 0);
     }
 
-    /// 0x006FD0F0 stores the state with none of SetPlotActionState's work (0x006FD150): a state 1 read over 0 flags nothing
-    /// Updated, and 0 read over a shown action leaves its slot as it was.
+    /// 0x006FD0F0 stores the state with none of SetPlotActionState's work (0x006FD150): a state 1 read over 0 flags
+    /// nothing Updated, and 0 read over a shown action leaves its slot as it was.
     #[test]
     fn read_from_save_0x006fd0b0_does_none_of_set_plot_action_states_work() {
         let mut a = actions();

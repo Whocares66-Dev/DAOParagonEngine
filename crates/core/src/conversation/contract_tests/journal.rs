@@ -1,7 +1,7 @@
-//! The conversation's requirements: the records the journal keeps of the conversations (`Journal::BeginConversationRecord`
-//! 0x006F4A40, `AddConversationLine` 0x006F25E0, `AddPlayerConversationLine` 0x006F26B0, and their replay from a save in
-//! `Journal::ReadFromSave` 0x006F7290), which the dialogue mode writes as a dialogue begins and as each line and reply is
-//! said.
+//! The conversation's requirements: the records the journal keeps of the conversations
+//! (`Journal::BeginConversationRecord` 0x006F4A40, `AddConversationLine` 0x006F25E0, `AddPlayerConversationLine`
+//! 0x006F26B0, and their replay from a save in `Journal::ReadFromSave` 0x006F7290), which the dialogue mode writes as a
+//! dialogue begins and as each line and reply is said.
 
 use crate::world::plots::journal::{JOURNAL_CONVERSATIONS, Journal};
 use crate::world::worldmap::NO_STRING;

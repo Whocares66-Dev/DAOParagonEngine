@@ -49,8 +49,8 @@ fn object(o: u32) -> Op {
     }
 }
 
-/// Runs the instructions for `caller` over the host's data `data` (none: the world's own) and gives what they left on the
-/// stack.
+/// Runs the instructions for `caller` over the host's data `data` (none: the world's own) and gives what they left on
+/// the stack.
 fn run_with(
     world: &mut World,
     data: Option<&dyn crate::world::game::Data>,
@@ -78,7 +78,8 @@ fn area_with(world: &mut World) -> u32 {
     area
 }
 
-/// The party's controlled creature in an area, as CreateObject needs one for its area (0x00669550 makes nothing without).
+/// The party's controlled creature in an area, as CreateObject needs one for its area (0x00669550 makes nothing
+/// without).
 fn controlled_in(world: &mut World, area: u32) -> u32 {
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
     crate::game::party::selection::select(&mut crate::scripting::delivery::functions(world).game, hero, false);
@@ -217,8 +218,8 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
     w.add(ObjectType::Creature, "o", "o", area, Vec3::new(30.0, 0.0, 7.0));
     run(&mut w, Vec3::new(30.1, 0.0, 0.0));
     assert_eq!(w.place(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
-    // A moving creature's search is NearestFree (0x00A630E0), a standing one's GetSafeLocation; one held by a scene has no
-    // physics controller (`BindObjectForScene` 0x007F2460 destroys it at 0x007F25EE), so it is put where it is sent.
+    // A moving creature's search is NearestFree (0x00A630E0), a standing one's GetSafeLocation; one held by a scene has
+    // no physics controller (`BindObjectForScene` 0x007F2460 destroys it at 0x007F25EE), so it is put where it is sent.
     w.set_moving(c, true);
     w.insert_move_direction(c, Vec2::new(3.0, 0.0));
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));
@@ -235,9 +236,10 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
 }
 
 /// CreateObject's creature is snapped by AddToArea's CreatePhysicsController (0x006B1ED0), which calls SnapToGround(1)
-/// (0x006B1790) outside the loading mode: the overlap test is skipped and GetSafeLocation always asks. A spot that is safe
-/// (the walk grid's IsFree and the ray) is answered as it is, so a creature made at a clear spot stays; one inside a shape,
-/// and one in the void (no overlap, but no safe place) move to the nearest safe place; in the loading mode none is snapped.
+/// (0x006B1790) outside the loading mode: the overlap test is skipped and GetSafeLocation always asks. A spot that is
+/// safe (the walk grid's IsFree and the ray) is answered as it is, so a creature made at a clear spot stays; one inside
+/// a shape, and one in the void (no overlap, but no safe place) move to the nearest safe place; in the loading mode
+/// none is snapped.
 #[test]
 fn a_created_creature_is_snapped_like_a_placed_one() {
     struct Made;
@@ -397,7 +399,8 @@ impl crate::world::game::Data for WolfTemplate {
 }
 
 /// `CCCreature::LoadTemplate` (0x006A27B0): a utc that is not there (the GFF's data null, `JNZ` at 0x006A2824 not
-/// taken) answers false (0x006A2848), so no creature is made and CreateObject answers OBJECT_INVALID, the world as it was.
+/// taken) answers false (0x006A2848), so no creature is made and CreateObject answers OBJECT_INVALID, the world as it
+/// was.
 #[test]
 fn load_template_0x006a27b0_a_missing_utc_makes_no_creature() {
     let mut w = World::default();
@@ -421,8 +424,8 @@ fn load_template_0x006a27b0_reads_the_templates_fields_into_the_creature() {
 }
 
 /// `CCCreature::LoadTemplate` (0x006A27B0): the resref the creature was loaded from is kept as its +0x1CC string
-/// (`ResRef::ToCString` at 0x006A287B, assigned at 0x006A289D), which GetResRef (0x006594E0) answers: the template's name,
-/// not its tag.
+/// (`ResRef::ToCString` at 0x006A287B, assigned at 0x006A289D), which GetResRef (0x006594E0) answers: the template's
+/// name, not its tag.
 #[test]
 fn load_template_0x006a27b0_keeps_the_resref_getresref_answers() {
     let mut w = World::default();
@@ -433,8 +436,8 @@ fn load_template_0x006a27b0_keeps_the_resref_getresref_answers() {
     assert_eq!(answer, [Value::String("wolf".into())]);
 }
 
-/// A creature destroyed takes its body bag with it while the bag is still a body bag (+0x600, the test at 0x006BB17F in the
-/// creature's destructor 0x006BAFE0).
+/// A creature destroyed takes its body bag with it while the bag is still a body bag (+0x600, the test at 0x006BB17F in
+/// the creature's destructor 0x006BAFE0).
 #[test]
 fn a_creature_destroyed_takes_its_body_bag() {
     let mut world = World::default();
@@ -448,7 +451,8 @@ fn a_creature_destroyed_takes_its_body_bag() {
 }
 
 /// `~CCCreature` (0x006BAFE0) runs `RemoveFromArea` (0x006B6E60, CALL 0x006BB143) only where `CCObject::GetArea`
-/// (0x00695CD0) finds an area (0x006BB13F): the creature in one has its path cleared (0x006B6E93), one in none does not.
+/// (0x00695CD0) finds an area (0x006BB13F): the creature in one has its path cleared (0x006B6E93), one in none does
+/// not.
 #[test]
 fn creature_destructor_0x006bafe0_takes_a_creature_out_of_its_area() {
     let mut world = World::default();
@@ -464,8 +468,8 @@ fn creature_destructor_0x006bafe0_takes_a_creature_out_of_its_area() {
     );
 }
 
-/// `~CCCreature` (0x006BAFE0) deletes its inventory (+0xBF0, 0x006BB28F) and equipment (+0xBE0, 0x006BB25F): the items it
-/// holds go with it.
+/// `~CCCreature` (0x006BAFE0) deletes its inventory (+0xBF0, 0x006BB28F) and equipment (+0xBE0, 0x006BB25F): the items
+/// it holds go with it.
 #[test]
 fn creature_destructor_0x006bafe0_destroys_the_items_it_holds() {
     let mut world = World::default();
@@ -491,8 +495,8 @@ fn creature_destructor_0x006bafe0_ends_its_barks() {
 }
 
 /// `~CCCreature` (0x006BAFE0) removes the creature's visual effects with `stopGracefully` false (`PUSH EBX`, zero, at
-/// 0x006BB373; `RemoveEffectsOfObject` 0x0079EC20, CALL 0x006BB37C): each is destroyed at once (`DestroyEffect`, 0x0079EC8F),
-/// no cessation played, and `~CCObject`'s graceful call after it finds none. Asked once.
+/// 0x006BB373; `RemoveEffectsOfObject` 0x0079EC20, CALL 0x006BB37C): each is destroyed at once (`DestroyEffect`,
+/// 0x0079EC8F), no cessation played, and `~CCObject`'s graceful call after it finds none. Asked once.
 #[test]
 fn creature_destructor_0x006bafe0_destroys_its_visual_effects_at_once() {
     let mut world = World::default();
@@ -509,8 +513,8 @@ fn creature_destructor_0x006bafe0_destroys_its_visual_effects_at_once() {
     );
 }
 
-/// The body bag (+0x790) is left where it is no longer a body bag (+0x600 zero: `JZ` at 0x006BB185 skips its delete), as
-/// the decay's step leaves it.
+/// The body bag (+0x790) is left where it is no longer a body bag (+0x600 zero: `JZ` at 0x006BB185 skips its delete),
+/// as the decay's step leaves it.
 #[test]
 fn creature_destructor_0x006bafe0_leaves_a_bag_that_is_no_longer_a_body_bag() {
     let mut world = World::default();
@@ -617,8 +621,8 @@ fn get_pc_speaker_0x00661870_answers_the_controlled_creature() {
     );
 }
 
-/// No conversation state is read: a follower the player controls is answered rather than the hero, whoever runs the script
-/// (a placeable, the module).
+/// No conversation state is read: a follower the player controls is answered rather than the hero, whoever runs the
+/// script (a placeable, the module).
 #[test]
 fn get_pc_speaker_0x00661870_a_controlled_follower_is_answered_whoever_asks() {
     let mut world = World::default();
@@ -637,9 +641,9 @@ fn get_pc_speaker_0x00661870_a_controlled_follower_is_answered_whoever_asks() {
     }
 }
 
-/// A script run with no valid object (RunScript's flag clear, as Deprecated_ExecuteScript of a target not found runs it at
-/// 0x00653E99, OBJECT_SELF invalid): OBJECT_INVALID (the -1 at 0x00661870, the `JNZ` at 0x00661877 skipping the call), though
-/// a creature is controlled.
+/// A script run with no valid object (RunScript's flag clear, as Deprecated_ExecuteScript of a target not found runs it
+/// at 0x00653E99, OBJECT_SELF invalid): OBJECT_INVALID (the -1 at 0x00661870, the `JNZ` at 0x00661877 skipping the
+/// call), though a creature is controlled.
 #[test]
 fn get_pc_speaker_0x00661870_a_script_on_no_object_answers_invalid() {
     let mut world = World::default();
@@ -651,7 +655,8 @@ fn get_pc_speaker_0x00661870_a_script_on_no_object_answers_invalid() {
     );
 }
 
-/// StackPushObject (0x00A2D980, called at 0x0066188B) and no pop: the values beneath stay, in their order, the object above.
+/// StackPushObject (0x00A2D980, called at 0x0066188B) and no pop: the values beneath stay, in their order, the object
+/// above.
 #[test]
 fn get_pc_speaker_0x00661870_pops_nothing_and_pushes_one_object() {
     let mut world = World::default();
@@ -736,8 +741,9 @@ fn create(world: &mut World, area: u32, template: &str, script: &str, active: i3
     made
 }
 
-/// The template read of a made creature is `CCCreature::ReadFields` (0x006C06F0) too: its DialogResRef is copied in lower
-/// case (`CResRef::CopyLowered`, 0x006C0B87) and HasConversation is 1 (0x006C0B98); one without a dialog has neither.
+/// The template read of a made creature is `CCCreature::ReadFields` (0x006C06F0) too: its DialogResRef is copied in
+/// lower case (`CResRef::CopyLowered`, 0x006C0B87) and HasConversation is 1 (0x006C0B98); one without a dialog has
+/// neither.
 #[test]
 fn read_fields_0x006c06f0_a_made_creature_keeps_its_templates_dialog_in_lower_case() {
     let mut world = World::default();
@@ -905,7 +911,8 @@ fn placeables_teams_and_plot_actions() {
         ],
     );
     assert_eq!(got, [Value::array(OBJECTS, vec![Value::Object(c)])]);
-    // An action the list has takes a state; one it lacks takes none and answers 0 (FindArmyInfoById 0x006FCA50 finds none).
+    // An action the list has takes a state; one it lacks takes none and answers 0 (FindArmyInfoById 0x006FCA50 finds
+    // none).
     world.plots_mut().actions.load_table([(4, 1)]);
     for (id, want) in [(4, 3), (5, 0)] {
         run(
@@ -990,9 +997,9 @@ impl crate::world::game::Data for Walled {
 
 #[test]
 fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it() {
-    // ISLOCATIONSAFE 0x0065AF40 with IsLocationSafe 0x0073DE70 (creatureCheck 0): the one ray across the 1 m footprint is
-    // blocked by a creature's controller on it; a creature near the spot but off the ray's line does not block, and a
-    // place whose creature stands past the ray's end is safe. No object is asked: any caller gives the same answers.
+    // ISLOCATIONSAFE 0x0065AF40 with IsLocationSafe 0x0073DE70 (creatureCheck 0): the one ray across the 1 m footprint
+    // is blocked by a creature's controller on it; a creature near the spot but off the ray's line does not block, and
+    // a place whose creature stands past the ray's end is safe. No object is asked: any caller gives the same answers.
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::new(5.0, 5.0, 0.0));
@@ -1031,8 +1038,8 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
     assert_eq!(run_with(&mut world, Some(&Walled), c, ops), [I(0), I(1)]);
 }
 
-/// Fixture: the creator's perception range, its template's load's (ranges.gda's PrimaryRange at class 9 as the game ships
-/// it), which the cluster's candidates are met within.
+/// Fixture: the creator's perception range, its template's load's (ranges.gda's PrimaryRange at class 9 as the game
+/// ships it), which the cluster's candidates are met within.
 const CREATOR_RANGE: f32 = 30.0;
 
 /// abi_base's area for one ability (10), a circle of radius 3 (AOE_Param1).
@@ -1153,8 +1160,8 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     assert!(!cluster(&mut world));
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     assert!(cluster(&mut world));
-    // One made since is not in the tree, so a third enemy (made dead too) changes nothing; one killed since is met as it
-    // was but joins no cluster.
+    // One made since is not in the tree, so a third enemy (made dead too) changes nothing; one killed since is met as
+    // it was but joins no cluster.
     let c = enemy(&mut world, Vec3::new(11.0, 0.0, 0.0));
     world.set_dead_for_test(c, true);
     assert!(cluster(&mut world));
@@ -1189,7 +1196,8 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     assert!(!stealthy(Vec3::new(8.0, 0.0, 0.0)), "beyond the radius they are not");
 }
 
-/// abi_base's row 10 (AOE_Idx, AOE_Type, AOE_Param1) as given, and persistent.gda's (96) Radius at the row AOE_Idx names.
+/// abi_base's row 10 (AOE_Idx, AOE_Type, AOE_Param1) as given, and persistent.gda's (96) Radius at the row AOE_Idx
+/// names.
 fn aoe(index: i32, kind: i32, param1: f32, radius: f32) -> crate::test_support::TableRows {
     crate::test_support::TableRows::default()
         .int(1, "AOE_Idx", 10, index)
@@ -1204,8 +1212,8 @@ fn param1(r: f32) -> crate::test_support::TableRows {
 }
 
 /// An area with the creator (group 0, the controlled creature) at its origin and a creature at each of `places`
-/// (position, group), the area's tree rebuilt with the creator in it or not. Each test's places rise on x and y from the
-/// origin, so the walk from the creator meets them in `places`' order after the creator (checked here). Returns the
+/// (position, group), the area's tree rebuilt with the creator in it or not. Each test's places rise on x and y from
+/// the origin, so the walk from the creator meets them in `places`' order after the creator (checked here). Returns the
 /// world, the area, the creator and the creatures in `places`' order.
 fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, u32, Vec<u32>) {
     use crate::world::area::creature_tree::creatures_near;
@@ -1302,8 +1310,8 @@ fn no_creature_or_no_area_gets_the_default_location() {
     assert_eq!(cluster_with(&mut world, &AREAS, me, 1, 0), no_cluster());
 }
 
-/// The candidates are those the tree's walk meets within the creator's perception range (the boundary in), and a stealthed
-/// one only within its StealthRadius of the creator (0x00671C30: kept when the distance is not above it).
+/// The candidates are those the tree's walk meets within the creator's perception range (the boundary in), and a
+/// stealthed one only within its StealthRadius of the creator (0x00671C30: kept when the distance is not above it).
 #[test]
 fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its_stealth_radius() {
     // (15, 20) and (18, 24): 25 and 30 m from the creator, 5 m apart.
@@ -1326,14 +1334,15 @@ fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its
     assert_eq!(found, OBJECT_INVALID);
 }
 
-/// `CCCreature::InitMembers` (0x006B4070): a creature's StealthRadius (+0x7F4) is the float at 0x00AE7130 (0x006B4532), 3.0.
+/// `CCCreature::InitMembers` (0x006B4070): a creature's StealthRadius (+0x7F4) is the float at 0x00AE7130 (0x006B4532),
+/// 3.0.
 #[test]
 fn init_members_0x006b4070_gives_a_stealth_radius_of_3() {
     assert_eq!(STEALTH_RADIUS, 3.0);
 }
 
-/// The radius is abi_base's AOE_Param1 where AOE_Idx is 0, else persistent.gda's Radius at AOE_Idx (0x00671B0E), doubled
-/// for an AOE_Type of 1 (0x00671B6F); a pair 5 m apart is one cluster only within a radius of 5 or more.
+/// The radius is abi_base's AOE_Param1 where AOE_Idx is 0, else persistent.gda's Radius at AOE_Idx (0x00671B0E),
+/// doubled for an AOE_Type of 1 (0x00671B6F); a pair 5 m apart is one cluster only within a radius of 5 or more.
 #[test]
 fn the_radius_is_the_abilitys_area() {
     let pair = [(Vec3::new(6.0, 8.0, 0.0), 1), (Vec3::new(9.0, 12.0, 0.0), 1)];
@@ -1380,7 +1389,8 @@ fn a_nan_radius_takes_no_member_not_even_the_seed() {
 }
 
 /// The hold test (0x00671EAD-0x00671F64): a member after the seed is held to the new candidate by its distance from the
-/// seed, not from the candidate. S, then B and A within 5 m of S but 6.08 m from each other: S's cluster takes all three.
+/// seed, not from the candidate. S, then B and A within 5 m of S but 6.08 m from each other: S's cluster takes all
+/// three.
 #[test]
 fn a_member_after_the_seed_holds_by_its_distance_from_the_seed() {
     let places = [
@@ -1397,7 +1407,8 @@ fn a_member_after_the_seed_holds_by_its_distance_from_the_seed() {
     );
 }
 
-/// The score is enemies less allies (0x00671FF5), the best the highest, a tie to the later cluster (`JL` at 0x00671FFD).
+/// The score is enemies less allies (0x00671FF5), the best the highest, a tie to the later cluster (`JL` at
+/// 0x00671FFD).
 #[test]
 fn the_score_is_enemies_less_allies_and_a_tie_goes_to_the_later() {
     // Three enemies and two allies together (score 1), then a pair of enemies (score 2): the pair, though it has fewer.
@@ -1422,8 +1433,8 @@ fn the_score_is_enemies_less_allies_and_a_tie_goes_to_the_later() {
     assert_eq!((l.area, l.position), (area, Vec3::new(12.5, 12.5, 0.0)));
 }
 
-/// A cluster that would be best draws `Random(100)` (0x00671FFF) and is refused when the draw is below allies * ally fail,
-/// the product wrapping (`IMUL` 0x0067200B).
+/// A cluster that would be best draws `Random(100)` (0x00671FFF) and is refused when the draw is below allies * ally
+/// fail, the product wrapping (`IMUL` 0x0067200B).
 #[test]
 fn an_ally_refuses_a_cluster_when_the_draw_is_below_allies_times_the_fail() {
     // One enemy and one ally beside it: one cluster, one draw.
@@ -1485,8 +1496,8 @@ fn the_centre_sums_by_slot_leaving_out_ally_candidate_indices_over_the_enemies()
     assert_eq!((l.area, l.position, l.facing), (area, Vec3::new(5.25, 5.25, 0.0), 0.0));
 }
 
-/// The only state it changes is the random stream: one draw for each cluster that reaches the ally test, an ally fail of
-/// 0 too, and none where no cluster has the size.
+/// The only state it changes is the random stream: one draw for each cluster that reaches the ally test, an ally fail
+/// of 0 too, and none where no cluster has the size.
 #[test]
 fn it_draws_once_for_each_cluster_that_reaches_the_ally_test() {
     let pair = [(Vec3::new(5.0, 5.0, 0.0), 1), (Vec3::new(6.0, 6.0, 0.0), 1)];
@@ -1644,8 +1655,8 @@ fn aoe_flags_on_what_is_not_an_area_of_effect() {
     assert_eq!(call(&mut world, c, 334, &[O(chest)]), [I(0)]);
 }
 
-/// `DIALOGISAMBIENT` (0x0065DC00) pushes 1 for the client app's +0x214 byte set and 0 for it clear (`SETNZ` at 0x0065DC0F):
-/// clear before any conversation action or condition has run.
+/// `DIALOGISAMBIENT` (0x0065DC00) pushes 1 for the client app's +0x214 byte set and 0 for it clear (`SETNZ` at
+/// 0x0065DC0F): clear before any conversation action or condition has run.
 #[test]
 fn dialog_is_ambient_0x0065dc00_pushes_the_ambient_byte_as_one_or_zero() {
     let mut world = World::default();
@@ -1658,8 +1669,8 @@ fn dialog_is_ambient_0x0065dc00_pushes_the_ambient_byte_as_one_or_zero() {
     }
 }
 
-/// `DIALOGISAMBIENT` (0x0065DC00) only reads the byte: asked again, and with the conversation over, it answers the same,
-/// the flag neither cleared nor restored.
+/// `DIALOGISAMBIENT` (0x0065DC00) only reads the byte: asked again, and with the conversation over, it answers the
+/// same, the flag neither cleared nor restored.
 #[test]
 fn dialog_is_ambient_0x0065dc00_leaves_the_flag_as_it_is() {
     let mut world = World::default();
@@ -1673,8 +1684,8 @@ fn dialog_is_ambient_0x0065dc00_leaves_the_flag_as_it_is() {
     assert!(world.conversation_state().globals.ambient);
 }
 
-/// `GETCONVERSATIONENTRYPARAMETER` (0x0065DBD0) pushes the client app's +0x210 as it holds it (0x0065DBD5): 0 before any
-/// conversation action or condition has run, then the last one's ScriptParameter, a negative one as it is.
+/// `GETCONVERSATIONENTRYPARAMETER` (0x0065DBD0) pushes the client app's +0x210 as it holds it (0x0065DBD5): 0 before
+/// any conversation action or condition has run, then the last one's ScriptParameter, a negative one as it is.
 #[test]
 fn get_conversation_entry_parameter_0x0065dbd0_pushes_the_last_parameter_set() {
     let mut world = World::default();
@@ -1741,12 +1752,12 @@ fn the_conversation_globals_pop_nothing_whatever_the_caller() {
     }
 }
 
-/// A conversation begun in dialogue mode deactivates the creatures that were hostile when they were grouped, and the mode activates what was listed on leaving
-/// (`DeactivateHostiles` 0x0068F6B0, `ReactivateHostiles` 0x0068F7A0), whether or not one died meanwhile: the test is the
-/// cached IsHostile `OnGroupChanged` (0x006B8250) wrote, so a hostility set in the matrix after the grouping changes
-/// nothing, unless the controlled creature's area holds the creature: the change's refresh (`QueuePerceivedOfGroup`
-/// 0x006B8470) writes the cache again there.
-/// A party member stays active, and the list is walked in the order the objects were registered.
+/// A conversation begun in dialogue mode deactivates the creatures that were hostile when they were grouped, and the
+/// mode activates what was listed on leaving (`DeactivateHostiles` 0x0068F6B0, `ReactivateHostiles` 0x0068F7A0),
+/// whether or not one died meanwhile: the test is the cached IsHostile `OnGroupChanged` (0x006B8250) wrote, so a
+/// hostility set in the matrix after the grouping changes nothing, unless the controlled creature's area holds the
+/// creature: the change's refresh (`QueuePerceivedOfGroup` 0x006B8470) writes the cache again there. A party member
+/// stays active, and the list is walked in the order the objects were registered.
 #[test]
 fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them() {
     let mut world = World::default();
@@ -1801,7 +1812,8 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     assert!(world.activity(dead).unwrap().active);
 }
 
-/// `EnablevEvent` (`CCObject::SetEventEnabled` 0x00698C00) switches one event type off and on for one object; the others pass.
+/// `EnablevEvent` (`CCObject::SetEventEnabled` 0x00698C00) switches one event type off and on for one object; the
+/// others pass.
 #[test]
 fn an_event_type_switched_off_stays_off_for_that_object_alone() {
     let mut world = World::default();
@@ -1817,8 +1829,8 @@ fn an_event_type_switched_off_stays_off_for_that_object_alone() {
     world.set_event_enabled(OBJECT_INVALID, 7, false);
 }
 
-/// The animation event "VFXInstant" (`CCObject::OnAnimEventVFXInstant` 0x00696DE0) plays a visual effect once, the row in the
-/// event's string, and keeps none on the object; a row of 0 and a model drawn above level 2 play nothing.
+/// The animation event "VFXInstant" (`CCObject::OnAnimEventVFXInstant` 0x00696DE0) plays a visual effect once, the row
+/// in the event's string, and keeps none on the object; a row of 0 and a model drawn above level 2 play nothing.
 #[test]
 fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     let mut world = World::default();
@@ -1850,9 +1862,9 @@ impl crate::world::game::Data for Conversations {
     }
 }
 
-/// BeginConversation (440, 0x0065D9A0 -> CCObject::BeginConversation 0x006976B0): with no name the target's own conversation
-/// (+0x3D8, 0x0069771C) is opened; a file that does not open asks nothing and answers 0 (0x00697752 `jz` -> 0x00697790
-/// `xor al, al`), one that opens is asked for and answers 1 (0x0069777B).
+/// BeginConversation (440, 0x0065D9A0 -> CCObject::BeginConversation 0x006976B0): with no name the target's own
+/// conversation (+0x3D8, 0x0069771C) is opened; a file that does not open asks nothing and answers 0 (0x00697752 `jz`
+/// -> 0x00697790 `xor al, al`), one that opens is asked for and answers 1 (0x0069777B).
 #[test]
 fn begin_conversation_answers_whether_the_file_opens() {
     let mut world = World::default();
@@ -1926,8 +1938,8 @@ fn begin_conversation_0x006976b0_of_an_inactive_target_asks_nothing() {
     assert!(asked_conversation(&world).is_empty());
 }
 
-/// `CCObject::BeginConversation` 0x006976B0: a dead target (`ForScript_IsDead` 0x00695300, health at or below 0: `jnz` at
-/// 0x006976FA) asks for nothing and answers 0, though its conversation opens.
+/// `CCObject::BeginConversation` 0x006976B0: a dead target (`ForScript_IsDead` 0x00695300, health at or below 0: `jnz`
+/// at 0x006976FA) asks for nothing and answers 0, though its conversation opens.
 #[test]
 fn begin_conversation_0x006976b0_of_a_dead_target_asks_nothing() {
     let mut world = World::default();
@@ -1961,8 +1973,8 @@ fn begin_conversation_0x006976b0_opens_the_name_given() {
 }
 
 /// `CCObject::BeginConversation` 0x006976B0: a conversation that opens is asked for (`SetGameMode(4, 1, data)` at
-/// 0x00697765), the target its owner and the initiator given its other party (`GameModeDialogData::Create` 0x0068CEE0 with
-/// the target's id from 0x00697736 and the initiator), and answers 1 (0x0069777B).
+/// 0x00697765), the target its owner and the initiator given its other party (`GameModeDialogData::Create` 0x0068CEE0
+/// with the target's id from 0x00697736 and the initiator), and answers 1 (0x0069777B).
 #[test]
 fn begin_conversation_0x006976b0_asks_for_what_opens_with_its_owner_and_initiator() {
     let mut world = World::default();
@@ -1978,9 +1990,9 @@ fn begin_conversation_0x006976b0_asks_for_what_opens_with_its_owner_and_initiato
     assert_eq!(asked_conversation(&world), [(initiator, talker, "own".to_string())]);
 }
 
-/// `GameModeDialogData::Create` (0x0068CEE0): the force byte is the caller's (0x0068CF6A). `CCObject::BeginConversation`
-/// passes 0 (`PUSH 0x0` at 0x0069773F), so its conversation is filed unforced (`world.conversations`), never as the forced
-/// slideshow request.
+/// `GameModeDialogData::Create` (0x0068CEE0): the force byte is the caller's (0x0068CF6A).
+/// `CCObject::BeginConversation` passes 0 (`PUSH 0x0` at 0x0069773F), so its conversation is filed unforced
+/// (`world.conversations`), never as the forced slideshow request.
 #[test]
 fn game_mode_dialog_data_create_0x0068cee0_files_a_begin_conversation_unforced() {
     let mut world = World::default();
@@ -1993,8 +2005,8 @@ fn game_mode_dialog_data_create_0x0068cee0_files_a_begin_conversation_unforced()
     assert_eq!(world.interface().slideshow, None);
 }
 
-/// BeginConversation (0x0065D9A0): the target as its own initiator asks for the conversation with the controlled creature
-/// as the initiator (0x0065DAA5, then the initiator pushed at 0x0065DAE7).
+/// BeginConversation (0x0065D9A0): the target as its own initiator asks for the conversation with the controlled
+/// creature as the initiator (0x0065DAA5, then the initiator pushed at 0x0065DAE7).
 #[test]
 fn begin_conversation_0x0065d9a0_of_the_target_itself_asks_with_the_controlled_creature() {
     let mut world = World::default();
@@ -2008,8 +2020,8 @@ fn begin_conversation_0x0065d9a0_of_the_target_itself_asks_with_the_controlled_c
     assert_eq!(asked_conversation(&world), [(controlled, talker, "own".to_string())]);
 }
 
-/// BeginConversation (0x0065D9A0): an area as the target is not found by `GetObjectById` (0x005D5BE0, slot 0x18 null) and
-/// answers 0, asking nothing, though it is active and has a conversation that opens.
+/// BeginConversation (0x0065D9A0): an area as the target is not found by `GetObjectById` (0x005D5BE0, slot 0x18 null)
+/// and answers 0, asking nothing, though it is active and has a conversation that opens.
 #[test]
 fn begin_conversation_0x0065d9a0_of_an_area_answers_0() {
     let mut world = World::default();
@@ -2064,8 +2076,9 @@ fn begin_conversation_0x0065d9a0_a_name_that_is_no_resource_fails_the_script() {
     assert!(asked_conversation(&world).is_empty());
 }
 
-/// BeginConversation (0x0065D9A0): a target whose deactivation is pending is not active (`CCObject::IsActive` 0x00699FA0,
-/// slot 0x6C of +0x70, called at 0x0065DACD: +0x421 set) and answers 0, asking nothing, though its active byte is set.
+/// BeginConversation (0x0065D9A0): a target whose deactivation is pending is not active (`CCObject::IsActive`
+/// 0x00699FA0, slot 0x6C of +0x70, called at 0x0065DACD: +0x421 set) and answers 0, asking nothing, though its active
+/// byte is set.
 #[test]
 fn begin_conversation_0x0065d9a0_of_a_target_being_deactivated_answers_0() {
     let mut world = World::default();
@@ -2085,10 +2098,11 @@ const HEIGHTS: crate::test_support::Tables = crate::test_support::Tables {
     ..crate::test_support::Tables::NONE
 };
 
-/// `UpdateRoom` 0x00695DA5: a creature's ray starts its appearance's height above it (`CCCreature::GetHeight` 0x006A1A30,
-/// the appearance's +0x64), the female column for a woman (`SizeFromAprBase` 0x00748A7C) and 1.8 for a row with none
-/// (0x00AFEBA0); a placeable's its type's height where it has a model (`CCPlaceable::GetHeight` 0x00750F80, +0x6C8 from
-/// `GetModelTopHeight` 0x0074CCA1), 0 with none; any other object's at its place (`CCObject::GetHeight` 0x0069A030).
+/// `UpdateRoom` 0x00695DA5: a creature's ray starts its appearance's height above it (`CCCreature::GetHeight`
+/// 0x006A1A30, the appearance's +0x64), the female column for a woman (`SizeFromAprBase` 0x00748A7C) and 1.8 for a row
+/// with none (0x00AFEBA0); a placeable's its type's height where it has a model (`CCPlaceable::GetHeight` 0x00750F80,
+/// +0x6C8 from `GetModelTopHeight` 0x0074CCA1), 0 with none; any other object's at its place (`CCObject::GetHeight`
+/// 0x0069A030).
 #[test]
 fn update_room_starts_the_ray_at_the_objects_height() {
     use crate::test_support::{creature, world};
@@ -2120,8 +2134,8 @@ fn creature_get_height_0x006a1a30_zero_answers_the_appearance() {
     assert_eq!(creature_get_height(Some(3.03), false, None), 3.03);
 }
 
-/// `CCCreature::GetHeight` (0x006A1A30): the argument 1 (0x006A1A69), or no appearance object (+0x7B0 null, 0x006A1A63),
-/// answers the `head` node's z over the model's (0x006A1B3C), whatever the appearance's height.
+/// `CCCreature::GetHeight` (0x006A1A30): the argument 1 (0x006A1A69), or no appearance object (+0x7B0 null,
+/// 0x006A1A63), answers the `head` node's z over the model's (0x006A1B3C), whatever the appearance's height.
 #[test]
 fn creature_get_height_0x006a1a30_one_or_no_appearance_answers_the_head() {
     assert_eq!(creature_get_height(Some(1.55), true, Some(1.6)), 1.6);
@@ -2167,8 +2181,8 @@ fn creature_get_height_0x006a1a30_no_head_is_one_seventy_five() {
     );
 }
 
-/// `CCObject::MeleeRingSpot` (0x0069A0E0): an object that is no creature nor placeable answers its own position, x, y and z
-/// (+0x120..+0x128, the `MOVAPS` at 0x0069A0E9), always found (0x0069A0F3 `MOV AL, 0x1`).
+/// `CCObject::MeleeRingSpot` (0x0069A0E0): an object that is no creature nor placeable answers its own position, x, y
+/// and z (+0x120..+0x128, the `MOVAPS` at 0x0069A0E9), always found (0x0069A0F3 `MOV AL, 0x1`).
 #[test]
 fn melee_ring_spot_0x0069a0e0_answers_the_objects_own_position() {
     let mut w = World::default();
@@ -2190,8 +2204,8 @@ fn melee_ring_spot_0x0069a0e0_answers_the_objects_own_position() {
     }
 }
 
-/// `CCObject::MeleeRingSpot` (0x0069A0E0) reads only the object (ECX and the out pointer): the spot is where the object is
-/// now, whoever asks.
+/// `CCObject::MeleeRingSpot` (0x0069A0E0) reads only the object (ECX and the out pointer): the spot is where the object
+/// is now, whoever asks.
 #[test]
 fn melee_ring_spot_0x0069a0e0_follows_the_object_where_it_is() {
     let mut w = World::default();

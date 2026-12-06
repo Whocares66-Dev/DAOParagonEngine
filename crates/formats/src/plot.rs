@@ -8,9 +8,9 @@
 //!
 //! # The file
 //!
-//! A GFF4 ([`crate::gff4`]) of type `"PLTS"`. Its top struct holds the plots in a list (PlotPlots, 13016); the exe reads
-//! every plot of the list by its index (`Plots::GetPlotStruct` 0x0075C1B0, and `PlotManager`'s load registers each
-//! one's GUID), where DAOLib reads the first alone. The game's files hold one plot each.
+//! A GFF4 ([`crate::gff4`]) of type `"PLTS"`. Its top struct holds the plots in a list (PlotPlots, 13016); the exe
+//! reads every plot of the list by its index (`Plots::GetPlotStruct` 0x0075C1B0, and `PlotManager`'s load registers
+//! each one's GUID), where DAOLib reads the first alone. The game's files hold one plot each.
 //!
 //! A plot's fields:
 //!

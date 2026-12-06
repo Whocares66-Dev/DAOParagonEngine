@@ -295,8 +295,8 @@ struct Load {
     asked: LoadGameAsk,
 }
 
-/// When a load is asked with the gate open, the save proxy shall immediately click, choose the hero again unless the load
-/// screen is up, and load the slot only inside its kind's slots. [HandleMessage_LoadGameMessage 0x006D1E60]
+/// When a load is asked with the gate open, the save proxy shall immediately click, choose the hero again unless the
+/// load screen is up, and load the slot only inside its kind's slots. [HandleMessage_LoadGameMessage 0x006D1E60]
 #[test]
 fn a_load_is_asked_inside_its_kinds_slots() {
     use LoadGameAsk::{Nothing, Resume, Slot};
@@ -452,8 +452,8 @@ struct Resumed {
 }
 
 /// When Resume is asked with saves listed, the save proxy shall load the last game played if it opens, else the list's
-/// head if it opens, testing in this order: the last played, the head; none listed, nothing. [HandleMessage_ResumeGame 0x006D15E0,
-/// FindResumePath 0x006CC8C0]
+/// head if it opens, testing in this order: the last played, the head; none listed, nothing. [HandleMessage_ResumeGame
+/// 0x006D15E0, FindResumePath 0x006CC8C0]
 #[test]
 fn resume_loads_the_last_game_played_or_the_newest_save() {
     #[rustfmt::skip]

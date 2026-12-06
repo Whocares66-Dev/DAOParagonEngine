@@ -376,9 +376,9 @@ impl Approach {
     }
 
     /// A melee approach's vector 1 as this run of `ApproachMelee` (0x007AA560) leaves it, toward a creature: the ring
-    /// place asked this run (vector 0) where the goal is chosen (the first run's `SetVector(1)`, and a later run's where
-    /// `ApproachGoalMoved` 0x007A50F0 finds vector 0 moved from vector 3, which a creature's approach keeps equal to
-    /// vector 1: [`goal_moved`]), else the goal the walk was sent to (a search's under way, or the path's). The move
+    /// place asked this run (vector 0) where the goal is chosen (the first run's `SetVector(1)`, and a later run's
+    /// where `ApproachGoalMoved` 0x007A50F0 finds vector 0 moved from vector 3, which a creature's approach keeps equal
+    /// to vector 1: [`goal_moved`]), else the goal the walk was sent to (a search's under way, or the path's). The move
     /// update's arrival is the band about it (`WithinBand(position, vector 1, float 2)`, 0x007A9130), not about the
     /// place asked this run: a place that has drifted by no more than the band's slack moves no goal, and the walker
     /// stopped within its stop radius of the goal has arrived.

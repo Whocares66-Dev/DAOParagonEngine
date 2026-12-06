@@ -1,28 +1,30 @@
-//! The game's options (issue #19; the Options screen is gui_options.rs): what the player's profile holds, and Paragon's changes.
+//! The game's options (issue #19; the Options screen is gui_options.rs): what the player's profile holds, and Paragon's
+//! changes.
 //!
-//! **Where the values come from.** The game keeps its options in `Documents\BioWare\Dragon Age\Settings\DragonAge.ini` (found as
-//! [`daolib_sys::profile_folder`] says), sections `GameOptions`, `AudioOptions`, `VideoOptions`,
-//! `ControlOptions` and `OnlineOptions`; the movie reads each as `ClientOptions.<section>.<key>` (DAOLib dev/GUI.md, "Changing
-//! one of the game's movies": `OptionsUtils.MakeOptionToggleInit("GameOptions.ShowGore", ...)`, and the clicks as
-//! `ClientOptions.SetClientOptionMessage <option> <value>`, OK as `ClientOptions.CommitOptions`, Restore Defaults as
-//! `ClientOptions.RestoreDefaults <tab>`, the tabs numbered Game 0, Online 1, Controls 2, Audio 3, Video 4). That file is never
-//! written. What the player changes here is kept in Paragon's own file, `%LOCALAPPDATA%\Paragon\options.ini` (the keys that differ
-//! from the game's), and read over the game's values.
+//! **Where the values come from.** The game keeps its options in `Documents\BioWare\Dragon Age\Settings\DragonAge.ini`
+//! (found as [`daolib_sys::profile_folder`] says), sections `GameOptions`, `AudioOptions`, `VideoOptions`,
+//! `ControlOptions` and `OnlineOptions`; the movie reads each as `ClientOptions.<section>.<key>` (DAOLib dev/GUI.md,
+//! "Changing one of the game's movies": `OptionsUtils.MakeOptionToggleInit("GameOptions.ShowGore", ...)`, and the
+//! clicks as `ClientOptions.SetClientOptionMessage <option> <value>`, OK as `ClientOptions.CommitOptions`, Restore
+//! Defaults as `ClientOptions.RestoreDefaults <tab>`, the tabs numbered Game 0, Online 1, Controls 2, Audio 3, Video
+//! 4). That file is never written. What the player changes here is kept in Paragon's own file,
+//! `%LOCALAPPDATA%\Paragon\options.ini` (the keys that differ from the game's), and read over the game's values.
 //!
-//! **What takes effect.** The difficulty (`GetGameDifficulty`), the subtitles, the damage numbers (floaty.rs), the options
-//! the scripts' getters read (the pause at a fight's start, the plot assist, the special moves' floaties, the graphics
-//! detail: scripting.rs's `client_options`), the gore, the tutorials, the autosave, the loot's shimmer, the mouse's
-//! options, the sound volumes and switches (mixer.rs, audio.rs), the video tab's (the vsync, the gamma, the texture
-//! quality, the graphics detail, the frame effects, the multisampling), and the display: the window starts at the file's
-//! resolution and mode as the game's does ([`Options::resolution`], [`Options::display_mode`]; PARAGON_SIZE overrides the
-//! size), and an OK or Alt+Enter that changes the resolution or Full Screen sets the mode again (options_menu.rs) and
-//! tells the module (`EVENT_TYPE_OPTIONS_CHANGED`). The rest ([`NOT_USED`]: the stereo switch and the Online tab's) show
-//! the game's values and change what they show only: nothing is done with them, and the screen says so. The lists of
-//! resolutions and anti-aliasing levels are stand-ins for the device's.
+//! **What takes effect.** The difficulty (`GetGameDifficulty`), the subtitles, the damage numbers (floaty.rs), the
+//! options the scripts' getters read (the pause at a fight's start, the plot assist, the special moves' floaties, the
+//! graphics detail: scripting.rs's `client_options`), the gore, the tutorials, the autosave, the loot's shimmer, the
+//! mouse's options, the sound volumes and switches (mixer.rs, audio.rs), the video tab's (the vsync, the gamma, the
+//! texture quality, the graphics detail, the frame effects, the multisampling), and the display: the window starts at
+//! the file's resolution and mode as the game's does ([`Options::resolution`], [`Options::display_mode`]; PARAGON_SIZE
+//! overrides the size), and an OK or Alt+Enter that changes the resolution or Full Screen sets the mode again
+//! (options_menu.rs) and tells the module (`EVENT_TYPE_OPTIONS_CHANGED`). The rest ([`NOT_USED`]: the stereo switch and
+//! the Online tab's) show the game's values and change what they show only: nothing is done with them, and the screen
+//! says so. The lists of resolutions and anti-aliasing levels are stand-ins for the device's.
 //!
-//! A change is live (the engine's options object is changed by `SetClientOptionMessage` at once; the resolution's and the
-//! anti-aliasing's choices and the vsync wait for OK, `ApplyVideoSelections` 0x005DEE10) but kept only by OK: leaving
-//! every close of the screen puts the kept values back, and its show takes the live ones as the backup (options_menu.rs; GUIOptions::OnShow 0x0072EBE0, Close 0x0072EC00, DAOLib dev/GUI.md).
+//! A change is live (the engine's options object is changed by `SetClientOptionMessage` at once; the resolution's and
+//! the anti-aliasing's choices and the vsync wait for OK, `ApplyVideoSelections` 0x005DEE10) but kept only by OK:
+//! leaving every close of the screen puts the kept values back, and its show takes the live ones as the backup
+//! (options_menu.rs; GUIOptions::OnShow 0x0072EBE0, Close 0x0072EC00, DAOLib dev/GUI.md).
 
 // What the Options screen alone uses is not used in a build without the interface.
 #![cfg_attr(not(feature = "gui"), allow(dead_code))]
@@ -82,14 +84,14 @@ pub fn commit(options: &mut Options) {
     write_own(&options.commit());
 }
 
-/// OK and Alt+Enter (`HandleMessage_CommitOptionsMessage` 0x005E6B60, [`Options::commit_options_message`]): the save, and
-/// the display change it asks for held for options_menu.rs's apply.
+/// OK and Alt+Enter (`HandleMessage_CommitOptionsMessage` 0x005E6B60, [`Options::commit_options_message`]): the save,
+/// and the display change it asks for held for options_menu.rs's apply.
 pub fn commit_options_message(options: &mut Options) {
     write_own(&options.commit_options_message());
 }
 
-/// Paragon's own copy of one of the game's settings files (KeyBindings.ini), beside its options file: what Paragon writes
-/// in place of the game's.
+/// Paragon's own copy of one of the game's settings files (KeyBindings.ini), beside its options file: what Paragon
+/// writes in place of the game's.
 pub fn own_settings_file(name: &str) -> Option<PathBuf> {
     own_file().and_then(|p| p.parent().map(|dir| dir.join(name)))
 }

@@ -1,20 +1,21 @@
 //! Cutscenes: a `.cut` file played against the world, a list of actors each with timed actions on one clock (DAOLib
-//! dev/CUTSCENES.md). A script's cutscene plays in game mode 5; a conversation line's staged cut plays inside the dialogue
-//! mode, which drives it. Both are one player.
+//! dev/CUTSCENES.md). A script's cutscene plays in game mode 5; a conversation line's staged cut plays inside the
+//! dialogue mode, which drives it. Both are one player.
 //!
 //! The mechanisms, in the order a cut goes through them:
-//! - [`cutscene_mode`]: game mode 5 (`GameModeCutscene`): the cut a script asked for handed in, the skip, the subtitle, the
-//!   finish and the leave that runs the end script.
-//! - [`cutscene_player`]: the player (`CutscenePlayer`): made or refused, started, updated on its [`clock`], skipped, and
-//!   at its end where each bound object is left.
-//! - [`actor_list`]: the actors as the player lists them: which are kept, bound and stepped in what order, the henchman's
-//!   actions, the times a step visits.
-//! - [`player`]: which object an actor's tag binds, what a step starts of the sounding actions, and the actors' small rules.
+//! - [`cutscene_mode`]: game mode 5 (`GameModeCutscene`): the cut a script asked for handed in, the skip, the subtitle,
+//!   the finish and the leave that runs the end script.
+//! - [`cutscene_player`]: the player (`CutscenePlayer`): made or refused, started, updated on its [`clock`], skipped,
+//!   and at its end where each bound object is left.
+//! - [`actor_list`]: the actors as the player lists them: which are kept, bound and stepped in what order, the
+//!   henchman's actions, the times a step visits.
+//! - [`player`]: which object an actor's tag binds, what a step starts of the sounding actions, and the actors' small
+//!   rules.
 //! - [`step`]: one step of the actors (`CutscenePlayer::Step` down to each action's `Update`), over [`actor`],
 //!   [`actions`], [`curve`], [`actor_gads`], [`actor_realign`], [`follower_ani_hack`] and [`shake`].
 //!
-//! No engine in it: the app (crates/paragon/src/conversation/cutscene.rs) holds the actors' models, clips, voices and the
-//! camera, and calls in.
+//! No engine in it: the app (crates/paragon/src/conversation/cutscene.rs) holds the actors' models, clips, voices and
+//! the camera, and calls in.
 
 use crate::math::Quat;
 use crate::math::Vec2;
@@ -53,8 +54,8 @@ pub fn heading_degrees(velocity: Vec2) -> f32 {
 /// 0x007D8816..0x007D8904: `1 - t / 3` while `t <= 3`).
 pub const OFFSET_FADE: f32 = 3.0;
 
-/// The conversation camera's incoming offset still left at the cut's time `t` (category 50's crossing, once per step): the
-/// offset the cut began with faded by `1 - t / 3` while `t <= 3`, zero past it.
+/// The conversation camera's incoming offset still left at the cut's time `t` (category 50's crossing, once per step):
+/// the offset the cut began with faded by `1 - t / 3` while `t <= 3`, zero past it.
 pub fn faded_offset(incoming: Vec3, t: f32) -> Vec3 {
     if t <= OFFSET_FADE {
         let k = 1.0 - t / OFFSET_FADE;
@@ -64,7 +65,8 @@ pub fn faded_offset(incoming: Vec3, t: f32) -> Vec3 {
     }
 }
 
-/// A turn of a yaw about z, a pitch about x and a roll about y, in degrees, in that order (`FromYawPitchRoll` 0x004EE200).
+/// A turn of a yaw about z, a pitch about x and a roll about y, in degrees, in that order (`FromYawPitchRoll`
+/// 0x004EE200).
 pub fn euler(yaw: f32, pitch: f32, roll: f32) -> Quat {
     Quat::from_yaw_pitch_roll(yaw, pitch, roll)
 }

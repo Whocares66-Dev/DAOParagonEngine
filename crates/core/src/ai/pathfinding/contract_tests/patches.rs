@@ -78,7 +78,8 @@ fn a_stamped_patch_writes_its_kinds_on_the_cells_under_it_below_kind_8() {
 }
 
 /// When a placeable's patch is stamped, the walk grid shall immediately turn it from +y to the placeable's facing, a
-/// facing of no length as +x, its length not counted. [StampPatch 0x00A46CC0; FromTo 0x004EDF80; RotateVector 0x004CB6D0]
+/// facing of no length as +x, its length not counted. [StampPatch 0x00A46CC0; FromTo 0x004EDF80; RotateVector
+/// 0x004CB6D0]
 #[test]
 fn a_stamped_patch_is_turned_from_plus_y_to_the_facing() {
     struct Turn {
@@ -199,9 +200,9 @@ fn a_detected_trap_or_an_area_effect_counts_its_cells_against_straight_walks() {
     );
 }
 
-/// When a script opens, shuts or marks a door's trap, the walk grid shall show the straight walk the change immediately,
-/// before the script's next command. [ForScript_SetPlaceableState 0x0074F9D0; ForScript_SetTrapDetected 0x0074FBD0;
-/// CCPlaceable::ApplyWalkPatch 0x0074DBA0; StampTrapPatch 0x0074E5E0]
+/// When a script opens, shuts or marks a door's trap, the walk grid shall show the straight walk the change
+/// immediately, before the script's next command. [ForScript_SetPlaceableState 0x0074F9D0; ForScript_SetTrapDetected
+/// 0x0074FBD0; CCPlaceable::ApplyWalkPatch 0x0074DBA0; StampTrapPatch 0x0074E5E0]
 #[test]
 fn a_door_a_script_opens_is_open_to_the_next_question_in_the_same_step() {
     use crate::world::objects::walk_patch::test_types::{OneType, area_with_grid};

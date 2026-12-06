@@ -11,10 +11,10 @@
 //! 3. Started ([`CutscenePlayer::start`]); the first update then hands the cut's own movie over in its place, or plays.
 //! 4. Each update moves the [`Clock`] by the frame's seconds and answers the step the actors go through
 //!    ([`CutscenePlayer::update`]); at the last frame a script's cut is over in the same update.
-//! 5. A skip jumps to the next skip marker, or, with none left, ends the cut ([`CutscenePlayer::seek_to_next_skip_marker`],
-//!    [`CutscenePlayer::skip`]).
-//! 6. Torn down: each bound object, in the order bound, is placed where its record says ([`CutscenePlayer::end_place`]) and
-//!    given back; a script's cut then has its end script run by its mode's leave ([`CutscenePlayer::end_script`]).
+//! 5. A skip jumps to the next skip marker, or, with none left, ends the cut
+//!    ([`CutscenePlayer::seek_to_next_skip_marker`], [`CutscenePlayer::skip`]).
+//! 6. Torn down: each bound object, in the order bound, is placed where its record says ([`CutscenePlayer::end_place`])
+//!    and given back; a script's cut then has its end script run by its mode's leave ([`CutscenePlayer::end_script`]).
 //!
 //! The actors, their actions and their models are the host's beside this player (the app's `Playing`); the step through
 //! them is [`super::step`]. Of the exe's states, 0 (loading the file's resources), 1 (binding and streaming around the

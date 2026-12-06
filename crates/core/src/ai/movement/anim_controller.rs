@@ -1,33 +1,35 @@
 //! The movement's animation controller: what a moving creature's body plays that no command chose.
 //!
 //! A creature at rest plays the pause. Set moving, it plays a start clip turned toward its way, then the walk and run
-//! loops, weighed by its speed and by its lean into a turn; brought to a stop, the stop clip its loop last named; asked to
-//! face away where it stands, a turn clip. Which of these it is doing is its mode, held here and changed in one place
-//! ([`MovementAnimController::set_mode`]); the clip a start, stop or turn plays is held inside the mode, so a mode and its
-//! clip cannot disagree.
+//! loops, weighed by its speed and by its lean into a turn; brought to a stop, the stop clip its loop last named; asked
+//! to face away where it stands, a turn clip. Which of these it is doing is its mode, held here and changed in one
+//! place ([`MovementAnimController::set_mode`]); the clip a start, stop or turn plays is held inside the mode, so a
+//! mode and its clip cannot disagree.
 //!
-//! What it holds: the mode and its clip, the combat byte (the combat movement tree in use), the stop clip a loop last named,
-//! the start's lock, the phase the loops next restart at, the move flags and target speed of its last input, the height
-//! of the place it was last given, the movement tree's weights, its active byte and the run's lean.
+//! What it holds: the mode and its clip, the combat byte (the combat movement tree in use), the stop clip a loop last
+//! named, the start's lock, the phase the loops next restart at, the move flags and target speed of its last input, the
+//! height of the place it was last given, the movement tree's weights, its active byte and the run's lean.
 //!
 //! What happens, in order, over a frame (the movement controller's update runs it, frame_update.rs):
 //! 1. the combat byte is set from the creature's trees; turning it on cuts a start to the loops and a stop or a turn to
 //!    the pause ([`MovementAnimController::set_combat`]);
 //! 2. the clip events of the frame before reach it: event 25 names the stop clip, 23 and 24 lock and unlock a start,
 //!    26 sets the loops' phase;
-//! 3. the movement controller's update moves the mode as the creature sets off, stops, turns or rests, each change through
-//!    [`MovementAnimController::set_mode`];
+//! 3. the movement controller's update moves the mode as the creature sets off, stops, turns or rests, each change
+//!    through [`MovementAnimController::set_mode`];
 //! 4. the input is pushed: last frame's target speed and height kept, this frame's flags computed and kept
 //!    ([`MovementAnimController::update_flags`]);
-//! 5. in the loops, the tree's weights are set toward the speed's at 4 a second ([`MovementAnimController::set_move_weights`]);
-//!    in the pause, once nothing is held, the tree has faded and the controller goes inactive.
+//! 5. in the loops, the tree's weights are set toward the speed's at 4 a second
+//!    ([`MovementAnimController::set_move_weights`]); in the pause, once nothing is held, the tree has faded and the
+//!    controller goes inactive.
 //!
-//! In the exe: `MovementAnimController` (0x180 bytes, made by `MovementController::CreateAnimController` 0x00A639F0 and held
-//! at the movement controller's +0x70): `SetMode` 0x00A6BC40, `Update` 0x00A6BF00, `SetCombat` 0x00A6BE40, `HardStop`
-//! 0x00A6BE10, `OnAnimEvent` 0x00A6BFA0, `SetInput` 0x00A6B180, `UpdateMotionWeights` 0x00A6B7A0, `DeactivateWhenFaded`
-//! 0x00A69DF0, `OnEnterStartMode` 0x00A6B710. The mode's enter routines (`OnEnterIdleMode` 0x00A6B6C0,
-//! `OnEnterMotionMode` 0x00A6A830, `OnEnterStopMode` 0x00A6B760, `OnEnterTurnMode` 0x00A6B780) play clips, so they are
-//! steps of the movement controller's update with the creature's animation in hand, each beside the `set_mode` it follows.
+//! In the exe: `MovementAnimController` (0x180 bytes, made by `MovementController::CreateAnimController` 0x00A639F0 and
+//! held at the movement controller's +0x70): `SetMode` 0x00A6BC40, `Update` 0x00A6BF00, `SetCombat` 0x00A6BE40,
+//! `HardStop` 0x00A6BE10, `OnAnimEvent` 0x00A6BFA0, `SetInput` 0x00A6B180, `UpdateMotionWeights` 0x00A6B7A0,
+//! `DeactivateWhenFaded` 0x00A69DF0, `OnEnterStartMode` 0x00A6B710. The mode's enter routines (`OnEnterIdleMode`
+//! 0x00A6B6C0, `OnEnterMotionMode` 0x00A6A830, `OnEnterStopMode` 0x00A6B760, `OnEnterTurnMode` 0x00A6B780) play clips,
+//! so they are steps of the movement controller's update with the creature's animation in hand, each beside the
+//! `set_mode` it follows.
 //!
 //! Its fields are the movement module's to read and write (the movement controller's update and its tests); the mode is
 //! written only by [`MovementAnimController::set_mode`], and the app reaches the rest through the methods below.
@@ -74,7 +76,8 @@ impl<N> Mode<N> {
     }
 }
 
-/// A creature's movement animation controller. `N` is the node of the host's animation graph a transition clip plays on.
+/// A creature's movement animation controller. `N` is the node of the host's animation graph a transition clip plays
+/// on.
 #[derive(Clone, Debug)]
 pub struct MovementAnimController<N = ()> {
     /// The mode and its clip (+0x54, +0x5C); written by [`Self::set_mode`] alone.
@@ -86,32 +89,33 @@ pub struct MovementAnimController<N = ()> {
     /// The start clip is locked (+0x6E: its event 23 `MvmtLock` until its 24 `MvmtUnlock`): the movement stopping does
     /// not cut it.
     pub(super) start_locked: bool,
-    /// Where the next restart of the walk and run loops takes them up (+0x64, set by a clip's event 26, `MvmtSetOffset`).
+    /// Where the next restart of the walk and run loops takes them up (+0x64, set by a clip's event 26,
+    /// `MvmtSetOffset`).
     pub(super) leaf_phase: LeafPhase,
     /// The move flags kept from the last update (+0x44, `Update` 0x00A6BF00 at 0x00A6BF59; the constructor's are 0,
     /// 0x00A69F28), which the next `UpdateMotion` compares (0x00A6BD88).
     pub(super) kept_flags: MoveFlags,
-    /// The target speed the input holds (+0x138, `SetInput` 0x00A6B180 from the input's +0x58), as of the last input pushed;
-    /// the constructor's is 0 (0x00A6A042).
+    /// The target speed the input holds (+0x138, `SetInput` 0x00A6B180 from the input's +0x58), as of the last input
+    /// pushed; the constructor's is 0 (0x00A6A042).
     pub(super) target_speed: f32,
-    /// The height of the position the input holds (`SetInput` moves it to the kept input, +0x88, as the next one comes),
-    /// which `ComputeMoveFlags` (0x00A6A0B0) compares the next frame's with for bit 0x40. The constructor sets it 0
-    /// (0x00A69FE0), so the first input is compared with a height of 0.
+    /// The height of the position the input holds (`SetInput` moves it to the kept input, +0x88, as the next one
+    /// comes), which `ComputeMoveFlags` (0x00A6A0B0) compares the next frame's with for bit 0x40. The constructor sets
+    /// it 0 (0x00A69FE0), so the first input is compared with a height of 0.
     pub(super) z: f32,
-    /// The movement tree's weights as the animation has them ([`MoveTweens`]: each moves toward its target at 4 a second,
-    /// stepped by the tree every frame). A stop (mode 8) sets none, so they go on to their last targets through it; they
-    /// are zeroed once the tree has faded in the pause (`DeactivateWhenFaded` 0x00A69DF0 -> `ZeroTreeWeights` 0x00A69CF0;
-    /// also `HardStop`, `SetCombat` and the constructor). Paragon's host blends by ratio, so the exe's rise from 0 shows as
-    /// the mode's own fade-in: a walk begins at its targets.
+    /// The movement tree's weights as the animation has them ([`MoveTweens`]: each moves toward its target at 4 a
+    /// second, stepped by the tree every frame). A stop (mode 8) sets none, so they go on to their last targets through
+    /// it; they are zeroed once the tree has faded in the pause (`DeactivateWhenFaded` 0x00A69DF0 -> `ZeroTreeWeights`
+    /// 0x00A69CF0; also `HardStop`, `SetCombat` and the constructor). Paragon's host blends by ratio, so the exe's rise
+    /// from 0 shows as the mode's own fade-in: a walk begins at its targets.
     pub(super) weights: Option<MoveTweens>,
-    /// The loops the move plays and which of the tree's weights each one's share is made of ([`MoveShare`]), as the last
-    /// frame left them: the host weighs them by the weights each frame, after the tree has stepped them.
+    /// The loops the move plays and which of the tree's weights each one's share is made of ([`MoveShare`]), as the
+    /// last frame left them: the host weighs them by the weights each frame, after the tree has stepped them.
     pub(super) move_shares: Vec<(N, MoveShare)>,
     /// The active byte (+0x70): set by `SetState` (0x00A69C90, at 0x00A69CAA) for any state but 0, cleared once the
     /// movement tree has faded (`DeactivateWhenFaded` 0x00A69DF0, at 0x00A69E1F); the constructor's is 0 (0x00A69F5B).
-    /// It keeps a creature gone idle moving (`MovementController::IsMoving` 0x00A630E0) until its tree has faded. The tree
-    /// has faded on the first frame in the pause with no clip held ([`Self::set_move_weights`]), not once the tree's own
-    /// weight has blended under 1e-6 (0x00A69E04): the host keeps no weight for the tree itself.
+    /// It keeps a creature gone idle moving (`MovementController::IsMoving` 0x00A630E0) until its tree has faded. The
+    /// tree has faded on the first frame in the pause with no clip held ([`Self::set_move_weights`]), not once the
+    /// tree's own weight has blended under 1e-6 (0x00A69E04): the host keeps no weight for the tree itself.
     pub(super) active: bool,
     /// The run's lean into a turn (`LeanController`, made by `LoadAppearance` 0x00A6B2B0).
     pub(super) lean: Lean,
@@ -162,8 +166,8 @@ impl<N> MovementAnimController<N> {
     }
 
     /// The clip under way let go (`ClearTransition` 0x00A6A2B0 with the mode it ends in, `EndTransition` 0x00A6BF70): a
-    /// start goes to the loops, a stop or a turn to the pause, and the clip is answered for the host to fade; in the pause
-    /// or the loops, nothing.
+    /// start goes to the loops, a stop or a turn to the pause, and the clip is answered for the host to fade; in the
+    /// pause or the loops, nothing.
     pub fn let_go(&mut self) -> Option<Held<N>> {
         let Mode::Transition(held) = std::mem::take(&mut self.mode) else {
             return None;
@@ -194,13 +198,13 @@ impl<N> MovementAnimController<N> {
         &mut self.lean
     }
 
-    /// `SetCombat` (0x00A6BE40): nothing where the byte is already `combat`. Else, out of the pause, the tree's weights are
-    /// zeroed (`ZeroTreeWeights` 0x00A69CF0; the next weights begin at their targets) and the byte stored. Turned on, a start
-    /// under way goes to the loops and a stop or a turn to the pause (`SetMode(2)` and `SetMode(1)`, each letting the clip
-    /// go): answers the clip so cut, for the movement controller to run the mode's enter. The loops' stop and the trees'
-    /// swap (`StopLeafClips` 0x00A69AA0, `SwapTreesIfOutOfOrder`) are the host's, which plays the combat tree's loops from
-    /// then on. The exe returns too where the appearance names no movement or no combat tree; a creature with no combat
-    /// tree is never given the byte by its caller (the strafe leaves stand for that tree).
+    /// `SetCombat` (0x00A6BE40): nothing where the byte is already `combat`. Else, out of the pause, the tree's weights
+    /// are zeroed (`ZeroTreeWeights` 0x00A69CF0; the next weights begin at their targets) and the byte stored. Turned
+    /// on, a start under way goes to the loops and a stop or a turn to the pause (`SetMode(2)` and `SetMode(1)`, each
+    /// letting the clip go): answers the clip so cut, for the movement controller to run the mode's enter. The loops'
+    /// stop and the trees' swap (`StopLeafClips` 0x00A69AA0, `SwapTreesIfOutOfOrder`) are the host's, which plays the
+    /// combat tree's loops from then on. The exe returns too where the appearance names no movement or no combat tree;
+    /// a creature with no combat tree is never given the byte by its caller (the strafe leaves stand for that tree).
     pub fn set_combat(&mut self, combat: bool) -> Option<Held<N>> {
         if self.combat == combat {
             return None;
@@ -212,28 +216,29 @@ impl<N> MovementAnimController<N> {
         if combat { self.let_go() } else { None }
     }
 
-    /// `OnEnterStartMode` (0x00A6B710)'s head, whatever mode it is entered from: the loops' phase (+0x64, 0x00A6B719) and the
-    /// stop clip named (+0x60, 0x00A6B71F) forgotten, before `EnterStart` (0x00A6AE30) plays the start.
+    /// `OnEnterStartMode` (0x00A6B710)'s head, whatever mode it is entered from: the loops' phase (+0x64, 0x00A6B719)
+    /// and the stop clip named (+0x60, 0x00A6B71F) forgotten, before `EnterStart` (0x00A6AE30) plays the start.
     pub fn enter_start_mode(&mut self) {
         self.stop_row = 0;
         self.leaf_phase.clear();
     }
 
-    /// The phase the loops restart at (`StartLeafClips` 0x00A69AD0 with its argument 0, as every caller passes), taken: the
-    /// restart uses it once.
+    /// The phase the loops restart at (`StartLeafClips` 0x00A69AD0 with its argument 0, as every caller passes), taken:
+    /// the restart uses it once.
     pub fn restart_loops_phase(&mut self) -> f32 {
         self.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0)
     }
 
-    /// `OnAnimEvent` (0x00A6BFA0) case 0x1A, a clip's event 26 (`MvmtSetOffset`): the phase the loops next restart at, from
-    /// its text, whichever clip raises it.
+    /// `OnAnimEvent` (0x00A6BFA0) case 0x1A, a clip's event 26 (`MvmtSetOffset`): the phase the loops next restart at,
+    /// from its text, whichever clip raises it.
     pub fn on_set_offset(&mut self, text: &str) {
         self.leaf_phase.set_from_text(text);
     }
 
-    /// `OnAnimEvent` (0x00A6BFA0) case 0x19, a clip's event 25 (`MvmtSetTransition`): `named`, the row its text names (0 for
-    /// none), becomes the stop clip to play next (+0x60, the store at 0x00A6C262) where [`takes_set_transition`] lets the
-    /// clip raising it (`raising`, its Animations row) name it, by the mode (the loops, 2) and the tree's weights.
+    /// `OnAnimEvent` (0x00A6BFA0) case 0x19, a clip's event 25 (`MvmtSetTransition`): `named`, the row its text names
+    /// (0 for none), becomes the stop clip to play next (+0x60, the store at 0x00A6C262) where [`takes_set_transition`]
+    /// lets the clip raising it (`raising`, its Animations row) name it, by the mode (the loops, 2) and the tree's
+    /// weights.
     pub fn on_set_transition(&mut self, raising: i32, named: i32) {
         let in_loops = matches!(self.mode, Mode::Motion);
         if takes_set_transition(raising, in_loops, self.loop_weights()) {
@@ -241,11 +246,11 @@ impl<N> MovementAnimController<N> {
         }
     }
 
-    /// `OnAnimEvent` (0x00A6BFA0) cases 0x17 and 0x18, a clip's event 23 (`MvmtLock`) or 24 (`MvmtUnlock`): the start's lock
-    /// (+0x6E) set (0x00A6C073) or cleared (0x00A6C0B0), only where the clip raising it is the clip under way: the event's
-    /// clip name (+0x18) equal to the `AnimName` of the row held (`GetAnimName` 0x005CB720 of +0x5C). `raised_by` answers
-    /// whether the raising clip is a row's own. These cases load no mode (+0x54): a stop or a turn raising one sets the
-    /// byte as a start does. With no clip held none is its own.
+    /// `OnAnimEvent` (0x00A6BFA0) cases 0x17 and 0x18, a clip's event 23 (`MvmtLock`) or 24 (`MvmtUnlock`): the start's
+    /// lock (+0x6E) set (0x00A6C073) or cleared (0x00A6C0B0), only where the clip raising it is the clip under way: the
+    /// event's clip name (+0x18) equal to the `AnimName` of the row held (`GetAnimName` 0x005CB720 of +0x5C).
+    /// `raised_by` answers whether the raising clip is a row's own. These cases load no mode (+0x54): a stop or a turn
+    /// raising one sets the byte as a start does. With no clip held none is its own.
     pub fn on_mvmt_lock(&mut self, locked: bool, raised_by: impl FnOnce(i32) -> bool) {
         if self.held().is_some_and(|held| raised_by(held.row)) {
             self.start_locked = locked;
@@ -274,9 +279,9 @@ impl<N> MovementAnimController<N> {
     }
 
     /// The movement tree's weights `OnAnimEvent` (0x00A6BFA0) compares for event 25 (`AnimBase::GetWeight` 0x00A5EFA0):
-    /// none with the weights zeroed. `paramRun` is the tween's; `paramWalk` the rest of it (`UpdateMotionWeights` 0x00A6B7A0
-    /// sets it 1 - `paramRun` at the same rate). `paramWalkForward` and `paramWalkBackward` are the tweens' too
-    /// ([`MoveTweens::set_backward`]): they cross over the quarter second after the move flags' backward bit flips.
+    /// none with the weights zeroed. `paramRun` is the tween's; `paramWalk` the rest of it (`UpdateMotionWeights`
+    /// 0x00A6B7A0 sets it 1 - `paramRun` at the same rate). `paramWalkForward` and `paramWalkBackward` are the tweens'
+    /// too ([`MoveTweens::set_backward`]): they cross over the quarter second after the move flags' backward bit flips.
     pub fn loop_weights(&self) -> LoopWeights {
         let Some(tweens) = self.weights else {
             return LoopWeights::default();
@@ -292,12 +297,12 @@ impl<N> MovementAnimController<N> {
     }
 
     /// The `SetNodeWeight`s of a frame on the movement tree's weights (`UpdateMotionWeights` 0x00A6B7A0 at
-    /// [`super::WEIGHT_RATE`], [`MoveTweens::set`]): while `walking`, `paramRun` toward `run`, `runf` toward `straight` where
-    /// the move is forward, the lean pair toward `lean` where it is set, each going on to the target it last had where it is
-    /// not set this frame. A tree with no weights (a walk begun) stands at its targets at once, all of `runf` and no lean
-    /// where they are not given ([`Self::weights`]). Not walking, none is set (a stop, mode 8), and in the pause the tree has
-    /// faded: its weights are zeroed and the controller made inactive (`DeactivateWhenFaded` 0x00A69DF0 -> `ZeroTreeWeights`
-    /// 0x00A69CF0, at 0x00A69E1F).
+    /// [`super::WEIGHT_RATE`], [`MoveTweens::set`]): while `walking`, `paramRun` toward `run`, `runf` toward `straight`
+    /// where the move is forward, the lean pair toward `lean` where it is set, each going on to the target it last had
+    /// where it is not set this frame. A tree with no weights (a walk begun) stands at its targets at once, all of
+    /// `runf` and no lean where they are not given ([`Self::weights`]). Not walking, none is set (a stop, mode 8), and
+    /// in the pause the tree has faded: its weights are zeroed and the controller made inactive (`DeactivateWhenFaded`
+    /// 0x00A69DF0 -> `ZeroTreeWeights` 0x00A69CF0, at 0x00A69E1F).
     pub fn set_move_weights(&mut self, walking: bool, run: f32, straight: Option<f32>, lean: Option<(f32, f32)>) {
         if !walking {
             if matches!(self.mode, Mode::Idle) {
@@ -347,9 +352,9 @@ impl<N> MovementAnimController<N> {
     }
 
     /// `HardStop` (0x00A6BE10): the pause (`SetMode(1, 0)`: its `OnEnterIdleMode` 0x00A6B6C0 resets the lean through
-    /// `EnterIdle` 0x00A6ABF0 and lets the clip go, `ClearTransition` 0x00A6A2B0; a pause already entered has reset it) and
-    /// the tree's weights zeroed (`ZeroTreeWeights` 0x00A69CF0); the loops' stop (`StopLeafClips` 0x00A69AA0) is the host's.
-    /// The stop row named, the start's lock, the loops' phase and the active byte are kept.
+    /// `EnterIdle` 0x00A6ABF0 and lets the clip go, `ClearTransition` 0x00A6A2B0; a pause already entered has reset it)
+    /// and the tree's weights zeroed (`ZeroTreeWeights` 0x00A69CF0); the loops' stop (`StopLeafClips` 0x00A69AA0) is
+    /// the host's. The stop row named, the start's lock, the loops' phase and the active byte are kept.
     pub fn hard_stop(&mut self) {
         self.set_mode(Mode::Idle);
         self.lean.reset();
@@ -357,11 +362,11 @@ impl<N> MovementAnimController<N> {
     }
 }
 
-/// What a female's tree is named past its stem where the install has it (the wide strings at 0x00B0F400, `_fem.anb`, and
-/// 0x00B59AD4, `_fem`).
+/// What a female's tree is named past its stem where the install has it (the wide strings at 0x00B0F400, `_fem.anb`,
+/// and 0x00B59AD4, `_fem`).
 const FEMALE_TREE_SUFFIX: &str = "_fem";
-/// A blend tree's extension, the four characters `LoadAppearance` cuts off each name (`resize(length - 4)`, 0x00A6B3D7 and
-/// 0x00A6B3EC).
+/// A blend tree's extension, the four characters `LoadAppearance` cuts off each name (`resize(length - 4)`, 0x00A6B3D7
+/// and 0x00A6B3EC).
 const TREE_EXTENSION: &str = ".anb";
 /// The gender whose trees are the `_fem` ones (`CMP byte ptr [ESP + 0x60], 0x2` at 0x00A6B403).
 const FEMALE: i32 = 2;
@@ -372,18 +377,18 @@ const FEMALE: i32 = 2;
 /// `game_walk_speed` says.
 const LOADED_SPEED_PRESET: f32 = 1.0;
 
-/// What `MovementAnimController::LoadAppearance` (0x00A6B2B0) keeps of an appearance's apr_base row: its two movement trees
-/// and its seven speeds.
+/// What `MovementAnimController::LoadAppearance` (0x00A6B2B0) keeps of an appearance's apr_base row: its two movement
+/// trees and its seven speeds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppearanceMovement {
     /// The exploring movement tree (+0x140): the `MovementTree` cell less its extension, with `_fem` for a female whose
     /// install has that tree. Empty where the row has none.
     pub movement_tree: String,
-    /// The combat movement tree (+0x15C), the `CombatMoveTree` cell the same way: the one `SetCombat` (0x00A6BE40) swaps in
-    /// and the strafe leaves are of.
+    /// The combat movement tree (+0x15C), the `CombatMoveTree` cell the same way: the one `SetCombat` (0x00A6BE40)
+    /// swaps in and the strafe leaves are of.
     pub combat_move_tree: String,
-    /// The speed the walk cycle covers at its own rate (+0x20, `Anim_WalkSpeed`; `ComputePlayRate` 0x00A6AA70 out of combat,
-    /// 0x00A6AAA2).
+    /// The speed the walk cycle covers at its own rate (+0x20, `Anim_WalkSpeed`; `ComputePlayRate` 0x00A6AA70 out of
+    /// combat, 0x00A6AAA2).
     pub anim_walk_speed: f32,
     /// The speed the run cycle covers (+0x24, `Anim_RunSpeed`; 0x00A6AAA9).
     pub anim_run_speed: f32,
@@ -401,35 +406,36 @@ pub struct AppearanceMovement {
 }
 
 impl AppearanceMovement {
-    /// The combat movement tree's file (the name with the extension `LoadAppearance` cut off), none where the row has no
-    /// such tree.
+    /// The combat movement tree's file (the name with the extension `LoadAppearance` cut off), none where the row has
+    /// no such tree.
     pub fn combat_move_tree_file(&self) -> Option<String> {
         (!self.combat_move_tree.is_empty()).then(|| format!("{}{TREE_EXTENSION}", self.combat_move_tree))
     }
 }
 
-/// `MovementAnimController::LoadAppearance` (0x00A6B2B0): the movement trees and speeds of the apr_base row `appearance`
-/// for a creature of `gender`, through apr_base's declarations.
-/// - The trees: `MovementTree` into +0x140, then, only where that was found, `CombatMoveTree` into +0x15C (0x00A6B3A3 skips
-///   the second read). Each name that is not empty loses its last four characters, the extension (0x00A6B3D7, 0x00A6B3EC),
-///   whether or not both were found. Where both were found and the gender is 2, each takes `_fem` where the install has
-///   `<name>_fem.anb` (`ECResMan::ResMan::HasResource` 0x004C5E40, `has_resource`), one tree apart from the other.
-/// - The speeds: all seven start at 1 (`FLD1` at 0x00A6B4C6, copied to +0x20..+0x38 by the `MOVSD.REP` at 0x00A6B4FB) and
-///   each is then read from its column (`CRules::GetFloat` 0x00A2CC80); a cell the table lacks leaves the 1. Nothing is
-///   tested of the value read: a zero or a negative cell is kept.
+/// `MovementAnimController::LoadAppearance` (0x00A6B2B0): the movement trees and speeds of the apr_base row
+/// `appearance` for a creature of `gender`, through apr_base's declarations.
+/// - The trees: `MovementTree` into +0x140, then, only where that was found, `CombatMoveTree` into +0x15C (0x00A6B3A3
+///   skips the second read). Each name that is not empty loses its last four characters, the extension (0x00A6B3D7,
+///   0x00A6B3EC), whether or not both were found. Where both were found and the gender is 2, each takes `_fem` where
+///   the install has `<name>_fem.anb` (`ECResMan::ResMan::HasResource` 0x004C5E40, `has_resource`), one tree apart from
+///   the other.
+/// - The speeds: all seven start at 1 (`FLD1` at 0x00A6B4C6, copied to +0x20..+0x38 by the `MOVSD.REP` at 0x00A6B4FB)
+///   and each is then read from its column (`CRules::GetFloat` 0x00A2CC80); a cell the table lacks leaves the 1.
+///   Nothing is tested of the value read: a zero or a negative cell is kept.
 ///
 /// Left to the caller, or not Paragon's:
-/// - The head's test (0x00A6B2DE): the row already loaded does nothing. This reads the same row to the same answer, so a
-///   caller that loads again loses nothing but the combat byte's clear (+0x6C, 0x00A6B502), which Paragon's figure starts
-///   with (its exploring stance).
+/// - The head's test (0x00A6B2DE): the row already loaded does nothing. This reads the same row to the same answer, so
+///   a caller that loads again loses nothing but the combat byte's clear (+0x6C, 0x00A6B502), which Paragon's figure
+///   starts with (its exploring stance).
 /// - The lean and incline controllers (+0x14, +0x18) deleted and, where the row is in the table (`CRules::FindRow`
 ///   0x00A2CD40), made anew (`LeanController` 0x00A6DE80, `InclineController` 0x00A6DD60): the walker's lean is the
 ///   controller's own field, reset where a figure is built again.
-/// - The movement tree's own weight sent to 0 at 4 a second (slot +0x88 of the model's animation at +0x10, with the current
-///   tree's name +0x178; `ActivateTree` 0x00A69CC0 is the same slot with weight 1): Paragon keeps no weight of the tree
-///   itself, only its leaves' (`movement_controller::MovementController::weights`).
-/// - A row loaded over another whose tree column is not found keeps the earlier row's name, cut by four characters again:
-///   here a column not found is an empty name, the first load's.
+/// - The movement tree's own weight sent to 0 at 4 a second (slot +0x88 of the model's animation at +0x10, with the
+///   current tree's name +0x178; `ActivateTree` 0x00A69CC0 is the same slot with weight 1): Paragon keeps no weight of
+///   the tree itself, only its leaves' (`movement_controller::MovementController::weights`).
+/// - A row loaded over another whose tree column is not found keeps the earlier row's name, cut by four characters
+///   again: here a column not found is an empty name, the first load's.
 pub fn load_appearance(
     tables: &dyn Data,
     appearance: i32,
@@ -464,15 +470,16 @@ pub fn load_appearance(
     }
 }
 
-/// How fast a movement tree node's weight goes to the one set, per second (`MovementAnimController` +0x50, 4.0 at 0x00ADEF1C once
-/// any mode has been entered: the `blend` of every `SetNodeWeight(name, weight, blend, 0)` of `UpdateMotionWeights` 0x00A6B7A0 and
-/// `SetRunLeanWeights` 0x00A69BD0). The tree's tween (`ModelAnimationTree` 0x00815130, DAOLib dev/ANIMATION.md, "The weight tween")
-/// is linear from the value now to the target at `blend / |target - value|` a second, begun afresh by each call; and the movement
-/// controller calls it each frame, so a weight moves toward its target by at most 4 a second.
+/// How fast a movement tree node's weight goes to the one set, per second (`MovementAnimController` +0x50, 4.0 at
+/// 0x00ADEF1C once any mode has been entered: the `blend` of every `SetNodeWeight(name, weight, blend, 0)` of
+/// `UpdateMotionWeights` 0x00A6B7A0 and `SetRunLeanWeights` 0x00A69BD0). The tree's tween (`ModelAnimationTree`
+/// 0x00815130, DAOLib dev/ANIMATION.md, "The weight tween") is linear from the value now to the target at `blend /
+/// |target - value|` a second, begun afresh by each call; and the movement controller calls it each frame, so a weight
+/// moves toward its target by at most 4 a second.
 pub const WEIGHT_RATE: f32 = 4.0;
 
-/// The movement tree's four weights the controller sets (`UpdateMotionWeights`): the run's share of the walk and run cycles
-/// (`paramRun`; `paramWalk` is the rest), and the lean group's `runf` (`straight`), `runleanl` and `runleanr`.
+/// The movement tree's four weights the controller sets (`UpdateMotionWeights`): the run's share of the walk and run
+/// cycles (`paramRun`; `paramWalk` is the rest), and the lean group's `runf` (`straight`), `runleanl` and `runleanr`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MoveWeights {
     pub run: f32,
@@ -483,10 +490,10 @@ pub struct MoveWeights {
 
 /// The movement tree's four weights as the tree holds them: each its entry's `WeightTween`, which the controller sets
 /// (`SetNodeWeight(name, weight, `[`WEIGHT_RATE`]`, 0)` of `UpdateMotionWeights` 0x00A6B7A0 and `SetRunLeanWeights`
-/// 0x00A69BD0: `ModelAnimationTree::SetWeight` 0x00813740, `SetLinear` 0x00815130) and the tree steps once a frame by its
-/// owner's frame delta (`UpdateWeights` 0x00814340, [`crate::rendering::scene_object::frame_delta`]), whether or not the controller ran.
-/// A weight the controller does not set in a frame (`runf` on a move not forward, the lean in combat) goes on to the target
-/// it was last given.
+/// 0x00A69BD0: `ModelAnimationTree::SetWeight` 0x00813740, `SetLinear` 0x00815130) and the tree steps once a frame by
+/// its owner's frame delta (`UpdateWeights` 0x00814340, [`crate::rendering::scene_object::frame_delta`]), whether or
+/// not the controller ran. A weight the controller does not set in a frame (`runf` on a move not forward, the lean in
+/// combat) goes on to the target it was last given.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MoveTweens {
     run: WeightTween,
@@ -523,10 +530,11 @@ impl MoveTweens {
         }
     }
 
-    /// The controller's `SetWeight`s of `paramWalkBackward` and `paramWalkForward` at [`WEIGHT_RATE`], by the move flags'
-    /// backward bit (`UpdateMotionWeights` 0x00A6B7A0: the flags read at 0x00A6B933, the bit tested at 0x00A6B948;
-    /// `UpdateStrafeWeights` 0x00A6B9B0 by `IsBackward`): 1 and 0 for a backward move, 0 and 1 for any other, each a
-    /// fade begun afresh from the weight it has, so the two cross over a quarter second after the bit flips.
+    /// The controller's `SetWeight`s of `paramWalkBackward` and `paramWalkForward` at [`WEIGHT_RATE`], by the move
+    /// flags' backward bit (`UpdateMotionWeights` 0x00A6B7A0: the flags read at 0x00A6B933, the bit tested at
+    /// 0x00A6B948; `UpdateStrafeWeights` 0x00A6B9B0 by `IsBackward`): 1 and 0 for a backward move, 0 and 1 for any
+    /// other, each a fade begun afresh from the weight it has, so the two cross over a quarter second after the bit
+    /// flips.
     pub fn set_backward(&mut self, backward: bool) {
         let (forward_weight, backward_weight) = walk_direction_targets(backward);
         self.forward.set_weight(forward_weight, WEIGHT_RATE);
@@ -538,8 +546,9 @@ impl MoveTweens {
         (self.forward.weight(), self.backward.weight())
     }
 
-    /// The controller's `SetNodeWeight`s of a frame at [`WEIGHT_RATE`]: `paramRun` always, `runf` where the move is forward
-    /// (`straight`) and the lean pair where the lean is set (`lean`); each fade begun afresh from the weight it has.
+    /// The controller's `SetNodeWeight`s of a frame at [`WEIGHT_RATE`]: `paramRun` always, `runf` where the move is
+    /// forward (`straight`) and the lean pair where the lean is set (`lean`); each fade begun afresh from the weight it
+    /// has.
     pub fn set(&mut self, run: f32, straight: Option<f32>, lean: Option<(f32, f32)>) {
         self.run.set_weight(run, WEIGHT_RATE);
         if let Some(straight) = straight {
@@ -551,8 +560,8 @@ impl MoveTweens {
         }
     }
 
-    /// `UpdateWeights` (0x00814340): each tween a frame on by `dt`, the owner's frame delta (`WeightTween::Update` 0x008151F0
-    /// at 0x008143A7).
+    /// `UpdateWeights` (0x00814340): each tween a frame on by `dt`, the owner's frame delta (`WeightTween::Update`
+    /// 0x008151F0 at 0x008143A7).
     pub fn update(&mut self, dt: f32) -> MoveWeights {
         self.run.update(dt);
         self.straight.update(dt);
@@ -574,14 +583,15 @@ impl MoveTweens {
     }
 }
 
-/// The targets of (`paramWalkForward`, `paramWalkBackward`) for a move that is backward or not ([`MoveTweens::set_backward`]).
+/// The targets of (`paramWalkForward`, `paramWalkBackward`) for a move that is backward or not
+/// ([`MoveTweens::set_backward`]).
 fn walk_direction_targets(backward: bool) -> (f32, f32) {
     if backward { (0.0, 1.0) } else { (1.0, 0.0) }
 }
 
-/// Which of the movement tree's weights a cycle's share is made of, as the app weighs the cycles against one another (its
-/// blend is by ratio; the exe's tree multiplies down its groups): the walk the rest of the run's (or all, where walk and run
-/// are not blended), the run the run's, each times `runf`; a lean side its weight times the run's.
+/// Which of the movement tree's weights a cycle's share is made of, as the app weighs the cycles against one another
+/// (its blend is by ratio; the exe's tree multiplies down its groups): the walk the rest of the run's (or all, where
+/// walk and run are not blended), the run the run's, each times `runf`; a lean side its weight times the run's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveShare {
     Walk { blended: bool },
@@ -602,12 +612,12 @@ impl MoveShare {
     }
 }
 
-/// What the anim controller's input holds when it reads its flags (`MovementAnimController::SetInput` 0x00A6B180, filled by
-/// `MovementController::PushAnimInput` 0x00A63520): this frame's and the last frame's position heights (+0xE8 and +0x88, the
-/// z of the input's position and of the input `SetInput` kept), the move direction (+0xF0, the controller's +0x80), the
-/// desired facing (+0x100, +0x90), the creature's facing (+0x110, +0xA0), the speed (+0x134, the controller's speed times its
-/// slope factor) and whether the combat strafe reads it (+0x6F: the anim controller's +0x6C with the controller's move
-/// target, +0xF8).
+/// What the anim controller's input holds when it reads its flags (`MovementAnimController::SetInput` 0x00A6B180,
+/// filled by `MovementController::PushAnimInput` 0x00A63520): this frame's and the last frame's position heights (+0xE8
+/// and +0x88, the z of the input's position and of the input `SetInput` kept), the move direction (+0xF0, the
+/// controller's +0x80), the desired facing (+0x100, +0x90), the creature's facing (+0x110, +0xA0), the speed (+0x134,
+/// the controller's speed times its slope factor) and whether the combat strafe reads it (+0x6F: the anim controller's
+/// +0x6C with the controller's move target, +0xF8).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MoveInput {
     pub move_direction: Vec3,
@@ -619,18 +629,19 @@ pub struct MoveInput {
     pub strafing: bool,
 }
 
-/// How far the input's height must move between two frames for bit 0x40 (the float at 0x00B59AB8, compared at 0x00A6A287).
+/// How far the input's height must move between two frames for bit 0x40 (the float at 0x00B59AB8, compared at
+/// 0x00A6A287).
 const HEIGHT_CHANGE: f32 = 1e-6;
 
-/// The anim controller's flags (`MovementAnimController::ComputeMoveFlags` 0x00A6A0B0, its +0x40 for `Update` 0x00A6BF00,
-/// which moves on bits 1, 2, 0x10 and 0x20) and the strafe's weight it leaves at +0x4C.
+/// The anim controller's flags (`MovementAnimController::ComputeMoveFlags` 0x00A6A0B0, its +0x40 for `Update`
+/// 0x00A6BF00, which moves on bits 1, 2, 0x10 and 0x20) and the strafe's weight it leaves at +0x4C.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MoveFlags {
-    /// Bit 1: moving forward. Without the strafe the move direction against the desired facing is above 0; with it the angle
-    /// between the move direction and the facing is under 89 degrees.
+    /// Bit 1: moving forward. Without the strafe the move direction against the desired facing is above 0; with it the
+    /// angle between the move direction and the facing is under 89 degrees.
     pub forward: bool,
-    /// Bit 2: moving backward. Without the strafe that dot is not above 0 (`walkb` and `pausewalkb`, row 86, which Paragon
-    /// has no tree node for); with it the angle is over 91 degrees.
+    /// Bit 2: moving backward. Without the strafe that dot is not above 0 (`walkb` and `pausewalkb`, row 86, which
+    /// Paragon has no tree node for); with it the angle is over 91 degrees.
     pub backward: bool,
     /// Bit 4: the desired facing is not the facing (their dot under 1.0) and lies counter-clockwise of it (the z of
     /// facing x desired above 0).
@@ -643,7 +654,8 @@ pub struct MoveFlags {
     pub strafe_right: bool,
     /// Bit 0x40: moving without the strafe, the input's height moved more than [`HEIGHT_CHANGE`] since the last input.
     pub height_changed: bool,
-    /// +0x4C: the strafe's forward or backward leaf weight (`s`, [`crate::ai::strafe::strafe`]); 1 unless the strafe set it.
+    /// +0x4C: the strafe's forward or backward leaf weight (`s`, [`crate::ai::strafe::strafe`]); 1 unless the strafe
+    /// set it.
     pub strafe_weight: f32,
 }
 
@@ -688,13 +700,14 @@ impl MoveFlags {
 }
 
 /// `MovementAnimController::ComputeMoveFlags` (0x00A6A0B0):
-/// - The turn bits whatever the speed: where the dot of the facing and the desired facing (y, x, then z) is under 1.0, bit 4
-///   for a z of facing x desired above 0, else bit 8 (0x00A6A0BD..0x00A6A127). The strafe's weight is set to 1 (0x00A6A12E).
+/// - The turn bits whatever the speed: where the dot of the facing and the desired facing (y, x, then z) is under 1.0,
+///   bit 4 for a z of facing x desired above 0, else bit 8 (0x00A6A0BD..0x00A6A127). The strafe's weight is set to 1
+///   (0x00A6A12E).
 /// - Nothing more unless the speed is above 0 (0x00A6A131, so not for a NaN).
-/// - Without the strafe: bit 1 where the move direction's dot with the desired facing is above 0, else bit 2; and bit 0x40
-///   where the height moved (0x00A6A22A..0x00A6A294).
-/// - With it: the angle between the move direction and the facing (`Vector3::AngleBetween` 0x004D4C90) and the z of their
-///   cross product (`Vector3::Cross` 0x00451AF0) read by [`crate::ai::strafe::strafe`] (0x00A6A14C..0x00A6A21C).
+/// - Without the strafe: bit 1 where the move direction's dot with the desired facing is above 0, else bit 2; and bit
+///   0x40 where the height moved (0x00A6A22A..0x00A6A294).
+/// - With it: the angle between the move direction and the facing (`Vector3::AngleBetween` 0x004D4C90) and the z of
+///   their cross product (`Vector3::Cross` 0x00451AF0) read by [`crate::ai::strafe::strafe`] (0x00A6A14C..0x00A6A21C).
 pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
     let mut flags = MoveFlags {
         forward: false,
@@ -739,8 +752,8 @@ pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
 
 /// The flags `MovementAnimController::Update` (0x00A6BF00) acts on: none while the controller stands or stops (the anim
 /// controller's +0x13C, the state `MovementController::SetState` 0x00A63800 tells it through
-/// `MovementAnimController::SetState` 0x00A69C90, is 0 or 3: 0x00A6BF09..0x00A6BF22), else [`compute_move_flags`]'s. The
-/// same flags are kept at +0x44 at the end of the update (0x00A6BF59) for the next frame's compare.
+/// `MovementAnimController::SetState` 0x00A69C90, is 0 or 3: 0x00A6BF09..0x00A6BF22), else [`compute_move_flags`]'s.
+/// The same flags are kept at +0x44 at the end of the update (0x00A6BF59) for the next frame's compare.
 pub fn anim_move_flags(motion: Motion, input: &MoveInput) -> MoveFlags {
     match motion {
         Motion::Idle | Motion::Stopping => MoveFlags::NONE,
@@ -749,22 +762,24 @@ pub fn anim_move_flags(motion: Motion, input: &MoveInput) -> MoveFlags {
 }
 
 /// `MovementController::OnAnimEvent` (0x00A631F0), reached from `CCCreature::ForwardAnimationEventToMovementController`
-/// (0x006A05B0): whether a clip event of the creature reaches its anim controller (`MovementAnimController::OnAnimEvent`
-/// 0x00A6BFA0, the JMP at 0x00A631FA). Only while the byte +0x74 is set (`CMP byte ptr [ECX+0x74]` / `JZ` at 0x00A631F2): the one
-/// `CCCreature::SetVisible` (0x006AA890) stores at 0x006AA8E2 ([`crate::world::objects::scene::controller_drawn`]), as the walk's
-/// `SetDesiredFacing` reads it. A creature not drawn, or gone, drops the event: a hidden one from the hide itself, its fade
-/// still running. `XOR AL, AL` (0x00A631F0) only makes the zero the byte is compared with: the function returns nothing.
+/// (0x006A05B0): whether a clip event of the creature reaches its anim controller
+/// (`MovementAnimController::OnAnimEvent` 0x00A6BFA0, the JMP at 0x00A631FA). Only while the byte +0x74 is set (`CMP
+/// byte ptr [ECX+0x74]` / `JZ` at 0x00A631F2): the one `CCCreature::SetVisible` (0x006AA890) stores at 0x006AA8E2
+/// ([`crate::world::objects::scene::controller_drawn`]), as the walk's `SetDesiredFacing` reads it. A creature not
+/// drawn, or gone, drops the event: a hidden one from the hide itself, its fade still running. `XOR AL, AL`
+/// (0x00A631F0) only makes the zero the byte is compared with: the function returns nothing.
 pub fn on_anim_event(world: &World, creature: u32) -> bool {
     crate::world::objects::scene::controller_drawn(world, creature)
 }
 
 /// Where the walk and run loops next restart: a clip's event 26 (`MvmtSetOffset`) leaves a frame's phase (`OnAnimEvent`
-/// 0x00A6BFA0 case 0x1A: the text's integer over 30, in seconds, replacing any before it), and `StartLeafClips` (0x00A69AD0)
-/// restarts the loops at it and forgets it. The run's start clips name where their cycle picks up. The value is in seconds
-/// (the tree's `ForwardClipGroup40` 0x00A5F010 starts the loops that far into the clip; `StartLeafClips`' argument is 0 at every
-/// site read, so the phase is all there is), and the mode-4 enter (0x00A6B710, [`LeafPhase::clear`]) zeroes it first. Only
-/// three vanilla clips carry the event (mh_m.mov_p_l180_rf "34", mov_p_l90_rf "21", mov_p_r90_rf "4"); it does not shift the
-/// clip that carries it, only the loops at the next mode-2 enter.
+/// 0x00A6BFA0 case 0x1A: the text's integer over 30, in seconds, replacing any before it), and `StartLeafClips`
+/// (0x00A69AD0) restarts the loops at it and forgets it. The run's start clips name where their cycle picks up. The
+/// value is in seconds (the tree's `ForwardClipGroup40` 0x00A5F010 starts the loops that far into the clip;
+/// `StartLeafClips`' argument is 0 at every site read, so the phase is all there is), and the mode-4 enter (0x00A6B710,
+/// [`LeafPhase::clear`]) zeroes it first. Only three vanilla clips carry the event (mh_m.mov_p_l180_rf "34",
+/// mov_p_l90_rf "21", mov_p_r90_rf "4"); it does not shift the clip that carries it, only the loops at the next mode-2
+/// enter.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LeafPhase(f32);
 
@@ -780,8 +795,8 @@ impl LeafPhase {
         self.0 = 0.0;
     }
 
-    /// `StartLeafClips`: with the loops armed (running) and the `Motion` weight at 0.01 or more they stay as they are (None);
-    /// otherwise they restart `arg` plus the phase in, which is cleared.
+    /// `StartLeafClips`: with the loops armed (running) and the `Motion` weight at 0.01 or more they stay as they are
+    /// (None); otherwise they restart `arg` plus the phase in, which is cleared.
     pub fn restart(&mut self, armed: bool, motion_weight: f32, arg: f32) -> Option<f32> {
         if armed && motion_weight >= 0.01 {
             return None;
@@ -796,7 +811,8 @@ mod appearance_tests {
     use crate::ai::movement::is_run_speed;
     use crate::tables::column_hash;
 
-    /// apr_base's `MovementTree` column, as `LoadAppearance` gives its hash to `CRules::GetString` (`PUSH` at 0x00A6B394).
+    /// apr_base's `MovementTree` column, as `LoadAppearance` gives its hash to `CRules::GetString` (`PUSH` at
+    /// 0x00A6B394).
     const MOVEMENT_TREE_COLUMN: u32 = 0xEB48_D02A;
     /// apr_base's `CombatMoveTree` column (`PUSH` at 0x00A6B3B0).
     const COMBAT_MOVE_TREE_COLUMN: u32 = 0x75F4_92EC;
@@ -808,13 +824,13 @@ mod appearance_tests {
     const ANIM_STRAFE_SPEED_COLUMN: u32 = 0x7FB8_C4E9;
     /// apr_base's `Anim_CbtSpeed` column, read into +0x2C (`PUSH` at 0x00A6B521).
     const ANIM_COMBAT_SPEED_COLUMN: u32 = 0x1072_7878;
-    /// apr_base's `Game_WalkSpeed` column, read into +0x30 (`PUSH` at 0x00A6B56F; `GetSpeed` 0x00A63120 takes the same hash for
-    /// a walk, 0x00A63158).
+    /// apr_base's `Game_WalkSpeed` column, read into +0x30 (`PUSH` at 0x00A6B56F; `GetSpeed` 0x00A63120 takes the same
+    /// hash for a walk, 0x00A63158).
     const GAME_WALK_SPEED_COLUMN: u32 = 0x958F_23C8;
     /// apr_base's `Game_RunSpeed` column, read into +0x34 (`PUSH` at 0x00A6B584; `GetSpeed`'s for a run, 0x00A6315F).
     const GAME_RUN_SPEED_COLUMN: u32 = 0xA0DC_D78C;
-    /// apr_base's `Game_CbtSpeed` column, read into +0x38 (`PUSH` at 0x00A6B5A5; `GetSpeed`'s in combat with no move target,
-    /// 0x00A6314C).
+    /// apr_base's `Game_CbtSpeed` column, read into +0x38 (`PUSH` at 0x00A6B5A5; `GetSpeed`'s in combat with no move
+    /// target, 0x00A6314C).
     const GAME_COMBAT_SPEED_COLUMN: u32 = 0x0DC3_EBB2;
 
     /// The appearance row the `load_appearance` tests read.
@@ -886,8 +902,9 @@ mod appearance_tests {
         assert_eq!(load_appearance(&other, ROW + 1, 1, &|_| false).walk_speed, 1.0);
     }
 
-    /// 0x00A6B4F6..0x00A6B5AD: each field from its own column, +0x28 0x7FB8C4E9, +0x2C 0x10727878, +0x20 0xCD9CC343, +0x24
-    /// 0xBD6D4446, +0x30 0x958F23C8, +0x34 0xA0DCD78C, +0x38 0x0DC3EBB2; the hashes are those of apr_base's column names.
+    /// 0x00A6B4F6..0x00A6B5AD: each field from its own column, +0x28 0x7FB8C4E9, +0x2C 0x10727878, +0x20 0xCD9CC343,
+    /// +0x24 0xBD6D4446, +0x30 0x958F23C8, +0x34 0xA0DCD78C, +0x38 0x0DC3EBB2; the hashes are those of apr_base's
+    /// column names.
     #[test]
     fn load_appearance_0x00a6b2b0_reads_each_speed_from_its_own_column() {
         let row = AppearanceRow {
@@ -965,7 +982,8 @@ mod appearance_tests {
         assert_eq!(*row.asked.borrow(), [MOVEMENT_TREE_COLUMN]);
     }
 
-    /// 0x00A6B42F and 0x00A6B47A: `HasResource` of each name with `_fem.anb`, and `_fem` appended to the one that has it.
+    /// 0x00A6B42F and 0x00A6B47A: `HasResource` of each name with `_fem.anb`, and `_fem` appended to the one that has
+    /// it.
     #[test]
     fn load_appearance_0x00a6b2b0_gives_a_female_each_fem_tree_the_install_has() {
         let both = load_appearance(&two_trees(), ROW, 2, &|_| true);
@@ -1006,7 +1024,8 @@ mod appearance_tests {
         }
     }
 
-    /// 0x00A6B3CB, 0x00A6B3FB: with `CombatMoveTree` not found the female block is skipped, after the cut at 0x00A6B3D7.
+    /// 0x00A6B3CB, 0x00A6B3FB: with `CombatMoveTree` not found the female block is skipped, after the cut at
+    /// 0x00A6B3D7.
     #[test]
     fn load_appearance_0x00a6b2b0_gives_no_fem_tree_where_only_the_movement_tree_is_found() {
         let row = AppearanceRow {
@@ -1062,10 +1081,10 @@ mod input_tests {
         assert_eq!((now.run, now.straight, now.left), (0.0, 0.5, 0.5));
     }
 
-    /// The tree steps its tweens every frame whether or not the controller set them (`UpdateWeights` 0x00814340 runs from the
-    /// animation's update, the controller's `SetNodeWeight`s from the creature's): a weight set once goes on to its target on
-    /// the frames after, and one the controller leaves unset (`runf` on a move not forward, the lean in combat) goes on to the
-    /// target it last had, not held where it stood.
+    /// The tree steps its tweens every frame whether or not the controller set them (`UpdateWeights` 0x00814340 runs
+    /// from the animation's update, the controller's `SetNodeWeight`s from the creature's): a weight set once goes on
+    /// to its target on the frames after, and one the controller leaves unset (`runf` on a move not forward, the lean
+    /// in combat) goes on to the target it last had, not held where it stood.
     #[test]
     fn the_movement_weights_go_on_between_the_controllers_sets() {
         /// Fixture: a tenth of a second, four tenths of a unit.
@@ -1100,8 +1119,8 @@ mod input_tests {
         assert_eq!(w.weights().run, 1.0);
     }
 
-    /// A cycle's share is made of the tree's weights: the walk the rest of the run's times `runf` (all of `runf` where walk
-    /// and run are not blended), the run the run's times `runf`, a lean side its weight times the run's.
+    /// A cycle's share is made of the tree's weights: the walk the rest of the run's times `runf` (all of `runf` where
+    /// walk and run are not blended), the run the run's times `runf`, a lean side its weight times the run's.
     #[test]
     fn the_cycles_shares_are_made_of_the_tree_weights() {
         let w = MoveWeights {
@@ -1130,8 +1149,8 @@ mod input_tests {
 
     const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 
-    /// 0x00A6A0BD..0x00A6A127: a desired facing off the facing (their dot under 1.0) sets bit 4 for a z of facing x desired
-    /// above 0, else bit 8; at the facing, or a NaN, neither; whatever the speed.
+    /// 0x00A6A0BD..0x00A6A127: a desired facing off the facing (their dot under 1.0) sets bit 4 for a z of facing x
+    /// desired above 0, else bit 8; at the facing, or a NaN, neither; whatever the speed.
     #[test]
     fn the_turn_bits_read_the_side_of_the_desired_facing_whatever_the_speed() {
         for speed in [3.5, 0.0] {
@@ -1149,8 +1168,8 @@ mod input_tests {
         assert!(!nan.turning());
     }
 
-    /// `MovementAnimController::Update` 0x00A6BF00: no flags while the controller stands or stops (0x00A6BF22), even with a
-    /// speed and a desired facing off the facing; `ComputeMoveFlags`'s while it moves or turns.
+    /// `MovementAnimController::Update` 0x00A6BF00: no flags while the controller stands or stops (0x00A6BF22), even
+    /// with a speed and a desired facing off the facing; `ComputeMoveFlags`'s while it moves or turns.
     #[test]
     fn update_0x00a6bf00_gives_no_flags_standing_or_stopping() {
         let input = move_input(UP, Vec3::new(-1.0, 0.0, 0.0), UP, 3.0, false);
@@ -1221,8 +1240,8 @@ mod input_tests {
         }
     }
 
-    /// 0x00A6A22A..0x00A6A266: without the strafe, bit 1 where the move direction's dot with the desired facing is above 0,
-    /// else bit 2 (a dot of 0 or a NaN too).
+    /// 0x00A6A22A..0x00A6A266: without the strafe, bit 1 where the move direction's dot with the desired facing is
+    /// above 0, else bit 2 (a dot of 0 or a NaN too).
     #[test]
     fn without_the_strafe_forward_and_backward_are_the_way_against_the_desired_facing() {
         let ahead = compute_move_flags(&move_input(UP, UP, UP, 1.0, false));
@@ -1235,8 +1254,8 @@ mod input_tests {
         assert!(nan.backward && !nan.forward);
     }
 
-    /// 0x00A6A269..0x00A6A294: without the strafe, bit 0x40 where the height moved more than [`HEIGHT_CHANGE`] since the last
-    /// input; exactly that much does not.
+    /// 0x00A6A269..0x00A6A294: without the strafe, bit 0x40 where the height moved more than [`HEIGHT_CHANGE`] since
+    /// the last input; exactly that much does not.
     #[test]
     fn a_height_moved_past_the_tolerance_sets_bit_0x40() {
         let at = |previous_z: f32| {
@@ -1250,15 +1269,15 @@ mod input_tests {
         assert!(!at(0.0));
     }
 
-    /// The weight the exe stores for a strafe `angle` on its ramps: the difference from the right angle over it, taken in
-    /// double and rounded to a float once (0x00A6A19B..0x00A6A1D0).
+    /// The weight the exe stores for a strafe `angle` on its ramps: the difference from the right angle over it, taken
+    /// in double and rounded to a float once (0x00A6A19B..0x00A6A1D0).
     fn ramp(angle: f32) -> f32 {
         use crate::ai::strafe::STRAFE_RIGHT_ANGLE;
         ((STRAFE_RIGHT_ANGLE - f64::from(angle)).abs() / STRAFE_RIGHT_ANGLE) as f32
     }
 
-    /// 0x00A6A163..0x00A6A19F: with the strafe an angle under 89 degrees between the move direction and the facing is bit 1
-    /// alone of the two; the weight 1 under 1 degree, (90 - angle) / 90 from 1 degree (itself on the ramp).
+    /// 0x00A6A163..0x00A6A19F: with the strafe an angle under 89 degrees between the move direction and the facing is
+    /// bit 1 alone of the two; the weight 1 under 1 degree, (90 - angle) / 90 from 1 degree (itself on the ramp).
     #[test]
     fn a_strafe_under_89_degrees_is_forward_with_the_forward_ramp() {
         use crate::ai::strafe::{STRAFE_FORWARD_UNDER, strafe};
@@ -1279,8 +1298,8 @@ mod input_tests {
         assert!(strafe(88.9, 1.0).forward && !strafe(STRAFE_FORWARD_UNDER, 1.0).forward);
     }
 
-    /// 0x00A6A17F, 0x00A6A1A1..0x00A6A1AE, 0x00A6A1CE: from 89 to 91 degrees, or an angle that is not a number, neither bit 1
-    /// nor bit 2, the weight 0.
+    /// 0x00A6A17F, 0x00A6A1A1..0x00A6A1AE, 0x00A6A1CE: from 89 to 91 degrees, or an angle that is not a number, neither
+    /// bit 1 nor bit 2, the weight 0.
     #[test]
     fn a_strafe_from_89_to_91_degrees_or_nan_is_neither_way_with_no_weight() {
         use crate::ai::strafe::{STRAFE_BACKWARD_OVER, STRAFE_FORWARD_UNDER, strafe};
@@ -1312,8 +1331,8 @@ mod input_tests {
         assert_eq!(strafe(179.5, 1.0).s, 1.0);
     }
 
-    /// 0x00A6A1D3..0x00A6A21C: strictly between 1 and 179 degrees the side is bit 0x10 for a z of way x facing under 0, else
-    /// bit 0x20 (a z of 0 or a NaN too); at the ends, past them, or for a NaN angle, none.
+    /// 0x00A6A1D3..0x00A6A21C: strictly between 1 and 179 degrees the side is bit 0x10 for a z of way x facing under 0,
+    /// else bit 0x20 (a z of 0 or a NaN too); at the ends, past them, or for a NaN angle, none.
     #[test]
     fn the_strafe_side_is_the_cross_products_sign_inside_the_ends() {
         use crate::ai::strafe::{STRAFE_BACK_FULL, strafe};
@@ -1347,14 +1366,16 @@ mod input_tests {
         assert!(f.forward && !f.backward && !f.height_changed);
     }
 
-    /// `Vector3::AngleBetween` (0x004D4C90) takes both vectors over the ground: a move direction with a z strafes by its
-    /// ground part alone, while the dots of the turn and of the unstrafed way take the z in (0x00A6A0DC, 0x00A6A244).
+    /// `Vector3::AngleBetween` (0x004D4C90) takes both vectors over the ground: a move direction with a z strafes by
+    /// its ground part alone, while the dots of the turn and of the unstrafed way take the z in (0x00A6A0DC,
+    /// 0x00A6A244).
     #[test]
     fn the_strafe_angle_is_over_the_ground_and_the_dots_take_the_height_in() {
         let climbing = compute_move_flags(&move_input(Vec3::new(0.0, 1.0, 5.0), UP, UP, 1.0, true));
         assert!(climbing.forward && !climbing.strafe_left && !climbing.strafe_right);
         assert_eq!(climbing.strafe_weight, 1.0);
-        // The z products decide the dots: a turn dot brought to 1 by them is no turn, a way dot brought under 0 is backward.
+        // The z products decide the dots: a turn dot brought to 1 by them is no turn, a way dot brought under 0 is
+        // backward.
         let level = compute_move_flags(&move_input(
             UP,
             Vec3::new(0.0, 0.5, 1.0),
@@ -1373,8 +1394,8 @@ mod input_tests {
         assert!(sinking.backward && !sinking.forward);
     }
 
-    /// `UpdateStrafeWeights` (0x00A6B9B0) takes the bits and the weight as they come: straight ahead all on `walkf`, a pure
-    /// sidestep to the right all on `walkfr`, a backward slant to the left shared by `walkb` and `walkbl`.
+    /// `UpdateStrafeWeights` (0x00A6B9B0) takes the bits and the weight as they come: straight ahead all on `walkf`, a
+    /// pure sidestep to the right all on `walkfr`, a backward slant to the left shared by `walkb` and `walkbl`.
     #[test]
     fn the_strafe_leaves_take_the_flags_and_the_weight() {
         use crate::ai::strafe::weights;

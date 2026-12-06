@@ -4,9 +4,9 @@
 //!   frame's devices make ([`clicks`] for the mouse's double click), the registrations as data ([`tables`]), the keys'
 //!   messages and the numbered inputs' bindings ([`bindings`]), and the gate that says what may pass now ([`modes`],
 //!   with the movies' commands on it in [`contexts`]).
-//! - **The explore mode's pointer**, one game mode's use of the stack: what is under the cursor ([`pick`]), the cursor's
-//!   group and name ([`contexts`], [`cursor`]), the mode's input state across switches and frames ([`explore`]) and the
-//!   aim of an ability waiting for its target ([`aim`]).
+//! - **The explore mode's pointer**, one game mode's use of the stack: what is under the cursor ([`pick`]), the
+//!   cursor's group and name ([`contexts`], [`cursor`]), the mode's input state across switches and frames
+//!   ([`explore`]) and the aim of an ability waiting for its target ([`aim`]).
 //!
 //! The world keeps the gate, the explore mode's state and the aim ([`InputState`]); the app's input/ reads the devices,
 //! casts the cursor's ray and runs the systems.
@@ -76,7 +76,8 @@ pub fn target_mode_down(is_down: impl Fn(NumberedInput) -> bool) -> bool {
 mod tests {
     use super::*;
 
-    /// `GameModeExplore::Update` (0x00712F90, 0x0071310C and 0x00713129): input 0x3D or input 0x46 down pauses; neither does not.
+    /// `GameModeExplore::Update` (0x00712F90, 0x0071310C and 0x00713129): input 0x3D or input 0x46 down pauses; neither
+    /// does not.
     #[test]
     fn explore_update_pauses_while_either_target_mode_input_is_down() {
         assert!(target_mode_down(|i| i == NumberedInput::RadialTargetMode));

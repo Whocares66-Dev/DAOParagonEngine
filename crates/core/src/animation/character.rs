@@ -1,13 +1,14 @@
-//! What is pure in resolving a character's looks (issue #392; creature/character.rs is the side that reads the install): which
-//! slots a conversation's cut keeps on, and the hero's first head preset.
+//! What is pure in resolving a character's looks (issue #392; creature/character.rs is the side that reads the
+//! install): which slots a conversation's cut keeps on, and the hero's first head preset.
 
-/// Whether a cut's actor's inventory byte keeps an inventory slot on (Actor::ClearUnmaskedSlots 0x007CD1C0): bit 1 MAIN, 2
-/// OFFHAND and RANGEDAMMO, 4 CHEST, 8 HEAD, 0x10 BOOTS, 0x20 GLOVES (CAppearance::SlotOfInventorySlot 0x007480D0 has the
-/// numbers); any other slot, the cloak's, stays. Each clear is `ClearInventorySlot` (0x007489C0) with no item (the `PUSH 0x0`
-/// at 0x007CD1D1 and each one after), so it never gives the creature's own body tint back (0x00748A12) and an item that
-/// painted the body in one of these slots would still paint it once off. That is left: no shipped item does (the templates
-/// with a `BodyTintMask` are the mabari's war paints, [`body_tint_with_items`], worn in the dog's own slot, which no bit
-/// here clears), so the tint the worn items give is the same before and after the clear.
+/// Whether a cut's actor's inventory byte keeps an inventory slot on (Actor::ClearUnmaskedSlots 0x007CD1C0): bit 1
+/// MAIN, 2 OFFHAND and RANGEDAMMO, 4 CHEST, 8 HEAD, 0x10 BOOTS, 0x20 GLOVES (CAppearance::SlotOfInventorySlot
+/// 0x007480D0 has the numbers); any other slot, the cloak's, stays. Each clear is `ClearInventorySlot` (0x007489C0)
+/// with no item (the `PUSH 0x0` at 0x007CD1D1 and each one after), so it never gives the creature's own body tint back
+/// (0x00748A12) and an item that painted the body in one of these slots would still paint it once off. That is left: no
+/// shipped item does (the templates with a `BodyTintMask` are the mabari's war paints, [`body_tint_with_items`], worn
+/// in the dog's own slot, which no bit here clears), so the tint the worn items give is the same before and after the
+/// clear.
 pub fn cut_keeps(inventory: i32, slot: i32) -> bool {
     let bit = match slot {
         0 => 0x01,
@@ -21,78 +22,83 @@ pub fn cut_keeps(inventory: i32, slot: i32) -> bool {
     inventory & bit != 0
 }
 
-/// Whether a creature's worn items look otherwise under the worn-set `now` than under `was` (each a cut's inventory byte,
-/// [`CreatureData::cut_worn`](crate::game::combat::CreatureData::cut_worn), `None` for none, which wears everything): some slot of `slots` is worn under one and not the other.
-/// `CAppearance::IsDifferentFrom` (0x00747EF0) as the release's `RebuildAppearanceFromEquipment` (0x006C1BF0 at 0x006C1D52)
-/// and the bind ask it: only a look that differs is set again (SetAppearance 0x006C1400), so a bareheaded creature in a cut that
-/// takes helmets off, or one released from it, is not drawn again.
+/// Whether a creature's worn items look otherwise under the worn-set `now` than under `was` (each a cut's inventory
+/// byte, [`CreatureData::cut_worn`](crate::game::combat::CreatureData::cut_worn), `None` for none, which wears
+/// everything): some slot of `slots` is worn under one and not the other. `CAppearance::IsDifferentFrom` (0x00747EF0)
+/// as the release's `RebuildAppearanceFromEquipment` (0x006C1BF0 at 0x006C1D52) and the bind ask it: only a look that
+/// differs is set again (SetAppearance 0x006C1400), so a bareheaded creature in a cut that takes helmets off, or one
+/// released from it, is not drawn again.
 pub fn wears_otherwise(slots: impl IntoIterator<Item = i32>, now: Option<i32>, was: Option<i32>) -> bool {
     let kept = |inventory: Option<i32>, slot: i32| inventory.is_none_or(|i| cut_keeps(i, slot));
     slots.into_iter().any(|slot| kept(now, slot) != kept(was, slot))
 }
 
-/// An item's body tint over a creature's (`CAppearance::SetSlotFromItem` 0x00748DA0 at 0x00748E2C: the item's `BodyTintMask` field,
-/// +0x4B4, read at 0x00B1BB00, nonzero; then the appearance's BodyTint, +0x20, is the item's `BodyTint` (+0x4B8, through the appearance's BodyTint setter)
-/// and its mask, +0x10, the item's, through the mask's setter). The items are the worn ones in slot order, each of the appearance's slots
-/// set in turn, so the last with a mask wins. `ClearInventorySlot` (0x007489C0 at 0x00748A1B) gives both back from the saved
-/// originals (+0x24, +0x14) when the item taken off has the mask, which is the creature's own `own` here, as the appearance is
-/// drawn from what is worn and the creature's own values (the one painted item a creature wears, the mabari's war paint, `gen_im_spc_dog_pnt_p01`
-/// to `p12`; 13 of the 1275 readable item templates have a mask).
-/// `items` are each worn item's (BodyTint, BodyTintMask); the answer is the (tint, mask) to draw.
+/// An item's body tint over a creature's (`CAppearance::SetSlotFromItem` 0x00748DA0 at 0x00748E2C: the item's
+/// `BodyTintMask` field, +0x4B4, read at 0x00B1BB00, nonzero; then the appearance's BodyTint, +0x20, is the item's
+/// `BodyTint` (+0x4B8, through the appearance's BodyTint setter) and its mask, +0x10, the item's, through the mask's
+/// setter). The items are the worn ones in slot order, each of the appearance's slots set in turn, so the last with a
+/// mask wins. `ClearInventorySlot` (0x007489C0 at 0x00748A1B) gives both back from the saved originals (+0x24, +0x14)
+/// when the item taken off has the mask, which is the creature's own `own` here, as the appearance is drawn from what
+/// is worn and the creature's own values (the one painted item a creature wears, the mabari's war paint,
+/// `gen_im_spc_dog_pnt_p01` to `p12`; 13 of the 1275 readable item templates have a mask). `items` are each worn item's
+/// (BodyTint, BodyTintMask); the answer is the (tint, mask) to draw.
 pub fn body_tint_with_items(own: (i32, i32), items: impl IntoIterator<Item = (i32, i32)>) -> (i32, i32) {
     items
         .into_iter()
         .fold(own, |drawn, item| if item.1 != 0 { item } else { drawn })
 }
 
-/// A tint block's colour where no tint file filled it: `TintBlock::TintBlock` (0x00748280) sets the eight colours from +0x3C to
-/// +0xAC to (1, 1, 1, 1) (0x007482EC on), and `CCCreature::ApplyHeadMorph` (0x006BD700) loads a slot's `.tnt` only where the
-/// morph names one (`TintFile::Load` 0x00749600), so an unnamed slot keeps it.
+/// A tint block's colour where no tint file filled it: `TintBlock::TintBlock` (0x00748280) sets the eight colours from
+/// +0x3C to +0xAC to (1, 1, 1, 1) (0x007482EC on), and `CCCreature::ApplyHeadMorph` (0x006BD700) loads a slot's `.tnt`
+/// only where the morph names one (`TintFile::Load` 0x00749600), so an unnamed slot keeps it.
 pub const TINT_BLOCK_DEFAULT_COLOUR: [f32; 4] = [1.0; 4];
 
-/// The head morph's facial-hair meshes and the tint slot whose block colours each (`CCCreature::ApplyHeadMorph` 0x006BD700:
-/// the face's part with block 10 at 0x006BDAF3, the hair's with block 11 at 0x006BDB7C), node names in lower case.
+/// The head morph's facial-hair meshes and the tint slot whose block colours each (`CCCreature::ApplyHeadMorph`
+/// 0x006BD700: the face's part with block 10 at 0x006BDAF3, the hair's with block 11 at 0x006BDB7C), node names in
+/// lower case.
 pub const FACIAL_HAIR_SLOTS: [(&str, usize); 2] = [("facem1", 10), ("hairm1", 11)];
 
-/// `ApplyFacialHairColor` (0x006A0FA0): the value the mesh's material takes as `g_vFacialHairColour`, its tint block's vector at
-/// +0x4C copied whole (0x006A103F, or set as a new parameter at 0x006A106F where the material has none). That vector is the
-/// block's file's label 14000 (`TintFile::Load` 0x00749600 reads 0x36B0 into +0x4C), `file_colour` here; a slot with no file
-/// keeps [`TINT_BLOCK_DEFAULT_COLOUR`]. The morph's own value on the material is replaced either way.
+/// `ApplyFacialHairColor` (0x006A0FA0): the value the mesh's material takes as `g_vFacialHairColour`, its tint block's
+/// vector at +0x4C copied whole (0x006A103F, or set as a new parameter at 0x006A106F where the material has none). That
+/// vector is the block's file's label 14000 (`TintFile::Load` 0x00749600 reads 0x36B0 into +0x4C), `file_colour` here;
+/// a slot with no file keeps [`TINT_BLOCK_DEFAULT_COLOUR`]. The morph's own value on the material is replaced either
+/// way.
 pub fn apply_facial_hair_color(file_colour: Option<[f32; 4]>) -> [f32; 4] {
     file_colour.unwrap_or(TINT_BLOCK_DEFAULT_COLOUR)
 }
 
-/// The tint-file labels behind the four tint block vectors `ApplyTattooTintParameters` (0x006AB170) reads, in the order it writes
-/// them: the block's +0x4C, +0x5C, +0x6C and +0x3C, which `TintFile::Load` (0x00749600) fills from 0x36B0, 0x36B1, 0x36B2 and
-/// 0x36B6 (0x00749709, 0x0074973C, 0x0074976F, 0x007497AA).
+/// The tint-file labels behind the four tint block vectors `ApplyTattooTintParameters` (0x006AB170) reads, in the order
+/// it writes them: the block's +0x4C, +0x5C, +0x6C and +0x3C, which `TintFile::Load` (0x00749600) fills from 0x36B0,
+/// 0x36B1, 0x36B2 and 0x36B6 (0x00749709, 0x0074973C, 0x0074976F, 0x007497AA).
 pub const TATTOO_TINT_LABELS: [u32; 4] = [14000, 14001, 14002, 14006];
 
-/// `ApplyTattooTintParameters` (0x006AB170): the face part's `mml_vTattooParameters` takes the tint block's +0x4C, +0x5C, +0x6C
-/// and +0x3C as its elements 1, 2, 3 and 4, each copied whole (`VectorUA4f::VectorUA4f` 0x00933D70), and each only where the
-/// array already holds that element (0x006AB21B to 0x006AB269: the count against 1 to 4); a part without the parameter, or with
-/// it empty, is left as it is (0x006AB204, 0x006AB20B), and element 0, the channels' intensities, is never touched. `block` is
-/// the block's four vectors in that order (the file's [`TATTOO_TINT_LABELS`]; [`TINT_BLOCK_DEFAULT_COLOUR`] each where the slot
-/// names no file).
+/// `ApplyTattooTintParameters` (0x006AB170): the face part's `mml_vTattooParameters` takes the tint block's +0x4C,
+/// +0x5C, +0x6C and +0x3C as its elements 1, 2, 3 and 4, each copied whole (`VectorUA4f::VectorUA4f` 0x00933D70), and
+/// each only where the array already holds that element (0x006AB21B to 0x006AB269: the count against 1 to 4); a part
+/// without the parameter, or with it empty, is left as it is (0x006AB204, 0x006AB20B), and element 0, the channels'
+/// intensities, is never touched. `block` is the block's four vectors in that order (the file's [`TATTOO_TINT_LABELS`];
+/// [`TINT_BLOCK_DEFAULT_COLOUR`] each where the slot names no file).
 pub fn apply_tattoo_tint_parameters(parameters: &mut [[f32; 4]], block: [[f32; 4]; 4]) {
     for (element, colour) in parameters.iter_mut().skip(1).zip(block) {
         *element = colour;
     }
 }
 
-/// The tint-file labels behind the four tint block values `CopyTintBlockToTintMaskColors` (0x006AB2A0) reads, in the order it
-/// writes them: the alpha of the block's +0x1C and +0x2C (its floats at +0x28 and +0x38) and its +0x3C and +0x7C, which
-/// `TintFile::Load` (0x00749600) fills from 0x36B8, 0x36B9, 0x36B6 and 0x36B7 (0x007496B9, 0x007496DE, 0x007497AA, 0x00749877):
-/// the opacities and the tint mask's alpha channel's diffuse and specular colours, the skin's.
+/// The tint-file labels behind the four tint block values `CopyTintBlockToTintMaskColors` (0x006AB2A0) reads, in the
+/// order it writes them: the alpha of the block's +0x1C and +0x2C (its floats at +0x28 and +0x38) and its +0x3C and
+/// +0x7C, which `TintFile::Load` (0x00749600) fills from 0x36B8, 0x36B9, 0x36B6 and 0x36B7 (0x007496B9, 0x007496DE,
+/// 0x007497AA, 0x00749877): the opacities and the tint mask's alpha channel's diffuse and specular colours, the skin's.
 pub const TINT_MASK_SKIN_LABELS: [u32; 4] = [14008, 14009, 14006, 14007];
 
-/// `CopyTintBlockToTintMaskColors` (0x006AB2A0): a part's `mml_vTintMaskColours` takes a tint block's skin, the tint mask's alpha
-/// channel: element 0's alpha the block's float at +0x28 (0x006AB2C0), element 1's its float at +0x38 (0x006AB2E1), and elements 8
-/// and 9 its +0x3C and +0x7C copied whole (`VectorUA4f::VectorUA4f` 0x00933D70 at 0x006AB336, 0x006AB35F); each only where the
-/// array already holds that element (the count against 0, 1, 8 and 9: 0x006AB2BC, 0x006AB2D9, 0x006AB30C, 0x006AB33B), and an
-/// array the part lacks is left as it is (0x006AB2AB). The rest of the array, the red, green and blue channels' colours and the
-/// opacities' other components, is the part's own. `block` is the four values in that order, each the whole vector of the file's
-/// label ([`TINT_MASK_SKIN_LABELS`]), of which the first two give their alpha alone. `CCCreature::CopyNeckTintToBody` (0x006B7400)
-/// calls it for the head morph's skin on the chest's, gloves' and boots' nodes ([`takes_morph_skin`]).
+/// `CopyTintBlockToTintMaskColors` (0x006AB2A0): a part's `mml_vTintMaskColours` takes a tint block's skin, the tint
+/// mask's alpha channel: element 0's alpha the block's float at +0x28 (0x006AB2C0), element 1's its float at +0x38
+/// (0x006AB2E1), and elements 8 and 9 its +0x3C and +0x7C copied whole (`VectorUA4f::VectorUA4f` 0x00933D70 at
+/// 0x006AB336, 0x006AB35F); each only where the array already holds that element (the count against 0, 1, 8 and 9:
+/// 0x006AB2BC, 0x006AB2D9, 0x006AB30C, 0x006AB33B), and an array the part lacks is left as it is (0x006AB2AB). The rest
+/// of the array, the red, green and blue channels' colours and the opacities' other components, is the part's own.
+/// `block` is the four values in that order, each the whole vector of the file's label ([`TINT_MASK_SKIN_LABELS`]), of
+/// which the first two give their alpha alone. `CCCreature::CopyNeckTintToBody` (0x006B7400) calls it for the head
+/// morph's skin on the chest's, gloves' and boots' nodes ([`takes_morph_skin`]).
 pub fn copy_tint_block_to_tint_mask_colors(colours: &mut [[f32; 4]], block: [[f32; 4]; 4]) {
     let [diffuse_opacity, specular_opacity, alpha_diffuse, alpha_specular] = block;
     if let Some(element) = colours.get_mut(0) {
@@ -109,14 +115,15 @@ pub fn copy_tint_block_to_tint_mask_colors(colours: &mut [[f32; 4]], block: [[f3
     }
 }
 
-/// The mesh nodes a model's chest slot is drawn by, in the order the exe tries them: `<chest>` is the first of these the model has
-/// (`s_chestNodeNames`, three 28-byte names; ApplyMaterialOverrides 0x00A5DEC0, RemoveEquipmentPart, MML 0x006B7400).
+/// The mesh nodes a model's chest slot is drawn by, in the order the exe tries them: `<chest>` is the first of these
+/// the model has (`s_chestNodeNames`, three 28-byte names; ApplyMaterialOverrides 0x00A5DEC0, RemoveEquipmentPart, MML
+/// 0x006B7400).
 pub const CHEST_NODES: [&str; 3] = ["ArmorM1", "RobeM1", "ClothesM1"];
 
-/// The mesh node an appearance slot's tint block names (CAppearance::EquipmentPartName 0x00748120's table 0xC36D18: 0 `<chest>`, 1
-/// GlovesM1, 2 BootsM1, 5 HelmetM1, 6 CloakM1), resolved against the model: a block names one mesh and ApplyMaterialOverrides
-/// (0x00A5DEC0) tints that mesh alone, the chest's being the first of [`CHEST_NODES`] the model has. `None` where the slot names no
-/// mesh or the model has none of its candidates (the exe tints nothing then).
+/// The mesh node an appearance slot's tint block names (CAppearance::EquipmentPartName 0x00748120's table 0xC36D18: 0
+/// `<chest>`, 1 GlovesM1, 2 BootsM1, 5 HelmetM1, 6 CloakM1), resolved against the model: a block names one mesh and
+/// ApplyMaterialOverrides (0x00A5DEC0) tints that mesh alone, the chest's being the first of [`CHEST_NODES`] the model
+/// has. `None` where the slot names no mesh or the model has none of its candidates (the exe tints nothing then).
 pub fn tinted_node(slot: usize, has_node: impl Fn(&str) -> bool) -> Option<&'static str> {
     match slot {
         0 => CHEST_NODES.into_iter().find(|n| has_node(n)),
@@ -128,8 +135,8 @@ pub fn tinted_node(slot: usize, has_node: impl Fn(&str) -> bool) -> Option<&'sta
     }
 }
 
-/// The slots of an appearance that carry an item's looks (`CAppearance::SetSlotHeraldry` 0x00747D90 and `SetSlotMaterialType`
-/// 0x00747DD0 test `slot < 7`).
+/// The slots of an appearance that carry an item's looks (`CAppearance::SetSlotHeraldry` 0x00747D90 and
+/// `SetSlotMaterialType` 0x00747DD0 test `slot < 7`).
 pub const APPEARANCE_SLOTS: usize = 7;
 
 /// The "no slot" answer of `SlotOfInventorySlot` (0x007480D0, its default case) and `MaskToSlot` (0x00A66490): 0xFF.
@@ -138,15 +145,15 @@ pub const NO_SLOT: u8 = 0xFF;
 /// The heraldry byte `ClearInventorySlot` writes (0x007489C0, `SetSlotHeraldry(slot, 0xFF)`).
 pub const CLEARED_HERALDRY: u8 = 0xFF;
 
-/// The heraldry byte of a slot nothing has written: what `LoadFromStruct` (0x0074A890) gives the list before it reads it
-/// (`slotHeraldry = 0xFFFFFFFF`, +0x13F = 0xFFFF, +0x141 = 0xFF).
+/// The heraldry byte of a slot nothing has written: what `LoadFromStruct` (0x0074A890) gives the list before it reads
+/// it (`slotHeraldry = 0xFFFFFFFF`, +0x13F = 0xFFFF, +0x141 = 0xFF).
 pub const UNSET_HERALDRY: u8 = UNSET_HERALDRY_WORD as u8;
 
 /// The word `LoadFromStruct` (0x0074A890) writes as `slotHeraldry` before reading the list.
 const UNSET_HERALDRY_WORD: u32 = 0xFFFF_FFFF;
 
-/// The head-morph name `CAppearance::SaveToStruct` (0x00748E90) does not write (the wide string at 0x00B1BB38, pushed at
-/// 0x00748FEB): the name `GUIPaperdoll::CommitHeadMorph` (0x00803000) gives the morph file it puts in the save's own
+/// The head-morph name `CAppearance::SaveToStruct` (0x00748E90) does not write (the wide string at 0x00B1BB38, pushed
+/// at 0x00748FEB): the name `GUIPaperdoll::CommitHeadMorph` (0x00803000) gives the morph file it puts in the save's own
 /// field for the hero (SavegamePlayerMorph 16950), which is not a resource to load by name.
 pub const UNSAVED_MORPH_NAME: &str = "Head_Morph";
 
@@ -173,12 +180,13 @@ pub fn saved_morph_name(name: &str) -> Option<&str> {
 /// The material `ClearInventorySlot` writes (0x007489C0, `SetSlotMaterialType(slot, -1)`).
 pub const CLEARED_MATERIAL: i32 = -1;
 
-/// The cases of `SlotOfInventorySlot`'s switch (the jump at 0x007480D9, 0x007480D0), as (inventory slot, appearance slot): the main hand 0 to 3, the off
-/// hand and the ranged ammunition 1 and 2 to 4, the chest 4 to 0, the head 5 to 5, the boots 6 to 2, the gloves 7 to 1 and the
-/// cloak 8 to 6; any other inventory slot has none.
+/// The cases of `SlotOfInventorySlot`'s switch (the jump at 0x007480D9, 0x007480D0), as (inventory slot, appearance
+/// slot): the main hand 0 to 3, the off hand and the ranged ammunition 1 and 2 to 4, the chest 4 to 0, the head 5 to 5,
+/// the boots 6 to 2, the gloves 7 to 1 and the cloak 8 to 6; any other inventory slot has none.
 const APPEARANCE_SLOT_OF: [(i32, u8); 8] = [(0, 3), (1, 4), (2, 4), (4, 0), (5, 5), (6, 2), (7, 1), (8, 6)];
 
-/// `CAppearance::SlotOfInventorySlot` (0x007480D0): the appearance slot an inventory slot is drawn in, [`NO_SLOT`] for none.
+/// `CAppearance::SlotOfInventorySlot` (0x007480D0): the appearance slot an inventory slot is drawn in, [`NO_SLOT`] for
+/// none.
 pub fn slot_of_inventory_slot(inventory_slot: i32) -> u8 {
     APPEARANCE_SLOT_OF
         .iter()
@@ -194,13 +202,13 @@ pub fn mask_to_slot(mask: u32) -> u8 {
     (0..MASK_SLOTS).find(|bit| mask & (1 << bit) != 0).unwrap_or(NO_SLOT)
 }
 
-/// The per-slot values of a creature's appearance (the appearance's tint block) that its items write: the heraldry bytes
-/// (+0xD3 + slot, `SetSlotHeraldry`; the list a save keeps, GFF4 0x3FC6) and the material types (+0xDC + 4 slot,
+/// The per-slot values of a creature's appearance (the appearance's tint block) that its items write: the heraldry
+/// bytes (+0xD3 + slot, `SetSlotHeraldry`; the list a save keeps, GFF4 0x3FC6) and the material types (+0xDC + 4 slot,
 /// `SetSlotMaterialType`). A creature's template load writes a slot only through its items' equips (`SetSlotFromItem`
-/// 0x00748DA0 at 0x006C1801: `LoadEquipItemList` 0x006BCC30 equips each Equip_ItemList entry); `CAppearance::ReadFromGff3` reads
-/// no slot value, and `CAppearance::LoadFromCreatureTemplate` is the chargen preload's and the cutscene bind's. `None` in
-/// `heraldry` where nothing has written the slot since the creature was made; a slot nothing has written holds
-/// [`UNSET_MATERIAL`] in `material`.
+/// 0x00748DA0 at 0x006C1801: `LoadEquipItemList` 0x006BCC30 equips each Equip_ItemList entry);
+/// `CAppearance::ReadFromGff3` reads no slot value, and `CAppearance::LoadFromCreatureTemplate` is the chargen
+/// preload's and the cutscene bind's. `None` in `heraldry` where nothing has written the slot since the creature was
+/// made; a slot nothing has written holds [`UNSET_MATERIAL`] in `material`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlotLooks {
     pub heraldry: [Option<u8>; APPEARANCE_SLOTS],
@@ -212,12 +220,12 @@ pub struct SlotLooks {
     pub variation: [u8; APPEARANCE_SLOTS],
 }
 
-/// The base item `ClearInventorySlot` writes (0x007489C0, `SetSlotBaseItem(slot, 0xFFFF)`) and `GetSlotBaseItem` answers for a slot of
-/// 7 or more (0x00747CF0): none; also the value a slot holds until an equip writes it.
+/// The base item `ClearInventorySlot` writes (0x007489C0, `SetSlotBaseItem(slot, 0xFFFF)`) and `GetSlotBaseItem`
+/// answers for a slot of 7 or more (0x00747CF0): none; also the value a slot holds until an equip writes it.
 pub const NO_BASE_ITEM: u16 = 0xFFFF;
 
-/// The variation `ClearInventorySlot` writes (`SetSlotVariation(slot, 0xFF)`, 0x007489C0) and `GetSlotVariation` answers for a slot of
-/// 7 or more (0x00747D30). Also the value a slot holds until an equip writes it.
+/// The variation `ClearInventorySlot` writes (`SetSlotVariation(slot, 0xFF)`, 0x007489C0) and `GetSlotVariation`
+/// answers for a slot of 7 or more (0x00747D30). Also the value a slot holds until an equip writes it.
 pub const NO_VARIATION: u8 = 0xFF;
 
 /// The material every slot holds when `CAppearance::CAppearance` has made it: -1, written to +0x148 to +0x160
@@ -239,7 +247,8 @@ impl Default for SlotLooks {
 }
 
 impl SlotLooks {
-    /// The seven bytes a save writes for the heraldry list: each slot's, a slot nothing has written holding [`UNSET_HERALDRY`].
+    /// The seven bytes a save writes for the heraldry list: each slot's, a slot nothing has written holding
+    /// [`UNSET_HERALDRY`].
     pub fn saved_heraldry(&self) -> [u8; APPEARANCE_SLOTS] {
         self.heraldry.map(|h| h.unwrap_or(UNSET_HERALDRY))
     }
@@ -251,10 +260,10 @@ impl SlotLooks {
         }
     }
 
-    /// `CAppearance::LoadFromStruct` (0x0074A890), its heraldry list (GFF4 0x3FC6, 0x0074AA06 to 0x0074AA74): with the list in
-    /// the save every slot is first given [`UNSET_HERALDRY`] (the stores at 0x0074AA19, 0x0074AA28 and 0x0074AA32), then each of
-    /// the seven slots its byte of the list through `SetSlotHeraldry` (0x00747D90), slot `i` the list's element `i`. An empty
-    /// `saved` is a save without the list: nothing is touched.
+    /// `CAppearance::LoadFromStruct` (0x0074A890), its heraldry list (GFF4 0x3FC6, 0x0074AA06 to 0x0074AA74): with the
+    /// list in the save every slot is first given [`UNSET_HERALDRY`] (the stores at 0x0074AA19, 0x0074AA28 and
+    /// 0x0074AA32), then each of the seven slots its byte of the list through `SetSlotHeraldry` (0x00747D90), slot `i`
+    /// the list's element `i`. An empty `saved` is a save without the list: nothing is touched.
     pub fn load_from_struct(&mut self, saved: &[u8]) {
         if saved.is_empty() {
             return;
@@ -272,7 +281,8 @@ impl SlotLooks {
         }
     }
 
-    /// `CAppearance::GetSlotMaterialType` (0x00747DB0): the material kept for a slot below 7, else [`NO_SLOT_MATERIAL`].
+    /// `CAppearance::GetSlotMaterialType` (0x00747DB0): the material kept for a slot below 7, else
+    /// [`NO_SLOT_MATERIAL`].
     pub fn get_slot_material_type(&self, slot: u8) -> i32 {
         self.material
             .get(usize::from(slot))
@@ -290,8 +300,9 @@ impl SlotLooks {
         self.variation.get(usize::from(slot)).copied().unwrap_or(NO_VARIATION)
     }
 
-    /// `CAppearance::SetSlotFromItem` (0x00748DA0) for the values kept here: the item's base item (item +0x464), variation
-    /// (+0x466), heraldry byte (+0x46C) and material (+0x4FC) in the appearance slot its inventory slot maps to.
+    /// `CAppearance::SetSlotFromItem` (0x00748DA0) for the values kept here: the item's base item (item +0x464),
+    /// variation (+0x466), heraldry byte (+0x46C) and material (+0x4FC) in the appearance slot its inventory slot maps
+    /// to.
     pub fn set_slot_from_item(
         &mut self,
         inventory_slot: i32,
@@ -309,8 +320,8 @@ impl SlotLooks {
         }
     }
 
-    /// `CAppearance::ClearInventorySlot` (0x007489C0) for the values kept here: base item 0xFFFF, variation 0xFF, heraldry 0xFF and
-    /// material -1.
+    /// `CAppearance::ClearInventorySlot` (0x007489C0) for the values kept here: base item 0xFFFF, variation 0xFF,
+    /// heraldry 0xFF and material -1.
     pub fn clear_inventory_slot(&mut self, inventory_slot: i32) {
         let slot = slot_of_inventory_slot(inventory_slot);
         if slot != NO_SLOT {
@@ -322,22 +333,23 @@ impl SlotLooks {
     }
 }
 
-/// A figure's animation scale, from its appearance's row of apr_base (CAppearance::ApplyModelScale 0x006A13C0, called at the end
-/// of SetupHeadParts 0x006BFCD0, where it gets there: [`HeadPartsSetup::built`]): ModelScaleX, ModelScaleY and ModelScaleZ (0xA3977767, 0xBA8C4626, 0x91A115E5), all three or
-/// none: the first column the row cannot give leaves the figure's scale as it was, (1, 1, 1) (CRules::GetFloat false). `cell`
-/// reads a column of the row by name.
+/// A figure's animation scale, from its appearance's row of apr_base (CAppearance::ApplyModelScale 0x006A13C0, called
+/// at the end of SetupHeadParts 0x006BFCD0, where it gets there: [`HeadPartsSetup::built`]): ModelScaleX, ModelScaleY
+/// and ModelScaleZ (0xA3977767, 0xBA8C4626, 0x91A115E5), all three or none: the first column the row cannot give leaves
+/// the figure's scale as it was, (1, 1, 1) (CRules::GetFloat false). `cell` reads a column of the row by name.
 ///
-/// It is not a scale of the model. The exe hands the three to slot 0x7C of the creature's AnimBase (the call at 0x006A1444;
-/// the slot is 0x00A5D330, the vftable's entry at 0x00B59618), which forwards them to slot 0x30 of the current model's
-/// animatable side, `Object::SetAnimationScaleVector` 0x0054F7C0: that only stores them at the object's +0x290. No node is
-/// scaled: the meshes, the nodes' rest places, the hooks, weapons and effects stay as the model's file has them, and so do
-/// the walk capsule and personal space, which read other columns. What the stored vector does is [`clip_translation_scale`].
+/// It is not a scale of the model. The exe hands the three to slot 0x7C of the creature's AnimBase (the call at
+/// 0x006A1444; the slot is 0x00A5D330, the vftable's entry at 0x00B59618), which forwards them to slot 0x30 of the
+/// current model's animatable side, `Object::SetAnimationScaleVector` 0x0054F7C0: that only stores them at the object's
+/// +0x290. No node is scaled: the meshes, the nodes' rest places, the hooks, weapons and effects stay as the model's
+/// file has them, and so do the walk capsule and personal space, which read other columns. What the stored vector does
+/// is [`clip_translation_scale`].
 pub fn model_scale(cell: impl Fn(&str) -> Option<f32>) -> Option<[f32; 3]> {
     Some([cell("ModelScaleX")?, cell("ModelScaleY")?, cell("ModelScaleZ")?])
 }
 
-/// A figure with no animation scale stored: the object's +0x290 as its constructor leaves it (`animationScale(1.0f, 1.0f,
-/// 1.0f)`, 0x0054F990's initialiser list).
+/// A figure with no animation scale stored: the object's +0x290 as its constructor leaves it (`animationScale(1.0f,
+/// 1.0f, 1.0f)`, 0x0054F990's initialiser list).
 pub const UNIT_ANIMATION_SCALE: [f32; 3] = [1.0, 1.0, 1.0];
 
 /// What a clip's translation keys are multiplied by, axis by axis, on a figure whose animation scale is `figure`
@@ -345,24 +357,25 @@ pub const UNIT_ANIMATION_SCALE: [f32; 3] = [1.0, 1.0, 1.0];
 /// AnimationIgnoreScale (4040, read by `ModelAnimation::Load` 0x00815FB0 into the clip's +0x2F).
 ///
 /// `ModelAnimationTree::CollectActiveClips` (0x008149D0) gives each clip it lists, on the normal, the override and the
-/// additive list alike, the object's animation scale, or (1, 1, 1) where the clip's +0x2F is 1 (the test at 0x00814AC6).
-/// The vector3 sampler `SampleVector3Track` (0x00811A60) ends by multiplying the key it blended by that vector, x by x,
-/// y by y, z by z (`FMUL` at 0x00811AFE, 0x00811B05 and 0x00811B10), before the clips are blended with one another. The
-/// rotation, float and vector4 samplers (0x008118D0, 0x00811330, 0x00811B20) are handed the same vector and never read it.
+/// additive list alike, the object's animation scale, or (1, 1, 1) where the clip's +0x2F is 1 (the test at
+/// 0x00814AC6). The vector3 sampler `SampleVector3Track` (0x00811A60) ends by multiplying the key it blended by that
+/// vector, x by x, y by y, z by z (`FMUL` at 0x00811AFE, 0x00811B05 and 0x00811B10), before the clips are blended with
+/// one another. The rotation, float and vector4 samplers (0x008118D0, 0x00811330, 0x00811B20) are handed the same
+/// vector and never read it.
 ///
-/// So the scale is on the sampled key alone, a delta from the node's rest: the node goes to its rest plus the scaled key.
-/// Every vector3 track the model's nodes export is one (its nodes' translations, the root's among them); a rotation is not,
-/// and neither is the creature's own travel, which is the `.gad`'s gob channels read by `AnimClip::GetRootTranslation`
-/// (0x00A39260) under the root motion's own scale (`ai::movement::root_motion`).
+/// So the scale is on the sampled key alone, a delta from the node's rest: the node goes to its rest plus the scaled
+/// key. Every vector3 track the model's nodes export is one (its nodes' translations, the root's among them); a
+/// rotation is not, and neither is the creature's own travel, which is the `.gad`'s gob channels read by
+/// `AnimClip::GetRootTranslation` (0x00A39260) under the root motion's own scale (`ai::movement::root_motion`).
 pub fn clip_translation_scale(figure: [f32; 3], ignore_scale: bool) -> [f32; 3] {
     if ignore_scale { UNIT_ANIMATION_SCALE } else { figure }
 }
 
 /// A tint block's ten colours in the order `AnimBase::SetTintMaskColors` (0x00A604A0) hands them to a mesh node's
-/// `mml_vTintMaskColours`: the block's +0x1C, +0x2C, +0x4C, +0x8C, +0x5C, +0x9C, +0x6C, +0xAC, +0x3C and +0x7C (its pushes
-/// from 0x00A604F3 to 0x00A60579), which `TintFile::Load` (0x00749600) fills from the labels 14008, 14009, 14000, 14003,
-/// 14001, 14004, 14002, 14005, 14006 and 14007: the two opacities, then the diffuse and the specular colour of the tint
-/// mask's red, green, blue and alpha channels.
+/// `mml_vTintMaskColours`: the block's +0x1C, +0x2C, +0x4C, +0x8C, +0x5C, +0x9C, +0x6C, +0xAC, +0x3C and +0x7C (its
+/// pushes from 0x00A604F3 to 0x00A60579), which `TintFile::Load` (0x00749600) fills from the labels 14008, 14009,
+/// 14000, 14003, 14001, 14004, 14002, 14005, 14006 and 14007: the two opacities, then the diffuse and the specular
+/// colour of the tint mask's red, green, blue and alpha channels.
 pub type TintColours = [[f32; 4]; 10];
 
 /// The block `TintBlock::TintBlock` (0x00748280) makes: (0, 0, 0, 0) at +0x1C and +0x2C, the opacities, and
@@ -385,9 +398,9 @@ const TINT_ALPHA_SPECULAR: usize = 9;
 /// channels' colours.
 const TINT_CHANNEL_COLOURS: std::ops::Range<usize> = 2..8;
 
-/// `TintBlock::CopySkinColor` (0x007488F0): `dst` takes `src`'s skin, the tint mask's alpha channel: the floats at +0x28
-/// and +0x38 (the opacities' alpha, 0x007488F5 and 0x00748903) and the vectors at +0x3C and +0x7C whole (0x0074890D,
-/// 0x00748919). The rest of `dst` stays.
+/// `TintBlock::CopySkinColor` (0x007488F0): `dst` takes `src`'s skin, the tint mask's alpha channel: the floats at
+/// +0x28 and +0x38 (the opacities' alpha, 0x007488F5 and 0x00748903) and the vectors at +0x3C and +0x7C whole
+/// (0x0074890D, 0x00748919). The rest of `dst` stays.
 pub fn copy_skin_color(dst: &mut TintColours, src: &TintColours) {
     dst[TINT_DIFFUSE_OPACITY][3] = src[TINT_DIFFUSE_OPACITY][3];
     dst[TINT_SPECULAR_OPACITY][3] = src[TINT_SPECULAR_OPACITY][3];
@@ -406,9 +419,9 @@ pub fn copy_other_colors(dst: &mut TintColours, src: &TintColours) {
 }
 
 /// The tint files `CAppearance::SetupHeadParts` (0x006BFCD0) loads, each the file's colours as `TintFile::Load`
-/// (0x00749600) read them, `None` where the appearance's row names no file or the file did not load (`GetFileNameFromGdaRow`
-/// 0x00748860 gives the row's cell 0xABA37EA1 of the table; `LoadFromGdaRowAndMerge` 0x007499B0 and `LoadFromGdaRow`
-/// 0x007498F0 leave the block as it was for an empty name, 0x00749A27 and 0x0074994B).
+/// (0x00749600) read them, `None` where the appearance's row names no file or the file did not load
+/// (`GetFileNameFromGdaRow` 0x00748860 gives the row's cell 0xABA37EA1 of the table; `LoadFromGdaRowAndMerge`
+/// 0x007499B0 and `LoadFromGdaRow` 0x007498F0 leave the block as it was for an empty name, 0x00749A27 and 0x0074994B).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HeadTintFiles {
     /// The appearance's +0x20 in table 0x58 (`LoadBodyTint` 0x00749B80).
@@ -435,8 +448,8 @@ pub const HEAD_PART_NAMES: [&str; 6] = ["FaceM1", "EyesM1", "HairM1", "BeardM1",
 /// `HeadPartName` call: 0, 1, 2, 3 and 5; the neck, 4, is given no tint).
 const HEAD_PART_FACE: usize = 0;
 const HEAD_PART_EYES: usize = 1;
-/// The parts that take the hair's block: the hair, the beard and the lashes (0x006C0103, 0x006C0133 and 0x006C015D; in a
-/// body of parts 0x006C032B, 0x006C035B and 0x006C0385).
+/// The parts that take the hair's block: the hair, the beard and the lashes (0x006C0103, 0x006C0133 and 0x006C015D; in
+/// a body of parts 0x006C032B, 0x006C035B and 0x006C0385).
 const HEAD_PARTS_OF_HAIR: [usize; 3] = [2, 3, 5];
 
 /// What `CAppearance::SetupHeadParts` (0x006BFCD0) writes on a model's mesh nodes' material instances, in call order.
@@ -445,13 +458,15 @@ pub struct HeadPartsSetup {
     /// Each `AnimBase::SetTintMask` (0x00A5D210, the holder's slot 0x10) call that names a file: the mesh node of that
     /// name takes the file as its `mml_tTintMask` (0x00A5D27E), a model without the node taking nothing (0x00A5D255).
     pub masks: Vec<(&'static str, String)>,
-    /// Each call of the holder's slot 0x18 (0x00A5D070): the mesh nodes the name stands for ([`tint_mask_colour_nodes`])
-    /// take the block as their `mml_vTintMaskColours`, all ten vectors (`AnimBase::SetTintMaskColors` 0x00A604A0).
+    /// Each call of the holder's slot 0x18 (0x00A5D070): the mesh nodes the name stands for
+    /// ([`tint_mask_colour_nodes`]) take the block as their `mml_vTintMaskColours`, all ten vectors
+    /// (`AnimBase::SetTintMaskColors` 0x00A604A0).
     pub colours: Vec<(&'static str, TintColours)>,
     /// For a body of parts, the block whose skin every body part's tint block takes (`ApplySkinTintToParts` 0x007494D0
-    /// at 0x006C0245, [`copy_skin_color`] into each block `BodyModels` 0x0074B7E0 made) before the blocks go to the mesh
-    /// nodes they name (`AnimBase::ApplyMaterialOverrides` 0x00A5DEC0, slot 0x14, at 0x006C0256). `None` for the other
-    /// kinds, whose list is empty (the vector made at 0x006BFDA9 is handed over as it is, 0x006BFDEE and 0x006BFF3E).
+    /// at 0x006C0245, [`copy_skin_color`] into each block `BodyModels` 0x0074B7E0 made) before the blocks go to the
+    /// mesh nodes they name (`AnimBase::ApplyMaterialOverrides` 0x00A5DEC0, slot 0x14, at 0x006C0256). `None` for the
+    /// other kinds, whose list is empty (the vector made at 0x006BFDA9 is handed over as it is, 0x006BFDEE and
+    /// 0x006BFF3E).
     pub parts_skin: Option<TintColours>,
     /// Whether the function reached its tail (0x006C041B): the model is then scaled (`ApplyModelScale` 0x006A13C0,
     /// [`model_scale`]) and its head parts shown or hidden (`UpdateHeadPartVisibility` 0x006A6B90). Not where it left
@@ -462,31 +477,32 @@ pub struct HeadPartsSetup {
 /// `CAppearance::SetupHeadParts` (0x006BFCD0): the tints a creature's model is given once it is loaded, by its model
 /// `kind` (`GetModelKind(0)` 0x007490D0, [`get_model_kind`]).
 ///
-/// Three blocks are made first. The body's is the body tint file whole (`TintBlock::CopyColors` 0x007481A0 copies all ten
-/// vectors) with the skin tint file's skin over it ([`copy_skin_color`]); the eyes' and the hair's are their files as
-/// read. A file not there leaves its block as the constructor made it ([`TINT_BLOCK_DEFAULT`]).
+/// Three blocks are made first. The body's is the body tint file whole (`TintBlock::CopyColors` 0x007481A0 copies all
+/// ten vectors) with the skin tint file's skin over it ([`copy_skin_color`]); the eyes' and the hair's are their files
+/// as read. A file not there leaves its block as the constructor made it ([`TINT_BLOCK_DEFAULT`]).
 ///
 /// - [`MODEL_KIND_S`] and [`MODEL_KIND_W`], one model: [`BODY_MESH_NODE`] takes the body tint mask `body_mask` (the
 ///   appearance's +0x10 row's cell 0xE7B466A0 of table 0x52, `GetBodyTintMaskFile` 0x00748790; empty for none) and the
-///   body's block. A model without that node (`has_node`) ends the function there: the colours' call answers false for a
-///   name it does not find (0x00A5D1E3, tested at 0x006BFE76), and the model is neither scaled nor are its head parts
+///   body's block. A model without that node (`has_node`) ends the function there: the colours' call answers false for
+///   a name it does not find (0x00A5D1E3, tested at 0x006BFE76), and the model is neither scaled nor are its head parts
 ///   shown or hidden.
-/// - [`MODEL_KIND_H`], one model with a head of parts: [`BODY_MESH_NODE`] takes the mask and the body's block only where
-///   the mask names a file (0x006BFF86).
+/// - [`MODEL_KIND_H`], one model with a head of parts: [`BODY_MESH_NODE`] takes the mask and the body's block only
+///   where the mask names a file (0x006BFF86).
 /// - [`MODEL_KIND_P`], a body of parts: the body's block is the parts' skin ([`HeadPartsSetup::parts_skin`]).
 /// - Any other kind is left as it is (the `JA` at 0x006BFDD5).
 ///
-/// A head with a morph (`has_morph`, `GetHeadMorph` 0x0074A7C0 not null at 0x006BFFDC and 0x006C02A1) is `ApplyHeadMorph`'s
-/// (0x006BD700) from there. One without has its parts tinted by name ([`HEAD_PART_NAMES`]): in a body of parts the face
-/// takes the body's block (0x006C02F0); in a kind H it takes the tattoo mask `tattoo_mask` (the appearance's byte +0x18
-/// row's cell 0xE7B466A0 of table 0x51, `GetTattooMaskFile` 0x007486C0) and a block of the tattoo tint file's other
-/// colours ([`copy_other_colors`]) only where the mask names a file (0x006C0057), and is else left with its material's own.
-/// In both the eyes take the eyes' block and the hair, the beard and the lashes the hair's.
+/// A head with a morph (`has_morph`, `GetHeadMorph` 0x0074A7C0 not null at 0x006BFFDC and 0x006C02A1) is
+/// `ApplyHeadMorph`'s (0x006BD700) from there. One without has its parts tinted by name ([`HEAD_PART_NAMES`]): in a
+/// body of parts the face takes the body's block (0x006C02F0); in a kind H it takes the tattoo mask `tattoo_mask` (the
+/// appearance's byte +0x18 row's cell 0xE7B466A0 of table 0x51, `GetTattooMaskFile` 0x007486C0) and a block of the
+/// tattoo tint file's other colours ([`copy_other_colors`]) only where the mask names a file (0x006C0057), and is else
+/// left with its material's own. In both the eyes take the eyes' block and the hair, the beard and the lashes the
+/// hair's.
 ///
-/// Not here: the eyes' block is also kept in the appearance (+0x6C, with the byte +0x128 set, 0x006C00FE and 0x006C010F),
-/// which nothing in Paragon reads; and the holder's slot 0x0C is called with 0 and an empty name (0x006BFE14, 0x006BFF64,
-/// 0x006C027C), which by its arguments is `AnimBase::SetHeraldryMap` (0x00A60D50) and does nothing for an empty name
-/// (0x00A60D8A).
+/// Not here: the eyes' block is also kept in the appearance (+0x6C, with the byte +0x128 set, 0x006C00FE and
+/// 0x006C010F), which nothing in Paragon reads; and the holder's slot 0x0C is called with 0 and an empty name
+/// (0x006BFE14, 0x006BFF64, 0x006C027C), which by its arguments is `AnimBase::SetHeraldryMap` (0x00A60D50) and does
+/// nothing for an empty name (0x00A60D8A).
 pub fn setup_head_parts(
     kind: u32,
     has_morph: bool,
@@ -578,16 +594,18 @@ pub const WEAPON_OFFSET_SCALED_GENDER: i32 = 2;
 /// DAOLib read it (dev/CHARACTERS.md, "Where a weapon hangs"; `kFemaleOffset` in its Character.cpp).
 pub const FEMALE_WEAPON_OFFSET: f32 = 0.2;
 /// What the chest counts where its slot's base item has no WeaponOffset cell (nothing worn there): the float at
-/// 0x00C1CF30 (`FLD` at 0x00A66CB7), 0.02 as DAOLib read it (dev/CHARACTERS.md; `kNoChestOffset`), clothing's own value.
+/// 0x00C1CF30 (`FLD` at 0x00A66CB7), 0.02 as DAOLib read it (dev/CHARACTERS.md; `kNoChestOffset`), clothing's own
+/// value.
 pub const NO_CHEST_WEAPON_OFFSET: f32 = 0.02;
 
-/// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70), the distance it pushes a weapon off the body (0x00A66C4D-0x00A66D06),
-/// each argument a `WeaponOffset` cell (column 0x15A045B8), none where the row has no such cell. `node` is the boolean of
-/// the node's weaponparts row (table 0x5B, `CRules::GetBool` at 0x00A66C6E): unset or missing, the push is 0 whatever the
-/// rest hold (`JZ 0x00a66d0a` at 0x00A66C78). Else it is the sum of `appearance`, apr_base's at the appearance's row (0
-/// without the cell; times [`FEMALE_WEAPON_OFFSET`] for gender [`WEAPON_OFFSET_SCALED_GENDER`]), `chest`, bitm_base's at
-/// the chest slot's base item ([`NO_CHEST_WEAPON_OFFSET`] without the cell), and `weapon`, bitm_base's at the weapon
-/// slot's base item (0 without the cell), added in the exe's order (0x00A66CFA-0x00A66D02).
+/// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70), the distance it pushes a weapon off the body
+/// (0x00A66C4D-0x00A66D06), each argument a `WeaponOffset` cell (column 0x15A045B8), none where the row has no such
+/// cell. `node` is the boolean of the node's weaponparts row (table 0x5B, `CRules::GetBool` at 0x00A66C6E): unset or
+/// missing, the push is 0 whatever the rest hold (`JZ 0x00a66d0a` at 0x00A66C78). Else it is the sum of `appearance`,
+/// apr_base's at the appearance's row (0 without the cell; times [`FEMALE_WEAPON_OFFSET`] for gender
+/// [`WEAPON_OFFSET_SCALED_GENDER`]), `chest`, bitm_base's at the chest slot's base item ([`NO_CHEST_WEAPON_OFFSET`]
+/// without the cell), and `weapon`, bitm_base's at the weapon slot's base item (0 without the cell), added in the exe's
+/// order (0x00A66CFA-0x00A66D02).
 pub fn weapon_offset(
     node: Option<bool>,
     gender: i32,
@@ -609,13 +627,14 @@ pub fn weapon_offset(
 /// `AnimBaseWield::AttachWeaponToNode` hands `Math::IsWithinTolerance` (0x004EDDE0) at 0x00A66D21.
 pub const WEAPON_PUSH_TOLERANCE: f32 = 1e-6;
 
-/// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70), the place it attaches a weapon at: the translation in the node's own
-/// frame, with no rotation added (the attach's last argument 0, 0x00A66DE6). `node` is the orientation of the body's node
-/// the weaponparts row names (its vtable +0x14, 0x00A66D66), none where the body has no such node: nothing is attached
-/// then, with no fallback (0x00A66C47). `creature` is the creature's orientation (`AnimBase::GetOrientation` 0x00A5CD00)
-/// and `push` the distance off the body ([`weapon_offset`]). A push within [`WEAPON_PUSH_TOLERANCE`] of zero, the ends included, leaves the
-/// weapon on the node (0x00A66D40); otherwise the creature's +Y (`Quaternion::GetYAxis` 0x004CBD30) is turned by the
-/// node's conjugate (0x004CBCB0, 0x004CB6D0) and scaled by the push (`Vector3::Scale3` 0x008D8B00).
+/// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70), the place it attaches a weapon at: the translation in the node's
+/// own frame, with no rotation added (the attach's last argument 0, 0x00A66DE6). `node` is the orientation of the
+/// body's node the weaponparts row names (its vtable +0x14, 0x00A66D66), none where the body has no such node: nothing
+/// is attached then, with no fallback (0x00A66C47). `creature` is the creature's orientation
+/// (`AnimBase::GetOrientation` 0x00A5CD00) and `push` the distance off the body ([`weapon_offset`]). A push within
+/// [`WEAPON_PUSH_TOLERANCE`] of zero, the ends included, leaves the weapon on the node (0x00A66D40); otherwise the
+/// creature's +Y (`Quaternion::GetYAxis` 0x004CBD30) is turned by the node's conjugate (0x004CBCB0, 0x004CB6D0) and
+/// scaled by the push (`Vector3::Scale3` 0x008D8B00).
 pub fn attach_weapon_to_node(
     node: Option<crate::math::Quat>,
     creature: crate::math::Quat,
@@ -630,24 +649,25 @@ pub fn attach_weapon_to_node(
     Some(node.conjugate().rotate(creature.y_axis()) * push)
 }
 
-/// The model kinds `CAppearance::GetModelKind` (0x007490D0) answers by the first letter of apr_base's `ModelType`, lowered
-/// (its switch from 0x00749177: `s` 1 at 0x0074918D, `w` 2 at 0x00749194, `h` 4 at 0x0074919B, `p` 8 at 0x007491A2). `s` and
-/// `w` take the row's `ModelName` whole, `h` is a hybrid, `p` a humanoid built from parts (`BuildAppearanceModel` 0x006C0DE0).
+/// The model kinds `CAppearance::GetModelKind` (0x007490D0) answers by the first letter of apr_base's `ModelType`,
+/// lowered (its switch from 0x00749177: `s` 1 at 0x0074918D, `w` 2 at 0x00749194, `h` 4 at 0x0074919B, `p` 8 at
+/// 0x007491A2). `s` and `w` take the row's `ModelName` whole, `h` is a hybrid, `p` a humanoid built from parts
+/// (`BuildAppearanceModel` 0x006C0DE0).
 pub const MODEL_KIND_S: u32 = 1;
 pub const MODEL_KIND_W: u32 = 2;
 pub const MODEL_KIND_H: u32 = 4;
 pub const MODEL_KIND_P: u32 = 8;
 
-/// `CAppearance::GetModelKind(original)` (0x007490D0) for the apr_base row `row` (the appearance's +0x58, or its +0x5A with
-/// `original`; the caller picks the row): row 0 is [`MODEL_KIND_S`] (0x00749117) without the table being read; else the
-/// row's `ModelType` (0x5D092182) lowered (`String::ToLowerAscii` 0x004C3970), its first letter's kind, and 0 for another
-/// letter, an empty cell or none (0x00749148).
+/// `CAppearance::GetModelKind(original)` (0x007490D0) for the apr_base row `row` (the appearance's +0x58, or its +0x5A
+/// with `original`; the caller picks the row): row 0 is [`MODEL_KIND_S`] (0x00749117) without the table being read;
+/// else the row's `ModelType` (0x5D092182) lowered (`String::ToLowerAscii` 0x004C3970), its first letter's kind, and 0
+/// for another letter, an empty cell or none (0x00749148).
 pub fn get_model_kind(data: &dyn crate::world::game::Data, row: i32) -> u32 {
     model_kind_of_row(row, || data.m2da_string(crate::TABLE_APPEARANCE, "ModelType", row, ""))
 }
 
-/// [`get_model_kind`] for a caller that reads apr_base itself: `model_type` gives the row's `ModelType` cell, none where
-/// the table has none, and is not asked for row 0.
+/// [`get_model_kind`] for a caller that reads apr_base itself: `model_type` gives the row's `ModelType` cell, none
+/// where the table has none, and is not asked for row 0.
 pub fn model_kind_of_row(row: i32, model_type: impl FnOnce() -> Option<String>) -> u32 {
     // The row is the appearance's word, tested as one at 0x00749113.
     if row as u16 == 0 {
@@ -665,20 +685,21 @@ pub fn model_kind_of_row(row: i32, model_type: impl FnOnce() -> Option<String>) 
     }
 }
 
-/// `BuildAppearanceModel` (0x006C0DE0): whether a creature of model `kind` ([`get_model_kind`]) is given a head of parts.
-/// Its switch on the kind (0x006C1013, the table at 0x006C12EC) asks `CAppearance::HeadModels` (0x0074B010) and lists the
-/// head's eyes and lashes for the lower levels (`model_node::LOD_UNDRAWN_HEAD_SLOTS`) for [`MODEL_KIND_H`] (0x006C10E5) and
-/// [`MODEL_KIND_P`] (0x006C11BD) alone; [`MODEL_KIND_S`] and [`MODEL_KIND_W`] (0x006C101A) load the row's one model and
-/// nothing over it, and `SetupHeadParts` (0x006BFCD0) only tints that model's `mesh1` for them; any other kind loads nothing.
+/// `BuildAppearanceModel` (0x006C0DE0): whether a creature of model `kind` ([`get_model_kind`]) is given a head of
+/// parts. Its switch on the kind (0x006C1013, the table at 0x006C12EC) asks `CAppearance::HeadModels` (0x0074B010) and
+/// lists the head's eyes and lashes for the lower levels (`model_node::LOD_UNDRAWN_HEAD_SLOTS`) for [`MODEL_KIND_H`]
+/// (0x006C10E5) and [`MODEL_KIND_P`] (0x006C11BD) alone; [`MODEL_KIND_S`] and [`MODEL_KIND_W`] (0x006C101A) load the
+/// row's one model and nothing over it, and `SetupHeadParts` (0x006BFCD0) only tints that model's `mesh1` for them; any
+/// other kind loads nothing.
 pub fn build_appearance_model_takes_head(kind: u32) -> bool {
     matches!(kind, MODEL_KIND_H | MODEL_KIND_P)
 }
 
-/// `BuildAppearanceModel` (0x006C0DE0): whether the player character without a head morph of its own takes the morph its
-/// save holds (the save's player struct's SavegamePlayerMorph, field 16950 `PUSH 0x4236` at 0x006C0EBC, loaded into the
-/// appearance's head morph at 0x006C0F96): only while its appearance (+0x58) is its original one (+0x5A), the two words
-/// compared at 0x006C0E93, so a shape the scripts gave it (the Fade's forms) has no saved head over it. `original` is none
-/// for a creature whose original row was never set apart, which is its row itself.
+/// `BuildAppearanceModel` (0x006C0DE0): whether the player character without a head morph of its own takes the morph
+/// its save holds (the save's player struct's SavegamePlayerMorph, field 16950 `PUSH 0x4236` at 0x006C0EBC, loaded into
+/// the appearance's head morph at 0x006C0F96): only while its appearance (+0x58) is its original one (+0x5A), the two
+/// words compared at 0x006C0E93, so a shape the scripts gave it (the Fade's forms) has no saved head over it.
+/// `original` is none for a creature whose original row was never set apart, which is its row itself.
 pub fn build_appearance_model_takes_player_morph(appearance: i32, original: Option<i32>) -> bool {
     original.is_none_or(|original| original as u16 == appearance as u16)
 }
@@ -734,23 +755,23 @@ pub fn load_slot_tints(material: i32, tint_override: i32, file: impl Fn(i32, i32
 pub const HERALDRY: i32 = 99;
 
 /// `AnimBaseWield::ApplyHeraldry` (0x006A1290): the heraldry texture a loaded weapon's materials take as
-/// `mml_tHeraldryMap`, `file` being the heraldry table's HeraldryFile cell (column hash 0x34312823, 0x006A12FF) for a row.
-/// The row is the slot's heraldry byte, whatever it is (MOVZX at 0x006A12FA: no row is skipped, 0 among them); none where
-/// the cell is empty, which `SetWeaponHeraldryMap` (0x00A675D0) leaves undone (its name's length tested at 0x00A6760E), so
-/// the material keeps its own map. SetWeaponHeraldryMap's two other gates are not ported, for nothing fails them: its
-/// slot test (0x00A675FE, the two hands' slots 3 and 4 alone) always passes, `EquipWeaponModel` 0x006A6940's two callers
-/// each walking slots 3 and 4 and no other (0x006B1A10-0x006B1B86, 0x007E396C-0x007E399A), and its weapon is there
-/// (0x00A67623), ApplyHeraldry being called only once the weapon's model is loaded, as here only a found model has a part.
+/// `mml_tHeraldryMap`, `file` being the heraldry table's HeraldryFile cell (column hash 0x34312823, 0x006A12FF) for a
+/// row. The row is the slot's heraldry byte, whatever it is (MOVZX at 0x006A12FA: no row is skipped, 0 among them);
+/// none where the cell is empty, which `SetWeaponHeraldryMap` (0x00A675D0) leaves undone (its name's length tested at
+/// 0x00A6760E), so the material keeps its own map. SetWeaponHeraldryMap's two other gates are not ported, for nothing
+/// fails them: its slot test (0x00A675FE, the two hands' slots 3 and 4 alone) always passes, `EquipWeaponModel`
+/// 0x006A6940's two callers each walking slots 3 and 4 and no other (0x006B1A10-0x006B1B86, 0x007E396C-0x007E399A), and
+/// its weapon is there (0x00A67623), ApplyHeraldry being called only once the weapon's model is loaded, as here only a
+/// found model has a part.
 pub fn apply_heraldry(heraldry: u8, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
     file(HERALDRY, i32::from(heraldry)).filter(|f| !f.is_empty())
 }
 
-/// Whether a mesh node is the neck piece's: apr_base's Neck_Model (HED_DCPa, the decapitation
-/// stump, its texture a gore cap and a bloodied band) is loaded with every humanoid head, and the
-/// engine hides its NeckM1..NeckM9 nodes after each head build (0x006A6B90: flag 0x400 on each
-/// head part's <part>M1..M9 node, the neck's set while CAppearance+0x5D is 0; lib-agent-2,
-/// 2026-10-18). Decapitation (animation event 28, 0x006AAC20, which sets +0x5D and shows the stump in place of the face,
-/// eyes, hair, beard, lashes and helmet, 0x006A6CA5) is [`update_head_part_visibility`].
+/// Whether a mesh node is the neck piece's: apr_base's Neck_Model (HED_DCPa, the decapitation stump, its texture a gore
+/// cap and a bloodied band) is loaded with every humanoid head, and the engine hides its NeckM1..NeckM9 nodes after
+/// each head build (0x006A6B90: flag 0x400 on each head part's <part>M1..M9 node, the neck's set while CAppearance+0x5D
+/// is 0; lib-agent-2, 2026-10-18). Decapitation (animation event 28, 0x006AAC20, which sets +0x5D and shows the stump
+/// in place of the face, eyes, hair, beard, lashes and helmet, 0x006A6CA5) is [`update_head_part_visibility`].
 pub fn is_stump(node: &str) -> bool {
     node.strip_prefix("NeckM")
         .or_else(|| node.strip_prefix("neckm"))
@@ -762,21 +783,24 @@ pub fn is_stump(node: &str) -> bool {
 const NECK_PART: usize = 4;
 /// The node number a head part's walk stops before (the loop's `CMP ESI, 0xa` at 0x006A6CE8).
 const PART_NODE_LIMIT: u32 = 10;
-/// The helmet's node: `FindEquipmentPartNode` (0x006A1090) for slot 5 (pushed at 0x006A6D32), `CAppearance::EquipmentPartName`
-/// 0x00748120 over `s_equipmentPartNames` 0x00C36D18 (filled by 0x00AD1FF0 from the wide string at 0x00B1BBBC).
+/// The helmet's node: `FindEquipmentPartNode` (0x006A1090) for slot 5 (pushed at 0x006A6D32),
+/// `CAppearance::EquipmentPartName` 0x00748120 over `s_equipmentPartNames` 0x00C36D18 (filled by 0x00AD1FF0 from the
+/// wide string at 0x00B1BBBC).
 pub const HELMET_NODE: &str = "HelmetM1";
 
-/// `CAppearance::UpdateHeadPartVisibility` (0x006A6B90): which of a model's head nodes are hidden (the node's flag 0x400) for
-/// a creature `headless` or not (the appearance's byte +0x5D at 1, read at 0x006A6BF5 and compared at 0x006A6C9C).
+/// `CAppearance::UpdateHeadPartVisibility` (0x006A6B90): which of a model's head nodes are hidden (the node's flag
+/// 0x400) for a creature `headless` or not (the appearance's byte +0x5D at 1, read at 0x006A6BF5 and compared at
+/// 0x006A6C9C).
 ///
-/// Each head part, 0 to 5 ([`HEAD_PART_NAMES`], `CAppearance::HeadPartName` 0x00748160), names its nodes by its name cut of its
-/// last character with 1 to 9 after it (`Left` 0x004C30F0 at 0x006A6C5E, the number put after it at 0x006A6C72), the walk of a
-/// part ending at the first number the model lacks (0x006A6C9A). Headless, every part's nodes are hidden but the neck's, which
-/// are shown (0x006A6CAE, 0x006A6CC3); not, the neck's alone are hidden (0x006A6CBC). Then the helmet ([`HELMET_NODE`]) is hidden
-/// when headless and shown when not (0x006A6D4F, 0x006A6D56).
+/// Each head part, 0 to 5 ([`HEAD_PART_NAMES`], `CAppearance::HeadPartName` 0x00748160), names its nodes by its name
+/// cut of its last character with 1 to 9 after it (`Left` 0x004C30F0 at 0x006A6C5E, the number put after it at
+/// 0x006A6C72), the walk of a part ending at the first number the model lacks (0x006A6C9A). Headless, every part's
+/// nodes are hidden but the neck's, which are shown (0x006A6CAE, 0x006A6CC3); not, the neck's alone are hidden
+/// (0x006A6CBC). Then the helmet ([`HELMET_NODE`]) is hidden when headless and shown when not (0x006A6D4F, 0x006A6D56).
 ///
-/// `set(node, hidden)` gives the model's node of that name the flag, answering whether the model has the node (the model's
-/// lookup, its node tree's slot 0x70 at 0x006A6C94); the exe syncs the node only where its flag changed (0x006A6CCD).
+/// `set(node, hidden)` gives the model's node of that name the flag, answering whether the model has the node (the
+/// model's lookup, its node tree's slot 0x70 at 0x006A6C94); the exe syncs the node only where its flag changed
+/// (0x006A6CCD).
 pub fn update_head_part_visibility(headless: bool, mut set: impl FnMut(&str, bool) -> bool) {
     for (part, name) in HEAD_PART_NAMES.iter().enumerate() {
         let stem = &name[..name.len() - 1];
@@ -789,11 +813,12 @@ pub fn update_head_part_visibility(headless: bool, mut set: impl FnMut(&str, boo
     set(HELMET_NODE, headless);
 }
 
-/// `CCCreature::OnDecapitateEvent` (0x006AAC20), the animation event 28 (`CCCreature::OnAnimationEvent` 0x006C0BF0's case
-/// 0x1C): the creature's appearance is made headless (its byte +0x5D set to 1 at 0x006AAC26,
+/// `CCCreature::OnDecapitateEvent` (0x006AAC20), the animation event 28 (`CCCreature::OnAnimationEvent` 0x006C0BF0's
+/// case 0x1C): the creature's appearance is made headless (its byte +0x5D set to 1 at 0x006AAC26,
 /// [`crate::game::combat::CreatureData::decapitated`]), then its model's head parts are shown or hidden by that byte
-/// ([`update_head_part_visibility`], the CALL at 0x006AAC3E over the model its slot 0x60 gives); `set` is that call's, the
-/// model's node lookup. The event is a creature's: an object that is not one is left alone. The exe answers true (0x006AAC46).
+/// ([`update_head_part_visibility`], the CALL at 0x006AAC3E over the model its slot 0x60 gives); `set` is that call's,
+/// the model's node lookup. The event is a creature's: an object that is not one is left alone. The exe answers true
+/// (0x006AAC46).
 pub fn on_decapitate_event(
     world: &mut crate::world::World,
     creature: u32,
@@ -807,16 +832,17 @@ pub fn on_decapitate_event(
     true
 }
 
-/// The appearance slots `CCCreature::CopyNeckTintToBody` (0x006B7400) walks, 0 to 2 (the byte's `< 3` at 0x006B750C): the chest,
-/// the gloves and the boots (`CAppearance::EquipmentPartName` 0x00748120).
+/// The appearance slots `CCCreature::CopyNeckTintToBody` (0x006B7400) walks, 0 to 2 (the byte's `< 3` at 0x006B750C):
+/// the chest, the gloves and the boots (`CAppearance::EquipmentPartName` 0x00748120).
 const NECK_TINT_SLOTS: usize = 3;
 
-/// `CCCreature::CopyNeckTintToBody` (0x006B7400): whether a mesh node takes the head morph's skin. The exe walks the slots below
-/// [`NECK_TINT_SLOTS`], finds each one's node in the model (`FindEquipmentPartNode` 0x006A1090: the chest's the first of
-/// [`CHEST_NODES`] the model has, [`tinted_node`]), and copies the skin into that node's `mml_vTintMaskColours`
-/// ([`copy_tint_block_to_tint_mask_colors`] 0x006AB2A0, at 0x006B747E on the instance's own array, or at 0x006B74D3 on a copy of
-/// the material's, set on the instance at 0x006B74F0); a slot the model has no node for is skipped (0x006B745C), and so is a
-/// material without the parameter (0x006B74AF). `has_node` is whether the model has a node of that name.
+/// `CCCreature::CopyNeckTintToBody` (0x006B7400): whether a mesh node takes the head morph's skin. The exe walks the
+/// slots below [`NECK_TINT_SLOTS`], finds each one's node in the model (`FindEquipmentPartNode` 0x006A1090: the chest's
+/// the first of [`CHEST_NODES`] the model has, [`tinted_node`]), and copies the skin into that node's
+/// `mml_vTintMaskColours` ([`copy_tint_block_to_tint_mask_colors`] 0x006AB2A0, at 0x006B747E on the instance's own
+/// array, or at 0x006B74D3 on a copy of the material's, set on the instance at 0x006B74F0); a slot the model has no
+/// node for is skipped (0x006B745C), and so is a material without the parameter (0x006B74AF). `has_node` is whether the
+/// model has a node of that name.
 pub fn takes_morph_skin(node: &str, has_node: impl Fn(&str) -> bool) -> bool {
     (0..NECK_TINT_SLOTS).any(|slot| tinted_node(slot, &has_node).is_some_and(|n| n.eq_ignore_ascii_case(node)))
 }
@@ -869,7 +895,8 @@ mod tests {
         assert_eq!(apply_heraldry(9, heraldry_files).as_deref(), Some("h9"));
     }
 
-    /// 0x006A12FA (MOVZX of the argument's byte): the low byte of a heraldry past a byte picks the row, as the app passes it.
+    /// 0x006A12FA (MOVZX of the argument's byte): the low byte of a heraldry past a byte picks the row, as the app
+    /// passes it.
     #[test]
     fn apply_heraldry_0x006a1290_takes_the_low_byte() {
         assert_eq!(apply_heraldry(0x105_i32 as u8, heraldry_files).as_deref(), Some("h5"));
@@ -927,16 +954,16 @@ mod tests {
         assert_ne!(weapon_offset(Some(true), 1, Some(0.5), Some(0.25), Some(0.125)), 0.0);
     }
 
-    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): the push is the appearance's WeaponOffset, the chest's base item's
-    /// and the weapon's base item's added (0x00A66CFA-0x00A66D06).
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): the push is the appearance's WeaponOffset, the chest's base
+    /// item's and the weapon's base item's added (0x00A66CFA-0x00A66D06).
     #[test]
     fn weapon_offset_0x00a66b70_sums_the_appearances_the_chests_and_the_weapons() {
         assert_eq!(weapon_offset(Some(true), 1, Some(0.5), Some(0.25), Some(0.125)), 0.875);
         assert_eq!(weapon_offset(Some(true), 1, Some(0.5), Some(-0.25), Some(-0.25)), 0.0);
     }
 
-    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): gender 2 counts the appearance's WeaponOffset times the float at
-    /// 0x00C1CF34 and the other two whole (0x00A66CA0-0x00A66CB0); any other gender counts it whole.
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): gender 2 counts the appearance's WeaponOffset times the float
+    /// at 0x00C1CF34 and the other two whole (0x00A66CA0-0x00A66CB0); any other gender counts it whole.
     #[test]
     fn weapon_offset_0x00a66b70_scales_a_females_appearance_offset_alone() {
         let scaled = 0.5 * FEMALE_WEAPON_OFFSET;
@@ -976,8 +1003,8 @@ mod tests {
         assert_eq!(weapon_offset(Some(true), 1, Some(0.0), Some(0.0), Some(0.0)), 0.0);
     }
 
-    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): a body without the node the row names attaches nothing, whatever the
-    /// push (`JZ 0x00a66e24` at 0x00A66C47, answering false at 0x00A66E3B), with no fallback place.
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): a body without the node the row names attaches nothing,
+    /// whatever the push (`JZ 0x00a66e24` at 0x00A66C47, answering false at 0x00A66E3B), with no fallback place.
     #[test]
     fn attach_weapon_to_node_0x00a66b70_attaches_nothing_without_the_node() {
         let turn = crate::math::Quat::IDENTITY;
@@ -1029,9 +1056,9 @@ mod tests {
         assert!(near(at, [0.0, 0.05, 0.0]), "{at:?}");
     }
 
-    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): the push is given in the node's own frame, the creature's +Y turned
-    /// by the node's conjugate (0x00A66D95, 0x00A66DA0): on a node a quarter turn about +Z, whose +X lies along the
-    /// creature's +Y, it is along the node's +X.
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): the push is given in the node's own frame, the creature's +Y
+    /// turned by the node's conjugate (0x00A66D95, 0x00A66DA0): on a node a quarter turn about +Z, whose +X lies along
+    /// the creature's +Y, it is along the node's +X.
     #[test]
     fn attach_weapon_to_node_0x00a66b70_gives_the_push_in_the_nodes_frame() {
         let at = attach_weapon_to_node(Some(quarter_z()), crate::math::Quat::IDENTITY, 0.05).unwrap();
@@ -1049,8 +1076,8 @@ mod tests {
         assert!(near(at, [-0.05, 0.0, 0.0]), "{at:?}");
     }
 
-    /// `CAppearance::LoadFromStruct` (0x0074A890): with the heraldry list in the save, slot `i` takes element `i` through
-    /// `SetSlotHeraldry` (0x0074AA62), over what was written there.
+    /// `CAppearance::LoadFromStruct` (0x0074A890): with the heraldry list in the save, slot `i` takes element `i`
+    /// through `SetSlotHeraldry` (0x0074AA62), over what was written there.
     #[test]
     fn load_from_struct_0x0074a890_gives_each_slot_its_list_byte() {
         let mut looks = SlotLooks::default();
@@ -1060,8 +1087,8 @@ mod tests {
         assert_eq!(looks.saved_heraldry(), [10, 11, 12, 13, 14, 15, 16]);
     }
 
-    /// `CAppearance::LoadFromStruct` (0x0074A890): a saved byte of [`UNSET_HERALDRY`] makes the slot read as one nothing wrote,
-    /// as the reset to 0xFF before the list (0x0074AA19 to 0x0074AA32) leaves it.
+    /// `CAppearance::LoadFromStruct` (0x0074A890): a saved byte of [`UNSET_HERALDRY`] makes the slot read as one
+    /// nothing wrote, as the reset to 0xFF before the list (0x0074AA19 to 0x0074AA32) leaves it.
     #[test]
     fn load_from_struct_0x0074a890_unset_bytes_save_back_as_unset() {
         let mut looks = SlotLooks::default();
@@ -1070,7 +1097,8 @@ mod tests {
         assert_eq!(looks.saved_heraldry(), [UNSET_HERALDRY; APPEARANCE_SLOTS]);
     }
 
-    /// `CAppearance::LoadFromStruct` (0x0074A890): a save without the list (`HasField` false, 0x0074AA14) touches no slot.
+    /// `CAppearance::LoadFromStruct` (0x0074A890): a save without the list (`HasField` false, 0x0074AA14) touches no
+    /// slot.
     #[test]
     fn load_from_struct_0x0074a890_no_list_leaves_the_slots() {
         let mut looks = SlotLooks::default();
@@ -1136,8 +1164,8 @@ mod tests {
         move |n: &str| names.iter().any(|x| x.eq_ignore_ascii_case(n))
     }
 
-    /// Slot 0 through FindEquipmentPartNode (0x006A1090 from 0x006B7450): the chest takes the skin on the first of ArmorM1,
-    /// RobeM1 and ClothesM1 the model has, and no other chest node.
+    /// Slot 0 through FindEquipmentPartNode (0x006A1090 from 0x006B7450): the chest takes the skin on the first of
+    /// ArmorM1, RobeM1 and ClothesM1 the model has, and no other chest node.
     #[test]
     fn the_morph_skin_goes_to_the_first_chest_node_alone() {
         let has = model(&["ClothesM1", "RobeM1", "ArmorM1"]);
@@ -1168,8 +1196,8 @@ mod tests {
         }
     }
 
-    /// 0x006B745C: a slot whose node the model lacks is skipped and the walk goes on, so boots still take it with no chest
-    /// and no gloves.
+    /// 0x006B745C: a slot whose node the model lacks is skipped and the walk goes on, so boots still take it with no
+    /// chest and no gloves.
     #[test]
     fn a_missing_slot_does_not_stop_the_walk() {
         let has = model(&["BootsM1", "HelmetM1"]);
@@ -1196,9 +1224,9 @@ mod tests {
         assert!(takes_morph_skin("glovesm1", &has));
     }
 
-    /// RebuildAppearanceFromEquipment (0x006C1BF0) sets the look again (SetAppearance 0x006C1400) only where IsDifferentFrom
-    /// (0x00747EF0 at 0x006C1D52) finds it changed: a creature released from a cut that took its helmet off is drawn again
-    /// only if it wears a helmet; a bareheaded one, or one the cut kept everything on, is not.
+    /// RebuildAppearanceFromEquipment (0x006C1BF0) sets the look again (SetAppearance 0x006C1400) only where
+    /// IsDifferentFrom (0x00747EF0 at 0x006C1D52) finds it changed: a creature released from a cut that took its helmet
+    /// off is drawn again only if it wears a helmet; a bareheaded one, or one the cut kept everything on, is not.
     #[test]
     fn a_release_redraws_only_a_look_that_changes() {
         let helmet_off = Some(0x37);
@@ -1212,10 +1240,10 @@ mod tests {
         assert!(!wears_otherwise([], None, helmet_off), "nothing worn");
     }
 
-    /// `Actor::Bind` 0x007E36B0 (0x007E3C07..0x007E3C4F): the mapped creature's look, copied and cleared of the slots the
-    /// actor's inventory byte does not keep (ClearUnmaskedSlots 0x007CD1C0 at 0x007E3C29), is set on it (SetAppearance
-    /// 0x006C1400) only where it differs from what it wears (IsDifferentFrom 0x00747EF0): a byte that keeps every worn slot
-    /// changes nothing; one that takes the worn helmet off does.
+    /// `Actor::Bind` 0x007E36B0 (0x007E3C07..0x007E3C4F): the mapped creature's look, copied and cleared of the slots
+    /// the actor's inventory byte does not keep (ClearUnmaskedSlots 0x007CD1C0 at 0x007E3C29), is set on it
+    /// (SetAppearance 0x006C1400) only where it differs from what it wears (IsDifferentFrom 0x00747EF0): a byte that
+    /// keeps every worn slot changes nothing; one that takes the worn helmet off does.
     #[test]
     fn actor_bind_0x007e36b0_sets_the_look_only_where_the_cut_changes_it() {
         let worn = [0, 4, 5];
@@ -1228,8 +1256,8 @@ mod tests {
     }
 
     /// IsDifferentFrom (0x00747EF0) compares the appearance's seven slots alone: an inventory slot with none
-    /// (SlotOfInventorySlot 0x007480D0 answers NO_SLOT: 3, and past the cloak) never makes two looks differ, and the cloak (8),
-    /// which no cut's inventory byte takes off (ClearUnmaskedSlots 0x007CD1C0), is the same under any two.
+    /// (SlotOfInventorySlot 0x007480D0 answers NO_SLOT: 3, and past the cloak) never makes two looks differ, and the
+    /// cloak (8), which no cut's inventory byte takes off (ClearUnmaskedSlots 0x007CD1C0), is the same under any two.
     #[test]
     fn a_slot_the_appearance_lacks_or_the_cloak_never_differs() {
         for slot in [3, 9, 10] {
@@ -1242,8 +1270,8 @@ mod tests {
         assert!(!wears_otherwise([3, 8, 9, 10], Some(0x01), Some(0x3E)));
     }
 
-    /// The offhand (1) and the ranged ammunition (2) share appearance slot 4 (SlotOfInventorySlot 0x007480D0) and the cut's bit
-    /// 0x02: either worn makes the looks differ where one byte keeps it and the other does not.
+    /// The offhand (1) and the ranged ammunition (2) share appearance slot 4 (SlotOfInventorySlot 0x007480D0) and the
+    /// cut's bit 0x02: either worn makes the looks differ where one byte keeps it and the other does not.
     #[test]
     fn the_offhand_and_the_ammunition_differ_on_one_bit() {
         assert_eq!(slot_of_inventory_slot(1), slot_of_inventory_slot(2));
@@ -1254,9 +1282,9 @@ mod tests {
         }
     }
 
-    /// Each of the main hand (bit 0x01), chest (0x04), head (0x08), boots (0x10) and gloves (0x20) is told apart by its own bit
-    /// (ClearUnmaskedSlots 0x007CD1C0): a worn slot differs where its bit differs between the two bytes, and not where another
-    /// slot's bit does.
+    /// Each of the main hand (bit 0x01), chest (0x04), head (0x08), boots (0x10) and gloves (0x20) is told apart by its
+    /// own bit (ClearUnmaskedSlots 0x007CD1C0): a worn slot differs where its bit differs between the two bytes, and
+    /// not where another slot's bit does.
     #[test]
     fn each_worn_slot_differs_on_its_own_bit() {
         for (slot, bit) in [(0, 0x01), (4, 0x04), (5, 0x08), (6, 0x10), (7, 0x20)] {
@@ -1280,8 +1308,8 @@ mod tests {
         );
     }
 
-    /// A slot no file filled keeps `TintBlock::TintBlock`'s (1, 1, 1, 1) at +0x4C (0x007482EC): the mesh is coloured white,
-    /// not left black.
+    /// A slot no file filled keeps `TintBlock::TintBlock`'s (1, 1, 1, 1) at +0x4C (0x007482EC): the mesh is coloured
+    /// white, not left black.
     #[test]
     fn apply_facial_hair_color_0x00748280_an_unnamed_slot_gives_the_blocks_white() {
         assert_eq!(apply_facial_hair_color(None), TINT_BLOCK_DEFAULT_COLOUR);
@@ -1308,8 +1336,8 @@ mod tests {
         assert_eq!(FACIAL_HAIR_SLOTS, [("facem1", 10), ("hairm1", 11)]);
     }
 
-    /// The byte of the conversations' line cuts, 55 (0x37), takes the helmet alone off, and 255 nothing; a bit clear takes that
-    /// slot off, and the cloak is no bit's (0x007CD1C0).
+    /// The byte of the conversations' line cuts, 55 (0x37), takes the helmet alone off, and 255 nothing; a bit clear
+    /// takes that slot off, and the cloak is no bit's (0x007CD1C0).
     #[test]
     fn a_cuts_inventory_byte_keeps_its_bits_slots_on() {
         for slot in [0, 1, 2, 4, 6, 7, 8] {
@@ -1345,8 +1373,8 @@ mod tests {
         }
     }
 
-    /// No test of the byte reaches inventory slot 3, the cloak (8) or any past it (the dog's 18 and 19 among them): they stay
-    /// whatever it holds.
+    /// No test of the byte reaches inventory slot 3, the cloak (8) or any past it (the dog's 18 and 19 among them):
+    /// they stay whatever it holds.
     #[test]
     fn clear_unmasked_slots_never_clears_slot_three_the_cloak_or_beyond() {
         for inventory in [0, 0x15, 0x2A, 0x3F] {
@@ -1372,7 +1400,8 @@ mod tests {
         assert!(cleared_by(0xFF).is_empty());
     }
 
-    /// A chest block tints the first of ArmorM1, RobeM1 and ClothesM1 the model has, and a named piece only its own mesh.
+    /// A chest block tints the first of ArmorM1, RobeM1 and ClothesM1 the model has, and a named piece only its own
+    /// mesh.
     #[test]
     fn a_tint_block_names_one_mesh() {
         let has = |names: &'static [&'static str]| move |n: &str| names.contains(&n);
@@ -1408,8 +1437,8 @@ mod tests {
         }
     }
 
-    /// `<chest>` is the first of the chest nodes the model has, tried in table order, and the walk stops at the first it finds
-    /// (0x006A1110..0x006A1132).
+    /// `<chest>` is the first of the chest nodes the model has, tried in table order, and the walk stops at the first
+    /// it finds (0x006A1110..0x006A1132).
     #[test]
     fn find_equipment_part_node_chest_is_the_first_chest_node_the_model_has() {
         assert_eq!(tinted_node(0, |_| true), Some(CHEST_NODES[0]));
@@ -1428,7 +1457,8 @@ mod tests {
         }
     }
 
-    /// A model with none of the chest nodes finds no chest, whatever other equipment nodes it has (the loop ends after three).
+    /// A model with none of the chest nodes finds no chest, whatever other equipment nodes it has (the loop ends after
+    /// three).
     #[test]
     fn find_equipment_part_node_chest_without_chest_nodes_finds_none() {
         let others = ["GlovesM1", "BootsM1", "HelmetM1", "CloakM1"];
@@ -1448,7 +1478,8 @@ mod tests {
         }
     }
 
-    /// The node found is the one the slot names, never another the model has: gloves on a model with boots alone is none.
+    /// The node found is the one the slot names, never another the model has: gloves on a model with boots alone is
+    /// none.
     #[test]
     fn find_equipment_part_node_answers_only_the_slots_name() {
         assert_eq!(tinted_node(1, |n| n == "BootsM1"), None);
@@ -1483,7 +1514,8 @@ mod tests {
         assert_eq!(get_model_kind(&d, 5), MODEL_KIND_S);
     }
 
-    /// 0x00749117: row 0 is kind 1 whatever its cell; 0x00749148, 0x0074917D: no cell, an empty one or another letter is 0.
+    /// 0x00749117: row 0 is kind 1 whatever its cell; 0x00749148, 0x0074917D: no cell, an empty one or another letter
+    /// is 0.
     #[test]
     fn get_model_kind_0x007490d0_row_0_is_kind_1_and_others_are_0() {
         let d = model_types(vec![(0, "p"), (6, ""), (7, "c")]);
@@ -1531,8 +1563,8 @@ mod tests {
             .collect()
     }
 
-    /// 0x006BFD45 and 0x006BFD54: the body's block is the body file whole (CopyColors 0x007481A0) with the skin file's skin
-    /// over it (CopySkinColor 0x007488F0); a file not there leaves the constructor's block (0x00748280).
+    /// 0x006BFD45 and 0x006BFD54: the body's block is the body file whole (CopyColors 0x007481A0) with the skin file's
+    /// skin over it (CopySkinColor 0x007488F0); a file not there leaves the constructor's block (0x00748280).
     #[test]
     fn setup_head_parts_0x006bfcd0_makes_the_bodys_block_of_the_body_file_and_the_skins_skin() {
         let has = model(&["mesh1"]);
@@ -1600,8 +1632,8 @@ mod tests {
         }
     }
 
-    /// 0x006BFE76: the colours' call answers false for a model without mesh1 (0x00A5D1E3) and the function leaves before
-    /// its tail.
+    /// 0x006BFE76: the colours' call answers false for a model without mesh1 (0x00A5D1E3) and the function leaves
+    /// before its tail.
     #[test]
     fn setup_head_parts_0x006bfcd0_leaves_a_whole_model_without_mesh1_unbuilt() {
         let has = model(&["body", "FaceM1"]);
@@ -1650,8 +1682,8 @@ mod tests {
         assert!(colours_of(&setup, "FaceM1").is_empty());
     }
 
-    /// 0x006C00F1 to 0x006C0185 and 0x006C0319 to 0x006C03AD: without a morph the eyes take the eyes' block and the hair,
-    /// the beard and the lashes the hair's; the neck takes none. A file not there gives the constructor's block.
+    /// 0x006C00F1 to 0x006C0185 and 0x006C0319 to 0x006C03AD: without a morph the eyes take the eyes' block and the
+    /// hair, the beard and the lashes the hair's; the neck takes none. A file not there gives the constructor's block.
     #[test]
     fn setup_head_parts_0x006bfcd0_gives_the_eyes_their_block_and_hair_beard_and_lashes_the_hairs() {
         let none = model(&[]);
@@ -1693,7 +1725,8 @@ mod tests {
         }
     }
 
-    /// 0x006BFFE9 and 0x006C02AE: a head with a morph is ApplyHeadMorph's (0x006BD700): no head part is written by name.
+    /// 0x006BFFE9 and 0x006C02AE: a head with a morph is ApplyHeadMorph's (0x006BD700): no head part is written by
+    /// name.
     #[test]
     fn setup_head_parts_0x006bfcd0_writes_no_head_part_of_a_head_with_a_morph() {
         let none = model(&[]);
@@ -1733,8 +1766,9 @@ mod tests {
         assert!(!setup_head_parts(MODEL_KIND_S, false, &HeadTintFiles::default(), "", "", &none).built);
     }
 
-    /// 0x00A5D070: a name ending in the numbered suffix is the run of nodes with 1, 2, 3 after its stem, up to the first
-    /// the model lacks (0x00A5D141, 0x00A5D1AA); another name is that node alone, none where the model lacks it (0x00A5D1D1).
+    /// 0x00A5D070: a name ending in the numbered suffix is the run of nodes with 1, 2, 3 after its stem, up to the
+    /// first the model lacks (0x00A5D141, 0x00A5D1AA); another name is that node alone, none where the model lacks it
+    /// (0x00A5D1D1).
     #[test]
     fn tint_mask_colour_nodes_0x00a5d070_walks_a_numbered_run_to_its_first_gap() {
         let has = model(&["FaceM1", "FaceM2", "FaceM4", "HairM2", "mesh1", "mesh2"]);
@@ -1761,8 +1795,8 @@ mod tests {
         assert_eq!(tint_mask_colour_nodes(BODY_MESH_NODE, all), ["mesh1"]);
     }
 
-    /// `model_kind_of_row` is GetModelKind (0x007490D0) for a caller that reads the cell: row 0 is kind 1 without the cell
-    /// being asked (0x00749117).
+    /// `model_kind_of_row` is GetModelKind (0x007490D0) for a caller that reads the cell: row 0 is kind 1 without the
+    /// cell being asked (0x00749117).
     #[test]
     fn model_kind_of_row_0x007490d0_does_not_read_the_cell_for_row_0() {
         assert_eq!(
@@ -1806,8 +1840,8 @@ mod tests {
         assert!(!build_appearance_model_takes_player_morph(0, Some(3)));
     }
 
-    /// The two are compared as words (MOVZX of +0x58 and +0x5A at 0x006C0E8B): rows that differ above the low 16 bits are
-    /// one row.
+    /// The two are compared as words (MOVZX of +0x58 and +0x5A at 0x006C0E8B): rows that differ above the low 16 bits
+    /// are one row.
     #[test]
     fn build_appearance_model_0x006c0de0_compares_the_rows_as_words() {
         assert!(build_appearance_model_takes_player_morph(0x1_0003, Some(3)));
@@ -1863,9 +1897,9 @@ mod tests {
         }
     }
 
-    /// The jump table at 0x007480D9: main hand 0 to 3, off hand 1 and ranged ammunition 2 to 4, chest 4 to 0, head 5 to 5, boots
-    /// 6 to 2, gloves 7 to 1, cloak 8 to 6; slot 3 is the table's default case, and above 8 or negative (the unsigned
-    /// `CMP EAX,8; JA` at 0x007480D4) there is no appearance slot (0x007480F5).
+    /// The jump table at 0x007480D9: main hand 0 to 3, off hand 1 and ranged ammunition 2 to 4, chest 4 to 0, head 5 to
+    /// 5, boots 6 to 2, gloves 7 to 1, cloak 8 to 6; slot 3 is the table's default case, and above 8 or negative (the
+    /// unsigned `CMP EAX,8; JA` at 0x007480D4) there is no appearance slot (0x007480F5).
     #[test]
     fn slot_of_inventory_slot_maps_each_drawn_slot() {
         for (inventory, appearance) in [(0, 3), (1, 4), (2, 4), (4, 0), (5, 5), (6, 2), (7, 1), (8, 6)] {
@@ -1880,8 +1914,8 @@ mod tests {
         }
     }
 
-    /// Each answer but NO_SLOT is a slot the appearance keeps, and only the off hand and ranged ammunition share one: an equip to
-    /// any drawn inventory slot writes the appearance slot it maps to.
+    /// Each answer but NO_SLOT is a slot the appearance keeps, and only the off hand and ranged ammunition share one:
+    /// an equip to any drawn inventory slot writes the appearance slot it maps to.
     #[test]
     fn slot_of_inventory_slot_answers_are_kept_slots_shared_only_by_offhand_and_ammo() {
         let mut seen = [0; APPEARANCE_SLOTS];
@@ -1991,7 +2025,8 @@ mod tests {
         assert_eq!(fresh, SlotLooks::default());
     }
 
-    /// The off hand (1) and the ranged ammunition (2) share appearance slot 4: clearing either clears it, whichever wrote it.
+    /// The off hand (1) and the ranged ammunition (2) share appearance slot 4: clearing either clears it, whichever
+    /// wrote it.
     #[test]
     fn clear_inventory_slot_offhand_and_ammo_share_slot_four() {
         for (written, cleared) in [(1, 2), (2, 1), (1, 1), (2, 2)] {
@@ -2009,8 +2044,9 @@ mod tests {
         }
     }
 
-    /// 0x00748A14..0x00748A2A: taking off an item with a body tint mask gives back the creature's own tint and mask; one without
-    /// a mask, or no item, leaves what is drawn (the drawn tint being the worn items' over the creature's own).
+    /// 0x00748A14..0x00748A2A: taking off an item with a body tint mask gives back the creature's own tint and mask;
+    /// one without a mask, or no item, leaves what is drawn (the drawn tint being the worn items' over the creature's
+    /// own).
     #[test]
     fn clear_inventory_slot_restores_own_body_tint_for_a_masked_item() {
         let own = (3, 2);
@@ -2042,10 +2078,10 @@ mod tests {
         }
     }
 
-    /// While a figure has an animation scale, each clip it plays shall have its translation keys multiplied by that scale,
-    /// each axis by its own column's value; a clip whose file says to ignore the scale shall play them as they are.
-    /// [ApplyModelScale 0x006A13C0 to SetAnimationScaleVector 0x0054F7C0; CollectActiveClips 0x008149D0: 0x00814AC6;
-    /// SampleVector3Track 0x00811A60: 0x00811AFE-0x00811B10]
+    /// While a figure has an animation scale, each clip it plays shall have its translation keys multiplied by that
+    /// scale, each axis by its own column's value; a clip whose file says to ignore the scale shall play them as they
+    /// are. [ApplyModelScale 0x006A13C0 to SetAnimationScaleVector 0x0054F7C0; CollectActiveClips 0x008149D0:
+    /// 0x00814AC6; SampleVector3Track 0x00811A60: 0x00811AFE-0x00811B10]
     #[test]
     fn a_clips_translation_keys_take_the_figures_scale_unless_the_clip_ignores_it() {
         let row = |c: &str| match c {
@@ -2068,9 +2104,9 @@ mod tests {
         assert_eq!(hero_preset(None, Some(1)), "");
     }
 
-    /// `CAppearance::SaveToStruct` (0x00748E90): the heraldry list is the seven `GetSlotHeraldry` bytes (0x00748FD2), a slot nothing wrote
-    /// holding 0xFF (`LoadFromStruct` 0x0074A890); the gore is `GetCreatureGoreLevel`'s (0x00748F24: 0 with the client's gore option
-    /// off).
+    /// `CAppearance::SaveToStruct` (0x00748E90): the heraldry list is the seven `GetSlotHeraldry` bytes (0x00748FD2), a
+    /// slot nothing wrote holding 0xFF (`LoadFromStruct` 0x0074A890); the gore is `GetCreatureGoreLevel`'s (0x00748F24:
+    /// 0 with the client's gore option off).
     #[test]
     fn appearance_save_to_struct_0x00748e90_writes_the_slots_heraldry_and_the_gore_the_option_allows() {
         let (mut w, area) = crate::test_support::world();
@@ -2104,8 +2140,8 @@ mod tests {
         }
     }
 
-    /// The name `CAppearance::SaveToStruct` (0x00748E90) reads at +0x1C8 is as `SetMorphName` (0x00747BA0) stored it: cut
-    /// before the first '.' where that is past the first character (`JG` at 0x00747BDE), else whole.
+    /// The name `CAppearance::SaveToStruct` (0x00748E90) reads at +0x1C8 is as `SetMorphName` (0x00747BA0) stored it:
+    /// cut before the first '.' where that is past the first character (`JG` at 0x00747BDE), else whole.
     #[test]
     fn appearance_save_to_struct_0x00748e90_the_name_it_writes_is_cut_at_its_first_dot() {
         assert_eq!(set_morph_name("dm_camp_bodahn.mor"), "dm_camp_bodahn");
@@ -2161,8 +2197,9 @@ mod tests {
         assert_eq!(load_slot_tints(5, 0, &file), None);
     }
 
-    /// LoadSlotTints (0x00749BE0) applies the material's tint first and the override's over it, each copying all colours
-    /// (CopyColors 0x007481A0): the override's file wins where it has one, the material's stands where it has none.
+    /// LoadSlotTints (0x00749BE0) applies the material's tint first and the override's over it, each copying all
+    /// colours (CopyColors 0x007481A0): the override's file wins where it has one, the material's stands where it has
+    /// none.
     #[test]
     fn a_tint_override_replaces_the_materials_tint() {
         let file = tint_cells(&[
@@ -2308,7 +2345,8 @@ mod tests {
     }
 
     /// A model of named nodes with their hidden flags, looked up in any letter case as the model's slot 0x70 does: runs
-    /// `update_head_part_visibility` over it and answers each node's flag afterwards, and every name the function asked for.
+    /// `update_head_part_visibility` over it and answers each node's flag afterwards, and every name the function asked
+    /// for.
     fn head_visibility(nodes: &[(&str, bool)], headless: bool) -> (Vec<(String, bool)>, Vec<String>) {
         let mut model: Vec<(String, bool)> = nodes.iter().map(|&(n, h)| (n.to_owned(), h)).collect();
         let mut asked = Vec::new();
@@ -2348,8 +2386,8 @@ mod tests {
         }
     }
 
-    /// 0x006A6C5E, 0x006A6C72, 0x006A6C9A: a part's nodes are its name without the last character with 1, 2, ... after it,
-    /// and the walk stops at the first number the model lacks: FaceM3 after a missing FaceM2 is left as it was.
+    /// 0x006A6C5E, 0x006A6C72, 0x006A6C9A: a part's nodes are its name without the last character with 1, 2, ... after
+    /// it, and the walk stops at the first number the model lacks: FaceM3 after a missing FaceM2 is left as it was.
     #[test]
     fn update_head_part_visibility_0x006a6b90_stops_a_part_at_its_first_missing_node() {
         let (model, asked) = head_visibility(&[("FaceM1", false), ("FaceM3", false)], true);
@@ -2372,7 +2410,8 @@ mod tests {
         assert!(!asked.iter().any(|n| n == "HairM10"));
     }
 
-    /// 0x006A6D22: all six parts are walked in order 0 to 5 (HEAD_PART_NAMES), a part the model lacks not ending the others.
+    /// 0x006A6D22: all six parts are walked in order 0 to 5 (HEAD_PART_NAMES), a part the model lacks not ending the
+    /// others.
     #[test]
     fn update_head_part_visibility_0x006a6b90_walks_every_part_in_order() {
         let (model, asked) = head_visibility(&[("LashesM1", false)], true);
@@ -2387,8 +2426,8 @@ mod tests {
         assert_eq!(firsts, HEAD_PART_NAMES);
     }
 
-    /// 0x006A6D32-0x006A6D56: after the head parts, the helmet is hidden when headless and shown when not; a model without it
-    /// is left as it was.
+    /// 0x006A6D32-0x006A6D56: after the head parts, the helmet is hidden when headless and shown when not; a model
+    /// without it is left as it was.
     #[test]
     fn update_head_part_visibility_0x006a6b90_hides_the_helmet_only_when_headless() {
         let (model, asked) = head_visibility(&[(HELMET_NODE, false)], true);
@@ -2404,8 +2443,8 @@ mod tests {
         assert_eq!(model, [("NeckM1".to_owned(), true)]);
     }
 
-    /// 0x006A6CC8-0x006A6CCD: each node is given the state it should have, so a node already in that state stays as it is
-    /// and a second run changes nothing.
+    /// 0x006A6CC8-0x006A6CCD: each node is given the state it should have, so a node already in that state stays as it
+    /// is and a second run changes nothing.
     #[test]
     fn update_head_part_visibility_0x006a6b90_leaves_a_node_already_right_as_it_is() {
         let nodes = [("FaceM1", true), ("NeckM1", false), (HELMET_NODE, true)];
@@ -2440,8 +2479,8 @@ mod tests {
         (w, c, p)
     }
 
-    /// Runs `on_decapitate_event` over a model of named nodes (looked up in any letter case), answering the event's answer,
-    /// and the model's flags afterwards.
+    /// Runs `on_decapitate_event` over a model of named nodes (looked up in any letter case), answering the event's
+    /// answer, and the model's flags afterwards.
     fn decapitate(w: &mut crate::world::World, c: u32, nodes: &[(&str, bool)]) -> (bool, Vec<(String, bool)>) {
         let mut model: Vec<(String, bool)> = nodes.iter().map(|&(n, h)| (n.to_owned(), h)).collect();
         let answer = on_decapitate_event(w, c, |name, hidden| {
@@ -2476,8 +2515,8 @@ mod tests {
         assert!(hidden(&model, HELMET_NODE));
     }
 
-    /// 0x006AAC26 before 0x006AAC3E: the byte is written before the update reads it, so the byte is already set while the
-    /// nodes are asked for, and a creature not headless before is drawn headless.
+    /// 0x006AAC26 before 0x006AAC3E: the byte is written before the update reads it, so the byte is already set while
+    /// the nodes are asked for, and a creature not headless before is drawn headless.
     #[test]
     fn on_decapitate_event_0x006aac20_sets_the_byte_before_the_update() {
         let (mut w, c, _) = decapitation_world();
@@ -2506,8 +2545,8 @@ mod tests {
         assert!(w.creature_data(c).decapitated);
     }
 
-    /// The event is a creature's (`CCCreature::OnAnimationEvent` 0x006C0BF0's case 0x1C): a placeable is left alone, its
-    /// nodes untouched.
+    /// The event is a creature's (`CCCreature::OnAnimationEvent` 0x006C0BF0's case 0x1C): a placeable is left alone,
+    /// its nodes untouched.
     #[test]
     fn on_decapitate_event_0x006aac20_leaves_what_is_not_a_creature() {
         let (mut w, _, p) = decapitation_world();
@@ -2544,8 +2583,9 @@ mod tests {
         assert_eq!(asked.last().map(String::as_str), Some(HELMET_NODE));
     }
 
-    /// CAppearance::SetSlotFromItem 0x00748DA0 (0x00748E2C) and ClearInventorySlot 0x007489C0 (0x00748A1B): an item with a body tint
-    /// mask gives the appearance its tint and mask, the last such item worn winning; with it taken off the creature's own come back.
+    /// CAppearance::SetSlotFromItem 0x00748DA0 (0x00748E2C) and ClearInventorySlot 0x007489C0 (0x00748A1B): an item
+    /// with a body tint mask gives the appearance its tint and mask, the last such item worn winning; with it taken off
+    /// the creature's own come back.
     #[test]
     fn clear_inventory_slot_body_tint_restore() {
         use crate::animation::character::body_tint_with_items;

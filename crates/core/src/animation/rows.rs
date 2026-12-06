@@ -5,11 +5,12 @@ use crate::world::game::Data;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// The `State` a row has while a creature lies dying, asleep or otherwise down (the tilt's test, 0x006A7598): rows 2, 3, 250,
-/// 254, 268 to 270 and 274 (sleep) of anim_base have it.
+/// The `State` a row has while a creature lies dying, asleep or otherwise down (the tilt's test, 0x006A7598): rows 2,
+/// 3, 250, 254, 268 to 270 and 274 (sleep) of anim_base have it.
 pub const STATE_LYING: i32 = 1;
 
-/// `GdaTables::GetAnimState` (0x005CA710): the row's `State` (column 0xE991BD51), -1 where the row or the cell is missing.
+/// `GdaTables::GetAnimState` (0x005CA710): the row's `State` (column 0xE991BD51), -1 where the row or the cell is
+/// missing.
 pub fn get_anim_state(data: &dyn Data, row: i32) -> i32 {
     data.m2da_int(crate::tables::anim_base::ID, "State", row, "")
         .unwrap_or(-1)
@@ -31,33 +32,34 @@ pub fn get_anim_replacement(data: &dyn Data, row: i32) -> i32 {
 /// at 0x005CB5C2 with the set at 0x00ADEE0C): a space and a tab.
 pub const ANIM_NAME_TRIM: [char; 2] = [' ', '\t'];
 
-/// `GdaTables::GetAnimNameOrEmpty` (0x005CB810, over `GetAnimName` 0x005CB720): the row's `AnimName` (column 0x7A398AF9) as
-/// `LoadAnimNames` (0x005CB4F0) keeps it, trimmed of [`ANIM_NAME_TRIM`] at both ends; empty where the row has none. The name
-/// a `SetCurrentAnimation` (0x00A5FCC0) keeps for the clip, and what a PlayAnimation tests to take a row as valid. The trim
-/// is [`crate::trim`]; a name of only spaces and tabs, where the exe's `substr` throws, is taken as empty.
+/// `GdaTables::GetAnimNameOrEmpty` (0x005CB810, over `GetAnimName` 0x005CB720): the row's `AnimName` (column
+/// 0x7A398AF9) as `LoadAnimNames` (0x005CB4F0) keeps it, trimmed of [`ANIM_NAME_TRIM`] at both ends; empty where the
+/// row has none. The name a `SetCurrentAnimation` (0x00A5FCC0) keeps for the clip, and what a PlayAnimation tests to
+/// take a row as valid. The trim is [`crate::trim`]; a name of only spaces and tabs, where the exe's `substr` throws,
+/// is taken as empty.
 pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
     get_anim_name(data, row).unwrap_or_default()
 }
 
-/// `GdaTables::GetAnimName` (0x005CB720): the row's `AnimName` as `LoadAnimNames` (0x005CB4F0) files it by the row's ID,
-/// trimmed of [`ANIM_NAME_TRIM`] at both ends (0x005CB5C2), with the found flag (0x005CB767) as `Some`. `None` where no
-/// name is filed under the row (0x005CB75B): a row the table lacks, or one whose `AnimName` is empty or only spaces and
-/// tabs. So a found name is never empty.
+/// `GdaTables::GetAnimName` (0x005CB720): the row's `AnimName` as `LoadAnimNames` (0x005CB4F0) files it by the row's
+/// ID, trimmed of [`ANIM_NAME_TRIM`] at both ends (0x005CB5C2), with the found flag (0x005CB767) as `Some`. `None`
+/// where no name is filed under the row (0x005CB75B): a row the table lacks, or one whose `AnimName` is empty or only
+/// spaces and tabs. So a found name is never empty.
 ///
-/// Left: on such a name the exe's trim throws (`ECString::Trim` 0x004C3310, its `substr` past the text's end) before the
-/// row is filed (0x005CB5DA) and before the loaded flag is set (0x005CB655), so every ask would throw again: no shipped
-/// Animations row has one, and here the row is only not found. The load on first ask (0x005CB731) with its empty answer
-/// where the table is missing (0x005CB73A), and the null rules (0x005CB741): the cell is read through [`Data`] each
-/// time, and the install always has the table.
+/// Left: on such a name the exe's trim throws (`ECString::Trim` 0x004C3310, its `substr` past the text's end) before
+/// the row is filed (0x005CB5DA) and before the loaded flag is set (0x005CB655), so every ask would throw again: no
+/// shipped Animations row has one, and here the row is only not found. The load on first ask (0x005CB731) with its
+/// empty answer where the table is missing (0x005CB73A), and the null rules (0x005CB741): the cell is read through
+/// [`Data`] each time, and the install always has the table.
 pub fn get_anim_name(data: &dyn Data, row: i32) -> Option<String> {
     let name = data.m2da_string(crate::tables::anim_base::ID, "AnimName", row, "")?;
     crate::trim(&name, &ANIM_NAME_TRIM).map(str::to_owned)
 }
 
 /// `GdaTables::LoadAnimNames` (0x005CB4F0), the name side: each row's `AnimName` trimmed of [`ANIM_NAME_TRIM`] at both
-/// ends (0x005CB5FA) and lowercased A to Z (`String::ToLowerAscii` 0x004C3970, at 0x005CB60E), filed to the row's ID; the
-/// first row of a name keeps it (`StringMap::Insert` 0x005CB460 leaves an existing key). `rows` are the table's rows in
-/// order, each with its ID and its `AnimName` where it has one.
+/// ends (0x005CB5FA) and lowercased A to Z (`String::ToLowerAscii` 0x004C3970, at 0x005CB60E), filed to the row's ID;
+/// the first row of a name keeps it (`StringMap::Insert` 0x005CB460 leaves an existing key). `rows` are the table's
+/// rows in order, each with its ID and its `AnimName` where it has one.
 pub fn load_anim_names(rows: impl IntoIterator<Item = (i32, Option<String>)>) -> HashMap<String, i32> {
     let mut names = HashMap::new();
     for (id, name) in rows {
@@ -70,10 +72,11 @@ pub fn load_anim_names(rows: impl IntoIterator<Item = (i32, Option<String>)>) ->
     names
 }
 
-/// `GdaTables::GetAnimId` (0x005CB780): the Animations row of an animation's name, 0 for none. The names are loaded once
-/// ([`load_anim_names`] over the rows `load` reads); where `load` cannot read the table the answer is 0 and the load is
-/// tried again on the next ask (0x005CB7B6, the loaded flag 0x00C32700 left clear). The name asked is lowercased A to Z,
-/// not trimmed (0x005CB7D2), and a name not kept answers the map's default 0 (`StringMap::FindOrDefault` 0x00680000).
+/// `GdaTables::GetAnimId` (0x005CB780): the Animations row of an animation's name, 0 for none. The names are loaded
+/// once ([`load_anim_names`] over the rows `load` reads); where `load` cannot read the table the answer is 0 and the
+/// load is tried again on the next ask (0x005CB7B6, the loaded flag 0x00C32700 left clear). The name asked is
+/// lowercased A to Z, not trimmed (0x005CB7D2), and a name not kept answers the map's default 0
+/// (`StringMap::FindOrDefault` 0x00680000).
 pub fn get_anim_id<R: IntoIterator<Item = (i32, Option<String>)>>(
     names: &OnceLock<HashMap<String, i32>>,
     load: impl FnOnce() -> Option<R>,
@@ -90,25 +93,28 @@ pub fn get_anim_id<R: IntoIterator<Item = (i32, Option<String>)>>(
     names.get(&name.to_ascii_lowercase()).copied().unwrap_or(0)
 }
 
-/// `AnimationEvent::GetAnimationId` (0x00694C40): the row an animation event of the clip played for `row` names: `GetAnimId`
-/// (0x005CB780, `anim_id`: [`get_anim_id`] over the table's names) of the event's clip name (+0x18), which is the name the play
-/// kept for its clip ([`name_or_empty`], `SetCurrentAnimation` 0x00A5FCC0). So the answer is the first row filed under that
-/// name, not the row played where a later row shares an earlier one's name, and 0 for a row with no name.
+/// `AnimationEvent::GetAnimationId` (0x00694C40): the row an animation event of the clip played for `row` names:
+/// `GetAnimId` (0x005CB780, `anim_id`: [`get_anim_id`] over the table's names) of the event's clip name (+0x18), which
+/// is the name the play kept for its clip ([`name_or_empty`], `SetCurrentAnimation` 0x00A5FCC0). So the answer is the
+/// first row filed under that name, not the row played where a later row shares an earlier one's name, and 0 for a row
+/// with no name.
 ///
-/// Left: of its callers only `OnAnimEventAnimationDone` (0x00696C50) is handed this id. The two `FadeOutFinishedAnimation`
-/// (0x00694E90, 0x006AA8F0) and `OnAnimEventBlendStart` (0x00696BD0) use it only to find the clip again by its name
-/// (`SetWeightById` 0x00A5C840, `StopAnimationById` 0x00A5D2E0), which the first row of a name shares: the host holds that
-/// clip by its node. `RaiseAbilityImpact` (0x006AF430) tests it against the current animation, which its own port
-/// (`animation_impact`, combat/ability.rs) leaves to the host raising only the shown clip's events.
+/// Left: of its callers only `OnAnimEventAnimationDone` (0x00696C50) is handed this id. The two
+/// `FadeOutFinishedAnimation` (0x00694E90, 0x006AA8F0) and `OnAnimEventBlendStart` (0x00696BD0) use it only to find the
+/// clip again by its name (`SetWeightById` 0x00A5C840, `StopAnimationById` 0x00A5D2E0), which the first row of a name
+/// shares: the host holds that clip by its node. `RaiseAbilityImpact` (0x006AF430) tests it against the current
+/// animation, which its own port (`animation_impact`, combat/ability.rs) leaves to the host raising only the shown
+/// clip's events.
 pub fn get_animation_id(data: &dyn Data, row: i32, anim_id: impl FnOnce(&str) -> i32) -> i32 {
     anim_id(&name_or_empty(data, row))
 }
 
-/// The row `CCObject::Play` (0x0069B3D0) shows for a row asked: the row itself where the creature has it (`HasAnimation`
-/// 0x00694E70), else, for a creature, its `Replacement` taken once (the row masked to 16 bits first) where the creature has
-/// that; nothing otherwise. The replacement's own replacement is not followed. `is_creature` is the object's vtable +0x10, called
-/// at 0x0069B52A: `Stub::ReturnThis` (0x0079AF30) on `CCCreature`, `Stub::ReturnZero` (0x004137B0) on `CCObject`,
-/// `CCPlaceable`, `CCItem`, `CCArea`, `CCTrigger` and `CProjectile`, so it reads "as a creature" (DAOLib dev/ANIMATION.md).
+/// The row `CCObject::Play` (0x0069B3D0) shows for a row asked: the row itself where the creature has it
+/// (`HasAnimation` 0x00694E70), else, for a creature, its `Replacement` taken once (the row masked to 16 bits first)
+/// where the creature has that; nothing otherwise. The replacement's own replacement is not followed. `is_creature` is
+/// the object's vtable +0x10, called at 0x0069B52A: `Stub::ReturnThis` (0x0079AF30) on `CCCreature`, `Stub::ReturnZero`
+/// (0x004137B0) on `CCObject`, `CCPlaceable`, `CCItem`, `CCArea`, `CCTrigger` and `CProjectile`, so it reads "as a
+/// creature" (DAOLib dev/ANIMATION.md).
 pub fn play_target(data: &dyn Data, row: i32, is_creature: bool, has: impl Fn(i32) -> bool) -> Option<i32> {
     if has(row) {
         return Some(row);
@@ -192,8 +198,9 @@ die
         assert_eq!(name_or_empty(&ROWS, 250), "die");
     }
 
-    /// The null stub 0x004137B0 at vtable +0x10 answers "not a creature" for any non-creature object, whatever row it is asked:
-    /// `CCObject::Play` (0x0069B3D0) then never reads the row's Replacement nor asks whether the object has it.
+    /// The null stub 0x004137B0 at vtable +0x10 answers "not a creature" for any non-creature object, whatever row it
+    /// is asked: `CCObject::Play` (0x0069B3D0) then never reads the row's Replacement nor asks whether the object has
+    /// it.
     #[test]
     fn a_non_creature_never_asks_for_a_replacement() {
         let asked = std::cell::RefCell::new(Vec::new());
@@ -206,7 +213,8 @@ die
             assert_eq!(play_target(&ROWS, row, false, has), None);
             assert_eq!(*asked.borrow(), [row], "only the row itself is asked");
         }
-        // A creature (Stub::ReturnThis 0x0079AF30) lacking the same row does take its replacement, the row masked to 16 bits.
+        // A creature (Stub::ReturnThis 0x0079AF30) lacking the same row does take its replacement, the row masked to 16
+        // bits.
         assert_eq!(play_target(&ROWS, 100, true, |r| r == 110), Some(110));
         assert_eq!(play_target(&ROWS, 0x1_0064, true, |r| r == 110), Some(110));
     }
@@ -237,8 +245,8 @@ die
     }
 
     /// `AnimBase::IsAnimationLooping` (0x00A5E966) with a model: an unfound row does not loop, though its Type has
-    /// [`crate::animation::ANIM_TYPE_LOOPS`] or its node loops, a row with an empty or blank name among them; a found row
-    /// goes on to the node (0x00A5E998), then the Type bit (0x00A5E9AA).
+    /// [`crate::animation::ANIM_TYPE_LOOPS`] or its node loops, a row with an empty or blank name among them; a found
+    /// row goes on to the node (0x00A5E998), then the Type bit (0x00A5E9AA).
     #[test]
     fn get_anim_name_0x005cb720_its_found_flag_decides_is_animation_looping() {
         use crate::animation::is_animation_looping;
@@ -302,7 +310,8 @@ die
         rows.iter().map(|(id, n)| (*id, n.map(str::to_owned))).collect()
     }
 
-    /// GetAnimId (0x005CB780) answers the ID of the row whose AnimName is the name asked, not the row's place in the table.
+    /// GetAnimId (0x005CB780) answers the ID of the row whose AnimName is the name asked, not the row's place in the
+    /// table.
     #[test]
     fn a_name_answers_its_rows_id() {
         let names = OnceLock::new();
@@ -344,8 +353,8 @@ die
         assert_eq!(get_anim_id(&names, rows, "die"), 5);
     }
 
-    /// Two rows of one name once trimmed and lowercased: the first loaded keeps it (StringMap::Insert 0x005CB460 leaves an
-    /// existing key).
+    /// Two rows of one name once trimmed and lowercased: the first loaded keeps it (StringMap::Insert 0x005CB460 leaves
+    /// an existing key).
     #[test]
     fn the_first_row_of_a_name_keeps_it() {
         let names = OnceLock::new();
@@ -359,8 +368,8 @@ die
         assert_eq!(get_anim_id(&names, rows, "pause"), 20);
     }
 
-    /// A name no row holds, the empty name too, answers the map's default 0 (FindOrDefault 0x00680000); so does a row with
-    /// no AnimName, which is never filed.
+    /// A name no row holds, the empty name too, answers the map's default 0 (FindOrDefault 0x00680000); so does a row
+    /// with no AnimName, which is never filed.
     #[test]
     fn a_name_no_row_holds_answers_zero() {
         let names = OnceLock::new();
@@ -369,8 +378,8 @@ die
         assert_eq!(get_anim_id(&names, rows, ""), 0);
     }
 
-    /// A table that cannot be read answers 0 and leaves the names unloaded (0x005CB7B6), so the next ask loads again; once
-    /// loaded they are never read again (0x005CB7A4).
+    /// A table that cannot be read answers 0 and leaves the names unloaded (0x005CB7B6), so the next ask loads again;
+    /// once loaded they are never read again (0x005CB7A4).
     #[test]
     fn a_failed_load_answers_zero_and_is_tried_again() {
         let names = OnceLock::new();
@@ -394,8 +403,8 @@ die
         assert_eq!(loads.get(), 2);
     }
 
-    /// An Animations table of its own for GetAnimationId: rows 10 and 20 share a name once trimmed and lowercased, row 30
-    /// has its own and row 40 none.
+    /// An Animations table of its own for GetAnimationId: rows 10 and 20 share a name once trimmed and lowercased, row
+    /// 30 has its own and row 40 none.
     const SHARED: crate::test_support::Tables = crate::test_support::Tables {
         strings: &[
             (crate::tables::anim_base::ID, "AnimName", 10, "Pause"),
@@ -405,7 +414,8 @@ die
         ..crate::test_support::Tables::NONE
     };
 
-    /// The event's id as GetAnimationId (0x00694C40) makes it for the clip played for `row`: GetAnimId over [`SHARED`]'s rows.
+    /// The event's id as GetAnimationId (0x00694C40) makes it for the clip played for `row`: GetAnimId over
+    /// [`SHARED`]'s rows.
     fn event_id(row: i32) -> i32 {
         let names = OnceLock::new();
         let load =
@@ -425,9 +435,9 @@ die
         }
     }
 
-    /// OnAnimEventAnimationDone 0x00696C50 compares the event's id with the row played (+0x13C, 0x00696CB2): the end of a
-    /// row whose name an earlier row holds is not the current animation's, handled with nothing done; a row of its own name
-    /// plays its next.
+    /// OnAnimEventAnimationDone 0x00696C50 compares the event's id with the row played (+0x13C, 0x00696CB2): the end of
+    /// a row whose name an earlier row holds is not the current animation's, handled with nothing done; a row of its
+    /// own name plays its next.
     #[test]
     fn get_animation_id_0x00694c40_done_of_a_shared_name_row_does_nothing() {
         use crate::animation::clip_end::{AnimationDone, EndedClip, clip_done};
@@ -446,8 +456,8 @@ die
         assert_eq!(done(&mut w, 30), AnimationDone::PlayNext);
     }
 
-    /// GetAnimId and GetAnimNameOrEmpty (0x005CB810) keep the same trim: a padded row's name, as GetAnimNameOrEmpty answers
-    /// it, finds that row back.
+    /// GetAnimId and GetAnimNameOrEmpty (0x005CB810) keep the same trim: a padded row's name, as GetAnimNameOrEmpty
+    /// answers it, finds that row back.
     #[test]
     fn a_rows_trimmed_name_finds_the_row_back() {
         let names = OnceLock::new();

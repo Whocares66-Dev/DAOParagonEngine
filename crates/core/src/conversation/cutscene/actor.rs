@@ -75,9 +75,9 @@ pub const BEFORE_FIRST: i32 = -1;
 /// The `to` the last is left to (`Advance` 0x007DA1E0, `PUSH 0x7fffffff` at 0x007DA4D4: the largest int).
 pub const AFTER_LAST: i32 = i32::MAX;
 
-/// Which crossings `UpdateBetweenCategories` makes between one action's category and the next's: (the gads' at 20, the offset's at
-/// 50). `Advance` (0x007DA1E0) calls it before each action of the actor's list in the file's order, live or not, and once after
-/// the last, so an unsorted list crosses more than once or not at all.
+/// Which crossings `UpdateBetweenCategories` makes between one action's category and the next's: (the gads' at 20, the
+/// offset's at 50). `Advance` (0x007DA1E0) calls it before each action of the actor's list in the file's order, live or
+/// not, and once after the last, so an unsorted list crosses more than once or not at all.
 pub fn crossings(from: i32, to: i32) -> (bool, bool) {
     (
         from <= CROSS_GAD_CATEGORY && to > CROSS_GAD_CATEGORY,

@@ -3,19 +3,21 @@
 //! - **The state** is a `Math::SineFade` (`CClientExoApp` +0x2BC: from, to, duration, current, elapsed, progress) and a
 //!   list of creature ids that hold the scale (+0x2DC). At first it is 1.0 to 1.0, no duration, current 1.0.
 //! - **Holding** (`AcquireTimeScale` 0x00745DF0, from `DeathblowStart` 0x0074641C): the creature's id is pushed;
-//!   `ReleaseTimeScale` (0x005D8240, from `DeathblowEnd` 0x007473DE) removes it and, once the list is empty, sets 1.0 at once.
-//! - **Setting** (`SetTimeScale` 0x005D81C0): a call that names a creature that doesn't hold the scale is dropped (-1 names
-//!   none and always goes through). Else from = the current value, to = the scale, the duration the ramp, the elapsed time
-//!   0; with no ramp the current value is the scale at once, with one it stays and the frame's advance moves it.
-//!   `ResetTimeScale` (0x005D8E50) empties the holder list (the vector clear 0x005198D0 on +0x2DC), then is
+//!   `ReleaseTimeScale` (0x005D8240, from `DeathblowEnd` 0x007473DE) removes it and, once the list is empty, sets 1.0
+//!   at once.
+//! - **Setting** (`SetTimeScale` 0x005D81C0): a call that names a creature that doesn't hold the scale is dropped (-1
+//!   names none and always goes through). Else from = the current value, to = the scale, the duration the ramp, the
+//!   elapsed time 0; with no ramp the current value is the scale at once, with one it stays and the frame's advance
+//!   moves it. `ResetTimeScale` (0x005D8E50) empties the holder list (the vector clear 0x005198D0 on +0x2DC), then is
 //!   `SetTimeScale(1.0, 0, -1)`.
-//! - **The event** (`CCObject::OnAnimEventGameSpeed` 0x00696D20, animation event 33 `GameSpeed`): the event's text read as
-//!   a float, and where it is above 0 a `SetTimeScale(value, 0.1 s, the creature)` (the ramp is the float at 0x00C02088).
-//! - **The frame** (`CClientExoApp::FrameUpdate` 0x005D7560): the fade advances by the frame's seconds (0 where the world
-//!   timer's speed is 0: a pause), and a current value of 0 or more is the world timer's scale (+0x54) and the animation
-//!   manager's (slot 0x18). [`TimeScale::advance`] and [`TimeScale::current`] are those.
-//! - **The fade** (`Math::SineFade::Advance` 0x005CC4D0): only while the duration is above 0 and the elapsed time under it;
-//!   the elapsed time clamped to the duration, the progress its fraction, the value `SineEase` (0x005CBC90) of it:
+//! - **The event** (`CCObject::OnAnimEventGameSpeed` 0x00696D20, animation event 33 `GameSpeed`): the event's text read
+//!   as a float, and where it is above 0 a `SetTimeScale(value, 0.1 s, the creature)` (the ramp is the float at
+//!   0x00C02088).
+//! - **The frame** (`CClientExoApp::FrameUpdate` 0x005D7560): the fade advances by the frame's seconds (0 where the
+//!   world timer's speed is 0: a pause), and a current value of 0 or more is the world timer's scale (+0x54) and the
+//!   animation manager's (slot 0x18). [`TimeScale::advance`] and [`TimeScale::current`] are those.
+//! - **The fade** (`Math::SineFade::Advance` 0x005CC4D0): only while the duration is above 0 and the elapsed time under
+//!   it; the elapsed time clamped to the duration, the progress its fraction, the value `SineEase` (0x005CBC90) of it:
 //!   `from + (to - from) * (sin(pi t - pi / 2) + 1) / 2`.
 
 /// The ramp the game speed event asks for (0x00C02088), seconds.
@@ -56,8 +58,8 @@ impl TimeScale {
         self.holders.push(creature);
     }
 
-    /// A creature lets go (`ReleaseTimeScale` 0x005D8240): every entry of it taken off (`Core::VectorRemoveValue` 0x004E9640,
-    /// `std::remove` and erase), and the scale 1.0 again once nobody holds it.
+    /// A creature lets go (`ReleaseTimeScale` 0x005D8240): every entry of it taken off (`Core::VectorRemoveValue`
+    /// 0x004E9640, `std::remove` and erase), and the scale 1.0 again once nobody holds it.
     pub fn release(&mut self, creature: u32) {
         if !self.holders.contains(&creature) {
             return;
@@ -68,8 +70,9 @@ impl TimeScale {
         }
     }
 
-    /// `CClientExoApp::ResetTimeScale` (0x005D8E50), from the game's load (`GameModeLoading::UpdateGameLoad` 0x006C76F0):
-    /// every hold let go (the vector clear 0x005198D0 on +0x2DC, at 0x005D8E5B), then the scale 1.0 at once.
+    /// `CClientExoApp::ResetTimeScale` (0x005D8E50), from the game's load (`GameModeLoading::UpdateGameLoad`
+    /// 0x006C76F0): every hold let go (the vector clear 0x005198D0 on +0x2DC, at 0x005D8E5B), then the scale 1.0 at
+    /// once.
     pub fn reset_time_scale(&mut self) {
         self.holders.clear();
         self.set_time_scale(1.0, 0.0, None);
@@ -97,7 +100,8 @@ impl TimeScale {
         }
     }
 
-    /// The fade a frame on (`SineFade::Advance` 0x005CC4D0): `dt` is the frame's seconds, 0 while the world timer is stopped.
+    /// The fade a frame on (`SineFade::Advance` 0x005CC4D0): `dt` is the frame's seconds, 0 while the world timer is
+    /// stopped.
     pub fn advance(&mut self, dt: f32) {
         if self.duration <= 0.0 || self.elapsed >= self.duration {
             return;
@@ -108,17 +112,17 @@ impl TimeScale {
     }
 }
 
-/// The longest step the animation clock takes: the double at 0x00AE7D70 (0.1) that `AnimationManager::Update` (0x0080E280)
-/// caps `now - last` with. The world timer caps its own frame with the same constant (`WorldTimer::Update` 0x00A358F0, over it
-/// 0x00AE7BD8, 0.1 as a float), so both clocks stand at 0.1 s a frame.
+/// The longest step the animation clock takes: the double at 0x00AE7D70 (0.1) that `AnimationManager::Update`
+/// (0x0080E280) caps `now - last` with. The world timer caps its own frame with the same constant (`WorldTimer::Update`
+/// 0x00A358F0, over it 0x00AE7BD8, 0.1 as a float), so both clocks stand at 0.1 s a frame.
 pub const ANIMATION_STEP_MAX: f32 = 0.1;
 
-/// The animation manager's pause byte (`AnimationManager` +0x94, written by `SetPaused` 0x00810300, its vftable slot 0x14:
-/// `MOV byte ptr [ECX + 0x94], AL`), which `Update` (0x0080E280) tests. It is not the game's pause itself but the last value
-/// handed to it: `CClientExoApp::SetWorldClocksStopped` (0x005D5540) hands it the clocks' new state only when that state changes
-/// (its test of the app's +0x100 byte at the head), and character creation's enter unpauses it with the game paused
-/// (`GameModeCharGen::Enter` 0x00719540, the CALL through slot 0x14 at 0x0071966D), so the creation's figure moves while the
-/// world stands, until the clocks next change.
+/// The animation manager's pause byte (`AnimationManager` +0x94, written by `SetPaused` 0x00810300, its vftable slot
+/// 0x14: `MOV byte ptr [ECX + 0x94], AL`), which `Update` (0x0080E280) tests. It is not the game's pause itself but the
+/// last value handed to it: `CClientExoApp::SetWorldClocksStopped` (0x005D5540) hands it the clocks' new state only
+/// when that state changes (its test of the app's +0x100 byte at the head), and character creation's enter unpauses it
+/// with the game paused (`GameModeCharGen::Enter` 0x00719540, the CALL through slot 0x14 at 0x0071966D), so the
+/// creation's figure moves while the world stands, until the clocks next change.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AnimationPause {
     /// The world clocks' state as `SetWorldClocksStopped` last set it (the app's +0x100).
@@ -128,9 +132,9 @@ pub struct AnimationPause {
 }
 
 impl AnimationPause {
-    /// `CClientExoApp::SetWorldClocksStopped` (0x005D5540) as it reaches the manager: a change of the clocks' state is handed
-    /// on (`SetPaused(stopped)` through slot 0x14); the same state again does nothing, the manager's byte left as it is.
-    /// Answers whether the state changed, for the rest of the function (`World::set_world_clocks_stopped`).
+    /// `CClientExoApp::SetWorldClocksStopped` (0x005D5540) as it reaches the manager: a change of the clocks' state is
+    /// handed on (`SetPaused(stopped)` through slot 0x14); the same state again does nothing, the manager's byte left
+    /// as it is. Answers whether the state changed, for the rest of the function (`World::set_world_clocks_stopped`).
     pub fn clocks_stopped(&mut self, stopped: bool) -> bool {
         if self.clocks_stopped == stopped {
             return false;
@@ -156,11 +160,12 @@ impl AnimationPause {
     }
 }
 
-/// The animation clock's step for a frame (`AnimationManager::Update` 0x0080E280, called by `EclipseGame::FrameStep` 0x004025C0
-/// after `CClientExoApp::FrameUpdate` has set the manager's scale, `SetTimeScale` slot 0x18, from the fade's current value in
-/// the same frame): the real seconds since the last frame, capped at [`ANIMATION_STEP_MAX`], times the scale just set; the
-/// frame delta is 0 while the manager is paused (its byte set, [`AnimationPause::paused`], which leaves 0x68 at 0). The world
-/// timer takes the speed `FrameUpdate` stores (+0x54) only at its next `Advance`, a frame later.
+/// The animation clock's step for a frame (`AnimationManager::Update` 0x0080E280, called by `EclipseGame::FrameStep`
+/// 0x004025C0 after `CClientExoApp::FrameUpdate` has set the manager's scale, `SetTimeScale` slot 0x18, from the fade's
+/// current value in the same frame): the real seconds since the last frame, capped at [`ANIMATION_STEP_MAX`], times the
+/// scale just set; the frame delta is 0 while the manager is paused (its byte set, [`AnimationPause::paused`], which
+/// leaves 0x68 at 0). The world timer takes the speed `FrameUpdate` stores (+0x54) only at its next `Advance`, a frame
+/// later.
 pub fn animation_step(real: f32, scale: f32, paused: bool) -> f32 {
     if paused {
         0.0
@@ -176,8 +181,8 @@ mod tests {
     /// `AnimationManager::Update` 0x0080E280's step, a row each (real, scale, paused, step):
     /// - 0x0080E28F-0x0080E29C: a real step under 0.1 s is kept whole (JZ when 0.1 is above it), then multiplied by the
     ///   scale (0x0080E2A5 FMUL [ECX+0x98]).
-    /// - 0x0080E298 FSTP ST1 keeps the 0.1 at 0x00AE7D70 when it is not above the delta: a long frame, or one of exactly
-    ///   0.1 s, steps 0.1 x scale.
+    /// - 0x0080E298 FSTP ST1 keeps the 0.1 at 0x00AE7D70 when it is not above the delta: a long frame, or one of
+    ///   exactly 0.1 s, steps 0.1 x scale.
     /// - The cap is taken before the scale (FCOM at 0x0080E28F, FMUL at 0x0080E2A5): a long frame at a scale above 1
     ///   steps more than 0.1 s.
     /// - 0x0080E2B9-0x0080E2BF: with the pause byte (+0x94) set, the game delta (+0x88) is 0, whatever the frame and
@@ -248,8 +253,8 @@ mod tests {
     }
 
     /// The store is unconditional (no test before 0x00810304): each call leaves its own value, whatever the byte held,
-    /// and it does not touch the clocks' state, so `SetWorldClocksStopped` (0x005D5540) with an unchanged state leaves the
-    /// byte as `SetPaused` set it, while a change is still handed on.
+    /// and it does not touch the clocks' state, so `SetWorldClocksStopped` (0x005D5540) with an unchanged state leaves
+    /// the byte as `SetPaused` set it, while a change is still handed on.
     #[test]
     fn set_paused_overwrites_the_byte_and_leaves_the_clocks_state() {
         let mut pause = AnimationPause::default();
@@ -333,7 +338,8 @@ mod tests {
     /// - It scans the whole list and answers false for a creature not in it: its call is dropped.
     /// - It compares whole 32-bit values (`CMP dword ptr [ESI],ECX`): 0 and 0xFFFFFFFF match only themselves, and a
     ///   creature held twice is found.
-    /// - 0x00745DF0 pushes the creature's id (0x00745DFB): from then its calls go through, and an earlier holder's still do.
+    /// - 0x00745DF0 pushes the creature's id (0x00745DFB): from then its calls go through, and an earlier holder's
+    ///   still do.
     #[test]
     fn set_time_scale_0x005d81c0_takes_only_a_holders_call() {
         let exact: &[u32] = &[0, 0xFFFF_FFFF, 9, 9];
@@ -388,8 +394,8 @@ mod tests {
     /// A ramp under way runs on to its scale where nothing resets it: 0x005D8240 with another holder left (`005d8268
     /// CALL 0x0086bee0 / TEST AL,AL / JZ 0x005d8288`) does not reset; 0x00745DF0 only pushes, so taking hold leaves the
     /// scale as it is; and 0x005D81DC JZ 0x005D8235 returns before any write for a call from a creature that holds
-    /// nothing, so the ramp is neither restarted nor redirected. The ramp eases between the scales and ends on the asked
-    /// one, never past it.
+    /// nothing, so the ramp is neither restarted nor redirected. The ramp eases between the scales and ends on the
+    /// asked one, never past it.
     #[test]
     fn a_ramp_runs_on_through_a_release_with_holders_left_a_new_hold_and_a_dropped_call() {
         let mut s = TimeScale::default();
@@ -466,8 +472,8 @@ mod tests {
         assert_eq!(s.current(), 1.0);
     }
 
-    /// 0x005D8206-0x005D820D jumps to 0x005D8228 for a ramp of 0 or less: the scale is the current value at once, and the
-    /// frame's advance (duration not above 0, 0x005CC4DD) leaves it there.
+    /// 0x005D8206-0x005D820D jumps to 0x005D8228 for a ramp of 0 or less: the scale is the current value at once, and
+    /// the frame's advance (duration not above 0, 0x005CC4DD) leaves it there.
     #[test]
     fn no_ramp_or_a_negative_one_sets_the_scale_at_once() {
         let mut s = TimeScale::default();
@@ -479,8 +485,8 @@ mod tests {
         }
     }
 
-    /// 0x005D820F-0x005D821E: with a ramp above 0 the current value stays as it was until the frame advances it, and then
-    /// it eases from that value (from = +0x2C8 at 0x005D81DE) to the scale over the ramp.
+    /// 0x005D820F-0x005D821E: with a ramp above 0 the current value stays as it was until the frame advances it, and
+    /// then it eases from that value (from = +0x2C8 at 0x005D81DE) to the scale over the ramp.
     #[test]
     fn a_positive_ramp_leaves_the_scale_until_the_frame_moves_it() {
         let mut s = TimeScale::default();
@@ -495,8 +501,8 @@ mod tests {
         assert!(near(&s, 1.5));
     }
 
-    /// A call mid-ramp restarts the fade (elapsed 0 at 0x005D8200) from where the scale stands now (0x005D81DE-0x005D81E4),
-    /// not from the earlier ramp's start or end, over the new ramp.
+    /// A call mid-ramp restarts the fade (elapsed 0 at 0x005D8200) from where the scale stands now
+    /// (0x005D81DE-0x005D81E4), not from the earlier ramp's start or end, over the new ramp.
     #[test]
     fn a_call_mid_ramp_eases_on_from_where_the_scale_stands() {
         let mut s = TimeScale::default();

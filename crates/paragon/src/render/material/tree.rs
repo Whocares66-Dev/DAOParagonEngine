@@ -25,7 +25,8 @@ pub struct DaoTreeParams {
     pub billboard_size: Vec4,
     /// The billboards' lighting scalars (spt_billboards0.psh's v6.x and v6.y; tools/spt_bake)
     pub billboard_light: Vec4,
-    /// g_vLeafAngleScalars (spt_leafcards.vsh c59): x the leaf rock, y the leaf rustle scalar (SLeaf token 21000, 21001).
+    /// g_vLeafAngleScalars (spt_leafcards.vsh c59): x the leaf rock, y the leaf rustle scalar (SLeaf token 21000,
+    /// 21001).
     pub leaf_scalars: Vec4,
     /// Each image's corners in the billboard atlas (g_v360TexCoords): right top and left top,
     /// then left bottom and right bottom, (u, v) each; [`BILLBOARD_IMAGES`] at most.

@@ -2,8 +2,9 @@
 
 use crate::conversation::cutscene::actor_realign::Realign;
 
-/// How an animation action the follower animation hack strips is decided (`ApplyFollowerAniHack` 0x007E33C0): the actor has
-/// a pose (+0x450), `CutsceneActorPoseHumanoid` (+0x451) and an appearance (+0x3E0) whose `PlayHumanoidAnimations` is clear.
+/// How an animation action the follower-animation pass strips is decided (`ApplyFollowerAniHack` 0x007E33C0): the actor
+/// has a pose (+0x450), `CutsceneActorPoseHumanoid` (+0x451) and an appearance (+0x3E0) whose `PlayHumanoidAnimations`
+/// is clear.
 pub fn strips_with_no_entry(has_pose: bool, pose_humanoid: bool, plays_humanoid: Option<bool>) -> bool {
     has_pose && pose_humanoid && plays_humanoid == Some(false)
 }
@@ -12,7 +13,8 @@ pub fn strips_with_no_entry(has_pose: bool, pose_humanoid: bool, plays_humanoid:
 /// `ApplyFollowerAniHack` (0x007E3621) assigns to the loop's name (+0x478).
 pub const FOLLOWER_ANI_HACK_DEFAULT_IDLE: &str = "pause";
 
-/// What `ApplyFollowerAniHack` does to an actor it strips: which of its actions it takes off the list, and the loop it plays.
+/// What `ApplyFollowerAniHack` does to an actor it strips: which of its actions it takes off the list, and the loop it
+/// plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FollowerAniHack {
     /// For each action in the list's order, whether it is taken off (`RemoveAt` 0x004A62E0 at 0x007E35E6).
@@ -21,12 +23,13 @@ pub struct FollowerAniHack {
     pub idle: String,
 }
 
-/// `EC::Cutscene::Actor::ApplyFollowerAniHack` (0x007E33C0), at the end of `Actor::Bind`: an actor whose creature has an entry
-/// in table 289 (`entry`, `FindFollowerAniHackEntry` 0x007E2210), or that [`strips_with_no_entry`] (0x007E340E-0x007E3456),
-/// is stripped; else nothing changes (None). A stripped actor loses each animation action (type 4, 0x007E34B6) its entry
-/// does not keep ([`AniHack::keeps`], 0x007E34F3-0x007E35A3), every one where it has no entry, and plays the entry's idle,
-/// or `pause` with none (0x007E361D-0x007E3647); its pose timer is [`PoseTimer::strip`]ped. `animation_clips` gives each
-/// action in the list's order: its clip file for an animation action, None for any other.
+/// `EC::Cutscene::Actor::ApplyFollowerAniHack` (0x007E33C0), at the end of `Actor::Bind`: an actor whose creature has
+/// an entry in table 289 (`entry`, `FindFollowerAniHackEntry` 0x007E2210), or that [`strips_with_no_entry`]
+/// (0x007E340E-0x007E3456), is stripped; else nothing changes (None). A stripped actor loses each animation action
+/// (type 4, 0x007E34B6) its entry does not keep ([`AniHack::keeps`], 0x007E34F3-0x007E35A3), every one where it has no
+/// entry, and plays the entry's idle, or `pause` with none (0x007E361D-0x007E3647); its pose timer is
+/// [`PoseTimer::strip`]ped. `animation_clips` gives each action in the list's order: its clip file for an animation
+/// action, None for any other.
 pub fn apply_follower_ani_hack(
     entry: Option<&AniHack>,
     has_pose: bool,
@@ -47,9 +50,10 @@ pub fn apply_follower_ani_hack(
     Some(FollowerAniHack { removed, idle })
 }
 
-/// What `UpdatePoseTransition` (0x007CE490) reads and writes of a conversation participant's record: its +8, the pose its last
-/// cut actor had (-1 for none), and its +0xC, the time that actor's pose loop last played at. `AddParticipant` (0x007F19E0),
-/// `BindParticipant` (0x007F1E90, on a first bind) and `ReleaseParticipant` (0x007F0790) each make them -1 and 0.
+/// What `UpdatePoseTransition` (0x007CE490) reads and writes of a conversation participant's record: its +8, the pose
+/// its last cut actor had (-1 for none), and its +0xC, the time that actor's pose loop last played at. `AddParticipant`
+/// (0x007F19E0), `BindParticipant` (0x007F1E90, on a first bind) and `ReleaseParticipant` (0x007F0790) each make them
+/// -1 and 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PoseRecord {
     pub pose: i32,
@@ -66,9 +70,10 @@ impl Default for PoseRecord {
 /// (0x007E368A), whatever the file's `CutsceneActorPoseSpeed`.
 const HACKED_POSE_RATE: f32 = 1.0;
 
-/// An actor's pose machinery (`EC::Cutscene::Actor` +0x450 to +0x4D8): the pose it holds, the one before, and the timing of the
-/// three clips `UpdateFollowerAniHack` (0x007D6140) plays: the entering clip `pose_<previous>` (+0x494), the transition clip
-/// `transition_<previous>_<pose>` (+0x4B0) and the pose loop `pose_<pose>` (+0x478), or a stripped follower's idle.
+/// An actor's pose machinery (`EC::Cutscene::Actor` +0x450 to +0x4D8): the pose it holds, the one before, and the
+/// timing of the three clips `UpdateFollowerAniHack` (0x007D6140) plays: the entering clip `pose_<previous>` (+0x494),
+/// the transition clip `transition_<previous>_<pose>` (+0x4B0) and the pose loop `pose_<pose>` (+0x478), or a stripped
+/// follower's idle.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PoseTimer {
     /// +0x454: its pose (`CutsceneActorPose`, 5211); None for -1.
@@ -81,7 +86,8 @@ pub struct PoseTimer {
     pub length: f32,
     /// +0x4D4: the loop's rate (`CutsceneActorPoseSpeed`, 5212).
     pub rate: f32,
-    /// +0x4CC: where the loop's time begins: the participant's last loop time, so a creature's pose runs on from line to line.
+    /// +0x4CC: where the loop's time begins: the participant's last loop time, so a creature's pose runs on from line
+    /// to line.
     pub offset: f32,
     /// The entering clip is named (+0x494's size, +0x4A8, not 0).
     pub entering: bool,
@@ -92,9 +98,9 @@ pub struct PoseTimer {
 }
 
 impl PoseTimer {
-    /// As `EC::Cutscene::Actor::Actor` (0x007DFC60) reads them: the pose (0x007E0272), its rate (0x007E0291), the transition's
-    /// start (0x007E02F7) and the pose before (0x007E032A); the offset and length 0 (0x007DFEA0, 0x007DFEAD), no clip named but
-    /// the loop.
+    /// As `EC::Cutscene::Actor::Actor` (0x007DFC60) reads them: the pose (0x007E0272), its rate (0x007E0291), the
+    /// transition's start (0x007E02F7) and the pose before (0x007E032A); the offset and length 0 (0x007DFEA0,
+    /// 0x007DFEAD), no clip named but the loop.
     pub fn constructed(pose: Option<i32>, previous: Option<i32>, start: f32, rate: f32) -> Self {
         Self {
             pose,
@@ -105,10 +111,10 @@ impl PoseTimer {
         }
     }
 
-    /// `ApplyFollowerAniHack` (0x007E33C0) for an actor it strips: no pose and none before (0x007E360C, 0x007E3612), the
-    /// entering and transition clips' names emptied (0x007E366B, 0x007E367B), the length and start 0 (0x007E3682, 0x007E3690) and
-    /// the rate [`HACKED_POSE_RATE`]; its loop is the entry's idle. It also sets +0x4DF (0x007E345C), which leaves the bind's
-    /// transition out ([`Self::update_pose_transition`]).
+    /// `ApplyFollowerAniHack` (0x007E33C0) for an actor it strips: no pose and none before (0x007E360C, 0x007E3612),
+    /// the entering and transition clips' names emptied (0x007E366B, 0x007E367B), the length and start 0 (0x007E3682,
+    /// 0x007E3690) and the rate [`HACKED_POSE_RATE`]; its loop is the entry's idle. It also sets +0x4DF (0x007E345C),
+    /// which leaves the bind's transition out ([`Self::update_pose_transition`]).
     pub fn strip(&mut self) {
         *self = Self {
             rate: HACKED_POSE_RATE,
@@ -118,12 +124,13 @@ impl PoseTimer {
         };
     }
 
-    /// `UpdatePoseTransition` (0x007CE490), at the end of `Actor::Bind` (0x007E3CF4): the transition clip's name emptied
-    /// (0x007CE4A2); with a participant `record`, the pose before is the record's where it has one (0x007CE4BC), the record takes
-    /// this actor's pose (0x007CE4CB) and the loop's offset is the record's time (0x007CE4CE). Then, unless `ApplyFollowerAniHack`
-    /// stripped the actor (+0x4DF, 0x007CE4E4), the length is 0 (0x007CE4F1), and with no pose before or the same one
-    /// the transition's start is 0 (0x007CE4F9, 0x007CE549); with another, the entering and transition clips are named
-    /// (0x007CE51B, 0x007CE534) and the record's time is 0 (0x007CE542), so the next line's loop starts afresh.
+    /// `UpdatePoseTransition` (0x007CE490), at the end of `Actor::Bind` (0x007E3CF4): the transition clip's name
+    /// emptied (0x007CE4A2); with a participant `record`, the pose before is the record's where it has one
+    /// (0x007CE4BC), the record takes this actor's pose (0x007CE4CB) and the loop's offset is the record's time
+    /// (0x007CE4CE). Then, unless `ApplyFollowerAniHack` stripped the actor (+0x4DF, 0x007CE4E4), the length is 0
+    /// (0x007CE4F1), and with no pose before or the same one the transition's start is 0 (0x007CE4F9, 0x007CE549); with
+    /// another, the entering and transition clips are named (0x007CE51B, 0x007CE534) and the record's time is 0
+    /// (0x007CE542), so the next line's loop starts afresh.
     pub fn update_pose_transition(&mut self, mut record: Option<&mut PoseRecord>) {
         self.transition = false;
         if let Some(r) = record.as_deref_mut() {
@@ -164,10 +171,11 @@ impl PoseTimer {
 /// `(weight, time)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PoseStep {
-    /// Before the transition begins (an entering clip is named and `t < start`, 0x007D6282-0x007D6297): the entering clip.
+    /// Before the transition begins (an entering clip is named and `t < start`, 0x007D6282-0x007D6297): the entering
+    /// clip.
     Before { enter: (f32, f32) },
-    /// While the transition clip runs: the entering clip fading out over its first half second (none past it, when it is
-    /// removed, 0x007D63C2) and the transition clip fading in, at its own time since the start.
+    /// While the transition clip runs: the entering clip fading out over its first half second (none past it, when it
+    /// is removed, 0x007D63C2) and the transition clip fading in, at its own time since the start.
     Crossfade {
         enter: Option<(f32, f32)>,
         transition: (f32, f32),
@@ -177,20 +185,20 @@ pub enum PoseStep {
     Idle { idle: (f32, f32) },
 }
 
-/// The fade's length in seconds: the entering clip is weighted down by twice the time since the start (`FADD` 0x007D6347) and
-/// removed once that time passes 0.5 (the float at 0x00AE7104, `FCOM` 0x007D6336).
+/// The fade's length in seconds: the entering clip is weighted down by twice the time since the start (`FADD`
+/// 0x007D6347) and removed once that time passes 0.5 (the float at 0x00AE7104, `FCOM` 0x007D6336).
 const POSE_FADE: f32 = 0.5;
 
-/// The clips' weights and times (`UpdateFollowerAniHack` 0x007D6140): `blend` (+0x4E4) is the share of the pose the cut's other
-/// animations take, each clip weighted from what is left, clamped at 0. The loop's time is `((t - length) - start) * rate +
-/// offset` (0x007D64CB-0x007D64E7), the offset 0 once an entering clip is named (0x007D6460); the entering clip plays at
-/// `t + offset` (0x007D6299, 0x007D638D), the transition clip at `t - start` (0x007D631C).
+/// The clips' weights and times (`UpdateFollowerAniHack` 0x007D6140): `blend` (+0x4E4) is the share of the pose the
+/// cut's other animations take, each clip weighted from what is left, clamped at 0. The loop's time is `((t - length) -
+/// start) * rate + offset` (0x007D64CB-0x007D64E7), the offset 0 once an entering clip is named (0x007D6460); the
+/// entering clip plays at `t + offset` (0x007D6299, 0x007D638D), the transition clip at `t - start` (0x007D631C).
 ///
-/// Not ported: for an actor whose creature has an entry in table 289 (+0x4E0, set by `ApplyFollowerAniHack` 0x007E33C0 when
-/// the entry is found) the loop's branch also weighs the entity's own roots against the cut's tree, root 1 at `1 - min(blend, 1)` and the
-/// cut's tree at `min(blend, 1)` (`AnimBase::SetRootWeightById`, the entity's slot 35: 0x007D652C-0x007D65F2). Paragon plays
-/// the cut's clips on the creature's one graph, stopping what it played when the cut prepares it, so it has no second root to
-/// weigh (#516).
+/// Not ported: for an actor whose creature has an entry in table 289 (+0x4E0, set by `ApplyFollowerAniHack` 0x007E33C0
+/// when the entry is found) the loop's branch also weighs the entity's own roots against the cut's tree, root 1 at `1 -
+/// min(blend, 1)` and the cut's tree at `min(blend, 1)` (`AnimBase::SetRootWeightById`, the entity's slot 35:
+/// 0x007D652C-0x007D65F2). Paragon plays the cut's clips on the creature's one graph, stopping what it played when the
+/// cut prepares it, so it has no second root to weigh (#516).
 pub fn follower_pose_step(t: f32, timer: &PoseTimer, blend: f32) -> PoseStep {
     let rest = (1.0 - blend).max(0.0);
     if timer.entering && t < timer.start {
@@ -218,12 +226,12 @@ pub fn follower_pose_step(t: f32, timer: &PoseTimer, blend: f32) -> PoseStep {
     }
 }
 
-/// The look-at flags `UpdateFollowerAniHack` (0x007D6140) leaves for the crossing of category 20 after it: once the transition
-/// is over (or there is none), +0x15E and +0x161 say whether the loop is played for the first time (0x007D6479, 0x007D647F),
-/// and that first time, with no transition named and another pose before, an actor with a look-at is reset to neutral and
-/// +0x15F set (0x007D6485-0x007D64C4); while the transition runs, +0x15E is set (0x007D6418). Answers whether the look-at is
-/// reset. `loop_begun` is +0x4DC, which the loop's
-/// first play sets (`PlayOrUpdateAnimation` 0x007CE330).
+/// The look-at flags `UpdateFollowerAniHack` (0x007D6140) leaves for the crossing of category 20 after it: once the
+/// transition is over (or there is none), +0x15E and +0x161 say whether the loop is played for the first time
+/// (0x007D6479, 0x007D647F), and that first time, with no transition named and another pose before, an actor with a
+/// look-at is reset to neutral and +0x15F set (0x007D6485-0x007D64C4); while the transition runs, +0x15E is set
+/// (0x007D6418). Answers whether the look-at is reset. `loop_begun` is +0x4DC, which the loop's first play sets
+/// (`PlayOrUpdateAnimation` 0x007CE330).
 pub fn follower_realign(t: f32, timer: &PoseTimer, loop_begun: bool, has_look_at: bool, realign: &mut Realign) -> bool {
     if timer.entering && t < timer.start {
         return false;
@@ -242,9 +250,10 @@ pub fn follower_realign(t: f32, timer: &PoseTimer, loop_begun: bool, has_look_at
     false
 }
 
-/// The rows a release (`Conversation::ReleaseLookAt` 0x007F2800, [`crate::conversation::scene_objects::release_look_at`]) has the creature play, in order:
-/// its current row applied again at once (`ReapplyCurrentAnimation` 0x00A5FDA0: the pause where the release made it current,
-/// else the row it had, `before` where known, else `now`, the row it plays now), then the row `ReplayEffectAnimation` asks.
+/// The rows a release (`Conversation::ReleaseLookAt` 0x007F2800,
+/// [`crate::conversation::scene_objects::release_look_at`]) has the creature play, in order: its current row applied
+/// again at once (`ReapplyCurrentAnimation` 0x00A5FDA0: the pause where the release made it current, else the row it
+/// had, `before` where known, else `now`, the row it plays now), then the row `ReplayEffectAnimation` asks.
 pub fn release_rows(
     shown: crate::conversation::scene_objects::ReleaseShown,
     before: Option<i32>,
@@ -258,9 +267,9 @@ pub fn release_rows(
     std::iter::once(current).chain(shown.replay).collect()
 }
 
-/// The follower animation hack's entry for a tag (table 289 follower_ani_hack_tags, its AllowedList's table, filled once at
-/// first use into the map 0x00C38E10: FindFollowerAniHackEntry 0x007E2210). Names ending in `*` are prefixes, the rest
-/// get `.ani`; each lower-cased.
+/// The follower-animation table's entry for a tag (table 289 follower_ani_hack_tags, its AllowedList's table, filled
+/// once at first use into the map 0x00C38E10: FindFollowerAniHackEntry 0x007E2210). Names ending in `*` are prefixes,
+/// the rest get `.ani`; each lower-cased.
 #[derive(Clone, Debug, Default)]
 pub struct AniHack {
     allowed: Vec<String>,
@@ -269,8 +278,8 @@ pub struct AniHack {
 }
 
 impl AniHack {
-    /// Whether an animation action of this clip file stays (0x007E34B0-0x007E35A3): the exact name, as StringList::Contains
-    /// compares, else a prefix in any case.
+    /// Whether an animation action of this clip file stays (0x007E34B0-0x007E35A3): the exact name, as
+    /// StringList::Contains compares, else a prefix in any case.
     pub fn keeps(&self, clip: &str) -> bool {
         self.allowed.iter().any(|a| a == clip)
             || self
@@ -288,13 +297,13 @@ impl AniHack {
     }
 }
 
-/// The table `FindFollowerAniHackEntry` (0x007E2210) reads its tags, allowed lists and idles from: `FindTable` of 0x121 at
-/// 0x007E2270.
+/// The table `FindFollowerAniHackEntry` (0x007E2210) reads its tags, allowed lists and idles from: `FindTable` of 0x121
+/// at 0x007E2270.
 pub const FOLLOWER_ANI_HACK_TABLE: i32 = 289;
 
-/// One row of [`FOLLOWER_ANI_HACK_TABLE`] as `FindFollowerAniHackEntry` (0x007E2210) reads it: its Tag (column 0x88578372),
-/// AllowedList (0x30420C44, the name of the table of animations) and IdleAnimation (0x60B54BC5), each as the row writes it,
-/// none where the row's cell gives no string (the slot +0x30 read false).
+/// One row of [`FOLLOWER_ANI_HACK_TABLE`] as `FindFollowerAniHackEntry` (0x007E2210) reads it: its Tag (column
+/// 0x88578372), AllowedList (0x30420C44, the name of the table of animations) and IdleAnimation (0x60B54BC5), each as
+/// the row writes it, none where the row's cell gives no string (the slot +0x30 read false).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AniHackRow {
     pub tag: Option<String>,
@@ -302,13 +311,13 @@ pub struct AniHackRow {
     pub idle: Option<String>,
 }
 
-/// The map 0x00C38E10 `FindFollowerAniHackEntry` (0x007E2210) fills once, at its first call (+0x00C38E08 set at 0x007E25AD
-/// whatever it found): an entry by each row's tag **as written** (no lower-casing at 0x007E2389), its idle the row's last
-/// (`operator=` 0x007E2390, so a tag of two rows keeps the later idle and gathers both lists), and each non-empty Animation
-/// (column 0x43C8D895, 0x007E2410) of the row's AllowedList table [`AniHack::add`]ed (0x007E2449..0x007E2505). A row missing
-/// any of its three cells is skipped (0x007E232E..0x007E236E); one whose list table is not there (`FindTableByName` 0x004E0590
-/// null, 0x007E23AF) still makes its entry with its idle. `animations` reads a list table's Animation cells in row order, an
-/// absent table's as none.
+/// The map 0x00C38E10 `FindFollowerAniHackEntry` (0x007E2210) fills once, at its first call (+0x00C38E08 set at
+/// 0x007E25AD whatever it found): an entry by each row's tag **as written** (no lower-casing at 0x007E2389), its idle
+/// the row's last (`operator=` 0x007E2390, so a tag of two rows keeps the later idle and gathers both lists), and each
+/// non-empty Animation (column 0x43C8D895, 0x007E2410) of the row's AllowedList table [`AniHack::add`]ed
+/// (0x007E2449..0x007E2505). A row missing any of its three cells is skipped (0x007E232E..0x007E236E); one whose list
+/// table is not there (`FindTableByName` 0x004E0590 null, 0x007E23AF) still makes its entry with its idle. `animations`
+/// reads a list table's Animation cells in row order, an absent table's as none.
 #[derive(Clone, Debug, Default)]
 pub struct AniHacks(std::collections::HashMap<String, AniHack>);
 
@@ -329,10 +338,10 @@ impl AniHacks {
         Self(map)
     }
 
-    /// `EC::Cutscene::Actor::FindFollowerAniHackEntry` (0x007E2210), past the load: the entry of the actor's mapped creature's
-    /// tag (+0xB8) in lower case (`ToLowerAscii` 0x004C3970 at 0x007E25CC, then `find`); none with no mapped creature
-    /// (`GetMappedCreature` 0x007CDD10 null, 0x007E25BF) or no entry of that key, so a row whose tag has a capital is never
-    /// found.
+    /// `EC::Cutscene::Actor::FindFollowerAniHackEntry` (0x007E2210), past the load: the entry of the actor's mapped
+    /// creature's tag (+0xB8) in lower case (`ToLowerAscii` 0x004C3970 at 0x007E25CC, then `find`); none with no mapped
+    /// creature (`GetMappedCreature` 0x007CDD10 null, 0x007E25BF) or no entry of that key, so a row whose tag has a
+    /// capital is never found.
     pub fn find_follower_ani_hack_entry(&self, creature_tag: Option<&str>) -> Option<&AniHack> {
         self.0.get(&creature_tag?.to_ascii_lowercase())
     }
@@ -365,7 +374,8 @@ mod tests {
         })
     }
 
-    /// 0x007E25BF: with no mapped creature (`GetMappedCreature` 0x007CDD10 null) there is no entry, even where the map has rows.
+    /// 0x007E25BF: with no mapped creature (`GetMappedCreature` 0x007CDD10 null) there is no entry, even where the map
+    /// has rows.
     #[test]
     fn find_follower_ani_hack_entry_0x007e2210_no_mapped_creature_has_no_entry() {
         let map = hacks(vec![hack_row("gen00fl_alistair", "list", "idle")], &[]);
@@ -381,8 +391,8 @@ mod tests {
         assert_eq!(entry.map(|e| e.idle.as_str()), Some("idle"));
     }
 
-    /// 0x007E2389: a row is keyed by its Tag as written; the lookup's key is lower case, so a tag with a capital is never found,
-    /// whatever case the creature's tag has.
+    /// 0x007E2389: a row is keyed by its Tag as written; the lookup's key is lower case, so a tag with a capital is
+    /// never found, whatever case the creature's tag has.
     #[test]
     fn find_follower_ani_hack_entry_0x007e2210_a_row_tagged_with_a_capital_is_never_found() {
         let map = hacks(vec![hack_row("Gen00fl_Alistair", "list", "idle")], &[]);
@@ -425,7 +435,8 @@ mod tests {
         assert!(!entry.keeps("dog_sit_long.ani"), "a plain name is no prefix");
     }
 
-    /// 0x007E244F..0x007E24A0: a name ending in `*` is lower-cased and kept without it as a prefix: any clip beginning so stays.
+    /// 0x007E244F..0x007E24A0: a name ending in `*` is lower-cased and kept without it as a prefix: any clip beginning
+    /// so stays.
     #[test]
     fn find_follower_ani_hack_entry_0x007e2210_a_starred_name_is_a_prefix() {
         let map = hacks(vec![hack_row("dog", "list", "idle")], &[("list", &["Dog_Bark*"])]);
@@ -439,7 +450,8 @@ mod tests {
         );
     }
 
-    /// 0x007E2410: an empty Animation cell adds nothing, so no clip named `.ani` is kept and nothing is a prefix of all.
+    /// 0x007E2410: an empty Animation cell adds nothing, so no clip named `.ani` is kept and nothing is a prefix of
+    /// all.
     #[test]
     fn find_follower_ani_hack_entry_0x007e2210_an_empty_animation_adds_nothing() {
         let map = hacks(vec![hack_row("dog", "list", "idle")], &[("list", &["", "sit"])]);
@@ -449,7 +461,8 @@ mod tests {
         assert!(entry.keeps("sit.ani"));
     }
 
-    /// 0x007E232E, 0x007E234E, 0x007E236E: a row whose Tag, AllowedList or IdleAnimation gives no string makes no entry.
+    /// 0x007E232E, 0x007E234E, 0x007E236E: a row whose Tag, AllowedList or IdleAnimation gives no string makes no
+    /// entry.
     #[test]
     fn find_follower_ani_hack_entry_0x007e2210_a_row_missing_a_cell_makes_no_entry() {
         let full = hack_row("dog", "list", "idle");
@@ -470,8 +483,8 @@ mod tests {
         }
     }
 
-    /// 0x007E2389 before 0x007E23AF: a row whose AllowedList table is not there still makes its entry, with its idle and
-    /// nothing kept.
+    /// 0x007E2389 before 0x007E23AF: a row whose AllowedList table is not there still makes its entry, with its idle
+    /// and nothing kept.
     #[test]
     fn find_follower_ani_hack_entry_0x007e2210_an_absent_list_table_still_makes_the_entry() {
         let map = hacks(vec![hack_row("dog", "missing", "idle")], &[]);
@@ -480,8 +493,9 @@ mod tests {
         assert!(!entry.keeps("sit.ani"));
     }
 
-    /// `Actor::AddAction` 0x007DEAC0 pushes only what `CreateAction` 0x007DDAA0 made (0x007DEAD6): an actor's list drops each
-    /// action of a type the switch has no case for, wherever it stands, and keeps the others in the file's order.
+    /// `Actor::AddAction` 0x007DEAC0 pushes only what `CreateAction` 0x007DDAA0 made (0x007DEAD6): an actor's list
+    /// drops each action of a type the switch has no case for, wherever it stands, and keeps the others in the file's
+    /// order.
     #[test]
     fn create_action_0x007ddaa0_an_actors_list_keeps_only_made_actions_in_order() {
         let mut list: Vec<(u8, char)> = vec![(4, 'a'), (5, 'x'), (25, 'b'), (0, 'y'), (47, 'c'), (48, 'z'), (13, 'd')];
@@ -492,8 +506,9 @@ mod tests {
         assert!(none.is_empty());
     }
 
-    /// `Actor::CollectDependencies` (0x007D7180): a shared id is the first actor of it (`FindActorById` 0x007D0470), and each
-    /// reference is pushed, none merged (`push_back` at 0x007D71AF and 0x007D7232), so an actor can be listed twice.
+    /// `Actor::CollectDependencies` (0x007D7180): a shared id is the first actor of it (`FindActorById` 0x007D0470),
+    /// and each reference is pushed, none merged (`push_back` at 0x007D71AF and 0x007D7232), so an actor can be listed
+    /// twice.
     #[test]
     fn collect_dependencies_takes_the_first_of_an_id_and_keeps_repeats() {
         let ids = [1, 2, 2];
@@ -510,7 +525,8 @@ mod tests {
         }
     }
 
-    /// 0x007E0D8A: the kept actors are pushed back as `Load` adds them, so they keep the file's order, each dropped one gone.
+    /// 0x007E0D8A: the kept actors are pushed back as `Load` adds them, so they keep the file's order, each dropped one
+    /// gone.
     #[test]
     fn add_actor_0x007e0d20_keeps_the_files_order() {
         let mut ids = vec![4, -1, 2, 0, -1, -3, 9];
@@ -533,10 +549,11 @@ mod tests {
         }
     }
 
-    /// `UpdateFollowerAniHack` (0x007D6140): before the transition's start the entering clip at `t + offset`; through its first
-    /// half second the entering clip fades out by twice the time since the start as the transition clip fades in at that time;
-    /// past 0.5 the entering clip is gone (at exactly 0.5 it is still weighted, at 0); once the transition's length has run, the
-    /// loop at `((t - length) - start) * rate`, its offset zeroed by the entering clip. Each weight is out of `1 - blend`.
+    /// `UpdateFollowerAniHack` (0x007D6140): before the transition's start the entering clip at `t + offset`; through
+    /// its first half second the entering clip fades out by twice the time since the start as the transition clip fades
+    /// in at that time; past 0.5 the entering clip is gone (at exactly 0.5 it is still weighted, at 0); once the
+    /// transition's length has run, the loop at `((t - length) - start) * rate`, its offset zeroed by the entering
+    /// clip. Each weight is out of `1 - blend`.
     #[test]
     fn update_follower_ani_hack_0x007d6140_plays_entering_transition_then_loop() {
         let timer = transition_timer(1.0, 2.0, 2.0, 7.0);
@@ -585,9 +602,10 @@ mod tests {
         );
     }
 
-    /// `UpdatePoseTransition` (0x007CE490): the participant's record gives the pose before and the loop's offset and takes this
-    /// actor's pose; another pose before names the entering and transition clips and zeroes the record's time; the same one, or
-    /// none, zeroes the transition's start; a stripped follower (+0x4DF) keeps the record's part only.
+    /// `UpdatePoseTransition` (0x007CE490): the participant's record gives the pose before and the loop's offset and
+    /// takes this actor's pose; another pose before names the entering and transition clips and zeroes the record's
+    /// time; the same one, or none, zeroes the transition's start; a stripped follower (+0x4DF) keeps the record's part
+    /// only.
     #[test]
     fn update_pose_transition_0x007ce490_carries_the_pose_from_line_to_line() {
         /// Fixture: the poses.
@@ -638,9 +656,9 @@ mod tests {
         assert_eq!(record, PoseRecord { pose: -1, time: 2.0 });
     }
 
-    /// `UpdateFollowerAniHack` (0x007D6140): the loop's first play sets +0x15E and +0x161 and later ones clear them; that first
-    /// play resets the look-at to neutral (and sets +0x15F) only with no transition named, another pose before and a look-at;
-    /// the transition sets +0x15E; before it nothing is touched.
+    /// `UpdateFollowerAniHack` (0x007D6140): the loop's first play sets +0x15E and +0x161 and later ones clear them;
+    /// that first play resets the look-at to neutral (and sets +0x15F) only with no transition named, another pose
+    /// before and a look-at; the transition sets +0x15E; before it nothing is touched.
     #[test]
     fn update_follower_ani_hack_0x007d6140_leaves_the_look_at_flags() {
         let still = PoseTimer {
@@ -673,7 +691,8 @@ mod tests {
         assert!(r.offset && !r.start);
     }
 
-    /// Fixture: a table 289 entry keeping `exact` (its AllowedList name), any clip under `prefix*`, and idling on `idle`.
+    /// Fixture: a table 289 entry keeping `exact` (its AllowedList name), any clip under `prefix*`, and idling on
+    /// `idle`.
     fn hack_entry(exact: &str, prefix: &str, idle: &str) -> AniHack {
         let mut entry = AniHack::default();
         entry.add(exact);
@@ -682,7 +701,8 @@ mod tests {
         entry
     }
 
-    /// Fixture: the actions' clips as `apply_follower_ani_hack` takes them, None for an action that is not an animation.
+    /// Fixture: the actions' clips as `apply_follower_ani_hack` takes them, None for an action that is not an
+    /// animation.
     fn clips(list: &[Option<&str>]) -> Vec<Option<String>> {
         list.iter().map(|c| c.map(str::to_owned)).collect()
     }
@@ -695,8 +715,9 @@ mod tests {
         assert_eq!(applied.map(|h| h.removed), Some(vec![true]));
     }
 
-    /// `ApplyFollowerAniHack` (0x007E33C0): with no entry, only an actor with a pose (+0x450), PoseHumanoid (+0x451) and an
-    /// appearance whose PlayHumanoidAnimations is clear is stripped (0x007E340E-0x007E3456); else nothing changes.
+    /// `ApplyFollowerAniHack` (0x007E33C0): with no entry, only an actor with a pose (+0x450), PoseHumanoid (+0x451)
+    /// and an appearance whose PlayHumanoidAnimations is clear is stripped (0x007E340E-0x007E3456); else nothing
+    /// changes.
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_strips_with_no_entry_only_a_humanoid_pose_that_plays_none() {
         let list = || clips(&[Some("x.ani")]);
@@ -725,8 +746,8 @@ mod tests {
         assert_eq!(applied.unwrap().removed, vec![true, false, true]);
     }
 
-    /// `ApplyFollowerAniHack` (0x007E33C0): an entry keeps an animation whose clip is exactly an allowed name, lower-cased with
-    /// `.ani` (`StringList::Contains` 0x004C5B30 at 0x007E34FA, a case-sensitive compare).
+    /// `ApplyFollowerAniHack` (0x007E33C0): an entry keeps an animation whose clip is exactly an allowed name,
+    /// lower-cased with `.ani` (`StringList::Contains` 0x004C5B30 at 0x007E34FA, a case-sensitive compare).
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_keeps_an_exact_allowed_clip() {
         let entry = hack_entry("MH.Wave", "zz", "idle");
@@ -740,9 +761,9 @@ mod tests {
         assert_eq!(applied.unwrap().removed, vec![false, true, true]);
     }
 
-    /// `ApplyFollowerAniHack` (0x007E33C0): an entry keeps an animation whose clip begins with one of its prefixes in any case
-    /// (`substr` + `EqualsNoCase` 0x004C0A50, 0x007E3581-0x007E3596); a clip shorter than the prefix does not match (0x007E3574),
-    /// nor one holding it further in.
+    /// `ApplyFollowerAniHack` (0x007E33C0): an entry keeps an animation whose clip begins with one of its prefixes in
+    /// any case (`substr` + `EqualsNoCase` 0x004C0A50, 0x007E3581-0x007E3596); a clip shorter than the prefix does not
+    /// match (0x007E3574), nor one holding it further in.
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_keeps_a_clip_under_a_prefix_in_any_case() {
         let entry = hack_entry("zz", "cs_", "idle");
@@ -756,8 +777,8 @@ mod tests {
         assert_eq!(applied.unwrap().removed, vec![false, true, true]);
     }
 
-    /// `ApplyFollowerAniHack` (0x007E33C0): with an entry, every other animation is removed (0x007E35DB to `RemoveAt`), and the
-    /// actions of other types and the kept ones stay, in their order.
+    /// `ApplyFollowerAniHack` (0x007E33C0): with an entry, every other animation is removed (0x007E35DB to `RemoveAt`),
+    /// and the actions of other types and the kept ones stay, in their order.
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_with_an_entry_removes_the_rest_of_the_animations() {
         let entry = hack_entry("wave", "cs_", "idle");
@@ -777,8 +798,8 @@ mod tests {
         assert_eq!(applied.unwrap().removed, vec![true, false, false, false, true]);
     }
 
-    /// `ApplyFollowerAniHack` (0x007E33C0): the stripped actor's loop (+0x478) is its entry's IdleAnimation, else `pause`
-    /// (0x00B23674, 0x007E361D-0x007E3647).
+    /// `ApplyFollowerAniHack` (0x007E33C0): the stripped actor's loop (+0x478) is its entry's IdleAnimation, else
+    /// `pause` (0x00B23674, 0x007E361D-0x007E3647).
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_plays_the_entry_idle_else_pause() {
         let entry = hack_entry("a", "b", "fidget");
@@ -803,8 +824,8 @@ mod tests {
         }
     }
 
-    /// `ApplyFollowerAniHack` (0x007E33C0): a stripped actor has no pose and none before (+0x454, +0x458 = -1, 0x007E360C,
-    /// 0x007E3612), and its entering and transition clips are emptied (0x007E366B, 0x007E367B).
+    /// `ApplyFollowerAniHack` (0x007E33C0): a stripped actor has no pose and none before (+0x454, +0x458 = -1,
+    /// 0x007E360C, 0x007E3612), and its entering and transition clips are emptied (0x007E366B, 0x007E367B).
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_clears_the_poses_and_the_clips() {
         let mut timer = posed_timer();
@@ -813,8 +834,8 @@ mod tests {
         assert_eq!((timer.entering_clip(), timer.transition_clip()), (None, None));
     }
 
-    /// `ApplyFollowerAniHack` (0x007E33C0): the length (+0x4D0) and start (+0x4D8) are 0 and the rate (+0x4D4) 1.0, whatever the
-    /// file's PoseSpeed (0x007E3680-0x007E3690).
+    /// `ApplyFollowerAniHack` (0x007E33C0): the length (+0x4D0) and start (+0x4D8) are 0 and the rate (+0x4D4) 1.0,
+    /// whatever the file's PoseSpeed (0x007E3680-0x007E3690).
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_zeroes_the_length_and_start_and_plays_at_rate_one() {
         let mut timer = posed_timer();
@@ -822,9 +843,9 @@ mod tests {
         assert_eq!((timer.length, timer.start, timer.rate), (0.0, 0.0, HACKED_POSE_RATE));
     }
 
-    /// `ApplyFollowerAniHack` (0x007E33C0) sets +0x4DF (0x007E345C), so the bind's `UpdatePoseTransition` (0x007CE490, the test
-    /// at 0x007CE4E4) names no entering or transition clip and leaves the length, the start and the record's time, even
-    /// where the record's pose differs.
+    /// `ApplyFollowerAniHack` (0x007E33C0) sets +0x4DF (0x007E345C), so the bind's `UpdatePoseTransition` (0x007CE490,
+    /// the test at 0x007CE4E4) names no entering or transition clip and leaves the length, the start and the record's
+    /// time, even where the record's pose differs.
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_marks_the_actor_so_the_bind_names_no_transition() {
         let mut timer = posed_timer();
@@ -837,7 +858,8 @@ mod tests {
         assert_eq!(record, PoseRecord { pose: -1, time: 5.0 });
     }
 
-    /// `ApplyFollowerAniHack` (0x007E33C0) does not write the loop's offset (+0x4CC): the participant's last loop time stands.
+    /// `ApplyFollowerAniHack` (0x007E33C0) does not write the loop's offset (+0x4CC): the participant's last loop time
+    /// stands.
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_keeps_the_loop_offset() {
         let mut timer = posed_timer();
@@ -850,9 +872,9 @@ mod tests {
 #[cfg(test)]
 mod cutscene_tests {
 
-    /// `ReapplyCurrentAnimation` (0x00A5FDA0) after the ambient choice (`test al, 1` at 0x007F298A): a release that made the
-    /// pause current reapplies the pause; one that handed the creature to its ambient behaviour reapplies the row it had (the
-    /// row it plays now where that is not known); `ReplayEffectAnimation`'s row follows either way.
+    /// `ReapplyCurrentAnimation` (0x00A5FDA0) after the ambient choice (`test al, 1` at 0x007F298A): a release that
+    /// made the pause current reapplies the pause; one that handed the creature to its ambient behaviour reapplies the
+    /// row it had (the row it plays now where that is not known); `ReplayEffectAnimation`'s row follows either way.
     #[test]
     fn a_release_reapplies_the_pause_or_the_row_it_had() {
         use crate::conversation::scene_objects::ReleaseShown;

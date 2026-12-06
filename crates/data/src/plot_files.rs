@@ -1,6 +1,6 @@
 //! The install's plot files: every `.plo` resource in the order the resource manager lists them, each read into core's
-//! plot record. Core's plot manager takes them when a game begins (`Functions::load_plot_resources`); it, not this reader,
-//! decides which of two files of one GUID is kept.
+//! plot record. Core's plot manager takes them when a game begins (`Functions::load_plot_resources`); it, not this
+//! reader, decides which of two files of one GUID is kept.
 //!
 //! It stands for the resources' part of `PlotManager::LoadPlotResources` (0x0075DB80): the type's names listed
 //! (`ResMan::ListNames` 0x004C56B0 at 0x0075DC4F) and each one opened, one that cannot be skipped (`Resources::Find`

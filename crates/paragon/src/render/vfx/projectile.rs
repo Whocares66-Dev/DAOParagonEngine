@@ -1,5 +1,5 @@
-//! The effects of the projectiles: one that has arrived stays for its ImpactTimeout, then plays its model's cessation and
-//! is deleted (`CProjectile`'s states 3 and 4, 0x007E6C60, 0x007E6B40, 0x007E6CB0).
+//! The effects of the projectiles: one that has arrived stays for its ImpactTimeout, then plays its model's cessation
+//! and is deleted (`CProjectile`'s states 3 and 4, 0x007E6C60, 0x007E6B40, 0x007E6CB0).
 
 use crate::render::vfx::playing::{VisualEffect, stop};
 use bevy::prelude::*;
@@ -52,7 +52,8 @@ const PROJECTILES: i32 = 1006;
 /// The fade a projectile's removal ends with (AlphaFade's 0.75 s, 0x00B23A50).
 const ALPHA_FADE: f32 = 0.75;
 
-/// The longest frame the world timer steps (`EC::WorldTimer::Update` 0x00A358F0), which the projectiles' update is given.
+/// The longest frame the world timer steps (`EC::WorldTimer::Update` 0x00A358F0), which the projectiles' update is
+/// given.
 const WORLD_STEP_MAX: f32 = crate::frame::WORLD_FRAME_MAX_SECONDS as f32;
 
 /// Each arrived projectile's stay, removal and fade; deleted at the end, its effect with it.
@@ -123,10 +124,10 @@ mod tests {
         }
     }
 
-    /// The per-frame pass that ends a projectile (`CProjectileManager::Update` 0x00679D20, from `ClientAIMaster::Update`
-    /// 0x0064A2D0 only unpaused, with the world timer's frame) is the entity's own: an arrived one stays its ImpactTimeout,
-    /// then fades over AlphaFade's length and is gone (states 3 and 4, 0x007E6C60, 0x007E6CB0), and a paused world's frames
-    /// move neither.
+    /// The per-frame pass that ends a projectile (`CProjectileManager::Update` 0x00679D20, from
+    /// `ClientAIMaster::Update` 0x0064A2D0 only unpaused, with the world timer's frame) is the entity's own: an arrived
+    /// one stays its ImpactTimeout, then fades over AlphaFade's length and is gone (states 3 and 4, 0x007E6C60,
+    /// 0x007E6CB0), and a paused world's frames move neither.
     #[test]
     fn an_arrived_projectile_stays_fades_and_goes_on_the_world_clock_and_a_pause_holds_it() {
         let mut ecs = world();
@@ -258,7 +259,8 @@ mod tests {
         assert_eq!(opacity(&ecs, effect), alpha);
     }
 
-    /// Without AlphaFade (the row's byte +0x3B 0, `JZ` at 0x007E6CD8) the model's alpha is never set, to the last frame.
+    /// Without AlphaFade (the row's byte +0x3B 0, `JZ` at 0x007E6CD8) the model's alpha is never set, to the last
+    /// frame.
     #[test]
     fn update_cessation_without_alpha_fade_sets_no_alpha() {
         let mut ecs = world();
@@ -304,8 +306,8 @@ mod tests {
         assert_eq!(at(3.0), Some(0.0));
     }
 
-    /// The alpha goes to the projectile's model (its slot +0x60's object, that one's slot +0x20, 0x007E6D1A..0x007E6D52):
-    /// every effect the projectile owns, none of another's.
+    /// The alpha goes to the projectile's model (its slot +0x60's object, that one's slot +0x20,
+    /// 0x007E6D1A..0x007E6D52): every effect the projectile owns, none of another's.
     #[test]
     fn update_cessation_sets_the_alpha_on_the_projectiles_model() {
         let mut ecs = world();

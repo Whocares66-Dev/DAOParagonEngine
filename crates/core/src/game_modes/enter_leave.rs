@@ -2,20 +2,20 @@
 //! the common `GameMode::Enter` (0x00694AE0) every mode's enter runs first.
 //!
 //! The controller's switch ([`crate::game_modes::game_mode_controller`]) calls, for a change from one mode to the next:
-//! 1. the old mode's leave ([`World::leave_game_mode`]): a conversation's hostiles let go, its conversation deleted by the
-//!    host, its walkers released and the pause it found put back (`GameModeDialog::Leave` 0x006910D0); a cut's subtitle
-//!    cleared, its end run by the host and the world's clocks let go (`GameModeCutscene::Leave` 0x00692450); a panel's or
-//!    character creation's unpause where the game was not paused when it was entered (`GameModeGUI::Leave` 0x007188C0,
-//!    `GameModeCharGen::Leave` 0x00719690);
+//! 1. the old mode's leave ([`World::leave_game_mode`]): a conversation's hostiles let go, its conversation deleted by
+//!    the host, its walkers released and the pause it found put back (`GameModeDialog::Leave` 0x006910D0); a cut's
+//!    subtitle cleared, its end run by the host and the world's clocks let go (`GameModeCutscene::Leave` 0x00692450); a
+//!    panel's or character creation's unpause where the game was not paused when it was entered (`GameModeGUI::Leave`
+//!    0x007188C0, `GameModeCharGen::Leave` 0x00719690);
 //! 2. the new mode's enter ([`World::enter_game_mode`]): the tutorials and the input layers moved for both modes, then
 //!    `GameMode::Enter`'s band pass, idle cursor and saving flag, then the mode's own: explore's and combat's
-//!    (`GameModeExplore::Enter` 0x0070E820), a panel's pause (`GameModeGUI::Enter` 0x007187D0), a conversation's start line
-//!    played by the host and the game unpaused while it lasts (`GameModeDialog::Enter` 0x0068FE40), a cut's hold on the
-//!    world (`GameModeCutscene::Enter` 0x00692980), the front end's box (`GameModePregame::Enter` 0x0064CB50), a load's
-//!    bytes (`GameModeLoading::Enter`), character creation's pause (`GameModeCharGen::Enter` 0x00719540).
+//!    (`GameModeExplore::Enter` 0x0070E820), a panel's pause (`GameModeGUI::Enter` 0x007187D0), a conversation's start
+//!    line played by the host and the game unpaused while it lasts (`GameModeDialog::Enter` 0x0068FE40), a cut's hold
+//!    on the world (`GameModeCutscene::Enter` 0x00692980), the front end's box (`GameModePregame::Enter` 0x0064CB50), a
+//!    load's bytes (`GameModeLoading::Enter`), character creation's pause (`GameModeCharGen::Enter` 0x00719540).
 //!
-//! What each mode holds that its enter and leave read is here too ([`ModeStates`]); the modes' other state stays where its
-//! rules are (the cutscene mode's, the loading state, character creation's, the movie's, the picker's).
+//! What each mode holds that its enter and leave read is here too ([`ModeStates`]); the modes' other state stays where
+//! its rules are (the cutscene mode's, the loading state, character creation's, the movie's, the picker's).
 
 use super::game_mode_controller::FrameHost;
 use crate::gui::GameMode;
@@ -31,32 +31,33 @@ pub struct ModeStates {
 /// `GameModeDialog`'s bytes the controller and the leave read.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DialogModeState {
-    /// The finished byte (+0x2BC): set by `MarkFinished` (0x0068D810) and by the enter where the start line does not play
-    /// (0x0068FEB2), cleared by the first line's `BeginConversation` (0x0069173C); the leave does not write it, so the
-    /// second take of the switch that leaves the mode still reads the mode finished.
+    /// The finished byte (+0x2BC): set by `MarkFinished` (0x0068D810) and by the enter where the start line does not
+    /// play (0x0068FEB2), cleared by the first line's `BeginConversation` (0x0069173C); the leave does not write it, so
+    /// the second take of the switch that leaves the mode still reads the mode finished.
     pub(crate) finished: bool,
     /// The leave is under way (+0x308, set at 0x006910FE, cleared at 0x006913BA): a participant asked about then is no
     /// longer one ([`World::is_participant`]).
     pub(crate) leaving: bool,
-    /// The conversation began (`began`): set by `BeginConversation` (0x006913E0) at the first line shown, which activates
-    /// the mode's input group and shows the roofs; the leave (0x006910D0) undoes those two only where it is set, and
-    /// clears it.
+    /// The conversation began (`began`): set by `BeginConversation` (0x006913E0) at the first line shown, which
+    /// activates the mode's input group and shows the roofs; the leave (0x006910D0) undoes those two only where it is
+    /// set, and clears it.
     pub(crate) began: bool,
     /// The game was paused when the mode was entered (`wasPaused`, read at the enter's end, after the start line): the
     /// leave pauses it again.
     pub(crate) was_paused: bool,
 }
 
-/// `GameModeGUI`'s finished attribute (`IsFinished` 0x00718730), set by `SetFinished` (0x00717BA0) and cleared by the enter.
+/// `GameModeGUI`'s finished attribute (`IsFinished` 0x00718730), set by `SetFinished` (0x00717BA0) and cleared by the
+/// enter.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct GuiModeState {
     pub(crate) finished: bool,
 }
 
 impl World {
-    /// The leave of the mode `old` (its slot +0x10, `Leave(next)`, called by `SwitchMode` at 0x00641DB0), `host` holding
-    /// the conversation and the cut's player. The modes not listed leave nothing of their own here: their input layer is
-    /// [`Self::enter_game_mode`]'s, explore's and combat's ability targeting is the input's.
+    /// The leave of the mode `old` (its slot +0x10, `Leave(next)`, called by `SwitchMode` at 0x00641DB0), `host`
+    /// holding the conversation and the cut's player. The modes not listed leave nothing of their own here: their input
+    /// layer is [`Self::enter_game_mode`]'s, explore's and combat's ability targeting is the input's.
     pub(super) fn leave_game_mode(&mut self, old: GameMode, host: &mut dyn FrameHost) {
         match old {
             GameMode::Dialog => self.dialogue_mode_leave(host),
@@ -68,9 +69,9 @@ impl World {
     }
 
     /// The enter of `mode`, `old` the mode just left (`SwitchMode` at 0x00641E8B, after the mode is stored): the
-    /// tutorials' switch (`SetEnabled` from explore's enter 0x0070E89C and from the leaves of explore 0x00711480 and the
-    /// GUI mode 0x007188C0) and the input layers of both modes, then for a mode, `GameMode::Enter` and the mode's own.
-    /// No mode (-1) has no object and enters nothing (0x00641E50, [`GameMode::has_enter`]).
+    /// tutorials' switch (`SetEnabled` from explore's enter 0x0070E89C and from the leaves of explore 0x00711480 and
+    /// the GUI mode 0x007188C0) and the input layers of both modes, then for a mode, `GameMode::Enter` and the mode's
+    /// own. No mode (-1) has no object and enters nothing (0x00641E50, [`GameMode::has_enter`]).
     pub(super) fn enter_game_mode(&mut self, mode: GameMode, old: GameMode, host: &mut dyn FrameHost) {
         let loading_kind = self.interface().loading_kind;
         self.interface_mut().tutorials.mode_changed_by(old, mode, loading_kind);
@@ -107,10 +108,10 @@ impl World {
 
     /// `GameModeDialog::Enter` (0x0068FE40): the finished byte clear; the host's start line
     /// ([`FrameHost::enter_dialogue`], `PlayStartLine` at 0x0068FE81), which finishes the mode where it does not play
-    /// and, at the first line it shows, begins the conversation (`BeginConversation` 0x006913E0, which is what makes the
-    /// hostiles inactive: [`crate::conversation::dialogue_mode`]);
-    /// the party's area slots let go (`RemoveMembersAreaEntries` 0x006300B0 at 0x0068FECB: the host's, on the switch
-    /// published, [`GameMode::releases_party_area_slots`]) and the area's type 2 effects' visuals stopped
+    /// and, at the first line it shows, begins the conversation (`BeginConversation` 0x006913E0, which is what makes
+    /// the hostiles inactive: [`crate::conversation::dialogue_mode`]); the party's area slots let go
+    /// (`RemoveMembersAreaEntries` 0x006300B0 at 0x0068FECB: the host's, on the switch published,
+    /// [`GameMode::releases_party_area_slots`]) and the area's type 2 effects' visuals stopped
     /// (`ClearType2EffectVisualsInArea` 0x007F2FF0 at 0x0068FED0); then the pause found kept and the game unpaused
     /// (`SetPaused(0, 0)` at the enter's end), so a conversation runs unpaused.
     fn dialogue_mode_enter(&mut self, host: &mut dyn FrameHost) {
@@ -122,11 +123,11 @@ impl World {
     }
 
     /// `GameModeDialog::Leave` (0x006910D0): the leaving byte set (0x006910FE), the hostiles a conversation that began
-    /// made inactive let go (`ReactivateHostiles` 0x0068F7A0, under the `began` byte's test: one that never began listed
-    /// none; their effects resumed inside the call with the host's tables, [`FrameHost::data`]), the conversation
-    /// deleted by the host ([`FrameHost::delete_conversation`]: `~Conversation` 0x007F0F50, its end action and its
-    /// participants given back), the walkers kept out of its circle let go, the leaving byte cleared (0x006913BA), and
-    /// the pause the enter found put back (`SetPaused(1, 0)`).
+    /// made inactive let go (`ReactivateHostiles` 0x0068F7A0, under the `began` byte's test: one that never began
+    /// listed none; their effects resumed inside the call with the host's tables, [`FrameHost::data`]), the
+    /// conversation deleted by the host ([`FrameHost::delete_conversation`]: `~Conversation` 0x007F0F50, its end action
+    /// and its participants given back), the walkers kept out of its circle let go, the leaving byte cleared
+    /// (0x006913BA), and the pause the enter found put back (`SetPaused(1, 0)`).
     fn dialogue_mode_leave(&mut self, host: &mut dyn FrameHost) {
         self.modes.dialog.leaving = true;
         {
@@ -134,8 +135,8 @@ impl World {
             f.game.tables = host.data();
             crate::world::objects::script_commands::reactivate_hostiles(&mut f.game);
         }
-        // Under the `began` byte (cleared there): the mode's input group taken (`DeactivateDialogInputMode`) and the roofs
-        // given back (`ShowRoofsForScene(true)`); the camera rig's place put back is the host's.
+        // Under the `began` byte (cleared there): the mode's input group taken (`DeactivateDialogInputMode`) and the
+        // roofs given back (`ShowRoofsForScene(true)`); the camera rig's place put back is the host's.
         if std::mem::take(&mut self.modes.dialog.began) {
             use crate::input::{modes::Slot, tables::Group};
             self.input_mut().modes.deactivate(Slot::GameMode, Group::GameModeDialog);
@@ -149,10 +150,10 @@ impl World {
         }
     }
 
-    /// `GameModeCutscene::Enter` (0x00692980): the mode's finished byte and subtitle cleared, the world's clocks stopped
-    /// with the animation let run (`SetWorldClocksStopped(1)` at 0x00692B17, [`Self::set_held`]), the party's area slots
-    /// let go (0x00692BFA: the host's, on the switch published, [`GameMode::releases_party_area_slots`]) and the area's
-    /// type 2 effects' visuals stopped (0x00692BFF).
+    /// `GameModeCutscene::Enter` (0x00692980): the mode's finished byte and subtitle cleared, the world's clocks
+    /// stopped with the animation let run (`SetWorldClocksStopped(1)` at 0x00692B17, [`Self::set_held`]), the party's
+    /// area slots let go (0x00692BFA: the host's, on the switch published, [`GameMode::releases_party_area_slots`]) and
+    /// the area's type 2 effects' visuals stopped (0x00692BFF).
     fn cutscene_mode_enter(&mut self, host: &dyn FrameHost) {
         self.tell(crate::game_modes::roof_fade::ShowRoofsForScene { restore: false }); // 0x006929F4
         self.conversation_state_mut().cutscene_mode.enter();
@@ -170,8 +171,9 @@ impl World {
         self.tell(crate::game_modes::roof_fade::ShowRoofsForScene { restore: true });
     }
 
-    /// The dialogue's and the cut's enters alike, after the party's area slots are let go: `ClearType2EffectVisualsInArea`
-    /// (0x007F2FF0) on the current area, a placeable's slot 0x94 answered from the host's tables ([`FrameHost::data`]).
+    /// The dialogue's and the cut's enters alike, after the party's area slots are let go:
+    /// `ClearType2EffectVisualsInArea` (0x007F2FF0) on the current area, a placeable's slot 0x94 answered from the
+    /// host's tables ([`FrameHost::data`]).
     fn clear_current_area_type2_visuals(&mut self, host: &dyn FrameHost) {
         if let Some(area) = crate::game::party::selection::current_area(self) {
             self.clear_type2_effect_visuals_in_area(area, host.data());
@@ -208,17 +210,17 @@ impl World {
         }
     }
 
-    /// `GameModeCharGen::Leave` (0x00719690): the game unpaused where it is paused and was not when the mode was entered
-    /// (`SetPaused(0, 0)` at 0x00719741).
+    /// `GameModeCharGen::Leave` (0x00719690): the game unpaused where it is paused and was not when the mode was
+    /// entered (`SetPaused(0, 0)` at 0x00719741).
     fn char_gen_mode_leave(&mut self) {
         if self.interface().chargen.leave(self.paused()) {
             self.set_paused(false);
         }
     }
 
-    /// `GameModePregame::Enter` (0x0064CB50): the box of the data its `AcceptData` took shown (+0x88 not null, `ShowPopup`
-    /// 0x00606BD0 at 0x0064CCC4), a failed load's ([`Self::fail_load`]), its one button's label tested in the host's talk
-    /// table (none without one, as `LocString::Resolve` finds nothing with no table, 0x004D1D9A).
+    /// `GameModePregame::Enter` (0x0064CB50): the box of the data its `AcceptData` took shown (+0x88 not null,
+    /// `ShowPopup` 0x00606BD0 at 0x0064CCC4), a failed load's ([`Self::fail_load`]), its one button's label tested in
+    /// the host's talk table (none without one, as `LocString::Resolve` finds nothing with no table, 0x004D1D9A).
     fn pregame_mode_enter(&mut self, data: Option<&dyn crate::world::game::Data>) {
         if let Some(popup) = self.interface_mut().pregame.popup.take() {
             let label = popup.notice.as_ref().map_or(0, |n| n.label);
@@ -227,9 +229,9 @@ impl World {
         }
     }
 
-    /// `GameModeLoading::Enter`: the mode's level-of-detail gate cleared (0x006C5953) and its interruptible byte (+0x148,
-    /// which `IsInterruptible` 0x006C58C0 reads; the store at 0x006C5966). `GameModeLoadingState::Begin` (0x006C50B0)
-    /// does not touch that byte, so the enter alone clears it, each time the mode is entered.
+    /// `GameModeLoading::Enter`: the mode's level-of-detail gate cleared (0x006C5953) and its interruptible byte
+    /// (+0x148, which `IsInterruptible` 0x006C58C0 reads; the store at 0x006C5966). `GameModeLoadingState::Begin`
+    /// (0x006C50B0) does not touch that byte, so the enter alone clears it, each time the mode is entered.
     fn loading_mode_enter(&mut self) {
         self.interface_mut().loading_lod = false;
         self.interface_mut().loading.interruptible = false;

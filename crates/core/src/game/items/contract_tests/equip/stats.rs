@@ -1,6 +1,6 @@
-//! What an item gives its wearer and takes back: the stat modifiers (`ApplyItemStats` 0x0071B3C0), the wearer, the effects the
-//! item created, the appearance and the drawn weapons, the layout a creature's equipment has, and the scale of the equipped items
-//! (`ForScript_ScaleEquippedItems` 0x006A88F0 through the script command 0x006664D0).
+//! What an item gives its wearer and takes back: the stat modifiers (`ApplyItemStats` 0x0071B3C0), the wearer, the
+//! effects the item created, the appearance and the drawn weapons, the layout a creature's equipment has, and the scale
+//! of the equipped items (`ForScript_ScaleEquippedItems` 0x006A88F0 through the script command 0x006664D0).
 
 use super::{
     ACTIVE, AMMO, AREA, AREA_54, ARMOUR, BOOTS, BOOTS_MADE_OF, BOOTS_PROGRESS, Bench, DEFENCE, EQUIPMENT_LAYOUT,
@@ -16,7 +16,8 @@ use crate::scripting::value::Value::{Int as I, Object as O};
 use crate::tables::{areadata, itemstats, materialrules, ts_material};
 use crate::world::state::object::ObjectType;
 
-/// How the tables differ from the test tables in a case of [`an_item_worn_gives_its_wearer_its_stats_by_the_tables_rules`].
+/// How the tables differ from the test tables in a case of
+/// [`an_item_worn_gives_its_wearer_its_stats_by_the_tables_rules`].
 enum Tweak {
     /// Not at all.
     Plain,
@@ -53,9 +54,9 @@ impl Tweak {
     }
 }
 
-/// When an item goes into a slot of the active set, the creature shall immediately hold each itemstats value of its base item
-/// times its material's materialrules factor (1 if unread or not above 0). [`ApplyItemStats` 0x0071B3C0, 0x0071B500 to
-/// 0x0071B57A]
+/// When an item goes into a slot of the active set, the creature shall immediately hold each itemstats value of its
+/// base item times its material's materialrules factor (1 if unread or not above 0). [`ApplyItemStats` 0x0071B3C0,
+/// 0x0071B500 to 0x0071B57A]
 #[test]
 fn an_item_worn_gives_its_wearer_its_stats_by_the_tables_rules() {
     use Tweak::{Leather, Material70, Plain, RulesRow0, Speed, Unread};
@@ -80,8 +81,8 @@ fn an_item_worn_gives_its_wearer_its_stats_by_the_tables_rules() {
     }
 }
 
-/// When an item is taken off, the creature shall immediately hold none of the stats the item gave. [`ApplyItemStats` at the scale
-/// -1, `OnItemUnequipped` 0x006C19F0 at 0x006C1A5D]
+/// When an item is taken off, the creature shall immediately hold none of the stats the item gave. [`ApplyItemStats` at
+/// the scale -1, `OnItemUnequipped` 0x006C19F0 at 0x006C1A5D]
 #[test]
 fn an_item_taken_off_takes_its_stats_back() {
     let mut b = Bench::new();
@@ -91,9 +92,9 @@ fn an_item_taken_off_takes_its_stats_back() {
     assert!(modifier(&b, c, ARMOUR).unwrap().abs() < 1e-6);
 }
 
-/// When an item's stats go on, the creature shall receive them in itemstatdefines' order, one modifier each, a row whose
-/// CreatureProp is 0 left out and a negative one applied. [`ApplyItemStats` 0x0071B3C0, 0x0071B4B1 to 0x0071B5CB, the test at
-/// 0x0071B4D2]
+/// When an item's stats go on, the creature shall receive them in itemstatdefines' order, one modifier each, a row
+/// whose CreatureProp is 0 left out and a negative one applied. [`ApplyItemStats` 0x0071B3C0, 0x0071B4B1 to 0x0071B5CB,
+/// the test at 0x0071B4D2]
 #[test]
 fn the_stats_are_applied_in_the_defines_order_skipping_only_property_0() {
     // The stats as `ApplyItemStats` works them out for the boots worn, at the scale 1.
@@ -133,9 +134,9 @@ fn the_stats_are_applied_in_the_defines_order_skipping_only_property_0() {
     );
 }
 
-/// When a worn item's material is set, the item shall swap the amount it gives its wearer for the new material's at once, and
-/// give none after the unequip. [`CCItem::SetMaterialType` 0x00756540 calls `ApplyItemStats` at -1 (0x007565A3) then at 1
-/// (0x007565D8)]
+/// When a worn item's material is set, the item shall swap the amount it gives its wearer for the new material's at
+/// once, and give none after the unequip. [`CCItem::SetMaterialType` 0x00756540 calls `ApplyItemStats` at -1
+/// (0x007565A3) then at 1 (0x007565D8)]
 #[test]
 fn a_material_change_swaps_the_old_amount_for_the_new() {
     let mut b = Bench::new();
@@ -148,9 +149,9 @@ fn a_material_change_swaps_the_old_amount_for_the_new() {
     assert!(modifier(&b, c, ARMOUR).unwrap().abs() < 1e-6);
 }
 
-/// When an item's stat takes the creature's health from above 0 to 0, the creature shall die with the death effect, the modifier
-/// added with the flag 1. [`ApplyItemStats` 0x0071B3C0 at 0x0071B582 through `AddModifier` 0x0071B2D0, `OnHealthChanged`
-/// 0x006BC4B0]
+/// When an item's stat takes the creature's health from above 0 to 0, the creature shall die with the death effect, the
+/// modifier added with the flag 1. [`ApplyItemStats` 0x0071B3C0 at 0x0071B582 through `AddModifier` 0x0071B2D0,
+/// `OnHealthChanged` 0x006BC4B0]
 #[test]
 fn a_stat_that_takes_the_wearers_health_to_0_kills_it() {
     use crate::world::properties::definitions::{Row, Rows};
@@ -188,9 +189,9 @@ fn a_stat_that_takes_the_wearers_health_to_0_kills_it() {
     assert_eq!(deaths, 1);
 }
 
-/// When an item goes into a slot of the active set, the item shall have the creature as its wearer and its stats on; when it comes
-/// off, the item shall have no wearer and its stats off. [`OnItemEquipped` 0x006C16E0 at 0x006C17B0 and 0x006C17C7,
-/// `OnItemUnequipped` 0x006C19F0 at 0x006C1A28 and 0x006C1A5D]
+/// When an item goes into a slot of the active set, the item shall have the creature as its wearer and its stats on;
+/// when it comes off, the item shall have no wearer and its stats off. [`OnItemEquipped` 0x006C16E0 at 0x006C17B0 and
+/// 0x006C17C7, `OnItemUnequipped` 0x006C19F0 at 0x006C1A28 and 0x006C1A5D]
 #[test]
 fn a_worn_item_has_its_wearer_and_its_stats_until_it_comes_off() {
     let mut b = Bench::new();
@@ -215,8 +216,8 @@ fn a_worn_item_has_its_wearer_and_its_stats_until_it_comes_off() {
     );
 }
 
-/// When an item is put into a set that is not the active one, the item shall have no wearer. [`OnItemEquipped` 0x006C16E0 sets the
-/// wearer for the active set alone]
+/// When an item is put into a set that is not the active one, the item shall have no wearer. [`OnItemEquipped`
+/// 0x006C16E0 sets the wearer for the active set alone]
 #[test]
 fn only_an_item_of_the_active_set_has_a_wearer() {
     let mut b = Bench::new();
@@ -232,9 +233,9 @@ fn only_an_item_of_the_active_set_has_a_wearer() {
     );
 }
 
-/// When an item is taken off, the creature shall immediately hold none of the effects the item created (creator the item, duration
-/// type 4) nor its stats, and what the other worn items created stays. [`OnItemUnequipped` 0x006C19F0 at 0x006C1A3E,
-/// `RemoveCreatedEffects` 0x00757B90]
+/// When an item is taken off, the creature shall immediately hold none of the effects the item created (creator the
+/// item, duration type 4) nor its stats, and what the other worn items created stays. [`OnItemUnequipped` 0x006C19F0 at
+/// 0x006C1A3E, `RemoveCreatedEffects` 0x00757B90]
 #[test]
 fn an_item_taken_off_takes_the_effects_it_created_and_nothing_else() {
     let mut b = Bench::new();
@@ -259,8 +260,9 @@ fn an_item_taken_off_takes_the_effects_it_created_and_nothing_else() {
     assert_eq!((created(&b, robe), modifier(&b, c, DEFENCE)), (0, Some(0.0)));
 }
 
-/// When an item comes off, the creature shall immediately clear the appearance slot of the item's look unless it is dead with a body bag
-/// that holds loot. [`OnItemUnequipped` 0x006C19F0 at 0x006C1A6F, `ClearInventorySlot` 0x007489C0, `HasLootableBodyBag` 0x006AB100]
+/// When an item comes off, the creature shall immediately clear the appearance slot of the item's look unless it is
+/// dead with a body bag that holds loot. [`OnItemUnequipped` 0x006C19F0 at 0x006C1A6F, `ClearInventorySlot` 0x007489C0,
+/// `HasLootableBodyBag` 0x006AB100]
 #[test]
 fn an_unequip_clears_the_appearance_slot_unless_a_lootable_corpse() {
     use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
@@ -284,9 +286,9 @@ fn an_unequip_clears_the_appearance_slot_unless_a_lootable_corpse() {
     assert_eq!(look(&b), super::LONGSWORD as u16, "the slot keeps the sword's look");
 }
 
-/// When a drawn weapon is taken off, the creature shall immediately sheathe the hand and ask the weapon trees moved, unless it is dead
-/// with a body bag that holds loot. [`OnItemUnequipped` 0x006C19F0 at 0x006C1AC7, `RefreshWieldedWeapons` 0x006A6640, skipped at
-/// 0x006C1A76]
+/// When a drawn weapon is taken off, the creature shall immediately sheathe the hand and ask the weapon trees moved,
+/// unless it is dead with a body bag that holds loot. [`OnItemUnequipped` 0x006C19F0 at 0x006C1AC7,
+/// `RefreshWieldedWeapons` 0x006A6640, skipped at 0x006C1A76]
 #[test]
 fn an_unequip_sheathes_a_drawn_weapon_unless_a_lootable_corpse() {
     use crate::world::properties::TreeOrder;
@@ -317,8 +319,8 @@ fn an_unequip_sheathes_a_drawn_weapon_unless_a_lootable_corpse() {
     assert!(b.w.creature_data(c).combat.main_hand_drawn() && b.w.creature_data(c).tree_orders.is_empty());
 }
 
-/// When ammunition is equipped into the ammunition slot, the creature shall leave a drawn main hand drawn. [`CCCreature::RefreshWieldedWeapons`
-/// 0x006A6640 sheathes for a hand's slot alone, 0x006A6663 and 0x006A6667]
+/// When ammunition is equipped into the ammunition slot, the creature shall leave a drawn main hand drawn.
+/// [`CCCreature::RefreshWieldedWeapons` 0x006A6640 sheathes for a hand's slot alone, 0x006A6663 and 0x006A6667]
 #[test]
 fn an_ammunition_equip_keeps_a_drawn_hand() {
     let mut b = Bench::new();
@@ -340,9 +342,8 @@ fn an_ammunition_equip_keeps_a_drawn_hand() {
     assert!(b.w.creature_data(c).combat.main_hand_drawn() && b.w.creature_data(c).combat.weapons_drawn());
 }
 
-/// When a creature is made, the creature shall read its equipment layout from the first row of equipmentlayout, and keep the
-/// constructor's values with no table. [`CCCreature::LoadEquipmentLayout` 0x006A3EB0
-/// at 0x006A3FA9]
+/// When a creature is made, the creature shall read its equipment layout from the first row of equipmentlayout, and
+/// keep the constructor's values with no table. [`CCCreature::LoadEquipmentLayout` 0x006A3EB0 at 0x006A3FA9]
 #[test]
 fn a_creatures_layout_is_read_from_the_first_row_of_the_table() {
     use crate::test_support::{ANY, ANY_COLUMN, TableRows};
@@ -361,9 +362,9 @@ fn a_creatures_layout_is_read_from_the_first_row_of_the_table() {
     );
 }
 
-/// When a script scales a creature's equipped items to a level, the item script commands shall give each the material of
-/// column level / 3, the area's TargetLevel for a level of 0 or less. [`ForScript_ScaleEquippedItems` 0x006A88F0, 0x006A8950 to
-/// 0x006A89A3]
+/// When a script scales a creature's equipped items to a level, the item script commands shall give each the material
+/// of column level / 3, the area's TargetLevel for a level of 0 or less. [`ForScript_ScaleEquippedItems` 0x006A88F0,
+/// 0x006A8950 to 0x006A89A3]
 #[test]
 fn a_level_picks_the_column_of_the_equipped_items_material() {
     // Each row: the level asked, the area the creature stands in, that area's TargetLevel, and the material the
@@ -423,8 +424,9 @@ enum Outcome {
     MarkOnly,
 }
 
-/// When a script scales a creature's equipped items, the item script commands shall mark it scaled, a combatant or a party
-/// member left unmarked, a scaled creature taking no level of 0. [`ForScript_ScaleEquippedItems` 0x006A88F0: 0x006A890A, 0x006A892D, 0x006A8945, 0x006A88F9 to 0x006A8904]
+/// When a script scales a creature's equipped items, the item script commands shall mark it scaled, a combatant or a
+/// party member left unmarked, a scaled creature taking no level of 0. [`ForScript_ScaleEquippedItems` 0x006A88F0:
+/// 0x006A890A, 0x006A892D, 0x006A8945, 0x006A88F9 to 0x006A8904]
 #[test]
 fn a_creature_is_scaled_unless_a_combatant_or_a_party_member() {
     use Outcome::{MarkOnly, Scaled, Untouched};
@@ -463,8 +465,8 @@ fn a_creature_is_scaled_unless_a_combatant_or_a_party_member() {
     }
 }
 
-/// When a script scales a creature's equipped items, the item script commands shall mark the creature scaled even where nothing
-/// changes. [`ForScript_ScaleEquippedItems` 0x006A88F0 at 0x006A8945]
+/// When a script scales a creature's equipped items, the item script commands shall mark the creature scaled even where
+/// nothing changes. [`ForScript_ScaleEquippedItems` 0x006A88F0 at 0x006A8945]
 #[test]
 fn a_scale_marks_the_creature_even_where_nothing_changes() {
     for level in [-1, 0, 24, 40, -3, 2] {
@@ -476,9 +478,9 @@ fn a_scale_marks_the_creature_even_where_nothing_changes() {
     }
 }
 
-/// When a script scales a creature's equipped items, the item script commands shall scale the items of the slots 0, 1, 2, 4, 5,
-/// 6, 7, 9, 10, 11, 12 and 13 of the active set alone. [`ForScript_ScaleEquippedItems` 0x006A88F0, s_equipmentSlots 0x00B0F880 to
-/// 0x00B0F8B0]
+/// When a script scales a creature's equipped items, the item script commands shall scale the items of the slots 0, 1,
+/// 2, 4, 5, 6, 7, 9, 10, 11, 12 and 13 of the active set alone. [`ForScript_ScaleEquippedItems` 0x006A88F0,
+/// s_equipmentSlots 0x00B0F880 to 0x00B0F8B0]
 #[test]
 fn a_scale_reaches_only_the_listed_slots_of_the_active_set() {
     const SCALED_SLOTS: [i32; 12] = [0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12, 13];
@@ -552,9 +554,9 @@ impl Differs {
     }
 }
 
-/// When a script scales a creature's equipped items, the item script commands shall leave an item showing no material, with no
-/// progression or a 0 cell, and give the others their own progression's cell. [`ForScript_ScaleEquippedItems` 0x006A88F0 at
-/// 0x006A89D9, 0x006A89E6, 0x006A8A03 and 0x006A8A16, `CCItem::GetShowMaterial` 0x00752C80]
+/// When a script scales a creature's equipped items, the item script commands shall leave an item showing no material,
+/// with no progression or a 0 cell, and give the others their own progression's cell. [`ForScript_ScaleEquippedItems`
+/// 0x006A88F0 at 0x006A89D9, 0x006A89E6, 0x006A8A03 and 0x006A8A16, `CCItem::GetShowMaterial` 0x00752C80]
 #[test]
 fn a_scale_gives_each_qualifying_item_its_own_progression_cell() {
     use Differs::{NoProgression, NoShow, NoShowCell, OtherProgression, ShowsTwo, UnreadCell, ZeroCell};
@@ -577,9 +579,9 @@ fn a_scale_gives_each_qualifying_item_its_own_progression_cell() {
     }
 }
 
-/// When a scale gives an item the material it has, the item script commands shall still set it: the appearance slot takes it
-/// again and the item's stats go off and on, the armour not doubled. [`ForScript_ScaleEquippedItems` 0x006A88F0 at 0x006A8A1B
-/// through `CCItem::SetMaterialType` 0x00756540]
+/// When a scale gives an item the material it has, the item script commands shall still set it: the appearance slot
+/// takes it again and the item's stats go off and on, the armour not doubled. [`ForScript_ScaleEquippedItems`
+/// 0x006A88F0 at 0x006A8A1B through `CCItem::SetMaterialType` 0x00756540]
 #[test]
 fn a_scale_sets_the_material_even_where_it_is_the_same() {
     let mut b = Bench::new();
@@ -600,9 +602,9 @@ fn a_scale_sets_the_material_even_where_it_is_the_same() {
     assert!((crate::game::items::contract_tests::armour(&b.w, c) - before).abs() < 1e-6);
 }
 
-/// When a script calls ScaleEquippedItems, the item script commands shall take the object then the level, push nothing, and
-/// scale nothing for no object or a non-creature. [`ScriptCommand::ScaleEquippedItems` 0x006664D0: the pops at 0x006664E6 and
-/// 0x00666504, the failures at 0x006664EF and 0x0066650B, the return at 0x00666546]
+/// When a script calls ScaleEquippedItems, the item script commands shall take the object then the level, push nothing,
+/// and scale nothing for no object or a non-creature. [`ScriptCommand::ScaleEquippedItems` 0x006664D0: the pops at
+/// 0x006664E6 and 0x00666504, the failures at 0x006664EF and 0x0066650B, the return at 0x00666546]
 #[test]
 fn the_scale_command_takes_an_object_and_a_level_and_pushes_nothing() {
     let mut b = Bench::new();

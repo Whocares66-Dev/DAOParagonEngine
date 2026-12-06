@@ -1,19 +1,22 @@
-//! `GFxMovieRoot::SetVariable` (0x0095A3B0) and the variables it keeps for a clip that is not there yet, with no player behind it.
+//! `GFxMovieRoot::SetVariable` (0x0095A3B0) and the variables it keeps for a clip that is not there yet, with no player
+//! behind it.
 //!
-//! The exe: `SetVariable(path, value, setType)` (0 normal, 1 pending, 2 permanent) tries the set (0x0093DA90, which logs an error
-//! for an unresolved path only when `setType` is 0, 0x0095A4AA) and answers whether it took. When it failed and `setType` is not 0,
-//! or when `setType` is 2, `FUN_00958090` keeps the value (0x0095A4AE, 0x0095A4B3). The kept variables are a hash from a clip's path
-//! to a list of nodes {name, value, permanent} (+0xA14); when a clip is made at that path (`FUN_00958480`, called from the clip's
-//! creation, 0x00958BE3 and the others) each node is set on it, the nodes not permanent are dropped, and the permanent ones stay for
-//! the next clip made there.
+//! The exe: `SetVariable(path, value, setType)` (0 normal, 1 pending, 2 permanent) tries the set (0x0093DA90, which
+//! logs an error for an unresolved path only when `setType` is 0, 0x0095A4AA) and answers whether it took. When it
+//! failed and `setType` is not 0, or when `setType` is 2, `FUN_00958090` keeps the value (0x0095A4AE, 0x0095A4B3). The
+//! kept variables are a hash from a clip's path to a list of nodes {name, value, permanent} (+0xA14); when a clip is
+//! made at that path (`FUN_00958480`, called from the clip's creation, 0x00958BE3 and the others) each node is set on
+//! it, the nodes not permanent are dropped, and the permanent ones stay for the next clip made there.
 //!
-//! The path normalisation is `FUN_00958090`'s: the full path is split at the first ':' or else the last '.' (`FUN_00933870`) into the
-//! clip's path and the variable's name; a "_root" prefix becomes "_level0"; a path not starting "_level" gets "_level0." in front.
+//! The path normalisation is `FUN_00958090`'s: the full path is split at the first ':' or else the last '.'
+//! (`FUN_00933870`) into the clip's path and the variable's name; a "_root" prefix becomes "_level0"; a path not
+//! starting "_level" gets "_level0." in front.
 //!
-//! Containers: the path hash's order is never seen (it is looked up by a path, never walked), a `HashMap`. A path's node list is
-//! applied in its order, which a setter on the clip could see: new nodes are linked right after the list's head (0x0095839F), so
-//! the order is the first node, then the newest to the oldest, and the list keeps it (a `Vec`, a new node inserted at 1). A name is
-//! compared as the exe's interned string pointers are: exactly, case included (0x00958363).
+//! Containers: the path hash's order is never seen (it is looked up by a path, never walked), a `HashMap`. A path's
+//! node list is applied in its order, which a setter on the clip could see: new nodes are linked right after the list's
+//! head (0x0095839F), so the order is the first node, then the newest to the oldest, and the list keeps it (a `Vec`, a
+//! new node inserted at 1). A name is compared as the exe's interned string pointers are: exactly, case included
+//! (0x00958363).
 
 use std::collections::HashMap;
 
@@ -33,16 +36,17 @@ impl SetType {
     pub fn from_code(code: i32) -> Self {
         match code {
             0 => Self::Normal,
-            // `setType == 2` makes a node permanent (0x00958090: 0x0095837F, 0x009583CE, 0x00958406; 0x0095A3B0: 0x0095A4B3).
+            // `setType == 2` makes a node permanent (0x00958090: 0x0095837F, 0x009583CE, 0x00958406; 0x0095A3B0:
+            // 0x0095A4B3).
             2 => Self::Permanent,
             _ => Self::Pending,
         }
     }
 }
 
-/// `FUN_00933870`: the clip's path and the variable's name of a full path. The first ':' splits it, else the last '.'; the text
-/// before it (less a trailing '/', 0x0093392A) is the path and the text after it the name. A path with neither but a '/' is a path
-/// with no name; with none of the three there is no split (false, both empty).
+/// `FUN_00933870`: the clip's path and the variable's name of a full path. The first ':' splits it, else the last '.';
+/// the text before it (less a trailing '/', 0x0093392A) is the path and the text after it the name. A path with neither
+/// but a '/' is a path with no name; with none of the three there is no split (false, both empty).
 pub fn split_path(full: &str) -> Option<(String, String)> {
     let at = full.find(':').or_else(|| full.rfind('.'));
     match at {
@@ -58,8 +62,8 @@ pub fn split_path(full: &str) -> Option<(String, String)> {
     }
 }
 
-/// `FUN_00958090`'s key: the path and name a variable is kept under, or none when nothing is kept (0x009580EE: no split and so an
-/// empty name).
+/// `FUN_00958090`'s key: the path and name a variable is kept under, or none when nothing is kept (0x009580EE: no split
+/// and so an empty name).
 pub fn sticky_key(full: &str) -> Option<(String, String)> {
     let Some((mut path, name)) = split_path(full) else {
         // 0x009580E4 not taken: the name is empty, nothing is stored.
@@ -99,10 +103,11 @@ impl<V> Default for Sticky<V> {
 }
 
 impl<V> Sticky<V> {
-    /// `FUN_00958090(path, value, setType)` (0x00958433, the node store; 0x0095A4B5, called by `SetVariable` after a failed set or a
-    /// permanent one): keeps the value under its clip's path. A name already kept there takes the new value
-    /// (0x00958363, `FUN_00983480`) and is permanent from then on if this is a permanent set (0x009583CC: a flag already set stays);
-    /// else a new node (permanent when `setType` is 2) goes in right after the list's head (0x0095839F), or alone for a new path.
+    /// `FUN_00958090(path, value, setType)` (0x00958433, the node store; 0x0095A4B5, called by `SetVariable` after a
+    /// failed set or a permanent one): keeps the value under its clip's path. A name already kept there takes the new
+    /// value (0x00958363, `FUN_00983480`) and is permanent from then on if this is a permanent set (0x009583CC: a flag
+    /// already set stays); else a new node (permanent when `setType` is 2) goes in right after the list's head
+    /// (0x0095839F), or alone for a new path.
     pub fn keep(&mut self, full: &str, value: V, set_type: SetType) {
         let Some((path, name)) = sticky_key(full) else {
             return;
@@ -124,9 +129,9 @@ impl<V> Sticky<V> {
         }
     }
 
-    /// `FUN_00958480(path)`, a clip made at `path` (a normalised path: "_level0.mc"): the variables kept for it in their order, for
-    /// the caller to set on it. A node not permanent is dropped as it is taken (0x00958480's free); the permanent ones stay in
-    /// their order, and a path left with none is forgotten (`FUN_00953720`).
+    /// `FUN_00958480(path)`, a clip made at `path` (a normalised path: "_level0.mc"): the variables kept for it in
+    /// their order, for the caller to set on it. A node not permanent is dropped as it is taken (0x00958480's free);
+    /// the permanent ones stay in their order, and a path left with none is forgotten (`FUN_00953720`).
     pub fn resolve(&mut self, path: &str) -> Vec<(String, V)>
     where
         V: Clone,
@@ -148,7 +153,8 @@ impl<V> Sticky<V> {
     }
 }
 
-/// What `SetVariable` (0x0095A3B0) does after the set was tried: whether the value is kept (0x0095A4AA, 0x0095A4AE, 0x0095A4B3).
+/// What `SetVariable` (0x0095A3B0) does after the set was tried: whether the value is kept (0x0095A4AA, 0x0095A4AE,
+/// 0x0095A4B3).
 pub fn keeps(took: bool, set_type: SetType) -> bool {
     if took {
         set_type == SetType::Permanent
@@ -157,8 +163,8 @@ pub fn keeps(took: bool, set_type: SetType) -> bool {
     }
 }
 
-/// Whether a set of `path` needs a clip to resolve: a path with a ':', a '/' or a '.' does (`FUN_00930D20`, 0x0093DA90's branch);
-/// the rest is a plain variable set that cannot fail.
+/// Whether a set of `path` needs a clip to resolve: a path with a ':', a '/' or a '.' does (`FUN_00930D20`,
+/// 0x0093DA90's branch); the rest is a plain variable set that cannot fail.
 pub fn needs_clip(path: &str) -> bool {
     path.contains([':', '/', '.'])
 }
@@ -174,10 +180,11 @@ pub struct SetResult {
     pub kept: bool,
 }
 
-/// `SetVariable(path, value, setType)` (0x0095A3B0): `resolves` says whether the clip a path names is there, `set` sets the value
-/// (0x0093DA90). A path needing a clip that does not resolve does not take; a plain name always does (`needs_clip`). The path is
-/// never null here: a Rust string cannot be (the exe's 0x0095A3CC test logs "NULL pathToVar passed to SetVariable/SetDouble()"), and
-/// the movie being there (0x0095A3BA) is the caller's, which has no movie to call it on without one.
+/// `SetVariable(path, value, setType)` (0x0095A3B0): `resolves` says whether the clip a path names is there, `set` sets
+/// the value (0x0093DA90). A path needing a clip that does not resolve does not take; a plain name always does
+/// (`needs_clip`). The path is never null here: a Rust string cannot be (the exe's 0x0095A3CC test logs "NULL pathToVar
+/// passed to SetVariable/SetDouble()"), and the movie being there (0x0095A3BA) is the caller's, which has no movie to
+/// call it on without one.
 pub fn set_variable<V: Clone>(
     store: &mut Sticky<V>,
     path: &str,

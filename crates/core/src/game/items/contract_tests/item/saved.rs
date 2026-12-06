@@ -1,5 +1,6 @@
-//! An item's save and load: what `SaveToStruct` writes (`CCObject::SaveToStruct` 0x00697EE0, `CCItem::SaveToStruct` 0x00754020), what
-//! `LoadFromStruct` (0x00758340) reads back over the template's values, and what the party's inventory load does (`Inventory::Load` 0x00740790).
+//! An item's save and load: what `SaveToStruct` writes (`CCObject::SaveToStruct` 0x00697EE0, `CCItem::SaveToStruct`
+//! 0x00754020), what `LoadFromStruct` (0x00758340) reads back over the template's values, and what the party's
+//! inventory load does (`Inventory::Load` 0x00740790).
 
 use super::*;
 use crate::game::items::runes::RUNE_ENABLED;
@@ -49,8 +50,9 @@ struct Tag {
     written: &'static str,
 }
 
-/// When an item is saved, the item shall write an empty tag where its tag is exactly its resref and its tag as it is otherwise, a difference of case
-/// included. [`CCObject::SaveToStruct` 0x00697EE0 at 0x00698197, 0x006981A9; `std::operator==` 0x004C0DE0, `wstring::compare`]
+/// When an item is saved, the item shall write an empty tag where its tag is exactly its resref and its tag as it is
+/// otherwise, a difference of case included. [`CCObject::SaveToStruct` 0x00697EE0 at 0x00698197, 0x006981A9;
+/// `std::operator==` 0x004C0DE0, `wstring::compare`]
 #[test]
 fn an_item_saves_an_empty_tag_where_its_tag_is_its_resref() {
     let cases = [
@@ -91,7 +93,8 @@ fn gapped(a: u32, b: u32) -> Vec<u32> {
 
 const GAPPED_NAMES: &[&str] = &["", "gen_im_rune_a", "", "gen_im_rune_b"];
 
-/// A case of the rune templates an item saves: the slots (the ids of the two runes, a gone rune, or empty) and the names written.
+/// A case of the rune templates an item saves: the slots (the ids of the two runes, a gone rune, or empty) and the
+/// names written.
 struct Subitems {
     case: &'static str,
     slots: fn(u32, u32) -> Vec<u32>,
@@ -104,9 +107,9 @@ impl Subitems {
     }
 }
 
-/// When an item with runes is saved, the item shall write one template name per slot in slot order, blank for an empty slot or a
-/// gone rune, and none where every slot is empty. [`CCItem::SaveToStruct` 0x00754020 at 0x007541C2 to 0x007541E9, 0x007541EB,
-/// 0x007541FB, 0x0075424A, 0x00754248]
+/// When an item with runes is saved, the item shall write one template name per slot in slot order, blank for an empty
+/// slot or a gone rune, and none where every slot is empty. [`CCItem::SaveToStruct` 0x00754020 at 0x007541C2 to
+/// 0x007541E9, 0x007541EB, 0x007541FB, 0x0075424A, 0x00754248]
 #[test]
 fn an_item_saves_its_runes_templates_slot_by_slot_or_none_where_all_are_empty() {
     let cases = [
@@ -142,8 +145,8 @@ impl VfxIds {
     }
 }
 
-/// When an item is saved, the item shall write one visual id for each property, -1 for a property that put no visual on, a longer list cut. [`CCItem::
-/// SaveToStruct` 0x00754020 at 0x0075433E, 0x00754419; `SetPropertyVfxId` 0x007536C0]
+/// When an item is saved, the item shall write one visual id for each property, -1 for a property that put no visual
+/// on, a longer list cut. [`CCItem:: SaveToStruct` 0x00754020 at 0x0075433E, 0x00754419; `SetPropertyVfxId` 0x007536C0]
 #[test]
 fn an_item_saves_one_visual_id_for_each_property_minus_one_for_none() {
     let cases = [
@@ -171,9 +174,10 @@ enum Owner {
     Chest,
 }
 
-/// When a save puts an item back, the party's inventory or a placeable shall immediately hold it with no INVENTORY_ADDED queued, and the placeable one
-/// added once the load is over. [`CCParty::Load` 0x00637D50 at 0x00637F4A to 0x00637F7A; `CCPlaceable::LoadFromAreaInstance` 0x0074EFE0 at 0x0074F11C,
-/// 0x0074F1A3, 0x0074F1B6; `ItemLocation::LoadItemList` 0x007626C0 under the flags 0x40]
+/// When a save puts an item back, the party's inventory or a placeable shall immediately hold it with no
+/// INVENTORY_ADDED queued, and the placeable one added once the load is over. [`CCParty::Load` 0x00637D50 at 0x00637F4A
+/// to 0x00637F7A; `CCPlaceable::LoadFromAreaInstance` 0x0074EFE0 at 0x0074F11C, 0x0074F1A3, 0x0074F1B6;
+/// `ItemLocation::LoadItemList` 0x007626C0 under the flags 0x40]
 #[test]
 fn an_item_loaded_from_a_save_enters_its_owner_quietly() {
     for owner in [Owner::Party, Owner::Chest] {
@@ -200,8 +204,9 @@ fn an_item_loaded_from_a_save_enters_its_owner_quietly() {
     }
 }
 
-/// When a save that lacks the item's material puts an item back, the item shall immediately hold the saved cost, no newly-acquired mark and no store
-/// mark. [`ItemLocation::LoadItemList` 0x007626C0 under the flags 0x40; `CCItem::LoadFromStruct` 0x00758340 at 0x007586DA]
+/// When a save that lacks the item's material puts an item back, the item shall immediately hold the saved cost, no
+/// newly-acquired mark and no store mark. [`ItemLocation::LoadItemList` 0x007626C0 under the flags 0x40;
+/// `CCItem::LoadFromStruct` 0x00758340 at 0x007586DA]
 #[test]
 fn a_loaded_item_is_put_back_silently_with_its_saved_cost() {
     const SAVED_COST: i32 = 77;
@@ -247,8 +252,9 @@ impl Packed {
     }
 }
 
-/// When the party's inventory is loaded, the inventory shall immediately put each item of the backpack's list into the party's pack in the list's order,
-/// then each of the plot items' list. [`Inventory::Load` 0x00740790 at 0x007407CC, 0x007407DE]
+/// When the party's inventory is loaded, the inventory shall immediately put each item of the backpack's list into the
+/// party's pack in the list's order, then each of the plot items' list. [`Inventory::Load` 0x00740790 at 0x007407CC,
+/// 0x007407DE]
 #[test]
 fn the_partys_inventory_is_loaded_backpack_first_then_plot_items() {
     let cases = [
@@ -284,8 +290,9 @@ fn the_partys_inventory_is_loaded_backpack_first_then_plot_items() {
     }
 }
 
-/// When the party's inventory is loaded, the inventory shall immediately hold the saved money as its total, without the change byte only `Money::Add`
-/// and `Subtract` set. [`Inventory::Load` 0x00740790 at 0x007407F0; `Money::Load` 0x007CA0C0 at 0x007CA0FA]
+/// When the party's inventory is loaded, the inventory shall immediately hold the saved money as its total, without the
+/// change byte only `Money::Add` and `Subtract` set. [`Inventory::Load` 0x00740790 at 0x007407F0; `Money::Load`
+/// 0x007CA0C0 at 0x007CA0FA]
 #[test]
 fn the_partys_inventory_load_sets_the_purse_without_marking_it_changed() {
     const SAVED_MONEY: i32 = 1234;
@@ -306,8 +313,9 @@ fn the_partys_inventory_load_sets_the_purse_without_marking_it_changed() {
     ));
 }
 
-/// When the party's inventory is loaded, the inventory shall immediately hold the saved MaxItems as its limit, 0 included, and a record without it
-/// leave the limit. [`Inventory::Load` 0x00740790; `Backpack::Load` 0x0080D160; `ListItemLocation::LoadItemList` 0x007CA990 at 0x007CA9C6]
+/// When the party's inventory is loaded, the inventory shall immediately hold the saved MaxItems as its limit, 0
+/// included, and a record without it leave the limit. [`Inventory::Load` 0x00740790; `Backpack::Load` 0x0080D160;
+/// `ListItemLocation::LoadItemList` 0x007CA990 at 0x007CA9C6]
 #[test]
 fn the_partys_inventory_load_sets_the_limit_to_the_saved_max_items() {
     let mut b = bench();
@@ -326,7 +334,8 @@ fn the_partys_inventory_load_sets_the_limit_to_the_saved_max_items() {
     }
 }
 
-/// A case of the recipes a saved inventory carries: the ones known before, the saved list (none where the save has not the field) and the known after.
+/// A case of the recipes a saved inventory carries: the ones known before, the saved list (none where the save has not
+/// the field) and the known after.
 struct Recipes {
     case: &'static str,
     known: &'static [i32],
@@ -350,8 +359,9 @@ impl Recipes {
     }
 }
 
-/// When the party's inventory is loaded with a recipe list, the inventory shall immediately know the saved recipes in order, each
-/// once, the known ones cleared first. [`Inventory::Load` 0x00740790 at 0x00740800, 0x0074082C, 0x00740835, 0x0074086D, 0x0074087E]
+/// When the party's inventory is loaded with a recipe list, the inventory shall immediately know the saved recipes in
+/// order, each once, the known ones cleared first. [`Inventory::Load` 0x00740790 at 0x00740800, 0x0074082C, 0x00740835,
+/// 0x0074086D, 0x0074087E]
 #[test]
 fn the_partys_inventory_load_replaces_the_known_recipes_with_the_saved_list() {
     let cases = [
@@ -382,8 +392,9 @@ fn the_partys_inventory_load_replaces_the_known_recipes_with_the_saved_list() {
 /// The flags a restored item holds: droppable, stealable, damaged, irremovable, indestructible, infinite.
 type Flags = [bool; 6];
 
-/// When a save puts an item back, the item shall hold the saved droppable, stealable, damaged, irremovable, indestructible and infinite flags, each as true
-/// or false, over the template's. [`CCItem::LoadFromStruct` 0x00758340 at 0x00758455, 0x007587CF]
+/// When a save puts an item back, the item shall hold the saved droppable, stealable, damaged, irremovable,
+/// indestructible and infinite flags, each as true or false, over the template's. [`CCItem::LoadFromStruct` 0x00758340
+/// at 0x00758455, 0x007587CF]
 #[test]
 fn a_loaded_item_holds_the_saved_flags_over_the_templates() {
     let mut b = bench();
@@ -422,8 +433,9 @@ fn a_loaded_item_holds_the_saved_flags_over_the_templates() {
     }
 }
 
-/// When a save puts an item back, the item shall hold the saved stack, recipe and cost over the template's, the cost as saved where the save lacks
-/// the item's material. [`CCItem::LoadFromStruct` 0x00758340 at 0x0075841D, 0x0075867D, 0x007586DA]
+/// When a save puts an item back, the item shall hold the saved stack, recipe and cost over the template's, the cost as
+/// saved where the save lacks the item's material. [`CCItem::LoadFromStruct` 0x00758340 at 0x0075841D, 0x0075867D,
+/// 0x007586DA]
 #[test]
 fn a_loaded_item_holds_the_saved_stack_recipe_and_cost() {
     let mut b = bench();
@@ -451,15 +463,16 @@ fn a_loaded_item_holds_the_saved_stack_recipe_and_cost() {
     assert_eq!((d.stack, d.props.crafting_recipe, d.value), (34, 4, 1320));
 }
 
-/// A case of a saved base cost: the saved field, where the save has it, and the base cost the item holds (the template's where it is absent).
+/// A case of a saved base cost: the saved field, where the save has it, and the base cost the item holds (the
+/// template's where it is absent).
 struct BaseCost {
     case: &'static str,
     saved: Option<i32>,
     held: i32,
 }
 
-/// When a save puts an item back, the item shall hold the saved base cost wherever the save has the field, 0 included, and else the template's. [`CCItem::
-/// LoadFromStruct` 0x00758340 reading BaseCost 0x3FD]
+/// When a save puts an item back, the item shall hold the saved base cost wherever the save has the field, 0 included,
+/// and else the template's. [`CCItem:: LoadFromStruct` 0x00758340 reading BaseCost 0x3FD]
 #[test]
 fn a_loaded_item_holds_a_saved_base_cost_over_the_templates_zero_included() {
     const TEMPLATE_COST: i32 = 25;
@@ -497,15 +510,16 @@ fn a_loaded_item_holds_a_saved_base_cost_over_the_templates_zero_included() {
     }
 }
 
-/// A case of a saved heraldry byte: the field where the save has it, and the heraldry held (the template's 3 where it is absent).
+/// A case of a saved heraldry byte: the field where the save has it, and the heraldry held (the template's 3 where it
+/// is absent).
 struct Heraldry {
     case: &'static str,
     saved: Option<i32>,
     held: i32,
 }
 
-/// When a save puts an item back, the item shall hold the saved heraldry byte where the save has it and the template's otherwise. [`CCItem::LoadFromStruct`
-/// 0x00758340 reading field 0x3F6D into +0x46C]
+/// When a save puts an item back, the item shall hold the saved heraldry byte where the save has it and the template's
+/// otherwise. [`CCItem::LoadFromStruct` 0x00758340 reading field 0x3F6D into +0x46C]
 #[test]
 fn a_loaded_item_holds_the_saved_heraldry_byte_where_the_save_has_it() {
     const TEMPLATE_HERALDRY: i32 = 3;
@@ -548,8 +562,8 @@ fn a_loaded_item_holds_the_saved_heraldry_byte_where_the_save_has_it() {
     }
 }
 
-/// When a save puts an item back, the item shall hold the saved ability as it is, 0 and a negative one included, over the template's. [`CCItem::LoadFromStruct`
-/// 0x00758340 at 0x00758489 to 0x00758491 (SetItemAbilityId)]
+/// When a save puts an item back, the item shall hold the saved ability as it is, 0 and a negative one included, over
+/// the template's. [`CCItem::LoadFromStruct` 0x00758340 at 0x00758489 to 0x00758491 (SetItemAbilityId)]
 #[test]
 fn a_loaded_item_holds_the_saved_ability_as_it_is() {
     let mut b = bench();
@@ -574,9 +588,9 @@ fn a_loaded_item_holds_the_saved_ability_as_it_is() {
     }
 }
 
-/// When a save puts an item back, the item shall hold the saved property lists with each property's visual id and the shown on-hit
-/// property, a repeated id refused. [`CCItem::LoadFromStruct` 0x00758340 through `AddProperty` 0x00756800 and at 0x007585E9 to
-/// 0x00758651]
+/// When a save puts an item back, the item shall hold the saved property lists with each property's visual id and the
+/// shown on-hit property, a repeated id refused. [`CCItem::LoadFromStruct` 0x00758340 through `AddProperty` 0x00756800
+/// and at 0x007585E9 to 0x00758651]
 #[test]
 fn a_loaded_items_property_lists_and_visuals_are_restored_together() {
     let mut b = bench();
@@ -621,9 +635,9 @@ fn a_loaded_items_property_lists_and_visuals_are_restored_together() {
     );
 }
 
-/// When a save puts an item back with runes, the item shall hold each saved rune made from its template in its slot, the slots
-/// sized by the saved material first. [`CCItem::LoadFromStruct` 0x00758340 at 0x00758778, 0x0075880C, 0x00758877, 0x00758880,
-/// 0x007588E8, 0x0075892C]
+/// When a save puts an item back with runes, the item shall hold each saved rune made from its template in its slot,
+/// the slots sized by the saved material first. [`CCItem::LoadFromStruct` 0x00758340 at 0x00758778, 0x0075880C,
+/// 0x00758877, 0x00758880, 0x007588E8, 0x0075892C]
 #[test]
 fn a_loaded_item_holds_its_saved_runes_in_their_slots_after_its_material_sized_them() {
     let mut b = bench();
@@ -670,10 +684,10 @@ fn a_loaded_item_holds_its_saved_runes_in_their_slots_after_its_material_sized_t
     assert_eq!(b.w.get(runes[1]).unwrap().resref, "gem");
 }
 
-/// When a save that holds an item's material puts the item back, the item shall count its cost again from its base cost, its material and its
-/// properties in place of the saved cost, before its saved runes are made, so that an item saved with runes is put back without their worth.
-/// [`CCItem::LoadFromStruct` 0x00758340: `SetMaterialType` 0x00756540 at 0x00758778, which ends in `RecalculateCost` 0x00755430 (0x007566DC); the
-/// runes made after it at 0x007588E8]
+/// When a save that holds an item's material puts the item back, the item shall count its cost again from its base
+/// cost, its material and its properties in place of the saved cost, before its saved runes are made, so that an item
+/// saved with runes is put back without their worth. [`CCItem::LoadFromStruct` 0x00758340: `SetMaterialType` 0x00756540
+/// at 0x00758778, which ends in `RecalculateCost` 0x00755430 (0x007566DC); the runes made after it at 0x007588E8]
 #[test]
 fn a_loaded_items_cost_is_counted_again_with_its_material_before_its_runes_are_made() {
     const SAVED_COST: i32 = 999;
@@ -708,8 +722,9 @@ fn a_loaded_items_cost_is_counted_again_with_its_material_before_its_runes_are_m
     );
 }
 
-/// When a save puts an item back, the item shall hold the save's material, the material 0 like any other, and the save's stack size as it is,
-/// neither raised nor clamped. [`CCItem::LoadFromStruct` 0x00758340: `SetStackSize` with the raw ItemStackSize, `SetMaterialType` at 0x00758778]
+/// When a save puts an item back, the item shall hold the save's material, the material 0 like any other, and the
+/// save's stack size as it is, neither raised nor clamped. [`CCItem::LoadFromStruct` 0x00758340: `SetStackSize` with
+/// the raw ItemStackSize, `SetMaterialType` at 0x00758778]
 #[test]
 fn a_loaded_item_holds_the_saved_material_and_stack_size_as_they_are() {
     let mut b = bench();
@@ -723,9 +738,9 @@ fn a_loaded_item_holds_the_saved_material_and_stack_size_as_they_are() {
     assert_eq!((b.data(id).material, b.data(id).stack), (0, 0));
 }
 
-/// When a save puts a stackable item back into a list, the list shall take it onto a stack of its kind that has room for all of it, and hold an
-/// item no stack takes as an item of its own. [`ItemLocation::LoadItemList` 0x007626C0 under the flags 0x40; `ItemLocation::Add` 0x00762240's
-/// walk of the list; `CCItem::MergeStack` 0x00755D10]
+/// When a save puts a stackable item back into a list, the list shall take it onto a stack of its kind that has room
+/// for all of it, and hold an item no stack takes as an item of its own. [`ItemLocation::LoadItemList` 0x007626C0 under
+/// the flags 0x40; `ItemLocation::Add` 0x00762240's walk of the list; `CCItem::MergeStack` 0x00755D10]
 #[test]
 fn a_loaded_stackable_item_joins_a_stack_of_its_kind_that_has_room() {
     let mut b = bench();
@@ -742,8 +757,9 @@ fn a_loaded_stackable_item_joins_a_stack_of_its_kind_that_has_room() {
     assert_eq!(b.w.backpack(c).len(), 2, "a sword stacks on nothing");
 }
 
-/// When a save puts an item back, the item shall be the object of its saved id under its saved tag, with the saved plot flag and script variables.
-/// [`CCItem::LoadFromStruct` 0x00758340 at 0x0075838F (`CCObject::LoadFromStruct` 0x00698ED0, the plot byte 0x3F7A) and 0x00758991 (`SetNamedSlot` 0x00602650)]
+/// When a save puts an item back, the item shall be the object of its saved id under its saved tag, with the saved plot
+/// flag and script variables. [`CCItem::LoadFromStruct` 0x00758340 at 0x0075838F (`CCObject::LoadFromStruct`
+/// 0x00698ED0, the plot byte 0x3F7A) and 0x00758991 (`SetNamedSlot` 0x00602650)]
 #[test]
 fn a_loaded_item_is_the_object_of_its_saved_id_under_its_saved_tag() {
     const SAVED_ID: u32 = 0x00A0_0001;

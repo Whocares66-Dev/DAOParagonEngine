@@ -6,10 +6,9 @@ use super::*;
 use crate::game::party::membership::{ACTIVE, set_follower_state};
 
 /// When a saved game is loaded, the loading mode shall give its first drain in this order: MODULE_LOAD (naming no
-/// creator: `CCModule::Load` writes the event's type alone), the module's ENTER for the hero, the saved events as filed,
-/// the area's ENTER; never MODULE_START.
-/// [CCModule::Load 0x00605430, RaiseEntryEvents 0x0069DA70, AIMaster::Load 0x0064AAD0 at step 0x12, AddObject
-/// 0x0068BF90 at step 0x15]
+/// creator: `CCModule::Load` writes the event's type alone), the module's ENTER for the hero, the saved events as
+/// filed, the area's ENTER; never MODULE_START. [CCModule::Load 0x00605430, RaiseEntryEvents 0x0069DA70, AIMaster::Load
+/// 0x0064AAD0 at step 0x12, AddObject 0x0068BF90 at step 0x15]
 #[test]
 fn a_saved_games_load_raises_module_load_the_heros_enter_the_saved_events_then_the_areas_enter() {
     let module = world().module();

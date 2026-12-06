@@ -28,10 +28,10 @@ mod contract_tests;
 
 use crate::world::World;
 
-/// What one visit has done to an item (`CCItem+0x5C0`, `StoreFlag`): what makes a trade undone at its own price. The movie
-/// reads it as 0, 1 or 2 (`Item.StoreFlag`, [`StoreMark::flag`]). Not saved: every item is unmarked after a load (no
-/// reference in `CCItem::SaveToStruct` 0x00754020 or `LoadFromStruct` 0x00758340). A marked item does not stack with an
-/// unmarked one (`CCItem::CanMergeWith` compares it, 0x00755AD2), and a part split off keeps it (0x00758E00).
+/// What one visit has done to an item (`CCItem+0x5C0`, `StoreFlag`): what makes a trade undone at its own price. The
+/// movie reads it as 0, 1 or 2 (`Item.StoreFlag`, [`StoreMark::flag`]). Not saved: every item is unmarked after a load
+/// (no reference in `CCItem::SaveToStruct` 0x00754020 or `LoadFromStruct` 0x00758340). A marked item does not stack
+/// with an unmarked one (`CCItem::CanMergeWith` compares it, 0x00755AD2), and a part split off keeps it (0x00758E00).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StoreMark {
     #[default]
@@ -52,8 +52,8 @@ impl StoreMark {
         }
     }
 
-    /// The mark an item takes when a store buys it: sold, or unmarked again where it had been bought in this visit (its sale
-    /// undoes the purchase; `Store::SellItem` 0x007EC3AF..0x007EC3BA).
+    /// The mark an item takes when a store buys it: sold, or unmarked again where it had been bought in this visit (its
+    /// sale undoes the purchase; `Store::SellItem` 0x007EC3AF..0x007EC3BA).
     fn after_sale(self) -> Self {
         if self == Self::Bought {
             Self::Unmarked
@@ -62,8 +62,8 @@ impl StoreMark {
         }
     }
 
-    /// The mark an item takes when a store sells it: bought, or unmarked again where the store had bought it in this visit
-    /// (`Store::BuyItem` 0x007ED025..0x007ED030).
+    /// The mark an item takes when a store sells it: bought, or unmarked again where the store had bought it in this
+    /// visit (`Store::BuyItem` 0x007ED025..0x007ED030).
     fn after_purchase(self) -> Self {
         if self == Self::Sold {
             Self::Unmarked
@@ -73,9 +73,9 @@ impl StoreMark {
     }
 }
 
-/// An amount of copper a store keeps, or none at all: -1 to a script and a save (the store's money +0x474 and its most for
-/// one sale +0x478, each -1 by default, the constructor 0x007ED830). Only -1 is "no limit": any other number is a limit,
-/// a negative one included (a script may set one, unclamped: 0x0065AA60).
+/// An amount of copper a store keeps, or none at all: -1 to a script and a save (the store's money +0x474 and its most
+/// for one sale +0x478, each -1 by default, the constructor 0x007ED830). Only -1 is "no limit": any other number is a
+/// limit, a negative one included (a script may set one, unclamped: 0x0065AA60).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Copper {
     Unlimited,
@@ -104,7 +104,8 @@ impl Copper {
         }
     }
 
-    /// Raised by `by` (lowered by a negative one), a plain 32-bit sum; no limit stays no limit (0x007EC40F, 0x007ED07F).
+    /// Raised by `by` (lowered by a negative one), a plain 32-bit sum; no limit stays no limit (0x007EC40F,
+    /// 0x007ED07F).
     fn add(&mut self, by: i32) {
         if let Self::Amount(n) = self {
             *n = n.wrapping_add(by);
@@ -130,7 +131,8 @@ pub struct Store {
 }
 
 impl Default for Store {
-    /// A store as the constructor makes it (0x007ED830): 100 percent both ways, no limit to its money or a sale, no lists.
+    /// A store as the constructor makes it (0x007ED830): 100 percent both ways, no limit to its money or a sale, no
+    /// lists.
     fn default() -> Self {
         Self {
             markup: 100,
@@ -143,8 +145,8 @@ impl Default for Store {
     }
 }
 
-/// A store's fields as a file holds them: its template (`.utm`), its area's struct or its save (`STO1`). A number a file
-/// lacks is none and leaves the store's own; the rows are added to the store's lists.
+/// A store's fields as a file holds them: its template (`.utm`), its area's struct or its save (`STO1`). A number a
+/// file lacks is none and leaves the store's own; the rows are added to the store's lists.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StoreFields {
     /// "MarkUp", or the save's 0x3F17 (16151).
@@ -206,8 +208,8 @@ impl Store {
 
     /// A file's fields read over the store (`Store::ReadFields` 0x007EBDD0 and `Store::LoadFromStruct` 0x007EC0B0, one
     /// shape): each number the file has replaces the store's; each row is appended to its list, with no test for a row
-    /// already there, so a store loaded from a save holds its template's rows twice ([`Store::will_buy`] asks only whether a
-    /// row is listed, so no answer changes).
+    /// already there, so a store loaded from a save holds its template's rows twice ([`Store::will_buy`] asks only
+    /// whether a row is listed, so no answer changes).
     pub fn read_fields(&mut self, fields: &StoreFields) {
         self.markup = fields.markup.unwrap_or(self.markup);
         self.markdown = fields.markdown.unwrap_or(self.markdown);
@@ -229,8 +231,8 @@ impl Store {
         }
     }
 
-    /// What the store asks for `count` of an item of per-unit `cost` (`GetBuyPrice` 0x007EB770): at its mark-down where the
-    /// item was sold to it in this visit (bought back for what it fetched), else at its mark-up.
+    /// What the store asks for `count` of an item of per-unit `cost` (`GetBuyPrice` 0x007EB770): at its mark-down where
+    /// the item was sold to it in this visit (bought back for what it fetched), else at its mark-up.
     pub fn charges(&self, cost: i32, mark: StoreMark, count: i32) -> i32 {
         let percent = if mark == StoreMark::Sold {
             self.markdown
@@ -240,8 +242,8 @@ impl Store {
         price(percent, cost, count)
     }
 
-    /// What the store pays for `count` of an item of per-unit `cost` (`GetSellPrice` 0x007EB6F0): at its mark-up where the
-    /// item was bought from it in this visit (sold back for what it cost), else at its mark-down.
+    /// What the store pays for `count` of an item of per-unit `cost` (`GetSellPrice` 0x007EB6F0): at its mark-up where
+    /// the item was bought from it in this visit (sold back for what it cost), else at its mark-down.
     pub fn pays(&self, cost: i32, mark: StoreMark, count: i32) -> i32 {
         let percent = if mark == StoreMark::Bought {
             self.markup
@@ -251,9 +253,9 @@ impl Store {
         price(percent, cost, count)
     }
 
-    /// Whether the store buys an item of `base_item` for `price` (`WillBuy` 0x007EBD00): the base item not in WillNotBuy
-    /// where that has a row, WillOnlyBuy then not looked at; else in WillOnlyBuy where that has a row; and the price within
-    /// its money and within the most it pays for one sale.
+    /// Whether the store buys an item of `base_item` for `price` (`WillBuy` 0x007EBD00): the base item not in
+    /// WillNotBuy where that has a row, WillOnlyBuy then not looked at; else in WillOnlyBuy where that has a row; and
+    /// the price within its money and within the most it pays for one sale.
     pub fn will_buy(&self, base_item: i32, price: i32) -> bool {
         let kind = if self.will_not_buy.is_empty() {
             self.will_only_buy.is_empty() || self.will_only_buy.contains(&base_item)
@@ -284,9 +286,9 @@ fn price(percent: i32, cost: i32, count: i32) -> i32 {
     (per_unit as i32).wrapping_mul(count.max(1))
 }
 
-/// A store's template stock entry (a `.utm`'s StoreList element): the item's template, the entry's StackSize where it has
-/// one (the item keeps its own otherwise: `CCItem::ReadEntryFields` 0x00753710), and whether the store holds it in endless
-/// supply (`Infinite`, item +0x650).
+/// A store's template stock entry (a `.utm`'s StoreList element): the item's template, the entry's StackSize where it
+/// has one (the item keeps its own otherwise: `CCItem::ReadEntryFields` 0x00753710), and whether the store holds it in
+/// endless supply (`Infinite`, item +0x650).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoreStock {
     pub resref: String,

@@ -21,11 +21,11 @@ pub fn handle_message_set_sound_set(
 /// The probability the voice page's audition plays its entry at: the `FLD1` at 0x0060BA56.
 pub const TEST_SOUND_SET_PROBABILITY: f32 = 1.0;
 
-/// `GUI::DragonAgeGUISystem::HandleMessage_TestSoundSetMessage` (0x0060BA20): the voice page's audition. Unhandled (false,
-/// 0x0060BA72) where the scene is not the creation screen (the `GUICharGen` cast at 0x0060BA38) or its paperdoll has no
-/// creature (+0x110's +0x5C attribute, 0x0060BA54). Else the message's entry (+4, 0x0060BA62) is played on the paper creature
-/// (`ECX` at 0x0060BA66) by `ForScript_PlaySoundSet` (0x006B5740) at [`TEST_SOUND_SET_PROBABILITY`], forced (the 1 at
-/// 0x0060BA58), and the message is handled (0x0060BA6D).
+/// `GUI::DragonAgeGUISystem::HandleMessage_TestSoundSetMessage` (0x0060BA20): the voice page's audition. Unhandled
+/// (false, 0x0060BA72) where the scene is not the creation screen (the `GUICharGen` cast at 0x0060BA38) or its
+/// paperdoll has no creature (+0x110's +0x5C attribute, 0x0060BA54). Else the message's entry (+4, 0x0060BA62) is
+/// played on the paper creature (`ECX` at 0x0060BA66) by `ForScript_PlaySoundSet` (0x006B5740) at
+/// [`TEST_SOUND_SET_PROBABILITY`], forced (the 1 at 0x0060BA58), and the message is handled (0x0060BA6D).
 pub fn handle_message_test_sound_set(
     world: &mut crate::world::World,
     chargen_screen: bool,

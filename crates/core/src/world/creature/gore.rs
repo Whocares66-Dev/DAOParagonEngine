@@ -7,13 +7,15 @@ pub const BODY_CAP: f32 = 0.3;
 /// The most the face shaders read (`min r0.w, c49.x, 0.2`).
 pub const FACE_CAP: f32 = 0.2;
 
-/// The creature's gore as the model's threshold gets it: `ForScript_GetCreatureGoreLevel`, 0.0 with the `ShowGore` option off.
+/// The creature's gore as the model's threshold gets it: `ForScript_GetCreatureGoreLevel`, 0.0 with the `ShowGore`
+/// option off.
 pub fn threshold(show_gore: bool, gore: f32) -> f32 {
     if show_gore { gore } else { 0.0 }
 }
 
-/// The third coordinate the body families (Ch1, Ch2, Cloth, Weapon) read the map at: 0 where there is no gore (the shader then
-/// leaves the colour as it is), else `1/3 + 2/3 w` for `w = clamp(min(threshold, 0.3), 0, 1)` (`lrp r0.x, 0.3333, 1, w`, `min 1`).
+/// The third coordinate the body families (Ch1, Ch2, Cloth, Weapon) read the map at: 0 where there is no gore (the
+/// shader then leaves the colour as it is), else `1/3 + 2/3 w` for `w = clamp(min(threshold, 0.3), 0, 1)` (`lrp r0.x,
+/// 0.3333, 1, w`, `min 1`).
 pub fn body_depth(threshold: f32) -> f32 {
     let w = threshold.min(BODY_CAP).clamp(0.0, 1.0);
     if w > 0.0 {
@@ -32,10 +34,10 @@ fn unorm16(x: f32) -> u32 {
     (x.clamp(0.0, 1.0) * 65535.0).round() as u32
 }
 
-/// The two depths of a threshold, in a mesh's tag: the body's in the low 16 bits and the face's in the high, as 16-bit unorms
-/// (WGSL's `unpack2x16unorm`). 0 is no gore at all.
+/// The two depths of a threshold, in a mesh's tag: the body's in the low 16 bits and the face's in the high, as 16-bit
+/// unorms (WGSL's `unpack2x16unorm`). 0 is no gore at all.
 pub fn tag(threshold: f32) -> u32 {
-    // A tag where the body's depth is a number but the face's rounds to 0 (a threshold under 1/131070) is the body's alone: the
-    // shader tests each for 0 on its own.
+    // A tag where the body's depth is a number but the face's rounds to 0 (a threshold under 1/131070) is the body's
+    // alone: the shader tests each for 0 on its own.
     unorm16(body_depth(threshold)) | (unorm16(face_depth(threshold)) << 16)
 }

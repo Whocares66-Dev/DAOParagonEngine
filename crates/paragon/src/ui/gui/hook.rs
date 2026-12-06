@@ -11,25 +11,26 @@ use paragon_data::tables::{Cell, Tables};
 use paragon_gui::player::{ExternalValue, Host, Reply};
 use std::sync::{Arc, Mutex};
 
-/// `GuiFSCommand::SetCursor` 0x0051C420: the movie's cursor (+0xE4, 0x0051C474) becomes the command's whole argument as it
-/// is, empty included, in place of what it last asked for; no other movie's is touched and nothing is answered.
+/// `GuiFSCommand::SetCursor` 0x0051C420: the movie's cursor (+0xE4, 0x0051C474) becomes the command's whole argument as
+/// it is, empty included, in place of what it last asked for; no other movie's is touched and nothing is answered.
 pub(crate) fn gui_fs_command_set_cursor(tree: &mut Tree, movie: &str, args: &str) {
     tree.cursors.insert(movie.to_owned(), args.to_owned());
 }
 
-/// `GuiFSCommand::QuitGame` 0x0051BB50: `EclipseGame::Shutdown` (0x004031F0) on the game, whatever the arguments, nothing
-/// answered. The exit is asked for ([`quit_asked`] sends the app's exit, with the exit code 0 `s_exitCode` holds,
-/// 0x004031FF), and the profile is written on it (`profile::write_at_exit`, 0x004031FA → 0x0048A030).
+/// `GuiFSCommand::QuitGame` 0x0051BB50: `EclipseGame::Shutdown` (0x004031F0) on the game, whatever the arguments,
+/// nothing answered. The exit is asked for ([`quit_asked`] sends the app's exit, with the exit code 0 `s_exitCode`
+/// holds, 0x004031FF), and the profile is written on it (`profile::write_at_exit`, 0x004031FA → 0x0048A030).
 pub(crate) fn gui_fs_command_quit_game(tree: &mut Tree) {
     tree.quit = true;
 }
 
 /// `GuiExternal::SendMessage` 0x0051C800: with a value and the first a string (0x0051C829, 0x0051C832), the message
-/// `BuildSendMessage` makes of them (0x0051C83B; messages.rs `from_values`), if it makes one (0x0051C855, 0x0051C859), is
-/// handed to `send` before the call returns (`Messages::Send` 0x004D20C0 at 0x0051C85D, which runs the handler inside the
-/// call); the function is void, so nothing is answered. Left: the release of the exe's message (0x0051C87C; the text is
-/// dropped here), and `BuildSendMessage`'s token for the path before the last dot (0x00524EEB..0x00524F08: no message
-/// without a token and its target), which Paragon's handlers do not have: they take their target from the text.
+/// `BuildSendMessage` makes of them (0x0051C83B; messages.rs `from_values`), if it makes one (0x0051C855, 0x0051C859),
+/// is handed to `send` before the call returns (`Messages::Send` 0x004D20C0 at 0x0051C85D, which runs the handler
+/// inside the call); the function is void, so nothing is answered. Left: the release of the exe's message (0x0051C87C;
+/// the text is dropped here), and `BuildSendMessage`'s token for the path before the last dot (0x00524EEB..0x00524F08:
+/// no message without a token and its target), which Paragon's handlers do not have: they take their target from the
+/// text.
 pub(crate) fn gui_external_send_message(args: &[ExternalValue], send: impl FnOnce(&str)) -> ExternalValue {
     if let Some(message) = crate::ui::messages::from_values(args) {
         send(&message);
@@ -67,8 +68,8 @@ impl Hook {
         self.calls.lock().unwrap().push(line);
     }
 
-    /// The text of the attribute a `GetValue`/`GetString`/`GetNumber` path names (`TokenManager::Find` 0x005C6E80), none
-    /// for a path the tree lacks, which is logged the first time it is asked for.
+    /// The text of the attribute a `GetValue`/`GetString`/`GetNumber` path names (`TokenManager::Find` 0x005C6E80),
+    /// none for a path the tree lacks, which is logged the first time it is asked for.
     fn tree_value(&self, name: &str, path: &str) -> Option<String> {
         let mut tree = self.tree.lock();
         let text = tree.get(path);
@@ -107,8 +108,8 @@ impl Hook {
 impl Host for Hook {
     fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
         match name {
-            // "<id> ...": the talk table's string, empty for an id it lacks (`GuiFSCommand::GetTlkString` 0x0051EAE0, core's
-            // `gui_fs_command_get_tlk_string`: the id up to the first space, the rest unread).
+            // "<id> ...": the talk table's string, empty for an id it lacks (`GuiFSCommand::GetTlkString` 0x0051EAE0,
+            // core's `gui_fs_command_get_tlk_string`: the id up to the first space, the rest unread).
             "GetTlkString" => {
                 let mut id = 0;
                 let text = paragon_core::gui::system::gui_fs_command_get_tlk_string(args, |i| {
@@ -132,12 +133,12 @@ impl Host for Hook {
                 });
                 Some(ExternalValue::Number(rows).into())
             }
-            // "<table> <row> <column>" as core reads each form (`gui_fs_command_cell_ask`: `Get2DAValueByColumnName` 0x00521320,
-            // `ByRowIndexColumnName` 0x00521120, `ByRowIndexColumnHash` 0x00520F80, `GetM2DAValueByIndex` 0x00520870,
-            // `GetM2DAValue` 0x00520AD0, `Get2DAValueByIndex` 0x005215D0). The cell is written by its column's type (core's
-            // `gui_fs_command_get_2da_value`); a table, row or column not found answers the empty string (type 5 always:
-            // 0x005210B4; `Get2DAValue` 0x00520D30's 0x00520F24; `Get2DAValueByIndex`'s 0x005216F3), the M2DA forms null
-            // (type 1, preset at 0x00520945 and 0x00520BA5).
+            // "<table> <row> <column>" as core reads each form (`gui_fs_command_cell_ask`: `Get2DAValueByColumnName`
+            // 0x00521320, `ByRowIndexColumnName` 0x00521120, `ByRowIndexColumnHash` 0x00520F80, `GetM2DAValueByIndex`
+            // 0x00520870, `GetM2DAValue` 0x00520AD0, `Get2DAValueByIndex` 0x005215D0). The cell is written by its
+            // column's type (core's `gui_fs_command_get_2da_value`); a table, row or column not found answers the empty
+            // string (type 5 always: 0x005210B4; `Get2DAValue` 0x00520D30's 0x00520F24; `Get2DAValueByIndex`'s
+            // 0x005216F3), the M2DA forms null (type 1, preset at 0x00520945 and 0x00520BA5).
             "Get2DAValue"
             | "Get2DAValueByIndex"
             | "Get2DAValueByColumnName"
@@ -171,9 +172,9 @@ impl Host for Hook {
                 })();
                 if ask.typed {
                     // DAOLib's cells say number or text and whether a number's column is a float (type 2). Left: a bool
-                    // column's cell (type 3, the exe's bool answer at 0x00520C74) comes from DAOLib as a whole number like
-                    // an int's, with nothing to tell the two apart, so it is answered as the number 0 or 1; core's rule
-                    // takes the bool once DAOLib gives a cell's column type.
+                    // column's cell (type 3, the exe's bool answer at 0x00520C74) comes from DAOLib as a whole number
+                    // like an int's, with nothing to tell the two apart, so it is answered as the number 0 or 1; core's
+                    // rule takes the bool once DAOLib gives a cell's column type.
                     let cell = found.as_ref().map(|(row, hash, cell)| match cell {
                         Cell::Number(v) if self.install.worksheet_cell_is_float(ask.table, *row, *hash) => {
                             paragon_core::gui::system::M2daCell::Float(*v as f32)
@@ -197,26 +198,27 @@ impl Host for Hook {
                     }));
                 Some(ExternalValue::String(text).into())
             }
-            // The markup the designers wrote (`<header>`, `<b>`...; FS `ReplaceDesignerTags` 0x0051F410, EI 0x0051F2F0) turned into what a text field takes: left as it is,
-            // the text fields' own HTML takes it.
+            // The markup the designers wrote (`<header>`, `<b>`...; FS `ReplaceDesignerTags` 0x0051F410, EI 0x0051F2F0)
+            // turned into what a text field takes: left as it is, the text fields' own HTML takes it.
             "ReplaceDesignerTags" => {
                 let text = self
                     .tree
                     .lock()
                     .replace_designer_tags(args, &self.tags, |id| self.talks.string(id));
                 self.log(format!("ReplaceDesignerTags {args:?} -> {text:?}"));
-                // The `<img>` the tooltips' header ends with (FloatingTooltip.as: HTML_HEADER_CLOSE) stays: Paragon's Ruffle (the
-                // fork Whocares66-Dev/ruffle, branch paragon-gfx-img: ea24ef78 and our commits) lays it out in the line as
-                // Scaleform does (#73).
+                // The `<img>` the tooltips' header ends with (FloatingTooltip.as: HTML_HEADER_CLOSE) stays: Paragon's
+                // Ruffle (the fork Whocares66-Dev/ruffle, branch paragon-gfx-img: ea24ef78 and our commits) lays it out
+                // in the line as Scaleform does (#73).
                 Some(ExternalValue::String(text).into())
             }
-            // "<decimals> <number>": the number's text formatted as GetNumberFormatW does (core's `format_float`, 0x0051D4B0).
+            // "<decimals> <number>": the number's text formatted as GetNumberFormatW does (core's `format_float`,
+            // 0x0051D4B0).
             "FormatFloat" => {
                 let text = paragon_core::gui::panels::datetime::format_float(args);
                 Some(ExternalValue::String(text).into())
             }
-            // `GuiFSCommand::GetItemStat` 0x007152F0, "<item> <stat>" (core's `gui_fs_command_get_item_stat`): the world's
-            // item of that id answers its GetItemStat, the number; no such item, or nothing lent, no answer.
+            // `GuiFSCommand::GetItemStat` 0x007152F0, "<item> <stat>" (core's `gui_fs_command_get_item_stat`): the
+            // world's item of that id answers its GetItemStat, the number; no such item, or nothing lent, no answer.
             "GetItemStat" => {
                 let data = crate::scripting::install_data::InstallData::new(&self.install, None);
                 let stat = self
@@ -224,10 +226,11 @@ impl Host for Hook {
                     .with(|lent| paragon_core::gui::system::gui_fs_command_get_item_stat(&lent.world, &data, args))??;
                 Some(ExternalValue::Number(f64::from(stat)).into())
             }
-            // A specialization's achievement (HasAchievement 0x007163D0 → `OnlineFeatures::HasAchievementByName` 0x0047A610:
-            // the name exact, its record's +0x10C; a name not listed is false), core's `Interface::has_achievement_by_name`
-            // asked of the script world's records, which start from the player's profile (scripting.rs `seed_achievements`;
-            // see core's `world::properties::can_level_up`). Nothing lent, no answer.
+            // A specialization's achievement (HasAchievement 0x007163D0 → `OnlineFeatures::HasAchievementByName`
+            // 0x0047A610: the name exact, its record's +0x10C; a name not listed is false), core's
+            // `Interface::has_achievement_by_name` asked of the script world's records, which start from the player's
+            // profile (scripting.rs `seed_achievements`; see core's `world::properties::can_level_up`). Nothing lent,
+            // no answer.
             "HasAchievement" => {
                 let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
                 let has = self
@@ -236,7 +239,8 @@ impl Host for Hook {
                 Some(ExternalValue::Bool(has).into())
             }
             // "<creature> <ability>": `GuiFSCommand::HasAbilityPreRequisites` 0x00715E10, asked of the world's creature
-            // (`paragon_core::scripting::commands::Functions::has_ability_pre_requisites`); no such creature, no answer.
+            // (`paragon_core::scripting::commands::Functions::has_ability_pre_requisites`); no such creature, no
+            // answer.
             "HasAbilityPreRequisites" => {
                 let open = self.lend.with(|lent| {
                     crate::scripting::with_world_functions(
@@ -254,8 +258,9 @@ impl Host for Hook {
                 let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
                 Some(ExternalValue::Number(f64::from(first_prereq_of(&data, args))).into())
             }
-            // "<creature> <item>": `GuiFSCommand::CreatureCanUseItem` 0x00715180, asked of the world's creature and item
-            // (`paragon_core::scripting::commands::Functions::creature_can_use_item`), the number 1 or 0; either missing, no answer.
+            // "<creature> <item>": `GuiFSCommand::CreatureCanUseItem` 0x00715180, asked of the world's creature and
+            // item (`paragon_core::scripting::commands::Functions::creature_can_use_item`), the number 1 or 0; either
+            // missing, no answer.
             "CreatureCanUseItem" => {
                 let can = self.lend.with(|lent| {
                     crate::scripting::with_world_functions(
@@ -268,9 +273,10 @@ impl Host for Hook {
                 })??;
                 Some(ExternalValue::Number(f64::from(u8::from(can))).into())
             }
-            // "<item> <creature>" (0x00715440): requirements.rs. An item that is not there answers the empty string. Both ids
-            // come in turn from one wide stringstream's `operator>>` (`read_unsigned`, 0x00715518 and 0x0071552D), each preset
-            // 0xFFFFFFFF (0x00715501), which is no object; after a failed read nothing more is read.
+            // "<item> <creature>" (0x00715440): requirements.rs. An item that is not there answers the empty string.
+            // Both ids come in turn from one wide stringstream's `operator>>` (`read_unsigned`, 0x00715518 and
+            // 0x0071552D), each preset 0xFFFFFFFF (0x00715501), which is no object; after a failed read nothing more is
+            // read.
             "GetItemRequirements" => {
                 let (item, creature) = paragon_core::game::items::can_use::get_item_requirements_ids(args);
                 let creature = i64::from(creature);
@@ -278,9 +284,9 @@ impl Host for Hook {
                 let answer = crate::ui::requirements::answer(&tree, &self.install, &self.talks, item, creature);
                 Some(ExternalValue::String(answer).into())
             }
-            // `GuiFSCommand::HasAbility` 0x00715CA0, "<creature> <ability>" (core's `gui_fs_command_has_ability`): whether
-            // the world's creature of that id has the ability (`CCCreatureStats::HasAbility` 0x0071BEC0, its own list), the
-            // number 1 or 0; no such creature, or nothing lent, no answer.
+            // `GuiFSCommand::HasAbility` 0x00715CA0, "<creature> <ability>" (core's `gui_fs_command_has_ability`):
+            // whether the world's creature of that id has the ability (`CCCreatureStats::HasAbility` 0x0071BEC0, its
+            // own list), the number 1 or 0; no such creature, or nothing lent, no answer.
             "HasAbility" => {
                 let has = self
                     .lend
@@ -288,8 +294,8 @@ impl Host for Hook {
                 Some(ExternalValue::Number(f64::from(u8::from(has))).into())
             }
             // `GuiFSCommand::IsModalAbilityActive` 0x00716250, "<creature> <ability>" (core's
-            // `gui_fs_command_is_modal_ability_active`): whether the ability is in the creature's active modal list, the number
-            // 1 or 0; no such creature, the bool false. Nothing lent, no answer.
+            // `gui_fs_command_is_modal_ability_active`): whether the ability is in the creature's active modal list,
+            // the number 1 or 0; no such creature, the bool false. Nothing lent, no answer.
             "IsModalAbilityActive" => {
                 let active = self.lend.with(|lent| {
                     paragon_core::gui::system::gui_fs_command_is_modal_ability_active(&lent.world, args)
@@ -302,7 +308,8 @@ impl Host for Hook {
                     .into(),
                 )
             }
-            // The tactics screen's lists (gui_tactics.rs): `_root.fsc_retval`, and for targets and conditions `fsc_retval2`.
+            // The tactics screen's lists (gui_tactics.rs): `_root.fsc_retval`, and for targets and conditions
+            // `fsc_retval2`.
             "ListTacticTargets"
             | "ListTacticBaseConditions"
             | "ListTacticConditions"
@@ -337,14 +344,16 @@ impl Host for Hook {
                 let name = paragon_core::ai::tactics::screen::object_name_by_id(&self.tree.lock().object_names, args);
                 Some(ExternalValue::String(name).into())
             }
-            // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe sets no answer and the movie keeps its preset; here 0).
+            // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe
+            // sets no answer and the movie keeps its preset; here 0).
             "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().count(args.trim()) as f64).into()),
-            // `GuiFSCommand::SetValue` 0x0051BD40 and `SetValueUnicode` 0x0051F6E0: the path up to the first space, the rest the
-            // value (with no space both the whole argument), set on the attribute (nothing for a path the tree lacks);
-            // SetValueUnicode's value is decoded to 16-bit units (`Tree::set_value_unicode`).
+            // `GuiFSCommand::SetValue` 0x0051BD40 and `SetValueUnicode` 0x0051F6E0: the path up to the first space, the
+            // rest the value (with no space both the whole argument), set on the attribute (nothing for a path the tree
+            // lacks); SetValueUnicode's value is decoded to 16-bit units (`Tree::set_value_unicode`).
             "SetValue" | "SetValueUnicode" => {
                 debug!("gui {}: {name} {args}", self.movie);
-                // The tactics screen's writes land in the selected creature's own tactics, in the world lent to the movie.
+                // The tactics screen's writes land in the selected creature's own tactics, in the world lent to the
+                // movie.
                 if name == "SetValue" {
                     let (path, value) = paragon_core::gui::system::gui_fs_command_set_value(args);
                     let tree = &self.tree;
@@ -368,8 +377,9 @@ impl Host for Hook {
                 }
                 None
             }
-            // The menu's New Game (the engine: GUIScene's LoadModule, then the module's creation): `LoadModule <module>`,
-            // handed on with the movie that sent it (`GuiFSCommand::LoadModule` 0x0051B8D0's first argument).
+            // The menu's New Game (the engine: GUIScene's LoadModule, then the module's creation): `LoadModule
+            // <module>`, handed on with the movie that sent it (`GuiFSCommand::LoadModule` 0x0051B8D0's first
+            // argument).
             "LoadModule" => {
                 self.log(format!("LoadModule {args}"));
                 self.messages
@@ -384,8 +394,9 @@ impl Host for Hook {
                 gui_fs_command_quit_game(&mut self.tree.lock());
                 None
             }
-            // "<event path>": the whole argument, untrimmed, is the event's path, played in 2-D (`GuiFSCommand::PlaySound`
-            // 0x0051D300, core's `gui_fs_command_play_sound`, → 0x00522BF0); an empty one plays nothing.
+            // "<event path>": the whole argument, untrimmed, is the event's path, played in 2-D
+            // (`GuiFSCommand::PlaySound` 0x0051D300, core's `gui_fs_command_play_sound`, → 0x00522BF0); an empty one
+            // plays nothing.
             "PlaySound" => {
                 if let Some(path) = paragon_core::gui::sound::gui_fs_command_play_sound(args) {
                     self.sounds.event(path);
@@ -433,12 +444,12 @@ impl Host for Hook {
                 gui_fs_command_set_cursor(&mut self.tree.lock(), &self.movie, args);
                 None
             }
-            // The load screens' `FinishIntro` and `FinishOutro` (LoadScreen.as): `GuiFSCommand::StopMovie` 0x0051CBF0 posts a
-            // StopMovieMessage for the movie named, as it is, this movie's own when the name is empty (core's
-            // `gui_fs_command_stop_movie`), and the manager's handler
-            // (0x00511A50 -> 0x00511940) lets go of the buttons and runs `_root.FinishSceneFromGame`, whose `EndMovie` ends the
-            // scene and clears the movie's intervals (SceneManager.as). The post is delivered in the GUI update, after the
-            // movies' step: the call waits in `invokes` for the movie's next turn.
+            // The load screens' `FinishIntro` and `FinishOutro` (LoadScreen.as): `GuiFSCommand::StopMovie` 0x0051CBF0
+            // posts a StopMovieMessage for the movie named, as it is, this movie's own when the name is empty (core's
+            // `gui_fs_command_stop_movie`), and the manager's handler (0x00511A50 -> 0x00511940) lets go of the buttons
+            // and runs `_root.FinishSceneFromGame`, whose `EndMovie` ends the scene and clears the movie's intervals
+            // (SceneManager.as). The post is delivered in the GUI update, after the movies' step: the call waits in
+            // `invokes` for the movie's next turn.
             "StopMovie" => {
                 let movie = paragon_core::gui::system::gui_fs_command_stop_movie(&self.movie, args);
                 self.tree
@@ -453,17 +464,18 @@ impl Host for Hook {
                 *self.time_scale.lock().unwrap() = paragon_core::gui::system::gui_fs_command_set_time_scale(args);
                 None
             }
-            // `GuiFSCommand::AdvanceFrame` 0x0051CCC0 (core's `gui_fs_command_advance_frame`): the movie's first two are
-            // each a step of it by no time. The exe advances the view inside the call; Ruffle's player cannot be stepped
-            // from within its own call, so the step waits in `advances` and is taken straight after the movie's step.
+            // `GuiFSCommand::AdvanceFrame` 0x0051CCC0 (core's `gui_fs_command_advance_frame`): the movie's first two
+            // are each a step of it by no time. The exe advances the view inside the call; Ruffle's player cannot be
+            // stepped from within its own call, so the step waits in `advances` and is taken straight after the movie's
+            // step.
             "AdvanceFrame" => {
                 if let Some(dt) = paragon_core::gui::system::gui_fs_command_advance_frame(&mut self.advanced) {
                     self.advances.lock().unwrap().push(dt);
                 }
                 None
             }
-            // Nothing the shipped movies need: `Warning` 0x0051B3A0 (the exe's own is empty) and `MoveToFront` (registered
-            // by no one).
+            // Nothing the shipped movies need: `Warning` 0x0051B3A0 (the exe's own is empty) and `MoveToFront`
+            // (registered by no one).
             "MoveToFront" | "Warning" => None,
             _ => {
                 self.log(format!("fscommand {name} {args}"));
@@ -478,8 +490,8 @@ impl Host for Hook {
             _ => "",
         };
         match name {
-            // The typed route (`ExternalCommands.SendMessageValues`, [`gui_external_send_message`]): the message the values
-            // make is sent as the fscommand's is, answered as it is sent. No shipped movie calls it.
+            // The typed route (`ExternalCommands.SendMessageValues`, [`gui_external_send_message`]): the message the
+            // values make is sent as the fscommand's is, answered as it is sent. No shipped movie calls it.
             "SendMessage" => {
                 let movie = self.movie.clone();
                 gui_external_send_message(args, |message| {
@@ -487,8 +499,8 @@ impl Host for Hook {
                     self.send_message(message);
                 })
             }
-            // `GuiExternal::GetNumber` 0x0051CFD0 (core's `gui_external_get_number`): one string argument, its attribute's
-            // number; anything else null.
+            // `GuiExternal::GetNumber` 0x0051CFD0 (core's `gui_external_get_number`): one string argument, its
+            // attribute's number; anything else null.
             "GetNumber" => {
                 let string = match args.first() {
                     Some(ExternalValue::String(p)) => Some(p.as_str()),
@@ -499,8 +511,8 @@ impl Host for Hook {
                 })
                 .map_or(ExternalValue::Null, ExternalValue::Number)
             }
-            // `GuiExternal::GetValue` 0x0051EC60 (`GetString` 0x0051EE00 is its jump; core's `gui_external_get_value`): one
-            // string argument, its attribute's text; anything else null.
+            // `GuiExternal::GetValue` 0x0051EC60 (`GetString` 0x0051EE00 is its jump; core's `gui_external_get_value`):
+            // one string argument, its attribute's text; anything else null.
             "GetValue" | "GetString" => {
                 let string = match args.first() {
                     Some(ExternalValue::String(p)) => Some(p.as_str()),
@@ -512,8 +524,8 @@ impl Host for Hook {
                 .map_or(ExternalValue::Null, ExternalValue::String)
             }
             // `GuiExternal::ReplaceDesignerTags` 0x0051F2F0 (core's `gui_external_replace_designer_tags`): the first
-            // argument's string through ReplaceDesignerTags (0x0051F110, [`paragon_core::gui::tree::Tree::replace_designer_tags`]),
-            // always answered as a string.
+            // argument's string through ReplaceDesignerTags (0x0051F110,
+            // [`paragon_core::gui::tree::Tree::replace_designer_tags`]), always answered as a string.
             "ReplaceDesignerTags" => {
                 let first = match args.first() {
                     Some(ExternalValue::String(p)) => Some(p.as_str()),
@@ -527,9 +539,10 @@ impl Host for Hook {
                 self.log(format!("external ReplaceDesignerTags {args:?} -> {text:?}"));
                 ExternalValue::String(text)
             }
-            // The characters the front movie's text field refuses (the popups' name entry): `GuiExternal::FilterKeyboardInput`
-            // 0x0051C760: with exactly one argument (0x0051C78F), its string to `ScaleformManager::SetKeyboardFilter` 0x005110F0,
-            // which pushes the text field's input group for a filter and pops it for none; any other count changes nothing.
+            // The characters the front movie's text field refuses (the popups' name entry):
+            // `GuiExternal::FilterKeyboardInput` 0x0051C760: with exactly one argument (0x0051C78F), its string to
+            // `ScaleformManager::SetKeyboardFilter` 0x005110F0, which pushes the text field's input group for a filter
+            // and pops it for none; any other count changes nothing.
             "FilterKeyboardInput" => {
                 if let Some((filter, command)) = paragon_core::input::contexts::filter_keyboard_input(args.len(), path)
                 {
@@ -538,11 +551,11 @@ impl Host for Hook {
                 }
                 ExternalValue::Undefined
             }
-            // `GuiExternal::CanLevelUpFromCharacterSheet` 0x00713FE0: with exactly one argument (0x00714003), its creature
-            // (core's `gui_external_id`, `GetCreatureById`, any creature) answers whether it can level up
+            // `GuiExternal::CanLevelUpFromCharacterSheet` 0x00713FE0: with exactly one argument (0x00714003), its
+            // creature (core's `gui_external_id`, `GetCreatureById`, any creature) answers whether it can level up
             // (`CCCreature::CanLevelUp`), a bool; any other count, or no such creature (0x00714045), sets no value. The
-            // creatures the tree has views of are the bar's, the summons, the pool and the screens' creature: the record
-            // shows one of them, in camp any of the pool.
+            // creatures the tree has views of are the bar's, the summons, the pool and the screens' creature: the
+            // record shows one of them, in camp any of the pool.
             "CanLevelUpFromCharacterSheet" => {
                 let [ExternalValue::Number(n)] = args else {
                     return ExternalValue::Undefined;
@@ -552,8 +565,8 @@ impl Host for Hook {
                 tree.creature(id)
                     .map_or(ExternalValue::Undefined, |m| ExternalValue::Bool(m.can_level_up))
             }
-            // (GuiExternal::GetGender 0x007140C0): the creature's byte, 0 for no creature; any argument count but none (`JC` at
-            // 0x007140E8). The id is core's `gui_external_id`, truncated.
+            // (GuiExternal::GetGender 0x007140C0): the creature's byte, 0 for no creature; any argument count but none
+            // (`JC` at 0x007140E8). The id is core's `gui_external_id`, truncated.
             "GetGender" => {
                 let id = match args.first() {
                     Some(ExternalValue::Number(n)) => paragon_core::gui::system::gui_external_id(*n),
@@ -562,8 +575,9 @@ impl Host for Hook {
                 let gender = self.tree.lock().creature(id).map_or(0, |m| m.gender);
                 ExternalValue::Number(f64::from(gender))
             }
-            // (GuiExternal::IgnoreItemRequirements 0x00713F00): one numeric argument (0x00713F23) and an item (0x00713F65), else no
-            // answer; the id is core's `gui_external_id`, truncated. The answer is core's `ignores_requirements` (0x00755E50).
+            // (GuiExternal::IgnoreItemRequirements 0x00713F00): one numeric argument (0x00713F23) and an item
+            // (0x00713F65), else no answer; the id is core's `gui_external_id`, truncated. The answer is core's
+            // `ignores_requirements` (0x00755E50).
             "IgnoreItemRequirements" => {
                 let [ExternalValue::Number(id)] = args else {
                     return ExternalValue::Undefined;
@@ -579,8 +593,9 @@ impl Host for Hook {
                     })
             }
             // "<ability>": whether `GuiAbilityRecords::Find` (0x0062C730, core's `gui_ability_record_exists`) holds the
-            // ability, the number 1 or 0 (`GuiExternal::AbilityExists` 0x0051D130, core's `gui_external_ability_exists`; the
-            // crafting screen hides its runes' tab without Awakening's RUNECRAFTING, 410000). No argument, 0.
+            // ability, the number 1 or 0 (`GuiExternal::AbilityExists` 0x0051D130, core's
+            // `gui_external_ability_exists`; the crafting screen hides its runes' tab without Awakening's RUNECRAFTING,
+            // 410000). No argument, 0.
             "AbilityExists" => {
                 let first = args.first().map(|a| match a {
                     ExternalValue::Number(n) => *n,
@@ -592,23 +607,25 @@ impl Host for Hook {
                 }))
             }
             // The module's name (GuiExternal::GetCurrentModuleName 0x0051EE10, core's
-            // `gui_external_get_current_module_name`, read into the tree): module +0x230 as a string, null with no module.
-            // Character creation's first page shows its backgrounds box only in the campaign's module (CharGen.as
-            // MakeNewCharacter: `== "single player"`, DAConstants.DAO_MODULE_NAME).
+            // `gui_external_get_current_module_name`, read into the tree): module +0x230 as a string, null with no
+            // module. Character creation's first page shows its backgrounds box only in the campaign's module
+            // (CharGen.as MakeNewCharacter: `== "single player"`, DAConstants.DAO_MODULE_NAME).
             "GetCurrentModuleName" => {
                 let tree = self.tree.lock();
                 tree.module_name
                     .clone()
                     .map_or(ExternalValue::Null, ExternalValue::String)
             }
-            // The level-up's ability of a list member (a token path; `GuiExternal::GetAbilityAttributes` 0x00714570): [ID, UseType, Icon, GUIType, PrereqAbilityID,
-            // DisplayState], which the bridge puts in `_root.ReturnedAbilityAttributes` as the engine does.
+            // The level-up's ability of a list member (a token path; `GuiExternal::GetAbilityAttributes` 0x00714570):
+            // [ID, UseType, Icon, GUIType, PrereqAbilityID, DisplayState], which the bridge puts in
+            // `_root.ReturnedAbilityAttributes` as the engine does.
             "GetAbilityAttributes" => {
                 let tree = self.tree.lock();
                 let parts: Vec<&str> = path.split('.').collect();
                 debug!("gui: GetAbilityAttributes {path}");
                 match parts.as_slice() {
-                    // The level-up's lists, and the skills' and the spells' (under the creature selected, gui_abilities.rs).
+                    // The level-up's lists, and the skills' and the spells' (under the creature selected,
+                    // gui_abilities.rs).
                     ["CharGenCreature", "Stats", list, n] | ["GUI", "SelectedChar", "Stats", list, n] => tree
                         .chain(list, n.parse().unwrap_or(usize::MAX))
                         .map_or(ExternalValue::Undefined, |c| {
@@ -638,8 +655,8 @@ mod tests {
 
     use super::*;
 
-    /// `GuiExternal::SendMessage` 0x0051C800 sends the message it builds inside the call (`Messages::Send` 0x004D20C0 at
-    /// 0x0051C85D, before the RET): the send has run, once, with the message's text, when the call answers.
+    /// `GuiExternal::SendMessage` 0x0051C800 sends the message it builds inside the call (`Messages::Send` 0x004D20C0
+    /// at 0x0051C85D, before the RET): the send has run, once, with the message's text, when the call answers.
     #[test]
     fn gui_external_send_message_0x0051c800_sends_the_built_message_once_before_it_returns() {
         let mut sent = Vec::new();
@@ -665,8 +682,8 @@ mod tests {
         assert_eq!(sent, 0);
     }
 
-    /// `GuiExternal::SendMessage` 0x0051C800 is void (nothing answered up to the RET at 0x0051C88D), whether it sends or
-    /// not.
+    /// `GuiExternal::SendMessage` 0x0051C800 is void (nothing answered up to the RET at 0x0051C88D), whether it sends
+    /// or not.
     #[test]
     fn gui_external_send_message_0x0051c800_answers_nothing() {
         let answer = gui_external_send_message(&[ExternalValue::String("GUI.GoToCodex".into())], |_| {});
@@ -707,8 +724,8 @@ mod tests {
         assert_eq!(app.should_exit(), None);
     }
 
-    /// QuitGame takes nothing from the rest of the tree: what the movies wrote stays as it was when the exit is asked for
-    /// (0x0051BB50 reads no argument and calls only Shutdown).
+    /// QuitGame takes nothing from the rest of the tree: what the movies wrote stays as it was when the exit is asked
+    /// for (0x0051BB50 reads no argument and calls only Shutdown).
     #[test]
     fn quit_game_0x0051bb50_touches_nothing_else() {
         let mut t = Tree::default();
@@ -720,8 +737,8 @@ mod tests {
         assert_eq!(t.front_end, 2);
     }
 
-    /// `GuiFSCommand::SetCursor` 0x0051C420 stores the whole argument as the movie's cursor (+0xE4): its case, spaces and
-    /// ".cur" kept, nothing trimmed.
+    /// `GuiFSCommand::SetCursor` 0x0051C420 stores the whole argument as the movie's cursor (+0xE4): its case, spaces
+    /// and ".cur" kept, nothing trimmed.
     #[test]
     fn gui_fs_command_set_cursor_0x0051c420_keeps_the_argument_as_given() {
         let mut tree = Tree::default();
@@ -731,8 +748,8 @@ mod tests {
         }
     }
 
-    /// 0x0051C420 assigns (0x0051C474): each call replaces the last, and the empty argument leaves the cursor empty, not
-    /// "standard".
+    /// 0x0051C420 assigns (0x0051C474): each call replaces the last, and the empty argument leaves the cursor empty,
+    /// not "standard".
     #[test]
     fn gui_fs_command_set_cursor_0x0051c420_replaces_the_last_and_keeps_an_empty_one() {
         let mut tree = Tree::default();
@@ -765,7 +782,8 @@ mod tests {
     }
 
     /// The movie's cursor as 0x0051C420 left it is what `ScaleformManager::Update` (0x00516760) makes the interface's
-    /// default from: an empty one stays empty there, and so reaches `GUISystem::SetCursor` (0x00523960) as the empty name.
+    /// default from: an empty one stays empty there, and so reaches `GUISystem::SetCursor` (0x00523960) as the empty
+    /// name.
     #[test]
     fn gui_fs_command_set_cursor_0x0051c420_reaches_the_interfaces_cursor_as_it_is() {
         use paragon_core::input::cursor::interface_default;

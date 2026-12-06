@@ -1,5 +1,5 @@
-//! What a creature gives an item put in a hand slot or any slot when it is worn: the ghost and stealth effects of its hand items,
-//! the appearance slot written from it.
+//! What a creature gives an item put in a hand slot or any slot when it is worn: the ghost and stealth effects of its
+//! hand items, the appearance slot written from it.
 
 use super::*;
 use crate::animation::character::slot_of_inventory_slot;
@@ -63,8 +63,8 @@ fn a_stealthed_party_members_hand_item_gets_the_stealth_effect() {
     }
 }
 
-/// When a ghost with a combat humanoid's model wears a hand item, the creature shall start the item's ghost effect once,
-/// after the model's rebuild. [`CCCreature::OnItemEquipped` 0x006C16E0 at 0x006C1841, 0x006C1855..0x006C1893;
+/// When a ghost with a combat humanoid's model wears a hand item, the creature shall start the item's ghost effect
+/// once, after the model's rebuild. [`CCCreature::OnItemEquipped` 0x006C16E0 at 0x006C1841, 0x006C1855..0x006C1893;
 /// `BuildModel` 0x006BDC70 at 0x006BDD7E]
 #[test]
 fn a_hand_items_effect_is_added_after_the_models_rebuild_and_starts_once() {

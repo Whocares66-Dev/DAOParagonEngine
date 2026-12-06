@@ -9,7 +9,8 @@ use crate::gui::tree::Tree;
 use crate::gui::views::{Invoke, ItemView, StoreView};
 use crate::world::World;
 
-/// The popup layer's method that shows the item split (`PopupLayer.ShowItemSplitDialogFromGame`, the string at 0x00B02C68 pushed at 0x0060B9A3).
+/// The popup layer's method that shows the item split (`PopupLayer.ShowItemSplitDialogFromGame`, the string at
+/// 0x00B02C68 pushed at 0x0060B9A3).
 const SHOW_ITEM_SPLIT_DIALOG_FROM_GAME: &str = "ShowItemSplitDialogFromGame";
 
 /// The two views' paths, which the movie counts (`GetNumMembers`).
@@ -125,8 +126,8 @@ mod tests {
 
     /// `ItemMove::ItemMove` 0x007617F0 leaves the moved items empty (+0x20, 0x0076183D) and the merge byte 0 (+0x30,
     /// 0x00761849): a move that stops at the default moves nothing, so the screen gets no click and no full overlay.
-    /// The drop of an id that is no item (`GetItemById` answering 0, 0x006A732A) stops there, for an id naming no object
-    /// and for an object of another kind alike.
+    /// The drop of an id that is no item (`GetItemById` answering 0, 0x006A732A) stops there, for an id naming no
+    /// object and for an object of another kind alike.
     #[test]
     fn a_move_that_stops_at_the_default_moves_nothing() {
         use crate::game::items::{GuiItemMove, drop_item_gui};

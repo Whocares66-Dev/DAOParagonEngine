@@ -1,22 +1,22 @@
 //! A creature's character controller (#72): the capsule the engine walks each creature by, what it asks of each frame's
 //! move, and what the move leaves.
 //!
-//! **What DAOrigins.exe asks of it** \[C\]: the capsule is made by `CCCreature::CreatePhysicsController` 0x006B1ED0 through
-//! `Physics::PhysicsScene::CreateController` 0x00821B40 (slope limit 0.5000017, skin 0.1 m, step 0.5 m, z up,
+//! **What DAOrigins.exe asks of it** \[C\]: the capsule is made by `CCCreature::CreatePhysicsController` 0x006B1ED0
+//! through `Physics::PhysicsScene::CreateController` 0x00821B40 (slope limit 0.5000017, skin 0.1 m, step 0.5 m, z up,
 //! constrained climbing; other creatures met while their interaction is on, [`obstacles`]), and moved each frame by
 //! 0x006B6880 ([`displacement`], then the controller's move); 0x006B2220 reads its place back into the creature.
 //!
 //! Here too what decides whether it is met: the interaction count and flag (`ApplyControllerInteraction` 0x0069EB60 and
-//! its callers), the collision turned off and on by the death and flight clips' events, the plain placement of a creature
-//! without its capsule, and the move of one with no controller ([`no_capsule_move`]).
+//! its callers), the collision turned off and on by the death and flight clips' events, the plain placement of a
+//! creature without its capsule, and the move of one with no controller ([`no_capsule_move`]).
 //!
-//! `CreateController` only copies the caller's descriptor into PhysX's: the place widened to doubles, the up axis (2, z),
-//! the slope limit, skin and step ([`SLOPE_LIMIT`], [`SKIN`], [`STEP_OFFSET`]), the capsule's radius and height, with
-//! the descriptor's own constrained climbing (1 at 0x00821DCA) left as made. Paragon's native side makes the capsule so
-//! (native/physx_queries.cpp `Controller`: z up, constrained) and takes the three values with each move (ground.rs
-//! `controller_step`). Not ported: the box controller (kind 1, 0x00821BC9) and the null for any other kind (0x00821BAE),
-//! since the one caller, 0x006B1ED0, passes a capsule descriptor (vtable 0x00B0F418 at 0x006B20A5); the scene's lock, the
-//! hit report and the wrapper object, which are the exe's threads and object model.
+//! `CreateController` only copies the caller's descriptor into PhysX's: the place widened to doubles, the up axis (2,
+//! z), the slope limit, skin and step ([`SLOPE_LIMIT`], [`SKIN`], [`STEP_OFFSET`]), the capsule's radius and height,
+//! with the descriptor's own constrained climbing (1 at 0x00821DCA) left as made. Paragon's native side makes the
+//! capsule so (native/physx_queries.cpp `Controller`: z up, constrained) and takes the three values with each move
+//! (ground.rs `controller_step`). Not ported: the box controller (kind 1, 0x00821BC9) and the null for any other kind
+//! (0x00821BAE), since the one caller, 0x006B1ED0, passes a capsule descriptor (vtable 0x00B0F418 at 0x006B20A5); the
+//! scene's lock, the hit report and the wrapper object, which are the exe's threads and object model.
 //!
 //! The move itself is the exe's PhysX 2.8 `NxController::move`, whose counterpart is PhysX 5's `PxController::move`
 //! (native/physx_queries.cpp, the app's movement/ground.rs `controller_step`; dev/PHYSX.md). Where the game's PhysX
@@ -34,7 +34,8 @@ use std::collections::HashMap;
 /// (0x006B20FB) and `CreateController` 0x00821B40 copies to the NxCapsuleControllerDesc's step offset (0x00821E56).
 pub const STEP_OFFSET: f32 = 0.5;
 /// How far short of what it meets the capsule stops (PhysX 5's contact offset): the float 0.1 at 0x00B0F290, which
-/// 0x006B1ED0 stores at its descriptor's +0x28 (0x006B20EA) and `CreateController` copies to the skin width (0x00821E66).
+/// 0x006B1ED0 stores at its descriptor's +0x28 (0x006B20EA) and `CreateController` copies to the skin width
+/// (0x00821E66).
 pub const SKIN: f32 = 0.1;
 /// The slope limit as the cosine of the steepest ground stood on: cos 60 degrees plus a millionth, the float 0.5000017
 /// (0x006B1ED0, its descriptor's +0x24 at 0x006B20DE, copied by `CreateController` at 0x00821E45); ground whose
@@ -47,7 +48,8 @@ pub const FALL: f32 = -9.81;
 /// The groups the move meets (0x006B6880).
 pub const MOVE_MASK: u32 = 0x0201_1134;
 /// The slide on steep ground (0x006B6880): it grows by 5 a second up to 20, moves the creature once past 0.01, and on
-/// ground it may stand on it is kept at 1 - 3 dt of itself, that share held to 0.1..0.9. The growth a second: the double 5.0 at 0x00B02CD0 (`FMUL` at 0x006B6940).
+/// ground it may stand on it is kept at 1 - 3 dt of itself, that share held to 0.1..0.9. The growth a second: the
+/// double 5.0 at 0x00B02CD0 (`FMUL` at 0x006B6940).
 const SLIDE_GROWTH: f64 = 5.0;
 /// The most the slide grows to: the float 20.0 at 0x00AE72FC (0x006B695A).
 const SLIDE_MOST: f32 = 20.0;
@@ -83,9 +85,9 @@ impl Flags {
 
 /// The step offset of the second move `UpdateController` (0x006B6880) makes after a first that hit something overhead
 /// (the controller's slot 0x40 true, 0x006B6A9D: `IsCollidingUp` 0x00838230, the byte +0xE that `Move` 0x00838240 keeps
-/// of its flags' bit 2): from where the first began (slot 0x1C with the place saved before it,
-/// 0x006B6AB1), with a step offset of 0 (0x006B6AC4), after which the offset is set back to [`STEP_OFFSET`] (the float 0.5
-/// at 0x00B0F28C, loaded at 0x006B6AF7). None when the first hit nothing overhead: one move only.
+/// of its flags' bit 2): from where the first began (slot 0x1C with the place saved before it, 0x006B6AB1), with a step
+/// offset of 0 (0x006B6AC4), after which the offset is set back to [`STEP_OFFSET`] (the float 0.5 at 0x00B0F28C, loaded
+/// at 0x006B6AF7). None when the first hit nothing overhead: one move only.
 pub fn retry_step_offset(first: Flags) -> Option<f32> {
     first.up.then_some(0.0)
 }
@@ -104,16 +106,16 @@ pub struct Stepped {
 
 /// The way one frame of a walking creature's controller is moved (0x006B6880), before the controller's move: from the
 /// capsule's feet at `feet` toward `to` (the step's x and y) and the fall, with the ground's normal under the creature
-/// (its cached GroundHeight, 0x006954C0), `dt` seconds. On ground steeper than the slope limit the slide grows and, once
-/// it moves, pushes the step down the slope: along the normal's level part, made a unit, at the slide times dt; elsewhere
-/// it dies away.
+/// (its cached GroundHeight, 0x006954C0), `dt` seconds. On ground steeper than the slope limit the slide grows and,
+/// once it moves, pushes the step down the slope: along the normal's level part, made a unit, at the slide times dt;
+/// elsewhere it dies away.
 ///
 /// The arithmetic is the exe's: the growth `dt * 5 + slide` and the share `1 - dt * 3` are each taken on the x87 stack
 /// and rounded to a float once (0x006B6940..0x006B694C, 0x006B69EB..0x006B69F5); the level part is made a unit by
-/// `Vector3::Normalized` (CALL 0x00451A30 at 0x006B699C, [`Vec3::normalized`]), then scaled by dt and that by the slide,
-/// each a float (`Scale3` 0x008D8B00 at 0x006B69C3 and 0x006B69D1). The clamps are the exe's compares: a slide that is
-/// not above 20 is kept (0x006B6966), and a share is 0.9 only when above it (`TEST AH, 0x41` at 0x006B6A05, whose `JNZ`
-/// an unordered compare takes too) and 0.1 only when under it (0x006B6A1C).
+/// `Vector3::Normalized` (CALL 0x00451A30 at 0x006B699C, [`Vec3::normalized`]), then scaled by dt and that by the
+/// slide, each a float (`Scale3` 0x008D8B00 at 0x006B69C3 and 0x006B69D1). The clamps are the exe's compares: a slide
+/// that is not above 20 is kept (0x006B6966), and a share is 0.9 only when above it (`TEST AH, 0x41` at 0x006B6A05,
+/// whose `JNZ` an unordered compare takes too) and 0.1 only when under it (0x006B6A1C).
 ///
 /// Not here: the branch for a creature with no controller (0x006B6B1D, [`no_capsule_move`]). Not ported: the placement
 /// by `CCObject::SetPosition` when the controller's slot 0x18 answers false (0x006B68B8) and the debug byte 0x00C353B5
@@ -142,14 +144,15 @@ pub fn displacement(feet: Vec3, to: Vec2, ground_normal: Vec3, slide: &mut Slide
     way
 }
 
-/// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the byte argument is not 0 (0x0069EB6E) and the visible
-/// byte (+0x1AC, 0x0069EB77) is set, else EXCLUDE; stored as the controller's flag ([`Controller::included`](crate::world::creature::records::Controller::included)). The exe writes it
-/// into the NxController only when the function runs (from `SetControllerInteractionCount` 0x0069EBB0,
-/// `AdjustControllerInteractionCount` 0x006A0E30 and `RefreshControllerInteraction` 0x0069EBD0, which `SetVisible` 0x006AA890 calls
-/// at 0x006AA8DD and the controller's creation at 0x006B21A4), so a later change of the visible byte does not move it until the
-/// next call. The argument is the caller's:
-/// `SetControllerInteractionCount` passes the count's low byte, `RefreshControllerInteraction` and
-/// `AdjustControllerInteractionCount` whether the count is above 0.
+/// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the byte argument is not 0 (0x0069EB6E) and the
+/// visible byte (+0x1AC, 0x0069EB77) is set, else EXCLUDE; stored as the controller's flag
+/// ([`Controller::included`](crate::world::creature::records::Controller::included)). The exe writes it into the
+/// NxController only when the function runs (from `SetControllerInteractionCount` 0x0069EBB0,
+/// `AdjustControllerInteractionCount` 0x006A0E30 and `RefreshControllerInteraction` 0x0069EBD0, which `SetVisible`
+/// 0x006AA890 calls at 0x006AA8DD and the controller's creation at 0x006B21A4), so a later change of the visible byte
+/// does not move it until the next call. The argument is the caller's: `SetControllerInteractionCount` passes the
+/// count's low byte, `RefreshControllerInteraction` and `AdjustControllerInteractionCount` whether the count is
+/// above 0.
 pub fn apply_controller_interaction(world: &mut World, creature: u32, argument: u8) {
     let shown = world.model_state(creature).is_some_and(|m| m.scene.shown());
     if let Some(c) = world.creature_mut(creature) {
@@ -157,8 +160,8 @@ pub fn apply_controller_interaction(world: &mut World, creature: u32, argument: 
     }
 }
 
-/// `CCCreature::SetControllerInteractionCount` (0x0069EBB0): the count's low byte written (+0x778, `MOVZX EDX, AL` at 0x0069EBB4)
-/// and passed on to [`apply_controller_interaction`].
+/// `CCCreature::SetControllerInteractionCount` (0x0069EBB0): the count's low byte written (+0x778, `MOVZX EDX, AL` at
+/// 0x0069EBB4) and passed on to [`apply_controller_interaction`].
 pub fn set_controller_interaction_count(world: &mut World, creature: u32, count: i32) {
     let low = count as u8;
     if let Some(o) = world.creature_mut(creature) {
@@ -167,8 +170,8 @@ pub fn set_controller_interaction_count(world: &mut World, creature: u32, count:
     apply_controller_interaction(world, creature, low);
 }
 
-/// `CCCreature::RefreshControllerInteraction` (0x0069EBD0): [`apply_controller_interaction`] with whether the count is above 0
-/// (`SETG` at 0x0069EBD7).
+/// `CCCreature::RefreshControllerInteraction` (0x0069EBD0): [`apply_controller_interaction`] with whether the count is
+/// above 0 (`SETG` at 0x0069EBD7).
 pub fn refresh_controller_interaction(world: &mut World, creature: u32) {
     if world.get(creature).is_none() {
         return;
@@ -177,21 +180,23 @@ pub fn refresh_controller_interaction(world: &mut World, creature: u32) {
     apply_controller_interaction(world, creature, u8::from(above));
 }
 
-/// The creature's interaction count (+0x778, [`Controller::interaction_count`](crate::world::creature::records::Controller::interaction_count)); 0
-/// for an object of another class, which has no controller to include.
+/// The creature's interaction count (+0x778,
+/// [`Controller::interaction_count`](crate::world::creature::records::Controller::interaction_count)); 0 for an object
+/// of another class, which has no controller to include.
 pub fn interaction_count(world: &World, creature: u32) -> i32 {
     world.creature(creature).map_or(0, |c| c.controller.interaction_count)
 }
 
-/// What the controller's creation applies (`RefreshControllerInteraction` 0x0069EBD0 at 0x006B21A4): the count above 0 and the
-/// creature shown (+0x1AC, 0x0069EB77).
+/// What the controller's creation applies (`RefreshControllerInteraction` 0x0069EBD0 at 0x006B21A4): the count above 0
+/// and the creature shown (+0x1AC, 0x0069EB77).
 fn controller_included_now(world: &World, creature: u32) -> bool {
     interaction_count(world, creature) > 0 && world.model_state(creature).is_some_and(|m| m.scene.shown())
 }
 
-/// The controller's flag as last applied ([`Controller::included`](crate::world::creature::records::Controller::included)), or, before any call, what the controller's creation
-/// applies (`RefreshControllerInteraction` at 0x006B21A4).
-/// An object of another class has no controller: not included.
+/// The controller's flag as last applied
+/// ([`Controller::included`](crate::world::creature::records::Controller::included)), or, before any call, what the
+/// controller's creation applies (`RefreshControllerInteraction` at 0x006B21A4). An object of another class has no
+/// controller: not included.
 pub fn controller_included(world: &World, creature: u32) -> bool {
     let Some(c) = world.creature(creature) else {
         return false;
@@ -202,9 +207,10 @@ pub fn controller_included(world: &World, creature: u32) -> bool {
 }
 
 impl World {
-    /// `CCCreature::EndManualPlacement` (0x006BA870, the creature's slot +0x178): where +0x420 is set it is cleared and the creature
-    /// snapped to the ground inside the call (`SnapToGround(this, 0)`, 0x006B1790): put on the ground under it where that is
-    /// elsewhere ([`placement::snap_placement`], over `tables`' walk grid). Nothing where +0x420 is clear.
+    /// `CCCreature::EndManualPlacement` (0x006BA870, the creature's slot +0x178): where +0x420 is set it is cleared and
+    /// the creature snapped to the ground inside the call (`SnapToGround(this, 0)`, 0x006B1790): put on the ground
+    /// under it where that is elsewhere ([`placement::snap_placement`], over `tables`' walk grid). Nothing where +0x420
+    /// is clear.
     pub fn end_manual_placement(&mut self, tables: &dyn Data, creature: u32) {
         let Some(o) = self.place_mut(creature) else { return };
         if !std::mem::take(&mut o.placement.manual) {
@@ -221,12 +227,14 @@ impl World {
     }
 }
 
-/// `CCCreature::DisableControllerCollision` (0x006A0DF0), from the animation event 0x23 (`OnAnimationEvent` 0x006C0BF0, a death
-/// clip's) and from the `Fly` sub-action: `SetControllerInteractionCount(this, 0)` (0x0069EBB0: the count to 0, the controller
-/// EXCLUDEd from every other's sweep, [`Controller::interaction_count`](crate::world::creature::records::Controller::interaction_count)) and the manual placement flag set (0x006A0E07, [`Placement::manual`](crate::world::state::object::Placement::manual)).
-/// Before them the animation base's (+0x154) byte +0xEA is set to 1 (0x006A0DFB): the root motion's no-clip byte
-/// (+0x6A), which `IsRootMotionLunging` (0x006A3CB0) reads ([`crate::ai::movement::root_motion::RootMotion::is_lunging`]). Nothing for an object
-/// that is no creature.
+/// `CCCreature::DisableControllerCollision` (0x006A0DF0), from the animation event 0x23 (`OnAnimationEvent` 0x006C0BF0,
+/// a death clip's) and from the `Fly` sub-action: `SetControllerInteractionCount(this, 0)` (0x0069EBB0: the count to 0,
+/// the controller EXCLUDEd from every other's sweep,
+/// [`Controller::interaction_count`](crate::world::creature::records::Controller::interaction_count)) and the manual
+/// placement flag set (0x006A0E07, [`Placement::manual`](crate::world::state::object::Placement::manual)). Before them
+/// the animation base's (+0x154) byte +0xEA is set to 1 (0x006A0DFB): the root motion's no-clip byte (+0x6A), which
+/// `IsRootMotionLunging` (0x006A3CB0) reads ([`crate::ai::movement::root_motion::RootMotion::is_lunging`]). Nothing for
+/// an object that is no creature.
 pub fn disable_controller_collision(world: &mut World, creature: u32) {
     let Some(_) = world.get(creature) else {
         return;
@@ -241,12 +249,13 @@ pub fn disable_controller_collision(world: &mut World, creature: u32) {
     set_controller_interaction_count(world, creature, 0);
 }
 
-/// `CCCreature::EnableControllerCollision` (0x006A0E10), from the animation event 0x24 (36, a flight clip's impact, which
-/// `CSSubActionHandler::Fly` 0x007A2B60 reads the time of at 0x007A2F9D: case 0x24 of `CCCreature::OnAnimationEvent`
-/// 0x006C0BF0, switched on the id less one at 0x006C0C29, whose byte table at 0x006C0DB0 sends it to the CALL at
-/// 0x006C0CCF) and from `Commands::FlyEnd` (0x00747330): `SetControllerInteractionCount(this, 1)` (0x0069EBB0 at 0x006A0E15: the count to 1, whatever
-/// it was) and the creature's slot +0x178 (`EndManualPlacement` 0x006BA870, the JMP at 0x006A0E25), which gives back what
-/// [`disable_controller_collision`] took. The function is a CCCreature's: nothing for an object that is no creature.
+/// `CCCreature::EnableControllerCollision` (0x006A0E10), from the animation event 0x24 (36, a flight clip's impact,
+/// which `CSSubActionHandler::Fly` 0x007A2B60 reads the time of at 0x007A2F9D: case 0x24 of
+/// `CCCreature::OnAnimationEvent` 0x006C0BF0, switched on the id less one at 0x006C0C29, whose byte table at 0x006C0DB0
+/// sends it to the CALL at 0x006C0CCF) and from `Commands::FlyEnd` (0x00747330): `SetControllerInteractionCount(this,
+/// 1)` (0x0069EBB0 at 0x006A0E15: the count to 1, whatever it was) and the creature's slot +0x178 (`EndManualPlacement`
+/// 0x006BA870, the JMP at 0x006A0E25), which gives back what [`disable_controller_collision`] took. The function is a
+/// CCCreature's: nothing for an object that is no creature.
 pub fn enable_controller_collision(world: &mut World, tables: &dyn Data, creature: u32) {
     if world
         .get(creature)
@@ -269,8 +278,9 @@ pub fn enable_controller_collision(world: &mut World, tables: &dyn Data, creatur
 /// `UpdateController` (0x006B6880) through `CCObject::SetPosition`. A creature that is not dead is never placed plainly
 /// here.
 pub fn plain_placed(world: &World, tables: &dyn Data, creature: u32) -> bool {
-    // `ApplyRootMotion` (0x006A3150) tests +0x420 alone (CMP byte ptr [ESI + 0x420], 0 at 0x006A3492, the JNZ at 0x006A349D to the
-    // plain `SetPosition`): a creature that is not dead too, a deathblow's attacker (`DeathblowStart` sets it, 0x007463D9) among them.
+    // `ApplyRootMotion` (0x006A3150) tests +0x420 alone (CMP byte ptr [ESI + 0x420], 0 at 0x006A3492, the JNZ at
+    // 0x006A349D to the plain `SetPosition`): a creature that is not dead too, a deathblow's attacker (`DeathblowStart`
+    // sets it, 0x007463D9) among them.
     if world.place(creature).is_some_and(|o| o.placement.manual) {
         return true;
     }
@@ -280,20 +290,20 @@ pub fn plain_placed(world: &World, tables: &dyn Data, creature: u32) -> bool {
     !placement::has_controller(world, tables, creature)
 }
 
-/// `CCCreature::UpdateController` (0x006B6880)'s last branch (`CCCreature.cpp`, the move after the controller's tests), for
-/// a creature with no physics controller (a ghost, one playing dead, one whose script turned its physics off, a corpse
-/// after its DEATH: [`placement::controller_stands`]) that is in an area: the creature is moved toward `target` only where
-/// `CCArea::WalkLine` (0x00685920) from its place (+0x120, the rules' [`Place`](crate::world::state::object::place::Place))
-/// answers 1, asked with its appearance's radius (`CAppearance` +0x60, the personal space) and its `GetHeight(0)` as the
-/// lift (0x006B6B55 `push 0`, the collision out; 0x006B6B5A `push 0` and the `call eax` at 0x006B6B69, slot 0x1B0
-/// `GetHeight`, its answer stored as the fourth argument; `call 0x685920` at 0x006B6B8E), WalkLine handing that height to
-/// each `WalkSegment` (0x00685790) as the segments' lift while the climb is the area grid's clearance
-/// ([`World::grid_clearance`]). Where it answers 1, the target is put on the ground (`SnapToGround(float*)` 0x006A5DE0:
-/// GroundHeight under it asked from the creature's own z) and the creature set there (`CCObject::SetPosition`, unforced:
-/// [`World::move_place`]): no capsule, so no wall slide and no other creature stops it. The answer is the creature's place
-/// after the branch, its own where the line is refused; none for a creature that has its controller or is in no area,
-/// which this branch does not move. The test at 0x006B6B1D is of the creature's appearance (+0x7B0), which every
-/// creature has.
+/// `CCCreature::UpdateController` (0x006B6880)'s last branch (`CCCreature.cpp`, the move after the controller's tests),
+/// for a creature with no physics controller (a ghost, one playing dead, one whose script turned its physics off, a
+/// corpse after its DEATH: [`placement::controller_stands`]) that is in an area: the creature is moved toward `target`
+/// only where `CCArea::WalkLine` (0x00685920) from its place (+0x120, the rules'
+/// [`Place`](crate::world::state::object::place::Place)) answers 1, asked with its appearance's radius (`CAppearance`
+/// +0x60, the personal space) and its `GetHeight(0)` as the lift (0x006B6B55 `push 0`, the collision out; 0x006B6B5A
+/// `push 0` and the `call eax` at 0x006B6B69, slot 0x1B0 `GetHeight`, its answer stored as the fourth argument; `call
+/// 0x685920` at 0x006B6B8E), WalkLine handing that height to each `WalkSegment` (0x00685790) as the segments' lift
+/// while the climb is the area grid's clearance ([`World::grid_clearance`]). Where it answers 1, the target is put on
+/// the ground (`SnapToGround(float*)` 0x006A5DE0: GroundHeight under it asked from the creature's own z) and the
+/// creature set there (`CCObject::SetPosition`, unforced: [`World::move_place`]): no capsule, so no wall slide and no
+/// other creature stops it. The answer is the creature's place after the branch, its own where the line is refused;
+/// none for a creature that has its controller or is in no area, which this branch does not move. The test at
+/// 0x006B6B1D is of the creature's appearance (+0x7B0), which every creature has.
 ///
 /// Left: `SnapToGround(float*)`'s far-ground guard (a ground more than the creature's height from the one cached under
 /// it is taken only where a ray from the creature reaches it, else the cached ground's height stays).
@@ -327,29 +337,30 @@ pub fn no_capsule_move(
 }
 
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
-/// straight down): the most a frame's slide adds (20 m/s for a frame of a tenth of a second), two of the widest capsules
-/// (a bronto's 0.9 m) and the skin, with room to spare.
+/// straight down): the most a frame's slide adds (20 m/s for a frame of a tenth of a second), two of the widest
+/// capsules (a bronto's 0.9 m) and the skin, with room to spare.
 const OBSTACLE_REACH: f32 = 6.0;
 
 /// The other creatures' controllers a walker's moves meet (PhysX's `Controller::move` takes every other controller its
 /// filter keeps; the game's keeps those whose interaction flag is not EXCLUDE, DAOLib dev/PATHFINDING.md, "The
-/// controller's descriptor and its move"): the creatures of its area, at their places this frame, with
-/// their capsules. A creature's flag is INCLUDE while its `+0x778` count is above 0 and its `+0x1AC` byte is set
+/// controller's descriptor and its move"): the creatures of its area, at their places this frame, with their capsules.
+/// A creature's flag is INCLUDE while its `+0x778` count is above 0 and its `+0x1AC` byte is set
 /// (`ApplyControllerInteraction` 0x0069EB60; the count starts at 1, 0x006BA3A4), else EXCLUDE. The `+0x1AC` byte is the
-/// visible byte `CCObject::SetVisible` (vfunction 80, 0x0069A950) writes at 0x0069A985 ([`crate::world::objects::scene::Scene::shown`]),
-/// which `SetActive` 0x00698CD0 sets through it, not the active flag; and nothing reads health here: a dead creature is
-/// EXCLUDEd by the count's drop to 0 (`DisableControllerCollision` 0x006A0DF0, from the animation event 0x23 in
-/// `OnAnimationEvent` 0x006C0BF0, [`disable_controller_collision`]), which its death clip reaches. The count's other changes (sub-actions 37 and
-/// 51, the CCCreature vfunctions 29 and 30, SetObjectProperty and 0x0069EBB0's other callers; DAOLib dev/PATHFINDING.md,
-/// "The controller's descriptor and its move") are not modelled; nor are the two sub-actions that take the count down while
-/// they play (`AdjustControllerInteractionCount` 0x006A0E30, read from `PlayAnimation` 0x007A4390 at 0x007A462F/0x007A467E when
-/// its flag 5 is set, and from `ExecuteEffect` 0x007AAC10 at 0x007AAFEB, 0x007AB2B7 and 0x007AB7AE for an effect's animation
-/// with its flag set: the creature then blocks no other controller until the animation ends). The rule itself, that each
-/// controller whose flag is not EXCLUDE is an obstacle of every other's sweep and no other test (no group, no team), is
-/// `Controller::move` 0x10005FC0's in nxcharacter.dll (DAOLib dev/PATHFINDING.md), read. The creatures farther than
-/// [`OBSTACLE_REACH`] from the step's target are left out: the sweep cannot reach them. Only a creature that has a
-/// controller is one of them ([`placement::controller_stands`]): a ghost, a creature playing dead, one whose script
-/// turned its physics off, an inactive one and a corpse after its DEATH have none.
+/// visible byte `CCObject::SetVisible` (vfunction 80, 0x0069A950) writes at 0x0069A985
+/// ([`crate::world::objects::scene::Scene::shown`]), which `SetActive` 0x00698CD0 sets through it, not the active flag;
+/// and nothing reads health here: a dead creature is EXCLUDEd by the count's drop to 0 (`DisableControllerCollision`
+/// 0x006A0DF0, from the animation event 0x23 in `OnAnimationEvent` 0x006C0BF0, [`disable_controller_collision`]), which
+/// its death clip reaches. The count's other changes (sub-actions 37 and 51, the CCCreature vfunctions 29 and 30,
+/// SetObjectProperty and 0x0069EBB0's other callers; DAOLib dev/PATHFINDING.md, "The controller's descriptor and its
+/// move") are not modelled; nor are the two sub-actions that take the count down while they play
+/// (`AdjustControllerInteractionCount` 0x006A0E30, read from `PlayAnimation` 0x007A4390 at 0x007A462F/0x007A467E when
+/// its flag 5 is set, and from `ExecuteEffect` 0x007AAC10 at 0x007AAFEB, 0x007AB2B7 and 0x007AB7AE for an effect's
+/// animation with its flag set: the creature then blocks no other controller until the animation ends). The rule
+/// itself, that each controller whose flag is not EXCLUDE is an obstacle of every other's sweep and no other test (no
+/// group, no team), is `Controller::move` 0x10005FC0's in nxcharacter.dll (DAOLib dev/PATHFINDING.md), read. The
+/// creatures farther than [`OBSTACLE_REACH`] from the step's target are left out: the sweep cannot reach them. Only a
+/// creature that has a controller is one of them ([`placement::controller_stands`]): a ghost, a creature playing dead,
+/// one whose script turned its physics off, an inactive one and a corpse after its DEATH have none.
 pub fn obstacles(
     world: &World,
     tables: &dyn Data,
@@ -360,8 +371,8 @@ pub fn obstacles(
     let Some(area) = world.place(object).map(|o| o.area) else {
         return Vec::new();
     };
-    // The area's scene's creatures as the frame's rebuild found them (perception.rs's `SceneCreatures`), not a walk over the
-    // world: `Controller::move` meets the controllers of the mover's own scene.
+    // The area's scene's creatures as the frame's rebuild found them (perception.rs's `SceneCreatures`), not a walk
+    // over the world: `Controller::move` meets the controllers of the mover's own scene.
     world
         .scene_creatures
         .of(area)
@@ -371,8 +382,8 @@ pub fn obstacles(
         .filter_map(|id| {
             let o = world.get(id)?;
             let place = world.place(id)?;
-            // The controller's flag as last applied (ApplyControllerInteraction 0x0069EB60), not the creature's state now: an
-            // EXCLUDEd controller (a count with a low byte of 0, or hidden when applied) is met by no sweep.
+            // The controller's flag as last applied (ApplyControllerInteraction 0x0069EB60), not the creature's state
+            // now: an EXCLUDEd controller (a count with a low byte of 0, or hidden when applied) is met by no sweep.
             if o.kind != ObjectType::Creature || place.area != area || !controller_included(world, id) {
                 return None;
             }
@@ -432,8 +443,9 @@ mod tests {
         );
     }
 
-    /// `Controller::move` (0x10005FC0) meets the controllers of the mover's own scene: the area's creatures (`SceneCreatures`,
-    /// kept by the frame's rebuild and joined by a creature made since), and no other object of the world.
+    /// `Controller::move` (0x10005FC0) meets the controllers of the mover's own scene: the area's creatures
+    /// (`SceneCreatures`, kept by the frame's rebuild and joined by a creature made since), and no other object of the
+    /// world.
     #[test]
     fn obstacles_are_the_scenes_creatures() {
         // A placeable beside it is no creature of the scene.
@@ -452,8 +464,9 @@ mod tests {
         assert!(!after.contains(&PLACEABLE_AT));
     }
 
-    /// The death clip's event 0x23 (and `Fly`) set the interaction count to 0 (0x0069EBB0: the controller is EXCLUDEd) and the
-    /// manual placement flag (0x006A0E07): the creature is no obstacle in another's sweep, and is placed plainly.
+    /// The death clip's event 0x23 (and `Fly`) set the interaction count to 0 (0x0069EBB0: the controller is EXCLUDEd)
+    /// and the manual placement flag (0x006A0E07): the creature is no obstacle in another's sweep, and is placed
+    /// plainly.
     #[test]
     fn disable_controller_collision_0x006a0df0_takes_the_creature_out_of_the_others_sweeps() {
         let (mut w, area) = world();
@@ -471,8 +484,8 @@ mod tests {
         assert_eq!(met(&mut w, walker).len(), 0);
     }
 
-    /// The function is a CCCreature's (its callers, `OnAnimationEvent` 0x006C0BF0 and `Fly` 0x007A2B60, pass one): an object
-    /// that is no creature keeps its state, with no no-clip byte, no count and no manual placement.
+    /// The function is a CCCreature's (its callers, `OnAnimationEvent` 0x006C0BF0 and `Fly` 0x007A2B60, pass one): an
+    /// object that is no creature keeps its state, with no no-clip byte, no count and no manual placement.
     #[test]
     fn disable_controller_collision_0x006a0df0_does_nothing_for_an_object_that_is_no_creature() {
         let (mut w, area) = world();
@@ -500,8 +513,8 @@ mod tests {
         );
     }
 
-    /// `SetControllerInteractionCount(0)` (CALL at 0x006A0E02) sets the count, not a decrement: a count of 2 goes to 0 and the
-    /// controller is EXCLUDEd.
+    /// `SetControllerInteractionCount(0)` (CALL at 0x006A0E02) sets the count, not a decrement: a count of 2 goes to 0
+    /// and the controller is EXCLUDEd.
     #[test]
     fn disable_controller_collision_0x006a0df0_sets_the_count_to_zero_whatever_it_was() {
         let (mut w, c) = shown_creature();
@@ -512,8 +525,9 @@ mod tests {
         assert!(!controller_included(&w, c));
     }
 
-    /// `CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x24 (CALL 0x006A0E10 at 0x006C0CCF): `SetControllerInteractionCount(1)`
-    /// (0x006A0E15) puts the count at exactly 1, from 0 as from 2, and the controller is INCLUDEd again.
+    /// `CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x24 (CALL 0x006A0E10 at 0x006C0CCF):
+    /// `SetControllerInteractionCount(1)` (0x006A0E15) puts the count at exactly 1, from 0 as from 2, and the
+    /// controller is INCLUDEd again.
     #[test]
     fn on_animation_event_0x006c0bf0_case_0x24_sets_the_count_to_one_whatever_it_was() {
         for before in [0, 2] {
@@ -525,9 +539,9 @@ mod tests {
         }
     }
 
-    /// Case 0x24 after case 0x23: the JMP to slot +0x178 (0x006A0E25, `EndManualPlacement` 0x006BA870) clears the manual
-    /// placement `DisableControllerCollision` set and snaps the creature to the ground inside the call (`SnapToGround(0)`
-    /// 0x006B1790, called by 0x006BA870 itself).
+    /// Case 0x24 after case 0x23: the JMP to slot +0x178 (0x006A0E25, `EndManualPlacement` 0x006BA870) clears the
+    /// manual placement `DisableControllerCollision` set and snaps the creature to the ground inside the call
+    /// (`SnapToGround(0)` 0x006B1790, called by 0x006BA870 itself).
     #[test]
     fn on_animation_event_0x006c0bf0_case_0x24_ends_the_manual_placement_of_case_0x23() {
         let (mut w, c) = shown_creature();
@@ -543,8 +557,8 @@ mod tests {
         assert!(!snapped(&w, c), "no second snap");
     }
 
-    /// Case 0x24 on a creature with no manual placement: the count goes to 1 and `EndManualPlacement` (0x006BA870), which
-    /// acts only where +0x420 is set, snaps nothing.
+    /// Case 0x24 on a creature with no manual placement: the count goes to 1 and `EndManualPlacement` (0x006BA870),
+    /// which acts only where +0x420 is set, snaps nothing.
     #[test]
     fn on_animation_event_0x006c0bf0_case_0x24_snaps_nothing_without_a_manual_placement() {
         let (mut w, c) = shown_creature();
@@ -554,8 +568,8 @@ mod tests {
         assert!(!snapped(&w, c));
     }
 
-    /// The handler is a CCCreature's (`MOV ESI, ECX` at 0x006C0C16, the CALL at 0x006C0CCF on it): an object that is no creature
-    /// keeps its state, with no count and no manual placement written and no snap.
+    /// The handler is a CCCreature's (`MOV ESI, ECX` at 0x006C0C16, the CALL at 0x006C0CCF on it): an object that is no
+    /// creature keeps its state, with no count and no manual placement written and no snap.
     #[test]
     fn on_animation_event_0x006c0bf0_case_0x24_does_nothing_for_an_object_that_is_no_creature() {
         let (mut w, area) = world();
@@ -568,8 +582,9 @@ mod tests {
     }
 
     /// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the count's low byte is not 0 (the byte
-    /// `SetControllerInteractionCount` 0x0069EBB0 passes, tested at 0x0069EB6E) and the creature is shown (+0x1AC, 0x0069EB77),
-    /// applied when the count is set and when `SetVisible` refreshes it (0x006AA8DD); each sweep reads the flag so applied.
+    /// `SetControllerInteractionCount` 0x0069EBB0 passes, tested at 0x0069EB6E) and the creature is shown (+0x1AC,
+    /// 0x0069EB77), applied when the count is set and when `SetVisible` refreshes it (0x006AA8DD); each sweep reads the
+    /// flag so applied.
     #[test]
     fn apply_controller_interaction_0x0069eb60_takes_the_counts_low_byte_and_the_shown_byte_when_applied() {
         /// Fixture: a count whose low byte is 0.
@@ -591,8 +606,8 @@ mod tests {
         assert!(meets(&mut w, walker, other));
     }
 
-    /// While a creature has no physics controller (a ghost, an inactive creature, a corpse whose DEATH was raised), another
-    /// creature's move shall not meet it; a creature that is still dying shall be met until its DEATH.
+    /// While a creature has no physics controller (a ghost, an inactive creature, a corpse whose DEATH was raised),
+    /// another creature's move shall not meet it; a creature that is still dying shall be met until its DEATH.
     /// [CCCreature::CreatePhysicsController 0x006B1ED0: 0x006B1F11, 0x006B1F29, 0x006B1FBE; SetGhost 0x006BBFC0;
     /// sub-action 51 0x007AAC10's DestroyPhysicsController after DEATH]
     #[test]
@@ -736,8 +751,8 @@ mod tests {
         }
     }
 
-    /// `SetVisible` (0x006AA890) refreshes through it (CALL at 0x006AA8DD): a hide is EXCLUDE; a show is INCLUDE for a count above
-    /// 0, and EXCLUDE still for a count of -1 (the signed compare, not the low byte 0xFF).
+    /// `SetVisible` (0x006AA890) refreshes through it (CALL at 0x006AA8DD): a hide is EXCLUDE; a show is INCLUDE for a
+    /// count above 0, and EXCLUDE still for a count of -1 (the signed compare, not the low byte 0xFF).
     #[test]
     fn set_visible_refreshes_controller_interaction_0x0069ebd0_from_the_count_as_it_stands() {
         let (mut w, c) = shown_creature();
@@ -752,9 +767,9 @@ mod tests {
         assert!(!controller_included(&w, c));
     }
 
-    /// `AdjustControllerInteractionCount` (0x006A0E30) writes the count whole and applies whether it is above 0, only where that
-    /// changed (the JZ at 0x006A0E5D): 1 to 0 applies EXCLUDE; 0 to -1 applies nothing; back up to 1 applies INCLUDE; 1 to 2
-    /// applies nothing.
+    /// `AdjustControllerInteractionCount` (0x006A0E30) writes the count whole and applies whether it is above 0, only
+    /// where that changed (the JZ at 0x006A0E5D): 1 to 0 applies EXCLUDE; 0 to -1 applies nothing; back up to 1 applies
+    /// INCLUDE; 1 to 2 applies nothing.
     #[test]
     fn adjust_controller_interaction_count_0x006a0e30_applies_only_when_the_count_crosses_zero() {
         use crate::game::combat::deathblow::adjust_controller_interaction_count;
@@ -786,9 +801,9 @@ mod tests {
         }
     }
 
-    /// A dead creature is placed plainly where `CreatePhysicsController` builds no capsule (0x006B1ED0: dead with a decay behaviour
-    /// other than 2, `CMP EAX, 2` at 0x006B1F36) or once its event set the manual placement flag (0x006A0E02); one of decay behaviour 2
-    /// keeps its capsule until then, and one alive is never placed plainly.
+    /// A dead creature is placed plainly where `CreatePhysicsController` builds no capsule (0x006B1ED0: dead with a
+    /// decay behaviour other than 2, `CMP EAX, 2` at 0x006B1F36) or once its event set the manual placement flag
+    /// (0x006A0E02); one of decay behaviour 2 keeps its capsule until then, and one alive is never placed plainly.
     #[test]
     fn plain_placed_follows_the_capsule_condition_0x006b1f36() {
         let (mut w, area) = world();
@@ -807,8 +822,8 @@ mod tests {
         assert!(plain_placed(&w, &d, kept), "+0x420 set");
     }
 
-    /// A scene whose walk line answers `clear`, writing down each line's ends, width, lift and climb, and whose ground is
-    /// [`Self::BELOW`] under the point it is asked at.
+    /// A scene whose walk line answers `clear`, writing down each line's ends, width, lift and climb, and whose ground
+    /// is [`Self::BELOW`] under the point it is asked at.
     struct Line {
         clear: bool,
         lines: std::cell::RefCell<Vec<(Vec3, Vec3, f32, f32, f32)>>,
@@ -848,13 +863,13 @@ mod tests {
         }
     }
 
-    /// When a creature with no physics controller (here a ghost) is moved, the controller update shall cast the walk line
-    /// from the creature's place to the target with its personal space as the width, its height as the segments' lift
-    /// and the area grid's clearance as the climb (1.0 with no grid), and only where the line is clear shall it stand at
-    /// the target on the ground asked from its own z; a refused line leaves it where it is, and a creature with its
-    /// controller is not moved by this branch. [UpdateController 0x006B6880: 0x006B6B55-0x006B6B8E, GetHeight(0) pushed as
-    /// WalkLine 0x00685920's fourth argument; GetGridClearance 0x0067C950 -> World::GetClearance 0x00A46830's 1.0f;
-    /// SnapToGround 0x006A5DE0]
+    /// When a creature with no physics controller (here a ghost) is moved, the controller update shall cast the walk
+    /// line from the creature's place to the target with its personal space as the width, its height as the segments'
+    /// lift and the area grid's clearance as the climb (1.0 with no grid), and only where the line is clear shall it
+    /// stand at the target on the ground asked from its own z; a refused line leaves it where it is, and a creature
+    /// with its controller is not moved by this branch. [UpdateController 0x006B6880: 0x006B6B55-0x006B6B8E,
+    /// GetHeight(0) pushed as WalkLine 0x00685920's fourth argument; GetGridClearance 0x0067C950 -> World::GetClearance
+    /// 0x00A46830's 1.0f; SnapToGround 0x006A5DE0]
     #[test]
     fn a_creature_with_no_controller_walks_the_line_lifted_by_its_height() {
         /// Fixture: where the creature stands and where it is sent.

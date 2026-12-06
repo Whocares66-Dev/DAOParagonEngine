@@ -6,9 +6,9 @@
 //! from +x toward +y, the pitch from straight above.
 //!
 //! The parts: `explore` is the frame's one system, which hands core's `paragon_core::camera::update` the input and the
-//! scene and runs the rig; `orbit` and `tactical` hold what it calls of the window. The fades of what is within 0.25 m of
-//! the camera and of the roofs above it are `near_fade`'s and `cutoff`'s. `rig` says which mode's camera work moves the
-//! rig this frame and is the one place the scene camera's transform and field of view are written, from the rig;
+//! scene and runs the rig; `orbit` and `tactical` hold what it calls of the window. The fades of what is within 0.25 m
+//! of the camera and of the roofs above it are `near_fade`'s and `cutoff`'s. `rig` says which mode's camera work moves
+//! the rig this frame and is the one place the scene camera's transform and field of view are written, from the rig;
 //! `projection` is the game's projection, the pixel-aspect factor and the pick's segment. Here: the state
 //! ([`GameCamera`]), the messages of the follow, the plugins and what several of the parts share.
 
@@ -29,9 +29,9 @@ pub use rig::CameraDriver;
 use paragon_core::camera::{CameraController, CameraRig};
 
 /// The game's one camera: the rig every mode moves and the explore controller that moves it in the explore and combat
-/// modes (the game-mode controller's +0x5C and +0x60, made once a process by `GameModeController::Initialize` 0x00641870),
-/// their rules and numbers in `paragon_core::camera`. What the scene's camera shows is the rig's place, orientation and
-/// field of view (`rig`'s `apply_pose`).
+/// modes (the game-mode controller's +0x5C and +0x60, made once a process by `GameModeController::Initialize`
+/// 0x00641870), their rules and numbers in `paragon_core::camera`. What the scene's camera shows is the rig's place,
+/// orientation and field of view (`rig`'s `apply_pose`).
 #[derive(Resource)]
 pub struct GameCamera {
     pub controller: CameraController,
@@ -46,9 +46,9 @@ pub struct GameCamera {
     written: bool,
 }
 
-/// The camera rig's focus as the explore update last set it ([`GameCamera`]'s `focus`), for the path search's far-goal byte
-/// (`GameModes::DistanceToFocus2D` 0x007C4A10 reads the game modes' rig, `[[0x00C327EC]+0x114]+0x60`, slot 12, from anywhere):
-/// none before the explore camera has run.
+/// The camera rig's focus as the explore update last set it ([`GameCamera`]'s `focus`), for the path search's far-goal
+/// byte (`GameModes::DistanceToFocus2D` 0x007C4A10 reads the game modes' rig, `[[0x00C327EC]+0x114]+0x60`, slot 12,
+/// from anywhere): none before the explore camera has run.
 static FOCUS: std::sync::RwLock<Option<paragon_core::math::Vec3>> = std::sync::RwLock::new(None);
 
 /// The camera rig's focus ([`FOCUS`]).
@@ -85,8 +85,8 @@ impl GameCamera {
         self.on
     }
 
-    /// The game's camera on, or the free one back (F with `PARAGON_DEBUG_CAMERA`, the remote control placing a camera, a
-    /// game made or loaded).
+    /// The game's camera on, or the free one back (F with `PARAGON_DEBUG_CAMERA`, the remote control placing a camera,
+    /// a game made or loaded).
     pub fn set_on(&mut self, on: bool) {
         self.on = on;
         if !on {
@@ -94,8 +94,8 @@ impl GameCamera {
         }
     }
 
-    /// The remote control's setting of the view: a yaw and a pitch (radians) and the zoom (-1 tactical to 1 close), taken at
-    /// once: the rig's records are cleared, so the next explore frame starts the orbit from these.
+    /// The remote control's setting of the view: a yaw and a pitch (radians) and the zoom (-1 tactical to 1 close),
+    /// taken at once: the rig's records are cleared, so the next explore frame starts the orbit from these.
     #[cfg(feature = "remote")]
     pub fn set_view(&mut self, yaw: Option<f32>, pitch: Option<f32>, zoom: Option<f32>) {
         self.on = true;
@@ -133,9 +133,9 @@ impl GameCamera {
         self.controller.is_pan_dragging()
     }
 
-    /// A mode's camera work puts the rig at `place` with `orientation` and a vertical field of view of `fov` degrees, at
-    /// once, as the exe's modes do with `CameraRig::SetPosition` (0x006C45F0), `SetOrientation` (0x006C4EC0) and `SetFOV`
-    /// (0x006C4B20) of 0 seconds.
+    /// A mode's camera work puts the rig at `place` with `orientation` and a vertical field of view of `fov` degrees,
+    /// at once, as the exe's modes do with `CameraRig::SetPosition` (0x006C45F0), `SetOrientation` (0x006C4EC0) and
+    /// `SetFOV` (0x006C4B20) of 0 seconds.
     pub(crate) fn show(&mut self, place: paragon_core::math::Vec3, orientation: paragon_core::math::Quat, fov: f32) {
         self.rig.set_position([place.x, place.y, place.z, 0.0], 0.0, 0);
         self.rig.set_orientation(orientation, 0.0, false);
@@ -172,14 +172,14 @@ impl GameCamera {
     }
 }
 
-/// What the player's controlled creature did to the camera's target, sent by the follow (`mark_controlled`) and the double
-/// click: `SetTarget` with the reset flag (+0x25) and `SnapToTarget` (0x0076FCE0). `place` takes them in the order they
-/// were sent.
+/// What the player's controlled creature did to the camera's target, sent by the follow (`mark_controlled`) and the
+/// double click: `SetTarget` with the reset flag (+0x25) and `SnapToTarget` (0x0076FCE0). `place` takes them in the
+/// order they were sent.
 #[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub enum CameraTarget {
-    /// A creature is followed that no creature was before (an area entered, a game made or loaded, a load's routine ended:
-    /// `GameModeLoading::BeginFade` 0x006C60F0), or the game's camera came back on: the load-time placing behind it
-    /// (`paragon_core::camera::settle`).
+    /// A creature is followed that no creature was before (an area entered, a game made or loaded, a load's routine
+    /// ended: `GameModeLoading::BeginFade` 0x006C60F0), or the game's camera came back on: the load-time placing behind
+    /// it (`paragon_core::camera::settle`).
     Entered,
     /// Control switched to another creature (`FocusCameraOnObject` 0x00637220), the camera's creature having been at
     /// `from`: the camera moves to it rather than being reset behind it (#34).
@@ -192,10 +192,10 @@ pub enum CameraTarget {
     /// not a creature is followed.
     ClearPullIn,
     /// `GameModeController::RequestCameraReset` (0x006949C0), from the movie mode's leave (0x006DBE20) and the cutscene
-    /// mode's: the explore controller's reset byte set and nothing else, whatever the mode and whether or not a creature
-    /// is followed; its next update in explore or combat resets the view behind the creature (`ResetBehind`
-    /// 0x00770FF0). The rig is left as it is, where [`Self::Entered`]'s placing starts the orbit and the look-at on it at
-    /// once: in a mode that places the rig itself (character creation's stage, #585) those turned the camera to the
+    /// mode's: the explore controller's reset byte set and nothing else, whatever the mode and whether or not a
+    /// creature is followed; its next update in explore or combat resets the view behind the creature (`ResetBehind`
+    /// 0x00770FF0). The rig is left as it is, where [`Self::Entered`]'s placing starts the orbit and the look-at on it
+    /// at once: in a mode that places the rig itself (character creation's stage, #585) those turned the camera to the
     /// hero every frame.
     Reset,
 }
@@ -213,9 +213,10 @@ pub struct RoofTest {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct CameraZoomedIn;
 
-/// The temporary camera shakes the world's effects applied (`EffectsManager::ApplyCameraShake` 0x0079F300), each started on
-/// the rig as `CCObject::ApplyCameraShake` (0x00695FE0, [`paragon_core::camera::CameraShake::apply_camera_shake`]) starts it.
-/// The shake's step is the rig's update's (`CameraRigShake::Update` 0x006C2440, at the end of `CameraRig::Update`).
+/// The temporary camera shakes the world's effects applied (`EffectsManager::ApplyCameraShake` 0x0079F300), each
+/// started on the rig as `CCObject::ApplyCameraShake` (0x00695FE0,
+/// [`paragon_core::camera::CameraShake::apply_camera_shake`]) starts it. The shake's step is the rig's update's
+/// (`CameraRigShake::Update` 0x006C2440, at the end of `CameraRig::Update`).
 fn apply_camera_shake(
     mut shakes: MessageReader<paragon_core::game::effects::CameraShakeApplied>,
     mut game: ResMut<GameCamera>,
@@ -281,13 +282,13 @@ impl Plugin for GameCameraPlugin {
     }
 }
 
-/// The camera's share of the mode's update in `Update` ([`crate::frame::ModeUpdateSet`]): the shakes started. What reads
-/// the camera after the mode's update (`LodManager::Update`) runs after it.
+/// The camera's share of the mode's update in `Update` ([`crate::frame::ModeUpdateSet`]): the shakes started. What
+/// reads the camera after the mode's update (`LodManager::Update`) runs after it.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CameraUpdateSet;
 
-/// The frame's camera in four steps, before the transforms are propagated: the mode that drives the camera resolved, that
-/// mode's system placing the rig, the rig's update, the rig's pose applied to the scene's camera.
+/// The frame's camera in four steps, before the transforms are propagated: the mode that drives the camera resolved,
+/// that mode's system placing the rig, the rig's update, the rig's pose applied to the scene's camera.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CameraSystems {
     Resolve,
@@ -372,9 +373,9 @@ mod tests {
         (a - b).abs() < 1e-6
     }
 
-    /// `StartCameraShake` (0x0079D4FA-0x0079D516) hands `CameraRig::StartShake` (0x006C2390) the floats in order: the first
-    /// two the frequencies x and y, the last two the amplitudes x and y. The floats are copied, not clamped, negated or
-    /// swapped: negative and large ones reach the rig as given.
+    /// `StartCameraShake` (0x0079D4FA-0x0079D516) hands `CameraRig::StartShake` (0x006C2390) the floats in order: the
+    /// first two the frequencies x and y, the last two the amplitudes x and y. The floats are copied, not clamped,
+    /// negated or swapped: negative and large ones reach the rig as given.
     #[test]
     fn the_four_floats_are_the_frequencies_then_the_amplitudes_in_order() {
         for [fx, fy, ax, ay] in [[2.0, 3.0, 0.5, 0.25], [-4.0, 7.0, -2.0, 30.0]] {
@@ -390,8 +391,8 @@ mod tests {
         }
     }
 
-    /// The length is the effect's ms over 1000.0 (0x0079D4E8): an effect of 1500 ms, held as its 1.5 s, shakes for 1.5 s,
-    /// running at 1.375 s and over at 1.5 s.
+    /// The length is the effect's ms over 1000.0 (0x0079D4E8): an effect of 1500 ms, held as its 1.5 s, shakes for 1.5
+    /// s, running at 1.375 s and over at 1.5 s.
     #[test]
     fn the_shake_lasts_the_effects_length_in_seconds() {
         let mut app = app();
@@ -429,8 +430,8 @@ mod tests {
         );
     }
 
-    /// Two shakes in one frame: each goes to `StartShake` in turn, so the first is taken and the second, met by a running
-    /// shake, is refused.
+    /// Two shakes in one frame: each goes to `StartShake` in turn, so the first is taken and the second, met by a
+    /// running shake, is refused.
     #[test]
     fn of_two_shakes_in_one_frame_the_first_is_taken() {
         let mut app = app();

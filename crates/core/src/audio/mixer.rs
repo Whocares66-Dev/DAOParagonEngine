@@ -3,25 +3,26 @@
 use crate::audio::categories::parent_category;
 use crate::audio::event_properties::decibels_to_gain;
 
-// --- The mixer's settings, orders and options --------------------------------------------------------------------------
+// --- The mixer's settings, orders and options
+// --------------------------------------------------------------------------
 
-/// The sound settings the manager reads from `sound_settings.gda` (table 273, column `Value`) at its start: `Settings::Load`
-/// 0x005B5F20 reads rows 0, 1, 9, 14, 15, 17 and 20 into the manager's +0x28 block and no others (DAOLib dev/AUDIO.md section
-/// 4: rows 2 to 4 and 7 to 9 are marked "NOT IMPLEMENTED" and never read). Those this mixer uses are kept; a row the table
-/// lacks is none, as no setting.
+/// The sound settings the manager reads from `sound_settings.gda` (table 273, column `Value`) at its start:
+/// `Settings::Load` 0x005B5F20 reads rows 0, 1, 9, 14, 15, 17 and 20 into the manager's +0x28 block and no others
+/// (DAOLib dev/AUDIO.md section 4: rows 2 to 4 and 7 to 9 are marked "NOT IMPLEMENTED" and never read). Those this
+/// mixer uses are kept; a row the table lacks is none, as no setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SoundSettings {
     /// Row 0, "Stealth Ducking" (the manager's +0x28): a stealthed creature's footsteps and movement foley, in dB
     /// (`SetStealthEnabled` 0x006A2400 sets the creature's four movement emitters' volume to it).
     pub stealth_db: Option<f32>,
-    /// Row 1, "Max ambient Soundset VO playback" (+0x34, as an int by `ftol`): the resolver (0x005BA66C..0x005BA691) applies it
-    /// only when it is 0 or more.
+    /// Row 1, "Max ambient Soundset VO playback" (+0x34, as an int by `ftol`): the resolver (0x005BA66C..0x005BA691)
+    /// applies it only when it is 0 or more.
     pub ambient_vo_limit: Option<usize>,
-    /// `internal_soundsettings.gda` (table 274) row 1, "Virtual Channels" (+0x44, read by the same loader): the event system's
-    /// maxchannels at `EventSystem::init`, FMOD's bound on the sounds playing at once.
+    /// `internal_soundsettings.gda` (table 274) row 1, "Virtual Channels" (+0x44, read by the same loader): the event
+    /// system's maxchannels at `EventSystem::init`, FMOD's bound on the sounds playing at once.
     pub virtual_channels: Option<usize>,
-    /// Row 14, "Sound radius multiplier for conversations" (+0x2C): what a cutscene's sound's max distance is widened by
-    /// (`SoundEventInstance::Start` 0x005BAC80, [`cutscene_start`](crate::audio::sound_manager::cutscene_start)).
+    /// Row 14, "Sound radius multiplier for conversations" (+0x2C): what a cutscene's sound's max distance is widened
+    /// by (`SoundEventInstance::Start` 0x005BAC80, [`cutscene_start`](crate::audio::sound_manager::cutscene_start)).
     pub conversation_scale: Option<f32>,
     /// Row 17 (+0x38): the share of the way from the controlled creature to the camera the listener stands
     /// (`SoundManager::SetListenerPosition` 0x005B6390, DAOLib dev/AUDIO.md, "The sound manager's forwarders").
@@ -54,10 +55,10 @@ pub const PAUSE_PREFIX: &str = "#pause:";
 /// The prefix of a music order (the wide string at 0x00AFEC38).
 pub const MUSIC_PREFIX: &str = "#music:";
 
-/// The rest of a parameter name that holds an order, as `SoundEventInstance::ParseEventParameters` (0x005B9750) takes it:
-/// `std::wstring::find` looks for the prefix anywhere in the name (0x005B9802, 0x005B9C01, 0x005B9D4A, `JL` on -1), and the
-/// rest is the name less as many characters from its front as the prefix has (`Right(len - prefix len)`, 0x005B9866,
-/// 0x005B9C15, 0x005B9D5E), wherever the prefix was found.
+/// The rest of a parameter name that holds an order, as `SoundEventInstance::ParseEventParameters` (0x005B9750) takes
+/// it: `std::wstring::find` looks for the prefix anywhere in the name (0x005B9802, 0x005B9C01, 0x005B9D4A, `JL` on -1),
+/// and the rest is the name less as many characters from its front as the prefix has (`Right(len - prefix len)`,
+/// 0x005B9866, 0x005B9C15, 0x005B9D5E), wherever the prefix was found.
 pub fn order_rest<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
     if !name.contains(prefix) {
         return None;
@@ -66,23 +67,23 @@ pub fn order_rest<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
     Some(name.char_indices().nth(skip).map_or("", |(i, _)| &name[i..]))
 }
 
-/// What follows a string's first comma, the whole string where it has none: `Right(len - Find(",") - 1)` (0x005B9994), so
-/// with no comma (`Find`'s -1) the string is kept and read again.
+/// What follows a string's first comma, the whole string where it has none: `Right(len - Find(",") - 1)` (0x005B9994),
+/// so with no comma (`Find`'s -1) the string is kept and read again.
 pub(super) fn past_comma(s: &str) -> &str {
     s.find(',').map_or(s, |i| &s[i + 1..])
 }
 
-/// A string with its spaces removed: `ECString::ReplaceAll(" ", "")` (0x005B9922, 0x005B9C76, 0x005B9DDA). Only the space is
-/// removed; other blanks stay.
+/// A string with its spaces removed: `ECString::ReplaceAll(" ", "")` (0x005B9922, 0x005B9C76, 0x005B9DDA). Only the
+/// space is removed; other blanks stay.
 pub(super) fn without_spaces(s: &str) -> String {
     s.chars().filter(|c| *c != ' ').collect()
 }
 
-/// The categories a `#pause:` order names in an event's parameter names (`SoundEventInstance::Start` 0x005B9170 and `OnStop`
-/// 0x005B9250 pause and give back each; `ParseEventParameters` 0x005B9750 parses them): the order's rest ([`order_rest`])
-/// with its spaces removed (0x005B9C76), cut before its first comma where the comma is past the first character (`JLE` at
-/// 0x005B9CB2: a comma at 0, or none, keeps it all), added to the instance's list at +0x88 where it is not there yet
-/// (`VectorIndexOf` 0x005B9CF9, the push at 0x005B9D0A). An empty name is added like any other.
+/// The categories a `#pause:` order names in an event's parameter names (`SoundEventInstance::Start` 0x005B9170 and
+/// `OnStop` 0x005B9250 pause and give back each; `ParseEventParameters` 0x005B9750 parses them): the order's rest
+/// ([`order_rest`]) with its spaces removed (0x005B9C76), cut before its first comma where the comma is past the first
+/// character (`JLE` at 0x005B9CB2: a comma at 0, or none, keeps it all), added to the instance's list at +0x88 where it
+/// is not there yet (`VectorIndexOf` 0x005B9CF9, the push at 0x005B9D0A). An empty name is added like any other.
 pub fn pause_names<'a>(parameters: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for name in parameters {
@@ -100,11 +101,11 @@ pub fn pause_names<'a>(parameters: impl Iterator<Item = &'a str>) -> Vec<String>
     out
 }
 
-/// The categories the options' voice volume sets (ApplyVolumeOptions 0x005BC2F0; the table at 0x00BF9820 and the two named
-/// after it), in lower case as a voice's is. The function names every category of `audio_categories.fev` that sits directly
-/// under `master` (the effects' footsteps, movement, gui, combat, vfx, placeables, ambient, vfxambient, unducked, cutscene,
-/// amb_oneshots and dog_main, and the music's through the music controller; the file holds no other), and the three
-/// categories beneath those ([`parent_category`]) take the volume of the one they sit under, as
+/// The categories the options' voice volume sets (ApplyVolumeOptions 0x005BC2F0; the table at 0x00BF9820 and the two
+/// named after it), in lower case as a voice's is. The function names every category of `audio_categories.fev` that
+/// sits directly under `master` (the effects' footsteps, movement, gui, combat, vfx, placeables, ambient, vfxambient,
+/// unducked, cutscene, amb_oneshots and dog_main, and the music's through the music controller; the file holds no
+/// other), and the three categories beneath those ([`parent_category`]) take the volume of the one they sit under, as
 /// FMOD's category volumes multiply down the tree.
 pub const VOICE_CATEGORIES: [&str; 6] = [
     "voconversation",
@@ -116,8 +117,8 @@ pub const VOICE_CATEGORIES: [&str; 6] = [
 ];
 
 /// A slider's gain (0x005B61B0, 0x005B6110): above 9.99 0 dB, at or below 0.01 -60 dB (the float at 0x00AF7498 against
-/// the slider, `TEST AH,0x5; JP` at 0x005B61E7: only a slider above it takes the line), else (10 - x) x -3 dB; that dB's
-/// gain ([`decibels_to_gain`]), which at or below 0.001 (-60 dB) is silence.
+/// the slider, `TEST AH,0x5; JP` at 0x005B61E7: only a slider above it takes the line), else (10 - x) x -3 dB; that
+/// dB's gain ([`decibels_to_gain`]), which at or below 0.001 (-60 dB) is silence.
 pub fn slider_gain(x: f32) -> f32 {
     let db = if x > 9.99 {
         0.0
@@ -129,8 +130,8 @@ pub fn slider_gain(x: f32) -> f32 {
     decibels_to_gain(db)
 }
 
-/// The gain of a voice of a category under the options' volumes (`AudioOptions`): the music's its own, a spoken one's the
-/// dialogue's ([`VOICE_CATEGORIES`], or the one it sits under), the rest the effects'.
+/// The gain of a voice of a category under the options' volumes (`AudioOptions`): the music's its own, a spoken one's
+/// the dialogue's ([`VOICE_CATEGORIES`], or the one it sits under), the rest the effects'.
 pub fn voice_category_gain(music: bool, category: &str, music_gain: f32, dialog_gain: f32, effects_gain: f32) -> f32 {
     if music {
         music_gain
@@ -141,9 +142,9 @@ pub fn voice_category_gain(music: bool, category: &str, music_gain: f32, dialog_
     }
 }
 
-/// Where a voice is, in ms, as `GetChannelGroupPositionMs` (0x005BF2C0) answers for its one-channel group: its age plus its
-/// start less its lead, not below 0, wrapped in its wave's seconds where it has any;
-/// `Channel::getPosition(.., FMOD_TIMEUNIT_MS)` (0x005BF2FE) answers milliseconds.
+/// Where a voice is, in ms, as `GetChannelGroupPositionMs` (0x005BF2C0) answers for its one-channel group: its age plus
+/// its start less its lead, not below 0, wrapped in its wave's seconds where it has any; `Channel::getPosition(..,
+/// FMOD_TIMEUNIT_MS)` (0x005BF2FE) answers milliseconds.
 pub fn voice_position_ms(age: f32, start: f32, lead: f32, seconds: f32) -> u32 {
     let at = (age + start - lead).max(0.0);
     let at = if seconds > 0.0 { at % seconds } else { at };
@@ -154,8 +155,8 @@ pub fn voice_position_ms(age: f32, start: f32, lead: f32, seconds: f32) -> u32 {
 mod mixer_tests {
     use super::*;
 
-    /// The settings loader's rows 0, 1, 14 and 17: the stealth volume, the conversation scale and the listener's share as
-    /// read; the ambient VO limit as an int, applied only from 0 up; no row, no setting (so no limit).
+    /// The settings loader's rows 0, 1, 14 and 17: the stealth volume, the conversation scale and the listener's share
+    /// as read; the ambient VO limit as an int, applied only from 0 up; no row, no setting (so no limit).
     #[test]
     fn the_sound_settings_are_the_tables_rows() {
         /// Fixture: row 0's stealth volume, dB.
@@ -223,8 +224,9 @@ mod mixer_tests {
         assert_eq!(of(false, "footsteps"), 0.1);
     }
 
-    // ApplyVolumeOptions 0x005BC373..0x005BC40B: the voice gain goes to the table at 0x00BF9820's four and to CRambient_ss
-    // and hespith_duck; 0x005BC46B..0x005BC6C9: the effects gain to the twelve named after; neither crosses to the other.
+    // ApplyVolumeOptions 0x005BC373..0x005BC40B: the voice gain goes to the table at 0x00BF9820's four and to
+    // CRambient_ss and hespith_duck; 0x005BC46B..0x005BC6C9: the effects gain to the twelve named after; neither
+    // crosses to the other.
     #[test]
     fn apply_volume_options_gives_the_voice_and_the_effects_gains_their_own_categories() {
         /// Fixture: the music option's gain.
@@ -259,8 +261,8 @@ mod mixer_tests {
         );
     }
 
-    // 0x005B9C76 and 0x005B9CB2: the spaceless rest, cut before a comma past its first character; a comma first, or none,
-    // keeps it all. Only spaces go (`ReplaceAll(" ", "")`): a tab stays.
+    // 0x005B9C76 and 0x005B9CB2: the spaceless rest, cut before a comma past its first character; a comma first, or
+    // none, keeps it all. Only spaces go (`ReplaceAll(" ", "")`): a tab stays.
     #[test]
     fn a_pause_category_is_its_spaceless_rest_cut_before_a_comma_past_the_first_character() {
         assert_eq!(pause_names(["#pause: mu sic , 0"].into_iter()), ["music"]);

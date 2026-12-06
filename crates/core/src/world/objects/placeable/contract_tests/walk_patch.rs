@@ -1,6 +1,7 @@
-//! A placeable on its area's walk grid: the patch its state stamps (`ApplyWalkPatch` 0x0074DBA0) at a placing, a removal,
-//! an activation, a state change, a death and a grid read again; a detected trap's count (`ForScript_SetTrapDetected`
-//! 0x0074FBD0, `StampTrapPatch` 0x0074E5E0); and the cells a patch covers (`Covers` 0x0074DC40).
+//! A placeable on its area's walk grid: the patch its state stamps (`ApplyWalkPatch` 0x0074DBA0) at a placing, a
+//! removal, an activation, a state change, a death and a grid read again; a detected trap's count
+//! (`ForScript_SetTrapDetected` 0x0074FBD0, `StampTrapPatch` 0x0074E5E0); and the cells a patch covers (`Covers`
+//! 0x0074DC40).
 
 use super::*;
 use crate::world::area_objects::Entry;
@@ -58,8 +59,8 @@ fn a_placeables_patch_is_on_the_grid_from_its_placing_to_its_removal() {
     );
 }
 
-/// When a placeable is deactivated, the placeable shall immediately lift its state's patch, and stamp it when activated.
-/// [CCPlaceable::SetActive 0x0074F200; ApplyWalkPatch 0x0074DBA0]
+/// When a placeable is deactivated, the placeable shall immediately lift its state's patch, and stamp it when
+/// activated. [CCPlaceable::SetActive 0x0074F200; ApplyWalkPatch 0x0074DBA0]
 #[test]
 fn a_deactivated_placeable_lifts_its_patch_and_an_activated_one_stamps_it() {
     let (mut w, area) = patched_area(false);
@@ -71,8 +72,8 @@ fn a_deactivated_placeable_lifts_its_patch_and_an_activated_one_stamps_it() {
     assert_eq!(cell_under(&w, area).0, SHUT_KIND);
 }
 
-/// When a placeable's state changes, the placeable shall immediately lift the old state's patch and stamp the new one's,
-/// active or not. [ForScript_SetPlaceableState 0x0074F9D0: 0x0074FB27, 0x0074FB4E; ApplyWalkPatch 0x0074DBA0]
+/// When a placeable's state changes, the placeable shall immediately lift the old state's patch and stamp the new
+/// one's, active or not. [ForScript_SetPlaceableState 0x0074F9D0: 0x0074FB27, 0x0074FB4E; ApplyWalkPatch 0x0074DBA0]
 #[test]
 fn a_state_change_swaps_the_patch_in_the_call() {
     let (mut w, p, _) = stage(REMOVED_DOOR, CLOSED);

@@ -1,17 +1,18 @@
 //! The level-up screen's ability lists (`GameModeController.FindAbilityChains <creature> <type> <mode>`, DAOLib's
-//! lib-agent-2 reading, 2026-10-19, `0x00718090` to `0x0062E9C0`; the handler `GameModeCharGen::HandleMessage_FindAbilityChainsMessage` 0x00719450): the abilities of a type (1 talents, 2 spells, 3 skills)
-//! as a pre-order walk of the tree `PrereqAbility` makes of abi_base, filtered for a creature, each with the state the screen
-//! shows: 1 it has it, 2 it could learn it now (`IsAbilityAvailable`, the one rule: combat.rs), 3 not yet. The points left
-//! are the movie's own check.
+//! lib-agent-2 reading, 2026-10-19, `0x00718090` to `0x0062E9C0`; the handler
+//! `GameModeCharGen::HandleMessage_FindAbilityChainsMessage` 0x00719450): the abilities of a type (1 talents, 2 spells,
+//! 3 skills) as a pre-order walk of the tree `PrereqAbility` makes of abi_base, filtered for a creature, each with the
+//! state the screen shows: 1 it has it, 2 it could learn it now (`IsAbilityAvailable`, the one rule: combat.rs), 3 not
+//! yet. The points left are the movie's own check.
 //!
-//! The walk (0x0062DCD0): a node with a record whose GUIType is not 12 (a hidden class ability) is listed; a child is walked
-//! when its `ShowInCharGen` has a bit of the mode (1 chargen, 2 level-up, 4 spellbook), a GUIType 12 child only if the
-//! creature has it, a GUIType whose `Flags` bit 0 is set only for a humanoid combat model, one whose `Ability` is not 0 only
-//! for a creature that has that ability, and one that is an `Orphanage` only if the creature has the ability itself. Row
-//! (AbilityGUIInfo +0x68, the attribute the AbilityGUIInfo constructor registers as "Row", set at 0x0062DD74) is the
-//! chain's running index, Column (+0x78, "Column", set at 0x0062DD84) the depth not counting the hidden parents. (DAOLib's
-//! CHARGEN.md has them the other way, from the names Data.cpp gave.) Siblings go in the order of the list Build
-//! fills, the table's, which AddNodeRecursive (0x0062DB40) walks front to back.
+//! The walk (0x0062DCD0): a node with a record whose GUIType is not 12 (a hidden class ability) is listed; a child is
+//! walked when its `ShowInCharGen` has a bit of the mode (1 chargen, 2 level-up, 4 spellbook), a GUIType 12 child only
+//! if the creature has it, a GUIType whose `Flags` bit 0 is set only for a humanoid combat model, one whose `Ability`
+//! is not 0 only for a creature that has that ability, and one that is an `Orphanage` only if the creature has the
+//! ability itself. Row (AbilityGUIInfo +0x68, the attribute the AbilityGUIInfo constructor registers as "Row", set at
+//! 0x0062DD74) is the chain's running index, Column (+0x78, "Column", set at 0x0062DD84) the depth not counting the
+//! hidden parents. (DAOLib's CHARGEN.md has them the other way, from the names Data.cpp gave.) Siblings go in the order
+//! of the list Build fills, the table's, which AddNodeRecursive (0x0062DB40) walks front to back.
 
 use crate::scripting::commands::Functions;
 use crate::world::game::Data;
@@ -44,20 +45,20 @@ struct Row {
     show: i32,
 }
 
-/// `AbilityChains::Build` (0x0062E050): the records it lists for its three trees, as abilities' ids in abi_base's order:
-/// talents (AbilityType 1), spells (2), skills (3). It reads abi_base (table 1) row by row in the table's order
+/// `AbilityChains::Build` (0x0062E050): the records it lists for its three trees, as abilities' ids in abi_base's
+/// order: talents (AbilityType 1), spells (2), skills (3). It reads abi_base (table 1) row by row in the table's order
 /// (0x0062E120..0x0062E1D6), each row's ID (hash 0x66FBC936), GUIType (0xDE32796D) and UseType (0xACEFC4C2) cells
-/// (0x0062E13A, 0x0062E152, 0x0062E16A), and stops at the first row where one of the reads answers false (`XOR BL, BL` at
-/// 0x0062E1B4, tested at 0x0062E120), the rows after it in no list. A row read is listed when its ID is above 0
+/// (0x0062E13A, 0x0062E152, 0x0062E16A), and stops at the first row where one of the reads answers false (`XOR BL, BL`
+/// at 0x0062E1B4, tested at 0x0062E120), the rows after it in no list. A row read is listed when its ID is above 0
 /// (0x0062E178), its UseType is not 0 (0x0062E17F) and it has a GUI record (`GuiAbilityRecords::Find` 0x0062C730 at
-/// 0x0062E182, [`crate::game::combat::gui_ability_record_exists`]); the record's AbilityType (+0x68) picks the list, any other
-/// than 1, 2 or 3 none (0x0062E19A..0x0062E1A7), and the row goes to its back (0x0062E1CC). Each list is then given to
-/// `AddNodeRecursive` (0x0062DB40) from its tree's root with depth 1 (0x0062E1DC..0x0062E20A): the depths are
+/// 0x0062E182, [`crate::game::combat::gui_ability_record_exists`]); the record's AbilityType (+0x68) picks the list,
+/// any other than 1, 2 or 3 none (0x0062E19A..0x0062E1A7), and the row goes to its back (0x0062E1CC). Each list is then
+/// given to `AddNodeRecursive` (0x0062DB40) from its tree's root with depth 1 (0x0062E1DC..0x0062E20A): the depths are
 /// `combat.rs`'s `ability_depth`, the walk of the tree [`ability_chains`].
 ///
 /// Left: the exe builds once (the flag 0x00C340D8, tested at 0x0062E077 and set at 0x0062E213) and keeps the trees in
-/// three static roots and the depths in the records; the tables do not change while the game runs, so the lists are read
-/// again where they are asked for. A record's depth before the first `AbilityChains::Find` (0x0062E9C0), the
+/// three static roots and the depths in the records; the tables do not change while the game runs, so the lists are
+/// read again where they are asked for. A record's depth before the first `AbilityChains::Find` (0x0062E9C0), the
 /// constructor's 0, is not modelled.
 pub(crate) fn build(d: &dyn Data) -> [Vec<i32>; 3] {
     let mut lists: [Vec<i32>; 3] = Default::default();
@@ -79,10 +80,11 @@ pub(crate) fn build(d: &dyn Data) -> [Vec<i32>; 3] {
     lists
 }
 
-/// `HandleMessage_FindAbilityChainsMessage` of `GameModeGUI` (0x00718090) and `GameModeCharGen` (0x00719450): the message's list, or
-/// none when the id is not a creature (`GetCreatureById` 0x005D58C0, called at 0x007180A0 and 0x0071945F, answers null for an id with no object or an object whose type
-/// is not 6; the handlers return false at 0x007180A9 and 0x00719466 before `FindAbilityChains`), in which case the lists
-/// served so far stay as they are and nothing is made.
+/// `HandleMessage_FindAbilityChainsMessage` of `GameModeGUI` (0x00718090) and `GameModeCharGen` (0x00719450): the
+/// message's list, or none when the id is not a creature (`GetCreatureById` 0x005D58C0, called at 0x007180A0 and
+/// 0x0071945F, answers null for an id with no object or an object whose type is not 6; the handlers return false at
+/// 0x007180A9 and 0x00719466 before `FindAbilityChains`), in which case the lists served so far stay as they are and
+/// nothing is made.
 pub fn handle_message_find_ability_chains_message(
     f: &mut Functions<'_>,
     creature: u32,
@@ -99,8 +101,8 @@ pub fn handle_message_find_ability_chains_message(
 
 /// The creature's list of a type for a mode, in the engine's order.
 pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32) -> Vec<ChainEntry> {
-    // The walk (`Walk` 0x0062DCD0): roots are the rows with no prerequisite; a node is filed, its record and its state, in
-    // its visit. `row` is the row counter and whether a sibling's subtree has just closed (the exe's function-level
+    // The walk (`Walk` 0x0062DCD0): roots are the rows with no prerequisite; a node is filed, its record and its state,
+    // in its visit. `row` is the row counter and whether a sibling's subtree has just closed (the exe's function-level
     // static `s_justClosed`): the counter goes on before every walked sibling but the first.
     fn visit(
         rows: &[Row],
@@ -178,8 +180,8 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
     };
     let mut entry = |r: &Row, row: i32, column: i32| ChainEntry {
         id: r.id,
-        // The record's UseType (+0x78, `GetAbilityAttributes` 0x00714570), which `Find` holds to 1 to 4; Build listed only
-        // rows with a record.
+        // The record's UseType (+0x78, `GetAbilityAttributes` 0x00714570), which `Find` holds to 1 to 4; Build listed
+        // only rows with a record.
         use_type: crate::game::combat::gui_ability_record_use_type(d, r.id).unwrap_or(0),
         icon: d.m2da_string(ABI_BASE, "Icon", r.id, "").unwrap_or_default(),
         gui_type: r.gui_type,
@@ -202,10 +204,10 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
 mod tests {
     use super::*;
 
-    /// Fixture: an abi_base read in the order given, for `AbilityChains::Build` (0x0062E050). A row is (ID, AbilityType,
-    /// UseType, GUIType, PrereqAbility); a `None` cell is one the table's read (slot +0x38) answers false for. guitypes has a row for [`TRAINED`], with
-    /// CombatTraining, and none for [`NO_RECORD`], so a row of that GUIType has no record (`GuiAbilityRecords::Find`
-    /// 0x0062C730).
+    /// Fixture: an abi_base read in the order given, for `AbilityChains::Build` (0x0062E050). A row is (ID,
+    /// AbilityType, UseType, GUIType, PrereqAbility); a `None` cell is one the table's read (slot +0x38) answers false
+    /// for. guitypes has a row for [`TRAINED`], with CombatTraining, and none for [`NO_RECORD`], so a row of that
+    /// GUIType has no record (`GuiAbilityRecords::Find` 0x0062C730).
     struct Abi(&'static [AbiRow]);
 
     /// Fixture: (ID, AbilityType, UseType, GUIType, PrereqAbility).
@@ -250,8 +252,8 @@ mod tests {
         }
     }
 
-    /// The ids of a type's tree as the screen lists them (`AbilityChains::Find` 0x0062E9C0 walks the tree `Build` made),
-    /// for a creature every row is shown to.
+    /// The ids of a type's tree as the screen lists them (`AbilityChains::Find` 0x0062E9C0 walks the tree `Build`
+    /// made), for a creature every row is shown to.
     fn tree(d: &Abi, kind: i32) -> Vec<i32> {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
@@ -263,8 +265,8 @@ mod tests {
             .collect()
     }
 
-    /// The combat-training rank a talent needs, its tree depth (+0x1F8) as IsAbilityAvailable tests it (0x0071C055), for a
-    /// creature with every prerequisite.
+    /// The combat-training rank a talent needs, its tree depth (+0x1F8) as IsAbilityAvailable tests it (0x0071C055),
+    /// for a creature with every prerequisite.
     fn rank_needed(d: &Abi, ability: i32) -> Option<i32> {
         (0..=4).find(|&rank| {
             let has = |id: i32| match id {
@@ -275,9 +277,9 @@ mod tests {
         })
     }
 
-    /// `GetAbilityAttributes` (0x00714570) reads an entry's UseType from its record's +0x78, which `GuiAbilityRecords::Find`
-    /// (0x0062C730) sets to 1 when the row's is outside 1 to 4 (0x0062CC25..0x0062CC35). A row's 3 stays 3; its 7 and -2
-    /// become 1.
+    /// `GetAbilityAttributes` (0x00714570) reads an entry's UseType from its record's +0x78, which
+    /// `GuiAbilityRecords::Find` (0x0062C730) sets to 1 when the row's is outside 1 to 4 (0x0062CC25..0x0062CC35). A
+    /// row's 3 stays 3; its 7 and -2 become 1.
     #[test]
     fn ability_chains_entry_use_type_is_the_records() {
         let d = Abi(&[
@@ -296,24 +298,24 @@ mod tests {
         assert_eq!(listed, [(5, 3), (6, 1), (7, 1)]);
     }
 
-    /// `AbilityChains::Build` (0x0062E050) over an abi_base, each row a rule of its scan, with the talents', spells' and
-    /// skills' lists it makes and the depths (combat-training ranks) its trees give:
-    /// - 0x0062E170..0x0062E1CC: a row with an ID above 0, a UseType not 0 and a record goes in the list its AbilityType
-    ///   picks, 1 the talents', 2 the spells', 3 the skills';
+    /// `AbilityChains::Build` (0x0062E050) over an abi_base, each row a rule of its scan, with the talents', spells'
+    /// and skills' lists it makes and the depths (combat-training ranks) its trees give:
+    /// - 0x0062E170..0x0062E1CC: a row with an ID above 0, a UseType not 0 and a record goes in the list its
+    ///   AbilityType picks, 1 the talents', 2 the spells', 3 the skills';
     /// - `JLE` at 0x0062E178: an ID of 0 or below is in no list;
     /// - 0x0062E17A..0x0062E17F: a UseType of 0 is in no list, and the row under it is not reached;
     /// - 0x0062E182..0x0062E190: a row `Find` has no record for is in no list: the screen does not show it or the row
     ///   under it, and that row keeps the depth 0;
     /// - `JNZ` at 0x0062E1A7: an AbilityType other than 1, 2 or 3 is in no list;
-    /// - 0x0062E120..0x0062E1D6 and the push to the back at 0x0062E1CC: a list keeps the table's order, not the ids', so
-    ///   the roots come as the table has them;
-    /// - 0x0062E13E, 0x0062E156, 0x0062E16E to `XOR BL, BL` at 0x0062E1B4, the loop left at 0x0062E120: the scan stops at
-    ///   the first row whose UseType or GUIType read answers false. The rows before it are listed; it and the rows after
-    ///   it are not, though they qualify, and a row after the stop has no depth;
+    /// - 0x0062E120..0x0062E1D6 and the push to the back at 0x0062E1CC: a list keeps the table's order, not the ids',
+    ///   so the roots come as the table has them;
+    /// - 0x0062E13E, 0x0062E156, 0x0062E16E to `XOR BL, BL` at 0x0062E1B4, the loop left at 0x0062E120: the scan stops
+    ///   at the first row whose UseType or GUIType read answers false. The rows before it are listed; it and the rows
+    ///   after it are not, though they qualify, and a row after the stop has no depth;
     /// - `MOV BL, 0x1` at 0x0062E176: a row the tests leave out does not stop the scan, the rows after it are listed;
     /// - `PUSH 0x1` at 0x0062E1DC, 0x0062E1ED, 0x0062E1FE, each list to its own root (0x0062E1E3, 0x0062E1F4,
-    ///   0x0062E205): a listed row with no PrereqAbility has depth 1 and the row under it 2; a talent under a spell or a
-    ///   skill is not reached, so the screen does not list it and it keeps the depth 0.
+    ///   0x0062E205): a listed row with no PrereqAbility has depth 1 and the row under it 2; a talent under a spell or
+    ///   a skill is not reached, so the screen does not list it and it keeps the depth 0.
     #[test]
     fn build_0x0062e050_lists_the_rows_that_pass_its_tests() {
         const T: Option<i32> = Some(TRAINED);
@@ -418,9 +420,9 @@ mod tests {
         }
     }
 
-    /// Fixture for `AbilityChains::Walk` (0x0062DCD0): talents read in the order given, each as (ID, PrereqAbility, GUIType,
-    /// ShowInCharGen), and guitypes rows as (GUIType, Flags, Ability, Orphanage). A GUIType with no row given has a guitypes
-    /// row of zeros, so every talent has a record. `tree` is the appearance's CombatModelTree.
+    /// Fixture for `AbilityChains::Walk` (0x0062DCD0): talents read in the order given, each as (ID, PrereqAbility,
+    /// GUIType, ShowInCharGen), and guitypes rows as (GUIType, Flags, Ability, Orphanage). A GUIType with no row given
+    /// has a guitypes row of zeros, so every talent has a record. `tree` is the appearance's CombatModelTree.
     struct Chains {
         rows: Vec<(i32, i32, i32, i32)>,
         guis: Vec<(i32, i32, i32, i32)>,
@@ -476,7 +478,8 @@ mod tests {
         }
     }
 
-    /// The talents' list for the level-up mode, for the hero holding `owned` and nothing else: (id, Row, Column, state).
+    /// The talents' list for the level-up mode, for the hero holding `owned` and nothing else: (id, Row, Column,
+    /// state).
     fn walked(d: &Chains, owned: &[i32]) -> Vec<(i32, i32, i32, i32)> {
         let table = d.table();
         let (mut w, _) = crate::test_support::world();
@@ -514,8 +517,8 @@ mod tests {
         assert_eq!(ids(&d, &[]), [10, 11, 12, 13, 14]);
     }
 
-    /// 0x0062DD9A..0x0062DDC2: 1 for an ability the creature has (`HasAbility`), else 2 where `IsAbilityAvailable` says it
-    /// could learn it, else 3.
+    /// 0x0062DD9A..0x0062DDC2: 1 for an ability the creature has (`HasAbility`), else 2 where `IsAbilityAvailable` says
+    /// it could learn it, else 3.
     #[test]
     fn walk_0x0062dcd0_files_the_state_has_can_learn_or_not_yet() {
         let d = Chains::plain(&[(10, 0), (11, 10), (20, 0), (21, 20)]);
@@ -557,7 +560,8 @@ mod tests {
         assert_eq!(ids(&d, &[]), [10, 11]);
     }
 
-    /// 0x0062DF3C..0x0062DF52: a child whose GUIType's Ability is not 0 is walked only if the creature has that ability.
+    /// 0x0062DF3C..0x0062DF52: a child whose GUIType's Ability is not 0 is walked only if the creature has that
+    /// ability.
     #[test]
     fn walk_0x0062dcd0_walks_a_child_whose_gui_type_needs_an_ability_only_with_it() {
         let mut d = Chains::plain(&[(10, 0), (11, 0)]);
@@ -567,7 +571,8 @@ mod tests {
         assert_eq!(ids(&d, &[99]), [10, 11]);
     }
 
-    /// 0x0062DF92..0x0062DFAF: a child whose GUIType is an Orphanage is walked only if the creature has the child itself.
+    /// 0x0062DF92..0x0062DFAF: a child whose GUIType is an Orphanage is walked only if the creature has the child
+    /// itself.
     #[test]
     fn walk_0x0062dcd0_walks_an_orphanage_child_only_if_the_creature_has_it() {
         let mut d = Chains::plain(&[(10, 0), (11, 0)]);
@@ -577,8 +582,8 @@ mod tests {
         assert_eq!(ids(&d, &[10]), [10, 11]);
     }
 
-    /// The skip to 0x0062E01A: a child left out is left out with its subtree, the walk goes on to the next sibling, and as
-    /// no subtree closed, that sibling is still its parent's first and keeps the parent's Row.
+    /// The skip to 0x0062E01A: a child left out is left out with its subtree, the walk goes on to the next sibling, and
+    /// as no subtree closed, that sibling is still its parent's first and keeps the parent's Row.
     #[test]
     fn walk_0x0062dcd0_skips_a_filtered_childs_subtree_and_goes_on() {
         let mut d = Chains::plain(&[(10, 0), (11, 10), (12, 11), (13, 10)]);
@@ -598,8 +603,8 @@ mod tests {
     }
 
     /// `AbilityChains::Walk` 0x0062DD74 files the running counter in the attribute the AbilityGUIInfo constructor names
-    /// "Row" (+0x68) and 0x0062DD84 the depth in "Column" (+0x78): a branch that follows another one starts a new row, and
-    /// the depth is how far down its own chain the ability is.
+    /// "Row" (+0x68) and 0x0062DD84 the depth in "Column" (+0x78): a branch that follows another one starts a new row,
+    /// and the depth is how far down its own chain the ability is.
     #[test]
     fn walk_0x0062dcd0_files_the_counter_as_row_and_the_depth_as_column() {
         let d = Chains::plain(&[(10, 0), (11, 10), (12, 11), (13, 10)]);
@@ -607,8 +612,8 @@ mod tests {
         assert_eq!(at, [(10, 0, 0), (11, 0, 1), (12, 0, 2), (13, 1, 1)]);
     }
 
-    /// 0x0062DD84 and 0x0062DFB1..0x0062DFBC: Column is the depth, from 0 at the root's children (Find 0x0062E9C0 passes
-    /// 0), one more under a listed parent and the same under a hidden one.
+    /// 0x0062DD84 and 0x0062DFB1..0x0062DFBC: Column is the depth, from 0 at the root's children (Find 0x0062E9C0
+    /// passes 0), one more under a listed parent and the same under a hidden one.
     #[test]
     fn walk_0x0062dcd0_files_the_depth_as_column_not_counting_hidden_parents() {
         let mut d = Chains::plain(&[(10, 0), (11, 10), (12, 11), (20, 0), (21, 20)]);
@@ -654,8 +659,8 @@ mod tests {
     }
 
     /// For a creature the message's +8 (the type) and +0xC (the mode) go to `FindAbilityChains` (0x00719A90 ->
-    /// 0x0062E9C0; 0x007180B6-0x007180BD), so the handler answers true (0x007180CD, 0x0071947E) with the creature's list
-    /// for that type and mode, the talents' tree in its order.
+    /// 0x0062E9C0; 0x007180B6-0x007180BD), so the handler answers true (0x007180CD, 0x0071947E) with the creature's
+    /// list for that type and mode, the talents' tree in its order.
     #[test]
     fn find_ability_chains_gives_a_creatures_list_for_the_type_and_mode() {
         let table = tree_of_four();

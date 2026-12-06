@@ -9,8 +9,8 @@ use crate::world::state::object::ObjectType;
 
 /// abi_base (table 1) and guitypes (table 111) for `AddAbility`: 10 a talent and 11 a spell, both of GUIType 5, whose
 /// BlendTree is "tree_a", 11 named by string 777 with the icon "ico_11"; 12 of AbilityType 0; 13 an item's ability
-/// (type 4); 14 a talent of GUIType [`super::GUI_TYPE_HIDDEN`]; 100051 to 100054 the Survival ranks, skills. Any other ability
-/// has no row.
+/// (type 4); 14 a talent of GUIType [`super::GUI_TYPE_HIDDEN`]; 100051 to 100054 the Survival ranks, skills. Any other
+/// ability has no row.
 pub(crate) struct AddRows;
 
 impl crate::world::game::Data for AddRows {

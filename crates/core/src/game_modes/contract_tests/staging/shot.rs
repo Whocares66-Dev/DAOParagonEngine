@@ -1,5 +1,6 @@
 //! The close-up of a line with no cut (`GameModeDialog::PlaceDialogueCamera` 0x0068D4B0), the speaker's eyes it is shot
-//! from (`CCCreature::EyesLocal` 0x006A1BF0), its field of view, and the camera partner (`GetCameraPartner` 0x0068D270).
+//! from (`CCCreature::EyesLocal` 0x006A1BF0), its field of view, and the camera partner (`GetCameraPartner`
+//! 0x0068D270).
 
 use super::*;
 use crate::game_modes::staging::{
@@ -143,7 +144,8 @@ fn the_close_up_looks_at_the_eyes_nudged_and_low() {
         let (_, got) = dialogue_shot(case.at, Vec3::Y, Some(EYES), case.partner);
         assert!(within(got, case.look, DEGREES_TOLERANCE), "{}: {got:?}", case.case);
     }
-    // The target in the exe's arithmetic: the eyes' offset is (0, 0, 1.7) facing +y, so the camera's xy is the swung way.
+    // The target in the exe's arithmetic: the eyes' offset is (0, 0, 1.7) facing +y, so the camera's xy is the swung
+    // way.
     let (from, got) = dialogue_shot(Vec3::ZERO, Vec3::Y, Some(EYES), Some(v(5.0, 0.0, 0.0)));
     let (sx, sy) = (f64::from(from.x), f64::from(from.y));
     let nudge = f64::from(SHOT_NUDGE_SCALE);

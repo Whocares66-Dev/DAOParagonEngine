@@ -5,9 +5,9 @@ use crate::world::area::{
     DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME, MODULE_GETCHARSTAGE, MODULE_LOAD, MODULE_START,
 };
 
-/// When a saved game's module is made, the module shall immediately take the save's campaign ObjectID as its id, which no
-/// object made later is given; made with no save, it keeps the id the table gave it. [`CCModule::CCModule` 0x00604410: the
-/// id set at 0x0060478C before `AddObject` at 0x0060477E; with no campaign struct 0x0060475A]
+/// When a saved game's module is made, the module shall immediately take the save's campaign ObjectID as its id, which
+/// no object made later is given; made with no save, it keeps the id the table gave it. [`CCModule::CCModule`
+/// 0x00604410: the id set at 0x0060478C before `AddObject` at 0x0060477E; with no campaign struct 0x0060475A]
 #[test]
 fn a_saved_games_module_takes_the_saves_campaign_id() {
     let mut w = bare_world();
@@ -41,8 +41,8 @@ fn a_saved_games_module_takes_the_saves_campaign_id() {
 }
 
 /// When the module is made, the module shall immediately hold no switched-off event, no listener, no stage area and a
-/// tutorial control with no entries, off and waiting for nothing. [`CCModule::CCModule` 0x00604410: +0x178 at 0x006044D0,
-/// +0x184, +0x388 at 0x0060479E, the tutorial control 0x00604873]
+/// tutorial control with no entries, off and waiting for nothing. [`CCModule::CCModule` 0x00604410: +0x178 at
+/// 0x006044D0, +0x184, +0x388 at 0x0060479E, the tutorial control 0x00604873]
 #[test]
 fn the_module_is_made_empty() {
     let w = bare_world();
@@ -120,7 +120,8 @@ fn an_empty_stage_area_takes_both_defaults() {
 }
 
 /// Open item 12 (Paragon's side): when an area is shown, the module shall send its load events only with the first area
-/// shown and not while the start menu holds the module unloaded. [the app's gate; `CCModule::Load` 0x00605430 sends them]
+/// shown and not while the start menu holds the module unloaded. [the app's gate; `CCModule::Load` 0x00605430 sends
+/// them]
 #[test]
 fn open_12_the_module_events_are_sent_with_the_first_area_alone() {
     struct Shown {

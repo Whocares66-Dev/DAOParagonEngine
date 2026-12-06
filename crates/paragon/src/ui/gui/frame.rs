@@ -68,9 +68,9 @@ pub(super) fn finish_layers(shared: Res<Shared>) {
     shared.0.layers.finish_frame();
 }
 
-/// Whether the movies are drawn over the game's frame this frame (#179): with the vanilla path's view up, whose frame is
-/// the game's 8-bit gamma back buffer (frame_space.rs). Else (no view) each movie is laid over the frame
-/// by its node.
+/// Whether the movies are drawn over the game's frame this frame (#179): with the vanilla path's view up, whose frame
+/// is the game's 8-bit gamma back buffer (frame_space.rs). Else (no view) each movie is laid over the frame by its
+/// node.
 pub(super) fn over_frame(
     shared: Res<Shared>,
     views: Query<&Camera, With<crate::render::frame::GameFrameEffects>>,
@@ -112,9 +112,9 @@ pub(super) fn over_frame(
 }
 
 /// In the vanilla view, after its frame effects and grade: the movies drawn over the frame, in their order, as the
-/// engine's GUI pass draws each movie's view into the back buffer (paragon-gui's layers.rs). The frame is copied into the
-/// movies' picture (black while a loading screen keeps the world from being drawn), their command buffers follow, and the
-/// picture is copied back into the frame, which Bevy's last blit then takes to the window as it is.
+/// engine's GUI pass draws each movie's view into the back buffer (paragon-gui's layers.rs). The frame is copied into
+/// the movies' picture (black while a loading screen keeps the world from being drawn), their command buffers follow,
+/// and the picture is copied back into the frame, which Bevy's last blit then takes to the window as it is.
 pub(crate) fn interface_over_frame(
     view: ViewQuery<&ViewTarget, With<crate::render::frame::GameFrameEffects>>,
     shared: Res<Shared>,

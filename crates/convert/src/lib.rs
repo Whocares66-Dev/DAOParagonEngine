@@ -137,9 +137,9 @@ pub struct FaceLook {
     pub facial_hair_colour: Vec3,
     pub facial_hair_weights: [Vec4; 2],
     pub age: [Vec4; 6],
-    /// `mml_vTattooParameters`: the first the intensity of each of the tattoo mask's channels (red, green, blue, alpha),
-    /// the next four those channels' colours (ApplyTattooTintParameters 0x006AB170 fills them from the tattoo tint file).
-    /// All zero for none.
+    /// `mml_vTattooParameters`: the first the intensity of each of the tattoo mask's channels (red, green, blue,
+    /// alpha), the next four those channels' colours (ApplyTattooTintParameters 0x006AB170 fills them from the tattoo
+    /// tint file). All zero for none.
     pub tattoo: [Vec4; 5],
 }
 
@@ -178,12 +178,12 @@ pub struct FaceTextures<'a> {
 }
 
 /// A Face-shader surface's colour (the head's skin, the scalp's hair) baked as Face's pixel shader (face0.psh, lines
-/// 100-153 of its listing) makes it before lighting, the tattoo as [`tattooed`] (DAOElgaraShaders tools/shader_hlsl.py's
-/// listing of the game's shaders.erf face0.psh): the diffuse blended to the age diffuse by the
+/// 100-153 of its listing) makes it before lighting, the tattoo as [`tattooed`] (DAOElgaraShaders
+/// tools/shader_hlsl.py's listing of the game's shaders.erf face0.psh): the diffuse blended to the age diffuse by the
 /// age weight, min(1, mask0 . age[0] + mask1 . age[1] + age[2].w); times the skin's colour, 1 to C[8] by the tint
 /// mask's alpha; to the facial hair colour by the stubble texture's weight, the brows' weights (the first) lerped to
-/// the beard's (the second) by one less the second emotion mask's colour; and to the tint's colour, C[2], C[4] and
-/// C[6] weighed by the mask's red, green and blue times the diffuse opacity, by their sum. The alpha is the highlight's
+/// the beard's (the second) by one less the second emotion mask's colour; and to the tint's colour, C[2], C[4] and C[6]
+/// weighed by the mask's red, green and blue times the diffuse opacity, by their sum. The alpha is the highlight's
 /// strength: the age-blended diffuse's alpha less the facial hair's share (`mad r1.x, r4.x, -r2.w, r2.w`).
 pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> daolib_sys::Result<Image> {
     let mut picture = Picture::decode(textures.diffuse, false)?;
@@ -273,8 +273,8 @@ pub fn cube_image(cube: &daolib_sys::Cube) -> Image {
 mod tests {
     use super::*;
 
-    /// The tattoo's labels 14000, 14001, 14002 and 14006 (TintFile::Load 0x00749600 into the block's +0x4C, +0x5C, +0x6C,
-    /// +0x3C) are vectors 2, 4, 6 and 8 of a read tint; a label outside the ten has none.
+    /// The tattoo's labels 14000, 14001, 14002 and 14006 (TintFile::Load 0x00749600 into the block's +0x4C, +0x5C,
+    /// +0x6C, +0x3C) are vectors 2, 4, 6 and 8 of a read tint; a label outside the ten has none.
     #[test]
     fn tint_label_finds_the_tattoo_labels_vectors() {
         let tint: [Vec4; 10] = std::array::from_fn(|i| Vec4::splat(i as f32));
@@ -284,7 +284,8 @@ mod tests {
     }
 
     /// Face0.psh's tattoo: no intensity leaves the skin, a full green channel takes the second colour times the skin
-    /// (`c30`), a half weight weighs the colour by a half and goes half way, and the share is capped at 1 where channels overlap.
+    /// (`c30`), a half weight weighs the colour by a half and goes half way, and the share is capped at 1 where
+    /// channels overlap.
     #[test]
     fn a_tattoo_darkens_the_skin_by_its_channel_colour() {
         let skin = Vec3::new(0.8, 0.6, 0.4);

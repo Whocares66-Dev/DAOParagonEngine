@@ -1,5 +1,5 @@
-//! An effect read once ([`EffectAsset`]): its row, its model's parts, its phases' clips with the channels they drive, and
-//! each emitter's material; and the library of the effects and materials read (`EffectLibrary`).
+//! An effect read once ([`EffectAsset`]): its row, its model's parts, its phases' clips with the channels they drive,
+//! and each emitter's material; and the library of the effects and materials read (`EffectLibrary`).
 
 use crate::render::material::{effects::DaoVfx, effects::DaoVfxMesh};
 use crate::render::render_path::AreaLook;
@@ -45,10 +45,11 @@ pub(crate) struct EffectMesh {
     pub(crate) item: usize,
     pub(crate) mesh: Handle<Mesh>,
     pub(crate) material: Handle<DaoVfxMesh>,
-    /// A VFX mesh node's colour at rest ([`NodeMesh::material_colour`]), which its material is drawn with: the node's +0x1D0,
-    /// copied from its blueprint as `ObjectNodeMeshBlueprint::Instantiate` (0x0057D010) makes the node, and the value its
-    /// clips' MaterialColor channel (tag 36) drives (`ObjectNodeVFXMesh::GetExportValue` 0x00559FC0). None for a plain mesh
-    /// node, which no such channel reaches (`ObjectNode::GetExportValue` 0x0055DBE0 answers none above tag 27, 0x0055DBE9).
+    /// A VFX mesh node's colour at rest ([`NodeMesh::material_colour`]), which its material is drawn with: the node's
+    /// +0x1D0, copied from its blueprint as `ObjectNodeMeshBlueprint::Instantiate` (0x0057D010) makes the node, and the
+    /// value its clips' MaterialColor channel (tag 36) drives (`ObjectNodeVFXMesh::GetExportValue` 0x00559FC0). None
+    /// for a plain mesh node, which no such channel reaches (`ObjectNode::GetExportValue` 0x0055DBE0 answers none above
+    /// tag 27, 0x0055DBE9).
     pub(crate) material_colour: Option<[f32; 4]>,
 }
 
@@ -86,10 +87,11 @@ impl EffectLibrary {
         self.effect_tinted(install, definitions, assets, look, id, size, None) // LoadFromRow, CALL 0x0079DBF0
     }
 
-    /// [`Self::effect`] for an effect that gives its visual a tint of its own (`CGameEffect::GetVisualParams` 0x0079F540: engine
-    /// vector 3 with w = 1, when engine int 4 is set): `LoadFromRow` (0x007EA550) hands the params' tint to `VfxObject::SetTint`
-    /// (CALL 0x007EAA6E) where it has one, else the row's own (CALL 0x007EAA84). The tint reaches the nodes with UseVariationTint
-    /// as the row's does, so it is the asset's tint; an asset is made for each tint.
+    /// [`Self::effect`] for an effect that gives its visual a tint of its own (`CGameEffect::GetVisualParams`
+    /// 0x0079F540: engine vector 3 with w = 1, when engine int 4 is set): `LoadFromRow` (0x007EA550) hands the params'
+    /// tint to `VfxObject::SetTint` (CALL 0x007EAA6E) where it has one, else the row's own (CALL 0x007EAA84). The tint
+    /// reaches the nodes with UseVariationTint as the row's does, so it is the asset's tint; an asset is made for each
+    /// tint.
     pub(crate) fn effect_tinted(
         &mut self,
         install: &daolib_sys::Index,
@@ -128,7 +130,8 @@ impl EffectLibrary {
         made.map(|a| (a, ratio))
     }
 
-    /// A creature's size, its appearance's PerSpace (`CCCreature`'s slot 39, 0x006A21A0: `paragon_core::game::combat::attack::reach::per_space_of`).
+    /// A creature's size, its appearance's PerSpace (`CCCreature`'s slot 39, 0x006A21A0:
+    /// `paragon_core::game::combat::attack::reach::per_space_of`).
     pub(crate) fn space_of(&mut self, install: &daolib_sys::Index, appearance: i32) -> f32 {
         *self.spaces.entry(appearance).or_insert_with(|| {
             let data = crate::scripting::install_data::InstallData::new(install, None);
@@ -306,9 +309,9 @@ fn phase_clip(install: &daolib_sys::Index, effect: &Effect, file: &str) -> Resul
                 .find(|e| e.name.eq_ignore_ascii_case(&name))
                 .map(|e| (i, e.parameter))
         });
-        // The splat's colour multiplier is keyed by the pools' clips with no export of tag 37 in their models; the blueprint's
-        // alpha (+0x26C) is 0 there (`FillSplats` 0x00540090 multiplies by it), so the channel is taken as bound by its
-        // name, by which 0x0055D770 knows it: inferred.
+        // The splat's colour multiplier is keyed by the pools' clips with no export of tag 37 in their models; the
+        // blueprint's alpha (+0x26C) is 0 there (`FillSplats` 0x00540090 multiplies by it), so the channel is taken as
+        // bound by its name, by which 0x0055D770 knows it: inferred.
         let bound = bound.or_else(|| {
             (tag::get_export_value_id(&channel.what) == Some(tag::SPLAT_COLOUR_MULTIPLIER))
                 .then(|| {
@@ -367,8 +370,8 @@ pub(crate) const WHITE: [f32; 4] = [1.0; 4];
 /// The mesh nodes of a model hierarchy by node name (MMHName) in lower case, walked through MMHChildren, with what each
 /// gives of [`NodeMesh`]; a node that gives none of it is left out.
 pub(crate) fn node_meshes(bytes: &[u8]) -> HashMap<String, NodeMesh> {
-    // The fields' ids (DAOLib dev/gff4_fields.csv); the VFX mesh's two are those `ReadMeshBlueprint` asks for, 0x18BE and
-    // 0x18BF.
+    // The fields' ids (DAOLib dev/gff4_fields.csv); the VFX mesh's two are those `ReadMeshBlueprint` asks for, 0x18BE
+    // and 0x18BF.
     const NAME: u32 = 6000;
     const NODE_MESH_NAME: u32 = 6307;
     const IS_VFX_MESH: u32 = 6334;

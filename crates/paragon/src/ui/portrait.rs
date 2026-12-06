@@ -10,31 +10,34 @@
 //! Here, as PortraitRenderer does it (DAOLib dev/GUI.md, "gui3d: portraits" and the readings after it, lib-agent-2): a
 //! figure of its own (the engine's clone, renderer +0x20) is drawn from the creature's looks with its main and off-hand
 //! weapons and its helmet taken off (0x007F4440 sets the appearance's slots 3, 4 and 5 to none, 0x00747D10 and
-//! 0x00747D50, so the hair a helmet hides is there), in a scene of its own: a root of the studio's, the game's axes, the
-//! figure at its origin turned by the row's rotation (`SetOrientation` with (sin(-rot), cos(-rot), 0), 0x007F35CD), held in
-//! the portrait expression clip at the row's Expression (anim_base 677 or 678, 0x007F4440's SetTime) where its appearance
-//! is its original one and a humanoid's (`refresh_clone`), nothing else moving it. The camera is PlaceCamera's
-//! (0x007F3130): from the figure's `head` node, (0, 3 d, 0) turned by the pitch about X,
-//! the X and Z adjusts along the camera's own right and up, looking back along the pitched line; 10 degrees of view, near
-//! 0.15 and far 40. The lights are the rig's (el_lr_new_day2.mmh's three figure lights) at the row's LightX/Y/Z in the
-//! scene's frame, no ambient, no sun, no fog. The hero and the paperdoll are framed by the creature's own record (Render
-//! 0x007F4950-0x007F4A14): the save's SavegamePlayerPortrait* where the game was loaded from one, else the Default row's
-//! as character creation copies it (0x00739D20), X given the other way; the lights are the row's. The engine keeps two
-//! rows (`row_of`): the renderer's, its Tag's or else index 1 (the hero's always index 1), gives the tint and the
-//! expression; PlaceCamera's is forced to the appearance type's row where the type is not the original one, or where the
-//! renderer's row is index 1, the type is not Human (15) and the creature not the hero (0x007F3175-0x007F322D; never the
-//! paperdoll), and a forced row gives every value, the record's camera too. The picture is written as the game's shaders write it, gamma values stored as they are (the
-//! game's target is 8-bit, its shaders apply no tone map; the movie reads the pixels as stored).
+//! 0x00747D50, so the hair a helmet hides is there), in a scene of its own: a root of the studio's, the game's axes,
+//! the figure at its origin turned by the row's rotation (`SetOrientation` with (sin(-rot), cos(-rot), 0), 0x007F35CD),
+//! held in the portrait expression clip at the row's Expression (anim_base 677 or 678, 0x007F4440's SetTime) where its
+//! appearance is its original one and a humanoid's (`refresh_clone`), nothing else moving it. The camera is
+//! PlaceCamera's (0x007F3130): from the figure's `head` node, (0, 3 d, 0) turned by the pitch about X, the X and Z
+//! adjusts along the camera's own right and up, looking back along the pitched line; 10 degrees of view, near 0.15 and
+//! far 40. The lights are the rig's (el_lr_new_day2.mmh's three figure lights) at the row's LightX/Y/Z in the scene's
+//! frame, no ambient, no sun, no fog. The hero and the paperdoll are framed by the creature's own record (Render
+//! 0x007F4950-0x007F4A14): the save's SavegamePlayerPortrait* where the game was loaded from one, else the Default
+//! row's as character creation copies it (0x00739D20), X given the other way; the lights are the row's. The engine
+//! keeps two rows (`row_of`): the renderer's, its Tag's or else index 1 (the hero's always index 1), gives the tint and
+//! the expression; PlaceCamera's is forced to the appearance type's row where the type is not the original one, or
+//! where the renderer's row is index 1, the type is not Human (15) and the creature not the hero
+//! (0x007F3175-0x007F322D; never the paperdoll), and a forced row gives every value, the record's camera too. The
+//! picture is written as the game's shaders write it, gamma values stored as they are (the game's target is 8-bit, its
+//! shaders apply no tone map; the movie reads the pixels as stored).
 //!
-//! The clear is transparent black (`Setup` 0x007F3E20 gives `SetClearColor` 0x004597B0 four zeros); the figure's level of detail
-//! is its level 0 (`Setup` gives `CCObject::SetUnavailableLevels` 0x00695220 the mask 0xE: levels 1 to 3 released,
-//! `AnimBase::SetUnavailableLevels` 0x00A5CAE0).
+//! The clear is transparent black (`Setup` 0x007F3E20 gives `SetClearColor` 0x004597B0 four zeros); the figure's level
+//! of detail is its level 0 (`Setup` gives `CCObject::SetUnavailableLevels` 0x00695220 the mask 0xE: levels 1 to 3
+//! released, `AnimBase::SetUnavailableLevels` 0x00A5CAE0).
 //!
-//! The target is a plain texture of one level in format index 3 of `s_formatToD3D` (0x00B2DD70: 0x15, A8R8G8B8), made by
-//! `CreateRenderTarget` (0x00847330, through `CreateTexture` 0x00846460 and `CreateTexture2D` 0x00868FB0), so it is not multisampled: the camera is `Msaa::Off`.
-//! A hero's record field a save lacks is the unset marker 65505.0 (`PlaceCamera`), which the row's value replaces.
+//! The target is a plain texture of one level in format index 3 of `s_formatToD3D` (0x00B2DD70: 0x15, A8R8G8B8), made
+//! by `CreateRenderTarget` (0x00847330, through `CreateTexture` 0x00846460 and `CreateTexture2D` 0x00868FB0), so it is
+//! not multisampled: the camera is `Msaa::Off`. A hero's record field a save lacks is the unset marker 65505.0
+//! (`PlaceCamera`), which the row's value replaces.
 //!
-//! A creature with no head node is framed from the scene's origin, as PlaceCamera leaves the head's place there (0x007F356C).
+//! A creature with no head node is framed from the scene's origin, as PlaceCamera leaves the head's place there
+//! (0x007F356C).
 
 use crate::render::material::{character::DaoCharacter, character::DaoCharacterParams};
 use crate::scripting::{Draws, rules};
@@ -69,17 +72,18 @@ use std::sync::{Arc, Mutex};
 const LAYER: usize = 1;
 /// Where the portrait's scene stands: far under the level.
 const SCENE_AT: Vec3 = Vec3::new(0.0, -2000.0, 0.0);
-/// The engine makes a portrait at once (CCCreature::UpdatePortrait 0x006AE2D0 calls PortraitRenderer::Render 0x007F46E0 and
-/// returns), so a member is never seen without one. Here the copy is drawn by Bevy, which compiles the pipelines a new view
-/// or a new material needs in the background and draws nothing with them meanwhile: the picture is read once the copy has
-/// been drawn for `SETTLE` frames and no pipeline has been waiting for `QUIET` frames running (seen at Ostagar: 8 to 10
-/// frames, where a fixed 200 kept a recruit's ring grey for 12 s and more, #166), and after `FRAMES` whatever the pipelines.
+/// The engine makes a portrait at once (CCCreature::UpdatePortrait 0x006AE2D0 calls PortraitRenderer::Render 0x007F46E0
+/// and returns), so a member is never seen without one. Here the copy is drawn by Bevy, which compiles the pipelines a
+/// new view or a new material needs in the background and draws nothing with them meanwhile: the picture is read once
+/// the copy has been drawn for `SETTLE` frames and no pipeline has been waiting for `QUIET` frames running (seen at
+/// Ostagar: 8 to 10 frames, where a fixed 200 kept a recruit's ring grey for 12 s and more, #166), and after `FRAMES`
+/// whatever the pipelines.
 const SETTLE: u32 = 8;
 const QUIET: u32 = 4;
 const FRAMES: u32 = 200;
 
-/// The id the paperdoll of character creation (tag "paperdoll", a creature of its own with no object in the script world)
-/// has as a portrait's subject.
+/// The id the paperdoll of character creation (tag "paperdoll", a creature of its own with no object in the script
+/// world) has as a portrait's subject.
 pub const PAPERDOLL: u32 = u32::MAX - 1;
 
 /// The pictures made, by the name the token gives (lower case, no extension): what `img://` finds first.
@@ -196,8 +200,8 @@ struct Current {
     name: String,
     camera: Entity,
     /// The portrait's own scene (a root in the game's axes) and the figure in it, drawn from the creature's looks
-    /// (level.rs's `Sitter`): posed as the engine's clone is (the portrait expression clip at the row's Expression), on the
-    /// portrait layer alone, in materials of its own lit by the portrait's rig, so nothing that moves or lights the
+    /// (level.rs's `Sitter`): posed as the engine's clone is (the portrait expression clip at the row's Expression), on
+    /// the portrait layer alone, in materials of its own lit by the portrait's rig, so nothing that moves or lights the
     /// creature in the scene reaches the picture.
     scene: Entity,
     sitter: Entity,
@@ -217,9 +221,10 @@ struct Current {
     read: bool,
 }
 
-/// The scripts' calls into a movie (the [`Invoke`]s the rules tell, the `InvokeCallbackMessage`s `DisplayPortraitMessage` sends,
-/// 0x00662050) given to the movies' players through the interface tree's `invokes`; the GUI system takes them and the movie
-/// they name runs them (the GUI system's InvokeCallback handler; gui.rs runs the tree's `invokes`).
+/// The scripts' calls into a movie (the [`Invoke`]s the rules tell, the `InvokeCallbackMessage`s
+/// `DisplayPortraitMessage` sends, 0x00662050) given to the movies' players through the interface tree's `invokes`; the
+/// GUI system takes them and the movie they name runs them (the GUI system's InvokeCallback handler; gui.rs runs the
+/// tree's `invokes`).
 fn script_messages(mut calls: MessageReader<Invoke>, tree: Res<crate::ui::gui::SharedTree>) {
     if calls.is_empty() {
         return;
@@ -262,8 +267,8 @@ impl Plugin for PortraitPlugin {
 }
 
 /// `GUICharGen::HandleMessage_CharGenSaveInfoMessage` (0x007371C0, core's
-/// [`paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_save_info_message`]) where the review page's Save has come
-/// (`CharGenState::save_info_due`): the steps carried out with the game's hero folder
+/// [`paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_save_info_message`]) where the review
+/// page's Save has come (`CharGenState::save_info_due`): the steps carried out with the game's hero folder
 /// ([`crate::save::savewrite::HeroFolder`]) in Paragon's own characters folder. The mode controller has its creation
 /// mode while the game is in it. The Saving scene is shown and closed within the one call, so it goes straight to its
 /// Outro (saving.rs: the scene's hide plays it and the movie closes itself), and only where its movie is played. The
@@ -348,15 +353,15 @@ fn save_info_steps(
     Some((steps, named))
 }
 
-/// `GUIPaperdoll::UpdateCharacterPortrait` (0x007B2AF0, [`paragon_core::gui::paperdoll::update_character_portrait`]) where
-/// creation's end has asked for it (`CharGenState::character_portrait_due`, 0x007FCD02): the hero's folder named where
-/// the game has none yet ([`crate::save::savewrite::HeroFolder`], the name the save writer would give it) and made in
-/// Paragon's own characters folder, and the paper creature's portrait written there as a PNG. The portrait renderer's
-/// surface is the picture the studio registered for the paperdoll, written as it stands, as the exe writes its target
-/// (`SaveQueuedScreenshots` 0x0045A500 with the renderer's own surface); the creation screen had its paper creature when
-/// the end came. Where the paperdoll has its screenshot paperdoll (+0x30C: `UpdateCharGenScreenshot` 0x007C0190 has
-/// made it, the stage's `screenshot`), the figure's `<folder>.jpg` is written from that paperdoll's renderer's target
-/// (ui/paperdoll.rs, `CharGenScreenshot::save`).
+/// `GUIPaperdoll::UpdateCharacterPortrait` (0x007B2AF0, [`paragon_core::gui::paperdoll::update_character_portrait`])
+/// where creation's end has asked for it (`CharGenState::character_portrait_due`, 0x007FCD02): the hero's folder named
+/// where the game has none yet ([`crate::save::savewrite::HeroFolder`], the name the save writer would give it) and
+/// made in Paragon's own characters folder, and the paper creature's portrait written there as a PNG. The portrait
+/// renderer's surface is the picture the studio registered for the paperdoll, written as it stands, as the exe writes
+/// its target (`SaveQueuedScreenshots` 0x0045A500 with the renderer's own surface); the creation screen had its paper
+/// creature when the end came. Where the paperdoll has its screenshot paperdoll (+0x30C: `UpdateCharGenScreenshot`
+/// 0x007C0190 has made it, the stage's `screenshot`), the figure's `<folder>.jpg` is written from that paperdoll's
+/// renderer's target (ui/paperdoll.rs, `CharGenScreenshot::save`).
 fn update_character_portrait(
     mut commands: Commands,
     mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
@@ -403,12 +408,12 @@ fn update_character_portrait(
     }
 }
 
-/// `GUI::WriteHeroStatsXml` (0x007B8ED0, [`paragon_core::gui::hero_stats::write_hero_stats_xml`]) where creation's end has asked
-/// for it (`CharGenState::hero_stats_due`, 0x007FCD0D, right after the pictures at 0x007FCD02): the hero's stats saved as
-/// `<folder>.xml` in the hero's folder of Paragon's own characters folder. It runs after [`update_character_portrait`],
-/// which names and makes that folder, so the stats are read when the pictures are written. The file is opened as the
-/// exe opens it, with no folder made for it (`fopen_s` at 0x004B53E0): where that fails nothing is written. Whether it was
-/// asked for is answered for [`hero_stats_taken`], which takes the ask.
+/// `GUI::WriteHeroStatsXml` (0x007B8ED0, [`paragon_core::gui::hero_stats::write_hero_stats_xml`]) where creation's end
+/// has asked for it (`CharGenState::hero_stats_due`, 0x007FCD0D, right after the pictures at 0x007FCD02): the hero's
+/// stats saved as `<folder>.xml` in the hero's folder of Paragon's own characters folder. It runs after
+/// [`update_character_portrait`], which names and makes that folder, so the stats are read when the pictures are
+/// written. The file is opened as the exe opens it, with no folder made for it (`fopen_s` at 0x004B53E0): where that
+/// fails nothing is written. Whether it was asked for is answered for [`hero_stats_taken`], which takes the ask.
 fn hero_stats_xml(
     chargen: Res<crate::ui::gui::chargen_messages::CharGenState>,
     world: &World,
@@ -440,15 +445,15 @@ fn hero_stats_taken(In(taken): In<bool>, mut chargen: ResMut<crate::ui::gui::cha
     }
 }
 
-/// The backdrop tint of a creature's row (the Default row's, 1, for the paperdoll: CharGenStartAppearanceScene copies it;
-/// 1 for the hero, 0x007F3740).
+/// The backdrop tint of a creature's row (the Default row's, 1, for the paperdoll: CharGenStartAppearanceScene copies
+/// it; 1 for the hero, 0x007F3740).
 pub fn tint_of(install: &daolib_sys::Index, tag: &str) -> i32 {
     // The tint is the renderer's row's, which the appearance does not choose: any type will do.
     row_of(install, tag, 0, 0, None).tint
 }
 
-/// The camera Render (0x007F46E0) gives PlaceCamera from a creature's record (0x007F499E-0x007F4A14): (pitch +0x58, turn
-/// +0x5C, distance +0x60, up / down +0x68, left / right +0x64 times -1.0, the double at 0x00AF0E48).
+/// The camera Render (0x007F46E0) gives PlaceCamera from a creature's record (0x007F499E-0x007F4A14): (pitch +0x58,
+/// turn +0x5C, distance +0x60, up / down +0x68, left / right +0x64 times -1.0, the double at 0x00AF0E48).
 pub(crate) fn record_camera(r: &daolib_sys::save::SavedPortrait) -> (f32, f32, f32, f32, f32) {
     (r.pitch, r.yaw, r.distance, r.position_v, -r.position_h)
 }
@@ -485,8 +490,8 @@ fn override_of(install: &daolib_sys::Index, appearance: i32) -> Option<String> {
     )
 }
 
-/// A creature's portrait pose ([`Pose::of_rows`]) over the install's portraits table, the record's camera Render passes for the
-/// hero and the paper creature ([`record_camera`]) where one is kept.
+/// A creature's portrait pose ([`Pose::of_rows`]) over the install's portraits table, the record's camera Render passes
+/// for the hero and the paper creature ([`record_camera`]) where one is kept.
 fn row_of(
     install: &daolib_sys::Index,
     tag: &str,
@@ -505,9 +510,9 @@ fn row_of(
     )
 }
 
-/// The camera the paper creature begins with: the Default row's, which CharGenStartAppearanceScene (0x00739D20) copies into its
-/// +0x598 record (0x00739FDB to 0x0073A042), and so the portrait sliders' first values (their getters, 0x007FE900 to 0x007FE9C0,
-/// read the record).
+/// The camera the paper creature begins with: the Default row's, which CharGenStartAppearanceScene (0x00739D20) copies
+/// into its +0x598 record (0x00739FDB to 0x0073A042), and so the portrait sliders' first values (their getters,
+/// 0x007FE900 to 0x007FE9C0, read the record).
 pub(crate) fn paper_default(install: &daolib_sys::Index) -> Pose {
     // The paper creature is never forced (`camera_forced`), so its appearance does not choose the row.
     row_of(install, TAG_PAPERDOLL, 0, 0, None)
@@ -531,11 +536,11 @@ fn ask(
     stage: Option<ResMut<crate::ui::stage::Stage>>,
 ) {
     // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change, a new area's
-    // figure) is photographed again, as the engine's model rebuild (0x006BDC70) ends in Render(1, 1, 1) where the creature
-    // has a renderer (0x006BE2A0-0x006BE2C0; DAOLib dev/GUI.md, "Triggers"). The model is known by its own meshes
-    // (ModelLods, made with it): what else hangs under the creature (an effect's meshes, an arrow stuck in it, a weapon's
-    // trail) comes and goes without a rebuild. Nothing else re-renders a portrait: no timer, and not a cutscene's or a
-    // conversation's end (the picture is of the renderer's own clone, which neither poses).
+    // figure) is photographed again, as the engine's model rebuild (0x006BDC70) ends in Render(1, 1, 1) where the
+    // creature has a renderer (0x006BE2A0-0x006BE2C0; DAOLib dev/GUI.md, "Triggers"). The model is known by its own
+    // meshes (ModelLods, made with it): what else hangs under the creature (an effect's meshes, an arrow stuck in it, a
+    // weapon's trail) comes and goes without a rebuild. Nothing else re-renders a portrait: no timer, and not a
+    // cutscene's or a conversation's end (the picture is of the renderer's own clone, which neither poses).
     let subjects = objects
         .iter()
         .filter_map(|(e, d)| Some((e, rules.drawn(*d)?.id)))
@@ -600,8 +605,8 @@ fn ask(
     {
         studio.asked.remove(&PAPERDOLL);
     }
-    // `CCCreature::UpdatePortrait` (0x006AE2D0) asked of the core (a follower chosen in the party picker away from camp,
-    // `SelectEntry` 0x00766040): each creature's portrait is rendered again.
+    // `CCCreature::UpdatePortrait` (0x006AE2D0) asked of the core (a follower chosen in the party picker away from
+    // camp, `SelectEntry` 0x00766040): each creature's portrait is rendered again.
     for render in renders.read() {
         studio.asked.remove(&render.creature);
     }
@@ -650,8 +655,8 @@ struct Figures<'w, 's> {
     names: Query<'w, 's, &'static Name>,
     meshes: Query<'w, 's, (), With<Mesh3d>>,
     characters: ResMut<'w, Assets<DaoCharacter>>,
-    /// The figures' local transforms (the pose written), the camera's and its light's, and the places made from the locals
-    /// ([`TransformHelper`], which reads every `Transform`): one at a time.
+    /// The figures' local transforms (the pose written), the camera's and its light's, and the places made from the
+    /// locals ([`TransformHelper`], which reads every `Transform`): one at a time.
     transforms: ParamSet<
         'w,
         's,
@@ -669,8 +674,8 @@ struct Figures<'w, 's> {
     tree: Res<'w, crate::ui::gui::SharedTree>,
 }
 
-/// What [`make`] reads of the rules for the portrait it begins: the subject, what it is called by, its appearance and its
-/// gender, its appearance's original type where one is kept, and its looks.
+/// What [`make`] reads of the rules for the portrait it begins: the subject, what it is called by, its appearance and
+/// its gender, its appearance's original type where one is kept, and its looks.
 struct Subject {
     member: u32,
     who: (String, i32, i32),
@@ -678,8 +683,8 @@ struct Subject {
     looks: (String, Option<daolib_sys::Look>),
 }
 
-/// The rules [`make`] reads for the next portrait in the queue, where the studio comes to begin one this frame: none under
-/// way, or the one under way finished (its picture read back).
+/// The rules [`make`] reads for the next portrait in the queue, where the studio comes to begin one this frame: none
+/// under way, or the one under way finished (its picture read back).
 fn subject(
     world: &World,
     install: Res<Install>,
@@ -708,8 +713,8 @@ fn subject(
     })
 }
 
-/// The studio: one portrait at a time, a camera until the figure is drawn, then the readback. The rules of the portrait it
-/// begins are [`subject`]'s.
+/// The studio: one portrait at a time, a camera until the figure is drawn, then the readback. The rules of the portrait
+/// it begins are [`subject`]'s.
 fn make(
     In(subject): In<Option<Subject>>,
     mut commands: Commands,
@@ -747,9 +752,10 @@ fn make(
     let Some(rig) = rig.as_deref() else {
         return;
     };
-    // A finished picture: registered under the name its target was set up with, which is the token. `Setup` (0x007F3E20)
-    // hands the token over before the render (0x007F3FD5), the target being live; here it is given once the copy is there
-    // to be asked for. The registry finds a picture by its name in lower case (the texture cache's names have no case).
+    // A finished picture: registered under the name its target was set up with, which is the token. `Setup`
+    // (0x007F3E20) hands the token over before the render (0x007F3FD5), the target being live; here it is given once
+    // the copy is there to be asked for. The registry finds a picture by its name in lower case (the texture cache's
+    // names have no case).
     let finished: Vec<(u32, Vec<u8>)> = std::mem::take(&mut *studio.done.lock().unwrap());
     for (member, padded) in finished {
         // The one under way is the one read (one portrait at a time).
@@ -881,8 +887,8 @@ fn make(
         studio.asked.remove(&member);
         return;
     }
-    // `PortraitRenderer::Setup` (0x007F3E20): the target's name, and the clone's appearance type and gender, by which its
-    // clips are found.
+    // `PortraitRenderer::Setup` (0x007F3E20): the target's name, and the clone's appearance type and gender, by which
+    // its clips are found.
     let setup = paragon_core::gui::portrait::setup(&mut studio.counter, &tag, appearance, gender);
     let female = setup.gender == GENDER_FEMALE;
     let record = loaded.as_ref().and_then(|l| l.save.hero.portrait);
@@ -909,7 +915,8 @@ fn make(
     if let Some(look) = look.as_mut() {
         look.equipment = clone.wears;
     }
-    // The portrait's scene: the game's axes (Z up), far under the level, the figure at its origin turned by the rotation.
+    // The portrait's scene: the game's axes (Z up), far under the level, the figure at its origin turned by the
+    // rotation.
     let scene = commands
         .spawn((
             Name::new(format!("portrait scene {tag}")),
@@ -920,7 +927,8 @@ fn make(
     let sitter = commands
         .spawn((
             Name::new(format!("portrait figure {tag}")),
-            // Turned about Z to face as PlaceCamera's SetOrientation has it (its bearing, `Vector3::ToAngle`, in degrees).
+            // Turned about Z to face as PlaceCamera's SetOrientation has it (its bearing, `Vector3::ToAngle`, in
+            // degrees).
             Transform::from_rotation(Quat::from_rotation_z(
                 paragon_core::gui::portrait::figure_facing(pose.rotation)
                     .to_angle()
@@ -959,8 +967,8 @@ fn make(
     let camera = commands
         .spawn((
             figure_camera(&handle, PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_FAR),
-            // A render target made by `CreateRenderTarget` (0x00847330) is a plain texture (`CreateTexture2D` 0x00868FB0, one level,
-            // the render-target usage 8, format index 3 = A8R8G8B8): not multisampled.
+            // A render target made by `CreateRenderTarget` (0x00847330) is a plain texture (`CreateTexture2D`
+            // 0x00868FB0, one level, the render-target usage 8, format index 3 = A8R8G8B8): not multisampled.
             Msaa::Off,
             Camera {
                 order: -2,
@@ -991,8 +999,8 @@ fn make(
     });
 }
 
-/// What a subject's figure is drawn from: its template or model, and its looks (the hero's as the scripts have them, the
-/// paperdoll's own, another's as the world draws it, else its template's in what it wears).
+/// What a subject's figure is drawn from: its template or model, and its looks (the hero's as the scripts have them,
+/// the paperdoll's own, another's as the world draws it, else its template's in what it wears).
 pub(crate) fn sitter_look(
     install: &daolib_sys::Index,
     world: &paragon_core::world::World,
@@ -1026,10 +1034,10 @@ pub(crate) fn sitter_look(
 }
 
 /// `PlaceCamera` (0x007F3130) for the studio's figure `sitter` in its scene `scene`: the head read as
-/// `CCCreature::HeadTransform` (0x006A1EF0) reads it, after the clone's pose and turn are set (`RefreshClone`'s clip time,
-/// then `SetOrientation` at 0x007F35CD), its transforms brought up to date ([`head_transform`]). The studio runs before the
-/// frame's propagation: the sitter's nodes, drawn earlier in the frame (`draw_sitters`), and the pose [`pose`] has just
-/// written are not in their `GlobalTransform`s yet. None where the scene is gone.
+/// `CCCreature::HeadTransform` (0x006A1EF0) reads it, after the clone's pose and turn are set (`RefreshClone`'s clip
+/// time, then `SetOrientation` at 0x007F35CD), its transforms brought up to date ([`head_transform`]). The studio runs
+/// before the frame's propagation: the sitter's nodes, drawn earlier in the frame (`draw_sitters`), and the pose
+/// [`pose`] has just written are not in their `GlobalTransform`s yet. None where the scene is gone.
 fn shoot(
     sitter: Entity,
     scene: Entity,
@@ -1044,8 +1052,9 @@ fn shoot(
     Some(place_camera(&scene, head, pose, rig))
 }
 
-/// Where PlaceCamera (0x007F3130) puts the camera and the rig for a figure whose `head` node is at `head` (Bevy's space;
-/// none for a figure with no such node), in a scene whose root is `scene` (the game's axes, the figure at its origin).
+/// Where PlaceCamera (0x007F3130) puts the camera and the rig for a figure whose `head` node is at `head` (Bevy's
+/// space; none for a figure with no such node), in a scene whose root is `scene` (the game's axes, the figure at its
+/// origin).
 struct Shot {
     camera: Transform,
     /// The rig's figure lights: place (Bevy's space), radius, colour.
@@ -1056,8 +1065,8 @@ fn place_camera(scene: &GlobalTransform, head: Option<Vec3>, pose: &Pose, rig: &
     let (_, turn, _) = scene.to_scale_rotation_translation();
     let to_scene = scene.affine().inverse();
     let head = head.map(|head| to_scene.transform_point3(head).core());
-    // The camera's place and turn in the scene's frame; the camera is handed the conjugate of its turn, whose -Z it looks
-    // along and whose +Y is up, as Bevy's camera.
+    // The camera's place and turn in the scene's frame; the camera is handed the conjugate of its turn, whose -Z it
+    // looks along and whose +Y is up, as Bevy's camera.
     let place = paragon_core::gui::portrait::place_camera(pose, head);
     // The rig at (LightX, LightY, LightZ) in the scene's frame, each figure light at its own place from it.
     let lights = rig
@@ -1070,8 +1079,8 @@ fn place_camera(scene: &GlobalTransform, head: Option<Vec3>, pose: &Pose, rig: &
     }
 }
 
-/// A copy of a figure for the book's paperdoll (gui::paperdoll.rs): its meshes, bones and materials, none of what moves it
-/// (no animation player, no look-at, no script object), put 1000 m aside, shown, on the portrait layer.
+/// A copy of a figure for the book's paperdoll (gui::paperdoll.rs): its meshes, bones and materials, none of what moves
+/// it (no animation player, no look-at, no script object), put 1000 m aside, shown, on the portrait layer.
 pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut Transform, Without<Rig>>) -> Entity {
     let clone = commands
         .entity(root)
@@ -1147,9 +1156,9 @@ fn pose(
     }
 }
 
-/// The portrait's lights on a character material, as the engine has them (lib-agent-2, the rig el_lr_new_day2.mmh and the
-/// row's LightX/Y/Z as the rig's place in the portrait scene): three static point lights in the material's three slots, no
-/// ambient (the probe el_lp_outside_day has none), no sun, no lamps of the room.
+/// The portrait's lights on a character material, as the engine has them (lib-agent-2, the rig el_lr_new_day2.mmh and
+/// the row's LightX/Y/Z as the rig's place in the portrait scene): three static point lights in the material's three
+/// slots, no ambient (the probe el_lp_outside_day has none), no sun, no lamps of the room.
 pub(crate) fn light(params: &mut DaoCharacterParams, lights: &[(Vec3, f32, Vec3); 3]) {
     params.ambient = Vec4::new(0.0, 0.0, 0.0, params.ambient.w);
     params.sun_color = Vec4::ZERO;
@@ -1161,16 +1170,16 @@ pub(crate) fn light(params: &mut DaoCharacterParams, lights: &[(Vec3, f32, Vec3)
         params.light_color[i] = colour.extend(1.0);
     }
     params.misc.z = lights.len() as f32;
-    // No fog in the portrait's scene: `Setup` (0x007F3E20) calls no fog setter on it, so its fog list is the constructor's empty one,
-    // which `ISceneInstance::GetFogParameters` (0x00539810) answers as no data.
+    // No fog in the portrait's scene: `Setup` (0x007F3E20) calls no fog setter on it, so its fog list is the
+    // constructor's empty one, which `ISceneInstance::GetFogParameters` (0x00539810) answers as no data.
     params.fog.y = 0.0;
     params.dynamic_light = [Vec4::ZERO; 2];
 }
 
 /// The portrait scene's rig and probe, read from the files its Setup (0x007F3E20) loads them from: `portrait_lightrig`
 /// from el_lr_new_day2.mmh, whose figure lights (affect domain 1, three) light the figure, each at its place in the
-/// rig's frame (colour, radius, place); `portrait_lightprobe` from el_lp_outside_day.mmh, whose reflection cube gives the
-/// specular (its irradiance is zero: no ambient).
+/// rig's frame (colour, radius, place); `portrait_lightprobe` from el_lp_outside_day.mmh, whose reflection cube gives
+/// the specular (its irradiance is zero: no ambient).
 #[derive(Resource, Clone, Default)]
 pub(crate) struct PortraitRig {
     pub(crate) lights: [(Vec3, f32, Vec3); 3],
@@ -1203,8 +1212,8 @@ pub(crate) fn read_rig(mut commands: Commands, install: Option<Res<Install>>, ri
     commands.insert_resource(PortraitRig { lights, cube });
 }
 
-/// Where the paperdoll's camera and its light go for a figure (paperdoll.rs, which frames it from it): the direction the figure
-/// faces, which the camera stands along, and up.
+/// Where the paperdoll's camera and its light go for a figure (paperdoll.rs, which frames it from it): the direction
+/// the figure faces, which the camera stands along, and up.
 pub(crate) struct Aim {
     pub(crate) direction: Vec3,
     pub(crate) up: Vec3,
@@ -1240,9 +1249,9 @@ pub(crate) fn aim(
     let forward = eyes
         .and_then(|e| flat(e - head.translation()))
         .or_else(|| flat(rotation * Vec3::Y))?;
-    // The figure faces as its body does: its pelvis node's own +Z (the nodes' axes are the loader's; the pelvis turns with
-    // the body in an animation, which the walker's own turn does not show), else the creature's +y. (PlaceCamera reads
-    // only the head node's place; the clone it turns is in the pose of its own.)
+    // The figure faces as its body does: its pelvis node's own +Z (the nodes' axes are the loader's; the pelvis turns
+    // with the body in an animation, which the walker's own turn does not show), else the creature's +y. (PlaceCamera
+    // reads only the head node's place; the clone it turns is in the pose of its own.)
     let pelvis = node("pelvis").map(|t| t.rotation());
     let face = pelvis.and_then(|r| flat(r * Vec3::Z)).unwrap_or(forward);
     let right = face.cross(up).normalize_or_zero();
@@ -1255,8 +1264,9 @@ pub(crate) fn aim(
     Some(Aim {
         direction,
         up,
-        // The scene's frame has +Y the way the clone faces and the camera sits, X to the clone's right, Z up, its origin
-        // where the clone stands; the camera goes round the figure here instead of the figure round, so the lights go with it.
+        // The scene's frame has +Y the way the clone faces and the camera sits, X to the clone's right, Z up, its
+        // origin where the clone stands; the camera goes round the figure here instead of the figure round, so the
+        // lights go with it.
         lights: rig.lights.map(|(colour, radius, at)| {
             let scene = pose.light.glam() + at;
             (
@@ -1273,8 +1283,8 @@ mod tests {
     use super::*;
     use bevy::ecs::system::SystemState;
 
-    /// PortraitRenderer::Setup sets the scene's flag (0x007F41A4), so the figure's blended passes keep the larger alpha:
-    /// a hair pass blending SRCALPHA over INVSRCALPHA blends its alpha ONE and ONE by MAX in the portrait.
+    /// PortraitRenderer::Setup sets the scene's flag (0x007F41A4), so the figure's blended passes keep the larger
+    /// alpha: a hair pass blending SRCALPHA over INVSRCALPHA blends its alpha ONE and ONE by MAX in the portrait.
     #[test]
     fn the_portrait_scene_keeps_its_alpha() {
         use crate::render::state::Draw;
@@ -1302,9 +1312,9 @@ mod tests {
         assert_eq!(blend.color, BlendState::ALPHA_BLENDING.color);
     }
 
-    /// GetPortraitMoveLeftRight (0x007FE960) returns the record's left / right move (+0x64) as stored (0x007FE975), not the
-    /// value Render gives the camera, which is that move times -1.0 (0x007F49C9): a record's move framed into a camera reads
-    /// back with its own sign.
+    /// GetPortraitMoveLeftRight (0x007FE960) returns the record's left / right move (+0x64) as stored (0x007FE975), not
+    /// the value Render gives the camera, which is that move times -1.0 (0x007F49C9): a record's move framed into a
+    /// camera reads back with its own sign.
     #[test]
     fn the_move_left_right_slider_reads_the_record_not_the_camera() {
         for h in [0.007, 0.0, -0.02, 65505.0] {
@@ -1335,8 +1345,8 @@ mod tests {
         }
     }
 
-    /// From the record Render passes pitch +0x58, turn +0x5C, distance +0x60, up / down +0x68 and left / right +0x64 times
-    /// -1.0 (0x007F499E-0x007F4A14), in PlaceCamera's order.
+    /// From the record Render passes pitch +0x58, turn +0x5C, distance +0x60, up / down +0x68 and left / right +0x64
+    /// times -1.0 (0x007F499E-0x007F4A14), in PlaceCamera's order.
     #[test]
     fn the_record_camera_turns_the_sideways_move_round() {
         let r = daolib_sys::save::SavedPortrait {
@@ -1356,8 +1366,8 @@ mod tests {
     const HEAD_OVER_NECK: f32 = 0.2;
 
     /// `PlaceCamera` (0x007F3130) frames the clone from its head as `CCCreature::HeadTransform` (0x006A1EF0) reads it,
-    /// the node's transforms brought up to date: a sitter drawn this frame, nothing of it propagated, is framed from its
-    /// head where it stands in the portrait's scene, not from the origin.
+    /// the node's transforms brought up to date: a sitter drawn this frame, nothing of it propagated, is framed from
+    /// its head where it stands in the portrait's scene, not from the origin.
     #[test]
     fn a_sitter_drawn_this_frame_is_framed_from_where_its_head_stands() {
         let mut world = World::new();

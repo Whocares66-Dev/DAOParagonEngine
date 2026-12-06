@@ -5,15 +5,15 @@ use crate::world::game::Data;
 
 table! { post_game_save = 288 {
     /// The area list a post-campaign save comes back to. Its one exe reader, `CCModule::WriteToSave` 0x005FEC00, keeps
-    /// the list it had where the cell is absent (`PUSH 0x64210c1b` at 0x005FEDA6; the string getter at 0x005FEDAF writes
-    /// only a cell it finds), so it answers none and that reader's port says what it keeps.
+    /// the list it had where the cell is absent (`PUSH 0x64210c1b` at 0x005FEDA6; the string getter at 0x005FEDAF
+    /// writes only a cell it finds), so it answers none and that reader's port says what it keeps.
     area_list: Text "AreaList" 0x64210C1B, absent by reader;
-    /// The area a post-campaign save comes back to; absent, as `area_list` (`PUSH 0x4f978e51` at 0x005FEDBE, the getter at
-    /// 0x005FEDC7).
+    /// The area a post-campaign save comes back to; absent, as `area_list` (`PUSH 0x4f978e51` at 0x005FEDBE, the getter
+    /// at 0x005FEDC7).
     area: Text "Area" 0x4F978E51, absent by reader;
-    /// The x of the place a post-campaign save writes the hero at; 0.0 where absent (`GameModeLoading::Worker` 0x006C6520:
-    /// the float getter's out `FLDZ` at 0x006C6781; `PUSH 0xcf96218c` at 0x006C6799, the y's at 0x006C67AE, the z's at
-    /// 0x006C67C3).
+    /// The x of the place a post-campaign save writes the hero at; 0.0 where absent (`GameModeLoading::Worker`
+    /// 0x006C6520: the float getter's out `FLDZ` at 0x006C6781; `PUSH 0xcf96218c` at 0x006C6799, the y's at 0x006C67AE,
+    /// the z's at 0x006C67C3).
     position_x: Float "PositionX" 0xCF96218C, absent 0.0;
     position_y: Float "PositionY" 0xD68D10CD, absent 0.0;
     position_z: Float "PositionZ" 0xFDA0430E, absent 0.0;

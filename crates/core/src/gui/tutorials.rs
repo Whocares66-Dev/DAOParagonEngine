@@ -1,27 +1,31 @@
-//! The tutorials (issue #162): the control the module keeps at +0x498 (lib-agent-2's reading of the exe, DAOLib dev/PLOTS.md).
+//! The tutorials (issue #162): the control the module keeps at +0x498 (lib-agent-2's reading of the exe, DAOLib
+//! dev/PLOTS.md).
 //!
-//! - `SetPlotFlag`'s tail (0x0076014A, `plots.rs`), taken only when the new value differs from the old (the compare at 0x0075FC78
-//!   inside the non-zero test; #183: a flag set again adds nothing): a flag set TRUE of a plot whose entry type's `IsTutorial` (plottypes, 13 and
-//!   15) is set, with the client option `ShowTutorials` on, calls `AddTutorial` (0x00693F10): the title is the plot's PlotName
-//!   (13008), the text that flag's PlotFlagJournal (13004), the codex resref the plot's, and PlotAllowPausing (13023) decides the
-//!   pause. Then, whether or not the option is on, flag + 1 is set TRUE if the plot has it: each flag is a page, and setting the
-//!   first adds them all.
-//! - An entry goes before the first one with another codex resref, else at the end; there is no dedupe (`AddTutorial` loops over
-//!   the list, comparing each entry's codex resref to the new one's with `0x004C0E50`, the inverse of the equality test `0x004C0DE0`,
-//!   and on the first true inserts at that index, `0x006CE860`, else appends, `0x006F1340`; the compare's return convention is \[I\],
-//!   as `0x00414170` was not read). The order after the add (PLOTS.md, "After the add"): the list's change notice and the open of
-//!   scene 0x1E (the popup layer; the call's identity is \[I\]) come first, then the pause test: the plot's AllowPausing (its field
-//!   read, `0x0075F350`, is \[I\]) and the game mode (`0x005D5E70`) 0 or 1.
-//! - `ConsumeTutorial` (0x00693630): 0 removes the head, 1 clears all; once the list is empty the game is unpaused if the control
-//!   paused it. Nothing is marked seen and no codex entry is made.
-//! - `Tutorials.Enabled`, the control's +0x74 (`SetEnabled` 0x00692E60): 1 on entering explore (0x0070E820) or combat, 0 on leaving
-//!   explore (`GameModeExplore` slot 8, `0x00711480`: nothing when the mode left for is 3; when it is 9, nothing only if a controller
-//!   call, `(*(*(*(app+0x114)+0x58)+0x24))->vtable[0x34]`, answers 3, what that means \[I\]; else 0), on leaving the GUI mode
-//!   (0x007188C0) and on the Escape menu's show (`GUIMainMenu::OnShow` 0x0072E130, `World::gui_main_menu_on_show`, in any
-//!   mode: the menu is a full-screen screen, so it is up in the GUI mode, whose enter keeps the flag). A full-screen screen is the GUI mode
-//!   (`World::ask_gui_mode` / `leave_gui_mode`, #202), and the first stacked switch under it leaves that mode (#200: the
-//!   world map's travel into the load turns the box off, so it is not over the conversation the new area starts; it comes
-//!   back in explore, as in the game, until Close).
+//! - `SetPlotFlag`'s tail (0x0076014A, `plots.rs`), taken only when the new value differs from the old (the compare at
+//!   0x0075FC78 inside the non-zero test; #183: a flag set again adds nothing): a flag set TRUE of a plot whose entry
+//!   type's `IsTutorial` (plottypes, 13 and
+//!   15) is set, with the client option `ShowTutorials` on, calls `AddTutorial` (0x00693F10): the title is the plot's
+//!   PlotName (13008), the text that flag's PlotFlagJournal (13004), the codex resref the plot's, and PlotAllowPausing
+//!   (13023) decides the pause. Then, whether or not the option is on, flag + 1 is set TRUE if the plot has it: each
+//!   flag is a page, and setting the first adds them all.
+//! - An entry goes before the first one with another codex resref, else at the end; there is no dedupe (`AddTutorial`
+//!   loops over the list, comparing each entry's codex resref to the new one's with `0x004C0E50`, the inverse of the
+//!   equality test `0x004C0DE0`, and on the first true inserts at that index, `0x006CE860`, else appends, `0x006F1340`;
+//!   the compare's return convention is \[I\]: `0x00414170` has no decompile). The order after the add (PLOTS.md,
+//!   "After the add"): the list's change notice and the open of scene 0x1E (the popup layer; the call's identity is
+//!   \[I\]) come first, then the pause test: the plot's AllowPausing (its field read, `0x0075F350`, is \[I\]) and the
+//!   game mode (`0x005D5E70`) 0 or 1.
+//! - `ConsumeTutorial` (0x00693630): 0 removes the head, 1 clears all; once the list is empty the game is unpaused if
+//!   the control paused it. Nothing is marked seen and no codex entry is made.
+//! - `Tutorials.Enabled`, the control's +0x74 (`SetEnabled` 0x00692E60): 1 on entering explore (0x0070E820) or combat,
+//!   0 on leaving explore (`GameModeExplore` slot 8, `0x00711480`: nothing when the mode left for is 3; when it is 9,
+//!   nothing only if a controller call, `(*(*(*(app+0x114)+0x58)+0x24))->vtable[0x34]`, answers 3, what that means
+//!   \[I\]; else 0), on leaving the GUI mode (0x007188C0) and on the Escape menu's show (`GUIMainMenu::OnShow`
+//!   0x0072E130, `World::gui_main_menu_on_show`, in any mode: the menu is a full-screen screen, so it is up in the GUI
+//!   mode, whose enter keeps the flag). A full-screen screen is the GUI mode (`World::ask_gui_mode` / `leave_gui_mode`,
+//!   #202), and the first stacked switch under it leaves that mode (#200: the world map's travel into the load turns
+//!   the box off, so it is not over the conversation the new area starts; it comes back in explore, as in the game,
+//!   until Close).
 //!
 //! The host shows `entries` in its popup, calls `consume`, and puts the game's pause where `paused` says.
 
@@ -32,12 +36,12 @@ use crate::world::World;
 
 impl Functions<'_> {
     /// `TutorialControl::SendEvent(kind, event)` (0x00693290) on the module's control. Past its gates
-    /// ([`TutorialControl::send_event`]) it asks for the controlled creature (0x005D5CC0) and sends nothing where there is
-    /// none (0x006932F8). Else the event, made with no creator and no target (`CScriptEvent::CScriptEvent` 0x0069BAC0) and
-    /// the mode as its int 0, is delivered at once on that creature to the script named `genev_tutorial`
-    /// (`CCObject::DeliverEventScript` 0x006985F0, which gives it the creature as its target): the script has run, on the
-    /// creature as its OBJECT_SELF, before the call returns. Whether it was delivered. A caller holding only the world
-    /// (`CCParty::SetSelection` 0x006368F0, at 0x00636B73) reaches it with the installed machine
+    /// ([`TutorialControl::send_event`]) it asks for the controlled creature (0x005D5CC0) and sends nothing where there
+    /// is none (0x006932F8). Else the event, made with no creator and no target (`CScriptEvent::CScriptEvent`
+    /// 0x0069BAC0) and the mode as its int 0, is delivered at once on that creature to the script named
+    /// `genev_tutorial` (`CCObject::DeliverEventScript` 0x006985F0, which gives it the creature as its target): the
+    /// script has run, on the creature as its OBJECT_SELF, before the call returns. Whether it was delivered. A caller
+    /// holding only the world (`CCParty::SetSelection` 0x006368F0, at 0x00636B73) reaches it with the installed machine
     /// ([`World::with_script_host`]).
     pub fn send_training_event(&mut self, kind: i32, event: Option<u64>) -> bool {
         let mode = self.game.world.interface().training_mode;
@@ -57,12 +61,12 @@ impl Functions<'_> {
     }
 
     /// `CClientExoApp::SetPaused(paused, byPlayer = 1)` (0x005D6740), the one call that passes byPlayer
-    /// (`UserTogglePauseMessage`, 0x006403C7). The exe's one function differs by the flag in one test alone
-    /// (`ev != 0x42d || byPlayer == paused` at 0x005D6780): in a training mode whose step waits for
+    /// (`UserTogglePauseMessage`, 0x006403C7). The exe's one function differs by the flag in one test alone (`ev !=
+    /// 0x42d || byPlayer == paused` at 0x005D6780): in a training mode whose step waits for
     /// `EVENT_TYPE_TRAINING_UNPAUSE` (1069, 0x42D), the player's unpause is let through after `SendEvent(1069, 0)`
     /// (0x005D67CF), whatever that sent, its script run before the game goes on. That exception is made here, where a
-    /// script can run; every other case is [`crate::world::World::set_paused`]'s, byPlayer 0, which holds the rest of the
-    /// function once (the change-only drop, the training mode's refusal, the pause set).
+    /// script can run; every other case is [`crate::world::World::set_paused`]'s, byPlayer 0, which holds the rest of
+    /// the function once (the change-only drop, the training mode's refusal, the pause set).
     pub fn user_set_paused(&mut self, paused: bool) -> bool {
         let world = &*self.game.world;
         let waits_for_unpause = world.interface().training_mode != 0
@@ -116,11 +120,11 @@ pub struct TutorialControl {
     pub paused: bool,
     /// The client option `ShowTutorials` (on at first; the host sets it from its options).
     pub show: bool,
-    /// The training step the control waits on (the attribute at +0x8C, `Tutorials.TrainingStep`; 0 for none), the event type it
-    /// waits for (+0x9C) and the one event (+0xA0, by identity; None for any) that counts. 0 from the constructor (0x006939E0:
-    /// the attribute from a 0 at 0x00693A80/0x00693A84, then 0x00693A97, 0x00693A9D); the training mode beside them (+0x88, 0
-    /// at 0x00693A7A) is `Interface::training_mode`. The
-    /// script command BeginTrainingStep stores them (`ForScript_BeginTrainingStep` 0x00693190: +0x9C at 0x00693198, +0xA0 at
+    /// The training step the control waits on (the attribute at +0x8C, `Tutorials.TrainingStep`; 0 for none), the event
+    /// type it waits for (+0x9C) and the one event (+0xA0, by identity; None for any) that counts. 0 from the
+    /// constructor (0x006939E0: the attribute from a 0 at 0x00693A80/0x00693A84, then 0x00693A97, 0x00693A9D); the
+    /// training mode beside them (+0x88, 0 at 0x00693A7A) is `Interface::training_mode`. The script command
+    /// BeginTrainingStep stores them (`ForScript_BeginTrainingStep` 0x00693190: +0x9C at 0x00693198, +0xA0 at
     /// 0x006931A7, the step through the attribute's setter at 0x006931B8), and the copy (0x00693D10) carries them.
     pub waiting: Option<Waiting>,
 }
@@ -144,9 +148,9 @@ const POPUP_LAYER_MOVIE: &str = "popuplayer";
 const REFRESH_TRAINING_TUTORIAL: (&str, &str) = ("PopupLayer", "RefreshTrainingTutorial");
 
 /// `TutorialControl::RefreshPopup` (0x006931E0): with a GUI system (`[ClientExoApp+0x158]`, tested at 0x0069320F), the
-/// popup layer's movie (scene 0x1E) is told to run `PopupLayer.RefreshTrainingTutorial` with the empty string as its one
-/// argument (0x00ADEF14; the system's slot +0x58, called at 0x0069324F): the [`Invoke`] told to the host, which hands it
-/// to the movie; where no interface plays the movies nothing reads it.
+/// popup layer's movie (scene 0x1E) is told to run `PopupLayer.RefreshTrainingTutorial` with the empty string as its
+/// one argument (0x00ADEF14; the system's slot +0x58, called at 0x0069324F): the [`Invoke`] told to the host, which
+/// hands it to the movie; where no interface plays the movies nothing reads it.
 pub fn refresh_popup(world: &mut World) {
     let (object, method) = REFRESH_TRAINING_TUTORIAL;
     world.tell(Invoke {
@@ -156,14 +160,15 @@ pub fn refresh_popup(world: &mut World) {
 }
 
 impl Default for TutorialControl {
-    /// `TutorialControl::TutorialControl` (0x006939E0, made by `CCModule::CCModule` 0x00604410): the list empty (+0x58, from an
-    /// empty vector, 0x00693A3A), `Enabled` off (+0x74, from a byte of 0, 0x00693A60), the pause not the control's (+0x84,
-    /// 0x00693A74), no training step (the attribute +0x8C made from a 0, 0x00693A80/0x00693A84) and no event waited for
-    /// (+0x9C and +0xA0, 0x00693A97/0x00693A9D). The training mode (+0x88, 0 at 0x00693A7A) is `Interface::training_mode`,
-    /// 0 from the interface's own default. Its token is `Tutorials` (`TokenManager::SetObject`, 0x00693BF0), with the
-    /// members `TutorialList`, `Enabled` and `TrainingStep` (panels/tutorials.rs `get`). `show` is the client option, not the
-    /// control's. Left as the C++ object's own: the base constructor and the four vtables (0x00693A0D..0x00693A33), the
-    /// names' hashes (`Crc32Wide`; the tree matches the names) and the exception frame.
+    /// `TutorialControl::TutorialControl` (0x006939E0, made by `CCModule::CCModule` 0x00604410): the list empty (+0x58,
+    /// from an empty vector, 0x00693A3A), `Enabled` off (+0x74, from a byte of 0, 0x00693A60), the pause not the
+    /// control's (+0x84, 0x00693A74), no training step (the attribute +0x8C made from a 0, 0x00693A80/0x00693A84) and
+    /// no event waited for (+0x9C and +0xA0, 0x00693A97/0x00693A9D). The training mode (+0x88, 0 at 0x00693A7A) is
+    /// `Interface::training_mode`, 0 from the interface's own default. Its token is `Tutorials`
+    /// (`TokenManager::SetObject`, 0x00693BF0), with the members `TutorialList`, `Enabled` and `TrainingStep`
+    /// (panels/tutorials.rs `get`). `show` is the client option, not the control's. Left as the C++ object's own: the
+    /// base constructor and the four vtables (0x00693A0D..0x00693A33), the names' hashes (`Crc32Wide`; the tree matches
+    /// the names) and the exception frame.
     fn default() -> Self {
         Self {
             entries: Vec::new(),
@@ -177,8 +182,9 @@ impl Default for TutorialControl {
 
 impl World {
     /// `TutorialControl::ConsumeTutorial` (the handler 0x00693630) in the game mode of now: the list consumed
-    /// ([`TutorialControl::consume_in`]) and, where that empties a list this control had paused the game for in explore or
-    /// combat, the game unpaused (`SetPaused(0, 0)` at 0x006936FA, [`World::set_paused`], refused in a training mode as every unpause is).
+    /// ([`TutorialControl::consume_in`]) and, where that empties a list this control had paused the game for in explore
+    /// or combat, the game unpaused (`SetPaused(0, 0)` at 0x006936FA, [`World::set_paused`], refused in a training mode
+    /// as every unpause is).
     pub fn consume_tutorial(&mut self, what: Consume) {
         let mode = self.game_mode_controller().mode();
         if self.interface_mut().tutorials.consume_in(what, mode) {
@@ -186,12 +192,12 @@ impl World {
         }
     }
 
-    /// `GUI::GUIMainMenu::OnShow` (0x0072E130), the Escape menu's show, its part in the world: the module's tutorial control
-    /// (+0x498) has `Tutorials.Enabled` turned off (`SetEnabled(0)`, 0x0072E169), whatever the game mode. With no module
-    /// (`GetModule` 0x005D4FC0 null, the jump at 0x0072E140) the flag is left as it was. The control's own null test
-    /// (0x0072E14D) is left: the control here is a value of the world's interface, always there. The host's: the HUD's hide
-    /// (the menu's +0xB8, slot +0x74, 0x0072E179), done with or without a module, and the scene's own show
-    /// (`GUIScene::OnShow`, 0x0072E17E).
+    /// `GUI::GUIMainMenu::OnShow` (0x0072E130), the Escape menu's show, its part in the world: the module's tutorial
+    /// control (+0x498) has `Tutorials.Enabled` turned off (`SetEnabled(0)`, 0x0072E169), whatever the game mode. With
+    /// no module (`GetModule` 0x005D4FC0 null, the jump at 0x0072E140) the flag is left as it was. The control's own
+    /// null test (0x0072E14D) is left: the control here is a value of the world's interface, always there. The host's:
+    /// the HUD's hide (the menu's +0xB8, slot +0x74, 0x0072E179), done with or without a module, and the scene's own
+    /// show (`GUIScene::OnShow`, 0x0072E17E).
     pub fn gui_main_menu_on_show(&mut self) {
         if self.get(self.module()).is_some() {
             self.interface_mut().tutorials.enabled = false;
@@ -200,25 +206,27 @@ impl World {
 }
 
 impl TutorialControl {
-    /// `Tutorials.TrainingStep`, the attribute at +0x8C the constructor (0x006939E0) makes from 0 (0x00693A80) and files in
-    /// the token (0x00693B95): the step `BeginTrainingStep` stores, 0 while none is waited on.
+    /// `Tutorials.TrainingStep`, the attribute at +0x8C the constructor (0x006939E0) makes from 0 (0x00693A80) and
+    /// files in the token (0x00693B95): the step `BeginTrainingStep` stores, 0 while none is waited on.
     pub fn training_step(&self) -> i32 {
         self.waiting.map_or(0, |w| w.step)
     }
 
     /// The gates of `TutorialControl::SendEvent` (0x00693290; DAOLib dev/PLOTS.md, "Training mode"): the argument is 0
-    /// (None) or the one event waited for (+0xA0; 0x006932BE, 0x006932C6), a training mode is set (`mode`, the control's
-    /// +0x88, not the step; 0x006932D3) and the event is the type waited for (+0x9C; 0x006932E3). The answer is the mode,
-    /// the event's int; none where nothing is to be sent. The delivery is [`Functions::send_training_event`].
+    /// (None) or the one event waited for (+0xA0; 0x006932BE, 0x006932C6), a training mode is set (`mode`, the
+    /// control's +0x88, not the step; 0x006932D3) and the event is the type waited for (+0x9C; 0x006932E3). The answer
+    /// is the mode, the event's int; none where nothing is to be sent. The delivery is
+    /// [`Functions::send_training_event`].
     pub fn send_event(&self, mode: i32, kind: i32, event: Option<u64>) -> Option<i32> {
         let w = self.waiting.filter(|w| mode != 0 && w.kind == kind)?;
         (event.is_none() || event == w.event).then_some(mode)
     }
 
-    /// `AddTutorial` (`0x00693F10`): the entry goes before the first with another codex resref (`0x006CE860`), else last
-    /// (`0x006F1340`); then the change notice and the popup's open (the host shows `entries` while `enabled`), and only then
-    /// the pause test: the entry allows it and `mode` is explore or combat. The answer is whether it pauses the game
-    /// (`SetPaused(1, 0)` after +0x84 is set, at 0x006940EC), which the world's caller makes ([`World::set_paused`]).
+    /// `AddTutorial` (`0x00693F10`): the entry goes before the first with another codex resref (`0x006CE860`), else
+    /// last (`0x006F1340`); then the change notice and the popup's open (the host shows `entries` while `enabled`), and
+    /// only then the pause test: the entry allows it and `mode` is explore or combat. The answer is whether it pauses
+    /// the game (`SetPaused(1, 0)` after +0x84 is set, at 0x006940EC), which the world's caller makes
+    /// ([`World::set_paused`]).
     pub fn add_tutorial(&mut self, entry: Tutorial, mode: GameMode) -> bool {
         let allows = entry.allow_pausing;
         let at = self
@@ -235,10 +243,10 @@ impl TutorialControl {
         pauses
     }
 
-    /// `ConsumeTutorial` (the handler 0x00693630): the head is taken off and deleted, and with `All` this repeats until the list is
-    /// empty. Each time the list is then empty and this control has paused the game, the flag is cleared and, in game mode 0 or
-    /// 1 (explore or combat), the game is unpaused (`SetPaused(0)`): the answer is whether that happened, which the host does.
-    /// In any other mode the flag is cleared and the game stays paused.
+    /// `ConsumeTutorial` (the handler 0x00693630): the head is taken off and deleted, and with `All` this repeats until
+    /// the list is empty. Each time the list is then empty and this control has paused the game, the flag is cleared
+    /// and, in game mode 0 or 1 (explore or combat), the game is unpaused (`SetPaused(0)`): the answer is whether that
+    /// happened, which the host does. In any other mode the flag is cleared and the game stays paused.
     pub fn consume_in(&mut self, what: Consume, mode: GameMode) -> bool {
         let mut unpause = false;
         loop {
@@ -257,9 +265,10 @@ impl TutorialControl {
         unpause
     }
 
-    /// `Tutorials.Enabled` as a switch of game mode moves it, `answer` the controller call's answer when leaving explore for
-    /// loading (`0x00711480`): into the GUI mode (3) nothing is done; into loading (9) nothing only if it answers 3, else off.
-    /// Leaving combat is the same leave: `GameModeCombat::Leave` (0x0076E630) runs explore's (the CALL at 0x0076E69C).
+    /// `Tutorials.Enabled` as a switch of game mode moves it, `answer` the controller call's answer when leaving
+    /// explore for loading (`0x00711480`): into the GUI mode (3) nothing is done; into loading (9) nothing only if it
+    /// answers 3, else off. Leaving combat is the same leave: `GameModeCombat::Leave` (0x0076E630) runs explore's (the
+    /// CALL at 0x0076E69C).
     pub fn mode_changed_by(&mut self, old: GameMode, new: GameMode, answer: i32) {
         if old == new {
             return;
@@ -269,8 +278,9 @@ impl TutorialControl {
         } else if (old.is_explore_or_combat() && new != GameMode::Gui && (new != GameMode::Loading || answer != 3))
             || old == GameMode::Gui
         {
-            // Leaving explore or combat (not into the GUI mode; into loading only unless the call answers 3), leaving the GUI
-            // mode (0x007188C0). `SetEnabled`'s only other caller is the Escape menu's show ([`World::gui_main_menu_on_show`]).
+            // Leaving explore or combat (not into the GUI mode; into loading only unless the call answers 3), leaving
+            // the GUI mode (0x007188C0). `SetEnabled`'s only other caller is the Escape menu's show
+            // ([`World::gui_main_menu_on_show`]).
             self.enabled = false;
         }
     }
@@ -362,8 +372,8 @@ mod tests {
 
     #[test]
     fn a_flag_set_again_adds_nothing() {
-        // SetPlotFlag's tail runs only when the new value differs from the old (0x0075FC78, DAOLib dev/PLOTS.md, #183): a
-        // second combat's WR_SetPlotFlag of the same tutorial flag queues nothing, though the pages were consumed.
+        // SetPlotFlag's tail runs only when the new value differs from the old (0x0075FC78, DAOLib dev/PLOTS.md, #183):
+        // a second combat's WR_SetPlotFlag of the same tutorial flag queues nothing, though the pages were consumed.
         let mut world = World::default();
         set(&mut world, "tut", 0);
         world
@@ -404,8 +414,8 @@ mod tests {
 
     #[test]
     fn a_pause_the_player_lifts_leaves_the_tutorial_no_longer_holding_it() {
-        // GameMode::OnPausedChanged (0x006946E0): the game going on clears the control's +0x84, so the popup's later consume
-        // does not unpause a game the player has paused again meanwhile.
+        // GameMode::OnPausedChanged (0x006946E0): the game going on clears the control's +0x84, so the popup's later
+        // consume does not unpause a game the player has paused again meanwhile.
         let mut world = World::default();
         set(&mut world, "tut", 0);
         world.set_paused(true);
@@ -486,8 +496,8 @@ mod tests {
         assert!(!enabled(&world));
     }
 
-    /// `GUIMainMenu::OnShow` 0x0072E130: the Escape menu's show turns the tutorials off (0x0072E169), in the GUI mode the
-    /// full-screen menu is up in, whose enter kept them on.
+    /// `GUIMainMenu::OnShow` 0x0072E130: the Escape menu's show turns the tutorials off (0x0072E169), in the GUI mode
+    /// the full-screen menu is up in, whose enter kept them on.
     #[test]
     fn the_escape_menus_show_turns_the_tutorials_off_in_the_gui_mode() {
         let mut world = World::default();
@@ -500,7 +510,8 @@ mod tests {
         assert!(!world.interface().tutorials.enabled);
     }
 
-    /// `GUIMainMenu::OnShow` 0x0072E130: the off is whatever the mode (no mode test before `SetEnabled(0)`), combat's too.
+    /// `GUIMainMenu::OnShow` 0x0072E130: the off is whatever the mode (no mode test before `SetEnabled(0)`), combat's
+    /// too.
     #[test]
     fn the_escape_menus_show_turns_the_tutorials_off_in_any_mode() {
         let mut world = World::default();
@@ -513,8 +524,8 @@ mod tests {
         assert!(!world.interface().tutorials.enabled);
     }
 
-    /// `GUIMainMenu::OnShow` 0x0072E130 then the menu's close: the flag stays off while the menu is up, and leaving the GUI
-    /// mode (0x007188C0) back to explore turns it on again with explore's enter (0x0070E820).
+    /// `GUIMainMenu::OnShow` 0x0072E130 then the menu's close: the flag stays off while the menu is up, and leaving the
+    /// GUI mode (0x007188C0) back to explore turns it on again with explore's enter (0x0070E820).
     #[test]
     fn the_tutorials_come_back_when_the_escape_menu_closes_to_explore() {
         let mut world = World::default();
@@ -533,8 +544,8 @@ mod tests {
         assert!(world.interface().tutorials.enabled);
     }
 
-    /// `GUIMainMenu::OnShow` 0x0072E130 with no module (`GetModule` null, the jump at 0x0072E140 past `SetEnabled`): the
-    /// tutorials are left as they were.
+    /// `GUIMainMenu::OnShow` 0x0072E130 with no module (`GetModule` null, the jump at 0x0072E140 past `SetEnabled`):
+    /// the tutorials are left as they were.
     #[test]
     fn with_no_module_the_escape_menus_show_leaves_the_tutorials() {
         let mut world = World::default();
@@ -547,8 +558,8 @@ mod tests {
         assert!(world.interface().tutorials.enabled);
     }
 
-    /// `GUIMainMenu::OnShow` 0x0072E130 writes only the enabled flag (`SetEnabled` 0x00692E60: the control's +0x74): the
-    /// pages, the control's pause and the training step stay, and a second show changes nothing.
+    /// `GUIMainMenu::OnShow` 0x0072E130 writes only the enabled flag (`SetEnabled` 0x00692E60: the control's +0x74):
+    /// the pages, the control's pause and the training step stay, and a second show changes nothing.
     #[test]
     fn the_escape_menus_show_touches_only_the_enabled_flag() {
         let mut world = World::default();
@@ -577,8 +588,9 @@ mod tests {
         assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
     }
 
-    /// `GameModeCombat::Leave` (0x0076E630) runs explore's leave (the CALL 0x00711480 at 0x0076E69C) with the mode left for:
-    /// combat left for the start menu (8, neither 3 nor 9) turns the tutorials off (`SetEnabled(0)` at 0x0071150B).
+    /// `GameModeCombat::Leave` (0x0076E630) runs explore's leave (the CALL 0x00711480 at 0x0076E69C) with the mode left
+    /// for: combat left for the start menu (8, neither 3 nor 9) turns the tutorials off (`SetEnabled(0)` at
+    /// 0x0071150B).
     #[test]
     fn combat_left_for_the_start_menu_turns_the_tutorials_off() {
         let mut world = World::default();
@@ -589,8 +601,8 @@ mod tests {
         assert!(!world.interface().tutorials.enabled);
     }
 
-    /// `GameModeGUI::Leave` (0x007188C0): `SetEnabled(0)` (0x0071898A) whatever the mode left for. Into a conversation or a
-    /// load the flag stays off; into explore or combat their enter (0x0070E820) turns it on again.
+    /// `GameModeGUI::Leave` (0x007188C0): `SetEnabled(0)` (0x0071898A) whatever the mode left for. Into a conversation
+    /// or a load the flag stays off; into explore or combat their enter (0x0070E820) turns it on again.
     #[test]
     fn gui_leave_0x007188c0_turns_the_tutorials_off_but_explore_or_combat_turns_them_on() {
         for (next, force) in [(GameMode::Dialog, false), (GameMode::Loading, true)] {
@@ -619,8 +631,8 @@ mod tests {
         }
     }
 
-    /// `GameModeGUI::Leave` (0x007188C0, 0x007189A4): the game is unpaused (`SetPaused(0, 0)` at 0x007189B3) only where it
-    /// was not already paused at the mode's enter (+0x94); entered paused, the leave leaves the pause.
+    /// `GameModeGUI::Leave` (0x007188C0, 0x007189A4): the game is unpaused (`SetPaused(0, 0)` at 0x007189B3) only where
+    /// it was not already paused at the mode's enter (+0x94); entered paused, the leave leaves the pause.
     #[test]
     fn gui_leave_0x007188c0_unpauses_only_what_its_enter_paused() {
         let mut world = World::default();
@@ -632,9 +644,9 @@ mod tests {
         assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
     }
 
-    /// `GameModeGUI::Leave` (0x007188C0) is the controller's call on any switch out of mode 3: a conversation taking the mode
-    /// makes the leave (the tutorials off), and the screens' later close finds the mode no longer 3 and makes no second one
-    /// (`World::finish_gui_mode` answers no unpause of its own and leaves the conversation's mode).
+    /// `GameModeGUI::Leave` (0x007188C0) is the controller's call on any switch out of mode 3: a conversation taking
+    /// the mode makes the leave (the tutorials off), and the screens' later close finds the mode no longer 3 and makes
+    /// no second one (`World::finish_gui_mode` answers no unpause of its own and leaves the conversation's mode).
     #[test]
     fn gui_leave_0x007188c0_is_made_once_when_another_mode_takes_the_gui_mode() {
         let mut world = World::default();
@@ -649,8 +661,9 @@ mod tests {
         assert!(!world.interface().tutorials.enabled);
     }
 
-    /// A full-screen screen stands for the GUI mode (#200): the world map's travel leaves it for the load, so the box is off
-    /// through a conversation the new area starts at once, and on again in explore; a screen closed back to explore keeps it.
+    /// A full-screen screen stands for the GUI mode (#200): the world map's travel leaves it for the load, so the box
+    /// is off through a conversation the new area starts at once, and on again in explore; a screen closed back to
+    /// explore keeps it.
     #[test]
     fn the_world_maps_travel_leaves_the_gui_mode() {
         let mut world = World::default();
@@ -690,8 +703,8 @@ mod tests {
         assert!(!world.interface().tutorials.paused);
     }
 
-    /// AddTutorial 0x00693F10: the codex compare is `wstring::compare != 0` (0x004C0E50), case-sensitive: a resref differing
-    /// only in case is another codex, so the page goes before it.
+    /// AddTutorial 0x00693F10: the codex compare is `wstring::compare != 0` (0x004C0E50), case-sensitive: a resref
+    /// differing only in case is another codex, so the page goes before it.
     #[test]
     fn the_codex_compare_is_case_sensitive() {
         let mut t = TutorialControl::default();
@@ -732,8 +745,8 @@ mod tests {
         }
     }
 
-    /// +0x84 is only ever written 1 by the add (0x006940DD): a later page that does not pause keeps the control's pause, and the
-    /// consume that empties the list then lifts it.
+    /// +0x84 is only ever written 1 by the add (0x006940DD): a later page that does not pause keeps the control's
+    /// pause, and the consume that empties the list then lifts it.
     #[test]
     fn an_add_never_clears_the_controls_pause() {
         let mut t = TutorialControl::default();
@@ -744,9 +757,9 @@ mod tests {
         assert!(t.consume_in(Consume::All, GameMode::Explore));
     }
 
-    /// The page is the plot's name, the set flag's journal text and the plot's resref (0x0075ED50, 0x0075F520 with the flag,
-    /// 0x0075F070), and the plot's AllowPausing (`GetPlotAllowPausing` 0x0075F350: its 13023 byte set answers true,
-    /// 0x0075C5EF) pauses in explore; a page of a later flag carries that flag's text.
+    /// The page is the plot's name, the set flag's journal text and the plot's resref (0x0075ED50, 0x0075F520 with the
+    /// flag, 0x0075F070), and the plot's AllowPausing (`GetPlotAllowPausing` 0x0075F350: its 13023 byte set answers
+    /// true, 0x0075C5EF) pauses in explore; a page of a later flag carries that flag's text.
     #[test]
     fn a_page_is_the_plots_name_the_flags_text_and_the_plots_resref() {
         let mut world = World::default();
@@ -809,10 +822,10 @@ mod tests {
         }
     }
 
-    /// TutorialControl::TutorialControl 0x006939E0: the list (+0x58) is made from an empty vector (0x00693A3A); +0x74 from a
-    /// byte of 0 (0x00693A60); +0x84 = 0 (0x00693A74), so a consume that empties the list lifts no pause the control never
-    /// took; +0x88, +0x8C, +0x9C and +0xA0 from 0 (0x00693A7A..0x00693A9D): no step, no event waited for, so SendEvent
-    /// sends nothing.
+    /// TutorialControl::TutorialControl 0x006939E0: the list (+0x58) is made from an empty vector (0x00693A3A); +0x74
+    /// from a byte of 0 (0x00693A60); +0x84 = 0 (0x00693A74), so a consume that empties the list lifts no pause the
+    /// control never took; +0x88, +0x8C, +0x9C and +0xA0 from 0 (0x00693A7A..0x00693A9D): no step, no event waited for,
+    /// so SendEvent sends nothing.
     #[test]
     fn a_new_control_is_empty_off_not_pausing_and_waits_for_no_training_event() {
         let mut t = TutorialControl::default();
@@ -829,8 +842,8 @@ mod tests {
         assert_eq!(World::default().interface().training_mode, 0);
     }
 
-    /// The token Tutorials (0x00693BF0) has TrainingStep (+0x8C, 0x00693B95): 0 at first, then the step BeginTrainingStep
-    /// stores (0x00693190), and 0 again once SetTrainingMode resets it.
+    /// The token Tutorials (0x00693BF0) has TrainingStep (+0x8C, 0x00693B95): 0 at first, then the step
+    /// BeginTrainingStep stores (0x00693190), and 0 again once SetTrainingMode resets it.
     #[test]
     fn the_tokens_training_step_reads_the_controls_step() {
         let mut t = TutorialControl::default();
@@ -846,8 +859,8 @@ mod tests {
     }
 
     /// The attribute the constructor files as TrainingStep (+0x8C, 0x00693B95) is the one the script commands write:
-    /// BeginTrainingStep stores its step through the attribute's setter (0x006931B8), SetTrainingMode to the mode already
-    /// set leaves it (the jump at 0x00692F00), and a change of mode sets it back to 0 (0x00692F18).
+    /// BeginTrainingStep stores its step through the attribute's setter (0x006931B8), SetTrainingMode to the mode
+    /// already set leaves it (the jump at 0x00692F00), and a change of mode sets it back to 0 (0x00692F18).
     #[test]
     fn the_tokens_training_step_follows_the_script_commands() {
         use crate::scripting::commands::names::{BEGIN_TRAINING_STEP, SET_TRAINING_MODE};
@@ -960,7 +973,8 @@ mod tests {
         assert!(t.entries.is_empty());
     }
 
-    /// The unpause is SetPaused(0, byPlayer 0) (0x006936FA): a training mode refuses it (0x005D6780), the game stays paused.
+    /// The unpause is SetPaused(0, byPlayer 0) (0x006936FA): a training mode refuses it (0x005D6780), the game stays
+    /// paused.
     #[test]
     fn a_training_mode_refuses_the_consumes_unpause() {
         let mut world = World::default();
@@ -982,7 +996,8 @@ mod tests {
         assert!(!world.paused());
     }
 
-    /// A consume touches only the list and the pause flag: nothing is marked seen, no codex entry, the rest of the control stays.
+    /// A consume touches only the list and the pause flag: nothing is marked seen, no codex entry, the rest of the
+    /// control stays.
     #[test]
     fn a_consume_touches_only_the_list_and_the_pause_flag() {
         let mut t = paused_with(&[1, 2]);
@@ -1053,17 +1068,17 @@ mod send_event_tests {
         assert!(!w.paused());
     }
 
-    /// `GameModeController::HandleMessage_UserTogglePauseMessage` (0x006403C0) as the host makes it: the paused byte read
-    /// (0x006403CF), its negation (0x006403D6 SETZ) asked of SetPaused with byPlayer 1 (0x006403C7 PUSH 0x1). Whether the
-    /// world took it, the host's clock following only then.
+    /// `GameModeController::HandleMessage_UserTogglePauseMessage` (0x006403C0) as the host makes it: the paused byte
+    /// read (0x006403CF), its negation (0x006403D6 SETZ) asked of SetPaused with byPlayer 1 (0x006403C7 PUSH 0x1).
+    /// Whether the world took it, the host's clock following only then.
     fn toggle(w: &mut World) -> bool {
         let pause = !w.paused();
         crate::scripting::delivery::functions(w).user_set_paused(pause)
     }
 
-    /// 0x006403D4-0x006403D6: a running game is asked to pause, and a pause is never refused (in a training mode too: the
-    /// refusal is only of an unpause, 0x005D6740); outside a training mode a paused game is asked to go on, and does; each
-    /// toggle reads the flag the last one left (0x006403CF), so two bring the game back where it was.
+    /// 0x006403D4-0x006403D6: a running game is asked to pause, and a pause is never refused (in a training mode too:
+    /// the refusal is only of an unpause, 0x005D6740); outside a training mode a paused game is asked to go on, and
+    /// does; each toggle reads the flag the last one left (0x006403CF), so two bring the game back where it was.
     #[test]
     fn user_toggle_pause_0x006403c0_pauses_a_running_game_and_unpauses_one_outside_training() {
         let mut w = World::default();
@@ -1086,8 +1101,8 @@ mod send_event_tests {
         assert!(w.paused(), "twice comes back");
     }
 
-    /// byPlayer 1 (0x006403C7) does not get past a training step that does not wait for 1069: the unpause is refused, the
-    /// popup refreshed (SetPaused 0x005D68F1), and the game stays paused.
+    /// byPlayer 1 (0x006403C7) does not get past a training step that does not wait for 1069: the unpause is refused,
+    /// the popup refreshed (SetPaused 0x005D68F1), and the game stays paused.
     #[test]
     fn user_toggle_pause_0x006403c0_is_refused_by_a_training_step_not_waiting_for_the_unpause() {
         let mut w = training(2, crate::world::TRAINING_UNPAUSE + 1);
@@ -1131,8 +1146,8 @@ mod send_event_tests {
         }
     }
 
-    /// SetPaused's refused unpause (0x005D68F1) runs RefreshPopup: one call into the popup layer each time, by any caller,
-    /// the player's own included when the step does not wait for 1069.
+    /// SetPaused's refused unpause (0x005D68F1) runs RefreshPopup: one call into the popup layer each time, by any
+    /// caller, the player's own included when the step does not wait for 1069.
     #[test]
     fn a_refused_unpause_refreshes_the_training_popup_once() {
         let mut w = training(2, 5);
@@ -1190,7 +1205,8 @@ mod send_event_tests {
         assert!(free.told::<crate::gui::views::Invoke>().is_empty());
     }
 
-    /// A training step hears only the event it waits for: its type, and its own event where one is named (SendEvent 0x00693290).
+    /// A training step hears only the event it waits for: its type, and its own event where one is named (SendEvent
+    /// 0x00693290).
     #[test]
     fn a_training_step_hears_only_its_event() {
         let mut c = TutorialControl::default();

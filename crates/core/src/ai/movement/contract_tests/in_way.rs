@@ -1,7 +1,7 @@
 //! A creature in a walker's way: who is in it (`CCArea::CreaturesInTheWay` 0x0073F230 over the near list 0x0073F0E0,
-//! the probe of `HandleCreaturesInTheWay` 0x007A3810's head), what is done with them out of combat (0x007A3810, the push
-//! `CCCreature::PushAside` 0x006AC0A0) and in combat (0x007A8FF0), the walker's reaction (`ReactToCreatureInTheWay`
-//! 0x007A3A20) and its clock (`CCCreature::UpdateMovement` 0x006BB890).
+//! the probe of `HandleCreaturesInTheWay` 0x007A3810's head), what is done with them out of combat (0x007A3810, the
+//! push `CCCreature::PushAside` 0x006AC0A0) and in combat (0x007A8FF0), the walker's reaction
+//! (`ReactToCreatureInTheWay` 0x007A3A20) and its clock (`CCCreature::UpdateMovement` 0x006BB890).
 
 use super::*;
 use crate::ai::in_way::{
@@ -443,8 +443,8 @@ fn a_pushed_creature_is_queued_a_running_move_to_the_spot_found() {
     assert_eq!(moved.to_saved().data.vectors().len(), 1, "the place vector alone");
 }
 
-/// When a creature is pushed aside, the in-the-way handler shall immediately raise PLAYER_COMMAND_ADDED on it, as for any
-/// player-issued command. [CCCreature::PushAside 0x006AC0A0; QueueCommand 0x0073CD10]
+/// When a creature is pushed aside, the in-the-way handler shall immediately raise PLAYER_COMMAND_ADDED on it, as for
+/// any player-issued command. [CCCreature::PushAside 0x006AC0A0; QueueCommand 0x0073CD10]
 #[test]
 fn a_pushed_creature_hears_player_command_added() {
     let mut w = World::default();
@@ -563,8 +563,8 @@ fn out_of_combat_party_bytes_and_bump_levels_choose_who_is_pushed() {
     assert_eq!(judged_ahead(&mut w, Some(&tables), wolf, &[one]), Verdict::Blocked);
 }
 
-/// Out of combat, where apr_base has no BumpLevel for a creature's appearance, the in-the-way handler shall take its bump
-/// level as 100. [AppearanceEntry::AppearanceEntry 0x0074A260: 0x0074A2F0; AppearanceEntry::Load 0x00748370;
+/// Out of combat, where apr_base has no BumpLevel for a creature's appearance, the in-the-way handler shall take its
+/// bump level as 100. [AppearanceEntry::AppearanceEntry 0x0074A260: 0x0074A2F0; AppearanceEntry::Load 0x00748370;
 /// HandleCreaturesInTheWay 0x007A3810: 0x007A3954-0x007A3983]
 #[test]
 fn a_bump_level_the_table_lacks_is_100() {
@@ -712,8 +712,9 @@ fn walker_and_member_ahead(w: &mut World) -> (u32, u32) {
 }
 
 /// When a walk's in-the-way step runs, the in-the-way handler shall judge the area's list, strangers and all, out of
-/// combat, and in combat hand it straight to the reaction, pushing no one. [MoveUpdate 0x007A9130: 0x007A959B-0x007A95F6;
-/// HandleCreaturesInTheWay 0x007A3810 at 0x007A38CC; CreaturesInTheWayInCombat 0x007A8FF0: 0x007A910C]
+/// combat, and in combat hand it straight to the reaction, pushing no one. [MoveUpdate 0x007A9130:
+/// 0x007A959B-0x007A95F6; HandleCreaturesInTheWay 0x007A3810 at 0x007A38CC; CreaturesInTheWayInCombat 0x007A8FF0:
+/// 0x007A910C]
 #[test]
 fn out_of_combat_the_list_is_judged_and_in_combat_it_goes_to_the_reaction() {
     struct Case {
@@ -761,8 +762,8 @@ fn out_of_combat_the_list_is_judged_and_in_combat_it_goes_to_the_reaction() {
     assert_eq!((blocked, *w.random()), (want, streams));
 }
 
-/// If the walker is in no room, then in combat the in-the-way handler shall neither list anyone nor react, drawing nothing.
-/// [CreaturesInTheWayInCombat 0x007A8FF0: 0x007A90F0]
+/// If the walker is in no room, then in combat the in-the-way handler shall neither list anyone nor react, drawing
+/// nothing. [CreaturesInTheWayInCombat 0x007A8FF0: 0x007A90F0]
 #[test]
 fn in_combat_a_walker_in_no_room_does_nothing() {
     let mut w = World::default();
@@ -787,8 +788,8 @@ fn in_combat_a_walker_in_no_room_does_nothing() {
     assert_eq!(*w.random(), streams);
 }
 
-/// Out of combat, the in-the-way handler shall never mind a ghost walker's way: clear, no one pushed; in combat its list
-/// goes to the reaction, whose own ghost test leaves it alone. [HandleCreaturesInTheWay 0x007A3810: 0x007A3828;
+/// Out of combat, the in-the-way handler shall never mind a ghost walker's way: clear, no one pushed; in combat its
+/// list goes to the reaction, whose own ghost test leaves it alone. [HandleCreaturesInTheWay 0x007A3810: 0x007A3828;
 /// CreaturesInTheWayInCombat 0x007A8FF0; ReactToCreatureInTheWay 0x007A3A20: 0x007A3A3B]
 #[test]
 fn a_ghost_walker_minds_its_way_only_in_combat() {
@@ -848,8 +849,8 @@ fn rolled(w: &World, n: i32) -> (Blocked, crate::random::Randoms) {
 }
 
 /// If the walker is a ghost, the list is empty, its first entry is a ghost or its state is not 0, then the in-the-way
-/// handler shall immediately leave the state as it was and draw from neither stream. [ReactToCreatureInTheWay 0x007A3A20:
-/// 0x007A3A3B, 0x007A3A49, 0x007A3A6C, 0x007A3A8B, 0x007A3AA2]
+/// handler shall immediately leave the state as it was and draw from neither stream. [ReactToCreatureInTheWay
+/// 0x007A3A20: 0x007A3A3B, 0x007A3A49, 0x007A3A6C, 0x007A3A8B, 0x007A3AA2]
 #[test]
 fn the_reaction_leaves_all_alone_unless_clear_and_minded() {
     struct Case {
@@ -1001,9 +1002,9 @@ fn the_reaction_minds_only_the_first_entry() {
     );
 }
 
-/// Whenever a walker waits (state 4) with 1 ms or more left, the creature's movement shall at each update count the wait
-/// down by the update's milliseconds and drop the walk. [CCCreature::UpdateMovement 0x006BB890: 0x006BB8D0-0x006BB8DC;
-/// DropWalk 0x006A2A20]
+/// Whenever a walker waits (state 4) with 1 ms or more left, the creature's movement shall at each update count the
+/// wait down by the update's milliseconds and drop the walk. [CCCreature::UpdateMovement 0x006BB890:
+/// 0x006BB8D0-0x006BB8DC; DropWalk 0x006A2A20]
 #[test]
 fn a_wait_with_time_left_counts_down_and_drops_the_walk_each_update() {
     struct Case {
@@ -1076,8 +1077,8 @@ fn a_fresh_search_settles_for_200_ms_then_clears() {
     }
 }
 
-/// When a point is projected on a line, the in-the-way handler shall immediately answer the foot of its perpendicular on
-/// the unbounded line, the line's start for a line of no length. [internal; ProjectOnLine 0x004EE610: the FUCOM at
+/// When a point is projected on a line, the in-the-way handler shall immediately answer the foot of its perpendicular
+/// on the unbounded line, the line's start for a line of no length. [internal; ProjectOnLine 0x004EE610: the FUCOM at
 /// 0x004EE6AE]
 #[test]
 fn a_point_projects_to_the_foot_of_its_perpendicular() {
@@ -1105,8 +1106,8 @@ fn a_point_projects_to_the_foot_of_its_perpendicular() {
     assert!(p.x.is_nan(), "a NaN length divides: {p:?}");
 }
 
-/// When a vector's flat length is asked, the in-the-way handler shall immediately answer the root of x² + y², z ignored,
-/// the sum rounded to a float first. [internal; Length2D 0x00679FB0: 0x00679FDF, 0x00679FEC]
+/// When a vector's flat length is asked, the in-the-way handler shall immediately answer the root of x² + y², z
+/// ignored, the sum rounded to a float first. [internal; Length2D 0x00679FB0: 0x00679FDF, 0x00679FEC]
 #[test]
 fn the_flat_length_is_x_and_y_alone() {
     struct Case {
@@ -1138,8 +1139,8 @@ fn the_flat_length_is_x_and_y_alone() {
 }
 
 /// When a segment is met with a sphere, the in-the-way handler shall immediately count its points on the sphere with t
-/// in 0..=1, a tangent once, none for a segment of no length or a NaN discriminant. [internal; SegmentSphereIntersections
-/// 0x004EE730]
+/// in 0..=1, a tangent once, none for a segment of no length or a NaN discriminant. [internal;
+/// SegmentSphereIntersections 0x004EE730]
 #[test]
 fn a_segment_meets_a_sphere_at_its_roots_on_the_segment() {
     struct Case {

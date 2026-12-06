@@ -27,7 +27,8 @@ pub(crate) const FRAME: f32 = 0.5;
 /// Fixture: a short update's seconds.
 pub(crate) const SHORT: f32 = 0.1;
 
-/// Fixture: an action of the henchman tests, its type byte, its head-tracking target and a tag to tell it from the others.
+/// Fixture: an action of the henchman tests, its type byte, its head-tracking target and a tag to tell it from the
+/// others.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Act {
     pub(super) kind: u8,

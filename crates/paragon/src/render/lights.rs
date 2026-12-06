@@ -5,8 +5,8 @@
 //! 1. [`prepare_lights`]: the manager is told the controlled creature's place and the focus room's dynamic shadow, and
 //!    prepares the frame (the frame stamp, the shadows' way, the sun); the lights' waves step;
 //! 2. [`light_figures`]: each Object of a figure a camera sees (the body, a held weapon: [`FigureObject`]) is chosen
-//!    for once, as one body (an Object with a mesh of class `character` has one light state, 0x00568590), from its world
-//!    bounding sphere, its figure's room and light subset; its registers go into each of its meshes' materials;
+//!    for once, as one body (an Object with a mesh of class `character` has one light state, 0x00568590), from its
+//!    world bounding sphere, its figure's room and light subset; its registers go into each of its meshes' materials;
 //! 3. [`light_level_meshes`]: while the level has dynamic lights (an effect's), each level mesh a camera sees has its
 //!    dynamic group chosen, and its dynamic register bound on a copy of its material while a light is held;
 //! 4. [`flicker_statics`]: the static meshes' instance rows take their lamps' flicker (their lamps were chosen as the
@@ -91,8 +91,8 @@ pub struct EffectLit<M: Material> {
 
 /// `PrepareFrame` (0x00462360) and the controllers' update: the controlled creature's place is the scene's player
 /// position (`CCCreature::OnPositionChanged` 0x006B5EF0 -> `SetPlayerPosition` 0x005387B0); the focus room is the room
-/// of the controlled creature (`CCObject::UpdateControlledRoom` 0x00697930), or of the cutscene's camera while one plays
-/// (`GameModeCutscene::Update` 0x00692C60); then the frame is prepared and every light's wave steps.
+/// of the controlled creature (`CCObject::UpdateControlledRoom` 0x00697930), or of the cutscene's camera while one
+/// plays (`GameModeCutscene::Update` 0x00692C60); then the frame is prepared and every light's wave steps.
 pub(crate) fn prepare_lights(
     lights: Option<ResMut<LevelLights>>,
     party: Option<Res<paragon_core::game::party::PartyData>>,
@@ -153,10 +153,10 @@ struct FigureBody {
     subset: Option<usize>,
 }
 
-/// `ChooseForMoving` (0x00464560) for each Object of a figure a camera draws this frame: where it stands, the room of its
-/// figure as the rules place it and the subset of the grid shown are read here (an attached Object, a weapon, takes its
-/// figure's: inferred, #169), its body (`BoundsOf` 0x00462520), its choice and `LightState::Fill` (0x0046B260) into its
-/// meshes' materials made by [`fill_figures`]. A mesh is of the nearest [`FigureObject`] above it, or of its figure
+/// `ChooseForMoving` (0x00464560) for each Object of a figure a camera draws this frame: where it stands, the room of
+/// its figure as the rules place it and the subset of the grid shown are read here (an attached Object, a weapon, takes
+/// its figure's: inferred, #169), its body (`BoundsOf` 0x00462520), its choice and `LightState::Fill` (0x0046B260) into
+/// its meshes' materials made by [`fill_figures`]. A mesh is of the nearest [`FigureObject`] above it, or of its figure
 /// where it is under none. An Object no camera draws keeps its held lights as they were until it is seen again.
 fn light_figures(
     world: &World,
@@ -187,7 +187,8 @@ fn light_figures(
         if !matches!(path.vanilla, Vanilla::Character(_)) {
             continue;
         }
-        // The figure the mesh is a part of (the creature, or the hero, it is or is under) and the Object it is a node of.
+        // The figure the mesh is a part of (the creature, or the hero, it is or is under) and the Object it is a node
+        // of.
         let line: Vec<Entity> = std::iter::once(entity).chain(parents.iter_ancestors(entity)).collect();
         let Some(figure) = line.iter().copied().find(|e| figures.contains(*e)) else {
             continue;
@@ -252,10 +253,10 @@ fn light_figures(
     bodies
 }
 
-/// Each Object of a figure [`light_figures`] found chosen for once, as one body (`ChooseForMoving` 0x00464560): its world
-/// bounding sphere where it stands, or its place where it makes none (`BoundsOf` 0x00462520; an Object Paragon holds no
-/// bounds for, a figure's meshes under no [`FigureObject`], as one of no box), and its registers put into each of its
-/// meshes' materials (`LightState::Fill` 0x0046B260).
+/// Each Object of a figure [`light_figures`] found chosen for once, as one body (`ChooseForMoving` 0x00464560): its
+/// world bounding sphere where it stands, or its place where it makes none (`BoundsOf` 0x00462520; an Object Paragon
+/// holds no bounds for, a figure's meshes under no [`FigureObject`], as one of no box), and its registers put into each
+/// of its meshes' materials (`LightState::Fill` 0x0046B260).
 fn fill_figures(
     In(bodies): In<Vec<FigureBody>>,
     mut commands: Commands,
@@ -502,8 +503,8 @@ fn bind_dynamic_light<M: TakesDynamicLight>(
 }
 
 /// The colour registers of the level's static meshes that a flickering lamp feeds (their rows of the instance buffer,
-/// the lamps of their registers in order): each lamp's colour times its flicker (`LightState::Fill` 0x0046B260). Lightmaps
-/// do not flicker: they are baked.
+/// the lamps of their registers in order): each lamp's colour times its flicker (`LightState::Fill` 0x0046B260).
+/// Lightmaps do not flicker: they are baked.
 fn flicker_statics(lights: Option<Res<LevelLights>>, mut instances: ResMut<StaticInstances>) {
     let Some(lights) = lights else { return };
     let flickers = |i: usize| lights.lamp(i).is_some_and(|lamp| lamp.flicker.variation > 0.0);
@@ -675,8 +676,8 @@ mod tests {
         );
     }
 
-    /// `ObjectBlueprint::Instantiate` (0x00568590), `BoundsOf` (0x00462520): each Object of a figure (its body, a weapon
-    /// it holds) shall have one light state, chosen once for all its meshes, and the figure none of its own.
+    /// `ObjectBlueprint::Instantiate` (0x00568590), `BoundsOf` (0x00462520): each Object of a figure (its body, a
+    /// weapon it holds) shall have one light state, chosen once for all its meshes, and the figure none of its own.
     #[test]
     fn each_object_of_a_figure_has_one_light_state() {
         let mut app = level();

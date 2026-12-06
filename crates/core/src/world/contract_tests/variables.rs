@@ -1,5 +1,6 @@
-//! An object's local variables as the scripts set and read them (an int, a float, a string, an object and an event, each
-//! under its type's own table), as an area's and an instance's VarTable are read into them, and as a save writes them.
+//! An object's local variables as the scripts set and read them (an int, a float, a string, an object and an event,
+//! each under its type's own table), as an area's and an instance's VarTable are read into them, and as a save writes
+//! them.
 
 use super::*;
 use crate::scripting::commands::names::{
@@ -175,11 +176,11 @@ fn a_get_of_a_name_its_type_does_not_hold_answers_the_types_default() {
     }
 }
 
-/// If a script gets a local of an id that names no object, or of the party, a world map or a pin, which hold no variable
-/// table, then the variable table shall immediately answer the getter's type's default, whatever is held under the name.
-/// [GETLOCALINT 0x00655FA0: no object at 0x00656051, no table at 0x00656085; GETLOCALFLOAT 0x00656290: 0x00656341,
-/// 0x00656375; GETLOCALSTRING 0x00656590: 0x00656641, 0x00656679, the string made empty at 0x006565D3; GETLOCALOBJECT
-/// 0x006568D0: 0x00656981, 0x006569B5, the -1 at 0x006569C6]
+/// If a script gets a local of an id that names no object, or of the party, a world map or a pin, which hold no
+/// variable table, then the variable table shall immediately answer the getter's type's default, whatever is held under
+/// the name. [GETLOCALINT 0x00655FA0: no object at 0x00656051, no table at 0x00656085; GETLOCALFLOAT 0x00656290:
+/// 0x00656341, 0x00656375; GETLOCALSTRING 0x00656590: 0x00656641, 0x00656679, the string made empty at 0x006565D3;
+/// GETLOCALOBJECT 0x006568D0: 0x00656981, 0x006569B5, the -1 at 0x006569C6]
 #[test]
 fn a_get_of_no_table_answers_the_types_default() {
     for t in typed() {
@@ -244,13 +245,13 @@ struct Refused {
     args: u8,
 }
 
-/// If a script's local get or set pops an argument of the wrong type, then the variable table shall immediately fail the
-/// script and store nothing, the set's value being popped before its object is looked up. [the pops, -639 at each:
+/// If a script's local get or set pops an argument of the wrong type, then the variable table shall immediately fail
+/// the script and store nothing, the set's value being popped before its object is looked up. [the pops, -639 at each:
 /// GETLOCALINT 0x00656006, 0x00656031; GETLOCALFLOAT 0x006562F6, 0x00656321; GETLOCALSTRING 0x006565E8, 0x00656624;
 /// GETLOCALOBJECT 0x0065691C, 0x00656947; SETLOCALINT 0x00656185, 0x006561B0, 0x006561CC; SETLOCALFLOAT 0x00656485,
 /// 0x006564B0, 0x006564CC; SETLOCALSTRING 0x006567A8, 0x006567E4, 0x006567F8; SETLOCALOBJECT 0x00656A9B, 0x00656AC6,
-/// 0x00656AF5; GETLOCALEVENT 0x00657258, 0x00657283; SETLOCALEVENT 0x006573E5, 0x00657410, 0x0065742E; the lookups after
-/// them: 0x006561D9, 0x0065743B]
+/// 0x00656AF5; GETLOCALEVENT 0x00657258, 0x00657283; SETLOCALEVENT 0x006573E5, 0x00657410, 0x0065742E; the lookups
+/// after them: 0x006561D9, 0x0065743B]
 #[test]
 fn a_wrongly_typed_argument_fails_the_script() {
     for t in typed() {
@@ -325,10 +326,10 @@ fn a_set_holds_the_value_as_popped_in_its_types_table() {
     }
 }
 
-/// If a script sets a local of an id that names no object, or of the party, a world map or a pin, then the variable table
-/// shall immediately write nothing and let the script go on. [SETLOCALINT 0x00656120: 0x006561E2, `JZ` at 0x00656214;
-/// SETLOCALFLOAT 0x00656420: 0x006564E2, 0x00656514; SETLOCALSTRING 0x00656750: 0x00656815, 0x00656847; SETLOCALOBJECT
-/// 0x00656A50: 0x00656B12, 0x00656B44; SETLOCALEVENT 0x00657380: 0x00657444, 0x00657476]
+/// If a script sets a local of an id that names no object, or of the party, a world map or a pin, then the variable
+/// table shall immediately write nothing and let the script go on. [SETLOCALINT 0x00656120: 0x006561E2, `JZ` at
+/// 0x00656214; SETLOCALFLOAT 0x00656420: 0x006564E2, 0x00656514; SETLOCALSTRING 0x00656750: 0x00656815, 0x00656847;
+/// SETLOCALOBJECT 0x00656A50: 0x00656B12, 0x00656B44; SETLOCALEVENT 0x00657380: 0x00657444, 0x00657476]
 #[test]
 fn a_set_of_no_table_writes_nothing() {
     for t in typed() {
@@ -380,8 +381,8 @@ fn a_set_leaves_nothing() {
 
 /// When a script gets a local event, the variable table shall immediately answer a copy of the event held under the
 /// name, so changing what it answered leaves the one held; an area's and the module's from their own tables.
-/// [GETLOCALEVENT 0x006571F0: the object popped at 0x0065723E, the name at 0x00657269, an area's table at 0x006572B3, the
-/// module's at 0x006572C6; `ForScript_GetLocalEvent` 0x007030C0's `CScriptEvent_copy`]
+/// [GETLOCALEVENT 0x006571F0: the object popped at 0x0065723E, the name at 0x00657269, an area's table at 0x006572B3,
+/// the module's at 0x006572C6; `ForScript_GetLocalEvent` 0x007030C0's `CScriptEvent_copy`]
 #[test]
 fn a_local_event_is_answered_as_a_copy() {
     let (mut w, area) = world();
@@ -421,9 +422,9 @@ fn a_local_event_set_holds_a_copy() {
 }
 
 /// If a script gets a local event whose name the event table does not hold, then the variable table shall immediately
-/// answer a new default event (type 0, creator and target OBJECT_INVALID, its first int 0), not the null event, whatever
-/// the other types hold under the name. [`ForScript_GetLocalEvent` 0x007030C0: `FindVariable` 0x00702D50 with type 8
-/// (`PUSH 0x8` at 0x007030E5), `CScriptEvent()` 0x0069BAC0]
+/// answer a new default event (type 0, creator and target OBJECT_INVALID, its first int 0), not the null event,
+/// whatever the other types hold under the name. [`ForScript_GetLocalEvent` 0x007030C0: `FindVariable` 0x00702D50 with
+/// type 8 (`PUSH 0x8` at 0x007030E5), `CScriptEvent()` 0x0069BAC0]
 #[test]
 fn a_local_event_not_held_is_the_default_event() {
     let (mut w, c) = declared_creature();
@@ -442,9 +443,9 @@ fn a_local_event_not_held_is_the_default_event() {
     }
 }
 
-/// If a script gets a local event of an id that names no object, or of the party, a world map or a pin, then the variable
-/// table shall immediately answer the null event, whose first int GetEventInteger answers -1, whatever is held under the
-/// name. [GETLOCALEVENT 0x006571F0: no object `JZ` at 0x006572A1, no table `JZ` at 0x006572D5,
+/// If a script gets a local event of an id that names no object, or of the party, a world map or a pin, then the
+/// variable table shall immediately answer the null event, whose first int GetEventInteger answers -1, whatever is held
+/// under the name. [GETLOCALEVENT 0x006571F0: no object `JZ` at 0x006572A1, no table `JZ` at 0x006572D5,
 /// `StackPushEngineStructure(0, null)` at 0x0065731D]
 #[test]
 fn a_local_event_of_no_table_is_the_null_event() {
@@ -462,10 +463,9 @@ fn a_local_event_of_no_table_is_the_null_event() {
     }
 }
 
-/// When a save writes an object's variables, the variable table shall write those a script has set, to the value held too,
-/// and no other.
-/// [`ScriptVariableTable::WriteToSave` 0x00705A70 writes the records whose changed byte is set; `GetSaveLabelForType`
-/// 0x007024A0]
+/// When a save writes an object's variables, the variable table shall write those a script has set, to the value held
+/// too, and no other. [`ScriptVariableTable::WriteToSave` 0x00705A70 writes the records whose changed byte is set;
+/// `GetSaveLabelForType` 0x007024A0]
 #[test]
 fn a_save_holds_only_the_variables_scripts_set() {
     let (mut w, c) = declared_creature();
@@ -595,8 +595,8 @@ fn a_loaded_variable_is_written_again() {
 }
 
 /// When a script asks a local by its name, the variable table shall immediately answer the one set under exactly that
-/// name, any length and case kept, and the type's default for any other. [`ScriptVariableKey::ScriptVariableKey_wstring`
-/// 0x004E8960, the name's buffer under 8 at 0x004E8964 or on the heap]
+/// name, any length and case kept, and the type's default for any other.
+/// [`ScriptVariableKey::ScriptVariableKey_wstring` 0x004E8960, the name's buffer under 8 at 0x004E8964 or on the heap]
 #[test]
 fn a_local_is_found_by_exactly_its_name() {
     use crate::scripting::commands::names::{GET_LOCAL_PLAYER, SET_LOCAL_PLAYER};
@@ -666,9 +666,9 @@ fn the_item_property_locals_fail_with_nothing_popped() {
     }
 }
 
-/// When a script reads a location local, the variable table shall immediately answer a copy, so changing what it answered
-/// leaves the local, and a local never set answers the default location, of no area. [`GETLOCALLOCATION` 0x00656BC0 ->
-/// `ScriptBackend::ForScript_GetLocalLocation` 0x00702FE0; `SETLOCATIONAREA` 0x00651000]
+/// When a script reads a location local, the variable table shall immediately answer a copy, so changing what it
+/// answered leaves the local, and a local never set answers the default location, of no area. [`GETLOCALLOCATION`
+/// 0x00656BC0 -> `ScriptBackend::ForScript_GetLocalLocation` 0x00702FE0; `SETLOCATIONAREA` 0x00651000]
 #[test]
 fn a_location_local_is_a_value() {
     use crate::scripting::commands::names::{GET_LOCAL_LOCATION, SET_LOCAL_LOCATION, SET_LOCATION_AREA};
@@ -730,9 +730,10 @@ fn a_vartables_entries_are_stored_by_type_in_the_lists_order() {
     assert!(!l.resources.contains_key("S") && !l.strings.contains_key("R") && !l.ints.contains_key("F"));
 }
 
-/// When an area's own VarTable is read, the variable table shall immediately store each value with its changed byte as it was,
-/// so a save writes only the variables a script set. [`CCArea::ReadFromSave` 0x006882C0 reading with changed 0 at 0x00688323,
-/// the setters' `JZ` 0x00703DD1, `ForScript_SetLocalResource` 0x00704200's `JZ` 0x0070422A; `WriteToSave` 0x00705A70]
+/// When an area's own VarTable is read, the variable table shall immediately store each value with its changed byte as
+/// it was, so a save writes only the variables a script set. [`CCArea::ReadFromSave` 0x006882C0 reading with changed 0
+/// at 0x00688323, the setters' `JZ` 0x00703DD1, `ForScript_SetLocalResource` 0x00704200's `JZ` 0x0070422A;
+/// `WriteToSave` 0x00705A70]
 #[test]
 fn an_areas_own_variables_are_stored_unchanged() {
     let mut l = Locals::default();
@@ -785,9 +786,9 @@ fn an_instances_variables_are_stored_changed_and_saved() {
     );
 }
 
-/// When an area's object is made, the variable table shall immediately hold its file's VarTable and AREA_ID (where the area has
-/// a row) as declared, unchanged, so a fresh area's save writes no variable. [`CCArea::ReadFromSave` 0x006882C0: 0x00688323,
-/// AREA_ID read at 0x00688340]
+/// When an area's object is made, the variable table shall immediately hold its file's VarTable and AREA_ID (where the
+/// area has a row) as declared, unchanged, so a fresh area's save writes no variable. [`CCArea::ReadFromSave`
+/// 0x006882C0: 0x00688323, AREA_ID read at 0x00688340]
 #[test]
 fn a_fresh_areas_declared_variables_write_nothing_to_a_save() {
     let table: VarTable<'_> = (&[("AREA_PARTY_CAMP", 1)], &[("F", 0.5)], &[("S", STRING_TEXT, "t")]);

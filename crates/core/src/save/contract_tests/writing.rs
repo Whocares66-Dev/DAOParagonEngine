@@ -25,8 +25,8 @@ struct Wait {
 }
 
 /// When the loading mode's save worker runs, it shall write the save at the frame whose sum of seconds since the mode's
-/// start or the key frame passes 0.5, and never at a sum of 0.5 or under. [Worker 0x006C6520 step 1; the key-frame timer
-/// 0x006CB330, zeroed at 0x006CB370]
+/// start or the key frame passes 0.5, and never at a sum of 0.5 or under. [Worker 0x006C6520 step 1; the key-frame
+/// timer 0x006CB330, zeroed at 0x006CB370]
 #[test]
 fn the_save_is_written_half_a_second_after_the_key_frame() {
     #[rustfmt::skip]
@@ -127,8 +127,8 @@ fn a_saves_finish_files_nothing_and_a_request_made_meanwhile_comes_first() {
     );
 }
 
-/// From the frame the loading mode takes a save until the save is finished, the game shall be paused, and unpaused at the
-/// finish whoever paused it before. [Worker 0x006C6520: `SetPaused(1, 0)` in step 1, `SetPaused(0, 0)` in step 11]
+/// From the frame the loading mode takes a save until the save is finished, the game shall be paused, and unpaused at
+/// the finish whoever paused it before. [Worker 0x006C6520: `SetPaused(1, 0)` in step 1, `SetPaused(0, 0)` in step 11]
 #[test]
 fn a_save_pauses_the_game_from_its_taking_to_its_finish() {
     let mut w = world();

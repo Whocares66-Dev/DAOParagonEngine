@@ -1,12 +1,12 @@
-//! The interface's first pieces (issue #19), in Bevy UI on the interface's camera: the hero's
-//! health and mana or stamina bars, the controlled creature's quickbar (its current bar's slots, by
-//! NameStrRef), the hostile creature selected (a left click on it, input/clicks.rs) with its health. No ring of its own is drawn under the creature
-//! selected: the engine's rings are its own effects (render/vfx/rings.rs `selection_rings`, 0x006AAC50); #347 (a red line circle off a
-//! clicked follower's feet was this file's stand-in).
+//! The interface's first pieces (issue #19), in Bevy UI on the interface's camera: the hero's health and mana or
+//! stamina bars, the controlled creature's quickbar (its current bar's slots, by NameStrRef), the hostile creature
+//! selected (a left click on it, input/clicks.rs) with its health. No ring of its own is drawn under the creature
+//! selected: the engine's rings are its own effects (render/vfx/rings.rs `selection_rings`, 0x006AAC50); #347 (a red
+//! line circle off a clicked follower's feet was what this file drew in its place).
 //!
-//! 1 to 0 use the quickbar's slots 1 to 10 as a click on the quickbar does in the game (`PerformAbilityMessage`, aim.rs:
-//! on its user, the caster's attack target, or aimed). Not the game's look (its Scaleform movies, #19), nor yet its
-//! icons, tooltips, cooldowns shown or the party's portraits.
+//! 1 to 0 use the quickbar's slots 1 to 10 as a click on the quickbar does in the game (`PerformAbilityMessage`,
+//! aim.rs: on its user, the caster's attack target, or aimed). Not the game's look (its Scaleform movies, #19), nor yet
+//! its icons, tooltips, cooldowns shown or the party's portraits.
 //!
 //! A bar's fill is the property's current value over its total, as the game's movies read `Attributes.<id>.Current` and
 //! `.Total` (gui.rs's member view; the total is worked out on every read, CreatureProperties::GetTotal 0x006435C0,
@@ -22,9 +22,10 @@ use paragon_data::tables::Tables;
 #[derive(Resource, Default)]
 pub struct Selected(pub Option<u32>);
 
-/// A selection of a creature gone, or left in another area by a transition, is dropped, so nothing (the quickbar's target
-/// among them) acts on it, as the engine looks its target up afresh (`GetObjectById(g_selectedTarget)`, 0x00711B50). A load
-/// keeps it: the target is written by `GameModeExplore::SelectTarget` 0x0070D030 alone, which nothing on a load calls.
+/// A selection of a creature gone, or left in another area by a transition, is dropped, so nothing (the quickbar's
+/// target among them) acts on it, as the engine looks its target up afresh (`GetObjectById(g_selectedTarget)`,
+/// 0x00711B50). A load keeps it: the target is written by `GameModeExplore::SelectTarget` 0x0070D030 alone, which
+/// nothing on a load calls.
 fn drop_stale_selection(rules: rules::Rules, mut selected: ResMut<Selected>) {
     let Some(id) = selected.0 else { return };
     let here = rules.place(rules.hero()).map(|h| h.area);
@@ -33,10 +34,10 @@ fn drop_stale_selection(rules: rules::Rules, mut selected: ResMut<Selected>) {
     }
 }
 
-/// Whether the game's own interface (gui.rs, the `gui` feature) took this frame's click, so it is not the world's too; and,
-/// by button (left 0, right 1, middle 2), whether it took that button's last press: the click's release, frames later, is
-/// the interface's too, not the world's (#253: the first alone is set in the frame of the press, and a release over the
-/// world after a press the interface took still picked and acted there).
+/// Whether the game's own interface (gui.rs, the `gui` feature) took this frame's click, so it is not the world's too;
+/// and, by button (left 0, right 1, middle 2), whether it took that button's last press: the click's release, frames
+/// later, is the interface's too, not the world's (#253: the first alone is set in the frame of the press, and a
+/// release over the world after a press the interface took still picked and acted there).
 #[derive(Resource, Default)]
 pub struct GuiTaken(pub bool, pub [bool; 3]);
 
@@ -60,12 +61,12 @@ impl GuiTaken {
 pub struct PointerOverGui {
     pub over: bool,
     pub targeted_player: Option<u32>,
-    /// The interface's default cursor (`GUISystem` +0x104, "standard" from its constructor 0x00524379, set each frame by
-    /// `ScaleformManager::Update` 0x00516760; cursor.rs `interface_default`), which `GUISystem::SetCursor` 0x00523960 passes
-    /// for the empty name as it is.
+    /// The interface's default cursor (`GUISystem` +0x104, "standard" from its constructor 0x00524379, set each frame
+    /// by `ScaleformManager::Update` 0x00516760; cursor.rs `interface_default`), which `GUISystem::SetCursor`
+    /// 0x00523960 passes for the empty name as it is.
     pub cursor: String,
-    /// The cursors the movies asked for with `SetCursorMessage` since the last frame, in order (`GUISystem::SetCursor` 0x00523960,
-    /// reached by the message's handler 0x00523940); an empty name is the interface's own.
+    /// The cursors the movies asked for with `SetCursorMessage` since the last frame, in order (`GUISystem::SetCursor`
+    /// 0x00523960, reached by the message's handler 0x00523940); an empty name is the interface's own.
     pub asked: Vec<String>,
 }
 
@@ -209,8 +210,8 @@ pub struct QuickSlot {
     pub item: u32,
 }
 
-/// The controlled creature's quickbar: the slots of its current bar (the script world's quick bars, SetQuickslot's and the
-/// save's), in slot order. Nobody controlled, or a creature without the party's data: none.
+/// The controlled creature's quickbar: the slots of its current bar (the script world's quick bars, SetQuickslot's and
+/// the save's), in slot order. Nobody controlled, or a creature without the party's data: none.
 pub fn quickbar(
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
@@ -247,9 +248,10 @@ pub fn quickbar(
 }
 
 /// `CenterOnMainPartyMemberMessage` (`GameModeExplore` 0x0070C0E0): the explore camera controller's slot 0x20, which
-/// `CenterOnObjectUnderCursorMessage` (0x0070C100) and `CenterOnObjectMessage` (0x0070C140, [`center_on_object`]) call as
-/// well after their `CCParty::Select(id, 0)`: `SnapToTarget` (0x0076FCE0), the focus on the controlled creature at once.
-/// Slot 0x20 is `SnapToTarget`: the controller's vtable is 0x00B1D954 (stored at 0x0076F8CC), and its entry 0x00B1D974 is 0x0076FCE0.
+/// `CenterOnObjectUnderCursorMessage` (0x0070C100) and `CenterOnObjectMessage` (0x0070C140, [`center_on_object`]) call
+/// as well after their `CCParty::Select(id, 0)`: `SnapToTarget` (0x0076FCE0), the focus on the controlled creature at
+/// once. Slot 0x20 is `SnapToTarget`: the controller's vtable is 0x00B1D954 (stored at 0x0076F8CC), and its entry
+/// 0x00B1D974 is 0x0076FCE0.
 fn center_on_party(
     mut keys: MessageReader<crate::input::KeyMessage>,
     mut targets: MessageWriter<crate::camera::CameraTarget>,
@@ -261,9 +263,9 @@ fn center_on_party(
     }
 }
 
-/// `CenterOnObjectMessage` (0x0070C140): the object selected alone (`CCParty::Select(id, 0)`), then the camera snapped to the
-/// controlled creature (slot 0x20). `CenterOnObjectUnderCursorMessage` (0x0070C100, the select button's double click,
-/// input/clicks.rs) is the same with the hovered object's id. The snap is answered for the caller to send.
+/// `CenterOnObjectMessage` (0x0070C140): the object selected alone (`CCParty::Select(id, 0)`), then the camera snapped
+/// to the controlled creature (slot 0x20). `CenterOnObjectUnderCursorMessage` (0x0070C100, the select button's double
+/// click, input/clicks.rs) is the same with the hovered object's id. The snap is answered for the caller to send.
 #[must_use]
 pub fn center_on_object(world: &mut paragon_core::world::World, id: u32) -> crate::camera::CameraTarget {
     paragon_core::game::party::selection::select(

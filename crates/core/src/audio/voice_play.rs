@@ -2,10 +2,11 @@
 
 use crate::math::Vec3;
 
-// --- A line's voice (AnimBase::PlayVO 0x00A5DA60) -------------------------------------------------------------------------
+// --- A line's voice (AnimBase::PlayVO 0x00A5DA60)
+// -------------------------------------------------------------------------
 
-/// The metres above a speaker's position that its voice's emitter sits (`PlayVO` 0x00A5DA60 places it at the object's position
-/// plus (0, 0, 1.8), the double at 0x00AFEBA0, again whenever the position changes: 0x00A5CD50, 0x00A5CDF0).
+/// The metres above a speaker's position that its voice's emitter sits (`PlayVO` 0x00A5DA60 places it at the object's
+/// position plus (0, 0, 1.8), the double at 0x00AFEBA0, again whenever the position changes: 0x00A5CD50, 0x00A5CDF0).
 pub const VOICE_EMITTER_HEIGHT: f32 = 1.8;
 
 /// The voice event of a clip, `<bank>/VO/<line>` for the clip `<bank>/<line>.wav`.
@@ -19,10 +20,11 @@ pub fn emitter_at(position: Vec3) -> Vec3 {
     Vec3::new(position.x, position.y, position.z + VOICE_EMITTER_HEIGHT)
 }
 
-/// Where `AnimBase::PlayVoice` (0x00A5DA60) puts a model's voice's emitter as it is made: a model whose voice-at-listener
-/// byte (+0x1A8, tested at 0x00A5DBD7) is set has it at the listener's position (`SoundManager::GetListenerPosition`
-/// 0x005B5E70, CALL at 0x00A5DBEC), any other at its own position plus (0, 0, 1.8) ([`emitter_at`]). The byte is set on a
-/// paperdoll's paper creature alone ([`crate::game_modes::chargen::gui_paperdoll::paper_creature_voice_at_listener`]).
+/// Where `AnimBase::PlayVoice` (0x00A5DA60) puts a model's voice's emitter as it is made: a model whose
+/// voice-at-listener byte (+0x1A8, tested at 0x00A5DBD7) is set has it at the listener's position
+/// (`SoundManager::GetListenerPosition` 0x005B5E70, CALL at 0x00A5DBEC), any other at its own position plus (0, 0, 1.8)
+/// ([`emitter_at`]). The byte is set on a paperdoll's paper creature alone
+/// ([`crate::game_modes::chargen::gui_paperdoll::paper_creature_voice_at_listener`]).
 pub fn play_voice_emitter(position: Vec3, voice_at_listener: bool, listener: Vec3) -> Vec3 {
     if voice_at_listener {
         listener
@@ -41,12 +43,13 @@ pub struct PlayVoice {
     pub start: bool,
 }
 
-/// `AnimBase::PlayVoice` (0x00A5DA60): `keep_previous` the caller's argument, `previous_playing` whether the model's voice
-/// event plays (`IsPlaying(1)` 0x005B6560, asked only where keeping), `resolves` whether the new event resolves
+/// `AnimBase::PlayVoice` (0x00A5DA60): `keep_previous` the caller's argument, `previous_playing` whether the model's
+/// voice event plays (`IsPlaying(1)` 0x005B6560, asked only where keeping), `resolves` whether the new event resolves
 /// (`SoundEventInstance::Resolve` 0x005BA530). Keeping, a voice that plays refuses the new one with nothing stopped
-/// (0x00A5DAC5); otherwise the old voice and the event's instances are stopped only once the new event resolved (0x00A5DB4B..
-/// 0x00A5DB64). Not keeping, they are stopped before the resolve (0x00A5DACC..0x00A5DADD), whether or not it then resolves.
-/// An empty event name is not asked whether the old voice plays (0x00A5DAAB), and never resolves: the same answer.
+/// (0x00A5DAC5); otherwise the old voice and the event's instances are stopped only once the new event resolved
+/// (0x00A5DB4B.. 0x00A5DB64). Not keeping, they are stopped before the resolve (0x00A5DACC..0x00A5DADD), whether or not
+/// it then resolves. An empty event name is not asked whether the old voice plays (0x00A5DAAB), and never resolves: the
+/// same answer.
 ///
 /// The reverb preset the caller gives (non-null, 0x00A5DB75) is the new instance's (`SetReverbPresetName` 0x005B69A0 at
 /// 0x00A5DB7A); with none it keeps the empty one it was made with, so the host hands the name, empty for none.
@@ -74,15 +77,15 @@ pub fn play_voice(keep_previous: bool, previous_playing: bool, resolves: bool) -
 /// Who starts a voice `AnimBase::PlayVoice` (0x00A5DA60) made: its face, or the call itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VoiceStart {
-    /// The face plays and `PlayVoice` answers true without starting the voice (0x00A5DCDA). With `voice` the face was handed
-    /// the voice event and starts it as it begins; without, it was handed none (faceSync clear, 0x00A5DCC0).
+    /// The face plays and `PlayVoice` answers true without starting the voice (0x00A5DCDA). With `voice` the face was
+    /// handed the voice event and starts it as it begins; without, it was handed none (faceSync clear, 0x00A5DCC0).
     Face { voice: bool },
     /// No face plays: the voice is started at once (`Start(0, false)` 0x00A5DCFB), its answer `PlayVoice`'s.
     Now,
 }
 
-/// `AnimBase::PlayVoice` (0x00A5DA60)'s end: `face_played` whether the model's face player took the line's face (its model,
-/// player, the manager's animation and `AddModelByName`, 0x00A5DC77..0x00A5DCD8), `face_sync` the caller's.
+/// `AnimBase::PlayVoice` (0x00A5DA60)'s end: `face_played` whether the model's face player took the line's face (its
+/// model, player, the manager's animation and `AddModelByName`, 0x00A5DC77..0x00A5DCD8), `face_sync` the caller's.
 pub fn play_voice_start(face_played: bool, face_sync: bool) -> VoiceStart {
     if face_played {
         VoiceStart::Face { voice: face_sync }
@@ -91,9 +94,9 @@ pub fn play_voice_start(face_played: bool, face_sync: bool) -> VoiceStart {
     }
 }
 
-/// Whether a voice's emitter follows its model as it moves: `AnimBase`'s position setters store the new position plus 1.8
-/// in the emitter only where the voice-at-listener byte (+0x1A8) is clear (0x00A5CD85 in 0x00A5CD50, the same test in
-/// 0x00A5CDF0).
+/// Whether a voice's emitter follows its model as it moves: `AnimBase`'s position setters store the new position plus
+/// 1.8 in the emitter only where the voice-at-listener byte (+0x1A8) is clear (0x00A5CD85 in 0x00A5CD50, the same test
+/// in 0x00A5CDF0).
 pub fn voice_follows_model(voice_at_listener: bool) -> bool {
     !voice_at_listener
 }
@@ -107,14 +110,14 @@ mod voice_tests {
     /// resolving):
     /// - 0x00A5DAC5: keeping, a voice that still plays refuses the new line; nothing is stopped, whether or not it
     ///   resolves;
-    /// - 0x00A5DB4B..0x00A5DB6F: keeping, with the old voice silent, a resolved event stops the old voice and the event's
-    ///   instances, then becomes the voice;
+    /// - 0x00A5DB4B..0x00A5DB6F: keeping, with the old voice silent, a resolved event stops the old voice and the
+    ///   event's instances, then becomes the voice;
     /// - 0x00A5DB1E: keeping, an event that does not resolve stops nothing and starts nothing;
-    /// - 0x00A5DACC..0x00A5DADD: not keeping, the stops come before the resolve, so they are made whether it resolves or
-    ///   not, and whether the old voice plays (IsPlaying is not asked).
+    /// - 0x00A5DACC..0x00A5DADD: not keeping, the stops come before the resolve, so they are made whether it resolves
+    ///   or not, and whether the old voice plays (IsPlaying is not asked).
     ///
-    /// ForScript_StopSound 0x005BA100 of the event's name: another instance of the same event never refuses the line, it
-    /// is stopped (every instance whose name is the one asked, case and all), and other events are left.
+    /// ForScript_StopSound 0x005BA100 of the event's name: another instance of the same event never refuses the line,
+    /// it is stopped (every instance whose name is the one asked, case and all), and other events are left.
     #[test]
     fn play_voice_0x00a5da60_refuses_stops_or_starts_the_line() {
         for (keep, playing, resolves, stop_previous, start) in [
@@ -136,8 +139,8 @@ mod voice_tests {
     }
 
     /// 0x00A5DBD7..0x00A5DC20: a model with the voice-at-listener byte (+0x1A8) set has its voice's emitter at the
-    /// listener's position (GetListenerPosition 0x005B5E70 at 0x00A5DBEC), not at its own; else at its own position plus
-    /// (0, 0, 1.8), the double at 0x00AFEBA0, whatever the listener's. PlayVO 0x00A5DC05: in the game's z.
+    /// listener's position (GetListenerPosition 0x005B5E70 at 0x00A5DBEC), not at its own; else at its own position
+    /// plus (0, 0, 1.8), the double at 0x00AFEBA0, whatever the listener's. PlayVO 0x00A5DC05: in the game's z.
     #[test]
     fn play_voice_0x00a5da60_places_the_emitter_at_the_listener_or_above_the_model() {
         let (model, listener) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(7.0, 8.0, 9.0));
@@ -147,8 +150,9 @@ mod voice_tests {
         assert_eq!(emitter_at(model), Vec3::new(1.0, 2.0, 4.8));
     }
 
-    // 0x00A5DCB2..0x00A5DCDA: a face played answers true without starting the voice; with faceSync it is handed the voice,
-    // without it none. 0x00A5DCF1/0x00A5DCFB: no face played, the voice is started at once, whatever faceSync says.
+    // 0x00A5DCB2..0x00A5DCDA: a face played answers true without starting the voice; with faceSync it is handed the
+    // voice, without it none. 0x00A5DCF1/0x00A5DCFB: no face played, the voice is started at once, whatever faceSync
+    // says.
     #[test]
     fn play_voice_0x00a5da60_a_played_face_takes_the_voice_with_face_sync() {
         assert_eq!(play_voice_start(true, true), VoiceStart::Face { voice: true });

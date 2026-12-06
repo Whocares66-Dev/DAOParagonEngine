@@ -1,12 +1,12 @@
 //! The camera's frame: `update_camera`, the one system that runs the rig. In the explore and combat modes it hands
 //! `paragon_core::camera::update` the frame's input, the followed creature, the party and the scene's answers
-//! (`GameModeExplore::UpdateCamera` 0x0070B6C0: the controller's update, then the rig's); in every other mode it updates
-//! the rig alone (`GameMode::UpdateCamera` 0x006942C0), after that mode's own system has placed it.
+//! (`GameModeExplore::UpdateCamera` 0x0070B6C0: the controller's update, then the rig's); in every other mode it
+//! updates the rig alone (`GameMode::UpdateCamera` 0x006942C0), after that mode's own system has placed it.
 //!
-//! The controls, the game's defaults: the wheel a tenth of the zoom a notch; the right mouse held orbits (and tilts close
-//! in), each through the rig's lag, 0.006 radians a mickey; A and D turn the camera, ramping to 3 radians a second; the
-//! arrows pan the tactical view at 20 m/s. The keys are the player's bindings, read as numbered inputs through the gate
-//! (input.rs).
+//! The controls, the game's defaults: the wheel a tenth of the zoom a notch; the right mouse held orbits (and tilts
+//! close in), each through the rig's lag, 0.006 radians a mickey; A and D turn the camera, ramping to 3 radians a
+//! second; the arrows pan the tactical view at 20 m/s. The keys are the player's bindings, read as numbered inputs
+//! through the gate (input.rs).
 
 use super::orbit::hold_cursor;
 use super::tactical::ground_under;
@@ -77,8 +77,8 @@ pub(super) fn take_script_zoom(mut interface: ResMut<paragon_core::gui::Interfac
 }
 
 /// What the camera's frame reads of the rules' world besides the objects by their ids: the active party in order, each
-/// with whether it is selected (`CollectActivePartyMembers` 0x00770E80), and the places of the active hostile targets the
-/// party's members attack, which the tactical view alone takes (`TacticalStep` 0x00771060 returns before them
+/// with whether it is selected (`CollectActivePartyMembers` 0x00770E80), and the places of the active hostile targets
+/// the party's members attack, which the tactical view alone takes (`TacticalStep` 0x00771060 returns before them
 /// otherwise).
 pub(super) struct CameraRules {
     collected: Vec<(u32, bool)>,
@@ -104,12 +104,13 @@ pub(super) fn camera_rules(In(zoom): In<Option<f32>>, world: &World) -> (Option<
 }
 
 /// The camera's frame (see the module). The numbered inputs, through the gate (input.rs): `MoveCameraLeft`/`Right` (26,
-/// 27), `ControlCamera<Up|Down|Left|Right>` (19 to 22), `ControlCameraZoomIn`/`Out` held (23, 24), `ControlCameraIncreasePitch`
-/// and `DecreasePitch` (9, 10); the wheel's `CameraZoomInMessage` and `CameraZoomOutMessage`, which the explore mode's
-/// handlers alone take (0x0070BD70, 0x0070BD90): in another mode the notches are dropped.
+/// 27), `ControlCamera<Up|Down|Left|Right>` (19 to 22), `ControlCameraZoomIn`/`Out` held (23, 24),
+/// `ControlCameraIncreasePitch` and `DecreasePitch` (9, 10); the wheel's `CameraZoomInMessage` and
+/// `CameraZoomOutMessage`, which the explore mode's handlers alone take (0x0070BD70, 0x0070BD90): in another mode the
+/// notches are dropped.
 ///
-/// The last of three piped steps: the script's zoom taken from the world's state ([`take_script_zoom`]), the party read from
-/// the rules' world ([`camera_rules`]), then this, which reads the objects by their ids ([`rules::Rules`]).
+/// The last of three piped steps: the script's zoom taken from the world's state ([`take_script_zoom`]), the party read
+/// from the rules' world ([`camera_rules`]), then this, which reads the objects by their ids ([`rules::Rules`]).
 pub(super) fn update_camera(
     In((script_zoom, read)): In<(Option<f32>, CameraRules)>,
     time: Res<Time<crate::frame::Frame>>,
@@ -141,8 +142,8 @@ pub(super) fn update_camera(
             _ => waiting.push(message),
         }
     }
-    // F between the game's camera and the free one is the level viewer's: a debug switch, so a name typed in a field does not
-    // take it.
+    // F between the game's camera and the free one is the level viewer's: a debug switch, so a name typed in a field
+    // does not take it.
     if debug_camera() && input.keys.just_pressed(KeyCode::KeyF) {
         let on = !game.is_on();
         game.set_on(on);
@@ -162,8 +163,8 @@ pub(super) fn update_camera(
     let world = &world;
     let explore = controller.mode().is_explore_or_combat();
     // The orbit: the look button held and latched (controls.rs); the window's cursor is hidden and held only for it
-    // (`ReadInput` calls PlatformWin32's slot 13 in the look button's branch alone, 0x007EDFFB). The camera's mouse inputs
-    // are allowed by the explore and combat modes' groups alone (CameraControlMode 14 and CameraPanMode 16).
+    // (`ReadInput` calls PlatformWin32's slot 13 in the look button's branch alone, 0x007EDFFB). The camera's mouse
+    // inputs are allowed by the explore and combat modes' groups alone (CameraControlMode 14 and CameraPanMode 16).
     let look = explore && input.mouse.pressed(input.buttons.act);
     let held = input.orbit.latched && look && game.is_on();
     hold_cursor(&mut game, held, platform.0, &mut cursor);
@@ -357,11 +358,12 @@ fn tell_roof(roofs: &mut MessageWriter<RoofTest>, told: &Told) {
 }
 
 /// `GameModeController::SwitchMode` (0x00641D30) on the rig, before the frame's camera work: the rig's behaviours are
-/// cleared ahead of the new mode's enter (`ClearBehaviours` 0x006C4410 at 0x00641E7E), and the enter of explore or combat
-/// retargets the camera (`GameModeExplore::RetargetCamera` 0x0070BDF0): `SetTarget` of the controlled creature is the
-/// follow's messages, and `SyncZoomToScene` (0x0076FD70) puts the rig's zoom, which the clear zeroed, on the setting.
-/// Made for each switch into a mode published since the last frame's camera work (`GameMode::has_enter`, crate::modes),
-/// the game's start among them (`GameModeController::Initialize` 0x00641870 clears the rig), under the mode published.
+/// cleared ahead of the new mode's enter (`ClearBehaviours` 0x006C4410 at 0x00641E7E), and the enter of explore or
+/// combat retargets the camera (`GameModeExplore::RetargetCamera` 0x0070BDF0): `SetTarget` of the controlled creature
+/// is the follow's messages, and `SyncZoomToScene` (0x0076FD70) puts the rig's zoom, which the clear zeroed, on the
+/// setting. Made for each switch into a mode published since the last frame's camera work (`GameMode::has_enter`,
+/// crate::modes), the game's start among them (`GameModeController::Initialize` 0x00641870 clears the rig), under the
+/// mode published.
 pub(super) fn switch_mode(
     mut switches: MessageReader<StateTransitionEvent<paragon_core::gui::GameMode>>,
     mode: Res<State<paragon_core::gui::GameMode>>,
@@ -392,9 +394,10 @@ pub(super) fn switch_mode(
     }
 }
 
-/// `OnZoomChanged`'s tutorial event (0x007EE680, past its clamp: 0x007EE6F8..0x007EE733): `TutorialControl::SendEvent(0x429, 0)` on
-/// the module's control, which a training step waiting for it (the Fade's first, `genev_tutorial` session 1) takes as its end.
-/// Exclusive: the event is sent through the scripts over the whole world (core's `send_training_event`).
+/// `OnZoomChanged`'s tutorial event (0x007EE680, past its clamp: 0x007EE6F8..0x007EE733):
+/// `TutorialControl::SendEvent(0x429, 0)` on the module's control, which a training step waiting for it (the Fade's
+/// first, `genev_tutorial` session 1) takes as its end. Exclusive: the event is sent through the scripts over the whole
+/// world (core's `send_training_event`).
 pub(super) fn on_zoom_changed(
     world: &mut World,
     zoomed: &mut bevy::ecs::system::SystemState<MessageReader<'static, 'static, CameraZoomedIn>>,
@@ -424,8 +427,9 @@ mod tests {
     /// Fixture: the frame's length on the frame's clock.
     const FRAME: Duration = Duration::from_millis(50);
 
-    /// The camera's frame in the explore mode with nothing pressed and no creature followed, and the world's clock paused:
-    /// what the game's pause leaves (`FrameUpdate` 0x005D7560 jumps over `WorldTimer::Advance` alone, 0x005D757E).
+    /// The camera's frame in the explore mode with nothing pressed and no creature followed, and the world's clock
+    /// paused: what the game's pause leaves (`FrameUpdate` 0x005D7560 jumps over `WorldTimer::Advance` alone,
+    /// 0x005D757E).
     fn paused_app() -> App {
         let mut app = App::new();
         let mut world = paragon_core::world::World::default();
@@ -474,11 +478,11 @@ mod tests {
     }
 
     /// The contract's property 11: the camera's clock is the frame's, not the world's. `CClientExoApp::FrameUpdate`
-    /// (0x005D7560) reads the frame clock's step (`EclipseGame` +0xB4, its slot 2, at 0x005D759B) whether or not the game
-    /// is paused, and hands it to `GameModeController::Update` (0x00641F90), whose mode runs the controller and the rig
-    /// with it (`GameModeExplore::UpdateCamera` 0x0070B6C0; the rig's update ends with the shake's step, 0x006C4E90). So in
-    /// a pause the zoom still eases toward the setting and a shake still runs out, by the frame's seconds. Exact: that
-    /// they move at all under the pause; to a tolerance: by how much.
+    /// (0x005D7560) reads the frame clock's step (`EclipseGame` +0xB4, its slot 2, at 0x005D759B) whether or not the
+    /// game is paused, and hands it to `GameModeController::Update` (0x00641F90), whose mode runs the controller and
+    /// the rig with it (`GameModeExplore::UpdateCamera` 0x0070B6C0; the rig's update ends with the shake's step,
+    /// 0x006C4E90). So in a pause the zoom still eases toward the setting and a shake still runs out, by the frame's
+    /// seconds. Exact: that they move at all under the pause; to a tolerance: by how much.
     #[test]
     fn frame_update_0x005d7560_the_zoom_and_the_shake_run_by_the_frames_clock_while_the_game_is_paused() {
         let start = Instant::now();
@@ -578,9 +582,9 @@ mod tests {
         );
     }
 
-    /// When a switch into a mode is published, the camera shall clear the rig's behaviours in that frame, a forced re-entry
-    /// of the mode and the game's start included; a frame with no switch, or a switch to no mode, shall never clear them.
-    /// [SwitchMode 0x00641D30: ClearBehaviours 0x006C4410 at 0x00641E7E, past the null test at 0x00641E50;
+    /// When a switch into a mode is published, the camera shall clear the rig's behaviours in that frame, a forced
+    /// re-entry of the mode and the game's start included; a frame with no switch, or a switch to no mode, shall never
+    /// clear them. [SwitchMode 0x00641D30: ClearBehaviours 0x006C4410 at 0x00641E7E, past the null test at 0x00641E50;
     /// GameModeController::Initialize 0x00641870]
     #[test]
     fn a_switch_into_a_mode_clears_the_rigs_behaviours_in_its_frame() {

@@ -1,16 +1,16 @@
-//! A creature's clip set's rules (issue #392; creature/clipset.rs is the Bevy side): the exe's `WeightTween` of a node and how
-//! the weights of the clips played together under the main one, and of the override clips over them, come to Bevy's blend,
-//! which weighs by a ratio as the exe's does.
+//! A creature's clip set's rules (issue #392; creature/clipset.rs is the Bevy side): the exe's `WeightTween` of a node
+//! and how the weights of the clips played together under the main one, and of the override clips over them, come to
+//! Bevy's blend, which weighs by a ratio as the exe's does.
 
 use std::time::Duration;
 
 use crate::math::Quat;
 
-/// A node's weight and where it is going: the exe's `WeightTween` (0x008150F0 starts a node's entry at weight 0, kept in the
-/// entry; `SetLinear` 0x00815130 starts from the weight it has and goes to the target at `blend` a second, a straight line
-/// whose time is the distance over the rate; `SetImmediate` 0x00815100; `Update` 0x008151F0). The node's play does not
-/// reset it (`ModelAnimationTree::PlayNode` 0x00813D70 touches the clip's time only), so a node played again starts at the
-/// weight it was left at.
+/// A node's weight and where it is going: the exe's `WeightTween` (0x008150F0 starts a node's entry at weight 0, kept
+/// in the entry; `SetLinear` 0x00815130 starts from the weight it has and goes to the target at `blend` a second, a
+/// straight line whose time is the distance over the rate; `SetImmediate` 0x00815100; `Update` 0x008151F0). The node's
+/// play does not reset it (`ModelAnimationTree::PlayNode` 0x00813D70 touches the clip's time only), so a node played
+/// again starts at the weight it was left at.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WeightTween {
     weight: f32,
@@ -24,17 +24,17 @@ enum Shape {
     /// Mode 0: at rest.
     #[default]
     Still,
-    /// Modes 1 (`SetLinear` 0x00815130) and 2 (`SetEased` 0x00815190): from `start` to the target, the share of the way u the
-    /// `elapsed` time times `per_second` (`blend / |target - start|`, which both setters store), a straight line, or in mode
-    /// 2 (`eased`) the smoothstep `(3 - 2u) u u` of the way (`Update` 0x00815451, the 3.0 at 0x00AF0C38).
+    /// Modes 1 (`SetLinear` 0x00815130) and 2 (`SetEased` 0x00815190): from `start` to the target, the share of the way
+    /// u the `elapsed` time times `per_second` (`blend / |target - start|`, which both setters store), a straight line,
+    /// or in mode 2 (`eased`) the smoothstep `(3 - 2u) u u` of the way (`Update` 0x00815451, the 3.0 at 0x00AF0C38).
     Ramp {
         start: f32,
         elapsed: f32,
         per_second: f32,
         eased: bool,
     },
-    /// Mode 3, `SetCurve` 0x00815110: the weight follows a .tbi blend curve, a cubic Bezier of (time, weight) points, and the
-    /// incoming clip's is one minus it.
+    /// Mode 3, `SetCurve` 0x00815110: the weight follows a .tbi blend curve, a cubic Bezier of (time, weight) points,
+    /// and the incoming clip's is one minus it.
     Curve {
         points: [(f32, f32); 4],
         incoming: bool,
@@ -42,8 +42,8 @@ enum Shape {
     },
 }
 
-/// The blend code that sets a weight at once (`ModelAnimationTree::SetWeight` 0x00813740): the float -1.0 at 0x00AE2E00,
-/// loaded at 0x00813799.
+/// The blend code that sets a weight at once (`ModelAnimationTree::SetWeight` 0x00813740): the float -1.0 at
+/// 0x00AE2E00, loaded at 0x00813799.
 pub const BLEND_IMMEDIATE: f32 = -1.0;
 
 /// The 3.0 of mode 2's smoothstep, the double at 0x00AF0C38 (`Update` 0x00815451).
@@ -67,8 +67,8 @@ impl WeightTween {
     }
 
     /// `ModelAnimationTree::SetWeight` (0x00813740), on the node's entry's tween: a blend of [`BLEND_IMMEDIATE`] is
-    /// `SetImmediate` (the compare at 0x008137A3, the call at 0x008137B8); any other is `SetLinear` with the blend as it is,
-    /// a rate in units a second ([`set_linear_rate`](Self::set_linear_rate)).
+    /// `SetImmediate` (the compare at 0x008137A3, the call at 0x008137B8); any other is `SetLinear` with the blend as
+    /// it is, a rate in units a second ([`set_linear_rate`](Self::set_linear_rate)).
     pub fn set_weight(&mut self, target: f32, blend: f32) {
         if blend == BLEND_IMMEDIATE {
             self.set_immediate(target);
@@ -77,11 +77,11 @@ impl WeightTween {
         }
     }
 
-    /// `SetLinear` (0x00815130) as the exe has it: a target already reached is `SetImmediate` (the compare at 0x00815139);
-    /// else mode 1 from the weight it has, the rate of the way stored as `blend / |target - weight|` (the `FDIV` at
-    /// 0x00815184) and `Update` (0x008151F0) taking the share of the way as the elapsed time times it. So `blend` is a rate in
-    /// units a second (the fade lasts `|target - weight| / blend`), and a blend of 0 or below never moves the weight
-    /// (`Update` lerps only for a share above 0).
+    /// `SetLinear` (0x00815130) as the exe has it: a target already reached is `SetImmediate` (the compare at
+    /// 0x00815139); else mode 1 from the weight it has, the rate of the way stored as `blend / |target - weight|` (the
+    /// `FDIV` at 0x00815184) and `Update` (0x008151F0) taking the share of the way as the elapsed time times it. So
+    /// `blend` is a rate in units a second (the fade lasts `|target - weight| / blend`), and a blend of 0 or below
+    /// never moves the weight (`Update` lerps only for a share above 0).
     pub fn set_linear_rate(&mut self, target: f32, blend: f32) {
         if self.weight == target {
             self.set_immediate(target);
@@ -90,8 +90,9 @@ impl WeightTween {
         self.ramp(target, blend, false);
     }
 
-    /// Modes 1 and 2 begun from the weight it has (`SetLinear` 0x00815150..0x00815184, `SetEased` 0x008151A4..0x008151DC): the
-    /// elapsed time zeroed, the start the weight now, the target kept, and `blend / |target - weight|` the share a second.
+    /// Modes 1 and 2 begun from the weight it has (`SetLinear` 0x00815150..0x00815184, `SetEased`
+    /// 0x008151A4..0x008151DC): the elapsed time zeroed, the start the weight now, the target kept, and `blend /
+    /// |target - weight|` the share a second.
     fn ramp(&mut self, target: f32, blend: f32, eased: bool) {
         self.shape = Shape::Ramp {
             start: self.weight,
@@ -102,9 +103,9 @@ impl WeightTween {
         self.target = target;
     }
 
-    /// `SetLinear` given the time a whole unit of weight takes, as the clip set's callers hold their blends: the rate is one
-    /// over it ([`set_linear_rate`](Self::set_linear_rate)); a zero length (blend code -1.0 in the callers, which choose
-    /// `SetImmediate` over it: `ModelAnimationTree::SetWeight` 0x00813740) is immediate.
+    /// `SetLinear` given the time a whole unit of weight takes, as the clip set's callers hold their blends: the rate
+    /// is one over it ([`set_linear_rate`](Self::set_linear_rate)); a zero length (blend code -1.0 in the callers,
+    /// which choose `SetImmediate` over it: `ModelAnimationTree::SetWeight` 0x00813740) is immediate.
     pub fn set_linear(&mut self, target: f32, blend: Duration) {
         if blend.is_zero() {
             self.set_immediate(target);
@@ -113,11 +114,12 @@ impl WeightTween {
         self.set_linear_rate(target, 1.0 / blend.as_secs_f32());
     }
 
-    /// `SetEased` (0x00815190, through `ModelAnimationTree::SetWeightEased` 0x008137E0, its CALL at 0x0081384B): a target the weight
-    /// already has changes nothing (0x008151A0); else mode 2 (0x008151A4) from the weight it has, along the smoothstep `(3 - 2u) u u` (`Update` 0x00815451). The
-    /// exe stores `blend / |target - weight|` (0x008151DC) and `Update` takes u as the elapsed time times that, so `blend` is a
-    /// rate in units a second (the fade lasts `|diff| / blend`), not a length of time as `set_linear`'s is; a `blend` of 0
-    /// stores 0 and the weight never moves: there is no zero-blend shortcut here.
+    /// `SetEased` (0x00815190, through `ModelAnimationTree::SetWeightEased` 0x008137E0, its CALL at 0x0081384B): a
+    /// target the weight already has changes nothing (0x008151A0); else mode 2 (0x008151A4) from the weight it has,
+    /// along the smoothstep `(3 - 2u) u u` (`Update` 0x00815451). The exe stores `blend / |target - weight|`
+    /// (0x008151DC) and `Update` takes u as the elapsed time times that, so `blend` is a rate in units a second (the
+    /// fade lasts `|diff| / blend`), not a length of time as `set_linear`'s is; a `blend` of 0 stores 0 and the weight
+    /// never moves: there is no zero-blend shortcut here.
     pub fn set_eased(&mut self, target: f32, blend: f32) {
         if self.weight == target {
             return;
@@ -125,8 +127,8 @@ impl WeightTween {
         self.ramp(target, blend, true);
     }
 
-    /// `SetCurve` (0x00815110): the weight follows the blend curve's four (time, weight) points from now; the incoming clip's
-    /// is one minus the curve's (`SetWeightCurve` 0x00813860's fade-in byte).
+    /// `SetCurve` (0x00815110): the weight follows the blend curve's four (time, weight) points from now; the incoming
+    /// clip's is one minus the curve's (`SetWeightCurve` 0x00813860's fade-in byte).
     pub fn set_curve(&mut self, points: [(f32, f32); 4], incoming: bool) {
         self.shape = Shape::Curve {
             points,
@@ -147,8 +149,8 @@ impl WeightTween {
             } => {
                 *elapsed += dt;
                 let (start, u, eased) = (*start, *elapsed * *per_second, *eased);
-                // 0x00815435: a share of 1 or more is the target, at rest; 0x0081542A: one not above 0 leaves the weight (a
-                // NaN share goes on, its compares unordered).
+                // 0x00815435: a share of 1 or more is the target, at rest; 0x0081542A: one not above 0 leaves the
+                // weight (a NaN share goes on, its compares unordered).
                 if u >= 1.0 {
                     self.set_immediate(self.target);
                 } else if u > 0.0 || u.is_nan() {
@@ -172,8 +174,8 @@ impl WeightTween {
                 let (points, incoming, time) = (*points, *incoming, *elapsed);
                 if time > 0.0 {
                     if points[LAST_POINT].0 <= time {
-                        // 0x00815254..0x00815284: the curve's end reached, `SetImmediate` of its last weight (one minus it for the
-                        // incoming clip), which leaves the mode.
+                        // 0x00815254..0x00815284: the curve's end reached, `SetImmediate` of its last weight (one minus
+                        // it for the incoming clip), which leaves the mode.
                         self.set_immediate(if incoming {
                             1.0 - points[LAST_POINT].1
                         } else {
@@ -200,21 +202,21 @@ impl WeightTween {
     }
 }
 
-/// `AnimBase::SetWeight` (0x00A605E0) on a clip's tween: sets it to `weight` over `blend` (the tree's slot 0x48, called at
-/// 0x00A60649: `ModelAnimationTree::SetWeight` 0x00813740, here [`WeightTween::set_linear`], whose zero blend is the
-/// callers' -1.0, `SetImmediate`). Whether the sounds the clip's events kept are let go (`ReleaseClipAttachments` 0x00A603C0,
-/// called at 0x00A60675): only where the weight read back after the set (slot 0x54, 0x00A60658) is not 0 (the jump at
-/// 0x00A60665) and the weight asked is 0 (the compare at 0x00A60667, the jump at 0x00A60670). So a clip already out of
-/// weight keeps its sounds, and so does one set to 0 at once, whose weight reads back 0.
+/// `AnimBase::SetWeight` (0x00A605E0) on a clip's tween: sets it to `weight` over `blend` (the tree's slot 0x48, called
+/// at 0x00A60649: `ModelAnimationTree::SetWeight` 0x00813740, here [`WeightTween::set_linear`], whose zero blend is the
+/// callers' -1.0, `SetImmediate`). Whether the sounds the clip's events kept are let go (`ReleaseClipAttachments`
+/// 0x00A603C0, called at 0x00A60675): only where the weight read back after the set (slot 0x54, 0x00A60658) is not 0
+/// (the jump at 0x00A60665) and the weight asked is 0 (the compare at 0x00A60667, the jump at 0x00A60670). So a clip
+/// already out of weight keeps its sounds, and so does one set to 0 at once, whose weight reads back 0.
 pub fn set_weight(tween: &mut WeightTween, weight: f32, blend: Duration) -> bool {
     tween.set_linear(weight, blend);
     tween.weight() != 0.0 && weight == 0.0
 }
 
-/// `Animation::ModelAnimationTree::SetWeightCurve` (0x00813860): `entry` is the tween of the node's entry that `FindNode`
-/// (slot 0x70, 0x00813720) found, or none where the tree has no such node (-1, the JZ at 0x00813877), and then nothing is
-/// set and the answer is false. Otherwise the tween takes the curve from now (`SetCurve` 0x00815110, the CALL at
-/// 0x008138C3, [`WeightTween::set_curve`]), one minus its weight where `fade_in`, and the answer is true.
+/// `Animation::ModelAnimationTree::SetWeightCurve` (0x00813860): `entry` is the tween of the node's entry that
+/// `FindNode` (slot 0x70, 0x00813720) found, or none where the tree has no such node (-1, the JZ at 0x00813877), and
+/// then nothing is set and the answer is false. Otherwise the tween takes the curve from now (`SetCurve` 0x00815110,
+/// the CALL at 0x008138C3, [`WeightTween::set_curve`]), one minus its weight where `fade_in`, and the answer is true.
 ///
 /// Not ported, for shipped play reaches none of them: an index past the tree's entries, which sets the array's default
 /// entry instead (0x008138B2, 0x00C31A1C; the tree builds one entry per node), and a null entry (0x008138A2).
@@ -224,11 +226,11 @@ pub fn set_weight_curve(entry: Option<&mut WeightTween>, points: [(f32, f32); 4]
     true
 }
 
-/// `Animation::ModelAnimationTree::SetWeightEased` (0x008137E0): `entry` is the tween of the node's entry that `FindNode`
-/// (slot 0x70, 0x00813720, called at 0x008137F0) found, or none where the tree has no such node (-1, the JZ at 0x008137F7),
-/// and then nothing is set and the answer is false. Otherwise the tween eases to `target` at `blend` units a second
-/// (`SetEased` 0x00815190, the CALL at 0x0081384B, [`WeightTween::set_eased`]) and the answer is true, even where the
-/// weight is already the target and the set changes nothing.
+/// `Animation::ModelAnimationTree::SetWeightEased` (0x008137E0): `entry` is the tween of the node's entry that
+/// `FindNode` (slot 0x70, 0x00813720, called at 0x008137F0) found, or none where the tree has no such node (-1, the JZ
+/// at 0x008137F7), and then nothing is set and the answer is false. Otherwise the tween eases to `target` at `blend`
+/// units a second (`SetEased` 0x00815190, the CALL at 0x0081384B, [`WeightTween::set_eased`]) and the answer is true,
+/// even where the weight is already the target and the set changes nothing.
 ///
 /// Not ported, for shipped play reaches none of them: an index past the tree's entries, which sets the array's default
 /// entry instead (0x00813832, 0x00C31A1C; the tree builds one entry per node), and a null entry (0x00813822).
@@ -241,14 +243,16 @@ pub fn set_weight_eased(entry: Option<&mut WeightTween>, target: f32, blend: f32
 /// The seconds a frame's step must exceed for `Update`'s curve search to run at all: the float at 0x00C12420
 /// (`Animation::WeightTween::Update::s_curveSearchThreshold`, bytes 89 88 08 3D, 1/30).
 pub const CURVE_SEARCH_THRESHOLD: f32 = f32::from_bits(0x3D08_8889);
-/// The index of a blend curve's last point (the +0x18 and +0x1C of its record, 0x00815242 and 0x00815259: four (time, weight) pairs).
+/// The index of a blend curve's last point (the +0x18 and +0x1C of its record, 0x00815242 and 0x00815259: four (time,
+/// weight) pairs).
 const LAST_POINT: usize = 3;
 
-/// A blend curve's weight at `time` seconds, before its last point (`Update` 0x008151F0, mode 3, the search from 0x0081528D):
-/// the Bezier's y at the parameter `s` its false-position search finds for the Bezier's x being the time. The bracket starts at
-/// s = 0 (the node's +0xC, which `SetCurve` zeroes and nothing writes again) with the x `time - dt` and at s = 1 with
-/// the last point's x. The loop's first test (0x008152C8) is on the frame's own step `dt`, then on the miss `time - x(s)`: a frame
-/// of no more than [`CURVE_SEARCH_THRESHOLD`] does not search and gives the weight at s = 0, as the exe does.
+/// A blend curve's weight at `time` seconds, before its last point (`Update` 0x008151F0, mode 3, the search from
+/// 0x0081528D): the Bezier's y at the parameter `s` its false-position search finds for the Bezier's x being the time.
+/// The bracket starts at s = 0 (the node's +0xC, which `SetCurve` zeroes and nothing writes again) with the x `time -
+/// dt` and at s = 1 with the last point's x. The loop's first test (0x008152C8) is on the frame's own step `dt`, then
+/// on the miss `time - x(s)`: a frame of no more than [`CURVE_SEARCH_THRESHOLD`] does not search and gives the weight
+/// at s = 0, as the exe does.
 fn curve_weight(p: &[(f32, f32); 4], time: f32, dt: f32) -> f32 {
     let bezier = |s: f32, k: fn((f32, f32)) -> f32| {
         let m = 1.0 - s;
@@ -274,8 +278,8 @@ fn curve_weight(p: &[(f32, f32); 4], time: f32, dt: f32) -> f32 {
     bezier(s, |q| q.1)
 }
 
-/// The least weight a clip is given in Bevy's blend, which weighs by a ratio: a first clip fading in from the 0 of its entry
-/// is the whole of the blend, as the exe's is (a lone node's weight divides out of its own total).
+/// The least weight a clip is given in Bevy's blend, which weighs by a ratio: a first clip fading in from the 0 of its
+/// entry is the whole of the blend, as the exe's is (a lone node's weight divides out of its own total).
 pub const MIN_WEIGHT: f32 = 1e-5;
 
 /// The weight the body plays a normal clip at while its entry's own weight is not above 0: far under [`MIN_WEIGHT`] and
@@ -304,9 +308,9 @@ pub fn marks_raised(played: f32) -> bool {
     played > SILENT_WEIGHT
 }
 
-/// The weight of a clip played with the main one: its `share` against the main clip's (`main_share`, where the main clip is
-/// among the shares) to total what the main clip's tween (`main_weight`) has. With the main clip not among them, the share
-/// is the weight.
+/// The weight of a clip played with the main one: its `share` against the main clip's (`main_share`, where the main
+/// clip is among the shares) to total what the main clip's tween (`main_weight`) has. With the main clip not among
+/// them, the share is the weight.
 pub fn share_weight(share: f32, main_share: Option<f32>, main_weight: f32) -> f32 {
     match main_share {
         Some(ms) => ((share / ms.max(1e-4)).min(1e4) * main_weight).max(MIN_WEIGHT),
@@ -314,17 +318,17 @@ pub fn share_weight(share: f32, main_share: Option<f32>, main_weight: f32) -> f3
     }
 }
 
-/// The weight of an override clip asked at `weight` of the whole, against what the base clips `total`: the ratio that makes
-/// it that share of the blend.
+/// The weight of an override clip asked at `weight` of the whole, against what the base clips `total`: the ratio that
+/// makes it that share of the blend.
 pub fn override_weight(weight: f32, total: f32) -> f32 {
     let w = weight.clamp(0.0, 0.9999);
     w / (1.0 - w) * total.max(MIN_WEIGHT)
 }
 
-/// Which of the sampler's three lists a clip's entry goes to, by the clip's own flags (`ModelAnimationTree::CollectActiveClips`
-/// 0x008149D0, the lists `GraphicsStructures::Object` slot 49 0x0054D4B0 clears: normal +0x208, override +0x218, additive
-/// +0x228). The flags are the clip's, not its row's (`AnimationManager::IsAdditive` 0x0080FEC0 and `IsOverride` 0x0080FFA0
-/// read the same bytes).
+/// Which of the sampler's three lists a clip's entry goes to, by the clip's own flags
+/// (`ModelAnimationTree::CollectActiveClips` 0x008149D0, the lists `GraphicsStructures::Object` slot 49 0x0054D4B0
+/// clears: normal +0x208, override +0x218, additive +0x228). The flags are the clip's, not its row's
+/// (`AnimationManager::IsAdditive` 0x0080FEC0 and `IsOverride` 0x0080FFA0 read the same bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sampling {
     /// Neither flag: the normal tree, its weights a ratio (divided by their sum, 0x0054D6C1..0x0054D70E).
@@ -332,7 +336,8 @@ pub enum Sampling {
     Normal,
     /// AnimationIsOverride (4012, ModelAnimation +0x2C, tested at 0x00814B84): the override list.
     Override,
-    /// AnimationIsAdditive (4011, ModelAnimation +0x2D, tested first, at 0x00814B00): the additive list, whatever +0x2C says.
+    /// AnimationIsAdditive (4011, ModelAnimation +0x2D, tested first, at 0x00814B00): the additive list, whatever +0x2C
+    /// says.
     Additive,
 }
 
@@ -350,13 +355,14 @@ impl Sampling {
     }
 
     /// The weight a clip of this list is played at for the exe's entry weight `weight` (the entry's +0xC, its tween's
-    /// weight unscaled, 0x008149D0), where the override clips are blended as a running mean after the normal layer, which
-    /// comes in at [`NORMAL_LAYER_WEIGHT`] (the app's `creature::anim::Layers`): the running mean gives an override clip
-    /// played at `w'` the share `w' / (1 + w')`, so the exe's `slerp(normal, override, w)` (the sampler 0x00545020, its step
-    /// 0x00811130) wants `w' = w / (1 - w)`, and a weight of 1 or more the override alone ([`override_weight`]). The other
-    /// lists take the weight as it is. A clip of no weight is in no list: `CollectActiveClips` adds an additive or override
-    /// entry only for a weight above 0 (the compares at 0x00814B15 and 0x00814B99), and a normal one only while its
-    /// weight is above 0 (0x00814C43), so a weight of 0 or less is played at 0, and adds nothing to Bevy's blend.
+    /// weight unscaled, 0x008149D0), where the override clips are blended as a running mean after the normal layer,
+    /// which comes in at [`NORMAL_LAYER_WEIGHT`] (the app's `creature::anim::Layers`): the running mean gives an
+    /// override clip played at `w'` the share `w' / (1 + w')`, so the exe's `slerp(normal, override, w)` (the sampler
+    /// 0x00545020, its step 0x00811130) wants `w' = w / (1 - w)`, and a weight of 1 or more the override alone
+    /// ([`override_weight`]). The other lists take the weight as it is. A clip of no weight is in no list:
+    /// `CollectActiveClips` adds an additive or override entry only for a weight above 0 (the compares at 0x00814B15
+    /// and 0x00814B99), and a normal one only while its weight is above 0 (0x00814C43), so a weight of 0 or less is
+    /// played at 0, and adds nothing to Bevy's blend.
     pub fn layer_weight(self, weight: f32) -> f32 {
         match self {
             Self::Override => override_weight(weight, NORMAL_LAYER_WEIGHT),
@@ -365,17 +371,18 @@ impl Sampling {
     }
 }
 
-/// `Animation::ComposeAdditiveRotation` (0x008111E0): an additive entry's key `quat` put on the pose `dest` at `weight`, its
-/// turn from no turn to the key at the weight (`Quaternion::Slerp` 0x004CBC10 from (0, 0, 0, 1), CALL 0x0081120E) on the
-/// left of the pose (`Quaternion::Multiply` 0x004CB640 with the slerp's result first and the pose second, CALL 0x0081123D).
-/// The sampler's additive pass (`Animation::ApplyAdditiveRotation` 0x00544620) puts each entry on so, in list order.
+/// `Animation::ComposeAdditiveRotation` (0x008111E0): an additive entry's key `quat` put on the pose `dest` at
+/// `weight`, its turn from no turn to the key at the weight (`Quaternion::Slerp` 0x004CBC10 from (0, 0, 0, 1), CALL
+/// 0x0081120E) on the left of the pose (`Quaternion::Multiply` 0x004CB640 with the slerp's result first and the pose
+/// second, CALL 0x0081123D). The sampler's additive pass (`Animation::ApplyAdditiveRotation` 0x00544620) puts each
+/// entry on so, in list order.
 pub fn compose_additive_rotation(dest: Quat, quat: Quat, weight: f32) -> Quat {
     Quat::IDENTITY.slerp(quat, weight) * dest
 }
 
-/// The weight the normal layer's blend comes into the override layer at: the exe's normal tree is a ratio of its weights
-/// (divided by their sum, `GraphicsStructures::Object` slot 49 at 0x0054D6C1..0x0054D70E), so it is the whole, 1, whatever
-/// its clips' weights.
+/// The weight the normal layer's blend comes into the override layer at: the exe's normal tree is a ratio of its
+/// weights (divided by their sum, `GraphicsStructures::Object` slot 49 at 0x0054D6C1..0x0054D70E), so it is the whole,
+/// 1, whatever its clips' weights.
 pub const NORMAL_LAYER_WEIGHT: f32 = 1.0;
 
 #[cfg(test)]
@@ -389,10 +396,10 @@ mod tests {
 
     use super::*;
 
-    /// While a playing clip's entry has no weight, the animation shall raise none of the marks its playhead crosses; with
-    /// any weight above 0, the 1e-6 a BlendStart leaves a clip at included, it shall raise them, whichever of the three
-    /// lists the clip is played in. [ModelAnimationTree::Entry::FireEvents 0x00811D10; ModelAnimation::SweepEvents
-    /// 0x00815990]
+    /// While a playing clip's entry has no weight, the animation shall raise none of the marks its playhead crosses;
+    /// with any weight above 0, the 1e-6 a BlendStart leaves a clip at included, it shall raise them, whichever of the
+    /// three lists the clip is played in. [ModelAnimationTree::Entry::FireEvents 0x00811D10;
+    /// ModelAnimation::SweepEvents 0x00815990]
     #[test]
     fn a_clips_marks_are_raised_only_while_its_entry_has_weight() {
         let trace = crate::animation::clip_end::BLEND_START_WEIGHT;
@@ -406,8 +413,8 @@ mod tests {
         }
     }
 
-    /// `ModelAnimationTree::SetWeight` 0x00813740: a blend of -1.0 is `SetImmediate` (0x008137B8): the weight is the target at
-    /// once and stays there.
+    /// `ModelAnimationTree::SetWeight` 0x00813740: a blend of -1.0 is `SetImmediate` (0x008137B8): the weight is the
+    /// target at once and stays there.
     #[test]
     fn set_weight_at_the_immediate_blend_is_at_once() {
         let mut t = WeightTween::at(0.0);
@@ -426,9 +433,9 @@ mod tests {
         assert_eq!(t.update(0.5), 1.0);
     }
 
-    /// `SetLinear` 0x00815130 stores `blend / |target - weight|` (the `FDIV` at 0x00815184): `SetWeight`'s blend is a rate in
-    /// units a second, not a length of time. A blend of 4 moves the weight 4 a second, so a whole unit in a quarter second and
-    /// a tenth of one in a fortieth; a blend of 0.05 takes two seconds over a tenth of a unit.
+    /// `SetLinear` 0x00815130 stores `blend / |target - weight|` (the `FDIV` at 0x00815184): `SetWeight`'s blend is a
+    /// rate in units a second, not a length of time. A blend of 4 moves the weight 4 a second, so a whole unit in a
+    /// quarter second and a tenth of one in a fortieth; a blend of 0.05 takes two seconds over a tenth of a unit.
     #[test]
     fn set_weight_takes_its_blend_as_a_rate() {
         /// Fixture: the movement tree's blend, four units a second.
@@ -474,10 +481,10 @@ mod tests {
         assert_eq!(override_weight(0.0, 2.0), 0.0);
     }
 
-    /// The override clip's weight against the normal layer's: a running-mean blend gives a clip played at `w'` after a layer
-    /// at [`NORMAL_LAYER_WEIGHT`] the share `w' / (NORMAL_LAYER_WEIGHT + w')`, which is the exe's override weight `w` itself
-    /// (`slerp(Qn, Qo, Wo)`, the sampler 0x00545020), and all but the whole at a weight of 1 (`Qo` alone). The other lists
-    /// play the weight as it is.
+    /// The override clip's weight against the normal layer's: a running-mean blend gives a clip played at `w'` after a
+    /// layer at [`NORMAL_LAYER_WEIGHT`] the share `w' / (NORMAL_LAYER_WEIGHT + w')`, which is the exe's override weight
+    /// `w` itself (`slerp(Qn, Qo, Wo)`, the sampler 0x00545020), and all but the whole at a weight of 1 (`Qo` alone).
+    /// The other lists play the weight as it is.
     #[test]
     fn an_override_clips_share_of_the_pose_is_its_weight() {
         let share = |w: f32| {
@@ -527,8 +534,8 @@ mod tests {
         }
     }
 
-    /// 0x00814B99: an override clip of weight 0 or less is in no list, so it plays at nothing; above 0 it is added, at the
-    /// entry weight (0x00814BCF), which is its share of the pose over the normal layer.
+    /// 0x00814B99: an override clip of weight 0 or less is in no list, so it plays at nothing; above 0 it is added, at
+    /// the entry weight (0x00814BCF), which is its share of the pose over the normal layer.
     #[test]
     fn collect_active_clips_0x008149d0_an_override_clip_of_no_weight_adds_nothing() {
         assert_eq!(Sampling::Override.layer_weight(0.0), 0.0);
@@ -559,8 +566,8 @@ mod tests {
         assert!((tween.update(0.25) - 1.0).abs() < 1e-6);
     }
 
-    /// `AnimBase::SetWeight` (0x00A605E0) sets the clip's weight on its tree over the blend (slot 0x48, 0x00A60649): from the
-    /// weight it has, a straight line; a zero blend sets it at once.
+    /// `AnimBase::SetWeight` (0x00A605E0) sets the clip's weight on its tree over the blend (slot 0x48, 0x00A60649):
+    /// from the weight it has, a straight line; a zero blend sets it at once.
     #[test]
     fn set_weight_0x00a605e0_sets_the_weight_over_the_blend() {
         let mut tween = WeightTween::at(1.0);
@@ -572,8 +579,8 @@ mod tests {
         assert_eq!(at_once.weight(), 0.5);
     }
 
-    /// A clip set to 0 over a blend while it has weight lets its sounds go (`ReleaseClipAttachments` 0x00A603C0, called at
-    /// 0x00A60675), a fade under way too.
+    /// A clip set to 0 over a blend while it has weight lets its sounds go (`ReleaseClipAttachments` 0x00A603C0, called
+    /// at 0x00A60675), a fade under way too.
     #[test]
     fn set_weight_0x00a605e0_releases_a_clip_set_to_zero_with_weight() {
         let mut tween = WeightTween::at(1.0);
@@ -673,8 +680,8 @@ mod tests {
         assert_eq!(t.update(1.0), 1.0 - 0.2, "held");
     }
 
-    /// 0x0081511A, 0x0081511D: the curve starts at time 0, and +4 is not written: the weight stays until time is stepped.
-    /// A curve set again part way through starts again from its beginning.
+    /// 0x0081511A, 0x0081511D: the curve starts at time 0, and +4 is not written: the weight stays until time is
+    /// stepped. A curve set again part way through starts again from its beginning.
     #[test]
     fn set_curve_0x00815110_starts_now_and_keeps_the_weight_until_stepped() {
         let mut t = WeightTween::at(0.5);
@@ -743,8 +750,8 @@ mod tests {
         });
     }
 
-    /// 0x008138C1 and 0x00815129: the fade-in byte makes the weight one minus the curve's, so the two tweens of a crossfade on
-    /// one curve always total 1, and end at the last point's weight and one minus it.
+    /// 0x008138C1 and 0x00815129: the fade-in byte makes the weight one minus the curve's, so the two tweens of a
+    /// crossfade on one curve always total 1, and end at the last point's weight and one minus it.
     #[test]
     fn set_weight_curve_0x00813860_fade_in_is_one_minus_the_curve() {
         let (mut out, mut inc) = (WeightTween::at(1.0), WeightTween::at(0.0));
@@ -758,8 +765,8 @@ mod tests {
         assert_eq!((out.update(1.0), inc.update(1.0)), (0.0, 1.0), "held after the end");
     }
 
-    /// 0x0081511A, 0x0081511D, 0x00815120: the curve starts now, at no time gone, whatever the tween did before; its weight
-    /// stays until time passes, and a fade under way does not carry on.
+    /// 0x0081511A, 0x0081511D, 0x00815120: the curve starts now, at no time gone, whatever the tween did before; its
+    /// weight stays until time passes, and a fade under way does not carry on.
     #[test]
     fn set_weight_curve_0x00813860_the_curve_starts_from_now() {
         let mut t = WeightTween::at(0.0);
@@ -797,8 +804,8 @@ mod tests {
         assert_eq!(tree[1].1, eased);
     }
 
-    /// 0x00813839..0x00813848: the target is SetEased's first argument and the blend its second: 0.4 units at 2 a second take
-    /// 0.2 s, half way in half that, along the smoothstep from the weight it had.
+    /// 0x00813839..0x00813848: the target is SetEased's first argument and the blend its second: 0.4 units at 2 a
+    /// second take 0.2 s, half way in half that, along the smoothstep from the weight it had.
     #[test]
     fn set_weight_eased_0x008137e0_passes_the_target_then_the_blend() {
         let mut t = WeightTween::at(0.6);
@@ -809,7 +816,8 @@ mod tests {
         assert_eq!(t.update(1.0), 1.0, "and held");
     }
 
-    /// 0x00813850..0x00813854 with 0x008151A0: a weight already at the target is left as it is, and the answer is still true.
+    /// 0x00813850..0x00813854 with 0x008151A0: a weight already at the target is left as it is, and the answer is still
+    /// true.
     #[test]
     fn set_weight_eased_0x008137e0_a_target_reached_is_still_true() {
         let mut t = WeightTween::at(0.0);
@@ -821,7 +829,8 @@ mod tests {
         assert_eq!(t.update(0.25), 0.75);
     }
 
-    /// 0x00815139, 0x00815146: a target the weight already has is `SetImmediate` of it: at rest there, a fade under way ended.
+    /// 0x00815139, 0x00815146: a target the weight already has is `SetImmediate` of it: at rest there, a fade under way
+    /// ended.
     #[test]
     fn set_linear_0x00815130_a_target_reached_is_set_immediate() {
         let mut rest = WeightTween::at(0.5);
@@ -837,7 +846,8 @@ mod tests {
         assert_eq!(t.update(1.0), w, "and the weight stays");
     }
 
-    /// 0x00815150..0x00815169: any other target is a straight line from the weight it has now, whatever fade was under way.
+    /// 0x00815150..0x00815169: any other target is a straight line from the weight it has now, whatever fade was under
+    /// way.
     #[test]
     fn set_linear_0x00815130_another_target_is_a_line_from_the_weight_now() {
         let mut eased = WeightTween::at(0.0);
@@ -858,8 +868,8 @@ mod tests {
         assert_eq!(curved.update(1.0), 1.0);
     }
 
-    /// 0x00815184: the rate is `blend / |target - weight|` of the way a second, so the weight moves `blend` units a second and
-    /// the fade lasts `|target - weight| / blend`.
+    /// 0x00815184: the rate is `blend / |target - weight|` of the way a second, so the weight moves `blend` units a
+    /// second and the fade lasts `|target - weight| / blend`.
     #[test]
     fn set_linear_0x00815130_the_blend_is_units_a_second() {
         let mut t = WeightTween::at(0.0);
@@ -872,8 +882,8 @@ mod tests {
         assert_eq!(down.update(0.125), 0.25);
     }
 
-    /// 0x00815156: the elapsed time is zeroed and the start is the weight now, so a call mid-fade runs on at the new blend
-    /// from where the old fade got to.
+    /// 0x00815156: the elapsed time is zeroed and the start is the weight now, so a call mid-fade runs on at the new
+    /// blend from where the old fade got to.
     #[test]
     fn set_linear_0x00815130_starts_now_from_where_a_fade_got_to() {
         let mut t = WeightTween::at(0.0);
@@ -888,7 +898,8 @@ mod tests {
         assert_eq!(t.update(0.125), 0.0);
     }
 
-    /// `Update` 0x008151F0's `SetImmediate` at a share of 1: the target reached is held exactly, the tween at rest there.
+    /// `Update` 0x008151F0's `SetImmediate` at a share of 1: the target reached is held exactly, the tween at rest
+    /// there.
     #[test]
     fn set_linear_0x00815130_the_target_reached_is_held() {
         let mut t = WeightTween::at(0.2);
@@ -926,8 +937,8 @@ mod tests {
         assert_eq!(t.update(1.0), 1.0);
     }
 
-    /// 0x008151A4..0x008151BD: another target is mode 2 from the weight now, along the smoothstep, in place of a linear or a
-    /// curve fade under way.
+    /// 0x008151A4..0x008151BD: another target is mode 2 from the weight now, along the smoothstep, in place of a linear
+    /// or a curve fade under way.
     #[test]
     fn set_eased_0x00815190_another_target_eases_from_the_weight_now() {
         let mut t = WeightTween::at(0.0);
@@ -949,8 +960,8 @@ mod tests {
         assert_eq!(curved.update(1.0), 1.0);
     }
 
-    /// 0x008151DC: the share a second is `blend / |target - weight|`: the ease lasts `|target - weight| / blend`, half way at
-    /// half the time.
+    /// 0x008151DC: the share a second is `blend / |target - weight|`: the ease lasts `|target - weight| / blend`, half
+    /// way at half the time.
     #[test]
     fn set_eased_0x00815190_the_blend_is_units_a_second() {
         let mut t = WeightTween::at(0.0);
@@ -962,8 +973,8 @@ mod tests {
         assert_eq!(t.update(0.25), 2.0, "two units at 4 a second take half a second");
     }
 
-    /// 0x008151AA: the elapsed time is zeroed and the start is the weight now, so a call mid-ease starts a new ease, slowly,
-    /// from where the old one got to.
+    /// 0x008151AA: the elapsed time is zeroed and the start is the weight now, so a call mid-ease starts a new ease,
+    /// slowly, from where the old one got to.
     #[test]
     fn set_eased_0x00815190_starts_now_from_where_a_fade_got_to() {
         let mut t = WeightTween::at(0.0);
@@ -978,7 +989,8 @@ mod tests {
         assert_eq!(t.update(0.375), 0.0, "the half unit at 1 a second takes half a second");
     }
 
-    /// `Update` 0x008151F0's `SetImmediate` at a share of 1: the target is reached exactly and held, the tween at rest there.
+    /// `Update` 0x008151F0's `SetImmediate` at a share of 1: the target is reached exactly and held, the tween at rest
+    /// there.
     #[test]
     fn set_eased_0x00815190_the_target_reached_is_held() {
         let mut t = WeightTween::at(0.25);
@@ -988,7 +1000,8 @@ mod tests {
         assert_eq!(t.update(5.0), 0.75);
     }
 
-    /// A blend of 0 or below stores a share of 0 or below a second: the weight never moves, and there is no immediate set.
+    /// A blend of 0 or below stores a share of 0 or below a second: the weight never moves, and there is no immediate
+    /// set.
     #[test]
     fn set_eased_0x00815190_a_blend_of_zero_or_below_never_moves() {
         for blend in [0.0, BLEND_IMMEDIATE] {
@@ -1003,8 +1016,8 @@ mod tests {
 
     /// A blend curve that is the line y = x over 0.3 s: its x and y both 0.3 s.
     const LINE: [(f32, f32); 4] = [(0.0, 0.0), (0.1, 0.1), (0.2, 0.2), (0.3, 0.3)];
-    /// A blend curve whose time is the smoothstep of s over 0.3 s (x = 0.3 (3 s s - 2 s s s)) and whose weight is 0.3 s, so the
-    /// search's answer depends on its bracket.
+    /// A blend curve whose time is the smoothstep of s over 0.3 s (x = 0.3 (3 s s - 2 s s s)) and whose weight is 0.3
+    /// s, so the search's answer depends on its bracket.
     const EASED_TIME: [(f32, f32); 4] = [(0.0, 0.0), (0.0, 0.1), (0.3, 0.2), (0.3, 0.3)];
     /// Fixture: the tolerance of a curve's weight.
     const CURVE_EPSILON: f32 = 1e-5;
@@ -1083,8 +1096,8 @@ mod tests {
         assert_eq!(t.update(SMALL_STEP), 0.8, "time gone: the curve's weight");
     }
 
-    /// 0x0081524C, 0x00815259, 0x00815279: from the last point's time on, the weight is that point's, one minus it for the
-    /// incoming clip, at rest and held.
+    /// 0x0081524C, 0x00815259, 0x00815279: from the last point's time on, the weight is that point's, one minus it for
+    /// the incoming clip, at rest and held.
     #[test]
     fn update_0x008151f0_a_curve_ended_is_its_last_weight_at_rest() {
         let mut out = WeightTween::at(1.0);
@@ -1098,8 +1111,9 @@ mod tests {
         assert_eq!(inc, WeightTween::at(1.0 - 0.2));
     }
 
-    /// 0x0081528D on: before its end a curve's weight is y(s) for the s the false-position search finds for x(s) = the time,
-    /// its bracket from s = 0 at `time - dt` to s = 1 at the last x, a miss above 0 moving the low end; one minus it incoming.
+    /// 0x0081528D on: before its end a curve's weight is y(s) for the s the false-position search finds for x(s) = the
+    /// time, its bracket from s = 0 at `time - dt` to s = 1 at the last x, a miss above 0 moving the low end; one minus
+    /// it incoming.
     #[test]
     fn update_0x008151f0_a_curve_is_searched_by_false_position() {
         let mut line = WeightTween::at(0.0);
@@ -1112,9 +1126,9 @@ mod tests {
         inc.set_curve(LINE, true);
         assert!((inc.update(0.15) - 0.85).abs() < CURVE_EPSILON);
 
-        // 0.05 then 0.1: the bracket's low x is 0.15 - 0.1 = 0.05 (not the curve's 0), so the first parameter tried is s = 0.4 at
-        // x = 0.1056, a miss of 0.0444 that moves the low end; the second, s = 0.537037 at x = 0.166636, misses by less than
-        // the threshold, and the weight is 0.3 s.
+        // 0.05 then 0.1: the bracket's low x is 0.15 - 0.1 = 0.05 (not the curve's 0), so the first parameter tried is
+        // s = 0.4 at x = 0.1056, a miss of 0.0444 that moves the low end; the second, s = 0.537037 at x = 0.166636,
+        // misses by less than the threshold, and the weight is 0.3 s.
         let mut t = WeightTween::at(0.0);
         t.set_curve(EASED_TIME, false);
         assert!((t.update(0.05) - 0.05).abs() < CURVE_EPSILON);
@@ -1122,8 +1136,8 @@ mod tests {
         assert!((w - 0.161_111).abs() < CURVE_EPSILON, "{w}");
     }
 
-    /// 0x008152C8 and 0x00C12420: the search runs only for a step above [`CURVE_SEARCH_THRESHOLD`]; one no longer gives the
-    /// weight at s = 0, the first point's.
+    /// 0x008152C8 and 0x00C12420: the search runs only for a step above [`CURVE_SEARCH_THRESHOLD`]; one no longer gives
+    /// the weight at s = 0, the first point's.
     #[test]
     fn update_0x008151f0_a_short_step_does_not_search_the_curve() {
         let mut short = WeightTween::at(0.0);
@@ -1164,7 +1178,8 @@ mod tests {
         close(1.0) || close(-1.0)
     }
 
-    /// 0x008111E0 at weight 1: the key goes on the left of the pose (`Multiply` 0x004CB640 with the slerp first), key * pose.
+    /// 0x008111E0 at weight 1: the key goes on the left of the pose (`Multiply` 0x004CB640 with the slerp first), key *
+    /// pose.
     #[test]
     fn an_additive_key_at_full_weight_turns_the_pose_on_its_left() {
         let pose = Quat::from_rotation_y(0.6);
@@ -1190,8 +1205,8 @@ mod tests {
         assert!(same_turn(out, pose), "{out:?}");
     }
 
-    /// The result is the new pose (written over dest, 0x00811242-0x00811258): a second key goes on the left of the first's
-    /// result, as `ApplyAdditiveRotation` (0x00544620) puts its entries on in list order.
+    /// The result is the new pose (written over dest, 0x00811242-0x00811258): a second key goes on the left of the
+    /// first's result, as `ApplyAdditiveRotation` (0x00544620) puts its entries on in list order.
     #[test]
     fn additive_keys_composed_in_turn_stack_on_the_left() {
         let pose = Quat::from_rotation_y(0.6);
@@ -1204,9 +1219,10 @@ mod tests {
         assert!(!same_turn(twice, first * Quat::from_rotation_z(0.25) * pose));
     }
 
-    /// `WeightTween::Update` 0x008151F0, mode 3: a frame of no more than 1/30 s (the float at 0x00C12420, tested at 0x008152C8 on the
-    /// frame's own step) does not search the curve and gives its weight at s = 0; a longer one searches it by false position; past
-    /// the last point the weight is that point's (one minus it for the incoming clip) and the tween is done.
+    /// `WeightTween::Update` 0x008151F0, mode 3: a frame of no more than 1/30 s (the float at 0x00C12420, tested at
+    /// 0x008152C8 on the frame's own step) does not search the curve and gives its weight at s = 0; a longer one
+    /// searches it by false position; past the last point the weight is that point's (one minus it for the incoming
+    /// clip) and the tween is done.
     #[test]
     fn weight_tween_update_0x008151f0_curve_search_runs_only_for_a_long_step() {
         use crate::animation::clip_set::WeightTween;

@@ -11,8 +11,8 @@ use crate::scripting::commands::names::{
 use crate::scripting::machine::Machine;
 use crate::world::state::object::ObjectType;
 
-/// The achievements table (`achievements.gda`, table 268, 0x10C): `InitializeOfflineAchievements` 0x00486B80 finds it by the
-/// `PUSH 0x10c` at 0x00486BC5.
+/// The achievements table (`achievements.gda`, table 268, 0x10C): `InitializeOfflineAchievements` 0x00486B80 finds it
+/// by the `PUSH 0x10c` at 0x00486BC5.
 pub(crate) const ACHIEVEMENTS: i32 = 268;
 
 /// The most achievements the initialiser takes from the table, the exe's own limit and no cell of the table (`CMP EDI,
@@ -25,19 +25,20 @@ pub(super) const NO_ACHIEVEMENT_TARGET: i32 = -1;
 pub(crate) const FIRST_ACHIEVEMENT_TARGET: i32 = 1;
 
 /// `OnlineFeatures::InitializeOfflineAchievements` (0x00486B80): the `ID`s of the rows of achievements.gda the online
-/// layer makes its records of, in the table's order; none with no table (`GdaStore::FindTable`'s null, 0x00486BD7). Only
-/// the first 400 rows are read (0x00486BE8 to 0x00486C8C): the rest give no record and do not count for the largest id.
-/// A row's record is placed at its id, with its `AchievementID` as its name (0x00487041) and its `UnlockedAt` as its
-/// target ([`achievement_target`]). Paragon keeps no array of records: its commands read the row when they need it, which
-/// is also what a second run does for a record already made (0x00487385: the unlocked byte and the count are kept).
+/// layer makes its records of, in the table's order; none with no table (`GdaStore::FindTable`'s null, 0x00486BD7).
+/// Only the first 400 rows are read (0x00486BE8 to 0x00486C8C): the rest give no record and do not count for the
+/// largest id. A row's record is placed at its id, with its `AchievementID` as its name (0x00487041) and its
+/// `UnlockedAt` as its target ([`achievement_target`]). Paragon keeps no array of records: its commands read the row
+/// when they need it, which is also what a second run does for a record already made (0x00487385: the unlocked byte and
+/// the count are kept).
 ///
 /// Left as it was, each for code the facts store does not hold:
 /// - a row for whose `GroupID` (0x781B98A7) the getter answers false gets no record (`JZ` at 0x00486EB3), and one whose
 ///   `UnlockedAt` the getter leaves unwritten takes the row before's (the local is set once, 0x00486E40, and never
 ///   again): both rest on what the table's getters by row id answer for a cell (`M2DA::GetStringByRowId` 0x004EBD80,
 ///   `M2DA::GetIntByRowId` 0x004EBE20);
-/// - a row with an id of 400 or more (0x004870A1) or a name of 32 characters or more (0x004870AF) keeps its name and the
-///   target its record was constructed with, as does an id no row has: that target is the constructor's
+/// - a row with an id of 400 or more (0x004870A1) or a name of 32 characters or more (0x004870AF) keeps its name and
+///   the target its record was constructed with, as does an id no row has: that target is the constructor's
 ///   (`OnlineFeatures::Achievement::Achievement` 0x00474290, through the resize 0x00485770), taken here as 1;
 /// - the record's texts, icon, points and flags and the sorted list (+0x6F00, `std::_Sort` 0x00481B50) are the
 ///   achievements screen's, which Paragon does not have.
@@ -50,8 +51,8 @@ fn initialize_offline_achievements(data: &dyn crate::world::game::Data) -> Optio
     )
 }
 
-/// An achievement's name, the table's `AchievementID` of its row; none for a row without one (no record, 0x0047DAC0), or
-/// for a row past the 400 the initialiser reads (0x00486B80).
+/// An achievement's name, the table's `AchievementID` of its row; none for a row without one (no record, 0x0047DAC0),
+/// or for a row past the 400 the initialiser reads (0x00486B80).
 fn achievement_name(data: &dyn crate::world::game::Data, id: i32) -> Option<String> {
     let unread = data
         .m2da_rows(ACHIEVEMENTS, "")
@@ -64,11 +65,11 @@ fn achievement_name(data: &dyn crate::world::game::Data, id: i32) -> Option<Stri
         .filter(|n| !n.is_empty())
 }
 
-/// `OnlineFeatures::UnlockAchievementByIndex` (0x0047DAC0): the record of the id is unlocked (+0x10C, with its name) when
-/// it has one (an id below the records' count, 0x0047DB29) whose name is not empty (+0x14, the name's length, 0x0047DB4F);
-/// any other id, or a record already unlocked (0x0047DB37), is left as it is. The sending to the online service and its
-/// telemetry (`SendOnlineRecords` 0x00474770, `ForScript_SendOnlineTelemetry` 0x0047D4D0) and the answer, which both callers
-/// drop, are not kept. With no tables the id alone is kept.
+/// `OnlineFeatures::UnlockAchievementByIndex` (0x0047DAC0): the record of the id is unlocked (+0x10C, with its name)
+/// when it has one (an id below the records' count, 0x0047DB29) whose name is not empty (+0x14, the name's length,
+/// 0x0047DB4F); any other id, or a record already unlocked (0x0047DB37), is left as it is. The sending to the online
+/// service and its telemetry (`SendOnlineRecords` 0x00474770, `ForScript_SendOnlineTelemetry` 0x0047D4D0) and the
+/// answer, which both callers drop, are not kept. With no tables the id alone is kept.
 pub(crate) fn unlock_achievement_by_index(
     ui: &mut super::Interface,
     data: Option<&dyn crate::world::game::Data>,
@@ -97,9 +98,9 @@ pub(crate) fn achievement_target(data: &dyn crate::world::game::Data, id: i32) -
 }
 
 /// The record whose name is the string, as `OnlineFeatures::UnlockAchievementByName` (0x0047D7C0) finds it: the records
-/// walked from index 0 up (the loop at 0x0047D810), each the table's row of that `ID` (the initialiser 0x00486B80 places a
-/// row's record at its id), its `AchievementID` compared exactly (`std::operator==` 0x004C0DE0); so of equal names the
-/// smallest id, whatever the rows' order. An empty name finds none (0x0047D7F9).
+/// walked from index 0 up (the loop at 0x0047D810), each the table's row of that `ID` (the initialiser 0x00486B80
+/// places a row's record at its id), its `AchievementID` compared exactly (`std::operator==` 0x004C0DE0); so of equal
+/// names the smallest id, whatever the rows' order. An empty name finds none (0x0047D7F9).
 pub(crate) fn achievement_id(data: &dyn crate::world::game::Data, name: &str) -> Option<i32> {
     initialize_offline_achievements(data)?
         .into_iter()
@@ -107,9 +108,9 @@ pub(crate) fn achievement_id(data: &dyn crate::world::game::Data, name: &str) ->
         .min()
 }
 
-/// The largest `ID` of the achievements table: the online layer's offline loader sizes its array of records to it plus one,
-/// so every id from 0 to it has a record. Of the rows the initialiser reads, and never below 0 (the running largest starts
-/// at 0, `XOR EBX, EBX` at 0x00486CA8, and only a larger id replaces it, 0x00486CD5).
+/// The largest `ID` of the achievements table: the online layer's offline loader sizes its array of records to it plus
+/// one, so every id from 0 to it has a record. Of the rows the initialiser reads, and never below 0 (the running
+/// largest starts at 0, `XOR EBX, EBX` at 0x00486CA8, and only a larger id replaces it, 0x00486CD5).
 pub(crate) fn largest_achievement_id(data: &dyn crate::world::game::Data) -> Option<i32> {
     Some(initialize_offline_achievements(data)?.into_iter().fold(0, i32::max))
 }
@@ -119,9 +120,9 @@ pub const STRREF_HASH: u32 = 0x4063_41BE;
 
 /// `ScriptCommand::SETDEATHHINT` (0x00660DC0): the StrRef of row `hint` in hint table `table` (205 `deathhints` by
 /// default). The table's int getter by row ID and column hash (slot +0x28, `CALL EDX` at 0x00660E82) reads it. The
-/// value is handed to `LocString::LocString` (0x004D1C70) as it was read, 0 and negative ones too, and becomes the death
-/// screen's hint text (slot +0x54 on the GUI's +0xC0, 0x00660EAE). None, and the earlier hint stays, when the install has
-/// no such table (`JZ` at 0x00660E6A) or the getter finds no such row or cell (`JZ` at 0x00660E86).
+/// value is handed to `LocString::LocString` (0x004D1C70) as it was read, 0 and negative ones too, and becomes the
+/// death screen's hint text (slot +0x54 on the GUI's +0xC0, 0x00660EAE). None, and the earlier hint stays, when the
+/// install has no such table (`JZ` at 0x00660E6A) or the getter finds no such row or cell (`JZ` at 0x00660E86).
 ///
 /// Left: the death GUI's lookup (scene 0x13 by the GUI manager's slot +0x60, `JZ` at 0x00660E54), a scene the client
 /// always holds; the hint is `Interface::death_hint` here, the StrRef itself, as the LocString keeps the id
@@ -134,34 +135,40 @@ pub fn set_death_hint(data: &dyn crate::world::game::Data, table: i32, hint: i32
 
 /// `ScriptCommand::SETLOADHINT` (0x00660EE0): the StrRef of row `hint` in hint table `table` (206 `loadhints` by
 /// default), read as SETDEATHHINT reads its own: the table's int getter by row ID and the column hash 0x406341BE (slot
-/// +0x28, `CALL EDX` at 0x00660FA2), the value handed to `LocString::LocString` (0x004D1C70) as it was read, 0 and negative
-/// ones too, and on to the Loading scene's text (`ForScript_SetLoadHint` 0x00652730). None, and the earlier hint stays,
-/// when the install has no such table (`JZ` at 0x00660F8A) or the getter finds no such row or cell (`JZ` at 0x00660FA6).
+/// +0x28, `CALL EDX` at 0x00660FA2), the value handed to `LocString::LocString` (0x004D1C70) as it was read, 0 and
+/// negative ones too, and on to the Loading scene's text (`ForScript_SetLoadHint` 0x00652730). None, and the earlier
+/// hint stays, when the install has no such table (`JZ` at 0x00660F8A) or the getter finds no such row or cell (`JZ` at
+/// 0x00660FA6).
 ///
-/// Left: the Loading scene's lookup (scene 0x0E by the GUI manager's slot +0x60, `JZ` at 0x00660F74), a scene the client
-/// always holds; the hint is `Interface::load_hint` here, the StrRef itself, as the LocString keeps the id for the
-/// loading screen to read its text. The temporary's destructor (0x004C0DB0, 0x00660FD2) frees memory alone.
+/// Left: the Loading scene's lookup (scene 0x0E by the GUI manager's slot +0x60, `JZ` at 0x00660F74), a scene the
+/// client always holds; the hint is `Interface::load_hint` here, the StrRef itself, as the LocString keeps the id for
+/// the loading screen to read its text. The temporary's destructor (0x004C0DB0, 0x00660FD2) frees memory alone.
 pub fn set_load_hint(data: &dyn crate::world::game::Data, table: i32, hint: i32) -> Option<u32> {
     data.m2da_int_hashed(table, STRREF_HASH as i32, hint)
         .map(|strref| strref as u32)
 }
 
 pub(crate) const NOTHING_YET: &[(u16, u8)] = &[
-    // TakeScreenshot 0x00653700: needs both strrefs in a talk table and the AutoScreenshots option, then hands a message to the game mode controller; the host writes the file (no game state).
+    // TakeScreenshot 0x00653700: needs both strrefs in a talk table and the AutoScreenshots option, then hands a
+    // message to the game mode controller; the host writes the file (no game state).
     (TAKE_SCREENSHOT, 5),      // TakeScreenshot: the achievement screenshots
     (SCREENSHOT, 3),           // Screenshot (0x0064E7B0): pops its arguments, takes none
     (SEND_TO_RUN_DATABASE, 1), // SendToRunDatabase: the game's telemetry
     // PreloadCharGen 0x00651770: calls the backend preload (0x007C0480) and pops nothing; a resource warm-up, no state.
     (PRELOAD_CHAR_GEN, 0), // PreloadCharGen: no character generation yet
     (SET_LOAD_IMAGE, 1),   // SetLoadImage: no loading screen
-    // ShowAllCodexEntries 0x006658B0 (ForScript_ShowAllCodexEntries 0x00760250: every plot of a codex type, each of its flags set TRUE by SetPlotFlag with no script): a debug command; a census of every .ncs of the install finds no script that calls command 619, so it
-    // stays a no-op (the ledger's not-needed rows, 0x006658B0 and 0x00760250).
+    // ShowAllCodexEntries 0x006658B0 (ForScript_ShowAllCodexEntries 0x00760250: every plot of a codex type, each of its
+    // flags set TRUE by SetPlotFlag with no script): a debug command; a census of every .ncs of the install finds no
+    // script that calls command 619, so it stays a no-op (the ledger's not-needed rows, 0x006658B0 and 0x00760250).
     (SHOW_ALL_CODEX_ENTRIES, 0), // ShowAllCodexEntries: no codex yet
-    // SendOnlineTelemetry 0x00652170 (ForScript_SendOnlineTelemetry 0x0047D4D0: gated on the online layer being on and signed in, then a call to the service): nothing in a GOG install.
+    // SendOnlineTelemetry 0x00652170 (ForScript_SendOnlineTelemetry 0x0047D4D0: gated on the online layer being on and
+    // signed in, then a call to the service): nothing in a GOG install.
     (SEND_ONLINE_TELEMETRY, 3), // SendOnlineTelemetry: no online services
     // UploadScreenshot 0x0066C580: uploads only when signed in to the online service; nothing in a GOG install.
     (SEND_ONLINE_SCREEN_SHOT, 3), // SendOnlineScreenShot
-    // UpdateStat 0x00651EC0 (ForScript_UpdateOnlineStatistic 0x0047F5F0: only with the online layer's byte +0xDE (0x0047F62C), it truncates the name to 64 and the text to 255 characters and hands the record to the service): nothing in a GOG install.
+    // UpdateStat 0x00651EC0 (ForScript_UpdateOnlineStatistic 0x0047F5F0: only with the online layer's byte +0xDE
+    // (0x0047F62C), it truncates the name to 64 and the text to 255 characters and hands the record to the service):
+    // nothing in a GOG install.
     (UPDATE_ONLINE_STATISTIC, 5), // UpdateOnlineStatistic
     // OpenJournalPRCTab 0x00666CB0: opens the DLC store tab of the journal GUI; no store (no shipped script calls it).
     (OPEN_JOURNAL_PRC_TAB, 1), // OpenJournalPRCTab: no DLC store
@@ -179,12 +186,13 @@ pub(crate) const NOTHING_YET: &[(u16, u8)] = &[
 pub(crate) const GUIS: &[(u16, u8, &str)] = &[
     // PlayCutscene 0x00651240: pops one object and does nothing else.
     (PLAY_CUTSCENE, 1, "cutscene played"), // PlayCutscene
-    // ShowGeneralScoreboardGUI 0x00663030 (scene 0x18), 0x006630D0 championship (0x19), 0x00663170 tournament (0x1A): GUI mode 3, paused, GUI_OPENED.
-    // ShowGeneralScoreboardGUI 0x00663030 pops nothing (`RET 0x8` with no stack read) and answers 0; all it does is send
-    // `SetFullScreenGUIMessage("GeneralScoreboard")` (the name at 0xB07F58, 0x00663053) to the GUI system (0x0066308A).
-    // Left: the scene's opening. `GUIGeneralScoreboard`'s constructor (0x0072D440) gives the scene the movie
-    // `GeneralScoreboard`, which the install has not (dev/GUI_SCENES.md, row 0x18: no movie, not met in play), so Paragon
-    // keeps no such screen and the message names none; the command is taken, logged, and the script goes on.
+    // ShowGeneralScoreboardGUI 0x00663030 (scene 0x18), 0x006630D0 championship (0x19), 0x00663170 tournament (0x1A):
+    // GUI mode 3, paused, GUI_OPENED. ShowGeneralScoreboardGUI 0x00663030 pops nothing (`RET 0x8` with no stack read)
+    // and answers 0; all it does is send `SetFullScreenGUIMessage("GeneralScoreboard")` (the name at 0xB07F58,
+    // 0x00663053) to the GUI system (0x0066308A). Left: the scene's opening. `GUIGeneralScoreboard`'s constructor
+    // (0x0072D440) gives the scene the movie `GeneralScoreboard`, which the install has not (dev/GUI_SCENES.md, row
+    // 0x18: no movie, not met in play), so Paragon keeps no such screen and the message names none; the command is
+    // taken, logged, and the script goes on.
     (SHOW_GENERAL_SCOREBOARD_GUI, 0, "general scoreboard"), // ShowGeneralScoreboardGUI
     (SHOW_CHAMPIONSHIP_SCOREBOARD_GUI, 0, "championship scoreboard"), // ShowChampionshipScoreboardGUI
     (SHOW_TOURNAMENT_SCOREBOARD_GUI, 0, "tournament scoreboard"), // ShowTournamentScoreboardGUI
@@ -207,10 +215,10 @@ pub const SUN_COLOUR_FLOATS: [i32; 3] = [0, 1, 2];
 pub const CLOUD_COLOUR_FLOATS: [i32; 3] = [11, 12, 13];
 
 impl Functions<'_> {
-    /// The objects of a kind and a tag in the controlled creature's area, as the exe walks that
-    /// area's object list for ActivateSoundByTag and SetMusicVolumeStateByTag (sounds.md); the
-    /// tag compared as the engine compares one: ordinal and case-sensitive over the whole string (`0x004C0DE0` over
-    /// std::wstring::compare 0x00414170, whose loop 0x00413800 folds nothing; sounds.md). None with no controlled creature.
+    /// The objects of a kind and a tag in the controlled creature's area, as the exe walks that area's object list for
+    /// ActivateSoundByTag and SetMusicVolumeStateByTag (sounds.md); the tag compared as the engine compares one:
+    /// ordinal and case-sensitive over the whole string (`0x004C0DE0` over std::wstring::compare 0x00414170, whose loop
+    /// 0x00413800 folds nothing; sounds.md). None with no controlled creature.
     pub(crate) fn in_players_area(&self, kind: ObjectType, tag: &str) -> Vec<u32> {
         let Some(area) = self
             .game
@@ -234,29 +242,30 @@ impl Functions<'_> {
             .collect()
     }
 
-    /// SetTrainingMode (`ForScript_SetTrainingMode` 0x00692E90 on the module's tutorial control; DAOLib dev/CAMERA.md and
-    /// dev/script_commands/inventory.md, read again here for the details):
+    /// SetTrainingMode (`ForScript_SetTrainingMode` 0x00692E90 on the module's tutorial control; DAOLib dev/CAMERA.md
+    /// and dev/script_commands/inventory.md, read again here for the details):
     /// - a session is dropped (0) when `ShowTutorials` is off, above 32, or its bit is set in `CompletedTraining`
     ///   (0x00692EBF..0x00692EF8);
-    /// - a change from the session under way marks that one completed (its bit, 0x00692F30..0x00692F4F; the options are then
-    ///   saved, the host's) and resets the step and expected event (no reader here yet: BeginTrainingStep keeps none);
+    /// - a change from the session under way marks that one completed (its bit, 0x00692F30..0x00692F4F; the options are
+    ///   then saved, the host's) and resets the step and expected event (no reader here yet: BeginTrainingStep keeps
+    ///   none);
     /// - a session begun pauses in explore or combat (game mode 0 or 1: `SetPaused(1, 0)`, 0x00692F7B..0x00692F9B), is
     ///   kept, and raises EVENT_TYPE_TRAINING_BEGIN (0x423, 1059) with the session as int 0, delivered at once to the
-    ///   controlled creature (0x00692FD6..0x0069304D: GetControlledCreature then DeliverEventScript; none, nothing), the
-    ///   script engineevents.gda names (genev_tutorial);
-    /// - 0 ends the session: kept 0, the GUI highlights cleared (0x0060EAE0, only here), the tutorial's input mode popped (the
-    ///   host's), then by the game mode: explore or combat unpaused (`SetPaused(0, 0)`, 0x00693140); the full-screen GUI mode
-    ///   (3) forgets the pause it kept as it was entered (+0x94 cleared, 0x006930E6), and so does character creation (0xB,
-    ///   +0x85, 0x00693109), so their leaves unpause; in the party picker's (0xC) its scene does (`GUIPartyPicker` +0xC0,
-    ///   0x0069312F: scene 0x1B of the GUI system, slot +0x60, [`crate::gui::Interface::picker_was_paused`]), so its `Close` puts
-    ///   no pause back.
+    ///   controlled creature (0x00692FD6..0x0069304D: GetControlledCreature then DeliverEventScript; none, nothing),
+    ///   the script engineevents.gda names (genev_tutorial);
+    /// - 0 ends the session: kept 0, the GUI highlights cleared (0x0060EAE0, only here), the tutorial's input mode
+    ///   popped (the host's), then by the game mode: explore or combat unpaused (`SetPaused(0, 0)`, 0x00693140); the
+    ///   full-screen GUI mode (3) forgets the pause it kept as it was entered (+0x94 cleared, 0x006930E6), and so does
+    ///   character creation (0xB, +0x85, 0x00693109), so their leaves unpause; in the party picker's (0xC) its scene
+    ///   does (`GUIPartyPicker` +0xC0, 0x0069312F: scene 0x1B of the GUI system, slot +0x60,
+    ///   [`crate::gui::Interface::picker_was_paused`]), so its `Close` puts no pause back.
     ///
-    /// The pause is the game's (`CClientExoApp::SetPaused` 0x005D6740, [`crate::world::World::set_paused`]): the begin pauses before the
-    /// session is kept (0x00692F9B, 0x00692FD0) and the ending unpauses after it is cleared (0x00693064, 0x00693140), so the
-    /// training's refusal of an unpause never meets its own ending.
+    /// The pause is the game's (`CClientExoApp::SetPaused` 0x005D6740, [`crate::world::World::set_paused`]): the begin
+    /// pauses before the session is kept (0x00692F9B, 0x00692FD0) and the ending unpauses after it is cleared
+    /// (0x00693064, 0x00693140), so the training's refusal of an unpause never meets its own ending.
     ///
-    /// The input mode `TrainingTutorialMode` that the exe pushes with a session begun (0x00692FBE) and pops when it ends (0x006930A2)
-    /// is the host's input groups (`input/contexts.rs`), which reads `Interface::training_mode`.
+    /// The input mode `TrainingTutorialMode` that the exe pushes with a session begun (0x00692FBE) and pops when it
+    /// ends (0x006930A2) is the host's input groups (`input/contexts.rs`), which reads `Interface::training_mode`.
     pub(crate) fn set_training_mode(&mut self, requested: i32) {
         // GetGameMode (CALL 0x005D5E70 at 0x006930BE), read before the interface is borrowed: nothing below changes it.
         let game_mode = self.game.world.game_mode_controller().mode();
@@ -314,18 +323,19 @@ impl Functions<'_> {
         }
     }
 
-    /// A sky parameter set on the controlled creature's area (SetAtmosphere, SetAtmosphereRGB): one entry per float of the
-    /// block (a colour that shares SetAtmosphere's floats is set as those ids, [`SUN_COLOUR_FLOATS`]), kept for the host to apply
-    /// over the area's sky; the last value of a parameter wins. The area is `ScriptBackend::GetControlledArea` (0x0062FD10, called
-    /// by the handlers at 0x00664A52, 0x00664DCA and 0x00664E8D): the controlled creature's, 0 with an empty party list, no
-    /// such creature or a creature in no area, and the handlers then do nothing.
+    /// A sky parameter set on the controlled creature's area (SetAtmosphere, SetAtmosphereRGB): one entry per float of
+    /// the block (a colour that shares SetAtmosphere's floats is set as those ids, [`SUN_COLOUR_FLOATS`]), kept for the
+    /// host to apply over the area's sky; the last value of a parameter wins. The area is
+    /// `ScriptBackend::GetControlledArea` (0x0062FD10, called by the handlers at 0x00664A52, 0x00664DCA and
+    /// 0x00664E8D): the controlled creature's, 0 with an empty party list, no such creature or a creature in no area,
+    /// and the handlers then do nothing.
     pub(crate) fn set_atmosphere(&mut self, param: i32, value: [f32; 3]) {
         let area = crate::game::party::selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664A52
         if area.is_none() {
             return;
         }
-        // The block written is that area's chunk manager's (`area->chunkManager_658->liveAtmosphere`, 0x00664A5B): a set on
-        // another area than the last begins from that area's own layout.
+        // The block written is that area's chunk manager's (`area->chunkManager_658->liveAtmosphere`, 0x00664A5B): a
+        // set on another area than the last begins from that area's own layout.
         let ui = self.game.world.interface_mut();
         if ui.atmosphere_area != area {
             ui.atmosphere.clear();
@@ -341,15 +351,15 @@ impl Functions<'_> {
 
 /// `ScriptCommand::PlayOrStopMusic` (0x0065CFD0), PlayMusic's and StopMusic's one handler: the name popped as a string
 /// (StackPopString, CALL 0x00A2F4C0 at 0x0065D01A), a cell that is no string (a resource's included) or an empty stack
-/// failing the command with -639 (0x0065D034). Then only `SoundManager::Get` (0x005B9020), its answer unused, and 0: no music
-/// is played or stopped (DAOLib sounds.md); music is the area's and its music-volume triggers'.
+/// failing the command with -639 (0x0065D034). Then only `SoundManager::Get` (0x005B9020), its answer unused, and 0: no
+/// music is played or stopped (DAOLib sounds.md); music is the area's and its music-volume triggers'.
 pub(crate) fn play_or_stop_music(m: &mut Machine) -> Result<(), String> {
     m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x0065D01A
     Ok(())
 }
 
-/// The atmosphere commands (`ScriptCommand::SETATMOSPHERE` 0x00664A10, `SETATMOSPHERE_RGB` 0x00664D60, `RESETATMOSPHERE`
-/// 0x00664E80): the controlled creature's area is looked up before anything else.
+/// The atmosphere commands (`ScriptCommand::SETATMOSPHERE` 0x00664A10, `SETATMOSPHERE_RGB` 0x00664D60,
+/// `RESETATMOSPHERE` 0x00664E80): the controlled creature's area is looked up before anything else.
 #[cfg(test)]
 mod atmosphere_tests {
     use crate::gui::script_commands::{CLOUD_COLOUR, CLOUD_COLOUR_FLOATS, FOG_COLOUR, SUN_COLOUR, SUN_COLOUR_FLOATS};
@@ -377,8 +387,8 @@ mod atmosphere_tests {
             .map_err(|e| e.to_string())
     }
 
-    /// With no controlled area the handlers return 0 before the id is examined (JZ at 0x00664A59, 0x00664DD1); with one, an id
-    /// with no slot fails the script (-640).
+    /// With no controlled area the handlers return 0 before the id is examined (JZ at 0x00664A59, 0x00664DD1); with
+    /// one, an id with no slot fails the script (-640).
     #[test]
     fn set_atmosphere_0x00664a10_tests_the_area_before_the_parameter() {
         let (mut w, _area) = world();
@@ -433,8 +443,8 @@ mod atmosphere_tests {
         assert_eq!(w.interface().atmosphere.len(), 25);
     }
 
-    /// 0x00664A10: a second set of one id writes the same slot again, so the last value is the one kept; it stores the popped
-    /// float as it is (FLD, FSTP of a float): no clamp, a negative, a large value and zero kept.
+    /// 0x00664A10: a second set of one id writes the same slot again, so the last value is the one kept; it stores the
+    /// popped float as it is (FLD, FSTP of a float): no clamp, a negative, a large value and zero kept.
     #[test]
     fn set_atmosphere_0x00664a10_a_second_set_replaces_the_first_and_stores_the_float_unchecked() {
         let (mut w, _area) = world();
@@ -450,8 +460,8 @@ mod atmosphere_tests {
         }
     }
 
-    /// 0x00664A10: the colour ids, any id above 29 and a negative id (`CMP ECX, 0x1D; JA` at 0x00664A71, unsigned) fail the
-    /// command with -640 and set nothing.
+    /// 0x00664A10: the colour ids, any id above 29 and a negative id (`CMP ECX, 0x1D; JA` at 0x00664A71, unsigned) fail
+    /// the command with -640 and set nothing.
     #[test]
     fn set_atmosphere_0x00664a10_an_id_with_no_float_fails_and_sets_nothing() {
         let (mut w, _area) = world();
@@ -492,11 +502,11 @@ mod atmosphere_tests {
         crate::rendering::atmosphere::live_value(name, layout, w.interface().atmosphere_of(area))
     }
 
-    /// While a script has set a value of the controlled creature's area's atmosphere, that area's sky, clouds and fog shall
-    /// be drawn from the script's value for that field and from the area's layout for every other; when the script resets
-    /// the atmosphere, from the layout's alone. [SETATMOSPHERE 0x00664A10: the case table 0x00664CE4; SETATMOSPHERE_RGB
-    /// 0x00664D60; RESETATMOSPHERE 0x00664E80 with ChunkManager::SetAtmosphere 0x005CFB70; the layout's fields as the
-    /// chunk manager's load 0x005D00B0 fills the same floats]
+    /// While a script has set a value of the controlled creature's area's atmosphere, that area's sky, clouds and fog
+    /// shall be drawn from the script's value for that field and from the area's layout for every other; when the
+    /// script resets the atmosphere, from the layout's alone. [SETATMOSPHERE 0x00664A10: the case table 0x00664CE4;
+    /// SETATMOSPHERE_RGB 0x00664D60; RESETATMOSPHERE 0x00664E80 with ChunkManager::SetAtmosphere 0x005CFB70; the
+    /// layout's fields as the chunk manager's load 0x005D00B0 fills the same floats]
     #[test]
     fn a_scripts_atmosphere_value_stands_over_the_layouts_until_it_is_reset() {
         let (mut w, _area) = world();
@@ -532,8 +542,8 @@ mod atmosphere_tests {
     }
 
     /// While the controlled creature is in another area than the one a script set the atmosphere of, that other area's
-    /// atmosphere shall be its own layout's. [the handlers write `area->chunkManager_658->liveAtmosphere`, the controlled
-    /// creature's area's own block: 0x00664A52-0x00664A5B]
+    /// atmosphere shall be its own layout's. [the handlers write `area->chunkManager_658->liveAtmosphere`, the
+    /// controlled creature's area's own block: 0x00664A52-0x00664A5B]
     #[test]
     fn an_atmosphere_value_is_set_on_the_controlled_creatures_area_alone() {
         let (mut w, _area) = world();
@@ -561,9 +571,9 @@ mod atmosphere_tests {
         run(w, SET_ATMOSPHERE_RGB, &[I(id), F(r), F(g), F(b)])
     }
 
-    /// SETATMOSPHERE_RGB 0x00664D60, id 20 (0x00664E4C): the three floats go to block +0x28, +0x2C and +0x30, SetAtmosphere's
-    /// ids 0, 1 and 2, in the order popped; id 21 (0x00664E25): to block +0x68, +0x6C and +0x70, SetAtmosphere's ids 11, 12
-    /// and 13.
+    /// SETATMOSPHERE_RGB 0x00664D60, id 20 (0x00664E4C): the three floats go to block +0x28, +0x2C and +0x30,
+    /// SetAtmosphere's ids 0, 1 and 2, in the order popped; id 21 (0x00664E25): to block +0x68, +0x6C and +0x70,
+    /// SetAtmosphere's ids 11, 12 and 13.
     #[test]
     fn set_atmosphere_rgb_0x00664d60_sun_writes_the_floats_of_ids_0_to_2_and_clouds_11_to_13() {
         let (mut w, _area) = world();
@@ -603,8 +613,8 @@ mod atmosphere_tests {
         assert_eq!(w.interface().atmosphere.len(), 6);
     }
 
-    /// 0x00664D60, id 23 (0x00664DFF): block +0x00..+0x08, no SetAtmosphere id's: one entry of the three floats, a later set
-    /// replacing it; a SetAtmosphere write leaves it alone.
+    /// 0x00664D60, id 23 (0x00664DFF): block +0x00..+0x08, no SetAtmosphere id's: one entry of the three floats, a
+    /// later set replacing it; a SetAtmosphere write leaves it alone.
     #[test]
     fn set_atmosphere_rgb_0x00664d60_fog_is_its_own_three_floats() {
         let (mut w, _area) = world();
@@ -627,7 +637,8 @@ mod atmosphere_tests {
         assert!(w.interface().atmosphere.is_empty());
     }
 
-    /// 0x00664D60: with no controlled area (`JZ` at 0x00664DD1) any id, a good one included, returns 0 and sets nothing.
+    /// 0x00664D60: with no controlled area (`JZ` at 0x00664DD1) any id, a good one included, returns 0 and sets
+    /// nothing.
     #[test]
     fn set_atmosphere_rgb_0x00664d60_no_area_sets_nothing() {
         let (mut w, _area) = world();
@@ -638,7 +649,8 @@ mod atmosphere_tests {
         assert!(w.interface().atmosphere.is_empty());
     }
 
-    /// 0x00664D60: a first cell that is no int, or any of the three after it that is no float, fails with -639 (0x00664D76).
+    /// 0x00664D60: a first cell that is no int, or any of the three after it that is no float, fails with -639
+    /// (0x00664D76).
     #[test]
     fn set_atmosphere_rgb_0x00664d60_a_bad_cell_fails_the_command() {
         let (mut w, _area) = world();
@@ -649,9 +661,9 @@ mod atmosphere_tests {
         assert!(w.interface().atmosphere.is_empty());
     }
 
-    /// 0x00664D60 pops its four cells (0x00664D6D..0x00664DB4) and pushes nothing: the cell under the call is left. It stores
-    /// each float as popped (FLD, FSTP at 0x00664DFF..0x00664E5E), with no clamp: values below 0 and above 1 are kept, for
-    /// the shared floats as for the fog's.
+    /// 0x00664D60 pops its four cells (0x00664D6D..0x00664DB4) and pushes nothing: the cell under the call is left. It
+    /// stores each float as popped (FLD, FSTP at 0x00664DFF..0x00664E5E), with no clamp: values below 0 and above 1 are
+    /// kept, for the shared floats as for the fog's.
     #[test]
     fn set_atmosphere_rgb_0x00664d60_stores_unclamped_and_pushes_nothing() {
         let (mut w, _area) = world();
@@ -668,8 +680,8 @@ mod atmosphere_tests {
         assert_eq!(sky(&w, FOG_COLOUR), Some([-0.25, 2.0, -300.0]));
     }
 
-    /// RESETATMOSPHERE 0x00664E80: the live block copied back from the area's own (0x005CFB70): every float SetAtmosphere set
-    /// and every colour SetAtmosphereRGB set, the fog's included, is undone.
+    /// RESETATMOSPHERE 0x00664E80: the live block copied back from the area's own (0x005CFB70): every float
+    /// SetAtmosphere set and every colour SetAtmosphereRGB set, the fog's included, is undone.
     #[test]
     fn reset_atmosphere_0x00664e80_undoes_floats_and_colours() {
         let (mut w, _area) = world();
@@ -696,8 +708,8 @@ mod atmosphere_tests {
         assert_eq!(w.interface().atmosphere.len(), 2);
     }
 
-    /// 0x00664E80 pops nothing and pushes nothing, and answers 0 (`XOR EAX, EAX` at 0x00664EA1) with or without an area and
-    /// with nothing set: the cells under the call are left as they were.
+    /// 0x00664E80 pops nothing and pushes nothing, and answers 0 (`XOR EAX, EAX` at 0x00664EA1) with or without an area
+    /// and with nothing set: the cells under the call are left as they were.
     #[test]
     fn reset_atmosphere_0x00664e80_takes_and_leaves_the_stack_alone() {
         let (mut w, _area) = world();
@@ -718,8 +730,8 @@ mod tests {
     use crate::scripting::value::Value;
     use crate::scripting::value::Value::Int as I;
 
-    /// 0x007183A0's `SetGameMode(0xC, 0, 0)` (CALL 0x006414A0 at 0x007183B1) appends to the controller's stack, first in
-    /// first out: a request already filed stays ahead of the picker's.
+    /// 0x007183A0's `SetGameMode(0xC, 0, 0)` (CALL 0x006414A0 at 0x007183B1) appends to the controller's stack, first
+    /// in first out: a request already filed stays ahead of the picker's.
     #[test]
     fn show_party_picker_message_0x007183a0_queues_behind_an_earlier_request() {
         use crate::gui::GameMode;
@@ -772,10 +784,10 @@ mod tests {
         (result, machine.stack().to_vec())
     }
 
-    /// The id is looked up in the talk table (LocString 0x004D1C70, GetText 0x004D1EB0) and its text pushed (StackPushString at
-    /// 0x006506F7); the command answers 0 and the script goes on. An id the talk table lacks (GetString fails, `JZ` at
-    /// 0x004D1DBA) or no talk table at all (`JZ` at 0x004D1D9A) leaves the LocString's text empty (0x004D1E49): the empty
-    /// string is pushed and the script goes on.
+    /// The id is looked up in the talk table (LocString 0x004D1C70, GetText 0x004D1EB0) and its text pushed
+    /// (StackPushString at 0x006506F7); the command answers 0 and the script goes on. An id the talk table lacks
+    /// (GetString fails, `JZ` at 0x004D1DBA) or no talk table at all (`JZ` at 0x004D1D9A) leaves the LocString's text
+    /// empty (0x004D1E49): the empty string is pushed and the script goes on.
     #[test]
     fn get_string_by_strid_0x00650680_pushes_the_talk_tables_text_or_empty_for_an_id_not_found() {
         let (result, stack) = get_string_by_string_id(Some(&talk()), I(42));
@@ -789,8 +801,8 @@ mod tests {
         assert_eq!(stack, [Value::String("".into())]);
     }
 
-    /// A top cell that is no int fails StackPopInteger (`JNZ` at 0x006506C8 not taken): -639, the script fails and no string
-    /// is pushed.
+    /// A top cell that is no int fails StackPopInteger (`JNZ` at 0x006506C8 not taken): -639, the script fails and no
+    /// string is pushed.
     #[test]
     fn get_string_by_strid_0x00650680_fails_the_script_for_a_cell_not_an_int() {
         let (result, stack) = get_string_by_string_id(Some(&talk()), Value::Float(42.0));
@@ -798,9 +810,9 @@ mod tests {
         assert!(!stack.iter().any(|v| matches!(v, Value::String(_))));
     }
 
-    /// StackPopString (0x00A2F4C0) asks for a string's tag 5 (0x00A2F4E7): an int, a float, an object or a resource (tag
-    /// 0x60) on top fails the pop, and the command returns -639 (0x0065D034), failing the script; it answers 0 for a stack
-    /// with no cell (the JG at 0x00A2F4D5 not taken), which fails the same.
+    /// StackPopString (0x00A2F4C0) asks for a string's tag 5 (0x00A2F4E7): an int, a float, an object or a resource
+    /// (tag 0x60) on top fails the pop, and the command returns -639 (0x0065D034), failing the script; it answers 0 for
+    /// a stack with no cell (the JG at 0x00A2F4D5 not taken), which fails the same.
     #[test]
     fn play_or_stop_music_0x0065cfd0_fails_the_script_without_a_string() {
         use crate::scripting::commands::names::{PLAY_MUSIC, STOP_MUSIC};
@@ -859,8 +871,8 @@ mod tests {
         }
     }
 
-    /// abi_base (table 1) `AbilityType` for the clear's tests: 100 a talent, 101 a spell, 102 a skill, 103 an item ability,
-    /// 104 of type 5 (no vector of its own).
+    /// abi_base (table 1) `AbilityType` for the clear's tests: 100 a talent, 101 a spell, 102 a skill, 103 an item
+    /// ability, 104 of type 5 (no vector of its own).
     const CLEAR_ROWS: crate::test_support::Tables = crate::test_support::Tables {
         ints: &[
             (1, "AbilityType", 100, crate::game::abilities::held::TALENT),
@@ -872,8 +884,8 @@ mod tests {
         ..crate::test_support::Tables::NONE
     };
 
-    /// CharGen_ClearAbilityList run by the hero over `cells` (after a 5 pushed below them) as an ACTION of `cells.len()`
-    /// arguments, with [`CLEAR_ROWS`]: whether it succeeded, and the stack it left.
+    /// CharGen_ClearAbilityList run by the hero over `cells` (after a 5 pushed below them) as an ACTION of
+    /// `cells.len()` arguments, with [`CLEAR_ROWS`]: whether it succeeded, and the stack it left.
     fn clear_ability_list_run(w: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
         use crate::scripting::commands::names::CHAR_GEN_CLEAR_ABILITY_LIST;
         use crate::scripting::machine::{Machine, Op, Script};
@@ -926,9 +938,9 @@ mod tests {
         }
     }
 
-    /// The object alone (`CMP argc,1 / JLE` at 0x0066A106): no kind popped, kind 0 (0x0066A0FE), the talents', spells' and
-    /// skills' vectors emptied, the item ability kept; the cell below is not taken for a kind. The command answers 0 (`XOR EAX,EAX`
-    /// at 0x0066A146) and pushes nothing: that cell stays.
+    /// The object alone (`CMP argc,1 / JLE` at 0x0066A106): no kind popped, kind 0 (0x0066A0FE), the talents', spells'
+    /// and skills' vectors emptied, the item ability kept; the cell below is not taken for a kind. The command answers
+    /// 0 (`XOR EAX,EAX` at 0x0066A146) and pushes nothing: that cell stays.
     #[test]
     fn clear_ability_list_0x0066a0d0_without_a_kind_clears_as_kind_0() {
         let (mut w, area) = crate::test_support::world();
@@ -943,8 +955,8 @@ mod tests {
         assert_eq!(held(&w, d), [103], "an explicit 0 the same");
     }
 
-    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066A12D): a placeable keeps its abilities, and an id with no object or
-    /// OBJECT_INVALID changes nothing; the command succeeds.
+    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066A12D): a placeable keeps its abilities, and an id with no
+    /// object or OBJECT_INVALID changes nothing; the command succeeds.
     #[test]
     fn clear_ability_list_0x0066a0d0_anything_not_a_creature_is_left_alone() {
         let (mut w, area) = crate::test_support::world();
@@ -973,8 +985,8 @@ mod tests {
         assert_eq!(held(&w, c), [100, 101, 102, 103]);
     }
 
-    /// `ForScript_CharGen_ClearAbilityList` (0x0071F160): a kind of 4 or more, negative ones too (compared unsigned, `JNC`
-    /// at 0x0071F17C), leaves the loop's bounds at 0..0: nothing removed, the item abilities' kind 4 included.
+    /// `ForScript_CharGen_ClearAbilityList` (0x0071F160): a kind of 4 or more, negative ones too (compared unsigned,
+    /// `JNC` at 0x0071F17C), leaves the loop's bounds at 0..0: nothing removed, the item abilities' kind 4 included.
     #[test]
     fn clear_ability_list_0x0071f160_a_kind_of_4_or_more_or_negative_clears_nothing() {
         use crate::game::abilities::held::ITEM;
@@ -987,8 +999,8 @@ mod tests {
         }
     }
 
-    /// 0x0071F160's vectors are `GetAbilityVector`'s (0x007199D0 through the thunk called at 0x0071F190): an ability whose
-    /// type is outside 1 to 4 is held in the talents' vector, so kind 1 and kind 0 remove it and kind 3 does not.
+    /// 0x0071F160's vectors are `GetAbilityVector`'s (0x007199D0 through the thunk called at 0x0071F190): an ability
+    /// whose type is outside 1 to 4 is held in the talents' vector, so kind 1 and kind 0 remove it and kind 3 does not.
     #[test]
     fn clear_ability_list_0x0071f160_a_type_past_4_is_in_the_talents_vector() {
         use crate::game::abilities::held::{SKILL, TALENT};
@@ -1004,8 +1016,8 @@ mod tests {
         }
     }
 
-    /// Each ability goes through `RemoveAbility` (CALL 0x0071EF00 at 0x0071F1D0, mode 1), which empties its slots on the
-    /// current quickbar (`RemoveQuickslotsFor` 0x0062BFA0); a kept ability's slot stays.
+    /// Each ability goes through `RemoveAbility` (CALL 0x0071EF00 at 0x0071F1D0, mode 1), which empties its slots on
+    /// the current quickbar (`RemoveQuickslotsFor` 0x0062BFA0); a kept ability's slot stays.
     #[test]
     fn clear_ability_list_0x0071f160_empties_the_removed_abilities_quickslots() {
         use crate::gui::quickbar::QuickSlot;

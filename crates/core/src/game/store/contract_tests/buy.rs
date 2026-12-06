@@ -1,5 +1,5 @@
-//! The store's requirements: a purchase, the screen's buy message (`Store::HandleMessage_BuyItemMessage` 0x007ED340) and
-//! the one purchase it makes of an item (`Store::BuyItem` 0x007ECF00).
+//! The store's requirements: a purchase, the screen's buy message (`Store::HandleMessage_BuyItemMessage` 0x007ED340)
+//! and the one purchase it makes of an item (`Store::BuyItem` 0x007ECF00).
 
 use super::*;
 
@@ -274,8 +274,8 @@ fn a_purchase_raises_no_items_received_alert() {
     assert!(!crate::gui::interface_queues::items_alert_told(&s.b.w));
 }
 
-/// After a purchase, done or refused, the store shall leave the inventory's flags as they were before it. [BuyItem: or'd
-/// with 0x404 at 0x007ECFA2, put back at 0x007ED1D4 past the failure's branch]
+/// After a purchase, done or refused, the store shall leave the inventory's flags as they were before it. [BuyItem:
+/// or'd with 0x404 at 0x007ECFA2, put back at 0x007ED1D4 past the failure's branch]
 #[test]
 fn a_purchase_puts_the_inventory_flags_back() {
     for full in [false, true] {
@@ -347,9 +347,9 @@ const fn walk(
     }
 }
 
-/// When a buy message asks a count above 1 of an item that does not stack, the store shall immediately buy one at a time
-/// the items of its stacking group, from a copy of its list's start, until the count. [HandleMessage_BuyItemMessage
-/// 0x007ED3AC, 0x007ED3EB..0x007ED480; ArrayItemIteratorImpl 0x007641D0]
+/// When a buy message asks a count above 1 of an item that does not stack, the store shall immediately buy one at a
+/// time the items of its stacking group, from a copy of its list's start, until the count.
+/// [HandleMessage_BuyItemMessage 0x007ED3AC, 0x007ED3EB..0x007ED480; ArrayItemIteratorImpl 0x007641D0]
 #[test]
 fn a_count_of_unstackable_items_is_bought_one_at_a_time_from_the_lists_start() {
     const SWORDS: &[&str] = &["sword", "sword", "sword"];
@@ -387,8 +387,8 @@ fn a_count_of_unstackable_items_is_bought_one_at_a_time_from_the_lists_start() {
     }
 }
 
-/// When a buy message's walk meets an item of infinite stock, the store shall immediately buy the rest of the count from
-/// it one at a time and end the walk. [HandleMessage_BuyItemMessage 0x007ED454, 0x007ED4A0..0x007ED4CE]
+/// When a buy message's walk meets an item of infinite stock, the store shall immediately buy the rest of the count
+/// from it one at a time and end the walk. [HandleMessage_BuyItemMessage 0x007ED454, 0x007ED4A0..0x007ED4CE]
 #[test]
 fn a_walk_buys_the_rest_from_an_infinite_item() {
     let mut s = scene(stock_of(

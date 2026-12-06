@@ -1,7 +1,7 @@
-//! An object given back by a scene: the participant's release (`ReleaseParticipant` 0x007F0790: the ambient restore, then
-//! `ReleaseLookAtByObjectId` 0x007F2D50), and what the release does (`Conversation::ReleaseLookAt` 0x007F2800, with
-//! `SendAmbientContinue` 0x007F26F0): the level of detail, the placement, the ambient behaviour or the pause, the movement
-//! controller, the timer, the replay.
+//! An object given back by a scene: the participant's release (`ReleaseParticipant` 0x007F0790: the ambient restore,
+//! then `ReleaseLookAtByObjectId` 0x007F2D50), and what the release does (`Conversation::ReleaseLookAt` 0x007F2800,
+//! with `SendAmbientContinue` 0x007F26F0): the level of detail, the placement, the ambient behaviour or the pause, the
+//! movement controller, the timer, the replay.
 
 use super::*;
 use crate::ai::ai_slice::run_pass;
@@ -26,12 +26,13 @@ fn release_bound(w: &mut World, watch: &mut Watch, bound: &[(u32, i32)]) -> Vec<
     release_effects(w, watch, &list.release_all(false))
 }
 
-/// When the conversation releases a creature whose pattern is above 0, it shall immediately, before ReleaseLookAt, set its
-/// ambient ENABLED bit, the others kept, and its AMBIENT_ANIM_PATTERN to the pattern. [ReleaseParticipant 0x007F0790: the creature cast at 0x007F07CD, JZ 0x007F07D1; 0x007F07D3..0x007F0833; 0x007F0839]
+/// When the conversation releases a creature whose pattern is above 0, it shall immediately, before ReleaseLookAt, set
+/// its ambient ENABLED bit, the others kept, and its AMBIENT_ANIM_PATTERN to the pattern. [ReleaseParticipant
+/// 0x007F0790: the creature cast at 0x007F07CD, JZ 0x007F07D1; 0x007F07D3..0x007F0833; 0x007F0839]
 #[test]
 fn a_release_restores_the_ambient_pattern_the_cut_gave() {
-    // (case, the class (none for no object), AMBIENT_SYSTEM_STATE before, the record's pattern, the two as ReleaseLookAt
-    // finds them)
+    // (case, the class (none for no object), AMBIENT_SYSTEM_STATE before, the record's pattern, the two as
+    // ReleaseLookAt finds them)
     type Row = (
         &'static str,
         Option<ObjectType>,
@@ -102,10 +103,10 @@ fn several_participants_are_released_each_whole_in_list_order() {
     assert_eq!(watch.released, [(b, Some(1), Some(3)), (a, Some(1), Some(2))]);
 }
 
-/// When a creature is released, the conversation shall immediately drop its cut's worn set, so that it wears its equipped
-/// items again and the other weapon set's stay in their set. [ReleaseLookAt 0x007F2800: RebuildAppearanceFromEquipment
-/// 0x006C1BF0 at 0x007F2881: ClearSlots 0x00748240, SetSlotFromItem 0x00748DA0, 0x006C1C31, 0x006C1CE8..0x006C1CF1,
-/// 0x006C1DB6]
+/// When a creature is released, the conversation shall immediately drop its cut's worn set, so that it wears its
+/// equipped items again and the other weapon set's stay in their set. [ReleaseLookAt 0x007F2800:
+/// RebuildAppearanceFromEquipment 0x006C1BF0 at 0x007F2881: ClearSlots 0x00748240, SetSlotFromItem 0x00748DA0,
+/// 0x006C1C31, 0x006C1CE8..0x006C1CF1, 0x006C1DB6]
 #[test]
 fn a_release_drops_the_cuts_worn_set() {
     let (mut w, c) = world_with(ObjectType::Creature, "c", Vec3::ZERO);
@@ -150,8 +151,8 @@ fn a_release_drops_the_cuts_worn_set() {
 }
 
 /// When a creature is released, ReleaseLookAt shall immediately deliver AMBIENT_CONTINUE (1026) to it if its ambient
-/// ENABLED bit is set and it is not in the party pool, else make its pause current. [ReleaseLookAt 0x007F2800: test al, 1
-/// at 0x007F298A; 0x007F29E0..0x007F2A10; SendAmbientContinue 0x007F26F0]
+/// ENABLED bit is set and it is not in the party pool, else make its pause current. [ReleaseLookAt 0x007F2800: test al,
+/// 1 at 0x007F298A; 0x007F29E0..0x007F2A10; SendAmbientContinue 0x007F26F0]
 #[test]
 fn a_release_hands_an_ambient_creature_back_and_pauses_the_rest() {
     // (case, the hero (a pool member) or a creature outside the party, its ambient state, whether it is paused)
@@ -187,8 +188,8 @@ fn a_release_hands_an_ambient_creature_back_and_pauses_the_rest() {
 }
 
 /// When the conversation lets a participant go, the conversation shall immediately make its whole release, its
-/// AMBIENT_CONTINUE delivered and its animation handed to the host, before the call returns. [ReleaseParticipant 0x007F0790
-/// -> ReleaseLookAtByObjectId 0x007F2D50 at 0x007F0839 -> ReleaseLookAt 0x007F2800 at 0x007F2D75]
+/// AMBIENT_CONTINUE delivered and its animation handed to the host, before the call returns. [ReleaseParticipant
+/// 0x007F0790 -> ReleaseLookAtByObjectId 0x007F2D50 at 0x007F0839 -> ReleaseLookAt 0x007F2800 at 0x007F2D75]
 #[test]
 fn a_released_participant_is_released_inside_the_call() {
     let (mut w, c) = world_with(ObjectType::Creature, "c", Vec3::ZERO);
@@ -209,10 +210,9 @@ fn a_released_participant_is_released_inside_the_call() {
     assert_eq!(w.creature_data(c).cut_worn, None);
 }
 
-/// When AMBIENT_CONTINUE is sent to a creature, the conversation shall immediately deliver one event 1026 to it, from it,
-/// with it as object 0, its handler run before the call returns. [SendAmbientContinue
-/// 0x007F26F0: JZ at 0x007F271C, 0x007F2765, 0x007F2773, 0x007F2780, 0x007F2791; AIMaster::DeliverNow 0x0064AD80 at
-/// 0x007F27A4]
+/// When AMBIENT_CONTINUE is sent to a creature, the conversation shall immediately deliver one event 1026 to it, from
+/// it, with it as object 0, its handler run before the call returns. [SendAmbientContinue 0x007F26F0: JZ at 0x007F271C,
+/// 0x007F2765, 0x007F2773, 0x007F2780, 0x007F2791; AIMaster::DeliverNow 0x0064AD80 at 0x007F27A4]
 #[test]
 fn ambient_continue_is_delivered_to_the_creature_inside_the_call() {
     use crate::scripting::commands::names::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
@@ -275,8 +275,8 @@ fn ambient_continue_is_delivered_to_the_creature_inside_the_call() {
     assert!(!w.has_queued(AMBIENT_CONTINUE), "nothing waits for the dispatcher");
 }
 
-/// A world whose pass has run twice, with an active creature of AI level 1 in the hero's area that has then been held (its
-/// update returning at its head, 0x006BE51C) for [`HELD_FRAMES`] frames and is held no more.
+/// A world whose pass has run twice, with an active creature of AI level 1 in the hero's area that has then been held
+/// (its update returning at its head, 0x006BE51C) for [`HELD_FRAMES`] frames and is held no more.
 fn held_creature() -> (World, u32) {
     let mut w = World::default();
     w.slice_mut().set_clock(|| 0);
@@ -298,8 +298,8 @@ fn held_creature() -> (World, u32) {
 
 /// When AMBIENT_CONTINUE is sent to an active creature no dialogue holds, the conversation shall immediately have it
 /// updated with all the time it was held, perceiving only outside a conversation's deletion. [SendAmbientContinue
-/// 0x007F26F0: slot 0x15C at 0x007F27B3; CCCreature::Update 0x006BE4B0: 0x006BE4D9, 0x006BE51C, 0x006BE58D; ~Conversation
-/// 0x007F0F50: 0x007F0F80]
+/// 0x007F26F0: slot 0x15C at 0x007F27B3; CCCreature::Update 0x006BE4B0: 0x006BE4D9, 0x006BE51C, 0x006BE58D;
+/// ~Conversation 0x007F0F50: 0x007F0F80]
 #[test]
 fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
     // (case, how the world stands as it is sent, the update owed)
@@ -359,9 +359,9 @@ fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
     );
 }
 
-/// When a released creature has CREATURE_SPAWN_DEAD set, ReleaseLookAt shall immediately replay animation row 1 and let go
-/// of its sync pair; without it, it shall replay nothing. [ReleaseLookAt 0x007F2800:
-/// ReplayEffectAnimation 0x006964D0 at 0x007F2B22, PUSH 0x1 at 0x00696566; CCCreature::Play 0x006AA7E0: 0x006AA83B]
+/// When a released creature has CREATURE_SPAWN_DEAD set, ReleaseLookAt shall immediately replay animation row 1 and let
+/// go of its sync pair; without it, it shall replay nothing. [ReleaseLookAt 0x007F2800: ReplayEffectAnimation
+/// 0x006964D0 at 0x007F2B22, PUSH 0x1 at 0x00696566; CCCreature::Play 0x006AA7E0: 0x006AA83B]
 #[test]
 fn a_spawn_dead_creature_is_replayed_and_lets_go_of_its_pair() {
     use crate::animation::sync_align::{ATTACKER_ATTACH_EVENT, HOOK_ID, on_attach_point_event};
@@ -382,8 +382,9 @@ fn a_spawn_dead_creature_is_replayed_and_lets_go_of_its_pair() {
     }
 }
 
-/// A host whose ground rises with x (z = x / 2) west of x = 10 and has none from there, and whose `GetSafeLocation` answers
-/// `safe` (none: no spot; a spot it finds is on that ground), noting the radius it was asked with; nothing overlaps.
+/// A host whose ground rises with x (z = x / 2) west of x = 10 and has none from there, and whose `GetSafeLocation`
+/// answers `safe` (none: no spot; a spot it finds is on that ground), noting the radius it was asked with; nothing
+/// overlaps.
 struct Ground {
     safe: Option<Vec3>,
     radius: std::cell::Cell<Option<f32>>,
@@ -423,12 +424,12 @@ enum Who {
     Stranger(Vec3, bool),
 }
 
-/// When a creature is released with a controlled creature's area, ReleaseLookAt shall immediately put a pool member at a
-/// safe spot within 20.0, and another in an area on the ground under it; then the physics controller made again snaps
+/// When a creature is released with a controlled creature's area, ReleaseLookAt shall immediately put a pool member at
+/// a safe spot within 20.0, and another in an area on the ground under it; then the physics controller made again snaps
 /// an active creature in an area to the ground where it stands, the one left where no safe spot was found and the one
-/// released with no controlled creature's area among them. [ReleaseLookAt 0x007F2800: 0x007F2893, 0x00AE72FC, 0x007F28E5,
-/// 0x007F2907, SetPosition at 0x007F2948, CreatePhysicsController at 0x007F2B00; SnapToGround 0x006A5DE0: 0x006A5E1F,
-/// 0x006A5E4C, 0x006A5E5D, 0x006A5E77..0x006A5E9B]
+/// released with no controlled creature's area among them. [ReleaseLookAt 0x007F2800: 0x007F2893, 0x00AE72FC,
+/// 0x007F28E5, 0x007F2907, SetPosition at 0x007F2948, CreatePhysicsController at 0x007F2B00; SnapToGround 0x006A5DE0:
+/// 0x006A5E1F, 0x006A5E4C, 0x006A5E5D, 0x006A5E77..0x006A5E9B]
 #[test]
 fn a_released_creature_is_placed_again() {
     // (case, who, a controlled creature's area, the safe spot, where it stands after, the safe radius asked)
@@ -568,7 +569,8 @@ fn a_released_creature_has_its_physics_controller_made_again() {
 }
 
 /// When an object is released, ReleaseLookAt shall immediately give it back the model levels its bind kept, first; a
-/// placeable has nothing to show handed to the host. [ReleaseLookAt 0x007F2800: RestoreLodState 0x006952C0 at 0x007F2839]
+/// placeable has nothing to show handed to the host. [ReleaseLookAt 0x007F2800: RestoreLodState 0x006952C0 at
+/// 0x007F2839]
 #[test]
 fn a_release_gives_back_the_kept_levels_first() {
     let (mut w, door) = world_with(ObjectType::Placeable, "door", Vec3::ZERO);
@@ -580,9 +582,9 @@ fn a_release_gives_back_the_kept_levels_first() {
     assert!(w.told::<crate::conversation::scene_objects::ReleasePlay>().is_empty());
 }
 
-/// When an object is released, ReleaseLookAt shall immediately set its timer to the world clock, so that its next update
-/// is given one frame and not the time it was held. [ReleaseLookAt 0x007F2800: ObjectTimer::Update at 0x007F2B0B (a
-/// creature), 0x007F2B50 (a placeable); CCCreature::Update 0x006BE51C]
+/// When an object is released, ReleaseLookAt shall immediately set its timer to the world clock, so that its next
+/// update is given one frame and not the time it was held. [ReleaseLookAt 0x007F2800: ObjectTimer::Update at 0x007F2B0B
+/// (a creature), 0x007F2B50 (a placeable); CCCreature::Update 0x006BE51C]
 #[test]
 fn a_release_restarts_the_objects_timer() {
     let pass = |w: &mut World| run_pass(w, FRAME_MS, false, &mut |_, _| {});

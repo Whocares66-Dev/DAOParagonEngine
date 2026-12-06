@@ -4,14 +4,16 @@
 //! template's where it has one (the host sets them), else as scripts set it, else its default.
 //!
 //! `CCCreature` methods whose rule the core keeps in another module (each checked against its function, 2026-11):
-//! `ConsumeAmmunition` 0x006A6740 is `shot_fired` (items/equipment.rs); `GetWeaponCombatRating` 0x006A8680, `GetWeaponBaseDamage`
-//! 0x006A86F0 and `GetHandWeaponArmourPenetration` 0x006A87E0 are `weapon_column` (the same file), `GetHandItems` 0x006A2B40 its
-//! `hands`; `FindItemByTag` 0x006A2E60, `CountItemsByTag` 0x006A2EA0 and `TakeItemsByTag` 0x006B3410 are the arms 675, 380 and 379
-//! (scripting/commands/items/inventory.rs); `ForScript_EndHeartbeat` 0x0069F460 is the arm 343 (party.rs); `GetHealth` 0x006AB4B0 is
-//! [`crate::world::World::health_of`] and `SetCurrentHealth` 0x006A7DD0 `World::set_property` of the current health (the
-//! spawn-dead creature's death, effects/death.rs); `AddAbility` 0x006A8A70 and `RemoveAbility` 0x006A8A40, the party's per-member
-//! item-ability instances, are party/item_abilities.rs (called from 0x0062FB25, 0x0062FC4F, 0x0062FCAC);
-//! `ForScript_GetClassRank` 0x006B1560 and `ForScript_SetClassRank` 0x006B6120 are the arms 623 and 325 below.
+//! `ConsumeAmmunition` 0x006A6740 is `shot_fired` (items/equipment.rs); `GetWeaponCombatRating` 0x006A8680,
+//! `GetWeaponBaseDamage` 0x006A86F0 and `GetHandWeaponArmourPenetration` 0x006A87E0 are `weapon_column` (the same
+//! file), `GetHandItems` 0x006A2B40 its `hands`; `FindItemByTag` 0x006A2E60, `CountItemsByTag` 0x006A2EA0 and
+//! `TakeItemsByTag` 0x006B3410 are the arms 675, 380 and 379 (scripting/commands/items/inventory.rs);
+//! `ForScript_EndHeartbeat` 0x0069F460 is the arm 343 (party.rs); `GetHealth` 0x006AB4B0 is
+//! [`crate::world::World::health_of`] and `SetCurrentHealth` 0x006A7DD0 `World::set_property` of the current health
+//! (the spawn-dead creature's death, effects/death.rs); `AddAbility` 0x006A8A70 and `RemoveAbility` 0x006A8A40, the
+//! party's per-member item-ability instances, are party/item_abilities.rs (called from 0x0062FB25, 0x0062FC4F,
+//! 0x0062FCAC); `ForScript_GetClassRank` 0x006B1560 and `ForScript_SetClassRank` 0x006B6120 are the arms 623 and 325
+//! below.
 
 use crate::game::combat;
 use crate::math::Vec3;
@@ -45,7 +47,8 @@ pub mod setters;
 #[cfg(test)]
 pub(crate) mod tests_support;
 
-/// An ability record's GUIType (+0x1B8) that raises no alert: `AddUberAbilityAlert` skips 0xC (`CMP EAX, 0xC` at 0x0062921A).
+/// An ability record's GUIType (+0x1B8) that raises no alert: `AddUberAbilityAlert` skips 0xC (`CMP EAX, 0xC` at
+/// 0x0062921A).
 const GUI_TYPE_HIDDEN: i32 = 12;
 
 /// The body of script command 433 (GetNearestObject) and of 127, 434 and 435 (GetNearestObjectByHostility,
@@ -58,7 +61,8 @@ const GUI_TYPE_HIDDEN: i32 = 12;
 /// - active, unless a tag is asked for (scripts find a creature they set inactive by its tag,
 ///   bhm100tr_jowan_caught's Irving, Greagoir and Duncan);
 /// - the type mask (OBJECT_TYPE_* bits);
-/// - the tag, compared without case (`ECString::EqualsNoCase` in the filter 0x0067FEC0, whose body 0x004C0350 lowers A-Z);
+/// - the tag, compared without case (`ECString::EqualsNoCase` in the filter 0x0067FEC0, whose body 0x004C0350 lowers
+///   A-Z);
 /// - the group, unless -1;
 /// - hostile to the source by IsObjectHostile's rule (0x0064B900, both creatures), when asked;
 /// - living, when asked: the health slot (+0x120) above 0, so an item (-1) never is;
@@ -96,10 +100,10 @@ pub(crate) fn get_nearest_objects(
             && (!living || world.health_of(o.id) > 0)
             && (!perceived || seen.contains(&o.id))
     };
-    // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02: none, no result),
-    // the source first at distance 0 with include_self when it passes the filter, then the list walked outward from the
-    // source's index. An id already held is skipped, an id the world no longer has is skipped, and an object that fails the
-    // filter is skipped without a stop test.
+    // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02:
+    // none, no result), the source first at distance 0 with include_self when it passes the filter, then the list
+    // walked outward from the source's index. An id already held is skipped, an id the world no longer has is skipped,
+    // and an object that fails the filter is skipped without a stop test.
     let sorted = world.objects_by_x(area);
     let Some(start) = sorted.iter().position(|&id| id == from) else {
         return Vec::new();
@@ -128,9 +132,9 @@ pub(crate) fn get_nearest_objects(
 
 /// The banner of an ability given (`Notifications::AddUberAbilityAlert` 0x006291C0): only when the ability's GUI record
 /// (`GuiAbilityRecords::Find` 0x0062C730: here an abi_base row) exists and its GUIType (+0x1B8) is not 12; the record's
-/// name (+0x1C8, `NameStrRef`, hash 0x3273F70D, read at 0x0062CA5B) and icon (+0xD0, `Icon`) go with it. The record is an abi_base row:
-/// `GuiAbilityRecords::Find` (0x0062C730) reads each field of it from table 1 by column hash (GUIType 0xDE32796D into
-/// +0x1B8 at 0x0062C97D).
+/// name (+0x1C8, `NameStrRef`, hash 0x3273F70D, read at 0x0062CA5B) and icon (+0xD0, `Icon`) go with it. The record is
+/// an abi_base row: `GuiAbilityRecords::Find` (0x0062C730) reads each field of it from table 1 by column hash (GUIType
+/// 0xDE32796D into +0x1B8 at 0x0062C97D).
 pub(crate) fn alert_ability_given(world: &mut World, tables: &dyn Data, creature: u32, ability: i32, kind: i32) {
     let d = tables;
     let Some(ability_type) = d.m2da_int(1, "AbilityType", ability, "") else {

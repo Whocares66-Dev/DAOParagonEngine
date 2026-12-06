@@ -1,38 +1,40 @@
 //! A voice's rules in the host's mixer: where it is heard from, what its distance leaves of it, how it fades, where it
-//! starts. The exe gives these to FMOD, whose own rolloff and pan are closed; what is cited is the exe's, the rest is the
-//! mixer's design and says so.
+//! starts. The exe gives these to FMOD, whose own rolloff and pan are closed; what is cited is the exe's, the rest is
+//! the mixer's design and says so.
 
 use crate::math::Vec3;
 
-/// The categories whose voices `sound_settings` row 1 limits, as the exe spells them: `IsAmbientVO` (0x005C32D0) and the
-/// manager's recount (0x005BD880) compare an event's category with them by `strcmp` and
-/// `operator==`, case and all (`VOambient` 0x00AFEB60, `VOambient_ss` 0x00AFEB44, `CRambient_ss` 0x00AFECF4).
+/// The categories whose voices `sound_settings` row 1 limits, as the exe spells them: `IsAmbientVO` (0x005C32D0) and
+/// the manager's recount (0x005BD880) compare an event's category with them by `strcmp` and `operator==`, case and all
+/// (`VOambient` 0x00AFEB60, `VOambient_ss` 0x00AFEB44, `CRambient_ss` 0x00AFECF4).
 pub const AMBIENT_VO: [&str; 3] = ["VOambient", "VOambient_ss", "CRambient_ss"];
 
 /// The mixer's design: the least distance a rolloff divides by, so a voice at the listener is at its full level.
 const NEAREST: f32 = 1e-3;
 
-/// The mixer's design: the distance to the side at which a voice is panned whole, metres; nearer, it comes to the centre.
+/// The mixer's design: the distance to the side at which a voice is panned whole, metres; nearer, it comes to the
+/// centre.
 const PAN_FULL_AT: f32 = 2.0;
 
 /// The mixer's design: how far of the quarter turn between the two sides a voice wholly to one side is panned.
 const PAN_WIDTH: f32 = 0.7;
 
 /// The distance a voice's rolloff runs out at: the max distance, widened by the scale for a custom rolloff
-/// (`ApplyMaxDistanceScale` 0x005B6AF0 sets the content's property to scale x max and answers whether that took, 0x005B6B13;
-/// without a content, 0x005B6AF7, it does nothing).
+/// (`ApplyMaxDistanceScale` 0x005B6AF0 sets the content's property to scale x max and answers whether that took,
+/// 0x005B6B13; without a content, 0x005B6AF7, it does nothing).
 pub fn rolloff_reach(max: f32, scale: f32, custom_rolloff: bool) -> f32 {
     if custom_rolloff { max * scale } else { max }
 }
 
-/// The listener's offset to a sound, as FMOD takes it: the position itself when it is head-relative (the occlusion test's
-/// start distance is the position's length then, 0x005B7273).
+/// The listener's offset to a sound, as FMOD takes it: the position itself when it is head-relative (the occlusion
+/// test's start distance is the position's length then, 0x005B7273).
 pub fn listener_offset(at: Vec3, listener: Vec3, relative: bool) -> Vec3 {
     if relative { at } else { at - listener }
 }
 
-/// The level a voice's distance gives it: its own curve over the distance (`curve`, asked at the distance over the reach),
-/// or FMOD's rolloff (1 within `min`, `min` over the distance beyond); nothing at the reach and past it. The mixer's design.
+/// The level a voice's distance gives it: its own curve over the distance (`curve`, asked at the distance over the
+/// reach), or FMOD's rolloff (1 within `min`, `min` over the distance beyond); nothing at the reach and past it. The
+/// mixer's design.
 pub fn rolloff(reach: f32, min: f32, curve: Option<&dyn Fn(f32) -> f32>, d: f32) -> f32 {
     if d >= reach {
         return 0.0;
@@ -44,15 +46,15 @@ pub fn rolloff(reach: f32, min: f32, curve: Option<&dyn Fn(f32) -> f32>, d: f32)
     }
 }
 
-/// A voice's audibility, what `Event::getInfo` answers the occlusion test with (0x005B72F9): its gain before distance, the
-/// rolloff at its distance (`level`) and what its occlusion lets through; 0 beyond its reach or fully occluded. The mixer's
-/// design: FMOD's own is closed.
+/// A voice's audibility, what `Event::getInfo` answers the occlusion test with (0x005B72F9): its gain before distance,
+/// the rolloff at its distance (`level`) and what its occlusion lets through; 0 beyond its reach or fully occluded. The
+/// mixer's design: FMOD's own is closed.
 pub fn audibility(gain: f32, level: f32, occlusion: f32) -> f32 {
     gain * level * (1.0 - occlusion)
 }
 
-/// The left and right gains of a voice `to` from the listener, whose right is `right`: panned by the side it is on, less as
-/// it comes near (a voice at the listener is centred), at equal power. The mixer's design.
+/// The left and right gains of a voice `to` from the listener, whose right is `right`: panned by the side it is on,
+/// less as it comes near (a voice at the listener is centred), at equal power. The mixer's design.
 pub fn pan_gains(to: Vec3, right: Vec3) -> (f32, f32) {
     let flat = Vec3::new(to.x, to.y, 0.0);
     let side = if flat.length() > NEAREST {
@@ -77,8 +79,8 @@ pub fn options_gain(disabled: bool, sound_disabled: bool, volume: f32) -> f32 {
     }
 }
 
-/// Whether the ambient VO playing (the instances counted last frame, the manager's +0x58) has reached `sound_settings` row
-/// 1's limit; never with no such row.
+/// Whether the ambient VO playing (the instances counted last frame, the manager's +0x58) has reached `sound_settings`
+/// row 1's limit; never with no such row.
 pub fn ambient_vo_full(limit: Option<usize>, playing: usize) -> bool {
     limit.is_some_and(|limit| playing >= limit)
 }
@@ -86,9 +88,9 @@ pub fn ambient_vo_full(limit: Option<usize>, playing: usize) -> bool {
 /// `SoundManager::Update`'s recount (0x005BD880) of the ambient VO playing, the manager's +0x58: zeroed before the walk
 /// over the instances (0x005BD8EE), then one more for each instance that is playing whose category is one of
 /// [`AMBIENT_VO`] (`ADD [EBX + 0x58], EBP` at 0x005BDBC1, EBP holding 1). It counts instances, not what each sounds:
-/// `playing` gives, for every voice playing, its category and the instance it is of, and an instance of several voices is
-/// counted once. The mixer holds its categories lower-cased, so they are compared in any case here; the game's projects
-/// spell these three as the exe does, so the count is the same.
+/// `playing` gives, for every voice playing, its category and the instance it is of, and an instance of several voices
+/// is counted once. The mixer holds its categories lower-cased, so they are compared in any case here; the game's
+/// projects spell these three as the exe does, so the count is the same.
 pub fn update_ambient_vo_count<'a, I: Ord>(playing: impl Iterator<Item = (&'a str, I)>) -> usize {
     playing
         .filter(|(category, _)| AMBIENT_VO.iter().any(|a| a.eq_ignore_ascii_case(category)))
@@ -97,12 +99,12 @@ pub fn update_ambient_vo_count<'a, I: Ord>(playing: impl Iterator<Item = (&'a st
         .len()
 }
 
-/// Whether an event is refused at its start (`SoundEventInstance::Resolve` 0x005BA530, 0x005BA66C..0x005BA691, silently,
-/// before the event is loaded): `CContent_FMOD::IsAmbientVO` (slot +0xAC, 0x005C32D0) says the path is an ambient voice,
-/// its path holding `/VO/` past its first character (`Find(L"/VO/", 0) > 0`, so a path that begins with it is not one) and
-/// the event of that very path (`category`, none where the path has no event of its own: a voice line played through a
-/// template is never refused, `GetEventFromSystem` 0x005C1C20 failing) of the [`AMBIENT_VO`] categories, compared with
-/// their case; while those playing have reached row 1's limit (`full`, [`ambient_vo_full`]).
+/// Whether an event is refused at its start (`SoundEventInstance::Resolve` 0x005BA530, 0x005BA66C..0x005BA691,
+/// silently, before the event is loaded): `CContent_FMOD::IsAmbientVO` (slot +0xAC, 0x005C32D0) says the path is an
+/// ambient voice, its path holding `/VO/` past its first character (`Find(L"/VO/", 0) > 0`, so a path that begins with
+/// it is not one) and the event of that very path (`category`, none where the path has no event of its own: a voice
+/// line played through a template is never refused, `GetEventFromSystem` 0x005C1C20 failing) of the [`AMBIENT_VO`]
+/// categories, compared with their case; while those playing have reached row 1's limit (`full`, [`ambient_vo_full`]).
 pub fn refuses_ambient_vo(path: &str, category: Option<&str>, full: bool) -> bool {
     path.find("/VO/").is_some_and(|at| at > 0) && category.is_some_and(|c| AMBIENT_VO.contains(&c)) && full
 }
@@ -114,8 +116,8 @@ pub fn seek(lead: f32, start: f32, secs: f32) -> (f32, f32) {
     (lead - into_lead, start + secs - into_lead)
 }
 
-/// How fast a voice's fade moves, a second's share: over the fade asked of it while it loaded (`stop_after`) where there
-/// is one, else over its fade-in; at once where the time is 0.
+/// How fast a voice's fade moves, a second's share: over the fade asked of it while it loaded (`stop_after`) where
+/// there is one, else over its fade-in; at once where the time is 0.
 pub fn fade_rate(stop_after: Option<f32>, fade_in: f32) -> f32 {
     match stop_after {
         Some(s) if s > 0.0 => 1.0 / s,
@@ -134,8 +136,8 @@ pub fn fade_step(fade: f32, target: f32, rate: f32, dt: f32) -> f32 {
     }
 }
 
-/// How long a voice that is not looped sounds: its wave's time at its speed (`seconds`) less where it started in it (the
-/// wave's `start` over the speed), and the silence before it.
+/// How long a voice that is not looped sounds: its wave's time at its speed (`seconds`) less where it started in it
+/// (the wave's `start` over the speed), and the silence before it.
 pub fn voice_seconds(seconds: f32, start: f32, speed: f32, lead: f32) -> f32 {
     seconds - (start / speed).min(seconds) + lead
 }
@@ -187,9 +189,10 @@ mod tests {
     }
 
     /// While the ambient VO playing has reached its limit, the resolver shall refuse an event whose path holds `/VO/`
-    /// past its first character and whose own event's category is exactly `VOambient`, `VOambient_ss` or `CRambient_ss`,
-    /// and no other; a line with no event of its own (played through a template) is never refused. [the resolver
-    /// 0x005BA66C; IsAmbientVO 0x005C32D0: `Find(L"/VO/", 0) > 0`, `GetEventFromSystem` 0x005C1C20 on the path, `strcmp`]
+    /// past its first character and whose own event's category is exactly `VOambient`, `VOambient_ss` or
+    /// `CRambient_ss`, and no other; a line with no event of its own (played through a template) is never refused. [the
+    /// resolver 0x005BA66C; IsAmbientVO 0x005C32D0: `Find(L"/VO/", 0) > 0`, `GetEventFromSystem` 0x005C1C20 on the
+    /// path, `strcmp`]
     #[test]
     fn ambient_vo_is_refused_at_the_limit_and_only_a_voice_event_of_its_categories() {
         assert!(!ambient_vo_full(None, 9), "no row, no limit");

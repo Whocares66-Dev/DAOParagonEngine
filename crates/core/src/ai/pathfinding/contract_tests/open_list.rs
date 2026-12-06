@@ -35,9 +35,9 @@ fn heap_of(pushed: &[HeapItem]) -> EngineHeap {
     heap
 }
 
-/// When two open nodes are compared, the pathfinder shall take the first as worse when its f is over by more than
-/// the float 0.001 widened (the double at 0x00AE7118), or within it its g is under by more than it, in double; NaN never. [internal; IsWorse 0x00A52350:
-/// 0x00A52368, 0x00A52383, 0x00A523A1; HeapNodeWorse 0x00A53700: 0x00A537BC-0x00A53845]
+/// When two open nodes are compared, the pathfinder shall take the first as worse when its f is over by more than the
+/// float 0.001 widened (the double at 0x00AE7118), or within it its g is under by more than it, in double; NaN never.
+/// [internal; IsWorse 0x00A52350: 0x00A52368, 0x00A52383, 0x00A523A1; HeapNodeWorse 0x00A53700: 0x00A537BC-0x00A53845]
 #[test]
 fn a_node_is_worse_by_a_higher_f_or_among_equal_f_a_lower_g() {
     struct Fine {
@@ -193,8 +193,8 @@ fn a_relaxed_node_lowers_its_f_by_the_g_saved_and_rises_from_its_place() {
 }
 
 /// When a node's state is asked, the pathfinder shall answer unseen before its push, open from its push and while
-/// relaxed, and closed for good from its pop. [internal; NodeState 0x00A52470: 0x00A524AA, 0x00A524BD; AbstractSearch::Search
-/// 0x00A53440]
+/// relaxed, and closed for good from its pop. [internal; NodeState 0x00A52470: 0x00A524AA, 0x00A524BD;
+/// AbstractSearch::Search 0x00A53440]
 #[test]
 fn a_node_is_unseen_until_pushed_open_until_popped_and_then_closed() {
     let heap = EngineHeap::with_keys(4);
@@ -228,7 +228,8 @@ fn a_node_is_unseen_until_pushed_open_until_popped_and_then_closed() {
 }
 
 /// When a fine node is pushed or relaxed, the pathfinder shall store its g in half cells truncated: a push adds 1 for a
-/// turn, a relaxation none and only for a strictly smaller g. [internal; PushOpenNode 0x00A552E0: 0x00A5534D; 0x00A55480]
+/// turn, a relaxation none and only for a strictly smaller g. [internal; PushOpenNode 0x00A552E0: 0x00A5534D;
+/// 0x00A55480]
 #[test]
 fn a_push_charges_a_turn_in_half_cells_and_a_relaxation_does_not() {
     struct Relaxed {

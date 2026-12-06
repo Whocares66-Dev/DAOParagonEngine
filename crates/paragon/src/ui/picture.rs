@@ -1,11 +1,12 @@
-//! A save's picture: the world without the interface. The engine asks for it as a deferred screenshot with the hide-the-interface
-//! flag (`IGraphicsInternal::RequestScreenshot` 0x00527F90, from `GameModeLoading::Worker` 0x006C6520's state 10 at 0x006C6BC0:
-//! `SaveLoadProxy::ScreenshotPath` 0x006CB7A0's `screen.dds`), and `IGraphicsInternal::EndFrame` 0x00528BB0 takes it in the GUI
-//! pass after the scene and the vignette and before `DisplayMovies` 0x00528640 and `DrawGuiMovies` 0x005287B0, clearing the flag
-//! (+0x154) so that the movies are drawn on the frame that follows it. Here the frame the vanilla view has made (frame_space.rs
-//! steps 1 to 4, the 8-bit gamma values the game's back buffer holds, before the Gamma ramp, which the game applies in hardware)
-//! is copied out ahead of the interface's movies ([`capture`], before `interface_over_frame`), read back once the frame is
-//! submitted ([`read_back`]) and made a DDS ([`crate::ui::saves::dds_of`]).
+//! A save's picture: the world without the interface. The engine asks for it as a deferred screenshot with the
+//! hide-the-interface flag (`IGraphicsInternal::RequestScreenshot` 0x00527F90, from `GameModeLoading::Worker`
+//! 0x006C6520's state 10 at 0x006C6BC0: `SaveLoadProxy::ScreenshotPath` 0x006CB7A0's `screen.dds`), and
+//! `IGraphicsInternal::EndFrame` 0x00528BB0 takes it in the GUI pass after the scene and the vignette and before
+//! `DisplayMovies` 0x00528640 and `DrawGuiMovies` 0x005287B0, clearing the flag (+0x154) so that the movies are drawn
+//! on the frame that follows it. Here the frame the vanilla view has made (frame_space.rs steps 1 to 4, the 8-bit gamma
+//! values the game's back buffer holds, before the Gamma ramp, which the game applies in hardware) is copied out ahead
+//! of the interface's movies ([`capture`], before `interface_over_frame`), read back once the frame is submitted
+//! ([`read_back`]) and made a DDS ([`crate::ui::saves::dds_of`]).
 
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::prelude::*;
@@ -19,7 +20,8 @@ use bevy::render::{RenderApp, RenderSystems};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// The bytes of a pixel of the frame: A8R8G8B8, the format of the back buffer `EndFrame` (0x00528BB0) takes the screenshot of.
+/// The bytes of a pixel of the frame: A8R8G8B8, the format of the back buffer `EndFrame` (0x00528BB0) takes the
+/// screenshot of.
 const PIXEL_BYTES: usize = 4;
 
 /// Where a picture's DDS goes.
@@ -119,7 +121,8 @@ fn capture(
     });
 }
 
-/// After the frame is submitted: the copy's buffer asked to map, and read once it has (Bevy polls the device each frame).
+/// After the frame is submitted: the copy's buffer asked to map, and read once it has (Bevy polls the device each
+/// frame).
 fn read_back(picture: Res<Picture>) {
     let mut state = picture.0.lock().unwrap();
     if let Some(copy) = state.copied.take() {

@@ -43,8 +43,8 @@ struct RunsOn {
 
 /// When the host's clock runs on with the clocks going, the world timer shall immediately read its reading plus the
 /// whole milliseconds run, a day being 7,200,000 ms and whole days carried into the day. [`EC::WorldTimer::Advance`
-/// 0x00A35A10, `WorldTime` 0x00A35AF0 (0x00A35B25, 0x00A35B43, 0x00A35B6B), `SetMinutesPerHour` 0x00A35E50 called with 5
-/// by the constructor 0x00A35F30]
+/// 0x00A35A10, `WorldTime` 0x00A35AF0 (0x00A35B25, 0x00A35B43, 0x00A35B6B), `SetMinutesPerHour` 0x00A35E50 called with
+/// 5 by the constructor 0x00A35F30]
 #[test]
 fn the_world_timer_runs_on_with_the_hosts_clock() {
     #[rustfmt::skip]
@@ -257,9 +257,9 @@ struct SetStopped {
     two_seconds_after: (i32, i32),
 }
 
-/// If the world timer is set while the clocks are stopped, then the world timer shall read the pair set, as it is, until
-/// they start, and run on from that pair after. [`SetWorldTime` 0x00A35A80 at 0x00A35AD5 and 0x00A35AE0, `WorldTime`
-/// 0x00A35AF0 at 0x00A35AFB, `Unfreeze` 0x00A35E20; a load under `UpdateGameLoad`'s pause 0x006C76F0]
+/// If the world timer is set while the clocks are stopped, then the world timer shall read the pair set, as it is,
+/// until they start, and run on from that pair after. [`SetWorldTime` 0x00A35A80 at 0x00A35AD5 and 0x00A35AE0,
+/// `WorldTime` 0x00A35AF0 at 0x00A35AFB, `Unfreeze` 0x00A35E20; a load under `UpdateGameLoad`'s pause 0x006C76F0]
 #[test]
 fn a_time_set_while_the_clocks_are_stopped_is_where_they_start_from() {
     #[rustfmt::skip]
@@ -283,7 +283,8 @@ fn a_time_set_while_the_clocks_are_stopped_is_where_they_start_from() {
 }
 
 /// When the clocks stop or start, the world timer shall immediately tell the animation manager to pause or to go on.
-/// [`SetWorldClocksStopped` 0x005D5540, `SetPaused` through slot 0x14 at 0x005D55AD; `SetPaused` 0x005D6740 at 0x005D67D7]
+/// [`SetWorldClocksStopped` 0x005D5540, `SetPaused` through slot 0x14 at 0x005D55AD; `SetPaused` 0x005D6740 at
+/// 0x005D67D7]
 #[test]
 fn the_animation_manager_is_told_when_the_clocks_stop_or_start() {
     for stop in [Stop::Direct, Stop::Pause] {
@@ -375,10 +376,11 @@ fn a_cuts_leave_starts_the_clocks_under_a_pause_taken_in_it() {
     assert!(animation_paused(&w), "the unpause is no change of the clocks");
 }
 
-/// If the game is paused and unpaused while a cut holds the clocks, then the unpause shall start the clocks and the world
-/// timer run on though the cut still holds the world: the pause and the hold are one state, which the unpause clears.
-/// [`CClientExoApp::SetPaused` 0x005D6740 hands every change to `SetWorldClocksStopped` 0x005D5540 (0x005D67D7), which
-/// tests only the app's +0x100 and thaws the timer (`Unfreeze` 0x00A35E20); the world timer's `Advance` 0x00A35A10]
+/// If the game is paused and unpaused while a cut holds the clocks, then the unpause shall start the clocks and the
+/// world timer run on though the cut still holds the world: the pause and the hold are one state, which the unpause
+/// clears. [`CClientExoApp::SetPaused` 0x005D6740 hands every change to `SetWorldClocksStopped` 0x005D5540
+/// (0x005D67D7), which tests only the app's +0x100 and thaws the timer (`Unfreeze` 0x00A35E20); the world timer's
+/// `Advance` 0x00A35A10]
 #[test]
 fn an_unpause_in_a_held_cut_starts_the_clocks() {
     let mut w = started(Start::Loaded(450_300, 1_000_000));
@@ -434,8 +436,8 @@ struct Step {
 }
 
 /// When an object's update steps its own timer, the world timer shall give the milliseconds since its last step: 0 at
-/// the first, whole days dropped, and 0 where the reading is now earlier. [`ObjectTimer::Update` 0x006FA1D0 (0x006FA211,
-/// 0x006FA252), `SubtractTimes` 0x00A35ED0 (0x00A35EEF), `CompareTimes` 0x00A35BE0]
+/// the first, whole days dropped, and 0 where the reading is now earlier. [`ObjectTimer::Update` 0x006FA1D0
+/// (0x006FA211, 0x006FA252), `SubtractTimes` 0x00A35ED0 (0x00A35EEF), `CompareTimes` 0x00A35BE0]
 #[test]
 fn an_objects_timer_steps_by_the_milliseconds_since_its_last_step() {
     #[rustfmt::skip]
@@ -552,9 +554,9 @@ struct Kept {
     ask: bool,
 }
 
-/// If SetPaused is a pause, a refused unpause or no change, then the world timer shall leave the tutorial control's pause
-/// byte set. [`SetPaused` 0x005D6740: 0x005D6757, 0x005D6780; `GameMode::OnPausedChanged` 0x006946E0 clears it on an
-/// unpause alone]
+/// If SetPaused is a pause, a refused unpause or no change, then the world timer shall leave the tutorial control's
+/// pause byte set. [`SetPaused` 0x005D6740: 0x005D6757, 0x005D6780; `GameMode::OnPausedChanged` 0x006946E0 clears it on
+/// an unpause alone]
 #[test]
 fn only_an_unpause_made_clears_the_tutorial_controls_pause() {
     #[rustfmt::skip]
@@ -575,8 +577,8 @@ fn only_an_unpause_made_clears_the_tutorial_controls_pause() {
     }
 }
 
-/// When the controller switches into the cutscene mode, the world timer shall immediately stop the clocks, which explore
-/// does not. [`GameModeCutscene::Enter` 0x00692980, `SetWorldClocksStopped(1)` at 0x00692B17]
+/// When the controller switches into the cutscene mode, the world timer shall immediately stop the clocks, which
+/// explore does not. [`GameModeCutscene::Enter` 0x00692980, `SetWorldClocksStopped(1)` at 0x00692B17]
 #[test]
 fn the_cutscene_modes_enter_stops_the_clocks() {
     let mut w = bare_world();
@@ -594,9 +596,9 @@ struct Leave {
     after: GameMode,
 }
 
-/// When the cutscene mode is left, the world timer shall start the clocks after the cut's end script, which runs in mode
-/// 5 with the clocks stopped, whatever mode follows. [`GameModeCutscene::Leave` 0x00692450: the end script at 0x006925E9,
-/// then `SetWorldClocksStopped(0)` at 0x006925F5]
+/// When the cutscene mode is left, the world timer shall start the clocks after the cut's end script, which runs in
+/// mode 5 with the clocks stopped, whatever mode follows. [`GameModeCutscene::Leave` 0x00692450: the end script at
+/// 0x006925E9, then `SetWorldClocksStopped(0)` at 0x006925F5]
 #[test]
 fn the_cutscene_modes_leave_starts_the_clocks_after_its_end_script() {
     #[rustfmt::skip]

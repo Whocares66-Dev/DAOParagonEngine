@@ -833,8 +833,8 @@ fn the_players_legend_needs_its_zoom_and_the_object_pool_is_group_0() {
     assert_eq!(none.last_object_id(), 0);
 }
 
-/// The campaign shall give its entry, its decay time (none where unset: the load takes 60000), its groups, the journal's
-/// quests with an unset offer none, and the world map's pins flattened by map and pin.
+/// The campaign shall give its entry, its decay time (none where unset: the load takes 60000), its groups, the
+/// journal's quests with an unset offer none, and the world map's pins flattened by map and pin.
 #[test]
 fn the_campaign_gives_its_entry_journal_and_world_map() {
     let quest = n(

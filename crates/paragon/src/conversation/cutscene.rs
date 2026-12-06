@@ -826,8 +826,8 @@ mod tests {
         );
     }
 
-    /// 0x007D2653..0x007D2745: transition 0 is `Bezier::ValueAt` (0x007CCEF0) through the start vertex, its two absolute
-    /// controls and the end vertex; a Bezier whose controls lie on the straight line is the straight line.
+    /// 0x007D2653..0x007D2745: transition 0 is `Bezier::ValueAt` (0x007CCEF0) through the start vertex, its two
+    /// absolute controls and the end vertex; a Bezier whose controls lie on the straight line is the straight line.
     #[test]
     fn value_at_0x007d2440_transition_0_is_the_bezier_through_its_controls() {
         let mut start = vertex(0.0, 0.0, 0);

@@ -87,8 +87,8 @@ fn set_shared_char_2da_name_0x006523d0_stores_the_name_as_given_in_its_own_field
 }
 
 /// `CCModule::GetPartyPicker` (0x0062EE20) answers the module's table name (+0x36C) as last stored: the default before
-/// any SetPartyPickerStage, then exactly the name `SetSharedChar2DAName` (0x006523D0) wrote, case and all, the last call
-/// winning.
+/// any SetPartyPickerStage, then exactly the name `SetSharedChar2DAName` (0x006523D0) wrote, case and all, the last
+/// call winning.
 #[test]
 fn get_party_picker_answers_the_table_name_last_stored() {
     let mut world = World::default();
@@ -126,8 +126,8 @@ fn setsharedcharareaname_0x0065f8f0_a_failed_pop_fails_and_sets_neither_name() {
 }
 
 /// The first string popped is the area name, the second the table's (0x0065F9A2 copies local 0x24, the first pop's, for
-/// SetSharedCharAreaName; 0x0065F9D1 local 0x8, the second's, for SetSharedChar2DAName). A success answers 0 (XOR EAX,EAX
-/// at 0x0065FA1C) and pushes nothing: the cells under the two arguments are left as they were, alone.
+/// SetSharedCharAreaName; 0x0065F9D1 local 0x8, the second's, for SetSharedChar2DAName). A success answers 0 (XOR
+/// EAX,EAX at 0x0065FA1C) and pushes nothing: the cells under the two arguments are left as they were, alone.
 #[test]
 fn setsharedcharareaname_0x0065f8f0_the_first_string_is_the_area_the_second_the_table_and_nothing_is_pushed() {
     let mut world = World::default();

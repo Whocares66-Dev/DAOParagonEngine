@@ -1,17 +1,19 @@
 //! The game's draw order between its world and its characters (#395): `dadefaultsub.sub.xml` draws the ground and
-//! statics (Terrain, MultipassBatched, EverythingElse, Props), then `3dGUI` (`include class 3dgui`, the selection rings'
-//! GeneralGui.mat, Reticle.sta: no depth test, none written), then the character groups (CharacterWeapons, CharacterFace,
-//! CharacterEyes, OpaqueCharacters, CharacterHairOpaque), each group in file order (`Submit` 0x0046D0C0 runs every group
-//! in order, `SubmissionGroup::Render` 0x0046EAA0; DAOLib dev/EFFECTS.md, "The draw-order program"). A ring drawn with no
-//! depth test after the ground therefore lies whole on it, and the characters, drawn after it, cover it.
+//! statics (Terrain, MultipassBatched, EverythingElse, Props), then `3dGUI` (`include class 3dgui`, the selection
+//! rings' GeneralGui.mat, Reticle.sta: no depth test, none written), then the character groups (CharacterWeapons,
+//! CharacterFace, CharacterEyes, OpaqueCharacters, CharacterHairOpaque), each group in file order (`Submit` 0x0046D0C0
+//! runs every group in order, `SubmissionGroup::Render` 0x0046EAA0; DAOLib dev/EFFECTS.md, "The draw-order program"). A
+//! ring drawn with no depth test after the ground therefore lies whole on it, and the characters, drawn after it, cover
+//! it.
 //!
-//! Bevy's `Opaque3d` phase is binned and sorted by pipeline id, so it has no such order. A binned phase cannot be drawn in
-//! parts from outside bevy_render either (its batch sets are crate-private), so a pass of our own could not draw "the world,
-//! then the rings" from one phase. What can be done is the order of the phase's bins, which the draw walks in order:
-//! [`DrawStage`] marks an entity that the program draws after the world, the rings and the character family are made
-//! unbatchable (`NoAutomaticBatching`: one bin each, in the phase's last list, `unbatchable_meshes`, which the draw walks
-//! after every batchable bin), and that list is stably ordered by stage after Bevy's own sort and before the batches are
-//! built from it. The world's bins keep Bevy's order, as the game's `sort by material` is a speed measure, not a rule.
+//! Bevy's `Opaque3d` phase is binned and sorted by pipeline id, so it has no such order. A binned phase cannot be drawn
+//! in parts from outside bevy_render either (its batch sets are crate-private), so a pass of our own could not draw
+//! "the world, then the rings" from one phase. What can be done is the order of the phase's bins, which the draw walks
+//! in order: [`DrawStage`] marks an entity that the program draws after the world, the rings and the character family
+//! are made unbatchable (`NoAutomaticBatching`: one bin each, in the phase's last list, `unbatchable_meshes`, which the
+//! draw walks after every batchable bin), and that list is stably ordered by stage after Bevy's own sort and before the
+//! batches are built from it. The world's bins keep Bevy's order, as the game's `sort by material` is a speed measure,
+//! not a rule.
 //!
 //! The blended objects are drawn farthest first by the eye's distance from each one's node, not by Bevy's planar depth
 //! ([`order_transparent`], #430).
@@ -72,9 +74,9 @@ impl Plugin for DrawOrderPlugin {
     }
 }
 
-// The marks are made by observers, at the insertion itself: Bevy bins an entity once, when it is first queued, by whether
-// it batches (`queue_material_meshes` only requeues what is newly visible or respecialised), so a mark made a frame later
-// would leave it in the batchable bins.
+// The marks are made by observers, at the insertion itself: Bevy bins an entity once, when it is first queued, by
+// whether it batches (`queue_material_meshes` only requeues what is newly visible or respecialised), so a mark made a
+// frame later would leave it in the batchable bins.
 
 /// A selection ring (Reticle.psh and ReticleTint.psh: GeneralGui.mat, class 3dgui) is the `3dGUI` group's.
 fn mark_ring(
@@ -109,7 +111,8 @@ fn order_unbatchable(mut phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>, stage
 }
 
 /// The ordering itself. A bin's entities share a mesh and a material, so the first one's stage is the bin's. The bin's
-/// entities are keyed by their main entity (the render entity they map to is a placeholder until the phase is prepared).
+/// entities are keyed by their main entity (the render entity they map to is a placeholder until the phase is
+/// prepared).
 fn order_by_stage(phase: &mut BinnedRenderPhase<Opaque3d>, stage_of: impl Fn(MainEntity) -> Option<DrawStage>) {
     phase.unbatchable_meshes.sort_by(|_, a, _, b| {
         let stage = |bin: &bevy::render::render_phase::UnbatchableBinnedEntities| {
@@ -193,8 +196,8 @@ mod tests {
         assert!(rank(Some(DrawStage::Gui3d)) < rank(Some(DrawStage::Characters)));
     }
 
-    /// Bins the entities as unbatchable meshes, the nth on pipeline n + 1 (so Bevy's sort keeps the order given), orders
-    /// them by stage and gives each bin's main entity in the order the draw walks them.
+    /// Bins the entities as unbatchable meshes, the nth on pipeline n + 1 (so Bevy's sort keeps the order given),
+    /// orders them by stage and gives each bin's main entity in the order the draw walks them.
     fn drawn_order(
         world: &mut World,
         entities: &[MainEntity],
@@ -251,8 +254,8 @@ mod tests {
     }
 
     /// Bevy sorts bins by pipeline id, which here puts the figure first, the ring next and the world's last: the order
-    /// brings the world, then the ring, then the figure, looking the stage up by main entity (the bins hold a placeholder
-    /// render entity).
+    /// brings the world, then the ring, then the figure, looking the stage up by main entity (the bins hold a
+    /// placeholder render entity).
     #[test]
     fn the_unbatchable_bins_come_out_world_ring_figure() {
         let mut world = World::new();
@@ -270,11 +273,12 @@ mod tests {
         assert_eq!(order, [ground, ring, figure]);
     }
 
-    /// The eye at the origin looking down -Z (Bevy's view axis). `near_side` is 9 m deep and 8 m to the side, so 12.04 m
-    /// from the eye; `ahead` is 10 m deep straight ahead, 10 m from the eye. Bevy's planar depth draws `ahead` first; the
-    /// game's `CameraDistanceGreater` (0x0046F470's squared distance, farthest first) draws `near_side` first. `water`
-    /// is nearer than both but in an earlier draw group (`WaterPlanes`, one `GROUP_STEP` before `TransparentGeometry`),
-    /// so it stays first. Each item's bounds' centre is set off its origin, as Bevy keys by it and the game does not.
+    /// The eye at the origin looking down -Z (Bevy's view axis). `near_side` is 9 m deep and 8 m to the side, so 12.04
+    /// m from the eye; `ahead` is 10 m deep straight ahead, 10 m from the eye. Bevy's planar depth draws `ahead` first;
+    /// the game's `CameraDistanceGreater` (0x0046F470's squared distance, farthest first) draws `near_side` first.
+    /// `water` is nearer than both but in an earlier draw group (`WaterPlanes`, one `GROUP_STEP` before
+    /// `TransparentGeometry`), so it stays first. Each item's bounds' centre is set off its origin, as Bevy keys by it
+    /// and the game does not.
     #[test]
     fn blended_objects_are_drawn_farthest_from_the_eye_first() {
         use bevy::render::render_phase::{DrawFunctionId, PhaseItemExtraIndex};

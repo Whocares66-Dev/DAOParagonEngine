@@ -1,6 +1,6 @@
-//! What the item script commands read and write of an item's own attributes: its flags, ability, stack, heraldry and value;
-//! what they answer for an object that is no item; where the item location puts an item whose attribute changed; and what
-//! happens to an item whose stack is used up.
+//! What the item script commands read and write of an item's own attributes: its flags, ability, stack, heraldry and
+//! value; what they answer for an object that is no item; where the item location puts an item whose attribute changed;
+//! and what happens to an item whose stack is used up.
 
 use super::*;
 use crate::scripting::commands::names::{
@@ -11,15 +11,16 @@ use crate::scripting::commands::names::{
     SET_ITEM_HERALDRY, SET_ITEM_INDESTRUCTIBLE, SET_ITEM_IRREMOVABLE, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE,
 };
 
-/// The type of the arrays GetItemSubItems (object[]) and GetItemVisualEffectsIDs (int[]) answer (`ScriptArray` 0x00A2E490,
-/// 0x00A2E3E0).
+/// The type of the arrays GetItemSubItems (object[]) and GetItemVisualEffectsIDs (int[]) answer (`ScriptArray`
+/// 0x00A2E490, 0x00A2E3E0).
 use crate::scripting::value::OBJECTS;
 const INT_ARRAY: u8 = 0x40;
 /// The effect type of a visual effect (`CGameEffect(4)`), and one that is not.
 const VISUAL_EFFECT: i32 = crate::game::effects::TYPE_VISUAL_EFFECT;
 const OTHER_EFFECT: i32 = 2;
 
-/// A case of a flag a command sets: the command, how the item's flag is read, its reader command, the value set and the flag after.
+/// A case of a flag a command sets: the command, how the item's flag is read, its reader command, the value set and the
+/// flag after.
 struct Flag {
     case: &'static str,
     set: u16,
@@ -48,10 +49,10 @@ impl Flag {
     }
 }
 
-/// When a script sets an item's irremovable, indestructible or droppable flag, the item script commands shall immediately hold it
-/// as whether the value is not 0, its reader answering 1 or 0. [`SetItemIrremovable` 0x006654B0 at 0x006654F8,
-/// `SetItemIndestructible` 0x00665510 at 0x0066555D, `SetObjectProperty` 0x0066BE50 case 0x128 at 0x0066C0DB; `IsItemIrremovable`
-/// 0x0066BD70, `IsItemIndestructible` 0x0066BDE0]
+/// When a script sets an item's irremovable, indestructible or droppable flag, the item script commands shall
+/// immediately hold it as whether the value is not 0, its reader answering 1 or 0. [`SetItemIrremovable` 0x006654B0 at
+/// 0x006654F8, `SetItemIndestructible` 0x00665510 at 0x0066555D, `SetObjectProperty` 0x0066BE50 case 0x128 at
+/// 0x0066C0DB; `IsItemIrremovable` 0x0066BD70, `IsItemIndestructible` 0x0066BDE0]
 #[test]
 fn a_flag_set_by_a_script_holds_whether_the_value_is_not_zero() {
     let irremovable = (SET_ITEM_IRREMOVABLE, IS_ITEM_IRREMOVABLE);
@@ -94,7 +95,8 @@ fn a_flag_set_by_a_script_holds_whether_the_value_is_not_zero() {
     }
 }
 
-/// A case of what a getter answers: the command, an integer it is also given, and the answer for an object that is no item.
+/// A case of what a getter answers: the command, an integer it is also given, and the answer for an object that is no
+/// item.
 struct Getter {
     case: &'static str,
     command: u16,
@@ -113,9 +115,9 @@ impl Getter {
     }
 }
 
-/// If an item getter is given an object that is no item, then the item script commands shall immediately answer 0, 0.0 or an empty
-/// array of the command's type. [`GetItemById` 0x005D5870 null at the jumps of 0x0066BE14, 0x0066BDA4, 0x0066BD34, 0x00669F5C,
-/// 0x0066A09C, 0x0066A847, 0x0065E2FC, 0x0065D7A1, 0x006656CC, 0x00670C42, 0x00673C5E]
+/// If an item getter is given an object that is no item, then the item script commands shall immediately answer 0, 0.0
+/// or an empty array of the command's type. [`GetItemById` 0x005D5870 null at the jumps of 0x0066BE14, 0x0066BDA4,
+/// 0x0066BD34, 0x00669F5C, 0x0066A09C, 0x0066A847, 0x0065E2FC, 0x0065D7A1, 0x006656CC, 0x00670C42, 0x00673C5E]
 #[test]
 fn a_getter_given_what_is_no_item_answers_nothing() {
     let cases = [
@@ -152,7 +154,8 @@ fn a_getter_given_what_is_no_item_answers_nothing() {
     }
 }
 
-/// A case of what a getter answers for an item the test has made: the command, the item (the sword or the arrows), and the answer.
+/// A case of what a getter answers for an item the test has made: the command, the item (the sword or the arrows), and
+/// the answer.
 struct Reads {
     case: &'static str,
     command: u16,
@@ -171,10 +174,11 @@ impl Reads {
     }
 }
 
-/// When an item getter is run over a value on the stack, the item script commands shall immediately pop the one object and push the
-/// one answer, the value under it left as it was and the item unchanged. [`GetItemValue` 0x0066BD00 at 0x0066BD0F, 0x0066BD4A;
-/// `IsItemIrremovable` 0x0066BD70 at 0x0066BD7F, 0x0066BDBB; `GetItemStackSizes` 0x0066A810 at 0x0066A81F, 0x0066A884;
-/// `GetBaseItemType` 0x0065E2C0; `GetItemHeraldry` 0x0065D770; `GetItemSubItems` 0x00670BE0; `GetItemVfxs` 0x00673BE0]
+/// When an item getter is run over a value on the stack, the item script commands shall immediately pop the one object
+/// and push the one answer, the value under it left as it was and the item unchanged. [`GetItemValue` 0x0066BD00 at
+/// 0x0066BD0F, 0x0066BD4A; `IsItemIrremovable` 0x0066BD70 at 0x0066BD7F, 0x0066BDBB; `GetItemStackSizes` 0x0066A810 at
+/// 0x0066A81F, 0x0066A884; `GetBaseItemType` 0x0065E2C0; `GetItemHeraldry` 0x0065D770; `GetItemSubItems` 0x00670BE0;
+/// `GetItemVfxs` 0x00673BE0]
 #[test]
 fn a_getter_pops_the_object_and_pushes_the_answer_over_what_lies_under_it() {
     const UNDER: i32 = 77;
@@ -223,8 +227,8 @@ fn a_getter_pops_the_object_and_pushes_the_answer_over_what_lies_under_it() {
     assert_eq!((b.data(sword).clone(), b.data(arrows).clone()), before);
 }
 
-/// A case of what a setter does to what is no item: the command, the ints after the object, and the ints it leaves on the stack
-/// (the ones it did not pop).
+/// A case of what a setter does to what is no item: the command, the ints after the object, and the ints it leaves on
+/// the stack (the ones it did not pop).
 struct Setter {
     case: &'static str,
     command: u16,
@@ -243,10 +247,10 @@ impl Setter {
     }
 }
 
-/// If an item setter is given an object that is no item, then the item script commands shall immediately change no item, raise no
-/// event and push nothing, a cell it does not pop staying on the stack. [`SetItemIrremovable` 0x006654B0 at 0x006654F6,
-/// 0x00665508; `SetItemIndestructible` 0x00665510 at 0x00665556; `SetItemAbilityId` 0x0065E330 at 0x0065E386, 0x0065E394;
-/// `SetItemMaterialType` 0x00669F90 at 0x00669FEB; `SetItemHeraldry` 0x0065D7D0 at 0x0065D81A]
+/// If an item setter is given an object that is no item, then the item script commands shall immediately change no
+/// item, raise no event and push nothing, a cell it does not pop staying on the stack. [`SetItemIrremovable` 0x006654B0
+/// at 0x006654F6, 0x00665508; `SetItemIndestructible` 0x00665510 at 0x00665556; `SetItemAbilityId` 0x0065E330 at
+/// 0x0065E386, 0x0065E394; `SetItemMaterialType` 0x00669F90 at 0x00669FEB; `SetItemHeraldry` 0x0065D7D0 at 0x0065D81A]
 #[test]
 fn a_setter_given_what_is_no_item_changes_nothing() {
     let cases = [
@@ -279,8 +283,8 @@ fn a_setter_given_what_is_no_item_changes_nothing() {
     assert_eq!((b.data(sword).clone(), b.w.pending_events().len()), (before, queued));
 }
 
-/// When a script sets an item's ability, the item script commands shall immediately hold the value as it is given, 0 and a
-/// negative one included, and leave nPower on the stack. [`ForScript_SetItemAbilityId` 0x00752D80 at 0x00752D97;
+/// When a script sets an item's ability, the item script commands shall immediately hold the value as it is given, 0
+/// and a negative one included, and leave nPower on the stack. [`ForScript_SetItemAbilityId` 0x00752D80 at 0x00752D97;
 /// `SetItemAbilityId` 0x0065E330 at 0x0065E34D, 0x0065E36C, 0x0065E388]
 #[test]
 fn an_ability_set_by_a_script_is_held_as_given() {
@@ -310,9 +314,9 @@ impl Short {
     }
 }
 
-/// If an item command that takes an object and an int is run with the int missing, then the item script commands shall fail the
-/// command and touch no item, make no effect and write no heraldry. [`SetItemHeraldry` 0x0065D7D0 at 0x0065D7E5, 0x0065D803;
-/// `GetItemStat` 0x00665670 at 0x006656B3, 0x0066568E; `AddItemVfx` 0x0065D4A0 at 0x0065D504]
+/// If an item command that takes an object and an int is run with the int missing, then the item script commands shall
+/// fail the command and touch no item, make no effect and write no heraldry. [`SetItemHeraldry` 0x0065D7D0 at
+/// 0x0065D7E5, 0x0065D803; `GetItemStat` 0x00665670 at 0x006656B3, 0x0066568E; `AddItemVfx` 0x0065D4A0 at 0x0065D504]
 #[test]
 fn an_item_command_short_of_its_int_fails_and_touches_nothing() {
     let cases = [
@@ -374,7 +378,8 @@ enum Change {
     Repair,
 }
 
-/// The material a, c and the changed b alike share in the cases, one no entry has, the ability and the property the cases use.
+/// The material a, c and the changed b alike share in the cases, one no entry has, the ability and the property the
+/// cases use.
 const ALIKE: i32 = 1;
 const NOWHERE: i32 = 3;
 const ABILITY: i32 = 7;
@@ -413,11 +418,11 @@ impl Change {
     }
 }
 
-/// When a script changes an attribute an entry is compared by, the item location shall immediately take the item out and add it
-/// again before the first entry now alike to it, or at the end, with no event. [`CCItem::SetMaterialType` 0x00756540 at 0x007566D8,
-/// `RemoveProperty` 0x007562E0 at 0x007563AE, `AddProperty` 0x00756800 at 0x00756918, `SetItemIndestructible` 0x00752C30 at
-/// 0x00752C5E, `SetItemAbilityId` 0x00752D80 at 0x00752DAE, `SetDamaged` 0x00753250; `ListItemLocation::ReAddItem` 0x007CA770,
-/// `CanMergeWith` 0x00755A70, `FindLocationFor` 0x007CA5E0]
+/// When a script changes an attribute an entry is compared by, the item location shall immediately take the item out
+/// and add it again before the first entry now alike to it, or at the end, with no event. [`CCItem::SetMaterialType`
+/// 0x00756540 at 0x007566D8, `RemoveProperty` 0x007562E0 at 0x007563AE, `AddProperty` 0x00756800 at 0x00756918,
+/// `SetItemIndestructible` 0x00752C30 at 0x00752C5E, `SetItemAbilityId` 0x00752D80 at 0x00752DAE, `SetDamaged`
+/// 0x00753250; `ListItemLocation::ReAddItem` 0x007CA770, `CanMergeWith` 0x00755A70, `FindLocationFor` 0x007CA5E0]
 #[test]
 fn an_attribute_changed_on_a_listed_item_takes_it_out_and_adds_it_again() {
     use Change::{Damaged, Indestructible, Material, PropertyAdded, PropertyRemoved, Repair};
@@ -447,10 +452,10 @@ fn an_attribute_changed_on_a_listed_item_takes_it_out_and_adds_it_again() {
     }
 }
 
-/// When a script sets the irremovable flag, indestructible flag or ability of an item worn or held by no one, the item script
-/// commands shall immediately change that item alone. [`ForScript_SetItemIrremovable` 0x00752BF0 at 0x00752C10, 0x00752C1E;
-/// `SetItemIndestructible` 0x00752C30 at 0x00752C50; `SetItemAbilityId` 0x00752D80 at 0x00752DA0, 0x00752DB7; slot 0x28 of an
-/// equipment slot, a bare `ret` 0x00455850]
+/// When a script sets the irremovable flag, indestructible flag or ability of an item worn or held by no one, the item
+/// script commands shall immediately change that item alone. [`ForScript_SetItemIrremovable` 0x00752BF0 at 0x00752C10,
+/// 0x00752C1E; `SetItemIndestructible` 0x00752C30 at 0x00752C50; `SetItemAbilityId` 0x00752D80 at 0x00752DA0,
+/// 0x00752DB7; slot 0x28 of an equipment slot, a bare `ret` 0x00455850]
 #[test]
 fn an_attribute_set_on_a_worn_or_unheld_item_changes_the_item_alone() {
     let cases: [(&str, u16, &[i32]); 3] = [
@@ -484,8 +489,8 @@ fn an_attribute_set_on_a_worn_or_unheld_item_changes_the_item_alone() {
     }
 }
 
-/// When a script sets a worn item damaged, the item script commands shall leave the item undamaged. [`SetObjectProperty`
-/// 0x0066BE50 case 0x285 into `CCItem::SetDamaged` 0x00753250 at 0x0075325A]
+/// When a script sets a worn item damaged, the item script commands shall leave the item undamaged.
+/// [`SetObjectProperty` 0x0066BE50 case 0x285 into `CCItem::SetDamaged` 0x00753250 at 0x0075325A]
 #[test]
 fn a_worn_item_set_damaged_by_a_script_is_left_as_it_is() {
     let mut b = bench();
@@ -502,9 +507,9 @@ struct Repair {
     damaged: bool,
 }
 
-/// When the interface's repair message reaches an item, the item shall immediately be undamaged, whether it was or not, and answer
-/// handled with the click row 0x4D and no full-pack flash. [`CCItem::HandleMessage_RepairItemMessage` 0x00752CD0 at 0x00752D3F,
-/// 0x00752D1A, 0x00752D43]
+/// When the interface's repair message reaches an item, the item shall immediately be undamaged, whether it was or not,
+/// and answer handled with the click row 0x4D and no full-pack flash. [`CCItem::HandleMessage_RepairItemMessage`
+/// 0x00752CD0 at 0x00752D3F, 0x00752D1A, 0x00752D43]
 #[test]
 fn a_repair_message_mends_the_item_and_clicks() {
     let cases = [
@@ -531,8 +536,8 @@ fn a_repair_message_mends_the_item_and_clicks() {
     }
 }
 
-/// A case of SetItemStackSize: the template, whether the item is made ammunition, the stack it has, the size asked and the stack
-/// it ends with.
+/// A case of SetItemStackSize: the template, whether the item is made ammunition, the stack it has, the size asked and
+/// the stack it ends with.
 struct Size {
     case: &'static str,
     resref: &'static str,
@@ -561,9 +566,9 @@ impl Size {
     }
 }
 
-/// When a script sets an item's stack size, the item script commands shall immediately hold it clamped from 1 to the base item's
-/// StackSize, an item that does not stack keeping its own. [`SetItemStackSize` 0x0066A8A0 at 0x0066A8F2, 0x0066A8FD, 0x0066A90C,
-/// 0x0066A92F, 0x0066A938, 0x0066A94B, 0x0066A95F; `IsStackable` 0x00753C60]
+/// When a script sets an item's stack size, the item script commands shall immediately hold it clamped from 1 to the
+/// base item's StackSize, an item that does not stack keeping its own. [`SetItemStackSize` 0x0066A8A0 at 0x0066A8F2,
+/// 0x0066A8FD, 0x0066A90C, 0x0066A92F, 0x0066A938, 0x0066A94B, 0x0066A95F; `IsStackable` 0x00753C60]
 #[test]
 fn a_stack_size_set_by_a_script_is_held_within_the_stack_size() {
     let cases = [
@@ -596,9 +601,9 @@ fn a_stack_size_set_by_a_script_is_held_within_the_stack_size() {
     }
 }
 
-/// When a script sets the stack size of an item that stacks to 0 or less, the item script commands shall immediately take it out of
-/// its holder and queue its destruction. [`SetItemStackSize` 0x0066A8A0 at 0x0066A95A, 0x0066A969, 0x0066A96D into
-/// `CCItem::ForScript_DestroyObject` 0x00752C90 at 0x00752CA7, 0x00752CBB]
+/// When a script sets the stack size of an item that stacks to 0 or less, the item script commands shall immediately
+/// take it out of its holder and queue its destruction. [`SetItemStackSize` 0x0066A8A0 at 0x0066A95A, 0x0066A969,
+/// 0x0066A96D into `CCItem::ForScript_DestroyObject` 0x00752C90 at 0x00752CA7, 0x00752CBB]
 #[test]
 fn a_stack_size_of_zero_or_less_takes_the_item_out_and_queues_its_destruction() {
     for asked in [0, -4] {
@@ -620,9 +625,9 @@ fn a_stack_size_of_zero_or_less_takes_the_item_out_and_queues_its_destruction() 
     }
 }
 
-/// If an item that cannot be destroyed has its stack set to 0, then the item script commands shall immediately take it out of its
-/// holder and still keep the item when its destroy event is delivered. [`SetItemStackSize` 0x0066A8A0 into `ForScript_DestroyObject`
-/// 0x00752C90 at 0x00752CA7; `CCObject::EventHandler` 0x00698A50 testing +0x2BC]
+/// If an item that cannot be destroyed has its stack set to 0, then the item script commands shall immediately take it
+/// out of its holder and still keep the item when its destroy event is delivered. [`SetItemStackSize` 0x0066A8A0 into
+/// `ForScript_DestroyObject` 0x00752C90 at 0x00752CA7; `CCObject::EventHandler` 0x00698A50 testing +0x2BC]
 #[test]
 fn an_item_that_cannot_be_destroyed_leaves_its_holder_and_is_kept() {
     let mut b = bench();
@@ -637,9 +642,9 @@ fn an_item_that_cannot_be_destroyed_leaves_its_holder_and_is_kept() {
     assert!(b.w.get(held).is_some());
 }
 
-/// When one of an item's stack is used, the item shall immediately hold a stack one lower while it has 2 or more, and else leave its
-/// holder at once with its destroy queued, the stack never below 0. [`CCItem::EventHandler` 0x00753B10 event 0x10 at 0x00753B40,
-/// 0x00753B43, 0x00753B68; `ForScript_DestroyObject` 0x00752C90 at 0x00752CA7, 0x00752CBB]
+/// When one of an item's stack is used, the item shall immediately hold a stack one lower while it has 2 or more, and
+/// else leave its holder at once with its destroy queued, the stack never below 0. [`CCItem::EventHandler` 0x00753B10
+/// event 0x10 at 0x00753B40, 0x00753B43, 0x00753B68; `ForScript_DestroyObject` 0x00752C90 at 0x00752CA7, 0x00752CBB]
 #[test]
 fn using_one_of_a_stack_lowers_it_and_the_last_one_leaves_its_holder() {
     let cases = [
@@ -682,9 +687,9 @@ fn using_one_of_a_stack_lowers_it_and_the_last_one_leaves_its_holder() {
     }
 }
 
-/// When the destroy event reaches an item, the item shall be destroyed with no INVENTORY_REMOVED when no one holds it, and stay with its
-/// holder, nothing raised, when it cannot be destroyed. [`CCItem::EventHandler` 0x00753B10 event 0xB at 0x00753B7C, 0x00753B92;
-/// `CCObject::EventHandler` 0x00698A50]
+/// When the destroy event reaches an item, the item shall be destroyed with no INVENTORY_REMOVED when no one holds it,
+/// and stay with its holder, nothing raised, when it cannot be destroyed. [`CCItem::EventHandler` 0x00753B10 event 0xB
+/// at 0x00753B7C, 0x00753B92; `CCObject::EventHandler` 0x00698A50]
 #[test]
 fn a_destroy_event_destroys_an_unheld_item_and_leaves_one_that_cannot_be_destroyed() {
     let mut b = bench();
@@ -710,9 +715,9 @@ fn a_destroy_event_destroys_an_unheld_item_and_leaves_one_that_cannot_be_destroy
     assert_eq!(removed, 0);
 }
 
-/// When a script sets the heraldry of an item a creature holds, the item script commands shall immediately write it to the
-/// creature's appearance slot of the lowest slot in the item's mask. [`SetItemHeraldry` 0x0065D7D0 at 0x0065D81C, 0x0065D826,
-/// 0x0065D834, 0x0065D84E, 0x0065D854, 0x0065D85A; `CAppearance::SlotOfInventorySlot` 0x007480D0]
+/// When a script sets the heraldry of an item a creature holds, the item script commands shall immediately write it to
+/// the creature's appearance slot of the lowest slot in the item's mask. [`SetItemHeraldry` 0x0065D7D0 at 0x0065D81C,
+/// 0x0065D826, 0x0065D834, 0x0065D84E, 0x0065D854, 0x0065D85A; `CAppearance::SlotOfInventorySlot` 0x007480D0]
 #[test]
 fn heraldry_set_by_a_script_is_written_to_the_holders_appearance_slot_of_the_items_mask() {
     const HERALDRY_BASE: i32 = 300;
@@ -750,8 +755,8 @@ fn heraldry_set_by_a_script_is_written_to_the_holders_appearance_slot_of_the_ite
     }
 }
 
-/// When a script sets the heraldry of an item no creature holds, the item shall immediately keep the byte and no creature's appearance
-/// slot take it. [`SetItemHeraldry` 0x0065D7D0 at 0x0065D83D]
+/// When a script sets the heraldry of an item no creature holds, the item shall immediately keep the byte and no
+/// creature's appearance slot take it. [`SetItemHeraldry` 0x0065D7D0 at 0x0065D83D]
 #[test]
 fn heraldry_set_on_an_item_no_creature_holds_is_kept_by_the_item_alone() {
     let mut b = bench();
@@ -775,8 +780,9 @@ struct Byte {
     read: i32,
 }
 
-/// When a script sets an item's heraldry to a value, the item script commands shall immediately answer the value's low byte, unsigned, to
-/// GetItemHeraldry, with no range check. [`SetItemHeraldry` 0x0065D7D0 at 0x0065D81C to 0x0065D820; `GetItemHeraldry` 0x0065D770 at 0x0065D7A3]
+/// When a script sets an item's heraldry to a value, the item script commands shall immediately answer the value's low
+/// byte, unsigned, to GetItemHeraldry, with no range check. [`SetItemHeraldry` 0x0065D7D0 at 0x0065D81C to 0x0065D820;
+/// `GetItemHeraldry` 0x0065D770 at 0x0065D7A3]
 #[test]
 fn heraldry_is_the_low_byte_of_the_value_set() {
     let cases = [
@@ -808,8 +814,9 @@ struct Slots {
     slots: fn(u32, u32) -> Vec<u32>,
 }
 
-/// When GetItemSubItems is run on an item, the item script commands shall immediately answer an object array of its rune slots in slot order, an
-/// empty slot as OBJECT_INVALID. [`ScriptCommand::GETITEMSUBITEMS` 0x00670BE0 at 0x00670C44, `ScriptArray` 0x00A2E490 at 0x00A2E4B9, 0x00A2E4F7]
+/// When GetItemSubItems is run on an item, the item script commands shall immediately answer an object array of its
+/// rune slots in slot order, an empty slot as OBJECT_INVALID. [`ScriptCommand::GETITEMSUBITEMS` 0x00670BE0 at
+/// 0x00670C44, `ScriptArray` 0x00A2E490 at 0x00A2E4B9, 0x00A2E4F7]
 #[test]
 fn get_item_sub_items_lists_the_rune_slots_in_order_with_empty_slots_as_invalid() {
     let cases = [
@@ -842,9 +849,9 @@ fn get_item_sub_items_lists_the_rune_slots_in_order_with_empty_slots_as_invalid(
     }
 }
 
-/// When GetItemVisualEffectsIDs is run on an item, the item script commands shall immediately answer the ids of its record's visual
-/// effects in the record's order, other types left out. [`ScriptCommand::GETITEMVFXS` 0x00673BE0 at 0x00673C84 to 0x00673CC0,
-/// 0x00673C9E, 0x00673CA4, 0x00673C74]
+/// When GetItemVisualEffectsIDs is run on an item, the item script commands shall immediately answer the ids of its
+/// record's visual effects in the record's order, other types left out. [`ScriptCommand::GETITEMVFXS` 0x00673BE0 at
+/// 0x00673C84 to 0x00673CC0, 0x00673C9E, 0x00673CA4, 0x00673C74]
 #[test]
 fn get_item_visual_effects_ids_lists_the_records_visual_effects_in_order() {
     let mut b = bench();
@@ -877,8 +884,9 @@ fn get_item_visual_effects_ids_lists_the_records_visual_effects_in_order() {
     assert_eq!(ids(&mut b, plain), [Value::array(INT_ARRAY, vec![])]);
 }
 
-/// When a creature is restored, the creature shall immediately make every item the player's character carries droppable,
-/// and none of another creature's. Lodged here, the creature's at its rollout. [`CCCreature::RestoreState` 0x006A8AC0]
+/// When a creature is restored, the creature shall immediately make every item the player's character carries
+/// droppable, and none of another creature's. Lodged here, the creature's at its rollout. [`CCCreature::RestoreState`
+/// 0x006A8AC0]
 #[test]
 fn a_restored_player_character_has_every_item_droppable_and_others_do_not() {
     let mut b = bench();
@@ -899,8 +907,8 @@ fn a_restored_player_character_has_every_item_droppable_and_others_do_not() {
     assert!(!b.data(theirs).droppable);
 }
 
-/// A case of the stack getters: the template, whether the item is made ammunition, the stack it carries, the answers of GetMaxItemStackSize and of
-/// GetItemStackSize.
+/// A case of the stack getters: the template, whether the item is made ammunition, the stack it carries, the answers of
+/// GetMaxItemStackSize and of GetItemStackSize.
 struct Sizes {
     case: &'static str,
     resref: &'static str,
@@ -928,9 +936,9 @@ impl Sizes {
     }
 }
 
-/// When a script reads an item's stack sizes, the item script commands shall immediately answer the stack carried and the
-/// StackSize, 1 for both where the item does not stack. [`ScriptCommand::GetItemStackSizes` 0x0066A810 at 0x0066A854, 0x0066A86F,
-/// 0x0066A878; `IsStackable` 0x00753C60; `CCItem::GetMaxStackSize` 0x00753070]
+/// When a script reads an item's stack sizes, the item script commands shall immediately answer the stack carried and
+/// the StackSize, 1 for both where the item does not stack. [`ScriptCommand::GetItemStackSizes` 0x0066A810 at
+/// 0x0066A854, 0x0066A86F, 0x0066A878; `IsStackable` 0x00753C60; `CCItem::GetMaxStackSize` 0x00753070]
 #[test]
 fn the_stack_getters_answer_the_stack_carried_and_the_maximum_and_one_for_what_does_not_stack() {
     let cases = [
@@ -957,8 +965,8 @@ fn the_stack_getters_answer_the_stack_carried_and_the_maximum_and_one_for_what_d
     }
 }
 
-/// When a script reads an item's base item type, the item script commands shall immediately answer the base item row the item has, whatever the row,
-/// the word at +0x464. [`ScriptCommand::GETBASEITEMTYPE` 0x0065E2C0 at 0x0065E2FE]
+/// When a script reads an item's base item type, the item script commands shall immediately answer the base item row
+/// the item has, whatever the row, the word at +0x464. [`ScriptCommand::GETBASEITEMTYPE` 0x0065E2C0 at 0x0065E2FE]
 #[test]
 fn get_base_item_type_answers_the_items_base_item_whatever_the_row() {
     let mut b = bench();

@@ -91,8 +91,9 @@ fn character_creation_pauses_the_game_and_unpauses_on_leaving_only_if_it_was_not
     }
 }
 
-/// When a conversation is entered over a paused game, the dialogue mode shall immediately unpause it, and pause it again
-/// when it is left. [GameModeDialog::Enter 0x0068FE40: SetPaused(0); GameModeDialog::Leave 0x006910D0: SetPaused(1)]
+/// When a conversation is entered over a paused game, the dialogue mode shall immediately unpause it, and pause it
+/// again when it is left. [GameModeDialog::Enter 0x0068FE40: SetPaused(0); GameModeDialog::Leave 0x006910D0:
+/// SetPaused(1)]
 #[test]
 fn a_conversation_entered_while_paused_runs_unpaused_and_the_pause_comes_back() {
     #[rustfmt::skip]

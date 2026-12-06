@@ -1,19 +1,20 @@
 //! The Gamma option: the game's display gamma ramp (`GraphicsDriver::ApplyBrightnessContrastGamma`, 0x0053AB10, DAOLib
 //! notes' render-79). `EclipseGame::Update` (0x00412F1B) calls it with brightness 0, contrast 0 and `CClientOptions::
 //! GetGamma` (0x005DDB00) whenever the option changed (the byte +0xCE); it builds one 256-entry table for the three
-//! channels (the rule is `paragon_core::rendering::display_gamma::apply_brightness_contrast_gamma`), and hands it to the device
-//! (`SetGammaRamp`, 0x00869C30), which acts on the whole presented picture: the interface and the movies too, after every
-//! frame effect, as the last thing before present.
+//! channels (the rule is `paragon_core::rendering::display_gamma::apply_brightness_contrast_gamma`), and hands it to
+//! the device (`SetGammaRamp`, 0x00869C30), which acts on the whole presented picture: the interface and the movies
+//! too, after every frame effect, as the last thing before present.
 //!
-//! The option's slider value x (VideoOptions.Gamma, 0 to 1, 0.5 by default) is the gamma `GetGamma` gives: x + 0.5 where x
-//! is under 0.5 (0x00AE7104), else (x - 0.5) * 4 + 1 (0x00AF0C88, 0x00AE70F8, 0x00ADE218). At the default that is 1, a ramp
-//! that is the identity, and the camera has no [`DisplayGamma`] then, so no pass is made: the picture is the same as
-//! without this.
+//! The option's slider value x (VideoOptions.Gamma, 0 to 1, 0.5 by default) is the gamma `GetGamma` gives: x + 0.5
+//! where x is under 0.5 (0x00AE7104), else (x - 0.5) * 4 + 1 (0x00AF0C88, 0x00AE70F8, 0x00ADE218). At the default that
+//! is 1, a ramp that is the identity, and the camera has no [`DisplayGamma`] then, so no pass is made: the picture is
+//! the same as without this.
 //!
-//! Here (frame_space.rs has the whole order of the frame): after Bevy's UI pass (the Bink movies and the stand-ins are its
-//! nodes), after the interface's movies (gui.rs, which orders itself between them) and before the blit to the window, a
-//! fullscreen pass over the camera's frame. On the vanilla path the frame is the 8-bit gamma-space one, and the shader does
-//! what the device does: byte `i` becomes `ramp[i] >> 8`. The option is the player's, not part of the vanilla look.
+//! Here (frame_space.rs has the whole order of the frame): after Bevy's UI pass (the Bink movies and the stand-ins are
+//! its nodes), after the interface's movies (gui.rs, which orders itself between them) and before the blit to the
+//! window, a fullscreen pass over the camera's frame. On the vanilla path the frame is the 8-bit gamma-space one, and
+//! the shader does what the device does: byte `i` becomes `ramp[i] >> 8`. The option is the player's, not part of the
+//! vanilla look.
 
 use crate::render::render_path::PathCamera;
 use bevy::core_pipeline::fullscreen_material::{FullscreenMaterial, FullscreenMaterialPlugin};
@@ -40,7 +41,8 @@ impl Default for GammaOption {
 #[derive(Component, ExtractComponent, Clone, Copy, PartialEq, Eq, ShaderType, Debug)]
 #[extract_app(RenderApp)]
 pub struct DisplayGamma {
-    /// The ramp's entries four to a vector (a uniform array's elements are 16 bytes apart): entry i is `ramp[i / 4][i % 4]`.
+    /// The ramp's entries four to a vector (a uniform array's elements are 16 bytes apart): entry i is `ramp[i / 4][i %
+    /// 4]`.
     pub ramp: [UVec4; RAMP_LEN / 4],
 }
 
@@ -117,9 +119,9 @@ mod tests {
         app.world().get::<DisplayGamma>(camera).copied()
     }
 
-    /// `EclipseGame::Update` (0x00412EE5 to 0x00412F1B): a changed gamma option is applied in the frame, with brightness 0
-    /// and contrast 0 the ramp being the power 1 / `GetGamma` (0x005DDB00) alone, and each later change is applied in its
-    /// turn; the gamma 1 of the default slider is the identity ramp, the picture as it is.
+    /// `EclipseGame::Update` (0x00412EE5 to 0x00412F1B): a changed gamma option is applied in the frame, with
+    /// brightness 0 and contrast 0 the ramp being the power 1 / `GetGamma` (0x005DDB00) alone, and each later change is
+    /// applied in its turn; the gamma 1 of the default slider is the identity ramp, the picture as it is.
     #[test]
     fn a_changed_gamma_option_is_applied_in_the_frame_and_gamma_one_leaves_the_picture() {
         let mut app = App::new();
@@ -151,7 +153,8 @@ mod tests {
         assert_eq!(world.query::<&DisplayGamma>().iter(&world).count(), 0);
     }
 
-    /// The camera's table holds `apply_brightness_contrast_gamma`'s entry i at `ramp[i / 4][i % 4]`, where the shader reads it.
+    /// The camera's table holds `apply_brightness_contrast_gamma`'s entry i at `ramp[i / 4][i % 4]`, where the shader
+    /// reads it.
     #[test]
     fn the_table_holds_each_entry_where_the_shader_reads_it() {
         let entries = apply_brightness_contrast_gamma(2.0);

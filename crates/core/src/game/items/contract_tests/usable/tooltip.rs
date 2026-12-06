@@ -1,5 +1,5 @@
-//! What the interface's tooltip asks of an item: `GuiFSCommand::GetItemRequirements`, the lines of its requirements, its restrictions
-//! and the slot test, as the movie reads them. Lodged here, the interface's at its rollout.
+//! What the interface's tooltip asks of an item: `GuiFSCommand::GetItemRequirements`, the lines of its requirements,
+//! its restrictions and the slot test, as the movie reads them. Lodged here, the interface's at its rollout.
 
 use super::*;
 use crate::game::abilities::held::AbilityType;

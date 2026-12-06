@@ -62,11 +62,12 @@ impl Default for DaoStaticParams {
 }
 
 /// What the game sets per draw on a static mesh's material, apart from the material itself: the shader constants of the
-/// object drawn, not of its material object (`MaterialObjectInstance::Render` takes the drawn node, +0xE4, DAOLib SCENE.md
-/// section 7; the game-side parameter provider 0x004F8A10 reads the drawn object from it). A material here is one per material
-/// object, lightmap atlas, ambient and probe cube, so that the meshes of one object batch; each mesh's lightmap place, lamps
-/// and room probe's irradiance are a row of a storage buffer, found by its `MeshTag` (`shaders/dao_static.wesl`'s
-/// `StaticInstance`). That the engine's provider reads these three from the drawn node is inferred (#169).
+/// object drawn, not of its material object (`MaterialObjectInstance::Render` takes the drawn node, +0xE4, DAOLib
+/// SCENE.md section 7; the game-side parameter provider 0x004F8A10 reads the drawn object from it). A material here is
+/// one per material object, lightmap atlas, ambient and probe cube, so that the meshes of one object batch; each mesh's
+/// lightmap place, lamps and room probe's irradiance are a row of a storage buffer, found by its `MeshTag`
+/// (`shaders/dao_static.wesl`'s `StaticInstance`). That the engine's provider reads these three from the drawn node is
+/// inferred (#169).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StaticInstance {
     /// mml_vLightmapOffsetAndScale: u and v offset, u and v scale.
@@ -124,8 +125,9 @@ impl StaticInstance {
 /// The buffer of every static mesh's [`StaticInstance`], found by the same handle in every [`DaoStatic`].
 pub const STATIC_INSTANCES: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("6c1d6d0a-2f5e-4d5b-9d0b-3a2d5c1e7f10");
 
-/// Every static mesh's [`StaticInstance`] row, and which of them a flickering lamp feeds (render/lights.rs `flicker_statics`:
-/// the lamps of its registers in order): given at the level's load, uploaded as [`STATIC_INSTANCES`] when a row changed.
+/// Every static mesh's [`StaticInstance`] row, and which of them a flickering lamp feeds (render/lights.rs
+/// `flicker_statics`: the lamps of its registers in order): given at the level's load, uploaded as [`STATIC_INSTANCES`]
+/// when a row changed.
 #[derive(Resource)]
 pub struct StaticInstances {
     rows: Vec<StaticInstance>,
@@ -156,8 +158,8 @@ impl StaticInstances {
         at
     }
 
-    /// Sets the colour registers of each row a flickering lamp feeds: `colours_of` the row's lamps (the lamps' colours times
-    /// their flicker), none to leave the row as it is.
+    /// Sets the colour registers of each row a flickering lamp feeds: `colours_of` the row's lamps (the lamps' colours
+    /// times their flicker), none to leave the row as it is.
     pub fn feed(&mut self, mut colours_of: impl FnMut(&[usize]) -> Option<Vec<Vec4>>) {
         let Self { rows, feeds, dirty } = self;
         for (at, fed_by) in feeds.iter() {
@@ -173,8 +175,8 @@ impl StaticInstances {
         }
     }
 
-    /// The buffer as the rows are now, padded to a power of two rows so that it keeps its size (a buffer of another size is
-    /// a new buffer and each material's bind group is made again; the same size is written in place).
+    /// The buffer as the rows are now, padded to a power of two rows so that it keeps its size (a buffer of another
+    /// size is a new buffer and each material's bind group is made again; the same size is written in place).
     pub(super) fn buffer(&mut self) -> ShaderBuffer {
         let capacity = self.rows.len().next_power_of_two().max(64);
         let mut bytes = Vec::with_capacity(capacity * StaticInstance::BYTES);

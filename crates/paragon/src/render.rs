@@ -1,4 +1,5 @@
-//! The renderer: the game's materials and shader families on the vanilla path, its frame effects and grade, shadows, sky, trees, visual effects and the objects' glow.
+//! The renderer: the game's materials and shader families on the vanilla path, its frame effects and grade, shadows,
+//! sky, trees, visual effects and the objects' glow.
 
 pub(crate) mod arrows;
 pub(crate) mod cloth;

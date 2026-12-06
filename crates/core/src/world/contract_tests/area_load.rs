@@ -1,5 +1,5 @@
-//! An area's load: what the area's script hears and in what order, an area list's areas built and their objects entering,
-//! and a list left and come back to.
+//! An area's load: what the area's script hears and in what order, an area list's areas built and their objects
+//! entering, and a list left and come back to.
 
 use super::*;
 use crate::scripting::value::OBJECT_INVALID;
@@ -62,9 +62,9 @@ fn the_load_steps_raise_their_events_in_the_steps_order_once_each() {
     assert_eq!(given, want);
 }
 
-/// When an area's load comes to its steps, the area's scripts shall run in this order: AREALOAD_SPECIAL, PRELOADEXIT, a new
-/// list's add-in script (step 5's world update), POSTLOADEXIT. [`GameModeLoading::AreaLoadSteps` 0x006C8EF0: `AIMaster::Update`
-/// at 0x006C9122, the world update at 0x006C915E; `CSAreaList::UpdateStep` 0x006FA700]
+/// When an area's load comes to its steps, the area's scripts shall run in this order: AREALOAD_SPECIAL, PRELOADEXIT, a
+/// new list's add-in script (step 5's world update), POSTLOADEXIT. [`GameModeLoading::AreaLoadSteps` 0x006C8EF0:
+/// `AIMaster::Update` at 0x006C9122, the world update at 0x006C915E; `CSAreaList::UpdateStep` 0x006FA700]
 #[test]
 fn a_new_lists_scripts_run_between_the_load_exits() {
     let mut w = bare_world();
@@ -181,9 +181,9 @@ fn with_nobody_controlled_in_an_area_the_load_steps_raise_nothing() {
     }
 }
 
-/// When an area's AREALOAD_SPECIAL is handed to it, the area shall run its own script though the event is switched off on it,
-/// and no other object's. [`CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0 handing 10 to `CCArea::EventHandler` at 0x0067F275,
-/// `RunAreaEventScript` 0x0067D6D0 asking no switched-off set]
+/// When an area's AREALOAD_SPECIAL is handed to it, the area shall run its own script though the event is switched off
+/// on it, and no other object's. [`CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0 handing 10 to `CCArea::EventHandler`
+/// at 0x0067F275, `RunAreaEventScript` 0x0067D6D0 asking no switched-off set]
 #[test]
 fn the_special_runs_the_areas_script_though_switched_off() {
     let (mut w, hero, other, area) = at_the_load_steps();
@@ -198,8 +198,9 @@ fn the_special_runs_the_areas_script_though_switched_off() {
     );
 }
 
-/// When an area's object is made from its file and the party enters it, the area shall immediately hold the file's script and
-/// its declared variables, and the hero shall stand in it. [`CCArea::Load` 0x0068B1B0, `ReadFromSave` 0x006882C0]
+/// When an area's object is made from its file and the party enters it, the area shall immediately hold the file's
+/// script and its declared variables, and the hero shall stand in it. [`CCArea::Load` 0x0068B1B0, `ReadFromSave`
+/// 0x006882C0]
 #[test]
 fn the_area_object_keeps_what_the_file_declared() {
     let mut w = bare_world();
@@ -240,8 +241,8 @@ fn a_lists_load_builds_every_area_and_its_placeables_then_creatures_enter_after_
 }
 
 /// When an area list is left for another, the area list shall remove every projectile with no impact, one held by a
-/// travelling member too, as each area's destruction clears the projectile manager. [`CCArea::DestroyContents` 0x00684760:
-/// `ClearProjectiles` 0x00442940 before `DeleteListedObjects`]
+/// travelling member too, as each area's destruction clears the projectile manager. [`CCArea::DestroyContents`
+/// 0x00684760: `ClearProjectiles` 0x00442940 before `DeleteListedObjects`]
 #[test]
 fn a_list_left_takes_every_projectile() {
     let (mut w, hero, a, _) = two_areas();

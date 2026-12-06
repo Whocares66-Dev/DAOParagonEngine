@@ -17,13 +17,13 @@ use paragon_core::gui::tree::Invoke;
 use paragon_data::tables::Tables;
 
 /// The party member a right click on a portrait is for: the portrait's rollover made it the cursor's target
-/// (`GameModeExplore.GUITargetedPlayer`), and the engine's primary action on another member of the party is to talk to it
-/// (0x0070CAD0's kind 3, lib-agent-2's reading of 0x00712830; DAOLib dev/GUI.md).
+/// (`GameModeExplore.GUITargetedPlayer`), and the engine's primary action on another member of the party is to talk to
+/// it (0x0070CAD0's kind 3, lib-agent-2's reading of 0x00712830; DAOLib dev/GUI.md).
 #[derive(Resource, Default)]
 pub(super) struct TalkAsked(pub(super) Option<u32>);
 
-/// The conversation a portrait's right click asks for, read from the rules; [`talk_to`] takes the ask and starts it, in the
-/// same system (piped: the read and the writes run as one, in this frame).
+/// The conversation a portrait's right click asks for, read from the rules; [`talk_to`] takes the ask and starts it, in
+/// the same system (piped: the read and the writes run as one, in this frame).
 pub(super) fn portrait_talk(
     world: &World,
     asked: Res<TalkAsked>,
@@ -66,8 +66,8 @@ pub(super) fn talk_to(
     }
 }
 
-/// The book screens' messages (the inventory, the character record, the level-up): which is up, and what the inventory's
-/// equip, unequip, drop, tabs, sort and character arrows do. True where it was one.
+/// The book screens' messages (the inventory, the character record, the level-up): which is up, and what the
+/// inventory's equip, unequip, drop, tabs, sort and character arrows do. True where it was one.
 pub(super) fn screen_message(
     message: &str,
     tree: &SharedTree,
@@ -85,8 +85,8 @@ pub(super) fn screen_message(
     match name {
         // The full-screen stack's messages, core's handlers (`paragon_core::gui::full_screen`): `ToggleFullScreenGUI`
         // (0x0060F2A0), `SetFullScreenGUI` (0x0060B260), the Tab cycles (0x006117B0, 0x00611890) and
-        // `DisplayLastFullScreenGUIMessage` (0x00611780), each answering the scene it showed, whose show hooks run here. No
-        // screen is set outside the game.
+        // `DisplayLastFullScreenGUIMessage` (0x00611780), each answering the scene it showed, whose show hooks run
+        // here. No screen is set outside the game.
         "ToggleFullScreenGUI"
         | "ToggleFullScreenGUIMessage"
         | "SetFullScreenGUIMessage"
@@ -124,8 +124,8 @@ pub(super) fn screen_message(
         "GameModeController.PushGUIScreen" | "PushGUIScreenMessage" => {
             let mut tree = tree.lock();
             if !tree.handle_message_push_gui_screen_message(args) {
-                // A screen Paragon has not (the start menu's downloadable content and player profile): the menu, which hid
-                // its buttons for it, has them back, as if it had been closed at once.
+                // A screen Paragon has not (the start menu's downloadable content and player profile): the menu, which
+                // hid its buttons for it, has them back, as if it had been closed at once.
                 if tree.front_end == 0 {
                     debug!("gui: no screen {args}: the start menu's buttons back");
                     tree.invokes
@@ -141,14 +141,16 @@ pub(super) fn screen_message(
             tree.lock().handle_message_hide_gui_screen_message(world, args);
         }
         "PopGUIScreenMessage" => tree.lock().handle_message_pop_gui_screen_message(world),
-        // The message box (`Popups.ShowDialogBox` has set its text and buttons under GUIPopupLayer), in the game, at the start
-        // menu and in creation alike: core's `HandleMessage_ShowDialogBoxMessage` (0x0060BB60). Inventory, store, the main
-        // menu, the save screen, options, the start menu and creation send it (`Popups.ShowDialogBox` in their movies).
+        // The message box (`Popups.ShowDialogBox` has set its text and buttons under GUIPopupLayer), in the game, at
+        // the start menu and in creation alike: core's `HandleMessage_ShowDialogBoxMessage` (0x0060BB60). Inventory,
+        // store, the main menu, the save screen, options, the start menu and creation send it (`Popups.ShowDialogBox`
+        // in their movies).
         "ShowDialogBox" => {
             tree.lock().handle_message_show_dialog_box_message();
         }
-        // `<movie> <function path> <argument>`: a button's callback (`_root.DialogBoxCallback0` of the movie that asked) or
-        // a movie's own call, made as HandleMessage_InvokeCallbackMessage (0x0060ED40) makes it (`Invoke::invoke_callback`).
+        // `<movie> <function path> <argument>`: a button's callback (`_root.DialogBoxCallback0` of the movie that
+        // asked) or a movie's own call, made as HandleMessage_InvokeCallbackMessage (0x0060ED40) makes it
+        // (`Invoke::invoke_callback`).
         "InvokeCallback" | "GameModeController.InvokeCallbackMessage" | "InvokeCallbackMessage" => {
             let mut tree = tree.lock();
             if let Some(call) = Invoke::invoke_callback(args) {
@@ -162,11 +164,11 @@ pub(super) fn screen_message(
         "GameModeController.ExitToStartMenuMessage" | "GameModeController.ShutDownToStartMenuMessage" => {
             tree.lock().to_start_menu = true;
         }
-        // Spending the points (`GoToLevelUp <creature> <flag>`: the record's button 0, a level-up alert's 1). The handler
-        // (0x0060C700) opens nothing: it runs PLAYERLEVELUP (0x18) at once on the module with object 0 the creature, whose
-        // sys_chargen asks StartCharGen(creature, 1) out of combat in explore or the GUI (DAOLib dev/CHARGEN.md; `front_end`
-        // answers). The creature is the controlled one where the flag is set and it may level up by its +0xB84, else the
-        // message's where CCCreature::CanLevelUp (0x006ACBC0) says so, else nobody.
+        // Spending the points (`GoToLevelUp <creature> <flag>`: the record's button 0, a level-up alert's 1). The
+        // handler (0x0060C700) opens nothing: it runs PLAYERLEVELUP (0x18) at once on the module with object 0 the
+        // creature, whose sys_chargen asks StartCharGen(creature, 1) out of combat in explore or the GUI (DAOLib
+        // dev/CHARGEN.md; `front_end` answers). The creature is the controlled one where the flag is set and it may
+        // level up by its +0xB84, else the message's where CCCreature::CanLevelUp (0x006ACBC0) says so, else nobody.
         "GoToLevelUp" => {
             let asked = n.first().and_then(|c| u32::try_from(*c).ok());
             let flagged = n.get(1).is_some_and(|f| *f != 0);
@@ -182,11 +184,12 @@ pub(super) fn screen_message(
                 run_chargen(world, install, cache, talks, creature, 24, vec![]);
             }
         }
-        // `GoToItem <item>` (handler 0x00606A70): the Inventory full screen: the handler (decompiled) builds `SetFullScreenGUIMessage "Inventory"` and sends it, and reads nothing
-        // of the message, the item included.
+        // `GoToItem <item>` (handler 0x00606A70): the Inventory full screen: the handler (decompiled) builds
+        // `SetFullScreenGUIMessage "Inventory"` and sends it, and reads nothing of the message, the item included.
         "GoToItem" => return screen_message("SetFullScreenGUI Inventory", tree, world, install, cache, talks),
         // `GoToGuiWithFollowerMessage <screen> <follower>` (handler 0x0060B430): a follower of the party's pool only
-        // (`CCParty::IsInPartyPool`), then its screen full screen; the next GUI mode opens on it (0x00606C60, `screen_pause`).
+        // (`CCParty::IsInPartyPool`), then its screen full screen; the next GUI mode opens on it (0x00606C60,
+        // `screen_pause`).
         "GoToGuiWithFollower" | "GoToGuiWithFollowerMessage" => {
             let pool = paragon_core::game::party::membership::pool(world);
             let Some((screen, follower)) = paragon_core::gui::system::go_to_gui_with_follower(args, &pool) else {
@@ -204,20 +207,20 @@ pub(super) fn screen_message(
         }
         // Every dialog result's (0x0060FB50).
         "DialogBoxClosed" | "DialogBoxClosedMessage" => tree.lock().handle_message_dialog_box_closed_message(world),
-        // The level-up screen's events, as the engine raises them from its messages (DAOLib dev/CHARGEN.md): each is run at once
-        // on the module with the creature as object 0, and sys_chargen applies it. `GUILevelUp::HandleMessage_CharGenStartMessage`
-        // 0x00733D10 raises event 0x2C with the message's creature (+4) as object 0 and its int (+8) as int 0, and
-        // `HandleMessage_CharGenSelectLevelupClassMessage` 0x00733DD0 event 0x34 the same way, both through `AIMaster::DeliverNow`.
-        // `CharGenEnd <creature> <mode> <exit point>` (`GUICharGenBase::HandleMessage_CharGenEndMessage` 0x007FCA90): a
-        // level-up's end, CHARGEN_END with the message's mode and exit point, and `CharGenCreature` cleared; the creation
-        // screen is not up, so no paperdoll.
+        // The level-up screen's events, as the engine raises them from its messages (DAOLib dev/CHARGEN.md): each is
+        // run at once on the module with the creature as object 0, and sys_chargen applies it.
+        // `GUILevelUp::HandleMessage_CharGenStartMessage` 0x00733D10 raises event 0x2C with the message's creature (+4)
+        // as object 0 and its int (+8) as int 0, and `HandleMessage_CharGenSelectLevelupClassMessage` 0x00733DD0 event
+        // 0x34 the same way, both through `AIMaster::DeliverNow`. `CharGenEnd <creature> <mode> <exit point>`
+        // (`GUICharGenBase::HandleMessage_CharGenEndMessage` 0x007FCA90): a level-up's end, CHARGEN_END with the
+        // message's mode and exit point, and `CharGenCreature` cleared; the creation screen is not up, so no paperdoll.
         "GUILevelUp.CharGenEnd" => {
             // The message's three words as they are (+4, +8, +0xC).
             let words: Vec<&str> = args.split_whitespace().collect();
             let end = paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEnd::parse(&words);
             let paperdoll = tree.lock().front_end == 1;
-            // The token cleared at its turn, last (0x007FCD5B). The level-up movie ends in its own mode, never creation's 0,
-            // so no loading mode is asked for from here.
+            // The token cleared at its turn, last (0x007FCD5B). The level-up movie ends in its own mode, never
+            // creation's 0, so no loading mode is asked for from here.
             let host = |step: &paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep| {
                 if *step == paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::ClearCharGenCreature {
                     tree.lock().chargen_creature = None;
@@ -325,16 +328,17 @@ pub(super) fn screen_message(
         "Player.LegendVisible" => {
             world.interface_mut().legend_visible = matches!(args.trim(), "true" | "1");
         }
-        // The appearance page's Background slider set (`GUIPaperdoll::SetPortraitBackground` 0x007FF450): the party hero's
-        // record takes the value the paper creature's took.
+        // The appearance page's Background slider set (`GUIPaperdoll::SetPortraitBackground` 0x007FF450): the party
+        // hero's record takes the value the paper creature's took.
         paragon_core::gui::portrait::BACKGROUND_SET => {
             if let Ok(value) = args.trim().parse() {
                 paragon_core::game_modes::chargen::gui_paperdoll::set_portrait_background(world, value);
             }
         }
-        // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps from the
-        // one selected (`paragon_core::gui::adjacent_character::select_adjacent_character`), and the controlled creature stays who it is
-        // (`SetSelectedChar` 0x0060C830). With the record up the module is told at once (`char_record_opened`).
+        // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps
+        // from the one selected (`paragon_core::gui::adjacent_character::select_adjacent_character`), and the
+        // controlled creature stays who it is (`SetSelectedChar` 0x0060C830). With the record up the module is told at
+        // once (`char_record_opened`).
         "SelectNextCharacterMessage"
         | "SelectPreviousCharacterMessage"
         | "SelectNextCharacter"
@@ -360,10 +364,10 @@ pub(super) fn screen_message(
                 abilities_chains(tree, world, install, cache, talks, next);
             }
         }
-        // `RepairItemMessage` (CCItem's handler 0x00752CD0): the click (`PlayGUISound` row 0x4D, "Click") and the item's
-        // slot 0x54 called with 0. A text reaches it through the text registry (`RegisterText` 0x006130A0), as a movie's
-        // `SendMessage` does; no code of the exe sends it (the handler has no callers, DAOLib's dev notes), so no
-        // shipped movie is known to (ledger_notes.csv).
+        // `RepairItemMessage` (CCItem's handler 0x00752CD0): the click (`PlayGUISound` row 0x4D, "Click") and the
+        // item's slot 0x54 called with 0. A text reaches it through the text registry (`RegisterText` 0x006130A0), as a
+        // movie's `SendMessage` does; no code of the exe sends it (the handler has no callers, DAOLib's dev notes), so
+        // no shipped movie is known to (ledger_notes.csv).
         "RepairItem" | "RepairItemMessage" => {
             let Some(&item) = n.first() else { return true };
             let moved = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
@@ -390,10 +394,11 @@ pub(super) fn screen_message(
             info!("gui: {name} {item} {slot}: {}", moved.done);
         }
         // The quickbar's swap button (EffectBar.as `OnButtonAction`) and the swap key through it (keymap.rs
-        // `SwapWeaponSets` → `Quickbar.SwitchWeaponSet` → the button's push): the creature's SwitchWeaponSetMessage, to its
-        // handler (0x006AB380). The movie's `GUI.SelectedChar.SwitchWeaponSet` reaches that handler as `SetQuickslot` does (DAOLib dev/GUI.md): `BuildSendMessage`
-        // (0x00524E30) cuts the text at its last dot, finds the object `GUI.SelectedChar` in the data tree and sends the message
-        // to its receiver (slot +0x4C, the creature the attribute holds).
+        // `SwapWeaponSets` → `Quickbar.SwitchWeaponSet` → the button's push): the creature's SwitchWeaponSetMessage, to
+        // its handler (0x006AB380). The movie's `GUI.SelectedChar.SwitchWeaponSet` reaches that handler as
+        // `SetQuickslot` does (DAOLib dev/GUI.md): `BuildSendMessage` (0x00524E30) cuts the text at its last dot, finds
+        // the object `GUI.SelectedChar` in the data tree and sends the message to its receiver (slot +0x4C, the
+        // creature the attribute holds).
         "SelectedChar.SwitchWeaponSet" => {
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::gui::quickbar::handle_message_switch_weapon_set_message(f, who);
@@ -407,21 +412,23 @@ pub(super) fn screen_message(
             }
         }
         // `FindAbilityChains <creature> <type> <mode>`: the level-up's list of that type for the creature, made by
-        // paragon-core's `ability_chains` (the one rule of what it has and can learn) and served under `CharGenCreature.Stats`.
+        // paragon-core's `ability_chains` (the one rule of what it has and can learn) and served under
+        // `CharGenCreature.Stats`.
         "GameModeController.FindAbilityChains" => {
             let (Some(&c), Some(&kind), Some(&mode)) = (n.first(), n.get(1), n.get(2)) else {
                 return true;
             };
             make_chains(tree, world, install, cache, talks, c as u32, kind, mode);
         }
-        // The inventory's gift (its radial menu's Gift, or a gift dropped on the paperdoll): `GiftItem <follower> <item>`, the
-        // follower the one selected in the party bar (gui_approval.rs).
+        // The inventory's gift (its radial menu's Gift, or a gift dropped on the paperdoll): `GiftItem <follower>
+        // <item>`, the follower the one selected in the party bar (gui_approval.rs).
         "GameModeController.GiftItem" => {
             let (Some(&follower), Some(&item)) = (n.first(), n.get(1)) else {
                 return true;
             };
             info!("gui: gift {item} to {follower}");
-            // The gift screen's GiftItemMessage handler (0x00718210, run by the message, no CALL of it); its DeliverNow CALL is 0x007182A6.
+            // The gift screen's GiftItemMessage handler (0x00718210, run by the message, no CALL of it); its DeliverNow
+            // CALL is 0x007182A6.
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::gui::gift::gift_item(f, follower as u32, item as u32); // the handler's work, 0x007182A6
             });
@@ -432,13 +439,14 @@ pub(super) fn screen_message(
                 tree.lock().alerts.hide(kind);
             }
         }
-        // A banner played to its end (UberNotificationArea's `ClearHeadAlert`): CCParty's HideUberAlertMessage (0x0062F240).
+        // A banner played to its end (UberNotificationArea's `ClearHeadAlert`): CCParty's HideUberAlertMessage
+        // (0x0062F240).
         "Party.HideUberAlert" => crate::ui::approval::hide_uber(&mut tree.lock().alerts, world),
-        // A quest alert's click (Alert.as `OnButtonAction`): `GoToQuest <resref> <completed>` (GoToQuestMessage, handler
-        // 0x00606860): the Journal's NotificationQuest and NotificationQuestIsCompleted set (0x00707DB0), then
-        // `SetFullScreenGUIMessage("Journal")`
-        // (0x00605DB0, sent at 0x006068A7). The completed flag comes as the movie read `.QuestCompleted`, "0" or "1" here
-        // (the engine's message takes a byte from a Boolean, gui-09: Paragon's tree answers the member as a number).
+        // A quest alert's click (Alert.as `OnButtonAction`): `GoToQuest <resref> <completed>` (GoToQuestMessage,
+        // handler 0x00606860): the Journal's NotificationQuest and NotificationQuestIsCompleted set (0x00707DB0), then
+        // `SetFullScreenGUIMessage("Journal")` (0x00605DB0, sent at 0x006068A7). The completed flag comes as the movie
+        // read `.QuestCompleted`, "0" or "1" here (the engine's message takes a byte from a Boolean, gui-09: Paragon's
+        // tree answers the member as a number).
         "GoToQuest" => {
             let mut words = args.split_whitespace();
             let quest = words.next().unwrap_or_default().to_owned();
@@ -467,8 +475,8 @@ pub(super) fn screen_message(
         // `SetItemListFilterMessage` (GUIInventory's handler 0x00731B10): the backpack view's filter by the tab's key
         // (`FilteredGroupedItemView::SetFilterByKey`), and the screen keeps the tab (+0x1F4).
         "GUIInventory.SetItemListFilter" => tree.lock().category = n.first().copied().unwrap_or(0),
-        // `SetBackpackSortMessage` (GUIInventory's handler 0x00731D60): `CCParty::SetBackpackSort` (0x00630380) sets the
-        // backpack location's sort, the party's (saved as 16299), then the views are refreshed.
+        // `SetBackpackSortMessage` (GUIInventory's handler 0x00731D60): `CCParty::SetBackpackSort` (0x00630380) sets
+        // the backpack location's sort, the party's (saved as 16299), then the views are refreshed.
         "GUIInventory.SetBackpackSort" => {
             let sort = n.first().copied().unwrap_or(0);
             world.party_state_mut().backpack_sort = sort;
@@ -512,9 +520,9 @@ pub(super) fn script_screen_asks(world: &mut World) {
     }
 }
 
-/// A full-screen scene a message has shown: what its show does that needs the install and the scripts. Any loot panel is let
-/// go; the skills' and the spells' list is made before the movie's first read of it; the journal's show fills its groups
-/// (0x00708280) before the movie reads them.
+/// A full-screen scene a message has shown: what its show does that needs the install and the scripts. Any loot panel
+/// is let go; the skills' and the spells' list is made before the movie's first read of it; the journal's show fills
+/// its groups (0x00708280) before the movie reads them.
 fn full_screen_shown(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
@@ -536,9 +544,10 @@ fn full_screen_shown(
     }
 }
 
-/// The level-up's list of a type for a creature, made by paragon-core's `ability_chains` (the one rule of what it has and can
-/// learn) and served under `CharGenCreature.Stats`. The handlers' `GetCreatureById` (0x005D58C0) is called at 0x007180A0
-/// (`GameModeGUI::HandleMessage_FindAbilityChainsMessage` 0x00718090) and at 0x0071945F (`GameModeCharGen`'s 0x00719450).
+/// The level-up's list of a type for a creature, made by paragon-core's `ability_chains` (the one rule of what it has
+/// and can learn) and served under `CharGenCreature.Stats`. The handlers' `GetCreatureById` (0x005D58C0) is called at
+/// 0x007180A0 (`GameModeGUI::HandleMessage_FindAbilityChainsMessage` 0x00718090) and at 0x0071945F (`GameModeCharGen`'s
+/// 0x00719450).
 pub(super) fn make_chains(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
@@ -633,10 +642,11 @@ fn abilities_chains(
     );
 }
 
-/// While the level-up screen is up its three lists are kept for the creature (the engine answers `FindAbilityChains` as the
-/// message is sent, before the movie's next statement reads the list, which a message taken a frame later cannot do): made again
-/// when the creature's abilities, level or attributes change. The skills' and the spells' screen likewise, for the creature
-/// selected, in the book's mode (gui_abilities.rs). Exclusive: the lists are made by the rules over the whole world.
+/// While the level-up screen is up its three lists are kept for the creature (the engine answers `FindAbilityChains` as
+/// the message is sent, before the movie's next statement reads the list, which a message taken a frame later cannot
+/// do): made again when the creature's abilities, level or attributes change. The skills' and the spells' screen
+/// likewise, for the creature selected, in the book's mode (gui_abilities.rs). Exclusive: the lists are made by the
+/// rules over the whole world.
 pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64)>>) {
     use std::hash::{Hash, Hasher};
 
@@ -712,9 +722,10 @@ fn run_chargen(
     }
 }
 
-/// `GUICharacterRecord::OnShow` (0x0073C1D0), the record's scene hook: the module told at once of the record's creature, the
-/// screens' selected one (+0x15C: the tree's, else the controlled creature), by `paragon_core::gui::adjacent_character::gui_character_record_on_show`.
-/// The paperdoll it makes anew is the paperdoll system's (ui/paperdoll.rs).
+/// `GUICharacterRecord::OnShow` (0x0073C1D0), the record's scene hook: the module told at once of the record's
+/// creature, the screens' selected one (+0x15C: the tree's, else the controlled creature), by
+/// `paragon_core::gui::adjacent_character::gui_character_record_on_show`. The paperdoll it makes anew is the paperdoll
+/// system's (ui/paperdoll.rs).
 pub(crate) fn character_record_show(cx: &mut Cx) {
     let selected = cx.tree.lock().selected_char;
     let event = paragon_core::gui::adjacent_character::gui_character_record_on_show(cx.world, selected);
@@ -743,10 +754,10 @@ fn run_event(
 /// `QuickLoad`'s `LoadGameMessage -1 2`, `SwapWeaponSets`' `InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet`
 /// and `HideMainInterface`'s `ToggleMainInterfaceMessage`.
 ///
-/// INFERRED (#169), until the interface pushes its own contexts (`PushContext` 0x005205A0): a popup, a pushed screen, the
-/// Escape menu and the world map's travel keep the screens' keys from opening another, as the movies' contexts would.
-/// (A movie's `PushContext` fscommand, 0x005205A0, pushes its context on the input stack, 0x00890CA0: which messages
-/// a pushed context lets through is the movie's own `EnableGameMessage` and `BlockGameMessage` calls.)
+/// INFERRED (#169), until the interface pushes its own contexts (`PushContext` 0x005205A0): a popup, a pushed screen,
+/// the Escape menu and the world map's travel keep the screens' keys from opening another, as the movies' contexts
+/// would. (A movie's `PushContext` fscommand, 0x005205A0, pushes its context on the input stack, 0x00890CA0: which
+/// messages a pushed context lets through is the movie's own `EnableGameMessage` and `BlockGameMessage` calls.)
 pub(super) fn screen_keys(
     mut keys: MessageReader<crate::input::KeyMessage>,
     tree: Res<SharedTree>,
@@ -767,8 +778,8 @@ pub(super) fn screen_keys(
             .unwrap()
             .push(format!("GUI.SetFullScreenGUI {}", screen.name()));
     }
-    // The creation screen's key for going back a page (`CharGenGoBackMessage`, GameModeCharGen's group): the mode's handler
-    // (0x007192A0) invokes `CharGen.GoBack` on the creation movie.
+    // The creation screen's key for going back a page (`CharGenGoBackMessage`, GameModeCharGen's group): the mode's
+    // handler (0x007192A0) invokes `CharGen.GoBack` on the creation movie.
     if tree.front_end == 1 {
         let mut out = messages.0.lock().unwrap();
         for m in keys.read() {

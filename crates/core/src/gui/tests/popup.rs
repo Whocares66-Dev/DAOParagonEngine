@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// ShowPopup (`ScriptCommand::SHOWPOPUP` 0x00663810) called with the five cells given, the message's on top (pushed last),
-/// over `tables`: the run's stack, or the error the command failed with.
+/// ShowPopup (`ScriptCommand::SHOWPOPUP` 0x00663810) called with the five cells given, the message's on top (pushed
+/// last), over `tables`: the run's stack, or the error the command failed with.
 fn show_popup_over(
     world: &mut World,
     tables: &dyn crate::world::game::Data,
@@ -36,9 +36,9 @@ fn showpopup_0x00663810_pushes_nothing_when_it_shows_a_box() {
     assert!(world.interface().popup_pending.is_some());
 }
 
-/// 0x00663946 and 0x00606BEB: the label ShowPopup tests is the row's Button1 (its hash 0x335F4422), not the message: a row
-/// whose Button1 the talk table lacks gives no box though its message is there, and a row the table lacks reads the out
-/// value's zero (0x0066394E), which resolves only where the talk table has string 0.
+/// 0x00663946 and 0x00606BEB: the label ShowPopup tests is the row's Button1 (its hash 0x335F4422), not the message: a
+/// row whose Button1 the talk table lacks gives no box though its message is there, and a row the table lacks reads the
+/// out value's zero (0x0066394E), which resolves only where the talk table has string 0.
 #[test]
 fn showpopup_0x00663810_tests_the_rows_first_button_label() {
     use crate::test_support::{Fixture, Strings, TableRows};
@@ -138,8 +138,8 @@ fn showpopup_0x00663810_a_cell_of_the_wrong_kind_fails_and_shows_nothing() {
     }
 }
 
-/// `ScriptCommand::SetObjectProperty` (0x0066BE50), case 0x347: the controller's interaction count is set to 1 when enabling
-/// (0x0066C072) and 0 when not (0x0066C08D), whether or not the creature has PHYSICS_DISABLED to write.
+/// `ScriptCommand::SetObjectProperty` (0x0066BE50), case 0x347: the controller's interaction count is set to 1 when
+/// enabling (0x0066C072) and 0 when not (0x0066C08D), whether or not the creature has PHYSICS_DISABLED to write.
 #[test]
 fn set_object_property_0x0066be50_physics_controller_sets_the_interaction_count() {
     let mut world = World::default();
@@ -155,8 +155,9 @@ fn set_object_property_0x0066be50_physics_controller_sets_the_interaction_count(
     assert_eq!(crate::ai::movement::interaction_count(&world, c), 1);
 }
 
-/// PHYSICS_DISABLED is written as whether the int is 0 (`SETZ` at 0x0066C025) where the creature has it; enabling a creature
-/// it kept from a controller leaves it one (`CreatePhysicsController` at 0x0066C06D: `placement::has_controller`).
+/// PHYSICS_DISABLED is written as whether the int is 0 (`SETZ` at 0x0066C025) where the creature has it; enabling a
+/// creature it kept from a controller leaves it one (`CreatePhysicsController` at 0x0066C06D:
+/// `placement::has_controller`).
 #[test]
 fn set_object_property_0x0066be50_physics_controller_enabling_gives_the_creature_a_controller() {
     let mut world = World::default();
@@ -225,8 +226,9 @@ fn set_object_property_0x0066be50_look_at_enabled_is_a_flag() {
     assert_eq!(crate::test_support::asked_written(&world), [(c, true), (c, false)]);
 }
 
-/// Case 0x325 is the creature cast's (slot 0x10 at 0x0066BEB8, `JZ` at 0x0066BEC2): on a placeable or an item it falls through
-/// to cases that do not take it, `CCCreature::SetLookAtEnabled` (0x0069EA50) is not reached, and the script goes on.
+/// Case 0x325 is the creature cast's (slot 0x10 at 0x0066BEB8, `JZ` at 0x0066BEC2): on a placeable or an item it falls
+/// through to cases that do not take it, `CCCreature::SetLookAtEnabled` (0x0069EA50) is not reached, and the script
+/// goes on.
 #[test]
 fn set_object_property_0x0066be50_look_at_enabled_asks_nothing_of_another_object() {
     use crate::scripting::commands::names::SET_LOOK_AT_ENABLED;
@@ -242,8 +244,9 @@ fn set_object_property_0x0066be50_look_at_enabled_asks_nothing_of_another_object
     assert!(crate::test_support::asked_written(&world).is_empty());
 }
 
-/// Case 0x148 into `CCCreatureStats::SetQuickslotBar` (0x00719AE0): a bar below 5 (signed, so a negative one too) other than
-/// the current becomes current and marks the bars dirty; 5 or more is refused; a creature with no party data is ignored.
+/// Case 0x148 into `CCCreatureStats::SetQuickslotBar` (0x00719AE0): a bar below 5 (signed, so a negative one too) other
+/// than the current becomes current and marks the bars dirty; 5 or more is refused; a creature with no party data is
+/// ignored.
 #[test]
 fn set_object_property_0x0066be50_quickslot_bar_takes_a_bar_below_5() {
     let mut world = World::default();

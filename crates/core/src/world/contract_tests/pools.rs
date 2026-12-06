@@ -27,7 +27,8 @@ struct Opened {
 
 /// When a script asks CreatePool, the area shall immediately open that many empty slots under the template's lower-case
 /// name, only in the loading mode, for a size of 1 to 50 taken unsigned. [`CCArea::CreatePool` 0x00687410: `CMP EAX,9`
-/// 0x00687453, `JZ` 0x00687462, `CMP EBP,0x32`/`JA` 0x00687468, the slots 0x006874E3..0x00687514, `MOV AL,1` 0x00687538]
+/// 0x00687453, `JZ` 0x00687462, `CMP EBP,0x32`/`JA` 0x00687468, the slots 0x006874E3..0x00687514, `MOV AL,1`
+/// 0x00687538]
 #[test]
 fn create_pool_opens_its_empty_slots_in_the_loading_mode_for_1_to_50() {
     #[rustfmt::skip]
@@ -297,8 +298,8 @@ fn a_pool_is_found_by_its_name_with_the_extension_kept() {
     assert!(available(&w, first) && available(&w, second));
 }
 
-/// When CreateObject takes a pooled creature, the object shall immediately keep a non-zero bNoPermDeath on it and none for
-/// zero, and a creature made new keeps none. [`CREATEOBJECT` 0x00669550: +0xBD8 kept at 0x0066977A]
+/// When CreateObject takes a pooled creature, the object shall immediately keep a non-zero bNoPermDeath on it and none
+/// for zero, and a creature made new keeps none. [`CREATEOBJECT` 0x00669550: +0xBD8 kept at 0x0066977A]
 #[test]
 fn a_pooled_creature_alone_keeps_a_non_zero_no_perm_death() {
     let (mut w, area, [first, second]) = pooled();
@@ -327,7 +328,8 @@ fn a_pooled_creature_alone_keeps_a_non_zero_no_perm_death() {
 }
 
 /// When a pooled creature is deactivated, the area shall immediately make it available again, unless its head is gone,
-/// so CreateObject lends it next. [`CCCreature::SetActive` 0x006B5D90 -> `SetAvailable` 0x0069E300; the appearance's +0x5D]
+/// so CreateObject lends it next. [`CCCreature::SetActive` 0x006B5D90 -> `SetAvailable` 0x0069E300; the appearance's
+/// +0x5D]
 #[test]
 fn a_deactivated_pooled_creature_is_lent_again_unless_beheaded() {
     let (mut w, area, [first, second]) = pooled();
@@ -349,9 +351,9 @@ fn a_deactivated_pooled_creature_is_lent_again_unless_beheaded() {
     );
 }
 
-/// When a pooled corpse's decay ends, the area shall immediately deactivate it and so free it for the pool, never destroy
-/// it. [`CCCreature::UpdateCorpseDecay` 0x006BC670 ends with slot 0x140(0); `DecayCorpse` 0x006B98E0 skips a pool
-/// reference]
+/// When a pooled corpse's decay ends, the area shall immediately deactivate it and so free it for the pool, never
+/// destroy it. [`CCCreature::UpdateCorpseDecay` 0x006BC670 ends with slot 0x140(0); `DecayCorpse` 0x006B98E0 skips a
+/// pool reference]
 #[test]
 fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_never_destroyed() {
     let (mut w, area, [first, _]) = pooled();
@@ -436,9 +438,9 @@ struct ResetTeam {
     team: i32,
 }
 
-/// When a taken pooled creature is reset in an area, the area shall immediately move it to the end of its original team's
-/// list, and keep its team where its area id names no area or none. [`CCCreature::ResetPooledCreature` 0x006AB900:
-/// 0x006AB9EA (`GetArea` 0x00695CD0), `RemoveObjectFromTeam` and `AddObjectToTeam` 0x006AB9F6..0x006ABA0B]
+/// When a taken pooled creature is reset in an area, the area shall immediately move it to the end of its original
+/// team's list, and keep its team where its area id names no area or none. [`CCCreature::ResetPooledCreature`
+/// 0x006AB900: 0x006AB9EA (`GetArea` 0x00695CD0), `RemoveObjectFromTeam` and `AddObjectToTeam` 0x006AB9F6..0x006ABA0B]
 #[test]
 fn a_reset_puts_the_creature_at_the_end_of_its_original_team_in_an_area() {
     #[rustfmt::skip]
@@ -540,8 +542,8 @@ fn a_saves_pool_members_rejoin_in_load_order_with_their_availability() {
     assert_eq!(pool_slots(&w, area, "hurlock"), None, "no pool reference joins none");
 }
 
-/// When a pooled creature's reference is ensured again under another name, the area shall immediately keep the reference
-/// it has, its name and its available byte. [`CreaturePoolRef::Ensure` 0x0069FCC0: `JNZ` 0x0069FCE7]
+/// When a pooled creature's reference is ensured again under another name, the area shall immediately keep the
+/// reference it has, its name and its available byte. [`CreaturePoolRef::Ensure` 0x0069FCC0: `JNZ` 0x0069FCE7]
 #[test]
 fn a_pool_reference_once_made_keeps_its_name_and_availability() {
     let (mut w, area) = creating_world();

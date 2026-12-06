@@ -29,12 +29,14 @@ impl crate::world::World {
     }
 }
 
-/// `CCCreature::GetMinimapFlags` (0x006A4270), the word the map movies draw a creature's dot by: 1 the hostile byte (+0x4E8), 2 in
-/// the party (+0x4F8, which the creature's update sets from `CCParty::IsInParty`, 0x006BD4D0), 4 shown as an ally on the map
-/// (+0xCB4, ShowAsAllyOnMap), 8 the controlled creature itself (`CClientExoApp::GetControlledCreatureId`). The hostile byte
-/// +0x4E8 is the cached IsHostile, which `CCCreature::OnGroupChanged` (0x006B8250) writes as `GetGroupHostility(party+0x1E4, group+0x3C0) == 1`
-/// ([`crate::game::combat::perception::cache_hostility`]; party+0x1E4 is the party's group, [`crate::game::party::membership::PARTY_GROUP`]), not the hostility to
-/// the controlled creature. `0` for a creature that is not there.
+/// `CCCreature::GetMinimapFlags` (0x006A4270), the word the map movies draw a creature's dot by: 1 the hostile byte
+/// (+0x4E8), 2 in the party (+0x4F8, which the creature's update sets from `CCParty::IsInParty`, 0x006BD4D0), 4 shown
+/// as an ally on the map (+0xCB4, ShowAsAllyOnMap), 8 the controlled creature itself
+/// (`CClientExoApp::GetControlledCreatureId`). The hostile byte +0x4E8 is the cached IsHostile, which
+/// `CCCreature::OnGroupChanged` (0x006B8250) writes as `GetGroupHostility(party+0x1E4, group+0x3C0) == 1`
+/// ([`crate::game::combat::perception::cache_hostility`]; party+0x1E4 is the party's group,
+/// [`crate::game::party::membership::PARTY_GROUP`]), not the hostility to the controlled creature. `0` for a creature
+/// that is not there.
 pub fn get_minimap_flags(world: &crate::world::World, creature: u32, controlled: u32) -> i32 {
     let Some(o) = world.creature(creature) else {
         return MINIMAP_NONE;

@@ -34,11 +34,12 @@ pub(super) fn gui_opened_int(scene: i32, container: bool) -> i32 {
 
 /// A GUI scene has been shown: the one place a screen opening is told to the scripts. The host calls this where its
 /// screen goes up (the engine's `ShowScene(id)`, 0x0060AEB0, which every opening goes through: a script's
-/// ShowChantersGUI/OpenStore/OpenInventory, a key's toggle, a mode's own screen). Does nothing for a scene already shown;
-/// otherwise raises EVENT_TYPE_GUI_OPENED (84), `scene` its int 0 (script.ldf's `GUI_*`, 22 for the Chanter's board),
-/// delivered at once (`AIMaster::DeliverNow`, 0x0064AD80) with the module as sender and receiver and the event's field +4 the
-/// module (DAOLib dev/GUI.md, "ShowScene"), then the scene's training event through the tutorial control
-/// ([`Functions::send_training_event`]). Scene 8 (the inventory) as a container view sends int 0 = 2, not 8 ([`gui_opened_int`]). `container` says the inventory is a container's view. Returns whether it was raised.
+/// ShowChantersGUI/OpenStore/OpenInventory, a key's toggle, a mode's own screen). Does nothing for a scene already
+/// shown; otherwise raises EVENT_TYPE_GUI_OPENED (84), `scene` its int 0 (script.ldf's `GUI_*`, 22 for the Chanter's
+/// board), delivered at once (`AIMaster::DeliverNow`, 0x0064AD80) with the module as sender and receiver and the
+/// event's field +4 the module (DAOLib dev/GUI.md, "ShowScene"), then the scene's training event through the tutorial
+/// control ([`Functions::send_training_event`]). Scene 8 (the inventory) as a container view sends int 0 = 2, not 8
+/// ([`gui_opened_int`]). `container` says the inventory is a container's view. Returns whether it was raised.
 pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
     if scene < 0 || !f.game.world.interface_mut().gui_shown.insert(scene) {
         return false;
@@ -51,8 +52,8 @@ pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
     if let Err(error) = f.run_on_object(module, e) {
         f.game.print(format!("GUI_OPENED {scene}: {error}"));
     }
-    // The scene's training event goes through the tutorial control (`TutorialControl::SendEvent(kind, 0)` at 0x0060AEB0's
-    // tail), so only a training step waiting for it hears it, on the controlled creature.
+    // The scene's training event goes through the tutorial control (`TutorialControl::SendEvent(kind, 0)` at
+    // 0x0060AEB0's tail), so only a training step waiting for it hears it, on the controlled creature.
     if let Some(kind) = training_event(scene, container) {
         f.send_training_event(kind, None);
     }
@@ -69,10 +70,10 @@ const SET_VALUE_SEPARATOR: char = '\u{20}';
 
 /// `GuiFSCommand::SetValue` 0x0051BD40, a movie's "<attribute path> <value>": the path whose attribute is set and the
 /// text it is set from. The argument is not trimmed: it is cut at its first space (0x0051BD8D); the path is the text
-/// before it (`substr(0, pos)`, 0x0051BDA0) and the value all after it (`substr(pos + 1)`, 0x0051BDB9). With no space the
-/// find answers npos: the path is the whole argument, and npos + 1 wraps to 0, so the value is the whole argument too.
-/// The attribute (`TokenManager::Get` then `Find`) is set through its own slot +0x28 only where it is neither null nor
-/// the null attribute (0x0051BDD6 to 0x0051BDED): a path the tree lacks takes nothing.
+/// before it (`substr(0, pos)`, 0x0051BDA0) and the value all after it (`substr(pos + 1)`, 0x0051BDB9). With no space
+/// the find answers npos: the path is the whole argument, and npos + 1 wraps to 0, so the value is the whole argument
+/// too. The attribute (`TokenManager::Get` then `Find`) is set through its own slot +0x28 only where it is neither null
+/// nor the null attribute (0x0051BDD6 to 0x0051BDED): a path the tree lacks takes nothing.
 pub fn gui_fs_command_set_value(args: &str) -> (&str, &str) {
     args.split_once(SET_VALUE_SEPARATOR).unwrap_or((args, args))
 }
@@ -94,9 +95,9 @@ const DECODE_STRING_REPLACEMENT: char = '\u{FFFD}';
 
 /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0, a movie's "<attribute path> <value>" as UTF-8: the path whose attribute
 /// is set and the text it is set from. The argument is read to its first NUL (the length counted at 0x0051F740, copied
-/// at 0x0051F751) and, untrimmed, cut at its first space (0x0051F76E): the path is the text before it (`substr(0, pos)`,
-/// 0x0051F780) and the value all after it (`substr(pos + 1)`, 0x0051F79C); with no space the find answers npos and
-/// npos + 1 wraps to 0 (0x0051F787), so both are the whole argument. The value is decoded to 16-bit units
+/// at 0x0051F751) and, untrimmed, cut at its first space (0x0051F76E): the path is the text before it (`substr(0,
+/// pos)`, 0x0051F780) and the value all after it (`substr(pos + 1)`, 0x0051F79C); with no space the find answers npos
+/// and npos + 1 wraps to 0 (0x0051F787), so both are the whole argument. The value is decoded to 16-bit units
 /// (`GUTF8Util::GetLength` 0x0090EDA0 at 0x0051F7BF, `DecodeString` 0x0090ED00 at 0x0051F811), where every code point
 /// from U+FFFE on, the basic plane's last two and all beyond it, becomes one U+FFFD. The attribute (`TokenManager::Get`
 /// 0x0051F838 then `Find` 0x0051F83F) is set through its own slot +0x28 (0x0051F872) only where it is neither null nor
@@ -121,16 +122,16 @@ pub fn gui_fs_command_set_value_unicode(args: &str) -> (&str, std::borrow::Cow<'
     (path, value)
 }
 
-/// A movie's time scale as it is made (`GuiMovie::GuiMovie` 0x0051A040: `FLD1` at 0x0051A096 stored to +0x30 at 0x0051A09C):
-/// its playback at real speed.
+/// A movie's time scale as it is made (`GuiMovie::GuiMovie` 0x0051A040: `FLD1` at 0x0051A096 stored to +0x30 at
+/// 0x0051A09C): its playback at real speed.
 pub const GUI_MOVIE_TIME_SCALE: f32 = 1.0;
 
 /// The most a movie's time scale is set to (the float at 0x00AE7308, compared at 0x005184E7).
 const GUI_MOVIE_MAX_TIME_SCALE: f32 = 5.0;
 
-/// `GuiMovie::SetTimeScale` 0x005184E0: the scale is stored (+0x30, 0x005184E4), then where it is above 5.0 (`FCOM` of the
-/// limit with it: C0 alone, 0x005184F6) the limit is stored over it (0x005184F8). Anything else stays as given: a scale of 5.0
-/// or under, 0 and negatives included, and a NaN (unordered, C0 and C2 both set, the jump taken).
+/// `GuiMovie::SetTimeScale` 0x005184E0: the scale is stored (+0x30, 0x005184E4), then where it is above 5.0 (`FCOM` of
+/// the limit with it: C0 alone, 0x005184F6) the limit is stored over it (0x005184F8). Anything else stays as given: a
+/// scale of 5.0 or under, 0 and negatives included, and a NaN (unordered, C0 and C2 both set, the jump taken).
 fn gui_movie_set_time_scale(scale: f32) -> f32 {
     if scale > GUI_MOVIE_MAX_TIME_SCALE {
         GUI_MOVIE_MAX_TIME_SCALE
@@ -139,22 +140,23 @@ fn gui_movie_set_time_scale(scale: f32) -> f32 {
     }
 }
 
-/// `GuiFSCommand::SetTimeScale` 0x0051BEE0, a movie's "<scale>": the whole argument made a wide string (0x0051BF1C) and read
-/// by `ForScript_StringToFloat` (0x0051BF2D, [`wcstod_f32`](crate::scripting::strings::wcstod_f32): a number then junk is the
-/// number, no number is 0), the movie's scale set to it ([`gui_movie_set_time_scale`], 0x0051BF38). The movie's step runs
-/// its dt times the scale (`MovieRecord::Step` 0x0051ADA0, `FMUL` at 0x0051AE26).
+/// `GuiFSCommand::SetTimeScale` 0x0051BEE0, a movie's "<scale>": the whole argument made a wide string (0x0051BF1C) and
+/// read by `ForScript_StringToFloat` (0x0051BF2D, [`wcstod_f32`](crate::scripting::strings::wcstod_f32): a number then
+/// junk is the number, no number is 0), the movie's scale set to it ([`gui_movie_set_time_scale`], 0x0051BF38). The
+/// movie's step runs its dt times the scale (`MovieRecord::Step` 0x0051ADA0, `FMUL` at 0x0051AE26).
 pub fn gui_fs_command_set_time_scale(args: &str) -> f32 {
     gui_movie_set_time_scale(crate::scripting::strings::wcstod_f32(args))
 }
 
-/// The count `GetNum2DARows` answers when `GdaStore::FindTable` finds no table: the count's local is zeroed (0x0051C506)
-/// and the call of its slot +0x14 skipped (`JZ` at 0x0051C51D). Code's own value, not one read from a table.
+/// The count `GetNum2DARows` answers when `GdaStore::FindTable` finds no table: the count's local is zeroed
+/// (0x0051C506) and the call of its slot +0x14 skipped (`JZ` at 0x0051C51D). Code's own value, not one read from a
+/// table.
 const MISSING_TABLE_COUNT: i32 = 0;
 
-/// `GuiFSCommand::GetNum2DARows` 0x0051C4B0, a movie's "<table>": the whole argument made a wide string (0x0051C4ED) and
-/// read by `ForScript_StringToInt` (0x0051C50E, `wcstol` base 0: leading blanks skipped, the base from the prefix, the
-/// rest ignored, 0 for no digits), the table of that m2da number found (`GdaStore::FindTable` 0x0051C516) and its row
-/// count taken (slot +0x14, 0x0051C526); no such table is 0 rows. The count is always answered, as a number (`FILD`
+/// `GuiFSCommand::GetNum2DARows` 0x0051C4B0, a movie's "<table>": the whole argument made a wide string (0x0051C4ED)
+/// and read by `ForScript_StringToInt` (0x0051C50E, `wcstol` base 0: leading blanks skipped, the base from the prefix,
+/// the rest ignored, 0 for no digits), the table of that m2da number found (`GdaStore::FindTable` 0x0051C516) and its
+/// row count taken (slot +0x14, 0x0051C526); no such table is 0 rows. The count is always answered, as a number (`FILD`
 /// 0x0051C52C, the return value's type 3 at 0x0051C53B, `SetFSCommandReturnValue` 0x0051C543). `rows` is the table's
 /// row count, none where there is no table.
 pub fn gui_fs_command_get_num_2da_rows(args: &str, rows: impl FnOnce(i32) -> Option<usize>) -> f64 {
@@ -176,29 +178,31 @@ pub fn gui_fs_command_stop_movie<'a>(movie: &'a str, args: &'a str) -> &'a str {
 const GET_TLK_STRING_SEPARATOR: char = '\u{20}';
 
 /// `GuiFSCommand::GetTlkString` 0x0051EAE0, a movie's "<string id> ...": the whole argument made a wide string
-/// (0x0051EB2A), cut at its first space (0x0051EB42), the text before it (`substr(0, pos)`, 0x0051EB55; the whole argument
-/// with no space, npos) read by `String::WideToLong` (0x0051EB64, [`wcstoul`](crate::scripting::strings::wcstoul) base 0: blanks
-/// skipped, the base from the prefix, junk after ignored, 0 for no digits). The text after the space is taken
-/// (0x0051EB8B) but never read. A `LocString` of the id (0x0051EB9D) is resolved through the talk table (`string`); its text
-/// (`GetText` 0x0051EBAE) is answered where it resolved (`EnsureResolved` 0x0051EBB9), else the empty string
-/// (`DAT_00ADEF14`, 0x0051EBE8), always as a wide string (the return value's type 5, 0x0051EBF3).
+/// (0x0051EB2A), cut at its first space (0x0051EB42), the text before it (`substr(0, pos)`, 0x0051EB55; the whole
+/// argument with no space, npos) read by `String::WideToLong` (0x0051EB64,
+/// [`wcstoul`](crate::scripting::strings::wcstoul) base 0: blanks skipped, the base from the prefix, junk after
+/// ignored, 0 for no digits). The text after the space is taken (0x0051EB8B) but never read. A `LocString` of the id
+/// (0x0051EB9D) is resolved through the talk table (`string`); its text (`GetText` 0x0051EBAE) is answered where it
+/// resolved (`EnsureResolved` 0x0051EBB9), else the empty string (`DAT_00ADEF14`, 0x0051EBE8), always as a wide string
+/// (the return value's type 5, 0x0051EBF3).
 pub fn gui_fs_command_get_tlk_string(args: &str, string: impl FnOnce(u32) -> Option<String>) -> String {
     let id = args.split_once(GET_TLK_STRING_SEPARATOR).map_or(args, |(id, _)| id);
     string(crate::scripting::strings::wcstoul(id)).unwrap_or_default()
 }
 
-/// How many `AdvanceFrame`s a movie is stepped by: its count (`GuiMovie` +0x104) is compared with 2 (`CMP` at 0x0051CCE5)
-/// and the step taken only below it (`JGE` at 0x0051CCEC).
+/// How many `AdvanceFrame`s a movie is stepped by: its count (`GuiMovie` +0x104) is compared with 2 (`CMP` at
+/// 0x0051CCE5) and the step taken only below it (`JGE` at 0x0051CCEC).
 const GUI_MOVIE_MAX_ADVANCE_FRAMES: i32 = 2;
 
-/// The time an `AdvanceFrame` steps its movie by: `FLDZ` at 0x0051CCFA, passed as the view's `Advance` delta (slot +0x78,
-/// 0x0051CD11, its catch-up count the 0 pushed at 0x0051CD03).
+/// The time an `AdvanceFrame` steps its movie by: `FLDZ` at 0x0051CCFA, passed as the view's `Advance` delta (slot
+/// +0x78, 0x0051CD11, its catch-up count the 0 pushed at 0x0051CD03).
 const GUI_FS_COMMAND_ADVANCE_FRAME_DT: f32 = 0.0;
 
-/// `GuiFSCommand::AdvanceFrame` 0x0051CCC0, a movie's (its argument unread): while the movie's count of them (`advanced`,
-/// `GuiMovie` +0x104, 0 as the movie is made, `GuiMovie::GuiMovie` 0x0051A186) is under 2, the movie's view
-/// (`GuiMovie::GetMovieView` 0x00510FA0) is advanced by no time ([`GUI_FS_COMMAND_ADVANCE_FRAME_DT`], slot +0x78) and the
-/// count goes up by one (0x0051CD2F); from the third on, nothing. The time to step the movie by, none for no step.
+/// `GuiFSCommand::AdvanceFrame` 0x0051CCC0, a movie's (its argument unread): while the movie's count of them
+/// (`advanced`, `GuiMovie` +0x104, 0 as the movie is made, `GuiMovie::GuiMovie` 0x0051A186) is under 2, the movie's
+/// view (`GuiMovie::GetMovieView` 0x00510FA0) is advanced by no time ([`GUI_FS_COMMAND_ADVANCE_FRAME_DT`], slot +0x78)
+/// and the count goes up by one (0x0051CD2F); from the third on, nothing. The time to step the movie by, none for no
+/// step.
 pub fn gui_fs_command_advance_frame(advanced: &mut i32) -> Option<f32> {
     if *advanced >= GUI_MOVIE_MAX_ADVANCE_FRAMES {
         return None;
@@ -210,12 +214,12 @@ pub fn gui_fs_command_advance_frame(advanced: &mut i32) -> Option<f32> {
 /// The argument count `GuiExternal::GetNumber` takes (`MOV EDI, 0x1` at 0x0051CFF5, compared at 0x0051CFFA).
 const GUI_EXTERNAL_GET_NUMBER_ARGS: usize = 1;
 
-/// `GuiExternal::GetNumber` 0x0051CFD0: with exactly one argument (0x0051CFFA) and it a string (GFx type 4, 0x0051D008),
-/// the attribute the string names (`TokenManager::Find` 0x005C6E80) answers its number (slot +0x34, 0x0051D073; `find`),
-/// a number to the movie (GFx type 3, 0x0051D079); a path naming no attribute (`Find` null or `g_nullAttribute`,
-/// 0x0051D04C, 0x0051D050), any other count or a first argument that is not a string answer null (GFx type 1, 0x0051D0A1,
-/// 0x0051D0DA), the last two without a lookup. `count` is the arguments' count, `path` the first's string (`None` for
-/// none or not a string); `None` answered is null.
+/// `GuiExternal::GetNumber` 0x0051CFD0: with exactly one argument (0x0051CFFA) and it a string (GFx type 4,
+/// 0x0051D008), the attribute the string names (`TokenManager::Find` 0x005C6E80) answers its number (slot +0x34,
+/// 0x0051D073; `find`), a number to the movie (GFx type 3, 0x0051D079); a path naming no attribute (`Find` null or
+/// `g_nullAttribute`, 0x0051D04C, 0x0051D050), any other count or a first argument that is not a string answer null
+/// (GFx type 1, 0x0051D0A1, 0x0051D0DA), the last two without a lookup. `count` is the arguments' count, `path` the
+/// first's string (`None` for none or not a string); `None` answered is null.
 pub fn gui_external_get_number(
     count: usize,
     path: Option<&str>,
@@ -232,10 +236,10 @@ const GUI_EXTERNAL_GET_VALUE_ARGS: usize = 1;
 
 /// `GuiExternal::GetValue` 0x0051EC60 (`GetString` 0x0051EE00 is its jump): with exactly one argument (0x0051EC8B) and
 /// it a string (GFx type 4, 0x0051EC9F), the attribute the string names (`TokenManager::Find` 0x005C6E80) answers its
-/// text (slot +0x30, 0x0051ED12; `find`), a wide string to the movie (GFx type 5, 0x0051ED27); a path naming no attribute
-/// (`Find` null or `g_nullAttribute`, 0x0051ECE2, 0x0051ECEA), any other count or a first argument that is not a string
-/// answer null (GFx type 1, 0x0051ED69, 0x0051EDA6), the last two without a lookup. `count` is the arguments' count,
-/// `path` the first's string (`None` for none or not a string); `None` answered is null.
+/// text (slot +0x30, 0x0051ED12; `find`), a wide string to the movie (GFx type 5, 0x0051ED27); a path naming no
+/// attribute (`Find` null or `g_nullAttribute`, 0x0051ECE2, 0x0051ECEA), any other count or a first argument that is
+/// not a string answer null (GFx type 1, 0x0051ED69, 0x0051EDA6), the last two without a lookup. `count` is the
+/// arguments' count, `path` the first's string (`None` for none or not a string); `None` answered is null.
 pub fn gui_external_get_value(
     count: usize,
     path: Option<&str>,
@@ -248,10 +252,10 @@ pub fn gui_external_get_value(
 }
 
 /// `GuiExternal::GetCurrentModuleName` 0x0051EE10 (registered by `GuiCommands` 0x005228E0; its arguments unread): with
-/// the app (`g_clientExoApp` 0x00C327EC, 0x0051EE39; always there in Paragon) and a module
-/// (`CClientExoApp::GetModule` 0x005D4FC0, `TEST EAX,EAX` 0x0051EE46), the module's name
-/// (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, [`crate::world::area_list::ModuleLists::module_name`]) as a wide string to the movie
-/// (GFx type 5, 0x0051EE84), even an empty one; with no module, null (GFx type 1, 0x0051EEEC). `None` answered is null.
+/// the app (`g_clientExoApp` 0x00C327EC, 0x0051EE39; always there in Paragon) and a module (`CClientExoApp::GetModule`
+/// 0x005D4FC0, `TEST EAX,EAX` 0x0051EE46), the module's name (`CCModule::ForScript_GetName` 0x0051B370, module +0x230,
+/// [`crate::world::area_list::ModuleLists::module_name`]) as a wide string to the movie (GFx type 5, 0x0051EE84), even
+/// an empty one; with no module, null (GFx type 1, 0x0051EEEC). `None` answered is null.
 pub fn gui_external_get_current_module_name(world: &crate::world::World) -> Option<String> {
     world.get(world.module())?;
     Some(world.module_lists().module_name.clone())
@@ -286,9 +290,10 @@ const FS_COMMAND_NO_OBJECT: u32 = u32::MAX;
 const FS_COMMAND_NO_NUMBER: u32 = 0;
 
 /// A movie's "<object> <number>" as `IsModalAbilityActive` (0x00716250), `HasAbility` (0x00715CA0) and `GetItemStat`
-/// (0x007152F0) read it: both in turn from one wide stringstream as unsigned ints ([`crate::game::combat::read_unsigned`]: 0x007162FD
-/// and 0x0071630F, 0x00715D4F and 0x00715D65, 0x0071539F and 0x007153B5), each left as preset where the stream gives
-/// none ([`FS_COMMAND_NO_OBJECT`], [`FS_COMMAND_NO_NUMBER`]); after a failed first read the stream reads nothing more.
+/// (0x007152F0) read it: both in turn from one wide stringstream as unsigned ints
+/// ([`crate::game::combat::read_unsigned`]: 0x007162FD and 0x0071630F, 0x00715D4F and 0x00715D65, 0x0071539F and
+/// 0x007153B5), each left as preset where the stream gives none ([`FS_COMMAND_NO_OBJECT`], [`FS_COMMAND_NO_NUMBER`]);
+/// after a failed first read the stream reads nothing more.
 fn object_and_number(args: &str) -> (u32, u32) {
     let mut rest = args;
     match crate::game::combat::read_unsigned(&mut rest) {
@@ -314,8 +319,8 @@ pub fn gui_fs_command_is_modal_ability_active(world: &crate::world::World, args:
 /// `GuiFSCommand::HasAbility` 0x00715CA0, a movie's "<creature> <ability>" ([`object_and_number`]). The creature is
 /// looked up (`GetCreatureById` 0x005D58C0) and its stats (+0x7C4, `Attribute::Get` 0x0053CC40) asked
 /// `CCCreatureStats::HasAbility(ability, 0)` (0x0071BEC0, called at 0x00715D96: its own lists), `None` for no such
-/// creature or none with stats (0x00715D7C, 0x00715D8B), where the command sets no value at all. Answered, the movie gets
-/// it as the number 1 or 0 (type 3, `FILD` at 0x00715DA7, 0x00715DAD).
+/// creature or none with stats (0x00715D7C, 0x00715D8B), where the command sets no value at all. Answered, the movie
+/// gets it as the number 1 or 0 (type 3, `FILD` at 0x00715DA7, 0x00715DAD).
 pub fn gui_fs_command_has_ability(world: &crate::world::World, args: &str) -> Option<bool> {
     let (creature, ability) = object_and_number(args);
     world.abilities(creature).map(|o| o.holds(ability as i32))
@@ -323,8 +328,8 @@ pub fn gui_fs_command_has_ability(world: &crate::world::World, args: &str) -> Op
 
 /// `GuiFSCommand::GetItemStat` 0x007152F0, a movie's "<item> <stat>" ([`object_and_number`]): the item looked up
 /// (`CClientExoApp::GetItemById` 0x005D5870) answers its `GetItemStat` of the stat (`ForScript_GetItemStat` 0x00753CE0,
-/// called on the item at 0x007153D5; [`crate::game::items::stat_of`]), the movie getting the number (type 3, 0x007153E5); no
-/// such item sets no value (0x007153CC).
+/// called on the item at 0x007153D5; [`crate::game::items::stat_of`]), the movie getting the number (type 3,
+/// 0x007153E5); no such item sets no value (0x007153CC).
 pub fn gui_fs_command_get_item_stat(
     world: &crate::world::World,
     data: &dyn crate::world::game::Data,
@@ -335,9 +340,9 @@ pub fn gui_fs_command_get_item_stat(
     Some(crate::game::items::stat_of(data, i.base_item, i.material, stat as i32))
 }
 
-/// A data table's column as a 2DA fscommand names it: a name the host hashes as the table's columns are hashed (the name
-/// lowercased, `String::ToLowerAscii` 0x004C3970, then `Crc32Wide` 0x004CA9A0 of its UTF-16), the hash itself, or its
-/// place among the table's columns.
+/// A data table's column as a 2DA fscommand names it: a name the host hashes as the table's columns are hashed (the
+/// name lowercased, `String::ToLowerAscii` 0x004C3970, then `Crc32Wide` 0x004CA9A0 of its UTF-16), the hash itself, or
+/// its place among the table's columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellColumn<'a> {
     Name(&'a str),
@@ -384,8 +389,8 @@ fn read_word<'a>(rest: &mut &'a str) -> &'a str {
 }
 
 /// A 2DA fscommand's argument read as the exe reads it, from one wide stringstream in turn (each value left as preset
-/// where the stream gives none, [`crate::game::combat::read_int`] and [`crate::game::combat::read_unsigned`]; after a failed read the stream gives
-/// nothing more):
+/// where the stream gives none, [`crate::game::combat::read_int`] and [`crate::game::combat::read_unsigned`]; after a
+/// failed read the stream gives nothing more):
 /// - `Get2DAValueByColumnName` 0x00521320, "<table> <row ID> <column name>": two ints (0x005213BA, 0x005213CC), then
 ///   the next word (0x005213F1), hashed (0x00521422); the cell by the row's ID (the table's slot +0x50, 0x00521474).
 /// - `Get2DAValueByRowIndexColumnName` 0x00521120, "<table> <row index> <column name>": two ints (0x005211B6,
@@ -396,17 +401,17 @@ fn read_word<'a>(rest: &mut &'a str) -> &'a str {
 /// - `GetM2DAValueByIndex` 0x00520870, "<table> <row index> <column hash>": two ints (0x00520906, 0x00520918) and an
 ///   unsigned int (0x0052092A), the column a hash, not a place; the cell typed.
 /// - `GetM2DAValue` 0x00520AD0, "<table> <row ID> <column hash>": two ints (0x00520B66, 0x00520B78) and an unsigned int
-///   (0x00520B8A); the cell by the row's ID and the column's hash (the table's slots +0x50 for its type, 0x00520BEA, then
-///   +0x28 int, +0x24 float, +0x2C bool, +0x20 text), typed.
+///   (0x00520B8A); the cell by the row's ID and the column's hash (the table's slots +0x50 for its type, 0x00520BEA,
+///   then +0x28 int, +0x24 float, +0x2C bool, +0x20 text), typed.
 /// - `Get2DAValue` 0x00520D30, "<table> <row ID> <column hash>": two ints (0x00520DC6, 0x00520DD8) and an unsigned int
-///   (0x00520DEA), each zeroed first (0x00520DC2, 0x00520DD4, 0x00520DE6); the cell by the row's ID and the column's hash
-///   (slot +0x50 for its type, 0x00520E3E, then +0x28 int and +0x2C bool through `IntToString`, +0x24 float through
-///   `FloatToString`, +0x20 text), as text: always a string (type 5, 0x00520F24), empty where there is no table
+///   (0x00520DEA), each zeroed first (0x00520DC2, 0x00520DD4, 0x00520DE6); the cell by the row's ID and the column's
+///   hash (slot +0x50 for its type, 0x00520E3E, then +0x28 int and +0x2C bool through `IntToString`, +0x24 float
+///   through `FloatToString`, +0x20 text), as text: always a string (type 5, 0x00520F24), empty where there is no table
 ///   (0x00520E1A) or no cell of a known type (0x00520EE8).
 /// - `Get2DAValueByIndex` 0x005215D0, "<table> <row index> <column index>": two ints (0x00521665, 0x00521677) and an
 ///   unsigned int (0x00521689), each zeroed first (0x00521661, 0x00521673, 0x00521685); the table found (`FindTable`,
-///   0x005216B0), the cell by the row's place and the column's place (`Gui_Get2DACellAsString` 0x0051C580, 0x005216CC), as
-///   text: always a string (type 5, 0x005216F3), empty with no table (0x005216B7) or no cell of a known type.
+///   0x005216B0), the cell by the row's place and the column's place (`Gui_Get2DACellAsString` 0x0051C580, 0x005216CC),
+///   as text: always a string (type 5, 0x005216F3), empty with no table (0x005216B7) or no cell of a known type.
 ///
 /// None for another command.
 pub fn gui_fs_command_cell_ask<'a>(command: &str, args: &'a str) -> Option<CellAsk<'a>> {
@@ -486,8 +491,8 @@ pub enum M2daValue {
 
 /// The answer of `GuiFSCommand::GetM2DAValue` 0x00520AD0 (and `GetM2DAValueByIndex` 0x00520870) for the cell found:
 /// null where there is no table or no cell of a known type (type 1, preset at 0x00520BA5); an int as a number (`FILD`,
-/// 0x00520C0D), a float widened to a number (`FLD float`, 0x00520C41), a bool as a bool (type 2, 0x00520C74), a string or
-/// resource as its text (type 5, 0x00520CBA). An answer is always set (0x00520CCD).
+/// 0x00520C0D), a float widened to a number (`FLD float`, 0x00520C41), a bool as a bool (type 2, 0x00520C74), a string
+/// or resource as its text (type 5, 0x00520CBA). An answer is always set (0x00520CCD).
 pub fn gui_fs_command_get_m2da_value(cell: Option<M2daCell>) -> M2daValue {
     match cell {
         None => M2daValue::Null,
@@ -498,13 +503,13 @@ pub fn gui_fs_command_get_m2da_value(cell: Option<M2daCell>) -> M2daValue {
     }
 }
 
-/// `GUI::DragonAgeGUISystem::HandleMessage_GoToGuiWithFollowerMessage` (0x0060B430), from the message's text
-/// `<scene> <follower>` (the fscommand's argument order: the scene's name, +4, then the creature's id, +0x20, which the
-/// movie passes as a number). Only for a creature of the party's pool (`CCParty::IsInPartyPool` 0x006316F0, the test at
+/// `GUI::DragonAgeGUISystem::HandleMessage_GoToGuiWithFollowerMessage` (0x0060B430), from the message's text `<scene>
+/// <follower>` (the fscommand's argument order: the scene's name, +4, then the creature's id, +0x20, which the movie
+/// passes as a number). Only for a creature of the party's pool (`CCParty::IsInPartyPool` 0x006316F0, the test at
 /// 0x0060B46C): the answer is the scene to make the full-screen GUI (a `SetFullScreenGUIMessage` of the name, sent at
-/// 0x0060B4A0) and the follower the next GUI mode opens on (`SetFollowerForGui` 0x00606C60, the GUI system's +0x1F4, set
-/// first at 0x0060B47A). None, nothing done, for a creature outside the pool or a text with no creature. The message is
-/// answered handled either way.
+/// 0x0060B4A0) and the follower the next GUI mode opens on (`SetFollowerForGui` 0x00606C60, the GUI system's +0x1F4,
+/// set first at 0x0060B47A). None, nothing done, for a creature outside the pool or a text with no creature. The
+/// message is answered handled either way.
 pub fn go_to_gui_with_follower<'a>(text: &'a str, pool: &[u32]) -> Option<(&'a str, u32)> {
     let mut words = text.split_whitespace();
     let scene = words.next()?;
@@ -528,20 +533,20 @@ pub fn gui_external_id(number: f64) -> u32 {
     number.trunc() as i64 as u32
 }
 
-/// `GuiExternal::AbilityExists` 0x0051D130: with any argument (`CMP [ESP+0x38], 0; JBE` at 0x0051D155), the first's number
-/// truncated to its low 32 bits ([`gui_external_id`]: `FISTP` with chop at 0x0051D16C) is the ability `find` is asked of
-/// (`GuiAbilityRecords::Find` 0x0062C730, called at 0x0051D186: a record found or made); with none, no lookup and false. The
-/// answer is the number 1 or 0 (`FILD` of the 0/1 byte at 0x0051D1A3, GFx type 3 at 0x0051D1A7). `first` is the first
-/// argument's number, `None` with no arguments.
+/// `GuiExternal::AbilityExists` 0x0051D130: with any argument (`CMP [ESP+0x38], 0; JBE` at 0x0051D155), the first's
+/// number truncated to its low 32 bits ([`gui_external_id`]: `FISTP` with chop at 0x0051D16C) is the ability `find` is
+/// asked of (`GuiAbilityRecords::Find` 0x0062C730, called at 0x0051D186: a record found or made); with none, no lookup
+/// and false. The answer is the number 1 or 0 (`FILD` of the 0/1 byte at 0x0051D1A3, GFx type 3 at 0x0051D1A7). `first`
+/// is the first argument's number, `None` with no arguments.
 pub fn gui_external_ability_exists(first: Option<f64>, find: impl FnOnce(i32) -> bool) -> f64 {
     let exists = first.is_some_and(|n| find(gui_external_id(n) as i32));
     f64::from(u8::from(exists))
 }
 
-/// GUI::GUIItemExamine::GUIItemExamine 0x00720460: an attribute of the scene's `GUIItemExamine` node that the message has
-/// not written yet, as the constructor makes it: `ItemToken` (+0xC0) from the empty string (0x00720515-0x0072052F),
-/// `RightSide` (+0xE8) and `CheckRequirements` (+0xF8) from a zeroed byte (0x0072054D, 0x00720562), filed under those names
-/// in the node (0x00720612, 0x00720673, 0x007206D2). Any other name is not the node's.
+/// GUI::GUIItemExamine::GUIItemExamine 0x00720460: an attribute of the scene's `GUIItemExamine` node that the message
+/// has not written yet, as the constructor makes it: `ItemToken` (+0xC0) from the empty string (0x00720515-0x0072052F),
+/// `RightSide` (+0xE8) and `CheckRequirements` (+0xF8) from a zeroed byte (0x0072054D, 0x00720562), filed under those
+/// names in the node (0x00720612, 0x00720673, 0x007206D2). Any other name is not the node's.
 pub fn gui_item_examine(name: &str) -> Option<String> {
     match name {
         "ItemToken" => Some(String::new()),
@@ -566,9 +571,9 @@ pub fn handle_message_show_container_gui_message(w: &crate::world::World) -> Opt
 const FIRST_PREREQ_OF_STEPS: i32 = 20;
 
 /// `GuiFSCommand::FirstPrereqOf` 0x00715F70, "<ability>": the base of the ability's line,
-/// `GuiAbilityRecords::FindPrereqRoot(id, 20)` 0x0062CD20 ([`crate::game::combat::prereq_root`]), the unsigned id the movie gets
-/// back as a number (0x0071603A..0x00716040). The id comes from a stream's `operator>>` as an unsigned int (0x00716020),
-/// which leaves its preset 0 (0x00716018) when it finds no number, so it answers 0's line.
+/// `GuiAbilityRecords::FindPrereqRoot(id, 20)` 0x0062CD20 ([`crate::game::combat::prereq_root`]), the unsigned id the
+/// movie gets back as a number (0x0071603A..0x00716040). The id comes from a stream's `operator>>` as an unsigned int
+/// (0x00716020), which leaves its preset 0 (0x00716018) when it finds no number, so it answers 0's line.
 pub fn first_prereq_of(data: &dyn crate::world::game::Data, args: &str) -> u32 {
     let id = crate::game::combat::read_unsigned(&mut { args }).unwrap_or(0);
     crate::game::combat::prereq_root(data, id, FIRST_PREREQ_OF_STEPS)
@@ -619,8 +624,8 @@ pub fn changes_hero(message: &str) -> bool {
     )
 }
 
-/// The creature `GoToLevelUp` (0x0060C700) raises its event for: the controlled one where the message's flag is set and that
-/// creature's +0xB84 says it may, else the message's where it can level up.
+/// The creature `GoToLevelUp` (0x0060C700) raises its event for: the controlled one where the message's flag is set and
+/// that creature's +0xB84 says it may, else the message's where it can level up.
 pub fn levelup_target(
     controlled: u32,
     controlled_may: bool,
@@ -634,18 +639,20 @@ pub fn levelup_target(
     asked.filter(|c| can_level_up(*c))
 }
 
-/// Whether a load leaves GameModeGUI's `+0x95` cleared: `GameModeLoading::SetLoadKind` (0x006C63F0, for the kinds 4, 5 and 7 at
-/// 0x006C647A, 0x006C64AC and 0x006C64CF) calls `UseWorldMapAsScreen` (0x006C6060), which clears it only with the world map's
-/// scene shown (+0xBC, 0x006C6077) and a travel state (`WorldMap::GetTravelState`) that is not 0 (0x006C6092): then the leave
-/// pops nothing. Any other load's pops every screen. The same answer is `UseWorldMapAsScreen`'s own (1 at 0x006C60DA, else 0
-/// at 0x006C60DE). When it is true, the world map is the load's screen (`SetScreen(0x10)` 0x006C60B3; the host's load
-/// screen asks this function) and the book backing's ShowBlack is set (0x006C60D5, [`crate::interface::tree::Tree::book_scene`](crate::gui::tree::Tree::book_scene)).
+/// Whether a load leaves GameModeGUI's `+0x95` cleared: `GameModeLoading::SetLoadKind` (0x006C63F0, for the kinds 4, 5
+/// and 7 at 0x006C647A, 0x006C64AC and 0x006C64CF) calls `UseWorldMapAsScreen` (0x006C6060), which clears it only with
+/// the world map's scene shown (+0xBC, 0x006C6077) and a travel state (`WorldMap::GetTravelState`) that is not 0
+/// (0x006C6092): then the leave pops nothing. Any other load's pops every screen. The same answer is
+/// `UseWorldMapAsScreen`'s own (1 at 0x006C60DA, else 0 at 0x006C60DE). When it is true, the world map is the load's
+/// screen (`SetScreen(0x10)` 0x006C60B3; the host's load screen asks this function) and the book backing's ShowBlack is
+/// set (0x006C60D5, [`crate::interface::tree::Tree::book_scene`](crate::gui::tree::Tree::book_scene)).
 pub fn keeps_world_map_up(world_map_kind: bool, map_shown: bool, travel_state: u8) -> bool {
     world_map_kind && map_shown && travel_state != 0
 }
 
-/// A bar's current value, its total and how full it is: the current over the total (a total that is not above 0 gives an
-/// empty bar). The values are properties.gda's value types 3 (current) and 1 (total) through the engine's own answer.
+/// A bar's current value, its total and how full it is: the current over the total (a total that is not above 0 gives
+/// an empty bar). The values are properties.gda's value types 3 (current) and 1 (total) through the engine's own
+/// answer.
 pub fn bar_value(world: &crate::world::World, id: u32, property: i32) -> (f32, f32) {
     // GetCurrent 0x006437A0 and GetTotal 0x006435C0.
     let now = world.property(id, property, crate::world::properties::CURRENT);
@@ -653,11 +660,11 @@ pub fn bar_value(world: &crate::world::World, id: u32, property: i32) -> (f32, f
     (now, crate::gui::views::fill_of(now, total))
 }
 
-/// The creature the pick passes over (`GameModeExplore::PickUnderCursor` 0x0070EAA0): a creature that is the one selected
-/// member (the selection's size 1 at 0x0070EC46, its entry the creature's id at 0x0070EC5E) is skipped while the camera is
-/// not the tactical one (slot 0x3C, `IsTacticalCamera` 0x0076EF50, 0x0070EC76) and nothing is aimed (`aiming`: the
-/// targeting attribute `g_abilityTargeting` 0x00C35F60 reads 0, 0x0070EC81); no creature at all (`OBJECT_INVALID`)
-/// otherwise.
+/// The creature the pick passes over (`GameModeExplore::PickUnderCursor` 0x0070EAA0): a creature that is the one
+/// selected member (the selection's size 1 at 0x0070EC46, its entry the creature's id at 0x0070EC5E) is skipped while
+/// the camera is not the tactical one (slot 0x3C, `IsTacticalCamera` 0x0076EF50, 0x0070EC76) and nothing is aimed
+/// (`aiming`: the targeting attribute `g_abilityTargeting` 0x00C35F60 reads 0, 0x0070EC81); no creature at all
+/// (`OBJECT_INVALID`) otherwise.
 pub fn pick_skips(world: &crate::world::World, tactical: bool, aiming: bool) -> u32 {
     let alone = crate::game::party::selection::selection(world);
     match alone.as_slice() {
@@ -680,10 +687,11 @@ pub fn targeted_player(value: i64) -> Option<u32> {
 const MOVIES_UNDER_POINT_HIT_TEST: u32 = 3;
 
 /// `GUI::ScaleformManager::MoviesUnderPoint` 0x00515560: the movies of the manager's set (+0x70, walked in its order by
-/// `DefaultSet::Begin` 0x006AD480 and `Next` 0x006AD4D0) that are active (the record's byte +0x28, 0x005155D7) and whose
-/// view, asked `HitTest(x, y, MOVIES_UNDER_POINT_HIT_TEST)` (slot +0xA4, 0x00515621), has a shape at `point`, appended to
-/// `out` (0x0051564C) in that order; `out` is not emptied first. `active[i]` is whether movie `i` is active and has a view;
-/// an inactive one is not asked. `hit_test` is the view's answer for movie `i` at the point, given as the exe's ints.
+/// `DefaultSet::Begin` 0x006AD480 and `Next` 0x006AD4D0) that are active (the record's byte +0x28, 0x005155D7) and
+/// whose view, asked `HitTest(x, y, MOVIES_UNDER_POINT_HIT_TEST)` (slot +0xA4, 0x00515621), has a shape at `point`,
+/// appended to `out` (0x0051564C) in that order; `out` is not emptied first. `active[i]` is whether movie `i` is active
+/// and has a view; an inactive one is not asked. `hit_test` is the view's answer for movie `i` at the point, given as
+/// the exe's ints.
 pub fn movies_under_point(
     point: (i32, i32),
     active: &[bool],
@@ -761,7 +769,8 @@ mod tests {
         assert_eq!(out, vec![0, 1, 2, 3]);
     }
 
-    /// The view is asked at the point as given (0x005155F4-0x00515610), for visible shapes (the PUSH 0x3 at 0x00515603).
+    /// The view is asked at the point as given (0x005155F4-0x00515610), for visible shapes (the PUSH 0x3 at
+    /// 0x00515603).
     #[test]
     fn movies_under_point_asks_at_the_point_for_visible_shapes() {
         let mut out = Vec::new();
@@ -791,9 +800,9 @@ mod tests {
         assert_eq!(out, vec![7, 1]);
     }
 
-    /// `PickUnderCursor` (0x0070EC46-0x0070EC88): the one selected member is passed over only while the camera is not the
-    /// tactical one (`IsTacticalCamera` 0x0076EF50) and nothing is aimed (the targeting attribute at 0, 0x0070EC81); with
-    /// the tactical camera, an aim, or a selection of any other size, nothing is.
+    /// `PickUnderCursor` (0x0070EC46-0x0070EC88): the one selected member is passed over only while the camera is not
+    /// the tactical one (`IsTacticalCamera` 0x0076EF50) and nothing is aimed (the targeting attribute at 0,
+    /// 0x0070EC81); with the tactical camera, an aim, or a selection of any other size, nothing is.
     #[test]
     fn pick_skips_the_one_selected_member_only_outside_the_tactical_camera_and_an_aim() {
         let mut w = crate::world::World::default();
@@ -816,8 +825,8 @@ mod tests {
         assert_eq!(pick_skips(&w, false, false), crate::scripting::value::OBJECT_INVALID);
     }
 
-    /// `UpdateCursor` (0x0070F2A7, 0x0070F2AB): GUITargetedPlayer at 0 or -1 is no portrait's creature, so the pick decides;
-    /// any other id is the creature.
+    /// `UpdateCursor` (0x0070F2A7, 0x0070F2AB): GUITargetedPlayer at 0 or -1 is no portrait's creature, so the pick
+    /// decides; any other id is the creature.
     #[test]
     fn update_cursor_0x0070f270_targeted_player_0_or_minus_1_is_none() {
         assert_eq!(targeted_player(0), None);
@@ -836,9 +845,9 @@ mod tests {
     }
 
     /// `GuiExternal AbilityExists`. 0x0051D155: with no arguments the exe does not call `GuiAbilityRecords::Find` and
-    /// answers 0. 0x0051D16C, 0x0051D17D: Find is asked about the first argument truncated toward zero, its low 32 bits.
-    /// 0x0051D190, 0x0051D1A3: a record found answers 1, none answers 0. 0x0051D1A7: the answer is a number (GFx type 3),
-    /// exactly 1 or 0 whatever the id.
+    /// answers 0. 0x0051D16C, 0x0051D17D: Find is asked about the first argument truncated toward zero, its low 32
+    /// bits. 0x0051D190, 0x0051D1A3: a record found answers 1, none answers 0. 0x0051D1A7: the answer is a number (GFx
+    /// type 3), exactly 1 or 0 whatever the id.
     #[test]
     fn ability_exists_asks_find_with_the_truncated_argument_and_answers_one_or_zero() {
         let mut asked = false;
@@ -880,8 +889,8 @@ mod tests {
     }
 
     /// `GetCurrentModuleName` 0x0051EE10: with a module (0x0051EE46) the answer is its name (`ForScript_GetName`
-    /// 0x0051B370, module +0x230), a string (type 5, 0x0051EE84). An empty name is still a string, not null: nothing tests
-    /// the name between 0x0051EE60 and the type-5 store at 0x0051EE84. The name is copied as the module holds it
+    /// 0x0051B370, module +0x230), a string (type 5, 0x0051EE84). An empty name is still a string, not null: nothing
+    /// tests the name between 0x0051EE60 and the type-5 store at 0x0051EE84. The name is copied as the module holds it
     /// (`ForScript_GetName` 0x0051B370's copy, 0x004C2510), its case and spaces kept; nothing folds or trims it.
     #[test]
     fn get_current_module_name_answers_the_modules_name_as_a_string() {
@@ -910,8 +919,8 @@ mod tests {
     /// The script the tests' module runs its events with.
     const MODULE_SCRIPT: &str = "module_events";
 
-    /// Scripts answering the module's script and genev_tutorial with one that prints its event's type, int 0, creator and
-    /// target (`ObjectToString`, -1 for none), one line each.
+    /// Scripts answering the module's script and genev_tutorial with one that prints its event's type, int 0, creator
+    /// and target (`ObjectToString`, -1 for none), one line each.
     struct Recorder;
 
     impl crate::scripting::events::Scripts for Recorder {
@@ -954,8 +963,8 @@ mod tests {
         }
     }
 
-    /// A world whose module runs [`MODULE_SCRIPT`], the hero controlled, in a training mode whose step waits for `training`
-    /// where one is given.
+    /// A world whose module runs [`MODULE_SCRIPT`], the hero controlled, in a training mode whose step waits for
+    /// `training` where one is given.
     fn scene_world(training: Option<i32>) -> crate::world::World {
         let mut w = crate::world::World::default();
         let module = w.module();
@@ -1011,8 +1020,8 @@ mod tests {
         assert_eq!(again, first);
     }
 
-    /// 0x0060AEB0: a scene newly shown raises EVENT_TYPE_GUI_OPENED (84, 0x0060B023) at once (`DeliverNow` 0x0064AD80 at
-    /// 0x0060B065) with the module its sender and receiver (EDI pushed twice, 0x0060B063), its int 0 the scene's id
+    /// 0x0060AEB0: a scene newly shown raises EVENT_TYPE_GUI_OPENED (84, 0x0060B023) at once (`DeliverNow` 0x0064AD80
+    /// at 0x0060B065) with the module its sender and receiver (EDI pushed twice, 0x0060B063), its int 0 the scene's id
     /// (`SetInteger(0, scene)` at 0x0060B04B); nothing is left queued.
     #[test]
     fn show_scene_raises_gui_opened_on_the_module_with_the_scenes_id() {
@@ -1037,9 +1046,9 @@ mod tests {
     }
 
     /// 0x0060AEB0: after GUI_OPENED, the scene's training event goes to the tutorial control (`SendEvent(kind, 0)`
-    /// 0x00693290), which runs genev_tutorial on the controlled creature: the inventory 0x427 (0x0060B0C6), level-up (46)
-    /// 0x426 (0x0060B116), tactics (23) 0x425 (0x0060B15B). It has no creator and the creature as its target, and its int 0
-    /// is the training mode.
+    /// 0x00693290), which runs genev_tutorial on the controlled creature: the inventory 0x427 (0x0060B0C6), level-up
+    /// (46) 0x426 (0x0060B116), tactics (23) 0x425 (0x0060B15B). It has no creator and the creature as its target, and
+    /// its int 0 is the training mode.
     #[test]
     fn show_scene_sends_the_scenes_training_event_after_gui_opened() {
         for (scene, kind) in [
@@ -1055,8 +1064,8 @@ mod tests {
         }
     }
 
-    /// 0x0060AEB0: the inventory as a container's view sends no training event (its byte read again, `JNZ 0x0060b165` at
-    /// 0x0060B086), even to a step waiting for the inventory's.
+    /// 0x0060AEB0: the inventory as a container's view sends no training event (its byte read again, `JNZ 0x0060b165`
+    /// at 0x0060B086), even to a step waiting for the inventory's.
     #[test]
     fn show_scene_of_a_containers_inventory_sends_no_training_event() {
         let mut w = scene_world(Some(TRAINING_GUI_INVENTORY_OPENED));
@@ -1083,9 +1092,9 @@ mod tests {
         }
     }
 
-    /// `UseWorldMapAsScreen` 0x006C6060 answers 1 (0x006C60DA) only with the world map's scene shown (+0xBC, 0x006C6077)
-    /// and a travel state that is not 0 (`TEST EAX,EAX` at 0x006C6092): any non-zero state counts. A scene that is not
-    /// shown, or a state of 0, answers 0 (0x006C60DE).
+    /// `UseWorldMapAsScreen` 0x006C6060 answers 1 (0x006C60DA) only with the world map's scene shown (+0xBC,
+    /// 0x006C6077) and a travel state that is not 0 (`TEST EAX,EAX` at 0x006C6092): any non-zero state counts. A scene
+    /// that is not shown, or a state of 0, answers 0 (0x006C60DE).
     #[test]
     fn use_world_map_as_screen_wants_the_scene_shown_and_any_travel_state() {
         for state in [1, TO_DESTINATION, 3, u8::MAX] {
@@ -1122,7 +1131,8 @@ mod tests {
     }
 
     /// `UseWorldMapAsScreen` 0x006C6060 makes the world map the load's screen (`SetScreen(0x10)` at 0x006C60B3) only
-    /// with a travel state that is not 0, and only for a kind that calls it. A state of 0 leaves the load its own screen.
+    /// with a travel state that is not 0, and only for a kind that calls it. A state of 0 leaves the load its own
+    /// screen.
     #[test]
     fn use_world_map_as_screen_makes_the_map_the_loads_screen_only_with_a_travel() {
         let mut w = crate::world::World::default();
@@ -1134,9 +1144,9 @@ mod tests {
         assert!(w.loading_screen_is_world_map(), "any state but 0");
     }
 
-    /// `UseWorldMapAsScreen` 0x006C6060 sets the book backing's ShowBlack (`SetShowBlack(true)` 0x00716A00 at 0x006C60D5)
-    /// when the map is the load's screen and its scene is up. A load whose screen is not the map leaves ShowBlack as it
-    /// was, on or off.
+    /// `UseWorldMapAsScreen` 0x006C6060 sets the book backing's ShowBlack (`SetShowBlack(true)` 0x00716A00 at
+    /// 0x006C60D5) when the map is the load's screen and its scene is up. A load whose screen is not the map leaves
+    /// ShowBlack as it was, on or off.
     #[test]
     fn use_world_map_as_screen_turns_the_black_backing_on_only_for_the_maps_load() {
         use crate::gui::full_screen::Screen;
@@ -1166,7 +1176,8 @@ mod tests {
     }
 
     /// `SetLoadKind` 0x006C63F0, the one caller, calls `UseWorldMapAsScreen` 0x006C6060 only for the kinds 4, 5 and 7
-    /// (CALLs 0x006C647A, 0x006C64AC, 0x006C64CF). Any other kind keeps no map up, even with the scene shown and a travel.
+    /// (CALLs 0x006C647A, 0x006C64AC, 0x006C64CF). Any other kind keeps no map up, even with the scene shown and a
+    /// travel.
     #[test]
     fn use_world_map_as_screen_is_asked_only_for_the_kinds_4_5_and_7() {
         use crate::gui::mode_effects::LoadKind;
@@ -1240,8 +1251,8 @@ mod tests {
     }
 
     /// 0x00520AD0: "<table> <row ID> <column hash>": an int, an int and an unsigned int (0x00520B66, 0x00520B78,
-    /// 0x00520B8A); a hash past i32 is read whole, and the cell is typed. What the stream does not give stays its preset
-    /// 0 (0x00520B62, 0x00520B74, 0x00520B86), and after a failed read nothing more is read.
+    /// 0x00520B8A); a hash past i32 is read whole, and the cell is typed. What the stream does not give stays its
+    /// preset 0 (0x00520B62, 0x00520B74, 0x00520B86), and after a failed read nothing more is read.
     #[test]
     fn get_m2da_value_0x00520ad0_reads_table_row_and_hash() {
         let ask = gui_fs_command_cell_ask("GetM2DAValue", "89 7 3735928559").unwrap();
@@ -1265,8 +1276,8 @@ mod tests {
         assert_eq!(by_id.row, 2);
     }
 
-    /// 0x00520AD0: no table (the JZ at 0x00520BC6) or no cell of a known type (the type left -1, 0x00520BE2) answers null
-    /// (type 1, preset at 0x00520BA5), not the empty string.
+    /// 0x00520AD0: no table (the JZ at 0x00520BC6) or no cell of a known type (the type left -1, 0x00520BE2) answers
+    /// null (type 1, preset at 0x00520BA5), not the empty string.
     #[test]
     fn get_m2da_value_0x00520ad0_answers_null_without_a_cell() {
         assert_eq!(gui_fs_command_get_m2da_value(None), M2daValue::Null);
@@ -1274,9 +1285,9 @@ mod tests {
 
     /// 0x00520AD0 answers a cell by its column's type: an int column's cell (type 1) is a number (`FILD`, 0x00520C0D),
     /// negatives included; a float column's cell (type 2) is its single float widened (`FLD float`, 0x00520C41), so 0.1
-    /// answers the f32's value, not the double 0.1; a bool column's cell (type 3) is a bool (type 2, 0x00520C74), not the
-    /// number 0 or 1; a string or resource column's cell (types 0 and 4) is its text as it is (type 5, 0x00520CBA), a
-    /// numeric-looking text and the empty text included.
+    /// answers the f32's value, not the double 0.1; a bool column's cell (type 3) is a bool (type 2, 0x00520C74), not
+    /// the number 0 or 1; a string or resource column's cell (types 0 and 4) is its text as it is (type 5, 0x00520CBA),
+    /// a numeric-looking text and the empty text included.
     #[test]
     fn get_m2da_value_0x00520ad0_answers_a_cell_by_its_columns_type() {
         let answer = |cell| gui_fs_command_get_m2da_value(Some(cell));
@@ -1305,8 +1316,9 @@ mod tests {
         assert_eq!(gui_fs_command_cell_ask("GetNum2DARows", "1 2 3"), None);
     }
 
-    /// 0x00520D30: "<table> <row ID> <column hash>": an int, an int and an unsigned int in turn (0x00520DC6, 0x00520DD8,
-    /// 0x00520DEA), blanks skipped, each number ending at the first non-digit; a hash past i32 is read whole.
+    /// 0x00520D30: "<table> <row ID> <column hash>": an int, an int and an unsigned int in turn (0x00520DC6,
+    /// 0x00520DD8, 0x00520DEA), blanks skipped, each number ending at the first non-digit; a hash past i32 is read
+    /// whole.
     #[test]
     fn get_2da_value_0x00520d30_reads_table_row_and_hash() {
         let ask = gui_fs_command_cell_ask("Get2DAValue", "  109\t-3 3735928559").unwrap();
@@ -1377,11 +1389,11 @@ mod tests {
         assert!(!ask.typed);
     }
 
-    /// 0x005215D0 and 0x00520D30 write the cell by its column's type (`Gui_Get2DACellAsString` 0x0051C580): an int in decimal
-    /// (`IntToString` at 0x00520E6D), a float as `FloatToString`'s `%f`, six decimals (0x00520EA5), a bool as "1" or "0"
-    /// (`SETNZ` at 0x00520ECF, then `IntToString`), not "true"/"false", a text as it is (slot +0x20 at 0x00520EFF); the
-    /// answer is always a string (type 5, 0x005216F3), empty with no table (0x005216B7; `JZ` at 0x00520E1A for 0x00520D30)
-    /// or no cell of a known type (0x00520EE8).
+    /// 0x005215D0 and 0x00520D30 write the cell by its column's type (`Gui_Get2DACellAsString` 0x0051C580): an int in
+    /// decimal (`IntToString` at 0x00520E6D), a float as `FloatToString`'s `%f`, six decimals (0x00520EA5), a bool as
+    /// "1" or "0" (`SETNZ` at 0x00520ECF, then `IntToString`), not "true"/"false", a text as it is (slot +0x20 at
+    /// 0x00520EFF); the answer is always a string (type 5, 0x005216F3), empty with no table (0x005216B7; `JZ` at
+    /// 0x00520E1A for 0x00520D30) or no cell of a known type (0x00520EE8).
     #[test]
     fn get_2da_value_writes_the_cell_by_its_columns_type() {
         let write = |cell| gui_fs_command_get_2da_value(Some(cell));
@@ -1475,8 +1487,8 @@ mod tests {
         assert_eq!(object_and_number("x 5"), (FS_COMMAND_NO_OBJECT, FS_COMMAND_NO_NUMBER));
     }
 
-    /// GoToGuiWithFollower 0x0060B430: a follower of the pool is the next GUI mode's, and its scene is shown; the movie's
-    /// number is the creature's id.
+    /// GoToGuiWithFollower 0x0060B430: a follower of the pool is the next GUI mode's, and its scene is shown; the
+    /// movie's number is the creature's id.
     #[test]
     fn go_to_gui_with_follower_0x0060b430_takes_a_follower_of_the_pool() {
         assert_eq!(go_to_gui_with_follower("Inventory 7", &[3, 7]), Some(("Inventory", 7)));
@@ -1486,8 +1498,8 @@ mod tests {
         );
     }
 
-    /// GoToGuiWithFollower 0x0060B430: a creature outside the pool (0x0060B46C) does nothing, the scene not shown either;
-    /// a text with no creature is nothing to do.
+    /// GoToGuiWithFollower 0x0060B430: a creature outside the pool (0x0060B46C) does nothing, the scene not shown
+    /// either; a text with no creature is nothing to do.
     #[test]
     fn go_to_gui_with_follower_0x0060b430_does_nothing_outside_the_pool() {
         assert_eq!(go_to_gui_with_follower("Inventory 9", &[3, 7]), None);
@@ -1516,8 +1528,8 @@ mod tests {
         (id, text)
     }
 
-    /// The exe cuts at the first space (0x0051EB42): only what is before it is the id; what follows changes nothing. With
-    /// no space the whole argument is the id's text (substr(0, npos), 0x0051EB55).
+    /// The exe cuts at the first space (0x0051EB42): only what is before it is the id; what follows changes nothing.
+    /// With no space the whole argument is the id's text (substr(0, npos), 0x0051EB55).
     #[test]
     fn get_tlk_string_0x0051eae0_reads_the_id_before_the_first_space_or_the_whole_argument() {
         assert_eq!(asked("7 fallback text"), (Some(7), "Seven".into()));
@@ -1531,8 +1543,8 @@ mod tests {
         assert_eq!(asked("255"), (Some(255), "Hex".into()));
     }
 
-    /// The id is String::WideToLong's (wcstoul base 0, 0x0051EB64): blanks other than the space skipped, prefixes set the
-    /// base, junk after the digits ignored, a minus wraps, overflow is u32::MAX. Only a space cuts: a tab does not.
+    /// The id is String::WideToLong's (wcstoul base 0, 0x0051EB64): blanks other than the space skipped, prefixes set
+    /// the base, junk after the digits ignored, a minus wraps, overflow is u32::MAX. Only a space cuts: a tab does not.
     #[test]
     fn get_tlk_string_0x0051eae0_reads_the_id_as_wcstoul_base_0() {
         assert_eq!(asked("\t7"), (Some(7), "Seven".into()));
@@ -1553,8 +1565,8 @@ mod tests {
         assert_eq!(asked("abc 7"), (Some(0), "Zero".into()));
     }
 
-    /// An id the table has answers its text (GetText 0x0051EBAE, resolved); an id the table lacks answers the empty string
-    /// (DAT_00ADEF14, 0x0051EBE8), never the text after the space.
+    /// An id the table has answers its text (GetText 0x0051EBAE, resolved); an id the table lacks answers the empty
+    /// string (DAT_00ADEF14, 0x0051EBE8), never the text after the space.
     #[test]
     fn get_tlk_string_0x0051eae0_answers_the_tables_text_or_empty() {
         assert_eq!(gui_fs_command_get_tlk_string("7", talk), "Seven");
@@ -1594,9 +1606,9 @@ mod tests {
         assert_eq!(asked.as_deref(), Some("GUI.Gold"));
     }
 
-    /// Null answers of `GetNumber`: a path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051D04E/0x0051D056);
-    /// any count but one (0x0051CFFE), even with the first argument a string, and one argument that is not a string
-    /// (0x0051D00B), both without a lookup.
+    /// Null answers of `GetNumber`: a path naming no attribute (`Find` null or `g_nullAttribute`,
+    /// 0x0051D04E/0x0051D056); any count but one (0x0051CFFE), even with the first argument a string, and one argument
+    /// that is not a string (0x0051D00B), both without a lookup.
     #[test]
     fn get_number_0x0051cfd0_answers_null_for_no_attribute_and_without_a_lookup_otherwise() {
         assert_eq!(gui_external_get_number(1, Some("GUI.Nothing"), |_| None), None);
@@ -1620,17 +1632,17 @@ mod tests {
         assert_eq!(answer.as_deref(), Some("Alistair"));
     }
 
-    /// An attribute whose text is empty answers an empty string, not null: only a missing attribute (the pointer tested,
-    /// 0x0051ECE0 to 0x0051ECEA) is null.
+    /// An attribute whose text is empty answers an empty string, not null: only a missing attribute (the pointer
+    /// tested, 0x0051ECE0 to 0x0051ECEA) is null.
     #[test]
     fn get_value_0x0051ec60_answers_an_empty_text_as_an_empty_string() {
         let answer = gui_external_get_value(GUI_EXTERNAL_GET_VALUE_ARGS, Some("GUI.Name"), |_| Some(String::new()));
         assert_eq!(answer.as_deref(), Some(""));
     }
 
-    /// Null answers of `GetValue`: a path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051ECE2/0x0051ECEA);
-    /// any count but one (0x0051EC8B), even with the first argument a string, and one argument that is not a string
-    /// (0x0051EC9F), both without a lookup.
+    /// Null answers of `GetValue`: a path naming no attribute (`Find` null or `g_nullAttribute`,
+    /// 0x0051ECE2/0x0051ECEA); any count but one (0x0051EC8B), even with the first argument a string, and one argument
+    /// that is not a string (0x0051EC9F), both without a lookup.
     #[test]
     fn get_value_0x0051ec60_answers_null_for_no_attribute_and_without_a_lookup_otherwise() {
         assert_eq!(
@@ -1692,9 +1704,9 @@ mod tests {
         assert_eq!(table_asked(""), 0);
     }
 
-    /// A table found answers its row count (slot +0x14, 0x0051C526), for the table the argument names; no such table: the
-    /// count stays at the 0 stored at 0x0051C506 (`JZ` at 0x0051C51D skips slot +0x14). The answer is always a number
-    /// (`FILD` 0x0051C52C, type 3 at 0x0051C53B): the int count made a double, found table or not.
+    /// A table found answers its row count (slot +0x14, 0x0051C526), for the table the argument names; no such table:
+    /// the count stays at the 0 stored at 0x0051C506 (`JZ` at 0x0051C51D skips slot +0x14). The answer is always a
+    /// number (`FILD` 0x0051C52C, type 3 at 0x0051C53B): the int count made a double, found table or not.
     #[test]
     fn get_num_2da_rows_0x0051c4b0_answers_the_found_tables_row_count_or_0_always_as_a_number() {
         let rows = |t: i32| match t {
@@ -1716,8 +1728,8 @@ mod tests {
         assert_eq!(none, 0.0);
     }
 
-    /// `GuiFSCommand::SetValue` 0x0051BD40 cuts at the first space (find of 0x20 from 0, 0x0051BD8D): the path before it,
-    /// the value all of what follows (`substr(pos + 1)`, 0x0051BDB9), later spaces and all.
+    /// `GuiFSCommand::SetValue` 0x0051BD40 cuts at the first space (find of 0x20 from 0, 0x0051BD8D): the path before
+    /// it, the value all of what follows (`substr(pos + 1)`, 0x0051BDB9), later spaces and all.
     #[test]
     fn set_value_0x0051bd40_cuts_at_the_first_space() {
         assert_eq!(gui_fs_command_set_value("GUI.X 1"), ("GUI.X", "1"));
@@ -1733,10 +1745,11 @@ mod tests {
     }
 
     /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0 cuts its UTF-8 argument at the first space (`find(" ", 0, 1)`,
-    /// 0x0051F76E): the path before it (`substr(0, pos)`, 0x0051F780), the value all after (`substr(pos + 1)`, 0x0051F79C),
-    /// later spaces and all. Nothing is trimmed: a leading space gives an empty path, a second space starts the value, a
-    /// trailing one leaves it empty; a tab is not the cut. With no space find answers npos, the path is `substr(0, npos)`
-    /// and npos + 1 wraps to 0 (0x0051F787), so both are the whole argument; an empty argument gives both empty.
+    /// 0x0051F76E): the path before it (`substr(0, pos)`, 0x0051F780), the value all after (`substr(pos + 1)`,
+    /// 0x0051F79C), later spaces and all. Nothing is trimmed: a leading space gives an empty path, a second space
+    /// starts the value, a trailing one leaves it empty; a tab is not the cut. With no space find answers npos, the
+    /// path is `substr(0, npos)` and npos + 1 wraps to 0 (0x0051F787), so both are the whole argument; an empty
+    /// argument gives both empty.
     #[test]
     fn set_value_unicode_0x0051f6e0_cuts_at_the_first_space() {
         assert_eq!(gui_fs_command_set_value_unicode("GUI.X 1"), ("GUI.X", "1".into()));
@@ -1770,12 +1783,12 @@ mod tests {
         assert_eq!(gui_fs_command_set_value_unicode(&args), ("", "".into()));
     }
 
-    /// 0x0051F6E0 cuts the UTF-8 bytes before the value is decoded (`DecodeString` 0x0090ED00 at 0x0051F811): a multi-byte
-    /// character is never split, a no-break space is not the cut, and every code point under U+FFFE is kept as it is.
-    /// U+FFFE and U+FFFF (the decoder's 0x0090E877 and 0x0090E87F) and every code point beyond the basic plane
-    /// (`CMP EAX, 0xffff` at 0x0090ED20) are each stored as one U+FFFD (0x0090ED27). Only the value is decoded: the path
-    /// is made the token as it is (0x0051F829); with no space the value is the whole argument decoded, the path the
-    /// argument untouched.
+    /// 0x0051F6E0 cuts the UTF-8 bytes before the value is decoded (`DecodeString` 0x0090ED00 at 0x0051F811): a
+    /// multi-byte character is never split, a no-break space is not the cut, and every code point under U+FFFE is kept
+    /// as it is. U+FFFE and U+FFFF (the decoder's 0x0090E877 and 0x0090E87F) and every code point beyond the basic
+    /// plane (`CMP EAX, 0xffff` at 0x0090ED20) are each stored as one U+FFFD (0x0090ED27). Only the value is decoded:
+    /// the path is made the token as it is (0x0051F829); with no space the value is the whole argument decoded, the
+    /// path the argument untouched.
     #[test]
     fn set_value_unicode_0x0051f6e0_decodes_the_value_only() {
         assert_eq!(
@@ -1809,10 +1822,10 @@ mod tests {
         );
     }
 
-    /// `SetValue` does not trim the argument: a leading space is the first space (position 0), so the path is empty and the
-    /// value the rest. With no space the find answers npos: the path is the whole argument (`substr(0, npos)`), and
-    /// npos + 1 wraps to 0 (0x0051BDA7), so the value is the whole argument too. A space that ends the argument gives the
-    /// path before it and an empty value.
+    /// `SetValue` does not trim the argument: a leading space is the first space (position 0), so the path is empty and
+    /// the value the rest. With no space the find answers npos: the path is the whole argument (`substr(0, npos)`), and
+    /// npos + 1 wraps to 0 (0x0051BDA7), so the value is the whole argument too. A space that ends the argument gives
+    /// the path before it and an empty value.
     #[test]
     fn set_value_0x0051bd40_does_not_trim_and_takes_no_space_as_the_whole_argument() {
         assert_eq!(gui_fs_command_set_value(" GUI.X 1"), ("", "GUI.X 1"));
@@ -1822,9 +1835,9 @@ mod tests {
         assert_eq!(gui_fs_command_set_value("GUI.X "), ("GUI.X", ""));
     }
 
-    /// `GuiFSCommand::SetTimeScale` 0x0051BEE0 reads the whole argument as `wcstod` does (0x0051BF2D): blanks skipped, the
-    /// number as far as it goes, junk after it ignored, nothing cut at a space. Its only effect is the scale it sets: the
-    /// movie is given no answer. No number in the argument: wcstod gives 0, and 0 is the scale set.
+    /// `GuiFSCommand::SetTimeScale` 0x0051BEE0 reads the whole argument as `wcstod` does (0x0051BF2D): blanks skipped,
+    /// the number as far as it goes, junk after it ignored, nothing cut at a space. Its only effect is the scale it
+    /// sets: the movie is given no answer. No number in the argument: wcstod gives 0, and 0 is the scale set.
     #[test]
     fn set_time_scale_0x0051bee0_reads_the_whole_argument_as_wcstod_does() {
         assert_eq!(gui_fs_command_set_time_scale("2.5"), 2.5);
@@ -1863,8 +1876,8 @@ mod tests {
         assert_eq!(gui_fs_command_set_time_scale("5"), GUI_MOVIE_MAX_TIME_SCALE);
     }
 
-    /// `GuiMovie::GuiMovie` 0x0051A040 makes the scale 1.0 (`FLD1`, 0x0051A096): a movie that never sets it steps at the
-    /// frame's own dt.
+    /// `GuiMovie::GuiMovie` 0x0051A040 makes the scale 1.0 (`FLD1`, 0x0051A096): a movie that never sets it steps at
+    /// the frame's own dt.
     #[test]
     fn gui_movie_0x0051a040_starts_at_real_speed() {
         assert_eq!(GUI_MOVIE_TIME_SCALE, 1.0);
@@ -1910,8 +1923,8 @@ mod tests {
         assert_eq!(gui_fs_command_stop_movie("LoadScreen.gfx", ""), "LoadScreen.gfx");
     }
 
-    /// 0x0051CBF0 always posts (0x0051CC7E), and the handler `HandleMessage_StopMovieMessage` 0x00511A50 finds the movie
-    /// by the posted name exactly: an unknown name is still posted and handled, and stops nothing.
+    /// 0x0051CBF0 always posts (0x0051CC7E), and the handler `HandleMessage_StopMovieMessage` 0x00511A50 finds the
+    /// movie by the posted name exactly: an unknown name is still posted and handled, and stops nothing.
     #[test]
     fn stop_movie_is_posted_and_handled_whatever_the_name() {
         let loaded = ["tooltips", "load_town"];
@@ -1952,8 +1965,8 @@ mod tests {
     }
 
     /// `AdvanceFrame` 0x0051CCC0 below a count of 2: a step by no time (`FLDZ` 0x0051CCFA), the count up by one
-    /// (0x0051CD2F). The rule reads the movie's count alone: the command's argument is never read. From the third on, no
-    /// step and the count left as it is (`JGE` 0x0051CCEC to the epilogue). A movie made again starts at 0
+    /// (0x0051CD2F). The rule reads the movie's count alone: the command's argument is never read. From the third on,
+    /// no step and the count left as it is (`JGE` 0x0051CCEC to the epilogue). A movie made again starts at 0
     /// (`GuiMovie::GuiMovie` 0x0051A186): two steps again, whatever the last one had.
     #[test]
     fn advance_frame_steps_by_no_time_twice_and_then_never() {
@@ -2041,12 +2054,12 @@ mod tests {
         }
     }
 
-    /// `HandleMessage_ShowContainerGuiMessage` 0x0060C670 sets the container flag (0x0060C6B3): the inventory opens as the
-    /// view of the message's object. The panel's canAdd is the message's byte (+8 to +0xC, 0x0060C6BC) for a creature or
-    /// a store too, not only a placeable: a store or the hero opened read-only shows read-only. The byte is the
-    /// message's, not the placeable's +0x618: a chest marked cannot-add (a body bag's decay) opened with canAdd 1 shows
-    /// can-add, and one marked can-add opened with 0 shows read-only. A later message replaces the earlier one: the same
-    /// container opened again with another canAdd shows the latest.
+    /// `HandleMessage_ShowContainerGuiMessage` 0x0060C670 sets the container flag (0x0060C6B3): the inventory opens as
+    /// the view of the message's object. The panel's canAdd is the message's byte (+8 to +0xC, 0x0060C6BC) for a
+    /// creature or a store too, not only a placeable: a store or the hero opened read-only shows read-only. The byte is
+    /// the message's, not the placeable's +0x618: a chest marked cannot-add (a body bag's decay) opened with canAdd 1
+    /// shows can-add, and one marked can-add opened with 0 shows read-only. A later message replaces the earlier one:
+    /// the same container opened again with another canAdd shows the latest.
     #[test]
     fn handle_message_show_container_gui_message_0x0060c670_shows_the_messages_container_and_can_add() {
         let (mut w, hero, chest, store) = containers();
@@ -2079,8 +2092,8 @@ mod tests {
         assert_eq!(handle_message_show_container_gui_message(&w), Some((store, false)));
     }
 
-    /// `UseWorldMapAsScreen` 0x006C6060: only a map shown with a travel state clears GameModeGUI's +0x95 for a load of kind 4, 5 or 7;
-    /// a load of any other kind, or with no travel, is popped by the leave.
+    /// `UseWorldMapAsScreen` 0x006C6060: only a map shown with a travel state clears GameModeGUI's +0x95 for a load of
+    /// kind 4, 5 or 7; a load of any other kind, or with no travel, is popped by the leave.
     #[test]
     fn a_load_keeps_the_world_map_up_only_with_a_travel() {
         assert!(keeps_world_map_up(true, true, TO_DESTINATION));
@@ -2102,10 +2115,10 @@ mod tests {
         assert_eq!(levelup_target(1, false, false, None, yes), None);
     }
 
-    /// `FirstPrereqOf` 0x00715F70: the root of the ability's prerequisite line. 0x00716029: at most 20 steps up the line.
-    /// 0x00716018: an argument with no number leaves the id 0, so 0's line is answered, whatever follows. 0x00454190:
-    /// blanks skipped, the digits up to the first other character. 0x0071603A..0x00716040: the answer is unsigned; an id
-    /// past 2^31 (or "-1", read as 0xFFFFFFFF) is answered as it is.
+    /// `FirstPrereqOf` 0x00715F70: the root of the ability's prerequisite line. 0x00716029: at most 20 steps up the
+    /// line. 0x00716018: an argument with no number leaves the id 0, so 0's line is answered, whatever follows.
+    /// 0x00454190: blanks skipped, the digits up to the first other character. 0x0071603A..0x00716040: the answer is
+    /// unsigned; an id past 2^31 (or "-1", read as 0xFFFFFFFF) is answered as it is.
     #[test]
     fn first_prereq_of_0x00715f70_answers_the_root_of_the_line() {
         let d = line(100, 103);
@@ -2155,8 +2168,8 @@ mod tests {
         (w, hero, chest, store)
     }
 
-    /// Fixture: one ability line, rows `from..=to` of abi_base each with a GUI record (GUIType 1, whose guitypes row has
-    /// CombatTraining), each row's PrereqAbility the one before it, `from` the root.
+    /// Fixture: one ability line, rows `from..=to` of abi_base each with a GUI record (GUIType 1, whose guitypes row
+    /// has CombatTraining), each row's PrereqAbility the one before it, `from` the root.
     fn line(from: i32, to: i32) -> crate::test_support::TableRows {
         (from..=to).fold(
             crate::test_support::TableRows::default().int(0x6F, "CombatTraining", 1, 0),

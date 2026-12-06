@@ -192,10 +192,10 @@ impl Save {
     }
 
     /// The last id of the objects' pool (group 0): where the game numbered the objects it made, as
-    /// `WorldDatabase::ReadFromSave` (0x004D5D00) leaves it. Every entry is dispatched by its group, wherever it stands in
-    /// the list (an original's lists group 1 first, then 0, then 2), and `IdPool::Load` (0x004D5CD0) takes an entry's id
-    /// only where it lies in the pool's range, so the last such entry of group 0 wins; with none the new pool's, 0
-    /// (`IdPool::IdPool` 0x004D5920: `first - 1`).
+    /// `WorldDatabase::ReadFromSave` (0x004D5D00) leaves it. Every entry is dispatched by its group, wherever it stands
+    /// in the list (an original's lists group 1 first, then 0, then 2), and `IdPool::Load` (0x004D5CD0) takes an
+    /// entry's id only where it lies in the pool's range, so the last such entry of group 0 wins; with none the new
+    /// pool's, 0 (`IdPool::IdPool` 0x004D5920: `first - 1`).
     pub fn last_object_id(&self) -> u32 {
         self.id_pools
             .iter()

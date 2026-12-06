@@ -1,5 +1,5 @@
-//! An item's restrictions: the script each runs on the creature with event 70, what it must leave for the can-use rule and for the
-//! interface's question, and who hears the event.
+//! An item's restrictions: the script each runs on the creature with event 70, what it must leave for the can-use rule
+//! and for the interface's question, and who hears the event.
 
 use super::*;
 use crate::scripting::commands::names::SET_CAN_USE_ITEM;
@@ -58,8 +58,8 @@ fn a_restriction_refuses_a_creature_when_its_script_leaves_0() {
     }
 }
 
-/// A creature outside the party asked about a sword holding the restriction, whose script is "rec"'s and then allows the
-/// use: the bench, the creature, the item, and event 70 as the script heard it.
+/// A creature outside the party asked about a sword holding the restriction, whose script is "rec"'s and then allows
+/// the use: the bench, the creature, the item, and event 70 as the script heard it.
 fn noted_restriction() -> (Bench, u32, u32, Heard) {
     let mut g = usable_game();
     let (c, item) = stranger_and_item(&mut g, "plain");
@@ -117,8 +117,8 @@ fn a_restrictions_listeners_are_told_after_its_script() {
     assert_eq!(told, [c]);
 }
 
-/// When CanUseItem is asked of an item holding a property that is not a restriction, the creature shall run no script for
-/// it. [`CCCreature::ForScript_CanUseItem` 0x006AE8B0 at 0x006AEA1B]
+/// When CanUseItem is asked of an item holding a property that is not a restriction, the creature shall run no script
+/// for it. [`CCCreature::ForScript_CanUseItem` 0x006AE8B0 at 0x006AEA1B]
 #[test]
 fn a_property_of_another_type_runs_no_script() {
     let mut g = usable_game();
@@ -155,9 +155,9 @@ fn the_interfaces_question_for_a_restriction_is_true_only_for_1() {
     }
 }
 
-/// When the interface asks again whether a creature meets an item's restriction, the creature shall not remember the last
-/// answer. [`CCCreature::MeetsItemPropertyCondition` 0x006ACF60 at 0x006ACFE5]
-/// Lodged here, the interface's at its rollout.
+/// When the interface asks again whether a creature meets an item's restriction, the creature shall not remember the
+/// last answer. [`CCCreature::MeetsItemPropertyCondition` 0x006ACF60 at 0x006ACFE5] Lodged here, the interface's at its
+/// rollout.
 #[test]
 fn the_interfaces_questions_do_not_carry_over() {
     let mut g = usable_game();

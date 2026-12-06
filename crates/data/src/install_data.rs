@@ -2,12 +2,12 @@
 //! answered from the player's install.
 //!
 //! In the file's order: `InstallData` and how it finds a table (by its m2da_base number, or for -1 by the table file a
-//! script names); the trait's answers, each a read of the install made core's plain value (the data tables as `GetM2DA*`
-//! reads them, the add-ins' list scripts, a clip's length and looping, a visual's clips' lengths, a placeable's state
-//! controller and patches, the talk tables' strings, a creature's, placeable's, store's and item's template and the items a template carries);
-//! [`InstallTable`], the same tables owned, for what keeps them; then the readers that need no `InstallData`: an
-//! appearance's body states, whether a placeable's state blocks sight, a table found by its name, and the
-//! ModuleOverrides table's rows.
+//! script names); the trait's answers, each a read of the install made core's plain value (the data tables as
+//! `GetM2DA*` reads them, the add-ins' list scripts, a clip's length and looping, a visual's clips' lengths, a
+//! placeable's state controller and patches, the talk tables' strings, a creature's, placeable's, store's and item's
+//! template and the items a template carries); [`InstallTable`], the same tables owned, for what keeps them; then the
+//! readers that need no `InstallData`: an appearance's body states, whether a placeable's state blocks sight, a table
+//! found by its name, and the ModuleOverrides table's rows.
 //!
 //! What only a running game answers is left as the trait's default (none): sight and the ground of the level being
 //! played, the walk grid's free spots, the plots, the player's DragonAge.ini and a projectile model's box. The app's
@@ -173,10 +173,10 @@ impl<'a> InstallData<'a> {
 
 impl paragon_core::world::game::Data for InstallData<'_> {
     /// The add-ins' list scripts table (`M2DA::M2DA(L"PRCSCR_")`, 0x006FBA00): every prcscr_*.gda the game has, in the
-    /// order it lists them (core's SortFiles, through the shim), merged as the engine merges a table (DAOLib dev/FILES.md,
-    /// "Which row"): of one ID the first file's row, a file without an ID column taking no part (0x004ECA10), the rows
-    /// one vector sorted by ID. A row whose AreaListName or Script cannot be read is left out, as the walk skips a
-    /// failed read (0x006FBBCC, 0x006FBC1F).
+    /// order it lists them (core's SortFiles, through the shim), merged as the engine merges a table (DAOLib
+    /// dev/FILES.md, "Which row"): of one ID the first file's row, a file without an ID column taking no part
+    /// (0x004ECA10), the rows one vector sorted by ID. A row whose AreaListName or Script cannot be read is left out,
+    /// as the walk skips a failed read (0x006FBBCC, 0x006FBC1F).
     fn list_scripts(&self) -> Vec<(i32, String, String)> {
         let mut rows: Vec<(i32, String, String)> = Vec::new();
         for file in self.install.prefix_files("prcscr_").unwrap_or_default() {
@@ -199,8 +199,8 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         rows
     }
 
-    /// The length of the clip an animation row plays in a creature's own tree (the exe's 0x00A5F7A0): its apr_base tree's
-    /// clip for the row, as the creature plays it, read from the clip file.
+    /// The length of the clip an animation row plays in a creature's own tree (the exe's 0x00A5F7A0): its apr_base
+    /// tree's clip for the row, as the creature plays it, read from the clip file.
     fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
         let file = self.install.anim_clip(appearance, gender, row)?;
         crate::animation_clips::read_clip(self.install, &file)
@@ -233,14 +233,14 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         Some(paragon_core::animation::trees::is_looping(node))
     }
 
-    /// Whether a creature first made as this apr_base row can take the other's appearance (`SETAPPEARANCETYPE` 0x00674C80:
-    /// the kind mask of the first row's ModelType, `character::CanTakeAppearance`).
+    /// Whether a creature first made as this apr_base row can take the other's appearance (`SETAPPEARANCETYPE`
+    /// 0x00674C80: the kind mask of the first row's ModelType, `character::CanTakeAppearance`).
     fn model_takes_appearance(&self, first: i32, new: i32) -> Option<bool> {
         self.install.model_takes_appearance(first, new)
     }
 
-    /// A placeable state controller's row (`PlaceableStateTable::GetBlockVis` 0x00A3BAC0 is its BlockVis; the table by name is
-    /// `PlaceableStateTableCache::Acquire` 0x00A3BE40): placeable_types' StateController names the table
+    /// A placeable state controller's row (`PlaceableStateTable::GetBlockVis` 0x00A3BAC0 is its BlockVis; the table by
+    /// name is `PlaceableStateTableCache::Acquire` 0x00A3BE40): placeable_types' StateController names the table
     /// (statecnt_door, ...), read by its file as the exe reads it by name.
     ///
     /// The state's row is read whole, its columns asked by their hashes, made once: perception asks it of every door
@@ -273,16 +273,17 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         ])
     }
 
-    /// The state controller table's row count (`[table + 0x20]` of `PlaceableStateTable`), none for a type with no controller
-    /// ([`crate::placeable_types::state_controller_of`]: a type with no blend tree has its table all the same, #586).
+    /// The state controller table's row count (`[table + 0x20]` of `PlaceableStateTable`), none for a type with no
+    /// controller ([`crate::placeable_types::state_controller_of`]: a type with no blend tree has its table all the
+    /// same, #586).
     fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
         let table = crate::placeable_types::state_controller_of(self.install, appearance)?;
         let table = format!("{table}.gda");
         i32::try_from(self.install.table_rows(&table).ok()?.len()).ok()
     }
 
-    /// A placeable's patch for a state, from its appearance's `.pwk` (no stamps test: `CCPlaceable::Covers` 0x0074DC40 reads
-    /// +0x690 whatever +0x6D8 holds).
+    /// A placeable's patch for a state, from its appearance's `.pwk` (no stamps test: `CCPlaceable::Covers` 0x0074DC40
+    /// reads +0x690 whatever +0x6D8 holds).
     fn walk_patch(
         &self,
         appearance: i32,
@@ -299,11 +300,12 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 
     /// The transition animation [from][to] of a placeable's state controller (`GetTransitionAnimation`, asked by
-    /// `ForScript_SetPlaceableState` 0x0074F9D0) and whether its clip loops by the node's flag in the placeable's own blend tree
-    /// (`~flags & 1`; a clip it has no node for, `Some(None)`); core's `animation::is_animation_looping` decides from it.
-    /// The animation is the state table's whatever the type's blend tree (`GetTransitionAnimation` 0x00A3BA80 asks only the
-    /// table); a type that names no blend tree has no tree to hold the clip, so `Some(None)`, and the table's Type bit
-    /// decides (`AnimBase::IsAnimationLooping` 0x00A5E940, `FindTreeNameForClip` 0x00A5E730 finding none).
+    /// `ForScript_SetPlaceableState` 0x0074F9D0) and whether its clip loops by the node's flag in the placeable's own
+    /// blend tree (`~flags & 1`; a clip it has no node for, `Some(None)`); core's `animation::is_animation_looping`
+    /// decides from it. The animation is the state table's whatever the type's blend tree (`GetTransitionAnimation`
+    /// 0x00A3BA80 asks only the table); a type that names no blend tree has no tree to hold the clip, so `Some(None)`,
+    /// and the table's Type bit decides (`AnimBase::IsAnimationLooping` 0x00A5E940, `FindTreeNameForClip` 0x00A5E730
+    /// finding none).
     fn placeable_transition(
         &self,
         appearance: i32,
@@ -328,8 +330,9 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         Some(paragon_core::world::game::PlaceableTransition { animation, tree_loops })
     }
 
-    /// The use-point nodes of the type's model, read from its file: placeable_types' ModelName (the model a placeable is
-    /// drawn as, crates/paragon's `world::area::placeable_model`), its `.mmh`'s nodes in the file's order, placed by core's rule.
+    /// The use-point nodes of the type's model, read from its file: placeable_types' ModelName (the model a placeable
+    /// is drawn as, crates/paragon's `world::area::placeable_model`), its `.mmh`'s nodes in the file's order, placed by
+    /// core's rule.
     fn use_points(&self, appearance: i32) -> Vec<Vec3> {
         let Some(name) = self
             .install
@@ -420,8 +423,8 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         Some(self.install.worksheet_cell_is_float(table, row, column_hash as u32))
     }
 
-    /// Whether the row's model loads: `AnimBase::LoadModel` (0x00A5CEB0, the CALL in `CProjectile::LoadModel` before its branch
-    /// at 0x007E746D) reads the ModelName's .mmh, as [`Self::projectile_box`] does first.
+    /// Whether the row's model loads: `AnimBase::LoadModel` (0x00A5CEB0, the CALL in `CProjectile::LoadModel` before
+    /// its branch at 0x007E746D) reads the ModelName's .mmh, as [`Self::projectile_box`] does first.
     fn projectile_model_loads(&self, projectile: i32) -> Option<bool> {
         let name = self
             .cell(
@@ -501,8 +504,8 @@ impl paragon_core::world::game::Data for InstallData<'_> {
 
     // -- Objects' templates (paragon-core's CreateObject; added for runtime-created objects).
 
-    /// `Conversation::Open` (0x007EF310): a name, its `.dlg` (the name with `.dlg` added where it has none) read from the
-    /// install, and the conversation's header (`Conversation::HasConvHeader` 0x007EF150).
+    /// `Conversation::Open` (0x007EF310): a name, its `.dlg` (the name with `.dlg` added where it has none) read from
+    /// the install, and the conversation's header (`Conversation::HasConvHeader` 0x007EF150).
     fn conversation_opens(&self, name: &str) -> bool {
         paragon_core::conversation::file::open(name, |file| self.install.read(file).ok()).is_some()
     }
@@ -573,10 +576,11 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         // `CCItem::ReadFields` (0x007572D0) reads the on-hit property's id with the default 200000 (`PUSH 0x30d40` at
         // 0x00757626) and its power with the default 0 (`PUSH 0x0` at 0x0075763D), by the labels at 0x00B1C840 and
         // 0x00B1C834, strings its code does not hold. The template is given those two defaults, for which the load adds
-        // no property (0x00757657), whatever the file has (left: `make_item`'s doc, crates/core/src/game/items/inventory.rs).
+        // no property (0x00757657), whatever the file has (left: `make_item`'s doc,
+        // crates/core/src/game/items/inventory.rs).
         let on_hit = (paragon_core::game::items::NO_ON_HIT_PROPERTY, 0);
-        // Each entry's PropertyID and PropertyPower read with the default -1 (`PUSH -0x1` at 0x0075775E and 0x00757776 in
-        // `CCItem::ReadFields` 0x007572D0): an entry without either is passed over by the load (0x007577A0).
+        // Each entry's PropertyID and PropertyPower read with the default -1 (`PUSH -0x1` at 0x0075775E and 0x00757776
+        // in `CCItem::ReadFields` 0x007572D0): an entry without either is passed over by the load (0x007577A0).
         let properties: Vec<(i32, i32)> = item
             .properties_list()
             .iter()
@@ -686,8 +690,8 @@ impl paragon_core::world::game::Data for InstallTable {
     }
 }
 
-/// Whether an appearance is a humanoid's, what the scripts' IsHumanoid answers (`ForScript_IsHumanoid`, 0x006A25A0, DAOLib
-/// dev/script_commands/item_prop.md): apr_base's `CombatModelTree` contains "combat_humanoid", with its case
+/// Whether an appearance is a humanoid's, what the scripts' IsHumanoid answers (`ForScript_IsHumanoid`, 0x006A25A0,
+/// DAOLib dev/script_commands/item_prop.md): apr_base's `CombatModelTree` contains "combat_humanoid", with its case
 /// (`CAppearance::IsCombatHumanoid` 0x0069F030). The exe asks the appearance each time and keeps no such state on the
 /// creature.
 pub fn is_combat_humanoid(install: &daolib_sys::Index, appearance: i32) -> bool {
@@ -707,8 +711,8 @@ pub fn is_combat_humanoid(install: &daolib_sys::Index, appearance: i32) -> bool 
     })
 }
 
-/// `GdaStore::FindTableByName` (0x004E0590): the merged table whose m2da_base row has the name as its label, in any case;
-/// none where no m2da_base file has such a row.
+/// `GdaStore::FindTableByName` (0x004E0590): the merged table whose m2da_base row has the name as its label, in any
+/// case; none where no m2da_base file has such a row.
 pub fn worksheet_named(install: &daolib_sys::Index, name: &str) -> Option<i32> {
     install.prefix_files("m2da_base").ok()?.into_iter().find_map(|file| {
         install.table_rows(&file).ok()?.into_iter().find(|&id| {
@@ -721,18 +725,19 @@ pub fn worksheet_named(install: &daolib_sys::Index, name: &str) -> Option<i32> {
     })
 }
 
-/// The ModuleOverrides table's rows, each (ModuleName 0xC9112DDA, the column 0x4612C7F7: the overrides the module allows),
-/// as `SaveLoadProxy::RefreshHeroes` (0x006CFB60) finds the table by its name (`GdaStore::FindTableByName` 0x004E0590);
-/// none where the install has no such table. Only an add-in has one: its m2da_base_<tag>.gda gives a row labelled
-/// "ModuleOverrides", whose ID names the worksheet; the table is that worksheet as core merges it (`Index::Worksheet`, DAOLib
-/// 0206a7e: every m2da_base file the game merges, an add-in's among them; of one ID the first file's row, the rows by ID).
+/// The ModuleOverrides table's rows, each (ModuleName 0xC9112DDA, the column 0x4612C7F7: the overrides the module
+/// allows), as `SaveLoadProxy::RefreshHeroes` (0x006CFB60) finds the table by its name (`GdaStore::FindTableByName`
+/// 0x004E0590); none where the install has no such table. Only an add-in has one: its m2da_base_<tag>.gda gives a row
+/// labelled "ModuleOverrides", whose ID names the worksheet; the table is that worksheet as core merges it
+/// (`Index::Worksheet`, DAOLib 0206a7e: every m2da_base file the game merges, an add-in's among them; of one ID the
+/// first file's row, the rows by ID).
 pub fn module_overrides(install: &daolib_sys::Index) -> Option<Vec<(String, String)>> {
     const OVERRIDES: u32 = 0x4612_C7F7;
     module_overrides_column(install, OVERRIDES)
 }
 
-/// The ModuleOverrides table's rows as (ModuleName, the tag column 0x634D845D), which `GetModuleOverrideListWithCurrent`
-/// (0x0062A560) adds to a save's override list.
+/// The ModuleOverrides table's rows as (ModuleName, the tag column 0x634D845D), which
+/// `GetModuleOverrideListWithCurrent` (0x0062A560) adds to a save's override list.
 pub fn module_override_tags(install: &daolib_sys::Index) -> Option<Vec<(String, String)>> {
     const TAG: u32 = 0x634D_845D; // the tag column read at 0x0062A560's loop
     module_overrides_column(install, TAG)

@@ -24,8 +24,9 @@ use crate::scripting::value::Value::{Int as I, Object as O, String as S};
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
 
-/// When the active weapon set is switched, the equipment shall raise UNEQUIP for each old hand item, then EQUIP for each new
-/// one, reading the old set as active throughout. [`Equipment::SwitchToSet` 0x007977D0, the set written at 0x00797A79]
+/// When the active weapon set is switched, the equipment shall raise UNEQUIP for each old hand item, then EQUIP for
+/// each new one, reading the old set as active throughout. [`Equipment::SwitchToSet` 0x007977D0, the set written at
+/// 0x00797A79]
 #[test]
 fn a_switch_unequips_each_old_item_then_equips_each_new_reading_the_old_set() {
     let mut b = Bench::new();
@@ -52,8 +53,8 @@ fn a_switch_unequips_each_old_item_then_equips_each_new_reading_the_old_set() {
     assert_eq!((b.slot(c, MAIN), b.slot(c, BOOTS)), (Some(bow), Some(boots)));
 }
 
-/// If the set asked for is the active set or not below the count, then the equipment shall never move an item or raise an event.
-/// [`Equipment::SwitchToSet` 0x007977D0, the compare at 0x0079781E and the count at 0x0079780C]
+/// If the set asked for is the active set or not below the count, then the equipment shall never move an item or raise
+/// an event. [`Equipment::SwitchToSet` 0x007977D0, the compare at 0x0079781E and the count at 0x0079780C]
 #[test]
 fn a_switch_to_no_other_set_changes_nothing() {
     for (case, set) in [("the active set", SET_0), ("a set past the count", 5)] {
@@ -73,8 +74,9 @@ fn a_switch_to_no_other_set_changes_nothing() {
     }
 }
 
-/// When the scripts switch weapon sets, the item script commands shall switch to the next set for -1, wrapping past the last, and
-/// to no set for a number not below the count. [`ForScript_SwitchWeaponSet` 0x006A8FA0, `Equipment::GetSetCount` 0x007977B0]
+/// When the scripts switch weapon sets, the item script commands shall switch to the next set for -1, wrapping past the
+/// last, and to no set for a number not below the count. [`ForScript_SwitchWeaponSet` 0x006A8FA0,
+/// `Equipment::GetSetCount` 0x007977B0]
 #[test]
 fn the_scripts_switch_takes_minus_one_as_the_next_set() {
     let mut b = Bench::new();
@@ -110,16 +112,17 @@ fn a_switch_stores_each_item_under_its_own_slot_and_returns_it_there() {
     );
     b.switch_to(c, SET_0);
     assert_eq!((b.slot(c, OFF_HAND), b.slot(c, MAIN)), (Some(sword), None));
-    // Two longswords fit both hands: the one stored in the off hand comes back to the off hand, not the first slot it fits.
+    // Two longswords fit both hands: the one stored in the off hand comes back to the off hand, not the first slot it
+    // fits.
     let [main, off] = [b.loose("sword"), b.loose("sword")];
     assert!(b.equip(c, main, MAIN, SET_1) && b.equip(c, off, OFF_HAND, SET_1));
     b.switch_to(c, SET_1);
     assert_eq!((b.slot(c, MAIN), b.slot(c, OFF_HAND)), (Some(main), Some(off)));
 }
 
-/// While the active set is switched, the equipment shall hold the global inventory flags at 0x202, so no INVENTORY_ADDED or
-/// INVENTORY_REMOVED is raised for the party member, and restore them after. [`Equipment::SwitchToSet` 0x007977D0 at 0x00797833
-/// and 0x00797A7F]
+/// While the active set is switched, the equipment shall hold the global inventory flags at 0x202, so no
+/// INVENTORY_ADDED or INVENTORY_REMOVED is raised for the party member, and restore them after.
+/// [`Equipment::SwitchToSet` 0x007977D0 at 0x00797833 and 0x00797A7F]
 #[test]
 fn a_switch_raises_no_inventory_event_and_puts_the_flags_back() {
     let mut b = Bench::new();
@@ -140,8 +143,9 @@ fn a_switch_raises_no_inventory_event_and_puts_the_flags_back() {
     assert_eq!(b.w.inventory_flags, NO_ALERT);
 }
 
-/// When a launcher is switched out and back, the equipment shall keep the same made ammunition and make none for the set it
-/// switches to. [`Equipment::SwitchToSet` 0x007977D0, the flags 0x200 at 0x00797833, `DestroyMadeAmmo` 0x006A5CD0 at 0x006A5D0E]
+/// When a launcher is switched out and back, the equipment shall keep the same made ammunition and make none for the
+/// set it switches to. [`Equipment::SwitchToSet` 0x007977D0, the flags 0x200 at 0x00797833, `DestroyMadeAmmo`
+/// 0x006A5CD0 at 0x006A5D0E]
 #[test]
 fn a_switch_keeps_made_ammunition_and_makes_none() {
     let mut b = Bench::new();
@@ -193,9 +197,9 @@ fn a_handler_cannot_destroy_made_ammunition_during_a_switch() {
     assert!(b.w.get(made).is_none());
 }
 
-/// When a switch brings in a two-hander, the equipment shall leave the old set's shield stored, not in the backpack, the old
-/// off hand having been filed away before the two-hander's equip. [`Equipment::SwitchToSet` 0x007977D0 phase 1 before phase 2,
-/// `OnItemEquipped` 0x006C16E0]
+/// When a switch brings in a two-hander, the equipment shall leave the old set's shield stored, not in the backpack,
+/// the old off hand having been filed away before the two-hander's equip. [`Equipment::SwitchToSet` 0x007977D0 phase 1
+/// before phase 2, `OnItemEquipped` 0x006C16E0]
 #[test]
 fn a_switch_to_a_two_hander_leaves_the_old_shield_stored() {
     let mut b = Bench::new();
@@ -212,9 +216,9 @@ fn a_switch_to_a_two_hander_leaves_the_old_shield_stored() {
     assert!(!b.in_pack(c, shield));
 }
 
-/// When a switch brings in an item the creature can no longer equip, the equipment shall put the item into the backpack and go
-/// on with the switch. [`Equipment::SwitchToSet` 0x007977D0 phase 2, `CCCreature::Equip` answering 0 at 0x007979C5, the move under
-/// the flags 0x10 at 0x007979EB]
+/// When a switch brings in an item the creature can no longer equip, the equipment shall put the item into the backpack
+/// and go on with the switch. [`Equipment::SwitchToSet` 0x007977D0 phase 2, `CCCreature::Equip` answering 0 at
+/// 0x007979C5, the move under the flags 0x10 at 0x007979EB]
 #[test]
 fn a_switch_puts_an_item_the_creature_cannot_equip_into_the_backpack() {
     let mut b = Bench::new();
@@ -273,9 +277,10 @@ fn a_slot_of_a_set_answers_the_live_slot_or_the_sets_own_storage() {
     }
 }
 
-/// When a script asks the slot an item is worn in, the item script commands shall answer its slot in the active set, 255 for an
-/// item no one wears, an item in a stowed set, or an object that is no item. [`ScriptCommand::GetItemEquipSlot` 0x00665410, the
-/// wearer set by `OnItemEquipped` 0x006C16E0 for the active set alone]
+/// When a script asks the slot an item is worn in, the item script commands shall answer its slot in the active set,
+/// 255 for an item no one wears, an item in a stowed set, or an object that is no item.
+/// [`ScriptCommand::GetItemEquipSlot` 0x00665410, the wearer set by `OnItemEquipped` 0x006C16E0 for the active set
+/// alone]
 #[test]
 fn get_item_equip_slot_answers_the_active_sets_slot_and_255_otherwise() {
     let mut b = Bench::new();
@@ -313,8 +318,8 @@ fn get_item_equip_slot_answers_the_active_sets_slot_and_255_otherwise() {
     assert_eq!(slot(&mut b, shield), [I(NO_SLOT)], "and the set switched from none");
 }
 
-/// When a script calls GetItemEquipSlot, the item script commands shall take the item from the stack alone and push the slot, the
-/// cells under it left. [`ScriptCommand::GetItemEquipSlot` 0x00665410, StackPopObject at 0x00665424]
+/// When a script calls GetItemEquipSlot, the item script commands shall take the item from the stack alone and push the
+/// slot, the cells under it left. [`ScriptCommand::GetItemEquipSlot` 0x00665410, StackPopObject at 0x00665424]
 #[test]
 fn get_item_equip_slot_takes_one_cell_and_pushes_one() {
     let mut b = Bench::new();
@@ -327,8 +332,9 @@ fn get_item_equip_slot_takes_one_cell_and_pushes_one() {
     );
 }
 
-/// When a load restores the equipment, the creature shall raise EQUIP for each worn item of the active set and none for an item
-/// of a stowed set or the backpack. [`Equipment::Load` 0x00797F70, the add callback 0x00797D10 into `OnItemEquipped` 0x006C16E0]
+/// When a load restores the equipment, the creature shall raise EQUIP for each worn item of the active set and none for
+/// an item of a stowed set or the backpack. [`Equipment::Load` 0x00797F70, the add callback 0x00797D10 into
+/// `OnItemEquipped` 0x006C16E0]
 #[test]
 fn a_load_raises_equip_for_the_worn_items_of_the_active_set_only() {
     for (case, holding, heard) in [
@@ -345,8 +351,9 @@ fn a_load_raises_equip_for_the_worn_items_of_the_active_set_only() {
     }
 }
 
-/// When a load restores the equipment, the equipment shall take the saved active set before it loads the items, the active set's
-/// item worn and the other set's stored in its set. [`Equipment::Load` 0x00797F70, the set at 0x00797FA6, the items at 0x00797FB0]
+/// When a load restores the equipment, the equipment shall take the saved active set before it loads the items, the
+/// active set's item worn and the other set's stored in its set. [`Equipment::Load` 0x00797F70, the set at 0x00797FA6,
+/// the items at 0x00797FB0]
 #[test]
 fn a_load_sets_the_active_set_before_the_items() {
     let mut b = Bench::new();
@@ -362,9 +369,9 @@ fn a_load_sets_the_active_set_before_the_items() {
     assert_eq!((b.slot(c, MAIN), b.stowed(c, SET_0, MAIN)), (Some(worn), Some(stowed)));
 }
 
-/// When a load restores an item, the item location shall give the item its saved stacking group in a backpack and none in the
-/// equipment, where the position's y is the weapon set. [`ItemLocation::LoadItemList` 0x007626C0, `CCItem::StackingGroupID`
-/// +0x600]
+/// When a load restores an item, the item location shall give the item its saved stacking group in a backpack and none
+/// in the equipment, where the position's y is the weapon set. [`ItemLocation::LoadItemList` 0x007626C0,
+/// `CCItem::StackingGroupID` +0x600]
 #[test]
 fn a_restored_items_stacking_group_is_kept_in_a_pack_and_not_in_the_equipment() {
     for (case, holding, kept) in [("a backpack", IN_PACK, SAVED_GROUP), ("the equipment", STOWED, 0.0)] {
@@ -379,9 +386,10 @@ fn a_restored_items_stacking_group_is_kept_in_a_pack_and_not_in_the_equipment() 
     }
 }
 
-/// When a load restores an item into a backpack, the item location shall take the saved position's y cut toward zero as the
-/// item's stacking group, so two saved ys within one whole number are one group. [`ListItemLocation::PositionToLocation`
-/// 0x007CA6C0: `FISTP` truncating at 0x007CA704, the unsigned group stored at 0x007CA70A]
+/// When a load restores an item into a backpack, the item location shall take the saved position's y cut toward zero as
+/// the item's stacking group, so two saved ys within one whole number are one group.
+/// [`ListItemLocation::PositionToLocation` 0x007CA6C0: `FISTP` truncating at 0x007CA704, the unsigned group stored at
+/// 0x007CA70A]
 #[test]
 fn a_restored_items_stacking_group_is_the_saved_y_cut_toward_zero() {
     for (saved_y, group) in [(3.0, 3.0), (3.75, 3.0), (0.5, 0.0), (17.999, 17.0)] {
@@ -396,8 +404,9 @@ fn a_restored_items_stacking_group_is_the_saved_y_cut_toward_zero() {
     }
 }
 
-/// When a load reads a saved item's Position, the item location shall take the slot from x and the set from y, each truncated
-/// toward zero. [`SlotItemLocation::PositionToLocation` 0x00797420, the rounding set toward zero by `OR 0xC00` at 0x00797432]
+/// When a load reads a saved item's Position, the item location shall take the slot from x and the set from y, each
+/// truncated toward zero. [`SlotItemLocation::PositionToLocation` 0x00797420, the rounding set toward zero by `OR
+/// 0xC00` at 0x00797432]
 #[test]
 fn a_saved_positions_slot_and_set_are_truncated_toward_zero() {
     // Each row: the saved Position, and the slot and set it gives.
@@ -411,9 +420,9 @@ fn a_saved_positions_slot_and_set_are_truncated_toward_zero() {
     }
 }
 
-/// When a load restores a worn item, the equipment shall wear it though the creature cannot use it, and the creature shall add
-/// none of its stats again over the totals the save holds. [`Equipment::Load` 0x00797F70 adds through the location, `CCCreature::Load`
-/// 0x006ABE40 sets +0xC58, `OnItemEquipped` 0x006C16E0]
+/// When a load restores a worn item, the equipment shall wear it though the creature cannot use it, and the creature
+/// shall add none of its stats again over the totals the save holds. [`Equipment::Load` 0x00797F70 adds through the
+/// location, `CCCreature::Load` 0x006ABE40 sets +0xC58, `OnItemEquipped` 0x006C16E0]
 #[test]
 fn a_restored_worn_item_is_not_checked_and_adds_no_stats() {
     const PROPERTIES: std::ops::Range<i32> = 0..16;
@@ -448,8 +457,8 @@ enum Load {
     PoolMember,
 }
 
-/// A case of [`a_template_wears_each_entry_its_slot_takes_and_packs_the_rest`]: the Equip_ItemList entries (resref, slot), the
-/// ItemList (resrefs), how it is loaded, the slots worn at the end and the backpack's resrefs.
+/// A case of [`a_template_wears_each_entry_its_slot_takes_and_packs_the_rest`]: the Equip_ItemList entries (resref,
+/// slot), the ItemList (resrefs), how it is loaded, the slots worn at the end and the backpack's resrefs.
 struct Worn {
     case: &'static str,
     equipped: &'static [(&'static str, i32)],
@@ -506,8 +515,8 @@ impl Worn {
     }
 }
 
-/// When a creature loads its template's Equip_ItemList, it shall immediately wear each entry its slot takes and put each
-/// other entry it makes into the backpack. [`CCCreature::LoadEquipItemList` 0x006BCC30, 0x006BCD35 to 0x006BCE20]
+/// When a creature loads its template's Equip_ItemList, it shall immediately wear each entry its slot takes and put
+/// each other entry it makes into the backpack. [`CCCreature::LoadEquipItemList` 0x006BCC30, 0x006BCD35 to 0x006BCE20]
 #[test]
 fn a_template_wears_each_entry_its_slot_takes_and_packs_the_rest() {
     const ROBE_AND_BOOTS: &[(&str, i32)] = &[("robe", CHEST), ("boots", BOOTS)];
@@ -584,9 +593,9 @@ fn a_template_wears_each_entry_its_slot_takes_and_packs_the_rest() {
     }
 }
 
-/// When a creature loads its template's Equip_ItemList, each entry shall go to the weapon set its SetNumber names, the active set
-/// for none, and wear the entry's StackSize, Droppable and Stealable. [`CCCreature::LoadEquipItemList` 0x006BCC30 at 0x006BCD64,
-/// `LoadFromListEntry` 0x00753800]
+/// When a creature loads its template's Equip_ItemList, each entry shall go to the weapon set its SetNumber names, the
+/// active set for none, and wear the entry's StackSize, Droppable and Stealable. [`CCCreature::LoadEquipItemList`
+/// 0x006BCC30 at 0x006BCD64, `LoadFromListEntry` 0x00753800]
 #[test]
 fn a_template_entry_goes_to_its_set_and_carries_its_fields() {
     let mut b = Bench::new();
@@ -620,9 +629,9 @@ fn a_template_entry_goes_to_its_set_and_carries_its_fields() {
     }
 }
 
-/// When a creature loads a refused entry into a pool member's backpack, the creature shall add the item as a backpack add does:
-/// marked newly acquired, the Items received alert and INVENTORY_ADDED. [`CCCreature::LoadEquipItemList` 0x006BCC30 at 0x006BCDAE,
-/// `CCParty::OnItemAdded` 0x006313A0]
+/// When a creature loads a refused entry into a pool member's backpack, the creature shall add the item as a backpack
+/// add does: marked newly acquired, the Items received alert and INVENTORY_ADDED. [`CCCreature::LoadEquipItemList`
+/// 0x006BCC30 at 0x006BCDAE, `CCParty::OnItemAdded` 0x006313A0]
 #[test]
 fn a_refused_template_entry_is_added_to_a_pool_members_backpack_as_any_add_is() {
     let mut b = Bench::new();
@@ -642,9 +651,9 @@ fn a_refused_template_entry_is_added_to_a_pool_members_backpack_as_any_add_is() 
     assert!(added > 0);
 }
 
-/// When the inventory screen closes, the creature shall immediately unequip the off-hand weapon of each active party member with
-/// an empty main hand and equip it in the main hand, a shield left. [`GUIInventory::Close` 0x007315E0, 0x007317B9 to 0x0073189E]
-/// Lodged here, the interface's at its rollout: the close is the screen's.
+/// When the inventory screen closes, the creature shall immediately unequip the off-hand weapon of each active party
+/// member with an empty main hand and equip it in the main hand, a shield left. [`GUIInventory::Close` 0x007315E0,
+/// 0x007317B9 to 0x0073189E] Lodged here, the interface's at its rollout: the close is the screen's.
 #[test]
 fn closing_the_inventory_moves_a_lone_off_hand_weapon_to_the_main_hand() {
     // Each row: whether the creature is an active party member, what its hands hold (resrefs, [`NO_ITEM`] for
@@ -704,9 +713,9 @@ fn closing_the_inventory_moves_a_lone_off_hand_weapon_to_the_main_hand() {
     }
 }
 
-/// When a party member equips an item from the shared backpack, the equipment shall hold it in the member's own slot and the
-/// inventory shall lose it from the backpack both members see. [`CCCreature::Equip` into the member's `Equipment`,
-/// `Inventory::Remove` 0x00740300 of the party's]
+/// When a party member equips an item from the shared backpack, the equipment shall hold it in the member's own slot
+/// and the inventory shall lose it from the backpack both members see. [`CCCreature::Equip` into the member's
+/// `Equipment`, `Inventory::Remove` 0x00740300 of the party's]
 #[test]
 fn a_party_members_equipment_is_its_own_while_the_backpack_is_shared() {
     let mut b = Bench::new();
@@ -724,8 +733,8 @@ fn a_party_members_equipment_is_its_own_while_the_backpack_is_shared() {
     assert_eq!((b.slot(follower, BOOTS), b.slot(hero, BOOTS)), (Some(boots), None));
 }
 
-/// When a script counts the items of a tag a creature carries, the creature shall answer the backpack's count plus those worn in
-/// the active set and in each stowed set. [`CCCreature::CountItemsByTag` 0x006A2EA0, +0x7B0 then +0x7A0]
+/// When a script counts the items of a tag a creature carries, the creature shall answer the backpack's count plus
+/// those worn in the active set and in each stowed set. [`CCCreature::CountItemsByTag` 0x006A2EA0, +0x7B0 then +0x7A0]
 #[test]
 fn a_count_adds_the_equipment_of_every_set_to_the_backpack() {
     let mut b = Bench::new();
@@ -740,8 +749,8 @@ fn a_count_adds_the_equipment_of_every_set_to_the_backpack() {
     assert_eq!(b.call(c, COUNT_ITEMS_BY_TAG, &[O(c), S(Arc::from("sword"))]), [I(3)]);
 }
 
-/// When a script asks for the first item of a tag a creature possesses, the creature shall answer the backpack's match, else a
-/// worn item of the live slots, else set 0's storage, else set 1's. [`CCCreature::FindItemByTag` 0x006A2E60,
+/// When a script asks for the first item of a tag a creature possesses, the creature shall answer the backpack's match,
+/// else a worn item of the live slots, else set 0's storage, else set 1's. [`CCCreature::FindItemByTag` 0x006A2E60,
 /// `EquipmentItemIteratorImpl` 0x00797510]
 #[test]
 fn the_first_item_of_a_tag_is_found_in_the_backpack_then_the_live_slots_then_each_set() {

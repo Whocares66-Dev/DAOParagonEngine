@@ -46,9 +46,9 @@ pub struct Device {
     pub queue: wgpu::Queue,
 }
 
-/// Ruffle's descriptors of a device (its shaders, bind group layouts, samplers and its pipelines by target format), made
-/// once and shared by the movies drawn on it, as its backends are made to share them (an `Arc`): each movie made its own,
-/// the shaders compiled again for each (issue #93). Made again for another device.
+/// Ruffle's descriptors of a device (its shaders, bind group layouts, samplers and its pipelines by target format),
+/// made once and shared by the movies drawn on it, as its backends are made to share them (an `Arc`): each movie made
+/// its own, the shaders compiled again for each (issue #93). Made again for another device.
 fn descriptors(device: Device) -> Arc<Descriptors> {
     static MADE: Mutex<Option<(wgpu::Device, Arc<Descriptors>)>> = Mutex::new(None);
     let mut made = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -90,11 +90,11 @@ impl From<Value> for Reply {
 pub type Files = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
 
 impl Observers {
-    /// A new observer, or an old one's token changed (it keeps its place).
-    /// `AddTokenObserver` (0x0051A3C0, DAOLib dev/GUI.md): a label already held gives its observer's id back and keeps the first
-    /// path, the movie then storing the new callback under that id so that the earlier one goes quiet; it is resolved again, so a
-    /// value is delivered at once (inferred: that the re-resolve delivers). Else a new observer, its id counting down from
-    /// 0x7FFFFFFE (0x0051A109, 0x0051A414).
+    /// A new observer, or an old one's token changed (it keeps its place). `AddTokenObserver` (0x0051A3C0, DAOLib
+    /// dev/GUI.md): a label already held gives its observer's id back and keeps the first path, the movie then storing
+    /// the new callback under that id so that the earlier one goes quiet; it is resolved again, so a value is delivered
+    /// at once (inferred: that the re-resolve delivers). Else a new observer, its id counting down from 0x7FFFFFFE
+    /// (0x0051A109, 0x0051A414).
     fn legacy(&mut self, label: Option<String>, path: &str) -> i64 {
         if let Some(label) = &label
             && let Some(held) = self.list.iter_mut().find(|o| o.label.as_ref() == Some(label))
@@ -105,7 +105,8 @@ impl Observers {
         self.next_legacy += 1;
         let id = 0x7FFF_FFFF - self.next_legacy;
         // A new observer under its own label and id, no delay (0x0051A440 to 0x0051A483). Not through `add`: that is
-        // `AddTokenObserverWithID` 0x0051A4A0, which writes the label map under "_cb" and the id, as this function does not.
+        // `AddTokenObserverWithID` 0x0051A4A0, which writes the label map under "_cb" and the id, as this function does
+        // not.
         self.list.push(Observer {
             id,
             label,
@@ -114,32 +115,33 @@ impl Observers {
         id
     }
 
-    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: the observer held under `label` (any one's, a batch observer's "_cb" and id
-    /// too) is dropped, from the label's map and the id's (0x0051ABA0, 0x0051ABA8), so it is told nothing more and its id and
-    /// label are free; a label not held does nothing.
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: the observer held under `label` (any one's, a batch observer's "_cb"
+    /// and id too) is dropped, from the label's map and the id's (0x0051ABA0, 0x0051ABA8), so it is told nothing more
+    /// and its id and label are free; a label not held does nothing.
     fn remove_token_observer(&mut self, label: &str) {
         if let Some(at) = self.list.iter().position(|o| o.label.as_deref() == Some(label)) {
             self.list.remove(at);
         }
     }
 
-    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer held under `id` is dropped, from the label's map and the
-    /// id's (0x0051ABE7, 0x0051ABF3), so it is told nothing more and its id and label are free; an id not held does nothing.
+    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer held under `id` is dropped, from the label's map
+    /// and the id's (0x0051ABE7, 0x0051ABF3), so it is told nothing more and its id and label are free; an id not held
+    /// does nothing.
     fn remove_token_observer_by_id(&mut self, id: i64) {
         self.list.retain(|o| o.id != id);
     }
 
     /// `GuiMovie::DeleteTokenObserversByID` 0x00519230: every observer the id map holds is deleted, in the map's order
-    /// (0x0051927D), and the map is emptied (its nodes erased at 0x0051929B, its size set to 0 at 0x005192A9), left as a
-    /// new one is: an id held before is held no more, and may be added again. `GuiMovie::Reset` 0x0051A2F0 runs it on the
-    /// movie's map (+0x84, 0x0051A38C) for a movie about to be destroyed. The count `legacy` keeps is not this map's and is
-    /// left as it is.
+    /// (0x0051927D), and the map is emptied (its nodes erased at 0x0051929B, its size set to 0 at 0x005192A9), left as
+    /// a new one is: an id held before is held no more, and may be added again. `GuiMovie::Reset` 0x0051A2F0 runs it on
+    /// the movie's map (+0x84, 0x0051A38C) for a movie about to be destroyed. The count `legacy` keeps is not this
+    /// map's and is left as it is.
     ///
     /// Not ported: an entry whose observer is null is passed over (0x00519274), which no entry is: only
     /// `AddTokenObserverWithID` 0x0051A4A0 writes them (0x0051A569), each a new observer. The checked iterator's
-    /// `_invalid_parameter_noinfo` calls (0x00519253, 0x00519260, 0x0051926A) never run, the iterator being this map's own
-    /// from its begin to its end. The engine's label map (+0x3C) is not this function's: `Reset`, its one caller, has
-    /// emptied it just before (0x0051A35C); here the one list is both maps, so the labels go with it.
+    /// `_invalid_parameter_noinfo` calls (0x00519253, 0x00519260, 0x0051926A) never run, the iterator being this map's
+    /// own from its begin to its end. The engine's label map (+0x3C) is not this function's: `Reset`, its one caller,
+    /// has emptied it just before (0x0051A35C); here the one list is both maps, so the labels go with it.
     fn delete_token_observers_by_id(&mut self) {
         self.list.clear();
     }
@@ -147,8 +149,8 @@ impl Observers {
     /// `GuiMovie::Reset` 0x0051A2F0, the token observers' part: the label map (+0x3C) is emptied (its list cleared at
     /// 0x0051A35C, its buckets made anew at 0x0051A376), then every observer is deleted and the id map (+0x84) emptied
     /// (`DeleteTokenObserversByID` 0x00519230, 0x0051A38C). No label and no id is held after, and each may be added
-    /// again. The count `AddTokenObserver` 0x0051A3C0 gives its ids from (+0x98) is not written, so `next_legacy` stays.
-    /// Here the one list is both maps, and deleting the observers empties both.
+    /// again. The count `AddTokenObserver` 0x0051A3C0 gives its ids from (+0x98) is not written, so `next_legacy`
+    /// stays. Here the one list is both maps, and deleting the observers empties both.
     ///
     /// Not ported: `RemoveFromRenderer` 0x005187F0 (0x0051A317) takes the view out of the renderer's list, which
     /// Paragon has none of: the host gives a closed movie no frame (see `pointer::hide_movie`). The `ScopedLock` on
@@ -162,9 +164,10 @@ impl Observers {
         self.delete_token_observers_by_id();
     }
 
-    /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10: each id of `TokenManager.RemoveTokenObserverBatchData`, in
-    /// order, has its observer removed (`RemoveTokenObserverByID` 0x0051ABC0, 0x0051AD3B). Answers whether the batch held
-    /// anything, so that the movie's variable is emptied (0x0051AD6B); an empty batch is left as it is (0x0051AC79).
+    /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10: each id of `TokenManager.RemoveTokenObserverBatchData`,
+    /// in order, has its observer removed (`RemoveTokenObserverByID` 0x0051ABC0, 0x0051AD3B). Answers whether the batch
+    /// held anything, so that the movie's variable is emptied (0x0051AD6B); an empty batch is left as it is
+    /// (0x0051AC79).
     fn process_remove_token_observer_batch(&mut self, batch: &[Value]) -> bool {
         for value in batch {
             if let Value::Number(n) = value {
@@ -174,12 +177,13 @@ impl Observers {
         !batch.is_empty()
     }
 
-    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: `TokenManager.AddTokenObserverBatchData` read as whole triples of
-    /// id, token path and delay (its size divided by 3, rounded down, 0x0051A90F to 0x0051A91C, is the loop's count). Each
-    /// triple whose path is a string (type 4, 0x0051AA65) adds or updates its observer (`AddTokenObserverWithID` 0x0051A4A0,
-    /// 0x0051AAE4), the id cut toward zero (the FPU's rounding set to chop, 0x0051AA2F) and the delay made a float
-    /// (0x0051AAD3); the others are passed over. Answers the ids added, in order, and so that the batch is emptied after
-    /// (its size set to 0, 0x0051AB33); a batch holding no whole triple answers none and is left as it is (0x0051A936).
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: `TokenManager.AddTokenObserverBatchData` read as whole
+    /// triples of id, token path and delay (its size divided by 3, rounded down, 0x0051A90F to 0x0051A91C, is the
+    /// loop's count). Each triple whose path is a string (type 4, 0x0051AA65) adds or updates its observer
+    /// (`AddTokenObserverWithID` 0x0051A4A0, 0x0051AAE4), the id cut toward zero (the FPU's rounding set to chop,
+    /// 0x0051AA2F) and the delay made a float (0x0051AAD3); the others are passed over. Answers the ids added, in
+    /// order, and so that the batch is emptied after (its size set to 0, 0x0051AB33); a batch holding no whole triple
+    /// answers none and is left as it is (0x0051A936).
     ///
     /// Not ported: only the low dword of the cut id is kept (0x0051AA42), so an id below 0 or past 0xFFFFFFFF would
     /// wrap; the ids are the movie's own count of its callbacks, none of which is either, and the id stays an `i64`
@@ -206,13 +210,13 @@ impl Observers {
         Some(ids)
     }
 
-    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id held (`HasTokenObserverWithID` 0x005191E0, 0x0051A4DC) keeps
-    /// its observer, label, delay and wait, takes the new path (0x0051A59D; this branch never loads the delay argument)
-    /// and is refreshed (0x0051A5A4), so its value is told again. An id not held gets a new observer of the path and
-    /// delay (0x0051A538), put in the label map under "_cb" and the id (0x0051A550) and in the id map (0x0051A569), and
-    /// refreshed (0x0051A56B). The label map's `operator[]` overwrites the entry: an observer `AddTokenObserver`
-    /// 0x0051A3C0 had put under that same label is no longer found by it, and stays held under its own id. Here the
-    /// one list is both maps, so that observer's `label` is taken from it.
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id held (`HasTokenObserverWithID` 0x005191E0, 0x0051A4DC)
+    /// keeps its observer, label, delay and wait, takes the new path (0x0051A59D; this branch never loads the delay
+    /// argument) and is refreshed (0x0051A5A4), so its value is told again. An id not held gets a new observer of the
+    /// path and delay (0x0051A538), put in the label map under "_cb" and the id (0x0051A550) and in the id map
+    /// (0x0051A569), and refreshed (0x0051A56B). The label map's `operator[]` overwrites the entry: an observer
+    /// `AddTokenObserver` 0x0051A3C0 had put under that same label is no longer found by it, and stays held under its
+    /// own id. Here the one list is both maps, so that observer's `label` is taken from it.
     ///
     /// Not ported: the id returned (0x0051A5A9), which neither caller reads (`ProcessAddTokenObserverBatch` 0x0051A8B0
     /// overwrites EAX after 0x0051AAE4, `GuiExternal::AddTokenObserverWithID` 0x0051CEA0 answers its own copy). The
@@ -252,10 +256,11 @@ struct Observer {
 /// What the token observers keep (`TokenManager.AddTokenObserverBatchData`).
 #[derive(Default)]
 struct Observers {
-    /// In the order they were registered: a later one is told later in a batch (the quickbar's expansion is told after its
-    /// screen width, and so ends as the game leaves it).
+    /// In the order they were registered: a later one is told later in a batch (the quickbar's expansion is told after
+    /// its screen width, and so ends as the game leaves it).
     list: Vec<Observer>,
-    /// How many observers `ExternalInterface.call("AddTokenObserver")` has added, whose ids the engine counts down from 0x7FFFFFFE.
+    /// How many observers `ExternalInterface.call("AddTokenObserver")` has added, whose ids the engine counts down from
+    /// 0x7FFFFFFE.
     next_legacy: i64,
 }
 
@@ -287,8 +292,8 @@ struct Fs(Rc<Shared>);
 impl FsCommandProvider for Fs {
     fn on_fs_command(&self, command: &str, args: &str) -> bool {
         self.0.commands.borrow_mut().push(format!("{command}({args})"));
-        // `GuiFSCommand::RemoveTokenObserver` 0x0051B570: the movie's own, its argument the label (0x0051B59C); it answers
-        // nothing, `fsc_retval` left as it is.
+        // `GuiFSCommand::RemoveTokenObserver` 0x0051B570: the movie's own, its argument the label (0x0051B59C); it
+        // answers nothing, `fsc_retval` left as it is.
         if command == "RemoveTokenObserver" {
             self.0.observers.borrow_mut().remove_token_observer(args);
             return true;
@@ -315,8 +320,8 @@ fn delay_of(value: &Value) -> f32 {
     }
 }
 
-/// An empty or blank string, marked with a leading character 1 (the bridge takes it off): Ruffle hands a movie of SWF 8 or
-/// below the string "null" for it, which is Flash Player's, not the engine's.
+/// An empty or blank string, marked with a leading character 1 (the bridge takes it off): Ruffle hands a movie of SWF 8
+/// or below the string "null" for it, which is Flash Player's, not the engine's.
 fn marked(value: Value) -> Value {
     match value {
         Value::String(s) if s.trim().is_empty() => Value::String(format!("{}{s}", char::from(1))),
@@ -338,8 +343,8 @@ impl ExternalInterfaceProvider for External {
         if name == bridge::RETVAL2 {
             return marked(self.0.retval2.borrow_mut().take().unwrap_or(Value::Null));
         }
-        // The old way to observe: the engine answers an id (its own count down from 0xFFFFFFFF, a movie's up from 0, and
-        // the port's from 0x40000000) and delivers through the same batch.
+        // The old way to observe: the engine answers an id (its own count down from 0xFFFFFFFF, a movie's up from 0,
+        // and the port's from 0x40000000) and delivers through the same batch.
         if name == "AddTokenObserver"
             && let Some(Value::String(path)) = args.get(2)
         {
@@ -470,8 +475,8 @@ pub struct Gui {
     input: MovieInput,
     /// The key codes sent down to the player and not yet up: what a loss of focus lets go of.
     sent_down: BTreeSet<u32>,
-    /// The toggle keys as the player has them (Ruffle flips one on each press of its key), each (toggled, held), in the order
-    /// of `LOCKS`.
+    /// The toggle keys as the player has them (Ruffle flips one on each press of its key), each (toggled, held), in the
+    /// order of `LOCKS`.
     locks: [(bool, bool); 3],
     /// The variables kept for clips not yet made (`sticky.rs`), and the paths seen made since they were last absent.
     sticky: Sticky<Value>,
@@ -486,13 +491,13 @@ const LOCKS: [u32; 3] = [input::CAPS_LOCK, input::NUM_LOCK, input::SCROLL_LOCK];
 impl Drop for Gui {
     /// The actions the movie has queued (a call's from the engine that has not been ticked since, such as character
     /// creation's FinishSceneFromGame) run while the player can still be reached: Ruffle's own drop of the player runs
-    /// them in its last update, where a script that loads a clip (MovieClipLoader.loadClip) asks for the player's handle and
-    /// panics, the player being gone (#193: a clip event's handler, queued by the last update, loading a clip as the
-    /// movie was closed). What that update queues after its actions (the clip and button events of its mouse step) is
-    /// dropped unrun, so the player's own drop has nothing of the movie's to run.
+    /// them in its last update, where a script that loads a clip (MovieClipLoader.loadClip) asks for the player's
+    /// handle and panics, the player being gone (#193: a clip event's handler, queued by the last update, loading a
+    /// clip as the movie was closed). What that update queues after its actions (the clip and button events of its
+    /// mouse step) is dropped unrun, so the player's own drop has nothing of the movie's to run.
     ///
-    /// Then the movie's token observers are reset, as `GuiMovie::Reset` 0x0051A2F0 does for a movie about to be destroyed:
-    /// labels and ids are let go, those the last actions added too.
+    /// Then the movie's token observers are reset, as `GuiMovie::Reset` 0x0051A2F0 does for a movie about to be
+    /// destroyed: labels and ids are let go, those the last actions added too.
     fn drop(&mut self) {
         if let Ok(mut player) = self.player.lock() {
             player.update(|_| ());
@@ -502,15 +507,15 @@ impl Drop for Gui {
     }
 }
 
-/// The scale the engine gives a movie's view, as Ruffle's `scale_factor` (stage = viewport / factor, drawn at the factor):
-/// 1 from 1024 by 768 up, and on a smaller view the one that makes the stage at least 1024 by 768, the interface drawn
-/// smaller. `FUN_005111B0` (GOG; address library ID 6589, unnamed), run when a view is made and on each resize, sets
-/// NoScale (view slot 0x58, 0) and a viewport (slot 0x50) over the window carrying a scale s: with the width under 1024
-/// or the height under 768, 1024 / width when width / height <= 4/3 (the float at 0x00BF6154), else 768 / height;
-/// otherwise 1. The viewport's scale divides what is drawn: seen in the game at 1280 by 720 (s = 1.0667), the
-/// inventory's book 878 pixels wide against 938 at 1280 by 800, 0.9375 = 1 / s. So the factor is 1 / s. The viewport's
-/// AspectRatio, the display's pixel aspect (`[0x184]` of the driver manager), is 1 in a window: inferred for a full
-/// screen.
+/// The scale the engine gives a movie's view, as Ruffle's `scale_factor` (stage = viewport / factor, drawn at the
+/// factor): 1 from 1024 by 768 up, and on a smaller view the one that makes the stage at least 1024 by 768, the
+/// interface drawn smaller. `FUN_005111B0` (GOG; address library ID 6589, unnamed), run when a view is made and on each
+/// resize, sets NoScale (view slot 0x58, 0) and a viewport (slot 0x50) over the window carrying a scale s: with the
+/// width under 1024 or the height under 768, 1024 / width when width / height <= 4/3 (the float at 0x00BF6154), else
+/// 768 / height; otherwise 1. The viewport's scale divides what is drawn: seen in the game at 1280 by 720 (s = 1.0667),
+/// the inventory's book 878 pixels wide against 938 at 1280 by 800, 0.9375 = 1 / s. So the factor is 1 / s. The
+/// viewport's AspectRatio, the display's pixel aspect (`[0x184]` of the driver manager), is 1 in a window: inferred for
+/// a full screen.
 pub fn view_scale(size: (u32, u32)) -> f64 {
     let (w, h) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
     let s = if size.0 >= 1024 && size.1 >= 768 {
@@ -549,8 +554,8 @@ impl Gui {
             .with_fs_commands(Box::new(Fs(shared.clone())))
             .with_external_interface(Box::new(External(shared.clone())))
             .with_viewport_dimensions(size.0, size.1, view_scale(size))
-            // The engine's: the view is the window, NoScale, centred (SetViewScaleMode(0), SetViewAlignment(0)), at `view_scale`; the
-            // movies lay themselves out against Stage.width and Stage.height.
+            // The engine's: the view is the window, NoScale, centred (SetViewScaleMode(0), SetViewAlignment(0)), at
+            // `view_scale`; the movies lay themselves out against Stage.width and Stage.height.
             .with_scale_mode(StageScaleMode::NoScale, true)
             .with_align(StageAlign::empty(), true)
             .with_movie(movie)
@@ -639,9 +644,9 @@ impl Gui {
         self.apply_sticky();
     }
 
-    /// `FUN_00958480`, a clip made at a path with variables kept for it: the engine sets them as the clip is made; here a path that
-    /// resolves after it did not (Ruffle has no hook on a clip's creation) is the clip made. The variables not permanent are dropped
-    /// as they are set; a permanent one is set again for the next clip made there.
+    /// `FUN_00958480`, a clip made at a path with variables kept for it: the engine sets them as the clip is made; here
+    /// a path that resolves after it did not (Ruffle has no hook on a clip's creation) is the clip made. The variables
+    /// not permanent are dropped as they are set; a permanent one is set again for the next clip made there.
     fn apply_sticky(&mut self) {
         for path in self.sticky.paths() {
             if !self.resolves(&path) {
@@ -657,9 +662,10 @@ impl Gui {
         }
     }
 
-    /// Whether a path resolves in the movie (`FUN_00930D20`, the target `GFxMovieRoot::SetVariable` 0x0095A3B0 needs): `daoGet`
-    /// answers something. A clip crosses the external interface as null (Ruffle's conversion of a display object), so a null
-    /// is a clip when it has a target (`_target`, which only a clip has); otherwise it is a variable set to null, no target.
+    /// Whether a path resolves in the movie (`FUN_00930D20`, the target `GFxMovieRoot::SetVariable` 0x0095A3B0 needs):
+    /// `daoGet` answers something. A clip crosses the external interface as null (Ruffle's conversion of a display
+    /// object), so a null is a clip when it has a target (`_target`, which only a clip has); otherwise it is a variable
+    /// set to null, no target.
     pub fn resolves(&mut self, path: &str) -> bool {
         match self.get_variable(path) {
             Value::Undefined => false,
@@ -686,9 +692,9 @@ impl Gui {
         }
     }
 
-    /// Gives the movie's picture exported as `name` the texture `texture` (Rgba8Unorm, on the movie's device) in place of
-    /// its own, as the engine gives a movie's image resource a render target of its own (0x0051A5D0): the movie's shapes
-    /// draw whatever is drawn into the texture, stretched over the picture's own size. Once the movie is loaded
+    /// Gives the movie's picture exported as `name` the texture `texture` (Rgba8Unorm, on the movie's device) in place
+    /// of its own, as the engine gives a movie's image resource a render target of its own (0x0051A5D0): the movie's
+    /// shapes draw whatever is drawn into the texture, stretched over the picture's own size. Once the movie is loaded
     /// (`is_ready`) and before its first frame is drawn: false when the movie has no such picture or has drawn it.
     pub fn bind_bitmap(&mut self, name: &str, texture: wgpu::Texture) -> bool {
         self.with_player(|player| {
@@ -715,14 +721,14 @@ impl Gui {
         self.player.lock().unwrap().needs_render()
     }
 
-    /// While the movies are drawn over the frame: the last frame was drawn to be replayed each frame (its blend modes act on
-    /// the scene), so it must be drawn again for each.
+    /// While the movies are drawn over the frame: the last frame was drawn to be replayed each frame (its blend modes
+    /// act on the scene), so it must be drawn again for each.
     pub fn replays(&mut self) -> bool {
         self.with_backend(|b| b.target().replays()).unwrap_or(false)
     }
 
-    /// While the movies are drawn over the frame: the movie's kept picture is laid over this frame (layers.rs), drawn again
-    /// or not. False when the last frame was not drawn to be kept.
+    /// While the movies are drawn over the frame: the movie's kept picture is laid over this frame (layers.rs), drawn
+    /// again or not. False when the last frame was not drawn to be kept.
     pub fn show_kept(&mut self) -> bool {
         self.with_backend(|b| b.target().show_kept()).unwrap_or(false)
     }
@@ -812,8 +818,8 @@ impl Gui {
         matches!(self.call_bridge(bridge::OVER, Vec::new()), Value::Bool(true))
     }
 
-    /// The path of the topmost entity under the mouse (`Mouse.getTopMostEntity`), any clip with `all`, else one that takes
-    /// the mouse; empty for none.
+    /// The path of the topmost entity under the mouse (`Mouse.getTopMostEntity`), any clip with `all`, else one that
+    /// takes the mouse; empty for none.
     pub fn top_entity(&mut self, all: bool) -> String {
         match self.call_bridge(bridge::TARGET, vec![Value::Bool(all)]) {
             Value::String(s) => s,
@@ -821,8 +827,8 @@ impl Gui {
         }
     }
 
-    /// Whether a visible shape of the movie is under the point, in the viewport's coordinates: the view's `HitTest(x, y, 3)` that
-    /// `MoviesUnderPoint` (0x00515560) asks of each movie. The mouse is not moved to ask.
+    /// Whether a visible shape of the movie is under the point, in the viewport's coordinates: the view's `HitTest(x,
+    /// y, 3)` that `MoviesUnderPoint` (0x00515560) asks of each movie. The mouse is not moved to ask.
     pub fn hit_test(&mut self, x: i32, y: i32) -> bool {
         let (sx, sy) = self.viewport_to_stage(f64::from(x), f64::from(y));
         matches!(
@@ -831,10 +837,11 @@ impl Gui {
         )
     }
 
-    /// A viewport point in the stage's pixels. `GFxMovieRoot::HitTest` (vtable +0xA4, 0x00950870) maps the viewport point it
-    /// is given through the view's own viewport transform (scale +0x70, +0x74, offset +0x78, +0x7C: 0x0095087E to
-    /// 0x00950896) before it tests the levels, as a mouse event's point is mapped. Ruffle's is the stage's view matrix: the
-    /// view's scale and, the view being NoScale and centred, the offset of a movie whose own frame is not the viewport's.
+    /// A viewport point in the stage's pixels. `GFxMovieRoot::HitTest` (vtable +0xA4, 0x00950870) maps the viewport
+    /// point it is given through the view's own viewport transform (scale +0x70, +0x74, offset +0x78, +0x7C: 0x0095087E
+    /// to 0x00950896) before it tests the levels, as a mouse event's point is mapped. Ruffle's is the stage's view
+    /// matrix: the view's scale and, the view being NoScale and centred, the offset of a movie whose own frame is not
+    /// the viewport's.
     pub fn viewport_to_stage(&mut self, x: f64, y: f64) -> (f64, f64) {
         let inverse = self
             .player
@@ -845,13 +852,14 @@ impl Gui {
         (stage.x.to_pixels(), stage.y.to_pixels())
     }
 
-    /// A key event of `SendKeysAndText` (0x00514C90), as the player takes it: the mapped code's key goes down or up, and a key that
-    /// edits or moves in a text field is also the text control Ruffle takes for it (GFx edits from the key itself). Ruffle's key
-    /// event carries no modifiers: Shift, Ctrl and Alt reach `Key.isDown` as keys of their own, which the raw input's records
-    /// carry as the exe's do.
+    /// A key event of `SendKeysAndText` (0x00514C90), as the player takes it: the mapped code's key goes down or up,
+    /// and a key that edits or moves in a text field is also the text control Ruffle takes for it (GFx edits from the
+    /// key itself). Ruffle's key event carries no modifiers: Shift, Ctrl and Alt reach `Key.isDown` as keys of their
+    /// own, which the raw input's records carry as the exe's do.
     pub fn key(&mut self, event: crate::keys::KeyEvent) {
-        // `HandleEvent` 0x009503F0 takes every key code, not only the editing ones (0x009505CD): the focus flag's gate and the toggle keys from the event's modifier byte (0x00950407, 0x00950438),
-        // then the key's bit in the keyboard state (0x009505A1, 0x009505FD) before the movie is told.
+        // `HandleEvent` 0x009503F0 takes every key code, not only the editing ones (0x009505CD): the focus flag's gate
+        // and the toggle keys from the event's modifier byte (0x00950407, 0x00950438), then the key's bit in the
+        // keyboard state (0x009505A1, 0x009505FD) before the movie is told.
         if !self.input.admit(EventKind::Key, event.modifiers) {
             return;
         }
@@ -881,7 +889,8 @@ impl Gui {
         self.sync_locks();
     }
 
-    /// A key event to the player, with what the host keeps of it: the code held down, and the toggle key Ruffle flips on its press.
+    /// A key event to the player, with what the host keeps of it: the code held down, and the toggle key Ruffle flips
+    /// on its press.
     fn send(&mut self, event: PlayerEvent, code: u32, down: bool) {
         self.player.lock().unwrap().handle_event(event);
         if down {
@@ -898,11 +907,11 @@ impl Gui {
         }
     }
 
-    /// The toggle keys of the movie root's keyboard state (`FUN_009B3CD0`) put into the player's: Ruffle flips one on each press of its
-    /// key (the exe's `SetKeyDown` does not), so a toggle that differs while its key is up is pressed and let go. Ruffle gives an
-    /// embedder no way to set `Key.isToggled` (its input state is private, `UpdateContext::input` a shared reference): the closest
-    /// public way is this key event pair, which also tells a movie's `Key` listeners of the lock key, and a lock key held is
-    /// toggled for the time it is down.
+    /// The toggle keys of the movie root's keyboard state (`FUN_009B3CD0`) put into the player's: Ruffle flips one on
+    /// each press of its key (the exe's `SetKeyDown` does not), so a toggle that differs while its key is up is pressed
+    /// and let go. Ruffle gives an embedder no way to set `Key.isToggled` (its input state is private,
+    /// `UpdateContext::input` a shared reference): the closest public way is this key event pair, which also tells a
+    /// movie's `Key` listeners of the lock key, and a lock key held is toggled for the time it is down.
     fn sync_locks(&mut self) {
         for (i, code) in LOCKS.into_iter().enumerate() {
             let (toggled, held) = self.locks[i];
@@ -921,11 +930,12 @@ impl Gui {
         }
     }
 
-    /// `OnFocus` (0x0094EAB0), what `HandleEvent` does for SetFocus (type 8, 0x0095047B) and KillFocus (type 9, 0x009506A2): the focus
-    /// flag is kept, and a loss of focus resets the keyboard state, so `Key.isDown` and `Key.isToggled` answer false after it (the
-    /// exe clears the bits and its queue of key events not yet told, without telling the listeners; Ruffle's input state being
-    /// private, each key held is let go by a key up, which the movie's `Key` listeners are told). The player's own focus events are
-    /// not sent: the exe's `OnFocus` leaves a text field's focus as it is.
+    /// `OnFocus` (0x0094EAB0), what `HandleEvent` does for SetFocus (type 8, 0x0095047B) and KillFocus (type 9,
+    /// 0x009506A2): the focus flag is kept, and a loss of focus resets the keyboard state, so `Key.isDown` and
+    /// `Key.isToggled` answer false after it (the exe clears the bits and its queue of key events not yet told, without
+    /// telling the listeners; Ruffle's input state being private, each key held is let go by a key up, which the
+    /// movie's `Key` listeners are told). The player's own focus events are not sent: the exe's `OnFocus` leaves a text
+    /// field's focus as it is.
     pub fn set_focus(&mut self, set: bool) {
         let kind = if set { EventKind::SetFocus } else { EventKind::KillFocus };
         if !self.input.admit(kind, 0) {
@@ -958,10 +968,11 @@ impl Gui {
         self.input.is_down(code)
     }
 
-    /// An IME message for the movie (`HandleEvent`'s type 14, 0x00950690, no IME manager being set: `FUN_009D64C0`), under the keyboard
-    /// layout's language `layout`; `result` is what the input method gave as the result string when the message carries one. Answers 2
-    /// when it handled the message and 0 when not; asks of the focused text field what the exe does, as Ruffle's `ImeEvent` takes
-    /// them: a composition set or cleared (`Preedit`) and text inserted over the selection (`Commit`).
+    /// An IME message for the movie (`HandleEvent`'s type 14, 0x00950690, no IME manager being set: `FUN_009D64C0`),
+    /// under the keyboard layout's language `layout`; `result` is what the input method gave as the result string when
+    /// the message carries one. Answers 2 when it handled the message and 0 when not; asks of the focused text field
+    /// what the exe does, as Ruffle's `ImeEvent` takes them: a composition set or cleared (`Preedit`) and text inserted
+    /// over the selection (`Commit`).
     pub fn ime(&mut self, message: ime::Message, layout: u16, result: ime::ResultString) -> u32 {
         if !self.input.admit(EventKind::Ime, 0) {
             return 0;
@@ -1004,7 +1015,8 @@ impl Gui {
         if !self.input.admit(EventKind::Char, 0) {
             return;
         }
-        // The character messages of the editing keys (backspace, tab, enter, escape, delete) are the keys' text controls above.
+        // The character messages of the editing keys (backspace, tab, enter, escape, delete) are the keys' text
+        // controls above.
         if c.is_control() {
             return;
         }
@@ -1032,15 +1044,16 @@ impl Gui {
     /// string). `dt` is the frame's seconds, which an observer with a
     /// delay waits out. Returns how many values were delivered.
     ///
-    /// The movie's side of the engine's: `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0 and `ProcessRemoveTokenObserverBatch`
-    /// 0x0051AC10 read `TokenManager.AddTokenObserverBatchData` and `RemoveTokenObserverBatchData` (triples of id, path, delay;
-    /// ids); `AddTokenObserverWithID` 0x0051A4A0 makes or updates the observer under the id (`HasTokenObserverWithID` 0x005191E0),
-    /// `RemoveTokenObserver` 0x0051AB70 and `RemoveTokenObserverByID` 0x0051ABC0 drop one, `QueueTokenValue` 0x00519AA0 keeps
-    /// the pending ids and values (a later value of a pending id overwrites it), and `DeliverTokens` 0x00519B00 sets
+    /// The movie's side of the engine's: `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0 and
+    /// `ProcessRemoveTokenObserverBatch` 0x0051AC10 read `TokenManager.AddTokenObserverBatchData` and
+    /// `RemoveTokenObserverBatchData` (triples of id, path, delay; ids); `AddTokenObserverWithID` 0x0051A4A0 makes or
+    /// updates the observer under the id (`HasTokenObserverWithID` 0x005191E0), `RemoveTokenObserver` 0x0051AB70 and
+    /// `RemoveTokenObserverByID` 0x0051ABC0 drop one, `QueueTokenValue` 0x00519AA0 keeps the pending ids and values (a
+    /// later value of a pending id overwrites it), and `DeliverTokens` 0x00519B00 sets
     /// `TokenManager.BatchTokenReplacementCallbackIDs` and `BatchTokenReplacementValues` and invokes
-    /// `TokenManager.PerformBatchTokenReplacements`. `GuiMovie::Reset` 0x0051A2F0 drops them all (`DeleteTokenObserversByID`
-    /// 0x00519230), as a closed screen's `Gui` does when it is dropped. `HasTokenObserver` 0x00519340 is the label
-    /// lookup `legacy` makes.
+    /// `TokenManager.PerformBatchTokenReplacements`. `GuiMovie::Reset` 0x0051A2F0 drops them all
+    /// (`DeleteTokenObserversByID` 0x00519230), as a closed screen's `Gui` does when it is dropped. `HasTokenObserver`
+    /// 0x00519340 is the label lookup `legacy` makes.
     pub fn pump_tokens(&mut self, dt: f32, walk: &mut dyn FnMut(&str) -> Walk) -> usize {
         let numbers = |v: Value| match v {
             Value::List(items) => items,
@@ -1074,11 +1087,12 @@ impl Gui {
                 }
             }
         }
-        // The token's value now: a path that is not there is an empty string (the portraits of members that are not there hide on
-        // it). A token that is there and blank is the engine's empty string (its string attributes are made empty, as
-        // GameModeCutscene's `SubtitleText` ECString is, 0x006928A0), which Ruffle would make "null": it is marked, and the
-        // bridge's daoSet takes the mark off the batch's values. ("null" showed as a blank key, as the party picker's tooltip
-        // name, #147, kept the tutorial box faded, #162, and was a cutscene's subtitle in the letterbox, #170.)
+        // The token's value now: a path that is not there is an empty string (the portraits of members that are not
+        // there hide on it). A token that is there and blank is the engine's empty string (its string attributes are
+        // made empty, as GameModeCutscene's `SubtitleText` ECString is, 0x006928A0), which Ruffle would make "null": it
+        // is marked, and the bridge's daoSet takes the mark off the batch's values. ("null" showed as a blank key, as
+        // the party picker's tooltip name, #147, kept the tutorial box faded, #162, and was a cutscene's subtitle in
+        // the letterbox, #170.)
         let text_of = |told: Option<&str>| match told {
             Some(text) if text.trim().is_empty() => format!("{}{text}", char::from(1)),
             Some(text) => text.to_owned(),
@@ -1133,12 +1147,14 @@ impl Gui {
         self.set_variable_typed(path, value, SetType::Normal)
     }
 
-    /// `GFxMovieRoot::SetVariable(path, value, setType)` (0x0095A3B0): the set is tried; its answer is whether it took (a path with a
-    /// ':', '/' or '.' needs the clip it names to resolve, `FUN_00930D20`; a plain name always takes). A set that did not take is
-    /// logged for a normal set (0x0093DA90's "Error: SetVariable failed: can't resolve the path"), and kept for the clip's making when
-    /// `setType` is pending or permanent; a permanent set is kept whether it took or not (0x0095A4AE, 0x0095A4B3).
+    /// `GFxMovieRoot::SetVariable(path, value, setType)` (0x0095A3B0): the set is tried; its answer is whether it took
+    /// (a path with a ':', '/' or '.' needs the clip it names to resolve, `FUN_00930D20`; a plain name always takes). A
+    /// set that did not take is logged for a normal set (0x0093DA90's "Error: SetVariable failed: can't resolve the
+    /// path"), and kept for the clip's making when `setType` is pending or permanent; a permanent set is kept whether
+    /// it took or not (0x0095A4AE, 0x0095A4B3).
     pub fn set_variable_typed(&mut self, path: &str, value: Value, set_type: SetType) -> bool {
-        // The player is behind a lock the closures cannot both borrow: the clip's resolving is asked first, the set made after.
+        // The player is behind a lock the closures cannot both borrow: the clip's resolving is asked first, the set
+        // made after.
         let mut store = std::mem::take(&mut self.sticky);
         let mut to_set = None;
         let result = sticky::set_variable(
@@ -1185,10 +1201,11 @@ impl Gui {
     }
 }
 
-/// The stage quality the movies are drawn at: 16x16 (as many samples as the adapter gives the texture, 8 here), PARAGON_GUI_QUALITY
-/// (low, medium, high, best, 8x8, 16x16) for comparing. Ruffle draws text as shapes, smoothed only by multisampling, where the
-/// game's Scaleform drew it from smoothed glyph textures; at Ruffle's default (high, 4 samples) the menus' text was visibly
-/// coarser than the game's at the same size, at 16x16 it is close (the user, 2026-10-21: the font looked pixelated).
+/// The stage quality the movies are drawn at: 16x16 (as many samples as the adapter gives the texture, 8 here),
+/// PARAGON_GUI_QUALITY (low, medium, high, best, 8x8, 16x16) for comparing. Ruffle draws text as shapes, smoothed only
+/// by multisampling, where the game's Scaleform drew it from smoothed glyph textures; at Ruffle's default (high, 4
+/// samples) the menus' text was visibly coarser than the game's at the same size, at 16x16 it is close (the user,
+/// 2026-10-21: the font looked pixelated).
 fn quality() -> ruffle_render::quality::StageQuality {
     use ruffle_render::quality::StageQuality;
     match std::env::var("PARAGON_GUI_QUALITY").as_deref().map(str::trim) {
@@ -1201,9 +1218,10 @@ fn quality() -> ruffle_render::quality::StageQuality {
     }
 }
 
-/// The player's key for a GFx key code (what `MapKeyCode` 0x00510930 gives; GFx's codes are Flash's numbers for the keys, which
-/// Ruffle's `KeyCode` names): its physical key, logical key, location, and the text control the key makes in a text field. Letters
-/// (A to Z, 0x0051093A) and digits are their characters. None for a code Ruffle has no key for.
+/// The player's key for a GFx key code (what `MapKeyCode` 0x00510930 gives; GFx's codes are Flash's numbers for the
+/// keys, which Ruffle's `KeyCode` names): its physical key, logical key, location, and the text control the key makes
+/// in a text field. Letters (A to Z, 0x0051093A) and digits are their characters. None for a code Ruffle has no key
+/// for.
 fn key_of(code: u32) -> Option<(PhysicalKey, LogicalKey, KeyLocation, Option<TextControlCode>)> {
     use PhysicalKey as P;
     const DIGITS: [PhysicalKey; 10] = [
@@ -1397,8 +1415,8 @@ mod observer_tests {
         assert_eq!(observers.legacy(Some("a".into()), "A.B"), id);
     }
 
-    /// `GuiMovie::AddTokenObserver` 0x0051A3C0: a label held returns its observer's id (+0x9C, 0x0051A404), makes none and
-    /// leaves the count alone: the next new label still gets the next id.
+    /// `GuiMovie::AddTokenObserver` 0x0051A3C0: a label held returns its observer's id (+0x9C, 0x0051A404), makes none
+    /// and leaves the count alone: the next new label still gets the next id.
     #[test]
     fn add_token_observer_0x0051a3c0_uses_no_id_for_a_label_held() {
         let mut observers = Observers::default();
@@ -1429,7 +1447,8 @@ mod observer_tests {
         assert!(observers.list[0].token.is_unread());
     }
 
-    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: the observer under the label is dropped, so no round tells it anything.
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: the observer under the label is dropped, so no round tells it
+    /// anything.
     #[test]
     fn remove_token_observer_0x0051ab70_drops_the_observer_under_the_label() {
         let mut observers = Observers::default();
@@ -1439,8 +1458,8 @@ mod observer_tests {
         assert!(observers.list.is_empty());
     }
 
-    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: its id is erased too (the id map +0x84, 0x0051ABA0): an observer added
-    /// later under that id is a new one, with the new path and nothing told yet.
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: its id is erased too (the id map +0x84, 0x0051ABA0): an observer
+    /// added later under that id is a new one, with the new path and nothing told yet.
     #[test]
     fn remove_token_observer_0x0051ab70_frees_the_id() {
         let mut observers = Observers::default();
@@ -1454,8 +1473,8 @@ mod observer_tests {
         assert_eq!(observers.list[0].label, Some(tokens::batch_label(id)));
     }
 
-    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: its label is erased (0x0051ABA8): `AddTokenObserver` with it makes a new
-    /// observer, with the next id and the new path.
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: its label is erased (0x0051ABA8): `AddTokenObserver` with it makes a
+    /// new observer, with the next id and the new path.
     #[test]
     fn remove_token_observer_0x0051ab70_frees_the_label() {
         let mut observers = Observers::default();
@@ -1481,7 +1500,8 @@ mod observer_tests {
         assert_eq!(observers.list[0].id, id);
     }
 
-    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: only the observer under the label goes; the others keep their places.
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: only the observer under the label goes; the others keep their
+    /// places.
     #[test]
     fn remove_token_observer_0x0051ab70_keeps_the_others() {
         let mut observers = Observers::default();
@@ -1494,8 +1514,8 @@ mod observer_tests {
         assert_ne!(a, b);
     }
 
-    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70 looks in the label map `AddTokenObserverWithID` 0x0051A4A0 puts a batch
-    /// observer in under "_cb" and its id (0x0051A550): that label removes it.
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70 looks in the label map `AddTokenObserverWithID` 0x0051A4A0 puts a
+    /// batch observer in under "_cb" and its id (0x0051A550): that label removes it.
     #[test]
     fn remove_token_observer_0x0051ab70_removes_a_batch_observer_by_its_label() {
         let mut observers = Observers::default();
@@ -1506,8 +1526,8 @@ mod observer_tests {
         assert_eq!(ids, [6]);
     }
 
-    /// `GuiFSCommand::RemoveTokenObserver` 0x0051B570: the movie's fscommand passes its argument as the label (0x0051B59C) and
-    /// sets no `fsc_retval`.
+    /// `GuiFSCommand::RemoveTokenObserver` 0x0051B570: the movie's fscommand passes its argument as the label
+    /// (0x0051B59C) and sets no `fsc_retval`.
     #[test]
     fn remove_token_observer_0x0051ab70_is_the_movies_fscommand() {
         let shared = Rc::new(Shared::default());
@@ -1520,8 +1540,8 @@ mod observer_tests {
         assert_eq!(*shared.retval.borrow(), Some(Value::Number(1.0)));
     }
 
-    /// `GuiMovie::DeleteTokenObserversByID` 0x00519230: every observer the id map holds is deleted (0x0051927D), a batch's
-    /// and `AddTokenObserver`'s alike, so no id is held after.
+    /// `GuiMovie::DeleteTokenObserversByID` 0x00519230: every observer the id map holds is deleted (0x0051927D), a
+    /// batch's and `AddTokenObserver`'s alike, so no id is held after.
     #[test]
     fn delete_token_observers_by_id_0x00519230_deletes_every_observer() {
         let mut observers = Observers::default();
@@ -1536,8 +1556,8 @@ mod observer_tests {
     }
 
     /// `GuiMovie::DeleteTokenObserversByID` 0x00519230: the map is left as a new one is (size 0 at 0x005192A9, its head
-    /// linked to itself at 0x005192A3 to 0x005192B6), so an id held before is added again as a new observer, with the new
-    /// path and nothing told yet.
+    /// linked to itself at 0x005192A3 to 0x005192B6), so an id held before is added again as a new observer, with the
+    /// new path and nothing told yet.
     #[test]
     fn delete_token_observers_by_id_0x00519230_leaves_a_map_that_takes_the_ids_again() {
         let mut observers = Observers::default();
@@ -1551,8 +1571,8 @@ mod observer_tests {
         assert!(observers.list[0].token.is_unread());
     }
 
-    /// `GuiMovie::DeleteTokenObserversByID` 0x00519230: a map holding nothing is left holding nothing (the loop ends at once,
-    /// 0x0051925A), and takes an observer after as before.
+    /// `GuiMovie::DeleteTokenObserversByID` 0x00519230: a map holding nothing is left holding nothing (the loop ends at
+    /// once, 0x0051925A), and takes an observer after as before.
     #[test]
     fn delete_token_observers_by_id_0x00519230_leaves_an_empty_map_empty() {
         let mut observers = Observers::default();
@@ -1564,8 +1584,8 @@ mod observer_tests {
         assert_eq!(observers.list.len(), 1);
     }
 
-    /// `GuiMovie::DeleteTokenObserversByID` 0x00519230: only the id map is its own; the count `AddTokenObserver` gives its
-    /// ids from is not in it, so the next such observer takes the next id down, not 0x7FFFFFFE again.
+    /// `GuiMovie::DeleteTokenObserversByID` 0x00519230: only the id map is its own; the count `AddTokenObserver` gives
+    /// its ids from is not in it, so the next such observer takes the next id down, not 0x7FFFFFFE again.
     #[test]
     fn delete_token_observers_by_id_0x00519230_leaves_the_count_of_add_token_observer_ids() {
         let mut observers = Observers::default();
@@ -1579,8 +1599,8 @@ mod observer_tests {
     }
 
     /// `GuiMovie::DeleteTokenObserversByID` 0x00519230, then `ProcessRemoveTokenObserverBatch` 0x0051AC10 and
-    /// `ProcessAddTokenObserverBatch` 0x0051A8B0: a removal of an id deleted finds nothing, and a batch's triple under that id
-    /// adds it anew.
+    /// `ProcessAddTokenObserverBatch` 0x0051A8B0: a removal of an id deleted finds nothing, and a batch's triple under
+    /// that id adds it anew.
     #[test]
     fn delete_token_observers_by_id_0x00519230_then_the_batches_find_no_id_held() {
         let mut observers = Observers::default();
@@ -1596,9 +1616,9 @@ mod observer_tests {
         assert!(observers.list[0].token.is_unread());
     }
 
-    /// `GuiMovie::Reset` 0x0051A2F0: the label map is emptied (0x0051A35C, 0x0051A376), so a label held before is found no
-    /// more: `AddTokenObserver` under it makes a new observer with the new path (a label held would keep its first path
-    /// and id), and a batch observer's "_cb" label is gone too.
+    /// `GuiMovie::Reset` 0x0051A2F0: the label map is emptied (0x0051A35C, 0x0051A376), so a label held before is found
+    /// no more: `AddTokenObserver` under it makes a new observer with the new path (a label held would keep its first
+    /// path and id), and a batch observer's "_cb" label is gone too.
     #[test]
     fn reset_0x0051a2f0_leaves_no_label_held() {
         let mut observers = Observers::default();
@@ -1639,7 +1659,8 @@ mod observer_tests {
     }
 
     /// `GuiMovie::Reset` 0x0051A2F0: the count `AddTokenObserver` gives its ids from (+0x98, 0x0051A414) is not written
-    /// (the writes are to +0x38, +0x5C and +0x60), so the next such observer takes the next id down, not 0x7FFFFFFE again.
+    /// (the writes are to +0x38, +0x5C and +0x60), so the next such observer takes the next id down, not 0x7FFFFFFE
+    /// again.
     #[test]
     fn reset_0x0051a2f0_leaves_the_count_of_add_token_observer_ids() {
         let mut observers = Observers::default();
@@ -1651,8 +1672,8 @@ mod observer_tests {
         assert_eq!(observers.legacy(Some("c".into()), "E.F"), 0x7FFF_FFFC);
     }
 
-    /// `GuiMovie::Reset` 0x0051A2F0: a movie holding no observers is left holding none (the list clear at 0x0051A35C and
-    /// the delete loop of 0x0051A38C have nothing to do), twice over, and takes observers after as before.
+    /// `GuiMovie::Reset` 0x0051A2F0: a movie holding no observers is left holding none (the list clear at 0x0051A35C
+    /// and the delete loop of 0x0051A38C have nothing to do), twice over, and takes observers after as before.
     #[test]
     fn reset_0x0051a2f0_leaves_an_empty_movie_empty() {
         let mut observers = Observers::default();
@@ -1665,8 +1686,9 @@ mod observer_tests {
         assert_eq!(observers.list.len(), 2);
     }
 
-    /// `GuiMovie::Reset` 0x0051A2F0, then `ProcessRemoveTokenObserverBatch` 0x0051AC10 and `ProcessAddTokenObserverBatch`
-    /// 0x0051A8B0: a removal of an id reset away finds nothing, and a batch's triple under that id adds it anew.
+    /// `GuiMovie::Reset` 0x0051A2F0, then `ProcessRemoveTokenObserverBatch` 0x0051AC10 and
+    /// `ProcessAddTokenObserverBatch` 0x0051A8B0: a removal of an id reset away finds nothing, and a batch's triple
+    /// under that id adds it anew.
     #[test]
     fn reset_0x0051a2f0_then_the_batches_find_nothing_held() {
         let mut observers = Observers::default();
@@ -1682,8 +1704,8 @@ mod observer_tests {
         assert!(observers.list[0].token.is_unread());
     }
 
-    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer under the id is dropped from the id map (0x0051ABF3), so
-    /// an observer added later under that id is a new one, with the new path and nothing told yet.
+    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer under the id is dropped from the id map
+    /// (0x0051ABF3), so an observer added later under that id is a new one, with the new path and nothing told yet.
     #[test]
     fn remove_token_observer_by_id_0x0051abc0_drops_the_observer_and_frees_its_id() {
         let mut observers = Observers::default();
@@ -1697,8 +1719,8 @@ mod observer_tests {
         assert!(observers.list[0].token.is_unread());
     }
 
-    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer's label is erased too (the label map +0x3C, 0x0051ABE7):
-    /// `AddTokenObserver` with that label makes a new observer, with the next id and the new path.
+    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer's label is erased too (the label map +0x3C,
+    /// 0x0051ABE7): `AddTokenObserver` with that label makes a new observer, with the next id and the new path.
     #[test]
     fn remove_token_observer_by_id_0x0051abc0_frees_the_label() {
         let mut observers = Observers::default();
@@ -1710,7 +1732,8 @@ mod observer_tests {
         assert_eq!(observers.list[0].token.path(), "C.D");
     }
 
-    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: only the observer under the id goes; the others keep their places.
+    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: only the observer under the id goes; the others keep their
+    /// places.
     #[test]
     fn remove_token_observer_by_id_0x0051abc0_keeps_the_others() {
         let mut observers = Observers::default();
@@ -1735,8 +1758,8 @@ mod observer_tests {
     }
 
     /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0 erases the label `AddTokenObserverWithID` 0x0051A4A0 gave a batch
-    /// observer (its id and "_cb", 0x0051ABE7): `AddTokenObserver` with that label afterwards finds nothing held and makes
-    /// a new observer under its own id.
+    /// observer (its id and "_cb", 0x0051ABE7): `AddTokenObserver` with that label afterwards finds nothing held and
+    /// makes a new observer under its own id.
     #[test]
     fn remove_token_observer_by_id_0x0051abc0_frees_a_batch_observers_label() {
         let mut observers = Observers::default();
@@ -1794,8 +1817,8 @@ mod observer_tests {
         assert_eq!(observers.list.len(), 1);
     }
 
-    /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10 removes by id, the batch's own ids (`AddTokenObserverWithID`
-    /// 0x0051A4A0): an `AddTokenObserver` observer is removed by the id that call gave back.
+    /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10 removes by id, the batch's own ids
+    /// (`AddTokenObserverWithID` 0x0051A4A0): an `AddTokenObserver` observer is removed by the id that call gave back.
     #[test]
     fn process_remove_token_observer_batch_0x0051ac10_removes_a_labelled_observer_by_its_id() {
         let mut observers = Observers::default();
@@ -1806,8 +1829,8 @@ mod observer_tests {
         assert_eq!(ids, [5]);
     }
 
-    /// `GuiMovie::HasTokenObserver` 0x00519340: with no observers held (the map's size 0, 0x00519346) no label is held, so
-    /// `AddTokenObserver` makes a new observer.
+    /// `GuiMovie::HasTokenObserver` 0x00519340: with no observers held (the map's size 0, 0x00519346) no label is held,
+    /// so `AddTokenObserver` makes a new observer.
     #[test]
     fn has_token_observer_0x00519340_holds_no_label_when_empty() {
         let mut observers = Observers::default();
@@ -1815,8 +1838,8 @@ mod observer_tests {
         assert_eq!(observers.list.len(), 1);
     }
 
-    /// `GuiMovie::HasTokenObserver` 0x00519340: a label an observer was added under is held, so `AddTokenObserver` gives
-    /// that observer's id back and makes none.
+    /// `GuiMovie::HasTokenObserver` 0x00519340: a label an observer was added under is held, so `AddTokenObserver`
+    /// gives that observer's id back and makes none.
     #[test]
     fn has_token_observer_0x00519340_holds_a_label_added() {
         let mut observers = Observers::default();
@@ -1835,8 +1858,8 @@ mod observer_tests {
         assert_eq!(observers.list.len(), 2);
     }
 
-    /// `GuiMovie::HasTokenObserver` 0x00519340: the map's key is a wstring matched exactly, so a label differing only in
-    /// letter case is not held.
+    /// `GuiMovie::HasTokenObserver` 0x00519340: the map's key is a wstring matched exactly, so a label differing only
+    /// in letter case is not held.
     #[test]
     fn has_token_observer_0x00519340_matches_case_sensitively() {
         let mut observers = Observers::default();
@@ -1857,8 +1880,9 @@ mod observer_tests {
         assert_eq!(observers.list[0].token.path(), "A.B");
     }
 
-    /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: an id registered is held (find is not the map's end, 0x00519216), so
-    /// `AddTokenObserverWithID` 0x0051A4A0 updates that observer (its new path, its delay kept, told again) and adds none.
+    /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: an id registered is held (find is not the map's end, 0x00519216),
+    /// so `AddTokenObserverWithID` 0x0051A4A0 updates that observer (its new path, its delay kept, told again) and adds
+    /// none.
     #[test]
     fn has_token_observer_with_id_0x005191e0_holds_an_id_added() {
         let mut observers = Observers::default();
@@ -1873,7 +1897,8 @@ mod observer_tests {
     }
 
     /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: an id never registered is not held (find is the map's end), so
-    /// `AddTokenObserverWithID` 0x0051A4A0 registers a new observer under it, with its path and delay, under "_cb" and the id.
+    /// `AddTokenObserverWithID` 0x0051A4A0 registers a new observer under it, with its path and delay, under "_cb" and
+    /// the id.
     #[test]
     fn has_token_observer_with_id_0x005191e0_holds_no_id_when_empty() {
         let mut observers = Observers::default();
@@ -1885,9 +1910,9 @@ mod observer_tests {
         assert_eq!(observers.list[0].label, Some(tokens::batch_label(5)));
     }
 
-    /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: an id whose observer was removed (`RemoveTokenObserverByID` 0x0051ABC0,
-    /// from `ProcessRemoveTokenObserverBatch` 0x0051AC10) is no longer held, so adding it again makes a new observer with the
-    /// new delay.
+    /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: an id whose observer was removed (`RemoveTokenObserverByID`
+    /// 0x0051ABC0, from `ProcessRemoveTokenObserverBatch` 0x0051AC10) is no longer held, so adding it again makes a new
+    /// observer with the new delay.
     #[test]
     fn has_token_observer_with_id_0x005191e0_holds_no_id_removed() {
         let mut observers = Observers::default();
@@ -1899,8 +1924,8 @@ mod observer_tests {
         assert_eq!(observers.list[0].token.delay(), 3.0);
     }
 
-    /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: the map's key is the id matched exactly (find 0x007F4F60), so another id
-    /// held does not make this one held: both observers stay, each with its own path.
+    /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: the map's key is the id matched exactly (find 0x007F4F60), so
+    /// another id held does not make this one held: both observers stay, each with its own path.
     #[test]
     fn has_token_observer_with_id_0x005191e0_holds_no_other_id() {
         let mut observers = Observers::default();
@@ -1910,8 +1935,8 @@ mod observer_tests {
         assert_eq!(held, [(5, "A.B"), (6, "C.D")]);
     }
 
-    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id not held gets a new observer of the path with the given delay
-    /// (0x0051A538), held under the id (0x0051A569) after the observers already there.
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id not held gets a new observer of the path with the given
+    /// delay (0x0051A538), held under the id (0x0051A569) after the observers already there.
     #[test]
     fn add_token_observer_with_id_0x0051a4a0_makes_a_new_observer_for_a_new_id() {
         let mut observers = Observers::default();
@@ -1936,9 +1961,9 @@ mod observer_tests {
         assert!(observers.list.is_empty());
     }
 
-    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: the label map's `operator[]` (0x0051A550) overwrites the entry, so an
-    /// `AddTokenObserver` observer under the same "_cb" label is no longer found by it: `HasTokenObserver` 0x00519340 and
-    /// `RemoveTokenObserver` 0x0051AB70 find the new one, and the old stays held under its own id.
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: the label map's `operator[]` (0x0051A550) overwrites the entry,
+    /// so an `AddTokenObserver` observer under the same "_cb" label is no longer found by it: `HasTokenObserver`
+    /// 0x00519340 and `RemoveTokenObserver` 0x0051AB70 find the new one, and the old stays held under its own id.
     #[test]
     fn add_token_observer_with_id_0x0051a4a0_takes_the_label_over() {
         let mut observers = Observers::default();
@@ -1953,8 +1978,8 @@ mod observer_tests {
     }
 
     /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0 alone writes the label map under "_cb" and the id (0x0051A550):
-    /// `AddTokenObserver` 0x0051A3C0 writes it under its own label only (0x0051A468), so a new observer of its, whatever
-    /// id the count gives it, leaves an observer held under "_cb" and that id's digits found by its label.
+    /// `AddTokenObserver` 0x0051A3C0 writes it under its own label only (0x0051A468), so a new observer of its,
+    /// whatever id the count gives it, leaves an observer held under "_cb" and that id's digits found by its label.
     #[test]
     fn add_token_observer_with_id_0x0051a4a0_is_the_only_one_to_take_a_cb_label() {
         let mut observers = Observers::default();
@@ -1965,8 +1990,8 @@ mod observer_tests {
         assert_eq!(observers.list.len(), 2);
     }
 
-    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: a new observer is refreshed at once (`Refresh` 0x005C7CE0, 0x0051A56B):
-    /// its first value is told without waiting out its delay.
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: a new observer is refreshed at once (`Refresh` 0x005C7CE0,
+    /// 0x0051A56B): its first value is told without waiting out its delay.
     #[test]
     fn add_token_observer_with_id_0x0051a4a0_tells_a_new_observer_at_once() {
         let mut observers = Observers::default();
@@ -1974,8 +1999,8 @@ mod observer_tests {
         assert!(observers.list[0].token.is_unread());
     }
 
-    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id held makes no observer; it takes the new path (0x0051A59D) and the
-    /// delay argument goes unused, so its delay and the time it has waited are kept.
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id held makes no observer; it takes the new path (0x0051A59D)
+    /// and the delay argument goes unused, so its delay and the time it has waited are kept.
     #[test]
     fn add_token_observer_with_id_0x0051a4a0_updates_a_held_ids_path_only() {
         let mut observers = Observers::default();
@@ -1988,8 +2013,8 @@ mod observer_tests {
         assert_eq!(o.label, Some(tokens::batch_label(5)));
     }
 
-    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id held is refreshed (0x0051A5A4), so its value is told again though it
-    /// has not changed, without waiting out its delay.
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id held is refreshed (0x0051A5A4), so its value is told again
+    /// though it has not changed, without waiting out its delay.
     #[test]
     fn add_token_observer_with_id_0x0051a4a0_tells_a_held_id_again() {
         let mut observers = Observers::default();
@@ -2004,8 +2029,8 @@ mod observer_tests {
         [Value::Number(id), Value::String(path.into()), Value::Number(delay)]
     }
 
-    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: a batch holding no whole triple (size 0, 1 or 2, 0x0051A934) adds
-    /// nothing and is not emptied (0x0051A936 jumps past the clear at 0x0051AB33).
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: a batch holding no whole triple (size 0, 1 or 2,
+    /// 0x0051A934) adds nothing and is not emptied (0x0051A936 jumps past the clear at 0x0051AB33).
     #[test]
     fn process_add_token_observer_batch_0x0051a8b0_leaves_a_batch_with_no_whole_triple() {
         let mut observers = Observers::default();
@@ -2027,8 +2052,8 @@ mod observer_tests {
         assert_eq!(held, [(7, "A.B"), (5, "C.D")]);
     }
 
-    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: a triple whose path is not a string (type 4, 0x0051AA65) is passed
-    /// over, and the triples after it are still read.
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: a triple whose path is not a string (type 4, 0x0051AA65) is
+    /// passed over, and the triples after it are still read.
     #[test]
     fn process_add_token_observer_batch_0x0051a8b0_passes_over_a_triple_without_a_string_path() {
         let mut observers = Observers::default();
@@ -2051,8 +2076,8 @@ mod observer_tests {
         assert_eq!(observers.list[0].id, 5);
     }
 
-    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: the triple's third value is the observer's delay, as a float
-    /// (0x0051AAD3).
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: the triple's third value is the observer's delay, as a
+    /// float (0x0051AAD3).
     #[test]
     fn process_add_token_observer_batch_0x0051a8b0_gives_the_delay_as_a_float() {
         let mut observers = Observers::default();
@@ -2060,8 +2085,8 @@ mod observer_tests {
         assert_eq!(observers.list[0].token.delay(), 0.1_f32);
     }
 
-    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: only whole triples are read (the size divided by 3, 0x0051A90F to
-    /// 0x0051A91C): the values left over after the last are not.
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: only whole triples are read (the size divided by 3,
+    /// 0x0051A90F to 0x0051A91C): the values left over after the last are not.
     #[test]
     fn process_add_token_observer_batch_0x0051a8b0_reads_no_part_triple() {
         let mut observers = Observers::default();
@@ -2071,8 +2096,8 @@ mod observer_tests {
         assert_eq!(observers.list.len(), 1);
     }
 
-    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: a batch with a whole triple is emptied after (0x0051AB33), even
-    /// when no triple had a string path.
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: a batch with a whole triple is emptied after (0x0051AB33),
+    /// even when no triple had a string path.
     #[test]
     fn process_add_token_observer_batch_0x0051a8b0_empties_a_batch_with_a_whole_triple() {
         let mut observers = Observers::default();
@@ -2081,8 +2106,9 @@ mod observer_tests {
         assert!(observers.list.is_empty());
     }
 
-    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0 hands a held id to `AddTokenObserverWithID` 0x0051A4A0, which
-    /// keeps its observer and delay and takes the new path (0x0051A59D): the batch's delay does not replace the held one.
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0 hands a held id to `AddTokenObserverWithID` 0x0051A4A0,
+    /// which keeps its observer and delay and takes the new path (0x0051A59D): the batch's delay does not replace the
+    /// held one.
     #[test]
     fn process_add_token_observer_batch_0x0051a8b0_updates_a_held_id() {
         let mut observers = Observers::default();
@@ -2157,9 +2183,9 @@ mod bitmap_tests {
         }
     }
 
-    /// A movie of `STAGE` whose picture (id 1, `PICTURE` pixels a side, white) is exported as "pic", drawn by a shape over the
-    /// whole stage (its fill's matrix stretches the picture's own pixels over it, clipped, not smoothed), with a clip (id 3)
-    /// exported as "clip".
+    /// A movie of `STAGE` whose picture (id 1, `PICTURE` pixels a side, white) is exported as "pic", drawn by a shape
+    /// over the whole stage (its fill's matrix stretches the picture's own pixels over it, clipped, not smoothed), with
+    /// a clip (id 3) exported as "clip".
     fn movie() -> Vec<u8> {
         let (w, h) = (i64::from(STAGE.0) * TWIPS, i64::from(STAGE.1) * TWIPS);
         let mut swf = Vec::new();
@@ -2347,8 +2373,8 @@ mod bitmap_tests {
         [data[at], data[at + 1], data[at + 2], data[at + 3]]
     }
 
-    /// `GuiMovie::BindRenderTargetImage` 0x0051A5D0: a movie with an image under the name is given the target, which its
-    /// shapes then draw in the picture's place.
+    /// `GuiMovie::BindRenderTargetImage` 0x0051A5D0: a movie with an image under the name is given the target, which
+    /// its shapes then draw in the picture's place.
     #[test]
     #[ignore = "needs a graphics device: a software one made beside the other tests crashed the test binary"]
     fn bind_render_target_image_0x0051a5d0_binds_an_image_under_the_name() {
@@ -2358,8 +2384,8 @@ mod bitmap_tests {
         assert_eq!(drawn(&device, &mut g, (STAGE.0 / 4, STAGE.1 / 2)), [0xFF, 0, 0, 0xFF]);
     }
 
-    /// `GuiMovie::BindRenderTargetImage` 0x0051A5D0: no resource under the name (the lookup at 0x0051A673 gives none, 0x0051A6A6)
-    /// gives the empty handle; the movie draws its own picture as before.
+    /// `GuiMovie::BindRenderTargetImage` 0x0051A5D0: no resource under the name (the lookup at 0x0051A673 gives none,
+    /// 0x0051A6A6) gives the empty handle; the movie draws its own picture as before.
     #[test]
     #[ignore = "needs a graphics device: a software one made beside the other tests crashed the test binary"]
     fn bind_render_target_image_0x0051a5d0_binds_nothing_without_the_name() {
@@ -2369,8 +2395,8 @@ mod bitmap_tests {
         assert_eq!(drawn(&device, &mut g, (STAGE.0 / 4, STAGE.1 / 2)), [0xFF; 4]);
     }
 
-    /// `GuiMovie::BindRenderTargetImage` 0x0051A5D0: a resource under the name that is not an image (its type's high byte not
-    /// 1, 0x0051A6BA) gives the empty handle.
+    /// `GuiMovie::BindRenderTargetImage` 0x0051A5D0: a resource under the name that is not an image (its type's high
+    /// byte not 1, 0x0051A6BA) gives the empty handle.
     #[test]
     #[ignore = "needs a graphics device: a software one made beside the other tests crashed the test binary"]
     fn bind_render_target_image_0x0051a5d0_binds_no_resource_but_an_image() {
@@ -2380,8 +2406,9 @@ mod bitmap_tests {
     }
 
     /// `GuiMovie::BindRenderTargetImage` 0x0051A5D0: the target is given the image at the picture's own size
-    /// (`GImageInfo::SetTexture` 0x0090D440 with the image info's width and height, 0x0051A838-0x0051A848), so a target of
-    /// another size is stretched over the picture: one twice as wide shows its right half over the picture's right half.
+    /// (`GImageInfo::SetTexture` 0x0090D440 with the image info's width and height, 0x0051A838-0x0051A848), so a target
+    /// of another size is stretched over the picture: one twice as wide shows its right half over the picture's right
+    /// half.
     #[test]
     #[ignore = "needs a graphics device: a software one made beside the other tests crashed the test binary"]
     fn bind_render_target_image_0x0051a5d0_stretches_the_target_over_the_picture() {
@@ -2398,8 +2425,8 @@ mod bitmap_tests {
 mod hit_tests {
     use super::*;
 
-    /// An empty movie whose own frame is `w` by `h` pixels: the header, the frame rectangle (16 bits a field), a ShowFrame and
-    /// the End.
+    /// An empty movie whose own frame is `w` by `h` pixels: the header, the frame rectangle (16 bits a field), a
+    /// ShowFrame and the End.
     fn empty_swf(w: u32, h: u32) -> Vec<u8> {
         const BITS: u32 = 16;
         const TWIPS: u32 = 20;
@@ -2438,9 +2465,10 @@ mod hit_tests {
         .unwrap()
     }
 
-    /// The hit test's point is the viewport's mapped through the view (`GFxMovieRoot::HitTest` 0x00950870), as a mouse event's
-    /// is: a 1024 by 768 movie in a 1920 by 1200 view is centred, so the viewport's (448, 216) is the stage's corner and the
-    /// tutorial box's arrow at (1891, 905) is the stage's (1443, 689) (#447: the raw point missed every movie's shapes).
+    /// The hit test's point is the viewport's mapped through the view (`GFxMovieRoot::HitTest` 0x00950870), as a mouse
+    /// event's is: a 1024 by 768 movie in a 1920 by 1200 view is centred, so the viewport's (448, 216) is the stage's
+    /// corner and the tutorial box's arrow at (1891, 905) is the stage's (1443, 689) (#447: the raw point missed every
+    /// movie's shapes).
     #[test]
     fn a_viewport_point_is_the_centred_stage_point() {
         let mut g = gui((1024, 768), (1920, 1200));
@@ -2467,9 +2495,9 @@ mod hit_tests {
         assert!(g.is_ready(), "the first advance runs the first frame");
     }
 
-    /// `GFxMovieRoot::SetVariable` 0x0095A3B0 sets a variable on a clip that resolves: `_root.Filename`, the engine's record
-    /// name every movie is given at its start, takes (a clip reads as null through the external interface, and every set on
-    /// a clip's variable was refused as unresolved); a path under no clip does not.
+    /// `GFxMovieRoot::SetVariable` 0x0095A3B0 sets a variable on a clip that resolves: `_root.Filename`, the engine's
+    /// record name every movie is given at its start, takes (a clip reads as null through the external interface, and
+    /// every set on a clip's variable was refused as unresolved); a path under no clip does not.
     #[test]
     fn set_variable_0x0095a3b0_takes_on_the_root_clip() {
         let mut g = gui((1024, 768), (1280, 1024));
@@ -2481,7 +2509,8 @@ mod hit_tests {
         assert!(!g.set_variable_took("_root.NoSuchClip._visible", Value::Bool(false)));
     }
 
-    /// Under 1024 by 768 the view's scale makes the stage 1024 by 768 (`view_scale`): the viewport's middle is the stage's.
+    /// Under 1024 by 768 the view's scale makes the stage 1024 by 768 (`view_scale`): the viewport's middle is the
+    /// stage's.
     #[test]
     fn a_small_view_scales_its_point() {
         let mut g = gui((1024, 768), (800, 600));
@@ -2511,8 +2540,8 @@ mod tests {
         assert_eq!(view_scale((1280, 1024)), 1.0);
     }
 
-    /// `ResizeView` 0x005111B0: under 1024 by 768 with width / height at most 4/3, the scale is 1024 / width (0x005112A5),
-    /// 4/3 itself included (the jump at 0x00511297 is taken on equal).
+    /// `ResizeView` 0x005111B0: under 1024 by 768 with width / height at most 4/3, the scale is 1024 / width
+    /// (0x005112A5), 4/3 itself included (the jump at 0x00511297 is taken on equal).
     #[test]
     fn resize_view_0x005111b0_scales_a_narrow_small_view_by_its_width() {
         assert!(close(view_scale((800, 600)), factor_of(1024.0 / 800.0)));
@@ -2532,7 +2561,8 @@ mod tests {
     }
 
     /// `ResizeView` 0x005111B0 works the scale from the view's rectangle, the pillarbox's when there is one: a 16:9
-    /// rectangle 1066 by 600 is wider than 4/3 and is worked from its height, where its 1200 by 600 window would be too.
+    /// rectangle 1066 by 600 is wider than 4/3 and is worked from its height, where its 1200 by 600 window would be
+    /// too.
     #[test]
     fn resize_view_0x005111b0_works_a_pillarboxed_view_from_its_own_size() {
         assert!(close(view_scale((1066, 600)), factor_of(768.0 / 600.0)));

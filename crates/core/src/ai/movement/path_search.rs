@@ -1,6 +1,6 @@
-//! The pathfinder's pieces that need no grid: who moves ([`Mover`]), the open list both A*s share ([`EngineHeap`]), the fine
-//! search's stored costs and the corner tests (DAOLib dev/PATHFINDING.md). The walk grid itself, its searches and its
-//! smoothing are the app's movement/walkgrid.rs, over the layout DAOLib reads.
+//! The pathfinder's pieces that need no grid: who moves ([`Mover`]), the open list both A*s share ([`EngineHeap`]), the
+//! fine search's stored costs and the corner tests (DAOLib dev/PATHFINDING.md). The walk grid itself, its searches and
+//! its smoothing are the app's movement/walkgrid.rs, over the layout DAOLib reads.
 
 /// A mover as the pathfinder sees it: its personal space (apr_base's PerSpace, the exe's vslot 0x9C; IsFree
 /// reads `size * 0.5` as the radius), and its class byte (`creature+0xC90 != 0`, the ghost flag), which says whose
@@ -12,17 +12,18 @@ pub struct Mover {
     pub class: u8,
     /// The time limit of every A* call of the search (the second level's, the first level's, each fine leg's), in
     /// seconds: the search object's +0xD0, RequestPath's one argument to the step (0x0073EE4B; the limit's sum at
-    /// 0x0073EDEA, `crate::scripting::route::mover_of`). Each call restarts the stopwatch (+0xCC, the limiter's slot +4 at
-    /// the head of `AbstractSearch::Search` 0x00A53440 and of the fine search 0x00A555B0) and, after each neighbour, stops
-    /// when the limit is below the time elapsed (the limiter's slot +0x10): a coarse level then has no route (5), a fine
-    /// leg has failed (path +0x48 one more; two in a row give up). DAOLib dev/PATHFINDING.md section 11. None is no limit:
-    /// a walk no creature makes ([`Mover::default`]) and the tests.
+    /// 0x0073EDEA, `crate::scripting::route::mover_of`). Each call restarts the stopwatch (+0xCC, the limiter's slot +4
+    /// at the head of `AbstractSearch::Search` 0x00A53440 and of the fine search 0x00A555B0) and, after each neighbour,
+    /// stops when the limit is below the time elapsed (the limiter's slot +0x10): a coarse level then has no route (5),
+    /// a fine leg has failed (path +0x48 one more; two in a row give up). DAOLib dev/PATHFINDING.md section 11. None is
+    /// no limit: a walk no creature makes ([`Mover::default`]) and the tests.
     pub budget: Option<f32>,
 }
 
 impl Default for Mover {
-    /// Stand-in size, for a walk with no creature to give its own (`crate::scripting::route::mover_of` does): a click's path in a
-    /// level shown without scripts, the formation's spots and a safe place a script asks (their callbacks carry no creature).
+    /// Default size, for a walk with no creature to give its own (`crate::scripting::route::mover_of` does): a click's
+    /// path in a level shown without scripts, the formation's spots and a safe place a script asks (their callbacks
+    /// carry no creature).
     fn default() -> Self {
         Self {
             size: 0.5,
@@ -32,14 +33,16 @@ impl Default for Mover {
     }
 }
 
-/// What the melee-ring spot of a placeable depends on besides its patch ([`WalkGrid::melee_ring_spot`](crate::ai::pathfinding::grid::WalkGrid::melee_ring_spot)): the user's
-/// PersonalSpace, the placeable template's InteractRadius, and whether it is a door (`placeable_types.BaseType` 1).
+/// What the melee-ring spot of a placeable depends on besides its patch
+/// ([`WalkGrid::melee_ring_spot`](crate::ai::pathfinding::grid::WalkGrid::melee_ring_spot)): the user's PersonalSpace,
+/// the placeable template's InteractRadius, and whether it is a door (`placeable_types.BaseType` 1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UseRing {
     pub personal_space: f32,
     pub interact: f32,
     pub door: bool,
-    /// The door is an area transition (`CCPlaceable::HasLosMask` 0x0074D250, `crate::game::combat::attack::line_of_sight::has_los_mask`): its extra is 0.25.
+    /// The door is an area transition (`CCPlaceable::HasLosMask` 0x0074D250,
+    /// `crate::game::combat::attack::line_of_sight::has_los_mask`): its extra is 0.25.
     pub area_transition: bool,
     /// The spot's 5th argument (0x0074F240's `param_5`), set by ApproachMelee's second ask, after a walk to the first
     /// spot was barred (answer 6) by the placeable itself (0x007AA560 asks `(.., 1, 1)` instead of `(.., 1, 0)`): the
@@ -49,23 +52,25 @@ pub struct UseRing {
     /// can reach. Where the placeable has no patch the line spot is the only spot and is skipped: the safe location
     /// about the placeable follows.
     pub retry: bool,
-    /// The radius of the circle about the placeable `MeleeRingSpot` (0x0074F240) makes its one spot on where the patch gives
-    /// none (0x0074F2F9..0x0074F324): 4 times the user's PersonalSpace, or a body bag's ([`crate::world::doors::use_circle_radius`]).
+    /// The radius of the circle about the placeable `MeleeRingSpot` (0x0074F240) makes its one spot on where the patch
+    /// gives none (0x0074F2F9..0x0074F324): 4 times the user's PersonalSpace, or a body bag's
+    /// ([`crate::world::doors::use_circle_radius`]).
     pub circle: f32,
 }
 
 impl Mover {
     /// The wide flag (path +0x8D): set by MovementController::Step (0x00A62640, 0x00A626B2) when the parameter at +4,
-    /// which is the stamp's radius 0.6 x PersonalSpace (0x00A62730), is over the grid's cell size (0x00A46980), and never
-    /// cleared in a path's life; DAOLib's dev/PATHFINDING.md section 12. So a mover is wide when `0.6 * size > cell`,
-    /// PersonalSpace over 0.83 on a 0.5 m grid: bears and drakes, not humans, wolves or Mabari. (The straight walk's own
-    /// `wide` is the full PersonalSpace over the cell, World +0xC8: [`WalkGrid::direct`](crate::ai::pathfinding::grid::WalkGrid::direct).)
+    /// which is the stamp's radius 0.6 x PersonalSpace (0x00A62730), is over the grid's cell size (0x00A46980), and
+    /// never cleared in a path's life; DAOLib's dev/PATHFINDING.md section 12. So a mover is wide when `0.6 * size >
+    /// cell`, PersonalSpace over 0.83 on a 0.5 m grid: bears and drakes, not humans, wolves or Mabari. (The straight
+    /// walk's own `wide` is the full PersonalSpace over the cell, World +0xC8:
+    /// [`WalkGrid::direct`](crate::ai::pathfinding::grid::WalkGrid::direct).)
     pub fn is_wide(self, cell: f32) -> bool {
         RADIUS_FACTOR * self.size > cell
     }
 
-    /// The controller's +4 (0x00A62730): the stamp's radius, max(0.6 x PersonalSpace, 0.1), as the creature stamps take it
-    /// (`stamps::CreatureStamp::radius`, 0x006A2A40).
+    /// The controller's +4 (0x00A62730): the stamp's radius, max(0.6 x PersonalSpace, 0.1), as the creature stamps take
+    /// it (`stamps::CreatureStamp::radius`, 0x006A2A40).
     pub fn stamp_radius(self) -> f32 {
         (RADIUS_FACTOR * self.size).max(MIN_RADIUS)
     }
@@ -149,11 +154,12 @@ impl EngineHeap {
         }
     }
 
-    /// `Pathfinding::AStarSearch::IsWorse` (0x00A52350), on the x87 stack, so in double against the double at 0x00AE7118
-    /// ([`HEAP_TOLERANCE`]): x is worse where its f is above y's f + tolerance (`TEST AH, 0x41` at 0x00A52368); else not
-    /// where its f is at or below y's f - tolerance (0x00A52383) or at or above y's f + tolerance (0x00A52390), both bounds
-    /// strict; else where its g is below y's g - tolerance (0x00A523A1). Each `JP` is taken on an unordered compare too, so
-    /// an f that is not a number is never worse, and a g that is not a number decides not worse.
+    /// `Pathfinding::AStarSearch::IsWorse` (0x00A52350), on the x87 stack, so in double against the double at
+    /// 0x00AE7118 ([`HEAP_TOLERANCE`]): x is worse where its f is above y's f + tolerance (`TEST AH, 0x41` at
+    /// 0x00A52368); else not where its f is at or below y's f - tolerance (0x00A52383) or at or above y's f + tolerance
+    /// (0x00A52390), both bounds strict; else where its g is below y's g - tolerance (0x00A523A1). Each `JP` is taken
+    /// on an unordered compare too, so an f that is not a number is never worse, and a g that is not a number decides
+    /// not worse.
     pub fn worse(x: &HeapItem, y: &HeapItem) -> bool {
         let (xf, yf, xg, yg) = (f64::from(x.f), f64::from(y.f), f64::from(x.g), f64::from(y.g));
         if xf > yf + HEAP_TOLERANCE {
@@ -215,22 +221,24 @@ impl EngineHeap {
 
     /// Replaces an open key's entry by a better one and sifts it up from its place, as the fine search's
     /// `Pathfinding::FineSearch::SiftUpNode` (0x00A55280) does: it scans the list for the node's place (0x00A552BB) and
-    /// sifts up from it (`HeapSiftUp` 0x00A54B80, 0x00A552C8). The place is read from `at` instead of scanned for: a key
-    /// is in the list at most once, so the scan's first match is the only one. The key must be open: the exe's scan runs
-    /// off the end without a sift for a node not in the list (0x00A55295, 0x00A552A1), a case not ported, since the
-    /// one caller (`RelaxOpenNode` 0x00A55480) is reached from the search (0x00A55788) only for a node whose state is open.
+    /// sifts up from it (`HeapSiftUp` 0x00A54B80, 0x00A552C8). The place is read from `at` instead of scanned for: a
+    /// key is in the list at most once, so the scan's first match is the only one. The key must be open: the exe's scan
+    /// runs off the end without a sift for a node not in the list (0x00A55295, 0x00A552A1), a case not ported, since
+    /// the one caller (`RelaxOpenNode` 0x00A55480) is reached from the search (0x00A55788) only for a node whose state
+    /// is open.
     pub fn relax(&mut self, item: HeapItem) {
         let i = self.at[item.key] as usize;
         self.items[i] = item;
         self.sift_up(i);
     }
 
-    /// `Pathfinding::AbstractSearch::RelaxOpenNode` (0x00A533C0), the generic levels' relaxation of an open key: only where the
-    /// new g (the parent's g plus the step's cost, rounded to a float, 0x00A533F4) is strictly below the key's g (`FCOM`, `JP`
-    /// at 0x00A53408, so a g that is not a number relaxes nothing) is the entry changed. Its f is lowered by the g saved,
-    /// f - (g - new g) rounded to the float once (0x00A5340A-0x00A53414), not recomputed from the estimate; its g becomes the
-    /// new one (0x00A53416) and it is sifted up from its place (`AStarSearch::HeapUpdate` 0x00A53290). Answers whether it was
-    /// relaxed, for the caller to note the new parent (0x00A5341C) and g. The key must be open.
+    /// `Pathfinding::AbstractSearch::RelaxOpenNode` (0x00A533C0), the generic levels' relaxation of an open key: only
+    /// where the new g (the parent's g plus the step's cost, rounded to a float, 0x00A533F4) is strictly below the
+    /// key's g (`FCOM`, `JP` at 0x00A53408, so a g that is not a number relaxes nothing) is the entry changed. Its f is
+    /// lowered by the g saved, f - (g - new g) rounded to the float once (0x00A5340A-0x00A53414), not recomputed from
+    /// the estimate; its g becomes the new one (0x00A53416) and it is sifted up from its place
+    /// (`AStarSearch::HeapUpdate` 0x00A53290). Answers whether it was relaxed, for the caller to note the new parent
+    /// (0x00A5341C) and g. The key must be open.
     pub fn relax_open_node(&mut self, key: usize, g: f32) -> bool {
         let old = self.items[self.at[key] as usize];
         if g.partial_cmp(&old.g) != Some(std::cmp::Ordering::Less) {
@@ -260,17 +268,17 @@ pub const RADIUS_FACTOR: f32 = 0.6;
 /// The least stamp radius, in metres (the double at 0x00AE7D70).
 pub const MIN_RADIUS: f32 = 0.1;
 
-/// The extra metres `MovementPath::SetRadius` (0x00A62730) asks the record size for, past the stamp radius: the ring's widest
-/// band (`GetStampRecordSize` is called with radius + 1.0).
+/// The extra metres `MovementPath::SetRadius` (0x00A62730) asks the record size for, past the stamp radius: the ring's
+/// widest band (`GetStampRecordSize` is called with radius + 1.0).
 pub const RECORD_MARGIN: f32 = 1.0;
 
 /// The bits of a record byte: one per visited cell (`GetStampRecordSize` 0x00A468F0 multiplies by 0.125).
 const CELLS_PER_BYTE: f32 = 8.0;
 
-/// `Pathfinding::World::GetStampRecordSize` (0x00A468F0): the bytes of a stamp record for a radius, one bit for each cell of
-/// the square of side ceil(2r / cell) on the area's walk grid. `grid` is the one `AreaGridMap::Find` (0x00A486A0, CALL at
-/// 0x00A468F7) gives for the area: none, or one of no columns (+0x20) or no rows (+0x24), answers -1 (0x00A468FE to
-/// 0x00A46910, 0x00A46979). The side's square is the integer `IMUL` (0x00A46945), wrapping.
+/// `Pathfinding::World::GetStampRecordSize` (0x00A468F0): the bytes of a stamp record for a radius, one bit for each
+/// cell of the square of side ceil(2r / cell) on the area's walk grid. `grid` is the one `AreaGridMap::Find`
+/// (0x00A486A0, CALL at 0x00A468F7) gives for the area: none, or one of no columns (+0x20) or no rows (+0x24), answers
+/// -1 (0x00A468FE to 0x00A46910, 0x00A46979). The side's square is the integer `IMUL` (0x00A46945), wrapping.
 pub fn get_stamp_record_size(grid: Option<&crate::ai::pathfinding::grid::WalkGrid>, radius: f32) -> i32 {
     let Some(grid) = grid.filter(|g| g.columns > 0 && g.rows > 0) else {
         return -1;
@@ -284,8 +292,8 @@ pub fn get_stamp_record_size(grid: Option<&crate::ai::pathfinding::grid::WalkGri
 pub const DEFAULT_CELL_SIZE: f32 = 0.5;
 
 /// `Pathfinding::World::GetCellSize` (0x00A46980): the cell size (+0x30) of the area's walk grid. `grid` is the one
-/// `AreaGridMap::Find` (0x00A486A0, CALL at 0x00A46987) gives for the area: none, or one of no columns (+0x20) or no rows
-/// (+0x24), answers [`DEFAULT_CELL_SIZE`] (0x00A4698E to 0x00A469A0, 0x00A469A8).
+/// `AreaGridMap::Find` (0x00A486A0, CALL at 0x00A46987) gives for the area: none, or one of no columns (+0x20) or no
+/// rows (+0x24), answers [`DEFAULT_CELL_SIZE`] (0x00A4698E to 0x00A469A0, 0x00A469A8).
 pub fn get_cell_size(grid: Option<&crate::ai::pathfinding::grid::WalkGrid>) -> f32 {
     grid.filter(|g| g.columns > 0 && g.rows > 0)
         .map_or(DEFAULT_CELL_SIZE, |g| g.cell)

@@ -25,8 +25,8 @@ table! { synccreatureanimations = 124 {
     exit_sync: Int "ExitSync" 0xA717B7E2, absent 0;
 } }
 
-/// The row's clip columns as `CSSubActionHandler::GetInteractionAnimation` 0x007A4BC0 reads them for an interaction with
-/// a creature.
+/// The row's clip columns as `CSSubActionHandler::GetInteractionAnimation` 0x007A4BC0 reads them for an interaction
+/// with a creature.
 pub const INTERACTION: Interaction = Interaction {
     table: ID,
     enter,

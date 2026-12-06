@@ -2,16 +2,17 @@
 //! loading mode's kinds, phases, failure and acceptance, character creation's pause, the party picker's opening and
 //! closing, the fly camera's clip planes, the screen set under the GUI mode. Read from the GOG exe for the exe ledger
 //! (GameModes, #169): `GameModeLoading` 0x006C51E0 to 0x006C9680, `GameModeCharGen` 0x00719540/0x00719690,
-//! `GameModePartyPicker::Update` 0x0076C720, `GameModeFlyCam` 0x0076D4A0/0x0076D560, `GameModeGUI::SetScreen` 0x007183C0.
+//! `GameModePartyPicker::Update` 0x0076C720, `GameModeFlyCam` 0x0076D4A0/0x0076D560, `GameModeGUI::SetScreen`
+//! 0x007183C0.
 //!
-//! The input groups each mode's enter and leave activate are the app's (`input/contexts.rs`); what the host does at each
-//! step (the load's work, the screens) stays the host's. These are the rules it follows.
+//! The input groups each mode's enter and leave activate are the app's (`input/contexts.rs`); what the host does at
+//! each step (the load's work, the screens) stays the host's. These are the rules it follows.
 
 use super::game_mode::GameMode;
 use crate::math::Vec3;
 
-/// The loading mode's kind (`GameModeLoadingData` +0, `GameModeLoading::GetLoadKind` 0x006C58D0), which is also its state:
-/// `Update` (0x006C9680) runs the routine of the kind, then `GameMode::Update`.
+/// The loading mode's kind (`GameModeLoadingData` +0, `GameModeLoading::GetLoadKind` 0x006C58D0), which is also its
+/// state: `Update` (0x006C9680) runs the routine of the kind, then `GameMode::Update`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum LoadKind {
@@ -32,9 +33,9 @@ pub enum LoadKind {
 }
 
 impl LoadKind {
-    /// A kind from the exe's number; 0 and the numbers no `Update` case takes (1 is the kind `UpdateAreaTransition` sets when
-    /// `ReadArrivalPoint` set none, [`LOAD_KIND_NO_ARRIVAL`]: the switch of `GameModeLoading::Update` 0x006C9680 has cases 2 to 8 only, so no routine runs for it)
-    /// are none.
+    /// A kind from the exe's number; 0 and the numbers no `Update` case takes (1 is the kind `UpdateAreaTransition`
+    /// sets when `ReadArrivalPoint` set none, [`LOAD_KIND_NO_ARRIVAL`]: the switch of `GameModeLoading::Update`
+    /// 0x006C9680 has cases 2 to 8 only, so no routine runs for it) are none.
     pub fn from_i32(n: i32) -> Option<Self> {
         Some(match n {
             2 => Self::GameLoad,
@@ -48,8 +49,8 @@ impl LoadKind {
         })
     }
 
-    /// Whether `SetLoadKind` (0x006C63F0) calls `UseWorldMapAsScreen` (0x006C6060) for the kind: 4 (CALL 0x006C647A), 5 (0x006C64AC)
-    /// and 7 (0x006C64CF) do, no other kind.
+    /// Whether `SetLoadKind` (0x006C63F0) calls `UseWorldMapAsScreen` (0x006C6060) for the kind: 4 (CALL 0x006C647A), 5
+    /// (0x006C64AC) and 7 (0x006C64CF) do, no other kind.
     pub fn uses_world_map_as_screen(kind: i32) -> bool {
         matches!(
             Self::from_i32(kind),
@@ -57,23 +58,23 @@ impl LoadKind {
         )
     }
 
-    /// Whether `SetLoadKind` (0x006C63F0) ends the load for the kind: 0 (no kind, what `FailLoad` 0x006C5A60 sets) and 1 (the
-    /// arrival point read) take the case at 0x006C64E5, which clears the state's active byte (`MOV byte ptr [EAX + 0x4], 0`
-    /// at 0x006C64EB), so `IsFinished` (0x006C51E0) answers true. Every other kind's case leaves the byte or begins the
-    /// state; a kind above 8 takes no case (the `JA` at 0x006C6405).
+    /// Whether `SetLoadKind` (0x006C63F0) ends the load for the kind: 0 (no kind, what `FailLoad` 0x006C5A60 sets) and
+    /// 1 (the arrival point read) take the case at 0x006C64E5, which clears the state's active byte (`MOV byte ptr
+    /// [EAX + 0x4], 0` at 0x006C64EB), so `IsFinished` (0x006C51E0) answers true. Every other kind's case leaves the
+    /// byte or begins the state; a kind above 8 takes no case (the `JA` at 0x006C6405).
     pub fn ends_load(kind: i32) -> bool {
         matches!(kind, 0 | 1)
     }
 
-    /// Whether `SetLoadKind` (0x006C63F0) runs `GameModeLoading::BeginFade` (0x006C60F0) for the kind: 6 alone (the CALL at
-    /// 0x006C64C4). Its case calls neither `UseWorldMapAsScreen` nor `SetScreen`, so the load's screen stays as the kind
-    /// before it chose it.
+    /// Whether `SetLoadKind` (0x006C63F0) runs `GameModeLoading::BeginFade` (0x006C60F0) for the kind: 6 alone (the
+    /// CALL at 0x006C64C4). Its case calls neither `UseWorldMapAsScreen` nor `SetScreen`, so the load's screen stays as
+    /// the kind before it chose it.
     pub fn begins_fade(self) -> bool {
         self == Self::AreaLoadSteps
     }
 
-    /// The popup string a failed load of this kind shows when its code names none (`FailLoad` 0x006C5A60): a game load's or a
-    /// new game's, an area change's; none for a save and the rest.
+    /// The popup string a failed load of this kind shows when its code names none (`FailLoad` 0x006C5A60): a game
+    /// load's or a new game's, an area change's; none for a save and the rest.
     pub fn failure_string(self) -> u32 {
         match self {
             Self::GameLoad | Self::NewGame => 0x609F6,
@@ -83,13 +84,14 @@ impl LoadKind {
     }
 }
 
-/// The loading mode's small answers, from its data: `IsFinished` (0x006C51E0) is the state's active byte (+0xAC +4) clear;
-/// `IsInterruptible` (0x006C58C0) is +0xC4, set in `LoadPhase::NewSave` for a new game with no start cutscene and cleared in
-/// `LoadPhase::AreaList`. `ShouldUpdateLod` (0x006C58E0) is the mode's byte +0x14B, kept as
+/// The loading mode's small answers, from its data: `IsFinished` (0x006C51E0) is the state's active byte (+0xAC +4)
+/// clear; `IsInterruptible` (0x006C58C0) is +0xC4, set in `LoadPhase::NewSave` for a new game with no start cutscene
+/// and cleared in `LoadPhase::AreaList`. `ShouldUpdateLod` (0x006C58E0) is the mode's byte +0x14B, kept as
 /// `crate::interface::Interface::loading_lod` (`GameMode::should_update_lod`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LoadingFlags {
-    /// The load is under way (the state's byte set by `GameModeLoadingState::Begin` 0x006C50B0, which also clears its fields).
+    /// The load is under way (the state's byte set by `GameModeLoadingState::Begin` 0x006C50B0, which also clears its
+    /// fields).
     pub active: bool,
     pub interruptible: bool,
 }
@@ -100,14 +102,15 @@ impl LoadingFlags {
         !self.active
     }
 
-    /// `GameModeLoading::IsInterruptible` (0x006C58C0, vftable slot 12): the mode's interruptible byte (`MOV AL, [ECX+0x148]`).
+    /// `GameModeLoading::IsInterruptible` (0x006C58C0, vftable slot 12): the mode's interruptible byte (`MOV AL,
+    /// [ECX+0x148]`).
     pub fn is_interruptible(&self) -> bool {
         self.interruptible
     }
 }
 
-/// A load's failure (`GameModeLoading::FailLoad` 0x006C5A60): the module unloaded and the save deleted, the code kept as the
-/// state, the kind cleared, and the pregame mode (8) entered, with a message box when a string applies.
+/// A load's failure (`GameModeLoading::FailLoad` 0x006C5A60): the module unloaded and the save deleted, the code kept
+/// as the state, the kind cleared, and the pregame mode (8) entered, with a message box when a string applies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadFailure {
     /// The log's reason, when the code has one.
@@ -119,8 +122,9 @@ pub struct LoadFailure {
 impl LoadFailure {
     /// The message box `FailLoad` builds for the pregame mode's data (0x006C5B51 to 0x006C5BA4): its text the failure's
     /// string, no input field (`PopupData` +0x138 cleared at 0x006C5B8D), its one button labelled [`FAIL_POPUP_BUTTON`]
-    /// (the string at +0x28) and sending [`FAIL_POPUP_EVENT`] (the callback at +0xC8). None where no string applies (the
-    /// `JZ` at 0x006C5B4F): the data's box is then null. Like the unreadable save's box it has no popups.gda row and no owner.
+    /// (the string at +0x28) and sending [`FAIL_POPUP_EVENT`] (the callback at +0xC8). None where no string applies
+    /// (the `JZ` at 0x006C5B4F): the data's box is then null. Like the unreadable save's box it has no popups.gda row
+    /// and no owner.
     pub fn popup(&self) -> Option<super::Popup> {
         (self.string != 0).then(|| super::Popup {
             message: self.string as i32,
@@ -180,16 +184,16 @@ pub enum LoadRequest {
     Save { save_kind: i32 },
     /// Kind 4, 5 or 7: an area change, taken always.
     Area,
-    /// Kind 6, or a kind outside 2 to 8: the jump table's entry for 6 and the range test (JA at 0x006C6E09) both return false,
-    /// so the mode is not entered.
+    /// Kind 6, or a kind outside 2 to 8: the jump table's entry for 6 and the range test (JA at 0x006C6E09) both return
+    /// false, so the mode is not entered.
     Refused,
 }
 
 impl LoadRequest {
     /// The request of the loading kind `kind` (the request's word +4); `save_kind` is its +0xD4, read only for a save.
     pub fn for_kind(kind: i32, save_kind: i32) -> Self {
-        // The jump table 0x006C6EC0 (JMP at 0x006C6E0B) indexed by kind - 2: its entries for 2 and 8, 3, and 4, 5 and 7; the entry for
-        // 6, and a kind outside 2 to 8 (JA at 0x006C6E09), return false.
+        // The jump table 0x006C6EC0 (JMP at 0x006C6E0B) indexed by kind - 2: its entries for 2 and 8, 3, and 4, 5 and
+        // 7; the entry for 6, and a kind outside 2 to 8 (JA at 0x006C6E09), return false.
         match kind {
             GAME_LOAD | NEW_GAME => Self::Game,
             SAVE => Self::Save { save_kind },
@@ -235,8 +239,8 @@ pub fn accepts_load_request(
     }
 }
 
-/// The kind `UpdateAreaTransition` (0x006C7380) sets where `ReadArrivalPoint` (0x006C7080) set none (`PUSH 0x1` at 0x006C73AE,
-/// slot +0x38 at 0x006C73B2): a kind no `Update` case takes, which [`LoadKind::ends_load`].
+/// The kind `UpdateAreaTransition` (0x006C7380) sets where `ReadArrivalPoint` (0x006C7080) set none (`PUSH 0x1` at
+/// 0x006C73AE, slot +0x38 at 0x006C73B2): a kind no `Update` case takes, which [`LoadKind::ends_load`].
 pub const LOAD_KIND_NO_ARRIVAL: i32 = 1;
 
 /// Character creation's mode (`GameModeCharGen`): the level-up screen is the same mode with its data's flag (+0).
@@ -246,9 +250,10 @@ pub struct CharGenMode {
     pub level_up: bool,
     /// Whether the game was paused as the mode was entered (+1): its leave unpauses only if it was not.
     pub was_paused: bool,
-    /// The mode's finished byte (+2, GameModeCharGen +0x86): `IsFinished` (0x00719250) answers it, `IsInterruptible` (0x00719260) its
-    /// negation. The constructor (0x00719222) and the enter (0x0071956A) clear it; `SetFinished` (0x00719290, [`Self::finish`])
-    /// sets it, reached from the full screen's finish (`FinishFullScreenGUIForMode` 0x0060B200's JMP at 0x0060B241).
+    /// The mode's finished byte (+2, GameModeCharGen +0x86): `IsFinished` (0x00719250) answers it, `IsInterruptible`
+    /// (0x00719260) its negation. The constructor (0x00719222) and the enter (0x0071956A) clear it; `SetFinished`
+    /// (0x00719290, [`Self::finish`]) sets it, reached from the full screen's finish (`FinishFullScreenGUIForMode`
+    /// 0x0060B200's JMP at 0x0060B241).
     pub finished: bool,
 }
 
@@ -259,26 +264,27 @@ pub struct CharGenEnter {
     pub screen: i32,
     /// The input group's name the enter activates.
     pub input_group: &'static str,
-    /// The animation manager unpaused (`AnimationManager` slot 0x14, `SetPaused(0)` 0x00810300; 0x0071966D): creation's alone, the
-    /// level-up's screen (0x2E, 0x00719657) jumps past it. Paragon's pause is Bevy's virtual time (ledger: `replaced`), so the
-    /// host that runs creation over a paused game keeps its animations running on this.
+    /// The animation manager unpaused (`AnimationManager` slot 0x14, `SetPaused(0)` 0x00810300; 0x0071966D): creation's
+    /// alone, the level-up's screen (0x2E, 0x00719657) jumps past it. Paragon's pause is Bevy's virtual time (ledger:
+    /// `replaced`), so the host that runs creation over a paused game keeps its animations running on this.
     pub unpause_animations: bool,
 }
 
 impl CharGenMode {
-    /// The enter (0x00719540): the finished byte cleared before anything else (0x0071956A), the input group activated, whether
-    /// the game was paused remembered (0x00719602) before its own `SetPaused(1)` (0x00719610), the selected character the
-    /// controlled one (0x00719641), the one full-screen screen shown (`ShowOnlyFullScreen` 0x00611740, 0x00719652 or 0x0071965B),
-    /// for creation the animation manager unpaused (0x0071966D), the camera's collision off (0x00719675). The world's part is
-    /// the mode's enter in the switch ([`crate::game_modes::enter_leave`]), with `paused` the game's pause as the enter
-    /// finds it; the host's is [`game_mode_char_gen_entered`].
+    /// The enter (0x00719540): the finished byte cleared before anything else (0x0071956A), the input group activated,
+    /// whether the game was paused remembered (0x00719602) before its own `SetPaused(1)` (0x00719610), the selected
+    /// character the controlled one (0x00719641), the one full-screen screen shown (`ShowOnlyFullScreen` 0x00611740,
+    /// 0x00719652 or 0x0071965B), for creation the animation manager unpaused (0x0071966D), the camera's collision off
+    /// (0x00719675). The world's part is the mode's enter in the switch ([`crate::game_modes::enter_leave`]), with
+    /// `paused` the game's pause as the enter finds it; the host's is [`game_mode_char_gen_entered`].
     pub fn enter(&mut self, paused: bool) -> CharGenEnter {
         self.was_paused = paused;
         self.finished = false;
         self.entered()
     }
 
-    /// What the enter asks of the host, by the level-up byte (+0x84): the screen, the input group, the animations' unpause.
+    /// What the enter asks of the host, by the level-up byte (+0x84): the screen, the input group, the animations'
+    /// unpause.
     pub fn entered(&self) -> CharGenEnter {
         CharGenEnter {
             screen: if self.level_up { 0x2E } else { 1 },
@@ -291,20 +297,21 @@ impl CharGenMode {
         }
     }
 
-    /// `IsInterruptible` (0x00719260, slot 12): `CMP byte [ECX+0x86], AL` / `SETZ AL` at 0x00719262, true until the mode is finished.
+    /// `IsInterruptible` (0x00719260, slot 12): `CMP byte [ECX+0x86], AL` / `SETZ AL` at 0x00719262, true until the
+    /// mode is finished.
     pub fn is_interruptible(&self) -> bool {
         !self.finished
     }
 
-    /// `SetFinished` (0x00719290: `MOV byte ptr [ECX + 0x86], 1` / `RET`): the mode is over, `IsFinished` answers true and
-    /// `IsInterruptible` false.
+    /// `SetFinished` (0x00719290: `MOV byte ptr [ECX + 0x86], 1` / `RET`): the mode is over, `IsFinished` answers true
+    /// and `IsInterruptible` false.
     pub fn finish(&mut self) {
         self.finished = true;
     }
 
-    /// The leave (0x00719690): the screen 1 hidden and `GameMode::Leave`; the game unpaused when it is paused now and was not
-    /// as the mode was entered. Answers whether to unpause. The level-up's input group is not taken here (the leave names
-    /// `GameModeCharGen` only).
+    /// The leave (0x00719690): the screen 1 hidden and `GameMode::Leave`; the game unpaused when it is paused now and
+    /// was not as the mode was entered. Answers whether to unpause. The level-up's input group is not taken here (the
+    /// leave names `GameModeCharGen` only).
     pub fn leave(&self, paused_now: bool) -> bool {
         paused_now && !self.was_paused
     }
@@ -315,10 +322,10 @@ impl CharGenMode {
 /// one (`SetSelectedChar` 0x0060C830 at 0x00719641). The screen's show, the input group and the camera are the host's,
 /// from the answer.
 ///
-/// Not made: the JZ at 0x00719623 past the creature and the screen where the GUI system (the app's +0x158) is null, which
-/// lives as long as the app and which `StartCharGen` (0x0066B0E0), the mode's one way in, has itself just asked for scene
-/// 0x2E (0x0066B32B); the -1 at 0x00719634 for a null app, which 0x0071961B has just read through; and `GetParty`
-/// (0x00719625), whose answer `GetControlledCreatureId` writes over at 0x00719639 before anything reads it.
+/// Not made: the JZ at 0x00719623 past the creature and the screen where the GUI system (the app's +0x158) is null,
+/// which lives as long as the app and which `StartCharGen` (0x0066B0E0), the mode's one way in, has itself just asked
+/// for scene 0x2E (0x0066B32B); the -1 at 0x00719634 for a null app, which 0x0071961B has just read through; and
+/// `GetParty` (0x00719625), whose answer `GetControlledCreatureId` writes over at 0x00719639 before anything reads it.
 pub fn game_mode_char_gen_entered(world: &crate::world::World, tree: &mut super::tree::Tree) -> CharGenEnter {
     tree.set_selected_char(Some(crate::game::party::selection::controlled(world.party_state())));
     world.interface().chargen.entered()
@@ -342,8 +349,8 @@ pub struct PartyPickerPhase {
 pub enum PickerStep {
     /// Waiting for the cover.
     Wait,
-    /// Opened: the module gets PARTYPICKER_INIT (104), the entries are built, sorted, placed and posed, the stage camera set,
-    /// scene 0x1B shown and 0x22 hidden.
+    /// Opened: the module gets PARTYPICKER_INIT (104), the entries are built, sorted, placed and posed, the stage
+    /// camera set, scene 0x1B shown and 0x22 hidden.
     Open,
     /// Closed: scene 0x1B hidden; the mode is finished.
     Close,
@@ -363,22 +370,23 @@ impl PartyPickerPhase {
         }
     }
 
-    /// Whether the update runs the open picker (`GameModePartyPicker::Update` 0x0076C720: neither +0xA0, 0x0076C771, nor +0xA1,
-    /// 0x0076C8AE): only then is the entry under the cursor picked and its name and description written, the entries
-    /// updated (`PartyPickerEntry::Update` 0x00765880: the clones' look-at and effects), the camera's blends run (slot +0x58)
-    /// and the stage's area updated (`CCArea::Update` 0x0068AF30: the clones' animation). While the mode opens or closes the
-    /// update only waits: the stage stands as the last run left it, the entry under the cursor (+0x9C) and its texts too.
+    /// Whether the update runs the open picker (`GameModePartyPicker::Update` 0x0076C720: neither +0xA0, 0x0076C771,
+    /// nor +0xA1, 0x0076C8AE): only then is the entry under the cursor picked and its name and description written, the
+    /// entries updated (`PartyPickerEntry::Update` 0x00765880: the clones' look-at and effects), the camera's blends
+    /// run (slot +0x58) and the stage's area updated (`CCArea::Update` 0x0068AF30: the clones' animation). While the
+    /// mode opens or closes the update only waits: the stage stands as the last run left it, the entry under the cursor
+    /// (+0x9C) and its texts too.
     pub fn runs(&self) -> bool {
         !self.opening && !self.closing
     }
 
-    /// One frame: `cover_ready` is whether scene 0x22 is absent, or has bit 0 of its flags (+0xA0), or +0xC0 set. The wait
-    /// ends then, or after [`PICKER_COVER_WAIT`] seconds.
+    /// One frame: `cover_ready` is whether scene 0x22 is absent, or has bit 0 of its flags (+0xA0), or +0xC0 set. The
+    /// wait ends then, or after [`PICKER_COVER_WAIT`] seconds.
     ///
-    /// Left: the first two tests (0x0076C79B, 0x0076C7A4 and their twins 0x0076C8D4, 0x0076C8DD). Scene 0x22 is there in
-    /// both waits (the enter 0x0076CF40 and the exit 0x00765960 show it before either flag is set), and its +0xA0 is the `b`
-    /// its constructor is given, 4 for load_fade (paragon-gui's `scene_b`), bit 0 clear: the host hands the cover's byte
-    /// (+0xC0, `Tree::fade_complete`) alone.
+    /// Left: the first two tests (0x0076C79B, 0x0076C7A4 and their twins 0x0076C8D4, 0x0076C8DD). Scene 0x22 is there
+    /// in both waits (the enter 0x0076CF40 and the exit 0x00765960 show it before either flag is set), and its +0xA0 is
+    /// the `b` its constructor is given, 4 for load_fade (paragon-gui's `scene_b`), bit 0 clear: the host hands the
+    /// cover's byte (+0xC0, `Tree::fade_complete`) alone.
     pub fn update(&mut self, dt: f32, cover_ready: bool) -> PickerStep {
         if self.opening || self.closing {
             self.waited += dt;
@@ -396,9 +404,10 @@ impl PartyPickerPhase {
         PickerStep::Run
     }
 
-    /// The description of the entry under the cursor (`GameModePartyPicker::Update` 0x0076C720, 0x0076C9E1 to 0x0076CADB):
-    /// string 0x4F7B7's text (`label`, "Level"), a space (0x00AF0CA4), the creature's level (`CCCreature::GetLevel`
-    /// 0x00630460, `ECString::FromLong`), a space and its class's name (`CCCreatureStats` +0x7C).
+    /// The description of the entry under the cursor (`GameModePartyPicker::Update` 0x0076C720, 0x0076C9E1 to
+    /// 0x0076CADB): string 0x4F7B7's text (`label`, "Level"), a space (0x00AF0CA4), the creature's level
+    /// (`CCCreature::GetLevel` 0x00630460, `ECString::FromLong`), a space and its class's name (`CCCreatureStats`
+    /// +0x7C).
     pub fn mouse_over_description(label: &str, level: i32, class: &str) -> String {
         format!("{label} {level} {class}")
     }
@@ -427,9 +436,9 @@ impl PartyPickerPhase {
 /// 0x0076C9E2).
 pub const PICKER_LEVEL_LABEL: i32 = 0x4F7B7;
 
-/// The credits file's name (`GameModePregame::MakeCreditsFileName` 0x0064CD70): the name lowercased (`String::ToLowerAscii`
-/// 0x0064CE01, A to Z only) with its spaces removed (`ReplaceAll` 0x0064CE49), then `_`, the client options' language
-/// (+0x118; empty where there are no options) and `.cre`.
+/// The credits file's name (`GameModePregame::MakeCreditsFileName` 0x0064CD70): the name lowercased
+/// (`String::ToLowerAscii` 0x0064CE01, A to Z only) with its spaces removed (`ReplaceAll` 0x0064CE49), then `_`, the
+/// client options' language (+0x118; empty where there are no options) and `.cre`.
 pub fn credits_file_name(name: &str, language: &str) -> String {
     let name: String = name.to_ascii_lowercase().chars().filter(|&c| c != ' ').collect();
     format!("{name}_{language}.cre")
@@ -458,14 +467,14 @@ pub fn count_newlines(units: &[u16]) -> usize {
         .count()
 }
 
-/// The credits' first entry, the base game's (`RefreshCreditEntries` 0x0064D7A0 pushes `MakeCreditsFileName(L"dao")`, the
-/// literal `dao` at 0x00AEB428, pushed at 0x0064D868).
+/// The credits' first entry, the base game's (`RefreshCreditEntries` 0x0064D7A0 pushes `MakeCreditsFileName(L"dao")`,
+/// the literal `dao` at 0x00AEB428, pushed at 0x0064D868).
 pub const BASE_CREDITS_ENTRY: &str = "dao";
 
 /// The credits file `CClientExoApp::ReturnToStartMenu` (0x005DD310) gives the credits scene with bShowCredits: the base
 /// game's (`MakeCreditsFileName(L"dao")`, the literal at 0x00AEB428, CALL at 0x005DD426), replaced by the module's own
-/// (`module`, its name: `CCModule::ForScript_GetName` 0x0051B370 at 0x005DD452, `MakeCreditsFileName` at 0x005DD465) where
-/// there is a module (`GetModule` 0x005D4FC0, `JZ` at 0x005DD449) and the resource manager has that file
+/// (`module`, its name: `CCModule::ForScript_GetName` 0x0051B370 at 0x005DD452, `MakeCreditsFileName` at 0x005DD465)
+/// where there is a module (`GetModule` 0x005D4FC0, `JZ` at 0x005DD449) and the resource manager has that file
 /// (`ECResMan::ResMan::HasResource` 0x004C5E40 at 0x005DD48A, `JZ` at 0x005DD491; the copy at 0x005DD49C).
 pub fn return_to_start_menu_credits_name(
     module: Option<&str>,
@@ -478,23 +487,24 @@ pub fn return_to_start_menu_credits_name(
         .unwrap_or_else(|| credits_file_name(BASE_CREDITS_ENTRY, language))
 }
 
-/// One entry of the credits' list (`GameModePregame` +0x9C, the display names, and +0xB8, the file names, grown together).
+/// One entry of the credits' list (`GameModePregame` +0x9C, the display names, and +0xB8, the file names, grown
+/// together).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreditEntry {
     /// The name the start menu shows (the talk-table string 0x63788 for the base game, 0x0064D81F; an add-in's
     /// `AddInRecord::GetLocalizedText` 0x005EDEE0 at 0x0064D9D1).
     pub title: String,
-    /// The credits file (`MakeCreditsFileName`, 0x0064CD70), which the scene finds by name when it shows (`GUICredits::OnShow`
-    /// 0x0071FBC0 looks the +0xF8 name up as a resource).
+    /// The credits file (`MakeCreditsFileName`, 0x0064CD70), which the scene finds by name when it shows
+    /// (`GUICredits::OnShow` 0x0071FBC0 looks the +0xF8 name up as a resource).
     pub file_name: String,
 }
 
-/// `HandleMessage_RefreshCreditEntriesMessage` (0x0064D7A0): the list is cleared, the base game's entry pushed (`base_title`,
-/// the string 0x63788; the file of `dao`), then every add-in of the add-in manager's list in its order (`(name, title)`,
-/// the record's +0x1C and its localized text) that has a credits resource is pushed after it: its name lowercased
-/// (0x004C3970, A to Z only) makes the file name (0x0064D978), and `has_resource` is the resource manager's `HasResource`
-/// (0x004C5E40, 0x0064D99E). No test of the add-in being enabled or loaded is made: the loop reads every record
-/// (count at 0x0064D8EF to 0x0064D90E).
+/// `HandleMessage_RefreshCreditEntriesMessage` (0x0064D7A0): the list is cleared, the base game's entry pushed
+/// (`base_title`, the string 0x63788; the file of `dao`), then every add-in of the add-in manager's list in its order
+/// (`(name, title)`, the record's +0x1C and its localized text) that has a credits resource is pushed after it: its
+/// name lowercased (0x004C3970, A to Z only) makes the file name (0x0064D978), and `has_resource` is the resource
+/// manager's `HasResource` (0x004C5E40, 0x0064D99E). No test of the add-in being enabled or loaded is made: the loop
+/// reads every record (count at 0x0064D8EF to 0x0064D90E).
 pub fn handle_message_refresh_credit_entries_message(
     base_title: &str,
     add_ins: &[(&str, &str)],
@@ -517,24 +527,25 @@ pub fn handle_message_refresh_credit_entries_message(
     entries
 }
 
-/// `HandleMessage_ShowCreditsMessage` (0x0064D050): the entry `n` of the entries' list names the credits (its file name) and `+0x95` is set to
-/// `n != 0` (the entry's name copied into the scene at +0xF8 at 0x0064D0A2, the flag set at 0x0064D0C5);
-/// `n` at or past the list's size (compared unsigned, `JAE` at 0x0064D09F, so a negative `n` too) does nothing.
-/// Returns the entry's file name and the music object's chargen flag, none where the message does nothing.
+/// `HandleMessage_ShowCreditsMessage` (0x0064D050): the entry `n` of the entries' list names the credits (its file
+/// name) and `+0x95` is set to `n != 0` (the entry's name copied into the scene at +0xF8 at 0x0064D0A2, the flag set at
+/// 0x0064D0C5); `n` at or past the list's size (compared unsigned, `JAE` at 0x0064D09F, so a negative `n` too) does
+/// nothing. Returns the entry's file name and the music object's chargen flag, none where the message does nothing.
 pub fn handle_message_show_credits_message(entries: &[CreditEntry], n: i32) -> Option<(&str, bool)> {
     let entry = entries.get(usize::try_from(n).ok()?)?;
     Some((&entry.file_name, n != 0))
 }
 
-/// The fly camera's near and far clip planes on entering (`GameModeFlyCam::Enter` 0x0076D4A0) and on leaving (0x0076D560): the
-/// camera is set near 0.01 and far 4000, then near 0.25 and far 4000.
+/// The fly camera's near and far clip planes on entering (`GameModeFlyCam::Enter` 0x0076D4A0) and on leaving
+/// (0x0076D560): the camera is set near 0.01 and far 4000, then near 0.25 and far 4000.
 pub const fn fly_cam_clip(entering: bool) -> (f32, f32) {
     if entering { (0.01, 4000.0) } else { (0.25, 4000.0) }
 }
 
 /// The clip planes the scene camera is given by the switch from `previous` to `mode`: the fly camera's on entering it
-/// (`GameModeFlyCam::Enter` 0x0076D4A0) and, on leaving it, 0.25 and 4000 (`GameModeFlyCam::Leave` 0x0076D560: the CALL through the
-/// camera's vtable slot 0x18 at 0x0076D5F6), which is not the area camera's own near of 0.15; none for any other switch.
+/// (`GameModeFlyCam::Enter` 0x0076D4A0) and, on leaving it, 0.25 and 4000 (`GameModeFlyCam::Leave` 0x0076D560: the CALL
+/// through the camera's vtable slot 0x18 at 0x0076D5F6), which is not the area camera's own near of 0.15; none for any
+/// other switch.
 pub fn fly_cam_clip_change(previous: Option<GameMode>, mode: GameMode) -> Option<(f32, f32)> {
     match (previous == Some(GameMode::FlyCam), mode == GameMode::FlyCam) {
         (false, true) => Some(fly_cam_clip(true)),
@@ -543,16 +554,16 @@ pub fn fly_cam_clip_change(previous: Option<GameMode>, mode: GameMode) -> Option
     }
 }
 
-/// The distance in the plane from a position to the camera rig's focus point (`GameModes::DistanceToFocus2D` 0x007C4A10): 0
-/// where there is no controller or rig. `focus` is the rig's focus (its vtable +0x30), none for no rig.
+/// The distance in the plane from a position to the camera rig's focus point (`GameModes::DistanceToFocus2D`
+/// 0x007C4A10): 0 where there is no controller or rig. `focus` is the rig's focus (its vtable +0x30), none for no rig.
 pub fn distance_to_focus_2d(position: Vec3, focus: Option<Vec3>) -> f32 {
     focus.map_or(0.0, |f| crate::game::combat::perception::distance_2d(position, f)) // CALL 0x0067A000 at 0x007C4A4C
 }
 
-/// Whether leaving the mode asks the explore camera to reset (`GameModeController::RequestCameraReset` 0x006949C0, called by the
-/// movie mode's leave 0x006DBE20, the cutscene mode's leave and the area load's steps 0x006C8EF0). The area load is no mode's
-/// leave: its reset is the loading mode's fade (`BeginFade` 0x006C60F0, [`LoadKind::begins_fade`]), which
-/// [`crate::world::World::begin_area_load_steps`] answers for.
+/// Whether leaving the mode asks the explore camera to reset (`GameModeController::RequestCameraReset` 0x006949C0,
+/// called by the movie mode's leave 0x006DBE20, the cutscene mode's leave and the area load's steps 0x006C8EF0). The
+/// area load is no mode's leave: its reset is the loading mode's fade (`BeginFade` 0x006C60F0,
+/// [`LoadKind::begins_fade`]), which [`crate::world::World::begin_area_load_steps`] answers for.
 pub fn leave_resets_camera(mode: GameMode) -> bool {
     matches!(mode, GameMode::Movie | GameMode::Cutscene)
 }
@@ -578,13 +589,14 @@ pub fn enter_clears_pull_in(mode: GameMode) -> bool {
     )
 }
 
-/// The load kind whose enter of the loading mode re-targets the camera (the mode's +0 compared with 3 at `GameModeLoading::Enter`
-/// 0x006C5991).
+/// The load kind whose enter of the loading mode re-targets the camera (the mode's +0 compared with 3 at
+/// `GameModeLoading::Enter` 0x006C5991).
 const LOADING_KIND_RETARGETING: i32 = 3;
 
-/// Whether entering the loading mode re-targets the explore camera at the controlled creature (`SetTarget` 0x007EE840, the reset
-/// flag +0x25, `CameraRig::Update` 0x006C4C60; `GameModeLoading::Enter` 0x006C5950, the `SetTarget` call 0x006C59BB): the load kind is 3 and the
-/// mode left (`CClientExoApp`'s controller +0x88, 0x006C59A7 to 0x006C59B5) is the dialogue (4) or the cutscene (5).
+/// Whether entering the loading mode re-targets the explore camera at the controlled creature (`SetTarget` 0x007EE840,
+/// the reset flag +0x25, `CameraRig::Update` 0x006C4C60; `GameModeLoading::Enter` 0x006C5950, the `SetTarget` call
+/// 0x006C59BB): the load kind is 3 and the mode left (`CClientExoApp`'s controller +0x88, 0x006C59A7 to 0x006C59B5) is
+/// the dialogue (4) or the cutscene (5).
 pub fn loading_enter_retargets_camera(left: GameMode, kind: i32) -> bool {
     kind == LOADING_KIND_RETARGETING && left.is_dialog_or_cutscene()
 }
@@ -606,8 +618,8 @@ mod tests {
         assert_eq!(name, "dao_en-us.cre");
     }
 
-    /// `ReturnToStartMenu` (0x005DD310): the module's own file, its name lowercased and closed up (0x005DD465), replaces
-    /// `dao`'s where the resource manager has it (`HasResource` at 0x005DD48A, the copy at 0x005DD49C).
+    /// `ReturnToStartMenu` (0x005DD310): the module's own file, its name lowercased and closed up (0x005DD465),
+    /// replaces `dao`'s where the resource manager has it (`HasResource` at 0x005DD48A, the copy at 0x005DD49C).
     #[test]
     fn return_to_start_menu_0x005dd310_names_the_modules_credits_where_they_are_a_resource() {
         let name = return_to_start_menu_credits_name(Some("My Campaign"), "de-de", |f| f == "mycampaign_de-de.cre");
@@ -627,9 +639,9 @@ mod tests {
         assert_eq!(asked.into_inner(), ["singleplayer_en-us.cre"]);
     }
 
-    /// `GameModeFlyCam::Leave` (0x0076D560): the camera's slot 0x18 (0x0076D5F6) is given near 0.25 (0x00AFF3E8) and far
-    /// 4000 (0x00ADEEAC) on leaving the fly camera for any mode; not the area camera's own near. Only the fly camera's
-    /// Leave (and its Enter) sets the planes: a stay in it or a switch between other modes sets none.
+    /// `GameModeFlyCam::Leave` (0x0076D560): the camera's slot 0x18 (0x0076D5F6) is given near 0.25 (0x00AFF3E8) and
+    /// far 4000 (0x00ADEEAC) on leaving the fly camera for any mode; not the area camera's own near. Only the fly
+    /// camera's Leave (and its Enter) sets the planes: a stay in it or a switch between other modes sets none.
     #[test]
     fn game_mode_fly_cam_leave_0x0076d560_sets_near_and_far() {
         for next in [
@@ -652,11 +664,11 @@ mod tests {
         assert_eq!(fly_cam_clip_change(None, GameMode::Explore), None);
     }
 
-    /// 0x0071F8D0, 0x0071F8D7, 0x0071F8DF: each CR followed by an LF counts one; 0x0071F8D5, 0x0071F8DD: a lone CR, a lone
-    /// LF and LF CR count nothing; 0x0071F8CA, 0x0071F8E5: the last unit is never a pair's start, so a trailing CR counts
-    /// nothing; 0x0071F8CA SUB EDX,1 then 0x0071F8CD JZ: a text of one unit counts 0; 0x0071F8E2: the scan steps one unit
-    /// at a time, so adjacent pairs each count, and a pair ending the text counts; 0x0071F8C6: the count starts at 0 and
-    /// only a pair raises it.
+    /// 0x0071F8D0, 0x0071F8D7, 0x0071F8DF: each CR followed by an LF counts one; 0x0071F8D5, 0x0071F8DD: a lone CR, a
+    /// lone LF and LF CR count nothing; 0x0071F8CA, 0x0071F8E5: the last unit is never a pair's start, so a trailing CR
+    /// counts nothing; 0x0071F8CA SUB EDX,1 then 0x0071F8CD JZ: a text of one unit counts 0; 0x0071F8E2: the scan steps
+    /// one unit at a time, so adjacent pairs each count, and a pair ending the text counts; 0x0071F8C6: the count
+    /// starts at 0 and only a pair raises it.
     #[test]
     fn count_newlines_counts_each_cr_lf_pair_and_nothing_else() {
         let (cr, lf) = (CREDITS_NEWLINE_CR, CREDITS_NEWLINE_LF);
@@ -676,16 +688,17 @@ mod tests {
         assert_eq!(count_newlines(&[lf]), 0, "one LF");
     }
 
-    /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) is called by the loading mode's enter (0x006C596D), character
-    /// creation's (0x00719675, reached by creation and the level-up alike: both screens' paths join at 0x0071966F), the
-    /// dialogue mode's (`GameModeDialog::Enter` 0x0068FE40, at 0x0068FEDB, on both paths of `PlayStartLine`'s answer), the
-    /// cutscene mode's (`GameModeCutscene::Enter` 0x00692980, directly and through `SetCutscenePlayer` 0x006C4AF0), the death
-    /// mode's (`GameModeDead::Enter` 0x0076E0F0) and the fly camera's (`GameModeFlyCam::Enter` 0x0076D4A0): each clears the
-    /// pull-in, so the camera a cut, the death screen or the fly camera shows is not drawn toward the orbit's centre by the
-    /// explore view's pull. Explore's enter (0x0070E820) calls no `SetCollisionMode`: the pull-in is left as it is. The
-    /// party picker's enter (`GameModePartyPicker::Enter` 0x0076CF40) and combat's (`GameModeCombat::Enter` 0x0076E5B0,
-    /// explore's enter and its input group) call none either: the picker's clear is its stage camera's (`SetStageCamera`
-    /// 0x007672C0), made from its update once the cover is up.
+    /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) is called by the loading mode's enter (0x006C596D),
+    /// character creation's (0x00719675, reached by creation and the level-up alike: both screens' paths join at
+    /// 0x0071966F), the dialogue mode's (`GameModeDialog::Enter` 0x0068FE40, at 0x0068FEDB, on both paths of
+    /// `PlayStartLine`'s answer), the cutscene mode's (`GameModeCutscene::Enter` 0x00692980, directly and through
+    /// `SetCutscenePlayer` 0x006C4AF0), the death mode's (`GameModeDead::Enter` 0x0076E0F0) and the fly camera's
+    /// (`GameModeFlyCam::Enter` 0x0076D4A0): each clears the pull-in, so the camera a cut, the death screen or the fly
+    /// camera shows is not drawn toward the orbit's centre by the explore view's pull. Explore's enter (0x0070E820)
+    /// calls no `SetCollisionMode`: the pull-in is left as it is. The party picker's enter
+    /// (`GameModePartyPicker::Enter` 0x0076CF40) and combat's (`GameModeCombat::Enter` 0x0076E5B0, explore's enter and
+    /// its input group) call none either: the picker's clear is its stage camera's (`SetStageCamera` 0x007672C0), made
+    /// from its update once the cover is up.
     #[test]
     fn the_enters_that_clear_the_cameras_pull_in_are_the_exes() {
         for mode in [
@@ -703,9 +716,9 @@ mod tests {
         }
     }
 
-    /// `GameModeLoading::Enter` (0x006C5950, 0x006C59BB): only a load of kind 3 (+0x84 against 3, 0x006C5991) entered from the
-    /// dialogue or the cutscene (5 or 4, 0x006C59AD and 0x006C59B2) re-targets the camera: both tests must hold; every other
-    /// kind and every other left mode leaves the camera's target.
+    /// `GameModeLoading::Enter` (0x006C5950, 0x006C59BB): only a load of kind 3 (+0x84 against 3, 0x006C5991) entered
+    /// from the dialogue or the cutscene (5 or 4, 0x006C59AD and 0x006C59B2) re-targets the camera: both tests must
+    /// hold; every other kind and every other left mode leaves the camera's target.
     #[test]
     fn game_mode_loading_enter_retargets_the_camera_for_kind_three_from_dialogue_or_cutscene() {
         for left in [GameMode::Dialog, GameMode::Cutscene] {
@@ -800,8 +813,8 @@ mod tests {
         LoadRequest::for_kind(LoadKind::Save as i32, save_kind)
     }
 
-    /// `AcceptData` (0x006C6D90): kinds 2 and 8 go to the case at 0x006C6E12 and kinds 4, 5 and 7 to the case at 0x006C6E42,
-    /// and return true, with no test of the mode or the stack.
+    /// `AcceptData` (0x006C6D90): kinds 2 and 8 go to the case at 0x006C6E12 and kinds 4, 5 and 7 to the case at
+    /// 0x006C6E42, and return true, with no test of the mode or the stack.
     #[test]
     fn accept_data_always_takes_a_game_load_a_new_game_or_an_area_change() {
         for kind in [
@@ -843,8 +856,8 @@ mod tests {
         }
     }
 
-    /// `AcceptData` (0x006C6D90): requests on the controller's stack (+0xA0 to +0xA4 not empty) refuse a save that is not
-    /// the post-campaign one (CMP/JNZ at 0x006C6DEC), even in explore.
+    /// `AcceptData` (0x006C6D90): requests on the controller's stack (+0xA0 to +0xA4 not empty) refuse a save that is
+    /// not the post-campaign one (CMP/JNZ at 0x006C6DEC), even in explore.
     #[test]
     fn accept_data_refuses_a_save_while_requests_wait() {
         for save_kind in [
@@ -893,8 +906,8 @@ mod tests {
         assert!(!accepts_load_request(manual, world.game_mode_controller()));
     }
 
-    /// `AcceptData` (0x006C6D90): a taken request calls slot 0x38, `SetLoadKind` (0x006C63F0), with its kind: the loading
-    /// mode's kind is the request's.
+    /// `AcceptData` (0x006C6D90): a taken request calls slot 0x38, `SetLoadKind` (0x006C63F0), with its kind: the
+    /// loading mode's kind is the request's.
     #[test]
     fn accept_data_sets_the_load_kind_to_the_taken_requests() {
         for kind in [
@@ -944,8 +957,8 @@ mod tests {
         }
     }
 
-    /// `SetLoadKind` (0x006C63F0): the area load steps' kind (6) alone runs `BeginFade` (0x006C64C4); every other case begins
-    /// the load's state or clears it, and the jump table's default (0x006C64F5) does nothing.
+    /// `SetLoadKind` (0x006C63F0): the area load steps' kind (6) alone runs `BeginFade` (0x006C64C4); every other case
+    /// begins the load's state or clears it, and the jump table's default (0x006C64F5) does nothing.
     #[test]
     fn begin_fade_is_the_area_load_steps_kind_alone() {
         assert!(LoadKind::AreaLoadSteps.begins_fade());
@@ -1017,8 +1030,8 @@ mod tests {
         }
     }
 
-    /// 0x00719575: the level-up byte (+0x84) clear activates `GameModeCharGen` (0x00B12FF0), set `GameModeCharGen_LevelUp`
-    /// (0x00B12F94).
+    /// 0x00719575: the level-up byte (+0x84) clear activates `GameModeCharGen` (0x00B12FF0), set
+    /// `GameModeCharGen_LevelUp` (0x00B12F94).
     #[test]
     fn game_mode_char_gen_enter_0x00719540_activates_the_input_group_by_the_level_up_byte() {
         assert_eq!(CharGenMode::default().enter(false).input_group, "GameModeCharGen");
@@ -1038,8 +1051,8 @@ mod tests {
         }
     }
 
-    /// 0x00719602 keeps the pause the enter finds (+0x85) before its own `SetPaused(1)`; the leave (0x00719690) unpauses only
-    /// where the game was not paused then and is paused now.
+    /// 0x00719602 keeps the pause the enter finds (+0x85) before its own `SetPaused(1)`; the leave (0x00719690)
+    /// unpauses only where the game was not paused then and is paused now.
     #[test]
     fn game_mode_char_gen_enter_0x00719540_remembers_the_pause_it_found() {
         for level_up in [false, true] {
@@ -1100,8 +1113,8 @@ mod tests {
         assert!(w.clock().animation_pause.paused());
     }
 
-    /// 0x00719659: creation shows scene 1 alone, then unpauses the animation manager (slot 0x14 with 0, 0x0071966D): the
-    /// figure moves while the game stays paused.
+    /// 0x00719659: creation shows scene 1 alone, then unpauses the animation manager (slot 0x14 with 0, 0x0071966D):
+    /// the figure moves while the game stays paused.
     #[test]
     fn game_mode_char_gen_enter_0x00719540_creation_shows_its_screen_and_unpauses_animations() {
         let (mut w, mut tree, _) = char_gen_world(false);
@@ -1113,9 +1126,9 @@ mod tests {
         assert!(w.paused(), "the game stays paused");
     }
 
-    /// Entered over a game already paused, `SetPaused(1, 0)` returns at its head (0x005D677A) with the clocks stopped and
-    /// the manager paused from before; creation's unpause through slot 0x14 (0x0071966D) is made all the same, and the
-    /// level-up's manager stays paused.
+    /// Entered over a game already paused, `SetPaused(1, 0)` returns at its head (0x005D677A) with the clocks stopped
+    /// and the manager paused from before; creation's unpause through slot 0x14 (0x0071966D) is made all the same, and
+    /// the level-up's manager stays paused.
     #[test]
     fn game_mode_char_gen_enter_0x00719540_creation_unpauses_animations_over_a_pause_it_found() {
         for level_up in [false, true] {
@@ -1128,10 +1141,10 @@ mod tests {
         }
     }
 
-    /// `CharGen::ReleaseRims` (0x007B1880) is the tail of character creation's leave (0x00719746, then the JMP at 0x007BC81E):
-    /// no argument, no result, only the resource manager's hold on the creation archives given back (0x007B18D5). So the
-    /// leave answers by the pause rule alone (0x0071972E to 0x00719741) and the mode is as it was, for creation and the
-    /// level-up alike.
+    /// `CharGen::ReleaseRims` (0x007B1880) is the tail of character creation's leave (0x00719746, then the JMP at
+    /// 0x007BC81E): no argument, no result, only the resource manager's hold on the creation archives given back
+    /// (0x007B18D5). So the leave answers by the pause rule alone (0x0071972E to 0x00719741) and the mode is as it was,
+    /// for creation and the level-up alike.
     #[test]
     fn releasing_the_creation_rims_adds_nothing_to_the_leave() {
         for level_up in [false, true] {
@@ -1150,8 +1163,8 @@ mod tests {
         }
     }
 
-    /// `GameModePartyPicker::Enter` 0x0076CF40: +0x98 cleared (0x0076D022), +0xD4 zeroed (0x0076D15A), +0xA0 set (0x0076D160)
-    /// and +0xA1 cleared (0x0076D167), whatever an earlier visit left: the new wait runs from 0.
+    /// `GameModePartyPicker::Enter` 0x0076CF40: +0x98 cleared (0x0076D022), +0xD4 zeroed (0x0076D15A), +0xA0 set
+    /// (0x0076D160) and +0xA1 cleared (0x0076D167), whatever an earlier visit left: the new wait runs from 0.
     #[test]
     fn game_mode_party_picker_enter_0x0076cf40_resets_to_opening_with_the_wait_at_zero() {
         let entered = PartyPickerPhase::entered();
@@ -1170,9 +1183,9 @@ mod tests {
         assert_eq!(again.waited, 1.0);
     }
 
-    /// `GameModePartyPicker::Update` 0x0076C720, opening (+0xA0): dt added to +0xD4 (0x0076C795), Wait while the cover is not
-    /// ready and the sum is below 2 s (0x00B1D0E4); the flag stays. The wait over: Open, +0xA0 cleared (0x0076C8A2), +0x98
-    /// not set; the next update runs.
+    /// `GameModePartyPicker::Update` 0x0076C720, opening (+0xA0): dt added to +0xD4 (0x0076C795), Wait while the cover
+    /// is not ready and the sum is below 2 s (0x00B1D0E4); the flag stays. The wait over: Open, +0xA0 cleared
+    /// (0x0076C8A2), +0x98 not set; the next update runs.
     #[test]
     fn update_0x0076c720_opening_waits_adding_dt_then_opens_and_clears_the_flag() {
         let mut picker = PartyPickerPhase::entered();
@@ -1207,7 +1220,8 @@ mod tests {
         assert_eq!(closing.update(PICKER_COVER_WAIT, false), PickerStep::Close);
     }
 
-    /// A ready cover ends the wait in that update whatever the seconds, dt still added first (0x0076C795 before 0x0076C79B).
+    /// A ready cover ends the wait in that update whatever the seconds, dt still added first (0x0076C795 before
+    /// 0x0076C79B).
     #[test]
     fn update_0x0076c720_a_ready_cover_ends_the_wait_at_once_after_the_add() {
         let mut picker = PartyPickerPhase::entered();
@@ -1265,8 +1279,9 @@ mod tests {
         assert_eq!(picker, before);
     }
 
-    /// The run (the pick at 0x0076C927 to the area's update at 0x0076CC60) is reached with neither flag only: +0xA0 (0x0076C771)
-    /// and +0xA1 (0x0076C8AE) each branch away from it. The function tests no other byte: +0x98 is only written (0x0076C919).
+    /// The run (the pick at 0x0076C927 to the area's update at 0x0076CC60) is reached with neither flag only: +0xA0
+    /// (0x0076C771) and +0xA1 (0x0076C8AE) each branch away from it. The function tests no other byte: +0x98 is only
+    /// written (0x0076C919).
     #[test]
     fn update_0x0076c720_runs_the_picker_with_neither_flag_only() {
         assert!(PartyPickerPhase::default().runs());
@@ -1304,8 +1319,8 @@ mod tests {
         assert_eq!(crate::game_modes::screens::PARTYPICKER_INIT, 0x68);
     }
 
-    /// `GameModeLoading::IsInterruptible` 0x006C58C0 (`MOV AL, [ECX+0x148]; RET`) answers the interruptible byte as it is,
-    /// whatever the active byte holds.
+    /// `GameModeLoading::IsInterruptible` 0x006C58C0 (`MOV AL, [ECX+0x148]; RET`) answers the interruptible byte as it
+    /// is, whatever the active byte holds.
     #[test]
     fn is_interruptible_0x006c58c0_answers_the_interruptible_byte() {
         for active in [false, true] {
@@ -1365,12 +1380,12 @@ mod tests {
         assert_eq!(PartyPickerPhase::entry_description(&w, &none, hero), " 7 ");
     }
 
-    /// `GameModes::DistanceToFocus2D` (0x007C4A10): with no rig (any of the three null tests, JZ 0x007C4A58) it answers the
-    /// 0 it loaded first (FLDZ 0x007C4A19), however far the position is; else `Distance2D` (CALL 0x0067A000 at 0x007C4A4C) to
-    /// the rig's focus (vtable slot +0x30, 0x007C4A45): x and y alone, the heights change nothing, and swapping the position
-    /// and the focus gives the same distance (each difference is squared). `Distance2D` stores the sum of squares as a float
-    /// before its root (0x0067A033), so a sum past a float's range comes back infinite (FSTP float 0x007C4A51), though each
-    /// difference is finite.
+    /// `GameModes::DistanceToFocus2D` (0x007C4A10): with no rig (any of the three null tests, JZ 0x007C4A58) it answers
+    /// the 0 it loaded first (FLDZ 0x007C4A19), however far the position is; else `Distance2D` (CALL 0x0067A000 at
+    /// 0x007C4A4C) to the rig's focus (vtable slot +0x30, 0x007C4A45): x and y alone, the heights change nothing, and
+    /// swapping the position and the focus gives the same distance (each difference is squared). `Distance2D` stores
+    /// the sum of squares as a float before its root (0x0067A033), so a sum past a float's range comes back infinite
+    /// (FSTP float 0x007C4A51), though each difference is finite.
     #[test]
     fn distance_to_focus_2d_is_the_distance_in_the_plane_to_the_focus_and_zero_with_no_rig() {
         assert_eq!(distance_to_focus_2d(Vec3::new(3e19, 0.0, 0.0), None), 0.0);
@@ -1400,9 +1415,9 @@ mod tests {
         assert_eq!(distance_to_focus_2d(b, Some(a)), 10.0);
     }
 
-    /// `GameModeLoading::IsFinished` 0x006C51E0: the state's active byte set (CMP 0x006C51E8, SETZ 0x006C51EB) answers false,
-    /// clear answers true (the default before any load included); it reads only [EAX+4]: the interruptible byte (+0xC4)
-    /// leaves its answer.
+    /// `GameModeLoading::IsFinished` 0x006C51E0: the state's active byte set (CMP 0x006C51E8, SETZ 0x006C51EB) answers
+    /// false, clear answers true (the default before any load included); it reads only [EAX+4]: the interruptible byte
+    /// (+0xC4) leaves its answer.
     #[test]
     fn is_finished_0x006c51e0_is_the_active_byte_clear() {
         assert!(LoadingFlags::default().is_finished());
@@ -1419,8 +1434,8 @@ mod tests {
     }
 
     /// `GameModeController::RequestCameraReset` (0x006949C0) is called by `GameModeMovie::Leave` (0x006DBE20, at
-    /// 0x006DBE46) and `GameModeCutscene::Leave` (0x00692450) with no condition; no other mode's leave calls it (its third
-    /// caller, `GameModeLoading::AreaLoadSteps` 0x006C8EF0, is no leave).
+    /// 0x006DBE46) and `GameModeCutscene::Leave` (0x00692450) with no condition; no other mode's leave calls it (its
+    /// third caller, `GameModeLoading::AreaLoadSteps` 0x006C8EF0, is no leave).
     #[test]
     fn request_camera_reset_0x006949c0_is_asked_by_the_movie_and_cutscene_leaves_alone() {
         use GameMode::*;

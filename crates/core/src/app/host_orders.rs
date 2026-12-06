@@ -1,13 +1,14 @@
 //! The host's orders to the rules: what the app's options and Paragon's own test switches ask of the world, kept here
 //! until the world's frame takes them at its head ([`HostOrders::apply`], before the clock and the mode controller's
 //! update: `CClientExoApp::FrameUpdate` 0x005D7560 into `GameModeController::Update` 0x00641F90), so that an app system
-//! that gives one holds no borrow of the world. Each order is the rules' write, made where the rules run; an order given
-//! twice before the head takes it is the later one (the options, the hero's place), or both in turn (the test moves).
+//! that gives one holds no borrow of the world. Each order is the rules' write, made where the rules run; an order
+//! given twice before the head takes it is the later one (the options, the hero's place), or both in turn (the test
+//! moves).
 //!
-//! The client options are the engine's one options object (`g_ClientOptions` 0x00C32938), which a script's getter reads at
-//! its call (`GetGraphicsDetailLevel` 0x00654CE0 and the rest, [`ScriptRead`]): the world's copy is made current at each
-//! frame's head from the options as the options screen has them then, so every rule of the frame reads them as they were
-//! at its start.
+//! The client options are the engine's one options object (`g_ClientOptions` 0x00C32938), which a script's getter reads
+//! at its call (`GetGraphicsDetailLevel` 0x00654CE0 and the rest, [`ScriptRead`]): the world's copy is made current at
+//! each frame's head from the options as the options screen has them then, so every rule of the frame reads them as
+//! they were at its start.
 
 use crate::game::carry_out;
 use crate::gui::panels::options::ScriptRead;
@@ -22,11 +23,11 @@ pub struct HostOrders {
     client_options: Option<ScriptRead>,
     /// The client option `ShowTutorials` (DragonAge.ini's `[GameOptions]` section), handed to the tutorials' control.
     show_tutorials: Option<bool>,
-    /// The training modes the player's options file says were seen (`CompletedTraining`, ClientOptions +0x1C8), added to
-    /// the world's.
+    /// The training modes the player's options file says were seen (`CompletedTraining`, ClientOptions +0x1C8), added
+    /// to the world's.
     completed_training: u32,
-    /// Where the hero stands in a level shown with no creature walked (Paragon's own view: the camera's place), which the
-    /// ambient check measures from.
+    /// Where the hero stands in a level shown with no creature walked (Paragon's own view: the camera's place), which
+    /// the ambient check measures from.
     hero_at: Option<Vec3>,
     /// PARAGON_MOVE's moves, in the order asked.
     moves: Vec<TestMove>,
@@ -41,7 +42,8 @@ struct TestMove {
 }
 
 impl HostOrders {
-    /// The client options a script reads, as the options screen has them now ([`crate::gui::panels::options::Options::script_read`]).
+    /// The client options a script reads, as the options screen has them now
+    /// ([`crate::gui::panels::options::Options::script_read`]).
     pub fn set_client_options(&mut self, read: ScriptRead) {
         self.client_options = Some(read);
     }
@@ -56,7 +58,8 @@ impl HostOrders {
         self.completed_training |= seen;
     }
 
-    /// The training modes added and not yet taken: what the world's `CompletedTraining` is joined with at the next head.
+    /// The training modes added and not yet taken: what the world's `CompletedTraining` is joined with at the next
+    /// head.
     pub fn completed_training_waiting(&self) -> u32 {
         self.completed_training
     }
@@ -75,8 +78,8 @@ impl HostOrders {
         });
     }
 
-    /// The orders made the world's, each taken: the client options and `ShowTutorials` set, the training seen added, the
-    /// hero placed, the test moves given in the order asked. Answers what the test moves did, for the log.
+    /// The orders made the world's, each taken: the client options and `ShowTutorials` set, the training seen added,
+    /// the hero placed, the test moves given in the order asked. Answers what the test moves did, for the log.
     pub fn apply(&mut self, world: &mut World) -> Vec<String> {
         let ui = world.interface_mut();
         if let Some(read) = self.client_options.take() {
@@ -128,8 +131,8 @@ mod tests {
     }
 
     /// The client options a script reads at its call (`GetGraphicsDetailLevel` 0x00654CE0, `GetAutoPauseCombatStatus`
-    /// 0x0065E520, `GetShowSpecialMoveFloaties` 0x00666340, `GetGamePlotAssist` 0x00666B10) are the options as the options
-    /// screen had them at the frame's head: of two given before the head, the later.
+    /// 0x0065E520, `GetShowSpecialMoveFloaties` 0x00666340, `GetGamePlotAssist` 0x00666B10) are the options as the
+    /// options screen had them at the frame's head: of two given before the head, the later.
     #[test]
     fn the_client_options_a_script_reads_are_the_last_given_before_the_frames_head() {
         let mut w = World::default();
@@ -161,8 +164,8 @@ mod tests {
     }
 
     /// `ShowTutorials` is handed to the tutorials' control; the training modes the options file says were seen
-    /// (`CompletedTraining`, ClientOptions +0x1C8) are joined with the world's, never taking one away, and are not added
-    /// again by a later head.
+    /// (`CompletedTraining`, ClientOptions +0x1C8) are joined with the world's, never taking one away, and are not
+    /// added again by a later head.
     #[test]
     fn the_tutorials_option_is_handed_on_and_the_training_seen_is_joined_with_the_worlds() {
         let mut w = World::default();
@@ -192,8 +195,8 @@ mod tests {
         assert_eq!(w.place(w.hero()).map(|h| h.position), Some(at));
     }
 
-    /// PARAGON_MOVE: the first object of the tag has its queue cleared and CommandMoveToLocation to (x, y) in its own area
-    /// given; a tag no object has gives nothing, and says so.
+    /// PARAGON_MOVE: the first object of the tag has its queue cleared and CommandMoveToLocation to (x, y) in its own
+    /// area given; a tag no object has gives nothing, and says so.
     #[test]
     fn a_test_move_gives_the_tagged_creature_a_move_in_its_area_after_clearing_its_queue() {
         let mut w = World::default();

@@ -21,8 +21,9 @@ fn dead(controlled: &str) -> World {
 }
 
 /// When the death screen's resurrect comes in the death mode, the death screen shall immediately queue DEATH_RES_PARTY
-/// (61) from and to the module, due now, its one object the controlled creature. [HandleMessage_DeathResurrectPartyMessage
-/// 0x0076E400: 0x0076E483, 0x0076E48B, 0x0076E48D, 0x0076E4A3; GetControlledCreature 0x00694990]
+/// (61) from and to the module, due now, its one object the controlled creature.
+/// [HandleMessage_DeathResurrectPartyMessage 0x0076E400: 0x0076E483, 0x0076E48B, 0x0076E48D, 0x0076E4A3;
+/// GetControlledCreature 0x00694990]
 #[test]
 fn the_resurrect_queues_death_res_party_for_the_controlled_creature() {
     struct Raised {

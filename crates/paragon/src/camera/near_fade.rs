@@ -1,18 +1,18 @@
 //! The camera's near fade (#151), read in the exe (GOG 1.05) for this.
 //!
 //! What touches the camera fades (SceneCameraManager's 0x006C4130, each update after the camera is placed): every
-//! object it has faded is first given a target of 1 (0x006C3C80(1, -1)); then, unless the game mode is a
-//! conversation, a cutscene or the fly camera (4, 5, 6), the scene's OverlapSphere (0x00648C00 over PhysicsScene slot
-//! 12, 0x0082E980) is asked for the shapes within 0.25 m of the camera's place (+0x70) under mask 2, the .phy's
-//! Creatures flag a creature's body capsules carry (DAOLib dev/COLLISION.md section 1, dev/COMBAT.md), and each
-//! shape's object is given a target of 0.05 (0x00C038E8). Each object's alpha (its +0x194, the last given its model)
-//! then moves toward its target at 5 a second (0x00C038EC) and is written to the object (+0x190, 0x00695060), whose
-//! model takes it as its opacity (0x00695080 -> the model's slot 8); an object back at 1 leaves the list. That alpha
-//! is the script world's object's own fade, the one a hide's and a show's fade move (core's
-//! `camera::near_fade::get_object_fade` and `set_object_fade`), so nothing is drawn here. The step is
-//! the rig's: `CameraRig::Update` 0x006C4C60 passes `FadeNearbyObjects` its dt capped at the manager's step (0.15 s),
-//! the game-mode controller's, which a pause does not stop (the frame's clock, as the explore camera's), so the fade goes
-//! on in a pause. Inferred: only creatures are met (a placeable's .phy shapes carry the Placeables flag, not Creatures). Drawn with the object's fade
+//! object it has faded is first given a target of 1 (0x006C3C80(1, -1)); then, unless the game mode is a conversation,
+//! a cutscene or the fly camera (4, 5, 6), the scene's OverlapSphere (0x00648C00 over PhysicsScene slot 12, 0x0082E980)
+//! is asked for the shapes within 0.25 m of the camera's place (+0x70) under mask 2, the .phy's Creatures flag a
+//! creature's body capsules carry (DAOLib dev/COLLISION.md section 1, dev/COMBAT.md), and each shape's object is given
+//! a target of 0.05 (0x00C038E8). Each object's alpha (its +0x194, the last given its model) then moves toward its
+//! target at 5 a second (0x00C038EC) and is written to the object (+0x190, 0x00695060), whose model takes it as its
+//! opacity (0x00695080 -> the model's slot 8); an object back at 1 leaves the list. That alpha is the script world's
+//! object's own fade, the one a hide's and a show's fade move (core's `camera::near_fade::get_object_fade` and
+//! `set_object_fade`), so nothing is drawn here. The step is the rig's: `CameraRig::Update` 0x006C4C60 passes
+//! `FadeNearbyObjects` its dt capped at the manager's step (0.15 s), the game-mode controller's, which a pause does not
+//! stop (the frame's clock, as the explore camera's), so the fade goes on in a pause. Inferred: only creatures are met
+//! (a placeable's .phy shapes carry the Placeables flag, not Creatures). Drawn with the object's fade
 //! (scripting/scene_model.rs: mml_fOpacityMultiplier on the character materials, blended), in the next frame's update,
 //! as the exe's object applies its stored fade in its own update after the camera's (`CCObject::ApplyFade` 0x00695080).
 
@@ -99,9 +99,9 @@ pub fn overlap_sphere<'a, O>(
 /// Left: a corpse's fade is still its own alpha (core's `CorpseDecay::fade`, drawn by scripting/death.rs's
 /// `fade_corpses`, which takes the materials): while it runs the object's fade written here is not drawn.
 ///
-/// Exclusive: a moved fade is written to the creature's object over the rules' world (core's `set_object_fade`). The parts
-/// given this frame are given through the system's commands, applied at its end, so the pass reads them from the next
-/// frame as before.
+/// Exclusive: a moved fade is written to the creature's object over the rules' world (core's `set_object_fade`). The
+/// parts given this frame are given through the system's commands, applied at its end, so the pass reads them from the
+/// next frame as before.
 pub(super) fn fade_near(
     world: &mut World,
     shapes: &mut SystemState<NearShapes>,

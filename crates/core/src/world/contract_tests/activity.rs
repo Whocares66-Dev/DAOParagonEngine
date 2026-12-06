@@ -383,8 +383,8 @@ fn a_change_to_inactive_ends_the_sync_effects_and_frees_the_commands() {
 }
 
 /// When the engine changes an object's activity, the object shall immediately tell the host's pictures and, to active,
-/// resume its effects inside the call; a call that leaves the activity as it was shall do neither. [`CCObject::SetActive`
-/// 0x00698CD0: slot 0x8C's stop, `ResumeEffects` 0x006978F0 at 0x00698E22]
+/// resume its effects inside the call; a call that leaves the activity as it was shall do neither.
+/// [`CCObject::SetActive` 0x00698CD0: slot 0x8C's stop, `ResumeEffects` 0x006978F0 at 0x00698E22]
 #[test]
 fn a_change_of_activity_is_told_and_an_activation_resumes_the_effects() {
     let (mut w, area) = world();

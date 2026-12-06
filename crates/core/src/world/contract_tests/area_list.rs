@@ -121,8 +121,8 @@ fn a_lists_file_reads_into_entries_in_its_order() {
     assert!(read_areas(&[], |_| Some("a".to_owned())).is_empty(), "no Area_List");
 }
 
-/// When an area list is read again, the area list shall immediately hold only that read's entries, in their order, which
-/// its step walks. [`CSAreaList::ReadAreas` 0x006FBFF0: the resize to 0 at 0x006FC076]
+/// When an area list is read again, the area list shall immediately hold only that read's entries, in their order,
+/// which its step walks. [`CSAreaList::ReadAreas` 0x006FBFF0: the resize to 0 at 0x006FC076]
 #[test]
 fn a_list_read_again_holds_only_its_new_entries() {
     let mut w = bare_world();
@@ -170,8 +170,8 @@ fn a_lists_load_builds_its_unbuilt_areas_in_read_order() {
     );
 }
 
-/// A row of an area's build: the entry's Area_ID, the save tree's id, whether the entry's id is already taken, and the id
-/// the area is made under.
+/// A row of an area's build: the entry's Area_ID, the save tree's id, whether the entry's id is already taken, and the
+/// id the area is made under.
 struct Built {
     name: &'static str,
     entry: Option<u32>,

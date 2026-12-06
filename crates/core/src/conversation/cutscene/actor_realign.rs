@@ -304,8 +304,8 @@ mod tests {
         }
     }
 
-    /// `RealignOrientation` (0x007D0850): with the offset asked for, +0x15F or +0x160 passes it without the test (0x007D092A,
-    /// 0x007D0933), even for an offset the same as the one held.
+    /// `RealignOrientation` (0x007D0850): with the offset asked for, +0x15F or +0x160 passes it without the test
+    /// (0x007D092A, 0x007D0933), even for an offset the same as the one held.
     #[test]
     fn realign_orientation_0x007d0850_skip_or_passed_last_time_skips_the_test() {
         let mut skip = Realign {

@@ -1,7 +1,7 @@
-//! `CCArea`'s placement searches over the walk grid: the grid's height at a point (`GetGridHeightAt` 0x0073DE20), whether
-//! a mover may stand at a point (`IsLocationSafe` 0x0073DE70), the nearest free place along a way (`NearestFree`
-//! 0x0073E7F0), the fan about a blocked start (`FanSearch` 0x0073DF70), the square rings about a point (`GetSafeLocation`
-//! 0x0073E370), and the physics walk line (`WalkSegment` 0x00685790, `GetGridClearance` 0x0067C950).
+//! `CCArea`'s placement searches over the walk grid: the grid's height at a point (`GetGridHeightAt` 0x0073DE20),
+//! whether a mover may stand at a point (`IsLocationSafe` 0x0073DE70), the nearest free place along a way
+//! (`NearestFree` 0x0073E7F0), the fan about a blocked start (`FanSearch` 0x0073DF70), the square rings about a point
+//! (`GetSafeLocation` 0x0073E370), and the physics walk line (`WalkSegment` 0x00685790, `GetGridClearance` 0x0067C950).
 
 use super::WALL;
 use crate::ai::pathfinding::contract_support::*;
@@ -235,7 +235,8 @@ fn nearest_frees_first_probe_stands_on_the_ground_under_the_points_own_height() 
 }
 
 /// The first `n` jitters FanSearch draws from a stream at 0, as the exe makes them: the seed stepped by `IMUL EAX, EAX,
-/// 0x343fd` and `ADD EAX, 0x269ec3` (0x0073E0B2, 0x0073E0B8), its bits 16 to 30 modulo 60 less 45 (0x0073E0C2-0x0073E0EC).
+/// 0x343fd` and `ADD EAX, 0x269ec3` (0x0073E0B2, 0x0073E0B8), its bits 16 to 30 modulo 60 less 45
+/// (0x0073E0C2-0x0073E0EC).
 fn fan_jitters(n: usize) -> Vec<f64> {
     /// The multiplier and increment of `g_randomSymmetricSeed`'s generator.
     const MULTIPLIER: u32 = 0x343FD;
@@ -353,9 +354,9 @@ fn the_fans_candidates_are_rings_a_step_apart_each_angle_before_its_mirror() {
     );
 }
 
-/// When FanSearch starts a ring, the area shall draw one jitter from its own stream and turn the whole ring by that whole
-/// number, -45 to 14, taken as radians, the way first made a unit. [FanSearch 0x0073DF70: 0x0073DFF0, 0x0073E0AD-0x0073E0EF,
-/// FADD at 0x0073E147; g_randomSymmetricSeed 0x00C36C10; #505]
+/// When FanSearch starts a ring, the area shall draw one jitter from its own stream and turn the whole ring by that
+/// whole number, -45 to 14, taken as radians, the way first made a unit. [FanSearch 0x0073DF70: 0x0073DFF0,
+/// 0x0073E0AD-0x0073E0EF, FADD at 0x0073E147; g_randomSymmetricSeed 0x00C36C10; #505]
 #[test]
 fn each_ring_is_turned_by_its_own_jitter_as_radians() {
     let (g, start) = fan_grid();
@@ -574,8 +575,8 @@ fn a_location_is_safe_by_the_end_test_then_the_ray_then_the_creatures() {
     );
 }
 
-/// When IsLocationSafe is asked of a point far off the walk grid, the area shall answer 1, an off-grid cell's middle being
-/// the grid's base corner, as vanilla did at (1000, 1000, 0) and (-500, 143, -14). [IsLocationSafe 0x0073DE70;
+/// When IsLocationSafe is asked of a point far off the walk grid, the area shall answer 1, an off-grid cell's middle
+/// being the grid's base corner, as vanilla did at (1000, 1000, 0) and (-500, 143, -14). [IsLocationSafe 0x0073DE70;
 /// CircleClear 0x00A46FC0: 0x00A47053; CellKind 0x00A49070; CellPosition 0x00A49B70; #440]
 #[test]
 fn a_location_far_off_the_grid_is_safe() {
@@ -760,8 +761,8 @@ fn the_safe_location_takes_the_first_ring_point_safe_and_reachable() {
 }
 
 /// When a safe location is asked near a point, the area shall immediately answer the point when it is safe, else the
-/// first safe point of the square rings about it in half-cell steps, on the ground. [CCArea::GetSafeLocation 0x0073E370;
-/// IsLocationSafe 0x0073DE70]
+/// first safe point of the square rings about it in half-cell steps, on the ground. [CCArea::GetSafeLocation
+/// 0x0073E370; IsLocationSafe 0x0073DE70]
 #[test]
 fn a_safe_location_is_the_point_or_the_first_safe_ring_point_on_the_ground() {
     let probe = SafeProbe {
@@ -847,8 +848,8 @@ impl Scene for Climbs {
     }
 }
 
-/// When the path request's last fallback casts the physics walk line, the area shall give it the lift 0.5 and the grid's
-/// own clearance, whatever its ends. [RequestPath 0x0073EA80: the float at 0x00B1B7B4 pushed at 0x0073EED4;
+/// When the path request's last fallback casts the physics walk line, the area shall give it the lift 0.5 and the
+/// grid's own clearance, whatever its ends. [RequestPath 0x0073EA80: the float at 0x00B1B7B4 pushed at 0x0073EED4;
 /// GetGridClearance 0x0067C950: 0x0067C959; Grid::GetClearance 0x00A46830]
 #[test]
 fn the_walk_line_lifts_half_a_metre_and_climbs_the_grids_clearance_whatever_its_ends() {

@@ -42,9 +42,9 @@ const FILE_STATUS: i64 = PinStatus::NOT_ACTIVE.0 as i64;
 /// The install's world maps, as read.
 #[derive(Debug, Default)]
 pub struct WorldMapFiles {
-    /// The maps read, in the order listed: by source (add-ins, then the core, then the offers) and then by name, each the
-    /// copy the game takes (`WorldMap::LoadMapResources` 0x00701990 lists them through `ListNames` 0x004C56B0, DAOLib
-    /// dev/FILES.md). A pin's click carries its index on its map, so the order is the game's.
+    /// The maps read, in the order listed: by source (add-ins, then the core, then the offers) and then by name, each
+    /// the copy the game takes (`WorldMap::LoadMapResources` 0x00701990 lists them through `ListNames` 0x004C56B0,
+    /// DAOLib dev/FILES.md). A pin's click carries its index on its map, so the order is the game's.
     pub maps: Vec<MapDef>,
     /// The files listed that could not be read, each with why.
     pub unreadable: Vec<(String, String)>,
@@ -111,9 +111,9 @@ fn read_map(install: &daolib_sys::Index, name: &str) -> Result<MapDef, String> {
 }
 
 /// The world map of a save's campaign. DAOLib's reader gives a pin's `LastState` only where it is not 0 and carries no
-/// word of the field's presence: a pin it does not list is 0, as every 1.05 save writes the field. A Paragon save of the
-/// older JSON form has no list of the pins active once: a pin not "not active" is taken as having been active, so it
-/// does not flash again.
+/// word of the field's presence: a pin it does not list is 0, as every 1.05 save writes the field. A Paragon save of
+/// the older JSON form has no list of the pins active once: a pin not "not active" is taken as having been active, so
+/// it does not flash again.
 pub fn saved_world_map(c: &SavedCampaign) -> SavedWorldMap {
     let pins_of = |map: &str| -> Vec<SavedPin> {
         c.world_map_pins

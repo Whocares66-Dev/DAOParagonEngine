@@ -174,8 +174,8 @@ fn the_pause_key_holds_the_frame_it_is_pressed_in() {
     assert!(!steps(&mut w, c));
 }
 
-/// When a click's message queues an event at the input's dispatch, the game shall deliver it in the drain of the frame it
-/// was queued in, before the frame's first object update. [EclipseGame::Update 0x00412EB0: the dispatch before
+/// When a click's message queues an event at the input's dispatch, the game shall deliver it in the drain of the frame
+/// it was queued in, before the frame's first object update. [EclipseGame::Update 0x00412EB0: the dispatch before
 /// FrameUpdate 0x005D7560; World_Update 0x0064B010's drain at 0x0064B047 before the levels' walk at 0x0064B064]
 #[test]
 fn a_clicks_order_is_queued_before_this_frames_drain() {

@@ -131,10 +131,10 @@ fn a_segment_meets_a_creature_within_the_two_radii_and_the_margin() {
     }
 }
 
-/// When a segment meets any creature of the list, wherever it stands in it, the area shall immediately answer the segment
-/// blocked, and clear only when it meets none: IsLocationSafe, the one caller, lets no met creature through.
-/// [IsSegmentClearOfCreatures 0x0073D780: 0x0073DC3B, 0x0073DC41, 0x0073DCA9, 0x0073DCAF; IsLocationSafe 0x0073DE70 passes
-/// 0 for the contact test's modes, 0x0073DF19-0x0073DF21]
+/// When a segment meets any creature of the list, wherever it stands in it, the area shall immediately answer the
+/// segment blocked, and clear only when it meets none: IsLocationSafe, the one caller, lets no met creature through.
+/// [IsSegmentClearOfCreatures 0x0073D780: 0x0073DC3B, 0x0073DC41, 0x0073DCA9, 0x0073DCAF; IsLocationSafe 0x0073DE70
+/// passes 0 for the contact test's modes, 0x0073DF19-0x0073DF21]
 #[test]
 fn a_segment_is_blocked_by_any_creature_it_meets() {
     struct Row<'a> {

@@ -1,5 +1,5 @@
-//! An object read from its area instance over its template (`CCObject::ReadFields`): its script, flags, group, AI level,
-//! listeners and the instance's own values.
+//! An object read from its area instance over its template (`CCObject::ReadFields`): its script, flags, group, AI
+//! level, listeners and the instance's own values.
 
 use super::*;
 use crate::world::area::InstanceReactions;
@@ -75,9 +75,9 @@ fn an_instances_fields_go_over_the_templates() {
     }
 }
 
-/// When an object is read from its area instance, the object shall immediately switch off the instance's EnabledEvents beside
-/// the template's, whatever class it is (a creature, a waypoint, a store). [`CCObject::ReadFields` 0x0069AAD0: the insert in
-/// +0x28C at 0x0069AF5F; `CCWayPoint::Load` 0x007C4520, `Store::ReadFields` 0x007EBDD0 calling it]
+/// When an object is read from its area instance, the object shall immediately switch off the instance's EnabledEvents
+/// beside the template's, whatever class it is (a creature, a waypoint, a store). [`CCObject::ReadFields` 0x0069AAD0:
+/// the insert in +0x28C at 0x0069AF5F; `CCWayPoint::Load` 0x007C4520, `Store::ReadFields` 0x007EBDD0 calling it]
 #[test]
 fn an_instances_enabled_events_are_switched_off_beside_the_templates() {
     for kind in [ObjectType::Creature, ObjectType::Waypoint, ObjectType::Store] {
@@ -182,7 +182,8 @@ fn the_reaction_override_pair_reads_each_word_apart() {
     }
 }
 
-/// A row of EventListeners records: (EventType, ids) in the file's order, an id 0 standing for an element without ObjectId.
+/// A row of EventListeners records: (EventType, ids) in the file's order, an id 0 standing for an element without
+/// ObjectId.
 struct Records {
     name: &'static str,
     before: &'static [(i32, u32)],
@@ -222,10 +223,10 @@ fn an_instances_listeners_are_appended_under_their_event_type() {
     }
 }
 
-/// When a creature's instance values are read, the creature shall immediately be given only the fields the instance has,
-/// its TeamId as its team (the current and the original alike); a placeable's instance is its class's reader's, and gives
-/// no value here. [`CCObject::ReadFields` 0x0069AAD0: TeamId into +0x3C4 and +0x3C8 at 0x0069B154; `CCCreature::ReadFields`
-/// 0x006C06F0]
+/// When a creature's instance values are read, the creature shall immediately be given only the fields the instance
+/// has, its TeamId as its team (the current and the original alike); a placeable's instance is its class's reader's,
+/// and gives no value here. [`CCObject::ReadFields` 0x0069AAD0: TeamId into +0x3C4 and +0x3C8 at 0x0069B154;
+/// `CCCreature::ReadFields` 0x006C06F0]
 #[test]
 fn an_instance_gives_only_the_fields_it_has() {
     use crate::world::area::InstanceValues;

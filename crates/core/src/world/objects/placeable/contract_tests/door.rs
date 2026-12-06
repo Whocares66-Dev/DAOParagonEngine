@@ -6,8 +6,8 @@ use super::*;
 use crate::world::doors::get_transition_animation;
 use crate::world::objects::door::{OPEN_DOOR_ALPHA, door_blocks};
 
-/// Whenever a door's sight is asked, the door shall block exactly while it is active and its current state's BlockVis is
-/// set. [CCPlaceable::DoorBlocks 0x0074BCC0]
+/// Whenever a door's sight is asked, the door shall block exactly while it is active and its current state's BlockVis
+/// is set. [CCPlaceable::DoorBlocks 0x0074BCC0]
 #[test]
 fn a_door_blocks_while_active_and_shut() {
     #[rustfmt::skip]

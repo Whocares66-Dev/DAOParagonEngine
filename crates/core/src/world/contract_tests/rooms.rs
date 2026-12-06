@@ -100,7 +100,8 @@ fn the_rooms_ever_seen_are_the_areas_kept_while_another_is_shown_and_restored_wi
     assert_eq!(restored.state_of(3), Some(SeenBefore), "read from a save");
 }
 
-/// A row of the rooms worked out: the layout, the doors shut, the party's rooms, and the rooms in view in the order met.
+/// A row of the rooms worked out: the layout, the doors shut, the party's rooms, and the rooms in view in the order
+/// met.
 struct ViewRow {
     name: &'static str,
     sees: &'static [(i32, &'static [i32])],
@@ -270,8 +271,8 @@ fn every_rooms_fade_restarts_toward_its_states_darkness_over_0_7_seconds() {
 }
 
 /// When the area's rooms are first worked out, as it loads, the area shall immediately set each room at its state's
-/// darkness, and fade at the later ones. [`GameModeLoading::AreaLoadSteps` 0x006C8EF0 runs the first `RoomsSeen` in game
-/// mode 9; `StartDarknessFade` 0x005D2150]
+/// darkness, and fade at the later ones. [`GameModeLoading::AreaLoadSteps` 0x006C8EF0 runs the first `RoomsSeen` in
+/// game mode 9; `StartDarknessFade` 0x005D2150]
 #[test]
 fn the_first_working_out_sets_the_darkness_at_once_and_the_later_ones_fade() {
     let (mut w, _, a, _) = two_areas();
@@ -360,9 +361,9 @@ fn a_room_is_shown_below_full_darkness_and_hidden_at_it() {
     );
 }
 
-/// When a cut starts, the area shall immediately put every room in view at darkness 0 with no object hidden, once for the
-/// cut, keeping the rooms ever seen. [`CCArea::SuspendForCutscene` 0x0067C980: the loop over +0x658 to 0x0067C9F2, +0x3FC at
-/// 0x0067C9F9; `CCArea::Update` 0x0068AF30: 0x0068AF68]
+/// When a cut starts, the area shall immediately put every room in view at darkness 0 with no object hidden, once for
+/// the cut, keeping the rooms ever seen. [`CCArea::SuspendForCutscene` 0x0067C980: the loop over +0x658 to 0x0067C9F2,
+/// +0x3FC at 0x0067C9F9; `CCArea::Update` 0x0068AF30: 0x0068AF68]
 #[test]
 fn a_cut_shows_every_room_once_and_keeps_the_rooms_ever_seen() {
     let (mut w, _, a, _) = two_areas();
@@ -474,8 +475,8 @@ struct Pair {
 }
 
 /// When a step between two rooms is taken, the area shall block it only while the pair has a registered door and every
-/// one of them blocks, the rooms in either order. [`CCArea::GetDoorsBetweenRooms` 0x00685100, `RegisterDoorBetweenRooms`
-/// 0x0068C190, `CCPlaceable::DoorBlocks` 0x0074BCC0]
+/// one of them blocks, the rooms in either order. [`CCArea::GetDoorsBetweenRooms` 0x00685100,
+/// `RegisterDoorBetweenRooms` 0x0068C190, `CCPlaceable::DoorBlocks` 0x0074BCC0]
 #[test]
 fn a_step_is_blocked_only_while_every_door_of_its_pair_blocks() {
     #[rustfmt::skip]
@@ -530,8 +531,8 @@ fn a_placeable_between_two_rooms_is_registered_as_their_door() {
 }
 
 /// When a door is registered between two rooms, the area shall at its next update work its rooms out again for the same
-/// party, through that door. [`CCArea::RegisterDoorBetweenRooms` 0x0068C190 setting +0x608; `CCArea::Update` 0x0068AF30 at
-/// 0x0068AFBD]
+/// party, through that door. [`CCArea::RegisterDoorBetweenRooms` 0x0068C190 setting +0x608; `CCArea::Update` 0x0068AF30
+/// at 0x0068AFBD]
 #[test]
 fn a_door_registered_works_the_rooms_out_again_through_it() {
     let (mut w, _, a, _) = two_areas();
@@ -557,9 +558,9 @@ struct Gathered {
     rooms: &'static [i32],
 }
 
-/// When the area gathers the party's rooms, the area shall immediately take each member's room once in the party's order,
-/// a dead or inactive member's too, and none for a member in no room. [`CCParty::GatherMemberRooms` 0x00635FD0 at
-/// 0x0068AF97]
+/// When the area gathers the party's rooms, the area shall immediately take each member's room once in the party's
+/// order, a dead or inactive member's too, and none for a member in no room. [`CCParty::GatherMemberRooms` 0x00635FD0
+/// at 0x0068AF97]
 #[test]
 fn the_partys_rooms_are_each_members_once_in_the_partys_order() {
     #[rustfmt::skip]

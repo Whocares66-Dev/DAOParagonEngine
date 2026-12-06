@@ -1,5 +1,6 @@
-//! The effects' materials: an emitter's material made from its VFX material object (a sprite family's, the distortion's,
-//! a mesh emitter's), an effect model's mesh materials, the pictures they bind, and the fog the area gives them.
+//! The effects' materials: an emitter's material made from its VFX material object (a sprite family's, the
+//! distortion's, a mesh emitter's), an effect model's mesh materials, the pictures they bind, and the fog the area
+//! gives them.
 
 use crate::render::material::{
     distortion::DaoDistortion, distortion::DaoDistortionParams, effects::DaoVfx, effects::DaoVfxMesh,
@@ -23,8 +24,8 @@ pub(crate) enum VfxMaterial {
 }
 
 /// `GraphicsStructures::Object::SetVariationTint` (0x00546700) for one node of the object: what its material's
-/// `mml_vUserColorMultiplier` (the name at 0x00AF7F00) is once the object is given `tint`. The exe keeps the tint on the
-/// object (+0x2CC, 0x0054673F) and walks its renderable nodes (+0x5C, 0x00546773): a node whose blueprint answers
+/// `mml_vUserColorMultiplier` (the name at 0x00AF7F00) is once the object is given `tint`. The exe keeps the tint on
+/// the object (+0x2CC, 0x0054673F) and walks its renderable nodes (+0x5C, 0x00546773): a node whose blueprint answers
 /// UseVariationTint (slot 10, CALL 0x005467CC: a mesh's byte +0x1AA, 0x0057CF00) and that has a material instance
 /// (+0x150, 0x005467D8) has the parameter set to the tint (`SetParameter` 0x004F3F40, CALL 0x005467EA), in place of the
 /// value its material gave it; any other node keeps `own`, its material's value. `None` for `tint` is an object never
@@ -82,10 +83,11 @@ impl EffectLibrary {
     }
 
     /// An emitter's material with its `mml_vUserColorMultiplier` set to `value` (`SetParameter` 0x004F3F40 from
-    /// `ObjectNodeEmitter::SetUserParameters` 0x005413E0, [`paragon_core::physics::object_node::set_user_parameters`]), in place
-    /// of its own. A sprite family's is a copy of `material` made once per value (kept with the library's materials, so
-    /// the area's fog reaches it); the distortion's draws no such parameter, and a mesh emitter's particles are not drawn
-    /// with the node's instance (their batch overrides the material by its name, 0x0058346E), so both are as they were.
+    /// `ObjectNodeEmitter::SetUserParameters` 0x005413E0, [`paragon_core::physics::object_node::set_user_parameters`]),
+    /// in place of its own. A sprite family's is a copy of `material` made once per value (kept with the library's
+    /// materials, so the area's fog reaches it); the distortion's draws no such parameter, and a mesh emitter's
+    /// particles are not drawn with the node's instance (their batch overrides the material by its name, 0x0058346E),
+    /// so both are as they were.
     pub(crate) fn with_user_colour(
         &mut self,
         assets: &mut VfxAssets,
@@ -126,9 +128,9 @@ impl EffectLibrary {
     }
 
     /// A material object's material, its `mml_vContactSheetParams` `sheet` (columns, rows, frames) where its node sets
-    /// them (an emitter's, [`paragon_core::rendering::emitter::blueprint::Emitter::contact_sheet`]; a trail's is 1 by 1), and its
-    /// material's own (1 by 1 where it has none) where `sheet` is None; its object given `tint` and its node's
-    /// UseVariationTint as `use_variation_tint` ([`set_variation_tint`]).
+    /// them (an emitter's, [`paragon_core::rendering::emitter::blueprint::Emitter::contact_sheet`]; a trail's is 1 by
+    /// 1), and its material's own (1 by 1 where it has none) where `sheet` is None; its object given `tint` and its
+    /// node's UseVariationTint as `use_variation_tint` ([`set_variation_tint`]).
     pub(crate) fn material_object(
         &mut self,
         install: &daolib_sys::Index,
@@ -273,7 +275,8 @@ impl EffectLibrary {
     }
 
     /// A mesh emitter's look (0x00592C60 asks for "ChunkyParticle_" + its model; 0x00583420 lays the emitter's material
-    /// over the model's own): every chunk of the model's mesh. None for a model not read (fxp_spirit_spawn_p's stray "0").
+    /// over the model's own): every chunk of the model's mesh. None for a model that fails to load
+    /// (fxp_spirit_spawn_p's stray "0").
     fn mesh_particle(
         &mut self,
         install: &daolib_sys::Index,
@@ -331,8 +334,8 @@ impl EffectLibrary {
             name
         };
         let mesh_file = msh(&model.mesh_file());
-        // A VFX mesh node (MMHMeshIsVFXMesh) names the .msh its chunk is in (MMHNodeMeshName): the aimed ability's marks
-        // (fxg_aoe_p's Indicator, in fx_l_plane.msh; #340), whose model's own .msh is empty.
+        // A VFX mesh node (MMHMeshIsVFXMesh) names the .msh its chunk is in (MMHNodeMeshName): the aimed ability's
+        // marks (fxg_aoe_p's Indicator, in fx_l_plane.msh; #340), whose model's own .msh is empty.
         let own = node_meshes(&bytes);
         let mut files: HashMap<String, Option<daolib_sys::Mesh>> = HashMap::new();
         let mut made = Vec::new();
@@ -366,8 +369,9 @@ impl EffectLibrary {
             let Some((built, _, _)) = crate::world::level::mesh::build_chunk(chunks, chunk, false) else {
                 continue;
             };
-            // The effect's tint reaches only a mesh whose blueprint byte +0x1AA is set (UseVariationTint, slot 10 of the
-            // node's blueprint, 0x0057CF00), SetVariationTint's test (0x005467C1..0x005467CC); the byte is false by default.
+            // The effect's tint reaches only a mesh whose blueprint byte +0x1AA is set (UseVariationTint, slot 10 of
+            // the node's blueprint, 0x0057CF00), SetVariationTint's test (0x005467C1..0x005467CC); the byte is false by
+            // default.
             let flagged = mesh.use_variation_tint;
             let Some(material) = self.mesh_material(
                 install,
@@ -398,8 +402,8 @@ impl EffectLibrary {
     /// emitter's +0x2BC; the caller gives the node's `MeshRef::use_variation_tint` of core. A VFX mesh node's colour
     /// (`material_colour`, its +0x1D0) is the submission's +0xD0 each draw (`ObjectNodeVFXMesh::RenderPasses`
     /// 0x0055AAD0, called on the node's +0x180 interface: its +0x50 is the node's +0x1D0), the shader's
-    /// aur_vExternalColor (inferred, as for the mesh particles: DAOLib EFFECTS.md); a plain mesh node writes none, and is
-    /// drawn with white.
+    /// aur_vExternalColor (inferred, as for the mesh particles: DAOLib EFFECTS.md); a plain mesh node writes none, and
+    /// is drawn with white.
     fn mesh_material(
         &mut self,
         install: &daolib_sys::Index,
@@ -451,8 +455,8 @@ impl EffectLibrary {
                     ));
                 }
             };
-            // GeneralGui.mat's pass has no depth test (Reticle.sta), as drawn: the game draws its group (3dGUI) after the
-            // world and before the characters, which cover the ring (draw_order.rs).
+            // GeneralGui.mat's pass has no depth test (Reticle.sta), as drawn: the game draws its group (3dGUI) after
+            // the world and before the characters, which cover the ring (draw_order.rs).
             let texture = mao
                 .textures()
                 .into_iter()
@@ -531,7 +535,8 @@ impl EffectLibrary {
         if let Some(found) = self.images.get(&file) {
             return found.clone();
         }
-        // As stored, for the game's shaders. A volume's frames loop through its depth, as the sampler's wrap loops them.
+        // As stored, for the game's shaders. A volume's frames loop through its depth, as the sampler's wrap loops
+        // them.
         let made = crate::world::level::pictures::read_image(install, &file, false)
             .map(|mut image| {
                 image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
@@ -618,8 +623,8 @@ mod tests {
         assert_eq!(set_variation_tint(Some(TINT), false, Some(OWN)), Some(OWN));
     }
 
-    /// SetVariationTint 0x00546700 is called only with a tint (0x007EAA69, 0x007EAA7F): on an object given none, no node
-    /// is written, flagged or not.
+    /// SetVariationTint 0x00546700 is called only with a tint (0x007EAA69, 0x007EAA7F): on an object given none, no
+    /// node is written, flagged or not.
     #[test]
     fn set_variation_tint_0x00546700_no_tint_writes_no_node() {
         assert_eq!(set_variation_tint(None, true, Some(OWN)), Some(OWN));

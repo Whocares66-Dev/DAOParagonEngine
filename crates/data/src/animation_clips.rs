@@ -26,9 +26,9 @@ mod tests {
     use super::read_clip;
     use paragon_core::animation::clip_set::Sampling;
 
-    /// The install's override clips are read as such (AnimationIsOverride 4012): the humanoid body overlay `mh_o.arms`, the
-    /// overlay flinch `mh_o.rct_odmg_v1` and the sword's combat-enter overlay `mh_c.sw_o_ent`; the eyelids' clip is additive
-    /// (DAOLib dev/ANIMATION.md, the mh_o.* table).
+    /// The install's override clips are read as such (AnimationIsOverride 4012): the humanoid body overlay `mh_o.arms`,
+    /// the overlay flinch `mh_o.rct_odmg_v1` and the sword's combat-enter overlay `mh_c.sw_o_ent`; the eyelids' clip is
+    /// additive (DAOLib dev/ANIMATION.md, the mh_o.* table).
     #[test]
     fn the_overlay_clips_are_override_by_their_flag() {
         let Some(install) = crate::test_support::install() else {

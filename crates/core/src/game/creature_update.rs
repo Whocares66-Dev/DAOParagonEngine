@@ -1319,7 +1319,8 @@ mod tests {
     /// - 0x0069F24A, 0x0069F281: both groups are popped before the flags are read; no flag leaves both off, though they
     ///   were pushed before;
     /// - 0x0069F29D `TEST BL, BL; JNS`, the push at 0x0069F2C3: EFFECT_FLAG_DISABLE_INPUT pushes the input group alone;
-    /// - 0x0069F2D5 `TEST BL, 0x1`, the push at 0x0069F2FC: EFFECT_FLAG_DISABLE_MOVEMENT pushes the movement group alone;
+    /// - 0x0069F2D5 `TEST BL, 0x1`, the push at 0x0069F2FC: EFFECT_FLAG_DISABLE_MOVEMENT pushes the movement group
+    ///   alone;
     /// - both flags push both groups; the other flags push neither.
     #[test]
     fn refresh_input_effect_groups_0x0069f200_pushes_each_group_by_its_flag() {

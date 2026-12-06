@@ -5,9 +5,9 @@
 use crate::pointer::{self, MovieInfo, Pointer, STATE_SHOWN};
 use crate::tokens::{Pending, ROUNDS, deliver_tokens};
 
-/// Property 3 (0x00519AA0, 0x00519B00): the values pending for a movie arrive as ids and strings in the order first queued,
-/// a later value for an id replacing it where it stands; what the callbacks queue comes in the next round, at most
-/// eleven rounds a delivery, and the rest is dropped.
+/// Property 3 (0x00519AA0, 0x00519B00): the values pending for a movie arrive as ids and strings in the order first
+/// queued, a later value for an id replacing it where it stands; what the callbacks queue comes in the next round, at
+/// most eleven rounds a delivery, and the rest is dropped.
 #[test]
 fn pending_values_arrive_in_order_in_rounds_of_what_the_callbacks_queue() {
     let mut pending = Pending::default();
@@ -28,8 +28,8 @@ fn pending_values_arrive_in_order_in_rounds_of_what_the_callbacks_queue() {
     assert!(pending.is_empty(), "what is left after the last round is dropped");
 }
 
-/// Property 10 (0x00515680): the movies under the pointer get the move from the top layer down, enabled until a modal one
-/// has been passed and disabled below it; `MouseOverInterface` (0x00511420) is true while one is under the pointer.
+/// Property 10 (0x00515680): the movies under the pointer get the move from the top layer down, enabled until a modal
+/// one has been passed and disabled below it; `MouseOverInterface` (0x00511420) is true while one is under the pointer.
 #[test]
 fn the_movies_under_a_modal_one_get_the_mouse_disabled() {
     let mut p = Pointer::default();

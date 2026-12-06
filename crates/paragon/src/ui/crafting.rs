@@ -1,20 +1,21 @@
 //! The crafting screen: the game's crafting.gfx (the full-screen GUI `Crafting`, scene 0x26, layer 3, with the book),
-//! opened where a script calls ShowCraftingGUI (a crafting skill's use: skill_crafting.ncs). Which recipes it lists, what
-//! each needs and making one are paragon-core's `crafting` module, read from the exe's `GUICrafting`; this file is the
-//! screen: the data tree the movie reads, the scene's show and close, the movie's messages routed.
+//! opened where a script calls ShowCraftingGUI (a crafting skill's use: skill_crafting.ncs). Which recipes it lists,
+//! what each needs and making one are paragon-core's `crafting` module, read from the exe's `GUICrafting`; this file is
+//! the screen: the data tree the movie reads, the scene's show and close, the movie's messages routed.
 //!
 //! What was taken from where:
-//! - The movie (crafting.gfx's ActionScript, FFDec export of the install's movie, class `Crafting`, also in DAOTurnBased's
-//!   build/research/crafting_as): it reads `GUI.SelectedChar.ID` and `.Name`, observes `GUICrafting.Skill` (its tab: the
-//!   skill's first rank, `BaseCraftingSkillOf`), counts `GUICrafting.Recipes` and groups them by each one's `.Skill` and
-//!   `.Type` (crafting_recipe_types' headers), reads `.ProductName`, `.ProductIcon`, `.ProductDescription`,
-//!   `.ProductAbilityID`, `.HaveAllIngredients`, `.ID` and lists `.Ingredients` (`.Name`, `.Icon`, `.Need`, `.Have`). A tab
-//!   is `SetValue GUICrafting.Skill <ability>`; Create sends `GUICrafting.CraftItem <recipe ID> <selected character>` and
-//!   at once reads the recipe's HaveAllIngredients again; Close sends `GUI.HideFullScreenGUI`.
+//! - The movie (crafting.gfx's ActionScript, FFDec export of the install's movie, class `Crafting`, also in
+//!   DAOTurnBased's build/research/crafting_as): it reads `GUI.SelectedChar.ID` and `.Name`, observes
+//!   `GUICrafting.Skill` (its tab: the skill's first rank, `BaseCraftingSkillOf`), counts `GUICrafting.Recipes` and
+//!   groups them by each one's `.Skill` and `.Type` (crafting_recipe_types' headers), reads `.ProductName`,
+//!   `.ProductIcon`, `.ProductDescription`, `.ProductAbilityID`, `.HaveAllIngredients`, `.ID` and lists `.Ingredients`
+//!   (`.Name`, `.Icon`, `.Need`, `.Have`). A tab is `SetValue GUICrafting.Skill <ability>`; Create sends
+//!   `GUICrafting.CraftItem <recipe ID> <selected character>` and at once reads the recipe's HaveAllIngredients again;
+//!   Close sends `GUI.HideFullScreenGUI`.
 //! - The engine (0x0060B300, 0x007276E0, 0x007262D0, 0x00726430: paragon-core's crafting.rs says each): the recipes are
-//!   built when the scene is shown and counted again after each craft. The craft's handler runs inside the movie's send in
-//!   the game, and so here (gui.rs `dispatch`): the world's craft is made and the screen's recipes are counted again from
-//!   the world in the same call, before the movie's read.
+//!   built when the scene is shown and counted again after each craft. The craft's handler runs inside the movie's send
+//!   in the game, and so here (gui.rs `dispatch`): the world's craft is made and the screen's recipes are counted again
+//!   from the world in the same call, before the movie's read.
 //! - Showing the scene raises EVENT_TYPE_GUI_OPENED with GUI_CRAFTING (38) (gui.rs's scene_events).
 //! - Eluvian's `craft` tool (DAOEluvianMCP src/core/Craft.cpp) drives the same tree in the running game: what was seen
 //!   there (each recipe's Name with "?" before it, the Create's message) agrees.
@@ -36,9 +37,9 @@ fn default_icon(install: &daolib_sys::Index, base: i32) -> Option<String> {
         .and_then(|c| c.text().map(str::to_owned))
 }
 
-/// The fields `ReadDisplay` (0x007532E0) reads of the resref's .uti, none where there is no template; the LocStrings' texts
-/// through the talk tables. The exe's allocation of the file (0x0075334E), its
-/// root cursor (0x00753399) and its release (0x0075363D) are the template's parse and drop here.
+/// The fields `ReadDisplay` (0x007532E0) reads of the resref's .uti, none where there is no template; the LocStrings'
+/// texts through the talk tables. The exe's allocation of the file (0x0075334E), its root cursor (0x00753399) and its
+/// release (0x0075363D) are the template's parse and drop here.
 fn template_fields(
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
@@ -60,8 +61,8 @@ fn template_fields(
     })
 }
 
-/// `ReadDisplay` (0x007532E0, paragon-core's `read_display`) over the resref's .uti, the outputs starting empty and 0 as
-/// the callers' do.
+/// `ReadDisplay` (0x007532E0, paragon-core's `read_display`) over the resref's .uti, the outputs starting empty and 0
+/// as the callers' do.
 fn template(
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
@@ -118,7 +119,8 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     info!("gui: crafting closed");
 }
 
-/// The screen's CraftItem: the world's craft (crafting.rs), then the screen's recipes counted again. True where it was one.
+/// The screen's CraftItem: the world's craft (crafting.rs), then the screen's recipes counted again. True where it was
+/// one.
 pub(crate) fn message(
     message: &str,
     tree: &SharedTree,

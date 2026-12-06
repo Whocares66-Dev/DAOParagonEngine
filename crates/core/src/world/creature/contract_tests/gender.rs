@@ -48,9 +48,9 @@ fn a_gender_is_stored_as_its_low_byte_held_to_1_to_3() {
 }
 
 /// When a creature is made and no template or script has given its gender, the creature shall hold the appearance
-/// constructor's 0, which GetCreatureGender answers, and a script's 1 shall then be a new gender that rebuilds its model.
-/// [CAppearance::CAppearance 0x0074A440: 0x0074A46B, 0x0074A497; GETCREATUREGENDER 0x0065A400: the byte of appearance
-/// +0x7B0 at +0x50; SetCreatureGender 0x0065A470: the raw compare 0x0065A50B]
+/// constructor's 0, which GetCreatureGender answers, and a script's 1 shall then be a new gender that rebuilds its
+/// model. [CAppearance::CAppearance 0x0074A440: 0x0074A46B, 0x0074A497; GETCREATUREGENDER 0x0065A400: the byte of
+/// appearance +0x7B0 at +0x50; SetCreatureGender 0x0065A470: the raw compare 0x0065A50B]
 #[test]
 fn a_creature_given_no_gender_holds_the_constructors_0() {
     let (mut w, area) = world();
@@ -162,10 +162,11 @@ fn the_leaders_gender_orders_the_talk_tables() {
     }
 }
 
-/// When a script changes the gender of a creature whose appearance has been sized, the creature shall keep the height the
-/// sizing stored, the old gender's column; a creature never sized reads its row at its gender now. [SetCreatureGender
-/// 0x0065A470: `CopyFrom` 0x0074A610 ends with `SetHeight` of the source's, `SetGender` 0x00747B50 sizes nothing;
-/// `CAppearance::SizeFromAprBase` 0x00748A40 reads the gender at its call, 0x00748A7C; `CCCreature::GetHeight` 0x006A1A30]
+/// When a script changes the gender of a creature whose appearance has been sized, the creature shall keep the height
+/// the sizing stored, the old gender's column; a creature never sized reads its row at its gender now.
+/// [SetCreatureGender 0x0065A470: `CopyFrom` 0x0074A610 ends with `SetHeight` of the source's, `SetGender` 0x00747B50
+/// sizes nothing; `CAppearance::SizeFromAprBase` 0x00748A40 reads the gender at its call, 0x00748A7C;
+/// `CCCreature::GetHeight` 0x006A1A30]
 #[test]
 fn a_new_gender_keeps_the_height_the_appearance_was_sized_with() {
     /// Fixture: an apr_base row of the elves' heights, a man's 1.60 and a woman's 1.55.

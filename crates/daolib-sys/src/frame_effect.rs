@@ -1,6 +1,6 @@
 //! A frame effect file (core's `dao/core/FrameEffect.h`, DAOLib #292, its `dev/FRAME_EFFECTS.md`): the effects a
-//! `.ffx.xml` holds as the engine's builder (FBEffectBuilderXML2, 0x004698E0) holds them: resources, requirements, stages
-//! by event, each filter's instructions. Copied out of the shim into Rust values, as the other wrappers are.
+//! `.ffx.xml` holds as the engine's builder (FBEffectBuilderXML2, 0x004698E0) holds them: resources, requirements,
+//! stages by event, each filter's instructions. Copied out of the shim into Rust values, as the other wrappers are.
 
 use crate::{Result, ffi, last_error, text};
 use std::ffi::c_char;
@@ -166,8 +166,8 @@ impl FrameEffectFile {
     }
 }
 
-/// The effects of a `.ffx.xml`'s text, in file order, what the engine would hold with its cinematics flag off (0x00C1E8B7):
-/// a broken effect not there, nothing after a cinematics-only one.
+/// The effects of a `.ffx.xml`'s text, in file order, what the engine would hold with its cinematics flag off
+/// (0x00C1E8B7): a broken effect not there, nothing after a cinematics-only one.
 pub fn read_frame_effects(text_of_file: &[u8]) -> Result<Vec<FrameEffectFile>> {
     let raw = unsafe { ffi::dl_ffx_read(text_of_file.as_ptr().cast::<c_char>(), text_of_file.len(), 0) };
     if raw.is_null() {
@@ -378,8 +378,8 @@ mod tests {
     }
 
     /// The builder's destructor (0x004698E0) tears down the list it holds its effects in, and only that list
-    /// (0x004698E9 to std::list's _Tidy). The effects are copied out before the shim frees its builder, so what a reader
-    /// holds survives that free. Dropping one reader's effects leaves another reader's effects whole.
+    /// (0x004698E9 to std::list's _Tidy). The effects are copied out before the shim frees its builder, so what a
+    /// reader holds survives that free. Dropping one reader's effects leaves another reader's effects whole.
     #[test]
     fn destroying_the_builder_frees_its_effects_and_only_its_own() {
         let first = read_frame_effects(FILE.as_bytes()).expect("read");

@@ -9,17 +9,18 @@
 //! - The movies name a class with or without its `Message` (`GUI.GoToQuest`, `GUI.GoToGuiWithFollowerMessage`).
 //! - `GuiExternal::SendMessage` (0x0051C83B) takes the object path and the name at the last dot (`BuildSendMessage`
 //!   0x00524E30) and has the new message read the remaining values in order (0x00524D40). A value's reader does nothing
-//!   past the last value, so a field left over keeps its default, 0, false or empty. Numbers are cut toward zero (an int by
-//!   `_ftol`, 0x005271E0; an unsigned by FISTP under round-toward-zero, keeping the low word, 0x00527210), a float is the
-//!   double narrowed (0x00527260), a string reads a value's string (0x005270A0), and a bool copies the value's first payload
-//!   byte (0x005270F0).
+//!   past the last value, so a field left over keeps its default, 0, false or empty. Numbers are cut toward zero (an
+//!   int by `_ftol`, 0x005271E0; an unsigned by FISTP under round-toward-zero, keeping the low word, 0x00527210), a
+//!   float is the double narrowed (0x00527260), a string reads a value's string (0x005270A0), and a bool copies the
+//!   value's first payload byte (0x005270F0).
 //!
 //! Paragon's message handlers take text, as the fscommand's route gives it (`ExternalCommands.SendMessageArgs`), so the
 //! typed route (`ExternalCommands.SendMessageValues`, which no shipped movie calls) is turned into the same text here.
 //!
-//! A value of the wrong kind is read as the payload is found (`ReadBool` 0x005270F0, `ReadWString` 0x005270A0 test no type): a
-//! number's low byte for a bool field is reproduced; a string's pointer read as a bool and a number read as a string's pointer
-//! are addresses, which read here as false and empty. The messages marked `None` have no field list here: their values go as text.
+//! A value of the wrong kind is read as the payload is found (`ReadBool` 0x005270F0, `ReadWString` 0x005270A0 test no
+//! type): a number's low byte for a bool field is reproduced; a string's pointer read as a bool and a number read as a
+//! string's pointer are addresses, which read here as false and empty. The messages marked `None` have no field list
+//! here: their values go as text.
 
 use paragon_core::gui::panels::messages::Value;
 use paragon_gui::player::ExternalValue;
@@ -34,8 +35,8 @@ fn value(v: &ExternalValue) -> Value {
     }
 }
 
-/// `ExternalInterface.call("SendMessage", "<path>.<name>", values...)` (0x0051C83B: the count not 0 and the first value a
-/// string, else nothing) as the text the handlers take. Values past a message's fields are not read.
+/// `ExternalInterface.call("SendMessage", "<path>.<name>", values...)` (0x0051C83B: the count not 0 and the first value
+/// a string, else nothing) as the text the handlers take. Values past a message's fields are ignored.
 pub fn from_values(values: &[ExternalValue]) -> Option<String> {
     let values: Vec<Value> = values.iter().map(value).collect();
     paragon_core::gui::panels::messages::from_values(&values)

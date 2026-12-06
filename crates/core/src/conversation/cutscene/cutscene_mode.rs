@@ -1,24 +1,26 @@
-//! Game mode 5, the cutscene mode (`GameModeCutscene`, vtable 0x00B0E76C, one instance): the mode a script's cutscene plays
-//! in. It holds what the mode itself keeps: the cut handed in with its request, its finished byte, the subtitle it serves
-//! the interface.
+//! Game mode 5, the cutscene mode (`GameModeCutscene`, vtable 0x00B0E76C, one instance): the mode a script's cutscene
+//! plays in. It holds what the mode itself keeps: the cut handed in with its request, its finished byte, the subtitle
+//! it serves the interface.
 //!
 //! What happens, in order:
-//! 1. LoadCutscene (0x0066D230) loads the cut ([`super::cutscene_player::loads`]); only a cut that loads files the request
-//!    for mode 5 with the cut as its data (`World::load_cutscene`). The take hands the data over ([`CutsceneMode::accept`],
-//!    `AcceptData` 0x00691D20) and enters the mode.
-//! 2. The enter (0x00692980) clears the finished byte and the subtitle ([`CutsceneMode::enter`]), holds the world's clocks,
-//!    turns saving off and lets the party's area slots go (the controller's switch); the host takes the cut
+//! 1. LoadCutscene (0x0066D230) loads the cut ([`super::cutscene_player::loads`]); only a cut that loads files the
+//!    request for mode 5 with the cut as its data (`World::load_cutscene`). The take hands the data over
+//!    ([`CutsceneMode::accept`], `AcceptData` 0x00691D20) and enters the mode.
+//! 2. The enter (0x00692980) clears the finished byte and the subtitle ([`CutsceneMode::enter`]), holds the world's
+//!    clocks, turns saving off and lets the party's area slots go (the controller's switch); the host takes the cut
 //!    ([`CutsceneMode::take_request`]), stops the controlled creature, binds the actors and starts the player.
-//! 3. Each frame the player is updated with the frame clock's seconds (`Update` 0x00692C60); a skip goes to the next skip
-//!    marker or ends the cut ([`CutsceneMode::skip`]); a spoken line sets the subtitle and its voice's end clears it.
+//! 3. Each frame the player is updated with the frame clock's seconds (`Update` 0x00692C60); a skip goes to the next
+//!    skip marker or ends the cut ([`CutsceneMode::skip`]); a spoken line sets the subtitle and its voice's end clears
+//!    it.
 //! 4. When the player's update answers false the mode is finished (`MarkFinished` 0x00691F40,
 //!    [`crate::world::World::mark_cutscene_finished`]) and the controller's next update leaves it
-//!    ([`crate::game_modes::enter_leave`]): the subtitle cleared, then inside the leave the player torn down
-//!    and the end script run with the mode still 5 and the world held (the host's [`FrameHost::end_cutscene`](crate::game_modes::game_mode_controller::FrameHost::end_cutscene)), then the
-//!    clocks let go and the next mode entered.
+//!    ([`crate::game_modes::enter_leave`]): the subtitle cleared, then inside the leave the player torn down and the
+//!    end script run with the mode still 5 and the world held (the host's
+//!    [`FrameHost::end_cutscene`](crate::game_modes::game_mode_controller::FrameHost::end_cutscene)), then the clocks
+//!    let go and the next mode entered.
 //!
-//! The camera pose the enter saves and the leave puts back is the camera's (the app's rig driver); the cut's view is the
-//! player's step's.
+//! The camera pose the enter saves and the leave puts back is the camera's (the app's rig driver); the cut's view is
+//! the player's step's.
 
 use crate::conversation::cutscene::cutscene_player::CutscenePlayer;
 
@@ -45,9 +47,9 @@ pub struct CutsceneMode {
 /// The subtitle the mode serves (`SetSubtitle` 0x00691FF0, `ClearSubtitle` 0x006920B0): the line last set, a string
 /// reference, and whether it has a voice.
 ///
-/// The exe stores the empty text where the line has a voice and the subtitles option (`CClientOptions+0x78`) is below 1,
-/// read as the line is set; here the option is read as the text is shown ([`Subtitle::shown`]), the interface's options
-/// being the host's. Only a change of the option during a voiced line tells the two apart.
+/// The exe stores the empty text where the line has a voice and the subtitles option (`CClientOptions+0x78`) is below
+/// 1, read as the line is set; here the option is read as the text is shown ([`Subtitle::shown`]), the interface's
+/// options being the host's. Only a change of the option during a voiced line tells the two apart.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Subtitle {
     line: Option<u32>,
@@ -60,7 +62,8 @@ impl Subtitle {
         *self = Self { line, voiced };
     }
 
-    /// `ClearSubtitle`: emptied where `line` is none or is the line shown, so a line's voice ending clears only its own.
+    /// `ClearSubtitle`: emptied where `line` is none or is the line shown, so a line's voice ending clears only its
+    /// own.
     pub fn clear(&mut self, line: Option<u32>) {
         if line.is_none() || line == self.line {
             *self = Self::default();
@@ -78,8 +81,8 @@ impl Subtitle {
 pub enum CutsceneSkip {
     /// The next update jumps to the next skip marker.
     ToMarker,
-    /// No marker left: the cut is over at its next update, its sounds to stop as it is let go; the music goes back to its
-    /// main track (`SeekToNextSkipMarker` 0x007CF2E0 with none left).
+    /// No marker left: the cut is over at its next update, its sounds to stop as it is let go; the music goes back to
+    /// its main track (`SeekToNextSkipMarker` 0x007CF2E0 with none left).
     ToEnd,
 }
 
@@ -139,7 +142,8 @@ impl CutsceneMode {
 mod tests {
     use super::*;
 
-    /// `SetSubtitle` 0x00691FF0: a voiced line shows no text below the subtitles option's 1; an unvoiced line always shows.
+    /// `SetSubtitle` 0x00691FF0: a voiced line shows no text below the subtitles option's 1; an unvoiced line always
+    /// shows.
     #[test]
     fn a_voiced_line_shows_its_subtitle_only_with_the_option_on() {
         let mut s = Subtitle::default();

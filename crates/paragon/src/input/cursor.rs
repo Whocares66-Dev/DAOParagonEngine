@@ -6,20 +6,22 @@
 //!   files are 32 x 32, 8 bits a pixel with an AND mask, each with its hotspot.
 //! - **The set** (`PlatformWin32` slot 15, 0x00415490, reached through `GUISystem` slot 0x110, 0x00523960): the name
 //!   given, ".cur" put on, its handle from the map, `SetCursor` only when it differs from the last; nothing while the
-//!   orbit holds the cursor (+0x5E, camera.rs) or the pointer is outside the client area (+0x9C). An empty name is the interface's own cursor, `GUISystem` +0x104, which
-//!   its constructor makes "standard" (0x00524379) and `ScaleformManager::Update` (0x00516760) writes each frame through
-//!   slot 0x114 (`SetDefaultCursorName` 0x005239B0, `DragonAgeGUISystem`'s 0x0060BBC0): [`interface_default`].
-//! - **The modes' own**: the base `GameMode::UpdateCursorShape` (0x00694800: the loading, GUI, character creation, party
-//!   picker, fixed, fly-camera, dead and start-menu modes) asks for the empty name; a conversation, a cutscene and a movie
-//!   (0x0068CD50) have the idle cursor ([`Idle`], 0x00694880).
+//!   orbit holds the cursor (+0x5E, camera.rs) or the pointer is outside the client area (+0x9C). An empty name is the
+//!   interface's own cursor, `GUISystem` +0x104, which its constructor makes "standard" (0x00524379) and
+//!   `ScaleformManager::Update` (0x00516760) writes each frame through slot 0x114 (`SetDefaultCursorName` 0x005239B0,
+//!   `DragonAgeGUISystem`'s 0x0060BBC0): [`interface_default`].
+//! - **The modes' own**: the base `GameMode::UpdateCursorShape` (0x00694800: the loading, GUI, character creation,
+//!   party picker, fixed, fly-camera, dead and start-menu modes) asks for the empty name; a conversation, a cutscene
+//!   and a movie (0x0068CD50) have the idle cursor ([`Idle`], 0x00694880).
 //! - **The choice**, each frame (`GameModeExplore` slot 0x70, 0x0070F600, which `GameModeCombat` inherits), over what
 //!   `UpdateCursor` (0x0070F270) left (controls.rs `UnderCursor`):
 //!   1. The middle button held (input 0x10 `CameraPanMode`) with the camera controller's slot 0x44 true
 //!      (`CameraControllerExplore` 0x0076EF50: its +0x20 is 1): "panning" when its slot 0x48 (0x0076EF60: its +0x70,
 //!      +0x74 not both 0x80000000) is true, else "panning1".
-//!   2. The pointer over the interface with no cursor object: "" (the interface's default cursor, [`interface_default`]:
-//!      what the movie under the pointer asked for through its `SetCursor` fscommand), or "standard_targeting" while an
-//!      ability is aimed. A portrait's party member is a cursor object, so it takes branch 4, not the movie's.
+//!   2. The pointer over the interface with no cursor object: "" (the interface's default cursor,
+//!      [`interface_default`]: what the movie under the pointer asked for through its `SetCursor` fscommand), or
+//!      "standard_targeting" while an ability is aimed. A portrait's party member is a cursor object, so it takes
+//!      branch 4, not the movie's.
 //!   3. The select button held (input 0x4B `Pre_Selection`, bound to button 0xC at 0x006E6344): "standard_pressed",
 //!      before the aim is asked (the aim's groups do not let the input through, input/tables.rs).
 //!   4. An object: 0x0070CDA0's name for it (below).
@@ -30,14 +32,15 @@
 //!   aim.rs `cursor_name`, #340), "standard_targeting" over the interface.
 //! - **An object's name** (0x0070CDA0): a creature (type byte 6) by the click's kind (0x0070CAD0; with input 0x32
 //!   `ShowSecondaryInteraction` held, the secondary's, 0x0070CC50): 4 "attack" (but "standard" while bit 4,
-//!   EFFECT_FLAG_DISABLE_COMBAT, of the party's common effect flags, 0x0062FFC0, is set: `test bl, 4` at 0x0070CE4A), 3 "converse" (or "examine" with the creature's byte +0xC94), 8 "chest", -1
-//!   "invalid" (unless the creature's +0x4F8), else "standard". A placeable (type byte 10) whose +0x42C (interactive)
-//!   is set: `placeable_interactions` (table 100) at its action (slot 0x100: Action0, or Action1 with input 0x32
-//!   held), column `CursorID`, or `Disabledcursorid` where 0x006A8860 says the controlled creature cannot (only an
-//!   Action0 of 3, Unlock: a placeable not needing its key (+0x5E4) whose lock is under 10000 (+0x5E0) with a creature
-//!   that has ability 4020 HIDDEN_ROGUE, else the key (+0x574's tag) in the creature's backpack, +0xBF0). Anything else
-//!   "standard". Then, but for "standard", "_pressed" is put on while the act button is held (input 0x49
-//!   `Pre_PerformAction`, bound to button 0xD at 0x006E6A38).
+//!   EFFECT_FLAG_DISABLE_COMBAT, of the party's common effect flags, 0x0062FFC0, is set: `test bl, 4` at 0x0070CE4A), 3
+//!   "converse" (or "examine" with the creature's byte +0xC94), 8 "chest", -1 "invalid" (unless the creature's +0x4F8),
+//!   else "standard". A placeable (type byte 10) whose +0x42C (interactive) is set: `placeable_interactions`
+//!   (table 100) at its action (slot 0x100: Action0, or Action1 with input 0x32 held), column `CursorID`, or
+//!   `Disabledcursorid` where 0x006A8860 says the controlled creature cannot (only an Action0 of 3, Unlock: a placeable
+//!   not needing its key (+0x5E4) whose lock is under 10000 (+0x5E0) with a creature that has ability 4020
+//!   HIDDEN_ROGUE, else the key (+0x574's tag) in the creature's backpack, +0xBF0). Anything else "standard". Then, but
+//!   for "standard", "_pressed" is put on while the act button is held (input 0x49 `Pre_PerformAction`, bound to button
+//!   0xD at 0x006E6A38).
 //!
 //! Input 0x32 (`ShowSecondaryInteraction`) is Shift alone (bound at 0x006E6B6C, input/tables.rs). INFERRED (#169): the
 //! the statue byte +0xC94 and the party byte +0x4F8 are read); 0x0071BEC0 taken as "has the ability" and
@@ -130,8 +133,8 @@ const NAMES: [&str; 69] = [
     "hidden_cursor",
 ];
 
-/// The loaded cursors by their lower-case names without the ".cur" (Windows' file names are not case-sensitive), and the
-/// one last set (the platform's +0x90, the handle `SetCursor` was last given; none at first, 0x00416969).
+/// The loaded cursors by their lower-case names without the ".cur" (Windows' file names are not case-sensitive), and
+/// the one last set (the platform's +0x90, the handle `SetCursor` was last given; none at first, 0x00416969).
 #[derive(Resource, Default)]
 struct Cursors {
     by_name: HashMap<String, CustomCursorImage>,
@@ -144,8 +147,8 @@ const CUR: &str = ".cur";
 
 impl Cursors {
     /// `Eclipse::PlatformWin32::SetCursorByName` 0x00415490 (`PlatformWin32` slot 15): nothing unless the pointer is in
-    /// the window's client area (`in_client`, +0x9C) and the orbit does not hold the cursor (`held`, +0x5E). The name is
-    /// lower-cased (0x004C3970), ".cur" put on unless its last four characters are already ".cur" (0x004C0E80 is
+    /// the window's client area (`in_client`, +0x9C) and the orbit does not hold the cursor (`held`, +0x5E). The name
+    /// is lower-cased (0x004C3970), ".cur" put on unless its last four characters are already ".cur" (0x004C0E80 is
     /// "differs"), and its cursor looked up among those loaded; one not loaded is the map's default, a null handle
     /// (`NamedWStringMap`'s +0x28, 0 from the constructor at 0x00416964), which is passed over, as is the cursor last
     /// set. Any other is set and remembered: the cursor to give the window.
@@ -164,8 +167,9 @@ impl Cursors {
     }
 }
 
-/// `GameModeExplore::ClearCursorLookTarget` (0x0070BF00), which on forgetting a remembered look target sets the GUI system's cursor to
-/// "standard" (`GUISystem::SetCursor` through the slot at 0x110, with the string L"standard" built at 0x0070BF64), before the mode's own ask.
+/// `GameModeExplore::ClearCursorLookTarget` (0x0070BF00), which on forgetting a remembered look target sets the GUI
+/// system's cursor to "standard" (`GUISystem::SetCursor` through the slot at 0x110, with the string L"standard" built
+/// at 0x0070BF64), before the mode's own ask.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct ResetCursor;
 
@@ -185,8 +189,8 @@ impl Plugin for CursorPlugin {
     }
 }
 
-/// `LoadCursors` (0x004158C0): each name's `.cur` from the install's cursors folder; one that is missing or unreadable is
-/// left out, as `LoadImageW`'s failure leaves a null handle that the set passes over.
+/// `LoadCursors` (0x004158C0): each name's `.cur` from the install's cursors folder; one that is missing or unreadable
+/// is left out, as `LoadImageW`'s failure leaves a null handle that the set passes over.
 fn load_cursors(
     game: Option<Res<crate::world::level::GameDir>>,
     mut cursors: ResMut<Cursors>,
@@ -226,7 +230,8 @@ fn load_cursors(
     info!("{} cursors loaded", cursors.by_name.len());
 }
 
-/// What `GUISystem::SetCursor` (0x00523960) is given: a name, or the empty name, which is the interface's default cursor.
+/// What `GUISystem::SetCursor` (0x00523960) is given: a name, or the empty name, which is the interface's default
+/// cursor.
 #[derive(Debug, PartialEq, Eq)]
 enum Request {
     Name(String),
@@ -252,8 +257,8 @@ struct ChooseFrame<'w, 's> {
     switches: MessageReader<'w, 's, StateTransitionEvent<paragon_core::gui::GameMode>>,
 }
 
-/// What the explore and combat modes' choice (0x0070F600) reads of the inputs and the pointer, taken before it runs over
-/// the rules.
+/// What the explore and combat modes' choice (0x0070F600) reads of the inputs and the pointer, taken before it runs
+/// over the rules.
 struct PickInputs {
     under: UnderCursor,
     over_gui: bool,
@@ -280,21 +285,23 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
             return;
         };
         // Each mode entered seeds its idle cursor (`GameMode::Enter` 0x00694AE0: 0x00694BD6 to 0x00694C08), the pointer
-        // where it is then (`Input::AxisPair(CursorPosition)`, 0x00694C02): for each switch into a mode published since the
-        // last frame (`GameMode::has_enter`, crate::modes). Every message is read, so none is seen again.
+        // where it is then (`Input::AxisPair(CursorPosition)`, 0x00694C02): for each switch into a mode published since
+        // the last frame (`GameMode::has_enter`, crate::modes). Every message is read, so none is seen again.
         let entered = f
             .switches
             .read()
             .filter(|switch| switch.entered.is_some_and(paragon_core::gui::GameMode::has_enter))
             .count();
-        // The point is `Input::AxisPair(CursorPosition)` (0x00892670, input 0x2B at 0x006948B0), through the groups' gate.
+        // The point is `Input::AxisPair(CursorPosition)` (0x00892670, input 0x2B at 0x006948B0), through the groups'
+        // gate.
         let at = f
             .inputs
             .axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
         if entered > 0 {
             f.idle.enter(at);
         }
-        // 0x0068CD50: the idle cursor, set directly. Each mode entered seeded its own (`GameMode::Enter` 0x00694AE0, above).
+        // 0x0068CD50: the idle cursor, set directly. Each mode entered seeded its own (`GameMode::Enter` 0x00694AE0,
+        // above).
         let dt = f.time.delta_secs();
         let idle_request = if shape == ModeCursor::Idle {
             f.idle.step(at, dt).map(|name| Request::Name(name.to_owned()))
@@ -370,7 +377,8 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
     let Ok(mut f) = frame.get_mut(world) else {
         return;
     };
-    // The movies' `SetCursorMessage`s (0x00523940 -> `SetCursor`) were handled as they were sent, before the mode's own ask.
+    // The movies' `SetCursorMessage`s (0x00523940 -> `SetCursor`) were handled as they were sent, before the mode's own
+    // ask.
     let asked = std::mem::take(&mut f.over.asked).into_iter().map(|name| {
         if name.is_empty() {
             Request::Interface
@@ -378,7 +386,8 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
             Request::Name(name)
         }
     });
-    // The look target cleared before the mode's ask (`ClearCursorLookTarget` 0x0070BF00, from the explore mode's update, enter and leave).
+    // The look target cleared before the mode's ask (`ClearCursorLookTarget` 0x0070BF00, from the explore mode's
+    // update, enter and leave).
     let reset: Vec<Request> = ended
         .into_iter()
         .chain(f.resets.read().map(|_| STANDARD))
@@ -406,8 +415,9 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
     frame.apply(world);
 }
 
-/// 0x0070F600's pan test: input 0x10 `CameraPanMode` down (the pan's button, through the groups' gate, 0x0070F651) with the
-/// tactical camera (slot 0x44), and whether its grab is under way (slot 0x48); none when the pan's branch is not taken.
+/// 0x0070F600's pan test: input 0x10 `CameraPanMode` down (the pan's button, through the groups' gate, 0x0070F651) with
+/// the tactical camera (slot 0x44), and whether its grab is under way (slot 0x48); none when the pan's branch is not
+/// taken.
 pub(crate) fn panning(inputs: &crate::input::Inputs, camera: Option<&crate::camera::GameCamera>) -> Option<bool> {
     let down = inputs.is_down(paragon_core::input::tables::NumberedInput::CameraPanMode);
     (down && camera.is_some_and(|c| c.is_on() && c.is_tactical_view()))
@@ -461,7 +471,8 @@ mod tests {
         cursors
     }
 
-    /// The hotspot of the cursor `SetCursorByName` sets for `name` in the client area with the cursor free; None for none.
+    /// The hotspot of the cursor `SetCursorByName` sets for `name` in the client area with the cursor free; None for
+    /// none.
     fn set(cursors: &mut Cursors, name: &str) -> Option<(u16, u16)> {
         cursors.set_cursor_by_name(name, true, false).map(|c| c.hotspot)
     }
@@ -498,8 +509,8 @@ mod tests {
         assert_eq!(set(&mut cursors, &format!("hand{CUR}{CUR}")), None);
     }
 
-    /// 0x00415490: a name not loaded finds the map's null default (0x006003E0, +0x28 zeroed at 0x00416964): nothing set,
-    /// the last cursor kept.
+    /// 0x00415490: a name not loaded finds the map's null default (0x006003E0, +0x28 zeroed at 0x00416964): nothing
+    /// set, the last cursor kept.
     #[test]
     fn set_cursor_by_name_0x00415490_passes_over_a_name_with_no_cursor() {
         let mut cursors = two_cursors();
@@ -509,8 +520,8 @@ mod tests {
         assert_eq!(set(&mut cursors, "hand"), None);
     }
 
-    /// 0x00415490 compares the cursor found with the last set (+0x90, 0x00415546), not the names: the same cursor written
-    /// otherwise is passed over.
+    /// 0x00415490 compares the cursor found with the last set (+0x90, 0x00415546), not the names: the same cursor
+    /// written otherwise is passed over.
     #[test]
     fn set_cursor_by_name_0x00415490_passes_over_the_cursor_last_set() {
         let mut cursors = two_cursors();
@@ -537,8 +548,8 @@ mod tests {
         assert_eq!(set(&mut two_cursors(), "hand"), Some((2, 2)));
     }
 
-    /// `GUISystem::SetCursor` 0x00523960 into 0x00415490: the empty name is the interface's cursor, set as that name; an
-    /// interface cursor left empty reaches the set as the empty name, which no cursor has.
+    /// `GUISystem::SetCursor` 0x00523960 into 0x00415490: the empty name is the interface's cursor, set as that name;
+    /// an interface cursor left empty reaches the set as the empty name, which no cursor has.
     #[test]
     fn set_cursor_by_name_0x00415490_sets_the_interface_cursor_for_the_empty_name() {
         let mut cursors = two_cursors();
@@ -547,8 +558,8 @@ mod tests {
         assert_eq!(set(&mut cursors, set_cursor("", STANDARD)), Some((1, 1)));
     }
 
-    /// `GUISystem::SetDefaultCursorName` 0x005239B0 copies the name it is given whole into +0x104, over whatever was there:
-    /// the next empty name `GUISystem::SetCursor` 0x00523960 is given hands on exactly that name.
+    /// `GUISystem::SetDefaultCursorName` 0x005239B0 copies the name it is given whole into +0x104, over whatever was
+    /// there: the next empty name `GUISystem::SetCursor` 0x00523960 is given hands on exactly that name.
     #[test]
     fn set_default_cursor_name_0x005239b0_replaces_the_interface_cursor_whole() {
         let mut over = crate::ui::hud::PointerOverGui::default();
@@ -570,8 +581,8 @@ mod tests {
         assert_eq!(set_cursor("", &over.cursor), "");
     }
 
-    /// `GUISystem`'s constructor makes +0x104 "standard" (0x00524379): before the interface sets one, the empty name sets
-    /// "standard".
+    /// `GUISystem`'s constructor makes +0x104 "standard" (0x00524379): before the interface sets one, the empty name
+    /// sets "standard".
     #[test]
     fn set_cursor_0x00523960_gives_standard_before_the_interface_sets_its_cursor() {
         let over = crate::ui::hud::PointerOverGui::default();
@@ -597,8 +608,8 @@ mod tests {
     }
 
     /// `CreateMainWindow` (0x00416760) loads the cursor set (`LoadCursors` 0x004158C0, at 0x004168B5) as the window is
-    /// made, at start-up: before any frame's update, the install's cursors are in the map by their lower-case names, and
-    /// a name whose file is missing is left out.
+    /// made, at start-up: before any frame's update, the install's cursors are in the map by their lower-case names,
+    /// and a name whose file is missing is left out.
     #[test]
     fn the_cursors_are_loaded_at_start_up() {
         let (game, folder) = game_folder("test");
@@ -615,7 +626,8 @@ mod tests {
         assert_eq!(cursors.by_name["standard"].hotspot, (1, 0));
     }
 
-    /// An app whose game folder holds `files` (name, bytes) in the cursors folder, its start-up run: the cursors loaded.
+    /// An app whose game folder holds `files` (name, bytes) in the cursors folder, its start-up run: the cursors
+    /// loaded.
     fn loaded_from(tag: &str, files: &[(&str, Vec<u8>)]) -> App {
         let (game, folder) = game_folder(tag);
         for (name, bytes) in files {
@@ -649,8 +661,8 @@ mod tests {
         assert_eq!(names, ["attack"]);
     }
 
-    /// 0x00415740 loads with `LoadImageW(.., IMAGE_CURSOR, 0, 0, LR_LOADFROMFILE)` (0x00415827): the cursor is the file's
-    /// own size, 2 x 2 here, with the file's own hotspot (1, 0).
+    /// 0x00415740 loads with `LoadImageW(.., IMAGE_CURSOR, 0, 0, LR_LOADFROMFILE)` (0x00415827): the cursor is the
+    /// file's own size, 2 x 2 here, with the file's own hotspot (1, 0).
     #[test]
     fn load_cursor_file_0x00415740_keeps_the_files_size_and_hotspot() {
         let app = loaded_from("size", &[("standard.cur", two_by_two_cur())]);

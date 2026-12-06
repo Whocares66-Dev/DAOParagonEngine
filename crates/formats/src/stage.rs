@@ -13,11 +13,11 @@
 //! A GFF4 ([`crate::gff4`]); the exe reads a stage from any GFF `V4.0` of more than 28 bytes, whatever its type
 //! (`CutscenePlayer::GetStageBounds` 0x007D2CA0 tests `"GFF V4.0"` alone). Its top struct (STAG) holds StagePlaceList
 //! (11000) and StageCameraList (11001), lists of PLAC and CAMR structs. Both have a Tag (1, String), a Position (4,
-//! Vector3) and an Orientation (5, Quaternion x, y, z, w). A place has its default camera's tag (11004, String); a camera
-//! its field of view (11003, F32, degrees), the tags of the places it looks from (11006) and at (11007), a list of more
-//! places it looks at (11008, String: tags, which `GetCameraPose` splits on a space) and how it looks (11009, U8: 1 or 3
-//! raised to the places' heights, 2 pitched from the first to the second). Where a field is absent the exe takes "", 0,
-//! or the identity's turn.
+//! Vector3) and an Orientation (5, Quaternion x, y, z, w). A place has its default camera's tag (11004, String); a
+//! camera its field of view (11003, F32, degrees), the tags of the places it looks from (11006) and at (11007), a list
+//! of more places it looks at (11008, String: tags, which `GetCameraPose` splits on a space) and how it looks (11009,
+//! U8: 1 or 3 raised to the places' heights, 2 pitched from the first to the second). Where a field is absent the exe
+//! takes "", 0, or the identity's turn.
 //!
 //! A camera's places in shot (11002, a list of tags) are read by no reader of the exe and are not given here; DAOLib
 //! reads them.

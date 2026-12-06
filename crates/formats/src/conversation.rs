@@ -21,10 +21,10 @@
 //! | 12004 | ConversationVOBank | the FMOD project and bank its lines' voice is in |
 //!
 //! A line's fields, every one on every line of the game's files: ConversationLineText (12201, TlkString),
-//! ConversationLineSpeaker and Listener (12202, 12203, String: a tag, `OWNER` or `PLAYER`), ConversationLineIcon (12205,
-//! S32), ConversationLineVisibility (12206, S32: 0 always offered, 1 once a conversation, 2 once a game),
-//! ConversationLineAmbient (12207, U8), ConversationLineCond and ConversationLineAction (12208, 12209: structs of a plot
-//! check), ConversationLineCut (12211, a generic field by reference: a `CUTR` naming a `.cut` by its
+//! ConversationLineSpeaker and Listener (12202, 12203, String: a tag, `OWNER` or `PLAYER`), ConversationLineIcon
+//! (12205, S32), ConversationLineVisibility (12206, S32: 0 always offered, 1 once a conversation, 2 once a game),
+//! ConversationLineAmbient (12207, U8), ConversationLineCond and ConversationLineAction (12208, 12209: structs of a
+//! plot check), ConversationLineCut (12211, a generic field by reference: a `CUTR` naming a `.cut` by its
 //! ConversationLineCutResRef, 12210, or a `CUT`, a cutscene held in the line), ConversationLineAnimation (12213, U32: a
 //! row of the Animations table), ConversationLineSkip, FastPath, NoVOIngame and RevertAnim (12214 to 12217, U8),
 //! ConversationLineSlideShowTexture (12218, String), ConversationStageName (12100, String),

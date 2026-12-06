@@ -30,8 +30,8 @@ fn an_equip_tells_the_creature_the_slot_and_the_interface_bit() {
 }
 
 /// When an item comes off a slot of the active set, the creature shall immediately raise UNEQUIP with itself as the
-/// creator, the item as object 0 and the slot as int 0, int 1 left 0 whatever the global flags hold. [`OnItemUnequipped`
-/// 0x006C19F0, 0x006C1B2D to 0x006C1B7D]
+/// creator, the item as object 0 and the slot as int 0, int 1 left 0 whatever the global flags hold.
+/// [`OnItemUnequipped` 0x006C19F0, 0x006C1B2D to 0x006C1B7D]
 #[test]
 fn an_unequip_tells_the_creature_the_slot_alone() {
     let mut b = Bench::new();
@@ -61,9 +61,9 @@ enum Silence {
     MadeAmmunition,
 }
 
-/// If the creature has the event switched off or the item is made ammunition, then the creature shall never raise EQUIP or
-/// UNEQUIP for it. [`OnItemEquipped` 0x006C16E0 at 0x006C18B1 and 0x006C18C5, `OnItemUnequipped` 0x006C19F0 at 0x006C1ADE and
-/// 0x006C1AF2]
+/// If the creature has the event switched off or the item is made ammunition, then the creature shall never raise EQUIP
+/// or UNEQUIP for it. [`OnItemEquipped` 0x006C16E0 at 0x006C18B1 and 0x006C18C5, `OnItemUnequipped` 0x006C19F0 at
+/// 0x006C1ADE and 0x006C1AF2]
 #[test]
 fn no_event_is_raised_switched_off_or_for_made_ammunition() {
     use Silence::{MadeAmmunition, SwitchedOff};
@@ -99,8 +99,9 @@ fn no_event_is_raised_switched_off_or_for_made_ammunition() {
     }
 }
 
-/// When a two-handed item is equipped in the main hand of the active set, the creature shall immediately unequip the off hand's
-/// item, its UNEQUIP before the EQUIP. [`OnItemEquipped` 0x006C16E0, `CCCreature::Unequip` called at 0x006C174E]
+/// When a two-handed item is equipped in the main hand of the active set, the creature shall immediately unequip the
+/// off hand's item, its UNEQUIP before the EQUIP. [`OnItemEquipped` 0x006C16E0, `CCCreature::Unequip` called at
+/// 0x006C174E]
 #[test]
 fn a_two_hander_unequips_the_off_hand_before_its_equip() {
     let mut b = Bench::new();
@@ -114,8 +115,8 @@ fn a_two_hander_unequips_the_off_hand_before_its_equip() {
     assert!(b.in_pack(c, shield));
 }
 
-/// When an item is put in the off hand of the active set, the creature shall immediately unequip a two-handed main hand and
-/// leave a one-handed one. [`OnItemEquipped` 0x006C16E0, 0x006C175C to 0x006C17A1]
+/// When an item is put in the off hand of the active set, the creature shall immediately unequip a two-handed main hand
+/// and leave a one-handed one. [`OnItemEquipped` 0x006C16E0, 0x006C175C to 0x006C17A1]
 #[test]
 fn an_off_hand_item_unequips_a_two_handed_main_hand_only() {
     for (case, main, kept) in [("a two-hander", "greatsword", PUT_OUT), ("a one-hander", "sword", KEPT)] {
@@ -130,8 +131,8 @@ fn an_off_hand_item_unequips_a_two_handed_main_hand_only() {
     }
 }
 
-/// When a two-hander is equipped into a set that is not active, the creature shall immediately unequip nothing and raise no
-/// EQUIP. [`Equipment::OnItemAdded` 0x00797D10 runs the on-equip for the active set alone]
+/// When a two-hander is equipped into a set that is not active, the creature shall immediately unequip nothing and
+/// raise no EQUIP. [`Equipment::OnItemAdded` 0x00797D10 runs the on-equip for the active set alone]
 #[test]
 fn a_stowed_sets_two_hander_unequips_nothing() {
     let mut b = Bench::new();

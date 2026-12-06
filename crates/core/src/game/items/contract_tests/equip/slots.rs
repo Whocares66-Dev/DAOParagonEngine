@@ -18,8 +18,8 @@ enum Ends {
     Stowed(i32),
 }
 
-/// When EquipItem names a slot and a weapon set, the equipment shall immediately hold the item in that slot of that set,
-/// the active set's live slots for -1 or a number not below the count. [`Equipment::AddAt` 0x00797AA0,
+/// When EquipItem names a slot and a weapon set, the equipment shall immediately hold the item in that slot of that
+/// set, the active set's live slots for -1 or a number not below the count. [`Equipment::AddAt` 0x00797AA0,
 /// `CCCreature::Equip` 0x006BC7F0]
 #[test]
 fn an_equip_puts_the_item_in_the_slot_and_set_asked() {
@@ -60,8 +60,8 @@ fn an_equip_puts_the_item_in_the_slot_and_set_asked() {
     }
 }
 
-/// When an item is equipped into a set that is not active, the equipment shall immediately store it there and give the wearer
-/// no numbers from it. [`Equipment::OnItemAdded` 0x00797D10 acts for the active set alone]
+/// When an item is equipped into a set that is not active, the equipment shall immediately store it there and give the
+/// wearer no numbers from it. [`Equipment::OnItemAdded` 0x00797D10 acts for the active set alone]
 #[test]
 fn an_item_stored_in_a_stowed_set_gives_its_wearer_nothing() {
     let mut b = Bench::new();
@@ -87,9 +87,9 @@ fn an_item_stored_in_a_stowed_set_gives_its_wearer_nothing() {
     assert!(b.told().is_empty(), "no UNEQUIP either");
 }
 
-/// When armour is equipped into a set that is not active, the equipment shall immediately leave it in no slot, as a stowed set
-/// has the slots 0 to 2 alone, and put out nothing the live slot holds. [`Equipment::AddAt` 0x00797AA0, `EquipmentSet`
-/// 0x0080D390]
+/// When armour is equipped into a set that is not active, the equipment shall immediately leave it in no slot, as a
+/// stowed set has the slots 0 to 2 alone, and put out nothing the live slot holds. [`Equipment::AddAt` 0x00797AA0,
+/// `EquipmentSet` 0x0080D390]
 #[test]
 fn an_armour_asked_into_a_stowed_set_ends_in_no_slot() {
     for (case, same_pair) in [
@@ -188,9 +188,9 @@ fn an_item_choosing_its_slot_takes_the_first_it_fits_that_it_may_have() {
     }
 }
 
-/// When EquipItem lets the item choose (slot 255), the equipment shall immediately put it in the slot the search answers, the
-/// item that slot held going into the backpack. [`ItemLocation::MoveItemFindingPlace` 0x00762C40, `Equipment::FindLocationFor`
-/// 0x00797EC0]
+/// When EquipItem lets the item choose (slot 255), the equipment shall immediately put it in the slot the search
+/// answers, the item that slot held going into the backpack. [`ItemLocation::MoveItemFindingPlace` 0x00762C40,
+/// `Equipment::FindLocationFor` 0x00797EC0]
 #[test]
 fn an_equip_that_lets_the_item_choose_puts_it_in_the_slot_found() {
     let mut b = Bench::new();
@@ -205,8 +205,8 @@ fn an_equip_that_lets_the_item_choose_puts_it_in_the_slot_found() {
     assert_eq!((b.slot(c, OFF_HAND), b.slot(c, MAIN)), (Some(first), Some(second)));
 }
 
-/// When the item chooses its slot while another set is asked for, the equipment shall immediately place it in the active set.
-/// [`Equipment::FindLocationFor` 0x00797EC0 answers the active set, 0x00797F2B]
+/// When the item chooses its slot while another set is asked for, the equipment shall immediately place it in the
+/// active set. [`Equipment::FindLocationFor` 0x00797EC0 answers the active set, 0x00797F2B]
 #[test]
 fn an_item_choosing_its_slot_goes_to_the_active_set_whatever_set_is_asked() {
     let mut b = Bench::new();
@@ -217,8 +217,8 @@ fn an_item_choosing_its_slot_goes_to_the_active_set_whatever_set_is_asked() {
     assert!(b.w.holdings(c).unwrap().weapon_sets.is_empty());
 }
 
-/// When an item chooses its slot, the equipment shall immediately find the last of its twenty slots (19) and none past it.
-/// [`Equipment::Equipment` 0x00798C60 adds the slots 0 to 19]
+/// When an item chooses its slot, the equipment shall immediately find the last of its twenty slots (19) and none past
+/// it. [`Equipment::Equipment` 0x00798C60 adds the slots 0 to 19]
 #[test]
 fn an_equipment_has_the_slots_0_to_19_and_no_more() {
     let slots = crate::game::items::equipment::EQUIPMENT_SLOTS;
@@ -241,8 +241,8 @@ fn an_equipment_has_the_slots_0_to_19_and_no_more() {
     );
 }
 
-/// When a creature is made, its equipment shall hold nothing in any slot of either weapon set, and set 0 shall be the active
-/// one. [`Equipment::Equipment` 0x00798C60]
+/// When a creature is made, its equipment shall hold nothing in any slot of either weapon set, and set 0 shall be the
+/// active one. [`Equipment::Equipment` 0x00798C60]
 #[test]
 fn a_new_creatures_equipment_is_empty_with_set_0_active() {
     let mut b = Bench::new();
@@ -267,8 +267,8 @@ enum Refusal {
     NoEquippableSlotsColumn,
 }
 
-/// If the slot refuses the item, then the equipment shall immediately answer not equipped and leave the item where it was and
-/// what the slot held in it. [`Equipment::CanAdd` 0x007970D0, `CanEquipItemInSlot` 0x006AF630]
+/// If the slot refuses the item, then the equipment shall immediately answer not equipped and leave the item where it
+/// was and what the slot held in it. [`Equipment::CanAdd` 0x007970D0, `CanEquipItemInSlot` 0x006AF630]
 #[test]
 fn a_slot_that_refuses_leaves_the_item_where_it_was() {
     use Refusal::{
@@ -322,8 +322,8 @@ fn a_slot_that_refuses_leaves_the_item_where_it_was() {
     }
 }
 
-/// If the slot refuses the item, then the creature shall immediately leave the set's real ammunition on, make no melee clear
-/// and send no tutorial event. [`CCCreature::Equip` 0x006BC7F0, the move not done, 0x006BCA49]
+/// If the slot refuses the item, then the creature shall immediately leave the set's real ammunition on, make no melee
+/// clear and send no tutorial event. [`CCCreature::Equip` 0x006BC7F0, the move not done, 0x006BCA49]
 #[test]
 fn a_refused_equip_runs_nothing_after_the_move() {
     let mut b = Bench::new();
@@ -340,9 +340,9 @@ fn a_refused_equip_runs_nothing_after_the_move() {
     assert_eq!(b.tutorial_heard(), None, "no tutorial event");
 }
 
-/// When an equip puts out the item a slot held, the equipment shall immediately move it into the creature's backpack even
-/// when the backpack is full. [`CCCreature::Equip` 0x006BC7F0, the move under the flags 0x10 at 0x006BCA68, `ItemMove::MoveItemsTo`
-/// 0x00762FB0]
+/// When an equip puts out the item a slot held, the equipment shall immediately move it into the creature's backpack
+/// even when the backpack is full. [`CCCreature::Equip` 0x006BC7F0, the move under the flags 0x10 at 0x006BCA68,
+/// `ItemMove::MoveItemsTo` 0x00762FB0]
 #[test]
 fn the_item_an_equip_puts_out_goes_into_a_full_backpack() {
     let mut b = Bench::new();
@@ -357,8 +357,9 @@ fn the_item_an_equip_puts_out_goes_into_a_full_backpack() {
     assert_eq!(b.data(old).owner, c);
 }
 
-/// When an equip puts the item a slot held into the party's backpack, the item shall be left without the newly-acquired mark and
-/// the global inventory flags as they were. [`CCCreature::Equip` flags 0x52 at 0x006BC83B, put back at 0x006BCBF4]
+/// When an equip puts the item a slot held into the party's backpack, the item shall be left without the newly-acquired
+/// mark and the global inventory flags as they were. [`CCCreature::Equip` flags 0x52 at 0x006BC83B, put back at
+/// 0x006BCBF4]
 #[test]
 fn the_item_an_equip_puts_out_is_not_marked_new_and_the_flags_come_back() {
     let mut b = Bench::new();
@@ -381,8 +382,9 @@ enum Arg {
     OtherCreature,
 }
 
-/// When a script calls EquipItem, the item script commands shall immediately answer 1 if the item went to the slot asked, else 0,
-/// the item left in the backpack. [`ScriptCommand::EquipItem` 0x0065CDA0 pushes `CCCreature::Equip`'s answer, 0x0065CE61]
+/// When a script calls EquipItem, the item script commands shall immediately answer 1 if the item went to the slot
+/// asked, else 0, the item left in the backpack. [`ScriptCommand::EquipItem` 0x0065CDA0 pushes `CCCreature::Equip`'s
+/// answer, 0x0065CE61]
 #[test]
 fn equip_item_answers_whether_the_item_went_to_its_slot() {
     use Arg::{Boots, Chest, OtherCreature, Wearer};
@@ -418,9 +420,9 @@ fn equip_item_answers_whether_the_item_went_to_its_slot() {
     }
 }
 
-/// When a script calls UnequipItem, the item script commands shall immediately take the creature and the item from the stack and
-/// push the answer, the cells under them left as they were. [`ScriptCommand::UnequipItem` 0x0065CDA0, 0x0065CDF2 skips the
-/// slot's pop]
+/// When a script calls UnequipItem, the item script commands shall immediately take the creature and the item from the
+/// stack and push the answer, the cells under them left as they were. [`ScriptCommand::UnequipItem` 0x0065CDA0,
+/// 0x0065CDF2 skips the slot's pop]
 #[test]
 fn unequip_item_takes_two_cells_and_pushes_the_answer() {
     let mut b = Bench::new();
@@ -431,9 +433,9 @@ fn unequip_item_takes_two_cells_and_pushes_the_answer() {
     assert_eq!(left, [I(7), I(1)]);
 }
 
-/// When a script calls UnequipItem with a first object that is no creature or a second that is no item, the item script commands
-/// shall immediately answer 0 and move nothing. [`ScriptCommand::UnequipItem` 0x0065CDA0, the creature test at 0x0065CE31 and the
-/// item test at 0x0065CE45]
+/// When a script calls UnequipItem with a first object that is no creature or a second that is no item, the item script
+/// commands shall immediately answer 0 and move nothing. [`ScriptCommand::UnequipItem` 0x0065CDA0, the creature test at
+/// 0x0065CE31 and the item test at 0x0065CE45]
 #[test]
 fn unequip_item_answers_0_for_an_object_that_is_no_creature_or_no_item() {
     let mut b = Bench::new();
@@ -465,9 +467,9 @@ enum Place {
     Loose,
 }
 
-/// When a script calls UnequipItem, the creature shall immediately hold the item in its backpack wherever the item was, the
-/// answer 1. [`CCCreature::Unequip` 0x006B7690 asks nothing of where the item is, 0x006B776B; `ItemLocation::MoveItemFindingPlace`
-/// 0x00762C40]
+/// When a script calls UnequipItem, the creature shall immediately hold the item in its backpack wherever the item was,
+/// the answer 1. [`CCCreature::Unequip` 0x006B7690 asks nothing of where the item is, 0x006B776B;
+/// `ItemLocation::MoveItemFindingPlace` 0x00762C40]
 #[test]
 fn unequip_item_moves_the_item_wherever_it_is_into_the_backpack() {
     for (name, place) in [
@@ -499,8 +501,9 @@ fn unequip_item_moves_the_item_wherever_it_is_into_the_backpack() {
     }
 }
 
-/// If the backpack refuses the item, then the creature shall immediately keep the item worn and UnequipItem shall answer 0,
-/// with no ammunition made and no tutorial event. [`CCCreature::Unequip` 0x006B7690, the move not done, 0x006B7797]
+/// If the backpack refuses the item, then the creature shall immediately keep the item worn and UnequipItem shall
+/// answer 0, with no ammunition made and no tutorial event. [`CCCreature::Unequip` 0x006B7690, the move not done,
+/// 0x006B7797]
 #[test]
 fn a_backpack_that_refuses_leaves_the_unequip_undone() {
     let mut b = Bench::new();
@@ -519,8 +522,8 @@ fn a_backpack_that_refuses_leaves_the_unequip_undone() {
     assert_eq!(b.tutorial_heard(), None);
 }
 
-/// When Unequip puts an item into the party's backpack, the item shall be left without the newly-acquired mark and the global
-/// inventory flags as they were. [`CCCreature::Unequip` flags 0x42 at 0x006B76DC, put back at 0x006B78A8]
+/// When Unequip puts an item into the party's backpack, the item shall be left without the newly-acquired mark and the
+/// global inventory flags as they were. [`CCCreature::Unequip` flags 0x42 at 0x006B76DC, put back at 0x006B78A8]
 #[test]
 fn an_unequip_marks_nothing_new_and_puts_the_flags_back() {
     let mut b = Bench::new();
@@ -533,8 +536,8 @@ fn an_unequip_marks_nothing_new_and_puts_the_flags_back() {
     assert_eq!(b.w.inventory_flags, NO_CAN_ADD);
 }
 
-/// Whose equip or unequip, and which of the two: the actor is the hero (a member of the active party) or a creature outside
-/// the party.
+/// Whose equip or unequip, and which of the two: the actor is the hero (a member of the active party) or a creature
+/// outside the party.
 enum Move {
     EquipMain,
     OutsiderEquipMain,
@@ -557,10 +560,10 @@ impl Move {
     }
 }
 
-/// When a member of the active party equips or unequips an item, the creature shall immediately send the tutorial the event 1071
-/// or 1070 with the item's slot. [`CCCreature::Equip` 0x006BCBA4 sends 1071, `Unequip` 0x006B788D sends 1070,
-/// `TutorialControl::SendEvent` 0x00693290 compares the slot] Lodged here, the tutorial's at its rollout: its script runs only
-/// where the step waits for that event and slot.
+/// When a member of the active party equips or unequips an item, the creature shall immediately send the tutorial the
+/// event 1071 or 1070 with the item's slot. [`CCCreature::Equip` 0x006BCBA4 sends 1071, `Unequip` 0x006B788D sends
+/// 1070, `TutorialControl::SendEvent` 0x00693290 compares the slot] Lodged here, the tutorial's at its rollout: its
+/// script runs only where the step waits for that event and slot.
 #[test]
 fn the_tutorial_hears_an_equip_and_an_unequip_with_their_slot() {
     use Move::{EquipMain, OutsiderEquipMain, OutsiderUnequipWorn, TwoHanderOverShield, UnequipFromChest, UnequipWorn};
@@ -617,9 +620,9 @@ enum Step {
     UnequipRefused,
 }
 
-/// When an equip or an unequip is done or refused, the creature shall immediately step its quickbar once. [`CCCreature::Equip`
-/// 0x006BCBCD, `Unequip` 0x006B789F, `UpdateQuickbarUsable` 0x0071D4A0] Lodged here, the quickbar's at its rollout: the step is
-/// `UpdateQuickbarUsable`.
+/// When an equip or an unequip is done or refused, the creature shall immediately step its quickbar once.
+/// [`CCCreature::Equip` 0x006BCBCD, `Unequip` 0x006B789F, `UpdateQuickbarUsable` 0x0071D4A0] Lodged here, the
+/// quickbar's at its rollout: the step is `UpdateQuickbarUsable`.
 #[test]
 fn an_equip_or_unequip_steps_the_quickbar_done_or_not() {
     for (name, step) in [

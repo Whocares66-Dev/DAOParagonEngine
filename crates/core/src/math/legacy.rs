@@ -1,8 +1,8 @@
 //! A formula that is not the exe's: glam's `normalize_or`, which the camera's look-at frame (camera.rs,
 //! `Frame::looking_at`) was written with before core had the exe's vector types. It stays until that rule is compared
-//! with the exe function that builds the camera's frame (dev/inferences.csv, #169); the comparison replaces the call with
-//! the exe's operation ([`super::Vec3`]) and this module goes. Nothing new calls it: a rule being ported takes the exe's
-//! operation.
+//! with the exe function that builds the camera's frame (dev/inferences.csv, #169); the comparison replaces the call
+//! with the exe's operation ([`super::Vec3`]) and this module goes. Nothing new calls it: a rule being ported takes the
+//! exe's operation.
 
 use super::Vec3;
 
@@ -29,8 +29,8 @@ pub fn normalize_or(a: Vec3, fallback: Vec3) -> Vec3 {
 mod tests {
     use super::*;
 
-    /// glam's contract, which the exe's `Normalized` (0x00451A30) does not share: a vector with no direction is zero, not
-    /// (1, 0, 0).
+    /// glam's contract, which the exe's `Normalized` (0x00451A30) does not share: a vector with no direction is zero,
+    /// not (1, 0, 0).
     #[test]
     fn a_vector_with_no_direction_normalizes_to_zero_or_the_fallback() {
         assert_eq!(normalize_or(Vec3::ZERO, Vec3::ZERO), Vec3::ZERO);

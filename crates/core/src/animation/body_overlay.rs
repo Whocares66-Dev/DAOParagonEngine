@@ -7,8 +7,8 @@
 //! the overlay fades out as the combat trees go on and back as they go off.
 //!
 //! What this holds: [`WeightRequests`] (the animation's request list, `AnimWeightRequests` at `AnimBase+0x208`) and
-//! [`OverlayAsks`], a creature's overlay as its asks leave it: the requests, what the two slots were last asked, and the
-//! weight on its way to what they come to.
+//! [`OverlayAsks`], a creature's overlay as its asks leave it: the requests, what the two slots were last asked, and
+//! the weight on its way to what they come to.
 //!
 //! What happens, in order, at an ask (`AnimWeightRequests::SetRequest` 0x007F4D10, `Apply` 0x007F4A50):
 //! 1. The slot's request is filed.
@@ -267,8 +267,8 @@ impl OverlayAsks {
 mod tests {
     use super::*;
 
-    /// `BuildModel` (0x006BDC70) asks slot 0 at the blend at 0x00B0F26C (0x006BE21D): a creature with weight asks for the
-    /// overlay clip at [`BLEND`], and the same weights asked again change nothing.
+    /// `BuildModel` (0x006BDC70) asks slot 0 at the blend at 0x00B0F26C (0x006BE21D): a creature with weight asks for
+    /// the overlay clip at [`BLEND`], and the same weights asked again change nothing.
     #[test]
     fn build_model_0x006bdc70_asks_slot0_at_its_blend() {
         let mut asks = OverlayAsks::default();
@@ -437,7 +437,8 @@ mod tests {
         );
     }
 
-    /// Without a request target the request is still filed, nothing applied; a later apply counts it (Apply 0x007F4A56).
+    /// Without a request target the request is still filed, nothing applied; a later apply counts it (Apply
+    /// 0x007F4A56).
     #[test]
     fn a_request_without_a_target_is_kept_for_later() {
         let mut r = WeightRequests::default();
@@ -451,7 +452,8 @@ mod tests {
         );
     }
 
-    /// Once added, every apply only moves the clip's weight, with the blend given, and the clip stays added (0x007F4BE8).
+    /// Once added, every apply only moves the clip's weight, with the blend given, and the clip stays added
+    /// (0x007F4BE8).
     #[test]
     fn an_added_clip_only_has_its_weight_set() {
         let mut r = WeightRequests::default();
@@ -554,8 +556,8 @@ mod tests {
         }
     }
 
-    /// Only a human (apr_base row 3) of gender 2 takes the class rule; a human male or a female of another race with a named
-    /// row takes the global, and a human of gender 0 does too (0x006A6DDA, 0x006A6DEA).
+    /// Only a human (apr_base row 3) of gender 2 takes the class rule; a human male or a female of another race with a
+    /// named row takes the global, and a human of gender 0 does too (0x006A6DDA, 0x006A6DEA).
     #[test]
     fn the_class_rule_is_a_human_females_only() {
         let named = Some(ChestItem {
@@ -569,8 +571,8 @@ mod tests {
         assert_eq!(weights(HUMAN, 2, named, true, 0.7, 0.2).0, 0.0);
     }
 
-    /// Slot 0's weight is filed as a mode-1 request: it raises the overlay to the larger of it and slot 1's, and goes out at
-    /// the caller's blend (0x006A6F2D, 0x006A6F2F).
+    /// Slot 0's weight is filed as a mode-1 request: it raises the overlay to the larger of it and slot 1's, and goes
+    /// out at the caller's blend (0x006A6F2D, 0x006A6F2F).
     #[test]
     fn slot0_is_a_raise_at_the_callers_blend() {
         let mut o = OverlayAsks::default();
@@ -635,7 +637,8 @@ mod tests {
         }
     }
 
-    /// Slot 1 is a mode-1 request beside slot 0's: the overlay settles at the larger, not their sum or product (0x006A6FDE).
+    /// Slot 1 is a mode-1 request beside slot 0's: the overlay settles at the larger, not their sum or product
+    /// (0x006A6FDE).
     #[test]
     fn slot1_is_a_raise_beside_slot0() {
         let mut o = OverlayAsks::default();
@@ -673,8 +676,8 @@ mod tests {
         }
     }
 
-    /// A human woman in heavy chest armour gets the largest overlay, a man none from the chest and the global from slot 1; a
-    /// dwarf nothing (0x006A6D90, 0x006A6F60).
+    /// A human woman in heavy chest armour gets the largest overlay, a man none from the chest and the global from slot
+    /// 1; a dwarf nothing (0x006A6D90, 0x006A6F60).
     #[test]
     fn the_slots_follow_race_gender_and_chest() {
         assert_eq!(weights(3, 2, Some(chest(12)), false, 0.1, 0.2), (0.2, 0.1));
@@ -683,8 +686,8 @@ mod tests {
         assert_eq!(weights(1, 2, Some(chest(12)), false, 0.1, 0.2), (0.0, 0.0));
     }
 
-    /// The clip is wanted at the first apply with a weight, then only its weight moves; a change asks again, an unchanged
-    /// pair does not.
+    /// The clip is wanted at the first apply with a weight, then only its weight moves; a change asks again, an
+    /// unchanged pair does not.
     #[test]
     fn the_clip_is_made_once_and_then_weighed() {
         let mut o = OverlayAsks::default();
@@ -713,8 +716,8 @@ mod tests {
         assert!((w - 0.1).abs() < 1e-6, "there in two: {w}");
     }
 
-    /// An equip's ask of slot 0 (0x006B79C0) goes out whatever the weights are: a clip that could not be made is tried again
-    /// by it, where the same weights asked for by the frame's own check would not.
+    /// An equip's ask of slot 0 (0x006B79C0) goes out whatever the weights are: a clip that could not be made is tried
+    /// again by it, where the same weights asked for by the frame's own check would not.
     #[test]
     fn a_wield_ask_is_made_though_the_weights_are_the_same() {
         let mut o = OverlayAsks::default();

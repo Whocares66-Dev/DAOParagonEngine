@@ -26,9 +26,9 @@
 //! grease), the emitters' targets, the spawn volumes, the effects' lights, the presimulation and the distortion family
 //! are in (below).
 //!
-//! The parts, a file each beside this one: `asset` (an effect read once, the library), `materials`, `start` (the effects
-//! begun on their owners), `playing` (the phase machine and the clips), `emitter` (the emitters, with its own folder),
-//! `lights`, `remote` (the remote material on a figure), `rings` and `projectile`.
+//! The parts, a file each beside this one: `asset` (an effect read once, the library), `materials`, `start` (the
+//! effects begun on their owners), `playing` (the phase machine and the clips), `emitter` (the emitters, with its own
+//! folder), `lights`, `remote` (the remote material on a figure), `rings` and `projectile`.
 
 pub(crate) mod asset;
 pub(crate) mod emitter;

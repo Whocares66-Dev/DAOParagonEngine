@@ -83,7 +83,8 @@ fn replanned_timer() -> f32 {
 }
 
 /// When the steering asks a drive, the drive shall immediately flip the formation's side if the creature's facing,
-/// wrapped into 0..360, is more than 90 degrees from the heading. [CCCreature::SteerDrive 0x006ADCF0: 0x006ADD0F-0x006ADD4F]
+/// wrapped into 0..360, is more than 90 degrees from the heading. [CCCreature::SteerDrive 0x006ADCF0:
+/// 0x006ADD0F-0x006ADD4F]
 #[test]
 fn a_heading_more_than_ninety_degrees_off_the_facing_flips_the_formation_side() {
     struct Case {
@@ -157,8 +158,8 @@ fn a_drive_under_way_is_refreshed_in_place() {
 }
 
 /// When the steering asks a drive and no drive is under way, the drive shall immediately hard-clear the queue and queue
-/// a new player's drive: floats (heading, facing, yaw), flag 0 clear, flag 1 the run. [CCCreature::SteerDrive 0x006ADCF0:
-/// 0x006ADD5E-0x006ADE33; QueueDriveCommand 0x006A21C0]
+/// a new player's drive: floats (heading, facing, yaw), flag 0 clear, flag 1 the run. [CCCreature::SteerDrive
+/// 0x006ADCF0: 0x006ADD5E-0x006ADE33; QueueDriveCommand 0x006A21C0]
 #[test]
 fn without_a_drive_under_way_a_new_drive_is_queued_alone() {
     enum Before {
@@ -425,8 +426,8 @@ fn a_refresh_is_given_once_at_the_next_run() {
     }
 }
 
-/// Whenever the controller moves (state 1 or 2), the drive shall at each run give it the direction, and while it stops or
-/// turns (3, 4) give none and go on. [CSSubActionHandler::Drive 0x007A8C20: 0x007A8D67-0x007A8D6F]
+/// Whenever the controller moves (state 1 or 2), the drive shall at each run give it the direction, and while it stops
+/// or turns (3, 4) give none and go on. [CSSubActionHandler::Drive 0x007A8C20: 0x007A8D67-0x007A8D6F]
 #[test]
 fn a_moving_controller_is_given_the_direction_each_run() {
     let mut w = World::default();
@@ -503,8 +504,8 @@ fn the_drive_names_the_heading_for_the_creatures_in_its_way_each_run() {
     assert_eq!(step.direction, Vec3::from_angle(120.0).xy());
 }
 
-/// When the drive's call meets an idle party member in the driver's way, the in-the-way handler shall immediately push it
-/// aside as for a walk, and leave a creature it cannot push to the capsule. [CSSubActionHandler::Drive 0x007A8C20 at
+/// When the drive's call meets an idle party member in the driver's way, the in-the-way handler shall immediately push
+/// it aside as for a walk, and leave a creature it cannot push to the capsule. [CSSubActionHandler::Drive 0x007A8C20 at
 /// 0x007A8F3A; HandleCreaturesInTheWay 0x007A3810]
 #[test]
 fn the_drive_pushes_an_idle_member_in_its_way_aside() {
@@ -620,8 +621,8 @@ fn the_camera_is_turned_by_the_act_button_and_the_mouse_or_its_keys() {
     }
 }
 
-/// When the camera's turn ends, the steering shall turn a standing leader only if the camera and its facing are more than
-/// 90 degrees apart, wrapped, a NaN never. [GameModeExplore::Update 0x00763FCA-0x00763FD5]
+/// When the camera's turn ends, the steering shall turn a standing leader only if the camera and its facing are more
+/// than 90 degrees apart, wrapped, a NaN never. [GameModeExplore::Update 0x00763FCA-0x00763FD5]
 #[test]
 fn a_leader_is_turned_to_the_camera_only_past_ninety_degrees() {
     struct Case {

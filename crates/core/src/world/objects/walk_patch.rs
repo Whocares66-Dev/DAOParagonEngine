@@ -1,6 +1,6 @@
-//! A placeable on its area's walk grid: a closed door bars the way and an open one does not, a chest blocks its cells, a
-//! detected trap is walked round. Each change is written inside the call that causes it, so the next path search, free
-//! test or use spot in the same script or command step reads it; the placeable keeps no record of what it stamped.
+//! A placeable on its area's walk grid: a closed door bars the way and an open one does not, a chest blocks its cells,
+//! a detected trap is walked round. Each change is written inside the call that causes it, so the next path search,
+//! free test or use spot in the same script or command step reads it; the placeable keeps no record of what it stamped.
 //!
 //! What happens, in order (`CCPlaceable::ApplyWalkPatch` 0x0074DBA0 at each of its callers' points):
 //! 1. Put into an area while active, the state's patch is stamped (`CCPlaceable::SetLocation` 0x00750B10,
@@ -28,8 +28,8 @@ use std::sync::Arc;
 
 /// What the install says of a placeable type for the walk grid, read with the grid by the host.
 pub trait PlaceableTypes: Send + Sync {
-    /// The type's patches, one a state (`CCPlaceable::LoadWalkPatches` 0x007500E0: `<ModelName>_<appearance>.pwk`); none
-    /// for a type with none.
+    /// The type's patches, one a state (`CCPlaceable::LoadWalkPatches` 0x007500E0: `<ModelName>_<appearance>.pwk`);
+    /// none for a type with none.
     fn walk_patches(&self, appearance: i32) -> Option<Arc<Vec<WalkPatch>>>;
     /// `CCPlaceable::IsRemovedWhenDead` (0x0074D1B0): `placeable_types.RemoveWhenDead` set.
     fn removed_when_dead(&self, appearance: i32) -> bool;
@@ -65,13 +65,14 @@ fn dead(p: &Placeable) -> bool {
 }
 
 impl World {
-    /// `CCPlaceable::ApplyWalkPatch(state, lift)` (0x0074DBA0): the patch of `state` written on the grid of the placeable's
-    /// area at its place (+0x120) and facing (+0x130), the patch's kinds on the open cells or the shut ones opened
-    /// (`Pathfinding::World::StampPatch` 0x00A46CC0). Nothing for a state past the type's patches or one with none, for a
-    /// placeable that is not a door whose collision mask has bit 0 set (so none before its model is in the scene), for a
-    /// dead placeable of a type removed when dead, or in an area with no grid. A placeable still waiting to enter its area
-    /// ([`World::is_waiting`]: a save's load writes its health before that) is in an area with no grid as `StampPatch`
-    /// finds it: the grid is found by the object's area id (`AreaGridMap::Find` at its head), which is not yet set.
+    /// `CCPlaceable::ApplyWalkPatch(state, lift)` (0x0074DBA0): the patch of `state` written on the grid of the
+    /// placeable's area at its place (+0x120) and facing (+0x130), the patch's kinds on the open cells or the shut ones
+    /// opened (`Pathfinding::World::StampPatch` 0x00A46CC0). Nothing for a state past the type's patches or one with
+    /// none, for a placeable that is not a door whose collision mask has bit 0 set (so none before its model is in the
+    /// scene), for a dead placeable of a type removed when dead, or in an area with no grid. A placeable still waiting
+    /// to enter its area ([`World::is_waiting`]: a save's load writes its health before that) is in an area with no
+    /// grid as `StampPatch` finds it: the grid is found by the object's area id (`AreaGridMap::Find` at its head),
+    /// which is not yet set.
     pub(crate) fn apply_walk_patch(&mut self, placeable: u32, state: i32, write: PatchWrite) {
         let Some(types) = self.walk_grids.types() else { return };
         if self.is_waiting(placeable) {
@@ -113,14 +114,14 @@ impl World {
         self.apply_walk_patch(placeable, state, write);
     }
 
-    /// `CCPlaceable::SetActive` (0x0074F200) after `CCObject::SetActive`: the current state's patch stamped as it activates,
-    /// lifted as it deactivates.
+    /// `CCPlaceable::SetActive` (0x0074F200) after `CCObject::SetActive`: the current state's patch stamped as it
+    /// activates, lifted as it deactivates.
     pub(crate) fn placeable_set_active(&mut self, placeable: u32, active: bool) {
         self.apply_current_walk_patch(placeable, PatchWrite::for_activity(active));
     }
 
-    /// `CCPlaceable::SetLocation` (0x00750B10) after `CCObject::SetLocation`: an active placeable stamps its state's patch
-    /// on the grid of the area it is now in.
+    /// `CCPlaceable::SetLocation` (0x00750B10) after `CCObject::SetLocation`: an active placeable stamps its state's
+    /// patch on the grid of the area it is now in.
     pub(crate) fn placeable_entered(&mut self, placeable: u32) {
         if self
             .activity(placeable)
@@ -131,9 +132,9 @@ impl World {
     }
 
     /// The trap's patch counted on the grid, or the count taken off (`StampTrapPatch` 0x0074E5E0, `UnstampTrapPatch`
-    /// 0x0074E640 over `StampPlaceablePatch` 0x00A46E60): the patch of the state it is in now, at its place and facing now,
-    /// every cell of the patch's rectangle one more or one less, whatever kind the cell is. Neither the collision mask nor
-    /// the health is asked: a trap on a model that never stamps its kinds is counted all the same.
+    /// 0x0074E640 over `StampPlaceablePatch` 0x00A46E60): the patch of the state it is in now, at its place and facing
+    /// now, every cell of the patch's rectangle one more or one less, whatever kind the cell is. Neither the collision
+    /// mask nor the health is asked: a trap on a model that never stamps its kinds is counted all the same.
     pub(crate) fn count_trap_patch(&mut self, placeable: u32, write: PatchWrite) {
         let Some(types) = self.walk_grids.types() else { return };
         let (Some(_), Some(place), Some(model)) =
@@ -157,8 +158,8 @@ impl World {
     }
 
     /// `CCPlaceable::ForScript_SetTrapDetected(detected, force)` (0x0074FBD0): nothing for the flag the trap has unless
-    /// forced; else the flag (+0x5EC) stored, then any value but 0 counts the trap's patch and 0 takes the count off. The
-    /// glow is drawn from the flag. A flag changed from one value other than 0 to another counts again.
+    /// forced; else the flag (+0x5EC) stored, then any value but 0 counts the trap's patch and 0 takes the count off.
+    /// The glow is drawn from the flag. A flag changed from one value other than 0 to another counts again.
     pub(crate) fn for_script_set_trap_detected(&mut self, placeable: u32, detected: i32, force: bool) {
         let Some(p) = self.placeable_mut(placeable) else {
             return;
@@ -174,10 +175,10 @@ impl World {
         self.count_trap_patch(placeable, write);
     }
 
-    /// A grid read again for `area`, stamped by the placeables already in it, down the area's list of static objects: each
-    /// active one's state patch, as its entry stamped it (0x00750B10), then its trap's flag applied with force
-    /// (`CCPlaceable::RestoreState` 0x007500D0, which `CCArea::RestoreStateOnObjects` 0x0067C0D0 runs on every object of the
-    /// area as a load ends): a detected trap counted, an undetected one's count taken off.
+    /// A grid read again for `area`, stamped by the placeables already in it, down the area's list of static objects:
+    /// each active one's state patch, as its entry stamped it (0x00750B10), then its trap's flag applied with force
+    /// (`CCPlaceable::RestoreState` 0x007500D0, which `CCArea::RestoreStateOnObjects` 0x0067C0D0 runs on every object
+    /// of the area as a load ends): a detected trap counted, an undetected one's count taken off.
     pub(crate) fn restore_walk_patches(&mut self, area: u32) {
         let placeables: Vec<u32> = self.area_lists(area).map_or_else(Vec::new, |a| {
             a.statics()
@@ -195,9 +196,9 @@ impl World {
 }
 
 impl Functions<'_> {
-    /// `CCPlaceable::AddToScene` (0x0074F7A0), its walk grid's part: where the collision mask is still the constructor's
-    /// -1 and the model has a physics object, the mask becomes the object's groups mask and the current state's patch is
-    /// stamped (0x0074F867), with no test of activity. A placeable whose type has no model keeps -1.
+    /// `CCPlaceable::AddToScene` (0x0074F7A0), its walk grid's part: where the collision mask is still the
+    /// constructor's -1 and the model has a physics object, the mask becomes the object's groups mask and the current
+    /// state's patch is stamped (0x0074F867), with no test of activity. A placeable whose type has no model keeps -1.
     pub(crate) fn add_to_scene_walk_patch(&mut self, o: u32) {
         let Some(appearance) = self
             .game
@@ -221,9 +222,9 @@ impl Functions<'_> {
         }
     }
 
-    /// `CCPlaceable::SetCurrentHealth` (0x0074E8E0), its walk grid's part: a health below 1 for a type removed when dead
-    /// lifts the current state's patch (0x0074E91D), before the health is stored, so a placeable already dead has none to
-    /// lift and one alive loses it.
+    /// `CCPlaceable::SetCurrentHealth` (0x0074E8E0), its walk grid's part: a health below 1 for a type removed when
+    /// dead lifts the current state's patch (0x0074E91D), before the health is stored, so a placeable already dead has
+    /// none to lift and one alive loses it.
     pub(crate) fn lift_walk_patch_at_death(&mut self, o: u32, health: i32) {
         let Some(appearance) = self
             .game

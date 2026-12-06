@@ -1,7 +1,7 @@
 //! The settings' `AddIns.xml` (Documents\BioWare\Dragon Age\Settings): the add-ins the game knows of, each item as the
 //! add-in manager reads it into its working entry (`AddInsManager::LoadAddIns` 0x005FA760, `ParseAddInItem` 0x005F65C0,
-//! `ParsePrereqItem` 0x005F3690, `ReadLocalizedText` 0x005F1530), before `ToAddInRecord` (0x005F3AB0) makes the record of
-//! it. The document through [`crate::xml`], TinyXML's reading.
+//! `ParsePrereqItem` 0x005F3690, `ReadLocalizedText` 0x005F1530), before `ToAddInRecord` (0x005F3AB0) makes the record
+//! of it. The document through [`crate::xml`], TinyXML's reading.
 //!
 //! Left unread: an item of `Format` 0, which the exe reads by `ParseAddInItemWithStrref` (0x005F6C30) and whose texts
 //! `ToAddInRecord` looks up in the add-in's own talk table; every item of the installs' AddIns.xml is of format 1 (the
@@ -66,9 +66,9 @@ pub struct Prereq {
     pub title: String,
 }
 
-/// The items of an AddIns.xml, in the file's order, their localized texts in `locale` (the options' Locale); none where the
-/// document does not parse or its first element is not `AddInsList` (`LoadAddIns` 0x005FA760 returns false and keeps no
-/// item).
+/// The items of an AddIns.xml, in the file's order, their localized texts in `locale` (the options' Locale); none where
+/// the document does not parse or its first element is not `AddInsList` (`LoadAddIns` 0x005FA760 returns false and
+/// keeps no item).
 pub fn read(bytes: &[u8], locale: &str) -> Option<Vec<AddInItem>> {
     let root = crate::xml::read(bytes)?;
     if root.name != "AddInsList" {

@@ -3,14 +3,14 @@
 //! `SelectNext/PreviousCreatureTargetMessage`, `...HostileTargetMessage` and `...UsableObjectMessage`
 //! (handlers 0x0070EE10 .. 0x0070F580).
 //!
-//! Each handler builds an `AreaObjectsIterator` over the controlled creature's area (0x007C5430 collects its objects the
-//! rule accepts), then `TargetIterator::StepSortedTarget` (0x007C52C0) sorts them by screen x (`World::ObjectScreenX`
-//! 0x007C4EB0, through `AreaObjectsIterator::LessByScreenX` 0x007C4F50), finds the current target in the sort and moves
-//! by one, clamped to the ends: no wrap. The host answers what only it knows (the projection, the primary action kind
-//! 0x0070CAD0, the object's selectable flags) in [`Candidate`].
+//! Each handler builds an `AreaObjectsIterator` over the controlled creature's area (0x007C5430 collects its objects
+//! the rule accepts), then `TargetIterator::StepSortedTarget` (0x007C52C0) sorts them by screen x
+//! (`World::ObjectScreenX` 0x007C4EB0, through `AreaObjectsIterator::LessByScreenX` 0x007C4F50), finds the current
+//! target in the sort and moves by one, clamped to the ends: no wrap. The host answers what only it knows (the
+//! projection, the primary action kind 0x0070CAD0, the object's selectable flags) in [`Candidate`].
 
-/// `GameModeExplore::s_targetRadius` (0x00C36000), initialised by 0x00AD1C60 from 0x00AE7534: 40.0 m. The farthest, from
-/// the camera, an object is offered by the three rules.
+/// `GameModeExplore::s_targetRadius` (0x00C36000), initialised by 0x00AD1C60 from 0x00AE7534: 40.0 m. The farthest,
+/// from the camera, an object is offered by the three rules.
 pub const TARGET_RADIUS: f32 = 40.0;
 
 /// What a rule asks of an object, answered by the host.
@@ -62,8 +62,8 @@ impl Candidate {
 /// `AreaObjectsIterator` (0x007C5430): the objects of the controlled creature's area, which the rules may offer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AreaObjectsIterator {
-    /// The area of the controlled creature (`CClientExoApp::GetControlledCreatureArea` 0x005D6B30); none where nobody is
-    /// controlled (0x007C5440) or the creature is in no area (0x007C544F).
+    /// The area of the controlled creature (`CClientExoApp::GetControlledCreatureArea` 0x005D6B30); none where nobody
+    /// is controlled (0x007C5440) or the creature is in no area (0x007C544F).
     area: Option<u32>,
 }
 
@@ -74,9 +74,9 @@ impl AreaObjectsIterator {
         Self { area }
     }
 
-    /// `AreaObjectsIterator::CollectCandidates` (0x007C5430): the ids of the objects of that area (its object-id vector,
-    /// area+0x690); none where there is no area. An id that resolves to no object is skipped (0x007C54B3). The vector is
-    /// the area's list by ascending world x ([`crate::world::World::objects_by_x`]), walked from its start
+    /// `AreaObjectsIterator::CollectCandidates` (0x007C5430): the ids of the objects of that area (its object-id
+    /// vector, area+0x690); none where there is no area. An id that resolves to no object is skipped (0x007C54B3). The
+    /// vector is the area's list by ascending world x ([`crate::world::World::objects_by_x`]), walked from its start
     /// (0x007C5470..0x007C54D0), and that is the order the candidates reach the sort by screen x in, which shows where
     /// two stand at one screen x. An object that carries the area's id and is in none of its lists (none is made so in
     /// play) comes after the listed ones, by id.
@@ -118,10 +118,11 @@ pub fn step_sorted_target(candidates: &[Candidate], rule: TargetRule, current: O
 }
 
 /// `GameModeExplore::GetTargetingStartObjectId` (0x0070C7D0): the object a targeting mode starts from. The pending
-/// target (`+0xBC`) if its object is there (`GetObjectById`, 0x0070C7DE), its slot 0x19C answers true (`can_glow`, which
-/// the host answers by the object's kind) and it is not dead (`CCObject::ForScript_IsDead` 0x00695300, [`crate::world::World::is_dead`]);
-/// else the selected target (`g_selectedTarget`), as it stands, whether its object is there or not (0x0070C80D .. 0x0070C815);
-/// else the controlled creature where its object is there (`GetControlledCreature` 0x00694990); else none (-1).
+/// target (`+0xBC`) if its object is there (`GetObjectById`, 0x0070C7DE), its slot 0x19C answers true (`can_glow`,
+/// which the host answers by the object's kind) and it is not dead (`CCObject::ForScript_IsDead` 0x00695300,
+/// [`crate::world::World::is_dead`]); else the selected target (`g_selectedTarget`), as it stands, whether its object
+/// is there or not (0x0070C80D .. 0x0070C815); else the controlled creature where its object is there
+/// (`GetControlledCreature` 0x00694990); else none (-1).
 pub fn get_targeting_start_object_id(
     world: &crate::world::World,
     pending: Option<u32>,
@@ -165,9 +166,9 @@ pub fn select_target(
 }
 
 /// `GameModeExplore::HandleMessage_ActivateLinearTargetModeMessage` (0x0070D650): the analog handler's selection
-/// ([`handle_message_activate_analog_target_mode_message`], the same calls at 0x0070D661 and 0x0070D669); the message is
-/// always taken (`MOV AL, 1`, 0x0070D66E). Not kept: its zeroing of the pad stick's +0xB4 and +0xB8 first (0x0070D655),
-/// which no analog targeting here reads.
+/// ([`handle_message_activate_analog_target_mode_message`], the same calls at 0x0070D661 and 0x0070D669); the message
+/// is always taken (`MOV AL, 1`, 0x0070D66E). Not kept: its zeroing of the pad stick's +0xB4 and +0xB8 first
+/// (0x0070D655), which no analog targeting here reads.
 pub fn handle_message_activate_linear_target_mode_message(
     world: &crate::world::World,
     pending: Option<u32>,
@@ -179,8 +180,8 @@ pub fn handle_message_activate_linear_target_mode_message(
 }
 
 /// `GameModeExplore::HandleMessage_ActivateAnalogTargetModeMessage` (0x0070D680): [`select_target`] of
-/// [`get_targeting_start_object_id`] (0x0070D683, 0x0070D68B), its answer [`select_target`]'s; the message is always taken
-/// (`MOV AL, 1`, 0x0070D690).
+/// [`get_targeting_start_object_id`] (0x0070D683, 0x0070D68B), its answer [`select_target`]'s; the message is always
+/// taken (`MOV AL, 1`, 0x0070D690).
 pub fn handle_message_activate_analog_target_mode_message(
     world: &crate::world::World,
     pending: Option<u32>,
@@ -223,11 +224,11 @@ pub fn handle_message_select_previous_creature_target_message(
 }
 
 /// `GameModeExplore::HandleMessage_SelectNextHostileTargetMessage` (0x0070F400): an `AreaObjectsIterator` from
-/// `g_selectedTarget` (0x00C06794, `selected`) with `IsHostileTargetCandidate` (0x0070EF20, [`TargetRule::Hostile`]: any
-/// object with a primary action, whatever its type) as its rule (0x0070F435), stepped one on (`StepSortedTarget(1)`,
-/// 0x0070F448: [`step_sorted_target`] over the `candidates` the host collected of the controlled creature's area), and
-/// [`select_target`] of the id it gives, -1 included (0x0070F450); its answer [`select_target`]'s. The message is always
-/// taken (`MOV AL, 1`, 0x0070F466).
+/// `g_selectedTarget` (0x00C06794, `selected`) with `IsHostileTargetCandidate` (0x0070EF20, [`TargetRule::Hostile`]:
+/// any object with a primary action, whatever its type) as its rule (0x0070F435), stepped one on
+/// (`StepSortedTarget(1)`, 0x0070F448: [`step_sorted_target`] over the `candidates` the host collected of the
+/// controlled creature's area), and [`select_target`] of the id it gives, -1 included (0x0070F450); its answer
+/// [`select_target`]'s. The message is always taken (`MOV AL, 1`, 0x0070F466).
 pub fn handle_message_select_next_hostile_target_message(
     world: &crate::world::World,
     candidates: &[Candidate],
@@ -239,11 +240,11 @@ pub fn handle_message_select_next_hostile_target_message(
 }
 
 /// `GameModeExplore::HandleMessage_SelectPreviousHostileTargetMessage` (0x0070F480): an `AreaObjectsIterator` from
-/// `g_selectedTarget` (0x00C06794, `selected`) with `IsHostileTargetCandidate` (0x0070EF20, [`TargetRule::Hostile`]: any
-/// object with a primary action, whatever its type) as its rule (0x0070F4B5), stepped one back (`StepSortedTarget(-1)`,
-/// 0x0070F4C8: [`step_sorted_target`] over the `candidates` the host collected of the controlled creature's area), and
-/// [`select_target`] of the id it gives, -1 included (0x0070F4D0); its answer [`select_target`]'s. The message is always
-/// taken (`MOV AL, 1`, 0x0070F4E6).
+/// `g_selectedTarget` (0x00C06794, `selected`) with `IsHostileTargetCandidate` (0x0070EF20, [`TargetRule::Hostile`]:
+/// any object with a primary action, whatever its type) as its rule (0x0070F4B5), stepped one back
+/// (`StepSortedTarget(-1)`, 0x0070F4C8: [`step_sorted_target`] over the `candidates` the host collected of the
+/// controlled creature's area), and [`select_target`] of the id it gives, -1 included (0x0070F4D0); its answer
+/// [`select_target`]'s. The message is always taken (`MOV AL, 1`, 0x0070F4E6).
 pub fn handle_message_select_previous_hostile_target_message(
     world: &crate::world::World,
     candidates: &[Candidate],
@@ -256,10 +257,10 @@ pub fn handle_message_select_previous_hostile_target_message(
 
 /// `GameModeExplore::HandleMessage_SelectNextUsableObjectMessage` (0x0070F500): an `AreaObjectsIterator` from
 /// `g_selectedTarget` (0x00C06794, `selected`) with `IsUsableObjectCandidate` (0x0070EFA0, [`TargetRule::Usable`]: an
-/// object with a primary action that is not a creature) as its rule (0x0070F535), stepped one on (`StepSortedTarget(1)`,
-/// 0x0070F548: [`step_sorted_target`] over the `candidates` the host collected of the controlled creature's area), and
-/// [`select_target`] of the id it gives, -1 included (0x0070F550); its answer [`select_target`]'s. The message is always
-/// taken (`MOV AL, 1`, 0x0070F566).
+/// object with a primary action that is not a creature) as its rule (0x0070F535), stepped one on
+/// (`StepSortedTarget(1)`, 0x0070F548: [`step_sorted_target`] over the `candidates` the host collected of the
+/// controlled creature's area), and [`select_target`] of the id it gives, -1 included (0x0070F550); its answer
+/// [`select_target`]'s. The message is always taken (`MOV AL, 1`, 0x0070F566).
 pub fn handle_message_select_next_usable_object_message(
     world: &crate::world::World,
     candidates: &[Candidate],
@@ -273,9 +274,9 @@ pub fn handle_message_select_next_usable_object_message(
 /// `GameModeExplore::HandleMessage_SelectPreviousUsableObjectMessage` (0x0070F580): an `AreaObjectsIterator` from
 /// `g_selectedTarget` (0x00C06794, `selected`) with `IsUsableObjectCandidate` (0x0070EFA0, [`TargetRule::Usable`]: an
 /// object with a primary action that is not a creature) as its rule (0x0070F5B5), stepped one back
-/// (`StepSortedTarget(-1)`, 0x0070F5C8: [`step_sorted_target`] over the `candidates` the host collected of the controlled
-/// creature's area), and [`select_target`] of the id it gives, -1 included (0x0070F5D0); its answer [`select_target`]'s.
-/// The message is always taken (`MOV AL, 1`, 0x0070F5E6).
+/// (`StepSortedTarget(-1)`, 0x0070F5C8: [`step_sorted_target`] over the `candidates` the host collected of the
+/// controlled creature's area), and [`select_target`] of the id it gives, -1 included (0x0070F5D0); its answer
+/// [`select_target`]'s. The message is always taken (`MOV AL, 1`, 0x0070F5E6).
 pub fn handle_message_select_previous_usable_object_message(
     world: &crate::world::World,
     candidates: &[Candidate],
@@ -420,9 +421,9 @@ mod tests {
         }
     }
 
-    /// When the target is stepped, the targeting shall order the candidates by screen x with the game's library sort, so
-    /// candidates at one screen x come in the order collected while there are 32 or fewer, and in that sort's own order
-    /// when there are more. [`TargetIterator::StepSortedTarget` 0x007C52C0: `std::_Sort` 0x007C51D0 with
+    /// When the target is stepped, the targeting shall order the candidates by screen x with the game's library sort,
+    /// so candidates at one screen x come in the order collected while there are 32 or fewer, and in that sort's own
+    /// order when there are more. [`TargetIterator::StepSortedTarget` 0x007C52C0: `std::_Sort` 0x007C51D0 with
     /// `AreaObjectsIterator::LessByScreenX` 0x007C4F50]
     #[test]
     fn candidates_at_one_screen_x_are_ordered_as_the_games_sort_leaves_them() {
@@ -465,7 +466,8 @@ mod tests {
         assert_eq!(walk(&many), by_the_game);
     }
 
-    /// 0x007C5430: only the controlled creature's area's objects are collected; none with nobody controlled or in no area.
+    /// 0x007C5430: only the controlled creature's area's objects are collected; none with nobody controlled or in no
+    /// area.
     #[test]
     fn only_the_controlled_creatures_area_is_collected() {
         let mut w = World::default();
@@ -519,7 +521,8 @@ mod tests {
         assert!(AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty());
     }
 
-    /// 0x007C54BD: of the area's objects only those the rule accepts are candidates; a rejected one is never stepped to.
+    /// 0x007C54BD: of the area's objects only those the rule accepts are candidates; a rejected one is never stepped
+    /// to.
     #[test]
     fn only_the_objects_the_rule_accepts_are_stepped_to() {
         let mut w = World::default();
@@ -677,9 +680,9 @@ mod tests {
         assert_eq!(asked, Some((pending, "p".to_string())));
     }
 
-    /// 0x0070C7FB .. 0x0070C802 (`ForScript_IsDead` 0x00695300: health at or below 0): a dead pending target, glowing or
-    /// not, is passed over for the selected target. 0x0070C7F3 .. 0x0070C7F7: a living pending target whose slot 0x19C
-    /// answers false is passed over.
+    /// 0x0070C7FB .. 0x0070C802 (`ForScript_IsDead` 0x00695300: health at or below 0): a dead pending target, glowing
+    /// or not, is passed over for the selected target. 0x0070C7F3 .. 0x0070C7F7: a living pending target whose slot
+    /// 0x19C answers false is passed over.
     #[test]
     fn get_targeting_start_object_id_0x0070c7d0_passes_over_a_dead_or_unglowing_pending_target() {
         for (case, dead, glows) in [
@@ -734,8 +737,8 @@ mod tests {
         );
     }
 
-    /// 0x0070C817 .. 0x0070C829: with no pending or selected target, the controlled creature is the start, dead or alive
-    /// and whatever its glow.
+    /// 0x0070C817 .. 0x0070C829: with no pending or selected target, the controlled creature is the start, dead or
+    /// alive and whatever its glow.
     #[test]
     fn get_targeting_start_object_id_0x0070c7d0_falls_back_to_the_controlled_creature() {
         let (mut w, hero, _) = targeting_world();
@@ -744,8 +747,8 @@ mod tests {
         assert_eq!(get_targeting_start_object_id(&w, None, None, |_, _| false), Some(hero));
     }
 
-    /// 0x0070C81E .. 0x0070C82E: with nobody controlled (or the controlled creature's object gone) and nothing pending or
-    /// selected, the start is none (-1).
+    /// 0x0070C81E .. 0x0070C82E: with nobody controlled (or the controlled creature's object gone) and nothing pending
+    /// or selected, the start is none (-1).
     #[test]
     fn get_targeting_start_object_id_0x0070c7d0_is_none_with_nobody_controlled() {
         let (mut w, _, pending) = targeting_world();
@@ -780,8 +783,8 @@ mod tests {
     /// 0x0070D0C6 .. 0x0070D10C: a new object that is there has the console sent its name (of the object itself) and
     /// [`TARGETED`]; 0x0070D0A7 .. 0x0070D0C4: a new selection of none (-1), or of an id whose object is gone, sends no
     /// console line but is still a change (the look-at and the hover after it are written). 0x0070D14C .. 0x0070D154:
-    /// after a change the hover object is the new g_selectedTarget, read back from the global (`MOV EAX, [0x00C06794]`):
-    /// the value `selected` holds when the answer is given is the id asked for.
+    /// after a change the hover object is the new g_selectedTarget, read back from the global (`MOV EAX,
+    /// [0x00C06794]`): the value `selected` holds when the answer is given is the id asked for.
     #[test]
     fn select_target_0x0070d030_stores_the_new_id_and_sends_the_line_only_for_an_object_that_is_there() {
         let (w, _, pending) = targeting_world();
@@ -803,8 +806,9 @@ mod tests {
         }
     }
 
-    /// 0x0070D133 .. 0x0070D147: after any change the controlled creature's look-at slot 2 is given the new target, none
-    /// included: the answer is `Some` for each change, so the host writes it, and `None` only where nothing changed.
+    /// 0x0070D133 .. 0x0070D147: after any change the controlled creature's look-at slot 2 is given the new target,
+    /// none included: the answer is `Some` for each change, so the host writes it, and `None` only where nothing
+    /// changed.
     #[test]
     fn select_target_0x0070d030_each_change_is_answered_for_the_look_at() {
         let (w, hero, pending) = targeting_world();
@@ -834,10 +838,10 @@ mod tests {
         }
     }
 
-    /// 0x0070D661 .. 0x0070D669 (linear) and 0x0070D683 .. 0x0070D68B (analog): the message selects the targeting start:
-    /// the live glowing pending target over the selected one; else the selected kept; else the controlled creature;
-    /// else none. The two handlers differ only in the linear one's zeroing of the stick's +0xB4/+0xB8 (0x0070D650 ..
-    /// 0x0070D671 against 0x0070D680 .. 0x0070D693), so from one state they select the same.
+    /// 0x0070D661 .. 0x0070D669 (linear) and 0x0070D683 .. 0x0070D68B (analog): the message selects the targeting
+    /// start: the live glowing pending target over the selected one; else the selected kept; else the controlled
+    /// creature; else none. The two handlers differ only in the linear one's zeroing of the stick's +0xB4/+0xB8
+    /// (0x0070D650 .. 0x0070D671 against 0x0070D680 .. 0x0070D693), so from one state they select the same.
     #[test]
     fn the_activate_target_mode_messages_select_the_targeting_start() {
         for analog in [false, true] {
@@ -1079,10 +1083,10 @@ mod tests {
     }
 
     /// Each rule's five checks (the head, the flag at +0x23C, slot 0x6C `IsActive`, the radius, on screen): failing one
-    /// rejects, all passing accepts. The radius rejects only when it is less than the distance: exactly at it is accepted.
-    /// The creature rule's head is the type byte 6 (0x0070BFB5) and does not ask the primary action; the hostile rule's
-    /// is the primary action kind not 0 (0x0070EF40) and tests no type byte; the usable rule's is a primary action and
-    /// not a creature (0x0070EFC0, 0x0070EFC6).
+    /// rejects, all passing accepts. The radius rejects only when it is less than the distance: exactly at it is
+    /// accepted. The creature rule's head is the type byte 6 (0x0070BFB5) and does not ask the primary action; the
+    /// hostile rule's is the primary action kind not 0 (0x0070EF40) and tests no type byte; the usable rule's is a
+    /// primary action and not a creature (0x0070EFC0, 0x0070EFC6).
     #[test]
     fn the_candidate_rules_accept_exactly_what_passes_their_checks() {
         use TargetRule::{Creature, Hostile, Usable};
@@ -1210,8 +1214,8 @@ mod tests {
         assert!(c.accepts(TargetRule::Hostile));
     }
 
-    /// 0x0070EF54 calls slot 0x6C of the +0x70 holder, `CCObject::IsActive` (0x00699FA0): an object not active, or active
-    /// with its deactivation pending, is no candidate, whatever its kind.
+    /// 0x0070EF54 calls slot 0x6C of the +0x70 holder, `CCObject::IsActive` (0x00699FA0): an object not active, or
+    /// active with its deactivation pending, is no candidate, whatever its kind.
     #[test]
     fn hostile_rule_asks_is_active_of_the_object() {
         let mut w = World::default();

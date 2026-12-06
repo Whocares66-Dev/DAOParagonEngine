@@ -41,8 +41,8 @@ fn an_achievement_counter_unlocks_at_its_threshold_once() {
 }
 
 /// One record serves an achievement's row and its name (`UnlockAchievementByIndex` 0x0047DAC0 sets the one byte both
-/// `GetHasAchievementByID` and `GetHasAchievement` read): unlocking by id makes it had by name, and by name had by id; a name
-/// the table lacks, or a row with no name, is no record and unlocks nothing.
+/// `GetHasAchievementByID` and `GetHasAchievement` read): unlocking by id makes it had by name, and by name had by id;
+/// a name the table lacks, or a row with no name, is no record and unlocks nothing.
 #[test]
 fn an_achievement_unlocked_by_id_is_had_by_name_and_the_other_way() {
     struct Table;
@@ -81,8 +81,9 @@ fn an_achievement_unlocked_by_id_is_had_by_name_and_the_other_way() {
     assert_eq!(by_id(9), [Value::Int(0)], "a row with no name has no record");
 }
 
-/// The achievements table of the `UnlockAchievementByIndex` (0x0047DAC0) tests: row 7 named `ACH_A`, row 9 with an empty
-/// name, no row 8; so the records run from 0 to 9, 8 the default one (no name) and none past 9. `UnlockedAt` is empty (1).
+/// The achievements table of the `UnlockAchievementByIndex` (0x0047DAC0) tests: row 7 named `ACH_A`, row 9 with an
+/// empty name, no row 8; so the records run from 0 to 9, 8 the default one (no name) and none past 9. `UnlockedAt` is
+/// empty (1).
 fn achievement_rows() -> crate::test_support::TableRows {
     crate::test_support::TableRows::default()
         .text(crate::gui::script_commands::ACHIEVEMENTS, "AchievementID", 7, "ACH_A")
@@ -117,8 +118,8 @@ fn unlock_achievement_by_index_unlocks_a_named_record() {
     );
 }
 
-/// A record whose name is empty (+0x14 == 0, 0x0047DB53) stays locked: one whose row names nothing, and the default record
-/// of an id with no row below the largest.
+/// A record whose name is empty (+0x14 == 0, 0x0047DB53) stays locked: one whose row names nothing, and the default
+/// record of an id with no row below the largest.
 #[test]
 fn unlock_achievement_by_index_leaves_a_nameless_record_locked() {
     let mut world = World::default();
@@ -208,10 +209,10 @@ fn unlock_by_name(world: &mut World, name: &str) -> Vec<Value> {
     execute(world, Some(&named_achievements()), ops).unwrap().1
 }
 
-/// An empty name unlocks nothing (`UnlockAchievementByName` 0x0047D7C0 returns at once on a length of 0, 0x0047D7F9), even
-/// with a row of the table whose name is empty. A name no record has unlocks nothing (the records' walk ends at
-/// 0x0047D837 and returns). The name is compared exactly (`std::operator==` 0x004C0DE0 at 0x0047D872): another case is no
-/// record.
+/// An empty name unlocks nothing (`UnlockAchievementByName` 0x0047D7C0 returns at once on a length of 0, 0x0047D7F9),
+/// even with a row of the table whose name is empty. A name no record has unlocks nothing (the records' walk ends at
+/// 0x0047D837 and returns). The name is compared exactly (`std::operator==` 0x004C0DE0 at 0x0047D872): another case is
+/// no record.
 #[test]
 fn unlock_achievement_by_a_name_no_record_has_unlocks_nothing() {
     for name in ["", "ACH_NONE", "ach_a"] {
@@ -222,11 +223,11 @@ fn unlock_achievement_by_a_name_no_record_has_unlocks_nothing() {
     }
 }
 
-/// A record's name unlocks that record (+0x10C set at 0x0047D912): its id and its name are both had. Of two records with
-/// the same name, the smaller id is unlocked whatever the rows' order: the records are walked from index 0 up
-/// (0x0047D80C..0x0047D884), each at its row's id, and the first match ends the walk. A record already unlocked is left as
-/// it is (0x0047D8C4: +0x10C set returns at once): unlocking it again unlocks no other. UnlockAchievement answers the
-/// script nothing: its handler drops the result (CALL 0x0047D7C0 at 0x00651C72, then 0x00651CB5), found or not.
+/// A record's name unlocks that record (+0x10C set at 0x0047D912): its id and its name are both had. Of two records
+/// with the same name, the smaller id is unlocked whatever the rows' order: the records are walked from index 0 up
+/// (0x0047D80C..0x0047D884), each at its row's id, and the first match ends the walk. A record already unlocked is left
+/// as it is (0x0047D8C4: +0x10C set returns at once): unlocking it again unlocks no other. UnlockAchievement answers
+/// the script nothing: its handler drops the result (CALL 0x0047D7C0 at 0x00651C72, then 0x00651CB5), found or not.
 #[test]
 fn unlock_achievement_by_name_unlocks_the_first_record_of_the_name_once_and_pushes_nothing() {
     let mut world = World::default();
@@ -250,8 +251,9 @@ fn has_by_name(world: &World, name: &str) -> bool {
         .has_achievement_by_name(Some(&named_achievements()), name)
 }
 
-/// A record whose name is the string answers its unlocked byte (+0x10C, 0x0047A6D4): still locked, false; unlocked, true.
-/// The name is compared exactly (`std::operator==` 0x004C0DE0 at 0x0047A68A): another case, or a prefix, is no record.
+/// A record whose name is the string answers its unlocked byte (+0x10C, 0x0047A6D4): still locked, false; unlocked,
+/// true. The name is compared exactly (`std::operator==` 0x004C0DE0 at 0x0047A68A): another case, or a prefix, is no
+/// record.
 #[test]
 fn has_achievement_by_name_answers_the_unlocked_byte_of_the_record_named_exactly() {
     let mut world = World::default();
@@ -285,8 +287,8 @@ fn has_achievement_by_a_shared_name_answers_the_smallest_ids_record() {
     assert!(has_by_name(&world, "DUP"));
 }
 
-/// With no records (no achievements table: the array's pointer, +0x6EF4, null at 0x0047A628) every name is false, whatever
-/// the sets hold.
+/// With no records (no achievements table: the array's pointer, +0x6EF4, null at 0x0047A628) every name is false,
+/// whatever the sets hold.
 #[test]
 fn has_achievement_by_name_with_no_records_is_false() {
     const NO_TABLES: crate::test_support::Tables = crate::test_support::Tables {
@@ -297,8 +299,8 @@ fn has_achievement_by_name_with_no_records_is_false() {
     assert!(!world.interface().has_achievement_by_name(Some(&NO_TABLES), "ACH_A"));
 }
 
-/// GetHasAchievement (0x00651CF0) answers `HasAchievementByName`'s rule as an int: of a shared name the smallest id's record,
-/// so a larger id unlocked alone answers 0, and the smallest unlocked answers 1.
+/// GetHasAchievement (0x00651CF0) answers `HasAchievementByName`'s rule as an int: of a shared name the smallest id's
+/// record, so a larger id unlocked alone answers 0, and the smallest unlocked answers 1.
 #[test]
 fn get_has_achievement_answers_has_achievement_by_name() {
     let ask = |world: &mut World, name: &str| {
@@ -316,9 +318,9 @@ fn get_has_achievement_answers_has_achievement_by_name() {
     assert_eq!(ask(&mut world, "DUP"), [Value::Int(1)]);
 }
 
-/// A specialization unlocked raises a notification of its own kind with the class row's name and icon, an area unlocked one
-/// with the name and image as given (`ForScript_ShowSpecUnlockedNotification` 0x00628E10, `ForScript_ShowAreaUnlockedNotification`
-/// 0x00629360); neither is dropped as "nothing yet".
+/// A specialization unlocked raises a notification of its own kind with the class row's name and icon, an area unlocked
+/// one with the name and image as given (`ForScript_ShowSpecUnlockedNotification` 0x00628E10,
+/// `ForScript_ShowAreaUnlockedNotification` 0x00629360); neither is dropped as "nothing yet".
 #[test]
 fn unlock_notifications_reach_the_hosts_alerts() {
     use crate::gui::panels::approval::{ALERT_AREA_UNLOCKED, ALERT_SPEC_UNLOCKED};
@@ -368,9 +370,9 @@ fn unlock_notifications_reach_the_hosts_alerts() {
     );
 }
 
-/// ShowSpecUnlockedNotification (0x00663B80): a top cell that is no int, or an empty stack, fails StackPopInteger (`JNZ` at
-/// 0x00663B9A not taken) and the command returns -639 before `ForScript_ShowSpecUnlockedNotification` is called: the script
-/// fails and no notification is queued.
+/// ShowSpecUnlockedNotification (0x00663B80): a top cell that is no int, or an empty stack, fails StackPopInteger
+/// (`JNZ` at 0x00663B9A not taken) and the command returns -639 before `ForScript_ShowSpecUnlockedNotification` is
+/// called: the script fails and no notification is queued.
 #[test]
 fn show_spec_unlocked_notification_fails_on_a_cell_that_is_no_int() {
     for pushed in [vec![s("5")], vec![]] {
@@ -399,9 +401,9 @@ fn one_area_alert(world: &World, text: &str, icon: &str) -> bool {
     )
 }
 
-/// ShowAreaUnlockedNotification (0x00663BD0): a name cell that is no string, or an empty stack, fails StackPopString (`JNZ`
-/// at 0x00663C2E not taken): -639, the script fails and no notification is queued. With two arguments an image cell that
-/// is no string fails the command too (`JZ` at 0x00663C6E to 0x00663C30), before any notification.
+/// ShowAreaUnlockedNotification (0x00663BD0): a name cell that is no string, or an empty stack, fails StackPopString
+/// (`JNZ` at 0x00663C2E not taken): -639, the script fails and no notification is queued. With two arguments an image
+/// cell that is no string fails the command too (`JZ` at 0x00663C6E to 0x00663C30), before any notification.
 #[test]
 fn show_area_unlocked_notification_fails_on_a_name_or_an_image_that_is_no_string() {
     for (case, pushed, args) in [
@@ -420,8 +422,8 @@ fn show_area_unlocked_notification_fails_on_a_name_or_an_image_that_is_no_string
     }
 }
 
-/// ShowAreaUnlockedNotification (0x00663BD0): a call of one argument pops no image (`CMP argc,1 / JLE` at 0x00663C55): the
-/// notification has the name and an empty icon, and the cell under the name stays.
+/// ShowAreaUnlockedNotification (0x00663BD0): a call of one argument pops no image (`CMP argc,1 / JLE` at 0x00663C55):
+/// the notification has the name and an empty icon, and the cell under the name stays.
 #[test]
 fn show_area_unlocked_notification_of_one_argument_has_an_empty_image() {
     let mut world = World::default();
@@ -434,8 +436,9 @@ fn show_area_unlocked_notification_of_one_argument_has_an_empty_image() {
     );
 }
 
-/// ShowAreaUnlockedNotification (0x00663BD0): the first string popped (0x00663C27) is the notification's text and the second
-/// (0x00663C67) its icon, as given, in a type 10 notification (`PUSH 0xa` at 0x006293B2 of 0x00629360, called at 0x00663C8B).
+/// ShowAreaUnlockedNotification (0x00663BD0): the first string popped (0x00663C27) is the notification's text and the
+/// second (0x00663C67) its icon, as given, in a type 10 notification (`PUSH 0xa` at 0x006293B2 of 0x00629360, called at
+/// 0x00663C8B).
 #[test]
 fn show_area_unlocked_notification_queues_the_name_and_the_image_as_type_10() {
     let mut world = World::default();
@@ -447,8 +450,8 @@ fn show_area_unlocked_notification_queues_the_name_and_the_image_as_type_10() {
     );
 }
 
-/// ShowAreaUnlockedNotification (0x00663BD0) answers 0 (`XOR EAX,EAX` at 0x00663CAE) and pushes nothing: with both strings
-/// popped the cell under them is all that is left.
+/// ShowAreaUnlockedNotification (0x00663BD0) answers 0 (`XOR EAX,EAX` at 0x00663CAE) and pushes nothing: with both
+/// strings popped the cell under them is all that is left.
 #[test]
 fn show_area_unlocked_notification_pushes_nothing() {
     let mut world = World::default();
@@ -479,9 +482,9 @@ fn set_game_completion_percentage_fails_on_a_cell_that_is_no_float() {
 }
 
 /// SetGameCompletionPercentage (0x00663CD0 over 0x0073BF80): a value between 0 and 100 is stored as given. In
-/// ForScript_SetGameCompletionPercentage (0x0073BF80) 0 or less (`TEST AH,0x41` at 0x0073BF8A and 0x0073BFB2) is stored as
-/// the FLDZ's +0.0 (0x0073BF80): -0.0 too, so the record's percentage never reads "-0". A NaN compares unordered (C0 and
-/// C3 set), so `TEST AH,0x41` at 0x0073BF8A takes it as not above 0 and +0.0 is stored. Each call replaces the
+/// ForScript_SetGameCompletionPercentage (0x0073BF80) 0 or less (`TEST AH,0x41` at 0x0073BF8A and 0x0073BFB2) is stored
+/// as the FLDZ's +0.0 (0x0073BF80): -0.0 too, so the record's percentage never reads "-0". A NaN compares unordered (C0
+/// and C3 set), so `TEST AH,0x41` at 0x0073BF8A takes it as not above 0 and +0.0 is stored. Each call replaces the
 /// percentage (slot +0x54 at 0x0073BFE4), down as well as up. 100 or more is stored as 100 (`JP` at 0x0073BFAC, the
 /// constant at 0x00AE752C). The command answers 0 (`XOR EAX,EAX` at 0x00663D1D) and pushes nothing: the cell under the
 /// float is all that is left.
@@ -511,8 +514,8 @@ fn set_game_completion_percentage_stores_the_value_clamped_to_0_to_100() {
     assert_eq!(stack, [Value::Int(7)]);
 }
 
-/// ShowSpecUnlockedNotification (0x00663B80) answers 0 (`XOR EAX,EAX` at 0x00663BBF) and pushes nothing: the cell under the
-/// class is left as it was, and one notification is queued for one call, even with no tables.
+/// ShowSpecUnlockedNotification (0x00663B80) answers 0 (`XOR EAX,EAX` at 0x00663BBF) and pushes nothing: the cell under
+/// the class is left as it was, and one notification is queued for one call, even with no tables.
 #[test]
 fn show_spec_unlocked_notification_pushes_nothing() {
     use crate::gui::AlertRequest::UberNotification;
@@ -533,8 +536,9 @@ fn show_spec_unlocked_notification_pushes_nothing() {
     );
 }
 
-/// An achievements table of the tests of `OnlineFeatures::InitializeOfflineAchievements` (0x00486B80): its rows in order,
-/// each its `ID`, its `AchievementID` and its `UnlockedAt`; the default [`TableRows`](crate::test_support::TableRows) for no table at all.
+/// An achievements table of the tests of `OnlineFeatures::InitializeOfflineAchievements` (0x00486B80): its rows in
+/// order, each its `ID`, its `AchievementID` and its `UnlockedAt`; the default
+/// [`TableRows`](crate::test_support::TableRows) for no table at all.
 fn offline_table(rows: Vec<(i32, String, Option<i32>)>) -> crate::test_support::TableRows {
     let ids: Vec<i32> = rows.iter().map(|r| r.0).collect();
     let mut table = crate::test_support::TableRows::default().ids(268, &ids);
@@ -582,8 +586,8 @@ fn one_row_too_many(last_id: i32) -> crate::test_support::TableRows {
     )
 }
 
-/// With no achievements table nothing is made (`GdaStore::FindTable` answers null, `JZ` at 0x00486BD7): no id has a record
-/// and no name finds one.
+/// With no achievements table nothing is made (`GdaStore::FindTable` answers null, `JZ` at 0x00486BD7): no id has a
+/// record and no name finds one.
 #[test]
 fn offline_achievements_without_a_table_have_no_record() {
     let table = crate::test_support::TableRows::default();
@@ -615,8 +619,8 @@ fn offline_achievements_read_the_first_400_rows_only() {
     );
 }
 
-/// The array of records runs from 0 to the largest id of the rows read (0x00486CD5, resized to it plus one at 0x00486DCF):
-/// an id below it that no row has still has a record, which counts; an id above it has none.
+/// The array of records runs from 0 to the largest id of the rows read (0x00486CD5, resized to it plus one at
+/// 0x00486DCF): an id below it that no row has still has a record, which counts; an id above it has none.
 #[test]
 fn offline_achievements_have_a_record_for_every_id_up_to_the_largest() {
     let table = offline_rows(&[(6, "ACH_F", Some(1)), (2, "ACH_B", Some(1))]);
@@ -633,8 +637,8 @@ fn offline_achievements_have_a_record_for_every_id_up_to_the_largest() {
     );
 }
 
-/// A row past the first 400 does not raise the largest id (the loop at 0x00486CBC runs to the capped count): an id between
-/// the largest of the rows read and that row's id has no record.
+/// A row past the first 400 does not raise the largest id (the loop at 0x00486CBC runs to the capped count): an id
+/// between the largest of the rows read and that row's id has no record.
 #[test]
 fn offline_achievements_take_the_largest_id_from_the_rows_read() {
     let table = one_row_too_many(900);
@@ -656,8 +660,8 @@ fn offline_achievements_always_have_the_record_of_id_0() {
     }
 }
 
-/// A row's record sits at its `ID` with its `AchievementID` as its name (0x00486FFD, 0x00487041), whatever the rows' order:
-/// the id unlocks the record of that name, and the name the record of that id.
+/// A row's record sits at its `ID` with its `AchievementID` as its name (0x00486FFD, 0x00487041), whatever the rows'
+/// order: the id unlocks the record of that name, and the name the record of that id.
 #[test]
 fn offline_achievements_place_a_rows_record_at_its_id_with_its_name() {
     let table = offline_rows(&[(9, "ACH_NINE", Some(1)), (3, "ACH_THREE", Some(1))]);
@@ -669,8 +673,8 @@ fn offline_achievements_place_a_rows_record_at_its_id_with_its_name() {
     assert!(world.interface().achievements.contains(&9));
 }
 
-/// An `UnlockedAt` of 0 or more is the record's target (stored at 0x004873C6): the count unlocks on reaching it and stops
-/// there (`ForScript_IncrementAchievementCountByID` 0x0047EB30).
+/// An `UnlockedAt` of 0 or more is the record's target (stored at 0x004873C6): the count unlocks on reaching it and
+/// stops there (`ForScript_IncrementAchievementCountByID` 0x0047EB30).
 #[test]
 fn offline_achievements_take_unlocked_at_as_the_target() {
     let table = offline_rows(&[(2, "ACH_B", Some(3))]);
@@ -715,12 +719,12 @@ fn increment_achievement_count_by_id_without_a_record_changes_nothing() {
     assert!(world.interface().achievement_names.is_empty());
 }
 
-/// The amount is added to the count (0x0047EB8B); while the count is below the target (`JL` at 0x0047EBB5) it is kept as
-/// added, nothing unlocks and the answer is FALSE. A count that passes the target is set to the target exactly
+/// The amount is added to the count (0x0047EB8B); while the count is below the target (`JL` at 0x0047EBB5) it is kept
+/// as added, nothing unlocks and the answer is FALSE. A count that passes the target is set to the target exactly
 /// (0x0047EBD2): the overshoot is not kept. A record locked before the call that reaches its target is unlocked
-/// (`UnlockAchievementByIndex`, CALL 0x0047DAC0 at 0x0047EBDF), by id and by name, and the answer is TRUE (0x0047EBE7). A
-/// record already unlocked (+0x10C read at 0x0047EB79, `JNZ` at 0x0047EBD8) that reaches its target again answers FALSE,
-/// its count still pinned to the target and the record unlocked once.
+/// (`UnlockAchievementByIndex`, CALL 0x0047DAC0 at 0x0047EBDF), by id and by name, and the answer is TRUE (0x0047EBE7).
+/// A record already unlocked (+0x10C read at 0x0047EB79, `JNZ` at 0x0047EBD8) that reaches its target again answers
+/// FALSE, its count still pinned to the target and the record unlocked once.
 #[test]
 fn increment_achievement_count_by_id_adds_pins_at_the_target_and_unlocks_once() {
     let table = offline_rows(&[(2, "ACH_B", Some(10)), (3, "ACH_C", Some(3))]);
@@ -763,8 +767,8 @@ fn increment_achievement_count_by_id_takes_a_target_of_1_without_unlocked_at() {
     );
 }
 
-/// IncrementAchievementCountByID (0x00651E20) with the cells as given, under its two arguments: the run's result and the
-/// stack it leaves.
+/// IncrementAchievementCountByID (0x00651E20) with the cells as given, under its two arguments: the run's result and
+/// the stack it leaves.
 fn increment_over_cells(
     world: &mut World,
     table: &crate::test_support::TableRows,
@@ -782,8 +786,8 @@ fn increment_over_cells(
     (ok, machine.stack().to_vec())
 }
 
-/// The id is popped first (StackPopInteger at 0x00651E42), the amount second (0x00651E62), and the callee given (id, amount)
-/// (0x00651E7C, 0x00651E7D): the amount goes to the record of the id, not the other way.
+/// The id is popped first (StackPopInteger at 0x00651E42), the amount second (0x00651E62), and the callee given (id,
+/// amount) (0x00651E7C, 0x00651E7D): the amount goes to the record of the id, not the other way.
 #[test]
 fn increment_achievement_count_0x00651e20_pops_the_id_then_the_amount() {
     let table = offline_rows(&[(2, "ACH_B", Some(10)), (5, "ACH_E", Some(10))]);
@@ -793,8 +797,8 @@ fn increment_achievement_count_0x00651e20_pops_the_id_then_the_amount() {
     assert!(!world.interface().achievement_counts.contains_key(&5));
 }
 
-/// Either pop failing (a cell that is no int, or an empty stack: `JNZ` at 0x00651E49, `JZ` at 0x00651E69) returns -0x27F:
-/// the script fails, no count is changed and nothing is pushed.
+/// Either pop failing (a cell that is no int, or an empty stack: `JNZ` at 0x00651E49, `JZ` at 0x00651E69) returns
+/// -0x27F: the script fails, no count is changed and nothing is pushed.
 #[test]
 fn increment_achievement_count_0x00651e20_fails_the_script_when_a_pop_fails() {
     let table = offline_rows(&[(2, "ACH_B", Some(1))]);
@@ -846,8 +850,8 @@ fn increment_achievement_count_0x00651e20_answers_0_or_1_only() {
     );
 }
 
-/// A profile holds the achievements sorted (0x0048A030 writes, 0x00481D30 reads), and what it gives back replaces the sets rather
-/// than joining them.
+/// A profile holds the achievements sorted (0x0048A030 writes, 0x00481D30 reads), and what it gives back replaces the
+/// sets rather than joining them.
 #[test]
 fn the_achievements_sorted_come_back_and_replace_the_sets() {
     let mut ui = Interface::default();

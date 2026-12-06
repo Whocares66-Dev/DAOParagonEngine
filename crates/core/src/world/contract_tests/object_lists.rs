@@ -11,8 +11,8 @@ struct Entering {
     listed: &'static [usize],
 }
 
-/// When an object enters an area, the area shall immediately put it in the area's x list before the first object whose x
-/// is not below its own, whatever its kind. [`CCArea::AddToObjectLists` 0x00682450, `FindObjectIndexByX` 0x0067CD00,
+/// When an object enters an area, the area shall immediately put it in the area's x list before the first object whose
+/// x is not below its own, whatever its kind. [`CCArea::AddToObjectLists` 0x00682450, `FindObjectIndexByX` 0x0067CD00,
 /// `InsertAt` 0x006824C4, `push_back` 0x006824DB]
 #[test]
 fn an_object_entering_goes_before_the_first_whose_x_is_not_below_its_own() {
@@ -78,9 +78,9 @@ struct Comings {
     listed: &'static [usize],
 }
 
-/// When a creature enters an area, the area shall immediately append it to the area's creature list, whatever its x, unless
-/// the list already holds it. [`CCArea::AddToMobileObjectList` 0x00682420: the find at 0x0068242E, `JNZ` 0x00682436,
-/// the push at 0x0068243F; `RemoveFromObjectLists` 0x0067FC10]
+/// When a creature enters an area, the area shall immediately append it to the area's creature list, whatever its x,
+/// unless the list already holds it. [`CCArea::AddToMobileObjectList` 0x00682420: the find at 0x0068242E, `JNZ`
+/// 0x00682436, the push at 0x0068243F; `RemoveFromObjectLists` 0x0067FC10]
 #[test]
 fn a_creature_entering_is_appended_to_the_areas_creatures_unless_listed() {
     #[rustfmt::skip]
@@ -123,7 +123,8 @@ fn a_creature_entering_is_appended_to_the_areas_creatures_unless_listed() {
 }
 
 /// When an object leaves its area, the area shall immediately hold it in none of its lists and in none of its teams.
-/// [`CCObject::RemoveFromArea` 0x00697060, `CCArea::RemoveFromObjectLists` 0x0067FC10, `RemoveObjectFromTeam` 0x00687A50]
+/// [`CCObject::RemoveFromArea` 0x00697060, `CCArea::RemoveFromObjectLists` 0x0067FC10, `RemoveObjectFromTeam`
+/// 0x00687A50]
 #[test]
 fn an_object_that_leaves_is_in_none_of_the_areas_lists_nor_its_team() {
     let (mut w, a) = two_areas_hero_away();
@@ -146,7 +147,8 @@ fn two_areas_hero_away() -> (World, u32) {
 struct Joins {
     name: &'static str,
     joins: &'static [(usize, i32)],
-    /// Objects 0 to 2 are creatures of the current area, 3 a creature of the other area, 4 a placeable of the current one.
+    /// Objects 0 to 2 are creatures of the current area, 3 a creature of the other area, 4 a placeable of the current
+    /// one.
     team_7: &'static [usize],
 }
 
@@ -288,9 +290,9 @@ fn the_nearest_objects_come_by_distance_in_three_axes_and_none_past_the_last_x()
     }
 }
 
-/// When the objects nearest a place are searched for, the area shall immediately pass over every object of a kind not asked
-/// for, without its x distance ending a side. [`CCArea::GetNearestObjectsToLocation` 0x00684DD0, the mask test before the
-/// stop rule]
+/// When the objects nearest a place are searched for, the area shall immediately pass over every object of a kind not
+/// asked for, without its x distance ending a side. [`CCArea::GetNearestObjectsToLocation` 0x00684DD0, the mask test
+/// before the stop rule]
 #[test]
 fn the_nearest_search_passes_over_the_kinds_not_asked_for() {
     struct Kinds {

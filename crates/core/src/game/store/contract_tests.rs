@@ -1,7 +1,8 @@
 //! The store's requirements (the store as the exe has it, GOG 1.05), each the description of the one test that checks
-//! it, a file a mechanism under `contract_tests/`: the prices and what the store buys, a purchase, a sale, the visit, and
-//! the store's records (the script commands, the save, the load). A test trades as the screen's messages do ([`buy`],
-//! [`sell`], [`close`]) or as a script does, and reads what a script, the player, the interface or a save is given.
+//! it, a file a mechanism under `contract_tests/`: the prices and what the store buys, a purchase, a sale, the visit,
+//! and the store's records (the script commands, the save, the load). A test trades as the screen's messages do
+//! ([`buy`], [`sell`], [`close`]) or as a script does, and reads what a script, the player, the interface or a save is
+//! given.
 //!
 //! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). A price is an integer and the rest
 //! are memberships and counts, so every requirement here is exact. The area's open list is the items' contract file's
@@ -17,8 +18,8 @@ mod records;
 mod sell;
 mod visit;
 
-/// The sword's cost (the items bench's `StoreTables`): 7, it stacks with nothing; the arrows cost 11 and stack to 99; the
-/// potion costs 100.
+/// The sword's cost (the items bench's `StoreTables`): 7, it stacks with nothing; the arrows cost 11 and stack to 99;
+/// the potion costs 100.
 const SWORD_COST: i32 = 7;
 /// The template's percentages unless a test sets them (the items bench's `stock_of`): MarkUp 150, MarkDown 25. So the
 /// store charges 10 for a sword, 16 an arrow and 150 a potion, and pays 1 for a sword and 2 an arrow.

@@ -1,9 +1,9 @@
 //! A room's lights (`<level>_<room>_ll.mmh`, and `_lc.mmh` beside 1,448 of them, in the room's `.rim`): a model whose
 //! nodes are the room's point lights, its ambient light and its light probes.
 //!
-//! Sources: the game's files (DAOLib read all 2,581 `_ll.mmh` and 1,448 `_lc.mmh` the game takes, DAOLib #152); DAOLib's
-//! reading (`level::LayoutOf`, `src/dao/core/Level.cpp` at daa5266), whose fields and defaults this follows; and the
-//! exe's probe loader it cites (0x0058E70D to 0x0058E850, the inline irradiance read where the probe has it).
+//! Sources: the game's files (DAOLib read all 2,581 `_ll.mmh` and 1,448 `_lc.mmh` the game takes, DAOLib #152);
+//! DAOLib's reading (`level::LayoutOf`, `src/dao/core/Level.cpp` at daa5266), whose fields and defaults this follows;
+//! and the exe's probe loader it cites (0x0058E70D to 0x0058E850, the inline irradiance read where the probe has it).
 //!
 //! # The file
 //!

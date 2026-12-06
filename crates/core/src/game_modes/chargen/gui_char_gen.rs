@@ -24,9 +24,11 @@ pub enum AppearanceAndSoundSetStep {
     /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00736EC0).
     DeliverNow(Box<crate::scripting::events::EventData>),
     /// The screen's paperdoll writes the paper creature's portrait record to the save
-    /// (`GUIPaperdoll::SavePortraitSettingsToPlayerChar` 0x007FECF0 at 0x00736ECF, [`PortraitRecord::save_portrait_settings_to_player_char`](crate::game_modes::chargen::gui_paperdoll::PortraitRecord::save_portrait_settings_to_player_char)).
+    /// (`GUIPaperdoll::SavePortraitSettingsToPlayerChar` 0x007FECF0 at 0x00736ECF,
+    /// [`PortraitRecord::save_portrait_settings_to_player_char`](crate::game_modes::chargen::gui_paperdoll::PortraitRecord::save_portrait_settings_to_player_char)).
     SavePortraitSettingsToPlayerChar,
-    /// Then commits the head (`GUIPaperdoll::CommitHeadMorph` 0x00803000 at 0x00736EDA, [`commit_head_morph`](crate::game_modes::chargen::gui_paperdoll::commit_head_morph)).
+    /// Then commits the head (`GUIPaperdoll::CommitHeadMorph` 0x00803000 at 0x00736EDA,
+    /// [`commit_head_morph`](crate::game_modes::chargen::gui_paperdoll::commit_head_morph)).
     CommitHeadMorph,
 }
 
@@ -52,10 +54,11 @@ pub enum CharGenStartStep {
     DeliverNow(Box<crate::scripting::events::EventData>),
 }
 
-/// `GUI::GUICharGen::HandleMessage_CharGenStartMessage` (0x00736680): creation's start. Where the screen has its paperdoll
-/// it refreshes its source creature first. Then CHARGEN_START ([`CHARGEN_START`], `[event+0x20] = 0x2C` at 0x0073671D)
-/// from the module to it, or from and to OBJECT_INVALID where there is none (`OR EDI,0xFFFFFFFF` at 0x007366B9),
-/// object 0 the message's creature (+4, 0x00736708) and int 0 its mode (+8, 0x00736724), is delivered at once.
+/// `GUI::GUICharGen::HandleMessage_CharGenStartMessage` (0x00736680): creation's start. Where the screen has its
+/// paperdoll it refreshes its source creature first. Then CHARGEN_START ([`CHARGEN_START`], `[event+0x20] = 0x2C` at
+/// 0x0073671D) from the module to it, or from and to OBJECT_INVALID where there is none (`OR EDI,0xFFFFFFFF` at
+/// 0x007366B9), object 0 the message's creature (+4, 0x00736708) and int 0 its mode (+8, 0x00736724), is delivered at
+/// once.
 pub fn handle_message_char_gen_start_message(
     world: &crate::world::World,
     creature: u32,
@@ -100,18 +103,19 @@ pub enum SelectNameStep {
     /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00737005).
     DeliverNow(Box<crate::scripting::events::EventData>),
     /// The party's hero set to the creature of that id (`GetCreatureById` 0x005D58C0 at 0x00737016, `CCParty::SetHero`
-    /// 0x00630240 at 0x00737025, core's [`crate::game::party::names::set_hero`]): its first name, and the dog's by its background.
+    /// 0x00630240 at 0x00737025, core's [`crate::game::party::names::set_hero`]): its first name, and the dog's by its
+    /// background.
     SetHero(u32),
 }
 
 /// `GUI::GUICharGen::HandleMessage_CharGenSelectNameMessage` (0x00736F00): the review page's name. `creature` is the
 /// message's (+4), `temp_name` the screen's `TempCharName` (+0xE8), which the movie writes before it sends the message
-/// (CharGen.as's CompleteChargen). The module is the one `GetModule` (0x005D4FC0) gives, or OBJECT_INVALID where there is none
-/// (`OR EBP,0xFFFFFFFF` at 0x00736F2F, the test at 0x00736F3B). Where the name is empty (its length, 0x00736F64) it becomes
-/// [`UNNAMED_HERO`], written back to the screen. Then a SELECT_NAME event ([`CHARGEN_NAME`], `[event+0x20] = 0x31` at
-/// 0x00736FDE) from the module to it (event +0x24 at 0x00736FCC, `DeliverNow(module, module, 10, event)`), object 0 the
-/// creature (0x00736FD7) and string 0 the name (0x00736FEF), is delivered at once, and the creature made the party's hero.
-/// The message is always handled (`MOV AL,1` at 0x0073702A).
+/// (CharGen.as's CompleteChargen). The module is the one `GetModule` (0x005D4FC0) gives, or OBJECT_INVALID where there
+/// is none (`OR EBP,0xFFFFFFFF` at 0x00736F2F, the test at 0x00736F3B). Where the name is empty (its length,
+/// 0x00736F64) it becomes [`UNNAMED_HERO`], written back to the screen. Then a SELECT_NAME event ([`CHARGEN_NAME`],
+/// `[event+0x20] = 0x31` at 0x00736FDE) from the module to it (event +0x24 at 0x00736FCC, `DeliverNow(module, module,
+/// 10, event)`), object 0 the creature (0x00736FD7) and string 0 the name (0x00736FEF), is delivered at once, and the
+/// creature made the party's hero. The message is always handled (`MOV AL,1` at 0x0073702A).
 pub fn handle_message_char_gen_select_name_message(
     world: &crate::world::World,
     creature: u32,
@@ -137,13 +141,13 @@ pub fn handle_message_char_gen_select_name_message(
     steps
 }
 
-/// `GUI::GUICharGen::HandleMessage_CharGenSelectAppearanceAndSoundSetMessage` (0x00736E10): the voice page's choice. The
-/// module is the one `GetModule` (0x005D4FC0) gives, or OBJECT_INVALID where there is none (`OR EDI,0xFFFFFFFF` at
-/// 0x00736E3D, the test at 0x00736E45); with or without one, a SELECT_SOUNDSET event ([`CHARGEN_VOICE`], `[event+0x20] =
-/// 0x30` at 0x00736EA3) from it to it (event +0x24 the module at 0x00736E83, `DeliverNow(module, module, 10, event)`),
-/// object 0 the message's creature and string 0 its set, is delivered at once. Then, only where the screen has a
-/// paperdoll (+0x110, 0x00736ECB), the portrait is saved and the head committed. The message is always handled (`MOV
-/// AL,1` at 0x00736EDF).
+/// `GUI::GUICharGen::HandleMessage_CharGenSelectAppearanceAndSoundSetMessage` (0x00736E10): the voice page's choice.
+/// The module is the one `GetModule` (0x005D4FC0) gives, or OBJECT_INVALID where there is none (`OR EDI,0xFFFFFFFF` at
+/// 0x00736E3D, the test at 0x00736E45); with or without one, a SELECT_SOUNDSET event ([`CHARGEN_VOICE`], `[event+0x20]
+/// = 0x30` at 0x00736EA3) from it to it (event +0x24 the module at 0x00736E83, `DeliverNow(module, module, 10,
+/// event)`), object 0 the message's creature and string 0 its set, is delivered at once. Then, only where the screen
+/// has a paperdoll (+0x110, 0x00736ECB), the portrait is saved and the head committed. The message is always handled
+/// (`MOV AL,1` at 0x00736EDF).
 pub fn handle_message_char_gen_select_appearance_and_sound_set(
     world: &crate::world::World,
     message: &SelectAppearanceAndSoundSet,
@@ -173,20 +177,20 @@ pub enum AppearanceSceneStep {
     /// `GUIPaperdoll::ClearPlayerCharMorph` (0x007FEED0 at 0x00739E4F): the save's head for the hero forgotten.
     ClearPlayerCharMorph,
     /// The head begun over: the paperdoll's first head preset loaded (`LoadHeadPreset(0.0, false, false)` 0x0080AC50 at
-    /// 0x00739E7A), and the paper creature's portrait record given the portraits table's Default row's camera (0x00739E99,
-    /// 0x00739FDB to 0x0073A042).
+    /// 0x00739E7A), and the paper creature's portrait record given the portraits table's Default row's camera
+    /// (0x00739E99, 0x00739FDB to 0x0073A042).
     BeginOver,
     /// The sliders made again from the editor as it then is (`BuildSliderEntries` 0x0080ADA0 at 0x0073A0B1, then the
-    /// `AddAppearanceSlider` 0x00739B10 calls); with no [`AppearanceSceneStep::BeginOver`] before, the values the page left
-    /// them at.
+    /// `AddAppearanceSlider` 0x00739B10 calls); with no [`AppearanceSceneStep::BeginOver`] before, the values the page
+    /// left them at.
     MakeSliders,
 }
 
-/// `GUI::GUICharGen::HandleMessage_CharGenStartAppearanceSceneMessage` (0x00739D20): the appearance page's start, from the
-/// message's two words (`forward`, +4, and `seeded`, +8). The head is reset and the save's head for the hero forgotten
-/// first, whichever page it is. Going forward (`forward` 1, `CMP [EBX+4],EBP` with EBP 1 at 0x00739E5B) with `seeded` 0
-/// (0x00739E64) the head is begun over; otherwise the editor and the portrait record stay as the page left them. The
-/// sliders are made again either way.
+/// `GUI::GUICharGen::HandleMessage_CharGenStartAppearanceSceneMessage` (0x00739D20): the appearance page's start, from
+/// the message's two words (`forward`, +4, and `seeded`, +8). The head is reset and the save's head for the hero
+/// forgotten first, whichever page it is. Going forward (`forward` 1, `CMP [EBX+4],EBP` with EBP 1 at 0x00739E5B) with
+/// `seeded` 0 (0x00739E64) the head is begun over; otherwise the editor and the portrait record stay as the page left
+/// them. The sliders are made again either way.
 pub fn handle_message_char_gen_start_appearance_scene_message(forward: i32, seeded: i32) -> Vec<AppearanceSceneStep> {
     use AppearanceSceneStep::*;
     let mut steps = vec![ResetHead, ClearPlayerCharMorph];
@@ -197,29 +201,29 @@ pub fn handle_message_char_gen_start_appearance_scene_message(forward: i32, seed
     steps
 }
 
-/// `GUI::HasSavedPlayerMorph` (0x007FEF20): whether the save holds a head for the hero. `saved` is the save's morph field
-/// for the hero (SavegamePlayerMorph 16950, `PUSH 0x4236` at 0x007FEF44, in the record `GetPlayerCharCharStruct`
-/// 0x00643420 gives); none where the save has no such record (0x007FEF3C) or the record no such field (0x007FEF5C), which
-/// answer false. Otherwise the answer is whether the field's list has any bytes (`Gff4::BlockRef::GetListCount` 0x004DB2A0,
-/// `SETNZ` at 0x007FEF69): a field emptied (`ClearPlayerCharMorph` 0x007FEED0) holds no head.
+/// `GUI::HasSavedPlayerMorph` (0x007FEF20): whether the save holds a head for the hero. `saved` is the save's morph
+/// field for the hero (SavegamePlayerMorph 16950, `PUSH 0x4236` at 0x007FEF44, in the record `GetPlayerCharCharStruct`
+/// 0x00643420 gives); none where the save has no such record (0x007FEF3C) or the record no such field (0x007FEF5C),
+/// which answer false. Otherwise the answer is whether the field's list has any bytes (`Gff4::BlockRef::GetListCount`
+/// 0x004DB2A0, `SETNZ` at 0x007FEF69): a field emptied (`ClearPlayerCharMorph` 0x007FEED0) holds no head.
 pub fn has_saved_player_morph(saved: Option<&[u8]>) -> bool {
     saved.is_some_and(|morph| !morph.is_empty())
 }
 
 /// `GUI::GUICharGen::RebuildPaperCreature` (0x007356F0): whether a choice's message makes the paper creature again
 /// (`GUIPaperdoll::SetCreature(creature, 1, 1, kind)` 0x007BC110 at 0x00735735, with the creature's model allowed to be
-/// built first, its +0x7B4 cleared at 0x00735728). It does where the screen has a paperdoll (+0x110, 0x0073570C) and its
-/// creature (+0xC0, `GetCreatureById` 0x005D58C0) is found (0x00735712), and only then is the save asked whether it holds
-/// the hero's head (`HasSavedPlayerMorph` 0x007FEF20 at 0x00735716, [`has_saved_player_morph`]): one that does leaves the
-/// paper creature as it is (0x0073571D).
+/// built first, its +0x7B4 cleared at 0x00735728). It does where the screen has a paperdoll (+0x110, 0x0073570C) and
+/// its creature (+0xC0, `GetCreatureById` 0x005D58C0) is found (0x00735712), and only then is the save asked whether it
+/// holds the hero's head (`HasSavedPlayerMorph` 0x007FEF20 at 0x00735716, [`has_saved_player_morph`]): one that does
+/// leaves the paper creature as it is (0x0073571D).
 pub fn rebuild_paper_creature(paperdoll: bool, creature: bool, saved_morph: impl FnOnce() -> bool) -> bool {
     paperdoll && creature && !saved_morph()
 }
 
 /// The name the Preset slider stands on, for the file (`WriteCharFile` 0x007BE490, its field 0x3D0FD): the entry of the
 /// hero's race and gender's list (`CharGenMorphConfig`'s at `GetHeroRaceGenderIndex` + 1, 0x007BFB0F to 0x007BFB2D) at
-/// the slider's value (paperdoll +0x298) with its fraction cut off, not rounded: the FPU is set to chop for the one store
-/// (`OR EAX,0xC00` at 0x007BFB34, `FISTP qword` at 0x007BFB46). The index is the low dword of that whole number
+/// the slider's value (paperdoll +0x298) with its fraction cut off, not rounded: the FPU is set to chop for the one
+/// store (`OR EAX,0xC00` at 0x007BFB34, `FISTP qword` at 0x007BFB46). The index is the low dword of that whole number
 /// (0x007BFB4A), compared unsigned with the list's size (`JNC` at 0x007BFB6E), so a value in (-1, 0) is entry 0 and one
 /// at -1 or below, or at the size or past it, gives "" (the empty default at 0x007BFB81).
 pub fn preset_name(heads: &[String], slider: f32) -> &str {
@@ -227,9 +231,10 @@ pub fn preset_name(heads: &[String], slider: f32) -> &str {
     heads.get(at as usize).map_or("", String::as_str)
 }
 
-/// Where `CharGenSaveInfo` (0x007371C0) writes the hero's character file: the character's folder under the PLAYERS alias,
-/// the file named by the hero's name, or "Hero" where the hero is not found, plus ".chr". A name the file system cannot hold
-/// as a file name gives none: the engine's `fopen` fails and nothing is written (the handler goes on without a word).
+/// Where `CharGenSaveInfo` (0x007371C0) writes the hero's character file: the character's folder under the PLAYERS
+/// alias, the file named by the hero's name, or "Hero" where the hero is not found, plus ".chr". A name the file system
+/// cannot hold as a file name gives none: the engine's `fopen` fails and nothing is written (the handler goes on
+/// without a word).
 pub fn chr_path(players: &std::path::Path, folder: &str, hero_name: Option<&str>) -> Option<std::path::PathBuf> {
     let name = hero_name.unwrap_or("Hero");
     let invalid = |c: char| c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|');
@@ -250,11 +255,12 @@ pub enum SaveInfoStep {
     ShowScene(i32),
     /// The creation screen's paperdoll writes the hero's pictures (`GameModeCharGen::RefreshPaperdoll` 0x00719490 at
     /// 0x00737249: where the GUI system's screen 1 is there with its byte +0xBC set, its paperdoll's
-    /// `UpdateCharacterPortrait` 0x007B2AF0, [`crate::interface::paperdoll::update_character_portrait`](crate::gui::paperdoll::update_character_portrait)).
+    /// `UpdateCharacterPortrait` 0x007B2AF0,
+    /// [`crate::interface::paperdoll::update_character_portrait`](crate::gui::paperdoll::update_character_portrait)).
     RefreshPaperdoll,
     /// The screen's paperdoll (+0x110) writes the character file to this path (`GUIPaperdoll::WriteCharFile` 0x007BE490
-    /// at 0x0073739F, [`CharData::for_writing`](crate::game_modes::chargen::gui_paperdoll::CharData::for_writing)); none where the hero's name cannot be a file's ([`chr_path`]), for which
-    /// the writer's `fopen` fails.
+    /// at 0x0073739F, [`CharData::for_writing`](crate::game_modes::chargen::gui_paperdoll::CharData::for_writing));
+    /// none where the hero's name cannot be a file's ([`chr_path`]), for which the writer's `fopen` fails.
     WriteCharFile(Option<std::path::PathBuf>),
     /// The scene closed (the GUI system's slot +0x38 at 0x007373FD): [`SAVE_INFO_SCENE`].
     CloseScene(i32),
@@ -268,11 +274,11 @@ pub enum SaveInfoStep {
 /// - the hero's folder is named and made (`SaveGame::CreateCharacterFolder` 0x00645FC0 at 0x0073723E,
 ///   [`crate::gui::panels::saves::create_character_folder`] with `folder`, `players`, `new_folder_name` and
 ///   `create_directory`), and only where it was made (`JZ` at 0x00737245) the paperdoll writes the hero's pictures;
-/// - the file's path is made, made folder or not: the PLAYERS alias (0x00ADFBE8 through `Aliases::Find` 0x004CA8D0), the
-///   save's folder (+0x18, 0x00737305), `\` (0x00ADEBDC), the name of the party's hero (`CCParty::GetHero` 0x0062F390,
-///   `GetCreatureById` 0x005D58C0, its name's text at +0xD4, 0x0073726E to 0x0073727B) or [`UNNAMED_HERO`] where the
-///   hero is no creature (0x00B04D58, the `JZ` at 0x0073726C), and `.chr` (0x00B1B258): [`chr_path`]. The paperdoll
-///   writes the file there;
+/// - the file's path is made, made folder or not: the PLAYERS alias (0x00ADFBE8 through `Aliases::Find` 0x004CA8D0),
+///   the save's folder (+0x18, 0x00737305), `\` (0x00ADEBDC), the name of the party's hero (`CCParty::GetHero`
+///   0x0062F390, `GetCreatureById` 0x005D58C0, its name's text at +0xD4, 0x0073726E to 0x0073727B) or [`UNNAMED_HERO`]
+///   where the hero is no creature (0x00B04D58, the `JZ` at 0x0073726C), and `.chr` (0x00B1B258): [`chr_path`]. The
+///   paperdoll writes the file there;
 /// - the Saving scene is closed.
 ///
 /// The message is handled whatever was done (`MOV AL,1` at 0x0073742A, the gate's jump landing on it), so the steps
@@ -331,8 +337,8 @@ pub enum ResetCreatureStep {
 ///   player's party (`[ESI+0x58]`, 0x00738493): the client holds its player throughout creation.
 /// - No hero creature after the reset: the null test at 0x007384CB comes after the hero's id is read through that
 ///   pointer (`Attribute::Get` of hero+4, `[ECX+0xC]`, at 0x007384AE), which faults on none. The reset leaves none only
-///   where the default player's template cannot be loaded (`CreateHero` 0x0069D910), and every install has it. The steps
-///   so carry the world's hero as it stands after the reset.
+///   where the default player's template cannot be loaded (`CreateHero` 0x0069D910), and every install has it. The
+///   steps so carry the world's hero as it stands after the reset.
 pub fn handle_message_char_gen_reset_creature_message(
     world: &mut crate::world::World,
     load_template: impl FnOnce(&mut crate::world::World, u32) -> bool,
@@ -350,8 +356,8 @@ pub fn handle_message_char_gen_reset_creature_message(
 pub enum UpdateHeroAppearanceStep {
     /// The `CharGenCreature` token cleared (`TokenManager::ClearObject` 0x005C6710 at 0x007385A6), before the import.
     ClearCharGenCreature,
-    /// The paperdoll given the imported hero without its preset reloaded (`GUIPaperdoll::Refresh(hero, 0, 1)` 0x007B8470
-    /// at 0x00738624): the head stays as the hero brought it and the paper creature is made again.
+    /// The paperdoll given the imported hero without its preset reloaded (`GUIPaperdoll::Refresh(hero, 0, 1)`
+    /// 0x007B8470 at 0x00738624): the head stays as the hero brought it and the paper creature is made again.
     RefreshPaperdoll(u32),
     /// `CharGenCreature` published as the imported hero (`SetObject` 0x005C6650 at 0x00738670).
     SetCharGenCreature(u32),
@@ -364,14 +370,14 @@ pub struct UpdateHeroAppearance {
     pub handled: bool,
 }
 
-/// `GUI::GUICharGen::HandleMessage_UpdateHeroAppearanceMessage` (0x00738550), which the import page sends as a hero or a
-/// save is picked: `CharGenCreature` cleared, then the picked save's looks put on creation's hero (`import`, given whether
-/// the saves are listed again: `SaveLoadProxy::ImportHeroFromSave(hero, save, 1, refresh)` 0x006D1850 at 0x007385DE, the
-/// looks alone, the saves listed again only where the message's third word (+0xC, `refresh_word`) is exactly 1,
-/// `CMP [EAX+0xC],1; SETZ` at 0x007385C0). A failed import ends it unhandled
-/// (`JNZ` at 0x007385E5 not taken, AL 0) with the token left cleared. Else the party's hero (`CCParty::GetHero` 0x0062F390
-/// at 0x0073860B, `GetCreatureById` 0x005D58C0) is given to the paperdoll and published as `CharGenCreature`, and the
-/// message is handled (`MOV AL,1` at 0x00738697).
+/// `GUI::GUICharGen::HandleMessage_UpdateHeroAppearanceMessage` (0x00738550), which the import page sends as a hero or
+/// a save is picked: `CharGenCreature` cleared, then the picked save's looks put on creation's hero (`import`, given
+/// whether the saves are listed again: `SaveLoadProxy::ImportHeroFromSave(hero, save, 1, refresh)` 0x006D1850 at
+/// 0x007385DE, the looks alone, the saves listed again only where the message's third word (+0xC, `refresh_word`) is
+/// exactly 1, `CMP [EAX+0xC],1; SETZ` at 0x007385C0). A failed import ends it unhandled (`JNZ` at 0x007385E5 not taken,
+/// AL 0) with the token left cleared. Else the party's hero (`CCParty::GetHero` 0x0062F390 at 0x0073860B,
+/// `GetCreatureById` 0x005D58C0) is given to the paperdoll and published as `CharGenCreature`, and the message is
+/// handled (`MOV AL,1` at 0x00738697).
 ///
 /// Left, as the game cannot reach them:
 /// - No hero creature after a done import (`JZ` at 0x0073862B, the token published as none): the import is done only
@@ -417,8 +423,8 @@ pub struct ImportHero {
     pub handled: bool,
 }
 
-/// `GUI::GUICharGen::HandleMessage_ImportHeroMessage` (0x007386B0), which the import page sends as it is left with Import:
-/// `CharGenCreature` cleared, then the picked save's whole hero put in creation's place (`import`:
+/// `GUI::GUICharGen::HandleMessage_ImportHeroMessage` (0x007386B0), which the import page sends as it is left with
+/// Import: `CharGenCreature` cleared, then the picked save's whole hero put in creation's place (`import`:
 /// `SaveLoadProxy::ImportHeroFromSave(hero, save, 0, 1)` 0x006D1850 at 0x00738744, not the looks alone, `PUSH 0x0` at
 /// 0x00738740, and the saves always listed again, `PUSH 0x1` at 0x0073873E). A failed import (`JNZ` at 0x0073874B not
 /// taken) ends it unhandled with the token left cleared. Else the party's hero (`CCParty::GetHero` 0x0062F390 at
@@ -436,10 +442,11 @@ pub struct ImportHero {
 /// - The online telemetry ('GAME' 'PIMP' with the hero's name, `ForScript_SendOnlineTelemetry` 0x0047D4D0 at
 ///   0x0073880E, only with an `EclipseGame`, 0x007387C9) changes no game state.
 /// - In game mode 0xB the hero's model is allowed to be built (hero +0x7B4 set at 0x00738836): the script world keeps
-///   no such byte, its creatures' models may always be built (as in [`commit_head_morph`](crate::game_modes::chargen::gui_paperdoll::commit_head_morph)).
+///   no such byte, its creatures' models may always be built (as in
+///   [`commit_head_morph`](crate::game_modes::chargen::gui_paperdoll::commit_head_morph)).
 ///
-/// The token's name looked up for the clear (slot +0x18 at 0x00738712) is the token manager's bookkeeping: the host keeps
-/// the token as one value.
+/// The token's name looked up for the clear (slot +0x18 at 0x00738712) is the token manager's bookkeeping: the host
+/// keeps the token as one value.
 pub fn handle_message_import_hero_message(
     world: &mut crate::world::World,
     paperdoll: bool,

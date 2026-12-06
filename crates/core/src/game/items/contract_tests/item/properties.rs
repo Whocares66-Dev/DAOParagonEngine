@@ -1,5 +1,6 @@
-//! An item's properties and what they do while it is worn: the effects they put on the wearer, the visuals they put on the item,
-//! the events an on-hit property raises, the visual effects a script gives an item, and the model its effects are made over.
+//! An item's properties and what they do while it is worn: the effects they put on the wearer, the visuals they put on
+//! the item, the events an on-hit property raises, the visual effects a script gives an item, and the model its effects
+//! are made over.
 
 use super::*;
 use crate::game::effects::property_vfx::NO_PROPERTY_VFX;
@@ -18,8 +19,9 @@ use std::collections::BTreeMap;
 
 /// The effect type itemprps' `Effect` gives the passive rows of the cases (modify property).
 const MODIFY_PROPERTY: i32 = 1012;
-/// The rows of itemprps the cases use, with what `property_rows` gives them: 10, 11 and 13 on hit (13 with no visual), 12 passive with a visual,
-/// 14 passive with an effect and no visual; 20 to 23 and 26 passive, 24 on hit, 25 a restriction (IPType 3); 20 has every column.
+/// The rows of itemprps the cases use, with what `property_rows` gives them: 10, 11 and 13 on hit (13 with no visual),
+/// 12 passive with a visual, 14 passive with an effect and no visual; 20 to 23 and 26 passive, 24 on hit, 25 a
+/// restriction (IPType 3); 20 has every column.
 const ON_HIT: i32 = 10;
 const STRONGER_ON_HIT: i32 = 11;
 const PASSIVE_VISUAL: i32 = 12;
@@ -78,7 +80,8 @@ fn property_bench() -> Bench {
     b
 }
 
-/// An item of `base` made with the properties (ids with powers), each with the stale effect id and no visual, held by no one.
+/// An item of `base` made with the properties (ids with powers), each with the stale effect id and no visual, held by
+/// no one.
 fn with_properties(b: &mut Bench, base: i32, props: &[(i32, i32)]) -> u32 {
     let item = b.item_of(base);
     let d = b.data(item);
@@ -125,7 +128,8 @@ fn current(b: &mut Bench, item: u32) -> (i32, i32) {
     (b.data(item).property_vfx.current, b.data(item).property_vfx.power)
 }
 
-/// The creator's passive effects of the robe: (duration, ints, floats) of each modify-property effect on the creature that has not ended.
+/// The creator's passive effects of the robe: (duration, ints, floats) of each modify-property effect on the creature
+/// that has not ended.
 fn willpower_effects(b: &Bench, c: u32) -> Vec<(i32, Vec<i32>, Vec<f32>)> {
     let effects = b.w.effects(c).unwrap();
     effects
@@ -140,8 +144,9 @@ fn power_of(b: &mut Bench, c: u32, item: u32, id: i32) -> Vec<Value> {
     b.call(c, GET_ITEM_PROPERTY_POWER, &[O(item), I(id), I(0)])
 }
 
-/// When an item is made from a template, the item script commands shall answer its properties and powers as the template lists them, dropping only
-/// a repeated id. [`ScriptCommand::GETITEMPROPERTIES` 0x00674260, `GETITEMPROPERTYPOWER` 0x00665570; `CCItem::ReadFields` 0x007572D0 at 0x007577A8]
+/// When an item is made from a template, the item script commands shall answer its properties and powers as the
+/// template lists them, dropping only a repeated id. [`ScriptCommand::GETITEMPROPERTIES` 0x00674260,
+/// `GETITEMPROPERTYPOWER` 0x00665570; `CCItem::ReadFields` 0x007572D0 at 0x007577A8]
 #[test]
 fn an_items_properties_are_listed_as_its_template_gave_them() {
     let mut b = bench();
@@ -163,9 +168,9 @@ fn an_items_properties_are_listed_as_its_template_gave_them() {
     );
 }
 
-/// While an item is worn, the creature shall hold one effect of each of its passive properties, created by the item with duration
-/// type 4, and none once it is taken off. [`CCItem::ApplyProperty` 0x00759190 at 0x0075949C, 0x00759314, 0x0075931B,
-/// `SetPropertyEffectId` 0x007594C7; `RemoveCreatedEffects` 0x00757B90]
+/// While an item is worn, the creature shall hold one effect of each of its passive properties, created by the item
+/// with duration type 4, and none once it is taken off. [`CCItem::ApplyProperty` 0x00759190 at 0x0075949C, 0x00759314,
+/// 0x0075931B, `SetPropertyEffectId` 0x007594C7; `RemoveCreatedEffects` 0x00757B90]
 #[test]
 fn a_worn_items_passive_property_is_an_effect_on_the_wearer_until_it_is_taken_off() {
     let mut b = bench();
@@ -199,9 +204,9 @@ fn a_worn_items_passive_property_is_an_effect_on_the_wearer_until_it_is_taken_of
     assert_eq!(power_of(&mut b, c, robe, 1002), [I(2)]);
 }
 
-/// When a script adds or removes a property of a worn item, the item script commands shall immediately put its effect on the wearer
-/// or take it off. [`ADDITEMPROPERTY` 0x00665290 calling `ForScript_AddItemProperty` 0x006AC9A0; `CCItem::AddProperty` 0x00756800;
-/// `RemoveProperty` 0x007562E0]
+/// When a script adds or removes a property of a worn item, the item script commands shall immediately put its effect
+/// on the wearer or take it off. [`ADDITEMPROPERTY` 0x00665290 calling `ForScript_AddItemProperty` 0x006AC9A0;
+/// `CCItem::AddProperty` 0x00756800; `RemoveProperty` 0x007562E0]
 #[test]
 fn a_property_added_or_removed_on_a_worn_item_takes_effect_at_once() {
     let mut b = bench();
@@ -231,9 +236,9 @@ fn a_property_added_or_removed_on_a_worn_item_takes_effect_at_once() {
     );
 }
 
-/// When a script adds a property to an item no one wears, the item script commands shall immediately store it and put its effect on the wearer
-/// only when the item is put on, no visual shown meanwhile. [`ADDITEMPROPERTY` 0x00665290 (the wearer's test before 0x006AC9A0);
-/// `CCItem::ApplyProperties` 0x00759A40]
+/// When a script adds a property to an item no one wears, the item script commands shall immediately store it and put
+/// its effect on the wearer only when the item is put on, no visual shown meanwhile. [`ADDITEMPROPERTY` 0x00665290 (the
+/// wearer's test before 0x006AC9A0); `CCItem::ApplyProperties` 0x00759A40]
 #[test]
 fn a_property_added_to_an_unworn_item_is_stored_and_applied_when_it_is_worn() {
     let mut b = bench();
@@ -251,8 +256,8 @@ fn a_property_added_to_an_unworn_item_is_stored_and_applied_when_it_is_worn() {
     );
 }
 
-/// A case of a property removed from an item the hero holds: the properties (ids with powers) and the visual ids it keeps, the id removed, and
-/// what is left of the four lists.
+/// A case of a property removed from an item the hero holds: the properties (ids with powers) and the visual ids it
+/// keeps, the id removed, and what is left of the four lists.
 struct Removal {
     case: &'static str,
     props: &'static [(i32, i32)],
@@ -263,9 +268,9 @@ struct Removal {
     vfx_left: &'static [i32],
 }
 
-/// When a script removes a property from an item, the item shall immediately drop the first entry with the id from the ids, powers and both
-/// effect-id lists alike, and none where it has no such id. [`CCItem::RemoveProperty` 0x007562E0 at 0x0075631F, 0x0075633A, 0x00756354,
-/// 0x00756373, 0x00756388, 0x00756394]
+/// When a script removes a property from an item, the item shall immediately drop the first entry with the id from the
+/// ids, powers and both effect-id lists alike, and none where it has no such id. [`CCItem::RemoveProperty` 0x007562E0
+/// at 0x0075631F, 0x0075633A, 0x00756354, 0x00756373, 0x00756388, 0x00756394]
 #[test]
 fn a_property_removed_leaves_the_four_lists_in_step() {
     let cases = [
@@ -331,9 +336,9 @@ fn a_property_removed_leaves_the_four_lists_in_step() {
     }
 }
 
-/// When an item is taken off, the item shall immediately forget the ids of the effects and visuals its properties made, show no property and keep its
-/// properties and powers. [`CCItem::RemoveCreatedEffects` 0x00757B90 at 0x00757C53; `ClearPropertyEffectIds` 0x00753BE0 at 0x00753C1E, 0x00753C40;
-/// `RemovePropertyVfx` 0x007579F0]
+/// When an item is taken off, the item shall immediately forget the ids of the effects and visuals its properties made,
+/// show no property and keep its properties and powers. [`CCItem::RemoveCreatedEffects` 0x00757B90 at 0x00757C53;
+/// `ClearPropertyEffectIds` 0x00753BE0 at 0x00753C1E, 0x00753C40; `RemovePropertyVfx` 0x007579F0]
 #[test]
 fn taking_an_item_off_forgets_the_ids_of_its_effects_and_visuals_and_keeps_its_properties() {
     let mut b = property_bench();
@@ -359,9 +364,9 @@ fn taking_an_item_off_forgets_the_ids_of_its_effects_and_visuals_and_keeps_its_p
     assert_eq!(kept, props);
 }
 
-/// When an item with a passive property that has an effect is worn, the creature shall immediately hold an effect of the row's type
-/// with its ints and floats, one float scaled by the power. [`CCItem::ApplyProperty` 0x00759190 at 0x0075945F, 0x0075946D,
-/// 0x00759319, 0x007593B3, 0x007593DA, 0x00759419]
+/// When an item with a passive property that has an effect is worn, the creature shall immediately hold an effect of
+/// the row's type with its ints and floats, one float scaled by the power. [`CCItem::ApplyProperty` 0x00759190 at
+/// 0x0075945F, 0x0075946D, 0x00759319, 0x007593B3, 0x007593DA, 0x00759419]
 #[test]
 fn a_passive_property_is_an_effect_of_the_rows_type_scaled_by_its_power() {
     const POWER: i32 = 2;
@@ -391,8 +396,9 @@ fn a_passive_property_is_an_effect_of_the_rows_type_scaled_by_its_power() {
     }
 }
 
-/// When an item with a passive property is worn, the item shall immediately keep the id of the effect it put on the wearer at the
-/// property's index, or -1 where the row has no effect. [`CCItem::ApplyProperty` 0x00759190 at 0x007594C7, 0x007592B5]
+/// When an item with a passive property is worn, the item shall immediately keep the id of the effect it put on the
+/// wearer at the property's index, or -1 where the row has no effect. [`CCItem::ApplyProperty` 0x00759190 at
+/// 0x007594C7, 0x007592B5]
 #[test]
 fn a_passive_propertys_effect_id_is_kept_at_its_index_or_minus_one() {
     let mut b = property_bench();
@@ -405,9 +411,9 @@ fn a_passive_propertys_effect_id_is_kept_at_its_index_or_minus_one() {
     assert_eq!(ids[1], -1);
 }
 
-/// When an item with a passive property that has a visual is worn, the item shall immediately hold a visual effect of duration type
-/// 4 made by itself, not the wearer. [`CCItem::ApplyProperty` 0x00759190 at 0x007594F0, 0x0075950F, 0x00759539, 0x00759545,
-/// 0x0075954F]
+/// When an item with a passive property that has a visual is worn, the item shall immediately hold a visual effect of
+/// duration type 4 made by itself, not the wearer. [`CCItem::ApplyProperty` 0x00759190 at 0x007594F0, 0x0075950F,
+/// 0x00759539, 0x00759545, 0x0075954F]
 #[test]
 fn a_passive_propertys_visual_is_on_the_item_made_by_the_item() {
     let mut b = property_bench();
@@ -424,9 +430,9 @@ fn a_passive_propertys_visual_is_on_the_item_made_by_the_item() {
     assert_eq!((e.ability, e.creator), (FULL_ROW, item));
 }
 
-/// When an item with a rune that has a passive property is worn, the rune shall immediately hold the visual made by the outer item,
-/// its id kept in the rune's own list. [`CCItem::ApplyProperty` 0x00759190 at 0x0075955B, 0x0075956E; `ApplyProperties` 0x00759A40
-/// passing the outer item down]
+/// When an item with a rune that has a passive property is worn, the rune shall immediately hold the visual made by the
+/// outer item, its id kept in the rune's own list. [`CCItem::ApplyProperty` 0x00759190 at 0x0075955B, 0x0075956E;
+/// `ApplyProperties` 0x00759A40 passing the outer item down]
 #[test]
 fn a_runes_visual_is_on_the_rune_and_its_effects_are_the_outer_items() {
     let mut b = property_bench();
@@ -445,7 +451,8 @@ fn a_runes_visual_is_on_the_rune_and_its_effects_are_the_outer_items() {
     assert_eq!(made, 2, "the rune's effects are the outer item's");
 }
 
-/// A case of an on-hit or restricting row worn: the row, its power, whether it shows a visual on the item and the property shown after.
+/// A case of an on-hit or restricting row worn: the row, its power, whether it shows a visual on the item and the
+/// property shown after.
 struct OnlyVisual {
     case: &'static str,
     row: i32,
@@ -454,9 +461,9 @@ struct OnlyVisual {
     current: (i32, i32),
 }
 
-/// When an item with an on-hit property is worn, the creature shall hold no effect of it and the item only its visual, and for a property of
-/// another type nothing at all, the stale effect id left. [`CCItem::ApplyProperties` 0x00759A40 into `ApplyProperty` 0x00759190 at 0x00759252,
-/// 0x00759255, 0x00759299]
+/// When an item with an on-hit property is worn, the creature shall hold no effect of it and the item only its visual,
+/// and for a property of another type nothing at all, the stale effect id left. [`CCItem::ApplyProperties` 0x00759A40
+/// into `ApplyProperty` 0x00759190 at 0x00759252, 0x00759255, 0x00759299]
 #[test]
 fn an_on_hit_property_applies_only_its_visual_and_another_type_nothing() {
     let cases = [
@@ -502,12 +509,13 @@ enum Setup {
     Plain,
     /// An item of a base item that suppresses property visuals.
     Suppressing,
-    /// A longsword on the hero in stealth: a party member whose party byte the engine sets from it (`ApplyPropertyVfx` 0x00758FD0 at
-    /// 0x00759020..0x00759032).
+    /// A longsword on the hero in stealth: a party member whose party byte the engine sets from it (`ApplyPropertyVfx`
+    /// 0x00758FD0 at 0x00759020..0x00759032).
     Stealthy,
 }
 
-/// A case of the on-hit visual an item shows: the setup, the properties, the properties shown and the one held as shown.
+/// A case of the on-hit visual an item shows: the setup, the properties, the properties shown and the one held as
+/// shown.
 struct Shows {
     case: &'static str,
     setup: Setup,
@@ -534,9 +542,9 @@ impl Shows {
     }
 }
 
-/// When an item with on-hit properties is worn, the item shall immediately show the visual of the strongest, an equal power
-/// replacing the shown one. [`CCItem::ApplyPropertyVfx` 0x00758FD0 at 0x0075903C, 0x00759079, 0x0075907F, 0x007590DA, 0x00759006,
-/// 0x00759020 to 0x00759032]
+/// When an item with on-hit properties is worn, the item shall immediately show the visual of the strongest, an equal
+/// power replacing the shown one. [`CCItem::ApplyPropertyVfx` 0x00758FD0 at 0x0075903C, 0x00759079, 0x0075907F,
+/// 0x007590DA, 0x00759006, 0x00759020 to 0x00759032]
 #[test]
 fn which_on_hit_property_is_shown() {
     use Setup::{Plain, Stealthy, Suppressing};
@@ -577,8 +585,8 @@ fn which_on_hit_property_is_shown() {
     }
 }
 
-/// When an item with two on-hit properties is worn, the item shall hold one visual effect of duration type 4 for the stronger, made
-/// by itself, the old one taken off. [`CCItem::ApplyPropertyVfx` 0x00758FD0 at 0x00759110 to 0x00759143]
+/// When an item with two on-hit properties is worn, the item shall hold one visual effect of duration type 4 for the
+/// stronger, made by itself, the old one taken off. [`CCItem::ApplyPropertyVfx` 0x00758FD0 at 0x00759110 to 0x00759143]
 #[test]
 fn an_on_hit_visual_is_a_visual_effect_on_the_item_and_the_old_one_is_taken_off() {
     let mut b = property_bench();
@@ -603,8 +611,9 @@ fn an_on_hit_visual_is_a_visual_effect_on_the_item_and_the_old_one_is_taken_off(
     assert_eq!(b.w.effects(hero).unwrap().len(), before);
 }
 
-/// When an item with a rune that has an on-hit property is worn, the outer item shall show the visual, the id kept at the index of the rune's own
-/// list, and hold the property and power as shown. [`CCItem::ApplyPropertyVfx` 0x00758FD0 at 0x0075916C, 0x00759154, 0x0075915A]
+/// When an item with a rune that has an on-hit property is worn, the outer item shall show the visual, the id kept at
+/// the index of the rune's own list, and hold the property and power as shown. [`CCItem::ApplyPropertyVfx` 0x00758FD0
+/// at 0x0075916C, 0x00759154, 0x0075915A]
 #[test]
 fn a_runes_on_hit_visual_is_shown_on_the_outer_item_and_kept_in_the_runes_list() {
     let mut b = property_bench();
@@ -625,8 +634,9 @@ fn a_runes_on_hit_visual_is_shown_on_the_outer_item_and_kept_in_the_runes_list()
     );
 }
 
-/// When a script removes a property of a worn item, the creature shall immediately lose the effect that property put on it by id, its other effects
-/// staying. [`CCItem::RemovePropertyEffects` 0x00757CF0 at 0x00757D6E, 0x00757D77, 0x00757DAE]
+/// When a script removes a property of a worn item, the creature shall immediately lose the effect that property put on
+/// it by id, its other effects staying. [`CCItem::RemovePropertyEffects` 0x00757CF0 at 0x00757D6E, 0x00757D77,
+/// 0x00757DAE]
 #[test]
 fn removing_a_property_takes_its_effect_off_the_wearer_by_id() {
     let mut b = property_bench();
@@ -651,9 +661,9 @@ fn removing_a_property_takes_its_effect_off_the_wearer_by_id() {
     );
 }
 
-/// When a script removes a property of a worn item, the item shall immediately take that property's visual off and stop its picture
-/// at once, with no cessation. [`CCItem::RemovePropertyEffects` 0x00757CF0 at 0x00757DFA, 0x00757E04 to 0x00757E0D, 0x00757E3B,
-/// 0x00757E6E to 0x00757E80]
+/// When a script removes a property of a worn item, the item shall immediately take that property's visual off and stop
+/// its picture at once, with no cessation. [`CCItem::RemovePropertyEffects` 0x00757CF0 at 0x00757DFA, 0x00757E04 to
+/// 0x00757E0D, 0x00757E3B, 0x00757E6E to 0x00757E80]
 #[test]
 fn removing_a_property_takes_its_visual_off_the_item_at_once() {
     let mut b = property_bench();
@@ -683,9 +693,10 @@ struct Blow {
     ints: &'static [[i32; 2]],
 }
 
-/// When an item lands a blow, the item shall queue one ITEM_ONHIT event to itself for each on-hit property, in list order, the
-/// property and its power as ints 0 and 1. [`CCItem::BuildOnHitEvents` 0x00757FC0 at 0x00758089, 0x007580CD, 0x007580D0,
-/// 0x0075812E, 0x0075813E, 0x007580DA, 0x00758118, 0x00758046 to 0x0075815B; `QueueOnHitEvents` 0x00758180 at 0x00758210]
+/// When an item lands a blow, the item shall queue one ITEM_ONHIT event to itself for each on-hit property, in list
+/// order, the property and its power as ints 0 and 1. [`CCItem::BuildOnHitEvents` 0x00757FC0 at 0x00758089, 0x007580CD,
+/// 0x007580D0, 0x0075812E, 0x0075813E, 0x007580DA, 0x00758118, 0x00758046 to 0x0075815B; `QueueOnHitEvents` 0x00758180
+/// at 0x00758210]
 #[test]
 fn a_landed_blow_queues_one_event_to_the_item_for_each_on_hit_property() {
     let cases = [
@@ -737,8 +748,8 @@ fn a_landed_blow_queues_one_event_to_the_item_for_each_on_hit_property() {
     }
 }
 
-/// When an item lands a blow while other events are due, the item shall queue its events behind them, and wait while the world is held. [`CCItem::
-/// QueueOnHitEvents` 0x00758180 at 0x00758210 (`AddEventDeltaTime` with a delay of 0)]
+/// When an item lands a blow while other events are due, the item shall queue its events behind them, and wait while
+/// the world is held. [`CCItem:: QueueOnHitEvents` 0x00758180 at 0x00758210 (`AddEventDeltaTime` with a delay of 0)]
 #[test]
 fn a_landed_blows_events_wait_behind_the_events_due_and_while_the_world_is_held() {
     let mut b = property_bench();
@@ -788,8 +799,9 @@ fn a_landed_blows_events_are_queued_by_the_item() {
     assert_eq!(entries, [(item, item, hero), (item, item, hero)]);
 }
 
-/// When an item lands a blow, the item shall queue the same events for each rune in slot order after its own, a rune's own runes included, passing over
-/// a slot that is no item. [`CCItem::QueueOnHitEvents` 0x00758180 at 0x00758288, 0x0075827A, 0x007581D0 to 0x007581E3, 0x0075824B]
+/// When an item lands a blow, the item shall queue the same events for each rune in slot order after its own, a rune's
+/// own runes included, passing over a slot that is no item. [`CCItem::QueueOnHitEvents` 0x00758180 at 0x00758288,
+/// 0x0075827A, 0x007581D0 to 0x007581E3, 0x0075824B]
 #[test]
 fn a_landed_blow_queues_the_runes_events_after_the_items_own() {
     let mut b = property_bench();
@@ -830,9 +842,9 @@ enum Placed {
     Worn,
 }
 
-/// When a script adds a visual effect to an item, the item script commands shall immediately give it a permanent one of the row,
-/// started at once only on an item worn in the active set. [`ADDITEMVFX` 0x0065D4A0 at 0x0065D524, 0x0065D53B, 0x0065D54B,
-/// 0x0065D556, 0x0065D589, 0x0065D58E, 0x0065D595, 0x0065D59B; `SEffectsHolder::AddEffect` 0x007A1A20]
+/// When a script adds a visual effect to an item, the item script commands shall immediately give it a permanent one of
+/// the row, started at once only on an item worn in the active set. [`ADDITEMVFX` 0x0065D4A0 at 0x0065D524, 0x0065D53B,
+/// 0x0065D54B, 0x0065D556, 0x0065D589, 0x0065D58E, 0x0065D595, 0x0065D59B; `SEffectsHolder::AddEffect` 0x007A1A20]
 #[test]
 fn a_visual_effect_added_by_a_script_is_permanent_and_started_only_on_a_worn_item() {
     let cases = [
@@ -879,8 +891,8 @@ fn a_visual_effect_added_by_a_script_is_permanent_and_started_only_on_a_worn_ite
     }
 }
 
-/// If a script adds a visual effect to an object that is no item, then the item script commands shall make no effect and start no visual.
-/// [`ADDITEMVFX` 0x0065D4A0 at 0x0065D572, 0x0065D57F, 0x0065D5AA]
+/// If a script adds a visual effect to an object that is no item, then the item script commands shall make no effect
+/// and start no visual. [`ADDITEMVFX` 0x0065D4A0 at 0x0065D572, 0x0065D57F, 0x0065D5AA]
 #[test]
 fn a_visual_effect_added_to_what_is_no_item_is_made_nowhere() {
     let mut b = bench();
@@ -892,9 +904,9 @@ fn a_visual_effect_added_to_what_is_no_item_is_made_nowhere() {
     assert!(b.w.effects(c).unwrap().is_empty() && b.w.visuals().shown().is_empty());
 }
 
-/// When an item with stored visual effects is put on, the item shall immediately start them again, and keep them when it is taken
-/// off. [`CCItem:: OnItemEquipped` replaying the record (0x006C16E0 through holder slot 5); `CCItem::OnItemUnequipped` 0x006C19F0
-/// at 0x006C1A6B; `REMOVEITEMVFX`, `REMOVEALLITEMVFX`]
+/// When an item with stored visual effects is put on, the item shall immediately start them again, and keep them when
+/// it is taken off. [`CCItem:: OnItemEquipped` replaying the record (0x006C16E0 through holder slot 5);
+/// `CCItem::OnItemUnequipped` 0x006C19F0 at 0x006C1A6B; `REMOVEITEMVFX`, `REMOVEALLITEMVFX`]
 #[test]
 fn an_items_stored_visual_effects_are_replayed_on_equip_and_removed_by_id() {
     let mut b = bench();
@@ -927,9 +939,9 @@ fn an_items_stored_visual_effects_are_replayed_on_equip_and_removed_by_id() {
     assert!(b.w.effects(boots).unwrap().is_empty());
 }
 
-/// When a script lists an item's visual effects, the item script commands shall immediately answer the ids its own record holds,
-/// worn or stored, never the wearer's. [`ScriptCommand::GETITEMVFXS` 0x00673BE0; `ADDITEMVFX` 0x0065D4A0 writing the item's own
-/// record, +0x158]
+/// When a script lists an item's visual effects, the item script commands shall immediately answer the ids its own
+/// record holds, worn or stored, never the wearer's. [`ScriptCommand::GETITEMVFXS` 0x00673BE0; `ADDITEMVFX` 0x0065D4A0
+/// writing the item's own record, +0x158]
 #[test]
 fn an_items_visual_effects_are_listed_by_id_from_its_own_record_worn_or_stored() {
     let mut b = bench();
@@ -971,7 +983,8 @@ fn worn_slots(items: &[(i32, u32)]) -> BTreeMap<i32, u32> {
     items.iter().copied().collect()
 }
 
-/// A case of the model an item's effects are made over: the wearer's equipped items (none for no wearer), the wearer's model and the answer.
+/// A case of the model an item's effects are made over: the wearer's equipped items (none for no wearer), the wearer's
+/// model and the answer.
 struct Model {
     case: &'static str,
     wearer: Option<Vec<(i32, u32)>>,
@@ -990,9 +1003,10 @@ impl Model {
     }
 }
 
-/// When an item's effects are made over a model, the item shall give the wearer's weapon model for a wielded hand slot, the
-/// wearer's own for other slots, and none for no wearer or model. [`CCItem::GetModelObject` 0x00753E70 at 0x00753E79, 0x00753E82,
-/// 0x00753ED7 to 0x00753F43, 0x00753EFF, 0x00753F45, 0x00753F58, 0x00753F63, 0x00753F6D, 0x00753F76, 0x00753F8C]
+/// When an item's effects are made over a model, the item shall give the wearer's weapon model for a wielded hand slot,
+/// the wearer's own for other slots, and none for no wearer or model. [`CCItem::GetModelObject` 0x00753E70 at
+/// 0x00753E79, 0x00753E82, 0x00753ED7 to 0x00753F43, 0x00753EFF, 0x00753F45, 0x00753F58, 0x00753F63, 0x00753F6D,
+/// 0x00753F76, 0x00753F8C]
 #[test]
 fn an_items_effects_are_made_over_its_weapon_model_or_its_wearers() {
     use ItemModelObject::{None as NoModel, Weapon, Wearer as OwnModel};
@@ -1047,7 +1061,8 @@ fn hand_item(b: &mut Bench, base: i32, props: &[(i32, i32)]) -> (u32, u32) {
     (hero, item)
 }
 
-/// A case of the visual an item shows when it is put on: the item's own properties, the properties shown and the one held as shown.
+/// A case of the visual an item shows when it is put on: the item's own properties, the properties shown and the one
+/// held as shown.
 struct LastOnHit {
     case: &'static str,
     props: &'static [(i32, i32)],
@@ -1066,8 +1081,9 @@ impl LastOnHit {
     }
 }
 
-/// When an item's last on-hit visual is put back, the item shall immediately apply the last on-hit property of its own list with
-/// its own power, no other. [`CCItem::ApplyLastOnHitPropertyVfx` 0x00759880 at 0x007598C2, 0x00759935, 0x00759965, 0x00759997]
+/// When an item's last on-hit visual is put back, the item shall immediately apply the last on-hit property of its own
+/// list with its own power, no other. [`CCItem::ApplyLastOnHitPropertyVfx` 0x00759880 at 0x007598C2, 0x00759935,
+/// 0x00759965, 0x00759997]
 #[test]
 fn an_item_put_on_shows_the_visual_of_its_last_on_hit_property() {
     let none = (NO_PROPERTY_VFX, 0);
@@ -1098,8 +1114,9 @@ fn an_item_put_on_shows_the_visual_of_its_last_on_hit_property() {
     }
 }
 
-/// When an item has no on-hit property of its own, the item shall apply the first rune's that shows one, a slot that is no item skipped, and answer
-/// false with what it showed left where it has none. [`CCItem::ApplyLastOnHitPropertyVfx` 0x00759880 at 0x007599C3 to 0x00759A11, 0x007599F8, 0x00759A1F]
+/// When an item has no on-hit property of its own, the item shall apply the first rune's that shows one, a slot that is
+/// no item skipped, and answer false with what it showed left where it has none. [`CCItem::ApplyLastOnHitPropertyVfx`
+/// 0x00759880 at 0x007599C3 to 0x00759A11, 0x007599F8, 0x00759A1F]
 #[test]
 fn an_item_with_no_on_hit_property_shows_its_first_runes_that_has_one() {
     let mut b = property_bench();
@@ -1126,9 +1143,9 @@ fn an_item_with_no_on_hit_property_shows_its_first_runes_that_has_one() {
     assert!(shown(&b, bare).is_empty());
 }
 
-/// When a party member's stealth ends and its hand item's last on-hit property is put back, the item shall show that visual, none
-/// while the stealth lasts. Lodged here, the effects' (open item I3). [`CCCreature::ClearHandItemStealth` 0x006BC340;
-/// `CCItem::ApplyPropertyVfx` 0x00758FD0 at 0x0075907F]
+/// When a party member's stealth ends and its hand item's last on-hit property is put back, the item shall show that
+/// visual, none while the stealth lasts. Lodged here, the effects' (open item I3). [`CCCreature::ClearHandItemStealth`
+/// 0x006BC340; `CCItem::ApplyPropertyVfx` 0x00758FD0 at 0x0075907F]
 #[test]
 fn stealth_hides_the_on_hit_visual_until_it_ends() {
     let mut b = property_bench();
@@ -1145,9 +1162,9 @@ fn stealth_hides_the_on_hit_visual_until_it_ends() {
     assert_eq!(shown(&b, item), [10]);
 }
 
-/// When a ghost's hand item is given the ghost visual, the item shall hold one more visual effect of duration type 4 made by
-/// itself. Lodged here, the effects' at their rollout (open item I3). [`ApplyGhostVfxToItem` 0x006A6690 at 0x006A66CD, 0x006A66F1,
-/// 0x006A670B to 0x006A6712, 0x006A671E]
+/// When a ghost's hand item is given the ghost visual, the item shall hold one more visual effect of duration type 4
+/// made by itself. Lodged here, the effects' at their rollout (open item I3). [`ApplyGhostVfxToItem` 0x006A6690 at
+/// 0x006A66CD, 0x006A66F1, 0x006A670B to 0x006A6712, 0x006A671E]
 #[test]
 fn a_ghosts_hand_item_wears_the_ghost_visual_beside_what_it_holds() {
     use crate::game::effects::GHOST_ABILITY;

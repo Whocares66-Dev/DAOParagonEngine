@@ -1,23 +1,24 @@
-//! The game's data tables, each column a rule reads declared once: its table, its name, its type and what the exe's read
-//! answers where the row or the column is absent.
+//! The game's data tables, each column a rule reads declared once: its table, its name, its type and what the exe's
+//! read answers where the row or the column is absent.
 //!
 //! # What it is for the game
 //!
 //! In the exe every table read is one call at the point of use: `CRules::GetInt` 0x00A2CCC0, `GetFloat` 0x00A2CC80,
 //! `GetString` 0x00A2CC40 and `GetBool` 0x00A2CD00 take the table's id, the row's id, the column's hash and an
-//! out-parameter, find the table (`GdaStore::FindTable` 0x004DF580) and call the table's getter (slots +0x28, +0x24, +0x20,
-//! +0x2C), which finds the row and the column (`C2DASource::FindRowAndColumn` 0x004EBBF0) and reads the cell at the
-//! getter's type (`M2DA::GetIntByIndices` 0x004EC420 `ReadDwordById`, `GetFloatByIndices` 0x004EC370 `ReadFloatById`,
-//! `GetBoolByIndices` 0x004EC4D0 `ReadByteById(..) != 0`). The column's name never appears in the exe: the hash is a
-//! constant pushed at the call (`GetAnimState` 0x005CA710 pushes 0xE991BD51), the CRC-32 of the name lowered, two bytes
-//! a character (`Crc32Wide` 0x004CA9A0; `CCItem::GetStatColumnHash` 0x007530A0 lowers a Label before hashing it).
+//! out-parameter, find the table (`GdaStore::FindTable` 0x004DF580) and call the table's getter (slots +0x28, +0x24,
+//! +0x20, +0x2C), which finds the row and the column (`C2DASource::FindRowAndColumn` 0x004EBBF0) and reads the cell at
+//! the getter's type (`M2DA::GetIntByIndices` 0x004EC420 `ReadDwordById`, `GetFloatByIndices` 0x004EC370
+//! `ReadFloatById`, `GetBoolByIndices` 0x004EC4D0 `ReadByteById(..) != 0`). The column's name never appears in the exe:
+//! the hash is a constant pushed at the call (`GetAnimState` 0x005CA710 pushes 0xE991BD51), the CRC-32 of the name
+//! lowered, two bytes a character (`Crc32Wide` 0x004CA9A0; `CCItem::GetStatColumnHash` 0x007530A0 lowers a Label before
+//! hashing it).
 //!
 //! The getter answers true or false and writes the out-parameter only on true. A missing table, row id, column hash, or
 //! a row whose struct has fewer fields than the column's index all answer false and leave the out-parameter as the
-//! caller set it (0x004EC420: `columnIndex < GetFieldCount()`). So what a read gives where the cell is absent is decided
-//! by the reader in the exe, in one of two ways:
-//! - **the value it stored first**: `CItem::GetInventorySize` 0x00A66570 stores -1 in both outs and calls `GetInt` twice
-//!   ignoring the answer; `CCItem::RecalculateCost` 0x00755430 stores 1 and 1.0 before reading `Material` and
+//! caller set it (0x004EC420: `columnIndex < GetFieldCount()`). So what a read gives where the cell is absent is
+//! decided by the reader in the exe, in one of two ways:
+//! - **the value it stored first**: `CItem::GetInventorySize` 0x00A66570 stores -1 in both outs and calls `GetInt`
+//!   twice ignoring the answer; `CCItem::RecalculateCost` 0x00755430 stores 1 and 1.0 before reading `Material` and
 //!   `CostMultiplier`;
 //! - **a branch on the answer**: `GdaTables::GetAnimState` 0x005CA710 returns -1 where `GetInt` answers false.
 //!
@@ -30,9 +31,9 @@
 //! **A module a table, a line a column, in one `table!` block.** The module is named as the game's file is
 //! ([`bitm_base`], [`materialtypes`]), so a reader who knows the GDA finds it. The block gives the table's m2da_base id
 //! once, and a line a column the rules read: the getter's name (the column's own, in snake case), the column's type as
-//! the exe's getter reads it, its name as the files spell it, the hash the exe pushes where an exe read is the evidence,
-//! and what the read answers where the cell is absent. The line's doc is the requirement sentence and its evidence. A
-//! column whose name is a Rust keyword takes a trailing underscore: bitm_base's `Type` is `type_`.
+//! the exe's getter reads it, its name as the files spell it, the hash the exe pushes where an exe read is the
+//! evidence, and what the read answers where the cell is absent. The line's doc is the requirement sentence and its
+//! evidence. A column whose name is a Rust keyword takes a trailing underscore: bitm_base's `Type` is `type_`.
 //!
 //! ```ignore
 //! table! { bitm_base = 6 {
@@ -140,8 +141,8 @@ pub const ALL: &[&[Column]] = &[
 ];
 
 /// The clip columns of an interaction's table (syncplaceableanimations, synccreatureanimations), as
-/// `CSSubActionHandler::GetInteractionAnimation` 0x007A4BC0 reads the one it is handed: the Enter, pose and Exit phases'
-/// animation for the side that began the interaction and for the other (the Sync columns).
+/// `CSSubActionHandler::GetInteractionAnimation` 0x007A4BC0 reads the one it is handed: the Enter, pose and Exit
+/// phases' animation for the side that began the interaction and for the other (the Sync columns).
 pub struct Interaction {
     /// The table's m2da_base id.
     pub table: i32,
@@ -157,8 +158,8 @@ pub struct Interaction {
 
 impl Interaction {
     /// The pose phase's animation of pose `n` for a side (`sync` the side that did not begin it): the declared column
-    /// of poses 1 to 3, and for any other `n` the column the exe formats (`pose%s%d` at 0x007A4CC2, with no range check,
-    /// so a mod's table may carry it); 0 where absent (the out value set 0 at 0x007A4BFC).
+    /// of poses 1 to 3, and for any other `n` the column the exe formats (`pose%s%d` at 0x007A4CC2, with no range
+    /// check, so a mod's table may carry it); 0 where absent (the out value set 0 at 0x007A4BFC).
     pub fn pose(&self, tables: &dyn Data, sync: bool, n: i32, row: i32) -> i32 {
         let declared = if sync { &self.pose_syncs } else { &self.poses };
         if let Some(column) = n
@@ -194,7 +195,8 @@ pub enum Absent {
     Float(f32),
     Bool(bool),
     Text(&'static str),
-    /// The exe's readers hold different values, or branch: the getter answers none, and each reader's port says its own.
+    /// The exe's readers hold different values, or branch: the getter answers none, and each reader's port says its
+    /// own.
     ByReader,
 }
 

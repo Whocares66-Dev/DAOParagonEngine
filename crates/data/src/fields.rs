@@ -1,12 +1,12 @@
 //! Core's record walkers answered from the install's files: a template's fields by name over paragon-formats' GFF3
 //! reader, an area's instance by name over DAOLib's typed view of it, a save's struct by number over paragon-formats'
-//! GFF4 reader, and a save's struct written through DAOLib's GFF4 editor ([`paragon_core::world::state::record::Source`]
-//! and [`Sink`]). Each reads or sets what the file has at a label and knows nothing of what the field is for; a record's
-//! declaration or a class's handle says which label a field is and at what width. A save's placeable structs are kept
-//! with their records by the save's read (paragon-data's [`crate::savegame`]), read for the load
-//! ([`with_saved_struct`]) and written again by the placeable's class over DAOLib's typed writer ([`write_placeables`]);
-//! a save's creatures' looping animations, which the typed writer does not carry, are written over its
-//! ([`write_looping_animations`]).
+//! GFF4 reader, and a save's struct written through DAOLib's GFF4 editor
+//! ([`paragon_core::world::state::record::Source`] and [`Sink`]). Each reads or sets what the file has at a label and
+//! knows nothing of what the field is for; a record's declaration or a class's handle says which label a field is and
+//! at what width. A save's placeable structs are kept with their records by the save's read (paragon-data's
+//! [`crate::savegame`]), read for the load ([`with_saved_struct`]) and written again by the placeable's class over
+//! DAOLib's typed writer ([`write_placeables`]); a save's creatures' looping animations, which the typed writer does
+//! not carry, are written over its ([`write_looping_animations`]).
 
 use daolib_sys::{Gff4Editor, Gff4Node};
 use paragon_core::scripting::value::OBJECT_INVALID;
@@ -61,9 +61,9 @@ pub fn with_template_fields(install: &daolib_sys::Index, resref: &str, read: &mu
     true
 }
 
-/// An area's instance of an object (`.are`'s placeable or creature struct) by name, for the fields DAOLib's typed view of
-/// it carries ([`daolib_sys::InstanceFields`]): the instance's read (`CCPlaceable::ReadFields` 0x00750370 with flag 2) asks
-/// it as it asks a template. A field the view does not carry is none, as one the instance lacks.
+/// An area's instance of an object (`.are`'s placeable or creature struct) by name, for the fields DAOLib's typed view
+/// of it carries ([`daolib_sys::InstanceFields`]): the instance's read (`CCPlaceable::ReadFields` 0x00750370 with
+/// flag 2) asks it as it asks a template. A field the view does not carry is none, as one the instance lacks.
 pub struct InstanceFields<'a>(pub &'a daolib_sys::InstanceFields);
 
 impl Source for InstanceFields<'_> {
@@ -211,10 +211,10 @@ pub fn write_looping_animations(bytes: &[u8], save: &daolib_sys::save::Save) -> 
 }
 
 /// A save's bytes with each placeable struct of every area written again by the placeable's class from the world
-/// ([`paragon_core::world::objects::placeable::saved::save_to_struct`]), over what DAOLib's typed writer wrote: a struct whose
-/// ObjectID is a placeable of the world made from the struct's template. Its lists (items, effects, variables, commands)
-/// are the typed writer's, in the same struct, but for the item list's MaxItems, which the location writes after the list
-/// from what it holds ([`ListsOfTheTypedWriter`]). Each other struct is left as it is.
+/// ([`paragon_core::world::objects::placeable::saved::save_to_struct`]), over what DAOLib's typed writer wrote: a
+/// struct whose ObjectID is a placeable of the world made from the struct's template. Its lists (items, effects,
+/// variables, commands) are the typed writer's, in the same struct, but for the item list's MaxItems, which the
+/// location writes after the list from what it holds ([`ListsOfTheTypedWriter`]). Each other struct is left as it is.
 pub fn write_placeables(bytes: &[u8], world: &paragon_core::world::World) -> Result<Vec<u8>, String> {
     use paragon_core::save::labels;
     use paragon_core::world::state::object::ObjectType;
@@ -247,9 +247,9 @@ pub fn write_placeables(bytes: &[u8], world: &paragon_core::world::World) -> Res
     Ok(editor.bytes())
 }
 
-/// The lists of a struct DAOLib's typed writer wrote: each is in the struct already, and the item list's MaxItems is set
-/// again from the world, since the typed writer writes it only into a struct it makes (`ListItemLocation::SaveItemList`
-/// 0x007CA810 sets it on every save, [`paragon_core::world::World::save_max_slots`]).
+/// The lists of a struct DAOLib's typed writer wrote: each is in the struct already, and the item list's MaxItems is
+/// set again from the world, since the typed writer writes it only into a struct it makes
+/// (`ListItemLocation::SaveItemList` 0x007CA810 sets it on every save, [`paragon_core::world::World::save_max_slots`]).
 struct ListsOfTheTypedWriter;
 
 impl paragon_core::world::state::object::saved::SaveLists for ListsOfTheTypedWriter {

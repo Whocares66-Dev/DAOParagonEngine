@@ -86,8 +86,8 @@ fn the_gate_passes_what_no_group_on_bars_and_one_allows() {
     assert_eq!(gate(["Bars", "Allows"]), (false, false));
 }
 
-/// Property 1 (`BarsInput` 0x0088EC40, `BarsText` 0x0088F220): a group with its flag set bars every text it does not allow,
-/// though another group on allows it.
+/// Property 1 (`BarsInput` 0x0088EC40, `BarsText` 0x0088F220): a group with its flag set bars every text it does not
+/// allow, though another group on allows it.
 #[test]
 fn a_group_barring_by_default_bars_what_another_allows() {
     let mut modes = InputModes::default();
@@ -121,7 +121,8 @@ fn a_group_is_in_a_slot_or_the_overlays_never_both() {
 // Property 2: a key's messages.
 
 /// Property 2 (`InputMapper::Dispatch` 0x0087D690, `CollectMessages` 0x0087C950): the right button's release sends its
-/// exact entries (the primary action, keyed without modifiers) then those keyed whatever is held, in registration order.
+/// exact entries (the primary action, keyed without modifiers) then those keyed whatever is held, in registration
+/// order.
 #[test]
 fn a_keys_messages_are_its_exact_entries_then_its_any_modifier_entries() {
     let mapper = Mapper::build(&default_keys());
@@ -161,8 +162,8 @@ fn a_barred_text_is_dropped_and_the_walk_goes_on() {
     assert_eq!(texts, ["MoveCharacterToLocationMessage"]);
 }
 
-/// Property 2 (0x0087D690): every event of a frame is gated against the groups as the dispatch began, before any message
-/// is handled; a later group change is the next frame's.
+/// Property 2 (0x0087D690): every event of a frame is gated against the groups as the dispatch began, before any
+/// message is handled; a later group change is the next frame's.
 #[test]
 fn a_frames_events_are_all_gated_before_any_message_is_handled() {
     let mut keys = default_keys();
@@ -363,9 +364,9 @@ fn a_quick_second_press_is_a_double_click_with_its_own_messages() {
 
 // Property 5: setting a key.
 
-/// Property 5 (`SetKey` 0x00894CC0, `TakeKey` 0x00893BA0, `GroupedInputs::SetKey` 0x00893A40): a key set on an action is
-/// taken from the action that held it, whose slot is emptied and named in the report, and every message the action maps
-/// follows its key at once.
+/// Property 5 (`SetKey` 0x00894CC0, `TakeKey` 0x00893BA0, `GroupedInputs::SetKey` 0x00893A40): a key set on an action
+/// is taken from the action that held it, whose slot is emptied and named in the report, and every message the action
+/// maps follows its key at once.
 #[test]
 fn a_key_set_on_an_action_is_taken_from_its_holder() {
     let mut keys = default_keys();
@@ -398,9 +399,9 @@ fn a_key_the_action_cannot_take_is_refused_with_nothing_changed() {
 
 // Property 6: the remap.
 
-/// Property 6 (`EnableKeyRemappingMessage` 0x008947F0, `HandleRawInput` 0x00894ED0, 0x0087D690): while a key is waited for
-/// no key sends a message; the left and right buttons and the system keys are passed over; the first other key becomes
-/// the action's, and the remap ends.
+/// Property 6 (`EnableKeyRemappingMessage` 0x008947F0, `HandleRawInput` 0x00894ED0, 0x0087D690): while a key is waited
+/// for no key sends a message; the left and right buttons and the system keys are passed over; the first other key
+/// becomes the action's, and the remap ends.
 #[test]
 fn while_remapping_no_key_sends_a_message_and_the_first_good_key_is_taken() {
     let mut keys = default_keys();
@@ -422,8 +423,8 @@ fn while_remapping_no_key_sends_a_message_and_the_first_good_key_is_taken() {
 
 // Property 7: the keys at a start and in the ini.
 
-/// Property 7 (`ResetKeys` 0x006EA9F0, `SetPerformActionKeys` 0x006E2FD0): with no ini the keys are the code's defaults,
-/// the primary action on the right button and the secondary on Shift with it.
+/// Property 7 (`ResetKeys` 0x006EA9F0, `SetPerformActionKeys` 0x006E2FD0): with no ini the keys are the code's
+/// defaults, the primary action on the right button and the secondary on Shift with it.
 #[test]
 fn a_start_without_an_ini_has_the_defaults_and_the_perform_keys() {
     let keys = default_keys();
@@ -487,9 +488,9 @@ fn object(distance: f32, id: u32, selection: bool) -> Hit {
     }
 }
 
-/// Property 8 (`PickUnderCursor` 0x0070EAA0): of the ray's hits nearest first, an object met on its exact shape; else the
-/// first living creature met on its coarse selection shape, the one picked last keeping the pick among several; else the
-/// ground.
+/// Property 8 (`PickUnderCursor` 0x0070EAA0): of the ray's hits nearest first, an object met on its exact shape; else
+/// the first living creature met on its coarse selection shape, the one picked last keeping the pick among several;
+/// else the ground.
 #[test]
 fn the_pick_takes_an_exact_shape_then_a_selection_shape_then_the_ground() {
     let take = |_| Verdict::Take;
@@ -632,8 +633,8 @@ fn the_cursors_group_is_the_first_that_applies() {
     assert_eq!(group(over(friend)), Group::CursorOverFriendlyNPC);
 }
 
-/// Property 9 (`GameMode::UpdateInputContext` 0x00694730): in every other mode the cursor's slot is only given or relieved
-/// of `CursorOverGUI`, so the group the explore mode left stays on.
+/// Property 9 (`GameMode::UpdateInputContext` 0x00694730): in every other mode the cursor's slot is only given or
+/// relieved of `CursorOverGUI`, so the group the explore mode left stays on.
 #[test]
 fn outside_explore_the_cursors_slot_keeps_what_explore_left() {
     let mut w = World::default();
@@ -677,8 +678,8 @@ impl crate::gui::explore_actions::ActionHost for Talkers {
     }
 }
 
-/// Property 10 (`GetPrimaryActionKind` 0x0070CAD0): a hostile creature is attacked, a creature with a conversation talked
-/// to, a party member talked to outside combat, the controlled creature and anything else left alone.
+/// Property 10 (`GetPrimaryActionKind` 0x0070CAD0): a hostile creature is attacked, a creature with a conversation
+/// talked to, a party member talked to outside combat, the controlled creature and anything else left alone.
 #[test]
 fn the_primary_action_attacks_a_hostile_and_talks_to_a_conversation() {
     use crate::gui::explore_actions::{KIND_ATTACK, KIND_NONE, KIND_TALK, get_primary_action_kind};
@@ -729,8 +730,9 @@ fn a_move_click_walks_only_after_its_press_and_a_look_forgets_the_press() {
 
 // Property 11: the drag box.
 
-/// Property 11 (`UpdateDragSelect` 0x00712450, `RebuildDragSelection` 0x007121E0): the hold becomes a box once the cursor
-/// has moved 4 pixels in x; on release the selection becomes the living members inside it, and a box with none leaves it.
+/// Property 11 (`UpdateDragSelect` 0x00712450, `RebuildDragSelection` 0x007121E0): the hold becomes a box once the
+/// cursor has moved 4 pixels in x; on release the selection becomes the living members inside it, and a box with none
+/// leaves it.
 #[test]
 fn a_drag_selects_the_living_members_inside_and_an_empty_box_none() {
     use crate::gui::explore_drag_select::DragSelect;
@@ -815,8 +817,8 @@ fn an_ability_key_uses_on_the_caster_the_target_or_begins_the_aim() {
     ));
 }
 
-/// Property 12 (`GameModeExplore::Leave` 0x00711480, `CancelAbilityTargetingMessage` 0x00711AC0): the aim ends on a cancel
-/// and on leaving for a mode other than explore or combat; a switch between the two keeps it.
+/// Property 12 (`GameModeExplore::Leave` 0x00711480, `CancelAbilityTargetingMessage` 0x00711AC0): the aim ends on a
+/// cancel and on leaving for a mode other than explore or combat; a switch between the two keeps it.
 #[test]
 fn the_aim_ends_on_a_cancel_or_on_leaving_for_another_mode() {
     let request = crate::gui::explore_targeting::ScriptTarget {

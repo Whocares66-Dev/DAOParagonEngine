@@ -1,7 +1,7 @@
-//! Ammunition: the step every equip of ammunition runs on the hands, what a launcher makes and what leaves with it, what a
-//! shot spends, and the projectile the weapon gives (`CCCreature::Equip` 0x006BC7F0, `Equipment::OnItemAdded` 0x00797D10,
-//! `Equipment::OnItemRemoved` 0x00797E20, `MakeAmmunition` 0x006A0750, `DestroyMadeAmmo` 0x006A5CD0, `ConsumeAmmunition`
-//! 0x006A6740).
+//! Ammunition: the step every equip of ammunition runs on the hands, what a launcher makes and what leaves with it,
+//! what a shot spends, and the projectile the weapon gives (`CCCreature::Equip` 0x006BC7F0, `Equipment::OnItemAdded`
+//! 0x00797D10, `Equipment::OnItemRemoved` 0x00797E20, `MakeAmmunition` 0x006A0750, `DestroyMadeAmmo` 0x006A5CD0,
+//! `ConsumeAmmunition` 0x006A6740).
 
 use super::{
     ACTIVE, AMMO, ARROWS, BOLTS, Bench, CRUST, DESTROYED, EQUIP, FINITE, INFINITE, ITEM_CRUST, KEPT, LEFT, LONGSWORD,
@@ -14,8 +14,8 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::Object as O;
 use crate::world::state::object::ObjectType;
 
-/// When real ammunition is equipped, the creature shall immediately take off the main hand, then the off hand, unless the
-/// main hand's item shoots it or the main hand is empty. [`CCCreature::Equip` 0x006BC7F0, the ammunition step at
+/// When real ammunition is equipped, the creature shall immediately take off the main hand, then the off hand, unless
+/// the main hand's item shoots it or the main hand is empty. [`CCCreature::Equip` 0x006BC7F0, the ammunition step at
 /// 0x006BC8B3 to 0x006BC957]
 #[test]
 fn real_ammunition_asks_the_main_hand_before_it_goes_on() {
@@ -51,8 +51,9 @@ fn real_ammunition_asks_the_main_hand_before_it_goes_on() {
     }
 }
 
-/// When ammunition is equipped into a slot that refuses it, the creature shall immediately take off the main hand and destroy
-/// its made ammunition, the equip answering not equipped. [`CCCreature::Equip` 0x006BC87F before 0x006BC995, 0x006BCA49]
+/// When ammunition is equipped into a slot that refuses it, the creature shall immediately take off the main hand and
+/// destroy its made ammunition, the equip answering not equipped. [`CCCreature::Equip` 0x006BC87F before 0x006BC995,
+/// 0x006BCA49]
 #[test]
 fn the_ammunition_step_runs_before_the_slot_is_asked() {
     let mut b = Bench::new();
@@ -66,8 +67,9 @@ fn the_ammunition_step_runs_before_the_slot_is_asked() {
     assert!(b.in_pack(c, bow) && b.gone(made));
 }
 
-/// When real ammunition is equipped over real ammunition of its own kind, the creature shall immediately keep the one in the slot
-/// and merge the new into it. [`CCCreature::Equip` 0x006BC7F0, `ItemLocation::Add` 0x00762240 at 0x0076233E]
+/// When real ammunition is equipped over real ammunition of its own kind, the creature shall immediately keep the one
+/// in the slot and merge the new into it. [`CCCreature::Equip` 0x006BC7F0, `ItemLocation::Add` 0x00762240 at
+/// 0x0076233E]
 #[test]
 fn real_ammunition_merges_into_the_same_ammunition_in_the_slot() {
     let mut b = Bench::new();
@@ -78,8 +80,9 @@ fn real_ammunition_merges_into_the_same_ammunition_in_the_slot() {
     assert!(b.gone(more));
 }
 
-/// When a melee weapon or a shield is equipped, the creature shall immediately unequip the set's real ammunition after the
-/// item's own EQUIP, leaving a staff's made ammunition. [`CCCreature::Equip` 0x006BCAC6, 0x006BCAB8, 0x006BCAD4, 0x006BCB26]
+/// When a melee weapon or a shield is equipped, the creature shall immediately unequip the set's real ammunition after
+/// the item's own EQUIP, leaving a staff's made ammunition. [`CCCreature::Equip` 0x006BCAC6, 0x006BCAB8, 0x006BCAD4,
+/// 0x006BCB26]
 #[test]
 fn a_melee_weapon_or_shield_takes_off_the_real_ammunition_after_its_own_equip() {
     for (case, resref, slot, real) in [
@@ -119,16 +122,17 @@ enum Before {
     OtherKindWhereTheMadeAreRefused,
 }
 
-/// What the ammunition slot of the launcher's set ends with: nothing, ammunition the launcher made, or ammunition that was
-/// there (a base item row).
+/// What the ammunition slot of the launcher's set ends with: nothing, ammunition the launcher made, or ammunition that
+/// was there (a base item row).
 enum Ends {
     Nothing,
     Made(i32),
     Real(i32),
 }
 
-/// When a launcher is added to a set, the equipment shall immediately make ammunition of the launcher's Ammo base item in that
-/// set's ammunition slot unless that slot already holds it. [`Equipment::OnItemAdded` 0x00797D10, `MakeAmmunition` 0x006A0750]
+/// When a launcher is added to a set, the equipment shall immediately make ammunition of the launcher's Ammo base item
+/// in that set's ammunition slot unless that slot already holds it. [`Equipment::OnItemAdded` 0x00797D10,
+/// `MakeAmmunition` 0x006A0750]
 #[test]
 fn a_launcher_makes_the_ammunition_of_its_kind() {
     use Before::{Nothing, OtherKind, OtherKindWhereTheMadeAreRefused as Refused, SameKind};
@@ -218,8 +222,8 @@ fn a_launcher_makes_no_ammunition_under_the_switchs_flag() {
     assert_eq!(b.slot(c, AMMO), None);
 }
 
-/// When a load restores the equipment, the creature shall immediately make the ammunition of each launcher by the same step as an
-/// equip, taking nothing off first. [`make_ammo` after a restore, `Equipment::OnItemAdded` 0x00797D10]
+/// When a load restores the equipment, the creature shall immediately make the ammunition of each launcher by the same
+/// step as an equip, taking nothing off first. [`make_ammo` after a restore, `Equipment::OnItemAdded` 0x00797D10]
 #[test]
 fn a_load_makes_the_ammunition_as_an_add_does() {
     let mut b = Bench::new();
@@ -232,8 +236,9 @@ fn a_load_makes_the_ammunition_as_an_add_does() {
     assert_eq!((b.is_made(ammo), b.data(ammo).base_item), (true, ARROWS));
 }
 
-/// When ammunition is made, the creature shall give the made item the fields of its base item's DefaultResource template, made
-/// and not droppable, and equip it only where the creature may use it. [`MakeAmmunition` 0x006A0750, 0x006A0855 and 0x006A08D3]
+/// When ammunition is made, the creature shall give the made item the fields of its base item's DefaultResource
+/// template, made and not droppable, and equip it only where the creature may use it. [`MakeAmmunition` 0x006A0750,
+/// 0x006A0855 and 0x006A08D3]
 #[test]
 fn made_ammunition_takes_the_default_resource_and_asks_the_slot() {
     let template = |damaged| ItemTemplate {
@@ -268,8 +273,8 @@ fn made_ammunition_takes_the_default_resource_and_asks_the_slot() {
     }
 }
 
-/// When ammunition is made for a launcher, the creature shall give it the DefaultAmmoVariation of the launcher's row in its
-/// worksheet, 1 where the row has no cell. [`MakeAmmunition` 0x006A0750, 0x006A088D]
+/// When ammunition is made for a launcher, the creature shall give it the DefaultAmmoVariation of the launcher's row in
+/// its worksheet, 1 where the row has no cell. [`MakeAmmunition` 0x006A0750, 0x006A088D]
 #[test]
 fn made_ammunition_takes_the_variation_of_the_launchers_row() {
     let cases = [
@@ -325,8 +330,9 @@ fn made_ammunition_is_destroyed_with_nothing_told() {
     }
 }
 
-/// When the made ammunition of a set is destroyed and the slot holds real ammunition or nothing, the equipment shall immediately
-/// leave the slot and the main hand as they were, with no UNEQUIP. [`DestroyMadeAmmo` 0x006A5CD0, 0x006A5D72 and 0x006A5D63]
+/// When the made ammunition of a set is destroyed and the slot holds real ammunition or nothing, the equipment shall
+/// immediately leave the slot and the main hand as they were, with no UNEQUIP. [`DestroyMadeAmmo` 0x006A5CD0,
+/// 0x006A5D72 and 0x006A5D63]
 #[test]
 fn only_made_ammunition_is_destroyed() {
     for (name, real) in [("real ammunition", true), ("an empty slot", false)] {
@@ -353,9 +359,10 @@ enum Leaves {
     Destroyed,
 }
 
-/// When a launcher leaves a slot, the equipment shall immediately destroy the made ammunition of the set it left, not under the
-/// flag 0x200; an item with no Ammo destroys none. [`Equipment::OnItemRemoved` 0x00797E20 at 0x00797EA1, `DestroyMadeAmmo` 0x006A5D0E;
-/// destroyed while worn: `CCItem::EventHandler` 0x00753B10, `ForScript_RemoveItem` 0x00762100]
+/// When a launcher leaves a slot, the equipment shall immediately destroy the made ammunition of the set it left, not
+/// under the flag 0x200; an item with no Ammo destroys none. [`Equipment::OnItemRemoved` 0x00797E20 at 0x00797EA1,
+/// `DestroyMadeAmmo` 0x006A5D0E; destroyed while worn: `CCItem::EventHandler` 0x00753B10, `ForScript_RemoveItem`
+/// 0x00762100]
 #[test]
 fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
     use Leaves::{Destroyed, DisplacedByAnEquip, Removal, SplitOffPart, Unequip};
@@ -428,8 +435,9 @@ fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
     }
 }
 
-/// When a launcher leaves while the slot holds real ammunition, or the item leaving has no Ammo, the equipment shall immediately
-/// leave the slot's ammunition. [`Equipment::OnItemRemoved` 0x00797E20, 0x00797E96 and `DestroyMadeAmmo` 0x006A5D72]
+/// When a launcher leaves while the slot holds real ammunition, or the item leaving has no Ammo, the equipment shall
+/// immediately leave the slot's ammunition. [`Equipment::OnItemRemoved` 0x00797E20, 0x00797E96 and `DestroyMadeAmmo`
+/// 0x006A5D72]
 #[test]
 fn a_launcher_leaving_leaves_real_ammunition_and_an_item_with_no_ammo_leaves_none() {
     let mut b = Bench::new();
@@ -452,8 +460,9 @@ fn a_launcher_leaving_leaves_real_ammunition_and_an_item_with_no_ammo_leaves_non
     assert_eq!(b.slot(c, AMMO), Some(made));
 }
 
-/// When a launcher leaves the active set, the creature's script shall hear UNEQUIP before the made ammunition is destroyed.
-/// [`Equipment::OnItemRemoved` 0x00797E20: the on-unequip at 0x00797E67, then `DestroyMadeAmmo` at 0x00797EA1]
+/// When a launcher leaves the active set, the creature's script shall hear UNEQUIP before the made ammunition is
+/// destroyed. [`Equipment::OnItemRemoved` 0x00797E20: the on-unequip at 0x00797E67, then `DestroyMadeAmmo` at
+/// 0x00797EA1]
 #[test]
 fn the_launchers_unequip_is_heard_before_its_made_ammunition_is_destroyed() {
     let mut b = Bench::new();
@@ -494,8 +503,8 @@ fn an_unequip_of_real_ammunition_makes_the_launchers_and_of_made_ammunition_dest
     assert!(!b.in_pack(c, made) && b.slot(c, AMMO).is_none());
 }
 
-/// When real ammunition comes off and the main hand holds no launcher, the creature shall make no ammunition. [`CCCreature::Unequip`
-/// 0x006B7690, the launcher's Ammo read at 0x006B7813]
+/// When real ammunition comes off and the main hand holds no launcher, the creature shall make no ammunition.
+/// [`CCCreature::Unequip` 0x006B7690, the launcher's Ammo read at 0x006B7813]
 #[test]
 fn an_unequip_of_real_ammunition_under_no_launcher_makes_none() {
     for (name, main) in [("a sword", Some("sword")), ("no main hand", None)] {
@@ -512,8 +521,8 @@ fn an_unequip_of_real_ammunition_under_no_launcher_makes_none() {
 }
 
 /// When a shot is fired, the creature shall immediately spend one from the real ammunition in its slot, a stack of n
-/// becoming n - 1, and none of made, infinite or projectile-less ammunition. [`CCCreature::ConsumeAmmunition` 0x006A6740,
-/// 0x006A67A1 and 0x006A67D6, `ItemLocation::Remove` 0x007619E0]
+/// becoming n - 1, and none of made, infinite or projectile-less ammunition. [`CCCreature::ConsumeAmmunition`
+/// 0x006A6740, 0x006A67A1 and 0x006A67D6, `ItemLocation::Remove` 0x007619E0]
 #[test]
 fn a_shot_spends_one_real_arrow_from_a_stack() {
     // Each row: a shot fired with a given ammunition slot: the ammunition's resref (None: the launcher's made
@@ -548,8 +557,9 @@ fn a_shot_spends_one_real_arrow_from_a_stack() {
     }
 }
 
-/// When a shot spends one arrow from a stack, the creature shall tell INVENTORY_REMOVED of the copy split off and not of the
-/// stack that stays worn. [`CCCreature::ConsumeAmmunition` 0x006A6740, `CCItem::SplitOff` in `ItemLocation::Remove` 0x007619E0]
+/// When a shot spends one arrow from a stack, the creature shall tell INVENTORY_REMOVED of the copy split off and not
+/// of the stack that stays worn. [`CCCreature::ConsumeAmmunition` 0x006A6740, `CCItem::SplitOff` in
+/// `ItemLocation::Remove` 0x007619E0]
 #[test]
 fn a_shots_removal_names_the_split_copy() {
     let mut b = Bench::new();
@@ -568,9 +578,9 @@ fn a_shots_removal_names_the_split_copy() {
     assert!(removed.iter().all(|&i| b.w.get(i).is_none()), "the copy is deleted");
 }
 
-/// When a shot spends the last of a stack, the creature shall immediately delete it from the slot and, where the main hand holds a
-/// launcher with an Ammo, make that ammunition in its place. [`CCCreature::ConsumeAmmunition` 0x006A6740, 0x006A680C and
-/// 0x006A6882]
+/// When a shot spends the last of a stack, the creature shall immediately delete it from the slot and, where the main
+/// hand holds a launcher with an Ammo, make that ammunition in its place. [`CCCreature::ConsumeAmmunition` 0x006A6740,
+/// 0x006A680C and 0x006A6882]
 #[test]
 fn a_shot_that_spends_the_last_arrow_makes_the_launchers_in_its_place() {
     for (case, main, made) in [
@@ -609,9 +619,10 @@ fn a_shot_into_an_empty_slot_makes_nothing() {
     assert_eq!(b.slot(c, AMMO), None);
 }
 
-/// When the weapon's projectile is asked, the creature shall answer the Projectile of the ammunition in its slot, the main hand
-/// launcher's own row never read, and none with no ammunition. [`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60, the
-/// Projectile read at 0x006B6FF1 to 0x006B709B] Open item E2 (the ability's Flags bit 0) is not asserted here.
+/// When the weapon's projectile is asked, the creature shall answer the Projectile of the ammunition in its slot, the
+/// main hand launcher's own row never read, and none with no ammunition. [`CCCreature::OnAnimEventProjectileLoad`
+/// 0x006B6F60, the Projectile read at 0x006B6FF1 to 0x006B709B] Open item E2 (the ability's Flags bit 0) is not
+/// asserted here.
 #[test]
 fn the_weapons_projectile_is_its_ammunitions() {
     for (case, resref, want) in [
@@ -632,8 +643,8 @@ fn the_weapons_projectile_is_its_ammunitions() {
     }
 }
 
-/// When a script removes made ammunition from its holder, the item script commands shall leave it where it is, not destroyed.
-/// [`ScriptCommand::RemoveItem` 0x0066C400, the made-ammunition test at 0x0066C496]
+/// When a script removes made ammunition from its holder, the item script commands shall leave it where it is, not
+/// destroyed. [`ScriptCommand::RemoveItem` 0x0066C400, the made-ammunition test at 0x0066C496]
 #[test]
 fn a_script_removal_leaves_made_ammunition() {
     let mut b = Bench::new();
@@ -646,9 +657,10 @@ fn a_script_removal_leaves_made_ammunition() {
     assert!(!b.gone(arrows));
 }
 
-/// When the weapon's projectile is asked, the creature shall answer the main-hand launcher's PROJECTILE_OVERRIDE where it is not
-/// 0, else the ammunition's, and none with no ammunition. [`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60, the override
-/// local and the ammunition's ITEM_CRUST at 0x006B7101] Open item E2 (the ability's Flags bit 0) is not asserted here.
+/// When the weapon's projectile is asked, the creature shall answer the main-hand launcher's PROJECTILE_OVERRIDE where
+/// it is not 0, else the ammunition's, and none with no ammunition. [`CCCreature::OnAnimEventProjectileLoad`
+/// 0x006B6F60, the override local and the ammunition's ITEM_CRUST at 0x006B7101] Open item E2 (the ability's Flags
+/// bit 0) is not asserted here.
 #[test]
 fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
     for (case, value, want) in [("an override of 3", 3, Some(3)), ("an override of 0", 0, Some(1))] {

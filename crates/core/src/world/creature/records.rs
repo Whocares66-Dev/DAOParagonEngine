@@ -1,22 +1,23 @@
-//! `CCCreature`'s records: the fields a creature's class and the objects it owns (its appearance, its stats, its equipment
-//! and its model holder) hold, a record a concern, each with the constructor's values as its `Default`.
+//! `CCCreature`'s records: the fields a creature's class and the objects it owns (its appearance, its stats, its
+//! equipment and its model holder) hold, a record a concern, each with the constructor's values as its `Default`.
 //!
-//! `CCCreature::CCCreature` (0x006B9ED0) stores EBX, 0 from 0x006B9F1C, and EDI, -1 from 0x006BA1DB, into most of them, and
-//! then runs `CCCreature::InitMembers` (0x006B4070, CALL at 0x006BA75B), which stores ESI, 0 from 0x006B40BA, into the
-//! rest. Each field's doc gives its offset and the store that makes it.
+//! `CCCreature::CCCreature` (0x006B9ED0) stores EBX, 0 from 0x006B9F1C, and EDI, -1 from 0x006BA1DB, into most of them,
+//! and then runs `CCCreature::InitMembers` (0x006B4070, CALL at 0x006BA75B), which stores ESI, 0 from 0x006B40BA, into
+//! the rest. Each field's doc gives its offset and the store that makes it.
 
 use crate::world::state::record;
 
-/// What its template made a creature (`CCCreature`): its rank, its loot, its combatant type, its packages, its kind and its
-/// importance, read by the scripts' getters and the update.
+/// What its template made a creature (`CCCreature`): its rank, its loot, its combatant type, its packages, its kind and
+/// its importance, read by the scripts' getters and the update.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
-    /// Its rank (+0x4B0, an `Attribute<int>`): 0 as made (0x006B9FE4); the template's Rank and SetCreatureRank write it.
+    /// Its rank (+0x4B0, an `Attribute<int>`): 0 as made (0x006B9FE4); the template's Rank and SetCreatureRank write
+    /// it.
     pub rank: i32,
     /// Its treasure category (+0xBD0): 0 as made (0x006B44DE); the template's TreasureCategory writes it.
     pub treasure_category: i32,
-    /// Its combatant type (+0xBD4): 0 as made (0x006B44E4), a combatant; the template's Combatant writes it, and a creature
-    /// whose word is not 0 skips the update's combatant block.
+    /// Its combatant type (+0xBD4): 0 as made (0x006B44E4), a combatant; the template's Combatant writes it, and a
+    /// creature whose word is not 0 skips the update's combatant block.
     pub combatant: i32,
     /// No permanent death (+0xBD8, an int every reader asks only whether it is 0): 0 as made (0x006B44F6); the
     /// template's and the instance's NoPermDeath write it, and GetCanDiePermanently answers TRUE only while it is 0.
@@ -25,8 +26,8 @@ pub struct Profile {
     pub package: i32,
     /// Its AI package (+0x7EC): 0 as made (0x006B4194); the template's PackageAI writes it.
     pub package_ai: i32,
-    /// Its character type (+0x7D4, a byte): 0 as made (0x006B453E, over the 0xFF of 0x006B419A); the template's CharType
-    /// writes it, and a player's character (`CCPlayer`) sets 1.
+    /// Its character type (+0x7D4, a byte): 0 as made (0x006B453E, over the 0xFF of 0x006B419A); the template's
+    /// CharType writes it, and a player's character (`CCPlayer`) sets 1.
     pub char_type: i32,
     /// Its importance (+0xCF8): 0 as made (0x006BA73D); `CCCreature::ReadFields` (0x006C06F0, the store at 0x006C076A)
     /// and the save's `LoadFromStruct` (0x006BE980, field 0x3F87 at 0x006BEA00) write it, `SaveToStruct` (0x006B2470,
@@ -60,16 +61,16 @@ crate::record! { Profile {
     importance: Int;
 } }
 
-/// Who a creature is (its appearance's gender, `CAppearance` at +0x7B0, and its stats' race, `CCCreatureStats` at +0x7C4):
-/// what its model, its name and its voice are chosen by.
+/// Who a creature is (its appearance's gender, `CAppearance` at +0x7B0, and its stats' race, `CCCreatureStats` at
+/// +0x7C4): what its model, its name and its voice are chosen by.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Identity {
     /// Its gender (the appearance's byte +0x50): 0 as made ([`crate::world::creature::appearance::GENDER_CONSTRUCTED`],
     /// 0x0074A497); written only through `CAppearance::SetGender` (0x00747B50), which stores 1 to 3
     /// ([`crate::world::creature::appearance::set_gender`]).
     pub gender: i32,
-    /// Its racial type (the stats' `Attribute<int>` +0xB0): 0 as made (0x0071E9F5); the template's Race and SetRacialType
-    /// write it.
+    /// Its racial type (the stats' `Attribute<int>` +0xB0): 0 as made (0x0071E9F5); the template's Race and
+    /// SetRacialType write it.
     pub race: i32,
 }
 
@@ -109,12 +110,12 @@ crate::record! { Concealment {
     trackable: Int;
 } }
 
-/// How a creature's movement controller meets other bodies (`CCCreature`): its ghost word, its controller interaction count
-/// and the controller's interaction flag as last applied.
+/// How a creature's movement controller meets other bodies (`CCCreature`): its ghost word, its controller interaction
+/// count and the controller's interaction flag as last applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Controller {
-    /// Its ghost word (+0xC90, an int stored as given by `SetGhost` 0x006BBFC0): 0 as made (0x006BA6CA); a ghost is met by
-    /// no other creature's sweep.
+    /// Its ghost word (+0xC90, an int stored as given by `SetGhost` 0x006BBFC0): 0 as made (0x006BA6CA); a ghost is met
+    /// by no other creature's sweep.
     pub ghost: i32,
     /// Its controller interaction count (+0x778): 1 as made (0x006BA3A4); `SetControllerInteractionCount` (0x0069EBB0)
     /// writes its low byte, and 0 or less is EXCLUDE.
@@ -215,12 +216,12 @@ crate::record! { AllyMarker {
     show_as_ally_on_map: Flag;
 } }
 
-/// A creature's gear as the rules ask of it (its equipment's active set, `Equipment` at +0xBE0, and `CCCreature`'s own):
-/// which weapon set is out, whether the player may change it, and what an item's usability script answered.
+/// A creature's gear as the rules ask of it (its equipment's active set, `Equipment` at +0xBE0, and `CCCreature`'s
+/// own): which weapon set is out, whether the player may change it, and what an item's usability script answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Gear {
-    /// Its active weapon set (the equipment's `Attribute` +0x10): 0 as made (`Equipment::Equipment` 0x00798C60, its value
-    /// stored at 0x00798CE3); `SwitchWeaponSet` and a save write it.
+    /// Its active weapon set (the equipment's `Attribute` +0x10): 0 as made (`Equipment::Equipment` 0x00798C60, its
+    /// value stored at 0x00798CE3); `SwitchWeaponSet` and a save write it.
     pub active_weapon_set: i32,
     /// `CanChangeEquipment` (+0x5F4, an `Attribute<bool>`): on as made (0x006BA1B9); SetCanChangeEquipment and the pool
     /// member's refresh write it.
@@ -257,8 +258,8 @@ crate::record! { Corpse {
     body_bag: Object;
 } }
 
-/// What a creature's voice plays (`CCCreature`): its sound set, its appearance's default one, and whether its sound set's
-/// table's probabilities are passed over.
+/// What a creature's voice plays (`CCCreature`): its sound set, its appearance's default one, and whether its sound
+/// set's table's probabilities are passed over.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Voice {
     /// Its sound set's name (+0x96C, a wide string): empty as made; the template's SoundSet and SetSoundSet write it.
@@ -278,8 +279,8 @@ crate::record! { Voice {
 /// Whether a creature is hostile to the party (`CCCreature`): the cached answer the cursor's kinds read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hostility {
-    /// `IsHostile` (+0x4E8, an `Attribute<bool>`): off as made (0x006BA02E); `OnGroupChanged` (0x006B8250) and the group
-    /// hostility refresh write it.
+    /// `IsHostile` (+0x4E8, an `Attribute<bool>`): off as made (0x006BA02E); `OnGroupChanged` (0x006B8250) and the
+    /// group hostility refresh write it.
     pub is_hostile: bool,
 }
 
@@ -291,7 +292,8 @@ crate::record! { Hostility {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelLevels {
     /// The level the band it was last handed draws (`AnimBase` +0x150): -1 as made (`AnimBase::AnimBase` 0x00A60B50, at
-    /// 0x00A60C7C), none; `AnimBase::LodLevelFromBand` (0x00A5D5D0) writes it ([`crate::rendering::lod_band::set_band`]).
+    /// 0x00A60C7C), none; `AnimBase::LodLevelFromBand` (0x00A5D5D0) writes it
+    /// ([`crate::rendering::lod_band::set_band`]).
     pub level: Option<i32>,
 }
 
@@ -300,7 +302,8 @@ crate::record! { ModelLevels {
 } }
 
 impl crate::game::combat::CreatureData {
-    /// The creature's records, each by its name and as its fields' view ([`record::view`]): what the remote control prints.
+    /// The creature's records, each by its name and as its fields' view ([`record::view`]): what the remote control
+    /// prints.
     pub fn records(&self) -> Vec<(&'static str, record::Value)> {
         use record::{Value::Record as R, view};
         vec![
@@ -321,8 +324,8 @@ impl crate::game::combat::CreatureData {
         ]
     }
 
-    /// One field of the creature's records stored by its path (`profile.rank`), as [`record::set`] stores one; false for
-    /// a path no record of the creature has.
+    /// One field of the creature's records stored by its path (`profile.rank`), as [`record::set`] stores one; false
+    /// for a path no record of the creature has.
     pub fn set_field(&mut self, path: &str, value: record::Value) -> bool {
         use record::set;
         let (name, rest) = path.split_once('.').unwrap_or((path, ""));

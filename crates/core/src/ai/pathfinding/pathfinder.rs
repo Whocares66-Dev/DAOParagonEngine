@@ -15,28 +15,29 @@ use crate::math::Vec2;
 use crate::math::Vec3;
 use std::collections::HashMap;
 
-/// The A*'s weight on the estimate, the double at 0xAFEBC0 (`AbstractSearch::PushOpenNode` 0x00A53394): 1.2000000476837158,
-/// the float 1.2 widened, not the double nearest 1.2.
+/// The A*'s weight on the estimate, the double at 0xAFEBC0 (`AbstractSearch::PushOpenNode` 0x00A53394):
+/// 1.2000000476837158, the float 1.2 widened, not the double nearest 1.2.
 pub(super) const ESTIMATE_WEIGHT: f64 = 1.2f32 as f64;
 
 /// A second-level route of more than this many nodes confines the first level to its corridor: `Pathfinder::Setup`
-/// (0x00A4D8E0) compares the route's length with 5 (0x00A4DBBB) before it calls SetRouteMask (0x00A464D0, at 0x00A4DBC5).
+/// (0x00A4D8E0) compares the route's length with 5 (0x00A4DBBB) before it calls SetRouteMask (0x00A464D0, at
+/// 0x00A4DBC5).
 pub(super) const SUPER_MASK_OVER: usize = 5;
 
 /// A second-level route of more than this many nodes is planned to its middle node only (FindChildEntrance 0x00A4A080):
 /// `Pathfinder::Setup` compares the route's length with 25 (0x00A4DBD1), as `Pathfinder::Step` does (0x00A4E2BA).
 pub(super) const SUPER_MIDPOINT_OVER: usize = 25;
 
-/// The direction code of the fine search's start word: 4, "no step" (`3 dx + dy + 4` of no step; the start's word made at
-/// 0x00A55680, `OR EAX, 0xFFFE8000` then `SHL EAX, 0xD` setting bit 28 of the code's bits 26 to 29).
+/// The direction code of the fine search's start word: 4, "no step" (`3 dx + dy + 4` of no step; the start's word made
+/// at 0x00A55680, `OR EAX, 0xFFFE8000` then `SHL EAX, 0xD` setting bit 28 of the code's bits 26 to 29).
 pub(super) const NO_STEP: u8 = 4;
 
 /// The direction code of the (-1, -1) step, 0, which the push never charges a turn into or out of (0x00A5534D to
 /// 0x00A55369 test both codes against 0).
 const UNCHARGED_STEP: u8 = 0;
 
-/// Whether the fine search's push (0x00A552E0) charges the 1.0 of a change of direction for a step of code `step` out of a
-/// node reached by a step of code `parent`: the codes differ and neither is [`UNCHARGED_STEP`].
+/// Whether the fine search's push (0x00A552E0) charges the 1.0 of a change of direction for a step of code `step` out
+/// of a node reached by a step of code `parent`: the codes differ and neither is [`UNCHARGED_STEP`].
 pub(super) fn turns(step: u8, parent: u8) -> bool {
     step != parent && step != UNCHARGED_STEP && parent != UNCHARGED_STEP
 }
@@ -45,50 +46,51 @@ pub(super) fn turns(step: u8, parent: u8) -> bool {
 const ROUTE_HALVES: usize = 2;
 
 /// The driver call (RequestPath's slice, 0x00A4E1B0's counter) on which a long route's second half is planned
-/// (0x00A4DDA0, lib-agent-2's pf3 section 2c): the 10th, when the super route has more than `SUPER_MIDPOINT_OVER` nodes.
-/// The driver adds 1 to the counter (+0x24) first thing on every call, so calls 1 and 2 are the setup's (the super A*,
-/// the first level) and the test is taken on the call where it equals 10, after the setup and before any other step
-/// (0x00A4E1B0, DAOLib dev/PATHFINDING.md section 10). A call after the setup is a leg only where 0x00A4C520 answers
-/// false (the path has at most 1 point beyond +0x44 and is not done), else a smoothing step ([`crate::ai::movement::walksmooth`]).
+/// (0x00A4DDA0, lib-agent-2's pf3 section 2c): the 10th, when the super route has more than `SUPER_MIDPOINT_OVER`
+/// nodes. The driver adds 1 to the counter (+0x24) first thing on every call, so calls 1 and 2 are the setup's (the
+/// super A*, the first level) and the test is taken on the call where it equals 10, after the setup and before any
+/// other step (0x00A4E1B0, DAOLib dev/PATHFINDING.md section 10). A call after the setup is a leg only where 0x00A4C520
+/// answers false (the path has at most 1 point beyond +0x44 and is not done), else a smoothing step
+/// ([`crate::ai::movement::walksmooth`]).
 pub(super) const REPLAN_CALL: usize = 10;
 
 impl WalkGrid {
-    /// The straight-walk test (0x00A4BB80 through 0x00A46710/0x00A46760, flags 0 and 0; DAOLib
-    /// dev/PATHFINDING.md section 3). Samples at t = 0, step, ... while t <= 1, the step half a cell of the
-    /// segment's length (the end itself is a sample only if t lands on it); a sample's cell is
-    /// trunc((v - padding - base) / cell + 0.5) (0x00A49410 for y, 0x00A49440 for x, the padding the grid's own AreaGridCellPadding, +0x38).
-    /// At each sample: the cell's placeable counter non-zero fails; blocked are kind 8 and up, 7, kind 6 for
-    /// a class 0 mover and kind 5 for any other. A wide mover (size over one cell) fails on any blocked cell
-    /// of the 3 by 3; a narrow one fails if its own cell is blocked, else counts each blocked neighbour by
-    /// direction in nine counters zeroed once for the whole line (0x00A4BCD8). A height step over 0.5 m
-    /// between the cells of consecutive samples fails. Once, after the last sample and only if some neighbour
-    /// was blocked, the ring 0, 1, 2, 5, 8, 7, 6, 3 of the 3 by 3 (row major) is walked for 12 steps, and
-    /// four directions in a row with a count of 0 fail (0x00A4BE5E to 0x00A4BEF3): walls on one side refuse
-    /// the line, walls on both sides let it through.
-    /// This is RequestPath's own straight walk of its ends (`MovementPath::Direct(0, 0)` at 0x0073ED99): flags 0 and 0, the
-    /// ends on one height (z 0 both), the mover's personal space the size `CCObject::RequestPath` (0x0073EA80) has just
-    /// left in the pathfinder (daodecomp `CCObjectPath.cpp:63-64`) and its ghost flag the class; [`WalkGrid::straight_walk`] is the test whole.
+    /// The straight-walk test (0x00A4BB80 through 0x00A46710/0x00A46760, flags 0 and 0; DAOLib dev/PATHFINDING.md
+    /// section 3). Samples at t = 0, step, ... while t <= 1, the step half a cell of the segment's length (the end
+    /// itself is a sample only if t lands on it); a sample's cell is trunc((v - padding - base) / cell + 0.5)
+    /// (0x00A49410 for y, 0x00A49440 for x, the padding the grid's own AreaGridCellPadding, +0x38). At each sample: the
+    /// cell's placeable counter non-zero fails; blocked are kind 8 and up, 7, kind 6 for a class 0 mover and kind 5 for
+    /// any other. A wide mover (size over one cell) fails on any blocked cell of the 3 by 3; a narrow one fails if its
+    /// own cell is blocked, else counts each blocked neighbour by direction in nine counters zeroed once for the whole
+    /// line (0x00A4BCD8). A height step over 0.5 m between the cells of consecutive samples fails. Once, after the last
+    /// sample and only if some neighbour was blocked, the ring 0, 1, 2, 5, 8, 7, 6, 3 of the 3 by 3 (row major) is
+    /// walked for 12 steps, and four directions in a row with a count of 0 fail (0x00A4BE5E to 0x00A4BEF3): walls on
+    /// one side refuse the line, walls on both sides let it through. This is RequestPath's own straight walk of its
+    /// ends (`MovementPath::Direct(0, 0)` at 0x0073ED99): flags 0 and 0, the ends on one height (z 0 both), the mover's
+    /// personal space the size `CCObject::RequestPath` (0x0073EA80) has just left in the pathfinder (daodecomp
+    /// `CCObjectPath.cpp:63-64`) and its ghost flag the class; [`WalkGrid::straight_walk`] is the test whole.
     pub fn direct(&self, from: Vec2, to: Vec2, m: Mover) -> bool {
         self.straight_walk(from.extend(0.0), to.extend(0.0), m.size, m.class, false, false)
     }
 
     /// `Pathfinding::Pathfinder::CanWalkStraight` (0x00A4BB80), as every caller reaches it (`Pathfinding::World::
     /// CanWalkStraight` 0x00A46710 and `CanWalkStraightInArea` 0x00A46760 on the grid of the area asked, none answering
-    /// false; the search slice on its own grid): the test of [`WalkGrid::direct`] with the ends at their heights, for the
-    /// pathfinder's mover size `mover_size` (+0xC4: the mover is wide when it is over the cell, 0x00A4BC2D) and stamp class
-    /// `class` (+0xC0), and the two flags it takes after the points: `flag_a` lets a creature's stamp pass (kind 6 for
-    /// class 0 and kind 5 for any other, 0x00A4BD78 and 0x00A4BD91) and `ignore_counter` leaves the placeable counter
-    /// unasked (0x00A4BD2C). `CanWalkStraightInArea` (0x00A46760) from the look-ahead approach passes both.
+    /// false; the search slice on its own grid): the test of [`WalkGrid::direct`] with the ends at their heights, for
+    /// the pathfinder's mover size `mover_size` (+0xC4: the mover is wide when it is over the cell, 0x00A4BC2D) and
+    /// stamp class `class` (+0xC0), and the two flags it takes after the points: `flag_a` lets a creature's stamp pass
+    /// (kind 6 for class 0 and kind 5 for any other, 0x00A4BD78 and 0x00A4BD91) and `ignore_counter` leaves the
+    /// placeable counter unasked (0x00A4BD2C). `CanWalkStraightInArea` (0x00A46760) from the look-ahead approach passes
+    /// both.
     ///
     /// The size is the pathfinder's, not the asker's: `CCObject::RequestPath` (0x0073EA80) sets it to the creature's
-    /// personal space (daodecomp `CCObjectPath.cpp:63-64`) and `Pathfinding::World::StepPath` (0x00A467A0) to the mover's stamp radius before a
-    /// search slice, so a creature of personal space between one cell and 1 / 0.6 cells is wide to RequestPath's straight
-    /// walk and narrow to the slice's.
+    /// personal space (daodecomp `CCObjectPath.cpp:63-64`) and `Pathfinding::World::StepPath` (0x00A467A0) to the
+    /// mover's stamp radius before a search slice, so a creature of personal space between one cell and 1 / 0.6 cells
+    /// is wide to RequestPath's straight walk and narrow to the slice's.
     ///
     /// The step in t is half a cell over the line's length in three dimensions (`Vector3::Magnitude`'s sum of the whole
-    /// difference, z too, 0x00A4BBDA-0x00A4BC08), while each sample moves half a cell along the line's unit on the ground
-    /// (z cleared before `Vector3::Normalized`, 0x00A4BC76): a line that climbs takes more samples than its ground length
-    /// holds, and they walk on past `to` by the difference.
+    /// difference, z too, 0x00A4BBDA-0x00A4BC08), while each sample moves half a cell along the line's unit on the
+    /// ground (z cleared before `Vector3::Normalized`, 0x00A4BC76): a line that climbs takes more samples than its
+    /// ground length holds, and they walk on past `to` by the difference.
     pub fn straight_walk(
         &self,
         from: Vec3,
@@ -111,8 +113,9 @@ impl WalkGrid {
         // The cell of the sample before: the first sample's own at the start (0x00A4BCC8, 0x00A4BCD0), then the last
         // sample's (0x00A4BE1B, 0x00A4BE1F).
         let mut previous: Option<(i32, i32)> = None;
-        // The samples: the start, then the point moved each pass by half a cell along the unit of the line on the ground
-        // (`Vector3::Normalized` 0x00451A30 at 0x00A4BC7C, scaled at 0x00A4BC90 to 0x00A4BCA7, added at 0x00A4BE15).
+        // The samples: the start, then the point moved each pass by half a cell along the unit of the line on the
+        // ground (`Vector3::Normalized` 0x00451A30 at 0x00A4BC7C, scaled at 0x00A4BC90 to 0x00A4BCA7, added at
+        // 0x00A4BE15).
         let stride = (to - from).xy().normalized() * (self.cell * 0.5);
         let mut at = from.xy();
         let mut t = 0.0f32;
@@ -169,9 +172,9 @@ impl WalkGrid {
     /// a node kept at the end, and 0x00A4D1F0 walks it, counting the failure, instead of answering 5). That node is the
     /// pushed node of the smallest heuristic, the first found among equals (lib-agent-2): the search starts with the
     /// start kept (0x00A555F1, its heuristic from the cost object's slot +8, 0x00A555FD); each node the neighbour-add
-    /// pushes (0x00A552E0, sibling 0x00A55480) has the same heuristic taken (0x00A5531C) and replaces the kept node only
-    /// when strictly smaller (0x00A55452-0x00A55465); on failure 0x00A54EF0 builds the path to it. The flag is whether
-    /// the goal itself was reached. None for a start that is the best.
+    /// pushes (0x00A552E0, sibling 0x00A55480) has the same heuristic taken (0x00A5531C) and replaces the kept node
+    /// only when strictly smaller (0x00A55452-0x00A55465); on failure 0x00A54EF0 builds the path to it. The flag is
+    /// whether the goal itself was reached. None for a start that is the best.
     ///
     /// The search is the engine's (lib-agent-2's pf3 section 3c):
     /// - a node is a dword: g and the heuristic each truncated to half a cell (bits 0 to 12 and 13 to 25), and the
@@ -179,8 +182,8 @@ impl WalkGrid {
     ///   word the search makes with code 4 at 0x00A55680, and [`UNCHARGED_STEP`] for the (-1, -1) step), so f is
     ///   `0.5 (g2 + h2)` (0x00A536A0);
     /// - **a change of direction costs 1.0** ([`turns`]): a step whose code differs from its parent's, neither being
-    ///   [`UNCHARGED_STEP`], is charged one more (0x00A5534D to 0x00A55369), and the sum is truncated to half a cell as it
-    ///   is stored; so the first step out of the start pays the turn unless it is the (-1, -1) step;
+    ///   [`UNCHARGED_STEP`], is charged one more (0x00A5534D to 0x00A55369), and the sum is truncated to half a cell as
+    ///   it is stored; so the first step out of the start pays the turn unless it is the (-1, -1) step;
     /// - the open list is the engine's heap ([`EngineHeap`], 0x00A53700, 0x00A54B80, 0x00A54CD0); a node popped is
     ///   closed and never reopened (the node states 0x00A54B30: the pop 0x00A55160 clears bit 30 of the word, and the
     ///   loop does nothing on a closed node), an open one is relaxed (0x00A55480, its index found by 0x00A55280 and
@@ -233,8 +236,8 @@ impl WalkGrid {
                 break;
             }
             let here = f32::from(g2[top.key]) * 0.5;
-            // GetSuccessors' order (0x00A461A0; the node word's high half is the column x, the low the row y):
-            // (x+1, y), (x-1, y), (x, y+1), (x, y-1), then (x-1, y-1), (x+1, y-1), (x-1, y+1), (x+1, y+1). A cell here is
+            // GetSuccessors' order (0x00A461A0; the node word's high half is the column x, the low the row y): (x+1,
+            // y), (x-1, y), (x, y+1), (x, y-1), then (x-1, y-1), (x+1, y-1), (x-1, y+1), (x+1, y+1). A cell here is
             // (row, column) with the row along y.
             for (dr, dc) in [(0, 1), (0, -1), (1, 0), (-1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)] {
                 'neighbour: {
@@ -249,8 +252,8 @@ impl WalkGrid {
                     }
                     let step = ((3 * dc + dr + 4) & 15) as u8;
                     let cost = here + self.step_cost((nr, nc), dr != 0 && dc != 0, m, penalties, goal);
-                    // The push (0x00A552E0) adds the turn's 1.0; the relaxation of an open node (0x00A55480) does not, and
-                    // acts only where the node's stored g (times 0.5) is strictly greater than that sum.
+                    // The push (0x00A552E0) adds the turn's 1.0; the relaxation of an open node (0x00A55480) does not,
+                    // and acts only where the node's stored g (times 0.5) is strictly greater than that sum.
                     let low = if state == HeapState::Open {
                         let Some(low) = relaxed_g2(g2[next], cost) else {
                             break 'neighbour;
@@ -270,7 +273,8 @@ impl WalkGrid {
                         open.relax(item);
                     } else {
                         open.push(item);
-                        // The kept node, replaced on a push only by a strictly smaller heuristic (0x00A55452-0x00A55465).
+                        // The kept node, replaced on a push only by a strictly smaller heuristic
+                        // (0x00A55452-0x00A55465).
                         if h < best.0 {
                             best = (h, (nr, nc));
                         }
@@ -295,14 +299,14 @@ impl WalkGrid {
     }
 
     /// The second level's route between two super nodes (0x00A4D8E0 over MapSuperAbstractionSearchEnvironment, vtable
-    /// 0xB592CC, with the generic A* 0x00A53440): a step costs the octile distance in cells (the diagonal the
-    /// square root of two, the double 0xB55040, not the fine level's 1.5) between the nodes' places with
-    /// [`Self::coarse_penalty`] (the side twice `SuperBlockCells`, 0x00A49CB0, without the neighbour scan), and the A* weighs the estimate,
-    /// the same distance to the goal: f = g + 1.2 h (0x00A53394, the double 0xAFEBC0). A second-level entrance's place
-    /// is its own cell; the start's and goal's nodes are the entrances of their parent blocks with their places
-    /// overwritten for the search (0x00A4A8E0, undone by 0x00A4A3B0, pf3 section 1): no node or edge is added, the place
-    /// byte takes the real cell in sixteenths of the super block ([`Self::super_place`]), and the estimate is to the
-    /// goal's place so moved.
+    /// 0xB592CC, with the generic A* 0x00A53440): a step costs the octile distance in cells (the diagonal the square
+    /// root of two, the double 0xB55040, not the fine level's 1.5) between the nodes' places with
+    /// [`Self::coarse_penalty`] (the side twice `SuperBlockCells`, 0x00A49CB0, without the neighbour scan), and the A*
+    /// weighs the estimate, the same distance to the goal: f = g + 1.2 h (0x00A53394, the double 0xAFEBC0). A
+    /// second-level entrance's place is its own cell; the start's and goal's nodes are the entrances of their parent
+    /// blocks with their places overwritten for the search (0x00A4A8E0, undone by 0x00A4A3B0, pf3 section 1): no node
+    /// or edge is added, the place byte takes the real cell in sixteenths of the super block ([`Self::super_place`]),
+    /// and the estimate is to the goal's place so moved.
     pub(super) fn super_route(
         &self,
         from: (u32, u8),
@@ -337,8 +341,8 @@ impl WalkGrid {
     /// `to_cell` the cells the engine has overwritten their places with for the search (0x00A4A840, undone by
     /// 0x00A4A260; a node not overwritten is at its entrance's own cell), `mask` the route mask's words it keeps to
     /// ([`Self::set_route_mask`]; the successor function, [`Self::get_successors`], drops a neighbour whose parent
-    /// entrance's bit is not set). A step costs [`Self::map_abstraction_cost`] (slot 2, 0x00A457E0); the estimate is the
-    /// octile distance to the goal's cell. The route's nodes, the start first.
+    /// entrance's bit is not set). A step costs [`Self::map_abstraction_cost`] (slot 2, 0x00A457E0); the estimate is
+    /// the octile distance to the goal's cell. The route's nodes, the start first.
     ///
     /// `wide` is the environment's byte +4, which the step's neighbour scan reads (0x00A45955). The constructor
     /// (0x00A45E40) clears it (0x00A45E65), and only Setup (0x00A4D8E0) copies in the path's wide flag +0x8D
@@ -377,15 +381,16 @@ impl WalkGrid {
         )
     }
 
-    /// The ends' first-level nodes, their blocks and regions (0x00A4D8E0's head): none for an end with none (the answer 8).
+    /// The ends' first-level nodes, their blocks and regions (0x00A4D8E0's head): none for an end with none (the answer
+    /// 8).
     fn end_nodes(&self, start: (i32, i32), goal: (i32, i32)) -> Option<((u32, u8), (u32, u8))> {
         let ((sb, _), (gb, _)) = (self.block_of(start.0, start.1)?, self.block_of(goal.0, goal.1)?);
         let (sr, gr) = (self.region_of(start.0, start.1)?, self.region_of(goal.0, goal.1)?);
         Some(((sb, sr as u8), (gb, gr as u8)))
     }
 
-    /// The setup's super A* (0x00A4D8E0 on a two-level grid whose ends' parents differ, with no super route yet): a call
-    /// of its own, answering 4 with the route (the active byte left clear) or 5 with none. None where there is no
+    /// The setup's super A* (0x00A4D8E0 on a two-level grid whose ends' parents differ, with no super route yet): a
+    /// call of its own, answering 4 with the route (the active byte left clear) or 5 with none. None where there is no
     /// second-level search to make (one level, or the same parent).
     fn super_setup(
         &self,
@@ -400,8 +405,9 @@ impl WalkGrid {
     }
 
     /// The setup's first-level A* over the super route made (0x00A4D8E0's other branch, a call of its own): the route's
-    /// nodes, start first; none is the answer 5. A super route of more than 5 nodes masks the first level to its corridor;
-    /// of 26 or more the plan is to the entrance under its middle node, the start keeping its entrance's own place.
+    /// nodes, start first; none is the answer 5. A super route of more than 5 nodes masks the first level to its
+    /// corridor; of 26 or more the plan is to the entrance under its middle node, the start keeping its entrance's own
+    /// place.
     fn first_setup(
         &self,
         from: (u32, u8),
@@ -434,9 +440,9 @@ impl WalkGrid {
     /// to the super nodes between the tail's parent and the goal, and what it finds is appended without the node that
     /// joins; a plan that fails appends nothing.
     ///
-    /// Its answer (`ReplanLongRoute` 0x00A4DDA0): 4 once planned, whether or not the search found the rest (its result is
-    /// not tested); 8 for a goal with no region, before anything is dropped; 5 for a goal with no block, after the two
-    /// nodes are dropped. True for the 4.
+    /// Its answer (`ReplanLongRoute` 0x00A4DDA0): 4 once planned, whether or not the search found the rest (its result
+    /// is not tested); 8 for a goal with no region, before anything is dropped; 5 for a goal with no block, after the
+    /// two nodes are dropped. True for the 4.
     pub(super) fn replan(&self, nodes: &mut Vec<(u32, u8)>, supers: &[(u32, u8)], goal: (i32, i32), m: Mover) -> bool {
         let Some(gr) = self.region_of(goal.0, goal.1) else {
             return false;
@@ -520,8 +526,9 @@ impl WalkGrid {
         }
     }
 
-    /// RequestPath's search (0x00A4E1B0 and 0x00A4D1F0) between two cells, its driver's calls run to the end: the coarse
-    /// plan, then the legs and the smoothing passes one a call, as [`Driver::step`] says (lib-agent-2's pf3 section 2).
+    /// RequestPath's search (0x00A4E1B0 and 0x00A4D1F0) between two cells, its driver's calls run to the end: the
+    /// coarse plan, then the legs and the smoothing passes one a call, as [`Driver::step`] says (lib-agent-2's pf3
+    /// section 2).
     #[cfg(test)]
     pub fn search_route(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<Found> {
         let mut driver = Driver::new(start, goal, None, m, true);
@@ -592,8 +599,8 @@ pub(super) enum Slice {
     Barred((i32, i32)),
 }
 
-/// The driver's state between its calls (the path record at MovementPath +0x14 and the search's output points): the setup's
-/// routes, the call counter, the legs' place along the route and the smoothing's window. One call is one step
+/// The driver's state between its calls (the path record at MovementPath +0x14 and the search's output points): the
+/// setup's routes, the call counter, the legs' place along the route and the smoothing's window. One call is one step
 /// ([`Driver::step`]), as RequestPath makes one a call ([`WalkGrid::request`]).
 #[derive(Clone, Debug)]
 pub(super) struct Driver {
@@ -616,8 +623,8 @@ pub(super) struct Driver {
     pub(super) smoother: crate::ai::movement::walksmooth::Smoother,
     /// Whether the last leg has been made, and whether it reached the goal.
     done: Option<bool>,
-    /// P+0x28: the cell the next leg starts from; P+0x2C: the index of the node it was last aimed at; P+0x48: the failed
-    /// legs in a row.
+    /// P+0x28: the cell the next leg starts from; P+0x2C: the index of the node it was last aimed at; P+0x48: the
+    /// failed legs in a row.
     at: (i32, i32),
     index: usize,
     failed: u32,
@@ -648,7 +655,8 @@ impl Driver {
         }
     }
 
-    /// One call of the driver (0x00A4E1B0 and the leg 0x00A4D1F0), as the engine runs them (lib-agent-2's pf3 section 2):
+    /// One call of the driver (0x00A4E1B0 and the leg 0x00A4D1F0), as the engine runs them (lib-agent-2's pf3 section
+    /// 2):
     ///
     /// - The counter goes up first; a done path whose passes have settled answers 1 (`IsSmoothingDone` 0x00A4C4A0), a
     ///   done one not yet settled goes on like any other call and takes a pass, or answers 3 with none to make.
@@ -663,8 +671,8 @@ impl Driver {
     ///   straight from here. The second test of the active byte (0x00A4E27E) repeats the first, nothing
     ///   between them writing the byte.
     /// - On the [`REPLAN_CALL`]th call a long route's rest is planned ([`WalkGrid::replan`]), answering 4, 8 or 5.
-    /// - Every pass answers 3 (`SmoothWindow` 0x00A4CE40, `CornerPass` 0x00A4D110, `CollapseTail` 0x00A4C5E0), and so does a
-    ///   call of a done path with no pass to make.
+    /// - Every pass answers 3 (`SmoothWindow` 0x00A4CE40, `CornerPass` 0x00A4D110, `CollapseTail` 0x00A4C5E0), and so
+    ///   does a call of a done path with no pass to make.
     /// - A call after the setup is a leg only where the smoothing does not take it for a pass
     ///   ([`crate::ai::movement::walksmooth::Smoother::step`]).
     /// - A leg runs from where the last ended to the next route node's entrance cell, skipping a node on a cell of
@@ -675,19 +683,19 @@ impl Driver {
     ///   too. A leg that gets to its end resets the count. The leg after a failed one is searched with the cell
     ///   penalties off.
     /// - A leg whose path holds a cell of kind 7 is the answer 6, the barred cell the one nearest its end (see the
-    ///   comment in the leg: 0x00A54EF0 keeps only that cell as the path and 0x00A4D1F0 answers 6 for it); it clears the
-    ///   active byte.
+    ///   comment in the leg: 0x00A54EF0 keeps only that cell as the path and 0x00A4D1F0 answers 6 for it); it clears
+    ///   the active byte.
     /// - **The corner commit** (0x00A4D4A5 to 0x00A4D4CB, 0x00A4C140, 0x00A4BAA0): a leg that reached its entrance with
     ///   another leg to follow past it commits only part of its path when the turn there is sharp (the squared
-    ///   difference of the unit directions leg start to entrance, entrance to next entrance, 1.0 or more): the run of the
-    ///   path's cells at its end that lie in the entrance's block, halved, and halved again if the angle at the entrance
-    ///   is obtuse (run >> 2 over run >> 1, 0x00A4BAA0); the next leg starts at the cell where the commit stops, so it
-    ///   rounds the corner. The three points are the leg's start and end and the next entrance's cell (0x00A4D1F0, which
-    ///   calls 0x00A4C140 at 0x00A4D576 and 0x00A4BAA0 at 0x00A4D691).
+    ///   difference of the unit directions leg start to entrance, entrance to next entrance, 1.0 or more): the run of
+    ///   the path's cells at its end that lie in the entrance's block, halved, and halved again if the angle at the
+    ///   entrance is obtuse (run >> 2 over run >> 1, 0x00A4BAA0); the next leg starts at the cell where the commit
+    ///   stops, so it rounds the corner. The three points are the leg's start and end and the next entrance's cell
+    ///   (0x00A4D1F0, which calls 0x00A4C140 at 0x00A4D576 and 0x00A4BAA0 at 0x00A4D691).
     ///
-    /// `follower` is the walker's next waypoint (the path's +0x88, `MovementPath::NextWaypoint` 0x00A625E0), which the call
-    /// first takes into the smoothing's W.44 (`max`, 0x00A4E1B0's head); none for a search no walker follows, whose done
-    /// path ends by [`crate::ai::movement::walksmooth::Smoother::is_settled_unfollowed`].
+    /// `follower` is the walker's next waypoint (the path's +0x88, `MovementPath::NextWaypoint` 0x00A625E0), which the
+    /// call first takes into the smoothing's W.44 (`max`, 0x00A4E1B0's head); none for a search no walker follows,
+    /// whose done path ends by [`crate::ai::movement::walksmooth::Smoother::is_settled_unfollowed`].
     pub(super) fn step(&mut self, grid: &WalkGrid, m: Mover, follower: Option<usize>, far: bool) -> Slice {
         self.calls += 1;
         if let Some(next) = follower {
@@ -804,12 +812,13 @@ impl Driver {
             }
             break cell;
         };
-        // The route's last node (RunLeg 0x00A4D1F0's `P+0x2C == count - 1`): a walk with no route nodes (both ends in one
-        // region) has none, so its one leg is the goal's but its failure is not the last leg's end (0x00A4D7C8 counts it
-        // a failed leg and returns 3 with the search still going).
+        // The route's last node (RunLeg 0x00A4D1F0's `P+0x2C == count - 1`): a walk with no route nodes (both ends in
+        // one region) has none, so its one leg is the goal's but its failure is not the last leg's end (0x00A4D7C8
+        // counts it a failed leg and returns 3 with the search still going).
         let routed = n > 0;
         let last = routed && self.index + 1 >= n;
-        // An end off the grid (0x00A4D3C3 to 0x00A4D3ED) or an empty path (0x00A4D47E) clears the active byte and answers 5.
+        // An end off the grid (0x00A4D3C3 to 0x00A4D3ED) or an empty path (0x00A4D47E) clears the active byte and
+        // answers 5.
         let Some((path, reached)) = grid.fine_search(self.at, target, m, self.failed == 0) else {
             self.active = false;
             return Slice::NoPath;
@@ -821,8 +830,8 @@ impl Driver {
         // The fine search ends by building its path (0x00A54EF0) from the goal or the kept node back to the start, and
         // then looks along it from that end for a cell the environment calls the barred kind (MapSearchEnvironment's
         // slot 3, 0x00A45570: kind 7): the first it finds replaces the whole path (the path is that one cell), which
-        // 0x00A4D1F0 then sees is kind 7 and answers 6 with, clearing the active byte. So a shut door's cell anywhere on a
-        // leg's path, the start's included, bars the walk, the cell the one nearest the leg's end.
+        // 0x00A4D1F0 then sees is kind 7 and answers 6 with, clearing the active byte. So a shut door's cell anywhere
+        // on a leg's path, the start's included, bars the walk, the cell the one nearest the leg's end.
         if let Some(&barred) = path.iter().rev().find(|&&(r, c)| grid.is_door_cell(r, c)) {
             self.active = false;
             return Slice::Barred(barred);
@@ -831,17 +840,18 @@ impl Driver {
         // goal-first path is the next leg's start; V[cut + 1] and on are committed).
         let mut cut = 0;
         // 0x00A4D4A5 to 0x00A4D4B0 and 0x00A4D58A: the route has an element after the leg's (P+0x2C + 1 < count), which
-        // may be the goal's own node: a leg to the last entrance before the goal commits by the corner too; not with the
-        // far-goal byte set.
+        // may be the goal's own node: a leg to the last entrance before the goal commits by the corner too; not with
+        // the far-goal byte set.
         if reached && self.index + 1 < n && !far {
             cut = grid.corner_cut(&path, grid.node_cell(self.nodes[self.index + 1]));
         }
-        // The first leg is the one that finds the path with no point (`Path::GetPointCount` 0, 0x00A4D75B to 0x00A4D762).
+        // The first leg is the one that finds the path with no point (`Path::GetPointCount` 0, 0x00A4D75B to
+        // 0x00A4D762).
         let was_first = self.smoother.points.is_empty();
         // The cells AppendCellPath appends, each at `CellPosition` (0x00A49B70).
         let appended = append_cell_path(&path, cut, was_first);
-        // P+0x28: the cell the commit stops at (0x00A4D758). With no route nodes the next leg starts from the walk's own
-        // start again (0x00A4D2E0 reads P+0x50), not from where the failed one stopped.
+        // P+0x28: the cell the commit stops at (0x00A4D758). With no route nodes the next leg starts from the walk's
+        // own start again (0x00A4D2E0 reads P+0x50), not from where the failed one stopped.
         let stopped = path[path.len() - 1 - cut];
         self.at = if routed { stopped } else { self.start };
         // 0x00A4D80B to 0x00A4D866: a leg that reached its end, or the route's last, resets the count, and the last (or
@@ -859,14 +869,15 @@ impl Driver {
                 ending = Some(reached);
             }
         }
-        // The cells walked, ending with the leg's end where the search ends (the goal's, or the kept node's it gave up at).
+        // The cells walked, ending with the leg's end where the search ends (the goal's, or the kept node's it gave up
+        // at).
         self.cells.extend_from_slice(appended);
         if ending.is_some() {
             self.cells.push(end);
         }
-        // The exact start leads the first leg's points (0x00A4D764, the path empty), the exact goal follows the last leg
-        // once smoothed (0x00A4D86C, only where the leg reached it). An ending short of the goal adds no point: the path
-        // ends with the last cell AppendCellPath appended, the end cell (V[0]) never among them.
+        // The exact start leads the first leg's points (0x00A4D764, the path empty), the exact goal follows the last
+        // leg once smoothed (0x00A4D86C, only where the leg reached it). An ending short of the goal adds no point: the
+        // path ends with the last cell AppendCellPath appended, the end cell (V[0]) never among them.
         let mut new_points: Vec<Vec3> = Vec::new();
         if was_first {
             new_points.push(
@@ -892,10 +903,10 @@ impl Driver {
 
 /// The cells `Pathfinding::Pathfinder::AppendCellPath` (0x00A4C630) appends of a leg's fine path, here start first (the
 /// exe's vector is goal first and read from its end, 0x00A4C69E): from the start on, stopping `cut` cells short of the
-/// leg's end, so the cell the commit stops at (the next leg's start) and those after it are not appended (the
-/// unsigned `i < size - 1 - cut`, 0x00A4C693). `first_leg` (RunLeg's 1 at 0x00A4D789, after it has added the exact start;
-/// 0 at 0x00A4D7DB) skips the start cell; a later leg's start is the cell the last commit stopped at, not yet appended.
-/// Each cell goes in at [`WalkGrid::cell_position`].
+/// leg's end, so the cell the commit stops at (the next leg's start) and those after it are not appended (the unsigned
+/// `i < size - 1 - cut`, 0x00A4C693). `first_leg` (RunLeg's 1 at 0x00A4D789, after it has added the exact start; 0 at
+/// 0x00A4D7DB) skips the start cell; a later leg's start is the cell the last commit stopped at, not yet appended. Each
+/// cell goes in at [`WalkGrid::cell_position`].
 pub fn append_cell_path(path: &[(i32, i32)], cut: usize, first_leg: bool) -> &[(i32, i32)] {
     let committed = path.len().saturating_sub(1 + cut);
     let skip = usize::from(first_leg);
@@ -914,9 +925,9 @@ pub(crate) enum Coarse {
     Midway(Vec<(i32, i32)>),
 }
 
-/// Whether the turn at `p2` is sharp, that is, IsGentleTurn (0x00A4C140) returns 0 (the caller, 0x00A4D57D, then cuts the
-/// corner): the squared difference of the two unit rays out of `p2`, to `p1` and to `p3`, is 1.0 or more (the float at
-/// 0x00ADDC94, or unordered), the angle between the rays 60 degrees or more. Cells are (row, column); the exe's
+/// Whether the turn at `p2` is sharp, that is, IsGentleTurn (0x00A4C140) returns 0 (the caller, 0x00A4D57D, then cuts
+/// the corner): the squared difference of the two unit rays out of `p2`, to `p1` and to `p3`, is 1.0 or more (the float
+/// at 0x00ADDC94, or unordered), the angle between the rays 60 degrees or more. Cells are (row, column); the exe's
 /// first argument of each point is its column.
 pub(super) fn corner_is_sharp(p1: (i32, i32), p2: (i32, i32), p3: (i32, i32)) -> bool {
     let ray = |to: (i32, i32)| Vec2::normalized(Vec2::new((to.1 - p2.1) as f32, (to.0 - p2.0) as f32));
@@ -984,10 +995,11 @@ pub(super) fn coarse_astar(
                 }
                 HeapState::Unseen => {
                     parent[key] = Some(top.key);
-                    // `AbstractSearch::PushOpenNode` (0x00A53340): g is the parent's g plus the step's cost, stored as a
-                    // float (0x00A5337A); f is the cost from the node to the goal (the same environment call, the goal's,
-                    // 0x00A53392) times the weight plus that g, rounded to the float once as it is stored (0x00A5339F); the
-                    // parent is noted (0x00A533A4) and the node pushed (`AStarSearch::HeapPush` 0x00A53200).
+                    // `AbstractSearch::PushOpenNode` (0x00A53340): g is the parent's g plus the step's cost, stored as
+                    // a float (0x00A5337A); f is the cost from the node to the goal (the same environment call, the
+                    // goal's, 0x00A53392) times the weight plus that g, rounded to the float once as it is stored
+                    // (0x00A5339F); the parent is noted (0x00A533A4) and the node pushed (`AStarSearch::HeapPush`
+                    // 0x00A53200).
                     open.push(HeapItem {
                         f: (f64::from(g_next) + ESTIMATE_WEIGHT * f64::from(estimate(next))) as f32,
                         g: g_next,

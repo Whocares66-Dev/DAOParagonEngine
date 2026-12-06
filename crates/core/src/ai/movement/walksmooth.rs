@@ -10,14 +10,15 @@
 //! - [`Smoother::corner_pass`] (0x00A4C930, run by 0x00A4D030 and 0x00A4D110) works near the follower: it drops
 //!   duplicates, spikes and collinear points and cuts a corner to the midpoints of its edges.
 //!
-//! [`Smoother::step`] is the driver's choice (0x00A4E1B0) between a leg and a pass on each call. The smoother is kept with
-//! its search between RequestPath's calls (`crate::ai::pathfinding::request_path::PathSearch`), and each call first takes the
-//! walker's next waypoint (the path's +0x88, `MovementPath::NextWaypoint` 0x00A625E0) into W.44 ([`Smoother::follow`]):
-//! the passes work just ahead of the walker and end once it has walked them to the end (`Smoother::is_settled`).
+//! [`Smoother::step`] is the driver's choice (0x00A4E1B0) between a leg and a pass on each call. The smoother is kept
+//! with its search between RequestPath's calls (`crate::ai::pathfinding::request_path::PathSearch`), and each call
+//! first takes the walker's next waypoint (the path's +0x88, `MovementPath::NextWaypoint` 0x00A625E0) into W.44
+//! ([`Smoother::follow`]): the passes work just ahead of the walker and end once it has walked them to the end
+//! (`Smoother::is_settled`).
 //!
-//! P+0x8C, the far-goal byte (`MovementPath::IsGoalFarFromCameraFocus` 0x007C4B80, stored by `MovementPath::Step` 0x00A62640
-//! before each driver call: `crate::game::approach::goal_far_from_camera_focus`), is each call's `far`: set, the driver skips
-//! the window and corner passes, the leg its corner commit, and a done path is settled at once.
+//! P+0x8C, the far-goal byte (`MovementPath::IsGoalFarFromCameraFocus` 0x007C4B80, stored by `MovementPath::Step`
+//! 0x00A62640 before each driver call: `crate::game::approach::goal_far_from_camera_focus`), is each call's `far`: set,
+//! the driver skips the window and corner passes, the leg its corner commit, and a done path is settled at once.
 
 use crate::ai::pathfinding::Mover;
 use crate::ai::pathfinding::grid::WalkGrid;
@@ -38,8 +39,9 @@ const SPIKE_REACH: f32 = 0.5;
 /// corner is taken as straight.
 const COLLINEAR_CROSS: f64 = 0.01;
 /// The search object's +0xC8 (the search object at world+4), set once by its constructor (0x00A4E3E2) from the float at
-/// 0x00B59318: collapse's re-spacing and the corner pass's collinear reach (DAOLib's dev/PATHFINDING.md, "Why a committed
-/// path is sparse", b26d38b). Not the mover's size, which is the straight walk's wide test alone (+0xC4, 0x00A4BC2D).
+/// 0x00B59318: collapse's re-spacing and the corner pass's collinear reach (DAOLib's dev/PATHFINDING.md, "Why a
+/// committed path is sparse", b26d38b). Not the mover's size, which is the straight walk's wide test alone (+0xC4,
+/// 0x00A4BC2D).
 const SMOOTH_SIZE: f32 = 2.0;
 
 /// The most points the corner pass's W.3C may lead the follower's next waypoint W.44 before the pass is taken as
@@ -58,7 +60,8 @@ const WINDOW_LEAD: i64 = 2;
 /// leg; otherwise the square root of the sum of the squares.
 pub fn distance_2d(a: Vec3, b: Vec3) -> f32 {
     let (dx, dy) = ((a.x - b.x).abs(), (a.y - b.y).abs());
-    // `lo - tol <= hi <= lo + tol`, false for a NaN as the exe's unordered compares fall through (0x00A4BF82-0x00A4BFE9).
+    // `lo - tol <= hi <= lo + tol`, false for a NaN as the exe's unordered compares fall through
+    // (0x00A4BF82-0x00A4BFE9).
     let near = |lo: f32, hi: f32| {
         let (lo, hi) = (f64::from(lo), f64::from(hi));
         hi <= lo + crate::math::TOLERANCE && lo - crate::math::TOLERANCE <= hi
@@ -130,8 +133,8 @@ impl Smoother {
     }
 
     fn walks(&self, grid: &WalkGrid, a: Vec3, b: Vec3) -> bool {
-        // `Collapse` (0x00A4C2A0) passes the points with their heights, flags 0, 0, inside a search slice, whose mover size
-        // `Pathfinding::World::StepPath` (0x00A467A0) set to the path's radius, the stamp radius.
+        // `Collapse` (0x00A4C2A0) passes the points with their heights, flags 0, 0, inside a search slice, whose mover
+        // size `Pathfinding::World::StepPath` (0x00A467A0) set to the path's radius, the stamp radius.
         grid.straight_walk(a, b, self.mover.stamp_radius(), self.mover.class, false, false)
     }
 
@@ -179,8 +182,8 @@ impl Smoother {
                 run += distance_2d(self.waypoint(i - 1), self.waypoint(i));
                 let o = f64::from(octile(self.waypoint(lo), self.waypoint(i)));
                 // The run's bounds kept on the x87 stack (0x00A4C821 to 0x00A4C840). Over the upper bound breaks only
-                // when ordered (`TEST AH, 0x41; JZ`); under the lower one breaks when unordered too (`TEST AH, 0x1; JNZ`),
-                // so a NaN breaks.
+                // when ordered (`TEST AH, 0x41; JZ`); under the lower one breaks when unordered too (`TEST AH, 0x1;
+                // JNZ`), so a NaN breaks.
                 let length = f64::from(run);
                 let (over, under) = (length + f64::from(TOLERANCE), length - f64::from(TOLERANCE));
                 if o > over || o < under || o.is_nan() || under.is_nan() {
@@ -197,21 +200,21 @@ impl Smoother {
 
     /// `Pathfinding::Pathfinder::Collapse` (0x00A4C2A0) over `lo..=hi`: the net points removed (negative if re-spacing
     /// added more). A range of fewer than two steps is left alone. Where the straight walk between the ends passes, the
-    /// points between them go, and ends more than twice [`SMOOTH_SIZE`] apart in x and y get
-    /// `k = trunc(Distance2D / SMOOTH_SIZE)` points put back between them, each inserted next to `p0`. The exe reads the
-    /// far end through a pointer into the vector (`GetWaypoint(first + 1)` held in EDI at 0x00A4C3A6, `fld [edi]`,
-    /// `[edi+4]`, `[edi+8]` reloaded each pass at 0x00A4C3DD, 0x00A4C40A, 0x00A4C41C, the back-jump at 0x00A4C442 to
-    /// 0x00A4C3D6), and each insert at `first + 1` shifts the vector under it: from the second pass on that slot holds
-    /// the point just inserted. So the points are `q_j = q_(j-1) - (q_(j-1) - p0) * j / (k + 1)` from `q_0 = p1`,
-    /// bunched toward `p0`, not evenly spaced: a 10 m run gets points 0.15, 0.93, 2.78, 5.56 and 8.33 m from `p0`. Where
-    /// the exe's insert reallocates (more put back than erased, past the vector's capacity) both pointers dangle, which is
-    /// the exe's undefined behaviour; Paragon, which does not model the capacity, keeps the in-place rule throughout.
-    /// Where the walk does not pass, the range is split at `hi - n / 2` and each half collapsed, the second shifted by
-    /// what the first removed.
+    /// points between them go, and ends more than twice [`SMOOTH_SIZE`] apart in x and y get `k = trunc(Distance2D /
+    /// SMOOTH_SIZE)` points put back between them, each inserted next to `p0`. The exe reads the far end through a
+    /// pointer into the vector (`GetWaypoint(first + 1)` held in EDI at 0x00A4C3A6, `fld [edi]`, `[edi+4]`, `[edi+8]`
+    /// reloaded each pass at 0x00A4C3DD, 0x00A4C40A, 0x00A4C41C, the back-jump at 0x00A4C442 to 0x00A4C3D6), and each
+    /// insert at `first + 1` shifts the vector under it: from the second pass on that slot holds the point just
+    /// inserted. So the points are `q_j = q_(j-1) - (q_(j-1) - p0) * j / (k + 1)` from `q_0 = p1`, bunched toward `p0`,
+    /// not evenly spaced: a 10 m run gets points 0.15, 0.93, 2.78, 5.56 and 8.33 m from `p0`. Where the exe's insert
+    /// reallocates (more put back than erased, past the vector's capacity) both pointers dangle, which is the exe's
+    /// undefined behaviour; Paragon, which does not model the capacity, keeps the in-place rule throughout. Where the
+    /// walk does not pass, the range is split at `hi - n / 2` and each half collapsed, the second shifted by what the
+    /// first removed.
     ///
-    /// The exe has no guard on a range outside the vector (Path::GetWaypoint 0x00A47620 hands it the zero vector there);
-    /// its callers (Smooth 0x00A4C790, CollapseTail 0x00A4C5E0) pass indices of points, so that case is not ported and
-    /// such a range is left alone here.
+    /// The exe has no guard on a range outside the vector (Path::GetWaypoint 0x00A47620 hands it the zero vector
+    /// there); its callers (Smooth 0x00A4C790, CollapseTail 0x00A4C5E0) pass indices of points, so that case is not
+    /// ported and such a range is left alone here.
     pub fn collapse(&mut self, grid: &WalkGrid, lo: i64, hi: i64) -> i64 {
         let n = hi - lo;
         if n < 2 || hi >= self.len() || lo < 0 {
@@ -248,11 +251,11 @@ impl Smoother {
 
     /// `Pathfinding::Pathfinder::CutCorner` (0x00A4C930) on `prev`, `cur`, `next` with tolerance `tol`: the points it
     /// added and whether it changed anything. A duplicate or a spike at `cur` goes; a straight corner goes unless its
-    /// outer points are over [`SMOOTH_SIZE`] apart. Otherwise each edge over twice `tol` is cut at its midpoint, and where
-    /// the straight walk between the cut's ends passes, they take `cur`'s place (or `cur` goes, with neither cut). A
-    /// blocked cut of a corner that is not obtuse (`Pathfinding::IsObtuseTurn` 0x00A4BB00) whose edges are both at least
-    /// [`SETBACK_MIN`] long sets `cur` [`SETBACK`] in from its ends on each edge: the exe writes the point on the next
-    /// side over `cur` and inserts the one on the previous side before it (0x00A4CD5C, 0x00A4CD69).
+    /// outer points are over [`SMOOTH_SIZE`] apart. Otherwise each edge over twice `tol` is cut at its midpoint, and
+    /// where the straight walk between the cut's ends passes, they take `cur`'s place (or `cur` goes, with neither
+    /// cut). A blocked cut of a corner that is not obtuse (`Pathfinding::IsObtuseTurn` 0x00A4BB00) whose edges are both
+    /// at least [`SETBACK_MIN`] long sets `cur` [`SETBACK`] in from its ends on each edge: the exe writes the point on
+    /// the next side over `cur` and inserts the one on the previous side before it (0x00A4CD5C, 0x00A4CD69).
     ///
     /// Left as they are: the exe writes its two results only once the indices are in range (0x00A4C9A4), where this
     /// returns `(0, false)`, and its one caller (`CutCornersInWindow` 0x00A4D030) passes indices of points; and a
@@ -273,8 +276,8 @@ impl Smoother {
             return (0, true);
         }
         // `(b.y - a.y) * (c.x - b.x) - (c.y - b.y) * (b.x - a.x)` on the x87 stack, stored as a float and its absolute
-        // value compared with a double (0x00A4CA68 to 0x00A4CAC2). Only an ordered "under" is straight: `TEST AH, 0x5; JP`
-        // takes the unordered compare to the turn's code with the greater and the equal.
+        // value compared with a double (0x00A4CA68 to 0x00A4CAC2). Only an ordered "under" is straight: `TEST AH, 0x5;
+        // JP` takes the unordered compare to the turn's code with the greater and the equal.
         let w = |v: f32| f64::from(v);
         let cross = ((w(b.y) - w(a.y)) * (w(c.x) - w(b.x)) - (w(c.y) - w(b.y)) * (w(b.x) - w(a.x))) as f32;
         if f64::from(cross.abs()) < COLLINEAR_CROSS {
@@ -320,9 +323,9 @@ impl Smoother {
         if is_obtuse_turn(a2, b, c2) {
             return (0, false);
         }
-        // The fraction `(d - 0.5) / d` of an edge at least SETBACK_MIN long (so never 0), on the x87 stack and stored as a
-        // float (0x00A4CC9F to 0x00A4CCAD); only an edge under it ends the pass (`TEST AH, 0x5; JNP` at 0x00A4CC8E and
-        // 0x00A4CD05 leaves on the ordered "under" alone).
+        // The fraction `(d - 0.5) / d` of an edge at least SETBACK_MIN long (so never 0), on the x87 stack and stored
+        // as a float (0x00A4CC9F to 0x00A4CCAD); only an edge under it ends the pass (`TEST AH, 0x5; JNP` at 0x00A4CC8E
+        // and 0x00A4CD05 leaves on the ordered "under" alone).
         let fraction = |d: f32| {
             let d = w(d);
             ((d - SETBACK) / d) as f32
@@ -387,27 +390,28 @@ impl Smoother {
         self.base = 0;
     }
 
-    /// `IsSmoothingDone` (0x00A4C4A0) of a done path: the far-goal byte `far` set, or the window's start W.30 and the corner
-    /// pass's W.3C both at the last point. The corner pass moves W.3C on only within 5 points of the follower (0x00A4BA70),
-    /// so a walker's path is settled once it has walked near its end.
+    /// `IsSmoothingDone` (0x00A4C4A0) of a done path: the far-goal byte `far` set, or the window's start W.30 and the
+    /// corner pass's W.3C both at the last point. The corner pass moves W.3C on only within 5 points of the follower
+    /// (0x00A4BA70), so a walker's path is settled once it has walked near its end.
     pub fn is_smoothing_done(&self, far: bool) -> bool {
         !self.enabled || far || (self.tail >= self.len() - 1 && self.settled >= self.len() - 1)
     }
 
-    /// The end of a search with no walker following it (a path made whole, `WalkGrid::search_route_from`): W.44 stays 0,
-    /// so the corner pass cannot get past 0x00A4BA70's `W.3C - W.44 > 5`, and the path is taken as finished when the window
-    /// is at the end and the corner pass is settled by that test. The engine has no such search (every RequestPath has its
-    /// walker): this end is Paragon's, for a path no creature walks, measured against the running game's walks (West
-    /// Brecilian at 2%: 205 of 480 against 364 when the base was moved on as the corner pass settled).
+    /// The end of a search with no walker following it (a path made whole, `WalkGrid::search_route_from`): W.44 stays
+    /// 0, so the corner pass cannot get past 0x00A4BA70's `W.3C - W.44 > 5`, and the path is taken as finished when the
+    /// window is at the end and the corner pass is settled by that test. The engine has no such search (every
+    /// RequestPath has its walker): this end is Paragon's, for a path no creature walks, measured against the running
+    /// game's walks (West Brecilian at 2%: 205 of 480 against 364 when the base was moved on as the corner pass
+    /// settled).
     pub fn is_settled_unfollowed(&self) -> bool {
         !self.enabled || (self.tail >= self.len() - 1 && (self.settled >= self.len() - 1 || self.corner_settled()))
     }
 
     /// The driver's choice (0x00A4E1B0) on a slice: true where it runs a leg, false where it ran a pass instead.
-    /// `slice` is the call counter (P+0x24), `done` that the last leg has been made, `far` the far-goal byte (P+0x8C), which
-    /// skips the window (0x00A4E303) and the corner and tail passes (0x00A4E332). A done path never runs a leg: with no
-    /// pass to make it answers false, the driver's 3 (0x00A4E375 to 0x00A4E390). A smoother not enabled is Paragon's own
-    /// (a search asked for unsmoothed): a leg each call until the path is done.
+    /// `slice` is the call counter (P+0x24), `done` that the last leg has been made, `far` the far-goal byte (P+0x8C),
+    /// which skips the window (0x00A4E303) and the corner and tail passes (0x00A4E332). A done path never runs a leg:
+    /// with no pass to make it answers false, the driver's 3 (0x00A4E375 to 0x00A4E390). A smoother not enabled is
+    /// Paragon's own (a search asked for unsmoothed): a leg each call until the path is done.
     pub fn step(&mut self, grid: &WalkGrid, slice: usize, done: bool, far: bool) -> bool {
         if !self.enabled {
             return !done;
@@ -417,8 +421,8 @@ impl Smoother {
             return true;
         }
         if !far && !self.can_corner_pass() {
-            // `CanCornerPass` (0x00A4C580) answers false (the tail is under 3 past the follower's waypoint and not at the last
-            // point): SlideWindow (0x00A4CE40).
+            // `CanCornerPass` (0x00A4C580) answers false (the tail is under 3 past the follower's waypoint and not at
+            // the last point): SlideWindow (0x00A4CE40).
             let hi = (self.tail + 10).min(n - 1);
             let r = self.smooth(grid, self.tail, hi);
             self.tail = hi - r;
@@ -448,9 +452,9 @@ impl Smoother {
         !done
     }
 
-    /// `Pathfinding::Pathfinder::CanCornerPass` (0x00A4C580): the window's start W.30 is more than [`WINDOW_LEAD`] points
-    /// past the follower's next waypoint W.44, or at or past the path's last point (the waypoint count, the vector at
-    /// the path's +0x70 over 12-byte points, less 1: -1 for an empty path, 0x00A4C596 to 0x00A4C5C0).
+    /// `Pathfinding::Pathfinder::CanCornerPass` (0x00A4C580): the window's start W.30 is more than [`WINDOW_LEAD`]
+    /// points past the follower's next waypoint W.44, or at or past the path's last point (the waypoint count, the
+    /// vector at the path's +0x70 over 12-byte points, less 1: -1 for an empty path, 0x00A4C596 to 0x00A4C5C0).
     fn can_corner_pass(&self) -> bool {
         self.tail - self.base > WINDOW_LEAD || self.tail >= self.len() - 1
     }
@@ -471,12 +475,12 @@ impl Smoother {
             .unwrap_or(Vec3::ZERO)
     }
 
-    /// Pathfinder::TailCollapsible (0x00A4CEE0; its tail length is `ComputeTailLength`, 0x00A4C8A0: the x/y distances from the
-    /// tail on): whether the tail is no longer one octile chain (or is done and must be collapsed). It has no guard for an
-    /// empty vector or a tail past the end: a missing waypoint is the zero vector, and with none the length is 0 and
-    /// the run's end -1 (0x00A4CF1F, 0x00A4CF68). The length the exe keeps at +0x38 (AppendCellPath 0x00A4C630 adds to it
-    /// as it appends, SlideWindow 0x00A4CE40 sets it to -1.0) is read only here, just after ComputeTailLength has
-    /// written it afresh, so it is not kept.
+    /// Pathfinder::TailCollapsible (0x00A4CEE0; its tail length is `ComputeTailLength`, 0x00A4C8A0: the x/y distances
+    /// from the tail on): whether the tail is no longer one octile chain (or is done and must be collapsed). It has no
+    /// guard for an empty vector or a tail past the end: a missing waypoint is the zero vector, and with none the
+    /// length is 0 and the run's end -1 (0x00A4CF1F, 0x00A4CF68). The length the exe keeps at +0x38 (AppendCellPath
+    /// 0x00A4C630 adds to it as it appends, SlideWindow 0x00A4CE40 sets it to -1.0) is read only here, just after
+    /// ComputeTailLength has written it afresh, so it is not kept.
     fn tail_collapsible(&mut self, done: bool) -> bool {
         let n = self.len();
         if done && self.tail < n - 1 {
@@ -632,9 +636,9 @@ mod tests {
         (0..count).map(|i| Vec3::new(1.0 + 0.25 * i as f32, 1.0, 0.0)).collect()
     }
 
-    /// A smoother whose driver step reaches CollapseTail (0x00A4C5E0): the follower at 0, the window's start `tail` more
-    /// than WINDOW_LEAD past it (CanCornerPass 0x00A4C580 answers true) and W.3C `settled` with the corner pass settled
-    /// (0x00A4BA70).
+    /// A smoother whose driver step reaches CollapseTail (0x00A4C5E0): the follower at 0, the window's start `tail`
+    /// more than WINDOW_LEAD past it (CanCornerPass 0x00A4C580 answers true) and W.3C `settled` with the corner pass
+    /// settled (0x00A4BA70).
     fn at_tail(points: Vec<Vec3>, tail: i64, run_end: i64, settled: i64) -> Smoother {
         let mut s = small_mover();
         s.points = points;
@@ -747,8 +751,8 @@ mod tests {
     }
 
     /// The pathfinder shall take two points as farther apart than a radius only when their x-y distance squared is
-    /// strictly over the radius squared. [internal; IsFartherThan2D 0x00A4C020: FMUL ST0 at 0x00A4C076, TEST AH, 0x5 / JP
-    /// at 0x00A4C07C]
+    /// strictly over the radius squared. [internal; IsFartherThan2D 0x00A4C020: FMUL ST0 at 0x00A4C076, TEST AH, 0x5 /
+    /// JP at 0x00A4C07C]
     #[test]
     fn points_are_farther_than_a_radius_only_strictly_past_it_in_x_and_y() {
         struct Case {
@@ -779,7 +783,8 @@ mod tests {
     }
 
     /// The pathfinder shall take a turn at b as obtuse only when the squares of a-b and b-c in x and y are together
-    /// strictly under the square of a-c, either way round. [internal; IsObtuseTurn 0x00A4BB00: TEST AH, 0x41 at 0x00A4BB6E]
+    /// strictly under the square of a-c, either way round. [internal; IsObtuseTurn 0x00A4BB00: TEST AH, 0x41 at
+    /// 0x00A4BB6E]
     #[test]
     fn a_turn_is_obtuse_only_when_its_sides_squares_are_under_its_bases() {
         struct Case {
@@ -812,7 +817,8 @@ mod tests {
 
     /// When the tail is tested, the pathfinder shall immediately take a done path short of its end, or a tail whose x-y
     /// length from W.30 is not within 0.25 of its octile distance, as collapsible, else set W.34 to the last point.
-    /// [internal; TailCollapsible 0x00A4CEE0: 0x00A4CEE5-0x00A4CF68, 0x00A4CFA7-0x00A4D00F; ComputeTailLength 0x00A4C8A0]
+    /// [internal; TailCollapsible 0x00A4CEE0: 0x00A4CEE5-0x00A4CF68, 0x00A4CFA7-0x00A4D00F; ComputeTailLength
+    /// 0x00A4C8A0]
     #[test]
     fn a_tail_is_collapsible_when_done_short_of_its_end_or_no_longer_one_octile_chain() {
         struct Case {
@@ -886,8 +892,8 @@ mod tests {
     }
 
     /// When the driver is called, the pathfinder shall go on to its passes only for a done path or one with two points
-    /// or more past W.44, the difference signed, else run a leg. [internal; NeedsSmoothing 0x00A4C520: 0x00A4C525-0x00A4C56C;
-    /// Step 0x00A4E1B0]
+    /// or more past W.44, the difference signed, else run a leg. [internal; NeedsSmoothing 0x00A4C520:
+    /// 0x00A4C525-0x00A4C56C; Step 0x00A4E1B0]
     #[test]
     fn the_driver_smooths_a_done_path_or_two_points_past_the_follower() {
         struct Case {
@@ -912,8 +918,8 @@ mod tests {
         ];
         let g = open(30);
         for case in cases {
-            // The window's start W.30 at 0, not past the follower by WINDOW_LEAD nor at the last point: the passes slide
-            // the window and answer false.
+            // The window's start W.30 at 0, not past the follower by WINDOW_LEAD nor at the last point: the passes
+            // slide the window and answer false.
             let mut s = small_mover();
             s.points = (0..case.points).map(|i| Vec3::new(2.0 + i as f32, 2.0, 0.0)).collect();
             s.follow(case.follower);
@@ -961,9 +967,9 @@ mod tests {
         );
     }
 
-    /// When the driver chooses its pass, the pathfinder shall take the corner pass only where W.30 is more than 2 points
-    /// past W.44 or at or past the last point (-1 for an empty path). [internal; CanCornerPass 0x00A4C580: 0x00A4C58D,
-    /// 0x00A4C596-0x00A4C5C0]
+    /// When the driver chooses its pass, the pathfinder shall take the corner pass only where W.30 is more than 2
+    /// points past W.44 or at or past the last point (-1 for an empty path). [internal; CanCornerPass 0x00A4C580:
+    /// 0x00A4C58D, 0x00A4C596-0x00A4C5C0]
     #[test]
     fn the_corner_pass_is_taken_with_the_window_two_past_the_follower_or_at_the_end() {
         struct Case {
@@ -1088,11 +1094,11 @@ mod tests {
         assert_eq!(s.points.len(), 2);
     }
 
-    /// When a clear range's ends are more than twice 2 m apart in x and y, the pathfinder shall immediately put back
-    /// k = trunc(Distance2D / 2) points between them, each next to p0 and each `w1 - (w1 - p0) * j / (k + 1)` as a float
+    /// When a clear range's ends are more than twice 2 m apart in x and y, the pathfinder shall immediately put back k
+    /// = trunc(Distance2D / 2) points between them, each next to p0 and each `w1 - (w1 - p0) * j / (k + 1)` as a float
     /// with `w1` the point next to p0 before it (p1 for the first), so they bunch toward p0: on a 10 m run 0.15, 0.93,
-    /// 2.78, 5.56 and 8.33 m from it, in x, y and z alike. (This test stated even spacing, Paragon's old reading, before
-    /// the pointer the exe reads the far end through was seen to follow the inserts.) [Collapse 0x00A4C2A0:
+    /// 2.78, 5.56 and 8.33 m from it, in x, y and z alike. (This test stated even spacing, Paragon's old reading,
+    /// before the pointer the exe reads the far end through was seen to follow the inserts.) [Collapse 0x00A4C2A0:
     /// 0x00A4C384-0x00A4C453, w1 = GetWaypoint(first + 1) in EDI at 0x00A4C3A6 and reloaded at 0x00A4C3DD, 0x00A4C40A,
     /// 0x00A4C41C each pass; the smooth size 0x00B59318]
     #[test]
@@ -1243,9 +1249,10 @@ mod tests {
         assert!(f64::from(octile(a, c)) > f64::from(run) + 0.25);
     }
 
-    /// When a corner is passed, the pathfinder shall immediately drop a duplicate, a spike or a straight corner within 2 m,
-    /// and cut each edge over 3 m at its midpoint (in height too) where the cut walks straight, else drop the corner.
-    /// [CutCorner 0x00A4C930: 0x00A4C965-0x00A4C998, 0x00A4CA1D-0x00A4CAE2, 0x00A4CB20-0x00A4CBCB, 0x00A4CD80-0x00A4CDF4]
+    /// When a corner is passed, the pathfinder shall immediately drop a duplicate, a spike or a straight corner within
+    /// 2 m, and cut each edge over 3 m at its midpoint (in height too) where the cut walks straight, else drop the
+    /// corner. [CutCorner 0x00A4C930: 0x00A4C965-0x00A4C998, 0x00A4CA1D-0x00A4CAE2, 0x00A4CB20-0x00A4CBCB,
+    /// 0x00A4CD80-0x00A4CDF4]
     #[test]
     fn a_corner_is_dropped_when_straight_or_cut_to_the_midpoints_of_its_long_edges() {
         struct Case {
@@ -1328,8 +1335,8 @@ mod tests {
     fn a_corner_whose_cut_is_blocked_is_rounded_by_setback_points_that_keep_the_corners_height() {
         /// Fixture: the corner's height, which both setback points keep (0x00A4CC4E, 0x00A4CCB1).
         const CORNER_HEIGHT: f32 = 0.75;
-        // The first 0.5 m short of the corner on the way from the previous midpoint (4, 1), the second on the way from the
-        // corner toward the next midpoint (7, 4), 0.5 m short of it (0x00A4CCB1).
+        // The first 0.5 m short of the corner on the way from the previous midpoint (4, 1), the second on the way from
+        // the corner toward the next midpoint (7, 4), 0.5 m short of it (0x00A4CCB1).
         /// Fixture: where the first setback point falls, by the rule above.
         const FIRST: Vec3 = Vec3::new(6.5, 1.0, 0.0);
         /// Fixture: where the second does.
@@ -1393,8 +1400,8 @@ mod tests {
         }
     }
 
-    /// When the corner pass has run, the pathfinder shall immediately count it in W.40 and, where nothing changed or W.40
-    /// is over 10, move W.3C on 5 (to W.30 at most, as shifted) and reset W.40. [internal; CornerPass 0x00A4D110:
+    /// When the corner pass has run, the pathfinder shall immediately count it in W.40 and, where nothing changed or
+    /// W.40 is over 10, move W.3C on 5 (to W.30 at most, as shifted) and reset W.40. [internal; CornerPass 0x00A4D110:
     /// 0x00A4D154, 0x00A4D181-0x00A4D1D0; CutCornersInWindow 0x00A4D030: 0x00A4D0E3]
     #[test]
     fn the_corner_pass_settles_five_on_when_nothing_changed_or_on_its_eleventh_iteration() {
@@ -1443,8 +1450,8 @@ mod tests {
         assert_eq!(s.tail, 10);
     }
 
-    /// When the corner pass changes the point count, the pathfinder shall immediately shift W.30 and W.34 by the change,
-    /// so they stay on their points. [internal; CornerPass 0x00A4D110: 0x00A4D181-0x00A4D1B0]
+    /// When the corner pass changes the point count, the pathfinder shall immediately shift W.30 and W.34 by the
+    /// change, so they stay on their points. [internal; CornerPass 0x00A4D110: 0x00A4D181-0x00A4D1B0]
     #[test]
     fn the_corner_pass_shifts_the_tail_and_the_run_end_by_the_points_removed() {
         let g = open(40);
@@ -1477,7 +1484,8 @@ mod tests {
     }
 
     /// When the driver slides the window, the pathfinder shall immediately smooth from W.30 through min(W.30 + 10, the
-    /// last point), the points after left as they were. [SmoothWindow 0x00A4CE40: 0x00A4CE6D-0x00A4CE93; Step 0x00A4E1B0]
+    /// last point), the points after left as they were. [SmoothWindow 0x00A4CE40: 0x00A4CE6D-0x00A4CE93; Step
+    /// 0x00A4E1B0]
     #[test]
     fn the_window_smooths_ten_points_past_the_tail_at_most() {
         let g = open(40);
@@ -1502,7 +1510,8 @@ mod tests {
     }
 
     /// When the window has slid, the pathfinder shall immediately set W.30 and W.34 to its end less what Smooth removed
-    /// and pull W.3C back to that W.30 only where it is past it. [internal; SmoothWindow 0x00A4CE40: 0x00A4CEA9-0x00A4CEC8]
+    /// and pull W.3C back to that W.30 only where it is past it. [internal; SmoothWindow 0x00A4CE40:
+    /// 0x00A4CEA9-0x00A4CEC8]
     #[test]
     fn a_slid_window_sets_its_marks_to_its_end_less_the_points_removed() {
         struct Case {
@@ -1536,8 +1545,8 @@ mod tests {
         }
     }
 
-    /// When the driver slides the window, the pathfinder shall make that call a pass whatever the slice, the path done or
-    /// not, and with nothing to smooth. [internal; SmoothWindow 0x00A4CE40: 0x00A4CEBE, 0x00A4CECD; Step 0x00A4E1B0]
+    /// When the driver slides the window, the pathfinder shall make that call a pass whatever the slice, the path done
+    /// or not, and with nothing to smooth. [internal; SmoothWindow 0x00A4CE40: 0x00A4CEBE, 0x00A4CECD; Step 0x00A4E1B0]
     #[test]
     fn a_window_slide_is_always_a_pass() {
         struct Case {
@@ -1569,8 +1578,8 @@ mod tests {
     }
 
     /// When the driver collapses the tail, the pathfinder shall immediately collapse W.30 through W.34 (the last point
-    /// for a done path), set W.34 back by the net count and W.30 to it. [CollapseTail 0x00A4C5E0: 0x00A4C5E5-0x00A4C604;
-    /// TailCollapsible 0x00A4CEE0]
+    /// for a done path), set W.34 back by the net count and W.30 to it. [CollapseTail 0x00A4C5E0:
+    /// 0x00A4C5E5-0x00A4C604; TailCollapsible 0x00A4CEE0]
     #[test]
     fn a_collapsed_tail_goes_down_to_its_ends_and_the_window_moves_to_its_end() {
         let g = open(40);
@@ -1582,7 +1591,8 @@ mod tests {
         assert_eq!(s.points, want);
         assert_eq!((s.tail, s.run_end), (9 - 5, 9 - 5));
         assert_eq!(s.points[s.run_end as usize], line[9]);
-        // A tail from (1.75, 1) to (12, 1): the ends more than twice SMOOTH_SIZE apart are re-spaced, the count negative.
+        // A tail from (1.75, 1) to (12, 1): the ends more than twice SMOOTH_SIZE apart are re-spaced, the count
+        // negative.
         let mut points = quarter_line(4);
         let end = Vec3::new(12.0, 1.0, 0.0);
         points.extend([Vec3::new(7.0, 1.2, 0.0), end]);
@@ -1597,8 +1607,8 @@ mod tests {
         assert_eq!(s.points[s.run_end as usize], end);
     }
 
-    /// When the tail has been collapsed, the pathfinder shall immediately pull W.3C back to the new W.30 only where it is
-    /// past it. [internal; CollapseTail 0x00A4C5E0: 0x00A4C602-0x00A4C615]
+    /// When the tail has been collapsed, the pathfinder shall immediately pull W.3C back to the new W.30 only where it
+    /// is past it. [internal; CollapseTail 0x00A4C5E0: 0x00A4C602-0x00A4C615]
     #[test]
     fn a_collapsed_tail_pulls_the_corner_mark_back_only_when_past_it() {
         struct Case {
@@ -1628,8 +1638,8 @@ mod tests {
         }
     }
 
-    /// When the driver collapses the tail, the pathfinder shall make that call a pass whatever the slice and with a range
-    /// under two steps that collapses nothing. [internal; CollapseTail 0x00A4C5E0: 0x00A4C60C, 0x00A4C618]
+    /// When the driver collapses the tail, the pathfinder shall make that call a pass whatever the slice and with a
+    /// range under two steps that collapses nothing. [internal; CollapseTail 0x00A4C5E0: 0x00A4C60C, 0x00A4C618]
     #[test]
     fn a_tail_collapse_is_always_a_pass() {
         let g = open(40);
@@ -1645,8 +1655,8 @@ mod tests {
         assert_eq!((s.tail, s.run_end), (5, 5));
     }
 
-    /// If an unfinished path's tail bends, then the pathfinder shall collapse it only through the run's end it was given,
-    /// the bend after it kept. [CollapseTail 0x00A4C5E0; TailCollapsible 0x00A4CEE0: 0x00A4CFBF, 0x00A4CFCA]
+    /// If an unfinished path's tail bends, then the pathfinder shall collapse it only through the run's end it was
+    /// given, the bend after it kept. [CollapseTail 0x00A4C5E0; TailCollapsible 0x00A4CEE0: 0x00A4CFBF, 0x00A4CFCA]
     #[test]
     fn an_unfinished_bending_tail_is_collapsed_through_its_run_end_alone() {
         let g = open(40);
@@ -1663,8 +1673,8 @@ mod tests {
         assert_eq!((s.tail, s.run_end, s.settled), (4, 4, 3));
     }
 
-    /// When a done path is driven with no walker following it, the pathfinder shall settle it to a line from its start to
-    /// its goal, the zigzag between them gone. [Step 0x00A4E1B0; leg 0x00A4C630, RunLeg 0x00A4D1F0]
+    /// When a done path is driven with no walker following it, the pathfinder shall settle it to a line from its start
+    /// to its goal, the zigzag between them gone. [Step 0x00A4E1B0; leg 0x00A4C630, RunLeg 0x00A4D1F0]
     #[test]
     fn the_driver_runs_a_leg_on_an_even_slice_and_settles_a_done_path_to_its_ends() {
         let g = open(40);
@@ -1721,9 +1731,9 @@ mod tests {
         assert!(length(&s.points) <= 4.0 + 1.0 + 1e-3);
     }
 
-    /// Whenever a done path's walker stands at its start, the pathfinder shall never answer the path's smoothing finished;
-    /// it finishes once the walker is at the end, the goal last. [Step 0x00A4E1B0: W.44 at its head; IsSmoothingDone
-    /// 0x00A4C4A0; ShouldCollapseTail 0x00A4BA70]
+    /// Whenever a done path's walker stands at its start, the pathfinder shall never answer the path's smoothing
+    /// finished; it finishes once the walker is at the end, the goal last. [Step 0x00A4E1B0: W.44 at its head;
+    /// IsSmoothingDone 0x00A4C4A0; ShouldCollapseTail 0x00A4BA70]
     #[test]
     fn a_done_path_settles_only_as_its_walker_walks_it() {
         let g = open(60);
@@ -1859,7 +1869,8 @@ mod tests {
     }
 
     /// If the far-goal byte is set, then the pathfinder shall make no corner or tail pass: an odd call runs a leg for a
-    /// path not done and answers 3 for a done one, the points untouched. [internal; Step 0x00A4E1B0: 0x00A4E332-0x00A4E390]
+    /// path not done and answers 3 for a done one, the points untouched. [internal; Step 0x00A4E1B0:
+    /// 0x00A4E332-0x00A4E390]
     #[test]
     fn the_far_goal_byte_skips_the_passes_and_a_done_path_answers_3() {
         let g = open(40);
@@ -1876,8 +1887,8 @@ mod tests {
         assert_eq!(s.points, on_line(&spaced(8)));
     }
 
-    /// If the corner pass is settled and the tail is not collapsible, then the pathfinder shall make no pass: a path not
-    /// done runs a leg and a done one answers 3, its points and window as they were. [internal; Step 0x00A4E1B0:
+    /// If the corner pass is settled and the tail is not collapsible, then the pathfinder shall make no pass: a path
+    /// not done runs a leg and a done one answers 3, its points and window as they were. [internal; Step 0x00A4E1B0:
     /// 0x00A4E360-0x00A4E390; ShouldCollapseTail 0x00A4BA70; TailCollapsible 0x00A4CEE0]
     #[test]
     fn with_no_pass_to_make_a_path_not_done_runs_a_leg_and_a_done_one_answers_3() {
@@ -1894,8 +1905,8 @@ mod tests {
         assert_eq!(s.iterations, 0, "no corner pass");
     }
 
-    /// Whenever a path is done and not settled, the pathfinder shall never run a leg, on even calls and odd, the far-goal
-    /// byte clear or set. [internal; Step 0x00A4E1B0: 0x00A4E1F0 onward with +1 set]
+    /// Whenever a path is done and not settled, the pathfinder shall never run a leg, on even calls and odd, the
+    /// far-goal byte clear or set. [internal; Step 0x00A4E1B0: 0x00A4E1F0 onward with +1 set]
     #[test]
     fn a_done_path_never_runs_a_leg() {
         let g = open(40);

@@ -1,8 +1,8 @@
 //! Whose camera work moves the rig this frame, and the one place the scene camera's transform and field of view are
 //! written: from the rig.
 //!
-//! The game has one rig, which the current game mode moves ([`GameCamera::rig`], `paragon_core::camera::CameraRig`). Here
-//! the modes' camera work is five systems, and which of them writes the rig this frame is resolved once
+//! The game has one rig, which the current game mode moves ([`GameCamera::rig`], `paragon_core::camera::CameraRig`).
+//! Here the modes' camera work is five systems, and which of them writes the rig this frame is resolved once
 //! ([`resolve_driver`], [`CameraDriver`]) from the screens and the scene, the first that holds:
 //! 1. `Creation`: character creation's screen is open (ui/stage.rs).
 //! 2. `Picker`: the party picker is up (ui/picker_stage.rs).
@@ -12,9 +12,9 @@
 //! 6. `Free`: Bevy's `FreeCamera`, the level viewer's, which the rig does not move.
 //!
 //! The driver stands for the game mode itself: the exe has one current mode and only its update touches the rig; these
-//! screens and scenes are not each a game mode here yet. [`apply_pose`] then gives the rig's place, orientation and field
-//! of view to the camera's `Transform` and `Projection`, before the transforms are propagated, turned by the rig's shake
-//! (`CClientExoApp::FrameUpdate` 0x005D7560). Nothing else writes the camera while a driver other than
+//! screens and scenes are not each a game mode here yet. [`apply_pose`] then gives the rig's place, orientation and
+//! field of view to the camera's `Transform` and `Projection`, before the transforms are propagated, turned by the
+//! rig's shake (`CClientExoApp::FrameUpdate` 0x005D7560). Nothing else writes the camera while a driver other than
 //! [`CameraDriver::Free`] holds it.
 //!
 //! A conversation saves the rig's pose as it begins and puts it back as it ends (`GameModeDialog::Enter` 0x0068FE40,
@@ -61,9 +61,9 @@ pub struct Pose {
 type RigPose = ([f32; 4], paragon_core::math::Quat, f32);
 
 /// A pose kept for a conversation: saved as the dialogue mode begins (`GameModeDialog::BeginConversation` 0x006913E0
-/// copies the rig's position +0x70, orientation +0x90 and field of view +0xA0 to the mode's +0x180, +0x190 and +0x1A0, at the
-/// conversation's first line, `BeginOnce` 0x007EED30) and handed back when the conversation is gone (`Leave` 0x006910D0,
-/// inside its +0x2BE test, which `BeginConversation` sets).
+/// copies the rig's position +0x70, orientation +0x90 and field of view +0xA0 to the mode's +0x180, +0x190 and +0x1A0,
+/// at the conversation's first line, `BeginOnce` 0x007EED30) and handed back when the conversation is gone (`Leave`
+/// 0x006910D0, inside its +0x2BE test, which `BeginConversation` sets).
 pub struct KeptPose<P>(Option<P>);
 
 impl<P> Default for KeptPose<P> {
@@ -73,8 +73,8 @@ impl<P> Default for KeptPose<P> {
 }
 
 impl<P> KeptPose<P> {
-    /// One frame: `begun` is the conversation's dialogue mode begun, `playing` the conversation still there, `camera` the
-    /// pose as it is now (the last frame's, before this frame's camera work). The answer is the pose to put back.
+    /// One frame: `begun` is the conversation's dialogue mode begun, `playing` the conversation still there, `camera`
+    /// the pose as it is now (the last frame's, before this frame's camera work). The answer is the pose to put back.
     pub fn step(&mut self, begun: bool, playing: bool, camera: Option<P>) -> Option<P> {
         if playing {
             if begun && self.0.is_none() {
@@ -141,8 +141,8 @@ pub(super) fn resolve_driver(
     }
 }
 
-/// Gives the rig's pose to the scene's camera, where a mode wrote one this frame. A driver that took the camera from the
-/// free one gives it back as the free one returns.
+/// Gives the rig's pose to the scene's camera, where a mode wrote one this frame. A driver that took the camera from
+/// the free one gives it back as the free one returns.
 pub(super) fn apply_pose(
     driver: Res<CameraDriver>,
     mut game: ResMut<GameCamera>,
@@ -204,7 +204,8 @@ mod tests {
     use super::*;
     use crate::vector::ToCore;
 
-    /// The driver, the game's camera and a scene camera at (1, 2, 3) with a field of view of 1 radian, with `apply_pose`.
+    /// The driver, the game's camera and a scene camera at (1, 2, 3) with a field of view of 1 radian, with
+    /// `apply_pose`.
     fn app() -> App {
         let mut app = App::new();
         app.init_resource::<CameraDriver>()
@@ -257,8 +258,8 @@ mod tests {
         assert_eq!(camera(&mut app).1, 1.0);
     }
 
-    /// The pose saved as the mode begins comes back once, as the conversation is gone (Leave 0x006910D0 with +0x2BE set by
-    /// BeginConversation 0x006913E0), not while it plays and not for one that never began (a bark).
+    /// The pose saved as the mode begins comes back once, as the conversation is gone (Leave 0x006910D0 with +0x2BE set
+    /// by BeginConversation 0x006913E0), not while it plays and not for one that never began (a bark).
     #[test]
     fn a_conversations_camera_is_put_back_when_it_ends() {
         let mut kept = KeptPose::default();
@@ -294,8 +295,8 @@ mod tests {
         assert_eq!(camera(&mut app), shown);
     }
 
-    /// The scene camera as the rig at (4, -4, 4) looking at the origin leaves it, the driver the explore controller, with the
-    /// shake given.
+    /// The scene camera as the rig at (4, -4, 4) looking at the origin leaves it, the driver the explore controller,
+    /// with the shake given.
     fn shaken(shake: paragon_core::camera::CameraShake) -> Transform {
         let mut app = app();
         *app.world_mut().resource_mut::<CameraDriver>() = CameraDriver::Explore;
@@ -305,8 +306,8 @@ mod tests {
         camera(&mut app).0
     }
 
-    /// `FrameUpdate` (0x005D7560) turns the rig's orientation by the shake's offset, 50 degrees a unit (0x00B00610), about the
-    /// camera's up for x and its right for y: a running shake moves the view, none leaves it.
+    /// `FrameUpdate` (0x005D7560) turns the rig's orientation by the shake's offset, 50 degrees a unit (0x00B00610),
+    /// about the camera's up for x and its right for y: a running shake moves the view, none leaves it.
     #[test]
     fn a_shake_turns_the_view_by_its_offset_about_the_cameras_own_axes() {
         let base = shaken(Default::default());
@@ -327,13 +328,14 @@ mod tests {
         assert!(shown.forward().dot(*base.up()) > base.forward().dot(*base.up()));
     }
 
-    /// `FrameUpdate` (0x005D7642 to 0x005D7669): the offset's x is the yaw, 50 degrees a unit (0x00B00610), about the camera's
-    /// own up, the place untouched.
+    /// `FrameUpdate` (0x005D7642 to 0x005D7669): the offset's x is the yaw, 50 degrees a unit (0x00B00610), about the
+    /// camera's own up, the place untouched.
     #[test]
     fn a_shakes_x_offset_yaws_the_view_about_the_cameras_up() {
         let base = shaken(Default::default());
         let mut shake = paragon_core::camera::CameraShake::default();
-        // No y amplitude; the x offset is sin(frequency x progress) x amplitude x (1 - progress), nonzero from the second step.
+        // No y amplitude; the x offset is sin(frequency x progress) x amplitude x (1 - progress), nonzero from the
+        // second step.
         assert!(shake.start([1.0, 0.0], [0.2, 0.0], 1.0));
         shake.update(0.1);
         shake.update(0.1);
@@ -349,8 +351,8 @@ mod tests {
         assert!((axis - Vec3::Y).length() < 1e-3, "{axis:?}");
     }
 
-    /// `FrameUpdate` (0x005D76ED, 0x005D76EF to 0x005D770E): the scene camera gets the rig's place and its field of view, the
-    /// rig's degrees (+0xA0) as radians: the close view's 60 degrees is 60 x 0.01745328 on the camera.
+    /// `FrameUpdate` (0x005D76ED, 0x005D76EF to 0x005D770E): the scene camera gets the rig's place and its field of
+    /// view, the rig's degrees (+0xA0) as radians: the close view's 60 degrees is 60 x 0.01745328 on the camera.
     #[test]
     fn the_camera_takes_the_rigs_place_and_its_field_of_view_in_radians() {
         let mut app = app();
@@ -362,8 +364,8 @@ mod tests {
         assert!((fov - 60.0 * 0.01745328).abs() < 1e-5, "{fov}");
     }
 
-    /// `FrameUpdate` reads the rig (0x005D75C1 on) after `GameModeController::Update` (0x005D75BA) in the same call: what the
-    /// mode's camera work leaves on the rig is on the camera that frame, not the next.
+    /// `FrameUpdate` reads the rig (0x005D75C1 on) after `GameModeController::Update` (0x005D75BA) in the same call:
+    /// what the mode's camera work leaves on the rig is on the camera that frame, not the next.
     #[test]
     fn the_camera_shows_what_the_modes_update_left_the_same_frame() {
         let mut app = App::new();

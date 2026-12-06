@@ -1,20 +1,23 @@
-//! The area map and the world map (issue #19): the game's own `map`, `minimap` and `worldmap` movies over what the world holds.
+//! The area map and the world map (issue #19): the game's own `map`, `minimap` and `worldmap` movies over what the
+//! world holds.
 //!
-//! **The area map.** The movie loads the picture `Area.Minimap` names (`<layout>_mmap_ph`, else `<layout>_mmap`, a texture of the level's own archive; core's `area_load_minimap`)
-//! and places everything in the picture's own pixels: the engine converts each creature's place to them (DAOLib dev/GUI.md,
-//! "Minimap and world map": `SharedLibrary.SharedMap.BatchCreatureIDs`, `...BatchCreaturePositionsOrientations` (the first
-//! three the camera's, then three a creature), `...BatchCreatureFlags`, then the movie's update call), from the world rectangle
-//! the level's layout gives (`Area.MinimapLeft`, `Right`, `Top`, `Bottom`; core's `LevelLayout::minimap*`) and the part of the
+//! **The area map.** The movie loads the picture `Area.Minimap` names (`<layout>_mmap_ph`, else `<layout>_mmap`, a
+//! texture of the level's own archive; core's `area_load_minimap`) and places everything in the picture's own pixels:
+//! the engine converts each creature's place to them (DAOLib dev/GUI.md, "Minimap and world map":
+//! `SharedLibrary.SharedMap.BatchCreatureIDs`, `...BatchCreaturePositionsOrientations` (the first three the camera's,
+//! then three a creature), `...BatchCreatureFlags`, then the movie's update call), from the world rectangle the level's
+//! layout gives (`Area.MinimapLeft`, `Right`, `Top`, `Bottom`; core's `LevelLayout::minimap*`) and the part of the
 //! picture it fills (`Area.MinimapWidth`, `Height`: the layout's texture coordinates, 3137).
 //!
-//! The movie sets `blendMode = "alpha"` on the picture inside a clip that is no layer, which Ruffle dropped (the picture never
-//! showed); our Ruffle fork draws it normally there. The movie then blends the picture with `mapmask`, a picture the engine makes
-//! of what the party has explored (no file has it): fog.rs keeps that record and paints it, and it is registered under its name
-//! for atlas.rs to find. The same module's grid says which of the area's plot givers, plot destinations and map notes show
-//! (`MapNoteVisible`), and core's [`pins`] builds those three lists the movie observes.
+//! The movie sets `blendMode = "alpha"` on the picture inside a clip that is no layer, which Ruffle dropped (the
+//! picture never showed); our Ruffle fork draws it normally there. The movie then blends the picture with `mapmask`, a
+//! picture the engine makes of what the party has explored (no file has it): fog.rs keeps that record and paints it,
+//! and it is registered under its name for atlas.rs to find. The same module's grid says which of the area's plot
+//! givers, plot destinations and map notes show (`MapNoteVisible`), and core's [`pins`] builds those three lists the
+//! movie observes.
 //!
-//! **The world map.** The movie shows core's record (`world::worldmap`) as `panels::world_map::WorldMapView` gives it, its
-//! picture the row of worldmaps (table 171) names; its messages and the journey's leg each frame are core's too
+//! **The world map.** The movie shows core's record (`world::worldmap`) as `panels::world_map::WorldMapView` gives it,
+//! its picture the row of worldmaps (table 171) names; its messages and the journey's leg each frame are core's too
 //! (`panels::world_map`), this file only carrying them between the movie and the world.
 
 use crate::conversation::dialogue::talks::Talks;
@@ -39,8 +42,8 @@ use paragon_core::gui::panels::world_map::{TravelPoll, WorldMapView};
 use paragon_core::world::worldmap::maps::map_image_name;
 
 /// A level's map as the area's load sets it (core's `area_load_minimap`, `CCArea::Load` 0x0068B1B0): the level's
-/// `<layout>_mmi.gff` read, or the layout's bounds where it has none, and the picture's size read from the texture chosen
-/// (0 by 0 where the install has no such picture).
+/// `<layout>_mmi.gff` read, or the layout's bounds where it has none, and the picture's size read from the texture
+/// chosen (0 by 0 where the install has no such picture).
 fn area_map(install: &daolib_sys::Index, layout: &str, resref: &str) -> Option<AreaMap> {
     let mmi = install
         .read(&format!("{layout}_mmi.gff"))
@@ -124,10 +127,10 @@ pub struct Batch {
     map_was_up: bool,
 }
 
-/// What [`map_view`] read for the rules, which [`world_map_view`] writes: the area whose map a script revealed, the area's
-/// explored cells where they changed, the creatures' icons as a batch moved them, the world's random streams as the mask's
-/// stamps left them (each stamp reseeds and draws the CRT stream, core's `stamp_angle`), the pins' `MapNoteVisible` as the
-/// full map's show set them, and whether a map screen is up.
+/// What [`map_view`] read for the rules, which [`world_map_view`] writes: the area whose map a script revealed, the
+/// area's explored cells where they changed, the creatures' icons as a batch moved them, the world's random streams as
+/// the mask's stamps left them (each stamp reseeds and draws the CRT stream, core's `stamp_angle`), the pins'
+/// `MapNoteVisible` as the full map's show set them, and whether a map screen is up.
 #[derive(Default)]
 pub struct MapViewTold {
     revealed: Option<u32>,
@@ -139,8 +142,9 @@ pub struct MapViewTold {
     screens_up: bool,
 }
 
-/// The map views, made each frame while a map movie is up (and the area's map when the level changes). The rules are read
-/// here; what the frame changes of them is answered for [`world_map_view`], which writes it after, in the same order.
+/// The map views, made each frame while a map movie is up (and the area's map when the level changes). The rules are
+/// read here; what the frame changes of them is answered for [`world_map_view`], which writes it after, in the same
+/// order.
 pub fn map_view(
     tree: Res<SharedTree>,
     world: &World,
@@ -217,7 +221,8 @@ pub fn map_view(
         }
     }
     let mut fogged = fog.fogged;
-    // The mask, painted again while the full map is up and what it is made of has changed (the exe does it at each update).
+    // The mask, painted again while the full map is up and what it is made of has changed (the exe does it at each
+    // update).
     if map_up && fog.painted != Some((tag.clone(), fog.version)) {
         fog.painted = Some((tag.clone(), fog.version));
         if fog.brush.is_none() {
@@ -236,8 +241,8 @@ pub fn map_view(
                     }),
             );
         }
-        // The stamps draw the world's CRT stream (`StampBrush` 0x0072F040's `srand` and `rand`): a copy of the streams, which
-        // [`world_map_view`] gives back to the world in the same system's run, nothing drawing between.
+        // The stamps draw the world's CRT stream (`StampBrush` 0x0072F040's `srand` and `rand`): a copy of the streams,
+        // which [`world_map_view`] gives back to the world in the same system's run, nothing drawing between.
         let mut random = *world.random();
         let mask = match (&fog.grid, fog.brush.as_ref().and_then(Option::as_ref)) {
             (Some(grid), Some((alpha, w, h))) => Some(grid.mask(alpha, *w, *h, &mut random)),
@@ -313,7 +318,8 @@ pub fn map_view(
         })
         .unwrap_or(((hx, hy), 0.0));
     // `UpdateSharedMapCreatures` (0x00610D50) is called for the minimap each frame (`CCParty::UpdateHostileIndicators`
-    // 0x00633E10) and for the full map when it is shown (`GUIMap::OnShow` 0x0072F410, with -1 s), on the one accumulator.
+    // 0x00633E10) and for the full map when it is shown (`GUIMap::OnShow` 0x0072F410, with -1 s), on the one
+    // accumulator.
     let shown_now = map_up && !batch.map_was_up;
     batch.map_was_up = map_up;
     let scale = tree.lock().minimap_scale;
@@ -378,9 +384,9 @@ pub fn map_view(
     told
 }
 
-/// What [`map_view`] read of the rules kept in them, in the order it was made (the area's reveal taken, its explored cells,
-/// the icons), then, while a map screen is up, the world map: the pins of the map the party's area is on (else the wide
-/// open world), their states as kept.
+/// What [`map_view`] read of the rules kept in them, in the order it was made (the area's reveal taken, its explored
+/// cells, the icons), then, while a map screen is up, the world map: the pins of the map the party's area is on (else
+/// the wide open world), their states as kept.
 pub fn world_map_view(
     In(told): In<MapViewTold>,
     tree: Res<SharedTree>,
@@ -482,8 +488,8 @@ pub fn message(
 }
 
 /// The highlight key held on the map screen shows every label (`GameModeGUI::HandleMessage_ShowAllGuiLabelsMessage`
-/// 0x007182E0, core's `show_all_labels`): the GUI mode's handler, so only that mode answers the key's messages; the call
-/// is dropped where the map's movie is not loaded.
+/// 0x007182E0, core's `show_all_labels`): the GUI mode's handler, so only that mode answers the key's messages; the
+/// call is dropped where the map's movie is not loaded.
 pub fn label_keys(
     mut messages: MessageReader<crate::input::KeyMessage>,
     tree: Res<SharedTree>,
@@ -499,9 +505,9 @@ pub fn label_keys(
     }
 }
 
-/// A script's open of the world map (`OpenPrimaryWorldMap`, command 757) shows the screen, as `CloseWorldMap` (387) hides it.
-/// An open asked while the screen cannot come up (out of the game, another screen closing, a load's mode) waits until it can,
-/// rather than being taken as done (#158).
+/// A script's open of the world map (`OpenPrimaryWorldMap`, command 757) shows the screen, as `CloseWorldMap` (387)
+/// hides it. An open asked while the screen cannot come up (out of the game, another screen closing, a load's mode)
+/// waits until it can, rather than being taken as done (#158).
 pub fn script_open(
     tree: Res<SharedTree>,
     world_map: Res<paragon_core::world::worldmap::WorldMap>,
@@ -518,8 +524,8 @@ pub fn script_open(
             return;
         }
         *last = true;
-        // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler (0x0060B260)
-        // drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
+        // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler
+        // (0x0060B260) drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
         let status = world_map.gui_status();
         if !t.up(Screen::WorldMap)
             && t.handle_message_set_full_screen_gui_message(Screen::WorldMap.name(), status, controller.mode())

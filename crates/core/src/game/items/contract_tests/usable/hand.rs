@@ -1,5 +1,5 @@
-//! What a hand's weapon gives a script: its attack rating, base damage and armour penetration, which are cells of its base item,
-//! and the cells an item has for itself (`GetItemAttackRating`, `GetPiercingType`).
+//! What a hand's weapon gives a script: its attack rating, base damage and armour penetration, which are cells of its
+//! base item, and the cells an item has for itself (`GetItemAttackRating`, `GetPiercingType`).
 
 use super::*;
 use crate::game::items::BITM_BASE;
@@ -15,8 +15,8 @@ const OFF_CELL: i32 = 3;
 const LONGSWORD_BASE: i32 = 2;
 const SHIELD_BASE: i32 = 6;
 
-/// A stat a script asks of a hand's weapon: GetWeaponAttackRating (693), GetWeaponBaseDamage (699), GetWeaponArmorPenetration
-/// (703), each a column of bitm_base.
+/// A stat a script asks of a hand's weapon: GetWeaponAttackRating (693), GetWeaponBaseDamage (699),
+/// GetWeaponArmorPenetration (703), each a column of bitm_base.
 #[derive(Clone, Copy)]
 enum Stat {
     AttackRating,
@@ -69,8 +69,8 @@ impl Stat {
     }
 }
 
-/// A creature with the longsword in its main hand and the kite shield in its off hand, the swords' cells [`MAIN_CELL`] and
-/// the shield's [`OFF_CELL`] (the cells `main` and `off` where given): the creature and the sword.
+/// A creature with the longsword in its main hand and the kite shield in its off hand, the swords' cells [`MAIN_CELL`]
+/// and the shield's [`OFF_CELL`] (the cells `main` and `off` where given): the creature and the sword.
 fn armed(g: &mut Bench, stat: Stat, main: Option<i32>, off: Option<i32>) -> (u32, u32) {
     stat.set_cell(g, LONGSWORD_BASE, main);
     stat.set_cell(g, SHIELD_BASE, off);
@@ -93,8 +93,8 @@ const ASKED: [(&str, i32, i32); 5] = [
 /// hand's weapon's cell, for any other hand the off hand's. [`ScriptCommand:: GetWeaponCombatStat` 0x0066A3B0;
 /// `CCCreature::GetWeaponCombatRating` 0x006A8680 at 0x006A8698, 0x006A869D; `GetWeaponBaseDamage` 0x006A86F0 at
 /// 0x006A870A, 0x006A870F; `GetHandWeaponArmourPenetration` 0x006A87E0 at 0x006A87F8, 0x006A87FD; `GetHandItems`
-/// 0x006A2B4E]
-/// The armour penetration rows state the exe's reading of a bitm_base cell, which Paragon's own note doubts: open item U3.
+/// 0x006A2B4E] The armour penetration rows state the exe's reading of a bitm_base cell, which Paragon's own note
+/// doubts: open item U3.
 #[test]
 fn hand_1_is_the_main_hand_and_any_other_hand_the_off_hand() {
     for stat in STATS {
@@ -125,9 +125,10 @@ const EMPTY: [(&str, Put, i32, Option<i32>); 8] = [
     ("off hand alone, off", Put::OffHand, 0, Some(MAIN_CELL)),
 ];
 
-/// When a script asks a creature's weapon stat for a hand that holds no item, the item script commands shall immediately
-/// answer 0. [`CCCreature::GetHandItems` 0x006A2B40 at 0x006A2B4E, 0x006A2B65; `GetWeaponCombatRating` 0x006A8680 at
-/// 0x006A86B6; `GetWeaponBaseDamage` 0x006A86F0 at 0x006A8728; `GetHandWeaponArmourPenetration` 0x006A87E0 at 0x006A8816]
+/// When a script asks a creature's weapon stat for a hand that holds no item, the item script commands shall
+/// immediately answer 0. [`CCCreature::GetHandItems` 0x006A2B40 at 0x006A2B4E, 0x006A2B65; `GetWeaponCombatRating`
+/// 0x006A8680 at 0x006A86B6; `GetWeaponBaseDamage` 0x006A86F0 at 0x006A8728; `GetHandWeaponArmourPenetration`
+/// 0x006A87E0 at 0x006A8816]
 #[test]
 fn an_empty_hand_answers_0() {
     for stat in STATS {
@@ -267,7 +268,8 @@ const UNRATED_BASE: i32 = 311;
 /// The CombatRating of [`RATED_BASE`].
 const RATING: f32 = 3.5;
 
-/// A world whose bitm_base gives [`RATED_BASE`] the rating [`RATING`], and an item of it, and one of a row with no rating.
+/// A world whose bitm_base gives [`RATED_BASE`] the rating [`RATING`], and an item of it, and one of a row with no
+/// rating.
 fn rated_game() -> (Bench, u32, u32, u32) {
     let mut g = usable_game();
     add_template(&mut g, "rated", RATED_BASE);
@@ -280,8 +282,8 @@ fn rated_game() -> (Bench, u32, u32, u32) {
     (g, c, rated, unrated)
 }
 
-/// When GetItemAttackRating is run on an item, the item script commands shall immediately pop the item alone and push its
-/// base item's CombatRating, whatever its material or cost. [`ScriptCommand::GetItemAttackRating` 0x0065E230 at
+/// When GetItemAttackRating is run on an item, the item script commands shall immediately pop the item alone and push
+/// its base item's CombatRating, whatever its material or cost. [`ScriptCommand::GetItemAttackRating` 0x0065E230 at
 /// 0x0065E24B, 0x0065E28C]
 #[test]
 fn an_items_attack_rating_is_its_base_items_cell_alone() {
@@ -309,9 +311,9 @@ const RATINGS: [(&str, Named); 3] = [
     ("no object", Named::NoObject),
 ];
 
-/// When GetItemAttackRating is run on an object that is no item or an item whose base item row has no CombatRating cell,
-/// the item script commands shall immediately push 0.0. [`ScriptCommand::GetItemAttackRating` 0x0065E230 at 0x0065E233,
-/// 0x0065E270; `GetItemById` 0x005D5870]
+/// When GetItemAttackRating is run on an object that is no item or an item whose base item row has no CombatRating
+/// cell, the item script commands shall immediately push 0.0. [`ScriptCommand::GetItemAttackRating` 0x0065E230 at
+/// 0x0065E233, 0x0065E270; `GetItemById` 0x005D5870]
 #[test]
 fn an_attack_rating_without_a_cell_or_an_item_is_0() {
     for (case, named) in RATINGS {
@@ -333,8 +335,8 @@ const PIERCINGS: [(&str, &str, Option<i32>, i32); 3] = [
     ("no cell", "shield", None, 0),
 ];
 
-/// When an item's piercing type is asked, the item shall immediately answer its base item's PiercingType, 0 where the row
-/// has no cell. [`CCItem::GetPiercingType` 0x007532A0 at 0x007532AB, 0x007532C5]
+/// When an item's piercing type is asked, the item shall immediately answer its base item's PiercingType, 0 where the
+/// row has no cell. [`CCItem::GetPiercingType` 0x007532A0 at 0x007532AB, 0x007532C5]
 #[test]
 fn an_items_piercing_type_is_its_base_items_cell() {
     for (case, resref, cell, answer) in PIERCINGS {

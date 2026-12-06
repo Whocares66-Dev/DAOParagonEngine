@@ -1,6 +1,6 @@
-//! What the dialogue mode holds while it is on (`GameModeDialog`: who stands still, the module told of a speaker, the end
-//! inside its leave, the owner's effects resumed) and its box that walkers are kept out of (+0x2D0..+0x2E4, the kept
-//! walkers +0x2F0).
+//! What the dialogue mode holds while it is on (`GameModeDialog`: who stands still, the module told of a speaker, the
+//! end inside its leave, the owner's effects resumed) and its box that walkers are kept out of (+0x2D0..+0x2E4, the
+//! kept walkers +0x2F0).
 
 use super::*;
 use crate::conversation::cutscene::actor_list::stage_bounds;
@@ -21,9 +21,9 @@ fn played_through() -> Stage {
     s
 }
 
-/// In a dialogue, the dialogue mode shall hold its owner, the party's leader and its line's speaker from their own update
-/// until the mode is left. [IsParticipant 0x0068CC30; CCCreature::Update 0x006BE4B0: 0x006BE51C; PlayStartLine 0x007F2370;
-/// PlayLine 0x007F1EF0; Leave 0x006910D0]
+/// In a dialogue, the dialogue mode shall hold its owner, the party's leader and its line's speaker from their own
+/// update until the mode is left. [IsParticipant 0x0068CC30; CCCreature::Update 0x006BE4B0: 0x006BE51C; PlayStartLine
+/// 0x007F2370; PlayLine 0x007F1EF0; Leave 0x006910D0]
 #[test]
 fn a_dialogue_holds_its_owner_the_leader_and_the_speaker_until_it_is_left() {
     let mut s = Stage::new(line_reply_line());
@@ -83,9 +83,9 @@ fn the_module_hears_of_a_no_cut_lines_creature_speaker() {
     assert!(s.book.told.contains(&(module, ENTERS_DIALOGUE, s.owner)));
 }
 
-/// When a line with no cut is shown, the dialogue mode shall immediately release and erase the last cut's actors that are
-/// not its speaker or camera partner, so they stand still no more. [ShowLine 0x0068E250:
-/// 0x0068E3F1..0x0068E43F, 0x0068E614..0x0068E654; RemoveMarkedParticipants 0x007F12E0, ReleaseAllParticipants 0x007F0870]
+/// When a line with no cut is shown, the dialogue mode shall immediately release and erase the last cut's actors that
+/// are not its speaker or camera partner, so they stand still no more. [ShowLine 0x0068E250: 0x0068E3F1..0x0068E43F,
+/// 0x0068E614..0x0068E654; RemoveMarkedParticipants 0x007F12E0, ReleaseAllParticipants 0x007F0870]
 #[test]
 fn a_line_without_a_cut_lets_go_the_last_cuts_actors() {
     let mut s = Stage::new(line_reply_line());
@@ -123,8 +123,8 @@ fn the_end_action_runs_once_inside_the_modes_leave() {
 }
 
 /// When a dialogue is played, the journal shall immediately get one record, a line per shown line (its text strref) and
-/// one per reply with text (its text strref, marked the player's). [Journal 0x006F4A40, 0x006F25E0, 0x006F26B0; ShowLine
-/// 0x0068E250; TakeReply 0x0068D8F0]
+/// one per reply with text (its text strref, marked the player's). [Journal 0x006F4A40, 0x006F25E0, 0x006F26B0;
+/// ShowLine 0x0068E250; TakeReply 0x0068D8F0]
 #[test]
 fn the_journal_holds_a_record_of_the_lines_shown_and_the_replies_chosen() {
     let s = played_through();
@@ -165,9 +165,9 @@ fn ten_box() -> KeepOut {
     }
 }
 
-/// When a line is shown, the dialogue mode shall immediately box its speaker and camera partner a metre wider in x and y,
-/// or take a line cut's stage bounds where the stage gives them. [ShowLine 0x0068E250:
-/// 0x0068EA0A..0x0068EA77, GetStageBounds 0x007D2CA0 at 0x0068E5B9 into +0x2D0 and +0x2E0]
+/// When a line is shown, the dialogue mode shall immediately box its speaker and camera partner a metre wider in x and
+/// y, or take a line cut's stage bounds where the stage gives them. [ShowLine 0x0068E250: 0x0068EA0A..0x0068EA77,
+/// GetStageBounds 0x007D2CA0 at 0x0068E5B9 into +0x2D0 and +0x2E0]
 #[test]
 fn a_line_boxes_its_speaker_and_partner_or_its_cuts_stage() {
     let mut keep = KeepOut::default();
@@ -209,9 +209,9 @@ fn a_line_boxes_its_speaker_and_partner_or_its_cuts_stage() {
 }
 
 /// In the dialogue mode, if a walker outside the box would be two personal spaces ahead strictly inside it, then the
-/// dialogue mode shall immediately hold the walker (state 4, timer 0x7FFFFFFF) and keep it. [KeepWalkerOutOfConversation
-/// 0x007A3B90: 0x007A3BB0, 0x007A3BC3, 0x007A3BC9, 0x007A3BEF, 0x007A3C39, 0x007A3C49, 0x007A3C52..0x007A3C67;
-/// IsPointInBounds 0x0068CCF0: TEST AH,0x41]
+/// dialogue mode shall immediately hold the walker (state 4, timer 0x7FFFFFFF) and keep it.
+/// [KeepWalkerOutOfConversation 0x007A3B90: 0x007A3BB0, 0x007A3BC3, 0x007A3BC9, 0x007A3BEF, 0x007A3C39, 0x007A3C49,
+/// 0x007A3C52..0x007A3C67; IsPointInBounds 0x0068CCF0: TEST AH,0x41]
 #[test]
 fn a_walker_about_to_step_into_the_box_is_held() {
     // (case, the dialogue mode on, its movement state, where it stands, its direction, its personal space, held)
@@ -366,8 +366,8 @@ fn a_walker_about_to_step_into_the_box_is_held() {
     assert_eq!(KEPT_TIMER, 0x7FFF_FFFF);
 }
 
-/// When the dialogue mode is left, the dialogue mode shall immediately answer every walker any conversation has kept since
-/// the game began, once each, for its wait to end, and empty its box. [Leave 0x006910D0, the loop over +0x2F4;
+/// When the dialogue mode is left, the dialogue mode shall immediately answer every walker any conversation has kept
+/// since the game began, once each, for its wait to end, and empty its box. [Leave 0x006910D0, the loop over +0x2F4;
 /// AddKeptCreature 0x0068F820; GameModeController::Initialize 0x00641A1B]
 #[test]
 fn leaving_the_dialogue_lets_go_every_walker_ever_kept() {

@@ -1,5 +1,5 @@
-//! What a script reads and does through the inventory's commands: counting and finding by tag, the backpack's size, moving,
-//! making items on an object.
+//! What a script reads and does through the inventory's commands: counting and finding by tag, the backpack's size,
+//! moving, making items on an object.
 
 use super::*;
 use crate::scripting::commands::names::{
@@ -91,8 +91,8 @@ fn count_items_by_tag_counts_a_placeables_and_a_stores_copper() {
     }
 }
 
-/// When GetItemPossessedBy is run on a creature, the item script commands shall immediately answer its first item of the
-/// tag in this order: backpack, plot items, worn items, each weapon set's storage. [`ItemPossessor::GetItemByTag`
+/// When GetItemPossessedBy is run on a creature, the item script commands shall immediately answer its first item of
+/// the tag in this order: backpack, plot items, worn items, each weapon set's storage. [`ItemPossessor::GetItemByTag`
 /// 0x00761640; `EquipmentItemIteratorImpl` 0x00797510 at 0x00797561]
 #[test]
 fn get_item_possessed_by_answers_in_the_order_of_the_inventorys_lists() {
@@ -285,8 +285,8 @@ fn a_size_below_the_count_drops_nothing() {
     assert!(g.w.backpack(c).contains(&sword) && g.w.backpack(c).contains(&arrows));
 }
 
-/// When MoveItem is run, the item script commands shall immediately move the third object into the second, whoever holds
-/// it and whatever source is given, into a target with no room too, pushing nothing. [`ScriptCommand::MOVEITEM`
+/// When MoveItem is run, the item script commands shall immediately move the third object into the second, whoever
+/// holds it and whatever source is given, into a target with no room too, pushing nothing. [`ScriptCommand::MOVEITEM`
 /// 0x00665EF0 at 0x00665FCF, `ForScript_MoveItem` 0x007633F0 at 0x00763417]
 #[test]
 fn move_item_moves_the_item_from_whoever_holds_it_ignoring_the_targets_room() {
@@ -300,7 +300,8 @@ fn move_item_moves_the_item_from_whoever_holds_it_ignoring_the_targets_room() {
 }
 
 /// If MoveItem is given a source or target that holds no items, or a third object that is no item, then the item script
-/// commands shall immediately move nothing. [`ScriptCommand::MOVEITEM` 0x00665EF0 at 0x00665FB6, 0x00665FBA, 0x00665FBE]
+/// commands shall immediately move nothing. [`ScriptCommand::MOVEITEM` 0x00665EF0 at 0x00665FB6, 0x00665FBA,
+/// 0x00665FBE]
 #[test]
 fn move_item_moves_nothing_for_a_non_possessor_or_a_non_item() {
     let mut g = Bench::new();
@@ -317,8 +318,8 @@ fn move_item_moves_nothing_for_a_non_possessor_or_a_non_item() {
     assert!(held(&g, to).is_empty());
 }
 
-/// When MoveAllItems is run, the item script commands shall immediately move the first object's items into the second's,
-/// its worn items staying, pushing nothing. [`ScriptCommand::MOVEALLITEMS` 0x00666020 at 0x00666099,
+/// When MoveAllItems is run, the item script commands shall immediately move the first object's items into the
+/// second's, its worn items staying, pushing nothing. [`ScriptCommand::MOVEALLITEMS` 0x00666020 at 0x00666099,
 /// `ForScript_MoveAllItems` 0x00763570 at 0x007635CC]
 #[test]
 fn move_all_items_moves_the_backpack_and_leaves_what_is_worn() {
@@ -333,8 +334,8 @@ fn move_all_items_moves_the_backpack_and_leaves_what_is_worn() {
     assert_eq!(g.slot(c, MAIN), Some(worn));
 }
 
-/// If MoveAllItems is given a source or target that holds no items, then the item script commands shall immediately move
-/// nothing, the source keeping its items. [`ScriptCommand::MOVEALLITEMS` 0x00666020 at 0x0066608A, 0x0066608E]
+/// If MoveAllItems is given a source or target that holds no items, then the item script commands shall immediately
+/// move nothing, the source keeping its items. [`ScriptCommand::MOVEALLITEMS` 0x00666020 at 0x0066608A, 0x0066608E]
 #[test]
 fn move_all_items_moves_nothing_for_a_non_possessor() {
     let mut g = Bench::new();
@@ -366,8 +367,8 @@ fn move_all_items_moves_what_fits_backpack_first_and_keeps_the_rest() {
     assert_eq!(g.w.backpack(c).to_vec(), [plot], "the refused plot item stays");
 }
 
-/// When MoveAllItems is run on a creature or the party, the item script commands shall immediately move its backpack and
-/// plot items but not its copper, and on a placeable its copper too. [`ForScript_MoveAllItems` 0x00763570;
+/// When MoveAllItems is run on a creature or the party, the item script commands shall immediately move its backpack
+/// and plot items but not its copper, and on a placeable its copper too. [`ForScript_MoveAllItems` 0x00763570;
 /// `Inventory::CreateIterator` 0x00740530]
 #[test]
 fn move_all_items_leaves_an_inventorys_copper_and_moves_a_placeables() {
@@ -426,8 +427,8 @@ fn create_item_on_object_sets_every_items_droppable_flag_and_answers_one() {
     assert!(items.contains(&last));
 }
 
-/// If CreateItemOnObject is run on what holds no items, then the item script commands shall immediately make nothing and
-/// answer no object. [`ScriptBackend::ForScript_MoveItemList` 0x007634B0 at 0x00763519]
+/// If CreateItemOnObject is run on what holds no items, then the item script commands shall immediately make nothing
+/// and answer no object. [`ScriptBackend::ForScript_MoveItemList` 0x007634B0 at 0x00763519]
 #[test]
 fn create_item_on_object_makes_nothing_on_a_non_possessor() {
     let mut g = Bench::new();
@@ -444,8 +445,8 @@ fn create_item_on_object_makes_nothing_on_a_non_possessor() {
 
 /// If CreateItemOnObject or GetItemPossessedBy is run by a script that has no valid OBJECT_SELF, then the item script
 /// commands shall immediately make or look for nothing and answer no object. [`ScriptCommand::CREATEITEMONOBJECT`
-/// 0x00673630: `CMP [ESI+4], EBP` at 0x00673764 with the count's test; `GETITEMPOSSESSEDBY` 0x0065CBA0: `CMP [ESI+4], 1`
-/// at 0x0065CC3A; the flag is RunScript 0x00A31E70's, clear with the object -1]
+/// 0x00673630: `CMP [ESI+4], EBP` at 0x00673764 with the count's test; `GETITEMPOSSESSEDBY` 0x0065CBA0: `CMP [ESI+4],
+/// 1` at 0x0065CC3A; the flag is RunScript 0x00A31E70's, clear with the object -1]
 #[test]
 fn a_script_with_no_valid_self_makes_and_finds_no_item() {
     let mut g = Bench::new();

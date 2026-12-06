@@ -1,11 +1,11 @@
 //! `CCCreature::MoveTo` (0x006BBB70): where a clip's root motion takes a creature that is walking a path.
 //!
 //! `CCCreature::ApplyRootMotion` (0x006A3150) hands the place `RootMotion::Update` (0x00A65ED0) has just given to the
-//! creature's `MoveTo` (slot 0x11C, called at 0x006A34BD) with the root motion itself. A creature that stands, or that the
-//! keys drive, goes to that place by its controller. One that follows a path does not: the step is measured as how much
-//! farther from the clip's origin the new place is than the creature, and the creature is advanced that far along its
-//! path (`MovementController::AdvanceAlongPath` 0x00A63F40), so a start clip that does not head along the first leg still
-//! carries the creature down the path. Then `UpdateController` (0x006B6880) moves the capsule there.
+//! creature's `MoveTo` (slot 0x11C, called at 0x006A34BD) with the root motion itself. A creature that stands, or that
+//! the keys drive, goes to that place by its controller. One that follows a path does not: the step is measured as how
+//! much farther from the clip's origin the new place is than the creature, and the creature is advanced that far along
+//! its path (`MovementController::AdvanceAlongPath` 0x00A63F40), so a start clip that does not head along the first leg
+//! still carries the creature down the path. Then `UpdateController` (0x006B6880) moves the capsule there.
 
 use crate::ai::movement::Motion;
 use crate::ai::movement::STOP_RADIUS;
@@ -23,18 +23,18 @@ pub fn chord_growth(origin: Vec3, current: Vec3, requested: Vec3) -> f32 {
 }
 
 impl<N> MovementController<N> {
-    /// `CCCreature::MoveTo` (0x006BBB70) up to its call of `UpdateController`: the place the controller is then moved to,
-    /// none where the root motion's place is the creature's own (`Vector3::NotEquals` 0x004D4EF0 false: the function
-    /// returns and the controller is not moved at all).
+    /// `CCCreature::MoveTo` (0x006BBB70) up to its call of `UpdateController`: the place the controller is then moved
+    /// to, none where the root motion's place is the creature's own (`Vector3::NotEquals` 0x004D4EF0 false: the
+    /// function returns and the controller is not moved at all).
     ///
     /// `origin` is the root motion's place (`RootMotion` +0), `current` the creature's, `requested` the place the root
-    /// motion gave, `orientation` the creature's. For a creature that is not driven (+0xF4), not idle (state +0xF0 not 0)
-    /// and whose path has points (`GetPathPointCount` above 0): where the chord grew ([`chord_growth`] above 0) the
-    /// creature is advanced by that much along its path from where it stands, a waypoint reached passed as the walk passes
-    /// it; where it did not, it stays. The direction `AdvanceAlongPath` leaves is the function's own local (a copy of the
-    /// orientation) and is dropped. An advance also makes the path no longer new to the follower: on a path's first call
-    /// (`NextWaypoint` 0 with the flag +8 clear, tested at 0x00A64048) `AdvanceAlongPath` moves the index past the start
-    /// itself, so the `FollowPath` (0x00A64350) after it blends its heading as on any other frame
+    /// motion gave, `orientation` the creature's. For a creature that is not driven (+0xF4), not idle (state +0xF0
+    /// not 0) and whose path has points (`GetPathPointCount` above 0): where the chord grew ([`chord_growth`] above 0)
+    /// the creature is advanced by that much along its path from where it stands, a waypoint reached passed as the walk
+    /// passes it; where it did not, it stays. The direction `AdvanceAlongPath` leaves is the function's own local (a
+    /// copy of the orientation) and is dropped. An advance also makes the path no longer new to the follower: on a
+    /// path's first call (`NextWaypoint` 0 with the flag +8 clear, tested at 0x00A64048) `AdvanceAlongPath` moves the
+    /// index past the start itself, so the `FollowPath` (0x00A64350) after it blends its heading as on any other frame
     /// ([`MovementController::followed`]). Any other creature goes to `requested`.
     pub fn move_to(&mut self, origin: Vec3, current: Vec3, requested: Vec3, orientation: Vec3) -> Option<Vec3> {
         if current == requested {
@@ -49,10 +49,11 @@ impl<N> MovementController<N> {
             return Some(current);
         }
         let points: Vec<Vec2> = self.path.iter().map(|p| p.xy()).collect();
-        // The path's index as the exe keeps it: `AdvanceWaypoint` (0x00A63E10) never moves it past the last waypoint, so a
-        // path walked to its end (this controller's index past the path, [`MovementController::finish_path`]) still
-        // aims at its last one, and a stop clip begun at the end carries the creature the rest of the way to it (#582:
-        // a stop begun on the frame the last waypoint was passed dropped that frame's step, and the clip moved nothing).
+        // The path's index as the exe keeps it: `AdvanceWaypoint` (0x00A63E10) never moves it past the last waypoint,
+        // so a path walked to its end (this controller's index past the path, [`MovementController::finish_path`])
+        // still aims at its last one, and a stop clip begun at the end carries the creature the rest of the way to it
+        // (#582: a stop begun on the frame the last waypoint was passed dropped that frame's step, and the clip moved
+        // nothing).
         let index = self.next.min(points.len() - 1);
         let walked_to = self.path.get(index).copied();
         let advanced = advance_along_path(
@@ -88,8 +89,8 @@ mod tests {
     }
 
     /// While a creature follows a path and the keys do not drive it, a root-motion step shall move it along its path by
-    /// how much farther from the clip's origin the step's place is than the creature, not toward the clip's place; and a
-    /// step that takes it no farther from the origin shall leave it where it is. [CCCreature::MoveTo 0x006BBB70;
+    /// how much farther from the clip's origin the step's place is than the creature, not toward the clip's place; and
+    /// a step that takes it no farther from the origin shall leave it where it is. [CCCreature::MoveTo 0x006BBB70;
     /// MovementController::AdvanceAlongPath 0x00A63F40]
     #[test]
     fn a_walkers_root_motion_step_goes_along_its_path_by_the_chords_growth() {
@@ -112,9 +113,9 @@ mod tests {
         );
     }
 
-    /// When a creature's path has been walked to its end (the index past its last waypoint) but the creature stands short
-    /// of that waypoint, its stop clip's root-motion steps shall carry it along the path to the last waypoint, by each
-    /// step's chord growth, and onto it once within the path's stop radius. [CCCreature::MoveTo 0x006BBB70;
+    /// When a creature's path has been walked to its end (the index past its last waypoint) but the creature stands
+    /// short of that waypoint, its stop clip's root-motion steps shall carry it along the path to the last waypoint, by
+    /// each step's chord growth, and onto it once within the path's stop radius. [CCCreature::MoveTo 0x006BBB70;
     /// MovementController::AdvanceWaypoint 0x00A63E10 never moves the index past the last waypoint, so
     /// MovementController::AdvanceAlongPath 0x00A63F40 still aims at it; #582: the stop begun on the frame the last
     /// waypoint was passed dropped that frame's step, 0.107 m short, and the clip moved nothing]
@@ -139,10 +140,10 @@ mod tests {
         assert_eq!(walker.next, walker.path.len(), "the path stays walked");
     }
 
-    /// When a root-motion step advances a creature along a path the follower has not yet stepped along, the path shall be
-    /// no longer new to the follower, so its next step blends its heading; a step that does not advance it shall leave
-    /// the path new. [CCCreature::MoveTo 0x006BBB70; MovementController::AdvanceAlongPath 0x00A63F40: NextWaypoint 0
-    /// with the flag +8 clear, tested at 0x00A64048, moves the index on]
+    /// When a root-motion step advances a creature along a path the follower has not yet stepped along, the path shall
+    /// be no longer new to the follower, so its next step blends its heading; a step that does not advance it shall
+    /// leave the path new. [CCCreature::MoveTo 0x006BBB70; MovementController::AdvanceAlongPath 0x00A63F40:
+    /// NextWaypoint 0 with the flag +8 clear, tested at 0x00A64048, moves the index on]
     #[test]
     fn a_root_motion_advance_takes_a_paths_first_call() {
         let (origin, here) = (Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
@@ -155,8 +156,8 @@ mod tests {
     }
 
     /// While a creature stands, is driven by the keys or has no path, a root-motion step shall take it to the clip's
-    /// place; and a step whose place is the creature's own shall move nothing. [CCCreature::MoveTo 0x006BBB70: the tests
-    /// of +0xF4, +0xF0 and GetPathPointCount, and Vector3::NotEquals 0x004D4EF0 at its head]
+    /// place; and a step whose place is the creature's own shall move nothing. [CCCreature::MoveTo 0x006BBB70: the
+    /// tests of +0xF4, +0xF0 and GetPathPointCount, and Vector3::NotEquals 0x004D4EF0 at its head]
     #[test]
     fn a_creature_not_walking_a_path_goes_to_the_clips_place() {
         let (origin, here, there) = (Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 0.0));

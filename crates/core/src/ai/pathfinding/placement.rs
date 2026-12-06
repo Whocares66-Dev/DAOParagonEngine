@@ -36,16 +36,17 @@ const FAN_MIRROR_OVER: i32 = 5;
 /// 0x006C73C0 calls it, the constant at 0x00AE72FC).
 pub const ARRIVAL_REACH: f32 = 20.0;
 
-/// The physics scene's answers the walk grid's searches ask of the host: the level's shapes and the placeables', and the
-/// creatures' controllers for the one ray that sees them. With no scene (a grid alone), nothing is cast: every line is
-/// clear and a point's height is the grid's.
+/// The physics scene's answers the walk grid's searches ask of the host: the level's shapes and the placeables', and
+/// the creatures' controllers for the one ray that sees them. With no scene (a grid alone), nothing is cast: every line
+/// is clear and a point's height is the grid's.
 pub trait Scene {
-    /// `GroundHeight` (0x00685430): the ground's height under a point, asked at the point's z; that z where nothing is met.
+    /// `GroundHeight` (0x00685430): the ground's height under a point, asked at the point's z; that z where nothing is
+    /// met.
     fn ground_height(&self, at: Vec3) -> f32;
 
-    /// `CCArea::IsSegmentClearExceptMover` (0x0067CFA0) with its creatures-excluded flag: whether the segment between two
-    /// points meets none of the level's or the placeables' shapes (GetSafeLocation's reachable ray at 0x0073E575, the
-    /// fan search's at 0x0073E1DC and 0x0073E2C9).
+    /// `CCArea::IsSegmentClearExceptMover` (0x0067CFA0) with its creatures-excluded flag: whether the segment between
+    /// two points meets none of the level's or the placeables' shapes (GetSafeLocation's reachable ray at 0x0073E575,
+    /// the fan search's at 0x0073E1DC and 0x0073E2C9).
     fn segment_clear_except_creatures(&self, from: Vec3, to: Vec3) -> bool;
 
     /// `CCArea::WalkLine` (0x00685920): whether a mover of width `radius` walks the straight line between two points
@@ -61,13 +62,14 @@ pub trait Scene {
     /// probe's stands there.
     fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool;
 
-    /// `World::OverlapSphereNearest` (0x006493E0) as GetSafeLocation asks it (0x0073E433 to 0x0073E481): whether a sphere of
-    /// `radius` about `centre` touches no shape of the scene under `mask`. A scene with no physics world touches nothing.
+    /// `World::OverlapSphereNearest` (0x006493E0) as GetSafeLocation asks it (0x0073E433 to 0x0073E481): whether a
+    /// sphere of `radius` about `centre` touches no shape of the scene under `mask`. A scene with no physics world
+    /// touches nothing.
     fn sphere_clear(&self, centre: Vec3, radius: f32, mask: u32) -> bool;
 }
 
-/// The scene of a search over the walk grid alone, with no host's physics: a point's height is the one it is asked at, no
-/// line, segment or sphere meets anything, and IsLocationSafe's ray meets only the probe's creatures
+/// The scene of a search over the walk grid alone, with no host's physics: a point's height is the one it is asked at,
+/// no line, segment or sphere meets anything, and IsLocationSafe's ray meets only the probe's creatures
 /// ([`SafeProbe::creatures_clear`]), as the engine's casts answer with no physics scene.
 pub struct GridAlone;
 
@@ -94,10 +96,10 @@ impl Scene for GridAlone {
 }
 
 /// What a caller asks `CCArea::GetSafeLocation` (0x0073E370) for, besides the point and the probe: its rings' least and
-/// greatest radius (its 9th and 4th arguments), whether a candidate must be reachable by a ray from the point (its 5th),
-/// and whether the point is first put on the ground (its 7th). The mover's radius is the probe's ([`SafeProbe::half`]):
-/// the exe's one value, the path's `parameters->radius`, which IsLocationSafe halves for its end test and casts its ray
-/// across.
+/// greatest radius (its 9th and 4th arguments), whether a candidate must be reachable by a ray from the point (its
+/// 5th), and whether the point is first put on the ground (its 7th). The mover's radius is the probe's
+/// ([`SafeProbe::half`]): the exe's one value, the path's `parameters->radius`, which IsLocationSafe halves for its end
+/// test and casts its ray across.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SafeLocationAsk {
     pub min_radius: f32,
@@ -108,8 +110,8 @@ pub struct SafeLocationAsk {
 
 /// The mask of the sphere GetSafeLocation tests at a blocked point under the reachable flag (pushed at 0x0073E447).
 pub const SAFE_SPHERE_MASK: u32 = 0x0201_1124;
-/// The sphere's greatest radius: the probe's half, but no more than the float at 0x00ADEEA8 (compared through the double
-/// at 0x00B1B7D0).
+/// The sphere's greatest radius: the probe's half, but no more than the float at 0x00ADEEA8 (compared through the
+/// double at 0x00B1B7D0).
 pub const SAFE_SPHERE_RADIUS: f32 = 0.15;
 /// How far above the ground the sphere's centre is lifted besides its radius: the double 0.5 at 0x00AE70F8
 /// (0x0073E451).
@@ -123,8 +125,8 @@ fn safe_sphere_centre(point: Vec3, radius: f32) -> Vec3 {
     point + Vec3::new(0.0, 0.0, lift)
 }
 
-/// The lift RequestPath passes WalkLine (0x00685920) for its segments: the float at 0x00B1B7B4, pushed at 0x0073EED4 and
-/// handed on to each `CCArea::WalkSegment` (0x00685790).
+/// The lift RequestPath passes WalkLine (0x00685920) for its segments: the float at 0x00B1B7B4, pushed at 0x0073EED4
+/// and handed on to each `CCArea::WalkSegment` (0x00685790).
 pub const WALK_SEGMENT_LIFT: f32 = 0.5;
 
 /// `CCArea::WalkSegment` (0x00685790): whether the segment from `from` to `to`, raised by `lift`, meets none of the
@@ -177,17 +179,17 @@ impl WalkGrid {
         free && scene.unwrap_or(&GridAlone).location_ray_clear(probe, at)
     }
 
-    /// RequestPath's last fallback (0x0073EE88 to 0x0073EF5E, DAOLib dev/PATHFINDING.md section 1), taken when the search
-    /// answers none of 1, 2, 3, 4, 6 or 7: the ends' heights within 0.5 m, the test `<=` (fcomp with 0x00B1B7B4, `test
-    /// ah,0x41; jp`: only a difference over 0.5, or a NaN, skips it), and WalkLine (0x00685920) clear through the level's
-    /// shapes ([`Scene::walk_line`]) with the controller's +4, the stamp radius max(0.6 x PersonalSpace, 0.1)
+    /// RequestPath's last fallback (0x0073EE88 to 0x0073EF5E, DAOLib dev/PATHFINDING.md section 1), taken when the
+    /// search answers none of 1, 2, 3, 4, 6 or 7: the ends' heights within 0.5 m, the test `<=` (fcomp with 0x00B1B7B4,
+    /// `test ah,0x41; jp`: only a difference over 0.5, or a NaN, skips it), and WalkLine (0x00685920) clear through the
+    /// level's shapes ([`Scene::walk_line`]) with the controller's +4, the stamp radius max(0.6 x PersonalSpace, 0.1)
     /// ([`Mover::stamp_radius`], 0x00A62730), and the grid's clearance (AreaGridClearance, 0 where the layout has no
     /// field 3089, as core reads it; 1.0 only with no grid, never here). With no `scene` the line is clear (0x006851D0
-    /// answers 1 with no physics world). On a clear line the engine clears the path (`MovementPath::Clear` 0x00A62F30, the
-    /// call at 0x0073EF10: its start, goal and found mark emptied) before SetStart and SetGoal; the caller here builds the
-    /// two-point path afresh. The exe's ends carry the creature's z and the command's; this rule is given the ends on the
-    /// grid (x and y), so each end's z is GroundHeight under it asked from the grid's height (the grid's height itself
-    /// with no scene): a difference from the exe, listed on #169 (dev/inferences.csv).
+    /// answers 1 with no physics world). On a clear line the engine clears the path (`MovementPath::Clear` 0x00A62F30,
+    /// the call at 0x0073EF10: its start, goal and found mark emptied) before SetStart and SetGoal; the caller here
+    /// builds the two-point path afresh. The exe's ends carry the creature's z and the command's; this rule is given
+    /// the ends on the grid (x and y), so each end's z is GroundHeight under it asked from the grid's height (the
+    /// grid's height itself with no scene): a difference from the exe, listed on #169 (dev/inferences.csv).
     pub(super) fn walk_line(&self, start: Vec2, goal: Vec2, m: Mover, scene: Option<&dyn Scene>) -> bool {
         const HEIGHTS: f32 = 0.5;
         let z = |p: Vec2| scene.map_or(self.cell_height(p), |g| g.ground_height(p.extend(self.cell_height(p))));
@@ -196,23 +198,24 @@ impl WalkGrid {
             && scene.is_none_or(|g| g.walk_line(a, b, m.stamp_radius(), WALK_SEGMENT_LIFT, self.clearance))
     }
 
-    /// `CCArea::NearestFree` (0x0073E7F0, DAOLib dev/PATHFINDING.md) about `at` along `dir`, over the host's `scene` (none:
-    /// the grid alone, [`GridAlone`]), each candidate IsLocationSafe's (0x0073DE70 with creatureCheck 0,
+    /// `CCArea::NearestFree` (0x0073E7F0, DAOLib dev/PATHFINDING.md) about `at` along `dir`, over the host's `scene`
+    /// (none: the grid alone, [`GridAlone`]), each candidate IsLocationSafe's (0x0073DE70 with creatureCheck 0,
     /// [`Self::is_location_safe_in`]: IsFree at half the probe's radius, then the ray across its footprint):
     ///
     /// 1. The first probe is one step (half a cell) along `dir` (flattened and made a unit by `Vector3::Normalized`
-    ///    0x00451A30: one of squared length 1e-6 or less is (1, 0, 0)), its z the ground under it asked from `at`'s own z
-    ///    (`GetGroundHeight` 0x0073D520 at 0x0073E875: the step's z is 0), and it is the answer as it stands (0x0073E8B1).
+    ///    0x00451A30: one of squared length 1e-6 or less is (1, 0, 0)), its z the ground under it asked from `at`'s own
+    ///    z (`GetGroundHeight` 0x0073D520 at 0x0073E875: the step's z is 0), and it is the answer as it stands
+    ///    (0x0073E8B1).
     /// 2. A step not above 0 ends the search with nothing found (0x0073E8C6: the probe written out, 0 answered).
     /// 3. The rows: for d = step, 2 step, ... while d <= `reach` (d a float sum), n = trunc((d + 0.01) / step)
-    ///    ([`DISTANCE_SLACK`]) and k from -n to +n the point `at + dir d + k (dir.y, -dir.x)`, k in metres (0x0073E961 to
-    ///    0x0073E988), so a row is 2n + 1 points a metre apart, each tested at the grid's height there (0x0073E9C5) and
-    ///    the first safe put on the ground from that height.
-    /// 4. The rows exhausted (0x0073EA10 not taken), GetSafeLocation ([`Self::get_safe_location`]) within the same reach,
-    ///    snap 1 (pushed at 0x0073EA32) and a least radius of 0. Its reachable flag is NearestFree's own sixth argument
-    ///    (pushed from [EBP + 0x18] at 0x0073EA35), which every caller passes as 0 (SnapToGround at 0x006B187B,
-    ///    RequestPath at 0x0073EC6E and 0x0073ED0F, PartyFollow::SlotLocation at 0x007606D9, PlainApproachGoal at
-    ///    0x007A32E2 and 0x007A3323).
+    ///    ([`DISTANCE_SLACK`]) and k from -n to +n the point `at + dir d + k (dir.y, -dir.x)`, k in metres (0x0073E961
+    ///    to 0x0073E988), so a row is 2n + 1 points a metre apart, each tested at the grid's height there (0x0073E9C5)
+    ///    and the first safe put on the ground from that height.
+    /// 4. The rows exhausted (0x0073EA10 not taken), GetSafeLocation ([`Self::get_safe_location`]) within the same
+    ///    reach, snap 1 (pushed at 0x0073EA32) and a least radius of 0. Its reachable flag is NearestFree's own sixth
+    ///    argument (pushed from [EBP + 0x18] at 0x0073EA35), which every caller passes as 0 (SnapToGround at
+    ///    0x006B187B, RequestPath at 0x0073EC6E and 0x0073ED0F, PartyFollow::SlotLocation at 0x007606D9,
+    ///    PlainApproachGoal at 0x007A32E2 and 0x007A3323).
     ///
     /// None where nothing within `reach` is safe.
     pub fn nearest_free(
@@ -260,16 +263,19 @@ impl WalkGrid {
         }
     }
 
-    /// The engine's FanSearch (0x0073DF70, DAOLib dev/PATHFINDING.md), the start's first resort. For d from
-    /// min(step, `reach`) growing by step (half a cell) while d <= `reach` (the search ends when d exceeds it): the angle
-    /// increment is clamp(trunc(360 step / (8 d)), 5, 120) degrees (0x0073E05F to 0x0073E0A9); the jitter, drawn once per d,
-    /// is `rand % 60 - 45`, a whole number (0x0073E0E1 to 0x0073E0EC); the candidate angles are a = 0, inc, 2 inc, ... below
-    /// 180 degrees, each `at + d rotate(dir, radians(a) + jitter)`, then, for a > 5 only, the mirror
-    /// `rotate(dir, jitter - radians(a))`, the jitter taken as radians though it is drawn like degrees: the +
-    /// side first. A candidate wins when it is free ([`WalkGrid::is_free`]) and passes `safe`, IsLocationSafe's ray
-    /// (0x0073DE70 step 2, called at 0x0073E1B4 and 0x0073E2A1, with the candidate at the start's grid height, 0x0073E022), and then `line`, the segment ray from the start to it
-    /// (`IsSegmentClearExceptMover` with its flag set, called at 0x0073E1DC and 0x0073E2C9, both ends at their grid heights, 0x0073E1C4 and 0x0073E2B1: a wall or a shut door between
-    /// the start and the candidate refuses it). The jitter is drawn inline from the engine's stream at 0x00C36C10 (`Randoms::symmetric_stream_below`), the one stream `RandomSymmetric` and the jump's landing angle share.
+    /// The engine's FanSearch (0x0073DF70, DAOLib dev/PATHFINDING.md), the start's first resort. For d from min(step,
+    /// `reach`) growing by step (half a cell) while d <= `reach` (the search ends when d exceeds it): the angle
+    /// increment is clamp(trunc(360 step / (8 d)), 5, 120) degrees (0x0073E05F to 0x0073E0A9); the jitter, drawn once
+    /// per d, is `rand % 60 - 45`, a whole number (0x0073E0E1 to 0x0073E0EC); the candidate angles are a = 0, inc, 2
+    /// inc, ... below 180 degrees, each `at + d rotate(dir, radians(a) + jitter)`, then, for a > 5 only, the mirror
+    /// `rotate(dir, jitter - radians(a))`, the jitter taken as radians though it is drawn like degrees: the + side
+    /// first. A candidate wins when it is free ([`WalkGrid::is_free`]) and passes `safe`, IsLocationSafe's ray
+    /// (0x0073DE70 step 2, called at 0x0073E1B4 and 0x0073E2A1, with the candidate at the start's grid height,
+    /// 0x0073E022), and then `line`, the segment ray from the start to it (`IsSegmentClearExceptMover` with its flag
+    /// set, called at 0x0073E1DC and 0x0073E2C9, both ends at their grid heights, 0x0073E1C4 and 0x0073E2B1: a wall or
+    /// a shut door between the start and the candidate refuses it). The jitter is drawn inline from the engine's stream
+    /// at 0x00C36C10 (`Randoms::symmetric_stream_below`), the one stream `RandomSymmetric` and the jump's landing angle
+    /// share.
     pub fn fan_search_with(
         &self,
         start: Vec2,
@@ -280,8 +286,8 @@ impl WalkGrid {
         safe: &dyn Fn(Vec2) -> bool,
         line: &dyn Fn(Vec2) -> bool,
     ) -> Option<Vec2> {
-        // The direction's x and y made a unit by `Vector3::Normalized` (0x00451A30 at 0x0073DFF0): (1, 0) for one of squared
-        // length 1e-6 or less.
+        // The direction's x and y made a unit by `Vector3::Normalized` (0x00451A30 at 0x0073DFF0): (1, 0) for one of
+        // squared length 1e-6 or less.
         let dir = dir.normalized();
         let step = self.cell * 0.5;
         if step <= 0.0 {
@@ -293,16 +299,16 @@ impl WalkGrid {
             // between the two bounds (0x0073E086 to 0x0073E0A9).
             let inc = ((f64::from(step) * FAN_TURN / (f64::from(d) * FAN_DISTANCE_SCALE)) as i32)
                 .clamp(FAN_ANGLE_MIN, FAN_ANGLE_MAX);
-            // The next draw of the stream at 0x00C36C10 modulo the span, less the offset (0x0073E0AD to 0x0073E0EC), made a
-            // float as it is (`FILD`, `FSTP` at 0x0073E0F9).
+            // The next draw of the stream at 0x00C36C10 modulo the span, less the offset (0x0073E0AD to 0x0073E0EC),
+            // made a float as it is (`FILD`, `FSTP` at 0x0073E0F9).
             let jitter = (rng.symmetric_stream_below(JITTER_SPAN) as i32 - JITTER_OFFSET) as f32;
             let mut a = 0;
             while a < 180 {
                 // The candidate's angle times the double at 0x00AF14C0 is radians (`FMUL` at 0x0073E13A); the jitter is
                 // added to it, and on the mirror side has it taken off, as the whole number it was drawn (`FADD` at
-                // 0x0073E147, `FSUB` at 0x0073E21D): the exe never makes the jitter radians, so it turns the fan by that
-                // many radians (a fault of the exe's, kept as it is: #505). The direction is turned about `Vector3::UnitZ` by `Vector3::RotateAboutAxis` (the calls at
-                // 0x0073E15D and past 0x0073E242).
+                // 0x0073E147, `FSUB` at 0x0073E21D): the exe never makes the jitter radians, so it turns the fan by
+                // that many radians (a fault of the exe's, kept as it is: #505). The direction is turned about
+                // `Vector3::UnitZ` by `Vector3::RotateAboutAxis` (the calls at 0x0073E15D and past 0x0073E242).
                 let radians = f64::from(a) * RADIANS_PER_DEGREE;
                 for (side, angle) in [(0, radians + f64::from(jitter)), (1, f64::from(jitter) - radians)] {
                     if side == 1 && a <= FAN_MIRROR_OVER {
@@ -343,17 +349,19 @@ impl WalkGrid {
 
     /// `CCArea::GetSafeLocation` (0x0073E370) whole, over the host's `scene` (none: the grid alone, [`GridAlone`]), and
     /// what it wrote ([`SafeSearch`]). Safe is IsLocationSafe's (0x0073DE70 with creatureCheck 0,
-    /// [`Self::is_location_safe_in`]: IsFree at half the probe's radius, then the ray across its footprint). In its order:
-    /// 1. With `snap`, the point is put on the ground (`GroundHeight` 0x0073D520 from its own z); without, it keeps its z.
+    /// [`Self::is_location_safe_in`]: IsFree at half the probe's radius, then the ray across its footprint). In its
+    /// order:
+    /// 1. With `snap`, the point is put on the ground (`GroundHeight` 0x0073D520 from its own z); without, it keeps its
+    ///    z.
     /// 2. With a least radius of 0, a point that is safe is the answer as it stands (0x0073E3E5).
-    /// 3. Under the reachable flag, a sphere of the probe's half (at most [`SAFE_SPHERE_RADIUS`]) lifted above the point
-    ///    that touches a shape ends the search there (0x0073E496, answer 0 with the point written).
+    /// 3. Under the reachable flag, a sphere of the probe's half (at most [`SAFE_SPHERE_RADIUS`]) lifted above the
+    ///    point that touches a shape ends the search there (0x0073E496, answer 0 with the point written).
     /// 4. A grid of no cell size ends it likewise (0x0073E4C1 to 0x0073E4D1).
     /// 5. Square rings about the point from the least radius (a step, half a cell, where it is 0) while within the
-    ///    greatest, a step more each, each point in [`WalkGrid::ring`]'s order: safe at the grid's height there (0x0073E5CC)
-    ///    and, under the reachable flag, the segment from the point as given to it clear (0x0073E575,
-    ///    [`Scene::segment_clear_except_creatures`], asked only of a safe one); the first found is put on the ground from
-    ///    the grid's height (0x0073E675, 0x0073E75B). None found: answer 0, nothing written.
+    ///    greatest, a step more each, each point in [`WalkGrid::ring`]'s order: safe at the grid's height there
+    ///    (0x0073E5CC) and, under the reachable flag, the segment from the point as given to it clear (0x0073E575,
+    ///    [`Scene::segment_clear_except_creatures`], asked only of a safe one); the first found is put on the ground
+    ///    from the grid's height (0x0073E675, 0x0073E75B). None found: answer 0, nothing written.
     pub fn get_safe_location(
         &self,
         scene: Option<&dyn Scene>,

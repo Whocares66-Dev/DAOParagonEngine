@@ -96,8 +96,8 @@ fn a_failure_ends_the_load_and_files_the_front_end() {
     assert_eq!(w.interface().popup_pending, None, "the box is the front end's to show");
 }
 
-/// When a load fails, the game mode controller shall at the next update enter the requests filed during the load, oldest
-/// first, before the front end. [TakeRequest 0x00640C60; IsFinished 0x006C51E0; FailLoad 0x006C5A60]
+/// When a load fails, the game mode controller shall at the next update enter the requests filed during the load,
+/// oldest first, before the front end. [TakeRequest 0x00640C60; IsFinished 0x006C51E0; FailLoad 0x006C5A60]
 #[test]
 fn a_failure_lets_the_requests_filed_during_the_load_go_first() {
     let mut w = loading(2);
@@ -127,7 +127,8 @@ impl FrameHost for Talking {
 }
 
 /// When the front end is entered after a failure, it shall immediately show the failure's box once; a failure with no
-/// string shall show none. [GameModePregame::Enter 0x0064CB50: ShowPopup at 0x0064CCC4; FailLoad 0x006C5A60 at 0x006C5B4F]
+/// string shall show none. [GameModePregame::Enter 0x0064CB50: ShowPopup at 0x0064CCC4; FailLoad 0x006C5A60 at
+/// 0x006C5B4F]
 #[test]
 fn the_front_end_shows_the_failures_box_once() {
     #[rustfmt::skip]
@@ -546,9 +547,9 @@ fn arrival(kind: i32) -> (World, u32) {
     (w, area)
 }
 
-/// When an area is arrived in, the loading mode shall give its script in this order: the area-load event with the pool's
-/// creatures not made, then the post-load event with them made, both under Loading. [AreaLoadSteps 0x006C8EF0: step 4
-/// 0x26 or 0x2A, step 5 CCArea::CreatePoolCreatures, step 8 0x27 or 0x2B]
+/// When an area is arrived in, the loading mode shall give its script in this order: the area-load event with the
+/// pool's creatures not made, then the post-load event with them made, both under Loading. [AreaLoadSteps 0x006C8EF0:
+/// step 4 0x26 or 0x2A, step 5 CCArea::CreatePoolCreatures, step 8 0x27 or 0x2B]
 #[test]
 fn an_arrivals_area_sees_its_load_event_then_the_pools_creatures_then_its_post_load_event() {
     use crate::world::state::object::ObjectType;

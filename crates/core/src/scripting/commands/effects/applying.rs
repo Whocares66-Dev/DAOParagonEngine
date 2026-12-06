@@ -894,8 +894,8 @@ mod tests {
         }
 
         /// `ForScript_ApplyEffectOnObject` (0x0065CA20): only an object whose type byte is 6 (a creature), 10 (a
-        /// placeable), 12 (an area of effect) or 4 takes the effect (0x0065CAFB to 0x0065CB07); for another, an item here,
-        /// it is freed and nothing is applied.
+        /// placeable), 12 (an area of effect) or 4 takes the effect (0x0065CAFB to 0x0065CB07); for another, an item
+        /// here, it is freed and nothing is applied.
         #[test]
         fn apply_effect_on_object_0x0065ca20_drops_the_effect_for_a_target_of_another_type() {
             use crate::scripting::value::Value::{Engine as E, Float, Int, Object};

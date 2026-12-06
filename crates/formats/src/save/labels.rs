@@ -431,8 +431,8 @@ pub const ADD_IN_UID: u32 = 16420;
 /// The first of an add-in's ten names, 16421 to 16430, one a language.
 pub const ADD_IN_FIRST_NAME: u32 = 16421;
 
-// The story so far (SSF1) and its records: an event (SSFE), a level-up (SSFL) with its attributes (SSFA), equipment (SEQP)
-// and an item's properties (SSFI)
+// The story so far (SSF1) and its records: an event (SSFE), a level-up (SSFL) with its attributes (SSFA), equipment
+// (SEQP) and an item's properties (SSFI)
 pub const SSF_EVENT_LIST: u32 = 16970;
 pub const SSF_EVENT_ID: u32 = 16971;
 pub const SSF_GAME_TIME: u32 = 16972;

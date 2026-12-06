@@ -401,9 +401,9 @@ pub(crate) fn remove_sync_effects(game: &mut Game<'_>, holder: u32) {
 }
 
 #[cfg(test)]
-/// A sync effect's start as the apply makes it (`EffectsManager::ApplyEffect` 0x007A0E30: `TryStartEffectAnimation` 0x0079F180, then
-/// the holder's slot 0x70, `CCCreature::SEffectsHolder_OnSyncEffectApplied` 0x006B9170) and its give-back at the 32's end
-/// (`Commands::ExecuteEffectEnd` 0x00747250).
+/// A sync effect's start as the apply makes it (`EffectsManager::ApplyEffect` 0x007A0E30: `TryStartEffectAnimation`
+/// 0x0079F180, then the holder's slot 0x70, `CCCreature::SEffectsHolder_OnSyncEffectApplied` 0x006B9170) and its
+/// give-back at the 32's end (`Commands::ExecuteEffectEnd` 0x00747250).
 mod tests {
     use crate::game::commands::CommandData;
     use crate::game::commands::EXECUTE_EFFECT;
@@ -496,9 +496,9 @@ mod tests {
             .expect("the effect is listed")
     }
 
-    /// `OnSyncEffectApplied` (0x006B9170): flag 0 marks the clip started, flag 1 the creator's sync tree added, and an effect of
-    /// int 0 at 1 takes its holder out of the other controllers' sweeps (count 0, 0x006B92E7) and places it plainly (+0x420,
-    /// 0x006B92EC), flag 2 set.
+    /// `OnSyncEffectApplied` (0x006B9170): flag 0 marks the clip started, flag 1 the creator's sync tree added, and an
+    /// effect of int 0 at 1 takes its holder out of the other controllers' sweeps (count 0, 0x006B92E7) and places it
+    /// plainly (+0x420, 0x006B92EC), flag 2 set.
     #[test]
     fn on_sync_effect_applied_0x006b9170_marks_the_start_and_uncollides_the_holder() {
         let (mut w, area) = world();
@@ -515,7 +515,8 @@ mod tests {
         assert!(v_place.placement.manual);
     }
 
-    /// Without int 0 at 1 the holder keeps its controller (0x006B92D7), and a creator with no sync tree adds none (0x006B91FE).
+    /// Without int 0 at 1 the holder keeps its controller (0x006B92D7), and a creator with no sync tree adds none
+    /// (0x006B91FE).
     #[test]
     fn on_sync_effect_applied_0x006b92d7_leaves_the_controller_without_int_0() {
         let (mut w, area) = world();
@@ -531,9 +532,9 @@ mod tests {
         assert_ne!(w.creature_data(victim).controller.interaction_count, 0);
     }
 
-    /// `ExecuteEffectEnd` (0x00747250): the 32's end, however it ends, counts the creature's controller in again (0x0074727F) and
-    /// ends its manual placement (slot +0x178 at 0x0074728E, `EndManualPlacement` 0x006BA870), which snaps it to the ground
-    /// inside the end (`SnapToGround(0)` 0x006B1790).
+    /// `ExecuteEffectEnd` (0x00747250): the 32's end, however it ends, counts the creature's controller in again
+    /// (0x0074727F) and ends its manual placement (slot +0x178 at 0x0074728E, `EndManualPlacement` 0x006BA870), which
+    /// snaps it to the ground inside the end (`SnapToGround(0)` 0x006B1790).
     #[test]
     fn execute_effect_end_0x00747250_gives_the_controller_back() {
         let (mut w, area) = world();

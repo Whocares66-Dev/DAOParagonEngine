@@ -621,10 +621,10 @@ fn a_failed_pop_fails_the_script_and_stores_nothing() {
     }
 }
 
-/// When the host shows or hides a creature, the creature shall immediately store its throttle's wake-up value for a show
-/// and 0 for a hide, a later store in place of an earlier; a set to the state it holds shall store nothing.
-/// [CCCreature::SetVisible 0x006AA890: the return at its head, -1.0 on a show at 0x006AA8B4, 0.0 on a hide at 0x006AA8AA,
-/// the one accumulator +0xD00 stored at 0x006AA8BC]
+/// When the host shows or hides a creature, the creature shall immediately store its throttle's wake-up value for a
+/// show and 0 for a hide, a later store in place of an earlier; a set to the state it holds shall store nothing.
+/// [CCCreature::SetVisible 0x006AA890: the return at its head, -1.0 on a show at 0x006AA8B4, 0.0 on a hide at
+/// 0x006AA8AA, the one accumulator +0xD00 stored at 0x006AA8BC]
 #[test]
 fn a_change_of_visibility_is_stored_for_the_throttle() {
     use crate::world::objects::scene::set_visible;

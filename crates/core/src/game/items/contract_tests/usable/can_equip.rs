@@ -1,5 +1,5 @@
-//! Whether a slot takes an item: `CanEquipItemInSlot`'s three answers (0 no, 1 yes, 2 unusable), the heavy one-hander's rule,
-//! what the equipment makes of them, and what an item put in the off hand does to a two-handed main hand.
+//! Whether a slot takes an item: `CanEquipItemInSlot`'s three answers (0 no, 1 yes, 2 unusable), the heavy one-hander's
+//! rule, what the equipment makes of them, and what an item put in the off hand does to a two-handed main hand.
 
 use super::*;
 use crate::game::abilities::held::{AbilityType, ITEM, TALENT};
@@ -27,7 +27,8 @@ const IRREMOVABLE: bool = true;
 const REMOVABLE: bool = false;
 
 /// A world whose tables have the base items above as templates ("heavy", "light", "two_hander", "heavy_zero",
-/// "heavy_unknown", "heavy_ranged", "heavy_no_slots") and ability 3036 an ability of the type `talent_type` where one is given.
+/// "heavy_unknown", "heavy_ranged", "heavy_no_slots") and ability 3036 an ability of the type `talent_type` where one
+/// is given.
 fn can_equip_game(talent_type: Option<i32>) -> Bench {
     let mut g = usable_game();
     for (resref, base, slots, heavy) in [
@@ -152,8 +153,8 @@ const OFF_HANDS: [(&str, &str, bool, u8); 3] = [
     ("two-hander, removable", "two_hander", REMOVABLE, EQUIP_OK),
 ];
 
-/// When the main hand is asked whether it takes a two-handed item, the creature shall immediately answer 0 where the off
-/// hand holds an irremovable item. [`CCCreature::CanEquipItemInSlot` 0x006AF630 at 0x006AF6C6]
+/// When the main hand is asked whether it takes a two-handed item, the creature shall immediately answer 0 where the
+/// off hand holds an irremovable item. [`CCCreature::CanEquipItemInSlot` 0x006AF630 at 0x006AF6C6]
 #[test]
 fn a_two_hander_is_barred_by_an_irremovable_off_hand() {
     for (case, resref, irremovable, want) in OFF_HANDS {
@@ -259,8 +260,8 @@ const EQUIPS: [(&str, &str, bool, bool); 3] = [
     ("answer 1", "light", WHOLE, EQUIPPED),
 ];
 
-/// When an item is equipped into a slot, the equipment shall immediately refuse it unless the slot's answer is 1, leaving
-/// the slot as it was. [`Equipment::CanAdd` 0x007970D0 over `CanEquipItemInSlot` 0x006AF630 at 0x006AF75E]
+/// When an item is equipped into a slot, the equipment shall immediately refuse it unless the slot's answer is 1,
+/// leaving the slot as it was. [`Equipment::CanAdd` 0x007970D0 over `CanEquipItemInSlot` 0x006AF630 at 0x006AF75E]
 #[test]
 fn an_equip_goes_through_only_on_the_answer_1() {
     for (case, resref, damaged, equipped) in EQUIPS {
@@ -273,8 +274,8 @@ fn an_equip_goes_through_only_on_the_answer_1() {
     }
 }
 
-/// When an item the creature cannot use is equipped into an occupied slot, the equipment shall immediately refuse it and
-/// keep the occupant. [`Equipment::CanAdd` 0x007970D0 over `CanEquipItemInSlot` 0x006AF630 at 0x006AF6DA]
+/// When an item the creature cannot use is equipped into an occupied slot, the equipment shall immediately refuse it
+/// and keep the occupant. [`Equipment::CanAdd` 0x007970D0 over `CanEquipItemInSlot` 0x006AF630 at 0x006AF6DA]
 #[test]
 fn an_unusable_item_leaves_the_slots_occupant() {
     let mut g = can_equip_game(None);

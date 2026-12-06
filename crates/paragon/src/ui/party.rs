@@ -1,28 +1,30 @@
-//! The party picker (#147): the game's partypicker.gfx (scene 0x1B, GameModePartyPicker, game mode 12), opened where the
-//! scripts call ShowPartyPickerGUI. The picker's rules (who is offered and locked, a click, Accept's states and events)
-//! are paragon-core's `screens` module, read from the exe's handlers; this file is the screen: the movie's paths, the
-//! scene's pointer, the messages routed.
+//! The party picker (#147): the game's partypicker.gfx (scene 0x1B, GameModePartyPicker, game mode 12), opened where
+//! the scripts call ShowPartyPickerGUI. The picker's rules (who is offered and locked, a click, Accept's states and
+//! events) are paragon-core's `screens` module, read from the exe's handlers; this file is the screen: the movie's
+//! paths, the scene's pointer, the messages routed.
 //!
 //! What was taken from where:
-//! - The movie (partypicker.gfx's ActionScript, FFDec export of the install's): four portraits at the bottom, the chosen
-//!   `PartyPicker.SelectedPartyMember.<0..3>` (`.ID`, `.Portrait`, `.PortraitProperties.PortraitTint`), a lock on each
-//!   whose ID is in `PartyPicker.LockedPartyMembers`; a tooltip of `PartyPicker.MouseOverName` and
+//! - The movie (partypicker.gfx's ActionScript, FFDec export of the install's): four portraits at the bottom, the
+//!   chosen `PartyPicker.SelectedPartyMember.<0..3>` (`.ID`, `.Portrait`, `.PortraitProperties.PortraitTint`), a lock
+//!   on each whose ID is in `PartyPicker.LockedPartyMembers`; a tooltip of `PartyPicker.MouseOverName` and
 //!   `MouseOverDescription`; Accept sends `GameModeController.SubmitPartyChanges`, Remove All
 //!   `GameModeController.ClearPartyPicker` (disabled unless `Party.PartyPickerGUIStatus` is PP_GUI_STATUS_USE, 2), a
-//!   portrait's click `GameModeController.UnselectPartyMember <slot>`. A click on a follower in the scene is the binding
-//!   SelectPartyMemberUnderCursorMessage (DAOLib message_handlers.csv; Eluvian's `party` tool drives it so, up to four
-//!   chosen).
+//!   portrait's click `GameModeController.UnselectPartyMember <slot>`. A click on a follower in the scene is the
+//!   binding SelectPartyMemberUnderCursorMessage (DAOLib message_handlers.csv; Eluvian's `party` tool drives it so, up
+//!   to four chosen).
 //! - The scripts (the toolset's): ShowPartyPickerGUI is called after a recruit (player_core's PARTY_MEMBER_HIRED, with
-//!   SetPartyPickerGUIStatus(2)) and at the camp's exit; the module gets EVENT_TYPE_PARTYPICKER_INIT (104) just before the
-//!   picker opens (sp_module_travel locks Alistair and Morrigan with FOLLOWER_STATE_LOCKEDACTIVE there before Lothering),
-//!   EVENT_TYPE_PARTYMEMBER_ADDED (66) and DROPPED (67) with the follower as object 0 for each change the picker makes
-//!   (module_core activates or deactivates it and sets its IN_PARTY or IN_CAMP flag), and EVENT_TYPE_PARTYPICKER_CLOSED
-//!   (71) after (sp_module_ppicker_closed, which does nothing when the status is READ_ONLY).
-//! - Follower states (DAOLib dev/PARTY.md): ACTIVE 1 and LOCKEDACTIVE 7 are the party, AVAILABLE 2 in the pool but not in
-//!   it; the engine's own events (66, 67) are the picker's (0x00636F50, 0x00766AB0).
+//!   SetPartyPickerGUIStatus(2)) and at the camp's exit; the module gets EVENT_TYPE_PARTYPICKER_INIT (104) just before
+//!   the picker opens (sp_module_travel locks Alistair and Morrigan with FOLLOWER_STATE_LOCKEDACTIVE there before
+//!   Lothering), EVENT_TYPE_PARTYMEMBER_ADDED (66) and DROPPED (67) with the follower as object 0 for each change the
+//!   picker makes (module_core activates or deactivates it and sets its IN_PARTY or IN_CAMP flag), and
+//!   EVENT_TYPE_PARTYPICKER_CLOSED (71) after (sp_module_ppicker_closed, which does nothing when the status is
+//!   READ_ONLY).
+//! - Follower states (DAOLib dev/PARTY.md): ACTIVE 1 and LOCKEDACTIVE 7 are the party, AVAILABLE 2 in the pool but not
+//!   in it; the engine's own events (66, 67) are the picker's (0x00636F50, 0x00766AB0).
 //!
-//! The scene: the engine shows the followers on the stage area (`char_stage`, their `char_<tag>` marks); gui_picker_stage.rs
-//! makes their figures and the camera, and the pointer here picks among them by a ray (DAOLib 403427d, 0x007675B0).
+//! The scene: the engine shows the followers on the stage area (`char_stage`, their `char_<tag>` marks);
+//! gui_picker_stage.rs makes their figures and the camera, and the pointer here picks among them by a ray (DAOLib
+//! 403427d, 0x007675B0).
 
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
@@ -38,27 +40,28 @@ use paragon_core::gui::GameMode;
 
 use paragon_core::gui::panels::party::PickerView;
 
-/// The picker's enter, run where the controller's update has taken the request ShowPartyPickerMessage filed (0x007183A0: only
-/// `SetGameMode(12, 0, 0)`, CALL 0x007183B1; the frame's head, CALL 0x00641F9A): `OnEnter` of mode 12, at the switch
-/// (crate::modes). From GameModeGUI the switch was that mode's leave first (0x007188C0): every full-screen screen popped
-/// ([`crate::ui::gui::pop_full_screens`]), the game's unpause being the leave's own in core; then the picker's enter
-/// (0x0076CF40), which pauses nothing: game mode 12 with the cover scene up. The module's PARTYPICKER_INIT is run and the
-/// screen put up over the party as it stands by [`open_step`].
+/// The picker's enter, run where the controller's update has taken the request ShowPartyPickerMessage filed
+/// (0x007183A0: only `SetGameMode(12, 0, 0)`, CALL 0x007183B1; the frame's head, CALL 0x00641F9A): `OnEnter` of mode
+/// 12, at the switch (crate::modes). From GameModeGUI the switch was that mode's leave first (0x007188C0): every
+/// full-screen screen popped ([`crate::ui::gui::pop_full_screens`]), the game's unpause being the leave's own in core;
+/// then the picker's enter (0x0076CF40), which pauses nothing: game mode 12 with the cover scene up. The module's
+/// PARTYPICKER_INIT is run and the screen put up over the party as it stands by [`open_step`].
 pub(crate) fn open(tree: Res<SharedTree>, left: Option<Res<PreviousState<GameMode>>>) {
     if left.is_some_and(|left| *left.get() == GameMode::Gui) {
         tree.lock().pop_full_screens();
     }
-    // `GameModePartyPicker::Enter` (0x0076CF40): the cover scene 0x22 shown (`ShowScene`, slot 0x34, CALL at 0x0076D156) and the
-    // mode opening (+0xA0 set); the entries are built when the update's wait for the cover ends ([`open_step`]).
+    // `GameModePartyPicker::Enter` (0x0076CF40): the cover scene 0x22 shown (`ShowScene`, slot 0x34, CALL at
+    // 0x0076D156) and the mode opening (+0xA0 set); the entries are built when the update's wait for the cover ends
+    // ([`open_step`]).
     let mut t = tree.lock();
     paragon_core::gui::panels::party::gui_fade_to_black_loading_on_show(&mut t);
     t.picker_phase = paragon_core::gui::mode_effects::PartyPickerPhase::entered();
 }
 
-/// The update's opening step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::gui::mode_effects::PartyPickerPhase::update`]):
-/// once the cover is ready or 2 s have passed, the module's PARTYPICKER_INIT is run, the entries are built, scene 0x1B is shown
-/// and the cover 0x22 hidden. Run in mode 12 alone (its run condition, gui.rs). Exclusive: PARTYPICKER_INIT runs the rules
-/// whole.
+/// The update's opening step (`GameModePartyPicker::Update` 0x0076C720,
+/// [`paragon_core::gui::mode_effects::PartyPickerPhase::update`]): once the cover is ready or 2 s have passed, the
+/// module's PARTYPICKER_INIT is run, the entries are built, scene 0x1B is shown and the cover 0x22 hidden. Run in mode
+/// 12 alone (its run condition, gui.rs). Exclusive: PARTYPICKER_INIT runs the rules whole.
 pub(crate) fn open_step(world: &mut World) {
     if !rules::has_rules(world) || !world.contains_resource::<crate::conversation::dialogue::talks::Talks>() {
         return;
@@ -120,15 +123,16 @@ pub(crate) fn open_step(world: &mut World) {
 
 /// The picker table's tags as `CCParty::BuildPartyPickerList` (0x00638580) reads them for paragon-core's
 /// `party_picker_entries`: the table the module names (`CCModule::GetPartyPicker` 0x0062EE20, `table`, "partypicker"
-/// unless a script's `SetPartyPickerStage` changed it) found by name (`GdaStore::FindTableByName` 0x004E0590, none and so no
-/// tags where there is no such table, 0x00638705), every row by index (its row count, slot +0x14, 0x00638712; the merged
-/// rows are by ID) and of each the string of column [`PICKER_TAG_COLUMN`] (slot +0x30, `M2DA::GetStringByIndices`
-/// 0x004EC250, at 0x00638746). That getter refuses only a column past the row's fields (0x004EC2E2), the row then skipped
-/// (0x0063874A) and the rows after it still read: a table without the column gives no tags here.
+/// unless a script's `SetPartyPickerStage` changed it) found by name (`GdaStore::FindTableByName` 0x004E0590, none and
+/// so no tags where there is no such table, 0x00638705), every row by index (its row count, slot +0x14, 0x00638712; the
+/// merged rows are by ID) and of each the string of column [`PICKER_TAG_COLUMN`] (slot +0x30,
+/// `M2DA::GetStringByIndices` 0x004EC250, at 0x00638746). That getter refuses only a column past the row's fields
+/// (0x004EC2E2), the row then skipped (0x0063874A) and the rows after it still read: a table without the column gives
+/// no tags here.
 ///
-/// Left: a cell of the column that is no string. The exe reads it as whatever `ReadWStringById` (0x004EC010) answers and
-/// seats it; here the row is skipped. partypicker.gda's third column is its Tag, a string in every row, and no shipped
-/// module names another table (dev/ledger_notes.csv, 0x00767830).
+/// Left: a cell of the column that is no string. The exe reads it as whatever `ReadWStringById` (0x004EC010) answers
+/// and seats it; here the row is skipped. partypicker.gda's third column is its Tag, a string in every row, and no
+/// shipped module names another table (dev/ledger_notes.csv, 0x00767830).
 fn picker_order(install: &daolib_sys::Index, table: &str) -> Vec<String> {
     let Some(worksheet) = paragon_data::install_data::worksheet_named(install, table) else {
         return Vec::new();
@@ -155,14 +159,14 @@ fn picker_order(install: &daolib_sys::Index, table: &str) -> Vec<String> {
 }
 
 /// The picker table's column of tags, by index (`PUSH 0x2` at 0x00638739, the string getter's column): the row's third
-/// field (the getter reads field 0x2715 + the index, 0x004EC2EE), the ID column counted (`Index::worksheet_columns` lists
-/// it first).
+/// field (the getter reads field 0x2715 + the index, 0x004EC2EE), the ID column counted (`Index::worksheet_columns`
+/// lists it first).
 const PICKER_TAG_COLUMN: usize = 2;
 
-/// The followers' names and portraits for the movie, and the one under the pointer (the area's own figures: the engine's
-/// stage is not made, #152); a left click the movie did not take chooses or unchooses it, as the scene's click does.
-/// Exclusive: the click chooses through the rules' world. The rules and the stage are read first ([`pointer_over`]), the
-/// interface's flags and the pointer's press after, then the click made.
+/// The followers' names and portraits for the movie, and the one under the pointer (the area's own figures: the
+/// engine's stage is not made, #152); a left click the movie did not take chooses or unchooses it, as the scene's click
+/// does. Exclusive: the click chooses through the rules' world. The rules and the stage are read first
+/// ([`pointer_over`]), the interface's flags and the pointer's press after, then the click made.
 pub(crate) fn pointer(
     world: &mut World,
     read: &mut SystemState<PointerRead>,
@@ -191,9 +195,9 @@ pub(crate) fn pointer(
         remote.last_press = None;
         return;
     };
-    // A click: SelectPartyMemberUnderCursorMessage (0x00768AE0), which picks its own entry under the cursor (`over`, the
-    // call at 0x00768B2F). The interface's slot 0x11C (the pointer over it) is what the movie took; the remote's press is
-    // over none.
+    // A click: SelectPartyMemberUnderCursorMessage (0x00768AE0), which picks its own entry under the cursor (`over`,
+    // the call at 0x00768B2F). The interface's slot 0x11C (the pointer over it) is what the movie took; the remote's
+    // press is over none.
     let remote_click = remote.last_press.take().is_some();
     let over_gui = gui.0 && !remote_click;
     gui.0 = true;
@@ -286,12 +290,12 @@ fn pointer_over(
         let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
         camera.viewport_to_world(eye, c / scale).ok()
     });
-    // The stage's pick (`PickEntryUnderCursor` 0x007675B0, core's `pick_entry_under_cursor`): what the ray meets under its
-    // mask, Creatures with the selection group (0x007676A4, 0x007676A6), nearest first, matched to the entries. Of each
-    // clone that is its coarse selection actor (`CreateCoarseSelectionActor` 0x006A1730 at 0x0076644E, a living creature's
-    // capsule) and its model's body shapes, of which `World::Raycast` (core's `raycast`, the selection-volume flag set by
-    // `PUSH 0x1` at 0x007676A4, a buffer of 0x20) keeps one for an object unless either is a selection actor's, taken as
-    // the nearest as the cursor's pick does (controls.rs `creature_bodies`).
+    // The stage's pick (`PickEntryUnderCursor` 0x007675B0, core's `pick_entry_under_cursor`): what the ray meets under
+    // its mask, Creatures with the selection group (0x007676A4, 0x007676A6), nearest first, matched to the entries. Of
+    // each clone that is its coarse selection actor (`CreateCoarseSelectionActor` 0x006A1730 at 0x0076644E, a living
+    // creature's capsule) and its model's body shapes, of which `World::Raycast` (core's `raycast`, the
+    // selection-volume flag set by `PUSH 0x1` at 0x007676A4, a buffer of 0x20) keeps one for an object unless either is
+    // a selection actor's, taken as the nearest as the cursor's pick does (controls.rs `creature_bodies`).
     let over = ray
         .and_then(|ray| {
             use crate::input::controls::{body_hit, body_size, selection_capsule};
@@ -341,8 +345,8 @@ fn pointer_over(
 pub(crate) mod scene {
     use crate::ui::gui::dispatch::Cx;
 
-    /// `GUIPartyPicker::OnShow` (0x0072B5B0), as the scene comes up: the list is built (`CCParty::BuildPartyPickerList`, `open`), the
-    /// application's pause is kept and lifted (`SetPaused(0)`).
+    /// `GUIPartyPicker::OnShow` (0x0072B5B0), as the scene comes up: the list is built
+    /// (`CCParty::BuildPartyPickerList`, `open`), the application's pause is kept and lifted (`SetPaused(0)`).
     pub(crate) fn on_show(cx: &mut Cx) {
         let kept = paragon_core::gui::panels::party::kept_pause_lifted(cx.world);
         cx.world.interface_mut().picker_was_paused = kept;
@@ -370,10 +374,11 @@ pub(crate) fn fade_message(message: &str, tree: &SharedTree) -> bool {
     paragon_core::gui::panels::party::fade_message(message, &mut tree.lock())
 }
 
-/// The update's closing step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::gui::mode_effects::PartyPickerPhase::update`]): the mode
-/// waits for the cover, its byte or 2 s (0x00B1D0E4), then hides scene 0x1B and finishes; the controller's leave
-/// (0x0076BEC0) hides the cover 0x22 and destroys the clones. The wait runs on the real clock (the picker holds the game's).
-/// Exclusive: the mode's finish is the rules' world's.
+/// The update's closing step (`GameModePartyPicker::Update` 0x0076C720,
+/// [`paragon_core::gui::mode_effects::PartyPickerPhase::update`]): the mode waits for the cover, its byte or 2 s
+/// (0x00B1D0E4), then hides scene 0x1B and finishes; the controller's leave (0x0076BEC0) hides the cover 0x22 and
+/// destroys the clones. The wait runs on the real clock (the picker holds the game's). Exclusive: the mode's finish is
+/// the rules' world's.
 pub(crate) fn close_step(world: &mut World) {
     if !rules::has_rules(world) {
         return;
@@ -401,9 +406,9 @@ pub(crate) fn close_step(world: &mut World) {
 }
 
 /// The picker's mode finished (`IsFinished` 0x0076AAB0): the controller's take (0x00640C60) serves the stack first, a
-/// conversation or a cut a script asked for while the picker was up, and then the base slot (+0x8C), the standing explore or
-/// combat (DAOLib dev/CUTSCENES.md "Who takes it": the base slot is not cleared when taken, so a finished stack mode falls
-/// back to it), whatever mode the picker was asked from.
+/// conversation or a cut a script asked for while the picker was up, and then the base slot (+0x8C), the standing
+/// explore or combat (DAOLib dev/CUTSCENES.md "Who takes it": the base slot is not cleared when taken, so a finished
+/// stack mode falls back to it), whatever mode the picker was asked from.
 fn close(w: &mut paragon_core::world::World) {
     w.finish_party_picker();
     info!(
@@ -412,10 +417,11 @@ fn close(w: &mut paragon_core::world::World) {
     );
 }
 
-/// GameModePartyPicker has no world pass (its slot 18 is the false stub 0x005C5E80, where explore's and GUI's answer true),
-/// so the area stands while it is up. core's `GameMode::runs_world` holds the AI pass the same way; the app's other systems
-/// have no such gate, so the virtual clock is held for them while the picker is up (the ledger's row for 0x005C5E80). It is
-/// no pause of the game's: the exe's picker calls no `SetPaused`, so the world's flag is left as it is.
+/// GameModePartyPicker has no world pass (its slot 18 is the false stub 0x005C5E80, where explore's and GUI's answer
+/// true), so the area stands while it is up. core's `GameMode::runs_world` holds the AI pass the same way; the app's
+/// other systems have no such gate, so the virtual clock is held for them while the picker is up (the ledger's row for
+/// 0x005C5E80). It is no pause of the game's: the exe's picker calls no `SetPaused`, so the world's flag is left as it
+/// is.
 pub(crate) fn hold(tree: Res<SharedTree>, holds: Option<ResMut<crate::frame::ClockHolds>>) {
     let up = tree.lock().picker.is_some();
     if let Some(mut holds) = holds
@@ -425,8 +431,8 @@ pub(crate) fn hold(tree: Res<SharedTree>, holds: Option<ResMut<crate::frame::Clo
     }
 }
 
-/// Escape: ExitPartyPickerMessage (the picker's own binding), the picker closed with the party unchanged. Exclusive: the
-/// message is the rules' world's.
+/// Escape: ExitPartyPickerMessage (the picker's own binding), the picker closed with the party unchanged. Exclusive:
+/// the message is the rules' world's.
 pub(crate) fn keys(world: &mut World) {
     if !rules::has_rules(world) {
         return;
@@ -446,8 +452,9 @@ pub(crate) fn keys(world: &mut World) {
 mod scene_tests {
     use super::*;
 
-    /// ShowPartyPickerMessage's handler 0x007183A0 files `SetGameMode(12)` (CALL 0x007183B1) and the controller's update takes it
-    /// (CALL 0x00641F9A): the picker's enter (0x0076CF40, the cover up, the mode opening) runs after the take, not at the filing.
+    /// ShowPartyPickerMessage's handler 0x007183A0 files `SetGameMode(12)` (CALL 0x007183B1) and the controller's
+    /// update takes it (CALL 0x00641F9A): the picker's enter (0x0076CF40, the cover up, the mode opening) runs after
+    /// the take, not at the filing.
     #[test]
     fn the_pickers_enter_runs_after_the_controller_takes_the_request() {
         let mut app = App::new();
@@ -485,8 +492,8 @@ mod scene_tests {
     }
 
     /// The picker's enter from the GUI mode shall follow that mode's leave, which pops every full-screen screen
-    /// (`GameModeGUI::Leave` 0x007188C0, then `GameModePartyPicker::Enter` 0x0076CF40, inside one switch); from explore no
-    /// screen is popped.
+    /// (`GameModeGUI::Leave` 0x007188C0, then `GameModePartyPicker::Enter` 0x0076CF40, inside one switch); from explore
+    /// no screen is popped.
     #[test]
     fn the_pickers_enter_from_the_gui_mode_pops_the_screens() {
         for (from, popped) in [(GameMode::Gui, true), (GameMode::Explore, false)] {

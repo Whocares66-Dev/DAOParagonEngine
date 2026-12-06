@@ -14,15 +14,15 @@ use paragon_core::rendering::emitter::decal_file;
 #[derive(Component)]
 pub(crate) struct RemoteOn;
 
-/// One remote material on a figure, whichever the crust attaches and the top effect's choice laid last (0x0079F7A0), kept
-/// through its effect's cessation until something else is laid or the effect is gone. A crust effect's remote material
-/// on the figure it is a crust of (the Spirit of Valor's ghost, 3007): the engine
-/// lays it on every material of the target that takes it, in the creature's own pass (0x00546350, 0x004F8F50; lib-agent-2's
-/// ghost-remote note, 2026-10-20), and takes it off when the effect is gone (0x00546490). Here its two vectors are
-/// set on the figure's character materials while the effect plays, and put back to none after: on each mesh, the one
-/// bound, its own, and, for a mesh the camera has faded, the one it had before the fade (#237: the level-up flash's
-/// light gave the hero's meshes copies for its 5 s, and the reset reached only those, so the materials they got back
-/// stayed red). The holders' choices are read over the rules by [`remote_choices`].
+/// One remote material on a figure, whichever the crust attaches and the top effect's choice laid last (0x0079F7A0),
+/// kept through its effect's cessation until something else is laid or the effect is gone. A crust effect's remote
+/// material on the figure it is a crust of (the Spirit of Valor's ghost, 3007): the engine lays it on every material of
+/// the target that takes it, in the creature's own pass (0x00546350, 0x004F8F50; lib-agent-2's ghost-remote note,
+/// 2026-10-20), and takes it off when the effect is gone (0x00546490). Here its two vectors are set on the figure's
+/// character materials while the effect plays, and put back to none after: on each mesh, the one bound, its own, and,
+/// for a mesh the camera has faded, the one it had before the fade (#237: the level-up flash's light gave the hero's
+/// meshes copies for its 5 s, and the reset reached only those, so the materials they got back stayed red). The
+/// holders' choices are read over the rules by [`remote_choices`].
 pub(crate) fn remote_materials(
     In(choices): In<RemoteChoices>,
     mut commands: Commands,
@@ -186,18 +186,18 @@ pub(crate) fn remote_materials(
     }
 }
 
-/// The holders' choices the effects ask for this frame, by effect: at its attach (`applying`), for an effect not yet seen
-/// attached, and at its removal, for one taken off and not yet seen removed. Only an effect with a key (its holder and its
-/// id there) asks.
+/// The holders' choices the effects ask for this frame, by effect: at its attach (`applying`), for an effect not yet
+/// seen attached, and at its removal, for one taken off and not yet seen removed. Only an effect with a key (its holder
+/// and its id there) asks.
 #[derive(Default)]
 pub(crate) struct RemoteChoices {
     attached: EntityHashMap<Option<(u32, i32)>>,
     removed: EntityHashMap<Option<(u32, i32)>>,
 }
 
-/// The holder's choice (core's `covering_visual`, 0x0079F7A0) for each effect [`remote_materials`] will ask it for, read over
-/// the rules: of the effect of its key, its flag `applying` at the attach and clear at the removal; an effect its holder no
-/// longer lists is not applied.
+/// The holder's choice (core's `covering_visual`, 0x0079F7A0) for each effect [`remote_materials`] will ask it for,
+/// read over the rules: of the effect of its key, its flag `applying` at the attach and clear at the removal; an effect
+/// its holder no longer lists is not applied.
 pub(crate) fn remote_choices(
     world: &World,
     effects: Query<(Entity, &VisualEffect)>,
@@ -238,9 +238,10 @@ struct Candidate {
     lays: bool,
 }
 
-/// Whether an effect's attach is a crust's (0x0079D690: the row's CrustEffect and a crust map in its model; effect +0x440).
-/// Asked only of an effect made or about to be made on an owner drawn, so the owner, its model and the effect's object
-/// are there (the starts skip an owner not drawn before they ask), and the model itself is the caller's entity.
+/// Whether an effect's attach is a crust's (0x0079D690: the row's CrustEffect and a crust map in its model; effect
+/// +0x440). Asked only of an effect made or about to be made on an owner drawn, so the owner, its model and the
+/// effect's object are there (the starts skip an owner not drawn before they ask), and the model itself is the caller's
+/// entity.
 pub(crate) fn crust_attached(asset: &EffectAsset) -> bool {
     let crust_map = asset.effect.items.iter().any(|i| i.crust_hook.is_some());
     paragon_core::rendering::visual_effect::placement::attach_to_owner_model(
@@ -253,8 +254,8 @@ pub(crate) fn crust_attached(asset: &EffectAsset) -> bool {
     .is_some_and(|a| a.crust_bound())
 }
 
-/// `VfxManager::ApplyRemoteMaterial` (0x0079ECA0) on the top effect `SelectTopEffectVisual` (0x0079F7A0) chose, by its key:
-/// the visual playing for it (not one already taken off) is the effect whose material the owner lays (the object's
+/// `VfxManager::ApplyRemoteMaterial` (0x0079ECA0) on the top effect `SelectTopEffectVisual` (0x0079F7A0) chose, by its
+/// key: the visual playing for it (not one already taken off) is the effect whose material the owner lays (the object's
 /// 0x00546350) if it is crust-attached with one (0x0079ECB8); none chosen, or one that does not lay, gives none and
 /// leaves the material laid as it is.
 fn apply_remote_material(list: &[Candidate], top: Option<(u32, i32)>) -> Option<Entity> {

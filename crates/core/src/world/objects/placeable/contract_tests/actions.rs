@@ -1,7 +1,7 @@
 //! What a user may do to a placeable: the two actions its state offers (`GetAction` 0x0074C720), a use that asks one
-//! (`UseObject` 0x007A78F0), the script's answer (`ForScript_SetPlaceableActionResult` 0x0074FC10 over the state table's
-//! `GetActionResult` 0x00A3BB10), the labels the pointer shows (`RefreshActionLabels` 0x0074C760) and whether the
-//! controlled creature can unlock it (`CanPerformPlaceableAction` 0x006A8860).
+//! (`UseObject` 0x007A78F0), the script's answer (`ForScript_SetPlaceableActionResult` 0x0074FC10 over the state
+//! table's `GetActionResult` 0x00A3BB10), the labels the pointer shows (`RefreshActionLabels` 0x0074C760) and whether
+//! the controlled creature can unlock it (`CanPerformPlaceableAction` 0x006A8860).
 
 use super::*;
 use crate::game::carry_out::use_object;
@@ -313,8 +313,8 @@ fn the_scripts_answer_to_a_use_moves_the_state_by_the_row() {
 }
 
 /// When a script runs SetPlaceableActionResult, the placeable shall immediately clear its action in use, whatever the
-/// result, and anything not a placeable shall be left alone. [ForScript_SetPlaceableActionResult 0x0074FC10: 0x0074FC4F;
-/// SETPLACEABLEACTIONRESULT 0x0065EEC0: 0x0065EF2E]
+/// result, and anything not a placeable shall be left alone. [ForScript_SetPlaceableActionResult 0x0074FC10:
+/// 0x0074FC4F; SETPLACEABLEACTIONRESULT 0x0065EEC0: 0x0065EF2E]
 #[test]
 fn the_scripts_answer_clears_the_action_in_use_either_way() {
     #[rustfmt::skip]
@@ -455,7 +455,8 @@ fn a_loaded_placeables_labels_follow_its_own_fields() {
         functions(w, &Interactions, None).refresh_action_labels(p, true);
         labels(w, p).0.unwrap()
     };
-    // A refresh before the save's state labels the template's Destroy, and nothing changes it until the refresh runs again.
+    // A refresh before the save's state labels the template's Destroy, and nothing changes it until the refresh runs
+    // again.
     assert_eq!(refresh(&mut w, plot), "s44");
     standing_of(&mut w, plot).protection.plot = true;
     assert_eq!(labels(&w, plot).0.as_deref(), Some("s44"));

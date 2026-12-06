@@ -8,7 +8,8 @@ use crate::world::game::Data;
 /// (`CCParty::GetSelectionFiltered(0x80, ..)`, `PUSH 0x80` at 0x00712747).
 const MARKER_FILTER: i32 = 0x80;
 
-/// `GameModeExplore::AttackTarget` (0x0070B980): a creature's attack target (`[[creature+0xC60]+4]`), -1 (none here) for a dead one.
+/// `GameModeExplore::AttackTarget` (0x0070B980): a creature's attack target (`[[creature+0xC60]+4]`), -1 (none here)
+/// for a dead one.
 pub fn attack_target(world: &World, creature: u32) -> Option<u32> {
     if world.is_dead(creature) {
         None
@@ -17,10 +18,10 @@ pub fn attack_target(world: &World, creature: u32) -> Option<u32> {
     }
 }
 
-/// The target every selected member attacks, as `UpdateSelectedTargetMarker` (0x00712700) finds it: over the selection with the members
-/// that [`MARKER_FILTER`] bars left out (0x00712747), the first member's `attack_target_unless_dead` (0x00712787), none (-1)
-/// as soon as any other's differs (0x007127A6), a dead member's counting as -1 so that it breaks the agreement; none with no
-/// member left or no party.
+/// The target every selected member attacks, as `UpdateSelectedTargetMarker` (0x00712700) finds it: over the selection
+/// with the members that [`MARKER_FILTER`] bars left out (0x00712747), the first member's `attack_target_unless_dead`
+/// (0x00712787), none (-1) as soon as any other's differs (0x007127A6), a dead member's counting as -1 so that it
+/// breaks the agreement; none with no member left or no party.
 fn common_attack_target(world: &World, data: Option<&dyn Data>) -> Option<u32> {
     let members = selection_filtered(world, data.unwrap_or(&crate::game::NoTables), MARKER_FILTER);
     let first = attack_target(world, *members.first()?);
@@ -60,8 +61,9 @@ mod party_tests {
     use crate::math::Vec3;
     use crate::test_support::creature;
 
-    /// `GameModeExplore::UpdateSelectedTargetMarker` 0x00712700: the first selected member's target (0x00712787), none as soon as another's
-    /// differs (0x007127A6), a dead member's counting as none (`AttackTarget` 0x0070B980), and none with no one selected.
+    /// `GameModeExplore::UpdateSelectedTargetMarker` 0x00712700: the first selected member's target (0x00712787), none
+    /// as soon as another's differs (0x007127A6), a dead member's counting as none (`AttackTarget` 0x0070B980), and
+    /// none with no one selected.
     #[test]
     fn update_selected_target_marker_0x00712700_finds_the_target_every_selected_member_attacks() {
         let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
@@ -109,7 +111,8 @@ mod tests {
     use crate::scripting::value::OBJECT_INVALID;
     use crate::world::state::object::ObjectType;
 
-    /// A party of three with the hero and `a` selected, and two foes `x` and `y` in their area: (world, hero, a, b, x, y).
+    /// A party of three with the hero and `a` selected, and two foes `x` and `y` in their area: (world, hero, a, b, x,
+    /// y).
     fn marker_party() -> (World, u32, u32, u32, u32, u32) {
         let (mut w, hero, a, b) = party_of_three();
         let here = w.place(hero).unwrap().area;
@@ -127,7 +130,8 @@ mod tests {
         w.creature(c).is_some_and(|c| c.cursor_targeted)
     }
 
-    /// 0x007127FE, 0x00712810: every selected member attacking one creature sets its +0xA10 and keeps it as the marked id.
+    /// 0x007127FE, 0x00712810: every selected member attacking one creature sets its +0xA10 and keeps it as the marked
+    /// id.
     #[test]
     fn update_selected_target_marker_0x00712700_marks_the_common_target() {
         let (mut w, hero, a, _, x, y) = marker_party();
@@ -193,8 +197,8 @@ mod tests {
         assert_eq!(w.interface().marked_target, None);
     }
 
-    /// `GetSelectionFiltered(MARKER_FILTER)` (0x00712750): a member whose effects carry the flag is left out, so the rest's
-    /// target is marked though it attacks another.
+    /// `GetSelectionFiltered(MARKER_FILTER)` (0x00712750): a member whose effects carry the flag is left out, so the
+    /// rest's target is marked though it attacks another.
     #[test]
     fn update_selected_target_marker_0x00712700_a_filtered_member_is_left_out() {
         let (mut w, hero, a, _, x, y) = marker_party();
@@ -246,7 +250,8 @@ mod tests {
         assert!(marked(&w, x));
     }
 
-    /// The byte is written only by the update (0x007127FE, 0x0071280B): between updates it holds, though the targets change.
+    /// The byte is written only by the update (0x007127FE, 0x0071280B): between updates it holds, though the targets
+    /// change.
     #[test]
     fn update_selected_target_marker_0x00712700_the_mark_holds_between_updates() {
         let (mut w, hero, a, _, x, y) = marker_party();
@@ -271,8 +276,8 @@ mod tests {
         (w, attacker, foe)
     }
 
-    /// `GameModeExplore::AttackTargetById` 0x0070C970: an id `GetCreatureById` (0x005D58C0) finds nothing for answers -1,
-    /// none (the JZ at 0x0070C985 to `OR EAX,-1` at 0x0070C993).
+    /// `GameModeExplore::AttackTargetById` 0x0070C970: an id `GetCreatureById` (0x005D58C0) finds nothing for answers
+    /// -1, none (the JZ at 0x0070C985 to `OR EAX,-1` at 0x0070C993).
     #[test]
     fn attack_target_by_id_0x0070c970_answers_none_for_no_object() {
         let (mut w, attacker, _) = attacker_and_foe();
@@ -282,10 +287,10 @@ mod tests {
     }
 
     /// `GameModeExplore::AttackTargetById` 0x0070C970 and `AttackTarget` 0x0070B980: a living creature (slot 0x1D0
-    /// answering 0, the JZ at 0x0070B993) answers its combat data's +4 (0x0070B99C-0x0070B9A2, called at 0x0070C98A), and
-    /// none where that holds none (-1). A dead creature (slot 0x1D0 nonzero) answers -1 (`OR EAX,-1` at 0x0070B995)
-    /// though its combat data still holds a target, and that target is its answer again once it lives. Only the creature
-    /// asked about is tested: a dead target is still answered, as the combat data holds it.
+    /// answering 0, the JZ at 0x0070B993) answers its combat data's +4 (0x0070B99C-0x0070B9A2, called at 0x0070C98A),
+    /// and none where that holds none (-1). A dead creature (slot 0x1D0 nonzero) answers -1 (`OR EAX,-1` at 0x0070B995)
+    /// though its combat data still holds a target, and that target is its answer again once it lives. Only the
+    /// creature asked about is tested: a dead target is still answered, as the combat data holds it.
     #[test]
     fn attack_target_0x0070b980_answers_a_living_creatures_combat_target() {
         let (mut w, attacker, foe) = attacker_and_foe();

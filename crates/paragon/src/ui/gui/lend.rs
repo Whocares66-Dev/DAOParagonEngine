@@ -2,11 +2,11 @@
 
 use crate::ui::gui::chargen_messages::CharGenState;
 
-/// What a movie's call may reach while the movies run. The engine's `SendMessage` is `Messages::Send`, synchronous, inside the
-/// ActionScript call (`GuiExternal::SendMessage` 0x0051C83B → 0x004D20C0; DAOLib dev/GUI.md), and the movies are written for it:
-/// they send, and read back on the next line. `drive` lends the script world and what the handlers write to its hooks for the
-/// time it steps the movies ([`Lending`]); a hook then answers a message at once ([`dispatch`]), and queues it for `actions`
-/// only where nothing is lent or the message needs the Bevy side.
+/// What a movie's call may reach while the movies run. The engine's `SendMessage` is `Messages::Send`, synchronous,
+/// inside the ActionScript call (`GuiExternal::SendMessage` 0x0051C83B → 0x004D20C0; DAOLib dev/GUI.md), and the movies
+/// are written for it: they send, and read back on the next line. `drive` lends the script world and what the handlers
+/// write to its hooks for the time it steps the movies ([`Lending`]); a hook then answers a message at once
+/// ([`dispatch`]), and queues it for `actions` only where nothing is lent or the message needs the Bevy side.
 #[derive(Clone, Default)]
 pub(super) struct Lend(std::rc::Rc<std::cell::RefCell<Option<Lent>>>);
 
@@ -25,9 +25,9 @@ impl Lend {
     }
 }
 
-/// The parts lent for as long as it lives, and put back when it goes: the app's world whole (the rules' world is the app's
-/// own), with the scripts read so far, the save screens' job and character creation's state taken out of it for the hooks,
-/// an empty world in its place meanwhile.
+/// The parts lent for as long as it lives, and put back when it goes: the app's world whole (the rules' world is the
+/// app's own), with the scripts read so far, the save screens' job and character creation's state taken out of it for
+/// the hooks, an empty world in its place meanwhile.
 pub(super) struct Lending<'a> {
     lend: &'a Lend,
     world: &'a mut bevy::prelude::World,
@@ -36,8 +36,8 @@ pub(super) struct Lending<'a> {
 }
 
 impl<'a> Lending<'a> {
-    /// Whether the app has what is lent: the rules' world, the scripts read so far, the save screens' job and creation's
-    /// state.
+    /// Whether the app has what is lent: the rules' world, the scripts read so far, the save screens' job and
+    /// creation's state.
     pub(super) fn can_lend(world: &bevy::prelude::World) -> bool {
         crate::scripting::rules::has_rules(world)
             && world.contains_resource::<crate::scripting::ScriptCache>()
@@ -87,8 +87,9 @@ mod tests {
     #[derive(bevy::prelude::Resource)]
     struct AppOwn;
 
-    /// While the movies step, a hook shall reach the app's world (its rules, its scripts read so far) through the lend, and
-    /// a hook inside a hook none; when the lend ends, the app's world shall be back whole, its rules and its own resources.
+    /// While the movies step, a hook shall reach the app's world (its rules, its scripts read so far) through the lend,
+    /// and a hook inside a hook none; when the lend ends, the app's world shall be back whole, its rules and its own
+    /// resources.
     #[test]
     fn the_lend_gives_the_world_while_it_lasts_and_takes_it_back() {
         let lend = Lend::default();

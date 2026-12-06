@@ -3,7 +3,8 @@
 use super::*;
 
 /// StartCharGen's bImportEnabled is the creation screen's import button alone (0x0066B0E0 stores it only for mode 0): a
-/// script that asks for creation with it on shows the button, and the level-up, whatever it is given, leaves it as it was.
+/// script that asks for creation with it on shows the button, and the level-up, whatever it is given, leaves it as it
+/// was.
 #[test]
 fn start_chargen_import_flag_belongs_to_creation() {
     use crate::test_support::call;
@@ -141,10 +142,10 @@ fn start_char_gen_0x0066b0e0_does_nothing_for_an_object_that_is_no_creature() {
     }
 }
 
-/// STARTCHARGEN (0x0066B0E0): a level-up of a creature whose auto level-up is on sends AutoLevelUpMessage (Messages::Send
-/// at 0x0066B22C), whose handler (0x007FCF60) delivers CHARGEN_AUTOLEVEL to the module at once, the creature its object 0:
-/// the module's script has run before the command returns. Then it ends (0x0066B2C2): no screen, no level-up byte, no
-/// mode, the import flag untouched, nothing queued.
+/// STARTCHARGEN (0x0066B0E0): a level-up of a creature whose auto level-up is on sends AutoLevelUpMessage
+/// (Messages::Send at 0x0066B22C), whose handler (0x007FCF60) delivers CHARGEN_AUTOLEVEL to the module at once, the
+/// creature its object 0: the module's script has run before the command returns. Then it ends (0x0066B2C2): no screen,
+/// no level-up byte, no mode, the import flag untouched, nothing queued.
 #[test]
 fn start_char_gen_0x0066b0e0_delivers_the_auto_level_up_inside_the_command() {
     let mut w = World::default();
@@ -190,9 +191,9 @@ fn start_char_gen_0x0066b0e0_records_the_heros_auto_level_up_in_the_story() {
     );
 }
 
-/// STARTCHARGEN (0x0066B0E0) takes the auto level-up path in mode 1 alone (`CMP [ESP+0xC],1` at 0x0066B1D6) and only for a
-/// non-zero GetAutoLevelUp (0x0066B1EA): creation of a creature with it on, or a level-up with it 0 or never set, sends no
-/// event and gives the creature its screen and the mode.
+/// STARTCHARGEN (0x0066B0E0) takes the auto level-up path in mode 1 alone (`CMP [ESP+0xC],1` at 0x0066B1D6) and only
+/// for a non-zero GetAutoLevelUp (0x0066B1EA): creation of a creature with it on, or a level-up with it 0 or never set,
+/// sends no event and gives the creature its screen and the mode.
 #[test]
 fn start_char_gen_0x0066b0e0_takes_the_auto_path_only_for_a_level_up_with_it_on() {
     for (mode, auto) in [(0, Some(1)), (1, Some(0)), (1, None)] {
@@ -209,9 +210,9 @@ fn start_char_gen_0x0066b0e0_takes_the_auto_path_only_for_a_level_up_with_it_on(
     }
 }
 
-/// STARTCHARGEN (0x0066B0E0) with a mode neither 0 nor 1: no screen is given the creature (the JNZ at 0x0066B322) and no
-/// import flag is stored, but the level-up byte is still written (false, 0x0066B374) and character creation's mode is
-/// still asked for (0x0066B38D).
+/// STARTCHARGEN (0x0066B0E0) with a mode neither 0 nor 1: no screen is given the creature (the JNZ at 0x0066B322) and
+/// no import flag is stored, but the level-up byte is still written (false, 0x0066B374) and character creation's mode
+/// is still asked for (0x0066B38D).
 #[test]
 fn start_char_gen_0x0066b0e0_asks_for_the_mode_for_any_other_mode() {
     let mut w = World::default();
@@ -226,10 +227,10 @@ fn start_char_gen_0x0066b0e0_asks_for_the_mode_for_any_other_mode() {
     assert_eq!(w.game_mode_controller().mode(), GameMode::CharGen);
 }
 
-/// StartCharGen (0x0066B0E0) asks for character creation's mode unforced (`SetGameMode(0xB, 0, 0)`, the CALL at 0x0066B38D) after
-/// setting the mode's level-up byte to whether it is a level-up (0x0066B377); the controller's next update takes the request off
-/// its stack, and the mode's enter clears the finished byte (0x0071956A). A level-up of a creature whose auto level-up is on
-/// ends at its message (the jump to 0x0066B394) and asks for no mode.
+/// StartCharGen (0x0066B0E0) asks for character creation's mode unforced (`SetGameMode(0xB, 0, 0)`, the CALL at
+/// 0x0066B38D) after setting the mode's level-up byte to whether it is a level-up (0x0066B377); the controller's next
+/// update takes the request off its stack, and the mode's enter clears the finished byte (0x0071956A). A level-up of a
+/// creature whose auto level-up is on ends at its message (the jump to 0x0066B394) and asks for no mode.
 #[test]
 fn start_chargen_asks_for_character_creations_mode_and_the_controller_takes_it() {
     use crate::test_support::call;
@@ -281,10 +282,10 @@ fn in_chargen_from(base: GameMode) -> World {
     w
 }
 
-/// `FinishFullScreenGUIForMode` (0x0060B200) in mode 11 with the hero's folder made sets the mode's finished byte (`SetFinished`
-/// 0x00719290, the JMP at 0x0060B241): `IsInterruptible` (0x00719260) answers false, and the controller's next update takes
-/// the standing base slot (`TakeRequest` 0x00640C60), so creation is left for explore. The finish takes no base of its own:
-/// creation entered from combat is left for combat, the standing base slot.
+/// `FinishFullScreenGUIForMode` (0x0060B200) in mode 11 with the hero's folder made sets the mode's finished byte
+/// (`SetFinished` 0x00719290, the JMP at 0x0060B241): `IsInterruptible` (0x00719260) answers false, and the
+/// controller's next update takes the standing base slot (`TakeRequest` 0x00640C60), so creation is left for explore.
+/// The finish takes no base of its own: creation entered from combat is left for combat, the standing base slot.
 #[test]
 fn finish_full_screen_gui_for_mode_0x0060b200_finishes_character_creation_with_its_folder() {
     for base in [GameMode::Explore, GameMode::Combat] {
@@ -308,8 +309,8 @@ fn finish_full_screen_gui_for_mode_0x0060b200_without_the_folder_finishes_nothin
     assert!(w.interface().chargen.is_interruptible());
 }
 
-/// In a mode neither 3 nor 11 (the JNZ at 0x0060B217) nothing is finished: the mode stays, and creation entered after it
-/// starts unfinished.
+/// In a mode neither 3 nor 11 (the JNZ at 0x0060B217) nothing is finished: the mode stays, and creation entered after
+/// it starts unfinished.
 #[test]
 fn finish_full_screen_gui_for_mode_0x0060b200_in_another_mode_finishes_nothing() {
     let mut w = World::default();
@@ -323,9 +324,9 @@ fn finish_full_screen_gui_for_mode_0x0060b200_in_another_mode_finishes_nothing()
     assert!(w.interface().chargen.is_interruptible());
 }
 
-/// In the GUI mode (3, the JZ at 0x0060B212) the finish is the GUI mode's (`GameModeGUI::SetFinished` 0x00717BA0, the JMP
-/// at 0x0060B250): the game goes back to the standing base, and the host is told to unpause only where the game was not
-/// paused as the mode was entered. Creation's finish does nothing there.
+/// In the GUI mode (3, the JZ at 0x0060B212) the finish is the GUI mode's (`GameModeGUI::SetFinished` 0x00717BA0, the
+/// JMP at 0x0060B250): the game goes back to the standing base, and the host is told to unpause only where the game was
+/// not paused as the mode was entered. Creation's finish does nothing there.
 #[test]
 fn finish_full_screen_gui_for_mode_0x0060b200_finishes_the_gui_mode() {
     for (base, paused) in [(GameMode::Explore, false), (GameMode::Combat, true)] {

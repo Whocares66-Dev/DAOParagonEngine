@@ -31,8 +31,8 @@ fn opening_a_store_binds_it_to_the_screen() {
 }
 
 /// When an item is bought and sold back, or sold and bought back, in one visit, the store shall immediately trade it at
-/// the first trade's price, so the purse ends where it began. [GetBuyPrice 0x007EB796, GetSellPrice 0x007EB716, SellItem
-/// 0x007EC3B4, BuyItem 0x007ED02A]
+/// the first trade's price, so the purse ends where it began. [GetBuyPrice 0x007EB796, GetSellPrice 0x007EB716,
+/// SellItem 0x007EC3B4, BuyItem 0x007ED02A]
 #[test]
 fn a_trade_undone_in_the_same_visit_returns_the_purse() {
     let cases = [

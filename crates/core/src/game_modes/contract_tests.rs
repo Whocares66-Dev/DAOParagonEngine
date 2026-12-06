@@ -59,11 +59,11 @@
 //!    reads.
 //! 10. A made character (`Chargen`, the app's new game made without the screen, `PARAGON_NEW_GAME`): the order it sends
 //!     its choices in and its exit point (1 where nothing was spent, else 2) are DAOLib's reading of the movie
-//!     (dev/CHARGEN.md, CharGenEnd's int 1), not an exe function's; the tests `open_10_*` state Paragon's side until the
-//!     movie's script (CharGen.as's CompleteChargen) is read against them.
-//! 11. A fifth pick at the party picker's opening: `BuildEntries` (0x0076C5CE) counts an ACTIVE or locked entry past the
-//!     four slots (+0xA2) without a slot, so its entry stays chosen and the count above four; `picker_start` gives it
-//!     no choice. No requirement states a pool with more than four to choose until the case is played in the running
+//!     (dev/CHARGEN.md, CharGenEnd's int 1), not an exe function's; the tests `open_10_*` state Paragon's side until
+//!     the movie's script (CharGen.as's CompleteChargen) is read against them.
+//! 11. A fifth pick at the party picker's opening: `BuildEntries` (0x0076C5CE) counts an ACTIVE or locked entry past
+//!     the four slots (+0xA2) without a slot, so its entry stays chosen and the count above four; `picker_start` gives
+//!     it no choice. No requirement states a pool with more than four to choose until the case is played in the running
 //!     game.
 //! 12. The mouse-over tint the party picker redraws after a click (`RedrawMouseOverTint` 0x007658E0 at 0x00768B57,
 //!     0x00768B6D) is the host's stage's; it differs only for an unavailable entry's tint, which the host's stage does
@@ -148,8 +148,8 @@ pub(super) fn mode_changes(events: &[(i32, Vec<i32>)]) -> Vec<(i32, i32)> {
 
 /// The modes the controller's switches entered since the last ask, in order: each switch tells the module with event 60
 /// (0x00641F72), and is the transition the host publishes as the game mode's state
-/// ([`crate::game_modes::game_mode_controller::publish_switch`]), which the host's rig, idle cursor and area slots follow.
-/// The due events are taken off the queue.
+/// ([`crate::game_modes::game_mode_controller::publish_switch`]), which the host's rig, idle cursor and area slots
+/// follow. The due events are taken off the queue.
 fn modes_switched_to(w: &mut World) -> Vec<GameMode> {
     mode_changes(&due_events(w))
         .into_iter()
@@ -446,7 +446,8 @@ fn within(a: Vec3, b: Vec3, tolerance: f32) -> bool {
     d.x.abs() < tolerance && d.y.abs() < tolerance && d.z.abs() < tolerance
 }
 
-/// A swing about z by the close-up's turn (0x0068D6BF..0x0068D6F0), each lane one double sum rounded to a float, z kept.
+/// A swing about z by the close-up's turn (0x0068D6BF..0x0068D6F0), each lane one double sum rounded to a float, z
+/// kept.
 fn swung(v: Vec3) -> Vec3 {
     use crate::game_modes::staging::{SHOT_SWING_COS, SHOT_SWING_SIN};
     let (vx, vy) = (f64::from(v.x), f64::from(v.y));

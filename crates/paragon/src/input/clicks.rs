@@ -2,8 +2,8 @@
 //! through, handled as the explore mode's (and the combat mode's, which derives from it) handlers handle them, at their
 //! dispatch, before the mode's update. The cursor's object and ground are the last update's pick ([`UnderCursor`]).
 //!
-//! Each message goes to the game mode controller, which offers it to the interface first and to the current mode only if
-//! the interface declines it (0x00640080): here a release whose press the interface took is the interface's
+//! Each message goes to the game mode controller, which offers it to the interface first and to the current mode only
+//! if the interface declines it (0x00640080): here a release whose press the interface took is the interface's
 //! ([`GuiTaken::took_press`], #253), and only the explore and combat modes take the world's clicks.
 //!
 //! - The act button's press: `PreMoveCharacterToLocationMessage` (0x0070AAF0) arms the move; its release:
@@ -49,8 +49,8 @@ pub(crate) struct ClickFrame<'w, 's> {
     sounds: Res<'w, crate::audio::gamesound::InterfaceSounds>,
 }
 
-/// The frame's click messages, in the order they were sent. Exclusive: each click runs the rules whole (an order's events
-/// at once on the scripts), between which the app's own answers are kept.
+/// The frame's click messages, in the order they were sent. Exclusive: each click runs the rules whole (an order's
+/// events at once on the scripts), between which the app's own answers are kept.
 pub(crate) fn handle(world: &mut World, frame: &mut SystemState<ClickFrame>) {
     if !rules::has_rules(world) || !world.contains_resource::<crate::world::level::Install>() {
         return;
@@ -72,7 +72,8 @@ pub(crate) fn handle(world: &mut World, frame: &mut SystemState<ClickFrame>) {
         (messages, *f.under, f.over.targeted_player, f.sounds.clone())
     };
     for message in messages {
-        // An aim begun in the GUI mode lives on there (`GameModeGUI::PerformAbility` 0x00718110), and Escape cancels it.
+        // An aim begun in the GUI mode lives on there (`GameModeGUI::PerformAbility` 0x00718110), and Escape cancels
+        // it.
         if message == KeyMessage::CancelAbilityTargeting {
             let (row, column) = rules::rules_mut(world).input_mut().aim.cancel();
             sounds.push(row, column);
@@ -159,9 +160,9 @@ mod tests {
     #[derive(Resource, Default)]
     struct Seen(Option<UnderCursor>);
 
-    /// A click acts on the pick its frame began with: the frame's click messages are handled as the input is dispatched,
-    /// before the mode's update makes the frame's pick. [`EclipseGame::Update` 0x00412EB0: the dispatch, then
-    /// `FrameUpdate`; `GameModeExplore::Update` 0x00712F90 calls `UpdateCursor` 0x0070F270 at 0x0071306A]
+    /// A click acts on the pick its frame began with: the frame's click messages are handled as the input is
+    /// dispatched, before the mode's update makes the frame's pick. [`EclipseGame::Update` 0x00412EB0: the dispatch,
+    /// then `FrameUpdate`; `GameModeExplore::Update` 0x00712F90 calls `UpdateCursor` 0x0070F270 at 0x0071306A]
     #[test]
     fn a_click_acts_on_the_pick_its_frame_began_with() {
         let mut app = App::new();

@@ -1,5 +1,6 @@
-//! The rings under the creatures and at the aim, which the engine makes effects of: a selection ring is an effect on the
-//! creature it stands under (`selection_rings`, 0x006AAC50), the aimed ability's mark one placed at its location (`aim_ring`).
+//! The rings under the creatures and at the aim, which the engine makes effects of: a selection ring is an effect on
+//! the creature it stands under (`selection_rings`, 0x006AAC50), the aimed ability's mark one placed at its location
+//! (`aim_ring`).
 
 use crate::creature::figure::HasFigure;
 use crate::creature::update_gate::UpdateGate;
@@ -16,9 +17,9 @@ use bevy::prelude::*;
 use paragon_core::world::creature::selection_ring::Located;
 use paragon_core::{gui::GameMode, world::creature::selection_ring};
 
-/// On the effect that draws a creature's selection ring: the creature it stands under. The creature's
-/// [`Ring`] is the other end, so it goes with the effect (the effect's nodes are the creature's children, and a shape change
-/// takes them with the figure: the ring is drawn again for the new one).
+/// On the effect that draws a creature's selection ring: the creature it stands under. The creature's [`Ring`] is the
+/// other end, so it goes with the effect (the effect's nodes are the creature's children, and a shape change takes them
+/// with the figure: the ring is drawn again for the new one).
 #[derive(Component)]
 #[relationship(relationship_target = Ring)]
 pub(crate) struct RingOf {
@@ -38,20 +39,22 @@ impl Ring {
     }
 }
 
-/// What a creature keeps of its selection ring (`CCCreature` +0xA0C its row, the mode-and-activity it last saw) and of the
-/// cursor (+0xA10): the engine's rings change only when a caller of the chooser runs, so these are what a run is compared with.
+/// What a creature keeps of its selection ring (`CCCreature` +0xA0C its row, the mode-and-activity it last saw) and of
+/// the cursor (+0xA10): the engine's rings change only when a caller of the chooser runs, so these are what a run is
+/// compared with.
 #[derive(Component, Default)]
 pub(crate) struct SelectionRing {
     held: Option<i64>,
     active: bool,
     targeted: bool,
-    /// `SetLocation` was told on the creature since the rings last ran ([`ring_located`]): its held row is placed again.
+    /// `SetLocation` was told on the creature since the rings last ran ([`ring_located`]): its held row is placed
+    /// again.
     located: bool,
 }
 
 /// `CCCreature::SetLocation` (0x006B6BC0) told on a creature ([`Located`]): the rings of its drawings marked for
-/// [`selection_rings`] to place the held row again (0x006B6DE3) at the rings' point of the frame. A drawing with no ring
-/// state yet is passed over, as the rings pass over a creature they meet first.
+/// [`selection_rings`] to place the held row again (0x006B6DE3) at the rings' point of the frame. A drawing with no
+/// ring state yet is passed over, as the rings pass over a creature they meet first.
 pub(crate) fn ring_located(located: On<Located>, objects: Query<&Drawings>, mut rings: Query<&mut SelectionRing>) {
     let Ok(drawings) = objects.get(located.entity) else {
         return;
@@ -63,18 +66,20 @@ pub(crate) fn ring_located(located: On<Located>, objects: Query<&Drawings>, mut 
     }
 }
 
-/// The rings under the creatures: a creature's ring is the engine's own effect (`CCCreature` +0xA08 its handle, +0xA0C its
-/// row), placed by 0x006A5F90 (the old one removed through `VfxManager::Remove`, the new made by `VfxManager::Place` on
-/// the creature with no location) with the row 0x006AAC50 chooses (core's `selection_ring`, whose tests are the contracts). 0x006AAC50's first test is
-/// the current game mode's slot 0x40 (the client's +0x114, its +0x74), which takes every ring away where it answers
-/// no: `GameModeCombat`'s answers yes (0x004137C0); `GameModeExplore`'s (0x0070B540) yes in combat (its +0x5C 1), or
-/// with the explore camera in the tactical view (`CameraControllerExplore` slot 0x3C, 0x0076EF50: its +0x90, the view
-/// flag zc < 0.5, CAMERA.md), or with input state 0x3A held; every other mode's (dialog, cutscene, GUI, ...) is the
-/// base's no (0x005C5E80). Input state 0x3A is `RadialPartySelectMode`, read from [`crate::input::Inputs`]. The ring's cursor flag (+0xA10) is the party's common attack target and its hostile flag (+0x4E8) the cached IsHostile, as below. The engine
-/// re-chooses only when a caller asks (below), and `SetLocation` places the held row again after a move (0x006B6DE3, core's
-/// `selection_ring::set_location`, told as [`Located`] and marked by [`ring_located`]). The slot 0x1D0 is `CCCreature::IsDead` (0x006A3660: no stats, or
-/// the health at slot 0x120 below 1).
-/// The mode's slot 0x40 and each creature's inputs are read over the rules by [`ring_creatures`].
+/// The rings under the creatures: a creature's ring is the engine's own effect (`CCCreature` +0xA08 its handle, +0xA0C
+/// its row), placed by 0x006A5F90 (the old one removed through `VfxManager::Remove`, the new made by
+/// `VfxManager::Place` on the creature with no location) with the row 0x006AAC50 chooses (core's `selection_ring`,
+/// whose tests are the contracts). 0x006AAC50's first test is the current game mode's slot 0x40 (the client's +0x114,
+/// its +0x74), which takes every ring away where it answers no: `GameModeCombat`'s answers yes (0x004137C0);
+/// `GameModeExplore`'s (0x0070B540) yes in combat (its +0x5C 1), or with the explore camera in the tactical view
+/// (`CameraControllerExplore` slot 0x3C, 0x0076EF50: its +0x90, the view flag zc < 0.5, CAMERA.md), or with input state
+/// 0x3A held; every other mode's (dialog, cutscene, GUI, ...) is the base's no (0x005C5E80). Input state 0x3A is
+/// `RadialPartySelectMode`, read from [`crate::input::Inputs`]. The ring's cursor flag (+0xA10) is the party's common
+/// attack target and its hostile flag (+0x4E8) the cached IsHostile, as below. The engine re-chooses only when a caller
+/// asks (below), and `SetLocation` places the held row again after a move (0x006B6DE3, core's
+/// `selection_ring::set_location`, told as [`Located`] and marked by [`ring_located`]). The slot 0x1D0 is
+/// `CCCreature::IsDead` (0x006A3660: no stats, or the health at slot 0x120 below 1). The mode's slot 0x40 and each
+/// creature's inputs are read over the rules by [`ring_creatures`].
 pub(crate) fn selection_rings(
     In(seen): In<RingsSeen>,
     mut commands: Commands,
@@ -102,8 +107,8 @@ pub(crate) fn selection_rings(
         creatures,
     } = seen;
     for (entity, draws, ring, mut state, gate, figure) in &mut objects {
-        // The creatures `CCCreature::SetLocation` was called on (0x006B6BC0) since the last run: each places its held row
-        // again (0x006B6DE3). The mark is taken whether or not the creature's ring is chosen this frame.
+        // The creatures `CCCreature::SetLocation` was called on (0x006B6BC0) since the last run: each places its held
+        // row again (0x006B6DE3). The mark is taken whether or not the creature's ring is chosen this frame.
         let located = match state.as_mut() {
             Some(s) if s.located => {
                 s.located = false;
@@ -119,14 +124,15 @@ pub(crate) fn selection_rings(
             continue;
         };
         let inputs = creature.inputs;
-        // The callers of `UpdateSelectionRing` (EFFECTS.md): the creature's update (`AIUpdate` 0x006BD4D0, 0x006BD6C7: one
-        // the throttle let through, and not a `Combatant` +0xBD4), the paused pass, a model's build (force 1, 0x006BE1CA) and
-        // the cursor coming onto or off the creature (`SetCursorTargeted` 0x006AAE00, 0x006AAE12).
+        // The callers of `UpdateSelectionRing` (EFFECTS.md): the creature's update (`AIUpdate` 0x006BD4D0, 0x006BD6C7:
+        // one the throttle let through, and not a `Combatant` +0xBD4), the paused pass, a model's build (force 1,
+        // 0x006BE1CA) and the cursor coming onto or off the creature (`SetCursorTargeted` 0x006AAE00, 0x006AAE12).
         let updated = UpdateGate::dt(gate, time.delta_secs()).is_some() && creature.not_combatant;
         let built = figure.is_some_and(|f| f.is_changed());
         let cursor = state.targeted != inputs.targeted;
         state.targeted = inputs.targeted;
-        // `SetActive` (0x006B5D90, 0x006B5E67) places the held row again or takes it away as the creature's activity turns.
+        // `SetActive` (0x006B5D90, 0x006B5E67) places the held row again or takes it away as the creature's activity
+        // turns.
         let placement = if located {
             selection_ring::set_location(state.held)
         } else if inputs.active != state.active {
@@ -171,8 +177,8 @@ pub(crate) fn selection_rings(
     }
 }
 
-/// A creature as its ring is chosen, read over the rules for [`selection_rings`]: the chooser's inputs, its appearance, and
-/// whether it is no `Combatant` (+0xBD4), whose update asks the chooser.
+/// A creature as its ring is chosen, read over the rules for [`selection_rings`]: the chooser's inputs, its appearance,
+/// and whether it is no `Combatant` (+0xBD4), whose update asks the chooser.
 pub(crate) struct RingCreature {
     inputs: selection_ring::RingInputs,
     appearance: i32,
@@ -233,14 +239,16 @@ pub(crate) fn ring_creatures(
             selected: selection.contains(&id),
             seen: c.seen_by_party,
             interactive: crate::render::glow::interactive(w, o),
-            // The cached IsHostile byte (+0x4E8, 0x006AAD81): the relation (`GetGroupHostility` 0x0064B9A0, as RestoreState
-            // 0x006A8AC0 calls it at 0x006A8BC8 and `OnGroupChanged` 0x006B8250) of the party's group (party+0x1E4) to the
-            // creature's, read as 1, and 0 with no party (0x006A8BF1); a reaction override (0x0064B900) is not part of it.
-            // A group not given is the constructor's -1 (0x00699670). Core keeps the byte (`cache_hostility`).
+            // The cached IsHostile byte (+0x4E8, 0x006AAD81): the relation (`GetGroupHostility` 0x0064B9A0, as
+            // RestoreState 0x006A8AC0 calls it at 0x006A8BC8 and `OnGroupChanged` 0x006B8250) of the party's group
+            // (party+0x1E4) to the creature's, read as 1, and 0 with no party (0x006A8BF1); a reaction override
+            // (0x0064B900) is not part of it. A group not given is the constructor's -1 (0x00699670). Core keeps the
+            // byte (`cache_hostility`).
             hostile: paragon_core::gui::explore_actions::is_hostile(w, id),
             in_combat: c.combat.is_in_combat(),
             // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
-            // (0x00712700, core's `update_selected_target_marker`) on the party's common attack target and clears on the one before.
+            // (0x00712700, core's `update_selected_target_marker`) on the party's common attack target and clears on
+            // the one before.
             targeted: c.cursor_targeted,
             controlled_has_ability,
         };
@@ -260,13 +268,13 @@ pub(crate) fn ring_creatures(
     }
 }
 
-/// The aimed ability's mark (aim.rs [`crate::input::aim::Mark`]; `UpdateAim` 0x00710F80): the engine's effect `g_aimRing`
-/// (0x00C0679C), made by `VfxManager::Place` at a location with the model's scale (the record's +8) when its row changes
-/// or a new aim begins (0x00C35E74), else moved there (`CCObject::SetPosition`) and, a cone's, turned to its direction
-/// (slot 0x1C0); taken away (`VfxManager::Remove`) when there is none. Its rows have no size models (Size1 0), so the
-/// owner's size changes nothing. The direction is the location's orientation (from the point back to the caster): the
-/// model's +y laid along it, so that the cone (fxg_cone_p, opening along its -y) opens toward the point. INFERRED: the
-/// slot 0x1C0's turn is not read; the cone was seen opening toward the cursor in vanilla, as here.
+/// The aimed ability's mark (aim.rs [`crate::input::aim::Mark`]; `UpdateAim` 0x00710F80): the engine's effect
+/// `g_aimRing` (0x00C0679C), made by `VfxManager::Place` at a location with the model's scale (the record's +8) when
+/// its row changes or a new aim begins (0x00C35E74), else moved there (`CCObject::SetPosition`) and, a cone's, turned
+/// to its direction (slot 0x1C0); taken away (`VfxManager::Remove`) when there is none. Its rows have no size models
+/// (Size1 0), so the owner's size changes nothing. The direction is the location's orientation (from the point back to
+/// the caster): the model's +y laid along it, so that the cone (fxg_cone_p, opening along its -y) opens toward the
+/// point. INFERRED: the slot 0x1C0's turn is not read; the cone was seen opening toward the cursor in vanilla, as here.
 pub(crate) fn aim_ring(
     mut commands: Commands,
     area: Res<crate::input::aim::AimArea>,
@@ -335,8 +343,9 @@ pub(crate) fn aim_ring(
 mod tests {
     use super::*;
 
-    /// A creature's ring is the other end of its effect's relationship: the effect gone (its root a child of the creature, so
-    /// taken by a shape change), the creature has no ring left to keep, and the ring system draws it for the new figure.
+    /// A creature's ring is the other end of its effect's relationship: the effect gone (its root a child of the
+    /// creature, so taken by a shape change), the creature has no ring left to keep, and the ring system draws it for
+    /// the new figure.
     #[test]
     fn a_ring_goes_with_its_effect() {
         let mut world = World::new();

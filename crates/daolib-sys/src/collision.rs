@@ -16,11 +16,13 @@ pub struct Hit {
     pub room: Option<i32>,
     /// The unit normal of the triangle met, on its upper side (z >= 0).
     pub normal: [f32; 3],
-    /// The surface's sound (a `sound_geometry_mat_types` row): the fourth word of the level's actor record met, which the
-    /// engine reads at 0x0081C4F0 for a ray's hit (DAOLib dev/COLLISION.md's actor record); 0 for no record. A placeable's shape gives its model's sound material instead (the first top node's `MMHNodeSoundMaterial`, 6330, which the exe caches at Object +0x2F0 by 0x00543E70; that the first top is the node is inferred, 0 with none).
+    /// The surface's sound (a `sound_geometry_mat_types` row): the fourth word of the level's actor record met, which
+    /// the engine reads at 0x0081C4F0 for a ray's hit (DAOLib dev/COLLISION.md's actor record); 0 for no record. A
+    /// placeable's shape gives its model's sound material instead (the first top node's `MMHNodeSoundMaterial`, 6330,
+    /// which the exe caches at Object +0x2F0 by 0x00543E70; that the first top is the node is inferred, 0 with none).
     pub sound: i32,
-    /// The ray report's edge angle in degrees (`RaycastReportAll::onHit` 0x00828400, record +0x30): how closely the ray passes
-    /// a sphere's, box's (at most 45) or capsule's edge, seen from its start; 0 for any other shape.
+    /// The ray report's edge angle in degrees (`RaycastReportAll::onHit` 0x00828400, record +0x30): how closely the ray
+    /// passes a sphere's, box's (at most 45) or capsule's edge, seen from its start; 0 for any other shape.
     pub edge_angle: f32,
 }
 
@@ -165,8 +167,9 @@ impl Collision {
         usize::try_from(n).map_err(|_| last_error())
     }
 
-    /// Adds the static actors the engine makes for SpeedTree trees (`SpeedTreeInstance::CreatePhysicsActor`, 0x005313E0):
-    /// each tree's collision objects, scaled and placed as the instance, at mask 0x01001020. The shapes added.
+    /// Adds the static actors the engine makes for SpeedTree trees (`SpeedTreeInstance::CreatePhysicsActor`,
+    /// 0x005313E0): each tree's collision objects, scaled and placed as the instance, at mask 0x01001020. The shapes
+    /// added.
     pub fn add_trees(&mut self, trees: &[TreeActor]) -> usize {
         let instances: Vec<ffi::dl_tree_instance> = trees
             .iter()
@@ -248,42 +251,43 @@ impl Collision {
         unsafe { ffi::dl_collision_level_meets(self.0, mask) != 0 }
     }
 
-    /// The first room `IAreaLayout::RoomAt` (0x005D1E00) would consider at a point: a ray down from 2 m above `at` under the
-    /// static geometry's mask (0x20), the first hit whose actor has a room id and whose shape is not a placeable's. None
-    /// where there is none; [`Self::room_hits`] has them all, for the room list's test.
+    /// The first room `IAreaLayout::RoomAt` (0x005D1E00) would consider at a point: a ray down from 2 m above `at`
+    /// under the static geometry's mask (0x20), the first hit whose actor has a room id and whose shape is not a
+    /// placeable's. None where there is none; [`Self::room_hits`] has them all, for the room list's test.
     pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
         let room = unsafe { ffi::dl_collision_room_at(self.0, at.as_ptr()) };
         (room != -1).then_some(room)
     }
 
-    /// Every room id `IAreaLayout::RoomAt` (0x005D1E00) considers at a point, in the order of its ray's hits: those whose actor
-    /// has a room id (not -1) and whose shape's groups lack bit 2 (the value 4, Placeables). The engine takes the first its
-    /// room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk. The SDK's report order is inferred nearest first.
+    /// Every room id `IAreaLayout::RoomAt` (0x005D1E00) considers at a point, in the order of its ray's hits: those
+    /// whose actor has a room id (not -1) and whose shape's groups lack bit 2 (the value 4, Placeables). The engine
+    /// takes the first its room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk. The SDK's report order is
+    /// inferred nearest first.
     pub fn room_hits(&self, at: [f32; 3]) -> Vec<i32> {
         let mut rooms = [0i32; 64];
         let n = unsafe { ffi::dl_collision_room_hits(self.0, at.as_ptr(), rooms.as_mut_ptr(), rooms.len() as u32) };
         rooms[..n as usize].to_vec()
     }
 
-    /// Whether a creature's capsule stood at `feet` overlaps a shape that `mask` meets (OverlapCapsule 0x0082EC20, DAOLib
-    /// #233): vertical, of `radius`, its cylinder `height` long, its centre `centre_above` over the feet. A box, sphere
-    /// or capsule is solid (a capsule wholly inside overlaps), a mesh is met by its triangles where one also meets the
-    /// box OverlapCapsule asks of it (centred between the caps' centres, half sizes radius, radius and the length between
-    /// them, 0x0082EDE5-0x0082EF3C; DAOLib #345).
+    /// Whether a creature's capsule stood at `feet` overlaps a shape that `mask` meets (OverlapCapsule 0x0082EC20,
+    /// DAOLib #233): vertical, of `radius`, its cylinder `height` long, its centre `centre_above` over the feet. A box,
+    /// sphere or capsule is solid (a capsule wholly inside overlaps), a mesh is met by its triangles where one also
+    /// meets the box OverlapCapsule asks of it (centred between the caps' centres, half sizes radius, radius and the
+    /// length between them, 0x0082EDE5-0x0082EF3C; DAOLib #345).
     pub fn overlaps_capsule(&self, feet: [f32; 3], radius: f32, height: f32, centre_above: f32, mask: u32) -> bool {
         unsafe { ffi::dl_collision_overlap_capsule(self.0, feet.as_ptr(), radius, height, centre_above, mask) != 0 }
     }
 
-    /// Whether a sphere at `centre` of `radius` overlaps a shape that `mask` meets (OverlapSphere 0x0082E980): shapes as
-    /// [`Self::overlaps_capsule`] takes them, a mesh by its triangles alone, with no box test.
+    /// Whether a sphere at `centre` of `radius` overlaps a shape that `mask` meets (OverlapSphere 0x0082E980): shapes
+    /// as [`Self::overlaps_capsule`] takes them, a mesh by its triangles alone, with no box test.
     pub fn overlaps_sphere(&self, centre: [f32; 3], radius: f32, mask: u32) -> bool {
         unsafe { ffi::dl_collision_overlap_sphere(self.0, centre.as_ptr(), radius, mask) != 0 }
     }
 
-    /// A capsule of `radius` from `from` to `from` + (0, 0, `height`) swept along `to` - `from` against the shapes `mask`
-    /// meets, as `overlaps_capsule` takes them (SweepCapsule 0x0082F600, CPU PhysX): the explore camera's pick of the
-    /// hits (0x006490B0), the one nearest `from`, as its point plus its normal times the radius; none where it touches
-    /// nothing.
+    /// A capsule of `radius` from `from` to `from` + (0, 0, `height`) swept along `to` - `from` against the shapes
+    /// `mask` meets, as `overlaps_capsule` takes them (SweepCapsule 0x0082F600, CPU PhysX): the explore camera's pick
+    /// of the hits (0x006490B0), the one nearest `from`, as its point plus its normal times the radius; none where it
+    /// touches nothing.
     pub fn sweep_capsule(&self, from: [f32; 3], to: [f32; 3], radius: f32, height: f32, mask: u32) -> Option<[f32; 3]> {
         let mut centre = [0.0f32; 3];
         let met = unsafe {
@@ -300,11 +304,12 @@ impl Collision {
         (met != 0).then_some(centre)
     }
 
-    /// The earliest touch of a vertical capsule moved by `motion`: from `p0` up `height` (between its caps' centres), of
-    /// `radius`, against the shapes `mask` meets (as `overlaps_capsule` takes them) and against `others`, other vertical
-    /// capsules given as their p0, height and radius (`[x, y, z, height, radius]`). A character controller's sweep
-    /// (native/daolib_shim.h, `dl_collision_sweep_first`), backed by CPU PhysX 5.9.1; none where it touches nothing. A touch at the start
-    /// (distance 0) is no touch, as PhysX's `CollideGeoms` drops it with no overlap recovery (#246).
+    /// The earliest touch of a vertical capsule moved by `motion`: from `p0` up `height` (between its caps' centres),
+    /// of `radius`, against the shapes `mask` meets (as `overlaps_capsule` takes them) and against `others`, other
+    /// vertical capsules given as their p0, height and radius (`[x, y, z, height, radius]`). A character controller's
+    /// sweep (native/daolib_shim.h, `dl_collision_sweep_first`), backed by CPU PhysX 5.9.1; none where it touches
+    /// nothing. A touch at the start (distance 0) is no touch, as PhysX's `CollideGeoms` drops it with no overlap
+    /// recovery (#246).
     pub fn sweep_first(
         &self,
         p0: [f32; 3],
@@ -371,8 +376,8 @@ impl Collision {
         self.cast_all_with(from, to, mask, capacity, false)
     }
 
-    /// [`Collision::cast_all`] without the hits on a triangle's back: a mesh shape is single-sided to a ray and a solid is
-    /// hit from outside only, so a ray starting inside a volume meets none of its faces (the cursor's ray; inferred,
+    /// [`Collision::cast_all`] without the hits on a triangle's back: a mesh shape is single-sided to a ray and a solid
+    /// is hit from outside only, so a ray starting inside a volume meets none of its faces (the cursor's ray; inferred,
     /// PhysX 2.8's NX_MESH_DOUBLE_SIDED off).
     pub fn cast_all_front(&self, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize) -> Vec<Hit> {
         self.cast_all_with(from, to, mask, capacity, true)
@@ -441,8 +446,8 @@ mod tests {
         (a - b).abs() < 0.01
     }
 
-    /// 0x00531444: with no collision object the actor is not made; nothing is added and nothing is met, and a tree beside
-    /// it with objects still gets its own.
+    /// 0x00531444: with no collision object the actor is not made; nothing is added and nothing is met, and a tree
+    /// beside it with objects still gets its own.
     #[test]
     fn create_physics_actor_makes_nothing_for_a_tree_without_collision_objects() {
         let mut scene = Collision::new();
@@ -476,9 +481,9 @@ mod tests {
         assert!(scene.cast([10.0, 0.0, 10.0], [10.0, 0.0, 1.2], TREE_MASK).is_none());
     }
 
-    /// Type 1: `CapsuleShapePrototype(scale * dimensions[0], scale * dimensions[1])` (0x0053155C-0x00531583), the radius
-    /// and the height between the caps' centres, stood up along z from the ground by its prototype (0x0052D380: centre at
-    /// radius + height / 2).
+    /// Type 1: `CapsuleShapePrototype(scale * dimensions[0], scale * dimensions[1])` (0x0053155C-0x00531583), the
+    /// radius and the height between the caps' centres, stood up along z from the ground by its prototype (0x0052D380:
+    /// centre at radius + height / 2).
     #[test]
     fn create_physics_actor_makes_a_capsule_of_the_scaled_radius_and_height_standing_up() {
         let mut scene = Collision::new();
@@ -588,7 +593,8 @@ mod tests {
         assert!(near(top.point[2], 6.0), "top at 6: {:?}", top.point);
     }
 
-    /// Every shape's mask is 0x01001020 (0x0053167B): a ray sharing any of its bits meets it, one sharing none does not.
+    /// Every shape's mask is 0x01001020 (0x0053167B): a ray sharing any of its bits meets it, one sharing none does
+    /// not.
     #[test]
     fn create_physics_actor_gives_every_shape_the_trees_mask() {
         let mut scene = Collision::new();
@@ -677,8 +683,8 @@ mod tests {
     const VECTOR3: u32 = 10;
     const QUATERNION: u32 = 13;
     /// A .phy's labels (DAOLib dao/core/Collision.cpp): a shape's MMHShapeType, rotation (x, y, z, w), position,
-    /// MMHShapeCollisionMaskPlaceables and MaskStaticGeometry, its type struct with a box's half-extents and a sphere's or
-    /// capsule's radius and a capsule's height, and a node's children.
+    /// MMHShapeCollisionMaskPlaceables and MaskStaticGeometry, its type struct with a box's half-extents and a sphere's
+    /// or capsule's radius and a capsule's height, and a node's children.
     const SHAPE_TYPE: u32 = 0x17AA; // 0x00589DFE
     const ROTATION: u32 = 6060;
     const POSITION: u32 = 6061;
@@ -693,7 +699,8 @@ mod tests {
     const SPHERE: u32 = 1;
     const BOX: u32 = 2;
     const CAPSULE: u32 = 3;
-    /// The groups bits the two mask flags give a shape (DAOLib `kPlaceables`, `kStaticGeometry`), and one neither gives.
+    /// The groups bits the two mask flags give a shape (DAOLib `kPlaceables`, `kStaticGeometry`), and one neither
+    /// gives.
     const PLACEABLES: u32 = 0x4;
     const STATIC_GEOMETRY: u32 = 0x20;
     const CREATURES: u32 = 0x10;
@@ -810,8 +817,8 @@ mod tests {
     }
 
     /// Whenever a ray that asks for the edge angle hits a capsule, the report shall measure the ray's point nearest the
-    /// capsule's centre along the capsule's axis, divide it by the ray's end measured the same way, hold the quotient to
-    /// the capsule's height either way, and answer the sphere edge angle about the axis' point there.
+    /// capsule's centre along the capsule's axis, divide it by the ray's end measured the same way, hold the quotient
+    /// to the capsule's height either way, and answer the sphere edge angle about the axis' point there.
     /// [RaycastReportAll::onHit 0x00828400: the quotient 0x00828844-0x008288C0, AngleToSphereEdgeDegrees 0x008220D0]
     #[test]
     fn a_capsules_edge_angle_divides_by_the_rays_end_along_the_axis() {
@@ -1168,8 +1175,8 @@ mod tests {
         assert_eq!(met, vec![9.0, 19.0, 29.0], "{hits:?}");
     }
 
-    /// The height in z of the capsule `PhysicsScene::SweepCapsule` 0x0082F600 sweeps: the start plus (0, 0, the float at
-    /// 0x00AE7BD8) is its second end (0x0082F694-0x0082F6AE).
+    /// The height in z of the capsule `PhysicsScene::SweepCapsule` 0x0082F600 sweeps: the start plus (0, 0, the float
+    /// at 0x00AE7BD8) is its second end (0x0082F694-0x0082F6AE).
     const SWEEP_CAPSULE_HEIGHT: f32 = 0.1;
     /// The camera's capsule radius (the pull-in's 0.25, 0x006C3710).
     const SWEEP_RADIUS: f32 = 0.25;
@@ -1184,8 +1191,8 @@ mod tests {
     }
 
     /// `PhysicsScene::SweepCapsule` 0x0082F600: the capsule runs from the start up to the start plus (0, 0, 0.1)
-    /// (0x0082F6AE), of the radius passed (0x0082F76A): a sphere 1.2 above its top end and one 1.2 below its bottom end are
-    /// within 1.25 and touched, ones 1.3 off are not.
+    /// (0x0082F6AE), of the radius passed (0x0082F76A): a sphere 1.2 above its top end and one 1.2 below its bottom end
+    /// are within 1.25 and touched, ones 1.3 off are not.
     #[test]
     fn sweep_capsule_sweeps_a_capsule_from_the_start_up_by_its_height() {
         for (z, touched) in [(1.3, true), (1.4, false), (-1.2, true), (-1.3, false)] {
@@ -1211,8 +1218,8 @@ mod tests {
         }
     }
 
-    /// `PhysicsScene::SweepCapsule` 0x0082F600 moves the capsule along end - start (0x0082F7F2): a shape behind the start
-    /// or past the end is not touched, and an end at the start sweeps nowhere.
+    /// `PhysicsScene::SweepCapsule` 0x0082F600 moves the capsule along end - start (0x0082F7F2): a shape behind the
+    /// start or past the end is not touched, and an end at the start sweeps nowhere.
     #[test]
     fn sweep_capsule_moves_along_end_less_start() {
         let mut scene = Collision::new();
@@ -1231,8 +1238,8 @@ mod tests {
         assert!(near3(back, [-8.75, 0.0, 0.0]), "{back:?}");
     }
 
-    /// `PhysicsScene::SweepCapsule` 0x0082F600 puts the caller's mask in the sweep's groups mask (0x0082F7EF): a shape is
-    /// touched when its bits share one with the mask and not otherwise, though it lies in the way.
+    /// `PhysicsScene::SweepCapsule` 0x0082F600 puts the caller's mask in the sweep's groups mask (0x0082F7EF): a shape
+    /// is touched when its bits share one with the mask and not otherwise, though it lies in the way.
     #[test]
     fn sweep_capsule_touches_only_the_shapes_the_mask_meets() {
         let mut scene = Collision::new();
@@ -1294,9 +1301,10 @@ mod tests {
         assert!(near3(centre, [8.75, 0.0, 0.0]), "{centre:?}");
     }
 
-    /// `PhysicsScene::SweepCapsule` 0x0082F600 reports each hit's contact (+0x18) and normal (+0x24) (0x0082F913-0x0082F967),
-    /// which the camera's caller makes contact + normal * radius: the centre of the capsule where it touched. A sphere off
-    /// to the side is touched on its flank, the capsule still on its line: (10 - sqrt(1.25^2 - 1), 0, 0).
+    /// `PhysicsScene::SweepCapsule` 0x0082F600 reports each hit's contact (+0x18) and normal (+0x24)
+    /// (0x0082F913-0x0082F967), which the camera's caller makes contact + normal * radius: the centre of the capsule
+    /// where it touched. A sphere off to the side is touched on its flank, the capsule still on its line: (10 -
+    /// sqrt(1.25^2 - 1), 0, 0).
     #[test]
     fn sweep_capsule_hit_is_its_contact_and_normal() {
         let mut scene = Collision::new();
@@ -1305,8 +1313,8 @@ mod tests {
         assert!(near3(centre, [9.25, 0.0, 0.0]), "{centre:?}");
     }
 
-    /// `PhysicsScene::SweepCapsule` 0x0082F600 answers whether any hit was recorded (0x0082F9D2): none in an empty scene
-    /// or one whose shapes are out of the way.
+    /// `PhysicsScene::SweepCapsule` 0x0082F600 answers whether any hit was recorded (0x0082F9D2): none in an empty
+    /// scene or one whose shapes are out of the way.
     #[test]
     fn sweep_capsule_answers_nothing_where_it_touches_nothing() {
         let mut scene = Collision::new();
@@ -1336,8 +1344,8 @@ mod tests {
     }
 
     /// A model of collision objects, each a named node's (`name`, its MMHNodeCollisionObjType, its shapes): the `.phy`,
-    /// whose top holds a `cobj` for each with its `shap`s, and the `.mmh`, whose top holds a node of each name, unturned
-    /// at the model's origin.
+    /// whose top holds a `cobj` for each with its `shap`s, and the `.mmh`, whose top holds a node of each name,
+    /// unturned at the model's origin.
     fn model(cobjs: &[(&str, u32, &[Part])]) -> (Vec<u8>, Vec<u8>) {
         let list_of = |template: u32| template | ((LIST | STRUCT) << 16);
         let count = cobjs.len() as u32;

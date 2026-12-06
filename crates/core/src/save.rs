@@ -1,7 +1,7 @@
 //! Saving and loading a game (the exe's Save subsystem): whether a save or a load may begin, the order the holders are
 //! written and read in, and the marks that tell the holders "this is a save's load" and "a save is being written". The
-//! area is a sequencer: it holds no game state of its own beyond those marks, and what each holder writes and reads is the
-//! holder's (the module's, the areas', the party's, each object class's). The save's bytes are DAOLib's to read and
+//! area is a sequencer: it holds no game state of its own beyond those marks, and what each holder writes and reads is
+//! the holder's (the module's, the areas', the party's, each object class's). The save's bytes are DAOLib's to read and
 //! write; the host reads the file, writes it, and builds the world from it.
 //!
 //! - [`ask`]: the save proxy's answers to a save, a load and a resume (`SaveLoadProxy`).

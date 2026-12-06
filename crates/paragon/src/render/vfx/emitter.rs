@@ -1,5 +1,5 @@
-//! The emitters of the effects, the app's side: the rules are core's (`paragon_core::rendering::emitter`: an emitter
-//! as it runs, [`paragon_core::rendering::emitter::sim::EmitterSim`]); here are what it is drawn with (an emitter's meshes
+//! The emitters of the effects, the app's side: the rules are core's (`paragon_core::rendering::emitter`: an emitter as
+//! it runs, [`paragon_core::rendering::emitter::sim::EmitterSim`]); here are what it is drawn with (an emitter's meshes
 //! and entities), the shared generator and budget as resources, and the system that runs every emitter each frame
 //! ([`simulate_emitters`]): it gathers each emitter's [`Frame`] from Bevy's transforms, the camera and the world, asks
 //! core to update it and to fill it, and draws what core gives back.
@@ -73,8 +73,8 @@ impl EmitterSim {
     }
 }
 
-/// The emitter blueprints of an effect's model, by item, as core reads them: each of the shim's made core's plain struct
-/// of the same fields, once, where the effect is loaded.
+/// The emitter blueprints of an effect's model, by item, as core reads them: each of the shim's made core's plain
+/// struct of the same fields, once, where the effect is loaded.
 pub(crate) fn blueprints(effect: &daolib_sys::Effect) -> Vec<Option<Emitter>> {
     effect.items.iter().map(|i| i.emitter.as_ref().map(blueprint)).collect()
 }
@@ -244,10 +244,10 @@ impl ParticleScene for crate::movement::ground::Ground {
     }
 }
 
-/// An object placed with its emitters' motion frames reset (`SetPlaceTeleport`, Object slot 6, 0x00547940: the place, then
-/// `UpdateMotionFrames(1)` on every emitter, so an emitter's previous frame is the new one and no particle is born along the
-/// move; plain `SetPlace` leaves them). Sent for the object a script placed, which the level loader's placed models do at
-/// their first step; that a script's SetPosition places by this and not by `SetPlace` is inferred.
+/// An object placed with its emitters' motion frames reset (`SetPlaceTeleport`, Object slot 6, 0x00547940: the place,
+/// then `UpdateMotionFrames(1)` on every emitter, so an emitter's previous frame is the new one and no particle is born
+/// along the move; plain `SetPlace` leaves them). Sent for the object a script placed, which the level loader's placed
+/// models do at their first step; that a script's SetPosition places by this and not by `SetPlace` is inferred.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct PlaceTeleport(pub Entity);
 
@@ -277,9 +277,9 @@ fn show(visibility: &mut Query<&mut Visibility>, entity: Entity, shown: bool) {
     }
 }
 
-/// The effects whose holder does not emit, read over the rules for [`simulate_emitters`]: the Object's emit bit, which the
-/// game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin; core's `holder_emits`), of the object the effect is
-/// held by, or of the object drawn by its owner.
+/// The effects whose holder does not emit, read over the rules for [`simulate_emitters`]: the Object's emit bit, which
+/// the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin; core's `holder_emits`), of the object the
+/// effect is held by, or of the object drawn by its owner.
 pub(crate) fn silent_effects(
     world: &World,
     effects: Query<(Entity, &VisualEffect)>,
@@ -300,9 +300,9 @@ pub(crate) fn silent_effects(
 }
 
 /// The scene's emitter manager (`EmitterManager::BeginUpdate` 0x0046E040 and the scene's distance fades,
-/// `EclipseUmbraScene::UpdateEmitters` 0x00467380), after the frame's transforms are propagated: for each emitter of each
-/// effect, its frame gathered, core's update and fill asked, and what they give drawn; an effect [`silent_effects`] found
-/// does not emit.
+/// `EclipseUmbraScene::UpdateEmitters` 0x00467380), after the frame's transforms are propagated: for each emitter of
+/// each effect, its frame gathered, core's update and fill asked, and what they give drawn; an effect
+/// [`silent_effects`] found does not emit.
 pub(crate) fn simulate_emitters(
     In(silent): In<bevy::ecs::entity::EntityHashSet>,
     mut commands: Commands,
@@ -533,7 +533,8 @@ mod tests {
     use super::*;
 
     /// The opacity the visitor hands on is the scene's own (+0x48, FLD at 0x00466FC1), which `SetCutoff` (0x004670C0)
-    /// holds at 1 while the cutoff system is off: the value the roof fade keeps as `shown`, 1 until it is given another.
+    /// holds at 1 while the cutoff system is off: the value the roof fade keeps as `shown`, 1 until it is given
+    /// another.
     #[test]
     fn the_scenes_cutoff_starts_at_one_so_cut_away_emitters_start_whole() {
         let fade = crate::camera::cutoff::RoofFade::default();
@@ -638,9 +639,9 @@ mod tests {
         assert!(effect_seen(&two_sprites(object, vec![far, away]), None, &globals));
     }
 
-    /// `SuspendForCutscene` (0x0067C980, with 1 from the cut player) turns the party's flag off and every other object's on,
-    /// then the cut turns on each object it binds (slot 0x134 with 1, 0x007E4089-0x007E409F): the party's effects stop their
-    /// births but for the cut's own actors.
+    /// `SuspendForCutscene` (0x0067C980, with 1 from the cut player) turns the party's flag off and every other
+    /// object's on, then the cut turns on each object it binds (slot 0x134 with 1, 0x007E4089-0x007E409F): the party's
+    /// effects stop their births but for the cut's own actors.
     #[test]
     fn a_cut_silences_the_party_but_its_own_actors() {
         let mut world = paragon_core::world::World::default();

@@ -1,7 +1,7 @@
-//! What a creature's sounds are made of, and the event each of its clips' sound events names in the sound tables (DAOLib
-//! dev/AUDIO.md, section 8): the materials `CCCreature::SetSoundMaterials` (0x006A0910) keeps, the labels the hit tables
-//! are read by, and the table, row and column of each event `CCCreature::PlayAnimationEventSound` (0x006B6290) plays. The
-//! host reads the cells ([`Data`]) and plays what these name.
+//! What a creature's sounds are made of, and the event each of its clips' sound events names in the sound tables
+//! (DAOLib dev/AUDIO.md, section 8): the materials `CCCreature::SetSoundMaterials` (0x006A0910) keeps, the labels the
+//! hit tables are read by, and the table, row and column of each event `CCCreature::PlayAnimationEventSound`
+//! (0x006B6290) plays. The host reads the cells ([`Data`]) and plays what these name.
 
 use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
 use crate::audio::movement_sounds::clamp_armour;
@@ -18,14 +18,16 @@ use crate::{SPACE_AND_TAB, trim};
 /// The table number [`Data`]'s reads take for a table named by its file (`GetM2DA*`'s -1).
 const BY_FILE: i32 = -1;
 
-/// The worksheet `CAppearance::EquipmentVariationTable` (0x00748550) answers for a slot with no variation or no base item.
+/// The worksheet `CAppearance::EquipmentVariationTable` (0x00748550) answers for a slot with no variation or no base
+/// item.
 const DEFAULT_VARIATION_SHEET: i32 = 0x50;
 
-/// The footstep type and the size `SetSoundMaterials` (0x006A0910) gives a creature whose apr_base row lacks the cell: the
-/// default its `CRules::GetString` calls are handed ("Unknown", the string at 0x00AFEBC8).
+/// The footstep type and the size `SetSoundMaterials` (0x006A0910) gives a creature whose apr_base row lacks the cell:
+/// the default its `CRules::GetString` calls are handed ("Unknown", the string at 0x00AFEBC8).
 const MISSING_SOUND_LABEL: &str = "Unknown";
 
-/// A hand's sound material when none is read (`SetSoundMaterials` 0x006A0910 sets +0x938 and +0x93C to -1 at 0x006A0ABE).
+/// A hand's sound material when none is read (`SetSoundMaterials` 0x006A0910 sets +0x938 and +0x93C to -1 at
+/// 0x006A0ABE).
 const NO_HAND_MATERIAL: i32 = -1;
 
 /// The chest's appearance slot, whose material and variation the armour's sound is read from (`GetSlotMaterialType`
@@ -90,8 +92,8 @@ fn cell_int(data: &dyn Data, table: &str, row: i32, column: &str) -> Option<i32>
 
 /// A slot's item's variation row's SoundMatType (`CAppearance::GetSlotSoundMatType` 0x007485D0 over
 /// `EquipmentVariationTable` 0x00748550): the row of the worksheet bitm_base's Variation_Worksheet names for the base
-/// item; no variation (a byte of 0xFF) or no base item (0xFFFF) reads table 0x50's row, not none (0x007485A9); none for a
-/// base item without a worksheet.
+/// item; no variation (a byte of 0xFF) or no base item (0xFFFF) reads table 0x50's row, not none (0x007485A9); none for
+/// a base item without a worksheet.
 fn get_slot_sound_mat_type(data: &dyn Data, base_item: u16, variation: u8) -> Option<i32> {
     let sheet = if variation as i8 == -1 || base_item == NO_BASE_ITEM {
         DEFAULT_VARIATION_SHEET
@@ -101,25 +103,27 @@ fn get_slot_sound_mat_type(data: &dyn Data, base_item: u16, variation: u8) -> Op
     data.m2da_int(sheet, "SoundMatType", i32::from(variation), "")
 }
 
-/// `CCCreature::SetSoundMaterials` (0x006A0910): apr_base's footstep type and size, the hands' materials and the armour's.
+/// `CCCreature::SetSoundMaterials` (0x006A0910): apr_base's footstep type and size, the hands' materials and the
+/// armour's.
 ///
-/// The apr_base row is the appearance's word (+0x58) as it is, row 0 included (0x006A095B). The footstep type and the size
-/// are "Unknown" where the row lacks the cell (the string 0x00AFEBC8 pushed at 0x006A096E and 0x006A0A00), and are cut
-/// of spaces and tabs only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x006A09B0 and 0x006A0A44) before they are
-/// lowercased into the column hash they are kept as ([`Data`]'s columns ignore case). A cell of nothing but spaces and
-/// tabs, or an empty one, makes the exe's trim throw out of the whole function, leaving what was set before; Paragon keeps
-/// no earlier materials to leave, and such a label is "Unknown".
+/// The apr_base row is the appearance's word (+0x58) as it is, row 0 included (0x006A095B). The footstep type and the
+/// size are "Unknown" where the row lacks the cell (the string 0x00AFEBC8 pushed at 0x006A096E and 0x006A0A00), and are
+/// cut of spaces and tabs only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x006A09B0 and 0x006A0A44) before they
+/// are lowercased into the column hash they are kept as ([`Data`]'s columns ignore case). A cell of nothing but spaces
+/// and tabs, or an empty one, makes the exe's trim throw out of the whole function, leaving what was set before;
+/// Paragon keeps no earlier materials to leave, and such a label is "Unknown".
 ///
 /// Both hands start at -1 (0x006A0ABE). With apr_base's Disabled_Weapon_Sounds set, or the hand's appearance slot empty
 /// (`GetSlotBaseItem` 0x00747CF0 answering 0xFFFF), the hand reads Sound_Unarmed (0x7D86F95A), which overwrites it only
 /// where the read succeeds; a held item stores bitm_base's InvSoundType (0x7E0505A1), -1 where the cell is missing
 /// (0x006A0BE0, 0x006A0BF3).
 ///
-/// The armour starts at 0 and takes Sound_Default_Armor where the row has it. Then, unless Disabled_Armor_Sounds is set,
-/// and only where the chest slot's material type (`GetSlotMaterialType` 0x00747DB0, slot 0, as the equips wrote it) is
-/// above 0: materialtypes' Sound_MatType of that material is written over it as read, whatever its value (the table's read
-/// at 0x006A0C5C writes its out argument), and the slot's variation row's SoundMatType replaces it where that is above 0
-/// (`GetSlotSoundMatType` 0x007485D0). A value the sound tables have no row for is Flesh ([`clamp_armour`]).
+/// The armour starts at 0 and takes Sound_Default_Armor where the row has it. Then, unless Disabled_Armor_Sounds is
+/// set, and only where the chest slot's material type (`GetSlotMaterialType` 0x00747DB0, slot 0, as the equips wrote
+/// it) is above 0: materialtypes' Sound_MatType of that material is written over it as read, whatever its value (the
+/// table's read at 0x006A0C5C writes its out argument), and the slot's variation row's SoundMatType replaces it where
+/// that is above 0 (`GetSlotSoundMatType` 0x007485D0). A value the sound tables have no row for is Flesh
+/// ([`clamp_armour`]).
 ///
 /// The function is `CCCreature`'s: none for an object of another class.
 pub fn set_sound_materials(data: &dyn Data, creature: &CreatureData, model: &ModelState) -> Option<Materials> {
@@ -173,15 +177,15 @@ impl Materials {
     }
 }
 
-/// The label `CCreature::PlayImpactSound` (0x006A0220) looks the hit up by for a creature target: slot 0's material type
-/// (`GetSlotMaterialType` 0x00747DB0, the chest's appearance slot; a slot nothing has written holds the appearance
-/// constructor's -1) turned to its SoundMatType by materialtypes (table 0x59, column 0xBB8AD13B; kept as it is where the
-/// row has none), then that row's Label in sound_item_materials (table 0x99). The material is read at 0x006A0270, the
-/// label's test at 0x006A02E6 and 0x006A0343: an empty label or "INVALID" is "Unknown" (0x006A0341 to 0x006A035E), a row
-/// the table cannot read leaving the label empty. The test is on the label as the table holds it; only then is it trimmed
-/// of spaces and tabs (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x006A0382) and lowercased into the column's hash
-/// (0x006A0397, 0x006A03A6; [`Data`]'s columns ignore case). A label of only spaces or tabs makes the trim's `substr`
-/// throw: none, and nothing plays.
+/// The label `CCreature::PlayImpactSound` (0x006A0220) looks the hit up by for a creature target: slot 0's material
+/// type (`GetSlotMaterialType` 0x00747DB0, the chest's appearance slot; a slot nothing has written holds the appearance
+/// constructor's -1) turned to its SoundMatType by materialtypes (table 0x59, column 0xBB8AD13B; kept as it is where
+/// the row has none), then that row's Label in sound_item_materials (table 0x99). The material is read at 0x006A0270,
+/// the label's test at 0x006A02E6 and 0x006A0343: an empty label or "INVALID" is "Unknown" (0x006A0341 to 0x006A035E),
+/// a row the table cannot read leaving the label empty. The test is on the label as the table holds it; only then is it
+/// trimmed of spaces and tabs (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x006A0382) and lowercased into the
+/// column's hash (0x006A0397, 0x006A03A6; [`Data`]'s columns ignore case). A label of only spaces or tabs makes the
+/// trim's `substr` throw: none, and nothing plays.
 pub fn impact_armour_label(data: &dyn Data, target: &CreatureData) -> Option<String> {
     let mut material = target.slot_looks.get_slot_material_type(CHEST_APPEARANCE_SLOT);
     if let Some(m) = cell_int(data, "materialtypes", material, "Sound_MatType") {
@@ -196,14 +200,15 @@ pub fn impact_armour_label(data: &dyn Data, target: &CreatureData) -> Option<Str
     trim(&label, &SPACE_AND_TAB).map(str::to_owned)
 }
 
-/// The impact a projectile makes on a wall (0x007E67F0 to 0x005BCAB0): the row is the projectile's prj_base `SoundMatType`
-/// (`material`, none when its cell cannot be read), the column the surface's `sound_geometry_mat_types` `Label` (none when
-/// the row cannot be read; an empty label or "INVALID" is "Unknown"), trimmed of spaces and tabs (0x00ADEE0C), found in
-/// `sound_weapon_hits` by name (the table's column hash ignores case: "Hollow_wood" is "Hollow_Wood"). The empty/INVALID
-/// test is on the untrimmed label (0x005BCB34); the trim (`ECString::Trim`) follows, so a label of only spaces or tabs
-/// makes the exe's `substr` throw: nothing plays. A negative row reads nothing (`CRules::GetStringByRowId` 0x005B6BA0,
-/// the `JL` at 0x005B6BBC). The cell is the event as the table holds it, not trimmed (0x005BCC3E hands it straight to
-/// `ForScript_PlaySound` at 0x005BCC53), and an empty one plays nothing (0x005BC7F0 returns at once on a length of 0).
+/// The impact a projectile makes on a wall (0x007E67F0 to 0x005BCAB0): the row is the projectile's prj_base
+/// `SoundMatType` (`material`, none when its cell cannot be read), the column the surface's `sound_geometry_mat_types`
+/// `Label` (none when the row cannot be read; an empty label or "INVALID" is "Unknown"), trimmed of spaces and tabs
+/// (0x00ADEE0C), found in `sound_weapon_hits` by name (the table's column hash ignores case: "Hollow_wood" is
+/// "Hollow_Wood"). The empty/INVALID test is on the untrimmed label (0x005BCB34); the trim (`ECString::Trim`) follows,
+/// so a label of only spaces or tabs makes the exe's `substr` throw: nothing plays. A negative row reads nothing
+/// (`CRules::GetStringByRowId` 0x005B6BA0, the `JL` at 0x005B6BBC). The cell is the event as the table holds it, not
+/// trimmed (0x005BCC3E hands it straight to `ForScript_PlaySound` at 0x005BCC53), and an empty one plays nothing
+/// (0x005BC7F0 returns at once on a length of 0).
 pub fn wall_impact(data: &dyn Data, material: Option<i32>, surface: i32) -> Option<String> {
     let material = material.filter(|m| *m >= 0)?;
     let label = data.m2da_string(BY_FILE, "Label", surface, "sound_geometry_mat_types")?;
@@ -234,8 +239,8 @@ pub fn play_impact_sound(data: &dyn Data, world: &World, target: u32, material: 
 
 /// `CCPlaceable::PlayImpactSound` (0x0074C110): the material's Label in sound_item_materials (table 0x99, the read at
 /// 0x0074C1B0), cut of spaces and tabs at its ends (`ECString::Trim` 0x004C3310 with 0x00ADEE0C at 0x0074C1CB; a label
-/// of only those, the empty one among them, makes the trim throw, so nothing plays) and lowercased into the column's hash
-/// (0x0074C1DF, 0x0074C1EE; [`Data`]'s columns ignore case); then the placeable's appearance row (+0x4F0) of
+/// of only those, the empty one among them, makes the trim throw, so nothing plays) and lowercased into the column's
+/// hash (0x0074C1DF, 0x0074C1EE; [`Data`]'s columns ignore case); then the placeable's appearance row (+0x4F0) of
 /// placeable_types (table 0x5D, the read at 0x0074C229) under that column, as the table holds it: the event played
 /// (0x0074C243). Either read failing skips the play (the `JZ` at 0x0074C1B7 and 0x0074C230), and an empty event plays
 /// nothing (`ForScript_PlaySound` 0x005BC7F0 returns at once on a length of 0, +0x14).
@@ -251,8 +256,9 @@ fn play_impact_sound_placeable(data: &dyn Data, appearance: i32, material: i32) 
 pub const SCUFF_MARK: &str = "|Scuff";
 
 /// A foot down's event (clip event 14), the key `CCCreature::BuildFootDownSoundKey` (0x006AAAA0) builds: the ground's
-/// scuff where the event's text holds [`SCUFF_MARK`] (the key's +0xC), else the ground's row under the creature's footstep
-/// type (+0x950, the key's +8). `surface` is the row of the ground's sound byte ([`surface_of`], the key's +4).
+/// scuff where the event's text holds [`SCUFF_MARK`] (the key's +0xC), else the ground's row under the creature's
+/// footstep type (+0x950, the key's +8). `surface` is the row of the ground's sound byte ([`surface_of`], the key's
+/// +4).
 pub fn footstep(data: &dyn Data, m: &Materials, surface: i32, text: &str) -> Option<String> {
     if text.contains(SCUFF_MARK) {
         cell_text(data, "sound_movement_scuffing", surface, "ScuffingSound")
@@ -265,10 +271,11 @@ pub fn footstep(data: &dyn Data, m: &Materials, surface: i32, text: &str) -> Opt
 /// `CCCreature::PlayAnimationEventSound`: the column hash of `Spider`, `Crc32Wide` 0x004CA9A0 of the lowered name).
 const SPIDER_FOOTSTEP_TYPE: &str = "Spider";
 
-/// Whether a creature's foot downs each play a new instance on the body's emitter (0x006B64E7..0x006B65CF: made, resolved,
-/// given the walk/run parameter, attached to +0x870 and started with the cutscene scale), with no foot's slot, no gap and no
-/// clip keeping it: its footstep type is [`SPIDER_FOOTSTEP_TYPE`], compared as the column hash it is kept as (lowered by
-/// `SetSoundMaterials` 0x006A0910, so in any case). Every other creature's step takes its foot's slot.
+/// Whether a creature's foot downs each play a new instance on the body's emitter (0x006B64E7..0x006B65CF: made,
+/// resolved, given the walk/run parameter, attached to +0x870 and started with the cutscene scale), with no foot's
+/// slot, no gap and no clip keeping it: its footstep type is [`SPIDER_FOOTSTEP_TYPE`], compared as the column hash it
+/// is kept as (lowered by `SetSoundMaterials` 0x006A0910, so in any case). Every other creature's step takes its foot's
+/// slot.
 pub fn steps_take_new_instances(m: &Materials) -> bool {
     m.footstep.eq_ignore_ascii_case(SPIDER_FOOTSTEP_TYPE)
 }
@@ -296,31 +303,33 @@ pub fn weapon_action(data: &dyn Data, m: &Materials, left: bool, column: &str) -
     cell_text(data, "sound_weapon_actions", m.hand(left), column)
 }
 
-/// The vegetation's rustle (`CCCreature::UpdateVegetationSound` 0x006A5510): the vegetation's row under the creature's size.
+/// The vegetation's rustle (`CCCreature::UpdateVegetationSound` 0x006A5510): the vegetation's row under the creature's
+/// size.
 pub fn vegetation(data: &dyn Data, m: &Materials, vegetation: i32) -> Option<String> {
     cell_text(data, "sound_vegetation_type", vegetation, &m.size)
 }
 
-/// A placeable's own sound (clip event 27, `CCPlaceable::OnAnimationEvent` 0x0074C360): its placeable_types row under the
-/// column the event's text names (`ClosedToOpened`). An empty text plays nothing (0x0074C3DD). The text is cut of spaces
-/// and tabs only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x0074C43A) before it is lowercased into the column's
-/// hash (0x0074C459, 0x0074C47A; [`Data`]'s columns ignore case), and the row is the appearance's word (+0x4F0, 0x0074C47F);
-/// a row without the cell plays nothing (0x0074C491). A text of nothing but spaces and tabs makes the exe's trim throw:
-/// none, and nothing plays.
+/// A placeable's own sound (clip event 27, `CCPlaceable::OnAnimationEvent` 0x0074C360): its placeable_types row under
+/// the column the event's text names (`ClosedToOpened`). An empty text plays nothing (0x0074C3DD). The text is cut of
+/// spaces and tabs only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x0074C43A) before it is lowercased into the
+/// column's hash (0x0074C459, 0x0074C47A; [`Data`]'s columns ignore case), and the row is the appearance's word
+/// (+0x4F0, 0x0074C47F); a row without the cell plays nothing (0x0074C491). A text of nothing but spaces and tabs makes
+/// the exe's trim throw: none, and nothing plays.
 ///
 /// Left: event 13 on a door (+0x638 == 1) clears +0x6B0 (0x0074C6E6) before it goes on to `CCObject::OnAnimationEvent`
-/// (0x00694EE0), as every event but 27 does. No function stores a non-zero value there (the one other writer is the copy
-/// constructor 0x00752110, copying the field itself), so its one reader, the door's leave branch of
-/// `CPhysicsTriggerReport::OnTrigger` (0x007E97A7), always finds 0 and the clear changes nothing: no state is kept for it.
+/// (0x00694EE0), as every event but 27 does. No function stores a non-zero value there (the one other writer is the
+/// copy constructor 0x00752110, copying the field itself), so its one reader, the door's leave branch of
+/// `CPhysicsTriggerReport::OnTrigger` (0x007E97A7), always finds 0 and the clear changes nothing: no state is kept for
+/// it.
 pub fn placeable_sound(data: &dyn Data, appearance: i32, text: &str) -> Option<String> {
     cell_text(data, "placeable_types", appearance, trim(text, &SPACE_AND_TAB)?)
 }
 
 /// The column a material names in the hit tables, as `SoundManager::GetMaterialLabelHash` (0x005B6F60) makes it: the
 /// material's Label in sound_item_materials (table 0x99, column 0xB49CA166), "Unknown" (the string at 0x00AFEBC8) where
-/// the row has none or an empty one (the length's test at 0x005B6FBD, its only test: "INVALID" stays itself here, unlike
-/// [`impact_armour_label`]'s), then cut of spaces and tabs and lowercased into the column's hash ([`Data`]'s columns
-/// ignore case). A label of nothing but spaces and tabs makes the exe's trim throw: none, and nothing plays.
+/// the row has none or an empty one (the length's test at 0x005B6FBD, its only test: "INVALID" stays itself here,
+/// unlike [`impact_armour_label`]'s), then cut of spaces and tabs and lowercased into the column's hash ([`Data`]'s
+/// columns ignore case). A label of nothing but spaces and tabs makes the exe's trim throw: none, and nothing plays.
 fn material_column(data: &dyn Data, material: i32) -> Option<String> {
     let held = data
         .m2da_string(BY_FILE, "Label", material, "sound_item_materials")
@@ -347,8 +356,8 @@ fn body_sound_material(data: &dyn Data, world: &World, id: u32) -> Option<i32> {
 
 /// The event of an attack's impact ([`EVENT_IMPACT`], `CCCreature::BuildAttackImpactSoundKey` 0x006A04A0) or a cast's
 /// hit ([`EVENT_CAST`], `CCCreature::MakeAbilityCastSoundKey` 0x006A5B00), which `PlayAnimationEventSound` (0x006B6290)
-/// looks up as a hit key ([`hit_cell`]). The outer none is no sound asked for at all, the inner none an event the tables
-/// do not have.
+/// looks up as a hit key ([`hit_cell`]). The outer none is no sound asked for at all, the inner none an event the
+/// tables do not have.
 ///
 /// An impact asks nothing where its hand's record made no attack, missed, or struck no target (the record's result 0, 3
 /// or 8, 0x006A04D2 to 0x006A04E8). Its target is the object the record names (`AttackRecord::GetTarget` 0x006A0480):
@@ -362,9 +371,8 @@ fn body_sound_material(data: &dyn Data, world: &World, id: u32) -> Option<i32> {
 ///
 /// A cast's event asks nothing without `|PlayHit` in its text (`EventStringHasPlayHit` 0x0069E720), and nothing where
 /// the cast record's target (+4) is the caster itself (0x006A5B2C). Otherwise it is sound_weapon_hits at the hand's
-/// weapon's row under the column of the target's body sound material where the target is a creature
-/// (`GetCreatureById` at 0x006A5B37), of material 0 where it is anything else or nothing; the hand's attack record plays
-/// no part.
+/// weapon's row under the column of the target's body sound material where the target is a creature (`GetCreatureById`
+/// at 0x006A5B37), of material 0 where it is anything else or nothing; the hand's attack record plays no part.
 pub fn hit(
     data: &dyn Data,
     world: &World,
@@ -454,8 +462,8 @@ mod tests {
     const CHEST: u16 = 30;
     const CHAIN_MATERIAL: i32 = 5;
 
-    /// A creature of the fixture's appearance in a world of its own: its main hand's base item, its chest's material and
-    /// variation.
+    /// A creature of the fixture's appearance in a world of its own: its main hand's base item, its chest's material
+    /// and variation.
     fn creature_in(world: &mut World, main: Option<u16>, chest_material: i32, chest_variation: u8) -> u32 {
         let id = world.add(ObjectType::Creature, "creature", "", 0, Vec3::ZERO);
         world.model_state_mut(id).expect("the creature").appearance = APPEARANCE;
@@ -502,8 +510,8 @@ mod tests {
             .text("sound_weapon_hits", 1, "Unknown", "hits/sword/unknown")
     }
 
-    /// 0x006A0910: the labels with their "Unknown" default, a held item's InvSoundType, an empty hand's Sound_Unarmed, the
-    /// chest's material over the default armour.
+    /// 0x006A0910: the labels with their "Unknown" default, a held item's InvSoundType, an empty hand's Sound_Unarmed,
+    /// the chest's material over the default armour.
     #[test]
     fn set_sound_materials_reads_the_appearance_the_hands_and_the_chest() {
         let m = materials(&tables(), &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF));
@@ -539,8 +547,8 @@ mod tests {
         assert_eq!((m.right, m.left), (9, 9));
     }
 
-    /// 0x006A0C5C: the material's Sound_MatType is written over the armour as it is read, so one of 0 leaves the tables no
-    /// row and the armour is Flesh, not the appearance's default; and Disabled_Armor_Sounds keeps the default.
+    /// 0x006A0C5C: the material's Sound_MatType is written over the armour as it is read, so one of 0 leaves the tables
+    /// no row and the armour is Flesh, not the appearance's default; and Disabled_Armor_Sounds keeps the default.
     #[test]
     fn set_sound_materials_takes_the_materials_sound_type_whatever_its_value() {
         let zero = tables().int("materialtypes", CHAIN_MATERIAL, "Sound_MatType", 0);
@@ -563,8 +571,8 @@ mod tests {
         );
     }
 
-    /// 0x006A09B0 and 0x006A0A44: the labels are cut of spaces and tabs at their ends only; a newline and what lies between
-    /// are kept.
+    /// 0x006A09B0 and 0x006A0A44: the labels are cut of spaces and tabs at their ends only; a newline and what lies
+    /// between are kept.
     #[test]
     fn set_sound_materials_trims_only_spaces_and_tabs_from_the_labels() {
         let t = tables()
@@ -575,8 +583,8 @@ mod tests {
         assert_eq!(m.size, "Large\n");
     }
 
-    /// 0x006A0B63 to 0x006A0BF9: a held item's InvSoundType, each hand from its own slot (3 the right, 4 the left), -1 where
-    /// the cell is missing.
+    /// 0x006A0B63 to 0x006A0BF9: a held item's InvSoundType, each hand from its own slot (3 the right, 4 the left), -1
+    /// where the cell is missing.
     #[test]
     fn a_held_items_hand_takes_its_inventory_sound_type_or_minus_one() {
         const SHIELD: u16 = 8;
@@ -601,8 +609,8 @@ mod tests {
         assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
     }
 
-    /// 0x006A0AFC and 0x006A0B58: with the weapons' sounds disabled no InvSoundType is read, even where Sound_Unarmed is
-    /// missing: the hands stay -1.
+    /// 0x006A0AFC and 0x006A0B58: with the weapons' sounds disabled no InvSoundType is read, even where Sound_Unarmed
+    /// is missing: the hands stay -1.
     #[test]
     fn disabled_weapon_sounds_read_no_inventory_sound_type() {
         let t = Cells::default()
@@ -684,10 +692,11 @@ mod tests {
     }
 
     /// `EquipmentVariationTable` (0x00748550) chooses the worksheet the chest's armour is read from, a row each:
-    /// - 0x00748567 and 0x007485A9: no variation (0xFF) reads the default worksheet 0x50, though the base item names its
-    ///   own;
+    /// - 0x00748567 and 0x007485A9: no variation (0xFF) reads the default worksheet 0x50, though the base item names
+    ///   its own;
     /// - 0x0074856B and 0x007485A9: no base item (0xFFFF) reads the default worksheet 0x50, whatever the variation;
-    /// - 0x00748572 to 0x0074859F: a base item and a variation read the worksheet bitm_base's Variation_Worksheet names;
+    /// - 0x00748572 to 0x0074859F: a base item and a variation read the worksheet bitm_base's Variation_Worksheet
+    ///   names;
     /// - 0x0074858F and 0x007485C1: a base item with no Variation_Worksheet cell has no worksheet, not the default one:
     ///   the materialtypes' value stands;
     /// - 0x0074859F: a worksheet number the store has no table for reads nothing: the materialtypes' value stands.
@@ -718,9 +727,9 @@ mod tests {
         materials(&t, &creature(None, CHAIN_MATERIAL, variation)).armour
     }
 
-    /// 0x007485D0 over 0x00748550: the variation's row of the base item's worksheet replaces the armour where above 0; a
-    /// slot with no variation reads the default worksheet 0x50. 0x007485F0 to 0x00748610: the row is the variation byte
-    /// read unsigned, a byte above 0x7F its own row; 0xFF is row 255 of the default worksheet.
+    /// 0x007485D0 over 0x00748550: the variation's row of the base item's worksheet replaces the armour where above 0;
+    /// a slot with no variation reads the default worksheet 0x50. 0x007485F0 to 0x00748610: the row is the variation
+    /// byte read unsigned, a byte above 0x7F its own row; 0xFF is row 255 of the default worksheet.
     #[test]
     fn the_sound_mat_type_row_is_the_variation_read_unsigned() {
         assert_eq!(armour_by_variation(200, &[(200, 25), (-56, 23)]), 25);
@@ -783,8 +792,8 @@ mod tests {
     /// - 0x006A02DF: the label is the row's Label in sound_item_materials; a row the table cannot read leaves it empty,
     ///   which is "Unknown";
     /// - 0x006A02E1 to 0x006A035E: an empty label or one that is exactly "INVALID" is "Unknown";
-    /// - 0x006A02E1 then 0x006A0382: the INVALID test is on the label as stored; only then are spaces and tabs cut from its
-    ///   ends, so " INVALID" is the column "INVALID", not "Unknown"; what lies between and other blanks are kept;
+    /// - 0x006A02E1 then 0x006A0382: the INVALID test is on the label as stored; only then are spaces and tabs cut from
+    ///   its ends, so " INVALID" is the column "INVALID", not "Unknown"; what lies between and other blanks are kept;
     /// - 0x006A0382: a label of only spaces and tabs makes the trim throw; nothing plays.
     #[test]
     fn the_impact_label_is_the_chest_materials_label_trimmed_or_unknown() {
@@ -841,8 +850,8 @@ mod tests {
         assert_eq!(impact_on(&t, 30), None);
     }
 
-    /// `CProjectile::PlaySurfaceHitSound` (0x007E67F0) hands `PlayWeaponHitSound` (0x005BCAB0) the SoundMatType as the row
-    /// of sound_weapon_hits and the surface, whose sound_geometry_mat_types Label names the column (0x007E682F,
+    /// `CProjectile::PlaySurfaceHitSound` (0x007E67F0) hands `PlayWeaponHitSound` (0x005BCAB0) the SoundMatType as the
+    /// row of sound_weapon_hits and the surface, whose sound_geometry_mat_types Label names the column (0x007E682F,
     /// 0x007E6830); a row each:
     /// - a projectile whose prj_base row has no SoundMatType cell (`CRules::GetInt` false, 0x007E6818) plays nothing,
     ///   where the same wall sounds for one that has it;
@@ -851,8 +860,8 @@ mod tests {
     /// - 0x005BCB30: an empty Label is the "Unknown" column;
     /// - 0x005BCB5E: a Label equal to "INVALID" is the "Unknown" column; the test is exact and before the trim, so a
     ///   padded INVALID is trimmed into the column "INVALID" itself;
-    /// - 0x005BCBCC: any other Label is cut of spaces and tabs at both ends before it names the column; one of only spaces
-    ///   and tabs makes the trim throw: nothing plays, not even Unknown;
+    /// - 0x005BCBCC: any other Label is cut of spaces and tabs at both ends before it names the column; one of only
+    ///   spaces and tabs makes the trim throw: nothing plays, not even Unknown;
     /// - 0x005BCBE1: the column is lowercased into its hash, so the Label's case does not matter;
     /// - 0x005B6BBC, 0x005BCC49: a negative row, a row the table lacks or a cell it lacks plays nothing;
     /// - 0x005BCC53: the event is played as the table holds it, not trimmed;
@@ -1003,8 +1012,8 @@ mod tests {
         );
     }
 
-    /// 0x006B6445: the literal the footstep type's hash is compared with, 0x9378FA6A, is `Crc32Wide` (0x004CA9A0) of the
-    /// lowered `Spider`, the hash a column's name is kept as.
+    /// 0x006B6445: the literal the footstep type's hash is compared with, 0x9378FA6A, is `Crc32Wide` (0x004CA9A0) of
+    /// the lowered `Spider`, the hash a column's name is kept as.
     #[test]
     fn the_hash_the_handler_compares_the_footstep_type_with_is_spiders() {
         let lowered: Vec<u16> = SPIDER_FOOTSTEP_TYPE.to_ascii_lowercase().encode_utf16().collect();
@@ -1012,8 +1021,8 @@ mod tests {
     }
 
     /// `BuildFootDownSoundKey` (0x006AAAA0): the key's scuff flag is `|Scuff` found anywhere in the event's text, case
-    /// and all (0x006AAB33-0x006AAB4A); a scuff reads sound_movement_scuffing by the surface, else sound_movement_footsteps'
-    /// row under the footstep type (+0x950).
+    /// and all (0x006AAB33-0x006AAB4A); a scuff reads sound_movement_scuffing by the surface, else
+    /// sound_movement_footsteps' row under the footstep type (+0x950).
     #[test]
     fn build_foot_down_sound_key_scuffs_where_the_text_holds_the_mark() {
         let t = tables()
@@ -1035,7 +1044,8 @@ mod tests {
         assert_eq!(footstep(&t, &m, 5, "Left").as_deref(), Some("fs/large/stone"));
     }
 
-    /// `GetSurfaceSoundRow` (0x006A0590), the key's surface: the sound byte's low nibble, whatever vegetation is above it.
+    /// `GetSurfaceSoundRow` (0x006A0590), the key's surface: the sound byte's low nibble, whatever vegetation is above
+    /// it.
     #[test]
     fn build_foot_down_sound_key_takes_the_surface_from_the_low_nibble() {
         let t = tables().text("sound_movement_footsteps", 5, "Humanoid_Large", "fs/large/stone");
@@ -1099,9 +1109,9 @@ mod tests {
         }
     }
 
-    /// A cast's hit shall sound only where its clip event says `|PlayHit`, as the caster's weapon against the body of the
-    /// creature its cast record names, against material 0 where that names no creature, and not at all where the caster
-    /// cast on itself; whom its hand last attacked shall play no part (`MakeAbilityCastSoundKey` 0x006A5B00).
+    /// A cast's hit shall sound only where its clip event says `|PlayHit`, as the caster's weapon against the body of
+    /// the creature its cast record names, against material 0 where that names no creature, and not at all where the
+    /// caster cast on itself; whom its hand last attacked shall play no part (`MakeAbilityCastSoundKey` 0x006A5B00).
     #[test]
     fn a_casts_hit_sounds_by_the_cast_records_target_and_never_for_a_cast_on_oneself() {
         let t = hit_tables();
@@ -1152,8 +1162,8 @@ mod tests {
         play_impact_sound(t, &w, o, WOOD)
     }
 
-    /// The placeable's sound for [`WOOD`] where sound_item_materials' Label is `label` and placeable_types' row [`CRATE`]
-    /// holds `event` under the column `column`.
+    /// The placeable's sound for [`WOOD`] where sound_item_materials' Label is `label` and placeable_types' row
+    /// [`CRATE`] holds `event` under the column `column`.
     fn placeable_impact(label: Option<&str>, column: &str, event: &str) -> Option<String> {
         let mut t = Cells::default().text("placeable_types", CRATE, column, event);
         if let Some(label) = label {
@@ -1177,9 +1187,10 @@ mod tests {
         assert_eq!(play_impact_sound(&t, &w, o, 4).as_deref(), Some("crate/stone"));
     }
 
-    /// `CCPlaceable::PlayImpactSound` (0x0074C110) over one material's Label and one placeable_types column, a row each:
-    /// - 0x0074C1DF..0x0074C1EE: the trimmed label is lowercased into the column's hash, so the column is found whatever
-    ///   the label's case;
+    /// `CCPlaceable::PlayImpactSound` (0x0074C110) over one material's Label and one placeable_types column, a row
+    /// each:
+    /// - 0x0074C1DF..0x0074C1EE: the trimmed label is lowercased into the column's hash, so the column is found
+    ///   whatever the label's case;
     /// - 0x0074C1CB: the label is cut of spaces and tabs (0x00ADEE0C) at its ends, its inside kept; nothing else is cut
     ///   (a newline is not in the set: the column is "\nWood"); a label of only spaces and tabs, or an empty one, makes
     ///   the trim's `substr` throw: nothing plays, even where placeable_types has a column of that name;
@@ -1188,8 +1199,8 @@ mod tests {
     ///   column, or the column on another row;
     /// - 0x0074C23C: the cell is handed to `ForScript_PlaySound` as the table holds it, not trimmed; an empty one plays
     ///   nothing (0x005BC7F0 returns on a length of 0);
-    /// - 0x0074C1B0..0x0074C1CB: the label is used as it is, with none of the creature's (0x006A0220) "INVALID" or empty
-    ///   to "Unknown": an "INVALID" label names the column "INVALID".
+    /// - 0x0074C1B0..0x0074C1CB: the label is used as it is, with none of the creature's (0x006A0220) "INVALID" or
+    ///   empty to "Unknown": an "INVALID" label names the column "INVALID".
     #[test]
     fn play_impact_sound_0x0074c110_plays_the_cell_under_the_trimmed_label_in_any_case() {
         for (label, column, event, played) in [

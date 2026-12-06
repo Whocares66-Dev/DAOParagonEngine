@@ -1,10 +1,10 @@
-//! The saves' requirements (saving and loading a game as the exe has it, GOG 1.05), each the description of the one test
-//! that checks it, a file a mechanism under `contract_tests/`. A test sends the save proxy a save, a load or a resume
-//! message (`ask_for_save`, `load_game_message`, `resume_game`), runs the controller's update that hands a save or a load
-//! to the loading mode (`World::tick`), steps the save's worker, or makes a saved game's load's steps the host makes
-//! (the save's events held, the party placed), and reads what a script, the player or the host is given: the save begun
-//! and its slot, the clicks heard, the events the scripts hear and their order, the marks the holders read, the mode the
-//! game is handed back in, the ids, the clocks.
+//! The saves' requirements (saving and loading a game as the exe has it, GOG 1.05), each the description of the one
+//! test that checks it, a file a mechanism under `contract_tests/`. A test sends the save proxy a save, a load or a
+//! resume message (`ask_for_save`, `load_game_message`, `resume_game`), runs the controller's update that hands a save
+//! or a load to the loading mode (`World::tick`), steps the save's worker, or makes a saved game's load's steps the
+//! host makes (the save's events held, the party placed), and reads what a script, the player or the host is given: the
+//! save begun and its slot, the clicks heard, the events the scripts hear and their order, the marks the holders read,
+//! the mode the game is handed back in, the ids, the clocks.
 //!
 //! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). A case table's rows have their
 //! fields named.
@@ -33,11 +33,11 @@
 //! none of them is a test until it is settled. Each is from the saves page's part 7.
 //!
 //! 1. The order of the queue after a load: the app's `world_from_save` restores the saved events before the area build
-//!    queues MODULE_LOAD and the hero's ENTER, so the saved events stand in front of them, where the exe has them behind
-//!    (steps 8 and 0xB before step 0x12, `AIMaster::Load` 0x0064AAD0). The requirement in `loading.rs` states the exe's
-//!    order through core's steps, which keep it; the app's call order is not core's.
-//! 2. A queued event's caller is dropped by core's queue (`World::load`), where the exe saves and reads it back (0x40F9,
-//!    `CAIEvent` 0x0079BF60).
+//!    queues MODULE_LOAD and the hero's ENTER, so the saved events stand in front of them, where the exe has them
+//!    behind (steps 8 and 0xB before step 0x12, `AIMaster::Load` 0x0064AAD0). The requirement in `loading.rs` states
+//!    the exe's order through core's steps, which keep it; the app's call order is not core's.
+//! 2. A queued event's caller is dropped by core's queue (`World::load`), where the exe saves and reads it back
+//!    (0x40F9, `CAIEvent` 0x0079BF60).
 //! 3. A save's current command's sub-actions are not restored (the app's `savegame.rs`, `capture.rs`), where the exe
 //!    appends them as saved.
 //! 4. An item's cost after a load is the saved one (`game/items/saved.rs`) where the exe recomputes it without the
@@ -50,12 +50,12 @@
 //!    (`ExportStorySoFar` not-needed).
 //! 7. A creature's combat state across a save: no requirement states what a load makes of it. The creature's writer
 //!    (`CCCreature::WriteToSave` 0x006B2470, DAOLib dev/SAVE_WRITER.md section B) writes no field of its combat data
-//!    (`CCCombatData` at +0xC60), so a loaded creature would hold the made creature's state 0 (`InitMembers` 0x006B4070,
-//!    combat's `a_creature_is_made_out_of_combat_unarmed_and_with_no_times`); Paragon's capture writes none either
-//!    (paragon/src/save/capture/object_records.rs). Combat's open item 5 hands the save's side here. A reading to make:
-//!    the creature's loader (`LoadFromStruct` 0x006BE980) and what of it sets the state again, then a fight saved and
-//!    loaded in the running game. Tests: none; the game's flows leave it unasked (flows/contract_tests.rs, its open
-//!    item 6).
+//!    (`CCCombatData` at +0xC60), so a loaded creature would hold the made creature's state 0 (`InitMembers`
+//!    0x006B4070, combat's `a_creature_is_made_out_of_combat_unarmed_and_with_no_times`); Paragon's capture writes none
+//!    either (paragon/src/save/capture/object_records.rs). Combat's open item 5 hands the save's side here. A reading
+//!    to make: the creature's loader (`LoadFromStruct` 0x006BE980) and what of it sets the state again, then a fight
+//!    saved and loaded in the running game. Tests: none; the game's flows leave it unasked (flows/contract_tests.rs,
+//!    its open item 6).
 
 use crate::gui::GameMode;
 use crate::math::Vec3;

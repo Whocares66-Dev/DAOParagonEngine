@@ -1,5 +1,5 @@
-//! An item's requirements as the can-use rule asks them of a creature: the property and value of each, the material's mod,
-//! strength read as magic, the global that ignores them, and who is bound by them.
+//! An item's requirements as the can-use rule asks them of a creature: the property and value of each, the material's
+//! mod, strength read as magic, the global that ignores them, and who is bound by them.
 
 use super::*;
 use crate::game::abilities::held::AbilityType;
@@ -152,8 +152,8 @@ const IGNORINGS: [(&str, &[i32], Setup, bool); 5] = [
 ];
 
 /// When CanUseItem is asked of a pool member for an item holding the ignoring property, the creature shall immediately
-/// not ask the item's requirements. [`CCCreature::ForScript_CanUseItem` 0x006AE8B0 at 0x006AE95C, 0x006AEA16, 0x006AEB82;
-/// `CCItem::IgnoresRequirements` 0x00755E50]
+/// not ask the item's requirements. [`CCCreature::ForScript_CanUseItem` 0x006AE8B0 at 0x006AE95C, 0x006AEA16,
+/// 0x006AEB82; `CCItem::IgnoresRequirements` 0x00755E50]
 #[test]
 fn an_item_holding_the_ignoring_property_is_not_asked_its_requirements() {
     for (case, held, setup, usable) in IGNORINGS {

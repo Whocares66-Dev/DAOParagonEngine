@@ -22,8 +22,8 @@ fn send_telemetry(kind: i32, category: i32, text: &str) -> (Vec<String>, Vec<Val
 }
 
 /// SendOnlineTelemetry's handler (0x00652170) calls `ForScript_SendOnlineTelemetry` (0x0047D4D0), which returns at once
-/// when the online layer is off (the gates 0x0047D529..0x0047D586: no online service, no session): the interface and the
-/// log are unchanged. It changes no game state on any path: its only effects are the send on the service's session
+/// when the online layer is off (the gates 0x0047D529..0x0047D586: no online service, no session): the interface and
+/// the log are unchanged. It changes no game state on any path: its only effects are the send on the service's session
 /// (0x0047D73F) and its own call for the rest of a long text (0x0047D76B). A text of 16 or more characters (split at
 /// 0x0047D5DA), one of 15, or an empty one changes nothing.
 #[test]
@@ -41,8 +41,8 @@ fn send_online_telemetry_without_an_online_service_changes_nothing_for_any_text(
     }
 }
 
-/// The script command SendOnlineTelemetry (630, handler 0x00652170) takes its three arguments (the type, the category and
-/// the text), pushes nothing, and the script runs on: a value below them stays on the stack.
+/// The script command SendOnlineTelemetry (630, handler 0x00652170) takes its three arguments (the type, the category
+/// and the text), pushes nothing, and the script runs on: a value below them stays on the stack.
 #[test]
 fn send_online_telemetry_takes_three_arguments_and_returns_nothing() {
     let mut world = World::default();
@@ -84,9 +84,9 @@ fn update_online_statistic(name: &str, kind: i32, id: i32, value: f32, text: &st
     (stack, unchanged)
 }
 
-/// `ForScript_UpdateOnlineStatistic` (0x0047F5F0) does nothing with the online layer off (0x0047F62C: its byte +0xDE is 0,
-/// JZ to the epilogue), as without an online service: no state changes, whatever the name's and the text's lengths (the
-/// cuts to 64 and 255 characters are behind the gate) or the type.
+/// `ForScript_UpdateOnlineStatistic` (0x0047F5F0) does nothing with the online layer off (0x0047F62C: its byte +0xDE is
+/// 0, JZ to the epilogue), as without an online service: no state changes, whatever the name's and the text's lengths
+/// (the cuts to 64 and 255 characters are behind the gate) or the type.
 #[test]
 fn update_online_statistic_without_an_online_service_changes_nothing() {
     let long_name = "n".repeat(65);
@@ -102,9 +102,9 @@ fn update_online_statistic_without_an_online_service_changes_nothing() {
     }
 }
 
-/// The script command (handler `ScriptCommand::UPDATESTAT` 0x00651EC0) takes its five arguments (the name, two ints, the
-/// float, the text), discards the function's answer (0x00652005, then XOR EAX,EAX at 0x00652028) and pushes nothing: the
-/// value below them stays and the script runs on.
+/// The script command (handler `ScriptCommand::UPDATESTAT` 0x00651EC0) takes its five arguments (the name, two ints,
+/// the float, the text), discards the function's answer (0x00652005, then XOR EAX,EAX at 0x00652028) and pushes
+/// nothing: the value below them stays and the script runs on.
 #[test]
 fn update_online_statistic_takes_five_arguments_and_returns_nothing() {
     let (stack, _) = update_online_statistic("STAT", 1, 7, 1.5, "text");

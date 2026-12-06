@@ -2,8 +2,8 @@
 //! (`LoadAddIns` 0x005FA760) keeps of the settings' AddIns.xml, in the order it keeps them, and what each record says.
 //! The file's reading is paragon-formats' `addins`; the entry made a record (`ToAddInRecord` 0x005F3AB0) is
 //! paragon-data's; here the rules: which entries become records (`IsComplete` 0x005EE150, `AddParsedEntry` 0x005FA590),
-//! their order (the `std::sort` by priority) and what the load's end checks of each (`ResolveAddInImageName` 0x005F1350,
-//! `AddInRecord::CheckGameVersion` 0x005EDDE0).
+//! their order (the `std::sort` by priority) and what the load's end checks of each (`ResolveAddInImageName`
+//! 0x005F1350, `AddInRecord::CheckGameVersion` 0x005EDDE0).
 //!
 //! Left: the folders' mounting at the load's end (`AddFolderSource`, the 9000 − 7*i* priorities: the install's resource
 //! order, DAOLib dev/FILES.md, Paragon's index's), the mount state a reload carries over (`saved`, 0x005FA760's tail: a
@@ -64,7 +64,8 @@ pub struct AddInRecord {
 }
 
 /// What `AddInsManager::FindAddInFolder` (0x005F0A90) finds of an add-in's folder, under the profile's `AddIns\` (the
-/// `ADDINS` alias) and then the install's (`BUILD_ADDINS`): none, a folder with nothing in it, or a folder with something.
+/// `ADDINS` alias) and then the install's (`BUILD_ADDINS`): none, a folder with nothing in it, or a folder with
+/// something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddInFolder {
     Missing,
@@ -79,16 +80,16 @@ pub fn is_complete(uid: &str, kind: &str, priority: i32) -> bool {
     !uid.is_empty() && wcstol(kind) != UNSET && priority != UNSET
 }
 
-/// The records `AddInsManager::LoadAddIns` (0x005FA760) keeps, in its order, from each entry's record, whether the entry
-/// was complete ([`is_complete`]) and its folder:
-/// - `AddParsedEntry` (0x005FA590): an incomplete entry, or one whose folder is missing, is no record of the list; one whose
-///   folder holds nothing is kept disabled; `authorized` says whether the offer manager's entitlements name its UID (the
-///   loop at 0x005FA650, case aside);
-/// - the list sorted by priority (`std::sort` with `AddInRecordPriorityLess`, the exe's MSVC sort: equal priorities keep the
-///   order that sort leaves them in);
-/// - from the last record to the first, its image resolved (`ResolveAddInImageName` 0x005F1350: `has_resource` of the image
-///   with each of [`IMAGE_EXTENSIONS`], else [`DEFAULT_IMAGE`]) and its game version checked against `executable_version`
-///   ([`check_game_version`]), a record that fails it disabled.
+/// The records `AddInsManager::LoadAddIns` (0x005FA760) keeps, in its order, from each entry's record, whether the
+/// entry was complete ([`is_complete`]) and its folder:
+/// - `AddParsedEntry` (0x005FA590): an incomplete entry, or one whose folder is missing, is no record of the list; one
+///   whose folder holds nothing is kept disabled; `authorized` says whether the offer manager's entitlements name its
+///   UID (the loop at 0x005FA650, case aside);
+/// - the list sorted by priority (`std::sort` with `AddInRecordPriorityLess`, the exe's MSVC sort: equal priorities
+///   keep the order that sort leaves them in);
+/// - from the last record to the first, its image resolved (`ResolveAddInImageName` 0x005F1350: `has_resource` of the
+///   image with each of [`IMAGE_EXTENSIONS`], else [`DEFAULT_IMAGE`]) and its game version checked against
+///   `executable_version` ([`check_game_version`]), a record that fails it disabled.
 pub fn load_add_ins(
     entries: impl IntoIterator<Item = (AddInRecord, bool, AddInFolder)>,
     authorized: impl Fn(&str) -> bool,
@@ -139,8 +140,8 @@ pub fn check_game_version(needed: &str, executable_version: &str) -> bool {
 /// The type of an add-in of content (`AddInRecord::addInType` 1; 2 is a campaign of its own).
 pub const CONTENT_ADD_IN: i32 = 1;
 
-/// `AddInsManager::CollectEnabledAddInNames` (0x005F33F0) as `CCModule::PreloadCifResources` (0x00602780) calls it, with
-/// `decorate` 1 (its one caller): the UID of each record, in the records' order, that is enabled, of type
+/// `AddInsManager::CollectEnabledAddInNames` (0x005F33F0) as `CCModule::PreloadCifResources` (0x00602780) calls it,
+/// with `decorate` 1 (its one caller): the UID of each record, in the records' order, that is enabled, of type
 /// [`CONTENT_ADD_IN`], and extends `module` (its module and `module` compared after `ToLowerAscii`), lowered and with
 /// its spaces taken out; an empty UID is left out.
 pub fn collect_enabled_add_in_names(records: &[AddInRecord], module: &str) -> Vec<String> {
@@ -169,9 +170,9 @@ mod tests {
         }
     }
 
-    /// `AddParsedEntry` (0x005FA590): an incomplete entry, or one whose folder is missing, is no record; one whose folder
-    /// is empty is kept disabled; one the entitlements name is authorized; and `LoadAddIns` (0x005FA760) sorts the kept
-    /// records by priority.
+    /// `AddParsedEntry` (0x005FA590): an incomplete entry, or one whose folder is missing, is no record; one whose
+    /// folder is empty is kept disabled; one the entitlements name is authorized; and `LoadAddIns` (0x005FA760) sorts
+    /// the kept records by priority.
     #[test]
     fn load_add_ins_0x005fa760_keeps_complete_entries_with_folders_by_priority() {
         let records = load_add_ins(
@@ -212,7 +213,8 @@ mod tests {
     }
 
     /// `CheckGameVersion` (0x005EDDE0): an add-in needing a version above the exe's, read to its second point (1.05 of
-    /// 1.05.13263.0), fails and is disabled; one at or below passes, and text that reads as no number is 0, which passes.
+    /// 1.05.13263.0), fails and is disabled; one at or below passes, and text that reads as no number is 0, which
+    /// passes.
     #[test]
     fn check_game_version_0x005edde0_compares_with_the_exes_major_and_minor() {
         assert!(check_game_version("1.05", EXECUTABLE_VERSION));

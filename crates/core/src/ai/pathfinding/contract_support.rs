@@ -5,9 +5,9 @@
 //! it through it; a requirement's file adds nothing of its own here but through the area's keeper.
 //!
 //! One vocabulary: a grid is made by [`make`] (or a named grid built on it), a mover is [`narrow_mover`],
-//! [`wide_mover`] or [`class`]; a walk's request is [`request_once`], or a [`PathAsk`] where it is asked more than the grid,
-//! the ends and a scene; a controller's update is [`step_undrawn`] (a
-//! creature not drawn) or [`step_frame`] (the frame's step); a rule is called on the game [`on_game`] gives.
+//! [`wide_mover`] or [`class`]; a walk's request is [`request_once`], or a [`PathAsk`] where it is asked more than the
+//! grid, the ends and a scene; a controller's update is [`step_undrawn`] (a creature not drawn) or [`step_frame`] (the
+//! frame's step); a rule is called on the game [`on_game`] gives.
 
 // The walk grid's: a grid, its cells, its levels, its movers, one request.
 
@@ -1172,8 +1172,8 @@ pub(crate) fn centre(g: &WalkGrid, row: i32, column: i32) -> Vec2 {
     g.centre(row, column).xy()
 }
 
-/// A physics scene of the tests: flat ground at `ground`, a sphere that touches a shape or not, every line clear but the
-/// walk line where `walks` is false; the footprint's ray meets the probe's creatures alone.
+/// A physics scene of the tests: flat ground at `ground`, a sphere that touches a shape or not, every line clear but
+/// the walk line where `walks` is false; the footprint's ray meets the probe's creatures alone.
 pub(crate) struct Ground {
     pub(crate) ground: f32,
     pub(crate) sphere_clear: bool,

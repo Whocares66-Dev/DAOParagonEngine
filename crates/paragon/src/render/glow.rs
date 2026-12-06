@@ -17,9 +17,9 @@
 //!   (a placeable itself, 0x0079AF30; a creature none) has a detected trap (+0x5EC, `SetTrapDetected` 0x0074FBD0);
 //!   else 1 with the key's byte, +0x42F or +0x430 set, or +0x42E (inside an aimed ability's area, 0x00710B90); else 0.
 //!   Its slot 0x1B8 draws it.
-//!   - A placeable: 0x19C is `CCObject` 0x00695640 (`CCPlaceable::CanGlow` 0x0074BCF0 forwards to `CCObject::CanGlow`; +0x23C, its +0x70 holder's slot 0x6C `IsActive` and +0x42C); 0x1A4 (0x0074CA70) its rooms in
-//!     view (+0x6E4 == 1). Drawn (0x0074BD00) at 1 in (70, 70, 170)/255 (0x00C0CBCC), at 2 in (130, 40, 40)/255
-//!     (0x00C0CBD8).
+//!   - A placeable: 0x19C is `CCObject` 0x00695640 (`CCPlaceable::CanGlow` 0x0074BCF0 forwards to `CCObject::CanGlow`;
+//!     +0x23C, its +0x70 holder's slot 0x6C `IsActive` and +0x42C); 0x1A4 (0x0074CA70) its rooms in view (+0x6E4 == 1).
+//!     Drawn (0x0074BD00) at 1 in (70, 70, 170)/255 (0x00C0CBCC), at 2 in (130, 40, 40)/255 (0x00C0CBD8).
 //!   - A creature: 0x19C (0x006AD200) is 0x00695640, then for a corpse its lootable body bag, else true when
 //!     0x006A7D30, +0x4E8 (hostile), +0x4F8 (in the party), the game mode not combat (0x005D5E70) or its combat word
 //!     (+0xC60) not 0 (core's `world::interact::creature_can_glow`);
@@ -32,13 +32,13 @@
 //!   The shaders divide the lit colour by one less the tint's rgb (dao_static.wesl, dao_character.wesl): the glow is
 //!   the object brightened toward its colour, nothing drawn around it.
 //!
-//! Here: the vanilla path's Static and Character materials of the object's meshes, the tint's rgb set and its alpha (the
-//! room's darkness or the fade) kept. Slot 0x19C's `CCObject::CanGlow` is the core's
-//! (`paragon_core::world::interact::can_glow`), a creature's +0x23C its own flag and a placeable's the one its update makes
-//! (`paragon_core::world::objects::placeables::placeable_ai_update`).
-//! The drawn colour's +0x4E8 is the creature's cached IsHostile attribute (`SetGlow` 0x006A1B80 reads it at 0x006A1BA9), the
-//! byte the rings and the cursor's context read, not a relation asked anew. The aimed ability's area (+0x42E) is
-//! aim.rs's (#340). Not ported: the families with no tint here (trees, water).
+//! Here: the vanilla path's Static and Character materials of the object's meshes, the tint's rgb set and its alpha
+//! (the room's darkness or the fade) kept. Slot 0x19C's `CCObject::CanGlow` is the core's
+//! (`paragon_core::world::interact::can_glow`), a creature's +0x23C its own flag and a placeable's the one its update
+//! makes (`paragon_core::world::objects::placeables::placeable_ai_update`). The drawn colour's +0x4E8 is the creature's
+//! cached IsHostile attribute (`SetGlow` 0x006A1B80 reads it at 0x006A1BA9), the byte the rings and the cursor's
+//! context read, not a relation asked anew. The aimed ability's area (+0x42E) is aim.rs's (#340). Not ported: the
+//! families with no tint here (trees, water).
 
 use crate::input::controls::UnderCursor;
 use crate::render::render_path::{PathMaterials, Vanilla};
@@ -53,11 +53,11 @@ pub struct ObjectGlow {
 }
 
 impl ObjectGlow {
-    /// `GameModeExplore::Leave` (0x00711480, which the combat mode's leave calls too: 0x0076E69C) puts the glow out as it goes:
-    /// `ClearAllGlow` (0x0070D410: slot 0x1B8 with 0, black, on every object of the controlled creature's area), `SetHoverObject(-1)`
-    /// and the `DisableObjectGlowMessage`'s handler (the key's byte, 0x00C3525C, cleared). A Tab held through a conversation or a
-    /// cutscene lights nothing, and is not still lit when the explore mode comes back. The objects' glow is drawn from this
-    /// state ([`draw`]), so clearing it is the clear of every object.
+    /// `GameModeExplore::Leave` (0x00711480, which the combat mode's leave calls too: 0x0076E69C) puts the glow out as
+    /// it goes: `ClearAllGlow` (0x0070D410: slot 0x1B8 with 0, black, on every object of the controlled creature's
+    /// area), `SetHoverObject(-1)` and the `DisableObjectGlowMessage`'s handler (the key's byte, 0x00C3525C, cleared).
+    /// A Tab held through a conversation or a cutscene lights nothing, and is not still lit when the explore mode comes
+    /// back. The objects' glow is drawn from this state ([`draw`]), so clearing it is the clear of every object.
     pub fn leave_explore(&mut self) {
         *self = Self::default();
     }
@@ -86,7 +86,8 @@ impl Plugin for GlowPlugin {
 }
 
 /// `GameModeExplore::Enter` (0x0070E820, combat's enter too): `Input::IsDown` (0x0070E9E1) of input 0x2C,
-/// `ObjectGlowEnabled`, runs the `EnableObjectGlowMessage` handler (0x0070D6A0) when the key is already held on entering.
+/// `ObjectGlowEnabled`, runs the `EnableObjectGlowMessage` handler (0x0070D6A0) when the key is already held on
+/// entering.
 fn enter_explore(mut glow: ResMut<ObjectGlow>, inputs: Res<crate::input::Inputs>) {
     if inputs.is_down(paragon_core::input::tables::NumberedInput::ObjectGlowEnabled) {
         glow.key = true;
@@ -108,16 +109,17 @@ fn highlight_key(mut messages: MessageReader<crate::input::KeyMessage>, mut glow
     }
 }
 
-/// 0x0070D170 (`UpdateHoverObject`, [`paragon_core::world::interact::update_hover_object`]; `UpdateHighlightedObject` 0x0070D6E0,
-/// from the update at 0x00713071, moves the explore mode's +0x6F0 to the cursor object (+0xCC): the old one's slot 0x1AC
-/// with 0, the new one's with 1, here the `hover` below): the object under the cursor that glows for it. The explore
-/// mode's update marks it (0x0070F600 → 0x0070C040), so it is marked only in the explore and combat modes (GameModeCombat
-/// inherits it): in a conversation or a cutscene nothing under the cursor glows.
+/// 0x0070D170 (`UpdateHoverObject`, [`paragon_core::world::interact::update_hover_object`]; `UpdateHighlightedObject`
+/// 0x0070D6E0, from the update at 0x00713071, moves the explore mode's +0x6F0 to the cursor object (+0xCC): the old
+/// one's slot 0x1AC with 0, the new one's with 1, here the `hover` below): the object under the cursor that glows for
+/// it. The explore mode's update marks it (0x0070F600 → 0x0070C040), so it is marked only in the explore and combat
+/// modes (GameModeCombat inherits it): in a conversation or a cutscene nothing under the cursor glows.
 ///
 /// `SelectTarget`'s `SetHoverObject(id)` (0x0070D154) is made here too, a change of the selected target being a call of
-/// it (as creature/lookat.rs takes its look-at): the hover becomes the new target, none included, before the update. The
-/// mode's leave ([`ObjectGlow::leave_explore`]) clears the hover and not the selected target, so a target still selected
-/// when the mode comes back is not lit until it changes. Read over the rules; the hover is kept by [`set_hover`].
+/// it (as creature/lookat.rs takes its look-at): the hover becomes the new target, none included, before the update.
+/// The mode's leave ([`ObjectGlow::leave_explore`]) clears the hover and not the selected target, so a target still
+/// selected when the mode comes back is not lit until it changes. Read over the rules; the hover is kept by
+/// [`set_hover`].
 fn hover(
     world: &World,
     under: Res<UnderCursor>,
@@ -155,8 +157,9 @@ pub(crate) fn interactive(w: &paragon_core::world::World, o: &paragon_core::worl
         && w.standing(o.id).is_some_and(paragon_core::world::interact::interactive)
 }
 
-/// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, [`paragon_core::world::interact::creature_can_glow`]) with the
-/// install's state controllers for its body bag. The floaty layer's name plates ask it too (floaty.rs, 0x006A52C0).
+/// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, [`paragon_core::world::interact::creature_can_glow`])
+/// with the install's state controllers for its body bag. The floaty layer's name plates ask it too (floaty.rs,
+/// 0x006A52C0).
 pub(crate) fn creature_can_glow(w: &paragon_core::world::World, install: &daolib_sys::Index, id: u32) -> bool {
     let data = crate::scripting::install_data::InstallData::new(install, None);
     paragon_core::world::interact::creature_can_glow(w, Some(&data), id)
@@ -185,8 +188,9 @@ fn colour_of(
     };
     match o.kind {
         paragon_core::world::state::object::ObjectType::Placeable => {
-            // Slot 0x19C, `CCObject::CanGlow` (0x00695640) of +0x23C, and slot 0x1A4 (0x0074CA70), its rooms' state in view
-            // (`CCPlaceable::AIUpdate` 0x0074D8C0 makes both, `paragon_core::world::objects::placeables::placeable_ai_update`).
+            // Slot 0x19C, `CCObject::CanGlow` (0x00695640) of +0x23C, and slot 0x1A4 (0x0074CA70), its rooms' state in
+            // view (`CCPlaceable::AIUpdate` 0x0074D8C0 makes both,
+            // `paragon_core::world::objects::placeables::placeable_ai_update`).
             let in_view = paragon_core::world::rooms::placeable_room_in_view(w.placeable(id));
             // Slot 0x1B8, `placeable_set_glow` (0x0074BD00).
             Vec3::from_array(paragon_core::world::interact::placeable_set_glow(update_glow(
@@ -207,8 +211,8 @@ fn colour_of(
     }
 }
 
-/// `AnimBase::SetTintColor` (0x00A5D730) on to `Object::SetTintColor` (0x00546920): the glow's colour, the alpha the mesh's
-/// own, as `ObjectTint` keeps them, then as the mesh node sets them (`ObjectNodeMesh::SetTintColor` 0x0055A970);
+/// `AnimBase::SetTintColor` (0x00A5D730) on to `Object::SetTintColor` (0x00546920): the glow's colour, the alpha the
+/// mesh's own, as `ObjectTint` keeps them, then as the mesh node sets them (`ObjectNodeMesh::SetTintColor` 0x0055A970);
 /// none where the mesh holds the colour already.
 fn set_tint_color(tint: Vec4, colour: Vec3) -> Option<Vec4> {
     let mut t = paragon_core::rendering::scene_object::ObjectTint {
@@ -221,8 +225,8 @@ fn set_tint_color(tint: Vec4, colour: Vec3) -> Option<Vec4> {
 }
 
 /// The tint `make` gives from each mesh's own (`mml_vTintColor`) to the vanilla Static and Character materials under
-/// `entity`, each mesh's material first made its own (a placeable's are shared by key); a mesh `make` answers none for is
-/// left as it is. The glow's colour and a placeable's room darkness (world/rooms.rs) are written through it.
+/// `entity`, each mesh's material first made its own (a placeable's are shared by key); a mesh `make` answers none for
+/// is left as it is. The glow's colour and a placeable's room darkness (world/rooms.rs) are written through it.
 pub(crate) fn tint_meshes(
     commands: &mut Commands,
     entity: Entity,
@@ -276,8 +280,8 @@ pub(crate) fn tint_meshes(
     }
 }
 
-/// Each drawn object's glow colour (`UpdateGlow` 0x006965E0, read over the rules), where it has one or had one: the object's
-/// entity, its colour and the colour it was given last; [`draw`] gives it to the meshes.
+/// Each drawn object's glow colour (`UpdateGlow` 0x006965E0, read over the rules), where it has one or had one: the
+/// object's entity, its colour and the colour it was given last; [`draw`] gives it to the meshes.
 fn glow_colours(
     world: &World,
     glow: Res<ObjectGlow>,
@@ -297,7 +301,8 @@ fn glow_colours(
         .collect()
 }
 
-/// Each object's glow to its meshes' `mml_vTintColor` rgb (0x0055A970), where it changed or a mesh does not have it yet.
+/// Each object's glow to its meshes' `mml_vTintColor` rgb (0x0055A970), where it changed or a mesh does not have it
+/// yet.
 fn draw(
     In(colours): In<Vec<(Entity, Vec3, Option<Vec3>)>>,
     mut commands: Commands,
@@ -363,9 +368,9 @@ mod tests {
         app.world().resource::<ObjectGlow>().key
     }
 
-    /// `GameModeExplore::Enter` (0x0070E820): `Input::IsDown(0x2C)` true at 0x0070E9DA runs the `EnableObjectGlowMessage`
-    /// handler (0x0070EA03, the key's byte 0x00C3525C set), on the combat mode's enter too; with the key up the JZ at
-    /// 0x0070E9E1 skips it.
+    /// `GameModeExplore::Enter` (0x0070E820): `Input::IsDown(0x2C)` true at 0x0070E9DA runs the
+    /// `EnableObjectGlowMessage` handler (0x0070EA03, the key's byte 0x00C3525C set), on the combat mode's enter too;
+    /// with the key up the JZ at 0x0070E9E1 skips it.
     #[test]
     fn game_mode_explore_enter_0x0070e820_lights_the_glow_with_its_key_held() {
         let mut held = app(GameMode::Dialog, true);
@@ -448,9 +453,9 @@ mod tests {
         assert_eq!(drawn(&trapped, &glow, trap, false), PLACEABLE_GLOW_TRAPPED);
     }
 
-    /// Leaving the explore mode puts every glow out: the key held through a conversation lights nothing and is not still
-    /// held when the mode comes back (`GameModeExplore::Leave` 0x00711480: `ClearAllGlow`, `SetHoverObject(-1)`, the
-    /// `DisableObjectGlowMessage`'s handler).
+    /// Leaving the explore mode puts every glow out: the key held through a conversation lights nothing and is not
+    /// still held when the mode comes back (`GameModeExplore::Leave` 0x00711480: `ClearAllGlow`, `SetHoverObject(-1)`,
+    /// the `DisableObjectGlowMessage`'s handler).
     #[test]
     fn leaving_explore_clears_the_key_and_the_hover() {
         let mut glow = ObjectGlow {
@@ -473,8 +478,8 @@ mod tests {
         (w, here, there)
     }
 
-    /// The colour a placeable that can glow, its rooms in view, is drawn in from the glow's state (as [`colour_of`] reads
-    /// it: the key's byte, the hover's mouse-over byte), with the drag box's byte given.
+    /// The colour a placeable that can glow, its rooms in view, is drawn in from the glow's state (as [`colour_of`]
+    /// reads it: the key's byte, the hover's mouse-over byte), with the drag box's byte given.
     fn drawn(w: &paragon_core::world::World, glow: &ObjectGlow, id: u32, drag_select: bool) -> [f32; 3] {
         use paragon_core::world::interact::{GlowMarks, placeable_set_glow, update_glow};
         let marks = GlowMarks {
@@ -500,8 +505,8 @@ mod tests {
         assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
     }
 
-    /// The hovered object is put out (0x0070D47D) and `SetHoverObject(-1)` (0x007115A8) clears its mouse-over byte, so the
-    /// refresh after it does not light it again.
+    /// The hovered object is put out (0x0070D47D) and `SetHoverObject(-1)` (0x007115A8) clears its mouse-over byte, so
+    /// the refresh after it does not light it again.
     #[test]
     fn clear_all_glow_0x0070d410_puts_out_the_hovered_object() {
         let (w, here, _) = placeables(false);
@@ -527,8 +532,8 @@ mod tests {
         assert_eq!(drawn(&w, &glow, here, false), PLACEABLE_GLOW_TRAPPED);
     }
 
-    /// Only the controlled creature's area is cleared (its list, +0x690): an object of another area lit by its own mark (the
-    /// drag box's byte here) keeps its glow, while the key's light goes out everywhere with the byte.
+    /// Only the controlled creature's area is cleared (its list, +0x690): an object of another area lit by its own mark
+    /// (the drag box's byte here) keeps its glow, while the key's light goes out everywhere with the byte.
     #[test]
     fn clear_all_glow_0x0070d410_leaves_another_areas_marks_alone() {
         let (w, _, there) = placeables(false);
@@ -556,8 +561,9 @@ mod tests {
         assert_eq!(placeable_set_glow(level), [0.0; 3]);
     }
 
-    /// The refresh goes over the creatures of the area too: a living creature that can glow (slot 0x19C, 0x006AD200, out
-    /// of combat) is drawn at level 1 in its slot 0x1B8 colour (0x006A1B80) with the key's byte set, and black with it clear.
+    /// The refresh goes over the creatures of the area too: a living creature that can glow (slot 0x19C, 0x006AD200,
+    /// out of combat) is drawn at level 1 in its slot 0x1B8 colour (0x006A1B80) with the key's byte set, and black with
+    /// it clear.
     #[test]
     fn refresh_object_glow_0x0070d2b0_lights_a_creature_with_the_key() {
         use paragon_core::world::interact::{GlowLevel, GlowMarks, creature_can_glow, set_glow, update_glow};

@@ -1,12 +1,13 @@
 //! The movies drawn in turn over the game's frame (#179), as the game draws them.
 //!
-//! The engine draws its interface after the scene, straight into the back buffer (DAOElgaraShaders' Graphics.cpp, read in
-//! the device's calls: the depth pass, the scene, its effects and the interface all go to the 8-bit back buffer). Its
-//! frame (`IGraphicsInternal` slot 23, 0x00528BB0) renders the scenes' views (each with its frame effects) and then the
-//! GUI pass (0x00528640), which for each movie of the renderer's map, in layer order (DAOLib dev/GUI.md, "Stacking"),
-//! binds that target as render target 0 (0x00455DA0) and calls the view's `Display` (vtable +0x7C). So a movie's blend
-//! modes are Scaleform's hardware blends against what is already there: the graded scene and the movies under it. The
-//! death screen's blood is placed with multiply and tints the scene red; drawn over nothing it is pale art (#155, #175).
+//! The engine draws its interface after the scene, straight into the back buffer (DAOElgaraShaders' Graphics.cpp, read
+//! in the device's calls: the depth pass, the scene, its effects and the interface all go to the 8-bit back buffer).
+//! Its frame (`IGraphicsInternal` slot 23, 0x00528BB0) renders the scenes' views (each with its frame effects) and then
+//! the GUI pass (0x00528640), which for each movie of the renderer's map, in layer order (DAOLib dev/GUI.md,
+//! "Stacking"), binds that target as render target 0 (0x00455DA0) and calls the view's `Display` (vtable +0x7C). So a
+//! movie's blend modes are Scaleform's hardware blends against what is already there: the graded scene and the movies
+//! under it. The death screen's blood is placed with multiply and tints the scene red; drawn over nothing it is pale
+//! art (#155, #175).
 //!
 //! Here each movie's player records its frame on the main thread as before, but over a backdrop (the fork's
 //! `RenderTarget::backdrop`: the frame starts as the picture's content, not a clear) and into one picture shared by all
@@ -18,8 +19,8 @@
 //! A movie whose frame blends with nothing under it (no blend mode but normal: the fork's
 //! `RenderTarget::frame_needs_backdrop`) is not replayed: it is drawn into a texture of its own, over transparent, only
 //! when it has changed, and that picture is kept and laid over the picture in its place with the same premultiplied
-//! blend the replay's draws give, as Scaleform's surfaces persist. A movie whose blend modes act on the scene (the death
-//! screen's blood) is replayed each frame as before. PARAGON_GUI_REPLAY=1 replays them all.
+//! blend the replay's draws give, as Scaleform's surfaces persist. A movie whose blend modes act on the scene (the
+//! death screen's blood) is replayed each frame as before. PARAGON_GUI_REPLAY=1 replays them all.
 
 use ruffle_render_wgpu::target::{RenderTarget, RenderTargetFrame};
 use std::collections::HashMap;
@@ -515,8 +516,8 @@ impl RenderTarget for MovieTarget {
     }
 
     fn get_next_texture(&mut self) -> Option<Self::Frame> {
-        // Over the frame: replayed if the frame blends with the scene (or all are replayed), else drawn into the texture
-        // of its own to be kept; with the movies not over the frame, into the texture of its own for its node.
+        // Over the frame: replayed if the frame blends with the scene (or all are replayed), else drawn into the
+        // texture of its own to be kept; with the movies not over the frame, into the texture of its own for its node.
         let over = self.layers.picture_for(self.texture.size());
         self.over = None;
         self.keeping = false;

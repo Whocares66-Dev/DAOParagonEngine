@@ -5,15 +5,16 @@ use crate::world::game::Data;
 
 table! { itemprps = 107 {
     /// The property's kind (1 passive on the wearer, 2 on hit, 3 a restriction, 4 a flag); 0 where absent, none of them
-    /// (`CCItem::ApplyProperty` 0x00759190, `CCCreature::ForScript_CanUseItem` 0x006AE8B0, `GuiFSCommand::GetItemRequirements`
-    /// 0x00715440 at 0x00715937).
+    /// (`CCItem::ApplyProperty` 0x00759190, `CCCreature::ForScript_CanUseItem` 0x006AE8B0,
+    /// `GuiFSCommand::GetItemRequirements` 0x00715440 at 0x00715937).
     ip_type: Int "IPType" 0x4FE5E973, absent 0;
     /// The talk table's string a restriction's line shows; 0 where absent, the line falls back to the label
     /// (`GetItemRequirements` 0x00715440 at 0x00715995).
     name_str_id: Int "NameStrID" 0xB133F6F9, absent 0;
     /// The property's label, a restriction's line where it has no name; empty where absent (0x007159EF).
     label: Text "Label" 0xB49CA166, absent "";
-    /// The script a restriction runs on the creature; empty where absent, none (`MeetsItemPropertyCondition` 0x006ACF60).
+    /// The script a restriction runs on the creature; empty where absent, none (`MeetsItemPropertyCondition`
+    /// 0x006ACF60).
     condition_script: Text "ConditionScript" 0x75784CDE, absent "";
     /// What the property adds to an item's cost at a power of 1; 0 where absent (`CCItem::RecalculateCost` 0x00755430).
     base_cost: Int "BaseCost" 0xB28DB889, absent 0;

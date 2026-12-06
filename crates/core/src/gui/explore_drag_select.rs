@@ -3,20 +3,22 @@
 use crate::game::party::selection::set_selection_list;
 use crate::world::World;
 
-/// The box select's list while a drag lasts (`GameModeExplore::RebuildDragSelection` 0x007121E0): the living members of the
-/// active party, in its order (+0x234; `ForScript_IsDead` false, no controllable test), whose origin (+0x120), as `project`
-/// puts it on the screen in whole pixels (the camera's slot +0x48 at 0x0071238E, its two ints; `None` where its flag is
-/// clear, 0x007123A5: a point not in front of the camera, which is in no box), is in the box between the drag's `start` (`s_dragSelectStart` 0x00C36010) and the `cursor`
-/// (`AxisPair(CursorPosition)` at 0x0071224C): its left and top the two points' least, its width and height their spans
-/// (0x00712251-0x00712297), half-open ([`crate::camera::contains_point_with_margin`] with no margin, 0x007123B4). With
-/// `inclusive` (input 49, `InclusiveDragSelect`: IsDown at 0x0071220F) those already selected are taken too
-/// (`ForScript_IsControlled` 0x007123D0, a vector-contains on the selection), wherever they are. The host marks each one for
-/// the glow (`SetDragSelectHighlight` 0x0070C900). The list is the answer: the caller's is replaced, as the exe clears it
-/// first (0x0071222E), and with no party (0x007122A2) it is empty, as with no members here.
+/// The box select's list while a drag lasts (`GameModeExplore::RebuildDragSelection` 0x007121E0): the living members of
+/// the active party, in its order (+0x234; `ForScript_IsDead` false, no controllable test), whose origin (+0x120), as
+/// `project` puts it on the screen in whole pixels (the camera's slot +0x48 at 0x0071238E, its two ints; `None` where
+/// its flag is clear, 0x007123A5: a point not in front of the camera, which is in no box), is in the box between the
+/// drag's `start` (`s_dragSelectStart` 0x00C36010) and the `cursor` (`AxisPair(CursorPosition)` at 0x0071224C): its
+/// left and top the two points' least, its width and height their spans (0x00712251-0x00712297), half-open
+/// ([`crate::camera::contains_point_with_margin`] with no margin, 0x007123B4). With `inclusive` (input 49,
+/// `InclusiveDragSelect`: IsDown at 0x0071220F) those already selected are taken too (`ForScript_IsControlled`
+/// 0x007123D0, a vector-contains on the selection), wherever they are. The host marks each one for the glow
+/// (`SetDragSelectHighlight` 0x0070C900). The list is the answer: the caller's is replaced, as the exe clears it first
+/// (0x0071222E), and with no party (0x007122A2) it is empty, as with no members here.
 ///
 /// Left: the scratch vector reserved to 9 (0x007122DC-0x007122EB, freed at 0x00712431), never read; the `s_default`
 /// element for an index past the list (0x00712319), the index being under the list's own size (0x00712425); the skip of
-/// a member id with no creature (0x00712330), [`crate::game::party::membership::members`] holding only creatures that exist.
+/// a member id with no creature (0x00712330), [`crate::game::party::membership::members`] holding only creatures that
+/// exist.
 fn rebuild_drag_selection(
     world: &World,
     start: [i32; 2],
@@ -50,19 +52,19 @@ const DRAG_SELECT_BEGIN: i32 = 7;
 /// Whether the select hold, begun at `start` (`s_dragSelectStart` 0x00C36010) and now at `cursor`
 /// (`AxisPair(CursorPosition)` at 0x00712575), begins the box: `UpdateDragSelect` (0x00712450) calls
 /// `GameModeExplore::BeginDragSelect` (0x0070BDB0) once twice the horizontal distance exceeds [`DRAG_SELECT_BEGIN`] (4
-/// pixels); x alone is loaded and compared (0x0071257A). BeginDragSelect sets the dragging flag (0x00C35E75), which holds until
-/// the release (0x00712613); the box it puts at the start (0x0070BDE3) is given its corners ([`drag_select_corners`]) in the
-/// same frame (0x00712654 -> 0x007126F2).
+/// pixels); x alone is loaded and compared (0x0071257A). BeginDragSelect sets the dragging flag (0x00C35E75), which
+/// holds until the release (0x00712613); the box it puts at the start (0x0070BDE3) is given its corners
+/// ([`drag_select_corners`]) in the same frame (0x00712654 -> 0x007126F2).
 ///
-/// Left: the moved flag 0x00C35E76 it clears (0x0070BDBC), read only to set itself (0x007126B4-0x007126DF); the null box
-/// test (0x0070BDD5), its one caller having returned on a null box (0x00712470).
+/// Left: the moved flag 0x00C35E76 it clears (0x0070BDBC), read only to set itself (0x007126B4-0x007126DF); the null
+/// box test (0x0070BDD5), its one caller having returned on a null box (0x00712470).
 fn begin_drag_select(start: [i32; 2], cursor: [i32; 2]) -> bool {
     (cursor[0] - start[0]).abs() * 2 > DRAG_SELECT_BEGIN
 }
 
 /// The drag box's corners while it lasts (`UpdateDragSelect` 0x00712450, 0x0071267C-0x007126BF, handed
-/// `SelectionBox::SetCorners` 0x00554E80 at 0x007126F2): the least and the greatest of the drag's `start` and the `cursor`
-/// on each axis, top-left then bottom-right.
+/// `SelectionBox::SetCorners` 0x00554E80 at 0x007126F2): the least and the greatest of the drag's `start` and the
+/// `cursor` on each axis, top-left then bottom-right.
 fn drag_select_corners(start: [i32; 2], cursor: [i32; 2]) -> ([i32; 2], [i32; 2]) {
     (
         [start[0].min(cursor[0]), start[1].min(cursor[1])],
@@ -116,17 +118,18 @@ impl DragSelect {
     /// One frame of `GameModeExplore::UpdateDragSelect` (0x00712450), given whether `DragSelect` (input 0x30) or
     /// `InclusiveDragSelect` (0x31) is `held`, the `cursor` (`AxisPair(CursorPosition)`, input 0x2B), whether the
     /// inclusive input is down and the members' screen pixels (`project`, for [`rebuild_drag_selection`]). Answers the
-    /// box's corners where it is shown this frame (visible byte +0x78 set, 0x00712668), `None` where hidden (0x00712625).
+    /// box's corners where it is shown this frame (visible byte +0x78 set, 0x00712668), `None` where hidden
+    /// (0x00712625).
     ///
-    /// With no drag on, a hold with no start takes the cursor as its start (0x0071254C); one with a start begins the drag
-    /// when [`begin_drag_select`] says so; no hold drops the start and clears the marks (0x00712630-0x0071264F). With a
-    /// drag on, the hold rebuilds the list and marks it (0x007125AB-0x007125C5); the release clears the marks, gives the
-    /// list to [`set_selection_list`] with the old selection dropped (0x00712603; an empty list changes nothing) and ends
-    /// the drag with no start (0x00712608-0x0071261F). The list is kept after the release: a drag that begins and is
-    /// released the next frame, never rebuilt, hands the last drag's list again.
+    /// With no drag on, a hold with no start takes the cursor as its start (0x0071254C); one with a start begins the
+    /// drag when [`begin_drag_select`] says so; no hold drops the start and clears the marks (0x00712630-0x0071264F).
+    /// With a drag on, the hold rebuilds the list and marks it (0x007125AB-0x007125C5); the release clears the marks,
+    /// gives the list to [`set_selection_list`] with the old selection dropped (0x00712603; an empty list changes
+    /// nothing) and ends the drag with no start (0x00712608-0x0071261F). The list is kept after the release: a drag
+    /// that begins and is released the next frame, never rebuilt, hands the last drag's list again.
     ///
-    /// Left: the null selection box (0x00712470), the GUI system's constructor 0x00524240 always making it; the null party
-    /// (0x007125E1), which [`set_selection_list`] meets as ids with no creature; the moved flag 0x00C35E76
+    /// Left: the null selection box (0x00712470), the GUI system's constructor 0x00524240 always making it; the null
+    /// party (0x007125E1), which [`set_selection_list`] meets as ids with no creature; the moved flag 0x00C35E76
     /// (0x007126B4-0x007126DF), set but never read to any end; the gate that only hides the box (0x0071248A-0x00712497:
     /// the camera controller's slot 0x40 false in a mode that is not combat), the explore controller's slot answering
     /// true and the caller running this in the explore and combat modes alone.
@@ -181,8 +184,8 @@ mod tests {
         assert!(!begin_drag_select([100, 50], [103, -400]));
     }
 
-    /// The box begun is given its corners the same frame (0x007126F2): the least and greatest of the start and the cursor,
-    /// whichever way the drag goes, not the zero-size box at the start BeginDragSelect sets (0x0070BDE3).
+    /// The box begun is given its corners the same frame (0x007126F2): the least and greatest of the start and the
+    /// cursor, whichever way the drag goes, not the zero-size box at the start BeginDragSelect sets (0x0070BDE3).
     #[test]
     fn begin_drag_select_0x0070bdb0_box_spans_the_start_and_cursor_the_same_frame() {
         let (start, cursor) = ([100, 50], [104, 20]);
@@ -249,8 +252,8 @@ mod tests {
         d.update_drag_select(w, held, cursor, false, seen_at(points))
     }
 
-    /// 0x0071254C: the first held frame with no start takes the cursor; the box stays hidden and, the start being that same
-    /// cursor, no drag begins.
+    /// 0x0071254C: the first held frame with no start takes the cursor; the box stays hidden and, the start being that
+    /// same cursor, no drag begins.
     #[test]
     fn update_drag_select_0x00712450_first_hold_takes_the_start() {
         let (mut w, ..) = party_of_three();
@@ -267,8 +270,9 @@ mod tests {
         );
     }
 
-    /// 0x00712589: once twice the horizontal distance exceeds 7 the drag begins, and the box is shown that frame between
-    /// the start and the cursor (0x007126F2); under it, hidden with the start kept, x alone compared (0x0071257A).
+    /// 0x00712589: once twice the horizontal distance exceeds 7 the drag begins, and the box is shown that frame
+    /// between the start and the cursor (0x007126F2); under it, hidden with the start kept, x alone compared
+    /// (0x0071257A).
     #[test]
     fn update_drag_select_0x00712450_begins_and_shows_the_box_four_pixels_across() {
         let (mut w, ..) = party_of_three();
@@ -290,8 +294,8 @@ mod tests {
         assert!(d.dragging());
     }
 
-    /// The begin frame takes the start-less branch (0x00712507 not taken): no rebuild, nothing marked; the next held frame
-    /// rebuilds (0x007125B7) and marks (0x007125C5).
+    /// The begin frame takes the start-less branch (0x00712507 not taken): no rebuild, nothing marked; the next held
+    /// frame rebuilds (0x007125B7) and marks (0x007125C5).
     #[test]
     fn update_drag_select_0x00712450_begin_frame_marks_nothing() {
         let (mut w, hero, a, _) = party_of_three();
@@ -305,7 +309,8 @@ mod tests {
         assert_eq!(d.inside(), [hero, a]);
     }
 
-    /// While held the list is rebuilt each frame from the start and the cursor, the old marks replaced (0x007125AB-0x007125C5).
+    /// While held the list is rebuilt each frame from the start and the cursor, the old marks replaced
+    /// (0x007125AB-0x007125C5).
     #[test]
     fn update_drag_select_0x00712450_rebuilds_and_marks_while_held() {
         let (mut w, hero, a, b) = party_of_three();
@@ -322,8 +327,8 @@ mod tests {
         assert!(d.inside().is_empty());
     }
 
-    /// The release: marks cleared (0x007125CF), the list replaces the selection (0x00712603), the drag ends with no start
-    /// (0x00712608-0x0071261F) and the box is hidden (0x00712625).
+    /// The release: marks cleared (0x007125CF), the list replaces the selection (0x00712603), the drag ends with no
+    /// start (0x00712608-0x0071261F) and the box is hidden (0x00712625).
     #[test]
     fn update_drag_select_0x00712450_release_replaces_the_selection() {
         let (mut w, hero, a, b) = party_of_three();
@@ -354,8 +359,8 @@ mod tests {
         assert!(!d.dragging());
     }
 
-    /// The list outlives the release: a drag begun and released the next frame, never rebuilt, hands the last drag's list
-    /// to SetSelection again (0x00712603 with 0x00C36018 as it was).
+    /// The list outlives the release: a drag begun and released the next frame, never rebuilt, hands the last drag's
+    /// list to SetSelection again (0x00712603 with 0x00C36018 as it was).
     #[test]
     fn update_drag_select_0x00712450_drag_released_unbuilt_gives_the_last_list() {
         let (mut w, hero, a, b) = party_of_three();
@@ -375,8 +380,8 @@ mod tests {
         assert_eq!(crate::game::party::selection::selection(&w), [a]);
     }
 
-    /// No drag and no hold: the marks are cleared (0x00712639) and the start dropped (0x0071263E-0x0071264F), so the next
-    /// hold takes a new start.
+    /// No drag and no hold: the marks are cleared (0x00712639) and the start dropped (0x0071263E-0x0071264F), so the
+    /// next hold takes a new start.
     #[test]
     fn update_drag_select_0x00712450_no_hold_drops_the_start() {
         let (mut w, ..) = party_of_three();
@@ -431,7 +436,8 @@ mod tests {
         move |m| points.iter().find(|(o, _)| *o == m).map(|(_, p)| *p)
     }
 
-    /// 0x0071222E clears the list before it is filled: with no member in the box and no inclusive key, the list is empty.
+    /// 0x0071222E clears the list before it is filled: with no member in the box and no inclusive key, the list is
+    /// empty.
     #[test]
     fn rebuild_drag_selection_0x007121e0_with_none_in_the_box_is_empty() {
         let (mut w, hero, a, b) = party_of_three();
@@ -452,7 +458,8 @@ mod tests {
         );
     }
 
-    /// A dead member (ForScript_IsDead, 0x00712338) is never taken: not in the box, not selected with the inclusive key.
+    /// A dead member (ForScript_IsDead, 0x00712338) is never taken: not in the box, not selected with the inclusive
+    /// key.
     #[test]
     fn rebuild_drag_selection_0x007121e0_never_takes_a_dead_member() {
         let (mut w, hero, a, b) = party_of_three();
@@ -466,7 +473,8 @@ mod tests {
         );
     }
 
-    /// The box is the two points' least corner and their spans (0x00712251-0x00712297): a drag in any direction makes it.
+    /// The box is the two points' least corner and their spans (0x00712251-0x00712297): a drag in any direction makes
+    /// it.
     #[test]
     fn rebuild_drag_selection_0x007121e0_makes_the_same_box_in_every_direction() {
         let (w, hero, a, b) = party_of_three();
@@ -485,7 +493,8 @@ mod tests {
         }
     }
 
-    /// The box is half-open (0x007123B4, no margin): the left and top edges are in it, left + width and top + height not.
+    /// The box is half-open (0x007123B4, no margin): the left and top edges are in it, left + width and top + height
+    /// not.
     #[test]
     fn rebuild_drag_selection_0x007121e0_box_is_half_open() {
         let (w, hero, a, b) = party_of_three();
@@ -501,7 +510,8 @@ mod tests {
         );
     }
 
-    /// A box with no width or no height holds nothing (0x0070A9B0: left <= x < left + 0 is never so), its own corner neither.
+    /// A box with no width or no height holds nothing (0x0070A9B0: left <= x < left + 0 is never so), its own corner
+    /// neither.
     #[test]
     fn rebuild_drag_selection_0x007121e0_an_empty_box_holds_nothing() {
         let (w, hero, a, b) = party_of_three();
@@ -511,8 +521,8 @@ mod tests {
         assert!(rebuild_drag_selection(&w, [40, 40], [90, 40], seen_at(&points), false).is_empty());
     }
 
-    /// A living member seen in the box is taken (0x007123B4 to 0x007123F3), selected or not, with the inclusive input or
-    /// without.
+    /// A living member seen in the box is taken (0x007123B4 to 0x007123F3), selected or not, with the inclusive input
+    /// or without.
     #[test]
     fn rebuild_drag_selection_0x007121e0_takes_a_living_member_seen_in_the_box() {
         let (mut w, hero, a, b) = party_of_three();
@@ -545,8 +555,8 @@ mod tests {
         assert!(!rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), false).contains(&a));
     }
 
-    /// With the inclusive input (49, 0x00712220) a selected member is kept off the box or unseen (ForScript_IsControlled,
-    /// 0x007123EA); without it, it is not.
+    /// With the inclusive input (49, 0x00712220) a selected member is kept off the box or unseen
+    /// (ForScript_IsControlled, 0x007123EA); without it, it is not.
     #[test]
     fn rebuild_drag_selection_0x007121e0_the_inclusive_input_keeps_the_selected() {
         let (mut w, hero, a, b) = party_of_three();

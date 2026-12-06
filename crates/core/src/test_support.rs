@@ -15,7 +15,8 @@ use crate::scripting::value::Value;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-/// A world, its area, and the hero in it, inactive (it perceives and is perceived by none, and takes no turn of its own).
+/// A world, its area, and the hero in it, inactive (it perceives and is perceived by none, and takes no turn of its
+/// own).
 pub(crate) fn world() -> (World, u32) {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
@@ -62,8 +63,8 @@ pub(crate) fn look_at_resumes(w: &World, o: u32) -> u32 {
 }
 
 /// One kind of what every look-at was written since its last update (`of` a record's writes of that kind), creature by
-/// creature in the order of their ids, each creature's in the order of its calls. A look-at hears only its own writes, so
-/// the order of the calls across creatures is none of it: compare with [`as_heard`] of the calls.
+/// creature in the order of their ids, each creature's in the order of its calls. A look-at hears only its own writes,
+/// so the order of the calls across creatures is none of it: compare with [`as_heard`] of the calls.
 fn look_at_writes<T: Clone>(w: &World, of: impl Fn(&crate::animation::looking::LookAtWrites) -> &[T]) -> Vec<(u32, T)> {
     w.ids_holding::<crate::animation::looking::LookAtWrites>()
         .into_iter()
@@ -72,8 +73,8 @@ fn look_at_writes<T: Clone>(w: &World, of: impl Fn(&crate::animation::looking::L
         .collect()
 }
 
-/// Calls on look-ats, (creature, write) in the order made, as the look-ats hear them: creature by creature in the order of
-/// their ids, each creature's in the order made ([`look_at_writes`]).
+/// Calls on look-ats, (creature, write) in the order made, as the look-ats hear them: creature by creature in the order
+/// of their ids, each creature's in the order made ([`look_at_writes`]).
 pub(crate) fn as_heard<T: Clone>(calls: &[(u32, T)]) -> Vec<(u32, T)> {
     let mut heard = calls.to_vec();
     heard.sort_by_key(|&(id, _)| id);
@@ -232,10 +233,10 @@ pub(crate) const ANY: i32 = i32::MIN;
 /// In a [`Tables`] row: any column.
 pub(crate) const ANY_COLUMN: &str = "*";
 
-/// The game's data tables as a test gives them: one row a cell, `(table, column, row, value)`, the first row that fits a
-/// read answering it (as the arms of a `match` do), [`ANY`] and [`ANY_COLUMN`] fitting every table, row or column. A cell
-/// no row gives is absent, as a table without it is to the engine; every other answer of [`Data`] is the trait's own.
-/// A column is compared as written.
+/// The game's data tables as a test gives them: one row a cell, `(table, column, row, value)`, the first row that fits
+/// a read answering it (as the arms of a `match` do), [`ANY`] and [`ANY_COLUMN`] fitting every table, row or column. A
+/// cell no row gives is absent, as a table without it is to the engine; every other answer of [`Data`] is the trait's
+/// own. A column is compared as written.
 ///
 /// [`Data`]: crate::world::game::Data
 #[derive(Clone, Copy, Debug)]
@@ -254,8 +255,8 @@ impl Tables {
     };
 }
 
-/// bitm_base's EquippableSlots of a longsword (row 2): the main hand and the off hand (3), the cell an equip's slot test
-/// reads (`CCCreature::CanEquipItemInSlot` 0x006AF630), for a test that equips a sword over tables of its own.
+/// bitm_base's EquippableSlots of a longsword (row 2): the main hand and the off hand (3), the cell an equip's slot
+/// test reads (`CCCreature::CanEquipItemInSlot` 0x006AF630), for a test that equips a sword over tables of its own.
 pub(crate) const SWORD_SLOTS: Tables = Tables {
     ints: &[(crate::game::items::BITM_BASE, "EquippableSlots", 2, 3)],
     ..Tables::NONE
@@ -457,8 +458,8 @@ pub(crate) fn enter_plots(
     world.plots_mut().journal.file_plot_resources(&taken, |_| false);
 }
 
-/// The placeables' state controllers as a test gives them: a state's row `(appearance, state, row)`, the first that fits
-/// answering, [`ANY`] fitting every appearance or state; and a table's state count where the test gives one.
+/// The placeables' state controllers as a test gives them: a state's row `(appearance, state, row)`, the first that
+/// fits answering, [`ANY`] fitting every appearance or state; and a table's state count where the test gives one.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Placeables {
     pub(crate) states: Vec<(i32, i32, [i32; 7])>,
@@ -489,9 +490,9 @@ impl Placeables {
     }
 }
 
-/// An install whose every creature and placeable template loads with no field of its own: what CreateObject and a pool's
-/// creatures need to be made (`CCArea::CreateObjectFromTemplate` 0x006861F0 makes nothing where the template does not
-/// load), for a test that asks nothing of the template.
+/// An install whose every creature and placeable template loads with no field of its own: what CreateObject and a
+/// pool's creatures need to be made (`CCArea::CreateObjectFromTemplate` 0x006861F0 makes nothing where the template
+/// does not load), for a test that asks nothing of the template.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct EveryTemplate;
 
@@ -537,9 +538,9 @@ impl Clips {
     }
 }
 
-/// The game's data as a test gives it, one fixture a concern of [`Data`]: the tables, the talk table's strings,
-/// the placeables' states, the collision and placement answers, the clips' lengths. A test builds the concerns it needs and leaves the rest
-/// empty; every answer no concern gives is the trait's own.
+/// The game's data as a test gives it, one fixture a concern of [`Data`]: the tables, the talk table's strings, the
+/// placeables' states, the collision and placement answers, the clips' lengths. A test builds the concerns it needs and
+/// leaves the rest empty; every answer no concern gives is the trait's own.
 ///
 /// [`Data`]: crate::world::game::Data
 #[derive(Clone, Debug, Default)]
@@ -653,8 +654,8 @@ impl crate::world::game::Data for Collision {
     collision_answers!();
 }
 
-/// Fixture: the ground's height under every spot of [`GROUNDED`], below the z 0 a test makes its creatures at, so a snap to
-/// it shows.
+/// Fixture: the ground's height under every spot of [`GROUNDED`], below the z 0 a test makes its creatures at, so a
+/// snap to it shows.
 pub(crate) const GROUND_UNDER: f32 = -1.0;
 
 /// A walk grid whose ground is at [`GROUND_UNDER`] everywhere and that answers nothing else: what a snap to the ground
@@ -726,7 +727,8 @@ pub(crate) struct Installed<S> {
     data: Option<&'static (dyn crate::world::game::Data + Sync)>,
 }
 
-/// [`Installed`]'s scripts for one caller: each load locks them for that load alone, so a run nested in a run asks freely.
+/// [`Installed`]'s scripts for one caller: each load locks them for that load alone, so a run nested in a run asks
+/// freely.
 pub(crate) struct EachLoad<'a, S>(&'a std::sync::Mutex<S>);
 
 impl<S: crate::scripting::events::Scripts> crate::scripting::events::Scripts for EachLoad<'_, S> {
@@ -769,8 +771,9 @@ impl crate::scripting::events::Scripts for NoScript {
     }
 }
 
-/// abi_base as an item's ability reads it: every ability of AbilityType 4, the item type (`ScriptBackend::GetAbilityType`
-/// 0x00719990, which `CCCreatureStats::AddAbility` 0x0071EAC0 asks for every ability, an item's too).
+/// abi_base as an item's ability reads it: every ability of AbilityType 4, the item type
+/// (`ScriptBackend::GetAbilityType` 0x00719990, which `CCCreatureStats::AddAbility` 0x0071EAC0 asks for every ability,
+/// an item's too).
 static ITEM_ABILITY_TYPES: Tables = Tables {
     ints: &[(
         crate::tables::abi_base::ID,
@@ -781,8 +784,9 @@ static ITEM_ABILITY_TYPES: Tables = Tables {
     ..Tables::NONE
 };
 
-/// The world's machine installed with [`ITEM_ABILITY_TYPES`] and no script, as the game's machine holds the tables: what
-/// the party's pack hands an item's ability to its members through (`CCParty::AddItemAbilityToMembers` 0x0062FA70).
+/// The world's machine installed with [`ITEM_ABILITY_TYPES`] and no script, as the game's machine holds the tables:
+/// what the party's pack hands an item's ability to its members through (`CCParty::AddItemAbilityToMembers`
+/// 0x0062FA70).
 pub(crate) fn install_item_ability_types(w: &mut World) {
     install_scripts(w, NoScript, Some(&ITEM_ABILITY_TYPES));
 }
@@ -924,7 +928,8 @@ pub(crate) fn ms_at(w: &crate::world::World, seconds: f64) -> i64 {
     w.world_ms() + ((seconds - w.clock().now) * 1000.0).round() as i64
 }
 
-/// [`call_counted`] with the tables `data` where given, the run's failure kept: how the run ended and the stack it left.
+/// [`call_counted`] with the tables `data` where given, the run's failure kept: how the run ended and the stack it
+/// left.
 pub(crate) fn call_with_data(
     w: &mut World,
     data: Option<&dyn crate::world::game::Data>,

@@ -12,8 +12,8 @@ use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::gui::system::changes_hero;
 
-/// What the handlers of a message reach: the interface's data, the rules' world and its scripts, the talk table, and the two
-/// pieces of state the save screens and character creation keep.
+/// What the handlers of a message reach: the interface's data, the rules' world and its scripts, the talk table, and
+/// the two pieces of state the save screens and character creation keep.
 pub(crate) struct Cx<'a> {
     pub(crate) tree: &'a SharedTree,
     pub(crate) world: &'a mut paragon_core::world::World,
@@ -24,10 +24,10 @@ pub(crate) struct Cx<'a> {
     pub(crate) chargen: &'a mut CharGenState,
 }
 
-/// The external drag's messages, as `DragonAgeGUISystem` registers them: `StartDraggingMessage` to its handler 0x0060F3D0
-/// (`RegisterHandler_StartDraggingMessage` 0x0060F9A0) and `StopDraggingMessage` to 0x0060F5E0. `GUI.Dragging` is set or
-/// cleared; the movies' side (Tooltips told, the front movie recorded and told) is done in the movie loop, where the pointer
-/// is. True where the message was one of them.
+/// The external drag's messages, as `DragonAgeGUISystem` registers them: `StartDraggingMessage` to its handler
+/// 0x0060F3D0 (`RegisterHandler_StartDraggingMessage` 0x0060F9A0) and `StopDraggingMessage` to 0x0060F5E0.
+/// `GUI.Dragging` is set or cleared; the movies' side (Tooltips told, the front movie recorded and told) is done in the
+/// movie loop, where the pointer is. True where the message was one of them.
 pub(crate) fn drag_message(message: &str, tree: &SharedTree) -> bool {
     tree.lock().drag_message(message)
 }
@@ -75,7 +75,8 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         paragon_core::gui::floaty::stage_size(&mut tree.lock(), message);
         return true;
     }
-    // `SetCursorMessage` (`GUISystem::HandleMessage_SetCursorMessage` 0x00523940): the name to `SetCursor`, the frame's cursor.
+    // `SetCursorMessage` (`GUISystem::HandleMessage_SetCursorMessage` 0x00523940): the name to `SetCursor`, the frame's
+    // cursor.
     if let Some(name) = paragon_core::gui::panels::messages::set_cursor_name(message) {
         tree.lock().cursor_asks.push(name);
         return true;
@@ -142,18 +143,19 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
             });
         }
         let mut tree = tree.lock();
-        // The hide's handler (`HideFullScreenGUIMessage` 0x0060B2E0, core's `handle_message_hide_full_screen_gui_message`)
-        // finishes the GUI mode or character creation's (the hero's folder stands made, as the save writer makes it as it
-        // first saves, savewrite.rs), then pops every full-screen screen, each movie told its `FinishScene` (where a level-up
-        // sends its end). The loot panel's own close takes the screen on top down with it.
+        // The hide's handler (`HideFullScreenGUIMessage` 0x0060B2E0, core's
+        // `handle_message_hide_full_screen_gui_message`) finishes the GUI mode or character creation's (the hero's
+        // folder stands made, as the save writer makes it as it first saves, savewrite.rs), then pops every full-screen
+        // screen, each movie told its `FinishScene` (where a level-up sends its end). The loot panel's own close takes
+        // the screen on top down with it.
         if message == "GUI.HideFullScreenGUI" {
             tree.handle_message_hide_full_screen_gui_message(world, true);
         } else {
             tree.full_screens.pop();
         }
     } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
-        // "<creature> <slot> <ability> [<item tag> <template>]" (QuickBarIconSlot.as's SetQuickslot): the explore mode's
-        // SetQuickslotMessage (0x0070BE30), to the creature's handler (0x006A74B0) where the id is a creature.
+        // "<creature> <slot> <ability> [<item tag> <template>]" (QuickBarIconSlot.as's SetQuickslot): the explore
+        // mode's SetQuickslotMessage (0x0070BE30), to the creature's handler (0x006A74B0) where the id is a creature.
         let mut p = args.split_whitespace();
         let creature = p.next().and_then(|a| a.parse::<u32>().ok());
         let slot = p.next().and_then(|a| a.parse::<i32>().ok());
@@ -173,9 +175,9 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     true
 }
 
-/// `call` given a message's handlers' parts: the rules with a script call's parts, and the save screens' job and character
-/// creation's state, each scoped out of the world for the call. None where the app lacks one of them (the systems that
-/// answer messages run only with all of them).
+/// `call` given a message's handlers' parts: the rules with a script call's parts, and the save screens' job and
+/// character creation's state, each scoped out of the world for the call. None where the app lacks one of them (the
+/// systems that answer messages run only with all of them).
 pub(crate) fn with_cx<T>(world: &mut World, tree: &SharedTree, call: impl FnOnce(&mut Cx) -> T) -> Option<T> {
     world
         .try_resource_scope(|world, mut job: Mut<crate::ui::saves::SaveJob>| {
@@ -204,8 +206,9 @@ pub(crate) fn with_cx<T>(world: &mut World, tree: &SharedTree, call: impl FnOnce
 pub(super) struct ActionFrame<'w, 's> {
     input: ResMut<'w, crate::conversation::dialogue::DialogueInput>,
     stage: ResMut<'w, crate::ui::stage::Stage>,
-    // The buttons' turn reads the graphics' frame time (+0x48, `RotatePaperdollLeftMessage` 0x007B2310), which a pause does not
-    // stop, as the interface's own (`drive`): character creation's mode turns the figure over the paused world.
+    // The buttons' turn reads the graphics' frame time (+0x48, `RotatePaperdollLeftMessage` 0x007B2310), which a pause
+    // does not stop, as the interface's own (`drive`): character creation's mode turns the figure over the paused
+    // world.
     time: Res<'w, Time<Real>>,
     camera: MessageWriter<'w, crate::camera::CameraTarget>,
     logged: Local<'s, std::collections::HashSet<String>>,
@@ -213,9 +216,9 @@ pub(super) struct ActionFrame<'w, 's> {
 }
 
 /// What the movies asked the engine to do. A click on a quickbar slot is `GameModeController.PerformAbility <ability>
-/// <creature> <item>`: aim.rs `perform_ability`, as the engine's `PerformAbilityMessage` handler (0x00711B50). Exclusive:
-/// each message is answered by the rules over the whole world (its scripts at once), between which the app's own answers
-/// are kept.
+/// <creature> <item>`: aim.rs `perform_ability`, as the engine's `PerformAbilityMessage` handler (0x00711B50).
+/// Exclusive: each message is answered by the rules over the whole world (its scripts at once), between which the app's
+/// own answers are kept.
 pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
     if !super::scripts_ready(world)
         || !world.contains_resource::<Messages>()
@@ -228,8 +231,8 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
     }
     let messages = world.resource::<Messages>().clone();
     let tree = world.resource::<SharedTree>().clone();
-    // `MessageRegistry::DeliverPosted` 0x004D8380: the oldest first, and what is posted while one is delivered is delivered in the
-    // same pass.
+    // `MessageRegistry::DeliverPosted` 0x004D8380: the oldest first, and what is posted while one is delivered is
+    // delivered in the same pass.
     while let Some(message) = paragon_gui::pointer::next_posted(&messages.0) {
         if let Ok(mut f) = frame.get_mut(world) {
             let dt = f.time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
@@ -264,9 +267,9 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
                     world, install, cache, talks, ability, caster, item, force_self, selected,
                 );
                 // In the GUI mode the order has gone to the base mode (above); core's
-                // `handle_message_perform_ability_message_gui` (0x00718110) asks that mode's `IsInTargetingMode` (slot 0x64 of
-                // the explore mode's vtable 0x00B16374, 0x00B163D8 → 0x0070B4E0) and, where it aims, selects the screens'
-                // character and has the screens hidden.
+                // `handle_message_perform_ability_message_gui` (0x00718110) asks that mode's `IsInTargetingMode` (slot
+                // 0x64 of the explore mode's vtable 0x00B16374, 0x00B163D8 → 0x0070B4E0) and, where it aims, selects
+                // the screens' character and has the screens hidden.
                 if world.game_mode_controller().mode() == paragon_core::gui::GameMode::Gui {
                     let selected_char = tree.lock().selected_char;
                     let aiming = world.input().aim.is_in_targeting_mode();
@@ -281,13 +284,14 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
                 }
             });
         } else if let Some(args) = message.strip_prefix("GameModeController.PerformUseObject ") {
-            // `PerformUseObjectMessage` (0x0070BC60): `Orders::UseObject(user, object, action)` as sent (the loot panel's Close
-            // sends action 2), the core's `perform_use_object`.
+            // `PerformUseObjectMessage` (0x0070BC60): `Orders::UseObject(user, object, action)` as sent (the loot
+            // panel's Close sends action 2), the core's `perform_use_object`.
             let word = |n: usize| args.split_whitespace().nth(n).and_then(|a| a.parse::<i64>().ok());
             if let (Some(user), Some(object), Some(action)) = (word(0), word(1), word(2)) {
                 let (user, object) = (user as u32, object as u32);
-                // The handler forwards the message unchecked (0x0070BC83 `CALL Orders::UseObject`, its result ignored): an object
-                // that is not in the world is `UseObject`'s own to refuse (-1) or to order on, the user's creature test being its.
+                // The handler forwards the message unchecked (0x0070BC83 `CALL Orders::UseObject`, its result ignored):
+                // an object that is not in the world is `UseObject`'s own to refuse (-1) or to order on, the user's
+                // creature test being its.
                 rules::with_scripts(world, |world, install, cache, talks| {
                     crate::scripting::with_world_functions(world, install, cache, talks, |f| {
                         paragon_core::gui::explore_actions::perform_use_object(f, user, object, action as i32);
@@ -314,9 +318,10 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
                 f.camera.write(target);
             }
         } else if message.trim() == "GameModeController.SkipDialogMessage" {
-            // The slideshow's click, Enter or Space (Slideshow.as's listener): `SkipDialogMessage`, the message the Space binding
-            // sends (input_actions R140, 0x00892820), whose handler is `GameModeDialog::HandleMessage_SkipDialogMessage`
-            // 0x0068DC10 (DAOLib dev/AUDIO.md): the line skipped, as Space skips one.
+            // The slideshow's click, Enter or Space (Slideshow.as's listener): `SkipDialogMessage`, the message the
+            // Space binding sends (input_actions R140, 0x00892820), whose handler is
+            // `GameModeDialog::HandleMessage_SkipDialogMessage` 0x0068DC10 (DAOLib dev/AUDIO.md): the line skipped, as
+            // Space skips one.
             if let Ok(mut f) = frame.get_mut(world) {
                 f.input.0 = Some(0);
             }
@@ -324,8 +329,9 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
             .strip_prefix("Conversation.SelectResponse ")
             .and_then(|n| n.trim().parse::<usize>().ok())
         {
-            // A reply by its index; the movie's continue is the first of a line that has no reply (the vector's -1), which the mode's
-            // `SelectResponseMessage` handler ignores unless the line shows "(Continue.)" (dialogue.rs `choose`).
+            // A reply by its index; the movie's continue is the first of a line that has no reply (the vector's -1),
+            // which the mode's `SelectResponseMessage` handler ignores unless the line shows "(Continue.)" (dialogue.rs
+            // `choose`).
             if let Ok(mut f) = frame.get_mut(world) {
                 f.input.0 = Some(n + 1);
             }

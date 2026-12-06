@@ -16,7 +16,8 @@ impl Modifiers {
     pub const CTRL: Self = Self(2);
     pub const ALT: Self = Self(4);
 
-    /// Whether every modifier of `other` is among these (the exe tests the word's bit, 0x0088E5C1, 0x0088E5DF, 0x0088E5F5).
+    /// Whether every modifier of `other` is among these (the exe tests the word's bit, 0x0088E5C1, 0x0088E5DF,
+    /// 0x0088E5F5).
     pub const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
     }
@@ -65,7 +66,8 @@ pub enum Device {
     Mouse,
     /// 0x30000000: the axes (0 and 1, the held cursor's point).
     Axis,
-    /// 0x40000000: the gamepad's buttons (`InputCode::IsGamepadButton` 0x00880670), which no device Paragon reads gives.
+    /// 0x40000000: the gamepad's buttons (`InputCode::IsGamepadButton` 0x00880670), which no device Paragon reads
+    /// gives.
     Gamepad,
 }
 
@@ -129,9 +131,10 @@ impl InputWord {
     /// `GroupedInputs::SetKey` 0x00893A40): empty for no word (0x008810D6). Else its device's record of its code
     /// (`records`, `KeyRecordMap::Get` 0x008811D5) read through the talk table (`string`, `LocString::GetText`
     /// 0x004D1EB0): a mouse word's code with the left and right buttons swapped where `swapped` (the options'
-    /// `SwapMouseButtons`, `ClientOptions` +0x350 read at 0x00881133); a word of no device looks nothing up (0x008811EB).
-    /// Where that gave no text, [`UNKNOWN_KEY_TEXT`](super::tables::UNKNOWN_KEY_TEXT) (0x008811F0). Then each modifier's
-    /// prefix put in front in turn, Shift (0x00881206), Alt (0x00881245), Ctrl (0x00881284): `Ctrl + Alt + Shift + F1`.
+    /// `SwapMouseButtons`, `ClientOptions` +0x350 read at 0x00881133); a word of no device looks nothing up
+    /// (0x008811EB). Where that gave no text, [`UNKNOWN_KEY_TEXT`](super::tables::UNKNOWN_KEY_TEXT) (0x008811F0). Then
+    /// each modifier's prefix put in front in turn, Shift (0x00881206), Alt (0x00881245), Ctrl (0x00881284): `Ctrl +
+    /// Alt + Shift + F1`.
     pub fn display_text(
         self,
         records: &super::tables::KeyRecords,
@@ -207,9 +210,10 @@ mod tests {
         }
     }
 
-    /// `InputWord::StripModifiers` 0x008805F0 (the AND with 0xF00FFFFF at 0x008805F6): Shift 0x100000, Ctrl 0x200000 and
-    /// Alt 0x400000 go, in any combination; the stripped word has no modifiers. It keeps the device nibble, the trigger
-    /// bits 16-19 and the code, and of a word without modifiers it is the word: stripping twice is stripping once.
+    /// `InputWord::StripModifiers` 0x008805F0 (the AND with 0xF00FFFFF at 0x008805F6): Shift 0x100000, Ctrl 0x200000
+    /// and Alt 0x400000 go, in any combination; the stripped word has no modifiers. It keeps the device nibble, the
+    /// trigger bits 16-19 and the code, and of a word without modifiers it is the word: stripping twice is stripping
+    /// once.
     #[test]
     fn input_word_strip_modifiers_0x008805f0_clears_shift_ctrl_alt_alone() {
         for (word, stripped) in [
@@ -246,10 +250,10 @@ mod tests {
         }
     }
 
-    /// `InputWord::ToDisplayText` 0x00881090 over the records `BuildKeyNames` 0x00882680 makes: the key's name is its row's
-    /// string from the talk table, not its ini name; Shift, then Alt, then Ctrl put in front, so Ctrl is outermost
-    /// (0x00881206, 0x00881245, 0x00881284); the left and right buttons swapped under `SwapMouseButtons` (0x00881133);
-    /// "Unknown Key" where the record gave no text (0x008811F0); nothing for no word (0x008810D6).
+    /// `InputWord::ToDisplayText` 0x00881090 over the records `BuildKeyNames` 0x00882680 makes: the key's name is its
+    /// row's string from the talk table, not its ini name; Shift, then Alt, then Ctrl put in front, so Ctrl is
+    /// outermost (0x00881206, 0x00881245, 0x00881284); the left and right buttons swapped under `SwapMouseButtons`
+    /// (0x00881133); "Unknown Key" where the record gave no text (0x008811F0); nothing for no word (0x008810D6).
     #[test]
     fn input_word_to_display_text_0x00881090() {
         use super::super::tables::{

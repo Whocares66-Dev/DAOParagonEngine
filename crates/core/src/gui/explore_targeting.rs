@@ -1,20 +1,23 @@
-//! The explore mode's script-requested targeting and the party's auto level-up on entering it (read 2026-11-06 in the GOG exe):
+//! The explore mode's script-requested targeting and the party's auto level-up on entering it (read 2026-11-06 in the
+//! GOG exe):
 //!
-//! - **`RequestTarget`** (`ScriptCommand::REQUESTTARGET` 0x00664840) pops, in this order, an int `A`, two floats `B` and `C`, an
-//!   int `D`, an object `E` and, with more than four arguments, a string, and asks the mode of the game (explore 0 or combat 1; any
-//!   other mode nothing) to `BeginScriptTargeting` (0x0070BB70). That keeps `A` (+0x54, the target-type mask the aim is
-//!   judged by in place of an ability's), `D` (+0x5C, the event number), the calling object (+0x60), `E` (+0x64, the event's
-//!   recipient) and the string (+0x68); the aim's size is `B` (0x00C35F78) and its length 0, a circle where `B` is not 0. `C` is
-//!   not used. [`ScriptTarget`] is that record and [`Interface::request_target`](crate::gui::Interface::request_target) the command's side of it.
-//! - **`DeliverTargetEvent`** (0x0070D8D0): when the player picks, the aim ends with an event of number `D` made by the controlled
-//!   creature, object 0 the target (or none), vector 0 the point, the string (where it has one) its own script, delivered at once
-//!   (`AIMaster::DeliverNow(caller, E, 10, event)`): [`ScriptTarget::build_target_event`].
-//! - **`AutoLevelUpParty`** (0x0070D760): `GameModeExplore::Enter` (0x0070E820, 0x0070E966; not the combat mode's, whose +0x5C is 1)
-//!   sends each party member that can level up and has auto level-up on (`GetAutoLevelUp` not 0) an `AutoLevelUpMessage` to the
-//!   level-up scene, whose handler (`GUICharGenBase` 0x007FCF60) raises the chargen event 56 ([`auto_level_up_party`]).
+//! - **`RequestTarget`** (`ScriptCommand::REQUESTTARGET` 0x00664840) pops, in this order, an int `A`, two floats `B`
+//!   and `C`, an int `D`, an object `E` and, with more than four arguments, a string, and asks the mode of the game
+//!   (explore 0 or combat 1; any other mode nothing) to `BeginScriptTargeting` (0x0070BB70). That keeps `A` (+0x54, the
+//!   target-type mask the aim is judged by in place of an ability's), `D` (+0x5C, the event number), the calling object
+//!   (+0x60), `E` (+0x64, the event's recipient) and the string (+0x68); the aim's size is `B` (0x00C35F78) and its
+//!   length 0, a circle where `B` is not 0. `C` is not used. [`ScriptTarget`] is that record and
+//!   [`Interface::request_target`](crate::gui::Interface::request_target) the command's side of it.
+//! - **`DeliverTargetEvent`** (0x0070D8D0): when the player picks, the aim ends with an event of number `D` made by the
+//!   controlled creature, object 0 the target (or none), vector 0 the point, the string (where it has one) its own
+//!   script, delivered at once (`AIMaster::DeliverNow(caller, E, 10, event)`): [`ScriptTarget::build_target_event`].
+//! - **`AutoLevelUpParty`** (0x0070D760): `GameModeExplore::Enter` (0x0070E820, 0x0070E966; not the combat mode's,
+//!   whose +0x5C is 1) sends each party member that can level up and has auto level-up on (`GetAutoLevelUp` not 0) an
+//!   `AutoLevelUpMessage` to the level-up scene, whose handler (`GUICharGenBase` 0x007FCF60) raises the chargen event
+//!   56 ([`auto_level_up_party`]).
 //!
-//! The string goes to the event's own script, the wstring at +0x2C (0x0070D959-0x0070D966: where the string's length, +0x7C, is not
-//! 0, `LEA ECX,[ESI+0x2C]`), which delivery runs in place of the receiver's own (DAOLib
+//! The string goes to the event's own script, the wstring at +0x2C (0x0070D959-0x0070D966: where the string's length,
+//! +0x7C, is not 0, `LEA ECX,[ESI+0x2C]`), which delivery runs in place of the receiver's own (DAOLib
 //! dev/script_commands/events.md), not string 0 of the data arrays; the calling object (+0x60) is `DeliverNow`'s sender
 //! (0x0070D97A, the argument pushed first), which the script event does not carry.
 
@@ -26,7 +29,8 @@ use crate::world::game::Data;
 /// A script's request for a target (`BeginScriptTargeting`), kept while the player aims.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptTarget {
-    /// The target-type mask the aim is judged by, `ValidTarget`'s bits (`GetAimTargetType` answers it while no ability is aimed).
+    /// The target-type mask the aim is judged by, `ValidTarget`'s bits (`GetAimTargetType` answers it while no ability
+    /// is aimed).
     pub target_type: i32,
     /// The event number delivered on a pick.
     pub event: i32,
@@ -41,13 +45,13 @@ pub struct ScriptTarget {
 }
 
 impl ScriptTarget {
-    /// Part of `GameModeExplore::DeliverTargetEvent` (0x0070D8D0): the event for a pick of `target` (an object, or none for
-    /// the ground) at `point`. Its number is the request's (+0x5C, 0x0070D943), its creator the controlled creature
-    /// (`GetControlledCreature` 0x00694990, its id at 0x0070D939), its target the receiver (`DeliverNow`'s, +0x64), object
-    /// 0 `target` as given (`SetObject(0)` 0x00A5B950 at 0x0070D946) and vector 0 `point` (`SetVector(0)` 0x00A5A9B0 at
-    /// 0x0070D954): a position alone, no area or facing, as an event's vector is (`GetEventLocation` 0x00658470 puts the
-    /// creator's area to it). No ints, floats or strings; the request's string is the event's own script
-    /// ([`Self::own_script`], 0x0070D966), which the host delivers with it at once.
+    /// Part of `GameModeExplore::DeliverTargetEvent` (0x0070D8D0): the event for a pick of `target` (an object, or none
+    /// for the ground) at `point`. Its number is the request's (+0x5C, 0x0070D943), its creator the controlled creature
+    /// (`GetControlledCreature` 0x00694990, its id at 0x0070D939), its target the receiver (`DeliverNow`'s, +0x64),
+    /// object 0 `target` as given (`SetObject(0)` 0x00A5B950 at 0x0070D946) and vector 0 `point` (`SetVector(0)`
+    /// 0x00A5A9B0 at 0x0070D954): a position alone, no area or facing, as an event's vector is (`GetEventLocation`
+    /// 0x00658470 puts the creator's area to it). No ints, floats or strings; the request's string is the event's own
+    /// script ([`Self::own_script`], 0x0070D966), which the host delivers with it at once.
     pub fn build_target_event(&self, world: &World, target: u32, point: Vec3) -> EventData {
         let mut e = EventData::new(self.event);
         e.creator = crate::game::party::selection::controlled(world.party_state());
@@ -57,13 +61,13 @@ impl ScriptTarget {
         e
     }
 
-    /// `GameModeExplore::BeginScriptTargeting` (0x0070BB70): the shape, size and length of the aim the request begins. The
-    /// size is the radius (0x00C35F78, 0x0070BBEF) and the length 0 (0x00C35F7C, 0x0070BBF7); the shape is a circle
-    /// (0x00C35F74 = 1, 0x0070BC06) unless the radius compares equal to 0 (the `JNP` at 0x0070BC04 skips the store on equal
-    /// alone, so a NaN is a circle too), where it stays the creature's that `ResetAbilityTargeting` (0x0070AB60, called
-    /// first at 0x0070BBA0) set. The request itself is what the aim keeps of the rest: the mask (+0x54), the event
-    /// (+0x5C), the caller (+0x60), the receiver (+0x64) and the string (+0x68); the reset leaves the aim no ability
-    /// (+0x40) and no caster (+0x50, -1), and nothing here writes either.
+    /// `GameModeExplore::BeginScriptTargeting` (0x0070BB70): the shape, size and length of the aim the request begins.
+    /// The size is the radius (0x00C35F78, 0x0070BBEF) and the length 0 (0x00C35F7C, 0x0070BBF7); the shape is a circle
+    /// (0x00C35F74 = 1, 0x0070BC06) unless the radius compares equal to 0 (the `JNP` at 0x0070BC04 skips the store on
+    /// equal alone, so a NaN is a circle too), where it stays the creature's that `ResetAbilityTargeting` (0x0070AB60,
+    /// called first at 0x0070BBA0) set. The request itself is what the aim keeps of the rest: the mask (+0x54), the
+    /// event (+0x5C), the caller (+0x60), the receiver (+0x64) and the string (+0x68); the reset leaves the aim no
+    /// ability (+0x40) and no caster (+0x50, -1), and nothing here writes either.
     pub fn begin_script_targeting(&self) -> (AimShape, f32, f32) {
         let shape = if self.size == 0.0 {
             AimShape::Creature
@@ -80,8 +84,8 @@ impl ScriptTarget {
 }
 
 impl super::Interface {
-    /// `ScriptCommand::REQUESTTARGET`'s call of `BeginScriptTargeting` (0x00664840): the request is taken only in the explore and
-    /// combat modes (the command's own test, 0x00664933); the host begins the aim from it.
+    /// `ScriptCommand::REQUESTTARGET`'s call of `BeginScriptTargeting` (0x00664840): the request is taken only in the
+    /// explore and combat modes (the command's own test, 0x00664933); the host begins the aim from it.
     pub fn request_target(
         &mut self,
         mode: super::GameMode,
@@ -107,8 +111,9 @@ impl super::Interface {
     }
 }
 
-/// `GameModeExplore::AutoLevelUpParty` (0x0070D760): the party members, in the party's order, that the mode's enter sends the
-/// auto level-up to: one that can level up (+0xB84) and whose auto level-up setting (the party data's, `GetAutoLevelUp`) is not 0.
+/// `GameModeExplore::AutoLevelUpParty` (0x0070D760): the party members, in the party's order, that the mode's enter
+/// sends the auto level-up to: one that can level up (+0xB84) and whose auto level-up setting (the party data's,
+/// `GetAutoLevelUp`) is not 0.
 pub fn auto_level_up_party(world: &World) -> Vec<u32> {
     crate::game::party::membership::members(world)
         .into_iter()
@@ -123,9 +128,9 @@ fn auto_levels_up(world: &World, o: u32) -> bool {
 }
 
 /// `GameModeExplore::AutoLevelUpParty` (0x0070D760) as a walk the host steps: the next member to send the auto level-up
-/// to, among the active party's places `from` up to `count` (the party's size as the walk began, read once at its head),
-/// with the place to go on from. Each member is tested when its turn comes, after the member before it was sent its
-/// message: `Messages::Send` is synchronous and the handler (`GUICharGenBase::HandleMessage` 0x007FCF60) delivers
+/// to, among the active party's places `from` up to `count` (the party's size as the walk began, read once at its
+/// head), with the place to go on from. Each member is tested when its turn comes, after the member before it was sent
+/// its message: `Messages::Send` is synchronous and the handler (`GUICharGenBase::HandleMessage` 0x007FCF60) delivers
 /// CHARGEN_AUTOLEVEL at once, so a level-up script that changes a later member's flag or setting changes whether that
 /// member is sent.
 pub fn auto_level_up_next(world: &World, from: usize, count: usize) -> Option<(usize, u32)> {
@@ -152,11 +157,12 @@ pub const TARGET_BODY: i32 = 0x40;
 
 pub const TARGET_PARTY_HOSTILE: i32 = 0x80;
 
-/// `GameModeExplore::ValidTarget` (0x0070D550): whether an ability of `target_type` may be aimed at `id`. A creature: the
-/// controlled one needs the self bit; a dead one (slot 0x1D0, 0x0070D599) the body bit; one whose cached IsHostile byte
-/// (+0x4E8, [`crate::gui::explore_actions::is_hostile`], read at 0x0070D5B9 as stored, not the groups' hostility now) is clear the friendly
-/// bit; a hostile member of the party (`CCParty::IsInParty` 0x00631830) 0x80; any other hostile the hostile bit. A
-/// placeable needs the placeable bit and an area of effect (type 0xC, 0x0070D63C) the 0x10 bit; anything else is taken.
+/// `GameModeExplore::ValidTarget` (0x0070D550): whether an ability of `target_type` may be aimed at `id`. A creature:
+/// the controlled one needs the self bit; a dead one (slot 0x1D0, 0x0070D599) the body bit; one whose cached IsHostile
+/// byte (+0x4E8, [`crate::gui::explore_actions::is_hostile`], read at 0x0070D5B9 as stored, not the groups' hostility
+/// now) is clear the friendly bit; a hostile member of the party (`CCParty::IsInParty` 0x00631830) 0x80; any other
+/// hostile the hostile bit. A placeable needs the placeable bit and an area of effect (type 0xC, 0x0070D63C) the 0x10
+/// bit; anything else is taken.
 pub fn valid_target(w: &World, id: u32, target_type: i32) -> bool {
     let Some(o) = w.get(id) else { return false };
     let bit = |b: i32| target_type & b != 0;
@@ -181,11 +187,12 @@ pub fn valid_target(w: &World, id: u32, target_type: i32) -> bool {
     }
 }
 
-/// What the order does when it is not for the caster (0x00711D0C to 0x00711DFA): the target the cycling messages selected
-/// (`GetObjectById(g_selectedTarget)`, 0x00711D3A; set by `SelectTarget` 0x0070D030 alone) is used on if `ValidTarget` takes it,
-/// else the aim begins (0x00711D60), and AutoTarget is not asked; with none, no AutoTarget begins the aim (0x00711D97); a
-/// caster that is no creature does nothing (0x00711DAA); else the caster's attack target (`AttackTarget` 0x0070B980: none for
-/// a dead caster) is used on if `ValidTarget` takes it, else the aim begins (0x00711DC6, 0x00711DD7).
+/// What the order does when it is not for the caster (0x00711D0C to 0x00711DFA): the target the cycling messages
+/// selected (`GetObjectById(g_selectedTarget)`, 0x00711D3A; set by `SelectTarget` 0x0070D030 alone) is used on if
+/// `ValidTarget` takes it, else the aim begins (0x00711D60), and AutoTarget is not asked; with none, no AutoTarget
+/// begins the aim (0x00711D97); a caster that is no creature does nothing (0x00711DAA); else the caster's attack target
+/// (`AttackTarget` 0x0070B980: none for a dead caster) is used on if `ValidTarget` takes it, else the aim begins
+/// (0x00711DC6, 0x00711DD7).
 pub fn order_off_caster(w: &World, caster: u32, selected: Option<u32>, auto_target: bool, target_type: i32) -> Order {
     let valid = |id: u32| w.get(id).is_some() && valid_target(w, id, target_type);
     if let Some(selected) = selected.filter(|id| w.get(*id).is_some()) {
@@ -236,14 +243,15 @@ pub enum PerformAbility {
     Allowed { order: Order, target_type: i32 },
 }
 
-/// `GameModeExplore::HandleMessage_PerformAbilityMessage` (0x00711B50): the player's order to use `ability` by `caster`, from
-/// `item` (`OBJECT_INVALID` for none). abi_base's `TargetType` 0 does nothing (0x00711B86). A caster that is a creature
-/// (`GetCreatureById` 0x00711BC4) must be let by `CanUseAbility` with the item's tag (`item + 0xB8`, empty without an
-/// item, 0x00711C13; [`crate::game::abilities::gate::can_use_ability`] with `conjuring`, the ability the caster's use is
-/// conjuring). Then it is used on the caster ([`on_caster`]): `TargetType` the self bit alone (0x00711C4A), input 0x2F
-/// `ForceSelfTarget` held (`force_self`, `Input::IsDown` 0x00711C90) with the self bit (0x00711C99), or `UseType`
-/// [`USE_TYPE_MODE`] with `IsModeOn` 1 ([`crate::game::combat::modal::order_sees_mode_on`], 0x00711CCC, 0x00711CD3); else
-/// [`order_off_caster`] with `AutoTarget` (0x00711D22) and `selected` (`g_selectedTarget` 0x00C06794).
+/// `GameModeExplore::HandleMessage_PerformAbilityMessage` (0x00711B50): the player's order to use `ability` by
+/// `caster`, from `item` (`OBJECT_INVALID` for none). abi_base's `TargetType` 0 does nothing (0x00711B86). A caster
+/// that is a creature (`GetCreatureById` 0x00711BC4) must be let by `CanUseAbility` with the item's tag (`item + 0xB8`,
+/// empty without an item, 0x00711C13; [`crate::game::abilities::gate::can_use_ability`] with `conjuring`, the ability
+/// the caster's use is conjuring). Then it is used on the caster ([`on_caster`]): `TargetType` the self bit alone
+/// (0x00711C4A), input 0x2F `ForceSelfTarget` held (`force_self`, `Input::IsDown` 0x00711C90) with the self bit
+/// (0x00711C99), or `UseType` [`USE_TYPE_MODE`] with `IsModeOn` 1 ([`crate::game::combat::modal::order_sees_mode_on`],
+/// 0x00711CCC, 0x00711CD3); else [`order_off_caster`] with `AutoTarget` (0x00711D22) and `selected` (`g_selectedTarget`
+/// 0x00C06794).
 ///
 /// The shape the order sets after ([`ability_target_shape`], 0x00711E0D) is read for the aim's ability
 /// (`g_abilityTargeting_ability` 0x00C35FA0), so it is the begun aim's own, which the host's aim keeps.
@@ -292,19 +300,21 @@ pub fn handle_message_perform_ability_message(
 }
 
 /// `GameModeGUI::HandleMessage_PerformAbilityMessage` (0x00718110): the GUI mode sends the order on to the base mode
-/// (`Messages::Send` at 0x00718160, the explore handler [`handle_message_perform_ability_message`]); `in_targeting_mode` is
-/// what the base mode then answers to `IsInTargetingMode` (slot 0x64, 0x0071817F). Where it aims, the screens' character
-/// (`GUI.SelectedChar`, the GUI system's +0x15C read at 0x0071819E; `selected_char`, the controlled creature where the tree
-/// holds none, as `OnSelectionChanged` sets it) is selected as a click selects it (`CCParty::Select(id, 0)`, 0x007181AD), and
-/// the answer is whether a `HideFullScreenGUIMessage` goes to the controller (0x007181DD): back to the world to pick the
-/// target. The message is handled either way (`MOV AL,0x1` at 0x007181F6).
+/// (`Messages::Send` at 0x00718160, the explore handler [`handle_message_perform_ability_message`]);
+/// `in_targeting_mode` is what the base mode then answers to `IsInTargetingMode` (slot 0x64, 0x0071817F). Where it
+/// aims, the screens' character (`GUI.SelectedChar`, the GUI system's +0x15C read at 0x0071819E; `selected_char`, the
+/// controlled creature where the tree holds none, as `OnSelectionChanged` sets it) is selected as a click selects it
+/// (`CCParty::Select(id, 0)`, 0x007181AD), and the answer is whether a `HideFullScreenGUIMessage` goes to the
+/// controller (0x007181DD): back to the world to pick the target. The message is handled either way (`MOV AL,0x1` at
+/// 0x007181F6).
 ///
-/// Not made: the JZ at 0x00718148 for a controller with no current mode (its +0x74, the pointer `TakeRequest` 0x00640C60
-/// and the controller's update test), which the GUI mode handling this message is; the JZ at 0x00718194 past the select
-/// for a null GUI system (the app's +0x158), which lives as long as the app and whose `SelectDefaultCharacter` the GUI
-/// mode's enter has called (0x007188A3); and a base mode (+0x8C) other than explore or combat, whose own slot 0x64 and
-/// handler would answer: the fly and fixed cameras are the console's, and the dead mode's input group lets through only
-/// the Escape menu (`PopGUIScreenMessage`, input/tables.rs), no screen with an ability to use.
+/// Not made: the JZ at 0x00718148 for a controller with no current mode (its +0x74, the pointer `TakeRequest`
+/// 0x00640C60 and the controller's update test), which the GUI mode handling this message is; the JZ at 0x00718194 past
+/// the select for a null GUI system (the app's +0x158), which lives as long as the app and whose
+/// `SelectDefaultCharacter` the GUI mode's enter has called (0x007188A3); and a base mode (+0x8C) other than explore or
+/// combat, whose own slot 0x64 and handler would answer: the fly and fixed cameras are the console's, and the dead
+/// mode's input group lets through only the Escape menu (`PopGUIScreenMessage`, input/tables.rs), no screen with an
+/// ability to use.
 pub fn handle_message_perform_ability_message_gui(
     f: &mut crate::scripting::commands::Functions<'_>,
     in_targeting_mode: bool,
@@ -327,14 +337,15 @@ pub enum AimShape {
     Cone,
 }
 
-/// abi_base's `AOE_Type` of a circle and of a cone, as `g_abilityTargetShape` (0x00C35F74) holds them; the order writes 1
-/// itself for an ability with an `AOE_Idx` (0x00711E34).
+/// abi_base's `AOE_Type` of a circle and of a cone, as `g_abilityTargetShape` (0x00C35F74) holds them; the order writes
+/// 1 itself for an ability with an `AOE_Idx` (0x00711E34).
 pub const AOE_TYPE_CIRCLE: i32 = 1;
 pub const AOE_TYPE_CONE: i32 = 2;
 
 /// The shape `HandleMessage_PerformAbilityMessage` (0x00711B50) sets for the aim's ability once the order is done
 /// (0x00711E0D to 0x00711E61): a circle where abi_base's `AOE_Idx` (read into 0x00C35F70) is above 0 (0x00711E32), else
-/// the row's `AOE_Type` (read into 0x00C35F74 at 0x00711E61): [`AOE_TYPE_CIRCLE`], [`AOE_TYPE_CONE`], any other a creature's.
+/// the row's `AOE_Type` (read into 0x00C35F74 at 0x00711E61): [`AOE_TYPE_CIRCLE`], [`AOE_TYPE_CONE`], any other a
+/// creature's.
 pub fn ability_target_shape(aoe_idx: i32, aoe_type: i32) -> AimShape {
     if aoe_idx > 0 {
         return AimShape::Circle;
@@ -424,19 +435,20 @@ fn aim_ring_effect(shape: AimShape, far: bool) -> i64 {
     }
 }
 
-/// The aim's judgement of what is under the cursor, as `MarkAimedArea` (0x00710BD7 to 0x00710C1F) makes it: the cursor object
-/// (+0xCC) taken by `AimObjectValid` (0x0070F090, [`valid_target`]), else the pick's record by [`aim_record_valid`]
-/// (0x0070F030), both with the aim's target type (`GetAimTargetType` 0x0070ABE0).
+/// The aim's judgement of what is under the cursor, as `MarkAimedArea` (0x00710BD7 to 0x00710C1F) makes it: the cursor
+/// object (+0xCC) taken by `AimObjectValid` (0x0070F090, [`valid_target`]), else the pick's record by
+/// [`aim_record_valid`] (0x0070F030), both with the aim's target type (`GetAimTargetType` 0x0070ABE0).
 pub fn aim_good(w: &World, target_type: i32, cursor: Option<u32>, pointed: Pointed, portrait: Option<u32>) -> bool {
     cursor.is_some_and(|id| valid_target(w, id, target_type)) || aim_record_valid(w, target_type, pointed, portrait)
 }
 
 /// `GameModeExplore::EndTargeting` (0x007113F0): the aim ended. `ResetAbilityTargeting` (0x0070AB60, at 0x0071141B, on
 /// the global 0x00C35F60 whichever mode calls) leaves no aim up, an ability's or a script's request alike; `UpdateAim`
-/// (0x00710F80, at 0x00711422) then finds none and takes the mark away ([`update_aim`] with no good aim, which the host's
-/// mark follows from the aim being none); and the GUI system's cursor is set (`GUISystem::SetCursor`, the slot 0x110 of
-/// the app's +0x158, at 0x00711455, as `ClearCursorLookTarget` 0x0070BF64 calls it) to the name returned, "standard"
-/// (the wstring built from 0x00AE01F0 at 0x00711430), whether or not an aim was up: there is no test in the function.
+/// (0x00710F80, at 0x00711422) then finds none and takes the mark away ([`update_aim`] with no good aim, which the
+/// host's mark follows from the aim being none); and the GUI system's cursor is set (`GUISystem::SetCursor`, the slot
+/// 0x110 of the app's +0x158, at 0x00711455, as `ClearCursorLookTarget` 0x0070BF64 calls it) to the name returned,
+/// "standard" (the wstring built from 0x00AE01F0 at 0x00711430), whether or not an aim was up: there is no test in the
+/// function.
 ///
 /// `aim` is the host's aim (`g_abilityTargeting`), whatever it keeps of it.
 ///
@@ -447,8 +459,8 @@ pub fn end_targeting<A>(aim: &mut Option<A>) -> &'static str {
     crate::input::cursor::STANDARD
 }
 
-/// `GameModeExplore::CheckTargeting` (0x00711E80), the explore mode's update's check of the aim (0x00712F90): the cursor
-/// [`end_targeting`] set where it ended the aim, none where it left it. `key` reads the aim's caster
+/// `GameModeExplore::CheckTargeting` (0x00711E80), the explore mode's update's check of the aim (0x00712F90): the
+/// cursor [`end_targeting`] set where it ended the aim, none where it left it. `key` reads the aim's caster
 /// (`g_abilityTargeting_caster` 0x00C35FB0) and ability (`g_abilityTargeting_ability` 0x00C35FA0).
 ///
 /// No aim up (the attribute 0x00C35F60 off, 0x00711E8F) and an aim with no ability (a script's request, 0x00711E98) are
@@ -457,9 +469,9 @@ pub fn end_targeting<A>(aim: &mut Option<A>) -> &'static str {
 /// (0x00711EDF), or where the caster's `CanUseAbility(ability, 0, 0)` (0x00711EF9: no reason kept and no tag,
 /// [`crate::game::combat::ability::usable`]) refuses it (0x00711F05).
 ///
-/// Left: the exe's second `EndTargeting` (0x00711F05) after a first (0x00711EC7) for a caster no longer controlled, which
-/// finds the aim already gone and sets the same cursor again; the stats attribute's read (+0x7C4, 0x00711EE7), how the exe
-/// reaches the creature's stats; the saved register (ESI), the compiler's.
+/// Left: the exe's second `EndTargeting` (0x00711F05) after a first (0x00711EC7) for a caster no longer controlled,
+/// which finds the aim already gone and sets the same cursor again; the stats attribute's read (+0x7C4, 0x00711EE7),
+/// how the exe reaches the creature's stats; the saved register (ESI), the compiler's.
 pub fn check_targeting<A>(
     f: &mut crate::scripting::commands::Functions<'_>,
     aim: &mut Option<A>,
@@ -475,8 +487,8 @@ pub fn check_targeting<A>(
     (!keeps).then(|| end_targeting(aim))
 }
 
-/// What the cancel ([`handle_message_cancel_ability_targeting_message`]) has the host do: the interface sound played and
-/// the cursor given to the GUI system.
+/// What the cancel ([`handle_message_cancel_ability_targeting_message`]) has the host do: the interface sound played
+/// and the cursor given to the GUI system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CancelledAim {
     /// `sound_gui`'s row and the column's name played (`GUISystem` slot 0x124).
@@ -487,14 +499,15 @@ pub struct CancelledAim {
 
 /// `GameModeExplore::HandleMessage_CancelAbilityTargetingMessage` (0x00711AC0): the interface's "Click" played (the GUI
 /// system, the app's +0x158, slot 0x124 at 0x00711B16 with row 3 pushed at 0x00711B0C and the wstring of 0x00B05DAC,
-/// [`crate::game::party::follow::CLICK_SOUND_INDEX`] and [`crate::game::party::follow::CLICK_SOUND`]), then the aim ended ([`end_targeting`] at 0x00711B2B). There
-/// is no test: the sound is played and the aim ended whether or not one was up; the input contexts that bind the
-/// message are the targeting ones alone (0x00710120). The message is always taken (`MOV AL, 1` at 0x00711B30).
+/// [`crate::game::party::follow::CLICK_SOUND_INDEX`] and [`crate::game::party::follow::CLICK_SOUND`]), then the aim
+/// ended ([`end_targeting`] at 0x00711B2B). There is no test: the sound is played and the aim ended whether or not one
+/// was up; the input contexts that bind the message are the targeting ones alone (0x00710120). The message is always
+/// taken (`MOV AL, 1` at 0x00711B30).
 ///
-/// Left: the answer itself (AL 1 at 0x00711B30, on the one path there is), which no host reads: the app calls the cancel
-/// straight from Escape's press and the act button's release, with no dispatcher to tell the message was taken; the SEH
-/// frame, security cookie and saved registers (0x00711AC0 to 0x00711AE4, 0x00711B32 to 0x00711B42), the compiler's; the
-/// wstring's making and destroying (0x00711AEF, 0x00711B24), how the name is passed.
+/// Left: the answer itself (AL 1 at 0x00711B30, on the one path there is), which no host reads: the app calls the
+/// cancel straight from Escape's press and the act button's release, with no dispatcher to tell the message was taken;
+/// the SEH frame, security cookie and saved registers (0x00711AC0 to 0x00711AE4, 0x00711B32 to 0x00711B42), the
+/// compiler's; the wstring's making and destroying (0x00711AEF, 0x00711B24), how the name is passed.
 pub fn handle_message_cancel_ability_targeting_message<A>(aim: &mut Option<A>) -> CancelledAim {
     let sound = (
         crate::game::party::follow::CLICK_SOUND_INDEX,
@@ -506,9 +519,9 @@ pub fn handle_message_cancel_ability_targeting_message<A>(aim: &mut Option<A>) -
     }
 }
 
-/// What the aim's click picks ([`perform_ability_on_target_under_cursor_message`]): an object, which the ability is used on
-/// (its point the zero vector) or the script's event is delivered with (its position, +0x120); or a point on nothing,
-/// target -1.
+/// What the aim's click picks ([`perform_ability_on_target_under_cursor_message`]): an object, which the ability is
+/// used on (its point the zero vector) or the script's event is delivered with (its position, +0x120); or a point on
+/// nothing, target -1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CursorPick {
     Object(u32),
@@ -516,20 +529,23 @@ pub enum CursorPick {
 }
 
 /// `GameModeExplore::HandleMessage_PerformAbilityOnTargetUnderCursorMessage` (0x007116C0): what the aim's click picks,
-/// which the host then uses (`UseAbility` 0x00711680) or delivers (`DeliverTargetEvent` 0x0070D8D0, then `EndTargeting`).
+/// which the host then uses (`UseAbility` 0x00711680) or delivers (`DeliverTargetEvent` 0x0070D8D0, then
+/// `EndTargeting`).
 ///
 /// - A portrait's creature (`GUITargetedPlayer` 0x00C35FF0) that `GetObjectById` finds decides alone: picked where
-///   [`valid_target`] (0x0070D550) takes it for `target_type` (`GetAimTargetType` 0x0070ABE0), else nothing (0x00711703).
-/// - Else the cursor object (+0xCC) where `AimObjectValid` (0x0070F090, [`valid_target`]) takes it. The exe goes on to the
-///   point after (0x00711800), but the use's or the delivery's end has reset the aim (`ResetAbilityTargeting` 0x0070AB60
-///   zeroes the ability +0x40, the request +0x54 and the shape +0x14), so the point is used for nothing.
-/// - Else the pick's point (+0xD0), none with nothing under the cursor (0x00711802). A cone's (`shape` 2, 0x00711808) is
-///   brought back to `reach` (abi_base `Range`'s ranges.gda `PrimaryRange`, 0x00711841 and 0x00711860) from the caster
-///   where its ground distance (`Distance2D` 0x0067A000) is above it (`FCOM`, `TEST AH,5` / `JP` at 0x00711898: not on
-///   equal nor on a NaN): the caster's position plus the 3D way to the point made unit (`Vector3::Normalized` 0x00451A30)
-///   and scaled (`Vector3::Scale3` 0x008D8B00) to the reach (0x0071189D to 0x007118DA). A caster `GetObjectById` does
-///   not find: the point as picked (0x00711878). A script's request is never a cone (`BeginScriptTargeting` 0x0070BB70
-///   makes a circle or leaves the creature's shape), so its point is always as picked.
+///   [`valid_target`] (0x0070D550) takes it for `target_type` (`GetAimTargetType` 0x0070ABE0), else nothing
+///   (0x00711703).
+/// - Else the cursor object (+0xCC) where `AimObjectValid` (0x0070F090, [`valid_target`]) takes it. The exe goes on to
+///   the point after (0x00711800), but the use's or the delivery's end has reset the aim (`ResetAbilityTargeting`
+///   0x0070AB60 zeroes the ability +0x40, the request +0x54 and the shape +0x14), so the point is used for nothing.
+/// - Else the pick's point (+0xD0), none with nothing under the cursor (0x00711802). A cone's (`shape` 2, 0x00711808)
+///   is brought back to `reach` (abi_base `Range`'s ranges.gda `PrimaryRange`, 0x00711841 and 0x00711860) from the
+///   caster where its ground distance (`Distance2D` 0x0067A000) is above it (`FCOM`, `TEST AH,5` / `JP` at 0x00711898:
+///   not on equal nor on a NaN): the caster's position plus the 3D way to the point made unit (`Vector3::Normalized`
+///   0x00451A30) and scaled (`Vector3::Scale3` 0x008D8B00) to the reach (0x0071189D to 0x007118DA). A caster
+///   `GetObjectById` does not find: the point as picked (0x00711878). A script's request is never a cone
+///   (`BeginScriptTargeting` 0x0070BB70 makes a circle or leaves the creature's shape), so its point is always as
+///   picked.
 ///
 /// Left: the handled answer (`MOV AL, 1` at 0x00711745, 0x00711909 and 0x00711937 on every path), which only stops the
 /// message being passed on, the host's click being its one binding; the zero vector pushed as an object's point
@@ -565,17 +581,18 @@ pub fn perform_ability_on_target_under_cursor_message(
     }))
 }
 
-/// `GameModeExplore::HandleMessage_PerformAbilityOnPlayerMessage` (0x00711940): the party member `id` (a portrait's) the aim
-/// picks, which the host then uses (`UseAbility` 0x00711680, the zero vector its point) or delivers with its position
-/// (`DeliverTargetEvent` 0x0070D8D0, then `EndTargeting`). `target_type` is the aim's (`GetAimTargetType` 0x0070ABE0), none
-/// with no aim up: the reset aim has neither ability (+0x40) nor request (+0x54), so nothing is done (0x00711981,
-/// 0x007119C6). Picked where `ValidTarget` (0x0070D550, [`valid_target`]) takes it, which an id that finds no object it
-/// does not (0x00711977: `ValidTarget` refuses a null at 0x0070D555).
+/// `GameModeExplore::HandleMessage_PerformAbilityOnPlayerMessage` (0x00711940): the party member `id` (a portrait's)
+/// the aim picks, which the host then uses (`UseAbility` 0x00711680, the zero vector its point) or delivers with its
+/// position (`DeliverTargetEvent` 0x0070D8D0, then `EndTargeting`). `target_type` is the aim's (`GetAimTargetType`
+/// 0x0070ABE0), none with no aim up: the reset aim has neither ability (+0x40) nor request (+0x54), so nothing is done
+/// (0x00711981, 0x007119C6). Picked where `ValidTarget` (0x0070D550, [`valid_target`]) takes it, which an id that finds
+/// no object it does not (0x00711977: `ValidTarget` refuses a null at 0x0070D555).
 ///
 /// Left: the handled answer (`MOV AL, 1` at 0x007119B4 and 0x007119EB on every path), which only stops the message
-/// being passed on, the host's message loop giving it its one branch; the zero vector pushed as the member's point (0x00711983), which
-/// the host gives as no point and the command reads as zero; the id read back from the object (+4, 0x00711999 and
-/// 0x007119D2), the one `GetObjectById` found it by (0x0071195B); the aligned frame and saved registers, the compiler's.
+/// being passed on, the host's message loop giving it its one branch; the zero vector pushed as the member's point
+/// (0x00711983), which the host gives as no point and the command reads as zero; the id read back from the object (+4,
+/// 0x00711999 and 0x007119D2), the one `GetObjectById` found it by (0x0071195B); the aligned frame and saved registers,
+/// the compiler's.
 pub fn perform_ability_on_player_message(w: &World, target_type: Option<i32>, id: u32) -> Option<u32> {
     target_type.filter(|t| valid_target(w, id, *t)).map(|_| id)
 }
@@ -590,22 +607,24 @@ pub struct AimPlacement {
 }
 
 /// `GameModeExplore::UpdateAim` (0x00710F80): the aim's mark, none (the ring removed, 0x007113B5) with no good aim
-/// ([`aim_good`]) or the creature's shape. `at` is the cursor object's position where there is one, else the pick's point,
-/// else the origin (0x00711028 to 0x0071103A); `caster_at` the controlled creature's position; `reach` the ability's
-/// `PrimaryRange` (ranges.gda at its `Range`), none for a script's request, which has no ability (0x0071105B, 0x007110E9).
+/// ([`aim_good`]) or the creature's shape. `at` is the cursor object's position where there is one, else the pick's
+/// point, else the origin (0x00711028 to 0x0071103A); `caster_at` the controlled creature's position; `reach` the
+/// ability's `PrimaryRange` (ranges.gda at its `Range`), none for a script's request, which has no ability (0x0071105B,
+/// 0x007110E9).
 ///
-/// A circle is centred at `at`, out of reach (`AimRingEffect` 0x0070AB20's `far`) when its ground distance from the caster
-/// (`Distance2D` 0x0067A000) is above the reach capped by `ClampReach60` (0x0069F330, [`crate::game::combat::ability::MAX_RANGE`]);
-/// its direction is not set (the `Vector3::Zero` at 0x00711106 is thrown away). A cone is centred at the caster, never out
-/// of reach, its direction the level one from `at` to the caster (`at` given the caster's height, 0x00711138), made unit by
-/// `Vector3::Normalized` (0x00451A30): (1, 0, 0) where the two are within a millimetre.
+/// A circle is centred at `at`, out of reach (`AimRingEffect` 0x0070AB20's `far`) when its ground distance from the
+/// caster (`Distance2D` 0x0067A000) is above the reach capped by `ClampReach60` (0x0069F330,
+/// [`crate::game::combat::ability::MAX_RANGE`]); its direction is not set (the `Vector3::Zero` at 0x00711106 is thrown
+/// away). A cone is centred at the caster, never out of reach, its direction the level one from `at` to the caster
+/// (`at` given the caster's height, 0x00711138), made unit by `Vector3::Normalized` (0x00451A30): (1, 0, 0) where the
+/// two are within a millimetre.
 ///
-/// Left, as the game cannot reach them or they change nothing here: the ring removed for a cone out of reach (0x00711119;
-/// the flag is set only for a circle, 0x00711061); no controlled creature or area (0x0071104E, 0x0071130C; the callers,
-/// the mode's update 0x00712F90 and `EndTargeting` 0x007113F0, have both); the size, length and scale read again on a
-/// remake (0x007111C5), the cells `BeginTargeting` read; when the ring is remade or moved (0x007111A0) and its owner
-/// (0x00711322), which the app's effect does (`aim_ring`); `MarkAimedArea` not called with no ring already (0x007113B3),
-/// when the marks are already clear.
+/// Left, as the game cannot reach them or they change nothing here: the ring removed for a cone out of reach
+/// (0x00711119; the flag is set only for a circle, 0x00711061); no controlled creature or area (0x0071104E, 0x0071130C;
+/// the callers, the mode's update 0x00712F90 and `EndTargeting` 0x007113F0, have both); the size, length and scale read
+/// again on a remake (0x007111C5), the cells `BeginTargeting` read; when the ring is remade or moved (0x007111A0) and
+/// its owner (0x00711322), which the app's effect does (`aim_ring`); `MarkAimedArea` not called with no ring already
+/// (0x007113B3), when the marks are already clear.
 pub fn update_aim(good: bool, shape: AimShape, at: Vec3, caster_at: Vec3, reach: Option<f32>) -> Option<AimPlacement> {
     match shape {
         _ if !good => None,
@@ -630,8 +649,8 @@ pub fn update_aim(good: bool, shape: AimShape, at: Vec3, caster_at: Vec3, reach:
     }
 }
 
-/// The room query for creatures reaches this past the circle's radius or the cone's length (0x00710DBE: the sphere's radius
-/// + 5, the double 0x00B02CD0).
+/// The room query for creatures reaches this past the circle's radius or the cone's length (0x00710DBE: the sphere's
+/// radius + 5, the double 0x00B02CD0).
 pub const AIM_QUERY_MARGIN: f32 = 5.0;
 
 /// The aimed area as `UpdateAim` (0x00710F80) leaves it for [`mark_aimed_area`]: the shape (0x00C35F74), the circle's
@@ -646,25 +665,26 @@ pub struct AimedArea {
     pub direction: Vec3,
 }
 
-/// `GameModeExplore::MarkAimedArea` (0x00710B90): what is inside the aimed area, the objects whose +0x42E it sets (the rest
-/// it clears), for `UpdateGlow`. `good` is the aim's judgement of what is under the cursor (`AimObjectValid` 0x0070F090 or
-/// `AimRecordValid` 0x0070F030, [`aim_good`]); `query` the room mask of the room at the centre (`CCArea::RoomAt`
-/// 0x0067B3A0, its +0x278), `None` for no room; `data` the tables a creature's slot 0x9C reads
+/// `GameModeExplore::MarkAimedArea` (0x00710B90): what is inside the aimed area, the objects whose +0x42E it sets (the
+/// rest it clears), for `UpdateGlow`. `good` is the aim's judgement of what is under the cursor (`AimObjectValid`
+/// 0x0070F090 or `AimRecordValid` 0x0070F030, [`aim_good`]); `query` the room mask of the room at the centre
+/// (`CCArea::RoomAt` 0x0067B3A0, its +0x278), `None` for no room; `data` the tables a creature's slot 0x9C reads
 /// (`CCCreature::PersonalSpace` 0x006A21A0, [`crate::game::combat::attack::reach::per_space_of`]).
 ///
-/// Nothing with no good aim, or a creature's shape (0x00710BEA: the shape 0 is no good aim). Else, first, every placeable
-/// of the controlled creature's area (the exe tests every object that is no creature, 0x00710C83; only a placeable can
-/// glow), active or not, by its position alone (slot 0x9C is `Stub::ReturnZeroFloat` 0x0083A430 for those); then the
-/// creatures of the room query about the centre (`SpatialQuerySphere` 0x00686F70, the radius or length and
-/// [`AIM_QUERY_MARGIN`]), by their personal space, interactive (+0x42C) and not the controlled creature. A circle takes what
-/// its disc meets on the ground (`WithinRadius2D` 0x004EB340), a cone what [`crate::world::objects::shapes::in_cone_2d`] takes (0x004EB3B0).
+/// Nothing with no good aim, or a creature's shape (0x00710BEA: the shape 0 is no good aim). Else, first, every
+/// placeable of the controlled creature's area (the exe tests every object that is no creature, 0x00710C83; only a
+/// placeable can glow), active or not, by its position alone (slot 0x9C is `Stub::ReturnZeroFloat` 0x0083A430 for
+/// those); then the creatures of the room query about the centre (`SpatialQuerySphere` 0x00686F70, the radius or length
+/// and [`AIM_QUERY_MARGIN`]), by their personal space, interactive (+0x42C) and not the controlled creature. A circle
+/// takes what its disc meets on the ground (`WithinRadius2D` 0x004EB340), a cone what
+/// [`crate::world::objects::shapes::in_cone_2d`] takes (0x004EB3B0).
 ///
 /// Left, as the game cannot reach them or they change nothing here: with no controlled creature's area the exe returns
-/// with the old marks kept (0x00710BD1; `UpdateAim` 0x00710F80 runs only in the explore and combat modes, which have one),
-/// where this marks nothing; the writes skipped where the byte already holds the value (0x00710D4F, 0x00710D61,
-/// 0x00710F3E), which only spare `UpdateGlow` a call; the checked iterator's guards (0x00710E42) and a null in the query's
-/// result (0x00710E74), which the tree's leaves never hold; an index past the object list (0x00710C45), bounded by its
-/// own size.
+/// with the old marks kept (0x00710BD1; `UpdateAim` 0x00710F80 runs only in the explore and combat modes, which have
+/// one), where this marks nothing; the writes skipped where the byte already holds the value (0x00710D4F, 0x00710D61,
+/// 0x00710F3E), which only spare `UpdateGlow` a call; the checked iterator's guards (0x00710E42) and a null in the
+/// query's result (0x00710E74), which the tree's leaves never hold; an index past the object list (0x00710C45), bounded
+/// by its own size.
 pub fn mark_aimed_area(
     w: &World,
     good: bool,
@@ -740,8 +760,8 @@ mod tests {
     use super::*;
 
     /// 0x0070AB3E: a circle whose target is in reach is marked "AOE Selection"; 0x0070AB44: out of reach "AOE No
-    /// Selection", two rows past it; 0x0070AB36: a cone is marked "Cone Selection", in reach or not; 0x0070AB2E: a shape
-    /// that is neither circle nor cone is marked "AOE Selection", in reach or not.
+    /// Selection", two rows past it; 0x0070AB36: a cone is marked "Cone Selection", in reach or not; 0x0070AB2E: a
+    /// shape that is neither circle nor cone is marked "AOE Selection", in reach or not.
     #[test]
     fn the_aim_ring_effect_is_by_the_shape_and_the_reach() {
         for (shape, out_of_reach, row) in [
@@ -759,9 +779,9 @@ mod tests {
         assert_eq!(RING_CONE, 30018);
     }
 
-    /// 0x0070F600: the names are the exe's strings (`target_circle`, `target_cone_invalid`, ...). Over walkable ground an
-    /// ability with the ground bit has its shape's own cursor, `_pressed` with the select button held; over ground that is
-    /// not walkable, or over nothing, the shape's `_invalid`.
+    /// 0x0070F600: the names are the exe's strings (`target_circle`, `target_cone_invalid`, ...). Over walkable ground
+    /// an ability with the ground bit has its shape's own cursor, `_pressed` with the select button held; over ground
+    /// that is not walkable, or over nothing, the shape's `_invalid`.
     #[test]
     fn the_aims_cursor_is_its_shapes_by_the_record_under_it() {
         let w = World::default();
@@ -805,7 +825,8 @@ mod tests {
     }
 
     /// 0x0070F814-0x0070FA9E: with a good record a creature's shape is "target_creature", a circle's "target_circle", a
-    /// cone's "target_creature" over a cursor object and "target_cone" over the ground; "_pressed" with input 0x4A down.
+    /// cone's "target_creature" over a cursor object and "target_cone" over the ground; "_pressed" with input 0x4A
+    /// down.
     #[test]
     fn update_cursor_shape_0x0070f600_a_good_record_shows_the_shapes_own() {
         let (w, p) = with_placeable();
@@ -841,8 +862,8 @@ mod tests {
         }
     }
 
-    /// 0x0070FCB1-0x0070FE1C: neither good is the shape's own "_invalid", "_pressed" with input 0x4A down, over an object
-    /// not taken and over nothing alike.
+    /// 0x0070FCB1-0x0070FE1C: neither good is the shape's own "_invalid", "_pressed" with input 0x4A down, over an
+    /// object not taken and over nothing alike.
     #[test]
     fn update_cursor_shape_0x0070f600_neither_good_is_the_shapes_invalid() {
         let (w, p) = with_placeable();
@@ -883,11 +904,11 @@ mod tests {
         interface.target_request.unwrap()
     }
 
-    /// `BeginScriptTargeting` 0x0070BB70: the aim's size is the request's radius (0x00C35F78, FST at 0x0070BBEF) and its
-    /// length 0 (0x00C35F7C, FST at 0x0070BBF7), whatever the radius. The shape is set to a circle (0x00C35F74 = 1 at
-    /// 0x0070BC06) where the radius does not compare equal to 0: the `JNP` at 0x0070BC04 skips the store on equal alone, so a
-    /// negative radius and a NaN are circles too; a radius equal to 0 (-0 too) leaves the shape unwritten, the creature's (0)
-    /// that `ResetAbilityTargeting` set at 0x0070AB9A.
+    /// `BeginScriptTargeting` 0x0070BB70: the aim's size is the request's radius (0x00C35F78, FST at 0x0070BBEF) and
+    /// its length 0 (0x00C35F7C, FST at 0x0070BBF7), whatever the radius. The shape is set to a circle (0x00C35F74 = 1
+    /// at 0x0070BC06) where the radius does not compare equal to 0: the `JNP` at 0x0070BC04 skips the store on equal
+    /// alone, so a negative radius and a NaN are circles too; a radius equal to 0 (-0 too) leaves the shape unwritten,
+    /// the creature's (0) that `ResetAbilityTargeting` set at 0x0070AB9A.
     #[test]
     fn begin_script_targeting_0x0070bb70_sizes_by_the_radius_with_no_length() {
         for radius in [6.0, 0.5, 0.0] {
@@ -962,8 +983,8 @@ mod tests {
     /// - 0x0070D96B: the event goes to the request's receiver (+0x64).
     /// - 0x0070D946: object 0 is the target as given, OBJECT_INVALID for the ground, and the event's only object.
     /// - 0x0070D954: vector 0 is the point alone, with no area and no facing, whatever the target.
-    /// - 0x0070D959-0x0070D966: a request's string is the event's own script, never a data string; with none there is no
-    ///   own script. The event carries no ints, floats or strings.
+    /// - 0x0070D959-0x0070D966: a request's string is the event's own script, never a data string; with none there is
+    ///   no own script. The event carries no ints, floats or strings.
     #[test]
     fn deliver_target_event_0x0070d8d0_builds_the_event_from_the_request() {
         let (mut w, hero, other, foe, ask) = with_request();
@@ -1044,8 +1065,9 @@ mod tests {
         (w, members)
     }
 
-    /// 0x0070D7FA-0x0070D82C: a member is sent only with its can-level-up flag (+0xB84) set and its auto level-up not 0.
-    /// 0x0070D82A and 0x0071A1F8: any setting not 0 sends (2 as 1 does); a member with no setting reads 0 and is not sent.
+    /// 0x0070D7FA-0x0070D82C: a member is sent only with its can-level-up flag (+0xB84) set and its auto level-up
+    /// not 0. 0x0070D82A and 0x0071A1F8: any setting not 0 sends (2 as 1 does); a member with no setting reads 0 and is
+    /// not sent.
     #[test]
     fn auto_level_up_party_0x0070d760_needs_both_the_flag_and_the_setting() {
         let (mut w, m) = with_members(6);
@@ -1116,7 +1138,8 @@ mod tests {
     }
 
     /// 0x00711B50: the self bit alone is the caster; ForceSelfTarget held takes any target type with the self bit (here
-    /// self and friendly, 0x03) to the caster, and does nothing for one without it (hostile, 0x04); a mode on is the caster's.
+    /// self and friendly, 0x03) to the caster, and does nothing for one without it (hostile, 0x04); a mode on is the
+    /// caster's.
     #[test]
     fn force_self_target_takes_an_ability_with_the_self_bit_to_the_caster() {
         assert!(super::on_caster(0x01, false, false));
@@ -1126,8 +1149,8 @@ mod tests {
         assert!(super::on_caster(0x04, false, true));
     }
 
-    /// `GameModeExplore::ValidTarget` 0x0070D550, at 0x0070D63C: an area of effect object (type 0xC) is taken only by a target
-    /// type with the 0x10 bit.
+    /// `GameModeExplore::ValidTarget` 0x0070D550, at 0x0070D63C: an area of effect object (type 0xC) is taken only by a
+    /// target type with the 0x10 bit.
     #[test]
     fn valid_target_takes_an_area_of_effect_object_only_by_the_0x10_bit() {
         let mut w = crate::world::World::default();
@@ -1146,8 +1169,8 @@ mod tests {
     /// Every bit `ValidTarget` reads, and the ground bit it does not.
     const EVERY_BIT: i32 = 0xFF;
 
-    /// A world whose controlled creature is the hero (alive, in group 0, in the party), with a living creature `other` in
-    /// group 1.
+    /// A world whose controlled creature is the hero (alive, in group 0, in the party), with a living creature `other`
+    /// in group 1.
     fn with_controlled() -> (World, u32, u32) {
         let mut w = World::default();
         let hero = w.hero();
@@ -1218,7 +1241,8 @@ mod tests {
         assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_FRIENDLY));
     }
 
-    /// 0x0070D5EE-0x0070D5F8: a living creature flagged hostile and in the party needs 0x80; the hostile bit does not take it.
+    /// 0x0070D5EE-0x0070D5F8: a living creature flagged hostile and in the party needs 0x80; the hostile bit does not
+    /// take it.
     #[test]
     fn valid_target_0x0070d550_a_hostile_party_member_needs_the_0x80_bit() {
         let (mut w, _, other) = with_controlled();
@@ -1229,8 +1253,8 @@ mod tests {
         assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_PARTY_HOSTILE));
     }
 
-    /// 0x0070D600-0x0070D61D: a living creature flagged hostile and not in the party needs the hostile bit alone, even where
-    /// the groups are not hostile now.
+    /// 0x0070D600-0x0070D61D: a living creature flagged hostile and not in the party needs the hostile bit alone, even
+    /// where the groups are not hostile now.
     #[test]
     fn valid_target_0x0070d550_a_hostile_stranger_needs_the_hostile_bit() {
         let (mut w, hero, other) = with_controlled();
@@ -1268,8 +1292,8 @@ mod tests {
         }
     }
 
-    /// Only the case's own bit counts: the ground bit (0x20) takes no creature, placeable or area of effect, and the self
-    /// bit takes no creature but the controlled one.
+    /// Only the case's own bit counts: the ground bit (0x20) takes no creature, placeable or area of effect, and the
+    /// self bit takes no creature but the controlled one.
     #[test]
     fn valid_target_0x0070d550_only_the_cases_own_bit_counts() {
         let (mut w, _, other) = with_controlled();
@@ -1286,8 +1310,9 @@ mod tests {
         assert!(!valid_target(&w, aoe, ground));
     }
 
-    /// 0x00711B50 at 0x00711D3A: a selected target is used on when valid and begins the aim when not, without asking AutoTarget;
-    /// at 0x00711DAA a caster that is no creature does nothing when AutoTarget is set, and begins the aim when it is not.
+    /// 0x00711B50 at 0x00711D3A: a selected target is used on when valid and begins the aim when not, without asking
+    /// AutoTarget; at 0x00711DAA a caster that is no creature does nothing when AutoTarget is set, and begins the aim
+    /// when it is not.
     #[test]
     fn perform_ability_message_0x00711b50_selected_target_and_missing_caster() {
         let mut w = crate::world::World::default();
@@ -1318,7 +1343,8 @@ mod tests {
             order_off_caster(&w, caster, Some(placeable), true, TARGET_PLACEABLE),
             Order::Use(t) if t == placeable
         ));
-        // The selection is not taken: the aim begins, though AutoTarget is set and the caster has a valid attack target.
+        // The selection is not taken: the aim begins, though AutoTarget is set and the caster has a valid attack
+        // target.
         w.creature_data_mut(caster).combat.set_attack_target(Some(friend));
         assert!(matches!(
             order_off_caster(&w, caster, Some(placeable), true, TARGET_SELF),
@@ -1382,7 +1408,8 @@ mod tests {
 
     /// 0x0070F05A: an object record goes to `ValidTarget` alone; the ground bit does not make a refused object good.
     /// 0x0070F069: an object record whose id finds no object (`GetObjectById` none) is refused by `ValidTarget`.
-    /// 0x0070F039, 0x0070F040: no record, or a record of type 0 (the pick met nothing), is bad whatever the target type.
+    /// 0x0070F039, 0x0070F040: no record, or a record of type 0 (the pick met nothing), is bad whatever the target
+    /// type.
     #[test]
     fn aim_record_valid_a_refused_object_or_no_record_is_bad() {
         let (w, p) = with_placeable();
@@ -1393,8 +1420,8 @@ mod tests {
         assert!(!aim_record_valid(&w, 0, Pointed::Nothing, None));
     }
 
-    /// 0x0070F600 calls 0x0070F030: a portrait's creature is the cursor object, not the record, so the record over it is
-    /// bad though `ValidTarget` takes it; another object stays judged.
+    /// 0x0070F600 calls 0x0070F030: a portrait's creature is the cursor object, not the record, so the record over it
+    /// is bad though `ValidTarget` takes it; another object stays judged.
     #[test]
     fn aim_record_valid_a_portraits_creature_is_not_the_record() {
         let (w, p) = with_placeable();
@@ -1429,7 +1456,8 @@ mod tests {
         }
     }
 
-    /// A cone 35 degrees wide and 10 long at the origin, the point toward +x (its direction from the point to the caster, -x).
+    /// A cone 35 degrees wide and 10 long at the origin, the point toward +x (its direction from the point to the
+    /// caster, -x).
     fn cone() -> AimedArea {
         AimedArea {
             shape: AimShape::Cone,
@@ -1463,8 +1491,8 @@ mod tests {
     }
 
     /// GameModeExplore::MarkAimedArea 0x00710B90 (0x00710C21, 0x00710D8F): with no good aim nothing is marked, the
-    /// placeable and the creature at the centre included. 0x00710C9A, 0x00710E89: the creature's shape marks nothing, even
-    /// with a good aim.
+    /// placeable and the creature at the centre included. 0x00710C9A, 0x00710E89: the creature's shape marks nothing,
+    /// even with a good aim.
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_marks_nothing_without_a_good_aim() {
         let (mut w, area, _) = aimed_world();
@@ -1484,8 +1512,8 @@ mod tests {
         );
     }
 
-    /// 0x00710BEC to 0x00710C1F: the aim is good by the cursor object (`AimObjectValid` 0x0070F090) alone, or by the pick's
-    /// record (`AimRecordValid` 0x0070F030) alone, both with the aim's target type; neither, it is not.
+    /// 0x00710BEC to 0x00710C1F: the aim is good by the cursor object (`AimObjectValid` 0x0070F090) alone, or by the
+    /// pick's record (`AimRecordValid` 0x0070F030) alone, both with the aim's target type; neither, it is not.
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_is_good_by_the_cursor_object_or_the_record() {
         let (w, p) = with_placeable();
@@ -1512,8 +1540,9 @@ mod tests {
         ));
     }
 
-    /// 0x00710D1D (`WithinRadius2D` 0x004EB340, the object's radius 0): a placeable of the area, active or not, is marked
-    /// within the circle's radius on the ground, the edge included, its height not counted; beyond, or in another area, not.
+    /// 0x00710D1D (`WithinRadius2D` 0x004EB340, the object's radius 0): a placeable of the area, active or not, is
+    /// marked within the circle's radius on the ground, the edge included, its height not counted; beyond, or in
+    /// another area, not.
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_a_circle_marks_the_areas_placeables_on_its_disc() {
         let (mut w, area, _) = aimed_world();
@@ -1528,8 +1557,8 @@ mod tests {
         assert!(!m.contains(&out) && !m.contains(&elsewhere));
     }
 
-    /// 0x00710CA0 (`InCone2D` 0x004EB3B0): a placeable is marked within the cone, which opens against the aim's direction,
-    /// with the cone's angle and length; behind its apex, beside it or past its length, not.
+    /// 0x00710CA0 (`InCone2D` 0x004EB3B0): a placeable is marked within the cone, which opens against the aim's
+    /// direction, with the cone's angle and length; behind its apex, beside it or past its length, not.
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_a_cone_marks_what_lies_within_it() {
         let (mut w, area, _) = aimed_world();
@@ -1542,8 +1571,8 @@ mod tests {
         assert!(!m.contains(&behind) && !m.contains(&beside) && !m.contains(&past));
     }
 
-    /// 0x00710C83: the first pass passes creatures over; a creature at the centre the room query does not return (no room
-    /// at the centre) is not marked.
+    /// 0x00710C83: the first pass passes creatures over; a creature at the centre the room query does not return (no
+    /// room at the centre) is not marked.
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_is_marked_only_by_the_room_query() {
         let (mut w, area, _) = aimed_world();
@@ -1563,8 +1592,8 @@ mod tests {
         );
     }
 
-    /// 0x00710DD7, 0x00710E1C: the room query is a sphere about the centre, of the circle's radius or the cone's length (not
-    /// its angle) and [`AIM_QUERY_MARGIN`]: a creature beyond it is not marked whatever its personal space.
+    /// 0x00710DD7, 0x00710E1C: the room query is a sphere about the centre, of the circle's radius or the cone's length
+    /// (not its angle) and [`AIM_QUERY_MARGIN`]: a creature beyond it is not marked whatever its personal space.
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_the_query_reaches_the_radius_or_length_and_the_margin() {
         let (mut w, area, _) = aimed_world();
@@ -1586,9 +1615,10 @@ mod tests {
         );
     }
 
-    /// 0x00710EDD, 0x00710F0D: a creature counts by its personal space (slot 0x9C, `CCCreature::PersonalSpace` 0x006A21A0):
-    /// one whose centre is outside the circle is marked when its space reaches it. The space is its appearance's
-    /// `PerSpace`, and where the row has none the record's preset ([`crate::game::combat::attack::reach::APPEARANCE_RADIUS`]), not 0.
+    /// 0x00710EDD, 0x00710F0D: a creature counts by its personal space (slot 0x9C, `CCCreature::PersonalSpace`
+    /// 0x006A21A0): one whose centre is outside the circle is marked when its space reaches it. The space is its
+    /// appearance's `PerSpace`, and where the row has none the record's preset
+    /// ([`crate::game::combat::attack::reach::APPEARANCE_RADIUS`]), not 0.
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_counts_by_its_personal_space() {
         let (mut w, area, _) = aimed_world();
@@ -1630,9 +1660,10 @@ mod tests {
         assert!(marked(&w, true, &at_me, all, 0.5).is_empty(), "the controlled creature");
     }
 
-    /// GameModeExplore::UpdateAim 0x00710F80 (0x00710FFD to 0x007113C4): with no good aim there is no mark, whatever the shape.
-    /// 0x00711422: EndTargeting runs `UpdateAim` after the reset, when no aim is up and so none is good: the mark is taken
-    /// away, whatever shape the ended aim had. 0x00710FEE: the creature's shape has no mark, even with a good aim.
+    /// GameModeExplore::UpdateAim 0x00710F80 (0x00710FFD to 0x007113C4): with no good aim there is no mark, whatever
+    /// the shape. 0x00711422: EndTargeting runs `UpdateAim` after the reset, when no aim is up and so none is good: the
+    /// mark is taken away, whatever shape the ended aim had. 0x00710FEE: the creature's shape has no mark, even with a
+    /// good aim.
     #[test]
     fn game_mode_explore_update_aim_0x00710f80_no_good_aim_has_no_mark() {
         let at = Vec3::new(3.0, 0.0, 0.0);
@@ -1657,9 +1688,9 @@ mod tests {
         );
     }
 
-    /// GameModeExplore::EndTargeting 0x007113F0 (0x0071141B): `ResetAbilityTargeting` leaves no aim up, a script's request
-    /// or any other the host keeps. 0x00711427 to 0x00711455: the cursor set is "standard" on every call, with no test of the
-    /// aim: the same with one up and with none.
+    /// GameModeExplore::EndTargeting 0x007113F0 (0x0071141B): `ResetAbilityTargeting` leaves no aim up, a script's
+    /// request or any other the host keeps. 0x00711427 to 0x00711455: the cursor set is "standard" on every call, with
+    /// no test of the aim: the same with one up and with none.
     #[test]
     fn game_mode_explore_end_targeting_0x007113f0_leaves_no_aim_up() {
         let mut script = Some(request_of(4.0));
@@ -1686,8 +1717,8 @@ mod tests {
         assert_eq!(placed.row, RING_CIRCLE);
     }
 
-    /// 0x007110C6 to 0x007110DB (`Distance2D` 0x0067A000): out of reach only strictly beyond the reach on the ground; at
-    /// the reach, however far above the caster, in reach.
+    /// 0x007110C6 to 0x007110DB (`Distance2D` 0x0067A000): out of reach only strictly beyond the reach on the ground;
+    /// at the reach, however far above the caster, in reach.
     #[test]
     fn game_mode_explore_update_aim_0x00710f80_a_circle_is_out_of_reach_strictly_beyond_it_on_the_ground() {
         let me = Vec3::new(1.0, 2.0, 0.0);
@@ -1701,7 +1732,8 @@ mod tests {
         assert_eq!(row(Vec3::new(2.0, 2.0, 0.0)), RING_CIRCLE);
     }
 
-    /// `ClampReach60` (0x0069F330, at 0x007110B1): a reach above [`crate::game::combat::ability::MAX_RANGE`] is taken as it.
+    /// `ClampReach60` (0x0069F330, at 0x007110B1): a reach above [`crate::game::combat::ability::MAX_RANGE`] is taken
+    /// as it.
     #[test]
     fn game_mode_explore_update_aim_0x00710f80_the_reach_is_capped_at_60() {
         let cap = crate::game::combat::ability::MAX_RANGE;
@@ -1750,8 +1782,8 @@ mod tests {
         assert_eq!(d.z, 0.0);
     }
 
-    /// `Vector3::Normalized` (0x00451A30, at 0x00711159): the point on the caster (within a millimetre on the ground) gives
-    /// the direction (1, 0, 0), not none or zero.
+    /// `Vector3::Normalized` (0x00451A30, at 0x00711159): the point on the caster (within a millimetre on the ground)
+    /// gives the direction (1, 0, 0), not none or zero.
     #[test]
     fn game_mode_explore_update_aim_0x00710f80_a_cone_aimed_at_the_caster_points_along_x() {
         let me = Vec3::new(2.0, 3.0, 0.0);
@@ -1816,9 +1848,9 @@ mod tests {
         assert_eq!(clicked(&w, TARGET_HOSTILE, caster, Some(a), Some(ground), point), None);
     }
 
-    /// 0x0071175D: a script's request (no ability, no caster, no reach) takes the same portrait pick, the host delivering
-    /// it with the object's position. A portrait id that finds no object (`GetObjectById` null, 0x007116E8) is passed over
-    /// to the cursor object.
+    /// 0x0071175D: a script's request (no ability, no caster, no reach) takes the same portrait pick, the host
+    /// delivering it with the object's position. A portrait id that finds no object (`GetObjectById` null, 0x007116E8)
+    /// is passed over to the cursor object.
     #[test]
     fn perform_ability_on_target_under_cursor_message_0x007116c0_a_scripts_request_picks_the_portrait_alike() {
         let (w, _, a, b) = click_world();
@@ -1838,8 +1870,8 @@ mod tests {
         assert_eq!(script(Some(9999)), Some(CursorPick::Object(b)));
     }
 
-    /// 0x00711772 to 0x007117C8: with no portrait the cursor object AimObjectValid takes is picked, not the point; one it
-    /// refuses gives way to the point.
+    /// 0x00711772 to 0x007117C8: with no portrait the cursor object AimObjectValid takes is picked, not the point; one
+    /// it refuses gives way to the point.
     #[test]
     fn perform_ability_on_target_under_cursor_message_0x007116c0_picks_a_taken_cursor_object_over_the_point() {
         let (w, caster, a, _) = click_world();
@@ -1865,8 +1897,9 @@ mod tests {
         );
     }
 
-    /// 0x0071189D to 0x007118DA: a cone's point beyond its reach on the ground is brought back along the 3D way from the
-    /// caster to the reach: caster (1, 1, 0), point (1, 11, 0) and reach 4 give (1, 5, 0); the height is in the way.
+    /// 0x0071189D to 0x007118DA: a cone's point beyond its reach on the ground is brought back along the 3D way from
+    /// the caster to the reach: caster (1, 1, 0), point (1, 11, 0) and reach 4 give (1, 5, 0); the height is in the
+    /// way.
     #[test]
     fn perform_ability_on_target_under_cursor_message_0x007116c0_brings_a_cones_far_point_to_its_reach() {
         let (w, caster, _, _) = click_world();
@@ -1902,8 +1935,8 @@ mod tests {
         assert!((p - Vec3::new(1.0, 2.2, 1.6)).length() < 1e-5, "{p:?}");
     }
 
-    /// TEST AH,5 / JP at 0x00711898: a cone's point within its reach, or at it exactly, is kept as picked; a cone with no
-    /// caster (0x00711878) too.
+    /// TEST AH,5 / JP at 0x00711898: a cone's point within its reach, or at it exactly, is kept as picked; a cone with
+    /// no caster (0x00711878) too.
     #[test]
     fn perform_ability_on_target_under_cursor_message_0x007116c0_keeps_a_cones_point_within_or_at_reach() {
         let (w, caster, _, _) = click_world();
@@ -1926,7 +1959,8 @@ mod tests {
         assert_eq!(cone(OBJECT_INVALID, far), Some(CursorPick::Point(far)));
     }
 
-    /// 0x00711823: only a cone (shape 2) is brought to its reach; a circle's or a creature-shaped aim's far point is kept.
+    /// 0x00711823: only a cone (shape 2) is brought to its reach; a circle's or a creature-shaped aim's far point is
+    /// kept.
     #[test]
     fn perform_ability_on_target_under_cursor_message_0x007116c0_keeps_a_circles_or_creatures_far_point() {
         let (w, caster, _, _) = click_world();
@@ -1948,16 +1982,16 @@ mod tests {
         }
     }
 
-    /// 0x00711970 to 0x007119AF: a member ValidTarget takes for the ability's target type is picked, its own id, for the
-    /// host's UseAbility. 0x007119BF to 0x007119E4: a script's request is judged by its own mask (GetAimTargetType's +0x54
-    /// with no ability) and picks the member alike, for the host's DeliverTargetEvent with its position. JZ 0x007119E9 at
-    /// 0x00711977: a member ValidTarget refuses is not picked. 0x0071195B then 0x00711970: an id GetObjectById does not
-    /// find is refused by ValidTarget, whatever bits are set. 0x00711981 and 0x007119C6: with no aim up (no ability, no
-    /// request) nothing is picked, though the object is there. The selected target's handler
-    /// (`PerformAbilityOnSelectedTargetMessage` 0x00711A00: 0x00711A06 to 0x00711A2F, 0x00711A38 to 0x00711A6E, JZ
-    /// 0x00711AA8 at 0x00711A36 and 0x00711A85, 0x00711A1A) judges the selected object the same way: an ability's aim
-    /// picks the object itself (no point of its own: the zero vector at 0x00711A42 is the point passed), a refused one or
-    /// none is not picked.
+    /// 0x00711970 to 0x007119AF: a member ValidTarget takes for the ability's target type is picked, its own id, for
+    /// the host's UseAbility. 0x007119BF to 0x007119E4: a script's request is judged by its own mask
+    /// (GetAimTargetType's +0x54 with no ability) and picks the member alike, for the host's DeliverTargetEvent with
+    /// its position. JZ 0x007119E9 at 0x00711977: a member ValidTarget refuses is not picked. 0x0071195B then
+    /// 0x00711970: an id GetObjectById does not find is refused by ValidTarget, whatever bits are set. 0x00711981 and
+    /// 0x007119C6: with no aim up (no ability, no request) nothing is picked, though the object is there. The selected
+    /// target's handler (`PerformAbilityOnSelectedTargetMessage` 0x00711A00: 0x00711A06 to 0x00711A2F, 0x00711A38 to
+    /// 0x00711A6E, JZ 0x00711AA8 at 0x00711A36 and 0x00711A85, 0x00711A1A) judges the selected object the same way: an
+    /// ability's aim picks the object itself (no point of its own: the zero vector at 0x00711A42 is the point passed),
+    /// a refused one or none is not picked.
     #[test]
     fn perform_ability_on_player_message_0x00711940_picks_a_member_by_the_aims_mask() {
         let (w, _, a, b) = click_world();
@@ -1981,8 +2015,8 @@ mod tests {
     }
 
     /// 0x00711AEF to 0x00711B16: the cancel plays sound_gui row 3 (PUSH 0x3), column "Click" (0x00B05DAC). 0x00711455
-    /// inside EndTargeting: it gives the GUI system the "standard" cursor. No branch in 0x00711AC0 to 0x00711B42: with no
-    /// aim up the click is still played and the cursor still set. 0x00711B16 before 0x00711B2B: the sound is played
+    /// inside EndTargeting: it gives the GUI system the "standard" cursor. No branch in 0x00711AC0 to 0x00711B42: with
+    /// no aim up the click is still played and the cursor still set. 0x00711B16 before 0x00711B2B: the sound is played
     /// before the end, so it is the same whatever aim was up.
     #[test]
     fn handle_message_cancel_ability_targeting_message_0x00711ac0_plays_the_click_and_sets_the_standard_cursor() {
@@ -2153,7 +2187,8 @@ mod tests {
         ));
     }
 
-    /// 0x00711BC4, 0x00711C1E: a caster that is no creature is not asked CanUseAbility, so its cooldown does not refuse it.
+    /// 0x00711BC4, 0x00711C1E: a caster that is no creature is not asked CanUseAbility, so its cooldown does not refuse
+    /// it.
     #[test]
     fn perform_ability_message_0x00711b50_a_caster_not_a_creature_is_not_asked_can_use_ability() {
         let (mut w, _, _, placeable) = order_world();
@@ -2164,7 +2199,8 @@ mod tests {
         );
     }
 
-    /// 0x00711C4A: TargetType the self bit alone is used on the caster, though a valid target is selected and AutoTarget set.
+    /// 0x00711C4A: TargetType the self bit alone is used on the caster, though a valid target is selected and
+    /// AutoTarget set.
     #[test]
     fn perform_ability_message_0x00711b50_self_alone_is_used_on_the_caster() {
         let (mut w, caster, friend, placeable) = order_world();
@@ -2234,8 +2270,8 @@ mod tests {
         assert!(begun(&order(&mut w, (TARGET_HOSTILE, 0, 0), caster, false, None)));
     }
 
-    /// 0x00711D3A-0x00711D60: a selected target is used on when ValidTarget takes it and begins the aim when not, AutoTarget
-    /// not asked though the caster has a valid attack target.
+    /// 0x00711D3A-0x00711D60: a selected target is used on when ValidTarget takes it and begins the aim when not,
+    /// AutoTarget not asked though the caster has a valid attack target.
     #[test]
     fn perform_ability_message_0x00711b50_a_selected_target_is_used_or_begins_the_aim() {
         let (mut w, caster, friend, placeable) = order_world();
@@ -2259,9 +2295,9 @@ mod tests {
         )));
     }
 
-    /// 0x00711DB5-0x00711DD7: with AutoTarget and no selection, the caster's attack target is used on when ValidTarget takes
-    /// it; one not taken, or none, begins the aim. 0x00711D97: no selected target and AutoTarget 0 begins the aim, though the
-    /// caster has a valid attack target.
+    /// 0x00711DB5-0x00711DD7: with AutoTarget and no selection, the caster's attack target is used on when ValidTarget
+    /// takes it; one not taken, or none, begins the aim. 0x00711D97: no selected target and AutoTarget 0 begins the
+    /// aim, though the caster has a valid attack target.
     #[test]
     fn perform_ability_message_0x00711b50_auto_target_uses_a_valid_attack_target() {
         let (mut w, caster, friend, _) = order_world();
@@ -2316,8 +2352,8 @@ mod tests {
         assert_eq!(used_on(&from(OBJECT_INVALID)), Some(caster));
     }
 
-    /// 0x00711E0D-0x00711E61: the shape set after the order is a circle where AOE_Idx is above 0, whatever AOE_Type; else
-    /// AOE_Type's: 1 a circle, 2 a cone, any other a creature's.
+    /// 0x00711E0D-0x00711E61: the shape set after the order is a circle where AOE_Idx is above 0, whatever AOE_Type;
+    /// else AOE_Type's: 1 a circle, 2 a cone, any other a creature's.
     #[test]
     fn perform_ability_message_0x00711b50_the_shape_is_a_circle_with_an_aoe_idx_else_the_aoe_type() {
         assert_eq!(ability_target_shape(3, 0), AimShape::Circle);
@@ -2351,8 +2387,8 @@ mod tests {
     }
 
     /// 0x00711E8F: with no aim up nothing is done, no end and no cursor. 0x00711E98: an aim with no ability (a script's
-    /// request) is left alone, though its caster is not controlled. 0x00711EC3, 0x00711F00: the controlled creature's aim of
-    /// an ability it can use is kept.
+    /// request) is left alone, though its caster is not controlled. 0x00711EC3, 0x00711F00: the controlled creature's
+    /// aim of an ability it can use is kept.
     #[test]
     fn check_targeting_0x00711e80_no_aim_does_nothing() {
         let (mut w, area, me) = aimed_world();
@@ -2366,9 +2402,9 @@ mod tests {
         assert_eq!(check(&mut w, Some((me, ABILITY))), (None, Some((me, ABILITY))));
     }
 
-    /// 0x00711EC3-0x00711EC7: an aim whose caster is not the controlled creature ends, the standard cursor set, though the
-    /// caster could use the ability. 0x00711EA7, 0x00711EB3: with no controlled creature (-1) the aim of a real caster
-    /// ends. 0x00711EDF: a caster `GetCreatureById` does not find ends the aim.
+    /// 0x00711EC3-0x00711EC7: an aim whose caster is not the controlled creature ends, the standard cursor set, though
+    /// the caster could use the ability. 0x00711EA7, 0x00711EB3: with no controlled creature (-1) the aim of a real
+    /// caster ends. 0x00711EDF: a caster `GetCreatureById` does not find ends the aim.
     #[test]
     fn check_targeting_0x00711e80_a_caster_not_controlled_or_gone_ends_the_aim() {
         let (mut w, area, me) = aimed_world();
@@ -2385,8 +2421,8 @@ mod tests {
         assert_eq!(check(&mut w, Some((me, ABILITY))), ended, "no controlled creature");
     }
 
-    /// 0x00711F00-0x00711F05: the controlled caster's aim ends once `CanUseAbility` refuses it (here its cooldown), and is
-    /// kept again once the cooldown is over.
+    /// 0x00711F00-0x00711F05: the controlled caster's aim ends once `CanUseAbility` refuses it (here its cooldown), and
+    /// is kept again once the cooldown is over.
     #[test]
     fn check_targeting_0x00711e80_an_ability_the_caster_cannot_use_ends_the_aim() {
         let (mut w, _, me) = aimed_world();
@@ -2465,8 +2501,8 @@ mod tests {
 
     /// 0x0071819E-0x007181AD: the screens' character (`GUI.SelectedChar`) is selected as a click selects it
     /// (`Select(id, 0)`): the sole selection, controlled, sent ON_SELECT with it the creator and the target. With no
-    /// follower picked the attribute is the controlled creature (`OnSelectionChanged`, 0x00637432): Select of it narrows a
-    /// selection of several to it alone, with ON_SELECT.
+    /// follower picked the attribute is the controlled creature (`OnSelectionChanged`, 0x00637432): Select of it
+    /// narrows a selection of several to it alone, with ON_SELECT.
     #[test]
     fn perform_ability_message_gui_0x00718110_selects_the_screens_character() {
         for (case, picked_is_friend) in [("a character picked", true), ("none picked", false)] {
@@ -2483,8 +2519,8 @@ mod tests {
         }
     }
 
-    /// 0x00639F09 under 0x007181AD: the character already the sole selection is not selected again (no ON_SELECT), and the
-    /// screens are still hidden.
+    /// 0x00639F09 under 0x007181AD: the character already the sole selection is not selected again (no ON_SELECT), and
+    /// the screens are still hidden.
     #[test]
     fn perform_ability_message_gui_0x00718110_the_selection_already_made_still_hides() {
         let (mut w, caster, _) = gui_world();
@@ -2500,8 +2536,8 @@ mod tests {
         assert!(on_selects(&w).is_empty());
     }
 
-    /// 0x00718160 then 0x0071817F: the order goes to the base mode first and its aim is asked after, so an aim the order
-    /// itself begins hides the screens; an order used at once begins none and hides nothing.
+    /// 0x00718160 then 0x0071817F: the order goes to the base mode first and its aim is asked after, so an aim the
+    /// order itself begins hides the screens; an order used at once begins none and hides nothing.
     #[test]
     fn perform_ability_message_gui_0x00718110_an_aim_the_order_begins_counts() {
         let (mut w, caster, friend) = gui_world();

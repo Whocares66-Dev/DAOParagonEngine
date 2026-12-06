@@ -18,7 +18,8 @@ pub struct GuiInput {
     /// The remote control's last left press, for what the world takes of it (the party picker's scene).
     pub last_press: Option<(f64, f64)>,
     pub(super) events: Vec<RemoteEvent>,
-    /// The remote control's buttons as they stand (left, right, middle: the engine's numbers), what `Input::IsDown` answers of them.
+    /// The remote control's buttons as they stand (left, right, middle: the engine's numbers), what `Input::IsDown`
+    /// answers of them.
     pub(super) down: [bool; 3],
 }
 
@@ -55,7 +56,8 @@ impl GuiInput {
             }
             "release" => self.events.push(RemoteEvent::Button(button, false)),
             "wheel" => self.events.push(RemoteEvent::Wheel(amount)),
-            // A double click in one frame (a test's calls a frame each can be further apart than a double click's 0.4 s).
+            // A double click in one frame (a test's calls a frame each can be further apart than a double click's 0.4
+            // s).
             "double" => {
                 for down in [true, false, true, false] {
                     self.events.push(RemoteEvent::Button(button, down));
@@ -123,7 +125,8 @@ pub fn invoke(world: &mut World, movie: &str, object: &str, method: &str, args: 
         .unwrap_or_else(|| NO_MOVIE.to_owned())
 }
 
-/// A variable of a movie set by its path, for a test (the remote control's `gui` action `set`): a number, a bool or a string.
+/// A variable of a movie set by its path, for a test (the remote control's `gui` action `set`): a number, a bool or a
+/// string.
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 pub fn set_variable(world: &mut World, movie: &str, path: &str, value: ExternalValue) -> bool {
     with_movie(world, movie, |gui| gui.set_variable(path, value)).is_some()
@@ -149,8 +152,8 @@ mod tests {
 
     use super::*;
 
-    /// The remote control's pointer stands for the window's only until a person moves the real mouse: a test's last point
-    /// must not take the player's clicks in the same window.
+    /// The remote control's pointer stands for the window's only until a person moves the real mouse: a test's last
+    /// point must not take the player's clicks in the same window.
     #[test]
     fn the_remote_pointer_gives_way_once_the_real_mouse_moves() {
         let mut app = App::new();

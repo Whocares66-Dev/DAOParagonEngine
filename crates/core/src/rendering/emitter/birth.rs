@@ -1796,9 +1796,9 @@ mod tests {
         assert!((v - n).length() < 1e-6, "{v:?} against {n:?}");
     }
 
-    /// The spawn volume's samplers (slot 2, called from 0x00560010) over a hundred draws: a cylinder's point lies on its
-    /// side, at the radius and within half the length, with the normal (0, 0, 1) without NormalsAsDirection; a box's on
-    /// a face, its normal that face's.
+    /// The spawn volume's samplers (slot 2, called from 0x00560010) over a hundred draws: a cylinder's point lies on
+    /// its side, at the radius and within half the length, with the normal (0, 0, 1) without NormalsAsDirection; a
+    /// box's on a face, its normal that face's.
     #[test]
     fn the_spawn_volumes_shapes() {
         let mut random = Lcg::default();

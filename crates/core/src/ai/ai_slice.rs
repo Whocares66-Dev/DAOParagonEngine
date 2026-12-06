@@ -1183,8 +1183,8 @@ mod tests {
         }
     }
 
-    /// `LevelList::AddUnique` (0x0064B2B0), reached through `SetAILevel` (0x0064B400): an object not in the level's list
-    /// (`VectorIndexOf` 0x0063C4B0 gives -1) is `push_back`ed, after those already there, in their order.
+    /// `LevelList::AddUnique` (0x0064B2B0), reached through `SetAILevel` (0x0064B400): an object not in the level's
+    /// list (`VectorIndexOf` 0x0063C4B0 gives -1) is `push_back`ed, after those already there, in their order.
     #[test]
     fn level_list_add_unique_appends_an_object_not_listed() {
         let mut w = World::default();

@@ -13,8 +13,8 @@ const OWNER: u32 = 7;
 /// What a script or a plot write saw, in the order they came.
 #[derive(Clone, Debug, PartialEq)]
 enum Step {
-    /// A script run: its name, its OBJECT_SELF, the two globals then, the game's seen lines then, and whether each watched
-    /// creature was active then.
+    /// A script run: its name, its OBJECT_SELF, the two globals then, the game's seen lines then, and whether each
+    /// watched creature was active then.
     Ran {
         name: String,
         owner: u32,
@@ -147,7 +147,8 @@ fn taking(reply: FileLine) -> Vec<Option<FileLine>> {
     vec![Some(n(&[1])), Some(FileLine { player: true, ..reply })]
 }
 
-/// `Advance` from line 0 of `lines` by `answer`, the walk fresh: the NPC line it goes on to, and what the walk recorded.
+/// `Advance` from line 0 of `lines` by `answer`, the walk fresh: the NPC line it goes on to, and what the walk
+/// recorded.
 fn walk_on(
     world: &mut World,
     log: &mut Log,
@@ -210,8 +211,8 @@ fn a_spoken_line_is_recorded_by_its_visibility() {
     }
 }
 
-/// When a line is played or a reply taken, the conversation shall immediately record it seen before its action runs, the
-/// record kept where the action cannot be run. [PlayLine 0x007F1EF0: 0x007F215A; Advance 0x007F1910: 0x007F1983,
+/// When a line is played or a reply taken, the conversation shall immediately record it seen before its action runs,
+/// the record kept where the action cannot be run. [PlayLine 0x007F1EF0: 0x007F215A; Advance 0x007F1910: 0x007F1983,
 /// 0x007F1996, 0x007F199B]
 #[test]
 fn a_line_is_recorded_before_its_action_runs() {
@@ -674,8 +675,9 @@ fn a_reply_whose_action_cannot_run_ends_the_conversation() {
     assert!(!s.journal().iter().any(|l| l[1] == 12), "line 2 never shown");
 }
 
-/// When the player takes the continue that has no reply behind it, the conversation shall immediately go on to the current
-/// line's own first available NPC child, recording and acting no reply. [Advance 0x007F1910: 0x007F1947, 0x007F197E]
+/// When the player takes the continue that has no reply behind it, the conversation shall immediately go on to the
+/// current line's own first available NPC child, recording and acting no reply. [Advance 0x007F1910: 0x007F1947,
+/// 0x007F197E]
 #[test]
 fn the_continue_goes_on_to_the_lines_own_npc_child() {
     let mut world = World::default();
@@ -691,8 +693,8 @@ fn the_continue_goes_on_to_the_lines_own_npc_child() {
     assert!(said.used.is_empty());
 }
 
-/// When a bark's walk goes on by itself, the conversation shall immediately take the line's first available reply, record
-/// it and run its action, then go on to that reply's first available NPC child. [Advance 0x007F1910: 0x007F196D,
+/// When a bark's walk goes on by itself, the conversation shall immediately take the line's first available reply,
+/// record it and run its action, then go on to that reply's first available NPC child. [Advance 0x007F1910: 0x007F196D,
 /// 0x007F1974, 0x007F1983; FirstAvailableReply 0x007F11F0]
 #[test]
 fn a_barks_walk_takes_its_first_available_reply_by_itself() {
@@ -753,8 +755,8 @@ fn a_barks_walk_takes_its_first_available_reply_by_itself() {
     }
 }
 
-/// When a line is not shown, the conversation shall pass it over where its Skip is set or it has neither text nor cut, and
-/// an ambient line only where it has no text; a reply is never passed over. [PlayLine 0x007F1EF0: 0x007F207B,
+/// When a line is not shown, the conversation shall pass it over where its Skip is set or it has neither text nor cut,
+/// and an ambient line only where it has no text; a reply is never passed over. [PlayLine 0x007F1EF0: 0x007F207B,
 /// 0x007F20EC..0x007F2107]
 #[test]
 fn a_line_is_passed_over_by_its_skip_text_and_cut() {
@@ -782,8 +784,8 @@ fn a_line_is_passed_over_by_its_skip_text_and_cut() {
     }
 }
 
-/// When a request is taken, the conversation shall run the action of each line passed over ahead of the first shown line
-/// before the dialogue mode is entered, and never journal it. [Start 0x007F2210, PlayLine 0x007F1EF0, OfferReplies
+/// When a request is taken, the conversation shall run the action of each line passed over ahead of the first shown
+/// line before the dialogue mode is entered, and never journal it. [Start 0x007F2210, PlayLine 0x007F1EF0, OfferReplies
 /// 0x007F1A40]
 #[test]
 fn a_line_passed_over_before_the_first_shown_acts_before_the_mode_is_entered() {
@@ -812,7 +814,8 @@ fn a_switch_acts_by_its_value_and_phase() {
     /// Values no switch has: 0 (an entry without one), 5, -1, and past 16 bits with a low half of 1 to 4.
     const NO_SWITCH: [i32; 7] = [0, 5, -1, 0x0001_0001, 0x0001_0002, 0x0001_0003, 0x0001_0004];
 
-    /// (case, the switches over `a` (inactive) and `b` (active), the line's play (else the walk leaving it), a and b after)
+    /// (case, the switches over `a` (inactive) and `b` (active), the line's play (else the walk leaving it), a and b
+    /// after)
     struct Case(&'static str, &'static [(&'static str, i32)], bool, [bool; 2]);
     const CASES: [Case; 9] = [
         Case(
@@ -885,8 +888,8 @@ fn a_switch_acts_by_its_value_and_phase() {
 }
 
 /// When a switch names a tag, the conversation shall immediately switch the creature the tag resolves to, inactive ones
-/// included, and skip a tag that finds none or no creature. [ApplyLineActiveSwitches 0x007F0620: 0x007F06B6, 0x007F06DB,
-/// 0x007F06EE, 0x007F071B]
+/// included, and skip a tag that finds none or no creature. [ApplyLineActiveSwitches 0x007F0620: 0x007F06B6,
+/// 0x007F06DB, 0x007F06EE, 0x007F071B]
 #[test]
 fn a_switch_reaches_the_creature_its_tag_finds() {
     // The nearer of two inactive creatures of the tag.
@@ -953,8 +956,8 @@ fn a_switch_acts_through_the_creatures_set_active() {
     assert_eq!(world.orders(b).unwrap().commands.len(), 1, "its commands left");
 }
 
-/// When a line is played, the conversation shall apply its phase-0 switches before its speaker is found, so a speaker they
-/// wake speaks it. [PlayLine 0x007F1EF0: 0x007F1FC1, 0x007F1FEB; LineSpeaker 0x007F0210]
+/// When a line is played, the conversation shall apply its phase-0 switches before its speaker is found, so a speaker
+/// they wake speaks it. [PlayLine 0x007F1EF0: 0x007F1FC1, 0x007F1FEB; LineSpeaker 0x007F0210]
 #[test]
 fn a_lines_switches_act_before_its_speaker_is_found() {
     let mut first = Some(npc(10, &[]));
@@ -1039,8 +1042,8 @@ fn a_barks_walk_applies_the_leaving_switches_before_and_after_choosing() {
     assert_eq!(actives(&world, &[b]), [false], "and off again after it revived b");
 }
 
-/// When a reply is taken, the conversation shall never apply the reply's own switches, of either phase. [Advance 0x007F1910:
-/// only the current line +0x38 passed to ApplyLineActiveSwitches 0x007F0620]
+/// When a reply is taken, the conversation shall never apply the reply's own switches, of either phase. [Advance
+/// 0x007F1910: only the current line +0x38 passed to ApplyLineActiveSwitches 0x007F0620]
 #[test]
 fn a_replys_own_switches_never_act() {
     /// (case, the reply's switches over `a` (inactive) and `b` (active))

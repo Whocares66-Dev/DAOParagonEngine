@@ -29,8 +29,8 @@ use paragon_core::math::Vec3 as CoreVec3;
 /// A formation spot on free ground (`paragon_core::game::party::follow::Ground`): the engine's cleanup takes the spot
 /// if it is free (IsFree 0x00A46FC0, `WalkGrid::is_free`), else the nearest free ground within 2 m back toward the
 /// leader (NearestFree 0x0073E7F0, `WalkGrid::nearest_free`), and makes no reachability test: its mover then finds a
-/// way, as `WalkGrid::find_route_with` does for this host's (RequestPath's ends). None where nothing is free within 2 m.
-/// On the grid's height.
+/// way, as `WalkGrid::find_route_with` does for this host's (RequestPath's ends). None where nothing is free within 2
+/// m. On the grid's height.
 pub fn free_toward(
     grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
     spot: CoreVec3,

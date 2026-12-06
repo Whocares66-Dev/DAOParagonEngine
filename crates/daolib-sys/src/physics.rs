@@ -847,8 +847,9 @@ mod tests {
         assert_eq!(scene.triangle_count(), 2);
     }
 
-    /// `PhysicsObject::GetGroupsMask` 0x00839080: an object with no actors never asks one (the loop skipped at 0x0083909E)
-    /// and answers the zeroed EAX (0x00839098), 0: bytes that are no `.phy`, with a model or without, make no actor.
+    /// `PhysicsObject::GetGroupsMask` 0x00839080: an object with no actors never asks one (the loop skipped at
+    /// 0x0083909E) and answers the zeroed EAX (0x00839098), 0: bytes that are no `.phy`, with a model or without, make
+    /// no actor.
     #[test]
     fn physics_object_get_groups_mask_of_no_actors_is_zero() {
         assert_eq!(physics_object_get_groups_mask(&[], &[]), 0);

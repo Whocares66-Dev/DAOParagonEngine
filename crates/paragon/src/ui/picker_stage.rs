@@ -1,28 +1,28 @@
 //! The party picker's stage (#243, #152): the 3D scene behind partypicker.gfx, where the game shows one figure for each
-//! entry of the picker's pool and picks a follower by a ray through the stage's camera. DAOLib 403427d, dev/PARTY.md "The
-//! 3D stage" (lib-agent-2's reading of the GOG exe):
+//! entry of the picker's pool and picks a follower by a ray through the stage's camera. DAOLib 403427d, dev/PARTY.md
+//! "The 3D stage" (lib-agent-2's reading of the GOG exe):
 //!
-//! - The engine switches the renderer's active scene to the module's SharedCharacterStage (`char_stage`, 0x00707040) and
-//!   makes one fresh creature for each entry (0x007662A0), copying the follower's appearance and equipment, in that scene
-//!   only. Each stands on the stage mark tagged `char_` + its tag (0x0076AE90: otherwise the next mark of its Stature's
-//!   list, `char_short`, `char_med`, `char_tall`; otherwise the origin). Nothing is scaled.
-//! - The camera (0x007672C0): field of view 30 degrees, at `P + d F + (-0.5) (F.y, -F.x, 0) + (0, 0, 2.5)` from the hero's
-//!   clone (position P, facing F), d 7.75 (7.0 from an aspect of 1.6), looking at `P + (0, 0, 0.75)`. PanCameraLeft and
-//!   PanCameraRight (0x00765990, 0x007659E0) slide it 1 m along its right over 1 s.
+//! - The engine switches the renderer's active scene to the module's SharedCharacterStage (`char_stage`, 0x00707040)
+//!   and makes one fresh creature for each entry (0x007662A0), copying the follower's appearance and equipment, in that
+//!   scene only. Each stands on the stage mark tagged `char_` + its tag (0x0076AE90: otherwise the next mark of its
+//!   Stature's list, `char_short`, `char_med`, `char_tall`; otherwise the origin). Nothing is scaled.
+//! - The camera (0x007672C0): field of view 30 degrees, at `P + d F + (-0.5) (F.y, -F.x, 0) + (0, 0, 2.5)` from the
+//!   hero's clone (position P, facing F), d 7.75 (7.0 from an aspect of 1.6), looking at `P + (0, 0, 0.75)`.
+//!   PanCameraLeft and PanCameraRight (0x00765990, 0x007659E0) slide it 1 m along its right over 1 s.
 //! - The pick (0x007675B0): the mouse through that camera, matched to the clones.
 //! - Leave (0x0076BEC0) destroys the clones and restores the camera.
 //!
 //! What is done here, as the first working pass: the camp stays the one area the app has (the area's resources are
-//! global), so the stage is a place 3 km from it in the same world, under the level's root, seen by the one camera while the
-//! picker is up (the sky follows the camera). The clones are `CreateStageClone`'s (0x007662A0, core's `create_stage_clone`):
-//! each a figure of its own drawn from the follower's looks with its helmet off (as the portraits' studio draws its sitter,
-//! portrait.rs), its look-at on the stage's camera (`look`), wearing the follower's paperdoll effects; not yet the engine's
-//! blend trees; the
-//! poses (673 to 676) and the sounds are made; the crust effects are `crust` below; the unavailable tint is `lighting`'s. The stage's own set is
-//! drawn: char_stage's layout (oth999d: floor, three arches, the platform glow), its lamps and lightmaps, by
-//! level::spawn_stage_set, and its three figure lights light the clones (DAOLib dev/CHARGEN.md, "The stage the camera
-//! looks at"). The stage is the current area while the picker is up (0x00707040, `activate`): the frame
-//! takes its layout's effects and its grade, and the set and the clones its atmosphere's fog, the area's again at the close.
+//! global), so the stage is a place 3 km from it in the same world, under the level's root, seen by the one camera
+//! while the picker is up (the sky follows the camera). The clones are `CreateStageClone`'s (0x007662A0, core's
+//! `create_stage_clone`): each a figure of its own drawn from the follower's looks with its helmet off (as the
+//! portraits' studio draws its sitter, portrait.rs), its look-at on the stage's camera (`look`), wearing the follower's
+//! paperdoll effects; not yet the engine's blend trees; the poses (673 to 676) and the sounds are made; the crust
+//! effects are `crust` below; the unavailable tint is `lighting`'s. The stage's own set is drawn: char_stage's layout
+//! (oth999d: floor, three arches, the platform glow), its lamps and lightmaps, by level::spawn_stage_set, and its three
+//! figure lights light the clones (DAOLib dev/CHARGEN.md, "The stage the camera looks at"). The stage is the current
+//! area while the picker is up (0x00707040, `activate`): the frame takes its layout's effects and its grade, and the
+//! set and the clones its atmosphere's fog, the area's again at the close.
 //!
 //! The pan: `HandleMessage_PanCameraLeftMessage` (0x00765990) and `PanCameraRightMessage` (0x007659E0) are core's
 //! (`panels::party`), kept by the movie's message and made on the game's one rig by `camera`, which places the rig on
@@ -117,7 +117,8 @@ impl Plugin for PickerStagePlugin {
             .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write))
             // The entries' update is the mode's (`GameModePartyPicker::Update` 0x0076C720), before the interface's.
             .add_systems(Update, look.in_set(crate::frame::ModeUpdateSet))
-            // The parts' pose after the clips are written and before the bones' places are made, as the creatures' look-at is.
+            // The parts' pose after the clips are written and before the bones' places are made, as the creatures'
+            // look-at is.
             .add_systems(
                 PostUpdate,
                 pose_looks
@@ -128,9 +129,9 @@ impl Plugin for PickerStagePlugin {
     }
 }
 
-/// What a clone's poses read of its entry: the blend tree and effect row `BuildEntries` (0x0076C170, core's `build_entries`)
-/// gave it, and the animations and sounds [`entry_row`] (`ReadEntryRows` 0x00767830, the module's table) reads, 0 until it
-/// has.
+/// What a clone's poses read of its entry: the blend tree and effect row `BuildEntries` (0x0076C170, core's
+/// `build_entries`) gave it, and the animations and sounds [`entry_row`] (`ReadEntryRows` 0x00767830, the module's
+/// table) reads, 0 until it has.
 #[derive(Clone, Debug, Default)]
 struct Row {
     /// BlendTree: the `pp_<name>.anb` holding animations 673 to 676 (none for the player's row).
@@ -188,9 +189,9 @@ fn entry_row(
     })
 }
 
-/// The stage's entries as `BuildEntries` (0x0076C170, core's `build_entries`) makes them, from the module's picker table
-/// ([`picker_table`]; none where there is no such table): a cell's int ([`int_cell`]) or string (slot +0x40), a cell of
-/// neither kind a read that writes nothing.
+/// The stage's entries as `BuildEntries` (0x0076C170, core's `build_entries`) makes them, from the module's picker
+/// table ([`picker_table`]; none where there is no such table): a cell's int ([`int_cell`]) or string (slot +0x40), a
+/// cell of neither kind a read that writes nothing.
 pub(crate) fn build_entries(
     install: &daolib_sys::Index,
     world: &paragon_core::world::World,
@@ -230,8 +231,8 @@ struct CloneFrame {
     made: Option<(Vec<u32>, Vec<CloneLook>)>,
 }
 
-/// The clones' looks, read over the rules where the picker opened and they are not yet made: the entries the opening built,
-/// sorted onto the stage's marks, and each source's looks. [`clones`] makes them.
+/// The clones' looks, read over the rules where the picker opened and they are not yet made: the entries the opening
+/// built, sorted onto the stage's marks, and each source's looks. [`clones`] makes them.
 fn clone_looks(
     tree: Res<SharedTree>,
     world: &World,
@@ -250,12 +251,13 @@ fn clone_looks(
         return CloneFrame { up, made: None };
     }
     let world = rules::rules(world);
-    // The entries the opening built (`BuildEntries` 0x0076C170, core's `build_entries`): one for each creature of the pool but
-    // a summoned one, the leader's marked the hero's (+0x10); the camera (0x007672C0) is placed from that entry's clone.
+    // The entries the opening built (`BuildEntries` 0x0076C170, core's `build_entries`): one for each creature of the
+    // pool but a summoned one, the leader's marked the hero's (+0x10); the camera (0x007672C0) is placed from that
+    // entry's clone.
     let built = tree.lock().picker.as_ref().expect("the picker is up").entries.clone();
     let heroes: Vec<u32> = built.iter().filter(|e| e.hero).map(|e| e.creature).collect();
-    // Each entry's key, tag and stature, and the stage's marks (its waypoints: tag, place, the loaded quaternion's y axis), for
-    // core's `sort_and_place_entries` (0x0076AE90) over the lists `StageMarks::gather` (0x0076CC90) files.
+    // Each entry's key, tag and stature, and the stage's marks (its waypoints: tag, place, the loaded quaternion's y
+    // axis), for core's `sort_and_place_entries` (0x0076AE90) over the lists `StageMarks::gather` (0x0076CC90) files.
     let mut entries: Vec<StageEntry> = built
         .iter()
         .map(|entry| StageEntry {
@@ -281,12 +283,12 @@ fn clone_looks(
         let Some(object) = world.get(id) else { continue };
         let tag = object.tag.to_ascii_lowercase();
         // The entry's clone takes the mark's place and its orientation vector as it is (`SetPosition` and
-        // `CCObject::SetOrientation` at 0x0076B3A0); the model turns by its yaw alone (0x00A5CBE0) and the camera (0x007672C0)
-        // reads the hero's vector.
+        // `CCObject::SetOrientation` at 0x0076B3A0); the model turns by its yaw alone (0x00A5CBE0) and the camera
+        // (0x007672C0) reads the hero's vector.
         let (at, forward) = (at.glam(), forward.glam());
         let yaw = f32::atan2(-forward.x, forward.y);
-        // The source's looks (the hero's own head for the hero: the load runs with the source's player byte, 0x007663DA)
-        // and its visual effects where it has a model (0x007664B7).
+        // The source's looks (the hero's own head for the hero: the load runs with the source's player byte,
+        // 0x007663DA) and its visual effects where it has a model (0x007664B7).
         let (file, mut look) = crate::ui::portrait::sitter_look(&install.0, world, id, None);
         let held: Option<Vec<i64>> = objects.entity(id).is_some_and(|e| sources.contains(e)).then(|| {
             paragon_core::game::effects::held_pictures(world, id)
@@ -327,10 +329,11 @@ fn clone_looks(
 }
 
 /// The clones made when the picker opens (one for each entry `BuildEntries` 0x0076C170 made: the pool's creatures but a
-/// summoned one, with a row of the table or not) and destroyed when it closes (Leave, 0x0076BEC0). Each is `GameModePartyPicker::CreateStageClone`'s (0x007662A0, core's
-/// `create_stage_clone`): a figure of its own drawn from the source's looks without its helmet (a posed
-/// [`crate::world::level::Sitter`]: its level 0 alone, its look-at enabled), wearing the source's paperdoll effects where
-/// the source is drawn ([`clone_looks`] reads them over the rules).
+/// summoned one, with a row of the table or not) and destroyed when it closes (Leave, 0x0076BEC0). Each is
+/// `GameModePartyPicker::CreateStageClone`'s (0x007662A0, core's `create_stage_clone`): a figure of its own drawn from
+/// the source's looks without its helmet (a posed [`crate::world::level::Sitter`]: its level 0 alone, its look-at
+/// enabled), wearing the source's paperdoll effects where the source is drawn ([`clone_looks`] reads them over the
+/// rules).
 fn clones(
     In(frame): In<CloneFrame>,
     install: Res<Install>,
@@ -356,8 +359,8 @@ fn clones(
     let Ok(root) = root.single() else {
         return;
     };
-    // The stage's own set, the area's level (char_stage's Layout, oth999d): its rooms, models and lamps, drawn once under
-    // the root and kept (the engine never unloads the stage).
+    // The stage's own set, the area's level (char_stage's Layout, oth999d): its rooms, models and lamps, drawn once
+    // under the root and kept (the engine never unloads the stage).
     if stage.set_for != Some(root) {
         stage.set_for = Some(root);
         let area = crate::world::area::Area::read(&install.0, "char_stage").ok();
@@ -441,7 +444,8 @@ fn reveal(
             {
                 handle.0 = characters.add(material);
             }
-            // A weapon's static materials too: the entry's tint (`SetTint` 0x00765470) is the clone's, not the source's.
+            // A weapon's static materials too: the entry's tint (`SetTint` 0x00765470) is the clone's, not the
+            // source's.
             if let Ok(mut handle) = static_materials.get_mut(part)
                 && let Some(material) = statics.get(&handle.0).cloned()
             {
@@ -460,8 +464,8 @@ fn transition_to(install: &daolib_sys::Index, animation: i32) -> i32 {
     }
 }
 
-/// How an animation is faded in: the play call's blend argument (DAOLib dev/ANIMATION.md, "Blend"): -1.0 at once, -2.0 over
-/// a fifth of the clip's length, a positive number a rate (weight a second).
+/// How an animation is faded in: the play call's blend argument (DAOLib dev/ANIMATION.md, "Blend"): -1.0 at once, -2.0
+/// over a fifth of the clip's length, a positive number a rate (weight a second).
 #[derive(Clone, Copy)]
 enum Blend {
     Instant,
@@ -486,12 +490,12 @@ struct Layer {
 /// A clip of a clone: its node, length and whether it loops.
 type Clip = (bevy::animation::graph::AnimationNodeIndex, f32, bool);
 
-/// A clone's poses (the engine's, FUN_00766AB0, FUN_00766040 and FUN_007661B0): its entry's state, the clips it can play by
-/// anim_base row (the pause 1 and the party poses 673 to 676 of its `pp_<name>.anb`), and the mix now.
+/// A clone's poses (the engine's, FUN_00766AB0, FUN_00766040 and FUN_007661B0): its entry's state, the clips it can
+/// play by anim_base row (the pause 1 and the party poses 673 to 676 of its `pp_<name>.anb`), and the mix now.
 ///
-/// The clones' animation runs on the real clock, here by hand (the engine updates the clones every frame whatever the world
-/// does, 0x00765880; the app's virtual clock is held while the picker is up, gui_party.rs `hold`, and Bevy's own advance
-/// and transitions run on it).
+/// The clones' animation runs on the real clock, here by hand (the engine updates the clones every frame whatever the
+/// world does, 0x00765880; the app's virtual clock is held while the picker is up, gui_party.rs `hold`, and Bevy's own
+/// advance and transitions run on it).
 #[derive(Component)]
 struct PickerPose {
     id: u32,
@@ -502,8 +506,8 @@ struct PickerPose {
     layers: Vec<Layer>,
     /// The TransitionTo a one-shot goes on to, and the seconds until its clip is done.
     then: Option<(i32, f32)>,
-    /// By clip node: the seconds of its animation event 8 whose string is not 0 (`CCCreature::OnAnimationEvent` 0x006C0BF0 files
-    /// the string's integer at the creature's +0xCF4).
+    /// By clip node: the seconds of its animation event 8 whose string is not 0 (`CCCreature::OnAnimationEvent`
+    /// 0x006C0BF0 files the string's integer at the creature's +0xCF4).
     crust_events: std::collections::HashMap<bevy::animation::graph::AnimationNodeIndex, Vec<f32>>,
     /// +0xCF4 is set: an event 8 has played since the entry's update last took it (0x007658D4).
     crust_flag: bool,
@@ -608,8 +612,8 @@ struct CloneState {
     state: i32,
 }
 
-/// What [`clone_states`] read for [`animate`]: the entries the opening built, the module's picker table, and each clone not
-/// yet posed whose object is there, by its figure.
+/// What [`clone_states`] read for [`animate`]: the entries the opening built, the module's picker table, and each clone
+/// not yet posed whose object is there, by its figure.
 struct CloneStates {
     entries: Vec<paragon_core::gui::panels::party::PickerStageEntry>,
     table: String,
@@ -650,9 +654,9 @@ fn clone_states(
     })
 }
 
-/// The clones' clips and the opening poses (`SetOpeningPoses` 0x00766AB0, core's `set_opening_poses`): the clips of the row's
-/// `pp_<name>.anb` and the creature's own pause, the row core picks played at once (blend -1.0). The rules are read by
-/// [`clone_states`].
+/// The clones' clips and the opening poses (`SetOpeningPoses` 0x00766AB0, core's `set_opening_poses`): the clips of the
+/// row's `pp_<name>.anb` and the creature's own pause, the row core picks played at once (blend -1.0). The rules are
+/// read by [`clone_states`].
 fn animate(
     In(read): In<Option<CloneStates>>,
     install: Res<Install>,
@@ -683,8 +687,8 @@ fn animate(
                 vfx: e.vfx,
                 ..Row::default()
             });
-        // The poses' animations and sounds: `ReadEntryRows` (0x00767830), the creature's tag as it is (none where the id is
-        // no creature, `GetCreatureById` at 0x00767989) in the module's table.
+        // The poses' animations and sounds: `ReadEntryRows` (0x00767830), the creature's tag as it is (none where the
+        // id is no creature, `GetCreatureById` at 0x00767989) in the module's table.
         let tag = object.creature_tag.as_deref();
         if let Some(read) = entry_row(&install.0, &table, tag) {
             row.add_animation = read.add_animation;
@@ -774,13 +778,14 @@ fn animate(
     }
 }
 
-/// A line of the entry's soundset on the clone, at most once in 0.1 s (0x00C0D718): the Select (FUN_00766040) and Deselect
-/// (FUN_007661B0) functions play the row's AddSound and RemoveSound through ForScript_PlaySoundSet (0x006B5740) with
-/// probability 1.0, which the world's sound requests carry to the host. No sound for a refusal (FUN_00768AE0 plays none).
+/// A line of the entry's soundset on the clone, at most once in 0.1 s (0x00C0D718): the Select (FUN_00766040) and
+/// Deselect (FUN_007661B0) functions play the row's AddSound and RemoveSound through ForScript_PlaySoundSet
+/// (0x006B5740) with probability 1.0, which the world's sound requests carry to the host. No sound for a refusal
+/// (FUN_00768AE0 plays none).
 const SOUND_GAP: f64 = 0.1;
 
-/// The posed clones' states on the stage (core's `picker_state`), read over the rules for [`poses`]: none while the picker
-/// is closing or not up.
+/// The posed clones' states on the stage (core's `picker_state`), read over the rules for [`poses`]: none while the
+/// picker is closing or not up.
 fn pose_states(
     world: &World,
     tree: Res<SharedTree>,
@@ -788,8 +793,8 @@ fn pose_states(
 ) -> Option<std::collections::HashMap<Entity, i32>> {
     let (chosen, locked) = {
         let t = tree.lock();
-        // A closing picker's update only waits (`GameModePartyPicker::Update` 0x0076C720, core's `runs`): the stage's area is
-        // not updated (`CCArea::Update` at 0x0076CC60), so the clones stand in the pose they had.
+        // A closing picker's update only waits (`GameModePartyPicker::Update` 0x0076C720, core's `runs`): the stage's
+        // area is not updated (`CCArea::Update` at 0x0076CC60), so the clones stand in the pose they had.
         if !t.picker_phase.runs() {
             return None;
         }
@@ -809,8 +814,8 @@ fn pose_states(
 }
 
 /// The poses and their changes: an entry that becomes chosen plays its AddAnimation (673) at blend -2.0 and goes on to
-/// its TransitionTo (674) as the clip is done (the Done handler, blend 3.0), with AddSound (SS_YES); one that is let go the
-/// RemoveAnimation (675, then 676) and RemoveSound (SS_CUSS). The states are [`pose_states`]'s.
+/// its TransitionTo (674) as the clip is done (the Done handler, blend 3.0), with AddSound (SS_YES); one that is let go
+/// the RemoveAnimation (675, then 676) and RemoveSound (SS_CUSS). The states are [`pose_states`]'s.
 fn poses(
     In(states): In<Option<std::collections::HashMap<Entity, i32>>>,
     time: Res<Time<Real>>,
@@ -869,9 +874,9 @@ fn poses(
     }
 }
 
-/// The animation event that sets a creature's +0xCF4 (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 8: the event's string
-/// to an integer by `ForScript_StringToInt`). The entry's update (`PartyPickerEntry::Update` 0x007658D4) takes a non-zero one
-/// and ends its effect.
+/// The animation event that sets a creature's +0xCF4 (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 8: the event's
+/// string to an integer by `ForScript_StringToInt`). The entry's update (`PartyPickerEntry::Update` 0x007658D4) takes a
+/// non-zero one and ends its effect.
 const CRUST_EVENT: u32 = 8;
 
 /// The seconds of a clip's events that set the flag: id 8 with a string whose integer is not 0 (`<stem>.evt`).
@@ -889,10 +894,11 @@ fn crust_event_times(install: &daolib_sys::Index, file: &str) -> Vec<f32> {
         .collect()
 }
 
-/// The crust effects of the clones (`PartyPickerEntry::PlaceEffect` and `EndEffect`): Morrigan's and Wynne's rows (VFX 3042 and
+/// The crust effects of the clones (`PartyPickerEntry::PlaceEffect` and `EndEffect`): Morrigan's and Wynne's rows (VFX
+/// 3042 and
 /// 3043) place their crust effect on the clone while it is picked or locked, held unstarted until the pose's event 8
-/// starts it at its cast; a clone let go has it removed by the next event 8. Its hooks are the clone's own (a crust row draws on an owner
-/// with hooks only, as `start_effects` has it).
+/// starts it at its cast; a clone let go has it removed by the next event 8. Its hooks are the clone's own (a crust row
+/// draws on an owner with hooks only, as `start_effects` has it).
 fn crust(
     mut commands: Commands,
     tree: Res<SharedTree>,
@@ -909,7 +915,8 @@ fn crust(
     mut effects: Query<&mut crate::render::vfx::playing::VisualEffect>,
 ) {
     use crate::render::vfx::playing::{advance_phase, end, spawn_visual, start_held_effect};
-    // The entries are updated only while the picker is open (the loop at 0x0076CB70 is the update's run, core's `runs`).
+    // The entries are updated only while the picker is open (the loop at 0x0076CB70 is the update's run, core's
+    // `runs`).
     if !tree.lock().picker_phase.runs() {
         return;
     }
@@ -968,8 +975,8 @@ fn crust(
                 }
             }
         }
-        // `EndEffect(immediate)` (0x00765400, `SetOpeningPoses`' PUSH 1 at 0x00766BA8): after the start, `AdvancePhase` once
-        // more (0x0076545C), past the phase the start gave.
+        // `EndEffect(immediate)` (0x00765400, `SetOpeningPoses`' PUSH 1 at 0x00766BA8): after the start, `AdvancePhase`
+        // once more (0x0076545C), past the phase the start gave.
         let immediate = opening && picked;
         if let Some(mut effect) = placed {
             if step.start {
@@ -999,9 +1006,10 @@ fn crust(
 /// The stage's lights on the figures' character materials: the three figure lights of the stage level's `_lc` layout
 /// (oth999d_0_lc, affect domain 1: char_001 to char_003) and its layout's ambient, as the engine's light list gives a
 /// figure in that area. The rest (no sun in a room level; the probe near black) is as `gui_portrait::light` leaves it.
-/// And the entry's tint (core's `refresh_tint`, `PartyPickerEntry::RefreshTint` 0x00765830, and its twin 0x00765950, to `SetTint` 0x00765470: the model's `SetTintColor` 0x00A5D730 and
-/// `SetColorAlpha` 0x00A5D780, `Object::SetTintColor` 0x00546920 and `SetTintAlpha` 0x00546970, `ApplyTintColor` 0x005452C0, each
-/// mesh node's `ObjectNodeMesh::SetTintColor` 0x0055A970): the material's mml_vTintColor, which the character shaders divide the
+/// And the entry's tint (core's `refresh_tint`, `PartyPickerEntry::RefreshTint` 0x00765830, and its twin 0x00765950, to
+/// `SetTint` 0x00765470: the model's `SetTintColor` 0x00A5D730 and `SetColorAlpha` 0x00A5D780, `Object::SetTintColor`
+/// 0x00546920 and `SetTintAlpha` 0x00546970, `ApplyTintColor` 0x005452C0, each mesh node's
+/// `ObjectNodeMesh::SetTintColor` 0x0055A970): the material's mml_vTintColor, which the character shaders divide the
 /// colour by (rgb) and fade (alpha). The tint reaches the wielded models too (core's `set_tint`): a weapon's static
 /// materials take it as the body's character materials do.
 fn lighting(
@@ -1039,8 +1047,9 @@ fn lighting(
                 crate::ui::portrait::light(&mut material.params, &lights);
                 material.params.ambient = set.ambient.extend(material.params.ambient.w);
                 material.params.tint = tinted(material.params.tint, state);
-                // The stage scene's fog, not the area's the figure was copied from: the constants a character's material
-                // is made with (level.rs), the colour and the intensity squared, one less the cap, the flag; none, the flag off.
+                // The stage scene's fog, not the area's the figure was copied from: the constants a character's
+                // material is made with (level.rs), the colour and the intensity squared, one less the cap, the flag;
+                // none, the flag off.
                 if let Some((colour, intensity, cap)) = set.fog {
                     material.params.fog_colour = colour.extend(intensity * intensity);
                     material.params.fog.x = 1.0 - cap;
@@ -1066,14 +1075,14 @@ fn lighting(
 }
 
 /// The clones' look-at, toward the stage's camera: `GameModePartyPicker::CreateStageClone` (0x007662A0) enables each
-/// clone's and puts the mode's look target in its slot 2 (core's `stage_clone_look_slots`), the object the mode's update
-/// keeps at its rig's place (0x0076CC08), and each entry's update runs it (`PartyPickerEntry::Update` 0x00765880,
-/// `UpdateLookAt`) on the mode's clock, the real one. The clone's eyes are its model's hooks as last drawn.
+/// clone's and puts the mode's look target in its slot 2 (core's `stage_clone_look_slots`), the object the mode's
+/// update keeps at its rig's place (0x0076CC08), and each entry's update runs it (`PartyPickerEntry::Update`
+/// 0x00765880, `UpdateLookAt`) on the mode's clock, the real one. The clone's eyes are its model's hooks as last drawn.
 ///
-/// In the mode's update (`GameModePartyPicker::Update` 0x0076C720, the frame's `ModeUpdateSet`): after the world pass and
-/// before the interface's update (`UpdateGUI`), so its draws of the world's streams (the look-at's own 0x00C35780 and the
-/// shared 0x00C31994, `LookAt::Update` 0x006CAD80) come where the exe's do. Its parts' pose is drawn on the bones after the
-/// animation ([`pose_looks`]).
+/// In the mode's update (`GameModePartyPicker::Update` 0x0076C720, the frame's `ModeUpdateSet`): after the world pass
+/// and before the interface's update (`UpdateGUI`), so its draws of the world's streams (the look-at's own 0x00C35780
+/// and the shared 0x00C31994, `LookAt::Update` 0x006CAD80) come where the exe's do. Its parts' pose is drawn on the
+/// bones after the animation ([`pose_looks`]).
 fn look(
     time: Res<Time<Real>>,
     stage: Res<PickerStage>,
@@ -1128,7 +1137,8 @@ fn look(
     }
 }
 
-/// The clones' look-at parts drawn on their bones over the pose the animation wrote, in the frames [`look`] updated them.
+/// The clones' look-at parts drawn on their bones over the pose the animation wrote, in the frames [`look`] updated
+/// them.
 fn pose_looks(
     clones: Query<(), With<PickerClone>>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>,
@@ -1207,11 +1217,12 @@ mod tests {
             .unwrap_or(false)
     }
 
-    /// While the party picker's stage is up, the clones' look-at (`PartyPickerEntry::Update` 0x00765880, `UpdateLookAt`)
-    /// shall draw the world's random numbers in the mode's update (`GameModePartyPicker::Update` 0x0076C720): in `Update`,
-    /// in the frame's `ModeUpdateSet`, after the world pass and before the interface's update (`UpdateGUI`), and in no
-    /// other schedule of the frame; its parts' pose shall be drawn on the bones in `PostUpdate`, after the animation, and
-    /// draw nothing. A move of the draw changes which number every later draw of the frame takes.
+    /// While the party picker's stage is up, the clones' look-at (`PartyPickerEntry::Update` 0x00765880,
+    /// `UpdateLookAt`) shall draw the world's random numbers in the mode's update (`GameModePartyPicker::Update`
+    /// 0x0076C720): in `Update`, in the frame's `ModeUpdateSet`, after the world pass and before the interface's update
+    /// (`UpdateGUI`), and in no other schedule of the frame; its parts' pose shall be drawn on the bones in
+    /// `PostUpdate`, after the animation, and draw nothing. A move of the draw changes which number every later draw of
+    /// the frame takes.
     #[test]
     fn a_figures_look_draws_in_the_modes_update_before_the_interfaces() {
         let mut app = App::new();

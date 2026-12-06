@@ -29,8 +29,8 @@ fn training_world() -> World {
     world
 }
 
-/// `ForScript_SetTrainingMode` drops a session to 0 with `ShowTutorials` off (0x00692ED6) or above 32 (`JG` at 0x00692EDD):
-/// nothing is begun and the game is not paused.
+/// `ForScript_SetTrainingMode` drops a session to 0 with `ShowTutorials` off (0x00692ED6) or above 32 (`JG` at
+/// 0x00692EDD): nothing is begun and the game is not paused.
 #[test]
 fn set_training_mode_0x00692e90_drops_a_session_with_tutorials_off_or_above_32() {
     let mut world = training_world();
@@ -45,8 +45,8 @@ fn set_training_mode_0x00692e90_drops_a_session_with_tutorials_off_or_above_32()
     assert_eq!(world.interface().training_mode, 32, "32 is the last session taken");
 }
 
-/// A session whose bit (1 << (session - 1)) is set in `CompletedTraining` is dropped (0x00692EDF-0x00692EF8); another's bit
-/// does not drop it.
+/// A session whose bit (1 << (session - 1)) is set in `CompletedTraining` is dropped (0x00692EDF-0x00692EF8); another's
+/// bit does not drop it.
 #[test]
 fn set_training_mode_0x00692e90_drops_a_completed_session() {
     let mut world = training_world();
@@ -58,8 +58,8 @@ fn set_training_mode_0x00692e90_drops_a_completed_session() {
     assert_eq!(world.interface().training_mode, 2);
 }
 
-/// The session under way asked again changes nothing (`JZ` at 0x00692F00): no completed bit, the highlights and the step
-/// waited for kept, the pause as it is.
+/// The session under way asked again changes nothing (`JZ` at 0x00692F00): no completed bit, the highlights and the
+/// step waited for kept, the pause as it is.
 #[test]
 fn set_training_mode_0x00692e90_the_same_session_changes_nothing() {
     let mut world = training_world();
@@ -83,7 +83,8 @@ fn set_training_mode_0x00692e90_the_same_session_changes_nothing() {
     assert_eq!(idle.interface().gui_highlights[1], Some(4));
 }
 
-/// Any change resets the step and the event waited for (0x00692F18-0x00692F28), a change to another session as the ending.
+/// Any change resets the step and the event waited for (0x00692F18-0x00692F28), a change to another session as the
+/// ending.
 #[test]
 fn set_training_mode_0x00692e90_a_change_resets_the_step_waited_for() {
     let mut world = training_world();
@@ -101,8 +102,8 @@ fn set_training_mode_0x00692e90_a_change_resets_the_step_waited_for() {
     assert_eq!(world.interface().tutorials.waiting, None);
 }
 
-/// A change from a session under way OR-s its bit into `CompletedTraining` (0x00692F30-0x00692F57), whether the change is
-/// to another session or the ending; a change from none marks nothing.
+/// A change from a session under way OR-s its bit into `CompletedTraining` (0x00692F30-0x00692F57), whether the change
+/// is to another session or the ending; a change from none marks nothing.
 #[test]
 fn set_training_mode_0x00692e90_a_change_marks_the_old_session_completed() {
     let mut world = training_world();
@@ -124,8 +125,8 @@ fn set_training_mode_0x00692e90_a_change_marks_the_old_session_completed() {
     );
 }
 
-/// A session begun in explore or combat pauses the game (`SetPaused(1, 0)`, 0x00692F9B); in any other mode the pause is as
-/// it was.
+/// A session begun in explore or combat pauses the game (`SetPaused(1, 0)`, 0x00692F9B); in any other mode the pause is
+/// as it was.
 #[test]
 fn set_training_mode_0x00692e90_a_session_begun_pauses_in_explore_or_combat() {
     for mode in [GameMode::Explore, GameMode::Combat] {
@@ -172,8 +173,9 @@ impl crate::scripting::events::Scripts for TutorialScript {
     }
 }
 
-/// A session begun is kept (+0x88, 0x00692FD0) and EVENT_TYPE_TRAINING_BEGIN (0x423) with the session as int 0 is delivered at
-/// once to the controlled creature's genev_tutorial (0x00693015-0x0069304D); with no creature controlled none is.
+/// A session begun is kept (+0x88, 0x00692FD0) and EVENT_TYPE_TRAINING_BEGIN (0x423) with the session as int 0 is
+/// delivered at once to the controlled creature's genev_tutorial (0x00693015-0x0069304D); with no creature controlled
+/// none is.
 #[test]
 fn set_training_mode_0x00692e90_a_session_begun_tells_the_controlled_creature() {
     let mut world = training_world();
@@ -188,8 +190,8 @@ fn set_training_mode_0x00692e90_a_session_begun_tells_the_controlled_creature() 
     assert!(log.is_empty(), "no event: {log:?}");
 }
 
-/// The ending clears the session and every GUI highlight (0x00693064, 0x0069307B); a change to another session leaves the
-/// highlights as they are.
+/// The ending clears the session and every GUI highlight (0x00693064, 0x0069307B); a change to another session leaves
+/// the highlights as they are.
 #[test]
 fn set_training_mode_0x00692e90_the_ending_clears_the_highlights() {
     let mut world = training_world();
@@ -202,8 +204,8 @@ fn set_training_mode_0x00692e90_the_ending_clears_the_highlights() {
     assert!(world.interface().gui_highlights.iter().all(Option::is_none));
 }
 
-/// The ending in explore or combat unpauses (`SetPaused(0, 0)` at 0x00693140), the session cleared first (0x00693064) so the
-/// training's refusal of an unpause (`World::set_paused`) does not keep its own pause.
+/// The ending in explore or combat unpauses (`SetPaused(0, 0)` at 0x00693140), the session cleared first (0x00693064)
+/// so the training's refusal of an unpause (`World::set_paused`) does not keep its own pause.
 #[test]
 fn set_training_mode_0x00692e90_the_ending_unpauses_in_explore_or_combat() {
     for mode in [GameMode::Explore, GameMode::Combat] {
@@ -217,8 +219,8 @@ fn set_training_mode_0x00692e90_the_ending_unpauses_in_explore_or_combat() {
     }
 }
 
-/// The ending in the full-screen GUI mode (3) forgets the pause the mode kept (+0x94, 0x006930E6) and touches neither the
-/// pause itself nor character creation's kept pause; in explore the GUI mode's stays.
+/// The ending in the full-screen GUI mode (3) forgets the pause the mode kept (+0x94, 0x006930E6) and touches neither
+/// the pause itself nor character creation's kept pause; in explore the GUI mode's stays.
 #[test]
 fn set_training_mode_0x00692e90_the_ending_forgets_the_gui_kept_pause() {
     let mut world = training_world();
@@ -239,8 +241,8 @@ fn set_training_mode_0x00692e90_the_ending_forgets_the_gui_kept_pause() {
     assert!(world.interface().gui_was_paused);
 }
 
-/// The ending in character creation (0xB) forgets the pause that mode kept (+0x85, 0x00693109) and touches neither the pause
-/// itself nor the GUI mode's kept pause.
+/// The ending in character creation (0xB) forgets the pause that mode kept (+0x85, 0x00693109) and touches neither the
+/// pause itself nor the GUI mode's kept pause.
 #[test]
 fn set_training_mode_0x00692e90_the_ending_forgets_the_chargen_kept_pause() {
     let mut world = training_world();
@@ -255,8 +257,8 @@ fn set_training_mode_0x00692e90_the_ending_forgets_the_chargen_kept_pause() {
     assert_eq!(world.paused(), before);
 }
 
-/// The ending in the party picker's mode (0xC) clears the pause the picker's scene kept as it was shown (`GUIPartyPicker`
-/// +0xC0, 0x0069312F); in another mode it stays.
+/// The ending in the party picker's mode (0xC) clears the pause the picker's scene kept as it was shown
+/// (`GUIPartyPicker` +0xC0, 0x0069312F); in another mode it stays.
 #[test]
 fn set_training_mode_0x00692e90_the_ending_forgets_the_picker_kept_pause() {
     let ended_in = |mode: GameMode| {
@@ -281,7 +283,8 @@ fn set_training_mode_0x00692e90_the_ending_forgets_the_picker_kept_pause() {
     }
 }
 
-/// Saving is off while a session runs and on again once it ends (`PublishSavingEnabled` at 0x00693151 after each change).
+/// Saving is off while a session runs and on again once it ends (`PublishSavingEnabled` at 0x00693151 after each
+/// change).
 #[test]
 fn set_training_mode_0x00692e90_saving_is_off_while_a_session_runs() {
     let mut world = training_world();
@@ -293,8 +296,8 @@ fn set_training_mode_0x00692e90_saving_is_off_while_a_session_runs() {
     assert!(crate::save::ask::saving_enabled(&world));
 }
 
-/// SETTRAININGMODE (0x006636F0): a top cell that is no int fails the command (-639, `JNZ` at 0x0066370A), and no session
-/// is set.
+/// SETTRAININGMODE (0x006636F0): a top cell that is no int fails the command (-639, `JNZ` at 0x0066370A), and no
+/// session is set.
 #[test]
 fn set_training_mode_0x006636f0_fails_on_a_cell_that_is_no_int() {
     let mut world = World::default();
@@ -318,8 +321,8 @@ fn set_training_mode_0x006636f0_hands_the_int_to_the_tutorial_control_with_a_mod
     assert!(world.paused());
 }
 
-/// SETTRAININGMODE (0x006636F0): with no module (`GetModule` null, the jump at 0x00663726) the int is popped and nothing
-/// else is done: no session, no pause, no completed bit.
+/// SETTRAININGMODE (0x006636F0): with no module (`GetModule` null, the jump at 0x00663726) the int is popped and
+/// nothing else is done: no session, no pause, no completed bit.
 #[test]
 fn set_training_mode_0x006636f0_does_nothing_without_a_module() {
     let mut world = World::default();
@@ -350,9 +353,9 @@ fn set_training_mode_0x006636f0_answers_0_and_the_script_goes_on() {
     assert!(matches!(stack.as_slice(), [Value::Int(9)]));
 }
 
-/// The scoreboards, the training step and the highlights are the exe's: a bracket id past its slots is dropped (unsigned),
-/// a training step waits for its event until a step or mode change, and a highlight is never turned off by itself
-/// (0x00663380, 0x006634B0, 0x00663760, 0x00663D30). Arguments are pushed last first, as the compiler does.
+/// The scoreboards, the training step and the highlights are the exe's: a bracket id past its slots is dropped
+/// (unsigned), a training step waits for its event until a step or mode change, and a highlight is never turned off by
+/// itself (0x00663380, 0x006634B0, 0x00663760, 0x00663D30). Arguments are pushed last first, as the compiler does.
 #[test]
 fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
     let mut w = World::default();

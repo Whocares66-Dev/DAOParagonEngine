@@ -3,8 +3,8 @@
 use super::*;
 
 // LoadCutscene (0x0066D230) pops its cut's name as a resource (StackPopResource at 0x0066D2A3), as shipped scripts push
-/// it: bhm000ar_generic_area's `bhmcs_intro.cut`, the Harrowing's intro, which stalled every new mage game when the name
-/// was popped as a string.
+/// it: bhm000ar_generic_area's `bhmcs_intro.cut`, the Harrowing's intro, which stalled every new mage game when the
+/// name was popped as a string.
 #[test]
 fn load_cutscene_0x0066d230_takes_the_cut_as_a_resource() {
     use crate::test_support::call;
@@ -48,8 +48,8 @@ fn load_cutscene_args(
     ]
 }
 
-/// LoadCutscene (0x0066D230) pops its six arguments and no more: a value the script pushed below them stays on the stack,
-/// and the script goes on to its end.
+/// LoadCutscene (0x0066D230) pops its six arguments and no more: a value the script pushed below them stays on the
+/// stack, and the script goes on to its end.
 #[test]
 fn load_cutscene_0x0066d230_pops_its_six_arguments_only() {
     let mut w = World::default();
@@ -97,8 +97,8 @@ fn load_cutscene_0x0066d230_binds_each_tag_to_the_object_at_its_index() {
     );
 }
 
-/// LoadCutscene reads none of oPlayer, bPlayImmediately and bActorsHaveWeapons after popping them: the cut asked for and
-/// its bindings are the same whatever they hold.
+/// LoadCutscene reads none of oPlayer, bPlayImmediately and bActorsHaveWeapons after popping them: the cut asked for
+/// and its bindings are the same whatever they hold.
 #[test]
 fn load_cutscene_0x0066d230_ignores_its_player_and_flags() {
     use crate::test_support::call;
@@ -162,8 +162,8 @@ fn a_cutscene_asked_switches_no_mode_until_loaded() {
     );
 }
 
-/// A queued cutscene request with no cut to play is refused by the mode (`GameModeCutscene::AcceptData` 0x00691D20) and the
-/// take goes on to the next: the world never sits in cutscene mode with nothing to play.
+/// A queued cutscene request with no cut to play is refused by the mode (`GameModeCutscene::AcceptData` 0x00691D20) and
+/// the take goes on to the next: the world never sits in cutscene mode with nothing to play.
 #[test]
 fn a_cutscene_request_without_its_cut_is_not_taken() {
     let mut world = World::default();
@@ -180,10 +180,11 @@ fn a_cutscene_request_without_its_cut_is_not_taken() {
     assert!(world.conversation_state().cutscene_mode.request().is_none());
 }
 
-/// A second LoadCutscene while a cut plays waits on the controller's stack (GameModeCutscene's `IsFinished` 0x006922D0 holds
-/// the take), and the first cut's end takes it straight: cutscene to cutscene, one event 60 (5, 5), the world held through,
-/// and no explore between, so explore's enter (its auto level-up, 0x0070E966) does not run. That is also how a cut the first
-/// one's end script loads follows it (`GameModeCutscene::Leave` 0x00692450 runs the script before the take).
+/// A second LoadCutscene while a cut plays waits on the controller's stack (GameModeCutscene's `IsFinished` 0x006922D0
+/// holds the take), and the first cut's end takes it straight: cutscene to cutscene, one event 60 (5, 5), the world
+/// held through, and no explore between, so explore's enter (its auto level-up, 0x0070E966) does not run. That is also
+/// how a cut the first one's end script loads follows it (`GameModeCutscene::Leave` 0x00692450 runs the script before
+/// the take).
 #[test]
 fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
     let mut world = World::default();
@@ -225,8 +226,9 @@ fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
     assert!(world.interface().auto_level_requests.is_empty());
 }
 
-/// PlayMovie (0x0065ECB0) pops its name with StackPopResource (0x0065ECFB): a top cell that is no resource (a string's tag
-/// 5, an int, an empty stack) fails the command at the `JNZ` 0x0065ED02 with -639, before any movie is queued or mode asked for.
+/// PlayMovie (0x0065ECB0) pops its name with StackPopResource (0x0065ECFB): a top cell that is no resource (a string's
+/// tag 5, an int, an empty stack) fails the command at the `JNZ` 0x0065ED02 with -639, before any movie is queued or
+/// mode asked for.
 #[test]
 fn play_movie_0x0065ecb0_fails_for_a_cell_that_is_no_resource() {
     for cells in [vec![Value::String("intro".into())], vec![Value::Int(1)], vec![]] {
@@ -241,10 +243,11 @@ fn play_movie_0x0065ecb0_fails_for_a_cell_that_is_no_resource() {
     }
 }
 
-/// The movie mode (GameModeMovie, vftable 0x00B11604: slots 10 and 12 false, 11 `IsFinished` 0x006DC3A0) takes no request
-/// while its queue plays; its end (`Finish` 0x006DC040) is the controller's take, the stack first, then the base slot, not
-/// the mode it was entered from. It holds no world clock (its Enter 0x006DBDA0 calls no `SetWorldClocksStopped`): the
-/// world's time runs on through it, only its pass is skipped. PlayMovie asks for it whatever the name (0x006DC6CE).
+/// The movie mode (GameModeMovie, vftable 0x00B11604: slots 10 and 12 false, 11 `IsFinished` 0x006DC3A0) takes no
+/// request while its queue plays; its end (`Finish` 0x006DC040) is the controller's take, the stack first, then the
+/// base slot, not the mode it was entered from. It holds no world clock (its Enter 0x006DBDA0 calls no
+/// `SetWorldClocksStopped`): the world's time runs on through it, only its pass is skipped. PlayMovie asks for it
+/// whatever the name (0x006DC6CE).
 #[test]
 fn a_movie_holds_no_clock_waits_out_requests_and_ends_into_the_stack_then_the_base() {
     let mut world = World::default();

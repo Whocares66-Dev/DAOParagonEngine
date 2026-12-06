@@ -1,30 +1,31 @@
-//! What a click, or the default and secondary action keys, does to a target in the explore mode, as `GameModeExplore` has it
-//! (read 2026-11-06 in the GOG exe, over DAOLib dev/GUI.md "What the click does by target"):
+//! What a click, or the default and secondary action keys, does to a target in the explore mode, as `GameModeExplore`
+//! has it (read 2026-11-06 in the GOG exe, over DAOLib dev/GUI.md "What the click does by target"):
 //!
-//! - **The kind** of action an object offers: `GetPrimaryActionKind` (0x0070CAD0) and `GetSecondaryActionKind` (0x0070CC50),
-//!   by the object's type byte (+0x14): 6 a creature, 7 an item (kind 7, which nothing carries out), 10 a placeable;
-//!   [`get_primary_action_kind`] and [`get_secondary_action_kind`].
-//! - **Carrying it out**: `PerformActionOnTarget` (0x00712830), by the kind: 3 talks, 4 attacks, 5 selects, 6 deselects, 8 uses;
-//!   [`perform_action_on_target`]. Its callers are the primary click under the cursor (0x007132B0), the secondary one (0x00713300),
-//!   the default and secondary action messages on the selected target (`g_selectedTarget`; 0x00713350, 0x00713390), and
-//!   `SelectHostileUnderCursor` (0x00712DE0, [`select_hostile_under_cursor`]).
+//! - **The kind** of action an object offers: `GetPrimaryActionKind` (0x0070CAD0) and `GetSecondaryActionKind`
+//!   (0x0070CC50), by the object's type byte (+0x14): 6 a creature, 7 an item (kind 7, which nothing carries out), 10 a
+//!   placeable; [`get_primary_action_kind`] and [`get_secondary_action_kind`].
+//! - **Carrying it out**: `PerformActionOnTarget` (0x00712830), by the kind: 3 talks, 4 attacks, 5 selects, 6
+//!   deselects, 8 uses; [`perform_action_on_target`]. Its callers are the primary click under the cursor (0x007132B0),
+//!   the secondary one (0x00713300), the default and secondary action messages on the selected target
+//!   (`g_selectedTarget`; 0x00713350, 0x00713390), and `SelectHostileUnderCursor` (0x00712DE0,
+//!   [`select_hostile_under_cursor`]).
 //! - **A use by message** (`PerformUseObjectMessage` 0x0070BC60): `Orders::UseObject(user, object, action)` as sent, no
 //!   kind, no checks ([`perform_use_object`]).
 //!
-//! The host answers what the world cannot: whether a creature has a conversation (its +0x860, the app's dialogue marks) and
-//! the game data a placeable's action is read through.
+//! The host answers what the world cannot: whether a creature has a conversation (its +0x860, the app's dialogue marks)
+//! and the game data a placeable's action is read through.
 //!
-//! The fields the kinds read (2026-11-06): a creature's +0x4E8 is its cached IsHostile ([`is_hostile`]); a placeable's +0x42C
-//! is SetObjectInteractive's byte (`0069ba79 MOV byte ptr [ESI+0x42c],AL`, [`interactive`]); the combat word +0xC60\[0\] is
-//! GetCombatState's (`0065de0e MOV EDX,[EAX+0xc60] / MOV ESI,[EDX]`, the combat record's state); a creature's +0x7F0 is its
-//! stealth mode (`Concealment::stealth_mode`), tested by the primary kind alone; a placeable's +0x2C4 is its Plot byte
-//! (`placeable_action`). `PerformActionOnTarget` also sends the online
-//! telemetry of a talk (`SendOnlineTelemetry`, 0x00712AB6, after the party picker name match) and calls the explore camera
-//! controller's slot 0x28 with the member and the target's position after a talk (0x00712B04..0x00712B42) and after a use
-//! (0x00712D09..0x00712D0F).
-//! None is ported, each with a `left` row of dev/ledger_notes.csv: the telemetry returns unless an online session is signed in,
-//! and the slot is `Stub::NoOp_8` 0x00738C90, a bare `ret 8`, in `CameraControllerExplore`'s table and in `CameraControllerBase`'s
-//! (DAOLib dev/CAMERA.md, "After a talk or a use"). The camera does nothing after either.
+//! The fields the kinds read (2026-11-06): a creature's +0x4E8 is its cached IsHostile ([`is_hostile`]); a placeable's
+//! +0x42C is SetObjectInteractive's byte (`0069ba79 MOV byte ptr [ESI+0x42c],AL`, [`interactive`]); the combat word
+//! +0xC60\[0\] is GetCombatState's (`0065de0e MOV EDX,[EAX+0xc60] / MOV ESI,[EDX]`, the combat record's state); a
+//! creature's +0x7F0 is its stealth mode (`Concealment::stealth_mode`), tested by the primary kind alone; a placeable's
+//! +0x2C4 is its Plot byte (`placeable_action`). `PerformActionOnTarget` also sends the online telemetry of a talk
+//! (`SendOnlineTelemetry`, 0x00712AB6, after the party picker name match) and calls the explore camera controller's
+//! slot 0x28 with the member and the target's position after a talk (0x00712B04..0x00712B42) and after a use
+//! (0x00712D09..0x00712D0F). None is ported, each with a `left` row of dev/ledger_notes.csv: the telemetry returns
+//! unless an online session is signed in, and the slot is `Stub::NoOp_8` 0x00738C90, a bare `ret 8`, in
+//! `CameraControllerExplore`'s table and in `CameraControllerBase`'s (DAOLib dev/CAMERA.md, "After a talk or a use").
+//! The camera does nothing after either.
 
 use crate::game::commands::{ATTACK, CommandData, START_CONVERSATION};
 use crate::scripting::commands::Functions;
@@ -96,19 +97,20 @@ enum Which {
 
 /// `GetPrimaryActionKind` (0x0070CAD0, ID 16224), the kind a click on `object` carries out.
 ///
-/// A creature: the controlled one 0. A member of the party 3 (talk, to swap control) while the controlled creature's combat
-/// word is 0, else -1. Another not stealthed (+0x7F0 clear; a stealthed one 0): a corpse 8 where it has a lootable bag, else 0; a hostile 4; one with a
-/// conversation 3 (not in combat); else 0. An item 7. A placeable 8 when it is active and either action it offers is not 0.
+/// A creature: the controlled one 0. A member of the party 3 (talk, to swap control) while the controlled creature's
+/// combat word is 0, else -1. Another not stealthed (+0x7F0 clear; a stealthed one 0): a corpse 8 where it has a
+/// lootable bag, else 0; a hostile 4; one with a conversation 3 (not in combat); else 0. An item 7. A placeable 8 when
+/// it is active and either action it offers is not 0.
 pub fn get_primary_action_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
     kind(world, host, object, Which::Primary)
 }
 
 /// `GetSecondaryActionKind` (0x0070CC50, ID 16226): the kind Shift's click carries out.
 ///
-/// A creature: the controlled one 0; a member of the party -1; then straight to slot 0x1D0 (0x0070CCC3..0x0070CCEE, where the
-/// primary tests +0x7F0 first), so a stealthed one is read as any other; a corpse 8 where its body bag link (+0x790)
-/// is not -1 (lootable or not, there still or not), else 0; then as the primary.
-/// A placeable: active and with an Action1 not 0 gives 8, or 4 (an attack) when that action is 4, Destroy.
+/// A creature: the controlled one 0; a member of the party -1; then straight to slot 0x1D0 (0x0070CCC3..0x0070CCEE,
+/// where the primary tests +0x7F0 first), so a stealthed one is read as any other; a corpse 8 where its body bag link
+/// (+0x790) is not -1 (lootable or not, there still or not), else 0; then as the primary. A placeable: active and with
+/// an Action1 not 0 gives 8, or 4 (an attack) when that action is 4, Destroy.
 pub(crate) fn get_secondary_action_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
     kind(world, host, object, Which::Secondary)
 }
@@ -124,25 +126,25 @@ const DISABLED_CURSOR_ID_COLUMN: u32 = 0xD930_276D;
 const CURSOR_PRESSED_SUFFIX: &str = "_pressed";
 
 /// `GameModeExplore::GetObjectCursorName` (0x0070CDA0): the cursor's name for the object under the pointer, which
-/// `GameModeExplore::UpdateCursorShape` (0x0070F600) asks for. `secondary` is input 0x32 `ShowSecondaryInteraction` down
-/// (0x0070CE05, 0x0070CF2E), `act_down` input 0x49 `Pre_PerformAction` down (0x0070CFD4).
+/// `GameModeExplore::UpdateCursorShape` (0x0070F600) asks for. `secondary` is input 0x32 `ShowSecondaryInteraction`
+/// down (0x0070CE05, 0x0070CF2E), `act_down` input 0x49 `Pre_PerformAction` down (0x0070CFD4).
 ///
 /// The name starts as "standard" (0x0070CDD2). A creature (type byte 6): [`creature_cursor_name`] of the kind its click
-/// carries out, the secondary's (0x0070CC50) with `secondary`, else the primary's (0x0070CAD0). A placeable (type byte 10)
-/// whose interactive byte (+0x42C) is set: the cell of `placeable_interactions` at its action (`GetAction`, slot 0x100) and
-/// a column. With `secondary` that is Action1's `CursorID` and the controlled creature is not asked (0x0070CF7D); else
-/// Action0's, `CursorID` where the controlled creature's `CanPerformPlaceableAction` (0x006A8860, which rewrites the
-/// placeable's labels: `world` is changed) answers true and `Disabledcursorid` where not. An empty cell is the empty name.
-/// Any other object keeps "standard". Last, a name that is not "standard" exactly (the whole compare with case,
-/// 0x004C0E80 at 0x0070CFB7) has "_pressed" put on while `act_down`.
+/// carries out, the secondary's (0x0070CC50) with `secondary`, else the primary's (0x0070CAD0). A placeable (type
+/// byte 10) whose interactive byte (+0x42C) is set: the cell of `placeable_interactions` at its action (`GetAction`,
+/// slot 0x100) and a column. With `secondary` that is Action1's `CursorID` and the controlled creature is not asked
+/// (0x0070CF7D); else Action0's, `CursorID` where the controlled creature's `CanPerformPlaceableAction` (0x006A8860,
+/// which rewrites the placeable's labels: `world` is changed) answers true and `Disabledcursorid` where not. An empty
+/// cell is the empty name. Any other object keeps "standard". Last, a name that is not "standard" exactly (the whole
+/// compare with case, 0x004C0E80 at 0x0070CFB7) has "_pressed" put on while `act_down`.
 ///
 /// A row or column the table lacks leaves the name as it was, "standard": the getter (`M2DA::GetStringByRowId`
 /// 0x004EBD80, the slot +0x20 called at 0x0070CFAE) is taken to write nothing where `C2DASource::FindRowAndColumn`
 /// (0x004EBBF0) fails, as `M2DA::GetFloatByRowId` (0x004EBDD0) does; its own code is not in the facts store.
 ///
-/// Left: the action cut to 16 bits (`MOVZX` at 0x0070CF1C, 0x0070CF8B), where every action is a row of the table, and the
-/// controlled creature passed on with no test (0x0070CF4F), where the one caller runs in explore and combat, which have
-/// one. An object not in the world has no pointer to be asked with: "standard" here.
+/// Left: the action cut to 16 bits (`MOVZX` at 0x0070CF1C, 0x0070CF8B), where every action is a row of the table, and
+/// the controlled creature passed on with no test (0x0070CF4F), where the one caller runs in explore and combat, which
+/// have one. An object not in the world has no pointer to be asked with: "standard" here.
 pub fn get_object_cursor_name(
     world: &mut World,
     host: &dyn ActionHost,
@@ -191,14 +193,14 @@ pub fn get_object_cursor_name(
     name
 }
 
-/// The creature half of `GameModeExplore::GetObjectCursorName` (0x0070CDA0): the cursor's name for a creature by the `kind`
-/// its click carries out (the primary's, or the secondary's with input 0x32 down: the caller's).
+/// The creature half of `GameModeExplore::GetObjectCursorName` (0x0070CDA0): the cursor's name for a creature by the
+/// `kind` its click carries out (the primary's, or the secondary's with input 0x32 down: the caller's).
 ///
-/// 4 is "attack", or "standard" where bit 4 ([`crate::game::effects::FLAG_DISABLE_COMBAT`], `test bl, 4` 0x0070CE4A) is set in the party's
-/// common effect flags (0x0070CE34: with no party object the flags are 0, so "attack"); 3 is "examine" for a creature whose
-/// byte +0xC94 is set (`Statue::is_statue`), else "converse"; 8 is "chest"; -1 is "invalid" where the creature's byte +0x4F8
-/// (`Stub::GetByte_0xC`, 0x0070CEC0; set from `CCParty::IsInParty`, [`crate::game::party::membership::in_party`]) is clear; anything else
-/// "standard".
+/// 4 is "attack", or "standard" where bit 4 ([`crate::game::effects::FLAG_DISABLE_COMBAT`], `test bl, 4` 0x0070CE4A) is
+/// set in the party's common effect flags (0x0070CE34: with no party object the flags are 0, so "attack"); 3 is
+/// "examine" for a creature whose byte +0xC94 is set (`Statue::is_statue`), else "converse"; 8 is "chest"; -1 is
+/// "invalid" where the creature's byte +0x4F8 (`Stub::GetByte_0xC`, 0x0070CEC0; set from `CCParty::IsInParty`,
+/// [`crate::game::party::membership::in_party`]) is clear; anything else "standard".
 pub(crate) fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u32, kind: i32) -> &'static str {
     match kind {
         KIND_ATTACK => {
@@ -260,9 +262,10 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
             },
         };
     }
-    // The primary kind asks the rest only of a creature whose stealth flag (+0x7F0, `Concealment::stealth_mode`) is clear: a stealthed
-    // creature can't be attacked, talked to or looted by a click (`0070cb79 CMP dword ptr [ESI+0x7f0],0x0 / JNZ 0x0070cc30`,
-    // the answer 0). The secondary has no such test (0x0070CC50 reads +0x1D0, +0x790 and +0x4E8 alone).
+    // The primary kind asks the rest only of a creature whose stealth flag (+0x7F0, `Concealment::stealth_mode`) is
+    // clear: a stealthed creature can't be attacked, talked to or looted by a click (`0070cb79 CMP dword ptr
+    // [ESI+0x7f0],0x0 / JNZ 0x0070cc30`, the answer 0). The secondary has no such test (0x0070CC50 reads +0x1D0, +0x790
+    // and +0x4E8 alone).
     if which == Which::Primary
         && world
             .creature(creature)
@@ -273,8 +276,8 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
     if world.creature_dead(creature) {
         let bag = match which {
             Which::Primary => lootable_bag(world, host, creature).is_some(),
-            // `0070ccf5 MOV EAX,[ESI+0x790] / SUB EAX,-0x1 / NEG / SBB / AND EAX,0x8`: the link as it stands, not -1, whether or
-            // not that bag is still there.
+            // `0070ccf5 MOV EAX,[ESI+0x790] / SUB EAX,-0x1 / NEG / SBB / AND EAX,0x8`: the link as it stands, not -1,
+            // whether or not that bag is still there.
             Which::Secondary => crate::game::combat::body_bag::get_creature_body_bag(world, creature) != OBJECT_INVALID,
         };
         return if bag { KIND_USE } else { KIND_NONE };
@@ -289,16 +292,18 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
     }
 }
 
-/// `PerformActionOnTarget` (0x00712830, ID 16313): `kind` carried out on `target` by the selected members whose effects do not
-/// bar orders (`CCParty::GetSelectionFiltered(0x80)`). `secondary` is the call's third argument: which of the placeable's two
-/// actions a use takes. The orders run their events at once through `f`'s scripts and read commands.gda through `f.data`.
+/// `PerformActionOnTarget` (0x00712830, ID 16313): `kind` carried out on `target` by the selected members whose effects
+/// do not bar orders (`CCParty::GetSelectionFiltered(0x80)`). `secondary` is the call's third argument: which of the
+/// placeable's two actions a use takes. The orders run their events at once through `f`'s scripts and read commands.gda
+/// through `f.data`.
 ///
 /// - 3: the first member talks to it (`Orders::Talk` 0x007F64C0, [`talk_order`]); nothing with no member.
-/// - 4: every member is ordered to attack it (`Orders::Attack`, which clears what it was doing), and its attack target (the
-///   combat data's +4) becomes it at once.
+/// - 4: every member is ordered to attack it (`Orders::Attack`, which clears what it was doing), and its attack target
+///   (the combat data's +4) becomes it at once.
 /// - 5, 6: the target is selected alone, or taken out of the selection.
-/// - 8: a corpse is swapped for its body bag (+0x790, when that is a placeable still there); then, with a member and an action
-///   of the target's (slot 0x100) that is not 0, the first member is ordered to use it (`Orders::UseObject`) with that action.
+/// - 8: a corpse is swapped for its body bag (+0x790, when that is a placeable still there); then, with a member and an
+///   action of the target's (slot 0x100) that is not 0, the first member is ordered to use it (`Orders::UseObject`)
+///   with that action.
 /// - any other kind: nothing.
 pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, secondary: bool) {
     let members = crate::game::party::selection::selection_filtered(f.game.world, f.game.tables(), BARS_ORDERS);
@@ -358,26 +363,27 @@ pub fn perform_primary_action(f: &mut Functions<'_>, host: &dyn ActionHost, targ
     perform_action_on_target(f, target, kind, false);
 }
 
-/// `PerformSecondaryActionOnTargetUnderCursor` (0x00713300) and `PerformSecondaryActionOnTarget` (0x00713390): the secondary
-/// kind of the object, carried out with the secondary action of a placeable.
+/// `PerformSecondaryActionOnTargetUnderCursor` (0x00713300) and `PerformSecondaryActionOnTarget` (0x00713390): the
+/// secondary kind of the object, carried out with the secondary action of a placeable.
 pub fn perform_secondary_action(f: &mut Functions<'_>, host: &dyn ActionHost, target: u32) {
     let kind = get_secondary_action_kind(f.game.world, host, target);
     perform_action_on_target(f, target, kind, true);
 }
 
-/// `PerformUseObjectMessage` (0x0070BC60): `Orders::UseObject(user, object, action)` with the message's three fields, whatever
-/// the object or the action (the loot panel's Close sends action 2).
+/// `PerformUseObjectMessage` (0x0070BC60): `Orders::UseObject(user, object, action)` with the message's three fields,
+/// whatever the object or the action (the loot panel's Close sends action 2).
 pub fn perform_use_object(f: &mut Functions<'_>, user: u32, object: u32, action: i32) {
     // 0x0070BC83: `CALL Orders::UseObject` with the message's user, object and action, unchecked.
     use_order(f, object, user, action);
 }
 
-/// `Orders::Attack` (0x007F6410, read 2026-11-06): for a creature (`GetCreatureById`, `007f6445 TEST EDI,EDI / JZ 0x007f649c`),
-/// `QueuePlayerCommand(1, {object 0 the target}, front 1)` (0x0073D060, its front passed on: `0073d068 PUSH 0x1 (+8) / PUSH
-/// -0x1 (override) / PUSH 0x1 (player issued) / PUSH 0x0 (static) / PUSH EAX (front)`): the player's ATTACK, PLAYER_COMMAND_ADDED
-/// raised, commands.gda's row 1 soft clear (static commands and an uninterruptible command under way kept), the attack in front
-/// of the queue; then `Orders::OrderReceived` ([`order_received`]). No test of the member's life: the selection it comes from is
-/// the caller's. A placeable's Destroy (`Orders::UseObject`'s action 4) comes here too.
+/// `Orders::Attack` (0x007F6410, read 2026-11-06): for a creature (`GetCreatureById`, `007f6445 TEST EDI,EDI / JZ
+/// 0x007f649c`), `QueuePlayerCommand(1, {object 0 the target}, front 1)` (0x0073D060, its front passed on: `0073d068
+/// PUSH 0x1 (+8) / PUSH -0x1 (override) / PUSH 0x1 (player issued) / PUSH 0x0 (static) / PUSH EAX (front)`): the
+/// player's ATTACK, PLAYER_COMMAND_ADDED raised, commands.gda's row 1 soft clear (static commands and an
+/// uninterruptible command under way kept), the attack in front of the queue; then `Orders::OrderReceived`
+/// ([`order_received`]). No test of the member's life: the selection it comes from is the caller's. A placeable's
+/// Destroy (`Orders::UseObject`'s action 4) comes here too.
 pub(crate) fn attack_order(f: &mut Functions<'_>, member: u32, target: u32) {
     if !f.game.world.get(member).is_some_and(|m| m.kind == ObjectType::Creature) {
         return;
@@ -392,9 +398,9 @@ pub(crate) fn attack_order(f: &mut Functions<'_>, member: u32, target: u32) {
     order_received(f, member, target);
 }
 
-/// `Orders::OrderReceived` (0x007F6370): EVENT_TYPE_ORDER_RECEIVED (90), creator the ordered creature, target the object (-1 for
-/// a move), run at once on the creature's script (`CCObject::RunEventScript`, [`Functions::run_event_script`]). No script of
-/// the game handles it (DAOLib dev/PARTY.md); an add-in's may.
+/// `Orders::OrderReceived` (0x007F6370): EVENT_TYPE_ORDER_RECEIVED (90), creator the ordered creature, target the
+/// object (-1 for a move), run at once on the creature's script (`CCObject::RunEventScript`,
+/// [`Functions::run_event_script`]). No script of the game handles it (DAOLib dev/PARTY.md); an add-in's may.
 pub fn order_received(f: &mut Functions<'_>, creature: u32, object: u32) {
     let mut received = EventData::new(ORDER_RECEIVED);
     received.creator = creature;
@@ -415,18 +421,19 @@ pub enum AbilityOrder {
     Queued,
 }
 
-/// `Orders::UseAbility` (0x007F6690): the player's order for `creature` to use `ability`, from `item` (`OBJECT_INVALID` for
-/// none) on `target` (`OBJECT_INVALID` for none) or at `point`.
+/// `Orders::UseAbility` (0x007F6690): the player's order for `creature` to use `ability`, from `item` (`OBJECT_INVALID`
+/// for none) on `target` (`OBJECT_INVALID` for none) or at `point`.
 ///
-/// - Nothing for ability 0 (0x007F66BD), an id `GetCreatureById` does not answer (0x007F66D7), or a creature whose slot 0x1D0
-///   (`IsDead`) answers 1 (0x007F66EC).
+/// - Nothing for ability 0 (0x007F66BD), an id `GetCreatureById` does not answer (0x007F66D7), or a creature whose slot
+///   0x1D0 (`IsDead`) answers 1 (0x007F66EC).
 /// - `Orders::OrderReceived` with the target (0x007F66F8).
 /// - An ability in the stats' (+0x7C4) modal list (+0xF8, `VectorContains` 0x007F671A) is switched off
 ///   (`SwitchModalAbilityOff` 0x006B9970) and nothing more is done.
-/// - An item `GetItemById` finds that the creature cannot use (`ForScript_CanUseItem` 0x006AE8B0) stops the order (0x007F674E).
-/// - An ability whose abi_base `ProcessWithEvent` (0x57119DC9) is found and not 0 (trap-making, herbalism and poison-making,
-///   all 101, EVENT_TYPE_USE_ABILITY_IMMEDIATE) has that event delivered at once to the creature by itself (`DeliverNow`
-///   0x007F67D1): int 0 the ability, object 0 the item, its type (+0x20) the column's value.
+/// - An item `GetItemById` finds that the creature cannot use (`ForScript_CanUseItem` 0x006AE8B0) stops the order
+///   (0x007F674E).
+/// - An ability whose abi_base `ProcessWithEvent` (0x57119DC9) is found and not 0 (trap-making, herbalism and
+///   poison-making, all 101, EVENT_TYPE_USE_ABILITY_IMMEDIATE) has that event delivered at once to the creature by
+///   itself (`DeliverNow` 0x007F67D1): int 0 the ability, object 0 the item, its type (+0x20) the column's value.
 /// - Else USE_ABILITY (25) with int 0 the ability, object 0 the target, object 1 the item and vector 0 the point
 ///   (0x007F67FB..0x007F682E) and nothing else (no float, no string: the command's time and the item's tag are the
 ///   script's `CommandUseAbility`'s), queued as the player's at the back (`QueuePlayerCommand(25, .., 0)` 0x007F683A,
@@ -496,8 +503,10 @@ pub fn use_ability(
 
 /// `GameModeExplore::UseAbility` (0x00711680): the player's order given as [`use_ability`] (`Orders::UseAbility`
 /// 0x007F6690, the five arguments passed through as they came, 0x00711689..0x007116AE), then the aim ended
-/// (`EndTargeting` 0x007113F0 at 0x007116B5, [`crate::interface::explore_targeting::end_targeting`](crate::gui::explore_targeting::end_targeting)) whatever the order did. `aim` is the
-/// host's aim (`g_abilityTargeting`); returned with what the order did is the cursor the end sets, for the GUI system.
+/// (`EndTargeting` 0x007113F0 at 0x007116B5,
+/// [`crate::interface::explore_targeting::end_targeting`](crate::gui::explore_targeting::end_targeting)) whatever the
+/// order did. `aim` is the host's aim (`g_abilityTargeting`); returned with what the order did is the cursor the end
+/// sets, for the GUI system.
 pub fn game_mode_explore_use_ability<A>(
     f: &mut Functions<'_>,
     aim: &mut Option<A>,
@@ -517,15 +526,16 @@ const ABILITIES_TABLE: i32 = 1;
 /// EVENT_TYPE_ORDER_RECEIVED (`Orders::OrderReceived` 0x007F6370 makes the event 0x5A).
 pub(crate) const ORDER_RECEIVED: i32 = 90;
 
-/// The primary click's talk (`Orders::Talk` 0x007F64C0, ID 21387, read 2026-11-06): speaker and target must both be creatures
-/// (`GetCreatureById`), and not hostile (`IsCreatureHostile(target, speaker)`, `007f64fd CALL 0x0064b900 / TEST EAX,EAX / JNZ
-/// 0x007f653d`). A target at AI level 0 (+0x2B0) is raised to 1 (`007f6506 CMP dword ptr [EDI+0x2b0],EAX / JNZ 0x007f6522 /
-/// PUSH 0x1 / PUSH EDI / CALL 0x0064b480`, `ScriptBackend::ForScript_SetAILevel`, the lock respected and not set), so it is updated while the speaker walks to it. The
-/// speaker is given `CommandStartConversation` (`CCCreature::QueueStartConversation` 0x0069EE80, ID 14349: type 18, object 0 the
-/// target, string 0 empty, so the target's own conversation) through `QueueNewCommand(18, .., front 0, static 0, player 0,
-/// override -1)` (`0069eef8 PUSH 0x1 / PUSH -0x1 / PUSH 0x0 (player issued) / PUSH EDX / PUSH EAX / PUSH ESI / PUSH 0x12`):
-/// not the player's, so no PLAYER_COMMAND_ADDED, and commands.gda's row 18 (2 in both columns) hard-clears first,
-/// static commands kept: a second click does not queue a second conversation. Then `Orders::OrderReceived`.
+/// The primary click's talk (`Orders::Talk` 0x007F64C0, ID 21387, read 2026-11-06): speaker and target must both be
+/// creatures (`GetCreatureById`), and not hostile (`IsCreatureHostile(target, speaker)`, `007f64fd CALL 0x0064b900 /
+/// TEST EAX,EAX / JNZ 0x007f653d`). A target at AI level 0 (+0x2B0) is raised to 1 (`007f6506 CMP dword ptr
+/// [EDI+0x2b0],EAX / JNZ 0x007f6522 / PUSH 0x1 / PUSH EDI / CALL 0x0064b480`, `ScriptBackend::ForScript_SetAILevel`,
+/// the lock respected and not set), so it is updated while the speaker walks to it. The speaker is given
+/// `CommandStartConversation` (`CCCreature::QueueStartConversation` 0x0069EE80, ID 14349: type 18, object 0 the target,
+/// string 0 empty, so the target's own conversation) through `QueueNewCommand(18, .., front 0, static 0, player 0,
+/// override -1)` (`0069eef8 PUSH 0x1 / PUSH -0x1 / PUSH 0x0 (player issued) / PUSH EDX / PUSH EAX / PUSH ESI / PUSH
+/// 0x12`): not the player's, so no PLAYER_COMMAND_ADDED, and commands.gda's row 18 (2 in both columns) hard-clears
+/// first, static commands kept: a second click does not queue a second conversation. Then `Orders::OrderReceived`.
 fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
     let creature = |o: u32| f.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature);
     if !creature(speaker) || !creature(target) || crate::game::combat::hostile_to(f.game.world, target, speaker) {
@@ -544,16 +554,17 @@ fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
     order_received(f, speaker, target);
 }
 
-/// A creature's cached IsHostile byte (+0x4E8, [`Hostility::is_hostile`](crate::world::creature::records::Hostility)): hostility to the party's group as `OnGroupChanged`
-/// (0x006B8250) and the group-hostility refresh write it, which the kinds (`0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210 /
-/// TEST AL,AL / JZ 0x0070cbc3`) and the hostile target (`0070f375 LEA ECX,[EAX+0x4e8]`) read.
+/// A creature's cached IsHostile byte (+0x4E8, [`Hostility::is_hostile`](crate::world::creature::records::Hostility)):
+/// hostility to the party's group as `OnGroupChanged` (0x006B8250) and the group-hostility refresh write it, which the
+/// kinds (`0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210 / TEST AL,AL / JZ 0x0070cbc3`) and the hostile target
+/// (`0070f375 LEA ECX,[EAX+0x4e8]`) read.
 pub fn is_hostile(world: &World, creature: u32) -> bool {
     world.creature(creature).is_some_and(|c| c.hostility.is_hostile)
 }
 
-/// `GameModeExplore::GetHostileTargetOfCreature` (0x0070F2F0, ID 16281): the hostile creature `creature` is going for, none for a
-/// dead one. Its queued commands are looked through newest first, then the command under way: the first ATTACK (1) or
-/// USE_ABILITY (25) whose object 0 is a creature flagged hostile (+0x4E8, [`is_hostile`]) is the answer.
+/// `GameModeExplore::GetHostileTargetOfCreature` (0x0070F2F0, ID 16281): the hostile creature `creature` is going for,
+/// none for a dead one. Its queued commands are looked through newest first, then the command under way: the first
+/// ATTACK (1) or USE_ABILITY (25) whose object 0 is a creature flagged hostile (+0x4E8, [`is_hostile`]) is the answer.
 pub(crate) fn hostile_target_of_creature(world: &World, creature: u32) -> Option<u32> {
     if world.creature_dead(creature) {
         return None;
@@ -574,11 +585,11 @@ pub(crate) fn hostile_target_of_creature(world: &World, creature: u32) -> Option
         .or_else(|| o.current.as_ref().and_then(hostile_object))
 }
 
-/// `SelectHostileUnderCursorMessage` (0x00712DE0, ID 16282's neighbour): the select button's release over a hostile. For each
-/// selected member whose orders are not barred, in turn: where the controlled creature (not the member, the exe asks for its
-/// id each time) is going for a hostile one ([`hostile_target_of_creature`], 0x00710B60), the primary action under the cursor is
-/// performed again (the message `PerformPrimaryActionOnTargetUnderCursor` to the mode: every selected member attacks); then the
-/// member's attack target is the cursor's object.
+/// `SelectHostileUnderCursorMessage` (0x00712DE0, ID 16282's neighbour): the select button's release over a hostile.
+/// For each selected member whose orders are not barred, in turn: where the controlled creature (not the member, the
+/// exe asks for its id each time) is going for a hostile one ([`hostile_target_of_creature`], 0x00710B60), the primary
+/// action under the cursor is performed again (the message `PerformPrimaryActionOnTargetUnderCursor` to the mode: every
+/// selected member attacks); then the member's attack target is the cursor's object.
 pub fn select_hostile_under_cursor(f: &mut Functions<'_>, host: &dyn ActionHost, cursor_object: u32) {
     for member in crate::game::party::selection::selection_filtered(f.game.world, f.game.tables(), BARS_ORDERS) {
         let controlled = crate::game::party::selection::controlled(f.game.world.party_state());
@@ -653,9 +664,9 @@ mod tests {
         c
     }
 
-    /// `0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210`: the primary kind reads the creature's cached IsHostile byte as it was
-    /// last stored, not the groups' hostility now: a change of the groups' matrix is not seen until the byte is cached again,
-    /// and the read itself stores nothing.
+    /// `0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210`: the primary kind reads the creature's cached IsHostile byte as
+    /// it was last stored, not the groups' hostility now: a change of the groups' matrix is not seen until the byte is
+    /// cached again, and the read itself stores nothing.
     #[test]
     fn the_primary_click_reads_the_cached_hostile_byte_as_stored() {
         let (mut w, hero) = party_of_one();
@@ -700,8 +711,9 @@ mod tests {
         }
     }
 
-    /// `Orders::Attack` (0x007F6410) puts the attack in front of what the member had queued, after a soft clear: a static
-    /// command (an effect's, a knockdown's) survives the click, and the order is the player's (PLAYER_COMMAND_ADDED).
+    /// `Orders::Attack` (0x007F6410) puts the attack in front of what the member had queued, after a soft clear: a
+    /// static command (an effect's, a knockdown's) survives the click, and the order is the player's
+    /// (PLAYER_COMMAND_ADDED).
     #[test]
     fn an_attack_order_goes_in_front_and_spares_static_commands() {
         let (mut w, hero) = party_of_one();
@@ -721,8 +733,8 @@ mod tests {
         assert!(raised.contains(&crate::game::commands::PLAYER_COMMAND_ADDED) && raised.contains(&ORDER_RECEIVED));
     }
 
-    /// `Orders::Talk` (0x007F64C0): the conversation is not the player's command (no PLAYER_COMMAND_ADDED), and a target at
-    /// AI level 0 is woken to 1 so it is updated while the speaker walks to it; a locked level is left.
+    /// `Orders::Talk` (0x007F64C0): the conversation is not the player's command (no PLAYER_COMMAND_ADDED), and a
+    /// target at AI level 0 is woken to 1 so it is updated while the speaker walks to it; a locked level is left.
     #[test]
     fn a_talk_wakes_its_target_and_is_not_a_player_command() {
         let (mut w, hero) = party_of_one();
@@ -742,9 +754,9 @@ mod tests {
         assert_eq!(w.activity(pinned).unwrap().ai_level.level, 0);
     }
 
-    /// The order's events run at once on the ordered creature's script, as `CCObject::RunEventScript` (0x00698960) runs them:
-    /// PLAYER_COMMAND_ADDED (`0073cdd1 CALL 0x00698960`) and ORDER_RECEIVED (`Orders::OrderReceived` 0x007F6370) are delivered
-    /// inside the click, none left for the dispatcher.
+    /// The order's events run at once on the ordered creature's script, as `CCObject::RunEventScript` (0x00698960) runs
+    /// them: PLAYER_COMMAND_ADDED (`0073cdd1 CALL 0x00698960`) and ORDER_RECEIVED (`Orders::OrderReceived` 0x007F6370)
+    /// are delivered inside the click, none left for the dispatcher.
     #[test]
     fn an_orders_events_run_at_once_on_the_scripts() {
         struct NoScripts;
@@ -789,8 +801,8 @@ mod tests {
         assert!(w.orders(second).unwrap().commands.is_empty());
     }
 
-    /// The hero and a second member, both selected (the hero controlled), and two hostiles, `foe` (the cursor's) and `other`,
-    /// their groups set hostile and the byte cached.
+    /// The hero and a second member, both selected (the hero controlled), and two hostiles, `foe` (the cursor's) and
+    /// `other`, their groups set hostile and the byte cached.
     fn two_selected_and_two_foes() -> (World, u32, u32, u32, u32) {
         let (mut w, hero) = party_of_one();
         let hero_group = w.standing(hero).unwrap().allegiance.group;
@@ -821,8 +833,9 @@ mod tests {
             .any(|c| c.kind == ATTACK && c.objects == [target])
     }
 
-    /// 0x00712E41 / 0x00712ED4: every selected member not barred gets the cursor's object as its attack target (combat data +4).
-    /// 0x00712E8E: with the controlled creature going for no hostile, no primary action is sent: nothing is queued.
+    /// 0x00712E41 / 0x00712ED4: every selected member not barred gets the cursor's object as its attack target (combat
+    /// data +4). 0x00712E8E: with the controlled creature going for no hostile, no primary action is sent: nothing is
+    /// queued.
     #[test]
     fn select_hostile_under_cursor_0x00712de0_marks_every_selected_member() {
         let (mut w, hero, second, foe, _) = two_selected_and_two_foes();
@@ -833,8 +846,8 @@ mod tests {
         }
     }
 
-    /// 0x00712E2D `PUSH 0x80`: a selected member whose effects bar input (`FLAG_DISABLE_INPUT`) is left out, its attack target
-    /// as it was.
+    /// 0x00712E2D `PUSH 0x80`: a selected member whose effects bar input (`FLAG_DISABLE_INPUT`) is left out, its attack
+    /// target as it was.
     #[test]
     fn select_hostile_under_cursor_0x00712de0_skips_a_member_barred_from_orders() {
         let (mut w, hero, second, foe, _) = two_selected_and_two_foes();
@@ -847,9 +860,9 @@ mod tests {
         assert_eq!(w.creature_data(second).combat.attack_target(), None);
     }
 
-    /// 0x00712E7E / 0x00712EAC: the controlled creature going for a hostile, the primary action under the cursor is performed:
-    /// every selected member, fighting or not, is ordered to attack the cursor's object, and each is marked too (0x00712EC2 is
-    /// reached after the send).
+    /// 0x00712E7E / 0x00712EAC: the controlled creature going for a hostile, the primary action under the cursor is
+    /// performed: every selected member, fighting or not, is ordered to attack the cursor's object, and each is marked
+    /// too (0x00712EC2 is reached after the send).
     #[test]
     fn select_hostile_under_cursor_0x00712de0_attacks_with_all_when_the_controlled_one_fights() {
         let (mut w, hero, second, foe, other) = two_selected_and_two_foes();
@@ -861,8 +874,8 @@ mod tests {
         }
     }
 
-    /// 0x00712E7E: it is the controlled creature's hostile target that is asked for, not the member's: a selected member
-    /// going for a hostile while the controlled one is not brings no order.
+    /// 0x00712E7E: it is the controlled creature's hostile target that is asked for, not the member's: a selected
+    /// member going for a hostile while the controlled one is not brings no order.
     #[test]
     fn select_hostile_under_cursor_0x00712de0_asks_the_controlled_creature_not_the_member() {
         let (mut w, hero, second, foe, other) = two_selected_and_two_foes();
@@ -874,8 +887,8 @@ mod tests {
         }
     }
 
-    /// 0x00712E56 / 0x00712E67: with nobody selected the loop never runs: no order even though the controlled creature fights,
-    /// and no attack target written.
+    /// 0x00712E56 / 0x00712E67: with nobody selected the loop never runs: no order even though the controlled creature
+    /// fights, and no attack target written.
     #[test]
     fn select_hostile_under_cursor_0x00712de0_does_nothing_with_no_selection() {
         let (mut w, hero, _, foe, other) = two_selected_and_two_foes();
@@ -886,9 +899,9 @@ mod tests {
         assert_eq!(w.creature_data(hero).combat.attack_target(), None);
     }
 
-    /// After a talk (0x00712B42) and after a use (0x00712D0F) the explore camera controller's slot 0x28 is `Stub::NoOp_8`
-    /// (0x00738C90, a bare `RET 0x8`): the click leaves the camera as it was. The focus the host wrote stands, no shake is
-    /// raised, and neither the member nor the target is moved or turned for it.
+    /// After a talk (0x00712B42) and after a use (0x00712D0F) the explore camera controller's slot 0x28 is
+    /// `Stub::NoOp_8` (0x00738C90, a bare `RET 0x8`): the click leaves the camera as it was. The focus the host wrote
+    /// stands, no shake is raised, and neither the member nor the target is moved or turned for it.
     #[test]
     fn the_camera_does_nothing_after_a_talk_or_a_use() {
         let (mut w, hero) = party_of_one();
@@ -936,8 +949,8 @@ mod tests {
         }
     }
 
-    /// `STANCE`'s abi_base `BlendTree`: its switch-off (0x006B9970), behind a queued command, takes it off at once, which
-    /// shows the switch-off ran.
+    /// `STANCE`'s abi_base `BlendTree`: its switch-off (0x006B9970), behind a queued command, takes it off at once,
+    /// which shows the switch-off ran.
     const TREE: &str = "stance_tree";
 
     fn trees_off(w: &World, c: u32) -> Vec<String> {
@@ -1014,7 +1027,8 @@ mod tests {
 
     #[test]
     fn use_ability_0x007f6690_sends_order_received_with_the_target_first() {
-        // Orders::OrderReceived (0x007F66F8) ahead of the queueing's PLAYER_COMMAND_ADDED, and even where the item stops the order.
+        // Orders::OrderReceived (0x007F66F8) ahead of the queueing's PLAYER_COMMAND_ADDED, and even where the item
+        // stops the order.
         let (mut w, hero) = living();
         let foe = creature(&mut w, "foe", 5);
         order(&mut w, STRIKE, hero, OBJECT_INVALID, foe, None);
@@ -1034,9 +1048,9 @@ mod tests {
 
     #[test]
     fn use_ability_0x007f6690_switches_a_mode_on_off_and_queues_nothing() {
-        // VectorContains over the stats' +0xF8 (0x007F671A) to SwitchModalAbilityOff (0x006B9970): the mode's tree taken off (by
-        // a static command queued in front of what waits, none being under way), no USE_ABILITY queued and the queue not cleared, and the
-        // item check not reached (a broken item does not stop it).
+        // VectorContains over the stats' +0xF8 (0x007F671A) to SwitchModalAbilityOff (0x006B9970): the mode's tree
+        // taken off (by a static command queued in front of what waits, none being under way), no USE_ABILITY queued
+        // and the queue not cleared, and the item check not reached (a broken item does not stop it).
         let (mut w, hero) = living();
         w.creature_data_mut(hero).modal.push(STANCE);
         w.orders_mut(hero).unwrap().commands.push_back(CommandData {
@@ -1062,8 +1076,8 @@ mod tests {
 
     #[test]
     fn use_ability_0x007f6690_stops_at_an_item_the_creature_cannot_use() {
-        // GetItemById found and ForScript_CanUseItem false (0x007F674E): no event, no command. An id that is no item skips the
-        // check (0x007F6742) and the order is queued with it as object 1.
+        // GetItemById found and ForScript_CanUseItem false (0x007F674E): no event, no command. An id that is no item
+        // skips the check (0x007F6742) and the order is queued with it as object 1.
         let (mut w, hero) = living();
         let broken = an_item(&mut w, true);
         assert_eq!(order(&mut w, CRAFT, hero, broken, hero, None), AbilityOrder::Nothing);
@@ -1096,8 +1110,9 @@ mod tests {
 
     #[test]
     fn game_mode_explore_use_ability_0x00711680_passes_the_order_through_as_given() {
-        // 0x00711689..0x007116AE: the five arguments pushed for Orders::UseAbility in the caller's order, so the ability,
-        // creature, item, target and point land as USE_ABILITY's int 0, the queue's owner, object 1, object 0 and vector 0.
+        // 0x00711689..0x007116AE: the five arguments pushed for Orders::UseAbility in the caller's order, so the
+        // ability, creature, item, target and point land as USE_ABILITY's int 0, the queue's owner, object 1, object 0
+        // and vector 0.
         let (mut w, hero) = living();
         let foe = creature(&mut w, "foe", 5);
         let whole = an_item(&mut w, false);
@@ -1179,8 +1194,8 @@ mod tests {
 
     #[test]
     fn use_ability_0x007f6690_delivers_process_with_event_at_once_with_the_item() {
-        // CRules::GetInt(1, ability, 0x57119DC9) found and not 0: a CScriptEvent of that type (+0x20), int 0 the ability and
-        // object 0 the item, DeliverNow(creature, creature) (0x007F67D1); no command.
+        // CRules::GetInt(1, ability, 0x57119DC9) found and not 0: a CScriptEvent of that type (+0x20), int 0 the
+        // ability and object 0 the item, DeliverNow(creature, creature) (0x007F67D1); no command.
         let (mut w, hero) = living();
         let foe = creature(&mut w, "foe", 5);
         let kit = an_item(&mut w, false);
@@ -1202,8 +1217,8 @@ mod tests {
 
     #[test]
     fn use_ability_0x007f6690_queues_use_ability_with_target_item_and_point() {
-        // CDataArrays: int 0 the ability, object 0 the target, object 1 the item, vector 0 the point (0x007F67FB..0x007F682E),
-        // QueuePlayerCommand(25, .., 0) (0x007F683A).
+        // CDataArrays: int 0 the ability, object 0 the target, object 1 the item, vector 0 the point
+        // (0x007F67FB..0x007F682E), QueuePlayerCommand(25, .., 0) (0x007F683A).
         let (mut w, hero) = living();
         let point = Vec3::new(3.0, 4.0, 0.0);
         assert_eq!(
@@ -1223,8 +1238,8 @@ mod tests {
 
     #[test]
     fn use_ability_0x007f6690_queues_as_the_player_through_the_add_behaviour_and_modal_check() {
-        // QueuePlayerCommand marks it the player's and commands.gda's row 25 clears what was queued; QueueCommand's modal check
-        // (0x0073CEF3) switches off a mode of the ability's Condition_Group within the order.
+        // QueuePlayerCommand marks it the player's and commands.gda's row 25 clears what was queued; QueueCommand's
+        // modal check (0x0073CEF3) switches off a mode of the ability's Condition_Group within the order.
         let (mut w, hero) = living();
         w.orders_mut(hero).unwrap().commands.push_back(CommandData {
             kind: crate::game::commands::WAIT,
@@ -1271,8 +1286,8 @@ mod explore_mode_tests {
     use crate::gui::explore_actions::creature_cursor_name;
     use crate::gui::explore_actions::perform_use_object;
 
-    /// GameModeExplore::BeginTargeting 0x0070BA30 (0x0070BA69): with the option byte at ClientOptions +0x614 set the order shows
-    /// "Target Required" (colour 0xFF1493) and begins no aim; with it clear nothing is shown.
+    /// GameModeExplore::BeginTargeting 0x0070BA30 (0x0070BA69): with the option byte at ClientOptions +0x614 set the
+    /// order shows "Target Required" (colour 0xFF1493) and begins no aim; with it clear nothing is shown.
     #[test]
     fn begin_targeting_0x0070ba30_shows_target_required_and_begins_nothing_with_the_option_set() {
         let mut interface = Interface::default();
@@ -1289,8 +1304,8 @@ mod explore_mode_tests {
         }
     }
 
-    /// GameModeExplore::GetObjectCursorName 0x0070CDA0 (0x0070CEC0): kind -1 shows "invalid" only for a creature whose in-party
-    /// byte (+0x4F8) is clear; a member of the party shows "standard".
+    /// GameModeExplore::GetObjectCursorName 0x0070CDA0 (0x0070CEC0): kind -1 shows "invalid" only for a creature whose
+    /// in-party byte (+0x4F8) is clear; a member of the party shows "standard".
     #[test]
     fn get_object_cursor_name_0x0070cda0_shows_invalid_for_kind_minus_one_outside_the_party() {
         let (mut w, area) = world();
@@ -1301,11 +1316,11 @@ mod explore_mode_tests {
         assert_eq!(creature_cursor_name(&w, None, member, KIND_INVALID), CURSOR_STANDARD);
     }
 
-    /// A host with tables for the cursor. A placeable's appearance `a0 * 10 + a1` gives a state controller whose every state
-    /// offers Action0 `a0` and Action1 `a1`. placeable_interactions (100) by column hash: `CursorID` is "open" at row 1, the
-    /// empty string at row 2, "unlock" at row 3, "destroy" at row 4, "standard" at row 5 and "Standard" at row 6;
-    /// `Disabledcursorid` is "disabled_unlock" at row 3 and "disabled" at any other. By name its every cell is the column's
-    /// name, so a label refreshed reads "?Label" or "?DisabledLabel". `talkers` have a conversation.
+    /// A host with tables for the cursor. A placeable's appearance `a0 * 10 + a1` gives a state controller whose every
+    /// state offers Action0 `a0` and Action1 `a1`. placeable_interactions (100) by column hash: `CursorID` is "open" at
+    /// row 1, the empty string at row 2, "unlock" at row 3, "destroy" at row 4, "standard" at row 5 and "Standard" at
+    /// row 6; `Disabledcursorid` is "disabled_unlock" at row 3 and "disabled" at any other. By name its every cell is
+    /// the column's name, so a label refreshed reads "?Label" or "?DisabledLabel". `talkers` have a conversation.
     #[derive(Default)]
     struct Cursors {
         talkers: Vec<u32>,
@@ -1399,7 +1414,8 @@ mod explore_mode_tests {
     ];
 
     /// GameModeExplore::GetPrimaryActionKind 0x0070CAD0 (0x0070CAD9, 0x0070CAE9) and GetSecondaryActionKind 0x0070CC50
-    /// (0x0070CC58, 0x0070CC68): an id with no object, or an object whose type byte is none of 6, 7 and 10 (an area), gives 0.
+    /// (0x0070CC58, 0x0070CC68): an id with no object, or an object whose type byte is none of 6, 7 and 10 (an area),
+    /// gives 0.
     #[test]
     fn get_action_kind_0x0070cad0_0x0070cc50_no_object_or_another_type_is_none() {
         use crate::{gui::explore_actions::KIND_NONE, scripting::value::OBJECT_INVALID};
@@ -1412,7 +1428,8 @@ mod explore_mode_tests {
         }
     }
 
-    /// 0x0070CB0E (primary) and 0x0070CC8E (secondary): the controlled creature itself gives 0, even with a conversation.
+    /// 0x0070CB0E (primary) and 0x0070CC8E (secondary): the controlled creature itself gives 0, even with a
+    /// conversation.
     #[test]
     fn get_action_kind_0x0070cad0_0x0070cc50_the_controlled_creature_is_none() {
         use crate::gui::explore_actions::KIND_NONE;
@@ -1424,8 +1441,8 @@ mod explore_mode_tests {
         }
     }
 
-    /// 0x0070CBAB..0x0070CBC2 (primary), 0x0070CD08..0x0070CD1E (secondary): a living creature whose cached hostile byte is
-    /// set gives 4, before the conversation test, in any mode.
+    /// 0x0070CBAB..0x0070CBC2 (primary), 0x0070CD08..0x0070CD1E (secondary): a living creature whose cached hostile
+    /// byte is set gives 4, before the conversation test, in any mode.
     #[test]
     fn get_action_kind_0x0070cad0_0x0070cc50_a_hostile_is_an_attack_before_a_talk() {
         use crate::gui::{GameMode, explore_actions::KIND_ATTACK};
@@ -1441,9 +1458,9 @@ mod explore_mode_tests {
         }
     }
 
-    /// 0x0070CBC3..0x0070CBCF (primary), 0x0070CD1F..0x0070CD34 (secondary): a living creature that is not hostile gives 3
-    /// where it has a conversation (+0x860) and the game mode is not combat (1): any other mode talks, combat gives 0, and
-    /// with no conversation it is 0.
+    /// 0x0070CBC3..0x0070CBCF (primary), 0x0070CD1F..0x0070CD34 (secondary): a living creature that is not hostile
+    /// gives 3 where it has a conversation (+0x860) and the game mode is not combat (1): any other mode talks, combat
+    /// gives 0, and with no conversation it is 0.
     #[test]
     fn get_action_kind_0x0070cad0_0x0070cc50_a_speaker_is_a_talk_unless_in_combat() {
         use crate::gui::{
@@ -1486,8 +1503,8 @@ mod explore_mode_tests {
         }
     }
 
-    /// 0x0070CB39..0x0070CB50: a member of the party the controlled creature is not gives 3 while the controlled creature's
-    /// combat word is 0.
+    /// 0x0070CB39..0x0070CB50: a member of the party the controlled creature is not gives 3 while the controlled
+    /// creature's combat word is 0.
     #[test]
     fn get_primary_action_kind_0x0070cad0_a_member_is_a_talk_while_out_of_combat() {
         use crate::gui::explore_actions::{KIND_TALK, get_primary_action_kind};
@@ -1497,8 +1514,8 @@ mod explore_mode_tests {
         assert_eq!(get_primary_action_kind(&w, &Cursors::default(), member), KIND_TALK);
     }
 
-    /// 0x0070CB43..0x0070CB54: a member gives -1 when the controlled creature's combat word is not 0, or when there is no
-    /// controlled creature, whether the member is hostile, stealthed or dead: the party test comes first.
+    /// 0x0070CB43..0x0070CB54: a member gives -1 when the controlled creature's combat word is not 0, or when there is
+    /// no controlled creature, whether the member is hostile, stealthed or dead: the party test comes first.
     #[test]
     fn get_primary_action_kind_0x0070cad0_a_member_is_invalid_in_combat_or_with_no_controlled_creature() {
         use crate::gui::explore_actions::{KIND_INVALID, get_primary_action_kind};
@@ -1536,7 +1553,8 @@ mod explore_mode_tests {
         }
     }
 
-    /// A dead creature of a group hostile to the hero's, its body bag (a placeable offering Action0 1) and 10 coppers on it.
+    /// A dead creature of a group hostile to the hero's, its body bag (a placeable offering Action0 1) and 10 coppers
+    /// on it.
     fn looted_corpse(w: &mut crate::world::World, area: u32) -> u32 {
         let corpse = foe(w, area);
         w.set_dead_for_test(corpse, true);
@@ -1546,8 +1564,8 @@ mod explore_mode_tests {
         corpse
     }
 
-    /// 0x0070CB94..0x0070CBAA: a dead creature gives 8 where `HasLootableBodyBag` (0x006AB100) answers true and 0 where not,
-    /// though its hostile byte is set and it has a conversation: the dead test comes before both.
+    /// 0x0070CB94..0x0070CBAA: a dead creature gives 8 where `HasLootableBodyBag` (0x006AB100) answers true and 0 where
+    /// not, though its hostile byte is set and it has a conversation: the dead test comes before both.
     #[test]
     fn get_primary_action_kind_0x0070cad0_a_corpse_is_a_use_only_with_a_lootable_bag() {
         use crate::gui::explore_actions::{KIND_NONE, KIND_USE, get_primary_action_kind};
@@ -1564,8 +1582,8 @@ mod explore_mode_tests {
         assert_eq!(get_primary_action_kind(&w, &host, corpse), KIND_NONE);
     }
 
-    /// 0x0070CBF2..0x0070CC29: an interactive placeable gives 8 where Action0 or Action1 is not 0, and 0 where both are 0 or its
-    /// interactive byte (+0x42C) is clear.
+    /// 0x0070CBF2..0x0070CC29: an interactive placeable gives 8 where Action0 or Action1 is not 0, and 0 where both are
+    /// 0 or its interactive byte (+0x42C) is clear.
     #[test]
     fn get_primary_action_kind_0x0070cad0_a_placeable_is_a_use_when_interactive_with_an_action() {
         use crate::gui::explore_actions::{KIND_NONE, KIND_USE, get_primary_action_kind};
@@ -1623,8 +1641,8 @@ mod explore_mode_tests {
         }
     }
 
-    /// 0x0070CCF5..0x0070CD07: a dead creature gives 8 where its body-bag link (+0x790) is not -1, though the bag holds nothing
-    /// or is no longer in the world, and 0 with no link, hostile and a talker though it is.
+    /// 0x0070CCF5..0x0070CD07: a dead creature gives 8 where its body-bag link (+0x790) is not -1, though the bag holds
+    /// nothing or is no longer in the world, and 0 with no link, hostile and a talker though it is.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_a_corpse_is_a_use_while_its_bag_link_is_set() {
         use crate::gui::explore_actions::{KIND_NONE, KIND_USE, get_primary_action_kind, get_secondary_action_kind};
@@ -1646,8 +1664,8 @@ mod explore_mode_tests {
         assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_NONE);
     }
 
-    /// 0x0070CD4A..0x0070CD7B: an interactive placeable is read by Action1 alone: 0 gives 0 (whatever Action0), 4 (Destroy)
-    /// gives 4, any other 8; a placeable whose interactive byte is clear gives 0.
+    /// 0x0070CD4A..0x0070CD7B: an interactive placeable is read by Action1 alone: 0 gives 0 (whatever Action0), 4
+    /// (Destroy) gives 4, any other 8; a placeable whose interactive byte is clear gives 0.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_a_placeable_is_read_by_action1() {
         use crate::gui::explore_actions::{KIND_ATTACK, KIND_NONE, KIND_USE, get_secondary_action_kind};
@@ -1679,8 +1697,8 @@ mod explore_mode_tests {
         }
     }
 
-    /// GameModeExplore::GetHostileTargetOfCreature 0x0070F2F0 (0x0070F306..0x0070F314): a dead creature has none, though its
-    /// queue and the command under way attack a hostile one.
+    /// GameModeExplore::GetHostileTargetOfCreature 0x0070F2F0 (0x0070F306..0x0070F314): a dead creature has none,
+    /// though its queue and the command under way attack a hostile one.
     #[test]
     fn get_hostile_target_of_creature_0x0070f2f0_a_dead_creature_has_none() {
         use crate::{game::commands::ATTACK, gui::explore_actions::hostile_target_of_creature};
@@ -1694,8 +1712,8 @@ mod explore_mode_tests {
         assert_eq!(hostile_target_of_creature(&w, hero), None);
     }
 
-    /// 0x0070F338..0x0070F397: the queue is searched from its back (`ECStack::Top`, then `GetPrev`): of two matching commands
-    /// the one at the back is the answer.
+    /// 0x0070F338..0x0070F397: the queue is searched from its back (`ECStack::Top`, then `GetPrev`): of two matching
+    /// commands the one at the back is the answer.
     #[test]
     fn get_hostile_target_of_creature_0x0070f2f0_the_queue_is_searched_from_the_back() {
         use crate::{
@@ -1720,9 +1738,9 @@ mod explore_mode_tests {
         assert_eq!(hostile_target_of_creature(&w, hero), Some(first));
     }
 
-    /// 0x0070F34A..0x0070F382: only ATTACK (1) and USE_ABILITY (25) count, and only on a creature whose hostile byte is set: a
-    /// move to a hostile one, an attack on a friend, on a placeable flagged hostile, on an id with no object, and a command
-    /// with no object are all passed over.
+    /// 0x0070F34A..0x0070F382: only ATTACK (1) and USE_ABILITY (25) count, and only on a creature whose hostile byte is
+    /// set: a move to a hostile one, an attack on a friend, on a placeable flagged hostile, on an id with no object,
+    /// and a command with no object are all passed over.
     #[test]
     fn get_hostile_target_of_creature_0x0070f2f0_only_an_attack_or_ability_on_a_hostile_creature_counts() {
         use crate::{
@@ -1756,8 +1774,8 @@ mod explore_mode_tests {
         }
     }
 
-    /// 0x0070F375, 0x0070F3D8: the target's test is `GetCreatureById` then the cached hostile byte (+0x4E8) as stored, the
-    /// groups' hostility now aside, and nothing else of the target: a dead hostile target is still the answer.
+    /// 0x0070F375, 0x0070F3D8: the target's test is `GetCreatureById` then the cached hostile byte (+0x4E8) as stored,
+    /// the groups' hostility now aside, and nothing else of the target: a dead hostile target is still the answer.
     #[test]
     fn get_hostile_target_of_creature_0x0070f2f0_reads_the_cached_byte_and_not_the_targets_life() {
         use crate::{game::commands::ATTACK, gui::explore_actions::hostile_target_of_creature};
@@ -1782,8 +1800,8 @@ mod explore_mode_tests {
         assert_eq!(hostile_target_of_creature(&w, hero), None);
     }
 
-    /// 0x0070F3A2..0x0070F3E7: with no queued command matching, the command under way is tested the same way; a queued match
-    /// wins over it.
+    /// 0x0070F3A2..0x0070F3E7: with no queued command matching, the command under way is tested the same way; a queued
+    /// match wins over it.
     #[test]
     fn get_hostile_target_of_creature_0x0070f2f0_the_command_under_way_comes_after_the_queue() {
         use crate::{
@@ -1820,8 +1838,8 @@ mod explore_mode_tests {
         assert_eq!(hostile_target_of_creature(&w, hero), None);
     }
 
-    /// GameModeExplore::GetHostileTargetOfCreatureId 0x00710B60 (0x00710B75 → 0x00710B83): an id that finds no creature, -1
-    /// or one with no object, gives none.
+    /// GameModeExplore::GetHostileTargetOfCreatureId 0x00710B60 (0x00710B75 → 0x00710B83): an id that finds no
+    /// creature, -1 or one with no object, gives none.
     #[test]
     fn get_hostile_target_of_creature_id_0x00710b60_no_creature_is_none() {
         use crate::{gui::explore_actions::hostile_target_of_creature, scripting::value::OBJECT_INVALID};
@@ -1830,8 +1848,8 @@ mod explore_mode_tests {
         assert_eq!(hostile_target_of_creature(&w, 0x0BAD_0001), None);
     }
 
-    /// 0x00710B7A: an id that finds a creature gives `GetHostileTargetOfCreature`'s answer for that creature's own commands:
-    /// of two creatures, only the one attacking a hostile has a target, and a dead one has none.
+    /// 0x00710B7A: an id that finds a creature gives `GetHostileTargetOfCreature`'s answer for that creature's own
+    /// commands: of two creatures, only the one attacking a hostile has a target, and a dead one has none.
     #[test]
     fn get_hostile_target_of_creature_id_0x00710b60_answers_for_the_creature_the_id_names() {
         use crate::{game::commands::ATTACK, gui::explore_actions::hostile_target_of_creature};
@@ -1851,8 +1869,8 @@ mod explore_mode_tests {
         w.placeable(p).and_then(|h| h.labels.primary_action.text.clone())
     }
 
-    /// 0x0070CDD2, 0x0070CDE0, 0x0070CEEB: an object that is neither a creature (6) nor a placeable (10) is "standard", and
-    /// "standard" takes no "_pressed".
+    /// 0x0070CDD2, 0x0070CDE0, 0x0070CEEB: an object that is neither a creature (6) nor a placeable (10) is "standard",
+    /// and "standard" takes no "_pressed".
     #[test]
     fn get_object_cursor_name_0x0070cda0_another_object_is_standard() {
         use crate::gui::explore_actions::get_object_cursor_name;
@@ -1863,9 +1881,9 @@ mod explore_mode_tests {
         }
     }
 
-    /// 0x0070CDF6-0x0070CE16: the kind is the secondary's (0x0070CC50) with input 0x32 down, else the primary's (0x0070CAD0): a
-    /// member of the party the controlled creature is not is "converse" (the primary's talk, 3) and, with the input down,
-    /// "standard" (the secondary's -1 on a creature in the party).
+    /// 0x0070CDF6-0x0070CE16: the kind is the secondary's (0x0070CC50) with input 0x32 down, else the primary's
+    /// (0x0070CAD0): a member of the party the controlled creature is not is "converse" (the primary's talk, 3) and,
+    /// with the input down, "standard" (the secondary's -1 on a creature in the party).
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_creature_takes_the_secondary_kind_with_the_input_down() {
         use crate::gui::explore_actions::{CURSOR_CONVERSE, get_object_cursor_name};
@@ -1918,8 +1936,8 @@ mod explore_mode_tests {
         );
     }
 
-    /// 0x0070CE6F-0x0070CE93 through the click: a creature with a conversation (kind 3) is "converse", "examine" with its
-    /// statue byte (+0xC94) set.
+    /// 0x0070CE6F-0x0070CE93 through the click: a creature with a conversation (kind 3) is "converse", "examine" with
+    /// its statue byte (+0xC94) set.
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_speaker_is_converse_and_a_statue_examine() {
         use crate::gui::explore_actions::{CURSOR_CONVERSE, CURSOR_EXAMINE, get_object_cursor_name};
@@ -1971,8 +1989,8 @@ mod explore_mode_tests {
         }
     }
 
-    /// 0x0070CEFC-0x0070CF03: a placeable whose interactive byte (+0x42C) is clear is "standard": no cell is read and the
-    /// controlled creature is not asked, so no label is written.
+    /// 0x0070CEFC-0x0070CF03: a placeable whose interactive byte (+0x42C) is clear is "standard": no cell is read and
+    /// the controlled creature is not asked, so no label is written.
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_placeable_not_interactive_is_standard_and_asks_nothing() {
         use crate::gui::explore_actions::get_object_cursor_name;
@@ -1989,8 +2007,8 @@ mod explore_mode_tests {
         assert_eq!(label(&w, p), None);
     }
 
-    /// 0x0070CF7D-0x0070CFAE: with input 0x32 down the cell is `CursorID`'s at GetAction(1), and the controlled creature is
-    /// not asked: an Unlock it cannot do still reads `CursorID`, and no label is written.
+    /// 0x0070CF7D-0x0070CFAE: with input 0x32 down the cell is `CursorID`'s at GetAction(1), and the controlled
+    /// creature is not asked: an Unlock it cannot do still reads `CursorID`, and no label is written.
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_placeable_with_the_input_down_reads_action1_unasked() {
         use crate::gui::explore_actions::get_object_cursor_name;
@@ -2004,9 +2022,10 @@ mod explore_mode_tests {
         assert_eq!(label(&w, locked), None);
     }
 
-    /// 0x0070CF37-0x0070CF71: with input 0x32 up the cell is at GetAction(0), `CursorID`'s where the controlled creature's
-    /// `CanPerformPlaceableAction` (0x006A8860) answers true, as it does for any action but Unlock; 0x0070CF5C-0x0070CF7B:
-    /// where it answers false (an Unlock by a creature with neither the skill nor the key) the cell is `Disabledcursorid`'s.
+    /// 0x0070CF37-0x0070CF71: with input 0x32 up the cell is at GetAction(0), `CursorID`'s where the controlled
+    /// creature's `CanPerformPlaceableAction` (0x006A8860) answers true, as it does for any action but Unlock;
+    /// 0x0070CF5C-0x0070CF7B: where it answers false (an Unlock by a creature with neither the skill nor the key) the
+    /// cell is `Disabledcursorid`'s.
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_placeable_reads_action0s_cursor_by_what_the_creature_can() {
         use crate::gui::explore_actions::get_object_cursor_name;
@@ -2018,8 +2037,9 @@ mod explore_mode_tests {
         }
     }
 
-    /// 0x0070CF4F-0x0070CF57: with input 0x32 up `CanPerformPlaceableAction` runs, and it ends in `RefreshActionLabels` with
-    /// its answer (0x006A88E2): the first label takes the enabled columns where the creature can and the disabled where not.
+    /// 0x0070CF4F-0x0070CF57: with input 0x32 up `CanPerformPlaceableAction` runs, and it ends in `RefreshActionLabels`
+    /// with its answer (0x006A88E2): the first label takes the enabled columns where the creature can and the disabled
+    /// where not.
     #[test]
     fn get_object_cursor_name_0x0070cda0_asking_the_creature_refreshes_the_placeables_labels() {
         use crate::gui::explore_actions::get_object_cursor_name;
@@ -2045,8 +2065,8 @@ mod explore_mode_tests {
         assert_eq!(get_object_cursor_name(&mut w, &host, p, false, true), "_pressed");
     }
 
-    /// 0x0070CFB0-0x0070CFF9: a name other than "standard" exactly takes "_pressed" while input 0x49 is down and is left
-    /// while it is up: a creature's name, a placeable's cell, and a cell differing from "standard" only in case.
+    /// 0x0070CFB0-0x0070CFF9: a name other than "standard" exactly takes "_pressed" while input 0x49 is down and is
+    /// left while it is up: a creature's name, a placeable's cell, and a cell differing from "standard" only in case.
     /// 0x0070CFB7-0x0070CFBE: "standard" never takes "_pressed", a table's cell that reads "standard" among them.
     #[test]
     fn get_object_cursor_name_0x0070cda0_puts_pressed_on_a_name_while_the_act_button_is_down() {
@@ -2084,8 +2104,8 @@ mod explore_mode_tests {
         );
     }
 
-    /// 0x0070CE20-0x0070CE65: kind 4 is "attack" while the party's common effect flags lack bit 4 (DISABLE_COMBAT), "standard"
-    /// with it: a selected creature with combat disabled, or nobody selected (the flags all ones).
+    /// 0x0070CE20-0x0070CE65: kind 4 is "attack" while the party's common effect flags lack bit 4 (DISABLE_COMBAT),
+    /// "standard" with it: a selected creature with combat disabled, or nobody selected (the flags all ones).
     #[test]
     fn get_object_cursor_name_0x0070cda0_attack_is_standard_while_the_party_cannot_fight() {
         use crate::{
@@ -2117,7 +2137,8 @@ mod explore_mode_tests {
     }
 
     /// 0x0070CE6F-0x0070CE93: kind 3 is "converse", or "examine" for a creature whose statue byte (+0xC94) is set.
-    /// 0x0070CE9D: kind 8 is "chest". 0x0070CEB3-0x0070CEDF: any kind but 4, 3, 8 and -1 (outside the party) is "standard".
+    /// 0x0070CE9D: kind 8 is "chest". 0x0070CEB3-0x0070CEDF: any kind but 4, 3, 8 and -1 (outside the party) is
+    /// "standard".
     #[test]
     fn get_object_cursor_name_0x0070cda0_talk_is_converse_or_examine_for_a_statue() {
         use crate::gui::explore_actions::{
@@ -2159,9 +2180,9 @@ mod explore_mode_tests {
             .expect("a command queued")
     }
 
-    /// `GameModeExplore::HandleMessage_PerformUseObjectMessage` 0x0070BC60 (0x0070BC83): `Orders::UseObject` is called with the
-    /// message's object whatever it is (only -1 is skipped, 0x007F6578): a creature's use of an id that is not in the world is queued as
-    /// the player's use command, where the app once dropped it before the call.
+    /// `GameModeExplore::HandleMessage_PerformUseObjectMessage` 0x0070BC60 (0x0070BC83): `Orders::UseObject` is called
+    /// with the message's object whatever it is (only -1 is skipped, 0x007F6578): a creature's use of an id that is not
+    /// in the world is queued as the player's use command, where the app once dropped it before the call.
     #[test]
     fn perform_use_object_0x0070bc60_forwards_an_object_that_is_not_in_the_world() {
         let (mut w, area) = world();
@@ -2176,8 +2197,8 @@ mod explore_mode_tests {
         assert_eq!(w.orders(user).unwrap().commands.len(), before);
     }
 
-    /// 0x0070BC6B..0x0070BC83: the message's +0x4 is `UseObject`'s user and +0x8 its object: the creature user is given the use of
-    /// the placeable, with the message's action, and the placeable is given nothing.
+    /// 0x0070BC6B..0x0070BC83: the message's +0x4 is `UseObject`'s user and +0x8 its object: the creature user is given
+    /// the use of the placeable, with the message's action, and the placeable is given nothing.
     #[test]
     fn perform_use_object_0x0070bc60_orders_the_user_on_the_object_with_the_action() {
         let (mut w, user, chest) = user_and_chest();
@@ -2189,8 +2210,8 @@ mod explore_mode_tests {
         assert!(w.orders(chest).unwrap().commands.is_empty());
     }
 
-    /// 0x0070BC6B..0x0070BC83 with the fields swapped: a placeable as the user is no creature, so `UseObject` orders nothing
-    /// (0x007F65B0): the handler does not reorder its fields.
+    /// 0x0070BC6B..0x0070BC83 with the fields swapped: a placeable as the user is no creature, so `UseObject` orders
+    /// nothing (0x007F65B0): the handler does not reorder its fields.
     #[test]
     fn perform_use_object_0x0070bc60_a_user_that_is_no_creature_is_ordered_nothing() {
         let (mut w, creature_id, chest) = user_and_chest();
@@ -2204,8 +2225,8 @@ mod explore_mode_tests {
         assert!(w.orders(creature_id).unwrap().commands.is_empty());
     }
 
-    /// 0x0070BC64 `MOVZX ECX, word ptr [EAX+0xc]`: only the action's low 16 bits reach `UseObject`, so the use command carries
-    /// the action & 0xFFFF.
+    /// 0x0070BC64 `MOVZX ECX, word ptr [EAX+0xc]`: only the action's low 16 bits reach `UseObject`, so the use command
+    /// carries the action & 0xFFFF.
     #[test]
     fn perform_use_object_0x0070bc60_passes_the_actions_low_word() {
         let (mut w, user, chest) = user_and_chest();
@@ -2220,8 +2241,8 @@ mod explore_mode_tests {
         assert_eq!(queued.ints, [2]);
     }
 
-    /// 0x0070BC64 then `UseObject`'s `CMP BX,0x4` (0x007F6586): an action whose low word is 4 is the attack (`Orders::Attack`,
-    /// 0x007F6410), whatever its high bits, not a use.
+    /// 0x0070BC64 then `UseObject`'s `CMP BX,0x4` (0x007F6586): an action whose low word is 4 is the attack
+    /// (`Orders::Attack`, 0x007F6410), whatever its high bits, not a use.
     #[test]
     fn perform_use_object_0x0070bc60_a_low_word_of_4_is_an_attack() {
         let (mut w, user, chest) = user_and_chest();
@@ -2240,8 +2261,8 @@ mod explore_mode_tests {
         assert!(commands.iter().all(|c| c.kind != crate::game::commands::USE_OBJECT));
     }
 
-    /// AreaObjectsIterator::CollectCandidates 0x007C5430 (0x007C5440, 0x007C5456): with no controlled creature in an area nothing
-    /// is collected; with one, only the objects of its area.
+    /// AreaObjectsIterator::CollectCandidates 0x007C5430 (0x007C5440, 0x007C5456): with no controlled creature in an
+    /// area nothing is collected; with one, only the objects of its area.
     #[test]
     fn area_objects_iterator_collect_candidates_0x007c5430_takes_only_the_controlled_creatures_area() {
         use crate::game::party::selection::set_selection;
@@ -2277,7 +2298,8 @@ mod explore_mode_tests {
             Self::SecondaryOnTarget,
         ];
 
-        /// The handler's address and, in it, the kind's call, the placeable's action slot (`PUSH`), the no-object tests.
+        /// The handler's address and, in it, the kind's call, the placeable's action slot (`PUSH`), the no-object
+        /// tests.
         fn at(self) -> &'static str {
             match self {
                 Self::PrimaryUnderCursor => {
@@ -2359,8 +2381,8 @@ mod explore_mode_tests {
         }
     }
 
-    /// 0x0071331D..0x0071332B: a placeable whose Action1 is 4 (Destroy) gives the secondary kind 4, so the selected member is
-    /// ordered to attack it, not to use it.
+    /// 0x0071331D..0x0071332B: a placeable whose Action1 is 4 (Destroy) gives the secondary kind 4, so the selected
+    /// member is ordered to attack it, not to use it.
     #[test]
     fn perform_secondary_action_0x00713300_attacks_a_placeable_whose_action1_is_destroy() {
         let (mut w, area) = controlled_world();
@@ -2386,9 +2408,9 @@ mod explore_mode_tests {
         assert_eq!(w.creature_data(hero).combat.attack_target(), Some(barrel));
     }
 
-    /// 0x0071336C calls GetPrimaryActionKind, not the secondary: a stealthed hostile gives 0, so the default action orders no
-    /// attack. 0x007133AC calls GetSecondaryActionKind, which tests no stealth: the same hostile still gives 4 and is
-    /// attacked by the secondary action on the target.
+    /// 0x0071336C calls GetPrimaryActionKind, not the secondary: a stealthed hostile gives 0, so the default action
+    /// orders no attack. 0x007133AC calls GetSecondaryActionKind, which tests no stealth: the same hostile still gives
+    /// 4 and is attacked by the secondary action on the target.
     #[test]
     fn the_stealth_bars_the_default_action_and_not_the_secondary_action_on_the_target() {
         let (mut w, area) = controlled_world();
@@ -2474,8 +2496,8 @@ mod explore_mode_tests {
         }
     }
 
-    /// `kind` carried out on `target` (GameModeExplore::PerformActionOnTarget 0x00712830), `secondary` its third argument,
-    /// with `data` for the tables.
+    /// `kind` carried out on `target` (GameModeExplore::PerformActionOnTarget 0x00712830), `secondary` its third
+    /// argument, with `data` for the tables.
     fn perform(
         w: &mut crate::world::World,
         data: &dyn crate::world::game::Data,
@@ -2514,7 +2536,8 @@ mod explore_mode_tests {
         w.orders(c).unwrap().commands.iter().map(|q| q.kind).collect()
     }
 
-    /// 0x007128D0..0x00712924: kind 3 gives the first filtered member `Orders::Talk` on the target: a conversation with it.
+    /// 0x007128D0..0x00712924: kind 3 gives the first filtered member `Orders::Talk` on the target: a conversation with
+    /// it.
     #[test]
     fn perform_action_on_target_0x00712830_talk_orders_the_first_member_to_converse() {
         let (mut w, area) = controlled_world();
@@ -2546,7 +2569,8 @@ mod explore_mode_tests {
         assert!(w.orders(hero).unwrap().commands.is_empty());
     }
 
-    /// 0x0071290C `operator[](0)`: only the first filtered member talks; a barred first member is passed over for the next.
+    /// 0x0071290C `operator[](0)`: only the first filtered member talks; a barred first member is passed over for the
+    /// next.
     #[test]
     fn perform_action_on_target_0x00712830_talk_is_the_first_filtered_members_alone() {
         let (mut w, area) = controlled_world();
@@ -2649,8 +2673,8 @@ mod explore_mode_tests {
         assert!(w.orders(hero).unwrap().commands.is_empty());
     }
 
-    /// 0x00712C14..0x00712C53: kind 8 on a dead creature whose bag link names a placeable in the world uses the bag, with
-    /// the bag's action.
+    /// 0x00712C14..0x00712C53: kind 8 on a dead creature whose bag link names a placeable in the world uses the bag,
+    /// with the bag's action.
     #[test]
     fn perform_action_on_target_0x00712830_use_on_a_corpse_uses_its_body_bag() {
         let (mut w, area) = controlled_world();
@@ -2671,8 +2695,8 @@ mod explore_mode_tests {
         );
     }
 
-    /// 0x00712C3D / 0x00712C4D: a dead creature with no bag link, or a link to an object no longer in the world, stays the
-    /// target; a creature's slot 0x100 answers 0, so no use is ordered.
+    /// 0x00712C3D / 0x00712C4D: a dead creature with no bag link, or a link to an object no longer in the world, stays
+    /// the target; a creature's slot 0x100 answers 0, so no use is ordered.
     #[test]
     fn perform_action_on_target_0x00712830_use_on_a_corpse_without_a_bag_orders_nothing() {
         let (mut w, area) = controlled_world();
@@ -2708,8 +2732,8 @@ mod explore_mode_tests {
         assert!(w.orders(hero).unwrap().commands.is_empty());
     }
 
-    /// 0x007128B5 `CMP EAX,0x5 / JA` (the default 0x00712D8E): kinds 0, 1, 2, 7 and past 8 do nothing, on a hostile and on
-    /// a placeable alike: no order, no attack target, the selection as it was.
+    /// 0x007128B5 `CMP EAX,0x5 / JA` (the default 0x00712D8E): kinds 0, 1, 2, 7 and past 8 do nothing, on a hostile and
+    /// on a placeable alike: no order, no attack target, the selection as it was.
     #[test]
     fn perform_action_on_target_0x00712830_any_other_kind_does_nothing() {
         let (mut w, area) = controlled_world();

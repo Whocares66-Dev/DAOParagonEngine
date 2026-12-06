@@ -235,19 +235,20 @@ pub fn keep_created_actions<A>(actions: &mut Vec<A>, kind: impl Fn(&A) -> u8) {
     actions.retain(|x| ActionKind::from_number(kind(x)).is_some());
 }
 
-/// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120), whole, over the actors' action lists (`actors[a]`, the player's +0x1CC
-/// vector) with the henchman actor's index and its id (`Actor+0x1C`, the value 0x007DF2C3 stores). `template` is the cut's own
-/// henchman list (CutsceneHenchmanActions, +0x230). `kind` reads an action's type byte (+0xC) and `target` a head tracking's
-/// target (+0x28), none for another kind. No henchman actor (+0x22C null, 0x007DF12E) does nothing. In order:
-/// 1. the henchman's animation actions (type 4, [`ActionKind::PlayAnimation`], the compare at 0x007DF193) are removed from the last
-///    down to index 1: the first action is never examined (the loop ends at 0x007DF1AC, and is skipped at 0x007DF155 with fewer
-///    than two), whatever its type;
-/// 2. each template action is added to the henchman's list (`Actor::AddAction` 0x007DEAC0, at 0x007DF205), so it comes after the
-///    actions kept; one of a type `CreateAction` (0x007DDAA0) makes nothing of ([`ActionKind::from_number`] none) is not added
-///    (`AddAction` pushes only a made action, 0x007DEAD6);
-/// 3. then every actor's actions, the henchman's own now included, from the last down: a head-tracking action (type 28, the compare
-///    at 0x007DF2A8) whose target is [`HENCHMAN_TARGET`] (0x007DF2B1) is removed from the henchman's own list (0x007DF2BB, taken
-///    through `VectorRemoveValue`) and on any other actor aimed at the henchman's id.
+/// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120), whole, over the actors' action lists (`actors[a]`, the player's
+/// +0x1CC vector) with the henchman actor's index and its id (`Actor+0x1C`, the value 0x007DF2C3 stores). `template` is
+/// the cut's own henchman list (CutsceneHenchmanActions, +0x230). `kind` reads an action's type byte (+0xC) and
+/// `target` a head tracking's target (+0x28), none for another kind. No henchman actor (+0x22C null, 0x007DF12E) does
+/// nothing. In order:
+/// 1. the henchman's animation actions (type 4, [`ActionKind::PlayAnimation`], the compare at 0x007DF193) are removed
+///    from the last down to index 1: the first action is never examined (the loop ends at 0x007DF1AC, and is skipped at
+///    0x007DF155 with fewer than two), whatever its type;
+/// 2. each template action is added to the henchman's list (`Actor::AddAction` 0x007DEAC0, at 0x007DF205), so it comes
+///    after the actions kept; one of a type `CreateAction` (0x007DDAA0) makes nothing of ([`ActionKind::from_number`]
+///    none) is not added (`AddAction` pushes only a made action, 0x007DEAD6);
+/// 3. then every actor's actions, the henchman's own now included, from the last down: a head-tracking action (type 28,
+///    the compare at 0x007DF2A8) whose target is [`HENCHMAN_TARGET`] (0x007DF2B1) is removed from the henchman's own
+///    list (0x007DF2BB, taken through `VectorRemoveValue`) and on any other actor aimed at the henchman's id.
 pub fn apply_henchman_actions<A: Clone>(
     actors: &mut [Vec<A>],
     henchman: usize,

@@ -1,5 +1,6 @@
-//! What an item's stat is as a script and a movie read it (`ForScript_GetItemStat` 0x00753CE0, `GuiFSCommand::GetItemStat` 0x007152F0),
-//! and the inventory size a base item gives (`CItem::GetInventorySize` 0x00A66570).
+//! What an item's stat is as a script and a movie read it (`ForScript_GetItemStat` 0x00753CE0,
+//! `GuiFSCommand::GetItemStat` 0x007152F0), and the inventory size a base item gives (`CItem::GetInventorySize`
+//! 0x00A66570).
 
 use super::*;
 use crate::game::items::get_inventory_size;
@@ -12,7 +13,8 @@ const STAT: i32 = 7;
 /// The itemstats cell of the stat's column and the materialrules row a material type names (materialtypes' Material 4).
 const CELL: f32 = 12.0;
 const RULE: i32 = 4;
-/// The material type that names materialrules row 4, one that names row 0 (the tables' 82), and one with no materialtypes row.
+/// The material type that names materialrules row 4, one that names row 0 (the tables' 82), and one with no
+/// materialtypes row.
 const RULED: i32 = 91;
 const RULE_ZERO: i32 = 82;
 const NO_MATERIAL_ROW: i32 = 99;
@@ -58,9 +60,10 @@ impl Tweak {
     }
 }
 
-/// When a script reads an item's stat, the item script commands shall immediately answer its base item's itemstats cell in the
-/// column the stat's label names times its material's factor. [`ForScript_GetItemStat` 0x00753CE0 at 0x00753CEF, 0x00753D22,
-/// 0x00753D33, 0x00753D59, 0x00753D5E to 0x00753D6C; `GetStatColumnHash` 0x007530A0 at 0x0075310D, 0x00753118, 0x007530E0]
+/// When a script reads an item's stat, the item script commands shall immediately answer its base item's itemstats cell
+/// in the column the stat's label names times its material's factor. [`ForScript_GetItemStat` 0x00753CE0 at 0x00753CEF,
+/// 0x00753D22, 0x00753D33, 0x00753D59, 0x00753D5E to 0x00753D6C; `GetStatColumnHash` 0x007530A0 at 0x0075310D,
+/// 0x00753118, 0x007530E0]
 #[test]
 fn an_items_stat_is_its_base_items_cell_times_its_materials_factor() {
     use Tweak::{MixedCase, NoCell, NoLabel, Plain, Rule};
@@ -88,8 +91,8 @@ fn an_items_stat_is_its_base_items_cell_times_its_materials_factor() {
     }
 }
 
-/// When a script reads a stat of an item made of leather, the item script commands shall immediately answer its base item's cell
-/// times leather's factor. [`ForScript_GetItemStat` 0x00753CE0 called at 0x006656D5]
+/// When a script reads a stat of an item made of leather, the item script commands shall immediately answer its base
+/// item's cell times leather's factor. [`ForScript_GetItemStat` 0x00753CE0 called at 0x006656D5]
 #[test]
 fn get_item_stat_answers_the_cell_times_leathers_factor() {
     let cases = [
@@ -106,8 +109,9 @@ fn get_item_stat_answers_the_cell_times_leathers_factor() {
     }
 }
 
-/// When GetItemStat is run over a value on the stack, the item script commands shall immediately pop the object and then the stat and push
-/// one float, the value under them left. [`GetItemStat` 0x00665670 at 0x00665685, 0x006656AC, 0x006656EC]
+/// When GetItemStat is run over a value on the stack, the item script commands shall immediately pop the object and
+/// then the stat and push one float, the value under them left. [`GetItemStat` 0x00665670 at 0x00665685, 0x006656AC,
+/// 0x006656EC]
 #[test]
 fn get_item_stat_pops_the_object_then_the_stat_and_pushes_one_float() {
     let mut b = bench();
@@ -130,8 +134,9 @@ enum Asked {
     Garbage,
 }
 
-/// When a movie asks for "<item> <stat>", the item shall immediately answer its stat as GetItemStat does, and no value for an id no item has.
-/// Lodged here, the interface's at its rollout. [`GuiFSCommand::GetItemStat` 0x007152F0 at 0x007153D5, 0x007153E5, 0x007153CC]
+/// When a movie asks for "<item> <stat>", the item shall immediately answer its stat as GetItemStat does, and no value
+/// for an id no item has. Lodged here, the interface's at its rollout. [`GuiFSCommand::GetItemStat` 0x007152F0 at
+/// 0x007153D5, 0x007153E5, 0x007153CC]
 #[test]
 fn a_movie_asking_an_items_stat_is_answered_as_the_script_command_answers() {
     let cases = [
@@ -175,9 +180,9 @@ impl Size {
     }
 }
 
-/// When the inventory size of a base item is asked, the item shall immediately give bitm_base's InvSlotWidth and InvSlotHeight at its row,
-/// each -1 where its cell is missing. [`CItem::GetInventorySize` 0x00A66570 at 0x00A66579, 0x00A66582, 0x00A66593, 0x00A665A5;
-/// `CRules::GetInt` 0x00A2CCC0]
+/// When the inventory size of a base item is asked, the item shall immediately give bitm_base's InvSlotWidth and
+/// InvSlotHeight at its row, each -1 where its cell is missing. [`CItem::GetInventorySize` 0x00A66570 at 0x00A66579,
+/// 0x00A66582, 0x00A66593, 0x00A665A5; `CRules::GetInt` 0x00A2CCC0]
 #[test]
 fn a_base_items_inventory_size_is_its_rows_width_and_height() {
     const BASE: i32 = 301;

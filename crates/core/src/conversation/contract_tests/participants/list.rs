@@ -1,13 +1,13 @@
-//! The participant records (`Conversation` +0x70, 0x14 bytes each: the id, bound +4, marked +5, the pose +8 and +0xC, the
-//! ambient pattern +0x10) as the cut and the dialogue mode change them, and who the list holds still
+//! The participant records (`Conversation` +0x70, 0x14 bytes each: the id, bound +4, marked +5, the pose +8 and +0xC,
+//! the ambient pattern +0x10) as the cut and the dialogue mode change them, and who the list holds still
 //! (`GameModeDialog::IsParticipant` 0x0068CC30 over `Conversation::HasParticipant` 0x007F0930).
 
 use super::*;
 use crate::conversation::cutscene::follower_ani_hack::PoseRecord;
 use crate::conversation::participants::{admit, erase, let_go};
 
-/// One call a caller makes on the list: the cut (`BindParticipant`, `MarkParticipantForRemoval`, the actor's pattern), the
-/// dialogue mode and the conversation (`AddParticipant`, the releases and removals).
+/// One call a caller makes on the list: the cut (`BindParticipant`, `MarkParticipantForRemoval`, the actor's pattern),
+/// the dialogue mode and the conversation (`AddParticipant`, the releases and removals).
 #[derive(Clone, Copy, Debug)]
 enum Op {
     Add(u32),
@@ -25,8 +25,8 @@ enum Op {
 }
 use Op::*;
 
-/// What one call answered: the releases it made (id and the ambient pattern handed to the restore), the records it erased,
-/// and for a bind whether the binding was due.
+/// What one call answered: the releases it made (id and the ambient pattern handed to the restore), the records it
+/// erased, and for a bind whether the binding was due.
 #[derive(Debug, Default, PartialEq)]
 struct Answer {
     released: Vec<(u32, i32)>,
@@ -157,8 +157,8 @@ fn check(cases: Vec<Case>) {
     }
 }
 
-/// When a creature is added, the conversation shall immediately list it last, unbound and unmarked, or, if it is listed,
-/// clear its record's mark alone. [AddParticipant 0x007F19E0: 0x007F1A1C, 0x007F1A29, 0x007F1A2A]
+/// When a creature is added, the conversation shall immediately list it last, unbound and unmarked, or, if it is
+/// listed, clear its record's mark alone. [AddParticipant 0x007F19E0: 0x007F1A1C, 0x007F1A29, 0x007F1A2A]
 #[test]
 fn an_added_creature_is_listed_last_or_has_its_mark_cleared() {
     check(vec![
@@ -431,9 +431,10 @@ fn a_cut_staged_where_it_stands_releases_all_but_the_speaker_and_the_player() {
     ]);
 }
 
-/// When a participant is released, the conversation shall immediately hand the restore the ambient pattern its cut actor
-/// gave since the record's last add, first bind or release, or -1 for none. [AddParticipant 0x007F19E0: 0x007F1A04;
-/// BindParticipant 0x007F1E90: 0x007F1ED3; ReleaseParticipant 0x007F0790: 0x007F084C; UpdatePoseTransition 0x007CE490]
+/// When a participant is released, the conversation shall immediately hand the restore the ambient pattern its cut
+/// actor gave since the record's last add, first bind or release, or -1 for none. [AddParticipant 0x007F19E0:
+/// 0x007F1A04; BindParticipant 0x007F1E90: 0x007F1ED3; ReleaseParticipant 0x007F0790: 0x007F084C; UpdatePoseTransition
+/// 0x007CE490]
 #[test]
 fn a_release_hands_on_the_pattern_the_cut_gave_since_the_record_began() {
     check(vec![
@@ -490,9 +491,9 @@ fn a_release_hands_on_the_pattern_the_cut_gave_since_the_record_began() {
 }
 
 /// Whenever a creature is listed, the conversation shall give its cut actors the pose and loop time written since its
-/// record's add, first bind or release, else -1 and 0.
-/// [FindConversationParticipant 0x007CD250, UpdatePoseTransition 0x007CE490, UpdateFollowerAniHack 0x007D6140: 0x007D6601;
-/// AddParticipant 0x007F19E0, BindParticipant 0x007F1E90, ReleaseParticipant 0x007F0790]
+/// record's add, first bind or release, else -1 and 0. [FindConversationParticipant 0x007CD250, UpdatePoseTransition
+/// 0x007CE490, UpdateFollowerAniHack 0x007D6140: 0x007D6601; AddParticipant 0x007F19E0, BindParticipant 0x007F1E90,
+/// ReleaseParticipant 0x007F0790]
 #[test]
 fn a_records_pose_lasts_until_its_release() {
     let written = PoseRecord { pose: 4, time: 2.5 };
@@ -538,9 +539,9 @@ fn a_records_pose_lasts_until_its_release() {
     }
 }
 
-/// In the dialogue mode, IsParticipant shall immediately answer 1 for a creature from its add to the conversation, bound,
-/// released or marked, until its record is erased. [IsParticipant 0x0068CC30:
-/// 0x0068CC45; HasParticipant 0x007F0930 over FindParticipant 0x007EF400; CCCreature::Update 0x006BE500..0x006BE51C]
+/// In the dialogue mode, IsParticipant shall immediately answer 1 for a creature from its add to the conversation,
+/// bound, released or marked, until its record is erased. [IsParticipant 0x0068CC30: 0x0068CC45; HasParticipant
+/// 0x007F0930 over FindParticipant 0x007EF400; CCCreature::Update 0x006BE500..0x006BE51C]
 #[test]
 fn a_dialogue_holds_a_participant_from_its_add_until_its_record_is_erased() {
     // (case, what is done to creature `a` after its add, whether it is still a participant)
@@ -613,8 +614,9 @@ fn nothing_is_a_participant_while_the_mode_is_left_or_its_conversation_deleted()
 }
 
 /// While a conversation other than the dialogue mode's is deleted (a bark ending), IsParticipant shall answer for the
-/// mode's conversation as before: the ending byte is the deleted conversation's own, and IsParticipant asks it of the mode's
-/// alone. [~Conversation 0x007F0F50: 0x007F0F80 (its own +0x94); HasParticipant 0x007F0930; IsParticipant 0x0068CC30]
+/// mode's conversation as before: the ending byte is the deleted conversation's own, and IsParticipant asks it of the
+/// mode's alone. [~Conversation 0x007F0F50: 0x007F0F80 (its own +0x94); HasParticipant 0x007F0930; IsParticipant
+/// 0x0068CC30]
 #[test]
 fn a_conversation_ending_beside_the_modes_leaves_its_participants_in_conversation() {
     for modes in [false, true] {
@@ -647,9 +649,9 @@ fn a_conversation_ending_beside_the_modes_leaves_its_participants_in_conversatio
     }
 }
 
-/// In the dialogue mode with no conversation open, IsParticipant shall immediately answer 1 for an object the dialogue's
-/// cut player has bound and 0 for any other. [IsParticipant 0x0068CC30: 0x0068CC4A..0x0068CC56; CutscenePlayer::IsObjectBound
-/// 0x007D05B0]
+/// In the dialogue mode with no conversation open, IsParticipant shall immediately answer 1 for an object the
+/// dialogue's cut player has bound and 0 for any other. [IsParticipant 0x0068CC30: 0x0068CC4A..0x0068CC56;
+/// CutscenePlayer::IsObjectBound 0x007D05B0]
 #[test]
 fn with_no_conversation_the_dialogues_cut_actors_are_its_participants() {
     let (mut w, a) = world_with(ObjectType::Creature, "a", Vec3::ZERO);
@@ -660,9 +662,10 @@ fn with_no_conversation_the_dialogues_cut_actors_are_its_participants() {
     assert!(!w.is_participant(b));
 }
 
-/// When asked whether an object is in dialogue or a cutscene (the band pass, SetVisible), the game shall immediately answer
-/// IsParticipant in mode 4, the cut's binding in mode 5, and 0 in every other mode. [IsObjectInDialogOrCutscene 0x005D5600: 0x005D561D, 0x005D561F, 0x005D5622, 0x005D5624, 0x005D5629; HasActor
-/// 0x00691EE0, IsObjectBound 0x007D05B0]
+/// When asked whether an object is in dialogue or a cutscene (the band pass, SetVisible), the game shall immediately
+/// answer IsParticipant in mode 4, the cut's binding in mode 5, and 0 in every other mode. [IsObjectInDialogOrCutscene
+/// 0x005D5600: 0x005D561D, 0x005D561F, 0x005D5622, 0x005D5624, 0x005D5629; HasActor 0x00691EE0, IsObjectBound
+/// 0x007D05B0]
 #[test]
 fn in_dialogue_or_cutscene_asks_the_modes_own_list() {
     // (case, the mode, the conversation's list holds the object, the cut has bound it, the answer)

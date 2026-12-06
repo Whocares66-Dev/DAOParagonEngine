@@ -1,16 +1,17 @@
-//! Draws the frame effects frame.rs plans (#358): the game's back buffer is the camera's main texture, drawn on with the
-//! states' own blends; `BackBufferCopy` and the other named targets are real textures, shared by name and kept from frame
-//! to frame as the game's are (0x00458E50). A copy is a texture copy (FBICopyBackbufferToTarget 0x0045D7B0, StretchRect).
+//! Draws the frame effects frame.rs plans (#358): the game's back buffer is the camera's main texture, drawn on with
+//! the states' own blends; `BackBufferCopy` and the other named targets are real textures, shared by name and kept from
+//! frame to frame as the game's are (0x00458E50). A copy is a texture copy (FBICopyBackbufferToTarget 0x0045D7B0,
+//! StretchRect).
 //!
 //! [`SEMANTICS`] is what has a ported shader: a material's semantic, by the file's names, with its entry point in
-//! shaders/dao_frame.wesl or dao_dof.wesl, the textures and floats it reads, and its .sta's blend. Each float goes into the
-//! pass's uniform in the row's order. What is not here is not drawn, and frame.rs says so: FadeToSepia's SepiaFade and
-//! MotionBlur (da_sepiafade, da_motionblur: no shader ported, nothing found running them).
+//! shaders/dao_frame.wesl or dao_dof.wesl, the textures and floats it reads, and its .sta's blend. Each float goes into
+//! the pass's uniform in the row's order. What is not here is not drawn, and frame.rs says so: FadeToSepia's SepiaFade
+//! and MotionBlur (da_sepiafade, da_motionblur: no shader ported, nothing found running them).
 //!
-//! Each row is the technique of the player's usual detail: the first block whose test holds (SelectTechnique 0x005073C0).
-//! Not ported: HBlurBloom's and VBlurBloom's five taps at detail 1, and at detail 0 (where a shader model 3 test fails) the
-//! SM2 techniques of those, HSLMatrix, HSLMatrixFade, CreateDownsampledCoC and ComposeOnScreenDoF: every detail draws the
-//! rows here (noted on #358).
+//! Each row is the technique of the player's usual detail: the first block whose test holds (SelectTechnique
+//! 0x005073C0). Not ported: HBlurBloom's and VBlurBloom's five taps at detail 1, and at detail 0 (where a shader model
+//! 3 test fails) the SM2 techniques of those, HSLMatrix, HSLMatrixFade, CreateDownsampledCoC and ComposeOnScreenDoF:
+//! every detail draws the rows here (noted on #358).
 
 use crate::render::frame::{ColourCurves, FramePlan};
 use crate::render::grade::matrix;
@@ -485,7 +486,8 @@ fn blend_of(blend: Blend) -> Option<BlendState> {
     }
 }
 
-/// Each semantic's pipeline for the frame's format, which the targets share: the game's A8R8G8B8, gamma values as stored.
+/// Each semantic's pipeline for the frame's format, which the targets share: the game's A8R8G8B8, gamma values as
+/// stored.
 fn prepare_pipelines(
     mut pipelines: ResMut<FramePipelines>,
     cache: Res<PipelineCache>,
@@ -550,15 +552,16 @@ fn prepare_frame(
     };
     let main = view.main_texture().size();
     let format = view.main_texture_format();
-    // INFERRED (#169): sized by the window now; the game bakes a `.width` at parse, and whether a resize parses again is unread.
+    // INFERRED (#169): sized by the window now; the game bakes a `.width` at parse, and whether a resize parses again
+    // is unread.
     let sized = |t: &TargetSize| {
         (
             parse_size(&t.width, main.width, main.height).max(1),
             parse_size(&t.height, main.width, main.height).max(1),
         )
     };
-    // An unshared target lives as long as its instance (FBRenderTargetResource::Create 0x00461C00), which the plan names
-    // while it does; a shared one stays registered (RegisterSharedTarget 0x00458E50).
+    // An unshared target lives as long as its instance (FBRenderTargetResource::Create 0x00461C00), which the plan
+    // names while it does; a shared one stays registered (RegisterSharedTarget 0x00458E50).
     targets
         .0
         .retain(|name, target| target.shared || plan.targets.iter().any(|t| t.name == *name));
@@ -765,9 +768,9 @@ mod tests {
         assert!((values[18] - 1.0).abs() < 1e-5);
     }
 
-    /// IlluminationMaskMult.psh scales the whole texel it samples, alpha with it (`texld r0` then `mul r0, r0, r1.x` into
-    /// oC0): the bloom mask keeps the back buffer's alpha, which the blurs' centre test and FinalComp's SRCALPHA blend
-    /// read, and puts no alpha of its own in place of it.
+    /// IlluminationMaskMult.psh scales the whole texel it samples, alpha with it (`texld r0` then `mul r0, r0, r1.x`
+    /// into oC0): the bloom mask keeps the back buffer's alpha, which the blurs' centre test and FinalComp's SRCALPHA
+    /// blend read, and puts no alpha of its own in place of it.
     #[test]
     fn the_bloom_mask_scales_the_frame_alpha_with_its_colour() {
         let body = crate::render::shader_fn_body(include_str!("shaders/dao_frame.wesl"), "bloom_mask");

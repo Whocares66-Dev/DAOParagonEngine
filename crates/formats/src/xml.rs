@@ -50,8 +50,8 @@ impl Element {
         })
     }
 
-    /// `TiXmlElement::GetText`: the element's first child's text where that child is a text, none otherwise (no child, or
-    /// an element first).
+    /// `TiXmlElement::GetText`: the element's first child's text where that child is a text, none otherwise (no child,
+    /// or an element first).
     pub fn text(&self) -> Option<&str> {
         match self.children.first() {
             Some(Node::Text(t)) => Some(t),
@@ -163,7 +163,8 @@ impl<'a> Parser<'a> {
         Some(rest[..len].to_owned())
     }
 
-    /// An element after its `<`: its name, attributes, and either `/>` or its content and its closing tag of the same name.
+    /// An element after its `<`: its name, attributes, and either `/>` or its content and its closing tag of the same
+    /// name.
     fn element(&mut self) -> Option<Element> {
         let mut e = Element {
             name: self.name()?,
@@ -239,8 +240,8 @@ fn condensed(raw: &str) -> String {
     )
 }
 
-/// The entities read (`TiXmlBase::GetEntity`): the five named, `&#x<hex>;` and `&#<decimal>;` as their character; any other
-/// `&` kept as it is.
+/// The entities read (`TiXmlBase::GetEntity`): the five named, `&#x<hex>;` and `&#<decimal>;` as their character; any
+/// other `&` kept as it is.
 fn entities(raw: &str) -> String {
     const NAMED: [(&str, char); 5] = [
         ("&amp;", '&'),
@@ -291,8 +292,8 @@ mod tests {
         assert_eq!(root.text(), Some("one two three"));
     }
 
-    /// A CDATA section is the element's text as it stands, its line ends and spaces kept and no entity read, though white
-    /// space stands between it and the element's tags.
+    /// A CDATA section is the element's text as it stands, its line ends and spaces kept and no entity read, though
+    /// white space stands between it and the element's tags.
     #[test]
     fn a_cdata_section_is_kept_as_it_stands() {
         let root = read(b"<a>\n   <![CDATA[ x &amp;\n  y ]]>\n</a>").unwrap();

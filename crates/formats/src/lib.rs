@@ -36,9 +36,10 @@
 //! - [`clip`]: an animation clip (`.ani`): its channels and their keys, the rotations decoded; and its events (`.evt`).
 //! - [`gad`]: a clip's root motion (`.gad`): its travel's and turn's keys.
 //! - [`anb`]: a blend tree (`.anb`): a creature's (GFF4), its named nodes and their clips; a room's (XML).
-//! - [`level`]: a level's layout (`.arl`), its rooms' definitions (`.rml`) and its rooms' lights (`_ll.mmh`, `_lc.mmh`).
-//! - [`walk_grid`]: the walk grid, a level's (in its `.arl`) and a placeable's patches (`.pwk`): cells, heights, sounds,
-//!   light subsets, the coarse levels and the static collision as written.
+//! - [`level`]: a level's layout (`.arl`), its rooms' definitions (`.rml`) and its rooms' lights (`_ll.mmh`,
+//!   `_lc.mmh`).
+//! - [`walk_grid`]: the walk grid, a level's (in its `.arl`) and a placeable's patches (`.pwk`): cells, heights,
+//!   sounds, light subsets, the coarse levels and the static collision as written.
 //! - [`wind`]: a level's wind (`.wnd`): what the trees and the cloth are blown with.
 //! - [`area`]: an area (`.are`): its own fields and variables, and every object placed in it with its kind's fields.
 //! - [`cutscene`]: a cutscene (`.cut`), and one a conversation's line holds: its clock, end script, area, stage and

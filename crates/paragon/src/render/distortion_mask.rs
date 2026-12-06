@@ -1,41 +1,42 @@
 //! The game's distortion, whole (#377): the DistortionMask target, the distortion draws into it, and the composite that
 //! offsets the frame by it.
 //!
-//! What the game does (DAOLib dev/FRAME_EFFECTS.md; `da_distortion.ffx.xml` and `distortionmask.sta.xml`, `dadistortion.mat.xml`,
-//! `ppquadnoblendmirror.sta.xml`, `distortion.psh.fxo` of patch002.erf, read through ghilana and fxc /dumpbin, 2026-11-05):
+//! What the game does (DAOLib dev/FRAME_EFFECTS.md; `da_distortion.ffx.xml` and `distortionmask.sta.xml`,
+//! `dadistortion.mat.xml`, `ppquadnoblendmirror.sta.xml`, `distortion.psh.fxo` of patch002.erf, read through ghilana
+//! and fxc /dumpbin, 2026-11-05):
 //!
-//! - **The target**: `DistortionMask`, A8R8G8B8 at the back buffer's size, `autoclear="0.5 0.5 0.5 0.705"`, drawn over the
-//!   back buffer's depth (`depth="BACKBUFFER"`). The effect binds it at StaticGeomEnd (`bind DistortionMask at 0 viewport
-//!   stored`), after da_copybackbuffer's copy of the frame (BackBufferCopy).
+//! - **The target**: `DistortionMask`, A8R8G8B8 at the back buffer's size, `autoclear="0.5 0.5 0.5 0.705"`, drawn over
+//!   the back buffer's depth (`depth="BACKBUFFER"`). The effect binds it at StaticGeomEnd (`bind DistortionMask at 0
+//!   viewport stored`), after da_copybackbuffer's copy of the frame (BackBufferCopy).
 //! - **The draws** (the `Distortion` and `Distortion_Diffuse` groups, after the water and the fading trees, before the
-//!   transparent geometry): DistortionMask.sta, no depth write, cull CW, alpha test GREATER 0, blend SRCBLEND DESTALPHA and
-//!   DESTBLEND INVDESTALPHA, with SEPARATEALPHABLENDENABLE: alpha SRCBLENDALPHA DESTALPHA and DESTBLENDALPHA ZERO. The
-//!   pixel shader is DistortionGeom.psh (`dao_distortion.wesl`).
+//!   transparent geometry): DistortionMask.sta, no depth write, cull CW, alpha test GREATER 0, blend SRCBLEND DESTALPHA
+//!   and DESTBLEND INVDESTALPHA, with SEPARATEALPHABLENDENABLE: alpha SRCBLENDALPHA DESTALPHA and DESTBLENDALPHA ZERO.
+//!   The pixel shader is DistortionGeom.psh (`dao_distortion.wesl`).
 //! - **The composite** at DistortionMaskEnd (`ApplyDistortion`: PassThrough.vsh with Distortion.psh under
 //!   PPQuadNoBlendMirror.sta): a full-screen pass over the back buffer, the frame redrawn from BackBufferCopy at each
-//!   pixel's offset in the mask, unless the pixel it reaches is itself undistorted (`dao_distortion_composite.wesl`). The
-//!   effect then copies the back buffer to BackBufferCopy and rebinds the back buffer.
+//!   pixel's offset in the mask, unless the pixel it reaches is itself undistorted (`dao_distortion_composite.wesl`).
+//!   The effect then copies the back buffer to BackBufferCopy and rebinds the back buffer.
 //!
 //! Here the draws are this pass over the main pass's depth buffer, read as it stands (the shader's texkill against the
-//! distance target, b5, is a depth test), in the render graph after the opaque pass and before the transparent one, where
-//! Bevy's transmissive phase (the distortion's old place) sat. A copy of the main texture is BackBufferCopy. Meshes are
-//! the entities carrying a [`DistortionDraw`]: an emitter's quads (vfx/start.rs) and a level surface's second pass
-//! (level.rs).
+//! distance target, b5, is a depth test), in the render graph after the opaque pass and before the transparent one,
+//! where Bevy's transmissive phase (the distortion's old place) sat. A copy of the main texture is BackBufferCopy.
+//! Meshes are the entities carrying a [`DistortionDraw`]: an emitter's quads (vfx/start.rs) and a level surface's
+//! second pass (level.rs).
 //!
 //! Departures: the effect's other events (da_copybackbuffer's copy and the two after the composite) are not driven, the
-//! frame effects keep their own `BackBufferCopy` (frame.rs); a frame with no distortion draw makes no mask and no composite
-//! (the game's composite then redraws the frame unchanged but for the resolve of the antialiased edges); cull is none
-//! (CULL_CW is not settled against Paragon's winding, #363); the weapon trail's Pass 1 and DistortionWater draw no mask
-//! (trails.rs).
+//! frame effects keep their own `BackBufferCopy` (frame.rs); a frame with no distortion draw makes no mask and no
+//! composite (the game's composite then redraws the frame unchanged but for the resolve of the antialiased edges); cull
+//! is none (CULL_CW is not settled against Paragon's winding, #363); the weapon trail's Pass 1 and DistortionWater draw
+//! no mask (trails.rs).
 //!
 //! The clear is 127, 127, 127, 179 of 255, not 0.5 and 0.705 rounded: `D3DGraphicsDriver::SetClearColor` (0x00868490,
-//! driver slot 12) takes each float times 255 with the x87 rounding set to truncate. So a pixel nothing drew holds 127, the
-//! value the composite's test calls undistorted (127 / 255 within 0.001), and the test spares exactly the pixels no
+//! driver slot 12) takes each float times 255 with the x87 rounding set to truncate. So a pixel nothing drew holds 127,
+//! the value the composite's test calls undistorted (127 / 255 within 0.001), and the test spares exactly the pixels no
 //! particle reached (a nearer object is not pulled into the distortion).
 //!
 //! INFERRED (#169): the order of the draws in the mask (the farthest first by the centre of each draw's bounds, as the
-//! transparent geometry's: the group's order in the draw-order program is unread); the mask's samples (the view's: whether
-//! the game's mask is multisampled with the back buffer's depth is unread).
+//! transparent geometry's: the group's order in the draw-order program is unread); the mask's samples (the view's:
+//! whether the game's mask is multisampled with the back buffer's depth is unread).
 
 use crate::render::material::{distortion::DaoDistortion, distortion::DaoDistortionParams};
 use crate::render::render_path::PathCamera;
@@ -198,8 +199,8 @@ struct CompositeValues {
 struct MaskPipeline {
     layout: BindGroupLayoutDescriptor,
     shader: Handle<Shader>,
-    /// smpDistortion (stage 1 of DistortionMask.sta: linear, mips point, wrap) and smpDistortionModifiers (stage 4: linear,
-    /// mips linear, wrap).
+    /// smpDistortion (stage 1 of DistortionMask.sta: linear, mips point, wrap) and smpDistortionModifiers (stage 4:
+    /// linear, mips linear, wrap).
     distortion_sampler: Sampler,
     modifier_sampler: Sampler,
 }
@@ -634,8 +635,9 @@ fn distortion_mask(
         let mut depth_attachment = depth.get_attachment(StoreOp::Store);
         // Tested against, not written: the pipeline's depth writes are off, so the depth comes out as it went in. The
         // attachment is loaded and stored rather than read-only (`depth_ops: None`), because wgpu 30 stores a read-only
-        // attachment anyway (wgpu-core's `ResolvedPassChannel::ReadOnly` gives `StoreOp::Store`, and wgpu-hal's Vulkan has
-        // no store-none) while tracking it as a read, so the next pass's barrier did not wait for that store (#546).
+        // attachment anyway (wgpu-core's `ResolvedPassChannel::ReadOnly` gives `StoreOp::Store`, and wgpu-hal's Vulkan
+        // has no store-none) while tracking it as a read, so the next pass's barrier did not wait for that store
+        // (#546).
         depth_attachment.depth_ops = Some(Operations {
             load: LoadOp::Load,
             store: StoreOp::Store,
@@ -742,8 +744,8 @@ mod tests {
         (mask[0] - NEUTRAL).abs() < TOLERANCE && (mask[1] - NEUTRAL).abs() < TOLERANCE
     }
 
-    /// A quad's corner (fx_d_sphere_m's alpha is 0 there) fails the alpha test and writes nothing: the mask keeps what an
-    /// earlier particle put there, which is the cut #377 was filed for.
+    /// A quad's corner (fx_d_sphere_m's alpha is 0 there) fails the alpha test and writes nothing: the mask keeps what
+    /// an earlier particle put there, which is the cut #377 was filed for.
     #[test]
     fn a_corner_writes_nothing() {
         let held = draw(cleared(), [0.8, 0.5, 0.0, ALPHA]);
@@ -770,8 +772,8 @@ mod tests {
         assert!(second[3] < first[3]);
     }
 
-    /// The game's clear truncates (0x00868490): 0.5 is 127 of 255, the composite's undistorted value, so a pixel nothing
-    /// drew is undistorted to its test; a 128 is not.
+    /// The game's clear truncates (0x00868490): 0.5 is 127 of 255, the composite's undistorted value, so a pixel
+    /// nothing drew is undistorted to its test; a 128 is not.
     #[test]
     fn the_cleared_mask_is_the_undistorted_value() {
         assert_eq!(cleared().map(|c| (c * 255.0).round() as u32), [127, 127, 127, 179]);

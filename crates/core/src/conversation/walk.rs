@@ -1,26 +1,27 @@
 //! One conversation being played: the walk through its file's tree, who takes part, and what its end does.
 //!
-//! The exe's `Conversation` (0xA0 bytes, constructor 0x007F1850) is the same object whether it is shown as a dialogue in
-//! game mode 4 or played as a bark beside the game; one byte (+0x35, [`Kind`]) says which, and a dialogue becomes a bark the
-//! moment it reaches an ambient line. Its holder is always exactly one: the request, then the dialogue mode
+//! The exe's `Conversation` (0xA0 bytes, constructor 0x007F1850) is the same object whether it is shown as a dialogue
+//! in game mode 4 or played as a bark beside the game; one byte (+0x35, [`Kind`]) says which, and a dialogue becomes a
+//! bark the moment it reaches an ambient line. Its holder is always exactly one: the request, then the dialogue mode
 //! ([`crate::conversation::dialogue_mode`]), or a bark's entry ([`crate::conversation::ambient`]).
 //!
 //! What happens, in order:
-//! 1. **Start** ([`Conversation::start`], `Start` 0x007F2210, inside the game mode controller's take of the request): the
-//!    starting list is tried in file order until a line is available; a line that will not show is passed over on the spot
-//!    (marked, its action run, its replies searched, the walk going on through the first available empty reply), and the
-//!    first line that will show becomes the start line. The start is refused where none is found or the start line is
-//!    ambient.
-//! 2. **The start line** ([`Conversation::play_start_line`], `PlayStartLine` 0x007F2370): the party's leader becomes the
-//!    player's side, the owner and the player become participants, and the start line is played.
-//! 3. **A line** ([`Conversation::play`], `PlayLine` 0x007F1EF0): its switches of phase 0, its speaker added; an ambient line
-//!    turns a dialogue into a bark and is asked of the bark manager; any other is shown by the dialogue mode, or passed over
-//!    (Skip, or neither text nor cut) and the walk goes on by itself through `OfferReplies` and `Advance`. Then the tail:
-//!    marked seen, made the current line, its action run.
-//! 4. **A reply** ([`Conversation::advance`], `Advance` 0x007F1910): the current line's switches of phase 1, the reply marked
-//!    and its action run, then its first available NPC child played. A bark takes its first available reply by itself.
-//! 5. **The end** ([`Conversation::end`], `~Conversation` 0x007F0F50): its end action runs once, every participant is given
-//!    back, and a dialogue's mode is left.
+//! 1. **Start** ([`Conversation::start`], `Start` 0x007F2210, inside the game mode controller's take of the request):
+//!    the starting list is tried in file order until a line is available; a line that will not show is passed over on
+//!    the spot (marked, its action run, its replies searched, the walk going on through the first available empty
+//!    reply), and the first line that will show becomes the start line. The start is refused where none is found or the
+//!    start line is ambient.
+//! 2. **The start line** ([`Conversation::play_start_line`], `PlayStartLine` 0x007F2370): the party's leader becomes
+//!    the player's side, the owner and the player become participants, and the start line is played.
+//! 3. **A line** ([`Conversation::play`], `PlayLine` 0x007F1EF0): its switches of phase 0, its speaker added; an
+//!    ambient line turns a dialogue into a bark and is asked of the bark manager; any other is shown by the dialogue
+//!    mode, or passed over (Skip, or neither text nor cut) and the walk goes on by itself through `OfferReplies` and
+//!    `Advance`. Then the tail: marked seen, made the current line, its action run.
+//! 4. **A reply** ([`Conversation::advance`], `Advance` 0x007F1910): the current line's switches of phase 1, the reply
+//!    marked and its action run, then its first available NPC child played. A bark takes its first available reply by
+//!    itself.
+//! 5. **The end** ([`Conversation::end`], `~Conversation` 0x007F0F50): its end action runs once, every participant is
+//!    given back, and a dialogue's mode is left.
 
 use super::ambient::AmbientDialogs;
 use super::dialogue_mode::{self, Screen};
@@ -34,7 +35,8 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use std::sync::Arc;
 
-/// What every step of a walk runs with: the world, the scripts and plots, and the install's conversations and talk tables.
+/// What every step of a walk runs with: the world, the scripts and plots, and the install's conversations and talk
+/// tables.
 pub struct Talk<'a> {
     pub world: &'a mut World,
     pub scripts: &'a mut dyn Scripts,
@@ -46,13 +48,13 @@ pub struct Talk<'a> {
 pub enum Kind {
     /// Shown in game mode 4: one line on screen, the player's replies.
     Dialogue,
-    /// A bark: floating text and voice over the speaker, the walk going on by itself. A dialogue becomes one at its first
-    /// ambient line, and never the reverse.
+    /// A bark: floating text and voice over the speaker, the walk going on by itself. A dialogue becomes one at its
+    /// first ambient line, and never the reverse.
     Bark,
 }
 
-/// What playing a line came to: `PlayLine`'s answer, and the one case its caller must act on, the conversation turned into
-/// a bark (the mode lets it go and the bark manager takes it, `StartAmbient` 0x006FF9E0).
+/// What playing a line came to: `PlayLine`'s answer, and the one case its caller must act on, the conversation turned
+/// into a bark (the mode lets it go and the bark manager takes it, `StartAmbient` 0x006FF9E0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Played {
     /// True: the line was shown, or passed over and the walk went on to one shown.
@@ -69,8 +71,8 @@ pub struct Conversation {
     file: Arc<ConversationFile>,
     /// The owner (+0x28): OBJECT_SELF of every condition and action, the speaker of a line whose tag finds no one.
     owner: u32,
-    /// The other party `Open` was given (+0x2C): BeginConversation's initiator, none for a slideshow's; the listener of a
-    /// line whose tag finds no one.
+    /// The other party `Open` was given (+0x2C): BeginConversation's initiator, none for a slideshow's; the listener of
+    /// a line whose tag finds no one.
     other: u32,
     /// The player's side (+0x30): the party's leader as the start line plays; none once a bark.
     player: u32,
@@ -85,9 +87,9 @@ pub struct Conversation {
     begun: bool,
     /// Who takes part (+0x70).
     participants: Participants,
-    /// Its participants are the dialogue mode's: the mode holds it as its active conversation (+0x1C8), whose participants
-    /// `GameModeDialog::IsParticipant` (0x0068CC30) names, so frozen (`World::frozen`). A request not yet entered and a bark
-    /// freeze no one.
+    /// Its participants are the dialogue mode's: the mode holds it as its active conversation (+0x1C8), whose
+    /// participants `GameModeDialog::IsParticipant` (0x0068CC30) names, so frozen (`World::frozen`). A request not yet
+    /// entered and a bark freeze no one.
     freezes: bool,
     /// The camera turn offset each line's cut is handed (+0x80), zero from the constructor.
     camera_offset: Vec3,
@@ -183,8 +185,8 @@ impl Conversation {
         )
     }
 
-    /// The mode takes it as its active conversation (+0x1C8, `GameModeDialog::Enter` 0x0068FE40): its participants from now
-    /// are the mode's, so frozen.
+    /// The mode takes it as its active conversation (+0x1C8, `GameModeDialog::Enter` 0x0068FE40): its participants from
+    /// now are the mode's, so frozen.
     pub(super) fn freeze_participants(&mut self, world: &mut World) {
         self.freezes = true;
         for id in self.participants.ids() {
@@ -200,12 +202,12 @@ impl Conversation {
         }
     }
 
-    /// `Start` (0x007F2210) with no start strref (+0x40 -1): `FirstAvailableStart` (0x007F14D0), then `PlayLine` (0x007F1EF0)
-    /// with no start line yet ([`Self::play`]), which keeps the first line that will show as the start line and walks on past
-    /// those passed over before it; true where a start line was found and it is not ambient, which is the dialogue mode's
-    /// acceptance. None is found where none is available, a passed-over line's action cannot run, or the walk stops at a
-    /// line passed over that offers worded replies (`OfferReplies` keeps them, shows nothing before dialogue mode is begun,
-    /// and +0x3C stays -1).
+    /// `Start` (0x007F2210) with no start strref (+0x40 -1): `FirstAvailableStart` (0x007F14D0), then `PlayLine`
+    /// (0x007F1EF0) with no start line yet ([`Self::play`]), which keeps the first line that will show as the start
+    /// line and walks on past those passed over before it; true where a start line was found and it is not ambient,
+    /// which is the dialogue mode's acceptance. None is found where none is available, a passed-over line's action
+    /// cannot run, or the walk stops at a line passed over that offers worded replies (`OfferReplies` keeps them, shows
+    /// nothing before dialogue mode is begun, and +0x3C stays -1).
     pub(super) fn start(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs) -> bool {
         let file = Arc::clone(&self.file);
         let first = first_available(
@@ -223,8 +225,9 @@ impl Conversation {
         self.start_accepted()
     }
 
-    /// `Start` with a start strref (+0x40), as the bark manager sets it for a bark read from a save (`Update` 0x006FF570): the
-    /// first line of the list whose text strref is it, a player's line or an NPC's alike, becomes the start line.
+    /// `Start` with a start strref (+0x40), as the bark manager sets it for a bark read from a save (`Update`
+    /// 0x006FF570): the first line of the list whose text strref is it, a player's line or an NPC's alike, becomes the
+    /// start line.
     pub(super) fn start_at_text(&mut self, strref: u32) -> bool {
         self.start = start_line_of_text(self.file.lines.iter().map(|l| l.as_ref().map(|l| l.text)), strref);
         self.start_accepted()
@@ -243,10 +246,10 @@ impl Conversation {
             .is_some_and(|line| !self.file.line(line).is_some_and(|l| l.ambient))
     }
 
-    /// The participants of a staged line with no cut (`GameModeDialog::ShowLine` 0x0068E3F1 to 0x0068E43F): the speaker and
-    /// the camera partner added, the marked participants (the last cut's actors this line did not bind again) released and
-    /// taken off the list (`RemoveMarkedParticipants` 0x007F12E0), then every bound one released (`ReleaseAllParticipants(0)`
-    /// 0x007F0870).
+    /// The participants of a staged line with no cut (`GameModeDialog::ShowLine` 0x0068E3F1 to 0x0068E43F): the speaker
+    /// and the camera partner added, the marked participants (the last cut's actors this line did not bind again)
+    /// released and taken off the list (`RemoveMarkedParticipants` 0x007F12E0), then every bound one released
+    /// (`ReleaseAllParticipants(0)` 0x007F0870).
     pub(super) fn stage_without_cut(&mut self, talk: &mut Talk<'_>, speaker: u32, partner: Option<u32>) {
         self.admit(talk.world, speaker);
         if let Some(partner) = partner {
@@ -273,8 +276,8 @@ impl Conversation {
         &mut self.spoken
     }
 
-    /// `PlayStartLine` (0x007F2370): the player's side is the party's leader (party +0x1E8), the owner and then the player
-    /// become participants, and the start line is played; with none it ends.
+    /// `PlayStartLine` (0x007F2370): the player's side is the party's leader (party +0x1E8), the owner and then the
+    /// player become participants, and the start line is played; with none it ends.
     pub(super) fn play_start_line(
         &mut self,
         talk: &mut Talk<'_>,
@@ -314,26 +317,27 @@ impl Conversation {
         }
     }
 
-    /// `PlayLine` (0x007F1EF0). With no start line yet (+0x3C -1, `Start`'s probe, [`Self::start`]) a line that will show
-    /// (ambient, or with text or a cut and no Skip) becomes the start line and is not played (no switches, no action; +0x90
-    /// is 0 after one not ambient, 0x007F1F84); a line passed over is counted and goes to the tail as below, its replies
-    /// then offered.
+    /// `PlayLine` (0x007F1EF0). With no start line yet (+0x3C -1, `Start`'s probe, [`Self::start`]) a line that will
+    /// show (ambient, or with text or a cut and no Skip) becomes the start line and is not played (no switches, no
+    /// action; +0x90 is 0 after one not ambient, 0x007F1F84); a line passed over is counted and goes to the tail as
+    /// below, its replies then offered.
     ///
     /// With the start line set, in its order:
     /// 1. its switches of phase 0 (0x007F1FC1), and its speaker added as a participant (0x007F1FEB);
-    /// 2. an ambient line releases every participant (0x007F2000); the first one in a dialogue also takes the player off the
-    ///    list and makes the conversation a bark (+0x35 = 1, 0x007F2033): [`Played::BecameBark`], the rest of the line the
-    ///    bark manager's;
-    /// 3. a line not ambient fails in a bark (0x007F20BC); in a dialogue its speaker's barks are cleared (`Clear(speaker, 0,
-    ///    0)` at 0x007F20DD), and it is passed over (Skip, or neither text nor cut: +0x90 counted) or shown (dialogue mode
-    ///    begun at the first, `BeginOnce` 0x007EED30; `GameModeDialog::ShowLine` 0x0068E250; +0x90 = 0);
-    /// 4. the tail (0x007F215A): marked seen, made the current line, its action run, whose failure fails the line; a shown
-    ///    line has no replies until its time is up (`ShowResponses` of none, 0x007F21D5).
+    /// 2. an ambient line releases every participant (0x007F2000); the first one in a dialogue also takes the player
+    ///    off the list and makes the conversation a bark (+0x35 = 1, 0x007F2033): [`Played::BecameBark`], the rest of
+    ///    the line the bark manager's;
+    /// 3. a line not ambient fails in a bark (0x007F20BC); in a dialogue its speaker's barks are cleared
+    ///    (`Clear(speaker, 0, 0)` at 0x007F20DD), and it is passed over (Skip, or neither text nor cut: +0x90 counted)
+    ///    or shown (dialogue mode begun at the first, `BeginOnce` 0x007EED30; `GameModeDialog::ShowLine` 0x0068E250;
+    ///    +0x90 = 0);
+    /// 4. the tail (0x007F215A): marked seen, made the current line, its action run, whose failure fails the line; a
+    ///    shown line has no replies until its time is up (`ShowResponses` of none, 0x007F21D5).
     ///
     /// Answers what was played and whether the line was passed over.
     ///
-    /// Left: a dialogue line fails where the client app has no player (0x007F20C8): a conversation is only begun in a game,
-    /// with the player loaded.
+    /// Left: a dialogue line fails where the client app has no player (0x007F20C8): a conversation is only begun in a
+    /// game, with the player loaded.
     fn play_line(
         &mut self,
         talk: &mut Talk<'_>,
@@ -399,7 +403,8 @@ impl Conversation {
     }
 
     /// The tail every played line ends with (0x007F215A): marked seen (once a game, then once a conversation), made the
-    /// current line (+0x38), its action run with DialogIsAmbient the conversation's kind; false where the action cannot run.
+    /// current line (+0x38), its action run with DialogIsAmbient the conversation's kind; false where the action cannot
+    /// run.
     fn tail(&mut self, talk: &mut Talk<'_>, line: u32, l: &FileLine) -> bool {
         spoken(talk.world, &mut self.spoken.used, line, l);
         self.current = Some(line);
@@ -407,8 +412,8 @@ impl Conversation {
     }
 
     /// The first ambient line of a dialogue (`PlayLine` 0x007F2019 to 0x007F2033): the player taken off the list
-    /// (`RemoveParticipant` 0x007F1370) and forgotten, the conversation a bark. Its participants are no longer the mode's
-    /// (`GameModeDialog::EndConversation` 0x0068F640 lets the conversation go), so none of them is frozen by it.
+    /// (`RemoveParticipant` 0x007F1370) and forgotten, the conversation a bark. Its participants are no longer the
+    /// mode's (`GameModeDialog::EndConversation` 0x0068F640 lets the conversation go), so none of them is frozen by it.
     fn become_bark(&mut self, talk: &mut Talk<'_>) {
         let player = std::mem::replace(&mut self.player, OBJECT_INVALID);
         let (released, listed) = self.participants.remove(player);
@@ -423,10 +428,11 @@ impl Conversation {
         }
     }
 
-    /// The ambient branch of `PlayLine` from 0x007F206E, the conversation the bark manager's: a line whose text is empty asks
-    /// nothing and is counted passed over (0x007F2139); one with text is asked of the manager (`RequestLine` 0x006FFAA0, with
-    /// the line's listener, `LineListener` 0x007F02F0), whose refusal fails the line before its tail (0x007F209E) and whose
-    /// acceptance sets the count to 0 (0x007F212D). Then the tail, with DialogIsAmbient 1; a bark offers no replies.
+    /// The ambient branch of `PlayLine` from 0x007F206E, the conversation the bark manager's: a line whose text is
+    /// empty asks nothing and is counted passed over (0x007F2139); one with text is asked of the manager (`RequestLine`
+    /// 0x006FFAA0, with the line's listener, `LineListener` 0x007F02F0), whose refusal fails the line before its tail
+    /// (0x007F209E) and whose acceptance sets the count to 0 (0x007F212D). Then the tail, with DialogIsAmbient 1; a
+    /// bark offers no replies.
     pub(super) fn play_ambient_line(&mut self, talk: &mut Talk<'_>, line: u32, barks: &mut AmbientDialogs) -> Played {
         let file = Arc::clone(&self.file);
         let Some(l) = file.line(line) else {
@@ -449,13 +455,13 @@ impl Conversation {
         }
     }
 
-    /// `OfferReplies` (0x007F1A40) for the NPC line `npc` of a dialogue. Each of its children that is a reply and available is
-    /// kept in the file's order, one with no text only as the first such (0x007F1C21).
-    /// - Where none with text is kept and the line was passed over, nothing is offered: the line's timer goes to 0 (0x007F1E66),
-    ///   the count of lines passed over goes up one (+0x90, 0x007F1E70), and the walk goes on through `Advance` with the first
-    ///   empty reply, none for -1 ([`ReplyOffer::PassedOn`]).
-    /// - Otherwise the replies go to `ShowResponses` (0x00690B70, [`line_rules::offered_replies`]) where dialogue mode was
-    ///   begun (+0x34, 0x007F1DF7), and the count is 0 (0x007F1E22).
+    /// `OfferReplies` (0x007F1A40) for the NPC line `npc` of a dialogue. Each of its children that is a reply and
+    /// available is kept in the file's order, one with no text only as the first such (0x007F1C21).
+    /// - Where none with text is kept and the line was passed over, nothing is offered: the line's timer goes to 0
+    ///   (0x007F1E66), the count of lines passed over goes up one (+0x90, 0x007F1E70), and the walk goes on through
+    ///   `Advance` with the first empty reply, none for -1 ([`ReplyOffer::PassedOn`]).
+    /// - Otherwise the replies go to `ShowResponses` (0x00690B70, [`line_rules::offered_replies`]) where dialogue mode
+    ///   was begun (+0x34, 0x007F1DF7), and the count is 0 (0x007F1E22).
     pub(super) fn offer_replies(&mut self, talk: &mut Talk<'_>, npc: u32, screen: Option<&mut Screen>) -> ReplyOffer {
         let file = Arc::clone(&self.file);
         let Some(l) = file.line(npc) else {
@@ -494,8 +500,8 @@ impl Conversation {
         ReplyOffer::Shown
     }
 
-    /// `Advance` (0x007F1910) from the current line by the reply taken, none for the continue with no reply behind it: the NPC
-    /// line to play next, none where the walk ends ([`advance`]).
+    /// `Advance` (0x007F1910) from the current line by the reply taken, none for the continue with no reply behind it:
+    /// the NPC line to play next, none where the walk ends ([`advance`]).
     pub(super) fn advance(&mut self, talk: &mut Talk<'_>, reply: Option<u32>) -> Option<u32> {
         let cur = self.current.or(self.start)?;
         let file = Arc::clone(&self.file);
@@ -514,10 +520,10 @@ impl Conversation {
         )
     }
 
-    /// `Conversation::MakeLineCutscene` (0x007F0960), what it does to the participants once the line's cut is built: for a
-    /// StageAtCurrentLocation line (0x007F0B5C) every participant but the line's `speaker` and the conversation's own player
-    /// (+0x30, the start line's, none once a bark) is released; any other line's cut releases no one. The cut itself is the
-    /// cutscene's.
+    /// `Conversation::MakeLineCutscene` (0x007F0960), what it does to the participants once the line's cut is built:
+    /// for a StageAtCurrentLocation line (0x007F0B5C) every participant but the line's `speaker` and the conversation's
+    /// own player (+0x30, the start line's, none once a bark) is released; any other line's cut releases no one. The
+    /// cut itself is the cutscene's.
     pub fn make_line_cutscene(
         &mut self,
         stage_at_current_location: bool,
@@ -529,22 +535,23 @@ impl Conversation {
         self.participants.release_others(speaker, self.player)
     }
 
-    /// `~Conversation` (0x007F0F50), the conversation deleted, in its order: the ending byte set (+0x94, so its participants
-    /// no longer count as in conversation, `HasParticipant` 0x007F0930); the end action run once (its answer dropped,
-    /// 0x007F0FE8), DialogIsAmbient whether it had become a bark; every bound participant released; every listed creature's
-    /// look-at put back ([`conversation_end_look_ats`]); dialogue mode left (`LeaveDialogueMode(false)` 0x007EED70): for a
-    /// conversation that began it, the mode's `AbortConversation` (0x0068F470) resumes the owner's effects, the owner being
-    /// still the mode's (+0x170) unless the conversation became a bark, whose `EndConversation` reset it.
+    /// `~Conversation` (0x007F0F50), the conversation deleted, in its order: the ending byte set (+0x94, so its
+    /// participants no longer count as in conversation, `HasParticipant` 0x007F0930); the end action run once (its
+    /// answer dropped, 0x007F0FE8), DialogIsAmbient whether it had become a bark; every bound participant released;
+    /// every listed creature's look-at put back ([`conversation_end_look_ats`]); dialogue mode left
+    /// (`LeaveDialogueMode(false)` 0x007EED70): for a conversation that began it, the mode's `AbortConversation`
+    /// (0x0068F470) resumes the owner's effects, the owner being still the mode's (+0x170) unless the conversation
+    /// became a bark, whose `EndConversation` reset it.
     ///
-    /// Not ported, a fault of the exe's left out on purpose: a conversation that began as a dialogue and became a bark keeps
-    /// its `dialogueModeEntered` byte (`LeaveDialogueMode(true)` at its first ambient line calls `EndConversation` 0x0068F640
-    /// and does not clear it), so its delete calls the mode's `AbortConversation` all the same, against whatever the dialogue
-    /// mode holds by then: with a newer dialogue open, that one's owner has its effects resumed, its line's cut is deleted,
-    /// its shown line, speaker and replies are reset and the mode is marked finished. Here a bark's end leaves a newer
-    /// dialogue alone.
+    /// Not ported, a fault of the exe's left out on purpose: a conversation that began as a dialogue and became a bark
+    /// keeps its `dialogueModeEntered` byte (`LeaveDialogueMode(true)` at its first ambient line calls
+    /// `EndConversation` 0x0068F640 and does not clear it), so its delete calls the mode's `AbortConversation` all the
+    /// same, against whatever the dialogue mode holds by then: with a newer dialogue open, that one's owner has its
+    /// effects resumed, its line's cut is deleted, its shown line, speaker and replies are reset and the mode is marked
+    /// finished. Here a bark's end leaves a newer dialogue alone.
     pub(super) fn end(mut self, talk: &mut Talk<'_>) {
-        // The ending byte is this conversation's own; `IsParticipant` (0x0068CC30) asks it of the mode's conversation alone,
-        // the one whose participants it freezes, so only that one's deletion is the world's.
+        // The ending byte is this conversation's own; `IsParticipant` (0x0068CC30) asks it of the mode's conversation
+        // alone, the one whose participants it freezes, so only that one's deletion is the world's.
         let modes = self.freezes;
         if modes {
             talk.world.conversation_state_mut().ending = true;
@@ -560,9 +567,9 @@ impl Conversation {
         }
     }
 
-    /// The participants given back as the conversation goes, with no end action (`~Conversation`'s release, 0x007F0F94 to
-    /// 0x007F109E): every bound one released (`ReleaseAllParticipants(0)` 0x007F0870), every listed creature's look-at put back,
-    /// and none frozen by it any more.
+    /// The participants given back as the conversation goes, with no end action (`~Conversation`'s release, 0x007F0F94
+    /// to 0x007F109E): every bound one released (`ReleaseAllParticipants(0)` 0x007F0870), every listed creature's
+    /// look-at put back, and none frozen by it any more.
     pub(super) fn let_go(&mut self, talk: &mut Talk<'_>) {
         let released = self.participants.release_all(false);
         release_effects(talk.world, talk.scripts, &released);
@@ -579,8 +586,8 @@ impl Conversation {
 pub enum ReplyOffer {
     /// The replies were offered (where dialogue mode was begun) and the count of lines passed over is 0.
     Shown,
-    /// The line is passed over with no reply that has text: the walk goes on through `Advance` (0x007F1910) with this reply, the
-    /// first empty one available, none for the -1 of a line with none.
+    /// The line is passed over with no reply that has text: the walk goes on through `Advance` (0x007F1910) with this
+    /// reply, the first empty one available, none for the -1 of a line with none.
     PassedOn(Option<u32>),
 }
 
@@ -595,13 +602,14 @@ pub enum Answer {
     ByItself,
 }
 
-/// `Conversation::Advance` (0x007F1910) from the NPC line `cur`: the NPC line it plays next, or none where it answers false:
+/// `Conversation::Advance` (0x007F1910) from the NPC line `cur`: the NPC line it plays next, or none where it answers
+/// false:
 /// 1. `cur`'s switches of phase 1 (0x007F1939);
-/// 2. [`Answer::Continue`]: `cur`'s own NPC children are searched (0x007F197E), no reply acted; [`Answer::ByItself`]: its first
-///    available reply child taken (`FirstAvailableReply` 0x007F11F0), none answering false, and Advance starts again
-///    (0x007F1974) with `cur` unchanged, so its switches of phase 1 apply twice;
-/// 3. a reply: marked seen (0x007F1700, 0x007F1640), then its action, DialogIsAmbient whether the walk is a bark's; one that
-///    cannot be run answers false at once (0x007F199D), the marks staying;
+/// 2. [`Answer::Continue`]: `cur`'s own NPC children are searched (0x007F197E), no reply acted; [`Answer::ByItself`]:
+///    its first available reply child taken (`FirstAvailableReply` 0x007F11F0), none answering false, and Advance
+///    starts again (0x007F1974) with `cur` unchanged, so its switches of phase 1 apply twice;
+/// 3. a reply: marked seen (0x007F1700, 0x007F1640), then its action, DialogIsAmbient whether the walk is a bark's; one
+///    that cannot be run answers false at once (0x007F199D), the marks staying;
 /// 4. the first available NPC child of the reply (`FirstAvailable` at 0x007F19B9), which the caller plays.
 ///
 /// The reply's own switches are never applied.
@@ -635,17 +643,17 @@ pub fn advance(
     first_available(world, scripts, owner, lines, &r.children, false, said)
 }
 
-/// `Conversation::Start` (0x007F2210) with a start strref (+0x40 not -1): the first line of the list whose text strref is it
-/// (`GetLineText` at each index in turn, the loop to 0x007F22E0); none where no line has that text. `texts` is each line's
-/// text strref in the list's order, none for a line the list does not hold.
+/// `Conversation::Start` (0x007F2210) with a start strref (+0x40 not -1): the first line of the list whose text strref
+/// is it (`GetLineText` at each index in turn, the loop to 0x007F22E0); none where no line has that text. `texts` is
+/// each line's text strref in the list's order, none for a line the list does not hold.
 pub fn start_line_of_text(texts: impl IntoIterator<Item = Option<u32>>, strref: u32) -> Option<u32> {
     texts.into_iter().position(|t| t == Some(strref)).map(|i| i as u32)
 }
 
-/// What of `GameModeDialog::AbortConversation` (0x0068F470) the world holds: the owner, found as a creature (`GetCreatureById`
-/// 0x005D58C0), has its effects resumed inside the call (`CCObject::ResumeEffects`, CALL at 0x0068F4E1), with the install's
-/// tables ([`Scripts::with_game`]). The cut player's teardown, the telemetry, the state reset and `MarkFinished` are the
-/// mode's own.
+/// What of `GameModeDialog::AbortConversation` (0x0068F470) the world holds: the owner, found as a creature
+/// (`GetCreatureById` 0x005D58C0), has its effects resumed inside the call (`CCObject::ResumeEffects`, CALL at
+/// 0x0068F4E1), with the install's tables ([`Scripts::with_game`]). The cut player's teardown, the telemetry, the state
+/// reset and `MarkFinished` are the mode's own.
 pub fn abort_conversation(world: &mut World, scripts: &mut dyn Scripts, owner: u32) {
     if is_creature(world, owner) {
         scripts.with_game(world, &mut |game| {
@@ -654,11 +662,11 @@ pub fn abort_conversation(world: &mut World, scripts: &mut dyn Scripts, owner: u
     }
 }
 
-/// The look-ats `~Conversation` (0x007F0F50) puts back for its participants, after `ReleaseAllParticipants(0)` and before
-/// `LeaveDialogueMode(0)`: its loop over the whole list (0x007F1000 to 0x007F109E), in list order, for each id that is a
-/// creature: the eye offset cleared and no longer kept (0x007F1071, 0x007F1083), the conversation look-at target (slot 1)
-/// cleared (`SetLookAtTarget(-1, 1)` 0x0069EAA0) and the look-at resumed (`ResumeLookAt` 0x006A0040): calls on the creature's
-/// record of its look-at ([`World::look_at`]).
+/// The look-ats `~Conversation` (0x007F0F50) puts back for its participants, after `ReleaseAllParticipants(0)` and
+/// before `LeaveDialogueMode(0)`: its loop over the whole list (0x007F1000 to 0x007F109E), in list order, for each id
+/// that is a creature: the eye offset cleared and no longer kept (0x007F1071, 0x007F1083), the conversation look-at
+/// target (slot 1) cleared (`SetLookAtTarget(-1, 1)` 0x0069EAA0) and the look-at resumed (`ResumeLookAt` 0x006A0040):
+/// calls on the creature's record of its look-at ([`World::look_at`]).
 pub fn conversation_end_look_ats(world: &mut World, participants: &[u32]) {
     for &id in participants {
         if !is_creature(world, id) {
@@ -673,8 +681,9 @@ pub fn conversation_end_look_ats(world: &mut World, participants: &[u32]) {
     }
 }
 
-/// The speaker's name strref the journal records (`GameModeDialog::ShowLine` 0x0068E250: the object's name's strref, the
-/// template's LocName as `ReadFields` 0x0069AAD0 reads it, which `SetLocName` replaces), 0xFFFFFFFF where it has none.
+/// The speaker's name strref the journal records (`GameModeDialog::ShowLine` 0x0068E250: the object's name's strref,
+/// the template's LocName as `ReadFields` 0x0069AAD0 reads it, which `SetLocName` replaces), 0xFFFFFFFF where it has
+/// none.
 pub fn speaker_name_strref(world: &World, speaker: u32) -> u32 {
     world
         .get(speaker)

@@ -20,9 +20,9 @@ impl Mat4 {
         ],
     };
 
-    /// `Math::Matrix4x4f::FromQuaternionTranslationScale` (0x004D3E30): the quaternion's rotation, each column times its
-    /// own scale (x's column by `scale.x`, and so on), the translation in each row's fourth float, the last row
-    /// (0, 0, 0, 1). The diagonal is written with w² (x² + w² - y² - z², not 1 - 2(y² + z²)), so a quaternion that is not
+    /// `Math::Matrix4x4f::FromQuaternionTranslationScale` (0x004D3E30): the quaternion's rotation, each column times
+    /// its own scale (x's column by `scale.x`, and so on), the translation in each row's fourth float, the last row (0,
+    /// 0, 0, 1). The diagonal is written with w² (x² + w² - y² - z², not 1 - 2(y² + z²)), so a quaternion that is not
     /// unit scales the matrix by its squared length; it is not normalised.
     pub fn from_quaternion_translation_scale(q: Quat, translation: Vec3, scale: Vec3) -> Self {
         let Quat { x, y, z, w } = q;
@@ -70,23 +70,23 @@ impl Mat4 {
     }
 
     /// A point through the matrix, as `ObjectNodeEmitter::Birth` places a spawn volume's sample (0x0053F980):
-    /// [`Self::multiply_vector4`] of (p, 1), then `Math::Vector4f::NormalizeW` (0x004D4650), which divides all four by the
-    /// w unless the w is 0 ([`crate::math::vec4::normalize_w`]).
+    /// [`Self::multiply_vector4`] of (p, 1), then `Math::Vector4f::NormalizeW` (0x004D4650), which divides all four by
+    /// the w unless the w is 0 ([`crate::math::vec4::normalize_w`]).
     pub fn transform_point(&self, p: Vec3) -> Vec3 {
         let [x, y, z, _] = crate::math::vec4::normalize_w(self.multiply_vector4([p.x, p.y, p.z, 1.0]));
         Vec3::new(x, y, z)
     }
 
     /// A direction through the matrix, as `ObjectNodeEmitter::Birth` turns unit z where no direction is given
-    /// (0x0053FA72-0x0053FA95): [`Self::multiply_vector4`] of (v, 0), its x, y and z; not normalised, so a scaled matrix
-    /// lengthens it.
+    /// (0x0053FA72-0x0053FA95): [`Self::multiply_vector4`] of (v, 0), its x, y and z; not normalised, so a scaled
+    /// matrix lengthens it.
     pub fn transform_vector(&self, v: Vec3) -> Vec3 {
         let [x, y, z, _] = self.multiply_vector4([v.x, v.y, v.z, 0.0]);
         Vec3::new(x, y, z)
     }
 
-    /// The translation: each of the first three rows' fourth float, where `FromQuaternionTranslation` (0x004D3D00) stores
-    /// it (+0xC, +0x1C, +0x2C).
+    /// The translation: each of the first three rows' fourth float, where `FromQuaternionTranslation` (0x004D3D00)
+    /// stores it (+0xC, +0x1C, +0x2C).
     pub fn translation(&self) -> Vec3 {
         let [[.., x], [.., y], [.., z], _] = self.rows;
         Vec3::new(x, y, z)

@@ -1,5 +1,5 @@
-//! The conversation's requirements: barks, the conversations the bark manager (`CAmbientDialogManager`) plays over their
-//! speaker while the game goes on.
+//! The conversation's requirements: barks, the conversations the bark manager (`CAmbientDialogManager`) plays over
+//! their speaker while the game goes on.
 
 use super::*;
 use crate::conversation::ambient::{
@@ -56,9 +56,9 @@ fn arm_world() -> (World, u32) {
 
 // ---- Birth.
 
-/// When a dialogue reaches an ambient line, the conversation shall immediately become its owner's bark at that line, the
-/// dialogue mode left without its end action. [PlayLine 0x007F1EF0: 0x007F2005..0x007F2069; EndConversation 0x0068F640;
-/// StartAmbient 0x006FF9E0]
+/// When a dialogue reaches an ambient line, the conversation shall immediately become its owner's bark at that line,
+/// the dialogue mode left without its end action. [PlayLine 0x007F1EF0: 0x007F2005..0x007F2069; EndConversation
+/// 0x0068F640; StartAmbient 0x006FF9E0]
 #[test]
 fn a_dialogue_reaching_an_ambient_line_becomes_a_bark_without_its_end_action() {
     let mut lines = line_reply_line();
@@ -73,8 +73,9 @@ fn a_dialogue_reaching_an_ambient_line_becomes_a_bark_without_its_end_action() {
     assert!(!s.world.is_frozen(s.owner), "a bark holds no one");
 }
 
-/// When a conversation becomes a bark, the bark manager shall immediately end the barks its owner owns or takes part in,
-/// the speaker's face easing to rest, and leave the others. [StartAmbient 0x006FF9E0: Clear(owner, 0, 0) at 0x006FFA0C]
+/// When a conversation becomes a bark, the bark manager shall immediately end the barks its owner owns or takes part
+/// in, the speaker's face easing to rest, and leave the others. [StartAmbient 0x006FF9E0: Clear(owner, 0, 0) at
+/// 0x006FFA0C]
 #[test]
 fn a_new_bark_ends_its_owners_earlier_barks() {
     // (case, the live barks, the indexes ended)
@@ -104,8 +105,8 @@ fn a_new_bark_ends_its_owners_earlier_barks() {
 
 // ---- A line asked for (`Arm`).
 
-/// While a dialogue runs, if a bark's speaker is one of its participants, then the bark manager shall refuse the line and
-/// end no other bark. [Arm 0x006FF190: 0x006FF1E4..0x006FF227; IsParticipant 0x0068CC30]
+/// While a dialogue runs, if a bark's speaker is one of its participants, then the bark manager shall refuse the line
+/// and end no other bark. [Arm 0x006FF190: 0x006FF1E4..0x006FF227; IsParticipant 0x0068CC30]
 #[test]
 fn a_bark_line_of_a_dialogues_participant_is_refused() {
     let (mut w, area) = arm_world();
@@ -150,9 +151,9 @@ fn a_bark_line_of_a_dialogues_participant_is_refused() {
     assert_eq!(during, Some(false), "a bark begun in the end action is not refused");
 }
 
-/// When a bark's line is asked, the bark manager shall immediately end every older bark its speaker owns or takes part in,
-/// its own bark passed over, in the map's order. [Arm 0x006FF190: 0x006FF2EE, 0x006FF2FD, 0x006FF305, EndEntry(1) at
-/// 0x006FF32A]
+/// When a bark's line is asked, the bark manager shall immediately end every older bark its speaker owns or takes part
+/// in, its own bark passed over, in the map's order. [Arm 0x006FF190: 0x006FF2EE, 0x006FF2FD, 0x006FF305, EndEntry(1)
+/// at 0x006FF32A]
 #[test]
 fn a_bark_line_ends_the_older_barks_of_its_speaker() {
     // (case, the other barks, the answer, the indexes ended); the speaker is 1, the line's bark 9 made at 1.0.
@@ -202,8 +203,8 @@ fn a_bark_line_ends_the_older_barks_of_its_speaker() {
     assert_eq!(s.book.ran("end").len(), 1);
 }
 
-/// If another bark of a line's speaker was made at the same time as the line's bark or later, then the bark manager shall
-/// refuse the line. [Arm 0x006FF190: 0x006FF312..0x006FF31D `test ah, 5; jp` to 0x006FF227]
+/// If another bark of a line's speaker was made at the same time as the line's bark or later, then the bark manager
+/// shall refuse the line. [Arm 0x006FF190: 0x006FF312..0x006FF31D `test ah, 5; jp` to 0x006FF227]
 #[test]
 fn a_bark_line_is_refused_for_a_newer_bark_of_its_speaker() {
     // (case, the other bark)
@@ -213,9 +214,9 @@ fn a_bark_line_is_refused_for_a_newer_bark_of_its_speaker() {
     }
 }
 
-/// When a bark's line is asked, the bark manager shall show it only where its speaker is an object of the game's in the controlled
-/// creature's area within 35.0 of it, the bound included; else the bark stays unshown. [Arm 0x006FF190: 0x006FF35C,
-/// 0x006FF36F, 0x006FF397, 0x006FF3BF..0x006FF3CD, 0x006FF53E]
+/// When a bark's line is asked, the bark manager shall show it only where its speaker is an object of the game's in the
+/// controlled creature's area within 35.0 of it, the bound included; else the bark stays unshown. [Arm 0x006FF190:
+/// 0x006FF35C, 0x006FF36F, 0x006FF397, 0x006FF3BF..0x006FF3CD, 0x006FF53E]
 #[test]
 fn a_bark_line_shows_only_near_the_controlled_creature() {
     let (mut w, area) = arm_world();
@@ -276,8 +277,8 @@ fn a_bark_line_shows_only_near_the_controlled_creature() {
 
 // ---- A line played.
 
-/// When a bark's line is shown, the bark manager shall keep it for 7.0 s without a voice, or for 2.0 s and then until its
-/// voice ends once a voice starts. [PlayLine 0x006FE4A0: 0x006FE501, 0x006FE6D0, 0x006FE72E; Update 0x006FF570]
+/// When a bark's line is shown, the bark manager shall keep it for 7.0 s without a voice, or for 2.0 s and then until
+/// its voice ends once a voice starts. [PlayLine 0x006FE4A0: 0x006FE501, 0x006FE6D0, 0x006FE72E; Update 0x006FF570]
 #[test]
 fn a_bark_line_lasts_seven_seconds_or_its_voice() {
     assert_eq!((BARK_SECONDS, VOICED_BARK_SECONDS), (7.0, 2.0));
@@ -382,8 +383,8 @@ fn a_bark_with_nothing_below_its_line_ends() {
     assert!(end[0].ambient);
 }
 
-/// When a bark ends, the bark manager shall immediately clear the look-at of its owner, then of its conversation's other
-/// party, each only where it is a creature. [EndEntry 0x006FF020: 0x006FF105, 0x006FF10D, 0x006FF126, 0x006FF12E]
+/// When a bark ends, the bark manager shall immediately clear the look-at of its owner, then of its conversation's
+/// other party, each only where it is a creature. [EndEntry 0x006FF020: 0x006FF105, 0x006FF10D, 0x006FF126, 0x006FF12E]
 ///
 /// When a bark ends, the bark manager shall immediately clear the conversation look-at of its owner and its other
 /// party, each only where its id names a creature. [EndEntry 0x006FF020: 0x006FF10D, 0x006FF12E;
@@ -459,9 +460,9 @@ fn barks_stand_still_outside_explore_and_combat() {
 
 // ---- Clears.
 
-/// When a dialogue's walk turns it into a bark after a ClearAmbientDialogs was asked, the bark manager shall end only the
-/// barks that stood when it was asked: the new bark lives on. [CLEARAMBIENTDIALOGS 0x006510F0 (Clear 0x006FF8E0 inside the
-/// call); StartAmbient 0x006FF9E0]
+/// When a dialogue's walk turns it into a bark after a ClearAmbientDialogs was asked, the bark manager shall end only
+/// the barks that stood when it was asked: the new bark lives on. [CLEARAMBIENTDIALOGS 0x006510F0 (Clear 0x006FF8E0
+/// inside the call); StartAmbient 0x006FF9E0]
 #[test]
 fn a_clear_asked_before_a_bark_is_made_does_not_end_it() {
     let mut s = Stage::new(bark_lines());
@@ -554,8 +555,8 @@ fn a_destroyed_or_departed_creatures_barks_end() {
 }
 
 /// When barks are cleared, the bark manager shall end them in the map's order, by bucket and each bucket's owners
-/// ascending, a bucket taken by each insert over four entries a bucket, never given back. [Clear 0x006FF8E0: 0x006FF8FF to
-/// 0x006FF985; the map's insert 0x004D5FD0: 0x004D5FDD, 0x004D5FE8, 0x004D604F; _Hash 0x00749F20]
+/// ascending, a bucket taken by each insert over four entries a bucket, never given back. [Clear 0x006FF8E0: 0x006FF8FF
+/// to 0x006FF985; the map's insert 0x004D5FD0: 0x004D5FDD, 0x004D5FE8, 0x004D604F; _Hash 0x00749F20]
 #[test]
 fn barks_are_cleared_in_the_maps_order() {
     let all = BarkClear::script(OBJECT_INVALID);
@@ -632,8 +633,8 @@ fn a_save_holds_each_bark_at_its_lines_text() {
     );
 }
 
-/// After a load, the bark manager shall at its first open update start each saved bark again at the first line, an NPC's
-/// or a player's, of its saved text; with no such line it shall start none. [Update 0x006FF570; Start 0x007F2210:
+/// After a load, the bark manager shall at its first open update start each saved bark again at the first line, an
+/// NPC's or a player's, of its saved text; with no such line it shall start none. [Update 0x006FF570; Start 0x007F2210:
 /// 0x007F22B7, 0x007F22C8, 0x007F22DC]
 #[test]
 fn a_loaded_bark_starts_again_at_the_first_line_of_its_text() {
@@ -655,8 +656,8 @@ fn a_loaded_bark_starts_again_at_the_first_line_of_its_text() {
     );
 }
 
-/// After a load, the bark manager shall start the saved barks in this order: the first saved, then each time the last left.
-/// [ReadFromSave 0x006FED90: 0x006FEDF5, 0x006FEEE6; Update 0x006FF570: SwapRemoveAt(0) 0x0071D580 at 0x006FF897]
+/// After a load, the bark manager shall start the saved barks in this order: the first saved, then each time the last
+/// left. [ReadFromSave 0x006FED90: 0x006FEDF5, 0x006FEEE6; Update 0x006FF570: SwapRemoveAt(0) 0x0071D580 at 0x006FF897]
 #[test]
 fn loaded_barks_start_first_then_from_the_back() {
     // (case, barks saved, the order started)

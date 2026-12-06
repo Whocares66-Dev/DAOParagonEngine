@@ -155,8 +155,8 @@ fn the_controlled_creatures_enter_into_a_twin_raises_the_collision_once() {
 }
 
 /// When a placeable collision is raised, the trap shall immediately queue PLACEABLE_COLLISION (77) to the placeable for
-/// the next drain with no delay, created by it, object 0 the creature, ungated. [RaisePlaceableCollisionEvent 0x0074DAA0:
-/// 0x0074DB45, AddEventDeltaTime 0x0064ACE0 at 0x0074DB80]
+/// the next drain with no delay, created by it, object 0 the creature, ungated. [RaisePlaceableCollisionEvent
+/// 0x0074DAA0: 0x0074DB45, AddEventDeltaTime 0x0064ACE0 at 0x0074DB80]
 #[test]
 fn a_placeable_collision_queues_event_77_with_the_creature() {
     let (mut w, p, hero) = trap_and_hero();
@@ -177,9 +177,9 @@ fn a_placeable_collision_queues_event_77_with_the_creature() {
     assert!(queued.event.data.ints().is_empty() && queued.event.data.vectors().is_empty() && queued.script.is_none());
 }
 
-/// When a placeable's model enters the scene, the placeable shall immediately grow each box of its trigger twins by 0.2.
-/// [CCPlaceable::AddToScene 0x0074F7A0: CALL 0x0074F841; PhysicsObject::CreateTriggerShapes 0x00839140; the float at
-/// 0x00AE7524]
+/// When a placeable's model enters the scene, the placeable shall immediately grow each box of its trigger twins by
+/// 0.2. [CCPlaceable::AddToScene 0x0074F7A0: CALL 0x0074F841; PhysicsObject::CreateTriggerShapes 0x00839140; the float
+/// at 0x00AE7524]
 #[test]
 fn a_placeables_trigger_twins_are_grown_by_a_fifth_of_a_metre() {
     assert_eq!(TRIGGER_MARGIN.to_bits(), 0x3E4C_CCCD);
@@ -234,11 +234,11 @@ fn a_trap_detected_glows_as_a_trap() {
 }
 
 /// When a creature's controller capsule begins to overlap a shape of a placeable, the physics report shall trigger that
-/// placeable's trap once for the shape, the creature the event's object, whatever the placeable's TrapFlag and whichever
-/// creature it is; while the capsule stays it shall report a stay each step and no further enter, until the capsule
-/// has left and comes in again. [CPhysicsTriggerReport::OnTrigger
-/// 0x007E96B0: 0x007E96B4, 0x007E96C3, 0x007E96D0, 0x007E9735, 0x007E9740; FinishCreateActor's group 8 at 0x00839EB9;
-/// the scene's pair (8, 4) in PhysicsScene's constructor 0x0082DA80]
+/// placeable's trap once for the shape, the creature the event's object, whatever the placeable's TrapFlag and
+/// whichever creature it is; while the capsule stays it shall report a stay each step and no further enter, until the
+/// capsule has left and comes in again. [CPhysicsTriggerReport::OnTrigger 0x007E96B0: 0x007E96B4, 0x007E96C3,
+/// 0x007E96D0, 0x007E9735, 0x007E9740; FinishCreateActor's group 8 at 0x00839EB9; the scene's pair (8, 4) in
+/// PhysicsScene's constructor 0x0082DA80]
 #[test]
 fn a_controller_entering_a_placeables_shape_springs_its_trap_once_and_then_stays() {
     use PlaceableShape::Own;

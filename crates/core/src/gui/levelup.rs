@@ -1,28 +1,28 @@
-//! Spending a level's points as the level-up screen's confirm does (DAOLib dev/CHARGEN.md, "Level-up", read in the exe and the
-//! scripts by lib-agent-2). The screen is the movie's: it checks the points and the state of an ability itself, then sends
-//! the engine one message per change, and the engine raises a script event for each and hands it at once to the module,
-//! where `sys_chargen` applies it without a check of its own:
+//! Spending a level's points as the level-up screen's confirm does (DAOLib dev/CHARGEN.md, "Level-up", read in the exe
+//! and the scripts by lib-agent-2). The screen is the movie's: it checks the points and the state of an ability itself,
+//! then sends the engine one message per change, and the engine raises a script event for each and hands it at once to
+//! the module, where `sys_chargen` applies it without a check of its own:
 //!
 //! - `EVENT_TYPE_CHARGEN_START` (44), int 0 = 1 (`CHARGEN_MODE_LEVELUP`), as the screen opens;
-//! - `EVENT_TYPE_CHARGEN_ASSIGN_ATTRIBUTES` (50), int 0 the attribute (properties 1 to 6), int 1 the points: the base of
-//!   property 34 (`PROPERTY_SIMPLE_ATTRIBUTE_POINTS`) falls by them and the attribute's base rises;
-//! - `EVENT_TYPE_CHARGEN_ASSIGN_ABILITIES` (51), int 0 the ability (negative: taken back), int 1 0 for a skill, talent or
-//!   spell (a skill takes property 35, any other 36, one point where the creature lacks it) and 1 for a specialization
-//!   (property 38); the ability is then added (`AddAbility`, and the first free quickslot);
+//! - `EVENT_TYPE_CHARGEN_ASSIGN_ATTRIBUTES` (50), int 0 the attribute (properties 1 to 6), int 1 the points: the base
+//!   of property 34 (`PROPERTY_SIMPLE_ATTRIBUTE_POINTS`) falls by them and the attribute's base rises;
+//! - `EVENT_TYPE_CHARGEN_ASSIGN_ABILITIES` (51), int 0 the ability (negative: taken back), int 1 0 for a skill, talent
+//!   or spell (a skill takes property 35, any other 36, one point where the creature lacks it) and 1 for a
+//!   specialization (property 38); the ability is then added (`AddAbility`, and the first free quickslot);
 //! - `EVENT_TYPE_CHARGEN_END` (59), int 0 = 1, int 1 = 1: the tactics slots, `SetCanLevelUp` from the points left,
 //!   and the regeneration of a higher level. It commits nothing more.
 //!
 //! What the movie checks, and the host must in its place, is made here: [`plan`] works out the events of a spending and
-//! refuses it, with the reason, before anything is applied (the scripts would take a point that is not there, and add an
-//! ability whose prerequisite is missing). An ability needs the state the screen shows as "can learn" (chains.rs: 2, from
-//! `IsAbilityAvailable`: the level, the prerequisite ability, the prerequisite attribute; and the creature's class
-//! gate and the level-up mode's `ShowInCharGen`) and a point of its kind. A specialization is not in the screen's chains
-//! (it has its own list), so it is asked for `IsAbilityAvailable` and a specialization point alone.
+//! refuses it, with the reason, before anything is applied (the scripts would take a point that is not there, and add
+//! an ability whose prerequisite is missing). An ability needs the state the screen shows as "can learn" (chains.rs: 2,
+//! from `IsAbilityAvailable`: the level, the prerequisite ability, the prerequisite attribute; and the creature's class
+//! gate and the level-up mode's `ShowInCharGen`) and a point of its kind. A specialization is not in the screen's
+//! chains (it has its own list), so it is asked for `IsAbilityAvailable` and a specialization point alone.
 
 use crate::scripting::commands::Functions;
 
-/// The simple properties that hold the points to spend (core's `PROPERTY_SIMPLE_*`; 38 is the specialization points, which
-/// `sys_chargen` uses as a bare number).
+/// The simple properties that hold the points to spend (core's `PROPERTY_SIMPLE_*`; 38 is the specialization points,
+/// which `sys_chargen` uses as a bare number).
 pub const ATTRIBUTE_POINTS: i32 = 34;
 pub const SKILL_POINTS: i32 = 35;
 pub const TALENT_POINTS: i32 = 36;
@@ -35,7 +35,8 @@ pub const ATTRIBUTES: std::ops::RangeInclusive<i32> = 1..=6;
 pub const CHARGEN_ASSIGN_ATTRIBUTES: i32 = 50;
 pub const CHARGEN_ASSIGN_ABILITIES: i32 = 51;
 pub const CHARGEN_END: i32 = 59;
-/// `EVENT_TYPE_CHARGEN_AUTOLEVEL`: `[event+0x20] = 0x38` in `GUICharGenBase::HandleMessage_AutoLevelUpMessage` (0x007FCFDE).
+/// `EVENT_TYPE_CHARGEN_AUTOLEVEL`: `[event+0x20] = 0x38` in `GUICharGenBase::HandleMessage_AutoLevelUpMessage`
+/// (0x007FCFDE).
 pub const CHARGEN_AUTOLEVEL: i32 = 56;
 
 /// abi_base's number among the m2da tables, and the ability type of a skill.
@@ -44,8 +45,8 @@ const SKILL: i32 = 3;
 /// The level-up mode of `ShowInCharGen` and of `FindAbilityChains`.
 const LEVELUP_MODE: i32 = 2;
 
-/// What to spend: attribute points by attribute (properties 1 to 6), the skills, talents and spells to learn, in the order
-/// they are learnt (a later one may need an earlier), and the specializations.
+/// What to spend: attribute points by attribute (properties 1 to 6), the skills, talents and spells to learn, in the
+/// order they are learnt (a later one may need an earlier), and the specializations.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Spending {
     pub attributes: Vec<(i32, i32)>,
@@ -85,9 +86,9 @@ pub fn points(f: &mut Functions<'_>, creature: u32) -> Points {
 /// An event to raise on the module with the creature as object 0: its number and ints.
 pub type Step = (i32, Vec<i32>);
 
-/// The events of a spending, in the order the screen raises them, or the reason it is refused: nothing is applied here and
-/// the creature is as it was when this returns (the checks work on a copy of its abilities and properties that is put back).
-/// The events are those between `CHARGEN_START` and `CHARGEN_END`, which the caller raises around them.
+/// The events of a spending, in the order the screen raises them, or the reason it is refused: nothing is applied here
+/// and the creature is as it was when this returns (the checks work on a copy of its abilities and properties that is
+/// put back). The events are those between `CHARGEN_START` and `CHARGEN_END`, which the caller raises around them.
 pub fn plan(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Result<Vec<Step>, String> {
     if f.game
         .world

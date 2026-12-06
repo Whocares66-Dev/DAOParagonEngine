@@ -3301,8 +3301,8 @@ mod tests {
         assert_eq!(nose, Some(4.0));
     }
 
-    /// `GetEyeShapeTargets` (0x007FE330) takes entry shape + index * 4 of its 24: four codes a race and gender, the face's
-    /// target `UHM_<code>_0` and the lashes' `ULM_<code>_0`.
+    /// `GetEyeShapeTargets` (0x007FE330) takes entry shape + index * 4 of its 24: four codes a race and gender, the
+    /// face's target `UHM_<code>_0` and the lashes' `ULM_<code>_0`.
     #[test]
     fn get_eye_shape_targets_names() {
         let codes = [
@@ -3322,8 +3322,8 @@ mod tests {
         }
     }
 
-    /// The weights 0x007FE330 stores at 0x007FE339 to 0x007FE4D9 (1, and the floats 0.8 at 0x00AF7610, 0.7 at 0x00B03BF0,
-    /// 0.6 at 0x00AF7618), four a race and gender.
+    /// The weights 0x007FE330 stores at 0x007FE339 to 0x007FE4D9 (1, and the floats 0.8 at 0x00AF7610, 0.7 at
+    /// 0x00B03BF0, 0.6 at 0x00AF7618), four a race and gender.
     #[test]
     fn get_eye_shape_targets_weights() {
         let weights = [

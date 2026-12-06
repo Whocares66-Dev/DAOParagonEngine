@@ -17,7 +17,8 @@ table! { bitm_base = 6 {
     /// other reader's test takes 0 for a kind.
     type_: Int "Type" 0x12A02374, absent 0;
     /// The equipment slots the item fits, a mask. Where absent it shall answer 0, no slot: `CItem::GetEquippableSlots`
-    /// 0x00A66440, read by `CCCreature::CanEquipItemInSlot` 0x006AF630 (0x006AF664) and `CItem::IsTwoHanded` 0x00A664C0.
+    /// 0x00A66440, read by `CCCreature::CanEquipItemInSlot` 0x006AF630 (0x006AF664) and `CItem::IsTwoHanded`
+    /// 0x00A664C0.
     equippable_slots: Int "EquippableSlots" 0xD5B0AE22, absent 0;
     /// The property the item's first requirement asks; 0 where absent, no requirement (`CCItem::GetRequirementCount`
     /// 0x007531C0, `CCItem::GetRequirement` 0x00755270).

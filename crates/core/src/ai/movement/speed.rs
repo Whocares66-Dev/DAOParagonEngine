@@ -13,8 +13,8 @@ use std::cmp::Ordering;
 /// the frame's milliseconds times 0.001 times 8, up or down).
 pub const ACCELERATION: f32 = 8.0;
 
-/// How near the run speed the walk speed may be for `ComputePlayRate` (0x00A6AA70) to take the two as one, the run's rate
-/// alone: the float 1e-6 at 0x00B59AB8, compared with |run - walk| at 0x00A6AAF6.
+/// How near the run speed the walk speed may be for `ComputePlayRate` (0x00A6AA70) to take the two as one, the run's
+/// rate alone: the float 1e-6 at 0x00B59AB8, compared with |run - walk| at 0x00A6AAF6.
 const PLAY_RATE_SPAN_EPSILON: f32 = 1e-6;
 
 /// The rate every leaf of the movement tree plays at for a speed (animmove, 0xA6AA70): below the walk
@@ -23,19 +23,20 @@ const PLAY_RATE_SPAN_EPSILON: f32 = 1e-6;
 /// is a speed and the speed its cycle was authored at.
 ///
 /// `ComputePlayRate` (0x00A6AA70) as `UpdatePlayRate` (0x00A6B5D0) asks it of the input's speed (+0x134): equal speeds
-/// (|run - walk| at most [`PLAY_RATE_SPAN_EPSILON`], 0x00A6AAFE) take the run's rate, as a combat tree's pairs (both its
-/// combat speeds) always do. Above the run's threshold ([`is_run_speed`]'s own: `FSUB double` 0x00A6AB0F) the run's rate;
-/// under the walk speed less [`TOLERANCE`] (0x00A6AB45) the walk's; at it or between, the line. What the exe keeps
-/// in the FPU's register is taken as a double, as `IsRunSpeed`'s difference is, and what it stores as a float is a float:
-/// the two rates (0x00A6AB7B, 0x00A6AB85) and the speed's fraction of the span (0x00A6AB9F) are stored; the span, the
-/// rates' difference (0x00A6AB93), the product (0x00A6ABA7) and the sum (0x00A6ABA9) are not, until the answer is.
+/// (|run - walk| at most [`PLAY_RATE_SPAN_EPSILON`], 0x00A6AAFE) take the run's rate, as a combat tree's pairs (both
+/// its combat speeds) always do. Above the run's threshold ([`is_run_speed`]'s own: `FSUB double` 0x00A6AB0F) the run's
+/// rate; under the walk speed less [`TOLERANCE`] (0x00A6AB45) the walk's; at it or between, the line. What the exe
+/// keeps in the FPU's register is taken as a double, as `IsRunSpeed`'s difference is, and what it stores as a float is
+/// a float: the two rates (0x00A6AB7B, 0x00A6AB85) and the speed's fraction of the span (0x00A6AB9F) are stored; the
+/// span, the rates' difference (0x00A6AB93), the product (0x00A6ABA7) and the sum (0x00A6ABA9) are not, until the
+/// answer is.
 ///
-/// Not ported: the multiplier at +0x48 the rate is scaled by (0x00A6AB30), only ever the constructor's 1 (0x00A69F25, the
-/// field's one store); the exe's bare division by the authored speeds (0x00A6AACA), floored here at 0.01 for a walker whose
-/// appearance gave none (apr_base's are above it); `UpdatePlayRate`'s keeping of the last rate for a negative or NaN one
-/// (0x00A6B5F7), which a speed of 0 or more over a floored divisor never gives, and its skip of a rate equal to the last
-/// (0x00A6B609), a saving: walk.rs gives the leaves it holds the rate each frame, where the exe walks the tree's leaf names
-/// (0x00A6B651).
+/// Not ported: the multiplier at +0x48 the rate is scaled by (0x00A6AB30), only ever the constructor's 1 (0x00A69F25,
+/// the field's one store); the exe's bare division by the authored speeds (0x00A6AACA), floored here at 0.01 for a
+/// walker whose appearance gave none (apr_base's are above it); `UpdatePlayRate`'s keeping of the last rate for a
+/// negative or NaN one (0x00A6B5F7), which a speed of 0 or more over a floored divisor never gives, and its skip of a
+/// rate equal to the last (0x00A6B609), a saving: walk.rs gives the leaves it holds the rate each frame, where the exe
+/// walks the tree's leaf names (0x00A6B651).
 pub fn move_rate(speed: f32, walk: (f32, f32), run: (f32, f32)) -> f32 {
     let ((game_walk, anim_walk), (game_run, anim_run)) = (walk, run);
     let (kw, kr) = (game_walk / anim_walk.max(0.01), game_run / anim_run.max(0.01));
@@ -52,20 +53,20 @@ pub fn move_rate(speed: f32, walk: (f32, f32), run: (f32, f32)) -> f32 {
 }
 
 /// The movement controller's frame time as a whole number of milliseconds (`CCCreature::UpdateMovement` 0x006BB890: the
-/// frame's seconds, all the time since the creature's last passing update, through `_ftol2_sse`, which truncates). Nothing
-/// carries the fraction over: a 16.67 ms frame steps 16 ms, one under a millisecond steps 0. `StepLength` 0x00A63100,
-/// `UpdateSpeed` 0x00A635D0 and `TurnTowardMovement` 0x00A63B20 all take this integer. The seconds of the frame at the
-/// source (the engine's `WorldTimer::Update` 0x00A358F0, a microsecond clock) are fractional, so the loss is real: 4 percent
-/// of the speed at 60 Hz, 14 at 144 Hz.
+/// frame's seconds, all the time since the creature's last passing update, through `_ftol2_sse`, which truncates).
+/// Nothing carries the fraction over: a 16.67 ms frame steps 16 ms, one under a millisecond steps 0. `StepLength`
+/// 0x00A63100, `UpdateSpeed` 0x00A635D0 and `TurnTowardMovement` 0x00A63B20 all take this integer. The seconds of the
+/// frame at the source (the engine's `WorldTimer::Update` 0x00A358F0, a microsecond clock) are fractional, so the loss
+/// is real: 4 percent of the speed at 60 Hz, 14 at 144 Hz.
 pub fn controller_ms(seconds: f32) -> i32 {
-    // 0x006BB890 at 0x006BB8B3: FMUL double [0x00AEBC00] (1000.0) on the float loaded, the product not rounded to a float,
-    // then `_ftol2_sse` (0x008E34F0). A float's product by 1000 is exact in a double.
+    // 0x006BB890 at 0x006BB8B3: FMUL double [0x00AEBC00] (1000.0) on the float loaded, the product not rounded to a
+    // float, then `_ftol2_sse` (0x008E34F0). A float's product by 1000 is exact in a double.
     (f64::from(seconds) * f64::from(crate::ai::ai_slice::MS_PER_SECOND)) as i32
 }
 
-/// `MovementController::StepLength` (0x00A63100): the speed (+0xE0) times the frame's whole milliseconds (`FIMUL`) times
-/// the double 0.001 at 0x00AE7118 (`ai_slice::SECONDS_PER_MS`, `FMUL double`), all on the x87 stack, rounded to a float once
-/// (`FSTP float` at 0x00A63110).
+/// `MovementController::StepLength` (0x00A63100): the speed (+0xE0) times the frame's whole milliseconds (`FIMUL`)
+/// times the double 0.001 at 0x00AE7118 (`ai_slice::SECONDS_PER_MS`, `FMUL double`), all on the x87 stack, rounded to a
+/// float once (`FSTP float` at 0x00A63110).
 pub fn step_length(speed: f32, ms: i32) -> f32 {
     (f64::from(speed) * f64::from(ms) * SECONDS_PER_MS) as f32
 }
@@ -77,25 +78,28 @@ pub fn ms_seconds(ms: i32) -> f32 {
 }
 
 /// The apr_base column `MovementController::GetSpeed` (0x00A63120) reads the speed a mover wants from, chosen by the
-/// controller's combat flag (+0xF9, `SetCombatSpeed` 0x00A631D0, set with the combat trees by `CCCreature::SetCombatTrees`
-/// 0x006A7F30), its move target (hasMoveTarget +0xF8) and, out of combat, its state (+0xF0: 1 walking, 2 running).
+/// controller's combat flag (+0xF9, `SetCombatSpeed` 0x00A631D0, set with the combat trees by
+/// `CCCreature::SetCombatTrees` 0x006A7F30), its move target (hasMoveTarget +0xF8) and, out of combat, its state
+/// (+0xF0: 1 walking, 2 running).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpeedColumn {
     /// `Game_WalkSpeed`: the combat flag clear and state 1 (`CMP ECX, 1` at 0x00A63153, the hash at 0x00A63158).
     Walk,
-    /// `Game_RunSpeed`: the combat flag clear and any other state (the hash at 0x00A6315F), a run's state 2 the one asked.
+    /// `Game_RunSpeed`: the combat flag clear and any other state (the hash at 0x00A6315F), a run's state 2 the one
+    /// asked.
     Run,
-    /// `Game_CbtSpeed`: the combat flag set and no move target (the `SBB` mask 0 at 0x00A63145, the hash added at 0x00A6314C).
+    /// `Game_CbtSpeed`: the combat flag set and no move target (the `SBB` mask 0 at 0x00A63145, the hash added at
+    /// 0x00A6314C).
     Combat,
-    /// `Game_CbtStrFSpeed`: the combat flag set and a move target (the mask's 0xF55474A2 at 0x00A63147 plus 0x0DC3EBB2 at
-    /// 0x00A6314C, 0x03186054), whatever the state: a strafe's walk and run go at one speed.
+    /// `Game_CbtStrFSpeed`: the combat flag set and a move target (the mask's 0xF55474A2 at 0x00A63147 plus 0x0DC3EBB2
+    /// at 0x00A6314C, 0x03186054), whatever the state: a strafe's walk and run go at one speed.
     Strafe,
 }
 
 impl SpeedColumn {
-    /// The column for a controller whose move `running` (state 2, else 1), with the combat flag `combat_speed` and a move
-    /// target or none (`has_move_target`): the combat flag decides first (`CMP byte [ESI+0xF9], 0` at 0x00A6312E), then the
-    /// move target in combat (0x00A6313D) or the state out of it (0x00A63153).
+    /// The column for a controller whose move `running` (state 2, else 1), with the combat flag `combat_speed` and a
+    /// move target or none (`has_move_target`): the combat flag decides first (`CMP byte [ESI+0xF9], 0` at 0x00A6312E),
+    /// then the move target in combat (0x00A6313D) or the state out of it (0x00A63153).
     pub fn of(running: bool, combat_speed: bool, has_move_target: bool) -> Self {
         match (combat_speed, has_move_target, running) {
             (true, true, _) => Self::Strafe,
@@ -106,8 +110,8 @@ impl SpeedColumn {
     }
 
     /// The table part of `GetSpeed` (0x00A63120) in its moving states: the column's cell of `appearance`'s apr_base row
-    /// (the controller's +0xEC, `CRules::GetFloat` 0x00A2CC80 of table 2 at 0x00A6318A, the `PUSH 0x2` at 0x00A63188), or
-    /// [`GET_SPEED_PRESET`] where the row or the cell is absent: `GetFloat` then answers false and writes nothing.
+    /// (the controller's +0xEC, `CRules::GetFloat` 0x00A2CC80 of table 2 at 0x00A6318A, the `PUSH 0x2` at 0x00A63188),
+    /// or [`GET_SPEED_PRESET`] where the row or the cell is absent: `GetFloat` then answers false and writes nothing.
     pub fn table_speed(self, tables: &dyn Data, appearance: i32) -> f32 {
         let kept = |cell: Option<f32>| cell.unwrap_or(GET_SPEED_PRESET);
         match self {
@@ -159,22 +163,22 @@ pub const SPEED_MULTIPLIER_INITIAL: f32 = 1.0;
 
 /// `MovementController::UpdateSpeed` (0x00A635D0): the speed after a frame of `ms`, toward the speed wanted (`target`,
 /// `GetSpeed` 0x00A63120). While the anim controller plays a start clip (its mode 4) it is the target at once. A target
-/// at or below the speed is taken at once where `alignment` (the dot of the move direction, +0x80, with the desired facing,
-/// +0x90) is under 0 (0x00B190A4): a creature facing against its way of moving stops dead; else the speed goes down by
-/// `ms` x 0.001 x 8 (0x00B1B7C8) to no lower than the target. A target above it is climbed to by the same step. The drive
-/// and the path follower both set the move direction and the desired facing to one vector, so for them the alignment is 1
-/// and the rule never fires; only a move target (strafing) or a facing set apart gives a negative one.
+/// at or below the speed is taken at once where `alignment` (the dot of the move direction, +0x80, with the desired
+/// facing, +0x90) is under 0 (0x00B190A4): a creature facing against its way of moving stops dead; else the speed goes
+/// down by `ms` x 0.001 x 8 (0x00B1B7C8) to no lower than the target. A target above it is climbed to by the same step.
+/// The drive and the path follower both set the move direction and the desired facing to one vector, so for them the
+/// alignment is 1 and the rule never fires; only a move target (strafing) or a facing set apart gives a negative one.
 pub fn update_speed(speed: f32, target: f32, ms: i32, start_clip: bool, alignment: f32) -> f32 {
     if start_clip {
         return target;
     }
-    // 0x00A635D8: `ms` x [0x00AE7118] (0.001), stored as a float (0x00A635DE), then x [0x00B1B7C8] (8.0, `ACCELERATION`),
-    // which is exact. The sum and difference with a float speed round to the same float in f32 as in the FPU's wider
-    // registers, and the comparisons below give the same choice either side of that rounding.
+    // 0x00A635D8: `ms` x [0x00AE7118] (0.001), stored as a float (0x00A635DE), then x [0x00B1B7C8] (8.0,
+    // `ACCELERATION`), which is exact. The sum and difference with a float speed round to the same float in f32 as in
+    // the FPU's wider registers, and the comparisons below give the same choice either side of that rounding.
     let step = ms_seconds(ms) * ACCELERATION;
-    // The comparisons follow the flags the exe tests, so an unordered one (a NaN) goes where the exe sends it: the speed not
-    // under the target takes the alignment branch (0x00A63611), and a step is kept unless it passes the target (0x00A6362A,
-    // 0x00A6369A).
+    // The comparisons follow the flags the exe tests, so an unordered one (a NaN) goes where the exe sends it: the
+    // speed not under the target takes the alignment branch (0x00A63611), and a step is kept unless it passes the
+    // target (0x00A6362A, 0x00A6369A).
     if speed.partial_cmp(&target) == Some(Ordering::Less) {
         let raised = step + speed;
         if raised > target { target } else { raised }
@@ -198,7 +202,8 @@ pub fn is_run_speed(speed: f32, run_speed: f32) -> bool {
     f64::from(speed) > f64::from(run_speed) - TOLERANCE
 }
 
-/// How much of the slope against a run comes off its step: the double at 0x00B596D8 `SlopeFactor` multiplies by (0x00A6349E).
+/// How much of the slope against a run comes off its step: the double at 0x00B596D8 `SlopeFactor` multiplies by
+/// (0x00A6349E).
 pub const SLOPE_CUT: f64 = 0.65;
 
 /// The factor `MovementController::SlopeFactor` (0x00A63450) finds in state 2 out of combat (0x00A63472..0x00A634E7;
@@ -211,8 +216,8 @@ pub const SLOPE_CUT: f64 = 0.65;
 /// (`RefreshGroundCache` 0x006954C0, +0x1B0, the controller's +0xB0). Running straight up a slope of 30 degrees takes
 /// 0.675 of the step.
 pub fn slope_factor(normal: Vec3, heading: Vec3) -> f32 {
-    // y, then x, then z, in the FPU (0x00A63476..0x00A63492), stored as a float (0x00A63494); the products of floats are exact
-    // in f64.
+    // y, then x, then z, in the FPU (0x00A63476..0x00A63492), stored as a float (0x00A63494); the products of floats
+    // are exact in f64.
     let (n, h) = (normal, heading);
     let dot =
         (f64::from(n.y) * f64::from(h.y) + f64::from(n.x) * f64::from(h.x) + f64::from(n.z) * f64::from(h.z)) as f32;
@@ -287,9 +292,9 @@ mod tests {
         assert_eq!(move_rate(1.9, walk, run), 1.9 / 4.0);
     }
 
-    /// 0x00A6AB75..0x00A6ABA9: at the walk speed or between, the line from walk / Anim_WalkSpeed to run / Anim_RunSpeed, the
-    /// speed's fraction of the span taken first and stored as a float (0x00A6AB9F), then times the stored rates' difference
-    /// and added to the walk's rate, neither stored until the answer is (0x00A6ABAB).
+    /// 0x00A6AB75..0x00A6ABA9: at the walk speed or between, the line from walk / Anim_WalkSpeed to run /
+    /// Anim_RunSpeed, the speed's fraction of the span taken first and stored as a float (0x00A6AB9F), then times the
+    /// stored rates' difference and added to the walk's rate, neither stored until the answer is (0x00A6ABAB).
     #[test]
     fn update_play_rate_0x00a6b5d0_between_takes_the_line_fraction_first() {
         let (walk, run) = ((1.7f32, 1.3f32), (5.9f32, 3.7f32));
@@ -306,8 +311,8 @@ mod tests {
         assert_eq!(move_rate(3.0, (2.0, 2.0), (4.0, 2.0)), 1.5);
     }
 
-    /// 0x00A6AAF6..0x00A6AB01: walk and run speeds within [`PLAY_RATE_SPAN_EPSILON`] (float 0x00B59AB8) of each other take the
-    /// run's rate whatever the speed, a speed under the walk's too.
+    /// 0x00A6AAF6..0x00A6AB01: walk and run speeds within [`PLAY_RATE_SPAN_EPSILON`] (float 0x00B59AB8) of each other
+    /// take the run's rate whatever the speed, a speed under the walk's too.
     #[test]
     fn update_play_rate_0x00a6b5d0_equal_speeds_take_the_runs_rate() {
         assert_eq!(PLAY_RATE_SPAN_EPSILON, 1e-6);
@@ -320,8 +325,8 @@ mod tests {
         assert_eq!(move_rate(8.0, walk, run), 4.0);
     }
 
-    /// 0x00A6AA73..0x00A6AA98: in combat with no strafe both pairs are the combat speed (+0x38) and Anim_CbtSpeed (+0x2C), so
-    /// the rate is speed / Anim_CbtSpeed at any speed.
+    /// 0x00A6AA73..0x00A6AA98: in combat with no strafe both pairs are the combat speed (+0x38) and Anim_CbtSpeed
+    /// (+0x2C), so the rate is speed / Anim_CbtSpeed at any speed.
     #[test]
     fn update_play_rate_0x00a6b5d0_in_combat_is_speed_over_the_combat_clip_speed() {
         let combat = (5.0, 4.0);
@@ -330,8 +335,8 @@ mod tests {
         }
     }
 
-    /// 0x00A6AA79..0x00A6AA7F: strafing (+0x6F) the leaves play at the input's speed / Anim_CbtStrFSpeed (+0x28), the pair's
-    /// game speed playing no part.
+    /// 0x00A6AA79..0x00A6AA7F: strafing (+0x6F) the leaves play at the input's speed / Anim_CbtStrFSpeed (+0x28), the
+    /// pair's game speed playing no part.
     #[test]
     fn update_play_rate_0x00a6b5d0_strafing_is_speed_over_the_strafe_clip_speed() {
         for game_speed in [2.0f32, 3.5] {

@@ -1,12 +1,12 @@
-//! The items' requirements: the item itself. What an item is made of when a template makes it (`CCItem::CreateFromTemplate`
-//! 0x00757EB0, `CreateItemsFromTemplate` 0x007595A0, `LoadTemplate` 0x00755820, `InitDefaults` 0x00752E90, the list readers
-//! of a creature's, a placeable's and a store's items), the item's flags, stacks and heraldry as the item script commands
-//! read and write them, its stat (`ForScript_GetItemStat` 0x00753CE0), its material, runes and cost (`SetMaterialType`
-//! 0x00756540, `AttachRuneToItemMessage` 0x00759B00, `RecalculateCost` 0x00755430), its properties and their visuals
-//! (`ApplyProperty` 0x00759190, `RemoveProperty` 0x007562E0, `BuildOnHitEvents` 0x00757FC0, `ApplyPropertyVfx` 0x00758FD0),
-//! and its save and load (`SaveToStruct` 0x00754020, `LoadFromStruct` 0x00758340, `Inventory::Load` 0x00740790). One
-//! mechanism a file; each builds its world through [`Bench`] (the area's one set-up, items/contract_tests.rs) and every fixture is in the
-//! `// Fixtures` section below.
+//! The items' requirements: the item itself. What an item is made of when a template makes it
+//! (`CCItem::CreateFromTemplate` 0x00757EB0, `CreateItemsFromTemplate` 0x007595A0, `LoadTemplate` 0x00755820,
+//! `InitDefaults` 0x00752E90, the list readers of a creature's, a placeable's and a store's items), the item's flags,
+//! stacks and heraldry as the item script commands read and write them, its stat (`ForScript_GetItemStat` 0x00753CE0),
+//! its material, runes and cost (`SetMaterialType` 0x00756540, `AttachRuneToItemMessage` 0x00759B00, `RecalculateCost`
+//! 0x00755430), its properties and their visuals (`ApplyProperty` 0x00759190, `RemoveProperty` 0x007562E0,
+//! `BuildOnHitEvents` 0x00757FC0, `ApplyPropertyVfx` 0x00758FD0), and its save and load (`SaveToStruct` 0x00754020,
+//! `LoadFromStruct` 0x00758340, `Inventory::Load` 0x00740790). One mechanism a file; each builds its world through
+//! [`Bench`] (the area's one set-up, items/contract_tests.rs) and every fixture is in the `// Fixtures` section below.
 //!
 //! The components (a closed list), what is lodged here and the open list are the head's (items/contract_tests.rs);
 //! a test that states Paragon's own side of an open item names it by its number there (E2, I2, ...).
@@ -52,8 +52,8 @@ const BOOTS_SLOT: i32 = 6;
 const CHOOSE: i32 = 255;
 /// The active weapon set of a creature that has never switched, and "the active set" as an equip names it.
 const ACTIVE: i32 = -1;
-/// The material types of the test tables: leather (materialtypes' Material 2, the boots' and the sword's) and the type the
-/// "plain" template is made of, whose materialrules row 9 has a cost multiplier of 4 and three rune slots.
+/// The material types of the test tables: leather (materialtypes' Material 2, the boots' and the sword's) and the type
+/// the "plain" template is made of, whose materialrules row 9 has a cost multiplier of 4 and three rune slots.
 const LEATHER: i32 = 60;
 /// What the boots' armour is for leather: itemstats 0.75 times materialrules 1.2.
 const LEATHER_BOOTS_ARMOUR: f32 = 0.9;
@@ -72,8 +72,9 @@ const ADDED: i32 = 6;
 const NO_INT: Value = I(0);
 const NO_FLOAT: Value = F(0.0);
 
-/// A world with the hero, an area, the equip bench's tables, and the templates this group's tests make: "quiver" (arrows
-/// whose own stack is 20), "plain" (a longsword of material 70, cost 25) and "bare" (a longsword and nothing else).
+/// A world with the hero, an area, the equip bench's tables, and the templates this group's tests make: "quiver"
+/// (arrows whose own stack is 20), "plain" (a longsword of material 70, cost 25) and "bare" (a longsword and nothing
+/// else).
 fn bench() -> Bench {
     let mut b = Bench::new();
     let template = |base, material, stack, tag: &str| ItemTemplate {
@@ -138,8 +139,8 @@ fn stacks(b: &Bench, items: &[u32]) -> Vec<i32> {
     items.iter().map(|&i| b.w.item(i).unwrap().stack).collect()
 }
 
-/// The tables and the lists of items a test's placeable templates hold: the equip bench's tables over lists of its own (the
-/// bench's own placeable lists are the chest's alone).
+/// The tables and the lists of items a test's placeable templates hold: the equip bench's tables over lists of its own
+/// (the bench's own placeable lists are the chest's alone).
 struct Stock {
     tables: Tables,
     lists: HashMap<String, Vec<TemplateItem>>,

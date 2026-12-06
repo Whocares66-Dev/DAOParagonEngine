@@ -9,9 +9,9 @@
 //! `BuildStoryLevelUpTemplate` (0x00647B40): every list of structs holds them in place, every number list is of U32.
 //!
 //! [`write`] lays a story over a save's bytes: a list that reads otherwise from the file is written anew at the end of
-//! the data and its slot pointed at it, the old list left where it lies, unreferenced, as DAOLib's `Gff4::Editor` grows a
-//! file (`Extend`, `SetList`). A list that reads as given is not touched, so a story read from a file and written back
-//! over it gives the file byte for byte.
+//! the data and its slot pointed at it, the old list left where it lies, unreferenced, as DAOLib's `Gff4::Editor` grows
+//! a file (`Extend`, `SetList`). A list that reads as given is not touched, so a story read from a file and written
+//! back over it gives the file byte for byte.
 
 use super::fields;
 use super::labels as l;
@@ -79,7 +79,8 @@ pub struct StorySoFar {
     pub level_ups: Vec<StoryLevelUp>,
 }
 
-/// A number the save's struct lacks reads 0, a text "": the default `GetDword` (0x0047C8E0) and the string getters give.
+/// A number the save's struct lacks reads 0, a text "": the default `GetDword` (0x0047C8E0) and the string getters
+/// give.
 fn dword(s: &Struct<'_>, label: u32) -> u32 {
     fields::dword(s, label).unwrap_or(0)
 }
@@ -156,9 +157,9 @@ impl StorySoFar {
     }
 }
 
-/// `bytes`, a save's file, with its story so far made `story`: each of its two lists that reads otherwise than `story`'s
-/// written anew (the module's head says how); a file whose lists read as `story`'s comes back byte for byte. A file whose
-/// top struct has no story-so-far struct comes back as it is, as the exe's recorders write nothing where
+/// `bytes`, a save's file, with its story so far made `story`: each of its two lists that reads otherwise than
+/// `story`'s written anew (the module's head says how); a file whose lists read as `story`'s comes back byte for byte.
+/// A file whose top struct has no story-so-far struct comes back as it is, as the exe's recorders write nothing where
 /// `GetStorySoFarStruct` (0x006431B0) finds none. An error for bytes that are no GFF4 or have no top struct.
 pub fn write(bytes: &[u8], story: &StorySoFar) -> Result<Vec<u8>, ReadError> {
     let file = File::parse(bytes)?;
@@ -321,8 +322,8 @@ impl Grown<'_> {
         self.point(slot, Some(at));
     }
 
-    /// A list of structs held in place pointed at `count` fresh ones appended, which it answers in order; at none for no
-    /// structs. None is made for a field that is no such list.
+    /// A list of structs held in place pointed at `count` fresh ones appended, which it answers in order; at none for
+    /// no structs. None is made for a field that is no such list.
     fn structs(&mut self, s: At, label: u32, count: usize) -> Vec<At> {
         let Some((f, slot)) = self.field(s, label) else {
             return Vec::new();
@@ -456,8 +457,8 @@ mod tests {
         (b"SSFI", &[(l::SSF_ITEM_PROPERTY, 4, 0), (l::SSF_ITEM_POWER, 4, 4)], 8),
     ];
 
-    /// A save as a new game's tree is (`CreateFile` 0x006489A0): the story's templates and a top struct whose two lists are
-    /// null. With `story` false the top struct has no story-so-far field.
+    /// A save as a new game's tree is (`CreateFile` 0x006489A0): the story's templates and a top struct whose two lists
+    /// are null. With `story` false the top struct has no story-so-far field.
     fn blank(story: bool) -> Vec<u8> {
         /// The bytes before the template table: the signature, version, platform, type, type version, count and data
         /// offset.
@@ -575,8 +576,8 @@ mod tests {
         assert_eq!(write(&blank(true), &StorySoFar::default()).unwrap(), blank(true));
     }
 
-    /// An event appended rewrites the events' list alone, after the file's last byte; the level-ups' slot and every byte
-    /// before the end are left as they were.
+    /// An event appended rewrites the events' list alone, after the file's last byte; the level-ups' slot and every
+    /// byte before the end are left as they were.
     #[test]
     fn an_event_appended_rewrites_the_events_alone() {
         let once = write(&blank(true), &story()).expect("written");

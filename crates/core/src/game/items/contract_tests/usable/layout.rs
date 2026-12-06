@@ -1,10 +1,11 @@
-//! The equipment layout a creature takes from its table when it is loaded: the slots it has, and whether it may switch weapon sets.
+//! The equipment layout a creature takes from its table when it is loaded: the slots it has, and whether it may switch
+//! weapon sets.
 
 use super::*;
 use crate::game::items::can_use::{available_slots, equipment_layout};
 
-/// A row of `equipmentlayout`: its Tag and the cells of Layout, EnableWeaponSets and AvailableEquipmentSlots (none for a cell
-/// the row lacks).
+/// A row of `equipmentlayout`: its Tag and the cells of Layout, EnableWeaponSets and AvailableEquipmentSlots (none for
+/// a cell the row lacks).
 struct Cells {
     tag: &'static str,
     layout: Option<i32>,
@@ -90,8 +91,8 @@ const LOADED: [Loaded; 15] = [
 ];
 
 /// When a creature is loaded, a row of equipmentlayout without a Tag cell shall be a row of the empty tag: it gives its
-/// cells to a creature whose tag is empty, and to no other past row 0. [`CCCreature::LoadEquipmentLayout` 0x006A3EB0: the
-/// empty string made at 0x006A3F1A, the read into it at 0x006A3F39, then the compare with the creature's tag]
+/// cells to a creature whose tag is empty, and to no other past row 0. [`CCCreature::LoadEquipmentLayout` 0x006A3EB0:
+/// the empty string made at 0x006A3F1A, the read into it at 0x006A3F39, then the compare with the creature's tag]
 #[test]
 fn a_row_without_a_tag_answers_a_creature_with_an_empty_tag() {
     let mut d = Sheets::default();
@@ -104,8 +105,8 @@ fn a_row_without_a_tag_answers_a_creature_with_an_empty_tag() {
     assert_eq!(equipment_layout(&d, PERSON).layout, 1, "another tag");
 }
 
-/// When a creature is loaded, the creature shall take its layout cells from the last row of equipmentlayout that is row 0
-/// or has its tag, else the constructor's. [`CCCreature::LoadEquipmentLayout` 0x006A3EB0 at 0x006A3EF9, 0x006A3F46,
+/// When a creature is loaded, the creature shall take its layout cells from the last row of equipmentlayout that is row
+/// 0 or has its tag, else the constructor's. [`CCCreature::LoadEquipmentLayout` 0x006A3EB0 at 0x006A3EF9, 0x006A3F46,
 /// 0x006A3F4F, 0x006A3F9F, 0x006A3FBF]
 #[test]
 fn a_creature_takes_its_layout_from_the_last_row_of_its_tag() {

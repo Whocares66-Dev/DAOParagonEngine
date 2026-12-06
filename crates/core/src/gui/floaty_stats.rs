@@ -1,6 +1,6 @@
-//! When a creature has its stats floaty (the name plate with its health bar): the test `CCCreature::UpdateInteractionMarker`
-//! (0x006A52C0) makes each explore frame, with the slots it asks of the creature (0x006A52EA, 0x006A5309, 0x006A5319,
-//! 0x006A5329, 0x006A5351). The app gathers what it reads; the rule is here.
+//! When a creature has its stats floaty (the name plate with its health bar): the test
+//! `CCCreature::UpdateInteractionMarker` (0x006A52C0) makes each explore frame, with the slots it asks of the creature
+//! (0x006A52EA, 0x006A5309, 0x006A5319, 0x006A5329, 0x006A5351). The app gathers what it reads; the rule is here.
 
 use crate::gui::GameMode;
 use crate::world::World;
@@ -10,7 +10,8 @@ use crate::world::state::object::ObjectType;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StatsInputs {
     /// The party's target byte (+0xA10, set by `UpdateSelectedTargetMarker` 0x00712700), the hover byte (+0x42D,
-    /// `SetHighlighted`) and the `force` argument (the highlight key held, 0x0070D340): the first test, 0x006A52CA to 0x006A52DA.
+    /// `SetHighlighted`) and the `force` argument (the highlight key held, 0x0070D340): the first test, 0x006A52CA to
+    /// 0x006A52DA.
     pub target: bool,
     pub hover: bool,
     pub force: bool,
@@ -18,8 +19,8 @@ pub struct StatsInputs {
     pub active: bool,
     /// Slot 0x1D0 (`CCCreature::IsDead` 0x006A3660) answers 0 (0x006A530D).
     pub alive: bool,
-    /// Interactive (+0x42C), stealthed (+0x7F0 non-zero) and in the active party (+0x4F8), which `CCCreature::IsPickable`
-    /// (0x006BA810) reads.
+    /// Interactive (+0x42C), stealthed (+0x7F0 non-zero) and in the active party (+0x4F8), which
+    /// `CCCreature::IsPickable` (0x006BA810) reads.
     pub interactive: bool,
     pub stealthed: bool,
     pub in_party: bool,
@@ -34,12 +35,14 @@ pub struct StatsInputs {
     pub near_focus: bool,
 }
 
-/// Squared, the 2-D distance under which `IsObjectNearCameraFocus` (0x007C4AE0) is true: the float 2500.0 at 0x00B22B0C (50 m).
+/// Squared, the 2-D distance under which `IsObjectNearCameraFocus` (0x007C4AE0) is true: the float 2500.0 at 0x00B22B0C
+/// (50 m).
 const NEAR_FOCUS_SQUARED: f32 = 2500.0;
 
-/// `IsObjectNearCameraFocus` (0x007C4AE0), for `DisplayFloatyMessage` (0x00662180) and `UpdateInteractionMarker`: false for an
-/// object whose visible byte (+0x1AC, [`crate::world::objects::scene::Scene::shown`]) is clear (`CMP byte [obj+0x1AC], 0` 0x007C4AF0, `JZ` 0x007C4AF6), for a creature whose byte +0xCFC is
-/// clear (0x007C4B14, [`crate::ai::ai_slice::SliceState::is_flagged`]), and with no area for the controlled creature (0x007C4B23) or no
+/// `IsObjectNearCameraFocus` (0x007C4AE0), for `DisplayFloatyMessage` (0x00662180) and `UpdateInteractionMarker`: false
+/// for an object whose visible byte (+0x1AC, [`crate::world::objects::scene::Scene::shown`]) is clear (`CMP byte
+/// [obj+0x1AC], 0` 0x007C4AF0, `JZ` 0x007C4AF6), for a creature whose byte +0xCFC is clear (0x007C4B14,
+/// [`crate::ai::ai_slice::SliceState::is_flagged`]), and with no area for the controlled creature (0x007C4B23) or no
 /// layout (0x007C4B2D, [`crate::game::performing::LayoutOrigin`]); else whether the 2-D squared distance from the
 /// layout's point to the object is under 2500 (`DistanceSquaredXY`, CALL at 0x007C4B52; a NaN is not, 0x007C4B5A).
 pub fn is_object_near_camera_focus(world: &World, object: u32) -> bool {
@@ -111,9 +114,9 @@ pub struct StatsFlagInputs {
     pub dead: bool,
 }
 
-/// `StatsFloaty::Update` (0x00764E40): a creature's stats flags (0x00764EB0-0x00765016). The name always; the health bar too
-/// for one hostile, in the party or in combat (each tested in that order, the first set deciding); then each of the class's
-/// mana, dead, hostile and in the party adds its own bit.
+/// `StatsFloaty::Update` (0x00764E40): a creature's stats flags (0x00764EB0-0x00765016). The name always; the health
+/// bar too for one hostile, in the party or in combat (each tested in that order, the first set deciding); then each of
+/// the class's mana, dead, hostile and in the party adds its own bit.
 pub fn stats_flags(i: StatsFlagInputs) -> i32 {
     let mut flags = if i.hostile || i.in_party || i.in_combat {
         STATS_NAME_AND_HEALTH
@@ -149,8 +152,8 @@ pub fn stats_floaty_name(name: String, tag: &str) -> String {
     if name.is_empty() { tag.to_owned() } else { name }
 }
 
-/// `CCCreatureStats::ClassHasMana` (0x0071A060, called by `StatsFloaty::Update` at 0x00764FC0): the stats' byte +0x6C, which
-/// `SetClassHasMana` (0x0071A070) sets to cla_ BUsesMana at the class, the creature's CurrentClass property (27,
+/// `CCCreatureStats::ClassHasMana` (0x0071A060, called by `StatsFloaty::Update` at 0x00764FC0): the stats' byte +0x6C,
+/// which `SetClassHasMana` (0x0071A070) sets to cla_ BUsesMana at the class, the creature's CurrentClass property (27,
 /// `GetClass` 0x0071B010) as its base.
 pub fn class_has_mana(world: &World, data: Option<&dyn crate::world::game::Data>, creature: u32) -> bool {
     let class = world.property(
@@ -162,9 +165,10 @@ pub fn class_has_mana(world: &World, data: Option<&dyn crate::world::game::Data>
 }
 
 /// `StatsFloaty::Update` (0x00764E40): the owner's plate numbers. An owner that is not a creature has flags 1 and zeros
-/// (0x00764ECA). A creature's health is property 7's current (slot 0x24) and total (slot 0xC), truncated (`_ftol2_sse`), 0
-/// for one it lacks; its rank the attribute +0x4B0 (state `rank`); its flags [`stats_flags`] of the cached IsHostile, the
-/// in-party byte (given, `in_party`), the combat word, the class's mana (given: the class table's BUsesMana) and dead.
+/// (0x00764ECA). A creature's health is property 7's current (slot 0x24) and total (slot 0xC), truncated
+/// (`_ftol2_sse`), 0 for one it lacks; its rank the attribute +0x4B0 (state `rank`); its flags [`stats_flags`] of the
+/// cached IsHostile, the in-party byte (given, `in_party`), the combat word, the class's mana (given: the class table's
+/// BUsesMana) and dead.
 pub fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has_mana: bool) -> StatsNumbers {
     let Some(o) = world.creature(owner) else {
         return StatsNumbers {
@@ -209,25 +213,25 @@ pub fn near_alpha(_depth: f32) -> f32 {
     1.0
 }
 
-/// A creature's height as slot 0x1B0 gives it (`CCCreature::GetHeight` 0x006A1A30 returns the appearance's +0x64 while it has an
-/// appearance object): the apr_base cell `CAppearance::SizeFromAprBase` (0x00748A40) passed to `SetHeight` (0x007484E0), a found
-/// 0 too (`CRules::GetFloat` leaves the preset only for a missing cell), else the preset [`APPEARANCE_HEIGHT`]. The node `head`
-/// of that function (its 1.75 default at 0x00B0F44C) is for a creature with no appearance object, which a creature in the world
-/// always has.
+/// A creature's height as slot 0x1B0 gives it (`CCCreature::GetHeight` 0x006A1A30 returns the appearance's +0x64 while
+/// it has an appearance object): the apr_base cell `CAppearance::SizeFromAprBase` (0x00748A40) passed to `SetHeight`
+/// (0x007484E0), a found 0 too (`CRules::GetFloat` leaves the preset only for a missing cell), else the preset
+/// [`APPEARANCE_HEIGHT`]. The node `head` of that function (its 1.75 default at 0x00B0F44C) is for a creature with no
+/// appearance object, which a creature in the world always has.
 pub fn creature_height(cell: Option<f32>) -> f32 {
     cell.unwrap_or(APPEARANCE_HEIGHT)
 }
 
-/// `OffscreenIndicatorFloaty::Update` (0x00765210): the arrow's type is 0 for a creature in the party (its in-party byte,
-/// 0x00765290), 1 for any other.
+/// `OffscreenIndicatorFloaty::Update` (0x00765210): the arrow's type is 0 for a creature in the party (its in-party
+/// byte, 0x00765290), 1 for any other.
 pub const ARROW_PARTY: i32 = 0;
 
 /// 0x007652DE.
 pub const ARROW_OTHER: i32 = 1;
 
-/// `OffscreenIndicatorFloaty::Update` (0x00765210, 0x00765283-0x007652E6): a creature's arrow's type, and whether it shows.
-/// It shows only in combat (`GetGameMode` 1), and a party member's only with the tactical camera too (the explore
-/// controller's slot 0x3C, 0x0076EF50: its +0x90).
+/// `OffscreenIndicatorFloaty::Update` (0x00765210, 0x00765283-0x007652E6): a creature's arrow's type, and whether it
+/// shows. It shows only in combat (`GetGameMode` 1), and a party member's only with the tactical camera too (the
+/// explore controller's slot 0x3C, 0x0076EF50: its +0x90).
 pub fn arrow_kind_and_shows(party: bool, mode: GameMode, tactical: bool) -> (i32, bool) {
     let combat = mode == GameMode::Combat;
     if party {
@@ -237,9 +241,9 @@ pub fn arrow_kind_and_shows(party: bool, mode: GameMode, tactical: bool) -> (i32
     }
 }
 
-/// The icon `CCObject::UpdatePlotMarker` (0x006979A0) gives an object: none unless it is in the world (+0x1AC, 0x006979E0),
-/// PlotAssist is on (0x00697A05) and it is not in the party (0x00697A2C); then `PlotDestination` for a destination (+0x259,
-/// 0x00697A2E), else `PlotGiver` for a giver (+0x25A, 0x00697A3D).
+/// The icon `CCObject::UpdatePlotMarker` (0x006979A0) gives an object: none unless it is in the world (+0x1AC,
+/// 0x006979E0), PlotAssist is on (0x00697A05) and it is not in the party (0x00697A2C); then `PlotDestination` for a
+/// destination (+0x259, 0x00697A2E), else `PlotGiver` for a giver (+0x25A, 0x00697A3D).
 pub fn plot_icon(in_world: bool, plot_assist: bool, in_party: bool, destination: bool, giver: bool) -> &'static str {
     if !(in_world && plot_assist && !in_party) {
         ""
@@ -252,8 +256,8 @@ pub fn plot_icon(in_world: bool, plot_assist: bool, in_party: bool, destination:
     }
 }
 
-/// The height `CAppearance::SizeFromAprBase` (0x00748A40) starts from, the float 0x3FE66666 it passes to `SetHeight` when the
-/// apr_base row has no Height cell.
+/// The height `CAppearance::SizeFromAprBase` (0x00748A40) starts from, the float 0x3FE66666 it passes to `SetHeight`
+/// when the apr_base row has no Height cell.
 pub const APPEARANCE_HEIGHT: f32 = 1.8;
 
 #[cfg(test)]
@@ -272,9 +276,9 @@ mod tests {
         ..crate::test_support::Tables::NONE
     };
 
-    /// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300), finding the class property (27) changed (0x0071E3CC), sets
-    /// the class's mana flag from it (`SetClassHasMana` 0x0071A070): the flag follows the class, mana for class 2 and
-    /// stamina once it is class 1.
+    /// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300), finding the class property (27) changed (0x0071E3CC),
+    /// sets the class's mana flag from it (`SetClassHasMana` 0x0071A070): the flag follows the class, mana for class 2
+    /// and stamina once it is class 1.
     #[test]
     fn refresh_creature_attributes_0x0071e300_the_mana_flag_follows_the_class() {
         let mut world = World::default();
@@ -289,8 +293,8 @@ mod tests {
         assert!(!class_has_mana(&world, Some(&CLASSES), c));
     }
 
-    /// `IsObjectNearCameraFocus` (0x007C4AE0): measured from the layout's point, refused with no layout (0x007C4B2D) or for a creature
-    /// whose byte +0xCFC is clear (0x007C4B14), true under 50 m in 2-D (0x00B22B0C) and not at it.
+    /// `IsObjectNearCameraFocus` (0x007C4AE0): measured from the layout's point, refused with no layout (0x007C4B2D) or
+    /// for a creature whose byte +0xCFC is clear (0x007C4B14), true under 50 m in 2-D (0x00B22B0C) and not at it.
     #[test]
     fn is_object_near_camera_focus_measures_from_the_layouts_point() {
         let mut world = World::default();
@@ -322,8 +326,8 @@ mod tests {
         stats_flags(i)
     }
 
-    /// 0x00764EB0, 0x00764F88-0x00764FAB: the name alone (1), or the name and health bar (3) for one hostile, in the party
-    /// or in combat, any one enough; the mana and dead do not give the bar.
+    /// 0x00764EB0, 0x00764F88-0x00764FAB: the name alone (1), or the name and health bar (3) for one hostile, in the
+    /// party or in combat, any one enough; the mana and dead do not give the bar.
     #[test]
     fn stats_floaty_update_0x00764e40_the_bar_for_a_hostile_a_member_or_one_in_combat() {
         assert_eq!(flags_of(|_| {}), STATS_NAME);
@@ -342,7 +346,8 @@ mod tests {
         );
     }
 
-    /// 0x00764FC0-0x00765016: mana 8, dead 0x10, hostile 0x20 and in the party 0x40 each add their own bit, together too.
+    /// 0x00764FC0-0x00765016: mana 8, dead 0x10, hostile 0x20 and in the party 0x40 each add their own bit, together
+    /// too.
     #[test]
     fn stats_floaty_update_0x00764e40_each_bit_adds_on_its_own() {
         assert_eq!(
@@ -419,7 +424,8 @@ mod tests {
     }
 
     /// 0x00764F7E-0x00764F8F, 0x00764FF1-0x0076500D: hostile is the cached IsHostile byte as it stands, the groups'
-    /// hostility not worked out again: a clear byte is not hostile though the matrix says so, a set one is though it does not.
+    /// hostility not worked out again: a clear byte is not hostile though the matrix says so, a set one is though it
+    /// does not.
     #[test]
     fn stats_floaty_update_0x00764e40_hostile_is_the_cached_byte_as_it_stands() {
         let mut world = World::default();
@@ -453,7 +459,8 @@ mod tests {
         assert_eq!(stats_floaty_name(String::new(), ""), "");
     }
 
-    /// 0x00765005-0x00765021: the rank is the creature's rank attribute; the flags read its cached bytes and combat word.
+    /// 0x00765005-0x00765021: the rank is the creature's rank attribute; the flags read its cached bytes and combat
+    /// word.
     #[test]
     fn stats_floaty_update_0x00764e40_the_rank_and_the_creatures_bytes() {
         let mut world = World::default();
@@ -540,8 +547,8 @@ mod tests {
 
     /// 0x00765290-0x007652DE: the type is 0 for a party member, 1 for any other creature, in every mode and view.
     ///
-    /// 0x007652D6-0x007652E6: another creature's arrow shows in combat (mode 1) and in no other mode; its branch makes no
-    /// slot 0x3C call, so tactical or not it is the same.
+    /// 0x007652D6-0x007652E6: another creature's arrow shows in combat (mode 1) and in no other mode; its branch makes
+    /// no slot 0x3C call, so tactical or not it is the same.
     ///
     /// 0x00765299-0x007652BE: a party member's arrow shows only in combat with the tactical camera.
     #[test]
@@ -592,8 +599,8 @@ mod tests {
         assert_eq!(plot_icon(true, true, true, true, true), "", "in the party");
     }
 
-    /// `CAppearance::SizeFromAprBase` 0x00748A40 (the call at 0x00748AAA): a Height cell of 0 is stored as it is, so the
-    /// height is 0; only a missing cell leaves the preset 1.8 (0x3FE66666) that `SetHeight` is given.
+    /// `CAppearance::SizeFromAprBase` 0x00748A40 (the call at 0x00748AAA): a Height cell of 0 is stored as it is, so
+    /// the height is 0; only a missing cell leaves the preset 1.8 (0x3FE66666) that `SetHeight` is given.
     #[test]
     fn size_from_apr_base_0x00748a40_a_found_zero_height_stands() {
         assert_eq!(creature_height(Some(0.0)), 0.0);
@@ -635,7 +642,8 @@ mod floaty_stats_tests {
         assert!(creature_stats_floaty(shown()));
     }
 
-    /// 0x006A52CA, 0x006A52D3, 0x006A52DA: any one of the target byte, the hover byte and force starts the test; none destroys.
+    /// 0x006A52CA, 0x006A52D3, 0x006A52DA: any one of the target byte, the hover byte and force starts the test; none
+    /// destroys.
     #[test]
     fn update_interaction_marker_needs_target_hover_or_force() {
         let none = StatsInputs {
@@ -674,7 +682,8 @@ mod floaty_stats_tests {
         }
     }
 
-    /// 0x006A5319 (`IsPickable` 0x006BA810): a creature not pickable has no plate; in the party it is pickable whatever else.
+    /// 0x006A5319 (`IsPickable` 0x006BA810): a creature not pickable has no plate; in the party it is pickable whatever
+    /// else.
     #[test]
     fn update_interaction_marker_needs_a_pickable_creature() {
         let not_interactive = StatsInputs {
@@ -696,8 +705,8 @@ mod floaty_stats_tests {
     ///
     /// 0x006A5351 (`CCCreature::IsWithinCameraRange` 0x006A3E80): out of the camera's range, none.
     ///
-    /// 0x006A52EA-0x006A52F7: slot 0x6C (`CCObject::IsActive` 0x00699FA0) false or the pending deactivation byte (+0x421) set,
-    /// none, though targeted, hovered and forced.
+    /// 0x006A52EA-0x006A52F7: slot 0x6C (`CCObject::IsActive` 0x00699FA0) false or the pending deactivation byte
+    /// (+0x421) set, none, though targeted, hovered and forced.
     ///
     /// 0x006A532D (slot 0x19C, `CCCreature::CanGlow` 0x006AD200): a creature that cannot glow has no plate.
     ///

@@ -1,47 +1,50 @@
 //! A creature's animation trees, in the order the animation set searches them, and the tree-name facade over them
 //! (#368, from the readings of `AnimBase` and `GraphicsStructures::Object`; DAOLib dev/ANIMATION.md).
 //!
-//! - **The order is the priority.** `AnimBase` keeps its trees' names in a list (+0x64) and finds a node (`GetNodeById`,
-//!   0x00A5E3F0, and `HasAnimation`'s test, 0x00A5E390) in the first tree, from index 0, that has it. `MoveTree`
-//!   (0x00A60810) takes a name (its `.anb` cut off, then found with case) and a position: 0 puts it first, `0x7FFFFFFF`
-//!   last (the combat set's mark: lowest, not highest), any other the index; a name the list lacks, or one already where
-//!   it is asked to be, does nothing (0x00A608D4, 0x00A608E9, 0x00A60907, 0x00A60923).
-//! - **The facade** (`Object` slots 9 to 32, 0x00546EB0 to 0x00547FC0) takes a tree name and a node name. A tree name is
-//!   found without case. An empty one asks each tree in order and takes the first that says yes, for `HasNode`, the `Is*`
-//!   queries and `GetClipLength` ([`TreeSet::ask`]); the setters and the getters need a named tree, and answer false,
-//!   time 0.0, weight 0.0, flags 0 or length -1.0 without one (0x00546F93, 0x005471FE, 0x00547210): no setter or getter
-//!   is ported, for none of the per-node weights, speeds and seeks is Paragon's (Bevy's graph holds them; #385).
+//! - **The order is the priority.** `AnimBase` keeps its trees' names in a list (+0x64) and finds a node
+//!   (`GetNodeById`, 0x00A5E3F0, and `HasAnimation`'s test, 0x00A5E390) in the first tree, from index 0, that has it.
+//!   `MoveTree` (0x00A60810) takes a name (its `.anb` cut off, then found with case) and a position: 0 puts it first,
+//!   `0x7FFFFFFF` last (the combat set's mark: lowest, not highest), any other the index; a name the list lacks, or one
+//!   already where it is asked to be, does nothing (0x00A608D4, 0x00A608E9, 0x00A60907, 0x00A60923).
+//! - **The facade** (`Object` slots 9 to 32, 0x00546EB0 to 0x00547FC0) takes a tree name and a node name. A tree name
+//!   is found without case. An empty one asks each tree in order and takes the first that says yes, for `HasNode`, the
+//!   `Is*` queries and `GetClipLength` ([`TreeSet::ask`]); the setters and the getters need a named tree, and answer
+//!   false, time 0.0, weight 0.0, flags 0 or length -1.0 without one (0x00546F93, 0x005471FE, 0x00547210): no setter or
+//!   getter is ported, for none of the per-node weights, speeds and seeks is Paragon's (Bevy's graph holds them; #385).
 
 use crate::TABLE_APPEARANCE;
 use crate::world::World;
 use crate::world::game::Data;
 
-/// What `ApplyAnimationTree` (`CCCreature`, 0x006B5B30) does with a tree name and its kind (`ApplyAnimationTree`'s fields: kind 0 adds the
-/// tree, kind 1 adds it and puts it first, kind 2 removes it; any other kind does nothing but the look-at clips' restart).
-/// An empty name does nothing at all (0x006B5B3E: the name's length at +0x14 is tested first).
+/// What `ApplyAnimationTree` (`CCCreature`, 0x006B5B30) does with a tree name and its kind (`ApplyAnimationTree`'s
+/// fields: kind 0 adds the tree, kind 1 adds it and puts it first, kind 2 removes it; any other kind does nothing but
+/// the look-at clips' restart). An empty name does nothing at all (0x006B5B3E: the name's length at +0x14 is tested
+/// first).
 ///
-/// - Kinds 0 and 1 call the animation set's slot 0x8C, `AnimBase::AddTree` (0x00A61B10, `(name, 0xF)`: the name's `.anb`, `.cub` or
-///   `.dlb` cut off, pushed last unless the list already has it), and kind 1 then `MoveTreeToPosition(name, 0)` (0x00A60810).
+/// - Kinds 0 and 1 call the animation set's slot 0x8C, `AnimBase::AddTree` (0x00A61B10, `(name, 0xF)`: the name's
+///   `.anb`, `.cub` or `.dlb` cut off, pushed last unless the list already has it), and kind 1 then
+///   `MoveTreeToPosition(name, 0)` (0x00A60810).
 /// - Kind 2 reads the playing animation's root tree before the tree is gone (`GetClipRootTreeName` 0x00A5F440 over
-///   `FindTreeNameForClip` 0x00A5E730: the first tree of the list that has the clip), calls slot 0x94, `AnimBase::RemoveTree`
-///   (0x00A62030), and if the playing clip's root tree is the name asked (its `.anb` cut off, compared with case: 0x006B5C38),
-///   plays it again with `CCCreature::Play` (slot 0xB0, 0x006AA7E0) at speed 1.0 and blend -2.0 (0x00AFF63C), the same animation
-///   if it loops, else animation 1, the pause. That is asked whether or not the set held the tree.
+///   `FindTreeNameForClip` 0x00A5E730: the first tree of the list that has the clip), calls slot 0x94,
+///   `AnimBase::RemoveTree` (0x00A62030), and if the playing clip's root tree is the name asked (its `.anb` cut off,
+///   compared with case: 0x006B5C38), plays it again with `CCCreature::Play` (slot 0xB0, 0x006AA7E0) at speed 1.0 and
+///   blend -2.0 (0x00AFF63C), the same animation if it loops, else animation 1, the pause. That is asked whether or not
+///   the set held the tree.
 pub const APPLY: i32 = 0;
 pub const APPLY_FIRST: i32 = 1;
 pub const REMOVE: i32 = 2;
 
-/// Whether `CCCreature::ApplyAnimationTree` (0x006B5B30) begins the look-at's part clips again (`GetLookAt` 0x0069E9D0, then
-/// `LookAt::StartPartClips` 0x006C9EF0, CALL at 0x006B5CD8): after every kind, one that is none of the three too (0x006B5B8D
-/// jumps to it), given a name; an empty name skips the whole function (0x006B5B6F).
+/// Whether `CCCreature::ApplyAnimationTree` (0x006B5B30) begins the look-at's part clips again (`GetLookAt` 0x0069E9D0,
+/// then `LookAt::StartPartClips` 0x006C9EF0, CALL at 0x006B5CD8): after every kind, one that is none of the three too
+/// (0x006B5B8D jumps to it), given a name; an empty name skips the whole function (0x006B5B6F).
 pub fn apply_animation_tree_restarts_look_at(name: &str) -> bool {
     !name.is_empty()
 }
 
 impl World {
     /// `CCCreature::ApplyAnimationTree` (0x006B5B30) asked of `creature`: the order handed to the host (its
-    /// `CreatureData::tree_orders`), and with `temporary` (its fourth argument) a name added by kind 0 or 1 is kept in the
-    /// creature's temporary list (`FUN_0054b380` at the end of that branch), which
+    /// `CreatureData::tree_orders`), and with `temporary` (its fourth argument) a name added by kind 0 or 1 is kept in
+    /// the creature's temporary list (`FUN_0054b380` at the end of that branch), which
     /// [`Self::remove_temporary_animation_trees`] takes off again. An empty name does nothing (0x006B5B3E).
     pub fn apply_animation_tree(&mut self, creature: u32, kind: i32, name: &str, temporary: bool) {
         if name.is_empty() {
@@ -57,8 +60,8 @@ impl World {
         }
     }
 
-    /// `CCCreature::RemoveTemporaryAnimationTrees` (0x006B5D00): each tree of the temporary list (+0xCA0) removed, in the list's
-    /// order (`ApplyAnimationTree(2, name, 0)`), and the list cleared.
+    /// `CCCreature::RemoveTemporaryAnimationTrees` (0x006B5D00): each tree of the temporary list (+0xCA0) removed, in
+    /// the list's order (`ApplyAnimationTree(2, name, 0)`), and the list cleared.
     pub fn remove_temporary_animation_trees(&mut self, creature: u32) {
         let Some(c) = self.creature_mut(creature) else { return };
         let names = std::mem::take(&mut c.temporary_trees);
@@ -68,8 +71,8 @@ impl World {
     }
 }
 
-/// The animation playing when a tree is removed: its row, whether it loops (`IsAnimationLooping`), and whether a tree has a
-/// node for it (the root tree is the first of the set that has).
+/// The animation playing when a tree is removed: its row, whether it loops (`IsAnimationLooping`), and whether a tree
+/// has a node for it (the root tree is the first of the set that has).
 pub struct Playing<'a> {
     pub row: i32,
     pub loops: bool,
@@ -94,9 +97,9 @@ pub fn is_looping(node_flags: Option<u32>) -> Option<bool> {
     node_flags.map(|flags| flags & NODE_PLAYS_ONCE == 0)
 }
 
-/// The length `Animation::ModelAnimationTree::GetClipLength` (0x00813E60) answers for a node its tree lacks, in seconds:
-/// the float at 0x00AE2E00 it stores before it looks (0x00813E61), and returns untouched when `FindNode` answers -1
-/// (the JZ at 0x00813E82). Times 1000 it is [`crate::game::cast::MISSING_NODE_MS`].
+/// The length `Animation::ModelAnimationTree::GetClipLength` (0x00813E60) answers for a node its tree lacks, in
+/// seconds: the float at 0x00AE2E00 it stores before it looks (0x00813E61), and returns untouched when `FindNode`
+/// answers -1 (the JZ at 0x00813E82). Times 1000 it is [`crate::game::cast::MISSING_NODE_MS`].
 pub const NO_CLIP_LENGTH: f32 = -1.0;
 
 /// `Animation::ModelAnimationTree::GetClipLength` (0x00813E60): the length in seconds of the clip a tree plays for a
@@ -120,9 +123,10 @@ fn bare(name: &str) -> &str {
     }
 }
 
-/// The name `AnimBase::AddTree` (0x00A61B10) keeps: without the four characters of an `.anb`, `.cub` or `.dlb` that ends it (each
-/// tested with an ends-with that compares without case, 0x00A61B98 and on; the four erased, `FUN_004C3F90`; the 0x00A61B7F the register named lies inside the `MOV` before the first test).
-/// The length of the extension `AddTree` cuts off (`ADD ECX, -0x4` at 0x00A61BB8, the erase of four characters).
+/// The name `AnimBase::AddTree` (0x00A61B10) keeps: without the four characters of an `.anb`, `.cub` or `.dlb` that
+/// ends it (each tested with an ends-with that compares without case, 0x00A61B98 and on; the four erased,
+/// `FUN_004C3F90`; the 0x00A61B7F the register named lies inside the `MOV` before the first test). The length of the
+/// extension `AddTree` cuts off (`ADD ECX, -0x4` at 0x00A61BB8, the erase of four characters).
 const EXTENSION_LEN: usize = 4;
 
 fn added_name(name: &str) -> &str {
@@ -146,8 +150,8 @@ fn added_name(name: &str) -> &str {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TreeSet {
     names: std::sync::Arc<Vec<String>>,
-    /// The list's arrangement as a number (the names, without case, in order): what a cache of the clips the list finds is
-    /// keyed by, so it can never be of an order the list is no longer in.
+    /// The list's arrangement as a number (the names, without case, in order): what a cache of the clips the list finds
+    /// is keyed by, so it can never be of an order the list is no longer in.
     stamp: u64,
 }
 
@@ -183,10 +187,10 @@ impl TreeSet {
         self.restamp();
     }
 
-    /// `ApplyAnimationTree`'s effect on the set (see [`APPLY`]), and the row it plays again, if any, for the caller to play with a
-    /// blend of -2.0 at speed 1.0. A tree the set already has is not added twice: `AnimBase::AddTree` asks `StringList::Contains` (0x004C5B30), a
-    /// `std::find` over the names with `std::operator==` (0x004C53C0), which compares with case, the name it was given without its
-    /// extension ([`added_name`]).
+    /// `ApplyAnimationTree`'s effect on the set (see [`APPLY`]), and the row it plays again, if any, for the caller to
+    /// play with a blend of -2.0 at speed 1.0. A tree the set already has is not added twice: `AnimBase::AddTree` asks
+    /// `StringList::Contains` (0x004C5B30), a `std::find` over the names with `std::operator==` (0x004C53C0), which
+    /// compares with case, the name it was given without its extension ([`added_name`]).
     pub fn apply(&mut self, kind: i32, name: &str, playing: Option<Playing<'_>>) -> Replay {
         if name.is_empty() {
             return None;
@@ -212,8 +216,9 @@ impl TreeSet {
                     self.restamp();
                 }
                 let playing = playing?;
-                // The root starts empty and takes `GetClipRootTreeName`'s answer where it has one (0x006B5BB9), and is compared
-                // with the name, its `.anb` cut off, by `std::operator==` (0x004C0DE0 at 0x006B5C38): with case.
+                // The root starts empty and takes `GetClipRootTreeName`'s answer where it has one (0x006B5BB9), and is
+                // compared with the name, its `.anb` cut off, by `std::operator==` (0x004C0DE0 at 0x006B5C38): with
+                // case.
                 (root.unwrap_or_default() == bare(name)).then_some(if playing.loops { playing.row } else { 1 })
             }
             _ => None,
@@ -232,8 +237,8 @@ impl TreeSet {
         self.names.iter().position(|n| bare(n).eq_ignore_ascii_case(name))
     }
 
-    /// `AnimBase::SwapTreesIfOutOfOrder` (0x00A5E090): where both trees are in the set and `second` is before `first`, the two
-    /// change places (each takes the other's slot). Anything else does nothing.
+    /// `AnimBase::SwapTreesIfOutOfOrder` (0x00A5E090): where both trees are in the set and `second` is before `first`,
+    /// the two change places (each takes the other's slot). Anything else does nothing.
     pub fn swap_trees_if_out_of_order(&mut self, first: &str, second: &str) {
         if let (Some(a), Some(b)) = (self.index_of(first), self.index_of(second))
             && b < a
@@ -243,8 +248,8 @@ impl TreeSet {
         }
     }
 
-    /// `AnimBase::MoveTreeBefore` (0x00A60980): where both trees are in the set and `tree` is behind `before`, `tree` is taken
-    /// out and put in `before`'s place, which goes one behind. Anything else does nothing.
+    /// `AnimBase::MoveTreeBefore` (0x00A60980): where both trees are in the set and `tree` is behind `before`, `tree`
+    /// is taken out and put in `before`'s place, which goes one behind. Anything else does nothing.
     pub fn move_tree_before(&mut self, tree: &str, before: &str) {
         if let (Some(from), Some(to)) = (self.index_of(tree), self.index_of(before))
             && to < from
@@ -256,19 +261,19 @@ impl TreeSet {
         }
     }
 
-    /// `AnimBase::MoveTreeToPosition` (0x00A60810): the tree to position `to` (0 first, [`LAST`] last, else that index). An
-    /// empty name does nothing (its length at +0x14 tested, 0x00A60846). The name asked is cut of an `.anb` that ends it
-    /// (an ends-with without case, `FUN_004C0F10` at 0x00A60882, the four erased by `FUN_004C3F90`), then found in the
-    /// list by `Core::VectorIndexOf` (0x0051F550, a `std::find` with `operator==`, 0x004C53C0): with case, against the
-    /// names as the list holds them (`AddTree` has cut their extensions). A tree already where it is asked to be stays
-    /// (0x00A60923, 0x00A60907, 0x00A608E9); another is taken out (`RemoveAt`) and put back at the position (`InsertAt`
-    /// 0x00A60936, `push_back` 0x00A6091A for the last mark).
+    /// `AnimBase::MoveTreeToPosition` (0x00A60810): the tree to position `to` (0 first, [`LAST`] last, else that
+    /// index). An empty name does nothing (its length at +0x14 tested, 0x00A60846). The name asked is cut of an `.anb`
+    /// that ends it (an ends-with without case, `FUN_004C0F10` at 0x00A60882, the four erased by `FUN_004C3F90`), then
+    /// found in the list by `Core::VectorIndexOf` (0x0051F550, a `std::find` with `operator==`, 0x004C53C0): with case,
+    /// against the names as the list holds them (`AddTree` has cut their extensions). A tree already where it is asked
+    /// to be stays (0x00A60923, 0x00A60907, 0x00A608E9); another is taken out (`RemoveAt`) and put back at the position
+    /// (`InsertAt` 0x00A60936, `push_back` 0x00A6091A for the last mark).
     ///
-    /// Not ported: the lock on the set's mutex (+0xF4, 0x00A608B9 to 0x00A60944), for the set is changed through
-    /// `&mut self`; and a negative position, which the exe compares as any other index (0x00A608E9) and hands to
-    /// `InsertAt`. Every caller passes 0 or the last mark but `LoadAppearanceTree` (0x006A16CC), which passes the index
-    /// (`FindTreeIndex`) of the tree it has just replaced, -1 where the set did not hold it: that replacement Paragon does
-    /// not make ([`TreeSet::for_appearance`] builds the set anew), so a negative position moves nothing here.
+    /// Not ported: the lock on the set's mutex (+0xF4, 0x00A608B9 to 0x00A60944), for the set is changed through `&mut
+    /// self`; and a negative position, which the exe compares as any other index (0x00A608E9) and hands to `InsertAt`.
+    /// Every caller passes 0 or the last mark but `LoadAppearanceTree` (0x006A16CC), which passes the index
+    /// (`FindTreeIndex`) of the tree it has just replaced, -1 where the set did not hold it: that replacement Paragon
+    /// does not make ([`TreeSet::for_appearance`] builds the set anew), so a negative position moves nothing here.
     pub fn move_tree(&mut self, name: &str, to: i32) {
         if name.is_empty() {
             return;
@@ -299,9 +304,10 @@ impl TreeSet {
     }
 
     /// `AnimBase::FindNodeByAnimationId` (0x00A5E500): the node the first tree of the list, from index 0, holds for the
-    /// animation row, `node` answering for one tree (the tree found by its name in the set's map at +0x38, 0x00A5E5C7, and
-    /// its id map at +4 asked for the row, `Core::MapFindValue` 0x005D0AB0 at 0x00A5E620). A tree with no node for the row
-    /// passes on to the next (0x00A5E62F); none where no tree has one, and none for row 0, which asks no tree (0x00A5E533).
+    /// animation row, `node` answering for one tree (the tree found by its name in the set's map at +0x38, 0x00A5E5C7,
+    /// and its id map at +4 asked for the row, `Core::MapFindValue` 0x005D0AB0 at 0x00A5E620). A tree with no node for
+    /// the row passes on to the next (0x00A5E62F); none where no tree has one, and none for row 0, which asks no tree
+    /// (0x00A5E533).
     pub fn find_node_by_animation_id<T>(&self, row: i32, node: impl Fn(&str, i32) -> Option<T>) -> Option<T> {
         if row == 0 {
             return None;
@@ -322,10 +328,10 @@ impl TreeSet {
 /// bitm_base, table 6 (`CRules::GetString(6, base item, column, out)`).
 const TABLE_ITEMS: i32 = 6;
 
-/// The trees apr_base gives an appearance (`AppearanceEntry::Load` 0x00748370: +0xC ModelTree, +0x28 CombatModelTree, +0x44
-/// OverlayTree, +0x7C AmbientOverride), as the entry names them: the names `SetCombatTrees` (0x006A7F30) and
-/// `UpdateWeaponTrees` (0x006A56B0) move, with no `_fem` change (`LoadAppearanceTree` 0x006A1470 puts a female's in the set, the
-/// moves look for the entry's). An empty name is a column the row leaves empty.
+/// The trees apr_base gives an appearance (`AppearanceEntry::Load` 0x00748370: +0xC ModelTree, +0x28 CombatModelTree,
+/// +0x44 OverlayTree, +0x7C AmbientOverride), as the entry names them: the names `SetCombatTrees` (0x006A7F30) and
+/// `UpdateWeaponTrees` (0x006A56B0) move, with no `_fem` change (`LoadAppearanceTree` 0x006A1470 puts a female's in the
+/// set, the moves look for the entry's). An empty name is a column the row leaves empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppearanceTrees {
     pub model: String,
@@ -366,12 +372,13 @@ impl AppearanceTrees {
 }
 
 impl TreeSet {
-    /// The trees of a model as `CCCreature::BuildModel` (0x006BDC70) loads them: `AnimBase::LoadAppearanceTree` (0x006A1470) for
-    /// ModelTree (0x500976EC), AmbientOverride (0x367842F0), MovementTree (0xEB48D02A), CombatModelTree (0xDE80B418),
-    /// CombatMoveTree (0x75F492EC), OverlayTree (0x4375DAC6) and OverrideTree (0xD56E6E09), in that order, each added after the
-    /// last (`AddTree` 0x00A61B10, a tree already in the set not twice). A female's (gender 2) tree is the `<stem>_fem.anb` where
-    /// the install has it (`has_resource`), in the column's place. An empty column adds nothing; the first load of a creature
-    /// has no earlier trees for the call to take out.
+    /// The trees of a model as `CCCreature::BuildModel` (0x006BDC70) loads them: `AnimBase::LoadAppearanceTree`
+    /// (0x006A1470) for ModelTree (0x500976EC), AmbientOverride (0x367842F0), MovementTree (0xEB48D02A),
+    /// CombatModelTree (0xDE80B418), CombatMoveTree (0x75F492EC), OverlayTree (0x4375DAC6) and OverrideTree
+    /// (0xD56E6E09), in that order, each added after the last (`AddTree` 0x00A61B10, a tree already in the set not
+    /// twice). A female's (gender 2) tree is the `<stem>_fem.anb` where the install has it (`has_resource`), in the
+    /// column's place. An empty column adds nothing; the first load of a creature has no earlier trees for the call to
+    /// take out.
     pub fn for_appearance(a: &AppearanceTrees, female: bool, has_resource: &dyn Fn(&str) -> bool) -> Self {
         let mut set = Self::default();
         for column in [
@@ -395,13 +402,14 @@ impl TreeSet {
         set
     }
 
-    /// The trees' part of `CCCreature::SetCombatTrees` (0x006A7F30), for a creature whose appearance has a ModelTree and a
-    /// CombatModelTree (0x006A8113's two tests; without them nothing moves). On: the CombatModelTree and the ModelTree change
-    /// places where the ModelTree is first (`SwapTreesIfOutOfOrder(+0x28, +0xC)` 0x006A8171), the AmbientOverride goes last
-    /// (`MoveTreeToPosition(+0x7C, 0x7FFFFFFF)` 0x006A81BC, when it has one), and each of the creature's active modes' BlendTree
-    /// (`modes`, in the stats' list's order) goes first (0x006A823C), so the last mode is first. Off: the two change places
-    /// where the CombatModelTree is first (`SwapTreesIfOutOfOrder(+0xC, +0x28)`), then the ModelTree goes first and the
-    /// AmbientOverride in front of it (0x006A818B, 0x006A8194). A tree the set lacks moves nowhere.
+    /// The trees' part of `CCCreature::SetCombatTrees` (0x006A7F30), for a creature whose appearance has a ModelTree
+    /// and a CombatModelTree (0x006A8113's two tests; without them nothing moves). On: the CombatModelTree and the
+    /// ModelTree change places where the ModelTree is first (`SwapTreesIfOutOfOrder(+0x28, +0xC)` 0x006A8171), the
+    /// AmbientOverride goes last (`MoveTreeToPosition(+0x7C, 0x7FFFFFFF)` 0x006A81BC, when it has one), and each of the
+    /// creature's active modes' BlendTree (`modes`, in the stats' list's order) goes first (0x006A823C), so the last
+    /// mode is first. Off: the two change places where the CombatModelTree is first (`SwapTreesIfOutOfOrder(+0xC,
+    /// +0x28)`), then the ModelTree goes first and the AmbientOverride in front of it (0x006A818B, 0x006A8194). A tree
+    /// the set lacks moves nowhere.
     pub fn set_combat_trees(&mut self, on: bool, a: &AppearanceTrees, modes: &[String]) {
         if a.model.is_empty() || a.combat_model.is_empty() {
             return;
@@ -423,11 +431,11 @@ impl TreeSet {
         }
     }
 
-    /// The trees' part of `CCCreature::UpdateWeaponTrees` (0x006A56B0), made at a draw (`equip`: the events EquipR and EquipL)
-    /// or a sheathe (UnequipR and UnequipL, and the refresh `RefreshWieldedWeapons` makes after an item changes): the wield
-    /// trees are moved in front of the appearance's CombatModelTree and OverlayTree, and at a sheathe those in front of the
-    /// wield trees (`AnimBase::MoveTreeBefore` 0x00A60980, the tree first and the one it goes before second: 0x006A592B,
-    /// 0x006A5969 and 0x006A5959). The moves are made whichever hand the event is of.
+    /// The trees' part of `CCCreature::UpdateWeaponTrees` (0x006A56B0), made at a draw (`equip`: the events EquipR and
+    /// EquipL) or a sheathe (UnequipR and UnequipL, and the refresh `RefreshWieldedWeapons` makes after an item
+    /// changes): the wield trees are moved in front of the appearance's CombatModelTree and OverlayTree, and at a
+    /// sheathe those in front of the wield trees (`AnimBase::MoveTreeBefore` 0x00A60980, the tree first and the one it
+    /// goes before second: 0x006A592B, 0x006A5969 and 0x006A5959). The moves are made whichever hand the event is of.
     pub fn update_weapon_trees(&mut self, equip: bool, a: &AppearanceTrees, wield: &WieldTrees) {
         if equip {
             self.move_tree_before(&wield.tree, &a.combat_model);
@@ -461,9 +469,9 @@ impl WieldModel {
     }
 }
 
-/// The wield trees `UpdateWeaponTrees` (0x006A56B0) moves: the weapon set record's (+4 and +0x20), and where one is empty the
-/// main hand item's (0x006A5765, 0x006A5832: the item's WieldModel and WieldModelOverlay, taken where they are not empty;
-/// 0x006A57C7, 0x006A5894). No item in the main hand leaves the name empty.
+/// The wield trees `UpdateWeaponTrees` (0x006A56B0) moves: the weapon set record's (+4 and +0x20), and where one is
+/// empty the main hand item's (0x006A5765, 0x006A5832: the item's WieldModel and WieldModelOverlay, taken where they
+/// are not empty; 0x006A57C7, 0x006A5894). No item in the main hand leaves the name empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WieldTrees {
     pub tree: String,
@@ -496,10 +504,10 @@ pub struct WieldApplied {
     pub ask_body_overlay: bool,
 }
 
-/// `CCCreature::ApplyWieldModelTrees` (0x006B78D0) for an item equipped (kind 0) or taken off (kind 2; the caller applies
-/// `kind`): nothing for a creature that is not a humanoid (0x006B790E); otherwise the WieldModel tree where it has a name
-/// (0x006B7950), then, where the item's EquippableSlots has bit 0x10 (0x006B79C0) the body overlay is asked and the
-/// WieldModelOverlay tree is not applied, else that tree where it has a name (0x006B79DA).
+/// `CCCreature::ApplyWieldModelTrees` (0x006B78D0) for an item equipped (kind 0) or taken off (kind 2; the caller
+/// applies `kind`): nothing for a creature that is not a humanoid (0x006B790E); otherwise the WieldModel tree where it
+/// has a name (0x006B7950), then, where the item's EquippableSlots has bit 0x10 (0x006B79C0) the body overlay is asked
+/// and the WieldModelOverlay tree is not applied, else that tree where it has a name (0x006B79DA).
 pub fn apply_wield_model_trees(humanoid: bool, item: &WieldModel) -> WieldApplied {
     let mut applied = WieldApplied::default();
     if !humanoid {
@@ -517,9 +525,9 @@ pub fn apply_wield_model_trees(humanoid: bool, item: &WieldModel) -> WieldApplie
 }
 
 /// `CCCreature::RefreshWeaponStyleTrees` (0x006B8D40): for a humanoid whose chosen record differs from the stored one
-/// (`CCCombatData` +0x1C), the old record's tree and overlay tree are removed (kind 2) and the new ones applied (kind 0), in
-/// that order (the four `ApplyAnimationTree` calls); each as `(kind, tree)`. An empty name applies to nothing (0x006B5B3E), so
-/// the none record's are left out here.
+/// (`CCCombatData` +0x1C), the old record's tree and overlay tree are removed (kind 2) and the new ones applied (kind
+/// 0), in that order (the four `ApplyAnimationTree` calls); each as `(kind, tree)`. An empty name applies to nothing
+/// (0x006B5B3E), so the none record's are left out here.
 pub fn refresh_weapon_style_trees(
     humanoid: bool,
     stored: crate::game::combat::combat_data::WeaponSet,
@@ -535,8 +543,9 @@ pub fn refresh_weapon_style_trees(
         .collect()
 }
 
-/// `CCCreature::AddWeaponAnimationTrees(kind)` (0x006B8E70): the main hand item's WieldModel and WieldModelOverlay (where it has
-/// names), then the weapon set record's tree and overlay tree, each as `ApplyAnimationTree(kind, tree, 0)`.
+/// `CCCreature::AddWeaponAnimationTrees(kind)` (0x006B8E70): the main hand item's WieldModel and WieldModelOverlay
+/// (where it has names), then the weapon set record's tree and overlay tree, each as `ApplyAnimationTree(kind, tree,
+/// 0)`.
 pub fn add_weapon_animation_trees(
     record: crate::game::combat::combat_data::WeaponSet,
     main_hand: Option<&WieldModel>,
@@ -552,9 +561,9 @@ pub fn add_weapon_animation_trees(
 }
 
 /// The trees of a creature whose model was just built (`CCCreature::BuildModel` 0x006BDC70): the appearance's
-/// ([`TreeSet::for_appearance`]), `SetCombatTrees` with its combat state (`IsInCombat`) and its modes, then for a humanoid
-/// `RefreshWeaponStyleTrees` (the record unchanged from the stored one: nothing), `AddWeaponAnimationTrees(0)` and
-/// `UpdateWeaponTrees(0, 0)`: the weapons sheathed, the appearance's trees in front of the wield trees.
+/// ([`TreeSet::for_appearance`]), `SetCombatTrees` with its combat state (`IsInCombat`) and its modes, then for a
+/// humanoid `RefreshWeaponStyleTrees` (the record unchanged from the stored one: nothing), `AddWeaponAnimationTrees(0)`
+/// and `UpdateWeaponTrees(0, 0)`: the weapons sheathed, the appearance's trees in front of the wield trees.
 pub fn built_trees(
     a: &AppearanceTrees,
     female: bool,
@@ -582,8 +591,8 @@ fn main_hand_wield(world: &World, data: &dyn Data, creature: u32) -> Option<Wiel
     Some(WieldModel::of(data, base))
 }
 
-/// The wield trees `UpdateWeaponTrees` (0x006A56B0) moves for a creature now: its weapon set record's (`CCCombatData` +0x1C), and
-/// its main hand item's where the record has none ([`WieldTrees::of`]).
+/// The wield trees `UpdateWeaponTrees` (0x006A56B0) moves for a creature now: its weapon set record's (`CCCombatData`
+/// +0x1C), and its main hand item's where the record has none ([`WieldTrees::of`]).
 pub fn wield_trees_of(world: &World, data: &dyn Data, creature: u32) -> WieldTrees {
     let record = world
         .creature(creature)
@@ -592,8 +601,8 @@ pub fn wield_trees_of(world: &World, data: &dyn Data, creature: u32) -> WieldTre
     WieldTrees::of(record, main_hand_wield(world, data, creature).as_ref())
 }
 
-/// The BlendTree of each of the creature's active modal abilities (`CCCreatureStats` +0xF8, the list `SetCombatTrees` walks at
-/// 0x006A823C: abi_base's `BlendTree`), in the list's order; an empty name is kept out.
+/// The BlendTree of each of the creature's active modal abilities (`CCCreatureStats` +0xF8, the list `SetCombatTrees`
+/// walks at 0x006A823C: abi_base's `BlendTree`), in the list's order; an empty name is kept out.
 pub fn mode_trees(world: &World, data: &dyn Data, creature: u32) -> Vec<String> {
     world
         .creature(creature)
@@ -713,7 +722,8 @@ mod tests {
         assert_eq!(s.stamp(), stamp);
     }
 
-    /// 0x00A608FD to 0x00A6091A: the 0x7FFFFFFF mark puts the tree last, the others in their order; one already last stays.
+    /// 0x00A608FD to 0x00A6091A: the 0x7FFFFFFF mark puts the tree last, the others in their order; one already last
+    /// stays.
     #[test]
     fn move_tree_to_position_0x00a60810_the_last_mark_puts_it_last() {
         let mut s = set(&["a", "b", "c", "d"]);
@@ -725,7 +735,8 @@ mod tests {
         assert_eq!(s.stamp(), stamp);
     }
 
-    /// 0x00A608E9 to 0x00A60936: any other position takes the tree out and inserts it at that index; one already there stays.
+    /// 0x00A608E9 to 0x00A60936: any other position takes the tree out and inserts it at that index; one already there
+    /// stays.
     #[test]
     fn move_tree_to_position_0x00a60810_another_position_is_the_index() {
         let mut s = set(&["a", "b", "c", "d"]);
@@ -751,7 +762,8 @@ mod tests {
         }
     }
 
-    /// `ApplyAnimationTree` kind 1 (0x006B5CB4): `AddTree` cuts the extension of any case and the move finds the cut name.
+    /// `ApplyAnimationTree` kind 1 (0x006B5CB4): `AddTree` cuts the extension of any case and the move finds the cut
+    /// name.
     #[test]
     fn apply_first_moves_the_added_tree_first_through_move_tree_to_position_0x00a60810() {
         let mut s = TreeSet::default();
@@ -765,7 +777,8 @@ mod tests {
         move |t, row| trees.contains(&(t, row))
     }
 
-    /// `ApplyAnimationTree` (0x006B5B30) at 0x006B5B6F: an empty name does nothing for any kind, a removal's replay included.
+    /// `ApplyAnimationTree` (0x006B5B30) at 0x006B5B6F: an empty name does nothing for any kind, a removal's replay
+    /// included.
     #[test]
     fn apply_animation_tree_0x006b5b30_empty_name_does_nothing() {
         let has = has_in(&[("", 5), ("a", 5)]);
@@ -819,7 +832,8 @@ mod tests {
         assert_eq!(order(&s), ["a"], "a tree the list lacks");
     }
 
-    /// 0x006B5BB2: the root is read before the removal, the first tree that has the clip; only that tree's removal replays.
+    /// 0x006B5BB2: the root is read before the removal, the first tree that has the clip; only that tree's removal
+    /// replays.
     #[test]
     fn apply_animation_tree_0x006b5b30_replays_only_for_the_root_tree() {
         let has = has_in(&[("a", 5), ("b", 5)]);
@@ -853,7 +867,8 @@ mod tests {
         }
     }
 
-    /// 0x006B5C05 cuts the .anb off without case; 0x006B5C38 (`std::operator==` 0x004C0DE0) compares with the root with case.
+    /// 0x006B5C05 cuts the .anb off without case; 0x006B5C38 (`std::operator==` 0x004C0DE0) compares with the root with
+    /// case.
     #[test]
     fn apply_animation_tree_0x006b5b30_replay_compares_with_case() {
         let has = has_in(&[("stance", 5)]);
@@ -870,8 +885,8 @@ mod tests {
         assert_eq!(s.apply(REMOVE, "STANCE", Some(playing())), None);
     }
 
-    /// 0x006B5BB9, 0x006B5C38: the replay compares names only, whether or not the set held the tree. With no tree holding the
-    /// clip the root stays empty, which a name of only ".anb" matches.
+    /// 0x006B5BB9, 0x006B5C38: the replay compares names only, whether or not the set held the tree. With no tree
+    /// holding the clip the root stays empty, which a name of only ".anb" matches.
     #[test]
     fn apply_animation_tree_0x006b5b30_replay_is_by_name_not_by_removal() {
         let has = has_in(&[]);
@@ -904,8 +919,9 @@ mod tests {
         }
     }
 
-    /// 0x006B5CCF to 0x006B5CD8: every kind joins at `GetLookAt` and `LookAt::StartPartClips` (0x006C9EF0), a kind that is none
-    /// of the three too (0x006B5B8D jumps there), so the restart hangs on the name alone; an empty one skips it (0x006B5B6F).
+    /// 0x006B5CCF to 0x006B5CD8: every kind joins at `GetLookAt` and `LookAt::StartPartClips` (0x006C9EF0), a kind that
+    /// is none of the three too (0x006B5B8D jumps there), so the restart hangs on the name alone; an empty one skips it
+    /// (0x006B5B6F).
     #[test]
     fn apply_animation_tree_0x006b5b30_restarts_the_look_at_for_a_name() {
         assert!(apply_animation_tree_restarts_look_at("stance"));
@@ -945,7 +961,8 @@ mod tests {
         assert!(!has_animation(&s, 5));
     }
 
-    /// 0x00694E81 and 0x00694E88: with a base, a row is had exactly when some tree holds its node, whichever tree that is.
+    /// 0x00694E81 and 0x00694E88: with a base, a row is had exactly when some tree holds its node, whichever tree that
+    /// is.
     #[test]
     fn has_animation_0x00694e70_a_node_in_any_tree() {
         let s = set(&["own", "combat"]);
@@ -956,8 +973,8 @@ mod tests {
         assert_eq!(first.as_deref(), Some("own"), "the search runs from index 0");
     }
 
-    /// 0x00694E81: the row is passed on unchanged; a row the trees lack is not had, even where its Replacement is (following it
-    /// is `CCObject::Play`'s, 0x0069B3D0).
+    /// 0x00694E81: the row is passed on unchanged; a row the trees lack is not had, even where its Replacement is
+    /// (following it is `CCObject::Play`'s, 0x0069B3D0).
     #[test]
     fn has_animation_0x00694e70_asks_only_the_row_itself() {
         let s = set(&["own"]);
@@ -980,7 +997,8 @@ mod tests {
         })
     }
 
-    /// 0x00A5E52B, 0x00A5E533: row 0 answers none before the lock, and no tree is asked, even one holding a node of id 0.
+    /// 0x00A5E52B, 0x00A5E533: row 0 answers none before the lock, and no tree is asked, even one holding a node of
+    /// id 0.
     #[test]
     fn find_node_by_animation_id_0x00a5e500_row_0_asks_no_tree() {
         let s = set(&["a", "b"]);
@@ -1202,8 +1220,8 @@ mod tests {
         );
     }
 
-    /// 0x00A5E730, 0x00A5EE97: the length is the first tree's, in the list's order, that has the clip; a later tree with
-    /// it is not asked.
+    /// 0x00A5E730, 0x00A5EE97: the length is the first tree's, in the list's order, that has the clip; a later tree
+    /// with it is not asked.
     #[test]
     fn get_node_length_by_name_0x00a5ee50_takes_the_first_tree_with_the_clip() {
         let mut s = set(&["a", "b", "c"]);
@@ -1226,8 +1244,8 @@ mod tests {
     }
 }
 
-/// The contracts of the ability chain's animation functions: `CCCreature::SetCombatTrees` (0x006A7F30), `CSSubActionHandler::SetWeaponState`
-/// (0x007A4F90), through core's public API.
+/// The contracts of the ability chain's animation functions: `CCCreature::SetCombatTrees` (0x006A7F30),
+/// `CSSubActionHandler::SetWeaponState` (0x007A4F90), through core's public API.
 #[cfg(test)]
 mod ability_animation_tests {
     use super::tests::set as set_of;
@@ -1251,9 +1269,10 @@ mod ability_animation_tests {
         (a, set)
     }
 
-    /// 0x006A8171 (the swap, on or off), 0x006A818B and 0x006A8194 (off: the ModelTree then the ambient tree first), 0x006A81BC
-    /// (on: the ambient tree last) and 0x006A823C (on: each active mode's BlendTree first): the order the trees are searched in.
-    /// On, the CombatModelTree takes the ModelTree's place at the front; off, the ModelTree and the ambient tree are in front.
+    /// 0x006A8171 (the swap, on or off), 0x006A818B and 0x006A8194 (off: the ModelTree then the ambient tree first),
+    /// 0x006A81BC (on: the ambient tree last) and 0x006A823C (on: each active mode's BlendTree first): the order the
+    /// trees are searched in. On, the CombatModelTree takes the ModelTree's place at the front; off, the ModelTree and
+    /// the ambient tree are in front.
     #[test]
     fn set_combat_trees_orders_the_trees_0x006a8171() {
         let (a, mut set) = humanoid();
@@ -1298,8 +1317,9 @@ mod ability_animation_tests {
         assert_eq!(order(&set), before);
     }
 
-    /// 0x00A5E090 (`SwapTreesIfOutOfOrder`) and 0x00A60980 (`MoveTreeBefore`), the primitives of the above: a swap only where the
-    /// second is first of the two, a move only where the tree is behind the one it goes before; a tree the set lacks, nothing.
+    /// 0x00A5E090 (`SwapTreesIfOutOfOrder`) and 0x00A60980 (`MoveTreeBefore`), the primitives of the above: a swap only
+    /// where the second is first of the two, a move only where the tree is behind the one it goes before; a tree the
+    /// set lacks, nothing.
     #[test]
     fn the_tree_list_moves_0x00a60980() {
         let mut set = TreeSet::default();
@@ -1320,9 +1340,10 @@ mod ability_animation_tests {
         assert_eq!(order(&set), ["d", "a", "b", "c"]);
     }
 
-    /// 0x006A82DA: the current animation is played again where the root tree of its clip changed, compared without case; a
-    /// tree that did not change (or an animation with no tree before and after) is not played again, 0x006A8113 and 0x006A827F
-    /// reading a null name as empty. The replay's blend rate is 2.5 (0x006A8301, `Play(anim, 1.0, 2.5, 1)`).
+    /// 0x006A82DA: the current animation is played again where the root tree of its clip changed, compared without
+    /// case; a tree that did not change (or an animation with no tree before and after) is not played again, 0x006A8113
+    /// and 0x006A827F reading a null name as empty. The replay's blend rate is 2.5 (0x006A8301, `Play(anim, 1.0, 2.5,
+    /// 1)`).
     #[test]
     fn set_combat_trees_replays_where_the_root_tree_changed_0x006a82da() {
         assert!(combat_trees_replay(Some("combat_humanoid"), Some("humanoid")));
@@ -1332,8 +1353,9 @@ mod ability_animation_tests {
         assert!(combat_trees_replay(None, Some("humanoid")));
     }
 
-    /// 0x006A7FA8 and 0x006A7FB9: both body overlay slots are asked again at 3.0 after 0x006A7F97 (`SetCombatSpeed` 0x00A631D0) with
-    /// `CCCreature` +0xB29 (the combat flag it writes) set, which gives each 0: a woman in armour and a man through slot 1 lose their overlay in combat.
+    /// 0x006A7FA8 and 0x006A7FB9: both body overlay slots are asked again at 3.0 after 0x006A7F97 (`SetCombatSpeed`
+    /// 0x00A631D0) with `CCCreature` +0xB29 (the combat flag it writes) set, which gives each 0: a woman in armour and
+    /// a man through slot 1 lose their overlay in combat.
     #[test]
     fn set_combat_trees_asks_the_body_overlay_again_0x006a7f97() {
         let armour = |combat_speed: bool| Slot0 {
@@ -1351,8 +1373,8 @@ mod ability_animation_tests {
         assert_eq!(slot1_weight(true, true, true, 0.2), 0.0);
     }
 
-    /// `PlayOverlayAnimation` (0x00696B50, force 0): declined only while its own row's layer has weight (0x00696B99), whatever the
-    /// other row does; a clip that has not run yet has none.
+    /// `PlayOverlayAnimation` (0x00696B50, force 0): declined only while its own row's layer has weight (0x00696B99),
+    /// whatever the other row does; a clip that has not run yet has none.
     #[test]
     fn play_overlay_animation_0x00696b99_declines_only_its_own_row_with_weight() {
         use crate::game::performing::overlay_blocked;
@@ -1366,8 +1388,8 @@ mod ability_animation_tests {
         assert!(!overlay_blocked(None, true));
     }
 
-    /// 0x006A7FCA: the LookAt's bytes: the body (+0xA) stored 0 whatever it was (0x006A7FC7), the eyes and head (+8, +9) 0 in combat
-    /// and 1 out of it.
+    /// 0x006A7FCA: the LookAt's bytes: the body (+0xA) stored 0 whatever it was (0x006A7FC7), the eyes and head (+8,
+    /// +9) 0 in combat and 1 out of it.
     #[test]
     fn set_combat_trees_sets_the_look_at_bytes_0x006a7fca() {
         let mut s = Switches::default();
@@ -1391,8 +1413,8 @@ mod ability_animation_tests {
         }
     }
 
-    /// 0x006A7FA8 and 0x006A7FB9: the combat switch asks the overlay again at 3.0 (the float at 0x00AE7130), so the weight the
-    /// combat flag takes away fades at that rate, not at the 0.05 another ask fades at.
+    /// 0x006A7FA8 and 0x006A7FB9: the combat switch asks the overlay again at 3.0 (the float at 0x00AE7130), so the
+    /// weight the combat flag takes away fades at that rate, not at the 0.05 another ask fades at.
     #[test]
     fn set_combat_trees_fades_the_overlay_at_its_blend_0x006a7fa8() {
         use crate::animation::body_overlay::{BLEND, COMBAT_TREES_BLEND, OverlayAsks, Step};
@@ -1437,9 +1459,9 @@ mod ability_animation_tests {
         }
     }
 
-    /// On: the two trees change places only where the ModelTree is first (0x006A81B3), the AmbientOverride goes last where the
-    /// row names one (0x006A81BC), then each mode's BlendTree goes first in the list's order, a mode with none moving nothing
-    /// (0x006A8200-0x006A825A).
+    /// On: the two trees change places only where the ModelTree is first (0x006A81B3), the AmbientOverride goes last
+    /// where the row names one (0x006A81BC), then each mode's BlendTree goes first in the list's order, a mode with
+    /// none moving nothing (0x006A8200-0x006A825A).
     #[test]
     fn set_combat_trees_on_swaps_moves_the_ambient_last_and_the_modes_first_0x006a81b3() {
         let a = trees("humanoid", "combat_humanoid", "amb");
@@ -1470,8 +1492,8 @@ mod ability_animation_tests {
         assert_eq!(order(&set), ["humanoid", "x", "combat_humanoid", "amb"]);
     }
 
-    /// The names are found with their `.anb` cut off (FUN_004C0F10 with 4, FUN_004C3F90) and without case; a tree the set lacks
-    /// moves nowhere.
+    /// The names are found with their `.anb` cut off (FUN_004C0F10 with 4, FUN_004C3F90) and without case; a tree the
+    /// set lacks moves nowhere.
     #[test]
     fn set_combat_trees_finds_trees_without_anb_or_case_0x006a8081() {
         let mut set = set_of(&["humanoid", "x", "combat_humanoid"]);
@@ -1484,8 +1506,8 @@ mod ability_animation_tests {
 }
 
 /// The animation set's trees at a draw, a sheathe and an equip: `CCCreature::UpdateWeaponTrees` (0x006A56B0),
-/// `ApplyWieldModelTrees` (0x006B78D0) and what feeds them (`RefreshWeaponStyleTrees` 0x006B8D40, `AddWeaponAnimationTrees`
-/// 0x006B8E70, `BuildModel` 0x006BDC70).
+/// `ApplyWieldModelTrees` (0x006B78D0) and what feeds them (`RefreshWeaponStyleTrees` 0x006B8D40,
+/// `AddWeaponAnimationTrees` 0x006B8E70, `BuildModel` 0x006BDC70).
 #[cfg(test)]
 mod weapon_tree_tests {
     use super::tests::{order as names, set as set_of};
@@ -1509,8 +1531,8 @@ mod weapon_tree_tests {
     use crate::world::properties::TreeOrder;
     use crate::world::state::object::ObjectType;
 
-    /// A few rows of apr_base (table 2) and bitm_base (table 6), by column, as the exe's `GetString` and `GetInt` read them:
-    /// a cell is its text, and a number too where the text is one.
+    /// A few rows of apr_base (table 2) and bitm_base (table 6), by column, as the exe's `GetString` and `GetInt` read
+    /// them: a cell is its text, and a number too where the text is one.
     fn put(d: &mut TableRows, table: i32, row: i32, column: &str, value: &str) {
         d.texts.push((table, column.to_owned(), row, value.to_owned()));
         if let Ok(number) = value.parse() {
@@ -1550,7 +1572,8 @@ mod weapon_tree_tests {
         false
     }
 
-    /// Whether an appearance row whose apr_base CombatModelTree is `name`, read as `CAppearance::IsCombatHumanoid` 0x0069F030 reads it.
+    /// Whether an appearance row whose apr_base CombatModelTree is `name`, read as `CAppearance::IsCombatHumanoid`
+    /// 0x0069F030 reads it.
     fn humanoid_with(name: &str) -> bool {
         let mut d = TableRows::default();
         put(&mut d, TABLE_APPEARANCE, 7, "CombatModelTree", name);
@@ -1590,7 +1613,8 @@ mod weapon_tree_tests {
         assert!(AppearanceTrees::of(&d, 8).is_combat_humanoid());
     }
 
-    /// The row's clip as the animation set finds it: a table of (tree, row) -> clip, the first tree of the list that has the row.
+    /// The row's clip as the animation set finds it: a table of (tree, row) -> clip, the first tree of the list that
+    /// has the row.
     fn clip<'a>(set: &TreeSet, has: &'a [(&str, i32, &'a str)], row: i32) -> Option<&'a str> {
         set.ask("", |tree| {
             has.iter()
@@ -1599,9 +1623,10 @@ mod weapon_tree_tests {
         })
     }
 
-    /// 0x006BDC70 (the seven `LoadAppearanceTree` calls 0x006A1470), 0x006B8E70, 0x006A56B0: a model built has the appearance's
-    /// trees in the columns' order, then the weapon set's and the wielded item's after them, the appearance's CombatModelTree and
-    /// OverlayTree in front of the wield trees (a sheathe's `UpdateWeaponTrees(0, 0)`).
+    /// 0x006BDC70 (the seven `LoadAppearanceTree` calls 0x006A1470), 0x006B8E70, 0x006A56B0: a model built has the
+    /// appearance's trees in the columns' order, then the weapon set's and the wielded item's after them, the
+    /// appearance's CombatModelTree and OverlayTree in front of the wield trees (a sheathe's `UpdateWeaponTrees(0,
+    /// 0)`).
     #[test]
     fn build_model_trees_0x006bdc70() {
         let d = data();
@@ -1632,7 +1657,8 @@ mod weapon_tree_tests {
         assert!(!names(&set).contains(&"WS"));
     }
 
-    /// 0x006A1470 `LoadAppearanceTree`: a woman's tree is the `_fem` one where the install has it, in the column's place.
+    /// 0x006A1470 `LoadAppearanceTree`: a woman's tree is the `_fem` one where the install has it, in the column's
+    /// place.
     #[test]
     fn load_appearance_tree_takes_the_female_tree_0x006a1470() {
         let a = AppearanceTrees::of(&data(), HUMAN);
@@ -1641,9 +1667,9 @@ mod weapon_tree_tests {
         assert_eq!(names(&TreeSet::for_appearance(&a, false, &has))[1], "movement");
     }
 
-    /// 0x006A592B and 0x006A5969 (an equip moves the wield trees in front of CombatModelTree and OverlayTree), 0x006A5959 (an
-    /// unequip moves those in front of the wield trees): for a row both the wield tree and the appearance's CombatModelTree define
-    /// the clip is by drawn against sheathed, not by the combat trees.
+    /// 0x006A592B and 0x006A5969 (an equip moves the wield trees in front of CombatModelTree and OverlayTree),
+    /// 0x006A5959 (an unequip moves those in front of the wield trees): for a row both the wield tree and the
+    /// appearance's CombatModelTree define the clip is by drawn against sheathed, not by the combat trees.
     #[test]
     fn update_weapon_trees_orders_the_wield_trees_at_a_draw_and_a_sheathe_0x006a56b0() {
         let d = data();
@@ -1672,8 +1698,9 @@ mod weapon_tree_tests {
         }
     }
 
-    /// 0x006A5765, 0x006A5784, 0x006A57C7, 0x006A5832, 0x006A5851, 0x006A5894: the record's wield trees where it has names, else
-    /// the main hand item's WieldModel and WieldModelOverlay where it has an item with those names, else none.
+    /// 0x006A5765, 0x006A5784, 0x006A57C7, 0x006A5832, 0x006A5851, 0x006A5894: the record's wield trees where it has
+    /// names, else the main hand item's WieldModel and WieldModelOverlay where it has an item with those names, else
+    /// none.
     #[test]
     fn update_weapon_trees_picks_the_wield_trees_0x006a5765() {
         let d = data();
@@ -1689,7 +1716,8 @@ mod weapon_tree_tests {
             WieldTrees::of(WeaponSet::of_id(-1), Some(&staff)).overlay,
             "StaffOverlay.anb"
         );
-        // An item whose cells are empty gives none (0x006A57C7, 0x006A5894 taken), and no item none (0x006A5784, 0x006A5851).
+        // An item whose cells are empty gives none (0x006A57C7, 0x006A5894 taken), and no item none (0x006A5784,
+        // 0x006A5851).
         assert_eq!(
             WieldTrees::of(WeaponSet::of_id(-1), Some(&sword)),
             WieldTrees::default()
@@ -1726,7 +1754,8 @@ mod weapon_tree_tests {
         }
     }
 
-    /// 0x006A5917 and 0x006A5945: a draw sets the hands' byte to 1 and a sheathe to 0, whatever the trees; both hands for `Both`.
+    /// 0x006A5917 and 0x006A5945: a draw sets the hands' byte to 1 and a sheathe to 0, whatever the trees; both hands
+    /// for `Both`.
     #[test]
     fn update_weapon_trees_0x006a56b0_sets_the_drawn_bytes() {
         let mut w = World::default();
@@ -1740,8 +1769,8 @@ mod weapon_tree_tests {
         assert!(!w.creature_data(c).combat.main_hand_drawn() && !w.creature_data(c).combat.off_hand_drawn());
     }
 
-    /// 0x006A592B then 0x006A5969: at a draw the wield tree goes in front of CombatModelTree, the wield overlay in front of
-    /// OverlayTree; the ModelTree is not moved.
+    /// 0x006A592B then 0x006A5969: at a draw the wield tree goes in front of CombatModelTree, the wield overlay in
+    /// front of OverlayTree; the ModelTree is not moved.
     #[test]
     fn update_weapon_trees_0x006a56b0_draw_moves_the_wield_trees_in_front() {
         let mut set = set_of(&["humanoid", "combat_humanoid", "humanoid_overlay", "WS", "WSOverlay"]);
@@ -1752,8 +1781,8 @@ mod weapon_tree_tests {
         );
     }
 
-    /// 0x006A5959 then 0x006A5969: at a sheathe CombatModelTree goes in front of the wield tree, OverlayTree in front of the wield
-    /// overlay.
+    /// 0x006A5959 then 0x006A5969: at a sheathe CombatModelTree goes in front of the wield tree, OverlayTree in front
+    /// of the wield overlay.
     #[test]
     fn update_weapon_trees_0x006a56b0_sheathe_moves_the_appearance_trees_in_front() {
         let mut set = set_of(&["humanoid", "WS", "combat_humanoid", "WSOverlay", "humanoid_overlay"]);
@@ -1764,7 +1793,8 @@ mod weapon_tree_tests {
         );
     }
 
-    /// `MoveTreeBefore` (0x00A60980): a tree already in front, a tree the set lacks, or an empty wield name moves nothing.
+    /// `MoveTreeBefore` (0x00A60980): a tree already in front, a tree the set lacks, or an empty wield name moves
+    /// nothing.
     #[test]
     fn update_weapon_trees_0x006a56b0_moves_nothing_already_in_place_or_missing() {
         let order = ["humanoid", "WS", "combat_humanoid", "WSOverlay", "humanoid_overlay"];
@@ -1789,8 +1819,8 @@ mod weapon_tree_tests {
         assert_eq!(WieldTrees::of(WeaponSet::of_id(-1), None), wield("", ""));
     }
 
-    /// 0x006A57C7 and 0x006A5894: each empty record name takes the item's own column, by itself, where that is not empty; a
-    /// record that names its trees keeps them.
+    /// 0x006A57C7 and 0x006A5894: each empty record name takes the item's own column, by itself, where that is not
+    /// empty; a record that names its trees keeps them.
     #[test]
     fn update_weapon_trees_0x006a56b0_item_fills_each_empty_name() {
         let item = |tree: &str, overlay: &str| WieldModel {
@@ -1820,7 +1850,8 @@ mod weapon_tree_tests {
         );
     }
 
-    /// +0x28 and +0x44: the appearance's CombatModelTree and OverlayTree of its apr_base row are the trees moved, not its ModelTree.
+    /// +0x28 and +0x44: the appearance's CombatModelTree and OverlayTree of its apr_base row are the trees moved, not
+    /// its ModelTree.
     #[test]
     fn update_weapon_trees_0x006a56b0_moves_the_rows_combat_and_overlay_trees() {
         let mut d = TableRows::default();
@@ -1833,8 +1864,9 @@ mod weapon_tree_tests {
         assert_eq!(names(&set), ["body", "OW", "fight", "OWOverlay", "layer"]);
     }
 
-    /// 0x006A58D0..0x006A58DF (the event's hand: 3 and 5 the main, 4 and 6 the off, any other both), 0x006A590D (the byte set before
-    /// the trees move), and the order a draw asks the set to move its trees in: an event is a draw at 3 and 4.
+    /// 0x006A58D0..0x006A58DF (the event's hand: 3 and 5 the main, 4 and 6 the off, any other both), 0x006A590D (the
+    /// byte set before the trees move), and the order a draw asks the set to move its trees in: an event is a draw at 3
+    /// and 4.
     #[test]
     fn update_weapon_trees_sets_the_hands_and_asks_for_the_move_0x006a590d() {
         let mut w = World::default();
@@ -1891,7 +1923,8 @@ mod weapon_tree_tests {
         }
     }
 
-    /// 0x006A6654, 0x006A6659 -> 0x006A6685: drawn weapons and a hand's slot (0 or 1) sheathe both hands, one sheathe of the trees.
+    /// 0x006A6654, 0x006A6659 -> 0x006A6685: drawn weapons and a hand's slot (0 or 1) sheathe both hands, one sheathe
+    /// of the trees.
     #[test]
     fn refresh_wielded_weapons_0x006a6640_sheathes_for_a_hand_slot() {
         for slot in [0, 1] {
@@ -1905,7 +1938,8 @@ mod weapon_tree_tests {
         }
     }
 
-    /// 0x006A6663: weapons not drawn sheathe both hands for any slot, a hand drawn alone under WS (1) or DW (3) included.
+    /// 0x006A6663: weapons not drawn sheathe both hands for any slot, a hand drawn alone under WS (1) or DW (3)
+    /// included.
     #[test]
     fn refresh_wielded_weapons_0x006a6640_sheathes_when_not_drawn() {
         for record in [1, 3] {
@@ -1927,8 +1961,8 @@ mod weapon_tree_tests {
         );
     }
 
-    /// 0x006A6649: drawn is judged by the record as the item change left it: the main hand alone is drawn for OW (0) and TW (2),
-    /// so the hands are drawn again, but not for WS (1), so they are sheathed.
+    /// 0x006A6649: drawn is judged by the record as the item change left it: the main hand alone is drawn for OW (0)
+    /// and TW (2), so the hands are drawn again, but not for WS (1), so they are sheathed.
     #[test]
     fn refresh_wielded_weapons_0x006a6640_judges_drawn_by_the_record_now() {
         for record in [0, 2] {
@@ -1991,7 +2025,8 @@ mod weapon_tree_tests {
         assert!(applied.trees.is_empty() && applied.ask_body_overlay);
     }
 
-    /// 0x006B79C2: the ask's blend is the float at 0x00B0F26C, 0.05, and it is what the overlay's asks take a wield ask at.
+    /// 0x006B79C2: the ask's blend is the float at 0x00B0F26C, 0.05, and it is what the overlay's asks take a wield ask
+    /// at.
     #[test]
     fn apply_wield_model_trees_asks_the_overlay_at_its_blend_0x006b79c2() {
         use crate::animation::body_overlay::BLEND;
@@ -2007,7 +2042,8 @@ mod weapon_tree_tests {
         );
     }
 
-    /// 0x006B79D5: without bit 0x10, the WieldModelOverlay tree follows the WieldModel tree where named, and no overlay is asked.
+    /// 0x006B79D5: without bit 0x10, the WieldModelOverlay tree follows the WieldModel tree where named, and no overlay
+    /// is asked.
     #[test]
     fn apply_wield_model_trees_without_bit_0x10_applies_the_overlay_tree_0x006b79d5() {
         for slots in [0, 1, 3, 0x0F, 0x20] {
@@ -2025,7 +2061,8 @@ mod weapon_tree_tests {
         );
     }
 
-    /// 0x006B79AE: EquippableSlots is zeroed before it is read, so an item without the cell reads 0: the overlay tree applies.
+    /// 0x006B79AE: EquippableSlots is zeroed before it is read, so an item without the cell reads 0: the overlay tree
+    /// applies.
     #[test]
     fn apply_wield_model_trees_missing_slots_read_as_zero_0x006b79ae() {
         let mut d = TableRows::default();
@@ -2038,8 +2075,8 @@ mod weapon_tree_tests {
         assert!(!applied.ask_body_overlay);
     }
 
-    /// 0x006B7950 and 0x006B79DA with the kind: applied at an equip (kind 0) and taken out at an unequip (kind 2), so the wielded
-    /// item's trees are in the list while it is held and not after.
+    /// 0x006B7950 and 0x006B79DA with the kind: applied at an equip (kind 0) and taken out at an unequip (kind 2), so
+    /// the wielded item's trees are in the list while it is held and not after.
     #[test]
     fn apply_wield_model_trees_apply_and_remove_0x006b7959() {
         let d = data();
@@ -2105,8 +2142,8 @@ mod weapon_tree_tests {
         }
     }
 
-    /// 0x006B8DE9, 0x006B8DF9, 0x006B8E09, 0x006B8E19: the stored record's tree and overlay removed (kind 2), then the chosen
-    /// record's tree and overlay applied (kind 0), in that order.
+    /// 0x006B8DE9, 0x006B8DF9, 0x006B8E09, 0x006B8E19: the stored record's tree and overlay removed (kind 2), then the
+    /// chosen record's tree and overlay applied (kind 0), in that order.
     #[test]
     fn refresh_weapon_style_trees_removes_old_then_applies_new_0x006b8de9() {
         let (old, new) = (weapon_set_trees(0), weapon_set_trees(3));
@@ -2150,8 +2187,8 @@ mod weapon_tree_tests {
 
     const GREATSWORD: i32 = 32;
 
-    /// 0x006C1808 then 0x006C1812: at an equip the style's trees move before the item's wield trees, from the record stored before
-    /// the equip: a first sword applies OW, a second in the off hand removes OW and applies DW.
+    /// 0x006C1808 then 0x006C1812: at an equip the style's trees move before the item's wield trees, from the record
+    /// stored before the equip: a first sword applies OW, a second in the off hand removes OW and applies DW.
     #[test]
     fn on_item_equipped_moves_the_style_trees_first_0x006c1808() {
         let d = d_with_swords(data());
@@ -2234,8 +2271,8 @@ mod weapon_tree_tests {
         assert!(add_weapon_animation_trees(WeaponSet::of_id(-1), None).is_empty());
     }
 
-    /// 0x006B8FC0, 0x006B8FF9: after the item's trees, the record's tree (+4) and then its overlay tree (+0x20); the none
-    /// record's empty names apply to nothing (0x006B5B3E).
+    /// 0x006B8FC0, 0x006B8FF9: after the item's trees, the record's tree (+4) and then its overlay tree (+0x20); the
+    /// none record's empty names apply to nothing (0x006B5B3E).
     #[test]
     fn add_weapon_animation_trees_0x006b8e70_the_record_s_trees_follow_the_item_s() {
         let staff = WieldModel::of(&data(), STAFF);
@@ -2252,8 +2289,8 @@ mod weapon_tree_tests {
         );
     }
 
-    /// 0x006B8F22, 0x006B8F77, 0x006B8FC4, 0x006B8FFD: every tree goes to `ApplyAnimationTree` with the caller's kind, so
-    /// kind 0 adds them all to the set in order, and kind 2 removes them all.
+    /// 0x006B8F22, 0x006B8F77, 0x006B8FC4, 0x006B8FFD: every tree goes to `ApplyAnimationTree` with the caller's kind,
+    /// so kind 0 adds them all to the set in order, and kind 2 removes them all.
     #[test]
     fn add_weapon_animation_trees_0x006b8e70_each_tree_is_applied_with_the_caller_s_kind() {
         let staff = WieldModel::of(&data(), STAFF);
@@ -2269,7 +2306,8 @@ mod weapon_tree_tests {
         assert!(names(&set).is_empty());
     }
 
-    /// 0x006BDC70: `BuildModel` calls this with kind 0, so a built model holds the item's trees in front of the record's.
+    /// 0x006BDC70: `BuildModel` calls this with kind 0, so a built model holds the item's trees in front of the
+    /// record's.
     #[test]
     fn add_weapon_animation_trees_0x006b8e70_build_model_adds_them() {
         let d = data();
@@ -2320,8 +2358,8 @@ mod weapon_tree_tests {
         }
     }
 
-    /// The record's +4 and +0x20 (the copies at 0x007C3519 to 0x007C3584 and `StringPairEntry::operator=` 0x0069F7E0): each
-    /// choice carries its record's tree and overlay tree, the none record's two empty names.
+    /// The record's +4 and +0x20 (the copies at 0x007C3519 to 0x007C3584 and `StringPairEntry::operator=` 0x0069F7E0):
+    /// each choice carries its record's tree and overlay tree, the none record's two empty names.
     #[test]
     fn choose_weapon_set_record_0x007c3500_each_record_names_its_trees() {
         let trees = |main, off| weapon_set_trees(choose_weapon_set_record(main, off));
@@ -2376,9 +2414,10 @@ mod weapon_tree_tests {
         (c, item)
     }
 
-    /// 0x006C16E0 (`OnItemEquipped`: 0x006C1808 `RefreshWeaponStyleTrees`, 0x006C1812 `ApplyWieldModelTrees(item, 0)`, 0x006C1850
-    /// `RefreshWieldedWeapons`): a staff put in the main hand of a humanoid asks its WieldModel and overlay trees applied (kind 0),
-    /// then the refresh sheathes (the trees' move of `UpdateWeaponTrees(0, 0)`); the same item taken off asks them removed (kind 2).
+    /// 0x006C16E0 (`OnItemEquipped`: 0x006C1808 `RefreshWeaponStyleTrees`, 0x006C1812 `ApplyWieldModelTrees(item, 0)`,
+    /// 0x006C1850 `RefreshWieldedWeapons`): a staff put in the main hand of a humanoid asks its WieldModel and overlay
+    /// trees applied (kind 0), then the refresh sheathes (the trees' move of `UpdateWeaponTrees(0, 0)`); the same item
+    /// taken off asks them removed (kind 2).
     #[test]
     fn on_item_equipped_applies_the_wield_trees_0x006c1812() {
         use crate::scripting::{
@@ -2430,8 +2469,8 @@ mod weapon_tree_tests {
         );
     }
 
-    /// 0x006B79C0 at an equip: an item with EquippableSlots bit 0x10 asks the body overlay's slot 0 and applies no overlay tree; a
-    /// creature that is not a humanoid (0x006B790E) asks and applies nothing.
+    /// 0x006B79C0 at an equip: an item with EquippableSlots bit 0x10 asks the body overlay's slot 0 and applies no
+    /// overlay tree; a creature that is not a humanoid (0x006B790E) asks and applies nothing.
     #[test]
     fn on_item_equipped_asks_the_body_overlay_for_bit_0x10_0x006b79c0() {
         let d = data();
@@ -2458,8 +2497,9 @@ mod weapon_tree_tests {
         );
     }
 
-    /// #444, 0x006AAC00 (`OnEquipAnimationEvent`: events 3 to 6 alone reach `HandleEquipAnimationEvent`): a staff's draw (row 108,
-    /// EquipR at 0.2 s, BlendStart 11 at 0.23 s) leaves the main hand drawn; the clip's other events move no hand and no tree.
+    /// #444, 0x006AAC00 (`OnEquipAnimationEvent`: events 3 to 6 alone reach `HandleEquipAnimationEvent`): a staff's
+    /// draw (row 108, EquipR at 0.2 s, BlendStart 11 at 0.23 s) leaves the main hand drawn; the clip's other events
+    /// move no hand and no tree.
     #[test]
     fn only_the_equip_events_move_the_hands_0x006aac00() {
         let mut w = World::default();
@@ -2474,8 +2514,8 @@ mod weapon_tree_tests {
         assert_eq!(w.creature_data(c).tree_orders, orders);
     }
 
-    /// 0x006AAC04, 0x006AAC07: each of 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL moves its own hand, drawn at an Equip and
-    /// sheathed at an Unequip, and asks one move of the trees (a draw for 3 and 4, a sheathe for 5 and 6).
+    /// 0x006AAC04, 0x006AAC07: each of 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL moves its own hand, drawn at an Equip
+    /// and sheathed at an Unequip, and asks one move of the trees (a draw for 3 and 4, a sheathe for 5 and 6).
     #[test]
     fn on_equip_animation_event_0x006aac00_moves_the_events_hand() {
         for (id, main, drawn) in [(3, true, true), (4, false, true), (5, true, false), (6, false, false)] {
@@ -2506,8 +2546,8 @@ mod weapon_tree_tests {
         }
     }
 
-    /// Each event alone, in the clip's order: a sword and shield's draw (EquipL, EquipR) leaves both hands drawn, its sheathe
-    /// (UnequipR, UnequipL) both sheathed, one move of the trees per event.
+    /// Each event alone, in the clip's order: a sword and shield's draw (EquipL, EquipR) leaves both hands drawn, its
+    /// sheathe (UnequipR, UnequipL) both sheathed, one move of the trees per event.
     #[test]
     fn on_equip_animation_event_0x006aac00_each_event_in_order() {
         let (mut w, c) = armed(1, false, false);
@@ -2530,11 +2570,12 @@ mod weapon_tree_tests {
         );
     }
 
-    /// A mode's blend tree as `Engine_SetModalAbilityGUI` (0x0071DA90) queues it: a PlayAnimation command (`QueuePlayAnimation`
-    /// 0x0073D150) of row 0x88 or 0x89 at the front of the queue, static, whose tree change `PlayAnimationStart` (0x00744870) makes
-    /// sub-action 5 (0x007A2110): the kind is 2 for the off change (0x0071DC07) and `quiet == 0` for the on change (0x0071DC78), so a
-    /// script's switch-on puts the tree first (1, carried out as the command starts: sub-action 5 linked at the front) and a save
-    /// load's (quiet) last (0, likewise), and the off comes off when the animation is done (linked at the back).
+    /// A mode's blend tree as `Engine_SetModalAbilityGUI` (0x0071DA90) queues it: a PlayAnimation command
+    /// (`QueuePlayAnimation` 0x0073D150) of row 0x88 or 0x89 at the front of the queue, static, whose tree change
+    /// `PlayAnimationStart` (0x00744870) makes sub-action 5 (0x007A2110): the kind is 2 for the off change (0x0071DC07)
+    /// and `quiet == 0` for the on change (0x0071DC78), so a script's switch-on puts the tree first (1, carried out as
+    /// the command starts: sub-action 5 linked at the front) and a save load's (quiet) last (0, likewise), and the off
+    /// comes off when the animation is done (linked at the back).
     #[test]
     fn set_modal_ability_gui_0x0071da90_queues_a_play_animation_that_carries_the_tree_kind() {
         use crate::game::performing::animation_tree_order;
@@ -2571,8 +2612,9 @@ mod weapon_tree_tests {
         );
     }
 
-    /// AnimBase::AddTree 0x00A61B10: the name is cut of its `.anb`, `.cub` or `.dlb` (0x00A61B98 on), then `StringList::Contains` 0x004C5B30
-    /// (`std::find` with `operator==`, 0x004C53C0) asks for it with case: the same name in another case is added again.
+    /// AnimBase::AddTree 0x00A61B10: the name is cut of its `.anb`, `.cub` or `.dlb` (0x00A61B98 on), then
+    /// `StringList::Contains` 0x004C5B30 (`std::find` with `operator==`, 0x004C53C0) asks for it with case: the same
+    /// name in another case is added again.
     #[test]
     fn anim_base_add_tree_0x00a61b10_cuts_the_extension_and_compares_with_case() {
         let mut set = TreeSet::default();

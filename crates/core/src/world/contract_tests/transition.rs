@@ -4,7 +4,8 @@
 use super::*;
 use crate::gui::mode_effects::{LOAD_KIND_NO_ARRIVAL, LoadKind};
 
-/// A row of DoAreaTransition: the areas the module has made and those an area list holds, the tag asked, and the answer.
+/// A row of DoAreaTransition: the areas the module has made and those an area list holds, the tag asked, and the
+/// answer.
 struct Requested {
     name: &'static str,
     made: &'static [&'static str],
@@ -280,8 +281,8 @@ fn a_pool_member_arrives_as_the_same_object_with_its_flags_and_locals() {
     }
 }
 
-/// When the party is placed, the area transition shall immediately stop every pool creature hard and clear its path, and
-/// a follower in no pool neither. [`GameModeLoading::PlaceParty` 0x006C73C0: 0x006C74C9 `HardStop` 0x00A63AF0,
+/// When the party is placed, the area transition shall immediately stop every pool creature hard and clear its path,
+/// and a follower in no pool neither. [`GameModeLoading::PlaceParty` 0x006C73C0: 0x006C74C9 `HardStop` 0x00A63AF0,
 /// 0x006C74D7 `MovementPath::Clear` 0x00A62F30]
 #[test]
 fn every_pool_creature_is_stopped_hard_and_its_path_cleared() {
@@ -298,9 +299,9 @@ fn every_pool_creature_is_stopped_hard_and_its_path_cleared() {
     assert_eq!(stopped_and_cleared(&w, follower), (false, false));
 }
 
-/// When the party is placed, the area transition shall immediately play the pause row on each pool creature of the party,
-/// the controlled creature among them, and on none outside it. [`GameModeLoading::PlaceParty` 0x006C73C0: `IsInParty`
-/// 0x006C74EF, `Play(1, ..)` 0x006C7511]
+/// When the party is placed, the area transition shall immediately play the pause row on each pool creature of the
+/// party, the controlled creature among them, and on none outside it. [`GameModeLoading::PlaceParty` 0x006C73C0:
+/// `IsInParty` 0x006C74EF, `Play(1, ..)` 0x006C7511]
 #[test]
 fn the_pause_row_is_played_on_the_party_alone() {
     let (mut w, hero, ally, new) = party_crossing();

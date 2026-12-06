@@ -3,10 +3,11 @@
 use crate::gui::GameMode;
 use crate::math::Vec3;
 
-// --- The listener -------------------------------------------------------------------------------------------------------
+// --- The listener
+// -------------------------------------------------------------------------------------------------------
 
-/// The height above the controlled creature's place the listener's blend starts from (`UpdateSoundListener`, the double at
-/// 0x00B004D8 added at 0x005D66C1).
+/// The height above the controlled creature's place the listener's blend starts from (`UpdateSoundListener`, the double
+/// at 0x00B004D8 added at 0x005D66C1).
 pub const LISTENER_PLAYER_HEIGHT: f32 = 1.8;
 
 /// Where a frame puts FMOD's listener.
@@ -20,16 +21,17 @@ pub enum ListenerPlace {
 }
 
 /// `CClientExoApp::UpdateSoundListener` (0x005D6610), each frame, with a cut's own placing (`CutscenePlayer::Update`
-/// 0x007E3D30 and `Step` 0x007DD4C0) where one plays. `camera` is the game camera's position (+0x70), `cut` the place a playing
-/// cut gives: its camera actor's (`Step`'s `SetListenerPosition` at 0x007DD717), else the game camera's (`Update`'s at
-/// 0x007E3DAC, taken where the cut has no camera actor, 0x007E3D8A). `blend` is the sound manager's +0x38, the share of the
-/// way from the creature to the camera (`sound_settings` row 17), none where the table lacks it, which draws nothing.
-/// - In a load, the start menu or no mode (9, 8, -1: 0x005D663C, 0x005D6645, 0x005D664E) the listener goes to the origin, with
-///   no creature.
+/// 0x007E3D30 and `Step` 0x007DD4C0) where one plays. `camera` is the game camera's position (+0x70), `cut` the place a
+/// playing cut gives: its camera actor's (`Step`'s `SetListenerPosition` at 0x007DD717), else the game camera's
+/// (`Update`'s at 0x007E3DAC, taken where the cut has no camera actor, 0x007E3D8A). `blend` is the sound manager's
+/// +0x38, the share of the way from the creature to the camera (`sound_settings` row 17), none where the table lacks
+/// it, which draws nothing.
+/// - In a load, the start menu or no mode (9, 8, -1: 0x005D663C, 0x005D6645, 0x005D664E) the listener goes to the
+///   origin, with no creature.
 /// - In a conversation or a cutscene (4, 5: 0x005D6660, 0x005D6657) the frame leaves it: only a playing cut moves it.
-/// - Otherwise it goes to the camera (none where there is no camera, 0x005D6693), drawn toward the controlled creature's place
-///   1.8 m up (0x005D66B1..0x005D66C9) except in the fly camera (6, 0x005D6698) and the party picker (12, 0x005D66A6):
-///   `SetListenerPosition` (0x005B6390) puts it at `player + (camera - player) * blend`.
+/// - Otherwise it goes to the camera (none where there is no camera, 0x005D6693), drawn toward the controlled
+///   creature's place 1.8 m up (0x005D66B1..0x005D66C9) except in the fly camera (6, 0x005D6698) and the party picker
+///   (12, 0x005D66A6): `SetListenerPosition` (0x005B6390) puts it at `player + (camera - player) * blend`.
 pub fn update_sound_listener(
     mode: GameMode,
     camera: Option<Vec3>,
@@ -56,17 +58,17 @@ pub fn update_sound_listener(
     }
 }
 
-/// The sound manager's contracts, through core's public API only (DAOLib dev/AUDIO.md; the exe's addresses in each name).
-/// A refactor that breaks one of these changes what is heard, so the test names the exe function it holds.
+/// The sound manager's contracts, through core's public API only (DAOLib dev/AUDIO.md; the exe's addresses in each
+/// name). A refactor that breaks one of these changes what is heard, so the test names the exe function it holds.
 #[cfg(test)]
 mod audio_tests {
     use crate::gui::GameMode;
     use crate::math::Vec3;
 
-    /// CClientExoApp::UpdateSoundListener 0x005D6610 with the cut player's placing (CutscenePlayer::Update 0x007E3D30): in explore
-    /// the listener is drawn from the controlled creature 1.8 m up toward the camera; the fly camera draws nothing; a conversation
-    /// or a cutscene leaves it unless a cut places it (at the game camera where the cut has no camera actor, 0x007E3D8A); a load
-    /// puts it at the origin.
+    /// CClientExoApp::UpdateSoundListener 0x005D6610 with the cut player's placing (CutscenePlayer::Update 0x007E3D30):
+    /// in explore the listener is drawn from the controlled creature 1.8 m up toward the camera; the fly camera draws
+    /// nothing; a conversation or a cutscene leaves it unless a cut places it (at the game camera where the cut has no
+    /// camera actor, 0x007E3D8A); a load puts it at the origin.
     #[test]
     fn update_sound_listener_0x005d6610() {
         use crate::audio::listener::LISTENER_PLAYER_HEIGHT;

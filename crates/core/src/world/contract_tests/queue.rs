@@ -1,5 +1,6 @@
 //! The AI master's event queue: what it accepts, when an event is due and where it goes among those due with it, which
-//! frames drain it and how much, what a delivery at once does, an event no object answers, and the queue's save and load.
+//! frames drain it and how much, what a delivery at once does, an event no object answers, and the queue's save and
+//! load.
 
 use super::*;
 use crate::gui::GameMode;
@@ -41,8 +42,8 @@ enum Step {
 }
 use Step::{Put, Record, Saved};
 
-/// A world whose timer reads day 0 at 0 ms at the host's clock of 0, so a host second is a thousand of its milliseconds,
-/// with `steps` made in order.
+/// A world whose timer reads day 0 at 0 ms at the host's clock of 0, so a host second is a thousand of its
+/// milliseconds, with `steps` made in order.
 fn made(steps: &[Step]) -> World {
     let mut w = bare_world();
     loaded_clock(&mut w, 0, 0, 0.0);
@@ -136,8 +137,8 @@ struct DueAt {
     due: (i32, i32),
 }
 
-/// When an engine caller queues an event, the AI master shall immediately file it due the world timer's reading plus the
-/// delay's days and milliseconds, a day carried where the milliseconds reach one. [`AIMaster::AddEventDeltaTime`
+/// When an engine caller queues an event, the AI master shall immediately file it due the world timer's reading plus
+/// the delay's days and milliseconds, a day carried where the milliseconds reach one. [`AIMaster::AddEventDeltaTime`
 /// 0x0064ACE0, `WorldTime` 0x00A35AF0, `WorldTimer::AddTime` 0x00A35B90 (0x00A35BAD..0x00A35BB9)]
 #[test]
 fn a_queued_event_is_due_its_delay_after_the_world_timers_reading() {
@@ -311,8 +312,8 @@ fn the_drain_delivers_from_the_front_while_it_is_due() {
 }
 
 /// When two events are due in the same millisecond of the world timer, the AI master shall hold them due together,
-/// whatever fraction of a millisecond the clock stood at when each was queued: an `AddEventLater` event goes in front of
-/// one already queued for that millisecond, an `AddEventNow` event behind it, and each is due once the timer's
+/// whatever fraction of a millisecond the clock stood at when each was queued: an `AddEventLater` event goes in front
+/// of one already queued for that millisecond, an `AddEventNow` event behind it, and each is due once the timer's
 /// millisecond reaches its own. [`AIMaster::AddEventDeltaTime` 0x0064ACE0 keys an event by `WorldTime` 0x00A35AF0's
 /// whole (day, ms) plus its delay (`WorldTimer::AddTime` 0x00A35B90); `AddEventLater` 0x0064A740, `AddEventNow`
 /// 0x0064A630 and `EventPending` 0x0064A850 compare those pairs (`CompareTimes` 0x00A35BE0); `Advance` 0x00A35A10
@@ -510,8 +511,8 @@ fn a_conversation_holds_no_queued_event() {
 }
 
 /// While a cut holds the clocks, the AI master shall time a delay from the frozen reading, so the event falls due its
-/// whole delay after the cut's leave, after any due earlier. [`AddEventDeltaTime` 0x0064ACE0 with `WorldTime` 0x00A35AF0
-/// frozen at 0x00A35AFB; the cut's enter 0x00692B17 and leave 0x006925F5]
+/// whole delay after the cut's leave, after any due earlier. [`AddEventDeltaTime` 0x0064ACE0 with `WorldTime`
+/// 0x00A35AF0 frozen at 0x00A35AFB; the cut's enter 0x00692B17 and leave 0x006925F5]
 #[test]
 fn a_delay_queued_in_a_cut_counts_from_its_frozen_time() {
     let mut w = made(&[]);
@@ -577,9 +578,10 @@ static ABILITIES: crate::test_support::Tables = crate::test_support::Tables {
     ..crate::test_support::Tables::NONE
 };
 
-/// While the game is paused, when a use of an ability is queued to a creature in a mode of the same condition group, the
-/// object shall immediately run the creature's script for the mode's switch-off. [`CCObject::QueueCommand` 0x0073CD10,
-/// `CheckModalAbilities` called at 0x0073CEF3, `SwitchModalAbilityOff` 0x006B9970, `AIMaster::DeliverNow` 0x0064AD80]
+/// While the game is paused, when a use of an ability is queued to a creature in a mode of the same condition group,
+/// the object shall immediately run the creature's script for the mode's switch-off. [`CCObject::QueueCommand`
+/// 0x0073CD10, `CheckModalAbilities` called at 0x0073CEF3, `SwitchModalAbilityOff` 0x006B9970, `AIMaster::DeliverNow`
+/// 0x0064AD80]
 #[test]
 fn a_queued_abilitys_modal_check_runs_in_a_pause() {
     /// The ability ordered and the mode in force, two rows of abi_base.
@@ -604,8 +606,8 @@ struct Dropped {
 }
 
 /// When a loaded plain event falls due, the AI master shall immediately free it and hand it to no script, the object it
-/// goes to kept. [`ProcessEvent` 0x0064A8C0; `CCObject::EventHandler` 0x00698A50 (0x00698BA4); `CCPlaceable::EventHandler`
-/// 0x0074D030; `CCItem::EventHandler` 0x00753B10 acts on 0x10 for an item alone]
+/// goes to kept. [`ProcessEvent` 0x0064A8C0; `CCObject::EventHandler` 0x00698A50 (0x00698BA4);
+/// `CCPlaceable::EventHandler` 0x0074D030; `CCItem::EventHandler` 0x00753B10 acts on 0x10 for an item alone]
 #[test]
 fn a_due_plain_event_is_freed_and_runs_no_script() {
     #[rustfmt::skip]
@@ -770,8 +772,8 @@ struct LoadOrder {
     dues: &'static [(i32, i32)],
 }
 
-/// When a save's queue is loaded, the AI master shall append each kept record behind what the queue holds, in file order,
-/// due the day and milliseconds as read, not sorted. [`AIMaster::Load` 0x0064AAD0 (`PushBack` at 0x0064ABD9),
+/// When a save's queue is loaded, the AI master shall append each kept record behind what the queue holds, in file
+/// order, due the day and milliseconds as read, not sorted. [`AIMaster::Load` 0x0064AAD0 (`PushBack` at 0x0064ABD9),
 /// `CAIEvent::ReadBaseFromSave` 0x0079BF60 (fields 0x40F7, 0x40F8)]
 #[test]
 fn a_loaded_queue_is_appended_in_file_order_at_its_times() {
@@ -813,11 +815,11 @@ struct LoadedFields {
     script: Option<&'static str>,
 }
 
-/// When a save's queue is loaded, the AI master shall queue each kept record for its object with its caller as read, and
-/// a record of id 10 or 0x18 with its event's type, creator, target, script and data as its struct holds them: a record
-/// with no struct has the constructor's event, which names no creator and no target (the record's target is the queue
-/// entry's alone). [`CAIEvent::ReadBaseFromSave` 0x0079BF60 (fields 0x40F9, 0x40FA), `ReadFromSaveWithData` 0x0079C000
-/// (`new CScriptEvent()`, then 0x0079C02E, 0x0079C07F), `CScriptEvent::ReadFromSave` 0x0069CDC0]
+/// When a save's queue is loaded, the AI master shall queue each kept record for its object with its caller as read,
+/// and a record of id 10 or 0x18 with its event's type, creator, target, script and data as its struct holds them: a
+/// record with no struct has the constructor's event, which names no creator and no target (the record's target is the
+/// queue entry's alone). [`CAIEvent::ReadBaseFromSave` 0x0079BF60 (fields 0x40F9, 0x40FA), `ReadFromSaveWithData`
+/// 0x0079C000 (`new CScriptEvent()`, then 0x0079C02E, 0x0079C07F), `CScriptEvent::ReadFromSave` 0x0069CDC0]
 #[test]
 fn a_loaded_record_is_queued_for_its_object_with_its_event() {
     let invalid = crate::scripting::value::OBJECT_INVALID;

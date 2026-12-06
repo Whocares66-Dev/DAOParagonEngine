@@ -402,8 +402,8 @@ fn a_search_settles_and_a_chosen_one_restarts_the_count() {
     }
 }
 
-/// While a creature walks to its path's last waypoint, the movement controller shall, on the update that finds it nearer
-/// than the walk's stop radius (0.05 m), put it on the waypoint and stop; at the radius or farther it steps on.
+/// While a creature walks to its path's last waypoint, the movement controller shall, on the update that finds it
+/// nearer than the walk's stop radius (0.05 m), put it on the waypoint and stop; at the radius or farther it steps on.
 /// [MoveUpdate 0x007A9130: 0x007A92E8, the radius 0x00AF88AC; AdvanceAlongPath 0x00A63F40: 0x00A64131]
 #[test]
 fn a_walker_within_its_stop_radius_of_the_last_waypoint_is_put_on_it_and_stops() {
@@ -422,9 +422,9 @@ fn a_walker_within_its_stop_radius_of_the_last_waypoint_is_put_on_it_and_stops()
     assert!(!stopped && position.y < end.y, "outside the radius: {position:?}");
 }
 
-/// When a walking creature's move turns backward or forward again, the movement tree's forward and backward walk weights
-/// shall cross at 4 a second (a quarter second from one to the other), not at once; a walk begun stands at its own.
-/// [UpdateMotionWeights 0x00A6B7A0: the flags at 0x00A6B933, the bit at 0x00A6B948, the blend 4.0 at 0x00ADEF1C;
+/// When a walking creature's move turns backward or forward again, the movement tree's forward and backward walk
+/// weights shall cross at 4 a second (a quarter second from one to the other), not at once; a walk begun stands at its
+/// own. [UpdateMotionWeights 0x00A6B7A0: the flags at 0x00A6B933, the bit at 0x00A6B948, the blend 4.0 at 0x00ADEF1C;
 /// OnAnimEvent 0x00A6BFA0's event 25 compares the two]
 #[test]
 fn the_forward_and_backward_walk_weights_cross_over_a_quarter_second() {

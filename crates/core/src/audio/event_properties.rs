@@ -76,9 +76,9 @@ pub struct SoundPlayParams {
     /// Flag 1 (0x005BC89E): the volume in decibels at +4, given to `SoundEventInstance::SetVolume` (0x005B9450), which
     /// stores its gain ([`decibels_to_gain`]) as the content's volume (`CContent_FMOD::SetVolume` 0x005BF570, +0xD4).
     pub volume: Option<f32>,
-    /// Flag 2 (0x005BC8B1): the pitch offset at +8, given to `SoundEventInstance::SetPitchOffset` (0x005B6980), which the
-    /// content keeps (`CContent_FMOD::SetPitchOffset` 0x005BF580, +0xD8) and adds to the event's own pitch, in the raw units
-    /// the event's pitch is read in (`ApplyVolumeAndPitch` 0x005C3D10: `setPitch` with units 0, 0x005C3E18).
+    /// Flag 2 (0x005BC8B1): the pitch offset at +8, given to `SoundEventInstance::SetPitchOffset` (0x005B6980), which
+    /// the content keeps (`CContent_FMOD::SetPitchOffset` 0x005BF580, +0xD8) and adds to the event's own pitch, in the
+    /// raw units the event's pitch is read in (`ApplyVolumeAndPitch` 0x005C3D10: `setPitch` with units 0, 0x005C3E18).
     pub pitch_offset: Option<f32>,
 }
 
@@ -95,12 +95,13 @@ impl SoundPlayParams {
 }
 
 impl EventProperties {
-    /// Part of `CCSoundObject::CreateEventInstance`: `CCSoundObject::CreateEventInstance` (0x007C23D0), step 5: only with `MaxDistanceMult` above 0 (a missing field
-    /// reads 0 and leaves the designer's event). Volume times the decibel factor, pitch added, fades replaced, both
-    /// distances times the multiplier, cones replaced and the cone's outside volume times the factor of `ConeVolume`.
-    /// `SetEventProperties` writes the minimum distance only when it is 0 or more, and for a custom rolloff the maximum
-    /// as the ratio to the event's own, which is the multiplier ([`Self::max_distance_property`]).
-    /// The pannable class (a sounds region's, 0x007C2750) then sets the outside volume to 1: its cone never attenuates.
+    /// Part of `CCSoundObject::CreateEventInstance`: `CCSoundObject::CreateEventInstance` (0x007C23D0), step 5: only
+    /// with `MaxDistanceMult` above 0 (a missing field reads 0 and leaves the designer's event). Volume times the
+    /// decibel factor, pitch added, fades replaced, both distances times the multiplier, cones replaced and the cone's
+    /// outside volume times the factor of `ConeVolume`. `SetEventProperties` writes the minimum distance only when it
+    /// is 0 or more, and for a custom rolloff the maximum as the ratio to the event's own, which is the multiplier
+    /// ([`Self::max_distance_property`]). The pannable class (a sounds region's, 0x007C2750) then sets the outside
+    /// volume to 1: its cone never attenuates.
     pub fn apply_object_fields_to_event(&mut self, f: &SoundObjectFields, pannable: bool) {
         if f.max_distance_mult > 0.0 {
             if let Some(k) = decibel_factor(f.volume_db) {
@@ -135,9 +136,10 @@ impl EventProperties {
 
     /// The value it gives 3D_MAXDISTANCE (index 18, 0x005BECCB): the maximum, or where the event's mode (index 16) has
     /// the custom rolloff bit (0x005BECE3) the maximum over the event's own (`event_max`, read at 0x005BED05 with
-    /// `this_instance` 0, the `PUSH EBX`, where every other read passes 1, and divided by with no test, 0x005BED0E), the
-    /// curve being scaled rather than cut. Paragon's mixer takes a voice's reach in metres (`voice::rolloff_reach`), so
-    /// the sound object's voice is given the scaled maximum itself, which is this ratio times the event's own.
+    /// `this_instance` 0, the `PUSH EBX`, where every other read passes 1, and divided by with no test, 0x005BED0E),
+    /// the curve being scaled rather than cut. Paragon's mixer takes a voice's reach in metres
+    /// (`voice::rolloff_reach`), so the sound object's voice is given the scaled maximum itself, which is this ratio
+    /// times the event's own.
     pub fn max_distance_property(&self, event_max: f32) -> f32 {
         if self.custom_rolloff {
             self.max_distance / event_max
@@ -168,9 +170,9 @@ mod tests {
 
     /// Flag 1 (0x005BC89E): the volume at +4 is decibels, its gain `DecibelsToGain`'s (0x005B6110): 0 dB is 1, a cut is
     /// 10^(dB / 20), a boost is held at 1, -60 dB is silent. A block without the flag leaves the volume at 1. Flag 2
-    /// (0x005BC8B1): the pitch offset at +8 is added to the event's own pitch (CContent_FMOD +0xD8, summed at 0x005C3DF7);
-    /// without the flag nothing is added. A null block, or one whose flags are all clear (the constructor 0x0069F5C0
-    /// zeroes them, 0x0069F5CB), changes neither the volume nor the pitch.
+    /// (0x005BC8B1): the pitch offset at +8 is added to the event's own pitch (CContent_FMOD +0xD8, summed at
+    /// 0x005C3DF7); without the flag nothing is added. A null block, or one whose flags are all clear (the constructor
+    /// 0x0069F5C0 zeroes them, 0x0069F5CB), changes neither the volume nor the pitch.
     #[test]
     fn for_script_play_sound_applies_each_setting_whose_flag_is_set() {
         let at = |db: f32| params(Some(db), None).gain();
@@ -201,8 +203,8 @@ mod tests {
         assert_eq!((e.min_distance, e.max_distance), (1.0, 50.0));
     }
 
-    /// 0x007C25C0-0x007C2619: the volume times 10^(dB/20) (the double 10 to the float dB/20, rounded to a float) for 0 dB
-    /// or below; a positive or NaN Volume is ignored. 0x007C25FA: a factor is kept only when the float 0.001
+    /// 0x007C25C0-0x007C2619: the volume times 10^(dB/20) (the double 10 to the float dB/20, rounded to a float) for 0
+    /// dB or below; a positive or NaN Volume is ignored. 0x007C25FA: a factor is kept only when the float 0.001
     /// (0x00AE7110) is below it: -60 dB and quieter are silent.
     #[test]
     fn an_objects_volume_scales_its_event_by_decibels_at_or_below_0() {
@@ -276,8 +278,8 @@ mod tests {
     }
 
     /// `SetEventProperties` 0x005BEC30 writes 3D_MINDISTANCE where the block's minimum is 0 or more (`FLDZ; FCOMP; TEST
-    /// AH,0x41; JP` at 0x005BED1F..0x005BED2B): 0 itself is written, not the event's own. A negative or NaN minimum takes
-    /// the JP at 0x005BED2B: nothing written, the event keeps its own.
+    /// AH,0x41; JP` at 0x005BED1F..0x005BED2B): 0 itself is written, not the event's own. A negative or NaN minimum
+    /// takes the JP at 0x005BED2B: nothing written, the event keeps its own.
     #[test]
     fn set_event_properties_writes_a_minimum_of_nought_or_more() {
         for (min, written) in [
@@ -296,9 +298,9 @@ mod tests {
         }
     }
 
-    /// Without the custom rolloff bit (the JZ at 0x005BECEF) 3D_MAXDISTANCE is the block's maximum, whatever the event's.
-    /// With it the maximum written is the block's over the event's maximum as it stands (0x005BED0E), with no test of
-    /// it: a doubled maximum writes 2, and an event's maximum of 0 is divided by as it is.
+    /// Without the custom rolloff bit (the JZ at 0x005BECEF) 3D_MAXDISTANCE is the block's maximum, whatever the
+    /// event's. With it the maximum written is the block's over the event's maximum as it stands (0x005BED0E), with no
+    /// test of it: a doubled maximum writes 2, and an event's maximum of 0 is divided by as it is.
     #[test]
     fn set_event_properties_writes_a_custom_rolloffs_maximum_as_its_ratio() {
         for (custom_rolloff, event_max, written) in [
@@ -321,8 +323,8 @@ mod tests {
         }
     }
 
-    /// `CreateEventInstance` 0x007C23D0 scales both distances by `MaxDistanceMult` before the write: for a custom rolloff
-    /// the maximum written is the multiplier itself, and the minimum is the scaled one.
+    /// `CreateEventInstance` 0x007C23D0 scales both distances by `MaxDistanceMult` before the write: for a custom
+    /// rolloff the maximum written is the multiplier itself, and the minimum is the scaled one.
     #[test]
     fn set_event_properties_after_an_objects_multiplier_writes_it_as_the_custom_ratio() {
         let mut e = applied(|f| f.max_distance_mult = 3.0);
@@ -331,9 +333,9 @@ mod tests {
         assert_eq!(e.min_distance_property(2.0), 6.0);
     }
 
-    /// 0x005B6110: between the floors the gain is 10^(dB/20), the exponent dB / 20 taken in doubles. 0x005B6149: a gain at
-    /// or below the float 0.001 (0x00AE7110) is 0, so -60 dB and quieter are silent. 0x005B615D: a gain above 1 is 1, so
-    /// a positive dB never amplifies. 0x005B614C, 0x005B6166: NaN is unordered, fails both tests and comes back.
+    /// 0x005B6110: between the floors the gain is 10^(dB/20), the exponent dB / 20 taken in doubles. 0x005B6149: a gain
+    /// at or below the float 0.001 (0x00AE7110) is 0, so -60 dB and quieter are silent. 0x005B615D: a gain above 1 is
+    /// 1, so a positive dB never amplifies. 0x005B614C, 0x005B6166: NaN is unordered, fails both tests and comes back.
     #[test]
     fn decibels_to_gain_is_ten_to_the_twentieth_of_the_decibels_between_silence_and_one() {
         assert!((decibels_to_gain(-6.0) - 0.501_187).abs() < 1e-6);

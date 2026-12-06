@@ -263,7 +263,8 @@ mod tests {
         })
     }
 
-    /// A project shall hold its events by their paths in the project's file order, and find one by its path in any case.
+    /// A project shall hold its events by their paths in the project's file order, and find one by its path in any
+    /// case.
     #[test]
     fn a_projects_events_are_held_by_path_and_found_in_any_case() {
         let p = project();

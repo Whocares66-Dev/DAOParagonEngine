@@ -1,5 +1,5 @@
-//! The events a landed blow raises (`CCCreature::RaiseAttackImpact` 0x006A6080): ATTACK_IMPACT and the on-hit events of the
-//! weapon and of the struck creature's chest item, and how an item gets its on-hit property.
+//! The events a landed blow raises (`CCCreature::RaiseAttackImpact` 0x006A6080): ATTACK_IMPACT and the on-hit events of
+//! the weapon and of the struck creature's chest item, and how an item gets its on-hit property.
 
 use super::*;
 use crate::game::combat::attack::RESULT_MISS;
@@ -9,8 +9,8 @@ use crate::scripting::event_types::attack_impact;
 use crate::scripting::event_types::item_onhit::KIND as EVENT_ITEM_ONHIT;
 use crate::scripting::events::EventData;
 
-/// The on-hit property of the tests' items (itemprps row 4001, "+Fire damage") and the powers the sword, the robe and the
-/// dagger have of it.
+/// The on-hit property of the tests' items (itemprps row 4001, "+Fire damage") and the powers the sword, the robe and
+/// the dagger have of it.
 const ON_HIT_PROPERTY: i32 = 4001;
 const SWORD_POWER: i32 = 3;
 const ROBE_POWER: i32 = 1;
@@ -24,8 +24,8 @@ const NO_RESULT: i32 = 0;
 const MAIN_SWING: bool = false;
 const LEFT_SWING: bool = true;
 
-/// An attacker with a sword in its main hand and a struck creature in a robe on its chest, both with the on-hit property,
-/// the setup's events drained: the attacker, the struck creature, the sword and the robe.
+/// An attacker with a sword in its main hand and a struck creature in a robe on its chest, both with the on-hit
+/// property, the setup's events drained: the attacker, the struck creature, the sword and the robe.
 fn blow_scene(g: &mut Bench) -> (u32, u32, u32, u32) {
     let (c, d) = (g.stranger(), g.stranger());
     let sword = given_on_hit(g, c, "sword", SWORD_POWER);
@@ -97,8 +97,8 @@ fn a_blow_without_a_result_raises_nothing_and_a_miss_only_the_impact() {
     }
 }
 
-/// When a hand's blow lands, the creature shall queue ATTACK_IMPACT to the attacker at once: creator the attacker, target
-/// the struck creature, ints the result and the damage effect. [`CCCreature::RaiseAttackImpact` 0x006A6080 at
+/// When a hand's blow lands, the creature shall queue ATTACK_IMPACT to the attacker at once: creator the attacker,
+/// target the struck creature, ints the result and the damage effect. [`CCCreature::RaiseAttackImpact` 0x006A6080 at
 /// 0x006A6101..0x006A615F]
 #[test]
 fn a_landed_blow_queues_attack_impact_to_the_attacker() {
@@ -151,9 +151,9 @@ const SIDES: [(&str, bool, bool, bool, Weapon); 5] = [
     ("a bite first, left", HAS_BITE, NO_DAGGER, LEFT_SWING, Weapon::Bite),
 ];
 
-/// When a hand's blow lands, the creature shall raise the on-hit events of the bite slot's item, else of the main hand's
-/// item, or the off hand's for a left swing. [`CCCreature::RaiseAttackImpact` 0x006A6080 at 0x006A6188, 0x006A6196,
-/// 0x006A61A1..0x006A61BE, 0x006A61C7]
+/// When a hand's blow lands, the creature shall raise the on-hit events of the bite slot's item, else of the main
+/// hand's item, or the off hand's for a left swing. [`CCCreature::RaiseAttackImpact` 0x006A6080 at 0x006A6188,
+/// 0x006A6196, 0x006A61A1..0x006A61BE, 0x006A61C7]
 #[test]
 fn the_weapon_is_the_bite_slots_item_else_the_hand_of_the_swings_side() {
     for (case, bite, dagger, left, weapon) in SIDES {
@@ -214,11 +214,12 @@ fn the_struck_creatures_chest_raises_its_own_on_hit_events() {
     }
 }
 
-/// When a shot is loaded, the creature shall build its arrow's on-hit events from the ammunition in its ranged slot then,
-/// one for each of the ammunition's own on-hit properties and none of its runes', the shooter their creator and object 0,
-/// the attack's target theirs; ammunition taken away after the load leaves them. Which results send them, and to whom, is
-/// the projectile's (effects' contract tests). [`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60: `BuildOnHitEvents`
-/// 0x00757FC0 on the slot 2 item; BuildOnHitEvents does not recurse over the runes, `QueueOnHitEvents` 0x00758180 does]
+/// When a shot is loaded, the creature shall build its arrow's on-hit events from the ammunition in its ranged slot
+/// then, one for each of the ammunition's own on-hit properties and none of its runes', the shooter their creator and
+/// object 0, the attack's target theirs; ammunition taken away after the load leaves them. Which results send them, and
+/// to whom, is the projectile's (effects' contract tests). [`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60:
+/// `BuildOnHitEvents` 0x00757FC0 on the slot 2 item; BuildOnHitEvents does not recurse over the runes,
+/// `QueueOnHitEvents` 0x00758180 does]
 #[test]
 fn a_loaded_shot_carries_the_ammunitions_on_hit_events_of_its_load() {
     /// Fixture: prj_base row of the arrow.
@@ -284,7 +285,8 @@ fn an_items_own_on_hit_events_are_posted_before_its_runes() {
     assert_eq!(order, [sword, rune]);
 }
 
-/// A template's list of properties as (id, power), the on-hit id and power it names, and the properties and powers the item has.
+/// A template's list of properties as (id, power), the on-hit id and power it names, and the properties and powers the
+/// item has.
 struct Added {
     case: &'static str,
     on_hit: (i32, i32),
@@ -312,8 +314,8 @@ const ADDEDS: [Added; 5] = [
     added("neither", (NO_ON_HIT_PROPERTY, 0), &[1, 5], &[2, 0]),
 ];
 
-/// When an item is made from a template, the item shall add the template's on-hit property after its list's where it has
-/// an id and a power above 0. [`CCItem::CreateFromTemplate` 0x00757EB0 at 0x007577D3, 0x00757657, 0x0075766D]
+/// When an item is made from a template, the item shall add the template's on-hit property after its list's where it
+/// has an id and a power above 0. [`CCItem::CreateFromTemplate` 0x00757EB0 at 0x007577D3, 0x00757657, 0x0075766D]
 #[test]
 fn a_template_load_adds_the_on_hit_property_last_where_it_has_an_id_and_a_power() {
     for Added {

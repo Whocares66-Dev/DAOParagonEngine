@@ -1,7 +1,8 @@
-//! The conversation's requirements: its participants (`Conversation` +0x70, a record a creature: bound, marked, the ambient
-//! pattern and the pose its cut gave), who a dialogue holds still, what a cut's bind does to an object and what its release
-//! gives back (`BindLookAt` 0x007F2460, `ReleaseLookAt` 0x007F2800), and the dialogue mode's box that walkers are kept out
-//! of. A file a mechanism: `list` (the records), `binding`, `release`, `dialogue` (the mode's holding and its box).
+//! The conversation's requirements: its participants (`Conversation` +0x70, a record a creature: bound, marked, the
+//! ambient pattern and the pose its cut gave), who a dialogue holds still, what a cut's bind does to an object and what
+//! its release gives back (`BindLookAt` 0x007F2460, `ReleaseLookAt` 0x007F2800), and the dialogue mode's box that
+//! walkers are kept out of. A file a mechanism: `list` (the records), `binding`, `release`, `dialogue` (the mode's
+//! holding and its box).
 
 use super::*;
 use crate::conversation::participants::{Participants, Released};
@@ -13,8 +14,8 @@ mod dialogue;
 mod list;
 mod release;
 
-/// An event delivered at once, as the receiver's handler meets it: the receiver, the event, how many commands its creator
-/// still held and how many bark clears were waiting.
+/// An event delivered at once, as the receiver's handler meets it: the receiver, the event, how many commands its
+/// creator still held and how many bark clears were waiting.
 #[derive(Clone, Debug)]
 struct Told {
     to: u32,
@@ -23,8 +24,8 @@ struct Told {
     bark_clears: usize,
 }
 
-/// The scripts of these requirements: each event delivered is noted (no handler runs), and each release is noted with the
-/// creature's AMBIENT_SYSTEM_STATE and AMBIENT_ANIM_PATTERN as ReleaseLookAt finds them, then made by core's rule.
+/// The scripts of these requirements: each event delivered is noted (no handler runs), and each release is noted with
+/// the creature's AMBIENT_SYSTEM_STATE and AMBIENT_ANIM_PATTERN as ReleaseLookAt finds them, then made by core's rule.
 #[derive(Default)]
 struct Watch {
     told: Vec<Told>,

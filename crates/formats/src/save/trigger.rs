@@ -1,13 +1,13 @@
 //! A trigger as a save keeps it (an area's 16012), of any of its six templates: `TRGR` a plain trigger, `TRAT` a
 //! transition, `TRTP` a trap, `TRAR` a reverb region, `TRAV` a reverb region with sounds, `TRAM` a music region.
 //!
-//! The area's list (0x00687AC0) makes the trigger's class by SavegameAreaTriggerType (16112, through `CCTrigger::Create`
-//! 0x0067A690: 0 plain, 1 transition, 2 trap, 3 reverb, 4 reverb with sounds, 5 music, any other plain; an absent one
-//! reads 0 at 0x00687B9D), not by the struct's label, and loads it from its template, then the save over it
-//! (0x0079A7E0 and its kin). The outline's points (16101) are each less the trigger's position, as the writer
-//! (0x00799E10) makes them, and the load adds the position back. The ObjectID is written and ignored on load (a trigger gets a
-//! new id at each load), nor are a trap's 16103 to 16107 or a transition's 16110. A field that is none keeps the
-//! template's value.
+//! The area's list (0x00687AC0) makes the trigger's class by SavegameAreaTriggerType (16112, through
+//! `CCTrigger::Create` 0x0067A690: 0 plain, 1 transition, 2 trap, 3 reverb, 4 reverb with sounds, 5 music, any other
+//! plain; an absent one reads 0 at 0x00687B9D), not by the struct's label, and loads it from its template, then the
+//! save over it (0x0079A7E0 and its kin). The outline's points (16101) are each less the trigger's position, as the
+//! writer (0x00799E10) makes them, and the load adds the position back. The ObjectID is written and ignored on load (a
+//! trigger gets a new id at each load), nor are a trap's 16103 to 16107 or a transition's 16110. A field that is none
+//! keeps the template's value.
 
 use super::area::SavedSound;
 use super::effect::{SavedCommand, SavedSubaction, action_queue, commands};

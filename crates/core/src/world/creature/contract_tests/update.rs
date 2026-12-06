@@ -72,9 +72,10 @@ fn the_world_update_beats_and_steps_every_creature() {
     }
 }
 
-/// When a creature's heartbeat is due, the world update shall queue HEARTBEAT2 to it naming it the creator and leaving the
-/// target field to the delivery, float 0 the seconds summed. [CCCreature::Update 0x006BE4B0: 0x006BE901 the creator,
-/// 0x006BE904 the type, SetFloat(0) at 0x006BE918, no +0x28 written; AddEventDeltaTime 0x0064ACE0 at 0x006BE93F]
+/// When a creature's heartbeat is due, the world update shall queue HEARTBEAT2 to it naming it the creator and leaving
+/// the target field to the delivery, float 0 the seconds summed. [CCCreature::Update 0x006BE4B0: 0x006BE901 the
+/// creator, 0x006BE904 the type, SetFloat(0) at 0x006BE918, no +0x28 written; AddEventDeltaTime 0x0064ACE0 at
+/// 0x006BE93F]
 #[test]
 fn the_heartbeat_names_the_creature_its_creator_and_no_target() {
     let (mut w, c, _, _) = two_frames(&ROWS[0]);

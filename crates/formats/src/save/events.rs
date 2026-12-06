@@ -1,8 +1,9 @@
-//! The game's state (`GMST`, the top struct's 16005): the world timer (16700, `WorldTimer::Load` 0x00A36010), the effect
-//! counter (16626) and the AI master's event queue (16636's 16630), which the game save writes whole (0x0064A9D0) and
-//! reads back last of the load (`AIMaster::Load` 0x0064AAD0, by 0x0079C0C0: an entry is kept by its SavegameEventID,
-//! 10 and 24 script events with an `SCE1`, 6, 7, 11, 12, 13, 16 and 27 plain events, any other dropped; appended in
-//! order). The area's save keeps none. A value an entry lacks is the loader's own default, 0, or -1 for an object.
+//! The game's state (`GMST`, the top struct's 16005): the world timer (16700, `WorldTimer::Load` 0x00A36010), the
+//! effect counter (16626) and the AI master's event queue (16636's 16630), which the game save writes whole
+//! (0x0064A9D0) and reads back last of the load (`AIMaster::Load` 0x0064AAD0, by 0x0079C0C0: an entry is kept by its
+//! SavegameEventID, 10 and 24 script events with an `SCE1`, 6, 7, 11, 12, 13, 16 and 27 plain events, any other
+//! dropped; appended in order). The area's save keeps none. A value an entry lacks is the loader's own default, 0, or
+//! -1 for an object.
 
 use super::effect::DataArrays;
 use super::fields;

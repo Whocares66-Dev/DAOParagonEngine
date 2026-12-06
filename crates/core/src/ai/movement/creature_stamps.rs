@@ -1,30 +1,32 @@
 //! The creatures' stamps on the walk grid (issue #130): when each creature's stamp is placed and lifted, the engine's
-//! life events (DAOLib's dev/PATHFINDING.md section 12, lib-agent-2's reading of CCCreature::PlaceObstacle 0x006A3BC0 and
-//! its callers). What a stamp writes is [`crate::ai::pathfinding::grid::WalkGrid`]'s (`place_creature`, `lift_creature`: the
-//! grid's bytes are written there alone); this is the one rule that says which creature has one, where and how, run by the
-//! host once a frame after the world's pass over the creatures it draws ([`StampSync::sync`]).
+//! life events (DAOLib's dev/PATHFINDING.md section 12, lib-agent-2's reading of CCCreature::PlaceObstacle 0x006A3BC0
+//! and its callers). What a stamp writes is [`crate::ai::pathfinding::grid::WalkGrid`]'s (`place_creature`,
+//! `lift_creature`: the grid's bytes are written there alone); this is the one rule that says which creature has one,
+//! where and how, run by the host once a frame after the world's pass over the creatures it draws
+//! ([`StampSync::sync`]).
 //!
-//! The engine places on each event: every position change (OnPositionChanged's tail lifts and places), StopMovement (the
-//! stop that ends a walk, a hard stamp), AddToArea, SetActive, SetGhost, a revive, and lifts on a death (except
-//! DecayBehaviour 2), a deactivation. The sync reads each frame what those events leave, from the world and the creature's
-//! movement controller (its place, its ghost flag, a StopMovement since the last frame: [`MovementController::obstacle_due`]),
-//! and places the stamp again where one of them happened ([`CreatureStamp::placed_again`]), soft where the creature's state
-//! then is walking or running (counters only), hard otherwise (kind 6, or 5 for a ghost); a creature that is dead or
-//! inactive has none. Every event ends in "lift, then place if alive and active, at the place and in the state it has", so
-//! the stamp is the events' own. That it is once a frame and not inside the call that moves or stops the creature is
-//! Paragon's (the movement requirements' open item W3).
+//! The engine places on each event: every position change (OnPositionChanged's tail lifts and places), StopMovement
+//! (the stop that ends a walk, a hard stamp), AddToArea, SetActive, SetGhost, a revive, and lifts on a death (except
+//! DecayBehaviour 2), a deactivation. The sync reads each frame what those events leave, from the world and the
+//! creature's movement controller (its place, its ghost flag, a StopMovement since the last frame:
+//! [`MovementController::obstacle_due`]), and places the stamp again where one of them happened
+//! ([`CreatureStamp::placed_again`]), soft where the creature's state then is walking or running (counters only), hard
+//! otherwise (kind 6, or 5 for a ghost); a creature that is dead or inactive has none. Every event ends in "lift, then
+//! place if alive and active, at the place and in the state it has", so the stamp is the events' own. That it is once a
+//! frame and not inside the call that moves or stops the creature is Paragon's (the movement requirements' open item
+//! W3).
 //!
 //! Two faults of the engine's are deliberately not copied (DAOLib's dev/PATHFINDING.md section 12, :265 and :274, read
-//! in full by lib-agent-2): Destroy and RemoveFromArea never lift, so a destroyed living creature leaves its stamp in the
-//! area's grid until the grid is freed (and RemoveFromArea even re-places a standing one). Here a creature that is gone has
-//! its stamp lifted. A third is ported, for parity, as a possible vanilla bug (issue #458): a bigger PersonalSpace set on a
-//! placed stamp (`MovementPath::SetRadius` 0x00A62730, from SetupMovementPath) frees the record without a lift, so the next
-//! lift clears the whole circle of the stamp it has, other creatures' kind-6 cells included
+//! in full by lib-agent-2): Destroy and RemoveFromArea never lift, so a destroyed living creature leaves its stamp in
+//! the area's grid until the grid is freed (and RemoveFromArea even re-places a standing one). Here a creature that is
+//! gone has its stamp lifted. A third is ported, for parity, as a possible vanilla bug (issue #458): a bigger
+//! PersonalSpace set on a placed stamp (`MovementPath::SetRadius` 0x00A62730, from SetupMovementPath) frees the record
+//! without a lift, so the next lift clears the whole circle of the stamp it has, other creatures' kind-6 cells included
 //! ([`crate::ai::pathfinding::grid::WalkGrid::set_radius`]); the stamp keeps its old radius until the creature is next
-//! placed. Copied, being behaviour: a walk cancelled mid-way (ClearAllCommands sets the state to 3 without StopMovement,
-//! 0x00A63AC0) leaves the stamp soft until the creature next moves (:271), as the state's change places nothing. A
-//! DecayBehaviour 2 corpse (Broodmother, High Dragon) keeps its stamp until it moves, as the engine's (the death handler
-//! does not lift it; the IsDead gate refuses the next).
+//! placed. Copied, being behaviour: a walk cancelled mid-way (ClearAllCommands sets the state to 3 without
+//! StopMovement, 0x00A63AC0) leaves the stamp soft until the creature next moves (:271), as the state's change places
+//! nothing. A DecayBehaviour 2 corpse (Broodmother, High Dragon) keeps its stamp until it moves, as the engine's (the
+//! death handler does not lift it; the IsDead gate refuses the next).
 
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::pathfinding::CreatureStamp;
@@ -34,7 +36,8 @@ use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 use std::collections::{HashMap, HashSet};
 
-/// The DecayBehaviour whose corpse keeps its obstacle: the death hook skips `LiftObstacle` for it (`CMP EAX, 2` at 0x006B3647).
+/// The DecayBehaviour whose corpse keeps its obstacle: the death hook skips `LiftObstacle` for it (`CMP EAX, 2` at
+/// 0x006B3647).
 const DECAY_KEPT: i32 = 2;
 
 /// The ghost word a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
@@ -49,8 +52,8 @@ struct Row {
     decay: i32,
 }
 
-/// The sync's keeping from one frame to the next: the apr_base rows read so far, by appearance, and the creatures seen in
-/// the frame (its set kept so its room is made once).
+/// The sync's keeping from one frame to the next: the apr_base rows read so far, by appearance, and the creatures seen
+/// in the frame (its set kept so its room is made once).
 #[derive(Default)]
 pub struct StampSync {
     rows: HashMap<i32, Row>,
@@ -58,9 +61,9 @@ pub struct StampSync {
 }
 
 impl StampSync {
-    /// Sets the stamp of each creature the host draws (`creatures`: its id, and its movement controller where it has one) on
-    /// `area`'s walk grid to what its life leaves it (the module's head), then lifts the stamp of every creature on the grid
-    /// that is not drawn. Nothing where `area` has no grid. Answers how many stamps it placed.
+    /// Sets the stamp of each creature the host draws (`creatures`: its id, and its movement controller where it has
+    /// one) on `area`'s walk grid to what its life leaves it (the module's head), then lifts the stamp of every
+    /// creature on the grid that is not drawn. Nothing where `area` has no grid. Answers how many stamps it placed.
     pub fn sync<'c, N: 'c>(
         &mut self,
         world: &mut World,
@@ -87,24 +90,26 @@ impl StampSync {
             });
             let position = Vec2::new(at.position.x, at.position.y);
             let dead = world.creature_dead(id);
-            // A stop since the last frame (`StopMovement` 0x006A9430's `PlaceObstacle`), taken whatever comes of it: the dead
-            // and the inactive are refused by its gates.
+            // A stop since the last frame (`StopMovement` 0x006A9430's `PlaceObstacle`), taken whatever comes of it:
+            // the dead and the inactive are refused by its gates.
             let stopped = walker.as_mut().is_some_and(|w| std::mem::take(&mut w.obstacle_due));
-            // A creature playing dead (a held SimulateDeath) has its stamp lifted by the death hook (`SEffectsHolder_OnDeath`
-            // 0x006B3620, `LiftObstacle`); INFERRED (#169): that a later move of it places none, as a dead creature's.
+            // A creature playing dead (a held SimulateDeath) has its stamp lifted by the death hook
+            // (`SEffectsHolder_OnDeath` 0x006B3620, `LiftObstacle`); INFERRED (#169): that a later move of it places
+            // none, as a dead creature's.
             let playing_dead = world
                 .effects(id)
                 .is_some_and(crate::game::effects::death::has_simulate_death);
             let lying = dead || playing_dead;
-            // The stamp `PlaceObstacle` (0x006A3BC0) would place now: its place, its ghost flag, soft while it walks or runs.
+            // The stamp `PlaceObstacle` (0x006A3BC0) would place now: its place, its ghost flag, soft while it walks or
+            // runs.
             let stands = CreatureStamp {
                 position,
                 personal_space: row.personal_space,
                 ghost: is_ghost(world, id),
                 soft: walker.as_ref().is_some_and(|w| w.stamps_soft()),
             };
-            // Its gates are `IsDead` and the active byte (+0x2C5) alone: a creature whose deactivation is pending (+0x421, on
-            // its way out) is active still and places.
+            // Its gates are `IsDead` and the active byte (+0x2C5) alone: a creature whose deactivation is pending
+            // (+0x421, on its way out) is active still and places.
             let want = CreatureStamp::place_obstacle(dead, world.activity(id).is_some_and(|a| a.active), stands)
                 .filter(|_| !playing_dead);
             let Some(grid) = world.walk_grid_mut(area) else {
@@ -112,9 +117,9 @@ impl StampSync {
             };
             let placed = grid.creature_stamp(id).copied();
             let Some(want) = want else {
-                // The death handler lifts (0x006B3620) unless the appearance's DecayBehaviour is 2; a later move lifts anyway
-                // and the IsDead gate refuses the new stamp. SetActive off lifts.
-                // The hook's DecayBehaviour test (0x006B364A) is all it asks: a creature playing dead keeps its stamp as a dead one.
+                // The death handler lifts (0x006B3620) unless the appearance's DecayBehaviour is 2; a later move lifts
+                // anyway and the IsDead gate refuses the new stamp. SetActive off lifts. The hook's DecayBehaviour test
+                // (0x006B364A) is all it asks: a creature playing dead keeps its stamp as a dead one.
                 let kept = lying // CALL 0x007A1284
                     && row.decay == DECAY_KEPT
                     && placed.is_some_and(|p| p.position == position);
@@ -123,8 +128,8 @@ impl StampSync {
                 }
                 continue;
             };
-            // SetupMovementPath's SetRadius (CALL at 0x006A2A89): the record grows with a bigger PersonalSpace, the stamp not
-            // moved.
+            // SetupMovementPath's SetRadius (CALL at 0x006A2A89): the record grows with a bigger PersonalSpace, the
+            // stamp not moved.
             grid.set_radius(id, row.personal_space); // CALL 0x006A2A89
             // Placed again only by the life events, at the radius it has then: see `CreatureStamp::placed_again`.
             if CreatureStamp::placed_again(placed.as_ref(), &want, stopped) {

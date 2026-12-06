@@ -1,8 +1,8 @@
 //! Places: a location value (Location, GetLocation, IsLocationValid, the location readers, SetLocationFacing and
 //! SetLocationOrientation), the script's SetLocation and `CCObject::SetLocation`'s own steps (an object set into or out
 //! of an area: its lists, its scene, ENTER and EXIT), GetPosition, and a failed pop of the place and facing commands.
-//! The facing commands (GetFacing, SetFacing) are facing.rs's; the team an object joins is object_lists.rs's. Moved from
-//! the command chain's game/commands/contract_tests/places.rs.
+//! The facing commands (GetFacing, SetFacing) are facing.rs's; the team an object joins is object_lists.rs's. Moved
+//! from the command chain's game/commands/contract_tests/places.rs.
 
 use super::*;
 use crate::game::commands::WAIT;
@@ -302,8 +302,8 @@ fn get_location_copies_the_objects_area_position_and_raw_orientation() {
 
 /// If GetObjectById finds no object (no id, an id of nothing, an area, the module, the party), then the object shall
 /// immediately answer GetLocation with the default location: area OBJECT_INVALID, position and orientation zero, not
-/// valid, facing -90.00008. [GetLocation 0x0065B2A0: `GetObjectById` 0x005D5BE0, the `JZ` at 0x0065B337; `CScriptLocation`
-/// 0x007ABD00: 0x007ABD0C..0x007ABD15]
+/// valid, facing -90.00008. [GetLocation 0x0065B2A0: `GetObjectById` 0x005D5BE0, the `JZ` at 0x0065B337;
+/// `CScriptLocation` 0x007ABD00: 0x007ABD0C..0x007ABD15]
 #[test]
 fn get_location_of_no_object_is_the_default_location() {
     let (area, module, party) = {
@@ -543,10 +543,10 @@ fn setting_the_controlled_creature_in_or_out_of_an_area_queues_exit_and_enter() 
 }
 
 /// When the controlled creature leaves an area for another, the EXIT and the ENTER the areas are queued shall each name
-/// the creature as the event's creator and no target: a script's GetEventTarget answers OBJECT_INVALID in an area's ENTER
-/// and EXIT. [`CCArea::RemoveObject` 0x0068B050 and `CCArea::AddObject` 0x0068BF90 write the event's type and creator
-/// alone before `AddEventDeltaTime(0, 0, creature, area, 10, event)`; `CScriptEvent::CScriptEvent` leaves the target -1;
-/// `CCArea::EventHandler` 0x0067F180 runs the script with the event as it came]
+/// the creature as the event's creator and no target: a script's GetEventTarget answers OBJECT_INVALID in an area's
+/// ENTER and EXIT. [`CCArea::RemoveObject` 0x0068B050 and `CCArea::AddObject` 0x0068BF90 write the event's type and
+/// creator alone before `AddEventDeltaTime(0, 0, creature, area, 10, event)`; `CScriptEvent::CScriptEvent` leaves the
+/// target -1; `CCArea::EventHandler` 0x0067F180 runs the script with the event as it came]
 #[test]
 fn an_areas_enter_and_exit_name_the_creature_as_creator_and_no_target() {
     let (mut w, hero, here, there) = controlled_in_area();
@@ -583,7 +583,8 @@ struct Lands {
 
 /// When `CCObject::SetLocation` sets an object, the object shall immediately be in the area given at the place given
 /// (none given: in none, its place kept), at its area's list's end if it was taken out. [`CCObject::SetLocation`
-/// 0x00696F90: 0x00696FD4, 0x00696FC5, 0x00696FE8; `RemoveFromArea` 0x00697060: 0x00697079; `AddToObjectLists` 0x00682450]
+/// 0x00696F90: 0x00696FD4, 0x00696FC5, 0x00696FE8; `RemoveFromArea` 0x00697060: 0x00697079; `AddToObjectLists`
+/// 0x00682450]
 #[test]
 fn set_location_puts_the_object_in_the_area_at_the_place() {
     let (move_, readd) = (SET_LOCATION_MODE_MOVE, SET_LOCATION_MODE_READD);

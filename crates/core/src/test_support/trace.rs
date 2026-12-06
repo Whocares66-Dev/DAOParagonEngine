@@ -2,8 +2,8 @@
 //! being the call under test (before it returns) and step n the n-th update after it. The asserts are named for the
 //! timing words of a requirement sentence: [`Trace::happened_immediately`] (`immediately`), [`Trace::at_next_update`]
 //! (`at the next update`), [`Trace::within_updates`] (`within N updates`), [`Trace::in_order`] (`in this order`),
-//! [`Trace::never`] (`never`), and the two timings taken from another sighting: [`Trace::with`] (`immediately` after
-//! an event) and [`Trace::at_update_after`] (`at the next update` after it). A failing assert prints the whole timeline.
+//! [`Trace::never`] (`never`), and the two timings taken from another sighting: [`Trace::with`] (`immediately` after an
+//! event) and [`Trace::at_update_after`] (`at the next update` after it). A failing assert prints the whole timeline.
 //!
 //! [`Seen`] is what a step of the world shows a script: the events delivered at once (each has run, or found no script)
 //! and the events queued, each once, at the step it was raised.
@@ -19,9 +19,9 @@ pub(crate) struct Trace<O> {
 
 impl<O: PartialEq + Debug> Trace<O> {
     /// A timeline: `call` is step 0 and each of `updates` updates is a further step; `observe` reads what the step left
-    /// (it may take what it reads, as [`seen`] takes the events, so each is seen at the step it happened).
-    /// The world may be any holder of one (a stage with its bodies, a flow's scene): what the call, the update and the look
-    /// are given.
+    /// (it may take what it reads, as [`seen`] takes the events, so each is seen at the step it happened). The world
+    /// may be any holder of one (a stage with its bodies, a flow's scene): what the call, the update and the look are
+    /// given.
     pub(crate) fn run<W>(
         world: &mut W,
         mut observe: impl FnMut(&mut W) -> Vec<O>,
@@ -71,8 +71,8 @@ impl<O: PartialEq + Debug> Trace<O> {
         );
     }
 
-    /// `in this order`: each of `order` was seen, the first sightings in that order (at the same step, in the step's own
-    /// order).
+    /// `in this order`: each of `order` was seen, the first sightings in that order (at the same step, in the step's
+    /// own order).
     #[track_caller]
     pub(crate) fn in_order(&self, order: &[O]) {
         let flat: Vec<&O> = self.steps.iter().flatten().collect();

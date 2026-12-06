@@ -3749,8 +3749,8 @@ pub fn key_named(name: &str) -> Option<InputWord> {
 /// The text `InputNames::NameOf` (0x00882070) gives a word that is in no name table (the literal at 0x00B2ED38).
 pub const UNREGISTERED_NAME: &str = "---<ERROR - Unregistered value >---";
 
-/// A word's key name, as the map the names are kept in answers it (0x00882070): the word looked up as given (0x0088208E), and
-/// [`UNREGISTERED_NAME`] where it is not there (0x008820AD). Its caller, the ini writer (0x0088E560,
+/// A word's key name, as the map the names are kept in answers it (0x00882070): the word looked up as given
+/// (0x0088208E), and [`UNREGISTERED_NAME`] where it is not there (0x008820AD). Its caller, the ini writer (0x0088E560,
 /// [`ini_text`]), strips the modifiers first; this does too, since nothing else asks.
 pub fn key_name(word: InputWord) -> &'static str {
     let bare = word.with(super::word::Modifiers::NONE);
@@ -3764,14 +3764,14 @@ pub fn key_name(word: InputWord) -> &'static str {
 /// `InputMappings`, inputmap.gda), pushed at 0x008826C7.
 pub const INPUT_MAPPINGS_TABLE: i32 = 0x10B;
 
-/// The table's column of the names' string ids: the literal at 0x00B30F0C, whose index 0x004C1150 finds (0x008826EF); the
-/// table's one column besides its IDs.
+/// The table's column of the names' string ids: the literal at 0x00B30F0C, whose index 0x004C1150 finds (0x008826EF);
+/// the table's one column besides its IDs.
 pub const INPUT_MAPPINGS_COLUMN: &str = "StrRef";
 
-/// The row ID `BuildKeyNames` reads a device's first key from; each key after it in [`KEY_NAMES`] (the order the function
-/// walks them, with the same codes) reads the next ID. Keyboard 1 (EBX at 0x00882719, read at 0x0088276C, then 2 at
-/// 0x00882861 up to 0x8A at 0x0088B20B), mouse 1000 (0x0088B3A4 to 0x3F3), the axes 2000 (0x0088C034, 0x7D1), the numbered
-/// inputs 3000 (0x0088C222 to 0xBDB at 0x0088E43C).
+/// The row ID `BuildKeyNames` reads a device's first key from; each key after it in [`KEY_NAMES`] (the order the
+/// function walks them, with the same codes) reads the next ID. Keyboard 1 (EBX at 0x00882719, read at 0x0088276C, then
+/// 2 at 0x00882861 up to 0x8A at 0x0088B20B), mouse 1000 (0x0088B3A4 to 0x3F3), the axes 2000 (0x0088C034, 0x7D1), the
+/// numbered inputs 3000 (0x0088C222 to 0xBDB at 0x0088E43C).
 const fn first_key_row(device: super::word::Device) -> i32 {
     match device {
         super::word::Device::Keyboard => 1,
@@ -3791,8 +3791,8 @@ pub fn key_rows() -> impl Iterator<Item = (InputWord, i32)> {
     })
 }
 
-/// `Shift + `: the string at 0xC3B734 that `BuildKeyNames` sets (0x0088271E) and `InputWord::ToDisplayText` puts before a
-/// word with Shift (0x00881218).
+/// `Shift + `: the string at 0xC3B734 that `BuildKeyNames` sets (0x0088271E) and `InputWord::ToDisplayText` puts before
+/// a word with Shift (0x00881218).
 pub const SHIFT_PREFIX_TEXT: u32 = 0x5A460;
 /// `Ctrl + `: the string at 0xC3B75C (set at 0x00882734, put before a word with Ctrl at 0x00881296).
 pub const CTRL_PREFIX_TEXT: u32 = 0x5B226;
@@ -3810,9 +3810,9 @@ pub struct KeyRecords(std::collections::HashMap<(super::word::Device, u16), Opti
 impl KeyRecords {
     /// The records as `BuildKeyNames` makes them: each named key's string id from its row of [`INPUT_MAPPINGS_TABLE`]
     /// (`strref` answers a row's [`INPUT_MAPPINGS_COLUMN`]; [`key_rows`] gives the rows), and the keyboard's code 0
-    /// (`Keyboard::BUTTON_NONE`) the empty text, a record made from the empty literal at 0x00ADEF14 (0x0088B30C) with no
-    /// row read. Every row is in the shipped inputmap.gda; a row the table lacked would leave the exe's string id as the
-    /// read's local held it, which nothing meets, so it is left without a record here.
+    /// (`Keyboard::BUTTON_NONE`) the empty text, a record made from the empty literal at 0x00ADEF14 (0x0088B30C) with
+    /// no row read. Every row is in the shipped inputmap.gda; a row the table lacked would leave the exe's string id as
+    /// the read's local held it, which nothing meets, so it is left without a record here.
     pub fn build(strref: impl Fn(i32) -> Option<u32>) -> Self {
         let mut records = std::collections::HashMap::new();
         for (word, row) in key_rows() {
@@ -3855,9 +3855,9 @@ fn unquoted(value: &str) -> &str {
         .unwrap_or(value)
 }
 
-/// An ini file's text with one value written, as `WritePrivateProfileStringW` (`WriteIniString` 0x004E1CD0's call) writes
-/// it: the key's line in its section (both found without regard to case) made `key=value`; a key the section lacks added
-/// after the section's last line; a section the file lacks added at its end, with the key.
+/// An ini file's text with one value written, as `WritePrivateProfileStringW` (`WriteIniString` 0x004E1CD0's call)
+/// writes it: the key's line in its section (both found without regard to case) made `key=value`; a key the section
+/// lacks added after the section's last line; a section the file lacks added at its end, with the key.
 pub fn write_ini_value(ini: &str, section: &str, key: &str, value: &str) -> String {
     let line = format!("{key}={value}");
     let mut lines: Vec<String> = ini.lines().map(str::to_owned).collect();
@@ -3922,12 +3922,12 @@ const MODIFIER_NAMES: [(&str, super::word::Modifiers); 3] = [
     ("alt", super::word::Modifiers::ALT),
 ];
 
-/// `InputWord::Parse` (0x008823C0): a key's text as the ini and keymap.gda write it (`Shift + Keyboard::Button_F1`) made
-/// a word. The word starts as none (0x00882403). The text is cut at `+` (`ECString::Split` 0x004C4C20 at 0x0088241A,
-/// an empty piece left out); no piece is no key (0x00882425, 0x00882446). Every piece but the last (the loop to
-/// count - 1, 0x00882473) is cut of spaces and tabs at its ends (`ECString::Trim` 0x004C3310 with 0x00ADEE0C) and is a
-/// modifier where it is one of [`MODIFIER_NAMES`], case aside; any other is passed over. The last piece (`back`
-/// 0x00507730), trimmed the same way, is the key's name, looked up as it is, case and all, in the names' map
+/// `InputWord::Parse` (0x008823C0): a key's text as the ini and keymap.gda write it (`Shift + Keyboard::Button_F1`)
+/// made a word. The word starts as none (0x00882403). The text is cut at `+` (`ECString::Split` 0x004C4C20 at
+/// 0x0088241A, an empty piece left out); no piece is no key (0x00882425, 0x00882446). Every piece but the last (the
+/// loop to count - 1, 0x00882473) is cut of spaces and tabs at its ends (`ECString::Trim` 0x004C3310 with 0x00ADEE0C)
+/// and is a modifier where it is one of [`MODIFIER_NAMES`], case aside; any other is passed over. The last piece
+/// (`back` 0x00507730), trimmed the same way, is the key's name, looked up as it is, case and all, in the names' map
 /// (`InputNames::HasName` 0x00881AA0, `WordOf` 0x008820F0; [`key_named`]): a name there is its word with the modifiers
 /// (0x0088262E), one not there leaves no key, its modifiers dropped (0x00882614).
 ///
@@ -3951,17 +3951,18 @@ fn input_word_parse(text: &str) -> Option<InputWord> {
     Some(key_named(trim(name, &SPACE_AND_TAB)?)?.with(modifiers))
 }
 
-/// The prefix `InputWord::ToIniText` (0x0088E560) writes for the Shift bit (0x0088E5C1: 0x100000), the literal at 0x00B30F44.
+/// The prefix `InputWord::ToIniText` (0x0088E560) writes for the Shift bit (0x0088E5C1: 0x100000), the literal at
+/// 0x00B30F44.
 const INI_SHIFT: &str = "Shift + ";
 /// The prefix for the Alt bit (0x0088E5DF: 0x400000), the literal at 0x00B30F34.
 const INI_ALT: &str = "Alt + ";
 /// The prefix for the Control bit (0x0088E5F5: 0x200000), the literal at 0x00B30F1C.
 const INI_CONTROL: &str = "Control + ";
 
-/// A word's text as the ini writes it (`InputWord::ToIniText` 0x0088E560, `SaveToConfig` 0x00895980's): empty for no word
-/// (0x0088E5AA), else the modifiers as `Shift + `, `Alt + `, `Control + ` in that order (0x0088E5CF, 0x0088E5E5, 0x0088E5FB), then
-/// the key's name, [`UNREGISTERED_NAME`] where there is none (`NameOf` 0x00882070). [`parse`] reads it back. Its caller is
-/// `SaveToConfig` (bindings.rs's `ActionKeys::save_to_config`).
+/// A word's text as the ini writes it (`InputWord::ToIniText` 0x0088E560, `SaveToConfig` 0x00895980's): empty for no
+/// word (0x0088E5AA), else the modifiers as `Shift + `, `Alt + `, `Control + ` in that order (0x0088E5CF, 0x0088E5E5,
+/// 0x0088E5FB), then the key's name, [`UNREGISTERED_NAME`] where there is none (`NameOf` 0x00882070). [`parse`] reads
+/// it back. Its caller is `SaveToConfig` (bindings.rs's `ActionKeys::save_to_config`).
 pub fn ini_text(word: InputWord) -> String {
     if word.is_none() {
         return String::new();
@@ -3997,11 +3998,12 @@ mod tests {
 
     /// `InputWord::Parse` 0x008823C0, a row each (the text, the word's bits, F1's bits being `k`):
     /// - a name alone is its word from the name map (`WordOf` 0x008820F0, stored at 0x00882632), no modifiers;
-    /// - `shift`, `control`, `alt` before the name, ASCII case aside (`EqualsNoCase` 0x004C0AA0), set 0x100000, 0x200000,
-    ///   0x400000 (0x008824DD, 0x00882550, 0x008825C1), in any order, a repeat setting its bit once;
+    /// - `shift`, `control`, `alt` before the name, ASCII case aside (`EqualsNoCase` 0x004C0AA0), set 0x100000,
+    ///   0x200000, 0x400000 (0x008824DD, 0x00882550, 0x008825C1), in any order, a repeat setting its bit once;
     /// - a piece before the name that is no modifier adds nothing and the parse goes on (0x008825BF);
-    /// - the name is looked up as it is, case and all (the map's find, 0x00881AB8); one not there is no key, its modifiers
-    ///   dropped (0x00882614 skips the store of 0x00882632; the 0 of 0x00882403 stays); a modifier alone is the name;
+    /// - the name is looked up as it is, case and all (the map's find, 0x00881AB8); one not there is no key, its
+    ///   modifiers dropped (0x00882614 skips the store of 0x00882632; the 0 of 0x00882403 stays); a modifier alone is
+    ///   the name;
     /// - each piece is cut of spaces and tabs at its ends (`Trim` 0x004C3310 with 0x00ADEE0C), nothing else: a carriage
     ///   return or newline at the name's end stays, and the name is then none of the map's, and a modifier with one is
     ///   not a modifier;
@@ -4047,8 +4049,8 @@ mod tests {
     }
 
     /// `BuildKeyNames` 0x00882680 adds each record under its device's map and the key's code alone (`KeyRecordMap::Add`
-    /// 0x00881C70 on 0xC3B654, 0xC3B68C, 0xC3B6C4, 0xC3B6FC): the same code on two devices is two records, each from its
-    /// own device's row.
+    /// 0x00881C70 on 0xC3B654, 0xC3B68C, 0xC3B6C4, 0xC3B6FC): the same code on two devices is two records, each from
+    /// its own device's row.
     #[test]
     fn build_key_names_0x00882680_keys_records_by_device_and_code() {
         use super::super::word::Device;
@@ -4089,9 +4091,9 @@ mod tests {
         assert_eq!(none_with_strings.string_id(Device::Keyboard, 0), None);
     }
 
-    /// `InputNames::Register` 0x00882010 takes each named key's word as `MakeKeyboard` 0x00880570, `MakeMouse` 0x00880590,
-    /// `MakeAxis` 0x008805B0 or `MakeNumbered` 0x008805D0 build it, no modifiers; `BUTTON_NONE` is not registered, so its
-    /// name parses to no key.
+    /// `InputNames::Register` 0x00882010 takes each named key's word as `MakeKeyboard` 0x00880570, `MakeMouse`
+    /// 0x00880590, `MakeAxis` 0x008805B0 or `MakeNumbered` 0x008805D0 build it, no modifiers; `BUTTON_NONE` is not
+    /// registered, so its name parses to no key.
     #[test]
     fn build_key_names_0x00882680_registers_each_name_with_its_bare_word() {
         use super::super::word::Device;
@@ -4121,8 +4123,8 @@ mod tests {
         assert_eq!(UNKNOWN_KEY_TEXT, 0x5A461);
     }
 
-    /// 0x00882680: every named key has a row of its own and a record, so every name the parser knows has a display name;
-    /// no two keys of a device share a row.
+    /// 0x00882680: every named key has a row of its own and a record, so every name the parser knows has a display
+    /// name; no two keys of a device share a row.
     #[test]
     fn build_key_names_0x00882680_gives_every_named_key_a_record() {
         let records = KeyRecords::build(|row| u32::try_from(row).ok());
@@ -4138,11 +4140,11 @@ mod tests {
 
     /// `InputWord::ToIniText` 0x0088E560: a word of 0 is the empty text (0x0088E59E, 0x0088E5AA, 0x0088E5AE). Each
     /// modifier bit adds its own prefix and no other (Shift 0x100000 at 0x0088E5C1, Alt 0x400000 at 0x0088E5DF, Control
-    /// 0x200000 at 0x0088E5F5); the prefixes are tested Shift, Alt, Control, in that order whatever the bits (0x0088E5CF,
-    /// 0x0088E5E5, 0x0088E5FB), and the name comes after them (0x0088E633). The name is `NameOf` 0x00882070 of the word
-    /// stripped of its modifiers (`StripModifiers` 0x008805F0, AND 0xF00FFFFF): a modified word writes its bare key's own
-    /// name; a word whose bare form has no name writes its prefixes, then `NameOf`'s unregistered text (0x00B2ED38,
-    /// 0x008820AD).
+    /// 0x200000 at 0x0088E5F5); the prefixes are tested Shift, Alt, Control, in that order whatever the bits
+    /// (0x0088E5CF, 0x0088E5E5, 0x0088E5FB), and the name comes after them (0x0088E633). The name is `NameOf`
+    /// 0x00882070 of the word stripped of its modifiers (`StripModifiers` 0x008805F0, AND 0xF00FFFFF): a modified word
+    /// writes its bare key's own name; a word whose bare form has no name writes its prefixes, then `NameOf`'s
+    /// unregistered text (0x00B2ED38, 0x008820AD).
     #[test]
     fn input_word_to_ini_text_0x0088e560_writes_the_prefixes_then_the_bare_name() {
         let f1 = f1();
@@ -4188,8 +4190,8 @@ mod tests {
         }
     }
 
-    /// `WriteIniString` 0x004E1CD0's write: a key found in its section without regard to case is replaced; one the section
-    /// lacks goes after its last line; a section the file lacks is added; [`ini_value`] reads each back.
+    /// `WriteIniString` 0x004E1CD0's write: a key found in its section without regard to case is replaced; one the
+    /// section lacks goes after its last line; a section the file lacks is added; [`ini_value`] reads each back.
     #[test]
     fn write_ini_string_0x004e1cd0_replaces_adds_and_appends() {
         let ini = "[Key Bindings]\r\ntogglemap_0=Keyboard::Button_M\r\n\r\n[Other]\r\nA=1\r\n";
@@ -4301,8 +4303,8 @@ ToggleMap_0=
         assert_eq!(key_name(InputWord::mouse(UNBOUND_CODE)), UNREGISTERED_NAME);
     }
 
-    /// `NameOf` (0x00882070) looks the whole word up, device and all: the keyboard's code 0x0C and the mouse's (the left
-    /// button) are different keys with different names.
+    /// `NameOf` (0x00882070) looks the whole word up, device and all: the keyboard's code 0x0C and the mouse's (the
+    /// left button) are different keys with different names.
     #[test]
     fn name_of_0x00882070_looks_the_word_up_with_its_device() {
         use super::super::word::mouse;
@@ -4412,8 +4414,8 @@ ToggleMap_0=
         assert_eq!(names, expected);
     }
 
-    /// The `LocString` ids pushed before each `AddAction` (0x006E3114 on); the console and the two perform actions take the
-    /// empty `LocString` (0x004D1BD0 at 0x006E3E8E, 0x006E451D, 0x006E4587).
+    /// The `LocString` ids pushed before each `AddAction` (0x006E3114 on); the console and the two perform actions take
+    /// the empty `LocString` (0x004D1BD0 at 0x006E3E8E, 0x006E451D, 0x006E4587).
     #[test]
     fn register_actions_0x006e30d0_gives_each_action_its_description() {
         let d = |a: Action| a.description();
@@ -4443,8 +4445,8 @@ ToggleMap_0=
         assert_eq!(run, expected);
     }
 
-    /// `AddAction` (0x00894530): a name already in the name map is not added again (0x00894572 `JNZ 0x00894615`), so each
-    /// action is in the table once.
+    /// `AddAction` (0x00894530): a name already in the name map is not added again (0x00894572 `JNZ 0x00894615`), so
+    /// each action is in the table once.
     #[test]
     fn add_action_0x00894530_registers_each_name_once() {
         for (i, a) in Action::ALL.iter().enumerate() {
@@ -4455,8 +4457,9 @@ ToggleMap_0=
         }
     }
 
-    /// `AddAction` (0x00894530): each new action is pushed at the vector's end (0x008945C9), so the table runs in the order
-    /// `RegisterActions` adds them: the first added first, the last last, ZoomIn (0x006E444A) before ZoomOut (0x006E44B9).
+    /// `AddAction` (0x00894530): each new action is pushed at the vector's end (0x008945C9), so the table runs in the
+    /// order `RegisterActions` adds them: the first added first, the last last, ZoomIn (0x006E444A) before ZoomOut
+    /// (0x006E44B9).
     #[test]
     fn add_action_0x00894530_appends_each_action_in_the_order_added() {
         assert_eq!(Action::ALL.len(), 53);
@@ -4650,8 +4653,8 @@ ToggleMap_0=
         }));
     }
 
-    /// The mapper built from the registrations: Escape's press sends its five fixed texts in the order registered, and a
-    /// GUI entry keyed whatever is held answers with Shift down.
+    /// The mapper built from the registrations: Escape's press sends its five fixed texts in the order registered, and
+    /// a GUI entry keyed whatever is held answers with Shift down.
     #[test]
     fn register_actions_0x006e30d0_entries_reach_the_mapper() {
         use super::super::bindings::{ActionKeys, Event, Mapper};
@@ -4680,8 +4683,8 @@ ToggleMap_0=
     }
 
     /// The mapping's device (`SetMouse` for the perform actions' release, `SetKeyboard` for the others): a wheel notch
-    /// cannot drive a mouse release entry, but makes a keyboard press the wheel's (`merge_event`), so it may bind ToggleMap
-    /// and not PerformPrimaryAction.
+    /// cannot drive a mouse release entry, but makes a keyboard press the wheel's (`merge_event`), so it may bind
+    /// ToggleMap and not PerformPrimaryAction.
     #[test]
     fn register_actions_0x006e30d0_mapping_device_rules_the_keys_taken() {
         use super::super::bindings::is_key_valid;

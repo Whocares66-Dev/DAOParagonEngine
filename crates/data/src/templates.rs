@@ -25,13 +25,14 @@ pub struct TemplateScript {
     /// A creature's HeadMorph (its `Appearance Data`'s, `CAppearance::ReadFromGff3` 0x00748AE0 at 0x00748CAB), as the
     /// file has it: what core's `set_morph_name` cuts and the creature keeps; empty for none.
     pub head_morph: String,
-    /// A creature's perception range as `CCCreatureStats::LoadFromTemplate` (0x0071F520) leaves it: ranges.gda's (m2da 134)
-    /// PrimaryRange at its PerceptionClass, at core's `PERCEPTION_CLASS_CONSTRUCTED` where it has none (0x0071F5F5); none
-    /// where that row has no cell, the range then left as it was (0x0071F60D stores only a found cell).
+    /// A creature's perception range as `CCCreatureStats::LoadFromTemplate` (0x0071F520) leaves it: ranges.gda's
+    /// (m2da 134) PrimaryRange at its PerceptionClass, at core's `PERCEPTION_CLASS_CONSTRUCTED` where it has none
+    /// (0x0071F5F5); none where that row has no cell, the range then left as it was (0x0071F60D stores only a found
+    /// cell).
     pub perception_range: Option<f32>,
     /// A creature's abilities in the order the template gives them (core's `load_template_ability_lists`,
-    /// `CCCreatureStats::LoadTemplateAbilityLists` 0x0071F1F0: its SpellList's SpellNumbers, TalentList's TalentNumbers,
-    /// then SkillList's SkillIDs, each added by 0x0071EAC0; the perception class below is the tail of
+    /// `CCCreatureStats::LoadTemplateAbilityLists` 0x0071F1F0: its SpellList's SpellNumbers, TalentList's
+    /// TalentNumbers, then SkillList's SkillIDs, each added by 0x0071EAC0; the perception class below is the tail of
     /// `LoadFromTemplate` 0x0071F520).
     pub abilities: Vec<i32>,
     /// Its Appearance: a placeable's row of placeable_types (m2da 93), which names its state
@@ -141,16 +142,17 @@ fn ability_list(file: &Creature<'_>, kind: i32) -> Vec<i32> {
 fn creature_script(install: &Index, file: &Creature<'_>) -> TemplateScript {
     let look = file.appearance_data();
     let byte = |v: Option<u8>| v.map(i32::from);
-    // GroupId, TeamId, Plot, Immortal and the name (LocName) are `CCObject::ReadFields`'s (0x0069AAD0), which every class's
-    // template read calls first: core's `object::saved::read_fields` over the template's fields by name.
+    // GroupId, TeamId, Plot, Immortal and the name (LocName) are `CCObject::ReadFields`'s (0x0069AAD0), which every
+    // class's template read calls first: core's `object::saved::read_fields` over the template's fields by name.
     let state: [(&'static str, Option<i32>); 9] = [
         ("creature.profile.rank", file.rank()),
         // The treasure scripts roll its loot by it (GetCreatureProperty 315).
         ("creature.profile.treasure_category", file.treasure_category()),
         // SetPlotGiver's flag from the template (exe +0x25A), which the area map points to.
         ("map_marker.plot_giver", byte(file.is_plot_giver())),
-        // Health and MaxHealth are not a creature's state: `CCCreature::ReadFields` (0x006C06F0) gives them to its Health
-        // property, whose template read is the properties' to port; as keys here they were written and read by nothing.
+        // Health and MaxHealth are not a creature's state: `CCCreature::ReadFields` (0x006C06F0) gives them to its
+        // Health property, whose template read is the properties' to port; as keys here they were written and read by
+        // nothing.
         ("creature.profile.combatant", file.combatant()),
         (
             "creature.identity.gender",
@@ -221,9 +223,10 @@ fn placeable_script(file: &Placeable<'_>) -> TemplateScript {
     }
 }
 
-/// A trigger template's script and VarTable, through paragon-formats' typed view; its GroupId is `CCObject::ReadFields`'s
-/// (0x0069AAD0), core's `object::saved::read_fields` over the template's fields by name (the other fields the generic access
-/// asked of it, as a creature's, are in no trigger template: DAOLib's `dev/gff3_schema_utt.csv`).
+/// A trigger template's script and VarTable, through paragon-formats' typed view; its GroupId is
+/// `CCObject::ReadFields`'s (0x0069AAD0), core's `object::saved::read_fields` over the template's fields by name (the
+/// other fields the generic access asked of it, as a creature's, are in no trigger template: DAOLib's
+/// `dev/gff3_schema_utt.csv`).
 fn trigger_script(file: &TriggerTemplate<'_>) -> TemplateScript {
     TemplateScript::of_script(file.event_script().unwrap_or_default(), locals_of(&file.var_table()))
 }
@@ -231,8 +234,8 @@ fn trigger_script(file: &TriggerTemplate<'_>) -> TemplateScript {
 /// A store's template (`.utm`, DAOLib dev/script_commands/stores.md: the template load 0x007EBDD0), through
 /// paragon-formats' typed view: its MarkUp and MarkDown where it has them, the base items of its WillNotBuy and
 /// WillOnlyBuy lists (an entry without one read as 0, as `Store::ReadFields` keeps it), and the items of its
-/// StoreList's panels, each (InventoryRes, StackSize, Infinite). StoreGold and MaxBuyPrice are in no store template (DAOLib's
-/// `dev/gff3_schema_utm.csv`): none, which leaves the store's own (no limit to either).
+/// StoreList's panels, each (InventoryRes, StackSize, Infinite). StoreGold and MaxBuyPrice are in no store template
+/// (DAOLib's `dev/gff3_schema_utm.csv`): none, which leaves the store's own (no limit to either).
 pub fn store_template(install: &Index, template: &str) -> Option<paragon_core::game::store::StoreTemplate> {
     let bytes = install.read(&format!("{template}.utm")).ok()?;
     let file = Template::parse(&bytes).ok()?;
@@ -267,9 +270,9 @@ pub fn store_template(install: &Index, template: &str) -> Option<paragon_core::g
 mod tests {
     use super::*;
 
-    /// The template loader 0x00704240 declares a template's object variable as OBJECT_INVALID (-1 passed at 0x00704520),
-    /// so a script's SetLocalObject of it, which never creates (0x00703E70), keeps its value: rules_core's AI_THREAT_TARGET
-    /// (#429).
+    /// The template loader 0x00704240 declares a template's object variable as OBJECT_INVALID (-1 passed at
+    /// 0x00704520), so a script's SetLocalObject of it, which never creates (0x00703E70), keeps its value: rules_core's
+    /// AI_THREAT_TARGET (#429).
     #[test]
     fn template_loader_0x00704240_declares_an_object_variable_as_object_invalid() {
         /// Fixture: a creature template's object variable, as rules_core keeps its threat target.

@@ -102,8 +102,8 @@ fn a_scripts_store_getters_answer_the_money_or_the_most_for_a_sale() {
     assert_eq!(s.gold(), 500, "SetStoreMoney set nothing");
 }
 
-/// If a script's store command names an object that is no store, then the item script commands shall immediately answer -1
-/// (100 for GetStoreMarkUp and GetStoreMarkDown) and change nothing. [0x0065A8B0..0x0065ABC0]
+/// If a script's store command names an object that is no store, then the item script commands shall immediately answer
+/// -1 (100 for GetStoreMarkUp and GetStoreMarkDown) and change nothing. [0x0065A8B0..0x0065ABC0]
 #[test]
 fn a_scripts_store_command_on_no_store_answers_its_default() {
     let mut s = scene(stock_of(&[], |d| d.money = Some(500)));
@@ -153,7 +153,8 @@ fn a_saved_store_keeps_its_four_numbers_and_both_lists() {
     assert_eq!(s.b.w.store(s.store).unwrap().fields(), want);
 }
 
-/// A saved store's load: the template's stock (arrows) with WillNotBuy 30, the save's numbers, rows and stock (a sword).
+/// A saved store's load: the template's stock (arrows) with WillNotBuy 30, the save's numbers, rows and stock (a
+/// sword).
 fn loaded() -> (Scene, u32, usize) {
     let template = stock_of(&[("arrows", 10, false)], |d| d.will_not_buy = vec![30]);
     let fields = StoreFields {
@@ -195,9 +196,9 @@ fn a_loaded_store_is_its_templates_terms_then_its_saves() {
     assert_eq!(s.b.w.script_state(store).unwrap().script, "store_saved");
 }
 
-/// When a saved store is loaded, the store shall immediately hold the save's items alone, unmarked, with no limit on its
-/// stock, and raise no inventory event. [LoadFromAreaStruct 0x007EB7F0: the flag 0x2 at 0x007EB862, no limit 0x007EC082;
-/// SaveToStruct 0x007EB510 writes no mark]
+/// When a saved store is loaded, the store shall immediately hold the save's items alone, unmarked, with no limit on
+/// its stock, and raise no inventory event. [LoadFromAreaStruct 0x007EB7F0: the flag 0x2 at 0x007EB862, no limit
+/// 0x007EC082; SaveToStruct 0x007EB510 writes no mark]
 #[test]
 fn a_loaded_stores_stock_is_the_saves_alone() {
     let (s, store, queued) = loaded();
@@ -221,9 +222,9 @@ fn a_store_without_a_template_is_not_made() {
     )));
 }
 
-/// When a new store is made, the store shall immediately stock its template's entries in order by the ordinary add, like
-/// entries merged, each with its StackSize and Infinite, none droppable.
-/// [LoadItemsFromTemplate 0x00761EC0, ReadEntryFields 0x00753710, 0x007EC082]
+/// When a new store is made, the store shall immediately stock its template's entries in order by the ordinary add,
+/// like entries merged, each with its StackSize and Infinite, none droppable. [LoadItemsFromTemplate 0x00761EC0,
+/// ReadEntryFields 0x00753710, 0x007EC082]
 #[test]
 fn a_new_store_is_stocked_from_its_template_in_order() {
     let s = scene(stock_of(

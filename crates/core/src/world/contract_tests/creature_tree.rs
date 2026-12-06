@@ -108,9 +108,9 @@ struct Flags {
     met: bool,
 }
 
-/// When a sphere query walks the tree, the area shall meet a creature only if it was alive and active at the last build,
-/// whatever it is at the query. [`KDCreatureNode::SetCreature` 0x0067A2F0: +0x8 cleared 0x0067A2FA, bit 0 0x0067A317, bit
-/// 2 0x0067A329; `SpatialQueryNode` 0x00685B50: 0x00685B84..0x00685B92]
+/// When a sphere query walks the tree, the area shall meet a creature only if it was alive and active at the last
+/// build, whatever it is at the query. [`KDCreatureNode::SetCreature` 0x0067A2F0: +0x8 cleared 0x0067A2FA, bit 0
+/// 0x0067A317, bit 2 0x0067A329; `SpatialQueryNode` 0x00685B50: 0x00685B84..0x00685B92]
 #[test]
 fn a_creature_is_met_only_if_alive_and_active_at_the_last_build() {
     #[rustfmt::skip]
@@ -288,9 +288,9 @@ struct Bit {
 }
 
 /// When a room's mask is made, the area shall immediately set exactly the room's bit of 128 for a room 0 to 127, the
-/// object's own mask and the rooms it counts as in alike, and none for any other number. [`RoomMask::FromIndex` 0x0067A440:
-/// 0x0067A446, 0x0067A45C, 0x0067A466, 0x0067A48C..0x0067A4AC, `__allshl` 0x008EA0B0; `RoomMask::SetOwn` 0x0067B890:
-/// 0x0067B8BF, 0x0067B8C4..0x0067B8EE]
+/// object's own mask and the rooms it counts as in alike, and none for any other number. [`RoomMask::FromIndex`
+/// 0x0067A440: 0x0067A446, 0x0067A45C, 0x0067A466, 0x0067A48C..0x0067A4AC, `__allshl` 0x008EA0B0; `RoomMask::SetOwn`
+/// 0x0067B890: 0x0067B8BF, 0x0067B8C4..0x0067B8EE]
 #[test]
 fn a_rooms_mask_is_its_one_bit_of_128() {
     #[rustfmt::skip]

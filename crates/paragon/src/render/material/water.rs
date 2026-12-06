@@ -29,7 +29,8 @@ pub struct DaoWaterParams {
 }
 
 /// Water.mat's "Default" and "NoSpec" semantics: Water0.vsh with Water0.psh or Water0NoSpec.psh
-/// (`shaders/dao_water.wesl`), blended over what is behind. Drawn under Water.sta: not culled, depth written, a slope bias.
+/// (`shaders/dao_water.wesl`), blended over what is behind. Drawn under Water.sta: not culled, depth written, a slope
+/// bias.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 #[bind_group_data(Draw)]
 pub struct DaoWater {
@@ -123,8 +124,8 @@ impl Material for DaoFlowingWater {
 
     state_pipeline!();
 
-    /// `WaterPlanes` or, with the distortion class, `DistortionDiffuse_Water`: either way before the transparent geometry
-    /// and the emitters ([`order_bias`]).
+    /// `WaterPlanes` or, with the distortion class, `DistortionDiffuse_Water`: either way before the transparent
+    /// geometry and the emitters ([`order_bias`]).
     fn depth_bias(&self) -> f32 {
         self.order
     }

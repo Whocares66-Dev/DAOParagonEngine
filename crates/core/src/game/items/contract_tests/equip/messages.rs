@@ -1,14 +1,14 @@
-//! What the inventory screen's equip, unequip and drop messages do and which click they play (`EquipItemMessage` 0x006BE330,
-//! `UnequipItemMessage` 0x006BC050, `CCCreature::HandleMessage_DropItemMessage` 0x006A72E0). The three are handlers of the
-//! creature (`CCCreature::HandleMessage_*`), so the creature is the component of each sentence.
+//! What the inventory screen's equip, unequip and drop messages do and which click they play (`EquipItemMessage`
+//! 0x006BE330, `UnequipItemMessage` 0x006BC050, `CCCreature::HandleMessage_DropItemMessage` 0x006A72E0). The three are
+//! handlers of the creature (`CCCreature::HandleMessage_*`), so the creature is the component of each sentence.
 
 use super::{ABSENT_ID, ACTIVE, Bench, CHEST, EQUIP, MAIN, SET_1, TYPED};
 use crate::game::items::{
     BITM_BASE, DELIVER_NOW, GuiItemMove, NO_MERGE, NO_NEW_MARK, equip_sound_row, unequip_item_gui, unequip_sound_row,
 };
 
-/// When the interface equips an item, the creature shall immediately equip it in the given slot of the active weapon set,
-/// the EQUIP event's int 1 = 1 and the global flags as they were. [`EquipItemMessage` 0x006BE330,
+/// When the interface equips an item, the creature shall immediately equip it in the given slot of the active weapon
+/// set, the EQUIP event's int 1 = 1 and the global flags as they were. [`EquipItemMessage` 0x006BE330,
 /// `CCCreature::Equip(item, slot, -1)` at 0x006BE3F0, the flag 0x80 set at 0x006BE3DB and put back at 0x006BE43A]
 #[test]
 fn the_interface_equips_in_the_active_set_as_the_player() {
@@ -33,8 +33,8 @@ fn the_interface_equips_in_the_active_set_as_the_player() {
     assert_eq!(b.w.inventory_flags, NO_MERGE);
 }
 
-/// If the interface equips an id that is no item, or the slot refuses the item, then the creature shall move nothing and play no
-/// click. [`EquipItemMessage` 0x006BE330, the item test at 0x006BE370 and the refusal at 0x006BE405]
+/// If the interface equips an id that is no item, or the slot refuses the item, then the creature shall move nothing
+/// and play no click. [`EquipItemMessage` 0x006BE330, the item test at 0x006BE370 and the refusal at 0x006BE405]
 #[test]
 fn the_interface_equips_nothing_for_no_item_and_plays_no_click_for_a_refusal() {
     let mut b = Bench::new();
@@ -72,8 +72,8 @@ impl Click {
     }
 }
 
-/// When the interface equips or unequips an item, the creature shall play the click row of the item's Type and SoundVariation,
-/// the unequip's never the equip's. [`EquipItemMessage` 0x006BE330, jump table 0x006BE45C, default 0xE;
+/// When the interface equips or unequips an item, the creature shall play the click row of the item's Type and
+/// SoundVariation, the unequip's never the equip's. [`EquipItemMessage` 0x006BE330, jump table 0x006BE45C, default 0xE;
 /// `UnequipItemMessage` 0x006BC050, jump table 0x006BC264, default 0x11]
 #[test]
 fn the_interface_clicks_the_row_of_the_items_type_and_variation() {
@@ -130,9 +130,9 @@ fn the_interface_clicks_the_default_row_for_a_base_item_with_no_row() {
     assert_eq!(b.with(|f| unequip_item_gui(&mut f.game, c, item)).sound_row, Some(0x11));
 }
 
-/// When the interface unequips an item, the creature shall immediately put it in its backpack and raise its UNEQUIP, the
-/// click before the unequip and no flash of the full overlay. [`UnequipItemMessage` 0x006BC050, the click at 0x006BC10A,
-/// the unequip at 0x006BC153, the jump past the flash at 0x006BC16B]
+/// When the interface unequips an item, the creature shall immediately put it in its backpack and raise its UNEQUIP,
+/// the click before the unequip and no flash of the full overlay. [`UnequipItemMessage` 0x006BC050, the click at
+/// 0x006BC10A, the unequip at 0x006BC153, the jump past the flash at 0x006BC16B]
 #[test]
 fn the_interface_unequips_into_the_backpack_and_clicks() {
     let mut b = Bench::new();
@@ -146,8 +146,9 @@ fn the_interface_unequips_into_the_backpack_and_clicks() {
     assert_eq!(b.told(), [(super::UNEQUIP, MAIN, sword)]);
 }
 
-/// If the backpack refuses the item, then the creature shall flash the inventory's full overlay for the interface's unequip,
-/// click all the same, and leave the item worn. [`UnequipItemMessage` 0x006BC050, the flash 0x006BC171 to 0x006BC1D3]
+/// If the backpack refuses the item, then the creature shall flash the inventory's full overlay for the interface's
+/// unequip, click all the same, and leave the item worn. [`UnequipItemMessage` 0x006BC050, the flash 0x006BC171 to
+/// 0x006BC1D3]
 #[test]
 fn a_refused_interface_unequip_flashes_the_full_overlay() {
     let mut b = Bench::new();
@@ -160,8 +161,8 @@ fn a_refused_interface_unequip_flashes_the_full_overlay() {
     assert_eq!(b.slot(c, MAIN), Some(sword));
 }
 
-/// If the item is made ammunition, then the creature shall finish the interface's unequip whatever the backpack holds, click,
-/// and not flash. [`CCCreature::Unequip` 0x006B7690, the done written after `DestroyMadeAmmo` at 0x006B7747]
+/// If the item is made ammunition, then the creature shall finish the interface's unequip whatever the backpack holds,
+/// click, and not flash. [`CCCreature::Unequip` 0x006B7690, the done written after `DestroyMadeAmmo` at 0x006B7747]
 #[test]
 fn an_interface_unequip_of_made_ammunition_is_done_and_does_not_flash() {
     let mut b = Bench::new();
@@ -174,8 +175,8 @@ fn an_interface_unequip_of_made_ammunition_is_done_and_does_not_flash() {
     assert!(off.done && !off.flash_full && off.sound_row.is_some());
 }
 
-/// If the id is no item, then the creature shall unequip nothing, click nothing and flash nothing for the interface's unequip.
-/// [`UnequipItemMessage` 0x006BC050 at 0x006BC09D and 0x006BC0A6, `GetItemById` 0x005D5870 finds items alone]
+/// If the id is no item, then the creature shall unequip nothing, click nothing and flash nothing for the interface's
+/// unequip. [`UnequipItemMessage` 0x006BC050 at 0x006BC09D and 0x006BC0A6, `GetItemById` 0x005D5870 finds items alone]
 #[test]
 fn the_interface_unequips_nothing_for_no_item() {
     let mut b = Bench::new();
@@ -189,9 +190,10 @@ fn the_interface_unequips_nothing_for_no_item() {
     }
 }
 
-/// When the player drops a worn item, the creature shall immediately take it out of its slot and destroy it, its removal told at
-/// once and the global flags as they were, the quickbar taking one step. [`CCCreature::HandleMessage_DropItemMessage` 0x006A72E0:
-/// the removal at 0x006A735B under the flag 0x400, the step at 0x006A737C]
+/// When the player drops a worn item, the creature shall immediately take it out of its slot and destroy it, its
+/// removal told at once and the global flags as they were, the quickbar taking one step.
+/// [`CCCreature::HandleMessage_DropItemMessage` 0x006A72E0: the removal at 0x006A735B under the flag 0x400, the step at
+/// 0x006A737C]
 #[test]
 fn a_drop_destroys_a_worn_item_telling_its_removal_at_once() {
     let mut b = Bench::new();

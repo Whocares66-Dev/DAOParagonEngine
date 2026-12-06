@@ -43,8 +43,8 @@ const WRITES: [(&str, i32, i32, i32); 7] = [
     ("the smallest amount", 5, i32::MIN, i32::MIN + 5),
 ];
 
-/// When a purse is added to or subtracted from, the inventory shall immediately set the purse to the 32-bit sum, with no
-/// clamp. [`Money::Add` 0x007C9FE0 at 0x007C9FF8; `Money::Subtract` 0x007CA020 at 0x007CA038]
+/// When a purse is added to or subtracted from, the inventory shall immediately set the purse to the 32-bit sum, with
+/// no clamp. [`Money::Add` 0x007C9FE0 at 0x007C9FF8; `Money::Subtract` 0x007CA020 at 0x007CA038]
 #[test]
 fn a_purse_holds_the_wrapping_sum_with_no_clamp() {
     for (case, before, by, after) in WRITES {
@@ -56,8 +56,9 @@ fn a_purse_holds_the_wrapping_sum_with_no_clamp() {
     }
 }
 
-/// When a purse is written by an add or a subtract, the inventory shall immediately mark the purse changed, an amount of
-/// 0 too, until the mark is read. [`Money::Add` 0x007C9FE0 at 0x007CA00C; `Money::Subtract` 0x007CA020 at 0x007CA04C]
+/// When a purse is written by an add or a subtract, the inventory shall immediately mark the purse changed, an amount
+/// of 0 too, until the mark is read. [`Money::Add` 0x007C9FE0 at 0x007CA00C; `Money::Subtract` 0x007CA020 at
+/// 0x007CA04C]
 #[test]
 fn every_write_of_the_purse_marks_it_changed_until_read() {
     let mut g = Bench::new();

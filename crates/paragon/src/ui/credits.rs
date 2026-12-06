@@ -1,30 +1,33 @@
-//! The credits (scene 62, `GUI::GUICredits`, credits.gfx) and the music of the menu and the credits (#204), as the exe has
-//! them (read in DAOrigins.exe for #204; DAOLib dev/AUDIO.md "The menu", "The credits"; dev/script_commands/game_modes.md
-//! "ShowStartMenu"):
+//! The credits (scene 62, `GUI::GUICredits`, credits.gfx) and the music of the menu and the credits (#204), as the exe
+//! has them (read in DAOrigins.exe for #204; DAOLib dev/AUDIO.md "The menu", "The credits";
+//! dev/script_commands/game_modes.md "ShowStartMenu"):
 //!
-//! - **ShowStartMenu** (362, 0x0066A5A0) sets the music object's +0x94, "end-of-game credits", to bShowCredits (the script
-//!   world's `end_credits_music`), and 0x005DD310 asks GM_PREGAME (8) with a `GameModePregameData` whose scene is 62 with
-//!   credits, else -1 (`PregameData::scene`). With credits it names the credits `dao` (0x00AEB428), or the module's own where
-//!   that names a resource (0x0064CD70 makes `<name>_<language>.cre`, 0x00B06C38): the module's name is kept with the
-//!   scene (`pregame_credits_module`) and the enter names the file (`return_to_start_menu_credits_name`).
-//! - **GameModePregame's enter** (0x0064CB50) tears the module down (here `savegame::start_over`, the Escape menu's Quit),
-//!   sets the theme `music/_menu` (0x005BB510; pregame's track is `main`) and pushes the data's scene when it is not -1
-//!   (0x00610CE0).
+//! - **ShowStartMenu** (362, 0x0066A5A0) sets the music object's +0x94, "end-of-game credits", to bShowCredits (the
+//!   script world's `end_credits_music`), and 0x005DD310 asks GM_PREGAME (8) with a `GameModePregameData` whose scene
+//!   is 62 with credits, else -1 (`PregameData::scene`). With credits it names the credits `dao` (0x00AEB428), or the
+//!   module's own where that names a resource (0x0064CD70 makes `<name>_<language>.cre`, 0x00B06C38): the module's name
+//!   is kept with the scene (`pregame_credits_module`) and the enter names the file
+//!   (`return_to_start_menu_credits_name`).
+//! - **GameModePregame's enter** (0x0064CB50) tears the module down (here `savegame::start_over`, the Escape menu's
+//!   Quit), sets the theme `music/_menu` (0x005BB510; pregame's track is `main`) and pushes the data's scene when it is
+//!   not -1 (0x00610CE0).
 //! - **The credits' show** (`GUICredits` slot 6, 0x0071FBC0) reads `<name>_<language>.cre` (a UTF-16 text with its byte
-//!   order mark, 0xFEFF tested), counts its CR LF pairs (0x0071F8B0: `GUICredits.CreditsNewlines`, which the movie scales
-//!   its scroll by) and keeps the text (`GUICredits.CreditsText`); then the music's credits start (0x005BBA20): with +0x94
-//!   the theme `music/_EndOfGameCredits`, else the track `chargen` when +0x95 is set, else `credits_df`, in the theme
-//!   playing.
-//! - **Their hide** (slot 7, 0x0071F620; the movie sends `GameModeController.HideGUIScreen Credits` on a click, a key or
-//!   the text's end) runs the music's credits end (0x005BBB00): with +0x94 the theme `music/_menu` again and +0x94
+//!   order mark, 0xFEFF tested), counts its CR LF pairs (0x0071F8B0: `GUICredits.CreditsNewlines`, which the movie
+//!   scales its scroll by) and keeps the text (`GUICredits.CreditsText`); then the music's credits start (0x005BBA20):
+//!   with +0x94 the theme `music/_EndOfGameCredits`, else the track `chargen` when +0x95 is set, else `credits_df`, in
+//!   the theme playing.
+//! - **Their hide** (slot 7, 0x0071F620; the movie sends `GameModeController.HideGUIScreen Credits` on a click, a key
+//!   or the text's end) runs the music's credits end (0x005BBB00): with +0x94 the theme `music/_menu` again and +0x94
 //!   cleared, else the track `main`.
 //! - **The start menu's Credits** (StartMenu.as `ShowCredits(n)`, `GameModePregame.ShowCredits <n>`,
 //!   `HandleMessage_ShowCreditsMessage` 0x0064D050): the entry's name, +0x95 = (n != 0), the scene pushed. The entries'
-//!   list (`RefreshCreditEntries` 0x0064D7A0: `dao`, then each add-in of AddIns.xml with a credits resource) is the tree's
-//!   `credit_entries`, made when the movie's Credits button sends `GameModePregame.RefreshCreditEntries` (StartMenu.as,
-//!   `ExternalCommands.SendMessage`); the movie then counts `GameModePregame.CreditEntryNames` (the entries' titles, shown
-//!   by its module list when there are more than one: StartMenu.ms_CreditsList is set, the list's rows are `GameModePregame.CreditEntryNames.<i>` read by `GetString`, and a row's action calls `ShowCredits(i)`) and calls `ShowCredits(0)` if there is one. An `n` outside the list
-//!   does nothing. The scene holds the entry's file name.
+//!   list (`RefreshCreditEntries` 0x0064D7A0: `dao`, then each add-in of AddIns.xml with a credits resource) is the
+//!   tree's `credit_entries`, made when the movie's Credits button sends `GameModePregame.RefreshCreditEntries`
+//!   (StartMenu.as, `ExternalCommands.SendMessage`); the movie then counts `GameModePregame.CreditEntryNames` (the
+//!   entries' titles, shown by its module list when there are more than one: StartMenu.ms_CreditsList is set, the
+//!   list's rows are `GameModePregame.CreditEntryNames.<i>` read by `GetString`, and a row's action calls
+//!   `ShowCredits(i)`) and calls `ShowCredits(0)` if there is one. An `n` outside the list does nothing. The scene
+//!   holds the entry's file name.
 //!
 //! The music object's two bytes outlive the module (the sound manager's): here they are the tree's `end_credits` and
 //! `credits_chargen`, taken from the script world before the start over makes it again.
@@ -40,9 +43,9 @@ use paragon_core::gui::full_screen::Screen;
 /// The base game's credits entry title, the talk-table string `LocString(0x63788)` (0x0064D806).
 const CREDITS_TITLE_STRING: u32 = 0x63788;
 
-/// The credits' text and its CR LF pairs: the credits file the scene holds (`<name>_<language>.cre`, an entry's file name,
-/// [`paragon_core::gui::mode_effects::credits_file_name`]), UTF-16 after its byte order mark (0x0071FBC0, which finds the
-/// +0xF8 name as a resource).
+/// The credits' text and its CR LF pairs: the credits file the scene holds (`<name>_<language>.cre`, an entry's file
+/// name, [`paragon_core::gui::mode_effects::credits_file_name`]), UTF-16 after its byte order mark (0x0071FBC0, which
+/// finds the +0xF8 name as a resource).
 fn read_credits(install: &daolib_sys::Index, file_name: &str) -> Option<(String, usize)> {
     let bytes = install.read(file_name).ok()?;
     let rest = bytes.strip_prefix(&[0xFF, 0xFE])?;
@@ -52,9 +55,9 @@ fn read_credits(install: &daolib_sys::Index, file_name: &str) -> Option<(String,
     Some((text, newlines))
 }
 
-/// The credits' entries over the install: the add-ins AddIns.xml lists, and the resource manager's `HasResource` (the index's
-/// copies). The base entry's title is the talk-table string 0x63788; an add-in's is its title in the game's language
-/// (`AddInRecord::GetLocalizedText` 0x005EDEE0 with the options' Locale, [`daolib_sys::Index::addins`]).
+/// The credits' entries over the install: the add-ins AddIns.xml lists, and the resource manager's `HasResource` (the
+/// index's copies). The base entry's title is the talk-table string 0x63788; an add-in's is its title in the game's
+/// language (`AddInRecord::GetLocalizedText` 0x005EDEE0 with the options' Locale, [`daolib_sys::Index::addins`]).
 fn refresh_credit_entries(
     install: &daolib_sys::Index,
     talks: &Talks,
@@ -69,7 +72,8 @@ fn refresh_credit_entries(
 
 /// ShowStartMenu's switch to GM_PREGAME, taken by the host: the music object's flag kept, the scene the pregame data
 /// holds kept for the enter, and the game let go to the start menu (the module's teardown, `gui_saves::run_jobs`). In
-/// the start menu, the pregame's enter: the theme `music/_menu` once the start-up movies are over, and the scene pushed.
+/// the start menu, the pregame's enter: the theme `music/_menu` once the start-up movies are over, and the scene
+/// pushed.
 pub(crate) fn pregame(
     tree: Res<SharedTree>,
     interface: Res<paragon_core::gui::Interface>,
@@ -93,8 +97,9 @@ pub(crate) fn pregame(
     }
     let menu = t.front_end == 0 && !t.movie_playing;
     if menu && !*in_menu {
-        // `GameModePregame::Enter` (0x0064CB50): the data's scene pushed, and the theme set (SetTheme, CALL 0x005BB510 at
-        // 0x0064CC91); the credits named as `ReturnToStartMenu` (0x005DD310) does, over the resource manager's `HasResource`.
+        // `GameModePregame::Enter` (0x0064CB50): the data's scene pushed, and the theme set (SetTheme, CALL 0x005BB510
+        // at 0x0064CC91); the credits named as `ReturnToStartMenu` (0x005DD310) does, over the resource manager's
+        // `HasResource`.
         let theme = t.game_mode_pregame_enter(&daolib_sys::language(), |file| install.0.has(file));
         music.write(MusicCommand::Theme(theme.into()));
     }
@@ -109,9 +114,10 @@ pub(crate) const CHARGEN_CREDITS_TRACK: &str = "chargen";
 pub(crate) const DEFAULT_CREDITS_TRACK: &str = "credits_df";
 
 /// `MusicController::StartCreditsMusic` (0x005BBA20): with the end-of-game flag (+0x94) the theme
-/// [`END_OF_GAME_CREDITS_THEME`] (`SetTheme`, flag false); else, in the theme playing, the track [`CHARGEN_CREDITS_TRACK`]
-/// with +0x95 set or [`DEFAULT_CREDITS_TRACK`] without, at once and not handing back to `main` (`SetTrack(name, 0, 0)`).
-/// The exe skips the track when no theme is set (+0x58 null, 0x005BBA7D); the music system refuses a track then.
+/// [`END_OF_GAME_CREDITS_THEME`] (`SetTheme`, flag false); else, in the theme playing, the track
+/// [`CHARGEN_CREDITS_TRACK`] with +0x95 set or [`DEFAULT_CREDITS_TRACK`] without, at once and not handing back to
+/// `main` (`SetTrack(name, 0, 0)`). The exe skips the track when no theme is set (+0x58 null, 0x005BBA7D); the music
+/// system refuses a track then.
 pub(crate) fn start_credits_music(end_credits: bool, chargen: bool) -> MusicCommand {
     let track = |name: &str| MusicCommand::Track {
         name: name.into(),
@@ -127,8 +133,8 @@ pub(crate) fn start_credits_music(end_credits: bool, chargen: bool) -> MusicComm
     }
 }
 
-/// The credits' show and hide (GUICredits slots 6 and 7): the text read as the scene comes, and the music's credits start
-/// and end.
+/// The credits' show and hide (GUICredits slots 6 and 7): the text read as the scene comes, and the music's credits
+/// start and end.
 pub(crate) fn show(
     tree: Res<SharedTree>,
     install: Res<Install>,
@@ -152,16 +158,17 @@ pub(crate) fn show(
     }
 }
 
-/// The theme the credits' end puts back after the end-of-game credits (the wide string at 0x00AFED94, pushed at 0x005BBB2F).
+/// The theme the credits' end puts back after the end-of-game credits (the wide string at 0x00AFED94, pushed at
+/// 0x005BBB2F).
 pub(crate) const END_CREDITS_THEME: &str = "music/_menu";
 
 /// The track the credits' end asks for otherwise (the wide string at 0x00AFEBD8, pushed at 0x005BBB82).
 pub(crate) const END_CREDITS_TRACK: &str = "main";
 
 /// `MusicController::EndCreditsMusic` (0x005BBB00), run by the credits' hide (`GUICredits::Close` 0x0071F620): with the
-/// end-of-game credits flag (+0x94, the tree's `end_credits`) the theme `music/_menu` (SetTheme 0x005BB510, false) and the
-/// flag cleared (0x005BBB64); else the track `main` in the theme playing (SetTrack 0x005B6D40 with 0, 0: no hand-back, at
-/// once), which the music refuses when no theme is set (+0x58 null, 0x005BBB80; `music::play_track`).
+/// end-of-game credits flag (+0x94, the tree's `end_credits`) the theme `music/_menu` (SetTheme 0x005BB510, false) and
+/// the flag cleared (0x005BBB64); else the track `main` in the theme playing (SetTrack 0x005B6D40 with 0, 0: no
+/// hand-back, at once), which the music refuses when no theme is set (+0x58 null, 0x005BBB80; `music::play_track`).
 pub(crate) fn end_credits_music(t: &mut paragon_core::gui::tree::Tree) -> MusicCommand {
     if std::mem::take(&mut t.end_credits) {
         MusicCommand::Theme(END_CREDITS_THEME.into())
@@ -174,8 +181,8 @@ pub(crate) fn end_credits_music(t: &mut paragon_core::gui::tree::Tree) -> MusicC
     }
 }
 
-/// The start menu's Credits: `GameModePregame.RefreshCreditEntries` makes the list (0x0064D7A0, built by the text factory
-/// 0x00788FA0), `GameModePregame.ShowCredits <n>` shows entry n (0x0064D050). True where it was one.
+/// The start menu's Credits: `GameModePregame.RefreshCreditEntries` makes the list (0x0064D7A0, built by the text
+/// factory 0x00788FA0), `GameModePregame.ShowCredits <n>` shows entry n (0x0064D050). True where it was one.
 pub(crate) fn message(message: &str, tree: &SharedTree, install: &daolib_sys::Index, talks: &Talks) -> bool {
     credit_message(message, tree, || refresh_credit_entries(install, talks))
 }
@@ -218,9 +225,10 @@ mod tests {
         ]
     }
 
-    /// The start menu's Credits button (StartMenu.as): it sends RefreshCreditEntries, counts `CreditEntryNames` (more than
-    /// one: the module list is played, each row's text `CreditEntryNames.<i>`), and a pick of row i calls ShowCredits(i),
-    /// which names entry i's file for the scene and sets the chargen music flag for any row but the first.
+    /// The start menu's Credits button (StartMenu.as): it sends RefreshCreditEntries, counts `CreditEntryNames` (more
+    /// than one: the module list is played, each row's text `CreditEntryNames.<i>`), and a pick of row i calls
+    /// ShowCredits(i), which names entry i's file for the scene and sets the chargen music flag for any row but the
+    /// first.
     #[test]
     fn the_credits_list_is_filled_by_the_refresh_and_a_pick_shows_that_entry() {
         let tree = SharedTree::default();

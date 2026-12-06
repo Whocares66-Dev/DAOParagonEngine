@@ -126,7 +126,8 @@ fn a_shut_door_bars_the_walk_at_its_legs_call() {
 }
 
 /// When the far-goal byte is set, the path request shall answer 1 with its legs while the walker still stands at the
-/// start, where without it the passes hold the 1 back for the walker. [MovementPath::Step 0x00A62640; P+0x8C 0x007C4B80]
+/// start, where without it the passes hold the 1 back for the walker. [MovementPath::Step 0x00A62640; P+0x8C
+/// 0x007C4B80]
 #[test]
 fn a_far_goal_ends_the_search_with_its_legs() {
     let g = walled(Some((8, 20)));
@@ -175,8 +176,8 @@ fn open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were() {
             other => panic!("{other:?}"),
         }
     }
-    // The walk's target (the command's first object, a creature) on the line: lifted, the straight walk passes; the same
-    // creature as no target refuses it; its stamp back after either.
+    // The walk's target (the command's first object, a creature) on the line: lifted, the straight walk passes; the
+    // same creature as no target refuses it; its stamp back after either.
     let mut g = WalkGrid::test_grid(vec![0u8; 400], 20);
     let (a, b) = (g.centre(10, 2).xy(), g.centre(10, 17).xy());
     let (mut w, area) = crate::test_support::world();
@@ -401,8 +402,8 @@ fn the_path_blocker_is_the_first_covering_placeable_within_5_m() {
 }
 
 /// When a search is set up, the path request shall store its start and goal, and every later call of that search shall
-/// walk from the stored start to the stored goal, whatever ends the call gives. [SetStart 0x00A62990, SetGoal 0x00A629C0,
-/// from RequestPath 0x0073EDB1, 0x0073EDC3; 0x0073ED4A, 0x0073ED5C]
+/// walk from the stored start to the stored goal, whatever ends the call gives. [SetStart 0x00A62990, SetGoal
+/// 0x00A629C0, from RequestPath 0x0073EDB1, 0x0073EDC3; 0x0073ED4A, 0x0073ED5C]
 #[test]
 fn a_search_walks_from_its_stored_start_to_its_stored_goal() {
     let mut g = row_of_blocks();
@@ -525,9 +526,9 @@ fn none_found(_: Vec3, _: Option<Vec2>) -> Option<Vec3> {
     None
 }
 
-/// When a plain approach's goal is chosen, the move update shall stand it off the place toward the creature by the least
-/// distance at the place's height, along +x for a creature on the place. [PlainApproachGoal 0x007A31C0: 0x007A31F9,
-/// 0x007A31FE; Normalized 0x00451A30]
+/// When a plain approach's goal is chosen, the move update shall stand it off the place toward the creature by the
+/// least distance at the place's height, along +x for a creature on the place. [PlainApproachGoal 0x007A31C0:
+/// 0x007A31F9, 0x007A31FE; Normalized 0x00451A30]
 #[test]
 fn a_plain_goal_stands_off_the_place_toward_the_creature() {
     struct Case {

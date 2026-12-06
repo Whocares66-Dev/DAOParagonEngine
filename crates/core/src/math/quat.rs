@@ -1,5 +1,5 @@
-//! [`Quat`]: the exe's `Quaternion` (x, y, z, w), with the Euler order the exe measures a look in (yaw about z, then pitch
-//! about x, 0x004EE200).
+//! [`Quat`]: the exe's `Quaternion` (x, y, z, w), with the Euler order the exe measures a look in (yaw about z, then
+//! pitch about x, 0x004EE200).
 
 use std::ops::Mul;
 
@@ -30,7 +30,8 @@ pub const QUAT_NORMALIZE_MIN_SQUARED: f32 = 1e-6;
 /// The half `Quaternion::FromAxisAngle` (0x004CBC40) takes of its angle.
 const HALF_ANGLE: f64 = 0.5;
 
-/// `Math::FastSin`'s (0x004CB3E0) coefficient of x^11: the double at 0x00AF0C30, a float's value widened as all five are.
+/// `Math::FastSin`'s (0x004CB3E0) coefficient of x^11: the double at 0x00AF0C30, a float's value widened as all five
+/// are.
 const SIN_X11: f64 = -2.390_000_020_113_802_7e-8;
 /// `Math::FastSin`'s coefficient of x^9: the double at 0x00AF0C28, added (`FADD` at 0x004CB400).
 const SIN_X9: f64 = 2.752_600_039_457_320_2e-6;
@@ -62,9 +63,9 @@ const ATAN_Z3: f64 = 3.333_314_657_211_303_7e-1;
 /// (bytes `D0 0F C9 3F`), a little under a quarter turn.
 const FAST_ATAN_QUARTER_TURN: f32 = 1.570_795;
 
-/// `Math::FastSin` (0x004CB3E0): x (1 + x²(-c3 + x²(c5 + x²(-c7 + x²(c9 + x² c11))))), the polynomial's every product and
-/// sum stored as a float (the `FSTP float` after each, 0x004CB3F8 to 0x004CB46C). For the angles of a slerp, a quarter
-/// turn at most.
+/// `Math::FastSin` (0x004CB3E0): x (1 + x²(-c3 + x²(c5 + x²(-c7 + x²(c9 + x² c11))))), the polynomial's every product
+/// and sum stored as a float (the `FSTP float` after each, 0x004CB3F8 to 0x004CB46C). For the angles of a slerp, a
+/// quarter turn at most.
 fn fast_sin(x: f32) -> f32 {
     let wide = f64::from;
     let x2 = x * x;
@@ -132,21 +133,23 @@ impl Quat {
         [self.x, self.y, self.z, self.w]
     }
 
-    /// `Quaternion::FromAxisAngle` (0x004CBC40): w the cosine and (x, y, z) the axis times the sine of half the angle (in
-    /// radians), the two taken on the x87 and each rounded to a float before the axis is scaled. The axis is taken as
-    /// given, not normalised.
+    /// `Quaternion::FromAxisAngle` (0x004CBC40): w the cosine and (x, y, z) the axis times the sine of half the angle
+    /// (in radians), the two taken on the x87 and each rounded to a float before the axis is scaled. The axis is taken
+    /// as given, not normalised.
     pub fn from_axis_angle(axis: Vec3, angle: f32) -> Self {
         let (s, c) = (f64::from(angle) * HALF_ANGLE).sin_cos();
         let (s, c) = (s as f32, c as f32);
         Self::from_xyzw(s * axis.x, axis.y * s, s * axis.z, c)
     }
 
-    /// [`Self::from_axis_angle`] about `Vector3::UnitX` (0x00451960), as `FromYawPitchRoll` makes its pitch (0x004EE200).
+    /// [`Self::from_axis_angle`] about `Vector3::UnitX` (0x00451960), as `FromYawPitchRoll` makes its pitch
+    /// (0x004EE200).
     pub fn from_rotation_x(angle: f32) -> Self {
         Self::from_axis_angle(Vec3::X, angle)
     }
 
-    /// [`Self::from_axis_angle`] about `Vector3::UnitY` (0x004EDE20), as `FromYawPitchRoll` makes its roll (0x004EE200).
+    /// [`Self::from_axis_angle`] about `Vector3::UnitY` (0x004EDE20), as `FromYawPitchRoll` makes its roll
+    /// (0x004EE200).
     pub fn from_rotation_y(angle: f32) -> Self {
         Self::from_axis_angle(Vec3::Y, angle)
     }
@@ -156,25 +159,28 @@ impl Quat {
         Self::from_axis_angle(Vec3::Z, angle)
     }
 
-    /// `Quaternion::FromYawPitchRoll` (0x004EE200) of angles in **degrees**: each turned to radians by the double at 0x00AF14C0
-    /// ([`degrees_to_radians`]), then `FromAxisAngle` (0x004CBC40) about unit z (the yaw), x (the pitch) and y (the roll), multiplied
-    /// yaw * pitch first and that by the roll (`Quaternion::Multiply` 0x004CB640, the calls at 0x004EE2EB and 0x004EE2F9).
+    /// `Quaternion::FromYawPitchRoll` (0x004EE200) of angles in **degrees**: each turned to radians by the double at
+    /// 0x00AF14C0 ([`degrees_to_radians`]), then `FromAxisAngle` (0x004CBC40) about unit z (the yaw), x (the pitch) and
+    /// y (the roll), multiplied yaw * pitch first and that by the roll (`Quaternion::Multiply` 0x004CB640, the calls at
+    /// 0x004EE2EB and 0x004EE2F9).
     pub fn from_yaw_pitch_roll(yaw: f32, pitch: f32, roll: f32) -> Self {
         Self::from_rotation_z(degrees_to_radians(yaw))
             * Self::from_rotation_x(degrees_to_radians(pitch))
             * Self::from_rotation_y(degrees_to_radians(roll))
     }
 
-    /// `Quaternion::FromYawPitchRoll` (0x0052E6D0), the radians twin of [`Self::from_yaw_pitch_roll`]: the angles taken as they
-    /// are, `FromAxisAngle` (0x004CBC40) about its unit x, y and z statics (0x00C31840, 0x00C31830, 0x00C31820) for `x`, `y` and
-    /// `z` in turn, multiplied x * y first and that by z (`Quaternion::Multiply` 0x004CB640, the calls at 0x0052E794 and
-    /// 0x0052E7BA). A tree's turn is this of (0, 0, its yaw) (`SpeedTreeInstance::UpdateRenderTransform` 0x005317A0).
+    /// `Quaternion::FromYawPitchRoll` (0x0052E6D0), the radians twin of [`Self::from_yaw_pitch_roll`]: the angles taken
+    /// as they are, `FromAxisAngle` (0x004CBC40) about its unit x, y and z statics (0x00C31840, 0x00C31830, 0x00C31820)
+    /// for `x`, `y` and `z` in turn, multiplied x * y first and that by z (`Quaternion::Multiply` 0x004CB640, the calls
+    /// at 0x0052E794 and 0x0052E7BA). A tree's turn is this of (0, 0, its yaw)
+    /// (`SpeedTreeInstance::UpdateRenderTransform` 0x005317A0).
     pub fn from_yaw_pitch_roll_radians(x: f32, y: f32, z: f32) -> Self {
         Self::from_rotation_x(x) * Self::from_rotation_y(y) * Self::from_rotation_z(z)
     }
 
-    /// The same turn from a yaw and a pitch in radians (the look-at's own measure): in the exe's degrees, `Quaternion::Yaw` and
-    /// `Pitch` are degrees ([`DEGREES_PER_RADIAN`]), so the turn is `FromYawPitchRoll` of them with no roll.
+    /// The same turn from a yaw and a pitch in radians (the look-at's own measure): in the exe's degrees,
+    /// `Quaternion::Yaw` and `Pitch` are degrees ([`DEGREES_PER_RADIAN`]), so the turn is `FromYawPitchRoll` of them
+    /// with no roll.
     pub fn from_yaw_pitch(yaw: f32, pitch: f32) -> Self {
         let degrees = |radians: f32| (f64::from(radians) * DEGREES_PER_RADIAN) as f32;
         Self::from_yaw_pitch_roll(degrees(yaw), degrees(pitch), 0.0)
@@ -191,10 +197,10 @@ impl Quat {
         )
     }
 
-    /// `Quaternion::GetYAxis` (0x004CBD30): +Y turned by the quaternion (x, y, z, w), not normalized first:
-    /// (2(xy - wz), 1 - 2(x² + z²), 2(zy + xw)). The loaders give an object this as its orientation vector
-    /// (`CCObject::ReadFields` 0x0069AC75, `LoadFromStruct` 0x00698F84, `LoadPlacementFromStruct` 0x00697BD2): tilted where the
-    /// quaternion has a pitch or a roll.
+    /// `Quaternion::GetYAxis` (0x004CBD30): +Y turned by the quaternion (x, y, z, w), not normalized first: (2(xy -
+    /// wz), 1 - 2(x² + z²), 2(zy + xw)). The loaders give an object this as its orientation vector
+    /// (`CCObject::ReadFields` 0x0069AC75, `LoadFromStruct` 0x00698F84, `LoadPlacementFromStruct` 0x00697BD2): tilted
+    /// where the quaternion has a pitch or a roll.
     pub fn y_axis(self) -> Vec3 {
         let Self { x, y, z, w } = self;
         Vec3::new(
@@ -216,8 +222,8 @@ impl Quat {
     }
 
     /// `Quaternion::Yaw` (0x004EE310), degrees: atan2(-2(xy - wz), 1 - 2(x² + z²)) (the double -2.0 at 0x00AF2660), the
-    /// bearing of the turned +Y. Unlike `GetYAxis` (0x004CBD30) the exe keeps the products, the difference and the sum on
-    /// the x87 stack and rounds each argument to a float only once (0x004EE32C, 0x004EE346); the atan2 (`_CIatan2`
+    /// bearing of the turned +Y. Unlike `GetYAxis` (0x004CBD30) the exe keeps the products, the difference and the sum
+    /// on the x87 stack and rounds each argument to a float only once (0x004EE32C, 0x004EE346); the atan2 (`_CIatan2`
     /// 0x008E893A) is rounded to a float (0x004EE353), then multiplied by the double at 0x00AF0E50
     /// ([`DEGREES_PER_RADIAN`]) and rounded again (0x004EE361).
     pub fn yaw(self) -> f32 {
@@ -235,9 +241,10 @@ impl Quat {
         self.y_axis().elevation()
     }
 
-    /// `Quaternion::Roll` (0x004EE420), degrees: the yaw taken off (`FromAxisAngle` 0x004CBC40 about +z by -yaw, multiplied
-    /// on the left, `Multiply` 0x004CB640 at 0x004EE48B), then the pitch about +x the same way (0x004EE501), and the roll
-    /// read from what is left's +X (`GetXAxis` 0x004CBCE0): atan2(-X.z, X.x) times the double at 0x00AF0E50.
+    /// `Quaternion::Roll` (0x004EE420), degrees: the yaw taken off (`FromAxisAngle` 0x004CBC40 about +z by -yaw,
+    /// multiplied on the left, `Multiply` 0x004CB640 at 0x004EE48B), then the pitch about +x the same way (0x004EE501),
+    /// and the roll read from what is left's +X (`GetXAxis` 0x004CBCE0): atan2(-X.z, X.x) times the double at
+    /// 0x00AF0E50.
     pub fn roll(self) -> f32 {
         let unyawed = Self::from_axis_angle(Vec3::Z, degrees_to_radians(-self.yaw())) * self;
         let level = Self::from_axis_angle(Vec3::X, degrees_to_radians(-unyawed.pitch())) * unyawed;
@@ -246,20 +253,21 @@ impl Quat {
         (f64::from(radians) * DEGREES_PER_RADIAN) as f32
     }
 
-    /// `Quaternion::FromTo` (0x004EDF80): the turn taking `from` onto `to`, each made unit by [`Vec3::normalized_or_x_axis`]
-    /// first (0x004EE000, 0x004EE015). The dot of the two is summed on the x87 stack and stored as a float (0x004EE061);
-    /// within [`TOLERANCE`] of -1 either way (added and taken off at 0x004EE06F and 0x004EE088, compared at
-    /// 0x004EE071 and 0x004EE08A; a NaN is not) the two are opposite
-    /// and the turn is a half turn about +z where `from` as it was passed is exactly (0, 1, 0) (`Vector3::Equals`
-    /// 0x004D4EB0 against `UnitY`, 0x004EE0CF), about +y for any other. Else, with f = 2(dot + 1) stored as a float, it is
-    /// (from x to) / sqrt(f) and w = sqrt(f) / 2 (0x004EE105-0x004EE1F6). The exe takes 1 / sqrt(f) by `RSQRTSS` with a Newton
-    /// step and its reciprocal by `RCPSS` with another, the processor's estimates; the exact values are used here.
+    /// `Quaternion::FromTo` (0x004EDF80): the turn taking `from` onto `to`, each made unit by
+    /// [`Vec3::normalized_or_x_axis`] first (0x004EE000, 0x004EE015). The dot of the two is summed on the x87 stack and
+    /// stored as a float (0x004EE061); within [`TOLERANCE`] of -1 either way (added and taken off at 0x004EE06F and
+    /// 0x004EE088, compared at 0x004EE071 and 0x004EE08A; a NaN is not) the two are opposite and the turn is a half
+    /// turn about +z where `from` as it was passed is exactly (0, 1, 0) (`Vector3::Equals` 0x004D4EB0 against `UnitY`,
+    /// 0x004EE0CF), about +y for any other. Else, with f = 2(dot + 1) stored as a float, it is (from x to) / sqrt(f)
+    /// and w = sqrt(f) / 2 (0x004EE105-0x004EE1F6). The exe takes 1 / sqrt(f) by `RSQRTSS` with a Newton step and its
+    /// reciprocal by `RCPSS` with another, the processor's estimates; the exact values are used here.
     pub fn from_to(from: Vec3, to: Vec3) -> Self {
         let (f, t) = (from.normalized_or_x_axis(), to.normalized_or_x_axis());
         let wide = |a: Vec3| a.to_array().map(f64::from);
         let ([fx, fy, fz], [tx, ty, tz]) = (wide(f), wide(t));
         let d = f64::from(((ty * fy + tx * fx) + tz * fz) as f32);
-        // Not below -1 after adding the tolerance (a NaN is unordered, so not below), and at or below it after taking it off.
+        // Not below -1 after adding the tolerance (a NaN is unordered, so not below), and at or below it after taking
+        // it off.
         let opposite = (d + TOLERANCE).partial_cmp(&FROM_TO_OPPOSITE_DOT) != Some(std::cmp::Ordering::Less)
             && d - TOLERANCE <= FROM_TO_OPPOSITE_DOT;
         if opposite {
@@ -285,10 +293,11 @@ impl Quat {
         self.x * o.x + self.y * o.y + self.z * o.z + self.w * o.w
     }
 
-    /// The unit quaternion, `Quaternion::Normalize` (0x0068CB00): a squared length under 1e-6 (the float at 0x00B0E06C) is the identity
-    /// (0x0068CB63), a case a look-at meets with a zero or tiny aim; a NaN is scaled, as the jump at 0x0068CB5F falls. The exe scales
-    /// by `RSQRTSS` refined with one Newton step (0x0068CB7C to 0x0068CBA0), the processor's estimate and so a few ulps from the exact
-    /// reciprocal; the exact `1 / sqrt` is used, since no state or picture shows those digits.
+    /// The unit quaternion, `Quaternion::Normalize` (0x0068CB00): a squared length under 1e-6 (the float at 0x00B0E06C)
+    /// is the identity (0x0068CB63), a case a look-at meets with a zero or tiny aim; a NaN is scaled, as the jump at
+    /// 0x0068CB5F falls. The exe scales by `RSQRTSS` refined with one Newton step (0x0068CB7C to 0x0068CBA0), the
+    /// processor's estimate and so a few ulps from the exact reciprocal; the exact `1 / sqrt` is used, since no state
+    /// or picture shows those digits.
     pub fn normalize(self) -> Self {
         let squared = self.dot(self);
         if squared < QUAT_NORMALIZE_MIN_SQUARED {
@@ -303,13 +312,13 @@ impl Quat {
         Self::from_xyzw(-self.x, -self.y, -self.z, self.w)
     }
 
-    /// `Quaternion::RotateVector` (0x004CB6D0): `v` turned by the rotation, through the rotation's matrix written out, each
-    /// off-diagonal term a doubled sum or difference of two products and each diagonal one 1 less a doubled sum of two
-    /// squares. The quaternion is taken as given, not normalised: one that is not unit scales as well as turns. The nine
-    /// products of two components are each stored as a float (0x004CB6DB to 0x004CB729); the sums, doublings and products
-    /// with `v` after stay in the x87's width, the doubling by the double at 0x00AE7108 before the product with `v`. Each
-    /// row is summed in the exe's order (x: the `v.x`, `v.y`, `v.z` terms; y: `v.y`, `v.x`, `v.z`; z: `v.x`, `v.y`,
-    /// `v.z`) and each component is rounded to a float once (0x004CB76E, 0x004CB7A4, 0x004CB7E2).
+    /// `Quaternion::RotateVector` (0x004CB6D0): `v` turned by the rotation, through the rotation's matrix written out,
+    /// each off-diagonal term a doubled sum or difference of two products and each diagonal one 1 less a doubled sum of
+    /// two squares. The quaternion is taken as given, not normalised: one that is not unit scales as well as turns. The
+    /// nine products of two components are each stored as a float (0x004CB6DB to 0x004CB729); the sums, doublings and
+    /// products with `v` after stay in the x87's width, the doubling by the double at 0x00AE7108 before the product
+    /// with `v`. Each row is summed in the exe's order (x: the `v.x`, `v.y`, `v.z` terms; y: `v.y`, `v.x`, `v.z`; z:
+    /// `v.x`, `v.y`, `v.z`) and each component is rounded to a float once (0x004CB76E, 0x004CB7A4, 0x004CB7E2).
     pub fn rotate(self, v: Vec3) -> Vec3 {
         let Self { x, y, z, w } = self;
         let wide = |a: f32, b: f32| f64::from(a * b);
@@ -362,13 +371,13 @@ impl Quat {
 
 /// `Quaternion::Multiply` (0x004CB640): the turn `r` first, then `self`, the Hamilton product, neither operand nor the
 /// result normalised. Each component's four products are summed in the disassembly's order (the decompile reorders
-/// them): x as ((x r.w + r.x w) + y r.z) - z r.y, y as ((r.y w - r.z x) + y r.w) + z r.x, z as ((r.z w + r.y x) - y r.x)
-/// + z r.w, w as ((w r.w - x r.x) - r.y y) - z r.z (stores at 0x004CB668, 0x004CB686, 0x004CB6A5, 0x004CB6C4).
+/// them): x as ((x r.w + r.x w) + y r.z) - z r.y, y as ((r.y w - r.z x) + y r.w) + z r.x, z as ((r.z w + r.y x) - y
+/// r.x) + z r.w, w as ((w r.w - x r.x) - r.y y) - z r.z (stores at 0x004CB668, 0x004CB686, 0x004CB6A5, 0x004CB6C4).
 ///
 /// Every product and sum is a float's: the sums are on the x87 stack, and the game's thread runs the x87 at single
-/// precision, the device being created without D3DCREATE_FPU_PRESERVE (`D3DDriver::ChooseBehaviorFlags` 0x00865610 gives
-/// 0x40 or 0x20 with or without 0x10, 0x00865A36 adds 4, none is 2; see `display_gamma`), so each `FMUL`, `FADDP` and
-/// `FSUBP` rounds to 24 bits and the store rounds nothing more.
+/// precision, the device being created without D3DCREATE_FPU_PRESERVE (`D3DDriver::ChooseBehaviorFlags` 0x00865610
+/// gives 0x40 or 0x20 with or without 0x10, 0x00865A36 adds 4, none is 2; see `display_gamma`), so each `FMUL`, `FADDP`
+/// and `FSUBP` rounds to 24 bits and the store rounds nothing more.
 ///
 /// Left: the exe stores x (0x004CB668) before it reads the operands for y, z and w, so an output sharing memory with
 /// an operand would change them. No caller passes one (each output is the caller's own stack slot, or its out pointer
@@ -393,8 +402,8 @@ mod tests {
     use super::super::angle::RADIANS_PER_DEGREE;
     use super::*;
 
-    /// `Quaternion::Normalize` 0x0068CB00: a squared length under 1e-6 is the identity (0x0068CB63), a zero one included; a longer one
-    /// is scaled to unit length.
+    /// `Quaternion::Normalize` 0x0068CB00: a squared length under 1e-6 is the identity (0x0068CB63), a zero one
+    /// included; a longer one is scaled to unit length.
     #[test]
     fn a_tiny_quaternion_normalizes_to_the_identity_and_a_long_one_to_unit_length() {
         assert_eq!(Quat::from_xyzw(0.0, 0.0, 0.0, 0.0).normalize(), Quat::IDENTITY);
@@ -406,8 +415,8 @@ mod tests {
         assert!(nan.x.is_nan(), "a NaN is scaled, not replaced (0x0068CB5F)");
     }
 
-    /// `Quaternion::FromYawPitchRoll` 0x004EE200: each angle in degrees times the double at 0x00AF14C0, rounded to a float
-    /// (0x004EE21C, 0x004EE226, 0x004EE22E), then halved for its axis-angle turn.
+    /// `Quaternion::FromYawPitchRoll` 0x004EE200: each angle in degrees times the double at 0x00AF14C0, rounded to a
+    /// float (0x004EE21C, 0x004EE226, 0x004EE22E), then halved for its axis-angle turn.
     #[test]
     fn yaw_pitch_roll_turns_degrees_by_the_exes_factor_rounded_to_a_float() {
         let radians = (f64::from(90.0f32) * RADIANS_PER_DEGREE) as f32;
@@ -476,8 +485,8 @@ mod tests {
         assert!((Quat::from_yaw_pitch_roll(0.0, 0.0, 30.0).rotate(Vec3::Y) - Vec3::Y).length() < 1e-6);
     }
 
-    /// 0x004EE200: the roll acts first, then the pitch, then the yaw: yaw 90 and pitch 90 take +Y up to +Z, which the yaw
-    /// leaves; yaw first would give -X.
+    /// 0x004EE200: the roll acts first, then the pitch, then the yaw: yaw 90 and pitch 90 take +Y up to +Z, which the
+    /// yaw leaves; yaw first would give -X.
     #[test]
     fn yaw_pitch_roll_applies_roll_then_pitch_then_yaw() {
         let turned = Quat::from_yaw_pitch_roll(90.0, 90.0, 0.0).rotate(Vec3::Y);
@@ -495,8 +504,8 @@ mod tests {
         assert_eq!(Quat::from_yaw_pitch_roll(0.0, 0.0, 0.0), Quat::IDENTITY);
     }
 
-    /// `Quaternion::Multiply` 0x004CB640 as the exe writes it: (out, a, b) with out = a * b, each component's four products
-    /// summed in the disassembly's order, every product and sum a float's (the x87 at single precision).
+    /// `Quaternion::Multiply` 0x004CB640 as the exe writes it: (out, a, b) with out = a * b, each component's four
+    /// products summed in the disassembly's order, every product and sum a float's (the x87 at single precision).
     fn exe_multiply(a: Quat, b: Quat) -> Quat {
         let [x, y, z, w] = a.to_array();
         let [rx, ry, rz, rw] = b.to_array();
@@ -508,8 +517,8 @@ mod tests {
         )
     }
 
-    /// `Quaternion::FromYawPitchRoll` 0x0052E6D0 takes radians as they are: the angle reaches `FromAxisAngle` with no factor
-    /// (0x0052E744), so a half radian is a quarter radian's sine and cosine.
+    /// `Quaternion::FromYawPitchRoll` 0x0052E6D0 takes radians as they are: the angle reaches `FromAxisAngle` with no
+    /// factor (0x0052E744), so a half radian is a quarter radian's sine and cosine.
     #[test]
     fn radians_yaw_pitch_roll_takes_the_angles_unscaled() {
         let q = Quat::from_yaw_pitch_roll_radians(0.5, 0.0, 0.0);
@@ -521,7 +530,8 @@ mod tests {
         );
     }
 
-    /// 0x0052E6D0: x turns about +X (0x00C31840), y about +Y (0x00C31830), z about +Z (0x00C31820), each by the half angle.
+    /// 0x0052E6D0: x turns about +X (0x00C31840), y about +Y (0x00C31830), z about +Z (0x00C31820), each by the half
+    /// angle.
     #[test]
     fn radians_yaw_pitch_roll_turns_x_y_z_about_their_own_axes() {
         let (s, c) = (0.3f32.sin(), 0.3f32.cos());
@@ -562,8 +572,8 @@ mod tests {
         );
     }
 
-    /// 0x0052E6D0: no angles is the identity, and (0, 0, yaw), as `SpeedTreeInstance::UpdateRenderTransform` (0x005317A0)
-    /// passes a tree's yaw, is the turn about +Z alone.
+    /// 0x0052E6D0: no angles is the identity, and (0, 0, yaw), as `SpeedTreeInstance::UpdateRenderTransform`
+    /// (0x005317A0) passes a tree's yaw, is the turn about +Z alone.
     #[test]
     fn radians_yaw_pitch_roll_of_zeroes_is_the_identity_and_of_a_yaw_alone_a_turn_about_z() {
         assert_eq!(Quat::from_yaw_pitch_roll_radians(0.0, 0.0, 0.0), Quat::IDENTITY);
@@ -574,8 +584,8 @@ mod tests {
         assert!((forward.x + 1.0).abs() < 1e-5 && forward.y.abs() < 1e-5 && forward.z.abs() < 1e-5);
     }
 
-    /// 0x0052E6D0 reads nothing of what out held: the x turn is written over it (0x0052E758) and all four components of the
-    /// product are stored (0x0052E7BF to 0x0052E7D7), so the same angles always give the same whole quaternion.
+    /// 0x0052E6D0 reads nothing of what out held: the x turn is written over it (0x0052E758) and all four components of
+    /// the product are stored (0x0052E7BF to 0x0052E7D7), so the same angles always give the same whole quaternion.
     #[test]
     fn radians_yaw_pitch_roll_depends_on_the_angles_alone() {
         let first = Quat::from_yaw_pitch_roll_radians(0.2, 0.9, -1.3);
@@ -595,8 +605,8 @@ mod tests {
         assert_eq!(Quat::IDENTITY.roll(), 0.0);
     }
 
-    /// 0x004EE420: a turn about +y alone is its own roll, atan2(-X.z, X.x) of the turned +x; a positive roll puts the right
-    /// side (+x) down.
+    /// 0x004EE420: a turn about +y alone is its own roll, atan2(-X.z, X.x) of the turned +x; a positive roll puts the
+    /// right side (+x) down.
     #[test]
     fn a_turn_about_y_alone_is_its_roll_and_positive_puts_the_right_side_down() {
         for r in [30.0_f32, -30.0, 120.0, -170.0] {
@@ -607,8 +617,8 @@ mod tests {
         assert!(right.z < 0.0, "a roll of +30 takes +x below the ground plane");
     }
 
-    /// 0x004EE420, 0x004EE45F to 0x004EE48B: the yaw is taken off first, about +z, multiplied on the left, so a yaw added on
-    /// the left leaves the roll as it was.
+    /// 0x004EE420, 0x004EE45F to 0x004EE48B: the yaw is taken off first, about +z, multiplied on the left, so a yaw
+    /// added on the left leaves the roll as it was.
     #[test]
     fn a_yaw_added_on_the_left_leaves_the_roll() {
         let q = Quat::from_yaw_pitch_roll(0.0, 20.0, 30.0);
@@ -619,10 +629,10 @@ mod tests {
         assert!((q.roll() - 30.0).abs() < 1e-3);
     }
 
-    /// 0x004EE420 step by step: the yaw (0x004EE310) off on the left about +z by its degrees times the double at 0x00AF14C0
-    /// rounded to a float (`FromAxisAngle` 0x004CBC40, `Multiply` 0x004CB640 at 0x004EE48B), then the pitch of that (0x004EE370
-    /// at 0x004EE4D5) off about +x the same way (0x004EE501), then atan2(-X.z, X.x) of `GetXAxis` 0x004CBCE0 in double,
-    /// rounded to a float, times the double at 0x00AF0E50 and rounded again.
+    /// 0x004EE420 step by step: the yaw (0x004EE310) off on the left about +z by its degrees times the double at
+    /// 0x00AF14C0 rounded to a float (`FromAxisAngle` 0x004CBC40, `Multiply` 0x004CB640 at 0x004EE48B), then the pitch
+    /// of that (0x004EE370 at 0x004EE4D5) off about +x the same way (0x004EE501), then atan2(-X.z, X.x) of `GetXAxis`
+    /// 0x004CBCE0 in double, rounded to a float, times the double at 0x00AF0E50 and rounded again.
     #[test]
     fn the_roll_takes_off_the_yaw_then_the_pitch_of_what_is_left_then_reads_x() {
         let radians = |degrees: f32| (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
@@ -643,7 +653,8 @@ mod tests {
         );
     }
 
-    /// 0x004EE420 undoes `FromYawPitchRoll` 0x004EE200 (z, then x, then y): for a pitch inside a quarter turn the roll comes back.
+    /// 0x004EE420 undoes `FromYawPitchRoll` 0x004EE200 (z, then x, then y): for a pitch inside a quarter turn the roll
+    /// comes back.
     #[test]
     fn the_roll_of_yaw_pitch_roll_is_its_roll() {
         for (yaw, pitch, roll) in [
@@ -679,8 +690,8 @@ mod tests {
         assert_eq!(q, before);
     }
 
-    /// `Quaternion::FromTo` (0x004EDF80), its opposite case (0x004EE097-0x004EE104): from exactly +y a half turn about z,
-    /// else about y; otherwise the turn takes `from` onto `to`.
+    /// `Quaternion::FromTo` (0x004EDF80), its opposite case (0x004EE097-0x004EE104): from exactly +y a half turn about
+    /// z, else about y; otherwise the turn takes `from` onto `to`.
     #[test]
     fn from_to_opposite_is_a_half_turn_about_z_from_y_else_about_y() {
         let xyzw = |q: Quat| [q.x, q.y, q.z, q.w];
@@ -703,8 +714,8 @@ mod tests {
         );
     }
 
-    /// 0x004EE000, 0x004EE015: both vectors are made unit by `Vector3::NormalizedOrXAxis` (0x004EDE50) first, so a vector's
-    /// length does not matter and a zero vector is +x.
+    /// 0x004EE000, 0x004EE015: both vectors are made unit by `Vector3::NormalizedOrXAxis` (0x004EDE50) first, so a
+    /// vector's length does not matter and a zero vector is +x.
     #[test]
     fn from_to_normalizes_both_vectors_first_and_a_zero_one_is_x() {
         assert_eq!(
@@ -720,8 +731,8 @@ mod tests {
         );
     }
 
-    /// 0x004EE105-0x004EE1F6: off the opposite case, (from x to) / sqrt(2(dot + 1)) and w = sqrt(2(dot + 1)) / 2, a unit
-    /// turn with w not negative that takes the unit `from` onto the unit `to`.
+    /// 0x004EE105-0x004EE1F6: off the opposite case, (from x to) / sqrt(2(dot + 1)) and w = sqrt(2(dot + 1)) / 2, a
+    /// unit turn with w not negative that takes the unit `from` onto the unit `to`.
     #[test]
     fn from_to_is_the_shortest_arc_taking_from_onto_to() {
         for (from, to) in [
@@ -744,8 +755,8 @@ mod tests {
         }
     }
 
-    /// 0x004EE142-0x004EE16C: the cross is (fy tz - ty fz, fz tx - fx tz, ty fx - fy tx), so +x onto +y is a quarter turn
-    /// counter-clockwise about +z, not about -z.
+    /// 0x004EE142-0x004EE16C: the cross is (fy tz - ty fz, fz tx - fx tz, ty fx - fy tx), so +x onto +y is a quarter
+    /// turn counter-clockwise about +z, not about -z.
     #[test]
     fn from_to_x_onto_y_is_a_quarter_turn_about_plus_z() {
         let q = Quat::from_to(Vec3::X, Vec3::Y);
@@ -759,7 +770,8 @@ mod tests {
         );
     }
 
-    /// 0x004EE105: the same direction is dot 1, f 4, a zero cross: the identity, to the bit where both are unit exactly.
+    /// 0x004EE105: the same direction is dot 1, f 4, a zero cross: the identity, to the bit where both are unit
+    /// exactly.
     #[test]
     fn from_to_the_same_direction_is_the_identity() {
         assert_eq!(Quat::from_to(Vec3::Z, Vec3::new(0.0, 0.0, 5.0)), Quat::IDENTITY);
@@ -783,8 +795,9 @@ mod tests {
             Quat::from_to(Vec3::X, Vec3::new(-1.0, 1e-4, 0.0)),
             Quat::from_xyzw(0.0, 1.0, 0.0, 0.0)
         );
-        // dot about -1 + 5e-5: outside it, so a turn about +z, not the fixed half turn about +y. So near -1 the dot stored
-        // as a float (0x004EE061) leaves f = 2(dot + 1) only a few good bits, so this turn is not checked onto `to`.
+        // dot about -1 + 5e-5: outside it, so a turn about +z, not the fixed half turn about +y. So near -1 the dot
+        // stored as a float (0x004EE061) leaves f = 2(dot + 1) only a few good bits, so this turn is not checked onto
+        // `to`.
         let q = Quat::from_to(Vec3::X, Vec3::new(-1.0, 0.01, 0.0));
         assert!(q.z > 0.9 && q.x == 0.0 && q.y == 0.0, "{q:?}");
         // dot about -0.995: a turn about +z that takes +x onto `to`.
@@ -794,8 +807,8 @@ mod tests {
         assert!((q.rotate(Vec3::X) - to.normalized_or_x_axis()).length() < 1e-4);
     }
 
-    /// 0x004EE0CF: `Vector3::Equals` (0x004D4EB0) against `UnitY` compares floats, so a -0 x is still +y: the half turn about
-    /// +z.
+    /// 0x004EE0CF: `Vector3::Equals` (0x004D4EB0) against `UnitY` compares floats, so a -0 x is still +y: the half turn
+    /// about +z.
     #[test]
     fn from_to_opposite_from_minus_zero_y_is_still_unit_y() {
         assert_eq!(
@@ -856,8 +869,8 @@ mod tests {
         assert!(Quat::from_axis_angle(Vec3::Z, std::f32::consts::PI).w.abs() < 1e-7);
     }
 
-    /// 0x004CBC40: the sine and cosine each stored as a float (0x004CBC6D, 0x004CBC73) and each axis component times the
-    /// float sine rounded once (0x004CBC8C, 0x004CBC93, 0x004CBC99), to the bit.
+    /// 0x004CBC40: the sine and cosine each stored as a float (0x004CBC6D, 0x004CBC73) and each axis component times
+    /// the float sine rounded once (0x004CBC8C, 0x004CBC93, 0x004CBC99), to the bit.
     #[test]
     fn from_axis_angle_rounds_the_sine_before_scaling_the_axis() {
         let (axis, angle) = (Vec3::new(0.3, -0.7, 1.9), 1.3f32);
@@ -948,8 +961,8 @@ mod tests {
         }
     }
 
-    /// 0x004CB640 with `Conjugate` (0x004CBCB0), as `GetStageLocalOrientation` pairs them (0x007CF71D): a unit quaternion
-    /// times its conjugate is no turn, to float tolerance.
+    /// 0x004CB640 with `Conjugate` (0x004CBCB0), as `GetStageLocalOrientation` pairs them (0x007CF71D): a unit
+    /// quaternion times its conjugate is no turn, to float tolerance.
     #[test]
     fn multiply_by_the_conjugate_is_no_turn() {
         let q = Quat::from_yaw_pitch_roll(40.0, -25.0, 10.0);
@@ -991,8 +1004,8 @@ mod tests {
         assert_eq!(Quat::IDENTITY.rotate(v), v);
     }
 
-    /// 0x004CB6D0: the products of two components each stored as a float (0x004CB6DB..0x004CB729), the rest in the x87's
-    /// width, each row summed in the exe's order and stored as a float once (0x004CB76E, 0x004CB7A4, 0x004CB7E2).
+    /// 0x004CB6D0: the products of two components each stored as a float (0x004CB6DB..0x004CB729), the rest in the
+    /// x87's width, each row summed in the exe's order and stored as a float once (0x004CB76E, 0x004CB7A4, 0x004CB7E2).
     #[test]
     fn rotate_vector_is_the_matrix_rounded_once_in_the_exes_order() {
         let q = Quat::from_xyzw(0.1, -0.7, 0.3, 0.64);
@@ -1063,7 +1076,8 @@ mod tests {
         );
     }
 
-    /// 0x004CB3E0 and 0x004CB930 over a slerp's range: the exe's polynomials, near the true sine and angle but not equal.
+    /// 0x004CB3E0 and 0x004CB930 over a slerp's range: the exe's polynomials, near the true sine and angle but not
+    /// equal.
     #[test]
     fn the_fast_sine_and_arctangent_are_the_exes_polynomials() {
         assert_eq!(
@@ -1136,7 +1150,8 @@ mod tests {
     }
 
     /// `Quaternion::Yaw` 0x004EE310 as the exe computes it: each atan2 argument kept wide and rounded to a float once
-    /// (0x004EE32C, 0x004EE346), the atan2 rounded to a float (0x004EE353), times the double at 0x00AF0E50 rounded again.
+    /// (0x004EE32C, 0x004EE346), the atan2 rounded to a float (0x004EE353), times the double at 0x00AF0E50 rounded
+    /// again.
     fn exe_yaw(q: Quat) -> f32 {
         let [x, y, z, w] = [q.x, q.y, q.z, q.w].map(f64::from);
         let across = ((x * y - w * z) * -2.0) as f32;
@@ -1212,16 +1227,18 @@ mod tests {
         }
     }
 
-    /// 0x004EE310: a half turn about +z gives xy - wz = +0, times -2.0 (0x00AF2660) a -0, so atan2(-0, -1) is -180 degrees.
+    /// 0x004EE310: a half turn about +z gives xy - wz = +0, times -2.0 (0x00AF2660) a -0, so atan2(-0, -1) is -180
+    /// degrees.
     #[test]
     fn a_half_turn_about_z_is_minus_a_half_turn() {
         let half = (std::f64::consts::PI as f32 as f64 * DEGREES_PER_RADIAN) as f32;
         assert_eq!(Quat::from_xyzw(0.0, 0.0, 1.0, 0.0).yaw(), -half);
     }
 
-    /// `Quaternion::Pitch` 0x004EE370 as the exe computes it, from the turned +y (`GetYAxis` 0x004CBD30): y*y and x*x each
-    /// stored as a float (0x004EE3CF, 0x004EE3DD), their sum (0x004EE3E5) and its root (0x004EE3F2) too, atan2 of the double
-    /// z and that root rounded to a float (0x004EE403), times the double at 0x00AF0E50 rounded again (0x004EE411).
+    /// `Quaternion::Pitch` 0x004EE370 as the exe computes it, from the turned +y (`GetYAxis` 0x004CBD30): y*y and x*x
+    /// each stored as a float (0x004EE3CF, 0x004EE3DD), their sum (0x004EE3E5) and its root (0x004EE3F2) too, atan2 of
+    /// the double z and that root rounded to a float (0x004EE403), times the double at 0x00AF0E50 rounded again
+    /// (0x004EE411).
     fn exe_pitch(q: Quat) -> f32 {
         let axis = q.y_axis();
         let yy = axis.y * axis.y;
@@ -1237,7 +1254,8 @@ mod tests {
         assert_eq!(Quat::IDENTITY.pitch(), 0.0);
     }
 
-    /// 0x004EE370: a turn about +x alone inside a quarter turn is its own pitch in degrees, +y tilting up toward +z positive.
+    /// 0x004EE370: a turn about +x alone inside a quarter turn is its own pitch in degrees, +y tilting up toward +z
+    /// positive.
     #[test]
     fn a_turn_about_x_alone_is_its_pitch() {
         for a in [30.0_f32, -30.0, 60.0, -75.0, 89.0] {
@@ -1255,8 +1273,8 @@ mod tests {
         }
     }
 
-    /// 0x004EE370 does not normalize: it reads the elevation of `GetYAxis`'s (0x004CBD30) axis as given. (1, 0, 0, 1) turns
-    /// +y to (0, -1, 2), atan2(2, 1), not the 90 degrees of its unit form.
+    /// 0x004EE370 does not normalize: it reads the elevation of `GetYAxis`'s (0x004CBD30) axis as given. (1, 0, 0, 1)
+    /// turns +y to (0, -1, 2), atan2(2, 1), not the 90 degrees of its unit form.
     #[test]
     fn the_pitch_is_the_elevation_of_the_y_axis_of_the_quaternion_as_given() {
         let raw = Quat::from_xyzw(1.0, 0.0, 0.0, 1.0);
@@ -1289,8 +1307,8 @@ mod tests {
         }
     }
 
-    /// 0x004EE370: the root under the atan2 is never negative, so the pitch stays within a quarter turn either way; a turn
-    /// about +x past it reads as its supplement.
+    /// 0x004EE370: the root under the atan2 is never negative, so the pitch stays within a quarter turn either way; a
+    /// turn about +x past it reads as its supplement.
     #[test]
     fn the_pitch_stays_within_a_quarter_turn() {
         let q = Quat::from_rotation_x(degrees_to_radians(120.0));
@@ -1313,8 +1331,8 @@ mod tests {
         }
     }
 
-    /// `Quaternion::GetYAxis` 0x004CBD30 as the exe computes it, in its order, every step a float's (the game thread's x87
-    /// at single precision).
+    /// `Quaternion::GetYAxis` 0x004CBD30 as the exe computes it, in its order, every step a float's (the game thread's
+    /// x87 at single precision).
     fn exe_y_axis(q: Quat) -> Vec3 {
         let Quat { x, y, z, w } = q;
         let zz = z * z;
@@ -1346,8 +1364,8 @@ mod tests {
         assert_eq!(q.y_axis().y.to_bits(), exe_y_axis(q).y.to_bits());
     }
 
-    /// 0x004CBD63-0x004CBD72: (x*w + z*y)*2, each step a float. With x = w = 1 + 2^-12 and z = 2^-24, y = 1, x*w rounds to
-    /// 1 + 2^-11 and adding 2^-24 is a tie to even that keeps it, so the z is 2 + 2^-10, not 2 + 2^-10 + 2^-22.
+    /// 0x004CBD63-0x004CBD72: (x*w + z*y)*2, each step a float. With x = w = 1 + 2^-12 and z = 2^-24, y = 1, x*w rounds
+    /// to 1 + 2^-11 and adding 2^-24 is a tie to even that keeps it, so the z is 2 + 2^-10, not 2 + 2^-10 + 2^-22.
     #[test]
     fn the_y_axis_z_is_twice_xw_plus_zy_in_floats() {
         let e = 1.0_f32 + 1.0 / 4096.0;

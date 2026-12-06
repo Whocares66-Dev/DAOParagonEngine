@@ -1,20 +1,24 @@
-//! The movie root's Korean IME handling (`FUN_009D64C0`, called by `HandleEvent` 0x009503F0 for a type 14 event when no IME manager is
-//! set, which is every time in this engine: the chain's 0x00950673 read no `GFxState` of id 0x1A being made), with no player behind it.
+//! The movie root's Korean IME handling (`FUN_009D64C0`, called by `HandleEvent` 0x009503F0 for a type 14 event when no
+//! IME manager is set, which is every time in this engine: the chain's 0x00950673 read no `GFxState` of id 0x1A being
+//! made), with no player behind it.
 //!
-//! The exe gets a Win32 IME message {event kind (+8), message (+0xC), wParam (+0x10), lParam (+0x14), window (+0x18)} and, only under a
-//! Korean keyboard layout (the language of `GetKeyboardLayout(0)` is 0x412), does for the focused character, when it is an editable
-//! text field (character slot 0x94 answers 4, slot 0x140 answers true):
+//! The exe gets a Win32 IME message {event kind (+8), message (+0xC), wParam (+0x10), lParam (+0x14), window (+0x18)}
+//! and, only under a Korean keyboard layout (the language of `GetKeyboardLayout(0)` is 0x412), does for the focused
+//! character, when it is an editable text field (character slot 0x94 answers 4, slot 0x140 answers true):
 //! - WM_IME_STARTCOMPOSITION (0x10D): replaces the selection with an empty string and begins a composition;
 //! - WM_IME_ENDCOMPOSITION (0x10E): clears the composition and ends it;
-//! - WM_IME_COMPOSITION (0x10F): with GCS_RESULTSTR (0x800) in lParam, takes the result string, clears the composition and inserts the
-//!   string; with 0x2000 and 0x4000 both in lParam, sets a composition of the one character in wParam's low word at the caret;
+//! - WM_IME_COMPOSITION (0x10F): with GCS_RESULTSTR (0x800) in lParam, takes the result string, clears the composition
+//!   and inserts the string; with 0x2000 and 0x4000 both in lParam, sets a composition of the one character in wParam's
+//!   low word at the caret;
 //!
-//! The handler answers 2 (handled) for every IME message it knows, even with no such character; 0 for anything else, for event kind 1, for
-//! another layout, and while IMM32.DLL is not loaded (that case logs, once, the load's error code: 0x009D64FB).
+//! The handler answers 2 (handled) for every IME message it knows, even with no such character; 0 for anything else,
+//! for event kind 1, for another layout, and while IMM32.DLL is not loaded (that case logs, once, the load's error
+//! code: 0x009D64FB).
 //!
-//! The text field's own slots (0x130 .. 0x164: selection, composition string and position, highlight) are Ruffle's `EditText` in this
-//! host, which takes an `ImeEvent::Preedit` (a composition set or cleared) and `Commit` (text inserted over the selection): the actions
-//! below name what the exe asks of the field and the player maps each to those.
+//! The text field's own slots (0x130 .. 0x164: selection, composition string and position, highlight) are Ruffle's
+//! `EditText` in this host, which takes an `ImeEvent::Preedit` (a composition set or cleared) and `Commit` (text
+//! inserted over the selection): the actions below name what the exe asks of the field and the player maps each to
+//! those.
 
 /// WM_IME_STARTCOMPOSITION.
 pub const WM_IME_STARTCOMPOSITION: u32 = 0x10D;
@@ -121,8 +125,8 @@ impl Imm {
         Self { loaded: true, error: 0 }
     }
 
-    /// `FUN_009D64C0`: the IME message `m`, under the keyboard layout language `layout`, for the focused character `focus`, with
-    /// the result string `result` that GCS_RESULTSTR reads.
+    /// `FUN_009D64C0`: the IME message `m`, under the keyboard layout language `layout`, for the focused character
+    /// `focus`, with the result string `result` that GCS_RESULTSTR reads.
     pub fn handle(&mut self, m: Message, layout: u16, focus: Focus, result: ResultString) -> Outcome {
         // 0x009D64DE: no IMM32: the error is logged once and cleared (0x009D64E8 with none pending answers 0 silently).
         if !self.loaded {
@@ -144,8 +148,8 @@ impl Imm {
             WM_IME_CHAR => return Outcome::answer(HANDLED),
             _ => return Outcome::answer(0),
         }
-        // 0x009D659B, 0x009D65B0, 0x009D65CD (and their twins at 0x009D6604, 0x009D6619, 0x009D6636, 0x009D668A, 0x009D669F,
-        // 0x009D66BC): no field to edit is still handled.
+        // 0x009D659B, 0x009D65B0, 0x009D65CD (and their twins at 0x009D6604, 0x009D6619, 0x009D6636, 0x009D668A,
+        // 0x009D669F, 0x009D66BC): no field to edit is still handled.
         if !matches!(focus, Focus::Text { editable: true }) {
             return Outcome::answer(HANDLED);
         }
@@ -160,14 +164,16 @@ impl Imm {
                 actions.push(Action::EndComposition);
             }
             _ => {
-                // 0x009D66D6: a result string is taken, the composition cleared (unless the read failed) and the string inserted.
+                // 0x009D66D6: a result string is taken, the composition cleared (unless the read failed) and the string
+                // inserted.
                 if m.lparam & GCS_RESULTSTR != 0 {
                     match result {
                         ResultString::Text(text) => {
                             actions.push(Action::ClearComposition);
                             actions.push(Action::Insert(text));
                         }
-                        // The failed read's buffer is not initialised in the exe (0x009D6726); nothing is inserted here.
+                        // The failed read's buffer is not initialised in the exe (0x009D6726); nothing is inserted
+                        // here.
                         ResultString::Failed => actions.push(Action::Insert(String::new())),
                     }
                 }

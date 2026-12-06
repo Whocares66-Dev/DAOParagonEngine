@@ -1,5 +1,5 @@
-//! The Options screen (issue #19): the game's own `optionsmenu` movie over the options (options.rs, which says where the values
-//! are from and what takes effect).
+//! The Options screen (issue #19): the game's own `optionsmenu` movie over the options (options.rs, which says where
+//! the values are from and what takes effect).
 
 use crate::audio::mixer::Volumes;
 use crate::scripting::rules;
@@ -13,8 +13,8 @@ use paragon_data::tables::Tables;
 /// (`SaveGroupToIni` 0x005DE5B0, `CopyTabFrom` 0x005E49C0, `RestoreTabDefaults` 0x005E5F40 each test it for 2).
 const CONTROLS_GROUP: i32 = 2;
 
-/// The options' messages, and the Controls tab's remapping ones (core's `RemapMessage`, queued for [`key_remap`]). False
-/// where the message is none of them.
+/// The options' messages, and the Controls tab's remapping ones (core's `RemapMessage`, queued for [`key_remap`]).
+/// False where the message is none of them.
 pub fn message(message: &str, tree: &SharedTree) -> bool {
     if let Some(remap) = paragon_core::input::bindings::RemapMessage::parse(message) {
         tree.lock().remap_messages.push(remap);
@@ -56,10 +56,10 @@ pub(crate) fn show(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.lock().options.backup();
 }
 
-/// Every close (`Close` 0x0072EC00), however the screen went (its own Cancel and OK, where OK has committed and so changes nothing,
-/// a hide, a Tab to another screen, a mode's pop): the backup put back. The values are read each frame (`apply`), so the revert
-/// takes effect with the next. (The exe re-applies the controls, audio and video groups at the close; Paragon acts on the volumes
-/// and the difficulty only.)
+/// Every close (`Close` 0x0072EC00), however the screen went (its own Cancel and OK, where OK has committed and so
+/// changes nothing, a hide, a Tab to another screen, a mode's pop): the backup put back. The values are read each frame
+/// (`apply`), so the revert takes effect with the next. (The exe re-applies the controls, audio and video groups at the
+/// close; Paragon acts on the volumes and the difficulty only.)
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     let mut t = cx.tree.lock();
     let changed = t.options.revert();
@@ -82,8 +82,8 @@ pub struct ApplyFrame<'w, 's> {
     monitors: Query<'w, 's, &'static bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
 }
 
-/// What the options tell the rules ([`apply`]): the difficulty, an OK's OPTIONS_CHANGED, the gore and the loot's shimmer,
-/// the creatures' show distance, and the options as last kept for the frame effects.
+/// What the options tell the rules ([`apply`]): the difficulty, an OK's OPTIONS_CHANGED, the gore and the loot's
+/// shimmer, the creatures' show distance, and the options as last kept for the frame effects.
 struct OptionsTold {
     difficulty: i32,
     options_changed: bool,
@@ -93,9 +93,9 @@ struct OptionsTold {
     saved: paragon_core::gui::panels::options::Options,
 }
 
-/// Reads the options at the start and hands what Paragon acts on to the game: the difficulty, the sound volumes. (The key
-/// list is [`key_remap`]'s.) Exclusive: an OK's OPTIONS_CHANGED is queued on the module through the rules' world; the app's
-/// side is changed first, then the rules told, each where it changed.
+/// Reads the options at the start and hands what Paragon acts on to the game: the difficulty, the sound volumes. (The
+/// key list is [`key_remap`]'s.) Exclusive: an OK's OPTIONS_CHANGED is queued on the module through the rules' world;
+/// the app's side is changed first, then the rules told, each where it changed.
 pub fn apply(world: &mut World, frame: &mut SystemState<ApplyFrame>) {
     if !rules::has_rules(world) {
         return;
@@ -122,14 +122,14 @@ pub fn apply(world: &mut World, frame: &mut SystemState<ApplyFrame>) {
     if rules::rules(world).interface().loot_shimmer != told.loot_shimmer {
         rules::rules_mut(world).interface_mut().loot_shimmer = told.loot_shimmer;
     }
-    // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world, a
-    // load, takes it again).
+    // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world,
+    // a load, takes it again).
     if rules::rules(world).interface().creature_show_distance != told.creature_show_distance {
         rules::rules_mut(world).interface_mut().creature_show_distance = told.creature_show_distance;
     }
-    // The frame effects' switch, from a changed `EnableFrameBufferEffects` (`ApplyChangedOptions` 0x005E1A10 to 0x005E1A23),
-    // and their level, from a changed `GraphicsDetailLevel` (0x005E1B77, `SetGraphicsDetailLevel`'s store at 0x00458ED3;
-    // render/frame.rs).
+    // The frame effects' switch, from a changed `EnableFrameBufferEffects` (`ApplyChangedOptions` 0x005E1A10 to
+    // 0x005E1A23), and their level, from a changed `GraphicsDetailLevel` (0x005E1B77, `SetGraphicsDetailLevel`'s store
+    // at 0x00458ED3; render/frame.rs).
     crate::render::frame::apply_changed_options(rules::rules_mut(world).frame_effects_mut(), &told.saved);
 }
 
@@ -169,44 +169,45 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
         *gamma = want;
     }
     // The graphics detail, chosen again where it changed: `CClientOptions::ApplyChangedOptions` (0x005E1370, GOG; the
-    // option compared with the saved one, then `SetGraphicsDetailLevel` 0x00458EB0 -> `MaterialManager::RebindMaterials`
-    // 0x004F7BF0, which selects every material's technique again by the level). Paragon chooses at each `pass`, so a
-    // material made from now on has the new level's; the meshes already made keep their own until the area is loaded
-    // again (the exe's `MaterialObjectManager::ReloadAll` 0x004F6F60 swaps them in place: not ported, #386).
-    // The texture quality (`ApplyChangedOptions` -> `SwitchTextureQuality` 0x005FBD50, which drops each package's texture
-    // folder of the old quality and adds the new one's, then the live textures are reloaded). PARTIAL: the mips dropped
-    // (`mip_skip`) follow at once, for every picture decoded from now on; the index's folder sources are built once (core's
-    // install::Options::textures), so the new folder's files are read after a restart.
-    // The video options below are the ones only an OK applies (`ApplyChangedOptions` from the commit, 0x005E6B90; a value
-    // set on the screen applies the audio options only, 0x005DE283): read from the options as last kept, not the live ones.
+    // option compared with the saved one, then `SetGraphicsDetailLevel` 0x00458EB0 ->
+    // `MaterialManager::RebindMaterials` 0x004F7BF0, which selects every material's technique again by the level).
+    // Paragon chooses at each `pass`, so a material made from now on has the new level's; the meshes already made keep
+    // their own until the area is loaded again (the exe's `MaterialObjectManager::ReloadAll` 0x004F6F60 swaps them in
+    // place: not ported, #386). The texture quality (`ApplyChangedOptions` -> `SwitchTextureQuality` 0x005FBD50, which
+    // drops each package's texture folder of the old quality and adds the new one's, then the live textures are
+    // reloaded). PARTIAL: the mips dropped (`mip_skip`) follow at once, for every picture decoded from now on; the
+    // index's folder sources are built once (core's install::Options::textures), so the new folder's files are read
+    // after a restart. The video options below are the ones only an OK applies (`ApplyChangedOptions` from the commit,
+    // 0x005E6B90; a value set on the screen applies the audio options only, 0x005DE283): read from the options as last
+    // kept, not the live ones.
     let saved = t.options.saved();
     if let Some(quality) = apply_changed_texture_pack(&saved) {
         info!("texture quality {quality}: mips follow now, the texture folder at the next start");
     }
     // The display: what an OK or Alt+Enter asked of it (`ApplyChangedOptions` 0x005E1370, core's
-    // `Options::changed_display`). The start's mode is the window's own (main.rs `start_device_window`). A change waits for
-    // the display to be known (winit lists the displays as it starts).
+    // `Options::changed_display`). The start's mode is the window's own (main.rs `start_device_window`). A change waits
+    // for the display to be known (winit lists the displays as it starts).
     if let Ok(mut primary) = windows.single_mut()
         && let Ok(monitor) = monitors.single()
         && let Some(change) = t.options.take_display_change()
     {
         apply_display_change(&mut primary, change, t.options.vsync(), monitor);
     }
-    // The sun's shadow maps' flag and level, from the changed options (`ApplyChangedOptions` 0x005E1370: `EnableShadows` ->
-    // `ShadowMaps::SetEnabled` 0x00451800, then the level -> `SetGraphicsDetailLevel` 0x00458EB0).
+    // The sun's shadow maps' flag and level, from the changed options (`ApplyChangedOptions` 0x005E1370:
+    // `EnableShadows` -> `ShadowMaps::SetEnabled` 0x00451800, then the level -> `SetGraphicsDetailLevel` 0x00458EB0).
     let mut next = *shadows;
     next.0.apply_changed_options(&saved);
     if next != *shadows {
         *shadows = next;
     }
-    // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world, a
-    // load, takes it again).
+    // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world,
+    // a load, takes it again).
     let creature_show_distance = paragon_core::world::objects::scene::creature_show_distance(shadows.0.detail());
     let detail = paragon_core::rendering::shadow_maps::graphics_detail_of(&saved);
-    // The light lists' limits, set again by the level (`SetGraphicsDetailLevel` 0x00458EB0 calls the graphics' slot +0x14
-    // at 0x00458FF4, `ApplyLightQuality` 0x00528450 -> `ApplySceneLightQuality` 0x005272F0 -> `ApplyQuality` 0x00462210).
-    // A figure's choice and an effect's light follow with the next frame; a level mesh keeps the lamps it was given at
-    // the load (world/level/lights.rs `level_choice`, chosen once) until the area is loaded again.
+    // The light lists' limits, set again by the level (`SetGraphicsDetailLevel` 0x00458EB0 calls the graphics' slot
+    // +0x14 at 0x00458FF4, `ApplyLightQuality` 0x00528450 -> `ApplySceneLightQuality` 0x005272F0 -> `ApplyQuality`
+    // 0x00462210). A figure's choice and an effect's light follow with the next frame; a level mesh keeps the lamps it
+    // was given at the load (world/level/lights.rs `level_choice`, chosen once) until the area is loaded again.
     if let Some(mut lights) = lights
         && lights.scene.manager.graphics_detail() != detail
     {
@@ -231,10 +232,10 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
 /// - The device's reset (`ResetDevice` 0x00865B40, where both cases end) takes the vsync from the options each time it
 ///   runs (`g_useVSync`, PresentationInterval DEFAULT or IMMEDIATE, 0x00865B83: Fifo or AutoNoVsync).
 /// - `D3DGraphicsDriver::SetDisplayMode` (0x0086ADF0): the window core's `device_window` answers with
-///   `WindowedSize::Nearest` (main.rs `set_device_window`): windowed at the display's mode nearest the options' size, at
-///   least 200 by 200, the window centred on the desktop (`SetWindowPos`); full screen, the device made exclusive at the
-///   display mode `FindClosestDisplayResolution` (0x00866250) picks from the primary display's list (the default adapter
-///   is the primary display). With no mode of the format listed, the window is left as it is.
+///   `WindowedSize::Nearest` (main.rs `set_device_window`): windowed at the display's mode nearest the options' size,
+///   at least 200 by 200, the window centred on the desktop (`SetWindowPos`); full screen, the device made exclusive at
+///   the display mode `FindClosestDisplayResolution` (0x00866250) picks from the primary display's list (the default
+///   adapter is the primary display). With no mode of the format listed, the window is left as it is.
 fn apply_display_change(window: &mut Window, change: DisplayChange, vsync: bool, monitor: &bevy::window::Monitor) {
     use bevy::window::{MonitorSelection, WindowPosition};
     use paragon_core::app::platform::{DeviceWindow, WindowedSize, device_window};
@@ -278,10 +279,11 @@ fn alt_enter_released(keys: &ButtonInput<KeyCode>) -> bool {
     keys.just_released(KeyCode::Enter) && keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])
 }
 
-/// Part of `CClientOptions::ApplyChangedOptions` (0x005E1370): a changed `VideoOptions.TexturePack` (0x005E1CBC, `JZ` over the
-/// call when unchanged) gives `SetTextureQuality` (0x00459060, 0x005E1CCE) the option at +0x4A0 as read, unclamped
-/// (`Options::texture_quality`, as the start-up's). The quality set holds the option last applied (nothing else sets it
-/// after the start-up), so the option differing from it is the option changed. Answers the quality set where it changed.
+/// Part of `CClientOptions::ApplyChangedOptions` (0x005E1370): a changed `VideoOptions.TexturePack` (0x005E1CBC, `JZ`
+/// over the call when unchanged) gives `SetTextureQuality` (0x00459060, 0x005E1CCE) the option at +0x4A0 as read,
+/// unclamped (`Options::texture_quality`, as the start-up's). The quality set holds the option last applied (nothing
+/// else sets it after the start-up), so the option differing from it is the option changed. Answers the quality set
+/// where it changed.
 pub fn apply_changed_texture_pack(options: &paragon_core::gui::panels::options::Options) -> Option<i32> {
     let quality = options.texture_quality();
     if daolib_sys::texture_quality() == quality {
@@ -292,12 +294,12 @@ pub fn apply_changed_texture_pack(options: &paragon_core::gui::panels::options::
 }
 
 /// The Controls tab's side of the keys (`GroupedInputMappings`, the data tree's `InputMappings`): the movie's remapping
-/// messages handed to the input's remap (core's `Remapping::handle`), what the Options screen asked of `KeyBindings.ini`
-/// done in order (OK's save, every close's read, Restore Defaults' reset), and the tree's key list written from the keys
-/// and the remap as they now are: each action's keys as text (`InputWord::ToDisplayText` 0x00881090 over the key records
-/// `BuildKeyNames` 0x00882680 reads from the install, written again when the keys, `SwapMouseButtons` or the talk table
-/// change), its description (the talk table's text of `AddAction`'s string), its two remapping flags and the last report
-/// (`RemappingError`).
+/// messages handed to the input's remap (core's `Remapping::handle`), what the Options screen asked of
+/// `KeyBindings.ini` done in order (OK's save, every close's read, Restore Defaults' reset), and the tree's key list
+/// written from the keys and the remap as they now are: each action's keys as text (`InputWord::ToDisplayText`
+/// 0x00881090 over the key records `BuildKeyNames` 0x00882680 reads from the install, written again when the keys,
+/// `SwapMouseButtons` or the talk table change), its description (the talk table's text of `AddAction`'s string), its
+/// two remapping flags and the last report (`RemappingError`).
 pub fn key_remap(
     tree: Res<SharedTree>,
     install: Res<crate::world::level::Install>,
@@ -367,8 +369,8 @@ mod tests {
     use super::*;
     use paragon_core::gui::panels::options::Options;
 
-    /// OnWindowMessage 0x00414970: Alt+Enter is WM_SYSKEYUP of VK_RETURN (0x00414E76), Enter let go with an Alt held (either
-    /// one); Enter alone, Alt alone, or Enter let go after Alt are not it.
+    /// OnWindowMessage 0x00414970: Alt+Enter is WM_SYSKEYUP of VK_RETURN (0x00414E76), Enter let go with an Alt held
+    /// (either one); Enter alone, Alt alone, or Enter let go after Alt are not it.
     #[test]
     fn on_window_message_0x00414970_alt_enter_is_enter_let_go_with_alt_held() {
         // The keys after `held` were pressed, a frame passed, and `let_go` were released.
@@ -403,9 +405,9 @@ mod tests {
         Options::from_texts(Some(&format!("[VideoOptions]\nTexturePack={value}\n")), None)
     }
 
-    /// CClientOptions::ApplyChangedOptions 0x005E1370: a changed TexturePack hands SetTextureQuality 0x00459060 the option as
-    /// read (0x005E1CC8 reads +0x4A0, 0x005E1CCE calls it, nothing clamps between), and an unchanged one calls nothing
-    /// (0x005E1CBC). One test, as the quality is the process's.
+    /// CClientOptions::ApplyChangedOptions 0x005E1370: a changed TexturePack hands SetTextureQuality 0x00459060 the
+    /// option as read (0x005E1CC8 reads +0x4A0, 0x005E1CCE calls it, nothing clamps between), and an unchanged one
+    /// calls nothing (0x005E1CBC). One test, as the quality is the process's.
     #[test]
     fn client_options_apply_changed_options_0x005e1370_hands_a_changed_texture_pack_to_set_texture_quality() {
         daolib_sys::set_texture_quality(2);

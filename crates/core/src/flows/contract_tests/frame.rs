@@ -52,7 +52,8 @@ fn name(part: HostPart) -> &'static str {
     }
 }
 
-/// Each mark that holds of `w` and is not in `seen` yet, added in the listing's order; `before` the clock before the frame.
+/// Each mark that holds of `w` and is not in `seen` yet, added in the listing's order; `before` the clock before the
+/// frame.
 fn note(w: &World, hero: u32, before: f64, seen: &mut Vec<Mark>) {
     let o = w.abilities(hero).expect("the hero");
     let holds = [
@@ -87,9 +88,9 @@ struct Walked {
 }
 
 impl Walked {
-    /// The fighter's scene with something for each step of the frame to leave: the combat mode asked, a clip mark raised
-    /// for the hero, its cooldown running, an event due for it, the area list's cursor off its start, the module's
-    /// plot-action cooldown running for the hero as the controlled creature.
+    /// The fighter's scene with something for each step of the frame to leave: the combat mode asked, a clip mark
+    /// raised for the hero, its cooldown running, an event due for it, the area list's cursor off its start, the
+    /// module's plot-action cooldown running for the hero as the controlled creature.
     fn new() -> Self {
         let mut scene = scene(Role::Fighter);
         let hero = scene.hero;

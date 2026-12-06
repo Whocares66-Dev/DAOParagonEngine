@@ -5,8 +5,8 @@
 //! are left (their exit states asked, not while loading), then the regions it has entered are entered (their enter
 //! states asked), each in the area's order of its triggers, the last asked standing (the controller keeps one pending
 //! state). A change of the controlled creature leaves every region the old one held and enters every region the new one
-//! holds ([`MusicRegions::change_controlled`]). A script's `SetMusicVolumeStateByTag` changes a region's enter state and,
-//! with the controlled creature inside, asks it at once ([`MusicRegions::set_state_by_tag`]).
+//! holds ([`MusicRegions::change_controlled`]). A script's `SetMusicVolumeStateByTag` changes a region's enter state
+//! and, with the controlled creature inside, asks it at once ([`MusicRegions::set_state_by_tag`]).
 
 use crate::audio::music_controller::MusicController;
 use crate::gui::GameMode;
@@ -33,9 +33,10 @@ pub struct MusicVolumeTrigger {
 }
 
 impl MusicVolumeTrigger {
-    /// A trigger as its `.are` gives it (`CCTriggerAudioMusicVolume::ReadFields` 0x00799AD0): the delays are milliseconds
-    /// there and seconds once loaded, the integer times the double 0.001 ([`SECONDS_PER_MS`](crate::ai::ai_slice::SECONDS_PER_MS),
-    /// 0x00AE7118) rounded to a float (`FILD`, `FMUL double`, `FSTP float` at 0x00799B29 and 0x00799B56).
+    /// A trigger as its `.are` gives it (`CCTriggerAudioMusicVolume::ReadFields` 0x00799AD0): the delays are
+    /// milliseconds there and seconds once loaded, the integer times the double 0.001
+    /// ([`SECONDS_PER_MS`](crate::ai::ai_slice::SECONDS_PER_MS), 0x00AE7118) rounded to a float (`FILD`, `FMUL double`,
+    /// `FSTP float` at 0x00799B29 and 0x00799B56).
     pub fn from_file(enter_state: i32, exit_state: i32, enter_delay_ms: i32, exit_delay_ms: i32) -> Self {
         let seconds = |ms: i32| (f64::from(ms) * crate::ai::ai_slice::SECONDS_PER_MS) as f32;
         Self {
@@ -119,9 +120,10 @@ impl MusicRegions {
         self.regions.iter().map(|r| (r.index, r.trigger)).collect()
     }
 
-    /// The controlled creature at `at` (`CCCreature::UpdateTriggerSet` 0x006AE100 over the set `RefreshTriggerMembership`
-    /// 0x006B2F70 makes by `CCTrigger::ContainsPoint` 0x00799130): every region it held and holds no more is left, then
-    /// every region it holds and did not is entered, each order handed to the controller as it comes.
+    /// The controlled creature at `at` (`CCCreature::UpdateTriggerSet` 0x006AE100 over the set
+    /// `RefreshTriggerMembership` 0x006B2F70 makes by `CCTrigger::ContainsPoint` 0x00799130): every region it held and
+    /// holds no more is left, then every region it holds and did not is entered, each order handed to the controller as
+    /// it comes.
     pub fn cross(&mut self, at: Vec2, mode: GameMode, music: &mut MusicController) {
         let now = self.holding_at(at);
         for &i in self.holding.iter().filter(|i| !now.contains(i)) {
@@ -148,8 +150,8 @@ impl MusicRegions {
         self.cross(at, mode, music);
     }
 
-    /// `CCArea::SetMusicVolumeStateByTag` (0x0067C2E0): every region whose tag is exactly `tag` takes `state` as its enter
-    /// state, and one holding the controlled creature asks it at once ([`MusicVolumeTrigger::set_state`]).
+    /// `CCArea::SetMusicVolumeStateByTag` (0x0067C2E0): every region whose tag is exactly `tag` takes `state` as its
+    /// enter state, and one holding the controlled creature asks it at once ([`MusicVolumeTrigger::set_state`]).
     pub fn set_state_by_tag(&mut self, tag: &str, state: i32, music: &mut MusicController) {
         for region in self.regions.iter_mut().filter(|r| r.tag == tag) {
             if let Some(order) = region.trigger.set_state(state) {
@@ -223,9 +225,9 @@ mod tests {
         assert_eq!(t.enter(true), Some(order(4, 0.5)));
     }
 
-    // 0x00799350: the state is stored (+0x510) whether or not the trigger is held. 0x00799361: with the inside byte clear,
-    // no music change is asked and the byte stays clear. 0x0079936B-0x00799373: with the inside byte set, the enter slot
-    // runs with controlled = 1: the new state after the enter delay (+0x518), and the byte stays set.
+    // 0x00799350: the state is stored (+0x510) whether or not the trigger is held. 0x00799361: with the inside byte
+    // clear, no music change is asked and the byte stays clear. 0x0079936B-0x00799373: with the inside byte set, the
+    // enter slot runs with controlled = 1: the new state after the enter delay (+0x518), and the byte stays set.
     #[test]
     fn setting_a_music_triggers_state_stores_it_and_asks_it_only_while_held() {
         let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
@@ -299,8 +301,8 @@ mod tests {
         assert_eq!(t.enter(true).map(|o| o.state), Some(7));
     }
 
-    /// `CCTriggerAudioMusicVolume::OnEnter` (0x00799380) and `OnExit` (0x00799A80): a creature not controlled returns at
-    /// once (JZ at 0x00799388, 0x00799A88): no order, and the inside byte as it was, set or clear.
+    /// `CCTriggerAudioMusicVolume::OnEnter` (0x00799380) and `OnExit` (0x00799A80): a creature not controlled returns
+    /// at once (JZ at 0x00799388, 0x00799A88): no order, and the inside byte as it was, set or clear.
     #[test]
     fn on_enter_and_on_exit_ignore_a_creature_not_controlled() {
         let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
@@ -313,8 +315,8 @@ mod tests {
         assert!(t.inside);
     }
 
-    /// 0x00799380: the controlled creature's enter orders the enter state (+0x510) after the enter delay (+0x518), not the
-    /// exit's.
+    /// 0x00799380: the controlled creature's enter orders the enter state (+0x510) after the enter delay (+0x518), not
+    /// the exit's.
     #[test]
     fn on_enter_0x00799380_orders_the_enter_state_after_the_enter_delay() {
         let mut t = MusicVolumeTrigger::from_file(7, 2, 1500, 250);

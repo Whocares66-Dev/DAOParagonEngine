@@ -1,9 +1,10 @@
-//! `SoundManager`'s rules over its event instances: what an event's path resolves to (a voice line through its project's
-//! templates), the cutscene scale and a channel group's position.
+//! `SoundManager`'s rules over its event instances: what an event's path resolves to (a voice line through its
+//! project's templates), the cutscene scale and a channel group's position.
 
 use crate::gui::GameMode;
 
-// --- The sound manager's rules over its event instances -----------------------------------------------------------------
+// --- The sound manager's rules over its event instances
+// -----------------------------------------------------------------
 
 /// The category a music event is made in (the string at 0x00AFEC1C).
 const MUSIC_CATEGORY: &str = "music";
@@ -12,29 +13,33 @@ const CUTSCENE_GROUP: &str = "cutscene";
 
 /// `SoundEventInstance::Resolve` (0x005BA530) refuses an event of the `music` category (0x005BABC3) whose group is not
 /// `cutscene` (0x005BABF8; the refusal at 0x005BAC30): the music plays through the theme, and a sound of it only as a
-/// cutscene's switch event. Both names are compared exactly. The group is the event's own, the folder its path names last.
+/// cutscene's switch event. Both names are compared exactly. The group is the event's own, the folder its path names
+/// last.
 pub fn resolves_in_its_group(path: &str, category: &str) -> bool {
     let group = path.rsplit('/').nth(1).unwrap_or("");
     category != MUSIC_CATEGORY || group == CUTSCENE_GROUP
 }
 
-// --- A voice line through its project's templates (Resolve's fallback) ---------------------------------------------------
+// --- A voice line through its project's templates (Resolve's fallback)
+// ---------------------------------------------------
 
-/// The voice templates `SoundEventInstance::Resolve` (0x005BA530) tries, in this order, for a voice line with no event of
-/// its own (`g_voiceCategoryNames`, the table at 0x00BF9820: its four strings at 0x00AFEB74, 0x00AFEB60, 0x00AFEB44 and
-/// 0x00AFEB2C). DAOLib's dev/AUDIO.md lists them in another order; the exe's table is this one.
+/// The voice templates `SoundEventInstance::Resolve` (0x005BA530) tries, in this order, for a voice line with no event
+/// of its own (`g_voiceCategoryNames`, the table at 0x00BF9820: its four strings at 0x00AFEB74, 0x00AFEB60, 0x00AFEB44
+/// and 0x00AFEB2C). DAOLib's dev/AUDIO.md lists them in another order; the exe's table is this one.
 pub const VOICE_TEMPLATES: [&str; 4] = ["VOconversation", "VOambient", "VOambient_ss", "VOnarration"];
 
 /// The template event's user property that lists its lines (`g_allLinesListName`): their names, `;` between them.
 pub const ALL_LINES_LIST: &str = "all_lines_list";
 
-/// The longest a name of `all_lines_list` is read: the fallback copies each into a buffer of 16 bytes with its terminator
-/// (`char token[16]`, the index held at 15 once it reaches it), so a longer name is cut to its first 15 bytes.
+/// The longest a name of `all_lines_list` is read: the fallback copies each into a buffer of 16 bytes with its
+/// terminator (`char token[16]`, the index held at 15 once it reaches it), so a longer name is cut to its first 15
+/// bytes.
 const LIST_NAME_MAX: usize = 15;
 
 /// The folder a voice line's template lies in and the line's name: the path up to and with its last slash, lower-cased
-/// (`ToLowerAscii`), and what follows (`find_last_of(L"/")`); none where the folder has no `/vo/` past its first character
-/// (`prefix.Find(L"/vo/", 0) > 0`, after the lower-casing, so any case of the path's `VO`) or the path no slash.
+/// (`ToLowerAscii`), and what follows (`find_last_of(L"/")`); none where the folder has no `/vo/` past its first
+/// character (`prefix.Find(L"/vo/", 0) > 0`, after the lower-casing, so any case of the path's `VO`) or the path no
+/// slash.
 fn voice_folder(path: &str) -> Option<(String, &str)> {
     let slash = path.rfind('/')?;
     let folder = path[..=slash].to_ascii_lowercase();
@@ -56,8 +61,8 @@ pub fn line_index(all_lines_list: &str, line: &str) -> Option<usize> {
 /// A voice line found in one of its project's templates: what `Resolve`'s fallback hands the event's content.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateLine {
-    /// The template event's path, the line's folder lower-cased and the template's name (`Format(L"%s%s")`): the path the
-    /// content loads (`LoadEvent` 0x005C3390 keeps it at +0x1C).
+    /// The template event's path, the line's folder lower-cased and the template's name (`Format(L"%s%s")`): the path
+    /// the content loads (`LoadEvent` 0x005C3390 keeps it at +0x1C).
     pub template: String,
     /// The line's place in the template's list: the entry the template's programmer-selected sound definitions play
     /// (`SetSoundDefIndex` 0x005BEFA0 stores it at +0xC8; the select-index callback 0x005BF000 hands it to FMOD).
@@ -95,15 +100,16 @@ pub struct CutsceneStart {
     /// The instance's max-distance scale (+0x34) becomes this (`sound_settings` row 14 through the manager's +0x2C) and
     /// `ApplyMaxDistanceScale` (0x005B6AF0) runs; none for the three categories left out.
     pub scale: Option<f32>,
-    /// The event's parameter `cutscene` (0x00AFEC68) is set to 1.0 in every case of the block (0x005BAD86 is the last test
-    /// before it).
+    /// The event's parameter `cutscene` (0x00AFEC68) is set to 1.0 in every case of the block (0x005BAD86 is the last
+    /// test before it).
     pub cutscene_parameter: bool,
 }
 
-/// The block, for an event started with the cutscene scale asked (0x005BAD48): in the manager's modes 4 and 5 (0x005BAD56,
-/// 0x005BAD5B), the category without `VO` anywhere in it (0x005BAD6F: `Find` below 0), with the scale still 1.0 (0x005BAD7E).
-/// Of the categories `CRambient_ss` (0x00AFECF4), `dog_main` (0x00AFECE0) and `dog_ambient` (0x00AFECC8) none is widened
-/// (0x005BAD98, 0x005BADAA, 0x005BADBC); the parameter is set for them too. `None` where the block is skipped.
+/// The block, for an event started with the cutscene scale asked (0x005BAD48): in the manager's modes 4 and 5
+/// (0x005BAD56, 0x005BAD5B), the category without `VO` anywhere in it (0x005BAD6F: `Find` below 0), with the scale
+/// still 1.0 (0x005BAD7E). Of the categories `CRambient_ss` (0x00AFECF4), `dog_main` (0x00AFECE0) and `dog_ambient`
+/// (0x00AFECC8) none is widened (0x005BAD98, 0x005BADAA, 0x005BADBC); the parameter is set for them too. `None` where
+/// the block is skipped.
 pub fn cutscene_start(
     asked: bool,
     mode: GameMode,
@@ -121,15 +127,15 @@ pub fn cutscene_start(
     })
 }
 
-/// The scale an instance holds once the manager's mode is neither 4 nor 5 (`SoundManager::Update` 0x005BD970): back to 1.0,
-/// answered only when it changes (the scale is not 1.0 there), for `ApplyMaxDistanceScale` (0x005B6AF0) and the `cutscene`
-/// parameter's reset to 0.0 to follow.
+/// The scale an instance holds once the manager's mode is neither 4 nor 5 (`SoundManager::Update` 0x005BD970): back to
+/// 1.0, answered only when it changes (the scale is not 1.0 there), for `ApplyMaxDistanceScale` (0x005B6AF0) and the
+/// `cutscene` parameter's reset to 0.0 to follow.
 pub fn scale_after_cutscene(mode: GameMode, scale: f32) -> Option<f32> {
     (!mode.is_dialog_or_cutscene() && scale != 1.0).then_some(1.0)
 }
 
-/// A group of FMOD channels (`FMOD::ChannelGroup`), as `GetChannelGroupPositionMs` (0x005BF2C0) walks it: each channel by
-/// the position `Channel::getPosition(.., FMOD_TIMEUNIT_MS)` gave, none where `getChannel` or `getPosition` failed.
+/// A group of FMOD channels (`FMOD::ChannelGroup`), as `GetChannelGroupPositionMs` (0x005BF2C0) walks it: each channel
+/// by the position `Channel::getPosition(.., FMOD_TIMEUNIT_MS)` gave, none where `getChannel` or `getPosition` failed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelGroup {
     pub channels: Vec<Option<u32>>,
@@ -197,8 +203,9 @@ mod tests {
     // GetChannelGroupPositionMs 0x005BF2C0.
     #[test]
     fn a_channel_groups_position_is_the_first_channels_then_the_children_depth_first() {
-        // 0x005BF2CA: no group; 0x005BF2E0: a group whose channel count cannot be had has no channels here; 0x005BF2EE: no
-        // channels, so the children; 0x005BF2FE and 0x005BF306: a channel `getChannel` fails on, or that is null, is a None.
+        // 0x005BF2CA: no group; 0x005BF2E0: a group whose channel count cannot be had has no channels here; 0x005BF2EE:
+        // no channels, so the children; 0x005BF2FE and 0x005BF306: a channel `getChannel` fails on, or that is null, is
+        // a None.
         assert_eq!(channel_group_position_ms(None), None);
         let leaf = |c: Vec<Option<u32>>| ChannelGroup {
             channels: c,
@@ -209,10 +216,10 @@ mod tests {
             channel_group_position_ms(Some(&leaf(vec![None, Some(250), Some(900)]))),
             Some(250)
         );
-        // 0x005BF31C: the next channel; 0x005BF32B and 0x005BF333: no groups (getNumGroups failing, or none) is false; 0x005BF343
-        // and 0x005BF34B: a child `getGroup` fails on, or that is null, is not in the tree; 0x005BF359: a child that answers
-        // ends the walk; 0x005BF362: the next child. No channel answers, the children are asked in order, each down to its
-        // own children first.
+        // 0x005BF31C: the next channel; 0x005BF32B and 0x005BF333: no groups (getNumGroups failing, or none) is false;
+        // 0x005BF343 and 0x005BF34B: a child `getGroup` fails on, or that is null, is not in the tree; 0x005BF359: a
+        // child that answers ends the walk; 0x005BF362: the next child. No channel answers, the children are asked in
+        // order, each down to its own children first.
         let tree = ChannelGroup {
             channels: vec![None],
             groups: vec![
@@ -238,8 +245,8 @@ mod tests {
         move |path: &str| lists.iter().find(|(p, _)| *p == path).map(|(_, list)| *list)
     }
 
-    // Resolve 0x005BA530's fallback: the table at 0x00BF9820 is tried in its order, VOconversation, VOambient, VOambient_ss,
-    // VOnarration; the first template holding the line takes it, at its place in that template's list.
+    // Resolve 0x005BA530's fallback: the table at 0x00BF9820 is tried in its order, VOconversation, VOambient,
+    // VOambient_ss, VOnarration; the first template holding the line takes it, at its place in that template's list.
     #[test]
     fn resolve_0x005ba530_a_line_takes_the_first_template_of_the_tables_order_that_holds_it() {
         let lists = [
@@ -269,8 +276,9 @@ mod tests {
         assert_eq!(resolve_voice_template("bank/VO/9_m", templates(&lists)), None);
     }
 
-    // The folder is lower-cased before `/vo/` is looked for (`ToLowerAscii`, then `Find(L"/vo/", 0) > 0`): any case of the
-    // path's `VO` is a voice folder, one that begins the path is not, and the template's path is the folder lower-cased.
+    // The folder is lower-cased before `/vo/` is looked for (`ToLowerAscii`, then `Find(L"/vo/", 0) > 0`): any case of
+    // the path's `VO` is a voice folder, one that begins the path is not, and the template's path is the folder
+    // lower-cased.
     #[test]
     fn resolve_0x005ba530_only_a_vo_folder_past_the_paths_start_is_a_voice_folder() {
         let lists = [("bank/vo/VOconversation", "1_m"), ("/vo/VOconversation", "1_m")];
@@ -287,8 +295,8 @@ mod tests {
         assert_eq!(resolve_voice_template("1_m", templates(&lists)), None);
     }
 
-    // The list is split at each `;` and the index counts every name, an empty one too; each name is cut to 15 bytes (its
-    // 16-byte buffer), and compared with the whole line name (`strcmp`), case and all.
+    // The list is split at each `;` and the index counts every name, an empty one too; each name is cut to 15 bytes
+    // (its 16-byte buffer), and compared with the whole line name (`strcmp`), case and all.
     #[test]
     fn resolve_0x005ba530_the_list_counts_every_name_and_reads_15_bytes_of_each() {
         assert_eq!(line_index("a;;b", "b"), Some(2));
@@ -310,8 +318,8 @@ mod tests {
     }
 }
 
-/// The sound manager's contracts, through core's public API only (DAOLib dev/AUDIO.md; the exe's addresses in each name).
-/// A refactor that breaks one of these changes what is heard, so the test names the exe function it holds.
+/// The sound manager's contracts, through core's public API only (DAOLib dev/AUDIO.md; the exe's addresses in each
+/// name). A refactor that breaks one of these changes what is heard, so the test names the exe function it holds.
 #[cfg(test)]
 mod audio_tests {
     use crate::audio::sound_manager::ChannelGroup;
@@ -321,8 +329,9 @@ mod audio_tests {
     use crate::audio::sound_manager::scale_after_cutscene;
     use crate::gui::GameMode;
 
-    /// SoundEventInstance::Start 0x005BAC80, the cutscene block: in a conversation or a cutscene, an event whose category has no
-    /// VO in it is widened by the conversation scale and gets the `cutscene` parameter; three categories get the parameter only.
+    /// SoundEventInstance::Start 0x005BAC80, the cutscene block: in a conversation or a cutscene, an event whose
+    /// category has no VO in it is widened by the conversation scale and gets the `cutscene` parameter; three
+    /// categories get the parameter only.
     #[test]
     fn sound_event_instance_start_cutscene_block() {
         let widened = CutsceneStart {
@@ -342,8 +351,8 @@ mod audio_tests {
         assert_eq!(cutscene_start(true, GameMode::Dialog, "vfx", 1.8, Some(1.8)), None);
     }
 
-    /// SoundEventInstance::Start 0x005BAD56/0x005BAD5B: only the modes 4 and 5; 0x005BAD76: `VO` found anywhere, case and
-    /// all; 0x005BAD86: a scale of NaN fails the equality (`JP`) and skips the block.
+    /// SoundEventInstance::Start 0x005BAD56/0x005BAD5B: only the modes 4 and 5; 0x005BAD76: `VO` found anywhere, case
+    /// and all; 0x005BAD86: a scale of NaN fails the equality (`JP`) and skips the block.
     #[test]
     fn the_cutscene_block_asks_modes_4_and_5_no_vo_and_a_scale_of_exactly_one() {
         /// Fixture: the conversation scale.

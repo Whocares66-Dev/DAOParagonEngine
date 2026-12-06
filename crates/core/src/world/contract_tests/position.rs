@@ -11,9 +11,10 @@ struct Pops {
     goes_on: bool,
 }
 
-/// When a script asks SetPosition(o, v, safe), the object shall pop the object, the vector and the int and push nothing;
-/// if a pop fails, then it shall fail the script with nothing moved. [`SETPOSITION` 0x006554B0: `StackPopObject`
-/// 0x006554D5, `StackPopVector` 0x006554F7, `StackPopInteger` 0x0065550B, -639 at 0x006554DE; 0 at 0x00655684, 0x0065569F]
+/// When a script asks SetPosition(o, v, safe), the object shall pop the object, the vector and the int and push
+/// nothing; if a pop fails, then it shall fail the script with nothing moved. [`SETPOSITION` 0x006554B0:
+/// `StackPopObject` 0x006554D5, `StackPopVector` 0x006554F7, `StackPopInteger` 0x0065550B, -639 at 0x006554DE; 0 at
+/// 0x00655684, 0x0065569F]
 #[test]
 fn set_position_pops_three_and_a_failed_pop_fails_the_script() {
     #[rustfmt::skip]

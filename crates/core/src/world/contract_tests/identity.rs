@@ -120,9 +120,9 @@ fn get_object_type_answers_the_types_mask() {
 }
 
 /// When a script asks GetResRef of an id, the object shall immediately answer the resource it was made from as stored
-/// (a pool's creature its pool's, extension and all; an area and the module their own), and the empty string for a world
-/// map, a pin and an id the table does not hold. [GETRESREF 0x006594E0: slot 0x18's +0x1CC at 0x00659595, an area's
-/// +0x80 through slot 8 at 0x006595B9, the module's through slot 0x1C at 0x006595F5, the empty string at `JNZ`
+/// (a pool's creature its pool's, extension and all; an area and the module their own), and the empty string for a
+/// world map, a pin and an id the table does not hold. [GETRESREF 0x006594E0: slot 0x18's +0x1CC at 0x00659595, an
+/// area's +0x80 through slot 8 at 0x006595B9, the module's through slot 0x1C at 0x006595F5, the empty string at `JNZ`
 /// 0x006595EA and `JZ` 0x00659579]
 #[test]
 fn get_res_ref_answers_what_the_object_was_made_from() {
@@ -216,8 +216,8 @@ fn get_area_answers_the_objects_own_area() {
     }
 }
 
-/// When a script asks GetArea or GetAttackTarget, the object shall immediately leave one object in place of its argument,
-/// over what was beneath it. [the one handler 0x00655000 of both: one pop, one `StackPushObject`]
+/// When a script asks GetArea or GetAttackTarget, the object shall immediately leave one object in place of its
+/// argument, over what was beneath it. [the one handler 0x00655000 of both: one pop, one `StackPushObject`]
 #[test]
 fn get_area_and_get_attack_target_leave_one_object() {
     let (mut w, a) = world();
@@ -254,9 +254,9 @@ fn an_identity_ask_of_no_object_fails_the_script() {
     }
 }
 
-/// When a script asks GetModule, the module shall immediately leave its own id over what was on the stack, whoever asks,
-/// popping nothing; IsObjectValid answers it 1. [GETMODULE 0x00669850: `CClientExoApp::GetModule` at 0x0066985A, the
-/// module's +4 at 0x00669866, `StackPushObject` at 0x00669874; ECX from 0x00C327EC, not the command's object]
+/// When a script asks GetModule, the module shall immediately leave its own id over what was on the stack, whoever
+/// asks, popping nothing; IsObjectValid answers it 1. [GETMODULE 0x00669850: `CClientExoApp::GetModule` at 0x0066985A,
+/// the module's +4 at 0x00669866, `StackPushObject` at 0x00669874; ECX from 0x00C327EC, not the command's object]
 #[test]
 fn get_module_answers_the_modules_own_id_whoever_asks() {
     let (mut w, area) = world();

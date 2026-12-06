@@ -66,8 +66,8 @@ fn reset_in_scene(camera: Camera, dt: f32) -> Frame {
 }
 
 /// The value given the cut-away meshes after a new game's fade is given `frames`: a scene's beginning and its end call
-/// `ShowRoofsForScene` as the scene modes call it (`BeginConversation` 0x006913E0, `GameModeCutscene::Enter` 0x00692980;
-/// the two leaves), and the explore camera's controller runs out of a scene alone.
+/// `ShowRoofsForScene` as the scene modes call it (`BeginConversation` 0x006913E0, `GameModeCutscene::Enter`
+/// 0x00692980; the two leaves), and the explore camera's controller runs out of a scene alone.
 fn after(frames: &[Frame]) -> f32 {
     let mut fade = RoofFade::default();
     let mut in_scene = false;
@@ -108,8 +108,9 @@ fn check(cases: Vec<Fade>) {
 }
 
 /// Out of a scene, when the cutoff test's answer changes, the game mode controller shall fade the roofs from where they
-/// stand toward 0 (above) or 1 (below) for 200 ms, eased by the sine. [UpdateRoofFade 0x0076F5A0: 0x0076F5BD..0x0076F633,
-/// 0x00C0E040; SetRoofFade 0x00640250: 0x0064025C, 0x00640278; SineFade::Advance 0x005CC4D0; SineEase 0x005CBC90]
+/// stand toward 0 (above) or 1 (below) for 200 ms, eased by the sine. [UpdateRoofFade 0x0076F5A0:
+/// 0x0076F5BD..0x0076F633, 0x00C0E040; SetRoofFade 0x00640250: 0x0064025C, 0x00640278; SineFade::Advance 0x005CC4D0;
+/// SineEase 0x005CBC90]
 #[test]
 fn a_change_of_the_cutoff_answer_fades_the_roofs_over_200_ms() {
     use Camera::{Above, Below};
@@ -130,8 +131,8 @@ fn a_change_of_the_cutoff_answer_fades_the_roofs_over_200_ms() {
     check(cases);
 }
 
-/// Out of a scene, when the view is reset, the game mode controller shall immediately set the roofs to 0 with the camera
-/// above the cutoff or 1 below, a fade under way dropped. [ResetBehind 0x00770FF0 at 0x00771015; UpdateRoofFade
+/// Out of a scene, when the view is reset, the game mode controller shall immediately set the roofs to 0 with the
+/// camera above the cutoff or 1 below, a fade under way dropped. [ResetBehind 0x00770FF0 at 0x00771015; UpdateRoofFade
 /// 0x0076F5A0: 0x0076F5B5..0x0076F5C6, 0x0076F606..0x0076F633; SetRoofFade 0x00640250: 0x006402CB..0x006402D1]
 #[test]
 fn a_reset_view_sets_the_roofs_at_once() {
@@ -166,8 +167,8 @@ fn an_unchanged_cutoff_answer_starts_no_fade() {
     check(cases);
 }
 
-/// When a conversation or a cutscene begins, the game mode controller shall immediately show the roofs (1), a fade under
-/// way dropped. [ShowRoofsForScene 0x006403F0: 0x00640415..0x0064044A; GameModeCutscene::Enter 0x00692980 at
+/// When a conversation or a cutscene begins, the game mode controller shall immediately show the roofs (1), a fade
+/// under way dropped. [ShowRoofsForScene 0x006403F0: 0x00640415..0x0064044A; GameModeCutscene::Enter 0x00692980 at
 /// 0x006929F4; BeginConversation 0x006913E0]
 #[test]
 fn a_scenes_beginning_shows_the_roofs_at_once() {
@@ -182,8 +183,8 @@ fn a_scenes_beginning_shows_the_roofs_at_once() {
     check(cases);
 }
 
-/// When a conversation or a cutscene ends, the game mode controller shall immediately give the roofs back the value kept
-/// as it began, the cutoff test's answer kept through it. [ShowRoofsForScene 0x006403F0: 0x006403F9..0x0064040F;
+/// When a conversation or a cutscene ends, the game mode controller shall immediately give the roofs back the value
+/// kept as it began, the cutoff test's answer kept through it. [ShowRoofsForScene 0x006403F0: 0x006403F9..0x0064040F;
 /// GameModeDialog::Leave 0x006910D0; GameModeCutscene::Leave 0x00692450; UpdateCamera 0x006942C0]
 #[test]
 fn a_scenes_end_gives_back_the_roofs_value_it_kept() {

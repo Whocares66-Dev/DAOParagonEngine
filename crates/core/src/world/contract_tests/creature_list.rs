@@ -87,9 +87,9 @@ fn a_saved_creature_the_world_holds_is_not_made_again() {
     assert!(crate::world::area_index::saved_creature_is_made(&w, member + 1000));
 }
 
-/// When an area places an object, the area shall immediately give it its template and its tag, each standing for the other
-/// where it has none, so a saved object with no tag is tagged by its template. [`CCObject::LoadFromStruct` 0x00698ED0:
-/// 0x00699366-0x0069939D]
+/// When an area places an object, the area shall immediately give it its template and its tag, each standing for the
+/// other where it has none, so a saved object with no tag is tagged by its template. [`CCObject::LoadFromStruct`
+/// 0x00698ED0: 0x00699366-0x0069939D]
 #[test]
 fn a_placed_objects_template_and_tag_stand_for_each_other() {
     struct Names {

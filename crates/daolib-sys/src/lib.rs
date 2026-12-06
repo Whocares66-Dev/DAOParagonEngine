@@ -1556,8 +1556,9 @@ pub fn documents_folder() -> Option<std::path::PathBuf> {
     (!found.is_empty()).then(|| std::path::PathBuf::from(found))
 }
 
-/// The player's profile, the one folder the game keeps its settings, characters and saves in: `BioWare\Dragon Age` under the
-/// Documents folder ([`documents_folder`]); PARAGON_DOCUMENTS names another in its place (a test's scratch profile).
+/// The player's profile, the one folder the game keeps its settings, characters and saves in: `BioWare\Dragon Age`
+/// under the Documents folder ([`documents_folder`]); PARAGON_DOCUMENTS names another in its place (a test's scratch
+/// profile).
 pub fn profile_folder() -> Option<std::path::PathBuf> {
     std::env::var_os("PARAGON_DOCUMENTS")
         .map(std::path::PathBuf::from)
@@ -1569,8 +1570,8 @@ pub fn profile_folder() -> Option<std::path::PathBuf> {
 pub struct AddInRecord {
     /// The record's name (+0x1C): "PRC_CP1_Cailan".
     pub name: String,
-    /// Its title in the game's language (`AddInRecord::GetLocalizedText` 0x005EDEE0, core's `TitleIn`): the Title's text
-    /// in the Locale, en-us's for a Locale it has no slot for, never the DefaultText; empty where it has none.
+    /// Its title in the game's language (`AddInRecord::GetLocalizedText` 0x005EDEE0, core's `TitleIn`): the Title's
+    /// text in the Locale, en-us's for a Locale it has no slot for, never the DefaultText; empty where it has none.
     pub title: String,
 }
 
@@ -1631,17 +1632,17 @@ impl Index {
         unsafe { ffi::dl_index_addin_count(self.0) }
     }
 
-    /// The add-ins AddIns.xml lists, in its order (the add-in manager's records, which the credits' entries walk, 0x0064D7A0):
-    /// each one's name (the record's +0x1C) and title in the game's language ([`language`], the options' Locale as
-    /// `AddInRecord::GetLocalizedText` 0x005EDEE0 takes it).
+    /// The add-ins AddIns.xml lists, in its order (the add-in manager's records, which the credits' entries walk,
+    /// 0x0064D7A0): each one's name (the record's +0x1C) and title in the game's language ([`language`], the options'
+    /// Locale as `AddInRecord::GetLocalizedText` 0x005EDEE0 takes it).
     pub fn addins(&self) -> Vec<AddInRecord> {
         self.addins_in(&language())
     }
 
-    /// [`Index::addins`] with the options' Locale given: `AddInRecord::GetLocalizedText` (0x005EDEE0) lowercases it (A to
-    /// Z only, 0x004C3970) and takes the title slot of the language it names whole (fr-fr, it-it, de-de, es-es, pl-pl,
-    /// ru-ru, pseudo, cs-cz, hu-hu; 0x005EDF5F to 0x005EE051), en-us's for any other (0x005EE059), as the slot stands:
-    /// empty where the Title has no text in it, never the DefaultText (core's `TitleIn`).
+    /// [`Index::addins`] with the options' Locale given: `AddInRecord::GetLocalizedText` (0x005EDEE0) lowercases it (A
+    /// to Z only, 0x004C3970) and takes the title slot of the language it names whole (fr-fr, it-it, de-de, es-es,
+    /// pl-pl, ru-ru, pseudo, cs-cz, hu-hu; 0x005EDF5F to 0x005EE051), en-us's for any other (0x005EE059), as the slot
+    /// stands: empty where the Title has no text in it, never the DefaultText (core's `TitleIn`).
     pub fn addins_in(&self, locale: &str) -> Vec<AddInRecord> {
         let locale = CString::new(locale).expect("a language has no NUL");
         (0..self.addin_count())
@@ -2275,9 +2276,9 @@ pub fn set_texture_quality(quality: i32) {
     TEXTURE_QUALITY.store(quality, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// What the game is taken to be doing, which chooses some of the files it reads (core's `install::Options`): the language
-/// (the options' Locale, +0x118: the locale folders, the talk tables), the voice (the options' VOLanguage, +0x140: the
-/// voice folders) and the loaded campaign (the module's folders). Set before the index is built.
+/// What the game is taken to be doing, which chooses some of the files it reads (core's `install::Options`): the
+/// language (the options' Locale, +0x118: the locale folders, the talk tables), the voice (the options' VOLanguage,
+/// +0x140: the voice folders) and the loaded campaign (the module's folders). Set before the index is built.
 static LANGUAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 static VOICE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 static CAMPAIGN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -2407,8 +2408,8 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// Decodes a DDS file's largest picture less the texture quality's mip skip ([`mip_skip`]). With `normals`, a normal map in the game's layout
-    /// (x in alpha, y in green) comes out as x, y, z in red, green and blue.
+    /// Decodes a DDS file's largest picture less the texture quality's mip skip ([`mip_skip`]). With `normals`, a
+    /// normal map in the game's layout (x in alpha, y in green) comes out as x, y, z in red, green and blue.
     pub fn decode(dds: &[u8], normals: bool) -> Result<Self> {
         let _phase = profile::phase("core Picture::decode");
         let side = skipped_side(dds, mip_skip());
@@ -2439,8 +2440,8 @@ pub struct Lamp {
     /// What it lights: 2 the level (an _ll layout's lamps), 1 figures alone (an _lc layout's).
     pub affect_domain: u8,
     pub can_be_occluded: bool,
-    /// The blueprint's Version: 0 for most; 38 of the 9024 lamps of the install's room layouts are not (Version 1 scores by
-    /// its brightness, render-32 item 3).
+    /// The blueprint's Version: 0 for most; 38 of the 9024 lamps of the install's room layouts are not (Version 1
+    /// scores by its brightness, render-32 item 3).
     pub version: u8,
 }
 
@@ -2516,12 +2517,13 @@ pub const SAMPLER_STATE_COUNT: usize = 12;
 /// The sampler stages.
 pub const SAMPLER_STAGES: usize = 16;
 
-/// A pass's effective render state (DAOLib #295, `sta::Effective`): the defaults' values with the pass's named ones over
-/// them, each in the engine's own code (`sta::DeviceValue`, `sta::SamplerValue`), `None` where nothing sets it.
+/// A pass's effective render state (DAOLib #295, `sta::Effective`): the defaults' values with the pass's named ones
+/// over them, each in the engine's own code (`sta::DeviceValue`, `sta::SamplerValue`), `None` where nothing sets it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenderState {
-    /// By `sta::DeviceState`: 0 ZEnable, 3 ZWriteEnable, 5 SrcBlend, 6 DestBlend, 7 CullMode, 8 ZFunc, 11 AlphaBlendEnable,
-    /// 32 ColorWriteMask, 33 BlendOp, 47 SeparateAlphaBlendEnable, 48 SrcBlendAlpha, 49 DestBlendAlpha, 50 BlendOpAlpha.
+    /// By `sta::DeviceState`: 0 ZEnable, 3 ZWriteEnable, 5 SrcBlend, 6 DestBlend, 7 CullMode, 8 ZFunc, 11
+    /// AlphaBlendEnable, 32 ColorWriteMask, 33 BlendOp, 47 SeparateAlphaBlendEnable, 48 SrcBlendAlpha, 49
+    /// DestBlendAlpha, 50 BlendOpAlpha.
     pub device: [Option<u32>; STATE_COUNT],
     /// By stage, then `sta::SamplerType`: 0 AddressU, 1 AddressV, 2 AddressW, 3 MagFilter, 4 MinFilter, 5 MipFilter.
     pub samplers: [[Option<u32>; SAMPLER_STATE_COUNT]; SAMPLER_STAGES],
@@ -2580,8 +2582,9 @@ impl Materials {
     /// Sets the graphics detail level, 0 to 3 (VideoOptions.GraphicsDetailLevel), the technique of a semantic is
     /// chosen by (3 until set). Shader model 3 is the device's.
     ///
-    /// Takes `&self`: the level is held in an atomic, and the technique is chosen at each `pass` (the engine chooses again
-    /// when the option changes, `SetGraphicsDetailLevel` 0x00458EB0 -> `MaterialManager::RebindMaterials` 0x004F7BF0).
+    /// Takes `&self`: the level is held in an atomic, and the technique is chosen at each `pass` (the engine chooses
+    /// again when the option changes, `SetGraphicsDetailLevel` 0x00458EB0 -> `MaterialManager::RebindMaterials`
+    /// 0x004F7BF0).
     pub fn set_detail(&self, detail: i32) {
         unsafe { ffi::dl_materials_set_detail(self.0, detail) };
     }
@@ -2633,8 +2636,8 @@ impl Materials {
         Some(state)
     }
 
-    /// Whether the install has the material definition ("Water.mat") and it parses; a pass that fails where this is true
-    /// has no technique the engine draws.
+    /// Whether the install has the material definition ("Water.mat") and it parses; a pass that fails where this is
+    /// true has no technique the engine draws.
     pub fn has_definition(&self, definition: &str) -> bool {
         CString::new(definition).is_ok_and(|d| unsafe { ffi::dl_materials_has_definition(self.0, d.as_ptr()) } != 0)
     }
@@ -2705,8 +2708,8 @@ impl Materials {
     }
 }
 
-/// The sampler of a pass's parameter `at` as the shim gives it (`dl_pass_parameter_sampler`); `None` for one that is not a
-/// texture its pixel shader samples.
+/// The sampler of a pass's parameter `at` as the shim gives it (`dl_pass_parameter_sampler`); `None` for one that is
+/// not a texture its pixel shader samples.
 fn pass_parameter_sampler(raw: *const ffi::Pass, at: u32) -> Option<TextureSampler> {
     let (mut values, mut set) = ([0u32; SAMPLER_STATE_COUNT], [0u8; SAMPLER_STATE_COUNT]);
     let unit = unsafe { ffi::dl_pass_parameter_sampler(raw, at, values.as_mut_ptr(), set.as_mut_ptr()) };
@@ -3234,8 +3237,8 @@ impl PartialEq for Gff4Struct {
 }
 
 /// A [`Gff4`] file's fields set in a copy of its bytes (core's `gff4::Editor`): each struct named by the file's own
-/// [`Gff4Node`], each set answering false, with nothing set, for a field the struct's template lacks or of another type.
-/// It borrows the file.
+/// [`Gff4Node`], each set answering false, with nothing set, for a field the struct's template lacks or of another
+/// type. It borrows the file.
 pub struct Gff4Editor<'a> {
     raw: *mut ffi::Gff4Editor,
     file: std::marker::PhantomData<&'a Gff4>,
@@ -3362,8 +3365,8 @@ pub struct Grid {
 /// `Pathfinding::Grid::GetClearance`'s result before anything is read: `FLD1` at 0x00A46830.
 const DEFAULT_CLEARANCE: f32 = 1.0;
 
-/// `Pathfinding::Grid::GetClearance` (0x00A46830): the grid entry's +0x34 only when its columns (+0x20) and rows (+0x24) are
-/// both above 0 (the compares at 0x00A46852 on), else the 1.0 the result starts as (`FLD1`, 0x00A46830).
+/// `Pathfinding::Grid::GetClearance` (0x00A46830): the grid entry's +0x34 only when its columns (+0x20) and rows
+/// (+0x24) are both above 0 (the compares at 0x00A46852 on), else the 1.0 the result starts as (`FLD1`, 0x00A46830).
 pub fn get_clearance(columns: i32, rows: i32, stored: f32) -> f32 {
     if columns > 0 && rows > 0 {
         stored
@@ -3495,9 +3498,9 @@ pub struct ClipChannel {
     pub keys: Vec<(f32, [f32; 4])>,
 }
 
-/// An animation clip (`.ani`): its length in seconds, whether it adds to what plays (AnimationIsAdditive, 4011) or overrides
-/// it (AnimationIsOverride, 4012), whether its translation keys are played unscaled by the figure's animation scale
-/// (AnimationIgnoreScale, 4040), its channels.
+/// An animation clip (`.ani`): its length in seconds, whether it adds to what plays (AnimationIsAdditive, 4011) or
+/// overrides it (AnimationIsOverride, 4012), whether its translation keys are played unscaled by the figure's animation
+/// scale (AnimationIgnoreScale, 4040), its channels.
 #[derive(Clone, Debug)]
 pub struct Clip {
     pub length: f32,
@@ -3663,8 +3666,8 @@ impl Index {
         }
     }
 
-    /// The flags of the node an animation's clip is in one named tree (a placeable's BlendTree): `None` where the tree is
-    /// missing, `Some(None)` for a clip with no node.
+    /// The flags of the node an animation's clip is in one named tree (a placeable's BlendTree): `None` where the tree
+    /// is missing, `Some(None)` for a clip with no node.
     pub fn anim_clip_flags_in_tree(&self, tree: &str, animation: i32) -> Option<Option<u32>> {
         let tree = c_text(tree).ok()?;
         match unsafe { ffi::dl_anim_clip_loops_in_tree(self.0, tree.as_ptr(), animation) } {
@@ -3675,8 +3678,8 @@ impl Index {
     }
 
     /// Whether a creature first made as apr_base row `first` can take the appearance of row `target` (core's
-    /// `character::CanTakeAppearance` over `KindMask` of the first row's ModelType, as `SETAPPEARANCETYPE` 0x00674C80 tests
-    /// it); `None` where either row is missing.
+    /// `character::CanTakeAppearance` over `KindMask` of the first row's ModelType, as `SETAPPEARANCETYPE` 0x00674C80
+    /// tests it); `None` where either row is missing.
     pub fn model_takes_appearance(&self, first: i32, target: i32) -> Option<bool> {
         match unsafe { ffi::dl_model_takes_appearance(self.0, first, target) } {
             -1 => None,
@@ -3686,7 +3689,8 @@ impl Index {
 }
 
 /// The wind a `.wnd` gives the trees (core's wind::WindOf; DAOLib dev/TREES.md 5): what the exe hands each tree
-/// CSpeedWind (`LoadWinds` 0x005369C0): strength, direction, the gusts' strengths and durations, the frequency a second.
+/// CSpeedWind (`LoadWinds` 0x005369C0): strength, direction, the gusts' strengths and durations, the frequency a
+/// second.
 pub fn wind_read(bytes: &[u8]) -> Option<[f32; 9]> {
     let mut out = [0f32; 9];
     let n = u32::try_from(bytes.len()).ok()?;
@@ -3734,9 +3738,9 @@ pub fn effect_type_name(kind: i32) -> Option<String> {
 }
 
 impl Index {
-    /// The table files whose names start with `prefix` (any case), in the order the game lists them (their sources', then
-    /// by name: core's `SortFiles`), each the copy the game takes: the parts of an M2DA the engine builds from a prefix
-    /// alone, as `M2DA::M2DA(L"PRCSCR_")` (0x006FBA00) does. The names keep ".gda".
+    /// The table files whose names start with `prefix` (any case), in the order the game lists them (their sources',
+    /// then by name: core's `SortFiles`), each the copy the game takes: the parts of an M2DA the engine builds from a
+    /// prefix alone, as `M2DA::M2DA(L"PRCSCR_")` (0x006FBA00) does. The names keep ".gda".
     pub fn prefix_files(&self, prefix: &str) -> Result<Vec<String>> {
         let c = c_text(prefix)?;
         let size = unsafe { ffi::dl_prefix_files(self.0, c.as_ptr(), std::ptr::null_mut(), 0) };
@@ -3809,9 +3813,9 @@ pub fn walk_patches(bytes: &[u8]) -> Result<Vec<WalkPatch>> {
     Ok(out)
 }
 
-/// A cutscene curve's value at a time on the cut's clock, as the engine samples it (core's cutscene::ValueAt, DAOLib #184;
-/// `Curve::ValueAt` 0x007D2440): its base where it has no vertices, the vertices' own transitions between them (the last
-/// one's goes unused).
+/// A cutscene curve's value at a time on the cut's clock, as the engine samples it (core's cutscene::ValueAt, DAOLib
+/// #184; `Curve::ValueAt` 0x007D2440): its base where it has no vertices, the vertices' own transitions between them
+/// (the last one's goes unused).
 pub fn curve_value_at(base: f32, vertices: impl IntoIterator<Item = CurveVertex>, time: f32) -> f32 {
     let vertices: Vec<ffi::dl_curve_vertex> = vertices
         .into_iter()
@@ -3827,24 +3831,24 @@ pub fn curve_value_at(base: f32, vertices: impl IntoIterator<Item = CurveVertex>
 }
 
 /// A clip's travel keys of (time, x, y, z), cumulative from its start, sampled at a time into the clip by core's
-/// `gad::PositionAt` (the sampler a clip's .gad uses, `Gad::position_at`; the engine's 0x00A38DE0): the first key before
-/// the first and the last after the last. None for no keys.
+/// `gad::PositionAt` (the sampler a clip's .gad uses, `Gad::position_at`; the engine's 0x00A38DE0): the first key
+/// before the first and the last after the last. None for no keys.
 pub fn gad_keys_position_at(keys: &[[f32; 4]], time: f32) -> Option<[f32; 3]> {
     let mut xyz = [0.0f32; 3];
     (unsafe { ffi::dl_gad_keys_position_at(keys.as_flattened().as_ptr(), keys.len(), time, xyz.as_mut_ptr()) } != 0)
         .then_some(xyz)
 }
 
-/// A clip's turn keys of (time, x, y, z, w), sampled at a time into the clip by core's `gad::OrientationAt` (the engine's
-/// 0x00A38D20), as [`gad_keys_position_at`]. None for no keys.
+/// A clip's turn keys of (time, x, y, z, w), sampled at a time into the clip by core's `gad::OrientationAt` (the
+/// engine's 0x00A38D20), as [`gad_keys_position_at`]. None for no keys.
 pub fn gad_keys_orientation_at(keys: &[[f32; 5]], time: f32) -> Option<[f32; 4]> {
     let mut xyzw = [0.0f32; 4];
     (unsafe { ffi::dl_gad_keys_orientation_at(keys.as_flattened().as_ptr(), keys.len(), time, xyzw.as_mut_ptr()) } != 0)
         .then_some(xyzw)
 }
 
-/// A curve's vertex as DAOLib's sampler takes it: its (time, value) and the transition from it to the next: 0 a 2-D cubic
-/// Bezier whose controls are absolute (time, value) points, 1 linear, 2 step.
+/// A curve's vertex as DAOLib's sampler takes it: its (time, value) and the transition from it to the next: 0 a 2-D
+/// cubic Bezier whose controls are absolute (time, value) points, 1 linear, 2 step.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CurveVertex {
     pub time: f32,
@@ -4379,8 +4383,8 @@ pub struct AreaObject {
     pub at: [f32; 3],
     pub turn: [f32; 4],
     pub active: bool,
-    /// Its Importance (0, or 1 for a creature only the harder difficulties add: CCArea::ReadCreatureList 0x00683820); 0 where
-    /// the instance has none.
+    /// Its Importance (0, or 1 for a creature only the harder difficulties add: CCArea::ReadCreatureList 0x00683820); 0
+    /// where the instance has none.
     pub importance: i32,
     pub vars: Vec<(String, i64)>,
     /// The floats of its own VarTable (type 2).
@@ -4402,8 +4406,8 @@ pub struct AreaObject {
     /// A creature's or placeable's own fields which the engine takes over its template's (#275); all none for the other
     /// kinds.
     pub fields: InstanceFields,
-    /// What `CCObject::ReadFields` (0x0069AAD0) reads of the instance besides: its reaction override, last hostile actor and
-    /// event listeners.
+    /// What `CCObject::ReadFields` (0x0069AAD0) reads of the instance besides: its reaction override, last hostile
+    /// actor and event listeners.
     pub reactions: ObjectReactions,
 }
 
@@ -4426,8 +4430,8 @@ pub struct InstanceFields {
     pub is_selectable: Option<bool>,
     /// A creature's Trackable (+0xB94).
     pub trackable: Option<i32>,
-    /// TeamId (CCObject::ReadFields 0x0069AAD0, +0x3C0/+0x3C4) and Rank (a placeable's +0x6BC): the plots find a team by
-    /// GetTeam (the Fade's spirit wolves are team 4 in the .are, -1 in their template).
+    /// TeamId (CCObject::ReadFields 0x0069AAD0, +0x3C0/+0x3C4) and Rank (a placeable's +0x6BC): the plots find a team
+    /// by GetTeam (the Fade's spirit wolves are team 4 in the .are, -1 in their template).
     pub team: Option<i32>,
     pub rank: Option<i32>,
     /// A placeable's Useable: its interactive flag (SetObjectInteractive, +0x42C; the Fade's weapon racks, fire and
@@ -4566,8 +4570,8 @@ pub struct Area {
     /// The script its events go to (ScriptResRefID).
     pub script: String,
     pub area_id: Option<i32>,
-    /// Its own VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, AREA_ID and the rest): the variables the engine puts on the area
-    /// object when it is first made.
+    /// Its own VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, AREA_ID and the rest): the variables the engine puts on
+    /// the area object when it is first made.
     pub variables: AreaVars,
     /// Its display name's string reference (the Name field; none where it has none).
     pub name: Option<u32>,
@@ -4881,8 +4885,8 @@ impl Morph {
     }
 }
 
-/// A head preset (`.mop`, core's preset::PresetOf) as the appearance scene's editor changes it, then composed into the head
-/// it makes (core's preset::ComposeHead).
+/// A head preset (`.mop`, core's preset::PresetOf) as the appearance scene's editor changes it, then composed into the
+/// head it makes (core's preset::ComposeHead).
 pub struct HeadPreset(*mut ffi::HeadPreset);
 // The handle is owned and changed through `&mut self` alone.
 unsafe impl Send for HeadPreset {}
@@ -4980,12 +4984,12 @@ impl HeadPreset {
 /// What character creation's appearance scene offers, as `chargenmorphcfg.xml` lists it: the head presets, hairs,
 /// beards, colours, tattoos and skins, whose counts are the appearance sliders' ranges.
 ///
-/// The engine's `GUI::CharGenMorphConfig` (GOG): `Get` 0x008042D0 loads the file once into a global (`Load` 0x00802290, the
-/// parser's `StartElementCallback` 0x00802260 and `EndElementCallback` 0x007FFA60 over `HandleElement` 0x00800B20, which
-/// reads each `resource`'s `name` by `LookupKeyword` 0x007FFD70, a case-folded key search, and pops the element in
-/// `HandleEndElement` 0x007FF990), read here as it reads it ([`MorphConfig::load`]). A hair's `cut` makes one entry per
-/// digit 0 to 4, a hair with an empty one one entry and no cut; after the load every list but the beards has at least
-/// one entry, an empty name, and each race has a cut per hair (`Load`'s tail). Its constructor and destructor
+/// The engine's `GUI::CharGenMorphConfig` (GOG): `Get` 0x008042D0 loads the file once into a global (`Load` 0x00802290,
+/// the parser's `StartElementCallback` 0x00802260 and `EndElementCallback` 0x007FFA60 over `HandleElement` 0x00800B20,
+/// which reads each `resource`'s `name` by `LookupKeyword` 0x007FFD70, a case-folded key search, and pops the element
+/// in `HandleEndElement` 0x007FF990), read here as it reads it ([`MorphConfig::load`]). A hair's `cut` makes one entry
+/// per digit 0 to 4, a hair with an empty one one entry and no cut; after the load every list but the beards has at
+/// least one entry, an empty name, and each race has a cut per hair (`Load`'s tail). Its constructor and destructor
 /// (0x00802CD0, 0x007FFC10) are the lists' storage.
 #[derive(Clone, Debug, Default)]
 pub struct MorphConfig {
@@ -5083,7 +5087,8 @@ impl MorphConfig {
     }
 }
 
-/// The root element's kind on `HandleElement`'s element stack: pushed for `morph_config` when the stack is empty (0x00801BA0).
+/// The root element's kind on `HandleElement`'s element stack: pushed for `morph_config` when the stack is empty
+/// (0x00801BA0).
 const MORPH_ROOT: u32 = 6;
 /// A `resource`'s kind (0x00800D10).
 const MORPH_RESOURCE: u32 = 7;
@@ -5117,8 +5122,8 @@ struct MorphConfigReader {
     for_all: [Vec<String>; 11],
 }
 
-/// `GUI::CharGenMorphConfig::LookupKeyword` (0x007FFD70): the value of the first attribute whose name is `key` in any case
-/// (`String::EqualsNoCase` 0x00851E00), none where no attribute is.
+/// `GUI::CharGenMorphConfig::LookupKeyword` (0x007FFD70): the value of the first attribute whose name is `key` in any
+/// case (`String::EqualsNoCase` 0x00851E00), none where no attribute is.
 fn lookup_keyword<'a>(attributes: &'a [(String, String)], key: &str) -> Option<&'a str> {
     attributes
         .iter()
@@ -5127,9 +5132,9 @@ fn lookup_keyword<'a>(attributes: &'a [(String, String)], key: &str) -> Option<&
 }
 
 impl MorphConfigReader {
-    /// `GUI::CharGenMorphConfig::HandleElement` (0x00800B20): an opening tag, its element's kind pushed where it may stand
-    /// (a resource under a race or a list, a race under a list, a list under the root, the root first); where it pushed
-    /// nothing, 0x16 ([`MORPH_OTHER`], 0x00801BCD). A resource's `name` is then put in the list it stands in.
+    /// `GUI::CharGenMorphConfig::HandleElement` (0x00800B20): an opening tag, its element's kind pushed where it may
+    /// stand (a resource under a race or a list, a race under a list, a list under the root, the root first); where it
+    /// pushed nothing, 0x16 ([`MORPH_OTHER`], 0x00801BCD). A resource's `name` is then put in the list it stands in.
     fn handle_element(&mut self, name: &str, attributes: &[(String, String)]) {
         let before = self.stack.len();
         let top = self.stack.last().copied();
@@ -5200,8 +5205,8 @@ impl MorphConfigReader {
     }
 }
 
-/// `chargenmorphcfg.xml`'s bytes as text: UTF-16 by its byte order mark (or a NUL after its first byte), else UTF-8 (its
-/// mark dropped).
+/// `chargenmorphcfg.xml`'s bytes as text: UTF-16 by its byte order mark (or a NUL after its first byte), else UTF-8
+/// (its mark dropped).
 fn morph_config_text(bytes: &[u8]) -> String {
     let utf16 = |little: bool, body: &[u8]| {
         let units: Vec<u16> = body
@@ -5246,7 +5251,8 @@ const BYTE_ORDER_MARK: char = '\u{FEFF}';
 /// before `StartElementCallback` (0x00802260) is given the attribute.
 const XML_HEX_RADIX: u32 = 16;
 
-/// An XML attribute value or text with its references read (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#N;`, `&#xN;`).
+/// An XML attribute value or text with its references read (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#N;`,
+/// `&#xN;`).
 fn xml_unescape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -5283,8 +5289,8 @@ fn xml_unescape(raw: &str) -> String {
 
 /// The elements of an XML text in order, each opening tag (its name and attributes) handed to the reader's
 /// `handle_element` and each closing one (a self-closed element's too) to its `handle_end_element`, as the exe's parser
-/// calls `StartElementCallback` (0x00802260) and `EndElementCallback` (0x007FFA60). Declarations, comments, doctypes and
-/// CDATA are passed over; text is not an element.
+/// calls `StartElementCallback` (0x00802260) and `EndElementCallback` (0x007FFA60). Declarations, comments, doctypes
+/// and CDATA are passed over; text is not an element.
 fn xml_elements(text: &str, reader: &mut MorphConfigReader) -> Result<()> {
     let bad = |what: &str| Error(format!("chargenmorphcfg.xml: {what}"));
     let mut rest = text;
@@ -5361,10 +5367,10 @@ mod morph_config_tests {
         config.list(kind, race_gender).to_vec()
     }
 
-    /// `HandleEndElement` (0x007FF990): a closing tag pops the innermost open element, so the elements after it are read
-    /// against its parent again. After `</human_male>` a sibling `human_female` is read under `heads` (a race element is
-    /// taken only under a list, 0x00800B20); after `</heads>`, `hair_colors` is read under `morph_config` (a list for all
-    /// is taken only under the root, 6).
+    /// `HandleEndElement` (0x007FF990): a closing tag pops the innermost open element, so the elements after it are
+    /// read against its parent again. After `</human_male>` a sibling `human_female` is read under `heads` (a race
+    /// element is taken only under a list, 0x00800B20); after `</heads>`, `hair_colors` is read under `morph_config` (a
+    /// list for all is taken only under the root, 6).
     #[test]
     fn a_closing_tag_returns_to_the_parent_element() {
         let config = MorphConfig::load(
@@ -5382,8 +5388,8 @@ mod morph_config_tests {
     }
 
     /// `HandleEndElement` (0x007FF990) pops one element whatever closes: an element `HandleElement` does not know still
-    /// pushes one (0x16, when nothing else was pushed), so its closing tag pops only it and the list it sits in is still
-    /// the open one. The resource after it is the list's, and the list after the list is read under the root.
+    /// pushes one (0x16, when nothing else was pushed), so its closing tag pops only it and the list it sits in is
+    /// still the open one. The resource after it is the list's, and the list after the list is read under the root.
     #[test]
     fn a_closing_tag_pops_only_the_innermost_element() {
         let config = MorphConfig::load(
@@ -5402,10 +5408,10 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "skins", 0), ["s"]);
     }
 
-    /// `EndElementCallback` (0x007FFA60) hands every closing tag to `HandleEndElement` (0x007FF990), whatever it closes: a
-    /// `resource` (self-closed or not), an unknown element two deep, a race, a list. Each pops one element, so the
-    /// resources after each are read against the same race, the next race under the same list, and the list after
-    /// it under the root.
+    /// `EndElementCallback` (0x007FFA60) hands every closing tag to `HandleEndElement` (0x007FF990), whatever it
+    /// closes: a `resource` (self-closed or not), an unknown element two deep, a race, a list. Each pops one element,
+    /// so the resources after each are read against the same race, the next race under the same list, and the list
+    /// after it under the root.
     #[test]
     fn every_closing_tag_pops_one_element_whatever_it_closes() {
         let config = MorphConfig::load(
@@ -5456,8 +5462,8 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "skins", 0), ["a", "b", "c"]);
     }
 
-    /// `LookupKeyword` (0x007FFD70) answers at the first attribute whose name matches (0x007FFEBF): of `name` and `NAME`
-    /// on one resource, the one written first gives the entry.
+    /// `LookupKeyword` (0x007FFD70) answers at the first attribute whose name matches (0x007FFEBF): of `name` and
+    /// `NAME` on one resource, the one written first gives the entry.
     #[test]
     fn the_first_attribute_of_the_name_gives_the_entry() {
         let config = MorphConfig::load(
@@ -5490,8 +5496,8 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "heads", 0), ["a", "b"]);
     }
 
-    /// `HandleElement` (0x00800B20) finds a hair's `cut` by `LookupKeyword` (0x007FFD70) too (0x00801D40): `CUT` is found
-    /// as `cut` is, and of `cut` and `CUT` on one hair the one written first gives the cuts.
+    /// `HandleElement` (0x00800B20) finds a hair's `cut` by `LookupKeyword` (0x007FFD70) too (0x00801D40): `CUT` is
+    /// found as `cut` is, and of `cut` and `CUT` on one hair the one written first gives the cuts.
     #[test]
     fn a_hairs_cut_is_found_in_any_case_the_first_written() {
         let config = MorphConfig::load(
@@ -5574,8 +5580,9 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "skins", 0), ["a", "b"]);
     }
 
-    /// `HandleElement` (0x00800B20) takes `morph_config` as the root only when no element is open (0x00801B99): one inside
-    /// a list is no root, so a list inside it is pushed as 0x16 (0x00801BCD) and its resources add nothing, and its closing tag returns to the list around it.
+    /// `HandleElement` (0x00800B20) takes `morph_config` as the root only when no element is open (0x00801B99): one
+    /// inside a list is no root, so a list inside it is pushed as 0x16 (0x00801BCD) and its resources add nothing, and
+    /// its closing tag returns to the list around it.
     #[test]
     fn morph_config_is_the_root_only_when_nothing_is_open() {
         let config = MorphConfig::load(
@@ -5742,9 +5749,9 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "hair_cuts", 1), ["1", "2"]);
     }
 
-    /// A hair with an empty `cut` makes one hair of its name and no cut (0x00801D6A: the name alone pushed to the hairs,
-    /// nothing to the cuts at (race + 0xD) * 0x10); `Load` (0x00802473) then gives the race a cut per hair, so its cut
-    /// is 0.
+    /// A hair with an empty `cut` makes one hair of its name and no cut (0x00801D6A: the name alone pushed to the
+    /// hairs, nothing to the cuts at (race + 0xD) * 0x10); `Load` (0x00802473) then gives the race a cut per hair, so
+    /// its cut is 0.
     #[test]
     fn an_empty_cut_makes_one_hair_whose_cut_is_0() {
         let config = MorphConfig::load(
@@ -5863,8 +5870,8 @@ mod morph_config_tests {
         }
     }
 
-    /// `Load` (0x00802390) gives a race's heads an empty name only where none was read: a race with heads keeps just its
-    /// own, the others get the one empty name.
+    /// `Load` (0x00802390) gives a race's heads an empty name only where none was read: a race with heads keeps just
+    /// its own, the others get the one empty name.
     #[test]
     fn a_race_without_heads_gets_one_empty_head() {
         let config = MorphConfig::load(
@@ -5876,8 +5883,8 @@ mod morph_config_tests {
         }
     }
 
-    /// `Load` (0x008023DE) gives a race's hairs an empty name where none was read, and then that race's cuts are one cut
-    /// 0 (0x00802473); a race with hairs keeps its own hairs and cuts.
+    /// `Load` (0x008023DE) gives a race's hairs an empty name where none was read, and then that race's cuts are one
+    /// cut 0 (0x00802473); a race with hairs keeps its own hairs and cuts.
     #[test]
     fn a_race_without_hairs_gets_one_empty_hair_of_cut_0() {
         let config = MorphConfig::load(
@@ -5891,8 +5898,8 @@ mod morph_config_tests {
         }
     }
 
-    /// `Load` makes a race's cuts as many as its hairs (0x00802447, 0x00802473): the hairs with an empty cut made no cut,
-    /// so cut 0 is added at the end for each, the cuts read keeping their order and not their hairs' places.
+    /// `Load` makes a race's cuts as many as its hairs (0x00802447, 0x00802473): the hairs with an empty cut made no
+    /// cut, so cut 0 is added at the end for each, the cuts read keeping their order and not their hairs' places.
     #[test]
     fn the_cuts_are_made_as_many_as_the_hairs_with_0_at_the_end() {
         let config = MorphConfig::load(
@@ -5911,8 +5918,8 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "hair_cuts", 2), ["3", "1", "2", "0", "0"]);
     }
 
-    /// `Load` (0x008024B4 to 0x00802810) gives each of the eleven lists for all an empty name where none was read; a list
-    /// with entries keeps just its own.
+    /// `Load` (0x008024B4 to 0x00802810) gives each of the eleven lists for all an empty name where none was read; a
+    /// list with entries keeps just its own.
     #[test]
     fn a_list_for_all_without_entries_gets_one_empty_entry() {
         let config = MorphConfig::load(
@@ -6016,9 +6023,9 @@ mod add_in_record_get_localized_text_tests {
         "fr-fr", "it-it", "de-de", "es-es", "pl-pl", "ru-ru", "pseudo", "cs-cz", "hu-hu",
     ];
 
-    /// The titles `locale` gives two add-ins of an AddIns.xml made here, over an install with nothing else in it: `Full`,
-    /// whose Title has a text in every language ("Full in <language>"), and `Sparse`, whose Title has a DefaultText and a
-    /// German text only.
+    /// The titles `locale` gives two add-ins of an AddIns.xml made here, over an install with nothing else in it:
+    /// `Full`, whose Title has a text in every language ("Full in <language>"), and `Sparse`, whose Title has a
+    /// DefaultText and a German text only.
     fn titles(locale: &str) -> (String, String) {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let root = std::env::temp_dir().join(format!(
@@ -6065,7 +6072,8 @@ mod add_in_record_get_localized_text_tests {
         }
     }
 
-    /// Any other Locale gives the en-us text, the +0x17C slot (0x005EE059): en-us itself, none, a language with no slot.
+    /// Any other Locale gives the en-us text, the +0x17C slot (0x005EE059): en-us itself, none, a language with no
+    /// slot.
     #[test]
     fn any_other_locale_gives_the_en_us_text() {
         for locale in ["en-us", "", "ja-jp", "en-gb"] {
@@ -6146,7 +6154,8 @@ mod texture_quality_tests {
         assert_eq!(skipped_side(&dds(256, 4), 1), 0);
     }
 
-    /// The index is built for the language the options name and for en-us where they name none (install::Options::language).
+    /// The index is built for the language the options name and for en-us where they name none
+    /// (install::Options::language).
     #[test]
     fn the_language_is_the_options_and_en_us_by_default() {
         assert_eq!((language().as_str(), campaign().as_str()), ("en-us", "Single Player"));
@@ -6165,10 +6174,10 @@ mod texture_quality_tests {
         assert_eq!(*VOICE.lock().unwrap(), None, "an empty voice is the Locale's");
     }
 
-    /// `SetUpFileAliases` (0x0040F000) over an install whose text is Czech and whose voice is English only, as the game's
-    /// text-only localizations shipped: the Locale cs-cz is kept (its talk table is there), the VOLanguage cs-cz gives way
-    /// to en-us (no such voice folder), an unset Locale takes the setup's language, and a missing folder keeps what is
-    /// given.
+    /// `SetUpFileAliases` (0x0040F000) over an install whose text is Czech and whose voice is English only, as the
+    /// game's text-only localizations shipped: the Locale cs-cz is kept (its talk table is there), the VOLanguage cs-cz
+    /// gives way to en-us (no such voice folder), an unset Locale takes the setup's language, and a missing folder
+    /// keeps what is given.
     #[test]
     fn the_languages_settle_on_what_the_install_has() {
         let game = std::env::temp_dir().join(format!("paragon-languages-{}", std::process::id()));
@@ -6282,8 +6291,8 @@ mod texture_quality_tests {
         super::set_texture_quality(2);
     }
 
-    /// `SetTextureQuality` (0x00459060) asks only whether the quality is 0 (NEG/SBB at 0x0045908C): a quality outside 0 to
-    /// 2 hands `SetMipSkip` 1, so no mip is dropped.
+    /// `SetTextureQuality` (0x00459060) asks only whether the quality is 0 (NEG/SBB at 0x0045908C): a quality outside 0
+    /// to 2 hands `SetMipSkip` 1, so no mip is dropped.
     #[test]
     fn a_quality_outside_the_range_drops_no_mip() {
         let _turn = QUALITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -6437,7 +6446,8 @@ mod sample_vector_keys_tests {
         assert_near(sample(&keys, 1.0), [2.0, 3.0, 4.0], "on an inner key");
     }
 
-    /// 0x00A38C60 has no dot test (unlike `InterpolateRotationKeys` 0x00A38BF0): opposite keys blend through the origin.
+    /// 0x00A38C60 has no dot test (unlike `InterpolateRotationKeys` 0x00A38BF0): opposite keys blend through the
+    /// origin.
     #[test]
     fn opposite_keys_blend_through_the_origin_unflipped() {
         let keys = [(0.0, [1.0, 2.0, 3.0]), (1.0, [-1.0, -2.0, -3.0])];
@@ -6876,8 +6886,8 @@ mod gff4_has_field_tests {
         b
     }
 
-    /// The top struct (template 0) lists fields 100 and 101 and two struct fields: 200, a struct of the empty template 1,
-    /// and 300, a struct of template 5, which the file does not have. Field 100 holds 7 and field 101 holds 0.
+    /// The top struct (template 0) lists fields 100 and 101 and two struct fields: 200, a struct of the empty template
+    /// 1, and 300, a struct of template 5, which the file does not have. Field 100 holds 7 and field 101 holds 0.
     fn sample() -> Gff4 {
         let root: &[Field] = &[
             (100, U32, 0),
@@ -6893,8 +6903,8 @@ mod gff4_has_field_tests {
         Gff4::parse(&file(&[(b"ROOT", 16, root), (b"EMPT", 4, empty)], &data)).expect("a GFF4 file")
     }
 
-    /// `Gff4::BlockRef::HasField` (0x004D9F90): a field the struct's template lists is found (`FindFieldById` 0x004D5230
-    /// gives its entry), wherever it sits in the template's field list.
+    /// `Gff4::BlockRef::HasField` (0x004D9F90): a field the struct's template lists is found (`FindFieldById`
+    /// 0x004D5230 gives its entry), wherever it sits in the template's field list.
     #[test]
     fn a_field_the_template_lists_is_there() {
         let file = sample();
@@ -6903,8 +6913,8 @@ mod gff4_has_field_tests {
         assert!(root.child(200).is_some());
     }
 
-    /// `HasField` (0x004D9F90): an id the template does not list is not there, even next to ids it does list. The compare is
-    /// an exact 32-bit equality (0x004D5288).
+    /// `HasField` (0x004D9F90): an id the template does not list is not there, even next to ids it does list. The
+    /// compare is an exact 32-bit equality (0x004D5288).
     #[test]
     fn an_id_the_template_does_not_list_is_absent() {
         let file = sample();
@@ -6932,7 +6942,8 @@ mod gff4_has_field_tests {
     }
 
     /// `HasField` (0x004D9F90): a template index past the file's templates reads as the empty default template
-    /// (`GetTemplateView` 0x004D9D77, 0x00C1D050), so nothing can be found through it; a file with no templates has no struct.
+    /// (`GetTemplateView` 0x004D9D77, 0x00C1D050), so nothing can be found through it; a file with no templates has no
+    /// struct.
     #[test]
     fn a_template_the_file_does_not_have_has_no_fields() {
         let gff = sample();
@@ -6942,8 +6953,8 @@ mod gff4_has_field_tests {
         assert!(none.root().is_none());
     }
 
-    /// `HasField` (0x004D9F90): the answer is the template's, not the value's. A listed field holding 0 is there just as
-    /// one holding 7 is.
+    /// `HasField` (0x004D9F90): the answer is the template's, not the value's. A listed field holding 0 is there just
+    /// as one holding 7 is.
     #[test]
     fn a_field_holding_zero_is_still_there() {
         let file = sample();
@@ -6954,9 +6965,9 @@ mod gff4_has_field_tests {
 
 #[cfg(test)]
 mod gff4_flat_ref_template_view_tests {
-    //! `Gff4::FlatRef::GetTemplateView` (0x00A2AE90): a struct reference reads through its file's template at the index it
-    //! carries (`File::GetTemplateView` 0x004D9D50), or through the empty default template (0x00C1D050) where the file has
-    //! no template at that index.
+    //! `Gff4::FlatRef::GetTemplateView` (0x00A2AE90): a struct reference reads through its file's template at the index
+    //! it carries (`File::GetTemplateView` 0x004D9D50), or through the empty default template (0x00C1D050) where the
+    //! file has no template at that index.
     use super::Gff4;
     use super::gff4_has_field_tests::{Field, file};
 
@@ -6965,8 +6976,8 @@ mod gff4_flat_ref_template_view_tests {
     /// A GFF4 field's type: an unsigned 32-bit number (`Element::U32`).
     const U32: u32 = super::Element::U32 as u32;
 
-    /// The root's struct fields: of template 1, of template 2, of template 3 (the file's template count, the first index
-    /// it lacks) and of template 4.
+    /// The root's struct fields: of template 1, of template 2, of template 3 (the file's template count, the first
+    /// index it lacks) and of template 4.
     const FIRST: u32 = 10;
     const SECOND: u32 = 11;
     const AT_COUNT: u32 = 12;
@@ -6975,9 +6986,9 @@ mod gff4_flat_ref_template_view_tests {
     const A: u32 = 100;
     const B: u32 = 101;
 
-    /// Three templates: the root (20 bytes), FRST (4 bytes: A at 0) and SCND (8 bytes: B at 0, A at 4). The root holds a
-    /// FRST at 0, a SCND at 4, and structs of templates 3 and 4 at 12 and 16. The data words are 7, 8, 9, 0, 0, so FRST's
-    /// A is 7, SCND's B is 8 and SCND's A is 9.
+    /// Three templates: the root (20 bytes), FRST (4 bytes: A at 0) and SCND (8 bytes: B at 0, A at 4). The root holds
+    /// a FRST at 0, a SCND at 4, and structs of templates 3 and 4 at 12 and 16. The data words are 7, 8, 9, 0, 0, so
+    /// FRST's A is 7, SCND's B is 8 and SCND's A is 9.
     fn sample() -> Gff4 {
         let root: &[Field] = &[
             (FIRST, 1 | (STRUCT << 16), 0),
@@ -7029,8 +7040,8 @@ mod gff4_flat_ref_template_view_tests {
         }
     }
 
-    /// A file with no templates (JZ at 0x004D9D5C) has only the empty default template, so nothing is found in it: it has
-    /// no struct with a field.
+    /// A file with no templates (JZ at 0x004D9D5C) has only the empty default template, so nothing is found in it: it
+    /// has no struct with a field.
     #[test]
     fn get_template_view_0x00a2ae90_a_file_with_no_templates_has_no_fields() {
         let none = Gff4::parse(&file(&[], &[])).expect("a GFF4 file with no templates");
@@ -7162,8 +7173,8 @@ mod gff4_struct_list_element_tests {
 
 #[cfg(test)]
 mod gff4_root_ref_tests {
-    //! `Gff4::File::GetRootRef` (0x004DAAA0): the root is the file's own, at offset 0 of its data, typed by the label of
-    //! template 0.
+    //! `Gff4::File::GetRootRef` (0x004DAAA0): the root is the file's own, at offset 0 of its data, typed by the label
+    //! of template 0.
     use super::Gff4;
     use super::gff4_has_field_tests::{Field, U32, file};
 
@@ -7207,8 +7218,8 @@ mod gff4_root_ref_tests {
         assert_eq!(root.int(101), Some(5));
     }
 
-    /// The root names the file it was taken from (this+0x30 stored at 0x004DAAC4): two files of the same layout give roots
-    /// that each read their own data.
+    /// The root names the file it was taken from (this+0x30 stored at 0x004DAAC4): two files of the same layout give
+    /// roots that each read their own data.
     #[test]
     fn the_root_reads_its_own_file() {
         let fields: &[Field] = &[(100, U32, 0)];
@@ -7222,8 +7233,9 @@ mod gff4_root_ref_tests {
 #[cfg(test)]
 mod gff4_get_uint8_tests {
     //! `Gff4::BlockRef::GetUInt8` (0x0062AB60): a field the struct's template lists answers its byte in the struct's
-    //! data; one it does not list answers the caller's default. Here the reader is [`Gff4Node::int`](super::Gff4Node::int)
-    //! and the caller gives the default where it answers `None`, as [`get_uint8`] does.
+    //! data; one it does not list answers the caller's default. Here the reader is
+    //! [`Gff4Node::int`](super::Gff4Node::int) and the caller gives the default where it answers `None`, as
+    //! [`get_uint8`] does.
     use super::gff4_has_field_tests::{Field, file};
     use super::{Gff4, Gff4Node};
 
@@ -7301,8 +7313,9 @@ mod gff4_get_uint8_tests {
 
 #[cfg(test)]
 mod gff4_get_list_element_dword_tests {
-    //! `Gff4::BlockRef::GetListElementDword` (0x0067D330): element n of a struct's 32-bit list, as its raw bits; 0 where the
-    //! struct has no list or the element lies past it. Paragon reads the list whole ([`super::Gff4Node::numbers`]).
+    //! `Gff4::BlockRef::GetListElementDword` (0x0067D330): element n of a struct's 32-bit list, as its raw bits; 0
+    //! where the struct has no list or the element lies past it. Paragon reads the list whole
+    //! ([`super::Gff4Node::numbers`]).
     use super::{Element, Gff4, Gff4Node};
 
     /// A GFF4 field's flag: the field holds a list (DAOLib dao/core/Gff4.h `kList`).
@@ -7366,8 +7379,8 @@ mod gff4_get_list_element_dword_tests {
         file.root().expect("the top struct")
     }
 
-    /// A list the struct does not have gives nothing (FindChild 0x004D9DB0 finds no block; 0x0067D380 returns 0): a slot
-    /// holding the null offset, and a field the template does not list.
+    /// A list the struct does not have gives nothing (FindChild 0x004D9DB0 finds no block; 0x0067D380 returns 0): a
+    /// slot holding the null offset, and a field the template does not list.
     #[test]
     fn get_list_element_dword_0x0067d330_a_list_the_struct_lacks_gives_nothing() {
         let file = with_list(U32, None);
@@ -7399,8 +7412,8 @@ mod gff4_get_list_element_dword_tests {
     }
 
     /// An element past the list: `ReadUint32Checked` (0x00479A90) answers 0 when the element's 4 bytes end beyond the
-    /// block's size (`CMP EDX, [ECX + 0xC]; JA` at 0x00479A97, EAX cleared at 0x00479AA9). Paragon's list holds its count's
-    /// elements alone, so an index past it gives none.
+    /// block's size (`CMP EDX, [ECX + 0xC]; JA` at 0x00479A97, EAX cleared at 0x00479AA9). Paragon's list holds its
+    /// count's elements alone, so an index past it gives none.
     #[test]
     fn get_list_element_dword_0x0067d330_nothing_past_the_list_is_read() {
         let file = with_list(U32, Some(&[5, 6]));
@@ -7411,7 +7424,8 @@ mod gff4_get_list_element_dword_tests {
         assert!(root(&empty).numbers(VALUES).is_empty());
     }
 
-    /// The value is the raw 32 bits, unsigned: an S32 list's -1 and minimum come back as their two's-complement patterns.
+    /// The value is the raw 32 bits, unsigned: an S32 list's -1 and minimum come back as their two's-complement
+    /// patterns.
     #[test]
     fn get_list_element_dword_0x0067d330_a_negative_s32_comes_back_as_its_bits() {
         let file = with_list(S32, Some(&[(-1i32) as u32, i32::MIN as u32, 3]));
@@ -7474,8 +7488,8 @@ mod gff4_read_list_by_id_tests {
     }
 
     /// The top struct (16 bytes) holds [`NUMBERS`], a U32 list of 5 and 6 at data offset 16; [`MISSING`], [`NULL`];
-    /// [`STRUCTS`], a list of two ELEM structs (template 1) at data offset 28, whose [`ELEMENT_VALUE`] fields hold 70 and
-    /// 80; and [`PLAIN`], 9. The struct-list field is listed first, so fields are found by id, not by place.
+    /// [`STRUCTS`], a list of two ELEM structs (template 1) at data offset 28, whose [`ELEMENT_VALUE`] fields hold 70
+    /// and 80; and [`PLAIN`], 9. The struct-list field is listed first, so fields are found by id, not by place.
     fn sample() -> Gff4 {
         let root: &[Field] = &[
             (STRUCTS, 1 | ((LIST | STRUCT) << 16), 8),
@@ -7508,8 +7522,8 @@ mod gff4_read_list_by_id_tests {
         assert_eq!(structs[1].int(ELEMENT_VALUE), Some(80));
     }
 
-    /// The list is read as the field's type (`MOVZX ESI, word ptr [EDX + 0x4]` at 0x004569AA): a U32 list's elements are
-    /// 4 bytes each, little-endian; a struct list's elements are structs of the template the field names.
+    /// The list is read as the field's type (`MOVZX ESI, word ptr [EDX + 0x4]` at 0x004569AA): a U32 list's elements
+    /// are 4 bytes each, little-endian; a struct list's elements are structs of the template the field names.
     #[test]
     fn read_list_by_id_the_list_takes_the_fields_type() {
         let file = sample();
@@ -7554,9 +7568,9 @@ mod gff4_read_list_by_id_tests {
 
 #[cfg(test)]
 mod gff4_list_element_byte_tests {
-    //! `Gff4::BlockRef::GetListElementByte` (0x0047C940): element i of a list is the byte at 4 + i * the element type's size
-    //! in the list's block, 0 where the struct has no such list or the byte lies past the block. Paragon reads the list
-    //! whole ([`Gff4Node::list_bytes`]) and its callers take element i from it.
+    //! `Gff4::BlockRef::GetListElementByte` (0x0047C940): element i of a list is the byte at 4 + i * the element type's
+    //! size in the list's block, 0 where the struct has no such list or the byte lies past the block. Paragon reads the
+    //! list whole ([`Gff4Node::list_bytes`]) and its callers take element i from it.
     use super::{Element, Gff4};
 
     /// A template's field: (id, type | flags << 16, offset).
@@ -7596,8 +7610,9 @@ mod gff4_list_element_byte_tests {
     const WORDS: u32 = 101;
     const ABSENT: u32 = 102;
 
-    /// A file whose root holds a U8 list of `bytes` (field 100) and a U16 list of `words` (field 101). Each field's slot is
-    /// the list's offset in the data; a list is its count dword, then its elements. The words' list follows the bytes'.
+    /// A file whose root holds a U8 list of `bytes` (field 100) and a U16 list of `words` (field 101). Each field's
+    /// slot is the list's offset in the data; a list is its count dword, then its elements. The words' list follows the
+    /// bytes'.
     fn with_lists(bytes: &[u8], words: &[u16]) -> Gff4 {
         let root: &[Field] = &[
             (BYTES, Element::U8 as u32 | (LIST << 16), 0),
@@ -7660,8 +7675,8 @@ mod gff4_list_element_byte_tests {
         assert_eq!(element(&words, 2), 0x04);
     }
 
-    /// A byte past the list's block reads 0 (`ReadByteChecked` 0x00479AB0: offset + 1 > block size, JA at 0x00479ABA, XOR
-    /// AL,AL at 0x00479AC9), never the count or the elements of the list that follows it in the file. An empty list
+    /// A byte past the list's block reads 0 (`ReadByteChecked` 0x00479AB0: offset + 1 > block size, JA at 0x00479ABA,
+    /// XOR AL,AL at 0x00479AC9), never the count or the elements of the list that follows it in the file. An empty list
     /// reads 0 at index 0.
     #[test]
     fn get_list_element_byte_0x0047c940_past_the_list_reads_zero() {
@@ -7745,9 +7760,9 @@ mod room_anim_tree_tests {
 
 #[cfg(test)]
 mod select_technique_tests {
-    //! `MaterialLogicBlock::SelectTechnique` (0x005073C0), the walk [`Materials::semantics`] and [`Materials::pass_loaded`]
-    //! choose a semantic's technique by (core's `mat::Select`), on a shader model 3 device. Each test writes its own
-    //! materials.erf of one definition under the temporary directory; none reads the install.
+    //! `MaterialLogicBlock::SelectTechnique` (0x005073C0), the walk [`Materials::semantics`] and
+    //! [`Materials::pass_loaded`] choose a semantic's technique by (core's `mat::Select`), on a shader model 3 device.
+    //! Each test writes its own materials.erf of one definition under the temporary directory; none reads the install.
     use super::Materials;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -7779,8 +7794,8 @@ mod select_technique_tests {
         out
     }
 
-    /// The technique the semantic of a definition whose tree is `logic` draws with at `detail`, and whether the semantic
-    /// is valid; "" for no technique. A shader named [`GONE`] is not found, every other is.
+    /// The technique the semantic of a definition whose tree is `logic` draws with at `detail`, and whether the
+    /// semantic is valid; "" for no technique. A shader named [`GONE`] is not found, every other is.
     fn chosen(logic: &str, detail: i32) -> (String, bool) {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let game: PathBuf = std::env::temp_dir().join(format!(
@@ -7908,9 +7923,9 @@ mod select_technique_tests {
         assert_eq!(chosen(&tree, 3), (String::new(), false));
     }
 
-    /// The blocks are taken by `TestsPass` 0x00507280 at the graphics detail: of blocks for HIGH, MEDIUM, LOW and shader
-    /// model 2 in that order, detail 3 takes the first, 2 the MEDIUM one (HIGH is admitted at 3 alone), 1 the LOW one,
-    /// and 0, where every detail test and shader model 3 test fails, the shader model 2 one.
+    /// The blocks are taken by `TestsPass` 0x00507280 at the graphics detail: of blocks for HIGH, MEDIUM, LOW and
+    /// shader model 2 in that order, detail 3 takes the first, 2 the MEDIUM one (HIGH is admitted at 3 alone), 1 the
+    /// LOW one, and 0, where every detail test and shader model 3 test fails, the shader model 2 one.
     #[test]
     fn select_technique_0x005073c0_the_detail_level_picks_the_first_block_it_admits() {
         let tree = format!(

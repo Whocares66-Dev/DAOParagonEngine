@@ -1,30 +1,31 @@
-//! The full-screen scenes and their stack: which of the book's screens and the menus are up, in what order, and what the
-//! messages that open and close them do. The exe holds it in `GUI::DragonAgeGUISystem`: one vector of scene ids (+0x1E4,
-//! the last on top), each scene's shown byte (`GUIScene` +0xBC), the ring Tab steps through (+0x1D4) and the last of the
-//! ring shown (+0x1D0).
+//! The full-screen scenes and their stack: which of the book's screens and the menus are up, in what order, and what
+//! the messages that open and close them do. The exe holds it in `GUI::DragonAgeGUISystem`: one vector of scene ids
+//! (+0x1E4, the last on top), each scene's shown byte (`GUIScene` +0xBC), the ring Tab steps through (+0x1D4) and the
+//! last of the ring shown (+0x1D0).
 //!
 //! What happens, in order:
-//! 1. a scene is shown and pushed (`ShowAndPushScene` 0x00610CE0): kept as the ring's last when it is in the ring, shown
-//!    unless it is shown already, and its id pushed whatever (so a scene pushed twice is on the stack twice);
+//! 1. a scene is shown and pushed (`ShowAndPushScene` 0x00610CE0): kept as the ring's last when it is in the ring,
+//!    shown unless it is shown already, and its id pushed whatever (so a scene pushed twice is on the stack twice);
 //! 2. the top is popped (`PopFullScreen` 0x0060F1E0): closed, then its id taken off; `PopAllFullScreens` (0x0060F240)
 //!    pops until the stack is empty; `ShowOnlyFullScreen` (0x00611740) pops all, then shows and pushes one;
-//! 3. a scene closed (`CloseScene` 0x00606650, only a scene shown) is not shown from that call on, and its movie is told
-//!    `_root.FinishSceneFromGame()` in the same call (`GUISystem::CloseScreen` 0x00523FF0): here the stack keeps the scenes
-//!    closed until the host, which has the movies, takes them ([`FullScreenStack::take_closed`]) and tells each movie;
+//! 3. a scene closed (`CloseScene` 0x00606650, only a scene shown) is not shown from that call on, and its movie is
+//!    told `_root.FinishSceneFromGame()` in the same call (`GUISystem::CloseScreen` 0x00523FF0): here the stack keeps
+//!    the scenes closed until the host, which has the movies, takes them ([`FullScreenStack::take_closed`]) and tells
+//!    each movie;
 //! 4. the messages ([`Tree`]'s `handle_message_*` below) are the ways in: `SetFullScreenGUIMessage` (0x0060B260),
-//!    `ToggleFullScreenGUIMessage` (0x0060F2A0), `PushGUIScreenMessage` (0x00610D20), `PopGUIScreenMessage` (0x0060F270),
-//!    `HideGUIScreenMessage` (0x0060FAF0), `HideFullScreenGUIMessage` (0x0060B2E0), the cycles (0x006117B0, 0x00611890),
-//!    `DisplayLastFullScreenGUIMessage` (0x00611780) and `DialogBoxClosedMessage` (0x0060FB50); each that empties the stack
-//!    finishes the GUI mode where the exe's does;
+//!    `ToggleFullScreenGUIMessage` (0x0060F2A0), `PushGUIScreenMessage` (0x00610D20), `PopGUIScreenMessage`
+//!    (0x0060F270), `HideGUIScreenMessage` (0x0060FAF0), `HideFullScreenGUIMessage` (0x0060B2E0), the cycles
+//!    (0x006117B0, 0x00611890), `DisplayLastFullScreenGUIMessage` (0x00611780) and `DialogBoxClosedMessage`
+//!    (0x0060FB50); each that empties the stack finishes the GUI mode where the exe's does;
 //! 5. the GUI mode (game mode 3) and the screens ([`Tree::follow_gui_mode`]): its enter selects the screens' default
 //!    character, its leave pops every screen unless the world map is the load's screen.
 //!
 //! Where Paragon departs: in the exe the screen follows the mode (`SetFullScreenGUIMessage` asks for mode 3 and stores
 //! the screen in `GameModeGUI`, whose enter shows it, 0x007183C0, 0x007187D0); here a message shows its screen at once
-//! and the mode follows the screens ([`Tree::follow_gui_mode`] asks for it when one is up and finishes it when none is).
-//! Every screen a script opens, the loot panel among them (the inventory set full screen), is one message
-//! (panels/openers.rs), so the screen could follow the mode as the exe's does; the keys' and the movies' messages and the
-//! death screen's push still show a screen at once. The screen is up one frame sooner than the exe's.
+//! and the mode follows the screens ([`Tree::follow_gui_mode`] asks for it when one is up and finishes it when none
+//! is). Every screen a script opens, the loot panel among them (the inventory set full screen), is one message
+//! (panels/openers.rs), so the screen could follow the mode as the exe's does; the keys' and the movies' messages and
+//! the death screen's push still show a screen at once. The screen is up one frame sooner than the exe's.
 
 use super::scenes;
 use super::tree::Tree;
@@ -110,8 +111,8 @@ pub const SCREENS: [Screen; 22] = [
     Screen::PopupLayer,
 ];
 
-/// The menus Tab and Shift+Tab step through, in order, wrapping (the ring the constructor fills at +0x1D4: scenes 0, 8, 9,
-/// 0xF, 0x11, 0x14; 0x006164F8-0x0061671E).
+/// The menus Tab and Shift+Tab step through, in order, wrapping (the ring the constructor fills at +0x1D4: scenes 0, 8,
+/// 9, 0xF, 0x11, 0x14; 0x006164F8-0x0061671E).
 pub const CYCLE: [Screen; 6] = [
     Screen::CharacterRecord,
     Screen::Inventory,
@@ -121,7 +122,8 @@ pub const CYCLE: [Screen; 6] = [
     Screen::MainMenu,
 ];
 
-/// The twelve scenes `IsFullScreenPanelShown` (0x00606DB0) asks the shown byte of: one of them up keeps part of the HUD.
+/// The twelve scenes `IsFullScreenPanelShown` (0x00606DB0) asks the shown byte of: one of them up keeps part of the
+/// HUD.
 const PANELS: [Screen; 12] = [
     Screen::CharacterRecord,
     Screen::LevelUp,
@@ -192,8 +194,8 @@ impl Screen {
         self.scene().is_some_and(|s| s.behaviour.book())
     }
 
-    /// The name a scene's own movie gives it when it hides itself (`HideGUIScreen <class>`): the options' movie names its
-    /// scene by its class, `OptionsMenu`; every other by the scene's name.
+    /// The name a scene's own movie gives it when it hides itself (`HideGUIScreen <class>`): the options' movie names
+    /// its scene by its class, `OptionsMenu`; every other by the scene's name.
     pub fn class(self) -> &'static str {
         match self {
             Self::Options => OPTIONS_CLASS,
@@ -237,14 +239,15 @@ const OPTIONS_CLASS: &str = "OptionsMenu";
 pub struct FullScreenStack {
     /// The stack (+0x1E4), the last on top.
     ids: Vec<Screen>,
-    /// The full-screen scenes shown (each scene's +0xBC): a scene pushed twice is shown once, and closed by the first pop.
+    /// The full-screen scenes shown (each scene's +0xBC): a scene pushed twice is shown once, and closed by the first
+    /// pop.
     shown: Vec<Screen>,
     /// The last scene of the ring shown (+0x1D0).
     last_ring: Screen,
     /// The scenes closed whose movies are still to be told `FinishSceneFromGame`, in the order closed.
     closed: Vec<Screen>,
-    /// The GUI mode's screen (`GameModeGUI` +0x98, `SetScreen` 0x007183C0) asked while a conversation or a cutscene holds
-    /// the mode's request (the controller keeps it until that mode is over): the last one asked, shown then.
+    /// The GUI mode's screen (`GameModeGUI` +0x98, `SetScreen` 0x007183C0) asked while a conversation or a cutscene
+    /// holds the mode's request (the controller keeps it until that mode is over): the last one asked, shown then.
     waiting: Option<Screen>,
 }
 
@@ -262,8 +265,8 @@ impl Default for FullScreenStack {
 }
 
 impl FullScreenStack {
-    /// `ShowAndPushScene` (0x00610CE0): kept as the ring's last when it is in the ring, shown, and pushed. A scene shown
-    /// already is pushed all the same (`ShowScene` 0x0060AEB0 refuses it, the push at 0x00610D13 does not).
+    /// `ShowAndPushScene` (0x00610CE0): kept as the ring's last when it is in the ring, shown, and pushed. A scene
+    /// shown already is pushed all the same (`ShowScene` 0x0060AEB0 refuses it, the push at 0x00610D13 does not).
     pub fn show_and_push(&mut self, screen: Screen) {
         if screen == Screen::None {
             return;
@@ -296,8 +299,8 @@ impl FullScreenStack {
         }
     }
 
-    /// `HideAndUnstack` (0x0060FAC0): the scene closed, then every one of its ids taken off the stack, the others keeping
-    /// their order.
+    /// `HideAndUnstack` (0x0060FAC0): the scene closed, then every one of its ids taken off the stack, the others
+    /// keeping their order.
     pub fn hide_and_unstack(&mut self, screen: Screen) {
         self.close(screen);
         self.ids.retain(|s| *s != screen);
@@ -428,7 +431,8 @@ impl Tree {
         self.up(Screen::Skills) || self.up(Screen::SpellsTalents)
     }
 
-    /// Whether a book screen is up in the game (the loot panel or a full-screen one): the book is drawn, the world blurred.
+    /// Whether a book screen is up in the game (the loot panel or a full-screen one): the book is drawn, the world
+    /// blurred.
     pub fn book_up(&self) -> bool {
         self.front_end == super::tree::IN_GAME && self.full_screens.ids().iter().any(|s| self.up(*s) && s.book())
     }
@@ -438,17 +442,18 @@ impl Tree {
         PANELS.iter().any(|s| self.up(*s))
     }
 
-    /// What `OnGameModeChanged` (0x0060BC60) asks of the screens, told to the interface before a switch: one of the twelve
-    /// panels up. The box byte it asks too (+0x1FA) is the interface's own ([`crate::gui::Interface::popup_up`]).
+    /// What `OnGameModeChanged` (0x0060BC60) asks of the screens, told to the interface before a switch: one of the
+    /// twelve panels up. The box byte it asks too (+0x1FA) is the interface's own
+    /// ([`crate::gui::Interface::popup_up`]).
     pub fn report_screens(&self, ui: &mut crate::gui::Interface) {
         ui.full_screen_panel = self.is_full_screen_panel_shown();
     }
 
-    /// `HandleMessage_SetFullScreenGUIMessage` (0x0060B260): a name that is no scene pops every screen (0x0060B27F); the world
-    /// map is refused while its GUI status is 0 (`WorldMap::GetGuiStatus` 0x00700150, the `JZ` at 0x0060B299), with no
-    /// screen changed; any other scene is shown alone (`ShowOnlyFullScreen`, the GUI mode's show of its screen). Under a
-    /// conversation or a cutscene (`mode`) the mode's request waits, and the scene is kept as the mode's screen
-    /// (`SetScreen` 0x0060B2C2 stores it however the request fares), shown when that mode is over
+    /// `HandleMessage_SetFullScreenGUIMessage` (0x0060B260): a name that is no scene pops every screen (0x0060B27F);
+    /// the world map is refused while its GUI status is 0 (`WorldMap::GetGuiStatus` 0x00700150, the `JZ` at
+    /// 0x0060B299), with no screen changed; any other scene is shown alone (`ShowOnlyFullScreen`, the GUI mode's show
+    /// of its screen). Under a conversation or a cutscene (`mode`) the mode's request waits, and the scene is kept as
+    /// the mode's screen (`SetScreen` 0x0060B2C2 stores it however the request fares), shown when that mode is over
     /// ([`FullScreenStack::take_waiting`]). Answers the scene shown.
     pub fn handle_message_set_full_screen_gui_message(
         &mut self,
@@ -471,9 +476,9 @@ impl Tree {
         Some(screen)
     }
 
-    /// `HandleMessage_ToggleFullScreenGUIMessage` (0x0060F2A0): a name that is no scene is not handled; the scene on top is
-    /// hidden by the hide's own handler ([`Self::handle_message_hide_full_screen_gui_message`]); any other is set as
-    /// `SetFullScreenGUIMessage` sets it.
+    /// `HandleMessage_ToggleFullScreenGUIMessage` (0x0060F2A0): a name that is no scene is not handled; the scene on
+    /// top is hidden by the hide's own handler ([`Self::handle_message_hide_full_screen_gui_message`]); any other is
+    /// set as `SetFullScreenGUIMessage` sets it.
     pub fn handle_message_toggle_full_screen_gui_message(
         &mut self,
         world: &mut World,
@@ -502,8 +507,8 @@ impl Tree {
         true
     }
 
-    /// `HandleMessage_PushGUIScreenMessage` (0x00610D20): the scene shown and pushed over the others, no mode asked; a name
-    /// that is no scene is not handled (0x00610D3B).
+    /// `HandleMessage_PushGUIScreenMessage` (0x00610D20): the scene shown and pushed over the others, no mode asked; a
+    /// name that is no scene is not handled (0x00610D3B).
     pub fn handle_message_push_gui_screen_message(&mut self, name: &str) -> bool {
         match Screen::named(name) {
             Some(screen) => {
@@ -524,8 +529,8 @@ impl Tree {
     }
 
     /// `HandleMessage_HideGUIScreenMessage` (0x0060FAF0): a name that is no scene does nothing (the id -1, 0x0060FB04);
-    /// else the scene closed and taken off the stack (`HideAndUnstack` 0x0060FAC0), and the stack left empty finishes the
-    /// GUI mode (`GameModeGUI::SetFinished` at 0x0060FB35).
+    /// else the scene closed and taken off the stack (`HideAndUnstack` 0x0060FAC0), and the stack left empty finishes
+    /// the GUI mode (`GameModeGUI::SetFinished` at 0x0060FB35).
     pub fn handle_message_hide_gui_screen_message(&mut self, world: &mut World, name: &str) {
         let Some(screen) = Screen::named(name) else {
             return;
@@ -537,24 +542,25 @@ impl Tree {
     }
 
     /// `HandleMessage_CycleFullScreenGUILeftMessage` (0x006117B0) and `...RightMessage` (0x00611890): with one ring
-    /// scene alone on the stack, its neighbour shown alone (`ShowOnlyFullScreen`); else nothing. Answers the scene shown.
+    /// scene alone on the stack, its neighbour shown alone (`ShowOnlyFullScreen`); else nothing. Answers the scene
+    /// shown.
     pub fn handle_message_cycle_full_screen_gui_message(&mut self, right: bool) -> Option<Screen> {
         let next = self.full_screens.cycled(right)?;
         self.full_screens.show_only(next);
         Some(next)
     }
 
-    /// `HandleMessage_DisplayLastFullScreenGUIMessage` (0x00611780): the last scene of the ring shown alone (the mode is
-    /// asked for by the screen up, [`Self::follow_gui_mode`]). Answers the scene shown.
+    /// `HandleMessage_DisplayLastFullScreenGUIMessage` (0x00611780): the last scene of the ring shown alone (the mode
+    /// is asked for by the screen up, [`Self::follow_gui_mode`]). Answers the scene shown.
     pub fn handle_message_display_last_full_screen_gui_message(&mut self) -> Screen {
         let last = self.full_screens.last_ring();
         self.full_screens.show_only(last);
         last
     }
 
-    /// `HandleMessage_DialogBoxClosedMessage` (0x0060FB50), which every dialog result sends: the popup layer taken off the
-    /// stack with no close, the GUI mode finished when the stack is then empty, and the box no longer up (+0x1FA); the
-    /// popup movie lets the pointer and the keys go.
+    /// `HandleMessage_DialogBoxClosedMessage` (0x0060FB50), which every dialog result sends: the popup layer taken off
+    /// the stack with no close, the GUI mode finished when the stack is then empty, and the box no longer up (+0x1FA);
+    /// the popup movie lets the pointer and the keys go.
     pub fn handle_message_dialog_box_closed_message(&mut self, world: &mut World) {
         self.full_screens.remove(Screen::PopupLayer);
         if self.full_screens.is_empty() {
@@ -568,18 +574,18 @@ impl Tree {
     /// `GUI.ShowDialogBox`) and the engine's (`ShowPendingDialogBox` 0x0060BA80, its send at 0x0060BB2A) both come: the
     /// popup layer's scene (0x1E, `Scene` through slot 0x60 at 0x0060BB6B) shown where it is not (its shown byte +0xBC
     /// tested at 0x0060BB73, `GUIScene::OnShow` 0x00A55820 through slot 0x14 at 0x0060BB83), then its movie told
-    /// `PopupLayer.ShowDialogBoxFromGame` (0x0060BBAA). Nothing of the front end or the mode is read: the start menu's and
-    /// character creation's boxes are shown as the game's are. The scene is not pushed, no mode is asked for and the box
-    /// byte (+0x1FA) is left (only `ShowPendingDialogBox` sets it). The popup movie is the front, with the pointer and the
-    /// keys, until the box's close ([`Self::handle_message_dialog_box_closed_message`]). Always handled (AL = 1 at
-    /// 0x0060BBB0).
+    /// `PopupLayer.ShowDialogBoxFromGame` (0x0060BBAA). Nothing of the front end or the mode is read: the start menu's
+    /// and character creation's boxes are shown as the game's are. The scene is not pushed, no mode is asked for and
+    /// the box byte (+0x1FA) is left (only `ShowPendingDialogBox` sets it). The popup movie is the front, with the
+    /// pointer and the keys, until the box's close ([`Self::handle_message_dialog_box_closed_message`]). Always handled
+    /// (AL = 1 at 0x0060BBB0).
     pub fn handle_message_show_dialog_box_message(&mut self) -> bool {
         self.show_popup_layer(SHOW_DIALOG_BOX_FROM_GAME);
         true
     }
 
-    /// What the box's show (0x0060BB60) and the item split's (0x0060B960) both do: the popup layer's scene shown where it
-    /// is not, then its movie told to run `PopupLayer.<method>` with no argument; the box is up.
+    /// What the box's show (0x0060BB60) and the item split's (0x0060B960) both do: the popup layer's scene shown where
+    /// it is not, then its movie told to run `PopupLayer.<method>` with no argument; the box is up.
     pub fn show_popup_layer(&mut self, method: &str) {
         self.full_screens.show(Screen::PopupLayer);
         self.popup = true;
@@ -587,38 +593,38 @@ impl Tree {
             .push(Invoke::new(Screen::PopupLayer.movie(), POPUP_LAYER_OBJECT, method));
     }
 
-    /// `CClientExoApp::Initialize` (0x005DB7F0) ends by showing two scenes for the whole run (the GUI system's slot 0x34,
-    /// `ShowScene` 0x0060AEB0, called at 0x005DC150 with 0x2D and at 0x005DC165 with 0x1E): the tooltips, which
+    /// `CClientExoApp::Initialize` (0x005DB7F0) ends by showing two scenes for the whole run (the GUI system's slot
+    /// 0x34, `ShowScene` 0x0060AEB0, called at 0x005DC150 with 0x2D and at 0x005DC165 with 0x1E): the tooltips, which
     /// [`Tree::screen_open`] has up the whole run, and the popup layer, shown here. Only `ShutdownGame` (0x005D7180)
-    /// closes them by id (slot 0x38, `CloseScene` 0x00606650, at 0x005D71C7 and 0x005D71D2); the popup layer is otherwise
-    /// closed only by a pop while it is on the stack (a box shown outside the modes that show one as they are), and shown
-    /// again by the next box.
+    /// closes them by id (slot 0x38, `CloseScene` 0x00606650, at 0x005D71C7 and 0x005D71D2); the popup layer is
+    /// otherwise closed only by a pop while it is on the stack (a box shown outside the modes that show one as they
+    /// are), and shown again by the next box.
     pub fn client_initialize_scenes(&mut self) {
         self.full_screens.show(Screen::PopupLayer);
     }
 
-    /// `ShowPendingDialogBox` (0x0060BA80) outside the modes that show a box as they are (GUI, pregame, creation, dead):
-    /// the GUI mode asked for with the popup layer as its screen, whose enter shows it alone (`GameModeGUI::SetScreen`
-    /// 0x007183C0, `ShowOnlyFullScreen(0x1E)`).
+    /// `ShowPendingDialogBox` (0x0060BA80) outside the modes that show a box as they are (GUI, pregame, creation,
+    /// dead): the GUI mode asked for with the popup layer as its screen, whose enter shows it alone
+    /// (`GameModeGUI::SetScreen` 0x007183C0, `ShowOnlyFullScreen(0x1E)`).
     pub fn show_popup_layer_alone(&mut self) {
         self.full_screens.show_only(Screen::PopupLayer);
     }
 
-    /// The GUI mode as the screens make it, once a frame: a full-screen screen up asks for it (`World::ask_gui_mode`), the
-    /// last one gone finishes it (`World::finish_gui_mode`); its enter selects the screens' default character
-    /// (`SelectDefaultCharacter` 0x0060C890, at 0x00718895); a mode that takes 3 away by itself (a conversation, a cutscene,
-    /// a load) is its leave, which pops every screen (0x007188C0's call of `PopAllFullScreens` behind +0x95) unless the
-    /// world map is the load's screen.
+    /// The GUI mode as the screens make it, once a frame: a full-screen screen up asks for it (`World::ask_gui_mode`),
+    /// the last one gone finishes it (`World::finish_gui_mode`); its enter selects the screens' default character
+    /// (`SelectDefaultCharacter` 0x0060C890, at 0x00718895); a mode that takes 3 away by itself (a conversation, a
+    /// cutscene, a load) is its leave, which pops every screen (0x007188C0's call of `PopAllFullScreens` behind +0x95)
+    /// unless the world map is the load's screen.
     ///
-    /// Which screens ask: not the party picker's (its own mode, 12) nor the level-up's (character creation's, 11, shown by
-    /// that mode's enter); and not the death screen's load screen, pushed with no mode asked (`PushGUIScreenMessage`), whose
-    /// dead mode stays under it until its leave pops it. The loot panel is the inventory on the stack
-    /// (`ShowInventoryGUIMessage` 0x0060C530 sets "Inventory" full screen).
+    /// Which screens ask: not the party picker's (its own mode, 12) nor the level-up's (character creation's, 11, shown
+    /// by that mode's enter); and not the death screen's load screen, pushed with no mode asked
+    /// (`PushGUIScreenMessage`), whose dead mode stays under it until its leave pops it. The loot panel is the
+    /// inventory on the stack (`ShowInventoryGUIMessage` 0x0060C530 sets "Inventory" full screen).
     pub fn follow_gui_mode(&mut self, world: &mut World, follow: &mut GuiModeFollow) {
         let mode = world.game_mode_controller().mode();
         follow.over_death = crate::game_modes::screens::pushed_over_death(follow.over_death, mode, self.any_screen());
-        // The popup layer on the stack (a box shown outside the modes that show one, `SetScreen(0x1E)`), not merely shown:
-        // its scene is up the whole run (`CClientExoApp::Initialize`, [`Self::client_initialize_scenes`]).
+        // The popup layer on the stack (a box shown outside the modes that show one, `SetScreen(0x1E)`), not merely
+        // shown: its scene is up the whole run (`CClientExoApp::Initialize`, [`Self::client_initialize_scenes`]).
         let asks = self.front_end == super::tree::IN_GAME
             && (self.full_screens.ids().contains(&Screen::PopupLayer)
                 || (!matches!(self.full_screens.base(), Screen::PartyPicker | Screen::LevelUp)
@@ -658,8 +664,8 @@ impl Tree {
 
     /// `GameModeGUI::Leave` (0x007188C0) popping every full-screen screen (the GUI's slot 0x40), behind the mode's byte
     /// +0x95, which the enter sets (0x0071880C) and the loading mode clears when the world map serves as the loading
-    /// screen (0x006C60A8): every scene closed, the top first, and what the store, the Chanter's board and crafting held
-    /// of the world let go with their scenes (`GUIStore::Close` 0x00729820 and the others' closes).
+    /// screen (0x006C60A8): every scene closed, the top first, and what the store, the Chanter's board and crafting
+    /// held of the world let go with their scenes (`GUIStore::Close` 0x00729820 and the others' closes).
     pub fn pop_full_screens(&mut self) {
         self.full_screens.pop_all();
         self.store = None;
@@ -667,9 +673,9 @@ impl Tree {
         self.crafting.recipes.clear();
     }
 
-    /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the
-    /// world they were over: the loot panel's container, the store, the party picker, the Chanter's board. The picker's
-    /// cover, shown on no stack, is closed as the picker's leave closes it (`CloseScene(0x22)`,
+    /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of
+    /// the world they were over: the loot panel's container, the store, the party picker, the Chanter's board. The
+    /// picker's cover, shown on no stack, is closed as the picker's leave closes it (`CloseScene(0x22)`,
     /// `GameModePartyPicker::Leave` 0x0076BEC0).
     pub fn close_screens(&mut self, world: &mut World) {
         self.full_screens.pop_all();
@@ -692,8 +698,8 @@ fn finish_full_screen_gui_for_mode(world: &mut World, character_folder: bool) {
     }
 }
 
-/// The creature `SelectDefaultCharacter` (0x0060C890) puts the screens on in the GUI mode where the controlled creature is
-/// a summon: its summoner (0x0060C906, `GetSummonEffectObject`, the link collected by its type alone).
+/// The creature `SelectDefaultCharacter` (0x0060C890) puts the screens on in the GUI mode where the controlled creature
+/// is a summon: its summoner (0x0060C906, `GetSummonEffectObject`, the link collected by its type alone).
 fn default_character_redirect(world: &World) -> Option<u32> {
     let controlled = crate::game::party::selection::controlled(world.party_state());
     world.effects(controlled).and_then(|o| {
@@ -719,7 +725,8 @@ mod tests {
         s
     }
 
-    /// The ring's ids are the constructor's, 0, 8, 9, 0xF, 0x11, 0x14 (0x0061652F-0x006166F6), and each name is found back.
+    /// The ring's ids are the constructor's, 0, 8, 9, 0xF, 0x11, 0x14 (0x0061652F-0x006166F6), and each name is found
+    /// back.
     #[test]
     fn the_ring_is_its_six_scenes_in_order() {
         let ids: Vec<i32> = CYCLE.iter().map(|s| s.id()).collect();

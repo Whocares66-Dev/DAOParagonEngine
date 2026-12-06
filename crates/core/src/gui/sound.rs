@@ -4,21 +4,22 @@ use crate::math::Vec3;
 
 /// A sound function's request for the host's audio (DAOLib dev/script_commands/sounds.md), told to it in the order made
 /// ([`crate::world::World::tell`]). A soundset line ([`SoundRequest::SoundSet`]) is chosen by the host as the exe's
-/// backend does (0x006B5740, sounds.md): COMBAT DEATH (18) forced, any other not while the creature speaks; the creature's
-/// soundset's `sst_<name>` Count by entry and `sse_<name>` StrID at row entry*100 + variation, a shuffle bag per soundset
-/// and entry when Count > 1; the probability the override where not 0, else ss_types' Probability (times
+/// backend does (0x006B5740, sounds.md): COMBAT DEATH (18) forced, any other not while the creature speaks; the
+/// creature's soundset's `sst_<name>` Count by entry and `sse_<name>` StrID at row entry*100 + variation, a shuffle bag
+/// per soundset and entry when Count > 1; the probability the override where not 0, else ss_types' Probability (times
 /// ss_probabilitymodif's at the Count where BUseProbablityModifier is set), played when at least (rand(100) + 1) / 100.
 #[derive(Clone, Debug, PartialEq, bevy_ecs::message::Message)]
 pub enum SoundRequest {
-    /// `PlayGUISound(row, column)` (`GUI::GUIManager::PlayGUISound`, called with the row and "Click" by `CCParty::SetSelection`
-    /// 0x006368F0, row 0x2B (the push at 0x006368F0's click branch), when its selection took a creature and its click argument is 1): a row of
-    /// `sound_gui` and a column, which the host's interface sounds play as a movie's `PlayGUISound` is.
+    /// `PlayGUISound(row, column)` (`GUI::GUIManager::PlayGUISound`, called with the row and "Click" by
+    /// `CCParty::SetSelection` 0x006368F0, row 0x2B (the push at 0x006368F0's click branch), when its selection took a
+    /// creature and its click argument is 1): a row of `sound_gui` and a column, which the host's interface sounds play
+    /// as a movie's `PlayGUISound` is.
     Gui { row: i32, column: &'static str },
     /// PlaySound (0x0065CEB0): an FMOD event path started once at the position its object had at
     /// the call (it does not follow the object); an unknown event fails silently.
     Play { event: String, area: u32, position: Vec3 },
-    /// An engine event started by `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0) with no object and no place, so 2-D at
-    /// the listener: the movie's ducking event (`ForScript_PlayMovie` 0x006DC680, the CALL at 0x006DC6FD).
+    /// An engine event started by `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0) with no object and no place, so 2-D
+    /// at the listener: the movie's ducking event (`ForScript_PlayMovie` 0x006DC680, the CALL at 0x006DC6FD).
     Engine(&'static str),
     /// StopSound (0x00651190): every instance PlaySound started whose full path (the event's group
     /// path and name) equals it, exactly; a sound object's own event is not among them.
@@ -46,21 +47,21 @@ pub enum SoundRequest {
         creature: u32,
         entry: i32,
         probability: f32,
-        /// The backend's force argument (0x006B5740's third): the script command's and the party picker's are 0, the GUI's
-        /// test is 1. The backend also forces entry 18 (COMBAT DEATH) itself (0x006B578A).
+        /// The backend's force argument (0x006B5740's third): the script command's and the party picker's are 0, the
+        /// GUI's test is 1. The backend also forces entry 18 (COMBAT DEATH) itself (0x006B578A).
         force: bool,
     },
 }
 
-/// The character a movie's `PlayGUISound` and `StopGUISound` argument is cut at (`PUSH 0x20` at 0x0051BBA0 and 0x0051BC90,
-/// `std::wstring::find` from 0).
+/// The character a movie's `PlayGUISound` and `StopGUISound` argument is cut at (`PUSH 0x20` at 0x0051BBA0 and
+/// 0x0051BC90, `std::wstring::find` from 0).
 const GUI_SOUND_SEPARATOR: char = '\u{20}';
 
-/// The cut both `GuiFSCommand` sound commands make of their "<row of sound_gui> <column>" argument, not trimmed: at its first
-/// space; the row is the text before it as `ForScript_StringToInt` reads it (`wcstol` base 0, 0x004C0950: leading blanks
-/// skipped, the base from the prefix, the rest ignored, 0 for no digits), and the column the text after it (`substr(pos + 1)`).
-/// With no space the find answers npos: the row is read from the whole argument, and npos + 1 wraps to 0, so the column is the
-/// whole argument too.
+/// The cut both `GuiFSCommand` sound commands make of their "<row of sound_gui> <column>" argument, not trimmed: at its
+/// first space; the row is the text before it as `ForScript_StringToInt` reads it (`wcstol` base 0, 0x004C0950: leading
+/// blanks skipped, the base from the prefix, the rest ignored, 0 for no digits), and the column the text after it
+/// (`substr(pos + 1)`). With no space the find answers npos: the row is read from the whole argument, and npos + 1
+/// wraps to 0, so the column is the whole argument too.
 fn split_row_and_column(args: &str) -> (i32, &str) {
     match args.split_once(GUI_SOUND_SEPARATOR) {
         Some((row, column)) => (crate::scripting::strings::wcstol(row), column),
@@ -69,31 +70,32 @@ fn split_row_and_column(args: &str) -> (i32, &str) {
 }
 
 /// `GuiFSCommand::PlayGUISound` 0x0051BB60, a movie's "<row of sound_gui> <column>": the row and the column it hands
-/// `GUI::GUIManager::PlayGUISound` (0x00522C30), which is always called. The cut is at the first space (0x0051BBAE) and the
-/// column is `substr(pos + 1)` (0x0051BBE5); see [`split_row_and_column`].
+/// `GUI::GUIManager::PlayGUISound` (0x00522C30), which is always called. The cut is at the first space (0x0051BBAE) and
+/// the column is `substr(pos + 1)` (0x0051BBE5); see [`split_row_and_column`].
 pub fn gui_fs_command_play_gui_sound(args: &str) -> (i32, &str) {
     split_row_and_column(args)
 }
 
-/// The row of `sound_gui` `GUIManager::PlayGUISound` (0x00522C30) asks for where the row it was given has no sound in the
-/// column (`PUSH 0x0` at 0x00522D4E).
+/// The row of `sound_gui` `GUIManager::PlayGUISound` (0x00522C30) asks for where the row it was given has no sound in
+/// the column (`PUSH 0x0` at 0x00522D4E).
 const PLAY_GUI_SOUND_FALLBACK_ROW: i32 = 0;
 
 /// `GUI::GUIManager::PlayGUISound` (0x00522C30): the FMOD event path an interface sound of `sound_gui` (table 0x98,
-/// `GdaStore::FindTable` at 0x00522C8D) plays, by its row's ID and a column; none where nothing plays. A negative row plays
-/// nothing (`JL` at 0x00522C6A). The column is trimmed of spaces and tabs at both ends (`ECString::Trim` 0x004C3310 with
-/// 0x00ADEE0C, at 0x00522CB9), its A to Z lowered (`String::ToLowerAscii` 0x004C3970) and hashed (0x004C1150) into the
-/// column the table's string getter (its slot +0x20, `CALL EDX` at 0x00522CF0) is asked for; a column of only spaces and
-/// tabs, the empty one among them, makes the trim's `substr` throw: nothing plays. Where the cell is empty (its length 0,
-/// `CMP` at 0x00522D0E: the getter leaves the empty string for a row or cell the table lacks) the same column of
-/// [`PLAY_GUI_SOUND_FALLBACK_ROW`] is asked for (0x00522D15 to 0x00522D52), and nothing plays where that is empty too
-/// (0x00522D70). The text found is the path as the table holds it, not trimmed, which the backend's `ForScript_PlaySound`
-/// (0x005BC7F0, on `SoundManager::Get` 0x005B9020's manager at 0x00522D89) plays with no position and no settings (2-D).
-/// `cell`: the table's text at a row ID and a lowered column, none where it has no such row or cell.
+/// `GdaStore::FindTable` at 0x00522C8D) plays, by its row's ID and a column; none where nothing plays. A negative row
+/// plays nothing (`JL` at 0x00522C6A). The column is trimmed of spaces and tabs at both ends (`ECString::Trim`
+/// 0x004C3310 with 0x00ADEE0C, at 0x00522CB9), its A to Z lowered (`String::ToLowerAscii` 0x004C3970) and hashed
+/// (0x004C1150) into the column the table's string getter (its slot +0x20, `CALL EDX` at 0x00522CF0) is asked for; a
+/// column of only spaces and tabs, the empty one among them, makes the trim's `substr` throw: nothing plays. Where the
+/// cell is empty (its length 0, `CMP` at 0x00522D0E: the getter leaves the empty string for a row or cell the table
+/// lacks) the same column of [`PLAY_GUI_SOUND_FALLBACK_ROW`] is asked for (0x00522D15 to 0x00522D52), and nothing plays
+/// where that is empty too (0x00522D70). The text found is the path as the table holds it, not trimmed, which the
+/// backend's `ForScript_PlaySound` (0x005BC7F0, on `SoundManager::Get` 0x005B9020's manager at 0x00522D89) plays with
+/// no position and no settings (2-D). `cell`: the table's text at a row ID and a lowered column, none where it has no
+/// such row or cell.
 ///
 /// Left: the table store's global and its +4 (0x00C1D090, tested at 0x00522C70 to 0x00522C82) and `FindTable` finding
-/// `sound_gui` are the install's, which always has it. The SEH frame, the security cookie and the strings' constructor and
-/// destructors (0x004C0D90, 0x004C0DB0) are the compiler's.
+/// `sound_gui` are the install's, which always has it. The SEH frame, the security cookie and the strings' constructor
+/// and destructors (0x004C0D90, 0x004C0DB0) are the compiler's.
 pub fn play_gui_sound(row: i32, column: &str, cell: impl Fn(i32, &str) -> Option<String>) -> Option<String> {
     if row < 0 {
         return None;
@@ -104,24 +106,25 @@ pub fn play_gui_sound(row: i32, column: &str, cell: impl Fn(i32, &str) -> Option
 }
 
 /// `GuiFSCommand::StopGUISound` 0x0051BC50, a movie's "<row of sound_gui> <column>": the row and the column it hands
-/// `GUI::GUIManager::StopGUISound` (0x00522DC0, called at 0x0051BCEC whatever the argument), read as `PlayGUISound`'s are:
-/// the cut at the first space (0x0051BC9E), the column `substr(pos + 1)` (0x0051BCD5); see [`split_row_and_column`].
+/// `GUI::GUIManager::StopGUISound` (0x00522DC0, called at 0x0051BCEC whatever the argument), read as `PlayGUISound`'s
+/// are: the cut at the first space (0x0051BC9E), the column `substr(pos + 1)` (0x0051BCD5); see
+/// [`split_row_and_column`].
 pub fn gui_fs_command_stop_gui_sound(args: &str) -> (i32, &str) {
     split_row_and_column(args)
 }
 
 /// `GuiFSCommand::PlaySound` 0x0051D300, a movie's "<event path>": the event `GUI::GUIManager::PlaySound` (0x00522BF0)
 /// plays, as the backend's `ForScript_PlaySound` (0x005BC7F0) is called with it, no position and no settings (2-D). The
-/// whole argument is the path, not trimmed and not cut (0x0051D32E to 0x0051D36E); an empty one plays nothing, the backend
-/// returning before it makes an instance (0x005BC819). None is that nothing.
+/// whole argument is the path, not trimmed and not cut (0x0051D32E to 0x0051D36E); an empty one plays nothing, the
+/// backend returning before it makes an instance (0x005BC819). None is that nothing.
 pub fn gui_fs_command_play_sound(args: &str) -> Option<&str> {
     (!args.is_empty()).then_some(args)
 }
 
 impl crate::world::World {
     /// The flags of the sound object `id` of `area`, while it is one: an area's own sound list's objects are the area's
-    /// (`CCArea::ReadSoundList` 0x0067DA40, `world::area::add_sound`), and a world made again by a load holds other objects
-    /// under the ids, which are left alone.
+    /// (`CCArea::ReadSoundList` 0x0067DA40, `world::area::add_sound`), and a world made again by a load holds other
+    /// objects under the ids, which are left alone.
     pub fn sound_object_mut(&mut self, id: u32, area: u32) -> Option<&mut crate::world::objects::sound::Sound> {
         if self.place(id)?.area != area {
             return None;
@@ -187,7 +190,8 @@ mod tests {
         assert_eq!(stack, [Value::Int(4)]);
     }
 
-    /// A sound object is handed to `ForScript_PlaySoundObject` (0x0065BD7F): the host is asked to start it, once per call.
+    /// A sound object is handed to `ForScript_PlaySoundObject` (0x0065BD7F): the host is asked to start it, once per
+    /// call.
     #[test]
     fn soundobjectplay_0x0065bd40_starts_a_sound_object() {
         let (mut world, _, sound) = sound_world();
@@ -214,8 +218,8 @@ mod tests {
         }
     }
 
-    /// MUSIC_SETINTENSITY (0x0065D070): a top cell that is not an int fails the pop (0x0065D082, -0x27F): the script fails
-    /// and the music is not asked anything.
+    /// MUSIC_SETINTENSITY (0x0065D070): a top cell that is not an int fails the pop (0x0065D082, -0x27F): the script
+    /// fails and the music is not asked anything.
     #[test]
     fn music_setintensity_0x0065d070_fails_the_script_without_an_int() {
         let mut world = World::default();
@@ -240,8 +244,8 @@ mod tests {
         }
     }
 
-    /// The state goes with a transition of 0 (`FLDZ` at 0x0065D09C into +0x88): the request is the state alone, and only
-    /// the state; no other music request (a region's state, with its delay) is made.
+    /// The state goes with a transition of 0 (`FLDZ` at 0x0065D09C into +0x88): the request is the state alone, and
+    /// only the state; no other music request (a region's state, with its delay) is made.
     #[test]
     fn music_setintensity_0x0065d070_asks_the_state_with_no_delay() {
         let mut world = World::default();
@@ -327,8 +331,8 @@ mod tests {
         assert!(world.told::<SoundRequest>().is_empty());
     }
 
-    /// An id `GetObjectById` (0x005D5BE0) answers null for plays nothing (0x0065CF5E), and the script goes on: an invalid
-    /// or unknown id, an area, the module, the party (none of them a CCObject).
+    /// An id `GetObjectById` (0x005D5BE0) answers null for plays nothing (0x0065CF5E), and the script goes on: an
+    /// invalid or unknown id, an area, the module, the party (none of them a CCObject).
     #[test]
     fn playsound_0x0065ceb0_no_object_plays_nothing() {
         let (mut world, area, sound) = sound_world();
@@ -553,7 +557,8 @@ mod tests {
         }
     }
 
-    /// An id with no object (`GetObjectById` null, 0x0065BD6E and 0x0065BDBE) plays or stops nothing, and the script goes on.
+    /// An id with no object (`GetObjectById` null, 0x0065BD6E and 0x0065BDBE) plays or stops nothing, and the script
+    /// goes on.
     #[test]
     fn soundobject_commands_with_no_object_do_nothing() {
         for (name, op) in OBJECT_COMMANDS {
@@ -597,8 +602,8 @@ mod tests {
         }
     }
 
-    /// Both commands answer 0 and push nothing, whether or not something played or stopped (0x0065BD84, 0x0065BDD4): what
-    /// lay under the argument is left.
+    /// Both commands answer 0 and push nothing, whether or not something played or stopped (0x0065BD84, 0x0065BDD4):
+    /// what lay under the argument is left.
     #[test]
     fn soundobject_commands_push_nothing() {
         for (name, op) in OBJECT_COMMANDS {
@@ -611,8 +616,8 @@ mod tests {
         }
     }
 
-    /// The play and the stop leave Active (+0x4A0) as it was: `ForScript_PlaySoundObject` (0x007C20F0) and 0x007C1FF0 write
-    /// the playing flag (+0x4A1) alone.
+    /// The play and the stop leave Active (+0x4A0) as it was: `ForScript_PlaySoundObject` (0x007C20F0) and 0x007C1FF0
+    /// write the playing flag (+0x4A1) alone.
     #[test]
     fn soundobject_commands_leave_active_as_it_was() {
         // (name, op, flags before, flags after, flags after on a fresh object, as made).
@@ -631,8 +636,8 @@ mod tests {
         }
     }
 
-    /// A sound object is handed to `ForScript_StopSoundObject` (0x0065BDCF): its playing flag cleared and the host asked
-    /// to stop its event, once per call.
+    /// A sound object is handed to `ForScript_StopSoundObject` (0x0065BDCF): its playing flag cleared and the host
+    /// asked to stop its event, once per call.
     #[test]
     fn soundobjectstop_0x0065bd90_stops_a_sound_object() {
         let (mut world, _, sound) = sound_world();
@@ -783,8 +788,8 @@ mod tests {
         assert_eq!(t.asked()[0].1, "Éclick");
     }
 
-    /// 0x004C3310: a column of only spaces and tabs, the empty one too, makes the trim's `substr` throw: nothing plays, the
-    /// table is not asked.
+    /// 0x004C3310: a column of only spaces and tabs, the empty one too, makes the trim's `substr` throw: nothing plays,
+    /// the table is not asked.
     #[test]
     fn play_gui_sound_0x00522c30_blank_column_plays_nothing() {
         let t = Table::new(&[(5, "", "gui/a"), (0, "", "gui/zero")]);
@@ -858,15 +863,16 @@ mod tests {
         assert_eq!(t.asked(), vec![(5, "click".to_owned())]);
     }
 
-    /// The two movie commands as (name, function): `GuiFSCommand::PlayGUISound` 0x0051BB60 and `StopGUISound` 0x0051BC50.
+    /// The two movie commands as (name, function): `GuiFSCommand::PlayGUISound` 0x0051BB60 and `StopGUISound`
+    /// 0x0051BC50.
     const GUI_FS_COMMANDS: [(&str, fn(&str) -> (i32, &str)); 2] = [
         ("PlayGUISound", gui_fs_command_play_gui_sound),
         ("StopGUISound", gui_fs_command_stop_gui_sound),
     ];
 
     /// Both commands cut at the first space (0x0051BBAE, 0x0051BC9E): the row before it, the column all of what follows
-    /// (`substr(pos + 1)`, 0x0051BBE5, 0x0051BCD5), later spaces and all. Only the space (0x20) cuts: a tab does not, so with
-    /// no space the column is the whole argument.
+    /// (`substr(pos + 1)`, 0x0051BBE5, 0x0051BCD5), later spaces and all. Only the space (0x20) cuts: a tab does not,
+    /// so with no space the column is the whole argument.
     #[test]
     fn gui_fs_commands_cut_at_the_first_space() {
         for (name, command) in GUI_FS_COMMANDS {
@@ -879,8 +885,8 @@ mod tests {
         }
     }
 
-    /// The row is `ForScript_StringToInt`'s (0x004C0950, `wcstol` base 0): leading blanks skipped, the base from the prefix, a
-    /// sign, the rest ignored, 0 for no digits; the command is handed on all the same.
+    /// The row is `ForScript_StringToInt`'s (0x004C0950, `wcstol` base 0): leading blanks skipped, the base from the
+    /// prefix, a sign, the rest ignored, 0 for no digits; the command is handed on all the same.
     #[test]
     fn gui_fs_commands_read_the_row_as_wcstol_base_0() {
         for (name, command) in GUI_FS_COMMANDS {
@@ -1057,11 +1063,11 @@ mod tests {
         assert_eq!((enter_state(music), enter_state(plain)), (Some(2), None));
     }
 
-    /// The area's load makes each sound object of its own list an object of the area (`CCArea::ReadSoundList` 0x0067DA40, each
-    /// added by `CCSoundObject::AddToArea` 0x007C3110), so `ActivateSoundByTag` (0x0065D0C0 over `CCArea::ActivateSoundByTag`
-    /// 0x0067C230, which walks the area's list) finds it under the id it was read with: the `.are`'s ObjectId or a save's.
-    /// Read Active, a script's FALSE switches it off once and queues the host's stop. Read inactive, the same FALSE is no
-    /// change (`SetActive` 0x007C2190) and nothing is queued.
+    /// The area's load makes each sound object of its own list an object of the area (`CCArea::ReadSoundList`
+    /// 0x0067DA40, each added by `CCSoundObject::AddToArea` 0x007C3110), so `ActivateSoundByTag` (0x0065D0C0 over
+    /// `CCArea::ActivateSoundByTag` 0x0067C230, which walks the area's list) finds it under the id it was read with:
+    /// the `.are`'s ObjectId or a save's. Read Active, a script's FALSE switches it off once and queues the host's
+    /// stop. Read inactive, the same FALSE is no change (`SetActive` 0x007C2190) and nothing is queued.
     #[test]
     fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
         const FILE_ID: u32 = 0x7F00_0010;
@@ -1104,9 +1110,9 @@ mod tests {
         );
     }
 
-    /// A sound object's flags as the audio host and a save read them: Active 1 and playing clear where none is given, as the
-    /// constructor (0x007C1F10) leaves them; the host reaches a sound object of the area it follows only, not an object of
-    /// another area or kind under the id.
+    /// A sound object's flags as the audio host and a save read them: Active 1 and playing clear where none is given,
+    /// as the constructor (0x007C1F10) leaves them; the host reaches a sound object of the area it follows only, not an
+    /// object of another area or kind under the id.
     #[test]
     fn a_sound_objects_flags_and_its_object_of_the_area() {
         let mut world = World::default();

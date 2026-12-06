@@ -81,9 +81,9 @@ fn a_play_makes_its_row_the_playing_one_at_once_and_blends_at_its_rate() {
 }
 
 /// Property 2 (`CCObject::OnAnimEventAnimationDone` 0x00696C50, `SetNextAnimationIfNotLooping` 0x00A5F480,
-/// `FadeOutFinishedAnimation` 0x00694E90): a one-shot that is still the row playing hands on at its end to its next row,
-/// its `TransitionTo`, and its root motion's targets are let go; the end of a row no longer playing does nothing; a clip
-/// played over the body fades out instead. Exact.
+/// `FadeOutFinishedAnimation` 0x00694E90): a one-shot that is still the row playing hands on at its end to its next
+/// row, its `TransitionTo`, and its root motion's targets are let go; the end of a row no longer playing does nothing;
+/// a clip played over the body fades out instead. Exact.
 #[test]
 fn a_one_shot_still_playing_hands_on_to_its_next_row_at_its_end() {
     let mut rows = PlayingRows::default();
@@ -128,9 +128,9 @@ fn a_one_shot_still_playing_hands_on_to_its_next_row_at_its_end() {
 }
 
 /// Property 3 (`CCObject::Play` 0x0069B3D0, `CCObject::UpdateMovement` 0x00697C90): a row the creature lacks plays its
-/// `Replacement` if the creature has that, one hop, else nothing; a look row is queued as a request and plays nothing on
-/// the body; the pause's speed is the asked speed plus `(rand() % 90) / 100 - 0.45`, one draw of the C runtime's stream.
-/// Exact: the rows, the queue, the draw. Tolerance: the speed.
+/// `Replacement` if the creature has that, one hop, else nothing; a look row is queued as a request and plays nothing
+/// on the body; the pause's speed is the asked speed plus `(rand() % 90) / 100 - 0.45`, one draw of the C runtime's
+/// stream. Exact: the rows, the queue, the draw. Tolerance: the speed.
 #[test]
 fn a_play_falls_back_to_the_replacement_queues_a_look_row_and_varies_the_pause() {
     let (mut w, area) = world();
@@ -149,9 +149,9 @@ fn a_play_falls_back_to_the_replacement_queues_a_look_row_and_varies_the_pause()
 }
 
 /// Property 4 (`AnimBase::FindNodeByAnimationId` 0x00A5E500, `CCCreature::SetCombatTrees` 0x006A7F30,
-/// `CCCreature::ApplyAnimationTree` 0x006B5B30): a row plays the clip of the first tree in the creature's order that has
-/// it; with the combat trees on the combat tree is searched before the explore tree, off the reverse; removing the tree
-/// the playing row's clip comes from plays it again: the row itself if it loops, else the pause. Exact.
+/// `CCCreature::ApplyAnimationTree` 0x006B5B30): a row plays the clip of the first tree in the creature's order that
+/// has it; with the combat trees on the combat tree is searched before the explore tree, off the reverse; removing the
+/// tree the playing row's clip comes from plays it again: the row itself if it loops, else the pause. Exact.
 #[test]
 fn a_row_plays_from_the_first_tree_that_has_it_and_a_removed_tree_replays_the_row() {
     let trees = AppearanceTrees {
@@ -207,11 +207,11 @@ fn a_clip_event_is_heard_a_frame_late_by_its_reader_the_movement_then_every_obje
     assert_eq!(s.heard.order.len(), 4, "heard once");
 }
 
-/// Property 9 (`CCCreature::UpdateIdleTwitch` 0x006AB6E0, `ResetTwitchCountdown` 0x006A59D0,
-/// `PickPauseTwitchAnimation` 0x006A01E0): a creature standing in its pause out of combat with no command, the party
-/// beside it, whose countdown has run out queues a PlayAnimation of row 640 + rand() % 5 with loops -1, a 400 ms lead,
-/// played next and interruptible (the exe's ints 2 and 5 and flags 4 and 7), turns its look-at back to neutral and rolls a new countdown of its row's wait plus up to half of
-/// it again; standing in any other row, the countdown waits. Exact.
+/// Property 9 (`CCCreature::UpdateIdleTwitch` 0x006AB6E0, `ResetTwitchCountdown` 0x006A59D0, `PickPauseTwitchAnimation`
+/// 0x006A01E0): a creature standing in its pause out of combat with no command, the party beside it, whose countdown
+/// has run out queues a PlayAnimation of row 640 + rand() % 5 with loops -1, a 400 ms lead, played next and
+/// interruptible (the exe's ints 2 and 5 and flags 4 and 7), turns its look-at back to neutral and rolls a new
+/// countdown of its row's wait plus up to half of it again; standing in any other row, the countdown waits. Exact.
 #[test]
 fn an_idle_creature_twitches_when_its_countdown_runs_out() {
     use crate::animation::idle_twitch::{Frame, Party, TWITCH_FIRST, base_ms, update};

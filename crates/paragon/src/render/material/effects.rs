@@ -30,9 +30,9 @@ pub struct DaoVfxParams {
     pub contact_sheet: Vec4,
     /// mml_vFogParams[0]: rgb, and w the intensity squared (0 where the level has no fog).
     pub fog_colour: Vec4,
-    /// x one less the fog's cap (mml_vFogParams[1].x); y the family: 0 vfx0.psh, 1 vfx0_addv.psh, 2 SM2_VFX0.psh (no fog);
-    /// z 1 for a volume texture's (vfx0_volumetexture.psh, vfx0_vt_addv.psh); w 1 where alpha is
-    /// tested above 0 (the VolTex families' states).
+    /// x one less the fog's cap (mml_vFogParams[1].x); y the family: 0 vfx0.psh, 1 vfx0_addv.psh, 2 SM2_VFX0.psh (no
+    /// fog); z 1 for a volume texture's (vfx0_volumetexture.psh, vfx0_vt_addv.psh); w 1 where alpha is tested above 0
+    /// (the VolTex families' states).
     pub misc: Vec4,
 }
 
@@ -152,8 +152,8 @@ pub struct DaoVfxMesh {
 draw_state!(DaoVfxMesh);
 
 impl DaoVfxMesh {
-    /// A selection ring (Reticle.psh, ReticleTint.psh: GeneralGui.mat, the `3dGUI` group): drawn in the opaque pass between
-    /// the world and the figures (draw_order.rs), under its own blend and no depth test.
+    /// A selection ring (Reticle.psh, ReticleTint.psh: GeneralGui.mat, the `3dGUI` group): drawn in the opaque pass
+    /// between the world and the figures (draw_order.rs), under its own blend and no depth test.
     pub fn is_ring(&self) -> bool {
         self.params.family.y > 0.5
     }
@@ -168,8 +168,8 @@ impl Material for DaoVfxMesh {
         "embedded://paragon/render/shaders/dao_vfx_mesh.wesl".into()
     }
 
-    /// A ring is queued in the opaque phase (its blend is the pipeline's, from the state), where draw_order.rs puts the `3dGUI`
-    /// group after the world and before the figures; the other meshes sort with the transparent geometry.
+    /// A ring is queued in the opaque phase (its blend is the pipeline's, from the state), where draw_order.rs puts the
+    /// `3dGUI` group after the world and before the figures; the other meshes sort with the transparent geometry.
     fn alpha_mode(&self) -> AlphaMode {
         if self.is_ring() {
             AlphaMode::Opaque

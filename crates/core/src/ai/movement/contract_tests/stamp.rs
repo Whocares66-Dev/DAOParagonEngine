@@ -297,8 +297,8 @@ fn a_stamps_core_is_its_own_cell_and_those_within_the_radius_or_half_a_cell_squa
 }
 
 /// When a stamp is written, the walk grid shall step the ring counter of each cell past the core within the radius plus
-/// 1.0 m (hard) or 0.5 m (soft), a soft core a counter step too, a ghost no ring. [StampCreature 0x00A469C0: 0x00A46B85,
-/// 0x00A46B8E; the band 0x00AE7104]
+/// 1.0 m (hard) or 0.5 m (soft), a soft core a counter step too, a ghost no ring. [StampCreature 0x00A469C0:
+/// 0x00A46B85, 0x00A46B8E; the band 0x00AE7104]
 #[test]
 fn a_stamps_ring_reaches_its_band_past_the_radius() {
     struct Case {
@@ -338,9 +338,9 @@ fn a_stamps_ring_reaches_its_band_past_the_radius() {
     assert!(ringed(&g) > soft_ring);
 }
 
-/// When a stamp's core is written, the walk grid shall give each cell below kind 6 kind 6 (5 for a ghost), keeping its top
-/// bits, and neither write nor record a cell of kind 6 or more. [StampCreature 0x00A469C0: 0x00A46BD6, 0x00A46BDF, SETZ at
-/// 0x00A46C2C; SetCellKind 0x00A49550]
+/// When a stamp's core is written, the walk grid shall give each cell below kind 6 kind 6 (5 for a ghost), keeping its
+/// top bits, and neither write nor record a cell of kind 6 or more. [StampCreature 0x00A469C0: 0x00A46BD6, 0x00A46BDF,
+/// SETZ at 0x00A46C2C; SetCellKind 0x00A49550]
 #[test]
 fn a_core_takes_kind_6_or_5_and_skips_a_cell_already_6_or_more() {
     for (ghost, kind) in [(false, STANDING), (true, GHOST)] {
@@ -386,8 +386,8 @@ fn a_core_takes_kind_6_or_5_and_skips_a_cell_already_6_or_more() {
     );
 }
 
-/// When a ring cell is stepped, the walk grid shall add one to its counter while under 3, keeping the byte's low six bits.
-/// [AddRingCounter 0x00A491A0: CMP EAX,3; JGE at 0x00A491D3, AND DL,0x3f at 0x00A491E1]
+/// When a ring cell is stepped, the walk grid shall add one to its counter while under 3, keeping the byte's low six
+/// bits. [AddRingCounter 0x00A491A0: CMP EAX,3; JGE at 0x00A491D3, AND DL,0x3f at 0x00A491E1]
 #[test]
 fn a_ring_step_adds_one_under_3_and_keeps_the_low_six_bits() {
     struct Stamped {
@@ -479,8 +479,8 @@ fn a_lift_takes_the_stamp_back_as_it_was_placed() {
 }
 
 /// Whether creature 1's next lift takes back the whole circle: creature 2 stands first on the cell creature 1 is placed
-/// on, so creature 1's own record leaves that kind-6 cell and only a whole record takes it back. `before` SetRadius calls
-/// run between the first and the placing, `after` between the placing and the lift.
+/// on, so creature 1's own record leaves that kind-6 cell and only a whole record takes it back. `before` SetRadius
+/// calls run between the first and the placing, `after` between the placing and the lift.
 fn lift_is_whole(first: f32, before: &[f32], after: &[f32]) -> bool {
     let mut g = ones();
     let middle = at(5.25, 5.25, 0.0);
@@ -709,10 +709,10 @@ fn stamp_of(w: &World, area: u32, c: u32) -> Option<CreatureStamp> {
     w.walk_grid(area).unwrap().creature_stamp(c).copied()
 }
 
-/// Open item W3: at the host's sync after the world's pass, the creature's movement shall stamp a drawn creature that is
-/// alive and active, hard where it stands, and lift the stamp of one that has died, been made inactive or is no longer
-/// drawn. [PlaceObstacle 0x006A3BC0: 0x006A3BCC, 0x006A3BD2; the death hook 0x006B3620; SetActive 0x006B5D90; a creature
-/// gone lifted, where the engine's Destroy never lifts (DAOLib dev/PATHFINDING.md section 12, :265)]
+/// Open item W3: at the host's sync after the world's pass, the creature's movement shall stamp a drawn creature that
+/// is alive and active, hard where it stands, and lift the stamp of one that has died, been made inactive or is no
+/// longer drawn. [PlaceObstacle 0x006A3BC0: 0x006A3BCC, 0x006A3BD2; the death hook 0x006B3620; SetActive 0x006B5D90; a
+/// creature gone lifted, where the engine's Destroy never lifts (DAOLib dev/PATHFINDING.md section 12, :265)]
 #[test]
 fn open_item_w3_the_sync_stamps_a_drawn_living_active_creature_and_lifts_the_others() {
     struct Case {
@@ -754,9 +754,9 @@ fn open_item_w3_the_sync_stamps_a_drawn_living_active_creature_and_lifts_the_oth
     }
 }
 
-/// Open item W3: at the host's sync, the creature's movement shall place a drawn creature's stamp again where a stop was
-/// asked since the last sync, soft while its controller walks or runs and hard otherwise, and take the ask; with no ask
-/// and no move it shall leave the stamp as it was placed. [PlaceObstacle 0x006A3BC0 from StopMovement 0x006A9430 at
+/// Open item W3: at the host's sync, the creature's movement shall place a drawn creature's stamp again where a stop
+/// was asked since the last sync, soft while its controller walks or runs and hard otherwise, and take the ask; with no
+/// ask and no move it shall leave the stamp as it was placed. [PlaceObstacle 0x006A3BC0 from StopMovement 0x006A9430 at
 /// 0x006A9455; the soft flag 0x006A3BDA; a change of the movement state alone places nothing]
 #[test]
 fn open_item_w3_the_sync_places_again_at_a_stop_asked_and_takes_the_ask() {
@@ -790,8 +790,9 @@ fn open_item_w3_the_sync_places_again_at_a_stop_asked_and_takes_the_ask() {
 }
 
 /// Open item W3: when a drawn creature has died, the creature's movement shall keep its stamp at the sync where its
-/// appearance's DecayBehaviour is 2 and it has not moved, and lift it otherwise. [the death hook 0x006B3620: DecayBehaviour
-/// 2 at 0x006B3647 skips LiftObstacle; a later move lifts, the IsDead gate 0x006A3BCC refusing the new stamp]
+/// appearance's DecayBehaviour is 2 and it has not moved, and lift it otherwise. [the death hook 0x006B3620:
+/// DecayBehaviour 2 at 0x006B3647 skips LiftObstacle; a later move lifts, the IsDead gate 0x006A3BCC refusing the new
+/// stamp]
 #[test]
 fn open_item_w3_a_corpse_of_decay_behaviour_2_keeps_its_stamp_until_it_moves() {
     struct Case {

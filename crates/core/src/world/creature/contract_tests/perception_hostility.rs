@@ -112,7 +112,8 @@ fn a_creature_announces_its_own_again_in_ascending_id() {
 
 /// When a creature in no area is given a new group, perception shall immediately put on its own pending list each
 /// creature it perceives whose hostility changed, and walk no area's perceivers. [OnGroupChanged 0x006B8250: its own
-/// walk 0x006B82B7-0x006B8336, made before `GetArea` and whatever it answers; the area's walk only for an area, 0x006B8352]
+/// walk 0x006B82B7-0x006B8336, made before `GetArea` and whatever it answers; the area's walk only for an area,
+/// 0x006B8352]
 #[test]
 fn a_creature_in_no_area_still_queues_its_own_on_a_new_group() {
     let (mut w, area) = world();
@@ -149,8 +150,8 @@ fn a_change_made_twice_is_announced_again_twice() {
 /// 0x0064B7DC, 0x0064B7E3, 0x0064B7E5; QueuePerceivedOfGroup 0x006B8470]
 #[test]
 fn a_group_hostility_change_is_announced_again_between_the_two_groups() {
-    // (case, the other's group, SetGroupHostility's groups and value, how often each is told again: me of the other, the
-    // other of me, the third of either)
+    // (case, the other's group, SetGroupHostility's groups and value, how often each is told again: me of the other,
+    // the other of me, the third of either)
     const CASES: [(&str, i32, [i32; 3], usize, usize, usize); 5] = [
         ("between groups 0 and 2", 2, [0, 2, 1], 1, 1, 0),
         ("the groups the other way round", 2, [2, 0, 1], 1, 1, 0),

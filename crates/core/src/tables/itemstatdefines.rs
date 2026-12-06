@@ -12,8 +12,8 @@ table! { itemstatdefines = 109 {
     label: Text "Label" 0xB49CA166, absent "";
 } }
 
-/// The stats' row ids in the table's order (`ApplyItemStats` 0x0071B3C0 walks the rows by index, its count slot +0x14 at
-/// 0x0071B474); none where there is no such table.
+/// The stats' row ids in the table's order (`ApplyItemStats` 0x0071B3C0 walks the rows by index, its count slot +0x14
+/// at 0x0071B474); none where there is no such table.
 pub fn ids(tables: &dyn Data) -> Option<Vec<i32>> {
     super::row_ids(tables, ID)
 }
