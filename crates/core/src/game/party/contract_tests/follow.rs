@@ -89,7 +89,7 @@ fn non_party(w: &mut World, tag: &str, at: Vec3) -> u32 {
     let area = w.place(hero).unwrap().area;
     let o = w.add(ObjectType::Creature, tag, "", area, at);
     w.creature_data_mut(hero).perception.insert(o);
-    crate::game::party::membership::add_non_party_follower(w, o);
+    crate::game::party::membership::add_non_party_follower(&mut crate::scripting::delivery::functions(w).game, o);
     o
 }
 

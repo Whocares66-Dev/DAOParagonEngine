@@ -23,7 +23,7 @@
 //! ([`crate::animation::clip_events`]): BlendStart from a clip's `.evt`, Done from the clip's end.
 
 use crate::animation::clip_set::Sampling;
-use crate::world::World;
+use crate::game::Game;
 
 /// The mark a clip's `.evt` holds for its BlendStart (events.gda row 11). `SweepEvents` 0x00815990 would also make one
 /// at the clip's end less the entry's notify time, but the notify time is set only behind a `.tbi` curve, and no pair
@@ -70,9 +70,10 @@ impl AnimationDone {
 
 /// The end of `object`'s clip `clip` while it plays `playing` (`CCObject::OnAnimEventAnimationDone` 0x00696C50), in the
 /// order the module's head gives. The deactivation is carried out here (slot 0x140 with 0: a creature's
-/// `CCCreature::SetActive` 0x006B5D90, which keeps an active party member active), and the run-without-clip flag of the
-/// root motion's flags (`CreatureData::root_motion`) are cleared; the rest is the host's.
-pub fn clip_done(world: &mut World, object: u32, clip: EndedClip, playing: i32) -> AnimationDone {
+/// `CCCreature::SetActive` 0x006B5D90, which keeps an active party member active; its effects' visuals and sync effects
+/// taken off inside the call, with the game's tables), and the run-without-clip flag of the root motion's flags
+/// (`CreatureData::root_motion`) are cleared; the rest is the host's.
+pub fn clip_done(game: &mut Game<'_>, object: u32, clip: EndedClip, playing: i32) -> AnimationDone {
     if clip.looping {
         return AnimationDone::Handled;
     }
@@ -82,11 +83,11 @@ pub fn clip_done(world: &mut World, object: u32, clip: EndedClip, playing: i32) 
     if clip.row != playing {
         return AnimationDone::Handled;
     }
-    let pending = world.activity(object).is_some_and(|o| o.deactivating);
+    let pending = game.world.activity(object).is_some_and(|o| o.deactivating);
     if pending {
-        world.set_active(object, false);
+        crate::world::objects::script_commands::set_active(game, object, false);
     }
-    if let Some(o) = world.creature_mut(object) {
+    if let Some(o) = game.world.creature_mut(object) {
         o.root_motion.clear_root_motion_flags();
     }
     if pending {
@@ -117,6 +118,7 @@ pub fn blend_start(sampling: Sampling) -> BlendStart {
 mod tests {
     use super::*;
     use crate::math::Vec3;
+    use crate::world::World;
     use crate::world::state::object::ObjectType;
 
     /// The row of the clip that ends, and another row the body may be playing.
@@ -219,7 +221,7 @@ mod tests {
                 looping,
                 sampling,
             };
-            let done = clip_done(&mut w, c, clip, playing);
+            let done = clip_done(&mut crate::scripting::delivery::functions(&mut w).game, c, clip, playing);
             assert_eq!(done, answer, "{case}");
             assert_eq!(done.clears_root_motion(), !lunging, "{case}");
             assert_eq!(w.activity(c).unwrap().active, active, "{case}");
@@ -239,7 +241,7 @@ mod tests {
             looping: false,
             sampling: Sampling::Normal,
         };
-        assert_eq!(clip_done(&mut w, c, clip, ENDED), AnimationDone::Deactivated);
+        assert_eq!(clip_done(&mut crate::scripting::delivery::functions(&mut w).game, c, clip, ENDED), AnimationDone::Deactivated);
         let a = w.activity(c).unwrap();
         assert!(a.active && !a.deactivating && !w.creature_data(c).root_motion.is_lunging());
     }

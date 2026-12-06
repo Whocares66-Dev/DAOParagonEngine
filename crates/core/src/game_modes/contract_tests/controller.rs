@@ -614,7 +614,7 @@ fn leaving_a_conversation_reactivates_the_hostiles_then_deletes_it_under_mode_4(
     enter(&mut w, GameMode::Dialog);
     // The conversation begins at its first shown line (`BeginConversation` 0x006913E0), which is what deactivates the
     // hostiles; the mode's enter does not.
-    w.deactivate_hostiles();
+    crate::world::objects::script_commands::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
     assert!(
         !w.activity(c).unwrap().active,
         "fixture: the conversation's beginning deactivated it"

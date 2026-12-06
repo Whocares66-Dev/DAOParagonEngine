@@ -283,10 +283,10 @@ pub(super) fn record_bind(player: &mut CutscenePlayer, actor: &Actor, object: u3
 /// (`ISceneInstance::AddObject` 0x0053A260, which appends it to the scene's list, CALL at 0x007D43EF; `RemoveObject`, CALL at 0x007D4401) with no effects run (0x007D43A1): `acted.entity`, the model, is that test here. The flag is `CutHidden` and the figure's visibility (`update`), so here it does nothing. Any other, with its model put into the scene or taken out of it (the model's membership of the scene's list not as
 /// asked, [`Acted::out_of_scene`]) and a creature mapped with a model in the area, has the creature's effects run (`visible`,
 /// CALL at 0x007D43BA) or taken off (CALL at 0x007D43D6) through `CCCreature::SetEffectsActive` (0x006A0F10,
-/// [`paragon_core::game::effects::suspend::set_effects_active`]). The model's own show and hide is `CutHidden` and the figure's visibility
-/// (`update`).
+/// [`paragon_core::game::effects::suspend::set_effects_active`]), inside the call over `game`, whose tables an apply reads.
+/// The model's own show and hide is `CutHidden` and the figure's visibility (`update`).
 pub(super) fn set_visible(
-    world: &mut paragon_core::world::World,
+    game: &mut paragon_core::game::Game<'_>,
     actors: &[Actor],
     i: usize,
     acted: &mut Acted,
@@ -301,7 +301,7 @@ pub(super) fn set_visible(
         return;
     }
     acted.out_of_scene = !visible;
-    paragon_core::game::effects::suspend::set_effects_active(world, object, visible);
+    paragon_core::game::effects::suspend::set_effects_active(game, object, visible);
 }
 
 /// A cutscene let go: its figures gone, its creatures put back (a script's where they were bound; a
@@ -329,7 +329,8 @@ pub(super) fn release(
         }
     });
     // Each ChangeVisibility action's destructor (0x007DBAE0) runs `Reset` (0x007D44D0): `Actor::SetVisible` with what
-    // `paragon_core::conversation::cutscene::actions::action_change_visibility_reset` answers for the actor's object.
+    // `paragon_core::conversation::cutscene::actions::action_change_visibility_reset` answers for the actor's object, its
+    // effects run or taken off inside the call with the tables of the machine installed in the rules' world.
     for i in 0..playing.actors.len() {
         if playing.cut.actors[i]
             .actions
@@ -340,7 +341,9 @@ pub(super) fn release(
                 world,
                 playing.actors[i].object,
             );
-            set_visible(world, &playing.cut.actors, i, &mut playing.actors[i], active);
+            world.with_installed_tables(|f| {
+                set_visible(&mut f.game, &playing.cut.actors, i, &mut playing.actors[i], active)
+            });
         }
     }
     // `Actor::Reset` (0x007D8920) runs each action's Reset, a movie's (0x007CE920) its Stop (0x007CE880), started or not: the
@@ -1105,16 +1108,71 @@ mod tests {
         assert!(player.is_playing_animation(own));
     }
 
+    /// Fixture: a permanent visual effect, its visual made, listed on `holder`, so a suspension of its effects
+    /// (`RemoveAllEffects` 0x007A1710) stops that visual at once.
+    fn hold_made_visual(world: &mut paragon_core::world::World, holder: u32) {
+        world
+            .effects_mut(holder)
+            .unwrap()
+            .push(paragon_core::game::effects::EffectData {
+                id: 1,
+                kind: paragon_core::game::effects::TYPE_VISUAL_EFFECT,
+                duration_type: paragon_core::game::effects::DURATION_TEMPORARY,
+                visual: paragon_core::game::effects::Visual::Made,
+                ..Default::default()
+            });
+    }
+
+    /// The holders whose effects `Actor::SetVisible` took off since the last look, in order, taken: each suspension
+    /// (`RemoveAllEffects` 0x007A1710) stops its holder's made visual at once.
+    fn taken_off(world: &mut paragon_core::world::World) -> Vec<u32> {
+        use paragon_core::game::effects::visuals::{Order, VisualOrder};
+        world
+            .take_told::<VisualOrder>()
+            .into_iter()
+            .filter_map(|told| match told {
+                VisualOrder::Visual(Order::Stop {
+                    holder,
+                    immediate: true,
+                    ..
+                }) => Some(holder),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether `Actor::SetVisible` ran the creature's effects since the last look, the mark cleared: a resume
+    /// (`ApplyAllEffects` 0x007A17D0) tells the creature its effects changed (slot 0x34, 0x007A16C5) whatever it lists.
+    fn run(world: &mut paragon_core::world::World, creature: u32) -> bool {
+        std::mem::replace(&mut world.creature_mut(creature).unwrap().timers.effects_dirty, false)
+    }
+
+    /// `Actor::SetVisible` over a game of `world` with no tables, as a test's app has none.
+    fn set_visible_alone(
+        world: &mut paragon_core::world::World,
+        actors: &[Actor],
+        i: usize,
+        acted: &mut Acted,
+        visible: bool,
+    ) {
+        set_visible(
+            &mut paragon_core::scripting::delivery::functions(world).game,
+            actors,
+            i,
+            acted,
+            visible,
+        );
+    }
+
     /// `Actor::SetVisible` (0x007D4220): an actor another has as its crust parent only has its model's flag changed (the branch at
     /// 0x007D42DC), so a hide leaves its creature's effects running; any other actor's hide takes them off (CALL at 0x007D43D6)
-    /// and its show puts them back (0x007D43BA).
+    /// inside the call, and its show puts them back (0x007D43BA).
     #[test]
     fn set_visible_0x007d4220_a_crust_parent_keeps_its_effects() {
         /// Fixture: the ids of the two actors the test chooses.
         const PARENT: u32 = 1;
         /// Fixture: the actor that has `PARENT` as its crust parent.
         const CRUST: u32 = 2;
-        use paragon_core::world::state::effects_holder::HolderEffects;
         use paragon_core::world::state::object::ObjectType;
         let actor = |id: u32, crust_target: Option<u32>| Actor {
             id,
@@ -1124,30 +1182,24 @@ mod tests {
         let hide = |actors: &[Actor]| {
             let mut world = paragon_core::world::World::default();
             let creature = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO.core());
+            hold_made_visual(&mut world, creature);
             let mut acted = Acted {
                 object: Some(creature),
                 entity: Some(bevy::prelude::World::new().spawn_empty().id()),
                 ..Default::default()
             };
-            set_visible(&mut world, actors, 0, &mut acted, false);
-            (
-                std::mem::take(&mut world.effects_requests),
-                creature,
-                acted.out_of_scene,
-            )
+            set_visible_alone(&mut world, actors, 0, &mut acted, false);
+            (taken_off(&mut world), creature, acted.out_of_scene)
         };
-        let (requests, _, out) = hide(&[actor(PARENT, None), actor(CRUST, Some(PARENT))]);
-        assert!(
-            requests.is_empty() && !out,
-            "a crust parent's creature keeps its effects"
-        );
-        let (requests, creature, out) = hide(&[actor(PARENT, None), actor(CRUST, None)]);
-        assert_eq!(requests, [(creature, HolderEffects::Remove)]);
+        let (taken, _, out) = hide(&[actor(PARENT, None), actor(CRUST, Some(PARENT))]);
+        assert!(taken.is_empty() && !out, "a crust parent's creature keeps its effects");
+        let (taken, creature, out) = hide(&[actor(PARENT, None), actor(CRUST, None)]);
+        assert_eq!(taken, [creature]);
         assert!(out);
     }
 
-    /// Fixture for `Actor::SetVisible` (0x007D4220): a world with one creature, and an actor's record mapped to it (when
-    /// `mapped`) with a model (when `model`), out of the scene as `out`.
+    /// Fixture for `Actor::SetVisible` (0x007D4220): a world with one creature holding a made visual, its effects' change mark
+    /// cleared, and an actor's record mapped to it (when `mapped`) with a model (when `model`), out of the scene as `out`.
     fn visible_fixture(mapped: bool, model: bool, out: bool) -> (paragon_core::world::World, u32, Acted) {
         let mut world = paragon_core::world::World::default();
         let creature = world.add(
@@ -1157,6 +1209,8 @@ mod tests {
             0,
             Vec3::ZERO.core(),
         );
+        hold_made_visual(&mut world, creature);
+        run(&mut world, creature);
         let acted = Acted {
             object: mapped.then_some(creature),
             entity: model.then(|| bevy::prelude::World::new().spawn_empty().id()),
@@ -1182,9 +1236,9 @@ mod tests {
     /// its model's flag, so a creature out of the scene stays out and its effects are not run.
     #[test]
     fn set_visible_0x007d4220_a_crust_parents_show_runs_no_effects() {
-        let (mut world, _, mut acted) = visible_fixture(true, true, true);
-        set_visible(&mut world, &visible_actors(Some(1)), 0, &mut acted, true);
-        assert!(world.effects_requests.is_empty());
+        let (mut world, creature, mut acted) = visible_fixture(true, true, true);
+        set_visible_alone(&mut world, &visible_actors(Some(1)), 0, &mut acted, true);
+        assert!(!run(&mut world, creature) && taken_off(&mut world).is_empty());
         assert!(acted.out_of_scene, "the scene's list is not touched");
     }
 
@@ -1193,42 +1247,33 @@ mod tests {
     #[test]
     fn set_visible_0x007d4220_membership_as_asked_changes_nothing() {
         for (out, visible) in [(false, true), (true, false)] {
-            let (mut world, _, mut acted) = visible_fixture(true, true, out);
-            set_visible(&mut world, &visible_actors(None), 0, &mut acted, visible);
-            assert!(world.effects_requests.is_empty(), "out {out}, visible {visible}");
+            let (mut world, creature, mut acted) = visible_fixture(true, true, out);
+            set_visible_alone(&mut world, &visible_actors(None), 0, &mut acted, visible);
+            assert!(
+                !run(&mut world, creature) && taken_off(&mut world).is_empty(),
+                "out {out}, visible {visible}"
+            );
             assert_eq!(acted.out_of_scene, out);
         }
     }
 
     /// `Actor::SetVisible` (0x007D4220): a mapped creature's model in the scene, hidden, is taken out (slot 8 at 0x007D43CC)
-    /// and the creature's effects are taken off (`SetEffectsActive(false)`, CALL at 0x007D43D6).
+    /// and the creature's effects are taken off inside the call (`SetEffectsActive(false)`, CALL at 0x007D43D6).
     #[test]
     fn set_visible_0x007d4220_a_hide_takes_the_creatures_effects_off() {
         let (mut world, creature, mut acted) = visible_fixture(true, true, false);
-        set_visible(&mut world, &visible_actors(None), 0, &mut acted, false);
-        assert_eq!(
-            world.effects_requests,
-            [(
-                creature,
-                paragon_core::world::state::effects_holder::HolderEffects::Remove
-            )]
-        );
+        set_visible_alone(&mut world, &visible_actors(None), 0, &mut acted, false);
+        assert_eq!(taken_off(&mut world), [creature]);
         assert!(acted.out_of_scene);
     }
 
     /// `Actor::SetVisible` (0x007D4220): a mapped creature's model out of the scene, shown, is put back (slot 4 at 0x007D43B0)
-    /// and the creature's effects are run (`SetEffectsActive(true)`, CALL at 0x007D43BA).
+    /// and the creature's effects are run inside the call (`SetEffectsActive(true)`, CALL at 0x007D43BA).
     #[test]
     fn set_visible_0x007d4220_a_show_runs_the_creatures_effects() {
         let (mut world, creature, mut acted) = visible_fixture(true, true, true);
-        set_visible(&mut world, &visible_actors(None), 0, &mut acted, true);
-        assert_eq!(
-            world.effects_requests,
-            [(
-                creature,
-                paragon_core::world::state::effects_holder::HolderEffects::Apply
-            )]
-        );
+        set_visible_alone(&mut world, &visible_actors(None), 0, &mut acted, true);
+        assert!(run(&mut world, creature) && taken_off(&mut world).is_empty());
         assert!(!acted.out_of_scene);
     }
 
@@ -1238,15 +1283,16 @@ mod tests {
     fn set_visible_0x007d4220_a_repeated_ask_is_a_no_op() {
         let (mut world, creature, mut acted) = visible_fixture(true, true, false);
         let actors = visible_actors(None);
-        for _ in 0..3 {
-            set_visible(&mut world, &actors, 0, &mut acted, false);
+        for n in 0..3 {
+            set_visible_alone(&mut world, &actors, 0, &mut acted, false);
+            let once: &[u32] = if n == 0 { &[creature] } else { &[] };
+            assert_eq!(taken_off(&mut world), once, "hide {n}");
+            run(&mut world, creature);
         }
-        for _ in 0..3 {
-            set_visible(&mut world, &actors, 0, &mut acted, true);
+        for n in 0..3 {
+            set_visible_alone(&mut world, &actors, 0, &mut acted, true);
+            assert_eq!(run(&mut world, creature), n == 0, "show {n}");
         }
-        use paragon_core::world::state::effects_holder::HolderEffects::Apply;
-        use paragon_core::world::state::effects_holder::HolderEffects::Remove;
-        assert_eq!(world.effects_requests, [(creature, Remove), (creature, Apply)]);
     }
 
     /// `Actor::SetVisible` (0x007D4220) through `CCCreature::SetEffectsActive` (0x006A0F10): the hide takes off the effects
@@ -1261,10 +1307,10 @@ mod tests {
             0,
             Vec3::ZERO.core(),
         );
+        hold_made_visual(&mut world, item);
         world.holdings_mut(creature).unwrap().equipped.insert(3, item);
-        set_visible(&mut world, &visible_actors(None), 0, &mut acted, false);
-        use paragon_core::world::state::effects_holder::HolderEffects::Remove;
-        assert_eq!(world.effects_requests, [(creature, Remove), (item, Remove)]);
+        set_visible_alone(&mut world, &visible_actors(None), 0, &mut acted, false);
+        assert_eq!(taken_off(&mut world), [creature, item]);
     }
 
     /// `Actor::SetVisible` (0x007D4220): an actor with no creature mapped (`GetMappedCreature` null, 0x007D4385) only has its
@@ -1272,9 +1318,12 @@ mod tests {
     #[test]
     fn set_visible_0x007d4220_no_creature_runs_no_effects() {
         for visible in [false, true] {
-            let (mut world, _, mut acted) = visible_fixture(false, true, visible);
-            set_visible(&mut world, &visible_actors(None), 0, &mut acted, visible);
-            assert!(world.effects_requests.is_empty(), "visible {visible}");
+            let (mut world, creature, mut acted) = visible_fixture(false, true, visible);
+            set_visible_alone(&mut world, &visible_actors(None), 0, &mut acted, visible);
+            assert!(
+                !run(&mut world, creature) && taken_off(&mut world).is_empty(),
+                "visible {visible}"
+            );
         }
     }
 
@@ -1282,23 +1331,35 @@ mod tests {
     #[test]
     fn set_visible_0x007d4220_no_model_does_nothing() {
         for visible in [false, true] {
-            let (mut world, _, mut acted) = visible_fixture(true, false, visible);
-            set_visible(&mut world, &visible_actors(None), 0, &mut acted, visible);
-            assert!(world.effects_requests.is_empty(), "visible {visible}");
+            let (mut world, creature, mut acted) = visible_fixture(true, false, visible);
+            set_visible_alone(&mut world, &visible_actors(None), 0, &mut acted, visible);
+            assert!(
+                !run(&mut world, creature) && taken_off(&mut world).is_empty(),
+                "visible {visible}"
+            );
             assert_eq!(acted.out_of_scene, visible);
         }
     }
 
+    /// What a cut's release did to an object's effects through `ActionChangeVisibility::Reset` (0x007D44D0): taken off
+    /// (`SetEffectsActive(false)`), run (`SetEffectsActive(true)`), or neither.
+    #[derive(Debug, PartialEq)]
+    enum ResetEffects {
+        TakenOff,
+        Run,
+        Untouched,
+    }
+
     /// Fixture for `ActionChangeVisibility::Reset` (0x007D44D0), run by each ChangeVisibility action's destructor
     /// (0x007DBAE0) as the cut is let go: one actor with `changes` ChangeVisibility actions, mapped to an object of
-    /// `kind` whose activity `set` shapes, its model in the scene or out of it as `out`. Answers the effects asked of
-    /// that object at the release.
+    /// `kind` whose activity `set` shapes, holding a made visual, its model in the scene or out of it as `out`. Answers
+    /// what the release did to that object's effects.
     fn reset_visibility(
         kind: paragon_core::world::state::object::ObjectType,
         set: impl FnOnce(&mut paragon_core::world::state::activity::Activity),
         out: bool,
         changes: usize,
-    ) -> Vec<paragon_core::world::state::effects_holder::HolderEffects> {
+    ) -> ResetEffects {
         let mut ecs = World::new();
         let mut world = paragon_core::world::World::default();
         let area = world.add(
@@ -1310,6 +1371,11 @@ mod tests {
         );
         let object = world.add(kind, "c", "c", area, Vec3::ZERO.core());
         set(world.activity_mut(object).unwrap());
+        hold_made_visual(&mut world, object);
+        let creature = kind == paragon_core::world::state::object::ObjectType::Creature;
+        if creature {
+            run(&mut world, object);
+        }
         let change = action_of(CHANGE_VISIBILITY);
         let cut = Cutscene {
             actors: vec![Actor {
@@ -1323,16 +1389,17 @@ mod tests {
         playing.actors[0].entity = Some(ecs.spawn(Transform::default()).id());
         playing.actors[0].object = Some(object);
         playing.actors[0].out_of_scene = out;
-        world.effects_requests.clear();
+        taken_off(&mut world);
         let mut queue = bevy::ecs::world::CommandQueue::default();
         release(&mut queue, playing, &mut world, None, None);
         queue.apply(&mut ecs);
-        world
-            .effects_requests
-            .iter()
-            .filter(|(o, _)| *o == object)
-            .map(|(_, what)| *what)
-            .collect()
+        let taken: Vec<u32> = taken_off(&mut world).into_iter().filter(|&o| o == object).collect();
+        match (taken.len(), creature && run(&mut world, object)) {
+            (1, _) => ResetEffects::TakenOff,
+            (0, true) => ResetEffects::Run,
+            (0, false) => ResetEffects::Untouched,
+            (n, _) => panic!("taken off {n} times"),
+        }
     }
 
     /// `ActionChangeVisibility::Reset` (0x007D44D0): a mapped creature that is active (`IsActive`, CALL at 0x007D44E7) is set
@@ -1346,10 +1413,7 @@ mod tests {
             true,
             1,
         );
-        assert_eq!(
-            effects,
-            [paragon_core::world::state::effects_holder::HolderEffects::Apply]
-        );
+        assert_eq!(effects, ResetEffects::Run);
     }
 
     /// `ActionChangeVisibility::Reset` (0x007D44D0): a mapped creature that is not active is set not visible, so its model in
@@ -1362,10 +1426,7 @@ mod tests {
             false,
             1,
         );
-        assert_eq!(
-            effects,
-            [paragon_core::world::state::effects_holder::HolderEffects::Remove]
-        );
+        assert_eq!(effects, ResetEffects::TakenOff);
     }
 
     /// `ActionChangeVisibility::Reset` (0x007D44D0): the value is `IsActive` (0x00699FA0, +0x2C5 set and +0x421 clear), not the
@@ -1381,10 +1442,7 @@ mod tests {
             false,
             1,
         );
-        assert_eq!(
-            effects,
-            [paragon_core::world::state::effects_holder::HolderEffects::Remove]
-        );
+        assert_eq!(effects, ResetEffects::TakenOff);
     }
 
     /// `ActionChangeVisibility::Reset` (0x007D44D0): with no creature mapped (`GetMappedCreature` 0x007CDD10 through
@@ -1398,7 +1456,7 @@ mod tests {
             false,
             1,
         );
-        assert!(effects.is_empty(), "shown, as it already was: {effects:?}");
+        assert_eq!(effects, ResetEffects::Untouched, "shown, as it already was");
     }
 
     /// `ActionChangeVisibility::Reset` (0x007D44D0) runs once for each ChangeVisibility action (each one's destructor,
@@ -1413,14 +1471,14 @@ mod tests {
             false,
             2,
         );
-        assert_eq!(two, [paragon_core::world::state::effects_holder::HolderEffects::Remove]);
+        assert_eq!(two, ResetEffects::TakenOff);
         let none = reset_visibility(
             paragon_core::world::state::object::ObjectType::Creature,
             inactive,
             false,
             0,
         );
-        assert!(none.is_empty());
+        assert_eq!(none, ResetEffects::Untouched);
     }
 
     /// A scripts double that runs nothing: a bind delivers EVENT_TYPE_CREATURE_ENTERS_DIALOGUE to the module at once

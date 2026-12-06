@@ -1433,7 +1433,7 @@ fn with_no_top_animation_a_release_plays_the_pause_only_when_asked() {
 
 // The resume's tail.
 
-/// A creature listing the knockdown permanent, ranked and animated where asked, its resume requested and run with the
+/// A creature listing the knockdown permanent, ranked and animated where asked, its resume run with the
 /// looping row 148: the world after.
 fn resumed(animated_top: bool, invalid: bool, queued: bool) -> (World, u32) {
     let mut w = World::default();
@@ -1448,8 +1448,7 @@ fn resumed(animated_top: bool, invalid: bool, queued: bool) -> (World, u32) {
     if queued {
         w.orders_mut(c).unwrap().commands.push_back(execute_effect_command());
     }
-    crate::game::effects::suspend::request_resume_effects(&mut w, c);
-    requested(&mut w, Some(&LOOPS));
+    resume(&mut w, Some(&LOOPS), c);
     (w, c)
 }
 
@@ -1472,8 +1471,7 @@ fn a_resume_replays_the_top_animation_without_the_pause() {
     );
     let mut w = World::default();
     let bare = drawn(&mut w, "");
-    crate::game::effects::suspend::request_resume_effects(&mut w, bare);
-    requested(&mut w, Some(&LOOPS));
+    resume(&mut w, Some(&LOOPS), bare);
     assert!(
         w.told::<crate::game::effects::suspend::EffectAnimationReplay>()
             .is_empty(),

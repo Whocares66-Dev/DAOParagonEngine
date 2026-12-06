@@ -99,19 +99,19 @@ fn a_one_shot_still_playing_hands_on_to_its_next_row_at_its_end() {
     };
     w.creature_data_mut(c).root_motion.run_without_clip();
     assert_eq!(
-        clip_done(&mut w, c, attack, LOOP),
+        clip_done(&mut crate::scripting::delivery::functions(&mut w).game, c, attack, LOOP),
         AnimationDone::Handled,
         "no longer playing"
     );
     assert!(w.creature_data(c).root_motion.is_lunging());
-    let done = clip_done(&mut w, c, attack, rows.current());
+    let done = clip_done(&mut crate::scripting::delivery::functions(&mut w).game, c, attack, rows.current());
     assert_eq!(done, AnimationDone::PlayNext);
     assert!(done.clears_root_motion() && !w.creature_data(c).root_motion.is_lunging());
     let flinch = EndedClip {
         sampling: Sampling::Override,
         ..attack
     };
-    assert_eq!(clip_done(&mut w, c, flinch, ATTACK), AnimationDone::FadeOut);
+    assert_eq!(clip_done(&mut crate::scripting::delivery::functions(&mut w).game, c, flinch, ATTACK), AnimationDone::FadeOut);
 }
 
 /// Property 3 (`CCObject::Play` 0x0069B3D0, `CCObject::UpdateMovement` 0x00697C90): a row the creature lacks plays its

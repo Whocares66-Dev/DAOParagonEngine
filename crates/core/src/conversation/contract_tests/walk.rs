@@ -877,7 +877,7 @@ fn a_switch_acts_by_its_value_and_phase() {
     ];
     for Case(case, switches, at_play, after) in CASES {
         let (mut world, _, owner, a, b) = switch_world();
-        switch(&mut world, owner, &switching(switches), at_play);
+        switch(&mut world, &mut Log::default(), owner, &switching(switches), at_play);
         assert_eq!(actives(&world, &[a, b]), after, "{case}");
     }
     /// Values no switch has: 0 (an entry without one), 5, -1, and past 16 bits with a low half of 1 to 4.
@@ -885,7 +885,7 @@ fn a_switch_acts_by_its_value_and_phase() {
     for value in NO_SWITCH {
         for at_play in [true, false] {
             let (mut world, _, owner, a, b) = switch_world();
-            switch(&mut world, owner, &switching(&[("a", value), ("b", value)]), at_play);
+            switch(&mut world, &mut Log::default(), owner, &switching(&[("a", value), ("b", value)]), at_play);
             assert_eq!(
                 actives(&world, &[a, b]),
                 [false, true],
@@ -904,7 +904,7 @@ fn a_switch_reaches_the_creature_its_tag_finds() {
     let (mut world, area, owner, a, _) = switch_world();
     let far = world.add(ObjectType::Creature, "a", "far", area, Vec3::new(9.0, 0.0, 0.0));
     world.activity_mut(far).unwrap().active = false;
-    switch(&mut world, owner, &switching(&[("a", 1)]), true);
+    switch(&mut world, &mut Log::default(), owner, &switching(&[("a", 1)]), true);
     assert_eq!(actives(&world, &[a, far]), [true, false], "the nearer inactive one");
 
     // A tag found by none and a placeable are skipped; the switches after them act.
@@ -912,6 +912,7 @@ fn a_switch_reaches_the_creature_its_tag_finds() {
     let chest = world.add(ObjectType::Placeable, "chest", "c", area, Vec3::new(3.0, 0.0, 0.0));
     switch(
         &mut world,
+        &mut Log::default(),
         owner,
         &switching(&[("nobody", 3), ("chest", 3), ("a", 1), ("b", 3)]),
         true,
@@ -936,7 +937,7 @@ fn a_switch_acts_through_the_creatures_set_active() {
             is_static: false,
             ..crate::game::commands::CommandData::default()
         });
-    switch(&mut world, owner, &switching(&[("m", 3), ("b", 3)]), true);
+    switch(&mut world, &mut Log::default(), owner, &switching(&[("m", 3), ("b", 3)]), true);
     assert_eq!(actives(&world, &[member, b]), [true, false]);
     assert!(
         world.orders(b).unwrap().commands.is_empty(),
@@ -951,7 +952,7 @@ fn a_switch_acts_through_the_creatures_set_active() {
         .unwrap()
         .commands
         .push_back(crate::game::commands::CommandData::default());
-    switch(&mut world, owner, &switching(&[("b", 1)]), true);
+    switch(&mut world, &mut Log::default(), owner, &switching(&[("b", 1)]), true);
     let a = world.activity(b).unwrap();
     assert!(a.active && !a.deactivating, "active, the pending deactivation gone");
     assert_eq!(world.orders(b).unwrap().commands.len(), 1, "its commands left");

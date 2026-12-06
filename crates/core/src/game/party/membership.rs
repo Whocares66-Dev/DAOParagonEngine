@@ -259,9 +259,11 @@ pub fn join_new_game(world: &mut World) {
 
 /// `ScriptBackend::ForScript_AddNonPartyFollower` 0x006342E0, which the script command and the creature load both call: a
 /// creature in neither the list nor the pool joins the list, UpdateAILevel is run on it (0x00634347), its LOD class made
-/// the party's (0x00634352) and it is made active if IsActive says it is not (0x0063436E); the band pass is asked at once
-/// (0x00634378); true. Else false.
-pub fn add_non_party_follower(world: &mut World, o: u32) -> bool {
+/// the party's (0x00634352) and it is made active if IsActive says it is not (0x0063436E: its `SetActive`, its effects
+/// resumed and its snap made inside the call with the game's tables); the band pass is asked at once (0x00634378); true.
+/// Else false.
+pub fn add_non_party_follower(game: &mut Game<'_>, o: u32) -> bool {
+    let world = &mut *game.world;
     let added = is_creature(world, o) && !in_pool(world, o) && !is_non_party_follower(world, o);
     if !added {
         return false;
@@ -273,9 +275,9 @@ pub fn add_non_party_follower(world: &mut World, o: u32) -> bool {
     update_ai_level(world, o); // 0x00634347
     let active = world.activity(o).is_some_and(|c| c.is_active()); // IsActive, 0x00634360
     if !active {
-        world.set_active(o, true);
+        crate::world::objects::script_commands::set_active(game, o, true);
     }
-    world.tell(crate::game::performing::BandPassAsked); // 0x00634378
+    game.world.tell(crate::game::performing::BandPassAsked); // 0x00634378
     true
 }
 

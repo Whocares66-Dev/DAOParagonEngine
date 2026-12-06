@@ -1667,11 +1667,9 @@ fn an_effect_counts_its_holders_own_time() {
     let (mut w, c) = holder("keeper");
     update(&mut w, None, c);
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
-    w.set_active(c, false);
-    assert!(requested(&mut w, None).is_empty());
+    assert!(activate(&mut w, None, c, false).is_empty());
     w.clock_mut().now = 10.0;
-    w.set_active(c, true);
-    assert!(requested(&mut w, None).is_empty());
+    assert!(activate(&mut w, None, c, true).is_empty());
     assert!(
         update(&mut w, None, c).is_empty(),
         "inactive: the world's ten seconds are not the holder's"
@@ -1688,15 +1686,13 @@ fn an_effect_counts_its_holders_own_time() {
     w.script_state_mut(p).unwrap().script = "keeper".into();
     update(&mut w, None, p);
     apply_kind(&mut w, None, p, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
-    w.set_active(p, false);
-    assert!(requested(&mut w, None).is_empty());
+    assert!(activate(&mut w, None, p, false).is_empty());
     w.clock_mut().now = 10.0;
     assert!(
         update(&mut w, None, p).is_empty(),
         "an inactive placeable has no update"
     );
-    w.set_active(p, true);
-    assert!(requested(&mut w, None).is_empty());
+    assert!(activate(&mut w, None, p, true).is_empty());
     assert!(update(&mut w, None, p).is_empty(), "inactive: not the placeable's time");
     w.clock_mut().now = 14.9;
     assert!(update(&mut w, None, p).is_empty());

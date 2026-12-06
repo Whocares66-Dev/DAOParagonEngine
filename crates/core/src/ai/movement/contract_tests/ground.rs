@@ -387,7 +387,7 @@ fn a_destroyed_creature_is_not_drawn_and_its_events_are_dropped() {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
     let other = beside(&mut w, c, Vec3::ZERO);
-    crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, true, 0.0, 0.0);
     assert!(crate::world::objects::scene::controller_drawn(&w, c) && crate::ai::movement::on_anim_event(&w, c));
     assert!(w.destroy(c).is_some());
     assert!(w.get(c).is_none());

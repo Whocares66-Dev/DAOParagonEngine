@@ -1119,7 +1119,9 @@ mod tests {
         };
         assert_eq!(barriers.len(), 2);
         for id in barriers {
-            rules::rules_mut(app.world_mut()).set_active(id, false);
+            rules::with_tables(app.world_mut(), |game| {
+                paragon_core::world::objects::script_commands::set_active(game, id, false)
+            });
         }
         let reached = end(&app);
         assert!(reached.xy().distance(landing.core()) < 0.5, "{reached:?}");

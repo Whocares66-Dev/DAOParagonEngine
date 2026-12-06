@@ -119,12 +119,17 @@ impl World {
 
     /// `GameModeDialog::Leave` (0x006910D0): the leaving byte set (0x006910FE), the hostiles a conversation that began
     /// made inactive let go (`ReactivateHostiles` 0x0068F7A0, under the `began` byte's test: one that never began listed
-    /// none), the conversation deleted by the host ([`FrameHost::delete_conversation`]:
-    /// `~Conversation` 0x007F0F50, its end action and its participants given back), the walkers kept out of its circle
-    /// let go, the leaving byte cleared (0x006913BA), and the pause the enter found put back (`SetPaused(1, 0)`).
+    /// none; their effects resumed inside the call with the host's tables, [`FrameHost::data`]), the conversation
+    /// deleted by the host ([`FrameHost::delete_conversation`]: `~Conversation` 0x007F0F50, its end action and its
+    /// participants given back), the walkers kept out of its circle let go, the leaving byte cleared (0x006913BA), and
+    /// the pause the enter found put back (`SetPaused(1, 0)`).
     fn dialogue_mode_leave(&mut self, host: &mut dyn FrameHost) {
         self.modes.dialog.leaving = true;
-        self.reactivate_hostiles();
+        {
+            let mut f = crate::scripting::delivery::functions(self);
+            f.game.tables = host.data();
+            crate::world::objects::script_commands::reactivate_hostiles(&mut f.game);
+        }
         host.delete_conversation(self);
         self.released_walkers = self.conversation_state_mut().keep_out.leave();
         self.modes.dialog.leaving = false;

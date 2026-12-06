@@ -390,20 +390,17 @@ fn update_with(
     }
     let mut faces_played: Vec<(usize, usize)> = Vec::new();
     // ActionChangeVisibility (0x007D44C0): `Actor::SetVisible` once for each live update the step made (core's
-    // `set_visible_calls`), which runs or takes off the creature's effects where its model changes sides of the scene.
+    // `set_visible_calls`), which runs or takes off the creature's effects where its model changes sides of the scene,
+    // inside the call over the rules' game with the tables (exclusive).
     // The engine's actor has its model from its bind; one not prepared here yet keeps its calls for the frame it is.
     for i in 0..playing.actors.len() {
         if !playing.actors[i].prepared {
             continue;
         }
         for visible in std::mem::take(&mut playing.actors[i].set_visible_calls) {
-            set_visible(
-                seam::rules_mut(world),
-                &playing.cut.actors,
-                i,
-                &mut playing.actors[i],
-                visible,
-            );
+            seam::with_tables(world, |game| {
+                set_visible(game, &playing.cut.actors, i, &mut playing.actors[i], visible)
+            });
         }
     }
     let Ok(mut f) = frame.get_mut(world) else {

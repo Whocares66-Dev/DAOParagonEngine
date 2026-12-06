@@ -138,7 +138,9 @@ impl Screen {
 /// host's ([`DialogueMode::take_entry_acts`]).
 pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conversation: &Conversation) {
     talk.world.plots_mut().journal.begin_conversation();
-    talk.world.deactivate_hostiles();
+    talk.scripts.with_game(talk.world, &mut |game| {
+        crate::world::objects::script_commands::deactivate_hostiles(game)
+    });
     screen.lockout = Lockout::default();
     let world = &mut *talk.world;
     let owner = conversation.owner();

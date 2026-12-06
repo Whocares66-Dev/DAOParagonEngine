@@ -143,17 +143,20 @@ pub fn run_action(world: &mut World, scripts: &mut dyn Scripts, owner: u32, chec
 /// A line's switches of one phase (`ApplyLineActiveSwitches` 0x007F0620; the line's play is phase 0, the walk leaving it
 /// phase 1): each tag resolved against the owner as a speaker's is, inactive objects included
 /// ([`tags::resolve_object_tag`] with includeInactive 1), and only a creature activated or deactivated through its SetActive
-/// (`CCCreature::SetActive` 0x006B5D90: [`World::set_active`], so an active party member is not deactivated, a pending
-/// deactivation is taken back, and a deactivation clears the creature's commands). A number the file uses for no switch
-/// switches nothing.
-pub fn switch(world: &mut World, owner: u32, l: &FileLine, at_start: bool) {
+/// (`CCCreature::SetActive` 0x006B5D90: [`crate::world::objects::script_commands::set_active`], so an active party
+/// member is not deactivated, a pending deactivation is taken back, and a deactivation clears the creature's commands),
+/// its effects taken off or resumed inside the call with the install's tables ([`Scripts::with_game`]). A number the
+/// file uses for no switch switches nothing.
+pub fn switch(world: &mut World, scripts: &mut dyn Scripts, owner: u32, l: &FileLine, at_start: bool) {
     for (tag, value) in &l.switches {
         let Some(switch) = Switch::of(*value).filter(|s| s.at_start == at_start) else {
             continue;
         };
         let found = tags::resolve_object_tag(world, tag, owner, true);
         if let Some(id) = found.filter(|&id| world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)) {
-            world.set_active(id, switch.activate);
+            scripts.with_game(world, &mut |game| {
+                crate::world::objects::script_commands::set_active(game, id, switch.activate)
+            });
         }
     }
 }

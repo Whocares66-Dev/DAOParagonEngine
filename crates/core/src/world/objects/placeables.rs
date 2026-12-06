@@ -62,7 +62,7 @@ impl Functions<'_> {
     /// state is applied again with the instant flag (0x00752076, [`Functions::for_script_set_placeable_state`]), the use
     /// points are collected (`CollectNodePoints` 0x00751EA0 at 0x0075207D, [`Functions::collect_node_points`]), the activity
     /// is set to what `IsActive` answers (slot 0x140 at 0x00752096, `CCPlaceable::SetActive` 0x0074F200:
-    /// `CCObject::SetActive` 0x00698CD0, [`crate::world::World::set_active`], which clears a deactivation pending and so
+    /// `CCObject::SetActive` 0x00698CD0, [`crate::world::objects::script_commands::set_active`], which clears a deactivation pending and so
     /// leaves such a placeable inactive, then the walk patch) and the top height stored (+0x6C8,
     /// `GetModelTopHeight` 0x0074CC80, which [`super::get_height`] answers from the model's being made). The model-ready byte
     /// +0x6D4 it sets is read by nothing but the copy (0x007525A4).

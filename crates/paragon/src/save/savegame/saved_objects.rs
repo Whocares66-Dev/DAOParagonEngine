@@ -222,7 +222,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // The saved non-party byte (0x3F97) goes through AddNonPartyFollower (0x006342E0, called from CCCreature::LoadFromStruct
     // 0x006BE980 at 0x006BEB09), after the follower state: a pool member is refused, as the exe refuses it.
     if *non_party {
-        paragon_core::game::party::membership::add_non_party_follower(f.game.world, id); // CALL 0x006BEB09 in 0x006BE980
+        paragon_core::game::party::membership::add_non_party_follower(&mut f.game, id); // CALL 0x006BEB09 in 0x006BE980
     }
     let data = f.game.tables;
     // Its saved Active, which a follower saved ACTIVE or LOCKED_ACTIVE overrides (0x006BEA6D).

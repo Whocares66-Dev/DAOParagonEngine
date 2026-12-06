@@ -66,70 +66,57 @@
 //!    is read (0x0068B36D); Paragon's host asks for no pictures then. Settled when the load's order is core's. Tests:
 //!    visuals::a_loaded_holder_makes_the_visuals_its_effects_name ("the host is told nothing by a load"),
 //!    suspension::a_loaded_effect_raises_no_event_when_its_holders_placement_applies_it.
-//! 4. The suspends and resumes a caller without `Functions` asks (activation, show, a cutscene actor's hide and show, a
-//!    conversation's abort, a creature's equipped items) wait in `World::effects_requests` for the host's drain
-//!    ([`requested`]); the exe does them inside the call (`SetActive` 0x00698CD0 at 0x00698E22, `SetVisible` 0x0069A950
-//!    at 0x0069AA02, `SetEffectsActive` 0x006A0F10, `SetEquippedItemsEffectsActive` 0x006A00D0). Tests: in
-//!    suspension.rs, after_a_suspension_or_a_resume_the_holders_events_run_again,
-//!    a_suspension_stops_the_visuals_and_keeps_every_effect, a_resume_makes_the_listed_visuals_in_order_with_no_event,
-//!    a_made_visual_is_made_again_only_after_a_suspension, a_shown_objects_unmade_visuals_are_made_once,
-//!    a_cutscene_actors_effects_follow_its_hide_and_show_then_its_items, a_suspensions_stops_are_at_once,
-//!    an_activated_holders_visuals_are_made_again, an_engine_effect_on_an_inactive_holder_waits_for_its_effects_applied_again,
-//!    a_resume_starts_no_effects_time_again_and_shows_no_innate_visual_under_a_death,
-//!    a_loaded_effect_raises_no_event_when_its_holders_placement_applies_it; life::an_effect_counts_its_holders_own_time;
-//!    animation::a_resume_replays_the_top_animation_without_the_pause,
-//!    animation::a_resume_queues_the_tops_execute_effect_after_the_apply_without_looking.
-//! 5. A stealthed creature outside the party: Paragon clears its dirty byte at once (`refresh_hand_item_stealth`); the
+//! 4. A stealthed creature outside the party: Paragon clears its dirty byte at once (`refresh_hand_item_stealth`); the
 //!    exe keeps it set and shows the room flag again at each update until the model has a physics object (0x006BC46C
 //!    to 0x006BC491). Tests: hand_items::a_stealthed_party_creatures_hand_items_wear_the_stealth_mark_once states the
 //!    party creature's, in which both agree.
-//! 6. A death with no clip from the host: Paragon waits `DEATH_DELAY` (2 s); the exe ends the step at the end of
+//! 5. A death with no clip from the host: Paragon waits `DEATH_DELAY` (2 s); the exe ends the step at the end of
 //!    sub-action 51's clip (`ExecuteEffect` 0x007AAC10, 0x007AB417, `AnimationStepLength` 0x006957A0). The
 //!    requirements state the case where the host plays the clip, in which both agree: death::
 //!    death_runs_once_at_the_update_the_step_runs_out, death::a_waiting_deaths_command_begun_again_restarts_its_step,
 //!    death::a_held_holders_death_runs_at_its_first_update_after.
-//! 7. The frame of the death's first tick: Paragon takes each frame's pass ([`frame`]) as sub-action 51's tick
+//! 6. The frame of the death's first tick: Paragon takes each frame's pass ([`frame`]) as sub-action 51's tick
 //!    (0x007AB313); when command 32 first ticks in the frame it is queued (`StepCommands` 0x0073D320) is to be read or
 //!    measured. Tests: death::a_dying_holders_health_is_brought_to_0_at_each_update,
 //!    death::death_runs_once_at_the_update_the_step_runs_out (the update DEATH runs at),
 //!    death::a_dying_member_stays_selected_until_its_death_runs,
 //!    death::death_releases_the_creatures_physics_body_unless_its_decay_keeps_it.
-//! 8. The saved sub-action 51 writes its object 2 (a sync partner) as none; the handler writes it at 0x007AAF55. No
+//! 7. The saved sub-action 51 writes its object 2 (a sync partner) as none; the handler writes it at 0x007AAF55. No
 //!    requirement states the partner until that write is read. Tests:
 //!    animation::a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect (its object 2).
-//! 9. The pose's Dead row in place of the effect's for a creature whose effects disable movement or combat and whose
+//! 8. The pose's Dead row in place of the effect's for a creature whose effects disable movement or combat and whose
 //!    next animation is of state 1 (0x007AB07A, 0x007AB09F): the next animation's state is the host's. Tests:
 //!    death::a_dying_creature_has_dead_played_over_a_standing_loop_or_while_unseen.
-//! 10. A pose's clip and its ability impacts: `PoseClip::passed` raises each animation event 7 once as the clip's time
-//!     passes, and counts a clip as looping only when longer than 0.05 s; neither the raise nor the bound has an exe
-//!     address (the impacts come from the animation events' system, outside this area's readings), and the
-//!     requirements' clips do not reach the bound. Tests: animation::a_pose_clip_raises_each_impact_once_as_it_passes.
-//! 11. A projectile whose model fails: `CProjectile::Start` writes +0x444 = 1 (0x007E8747) over `MarkForRemoval`'s 2
+//! 9. A pose's clip and its ability impacts: `PoseClip::passed` raises each animation event 7 once as the clip's time
+//!    passes, and counts a clip as looping only when longer than 0.05 s; neither the raise nor the bound has an exe
+//!    address (the impacts come from the animation events' system, outside this area's readings), and the
+//!    requirements' clips do not reach the bound. Tests: animation::a_pose_clip_raises_each_impact_once_as_it_passes.
+//! 10. A projectile whose model fails: `CProjectile::Start` writes +0x444 = 1 (0x007E8747) over `MarkForRemoval`'s 2
 //!     (0x007E6850) unless the manager's update saw the 2 first; on the threaded load the two race the frame in the
 //!     exe. The requirements take the order Paragon's load gives (the mark kept); the exe's is settled only by a broken
 //!     row measured in the running game. Tests: projectiles::a_projectile_whose_model_fails_goes_at_the_first_update_with_game_time.
-//! 12. A negative individual-impact delay at the day's start is carried into the next day (0x00A35B90); the
+//! 11. A negative individual-impact delay at the day's start is carried into the next day (0x00A35B90); the
 //!     requirement states only that it is not due within 1000 s. Tests:
 //!     projectiles::a_negative_individual_impact_delay_is_due_at_once_within_the_day (the row "at the day's start").
-//! 13. A ballistic row too slow for its point is removed at its launch; the code cites no address inside the launch
+//! 12. A ballistic row too slow for its point is removed at its launch; the code cites no address inside the launch
 //!     (0x007E80E0), so the requirement cites the launch alone. Tests:
 //!     projectiles::a_ballistic_projectile_lands_on_its_point_or_is_removed_at_its_launch.
-//! 14. The summon redirect (`holder::summon_redirect`, `SelectDefaultCharacter` 0x0060C890; `summon_effect_object`,
+//! 13. The summon redirect (`holder::summon_redirect`, `SelectDefaultCharacter` 0x0060C890; `summon_effect_object`,
 //!     `GetSummonEffectObject` 0x006BCE50) has no caller in core or the app; its requirements ask the rule at its
 //!     boundary until the interface's screens call it. Tests: life::a_summons_link_object_is_its_one_links_first_object,
 //!     life::a_summons_screens_open_on_its_links_object.
-//! 15. Whether `ApplyEffect` 0x007A0E30 tells the holder its effects changed when an apply-again walk reaches a listed
+//! 14. Whether `ApplyEffect` 0x007A0E30 tells the holder its effects changed when an apply-again walk reaches a listed
 //!     effect (`ForEachMatchingEffect` 0x0079F5D0 calls slot 0x34 for neither answer 0 nor 3): no row asserts it. Tests:
 //!     none states it; suspension::a_resume_makes_the_listed_visuals_in_order_with_no_event asserts the resume's mark
 //!     (slot 0x34, 0x007A16C5), not the walk's.
-//! 16. The revive's other steps (the hard command clear, the dead time, CREATURE_SPAWN_DEAD) and the stealth mark's
+//! 15. The revive's other steps (the hard command clear, the dead time, CREATURE_SPAWN_DEAD) and the stealth mark's
 //!     reach into an item's property visual are the creature's and the items' areas, not requirements here. Tests:
 //!     none.
-//! 17. When a death's clip begins: the requirements above time the death's step from the host's clip ([`play_death`]),
+//! 16. When a death's clip begins: the requirements above time the death's step from the host's clip ([`play_death`]),
 //!     and no requirement states when the host begins it. The app begins it at the first frame it finds the creature
 //!     dead (paragon/src/scripting/death.rs `die`); the exe at sub-action 51's first tick (`ExecuteEffect` 0x007AAC10,
 //!     0x007AACD3), which runs at the dying creature's first update with its ExecuteEffect under way. A reading to make:
-//!     the frame of that first tick against the frame the health reaches 0 (with item 7). Tests: none; the game's flows
+//!     the frame of that first tick against the frame the health reaches 0 (with item 6). Tests: none; the game's flows
 //!     play it as the app does (flows/contract_tests.rs, its open item 4).
 //!
 //! [`play_death`]: crate::game::effects::death::play_death
@@ -508,10 +495,18 @@ fn rule_with<R>(
     (answer, f.game.take_printed())
 }
 
-/// What the host runs of the holders' requests (the suspensions and resumes of a holder made inactive or active, hidden
-/// or shown, placed: the host's drain, open item 4): what the scripts printed.
-fn requested(w: &mut World, data: Option<&dyn Data>) -> Vec<String> {
-    rule(w, data, |f| super::suspend::apply_requested_effects(&mut f.game)).1
+/// The object's `SetActive` (`CCObject::SetActive` 0x00698CD0) with the tables given, its effects suspended or resumed
+/// inside the call: what the scripts printed.
+fn activate(w: &mut World, data: Option<&dyn Data>, o: u32, active: bool) -> Vec<String> {
+    rule(w, data, |f| {
+        crate::world::objects::script_commands::set_active(&mut f.game, o, active)
+    })
+    .1
+}
+
+/// An object's resume (`CCObject::ResumeEffects` 0x006978F0) with the tables given: what the scripts printed.
+fn resume(w: &mut World, data: Option<&dyn Data>, o: u32) -> Vec<String> {
+    rule(w, data, |f| super::suspend::resume_effects(&mut f.game, o)).1
 }
 
 /// The creature's health written to `value` by a writer that tells it (`CCCreatureStats::SetCurrent` 0x0071B320 into

@@ -188,7 +188,8 @@ mod tests {
         let stranger = here(&mut world, 3.0);
         paragon_core::game::party::membership::set_follower_state(&mut world, pooled, FOLLOWER_AVAILABLE);
         assert!(paragon_core::game::party::membership::add_non_party_follower(
-            &mut world, follower
+            &mut paragon_core::scripting::delivery::functions(&mut world).game,
+            follower
         ));
         let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
         assert_eq!(

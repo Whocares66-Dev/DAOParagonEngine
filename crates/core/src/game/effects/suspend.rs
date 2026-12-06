@@ -7,8 +7,7 @@
 //! goes on from where it was.
 //!
 //! What this holds: nothing of its own. A suspension sets the holder's immediate byte for its walk
-//! ([`Running::keeping`](super::life::Running), so a visual it stops is cut at once rather than played out); the
-//! requests a caller with no `Functions` files wait in [`crate::world::WorldState::effects_requests`] for the host's drain.
+//! ([`Running::keeping`](super::life::Running), so a visual it stops is cut at once rather than played out).
 //!
 //! What happens, in order:
 //! 1. **Suspended** ([`remove_all_effects_keep`](crate::game::effects::suspend::remove_all_effects_keep)): the immediate byte set; every effect listed, valid or not,
@@ -26,9 +25,8 @@
 //! `RemoveAllEffectsAndDropQuiet` 0x007A16F0, `CCObject::ResumeEffects` 0x006978F0, `CCCreature::SetEffectsActive`
 //! 0x006A0F10 and `SetEquippedItemsEffectsActive` 0x006A00D0.
 //!
-//! Where Paragon departs: the exe makes each of these in the call that causes it; a caller here that holds the world
-//! alone (an object's activation, its show, a cutscene actor's, a conversation's abort) files a request
-//! ([`HolderEffects`]) that the host drains ([`apply_requested_effects`]) with the install's tables, which an apply reads.
+//! Each is made inside the call that causes it, as the exe makes it: an object's activation and show, a cutscene actor's
+//! hide and show and a conversation's abort are handed the [`Game`], whose tables an apply reads.
 
 use super::life::{Applying, Notify};
 use super::manager::{Callback, EffectFilter};
@@ -36,7 +34,6 @@ use crate::game::Game;
 use crate::scripting::commands::Functions;
 use crate::scripting::delivery::through_functions;
 use crate::world::World;
-use crate::world::state::effects_holder::HolderEffects;
 
 /// Runs `walk` with the holder's immediate byte (+5) set to 1, then 0 (not what it was): `SEffectsHolder::RemoveAllEffects`
 /// (0x007A171F, 0x007A1730) and the item visual removals (0x006748B1 and 0x006748BE, 0x00674953 and 0x00674978).
@@ -95,8 +92,8 @@ pub(crate) fn replay_item_effects(game: &mut Game<'_>, item: u32) {
 /// (`RaiseApplyEffect` 0x0079FE90 tests the byte at 0x0079FEB2) and no sync effect's part of its pair is started again
 /// (0x007A129E).
 ///
-/// Its callers: an object shown (`set_visible`, CALL at 0x0069AA02) and activated ([`resume_effects`], 0x006978FE),
-/// through [`apply_requested_effects`]; an item equipped outside the weapon slots ([`replay_item_effects`](crate::game::effects::suspend::replay_item_effects),
+/// Its callers: an object shown (`set_visible`, CALL at 0x0069AA02) and activated ([`resume_effects`], 0x006978FE); an
+/// item equipped outside the weapon slots ([`replay_item_effects`](crate::game::effects::suspend::replay_item_effects),
 /// 0x006C1864); a model built for a changed appearance (`build_model_effects`, CALLs at 0x006BE0AF and 0x006BE0F0) and a
 /// hand item's weapon model rebuilt (`reapply_hand_item_effects`, CALL at 0x006B1BA2); an object whose location is set in
 /// another area (`set_location`, CALL at 0x00697057), whose equipped items follow
@@ -161,8 +158,10 @@ pub struct EffectAnimationReplay {
 /// An object's resume (`CCObject::ResumeEffects` 0x006978F0): its effects applied again with the events off
 /// ([`apply_all_effects`], `CALL EDX` at 0x006978FE), then its top effect's animation played again
 /// (`ReplayEffectAnimation(0)`, CALL at 0x00697904: the row told to the host as an [`EffectAnimationReplay`]), then
-/// its top effect, valid or not, queued as the execute-effect command (0x00697909 to 0x0069791F).
-fn resume_effects(game: &mut Game<'_>, object: u32) {
+/// its top effect, valid or not, queued as the execute-effect command (0x00697909 to 0x0069791F). Its callers:
+/// `CCObject::SetActive`'s activation (0x00698E22, [`crate::world::objects::script_commands::set_active`]) and
+/// `GameModeDialog::AbortConversation` (0x0068F470, [`crate::conversation::walk::abort_conversation`]).
+pub(crate) fn resume_effects(game: &mut Game<'_>, object: u32) {
     apply_all_effects(game, object, Notify::Quiet);
     if let Some(row) = super::animation::replay_effect_animation(game.world, game.tables, object, false) {
         game.world.tell(EffectAnimationReplay { object, row });
@@ -170,33 +169,25 @@ fn resume_effects(game: &mut Game<'_>, object: u32) {
     super::animation::queue_top_execute_effect(game.world, object);
 }
 
-/// Asks an object's resume of the host ([`resume_effects`]). Its callers: `CCObject::SetActive`'s activation (0x00698E22,
-/// `World::set_active`) and `GameModeDialog::AbortConversation` (0x0068F470,
-/// [`crate::conversation::walk::abort_conversation`]).
-pub(crate) fn request_resume_effects(world: &mut World, object: u32) {
-    world.effects_requests.push((object, HolderEffects::Resume));
-}
-
 /// The slots `CCCreature::SetEffectsActive` (0x006A0F10) walks, 0 to 0x13 (its loop's bound, `CMP 0x14` at the loop's end).
 const EFFECTS_ACTIVE_SLOTS: i32 = 0x14;
 
-/// A cutscene actor's effects suspended or resumed with the items in its equipment slots 0 to 0x13
-/// (`CCCreature::SetEffectsActive` 0x006A0F10; its one caller is `EC::Cutscene::Actor::SetVisible` 0x007D4220, CALLs at
-/// 0x007D43BA and 0x007D43D6: the actor's model put into the scene or taken out of it), asked of the host.
-pub fn set_effects_active(world: &mut World, creature: u32, run: bool) {
-    let what = if run {
-        HolderEffects::Apply
-    } else {
-        HolderEffects::Remove
-    };
-    world.effects_requests.push((creature, what));
-    let items: Vec<u32> = world.holdings(creature).map_or_else(Vec::new, |o| {
+/// A cutscene actor's effects resumed when `run` ([`apply_all_effects`]), else suspended
+/// ([`remove_all_effects_keep`]), the creature's own first, then those of the items in its equipment slots 0 to 0x13 in
+/// slot order (`CCCreature::SetEffectsActive` 0x006A0F10; its one caller is `EC::Cutscene::Actor::SetVisible` 0x007D4220,
+/// CALLs at 0x007D43BA and 0x007D43D6: the actor's model put into the scene or taken out of it), inside the call.
+pub fn set_effects_active(game: &mut Game<'_>, creature: u32, run: bool) {
+    let items: Vec<u32> = game.world.holdings(creature).map_or_else(Vec::new, |o| {
         (0..EFFECTS_ACTIVE_SLOTS)
             .filter_map(|slot| o.equipped.get(&slot).copied())
             .collect()
     });
-    for item in items {
-        world.effects_requests.push((item, what));
+    for holder in std::iter::once(creature).chain(items) {
+        if run {
+            apply_all_effects(game, holder, Notify::Quiet);
+        } else {
+            remove_all_effects_keep(game, holder);
+        }
     }
 }
 
@@ -208,42 +199,17 @@ fn equipped_items(world: &World, creature: u32) -> Vec<u32> {
         .map_or_else(Vec::new, |o| o.equipped.values().copied().collect())
 }
 
-/// A creature's equipped items' effects resumed when `active`, else suspended, asked of the host
-/// (`CCCreature::SetEquippedItemsEffectsActive` 0x006A00D0). Its caller here is `CCCreature::SetVisible` (CALL at
-/// 0x006AA8D6, the party's `creature_visible_changed`).
-pub(crate) fn request_equipped_items_effects_active(world: &mut World, creature: u32, active: bool) {
-    let what = if active {
-        HolderEffects::Apply
-    } else {
-        HolderEffects::Remove
-    };
-    for item in equipped_items(world, creature) {
-        world.effects_requests.push((item, what));
-    }
-}
-
-/// [`request_equipped_items_effects_active`] done at once, for a caller that holds the functions (the script's
-/// SetLocation, `CCCreature::SetLocation` 0x006B6BC0 at 0x006B6DEC, and its `RemoveFromArea` 0x006B6E60 at 0x006B6F44).
+/// A creature's equipped items' effects resumed when `active` ([`apply_all_effects`]), else suspended
+/// ([`remove_all_effects_keep`]), in slot order, inside the call (`CCCreature::SetEquippedItemsEffectsActive` 0x006A00D0).
+/// Its callers: `CCCreature::SetVisible` (CALL at 0x006AA8D6, `crate::world::objects::scene::set_visible`), the
+/// script's SetLocation (`CCCreature::SetLocation` 0x006B6BC0 at 0x006B6DEC) and `CCCreature::RemoveFromArea` (0x006B6E60
+/// at 0x006B6F44).
 pub(crate) fn set_equipped_items_effects_active(game: &mut Game<'_>, creature: u32, active: bool) {
     for item in equipped_items(game.world, creature) {
         if active {
             apply_all_effects(game, item, Notify::Quiet);
         } else {
             remove_all_effects_keep(game, item);
-        }
-    }
-}
-
-/// The requests filed since the host last drained them ([`crate::world::WorldState::effects_requests`]), in the order asked: a holder
-/// resumed ([`apply_all_effects`]), suspended ([`remove_all_effects_keep`](crate::game::effects::suspend::remove_all_effects_keep)), an object resumed
-/// ([`resume_effects`]) or a deactivated holder's sync effects ended.
-pub fn apply_requested_effects(game: &mut Game<'_>) {
-    for (holder, what) in std::mem::take(&mut game.world.effects_requests) {
-        match what {
-            HolderEffects::Apply => apply_all_effects(game, holder, Notify::Quiet),
-            HolderEffects::Remove => remove_all_effects_keep(game, holder),
-            HolderEffects::Resume => resume_effects(game, holder),
-            HolderEffects::RemoveSync => super::sync_pair::remove_sync_effects(game, holder),
         }
     }
 }

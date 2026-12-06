@@ -4,7 +4,6 @@
 use super::*;
 use crate::game::commands::{PLAY_ANIMATION, WAIT};
 use crate::gui::GameMode;
-use crate::world::state::effects_holder::HolderEffects;
 
 /// The visual effect row a script hands SetObjectActive.
 const VFX: i32 = 1533;
@@ -212,7 +211,7 @@ fn a_deactivation_ends_a_death_under_way() {
 }
 
 /// If the engine activates an object whose deactivation is pending, then the object shall immediately only clear the
-/// mark: commands kept, no effect, picture or scene change asked. [`CCObject::SetActive` 0x00698CD0:
+/// mark: commands kept, no effect, picture or scene change made. [`CCObject::SetActive` 0x00698CD0:
 /// 0x00698CDD-0x00698CEF]
 #[test]
 fn an_engine_activation_while_pending_only_clears_the_mark() {
@@ -221,12 +220,12 @@ fn an_engine_activation_while_pending_only_clears_the_mark() {
     deactivation_pending(&mut w, c);
     queued_command(&mut w, c, WAIT, false);
     activity_told(&mut w);
-    effects_asked(&mut w);
+    effects_marked(&mut w, c);
     engine_set_active(&mut w, c, true, None);
     assert_eq!((activity(&w, c).0, activity(&w, c).1), (true, false));
     assert_eq!(commands(&w, c).len(), 1);
     assert!(shown(&w, c));
-    assert!(effects_asked(&mut w).is_empty());
+    assert!(!effects_marked(&mut w, c));
     assert!(activity_told(&mut w).is_empty());
 }
 
@@ -358,10 +357,6 @@ fn a_change_to_inactive_ends_the_sync_effects_and_frees_the_commands() {
     engine_set_active(&mut w, c, false, Some(&SYNC_ROWS));
     assert_eq!(effect_ids(&w, c), [2]);
     assert_eq!(commands(&w, c), [(WAIT, true)], "the static one kept");
-    assert!(
-        !effects_asked(&mut w).contains(&(c, HolderEffects::RemoveSync)),
-        "nothing left asked"
-    );
     holding_effect(&mut w, c, grab(3, SYNC_ABILITY));
     queued_command(&mut w, c, WAIT, false);
     engine_set_active(&mut w, c, false, Some(&SYNC_ROWS));
@@ -370,20 +365,20 @@ fn a_change_to_inactive_ends_the_sync_effects_and_frees_the_commands() {
 }
 
 /// When the engine changes an object's activity, the object shall immediately tell the host's pictures and, to active,
-/// resume its effects; a call that leaves the activity as it was shall do neither. [`CCObject::SetActive` 0x00698CD0:
-/// slot 0x8C's stop, `ResumeEffects` 0x006978F0 at 0x00698E22]
+/// resume its effects inside the call; a call that leaves the activity as it was shall do neither. [`CCObject::SetActive`
+/// 0x00698CD0: slot 0x8C's stop, `ResumeEffects` 0x006978F0 at 0x00698E22]
 #[test]
 fn a_change_of_activity_is_told_and_an_activation_resumes_the_effects() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, "c", Vec3::ZERO);
     activity_told(&mut w);
-    effects_asked(&mut w);
+    effects_marked(&mut w, c);
     engine_set_active(&mut w, c, true, None);
-    assert!(!effects_asked(&mut w).contains(&(c, HolderEffects::Resume)));
+    assert!(!effects_marked(&mut w, c), "no change: no resume");
     engine_set_active(&mut w, c, false, None);
     engine_set_active(&mut w, c, false, None);
-    effects_asked(&mut w);
+    effects_marked(&mut w, c);
     engine_set_active(&mut w, c, true, None);
-    assert!(effects_asked(&mut w).contains(&(c, HolderEffects::Resume)));
+    assert!(effects_marked(&mut w, c), "resumed in the call");
     assert_eq!(activity_told(&mut w), [(c, false), (c, true)]);
 }

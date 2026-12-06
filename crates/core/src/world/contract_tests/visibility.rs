@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::gui::GameMode;
-use crate::world::state::effects_holder::HolderEffects;
 
 #[derive(Debug)]
 struct Target {
@@ -500,21 +499,23 @@ fn a_faded_out_object_counts_the_game_time_away_and_a_pause_counts_none() {
     }
 }
 
-/// When a hidden object of an area is shown, the object shall immediately ask its effects applied again, unless a
+/// When a hidden object of an area is shown, the object shall apply its effects again inside the call, unless a
 /// conversation or a cutscene holds it. [`CCObject::SetVisible` 0x0069A950: 0x0069A95F, the apply at 0x0069AA02,
 /// `IsObjectInDialogOrCutscene` 0x005D5600]
 #[test]
-fn a_show_asks_the_effects_applied_again_unless_a_scene_holds_the_object() {
+fn a_show_applies_the_effects_again_unless_a_scene_holds_the_object() {
     let (mut w, area) = world();
-    let p = object(&mut w, area, ObjectType::Placeable, "p", Vec3::ZERO);
-    show(&mut w, p, false);
-    assert!(effects_asked(&mut w).is_empty(), "a hide applies nothing");
-    show(&mut w, p, true);
-    assert_eq!(effects_asked(&mut w), [(p, HolderEffects::Apply)]);
-    show(&mut w, p, true);
-    assert!(effects_asked(&mut w).is_empty(), "already shown");
-    show(&mut w, p, false);
-    held_by_scene(&mut w, p, GameMode::Cutscene);
-    show(&mut w, p, true);
-    assert!(effects_asked(&mut w).is_empty(), "held by the cutscene");
+    let c = object(&mut w, area, ObjectType::Creature, "c", Vec3::ZERO);
+    effects_marked(&mut w, c);
+    show(&mut w, c, false);
+    assert!(!effects_marked(&mut w, c), "a hide applies nothing");
+    show(&mut w, c, true);
+    assert!(effects_marked(&mut w, c), "applied again in the show");
+    show(&mut w, c, true);
+    assert!(!effects_marked(&mut w, c), "already shown");
+    show(&mut w, c, false);
+    held_by_scene(&mut w, c, GameMode::Cutscene);
+    effects_marked(&mut w, c);
+    show(&mut w, c, true);
+    assert!(!effects_marked(&mut w, c), "held by the cutscene");
 }

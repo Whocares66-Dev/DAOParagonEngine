@@ -682,9 +682,9 @@ pub fn advance(world: &mut World, frame: &mut SystemState<Advancing>) {
         (dt, raised)
     };
     for (entity, object, ended) in raised {
-        let w = rules::rules_mut(world);
+        // The Done's deactivation runs over the rules' game, its effects taken off inside the call with the tables.
         let done = match ended {
-            Some((clip, playing)) => clip_done(w, object, clip, playing),
+            Some((clip, playing)) => rules::with_tables(world, |game| clip_done(game, object, clip, playing)),
             None => AnimationDone::Handled,
         };
         let Ok(mut f) = frame.get_mut(world) else { continue };

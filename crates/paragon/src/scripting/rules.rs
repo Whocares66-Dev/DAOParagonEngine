@@ -321,6 +321,20 @@ pub(crate) fn with_game<T>(
     })
 }
 
+/// `call` over a game of the rules' world with the game's tables and no scripts, for an exclusive system calling a rule that
+/// reads them inside the call (an object's activation or show applies its effects again, `CCObject::SetActive` 0x00698CD0,
+/// `SetVisible` 0x0069A950): the install's tables where the app has the install, else those of the machine installed in
+/// the rules' world (none in a test's app).
+pub(crate) fn with_tables<T>(world: &mut World, call: impl FnOnce(&mut paragon_core::game::Game<'_>) -> T) -> T {
+    match world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone())
+    {
+        Some(install) => super::install_data::with_install_data(rules_mut(world), &install, |f| call(&mut f.game)),
+        None => rules_mut(world).with_installed_tables(|f| call(&mut f.game)),
+    }
+}
+
 /// One component of `entity` held by `call` across a core call that needs the whole world: taken out in place (the
 /// component's default left, change detection bypassed, so no archetype moves and nothing reads as added), handed to
 /// `call` with the world, and put back after, marked changed as a `Mut` written is. Where `call` despawned the entity (a

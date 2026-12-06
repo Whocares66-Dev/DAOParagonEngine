@@ -227,10 +227,12 @@ pub fn bind_object(
 /// stays; for a placeable (its cast, slot 0x24 at 0x007F24E0, not null) the same clear (0x007F26C2). Held from its own update
 /// whatever it is. Whether it was frozen by this, for the release.
 ///
+/// The activation and the show run inside the call over a game with the install's tables ([`crate::conversation::Scripts::with_game`]):
+/// the effects resumed and applied again, and the activation's snap (`CreatePhysicsController` 0x006B1ED0 in
+/// `CCCreature::SetActive`, its `SnapToGround(1)`) made against the host's ground; the controller itself is destroyed again
+/// at 0x007F25EE.
+///
 /// Left:
-/// - The activation's snap (`CreatePhysicsController` 0x006B1ED0 in `CCCreature::SetActive`, its `SnapToGround(1)`): this
-///   caller holds no tables to ask the host's ground with ([`World::set_active`]'s own note), so a creature the bind makes
-///   active stands where it was deactivated; the controller itself is destroyed again at 0x007F25EE.
 /// - The creature's `AnimBase::StopAll` (0x00A5C900: the holder's slot 0x60, `GetAnimation`, at 0x007F2607, its slot 0x68
 ///   at 0x007F2614) and the placeable's model's `RemoveAllAnimationTrees` (0x0054D4A0: `GetModelObject` at 0x007F26A5,
 ///   its slot 0x4C `AsAnimatable` at 0x007F26B1, that one's slot 0x60 at 0x007F26BA) act on the animation player, which
@@ -243,8 +245,10 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
     // The class's `SetActive(1)` (slot 0x140, `CALL EDX` at 0x007F24B7: `CCCreature::SetActive` 0x006B5D90, `CCPlaceable::SetActive`
     // 0x0074F200 over `CCObject::SetActive` 0x00698CD0), then `SetVisible(1)` (slot 0x13C, `CALL EDX` at 0x007F24C5) whatever the
     // activation did with the scene: the bound object is drawn at once. No frame's step is given (as `party::active_changed`).
-    world.set_active(object, true);
-    crate::world::objects::scene::set_visible(world, object, true, 0.0, 0.0);
+    scripts.with_game(world, &mut |game| {
+        crate::world::objects::script_commands::set_active(game, object, true);
+        crate::world::objects::scene::set_visible(game, object, true, 0.0, 0.0);
+    });
     // `CCObject::SaveLodState` (CALL 0x006952A0 at 0x007F24C9), before the module is told.
     let model_level = world.get_model_lod_level(object);
     if let Some(m) = world.model_state_mut(object) {

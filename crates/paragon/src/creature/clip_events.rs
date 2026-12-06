@@ -545,7 +545,13 @@ mod tests {
         );
         let id = world.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
         set_visibility_immediate(&mut world, id, true);
-        set_visible(&mut world, id, true, 0.0, 0.0);
+        set_visible(
+            &mut paragon_core::scripting::delivery::functions(&mut world).game,
+            id,
+            true,
+            0.0,
+            0.0,
+        );
         assert!(
             world.visible_order().contains(&id),
             "fixture: on the client pass's list"

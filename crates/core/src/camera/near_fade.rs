@@ -253,7 +253,7 @@ mod tests {
         pass_world(&mut near, &mut w, 0.1, &[p]);
         assert_eq!(scene_alpha(&w, p), 1.0 - NEAR_FADE_RATE * 0.1);
         // The hide's step takes its 100 ms over 500 off the near fade's 0.5.
-        set_visible(&mut w, p, false, 0.0, 0.0);
+        set_visible(&mut crate::scripting::delivery::functions(&mut w).game, p, false, 0.0, 0.0);
         tick_scene(&mut w, 0.1, 0.1);
         let hidden = scene_alpha(&w, p);
         assert!((hidden - 0.3).abs() < 1e-6, "{hidden}");
@@ -296,7 +296,7 @@ mod tests {
         let (mut w, p) = fading_world();
         let mut near = NearFade::<u32>::default();
         near.set_near_fade_target(NEAR_FADE_ALPHA, Some(p));
-        set_visible(&mut w, p, false, 0.0, 0.0);
+        set_visible(&mut crate::scripting::delivery::functions(&mut w).game, p, false, 0.0, 0.0);
         tick_scene(&mut w, 1.0, 1.0);
         assert!(!in_scene(&w, p));
         pass_world(&mut near, &mut w, 0.1, &[]);

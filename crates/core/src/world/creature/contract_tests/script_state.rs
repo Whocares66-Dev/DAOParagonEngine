@@ -642,14 +642,14 @@ fn a_change_of_visibility_is_stored_for_the_throttle() {
     use crate::world::objects::scene::set_visible;
     let (mut w, area) = world();
     let c = template_creature(&mut w, area, 0, Vec3::ZERO);
-    set_visible(&mut w, c, true, 0.0, 0.0);
+    set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, true, 0.0, 0.0);
     throttle_stored(&mut w, c);
-    set_visible(&mut w, c, true, 0.0, 0.0);
+    set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, true, 0.0, 0.0);
     assert_eq!(throttle_stored(&mut w, c), None, "shown already: nothing");
-    set_visible(&mut w, c, false, 0.0, 0.0);
-    set_visible(&mut w, c, true, 0.0, 0.0);
+    set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, false, 0.0, 0.0);
+    set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, true, 0.0, 0.0);
     assert_eq!(throttle_stored(&mut w, c), Some(true), "a hide, a show: the show's");
-    set_visible(&mut w, c, false, 0.0, 0.0);
+    set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, false, 0.0, 0.0);
     assert_eq!(throttle_stored(&mut w, c), Some(false), "a hide: 0.0");
 }
 

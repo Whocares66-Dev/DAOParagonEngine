@@ -65,6 +65,13 @@ pub trait Scripts {
     fn release_look_at(&mut self, world: &mut World, creature: u32) -> Option<scene_objects::ReleaseShown>;
     /// An event delivered at once (`AIMaster::DeliverNow` 0x0064AD80): the receiver's event script run inside the call.
     fn deliver_now(&mut self, world: &mut World, receiver: u32, event: crate::scripting::events::EventData);
+    /// `rule` run inside the call over a game of `world` with the install's tables and scripts, as
+    /// [`Self::release_look_at`] is: what a line's switch, a cut's bind, a conversation's begin and its abort do to an
+    /// object's effects (`CCObject::SetActive` 0x00698CD0, `SetVisible` 0x0069A950, `ResumeEffects` 0x006978F0) reads the
+    /// tables. A host with no install (a test's) runs it over the world alone, with no tables or scripts.
+    fn with_game(&mut self, world: &mut World, rule: &mut dyn FnMut(&mut crate::game::Game<'_>)) {
+        rule(&mut crate::scripting::delivery::functions(world).game);
+    }
 }
 
 /// What the area reads from the install: a conversation's file by name (`Conversation::Open` 0x007EF310: none for no name, no

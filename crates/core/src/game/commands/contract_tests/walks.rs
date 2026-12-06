@@ -1810,7 +1810,7 @@ fn a_creature_not_drawn_is_brought_round_by_the_turns_own_runs() {
     const MOST_TURN_FRAMES: usize = 200;
     let mut s = Stage::new();
     let c = s.creature(Vec3::ZERO);
-    crate::world::objects::scene::set_visible(&mut s.w, c, false, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut s.w).game, c, false, 0.0, 0.0);
     let way = way(QUARTER);
     assert!(off(&s, c, way) > TURN_TOWARD_DONE, "fixture: facing elsewhere");
     turn(&mut s, c, QUARTER);

@@ -1243,7 +1243,10 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_the_non_party_byte() {
         assert!(!written(|_, _| {}).non_party);
         let saved = written(|w, c| {
-            assert!(paragon_core::game::party::membership::add_non_party_follower(w, c));
+            assert!(paragon_core::game::party::membership::add_non_party_follower(
+                &mut paragon_core::scripting::delivery::functions(w).game,
+                c
+            ));
         });
         assert!(saved.non_party);
     }

@@ -197,11 +197,14 @@ pub(in crate::scripting) fn lod_bands(
         // cutscene's LOD position (0x007D3A10), else the focus the module's update copied (`ChunkManager::Update` 0x005CA1B0).
         // `IsObjectNearCameraFocus` (0x007C4AE0) reads it from `World::layout_origin`.
         *world.layout_origin_mut() = Some(eye.core());
-        // The frame's own call, then the cut's and the line's with a thousand seconds (always due).
-        manager.update(world, game_dt, cx, &mut from_origin, 0, &mut clock);
-        if began || line_began {
-            manager.update(world, 1000.0, cx, &mut from_origin, 0, &mut clock);
-        }
+        // The frame's own call, then the cut's and the line's with a thousand seconds (always due), over a game with the
+        // install's tables: an object the pass shows has its effects applied again inside the call (`SetVisible` 0x0069A950).
+        crate::scripting::install_data::with_install_data(world, &install, |f| {
+            manager.update(&mut f.game, game_dt, cx, &mut from_origin, 0, &mut clock);
+            if began || line_began {
+                manager.update(&mut f.game, 1000.0, cx, &mut from_origin, 0, &mut clock);
+            }
+        });
     }
     // `CCModule::Update` (0x006946D0), last: `ChunkManager::Update` 0x005CA1B0 copies the focus the camera set into the
     // origin, in explore and combat (a conversation's camera and a cut's LOD position are written by their own, and the
@@ -215,14 +218,16 @@ pub(in crate::scripting) fn lod_bands(
             jumped
         }
     {
-        manager.update(
-            world,
-            1000.0,
-            cx,
-            &mut from_origin,
-            ChunkOrigin::JUMP_BUDGET_MS,
-            &mut clock,
-        );
+        crate::scripting::install_data::with_install_data(world, &install, |f| {
+            manager.update(
+                &mut f.game,
+                1000.0,
+                cx,
+                &mut from_origin,
+                ChunkOrigin::JUMP_BUDGET_MS,
+                &mut clock,
+            );
+        });
     }
 }
 

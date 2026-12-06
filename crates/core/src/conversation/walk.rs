@@ -334,7 +334,7 @@ impl Conversation {
         let Some(l) = file.line(line) else {
             return (Played::Ends, false);
         };
-        switch(talk.world, self.owner, l, true);
+        switch(talk.world, talk.scripts, self.owner, l, true);
         let speaker = tags::speaker_of(talk.world, self.owner, &l.speaker);
         self.admit(talk.world, speaker);
         if l.ambient {
@@ -519,7 +519,7 @@ impl Conversation {
         run_action(talk.world, talk.scripts, self.owner, &end, self.kind == Kind::Bark);
         self.let_go(talk);
         if std::mem::take(&mut self.begun) && self.kind == Kind::Dialogue {
-            abort_conversation(talk.world, self.owner);
+            abort_conversation(talk.world, talk.scripts, self.owner);
         }
         talk.world.conversation_state_mut().ending = false;
     }
@@ -579,7 +579,7 @@ pub fn advance(
     answer: Answer,
 ) -> Option<u32> {
     let left = line_at(lines, cur)?;
-    switch(world, owner, left, false);
+    switch(world, scripts, owner, left, false);
     let reply = match answer {
         Answer::Reply(reply) => reply,
         Answer::Continue => {
@@ -587,7 +587,7 @@ pub fn advance(
         }
         Answer::ByItself => {
             let reply = first_available(world, scripts, owner, lines, &left.children, true, said)?;
-            switch(world, owner, left, false);
+            switch(world, scripts, owner, left, false);
             reply
         }
     };
@@ -673,11 +673,12 @@ pub fn start_line_of_text(texts: impl IntoIterator<Item = Option<u32>>, strref: 
 }
 
 /// What of `GameModeDialog::AbortConversation` (0x0068F470) the world holds: the owner, found as a creature (`GetCreatureById`
-/// 0x005D58C0), has its effects resumed (`CCObject::ResumeEffects`, CALL at 0x0068F4E1). The cut player's teardown, the
-/// telemetry, the state reset and `MarkFinished` are the mode's own.
-pub fn abort_conversation(world: &mut World, owner: u32) {
+/// 0x005D58C0), has its effects resumed inside the call (`CCObject::ResumeEffects`, CALL at 0x0068F4E1), with the install's
+/// tables ([`Scripts::with_game`]). The cut player's teardown, the telemetry, the state reset and `MarkFinished` are the
+/// mode's own.
+pub fn abort_conversation(world: &mut World, scripts: &mut dyn Scripts, owner: u32) {
     if is_creature(world, owner) {
-        crate::game::effects::suspend::request_resume_effects(world, owner);
+        scripts.with_game(world, &mut |game| crate::game::effects::suspend::resume_effects(game, owner));
     }
 }
 

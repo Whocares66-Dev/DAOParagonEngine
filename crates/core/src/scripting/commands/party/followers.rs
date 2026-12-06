@@ -136,7 +136,7 @@ impl Functions<'_> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00661387
         // The LOD class +0x240 = 0 (`MOV [ESI+0x240],0` at 0x00634352) is the list's membership: the band pass reads a
         // member of it as class 0 (performer.rs), so there is no field to write.
-        let added = get_party(self.game.world).is_some() && add_non_party_follower(self.game.world, o); // CALL 0x006342E0 at 0x006613B0
+        let added = get_party(self.game.world).is_some() && add_non_party_follower(&mut self.game, o); // CALL 0x006342E0 at 0x006613B0
         m.push(Value::Int(added.into())); // CALL 0x00A2D650 at 0x006613BE
         Ok(())
     }

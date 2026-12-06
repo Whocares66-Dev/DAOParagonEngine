@@ -198,14 +198,134 @@ pub fn anim_event_vfx_instant(game: &mut Game<'_>, object: u32, text: &str) {
     crate::game::effects::life::apply_effect_on_object(game, object, e);
 }
 
-/// The object's `SetActive` (slot 0x140) from where the effects' tables are at hand: [`World::set_active`], its
-/// deactivating tail's `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A in `CCObject::SetActive`
-/// 0x00698CD0) run inside the call, between the visuals' stop and the clear of the commands.
+/// `SetActive` of an object at once (CCCreature 0x006B5D90, the body of SetObjectActive without its animation). A
+/// creature in the active party is not deactivated: it only clears its +0x421 (0x00631830, 0x006B5D9C-0x006B5DC6, DAOLib
+/// dev/PARTY.md), so it stays active with its commands. A deactivation pending is cleared either way (0x00698CD0), and a
+/// deactivation's ClearAllCommands(1, 1) ends a static command under way too (ClearCurrentCommand 0x0073C730), the death's
+/// ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's. Activating a creature that is
+/// active with a deactivation pending only takes the pending mark away (0x006B5DD2 +0x2C5 and 0x006B5DDB +0x421 both set, +0x421
+/// cleared and the call returns): its scene, commands and the rest are left as they are.
 ///
-/// [`World::set_active`]: crate::world::World::set_active
-pub(crate) fn set_active(game: &mut Game<'_>, o: u32, active: bool) {
-    let data = game.tables;
-    game.world.set_active_with(data, o, active);
+/// Everything is done inside the call with the game's tables, as the exe does it: the deactivating tail's
+/// `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, between the visuals' stop and the clear of the
+/// commands), the activation's `ResumeEffects` (CALL 0x006978F0 at 0x00698E22, after the scene) and a show's
+/// `ApplyAllEffects` (`SetVisible` 0x0069A950, CALL at 0x0069AA02), and the activation's snap (`CreatePhysicsController`
+/// 0x006B1ED0 at 0x006B5ECD, `SnapToGround(1)`), which asks the host's ground and safe places through the tables.
+///
+/// Left:
+/// - `PlaceObstacle` (0x006A3BC0 at 0x006B5E27) and `MovementPath::LiftObstacle` (0x00A627D0 at 0x006B5E30) of
+///   0x006B5D90: the walk grid's stamps are the host's, which lifts an inactive creature's and places an active one's
+///   from the active byte ([`crate::ai::pathfinding::CreatureStamp::place_obstacle`]). An activation of a
+///   creature already active, which the exe stamps again, places none until its next move or stop.
+/// - `SetSelectionVfx` (0x006A5F90 at 0x006B5E67) of 0x006B5D90, with the mode's gate (slot 0x40 at 0x006B5E4C): the
+///   ring is the host's, from the object's activity ([`crate::world::creature::selection_ring::set_active`]).
+/// - The capsule `CreatePhysicsController` (0x006B1ED0) builds (+0x770, +0x77C to +0x784, the PhysX calls) and
+///   `DestroyPhysicsController` (0x0069EDC0 at 0x006B5ED7) frees: whether a creature has one is computed from its state
+///   ([`crate::world::placement::has_controller`]), an inactive creature having none.
+/// - `Journal::RebuildPlotDestinations` and `RebuildPlotGivers` on a change of a plot destination's (+0x259) or a plot
+///   giver's (+0x25A) byte (0x00698D1A-0x00698D4B) rebuild lists Paragon does not keep: the pins are made from the
+///   objects' activity when they are read (gui/panels/map.rs).
+/// - `ObjectTimer::Update` on a change (0x00698E17), for the time the creature pass hands out: the timer of an
+///   inactive object is held at the frame's clock ([`crate::ai::ai_slice::begin_frame`]), which reads the same after
+///   the reactivation. The object's own timer, by which its effects count, is updated here as the exe's is.
+/// - The scene-controlled list's `VectorIndexOf`, `push_back` and `VectorRemoveValue` (0x00698DB6, 0x00698DCA,
+///   0x00698E01): the list is derived from the objects' activity ([`crate::world::objects::scene::scene_controlled_list`]).
+/// - A sound object's slot 0x140 is not `CCObject::SetActive` but `CCSoundObject::SetActive(unsigned char)`
+///   (0x007C2090), which stores the in-world flag (+0x4A2) alone, stops the object and deletes its event instance for
+///   0, makes the instance for 1, and never calls the base: the active byte (+0x2C5) stays as made, so the script's
+///   SetObjectActive (0x006618B0, which asks `IsActive` first) can switch a sound object off once and never on again.
+///   Here a sound object takes the base's path like any other. Porting it needs the in-world flag and the instance on
+///   the audio host's object ([`crate::audio::sound_object::SoundObjectState::set_in_world`] has the rule), which now
+///   holds every object of a shown area in the world with an instance.
+///
+/// Then a placeable's walk patch stamped or lifted (`CCPlaceable::SetActive` 0x0074F200).
+pub fn set_active(game: &mut Game<'_>, o: u32, active: bool) {
+    object_set_active(game, o, active);
+    if game.world.get(o).is_some_and(|x| x.kind == ObjectType::Placeable) {
+        game.world.placeable_set_active(o, active); // CALL 0x0074DBA0 at 0x0074F21E, 0x0074F234
+    }
+}
+
+/// `CCObject::SetActive` (0x00698CD0), every class's part.
+fn object_set_active(game: &mut Game<'_>, o: u32, active: bool) {
+    if active && let Some(x) = game.world.activity_mut(o).filter(|x| x.active && x.deactivating) {
+        x.deactivating = false;
+        return;
+    }
+    let kept = !active && membership::in_party(game.world, o);
+    let mut changed = false;
+    if let Some(x) = game.world.activity_mut(o) {
+        x.deactivating = false;
+    }
+    if !kept {
+        changed = crate::world::state::object::set_object_active(game.world, o, active); // CCObject::SetActive 0x00698CD0
+        // Then, changed or not, the object's slot 0x154 (`CALL EDX` at 0x00698D5A), before its `SetVisible`: a creature's
+        // or a placeable's `UpdateAILevel`, which reads the byte just written (a placeable's level is -1 while inactive),
+        // any other class's `Stub::NoOp` (0x005BDCF0).
+        ai_level::request_ai_level_update(game.world, o);
+    }
+    if changed {
+        // `ObjectTimer::Update` on a change of the byte (0x00698E17), before the effects are resumed or stopped: the
+        // time the object spends inactive is in no step its effects are given.
+        game.world.update_object_timer(o);
+    }
+    // A change to inactive ends in `ForScript_ClearAllCommands(1, 1)` (`CCObject::SetActive` 0x00698CD0, after the
+    // active byte is written): what waits not static is freed, a static queued command kept, and the command under
+    // way ended as cleared whatever it is ([`World::clear_all_commands_with`], 0x0073C730 with a4 and a5 1), its
+    // COMMAND_COMPLETE queued.
+    if !active && changed {
+        // The tail's slot 0x8C (`RemoveVisualEffects`, CALL at 0x00698E35; the creature's 0x006A9460 also sets its selection
+        // ring row 0, which the host's ring follows from the object's activity: render/vfx/rings.rs), whose holder part is
+        // `StopAllEffectVisuals` (0x007A0750); it comes before `ClearAllCommands`.
+        crate::game::effects::stop_all_effect_visuals(game.world, o);
+        // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two, with the
+        // game's tables, which say what is sync.
+        sync_pair::remove_sync_effects(game, o);
+        game.world.clear_all_commands_with(o, true, true);
+    }
+    if !kept && game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+        // `CCCreature::SetActive` (0x006B5D90) lets go of the creature's pair right after `CCObject::SetActive`: `SetRate(0)`
+        // at 0x006B5E0B and `StopPartnerRate` at 0x006B5E12.
+        sync_align::set_rate(game.world, o, 0.0); // CALL 0x007C1690 at 0x006B5E0B
+        sync_align::stop_partner_rate(game.world, o); // CALL 0x007C1EA0 at 0x006B5E12
+    }
+    if !kept {
+        // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87): the scene follows the activity.
+        crate::world::objects::scene::active_changed(game, o, active);
+        if active && changed {
+            // The activating tail of `CCObject::SetActive`: `ResumeEffects` (CALL 0x006978F0 at 0x00698E22) for an activation
+            // that changed the byte, after the scene and before the creature's own part goes on.
+            suspend::resume_effects(game, o);
+        }
+        // Then the creature's triggers, inside the call (`RefreshTriggerMembership`, CALL 0x006B2F70 at 0x006B5E86, when it has an area):
+        // activating finds those it stands in, deactivating none, their ENTER and EXIT queued (`AddEventNow`, run when
+        // `AIMaster::Update` 0x0064AF00 drains the list), the set itself at once, so `IsInTrigger` and `IsInAOE` read it
+        // before the next frame (DAOLib dev/PARTY.md, "A creature's triggers are refreshed in the call").
+        if game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+            crate::game::combat::aoe::refresh_trigger_membership(game.world, o);
+        }
+    }
+    if !active && !kept {
+        // The death's ExecuteEffect went with the clear: its DEATH waits for the command again, which only an update of
+        // the creature active again queues (`crate::game::effects::death::death_command_ended`).
+        crate::game::effects::death::death_command_ended(game.world, o);
+        // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes available
+        // again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless its head is gone (the appearance's +0x5D, the
+        // Decapitate event 0x006AAC20; [`crate::game::combat::CreatureData::decapitated`], the byte the event sets).
+        let headless = game.world.creature(o).is_some_and(|c| c.decapitated);
+        if !headless {
+            game.world.set_pool_available(o, true);
+        }
+    }
+    // The last of 0x006B5D90: a change of the active byte (+0x2C5 before the call against the argument, SETNZ at
+    // 0x006B5DF3) to active makes the creature's physics controller (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at
+    // 0x006B5ECD), to inactive destroys it (0x0069EDC0 at 0x006B5ED7). The controller is the creature's state
+    // ([`crate::world::placement::has_controller`]); what the build does besides is its `SnapToGround(1)` (0x006B1790) outside the
+    // loading mode (game mode 9 places it as it stands), a move made through `SetPosition(spot, 0)`.
+    if active && changed && game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+        let data = game.tables;
+        game.world.create_physics_controller(data, o);
+    }
 }
 
 /// An object array's ids.
@@ -284,154 +404,10 @@ impl World {
         crate::game::commands::queue::queue_new_command(&mut f.game, object, command, -1, front)
     }
 
-    /// `SetActive` of an object at once (CCCreature 0x006B5D90, the body of SetObjectActive without its animation). A
-    /// creature in the active party is not deactivated: it only clears its +0x421 (0x00631830, 0x006B5D9C-0x006B5DC6, DAOLib
-    /// dev/PARTY.md), so it stays active with its commands. A deactivation pending is cleared either way (0x00698CD0), and a
-    /// deactivation's ClearAllCommands(1, 1) ends a static command under way too (ClearCurrentCommand 0x0073C730), the death's
-    /// ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's. Activating a creature that is
-    /// active with a deactivation pending only takes the pending mark away (0x006B5DD2 +0x2C5 and 0x006B5DDB +0x421 both set, +0x421
-    /// cleared and the call returns): its scene, commands and the rest are left as they are.
-    ///
-    /// The deactivating tail's `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A) needs the effects' tables to
-    /// say what is sync: a caller without them has it asked of the holder ([`HolderEffects::RemoveSync`], which the host runs
-    /// with the tables, after the clear of the commands and not before it); one with them calls
-    /// [`set_active`], which runs it where the exe does. So does the activation's snap (`CreatePhysicsController`
-    /// 0x006B1ED0 at 0x006B5ECD, `SnapToGround(1)`): it asks the host's ground and safe places, so without the tables the
-    /// creature stays where it stands, as the snap with no ground leaves it.
-    ///
-    /// Left:
-    /// - The activation's snap for the callers that hold no tables ([`World::reactivate_hostiles`], 0x0068F7A0,
-    ///   [`crate::game::party::membership::add_non_party_follower`], 0x006342E0, and a cut's bind,
-    ///   [`crate::conversation::participants::bind_effects`], 0x007F2460): the ground and the safe places are the host's physics scene
-    ///   and walk grid, which only a caller with the tables can ask, so their creature stands where it was
-    ///   deactivated, on the ground the host's capsule finds it.
-    /// - `PlaceObstacle` (0x006A3BC0 at 0x006B5E27) and `MovementPath::LiftObstacle` (0x00A627D0 at 0x006B5E30) of
-    ///   0x006B5D90: the walk grid's stamps are the host's, which lifts an inactive creature's and places an active one's
-    ///   from the active byte ([`crate::ai::pathfinding::CreatureStamp::place_obstacle`]). An activation of a
-    ///   creature already active, which the exe stamps again, places none until its next move or stop.
-    /// - `SetSelectionVfx` (0x006A5F90 at 0x006B5E67) of 0x006B5D90, with the mode's gate (slot 0x40 at 0x006B5E4C): the
-    ///   ring is the host's, from the object's activity ([`crate::world::creature::selection_ring::set_active`]).
-    /// - The capsule `CreatePhysicsController` (0x006B1ED0) builds (+0x770, +0x77C to +0x784, the PhysX calls) and
-    ///   `DestroyPhysicsController` (0x0069EDC0 at 0x006B5ED7) frees: whether a creature has one is computed from its state
-    ///   ([`crate::world::placement::has_controller`]), an inactive creature having none.
-    /// - `Journal::RebuildPlotDestinations` and `RebuildPlotGivers` on a change of a plot destination's (+0x259) or a plot
-    ///   giver's (+0x25A) byte (0x00698D1A-0x00698D4B) rebuild lists Paragon does not keep: the pins are made from the
-    ///   objects' activity when they are read (gui/panels/map.rs).
-    /// - `ObjectTimer::Update` on a change (0x00698E17), for the time the creature pass hands out: the timer of an
-    ///   inactive object is held at the frame's clock ([`crate::ai::ai_slice::begin_frame`]), which reads the same after
-    ///   the reactivation. The object's own timer, by which its effects count, is updated here as the exe's is.
-    /// - The scene-controlled list's `VectorIndexOf`, `push_back` and `VectorRemoveValue` (0x00698DB6, 0x00698DCA,
-    ///   0x00698E01): the list is derived from the objects' activity ([`crate::world::objects::scene::scene_controlled_list`]).
-    ///
-    /// [`HolderEffects::RemoveSync`]: crate::world::state::effects_holder::HolderEffects::RemoveSync
-    /// [`set_active`]: crate::world::objects::script_commands::set_active
+    /// [`set_active`] over a game with no tables or scripts, for a test that does not ask what they give.
+    #[cfg(test)]
     pub fn set_active(&mut self, o: u32, active: bool) {
-        self.set_active_with(None, o, active);
-    }
-
-    /// [`World::set_active`] with the effects' tables where the caller has them (`data`): the object's own `SetActive`
-    /// (0x00698CD0), then a placeable's walk patch stamped or lifted (`CCPlaceable::SetActive` 0x0074F200).
-    ///
-    /// Left: a sound object's slot 0x140 is not `CCObject::SetActive` but `CCSoundObject::SetActive(unsigned char)`
-    /// (0x007C2090), which stores the in-world flag (+0x4A2) alone, stops the object and deletes its event instance for
-    /// 0, makes the instance for 1, and never calls the base: the active byte (+0x2C5) stays as made, so the script's
-    /// SetObjectActive (0x006618B0, which asks `IsActive` first) can switch a sound object off once and never on again.
-    /// Here a sound object takes the base's path like any other. Porting it needs the in-world flag and the instance on
-    /// the audio host's object ([`crate::audio::sound_object::SoundObjectState::set_in_world`] has the rule), which now
-    /// holds every object of a shown area in the world with an instance.
-    pub(crate) fn set_active_with(&mut self, data: Option<&dyn Data>, o: u32, active: bool) {
-        self.object_set_active(data, o, active);
-        if self.get(o).is_some_and(|x| x.kind == ObjectType::Placeable) {
-            self.placeable_set_active(o, active); // CALL 0x0074DBA0 at 0x0074F21E, 0x0074F234
-        }
-    }
-
-    /// `CCObject::SetActive` (0x00698CD0), every class's part.
-    fn object_set_active(&mut self, data: Option<&dyn Data>, o: u32, active: bool) {
-        if active && let Some(x) = self.activity_mut(o).filter(|x| x.active && x.deactivating) {
-            x.deactivating = false;
-            return;
-        }
-        let kept = !active && membership::in_party(self, o);
-        let mut changed = false;
-        if let Some(x) = self.activity_mut(o) {
-            x.deactivating = false;
-        }
-        if !kept {
-            changed = crate::world::state::object::set_object_active(self, o, active); // CCObject::SetActive 0x00698CD0
-            // Then, changed or not, the object's slot 0x154 (`CALL EDX` at 0x00698D5A), before its `SetVisible`: a creature's
-            // or a placeable's `UpdateAILevel`, which reads the byte just written (a placeable's level is -1 while inactive),
-            // any other class's `Stub::NoOp` (0x005BDCF0).
-            ai_level::request_ai_level_update(self, o);
-        }
-        if changed {
-            // `ObjectTimer::Update` on a change of the byte (0x00698E17), before the effects are resumed or stopped: the
-            // time the object spends inactive is in no step its effects are given.
-            self.update_object_timer(o);
-        }
-        // A change to inactive ends in `ForScript_ClearAllCommands(1, 1)` (`CCObject::SetActive` 0x00698CD0, after the
-        // active byte is written): what waits not static is freed, a static queued command kept, and the command under
-        // way ended as cleared whatever it is ([`World::clear_all_commands_with`], 0x0073C730 with a4 and a5 1), its
-        // COMMAND_COMPLETE queued.
-        if !active && changed {
-            // The tail's slot 0x8C (`RemoveVisualEffects`, CALL at 0x00698E35; the creature's 0x006A9460 also sets its selection
-            // ring row 0, which the host's ring follows from the object's activity: render/vfx/rings.rs), whose holder part is
-            // `StopAllEffectVisuals` (0x007A0750); it comes before `ClearAllCommands`.
-            crate::game::effects::stop_all_effect_visuals(self, o);
-            // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two: run
-            // here with the tables, else asked of the holder for the host to run with them.
-            if data.is_some() {
-                let mut f = delivery::functions(self);
-                f.game.tables = data;
-                sync_pair::remove_sync_effects(&mut f.game, o);
-            } else {
-                self.effects_requests
-                    .push((o, crate::world::state::effects_holder::HolderEffects::RemoveSync));
-            }
-            self.clear_all_commands_with(o, true, true);
-        }
-        if !kept && self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-            // `CCCreature::SetActive` (0x006B5D90) lets go of the creature's pair right after `CCObject::SetActive`: `SetRate(0)`
-            // at 0x006B5E0B and `StopPartnerRate` at 0x006B5E12.
-            sync_align::set_rate(self, o, 0.0); // CALL 0x007C1690 at 0x006B5E0B
-            sync_align::stop_partner_rate(self, o); // CALL 0x007C1EA0 at 0x006B5E12
-        }
-        if !kept {
-            // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87): the scene follows the activity.
-            crate::world::objects::scene::active_changed(self, o, active);
-            // Then the creature's triggers, inside the call (`RefreshTriggerMembership`, CALL 0x006B2F70 at 0x006B5E86, when it has an area):
-            // activating finds those it stands in, deactivating none, their ENTER and EXIT queued (`AddEventNow`, run when
-            // `AIMaster::Update` 0x0064AF00 drains the list), the set itself at once, so `IsInTrigger` and `IsInAOE` read it
-            // before the next frame (DAOLib dev/PARTY.md, "A creature's triggers are refreshed in the call").
-            if self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-                crate::game::combat::aoe::refresh_trigger_membership(self, o);
-            }
-        }
-        if active && changed {
-            // The activating tail of `SetActive`: `ResumeEffects` (CALL 0x006978F0 at 0x00698E22) for an activation that changed the byte,
-            // after the scene.
-            suspend::request_resume_effects(self, o);
-        }
-        if !active && !kept {
-            // The death's ExecuteEffect went with the clear: its DEATH waits for the command again, which only an update of
-            // the creature active again queues (`crate::game::effects::death::death_command_ended`).
-            crate::game::effects::death::death_command_ended(self, o);
-            // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes available
-            // again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless its head is gone (the appearance's +0x5D, the
-            // Decapitate event 0x006AAC20; [`crate::game::combat::CreatureData::decapitated`], the byte the event sets).
-            let headless = self.creature(o).is_some_and(|c| c.decapitated);
-            if !headless {
-                self.set_pool_available(o, true);
-            }
-        }
-        // The last of 0x006B5D90: a change of the active byte (+0x2C5 before the call against the argument, SETNZ at
-        // 0x006B5DF3) to active makes the creature's physics controller (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at
-        // 0x006B5ECD), to inactive destroys it (0x0069EDC0 at 0x006B5ED7). The controller is the creature's state
-        // ([`crate::world::placement::has_controller`]); what the build does besides is its `SnapToGround(1)` (0x006B1790) outside the
-        // loading mode (game mode 9 places it as it stands), a move made through `SetPosition(spot, 0)`.
-        if active && changed && self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-            self.create_physics_controller(data, o);
-        }
+        set_active(&mut delivery::functions(self).game, o, active);
     }
 
     /// The snap `CCCreature::CreatePhysicsController` (0x006B1ED0) ends with where it builds a controller (its gates are
@@ -457,29 +433,6 @@ impl World {
         }
         self.after_set_location(o);
         crate::game::combat::aoe::position_set(self, o, at);
-    }
-
-    /// A conversation begun at its first shown line (BeginConversation 0x006913E0 -> `GameModeDialog::DeactivateHostiles`
-    /// 0x0068F6B0, its only caller; both branches, forced or not), not the dialogue mode's enter. It walks `ClientAIMaster`'s
-    /// id list (app+0xC4: the objects set visible and not yet faded out, in the order each was put on it,
-    /// [`World::visible_order`]) and takes the creatures that are not dead (IsDead 0x006A3660, slot 0x1D0), whose cached
-    /// IsHostile (+0x4E8, [`crate::game::combat::perception::cache_hostility`]: the party's group's hostility to the creature's
-    /// group when it was last grouped, not the matrix now) is set, and which are active (`CCObject::IsActive` 0x00699FA0, the
-    /// +0x70 interface's slot 0x6C: active and no deactivation pending). Each is deactivated (`set_active`, slot 0x140) and put
-    /// on the list (+0x1B8) even where the party exception left it active. The list is not emptied here
-    /// (`ResetConversationState` 0x0068F420 clears another vector, +0x1A4): only `reactivate_hostiles` does.
-    pub(crate) fn deactivate_hostiles(&mut self) {
-        for id in self.visible_order().to_vec() {
-            let hostile = self.get(id).is_some_and(|_| {
-                self.creature(id).is_some_and(|c| c.hostility.is_hostile)
-                    && !self.creature_dead(id)
-                    && self.activity(id).is_some_and(|a| a.is_active())
-            });
-            if hostile {
-                self.set_active(id, false);
-                self.dialog_deactivated.push(id);
-            }
-        }
     }
 
     /// `GameModes::ClearType2EffectVisualsInArea` (0x007F2FF0), run by dialogue mode's enter (0x0068FE40) and the cutscene's
@@ -516,14 +469,39 @@ impl World {
             }
         }
     }
+}
 
-    /// Dialogue mode left (Leave 0x006910D0 -> ReactivateHostiles 0x0068F7A0): every listed object that still exists is
-    /// activated, dead or not, hostile or not, and the list emptied.
-    pub(crate) fn reactivate_hostiles(&mut self) {
-        for id in std::mem::take(&mut self.dialog_deactivated) {
-            if self.get(id).is_some() {
-                self.set_active(id, true);
-            }
+/// A conversation begun at its first shown line (BeginConversation 0x006913E0 -> `GameModeDialog::DeactivateHostiles`
+/// 0x0068F6B0, its only caller; both branches, forced or not), not the dialogue mode's enter. It walks `ClientAIMaster`'s
+/// id list (app+0xC4: the objects set visible and not yet faded out, in the order each was put on it,
+/// [`World::visible_order`]) and takes the creatures that are not dead (IsDead 0x006A3660, slot 0x1D0), whose cached
+/// IsHostile (+0x4E8, [`crate::game::combat::perception::cache_hostility`]: the party's group's hostility to the creature's
+/// group when it was last grouped, not the matrix now) is set, and which are active (`CCObject::IsActive` 0x00699FA0, the
+/// +0x70 interface's slot 0x6C: active and no deactivation pending). Each is deactivated ([`set_active`], slot 0x140, its
+/// effects' visuals and sync effects taken off inside the call) and put on the list (+0x1B8) even where the party
+/// exception left it active. The list is not emptied here (`ResetConversationState` 0x0068F420 clears another vector,
+/// +0x1A4): only [`reactivate_hostiles`] does.
+pub(crate) fn deactivate_hostiles(game: &mut Game<'_>) {
+    for id in game.world.visible_order().to_vec() {
+        let world = &*game.world;
+        let hostile = world.get(id).is_some_and(|_| {
+            world.creature(id).is_some_and(|c| c.hostility.is_hostile)
+                && !world.creature_dead(id)
+                && world.activity(id).is_some_and(|a| a.is_active())
+        });
+        if hostile {
+            set_active(game, id, false);
+            game.world.dialog_deactivated.push(id);
+        }
+    }
+}
+
+/// Dialogue mode left (Leave 0x006910D0 -> ReactivateHostiles 0x0068F7A0): every listed object that still exists is
+/// activated ([`set_active`], its effects resumed inside the call), dead or not, hostile or not, and the list emptied.
+pub(crate) fn reactivate_hostiles(game: &mut Game<'_>) {
+    for id in std::mem::take(&mut game.world.dialog_deactivated) {
+        if game.world.get(id).is_some() {
+            set_active(game, id, true);
         }
     }
 }
@@ -1276,7 +1254,7 @@ mod reactivate_hostiles_tests {
         let alive = grouped(&mut w, area, 1);
         let dying = grouped(&mut w, area, 1);
         w.switch_mode_at_once(GameMode::Dialog, true);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(!active(&w, alive) && !active(&w, dying));
         w.set_dead_for_test(dying, true);
         w.switch_mode_at_once(GameMode::Explore, true);
@@ -1292,7 +1270,7 @@ mod reactivate_hostiles_tests {
         let gone = grouped(&mut w, area, 1);
         let kept = grouped(&mut w, area, 1);
         w.switch_mode_at_once(GameMode::Dialog, true);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(!active(&w, gone) && !active(&w, kept));
         crate::world::destroy::queue(&mut w, gone, 0);
         w.destroy_due();
@@ -1309,19 +1287,19 @@ mod reactivate_hostiles_tests {
         let (mut w, area) = scene();
         let c = grouped(&mut w, area, 1);
         w.switch_mode_at_once(GameMode::Dialog, true);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         w.switch_mode_at_once(GameMode::Explore, true);
         assert!(active(&w, c));
         w.set_active(c, false);
-        w.reactivate_hostiles();
+        super::reactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(!active(&w, c));
     }
 
     /// The walk is the list's order, index 0 upward (ESI from 0 at 0x0068F7BF, stepped at 0x0068F804): the order the enter
-    /// listed the objects in, so each activation's `ResumeEffects` request is filed in that order.
+    /// listed the objects in, so each is activated, and its effects resumed inside its `SetActive`, in that order.
     #[test]
     fn reactivate_hostiles_0x0068f7a0_activates_in_the_lists_order() {
-        use crate::world::state::effects_holder::HolderEffects;
+        use crate::game::effects::visuals::VisualOrder;
         let (mut w, area) = scene();
         let listed = [
             grouped(&mut w, area, 1),
@@ -1329,17 +1307,18 @@ mod reactivate_hostiles_tests {
             grouped(&mut w, area, 1),
         ];
         w.switch_mode_at_once(GameMode::Dialog, true);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(listed.iter().all(|&c| !active(&w, c)));
-        w.effects_requests.clear();
+        w.visuals_mut().take(|o| matches!(o, VisualOrder::Activity(_)));
         w.switch_mode_at_once(GameMode::Explore, true);
-        let resumed: Vec<u32> = w
-            .effects_requests
+        let activated: Vec<u32> = w
+            .visuals()
+            .activity()
             .iter()
-            .filter(|(o, request)| *request == HolderEffects::Resume && listed.contains(o))
-            .map(|&(o, _)| o)
+            .filter(|a| a.active && listed.contains(&a.object))
+            .map(|a| a.object)
             .collect();
-        assert_eq!(resumed, listed);
+        assert_eq!(activated, listed);
     }
 
     /// Only the listed objects are activated: one made inactive during the conversation by another cause, not on the list,
@@ -1350,7 +1329,7 @@ mod reactivate_hostiles_tests {
         let hostile = grouped(&mut w, area, 1);
         let friend = grouped(&mut w, area, 2);
         w.switch_mode_at_once(GameMode::Dialog, true);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(active(&w, friend), "a friend is not deactivated, so not listed");
         w.set_active(friend, false);
         w.switch_mode_at_once(GameMode::Explore, true);
@@ -1399,7 +1378,7 @@ mod deactivate_hostiles_tests {
         let c = grouped(&mut w, area, 1);
         assert!(w.creature_data(c).hostility.is_hostile);
         w.switch_mode_at_once(GameMode::Dialog, true);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(!active(&w, c));
         assert_eq!(w.dialog_deactivated, [c]);
     }
@@ -1412,7 +1391,7 @@ mod deactivate_hostiles_tests {
         let friend = grouped(&mut w, area, 2);
         w.set_hostile(0, 2, true);
         assert!(!w.creature_data(friend).hostility.is_hostile);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(active(&w, friend));
         assert!(w.dialog_deactivated.is_empty());
     }
@@ -1423,7 +1402,7 @@ mod deactivate_hostiles_tests {
         let (mut w, area) = scene();
         let dead = grouped(&mut w, area, 1);
         w.set_dead_for_test(dead, true);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(active(&w, dead));
         assert!(w.dialog_deactivated.is_empty());
     }
@@ -1437,7 +1416,7 @@ mod deactivate_hostiles_tests {
         let pending = grouped(&mut w, area, 1);
         w.set_active(inactive, false);
         w.activity_mut(pending).unwrap().deactivating = true;
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(w.dialog_deactivated.is_empty());
         assert!(!active(&w, inactive));
         let p = w.activity(pending).unwrap();
@@ -1450,7 +1429,7 @@ mod deactivate_hostiles_tests {
         let (mut w, area) = scene();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let c = grouped(&mut w, area, 1);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(active(&w, p));
         assert_eq!(w.dialog_deactivated, [c], "the walk goes on past it");
     }
@@ -1465,7 +1444,7 @@ mod deactivate_hostiles_tests {
         // Joining put it in the party's group; a script's SetGroupId after makes it hostile again.
         w.standing_mut(ally).unwrap().allegiance.group = 1;
         crate::game::combat::perception::cache_hostility(&mut w, ally);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(active(&w, ally));
         assert_eq!(w.dialog_deactivated, [ally]);
     }
@@ -1480,10 +1459,10 @@ mod deactivate_hostiles_tests {
         let c = grouped(&mut w, area, 1);
         w.visible_order.retain(|&v| v != a);
         w.visible_order.push(a);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert_eq!(w.dialog_deactivated, [b, c, a]);
         let d = grouped(&mut w, area, 1);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert_eq!(w.dialog_deactivated, [b, c, a, d]);
     }
 
@@ -1493,13 +1472,13 @@ mod deactivate_hostiles_tests {
         let (mut w, area) = scene();
         let off = grouped(&mut w, area, 1);
         w.visible_order.retain(|&v| v != off);
-        w.deactivate_hostiles();
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(active(&w, off));
         assert!(w.dialog_deactivated.is_empty());
     }
 }
 
-/// `CCObject::SetActive` (0x00698CD0), through `World::set_active` (the class's slot 0x140: `CCCreature::SetActive` 0x006B5D90,
+/// `CCObject::SetActive` (0x00698CD0), through [`set_active`] (the class's slot 0x140: `CCCreature::SetActive` 0x006B5D90,
 /// `CCPlaceable::SetActive` 0x0074F200), for objects outside the active party.
 #[cfg(test)]
 mod clear_type2_effect_visuals_in_area_tests {
@@ -1617,7 +1596,7 @@ mod clear_type2_effect_visuals_in_area_tests {
 
     /// A placeable's slot 0x94 (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) answering true, for a primary action
     /// of 3 and of 0xB with items held: its type 2 visual is stopped inside the enter, in the same walk as a corpse's
-    /// (0x007F309D, 0x007F30E3), with nothing left for a later pass.
+    /// (0x007F309D, 0x007F30E3).
     #[test]
     fn clear_type2_effect_visuals_in_area_0x007f2ff0_stops_a_lootable_placeables_type_2_visual() {
         for action in [3, 0xB] {
@@ -1625,7 +1604,6 @@ mod clear_type2_effect_visuals_in_area_tests {
             let p = chest(&mut w, area, action, 1);
             *w.effects_mut(p).unwrap() = vec![shimmer(1)].into();
             enter(&mut w, GameMode::Dialog);
-            assert!(w.effects_requests.is_empty(), "action {action}");
             let e = &w.effects(p).unwrap()[0];
             assert!(!e.visual.is_made() && !e.invalid, "action {action}");
             assert_eq!(w.visuals().stops(), [(p, 1, false)], "action {action}");
@@ -1752,7 +1730,7 @@ mod clear_type2_effect_visuals_in_area_tests {
     }
 }
 
-/// `CCCreature::SetActive` (0x006B5D90), the creature's slot 0x140, through `World::set_active` and `script_commands::set_active`.
+/// `CCCreature::SetActive` (0x006B5D90), the creature's slot 0x140, through [`set_active`].
 #[cfg(test)]
 mod creature_set_active_tests {
     use crate::game::commands::CommandData;

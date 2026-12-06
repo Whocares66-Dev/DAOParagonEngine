@@ -525,7 +525,7 @@ die
                 looping: false,
                 sampling: Sampling::Normal,
             };
-            clip_done(w, c, clip, played)
+            clip_done(&mut crate::scripting::delivery::functions(w).game, c, clip, played)
         };
         assert_eq!(done(&mut w, 20), AnimationDone::Handled);
         assert_eq!(done(&mut w, 30), AnimationDone::PlayNext);

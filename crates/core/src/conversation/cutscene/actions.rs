@@ -1049,15 +1049,14 @@ mod tests {
         assert!(action_change_visibility_reset(&w, Some(c)));
     }
 
-    /// 0x007D44D0 writes nothing itself: the creature's activity is as it was after the ask, and no effects are asked for.
+    /// 0x007D44D0 writes nothing itself: the creature's activity is as it was after the ask (its effects are `SetVisible`'s,
+    /// which it only answers for).
     #[test]
     fn action_change_visibility_reset_0x007d44d0_changes_nothing() {
         let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, true);
-        let asked = w.effects_requests.len();
         action_change_visibility_reset(&w, Some(c));
         let o = w.activity(c).unwrap();
         assert!(o.active && o.deactivating);
-        assert_eq!(w.effects_requests.len(), asked);
     }
 
     /// `Actor::CreateAction` 0x007DDAA0, the jump table at 0x007DDB06/0x007DDB0D: each of the 27 cases makes the action of its

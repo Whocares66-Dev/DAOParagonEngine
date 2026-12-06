@@ -7,7 +7,6 @@ use crate::math::Vec3;
 use crate::random::Randoms;
 use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::state::effects_holder::HolderEffects;
 use crate::world::state::object::ObjectType;
 use crate::world::state::timer::WorldClock;
 use std::collections::HashMap;
@@ -93,15 +92,6 @@ pub struct WorldState {
     /// The areas' walk grids (`Pathfinding::World`'s `AreaGridMap`): read and written where each rule acts
     /// ([`crate::ai::pathfinding::area_grids`]).
     pub(crate) walk_grids: crate::ai::pathfinding::area_grids::AreaGrids,
-    /// The holders whose effects the exe applies again (`SEffectsHolder::ApplyAllEffects` 0x007A17D0 with its argument 0, holder
-    /// slot 0x14) or removes with their handlers run and kept (`SEffectsHolder::RemoveAllEffects` 0x007A1710, slot 0x18), in the
-    /// order asked: an object shown (`CCObject::SetVisible` 0x0069A950, [`crate::world::objects::scene::set_visible`]), one activated or whose
-    /// conversation was left (`CCObject::ResumeEffects` 0x006978F0, `crate::game::effects::resume_effects`), a creature's equipped items' on its show, hide and
-    /// removal from an area (`CCCreature::SetEquippedItemsEffectsActive` 0x006A00D0) and a cutscene actor's hide and show
-    /// (`CCCreature::SetEffectsActive` 0x006A0F10), and a placeable's shimmer at a conversation's or a cutscene's enter
-    /// (`ClearType2EffectVisualsInArea` 0x007F2FF0). Drained by [`crate::game::effects::suspend::apply_requested_effects`], which needs the install's
-    /// tables (an effect's sync rules, its clip's length) that the world does not hold.
-    pub effects_requests: Vec<(u32, HolderEffects)>,
     /// The effect events being run at once (effects.rs): the applied effect's validity, the
     /// effects being removed, how deep.
     pub(crate) effect_events: crate::game::effects::life::Running,
@@ -209,7 +199,6 @@ impl Default for WorldState {
             dialog_deactivated: Vec::new(),
             visible_order: Vec::new(),
             clip_events: Default::default(),
-            effects_requests: Vec::new(),
             loading_mode: Default::default(),
             hostile: HashMap::new(),
             walk_grids: Default::default(),

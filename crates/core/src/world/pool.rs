@@ -9,7 +9,7 @@
 //!   template at (65505, 65505, 0), its id put in the slot, its pool reference ensured (`CreaturePoolRef::Ensure` 0x0069FCC0: a
 //!   `CreaturePool`, 0x20 bytes, name and the available byte at +0x1C, true from its constructor 0x0069F870), tagged
 //!   `pool_<resref without extension><index>`, and `SetActive(false)` (slot 0x140), which makes it available
-//!   ([`World::set_active`]).
+//!   ([`set_active`](crate::world::objects::script_commands::set_active)).
 //! - `CCArea::AddPooledObject` (0x00687360, from `SetLocation` 0x006B6E0B): with a pool name, the id is appended to the pool's vector
 //!   unless it is in it (`FindOrAppend` 0x0076B540 = `VectorIndexOf`, else `push_back`), the vector made empty when the name has none.
 //!   It never fills a -1 slot: a save's pool members are appended in the order the area's creatures load, and a pool already open

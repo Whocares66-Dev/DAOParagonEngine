@@ -1041,12 +1041,12 @@ pub(super) fn creating_world() -> (World, u32) {
 /// The engine's `SetVisible(o, shown)` (`CCObject::SetVisible` 0x0069A950, a creature's own first), in a frame of no
 /// millisecond.
 pub(super) fn show(w: &mut World, o: u32, shown: bool) {
-    crate::world::objects::scene::set_visible(w, o, shown, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, o, shown, 0.0, 0.0);
 }
 
 /// The band pass's `SetVisible(o, shown)` made in a frame of `seconds` (`LodManager::PutInBand` 0x006184E0).
 pub(super) fn show_in_frame(w: &mut World, o: u32, shown: bool, seconds: f32) {
-    crate::world::objects::scene::set_visible(w, o, shown, seconds, seconds);
+    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, o, shown, seconds, seconds);
 }
 
 /// The engine's `SetVisibilityTarget(o, shown)` (`CCObject::SetVisibilityTarget` 0x00695C00).
@@ -1188,9 +1188,12 @@ pub(super) fn band(w: &World, o: u32) -> Option<i32> {
     crate::rendering::lod_band::band(w, o)
 }
 
-/// What was asked of the objects' effect holders since the last look, taken: (holder, what).
-pub(super) fn effects_asked(w: &mut World) -> Vec<(u32, crate::world::state::effects_holder::HolderEffects)> {
-    std::mem::take(&mut w.effects_requests)
+/// Whether the creature `o`'s effects were applied again or taken off since the last look, the mark cleared: the holder's
+/// slot 0x34 (`CCCreature::MarkEffectsDirty` 0x0069EB30), which `ApplyAllEffects` (0x007A17D0) runs once whatever the
+/// holder lists (0x007A16C5).
+pub(super) fn effects_marked(w: &mut World, o: u32) -> bool {
+    w.creature_mut(o)
+        .is_some_and(|c| std::mem::replace(&mut c.timers.effects_dirty, false))
 }
 
 /// The changes of activity the host's pictures were told since the last look, taken from the pictures' stream: (object,
@@ -2926,7 +2929,7 @@ pub(super) fn follower_state(w: &mut World, c: u32, state: i32) {
 
 /// `c` made a follower outside the party (`CCParty` +0x260), in no pool.
 pub(super) fn non_party_follower(w: &mut World, c: u32) {
-    crate::game::party::membership::add_non_party_follower(w, c);
+    crate::game::party::membership::add_non_party_follower(&mut crate::scripting::delivery::functions(w).game, c);
 }
 
 /// `c` made the controlled creature.

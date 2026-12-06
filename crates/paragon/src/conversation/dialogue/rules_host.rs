@@ -59,6 +59,14 @@ impl rules::Scripts for Installed<'_> {
             f.run_event_script(receiver, event) // DeliverNow's ProcessEvent, 0x0064ADD0
         });
     }
+
+    fn with_game(
+        &mut self,
+        world: &mut paragon_core::world::World,
+        rule: &mut dyn FnMut(&mut paragon_core::game::Game<'_>),
+    ) {
+        crate::scripting::with_world_functions(world, self.install, self.cache, self.talks, |f| rule(&mut f.game));
+    }
 }
 
 /// The install's conversations (paragon-data's reading, a failure logged) and the talk tables.

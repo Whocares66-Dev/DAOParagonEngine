@@ -8,7 +8,6 @@ use crate::conversation::keep_out::{KEPT_STATE, KEPT_TIMER, KeepOut};
 use crate::conversation::participants::bind_object;
 use crate::conversation::walk::abort_conversation;
 use crate::math::{Quat, Vec2};
-use crate::world::state::effects_holder::HolderEffects;
 
 /// Fixture: EVENT_TYPE_CREATURE_ENTERS_DIALOGUE.
 const ENTERS_DIALOGUE: i32 = crate::game_modes::staging::EVENT_CREATURE_ENTERS_DIALOGUE;
@@ -117,9 +116,10 @@ fn the_journal_holds_a_record_of_the_lines_shown_and_the_replies_chosen() {
     );
 }
 
-/// When a dialogue's conversation is aborted, the dialogue mode shall immediately resume its owner's effects where the
-/// owner is a creature. [AbortConversation 0x0068F470: GetCreatureById 0x005D58C0, JZ at 0x0068F4DD, ResumeEffects at
-/// 0x0068F4E1]
+/// When a dialogue's conversation is aborted, the dialogue mode shall resume its owner's effects inside the call where
+/// the owner is a creature: they are applied again and the holder told they changed. [AbortConversation 0x0068F470:
+/// GetCreatureById 0x005D58C0, JZ at 0x0068F4DD, ResumeEffects at 0x0068F4E1; CCObject::ResumeEffects 0x006978F0:
+/// ApplyAllEffects at 0x006978FE, the holder's slot 0x34 at 0x007A16C5]
 #[test]
 fn an_abort_resumes_the_owners_effects() {
     let (mut w, npc) = world_with(ObjectType::Creature, "npc", Vec3::ZERO);
@@ -131,14 +131,9 @@ fn an_abort_resumes_the_owners_effects() {
         ("no object", door + 1000, false),
         ("reset (-1)", OBJECT_INVALID, false),
     ] {
-        w.effects_requests.clear();
-        abort_conversation(&mut w, owner);
-        let want = if resumed {
-            vec![(owner, HolderEffects::Resume)]
-        } else {
-            Vec::new()
-        };
-        assert_eq!(w.effects_requests, want, "{case}");
+        w.creature_mut(npc).unwrap().timers.effects_dirty = false;
+        abort_conversation(&mut w, &mut Watch::default(), owner);
+        assert_eq!(w.creature(npc).unwrap().timers.effects_dirty, resumed, "{case}");
     }
 }
 

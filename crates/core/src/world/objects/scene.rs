@@ -3,10 +3,10 @@
 use crate::ai::ai_level::update_ai_level;
 use crate::game::party::membership::is_creature;
 use crate::game::party::membership::members;
+use crate::game::Game;
 use crate::game::party::selection::controlled;
 use crate::rendering::lod_band::set_band;
 use crate::world::World;
-use crate::world::state::effects_holder::HolderEffects;
 use crate::world::state::object::ObjectType;
 
 /// Where an object stands in the scene (CCObject +0x1A8 / +0x188 / +0x189, +0x18C..0x194, the fade's alpha; a creature's and a
@@ -158,9 +158,10 @@ pub fn shown_at(world: &World, o: u32, distance: f32) -> bool {
 /// to give: the frame's own tick makes the step).
 ///
 /// The test of a dialogue's or a cutscene's objects is not here: it is the pass's own, before it calls
-/// (`World::object_in_dialog_or_cutscene`).
-pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32) {
+/// (`World::object_in_dialog_or_cutscene`). A show's effects are applied again inside the call, with the game's tables.
+pub fn set_visible(game: &mut Game<'_>, o: u32, shown: bool, dt: f32, game_dt: f32) {
     use crate::gui::GameMode;
+    let world = &mut *game.world;
     if world.object(o).is_none() {
         return;
     }
@@ -178,14 +179,16 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
     }
     m.scene.shown = shown;
     m.scene.settled = false;
-    if shown && world.get(area).is_some() && !world.object_in_dialog_or_cutscene(o) {
+    let applies = shown && world.get(area).is_some() && !world.object_in_dialog_or_cutscene(o);
+    if applies {
         // A shown object, whose area is found (`GetAreaById`, CALL at 0x0069A9BF, `JZ` at 0x0069A9C6 skipping all of this when it is
         // not; the area's +0x62C goes to slot 0x104)
         // and which is not bound to the conversation or cutscene running (`IsObjectInDialogOrCutscene` 0x005D5600, CALL at
         // 0x0069A9EE, `JNZ` at 0x0069A9F5 skipping the slot 0x14 call for one it holds), has its effects applied again with the events off: holder slot 0x14 with the argument 0
         // (`SEffectsHolder::ApplyAllEffects` 0x007A17D0, `CALL EDX` at 0x0069AA02). Before the visibility is set (0x0069AA0F, 0x0069AA21).
-        world.effects_requests.push((o, HolderEffects::Apply));
+        crate::game::effects::suspend::apply_all_effects(game, o, crate::game::effects::life::Notify::Quiet);
     }
+    let world = &mut *game.world;
     // `SetVisibilityImmediate` (0x00695C20) and `UpdateFade` (0x00695A90) both end in `SetFade` (0x00695060) with the
     // visibility's alpha, the one writer of the stored fade (+0x190) that a corpse's end leaves at 0: a creature shown
     // again (a pooled one taken, `SetActive` 0x00698CD0 -> `SetVisible(1)`) is drawn whole. The visibility's own alpha
@@ -204,7 +207,7 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
     }
     world.track_visible(o);
     if is_creature(world, o) {
-        creature_visible_changed(world, o, shown);
+        creature_visible_changed(game, o, shown);
     }
 }
 
@@ -216,13 +219,14 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
 /// that depends on being shown, [`update_ai_level`]). `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE) is the
 /// host's: the capsule is posed from the creature's state each frame (input/controls.rs). `SetEquippedItemsEffectsActive`
 /// (0x006A00D0, called at 0x006AA8D6) asks the equipped items' effects applied again on a show and taken off on a hide
-/// ([`crate::game::effects::suspend::set_equipped_items_effects_active`]), then `RefreshControllerInteraction` (0x0069EBD0, called at
+/// ([`crate::game::effects::suspend::set_equipped_items_effects_active`], inside the call), then `RefreshControllerInteraction` (0x0069EBD0, called at
 /// 0x006AA8DD) applies the physics controller's flag with the new visible byte. Last, the argument is stored in the byte
 /// +0xAA4 (0x006AA8E2, the movement controller's +0x74: [`controller_drawn`]).
-fn creature_visible_changed(world: &mut World, o: u32, shown: bool) {
-    crate::game::creature_throttle::store(world, o, shown); // the store at 0x006AA8BC
-    update_ai_level(world, o);
-    crate::game::effects::suspend::request_equipped_items_effects_active(world, o, shown); // CALL at 0x006AA8D6
+fn creature_visible_changed(game: &mut Game<'_>, o: u32, shown: bool) {
+    crate::game::creature_throttle::store(game.world, o, shown); // the store at 0x006AA8BC
+    update_ai_level(game.world, o);
+    crate::game::effects::suspend::set_equipped_items_effects_active(game, o, shown); // CALL at 0x006AA8D6
+    let world = &mut *game.world;
     crate::ai::movement::refresh_controller_interaction(world, o); // RefreshControllerInteraction 0x0069EBD0, CALL at 0x006AA8DD
     if let Some(m) = world.model_state_mut(o) {
         m.scene.controller_drawn = shown; // MOV byte ptr [ESI + 0xaa4], BL at 0x006AA8E2
@@ -328,24 +332,25 @@ pub fn scene_controlled_list(world: &World, model_loaded: impl Fn(u32) -> bool) 
 /// `_g_lodManager_bandPassTimer`, 0x00C33B44, set to -1: [`crate::game::performing::BandPassAsked`]) and which also
 /// puts the object back on its list (a deactivation takes it off). A creature or a placeable is scene-controlled (as its
 /// model loads, `SetSceneControlled` 0x00698E50).
-pub fn active_changed(world: &mut World, o: u32, active: bool) {
-    let controlled = world
+pub fn active_changed(game: &mut Game<'_>, o: u32, active: bool) {
+    let controlled = game
+        .world
         .get(o)
         .is_some_and(|c| matches!(c.kind, ObjectType::Creature | ObjectType::Placeable));
     if !active {
-        set_visible(world, o, false, 0.0, 0.0);
+        set_visible(game, o, false, 0.0, 0.0);
         if controlled {
             // The scene-controlled object's slot 0x144 with 3 (CALL at 0x00698DE9, `SetModelLodLevel` 0x0069F180 for a creature,
             // 0x00695E00 for a placeable): the model drops to the last band, as the pass hands it one ([`set_band`]); a placeable
             // keeps no band here (its level is not stored).
-            set_band(world, o, Some(DEACTIVATED_BAND));
+            set_band(game.world, o, Some(DEACTIVATED_BAND));
         }
     } else {
-        if !controlled || world.object_in_dialog_or_cutscene(o) {
-            set_visible(world, o, true, 0.0, 0.0);
+        if !controlled || game.world.object_in_dialog_or_cutscene(o) {
+            set_visible(game, o, true, 0.0, 0.0);
         }
         if controlled {
-            world.tell(crate::game::performing::BandPassAsked);
+            game.world.tell(crate::game::performing::BandPassAsked);
         }
     }
 }
@@ -535,28 +540,54 @@ mod tests {
     use crate::ai::ai_level::ai_level;
     use crate::ai::ai_level::chosen_ai_level;
     use crate::ai::ai_level::for_script_set_ai_level;
+    use crate::game::effects::{DURATION_PERMANENT, EffectData, TYPE_VISUAL_EFFECT, Visual};
     use crate::math::Vec3;
 
-    /// `CCCreature::SetVisible` (0x006AA890): the equipped items' effects are taken off on a hide (`SetEquippedItemsEffectsActive(false)`,
-    /// CALL at 0x006AA8D6) and applied again on a show, after the creature's own apply; no change, no request.
+    /// Fixture: the visual row of the item's visual effect.
+    const ITEM_VISUAL: i32 = 77;
+
+    /// `SetVisible` (slot 79) asked of `o` by a caller handed the game (no tables), with no frame's step.
+    fn visible(w: &mut World, o: u32, shown: bool) {
+        set_visible(&mut crate::scripting::delivery::functions(w).game, o, shown, 0.0, 0.0);
+    }
+
+    /// When a creature is hidden or shown, its equipped items' effects shall be taken off at once (their visuals stopped
+    /// with no fade) or applied again (the visual made again), inside the call, after the creature's own apply; a show of
+    /// a creature shown asks nothing. [`CCCreature::SetVisible` 0x006AA890: `SetEquippedItemsEffectsActive` 0x006A00D0,
+    /// CALL at 0x006AA8D6; `CCObject::SetVisible` 0x0069A950: `ApplyAllEffects` at 0x0069AA02]
     #[test]
-    fn hiding_and_showing_a_creature_asks_for_its_equipped_items_effects_to_be_taken_off_and_applied() {
+    fn hiding_and_showing_a_creature_takes_off_and_applies_its_equipped_items_effects_in_the_call() {
         let mut w = World::default();
         let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "", here, Vec3::ZERO);
         w.holdings_mut(c).unwrap().equipped.insert(3, item);
-        set_visible(&mut w, c, false, 0.0, 0.0);
-        assert_eq!(w.effects_requests, [(item, HolderEffects::Remove)]);
-        w.effects_requests.clear();
-        set_visible(&mut w, c, true, 0.0, 0.0);
-        assert_eq!(
-            w.effects_requests,
-            [(c, HolderEffects::Apply), (item, HolderEffects::Apply)]
+        let mut vfx = EffectData {
+            id: 1,
+            kind: TYPE_VISUAL_EFFECT,
+            duration_type: DURATION_PERMANENT,
+            creator: item,
+            visual: Visual::Made,
+            ..EffectData::default()
+        };
+        vfx.script.set_ints(vec![ITEM_VISUAL]);
+        w.effects_mut(item).unwrap().push(vfx);
+        let made = |w: &World| w.effects(item).unwrap()[0].visual.is_made();
+        visible(&mut w, c, false);
+        assert_eq!(w.visuals().stops(), [(item, 1, true)], "the hide: stopped at once");
+        assert!(!made(&w));
+        w.creature_mut(c).unwrap().timers.effects_dirty = false;
+        visible(&mut w, c, true);
+        assert!(
+            w.creature(c).unwrap().timers.effects_dirty,
+            "the show: the creature's own applied again (slot 0x34)"
         );
-        w.effects_requests.clear();
-        set_visible(&mut w, c, true, 0.0, 0.0);
-        assert!(w.effects_requests.is_empty());
+        assert!(made(&w), "the show: the item's visual made again");
+        assert_eq!(w.visuals().shown(), [(item, 1, ITEM_VISUAL)]);
+        w.visuals_mut().forget_shown();
+        w.visuals_mut().forget_stops();
+        visible(&mut w, c, true);
+        assert!(w.visuals().shown().is_empty() && w.visuals().stops().is_empty(), "no change");
     }
 
     /// What the rules stored in `o`'s throttle since the last look, taken ([`crate::game::creature_throttle::ThrottleStore`]).
@@ -582,14 +613,21 @@ mod tests {
         let item = w.add(ObjectType::Item, "i", "", w.place(c).unwrap().area, Vec3::ZERO);
         w.holdings_mut(c).unwrap().equipped.insert(3, item);
         assert!(controller_drawn(&w, c), "fixture: a creature starts shown");
-        set_visible(&mut w, c, true, 0.0, 0.0);
-        assert!(stored(&mut w, c).is_none() && w.effects_requests.is_empty());
+        w.effects_mut(item).unwrap().push(EffectData {
+            id: 1,
+            kind: TYPE_VISUAL_EFFECT,
+            duration_type: DURATION_PERMANENT,
+            visual: Visual::Made,
+            ..EffectData::default()
+        });
+        visible(&mut w, c, true);
+        assert!(stored(&mut w, c).is_none() && w.visuals().stops().is_empty());
         assert!(controller_drawn(&w, c));
-        set_visible(&mut w, c, false, 0.0, 0.0);
+        visible(&mut w, c, false);
         stored(&mut w, c);
-        w.effects_requests.clear();
-        set_visible(&mut w, c, false, 0.0, 0.0);
-        assert!(stored(&mut w, c).is_none() && w.effects_requests.is_empty());
+        w.visuals_mut().forget_stops();
+        visible(&mut w, c, false);
+        assert!(stored(&mut w, c).is_none() && w.visuals().stops().is_empty());
         assert!(!controller_drawn(&w, c));
     }
 
@@ -598,13 +636,13 @@ mod tests {
     #[test]
     fn set_visible_0x006aa890_runs_the_objects_own_set_visible() {
         let (mut w, c) = creature_in_explore();
-        set_visible(&mut w, c, false, 0.0, 0.0);
+        visible(&mut w, c, false);
         assert!(!w.model_state(c).unwrap().scene.shown());
         assert!(drawn(&w, c), "the hide's fade has begun, not ended");
         tick_scene(&mut w, 1.0, 1.0);
         tick_scene(&mut w, 1.0, 1.0);
         assert!(!drawn(&w, c));
-        set_visible(&mut w, c, true, 0.0, 0.0);
+        visible(&mut w, c, true);
         assert!(w.model_state(c).unwrap().scene.shown() && drawn(&w, c));
     }
 
@@ -619,10 +657,10 @@ mod tests {
             AI_CONTROLLED,
             "fixture: not the controlled creature"
         );
-        set_visible(&mut w, c, false, 0.0, 0.0);
+        visible(&mut w, c, false);
         assert_eq!(ai_level(&w, c), chosen_ai_level(&w, c));
         for_script_set_ai_level(&mut w, c, AI_CONTROLLED);
-        set_visible(&mut w, c, true, 0.0, 0.0);
+        visible(&mut w, c, true);
         assert_eq!(ai_level(&w, c), chosen_ai_level(&w, c));
     }
 
@@ -632,11 +670,11 @@ mod tests {
     #[test]
     fn set_visible_0x006aa890_stores_the_drawn_byte_at_the_change() {
         let (mut w, c) = creature_in_explore();
-        set_visible(&mut w, c, false, 0.0, 0.0);
+        visible(&mut w, c, false);
         assert!(drawn(&w, c), "fixture: the fade still runs");
         assert!(!controller_drawn(&w, c));
         assert!(!crate::ai::movement::on_anim_event(&w, c));
-        set_visible(&mut w, c, true, 0.0, 0.0);
+        visible(&mut w, c, true);
         assert!(controller_drawn(&w, c));
         assert!(crate::ai::movement::on_anim_event(&w, c));
     }
@@ -646,7 +684,7 @@ mod tests {
     #[test]
     fn set_visible_0x006aa890_drawn_byte_is_not_moved_by_set_visibility_immediate() {
         let (mut w, c) = creature_in_explore();
-        set_visible(&mut w, c, false, 0.0, 0.0);
+        visible(&mut w, c, false);
         set_visibility_immediate(&mut w, c, true);
         assert!(!controller_drawn(&w, c), "not drawn: SetVisible has not shown it");
         let (mut w, d) = creature_in_explore();

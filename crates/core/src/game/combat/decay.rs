@@ -329,7 +329,7 @@ fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
         o.decay.fade = Some(0.0);
         step(game, id, true);
         // A pooled creature is deactivated (slot 0x140(0), `SetActive`), which makes it available again for
-        // `CreateObject` ([`World::set_active`]), dead as it is until it is taken.
+        // `CreateObject` ([`set_active`](crate::world::objects::script_commands::set_active)), dead as it is until it is taken.
         if game.world.creature(id).is_some_and(|o| o.pool.is_some()) {
             through_functions(game, |f| script_commands::set_active(&mut f.game, id, false));
         }
@@ -1628,12 +1628,12 @@ mod corpse_tests {
         let c = corpse(&mut w, area, vec![death_effect(true, false)]);
         run(&mut w, 1.0, 59);
         assert!(crate::game::combat::decay::corpse_fade(&w, c).is_some());
-        crate::world::objects::scene::set_visible(&mut w, c, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, false, 0.0, 0.0);
         assert!(
             crate::game::combat::decay::corpse_fade(&w, c).is_some(),
             "hiding writes no alpha of the corpse's"
         );
-        crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, true, 0.0, 0.0);
         assert_eq!(
             crate::game::combat::decay::corpse_fade(&w, c),
             None,

@@ -317,10 +317,6 @@ fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
     );
 }
 
-/// The effects the script world asked to have applied again with the events off or taken off (`World::effects_requests`: an object
-/// shown, `CCObject::SetVisible` 0x0069A950, activated or its conversation left, `CCObject::ResumeEffects` 0x006978F0, an equipped
-/// item's or a cutscene actor's, `SetEquippedItemsEffectsActive` 0x006A00D0 and `SetEffectsActive` 0x006A0F10), done with the install's
-/// tables (`SEffectsHolder::ApplyAllEffects` 0x007A17D0, `RemoveAllEffects` 0x007A1710). No script runs: the events are off.
 /// The game's diagnostics noted since the last frame, written as warnings ([`paragon_core::world::World::take_notes`]).
 /// Exclusive: the take is core's world's (`World::take_notes`).
 fn log_notes(world: &mut bevy::ecs::world::World) {
@@ -330,23 +326,6 @@ fn log_notes(world: &mut bevy::ecs::world::World) {
     for line in rules::rules_mut(world).take_notes() {
         warn!("game: {line}");
     }
-}
-
-/// Exclusive: the effects are applied over the whole world.
-fn apply_requested_effects(world: &mut bevy::ecs::world::World) {
-    if !rules::has_rules(world) || rules::rules(world).effects_requests.is_empty() {
-        return;
-    }
-    // No install, no tables: the asks wait.
-    let Some(install) = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone())
-    else {
-        return;
-    };
-    install_data::with_install_data(rules::rules_mut(world), &install, |f| {
-        paragon_core::game::effects::suspend::apply_requested_effects(&mut f.game)
-    });
 }
 
 /// The client options the scripts read, ordered to the rules (core's `HostOrders`, made the world's at the frame's head): the
@@ -692,7 +671,6 @@ impl Plugin for ScriptPlugin {
                     hero_at_camera,
                     // The world's frame: core's walk, the app's parts at their places (world_pass.rs).
                     world_pass::world_frame,
-                    apply_requested_effects,
                     log_notes,
                     evade,
                     effect_poses,

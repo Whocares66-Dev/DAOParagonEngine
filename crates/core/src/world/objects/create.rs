@@ -189,7 +189,7 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             // SPAWN on its first entry (DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry").
             game.world.add_to_area(id);
             if made_active {
-                scene::active_changed(game.world, id, true);
+                scene::active_changed(game, id, true);
             }
             id
         }
@@ -225,7 +225,7 @@ fn take_pooled(game: &mut Game<'_>, area: u32, name: &str, l: Location, script: 
         o.position = l.position;
         o.orientation = l.vector();
     }
-    // An activation makes the controller and its snap ([`crate::world::World::set_active`]).
+    // An activation makes the controller and its snap ([`crate::world::objects::script_commands::set_active`]).
     script_commands::set_active(game, id, active);
     if !script.is_empty()
         && let Some(o) = game.world.script_state_mut(id)
@@ -290,7 +290,7 @@ pub fn create_pool(world: &mut World, area: u32, template: &str, size: i32) -> b
 /// `CCArea::CreatePoolCreatures` (0x00687570, from the area load's step 5, 0x006C9186): for each pool of the area, each
 /// slot still empty gets a creature made from the template (`CreateObjectFromTemplate` type 6) at [`PARKING`], its id put
 /// in the slot, a pool reference ensured (0x0069FCC0), tagged `pool_<template><index>` and `SetActive(false)` (slot
-/// 0x140), which makes it available (`World::set_active`). A template that does not load leaves its slot empty. The
+/// 0x140), which makes it available ([`crate::world::objects::script_commands::set_active`]). A template that does not load leaves its slot empty. The
 /// template, the reference's name and the tag's stem are the pool's key (the map node's string, copied at 0x0068762A):
 /// the resource's text as `CreatePool` made it (`ResRef::ToString`, lower case), not as the script wrote it.
 ///
@@ -322,7 +322,7 @@ pub fn create_pool_creatures(game: &mut Game<'_>, area: u32) {
             // `ECString::Left(name, length - 4)`: the exe cuts the extension's four characters whatever the name is.
             let stem = name.char_indices().rev().nth(3).map_or("", |(at, _)| &name[..at]);
             game.world.retag(id, &format!("pool_{stem}{index}"));
-            game.world.set_active(id, false);
+            crate::world::objects::script_commands::set_active(game, id, false);
         }
     }
 }
