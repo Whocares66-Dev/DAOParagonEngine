@@ -187,6 +187,15 @@ pub(crate) mod tests {
         }
     }
 
+    /// The SetLocationOrientation tests' location: [`given`]'s with no orientation set, so the stored vector can only
+    /// be the command's.
+    fn unoriented(area: u32) -> Location {
+        Location {
+            orientation: None,
+            ..given(area)
+        }
+    }
+
     fn floats(v: Vec3) -> [Value; 3] {
         [F(v.x), F(v.y), F(v.z)]
     }
@@ -734,11 +743,11 @@ pub(crate) mod tests {
             Vec3::new(-7.0, 0.5, 2.0),
             Vec3::new(0.0, 0.0, 5.0),
         ] {
-            let got = set_location_orientation(given(7), v).vector();
+            let got = set_location_orientation(unoriented(7), v).vector();
             assert_eq!(got, v.normalized(), "{v:?}");
             assert!((got.length_squared() - 1.0).abs() < 1e-6, "{v:?}");
         }
-        let tilted = set_location_orientation(given(7), Vec3::new(0.0, 3.0, 4.0)).vector();
+        let tilted = set_location_orientation(unoriented(7), Vec3::new(0.0, 3.0, 4.0)).vector();
         assert_eq!(tilted, Vec3::new(0.0, 0.6, 0.8));
         for l in [given(7), given(OBJECT_INVALID), Location::empty()] {
             let got = set_location_orientation(l, Vec3::new(1.0, 1.0, 1.0));
@@ -751,10 +760,13 @@ pub(crate) mod tests {
     #[test]
     fn set_location_orientation_0x0065b860_stores_a_tiny_vector_as_east() {
         for v in [Vec3::ZERO, Vec3::new(0.0005, 0.0005, 0.0), Vec3::new(0.0, 0.0, -0.0009)] {
-            assert_eq!(set_location_orientation(given(7), v).vector(), Vec3::X, "{v:?}");
+            assert_eq!(set_location_orientation(unoriented(7), v).vector(), Vec3::X, "{v:?}");
         }
         let above = Vec3::new(0.0, 0.002, 0.0);
-        assert_eq!(set_location_orientation(given(7), above).vector(), above.normalized());
+        assert_eq!(
+            set_location_orientation(unoriented(7), above).vector(),
+            above.normalized()
+        );
         assert_ne!(above.normalized(), Vec3::X);
     }
 
@@ -765,7 +777,7 @@ pub(crate) mod tests {
         let hero = w.hero();
         let v = Vec3::new(-7.0, 0.5, 2.0);
         // The vector's cells, z on top (`pop_vector` takes z, y, x in turn).
-        let cells = [location_value(given(area)), F(v.z), F(v.y), F(v.x)];
+        let cells = [location_value(unoriented(area)), F(v.z), F(v.y), F(v.x)];
         let out = crate::test_support::call_counted(&mut w, hero, SET_LOCATION_ORIENTATION, &cells, 2);
         let read = call(&mut w, hero, GET_ORIENTATION_FROM_LOCATION, &[out[0].clone()]);
         assert_eq!(read, floats(v.normalized()));
@@ -777,7 +789,7 @@ pub(crate) mod tests {
     #[test]
     fn set_location_orientation_0x0065b860_pops_the_location_then_the_vector() {
         let (mut w, area) = world();
-        let l = location_value(given(area));
+        let l = location_value(unoriented(area));
         let stack = over(
             &mut w,
             SET_LOCATION_ORIENTATION,
@@ -789,7 +801,7 @@ pub(crate) mod tests {
             [I(BENEATH), got] => {
                 let got = held(got);
                 assert_eq!(got.vector(), Vec3::new(3.0, 4.0, 0.0).normalized());
-                assert_eq!(got.position, given(area).position);
+                assert_eq!(got.position, unoriented(area).position);
             }
             s => panic!("{s:?}"),
         }

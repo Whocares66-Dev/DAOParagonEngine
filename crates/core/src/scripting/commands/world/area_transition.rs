@@ -38,12 +38,12 @@ mod do_area_transition_tests {
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
-    /// A world whose module has the area tagged "far".
-    fn with_far() -> World {
+    /// A world whose module has the area tagged "far", and that area.
+    fn with_far() -> (World, u32) {
         let (mut w, _) = world();
         let module = w.module();
-        w.add(ObjectType::Area, "far", "far", module, Vec3::ZERO);
-        w
+        let far = w.add(ObjectType::Area, "far", "far", module, Vec3::ZERO);
+        (w, far)
     }
 
     /// 0x0065F662 pops the area's tag first, 0x0065F6A0 the waypoint second: a tag the module has files (area,
@@ -57,7 +57,7 @@ mod do_area_transition_tests {
             ("the first argument is the area", "wp_gate", "far", false),
             ("unknown", "nowhere", "wp", false),
         ] {
-            let mut w = with_far();
+            let (mut w, _) = with_far();
             let hero = w.hero();
             let before = w.transition_caller();
             assert_eq!(
@@ -77,9 +77,9 @@ mod do_area_transition_tests {
     /// 0x0065F6E2: the command's +8, the object running the script, is the ArrivalPoint's caller (+0x7C).
     #[test]
     fn do_area_transition_0x0065f5f0_keeps_the_calling_object() {
-        let mut w = with_far();
-        let area = w.place(w.hero()).unwrap().area;
-        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        let (mut w, far) = with_far();
+        // The caller stands in the destination area, not the hero's.
+        let c = creature(&mut w, far, 0, Vec3::new(1.0, 0.0, 0.0));
         call(&mut w, c, DO_AREA_TRANSITION, &[st("far"), st("wp")]);
         assert_eq!(w.transition_caller(), c);
     }
@@ -87,7 +87,7 @@ mod do_area_transition_tests {
     /// The two strings are popped and one int pushed (0x0065F71C): a value under the arguments stays under the answer.
     #[test]
     fn do_area_transition_0x0065f5f0_pushes_one_int_over_what_lies_under() {
-        let mut w = with_far();
+        let (mut w, _) = with_far();
         let hero = w.hero();
         let stack = call_counted(&mut w, hero, DO_AREA_TRANSITION, &[st("far"), st("wp"), I(7)], 2);
         assert_eq!(stack, [I(7), I(1)]);
@@ -97,7 +97,7 @@ mod do_area_transition_tests {
     #[test]
     fn do_area_transition_0x0065f5f0_a_non_string_argument_aborts() {
         for cells in [[I(1), st("wp")], [st("far"), I(1)]] {
-            let mut w = with_far();
+            let (mut w, _) = with_far();
             let hero = w.hero();
             assert!(
                 !crate::scripting::contract_tests::call(&mut w, hero, DO_AREA_TRANSITION, &cells).ok(),

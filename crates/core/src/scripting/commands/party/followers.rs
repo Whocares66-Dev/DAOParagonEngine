@@ -414,10 +414,12 @@ mod tests {
     /// 0x0065EAE7, `MOV EAX,0xFFFFFD81` at 0x0065EAF0) and GetFollowPartyLeader (0x0065EBC0, 0x0065EBD7, 0x0065EBE0)
     /// with no object on top or a cell that is no object; SetFollowerLocked (0x0065EB40, the object at 0x0065EB5E, the
     /// int at 0x0065EB7C, -0x27F at 0x0065EB67) and SetFollowPartyLeader (0x0065EC30, 0x0065EC4E, 0x0065EC6C,
-    /// 0x0065EC57) with no object on top, an int where the object goes, or no int beneath it.
+    /// 0x0065EC57) with no object on top, an int where the object goes, or no int beneath it: a lock set before stays
+    /// set.
     #[test]
     fn follower_map_commands_fail_the_script_without_their_arguments() {
-        let (mut w, _, f) = hero_and_follower();
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
         let getter = [vec![], vec![I(f as i32)], vec![F(1.0)]];
         let setter = |v: i32| {
             [
@@ -437,10 +439,11 @@ mod tests {
             assert!(!ran.ok(), "{command} {cells:?}");
             assert_eq!(
                 entry(&w, f).map(|e| (e.1, e.2)),
-                Some((false, true)),
+                Some((true, true)),
                 "{command} {cells:?}"
             );
         }
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
     }
 
     /// IsFollowerLocked (0x0065EAD0) and GetFollowPartyLeader (0x0065EBC0) pop their object alone and push one int over
@@ -462,7 +465,8 @@ mod tests {
     /// The setters answer 0 (`XOR EAX,EAX`) and push nothing, with a party and without one: their arguments are popped
     /// and the cell beneath them stays. SetFollowerSubState (0x0065EABA), SetFollowerLocked (0x0065EBAE),
     /// SetFollowPartyLeader (0x0065EC9E), AddToParty (0x0065E5B7), RemoveFromParty (0x0065E607) and SetFollowerState
-    /// (0x0065E9B9).
+    /// (0x0065E9B9). The value SetFollowerLocked and SetFollowPartyLeader take is the int under the object, read back
+    /// by IsFollowerLocked and GetFollowPartyLeader, not the cell beneath it.
     #[test]
     fn follower_setters_pop_their_arguments_and_push_nothing() {
         let (mut w, hero, f) = hero_and_follower();
@@ -484,6 +488,12 @@ mod tests {
                 let ran = run(&mut w, command, args, &cells);
                 assert!(ran.ok(), "{command} {party}: {:?}", ran.result);
                 assert_eq!(ran.stack, [I(5)], "{command} {party}");
+                if party && command == SET_FOLLOWER_LOCKED {
+                    assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
+                }
+                if party && command == SET_FOLLOW_PARTY_LEADER {
+                    assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(0)]);
+                }
             }
         }
     }
@@ -664,6 +674,11 @@ mod tests {
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(1234)]);
         assert_eq!(approval_rows(&w), [(f as i32, -40, Some(1234)), (g as i32, 25, None)]);
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(g), I(5)]);
+        assert_eq!(
+            approval_rows(&w),
+            [(f as i32, -40, Some(1234)), (g as i32, 25, Some(5))],
+            "setting g's leaves f's"
+        );
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(6)]);
         assert_eq!(approval_of(&mut w, hero, f), [I(-40)]);
         assert_eq!(approval_of(&mut w, hero, g), [I(25)]);

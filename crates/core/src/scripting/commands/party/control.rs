@@ -362,7 +362,7 @@ mod tests {
         call(&mut w, hero, INIT_HEARTBEAT, &[O(c), F(1.0)]);
         w.creature_data_mut(c).timers.heartbeat_s = 0.9;
         call(&mut w, hero, END_HEARTBEAT, &[O(c)]);
-        assert!(w.creature_data(c).heartbeat.is_none_or(|i| i == 0.0));
+        assert_eq!(w.creature_data(c).heartbeat, None);
         assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
         crate::game::creature_update::heartbeat(&mut w, c, 5000.0);
         assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
@@ -395,12 +395,14 @@ mod tests {
             let ran = call_counted(&mut w, hero, INIT_HEARTBEAT, 2, &[O(o), F(3.0), I(5)]);
             assert!(ran.ok(), "{:?}", ran.result);
             assert_eq!(ran.stack, [I(5)]);
+            if o == c {
+                // The float under the object is the one taken, the cell beneath it left.
+                assert_eq!(w.creature_data(c).heartbeat, Some(3.0));
+            }
             let ran = call_counted(&mut w, hero, END_HEARTBEAT, 1, &[O(o), I(5)]);
             assert!(ran.ok(), "{:?}", ran.result);
             assert_eq!(ran.stack, [I(5)]);
         }
-        call(&mut w, hero, INIT_HEARTBEAT, &[O(c), F(3.0)]);
-        assert_eq!(w.creature_data(c).heartbeat, Some(3.0));
     }
 
     #[test]

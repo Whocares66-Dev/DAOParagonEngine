@@ -198,16 +198,19 @@ mod tests {
     /// Every GUI highlight is turned off: `ForScript_BeginTrainingStep` (0x00693190) calls `SetAllGuiHighlights(false)`
     /// (`PUSH 0x0` at 0x006931CA, 0x006931CC), which calls `SetGuiHighlight` (0x0060EA60) for every slot with the flag
     /// off and argument 0, whatever flag and argument it had; the loop (0x0060EB10..0x0060EB20) runs to the array's
-    /// count, so the last slot, 0x1F, is cleared with the first. A slot highlighted after takes its new argument.
+    /// count, so the last slot, 0x1F, is cleared with the first. A slot highlighted after takes its new argument. The
+    /// step's event does not matter: a step waiting on any event (argument 0) clears them as one waiting on event 9.
     #[test]
     fn set_all_gui_highlights_0x0060eae0_turns_every_slot_off_under_begin_training_step() {
-        let (mut w, _) = crate::test_support::world();
-        let hero = w.hero();
-        highlight_every_slot(&mut w, hero);
-        call(&mut w, hero, BEGIN_TRAINING_STEP, &[I(4), I(7), I(9)]);
-        assert_eq!(w.interface().gui_highlights, [None; GUI_HIGHLIGHTS]);
-        call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(9), I(3)]);
-        assert_eq!(w.interface().gui_highlights[9], Some(3));
+        for step in [[I(4), I(7), I(9)], [I(1), I(2), I(0)]] {
+            let (mut w, _) = crate::test_support::world();
+            let hero = w.hero();
+            highlight_every_slot(&mut w, hero);
+            call(&mut w, hero, BEGIN_TRAINING_STEP, &step);
+            assert_eq!(w.interface().gui_highlights, [None; GUI_HIGHLIGHTS], "{step:?}");
+            call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(9), I(3)]);
+            assert_eq!(w.interface().gui_highlights[9], Some(3), "{step:?}");
+        }
     }
 
     /// Nothing else changes: the training mode (+0x88), the completed sessions and the pause are as they were (the

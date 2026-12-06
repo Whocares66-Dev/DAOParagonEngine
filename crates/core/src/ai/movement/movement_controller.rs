@@ -1179,7 +1179,8 @@ mod hard_stop_tests {
     /// 0x00A6BE13..0x00A6BE1D: from any mode the animation controller ends idle (mode 1) with no transition clip held:
     /// from the loops, a start, a stop or a turn, `SetMode(1, 0)` -> `OnEnterIdleMode` (0x00A6B6C0) ->
     /// `ClearTransition` (0x00A6A2B0, at 0x00A6B6ED, whatever mode is left; from the loops nothing is held, 0x00A6A2B8)
-    /// zeroes +0x5C (0x00A6A2F4).
+    /// zeroes +0x5C (0x00A6A2F4). From the loops, with nothing held, nothing more is cleared: the stop row named (+0x60),
+    /// which `ClearTransition` does not write, is kept.
     #[test]
     fn hard_stop_0x00a6be10_ends_idle_with_no_clip_from_any_mode() {
         let held = |kind| Mode::Transition(Held { kind, row: 3, node: () });
@@ -1195,9 +1196,13 @@ mod hard_stop_tests {
                 ..Default::default()
             };
             c.anim.set_mode(mode);
+            c.anim.stop_row = 74;
             c.hard_stop();
             assert_eq!(c.motion, Motion::Idle, "{motion:?}");
             assert_eq!(c.anim.held(), None, "{motion:?} {mode:?}");
+            if matches!(mode, Mode::Motion) {
+                assert_eq!(c.anim.stop_row, 74, "the stop row kept from the loops");
+            }
         }
     }
 

@@ -479,12 +479,22 @@ mod tests {
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
-    /// 0x006A2EB7: the tag is matched exactly, by `std::operator==`.
+    /// 0x006A2EB7: the tag is matched exactly, by `std::operator==`: not lowered, and not the item's resref.
     #[test]
     fn count_items_by_tag_0x006a2ea0_matches_the_tag_exactly() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        carried(&mut w, c, "Foo", 1, false);
+        // Tagged "Foo", its resref "foo": the lowercase query is the resref, which is not matched.
+        let item = w.add(ObjectType::Item, "Foo", "foo", c, Vec3::ZERO);
+        let mut data = ItemData::of(&ItemTemplate {
+            base_item: 1,
+            stack: 1,
+            ..Default::default()
+        });
+        data.owner = c;
+        w.insert_part(item, data);
+        let pack = w.pack_of(c);
+        w.holdings_mut(pack).unwrap().inventory.push(item);
         assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("Foo".into())]), [I(1)]);
         assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("foo".into())]), [I(0)]);
     }

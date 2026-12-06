@@ -532,9 +532,9 @@ mod tests {
     type CreatureGetter = (u16, fn(&mut World, u32, i32), i32, Option<i32>);
 
     /// Each getter pops one object and pushes one int whatever the object is, the cell under its argument staying under
-    /// the answer; a creature answers its field as written, raw, and anything else, the module, an area, a placeable,
-    /// an item or a trigger, a creature destroyed after its field was written, an id never made and OBJECT_INVALID,
-    /// answers the getter's start.
+    /// the answer; a creature answers its field as written, raw, 0 written too (a creature holding a treasure category
+    /// of 0 answers 0), and anything else, the module, an area, a placeable, an item or a trigger, a creature destroyed
+    /// after its field was written, an id never made and OBJECT_INVALID, answers the getter's start.
     #[test]
     fn creature_getters_answer_a_creatures_field_and_their_start_for_anything_else() {
         let getters: [CreatureGetter; 9] = [
@@ -618,7 +618,7 @@ mod tests {
             let c = creature_elsewhere(&mut w);
             let never = creature_elsewhere(&mut w);
             let gone = creature_elsewhere(&mut w);
-            for v in [7, -3, 1000] {
+            for v in [7, -3, 1000, 0] {
                 write(&mut w, c, v);
                 assert_eq!(answer(&mut w, getter, c), v, "getter {getter}");
             }
@@ -748,7 +748,9 @@ mod tests {
     }
 
     /// A creature no level was ever stored on holds the constructor's -1; a placeable, a trigger and an area of effect
-    /// hold 0 from their making (`AIMaster::SetAILevel(this, 0)` in their constructors) and answer it.
+    /// hold 0 from their making (`AIMaster::SetAILevel(this, 0)` in their constructors) and answer it. A creature
+    /// pushes the level its CCObject holds at +0x2B0 (0x00659E14), as stored, each level given; a destroyed creature
+    /// is not found and pushes -1.
     #[test]
     fn get_ai_level_0x00659de0_answers_the_level_an_object_is_made_with() {
         // An area the hero does not stand in: its objects are not asked their level as they are added.
@@ -760,6 +762,13 @@ mod tests {
             let o = w.add(kind, "o", "o", area, Vec3::ZERO);
             assert_eq!(answer(&mut w, GET_AI_LEVEL, o), 0, "{kind:?}");
         }
+        for level in [0, 2, 4] {
+            crate::ai::ai_level::ccobject_set_ai_level(&mut w, c, level);
+            assert_eq!(answer(&mut w, GET_AI_LEVEL, c), level, "{level}");
+        }
+        crate::ai::ai_level::ccobject_set_ai_level(&mut w, c, 2);
+        w.destroy(c);
+        assert_eq!(answer(&mut w, GET_AI_LEVEL, c), -1, "a destroyed creature");
     }
 
     /// `ScriptCommand::SETTEAMID` (0x0065BC30) and `GETTEAMID` (0x0065BCD0) find their object with `GetObjectById`
@@ -1027,12 +1036,12 @@ mod tests {
 
     /// `ScriptCommand::SETIMMORTAL` (0x00659C50) on a creature (slot +0x16C, 0x006AD130): a non-zero int makes it
     /// immortal (IsImmortal 1) and its Health's minimum 1, so a set of its current to 0 stops at 1; zero clears both,
-    /// and the same set then takes it to 0.
+    /// and the same set then takes it to 0. It returns 0 with nothing pushed (0x00659CB1) for a creature too.
     #[test]
     fn setimmortal_0x00659c50_a_creature_is_made_immortal_or_mortal() {
         let mut w = World::default();
         let c = health_thirty_of_fifty(&mut w);
-        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(3)]);
+        assert!(call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(3)]).is_empty());
         assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
         assert_eq!(set_health_current(&mut w, c, 0.0), 1.0);
         call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(0)]);
@@ -1042,7 +1051,8 @@ mod tests {
 
     /// `ScriptCommand::SETIMMORTAL` (0x00659C50): an id `GetObjectById` (0x005D5BE0) does not find skips the call (`JZ`
     /// at 0x00659C99): the module, an area and the party keep no state, and an id naming nothing (destroyed, never
-    /// made, the invalid id) changes no other object.
+    /// made, the invalid id) changes no other object. It returns 0 with nothing pushed (0x00659CB1), whether the object
+    /// is found or not: the stack is left empty.
     #[test]
     fn setimmortal_0x00659c50_an_id_not_found_stores_nothing() {
         let mut w = World::default();
@@ -1051,7 +1061,7 @@ mod tests {
         let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
         for o in [w.module(), area, party] {
             let before = w.object_records(o).unwrap();
-            call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(o), I(1)]);
+            assert!(call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(o), I(1)]).is_empty(), "{o}");
             assert_eq!(w.object_records(o).unwrap(), before, "{o}");
         }
         let gone = w.add(ObjectType::Placeable, "g", "g", area, Vec3::ZERO);
@@ -1082,11 +1092,13 @@ mod tests {
     /// SetPlot (0x00659B70) hands slot +0x164 the int != 0 (SETNZ at 0x00659BC5), stored as the plot byte (+0x2C4),
     /// which IsPlot (0x00659B10) reads back: on a creature (`CCCreature::ForScript_SetPlot` 0x006AD1A0, 0x006AD1A5), a
     /// placeable, a trigger or an item (`CCObject::ForScript_SetPlot` 0x00699FD0) any non-zero int, negative or large,
-    /// stores 1, and 0 stores 0.
+    /// stores 1, and 0 stores 0. IsPlot (0x00659B10) reads a creature's plot byte as any object's, 1 set and 0 not, and
+    /// only its own: another creature's stays 0.
     #[test]
     fn set_plot_0x00659b70_stores_whether_the_int_is_not_0() {
         let (mut w, c) = regenerating_creature();
         let area = w.place(c).unwrap().area;
+        let other = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
         let mut objects = vec![c];
         for kind in [ObjectType::Placeable, ObjectType::Trigger, ObjectType::Item] {
             objects.push(w.add(kind, "o", "o", area, Vec3::ZERO));
@@ -1098,6 +1110,9 @@ mod tests {
                 assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I((v != 0).into())], "{o} {v}");
             }
         }
+        call(&mut w, c, SET_PLOT, &[O(c), I(1)]);
+        assert_eq!(call(&mut w, c, IS_PLOT, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, IS_PLOT, &[O(other)]), [I(0)], "another creature's byte");
     }
 
     /// `CCObject::ForScript_SetPlot` (0x00699FD0) is a single byte store: setting 0 on a plot object makes IsPlot

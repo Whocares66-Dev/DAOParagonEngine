@@ -233,7 +233,8 @@ mod tests {
     use super::*;
 
     /// `IsRunSpeed` (0x00A69C70) case by case: the speed, the run speed (+0x34) and whether it is a run. It reads the
-    /// two and stores nothing, so the same speed is a run or not by the run speed alone (0x00A69C70-0x00A69C8C).
+    /// two and stores nothing, so the same speed is a run or not by the run speed alone, and asking again answers the
+    /// same (0x00A69C70-0x00A69C8C).
     #[test]
     fn is_run_speed_0x00a69c70() {
         #[rustfmt::skip]
@@ -244,6 +245,7 @@ mod tests {
             ("over it", 4.0, 3.5, true),
             ("within the epsilon under it", 1.0 - 2e-7, 1.0, true),
             ("over a slower run", 3.0, 2.5, true),
+            ("under a slower run", 2.0, 2.5, false),
             // 0x00A69C85-0x00A69C8A: at or under the run speed less the epsilon is not, so the slope's cut speed is
             // not.
             ("past the epsilon under it", 1.0 - 2e-6, 1.0, false),
@@ -259,6 +261,7 @@ mod tests {
         ];
         for (case, speed, run_speed, run) in cases {
             assert_eq!(is_run_speed(speed, run_speed), run, "{case}");
+            assert_eq!(is_run_speed(speed, run_speed), run, "{case}: asked again");
         }
     }
 

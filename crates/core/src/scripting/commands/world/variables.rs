@@ -446,25 +446,51 @@ mod tests {
 
     /// Create 0 into `FindOrCreateVariable(key, type, create)` (0x00703BF0: PUSH 0x0 at 0x00656E8D, 0x0065719F,
     /// 0x00657C6A; the type PUSH 0x5 at 0x00703EC1 for a location): where the templates declare the names, an
-    /// undeclared one is not made, and an int or a string of the name does not make it declared; a declared one takes
-    /// the value, the int and the string of the name keeping theirs.
+    /// undeclared one is not made, a declared name beside it keeping its value, and an int or a string of the name does
+    /// not make it declared; a declared one takes the value, the int, the string, the object and the locals of the
+    /// other types of the name keeping theirs (only the variable of the setter's own type is found or written: the
+    /// location's resource of the same name, the player table alone, an object kept under the same name left as it
+    /// was).
     #[test]
     fn set_local_makes_no_undeclared_name_and_writes_its_own_type_alone() {
-        for local in locals() {
+        let all = locals();
+        for local in &all {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             let x = &mut w.script_state_mut(c).unwrap().locals;
             x.ints.insert("V".to_owned(), 7);
             x.strings.insert("V".to_owned(), "text".to_owned());
-            set(&mut w, &local, c, "V", (local.value)(1));
+            x.objects.insert("V".to_owned(), area);
+            let others: Vec<&Local> = all.iter().filter(|o| o.set != local.set).collect();
+            for other in &others {
+                (other.put)(&mut w, c, "V", &(other.value)(5));
+            }
+            (local.put)(&mut w, c, "D", &(local.value)(3));
+            set(&mut w, local, c, "V", (local.value)(1));
             assert_eq!((local.held)(&w, c, "V"), None, "{}: none declared", local.set);
-            assert_eq!(get(&mut w, &local, c, "V"), local.unset, "{}", local.set);
+            assert_eq!(get(&mut w, local, c, "V"), local.unset, "{}", local.set);
+            assert_eq!(
+                (local.held)(&w, c, "D"),
+                Some((local.value)(3)),
+                "{}: the declared one kept",
+                local.set
+            );
             (local.declare)(&mut w, c, "V");
-            set(&mut w, &local, c, "V", (local.value)(1));
+            set(&mut w, local, c, "V", (local.value)(1));
             assert_eq!((local.held)(&w, c, "V"), Some((local.value)(1)), "{}", local.set);
             let x = &w.script_state(c).unwrap().locals;
             assert_eq!(x.ints.get("V"), Some(&7));
             assert_eq!(x.strings.get("V").map(String::as_str), Some("text"));
+            assert_eq!(x.objects.get("V"), Some(&area));
+            for other in &others {
+                assert_eq!(
+                    (other.held)(&w, c, "V"),
+                    Some((other.value)(5)),
+                    "{} kept by {}",
+                    other.set,
+                    local.set
+                );
+            }
         }
     }
 

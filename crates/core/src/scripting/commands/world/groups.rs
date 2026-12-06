@@ -267,7 +267,9 @@ mod tests {
         call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
         for id in [area, w.module(), w.party(), 0x7777_7777] {
             assert!(call(&mut w, c, SET_GROUP_ID, &[O(id), I(5)]).is_empty(), "{id}");
-            assert!(w.standing(id).is_none_or(|s| s.allegiance.group == -1), "{id}");
+            if id != 0x7777_7777 {
+                assert_eq!(w.standing(id).unwrap().allegiance.group, -1, "{id}");
+            }
             assert!(call(&mut w, c, RESET_REACTION, &[O(id)]).is_empty(), "{id}");
         }
         assert_eq!(w.standing(c).unwrap().allegiance.group, -1);

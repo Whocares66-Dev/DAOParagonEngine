@@ -352,9 +352,13 @@ fn a_push_asks_a_spot_both_personal_spaces_off_the_walkers_line() {
         let (spot, _) = tables.asked.get().expect("a safe spot asked for");
         assert!((spot - case.spot).length() < 1e-5, "{}: {spot:?}", case.name);
     }
-    // With every space 0.35: 0.7 off P = (0, 0.5) along (1, 0) + the way from the walker.
+    // With every space 0.35: 0.7 off P = (0, 0.5) along (1, 0) + the way from the walker. The hero active and
+    // controlled, the member at its place, as they come: no appearance set and no party byte refreshed.
     let mut w = World::default();
-    let (hero, one) = hero_and_member(&mut w, Vec3::new(0.1, 0.5, 0.0));
+    let hero = w.hero();
+    w.activity_mut(hero).unwrap().active = true;
+    let one = member(&mut w, Vec3::new(0.1, 0.5, 0.0));
+    crate::game::party::selection::restore_selected(&mut w, hero, hero);
     let tables = PushTables::even();
     assert_eq!(judged_ahead(&mut w, Some(&tables), hero, &[one]), Verdict::Clear);
     let spot = w

@@ -1048,7 +1048,7 @@ mod tests {
         }
 
         /// 0x0065D32F-0x0065D3AB: creator, target, row, duration type, duration, ability popped in that order; nothing
-        /// pushed.
+        /// pushed. 0x0065D441: the ability as given, a negative one too.
         #[test]
         fn effectvisualeffect_0x0065d300_pops_its_six_arguments_in_order_and_pushes_nothing() {
             let (mut w, area) = world();
@@ -1069,6 +1069,9 @@ mod tests {
                 (caster, vec![77], DURATION_PERMANENT, 2500, 9)
             );
             assert!(visuals(&w, caster).is_empty());
+            visual(&mut w, target, target, 1, DURATION_PERMANENT, 0.0, -5);
+            let abilities: Vec<i32> = visuals(&w, target).iter().map(|e| e.ability).collect();
+            assert_eq!(abilities, [9, -5]);
         }
 
         /// `MOVZX` at 0x0065D3ED, no Prepare: the duration type's low byte as it is, 7 kept and 0x105 stored as 5.
@@ -1602,18 +1605,20 @@ mod tests {
         /// `GetFloat` 0x00A5A250), its object (0x0065137B, `GetObject` 0x00A5A2B0) or its string (0x006513BC,
         /// `GetString` 0x00A5A2E0). Past an effect's array each getter's own default, not the null effect's: 0, 0.0
         /// (FLDZ at 0x00A5A279), OBJECT_INVALID (0x00A5A2D9) and the empty string; the index compared unsigned (JNC at
-        /// 0x00A5A26C, 0x00A5A2CC), so a negative one is past the end.
+        /// 0x00A5A26C, 0x00A5A2CC), so a negative one is past the end. The index equal to the array's length (2) is
+        /// already past it.
         #[test]
         fn get_effect_value_0x00651270_reads_the_value_at_the_index_else_the_getters_default() {
             let (mut w, _) = world();
+            let none = O(OBJECT_INVALID);
             let rows = [
-                (GET_EFFECT_INTEGER, [I(5), I(6), I(0), I(0)]),
-                (GET_EFFECT_FLOAT, [F(1.5), F(2.5), F(0.0), F(0.0)]),
-                (GET_EFFECT_OBJECT, [O(7), O(8), O(OBJECT_INVALID), O(OBJECT_INVALID)]),
-                (GET_EFFECT_STRING, [s("a"), s("b"), s(""), s("")]),
+                (GET_EFFECT_INTEGER, [I(5), I(6), I(0), I(0), I(0)]),
+                (GET_EFFECT_FLOAT, [F(1.5), F(2.5), F(0.0), F(0.0), F(0.0)]),
+                (GET_EFFECT_OBJECT, [O(7), O(8), none.clone(), none.clone(), none]),
+                (GET_EFFECT_STRING, [s("a"), s("b"), s(""), s(""), s("")]),
             ];
             for (command, answers) in rows {
-                for (index, answer) in [0, 1, 9, -1].into_iter().zip(answers) {
+                for (index, answer) in [0, 1, 2, 9, -1].into_iter().zip(answers) {
                     assert_eq!(get(&mut w, command, effect(), index), [answer], "{command} at {index}");
                 }
             }

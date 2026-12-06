@@ -504,13 +504,19 @@ mod tests {
             ("x and z", Some(Vec3::new(3.0, 0.0, 4.0)), 1.25),
             ("z alone", Some(Vec3::new(0.0, 0.0, 2.0)), 0.5),
             ("all three", Some(Vec3::new(2.0, 3.0, 6.0)), 1.75),
-            // Squared components: the sign of the travel does not matter.
+            // Squared components: the sign of the travel does not matter, and the guard is never negative.
             ("a travel backward", Some(Vec3::new(-3.0, -4.0, 0.0)), 1.25),
+            ("the same travel forward", Some(Vec3::new(3.0, 4.0, 0.0)), 1.25),
         ];
         for (case, end, guard) in cases {
             assert_eq!(stop_trigger_guard(end), guard, "{case}");
         }
         assert_eq!(STOP_TRAVEL_FLOOR * 0.4, 0.1);
+        assert_eq!(
+            stop_trigger_guard(Some(Vec3::new(-3.0, -4.0, 0.0))),
+            stop_trigger_guard(Some(Vec3::new(3.0, 4.0, 0.0))),
+            "either sign"
+        );
         assert!(stop_trigger_guard(Some(Vec3::new(-0.1, -0.2, -0.3))) > 0.0);
     }
 
@@ -551,6 +557,8 @@ mod tests {
             ("30 degrees, left", (30.0, true, true), (84, 1.0)),
             ("just under 45, walking", (44.99, false, false), (85, 1.0)),
             ("just under 45, left, walking", (44.99, true, false), (85, 1.0)),
+            ("44.9 degrees, left", (44.9, true, true), (84, 1.0)),
+            ("10 degrees, walking", (10.0, false, false), (85, 1.0)),
             // 0x00A6AECD..0x00A6AF04: from 45 to under 157.5 (float 0x00B59A70) the 90-degree starts, 0x5B + left + 2
             // for a walk, the yaw scale angle / 90 (0x00A6AEDE).
             ("45 degrees", (45.0, false, true), (91, 0.5)),
@@ -558,6 +566,10 @@ mod tests {
             ("45 degrees, walking", (45.0, false, false), (93, 0.5)),
             ("45 degrees, left, walking", (45.0, true, false), (94, 0.5)),
             ("90 degrees, left", (90.0, true, true), (92, 1.0)),
+            ("90 degrees, walking", (90.0, false, false), (93, 1.0)),
+            ("90 degrees, left, walking", (90.0, true, false), (94, 1.0)),
+            ("135 degrees", (135.0, false, true), (91, 1.5)),
+            ("157.4 degrees", (157.4, false, true), (91, 157.4 / 90.0)),
             ("157.4 degrees, walking", (157.4, false, false), (93, 157.4 / 90.0)),
             // 0x00A6AF06..0x00A6AF2E: at 157.5 and over the 180-degree starts, 0x57 + left + 2 for a walk, the yaw
             // scale angle / 180 (0x00A6AF08).
@@ -565,6 +577,7 @@ mod tests {
             ("180 degrees, left", (180.0, true, true), (88, 1.0)),
             ("180 degrees, walking", (180.0, false, false), (89, 1.0)),
             ("180 degrees, left, walking", (180.0, true, false), (90, 1.0)),
+            ("170 degrees, left, walking", (170.0, true, false), (90, 170.0 / 180.0)),
         ];
         for (case, (angle, left, running), (row, yaw)) in cases {
             let (got_row, got_yaw) = start_row(angle, left, running);
@@ -627,6 +640,10 @@ mod tests {
         assert_eq!(start_translation_scale(f32::NAN, 2.0), 1.0);
         assert_eq!(start_translation_scale(2.0, 2.0), 1.0);
         assert_eq!(start_translation_scale(3.0, 2.0), 1.0);
+        // A start clip's own travel: shortened, never lengthened.
+        assert_eq!(start_translation_scale(0.186, 0.372), 0.5);
+        assert_eq!(start_translation_scale(5.0, 0.372), 1.0);
+        assert_eq!(start_translation_scale(0.0, 0.372), 1.0);
     }
 
     /// `EnterStop` 0x00A6AD50 case by case: (distance left, the clip's travel) and the translation scale.
@@ -658,6 +675,10 @@ mod tests {
         for (case, (remaining, travel), scale) in cases {
             assert_eq!(stop_translation_scale(remaining, travel), scale, "{case}");
         }
+        // A stop clip's own travel: made the distance left, at least a quarter, no upper bound.
+        assert!((stop_translation_scale(0.0479, 0.0958) - 0.5).abs() < 1e-6);
+        assert_eq!(stop_translation_scale(0.01, 0.0958), 0.25);
+        assert!((stop_translation_scale(0.1916, 0.0958) - 2.0).abs() < 1e-5);
         assert_eq!(STOP_TRAVEL_FLOOR, 0.25);
         // A NaN ratio (the unordered compare jumps to keep it) is kept.
         assert!(stop_translation_scale(f32::INFINITY, f32::INFINITY).is_nan());
@@ -1037,6 +1058,13 @@ mod tests {
                 left: LeftFade::Animation
             }
         );
+    }
+
+    /// The blend handed to `SetCurrentAnimation` is the float at 0x00B03B08, 2.5, and the weight tested the float 0.999999.
+    #[test]
+    fn play_transition_0x00a6a300_constants() {
+        assert_eq!(LEFT_ANIMATION_RATE, 2.5);
+        assert_eq!(FULL_WEIGHT, 0.999_999);
     }
 
     /// With row 0 current no animation is left (`SetWeightById` 0x00A5C840 does nothing for row 0, 0x00A5C84F): the movement

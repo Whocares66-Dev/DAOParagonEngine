@@ -967,6 +967,28 @@ fn an_effect_at_a_location_is_listed_on_its_area() {
         (v.x + 1.0).abs() < 1e-5 && v.y.abs() < 1e-5 && v.z == 0.0,
         "vector 1 the orientation: {v:?}"
     );
+    // A location with an orientation of its own: SetVector(0) at 0x0065C986 and SetVector(1) at 0x0065C9AF write the
+    // position and that orientation as given, the two vectors alone.
+    let e = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
+    let l = crate::game::commands::script_commands::location_value(crate::game::commands::Location {
+        area,
+        position: Vec3::new(4.0, 5.0, 6.0),
+        facing: 90.0,
+        orientation: Some(Vec3::new(0.6, -0.8, 0.0)),
+    });
+    cmd(
+        &mut w,
+        None,
+        c,
+        ENGINE_APPLY_EFFECT_AT_LOCATION,
+        &[I(3), e, l, F(0.0), O(area), I(0)],
+    );
+    let on = effect_on(&w, area);
+    assert_eq!(
+        on.last().unwrap().script.vectors(),
+        [Vec3::new(4.0, 5.0, 6.0), Vec3::new(0.6, -0.8, 0.0)],
+        "the position and the orientation given"
+    );
 }
 
 /// When a script applies an effect, the effect commands shall immediately keep a duration type of 1 to 4 or 6 and
@@ -980,7 +1002,8 @@ fn an_applied_effects_duration_type_is_prepared() {
         stored: (i32, i32),
     }
     #[rustfmt::skip]
-    let cases: [Case; 8] = [
+    let cases: [Case; 10] = [
+        Case { case: "-1 is made permanent", given: -1, stored: (DURATION_PERMANENT, 0) },
         Case { case: "0 is made permanent", given: 0, stored: (DURATION_PERMANENT, 0) },
         Case { case: "instant is kept", given: DURATION_INSTANT, stored: (DURATION_INSTANT, 0) },
         Case { case: "temporary is kept with its seconds", given: DURATION_TEMPORARY, stored: (DURATION_TEMPORARY, 9000) },
@@ -989,6 +1012,7 @@ fn an_applied_effects_duration_type_is_prepared() {
         Case { case: "innate is made permanent", given: DURATION_INNATE, stored: (DURATION_PERMANENT, 0) },
         Case { case: "death is kept", given: DURATION_DEATH, stored: (DURATION_DEATH, 0) },
         Case { case: "7 is made permanent", given: 7, stored: (DURATION_PERMANENT, 0) },
+        Case { case: "100 is made permanent", given: 100, stored: (DURATION_PERMANENT, 0) },
     ];
     for Case { case, given, stored } in cases {
         let (mut w, c) = holder("");
@@ -1125,6 +1149,24 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
         (0.0, 10.0, 0.0),
         "both removed: back where they were"
     );
+    // The removal adds each change negated (`CMP [ESP+0x28],0x357` at 0x0066B4BE, FCHS at 0x0066B4CC..0x0066B4E0),
+    // every pair, with no apply before it: the modifiers go below 0, and the apply after takes them back to 0.
+    let d = world.add(ObjectType::Creature, "d", "d", world.module(), Vec3::ZERO);
+    let mut three = effect_of(&stack[0]);
+    for (property, amount) in [(6, 3.0), (9, 4.0)] {
+        three.script.push_int(property);
+        three.script.push_float(amount);
+    }
+    assert_eq!(
+        (three.script.ints(), three.script.floats()),
+        (&[5, 6, 9][..], &[2.0, 3.0, 4.0][..])
+    );
+    let three = Value::Engine(Engine::new(EFFECT_KIND, EngineData::Effect(three)));
+    let modifiers = |w: &World| [5, 6, 9].map(|p| w.property(d, p, MODIFIER));
+    run(&mut world, None, d, one(REMOVE_EFFECT_MODIFY_PROPERTY, three.clone()));
+    assert_eq!(modifiers(&world), [-2.0, -3.0, -4.0], "removed with no apply: negated");
+    run(&mut world, None, d, one(APPLY_EFFECT_MODIFY_PROPERTY, three));
+    assert_eq!(modifiers(&world), [0.0, 0.0, 0.0], "then applied: back to 0");
 }
 
 /// When an effect of type 1 is applied and removed, the effects holder shall list it valid and take it off, making no

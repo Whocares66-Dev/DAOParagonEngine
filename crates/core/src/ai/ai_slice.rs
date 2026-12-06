@@ -809,7 +809,8 @@ mod tests {
     }
 
     /// One frame of `World_Update`'s walk (0x0064B010): how many of a level's creatures (ids under 100) run, given lone
-    /// creatures (ids 100 on) on the levels above it with their own costs.
+    /// creatures (ids 100 on) on the levels above it with their own costs; where the whole level runs, each of its
+    /// creatures runs exactly once.
     #[test]
     fn world_update_0x0064b010_runs_a_level_within_its_budget_less_the_carry() {
         struct Case {
@@ -928,6 +929,24 @@ mod tests {
                 "{}: {ran:?}",
                 case.name
             );
+            if case.ran == case.listed as usize {
+                let mut level: Vec<u32> = ran.iter().copied().filter(|o| *o < 100).collect();
+                level.sort_unstable();
+                assert_eq!(level, (1..=case.listed).collect::<Vec<_>>(), "{}: each once", case.name);
+            }
+        }
+    }
+
+    /// A list within the budget (three at 50 us in level 1's 192) runs whole every frame, the cursor carried from one
+    /// frame to the next: each creature once a frame, four frames running.
+    #[test]
+    fn a_short_list_updates_every_frame() {
+        let mut s = AiSlice::default();
+        let l = lists(1, 3);
+        for _ in 0..4 {
+            let mut ran = pass(&mut s, &l, |_| 50, false);
+            ran.sort_unstable();
+            assert_eq!(ran, vec![1, 2, 3]);
         }
     }
 
@@ -1024,6 +1043,19 @@ mod tests {
         w.activity_mut(ids[1]).unwrap().active = false;
         // The cursor steps from 0 before it reads: ids[1] is taken first (and passed by), then ids[2] and ids[0].
         assert_eq!(frame(&mut w, &clock, 16.0, &|_| 0), [ids[2], ids[0]]);
+    }
+
+    /// `World_Update` (0x0064B010) through the world: a level's creatures that fit its budget (three of level 2,
+    /// costing nothing) are each updated every frame, none skipped, four frames running.
+    #[test]
+    fn the_first_creature_of_a_level_updates_every_frame_and_a_short_level_all() {
+        let mut w = World::default();
+        let clock = fake_clock(&mut w);
+        let few = creatures(&mut w, 2, 3);
+        for _ in 0..4 {
+            frame(&mut w, &clock, 16.0, &|_| 0);
+            assert!(few.iter().all(|i| !w.update_skipped(*i)));
+        }
     }
 
     #[test]
@@ -1149,6 +1181,19 @@ mod tests {
             w.destroy(gone);
             assert_eq!(w.slice().list(0), &[kept], "{kind:?}");
         }
+    }
+
+    /// `LevelList::AddUnique` (0x0064B2B0), reached through `SetAILevel` (0x0064B400): an object not in the level's list
+    /// (`VectorIndexOf` 0x0063C4B0 gives -1) is `push_back`ed, after those already there, in their order.
+    #[test]
+    fn level_list_add_unique_appends_an_object_not_listed() {
+        let mut w = World::default();
+        let ids = unlevelled(&mut w, 3);
+        set_ai_level(&mut w, ids[0], 1);
+        set_ai_level(&mut w, ids[1], 1);
+        assert_eq!(w.slice().list(1), &[ids[0], ids[1]]);
+        set_ai_level(&mut w, ids[2], 1);
+        assert_eq!(w.slice().list(1), &[ids[0], ids[1], ids[2]]);
     }
 
     /// `~CCCreature` (0x006BAFE0) clears the creature's AI level (`AIMaster::ClearAILevel` 0x0064B240, CALL

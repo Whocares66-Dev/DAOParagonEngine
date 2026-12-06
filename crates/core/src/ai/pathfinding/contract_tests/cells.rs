@@ -6,7 +6,11 @@
 //! 0x00A455C0).
 
 use super::*;
-use crate::ai::pathfinding::grid::{INFINITY_CELL_HEIGHT, NO_LIGHT_SUBSET};
+
+/// `s_infinityCellHeight` (0x00C4C0D0): the height difference with a cell off the grid or no heights.
+const INFINITE_RISE: f32 = f32::INFINITY;
+/// The light-subset list's entry for none (0x00A49049: 255 in the 8-bit and the 16-bit list alike).
+const NO_SUBSET: u16 = 0xFF;
 /// An x that is column 1 at the test padding and column 0 at [`WIDE_PADDING`].
 const EDGE_X: f32 = 0.6;
 /// Cells off a 3 by 4 grid: before its first row and column, at or past its row and column counts, and the cell a row
@@ -371,8 +375,8 @@ fn a_height_difference_is_absolute_in_sixteenths_and_infinite_off_the_grid() {
         Rise { name: "row by row: along a row", grid: heighted(2, 3, vec![0, 1, 2, 3, 4, 5]), from: (0, 0), to: (0, 2), metres: 0.125 },
         Rise { name: "row by row: across", grid: heighted(2, 3, vec![0, 1, 2, 3, 4, 5]), from: (0, 1), to: (1, 2), metres: 0.25 },
         Rise { name: "both on the grid", grid: heighted(2, 3, vec![16; 12]), from: (1, 2), to: (0, 0), metres: 0.0 },
-        Rise { name: "no heights, two cells", grid: heighted(2, 3, Vec::new()), from: (0, 0), to: (1, 2), metres: INFINITY_CELL_HEIGHT },
-        Rise { name: "no heights, a cell against itself", grid: heighted(2, 3, Vec::new()), from: (1, 1), to: (1, 1), metres: INFINITY_CELL_HEIGHT },
+        Rise { name: "no heights, two cells", grid: heighted(2, 3, Vec::new()), from: (0, 0), to: (1, 2), metres: INFINITE_RISE },
+        Rise { name: "no heights, a cell against itself", grid: heighted(2, 3, Vec::new()), from: (1, 1), to: (1, 1), metres: INFINITE_RISE },
     ];
     for row in rows {
         assert_eq!(row.grid.height_difference(row.from, row.to), row.metres, "{}", row.name);
@@ -381,12 +385,12 @@ fn a_height_difference_is_absolute_in_sixteenths_and_infinite_off_the_grid() {
     for off in [(2, 0), (0, 3), (-1, 0), (0, -1), (1, -1)] {
         assert_eq!(
             g.height_difference(off, (0, 0)),
-            INFINITY_CELL_HEIGHT,
+            INFINITE_RISE,
             "first {off:?} off the grid"
         );
         assert_eq!(
             g.height_difference((0, 0), off),
-            INFINITY_CELL_HEIGHT,
+            INFINITE_RISE,
             "second {off:?} off the grid"
         );
     }
@@ -418,7 +422,7 @@ fn a_points_sound_and_light_subset_are_its_cells_raw_entries() {
     ];
     let mut g = open_of(2);
     g.sounds = Arc::new(vec![0x35, -1, 0x02, 0]);
-    g.light_subsets = Arc::new(vec![NO_LIGHT_SUBSET, 300, 0xFFFF, 0]);
+    g.light_subsets = Arc::new(vec![NO_SUBSET, 300, 0xFFFF, 0]);
     for row in rows {
         assert_eq!(
             (g.sound_byte(row.at), g.light_subset(row.at)),

@@ -206,19 +206,24 @@ mod tests {
     }
 
     /// Each setter takes the store from the top and the int under it, writes the int as given and nothing else, and
-    /// pushes nothing: the cell under its two arguments is all that is left.
+    /// pushes nothing: the cell under its two arguments is all that is left, and with nothing under them the stack is
+    /// left empty.
     #[test]
     fn the_store_setters_write_the_int_as_given_and_nothing_else() {
         for (command, at) in SETTERS {
-            for v in [1000, 300, 0, -1, -20, 1_000_000] {
-                let mut s = priced_store();
-                let store = s.store;
-                let (result, stack) = run(&mut s.b, command, 2, &[I(77), I(v), O(store)]);
-                assert!(result.is_ok());
-                assert_eq!(stack, [I(77)]);
-                let mut want = PRICED;
-                want[at] = v;
-                assert_eq!(values(&s), want, "command {command}");
+            for v in [1000, 300, 0, -1, -20, -50, 1_000_000] {
+                for beneath in [vec![I(77)], vec![]] {
+                    let mut s = priced_store();
+                    let store = s.store;
+                    let mut cells = beneath.clone();
+                    cells.extend([I(v), O(store)]);
+                    let (result, stack) = run(&mut s.b, command, 2, &cells);
+                    assert!(result.is_ok());
+                    assert_eq!(stack, beneath);
+                    let mut want = PRICED;
+                    want[at] = v;
+                    assert_eq!(values(&s), want, "command {command}");
+                }
             }
         }
     }

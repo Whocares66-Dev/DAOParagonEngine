@@ -298,7 +298,9 @@ mod tests {
             ("backward in combat standing", (0.0, 1.5, 4.0, true, true), 0.0),
             // 0x00A69B5F..0x00A69B6E: combat (+0x6C) answers 1 whatever the speed.
             ("combat standing", (0.0, 1.5, 4.0, true, false), 1.0),
+            ("combat under the walk speed", (1.0, 1.5, 4.0, true, false), 1.0),
             ("combat at the walk speed", (1.5, 1.5, 4.0, true, false), 1.0),
+            ("combat between the walk and the run speed", (3.0, 1.5, 4.0, true, false), 1.0),
             ("combat past the run speed", (8.0, 1.5, 4.0, true, false), 1.0),
             // 0x00A69B71..0x00A69B8B: past the walk speed, the speed over the run speed, not clamped.
             ("past the walk speed", (2.0, 1.5, 4.0, false, false), 0.5),

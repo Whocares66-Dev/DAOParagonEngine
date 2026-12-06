@@ -85,8 +85,8 @@ mod tests {
         run(w, hero, ops)
     }
 
-    /// Runs `SetStoryPlot` (750) over `cell` with the one plot of [`STORY_GUID`] and [`STORY_RESREF`] entered.
-    fn set_story_plot(w: &mut World, cell: Value) -> Ran {
+    /// Fixture: the one plot of [`STORY_GUID`] and [`STORY_RESREF`] entered.
+    fn enter_story(w: &mut World) {
         crate::test_support::enter_plots(
             w,
             [crate::world::plots::plot::PlotData {
@@ -95,6 +95,11 @@ mod tests {
                 ..Default::default()
             }],
         );
+    }
+
+    /// Runs `SetStoryPlot` (750) over `cell` with the one plot of [`STORY_GUID`] and [`STORY_RESREF`] entered.
+    fn set_story_plot(w: &mut World, cell: Value) -> Ran {
+        enter_story(w);
         journal_command(w, SET_STORY_PLOT, cell, &[])
     }
 
@@ -141,6 +146,9 @@ mod tests {
             (REMOVE_QUEST, "quest"),
         ] {
             let (mut w, _) = crate::test_support::world();
+            if command == SET_STORY_PLOT {
+                enter_story(&mut w);
+            }
             let ran = journal_command(&mut w, command, st(name), &[I(8)]);
             assert!(ran.ok(), "{command}");
             assert_eq!(ran.stack, [I(8)], "{command}");
@@ -156,6 +164,9 @@ mod tests {
             let (mut w, _) = crate::test_support::world();
             w.plots_mut().journal.story_plot = "old".into();
             listed(&mut w, "quest", "");
+            if command == SET_STORY_PLOT {
+                enter_story(&mut w);
+            }
             assert!(!journal_command(&mut w, command, I(3), &[]).ok(), "{command}");
             assert_eq!(w.plots().journal.story_plot, "old");
             assert_eq!(active(&w), ["quest"]);
@@ -175,6 +186,7 @@ mod tests {
             let module = w.module();
             w.destroy(module);
             let name = if command == SET_STORY_PLOT {
+                enter_story(&mut w);
                 STORY_RESREF
             } else {
                 "quest"

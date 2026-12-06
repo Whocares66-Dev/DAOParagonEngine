@@ -179,6 +179,12 @@ mod tests {
         let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let far = w.add(ObjectType::Placeable, "p", "p", other, Vec3::new(4.0, 6.0, 3.0));
         assert_eq!(distance_between(&mut w, a, far), 5.0, "in another area");
+        let (mut w, _, a, b) = pair(Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0));
+        assert_eq!(
+            distance_between(&mut w, a, b),
+            0.0,
+            "two objects at one place: 0, not -1"
+        );
     }
 
     /// The handler starts with -1 (0x00655A59) and keeps it where either id, first or second, is no object: one

@@ -279,13 +279,17 @@ mod tests {
     }
 
     /// `GetClassRank` (0x0065F510) reads the list `SetClassRank` (0x0065F490) writes: the rank set, a changed rank, and
-    /// 0 once a rank of 0 has taken the class out.
+    /// 0 once a rank of 0 has taken the class out. `SetClassRank` on a creature returns 0 at 0x0065F4FD with nothing
+    /// pushed, as on anything else.
     #[test]
     fn getclassrank_0x0065f510_reads_what_setclassrank_wrote() {
         let mut w = World::default();
         let c = creature_with_ranks(&mut w, &[]);
         for (rank, read) in [(5, 5), (6, 6), (0, 0)] {
-            call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(rank)]);
+            assert!(
+                call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(rank)]).is_empty(),
+                "{rank}"
+            );
             assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(2)]), [I(read)]);
         }
     }

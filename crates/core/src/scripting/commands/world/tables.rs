@@ -163,16 +163,18 @@ mod tests {
         assert_eq!(numbered, (true, vec![I(BENEATH), I(3)]));
     }
 
-    /// 0x00654A0B, 0x00654A89: the answer starts at 0, so no table (by number or name, or no tables at all) pushes 0.
+    /// 0x00654A0B, 0x00654A89: the answer starts at 0, so no table (by number or name, or no tables at all, the
+    /// table alone given) pushes 0.
     #[test]
     fn get_m2da_rows_0x006549d0_pushes_zero_for_no_table() {
         let host = Rows::default();
-        for (host, cells) in [
-            (Some(&host), [I(6), text("")]),
-            (Some(&host), [I(-1), text("other")]),
-            (None, [I(5), text("")]),
-        ] {
-            let got = over_host(host.map(|h| h as &dyn Data), GET_M2DA_ROWS, &cells);
+        let cases: [(Option<&Rows>, &[Value]); 3] = [
+            (Some(&host), &[I(6), text("")]),
+            (Some(&host), &[I(-1), text("other")]),
+            (None, &[I(5)]),
+        ];
+        for (host, cells) in cases {
+            let got = over_host(host.map(|h| h as &dyn Data), GET_M2DA_ROWS, cells);
             assert_eq!(got, (true, vec![I(BENEATH), I(0)]), "{cells:?}");
         }
     }

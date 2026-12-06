@@ -9,6 +9,9 @@ use super::*;
 use crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE;
 use crate::ai::pathfinding::pathfinder::Coarse;
 
+/// An entrance with no parent: the byte 0xFF (DAOLib's -1), read unsigned (0x00A49F54).
+const NO_PARENT: u8 = 0xFF;
+
 /// The cells of a coarse route, or `None` for no route.
 fn route_cells(g: &WalkGrid, start: (i32, i32), goal: (i32, i32)) -> Option<Vec<(i32, i32)>> {
     match g.coarse_route(start, goal) {
@@ -251,7 +254,7 @@ fn a_super_entrances_child_is_the_first_match_top_left_bottom_left_top_right_bot
         Child { name: "entrance 4: none", level: (4, 2, 2), parents: &[&[2], &[0, 1], &[], &[], &[3, 0, 0], &[1]], node: (0, 4), goal_block: 0, child: None },
         Child { name: "a block's first matching entrance", level: (4, 2, 2), parents: &[&[5, 7, 6, 7, 7]], node: (0, 7), goal_block: 0, child: Some((0, 1)) },
         Child { name: "another's first", level: (4, 2, 2), parents: &[&[5, 7, 6, 7, 7]], node: (0, 6), goal_block: 0, child: Some((0, 2)) },
-        Child { name: "no parent is super entrance 255's", level: (4, 2, 2), parents: &[&[-1, 0]], node: (0, NO_PARENT_ENTRANCE), goal_block: 0, child: Some((0, 0)) },
+        Child { name: "no parent is super entrance 255's", level: (4, 2, 2), parents: &[&[-1, 0]], node: (0, NO_PARENT), goal_block: 0, child: Some((0, 0)) },
         Child { name: "parent 0", level: (4, 2, 2), parents: &[&[-1, 0]], node: (0, 0), goal_block: 0, child: Some((0, 1)) },
         Child { name: "other parents and a match under another super block", level: (4, 2, 2), parents: &[&[1], &[], &[0], &[], &[2, 3], &[]], node: (0, 0), goal_block: 0, child: None },
         Child { name: "super block 1's match", level: (4, 2, 2), parents: &[&[1], &[], &[0], &[], &[2, 3], &[]], node: (1, 0), goal_block: 0, child: Some((2, 0)) },
@@ -443,7 +446,7 @@ fn an_entrances_parent_is_its_own_byte_unsigned() {
         Parent { name: "block 0's", parents: [&[], &[3], &[7], &[], &[], &[], &[], &[]], entrance: (0, 0), parent: Some(0) },
         Parent { name: "block 1's", parents: [&[], &[3], &[7], &[], &[], &[], &[], &[]], entrance: (1, 0), parent: Some(3) },
         Parent { name: "block 2's", parents: [&[], &[3], &[7], &[], &[], &[], &[], &[]], entrance: (2, 0), parent: Some(7) },
-        Parent { name: "no parent is 0xFF", parents: [&[], &[-1], &[200], &[], &[], &[], &[], &[]], entrance: (1, 0), parent: Some(NO_PARENT_ENTRANCE) },
+        Parent { name: "no parent is 0xFF", parents: [&[], &[-1], &[200], &[], &[], &[], &[], &[]], entrance: (1, 0), parent: Some(NO_PARENT) },
         Parent { name: "200 stays 200", parents: [&[], &[-1], &[200], &[], &[], &[], &[], &[]], entrance: (2, 0), parent: Some(200) },
         Parent { name: "block -1", parents: [&[], &[3], &[], &[], &[], &[], &[], &[]], entrance: (u32::MAX, 0), parent: None },
         Parent { name: "entrance 0 of two", parents: [&[], &[], &[], &[], &[9], &[0, 4], &[], &[]], entrance: (5, 0), parent: Some(0) },
