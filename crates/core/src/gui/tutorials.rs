@@ -57,30 +57,26 @@ impl Functions<'_> {
     }
 
     /// `CClientExoApp::SetPaused(paused, byPlayer = 1)` (0x005D6740), the one call that passes byPlayer
-    /// (`UserTogglePauseMessage`, 0x006403C7): as [`crate::world::World::set_paused`], except that in a training mode whose step
-    /// waits for `EVENT_TYPE_TRAINING_UNPAUSE` (1069, 0x42D; the test at 0x005D6780 asks only the type and the argument)
-    /// the unpause is let through after `SendEvent(1069, 0)` (0x005D67CF), whatever that sent: its script has run before
-    /// the game goes on.
+    /// (`UserTogglePauseMessage`, 0x006403C7). The exe's one function differs by the flag in one test alone
+    /// (`ev != 0x42d || byPlayer == paused` at 0x005D6780): in a training mode whose step waits for
+    /// `EVENT_TYPE_TRAINING_UNPAUSE` (1069, 0x42D), the player's unpause is let through after `SendEvent(1069, 0)`
+    /// (0x005D67CF), whatever that sent, its script run before the game goes on. That exception is made here, where a
+    /// script can run; every other case is [`crate::world::World::set_paused`]'s, byPlayer 0, which holds the rest of the
+    /// function once (the change-only drop, the training mode's refusal, the pause set).
     pub fn user_set_paused(&mut self, paused: bool) -> bool {
-        if self.game.world.paused() == paused {
-            return true;
-        }
-        if !paused && self.game.world.interface().training_mode != 0 {
-            let waits = self
-                .game
-                .world
+        let world = &*self.game.world;
+        let waits_for_unpause = world.interface().training_mode != 0
+            && world
                 .interface()
                 .tutorials
                 .waiting
                 .is_some_and(|w| w.kind == crate::world::TRAINING_UNPAUSE);
-            if !waits {
-                refresh_popup(self.game.world); // RefreshPopup, called at 0x005D68F1
-                return false;
-            }
+        if !paused && world.paused() && waits_for_unpause {
             self.send_training_event(crate::world::TRAINING_UNPAUSE, None);
+            self.game.world.apply_paused(paused);
+            return true;
         }
-        self.game.world.apply_paused(paused);
-        true
+        self.game.world.set_paused(paused)
     }
 }
 
