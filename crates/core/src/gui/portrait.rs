@@ -1220,7 +1220,11 @@ mod tests {
     }
 
     /// Setup (0x007F3E20) names the target the prefix `portrait_` (0x00C11C48, pushed at 0x007F3F30), the creature's tag
-    /// (+0xB8) and the count in decimal (0x007F3F4F).
+    /// (+0xB8) and the count in decimal (0x007F3F4F). Its concatenation (FUN_004c35f0 at 0x007F3F36) changes no case: the
+    /// tag is in the name as it stands. It takes the global count as it was for the name and raises it by one
+    /// (0x007F3F0F-0x007F3F1F): the first renderer takes 0, each later one the next number, whatever the tag, the same
+    /// creature's too. It hands the target's name over as the creature's Portrait token (slot +0x54 with +0xD4C at
+    /// 0x007F3FD5): the token is the name itself, so the movie's `img://<token>` asks for the target.
     #[test]
     fn setup_names_the_target_by_the_prefix_the_tag_and_the_count() {
         assert_eq!(PORTRAIT_NAME_PREFIX, "portrait_");
@@ -1237,31 +1241,16 @@ mod tests {
             "portrait_0",
             "an empty tag adds nothing"
         );
-    }
-
-    /// Setup's concatenation (FUN_004c35f0 at 0x007F3F36) changes no case: the tag is in the name as it stands.
-    #[test]
-    fn setup_puts_the_tag_in_the_name_as_it_stands() {
         let mut counter = 3;
         assert_eq!(setup(&mut counter, "Gen00FL_Dog", 1, 1).name, "portrait_Gen00FL_Dog3");
-    }
 
-    /// Setup takes the global count as it was for the name and raises it by one (0x007F3F0F-0x007F3F1F): the first
-    /// renderer takes 0, each later one the next number, whatever the tag, the same creature's too.
-    #[test]
-    fn setup_takes_the_count_and_raises_it_by_one() {
         let mut counter = 0;
         assert_eq!(setup(&mut counter, "a", 1, 1).name, "portrait_a0");
         assert_eq!(counter, 1);
         assert_eq!(setup(&mut counter, "b", 1, 1).name, "portrait_b1");
         assert_eq!(setup(&mut counter, "a", 1, 1).name, "portrait_a2");
         assert_eq!(counter, 3);
-    }
 
-    /// Setup hands the target's name over as the creature's Portrait token (slot +0x54 with +0xD4C at 0x007F3FD5): the
-    /// token is the name itself, so the movie's `img://<token>` asks for the target.
-    #[test]
-    fn setup_gives_one_name_for_the_target_and_the_token() {
         let mut counter = 7;
         let made = setup(&mut counter, TAG_PAPERDOLL, 1, 1);
         assert_eq!(made.name, format!("{PORTRAIT_NAME_PREFIX}{TAG_PAPERDOLL}7"));
@@ -1281,20 +1270,12 @@ mod tests {
     }
 
     /// Setup's viewport and target are 0x92 a side (0x007F3E91, 0x007F3E96, 0x007F3F8A, 0x007F3F8F): 146 pixels square.
+    /// Setup clears the target to four zeros (0x007F4165-0x007F4189): black, with no alpha. Setup loads the rig from
+    /// `el_lr_new_day2` (0x007F404A) and the probe from `el_lp_outside_day` (0x007F40AF).
     #[test]
-    fn the_portrait_is_146_pixels_square() {
+    fn the_portrait_is_146_pixels_square_cleared_to_transparent_black_and_lit_by_the_day_rig() {
         assert_eq!(PORTRAIT_SIZE, 146);
-    }
-
-    /// Setup clears the target to four zeros (0x007F4165-0x007F4189): black, with no alpha.
-    #[test]
-    fn the_portrait_is_cleared_to_transparent_black() {
         assert_eq!(PORTRAIT_CLEAR_COLOR, [0.0, 0.0, 0.0, 0.0]);
-    }
-
-    /// Setup loads the rig from `el_lr_new_day2` (0x007F404A) and the probe from `el_lp_outside_day` (0x007F40AF).
-    #[test]
-    fn the_portrait_scene_is_lit_by_the_day_rig_and_the_outside_probe() {
         assert_eq!(PORTRAIT_LIGHT_RIG, "el_lr_new_day2");
         assert_eq!(PORTRAIT_LIGHT_PROBE, "el_lp_outside_day");
     }
