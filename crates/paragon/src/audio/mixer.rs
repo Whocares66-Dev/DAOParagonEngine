@@ -376,7 +376,7 @@ struct Entry {
     state: State,
     /// A fade asked for while it loaded.
     stop_after: Option<f32>,
-    /// The name of the event instance the voice plays (`SoundEventInstance::GetProjectName` 0x005B6860), set as the event
+    /// The name of the event instance the voice plays (`SoundEventInstance::GetEventPath` 0x005B6860), set as the event
     /// starts ([`Mixer::on_start`]); none for a voice of no event.
     event: Option<String>,
     /// The event instance the voice is of, by the instance's first voice ([`Mixer::on_start`]); its own id for a voice of
@@ -507,11 +507,16 @@ impl Mixer {
     /// creature, a sound object, a script, a cut, a line): its ducks (`SoundDuck::OnStart` for each `#duck:` order the instance
     /// holds, the walk 0x005B917A..0x005B91BF), which ducking.rs runs while the event's first voice sounds and lets hold and
     /// release once it ends (`OnStop` 0x005B9250 → `SoundDuck::OnStop`); then its pauses ([`Mixer::start_pauses`]). Each voice
-    /// takes the instance's name, which [`Mixer::stop_sound`] compares ([`EventRef::project_name`]).
+    /// takes the instance's name, which [`Mixer::stop_sound`] compares ([`EventRef::event_path`]). A voice line played through a
+    /// template first stops every other instance of the asked path (`StopByPath` 0x005BA100 in `Resolve`'s fallback,
+    /// 0x005BA530), here where the instance starts, as each caller resolves and starts in one call.
     pub fn on_start(&mut self, voices: &[VoiceId], event: &EventRef) {
+        if event.line.is_some() {
+            self.stop_sound(&event.asked);
+        }
         for v in voices {
             if let Some(e) = self.voices.get_mut(v) {
-                e.event = Some(event.project_name());
+                e.event = Some(event.event_path());
                 e.instance = voices[0];
             }
         }
@@ -791,15 +796,11 @@ impl Mixer {
     }
 
     /// Whether the event is refused at its start ([`voice::refuses_ambient_vo`], the resolver, 0x005BA66C): a voice event
-    /// of the ambient VO categories while `others` (barks outside the mixer) and the voices counted last frame have
+    /// of its own path ([`EventRef::own_category`]) of the ambient VO categories while the instances counted last frame have
     /// reached row 1's limit.
-    pub fn refuses_ambient_vo(&self, path: &str, category: &str, others: usize) -> bool {
-        voice::refuses_ambient_vo(path, category, self.ambient_vo_full(others))
-    }
-
-    /// Whether the ambient VO playing (the voices counted last frame and `others`) has reached row 1's limit.
-    pub fn ambient_vo_full(&self, others: usize) -> bool {
-        voice::ambient_vo_full(self.settings.ambient_vo_limit, self.ambient_vo, others)
+    pub fn refuses_ambient_vo(&self, event: &EventRef) -> bool {
+        let full = voice::ambient_vo_full(self.settings.ambient_vo_limit, self.ambient_vo);
+        voice::refuses_ambient_vo(&event.asked, event.own_category(), full)
     }
 
     /// Every sounding spatial voice with its occlusion and the gain it has before distance and occlusion: its volume, its
@@ -1740,6 +1741,7 @@ mod tests {
             }),
             index: 0,
             asked: path.into(),
+            line: None,
         }
     }
 
@@ -1855,8 +1857,8 @@ mod tests {
         assert_eq!(m.voices[&c].stop_after, None, "another case stops nothing (0x005BA1B0)");
     }
 
-    // 0x005BA19B: the name compared is the instance's GetProjectName (0x005B6860), the path as it was asked with the
-    // project's own event name last, not the bank's path: the asked string stops it, the bank's spelling does not.
+    // 0x005BA19B: the name compared is the instance's GetEventPath (0x005B6860), the path as it was asked, not the bank's
+    // path: the asked string stops it, the bank's spelling does not.
     #[test]
     fn stop_sound_compares_the_name_the_event_was_asked_by() {
         let mut m = test_mixer();
@@ -1871,6 +1873,36 @@ mod tests {
         );
         m.stop_sound("GLO_GUI/Gui/click");
         assert!(m.voices[&v].stop_after.is_some());
+    }
+
+    // Resolve 0x005BA530's fallback: a line played through a template first stops every instance named as the asked path
+    // (StopByPath 0x005BA100), and its own voices go by GetEventPath 0x005B6860, the template's folder as loaded and the
+    // line's name; another line's instance plays on.
+    #[test]
+    fn a_template_line_stops_the_asked_paths_instances_and_goes_by_its_own_name() {
+        let mut m = test_mixer();
+        let mut line = event_named("bank/VO/VOconversation", &[]);
+        line.asked = "bank/vo/1_m".into();
+        line.line = Some(paragon_core::audio::sound_manager::TemplateLine {
+            template: "bank/vo/VOconversation".into(),
+            index: 0,
+            line: "1_m".into(),
+        });
+        let earlier = test_voice(&mut m, "voconversation");
+        m.on_start(&[earlier], &line);
+        assert_eq!(m.voices[&earlier].event.as_deref(), Some("bank/vo/1_m"));
+        let other = test_voice(&mut m, "voconversation");
+        m.on_start(&[other], &event_named("bank/vo/2_m", &[]));
+        let now = test_voice(&mut m, "voconversation");
+        m.on_start(&[now], &line);
+        assert!(m.voices[&earlier].stop_after.is_some(), "the line's earlier instance");
+        assert!(m.voices[&now].stop_after.is_none(), "not the one starting");
+        assert!(m.voices[&other].stop_after.is_none(), "another line's");
+        // The line asked by its own path, `VO` and all, is not the template instance's name: nothing stops.
+        line.asked = "bank/VO/1_m".into();
+        let again = test_voice(&mut m, "voconversation");
+        m.on_start(&[again], &line);
+        assert!(m.voices[&now].stop_after.is_none());
     }
 
     // SoundEventInstance::OnStart 0x005B9170: every instance's start walks its ducks (0x005B917A..0x005B91BF, SoundDuck::OnStart)

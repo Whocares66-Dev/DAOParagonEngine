@@ -254,7 +254,7 @@ pub fn start_event(
         return Vec::new();
     }
     // Ambient VO beyond sound_settings row 1's limit is not started (the resolver, 0x005BA66C).
-    if mixer.refuses_ambient_vo(path, &event.event().category, 0) {
+    if mixer.refuses_ambient_vo(&event) {
         debug!(
             "sound: {what} {path} refused, {} ambient voices playing",
             mixer.ambient_vo
@@ -303,9 +303,10 @@ pub fn start_event(
         let mut spec = VoiceSpec::new(format!("{what} {path} [{file}]"), wave.clone(), part.gain);
         spec.pitch = part.pitch;
         spec.category = event.event().category.to_ascii_lowercase();
-        // The event's path, which its reverb send is judged by (`ApplyReverbInstance` 0x005C1B40: `audio_cat` and the parent
-        // group); its preset is the one its emitter gives it later (`update_sound_emitters`), none at its start.
-        spec.reverb_path = path.to_owned();
+        // The event's path as its content loaded it, which its reverb send is judged by (`ApplyReverbInstance` 0x005C1B40:
+        // `audio_cat` and the parent group); its preset is the one its emitter gives it later (`update_sound_emitters`), none
+        // at its start.
+        spec.reverb_path = event.loaded().to_owned();
         // The fade-out property is in ms (`LoadEvent` 0x005C3390 raises it to at least 34).
         spec.fade_out = sound_event::fade_out_seconds(event.event().fade_out_ms);
         spec.looping = keep && part.repeat == paragon_core::audio::event::Repeat::Loop;
@@ -325,15 +326,24 @@ pub fn start_event(
     started
 }
 
-/// A line's voice as `PlayVO` plays it (0x00A5DA60): the voice event `path` (`<bank>/VO/<strref>_m`) through the mixer, at
-/// `at` when the event is 3-D (VOconversation and VOambient: mode 0x04080010; VOnarration, 0x00180008, is 2-D), with the
-/// event's own volume, category, fade-out and rolloff. The start passes no cutscene scale (0x00A5DCFB: 0), and nothing refuses
-/// a voice for its distance: the line is timed by its clip. None where there is no such event, or the mixer is off.
+/// A line's voice as `PlayVO` plays it (0x00A5DA60): the voice event `path` (`<bank>/VO/<strref>_m`) as `Resolve` (0x005BA530)
+/// finds it, the line's own event or, for most lines, the template of its project that lists it (`SoundBank::event`), through
+/// the mixer, at `at` when the event is 3-D (VOconversation, VOambient and VOambient_ss: mode 0x04080010; VOnarration,
+/// 0x00180008, is 2-D), with the event's own volume, category, fade-out and rolloff. The start passes no cutscene scale
+/// (0x00A5DCFB: 0), and nothing refuses a voice for its distance: the line is timed by its clip. None where there is no
+/// such event, the line is an ambient voice of its own event beyond the limit (0x005BA66C), or the mixer is off.
 pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3, reverb: &str) -> Option<Vec<VoiceId>> {
     if mixer.off {
         return None;
     }
     let event = mixer.bank.event(path)?;
+    if mixer.refuses_ambient_vo(&event) {
+        debug!(
+            "sound: voice {path} refused, {} ambient voices playing",
+            mixer.ambient_vo
+        );
+        return None;
+    }
     let mode = event.event().mode;
     let custom_rolloff = mode & MODE_CUSTOM_ROLLOFF != 0;
     let spatial = mode & MODE_3D != 0;
@@ -345,7 +355,7 @@ pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3,
         let mut spec = VoiceSpec::new(format!("voice {path} [{file}]"), wave.clone(), part.gain);
         spec.pitch = part.pitch;
         spec.category = event.event().category.to_ascii_lowercase();
-        spec.reverb_path = path.to_owned();
+        spec.reverb_path = event.loaded().to_owned();
         spec.reverb_preset = reverb.to_owned();
         // The fade-out property is in ms (`LoadEvent` 0x005C3390 raises it to at least 34).
         spec.fade_out = sound_event::fade_out_seconds(event.event().fade_out_ms);

@@ -27,6 +27,11 @@ const LEAST_RANGE: f32 = 1e-6;
 /// The least distance along x two of an envelope's points are taken to be apart when a value between them is asked.
 const LEAST_SPAN: f32 = 1e-9;
 
+/// The play mode of a sound definition whose entry the game chooses ("programmer selected"): the VO projects' templates'
+/// definitions, their property set 0 (DAOLib dev/AUDIO.md, "VO as the engine plays it"; the value read from the files, its
+/// meaning from the select-index callback 0x005BF000 the template's content registers).
+pub const PROGRAMMER_SELECTED: u32 = 5;
+
 /// How often a random entry is drawn again where the play mode forbids the last one, before the first is taken.
 const PICK_TRIES: usize = 8;
 
@@ -74,16 +79,26 @@ impl Repeat {
 
 /// The entry of a sound definition to play, its index among `weights` (each entry's weight, 0 counted as 1): by the play
 /// mode (0 sequential, 1 random, 2 random no repeat, 3 sequential no repeat) the next after `last`, or one drawn by weight
-/// (`rand` in [0, 1)), not `last` where the mode says so and there is a choice. None for no entries.
+/// (`rand` in [0, 1)), not `last` where the mode says so and there is a choice. A [`PROGRAMMER_SELECTED`] definition plays
+/// the entry the event's content chose, `selected` (a template's line, `SetSoundDefIndex` 0x005BEFA0, handed to FMOD by
+/// the callback 0x005BF000 for every such definition of the event), none where it has no such entry (no list of the
+/// game's is longer than its definition: DAOLib's census over the 1,378 VO projects); with no line chosen it is drawn as
+/// mode 1. None for no entries.
 pub fn pick_entry(
     play_mode: u32,
     weights: &[u32],
     last: Option<usize>,
+    selected: Option<usize>,
     mut rand: impl FnMut() -> f32,
 ) -> Option<usize> {
     let n = weights.len();
     if n == 0 {
         return None;
+    }
+    if play_mode == PROGRAMMER_SELECTED
+        && let Some(i) = selected
+    {
+        return (i < n).then_some(i);
     }
     let avoid = matches!(play_mode, 2 | 3) && n > 1;
     if matches!(play_mode, 0 | 3) {
@@ -270,27 +285,57 @@ mod tests {
     #[test]
     fn a_sequential_definition_takes_the_next_entry_and_wraps() {
         let never = || -> f32 { panic!("a sequential mode draws nothing") };
-        assert_eq!(pick_entry(0, &[1, 1, 1], None, never), Some(0));
-        assert_eq!(pick_entry(0, &[1, 1, 1], Some(2), never), Some(0));
-        assert_eq!(pick_entry(3, &[1, 1, 1], Some(0), never), Some(1));
-        assert_eq!(pick_entry(0, &[], None, never), None);
+        assert_eq!(pick_entry(0, &[1, 1, 1], None, None, never), Some(0));
+        assert_eq!(pick_entry(0, &[1, 1, 1], Some(2), None, never), Some(0));
+        assert_eq!(pick_entry(3, &[1, 1, 1], Some(0), None, never), Some(1));
+        assert_eq!(pick_entry(0, &[], None, None, never), None);
     }
 
     #[test]
     fn a_random_definition_draws_by_weight_and_not_the_last_where_it_may_not_repeat() {
         // Weights 1 and 3 (a 0 counts as 1): a draw under a quarter is the first.
-        assert_eq!(pick_entry(1, &[0, 3], None, || 0.2), Some(0));
-        assert_eq!(pick_entry(1, &[0, 3], None, || 0.3), Some(1));
-        assert_eq!(pick_entry(1, &[1, 3], Some(1), || 0.9), Some(1), "random may repeat");
+        assert_eq!(pick_entry(1, &[0, 3], None, None, || 0.2), Some(0));
+        assert_eq!(pick_entry(1, &[0, 3], None, None, || 0.3), Some(1));
+        assert_eq!(
+            pick_entry(1, &[1, 3], Some(1), None, || 0.9),
+            Some(1),
+            "random may repeat"
+        );
         // No repeat: the draws that give the last are thrown away.
         let mut draws = [0.9, 0.9, 0.1].into_iter();
-        assert_eq!(pick_entry(2, &[1, 3], Some(1), || draws.next().unwrap()), Some(0));
+        assert_eq!(pick_entry(2, &[1, 3], Some(1), None, || draws.next().unwrap()), Some(0));
         assert_eq!(
-            pick_entry(2, &[1, 3], Some(1), || 0.9),
+            pick_entry(2, &[1, 3], Some(1), None, || 0.9),
             Some(0),
             "after eight tries, the first"
         );
-        assert_eq!(pick_entry(2, &[5], Some(0), || 0.5), Some(0), "one entry is no choice");
+        assert_eq!(
+            pick_entry(2, &[5], Some(0), None, || 0.5),
+            Some(0),
+            "one entry is no choice"
+        );
+    }
+
+    // SetSoundDefIndex 0x005BEFA0 and the select-index callback 0x005BF000: a programmer-selected definition plays the entry
+    // of the line's place in its template's list, whatever was played last, and draws nothing; an entry it lacks, none.
+    #[test]
+    fn a_programmer_selected_definition_plays_the_lines_own_entry() {
+        let never = || -> f32 { panic!("a chosen entry draws nothing") };
+        assert_eq!(
+            pick_entry(PROGRAMMER_SELECTED, &[100; 4], Some(2), Some(2), never),
+            Some(2)
+        );
+        assert_eq!(
+            pick_entry(PROGRAMMER_SELECTED, &[100; 4], None, Some(0), never),
+            Some(0)
+        );
+        assert_eq!(pick_entry(PROGRAMMER_SELECTED, &[100; 4], None, Some(4), never), None);
+        assert_eq!(pick_entry(PROGRAMMER_SELECTED, &[1, 3], None, None, || 0.3), Some(1));
+        assert_eq!(
+            pick_entry(3, &[1, 1, 1], Some(0), Some(0), never),
+            Some(1),
+            "only that mode reads the choice"
+        );
     }
 
     #[test]

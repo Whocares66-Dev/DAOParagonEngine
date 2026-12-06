@@ -4,16 +4,15 @@
 //!
 //! The game plays everything through FMOD Ex events (`.fev` projects over `.fsb` sample banks). A
 //! line's voice is the event `<bank>/VO/<strref>_m` of its conversation's voice bank, or `_f` when
-//! the party leader is female and that event exists (0x007F2B70); the face is `<strref>_m.fxe` or `_f`, as the event. The event
-//! is played by the mixer as `PlayVO` (0x00A5DA60) plays it, 3-D at its speaker with the event's
-//! volume, category and rolloff ([`speak`], `creature_sound::start_voice`; the `#music:` order of
-//! the line's event is gamesound.rs's).
+//! the party leader is female and that event exists (0x007F2B70); the face is `<strref>_m.fxe` or `_f`, as the event. Most
+//! lines have no event of their own and are played by the template of their project that lists them (`Resolve` 0x005BA530:
+//! VOconversation, VOambient, VOambient_ss, VOnarration). The event is played by the mixer as `PlayVO` (0x00A5DA60) plays
+//! it, 3-D at its speaker with the event's volume, category and rolloff ([`speak`], `creature_sound::start_voice`; the
+//! `#music:` order of the line's event is gamesound.rs's).
 //!
-//! A line with no event of its name (the test tone, a bank the projects lack) is played apart, by
-//! Bevy's audio (bevy_audio over rodio): the sample's MPEG frames as stored, decoded by rodio's MP3
-//! decoder (symphonia, MPL-2.0), or samples made in code as [`Pcm`]. A line's time comes from its
-//! sample's length in the bank, not from the sound playing, so a machine without an audio device
-//! times lines as one with does.
+//! The test tone, which no event plays, is played apart by Bevy's audio (bevy_audio over rodio) as samples made in code,
+//! [`Pcm`]. A line's time comes from its sample's length in the bank, not from the sound playing, so a machine without an
+//! audio device times lines as one with does.
 //!
 //! PARAGON_VOICE chooses where voice comes from: the install's banks unless it says `off` (none:
 //! every line as one without voice) or `tone` (a tone of 1.5 s for every line, for trying the
@@ -36,7 +35,6 @@ use crate::audio::audio_device::AddDeviceAudio;
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
 use paragon_data::sound_files::Bank;
-use paragon_formats::fsb;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -119,19 +117,14 @@ impl Decodable for Pcm {
     }
 }
 
-/// A sound to play: as the bank stores it (MPEG frames), or samples.
-#[derive(Clone, Debug)]
-pub enum Sound {
-    Encoded(Arc<[u8]>),
-    Pcm(Pcm),
-}
-
-/// A line's voice, found: its sample's name, its length, and its sound.
+/// A line's voice, found: its sample's name and its length (the line is played as its event, by the mixer); the test tone
+/// has its samples, played apart.
 #[derive(Clone, Debug)]
 pub struct VoiceClip {
     pub name: String,
     pub seconds: f32,
-    pub sound: Sound,
+    /// PARAGON_VOICE=tone's samples, which no event plays; none for a line of the install's banks.
+    pub tone: Option<Pcm>,
 }
 
 /// Where a line's voice comes from: the line's string reference in its conversation's voice bank,
@@ -158,14 +151,44 @@ impl VoiceSource for Tone {
         (!bank.is_empty() && strref != u32::MAX).then(|| VoiceClip {
             name: format!("{strref}_m (tone)"),
             seconds: self.0.seconds(),
-            sound: Sound::Pcm(self.0.clone()),
+            tone: Some(self.0.clone()),
         })
     }
 }
 
-/// The install's VO banks (paragon-formats' reader): `<bank>.fsb` in the campaign's folder, then the
-/// core's, in the voice's language ([`daolib_sys::voice`], the folders the aliases CAMP_AUDIO_VO 0x00410916 and AUDIO_VO
-/// 0x0041058A name). Banks are opened once.
+/// The folders of the install's voice projects and banks (`<bank>.fev`, `<bank>.fsb`): the campaign's, then the core's, in
+/// the voice's language ([`daolib_sys::voice`], the folders the aliases CAMP_AUDIO_VO 0x00410916 and AUDIO_VO 0x0041058A
+/// name), then the add-ins' own (the GOG install keeps its DLC as plain files: Shale's `shale_new.fsb` is in
+/// `Addins\dao_prc_cp_2\module\audio\vo\en-us\vo`). INFERRED: every installed add-in's folder, enabled or not (AddIns.xml's
+/// order is not read here); a bank's name is the speaker's, so a clash is rare.
+pub(crate) fn voice_folders(game: &Path) -> Vec<PathBuf> {
+    let voice = daolib_sys::voice();
+    let mut folders: Vec<PathBuf> = [
+        format!(r"modules\single player\audio\vo\{voice}\vo"),
+        format!(r"packages\core\audio\vo\{voice}\vo"),
+    ]
+    .iter()
+    .map(|f| game.join(f))
+    .filter(|f| f.is_dir())
+    .collect();
+    let in_addin = [
+        format!(r"module\audio\vo\{voice}\vo"),
+        format!(r"core\audio\vo\{voice}\vo"),
+    ];
+    let mut addins: Vec<PathBuf> = std::fs::read_dir(game.join("Addins"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|e| in_addin.iter().map(move |f| e.path().join(f)))
+        .filter(|f| f.is_dir())
+        .collect();
+    addins.sort();
+    folders.extend(addins);
+    folders
+}
+
+/// The install's VO banks (paragon-formats' reader) in [`voice_folders`], each opened once: a line's sample found by its
+/// name, for its length.
 pub struct InstallVoices {
     folders: Vec<PathBuf>,
     banks: Mutex<HashMap<String, Option<Arc<Bank>>>>,
@@ -173,34 +196,8 @@ pub struct InstallVoices {
 
 impl InstallVoices {
     pub fn new(game: &Path) -> Self {
-        let voice = daolib_sys::voice();
-        let folders = [
-            format!(r"modules\single player\audio\vo\{voice}\vo"),
-            format!(r"packages\core\audio\vo\{voice}\vo"),
-        ]
-        .iter()
-        .map(|f| game.join(f))
-        .filter(|f| f.is_dir())
-        .collect::<Vec<_>>();
-        // The add-ins' own banks (the GOG install keeps its DLC as plain files: Shale's `shale_new.fsb` is in
-        // `Addins\dao_prc_cp_2\module\audio\vo\en-us\vo`): searched after the base game's. INFERRED: every installed add-in's
-        // folder, enabled or not (AddIns.xml's order is not read here); a bank's name is the speaker's, so a clash is rare.
-        let in_addin = [
-            format!(r"module\audio\vo\{voice}\vo"),
-            format!(r"core\audio\vo\{voice}\vo"),
-        ];
-        let mut addins: Vec<PathBuf> = std::fs::read_dir(game.join("Addins"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .flat_map(|e| in_addin.iter().map(move |f| e.path().join(f)))
-            .filter(|f| f.is_dir())
-            .collect();
-        addins.sort();
-        let mut folders = folders;
-        folders.extend(addins);
         Self {
-            folders,
+            folders: voice_folders(game),
             banks: Mutex::default(),
         }
     }
@@ -240,30 +237,16 @@ impl VoiceSource for InstallVoices {
         let chosen = paragon_core::conversation::voice::build_voice_over_name(bank, strref, female, |event| {
             has(&sample_of(event.rsplit('/').next().unwrap_or(event)))
         });
-        let names = [sample_of(&chosen.line)];
-        for name in &names {
-            for folder in &self.folders {
-                let Some(b) = self.bank(folder, bank) else { continue };
-                let Some(index) = b.find(name) else { continue };
-                let sample = &b.bank.samples[index];
-                if sample.codec != fsb::Codec::Mpeg {
-                    warn!("{bank}/{name}: not MPEG audio ({:?}), left unplayed", sample.codec);
-                    return None;
-                }
-                return match b.read(index) {
-                    Ok(bytes) => Some(VoiceClip {
-                        name: format!("{bank}/{name}"),
-                        seconds: paragon_data::sound_files::seconds(sample),
-                        sound: Sound::Encoded(bytes.into()),
-                    }),
-                    Err(e) => {
-                        warn!("{bank}/{name}: {e}");
-                        None
-                    }
-                };
-            }
-        }
-        None
+        let name = sample_of(&chosen.line);
+        self.folders.iter().find_map(|folder| {
+            let b = self.bank(folder, bank)?;
+            let sample = &b.bank.samples[b.find(&name)?];
+            Some(VoiceClip {
+                name: format!("{bank}/{name}"),
+                seconds: paragon_data::sound_files::seconds(sample),
+                tone: None,
+            })
+        })
     }
 }
 
@@ -417,7 +400,6 @@ pub(crate) fn speak(
     ),
     (mut parked, mut sounding): (Local<Vec<Speak>>, Local<Vec<Speak>>),
     playing: Query<(Entity, &Speaking, Option<&MixerVoice>)>,
-    mut encoded: ResMut<Assets<AudioSource>>,
     mut pcm: ResMut<Assets<Pcm>>,
     volumes: Option<Res<crate::audio::mixer::Volumes>>,
     mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
@@ -469,7 +451,8 @@ pub(crate) fn speak(
         if let (Some(keep_previous), Some(mixer), Some(path)) =
             (s.keep_previous, mixer.as_mut(), voice_event_path(&s.clip.name))
         {
-            let resolves = mixer.bank.event(&path).is_some();
+            // `Resolve` 0x005BA530: the line's own event or its template, unless an ambient voice beyond the limit.
+            let resolves = mixer.bank.event(&path).is_some_and(|e| !mixer.refuses_ambient_vo(&e));
             if paragon_core::audio::voice_play::play_voice(keep_previous, false, resolves).stop_previous {
                 mixer.stop_sound(&path);
             }
@@ -499,8 +482,9 @@ pub(crate) fn speak(
         });
         sounding.retain(|p| p.slot != s.slot);
         sounding.push(s.clone());
-        // The line's event, played by the mixer: 3-D at its speaker where the event is, with the event's volume and category.
-        // A line with no event of its name (the tone, a bank the projects lack) is played as a sound apart.
+        // The line's event, its own or its project's template that lists it, played by the mixer: 3-D at its speaker where
+        // the event is, with the event's volume and category. A line whose event does not resolve is not heard (`PlayVoice`
+        // starts nothing, 0x00A5DB1E); the test tone, which no event plays, is played apart.
         if let (Some(mixer), Some(listener), Some(path)) =
             (mixer.as_mut(), listener.as_ref(), voice_event_path(&s.clip.name))
         {
@@ -533,20 +517,12 @@ pub(crate) fn speak(
                 continue;
             }
         }
-        let mut entity = commands.spawn((
+        let Some(tone) = &s.clip.tone else { continue };
+        let entity = commands.spawn((
             Speaking(s.slot),
             PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(dialog)),
+            AudioPlayer::<Pcm>(pcm.add(tone.clone())),
         ));
-        match &s.clip.sound {
-            Sound::Encoded(bytes) => {
-                entity.insert(AudioPlayer::<AudioSource>(
-                    encoded.add(AudioSource { bytes: bytes.clone() }),
-                ));
-            }
-            Sound::Pcm(p) => {
-                entity.insert(AudioPlayer::<Pcm>(pcm.add(p.clone())));
-            }
-        }
         voices.push((s.slot, entity.id(), Vec::new()));
     }
 }
@@ -647,7 +623,8 @@ mod tests {
     }
 
     /// The game's own banks, where this machine has them (PARAGON_GAME names another install):
-    /// Jowan's first line found by its name and decoded to as many samples as its header says.
+    /// Jowan's first line found by its name, and the wave its event plays (through its project's VOconversation template,
+    /// `Resolve` 0x005BA530) decoded to as many samples as its header says.
     #[test]
     fn a_line_of_the_mage_origin_decodes_from_its_bank() {
         let game = std::env::var("PARAGON_GAME")
@@ -659,14 +636,16 @@ mod tests {
         let voices = InstallVoices::new(&game);
         let clip = voices.voice("bhm100_jowan", 36667, false).expect("Jowan's line 0");
         assert_eq!(clip.name, "bhm100_jowan/36667_m.wav");
-        let Sound::Encoded(bytes) = clip.sound else {
-            panic!("not encoded")
-        };
-        let source = AudioSource { bytes };
-        let decoder = source.decoder();
-        assert_eq!(decoder.sample_rate().get(), 24_000);
-        assert_eq!(decoder.channels().get(), 1);
-        let decoded = decoder.count() as f32 / 24_000.0;
+        assert!(clip.tone.is_none(), "played as its event, not apart");
+        let bank = crate::audio::soundbank::SoundBank::new(&game);
+        let path = paragon_core::audio::voice_play::voice_event_path(&clip.name).expect("a voice event");
+        let event = bank.event(&path).expect("the line's event");
+        let part = &crate::audio::soundbank::parts(&event, &[("(distance)", 0.0)])[0];
+        let pcm = bank
+            .load(&part.entries[part.pick(None).expect("its entry")].0)
+            .expect("decoded");
+        assert_eq!((pcm.rate, pcm.channels), (24_000, 1));
+        let decoded = pcm.seconds();
         // MPEG frames of 576 samples: the decoded length within a few frames of the header's.
         assert!(
             (decoded - clip.seconds).abs() < 0.1,

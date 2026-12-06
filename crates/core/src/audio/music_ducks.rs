@@ -7,20 +7,20 @@ pub const ON_EXPLORE_MUSIC: &str = "audio_categories/ducking/OnExploreMusic";
 /// The combat music's ducking event (the string at 0x00AFEE08).
 pub const ON_COMBAT_MUSIC: &str = "audio_categories/ducking/OnCombatMusic";
 
-/// `SoundEventInstance::GetProjectName` (0x005B6860): the name an instance of an event goes by, which `ForScript_StopSound`
-/// compares. It is the path the event was asked by, kept as it was asked (`CContent_FMOD::LoadEvent` 0x005C3390 copies it
-/// into the content's +0x1C at 0x005C33DD; 0x005B68A7 copies that out), with what follows its last slash (the string at
-/// 0x00AEBF7C, searched from the end: 0x005B68EC, 0x004C0640) replaced by the event's own name as its project holds it
-/// (0x005B6904..0x005B6927). A path with no slash past its first character stays whole (`JLE` at 0x005B68F7). So the
-/// folders keep the asker's case and the event's name takes the project's.
-pub fn get_project_name(asked: &str, event_name: &str) -> String {
-    match asked.rfind('/') {
-        Some(slash) if slash > 0 => format!("{}{event_name}", &asked[..=slash]),
-        _ => asked.to_owned(),
+/// `SoundEventInstance::GetEventPath` (0x005B6860): the name an instance of an event goes by, which `ForScript_StopSound`
+/// compares. It is the path the content loaded the event by, kept as it was given (`CContent_FMOD::LoadEvent` 0x005C3390
+/// copies it into the content's +0x1C), whole for an event of its own path. For a voice line played through a template
+/// (the content's sound-definition index 0 or more, 0x005B68DA) the template's name, what follows the path's last slash
+/// past its first character, is replaced by the line's (`template_line`, the name `SetSoundDefIndex` 0x005BEFA0 stored),
+/// so the line goes by its folder as the template was loaded (lower case) and its own name.
+pub fn get_event_path(loaded: &str, template_line: Option<&str>) -> String {
+    match (template_line, loaded.rfind('/')) {
+        (Some(line), Some(slash)) if slash > 0 => format!("{}{line}", &loaded[..=slash]),
+        _ => loaded.to_owned(),
     }
 }
 
-/// Whether `ScriptBackend::ForScript_StopSound` (0x005BA100) stops an instance: its name ([`get_project_name`]) equal to
+/// Whether `ScriptBackend::ForScript_StopSound` (0x005BA100) stops an instance: its name ([`get_event_path`]) equal to
 /// the one asked as `std::operator==` compares (0x005BA1A9, `TEST AL,AL` at 0x005BA1B0): the same characters, case and
 /// all, so a name differing in case or in its slashes stops nothing. Every instance the manager holds is walked (+0xAC,
 /// 0x005BA13B..0x005BA1F4), whoever started it (`SoundEventInstance::Start` puts each that sounds there, 0x005BAE4D), and
@@ -342,35 +342,39 @@ mod ducking_tests {
         assert_eq!(m.playing(), vec![ON_CUTSCENE]);
     }
 
-    // GetProjectName 0x005B6860, which 0x005BA19B compares: the path as it was asked (the content's +0x1C, 0x005C33DD) up to
-    // its last slash, then the event's own name as its project holds it (0x005B6904..0x005B6927).
+    // GetEventPath 0x005B6860, which StopByPath 0x005BA100 compares: an event of its own path goes by the path it was loaded
+    // by, whole and in its case (no sound-definition index, 0x005B68DA).
     #[test]
-    fn an_instances_name_keeps_the_asked_folders_and_takes_the_projects_event_name() {
-        assert_eq!(get_project_name("GLO_GUI/Gui/click", "Click"), "GLO_GUI/Gui/Click");
-        assert_eq!(get_project_name("glo_gui/gui/click", "click"), "glo_gui/gui/click");
-        // So the string an event was played by stops it whatever the case of its folders, and a last segment in another
-        // case than the project's does not.
+    fn get_event_path_0x005b6860_an_event_of_its_own_goes_by_its_loaded_path_whole() {
+        assert_eq!(get_event_path("GLO_GUI/Gui/click", None), "GLO_GUI/Gui/click");
         assert!(stop_sound_matches(
-            &get_project_name("GLO_GUI/gui/click", "click"),
+            &get_event_path("GLO_GUI/gui/click", None),
             "GLO_GUI/gui/click"
         ));
         assert!(!stop_sound_matches(
-            &get_project_name("GLO_GUI/gui/click", "click"),
+            &get_event_path("GLO_GUI/gui/click", None),
             "glo_gui/gui/click"
-        ));
-        assert!(!stop_sound_matches(
-            &get_project_name("glo_gui/gui/CLICK", "click"),
-            "glo_gui/gui/CLICK"
         ));
     }
 
-    // 0x005B68F7 (`JLE`): only a slash past the first character splits the path; with none the asked path is the name whole.
+    // GetEventPath 0x005B6860 with the content's sound-definition index set (a line played through a template): the
+    // template's name after the last slash is the line's, the folder as the template was loaded (lower case), so the line's
+    // own path in another case does not stop it.
     #[test]
-    fn an_instances_name_with_no_slash_past_its_start_is_the_asked_path_whole() {
-        assert_eq!(get_project_name("click", "Click"), "click");
-        assert_eq!(get_project_name("/click", "Click"), "/click");
-        assert_eq!(get_project_name("a\\b\\click", "Click"), "a\\b\\click");
-        assert_eq!(get_project_name("a/", "Click"), "a/Click");
+    fn get_event_path_0x005b6860_a_template_line_goes_by_its_folder_and_its_own_name() {
+        let name = get_event_path("bhm100_jowan/vo/VOconversation", Some("36667_m"));
+        assert_eq!(name, "bhm100_jowan/vo/36667_m");
+        assert!(!stop_sound_matches(&name, "bhm100_jowan/VO/36667_m"));
+    }
+
+    // 0x005B68F7 (`JLE`): only a slash past the first character splits the path; with none the loaded path is the name
+    // whole.
+    #[test]
+    fn get_event_path_0x005b6860_with_no_slash_past_its_start_is_the_loaded_path_whole() {
+        assert_eq!(get_event_path("click", Some("1_m")), "click");
+        assert_eq!(get_event_path("/click", Some("1_m")), "/click");
+        assert_eq!(get_event_path("a\\b\\click", Some("1_m")), "a\\b\\click");
+        assert_eq!(get_event_path("a/", Some("1_m")), "a/1_m");
     }
 
     // 0x005BD265: the mode unchanged plays and stops nothing; the instance playing stays the same one.

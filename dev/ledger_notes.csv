@@ -5150,7 +5150,6 @@ gog,decision,note
 0x005b67d0,not-needed,"SoundEventInstance::Set3DPosition: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b67f0,not-needed,"SoundEventInstance::Set3DOrientation: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b6810,replaced,audio batch: Kira/the audio system replaces the FMOD event objects; the voice name rule is in dialogue.rs voice_of
-0x005b6860,not-needed,"SoundEventInstance::GetProjectName: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b6980,not-needed,"SoundEventInstance::SetPitchOffset: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b69f0,replaced,SoundEventInstance::GetOcclusion: audio/occlusion.rs smooths and applies the occlusion of a voice.
 0x005b6a10,replaced,SoundEventInstance::SetOcclusion: audio/occlusion.rs smooths and applies the occlusion of a voice.
@@ -5198,9 +5197,9 @@ gog,decision,note
 0x005ba090,not-needed,"SoundManager::StopAllEmitters: FMOD instance and project bookkeeping (memory statistics, shutdown, emitters, content objects); the mixer owns its voices."
 0x005ba240,not-needed,"SoundEventInstance::SoundEventInstance: FMOD instance and project bookkeeping (memory statistics, shutdown, emitters, content objects); the mixer owns its voices."
 0x005ba350,not-needed,"SoundEventInstance::~SoundEventInstance: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
-0x005ba530,replaced,SoundEventInstance::Resolve: audio/gamesound.rs and creature_sound.rs resolve an event to voices and start them; stopping fades by the event's fade-out through the mixer.
+0x005ba530,replaced,"SoundEventInstance::Resolve: soundbank.rs's SoundBank::event finds the event of the path or, for a voice line with none, the template of its project that lists it (core's audio::sound_manager::resolve_voice_template); the refusals (ambient VO, a music event's group) are core's, the start the mixer's."
 0x005bb040,replaced,"SoundManager::SyncProjects: loads and unloads the FMOD projects the sound-projects table (0x9D) lists for the module; audio/soundbank.rs finds a project's .fev by its bare name in the install's folders when an event is first played, so there is no loaded set to keep in step."
-0x005bbbd0,replaced,audio batch: Kira/the audio system replaces the FMOD event objects; the voice name rule is in dialogue.rs voice_of
+0x005bbbd0,replaced,"SoundManager::EventExists: SoundBank::event's answer found or not, the lookup Resolve makes with its template fallback (core's audio::sound_manager::resolve_voice_template), without its stop."
 0x005bbf60,not-needed,"SoundManager::Shutdown: FMOD instance and project bookkeeping (memory statistics, shutdown, emitters, content objects); the mixer owns its voices."
 0x005bc940,replaced,"SoundManager::PlayOnEmitter: makes an FMOD event instance on an emitter with volume, pitch and parameters; Paragon's mixer plays an event through audio::creature_sound::play_event and the emitter list is the mixer's."
 0x005bd660,replaced,SoundManager::Initialize: SoundManager::Initialize (the sound middleware's start-up and its settings): Bevy audio with audio/audio_device.rs.
@@ -5245,11 +5244,11 @@ gog,decision,note
 0x005beed0,not-needed,EclipsePrivate::CContent_FMOD::CContent_FMOD: Constructor of an engine object; Rust's own types replace it.
 0x005bef80,replaced,"EclipsePrivate::CContent_FMOD::GetVolume: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
 0x005bef90,replaced,"EclipsePrivate::CContent_FMOD::GetPitchOffset: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
-0x005befa0,replaced,"EclipsePrivate::CContent_FMOD::SetSoundDefIndex: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
-0x005befc0,replaced,"EclipsePrivate::CContent_FMOD::GetSoundDefIndex: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
+0x005befa0,replaced,"EclipsePrivate::CContent_FMOD::SetSoundDefIndex: the line a template plays is kept on soundbank.rs's EventRef (core's audio::sound_manager::TemplateLine, its index and name), which Part::pick hands core's pick_entry."
+0x005befc0,replaced,"EclipsePrivate::CContent_FMOD::GetSoundDefIndex: read from soundbank.rs's EventRef::line (Part::pick, EventRef::event_path)."
 0x005befe0,replaced,"EclipsePrivate::CContent_FMOD::SetReverbPresetName: FMOD's reverb instances, their DSP and debug text; core's ReverbGroups holds the rules and the host resolves presets."
 0x005beff0,replaced,"EclipsePrivate::CContent_FMOD::GetEvent: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
-0x005bf000,replaced,"FMODEventCallback: FMOD's file system, memory and event callbacks over the resource manager; soundbank.rs reads the banks through DAOLib."
+0x005bf000,replaced,"FMODEventCallback: the select-index callback's answer, a template line's entry for a programmer-selected definition, is core's audio::event::pick_entry with the line's index."
 0x005bf0b0,replaced,"EclipsePrivate::CContent_FMOD::SetCallback: FMOD's file system, memory and event callbacks over the resource manager; soundbank.rs reads the banks through DAOLib."
 0x005bf0f0,replaced,"EclipsePrivate::CContent_FMOD::GetCategoryName: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
 0x005bf110,replaced,"EclipsePrivate::CContent_FMOD::RemoveCallbackAndStop: FMOD's file system, memory and event callbacks over the resource manager; soundbank.rs reads the banks through DAOLib."

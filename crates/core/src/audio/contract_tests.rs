@@ -162,14 +162,14 @@ fn an_ambient_voice_beyond_the_limit_is_refused() {
     ];
     let count = update_ambient_vo_count(playing.into_iter());
     assert_eq!(count, 2);
-    assert!(!ambient_vo_full(Some(3), count, 0));
-    assert!(ambient_vo_full(Some(2), count, 0));
-    assert!(refuses_ambient_vo("bhm_ss/VO/1_m", "VOambient", true));
+    assert!(!ambient_vo_full(Some(3), count));
+    assert!(ambient_vo_full(Some(2), count));
+    assert!(refuses_ambient_vo("bhm_ss/VO/1_m", Some("VOambient"), true));
     assert!(
-        !refuses_ambient_vo("bhm_ss/VO/1_m", "VOconversation", true),
+        !refuses_ambient_vo("bhm_ss/VO/1_m", Some("VOconversation"), true),
         "conversation is not counted"
     );
-    assert!(!refuses_ambient_vo("bhm_ss/VO/1_m", "VOambient", false));
+    assert!(!refuses_ambient_vo("bhm_ss/VO/1_m", Some("VOambient"), false));
 }
 
 /// 5 (exact). Of an event's instances under `UseMaxPlaybacksFix`, the nearest `max playbacks` sound; a farther one is

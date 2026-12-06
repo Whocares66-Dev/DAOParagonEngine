@@ -1,4 +1,5 @@
-//! `SoundManager`'s rules over its event instances: the cutscene scale and a channel group's position.
+//! `SoundManager`'s rules over its event instances: what an event's path resolves to (a voice line through its project's
+//! templates), the cutscene scale and a channel group's position.
 
 use crate::gui::GameMode;
 
@@ -15,6 +16,77 @@ const CUTSCENE_GROUP: &str = "cutscene";
 pub fn resolves_in_its_group(path: &str, category: &str) -> bool {
     let group = path.rsplit('/').nth(1).unwrap_or("");
     category != MUSIC_CATEGORY || group == CUTSCENE_GROUP
+}
+
+// --- A voice line through its project's templates (Resolve's fallback) ---------------------------------------------------
+
+/// The voice templates `SoundEventInstance::Resolve` (0x005BA530) tries, in this order, for a voice line with no event of
+/// its own (`g_voiceCategoryNames`, the table at 0x00BF9820: its four strings at 0x00AFEB74, 0x00AFEB60, 0x00AFEB44 and
+/// 0x00AFEB2C). DAOLib's dev/AUDIO.md lists them in another order; the exe's table is this one.
+pub const VOICE_TEMPLATES: [&str; 4] = ["VOconversation", "VOambient", "VOambient_ss", "VOnarration"];
+
+/// The template event's user property that lists its lines (`g_allLinesListName`): their names, `;` between them.
+pub const ALL_LINES_LIST: &str = "all_lines_list";
+
+/// The longest a name of `all_lines_list` is read: the fallback copies each into a buffer of 16 bytes with its terminator
+/// (`char token[16]`, the index held at 15 once it reaches it), so a longer name is cut to its first 15 bytes.
+const LIST_NAME_MAX: usize = 15;
+
+/// The folder a voice line's template lies in and the line's name: the path up to and with its last slash, lower-cased
+/// (`ToLowerAscii`), and what follows (`find_last_of(L"/")`); none where the folder has no `/vo/` past its first character
+/// (`prefix.Find(L"/vo/", 0) > 0`, after the lower-casing, so any case of the path's `VO`) or the path no slash.
+fn voice_folder(path: &str) -> Option<(String, &str)> {
+    let slash = path.rfind('/')?;
+    let folder = path[..=slash].to_ascii_lowercase();
+    folder
+        .find("/vo/")
+        .is_some_and(|at| at > 0)
+        .then(|| (folder, &path[slash + 1..]))
+}
+
+/// The place of `line` in a template's `all_lines_list`, counted from 0: the list split at each `;` (an empty name
+/// between two counts as one), each name cut to its first `LIST_NAME_MAX` bytes, compared with the whole line name byte
+/// for byte (`strcmp`), so a line of a longer name is never found.
+pub fn line_index(all_lines_list: &str, line: &str) -> Option<usize> {
+    all_lines_list
+        .split(';')
+        .position(|name| &name.as_bytes()[..name.len().min(LIST_NAME_MAX)] == line.as_bytes())
+}
+
+/// A voice line found in one of its project's templates: what `Resolve`'s fallback hands the event's content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TemplateLine {
+    /// The template event's path, the line's folder lower-cased and the template's name (`Format(L"%s%s")`): the path the
+    /// content loads (`LoadEvent` 0x005C3390 keeps it at +0x1C).
+    pub template: String,
+    /// The line's place in the template's list: the entry the template's programmer-selected sound definitions play
+    /// (`SetSoundDefIndex` 0x005BEFA0 stores it at +0xC8; the select-index callback 0x005BF000 hands it to FMOD).
+    pub index: usize,
+    /// The line's name, the path's last part (`SetSoundDefIndex`'s name, +0xAC), which
+    /// [`get_event_path`](crate::audio::music_ducks::get_event_path) puts back in the template's path.
+    pub line: String,
+}
+
+/// `SoundEventInstance::Resolve` (0x005BA530)'s fallback for a path with no event of its own: a voice line's path
+/// (`voice_folder`) is looked for in its folder's templates in [`VOICE_TEMPLATES`]' order, and the first template that
+/// loads, has an `all_lines_list` and holds the line ([`line_index`]) plays it. `all_lines_list` answers a template
+/// event's path with its list, none where the project has no such event or the event no such text property (each then
+/// passed over). The caller stops every instance named as the asked path first (`StopByPath` 0x005BA100) and plays the
+/// template's event with the line's entry. `SoundManager::EventExists` (0x005BBBD0) asks the same, with no stop.
+pub fn resolve_voice_template<S: AsRef<str>>(
+    path: &str,
+    mut all_lines_list: impl FnMut(&str) -> Option<S>,
+) -> Option<TemplateLine> {
+    let (folder, line) = voice_folder(path)?;
+    VOICE_TEMPLATES.iter().find_map(|template| {
+        let template = format!("{folder}{template}");
+        let index = line_index(all_lines_list(&template)?.as_ref(), line)?;
+        Some(TemplateLine {
+            template,
+            index,
+            line: line.to_owned(),
+        })
+    })
 }
 
 /// What `SoundEventInstance::Start`'s cutscene block (0x005BAD48..0x005BADF9) does to an event as it starts.
@@ -159,6 +231,82 @@ mod tests {
             groups: vec![leaf(vec![Some(9)])],
         };
         assert_eq!(channel_group_position_ms(Some(&both)), Some(3));
+    }
+
+    /// Fixture: a project's templates by path, each with its `all_lines_list`.
+    fn templates<'a>(lists: &'a [(&'a str, &'a str)]) -> impl FnMut(&str) -> Option<&'a str> {
+        move |path: &str| lists.iter().find(|(p, _)| *p == path).map(|(_, list)| *list)
+    }
+
+    // Resolve 0x005BA530's fallback: the table at 0x00BF9820 is tried in its order, VOconversation, VOambient, VOambient_ss,
+    // VOnarration; the first template holding the line takes it, at its place in that template's list.
+    #[test]
+    fn resolve_0x005ba530_a_line_takes_the_first_template_of_the_tables_order_that_holds_it() {
+        let lists = [
+            ("bank/vo/VOnarration", "1_m"),
+            ("bank/vo/VOambient_ss", "1_m;2_m"),
+            ("bank/vo/VOambient", "3_m;2_m"),
+            ("bank/vo/VOconversation", "do not delete me"),
+        ];
+        let found = resolve_voice_template("bank/VO/2_m", templates(&lists)).unwrap();
+        assert_eq!(
+            found,
+            TemplateLine {
+                template: "bank/vo/VOambient".into(),
+                index: 1,
+                line: "2_m".into(),
+            }
+        );
+        assert_eq!(
+            VOICE_TEMPLATES,
+            ["VOconversation", "VOambient", "VOambient_ss", "VOnarration"]
+        );
+        let narrated = resolve_voice_template("bank/VO/1_m", templates(&lists)).unwrap();
+        assert_eq!(
+            (narrated.template.as_str(), narrated.index),
+            ("bank/vo/VOambient_ss", 0)
+        );
+        assert_eq!(resolve_voice_template("bank/VO/9_m", templates(&lists)), None);
+    }
+
+    // The folder is lower-cased before `/vo/` is looked for (`ToLowerAscii`, then `Find(L"/vo/", 0) > 0`): any case of the
+    // path's `VO` is a voice folder, one that begins the path is not, and the template's path is the folder lower-cased.
+    #[test]
+    fn resolve_0x005ba530_only_a_vo_folder_past_the_paths_start_is_a_voice_folder() {
+        let lists = [("bank/vo/VOconversation", "1_m"), ("/vo/VOconversation", "1_m")];
+        assert_eq!(
+            resolve_voice_template("Bank/Vo/1_m", |p: &str| {
+                assert!(p.starts_with("bank/vo/"), "{p}");
+                templates(&lists)(p)
+            })
+            .map(|t| t.template),
+            Some("bank/vo/VOconversation".into())
+        );
+        assert_eq!(resolve_voice_template("/vo/1_m", templates(&lists)), None);
+        assert_eq!(resolve_voice_template("bank/sfx/1_m", templates(&lists)), None);
+        assert_eq!(resolve_voice_template("1_m", templates(&lists)), None);
+    }
+
+    // The list is split at each `;` and the index counts every name, an empty one too; each name is cut to 15 bytes (its
+    // 16-byte buffer), and compared with the whole line name (`strcmp`), case and all.
+    #[test]
+    fn resolve_0x005ba530_the_list_counts_every_name_and_reads_15_bytes_of_each() {
+        assert_eq!(line_index("a;;b", "b"), Some(2));
+        assert_eq!(line_index("a;;b", ""), Some(1));
+        assert_eq!(line_index("", ""), Some(0));
+        assert_eq!(line_index("179932_m;179933_m", "179933_m"), Some(1));
+        assert_eq!(line_index("179932_M", "179932_m"), None);
+        assert_eq!(line_index("0123456789abcdefgh;x", "0123456789abcde"), Some(0));
+        assert_eq!(line_index("0123456789abcdefgh", "0123456789abcdefgh"), None);
+    }
+
+    // A template the project lacks, or one without the list, is passed over for the next in the table.
+    #[test]
+    fn resolve_0x005ba530_a_template_without_its_list_is_passed_over() {
+        let found = resolve_voice_template("bank/VO/1_m", |p: &str| {
+            (p == "bank/vo/VOnarration").then_some(String::from("1_m"))
+        });
+        assert_eq!(found.map(|t| t.template), Some("bank/vo/VOnarration".into()));
     }
 }
 

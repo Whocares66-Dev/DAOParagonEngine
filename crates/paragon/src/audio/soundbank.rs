@@ -24,6 +24,7 @@
 use bevy::audio::{AudioSource, Decodable, Source};
 use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{envelope_at, instance_plays, parameter_fraction, pick_entry};
+use paragon_core::audio::sound_manager::{ALL_LINES_LIST, TemplateLine, resolve_voice_template};
 use paragon_data::sound_files::{Bank, Project};
 use paragon_formats::{fev, fsb};
 use std::collections::HashMap;
@@ -69,13 +70,18 @@ pub fn rand() -> f32 {
     ((x >> 40) as f32) / (1u64 << 24) as f32
 }
 
-/// An event of a project.
+/// An event of a project, as `SoundEventInstance::Resolve` (0x005BA530) found it.
 #[derive(Clone, Debug)]
 pub struct EventRef {
     pub fev: Arc<Project>,
     pub index: usize,
-    /// The path the event was asked by, as it was asked (the content's +0x1C, `CContent_FMOD::LoadEvent` 0x005C3390).
+    /// The path the event was asked by, as it was asked: the content's +0x1C (`CContent_FMOD::LoadEvent` 0x005C3390) for an
+    /// event of its own, and for any event the key its instances are limited by (`Resolve`'s name, 0x005BAB36).
     pub asked: String,
+    /// The voice line found in a template where the path has no event of its own (`Resolve`'s fallback,
+    /// [`paragon_core::audio::sound_manager::resolve_voice_template`]): the event is the template, which plays the line's
+    /// entry; none for an event of its own.
+    pub line: Option<TemplateLine>,
 }
 
 impl EventRef {
@@ -87,12 +93,22 @@ impl EventRef {
         &self.fev.events[self.index].path
     }
 
-    /// The name an instance of the event goes by (`SoundEventInstance::GetProjectName` 0x005B6860, core's
-    /// `get_project_name`): the path it was asked by, ending in the event's own name as the project holds it.
-    pub fn project_name(&self) -> String {
-        let path = self.path();
-        let name = path.rsplit('/').next().unwrap_or(path);
-        paragon_core::audio::music_ducks::get_project_name(&self.asked, name)
+    /// The path the content loaded the event by (+0x1C): the template's for a line found in one, else the asked one.
+    pub fn loaded(&self) -> &str {
+        self.line.as_ref().map_or(&self.asked, |l| &l.template)
+    }
+
+    /// The name an instance of the event goes by (`SoundEventInstance::GetEventPath` 0x005B6860, core's
+    /// [`get_event_path`](paragon_core::audio::music_ducks::get_event_path)): the loaded path, a template's line by its own
+    /// name in the template's folder.
+    pub fn event_path(&self) -> String {
+        paragon_core::audio::music_ducks::get_event_path(self.loaded(), self.line.as_ref().map(|l| l.line.as_str()))
+    }
+
+    /// The event's own category where it is the asked path's own event, what `IsAmbientVO` (0x005C32D0) reads before the
+    /// resolve: none for a template's line, whose path loads no event (`GetEventFromSystem` 0x005C1C20 fails).
+    pub fn own_category(&self) -> Option<&str> {
+        self.line.is_none().then(|| self.event().category.as_str())
     }
 }
 
@@ -113,11 +129,12 @@ pub struct Part {
 }
 
 impl Part {
-    /// The entry to play, not `last` where the play mode says so and there is a choice; its index
-    /// among the entries ([`pick_entry`]).
+    /// The entry to play, not `last` where the play mode says so and there is a choice; a template's line's own entry where
+    /// the definition is programmer selected; its index among the entries ([`pick_entry`]).
     pub fn pick(&self, last: Option<usize>) -> Option<usize> {
         let weights: Vec<u32> = self.entries.iter().map(|e| e.1).collect();
-        pick_entry(self.play_mode, &weights, last, rand)
+        let selected = self.event.line.as_ref().map(|l| l.index);
+        pick_entry(self.play_mode, &weights, last, selected, rand)
     }
 
     /// The envelope over the distance from the listener (flags 0xC): x the distance over the
@@ -225,19 +242,13 @@ pub struct SoundBank {
 
 impl SoundBank {
     pub fn new(game: &Path) -> Self {
-        let voice = daolib_sys::voice();
-        let folders = [
-            r"modules\single player\audio\sound".to_owned(),
-            r"packages\core\audio\sound".to_owned(),
-            // The voice projects (a line's event holds its `#music:` order), in the voice's language (the aliases
-            // CAMP_AUDIO_VO 0x00410916 and AUDIO_VO 0x0041058A).
-            format!(r"modules\single player\audio\vo\{voice}\vo"),
-            format!(r"packages\core\audio\vo\{voice}\vo"),
-        ]
-        .iter()
-        .map(|f| game.join(f))
-        .filter(|f| f.is_dir())
-        .collect();
+        let mut folders: Vec<PathBuf> = [r"modules\single player\audio\sound", r"packages\core\audio\sound"]
+            .iter()
+            .map(|f| game.join(f))
+            .filter(|f| f.is_dir())
+            .collect();
+        // The voice projects (a line's own event, or its project's templates), where the lines' banks are.
+        folders.extend(crate::audio::voice_folders(game));
         Self {
             folders,
             projects: Mutex::default(),
@@ -285,18 +296,32 @@ impl SoundBank {
             .clone()
     }
 
-    /// An event by its path (`global_amb_glo/fire_emitter/amb_ext_smfire_lp`): its project is the
-    /// first segment.
+    /// An event by its path (`global_amb_glo/fire_emitter/amb_ext_smfire_lp`), as `SoundEventInstance::Resolve` (0x005BA530)
+    /// finds it: its project is the first segment; the event of that path, else, for a voice line, the template of its
+    /// folder that lists it ([`resolve_voice_template`]). Its being found is `SoundManager::EventExists` (0x005BBBD0).
     pub fn event(&self, path: &str) -> Option<EventRef> {
         let asked = path;
         let path = path.replace('\\', "/");
         let project = path.split('/').next()?;
         let fev = self.project(project)?;
-        let index = fev.position(&path)?;
+        let (index, line) = match fev.position(&path) {
+            Some(index) => (index, None),
+            None => {
+                let line = resolve_voice_template(asked, |template| {
+                    let event = &fev.events[fev.position(template)?].event;
+                    match &event.property(ALL_LINES_LIST)?.value {
+                        fev::PropertyValue::Text(list) => Some(list.clone()),
+                        fev::PropertyValue::Integer(_) | fev::PropertyValue::Float(_) => None,
+                    }
+                })?;
+                (fev.position(&line.template)?, Some(line))
+            }
+        };
         Some(EventRef {
             fev,
             index,
             asked: asked.to_owned(),
+            line,
         })
     }
 
@@ -430,6 +455,51 @@ mod tests {
             .event("global_amb_glo/fire_emitter/amb_ext_smfire_lp")
             .expect("fire");
         assert!(parts(&fire, &[]).iter().all(|p| p.repeat == Repeat::Loop));
+    }
+
+    /// `SoundEventInstance::Resolve` 0x005BA530 over the install: Jowan's line 36667_m has no event of its own and plays
+    /// through `bhm100_jowan`'s VOconversation template (the first of the table at 0x00BF9820), at its place in the list,
+    /// its entry the line's own wave; 36451_m has an event of its own; Alistair's bark 179932_m, of a companion's set with no
+    /// per-line events, plays through `ss_alistair`'s VOambient_ss, a 3-D event the ambient limit never refuses by its path.
+    #[test]
+    fn a_voice_line_without_its_own_event_plays_through_its_projects_template() {
+        let Some(game) = game() else { return };
+        let bank = SoundBank::new(&game);
+        let line = bank.event("bhm100_jowan/VO/36667_m").expect("Jowan's line");
+        let found = line.line.clone().expect("through a template");
+        assert_eq!(
+            (found.template.as_str(), found.index),
+            ("bhm100_jowan/vo/VOconversation", 202)
+        );
+        assert!(
+            line.path()
+                .rsplit('/')
+                .next()
+                .unwrap()
+                .eq_ignore_ascii_case("VOconversation")
+        );
+        assert_eq!(line.event().category, "VOconversation");
+        assert_eq!(line.event_path(), "bhm100_jowan/vo/36667_m");
+        let played: Vec<String> = parts(&line, &[("(distance)", 0.0)])
+            .iter()
+            .filter_map(|p| Some(p.entries[p.pick(None)?].2.clone()))
+            .collect();
+        assert!(
+            !played.is_empty() && played.iter().all(|f| *f == "36667_m.wav"),
+            "{played:?}"
+        );
+        let own = bank.event("bhm100_jowan/VO/36451_m").expect("a line of its own event");
+        assert!(own.line.is_none());
+        assert!(own.own_category().is_some());
+        let bark = bank.event("ss_alistair/VO/179932_m").expect("Alistair's bark");
+        assert_eq!(
+            bark.line.as_ref().map(|l| (l.template.as_str(), l.index)),
+            Some(("ss_alistair/vo/VOambient_ss", 0))
+        );
+        assert_eq!(bark.event().category, "VOambient_ss");
+        assert_ne!(bark.event().mode & paragon_core::audio::event::MODE_3D, 0);
+        assert_eq!(bark.own_category(), None);
+        assert!(bank.event("bhm100_jowan/VO/1_m").is_none(), "a line no template lists");
     }
 
     #[test]

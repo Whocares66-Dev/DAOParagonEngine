@@ -566,15 +566,15 @@ fn script_requests(
                             written.cancel_fade.push(crate::audio::CancelFadeOut(creature_voice));
                             written.hush.push(crate::audio::Hush(creature_voice));
                         }
-                        // A new event of the ambient voice categories is refused while `sound_settings` row 1's limit play (0x005BDBC1;
-                        // DAOLib AUDIO.md Q10). The count is the last frame's (the manager's +0x58, read at 0x005BA68E), so a voice
-                        // the force stopped just now is still one of them.
-                        let live = r
-                            .barking
-                            .iter()
-                            .filter(|s| matches!(s.0, crate::audio::VoiceSlot::Bark(_)))
-                            .count();
-                        if mixer.ambient_vo_full(live) {
+                        // A line of its own event of the ambient voice categories is refused while `sound_settings` row 1's limit
+                        // play (`Resolve` 0x005BA530 at 0x005BA66C; DAOLib AUDIO.md Q10); a line played through its set's template
+                        // (a companion's) is never refused by it. The count is the last frame's (the manager's +0x58, read at
+                        // 0x005BA68E), so a voice the force stopped just now is still one of them.
+                        if mixer
+                            .bank
+                            .event(&voice.event)
+                            .is_some_and(|e| mixer.refuses_ambient_vo(&e))
+                        {
                             continue;
                         }
                         if let Some(clip) = r.voices.voice(&set, strref, female) {

@@ -4,8 +4,10 @@
 
 use crate::math::Vec3;
 
-/// The categories whose voices `sound_settings` row 1 limits (the manager's recount, 0x005BD880; lower case).
-pub const AMBIENT_VO: [&str; 3] = ["voambient", "voambient_ss", "crambient_ss"];
+/// The categories whose voices `sound_settings` row 1 limits, as the exe spells them: `IsAmbientVO` (0x005C32D0) and the
+/// manager's recount (0x005BD880) compare an event's category with them by `strcmp` and
+/// `operator==`, case and all (`VOambient` 0x00AFEB60, `VOambient_ss` 0x00AFEB44, `CRambient_ss` 0x00AFECF4).
+pub const AMBIENT_VO: [&str; 3] = ["VOambient", "VOambient_ss", "CRambient_ss"];
 
 /// The mixer's design: the least distance a rolloff divides by, so a voice at the listener is at its full level.
 const NEAREST: f32 = 1e-3;
@@ -75,36 +77,34 @@ pub fn options_gain(disabled: bool, sound_disabled: bool, volume: f32) -> f32 {
     }
 }
 
-/// Whether the ambient VO playing (the voices counted last frame, the manager's +0x58, and `others`, barks outside the
-/// mixer) has reached `sound_settings` row 1's limit; never with no such row.
-pub fn ambient_vo_full(limit: Option<usize>, playing: usize, others: usize) -> bool {
-    limit.is_some_and(|limit| playing + others >= limit)
+/// Whether the ambient VO playing (the instances counted last frame, the manager's +0x58) has reached `sound_settings` row
+/// 1's limit; never with no such row.
+pub fn ambient_vo_full(limit: Option<usize>, playing: usize) -> bool {
+    limit.is_some_and(|limit| playing >= limit)
 }
 
 /// `SoundManager::Update`'s recount (0x005BD880) of the ambient VO playing, the manager's +0x58: zeroed before the walk
 /// over the instances (0x005BD8EE), then one more for each instance that is playing whose category is one of
-/// [`AMBIENT_VO`] (`VOambient` 0x00AFEB60, `VOambient_ss` 0x00AFEB44, `CRambient_ss` 0x00AFECF4; `ADD [EBX + 0x58], EBP` at
-/// 0x005BDBC1, EBP holding 1). It counts instances, not what each sounds: `playing` gives, for every voice playing, its
-/// category (lower case) and the instance it is of, and an instance of several voices is counted once.
+/// [`AMBIENT_VO`] (`ADD [EBX + 0x58], EBP` at 0x005BDBC1, EBP holding 1). It counts instances, not what each sounds:
+/// `playing` gives, for every voice playing, its category and the instance it is of, and an instance of several voices is
+/// counted once. The mixer holds its categories lower-cased, so they are compared in any case here; the game's projects
+/// spell these three as the exe does, so the count is the same.
 pub fn update_ambient_vo_count<'a, I: Ord>(playing: impl Iterator<Item = (&'a str, I)>) -> usize {
     playing
-        .filter(|(category, _)| AMBIENT_VO.contains(category))
+        .filter(|(category, _)| AMBIENT_VO.iter().any(|a| a.eq_ignore_ascii_case(category)))
         .map(|(_, instance)| instance)
         .collect::<std::collections::BTreeSet<I>>()
         .len()
 }
 
-/// The ambient VO categories as `IsAmbientVO` (0x005C32D0) compares an event's category with them: `strcmp`, so with
-/// their case. [`AMBIENT_VO`] is the same three lower-cased, for the recount's lower-cased categories.
-pub const AMBIENT_VO_NAMES: [&str; 3] = ["VOambient", "VOambient_ss", "CRambient_ss"];
-
-/// Whether an event is refused at its start: a voice event (`CContent_FMOD` slot +0xAC, `IsAmbientVO` 0x005C32D0: its
-/// path holds `/VO/` past its first character, `Find(L"/VO/", 0) > 0`, so a path that begins with it is not one) of the
-/// ambient VO categories ([`AMBIENT_VO_NAMES`], compared with their case) while those playing have reached row 1's limit
-/// (`full`, [`ambient_vo_full`]; the resolver, 0x005BA66C..0x005BA691; silently). The count is of those three categories
-/// alone (the recount zeroes it at 0x005BD8EE and adds a voice of exactly those names that is playing at 0x005BDBC1).
-pub fn refuses_ambient_vo(path: &str, category: &str, full: bool) -> bool {
-    path.find("/VO/").is_some_and(|at| at > 0) && AMBIENT_VO_NAMES.contains(&category) && full
+/// Whether an event is refused at its start (`SoundEventInstance::Resolve` 0x005BA530, 0x005BA66C..0x005BA691, silently,
+/// before the event is loaded): `CContent_FMOD::IsAmbientVO` (slot +0xAC, 0x005C32D0) says the path is an ambient voice,
+/// its path holding `/VO/` past its first character (`Find(L"/VO/", 0) > 0`, so a path that begins with it is not one) and
+/// the event of that very path (`category`, none where the path has no event of its own: a voice line played through a
+/// template is never refused, `GetEventFromSystem` 0x005C1C20 failing) of the [`AMBIENT_VO`] categories, compared with
+/// their case; while those playing have reached row 1's limit (`full`, [`ambient_vo_full`]).
+pub fn refuses_ambient_vo(path: &str, category: Option<&str>, full: bool) -> bool {
+    path.find("/VO/").is_some_and(|at| at > 0) && category.is_some_and(|c| AMBIENT_VO.contains(&c)) && full
 }
 
 /// `SoundEventInstance::SetPlaybackPositionMs` (0x005B6600) on a voice not yet sounding: `secs` into its own timeline
@@ -187,27 +187,35 @@ mod tests {
     }
 
     /// While the ambient VO playing has reached its limit, the resolver shall refuse an event whose path holds `/VO/`
-    /// past its first character and whose category is exactly `VOambient`, `VOambient_ss` or `CRambient_ss`, and no
-    /// other. [the resolver 0x005BA66C; IsAmbientVO 0x005C32D0: `Find(L"/VO/", 0) > 0`, `strcmp`]
+    /// past its first character and whose own event's category is exactly `VOambient`, `VOambient_ss` or `CRambient_ss`,
+    /// and no other; a line with no event of its own (played through a template) is never refused. [the resolver
+    /// 0x005BA66C; IsAmbientVO 0x005C32D0: `Find(L"/VO/", 0) > 0`, `GetEventFromSystem` 0x005C1C20 on the path, `strcmp`]
     #[test]
     fn ambient_vo_is_refused_at_the_limit_and_only_a_voice_event_of_its_categories() {
-        assert!(!ambient_vo_full(None, 9, 9), "no row, no limit");
-        assert!(!ambient_vo_full(Some(3), 1, 1));
-        assert!(ambient_vo_full(Some(3), 2, 1));
-        assert!(refuses_ambient_vo("a/VO/1_m", "VOambient", true));
-        assert!(!refuses_ambient_vo("a/VO/1_m", "VOambient", false));
-        assert!(!refuses_ambient_vo("a/sfx/1", "VOambient", true), "not a voice event");
+        assert!(!ambient_vo_full(None, 9), "no row, no limit");
+        assert!(!ambient_vo_full(Some(3), 2));
+        assert!(ambient_vo_full(Some(3), 3));
+        assert!(refuses_ambient_vo("a/VO/1_m", Some("VOambient"), true));
+        assert!(!refuses_ambient_vo("a/VO/1_m", Some("VOambient"), false));
         assert!(
-            !refuses_ambient_vo("/VO/1_m", "VOambient", true),
+            !refuses_ambient_vo("a/sfx/1", Some("VOambient"), true),
+            "not a voice event"
+        );
+        assert!(
+            !refuses_ambient_vo("/VO/1_m", Some("VOambient"), true),
             "the path begins with it"
         );
         assert!(
-            !refuses_ambient_vo("a/VO/1_m", "voambient", true),
+            !refuses_ambient_vo("a/VO/1_m", Some("voambient"), true),
             "the category's case is compared"
         );
         assert!(
-            !refuses_ambient_vo("a/VO/1_m", "VOconversation", true),
+            !refuses_ambient_vo("a/VO/1_m", Some("VOconversation"), true),
             "not an ambient category"
+        );
+        assert!(
+            !refuses_ambient_vo("a/VO/1_m", None, true),
+            "a template's line: the path has no event of its own"
         );
     }
 
@@ -227,11 +235,12 @@ mod tests {
             (AMBIENT_VO[2], 3),
             ("voconversation", 4),
             ("vfx", 5),
+            ("voambient", 6),
         ];
         assert_eq!(
             update_ambient_vo_count(playing.into_iter()),
-            3,
-            "the instance of two sounds is one"
+            4,
+            "the instance of two sounds is one; the mixer's lower-cased category is the project's"
         );
         assert_eq!(
             update_ambient_vo_count([("voambient_ss_x", 1u64), ("ambient", 2)].into_iter()),
