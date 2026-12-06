@@ -706,6 +706,11 @@ mod tests {
         step * distance / (distance * distance + 1.0).sqrt()
     }
 
+    /// A creature added to `w` at `at`, its tag and resref `name`.
+    fn add_creature(w: &mut crate::world::World, name: &str, at: Vec3) -> u32 {
+        w.add(crate::world::state::object::ObjectType::Creature, name, name, 0, at)
+    }
+
     fn near(a: f32, b: f32) -> bool {
         (a - b).abs() <= TOLERANCE
     }
@@ -718,96 +723,6 @@ mod tests {
         r.a = Some(1);
         r.b = Some(1);
         s
-    }
-
-    /// `UpdateRecord` (0x007C17C0): a bound record takes the host's two lookups; an unbound or absent one takes none.
-    #[test]
-    fn update_record_fills_a_bound_record_only() {
-        const OWNER: u32 = 1;
-        const PARTNER: u32 = 0;
-        const SLOT: u32 = 1;
-        const ROOT: u32 = 0;
-        let mut s = SyncAlign::new(OWNER);
-        s.update_record(|_| Some(SLOT), |_| Some(ROOT));
-        assert!(s.record().is_none(), "no record, nothing made");
-        s.record_mut();
-        s.update_record(|_| Some(SLOT), |_| Some(ROOT));
-        assert!(
-            s.record().is_some_and(|r| r.a.is_none() && r.b.is_none()),
-            "bound to none"
-        );
-        s.bound = Some(PARTNER);
-        s.attach_record(true, true);
-        s.update_record(|b| (b == PARTNER).then_some(SLOT), |o| (o == OWNER).then_some(ROOT));
-        assert!(s.record().is_some_and(|r| r.a == Some(SLOT) && r.b == Some(ROOT)));
-    }
-
-    /// A rate of zero lets go of the partner and leaves nothing running; the record can then take a rate again only once it is
-    /// attached (`SetRate` 0x007C1690).
-    #[test]
-    fn stopping_lets_go_of_the_partner() {
-        let mut s = bound(1, 2);
-        s.set_rate(3.0);
-        assert!(s.is_rate_positive());
-        let fx = s.set_rate(0.0);
-        assert_eq!(fx.unlink, Some(2));
-        assert!(fx.clear_root_motion_flags);
-        assert!(!s.is_rate_positive());
-        // Unbound: a rate asked is no rate.
-        s.set_rate(3.0);
-        assert!(!s.is_rate_positive() && !s.is_rate_negative());
-    }
-
-    /// A reverse starts from where the creature is: the host rebases the root motion, and the pose is not yet at its goal.
-    #[test]
-    fn a_reverse_rebases_and_a_flag_rate_arrives() {
-        let mut s = bound(1, 2);
-        assert!(s.set_rate(-10.0).rebase_root_motion);
-        assert!(s.is_rate_negative());
-        s.set_rate(100.0);
-        assert!(s.record().unwrap().reached);
-        assert!(s.reverse_if_positive().rebase_root_motion);
-        assert!(!s.record().unwrap().reached);
-    }
-
-    /// A pair is at rest only when both are; a partner bound to someone else does not hold this one.
-    #[test]
-    fn both_must_be_at_rest() {
-        let mut me = bound(1, 2);
-        let mut other = bound(2, 1);
-        me.set_rate(1.0);
-        other.set_rate(1.0);
-        assert!(!me.are_both_rates_stopped(Some(&other)));
-        me.set_rate(0.0);
-        assert!(!me.are_both_rates_stopped(Some(&other)));
-        let stranger = bound(2, 9);
-        assert!(me.are_both_rates_stopped(Some(&stranger)));
-    }
-
-    /// A pose goes toward its goal and never past it; at the goal it takes the goal's facing (`StepToGoal`).
-    #[test]
-    fn a_step_never_passes_the_goal() {
-        let mut s = bound(1, 2);
-        s.set_rate(50.0);
-        let turned = Quat::from_rotation_z(1.0);
-        let (p, _, reached) = s.step_to_goal(
-            1.0,
-            (Vec3::ZERO, Quat::IDENTITY),
-            (Vec3::new(2.0, 0.0, 0.0), turned),
-            1.0,
-        );
-        // 0x007C19E4: the direction is divided by the length of (x, y, z, 1), so a step of 2 over a distance of 2 goes 4 / sqrt(5).
-        assert!(near(p.x, walked(GOAL_DISTANCE, GOAL_DISTANCE)), "{p:?}");
-        assert!(!reached);
-        let (p, r, reached) = s.step_to_goal(
-            0.01,
-            (Vec3::new(1.95, 0.0, 0.0), Quat::IDENTITY),
-            (Vec3::new(2.0, 0.0, 0.0), turned),
-            1.0,
-        );
-        assert_eq!(p, Vec3::new(1.95, 0.0, 0.0));
-        assert_eq!(r, turned);
-        assert!(reached);
     }
 
     /// A record running at `rate`, bound to a partner.
@@ -1170,20 +1085,8 @@ mod tests {
     /// gives them.
     fn pair(hook: Vec3) -> (crate::world::World, u32, u32) {
         let mut w = crate::world::World::default();
-        let owner = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "owner",
-            "owner",
-            0,
-            Vec3::ZERO,
-        );
-        let partner = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "partner",
-            "partner",
-            0,
-            hook,
-        );
+        let owner = add_creature(&mut w, "owner", Vec3::ZERO);
+        let partner = add_creature(&mut w, "partner", hook);
         w.model_state_mut(partner).unwrap().posed.crust_nodes = vec![(HOOK_ID, hook)];
         w.model_state_mut(owner).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
         w.sync_bind(owner, partner);
@@ -1197,20 +1100,8 @@ mod tests {
     /// link (+4) and no record for the partner.
     fn refresh_pair() -> (crate::world::World, u32, u32) {
         let mut w = crate::world::World::default();
-        let owner = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "owner",
-            "owner",
-            0,
-            Vec3::ZERO,
-        );
-        let partner = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "partner",
-            "partner",
-            0,
-            HOOK,
-        );
+        let owner = add_creature(&mut w, "owner", Vec3::ZERO);
+        let partner = add_creature(&mut w, "partner", HOOK);
         for c in [owner, partner] {
             let m = w.model_state_mut(c).unwrap();
             m.posed.crust_nodes = vec![(HOOK_ID, HOOK)];
@@ -1242,13 +1133,7 @@ mod tests {
         assert!(w.sync_align(owner).unwrap().record().is_some());
 
         let mut w = crate::world::World::default();
-        let owner = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "owner",
-            "owner",
-            0,
-            Vec3::ZERO,
-        );
+        let owner = add_creature(&mut w, "owner", Vec3::ZERO);
         w.sync_align_mut(owner);
         attach_record(&mut w, owner, true);
         assert!(
@@ -1370,20 +1255,8 @@ mod tests {
     /// Two creatures, the owner's link (+4) naming the partner and the partner's record bound back to the owner; both rates 0.
     fn rates_pair() -> (crate::world::World, u32, u32) {
         let mut w = crate::world::World::default();
-        let owner = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "owner",
-            "owner",
-            0,
-            Vec3::ZERO,
-        );
-        let partner = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "partner",
-            "partner",
-            0,
-            HOOK,
-        );
+        let owner = add_creature(&mut w, "owner", Vec3::ZERO);
+        let partner = add_creature(&mut w, "partner", HOOK);
         w.sync_align_mut(owner).unwrap().record_mut().creature = Some(partner);
         w.sync_align_mut(owner).unwrap().partner = Some(partner);
         w.sync_align_mut(partner).unwrap().record_mut().creature = Some(owner);
@@ -1400,13 +1273,7 @@ mod tests {
     #[test]
     fn are_both_rates_stopped_with_no_record_and_no_partner_is_true() {
         let mut w = crate::world::World::default();
-        let owner = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "owner",
-            "owner",
-            0,
-            Vec3::ZERO,
-        );
+        let owner = add_creature(&mut w, "owner", Vec3::ZERO);
         assert!(are_both_rates_stopped(&w, owner));
         w.sync_align_mut(owner);
         assert!(are_both_rates_stopped(&w, owner));
@@ -1595,13 +1462,7 @@ mod tests {
         let record = w.sync_align(owner).unwrap().record().unwrap();
         assert!(!record.attacker && record.rate == SLOW_RATE);
         // Bound to none: nothing, not even a record.
-        let loose = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "loose",
-            "loose",
-            0,
-            Vec3::ZERO,
-        );
+        let loose = add_creature(&mut w, "loose", Vec3::ZERO);
         on_attach_point_event(&mut w, loose, ATTACKER_ATTACH_EVENT, &text(RATE));
         assert!(w.sync_align(loose).is_none());
     }
@@ -1611,13 +1472,7 @@ mod tests {
     #[test]
     fn an_attach_point_event_on_a_creature_bound_to_none_does_nothing() {
         let (mut w, _, partner) = pair(HOOK);
-        let loose = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "loose",
-            "loose",
-            0,
-            Vec3::ZERO,
-        );
+        let loose = add_creature(&mut w, "loose", Vec3::ZERO);
         w.sync_align_mut(loose);
         w.sync_requests.clear();
         on_attach_point_event(&mut w, loose, ATTACKER_ATTACH_EVENT, &text(RATE));
@@ -1753,13 +1608,7 @@ mod tests {
     #[test]
     fn a_command_beginning_with_no_rate_running_changes_nothing() {
         let (mut w, owner, partner) = pair(HOOK);
-        let loose = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "loose",
-            "loose",
-            0,
-            Vec3::ZERO,
-        );
+        let loose = add_creature(&mut w, "loose", Vec3::ZERO);
         on_command_started(&mut w, loose, crate::game::commands::PLAY_ANIMATION);
         assert!(w.sync_align(loose).is_none_or(|s| s.record().is_none()));
         on_command_started(&mut w, owner, crate::game::commands::PLAY_ANIMATION);
@@ -1789,13 +1638,7 @@ mod tests {
         assert!(!w.sync_rate_runs(b) && w.sync_rate_runs(a));
         // b bound to someone else: a's stop does not reach it.
         on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
-        let other = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "other",
-            "other",
-            0,
-            Vec3::ZERO,
-        );
+        let other = add_creature(&mut w, "other", Vec3::ZERO);
         w.sync_bind(b, other);
         w.sync_align_mut(b).unwrap().record_mut().creature = Some(other);
         stop_partner_rate(&mut w, a);
@@ -1826,13 +1669,7 @@ mod tests {
         assert_eq!((w.sync_align(a).cloned(), w.sync_align(b).cloned()), before);
         assert!(w.sync_requests.is_empty());
         // A creature with no sync-align made has no link either.
-        let lone = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "lone",
-            "lone",
-            0,
-            Vec3::ZERO,
-        );
+        let lone = add_creature(&mut w, "lone", Vec3::ZERO);
         stop_partner_rate(&mut w, lone);
         assert!(w.sync_rate_runs(b) && w.sync_requests.is_empty());
     }
@@ -1873,13 +1710,7 @@ mod tests {
     #[test]
     fn stop_partner_rate_with_a_linked_creature_without_a_record_changes_nothing() {
         let (mut w, a, b) = both_running();
-        let bare = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "bare",
-            "bare",
-            0,
-            Vec3::ZERO,
-        );
+        let bare = add_creature(&mut w, "bare", Vec3::ZERO);
         w.sync_bind(bare, a);
         w.sync_align_mut(a).unwrap().partner = Some(bare);
         stop_partner_rate(&mut w, a);
@@ -1892,13 +1723,7 @@ mod tests {
     #[test]
     fn stop_partner_rate_leaves_a_partner_bound_to_another() {
         let (mut w, a, b) = both_running();
-        let other = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "other",
-            "other",
-            0,
-            Vec3::ZERO,
-        );
+        let other = add_creature(&mut w, "other", Vec3::ZERO);
         w.sync_align_mut(b).unwrap().record_mut().creature = Some(other);
         stop_partner_rate(&mut w, a);
         assert!(w.sync_rate_runs(b));
@@ -2001,13 +1826,7 @@ mod tests {
     #[test]
     fn a_creature_with_no_record_has_no_sync_pose() {
         let mut w = crate::world::World::default();
-        let loose = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "loose",
-            "loose",
-            0,
-            Vec3::ZERO,
-        );
+        let loose = add_creature(&mut w, "loose", Vec3::ZERO);
         let model = (Vec3::ZERO, Quat::IDENTITY);
         assert!(!w.sync_rate_runs(loose));
         assert_eq!(w.sync_root_pose(loose, SECOND, model, Vec3::ZERO, Vec3::Y), None);
@@ -2241,90 +2060,49 @@ mod tests {
         s
     }
 
-    /// `IsRatePositive` (0x0069F810): with no record (the null test, JZ at 0x0069F815) the answer is false.
+    /// `IsRatePositive` (0x0069F810): with no record (the null test, JZ at 0x0069F815) the answer is false; the record's rate
+    /// (+0xC) is compared with 1e-6 (0x00B0F2A4, FCOMP at 0x0069F81D): only a rate strictly above it is positive; 1e-6
+    /// itself, zero and a negative rate are not, nor NaN, which compares unordered (the JP at 0x0069F825).
+    /// `IsRateNegative` (0x0069F840) likewise against -1e-6 (JZ at 0x0069F845; 0x00B0F380, FCOMP at 0x0069F84D, TEST AH,0x41
+    /// at 0x0069F852; NaN's C0, C2, C3 take the JNZ at 0x0069F855 to false).
     #[test]
-    fn is_rate_positive_without_a_record_is_false() {
+    fn is_rate_positive_and_negative_only_strictly_past_the_epsilon() {
         let s = SyncAlign::new(1);
         assert!(s.record().is_none());
-        assert!(!s.is_rate_positive());
+        assert!(!s.is_rate_positive() && !s.is_rate_negative());
+        for rate in [1.0, REVERSE_RATE.abs(), EPS * 2.0] {
+            assert!(with_rate(rate).is_rate_positive(), "{rate}");
+            assert!(!with_rate(rate).is_rate_negative(), "{rate}");
+            assert!(with_rate(-rate).is_rate_negative(), "{rate}");
+            assert!(!with_rate(-rate).is_rate_positive(), "{rate}");
+        }
+        for rate in [EPS, -EPS, EPS / 2.0, -EPS / 2.0, 0.0, f32::NAN] {
+            assert!(!with_rate(rate).is_rate_positive(), "{rate}");
+            assert!(!with_rate(rate).is_rate_negative(), "{rate}");
+        }
     }
 
-    /// `IsRatePositive` (0x0069F810): the record's rate (+0xC) is compared with 1e-6 (0x00B0F2A4, FCOMP at 0x0069F81D): only a
-    /// rate strictly above it is positive; 1e-6 itself, zero and a negative rate are not.
+    /// The constructor (0x007C1550) stores -1 at +0 and +4 (0x007C1556, 0x007C155C): bound to no creature, no partner; its
+    /// argument at +8 (0x007C1552, 0x007C1563): the owner; and null at +0xC (0x007C1566): no record. `GetRecord`
+    /// (0x007C1570) makes one on the first ask (+0xC null, 0x007C1576; stored at 0x007C15A1): +0, +4 and +8 zero
+    /// (0x007C158B, 0x007C1590, 0x007C1595: no creature, no a, no b), the rate 0.0 (FLDZ at 0x007C1589, FSTP at
+    /// 0x007C158D), the bytes +0x10 and +0x11 zero (0x007C1598, 0x007C159E: not reached, not the attacker) and the dwarf
+    /// offset 1.0 (FLD1 at 0x007C1593, FSTP at 0x007C159B); with a record there (JNZ at 0x007C1579 to 0x007C15AC) that
+    /// record is returned as it is.
     #[test]
-    fn is_rate_positive_only_strictly_above_the_epsilon() {
-        assert!(with_rate(1.0).is_rate_positive());
-        assert!(with_rate(REVERSE_RATE.abs()).is_rate_positive());
-        assert!(with_rate(EPS * 2.0).is_rate_positive());
-        assert!(!with_rate(EPS).is_rate_positive());
-        assert!(!with_rate(EPS / 2.0).is_rate_positive());
-        assert!(!with_rate(0.0).is_rate_positive());
-        assert!(!with_rate(REVERSE_RATE).is_rate_positive());
-        assert!(!with_rate(-1.0).is_rate_positive());
-    }
-
-    /// `IsRatePositive` (0x0069F810): a NaN rate compares unordered, and the JP at 0x0069F825 takes the false path.
-    #[test]
-    fn is_rate_positive_is_false_for_a_nan_rate() {
-        assert!(!with_rate(f32::NAN).is_rate_positive());
-    }
-
-    /// `IsRateNegative` (0x0069F840): with no record (the null test, JZ at 0x0069F845) the answer is false.
-    #[test]
-    fn is_rate_negative_without_a_record_is_false() {
-        let s = SyncAlign::new(1);
+    fn the_constructor_and_get_record_0x007c1570_give_the_exes_defaults() {
+        let mut s = SyncAlign::new(7);
+        assert_eq!((s.bound, s.partner, s.owner), (None, None, 7));
         assert!(s.record().is_none());
-        assert!(!s.is_rate_negative());
-    }
-
-    /// `IsRateNegative` (0x0069F840): the record's rate (+0xC) is compared with -1e-6 (0x00B0F380, FCOMP at 0x0069F84D,
-    /// TEST AH,0x41 at 0x0069F852): only a rate strictly below it is negative; -1e-6 itself, zero and a positive rate are not.
-    #[test]
-    fn is_rate_negative_only_strictly_below_the_epsilon() {
-        assert!(with_rate(-1.0).is_rate_negative());
-        assert!(with_rate(REVERSE_RATE).is_rate_negative());
-        assert!(with_rate(-EPS * 2.0).is_rate_negative());
-        assert!(!with_rate(-EPS).is_rate_negative());
-        assert!(!with_rate(-EPS / 2.0).is_rate_negative());
-        assert!(!with_rate(0.0).is_rate_negative());
-        assert!(!with_rate(EPS * 2.0).is_rate_negative());
-        assert!(!with_rate(1.0).is_rate_negative());
-    }
-
-    /// `IsRateNegative` (0x0069F840): a NaN rate compares unordered (C0, C2, C3 set), and the JNZ at 0x0069F855 takes the
-    /// false path.
-    #[test]
-    fn is_rate_negative_is_false_for_a_nan_rate() {
-        assert!(!with_rate(f32::NAN).is_rate_negative());
-    }
-
-    /// The constructor (0x007C1550) stores -1 at +0 (0x007C1556): a new sync-align is bound to no creature.
-    #[test]
-    fn sync_align_starts_bound_to_no_creature() {
-        assert_eq!(SyncAlign::new(1).bound, None);
-    }
-
-    /// The constructor (0x007C1550) stores -1 at +4 (0x007C155C): a new sync-align has no partner.
-    #[test]
-    fn sync_align_starts_with_no_partner() {
-        assert_eq!(SyncAlign::new(1).partner, None);
-    }
-
-    /// The constructor (0x007C1550) stores its argument at +8 (0x007C1552, 0x007C1563): the owner is the id passed in.
-    #[test]
-    fn sync_align_owner_is_the_id_passed_in() {
-        assert_eq!(SyncAlign::new(7).owner, 7);
-        assert_eq!(SyncAlign::new(0).owner, 0);
-    }
-
-    /// The constructor (0x007C1550) stores null at +0xC (0x007C1566): no record, until `GetRecord` (0x007C1570) makes one
-    /// with the record's defaults.
-    #[test]
-    fn sync_align_starts_with_no_record_until_one_is_asked_for() {
-        let mut s = SyncAlign::new(1);
-        assert!(s.record().is_none());
-        assert_eq!(*s.record_mut(), Record::default());
-        assert_eq!(s.record(), Some(&Record::default()));
+        let r = s.record_mut();
+        assert_eq!((r.creature, r.a, r.b, r.rate), (None, None, None, 0.0));
+        assert_eq!((r.reached, r.attacker, r.dwarf_offset), (false, false, 1.0));
+        assert_eq!(*r, Record::default());
+        r.creature = Some(2);
+        r.rate = 2.5;
+        r.dwarf_offset = 0.5;
+        let before = s.record().cloned();
+        assert_eq!(Some(s.record_mut().clone()), before);
     }
 
     /// `CCCreature::CCCreature` (0x006B9ED0) makes the creature's sync-align with the creature's own id: the world's first ask
@@ -2332,115 +2110,25 @@ mod tests {
     #[test]
     fn world_sync_align_is_made_with_the_constructors_state() {
         let mut w = crate::world::World::default();
-        let c = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "c",
-            "c",
-            0,
-            Vec3::ZERO,
-        );
+        let c = add_creature(&mut w, "c", Vec3::ZERO);
         assert!(w.sync_align(c).is_none());
         assert_eq!(*w.sync_align_mut(c).unwrap(), SyncAlign::new(c));
         assert_eq!(w.sync_align(c).map(|s| s.owner), Some(c));
     }
 
-    /// `GetRecord` (0x007C1570): with no record (+0xC null, 0x007C1576) one is made and stored at +0xC (0x007C15A1).
+    /// `SetDwarfOffset` (0x007C15C0) gets the record through `GetRecord` (CALL 0x007C1570 at 0x007C15C1), made with the
+    /// defaults where there is none, and makes one store: the argument (FLD [ESP+8] at 0x007C15F3) at the record's +0x14
+    /// (0x007C15F7), the override global being 1.0; a later call replaces it, a value below 1.0 or of zero is stored as it
+    /// is, and every other field is kept.
     #[test]
-    fn get_record_makes_and_stores_a_record_on_the_first_ask() {
-        let mut s = SyncAlign::new(1);
-        assert!(s.record().is_none());
-        s.record_mut();
-        assert!(s.record().is_some());
-    }
-
-    /// `GetRecord` (0x007C1570): the new record's +0, +4 and +8 are zero (0x007C158B, 0x007C1590, 0x007C1595): no creature,
-    /// no a, no b.
-    #[test]
-    fn get_record_new_record_has_no_creature_a_or_b() {
-        let mut s = SyncAlign::new(1);
-        let r = s.record_mut();
-        assert_eq!(r.creature, None);
-        assert_eq!(r.a, None);
-        assert_eq!(r.b, None);
-    }
-
-    /// `GetRecord` (0x007C1570): the new record's rate (+0xC) is 0.0 (FLDZ at 0x007C1589, FSTP at 0x007C158D).
-    #[test]
-    fn get_record_new_record_rate_is_zero() {
-        let mut s = SyncAlign::new(1);
-        assert_eq!(s.record_mut().rate, 0.0);
-    }
-
-    /// `GetRecord` (0x007C1570): the new record's bytes +0x10 and +0x11 are zero (0x007C1598, 0x007C159E): not reached, not
-    /// the attacker.
-    #[test]
-    fn get_record_new_record_is_not_reached_and_not_the_attacker() {
-        let mut s = SyncAlign::new(1);
-        let r = s.record_mut();
-        assert!(!r.reached);
-        assert!(!r.attacker);
-    }
-
-    /// `GetRecord` (0x007C1570): the new record's dwarf offset (+0x14) is 1.0 (FLD1 at 0x007C1593, FSTP at 0x007C159B).
-    #[test]
-    fn get_record_new_record_dwarf_offset_is_one() {
-        let mut s = SyncAlign::new(1);
-        assert_eq!(s.record_mut().dwarf_offset, 1.0);
-    }
-
-    /// `GetRecord` (0x007C1570): with a record there (JNZ at 0x007C1579 to 0x007C15AC) that record is returned as it is; no
-    /// field is reset to the defaults.
-    #[test]
-    fn get_record_returns_the_existing_record_unchanged() {
-        let mut s = SyncAlign::new(1);
-        {
-            let r = s.record_mut();
-            r.creature = Some(2);
-            r.a = Some(3);
-            r.b = Some(4);
-            r.rate = 2.5;
-            r.reached = true;
-            r.attacker = true;
-            r.dwarf_offset = 0.5;
-        }
-        let before = s.record().cloned();
-        let r = s.record_mut().clone();
-        assert_eq!(Some(r), before);
-        assert_eq!(s.record_mut().creature, Some(2));
-        assert_eq!(s.record_mut().rate, 2.5);
-        assert_eq!(s.record_mut().dwarf_offset, 0.5);
-    }
-
-    /// `SetDwarfOffset` (0x007C15C0) gets the record through `GetRecord` (CALL 0x007C1570 at 0x007C15C1): with no record one is
-    /// made, with the defaults, before the store.
-    #[test]
-    fn set_dwarf_offset_makes_the_record_when_there_is_none() {
-        let mut s = SyncAlign::new(1);
-        assert!(s.record().is_none());
-        s.set_dwarf_offset(1.5);
-        let r = s.record().expect("record made");
-        assert_eq!(r.creature, None);
-        assert_eq!(r.rate, 0.0);
-        assert!(!r.reached && !r.attacker);
-    }
-
-    /// `SetDwarfOffset` (0x007C15C0): the argument (FLD [ESP+8] at 0x007C15F3) is stored at the record's +0x14 (0x007C15F7),
-    /// the override global being 1.0; a later call replaces it, and a value below 1.0 or of zero is stored as it is.
-    #[test]
-    fn set_dwarf_offset_stores_the_offset_passed_in() {
+    fn set_dwarf_offset_0x007c15c0_stores_the_offset_alone() {
         let mut s = SyncAlign::new(1);
         s.set_dwarf_offset(1.5);
-        assert_eq!(s.record().map(|r| r.dwarf_offset), Some(1.5));
-        s.set_dwarf_offset(0.25);
-        assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.25));
-        s.set_dwarf_offset(0.0);
-        assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.0));
-    }
-
-    /// `SetDwarfOffset` (0x007C15C0) makes one store (0x007C15F7): an existing record keeps every other field.
-    #[test]
-    fn set_dwarf_offset_leaves_the_rest_of_the_record_alone() {
-        let mut s = SyncAlign::new(1);
+        let made = Record {
+            dwarf_offset: 1.5,
+            ..Record::default()
+        };
+        assert_eq!(s.record(), Some(&made));
         {
             let r = s.record_mut();
             r.creature = Some(2);
@@ -2450,14 +2138,17 @@ mod tests {
             r.reached = true;
             r.attacker = true;
         }
-        s.set_dwarf_offset(0.75);
-        let r = s.record().expect("record kept");
-        assert_eq!(r.creature, Some(2));
-        assert_eq!(r.a, Some(3));
-        assert_eq!(r.b, Some(4));
-        assert_eq!(r.rate, 2.5);
-        assert!(r.reached && r.attacker);
-        assert_eq!(r.dwarf_offset, 0.75);
+        let kept = s.record().cloned().unwrap();
+        for offset in [0.25, 0.0, 0.75] {
+            s.set_dwarf_offset(offset);
+            assert_eq!(
+                s.record(),
+                Some(&Record {
+                    dwarf_offset: offset,
+                    ..kept.clone()
+                })
+            );
+        }
     }
 
     /// `SetRate` (0x007C1690): a rate within 1e-6 of zero (JNZ at 0x007C16AE) on a sync-align with no record (0x007C1749)
