@@ -961,66 +961,51 @@ mod tests {
         (w, hero, other, foe, ask)
     }
 
-    /// 0x0070D943: the event's number is the request's (+0x5C).
+    /// The event `deliver_target_event` 0x0070D8D0 builds from a request, one rule to a bullet:
+    /// - 0x0070D943: the event's number is the request's (+0x5C).
+    /// - 0x0070D8F6, 0x0070D939: the creator is the controlled creature when the event is made, not the caller.
+    /// - 0x0070D96B: the event goes to the request's receiver (+0x64).
+    /// - 0x0070D946: object 0 is the target as given, OBJECT_INVALID for the ground, and the event's only object.
+    /// - 0x0070D954: vector 0 is the point alone, with no area and no facing, whatever the target.
+    /// - 0x0070D959-0x0070D966: a request's string is the event's own script, never a data string; with none there is no
+    ///   own script. The event carries no ints, floats or strings.
     #[test]
-    fn deliver_target_event_0x0070d8d0_numbers_the_event_as_requested() {
-        let (w, _, _, foe, ask) = with_request();
+    fn deliver_target_event_0x0070d8d0_builds_the_event_from_the_request() {
+        let (mut w, hero, other, foe, ask) = with_request();
         for event in [1001, 1002, 7] {
             let req = ScriptTarget { event, ..ask.clone() };
-            assert_eq!(req.build_target_event(&w, foe, Vec3::ZERO).kind, event);
+            assert_eq!(
+                req.build_target_event(&w, foe, Vec3::ZERO).kind,
+                event,
+                "number {event}"
+            );
         }
-    }
-
-    /// 0x0070D8F6, 0x0070D939: the creator is the controlled creature when the event is made, not the caller.
-    #[test]
-    fn deliver_target_event_0x0070d8d0_is_made_by_the_controlled_creature() {
-        let (mut w, hero, other, foe, ask) = with_request();
-        assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
-        assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).creator, hero);
-        crate::game::party::selection::set_selection_list(&mut w, &[other], true);
-        assert_eq!(crate::game::party::selection::controlled(w.party_state()), other);
-        assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).creator, other);
-        let not_caller = ScriptTarget { caller: foe, ..ask };
-        assert_eq!(not_caller.build_target_event(&w, foe, Vec3::ZERO).creator, other);
-    }
-
-    /// 0x0070D96B: the event goes to the request's receiver (+0x64).
-    #[test]
-    fn deliver_target_event_0x0070d8d0_goes_to_the_receiver() {
-        let (w, hero, _, foe, ask) = with_request();
-        assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).target, ask.receiver);
-        let to_hero = ScriptTarget { receiver: hero, ..ask };
-        assert_eq!(to_hero.build_target_event(&w, foe, Vec3::ZERO).target, hero);
-    }
-
-    /// 0x0070D946: object 0 is the target as given, OBJECT_INVALID for the ground, and the event's only object.
-    #[test]
-    fn deliver_target_event_0x0070d8d0_object_0_is_the_target_as_given() {
-        let (w, _, _, foe, ask) = with_request();
+        let to_hero = ScriptTarget {
+            receiver: hero,
+            ..ask.clone()
+        };
+        assert_eq!(
+            ask.build_target_event(&w, foe, Vec3::ZERO).target,
+            ask.receiver,
+            "receiver"
+        );
+        assert_eq!(
+            to_hero.build_target_event(&w, foe, Vec3::ZERO).target,
+            hero,
+            "receiver, another"
+        );
         assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).data.objects(), vec![foe]);
         assert_eq!(
             ask.build_target_event(&w, OBJECT_INVALID, Vec3::ZERO).data.objects(),
-            vec![OBJECT_INVALID]
+            vec![OBJECT_INVALID],
+            "the ground"
         );
-    }
-
-    /// 0x0070D954: vector 0 is the point alone, with no area and no facing, whatever the target.
-    #[test]
-    fn deliver_target_event_0x0070d8d0_vector_0_is_the_point_alone() {
-        let (w, _, _, foe, ask) = with_request();
         let point = Vec3::new(3.0, 4.0, 5.0);
         for target in [foe, OBJECT_INVALID] {
             let e = ask.build_target_event(&w, target, point);
-            assert_eq!(e.data.vectors().len(), 1);
-            assert_eq!(e.data.vectors()[0], point);
+            assert_eq!(e.data.vectors().len(), 1, "vectors, target {target}");
+            assert_eq!(e.data.vectors()[0], point, "vector 0, target {target}");
         }
-    }
-
-    /// 0x0070D959-0x0070D966: a request's string is the event's own script, never a data string; with none there is no
-    /// own script. The event carries no ints, floats or strings.
-    #[test]
-    fn deliver_target_event_0x0070d8d0_the_string_is_the_events_own_script() {
-        let (w, _, _, foe, ask) = with_request();
         let e = ask.build_target_event(&w, foe, Vec3::ZERO);
         assert!(e.data.strings().is_empty());
         assert!(e.data.ints().is_empty());
@@ -1028,12 +1013,26 @@ mod tests {
         assert_eq!(ask.own_script(), Some("tag"));
         let plain = ScriptTarget {
             text: String::new(),
-            ..ask
+            ..ask.clone()
         };
         assert!(plain.own_script().is_none());
         assert!(plain.build_target_event(&w, foe, Vec3::ZERO).data.strings().is_empty());
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
+        assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).creator, hero, "creator");
+        crate::game::party::selection::set_selection_list(&mut w, &[other], true);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), other);
+        assert_eq!(
+            ask.build_target_event(&w, foe, Vec3::ZERO).creator,
+            other,
+            "creator, another"
+        );
+        let not_caller = ScriptTarget { caller: foe, ..ask };
+        assert_eq!(
+            not_caller.build_target_event(&w, foe, Vec3::ZERO).creator,
+            other,
+            "creator, not the caller"
+        );
     }
-
     /// A world with `n` creatures made active members of the party, in that order.
     fn with_members(n: usize) -> (World, Vec<u32>) {
         let mut w = World::default();
@@ -1479,7 +1478,8 @@ mod tests {
     }
 
     /// GameModeExplore::MarkAimedArea 0x00710B90 (0x00710C21, 0x00710D8F): with no good aim nothing is marked, the
-    /// placeable and the creature at the centre included.
+    /// placeable and the creature at the centre included. 0x00710C9A, 0x00710E89: the creature's shape marks nothing, even
+    /// with a good aim.
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_marks_nothing_without_a_good_aim() {
         let (mut w, area, _) = aimed_world();
@@ -1489,8 +1489,15 @@ mod tests {
         assert!(marked(&w, false, &circle(), Some(crate::world::rooms::RoomMask::ALL), 0.5).is_empty());
         let both = marked(&w, true, &circle(), Some(crate::world::rooms::RoomMask::ALL), 0.5);
         assert!(both.contains(&p) && both.contains(&c));
+        let shape = AimedArea {
+            shape: AimShape::Creature,
+            ..circle()
+        };
+        assert!(
+            marked(&w, true, &shape, Some(crate::world::rooms::RoomMask::ALL), 0.5).is_empty(),
+            "the creature's shape"
+        );
     }
-
     /// 0x00710BEC to 0x00710C1F: the aim is good by the cursor object (`AimObjectValid` 0x0070F090) alone, or by the pick's
     /// record (`AimRecordValid` 0x0070F030) alone, both with the aim's target type; neither, it is not.
     #[test]
@@ -1517,20 +1524,6 @@ mod tests {
             Pointed::Ground { walkable: false },
             None
         ));
-    }
-
-    /// 0x00710C9A, 0x00710E89: the creature's shape marks nothing, even with a good aim.
-    #[test]
-    fn game_mode_explore_mark_aimed_area_0x00710b90_the_creatures_shape_marks_nothing() {
-        let (mut w, area, _) = aimed_world();
-        w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        build_trees(&mut w);
-        let shape = AimedArea {
-            shape: AimShape::Creature,
-            ..circle()
-        };
-        assert!(marked(&w, true, &shape, Some(crate::world::rooms::RoomMask::ALL), 0.5).is_empty());
     }
 
     /// 0x00710D1D (`WithinRadius2D` 0x004EB340, the object's radius 0): a placeable of the area, active or not, is marked
@@ -1634,91 +1627,66 @@ mod tests {
         assert!(!preset.contains(&beyond), "and not 2.7");
     }
 
-    /// 0x00710F26: a creature that is not interactive (+0x42C clear) is not marked, though inside.
+    /// 0x00710F26: a creature that is not interactive (+0x42C clear) is not marked, though inside. 0x00710F35 to
+    /// 0x00710F3C: the controlled creature is never marked, though inside.
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_not_interactive_is_not_marked() {
-        let (mut w, area, _) = aimed_world();
+        let (mut w, area, me) = aimed_world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.standing_mut(c).unwrap().interaction.interactive = false;
-        build_trees(&mut w);
-        assert!(marked(&w, true, &circle(), Some(crate::world::rooms::RoomMask::ALL), 0.5).is_empty());
-    }
-
-    /// 0x00710F35 to 0x00710F3C: the controlled creature is never marked, though inside.
-    #[test]
-    fn game_mode_explore_mark_aimed_area_0x00710b90_the_controlled_creature_is_not_marked() {
-        let (mut w, _, me) = aimed_world();
         let at_me = AimedArea {
             centre: w.place(me).unwrap().position,
             ..circle()
         };
         build_trees(&mut w);
-        assert!(marked(&w, true, &at_me, Some(crate::world::rooms::RoomMask::ALL), 0.5).is_empty());
+        let all = Some(crate::world::rooms::RoomMask::ALL);
+        assert!(marked(&w, true, &circle(), all, 0.5).is_empty(), "not interactive");
+        assert!(marked(&w, true, &at_me, all, 0.5).is_empty(), "the controlled creature");
     }
-
     /// GameModeExplore::UpdateAim 0x00710F80 (0x00710FFD to 0x007113C4): with no good aim there is no mark, whatever the shape.
+    /// 0x00711422: EndTargeting runs `UpdateAim` after the reset, when no aim is up and so none is good: the mark is taken
+    /// away, whatever shape the ended aim had. 0x00710FEE: the creature's shape has no mark, even with a good aim.
     #[test]
     fn game_mode_explore_update_aim_0x00710f80_no_good_aim_has_no_mark() {
         let at = Vec3::new(3.0, 0.0, 0.0);
         for shape in [AimShape::Circle, AimShape::Cone, AimShape::Creature] {
             assert_eq!(update_aim(false, shape, at, Vec3::ZERO, Some(10.0)), None, "{shape:?}");
         }
-    }
-
-    /// GameModeExplore::EndTargeting 0x007113F0 (0x0071141B): `ResetAbilityTargeting` leaves no aim up, a script's request
-    /// or any other the host keeps.
-    #[test]
-    fn game_mode_explore_end_targeting_0x007113f0_leaves_no_aim_up() {
-        let mut script = Some(request_of(4.0));
-        end_targeting(&mut script);
-        assert_eq!(script, None);
-        let mut ability = Some(7);
-        end_targeting(&mut ability);
-        assert_eq!(ability, None);
-    }
-
-    /// 0x00711422: `UpdateAim` runs after the reset, when no aim is up and so none is good: the mark is taken away, whatever
-    /// shape the ended aim had.
-    #[test]
-    fn game_mode_explore_end_targeting_0x007113f0_takes_the_mark_away() {
         for shape in [AimShape::Circle, AimShape::Cone] {
             let mut aim = Some(shape);
             end_targeting(&mut aim);
             // No aim: nothing for `aim_good` to judge, so `UpdateAim` is run with no good aim.
             let good = aim.is_some();
             assert_eq!(
-                update_aim(good, shape, Vec3::new(3.0, 0.0, 0.0), Vec3::ZERO, Some(10.0)),
+                update_aim(good, shape, at, Vec3::ZERO, Some(10.0)),
                 None,
-                "{shape:?}"
+                "{shape:?} after the end"
             );
         }
-    }
-
-    /// 0x00711427 to 0x00711455: the cursor set is "standard" on every call, with no test of the aim: the same with one up
-    /// and with none.
-    #[test]
-    fn game_mode_explore_end_targeting_0x007113f0_sets_the_standard_cursor_with_or_without_an_aim() {
-        let mut aim = Some(request_of(4.0));
-        assert_eq!(end_targeting(&mut aim), crate::input::cursor::STANDARD);
-        assert_eq!(end_targeting(&mut aim), crate::input::cursor::STANDARD);
-        assert_eq!(end_targeting(&mut None::<ScriptTarget>), "standard");
-    }
-
-    /// 0x00710FEE: the creature's shape has no mark, even with a good aim.
-    #[test]
-    fn game_mode_explore_update_aim_0x00710f80_the_creatures_shape_has_no_mark() {
         assert_eq!(
-            update_aim(
-                true,
-                AimShape::Creature,
-                Vec3::new(3.0, 0.0, 0.0),
-                Vec3::ZERO,
-                Some(10.0)
-            ),
-            None
+            update_aim(true, AimShape::Creature, at, Vec3::ZERO, Some(10.0)),
+            None,
+            "the creature's shape, good"
         );
     }
-
+    /// GameModeExplore::EndTargeting 0x007113F0 (0x0071141B): `ResetAbilityTargeting` leaves no aim up, a script's request
+    /// or any other the host keeps. 0x00711427 to 0x00711455: the cursor set is "standard" on every call, with no test of the
+    /// aim: the same with one up and with none.
+    #[test]
+    fn game_mode_explore_end_targeting_0x007113f0_leaves_no_aim_up() {
+        let mut script = Some(request_of(4.0));
+        assert_eq!(end_targeting(&mut script), crate::input::cursor::STANDARD);
+        assert_eq!(script, None);
+        let mut ability = Some(7);
+        end_targeting(&mut ability);
+        assert_eq!(ability, None);
+        assert_eq!(
+            end_targeting(&mut script),
+            crate::input::cursor::STANDARD,
+            "with no aim up"
+        );
+        assert_eq!(end_targeting(&mut None::<ScriptTarget>), "standard");
+    }
     /// 0x007110FF: a circle's mark is centred at the aimed point, its height kept, with no direction.
     #[test]
     fn game_mode_explore_update_aim_0x00710f80_a_circle_is_centred_at_the_point() {

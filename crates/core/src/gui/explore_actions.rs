@@ -3,7 +3,7 @@
 //!
 //! - **The kind** of action an object offers: `GetPrimaryActionKind` (0x0070CAD0) and `GetSecondaryActionKind` (0x0070CC50),
 //!   by the object's type byte (+0x14): 6 a creature, 7 an item (kind 7, which nothing carries out), 10 a placeable;
-//!   `primary_kind` and `secondary_kind`.
+//!   [`get_primary_action_kind`] and [`get_secondary_action_kind`].
 //! - **Carrying it out**: `PerformActionOnTarget` (0x00712830), by the kind: 3 talks, 4 attacks, 5 selects, 6 deselects, 8 uses;
 //!   [`perform_action_on_target`]. Its callers are the primary click under the cursor (0x007132B0), the secondary one (0x00713300),
 //!   the default and secondary action messages on the selected target (`g_selectedTarget`; 0x00713350, 0x00713390), and
