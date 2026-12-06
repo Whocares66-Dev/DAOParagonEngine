@@ -90,7 +90,7 @@ impl Functions<'_> {
             .game
             .world
             .get(o)
-            .is_some_and(|c| c.kind == ObjectType::Creature && self.game.world.moving.contains(&o));
+            .is_some_and(|c| c.kind == ObjectType::Creature && self.game.world.moving(o));
         m.push(Value::Int(moving.into()));
         Ok(())
     }

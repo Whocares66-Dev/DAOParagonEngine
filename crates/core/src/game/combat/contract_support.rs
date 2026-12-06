@@ -873,7 +873,7 @@ pub(crate) fn square_trigger(w: &mut World, area: u32) -> u32 {
         Vec2::new(1.0, 1.0),
         Vec2::new(-1.0, 1.0),
     ];
-    w.triggers.push((trigger, square));
+    w.insert_trigger_outline(trigger, square);
     trigger
 }
 

@@ -177,8 +177,8 @@ pub(crate) fn has_rules(world: &World) -> bool {
 /// The components through which a system has access to the rules' world, for the frame's order check
 /// (`frame::unordered_world_writers`): the state, the clock, the object table, the objects and the components that have
 /// left them (the effects, the place, the activity, the orders, the script state, the model state, the holdings, the
-/// standing, the abilities, the properties, the sub-action progress, the loaded shots); none before the rules' world is
-/// registered.
+/// standing, the abilities, the properties, the sub-action progress, the loaded shots, the movement records, a walked
+/// trigger's outline); none before the rules' world is registered.
 pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
     [
         world.component_id::<WorldState>(),
@@ -206,6 +206,12 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
         world.component_id::<paragon_core::world::objects::trigger::Trigger>(),
         world.component_id::<paragon_core::world::objects::sound::Sound>(),
         world.component_id::<paragon_core::world::objects::waypoint::Waypoint>(),
+        world.component_id::<paragon_core::world::state::movement_controller::Moving>(),
+        world.component_id::<paragon_core::world::state::movement_controller::MovementOff>(),
+        world.component_id::<paragon_core::world::state::movement_controller::MoveDirection>(),
+        world.component_id::<paragon_core::world::state::movement_controller::PathTarget>(),
+        world.component_id::<paragon_core::world::state::movement_controller::PathBlocker>(),
+        world.component_id::<paragon_core::world::objects::trigger::TriggerOutline>(),
     ]
     .into_iter()
     .flatten()

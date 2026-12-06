@@ -100,11 +100,11 @@ fn a_creatures_regions_are_those_holding_its_position() {
             Also::OtherArea => {
                 let (other, outline) = (
                     w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO),
-                    w.triggers[0].1.clone(),
+                    w.trigger_outline(trigger).expect("the trigger walked").to_vec(),
                 );
                 sphere_at(&mut w, other, 0.0, 1.0);
                 let far = w.add(ObjectType::Trigger, "g", "g", other, Vec3::ZERO);
-                w.triggers.push((far, outline));
+                w.insert_trigger_outline(far, outline);
             }
             Also::Gone => {
                 w.destroy(aoe);

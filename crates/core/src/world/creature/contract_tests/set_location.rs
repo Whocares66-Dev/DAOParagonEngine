@@ -161,7 +161,7 @@ fn a_creature_set_at_a_place_is_listed_in_the_triggers_it_stands_in() {
         let centre = if snapped { Vec2::ZERO } else { Vec2::new(5.0, 0.0) };
         let trigger =
             p.w.add(ObjectType::Trigger, "t", "t", area, Vec3::new(centre.x, centre.y, 0.0));
-        p.w.triggers = vec![(trigger, square(centre))];
+        p.w.set_trigger_outlines(vec![(trigger, square(centre))]);
         assert!(!crate::game::combat::aoe::listed(&p.w, c, trigger), "{case}");
         let mut f = crate::scripting::delivery::functions(&mut p.w);
         if snapped {

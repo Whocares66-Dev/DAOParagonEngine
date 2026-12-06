@@ -1911,7 +1911,7 @@ mod creature_set_active_tests {
     fn creature_set_active_0x006b5d90_refreshes_the_triggers_inside_the_call() {
         let (mut w, area) = world();
         let t = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-        w.triggers = vec![(
+        w.set_trigger_outlines(vec![(
             t,
             vec![
                 Vec2::new(-1.0, -1.0),
@@ -1919,7 +1919,7 @@ mod creature_set_active_tests {
                 Vec2::new(1.0, 1.0),
                 Vec2::new(-1.0, 1.0),
             ],
-        )];
+        )]);
         let c = alive(&mut w, area);
         w.set_active(c, false);
         assert!(!w.creature_data(c).regions.contains(&t));
@@ -1996,7 +1996,7 @@ mod creature_set_active_tests {
     fn creature_set_active_0x006b5d90_the_activations_snap_refreshes_the_triggers_where_it_lands() {
         let (mut w, area) = world();
         let t = w.add(ObjectType::Trigger, "t", "t", area, FOUND);
-        w.triggers = vec![(
+        w.set_trigger_outlines(vec![(
             t,
             vec![
                 Vec2::new(3.0, 4.0),
@@ -2004,7 +2004,7 @@ mod creature_set_active_tests {
                 Vec2::new(5.5, 6.0),
                 Vec2::new(3.0, 6.0),
             ],
-        )];
+        )]);
         let c = alive(&mut w, area);
         w.set_active(c, false);
         let host = Ground::default();

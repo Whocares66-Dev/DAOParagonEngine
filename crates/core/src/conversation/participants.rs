@@ -255,7 +255,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
         enters_dialogue(world, scripts, object);
         // A creature's movement controller is turned off after the event (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD), so its
         // `IsMoving` (0x00A630E0) answers false until the release.
-        world.movement_off.insert(object);
+        world.set_movement_enabled(object, false);
     }
     // The creature's clear (CALL 0x0073C930 at 0x007F25F9), or the placeable's (at 0x007F26C2); an object of neither class has
     // none.

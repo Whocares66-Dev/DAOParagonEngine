@@ -20,10 +20,12 @@ use crate::game::items::list_item_location::Holdings;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::objects::trigger::TriggerOutline;
 use crate::world::properties::set::CreatureProperties;
 use crate::world::state::activity::Activity;
 use crate::world::state::effect_pictures::VfxRemoval;
 use crate::world::state::effects_holder::Effects;
+use crate::world::state::movement_controller::MovementParts;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 use crate::world::state::object::kind_parts::KindParts;
@@ -313,9 +315,9 @@ impl World {
 
     /// The objects of `made` moved into this world under their ids (each one's kind, object, effects, place, activity,
     /// orders, script state, model state, holdings, standing, abilities, properties, sub-action progress, loaded shots
-    /// and kind part), in place of this world's, which are despawned with their entities; `made`'s id pools with them.
-    /// The Bevy world itself is kept: a host's own entities and resources stay, and what it kept on an old object's
-    /// entity goes with that entity.
+    /// and kind part, and where it has them its movement records and a trigger's walked outline), in place of this
+    /// world's, which are despawned with their entities; `made`'s id pools with them. The Bevy world itself is kept: a
+    /// host's own entities and resources stay, and what it kept on an old object's entity goes with that entity.
     pub(crate) fn replace_objects(&mut self, made: &mut World) {
         let gone: Vec<Entity> = self.0.resource::<Objects>().by_id.values().copied().collect();
         for entity in gone {
@@ -326,6 +328,8 @@ impl World {
                 continue;
             };
             let parts = KindParts::take(&mut made.0.entity_mut(entity));
+            let movement = MovementParts::take(&mut made.0.entity_mut(entity));
+            let outline = made.0.entity_mut(entity).take::<TriggerOutline>();
             if let Some((
                 kind,
                 object,
@@ -366,6 +370,10 @@ impl World {
                     held,
                 ));
                 parts.put(&mut spawned);
+                movement.put(&mut spawned);
+                if let Some(outline) = outline {
+                    spawned.insert(outline);
+                }
             }
         }
         self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;
@@ -402,7 +410,7 @@ impl World {
         }
         self.spawn_dead_pending.retain(|o| !gone.contains(o));
         self.release_shown.retain(|(o, _, _)| !gone.contains(o));
-        self.path_blockers.retain(|k, v| !gone.contains(k) && !gone.contains(v));
+        self.forget_path_blockers(&gone);
         self.additive_animations.retain(|(o, ..)| !gone.contains(o));
         self.party_state.motion.retain(|o, _| !gone.contains(o));
         self.party_state.membership.forget_unloaded(&gone);

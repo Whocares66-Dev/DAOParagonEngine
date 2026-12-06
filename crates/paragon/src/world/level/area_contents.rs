@@ -108,7 +108,7 @@ fn load_area(
     });
     if let Some(outlines) = kept_outlines {
         // Its script triggers' outlines, the regions a creature is sought in while it is shown (aoe.rs `regions_at`).
-        rules::rules_mut(world).triggers = outlines;
+        rules::rules_mut(world).set_trigger_outlines(outlines);
         info!("area {}: entered as the list in memory keeps it", area.tag);
     } else {
         // Each creature's looks, a save's where a save keeps it (`character::saved_look`), and its files made ready on the
@@ -159,7 +159,7 @@ fn load_area(
                 );
                 // The area's script triggers and their outlines, which a creature's regions are sought among (aoe.rs
                 // `regions_at`).
-                rules::rules_mut(world).triggers = made.outlines.clone();
+                rules::rules_mut(world).set_trigger_outlines(made.outlines.clone());
                 keep_area(world, area_object, area.clone(), made);
                 continue;
             }

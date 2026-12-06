@@ -1152,7 +1152,7 @@ fn command_complete_names_the_blocker_of_a_creatures_minus_nine() {
         let (mut w, area, c) = owner();
         let blocker = w.add(ObjectType::Placeable, "door", "door", area, Vec3::new(2.0, 0.0, 0.0));
         // The blocker the creature's path search found (`PathBlocker` 0x006A7E10); a placeable has no path search.
-        w.path_blockers.insert(c, blocker);
+        w.insert_path_blocker(c, blocker);
         let o = if is_creature { c } else { placeable(&mut w, area) };
         let _ = completes(&mut w, o);
         failed(&mut w, o, of(WAIT), result);

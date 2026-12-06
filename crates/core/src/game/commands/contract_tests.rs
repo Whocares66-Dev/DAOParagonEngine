@@ -539,10 +539,10 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
         };
         let enabled = f.game.world.movement_enabled(o);
         if updated.moving || body.controller.is_moving(enabled, drawn) {
-            f.game.world.moving.insert(o);
+            f.game.world.set_moving(o, true);
         } else {
-            f.game.world.moving.remove(&o);
-            f.game.world.move_direction.remove(&o);
+            f.game.world.set_moving(o, false);
+            f.game.world.remove_move_direction(o);
         }
         let held = updated.clip_began || anim.root_motion_clip_held();
         if let Some(turned) = updated.turned.filter(|_| !held) {
@@ -559,7 +559,7 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
         if let Some(to) = placed {
             let stepped = (to - at).xy();
             if stepped.length_squared() > 0.0 {
-                f.game.world.move_direction.insert(o, stepped);
+                f.game.world.insert_move_direction(o, stepped);
             }
             crate::world::placement::set_position(f.game.world, f.game.tables(), o, to, false);
         }

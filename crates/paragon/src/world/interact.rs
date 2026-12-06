@@ -57,7 +57,7 @@ fn placeable_collisions(world: &mut World, mut state: Local<CollisionState>) {
     let w = rules::rules(world);
     let paused = w.paused() || w.world_held();
     let who = paragon_core::game::party::selection::controlled(w);
-    let moving = w.moving.contains(&who);
+    let moving = w.moving(who);
     let mut overlapping = std::collections::HashSet::new();
     if !paused && let Some(feet) = w.place(who).map(|o| o.position) {
         let capsule = rules::rules_mut(world).with_installed_tables(|f| {
@@ -172,8 +172,8 @@ fn controller_triggers(world: &mut World, mut tracker: Local<paragon_core::game:
 /// Each creature's crossings of the area's triggers and areas of effect, as ENTER and EXIT to each: the one record of
 /// what a creature stands in and its diff (paragon_core's `creatures_moved`, the engine's 0x006AE100; DAOLib
 /// dev/script_commands/aoe.md, "A creature walking in"), a trigger's test its outline (0x00799130, an even-odd crossing
-/// count in x and y), the outlines the area's load gave the world (`World::triggers`). Exclusive: the crossings' events
-/// are rules over the whole world.
+/// count in x and y), the outlines the area's load gave the world (`World::trigger_outline`). Exclusive: the crossings'
+/// events are rules over the whole world.
 fn cross_triggers(world: &mut World) {
     if rules::has_rules(world) {
         paragon_core::game::combat::aoe::creatures_moved(rules::rules_mut(world));

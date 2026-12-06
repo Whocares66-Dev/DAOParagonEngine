@@ -331,21 +331,21 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
     on_game(&mut w, Some(&host), |g| {
         crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
     });
-    w.moving.insert(hero);
-    w.move_direction.insert(hero, Vec2::new(0.0, 4.0));
+    w.set_moving(hero, true);
+    w.insert_move_direction(hero, Vec2::new(0.0, 4.0));
     on_game(&mut w, Some(&host), |g| {
         crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
     });
-    w.move_direction.insert(hero, Vec2::ZERO);
+    w.insert_move_direction(hero, Vec2::ZERO);
     on_game(&mut w, Some(&host), |g| {
         crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
     });
-    w.move_direction.insert(hero, Vec2::new(0.0, 4.0));
+    w.insert_move_direction(hero, Vec2::new(0.0, 4.0));
     w.frozen.insert(hero);
     on_game(&mut w, Some(&host), |g| {
         crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
     });
-    w.movement_off.insert(hero);
+    w.set_movement_enabled(hero, false);
     on_game(&mut w, Some(&host), |g| {
         crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
     });

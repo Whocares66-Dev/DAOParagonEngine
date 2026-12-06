@@ -183,7 +183,8 @@ pub struct KeptAreas(pub std::collections::HashMap<u32, KeptArea>);
 /// One area of the list in memory ([`KeptAreas`]).
 pub struct KeptArea {
     pub area: Area,
-    /// Its script triggers' outlines, by their objects: the regions a creature is sought in (`World::triggers`) while it is shown.
+    /// Its script triggers' outlines, by their objects: the regions a creature is sought in (`World::trigger_outline`)
+    /// while it is shown.
     pub outlines: Vec<(u32, Vec<paragon_core::math::Vec2>)>,
     /// The objects its load made of its own sound list (`area.sounds`), in the list's order: what the scripts' sound
     /// commands change and a save writes Active and the id from (`CCArea::ReadSoundList` 0x0067DA40).

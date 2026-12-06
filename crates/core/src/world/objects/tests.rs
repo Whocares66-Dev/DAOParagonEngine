@@ -238,15 +238,15 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
     assert_eq!(w.place(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
     // A moving creature's search is NearestFree (0x00A630E0), a standing one's GetSafeLocation, and one held by a scene
     // (bound: its controller off, +0x75 clear) counts as standing.
-    w.moving.insert(c);
-    w.move_direction.insert(c, Vec2::new(3.0, 0.0));
+    w.set_moving(c, true);
+    w.insert_move_direction(c, Vec2::new(3.0, 0.0));
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));
     assert_eq!(w.place(c).unwrap().position, Vec3::new(8.5, 0.0, 7.0));
-    w.movement_off.insert(c);
+    w.set_movement_enabled(c, false);
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));
     assert_eq!(w.place(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
-    w.movement_off.clear();
-    w.moving.clear();
+    w.set_movement_enabled(c, true);
+    w.set_moving(c, false);
     // Loading: as given.
     w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));

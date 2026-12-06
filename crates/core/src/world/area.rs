@@ -391,11 +391,11 @@ pub const SOUNDS_REGION: i32 = 4;
 /// A music region (TRAM): its slot 115, `MOV EAX, 0x5` at 0x0046E640.
 pub const MUSIC_REGION: i32 = 5;
 
-/// Whether a trigger of `kind` ([`trigger_kind`]) joins its area's trigger list (+0x1C0), the one a creature's regions are
-/// sought among (`World::triggers`): `CCTrigger::SetLocation` (0x0079B6B0) pushes the trigger's id there (0x0079B716) only
-/// when its class's slots 0x1D4 and 0x1D8 both answer 0 (0x0079B6ED, 0x0079B6FD). The plain trigger, the transition, the
-/// trap and the music region inherit `Stub::ReturnZero` (0x004137B0) for both; the reverb and sounds regions answer
-/// otherwise and stay off it (DAOLib dev/AUDIO.md).
+/// Whether a trigger of `kind` ([`trigger_kind`]) joins its area's trigger list (+0x1C0), the one a creature's regions
+/// are sought among (`World::trigger_outline`): `CCTrigger::SetLocation` (0x0079B6B0) pushes the trigger's id there
+/// (0x0079B716) only when its class's slots 0x1D4 and 0x1D8 both answer 0 (0x0079B6ED, 0x0079B6FD). The plain trigger,
+/// the transition, the trap and the music region inherit `Stub::ReturnZero` (0x004137B0) for both; the reverb and
+/// sounds regions answer otherwise and stay off it (DAOLib dev/AUDIO.md).
 pub fn on_area_trigger_list(kind: i32) -> bool {
     kind != REVERB_REGION && kind != SOUNDS_REGION
 }

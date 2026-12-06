@@ -297,7 +297,7 @@ fn queue_region_event(world: &mut World, region: u32, enter: bool, creature: u32
 }
 
 /// The areas of effect and triggers a creature stands in (0x0073EFE0 over the area's +0x1C0 vector): every area of
-/// effect of its area and every trigger of `World::triggers` (the area's script triggers the host walks;
+/// effect of its area and every trigger of `World::trigger_outline` (the area's script triggers the host walks;
 /// `CCTrigger::SetLocation` 0x0079B6B0 leaves the reverb and volume ones off +0x1C0, DAOLib dev/AUDIO.md) whose
 /// containment (+0x180) holds for its position as a point: an area of effect's in 3D ([`AoeData::contains`]), a
 /// trigger's in x and y by its outline
@@ -312,11 +312,6 @@ pub fn regions_at(world: &World, creature: u32) -> Vec<u32> {
     regions_among(world, creature, &region_candidates(world))
 }
 
-/// The outline of a trigger the host walks, none for any other id.
-fn trigger_outline(world: &World, id: u32) -> Option<&[Vec2]> {
-    world.triggers.iter().find(|t| t.0 == id).map(|t| t.1.as_slice())
-}
-
 /// The regions that could hold a creature: every area of effect and every trigger walked, whatever their area.
 fn region_candidates(world: &World) -> Vec<u32> {
     world
@@ -324,7 +319,7 @@ fn region_candidates(world: &World) -> Vec<u32> {
         .into_iter()
         .filter(|&id| {
             world.get(id).is_some_and(|o| {
-                world.aoe(id).is_some() || o.kind == ObjectType::Trigger && trigger_outline(world, id).is_some()
+                world.aoe(id).is_some() || o.kind == ObjectType::Trigger && world.trigger_outline(id).is_some()
             })
         })
         .collect()
@@ -352,7 +347,8 @@ fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
                         Some(a) => a.contains(place.position, at),
                         None => {
                             o.kind == ObjectType::Trigger
-                                && trigger_outline(world, id)
+                                && world
+                                    .trigger_outline(id)
                                     // The call through slot 0x180 of the trigger's vftable.
                                     .is_some_and(|outline| interact::contains_point(Vec2::new(at.x, at.y), outline)) // 0x0073F07B
                         }
@@ -455,8 +451,9 @@ pub fn enter_regions(world: &mut World, creature: u32, set: Vec<u32>) {
 }
 
 /// `CCCreature::RefreshTriggerMembership` (0x006B2F70) at the creature's position: nothing for a creature with no area;
-/// else the regions it stands in ([`regions_at`] over the area's script triggers the host gave, `World::triggers`; none
-/// where it is not active or is dead) diffed with its +0xBA8 ([`enter_regions`]), where either is not empty.
+/// else the regions it stands in ([`regions_at`] over the area's script triggers the host gave,
+/// `World::trigger_outline`; none where it is not active or is dead) diffed with its +0xBA8 ([`enter_regions`]), where
+/// either is not empty.
 pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
     let (Some(_), Some(c_place)) = (world.get(creature), world.place(creature)) else {
         return;
@@ -550,7 +547,7 @@ pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
 /// (0x006B3070), and as it is destroyed (an empty set: `World::destroy`) (DAOLib dev/script_commands/aoe.md, "A
 /// creature walking in"); between those its position and state stand, and an area of effect that moves or joins scans
 /// for itself, so the diff of every creature each frame finds what those calls find. The triggers are those the host
-/// gave the world (`World::triggers`), with their outlines.
+/// gave the world (`World::trigger_outline`), with their outlines.
 pub fn creatures_moved(world: &mut World) {
     let creatures: Vec<u32> = world
         .ids()
@@ -1214,7 +1211,7 @@ mod trigger_membership_tests {
         let (mut w, area) = world();
         let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
         w.script_state_mut(trigger).unwrap().script = "plate".into();
-        w.triggers = vec![(
+        w.set_trigger_outlines(vec![(
             trigger,
             vec![
                 Vec2::new(-1.0, -1.0),
@@ -1222,7 +1219,7 @@ mod trigger_membership_tests {
                 Vec2::new(1.0, 1.0),
                 Vec2::new(-1.0, 1.0),
             ],
-        )];
+        )]);
         let c = creature(&mut w, area, 0, at);
         set_health(&mut w, c, 10.0);
         (w, trigger, c)

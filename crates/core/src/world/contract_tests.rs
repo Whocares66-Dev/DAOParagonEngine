@@ -3131,7 +3131,7 @@ pub(super) fn hero_on_plate(at: Vec3) -> (World, u32) {
     let trigger = object(&mut w, area, ObjectType::Trigger, "t", Vec3::ZERO);
     w.script_state_mut(trigger).expect("the trigger").script = "plate".into();
     let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::new(x, y));
-    w.triggers = vec![(trigger, square.to_vec())];
+    w.set_trigger_outlines(vec![(trigger, square.to_vec())]);
     crate::test_support::set_health(&mut w, hero, 10.0);
     w.activity_mut(hero).expect("the hero").active = true;
     let h = w.place_mut(hero).expect("the hero");

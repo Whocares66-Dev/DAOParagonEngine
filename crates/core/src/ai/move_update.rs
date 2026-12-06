@@ -118,7 +118,7 @@ pub fn request_path(
     // apart.
     let _search = world.slice.time_part(object, "search");
     // The creature's note of a barred path is made afresh by each search (0x00A476B0).
-    world.path_blockers.remove(&object);
+    world.remove_path_blocker(object);
     let mover = mover_of(world, tables, object);
     let target = world
         .orders(object)
@@ -140,10 +140,10 @@ pub fn request_path(
         .filter(|&t| t != crate::scripting::value::OBJECT_INVALID);
     match walked_to {
         Some(to) => {
-            world.path_targets.insert(object, to);
+            world.insert_path_target(object, to);
         }
         None if !search.as_ref().is_some_and(PathSearch::under_way) => {
-            world.path_targets.remove(&object);
+            world.remove_path_target(object);
         }
         None => {}
     }
@@ -205,7 +205,7 @@ pub fn request_path(
         // z the cell's height (0x00A49BC9).
         let z = ground(world, barred);
         let blocker = path_blocker(world, tables, object, barred.extend(z));
-        world.path_blockers.insert(object, blocker);
+        world.insert_path_blocker(object, blocker);
     }
     request.answer
 }

@@ -377,7 +377,7 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
     let object = cx.object;
     let target = step.target;
     let here = host.here();
-    let barred_by_target = cx.game.world.path_blockers.get(&object) == Some(&target);
+    let barred_by_target = cx.game.world.path_blocker(object) == Some(target);
     // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0).
     let probe = barred_by_target.then(|| {
         delivery::through_functions(cx.game, |f| {

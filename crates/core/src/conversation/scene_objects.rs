@@ -173,7 +173,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     }
     // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above: its
     // snap still found the controller off (`MovementController::IsMoving` 0x00A630E0).
-    game.world.movement_off.remove(&creature);
+    game.world.set_movement_enabled(creature, true);
     // `ObjectTimer::Update` on the creature's timer (+0x2B8, 0x007F2B0B), just before `ApplySpawnDead`: its next update
     // counts from the release, not from before it was held.
     game.world.slice.object_timer_update(creature);

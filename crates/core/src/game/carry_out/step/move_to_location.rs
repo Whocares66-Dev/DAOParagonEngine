@@ -430,15 +430,15 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
     };
     let world = &mut *cx.game.world;
     if moving {
-        world.moving.insert(object);
+        world.set_moving(object, true);
     } else {
-        world.moving.remove(&object);
-        world.move_direction.remove(&object);
+        world.set_moving(object, false);
+        world.remove_move_direction(object);
     }
     if let Some(to) = moved {
         let stepped = (to - was).xy();
         if stepped.length_squared() > MOVED_SQUARED {
-            world.move_direction.insert(object, stepped);
+            world.insert_move_direction(object, stepped);
         }
         delivery::through_functions(cx.game, |f| {
             placement::set_position(f.game.world, f.game.tables(), object, to, false)

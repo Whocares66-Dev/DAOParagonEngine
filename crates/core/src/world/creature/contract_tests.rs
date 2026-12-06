@@ -1029,7 +1029,7 @@ pub(super) fn plate(at: Vec3) -> (World, u32, u32, u32) {
     w.activity_mut(hero).unwrap().active = false;
     let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
     w.script_state_mut(trigger).unwrap().script = "plate".into();
-    w.triggers = vec![(trigger, square(crate::math::Vec2::ZERO))];
+    w.set_trigger_outlines(vec![(trigger, square(crate::math::Vec2::ZERO))]);
     let c = w.add(ObjectType::Creature, "c", "c", area, at);
     w.activity_mut(c).unwrap().active = true;
     let o = w.properties_mut(c).unwrap();
@@ -1053,7 +1053,7 @@ pub(super) fn second_plate(w: &mut World, area: u32, centre: crate::math::Vec2) 
         area,
         Vec3::new(centre.x, centre.y, 0.0),
     );
-    w.triggers.push((trigger, square(centre)));
+    w.insert_trigger_outline(trigger, square(centre));
     trigger
 }
 

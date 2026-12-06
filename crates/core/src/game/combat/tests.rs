@@ -245,13 +245,13 @@ fn is_moving_reads_the_movers_state_not_the_command() {
     let mut w = World::default();
     let c = creature(&mut w);
     assert_eq!(call(&mut w, c, IS_MOVING, &[O(c)]), [I(0)]);
-    w.moving.insert(c);
+    w.set_moving(c, true);
     assert_eq!(
         call(&mut w, c, IS_MOVING, &[O(c)]),
         [I(1)],
         "following, fleeing or turning in place"
     );
-    w.moving.clear();
+    w.set_moving(c, false);
     w.orders_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
         kind: crate::game::commands::MOVE_TO_LOCATION,
         ..Default::default()
@@ -271,11 +271,11 @@ fn is_moving_answers_0_for_anything_not_a_creature() {
     let c = creature(&mut w);
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.moving.insert(p);
+    w.set_moving(p, true);
     assert_eq!(call(&mut w, c, IS_MOVING, &[O(p)]), [I(0)], "a placeable");
-    w.moving.insert(OBJECT_INVALID);
+    w.set_moving(OBJECT_INVALID, true);
     assert_eq!(call(&mut w, c, IS_MOVING, &[O(OBJECT_INVALID)]), [I(0)], "no object");
-    w.moving.insert(9_999);
+    w.set_moving(9_999, true);
     assert_eq!(call(&mut w, c, IS_MOVING, &[O(9_999)]), [I(0)], "an id with no object");
 }
 
@@ -284,7 +284,7 @@ fn is_moving_answers_0_for_anything_not_a_creature() {
 fn is_moving_pops_one_object_and_pushes_one_int() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.moving.insert(c);
+    w.set_moving(c, true);
     let script = Arc::new(Script::assemble(
         "test",
         vec![
@@ -4041,7 +4041,7 @@ fn on_health_changed_0x006bc4b0_puts_a_revived_creature_back_in_its_regions() {
     let area = w.place(c).unwrap().area;
     let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
     w.script_state_mut(trigger).unwrap().script = "plate".into();
-    w.triggers = vec![(
+    w.set_trigger_outlines(vec![(
         trigger,
         vec![
             Vec2::new(-1.0, -1.0),
@@ -4049,7 +4049,7 @@ fn on_health_changed_0x006bc4b0_puts_a_revived_creature_back_in_its_regions() {
             Vec2::new(1.0, 1.0),
             Vec2::new(-1.0, 1.0),
         ],
-    )];
+    )]);
     refresh_trigger_membership(&mut w, c);
     assert_eq!(w.creature_data(c).regions, [trigger]);
     write_health(&mut w, c, 0.0, false);

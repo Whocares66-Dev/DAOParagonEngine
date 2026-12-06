@@ -269,7 +269,7 @@ fn a_barred_path_notes_the_placeable_over_the_barred_cell() {
     let Answer::Barred(at) = search_to_answer(&mut w, &Patches, &ctx, &mut g, object, a, b) else {
         panic!("the shut cells bar the way");
     };
-    assert_eq!(w.path_blockers.get(&object), Some(&OBJECT_INVALID), "no placeable yet");
+    assert_eq!(w.path_blocker(object), Some(OBJECT_INVALID), "no placeable yet");
     // A 2 m patch over the barred cell is the blocker; one 2.5 m off it, within reach and first in the list, is not.
     let barred = at.extend(g.ground(at));
     let aside = placeable_at(&mut w, area, SMALL_PATCH, barred - Vec3::new(2.5, 0.0, 0.0));
@@ -279,7 +279,7 @@ fn a_barred_path_notes_the_placeable_over_the_barred_cell() {
         Answer::Barred(at),
         "the same cell"
     );
-    assert_eq!(w.path_blockers.get(&object), Some(&over));
+    assert_eq!(w.path_blocker(object), Some(over));
     assert_ne!(over, aside);
     // The door over the shut cells, a placeable 9 m above out of reach.
     let mut g = wide_door();
@@ -292,7 +292,7 @@ fn a_barred_path_notes_the_placeable_over_the_barred_cell() {
         search_to_answer(&mut w, &Patches, &ctx, &mut g, object, a, b),
         Answer::Barred(_)
     ));
-    assert_eq!(w.path_blockers.get(&object), Some(&door));
+    assert_eq!(w.path_blocker(object), Some(door));
 }
 
 /// When a creature's PathBlocker is asked at a position, the creature's movement shall answer the first placeable of
@@ -871,7 +871,7 @@ fn no_path_fails_the_walk_with_minus_4_and_a_barred_one_with_minus_9() {
             },
         );
     assert_eq!(ended, Some(crate::game::commands::PATH_ACTION_REQUIRED));
-    assert!(w.path_blockers.contains_key(&1));
+    assert!(w.path_blocker(1).is_some());
 }
 
 /// A walker on the second waypoint of a path from `from` to `to`.

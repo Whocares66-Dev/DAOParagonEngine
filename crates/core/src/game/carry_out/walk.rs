@@ -422,7 +422,7 @@ fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal:
     let tables = cx.game.tables();
     let answer = move_update::request_path(cx.game.world, tables, &cx.ctx, &mut w.search, call);
     if let Answer::Barred(barred) = &answer {
-        let blocker = cx.game.world.path_blockers.get(&object).copied();
+        let blocker = cx.game.world.path_blocker(object);
         host.debug(&format!(
             "object {object}: path to {goal:?} barred at {barred:?}, blocker {blocker:?}"
         ));

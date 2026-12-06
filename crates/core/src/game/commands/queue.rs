@@ -402,9 +402,9 @@ impl World {
     }
 
     /// The status a move that found no path ends with: `PATH_ACTION_REQUIRED` where the search answered 6 and noted
-    /// a blocker (`path_blockers`), else `COMMAND_FAILED_INVALID_PATH` (-4).
+    /// a blocker ([`World::path_blocker`]), else `COMMAND_FAILED_INVALID_PATH` (-4).
     pub fn no_path_status(&self, object: u32) -> i32 {
-        if self.path_blockers.contains_key(&object) {
+        if self.path_blocker(object).is_some() {
             PATH_ACTION_REQUIRED
         } else {
             -4
@@ -720,7 +720,7 @@ impl World {
         if status == PATH_ACTION_REQUIRED {
             event
                 .data
-                .set_object(2, self.path_blockers.get(&object).copied().unwrap_or(OBJECT_INVALID));
+                .set_object(2, self.path_blocker(object).unwrap_or(OBJECT_INVALID));
         }
         let queued = Queued {
             at: self.world_ms(),

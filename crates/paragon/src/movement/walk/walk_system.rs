@@ -761,10 +761,10 @@ fn walk_one(
     if let Some(object) = object {
         let rules = rules::rules_mut(world);
         if moving || walker.is_moving(rules.movement_enabled(object), drawn) {
-            rules.moving.insert(object);
+            rules.set_moving(object, true);
         } else {
-            rules.moving.remove(&object);
-            rules.move_direction.remove(&object);
+            rules.set_moving(object, false);
+            rules.remove_move_direction(object);
         }
     }
 
@@ -845,7 +845,7 @@ fn walk_one(
     if let Some(o) = object {
         positions.insert(o, feet.core());
         if stepped.length_squared() > 1e-10 {
-            rules::rules_mut(world).move_direction.insert(o, stepped.core());
+            rules::rules_mut(world).insert_move_direction(o, stepped.core());
         }
     }
 }

@@ -8,9 +8,12 @@
 //! AutoRemoveKey or Trap* field, and none is of type 2: 1,738 with no Type, 437 of type 3, 1,772 of type 4, 283 of type 5).
 //! They hold their constructors' values, and a save's class 2 makes a trap trigger as `CCTrigger::Create` would.
 
+use crate::math::Vec2;
 use crate::world::objects::placeable::{Key, TrapChecks};
 use crate::world::state::object::Lifecycle;
 use crate::world::state::record;
+use bevy_ecs::entity::Entity;
+use bevy_ecs::query::With;
 
 /// A trigger's own fields: the class it was made as, its key and its first-entry flag.
 #[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
@@ -22,6 +25,14 @@ pub struct Trigger {
     /// Its first entry (`CCTrigger` +0x500, `spawnHandled`): 0 as made (0x0079B1F9).
     pub lifecycle: Lifecycle,
 }
+
+/// A script trigger's outline in x and y, as the host read it from its area's layout, on each trigger of the area shown
+/// that the creatures cross (the area's +0x1C0 triggers, `CCTrigger::SetLocation` 0x0079B6B0; the containment
+/// 0x00799130): what a creature's regions are sought among (aoe.rs `regions_at`), each frame and inside `SetActive`
+/// (`RefreshTriggerMembership` 0x006B2F70). The host gives the area's as it is entered, and a trigger of another area
+/// has none ([`World::set_trigger_outlines`](crate::world::World::set_trigger_outlines)).
+#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
+pub struct TriggerOutline(pub Vec<Vec2>);
 
 /// The class `CCTrigger::Create` (0x0067A690) makes a trigger as, by the type an area's list or a save gives (the .are's
 /// Type, a save's SavegameAreaTriggerType 16112), with the fields that class adds where this port keeps them.
@@ -192,6 +203,30 @@ impl crate::world::World {
     pub fn trigger_mut(&mut self, id: u32) -> Option<&mut Trigger> {
         self.part_mut(id)
     }
+
+    /// The outline of a trigger the host walks ([`TriggerOutline`]): none for any other trigger, and for an id naming
+    /// no object.
+    pub fn trigger_outline(&self, id: u32) -> Option<&[Vec2]> {
+        self.part::<TriggerOutline>(id).map(|o| o.0.as_slice())
+    }
+
+    /// The trigger of id `id` walked with `outline`; nothing for an id naming no object.
+    pub fn insert_trigger_outline(&mut self, id: u32, outline: Vec<Vec2>) {
+        self.insert_part(id, TriggerOutline(outline));
+    }
+
+    /// The triggers the host walks, each with its outline, in place of those it walked: the outlines of an area
+    /// entered, the area shown, every other trigger's let go.
+    pub fn set_trigger_outlines(&mut self, outlines: Vec<(u32, Vec<Vec2>)>) {
+        let mut walked = self.0.query_filtered::<Entity, With<TriggerOutline>>();
+        let walked: Vec<Entity> = walked.iter(&self.0).collect();
+        for entity in walked {
+            self.0.entity_mut(entity).remove::<TriggerOutline>();
+        }
+        for (id, outline) in outlines {
+            self.insert_trigger_outline(id, outline);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -250,5 +285,60 @@ mod tests {
         assert_eq!(plain.field("music_volume.enter_state"), None);
         assert!(plain.set_field("key.name", record::Value::Text("k".into())));
         assert_eq!(plain.key.name, "k");
+    }
+
+    /// A trigger's outline: a unit square.
+    fn square() -> Vec<Vec2> {
+        vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(0.0, 1.0),
+        ]
+    }
+
+    /// Two triggers made in the module: (first, second).
+    fn two_triggers(w: &mut crate::world::World) -> (u32, u32) {
+        let area = w.module();
+        let made = |w: &mut crate::world::World| {
+            w.add(
+                crate::world::state::object::ObjectType::Trigger,
+                "t",
+                "",
+                area,
+                crate::math::Vec3::ZERO,
+            )
+        };
+        (made(w), made(w))
+    }
+
+    /// When the host gives the triggers it walks, each shall be found with its outline by its id until it is gone, and
+    /// the triggers it walked before and does not give again shall have none.
+    #[test]
+    fn the_triggers_walked_are_those_last_given_each_with_its_outline() {
+        let mut w = crate::world::World::default();
+        let (first, second) = two_triggers(&mut w);
+        w.set_trigger_outlines(vec![(first, square())]);
+        assert_eq!(w.trigger_outline(first), Some(square().as_slice()));
+        assert_eq!(w.trigger_outline(second), None, "not given");
+        w.set_trigger_outlines(vec![(second, square())]);
+        assert_eq!(w.trigger_outline(first), None, "walked before, not given again");
+        assert_eq!(w.trigger_outline(second), Some(square().as_slice()));
+        w.destroy(second);
+        assert_eq!(w.trigger_outline(second), None, "gone with the trigger");
+    }
+
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each trigger walked shall bring
+    /// its outline.
+    #[test]
+    fn a_world_moved_in_brings_each_walked_triggers_outline() {
+        let mut made = crate::world::World::default();
+        let (first, second) = two_triggers(&mut made);
+        made.insert_trigger_outline(first, square());
+        let mut ecs = bevy_ecs::world::World::new();
+        crate::world::World::install(&mut ecs);
+        let world = made.move_into(&mut ecs);
+        assert_eq!(world.trigger_outline(first), Some(square().as_slice()));
+        assert_eq!(world.trigger_outline(second), None);
     }
 }

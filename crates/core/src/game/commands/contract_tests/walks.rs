@@ -3431,7 +3431,7 @@ fn a_melee_approach_barred_by_its_own_target_asks_its_spot_again_each_time() {
         (w, c, p, retries)
     };
     let (mut w, c, p, retries) = run(Some(Vec2::new(2.0, 0.25)));
-    assert_eq!(w.path_blockers.get(&c), Some(&p), "the target bars the path");
+    assert_eq!(w.path_blocker(c), Some(p), "the target bars the path");
     assert!(retries >= 2, "asked again on each -9: {retries}");
     assert!(ended(&mut w, c).is_empty(), "the walk goes on");
     let (mut w, c, _, retries) = run(None);

@@ -4,7 +4,6 @@
 //! an entity; the script functions read and change it.
 
 use crate::conversation::globals::ConversationGlobals;
-use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::random::Randoms;
 use crate::scripting::events::Queued;
@@ -165,24 +164,9 @@ pub struct WorldState {
     pub input: crate::input::InputState,
     /// The swings' animation table and each attacker's last pick from it (combat/attack/swing_row.rs).
     pub swing_rows: crate::game::combat::attack::swing_row::CombatAnimPicker,
-    /// The area's script triggers and their outlines in x and y, as the host read them from its layout (the area's +0x1C0
-    /// triggers, `CCTrigger::SetLocation` 0x0079B6B0; the containment 0x00799130): what a creature's regions are sought
-    /// among (aoe.rs `regions_at`), each frame and inside `SetActive` (`RefreshTriggerMembership` 0x006B2F70).
-    pub triggers: Vec<(u32, Vec<Vec2>)>,
     /// The areas' walk grids (`Pathfinding::World`'s `AreaGridMap`): read and written where each rule acts
     /// ([`crate::ai::pathfinding::area_grids`]).
     pub(crate) walk_grids: crate::ai::pathfinding::area_grids::AreaGrids,
-    /// Each creature's path blocker (CCCreature::PathBlocker, 0x006A7E10): the placeable over the cell its last
-    /// path search barred (answer 6), set by the host when RequestPath answers 6; COMMAND_COMPLETE with status -9
-    /// (`PATH_ACTION_REQUIRED`) carries it as object 2 (0x00743DD0, DAOLib dev/COMBAT.md).
-    pub path_blockers: HashMap<u32, u32>,
-    /// Each creature's path's walk target (`MovementPath` +0x94): the object its last move update walked to, its
-    /// sub-action's object 0, which `CSSubActionHandler::MoveUpdate` (0x007A9130) writes before each `RequestPath` where
-    /// it is not invalid (0x007A92BB-0x007A92DA) and zeroes with the path's `Reset` (0x00A62890, at 0x00A628CB) as a walk
-    /// or a repath settles its search. A stop does not clear it (`MovementPath::Clear` 0x00A62F30 resets the inner path
-    /// alone), so it outlasts the walk. None is the exe's 0. `CCArea::IsSegmentClearOfCreatures` (0x0073D780) passes over
-    /// that creature (0x0073DA4B).
-    pub path_targets: HashMap<u32, u32>,
     /// The objects destroyed since the host last took them, so it removes what shows them.
     pub destroyed: Vec<u32>,
     /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`):
@@ -262,22 +246,6 @@ pub struct WorldState {
     /// The module's shared character stage while it is switched to (`CCModule` +0x388 non-null and its byte +0x45C set, by
     /// 0x00707040, for character creation and the party picker): its area. `CCModule::CurrentArea` (0x005FE470) answers it first.
     pub stage_area: Option<u32>,
-    /// Creatures whose movement controller is moving as its walker last answered (`MovementController::IsMoving`
-    /// 0x00A630E0, [`crate::ai::movement::movement_controller::MovementController::is_moving`]: walking, running, stopping or
-    /// turning in place, or gone idle with its movement tree not yet faded); the host keeps it as its walkers move
-    /// (walk.rs). The snap's search is NearestFree for them. Kept here because the walker is a Bevy component that
-    /// `Functions` cannot reach, and the creature's current command is not its state (follows, approaches, flee and jumps
-    /// drive the walker too).
-    pub moving: std::collections::HashSet<u32>,
-    /// Creatures whose movement controller is off: its byte +0x75 (the creature's +0xAA5) clear. The constructor sets it
-    /// (0x00A63322); `Conversation::BindLookAt` clears it (0x007F25BD, [`crate::conversation::participants::bind_effects`])
-    /// and `Conversation::ReleaseLookAt` sets it again after its placing (0x007F2A9D, `scene_objects::release_look_at`). While
-    /// it is clear `MovementController::IsMoving` (0x00A630E0) answers false whatever the state. Read through
-    /// [`WorldState::movement_enabled`].
-    pub movement_off: std::collections::HashSet<u32>,
-    /// Each moving creature's movement direction in x and y (the controller's +0x80, `creature+0xAB0`, which `SnapToGround`
-    /// 0x006B1790 negates for NearestFree's direction); the host keeps it with [`crate::world::WorldState::moving`].
-    pub move_direction: std::collections::HashMap<u32, Vec2>,
     /// What each command's end asks of the host for a creature (`Commands::EndShared` 0x00746900: the movement stop, the
     /// the loaded projectiles to destroy); the host drains it.
     pub command_ends: Vec<crate::game::end_shared::CommandEnd>,
@@ -476,10 +444,7 @@ impl Default for WorldState {
             game_mode_controller: Default::default(),
             input: Default::default(),
             swing_rows: Default::default(),
-            triggers: Vec::new(),
             walk_grids: Default::default(),
-            path_blockers: HashMap::new(),
-            path_targets: HashMap::new(),
             destroyed: Vec::new(),
             additive_animations: Vec::new(),
             plot_actions: Default::default(),
@@ -505,9 +470,6 @@ impl Default for WorldState {
             modes: Default::default(),
             band_pass_due: false,
             stage_area: None,
-            moving: Default::default(),
-            movement_off: Default::default(),
-            move_direction: Default::default(),
             command_ends: Vec::new(),
             deathblow_ends: Vec::new(),
             placement_snaps: Vec::new(),
@@ -583,7 +545,7 @@ impl std::ops::DerefMut for World {
 impl std::fmt::Debug for World {
     /// The objects in id order with the effects each holds, its place, its activity, its orders, its script state, its
     /// model state, its holdings, its standing, its abilities, properties, sub-action progress and loaded shots, and
-    /// its kind part, then the state and the clock.
+    /// its kind part, its movement records and a walked trigger's outline, then the state and the clock.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let effects: Vec<_> = self.ids().into_iter().map(|id| (id, self.effects(id))).collect();
         let places: Vec<_> = self.ids().into_iter().map(|id| (id, self.place(id))).collect();
@@ -597,6 +559,26 @@ impl std::fmt::Debug for World {
             .ids()
             .into_iter()
             .map(|id| (id, self.kind_parts_debug(id)))
+            .collect();
+        let movement: Vec<_> = self
+            .ids()
+            .into_iter()
+            .map(|id| {
+                let (moving, enabled) = (self.moving(id), self.movement_enabled(id));
+                (
+                    id,
+                    moving,
+                    enabled,
+                    self.move_direction(id),
+                    self.path_target(id),
+                    self.path_blocker(id),
+                )
+            })
+            .collect();
+        let trigger_outlines: Vec<_> = self
+            .ids()
+            .into_iter()
+            .filter_map(|id| Some((id, self.trigger_outline(id)?)))
             .collect();
         let held: Vec<_> = self
             .ids()
@@ -623,6 +605,8 @@ impl std::fmt::Debug for World {
             .field("standings", &standings)
             .field("held", &held)
             .field("kind_parts", &kind_parts)
+            .field("movement", &movement)
+            .field("trigger_outlines", &trigger_outlines)
             .field("state", &**self)
             .field("clock", self.clock())
             .finish()

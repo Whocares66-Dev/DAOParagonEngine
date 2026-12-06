@@ -257,7 +257,7 @@ fn in_a_trigger(active: bool) -> (World, u32, u32) {
     let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
     w.script_state_mut(trigger).unwrap().script = "plate".into();
     let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-    w.triggers = vec![(trigger, square.map(|(x, y)| Vec2::new(x, y)).to_vec())];
+    w.set_trigger_outlines(vec![(trigger, square.map(|(x, y)| Vec2::new(x, y)).to_vec())]);
     let c = creature(&mut w, area, 0, Vec3::new(0.5, 0.0, 0.0));
     w.set_dead_for_test(c, false);
     w.activity_mut(c).unwrap().active = active;
