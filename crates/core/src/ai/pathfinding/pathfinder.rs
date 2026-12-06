@@ -992,7 +992,6 @@ pub(super) fn coarse_astar(
     // Records by node: a dense key for the heap.
     let mut keys: HashMap<(u32, u8), usize> = HashMap::new();
     let mut nodes: Vec<(u32, u8)> = vec![from];
-    let mut cost: Vec<f32> = vec![0.0];
     let mut parent: Vec<Option<usize>> = vec![None];
     keys.insert(from, 0);
     let mut open = EngineHeap::with_keys(0);
@@ -1013,12 +1012,12 @@ pub(super) fn coarse_astar(
             route.reverse();
             return Some(route);
         }
-        let g = cost[top.key];
+        // The g the record holds (its heap item's, lowered with it by a relax): the exe keeps it once.
+        let g = top.g;
         for next in edges(node) {
             let g_next = g + step(node, next);
             let key = *keys.entry(next).or_insert_with(|| {
                 nodes.push(next);
-                cost.push(f32::INFINITY);
                 parent.push(None);
                 nodes.len() - 1
             });
@@ -1027,12 +1026,10 @@ pub(super) fn coarse_astar(
                 // `AbstractSearch::RelaxOpenNode` (0x00A533C0): f lowered by the g saved, the parent noted.
                 HeapState::Open => {
                     if open.relax_open_node(key, g_next) {
-                        cost[key] = g_next;
                         parent[key] = Some(top.key);
                     }
                 }
                 HeapState::Unseen => {
-                    cost[key] = g_next;
                     parent[key] = Some(top.key);
                     // `AbstractSearch::PushOpenNode` (0x00A53340): g is the parent's g plus the step's cost, stored as a
                     // float (0x00A5337A); f is the cost from the node to the goal (the same environment call, the goal's,
