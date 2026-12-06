@@ -1,8 +1,6 @@
 //! The interface: the game's Flash movies played (gui.rs) and each screen over them, the HUD, the loading screen, the map's fog, the options and the pre-rendered movies.
 
 #[cfg(feature = "gui")]
-pub(crate) mod abilities;
-#[cfg(feature = "gui")]
 pub(crate) mod appearance;
 #[cfg(feature = "gui")]
 pub(crate) mod approval;
