@@ -352,6 +352,10 @@ pub fn wants_action_bar(progress: &SubActionProgress) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::commands::{
+        SUBACTION_ANIMATION as ANIMATION, SUBACTION_CAST as CAST, SUBACTION_CONJURE as CONJURE,
+        SUBACTION_PENDING as PENDING,
+    };
     use crate::world::state::object::ObjectType;
 
     /// AnimationStepLength (0x006957A0) over the arcane horror's casts, its nodes' lengths from its files: Cast Direct
@@ -412,24 +416,6 @@ mod tests {
         assert_eq!(impacts.due(10.0), 0);
     }
 
-    /// A spell whose target dies, or is destroyed, before it is launched flies to where the target lies or stood, never
-    /// to the origin (`CProjectile::GetDestination` 0x007E7120: the object's place while it exists, else the stored point).
-    #[test]
-    fn a_projectile_whose_target_is_killed_does_not_fly_to_the_origin() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let target = w.add(ObjectType::Creature, "t", "", area, Vec3::new(40.0, 25.0, 0.0));
-        let seen = Vec3::new(40.0, 25.0, 0.0);
-        // Killed: the body is still an object, so it is where it lies (the destination does not look at its health).
-        let lies = Vec3::new(41.0, 25.0, 0.0);
-        w.place_mut(target).unwrap().position = lies;
-        let mut hook = 0;
-        assert_eq!(get_destination(&w, target, &mut hook, seen), lies);
-        w.destroy(target);
-        assert_eq!(get_destination(&w, target, &mut hook, seen), seen);
-        assert_eq!(hook, 0, "no model was read, so the hook is as it was made");
-    }
-
     /// An aimed ability goes Aim, its wait, Fire, Withdraw in that order, the impact at Fire's own launch event inside Fire's
     /// clip, and ends after the Withdraw; a creature with no Fire clip has neither Fire nor Withdraw (`plan_shot`'s steps for a
     /// talent, DAOLib dev/ABILITIES.md).
@@ -487,23 +473,75 @@ mod tests {
         assert_eq!(none.times(), [now + 0.5]);
     }
 
-    /// A conjure's bar fills with its time and ends full on success, empty on failure; another sub-action does not take a bar that is
-    /// partway (0x007A7300, 0x007A3130).
+    /// A progress record of the kind, value and held byte given.
+    fn bar(kind: u32, value: f32, held: bool) -> SubActionProgress {
+        SubActionProgress { kind, value, held }
+    }
+
+    /// `CSSubActionHandler::Execute` (0x007A7300) before a step ([`SubActionProgress::begin`]): a step that has spent time
+    /// (+0xC non-zero, 0x007A7346) leaves the record; else a record of no kind (0x007A734C), empty or full (0x00B190A4,
+    /// 0x00ADDC94) is taken; so is a partway one by the conjure, the one kind of the list at +0x50 (0x007A7387); any
+    /// other kind holds it (0x007A7390), its own kind's too, as the test is the list. Taking sets it with
+    /// `SetValue(0.0)` (0x007A73A0), which leaves the held byte (0x0069F8D0).
     #[test]
-    fn a_conjures_bar_follows_its_step_and_a_partway_bar_is_not_taken() {
-        let mut bar = SubActionProgress::default();
-        bar.begin(crate::game::commands::SUBACTION_CONJURE, 0);
-        bar.end(crate::game::commands::SUBACTION_CONJURE, 500, 1000, 0);
-        assert_eq!(bar.value, 0.5);
-        bar.begin(crate::game::commands::SUBACTION_ANIMATION, 0);
-        assert!(
-            bar.held && bar.kind == crate::game::commands::SUBACTION_CONJURE,
-            "an animation does not take a partway bar"
-        );
-        bar.end(crate::game::commands::SUBACTION_CONJURE, 1000, 1000, 1);
-        assert_eq!(bar.value, 1.0);
-        bar.end(crate::game::commands::SUBACTION_CONJURE, 0, 1000, -1);
-        assert_eq!(bar.value, 0.0);
+    fn execute_takes_or_holds_the_record_on_a_sub_actions_first_step() {
+        // (case, the record found, the kind begun, its time spent, the record left)
+        #[rustfmt::skip]
+        let rows = [
+            ("time spent: left", bar(CONJURE, 0.4, false), ANIMATION, 5, bar(CONJURE, 0.4, false)),
+            ("a negative time spent: left", bar(ANIMATION, 1.0, true), CONJURE, -3, bar(ANIMATION, 1.0, true)),
+            ("a zeroed record: left", SubActionProgress::default(), CONJURE, 1, SubActionProgress::default()),
+            ("no kind: taken", bar(0, 0.5, false), ANIMATION, 0, bar(ANIMATION, 0.0, false)),
+            ("empty: taken", bar(CONJURE, 0.0, false), ANIMATION, 0, bar(ANIMATION, 0.0, false)),
+            ("full: taken", bar(CONJURE, 1.0, false), ANIMATION, 0, bar(ANIMATION, 0.0, false)),
+            ("a conjure takes a partway one", bar(ANIMATION, 0.6, false), CONJURE, 0, bar(CONJURE, 0.0, false)),
+            ("a conjure restarts its own", bar(CONJURE, 0.3, false), CONJURE, 0, bar(CONJURE, 0.0, false)),
+            ("an animation holds a partway one", bar(CONJURE, 0.25, false), ANIMATION, 0, bar(CONJURE, 0.25, true)),
+            ("the cast holds it", bar(CONJURE, 0.25, false), CAST, 0, bar(CONJURE, 0.25, true)),
+            ("the pending step holds it", bar(CONJURE, 0.25, false), PENDING, 0, bar(CONJURE, 0.25, true)),
+            ("its own kind's is held", bar(ANIMATION, 0.25, false), ANIMATION, 0, bar(ANIMATION, 0.25, true)),
+            ("taking a held one keeps the byte", bar(CONJURE, 0.0, true), ANIMATION, 0, bar(ANIMATION, 0.0, true)),
+            ("the conjure taking a held one keeps it", bar(ANIMATION, 0.5, true), CONJURE, 0, bar(CONJURE, 0.0, true)),
+        ];
+        for (case, found, kind, spent, left) in rows {
+            let mut record = found;
+            record.begin(kind, spent);
+            assert_eq!(record, left, "{case}");
+        }
+    }
+
+    /// `Execute` after a step ([`SubActionProgress::end`], `StoreProgress` 0x007A3130), for the conjure alone (0x007A73CE):
+    /// its own progress going on (0), time spent over its length (`SubAction::GetProgress` 0x00742160), 1 for no length or
+    /// a negative one (0x00742171's JLE), unclamped until `SetValue` (0x0069F8D0) clamps it; full when done (1); empty for
+    /// any other answer. `SetValue` clears the held byte for any value but 0 and 1, and leaves the bar's kind.
+    #[test]
+    fn execute_stores_a_conjures_progress_after_its_step() {
+        // (case, the record found, the kind stored, spent ms, length ms, the answer, the record left)
+        #[rustfmt::skip]
+        let rows = [
+            ("partway", bar(CONJURE, 0.5, true), CONJURE, 250, 1000, 0, bar(CONJURE, 0.25, false)),
+            ("nothing spent: empty", bar(CONJURE, 0.5, true), CONJURE, 0, 1000, 0, bar(CONJURE, 0.0, true)),
+            ("no length: whole", bar(CONJURE, 0.5, true), CONJURE, 300, 0, 0, bar(CONJURE, 1.0, true)),
+            ("a negative length: whole", bar(CONJURE, 0.5, true), CONJURE, 300, -1000, 0, bar(CONJURE, 1.0, true)),
+            ("past its length: 1, cleared", bar(CONJURE, 0.5, true), CONJURE, 1500, 1000, 0, bar(CONJURE, 1.0, false)),
+            ("exactly its length: 1 itself", bar(CONJURE, 0.5, true), CONJURE, 1000, 1000, 0, bar(CONJURE, 1.0, true)),
+            ("done", bar(CONJURE, 0.3, true), CONJURE, 100, 1000, 1, bar(CONJURE, 1.0, true)),
+            ("done past its length", bar(CONJURE, 0.3, true), CONJURE, 5000, 1000, 1, bar(CONJURE, 1.0, true)),
+            ("done with no length", bar(CONJURE, 0.3, true), CONJURE, 0, 0, 1, bar(CONJURE, 1.0, true)),
+            ("failed", bar(CONJURE, 0.7, true), CONJURE, 700, 1000, -1, bar(CONJURE, 0.0, true)),
+            ("an answer of 2 fails", bar(CONJURE, 0.7, true), CONJURE, 700, 1000, 2, bar(CONJURE, 0.0, true)),
+            ("the least int fails", bar(CONJURE, 0.7, true), CONJURE, 700, 1000, i32::MIN, bar(CONJURE, 0.0, true)),
+            ("its kind kept", bar(ANIMATION, 0.5, false), CONJURE, 200, 1000, 0, bar(ANIMATION, 0.2, false)),
+            ("its kind kept, done", bar(ANIMATION, 0.5, false), CONJURE, 200, 1000, 1, bar(ANIMATION, 1.0, false)),
+            ("an animation's: nothing", bar(CONJURE, 0.25, true), ANIMATION, 500, 1000, 0, bar(CONJURE, 0.25, true)),
+            ("a cast stores nothing", bar(CONJURE, 0.25, true), CAST, 500, 1000, 1, bar(CONJURE, 0.25, true)),
+            ("pending's: nothing", bar(CONJURE, 0.25, true), PENDING, 500, 1000, -1, bar(CONJURE, 0.25, true)),
+        ];
+        for (case, found, kind, spent, length, result, left) in rows {
+            let mut record = found;
+            record.end(kind, spent, length, result);
+            assert_eq!(record, left, "{case}");
+        }
     }
 
     /// The action-bar floaty tells its movie only when the bar changed, first of all at once (`ActionBarFloaty::Update` 0x00764B20,
@@ -515,12 +553,12 @@ mod tests {
         assert!(!wants_action_bar(&bar));
         assert_eq!(sent.update(&bar), Some((0.0, false)), "the first update always sends");
         assert_eq!(sent.update(&bar), None);
-        bar.begin(crate::game::commands::SUBACTION_CONJURE, 0);
-        bar.end(crate::game::commands::SUBACTION_CONJURE, 250, 1000, 0);
+        bar.begin(CONJURE, 0);
+        bar.end(CONJURE, 250, 1000, 0);
         assert!(wants_action_bar(&bar));
         assert_eq!(sent.update(&bar), Some((0.25, false)));
         assert_eq!(sent.update(&bar), None);
-        bar.begin(crate::game::commands::SUBACTION_ANIMATION, 0);
+        bar.begin(ANIMATION, 0);
         assert_eq!(
             sent.update(&bar),
             Some((0.25, true)),
@@ -528,362 +566,79 @@ mod tests {
         );
     }
 
+    /// A world's area with two creatures in it, the second a metre along +x.
+    fn two_creatures() -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", area, Vec3::X);
+        (w, a, b)
+    }
+
     /// A bar an earlier use left partway, or held, is cleared once the next use's pending step has passed (0x007A83F0), so the
     /// conjure that follows takes it from empty and an interrupted bar does not show on the next use.
     #[test]
     fn a_new_use_clears_a_bar_left_partway() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 0);
-        sub_action_end(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 400, 1000, 0);
-        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_PENDING, 0);
+        let (mut w, c, _) = two_creatures();
+        sub_action_begin(&mut w, c, CONJURE, 0);
+        sub_action_end(&mut w, c, CONJURE, 400, 1000, 0);
+        sub_action_begin(&mut w, c, PENDING, 0);
         assert!(
             w.progress(c).unwrap().held,
             "the pending step finds the old bar partway"
         );
         sub_action_pending_done(&mut w, c);
         assert_eq!(*w.progress(c).unwrap(), SubActionProgress::default());
-        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 0);
+        sub_action_begin(&mut w, c, CONJURE, 0);
         assert!(!w.progress(c).unwrap().held);
     }
 
     /// A creature's record is its own: the conjure fills the caster's bar and no one else's.
     #[test]
     fn a_conjure_fills_the_casters_bar_only() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
-        let b = w.add(ObjectType::Creature, "b", "", area, Vec3::new(1.0, 0.0, 0.0));
-        sub_action_begin(&mut w, a, crate::game::commands::SUBACTION_CONJURE, 0);
-        sub_action_end(&mut w, a, crate::game::commands::SUBACTION_CONJURE, 500, 1000, 0);
+        let (mut w, a, b) = two_creatures();
+        sub_action_begin(&mut w, a, CONJURE, 0);
+        sub_action_end(&mut w, a, CONJURE, 500, 1000, 0);
         assert_eq!(w.progress(a).unwrap().value, 0.5);
         assert_eq!(*w.progress(b).unwrap(), SubActionProgress::default());
     }
 
-    /// A creature that has never had a bar has the constructor's record (`GetOrCreateSubActionProgress` 0x006AB440 makes it
-    /// with `SubActionProgress::SubActionProgress` 0x006A9640): kind 0, value 0, not held; so it wants no action bar.
+    /// When an object is made its sub-action progress shall be zeroed; a value it is given shall be found by the
+    /// object's id, on the object's own entity and in a world the object is moved into; once the object is destroyed
+    /// its id shall find none.
     #[test]
-    fn a_new_creatures_progress_is_the_constructors_zeroed_record() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-        let progress = *w.progress(c).unwrap();
-        assert_eq!(
-            progress,
-            SubActionProgress {
-                kind: 0,
-                value: 0.0,
-                held: false
-            }
+    fn an_objects_sub_action_progress_is_found_by_its_id_until_it_is_gone() {
+        /// Fixture: the progress an object is given.
+        const GIVEN: f32 = 0.5;
+        let mut made = World::default();
+        let p = made.add(
+            ObjectType::Placeable,
+            "p",
+            "",
+            crate::scripting::value::OBJECT_INVALID,
+            Vec3::ZERO,
         );
-        assert!(!wants_action_bar(&progress));
-        // A record of kind 0 is "none": any sub-action takes it, even one that keeps no bar.
-        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 0);
-        let taken = *w.progress(c).unwrap();
-        assert_eq!(taken.kind, crate::game::commands::SUBACTION_ANIMATION);
-        assert!(!taken.held);
-    }
-
-    /// Once made, the record is the one every later use reads (0x006AB46B: +0xB64 set, no new one): what a step left on it,
-    /// kind, value and held byte, stays from one sub-action to the next.
-    #[test]
-    fn a_creatures_progress_record_persists_between_uses() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 0);
-        sub_action_end(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 300, 1000, 0);
-        let left = *w.progress(c).unwrap();
-        assert_eq!(left.kind, crate::game::commands::SUBACTION_CONJURE);
-        assert!((left.value - 0.3).abs() < 1e-6);
-        // A step that has spent time leaves it alone; the next sub-action finds the same partway bar and holds it.
-        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 5);
-        assert_eq!(*w.progress(c).unwrap(), left);
-        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 0);
-        let held = *w.progress(c).unwrap();
-        assert_eq!((held.kind, held.value, held.held), (left.kind, left.value, true));
-    }
-
-    /// A conjure going on stores its own progress, time spent over its length (`SubAction::GetProgress` 0x00742160).
-    #[test]
-    fn a_timed_sub_actions_progress_is_time_spent_over_its_length() {
-        let conjure = crate::game::commands::SUBACTION_CONJURE;
-        let mut bar = SubActionProgress::default();
-        bar.end(conjure, 500, 1000, 0);
-        assert_eq!(bar.value, 0.5);
-        bar.end(conjure, 250, 1000, 0);
-        assert_eq!(bar.value, 0.25);
-        bar.end(conjure, 0, 1000, 0);
-        assert_eq!(bar.value, 0.0);
-    }
-
-    /// A sub-action of no length, or a negative one, is wholly done: 1.0 whatever it has spent (0x00742171's JLE). A full
-    /// value leaves the held byte as it was (`ClampedUnitFloat::SetValue`).
-    #[test]
-    fn an_untimed_sub_actions_progress_is_one() {
-        let conjure = crate::game::commands::SUBACTION_CONJURE;
-        for length in [0, -1, -1000] {
-            let mut bar = SubActionProgress {
-                kind: conjure,
-                value: 0.5,
-                held: true,
-            };
-            bar.end(conjure, 300, length, 0);
-            assert_eq!(bar.value, 1.0, "length {length}");
-            assert!(bar.held, "length {length}");
-        }
-    }
-
-    /// The quotient is not clamped: a sub-action past its length answers more than 1, which `SetValue` clamps to full but,
-    /// being neither 0 nor 1, clears the held byte first (`GetProgress` 0x00742160 into `StoreProgress` 0x007A3130).
-    #[test]
-    fn progress_past_the_length_is_unclamped_until_stored() {
-        let conjure = crate::game::commands::SUBACTION_CONJURE;
-        let mut bar = SubActionProgress {
-            kind: conjure,
-            value: 0.5,
-            held: true,
-        };
-        bar.end(conjure, 1500, 1000, 0);
-        assert_eq!(bar.value, 1.0);
-        assert!(!bar.held, "1.5 is not 1, so the held byte is cleared");
-        // Exactly the length is 1 itself and leaves the byte.
-        let mut exact = SubActionProgress {
-            kind: conjure,
-            value: 0.5,
-            held: true,
-        };
-        exact.end(conjure, 1000, 1000, 0);
-        assert_eq!(exact.value, 1.0);
-        assert!(exact.held);
-    }
-
-    /// `Execute` (0x007A7300) begins a sub-action only on its first step: a step that has spent time (record +0xC non-zero,
-    /// 0x007A7346) leaves the record alone, whatever it holds.
-    #[test]
-    fn execute_leaves_the_record_on_a_step_that_has_spent_time() {
-        let records = [
-            SubActionProgress::default(),
-            SubActionProgress {
-                kind: crate::game::commands::SUBACTION_CONJURE,
-                value: 0.4,
-                held: false,
-            },
-            SubActionProgress {
-                kind: crate::game::commands::SUBACTION_ANIMATION,
-                value: 1.0,
-                held: true,
-            },
-        ];
-        for record in records {
-            for kind in [
-                crate::game::commands::SUBACTION_CONJURE,
-                crate::game::commands::SUBACTION_ANIMATION,
-            ] {
-                for spent in [1, 5, -3] {
-                    let mut bar = record;
-                    bar.begin(kind, spent);
-                    assert_eq!(bar, record, "kind {kind} spent {spent}");
-                }
-            }
-        }
-    }
-
-    /// A record of no kind (0) is taken by any sub-action, and set empty though its value stood partway (0x007A734C).
-    #[test]
-    fn execute_gives_a_record_of_no_kind_to_the_new_sub_action() {
-        let mut bar = SubActionProgress {
-            kind: 0,
-            value: 0.5,
-            held: false,
-        };
-        bar.begin(crate::game::commands::SUBACTION_ANIMATION, 0);
-        assert_eq!(bar.kind, crate::game::commands::SUBACTION_ANIMATION);
-        assert_eq!(bar.value, 0.0);
-        assert!(!bar.held);
-    }
-
-    /// A record exactly empty (0.0, 0x00B190A4) or full (1.0, 0x00ADDC94) is taken by any kind and set empty, whoever held it.
-    #[test]
-    fn execute_gives_an_empty_or_full_record_to_any_kind() {
-        for value in [0.0, 1.0] {
-            let mut bar = SubActionProgress {
-                kind: crate::game::commands::SUBACTION_CONJURE,
-                value,
-                held: false,
-            };
-            bar.begin(crate::game::commands::SUBACTION_ANIMATION, 0);
-            assert_eq!(bar.kind, crate::game::commands::SUBACTION_ANIMATION, "value {value}");
-            assert_eq!(bar.value, 0.0, "value {value}");
-            assert!(!bar.held, "value {value}");
-        }
-    }
-
-    /// The conjure, the one kind in the handler's list at +0x50, takes a record another kind holds partway and resets it
-    /// (0x007A7387's `VectorContains` true).
-    #[test]
-    fn execute_lets_the_conjure_take_a_partway_record() {
-        let mut bar = SubActionProgress {
-            kind: crate::game::commands::SUBACTION_ANIMATION,
-            value: 0.6,
-            held: false,
-        };
-        bar.begin(crate::game::commands::SUBACTION_CONJURE, 0);
-        assert_eq!(bar.kind, crate::game::commands::SUBACTION_CONJURE);
-        assert_eq!(bar.value, 0.0);
-        // Its own partway bar too: a second conjure starts it again from empty.
-        let mut own = SubActionProgress {
-            kind: crate::game::commands::SUBACTION_CONJURE,
-            value: 0.3,
-            held: false,
-        };
-        own.begin(crate::game::commands::SUBACTION_CONJURE, 0);
-        assert_eq!((own.kind, own.value), (crate::game::commands::SUBACTION_CONJURE, 0.0));
-    }
-
-    /// A kind that keeps no bar, finding a partway record, only sets the held byte (0x007A7390): kind and value stand. That
-    /// is so even when the record is its own kind's, as the test is the list, not the kind it holds.
-    #[test]
-    fn execute_holds_a_partway_record_for_a_kind_that_keeps_no_bar() {
-        for holder in [
-            crate::game::commands::SUBACTION_CONJURE,
-            crate::game::commands::SUBACTION_ANIMATION,
-        ] {
-            for kind in [
-                crate::game::commands::SUBACTION_ANIMATION,
-                crate::game::commands::SUBACTION_CAST,
-                crate::game::commands::SUBACTION_PENDING,
-            ] {
-                let mut bar = SubActionProgress {
-                    kind: holder,
-                    value: 0.25,
-                    held: false,
-                };
-                bar.begin(kind, 0);
-                assert_eq!(
-                    bar,
-                    SubActionProgress {
-                        kind: holder,
-                        value: 0.25,
-                        held: true
-                    },
-                    "holder {holder} kind {kind}"
-                );
-            }
-        }
-    }
-
-    /// Taking the record sets it with `SetValue(0.0)` (0x007A73A0), and 0 is a value `SetValue` (0x0069F8D0) leaves the held
-    /// byte for: a held byte stands through the take.
-    #[test]
-    fn execute_taking_a_record_keeps_its_held_byte() {
-        let mut empty = SubActionProgress {
-            kind: crate::game::commands::SUBACTION_CONJURE,
-            value: 0.0,
-            held: true,
-        };
-        empty.begin(crate::game::commands::SUBACTION_ANIMATION, 0);
-        assert_eq!(
-            (empty.kind, empty.value, empty.held),
-            (crate::game::commands::SUBACTION_ANIMATION, 0.0, true)
+        assert!(
+            made.progress(p).is_some_and(|x| *x == SubActionProgress::default()),
+            "made without it"
         );
-        let mut partway = SubActionProgress {
-            kind: crate::game::commands::SUBACTION_ANIMATION,
-            value: 0.5,
-            held: true,
-        };
-        partway.begin(crate::game::commands::SUBACTION_CONJURE, 0);
-        assert_eq!(
-            (partway.kind, partway.value, partway.held),
-            (crate::game::commands::SUBACTION_CONJURE, 0.0, true)
+        made.progress_mut(p).unwrap().set(GIVEN);
+        let entity = made.entity_of(p).unwrap();
+        assert!(
+            made.ecs()
+                .get::<SubActionProgress>(entity)
+                .is_some_and(|x| x.value == GIVEN),
+            "on its entity"
         );
-    }
-
-    /// After the step a conjure stores its answer (`StoreProgress` 0x007A3130): its own progress going on (0), full done (1),
-    /// empty for any other answer.
-    #[test]
-    fn execute_stores_a_conjures_answer_after_its_step() {
-        let conjure = crate::game::commands::SUBACTION_CONJURE;
-        for (result, want) in [(0, 0.4), (1, 1.0), (-1, 0.0), (2, 0.0), (-7, 0.0)] {
-            let mut bar = SubActionProgress::default();
-            bar.begin(conjure, 0);
-            bar.end(conjure, 400, 1000, result);
-            assert_eq!(bar.kind, conjure);
-            assert!((bar.value - want).abs() < 1e-6, "result {result}");
-        }
-    }
-
-    /// A kind that keeps no bar stores nothing after its step (0x007A73CE): the record is as its begin left it.
-    #[test]
-    fn execute_stores_nothing_for_a_kind_that_keeps_no_bar() {
-        for kind in [
-            crate::game::commands::SUBACTION_ANIMATION,
-            crate::game::commands::SUBACTION_CAST,
-            crate::game::commands::SUBACTION_PENDING,
-        ] {
-            for result in [0, 1, -1] {
-                let record = SubActionProgress {
-                    kind: crate::game::commands::SUBACTION_CONJURE,
-                    value: 0.25,
-                    held: true,
-                };
-                let mut bar = record;
-                bar.end(kind, 500, 1000, result);
-                assert_eq!(bar, record, "kind {kind} result {result}");
-            }
-        }
-    }
-
-    /// The stored value clears the held byte only when it is neither 0 nor 1 (`SetValue` 0x0069F8D0): partway clears it, a
-    /// value past the length clamps to full but still clears it, and done or failed leaves it.
-    #[test]
-    fn execute_store_clears_the_held_byte_only_for_a_value_strictly_between() {
-        let conjure = crate::game::commands::SUBACTION_CONJURE;
-        let held = SubActionProgress {
-            kind: conjure,
-            value: 0.5,
-            held: true,
-        };
-        for (spent, result, cleared) in [
-            (500, 0, true),
-            (2000, 0, true),
-            (500, 1, false),
-            (500, -1, false),
-            (0, 0, false),
-        ] {
-            let mut bar = held;
-            bar.end(conjure, spent, 1000, result);
-            assert_eq!(bar.held, !cleared, "spent {spent} result {result}");
-        }
-    }
-
-    /// A conjure begun after a held animation step takes the bar, and its first stored partway value releases the hold:
-    /// begin and store together over a creature's record (0x007A7300 around 0x007A3130).
-    #[test]
-    fn execute_a_conjure_after_a_held_step_takes_and_releases_the_bar() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-        let conjure = crate::game::commands::SUBACTION_CONJURE;
-        sub_action_begin(&mut w, c, conjure, 0);
-        sub_action_end(&mut w, c, conjure, 700, 1000, 0);
-        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 0);
-        sub_action_end(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 100, 1000, 0);
-        assert!(w.progress(c).unwrap().held);
-        sub_action_begin(&mut w, c, conjure, 0);
-        assert_eq!(
-            *w.progress(c).unwrap(),
-            SubActionProgress {
-                kind: conjure,
-                value: 0.0,
-                held: true
-            }
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let w = made.move_into(&mut ecs);
+        assert!(
+            w.progress(p).is_some_and(|x| x.value == GIVEN),
+            "moved in with the object"
         );
-        sub_action_end(&mut w, c, conjure, 200, 1000, 0);
-        let p = *w.progress(c).unwrap();
-        assert!((p.value - 0.2).abs() < 1e-6);
-        assert!(!p.held);
+        w.destroy(p);
+        assert!(w.progress(p).is_none(), "gone with the object");
     }
 
     /// A world with one creature standing at (4, 5, 0), its model posed with the nodes given.
@@ -895,27 +650,39 @@ mod tests {
         (w, t)
     }
 
-    /// With no target (+0x4C0 -1) the projectile flies to the point it keeps, though objects stand about (0x007E7151).
+    /// `CProjectile::GetDestination` (0x007E7120) read once, the projectile's hook 3: with no target (+0x4C0 -1,
+    /// 0x007E7151) the point it keeps, though objects stand about; a model with the projectile's own hook, that node, not
+    /// the feet nor hook 1 (0x007E6F38); with no hook node found, the target's position (0x007E71AA), whether no model is
+    /// posed (the hook left, 0x007E6F29, 0x007E6F34) or it has neither the hook nor hook 1 (the hook stored as 1 before
+    /// hook 1 is looked for, 0x007E6F4A); a target gone, the point it keeps (0x007E71A8), dead or not while it is there.
     #[test]
-    fn get_destination_with_no_target_is_the_kept_point() {
-        let (w, _) = target_with_nodes(vec![(1, Vec3::new(4.0, 5.0, 1.2))]);
-        let point = Vec3::new(7.0, 8.0, 0.5);
-        let mut hook = 3;
-        assert_eq!(
-            get_destination(&w, crate::scripting::value::OBJECT_INVALID, &mut hook, point),
-            point
-        );
-        assert_eq!(hook, 3);
-    }
-
-    /// A target whose model has the projectile's own hook is aimed at that node, not its feet nor hook 1 (0x007E6F38).
-    #[test]
-    fn get_destination_aims_at_the_projectiles_own_hook_node() {
-        let own = Vec3::new(4.0, 5.0, 1.6);
-        let (w, t) = target_with_nodes(vec![(FALLBACK_TARGET_HOOK as i32, Vec3::new(4.0, 5.0, 1.2)), (3, own)]);
-        let mut hook = 3;
-        assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), own);
-        assert_eq!(hook, 3);
+    fn get_destination_is_the_hook_node_else_the_feet_else_the_kept_point() {
+        let (feet, kept) = (Vec3::new(4.0, 5.0, 0.0), Vec3::new(9.0, 8.0, 0.5));
+        let (one, own) = (Vec3::new(4.0, 5.0, 1.2), Vec3::new(4.0, 5.0, 1.6));
+        let hook_one = FALLBACK_TARGET_HOOK as i32;
+        // (case, the target's nodes, no target, the target gone, where it flies, the hook after)
+        #[rustfmt::skip]
+        let rows = [
+            ("no target", vec![(hook_one, one)], true, false, kept, 3),
+            ("its own hook", vec![(hook_one, one), (3, own)], false, false, own, 3),
+            ("no model posed", Vec::new(), false, false, feet, 3),
+            ("neither hook", vec![(7, Vec3::new(4.0, 5.0, 2.0))], false, false, feet, FALLBACK_TARGET_HOOK),
+            ("a target gone", vec![(hook_one, one)], false, true, kept, 3),
+        ];
+        for (case, nodes, untargeted, gone, to, hook) in rows {
+            let (mut w, t) = target_with_nodes(nodes);
+            if gone {
+                w.destroy(t);
+            }
+            let target = if untargeted {
+                crate::scripting::value::OBJECT_INVALID
+            } else {
+                t
+            };
+            let mut at = 3;
+            assert_eq!(get_destination(&w, target, &mut at, kept), to, "{case}");
+            assert_eq!(at, hook, "{case}: the hook");
+        }
     }
 
     /// A model without the projectile's hook is aimed at its CrustHook1, and the projectile keeps hook 1 from then on
@@ -937,35 +704,6 @@ mod tests {
         let mut zero = 0;
         assert_eq!(get_destination(&w, t, &mut zero, Vec3::ZERO), one);
         assert_eq!(zero, FALLBACK_TARGET_HOOK);
-    }
-
-    /// A target with no hook node found is aimed at its position (0x007E71AA): no model posed, or a model with neither the
-    /// projectile's hook nor hook 1. Not the kept point.
-    #[test]
-    fn get_destination_without_a_hook_node_is_the_targets_position() {
-        let feet = Vec3::new(4.0, 5.0, 0.0);
-        let kept = Vec3::new(9.0, 9.0, 9.0);
-        let (w, t) = target_with_nodes(Vec::new());
-        let mut hook = 3;
-        assert_eq!(get_destination(&w, t, &mut hook, kept), feet);
-        assert_eq!(hook, 3, "no model: the hook is left (0x007E6F29, 0x007E6F34)");
-        let (w, t) = target_with_nodes(vec![(7, Vec3::new(4.0, 5.0, 2.0))]);
-        assert_eq!(get_destination(&w, t, &mut hook, kept), feet);
-        assert_eq!(
-            hook, FALLBACK_TARGET_HOOK,
-            "the store is made before hook 1 is looked for (0x007E6F4A)"
-        );
-    }
-
-    /// A target that has gone leaves the projectile flying to the point it keeps (0x007E71A8).
-    #[test]
-    fn get_destination_of_a_gone_target_is_the_kept_point() {
-        let (mut w, t) = target_with_nodes(vec![(FALLBACK_TARGET_HOOK as i32, Vec3::new(4.0, 5.0, 1.2))]);
-        w.destroy(t);
-        let kept = Vec3::new(9.0, 8.0, 0.0);
-        let mut hook = 3;
-        assert_eq!(get_destination(&w, t, &mut hook, kept), kept);
-        assert_eq!(hook, 3);
     }
 
     /// Each read finds the target where it is now: a target that moves is followed, by its node and by its feet.
@@ -1040,95 +778,5 @@ mod tests {
             "{:?}",
             arrived.at
         );
-    }
-
-    /// A step that is done fills the bar whatever time it spent (`StoreProgress` 0x007A3130: result 1, `SetValue(1.0)`), and a
-    /// full value leaves the held byte as it was.
-    #[test]
-    fn a_done_step_stores_a_full_bar() {
-        let conjure = crate::game::commands::SUBACTION_CONJURE;
-        for (spent, length) in [(100, 1000), (0, 1000), (5000, 1000), (0, 0)] {
-            let mut bar = SubActionProgress {
-                kind: conjure,
-                value: 0.3,
-                held: true,
-            };
-            bar.end(conjure, spent, length, 1);
-            assert_eq!(bar.value, 1.0, "spent {spent} of {length}");
-            assert!(bar.held, "spent {spent} of {length}");
-        }
-    }
-
-    /// Any result but 0 and 1 is a failure and empties the bar, its time spent ignored (`SetValue(0.0)`); an empty value leaves
-    /// the held byte as it was.
-    #[test]
-    fn a_failed_step_stores_an_empty_bar() {
-        let conjure = crate::game::commands::SUBACTION_CONJURE;
-        for result in [-1, 2, 3, i32::MIN] {
-            let mut bar = SubActionProgress {
-                kind: conjure,
-                value: 0.7,
-                held: true,
-            };
-            bar.end(conjure, 700, 1000, result);
-            assert_eq!(bar.value, 0.0, "result {result}");
-            assert!(bar.held, "result {result}");
-        }
-    }
-
-    /// Storing the progress touches only the value and the held byte: the kind the bar shows is left as it was, though the
-    /// step that stores is a conjure's and the bar is another's.
-    #[test]
-    fn storing_progress_keeps_the_bars_kind() {
-        let conjure = crate::game::commands::SUBACTION_CONJURE;
-        let other = crate::game::commands::SUBACTION_ANIMATION;
-        for result in [0, 1, -1] {
-            let mut bar = SubActionProgress {
-                kind: other,
-                value: 0.5,
-                held: false,
-            };
-            bar.end(conjure, 200, 1000, result);
-            assert_eq!(bar.kind, other, "result {result}");
-        }
-    }
-
-    /// Fixture: the progress an object is given.
-    const GIVEN: f32 = 0.5;
-
-    /// When an object is made its sub-action progress shall be zeroed; a value it is given shall be found by the
-    /// object's id, on the object's own entity and in a world the object is moved into; once the object is destroyed
-    /// its id shall find none.
-    #[test]
-    fn an_objects_sub_action_progress_is_found_by_its_id_until_it_is_gone() {
-        let mut made = World::default();
-        let p = made.add(
-            crate::world::state::object::ObjectType::Placeable,
-            "p",
-            "",
-            crate::scripting::value::OBJECT_INVALID,
-            crate::math::Vec3::ZERO,
-        );
-        assert!(
-            made.progress(p).is_some_and(|x| *x == SubActionProgress::default()),
-            "made without it"
-        );
-        made.progress_mut(p).unwrap().set(GIVEN);
-        let entity = made.entity_of(p).unwrap();
-        assert!(
-            made.ecs()
-                .get::<SubActionProgress>(entity)
-                .is_some_and(|x| x.value == GIVEN),
-            "on its entity"
-        );
-        let mut ecs = bevy_ecs::world::World::new();
-        World::install(&mut ecs);
-        let w = made.move_into(&mut ecs);
-        assert!(
-            w.progress(p).is_some_and(|x| x.value == GIVEN),
-            "moved in with the object"
-        );
-        w.destroy(p);
-        assert!(w.progress(p).is_none(), "gone with the object");
     }
 }

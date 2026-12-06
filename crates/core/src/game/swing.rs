@@ -320,60 +320,6 @@ mod tests {
         assert!(past_aim_cone(-Vec3::X, Vec3::new(1.0, 0.0, 0.0)));
     }
 
-    #[test]
-    fn the_wait_fails_on_a_dead_target_and_past_the_cone_and_a_gone_one_falls_to_the_point() {
-        let mut world = World::default();
-        let area = world.add(
-            crate::world::state::object::ObjectType::Area,
-            "a",
-            "a",
-            world.module(),
-            Vec3::ZERO,
-        );
-        let shooter = world.add(
-            crate::world::state::object::ObjectType::Creature,
-            "s",
-            "",
-            area,
-            Vec3::ZERO,
-        );
-        let target = world.add(
-            crate::world::state::object::ObjectType::Creature,
-            "t",
-            "",
-            area,
-            Vec3::new(0.0, 5.0, 0.0),
-        );
-        // Dead is current health (property 7, kind 3) at or below 0: there is no flag.
-        let health = (7, crate::world::properties::CURRENT);
-        world.store_property(target, health.0, health.1, 10.0);
-        let failure =
-            |w: &World, target, point, facing| aim_wait_failure(w, shooter, target, point, facing, || true, |_| true);
-        assert_eq!(failure(&world, target, None, Vec3::Y), None);
-        assert_eq!(
-            failure(&world, target, None, -Vec3::Y),
-            Some(crate::game::combat::attack::FAILED)
-        );
-        // No such object: the point, or with none the origin (`GetVector`'s zero vector); the sight closures here see both.
-        let gone = crate::scripting::value::OBJECT_INVALID;
-        for facing in [Vec3::Y, -Vec3::Y] {
-            assert_eq!(
-                failure(&world, gone, None, facing),
-                failure(&world, gone, Some(Vec3::ZERO), facing)
-            );
-        }
-        assert_eq!(failure(&world, gone, Some(Vec3::new(0.0, 1.0, 0.0)), Vec3::Y), None);
-        assert_eq!(
-            failure(&world, gone, Some(Vec3::new(0.0, -1.0, 0.0)), Vec3::Y),
-            Some(crate::game::combat::attack::FAILED)
-        );
-        world.store_property(target, health.0, health.1, 0.0);
-        assert_eq!(
-            failure(&world, target, None, Vec3::Y),
-            Some(crate::game::combat::attack::TARGET_DESTROYED)
-        );
-    }
-
     /// A shooter at `at` and a living target at `target_at`, in one area.
     fn aim_pair(at: Vec3, target_at: Vec3) -> (World, u32, u32) {
         let (mut w, area) = crate::test_support::world();
@@ -497,6 +443,11 @@ mod tests {
         assert_eq!(run(Vec3::Y, true), None);
         assert_eq!(run(Vec3::X, true), Some(crate::game::combat::attack::FAILED));
         assert_eq!(run(-Vec3::Y, true), Some(crate::game::combat::attack::FAILED));
+        // No point is the origin (`GetVector`'s zero vector).
+        for facing in [Vec3::Y, -Vec3::Y] {
+            let failure = |point| aim_wait_failure(&w, shooter, gone, point, facing, || true, |_| true);
+            assert_eq!(failure(None), failure(Some(Vec3::ZERO)));
+        }
     }
 
     /// A target on the shooter's very spot has no way to it: `Vector3::Normalized` (0x00451A30) makes it (1, 0, 0), so the
@@ -542,48 +493,23 @@ mod tests {
     }
 
     /// `QueueAimFireIfSeen` (0x007A4DD0): float 3 is the Aim's length over the attack time (`FIDIV` at 0x007A4E95) with no
-    /// lower bound, set only for a time above 0 (`JLE` at 0x007A4E7C); the step then lasts the attack time.
+    /// lower bound, set only for a time above 0 (`JLE` at 0x007A4E7C); the step then lasts the attack time. A creature with
+    /// no Aim clip has an `AnimationLength` of 0 (0x00694E5F), so float 3 is 0, which `PlayAnimation` does not apply
+    /// (0x007A4485): the Aim takes no time, whatever the attack time.
     #[test]
     fn the_aim_step_is_the_attack_time_at_the_clips_length_over_it() {
-        assert_eq!(aim_step(1.0, 2000), (2.0, 0.5));
-        assert_eq!(aim_step(1.0, 500), (0.5, 2.0));
-        assert_eq!(aim_step(1.0, 20000), (20.0, 0.05));
-        for unset in [0, -1000] {
-            assert_eq!(aim_step(1.0, unset), (1.0, 1.0), "{unset:?}");
+        // (case, the Aim clip's length, the attack time in ms, the step's seconds and speed)
+        for (case, aim, ms, step) in [
+            ("a time twice the clip", 1.0, 2000, (2.0, 0.5)),
+            ("half the clip", 1.0, 500, (0.5, 2.0)),
+            ("no floor on the speed", 1.0, 20000, (20.0, 0.05)),
+            ("no time set", 1.0, 0, (1.0, 1.0)),
+            ("a negative time", 1.0, -1000, (1.0, 1.0)),
+            ("no clip, no time", 0.0, 0, (0.0, 1.0)),
+            ("no clip, a time", 0.0, 1500, (0.0, 1.0)),
+        ] {
+            assert_eq!(aim_step(aim, ms), step, "{case}");
         }
-    }
-
-    /// A creature with no Aim clip has an `AnimationLength` of 0 (0x00694E5F), so float 3 is 0, which `PlayAnimation` does
-    /// not apply (0x007A4485): the Aim takes no time, whatever the attack time.
-    #[test]
-    fn with_no_aim_clip_the_aim_step_takes_no_time() {
-        for duration in [0, 1500] {
-            assert_eq!(aim_step(0.0, duration), (0.0, 1.0), "{duration:?}");
-        }
-    }
-
-    /// `QueueAimFireIfSeen` (0x007A4DD0): the Aim clip plays at its length over the attack time (0x007A4E95) with no lower bound, so a
-    /// time more than ten times the clip is a speed under 0.1.
-    #[test]
-    fn the_aim_speed_is_the_clips_length_over_the_time_with_no_floor() {
-        let clips = ShotClips {
-            aim: Some(1.0),
-            aim_loop: true,
-            fire: Some(0.8),
-            withdraw: Some(0.4),
-        };
-        let plan = plan_shot(
-            0.0,
-            20000,
-            0,
-            &clips,
-            &ShotEvents {
-                aim_load: None,
-                fire_load: None,
-                fire_launch: None,
-            },
-        );
-        assert!((plan.aim_speed - 0.05).abs() < 1e-6, "{}", plan.aim_speed);
     }
 
     /// A shooter with no Aim clip (a staff's wielder without one) spends no time on the Aim, even with an attack time

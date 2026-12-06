@@ -510,6 +510,15 @@ mod tests {
         assert!(decides_run_or_walk(true, walker.is_moving(true, true)));
     }
 
+    /// An approach whose command carries `seconds` in its float 5 ([`approach_timeout`]).
+    fn timed(seconds: f32) -> Approach {
+        let command = CommandData {
+            floats: vec![0.0, 0.0, 0.0, 0.0, 0.0, seconds],
+            ..CommandData::default()
+        };
+        Approach::new(0.0, approach_timeout(&command))
+    }
+
     /// The approach's timeout is a countdown in whole milliseconds, ticked by the creature's update (0x006A2D10), out at 1 ms
     /// or less (0x0069F150); a command with no float 5 never times out, and a creature not ticked does not either.
     #[test]
@@ -536,166 +545,92 @@ mod tests {
         assert_eq!(idle.countdown_ms, 500);
     }
 
-    /// `UpdateApproachTimeout` (0x0069F150): the flag (+0xCF0) becomes the countdown's (+0xCEC) being above 0, whatever it was.
+    /// `ApproachRanged` (0x007AA200) arms the countdown at its first run as `ftol(float 5 x 1000.0)`, the float times the
+    /// double on the x87 (0x007AA312) and truncated, the flag its being above 0 (0x007AA31F): 0.7 (a float of
+    /// 0.69999999) is 699. A float 5 of 0 or less, or a NaN, arms nothing (0x007AA310).
     #[test]
-    fn update_approach_timeout_sets_the_flag_to_the_countdown_above_zero() {
-        let mut a = Approach::new(0.0, Some(1.0));
-        a.countdown_ms = 1;
-        a.ticking = false;
-        a.timed_out();
-        assert!(a.ticking, "1 is above 0: the flag is set again");
-        a.countdown_ms = 0;
-        a.timed_out();
-        assert!(!a.ticking, "0 is not above 0");
+    fn approach_ranged_arms_the_countdown_by_the_doubles_product_truncated() {
+        // (float 5, the countdown, its flag)
+        #[rustfmt::skip]
+        let rows = [
+            (1.0, 1000, true),
+            (0.25, 250, true),
+            (0.7, 699, true),
+            (2.5, 2500, true),
+            (0.0004, 0, false),
+            (0.0, 0, false),
+            (-0.0, 0, false),
+            (-2.0, 0, false),
+            (f32::NAN, 0, false),
+        ];
+        for (seconds, ms, ticking) in rows {
+            let a = timed(seconds);
+            assert_eq!((a.countdown_ms, a.ticking), (ms, ticking), "{seconds}");
+        }
     }
 
-    /// `UpdateApproachTimeout` (0x0069F150): the answer is the countdown's being under 1, the flag's opposite.
+    /// `ApproachTimedOut` (0x007A2210) asks `UpdateApproachTimeout` (0x0069F150) only for a float 5 above 0 (FCOMP at
+    /// 0x007A221B, JNZ at 0x007A2226, a NaN unordered): its answer is the countdown under 1, signed (SETG), and the flag
+    /// (+0xCF0) becomes the countdown (+0xCEC) above 0, set again as well as dropped. With no timeout the answer is false
+    /// and the flag is left, even on a countdown run out. Either only reads the countdown: asked again, the same.
     #[test]
-    fn update_approach_timeout_answers_the_countdown_under_one() {
-        let mut a = Approach::new(0.0, Some(1.0));
-        for (ms, out) in [(2, false), (1, false), (0, true), (-1, true)] {
+    fn approach_timed_out_answers_the_countdown_under_one_only_with_a_timeout() {
+        // (case, float 5, the countdown, the flag before, the answer, the flag after)
+        #[rustfmt::skip]
+        let rows = [
+            ("2 ms left", 1.0, 2, true, false, true),
+            ("1 ms left, the flag set again", 1.0, 1, false, false, true),
+            ("0 left", 1.0, 0, true, true, false),
+            ("run past 0", 1.0, -1, true, true, false),
+            ("a countdown at the least int is out", 1.0, i32::MIN, true, true, false),
+            ("no float 5", 0.0, -5, true, false, true),
+            ("a negative zero float 5", -0.0, -5, true, false, true),
+            ("a negative float 5", -1000.0, -5, true, false, true),
+            ("a NaN float 5", f32::NAN, 0, true, false, true),
+        ];
+        for (case, seconds, ms, ticking, out, after) in rows {
+            let mut a = timed(seconds);
             a.countdown_ms = ms;
-            assert_eq!(a.timed_out(), out, "{ms} ms");
-            assert_eq!(a.ticking, !out, "{ms} ms: the flag is the answer's opposite");
+            a.ticking = ticking;
+            assert_eq!(a.timed_out(), out, "{case}");
+            assert_eq!(a.ticking, after, "{case}: the flag");
+            assert_eq!(
+                (a.timed_out(), a.ticking, a.countdown_ms),
+                (out, after, ms),
+                "{case}: asked again"
+            );
         }
+        let mut none = Approach::new(0.0, None);
+        none.ticking = true;
+        assert!(
+            !none.timed_out() && none.ticking,
+            "no timeout at all, on a countdown of 0"
+        );
     }
 
-    /// `UpdateApproachTimeout` (0x0069F150, SETG): the test is signed; a countdown run past 0 is out, not a large count.
-    #[test]
-    fn update_approach_timeout_reads_a_negative_countdown_as_out() {
-        let mut a = Approach::new(0.0, Some(1.0));
-        a.countdown_ms = i32::MIN;
-        assert!(a.timed_out());
-        assert!(!a.ticking);
-        let mut b = Approach::new(0.0, Some(0.5));
-        b.tick_approach_timer(506);
-        assert_eq!(b.countdown_ms, -6);
-        assert!(b.timed_out(), "a tick past 0 times out");
-    }
-
-    /// `UpdateApproachTimeout` (0x0069F150) only reads the countdown: asking again gives the same answer and flag.
-    #[test]
-    fn update_approach_timeout_leaves_the_countdown_alone() {
-        for ms in [7, 0, -3] {
-            let mut a = Approach::new(0.0, Some(1.0));
-            a.countdown_ms = ms;
-            let first = (a.timed_out(), a.ticking);
-            assert_eq!(a.countdown_ms, ms);
-            assert_eq!((a.timed_out(), a.ticking), first);
-            assert_eq!(a.countdown_ms, ms);
-        }
-    }
-
-    /// The caller `ApproachTimedOut` (0x007A2210) asks `UpdateApproachTimeout` only for a command with a timeout: with none the
-    /// flag is not touched and it never times out, even on a countdown of 0.
-    #[test]
-    fn approach_timed_out_without_a_timeout_does_not_update_the_flag() {
-        let mut a = Approach::new(0.0, None);
-        assert_eq!(a.countdown_ms, 0);
-        a.ticking = true;
-        assert!(!a.timed_out());
-        assert!(a.ticking, "the flag is left as it was");
-    }
-
-    fn command_with_float5(f5: f32) -> CommandData {
-        CommandData {
-            floats: vec![0.0, 0.0, 0.0, 0.0, 0.0, f5],
-            ..CommandData::default()
-        }
-    }
-
-    /// `ApproachTimedOut` (0x007A2210, FCOMP at 0x007A221B, JNZ at 0x007A2226): a float 5 of 0 or below is no timeout; the
-    /// answer is false and the flag is left alone, even on a countdown run out.
-    #[test]
-    fn approach_timed_out_with_float5_not_above_zero_is_false_and_leaves_the_flag() {
-        for f5 in [0.0, -0.0, -1.0, -1000.0] {
-            let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(f5)));
-            a.countdown_ms = -5;
-            a.ticking = true;
-            assert!(!a.timed_out(), "float 5 of {f5}");
-            assert!(a.ticking, "float 5 of {f5}: the flag is left as it was");
-            assert_eq!(a.countdown_ms, -5);
-        }
-    }
-
-    /// `ApproachTimedOut` (0x007A2210): a NaN float 5 compares unordered (C0 and C3 set), so the JNZ at 0x007A2226 is taken:
-    /// no timeout.
-    #[test]
-    fn approach_timed_out_with_a_nan_float5_is_no_timeout() {
-        let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(f32::NAN)));
-        a.countdown_ms = 0;
-        a.ticking = true;
-        assert!(!a.timed_out());
-        assert!(a.ticking);
-    }
-
-    /// `ApproachTimedOut` (0x007A2210): with float 5 above 0 the answer is `UpdateApproachTimeout`'s (0x0069F150), the
-    /// countdown under 1, signed.
-    #[test]
-    fn approach_timed_out_with_a_timeout_answers_the_countdown_under_one() {
-        let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(0.25)));
-        assert_eq!(a.countdown_ms, 250);
-        for (ms, out) in [(250, false), (1, false), (0, true), (-1, true), (i32::MIN, true)] {
-            a.countdown_ms = ms;
-            assert_eq!(a.timed_out(), out, "{ms} ms");
-        }
-    }
-
-    /// `ApproachTimedOut` (0x007A2210) through `UpdateApproachTimeout` (0x0069F150 at 0x0069F15A): with float 5 above 0 the
-    /// flag becomes the countdown above 0, whatever it was, set again as well as dropped.
-    #[test]
-    fn approach_timed_out_with_a_timeout_sets_the_flag_to_the_countdown_above_zero() {
-        let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(1.0)));
-        a.countdown_ms = 3;
-        a.ticking = false;
-        assert!(!a.timed_out());
-        assert!(a.ticking, "set again");
-        a.countdown_ms = 0;
-        assert!(a.timed_out());
-        assert!(!a.ticking, "dropped");
-    }
-
-    /// `ApproachTimedOut` (0x007A2210) only reads the countdown: asked twice it answers the same and the count is unchanged.
-    #[test]
-    fn approach_timed_out_leaves_the_countdown_alone() {
-        for ms in [9, 0, -4] {
-            let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(1.0)));
-            a.countdown_ms = ms;
-            let first = (a.timed_out(), a.ticking);
-            assert_eq!((a.timed_out(), a.ticking), first);
-            assert_eq!(a.countdown_ms, ms);
-        }
-    }
-
-    /// `TickApproachTimer` (0x006A2D10, SUB at 0x006A2D22): with the flag set the countdown loses the update's milliseconds.
+    /// `TickApproachTimer` (0x006A2D10): with the flag set the countdown loses the update's milliseconds, a plain 32-bit
+    /// `SUB` (0x006A2D22) with no clamp at 0, wrapping past the least int; with the flag clear (JZ 0x006A2D28) nothing
+    /// changes, and the flag is never stored. In the creature's update the milliseconds are the `ObjectTimer`'s int (+8):
+    /// truncated, not rounded.
     #[test]
     fn tick_approach_timer_takes_the_milliseconds_off_while_ticking() {
-        let mut a = Approach::new(0.0, Some(1.0));
-        assert!(a.ticking);
-        a.tick_approach_timer(16);
-        assert_eq!(a.countdown_ms, 984);
-        a.tick_approach_timer(100);
-        assert_eq!(a.countdown_ms, 884);
-    }
-
-    /// `TickApproachTimer` (0x006A2D10, JZ 0x006A2D28): with the flag clear nothing changes.
-    #[test]
-    fn tick_approach_timer_does_nothing_with_the_flag_clear() {
-        let mut a = Approach::new(0.0, Some(1.0));
-        a.ticking = false;
-        a.tick_approach_timer(16);
-        a.tick_approach_timer(5000);
-        assert_eq!(a.countdown_ms, 1000);
-        assert!(!a.ticking);
-    }
-
-    /// `TickApproachTimer` (0x006A2D10): no clamp at 0, a tick larger than what is left takes the countdown below it.
-    #[test]
-    fn tick_approach_timer_runs_below_zero() {
-        let mut a = Approach::new(0.0, Some(1.0));
-        a.countdown_ms = 5;
-        a.tick_approach_timer(16);
-        assert_eq!(a.countdown_ms, -11);
+        // (case, the countdown, the flag, the update's milliseconds, the countdown after)
+        #[rustfmt::skip]
+        let rows = [
+            ("a frame", 1000, true, 16.0, 984),
+            ("a tenth of a second", 984, true, 100.0, 884),
+            ("the flag clear", 1000, false, 5000.0, 1000),
+            ("below 0", 5, true, 16.0, -11),
+            ("past the least int", i32::MIN, true, 1.0, i32::MAX),
+            ("the milliseconds truncated", 1000, true, 16.9, 984),
+        ];
+        for (case, ms, ticking, update_ms, after) in rows {
+            let mut a = Approach::new(0.0, Some(1.0));
+            a.countdown_ms = ms;
+            a.ticking = ticking;
+            a.tick_in_update(update_ms);
+            assert_eq!((a.countdown_ms, a.ticking), (after, ticking), "{case}");
+        }
     }
 
     /// `TickApproachTimer` (0x006A2D10) never stores the flag: it keeps counting past 0 until `UpdateApproachTimeout`
@@ -715,44 +650,38 @@ mod tests {
         assert_eq!(a.countdown_ms, -10, "the flag dropped, the count stops");
     }
 
-    /// `TickApproachTimer` (0x006A2D10, SUB dword at 0x006A2D22): 32-bit two's complement, wrapping past the least int.
+    /// `ClampRangeFloats` (0x007A2270): a negative float 0 (0x007A2290..0x007A22AE) or float 1 (0x007A22B0..0x007A22D0)
+    /// becomes 0, then float 0 is raised to float 1 when below it (0x007A22D8..0x007A22ED); float 1 is never lowered. The
+    /// compares are unordered (TEST AH,0x41 at 0x007A2298, JP at 0x007A22BB and 0x007A22E3): a NaN is not clamped and skips
+    /// the raise. A float equal to 0 is not clamped (C3 skips at 0x007A229B), so -0.0 keeps its sign.
     #[test]
-    fn tick_approach_timer_wraps_as_a_32_bit_sub() {
-        let mut a = Approach::new(0.0, Some(1.0));
-        a.countdown_ms = i32::MIN;
-        a.tick_approach_timer(1);
-        assert_eq!(a.countdown_ms, i32::MAX);
-    }
-
-    /// The tick's milliseconds are the `ObjectTimer`'s int (+8): the update's milliseconds truncated, not rounded.
-    #[test]
-    fn tick_in_update_ticks_by_the_truncated_milliseconds() {
-        let mut a = Approach::new(0.0, Some(1.0));
-        a.tick_in_update(16.9);
-        assert_eq!(a.countdown_ms, 984);
-    }
-
-    /// `ClampRangeFloats` (0x007A2290..0x007A22AE): a negative float 0 becomes 0, one not negative is kept.
-    #[test]
-    fn clamp_range_floors_a_negative_most_at_zero() {
-        assert_eq!(clamp_range(-1.0, 0.0), (0.0, 0.0));
-        assert_eq!(clamp_range(2.0, 0.0), (2.0, 0.0));
-    }
-
-    /// 0x007A22B0..0x007A22D0: a negative float 1 becomes 0, one not negative is kept.
-    #[test]
-    fn clamp_range_floors_a_negative_least_at_zero() {
-        assert_eq!(clamp_range(2.0, -1.0), (2.0, 0.0));
-        assert_eq!(clamp_range(-1.0, -2.0), (0.0, 0.0));
-        assert_eq!(clamp_range(2.0, 1.0), (2.0, 1.0));
-    }
-
-    /// 0x007A22D8..0x007A22ED: after both clamps float 0 is raised to float 1 when below it; float 1 is never lowered.
-    #[test]
-    fn clamp_range_raises_most_to_least() {
-        assert_eq!(clamp_range(1.0, 3.0), (3.0, 3.0));
-        assert_eq!(clamp_range(-5.0, 1.5), (1.5, 1.5));
-        assert_eq!(clamp_range(4.0, 3.0), (4.0, 3.0));
+    fn clamp_range_floors_negatives_at_zero_then_raises_most_to_least() {
+        let nan = f32::NAN;
+        // (case, most, least, the most and the least after)
+        #[rustfmt::skip]
+        let rows = [
+            ("a negative most", -1.0, 0.0, (0.0, 0.0)),
+            ("a most kept", 2.0, 0.0, (2.0, 0.0)),
+            ("a negative least", 2.0, -1.0, (2.0, 0.0)),
+            ("both negative", -1.0, -2.0, (0.0, 0.0)),
+            ("a least kept", 2.0, 1.0, (2.0, 1.0)),
+            ("a most below the least is raised", 1.0, 3.0, (3.0, 3.0)),
+            ("a negative most is raised to the least", -5.0, 1.5, (1.5, 1.5)),
+            ("a most above the least", 4.0, 3.0, (4.0, 3.0)),
+            ("equal floats", 2.5, 2.5, (2.5, 2.5)),
+            ("a NaN most", nan, 2.0, (nan, 2.0)),
+            ("a NaN least", 1.0, nan, (1.0, nan)),
+            ("a negative most beside a NaN least", -1.0, nan, (0.0, nan)),
+            ("negative zeros", -0.0, -0.0, (-0.0, -0.0)),
+        ];
+        for (case, most, least, want) in rows {
+            let (most, least) = clamp_range(most, least);
+            assert_eq!(
+                (most.to_bits(), least.to_bits()),
+                (want.0.to_bits(), want.1.to_bits()),
+                "{case}"
+            );
+        }
     }
 
     /// While an approach has no away distance, its target shall be refused where it stands in another area than the
@@ -774,30 +703,6 @@ mod tests {
             walker,
             crate::scripting::value::OBJECT_INVALID
         ));
-    }
-
-    /// Unordered compares (TEST AH,0x41 at 0x007A2298, JP at 0x007A22BB and 0x007A22E3): a NaN is not clamped and skips
-    /// the raise.
-    #[test]
-    fn clamp_range_leaves_a_nan_and_skips_the_raise() {
-        let (most, least) = clamp_range(f32::NAN, 2.0);
-        assert!(most.is_nan());
-        assert_eq!(least, 2.0);
-        let (most, least) = clamp_range(1.0, f32::NAN);
-        assert_eq!(most, 1.0);
-        assert!(least.is_nan());
-        let (most, least) = clamp_range(-1.0, f32::NAN);
-        assert_eq!(most, 0.0);
-        assert!(least.is_nan());
-    }
-
-    /// A float equal to 0 is not clamped (C3 skips at 0x007A229B), so -0.0 keeps its sign; equal floats are kept.
-    #[test]
-    fn clamp_range_keeps_negative_zero_and_equal_floats() {
-        let (most, least) = clamp_range(-0.0, -0.0);
-        assert!(most == 0.0 && most.is_sign_negative());
-        assert!(least == 0.0 && least.is_sign_negative());
-        assert_eq!(clamp_range(2.5, 2.5), (2.5, 2.5));
     }
 
     #[test]
@@ -824,105 +729,60 @@ mod tests {
         assert!(!Band::ranged(Vec2::ZERO, 0.0, 0.0).holds(Vec2::new(0.05, 0.0)));
     }
 
-    fn run(here: f32, target: f32, sight: bool) -> Ranged {
-        Ranged {
-            here: Vec2::new(here, 0.0),
-            target: Vec2::new(target, 0.0),
-            most: 10.0,
-            least: 1.0,
-            sight,
-            spaces: 1.0,
-            stop_left: 0.0,
-        }
-    }
-
     const ORIGIN: Option<Vec2> = Some(Vec2::new(0.0, 0.0));
 
-    /// `ApproachGoalMoved` 0x007A50F0: the distance is flat, x and y both counting (creature +0x120 and +0x124): a walker 5 m
-    /// off along y alone is far, so a 1 m move is not one.
+    /// `ApproachGoalMoved` (0x007A50F0) of a walk sent to the origin: the walker's flat distance to where it was sent
+    /// (vector 3, not the goal now), x and y both counting (+0x120 and +0x124), less the stop clip's travel still to come
+    /// (`StopClipTravelLeft` 0x00A636B0). At most `REPATH_EPSILON` (0x00B21168, equal included), or a NaN (`TEST AH, 0x41`
+    /// at 0x007A5184), nothing has moved; up to `REPATH_NEAR` (4 included) a move past the band's 0.05 slack is one;
+    /// beyond, a move past `REPATH_FAR_TOLERANCE`. With no goal sent yet (Paragon's own first run) the first is chosen.
     #[test]
-    fn goal_moved_measures_the_flat_distance_over_x_and_y() {
-        assert!(!goal_moved(ORIGIN, Vec2::new(0.0, 5.0), Vec2::new(1.0, 0.0), 0.0));
-        assert!(goal_moved(ORIGIN, Vec2::new(0.0, 3.0), Vec2::new(1.0, 0.0), 0.0));
-        // 3-4-5 over both axes: 5 m, far.
-        assert!(!goal_moved(ORIGIN, Vec2::new(3.0, 4.0), Vec2::new(1.0, 0.0), 0.0));
-    }
-
-    /// The distance is the walker's to vector 3 (where the walk was sent), not to vector 0 (the goal now).
-    #[test]
-    fn goal_moved_measures_the_walker_against_where_it_was_sent_not_the_goal_now() {
-        // 3.5 m from where it was sent (near), 4.5 m from the goal now: near, so a 1 m move is one.
-        assert!(goal_moved(ORIGIN, Vec2::new(3.5, 0.0), Vec2::new(-1.0, 0.0), 0.0));
-        // 5 m from where it was sent (far), 4 m from the goal now: far, so a 1 m move is not one.
-        assert!(!goal_moved(ORIGIN, Vec2::new(5.0, 0.0), Vec2::new(1.0, 0.0), 0.0));
-    }
-
-    /// The stop clip's travel still to come (`StopClipTravelLeft` 0x00A636B0) is taken off the distance first: 4.5 m with
-    /// 0.6 m of stop to play is near; more stop than distance leaves nothing moved.
-    #[test]
-    fn goal_moved_takes_the_stop_clips_travel_off_the_distance() {
-        assert!(goal_moved(ORIGIN, Vec2::new(4.5, 0.0), Vec2::new(0.5, 0.0), 0.6));
-        assert!(!goal_moved(ORIGIN, Vec2::new(4.5, 0.0), Vec2::new(0.5, 0.0), 0.0));
-        assert!(!goal_moved(ORIGIN, Vec2::new(2.0, 0.0), Vec2::new(3.0, 0.0), 2.5));
-        assert!(!goal_moved(ORIGIN, Vec2::new(2.0, 0.0), Vec2::new(3.0, 0.0), 2.0));
-    }
-
-    /// A distance at most `REPATH_EPSILON` (0x00B21168), equal included, moves nothing, however far the goal went.
-    #[test]
-    fn goal_moved_answers_false_at_most_the_epsilon_from_where_it_was_sent() {
-        let far = Vec2::new(3.0, 0.0);
-        assert!(!goal_moved(ORIGIN, Vec2::new(0.0, 0.0), far, 0.0));
-        assert!(!goal_moved(ORIGIN, Vec2::new(REPATH_EPSILON, 0.0), far, 0.0));
-        assert!(goal_moved(ORIGIN, Vec2::new(REPATH_EPSILON * 2.0, 0.0), far, 0.0));
-    }
-
-    /// A NaN distance is unordered against the epsilon (`TEST AH, 0x41` at 0x007A5184): nothing has moved.
-    #[test]
-    fn goal_moved_answers_false_for_a_nan_distance() {
-        let far = Vec2::new(3.0, 0.0);
-        assert!(!goal_moved(ORIGIN, Vec2::new(f32::NAN, 0.0), far, 0.0));
-        assert!(!goal_moved(ORIGIN, Vec2::new(2.0, 0.0), far, f32::NAN));
-    }
-
-    /// Up to `REPATH_NEAR` (4 included) the band's most is 0: a move past the band's 0.05 slack is one, within it none.
-    #[test]
-    fn goal_moved_near_follows_any_move_past_the_bands_slack() {
-        assert!(goal_moved(ORIGIN, Vec2::new(3.0, 0.0), Vec2::new(0.1, 0.0), 0.0));
-        assert!(!goal_moved(ORIGIN, Vec2::new(3.0, 0.0), Vec2::new(0.0, 0.04), 0.0));
-        assert!(goal_moved(
-            ORIGIN,
-            Vec2::new(REPATH_NEAR, 0.0),
-            Vec2::new(0.1, 0.0),
-            0.0
-        ));
-        // 0.05 as a float is a hair above the double slack (WithinBand 0x007A3090): out of a band of most 0.
-        assert!(goal_moved(ORIGIN, Vec2::new(3.0, 0.0), Vec2::new(0.05, 0.0), 0.0));
-    }
-
-    /// Beyond `REPATH_NEAR` the band's most is `REPATH_FAR_TOLERANCE`: a move past 1.55 is one, within it none.
-    #[test]
-    fn goal_moved_far_follows_only_a_move_past_the_far_tolerance() {
-        assert!(!goal_moved(ORIGIN, Vec2::new(4.5, 0.0), Vec2::new(0.1, 0.0), 0.0));
-        assert!(!goal_moved(ORIGIN, Vec2::new(10.0, 0.0), Vec2::new(1.54, 0.0), 0.0));
-        assert!(goal_moved(ORIGIN, Vec2::new(10.0, 0.0), Vec2::new(1.56, 0.0), 0.0));
-        assert!(!goal_moved(
-            ORIGIN,
-            Vec2::new(10.0, 0.0),
-            Vec2::new(0.0, REPATH_FAR_TOLERANCE),
-            0.0
-        ));
+    fn goal_moved_measures_the_walker_against_where_it_was_sent() {
+        let v = Vec2::new;
+        // (case, the walker, the goal now, the stop clip's travel to come, moved)
+        #[rustfmt::skip]
+        let rows = [
+            ("5 m off along y alone is far", v(0.0, 5.0), v(1.0, 0.0), 0.0, false),
+            ("3 m off along y is near", v(0.0, 3.0), v(1.0, 0.0), 0.0, true),
+            ("3-4-5 over both axes is far", v(3.0, 4.0), v(1.0, 0.0), 0.0, false),
+            ("3.5 m from where it was sent, 4.5 m from the goal now", v(3.5, 0.0), v(-1.0, 0.0), 0.0, true),
+            ("5 m from where it was sent, 4 m from the goal now", v(5.0, 0.0), v(1.0, 0.0), 0.0, false),
+            ("4.5 m with 0.6 m of stop to play is near", v(4.5, 0.0), v(0.5, 0.0), 0.6, true),
+            ("4.5 m with no stop to play is far", v(4.5, 0.0), v(0.5, 0.0), 0.0, false),
+            ("more stop than distance", v(2.0, 0.0), v(3.0, 0.0), 2.5, false),
+            ("as much stop as distance", v(2.0, 0.0), v(3.0, 0.0), 2.0, false),
+            ("on the spot", v(0.0, 0.0), v(3.0, 0.0), 0.0, false),
+            ("at the epsilon", v(REPATH_EPSILON, 0.0), v(3.0, 0.0), 0.0, false),
+            ("past the epsilon", v(REPATH_EPSILON * 2.0, 0.0), v(3.0, 0.0), 0.0, true),
+            ("a NaN place", v(f32::NAN, 0.0), v(3.0, 0.0), 0.0, false),
+            ("a NaN stop", v(2.0, 0.0), v(3.0, 0.0), f32::NAN, false),
+            ("near, past the slack", v(3.0, 0.0), v(0.1, 0.0), 0.0, true),
+            ("near, within the slack", v(3.0, 0.0), v(0.0, 0.04), 0.0, false),
+            ("at the near range, past the slack", v(REPATH_NEAR, 0.0), v(0.1, 0.0), 0.0, true),
+            ("0.05 as a float, a hair past the double slack", v(3.0, 0.0), v(0.05, 0.0), 0.0, true),
+            ("far, within the tolerance", v(4.5, 0.0), v(0.1, 0.0), 0.0, false),
+            ("far, short of 1.55", v(10.0, 0.0), v(1.54, 0.0), 0.0, false),
+            ("far, past 1.55", v(10.0, 0.0), v(1.56, 0.0), 0.0, true),
+            ("far, the tolerance itself", v(10.0, 0.0), v(0.0, REPATH_FAR_TOLERANCE), 0.0, false),
+        ];
+        for (case, here, now, stop_left, moved) in rows {
+            assert_eq!(goal_moved(ORIGIN, here, now, stop_left), moved, "{case}");
+        }
+        assert!(goal_moved(None, v(4.5, 0.0), v(0.5, 0.0), 0.0), "no goal sent yet");
     }
 
     /// The answer is `!WithinBand(vector 3, vector 0, tolerance, 0)`: least is 0, so a goal back on the spot is no move.
     #[test]
     fn goal_moved_is_the_negation_of_the_band_with_least_zero() {
         let sent = Vec2::new(2.0, -1.0);
-        for (here, now) in [
+        #[rustfmt::skip]
+        let rows = [
             (Vec2::new(4.0, -1.0), Vec2::new(2.0, -1.0)),
             (Vec2::new(4.0, -1.0), Vec2::new(2.3, -1.0)),
             (Vec2::new(9.0, -1.0), Vec2::new(3.0, -1.0)),
             (Vec2::new(9.0, -1.0), Vec2::new(4.0, -1.0)),
-        ] {
+        ];
+        for (here, now) in rows {
             let d = here.distance(sent);
             let most = if d > REPATH_NEAR { REPATH_FAR_TOLERANCE } else { 0.0 };
             assert_eq!(
@@ -932,40 +792,14 @@ mod tests {
         }
     }
 
-    /// Paragon's own first run: no goal sent yet, the first is chosen.
-    #[test]
-    fn goal_moved_with_no_goal_sent_yet_chooses_one() {
-        assert!(goal_moved(None, Vec2::new(4.5, 0.0), Vec2::new(0.5, 0.0), 0.0));
-    }
-
     #[test]
     fn a_ranged_approach_ends_in_the_band_about_its_goal_not_the_target() {
         let mut approach = Approach::default();
         // The goal is 1 m (the least) from the target toward the walker; float 2 is 9: it stops 10 m from the target.
-        assert!(!approach.ranged_over(run(30.0, 0.0, true), || Vec2::new(1.0, 0.0)));
+        assert!(!approach.ranged_over(ranged(30.0, 0.0, 10.0, 1.0, true), || Vec2::new(1.0, 0.0)));
         assert_eq!(approach.band_goal(), Some(Vec2::new(1.0, 0.0)));
-        assert!(!approach.ranged_over(run(10.2, 0.0, true), || unreachable!()));
-        assert!(approach.ranged_over(run(10.0, 0.0, true), || unreachable!()));
-    }
-
-    #[test]
-    fn a_ranged_approach_in_range_with_a_sight_answers_at_its_first_run() {
-        let mut approach = Approach::default();
-        assert!(approach.ranged_over(run(6.0, 0.0, true), || unreachable!()));
-        // Without a sight it walks to the goal instead.
-        let mut approach = Approach::default();
-        assert!(!approach.ranged_over(run(6.0, 0.0, false), || Vec2::new(1.0, 0.0)));
-    }
-
-    #[test]
-    fn a_target_that_moved_gives_a_new_goal_and_keeps_float_two() {
-        let mut approach = Approach::default();
-        approach.ranged_over(run(30.0, 0.0, true), || Vec2::new(1.0, 0.0));
-        approach.ranged_over(run(30.0, 0.2, true), || unreachable!());
-        approach.ranged_over(run(30.0, 5.0, true), || Vec2::new(6.0, 0.0));
-        assert_eq!(approach.band_goal(), Some(Vec2::new(6.0, 0.0)));
-        assert_eq!(approach.band.map(|b| b.float2), Some(9.0));
-        assert!(approach.regoaled);
+        assert!(!approach.ranged_over(ranged(10.2, 0.0, 10.0, 1.0, true), || unreachable!()));
+        assert!(approach.ranged_over(ranged(10.0, 0.0, 10.0, 1.0, true), || unreachable!()));
     }
 
     /// `ApproachMelee` (0x007AA560) at 0x007AA8DD..0x007AA905: int 3 less the update's ms, kept while not below 0 and the
@@ -994,20 +828,13 @@ mod tests {
         assert!(use_spot_due(&mut left, 50, || panic!("not asked once int 3 is out")));
         // With the walker far from vector 3, a target moved 2 m from it is a move; one moved 1 m is not.
         let (sent, here) = (Vec2::new(10.0, 0.0), Vec2::ZERO);
-        let mut left = 700;
-        assert!(use_spot_due(&mut left, 50, || goal_moved(
-            Some(sent),
-            here,
-            Vec2::new(10.0, 2.0),
-            0.0
-        )));
-        let mut left = 700;
-        assert!(!use_spot_due(&mut left, 50, || goal_moved(
-            Some(sent),
-            here,
-            Vec2::new(10.0, 1.0),
-            0.0
-        )));
+        for (now, due) in [(Vec2::new(10.0, 2.0), true), (Vec2::new(10.0, 1.0), false)] {
+            let mut left = 700;
+            assert_eq!(
+                use_spot_due(&mut left, 50, || goal_moved(Some(sent), here, now, 0.0)),
+                due
+            );
+        }
     }
 
     /// 0x007AA976..0x007AA9A2: the spot asked again is the new goal only where its flat squared distance from vector 1 is above
@@ -1035,40 +862,18 @@ mod tests {
         }
     }
 
-    /// `ApproachRanged` (0x007AA200) arms the countdown at its first run as `ftol(float 5 x 1000.0)`, the float times the double
-    /// on the x87 (0x007AA312) and truncated, the flag its being above 0 (0x007AA31F): 0.7 (a float of 0.69999999) is 699.
-    #[test]
-    fn approach_ranged_arms_the_countdown_by_the_doubles_product_truncated() {
-        for (seconds, ms) in [(1.0, 1000), (0.25, 250), (0.7, 699), (2.5, 2500)] {
-            let a = Approach::new(0.0, approach_timeout(&command_with_float5(seconds)));
-            assert_eq!((a.countdown_ms, a.ticking), (ms, true), "{seconds}");
-        }
-        // Above 0 but under a millisecond: armed at 0, the flag clear.
-        let a = Approach::new(0.0, approach_timeout(&command_with_float5(0.0004)));
-        assert_eq!((a.countdown_ms, a.ticking), (0, false));
-    }
-
-    /// A float 5 of 0 or less, or a NaN, arms nothing (0x007AA310): no countdown runs and the approach never times out.
-    #[test]
-    fn approach_ranged_arms_no_countdown_for_a_float_5_not_above_0() {
-        for f5 in [0.0, -0.0, -2.0, f32::NAN] {
-            let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(f5)));
-            assert_eq!((a.countdown_ms, a.ticking), (0, false), "{f5}");
-            a.tick_approach_timer(10_000);
-            assert!(!a.timed_out(), "{f5}");
-        }
-    }
-
     /// The first run's float 2 is most - least after ClampRangeFloats (0x007A2270), 0 where that is below 0 (0x007AA3A7).
     #[test]
     fn approach_ranged_sets_float_2_to_the_clamped_most_less_least() {
         let far_goal = || Vec2::new(-100.0, 0.0);
-        for ((most, least), float2) in [
+        #[rustfmt::skip]
+        let rows = [
             ((10.0, 1.0), 9.0),
             ((1.0, 3.0), 0.0),
             ((-1.0, -2.0), 0.0),
             ((4.0, -2.0), 4.0),
-        ] {
+        ];
+        for ((most, least), float2) in rows {
             let mut a = Approach::default();
             a.ranged_over(ranged(50.0, 0.0, most, least, true), far_goal);
             assert_eq!(a.band.map(|b| b.float2), Some(float2), "{most} {least}");
@@ -1092,8 +897,9 @@ mod tests {
         assert!(a.ranged_over(ranged(3.0, 0.0, 1.0, 3.0, true), || unreachable!()));
     }
 
-    /// Outside the band (nearer than the least, or farther than the most) or with no sight, the first run records the target's
-    /// place (vector 3) and chooses the goal (SetApproachGoal 0x007A6CA0, flag 3).
+    /// Outside the band (nearer than the least, or farther than the most) or with no sight, the first run records the
+    /// target's place (vector 3) and chooses the goal (SetApproachGoal 0x007A6CA0, flag 3), the plain goal taken whatever
+    /// it is (MOV BL, 1 at 0x007A6CF7).
     #[test]
     fn approach_ranged_chooses_the_goal_outside_the_band_or_without_a_sight() {
         for (here, sight) in [(0.5, true), (11.0, true), (6.0, false)] {
@@ -1109,7 +915,7 @@ mod tests {
     }
 
     /// A later run whose target moved from vector 3 (ApproachGoalMoved 0x007A50F0) records its new place and chooses the goal
-    /// again; float 2 is not written again.
+    /// again, written to vector 1 (SetVector(1) at 0x007A6D77); float 2 is not written again.
     #[test]
     fn approach_ranged_regoals_a_moved_target_and_keeps_float_2() {
         let mut a = Approach::default();
@@ -1134,64 +940,23 @@ mod tests {
         assert!(!a.regoaled);
     }
 
-    /// A later run answers -10 (0x007AA528) once the armed countdown is under 1 ms (`ApproachTimedOut` 0x007A2210).
-    #[test]
-    fn approach_ranged_times_out_once_the_countdown_runs_out() {
-        let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(0.05)));
-        a.tick_approach_timer(49);
-        assert!(!a.timed_out());
-        a.tick_approach_timer(1);
-        assert!(a.timed_out());
-        assert_eq!(TIMEOUT, -10);
-    }
-
     /// `SetApproachGoal` 0x007A6CA0: any float 4 but 0, negative too, asks `ChooseAwayGoal` (0x007A5450); 0 (either sign)
-    /// asks `PlainApproachGoal` (0x007A31C0).
+    /// asks `PlainApproachGoal` (0x007A31C0). A NaN float 4 is unordered against 0 (`TEST AH, 0x44; JP` taken at
+    /// 0x007A6D12): the away goal is asked.
     #[test]
     fn set_approach_goal_asks_the_away_goal_for_any_float_4_but_0() {
-        assert!(!asks_away_goal(0.0));
-        assert!(!asks_away_goal(-0.0));
-        assert!(asks_away_goal(5.0));
-        assert!(asks_away_goal(-1.0));
-        assert!(asks_away_goal(f32::MIN_POSITIVE));
-    }
-
-    /// A NaN float 4 is unordered against 0 (`TEST AH, 0x44; JP` taken at 0x007A6D12): the away goal is asked.
-    #[test]
-    fn set_approach_goal_asks_the_away_goal_for_a_nan_float_4() {
-        assert!(asks_away_goal(f32::NAN));
-    }
-
-    /// An away goal not found (`ChooseAwayGoal` answering 0) gives no goal: nothing is written to vector 1 and flag 3 is not
-    /// set (0x007A6D6C). With no point free, the chooser finds none.
-    #[test]
-    fn set_approach_goal_writes_nothing_when_no_away_goal_is_found() {
-        assert!(asks_away_goal(3.0));
-        let goal = crate::game::approach::away_goal::flee_goal(
-            Vec2::new(1.0, 0.0),
-            Vec2::new(0.0, 0.0),
-            3.0,
-            0.5,
-            &mut |_| 0,
-            &|_, _| false,
-            &|_| true,
-        );
-        assert_eq!(goal, None);
-        // The approach's own state is untouched by a goal not chosen: no flag 3.
-        let approach = Approach::default();
-        assert!(approach.band_goal().is_none());
-        assert!(!approach.regoaled);
-    }
-
-    /// A goal found replaces vector 1, the place it was chosen about (SetVector(1) at 0x007A6D77): the band is about the
-    /// goal, and a re-goal moves it.
-    #[test]
-    fn set_approach_goal_writes_the_goal_found_to_vector_1() {
-        let mut approach = Approach::default();
-        approach.ranged_over(run(30.0, 0.0, true), || Vec2::new(1.0, 0.0));
-        assert_eq!(approach.band_goal(), Some(Vec2::new(1.0, 0.0)));
-        approach.ranged_over(run(30.0, 5.0, true), || Vec2::new(6.0, 0.0));
-        assert_eq!(approach.band_goal(), Some(Vec2::new(6.0, 0.0)));
+        #[rustfmt::skip]
+        let rows = [
+            (0.0, false),
+            (-0.0, false),
+            (5.0, true),
+            (-1.0, true),
+            (f32::MIN_POSITIVE, true),
+            (f32::NAN, true),
+        ];
+        for (away, asks) in rows {
+            assert_eq!(asks_away_goal(away), asks, "{away}");
+        }
     }
 
     /// A goal found sets flag 3 (SetFlag(3, 1) at 0x007A6D82): the move update's search block takes it once, searching again,
@@ -1199,7 +964,7 @@ mod tests {
     #[test]
     fn set_approach_goal_sets_flag_3_which_the_update_takes_once() {
         let mut approach = Approach::default();
-        approach.ranged_over(run(30.0, 0.0, true), || Vec2::new(1.0, 0.0));
+        approach.ranged_over(ranged(30.0, 0.0, 10.0, 1.0, true), || Vec2::new(1.0, 0.0));
         assert!(approach.regoaled);
         let (here, goal) = (Vec2::new(1.0, 0.0), Vec2::new(1.0, 0.0));
         approach.goal = Some(goal);
@@ -1207,17 +972,6 @@ mod tests {
         assert!(approach.goal_chosen(here, goal, 0.0));
         assert!(!approach.regoaled);
         assert!(!approach.goal_chosen(here, goal, 0.0));
-    }
-
-    /// The plain branch always answers 1 (MOV BL, 1 at 0x007A6CF7): float 4 of 0 never fails for want of a goal; the plain
-    /// goal is taken whatever it is.
-    #[test]
-    fn set_approach_goal_plain_always_takes_its_goal() {
-        assert!(!asks_away_goal(0.0));
-        let mut approach = Approach::default();
-        approach.ranged_over(run(30.0, 0.0, true), || Vec2::new(0.0, 0.0));
-        assert_eq!(approach.band_goal(), Some(Vec2::new(0.0, 0.0)));
-        assert!(approach.regoaled);
     }
 
     /// A wall at x = 3 below y = 2: a line that crosses it there is blocked.
@@ -1239,86 +993,6 @@ mod tests {
         ]
     }
 
-    /// A melee approach's path is cut to join the target from the earliest waypoint that sees it, so the creature does not walk a
-    /// detour the search left behind: here from the waypoint over the wall, the creature's own place not seeing the target.
-    #[test]
-    fn a_melee_path_joins_the_target_from_the_earliest_waypoint_that_sees_it() {
-        let mut path = detour();
-        let target = Vec3::new(7.0, 0.0, 0.0);
-        assert!(look_ahead_approach(
-            &mut path,
-            1,
-            Vec3::new(0.0, 1.0, 0.0),
-            target,
-            LOOK_AHEAD_BUDGET,
-            walled,
-            || 0.0
-        ));
-        assert_eq!(path, vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 4.0, 0.0), target]);
-    }
-
-    /// Where the creature itself sees the target too, the path is the straight walk to it.
-    #[test]
-    fn a_creature_that_sees_the_target_walks_straight_to_it() {
-        let mut path = detour();
-        let target = Vec3::new(7.0, 0.0, 0.0);
-        assert!(look_ahead_approach(
-            &mut path,
-            1,
-            Vec3::new(0.0, 5.0, 0.0),
-            target,
-            LOOK_AHEAD_BUDGET,
-            walled,
-            || 0.0
-        ));
-        assert_eq!(path, vec![Vec3::new(0.0, 0.0, 0.0), target]);
-    }
-
-    /// A path whose last waypoint does not see the target is left alone, and so is one with no waypoint left to walk to.
-    #[test]
-    fn a_path_that_cannot_be_cut_is_left_alone() {
-        let mut path = detour();
-        assert!(!look_ahead_approach(
-            &mut path,
-            1,
-            Vec3::ZERO,
-            Vec3::new(0.5, 0.0, 0.0),
-            LOOK_AHEAD_BUDGET,
-            walled,
-            || 0.0
-        ));
-        assert_eq!(path, detour());
-        assert!(!look_ahead_approach(
-            &mut path,
-            4,
-            Vec3::ZERO,
-            Vec3::new(7.0, 0.0, 0.0),
-            LOOK_AHEAD_BUDGET,
-            walled,
-            || 0.0
-        ));
-        assert_eq!(path, detour());
-    }
-
-    /// The look-ahead stops at its time budget with what it has: past the budget after the first waypoint it tested, the target
-    /// is added after it and the earlier waypoints are not tried.
-    #[test]
-    fn the_look_ahead_keeps_what_it_has_when_the_budget_runs_out() {
-        let mut path = detour();
-        let target = Vec3::new(7.0, 0.0, 0.0);
-        assert!(look_ahead_approach(
-            &mut path,
-            1,
-            Vec3::new(0.0, 1.0, 0.0),
-            target,
-            LOOK_AHEAD_BUDGET,
-            walled,
-            || 1.0
-        ));
-        assert_eq!(path.len(), 5);
-        assert_eq!(path[4], target);
-    }
-
     fn five() -> Vec<Vec3> {
         vec![
             Vec3::new(0.0, 0.0, 0.0),
@@ -1329,266 +1003,126 @@ mod tests {
         ]
     }
 
-    /// `Path::SetWaypointAndTruncate` (0x00A483A0), reached through `LookAheadApproach`: an index inside the path has that
-    /// waypoint's three components all set to the value (0x00A483D9-0x00A483E6). Here waypoint 1 is blocked, so the run from
-    /// the end starts at 2 and the target is set at 3, the path's 4th of 5.
+    /// `MovementPath::LookAheadApproach` (0x00A62C90) of a creature walking to waypoint `next`: the path is cut to join
+    /// the target from the earliest waypoint of the unbroken run that sees it from the end, the scan stopping at the first
+    /// blocked one (0x00A62D38 JZ) or once its timer is at the budget, equal included (0x00A62D4C FCOMPP; `TEST AH,0x41;
+    /// JNP`); `Path::SetWaypointAndTruncate` (0x00A483A0) sets the waypoint after it, all three components
+    /// (0x00A483D9-0x00A483E6), and drops what follows (RemoveRange(index+1, size) at 0x00A4841D), or appends the target at
+    /// the path's end (0x00A483CB JGE to push_back at 0x00A4842F).
     #[test]
-    fn set_waypoint_and_truncate_sets_all_three_components_of_the_waypoint_at_the_index() {
-        let mut path = five();
-        let blocked = five()[1];
-        let target = Vec3::new(-1.0, -2.0, -3.0);
-        assert!(look_ahead_approach(
-            &mut path,
-            1,
+    fn a_melee_path_joins_the_target_from_the_earliest_waypoint_that_sees_it() {
+        type Row<'a> = (
+            &'a str,
+            Vec<Vec3>,
+            usize,
+            Vec3,
+            Vec3,
+            &'a dyn Fn(Vec3, Vec3) -> bool,
+            f32,
+            bool,
+            Vec<Vec3>,
+        );
+        let (t, x, near) = (
+            Vec3::new(7.0, 0.0, 0.0),
+            Vec3::new(-1.0, -2.0, -3.0),
+            Vec3::new(0.5, 0.0, 0.0),
+        );
+        let (o, up1, up5, bend) = (
             Vec3::ZERO,
-            target,
-            LOOK_AHEAD_BUDGET,
-            |a, _| a != blocked,
-            || 0.0
-        ));
-        assert_eq!(path[3], target);
-    }
-
-    /// `Path::SetWaypointAndTruncate` (0x00A483A0) drops every waypoint after the index (RemoveRange(index+1, size) at
-    /// 0x00A4841D) and keeps those before it as they were: the creature at its place sees the target, so the next waypoint
-    /// (1) becomes it, the three after it go and waypoint 0 stays.
-    #[test]
-    fn set_waypoint_and_truncate_drops_what_follows_the_index_and_keeps_what_precedes_it() {
-        let mut path = five();
-        let target = Vec3::new(-1.0, -2.0, -3.0);
-        assert!(look_ahead_approach(
-            &mut path,
-            1,
-            Vec3::ZERO,
-            target,
-            LOOK_AHEAD_BUDGET,
-            |_, _| true,
-            || 0.0
-        ));
-        assert_eq!(path, vec![five()[0], target]);
-    }
-
-    /// `LookAheadApproach` (0x00A62C90) scans from the end and stops at the first blocked waypoint (0x00A62D38 JZ): the target goes
-    /// after the earliest of the clear run, here a waypoint past the next one, and the waypoints after it are dropped.
-    #[test]
-    fn the_look_ahead_stops_at_the_first_blocked_waypoint_from_the_end() {
-        let mut path = vec![
-            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 5.0, 0.0),
             Vec3::new(0.0, 0.5, 0.0),
-            Vec3::new(0.0, 4.0, 0.0),
-            Vec3::new(6.0, 4.0, 0.0),
-            Vec3::new(6.0, 0.0, 0.0),
+        );
+        let with = |path: Vec<Vec3>, end: Vec3| [path, vec![end]].concat();
+        let (d, f) = (detour(), five());
+        let bent = vec![d[0], bend, d[1], d[2], d[3]];
+        let clear = |_: Vec3, _: Vec3| true;
+        let past_one = |a: Vec3, _: Vec3| a != five()[1];
+        let last_only = |a: Vec3, _: Vec3| a == d[3];
+        // (case, the path, the next waypoint, the creature, the target, the clear lines, the time, cut, the path after)
+        #[rustfmt::skip]
+        let rows: [Row; 12] = [
+            ("from the waypoint over the wall", detour(), 1, up1, t, &walled, 0.0, true, vec![d[0], d[1], t]),
+            ("the creature sees it too: straight to it", detour(), 1, up5, t, &walled, 0.0, true, vec![d[0], t]),
+            ("the last waypoint blind: left alone", detour(), 1, o, near, &walled, 0.0, false, detour()),
+            ("no waypoint left: left alone", detour(), 4, o, t, &walled, 0.0, false, detour()),
+            ("the budget out after the first tried", detour(), 1, up1, t, &walled, 1.0, true, with(detour(), t)),
+            ("waypoint 1 blocked: set at 3", five(), 1, o, x, &past_one, 0.0, true, vec![f[0], f[1], f[2], x]),
+            ("all clear: the next one set, the rest dropped", five(), 1, o, x, &clear, 0.0, true, vec![f[0], x]),
+            ("the first blocked from the end stops it", bent, 1, up5, t, &walled, 0.0, true, vec![d[0], bend, d[1], t]),
+            ("only the last clear: appended", detour(), 1, o, t, &last_only, 0.0, true, with(detour(), t)),
+            ("the budget reached: stopped", detour(), 1, up5, t, &walled, LOOK_AHEAD_BUDGET, true, with(detour(), t)),
+            ("under the budget: on", detour(), 1, up5, t, &walled, LOOK_AHEAD_BUDGET * 0.5, true, vec![d[0], t]),
+            ("the budget spent at the end: appended", five(), 1, o, x, &clear, 1.0, true, with(five(), x)),
         ];
-        let target = Vec3::new(7.0, 0.0, 0.0);
-        assert!(look_ahead_approach(
-            &mut path,
-            1,
-            Vec3::new(0.0, 5.0, 0.0),
-            target,
-            LOOK_AHEAD_BUDGET,
-            walled,
-            || 0.0
-        ));
-        assert_eq!(
-            path,
-            vec![
-                Vec3::new(0.0, 0.0, 0.0),
-                Vec3::new(0.0, 0.5, 0.0),
-                Vec3::new(0.0, 4.0, 0.0),
-                target
-            ]
-        );
-    }
-
-    /// `LookAheadApproach` (0x00A62C90): only the last waypoint clear, the index after it is the path's length, and
-    /// `SetWaypointAndTruncate` (0x00A483CB JGE to push_back) appends the target, dropping nothing.
-    #[test]
-    fn the_look_ahead_appends_the_target_where_only_the_last_waypoint_sees_it() {
-        let mut path = detour();
-        let last = Vec3::new(6.0, 0.0, 0.0);
-        let target = Vec3::new(7.0, 0.0, 0.0);
-        assert!(look_ahead_approach(
-            &mut path,
-            1,
-            Vec3::ZERO,
-            target,
-            LOOK_AHEAD_BUDGET,
-            |a, _| a == last,
-            || 0.0
-        ));
-        let mut expected = detour();
-        expected.push(target);
-        assert_eq!(path, expected);
-    }
-
-    /// `LookAheadApproach` (0x00A62C90) reads its timer after a clear waypoint is kept, and stops once the time is at the budget,
-    /// equal included (0x00A62D4C FCOMPP; `TEST AH,0x41; JNP`); under it the scan goes on.
-    #[test]
-    fn the_look_ahead_stops_at_a_time_equal_to_its_budget() {
-        let target = Vec3::new(7.0, 0.0, 0.0);
-        let mut path = detour();
-        assert!(look_ahead_approach(
-            &mut path,
-            1,
-            Vec3::new(0.0, 5.0, 0.0),
-            target,
-            LOOK_AHEAD_BUDGET,
-            walled,
-            || LOOK_AHEAD_BUDGET
-        ));
-        let mut expected = detour();
-        expected.push(target);
-        assert_eq!(path, expected, "the last waypoint kept, the scan stopped there");
-        let mut path = detour();
-        assert!(look_ahead_approach(
-            &mut path,
-            1,
-            Vec3::new(0.0, 5.0, 0.0),
-            target,
-            LOOK_AHEAD_BUDGET,
-            walled,
-            || LOOK_AHEAD_BUDGET * 0.5
-        ));
-        assert_eq!(
-            path,
-            vec![Vec3::new(0.0, 0.0, 0.0), target],
-            "under the budget the scan reaches the next waypoint"
-        );
-    }
-
-    /// `Path::SetWaypointAndTruncate` (0x00A483A0) given an index at the path's end appends the value (push_back at
-    /// 0x00A4842F) and keeps every waypoint: the budget is spent after the last waypoint is tried, so the target goes after
-    /// it.
-    #[test]
-    fn set_waypoint_and_truncate_appends_at_the_end_and_keeps_the_path() {
-        let mut path = five();
-        let target = Vec3::new(-1.0, -2.0, -3.0);
-        assert!(look_ahead_approach(
-            &mut path,
-            1,
-            Vec3::ZERO,
-            target,
-            LOOK_AHEAD_BUDGET,
-            |_, _| true,
-            || 1.0
-        ));
-        let mut expected = five();
-        expected.push(target);
-        assert_eq!(path, expected);
-    }
-
-    /// `IsGoalFarFromCameraFocus` (0x007C4B80) answers false for a parameter word of 2 or less, the -1 left by
-    /// `MovementParameters`' constructor included (signed compare and JLE at 0x007C4B8F), however far the goal is.
-    #[test]
-    fn is_goal_far_from_camera_focus_is_false_for_a_level_of_2_or_less() {
-        let far = Vec3::new(100.0, 0.0, 0.0);
-        for level in [2, 1, 0, -1] {
-            assert!(
-                !goal_far_from_camera_focus(level, far, Some(Vec3::ZERO)),
-                "level {level}"
-            );
+        for (case, mut path, next, start, target, can_walk, elapsed, cut, after) in rows {
+            let answer = look_ahead_approach(&mut path, next, start, target, LOOK_AHEAD_BUDGET, can_walk, || elapsed);
+            assert_eq!((answer, path), (cut, after), "{case}");
         }
-        assert!(goal_far_from_camera_focus(3, far, Some(Vec3::ZERO)));
     }
 
-    /// At a level above 2 the goal is far only strictly past 29 m (the double at 0x00B22B10, FCOMP and TEST AH,0x41 at
-    /// 0x007C4BB2-0x007C4BC0): exactly 29 m is not far.
+    /// `IsGoalFarFromCameraFocus` (0x007C4B80): false for a parameter word of 2 or less, the -1 left by
+    /// `MovementParameters`' constructor included (signed compare and JLE at 0x007C4B8F), however far the goal is; above
+    /// 2, far only strictly past 29 m (the double at 0x00B22B10, FCOMP and TEST AH,0x41 at 0x007C4BB2-0x007C4BC0), taken
+    /// in the plane (`GameModes::DistanceToFocus2D` 0x007C4A10), which with no camera rig gives 0.
     #[test]
-    fn is_goal_far_from_camera_focus_is_strictly_past_29_m() {
-        let focus = Some(Vec3::ZERO);
-        assert!(!goal_far_from_camera_focus(
-            3,
-            Vec3::new(FAR_FROM_FOCUS, 0.0, 0.0),
-            focus
-        ));
-        assert!(!goal_far_from_camera_focus(3, Vec3::new(28.0, 0.0, 0.0), focus));
-        assert!(goal_far_from_camera_focus(3, Vec3::new(29.5, 0.0, 0.0), focus));
-        // Diagonal in the plane: (21, 21) is 29.7 m away, past the threshold though each axis is short of it.
-        assert!(goal_far_from_camera_focus(3, Vec3::new(21.0, 21.0, 0.0), focus));
+    fn is_goal_far_from_camera_focus_is_strictly_past_29_m_in_the_plane_above_level_2() {
+        let (origin, v) = (Some(Vec3::ZERO), Vec3::new);
+        // (case, the level, the goal, the focus, far)
+        #[rustfmt::skip]
+        let rows = [
+            ("level 2", 2, v(100.0, 0.0, 0.0), origin, false),
+            ("level 1", 1, v(100.0, 0.0, 0.0), origin, false),
+            ("level 0", 0, v(100.0, 0.0, 0.0), origin, false),
+            ("the constructor's -1", -1, v(100.0, 0.0, 0.0), origin, false),
+            ("level 3, 100 m", 3, v(100.0, 0.0, 0.0), origin, true),
+            ("exactly 29 m", 3, v(FAR_FROM_FOCUS, 0.0, 0.0), origin, false),
+            ("28 m", 3, v(28.0, 0.0, 0.0), origin, false),
+            ("29.5 m", 3, v(29.5, 0.0, 0.0), origin, true),
+            ("29.7 m on the diagonal, each axis short", 3, v(21.0, 21.0, 0.0), origin, true),
+            ("a goal high up", 3, v(10.0, 0.0, 100.0), origin, false),
+            ("a focus low down", 3, v(10.0, 0.0, 0.0), Some(v(0.0, 0.0, -100.0)), false),
+            ("both high up", 3, v(30.0, 0.0, 100.0), Some(v(0.0, 0.0, 100.0)), true),
+            ("apart in height", 3, v(30.0, 0.0, -50.0), Some(v(0.0, 0.0, 50.0)), true),
+            ("no camera rig", 3, v(1000.0, 1000.0, 0.0), None, false),
+        ];
+        for (case, level, goal, focus, far) in rows {
+            assert_eq!(goal_far_from_camera_focus(level, goal, focus), far, "{case}");
+        }
     }
 
-    /// The distance is taken in the plane (`GameModes::DistanceToFocus2D` 0x007C4A10): the goal's height and the focus's
-    /// height change nothing.
+    /// `CCPlaceable::InMeleeReach` (0x0074D0A0): a walker within 1.0 of the centre in 3D (0x0074D109), whatever the spot;
+    /// else a spot no nearer to the centre than the walker (d2 >= d1, 0x0074D163), however far, a tie too; else the
+    /// walker strictly under 1e-6 from the spot in 3D (`Vector4f::Distance` 0x004519D0, 0x0074D191).
     #[test]
-    fn is_goal_far_from_camera_focus_ignores_height() {
-        assert!(!goal_far_from_camera_focus(
-            3,
-            Vec3::new(10.0, 0.0, 100.0),
-            Some(Vec3::ZERO)
-        ));
-        assert!(!goal_far_from_camera_focus(
-            3,
-            Vec3::new(10.0, 0.0, 0.0),
-            Some(Vec3::new(0.0, 0.0, -100.0))
-        ));
-        assert!(goal_far_from_camera_focus(
-            3,
-            Vec3::new(30.0, 0.0, 100.0),
-            Some(Vec3::new(0.0, 0.0, 100.0))
-        ));
-        assert!(goal_far_from_camera_focus(
-            3,
-            Vec3::new(30.0, 0.0, -50.0),
-            Some(Vec3::new(0.0, 0.0, 50.0))
-        ));
-    }
-
-    /// With no camera rig `DistanceToFocus2D` (0x007C4A10) gives 0, so even a far model's distant goal is not far.
-    #[test]
-    fn is_goal_far_from_camera_focus_is_false_with_no_rig() {
-        assert!(!goal_far_from_camera_focus(3, Vec3::new(1000.0, 1000.0, 0.0), None));
-    }
-
-    /// `CCPlaceable::InMeleeReach` (0x0074D0A0): a walker within 1.0 of the centre in 3D is in reach, 1.0 itself too
-    /// (0x0074D109), whatever the spot; its height counts.
-    #[test]
-    fn in_melee_reach_within_the_reach_of_the_centre_in_3d() {
-        let centre = Vec3::ZERO;
-        let nearer_spot = Vec3::new(0.1, 0.0, 0.0);
-        assert!(in_melee_reach(centre, Vec3::new(MELEE_REACH, 0.0, 0.0), nearer_spot));
-        assert!(in_melee_reach(centre, Vec3::new(0.0, 0.0, MELEE_REACH), nearer_spot));
-        assert!(in_melee_reach(centre, Vec3::new(0.0, 0.5, 0.5), nearer_spot));
-        // Flat 0.9 away, but 0.5 up: 1.03 in 3D, beyond.
-        assert!(!in_melee_reach(centre, Vec3::new(0.9, 0.0, 0.5), nearer_spot));
-        assert!(!in_melee_reach(centre, Vec3::new(1.01, 0.0, 0.0), nearer_spot));
-    }
-
-    /// A spot no nearer to the centre than the walker (d2 >= d1, 0x0074D163) is in reach, however far, a tie too.
-    #[test]
-    fn in_melee_reach_when_the_spot_is_no_nearer_the_centre() {
-        let centre = Vec3::new(1.0, 1.0, 0.0);
-        let walker = Vec3::new(4.0, 1.0, 0.0);
-        assert!(in_melee_reach(centre, walker, Vec3::new(5.0, 1.0, 0.0)));
-        assert!(in_melee_reach(centre, walker, Vec3::new(1.0, 4.0, 0.0)));
-        assert!(in_melee_reach(centre, walker, Vec3::new(1.0, 1.0, 3.0)));
-        assert!(in_melee_reach(
-            centre,
-            Vec3::new(50.0, 1.0, 0.0),
-            Vec3::new(1.0, 1.0, 60.0)
-        ));
-        assert!(!in_melee_reach(centre, walker, Vec3::new(1.0, 1.0, 2.9)));
-    }
-
-    /// Else the walker strictly under 1e-6 from the spot in 3D (`Vector4f::Distance` 0x004519D0, 0x0074D191) is in reach;
-    /// at 1e-6 or more it is not.
-    #[test]
-    fn in_melee_reach_on_the_spot_strictly_within_a_micron() {
-        let centre = Vec3::new(-2.0, 0.0, 0.0);
-        let spot = Vec3::ZERO;
-        assert!(in_melee_reach(centre, spot, spot));
-        assert!(in_melee_reach(centre, Vec3::new(ON_SPOT / 2.0, 0.0, 0.0), spot));
-        assert!(!in_melee_reach(centre, Vec3::new(ON_SPOT, 0.0, 0.0), spot));
-        assert!(!in_melee_reach(centre, Vec3::new(2.0 * ON_SPOT, 0.0, 0.0), spot));
-    }
-
-    /// Beyond the reach, the spot nearer the centre and the walker not on it: not in reach.
-    #[test]
-    fn in_melee_reach_is_false_beyond_with_a_nearer_spot_not_reached() {
-        let centre = Vec3::ZERO;
-        let walker = Vec3::new(3.0, 0.0, 0.0);
-        assert!(!in_melee_reach(centre, walker, Vec3::new(2.0, 0.0, 0.0)));
-        assert!(!in_melee_reach(centre, walker, Vec3::new(2.96, 0.0, 0.0)));
-        assert!(!in_melee_reach(centre, walker, Vec3::new(0.0, 0.0, 0.0)));
+    fn in_melee_reach_within_the_reach_or_no_nearer_than_the_spot_or_on_it() {
+        let v = Vec3::new;
+        let (side, walker) = (v(1.0, 1.0, 0.0), v(4.0, 1.0, 0.0));
+        let behind = v(-2.0, 0.0, 0.0);
+        // (case, the centre, the walker, the spot, in reach)
+        #[rustfmt::skip]
+        let rows = [
+            ("at the reach", Vec3::ZERO, v(MELEE_REACH, 0.0, 0.0), v(0.1, 0.0, 0.0), true),
+            ("at the reach, above", Vec3::ZERO, v(0.0, 0.0, MELEE_REACH), v(0.1, 0.0, 0.0), true),
+            ("within it in 3D", Vec3::ZERO, v(0.0, 0.5, 0.5), v(0.1, 0.0, 0.0), true),
+            ("flat 0.9 but 0.5 up: 1.03 in 3D", Vec3::ZERO, v(0.9, 0.0, 0.5), v(0.1, 0.0, 0.0), false),
+            ("just past it", Vec3::ZERO, v(1.01, 0.0, 0.0), v(0.1, 0.0, 0.0), false),
+            ("a spot farther off", side, walker, v(5.0, 1.0, 0.0), true),
+            ("a spot as far, a tie", side, walker, v(1.0, 4.0, 0.0), true),
+            ("a spot as far, above", side, walker, v(1.0, 1.0, 3.0), true),
+            ("a spot farther, however far", side, v(50.0, 1.0, 0.0), v(1.0, 1.0, 60.0), true),
+            ("a spot nearer", side, walker, v(1.0, 1.0, 2.9), false),
+            ("on the spot", behind, Vec3::ZERO, Vec3::ZERO, true),
+            ("under a micron from it", behind, v(ON_SPOT / 2.0, 0.0, 0.0), Vec3::ZERO, true),
+            ("a micron from it", behind, v(ON_SPOT, 0.0, 0.0), Vec3::ZERO, false),
+            ("two microns from it", behind, v(2.0 * ON_SPOT, 0.0, 0.0), Vec3::ZERO, false),
+            ("beyond, the spot nearer", Vec3::ZERO, v(3.0, 0.0, 0.0), v(2.0, 0.0, 0.0), false),
+            ("beyond, the spot a hair nearer", Vec3::ZERO, v(3.0, 0.0, 0.0), v(2.96, 0.0, 0.0), false),
+            ("beyond, the spot the centre", Vec3::ZERO, v(3.0, 0.0, 0.0), Vec3::ZERO, false),
+        ];
+        for (case, centre, at, spot, reach) in rows {
+            assert_eq!(in_melee_reach(centre, at, spot), reach, "{case}");
+        }
     }
 
     /// RequestPath's time limit (0x0073EDEA-0x0073EE44): 3 ms an A* call, twice that over AI level 3 and no more: the factor
@@ -1796,54 +1330,33 @@ mod approach_tests {
         assert!(quick_stall(&w, c));
     }
 
-    /// `IsInCombat` (0x006A2580, CMP [[+0xC60]],1 / SETZ): a creature whose combat state is 1 is in combat.
-    #[test]
-    fn is_in_combat_holds_for_a_combat_state_of_one() {
-        use crate::game::approach::is_in_combat;
-        let (mut w, area) = crate::test_support::world();
-        let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-        w.creature_data_mut(c)
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        assert!(is_in_combat(&w, c));
-    }
-
-    /// `IsInCombat` (0x006A2580): equality with 1, not a non-zero test; no state at all reads as 0.
+    /// `IsInCombat` (0x006A2580, CMP [[+0xC60]],1 / SETZ): the combat state equal to 1, not a non-zero test; no state at
+    /// all reads as 0.
     #[test]
     fn is_in_combat_is_the_state_equal_to_one_not_merely_set() {
         use crate::game::approach::is_in_combat;
+        use crate::game::combat::combat_data::CombatState;
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-        w.creature_data_mut(c)
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::Out);
-        assert!(!is_in_combat(&w, c), "no state is 0");
-        for state in [0, 2, 3, -1] {
-            w.creature_data_mut(c)
-                .combat
-                .set_state(crate::game::combat::combat_data::CombatState::from_script(state));
-            assert!(!is_in_combat(&w, c), "state {state}");
-        }
-    }
-
-    /// `IsInCombat` (0x006A2580) only reads: the combat state is as it was after asking.
-    #[test]
-    fn is_in_combat_leaves_the_combat_state_alone() {
-        use crate::game::approach::is_in_combat;
-        let (mut w, area) = crate::test_support::world();
-        let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-        for state in [0, 1, 2] {
-            w.creature_data_mut(c)
-                .combat
-                .set_state(crate::game::combat::combat_data::CombatState::from_script(state));
-            let first = is_in_combat(&w, c);
-            assert_eq!(w.creature_data(c).combat.state().script_value(), state);
-            assert_eq!(is_in_combat(&w, c), first);
+        #[rustfmt::skip]
+        let rows = [
+            ("no state", CombatState::Out, false),
+            ("in combat", CombatState::InCombat, true),
+            ("0", CombatState::from_script(0), false),
+            ("2", CombatState::from_script(2), false),
+            ("3", CombatState::from_script(3), false),
+            ("-1", CombatState::from_script(-1), false),
+        ];
+        for (case, state, fights) in rows {
+            w.creature_data_mut(c).combat.set_state(state);
+            assert_eq!(is_in_combat(&w, c), fights, "{case}");
         }
     }
 
     /// `CCPlaceable::InMeleeReach` (0x0074D0A0) as slot 33's arrival of a use: not for a door (+0x638 is 1, 0x007AA893), whose walk
     /// ends by the band alone; for any other placeable the walker within 1.0 of its centre, or no farther than the spot, has arrived.
+    /// A later run of `ApproachMelee` (0x007AA560) asks slot 33 only of a target whose placeable cast (slot 0x24,
+    /// 0x007AA89A..0x007AA89E) is not null: a waypoint's walk ends by the band alone, however near the walker is.
     #[test]
     fn a_use_arrives_by_in_melee_reach_unless_the_placeable_is_a_door() {
         use crate::game::approach::use_arrived;
@@ -1869,20 +1382,8 @@ mod approach_tests {
             h.base_type = Some(1);
         }
         assert!(!use_arrived(&w, chest, INSIDE, FAR_SPOT));
-    }
-
-    /// `ApproachMelee` (0x007AA560) at 0x007AA89A..0x007AA89E: a later run asks slot 33 only of a target whose placeable cast
-    /// (slot 0x24) is not null. A waypoint, whose spot is its own place, is not asked however near the walker is: its walk ends
-    /// by the band alone.
-    #[test]
-    fn approach_melee_0x007aa560_a_later_run_asks_slot_33_of_a_placeable_only() {
-        use crate::world::state::object::ObjectType;
-        let (mut w, area) = crate::test_support::world();
-        let near = Vec3::new(0.5, 0.0, 0.0);
         let waypoint = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
-        assert!(!crate::game::approach::use_arrived(&w, waypoint, near, Vec3::ZERO));
-        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-        assert!(crate::game::approach::use_arrived(&w, chest, near, Vec3::ZERO));
+        assert!(!use_arrived(&w, waypoint, INSIDE, Vec3::ZERO));
     }
 
     /// `CCArea::ObjectsNearCreature` (0x0073F0E0): the creatures come in the area's k-d tree's walk order (`SpatialQueryNode`
