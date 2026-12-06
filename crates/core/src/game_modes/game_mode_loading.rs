@@ -494,16 +494,22 @@ mod reset_world_for_load_tests {
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
+    /// A world with an area holding the selected hero: the world and the area.
+    fn world_with_party() -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "here", "here", w.module(), Vec3::ZERO);
+        let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
+        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w).game, hero, false);
+        (w, area)
+    }
+
     /// When the party goes to another area of the list in memory, the load shall end every running bark, whoever speaks
     /// it, cutting its speaker's face fade, before the area left is put aside with its objects.
     /// [GameModeLoading::ResetWorldForLoad 0x006C5E40: Clear(-1, 1, 1) at 0x006C5E94-0x006C5EA1; its one caller
     /// UpdateLightLoading 0x006C8420]
     #[test]
     fn a_transition_within_the_list_ends_every_running_bark() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "here", "here", w.module(), Vec3::ZERO);
-        let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
-        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w).game, hero, false);
+        let (mut w, _) = world_with_party();
         w.bark_clears.clear();
         super::reset_world_for_load(&mut crate::scripting::delivery::functions(&mut w).game);
         let every_bark = BarkClear {
@@ -522,10 +528,7 @@ mod reset_world_for_load_tests {
     /// 0x00442940 after `VfxManager::DestroyAllEffects`]
     #[test]
     fn a_transition_within_the_list_clears_the_projectiles() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "here", "here", w.module(), Vec3::ZERO);
-        let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
-        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w).game, hero, false);
+        let (mut w, area) = world_with_party();
         let arrow = w.add(ObjectType::Projectile, "", "", area, Vec3::ZERO);
         w.insert_part(arrow, crate::game::effects::projectiles::Projectile::default());
         super::reset_world_for_load(&mut crate::scripting::delivery::functions(&mut w).game);
