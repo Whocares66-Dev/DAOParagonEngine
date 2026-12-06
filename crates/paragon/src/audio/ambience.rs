@@ -79,6 +79,11 @@ struct Object {
     /// scripts' sound commands change: [`Ambience::follow`] takes them each tick and [`Ambience::give_back`] returns the
     /// tick's changes.
     object: Option<u32>,
+    /// The sound object's in-world flag (+0x4A2; core's `Sound::in_world`): the area shown puts its objects in, and an
+    /// object of the own list follows its object in the script world, which a script's SetObjectActive takes out
+    /// (`CCSoundObject::SetActive(unsigned char)` 0x007C2090). Out of the world it has no event instance: it is stopped and
+    /// not started.
+    in_world: bool,
     /// The sound object's playing flag (+0x4A1; core's `SoundObjectState::playing`): set where the event is started (the
     /// tick's, a script's `PlaySoundObject`, `SetActive`) and cleared only by a stop (`StopSoundObject`, `SetActive`
     /// false), never by the event ending or by the listener going out of earshot, which is FMOD's. So an object that is
@@ -92,15 +97,17 @@ impl Object {
         !self.runs.is_empty()
     }
 
-    /// The flags core's rules read (an instance is always there: the host makes the event with the object).
+    /// The flags core's rules read (an instance is there while the object is in the world: the host makes the event with
+    /// the object).
     fn state(&self) -> SoundObjectState {
-        state_of(&self.sound, self.started)
+        state_of(&self.sound, self.started, self.in_world)
     }
 
     /// Writes the flags core's rules changed back.
     fn keep(&mut self, state: SoundObjectState) {
         self.sound.active = state.active;
         self.started = state.playing;
+        self.in_world = state.in_world;
     }
 
     /// Its object in the script world, while it is a sound object of the area it was linked in (core's
@@ -163,13 +170,13 @@ fn inside(p: Vec2, outline: &[Vec2]) -> bool {
     paragon_core::world::interact::contains_point(p.core(), &outline.iter().map(|v| v.core()).collect::<Vec<_>>())
 }
 
-/// A sound object's flags as `play_sounds` knows them: in the world (the area is shown), with an instance.
-fn state_of(s: &AreaSound, playing: bool) -> SoundObjectState {
+/// A sound object's flags as `play_sounds` knows them, with an instance while it is in the world.
+fn state_of(s: &AreaSound, playing: bool, in_world: bool) -> SoundObjectState {
     SoundObjectState {
         active: s.active,
         playing,
-        in_world: true,
-        has_instance: true,
+        in_world,
+        has_instance: in_world,
     }
 }
 
@@ -246,8 +253,10 @@ impl Ambience {
 
     /// Links the area's own objects to the objects the area's load made of them in the script world (level.rs, in the list's
     /// order, `KeptArea::sounds`), once the area object `area` of the area shown is made: `objects` must be as many as the
-    /// own list, else nothing is linked (the load has not made them yet). Whether they are linked.
-    pub fn link(&mut self, area: u32, tag: &str, objects: &[u32]) -> bool {
+    /// own list, else nothing is linked (the load has not made them yet). Whether they are linked. A new link is the load's
+    /// end for them: the area's sound objects put in the world (`CCArea::SetSoundsAndMusicActive(true)` 0x0067C160, core's
+    /// `set_area_sounds_in_world`).
+    pub fn link(&mut self, world: &mut paragon_core::world::World, area: u32, tag: &str, objects: &[u32]) -> bool {
         if self.linked.is_some() {
             return true;
         }
@@ -262,6 +271,7 @@ impl Ambience {
             o.object = Some(id);
         }
         self.linked = Some(area);
+        world.set_area_sounds_in_world(area, true);
         true
     }
 
@@ -273,6 +283,7 @@ impl Ambience {
             let Some(w) = o.world_object(world, area) else { continue };
             o.sound.active = w.active;
             o.started = w.playing;
+            o.in_world = w.in_world;
         }
     }
 
@@ -372,19 +383,14 @@ fn area_sounds(world: &mut World, frame: &mut SystemState<AreaSounds>) {
         let Some(area) = &shown.0 else { return };
         // The load's reset takes the old area out of the world (`CCArea::SetSoundsAndMusicActive(false)` from
         // `ResetWorldForLoad`, CALL 0x006C5E61): each of its sound objects' in-world setter (slot 0x140, CALL 0x0067C1D2) stops
-        // it and deletes its instance. The stop clears the playing flag (0x007C1FF0), which the object in the script world keeps
-        // for the area's next showing.
-        let linked = ambience.linked.take();
-        // The flags kept, by object and area, where the old area's objects were linked; none where there were none.
-        let mut kept = None;
+        // it and deletes its instance. The objects of the own list are taken out in the script world too (core's
+        // `set_area_sounds_in_world`, after the area's objects are set), whose stop clears the playing flag (0x007C1FF0)
+        // that the object keeps for the area's next showing.
+        let left = ambience.linked.take();
         for mut o in ambience.objects.drain(..) {
             let mut state = o.state();
             let order = state.set_in_world(false); // CALL 0x0067C1D2
             o.keep(state);
-            let kept = kept.get_or_insert_with(Vec::new);
-            if let (Some(area), Some(object)) = (linked, o.object) {
-                kept.push((object, area, o.started));
-            }
             if order != InWorldOrder::StopAndDelete {
                 continue;
             }
@@ -422,6 +428,8 @@ fn area_sounds(world: &mut World, frame: &mut SystemState<AreaSounds>) {
                 runs: Vec::new(),
                 started: false,
                 object: None,
+                // The area shown puts its objects in the world; an object of the own list follows its object once linked.
+                in_world: true,
             });
         };
         for s in &area.sounds {
@@ -457,16 +465,10 @@ fn area_sounds(world: &mut World, frame: &mut SystemState<AreaSounds>) {
         );
         ambience.objects = objects;
         ambience.area = area.tag.clone();
-        kept
+        left
     };
-    // The world is marked changed where the old area had objects, as when each was given back.
-    if has_rules && let Some(kept) = kept {
-        let w = rules::rules_mut(world);
-        for (object, area, started) in kept {
-            if let Some(sound) = w.sound_object_mut(object, area) {
-                sound.playing = started;
-            }
-        }
+    if has_rules && let Some(area) = left {
+        rules::rules_mut(world).set_area_sounds_in_world(area, false);
     }
 }
 
@@ -506,7 +508,7 @@ fn play_sounds(world: &mut World, frame: &mut SystemState<SoundsFrame>) {
                     .and_then(|(area, kept)| kept.0.get(&area).map(|k| (area, k.area.tag.clone(), k.sounds.clone())))
             });
         if let Some((area, tag, sounds)) = linked {
-            ambience.link(area, &tag, &sounds);
+            ambience.link(rules::rules_mut(world), area, &tag, &sounds);
         }
         world.resource_scope(|world, mut mixer: Mut<Mixer>| {
             play(
@@ -547,6 +549,20 @@ fn play(
     let now = ambience.clock;
     let mut playing = ambience.playing();
     for o in &mut ambience.objects {
+        // An object taken out of the world (a script's SetObjectActive, `CCSoundObject::SetActive(unsigned char)`
+        // 0x007C2090) is stopped and its instance deleted at once, which cuts the fade as the area's teardown does
+        // (INFERRED, #169), and nothing of it sounds until it is put back.
+        if !o.in_world {
+            if o.playing() {
+                for r in o.runs.drain(..) {
+                    if let Some(v) = r.voice {
+                        mixer.stop(v);
+                    }
+                }
+                playing -= 1;
+            }
+            continue;
+        }
         let Some(event) = o.event.clone() else { continue };
         // A sounds region's object is placed by its own tick, the C runtime's rand() drawn for its timer.
         let range = o.range();
@@ -735,6 +751,7 @@ mod tests {
             trigger,
             started: false,
             object: None,
+            in_world: true,
         }
     }
 
@@ -771,12 +788,19 @@ mod tests {
             area: "tst100ar_audio".into(),
             linked: None,
         };
-        assert!(!ambience.link(area, "another_area", &[amb]), "another area's objects");
         assert!(
-            !ambience.link(area, "TST100AR_AUDIO", &[]),
+            !ambience.link(&mut world, area, "another_area", &[amb]),
+            "another area's objects"
+        );
+        assert!(
+            !ambience.link(&mut world, area, "TST100AR_AUDIO", &[]),
             "not before the area's load made them"
         );
-        assert!(ambience.link(area, "TST100AR_AUDIO", &[amb]));
+        assert!(ambience.link(&mut world, area, "TST100AR_AUDIO", &[amb]));
+        assert!(
+            world.sound(amb).unwrap().in_world,
+            "the link puts the area's objects in the world"
+        );
         // ActivateSoundByTag("amb", FALSE), as core keeps it on the object.
         world.sound_mut(amb).unwrap().active = false;
         ambience.follow(&mut world);

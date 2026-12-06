@@ -88,10 +88,7 @@ impl Functions<'_> {
             if sound.active == active {
                 continue;
             }
-            *sound = crate::world::objects::sound::Sound {
-                active,
-                playing: active,
-            };
+            (sound.active, sound.playing) = (active, active);
             self.game
                 .world
                 .tell(SoundRequest::ActivateObject { object: id, active });
@@ -179,10 +176,8 @@ mod tests {
     /// A sound object of `tag` in `area` with its Active and playing flags.
     fn sound_in(world: &mut World, area: u32, tag: &str, active: bool) -> u32 {
         let o = world.add(ObjectType::Sound, tag, tag, area, Vec3::ZERO);
-        *world.sound_mut(o).unwrap() = crate::world::objects::sound::Sound {
-            active,
-            playing: active,
-        };
+        let sound = world.sound_mut(o).unwrap();
+        (sound.active, sound.playing) = (active, active);
         o
     }
 

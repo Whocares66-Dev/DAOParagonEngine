@@ -2754,10 +2754,8 @@ fn a_sound_objects_flags_and_its_object_of_the_area() {
     let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let flags = |w: &World| w.sound(bare).cloned().map(|s| (s.active, s.playing));
     assert_eq!(flags(&world), Some((true, false)), "none given: Active, not playing");
-    *world.sound_mut(bare).unwrap() = crate::world::objects::sound::Sound {
-        active: false,
-        playing: true,
-    };
+    let sound = world.sound_mut(bare).unwrap();
+    (sound.active, sound.playing) = (false, true);
     assert_eq!(flags(&world), Some((false, true)));
     assert!(world.sound(creature).is_none(), "another class has no sound flags");
     assert!(world.sound_object_mut(bare, area).is_some());

@@ -7452,7 +7452,7 @@ gog,decision,note
 0x0067c010,replaced,"CCArea::FindEventListenerEntry: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067c0d0,replaced,CCArea::RestoreStateOnObjects: each object's restore is its own load in save/savegame.rs
 0x0067c130,replaced,CCArea::UnregisterFromWorld: an area's unload drops its walk grid and level with the area (world/level.rs unload)
-0x0067c160,replaced,CCArea::SetSoundsAndMusicActive: audio/ambience.rs set_active for the sounds and audio/music.rs sets the area's theme on show and 0 on leaving
+0x0067c160,replaced,"CCArea::SetSoundsAndMusicActive: the sounds' part is core's World::set_area_sounds_in_world (world/objects/sound.rs), which audio/ambience.rs calls with true when it links the area shown and false when it leaves it; audio/music.rs sets the area's theme on show and 0 on leaving"
 0x0067c230,replaced,"CCArea::ActivateSoundByTag: core's ActivateSoundByTag (interface/sound.rs) over the area's own sound objects in the script world (area_rules::add_sound); the audio host follows them by id (ambience.rs Ambience::set_active, follow)"
 0x0067c2e0,replaced,CCArea::SetMusicVolumeStateByTag: audio/music.rs MusicCommand for SetMusicVolumeStateByTag (0x0065D1B0)
 0x0067c3b0,replaced,CCArea::SetSceneActive: the shown area is world/level.rs AreaToShow; its scene and frame effects follow it. The party picker's stage made current over the area played is ui/picker_stage.rs make_current (its frame effects and grade) with the stage set's own look (level/stage_set.rs spawn_stage_set)

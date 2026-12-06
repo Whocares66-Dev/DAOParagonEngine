@@ -391,3 +391,26 @@ fn a_change_of_activity_is_told_and_an_activation_resumes_the_effects() {
     assert!(effects_marked(&mut w, c), "resumed in the call");
     assert_eq!(activity_told(&mut w), [(c, false), (c, true)]);
 }
+
+/// When a script asks SetObjectActive of an active sound object in the world, deactivating shall take it out of the
+/// world and stop it, its active byte, its Active and its scene left as they are, so that a later activation finds it
+/// active and does nothing: it stays out until its area is put in the world again. [`SETOBJECTACTIVE` 0x006618B0: slot
+/// 0x6C at 0x00661992 and 0x00661A91, slot 0x140 at 0x00661B40; `CCSoundObject::SetActive(unsigned char)` 0x007C2090,
+/// never calling `CCObject::SetActive` 0x00698CD0; `CCArea::SetSoundsAndMusicActive` 0x0067C160]
+#[test]
+fn set_object_active_takes_a_sound_object_out_of_the_world_once() {
+    let (mut w, area) = world();
+    let s = w.add(ObjectType::Sound, "fire", "", area, Vec3::ZERO);
+    w.set_area_sounds_in_world(area, true);
+    w.sound_mut(s).unwrap().playing = true;
+    activity_told(&mut w);
+    let flags = |w: &World| w.sound(s).map(|x| (x.active, x.playing, x.in_world));
+    set_object_active(&mut w, s, false, 0, 0);
+    assert_eq!(flags(&w), Some((true, false, false)), "out and stopped, Active kept");
+    assert!(activity(&w, s).0, "the active byte as it was");
+    assert!(activity_told(&mut w).is_empty(), "no change of activity told");
+    set_object_active(&mut w, s, true, 0, 0);
+    assert_eq!(flags(&w), Some((true, false, false)), "still active: not put back");
+    w.set_area_sounds_in_world(area, true);
+    assert_eq!(flags(&w), Some((true, false, true)), "the area's showing puts it back");
+}

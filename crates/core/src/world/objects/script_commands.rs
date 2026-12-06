@@ -230,16 +230,17 @@ pub fn anim_event_vfx_instant(game: &mut Game<'_>, object: u32, text: &str) {
 ///   the reactivation. The object's own timer, by which its effects count, is updated here as the exe's is.
 /// - The scene-controlled list's `VectorIndexOf`, `push_back` and `VectorRemoveValue` (0x00698DB6, 0x00698DCA,
 ///   0x00698E01): the list is derived from the objects' activity ([`crate::world::objects::scene::scene_controlled_list`]).
-/// - A sound object's slot 0x140 is not `CCObject::SetActive` but `CCSoundObject::SetActive(unsigned char)`
-///   (0x007C2090), which stores the in-world flag (+0x4A2) alone, stops the object and deletes its event instance for
-///   0, makes the instance for 1, and never calls the base: the active byte (+0x2C5) stays as made, so the script's
-///   SetObjectActive (0x006618B0, which asks `IsActive` first) can switch a sound object off once and never on again.
-///   Here a sound object takes the base's path like any other. Porting it needs the in-world flag and the instance on
-///   the audio host's object ([`crate::audio::sound_object::SoundObjectState::set_in_world`] has the rule), which now
-///   holds every object of a shown area in the world with an instance.
+///
+/// A sound object's slot 0x140 is not `CCObject::SetActive` but `CCSoundObject::SetActive(unsigned char)` (0x007C2090,
+/// [`World::sound_set_in_world`]), which never calls the base: its in-world flag (+0x4A2) alone is set, the active
+/// byte (+0x2C5) staying as made, so the script's SetObjectActive (0x006618B0, which asks `IsActive` first) takes an
+/// active sound object out of the world once and never puts it back; the area's next showing does.
 ///
 /// Then a placeable's walk patch stamped or lifted (`CCPlaceable::SetActive` 0x0074F200).
 pub fn set_active(game: &mut Game<'_>, o: u32, active: bool) {
+    if game.world.sound_set_in_world(o, active) {
+        return;
+    }
     object_set_active(game, o, active);
     if game.world.get(o).is_some_and(|x| x.kind == ObjectType::Placeable) {
         game.world.placeable_set_active(o, active); // CALL 0x0074DBA0 at 0x0074F21E, 0x0074F234

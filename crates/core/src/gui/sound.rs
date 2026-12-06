@@ -157,7 +157,8 @@ mod tests {
 
     /// A sound object's flags set as a script or a load leaves them.
     fn set_flags(world: &mut crate::world::World, o: u32, active: bool, playing: bool) {
-        *world.sound_mut(o).expect("a sound object") = crate::world::objects::sound::Sound { active, playing };
+        let sound = world.sound_mut(o).expect("a sound object");
+        (sound.active, sound.playing) = (active, playing);
     }
 
     fn play_sound_object() -> Op {
