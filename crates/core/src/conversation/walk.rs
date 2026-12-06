@@ -544,14 +544,21 @@ impl Conversation {
     /// its shown line, speaker and replies are reset and the mode is marked finished. Here a bark's end leaves a newer
     /// dialogue alone.
     pub(super) fn end(mut self, talk: &mut Talk<'_>) {
-        talk.world.conversation_state_mut().ending = true;
+        // The ending byte is this conversation's own; `IsParticipant` (0x0068CC30) asks it of the mode's conversation alone,
+        // the one whose participants it freezes, so only that one's deletion is the world's.
+        let modes = self.freezes;
+        if modes {
+            talk.world.conversation_state_mut().ending = true;
+        }
         let end = self.file.end.clone();
         run_action(talk.world, talk.scripts, self.owner, &end, self.kind == Kind::Bark);
         self.let_go(talk);
         if std::mem::take(&mut self.begun) && self.kind == Kind::Dialogue {
             abort_conversation(talk.world, talk.scripts, self.owner);
         }
-        talk.world.conversation_state_mut().ending = false;
+        if modes {
+            talk.world.conversation_state_mut().ending = false;
+        }
     }
 
     /// The participants given back as the conversation goes, with no end action (`~Conversation`'s release, 0x007F0F94 to

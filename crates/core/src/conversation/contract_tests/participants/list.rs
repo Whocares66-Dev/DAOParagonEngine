@@ -779,6 +779,41 @@ fn nothing_is_a_participant_while_the_mode_is_left_or_its_conversation_deleted()
     assert!(w.is_participant(a), "the answer back once left");
 }
 
+/// While a conversation other than the dialogue mode's is deleted (a bark ending), IsParticipant shall answer for the
+/// mode's conversation as before: the ending byte is the deleted conversation's own, and IsParticipant asks it of the mode's
+/// alone. [~Conversation 0x007F0F50: 0x007F0F80 (its own +0x94); HasParticipant 0x007F0930; IsParticipant 0x0068CC30]
+#[test]
+fn a_conversation_ending_beside_the_modes_leaves_its_participants_in_conversation() {
+    for modes in [false, true] {
+        let (mut w, owner) = world_with(ObjectType::Creature, "owner", Vec3::ZERO);
+        w.switch_mode_at_once(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.insert_frozen(owner);
+        let file = ConversationFile {
+            end: script("end"),
+            ..ConversationFile::default()
+        };
+        let mut book = Book {
+            owner,
+            ..Book::default()
+        };
+        let library = Library::default();
+        let mut talk = Talk {
+            world: &mut w,
+            scripts: &mut book,
+            files: &library,
+        };
+        let mut conversation = Conversation::open(Arc::new(file), owner, OBJECT_INVALID);
+        if modes {
+            conversation.freeze_participants(talk.world);
+        }
+        conversation.end(&mut talk);
+        let during = book.ran("end")[0].owner_in_conversation;
+        assert_eq!(during, !modes, "the mode's own: {modes}");
+        assert!(!w.conversation_state().ending, "the byte gone with the conversation");
+    }
+}
+
 /// In the dialogue mode with no conversation open, IsParticipant shall immediately answer 1 for an object the dialogue's
 /// cut player has bound and 0 for any other. [IsParticipant 0x0068CC30: 0x0068CC4A..0x0068CC56; CutscenePlayer::IsObjectBound
 /// 0x007D05B0]

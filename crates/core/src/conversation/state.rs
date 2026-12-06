@@ -26,9 +26,10 @@ pub struct ConversationState {
     /// does not restore (the action 0x007EEDC0 at 0x007EEDF1 and 0x007EEE00; the condition 0x007F0420; DAOLib dev/PLOTS.md):
     /// what GetConversationEntryParameter (443, 0x0065DBD0) and DialogIsAmbient (344, 0x0065DC00) read.
     pub globals: ConversationGlobals,
-    /// The conversation being deleted (`Conversation` +0x94, set by `~Conversation` 0x007F0F50 as it begins, so while its end
-    /// action runs and the participants are released; `HasParticipant` 0x007F0930 answers false then). The host sets it
-    /// around the end.
+    /// The dialogue mode's conversation being deleted (its `Conversation` +0x94, set by `~Conversation` 0x007F0F50 as it
+    /// begins, so while its end action runs and the participants are released; `HasParticipant` 0x007F0930 answers false
+    /// then). Each conversation has its own byte, but `IsParticipant` 0x0068CC30 asks only the mode's (+0x1C8): a bark's
+    /// deletion sets none here.
     pub ending: bool,
     /// The dialogue mode's box that walkers are kept out of, and the walkers it has held (`GameModeDialog` +0x2D0..+0x2E4 and
     /// +0x2F0; [`KeepOut`]). Set as a line is shown (`ShowLine` 0x0068E250), zeroed by the mode's leave.
