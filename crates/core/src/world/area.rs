@@ -1442,12 +1442,12 @@ mod store_tests {
     fn a_store_with_its_template_takes_the_areas_active_flag_and_variables() {
         let mut world = World::default();
         let mut locals = Locals::default();
-        locals.set_int("TEMPLATE_VAR", 1);
+        locals.ints.insert("TEMPLATE_VAR".into(), 1);
         let tt = TemplateLocals {
             script: "store_core".to_owned(),
             locals,
         };
-        let area_vars = |l: &mut Locals| l.set_int("AREA_VAR", 2);
+        let area_vars = |l: &mut Locals| _ = l.ints.insert("AREA_VAR".into(), 2);
         let placed = add_store(
             &mut world,
             0,

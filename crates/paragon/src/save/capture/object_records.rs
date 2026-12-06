@@ -472,7 +472,7 @@ mod tests {
         l.resources.insert("R".into(), "res".into());
         l.players.insert("P".into(), Value::Int(1));
         l.item_properties.insert("IP".into(), Value::Int(2));
-        l.set_int("SET", 3);
+        l.ints.insert("SET".into(), 3);
         let vars = script_variable_table_write_to_save(&l);
         let names: Vec<&str> = vars.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(
@@ -1145,7 +1145,7 @@ mod tests {
                 ..paragon_core::game::items::ItemTemplate::default()
             }),
         );
-        world.script_state_mut(id).unwrap().locals.set_int("SET", 3);
+        world.script_state_mut(id).unwrap().locals.ints.insert("SET".into(), 3);
         let saved = item_of(&world, id, [0.0; 3]).expect("item");
         assert_eq!(saved.vars.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["SET"]);
     }

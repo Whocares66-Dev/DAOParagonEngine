@@ -393,7 +393,7 @@ pub(super) fn dead_for(w: &mut World, c: u32, ms: f64) {
 
 /// `c`'s local int `name` as a script's SetLocalInt leaves it.
 pub(super) fn local_int(w: &mut World, c: u32, name: &str, value: i32) {
-    w.script_state_mut(c).unwrap().locals.set_int(name, value);
+    w.script_state_mut(c).unwrap().locals.ints.insert(name.into(), value);
 }
 
 /// An id that names no object: a creature made in `area` and destroyed, as a script holding its id after the

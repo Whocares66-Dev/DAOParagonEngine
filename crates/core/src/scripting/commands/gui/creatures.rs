@@ -60,7 +60,7 @@ impl Functions<'_> {
             .script_state_mut(o)
             .filter(|c| c.locals.ints.contains_key(PHYSICS_DISABLED))
         {
-            c.locals.set_int(PHYSICS_DISABLED, i32::from(!enable)); // CALL 0x00703DB0 at 0x0066C046
+            c.locals.ints.insert(PHYSICS_DISABLED.into(), i32::from(!enable)); // CALL 0x00703DB0 at 0x0066C046
         }
         if enable && !had {
             self.game.world.create_physics_controller(self.game.tables, o); // CALL 0x006B1ED0 at 0x0066C06D

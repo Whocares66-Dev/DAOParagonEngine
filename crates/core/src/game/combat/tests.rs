@@ -4075,7 +4075,11 @@ fn on_health_changed_0x006bc4b0_clears_spawn_dead_1_at_a_revive() {
     use crate::game::effects::death::SPAWN_DEAD;
     for (value, after) in [(1, 0), (2, 2), (-1, -1), (0, 0)] {
         let (mut w, c) = health_handler_world();
-        w.script_state_mut(c).unwrap().locals.set_int(SPAWN_DEAD, value);
+        w.script_state_mut(c)
+            .unwrap()
+            .locals
+            .ints
+            .insert(SPAWN_DEAD.into(), value);
         write_health(&mut w, c, 0.0, false);
         assert_eq!(
             w.script_state(c)
@@ -4173,7 +4177,7 @@ fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
         .unwrap()
         .commands
         .push_back(crate::game::commands::CommandData::default());
-    w.script_state_mut(c).unwrap().locals.set_int(SPAWN_DEAD, 1);
+    w.script_state_mut(c).unwrap().locals.ints.insert(SPAWN_DEAD.into(), 1);
     write_health(&mut w, c, 20.0, false);
     assert!(w.orders(c).unwrap().commands.is_empty(), "the revive's command clear");
     assert_eq!(w.creature_data(c).decay.dead_ms, 0.0, "the revive's dead time");

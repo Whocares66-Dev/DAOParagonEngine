@@ -225,7 +225,11 @@ fn spawned(value: i32) -> (World, u32) {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     w.set_dead_for_test(c, false);
-    w.script_state_mut(c).unwrap().locals.set_int(SPAWN_DEAD, value);
+    w.script_state_mut(c)
+        .unwrap()
+        .locals
+        .ints
+        .insert(SPAWN_DEAD.into(), value);
     (w, c)
 }
 
@@ -1246,7 +1250,7 @@ fn two_simulated_deaths(w: &mut World, c: u32) {
 }
 
 fn playing_dead(w: &mut World, c: u32) {
-    w.script_state_mut(c).unwrap().locals.set_int(SPAWN_DEAD, 2);
+    w.script_state_mut(c).unwrap().locals.ints.insert(SPAWN_DEAD.into(), 2);
     spawn_dead(w, c);
 }
 
@@ -1783,7 +1787,7 @@ fn a_spawn_dead_read_answers_whether_the_variable_is_set() {
     }
     let (mut w, area) = world();
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.script_state_mut(p).unwrap().locals.set_int(SPAWN_DEAD, 2);
+    w.script_state_mut(p).unwrap().locals.ints.insert(SPAWN_DEAD.into(), 2);
     assert!(!spawn_dead(&mut w, p), "a placeable");
     assert!(list_of(&w, p).is_empty() && w.told_on::<crate::game::effects::death::DeathNotice>().is_empty());
 }
@@ -1795,7 +1799,7 @@ fn a_spawn_dead_read_answers_whether_the_variable_is_set() {
 fn an_inactive_creature_made_to_play_dead_enters_its_trigger_regions() {
     let (mut w, c, trigger) = in_a_trigger(false);
     assert!(w.creature_data(c).regions.is_empty(), "inactive: in no region");
-    w.script_state_mut(c).unwrap().locals.set_int(SPAWN_DEAD, 2);
+    w.script_state_mut(c).unwrap().locals.ints.insert(SPAWN_DEAD.into(), 2);
     spawn_dead(&mut w, c);
     assert_eq!(w.creature_data(c).regions, [trigger]);
     assert_eq!(kinds_for(&mut w, trigger), [ENTER]);

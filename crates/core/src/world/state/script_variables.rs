@@ -328,11 +328,6 @@ impl Locals {
             LocalKind::Resource => self.resources.is_changed(name),
         }
     }
-
-    /// An int set as a script's `SetLocalInt` (create 1) does: stored and marked changed.
-    pub fn set_int(&mut self, name: &str, value: i32) {
-        self.ints.insert(name.to_owned(), value);
-    }
 }
 
 #[cfg(test)]
@@ -355,7 +350,7 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, Vec3::ZERO);
         let s = w.script_state_mut(p).unwrap();
         s.script = SCRIPT.into();
-        s.locals.set_int(VAR, VALUE);
+        s.locals.ints.insert(VAR.into(), VALUE);
         s.disabled_events.insert(OFF);
         p
     }

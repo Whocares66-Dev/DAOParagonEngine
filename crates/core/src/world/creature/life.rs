@@ -189,7 +189,7 @@ fn revive(game: &mut Game<'_>, o: u32, flag: bool) {
     if let Some(x) = game.world.script_state_mut(o)
         && x.locals.ints.get(crate::game::effects::death::SPAWN_DEAD) == Some(&1)
     {
-        x.locals.set_int(crate::game::effects::death::SPAWN_DEAD, 0);
+        x.locals.ints.insert(crate::game::effects::death::SPAWN_DEAD.into(), 0);
     }
     shimmer::remove_markers(game, o);
     if !simulates_death(game.world, o) {

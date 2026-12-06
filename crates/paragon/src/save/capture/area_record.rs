@@ -162,7 +162,7 @@ mod tests {
         let area = one_area(&mut world);
         let locals = &mut world.script_state_mut(area).unwrap().locals;
         locals.ints.declare("DECLARED".into(), 5);
-        locals.set_int("SET", 3);
+        locals.ints.insert("SET".into(), 3);
         let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
         assert_eq!(saved.id, area);
         assert_eq!(
