@@ -108,6 +108,13 @@ pub(super) struct Caster<'a> {
 }
 
 impl Caster<'_> {
+    /// The lengths of the clips the body was given, where it has them: a body with clips answers for the rows it was given
+    /// them for; one with none (no `Performer`) has nothing loaded to say a row is missing by, and its step is read from
+    /// its appearance's trees in the install.
+    fn loaded<'l>(&self, lengths: &'l dyn Fn(i32) -> Option<f32>) -> Option<&'l dyn Fn(i32) -> Option<f32>> {
+        self.performer.is_some().then_some(lengths)
+    }
+
     /// The clip of an animation row and its length, where the creature has one loaded.
     pub(super) fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
         self.performer.as_ref()?.clips.get(&row).copied()
@@ -527,45 +534,33 @@ impl UseHost for Host<'_, '_, ()> {
     }
 
     fn cast_command_seconds(&self, world: &World, object: u32, row: i32) -> f32 {
-        // A body with clips answers for the rows it was given them for; one with none (no `Performer`) has nothing
-        // loaded to say a row is missing by, and its step is read from its appearance's trees in the install.
         let loaded = |r: i32| self.body.clip(r).map(|(_, length)| length);
-        let loaded: Option<&dyn Fn(i32) -> Option<f32>> = if self.body.performer.is_some() {
-            Some(&loaded)
-        } else {
-            None
-        };
         let trees = self.body.performer.as_ref().map(|p| p.clips.trees());
+        let (install, talks, tree) = (self.install, self.talks, self.body.tree);
         cast_command_seconds_of(
-            self.install,
-            self.talks,
+            install,
+            talks,
             world,
             object,
             row,
-            loaded,
-            self.body.tree,
+            self.body.loaded(&loaded),
+            tree,
             trees,
         )
     }
 
     fn animation_length(&self, world: &World, object: u32, row: i32) -> f32 {
-        // As `cast_command_seconds`: a body with clips answers for the rows it was given them for, any other row is read
-        // from its trees in the install.
         let loaded = |r: i32| self.body.clip(r).map(|(_, length)| length);
-        let loaded: Option<&dyn Fn(i32) -> Option<f32>> = if self.body.performer.is_some() {
-            Some(&loaded)
-        } else {
-            None
-        };
         let trees = self.body.performer.as_ref().map(|p| p.clips.trees());
+        let (install, talks, tree) = (self.install, self.talks, self.body.tree);
         animation_seconds_of(
-            self.install,
-            self.talks,
+            install,
+            talks,
             world,
             object,
             row,
-            loaded,
-            self.body.tree,
+            self.body.loaded(&loaded),
+            tree,
             trees,
         )
     }
@@ -594,14 +589,7 @@ fn own_cast_timing(
     trees: Option<&paragon_core::animation::trees::TreeSet>,
 ) -> Option<OwnCast> {
     let tree = tree.or_else(|| super::approach::clip_tree_of(world, object))?;
-    let fallback;
-    let trees = match trees {
-        Some(trees) => trees,
-        None => {
-            fallback = crate::creature::trees::appearance_set(install, tree.appearance, tree.gender);
-            &fallback
-        }
-    };
+    let trees = &*trees_or_appearance(install, trees, tree);
     let file = own_cast_clip(install, &tree, trees, row)?;
     let command = cast_command_seconds_of(install, talks, world, object, row, None, Some(tree), Some(trees));
     let impacts = ability_impacts_of(install, &file)
@@ -636,14 +624,7 @@ fn cast_command_seconds_of(
         return cast_command_seconds(0);
     };
     let (appearance, gender) = (tree.appearance, tree.gender);
-    let fallback;
-    let trees = match trees {
-        Some(trees) => trees,
-        None => {
-            fallback = crate::creature::trees::appearance_set(install, appearance, gender);
-            &fallback
-        }
-    };
+    let trees = &*trees_or_appearance(install, trees, tree);
     let in_trees = |r: i32| super::performer::clips::tree_clip(install, trees, r);
     let data = InstallData::new(install, talks);
     let own_length = |r: i32| own_node_seconds(install, trees, loaded, r);
@@ -669,6 +650,24 @@ fn cast_command_seconds_of(
         row,
     );
     cast_command_seconds(step)
+}
+
+/// The creature's trees: those given, else its appearance's set read from the install.
+fn trees_or_appearance<'t>(
+    install: &daolib_sys::Index,
+    trees: Option<&'t paragon_core::animation::trees::TreeSet>,
+    tree: crate::world::level::ClipTree,
+) -> std::borrow::Cow<'t, paragon_core::animation::trees::TreeSet> {
+    trees.map_or_else(
+        || {
+            std::borrow::Cow::Owned(crate::creature::trees::appearance_set(
+                install,
+                tree.appearance,
+                tree.gender,
+            ))
+        },
+        std::borrow::Cow::Borrowed,
+    )
 }
 
 /// The length in seconds of the node a creature's own trees have for `row` (`AnimBase::GetNodeById` 0x00A5E390), none
@@ -717,14 +716,7 @@ fn animation_seconds_of(
     let ms = match tree.or_else(|| super::approach::clip_tree_of(world, object)) {
         None => paragon_core::animation::animation_length(false, row, None, false),
         Some(tree) => {
-            let fallback;
-            let trees = match trees {
-                Some(trees) => trees,
-                None => {
-                    fallback = crate::creature::trees::appearance_set(install, tree.appearance, tree.gender);
-                    &fallback
-                }
-            };
+            let trees = &*trees_or_appearance(install, trees, tree);
             let data = InstallData::new(install, talks);
             let own = own_node_seconds(install, trees, loaded, row);
             paragon_core::animation::animation_length(true, row, own, has_anim_name(&data, row))
