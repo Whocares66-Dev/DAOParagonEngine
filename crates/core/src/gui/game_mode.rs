@@ -147,14 +147,16 @@ impl GameMode {
     }
 
     /// Whether the mode's frame tail runs `LodManager::Update` (slot 17, +0x44; `GameMode::Update` 0x00694640, the test at
-    /// 0x00694659 and its jump at 0x0069465D). Dialog's (`GameModeDialog::ShouldUpdateLod` 0x00692200) is that no movie plays:
-    /// the renderer's movie player's `IsPlaying` (0x00468480, its byte +0x41) clear, `movie_playing` the host's answer.
+    /// 0x00694659 and its jump at 0x0069465D). Dialog's and Cutscene's are one body (`GameModeDialog::ShouldUpdateLod`
+    /// 0x00692200, the dword at +0x44 of both vftables, 0x00B0E420 and 0x00B0E7B0): no movie plays, the renderer's movie
+    /// player's `IsPlaying` (0x00468480, its byte +0x41) clear, `movie_playing` the host's answer; so a cut's movie action
+    /// holds the LOD bands.
     /// Loading's (0x006C58E0, `mov al, [ecx+0x14B]`) is the mode's own byte, `loading_lod` here: cleared by its enter (0x006C5953),
     /// set by `Worker` (0x006C65C6), by `UpdateLightLoading` after `PlaceParty` (0x006C8650) and by `AreaLoadSteps` while
     /// chunks are pending (0x006C9199; DAOLib dev/LOAD_EVENTS.md). Every other mode's slot is the stub 0x004137C0, true.
     pub fn should_update_lod(self, movie_playing: bool, loading_lod: bool) -> bool {
         match self {
-            Self::Dialog => !movie_playing,
+            Self::Dialog | Self::Cutscene => !movie_playing,
             Self::Loading => loading_lod,
             _ => true,
         }
@@ -1038,16 +1040,20 @@ mod game_modes_tests {
     }
 
     /// 0x0069465D (`GameMode::Update`): the frame tail runs `LodManager::Update` only where the mode's slot 0x44 says so: the dialogue
-    /// mode's while no movie plays (0x00692200), the loading mode's by its byte +0x14B (0x006C58E0), every other mode's always
-    /// (0x004137C0). The jumps at 0x006946AC and 0x006946B9 are the module update's gates, the exe's other slot (0x50).
+    /// and cutscene modes' while no movie plays (both vftables' slot is 0x00692200: 0x00B0E420, 0x00B0E7B0), the loading mode's
+    /// by its byte +0x14B (0x006C58E0), every other mode's always (0x004137C0). The jumps at 0x006946AC and 0x006946B9 are the module update's gates, the exe's other slot (0x50).
     #[test]
     fn game_mode_update_runs_the_lod_pass_where_the_mode_says() {
         use crate::gui::GameMode;
         assert!(GameMode::Explore.should_update_lod(false, false));
         assert!(GameMode::Combat.should_update_lod(true, false));
-        assert!(GameMode::Cutscene.should_update_lod(false, false));
-        assert!(GameMode::Dialog.should_update_lod(false, false));
-        assert!(!GameMode::Dialog.should_update_lod(true, false));
+        for scene in [GameMode::Dialog, GameMode::Cutscene] {
+            assert!(scene.should_update_lod(false, false), "{scene:?}");
+            assert!(
+                !scene.should_update_lod(true, false),
+                "{scene:?}: a movie playing holds the LOD bands"
+            );
+        }
         // The loading mode's is its own byte, off until a load step sets it.
         assert!(!GameMode::Loading.should_update_lod(false, false));
         assert!(GameMode::Loading.should_update_lod(false, true));
