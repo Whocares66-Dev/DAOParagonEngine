@@ -239,8 +239,8 @@ pub(super) fn update_camera(
             space: space_of(controlled),
         }
     });
-    // The active party in order, each with whether it is selected (`CollectActivePartyMembers` 0x00770E80); the hostile
-    // targets are only the tactical view's (`TacticalStep` 0x00771060 returns before them otherwise).
+    // The active party in order, each with whether it is selected (`CollectActivePartyMembers` 0x00770E80), and the
+    // hostile targets, which only the tactical step at -1 reads (`KeepInView` 0x00770BB0 from `TacticalStep` 0x00771060).
     let CameraRules { collected, hostile } = read;
     let party = Party {
         members: collected
@@ -253,11 +253,7 @@ pub(super) fn update_camera(
                 })
             })
             .collect(),
-        hostile_targets: if game.controller.setting() > -1.0 {
-            Vec::new()
-        } else {
-            hostile
-        },
+        hostile_targets: hostile,
     };
     let window = input.windows.single().ok();
     let (x, y) = input.inputs.axis_pair(NumberedInput::CursorPosition);
