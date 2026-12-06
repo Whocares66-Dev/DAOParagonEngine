@@ -107,7 +107,7 @@ const FISTP_INDEFINITE: i64 = i64::MIN;
 /// 0x00802BF0) when `queue` is set, else built at once (`BuildAndApplyHeadMorph(1)` 0x00809D50). Before the reset, with
 /// `refresh` and not `queue`, the paper creature's model object has its slot 0xCC called (0x0080AC99), and last the
 /// paperdoll's object at +0x2D0, where there is one, its slot 1 (0x0080AD6A); neither class is read.
-pub fn load_head_preset(preset: f32, heads: &[String]) -> &str {
+fn load_head_preset(preset: f32, heads: &[String]) -> &str {
     let cut = preset.trunc();
     // The f32 range of i64: [-2^63, 2^63).
     let whole = if cut >= i64::MIN as f32 && cut < -(i64::MIN as f32) {
@@ -120,11 +120,11 @@ pub fn load_head_preset(preset: f32, heads: &[String]) -> &str {
 }
 
 /// A head preset file's first four bytes, `GFF ` (the dword compared at 0x0080ABF3).
-pub const HEAD_PRESET_MAGIC: [u8; 4] = 0x2046_4647u32.to_le_bytes();
+const HEAD_PRESET_MAGIC: [u8; 4] = 0x2046_4647u32.to_le_bytes();
 /// A head preset file's next four bytes, its version `V4.0` (the dword compared at 0x0080ABFB).
-pub const HEAD_PRESET_VERSION: [u8; 4] = 0x302E_3456u32.to_le_bytes();
+const HEAD_PRESET_VERSION: [u8; 4] = 0x302E_3456u32.to_le_bytes();
 /// The size a head preset file must be longer than (`CMP ESI,0x1C; JBE` at 0x0080ABEE).
-pub const HEAD_PRESET_HEADER_SIZE: usize = 0x1C;
+const HEAD_PRESET_HEADER_SIZE: usize = 0x1C;
 
 /// `GUI::GUIPaperdoll::LoadHeadPresetByName` (0x0080AB80): the file found by the preset's name (`Resources::Find`
 /// 0x004D5BA0; `file` none where it is not found) is loaded (`LoadHeadPresetFile(root, true)` 0x00809F50, from the file's
@@ -138,7 +138,7 @@ pub fn load_head_preset_by_name(file: Option<&[u8]>) -> Option<&[u8]> {
 
 /// Each morph slider's targets, as 0x00808510 weighs them: the models its negative half moves and its positive half's (the
 /// eyes' sliders move the face's, the eyes' and the lashes' meshes alike).
-pub const PAIRS: [(u8, &[&str], &[&str]); 29] = [
+const PAIRS: [(u8, &[&str], &[&str]); 29] = [
     (0, &["UH_MTH_05a_0"], &["UH_MTH_14a_0"]),
     (1, &["UH_MTH_08a_0"], &["UH_MTH_07a_0"]),
     (2, &["UH_MTH_11a_0"], &["UH_MTH_17a_0"]),
@@ -183,7 +183,7 @@ pub const PAIRS: [(u8, &[&str], &[&str]); 29] = [
 ];
 
 /// The eye shapes by race and gender (0x007FE330, four each): the face's and the lashes' target of each, and its weight.
-pub const EYE_SHAPES: [[(&str, &str, f32); 4]; 6] = [
+const EYE_SHAPES: [[(&str, &str, f32); 4]; 6] = [
     [
         ("UHM_CHM_09a_0", "ULM_CHM_09a_0", 1.0),
         ("UHM_CHM_10a_0", "ULM_CHM_10a_0", 1.0),
@@ -229,13 +229,13 @@ const NOSE_SHAPE_COUNTS: [usize; 6] = [6, 4, 6, 6, 5, 6];
 /// How many nose shapes the hero's race and gender index offers: the Nose slider's top (`GUIPaperdoll::GetNoseShapeCount`
 /// 0x007FE610, a jump table at 0x007FE61A over the index `GetHeroRaceGenderIndex` 0x007FDCF0 answers), and 0 for any
 /// other index (0x007FE633).
-pub fn get_nose_shape_count(race_gender: u8) -> usize {
+fn get_nose_shape_count(race_gender: u8) -> usize {
     NOSE_SHAPE_COUNTS.get(usize::from(race_gender)).copied().unwrap_or(0)
 }
 
 /// The nose shapes by race and gender (0x007FE650; as many as 0x007FE610 counts: 6, 4, 6, 6, 5, 6): the face's target of
 /// each and its weight. The dwarf woman's list names UH_CDF_01a_0 twice, as the exe does.
-pub const NOSE_SHAPES: [&[(&str, f32)]; 6] = [
+const NOSE_SHAPES: [&[(&str, f32)]; 6] = [
     &[
         ("UH_CHM_04a_0", 0.8),
         ("UH_CHM_02a_0", 0.8),
@@ -287,13 +287,13 @@ pub const NOSE_SHAPES: [&[(&str, f32)]; 6] = [
 /// the Beard slider's value above 1e-6, which `AddAppearanceSlider` 0x00739B10 keeps the place of at +0x114 (-1 with none),
 /// groups 5 and 6 are made not enabled, else enabled; the beards list's first entry is empty, so a value above 0 is a
 /// beard). [`AppearanceView::beard`] is that test.
-pub const BEARD_GROUPS: [usize; 2] = [5, 6];
+const BEARD_GROUPS: [usize; 2] = [5, 6];
 
 /// The sliders a beard sets to 0 (0x00809980's setters with a beard: the mouth's, the cheeks', the chin's and the jaw's).
-pub const BEARD_ZEROED: [u8; 13] = [0, 1, 2, 3, 0xB, 0xC, 0xD, 0xE, 0xF, 0x12, 0x13, 0x14, 0x15];
+const BEARD_ZEROED: [u8; 13] = [0, 1, 2, 3, 0xB, 0xC, 0xD, 0xE, 0xF, 0x12, 0x13, 0x14, 0x15];
 
 /// The targets a beard takes out of the head (0x00809980, with the beard's part set): the jaw and chin shapes.
-pub const BEARDLESS: [&str; 18] = [
+const BEARDLESS: [&str; 18] = [
     "UH_SHP_01a_0",
     "UH_SHP_02a_0",
     "UH_CHM_07a_0",
@@ -398,11 +398,11 @@ pub fn default_tattoo(racial_type: i32, background: i32) -> bool {
 
 /// The Tattoo slider's value at and above which a tattoo is worn, for its intensity (the float at 0x00B24D80 that
 /// `SetTattooIntensity` compares with +0x280 at 0x00803CB7).
-pub const TATTOO_WORN_THRESHOLD: f32 = 1e-6;
+const TATTOO_WORN_THRESHOLD: f32 = 1e-6;
 
 /// The component of the tattoo list's default entry (`DAT_00C3955C` + 0x1C, the entry `SetTattooIntensity` takes for a place
 /// past the list's end, 0x00803D2F), a static zero-filled.
-pub const TATTOO_DEFAULT_COMPONENT: i32 = 0;
+const TATTOO_DEFAULT_COMPONENT: i32 = 0;
 
 /// `GUI::GUIPaperdoll::SetTattooIntensity` (0x00803C80): the intensity, kept by the caller (+0x288 at 0x00803CAB), goes to
 /// the component of FaceM1's [`TATTOO_PARAMETERS`] (`SetMorphMaterialFloat` 0x008029A0 at 0x00803D77) of the tattoo the
@@ -528,19 +528,19 @@ pub enum Edit {
 }
 
 /// The head's material node the editor's material values go to.
-pub const FACE_NODE: &str = "FaceM1";
+const FACE_NODE: &str = "FaceM1";
 /// FaceM1's facial hair colour, a vector parameter.
-pub const FACIAL_HAIR_COLOUR: &str = "g_vFacialHairColour";
+const FACIAL_HAIR_COLOUR: &str = "g_vFacialHairColour";
 /// FaceM1's facial hair weights: components 0 to 3 the eyebrows, 4 to 7 the stubble.
-pub const FACIAL_HAIR_WEIGHTS: &str = "g_vFacialHairWeights";
+const FACIAL_HAIR_WEIGHTS: &str = "g_vFacialHairWeights";
 /// The facial hair colour the reset gives (`ResetMorphEditor` 0x00808040: the floats at 0x00B26070, 0x00B26074 and
 /// 0x00AF88AC, then 1, made a vector at 0x00808445).
-pub const RESET_FACIAL_HAIR_COLOUR: [f32; 4] = [0.08, 0.04, 0.05, 1.0];
+const RESET_FACIAL_HAIR_COLOUR: [f32; 4] = [0.08, 0.04, 0.05, 1.0];
 /// The vectors of [`TATTOO_PARAMETERS`] the reset sets to (1, 1, 1, 1): 1 to 4 (0x00808243, 0x008082C4, 0x00808346,
 /// 0x008083C7).
-pub const RESET_TATTOO_VECTORS: std::ops::RangeInclusive<usize> = 1..=4;
+const RESET_TATTOO_VECTORS: std::ops::RangeInclusive<usize> = 1..=4;
 /// The component of [`FACIAL_HAIR_WEIGHTS`] the reset sets to 0 (`PUSH 0x4` at 0x008084B0): the stubble's first.
-pub const RESET_FACIAL_HAIR_COMPONENT: i32 = 4;
+const RESET_FACIAL_HAIR_COMPONENT: i32 = 4;
 
 /// `GUI::GUIPaperdoll::ResetMorphEditor` (0x00808040): what the editor's reset leaves in a new recipe (`HeadPreset`, made at
 /// 0x008080A7 in place of the old, 6 parts and 12 tints), as edits made only where the preset file loaded after it (`file`,
@@ -814,8 +814,8 @@ pub struct PresetHead<'a> {
 }
 
 /// `GetPortraitExpressionMax` (0x007FDC90) returns this constant.
-pub const EXPRESSION_MAX: f32 = 0.133_333_34;
-pub const TATTOO_MASK: &str = "mml_tTattooMask";
+const EXPRESSION_MAX: f32 = 0.133_333_34;
+const TATTOO_MASK: &str = "mml_tTattooMask";
 pub const TATTOO_PARAMETERS: &str = "mml_vTattooParameters";
 
 /// The head preset a race and gender is offered at a value of the Preset slider (the config's `heads`, the first
@@ -988,15 +988,15 @@ pub fn sliders(
 
 /// The value above which `ReadSlidersFromRecipe` (0x00805F20) takes a material component as set: the float 1e-6 at
 /// 0x00B24D80, compared for the tattoo's component (0x00806FA4), the eyebrows (0x00807288) and the stubble (0x0080736B).
-pub const RECIPE_COMPONENT_SET: f32 = 1e-6;
+const RECIPE_COMPONENT_SET: f32 = 1e-6;
 
 /// The value the eyebrows read back as where none of their components is set (the float -1.0 at 0x00AE2E00 stored at
 /// 0x008071EA): no eyebrows.
-pub const NO_EYEBROWS: f32 = -1.0;
+const NO_EYEBROWS: f32 = -1.0;
 
 /// The make-up's and the tattoo's intensity where the recipe has no such component (`FLD1` stored at 0x00806335,
 /// 0x00807144, 0x008078CB and 0x008079DA before the component is looked for).
-pub const RECIPE_INTENSITY_DEFAULT: f32 = 1.0;
+const RECIPE_INTENSITY_DEFAULT: f32 = 1.0;
 
 /// A list slider's first value, as `GUI::GUIPaperdoll::ReadSlidersFromRecipe` (0x00805F20) reads it back from the head
 /// preset's recipe; with no preset, as the editor's reset leaves it. The portrait sliders' (0x32 to 0x39) are the paper
@@ -1157,11 +1157,11 @@ pub fn entry_of(list: &[String], at: f32) -> String {
 
 /// The value the Beard slider must exceed to be a beard (`CharGenUpdateBeardMessage` 0x00737050 at 0x0073709C: the float
 /// 1e-6 at 0x00B1AB70 compared with the slider's value).
-pub const BEARD_THRESHOLD: f32 = 1e-6;
+const BEARD_THRESHOLD: f32 = 1e-6;
 
 /// The Beard slider's id, whose place `AddAppearanceSlider` 0x00739B10 keeps at +0x114 (the id compared at
 /// 0x00739CDD-0x00739CFA) for `CharGenUpdateBeardMessage` 0x00737050 to read.
-pub const BEARD_SLIDER: u8 = 0x2A;
+const BEARD_SLIDER: u8 = 0x2A;
 
 /// Whether the head has a beard: the Beard slider's ([`BEARD_SLIDER`]) value, as the movie moved it or as read back, above
 /// [`BEARD_THRESHOLD`]; with no Beard slider (`AddAppearanceSlider` 0x00739B10 keeps +0x114 at -1) there is none. This is
@@ -1179,30 +1179,30 @@ pub fn bearded(sliders: &[Slider], moved: &[(u8, f32)]) -> bool {
 
 /// The weight a beard's excluded target must exceed, either way, to be taken out (`BuildMorphRecipe` 0x00809980 at 0x00809C1E: the
 /// float 0.001 compared with `GetMorphTargetWeight`).
-pub const BEARD_TARGET_THRESHOLD: f32 = 0.001;
+const BEARD_TARGET_THRESHOLD: f32 = 0.001;
 
 /// What each make-up colour setter writes: its colour list, the tint slot, the `mml_vTintMaskColours` component and the slider
 /// whose stored intensity goes into it: `SetBlushColor` 0x00805AE0 (tint 5, component 2 at 0x00805B4B, intensity slider 0x2F, the
 /// float at +0x2B4), `SetEyeShadowColor` (tint 4, component 1, slider 9, +0x21C) and `SetLipColor` 0x00805D00 (tint 1, component
 /// 0, slider 0x31, +0x2BC). The slider ids are the ones `GUIPaperdoll::BuildSliderEntries` 0x0080ADA0 makes (0x2F blush, 9 eye shadow, 0x31 lip).
-pub const MAKEUP_SETTERS: [(&str, u32, i32, u8); 3] = [
+const MAKEUP_SETTERS: [(&str, u32, i32, u8); 3] = [
     ("blush_makeup_colors", 5, 2, 0x2F),
     ("eyes_makeup_colors", 4, 1, 9),
     ("lip_makeup_colors", 1, 0, 0x31),
 ];
 
 /// Whether a beard takes an excluded target out of the head, by the weight it holds (`BuildMorphRecipe` 0x00809980, 0x00809C1E).
-pub fn beard_takes_out(held: f32) -> bool {
+fn beard_takes_out(held: f32) -> bool {
     held.abs() > BEARD_TARGET_THRESHOLD
 }
 
 /// The recipe's beard part's slot: the parts list's entry 3 (`BuildMorphRecipe` 0x00809980 at 0x00809AFF: +0x54 is 3 entries
 /// of 0x1C; `SetBeard` 0x008055C0 writes it, `PUSH 0x3` at 0x0080564D).
-pub const BEARD_PART: u32 = 3;
+const BEARD_PART: u32 = 3;
 
 /// The components of [`FACIAL_HAIR_WEIGHTS`] the stubble is (`SetStubble` 0x00803F60: bit n of the value into component
 /// n + 4, n 0 to 3, 0x00804005 and 0x0080409D).
-pub const STUBBLE_COMPONENTS: std::ops::Range<i32> = 4..8;
+const STUBBLE_COMPONENTS: std::ops::Range<i32> = 4..8;
 
 /// What the recipe's own make-up setters change in it for a man (`MAKEUP_SETTERS`' colour at value 0: the list's first
 /// entry, "" for an empty list, into the tint slot, and its mask component [`makeup_strength`] of the slider's stored
@@ -1299,14 +1299,14 @@ pub fn slider_base_of(name: &str) -> &'static str {
 }
 
 /// The eye shape slider's id: its value is the editor's +0x220 (+0x1F8 + 4 * 0xA), read at 0x00808CC7.
-pub const EYE_SHAPE_SLIDER: u8 = 0xA;
+const EYE_SHAPE_SLIDER: u8 = 0xA;
 /// The nose shape slider's id: its value is the editor's +0x270 (+0x1F8 + 4 * 0x1E), read at 0x00809734.
-pub const NOSE_SHAPE_SLIDER: u8 = 0x1E;
+const NOSE_SHAPE_SLIDER: u8 = 0x1E;
 
 /// The weight a slider's value puts on one side's target (`SetSliderTargetWeight` 0x00807F10, 0x00807F38 to 0x00807F71):
 /// the positive side takes the value, or 0 where it is below 0; the negative side takes the value negated, or 0 where it is
 /// above 0.
-pub fn slider_side_weight(value: f32, positive: bool) -> f32 {
+fn slider_side_weight(value: f32, positive: bool) -> f32 {
     match positive {
         true if value < 0.0 => 0.0,
         true => value,
