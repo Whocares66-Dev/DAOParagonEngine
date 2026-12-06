@@ -13,11 +13,11 @@ pub struct PickerEntry {
     pub state: i32,
 }
 
-/// The party picker's list (`CCParty::BuildPartyPickerList` 0x00638580): the hero first (state 7, LOCKED_ACTIVE), then for
-/// each tag the module's picker table names, in its order, the entry of every pool member whose tag it is with that
+/// The party picker's list (`CCParty::BuildPartyPickerList` 0x00638580): the hero first (state 7, LOCKED_ACTIVE), then
+/// for each tag the module's picker table names, in its order, the entry of every pool member whose tag it is with that
 /// member's follower state, or, if no pool member has it, an empty seat (creature -1, state 0). The table's tags (the
-/// module's `PartyPicker` table, column 2) are the caller's. The hero and each pool member count only as creatures
-/// (the hero by `GetCreatureById`, a member by `GetObjectById(id)->GetCreature()`).
+/// module's `PartyPicker` table, column 2) are the caller's. The hero and each pool member count only as creatures (the
+/// hero by `GetCreatureById`, a member by `GetObjectById(id)->GetCreature()`).
 pub fn party_picker_entries(world: &World, tags: &[String]) -> Vec<PickerEntry> {
     let creature = |o: u32| world.get(o).filter(|c| c.kind == ObjectType::Creature);
     let mut entries = Vec::new();
@@ -53,16 +53,16 @@ pub fn party_picker_entries(world: &World, tags: &[String]) -> Vec<PickerEntry> 
     entries
 }
 
-/// The colour `PartyPickerEntry::RefreshTint` (0x00765830) and `GameModePartyPicker::RedrawMouseOverTint` (0x007658E0, for an
-/// entry in state 3 or 5) tint an entry with: the three floats at 0x00C374B0, which nothing writes (black).
+/// The colour `PartyPickerEntry::RefreshTint` (0x00765830) and `GameModePartyPicker::RedrawMouseOverTint` (0x007658E0,
+/// for an entry in state 3 or 5) tint an entry with: the three floats at 0x00C374B0, which nothing writes (black).
 pub(crate) const PICKER_TINT_COLOUR: [f32; 3] = [0.0; 3];
 
-/// `PartyPickerEntry::SetTint` (0x00765470): the entry's clone's model (its slot +0x60) is given the colour, unforced (slot
-/// +0x24 with 0: `AnimBaseWield::SetTintColor` 0x00A67010 hands it to the two wielded models, then `AnimBase::SetTintColor`
-/// 0x00A5D730 to the body), then the alpha `amount` (slot +0x28: `AnimBaseWield::SetColorAlpha` 0x00A67080 to the wielded
-/// models, then `AnimBase::SetColorAlpha` 0x00A5D780 to the body). So every mesh node of the body and the weapons
-/// (`ApplyTintColor` 0x005452C0) holds `rgb` and `amount`. `held` is a model's tint before; the four floats applied after are
-/// returned.
+/// `PartyPickerEntry::SetTint` (0x00765470): the entry's clone's model (its slot +0x60) is given the colour, unforced
+/// (slot +0x24 with 0: `AnimBaseWield::SetTintColor` 0x00A67010 hands it to the two wielded models, then
+/// `AnimBase::SetTintColor` 0x00A5D730 to the body), then the alpha `amount` (slot +0x28:
+/// `AnimBaseWield::SetColorAlpha` 0x00A67080 to the wielded models, then `AnimBase::SetColorAlpha` 0x00A5D780 to the
+/// body). So every mesh node of the body and the weapons (`ApplyTintColor` 0x005452C0) holds `rgb` and `amount`. `held`
+/// is a model's tint before; the four floats applied after are returned.
 pub fn set_tint(held: &mut crate::rendering::scene_object::ObjectTint, rgb: [f32; 3], amount: f32) -> [f32; 4] {
     held.anim_base_set_tint_color(rgb);
     held.set_tint_alpha(amount)
@@ -71,9 +71,10 @@ pub fn set_tint(held: &mut crate::rendering::scene_object::ObjectTint, rgb: [f32
 /// The tint amount an unavailable picker entry is given (the float 0.85 at 0x00C0D700).
 pub const PICKER_UNAVAILABLE_TINT: f32 = 0.85;
 
-/// `PartyPickerEntry::RefreshTint` (0x00765830): an entry in state 3 (UNAVAILABLE) is tinted [`PICKER_UNAVAILABLE_TINT`],
-/// any other (state 1 by its own test, 0x00765839) 0, both with [`PICKER_TINT_COLOUR`], through [`set_tint`]
-/// (`PartyPickerEntry::SetTint` 0x00765470). `held` is a model's tint before; the four floats applied after are returned.
+/// `PartyPickerEntry::RefreshTint` (0x00765830): an entry in state 3 (UNAVAILABLE) is tinted
+/// [`PICKER_UNAVAILABLE_TINT`], any other (state 1 by its own test, 0x00765839) 0, both with [`PICKER_TINT_COLOUR`],
+/// through [`set_tint`] (`PartyPickerEntry::SetTint` 0x00765470). `held` is a model's tint before; the four floats
+/// applied after are returned.
 pub fn refresh_tint(held: &mut crate::rendering::scene_object::ObjectTint, state: i32) -> [f32; 4] {
     let amount = if state == crate::game::party::membership::UNAVAILABLE {
         PICKER_UNAVAILABLE_TINT

@@ -7,8 +7,8 @@
 //! when the selection empties the last controlled creature stays the controlled one.
 //!
 //! The ways the selection changes, each here:
-//! - made one creature (`SetSelection` 0x006368F0): a click's select, a script's SetPrimaryControlled, a member joining an
-//!   empty party or the controlled one leaving it, a load's restore;
+//! - made one creature (`SetSelection` 0x006368F0): a click's select, a script's SetPrimaryControlled, a member joining
+//!   an empty party or the controlled one leaving it, a load's restore;
 //! - a click's select (`Select` 0x00639E50), which alone raises ON_SELECT, and the F-keys' select by the bar's slot;
 //! - cycled along the bar (`CycleSelection` 0x00636CD0) by the keys, and by a selected creature dying or made
 //!   uncontrollable (`Deselect` 0x00639DB0);
@@ -39,18 +39,18 @@ use crate::world::state::object::ObjectType;
 pub struct Selection {
     /// The selected creatures in the order selected (+0x184).
     ids: Vec<u32>,
-    /// The controlled creature (`CCPlayer` +0x5C, `GetMainControlled`): the selection's first as the observer last found
-    /// it; OBJECT_INVALID (the constructor's -1, 0x0069D668) until anyone is selected, and never cleared after.
+    /// The controlled creature (`CCPlayer` +0x5C, `GetMainControlled`): the selection's first as the observer last
+    /// found it; OBJECT_INVALID (the constructor's -1, 0x0069D668) until anyone is selected, and never cleared after.
     controlled: u32,
     /// The selection changed since the host last asked: it sends the interface its `SelectionChanged` message (the
     /// observer ends by resetting the screens' selected character, 0x00637430).
     changed: bool,
-    /// How many times `SetSelection` has changed the selection: the music regions the old and the new first creature stand
-    /// in leave and enter again by it (the exe's loops over their triggers, 0x00636A1B and 0x00636B05).
+    /// How many times `SetSelection` has changed the selection: the music regions the old and the new first creature
+    /// stand in leave and enter again by it (the exe's loops over their triggers, 0x00636A1B and 0x00636B05).
     serial: u64,
-    /// The creatures `CCCreature::RefreshInputEffectGroups` (0x0069F200) is to be run on, in order, until the host takes
-    /// them: `SetSelection`'s for the creature it selected (after 0x00636B05) and `RefreshPoolMemberState`'s for a pool
-    /// member that is the controlled one (0x006BBDCB).
+    /// The creatures `CCCreature::RefreshInputEffectGroups` (0x0069F200) is to be run on, in order, until the host
+    /// takes them: `SetSelection`'s for the creature it selected (after 0x00636B05) and `RefreshPoolMemberState`'s for
+    /// a pool member that is the controlled one (0x006BBDCB).
     input_group_refreshes: Vec<u32>,
 }
 
@@ -116,9 +116,9 @@ impl Selection {
     }
 }
 
-/// The selection as it stands: the selected creatures that still exist, in the order selected. A member destroyed leaves
-/// it as the exe's does (`CCParty::Remove` 0x006377E0, forced, from `~CCCreature` 0x006BAFE0); any other creature
-/// selected and destroyed is passed over here.
+/// The selection as it stands: the selected creatures that still exist, in the order selected. A member destroyed
+/// leaves it as the exe's does (`CCParty::Remove` 0x006377E0, forced, from `~CCCreature` 0x006BAFE0); any other
+/// creature selected and destroyed is passed over here.
 pub fn selection(world: &World) -> Vec<u32> {
     world
         .party_state()
@@ -138,8 +138,9 @@ pub fn controlled(party: &crate::game::party::PartyData) -> u32 {
 }
 
 /// `CCParty::OnSelectionChanged` (0x00637220), the selection's observer, which every change of the selection runs: the
-/// host is told (the interface's selected character, the bar it rebuilds), and the first selected, or none, is handed to
-/// `CCPlayer::SetControlled` ([`set_controlled`]). The selected flags (+0xB70) it writes are read from the selection.
+/// host is told (the interface's selected character, the bar it rebuilds), and the first selected, or none, is handed
+/// to `CCPlayer::SetControlled` ([`set_controlled`]). The selected flags (+0xB70) it writes are read from the
+/// selection.
 fn on_selection_changed(world: &mut World) {
     world.party_state_mut().selection.changed = true;
     let first = selection(world).first().copied().unwrap_or(OBJECT_INVALID);
@@ -151,9 +152,11 @@ fn on_selection_changed(world: &mut World) {
 /// - the list is emptied and, for a creature, holds the id; its triggers told and its input groups refreshed
 ///   (`RefreshInputEffectGroups` 0x0069F200); the training mode hears of a selection other than the leader's
 ///   (`TutorialControl::SendEvent(0x424, 0)` 0x00636B73);
-/// - the observer runs ([`on_selection_changed`]): control passes to it, each AI level given again; no command is cleared;
+/// - the observer runs ([`on_selection_changed`]): control passes to it, each AI level given again; no command is
+///   cleared;
 /// - the follow's catch-up is reset (`PartyFollow::ResetCatchUp` 0x00760C60, at 0x00636B91);
-/// - with `click` and the creature found, the Click is played (`PlayGUISound(`[`SELECTION_CLICK`]`, "Click")` 0x00636B9D).
+/// - with `click` and the creature found, the Click is played (`PlayGUISound(`[`SELECTION_CLICK`]`, "Click")`
+///   0x00636B9D).
 ///
 /// Any creature may be selected, in the party or not (SetPrimaryControlled's). True where the id's creature was found.
 pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
@@ -184,11 +187,12 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
 /// The interface sound row `SetSelection` (0x006368F0) plays: `PlayGUISound(0x2B, "Click")`.
 pub(crate) const SELECTION_CLICK: i32 = 0x2B;
 
-/// `EVENT_TYPE_TRAINING_SELECT_CHARACTER`'s number (1060): what a selection other than the leader's sends the training mode.
+/// `EVENT_TYPE_TRAINING_SELECT_CHARACTER`'s number (1060): what a selection other than the leader's sends the training
+/// mode.
 const SELECTED_ANOTHER: i32 = 0x424;
 
-/// The creatures `RefreshInputEffectGroups` (0x0069F200) was asked for since the host last asked, in order: the host runs
-/// [`crate::game::creature_update::refresh_input_effect_groups`] on its input modes for each.
+/// The creatures `RefreshInputEffectGroups` (0x0069F200) was asked for since the host last asked, in order: the host
+/// runs [`crate::game::creature_update::refresh_input_effect_groups`] on its input modes for each.
 pub fn take_input_group_refreshes(world: &mut World) -> Vec<u32> {
     std::mem::take(&mut world.party_state_mut().selection.input_group_refreshes)
 }
@@ -207,9 +211,9 @@ pub fn restore_selected(world: &mut World, saved: u32, leader: u32) {
 
 /// The selection replaced by `ids` (`CCParty::SetSelection(list, clearFirst)` 0x00635630, the box select's release; its
 /// caller keeps the order of the list). Nothing happens, and false, for an empty list or when any id has no creature
-/// (checked before anything is touched). With `clear_first` the old selection is dropped; either way each id is appended
-/// once, in the list's order. Then the observer runs (slot +0x24 of +0x194 at 0x00635849), whether or not the list changed
-/// anything. No ON_SELECT is raised.
+/// (checked before anything is touched). With `clear_first` the old selection is dropped; either way each id is
+/// appended once, in the list's order. Then the observer runs (slot +0x24 of +0x194 at 0x00635849), whether or not the
+/// list changed anything. No ON_SELECT is raised.
 pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> bool {
     if ids.is_empty() || ids.iter().any(|&o| !is_creature(world, o)) {
         return false;
@@ -252,7 +256,8 @@ pub(in crate::game::party) fn take_out(world: &mut World, o: u32) {
 }
 
 /// Every controllable, living member of the active party not yet selected appended, in the party's order
-/// (`CCParty::SelectAllControllable` 0x00635860: the active list +0x234, a creature with +0x7F9 set and slot +0x1D0 = 0).
+/// (`CCParty::SelectAllControllable` 0x00635860: the active list +0x234, a creature with +0x7F9 set and slot +0x1D0 =
+/// 0).
 pub(crate) fn select_all_controllable(world: &mut World) {
     for o in members(world) {
         if !world.party_state().selection.ids.contains(&o) && selectable(world, o) {
@@ -262,9 +267,9 @@ pub(crate) fn select_all_controllable(world: &mut World) {
 }
 
 /// Select all, a toggle (`CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40): where as many are selected
-/// as the active party has living members, the selection collapses to its first (`SetSelection(first, 0, 1)`, no Click),
-/// or stays empty where both are none; else every controllable living member is appended (`SelectAllControllable`
-/// 0x00635860). The toggle compares the counts, not who (CMP at 0x00636ECB).
+/// as the active party has living members, the selection collapses to its first (`SetSelection(first, 0, 1)`, no
+/// Click), or stays empty where both are none; else every controllable living member is appended
+/// (`SelectAllControllable` 0x00635860). The toggle compares the counts, not who (CMP at 0x00636ECB).
 pub fn select_all(world: &mut World) {
     let living = members(world)
         .into_iter()
@@ -280,8 +285,8 @@ pub fn select_all(world: &mut World) {
     select_all_controllable(world); // 0x00636F39
 }
 
-/// Whether a creature may be selected (Party::Select's test, and the cycling's): controllable (+0x7F9) and alive. Who is
-/// offered (the party's members) is the callers'.
+/// Whether a creature may be selected (Party::Select's test, and the cycling's): controllable (+0x7F9) and alive. Who
+/// is offered (the party's members) is the callers'.
 fn selectable(world: &World, o: u32) -> bool {
     world
         .creature(o)
@@ -291,11 +296,11 @@ fn selectable(world: &World, o: u32) -> bool {
 /// script.ldf's `EVENT_TYPE_ON_SELECT`.
 pub const ON_SELECT: i32 = crate::scripting::event_types::on_select::KIND;
 
-/// A click's select (`CCParty::Select` 0x00639E50; `SelectCharacterMessage`'s handler 0x00639F90 is `Select(id, 0)`), of a
-/// controllable living creature: `add` false makes it the selection, so controlled, and where that changed the selection
-/// runs ON_SELECT (89) on it at once, the id its creator and its target (`CCObject::RunEventScript` 0x00639F58); `add` true
-/// (Shift) appends it (`AppendToSelection` 0x006355A0), or takes it out where others are selected, control kept. Only this
-/// select raises ON_SELECT.
+/// A click's select (`CCParty::Select` 0x00639E50; `SelectCharacterMessage`'s handler 0x00639F90 is `Select(id, 0)`),
+/// of a controllable living creature: `add` false makes it the selection, so controlled, and where that changed the
+/// selection runs ON_SELECT (89) on it at once, the id its creator and its target (`CCObject::RunEventScript`
+/// 0x00639F58); `add` true (Shift) appends it (`AppendToSelection` 0x006355A0), or takes it out where others are
+/// selected, control kept. Only this select raises ON_SELECT.
 pub fn select(game: &mut Game<'_>, o: u32, add: bool) -> bool {
     let world = &mut *game.world;
     // The Shift path takes a selected creature out whether or not it is still selectable (0x00639EB9, then 0x00639ED7),
@@ -322,10 +327,10 @@ pub fn select(game: &mut Game<'_>, o: u32, add: bool) -> bool {
     true
 }
 
-/// `GameModeExplore::HandleMessage_SelectPartyMemberUnderCursorMessage` (0x0070C0B0): the cursor's object (explore+0xCC,
-/// the hover `UpdateCursor` 0x0070F270 keeps) is selected as a click selects it ([`select`], `CALL 0x00639E50`), the
-/// message's byte (+4, Shift's binding) as `add`. The message is handled whatever the select answers (`MOV AL,0x1` at
-/// 0x0070C0D2).
+/// `GameModeExplore::HandleMessage_SelectPartyMemberUnderCursorMessage` (0x0070C0B0): the cursor's object
+/// (explore+0xCC, the hover `UpdateCursor` 0x0070F270 keeps) is selected as a click selects it ([`select`], `CALL
+/// 0x00639E50`), the message's byte (+4, Shift's binding) as `add`. The message is handled whatever the select answers
+/// (`MOV AL,0x1` at 0x0070C0D2).
 pub fn handle_message_select_party_member_under_cursor_message(game: &mut Game<'_>, object: u32, add: bool) -> bool {
     select(game, object, add);
     true
@@ -333,8 +338,8 @@ pub fn handle_message_select_party_member_under_cursor_message(game: &mut Game<'
 
 /// F1 to F4 (`CCParty::HandleMessage_SelectPartyMemberIndexMessage` 0x00639FB0): the message's slot (its word at +4,
 /// 0x00639FBA) names the party bar's member there (+0xC8, [`party_bar`]: a summoned creature or a missing one takes no
-/// slot), which is selected as a click selects it ([`select`], `CALL 0x00639E50` at 0x0063A00C), the message's byte at +6
-/// (Shift's "Inclusive" bindings) adding it. A slot past the bar's members selects no one (`JNC` at 0x00639FE3). The
+/// slot), which is selected as a click selects it ([`select`], `CALL 0x00639E50` at 0x0063A00C), the message's byte at
+/// +6 (Shift's "Inclusive" bindings) adding it. A slot past the bar's members selects no one (`JNC` at 0x00639FE3). The
 /// message is always taken (`MOV AL, 0x1` at 0x0063A014).
 pub fn handle_message_select_party_member_index_message(game: &mut Game<'_>, index: u16, add: bool) -> bool {
     if let Some(&member) = party_bar(&*game.world).members.get(usize::from(index)) {
@@ -346,15 +351,16 @@ pub fn handle_message_select_party_member_index_message(game: &mut Game<'_>, ind
 /// The step `SelectNextCharacterMessage`'s handler hands `CCParty::CycleSelection` (`MOV dword ptr [ESP + 0x4], 0x1` at
 /// 0x00636E20).
 pub const CYCLE_NEXT: i32 = 1;
-/// The step `SelectPreviousCharacterMessage`'s handler hands it (`MOV dword ptr [ESP + 0x4], 0xffffffff` at 0x00636E30).
+/// The step `SelectPreviousCharacterMessage`'s handler hands it (`MOV dword ptr [ESP + 0x4], 0xffffffff` at
+/// 0x00636E30).
 pub const CYCLE_PREVIOUS: i32 = -1;
 
 /// The next (`step` 1) or previous (-1) character made the selection (`CCParty::CycleSelection` 0x00636CD0): from the
 /// controlled creature's slot on the party bar (+0xC8: the first four active members that are not summoned creatures,
-/// [`party_bar`]), by the step, wrapping, past the uncontrollable and the dead (+0x7F9, slot +0x1D0), and made the selection
-/// with the Click (`SetSelection(that, 1, 1)` 0x00636DFB). Nothing where the controlled creature is not on the bar
-/// (0x00636D35). Wrapping round to the controlled creature itself takes it whatever it is (0x00636D98): it stays
-/// selected, a corpse if it is one.
+/// [`party_bar`]), by the step, wrapping, past the uncontrollable and the dead (+0x7F9, slot +0x1D0), and made the
+/// selection with the Click (`SetSelection(that, 1, 1)` 0x00636DFB). Nothing where the controlled creature is not on
+/// the bar (0x00636D35). Wrapping round to the controlled creature itself takes it whatever it is (0x00636D98): it
+/// stays selected, a corpse if it is one.
 pub fn select_next(world: &mut World, step: i32) {
     let bar = party_bar(world).members;
     let me = controlled(world.party_state());
@@ -371,9 +377,9 @@ pub fn select_next(world: &mut World, step: i32) {
 }
 
 /// `CCParty::Deselect` (0x00639DB0): nothing for a creature not selected (0x00639DC5); with more than one selected
-/// (0x00639DF5) it is taken out (0x00639E13, 0x00639E2C) and the observer runs, so where it was the first control passes
-/// to the next first; else the selection cycles to the next character (`CycleSelection(1)`, 0x00639DFE), and with nobody
-/// to take it the creature stays selected.
+/// (0x00639DF5) it is taken out (0x00639E13, 0x00639E2C) and the observer runs, so where it was the first control
+/// passes to the next first; else the selection cycles to the next character (`CycleSelection(1)`, 0x00639DFE), and
+/// with nobody to take it the creature stays selected.
 pub fn deselect(world: &mut World, o: u32) {
     let s = selection(world);
     if !s.contains(&o) {
@@ -398,11 +404,11 @@ pub fn on_death(world: &mut World, o: u32) {
 }
 
 /// `CCCreature::ForScript_SetControllable` (0x006A5F40), which the script command (0x00660FF0) and a save's load of a
-/// creature (`CCCreature::LoadFromStruct` 0x006BE980, the call at 0x006BEEA1) both call: the creature's controllable byte
-/// (+0x7F9), and, where there is a party, for one made uncontrollable the party's Deselect of it (0x006A5F65), then, where
-/// nobody has ever been controlled (`GetControlledCreatureId` -1, 0x006A5F79), the first living controllable member of the
-/// active party selected (`SelectFirstControllable` 0x00636C00, `SetSelection(id, 1, 1)`); with none found its loop ends
-/// (0x00636C2B) and nothing is selected or cleared.
+/// creature (`CCCreature::LoadFromStruct` 0x006BE980, the call at 0x006BEEA1) both call: the creature's controllable
+/// byte (+0x7F9), and, where there is a party, for one made uncontrollable the party's Deselect of it (0x006A5F65),
+/// then, where nobody has ever been controlled (`GetControlledCreatureId` -1, 0x006A5F79), the first living
+/// controllable member of the active party selected (`SelectFirstControllable` 0x00636C00, `SetSelection(id, 1, 1)`);
+/// with none found its loop ends (0x00636C2B) and nothing is selected or cleared.
 pub fn for_script_set_controllable(world: &mut World, o: u32, controllable: bool) {
     let Some(c) = world.creature_mut(o) else { return };
     c.control.controllable = controllable;
@@ -417,8 +423,9 @@ pub fn for_script_set_controllable(world: &mut World, o: u32, controllable: bool
     }
 }
 
-/// The selected creatures whose effect flags do not meet `mask` (`CCParty::GetSelectionFiltered` 0x006360C0 over +0x194;
-/// `EffectsHolder::GetEffectsFlags` 0x00A64740): the movers of a group order (mask 0x81) and the primary click's (0x80).
+/// The selected creatures whose effect flags do not meet `mask` (`CCParty::GetSelectionFiltered` 0x006360C0 over
+/// +0x194; `EffectsHolder::GetEffectsFlags` 0x00A64740): the movers of a group order (mask 0x81) and the primary
+/// click's (0x80).
 pub fn selection_filtered(world: &World, tables: &dyn Data, mask: i32) -> Vec<u32> {
     selection(world)
         .into_iter()
@@ -427,8 +434,8 @@ pub fn selection_filtered(world: &World, tables: &dyn Data, mask: i32) -> Vec<u3
 }
 
 /// The rooms the active members stand in, each once and none of -1 (`CCParty::GatherMemberRooms` 0x00635FD0; with its
-/// flag the exe first refreshes each member's room, the host's to do before asking). The room of an object is the host's
-/// ([`Data::object_rooms`]); the member's own is the first it answers.
+/// flag the exe first refreshes each member's room, the host's to do before asking). The room of an object is the
+/// host's ([`Data::object_rooms`]); the member's own is the first it answers.
 fn member_rooms(world: &World, data: &dyn Data) -> Vec<i32> {
     crate::world::rooms::gather_member_rooms(&members(world), |o| {
         data.object_rooms(world, o).first().copied().filter(|&r| r != -1)
@@ -436,16 +443,18 @@ fn member_rooms(world: &World, data: &dyn Data) -> Vec<i32> {
 }
 
 /// Whether an object is in a room an active member stands in (`CCParty::IsObjectInMemberRoom` 0x00637460): its own room
-/// (+0x150) is one of theirs, or, for a placeable (the only class whose slot 0x24 `AsPlaceable` answers itself), either of
-/// its two rooms (+0x6A8, +0x6AC). [`Data::object_rooms`] answers the object's own room first and those two after it.
+/// (+0x150) is one of theirs, or, for a placeable (the only class whose slot 0x24 `AsPlaceable` answers itself), either
+/// of its two rooms (+0x6A8, +0x6AC). [`Data::object_rooms`] answers the object's own room first and those two after
+/// it.
 pub fn is_object_in_member_room(world: &World, data: &dyn Data, o: u32) -> bool {
     let rooms = member_rooms(world, data);
     data.object_rooms(world, o).iter().any(|r| rooms.contains(r))
 }
 
-/// `CCModule::CurrentArea` (0x005FE470): the module's shared character stage while it is switched to ([`crate::world::area_list::ModuleLists::stage_area`]:
-/// +0x388 set and its byte +0x45C nonzero, 0x005FE481), else the area of the player's controlled creature (0x005FE49A
-/// through slot 0xA0), and none with no player or no controlled creature (0x005FE4A7).
+/// `CCModule::CurrentArea` (0x005FE470): the module's shared character stage while it is switched to
+/// ([`crate::world::area_list::ModuleLists::stage_area`]: +0x388 set and its byte +0x45C nonzero, 0x005FE481), else the
+/// area of the player's controlled creature (0x005FE49A through slot 0xA0), and none with no player or no controlled
+/// creature (0x005FE4A7).
 pub fn current_area(world: &World) -> Option<u32> {
     world
         .module_lists()
@@ -453,9 +462,9 @@ pub fn current_area(world: &World) -> Option<u32> {
         .or_else(|| world.place(controlled(world.party_state())).map(|c| c.area))
 }
 
-/// `CClientExoApp::GetControlledCreatureArea` (0x005D6B30): the controlled creature (`GetControlledCreature` 0x005D5CC0, a
-/// creature alone), its area id (+0x254, `GetControlledCreatureAreaId` 0x005D5CD0) and that id as an area (`GetAreaById`
-/// 0x005D5960: an object of the area type, else null). None where any of them is missing.
+/// `CClientExoApp::GetControlledCreatureArea` (0x005D6B30): the controlled creature (`GetControlledCreature`
+/// 0x005D5CC0, a creature alone), its area id (+0x254, `GetControlledCreatureAreaId` 0x005D5CD0) and that id as an area
+/// (`GetAreaById` 0x005D5960: an object of the area type, else null). None where any of them is missing.
 pub fn get_controlled_creature_area(world: &World) -> Option<u32> {
     world
         .get(controlled(world.party_state()))
@@ -465,10 +474,10 @@ pub fn get_controlled_creature_area(world: &World) -> Option<u32> {
         .filter(|&a| world.get(a).is_some_and(|o| o.kind == ObjectType::Area))
 }
 
-/// `ScriptBackend::GetControlledArea` (0x0062FD10): the controlled creature's area, none with an empty active party (the
-/// `JZ`s at 0x0062FD19 and 0x0062FD26), no such creature (`GetCreatureById` 0x005D58C0, a creature alone: `JZ` at
-/// 0x0062FD4A) or a creature in no area (`CCObject::Area` 0x00695180, the tail jump at 0x0062FD51: [`World::area`]). The
-/// exe answers 0 for each, and the script commands then do nothing.
+/// `ScriptBackend::GetControlledArea` (0x0062FD10): the controlled creature's area, none with an empty active party
+/// (the `JZ`s at 0x0062FD19 and 0x0062FD26), no such creature (`GetCreatureById` 0x005D58C0, a creature alone: `JZ` at
+/// 0x0062FD4A) or a creature in no area (`CCObject::Area` 0x00695180, the tail jump at 0x0062FD51: [`World::area`]).
+/// The exe answers 0 for each, and the script commands then do nothing.
 pub fn get_controlled_area(world: &World) -> Option<u32> {
     if world.party_state().membership.active().is_empty() {
         return None;

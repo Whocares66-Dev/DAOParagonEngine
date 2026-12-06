@@ -1,8 +1,9 @@
 //! The party's requirements: its inventory. What the party does when an item arrives in or leaves its inventory (the
-//! controlled creature told, the alert, the newly-acquired mark, the pack found full, the pool's item abilities: `CCParty`'s
-//! `OnItemAdded` 0x006313A0 and `OnItemRemoved` 0x00631470), what a creature's pack and purse become when it joins or
-//! leaves the pool (`CCCreature::ChangePartyMembership` 0x006A8C10, 0x006A29A0), and a follower's stored equipment put back
-//! (`RestoreFollowerInventory` 0x00639290). The set-up is the items' bench ([`Bench`]), whose world holds the party.
+//! controlled creature told, the alert, the newly-acquired mark, the pack found full, the pool's item abilities:
+//! `CCParty`'s `OnItemAdded` 0x006313A0 and `OnItemRemoved` 0x00631470), what a creature's pack and purse become when
+//! it joins or leaves the pool (`CCCreature::ChangePartyMembership` 0x006A8C10, 0x006A29A0), and a follower's stored
+//! equipment put back (`RestoreFollowerInventory` 0x00639290). The set-up is the items' bench ([`Bench`]), whose world
+//! holds the party.
 
 use crate::game::items::can_use::NO_ITEM_ABILITY;
 use crate::game::items::contract_tests::equip::ACTIVE;
@@ -120,8 +121,8 @@ fn has_ability_ops() -> Vec<Op> {
     ]
 }
 
-/// When an item arrives in or leaves the party's inventory, the party shall tell INVENTORY_ADDED or INVENTORY_REMOVED to
-/// the controlled creature alone, the party being no object a script runs on. [`CCParty::OnItemAdded` 0x006313A0 at
+/// When an item arrives in or leaves the party's inventory, the party shall tell INVENTORY_ADDED or INVENTORY_REMOVED
+/// to the controlled creature alone, the party being no object a script runs on. [`CCParty::OnItemAdded` 0x006313A0 at
 /// 0x00631415, `OnItemRemoved` 0x00631470 at 0x006314A2, the lookup failing at 0x00763145]
 #[test]
 fn the_partys_inventory_events_go_to_the_controlled_creature() {
@@ -235,8 +236,8 @@ fn an_item_arriving_in_the_party_gives_the_pool_its_ability() {
     assert!(g.w.abilities(hero).unwrap().holds(ABILITY));
 }
 
-/// When an item with an ability leaves the party's inventory, the party shall take that ability from its pool's members;
-/// an item with none takes nothing. [`CCParty::OnItemRemoved` 0x00631470 at 0x006314C4, 0x006314BE]
+/// When an item with an ability leaves the party's inventory, the party shall take that ability from its pool's
+/// members; an item with none takes nothing. [`CCParty::OnItemRemoved` 0x00631470 at 0x006314C4, 0x006314BE]
 #[test]
 fn an_item_leaving_the_party_takes_its_ability_from_the_pool() {
     let mut g = Bench::new();
@@ -337,8 +338,8 @@ fn an_item_merged_in_the_party_is_told_as_the_stack_it_went_onto() {
     assert!(g.data(stack).newly_acquired);
 }
 
-/// When CreateItemOnObject is run on a party member, the party shall immediately raise the "Items received" alert unless
-/// the notification is suppressed or the game is loading. [`CCParty::OnItemAdded` 0x006313A0, 0x00629620;
+/// When CreateItemOnObject is run on a party member, the party shall immediately raise the "Items received" alert
+/// unless the notification is suppressed or the game is loading. [`CCParty::OnItemAdded` 0x006313A0, 0x00629620;
 /// `CREATEITEMONOBJECT` 0x00673630]
 #[test]
 fn items_made_for_the_party_raise_the_alert_unless_suppressed_or_loading() {
@@ -424,9 +425,9 @@ fn a_pool_join_merges_stacks_keeps_the_limit_and_raises_no_event() {
     assert_eq!((queued(&g, ADDED).len(), queued(&g, REMOVED).len()), events);
 }
 
-/// When a script restores a follower's inventory, the creature shall immediately hold each item it wore in its slot again.
-/// [`RestoreFollowerInventory` 0x00639290, `StoreFollowerInventory` 0x00638EB0, `ForgetStoredItem` 0x00636250] The party
-/// then forgets the stored item.
+/// When a script restores a follower's inventory, the creature shall immediately hold each item it wore in its slot
+/// again. [`RestoreFollowerInventory` 0x00639290, `StoreFollowerInventory` 0x00638EB0, `ForgetStoredItem` 0x00636250]
+/// The party then forgets the stored item.
 #[test]
 fn a_followers_stored_equipment_goes_back_to_its_slot_and_is_then_forgotten() {
     let mut b = Bench::new();

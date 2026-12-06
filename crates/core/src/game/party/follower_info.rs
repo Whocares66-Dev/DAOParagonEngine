@@ -10,10 +10,10 @@
 
 use crate::world::World;
 
-/// A pool member's follower state, script.ldf's `FOLLOWER_STATE_*`: ACTIVE and LOCKEDACTIVE put the creature in the active
-/// party; AVAILABLE, UNAVAILABLE and SUSPENDED keep it in the pool only. A record never holds INVALID (0): leaving the pool
-/// erases the record (`RemoveFromPartyPool` 0x0063B8B0), and `GetFollowerState` answers 0 for a creature without one
-/// (0x00632810). Scripts and saves see the numbers [`FollowerState::script`] gives.
+/// A pool member's follower state, script.ldf's `FOLLOWER_STATE_*`: ACTIVE and LOCKEDACTIVE put the creature in the
+/// active party; AVAILABLE, UNAVAILABLE and SUSPENDED keep it in the pool only. A record never holds INVALID (0):
+/// leaving the pool erases the record (`RemoveFromPartyPool` 0x0063B8B0), and `GetFollowerState` answers 0 for a
+/// creature without one (0x00632810). Scripts and saves see the numbers [`FollowerState::script`] gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FollowerState {
     /// 1: in the active party.
@@ -47,8 +47,8 @@ impl FollowerState {
 }
 
 /// What `SetFollowerState` (0x0063B9A0) does with the number it is given, its switch: 0 takes the creature out of the
-/// active party and then the pool; 1 and 7 put it in the pool and the active party; 2, 3 and 5 take it out of the active
-/// party and keep it in the pool. Any other number (4, LOADING 6, above 7) is none of these and changes nothing.
+/// active party and then the pool; 1 and 7 put it in the pool and the active party; 2, 3 and 5 take it out of the
+/// active party and keep it in the pool. Any other number (4, LOADING 6, above 7) is none of these and changes nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FollowerChange {
     Leave,
@@ -103,8 +103,8 @@ pub fn record(world: &World, o: u32) -> Option<&FollowerInfo> {
 
 /// `ScriptBackend::ForScript_SetFollowerSubState` (0x00632880): the record's sub-state made the value given, any int
 /// (0x006328D5); with no record nothing is written and none is made (0x006328C3). Called by the script command
-/// (0x0065EAB5) and by a creature's load (`CCCreature::LoadFromStruct` 0x006BE980, 0x006BEC1B, after its follower state is
-/// restored, so a creature the save left outside the pool keeps none).
+/// (0x0065EAB5) and by a creature's load (`CCCreature::LoadFromStruct` 0x006BE980, 0x006BEC1B, after its follower state
+/// is restored, so a creature the save left outside the pool keeps none).
 pub fn for_script_set_follower_sub_state(world: &mut World, o: u32, sub_state: i32) {
     if let Some(r) = world.party_state_mut().membership.record_mut(o) {
         r.sub_state = sub_state;
@@ -116,9 +116,9 @@ pub fn for_script_get_follower_sub_state(world: &World, o: u32) -> i32 {
     record(world, o).map_or(0, |r| r.sub_state)
 }
 
-/// `ScriptBackend::ForScript_SetFollowerLocked` (0x00632950): the record's locked byte made the flag given (0x006329A5);
-/// with no record nothing is written and none is made (0x00632993). The script command passes its int's `SETNZ`
-/// (0x0065EBA4), a creature's load its saved byte's (`CCCreature::LoadFromStruct` 0x006BE980, 0x006BEC47).
+/// `ScriptBackend::ForScript_SetFollowerLocked` (0x00632950): the record's locked byte made the flag given
+/// (0x006329A5); with no record nothing is written and none is made (0x00632993). The script command passes its int's
+/// `SETNZ` (0x0065EBA4), a creature's load its saved byte's (`CCCreature::LoadFromStruct` 0x006BE980, 0x006BEC47).
 pub fn for_script_set_follower_locked(world: &mut World, o: u32, locked: bool) {
     if let Some(r) = world.party_state_mut().membership.record_mut(o) {
         r.locked = locked;
@@ -130,17 +130,17 @@ pub fn for_script_is_follower_locked(world: &World, o: u32) -> bool {
     record(world, o).is_some_and(|r| r.locked)
 }
 
-/// `ScriptBackend::ForScript_SetFollowPartyLeader` (0x00632A20): the record's follow-the-leader byte made the flag given
-/// (0x00632A75); with no record nothing is written and none is made (0x00632A63). The script command passes its int's
-/// non-zero, a creature's load its saved byte's (`SETNZ` at 0x006BEC7B).
+/// `ScriptBackend::ForScript_SetFollowPartyLeader` (0x00632A20): the record's follow-the-leader byte made the flag
+/// given (0x00632A75); with no record nothing is written and none is made (0x00632A63). The script command passes its
+/// int's non-zero, a creature's load its saved byte's (`SETNZ` at 0x006BEC7B).
 pub fn for_script_set_follow_party_leader(world: &mut World, o: u32, follow: bool) {
     if let Some(r) = world.party_state_mut().membership.record_mut(o) {
         r.follows_leader = follow;
     }
 }
 
-/// `ScriptBackend::ForScript_GetFollowPartyLeader` (0x00632A80): the record's follow-the-leader byte (0x00632AD4); with no
-/// record, true (`MOV BL,1` at 0x00632A92). Read by the script command (0x0065EBC0) and by the follow's update
+/// `ScriptBackend::ForScript_GetFollowPartyLeader` (0x00632A80): the record's follow-the-leader byte (0x00632AD4); with
+/// no record, true (`MOV BL,1` at 0x00632A92). Read by the script command (0x0065EBC0) and by the follow's update
 /// (`PartyFollow::Update` 0x00760DC0).
 pub fn for_script_get_follow_party_leader(world: &World, o: u32) -> bool {
     record(world, o).is_none_or(|r| r.follows_leader)

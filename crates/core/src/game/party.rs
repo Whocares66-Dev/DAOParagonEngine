@@ -1,11 +1,13 @@
 //! The party: which creatures are the player's, and which of them the player controls right now (`CCParty`, with the
 //! controlled id `CCPlayer` keeps). Its mechanisms, a file each:
-//! - membership.rs: the pool, the active party, the follower records, the non-party followers, the leader, the save's list;
+//! - membership.rs: the pool, the active party, the follower records, the non-party followers, the leader, the save's
+//!   list;
 //! - follower_info.rs: a pool member's record and the script accessors of its fields;
 //! - selection.rs: the selection and the controlled creature derived from it, the cycling, the click's select;
 //! - party_bar.rs: the bar's four slots the interface reads;
 //! - approval.rs: the approval records;
-//! - follow.rs: the followers planned behind the controlled creature every half second, hold-positions, the click's move;
+//! - follow.rs: the followers planned behind the controlled creature every half second, hold-positions, the click's
+//!   move;
 //! - item_abilities.rs, names.rs, options.rs, stored_items.rs, member_gui_stats.rs: what the party holds for the pool;
 //! - player.rs: `CCPlayer`'s making of the party and the hero;
 //! - picker_entry.rs, picker_stage.rs: the picker's rows and stage (the party's other half, its screens).
@@ -49,17 +51,19 @@ pub struct PartyData {
     /// The party's leader (+0x1E8): the first member to join the empty active party, or whom `SetPartyLeader` named;
     /// apart from control (a switch of control leaves it). OBJECT_INVALID in a new party.
     pub leader: u32,
-    /// The gender the talk tables were last ordered by `SetPartyLeader` (`CTlkTable::SetGender`, 0x006361D5): whether the new
-    /// leader is female. None until it is called: the tables follow the hero's gender, as the campaign's load set them.
+    /// The gender the talk tables were last ordered by `SetPartyLeader` (`CTlkTable::SetGender`, 0x006361D5): whether
+    /// the new leader is female. None until it is called: the tables follow the hero's gender, as the campaign's load
+    /// set them.
     pub talk_female: Option<bool>,
-    /// Each pool member's item abilities (the `CreatureAbilities` instance list, +0x168 of its stats; `item_abilities.rs`).
+    /// Each pool member's item abilities (the `CreatureAbilities` instance list, +0x168 of its stats;
+    /// `item_abilities.rs`).
     pub item_abilities: BTreeMap<u32, Vec<item_abilities::ItemInstance>>,
     /// #34: the party's HoldPositions (+0xA4, ToggleHoldPartyMessage 0x0062F1F0): the follow and
     /// its jumps stop while it is set, and the conversation's end places no one.
     pub hold: bool,
-    /// The pack was found full at an add (+0x4A9): `CCParty`'s OnItemAdded sets it where the backpack's entries have reached
-    /// its limit (0x006313DA), and the party's update takes it at its next half-second step, raising INVENTORY_FULL
-    /// ([`follow::party_follow`]). Cleared by the party's construction (0x0063A8AD).
+    /// The pack was found full at an add (+0x4A9): `CCParty`'s OnItemAdded sets it where the backpack's entries have
+    /// reached its limit (0x006313DA), and the party's update takes it at its next half-second step, raising
+    /// INVENTORY_FULL ([`follow::party_follow`]). Cleared by the party's construction (0x0063A8AD).
     pub inventory_full: bool,
     /// #34: the party's run/walk toggle (+0x4A8, ToggleRunWalk 0x0062EC60): whether the player's
     /// move orders run. A new party runs: the CCParty constructor (0x0063A3C0) writes 1 at 0x0063A8A6. A save
@@ -71,33 +75,36 @@ pub struct PartyData {
     pub follow: follow::FollowState,
     /// #34: how the creatures walking a path move, the host's to give each frame (follow.rs).
     pub motion: HashMap<u32, follow::Motion>,
-    /// The follow's catch-up (creature +0xB0C, the movement controller's speed offset +0xDC): the metres a second a follower
-    /// runs faster than its run speed, set when the follow gives it a move (`PartyFollow::SetCatchUp` 0x00760460) and cleared
-    /// at the start of the next plan (`ResetCatchUp` 0x00760C60); the host adds it to the run speed (`GetSpeed` 0x00A63120).
+    /// The follow's catch-up (creature +0xB0C, the movement controller's speed offset +0xDC): the metres a second a
+    /// follower runs faster than its run speed, set when the follow gives it a move (`PartyFollow::SetCatchUp`
+    /// 0x00760460) and cleared at the start of the next plan (`ResetCatchUp` 0x00760C60); the host adds it to the run
+    /// speed (`GetSpeed` 0x00A63120).
     pub catch_up: HashMap<u32, f32>,
     /// The creatures drawn in the camera's view (`IsObjectOnScreen` 0x007C4D20), the host's to give each frame.
     pub on_screen: HashSet<u32>,
     /// The hero's names and the dog's (names.rs).
     pub names: names::PartyNames,
     /// The purses written since `CCParty::UpdateMemberGuiStats` (0x0062FD60) last looked, by the purse's owner
-    /// ([`World::pack_of`](crate::world::World::pack_of)): each is the change byte (+0x5C) of an Inventory's Money attribute, which a write sets and the
-    /// pass clears (0x0062FEB2).
+    /// ([`World::pack_of`](crate::world::World::pack_of)): each is the change byte (+0x5C) of an Inventory's Money
+    /// attribute, which a write sets and the pass clears (0x0062FEB2).
     pub money_changed: BTreeSet<u32>,
-    /// Items taken out of a member and kept to be put back (the map at +0x434, `PartyStoredItem`; saved as 16288), by item id.
+    /// Items taken out of a member and kept to be put back (the map at +0x434, `PartyStoredItem`; saved as 16288), by
+    /// item id.
     pub stored_items: BTreeMap<u32, stored_items::StoredItem>,
-    /// The party's auto-level-up default (`AutoLevelDefault`, the bool at +0x84, saved as 16291; the engine reads 1 as true):
-    /// what `GetAutoLevelFollowers` answers and a creature joining the pool again takes (0x0063A0C1). False in a new party
-    /// (the constructor 0x0063A3C0).
+    /// The party's auto-level-up default (`AutoLevelDefault`, the bool at +0x84, saved as 16291; the engine reads 1 as
+    /// true): what `GetAutoLevelFollowers` answers and a creature joining the pool again takes (0x0063A0C1). False in a
+    /// new party (the constructor 0x0063A3C0).
     pub auto_level_default: bool,
-    /// The quick bar's lock (`Party.QuickbarLocked`, a bool attribute of the party, saved as 16292), the quickbar movie's
-    /// own setting (Quickbar.as writes and observes it); false in a new party (0x0063A3C0).
+    /// The quick bar's lock (`Party.QuickbarLocked`, a bool attribute of the party, saved as 16292), the quickbar
+    /// movie's own setting (Quickbar.as writes and observes it); false in a new party (0x0063A3C0).
     pub quickbar_locked: bool,
-    /// The quick bar's expansion (`Party.QuickbarExpandValue`, a float attribute, saved as 16310): the pixels the movie's
-    /// handle is dragged past the 14 slots, which the movie writes back after every drag; 0.0 in a new party (0x0063A3C0).
+    /// The quick bar's expansion (`Party.QuickbarExpandValue`, a float attribute, saved as 16310): the pixels the
+    /// movie's handle is dragged past the 14 slots, which the movie writes back after every drag; 0.0 in a new party
+    /// (0x0063A3C0).
     pub quickbar_expand: f32,
-    /// The backpack's sort (`Party.BackpackSort`, the backpack location's +0x38, saved as 16299: 0 by type, 1 by name, 2
-    /// newest first), which `SetBackpackSortMessage` sets through `CCParty::SetBackpackSort` (0x00630380); 0 in a new party
-    /// (the location's constructor 0x007CAAE0).
+    /// The backpack's sort (`Party.BackpackSort`, the backpack location's +0x38, saved as 16299: 0 by type, 1 by name,
+    /// 2 newest first), which `SetBackpackSortMessage` sets through `CCParty::SetBackpackSort` (0x00630380); 0 in a new
+    /// party (the location's constructor 0x007CAAE0).
     pub backpack_sort: i32,
 }
 

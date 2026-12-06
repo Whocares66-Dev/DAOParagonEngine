@@ -1,15 +1,16 @@
 //! Who is in the party: the pool of creatures the player has, the active party drawn from it, each pool member's
 //! follower record, the creatures that follow without joining, and the leader.
 //!
-//! `CCParty` holds membership as two ordered lists and a map ([`Membership`]): the pool (+0x244) in the order its members
-//! joined, the active party (+0x234) in its own order, which the bar, the follow and a save walk, and the follower records
-//! (+0x2A8) by id. The lists are the truth of membership; the record's state is a word beside them, and the two can
-//! disagree (the hero told to leave keeps its record; a non-party follower told to join is in the pool alone).
+//! `CCParty` holds membership as two ordered lists and a map ([`Membership`]): the pool (+0x244) in the order its
+//! members joined, the active party (+0x234) in its own order, which the bar, the follow and a save walk, and the
+//! follower records (+0x2A8) by id. The lists are the truth of membership; the record's state is a word beside them,
+//! and the two can disagree (the hero told to leave keeps its record; a non-party follower told to join is in the pool
+//! alone).
 //!
 //! Every change of membership comes through one entry, `SetFollowerState` (0x0063B9A0), whatever asks for it: a script,
 //! a creature's load, the hero's making, the party picker. It is made of four steps, each here as the exe has it:
-//! - joining the pool (`AddToPool` 0x0063A020): the record made, the party's inventory shared, the tactics and party data
-//!   made, the hero named;
+//! - joining the pool (`AddToPool` 0x0063A020): the record made, the party's inventory shared, the tactics and party
+//!   data made, the hero named;
 //! - joining the active party (`Add` 0x00637560): the party's group, a place in the list by rank, the first member the
 //!   leader and the selection, the creature made active and its AI level given again;
 //! - leaving the active party (`Remove` 0x006377E0): control passed to the first member left where it held it, the
@@ -54,8 +55,9 @@ pub const LOCKED_ACTIVE: i32 = 7;
 /// constructor (0x0063A3C0), never changed.
 pub const PARTY_GROUP: i32 = 0;
 
-/// The party's membership as `CCParty` holds it: the active party (+0x234) and the pool (+0x244), each an ordered list of
-/// ids, the follower records by id (+0x2A8), and the non-party followers (+0x260). Only this file's steps write them.
+/// The party's membership as `CCParty` holds it: the active party (+0x234) and the pool (+0x244), each an ordered list
+/// of ids, the follower records by id (+0x2A8), and the non-party followers (+0x260). Only this file's steps write
+/// them.
 #[derive(Clone, Debug, Default)]
 pub struct Membership {
     active: Vec<u32>,
@@ -117,8 +119,9 @@ pub fn in_pool(world: &World, o: u32) -> bool {
     world.party_state().membership.pool.contains(&o)
 }
 
-/// Whether a creature is in the active party (`CCParty::IsInParty` 0x00631830: the list +0x234 holds the id). A non-party
-/// follower given ACTIVE is in the pool only, its record's state ACTIVE: `Add` refuses it the list (0x006375AB).
+/// Whether a creature is in the active party (`CCParty::IsInParty` 0x00631830: the list +0x234 holds the id). A
+/// non-party follower given ACTIVE is in the pool only, its record's state ACTIVE: `Add` refuses it the list
+/// (0x006375AB).
 pub(crate) fn in_party(world: &World, o: u32) -> bool {
     world.party_state().membership.active.contains(&o)
 }
@@ -161,9 +164,9 @@ pub fn is_non_party_follower(world: &World, o: u32) -> bool {
 
 /// The objects that go with the party from area to area: the pool (party+0x244), which is what
 /// `GameModeLoading::RemovePartyFromArea` 0x006C8720 takes out of the old area and `PlaceParty` 0x006C73C0 places. A
-/// non-party follower (party+0x260) is never in the pool (`AddNonPartyFollower` 0x006342E0 refuses a pool member), so it
-/// stays in its area and is saved with that area's creatures (`CCCreature::SaveToStruct` 0x006B2470 writes its non-party
-/// byte 0x3F97, `IsNonPartyFollower` 0x00631870).
+/// non-party follower (party+0x260) is never in the pool (`AddNonPartyFollower` 0x006342E0 refuses a pool member), so
+/// it stays in its area and is saved with that area's creatures (`CCCreature::SaveToStruct` 0x006B2470 writes its
+/// non-party byte 0x3F97, `IsNonPartyFollower` 0x00631870).
 pub fn travelling(world: &World) -> Vec<u32> {
     pool(world)
 }
@@ -195,10 +198,10 @@ pub fn collect_active_party_members(world: &World) -> Vec<(u32, bool)> {
         .collect()
 }
 
-/// Whether the party is in camp (`CCParty::IsInCamp` 0x0062F250, the attribute `InCamp` at +0x2E0): `UpdatePortraitsForArea`
-/// (0x00631EB0) sets it to the controlled area's local int `AREA_PARTY_CAMP` being non-zero (the well-known variable id 5,
-/// 0x004E8654 → "AREA_PARTY_CAMP"; read through 0x00702E90), and clears it where there is no area. It is set when the portraits
-/// are updated for an area; here it follows the controlled creature's area.
+/// Whether the party is in camp (`CCParty::IsInCamp` 0x0062F250, the attribute `InCamp` at +0x2E0):
+/// `UpdatePortraitsForArea` (0x00631EB0) sets it to the controlled area's local int `AREA_PARTY_CAMP` being non-zero
+/// (the well-known variable id 5, 0x004E8654 → "AREA_PARTY_CAMP"; read through 0x00702E90), and clears it where there
+/// is no area. It is set when the portraits are updated for an area; here it follows the controlled creature's area.
 pub fn in_camp(world: &World) -> bool {
     world
         .place(controlled(world.party_state()))
@@ -210,17 +213,17 @@ pub fn in_camp(world: &World) -> bool {
 // The leader.
 
 /// The party's leader (`GetPartyLeader`, the attribute +0x1E8 as it stands, 0x0066AC20): the first member to join the
-/// empty active party (0x006376A3), or whom `SetPartyLeader` named since. A switch of control leaves it (0x006368F0 only
-/// compares it).
+/// empty active party (0x006376A3), or whom `SetPartyLeader` named since. A switch of control leaves it (0x006368F0
+/// only compares it).
 pub fn leader(party: &crate::game::party::PartyData) -> u32 {
     party.leader
 }
 
-/// The leader's part of `ForScript_SetPartyLeader` (0x00636180) for a creature found: it is the leader (0x006361AF), and
-/// where it is in the active party and not first, it is taken out of the list and put at its head, once
-/// (`VectorContains`, then `VectorRemoveValue` and `InsertAt(0)` at 0x00636214-0x00636216): the creature it displaced keeps
-/// the place after it, and later joins and leaves act on that list. `RebuildSelectedCreatures` and `RebuildBar` after it
-/// refill views Paragon reads from the selection and the list as it asks.
+/// The leader's part of `ForScript_SetPartyLeader` (0x00636180) for a creature found: it is the leader (0x006361AF),
+/// and where it is in the active party and not first, it is taken out of the list and put at its head, once
+/// (`VectorContains`, then `VectorRemoveValue` and `InsertAt(0)` at 0x00636214-0x00636216): the creature it displaced
+/// keeps the place after it, and later joins and leaves act on that list. `RebuildSelectedCreatures` and `RebuildBar`
+/// after it refill views Paragon reads from the selection and the list as it asks.
 pub fn set_leader(world: &mut World, o: u32) {
     world.party_state_mut().leader = o;
     let active = &mut world.party_state_mut().membership.active;
@@ -230,10 +233,11 @@ pub fn set_leader(world: &mut World, o: u32) {
     }
 }
 
-/// `ScriptBackend::ForScript_SetPartyLeader` (0x00636180), the script command's (0x0066135A) and a load's (`CCParty::Load`,
-/// 0x00637EDD): only an id naming a creature does anything (`GetCreatureById`, `JZ` at 0x00636199), in the active party or
-/// not. It is made the leader and moved to the head of the active list ([`set_leader`]), and the talk tables are ordered by
-/// its gender, female for 2 (`CMP [EAX + 0x50], 2` at 0x006361B7, `CTlkTable::SetGender` 0x006361D5).
+/// `ScriptBackend::ForScript_SetPartyLeader` (0x00636180), the script command's (0x0066135A) and a load's
+/// (`CCParty::Load`, 0x00637EDD): only an id naming a creature does anything (`GetCreatureById`, `JZ` at 0x00636199),
+/// in the active party or not. It is made the leader and moved to the head of the active list ([`set_leader`]), and the
+/// talk tables are ordered by its gender, female for 2 (`CMP [EAX + 0x50], 2` at 0x006361B7, `CTlkTable::SetGender`
+/// 0x006361D5).
 pub fn for_script_set_party_leader(world: &mut World, o: u32) {
     if !is_creature(world, o) {
         return; // JZ at 0x00636199
@@ -243,9 +247,9 @@ pub fn for_script_set_party_leader(world: &mut World, o: u32) {
     world.party_state_mut().talk_female = Some(female); // CALL 0x004E5CF0 at 0x006361D5
 }
 
-/// A new game's join: the hero made ACTIVE where it is outside the pool, as its making does (`RestoreState` 0x006A8AC0's
-/// `SetFollowerState(hero, 1)`, which `Add` makes the leader and the selection of the empty active party, 0x006376A3), then
-/// the hero made the leader and the selection, as chargen's end leaves them.
+/// A new game's join: the hero made ACTIVE where it is outside the pool, as its making does (`RestoreState`
+/// 0x006A8AC0's `SetFollowerState(hero, 1)`, which `Add` makes the leader and the selection of the empty active party,
+/// 0x006376A3), then the hero made the leader and the selection, as chargen's end leaves them.
 pub fn join_new_game(world: &mut World) {
     let hero = world.hero();
     if !in_pool(world, hero) {
@@ -257,11 +261,11 @@ pub fn join_new_game(world: &mut World) {
 
 // The non-party followers.
 
-/// `ScriptBackend::ForScript_AddNonPartyFollower` 0x006342E0, which the script command and the creature load both call: a
-/// creature in neither the list nor the pool joins the list, UpdateAILevel is run on it (0x00634347), its LOD class made
-/// the party's (0x00634352) and it is made active if IsActive says it is not (0x0063436E: its `SetActive`, its effects
-/// resumed and its snap made inside the call with the game's tables); the band pass is asked at once (0x00634378); true.
-/// Else false.
+/// `ScriptBackend::ForScript_AddNonPartyFollower` 0x006342E0, which the script command and the creature load both call:
+/// a creature in neither the list nor the pool joins the list, UpdateAILevel is run on it (0x00634347), its LOD class
+/// made the party's (0x00634352) and it is made active if IsActive says it is not (0x0063436E: its `SetActive`, its
+/// effects resumed and its snap made inside the call with the game's tables); the band pass is asked at once
+/// (0x00634378); true. Else false.
 pub fn add_non_party_follower(game: &mut Game<'_>, o: u32) -> bool {
     let world = &mut *game.world;
     let added = is_creature(world, o) && !in_pool(world, o) && !is_non_party_follower(world, o);
@@ -281,11 +285,11 @@ pub fn add_non_party_follower(game: &mut Game<'_>, o: u32) -> bool {
     true
 }
 
-/// `ScriptBackend::ForScript_RemoveNonPartyFollower` (0x00631E00): only an id in the list does anything (0x00631E19): it
-/// leaves the list, and the creature, where there is one, has its LOD class made 1 again (0x00631E80), its model no
-/// unavailable levels (`SetUnavailableLevels(0)`, 0x00631E79) and UpdateAILevel run (slot 0x154, 0x00631E60), so its level
-/// is chosen without the list's membership. It is not made inactive. The user-selected bool (+0xB70) it clears and the
-/// party area slot it releases are the move marker's per-update pass's.
+/// `ScriptBackend::ForScript_RemoveNonPartyFollower` (0x00631E00): only an id in the list does anything (0x00631E19):
+/// it leaves the list, and the creature, where there is one, has its LOD class made 1 again (0x00631E80), its model no
+/// unavailable levels (`SetUnavailableLevels(0)`, 0x00631E79) and UpdateAILevel run (slot 0x154, 0x00631E60), so its
+/// level is chosen without the list's membership. It is not made inactive. The user-selected bool (+0xB70) it clears
+/// and the party area slot it releases are the move marker's per-update pass's.
 pub fn for_script_remove_non_party_follower(world: &mut World, o: u32) {
     let list = &mut world.party_state_mut().membership.non_party;
     let Some(at) = list.iter().position(|&f| f == o) else {
@@ -301,22 +305,23 @@ pub fn for_script_remove_non_party_follower(world: &mut World, o: u32) {
 
 // The save.
 
-/// What `CCParty::WriteToSave` (0x006343A0) writes of the party itself into the save's party struct. The inventory's part
-/// (the call through slot 0x68 of +0x20C at 0x006346A6) and the plot manager's (`PlotManager::WriteToSave` 0x0075CE00 at
-/// 0x00634688) are their own functions'.
+/// What `CCParty::WriteToSave` (0x006343A0) writes of the party itself into the save's party struct. The inventory's
+/// part (the call through slot 0x68 of +0x20C at 0x006346A6) and the plot manager's (`PlotManager::WriteToSave`
+/// 0x0075CE00 at 0x00634688) are their own functions'.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartyWritten {
     /// The pool list (0x3F4C), the creatures to write in its order: the active party (+0x234) as it stands, then the
-    /// pool's (+0x244) that are not in the active party (`Core::VectorContains` at 0x0063457D); the hero in neither pass
-    /// (0x006344A0, 0x00634553). The exe also passes over an id that names no object (0x006344D5, 0x006345B7), which the
-    /// lists never hold here: a creature destroyed leaves them ([`remove_destroyed`]).
+    /// pool's (+0x244) that are not in the active party (`Core::VectorContains` at 0x0063457D); the hero in neither
+    /// pass (0x006344A0, 0x00634553). The exe also passes over an id that names no object (0x006344D5, 0x006345B7),
+    /// which the lists never hold here: a creature destroyed leaves them ([`remove_destroyed`]).
     pub pool: Vec<u32>,
     /// The leader (0x3F96, +0x1E8).
     pub leader: u32,
     /// The controlled creature (0x3F8E, `GetControlledCreatureId` 0x005D5CA0 at 0x0063463A): OBJECT_INVALID where none
     /// is, never the hero in its place.
     pub selected: u32,
-    /// The lines seen in the game (0x4077, the vector at +0x2F4), in the order they were spoken (the loop at 0x00634700).
+    /// The lines seen in the game (0x4077, the vector at +0x2F4), in the order they were spoken (the loop at
+    /// 0x00634700).
     pub seen_lines: Vec<u32>,
     /// AutoLevelDefault (0x3FA3, +0x84).
     pub auto_level_default: bool,
@@ -338,15 +343,15 @@ pub struct PartyWritten {
     /// The stored items (0x3FA0, the map at +0x434) in the map's key order: the item (0x3F9C) and its owner, slot and
     /// weapon set (0x3F9D to 0x3F9F).
     pub stored_items: Vec<(u32, crate::game::party::stored_items::StoredItem)>,
-    /// The new-item list (0x3FA2, each id 0x3FA1): the backpack location's items (inventory +8) whose newly-acquired byte
-    /// (+0x620) is set, in the location's order (0x00634BAE), then the second location's (+0x18, the plot items) the same
-    /// way (0x00634C70).
+    /// The new-item list (0x3FA2, each id 0x3FA1): the backpack location's items (inventory +8) whose newly-acquired
+    /// byte (+0x620) is set, in the location's order (0x00634BAE), then the second location's (+0x18, the plot items)
+    /// the same way (0x00634C70).
     pub new_items: Vec<u32>,
 }
 
-/// `CCParty::WriteToSave` (0x006343A0): the party as the save's party struct takes it ([`PartyWritten`]). The selection,
-/// the lists as lists, the records (each creature's own save carries its record), the timers and the formation's side are
-/// not written.
+/// `CCParty::WriteToSave` (0x006343A0): the party as the save's party struct takes it ([`PartyWritten`]). The
+/// selection, the lists as lists, the records (each creature's own save carries its record), the timers and the
+/// formation's side are not written.
 pub fn write_to_save(world: &World) -> PartyWritten {
     let hero = world.hero();
     let m = &world.party_state().membership;
@@ -382,17 +387,18 @@ pub fn write_to_save(world: &World) -> PartyWritten {
     }
 }
 
-/// `CCCreature::LoadFromStruct` (0x006BE980): whether a creature a save's load restores is active. The common read gives it
-/// its saved SavegameObjectActive first (`CCObject::LoadFromStruct` 0x00698ED0, the byte +0x2C5 at 0x006990B9), then the
-/// creature's read of SavegamePartyMembers (0x3F4B) writes that byte 1 for a follower saved ACTIVE or LOCKED_ACTIVE
-/// (0x006BEA63 `CMP BL,0x1`, 0x006BEA68 `CMP BL,0x7`, the store at 0x006BEA6D), whatever Active it was saved with: a
-/// member of the active party always comes back in play. Any other state, or none (0), leaves the saved flag.
+/// `CCCreature::LoadFromStruct` (0x006BE980): whether a creature a save's load restores is active. The common read
+/// gives it its saved SavegameObjectActive first (`CCObject::LoadFromStruct` 0x00698ED0, the byte +0x2C5 at
+/// 0x006990B9), then the creature's read of SavegamePartyMembers (0x3F4B) writes that byte 1 for a follower saved
+/// ACTIVE or LOCKED_ACTIVE (0x006BEA63 `CMP BL,0x1`, 0x006BEA68 `CMP BL,0x7`, the store at 0x006BEA6D), whatever Active
+/// it was saved with: a member of the active party always comes back in play. Any other state, or none (0), leaves the
+/// saved flag.
 pub fn load_from_struct_active(saved_active: bool, follower_state: i32) -> bool {
     saved_active || matches!(follower_state, ACTIVE | LOCKED_ACTIVE)
 }
 
-/// The party a load starts from (`CreateParty` at the load's step 10, before the hero's load at step 11): nobody in it, no
-/// leader, nothing selected, so each creature the load reads joins by its saved state in the file's order, the hero
+/// The party a load starts from (`CreateParty` at the load's step 10, before the hero's load at step 11): nobody in it,
+/// no leader, nothing selected, so each creature the load reads joins by its saved state in the file's order, the hero
 /// first.
 pub fn empty_for_load(world: &mut World) {
     world.party_state_mut().membership = Membership::default();
@@ -448,7 +454,8 @@ pub(crate) fn script_backend_set_follower_state(game: &mut Game<'_>, o: u32, sta
 }
 
 /// The tag `CCParty::AddToPool` tests for the dog (the wide string at 0x00B05EF8, pushed at 0x0063A160), compared by
-/// `ECString::operator==(const wchar_t *)` (0x004C0E10), which is `wstring::compare` over both lengths: exact, case and all.
+/// `ECString::operator==(const wchar_t *)` (0x004C0E10), which is `wstring::compare` over both lengths: exact, case and
+/// all.
 const DOG_TAG: &str = "gen00fl_dog";
 
 /// `CCParty::AddToPool` (0x0063A020). A pool member only has its record's state rewritten. A newcomer (a creature) is
@@ -539,11 +546,11 @@ pub(crate) fn join_party_group(world: &mut World, o: u32) {
     perception::group_changed(world, o, old);
 }
 
-/// A creature's own backpack and money into the party's, as the pool's join moves them (`CCCreature::JoinPartyInventory`
-/// 0x006A8C10): each item merged onto a stack of the party's where one takes it, else added while the backpack has room
-/// (only the global flag 2 is set, so no INVENTORY events and no CanAdd bypass). The old Inventory is then deleted with
-/// its list (slot 0 with 1, CALL at 0x006A8CCF): an item that fit nowhere is dropped from every list, the creature's own
-/// included, and its object is left as it was.
+/// A creature's own backpack and money into the party's, as the pool's join moves them
+/// (`CCCreature::JoinPartyInventory` 0x006A8C10): each item merged onto a stack of the party's where one takes it, else
+/// added while the backpack has room (only the global flag 2 is set, so no INVENTORY events and no CanAdd bypass). The
+/// old Inventory is then deleted with its list (slot 0 with 1, CALL at 0x006A8CCF): an item that fit nowhere is dropped
+/// from every list, the creature's own included, and its object is left as it was.
 fn join_inventory(game: &mut Game<'_>, o: u32) {
     let party = game.world.party();
     let (items, money) = match game.world.holdings_mut(o) {
@@ -567,10 +574,10 @@ fn join_inventory(game: &mut Game<'_>, o: u32) {
     game.world.purse_add(party, money);
 }
 
-/// Where `CCParty::Add` (0x006375E9) puts a creature in the active list: at the head for a creature whose CharType (+0x7D4,
-/// [`crate::world::creature::char_type::NO_CHAR_TYPE`] where none is set) is 1 or that is the leader, at the end for
-/// CharType 0, else before the first member whose CharType is higher, at the end where none is. A listed id with no
-/// creature behind it is passed over, never the one to go before (`00637643 TEST EAX,EAX / JZ 0x00637653`).
+/// Where `CCParty::Add` (0x006375E9) puts a creature in the active list: at the head for a creature whose CharType
+/// (+0x7D4, [`crate::world::creature::char_type::NO_CHAR_TYPE`] where none is set) is 1 or that is the leader, at the
+/// end for CharType 0, else before the first member whose CharType is higher, at the end where none is. A listed id
+/// with no creature behind it is passed over, never the one to go before (`00637643 TEST EAX,EAX / JZ 0x00637653`).
 fn join_at(world: &World, o: u32) -> usize {
     let rank = |id: u32| world.creature(id).map(|c| c.profile.char_type & 0xFF);
     let active = &world.party_state().membership.active;
@@ -585,17 +592,18 @@ fn join_at(world: &World, o: u32) -> usize {
     }
 }
 
-/// `CCParty::Remove` (0x006377E0): true at once for a creature not in the active party; false, nothing done, for the sole
-/// member unless the creature is destroyed. Else, in the exe's order:
+/// `CCParty::Remove` (0x006377E0): true at once for a creature not in the active party; false, nothing done, for the
+/// sole member unless the creature is destroyed. Else, in the exe's order:
 /// - it leaves the list, its level-up mark with it (`Notifications::SetLevelUp(id, 0)` 0x0063783A);
 /// - where it was the controlled creature, the first member left is made the selection, or none with the list empty
 ///   (`SetSelection(first, 0, 1)` 0x00637882);
-/// - its AI level is given again (slot 0x154, 0x006378F8), its model given no unavailable levels (0x00637913) and its LOD
-///   class made 1 (0x0063791A);
+/// - its AI level is given again (slot 0x154, 0x006378F8), its model given no unavailable levels (0x00637913) and its
+///   LOD class made 1 (0x0063791A);
 /// - it is taken out of the selection (0x00637980), which runs the selection's observer;
 /// - the party's survival tracking is worked out again without it (0x00637990).
 ///
-/// Its group is left as it is. The portrait, floaty and plot marker it releases are views the host derives from the list.
+/// Its group is left as it is. The portrait, floaty and plot marker it releases are views the host derives from the
+/// list.
 fn remove(world: &mut World, tables: &dyn Data, o: u32, why: Leaving) -> bool {
     let active = &mut world.party_state_mut().membership.active;
     if !active.contains(&o) {
@@ -631,11 +639,11 @@ fn remove(world: &mut World, tables: &dyn Data, o: u32, why: Leaving) -> bool {
     true
 }
 
-/// `CCParty::RemoveFromPartyPool` (0x0063B8B0): nothing for a creature not in the pool; unless the creature is destroyed,
-/// refused for the pool's last member (0x0063B905) and for a creature of rank 1, the hero (0x0063B90E). Else it leaves the
-/// pool, its record erased (0x0063B93E); its tactics go (`DestroyTactics` 0x006A3710), it has its own backpack again
-/// (`CreateBackpack` 0x006A29A0: the party's is no longer its), and its party data is dropped (`UnregisterAttributes`
-/// 0x00719B70, [`item_abilities::on_leave_pool`]).
+/// `CCParty::RemoveFromPartyPool` (0x0063B8B0): nothing for a creature not in the pool; unless the creature is
+/// destroyed, refused for the pool's last member (0x0063B905) and for a creature of rank 1, the hero (0x0063B90E). Else
+/// it leaves the pool, its record erased (0x0063B93E); its tactics go (`DestroyTactics` 0x006A3710), it has its own
+/// backpack again (`CreateBackpack` 0x006A29A0: the party's is no longer its), and its party data is dropped
+/// (`UnregisterAttributes` 0x00719B70, [`item_abilities::on_leave_pool`]).
 ///
 /// Not kept: the party's hero attribute (+0x1F8) set to -1 where the hero goes (0x0063B983): Paragon's hero is the
 /// world's, fixed at its making.

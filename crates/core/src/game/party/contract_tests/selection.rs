@@ -217,7 +217,8 @@ fn a_new_party_controls_no_one() {
 }
 
 /// When a creature leaves an area, the area shall immediately queue EXIT for it only if it is the controlled creature
-/// and its object is still there. [CCArea::RemoveObject 0x0068B050, 0x0068B0FE, 0x0068B115, CCPlayer::GetControlledCreature 0x0069D2E0]
+/// and its object is still there. [CCArea::RemoveObject 0x0068B050, 0x0068B0FE, 0x0068B115,
+/// CCPlayer::GetControlledCreature 0x0069D2E0]
 #[test]
 fn an_area_hears_the_controlled_creature_leave() {
     let (mut w, hero, a, _) = three();

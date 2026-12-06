@@ -18,8 +18,8 @@ fn tags(t: &[&str]) -> Vec<String> {
 }
 
 /// When the picker's list is built, the party shall immediately list the hero first, locked, then for each tag of the
-/// module's table the pool members of that tag, or an empty seat; only creatures count. [BuildPartyPickerList 0x00638580: 0x006385B8,
-/// 0x0063863F, 0x006387DF, 0x00638790, 0x00638869, 0x006388C9, 0x006388ED]
+/// module's table the pool members of that tag, or an empty seat; only creatures count. [BuildPartyPickerList
+/// 0x00638580: 0x006385B8, 0x0063863F, 0x006387DF, 0x00638790, 0x00638869, 0x006388C9, 0x006388ED]
 #[test]
 fn the_picker_lists_the_hero_then_a_seat_a_tag() {
     let (mut w, hero, a, b) = party_of_three();

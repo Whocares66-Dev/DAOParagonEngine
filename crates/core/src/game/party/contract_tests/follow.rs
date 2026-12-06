@@ -2761,7 +2761,8 @@ fn a_click_repeated_within_a_second_orders_nothing() {
 
 /// When the player clicks a point for a creature newly controlled, the steering shall order the move though another
 /// creature was sent to that point within the second: each creature's steering keeps its own last order.
-/// [PlayerSteering::MoveToPoint 0x00764020: lastMoveTick and lastMovePoint are the steering's own, made 0 at 0x00763650]
+/// [PlayerSteering::MoveToPoint 0x00764020: lastMoveTick and lastMovePoint are the steering's own, made 0 at
+/// 0x00763650]
 #[test]
 fn a_click_repeats_only_the_same_creatures_last_order() {
     let p = Vec3::new(0.0, 10.0, 0.0);

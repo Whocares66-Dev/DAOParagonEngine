@@ -13,12 +13,12 @@ pub fn take_money_changed(world: &mut World, member: u32) -> bool {
     world.party_state_mut().money_changed.remove(&purse)
 }
 
-/// The money event of `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FEEC onward): `EVENT_TYPE_PARTY_MONEY_CHANGED` (99)
-/// queued to the module, created by it (0x0062FF2D) with no target field, with the member's purse as its integer 0 (the
-/// Money record's +0x90), as `AddEventDeltaTime(0, 0, module, module, 10, event)` (the call at 0x0062FF57), the module
-/// the entry's caller and its addressee: a queued event, which waits for `AIMaster::Update` (0x0064AF00), so money changed
-/// in a screen that pauses the game is told to the module's script once the game runs again. The pass makes it once
-/// however many members have a change byte set (the once flag at 0x0062FEBB); the caller keeps that flag.
+/// The money event of `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FEEC onward): `EVENT_TYPE_PARTY_MONEY_CHANGED`
+/// (99) queued to the module, created by it (0x0062FF2D) with no target field, with the member's purse as its integer 0
+/// (the Money record's +0x90), as `AddEventDeltaTime(0, 0, module, module, 10, event)` (the call at 0x0062FF57), the
+/// module the entry's caller and its addressee: a queued event, which waits for `AIMaster::Update` (0x0064AF00), so
+/// money changed in a screen that pauses the game is told to the module's script once the game runs again. The pass
+/// makes it once however many members have a change byte set (the once flag at 0x0062FEBB); the caller keeps that flag.
 pub fn announce_money(world: &mut World, member: u32) {
     let module = world.module();
     let event = party_money_changed::update_member_gui_stats(module, world.money(member));
