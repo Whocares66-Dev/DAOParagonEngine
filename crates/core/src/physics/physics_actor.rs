@@ -191,9 +191,43 @@ pub fn loose_name_match(wanted: &str, actor: &str) -> bool {
     })
 }
 
+/// `Physics::PhysicsActor::SetGroupsMask` (0x0081E5F0) as a shape holds it after: one groups mask, `{mask, 0, 0, 0}`,
+/// written over every shape of each of the actor's NxActors (`getNbShapes` and `getShapes`, then `setGroupsMask` on each).
+/// That takes in the trigger twins, which `PhysicsActor::CreateTriggerShapes` (0x00820120) makes on their box's own
+/// NxActor (`getActor().createShape`), each with a copy of its box's mask (`desc->groupsMask = getGroupsMask()`). A shape
+/// over which nothing has been written keeps its own: its `.phy`'s bits0, or for a twin the copy of its box's.
+pub fn shape_groups_mask(own: u32, written: Option<u32>) -> u32 {
+    written.unwrap_or(own)
+}
+
+/// `Physics::MakeTriggerBoxShapeDesc` (0x0081C9B0, 0x0081CAE8-0x0081CB07): a box's trigger twin is the box at the box's
+/// own local pose with each of its three half extents grown by `margin`, and no more.
+pub fn trigger_twin_half_extents(half: Vec3, margin: f32) -> Vec3 {
+    Vec3::new(half.x + margin, half.y + margin, half.z + margin)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `PhysicsActor::SetGroupsMask` 0x0081E5F0: the mask written stands for every shape's own, whatever that was; with
+    /// none written each shape keeps its own.
+    #[test]
+    fn set_groups_mask_0x0081e5f0_writes_over_every_shapes_own() {
+        assert_eq!(shape_groups_mask(0x8100_0004, Some(0x1)), 0x1);
+        assert_eq!(shape_groups_mask(0x1, Some(0x8100_0004)), 0x8100_0004);
+        assert_eq!(shape_groups_mask(0x8100_0004, Some(0)), 0);
+        assert_eq!(shape_groups_mask(0x8100_0004, None), 0x8100_0004);
+    }
+
+    /// `MakeTriggerBoxShapeDesc` 0x0081C9B0: each half extent grows by the margin passed, the 0.2 of `AddToScene` or any
+    /// other.
+    #[test]
+    fn make_trigger_box_shape_desc_0x0081c9b0_grows_each_half_extent_by_the_margin() {
+        let half = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(trigger_twin_half_extents(half, 0.5), Vec3::new(1.5, 2.5, 3.5));
+        assert_eq!(trigger_twin_half_extents(half, 0.0), half);
+    }
 
     /// PhysicsObject::FindActorByLooseName 0x008398F0: the names are compared as the characters they are (0x008399B1, 0x008399B4:
     /// the raw 16-bit characters), so a node and an actor that differ in letter case are not bound.

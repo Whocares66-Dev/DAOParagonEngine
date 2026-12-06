@@ -723,6 +723,25 @@ pub enum Shapes {
     Dead,
 }
 
+impl Shapes {
+    /// Whether the placeable's shapes are in the scene: all but an inactive placeable's.
+    pub fn in_scene(self) -> bool {
+        self != Shapes::Off
+    }
+
+    /// The groups mask written over every shape of the placeable, its trigger twins included
+    /// ([`crate::physics::physics_actor::shape_groups_mask`]): a door's by [`set_collision_blocking`], `object_mask` (its
+    /// physics object's groups mask as made, asked of a blocking door alone) or [`DOOR_OPEN_MASK`]; a dead one's
+    /// [`DOOR_OPEN_MASK`]; none where nothing was written and each shape keeps its own.
+    pub fn written_mask(self, object_mask: impl FnOnce() -> u32) -> Option<u32> {
+        match self {
+            Shapes::Door { blocks } => Some(set_collision_blocking(blocks, if blocks { object_mask() } else { 0 })),
+            Shapes::Dead => Some(set_collision_blocking(false, 0)),
+            Shapes::Off | Shapes::Own => None,
+        }
+    }
+}
+
 /// The groups mask `CCPlaceable::SetCollisionBlocking` (0x0074D350, `MOV ECX, 0x1` at 0x0074D39A) writes over a door's
 /// shapes while its state does not block: Items alone.
 pub const DOOR_OPEN_MASK: u32 = 0x1;

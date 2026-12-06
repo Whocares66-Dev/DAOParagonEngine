@@ -83,7 +83,12 @@ fn placeable_collisions(world: &mut World, mut state: Local<CollisionState>) {
                     .is_some_and(|n| n != 0.0)
             })
         };
-        overlapping = ground.trigger_overlaps(capsule, feet.to_array(), &wanted);
+        overlapping = ground.box_overlaps(
+            capsule,
+            feet.to_array(),
+            paragon_core::game::traps::TRIGGER_MARGIN,
+            &wanted,
+        );
     }
     for placeable in state.tracker.step(paused, who, moving, &overlapping) {
         paragon_core::game::traps::raise_placeable_collision_event(rules::rules_mut(world), placeable, who);
@@ -146,7 +151,7 @@ fn controller_triggers(world: &mut World, mut tracker: Local<paragon_core::game:
                 height: whole.height * traps::REPORT_CAPSULE_SCALE,
                 above: whole.above,
             };
-            for (placeable, shape) in ground.solid_box_overlaps(report, feet, &wanted) {
+            for (placeable, shape) in ground.box_overlaps(report, feet, 0.0, &wanted) {
                 overlapping.insert((creature, placeable, shape));
             }
         }

@@ -50,6 +50,7 @@ use paragon_core::ai::pathfinding::placement::walk_segment;
 use paragon_core::physics::physics_scene::raycast_all_segment_casts;
 use paragon_data::tables::Tables;
 
+use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Collision, Index};
@@ -136,9 +137,40 @@ pub struct GroundScene {
     rooms: Mutex<HashMap<u32, (paragon_core::math::Vec3, Option<i32>)>>,
     /// The install, for the tables an object's `GetHeight` reads (its room's ray, [`Ground::room_of`]); none in a test.
     install: Option<Arc<Index>>,
-    /// Each placeable shape's prop, with the script object it belongs to and whether it blocks sight
-    /// (`CCPlaceable::BlocksSight`: placeable base type 1 or 8).
-    owners: Mutex<HashMap<u32, (u32, bool)>>,
+    /// Each placeable in the scene by its prop: its owner, and what its actors hold for the trigger report ([`Prop`]).
+    props: Mutex<HashMap<u32, Prop>>,
+}
+
+/// A placeable in the scene: the script object it belongs to, whether it blocks sight (`CCPlaceable::BlocksSight`:
+/// placeable base type 1 or 8), and what its physics object holds that the trigger report asks ([`Ground::box_overlaps`]):
+/// its boxes, the groups mask last written over its shapes and whether its shapes are in the scene. The scene's own
+/// queries hold the same state in the collision scene, written together ([`Ground::apply_shapes`]).
+struct Prop {
+    owner: u32,
+    blocks_sight: bool,
+    /// Where it is placed: its place, turned by its facing.
+    placed: Affine3A,
+    /// Its `.phy`'s boxes, each with the trigger twin `CreateTriggerShapes` (0x00820120) would make of it.
+    boxes: Vec<PropBox>,
+    /// The mask `SetGroupsMask` (0x0081E5F0) last wrote over every shape, twins included; none while each keeps its own
+    /// ([`paragon_core::world::objects::placeables::Shapes::written_mask`]).
+    written: Option<u32>,
+    /// Whether its shapes are in the scene ([`paragon_core::world::objects::placeables::Shapes::in_scene`]).
+    on: bool,
+}
+
+/// A box of a placeable's `.phy` as its actor holds it.
+struct PropBox {
+    /// The model node it hangs under, lower case, where that node's actor is kinematic (a door's leaf) and follows it
+    /// ([`Ground::set_node_pose`]).
+    follows: Option<String>,
+    /// Its node's pose in the model: the `.mmh`'s rest pose ([`node_frame`]), or where a kinematic node now is.
+    node: Affine3A,
+    /// Its own pose under its node, the `.phy`'s.
+    local: Affine3A,
+    half_extents: Vec3,
+    /// Its own groups mask, the `.phy`'s bits0.
+    own: u32,
 }
 
 /// The level's collision scene.
@@ -304,7 +336,7 @@ impl Ground {
                 connects: sees_connects.1,
                 rooms: Mutex::default(),
                 install: Some(install.clone()),
-                owners: Mutex::default(),
+                props: Mutex::default(),
             }))
         };
         match ground {
@@ -328,7 +360,7 @@ impl Ground {
             connects: HashMap::default(),
             rooms: Mutex::default(),
             install: None,
-            owners: Mutex::default(),
+            props: Mutex::default(),
         }))
     }
 
@@ -509,65 +541,47 @@ impl Ground {
         })
     }
 
-    /// The trigger boxes of the placeables `wanted` names that a creature's controller `capsule` at `feet` overlaps, as
-    /// (script object, shape number) pairs: the engine's trigger twins of a placeable's `.phy` boxes with the box's own
-    /// groups mask having `PLACEABLE_MASK`, grown by `TRIGGER_MARGIN` (`CCPlaceable::AddToScene` 0x0074F7A0; paragon_core's
-    /// `PlaceableCollisions`). INFERRED: the controller is the vertical capsule `overlaps_capsule` takes, not PhysX's own
-    /// character controller shape.
-    pub fn trigger_overlaps(
+    /// The boxes of the placeables `wanted` names that a creature's capsule at `feet` overlaps, each grown by `margin` on
+    /// every half extent, as (script object, box number) pairs: the two shapes the trigger report pairs with a controller
+    /// (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0, paragon_core's `traps`), a placeable's own boxes with no margin and
+    /// their trigger twins with `TRIGGER_MARGIN` (`PhysicsActor::CreateTriggerShapes` 0x00820120,
+    /// `MakeTriggerBoxShapeDesc` 0x0081C9B0: the box at its pose, its half extents grown). A box counts where the mask
+    /// its shapes hold now has `PLACEABLE_MASK`: the one `SetCollisionBlocking` (0x0074D350) last wrote over every shape of
+    /// the placeable, twins included, else the box's own (`PhysicsActor::SetGroupsMask` 0x0081E5F0), so an open door or a
+    /// removed dead placeable (Items alone) is met by no report; and only while the placeable's shapes are in the scene.
+    /// The capsule is the creature's vertical one about its controller's centre. Boxes only: a placeable's spheres,
+    /// capsules and meshes, which the report's first half also meets, are not asked (the twins are boxes alone).
+    pub fn box_overlaps(
         &self,
         capsule: paragon_core::world::placement::Controller,
         feet: [f32; 3],
-        wanted: &dyn Fn(u32) -> bool,
-    ) -> std::collections::HashSet<(u32, u32)> {
-        use paragon_core::game::traps::{PLACEABLE_MASK, TRIGGER_MARGIN};
-        let mut found = std::collections::HashSet::new();
-        let (Ok(c), Ok(owners)) = (self.0.collision.read(), self.0.owners.lock()) else {
-            return found;
-        };
-        for (&prop, &(owner, _)) in owners.iter().filter(|(_, (owner, _))| wanted(*owner)) {
-            for shape in c.prop_trigger_overlaps(
-                prop,
-                feet,
-                capsule.radius,
-                capsule.height,
-                capsule.above,
-                TRIGGER_MARGIN,
-                PLACEABLE_MASK,
-            ) {
-                found.insert((owner, shape));
-            }
-        }
-        found
-    }
-
-    /// The solid boxes of the placeables `wanted` names that a creature's report capsule at `feet` overlaps, as (script
-    /// object, shape number) pairs: a `.phy` box as it is (no margin) whose own groups mask has `PLACEABLE_MASK`, the
-    /// other shape of the trigger report's controller half (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0;
-    /// paragon_core's `ControllerTriggers`). Boxes only: the per-prop query answers no sphere, capsule or mesh of a
-    /// placeable, which the engine's report also covers.
-    pub fn solid_box_overlaps(
-        &self,
-        capsule: paragon_core::world::placement::Controller,
-        feet: [f32; 3],
+        margin: f32,
         wanted: &dyn Fn(u32) -> bool,
     ) -> std::collections::HashSet<(u32, u32)> {
         use paragon_core::game::traps::PLACEABLE_MASK;
+        use paragon_core::physics::physics_actor::{shape_groups_mask, trigger_twin_half_extents};
         let mut found = std::collections::HashSet::new();
-        let (Ok(c), Ok(owners)) = (self.0.collision.read(), self.0.owners.lock()) else {
+        let Ok(props) = self.0.props.lock() else {
             return found;
         };
-        for (&prop, &(owner, _)) in owners.iter().filter(|(_, (owner, _))| wanted(*owner)) {
-            for shape in c.prop_trigger_overlaps(
-                prop,
-                feet,
-                capsule.radius,
-                capsule.height,
-                capsule.above,
-                0.0,
-                PLACEABLE_MASK,
-            ) {
-                found.insert((owner, shape));
+        let creature = controller_geometry(paragon_core::world::placement::Placed {
+            controller: capsule,
+            feet: paragon_core::math::Vec3::from_array(feet),
+        });
+        for prop in props.values().filter(|p| p.on && wanted(p.owner)) {
+            for (number, b) in (0u32..).zip(&prop.boxes) {
+                if shape_groups_mask(b.own, prop.written) & PLACEABLE_MASK == 0 {
+                    continue;
+                }
+                let (_, rotation, centre) = (prop.placed * b.node * b.local).to_scale_rotation_translation();
+                let twin = daolib_sys::Geometry::Box {
+                    centre: centre.to_array(),
+                    rotation: rotation.to_array(),
+                    half_extents: trigger_twin_half_extents(b.half_extents.core(), margin).to_array(),
+                };
+                if twin.overlaps(creature) {
+                    found.insert((prop.owner, number));
+                }
             }
         }
         found
@@ -640,7 +654,11 @@ impl Ground {
     /// is not known.
     fn owner_of(&self, hit: &daolib_sys::Hit) -> Option<(u32, bool)> {
         let prop = hit.prop?;
-        self.0.owners.lock().ok().and_then(|o| o.get(&prop).copied())
+        self.0
+            .props
+            .lock()
+            .ok()
+            .and_then(|o| o.get(&prop).map(|p| (p.owner, p.blocks_sight)))
     }
 
     /// The explore camera's sweep (0x006490B0 over SweepCapsule 0x0082F600, DAOLib dev/COLLISION.md section 6): a capsule of
@@ -713,14 +731,14 @@ impl Ground {
         // The ray's reach is unbounded: `RaycastAllRay` (0x0082E830) passes maxDist as the float at 0x00AF0D18 (0x0082E913), which
         // is FLT_MAX (bytes ff ff 7f 7f in the exe's .rdata); the segment's end is [`REACH`] out, past any level.
         let to: [f32; 3] = std::array::from_fn(|i| eye[i] + direction[i] * REACH);
-        let owners = self.0.owners.lock().ok();
+        let props = self.0.props.lock().ok();
         let met = c
             .cast_all_front(eye, to, CURSOR_MASK, CURSOR_HITS * 4)
             .into_iter()
             .map(|hit| {
                 let owner = hit
                     .prop
-                    .and_then(|p| owners.as_ref().and_then(|o| o.get(&p).map(|(owner, _)| *owner)));
+                    .and_then(|p| props.as_ref().and_then(|o| o.get(&p).map(|prop| prop.owner)));
                 (hit, owner)
             });
         // CastCursorRay passes the selection-volume flag (`PUSH 0x1` at 0x0070B662).
@@ -736,12 +754,12 @@ impl Ground {
         let Ok(c) = self.0.collision.read() else {
             return Vec::new();
         };
-        let owners = self.0.owners.lock().ok();
+        let props = self.0.props.lock().ok();
         let mut out: Vec<(f32, u32)> = Vec::new();
         for hit in raycast_all_segment(&c, from, to, mask, OBJECT_IDS_HITS) {
             let owner = hit
                 .prop
-                .and_then(|p| owners.as_ref().and_then(|o| o.get(&p).map(|(owner, _)| *owner)));
+                .and_then(|p| props.as_ref().and_then(|o| o.get(&p).map(|prop| prop.owner)));
             if let Some(owner) = owner.filter(|owner| !out.iter().any(|(_, id)| id == owner)) {
                 out.push((hit.distance, owner));
             }
@@ -765,13 +783,13 @@ impl Ground {
         if !raycast_all_segment_casts(from, to) {
             return Vec::new();
         }
-        let owners = self.0.owners.lock().ok();
+        let props = self.0.props.lock().ok();
         c.cast_all_front(from, to, 0x1024, SOUND_RAY_HITS)
             .into_iter()
             .map(|hit| {
                 let owner = hit
                     .prop
-                    .and_then(|p| owners.as_ref().and_then(|o| o.get(&p).map(|(owner, _)| *owner)));
+                    .and_then(|p| props.as_ref().and_then(|o| o.get(&p).map(|prop| prop.owner)));
                 (hit, owner)
             })
             .collect()
@@ -966,8 +984,9 @@ impl Ground {
         from == to || crate::world::rooms::room_test(&graph, blocked, from, to)
     }
 
-    /// A placeable's shape in the scene, turned `turn` about its place, on or off; its owner (the script object `owner`)
-    /// and whether it blocks sight are kept for [`Ground::placeable_clear`]. The prop's number, none for no shapes.
+    /// A placeable's shapes in the scene, turned `turn` about its place, on or off, each keeping its own mask; its owner (the
+    /// script object `owner`), whether it blocks sight and its boxes ([`prop_boxes`]) are kept for the rays' owners and the
+    /// trigger report. The prop's number, none for no shapes.
     pub fn add_placeable(
         &self,
         owner: u32,
@@ -981,10 +1000,41 @@ impl Ground {
         let mut c = self.0.collision.write().ok()?;
         let prop = c.add_prop(phy, mmh, position, turn)?;
         c.set_prop_enabled(prop, on);
-        if let Ok(mut owners) = self.0.owners.lock() {
-            owners.insert(prop, (owner, blocks_sight));
+        let boxes = prop_boxes(phy, mmh, &c.prop_nodes(prop));
+        if let Ok(mut props) = self.0.props.lock() {
+            props.insert(
+                prop,
+                Prop {
+                    owner,
+                    blocks_sight,
+                    placed: Affine3A::from_rotation_translation(Quat::from_array(turn), Vec3::from_array(position)),
+                    boxes,
+                    written: None,
+                    on,
+                },
+            );
         }
         Some(prop)
+    }
+
+    /// Puts a placeable's shapes in the scene as `shapes` says (`CCPlaceable::SetCollisionBlocking` 0x0074D350 and a
+    /// placeable's activity, [`Shapes::in_scene`] and [`Shapes::written_mask`]), in the collision scene and in what the
+    /// trigger report asks alike; `model` is its `.phy` and `.mmh`, whose physics object's groups mask a blocking door's
+    /// shapes get ([`daolib_sys::physics_object_get_groups_mask`]).
+    pub fn apply_shapes(&self, prop: u32, shapes: Shapes, model: Option<&(Vec<u8>, Vec<u8>)>) {
+        let written =
+            shapes.written_mask(|| model.map_or(0, |(phy, mmh)| daolib_sys::physics_object_get_groups_mask(phy, mmh)));
+        if let Ok(mut c) = self.0.collision.write() {
+            c.set_prop_enabled(prop, shapes.in_scene());
+            // The collision scene's 0 is "each shape its own".
+            c.set_prop_mask(prop, written.unwrap_or(0));
+        }
+        if let Ok(mut props) = self.0.props.lock()
+            && let Some(p) = props.get_mut(&prop)
+        {
+            p.on = shapes.in_scene();
+            p.written = written;
+        }
     }
 
     /// `PhysicsScene::IsStaticPhysicsLoaded` (0x0082D7E0, the scene's slot 0x94): whether the level's static physics is in
@@ -1006,10 +1056,18 @@ impl Ground {
     }
 
     /// A placeable's kinematic shapes under `node` (lower case) put where the node now is in the model
-    /// (`Collision::set_prop_node_pose`).
+    /// (`Collision::set_prop_node_pose`), its boxes' trigger twins with them: a twin is a shape of its box's actor
+    /// (`CreateTriggerShapes` 0x00820120), which `PhysicsActor::SetGlobalPose` (0x0081E860) moves whole.
     pub fn set_node_pose(&self, prop: u32, node: &str, turn: Quat, at: Vec3) {
         if let Ok(mut c) = self.0.collision.write() {
             c.set_prop_node_pose(prop, node, turn.to_array(), at.to_array());
+        }
+        if let Ok(mut props) = self.0.props.lock()
+            && let Some(p) = props.get_mut(&prop)
+        {
+            for b in p.boxes.iter_mut().filter(|b| b.follows.as_deref() == Some(node)) {
+                b.node = Affine3A::from_rotation_translation(turn, at);
+            }
         }
     }
 
@@ -1137,9 +1195,8 @@ pub(crate) fn placeable_shapes(
     for id in gone {
         if let Some((prop, ..)) = added.remove(&id)
             && prop != u32::MAX
-            && let Ok(mut c) = ground.0.collision.write()
         {
-            c.set_prop_enabled(prop, false);
+            ground.apply_shapes(prop, Shapes::Off, None);
         }
     }
     let data = crate::scripting::install_data::InstallData::new(&install.0, None);
@@ -1196,9 +1253,7 @@ pub(crate) fn placeable_shapes(
                 let model = models
                     .get(&(appearance, corpse.clone().unwrap_or_default()))
                     .and_then(|m| m.as_deref());
-                if let Ok(mut c) = ground.0.collision.write() {
-                    apply_shapes(&mut c, prop, shapes, model);
-                }
+                ground.apply_shapes(prop, shapes, model);
                 added.insert(id, (prop, shapes));
                 continue;
             }
@@ -1239,13 +1294,11 @@ pub(crate) fn placeable_shapes(
             &phy.1,
             place.position.to_array(),
             turn,
-            shapes != Shapes::Off,
+            shapes.in_scene(),
             blocks_sight,
         ) {
             Some(prop) => {
-                if let Ok(mut c) = ground.0.collision.write() {
-                    apply_shapes(&mut c, prop, shapes, Some(&phy));
-                }
+                ground.apply_shapes(prop, shapes, Some(&phy));
                 added.insert(id, (prop, shapes));
             }
             None => _ = added.insert(id, (u32::MAX, Shapes::Own)),
@@ -1281,8 +1334,8 @@ pub(crate) fn kinematic_shapes(
         props.clear();
         sent.clear();
     }
-    let owned: HashMap<u32, u32> = match ground.0.owners.lock() {
-        Ok(owners) => owners.iter().map(|(&prop, &(owner, _))| (owner, prop)).collect(),
+    let owned: HashMap<u32, u32> = match ground.0.props.lock() {
+        Ok(props) => props.iter().map(|(&prop, p)| (p.owner, prop)).collect(),
         Err(_) => return,
     };
     for (entity, object, place) in &placeables {
@@ -1330,22 +1383,52 @@ pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
     ))
 }
 
-/// Puts a placeable's shapes in the scene as `shapes` says; `model` is its `.phy` and `.mmh`, whose physics object's
-/// groups mask a blocking door's shapes get.
-fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes, model: Option<&(Vec<u8>, Vec<u8>)>) {
-    c.set_prop_enabled(prop, shapes != Shapes::Off);
-    let mask = match shapes {
-        Shapes::Door { blocks } => paragon_core::world::objects::placeables::set_collision_blocking(
-            blocks,
-            match (blocks, model) {
-                (true, Some((phy, mmh))) => daolib_sys::physics_object_get_groups_mask(phy, mmh),
-                _ => 0,
-            },
-        ),
-        Shapes::Dead => paragon_core::world::objects::placeables::set_collision_blocking(false, 0),
-        Shapes::Off | Shapes::Own => 0,
+/// A placeable's boxes as its actors hold them ([`PropBox`]): each box shape of its `.phy` (`daolib_sys::physics_shapes`), in
+/// the frame of the `.mmh` node of its name ([`node_frame`]; none without the model), following that node where its actor
+/// is kinematic (`kinematic`, the collision scene's `prop_nodes`: a cobj of `MMHNodeCollisionObjType` 1), as the collision
+/// scene's `add_prop` takes the same shapes.
+fn prop_boxes(phy: &[u8], mmh: &[u8], kinematic: &[String]) -> Vec<PropBox> {
+    let model = if mmh.is_empty() {
+        None
+    } else {
+        paragon_formats::model::read(mmh).ok()
     };
-    c.set_prop_mask(prop, mask);
+    daolib_sys::physics_shapes(phy)
+        .into_iter()
+        .filter(|s| s.kind == daolib_sys::ShapeKind::Box)
+        .map(|s| {
+            let lower = s.node.to_ascii_lowercase();
+            PropBox {
+                follows: (model.is_some() && kinematic.contains(&lower)).then_some(lower),
+                node: model.as_ref().map_or(Affine3A::IDENTITY, |m| node_frame(m, &s.node)),
+                local: Affine3A::from_rotation_translation(Quat::from_array(s.rotation), Vec3::from_array(s.position)),
+                half_extents: Vec3::from_array(s.dimensions),
+                own: s.mask,
+            }
+        })
+        .collect()
+}
+
+/// A model node's rest pose in its model: the first node of the name in the file's order, its parents' rotations and
+/// translations composed from the top down, unscaled, as the engine poses its actor (DAOLib's `ShapesOf` with the model,
+/// dev/COLLISION.md section 2); none for a name the model lacks.
+fn node_frame(model: &paragon_formats::model::Hierarchy, name: &str) -> Affine3A {
+    let Some(mut at) = model.nodes.iter().position(|n| n.name == name) else {
+        return Affine3A::IDENTITY;
+    };
+    let mut frame = Affine3A::IDENTITY;
+    // A node's parent comes before it; the count bounds a file that says otherwise.
+    for _ in 0..model.nodes.len() {
+        let node = &model.nodes[at];
+        frame =
+            Affine3A::from_rotation_translation(Quat::from_array(node.rotation), Vec3::from_array(node.translation))
+                * frame;
+        match node.parent {
+            Some(parent) if parent < model.nodes.len() => at = parent,
+            _ => break,
+        }
+    }
+    frame
 }
 
 #[cfg(test)]
@@ -1401,7 +1484,7 @@ mod tests {
             connects: HashMap::default(),
             rooms: Mutex::default(),
             install: None,
-            owners: Mutex::default(),
+            props: Mutex::default(),
         }))
     }
 
@@ -1635,10 +1718,7 @@ mod tests {
         assert_eq!(first(&g), Some((0x8100_0004, Some(7))));
         assert!(sweep().is_some(), "the closed leaf blocks PhysX sweeps");
         assert!(sdk_end() < 10.0, "closed leaf blocks the SDK controller");
-        let set = |shapes| {
-            let mut c = g.0.collision.write().unwrap();
-            apply_shapes(&mut c, prop, shapes, Some(&(phy.clone(), mmh.clone())));
-        };
+        let set = |shapes| g.apply_shapes(prop, shapes, Some(&(phy.clone(), mmh.clone())));
         set(Shapes::Door { blocks: false });
         assert!(sweep().is_none(), "the open door's mask filters PhysX candidates");
         assert!(sdk_end() > 19.9, "opening invalidates the SDK controller scene");
@@ -2711,7 +2791,8 @@ mod tests {
     const PHY_MASK_PLACEABLES: u32 = 6067;
     const PHY_TYPE_STRUCT: u32 = 6998;
     const PHY_BOX_DIM: u32 = 6071;
-    /// A `.phy` shape's type: a box (DAOLib `Kind::Box`).
+    /// A `.phy` shape's type: a sphere, a box (DAOLib `Kind::Sphere`, `Kind::Box`).
+    const PHY_SPHERE: u32 = 1;
     const PHY_BOX: u32 = 2;
     /// Fixture: each test box's half-extent.
     const HALF_EXTENT: f32 = 0.5;
@@ -2727,6 +2808,12 @@ mod tests {
     /// A `.phy` as the game lays one out: the top node's children are actors (`cobj`), each holding one box of the
     /// Placeables group at its position, half-extent `HALF_EXTENT` on every axis.
     fn phy_of_actors(boxes: &[[f32; 3]]) -> Vec<u8> {
+        phy_of_shapes(&boxes.iter().map(|&at| (PHY_BOX, at, true)).collect::<Vec<_>>())
+    }
+
+    /// [`phy_of_actors`] with each shape's type and Placeables flag (MMHShapeCollisionMaskPlaceables) given: a shape
+    /// without the flag has no mask at all, and one of another type keeps the box's struct, which it does not read.
+    fn phy_of_shapes(shapes: &[(u32, [f32; 3], bool)]) -> Vec<u8> {
         type Field = (u32, u32, u32);
         let templates: [(&[u8; 4], u32, &[Field]); 4] = [
             (b"ROOT", 4, &[(PHY_CHILDREN, 1 | ((GFF_LIST | GFF_STRUCT) << 16), 0)]),
@@ -2746,18 +2833,18 @@ mod tests {
         let mut data = Vec::new();
         let u32s = |d: &mut Vec<u8>, v: u32| d.extend_from_slice(&v.to_le_bytes());
         u32s(&mut data, 4);
-        u32s(&mut data, boxes.len() as u32);
-        let shapes_at = 8 + 4 * boxes.len();
-        for i in 0..boxes.len() {
+        u32s(&mut data, shapes.len() as u32);
+        let shapes_at = 8 + 4 * shapes.len();
+        for i in 0..shapes.len() {
             u32s(&mut data, (shapes_at + i * 36) as u32);
         }
-        for at in boxes {
+        for (kind, at, placeables) in shapes {
             u32s(&mut data, 1);
-            u32s(&mut data, PHY_BOX);
+            u32s(&mut data, *kind);
             for v in at {
                 data.extend_from_slice(&v.to_le_bytes());
             }
-            data.extend_from_slice(&[1, 0, 0, 0]);
+            data.extend_from_slice(&[u8::from(*placeables), 0, 0, 0]);
             for _ in 0..3 {
                 data.extend_from_slice(&HALF_EXTENT.to_le_bytes());
             }
@@ -2799,7 +2886,7 @@ mod tests {
             false,
         )
         .expect("a prop");
-        g.trigger_overlaps(CAPSULE, feet, &|_| true)
+        g.box_overlaps(CAPSULE, feet, paragon_core::game::traps::TRIGGER_MARGIN, &|_| true)
     }
 
     /// The group a `.phy` shape's Placeables flag puts it in: bit 2 (`shr edx, 2; test dl, 1` at 0x005D1F13).
@@ -3459,11 +3546,11 @@ mod tests {
     fn add_to_scene_0x0074f7a0_makes_trigger_twins_only_with_the_collision_event() {
         let g = boxes_at(&[(OWNER, [0.0; 3])]);
         let feet = [HALF_EXTENT + CAPSULE.radius + 0.1, 0.0, 0.0];
-        assert!(g.trigger_overlaps(CAPSULE, feet, &|_| false).is_empty());
-        assert_eq!(
-            g.trigger_overlaps(CAPSULE, feet, &|owner| owner == OWNER),
-            [(OWNER, 0)].into_iter().collect()
-        );
+        let twins = |wanted: &dyn Fn(u32) -> bool| {
+            g.box_overlaps(CAPSULE, feet, paragon_core::game::traps::TRIGGER_MARGIN, wanted)
+        };
+        assert!(twins(&|_| false).is_empty());
+        assert_eq!(twins(&|owner| owner == OWNER), [(OWNER, 0)].into_iter().collect());
     }
 
     /// 0x00839140: an object with no actor (the count 0 at 0x0083914C, or an empty array) makes no trigger: the placeable
@@ -3483,6 +3570,182 @@ mod tests {
             )
             .is_none()
         );
-        assert!(g.trigger_overlaps(CAPSULE, [0.0; 3], &|_| true).is_empty());
+        assert!(g.box_overlaps(CAPSULE, [0.0; 3], 0.0, &|_| true).is_empty());
+    }
+
+    /// `CCPlaceable::SetCollisionBlocking` (0x0074D350) -> `PhysicsObject::SetGroupsMask` (0x008398A0) ->
+    /// `PhysicsActor::SetGroupsMask` (0x0081E5F0) writes its mask over every shape of the placeable's NxActors, the 0.2 m
+    /// trigger twins of `CreateTriggerShapes` (0x00820120) among them, and the report's halves both need the Placeables
+    /// bit (0x007E96B0: `c & 4`, `flags & 4`): a door that blocks is met by its twins and its boxes, an open one (Items
+    /// alone) and a removed dead placeable by neither, a placeable out of the scene by neither, and one over which nothing
+    /// is written by each box's own mask.
+    #[test]
+    fn set_collision_blocking_0x0074d350_writes_the_twins_mask_too() {
+        use paragon_core::game::traps::TRIGGER_MARGIN;
+        let g = scene(&[]);
+        let phy = phy_of_actors(&[[0.0; 3]]);
+        let prop = g
+            .add_placeable(OWNER, &phy, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0], true, false)
+            .expect("a prop");
+        let in_twin = [HALF_EXTENT + CAPSULE.radius + 0.1, 0.0, 0.0];
+        let in_box = [HALF_EXTENT + CAPSULE.radius - 0.1, 0.0, 0.0];
+        let met = |g: &Ground| {
+            (
+                !g.box_overlaps(CAPSULE, in_twin, TRIGGER_MARGIN, &|_| true).is_empty(),
+                !g.box_overlaps(CAPSULE, in_box, 0.0, &|_| true).is_empty(),
+            )
+        };
+        assert_eq!(met(&g), (true, true), "as made, each shape its own");
+        let model = (phy.clone(), Vec::new());
+        #[rustfmt::skip]
+        let steps = [(Shapes::Door { blocks: true }, (true, true)), (Shapes::Door { blocks: false }, (false, false)), (Shapes::Door { blocks: true }, (true, true)), (Shapes::Dead, (false, false)), (Shapes::Own, (true, true)), (Shapes::Off, (false, false))];
+        for (shapes, wanted) in steps {
+            g.apply_shapes(prop, shapes, Some(&model));
+            assert_eq!(met(&g), wanted, "{shapes:?}");
+        }
+    }
+
+    /// 0x0074D350 writes a blocking door's own mask, its physics object's (+0x6D8, the OR of an actor's shapes'), over
+    /// every shape: a box of the door whose own mask lacks the Placeables bit has a twin that triggers while the door
+    /// blocks, and none while each shape keeps its own.
+    #[test]
+    fn a_blocking_doors_mask_gives_every_box_the_placeables_bit() {
+        use paragon_core::game::traps::TRIGGER_MARGIN;
+        let g = scene(&[]);
+        let phy = phy_of_shapes(&[(PHY_BOX, [0.0; 3], true), (PHY_BOX, [0.0, 5.0, 0.0], false)]);
+        let prop = g
+            .add_placeable(OWNER, &phy, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0], true, false)
+            .expect("a prop");
+        let at_second = [HALF_EXTENT + CAPSULE.radius + 0.1, 5.0, 0.0];
+        assert!(g.box_overlaps(CAPSULE, at_second, TRIGGER_MARGIN, &|_| true).is_empty());
+        g.apply_shapes(prop, Shapes::Door { blocks: true }, Some(&(phy, Vec::new())));
+        assert_eq!(
+            g.box_overlaps(CAPSULE, at_second, TRIGGER_MARGIN, &|_| true),
+            [(OWNER, 1)].into_iter().collect()
+        );
+    }
+
+    /// A box's actor is posed by its `.mmh` node's place in the model, its parents' turns and translations composed from
+    /// the top down (DAOLib's `ShapesOf` with the model): a child a metre along its parent's x, under a parent turned a
+    /// right angle about z and standing at (0, 0, 2), is at (0, 1, 2); a name the model lacks leaves the box where the
+    /// `.phy` puts it.
+    #[test]
+    fn a_boxs_node_frame_composes_its_parents_from_the_top() {
+        use paragon_formats::model::{Hierarchy, Node};
+        let model = Hierarchy {
+            nodes: vec![
+                Node {
+                    name: "Top".into(),
+                    translation: [0.0, 0.0, 2.0],
+                    rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2).to_array(),
+                    ..Node::default()
+                },
+                Node {
+                    name: "Leaf".into(),
+                    parent: Some(0),
+                    translation: [1.0, 0.0, 0.0],
+                    ..Node::default()
+                },
+            ],
+            ..Hierarchy::default()
+        };
+        let at = node_frame(&model, "Leaf").transform_point3(Vec3::ZERO);
+        assert!(at.distance(Vec3::new(0.0, 1.0, 2.0)) < 1e-5, "{at}");
+        assert_eq!(node_frame(&model, "Nowhere"), Affine3A::IDENTITY);
+    }
+
+    /// #256's exit (`plc_invisowide_01_0`, one box of 0x81000004, met level with its middle 1.7 m up at its place): a
+    /// creature standing in it is met by its trigger twin and its box while the box keeps its own mask or a blocking
+    /// door's, and by neither as an open door's (Items) or out of the scene, as `SetGroupsMask` (0x0081E5F0) leaves the
+    /// twin's mask.
+    #[test]
+    fn an_open_exits_twin_springs_nothing() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        use paragon_core::game::traps::TRIGGER_MARGIN;
+        let model = model_shapes(&install, "plc_invisowide_01_0").expect("the exit's shapes");
+        let g = scene(&[]);
+        let prop = g
+            .add_placeable(
+                7,
+                &model.0,
+                &model.1,
+                [10.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+                true,
+                true,
+            )
+            .expect("a prop");
+        let feet = [10.0, 0.0, 1.7 - CAPSULE.above];
+        let met = |g: &Ground| {
+            [TRIGGER_MARGIN, 0.0].map(|margin| g.box_overlaps(CAPSULE, feet, margin, &|_| true) == [(7, 0)].into())
+        };
+        assert_eq!(met(&g), [true; 2], "its own mask has the Placeables bit");
+        for (shapes, wanted) in [
+            (Shapes::Door { blocks: true }, true),
+            (Shapes::Door { blocks: false }, false),
+            (Shapes::Off, false),
+        ] {
+            g.apply_shapes(prop, shapes, Some(&model));
+            assert_eq!(met(&g), [wanted; 2], "{shapes:?}");
+        }
+    }
+
+    /// `MakeTriggerBoxShapeDesc` (0x0081C9B0) gives no descriptor for a shape that is not a box (0x0081C9D4), so
+    /// `CreateTriggerShapes` (0x008201F7) makes no twin of a sphere, and the box after it still gets its own, numbered
+    /// among the boxes.
+    #[test]
+    fn create_trigger_shapes_0x00820120_makes_no_twin_of_a_sphere() {
+        use paragon_core::game::traps::TRIGGER_MARGIN;
+        let g = scene(&[]);
+        let phy = phy_of_shapes(&[(PHY_SPHERE, [0.0; 3], true), (PHY_BOX, [10.0, 0.0, 0.0], true)]);
+        g.add_placeable(OWNER, &phy, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0], true, false)
+            .expect("a prop");
+        assert!(g.box_overlaps(CAPSULE, [0.0; 3], TRIGGER_MARGIN, &|_| true).is_empty());
+        assert_eq!(
+            g.box_overlaps(CAPSULE, [10.0, 0.0, 0.0], TRIGGER_MARGIN, &|_| true),
+            [(OWNER, 0)].into_iter().collect()
+        );
+    }
+
+    /// `MakeTriggerBoxShapeDesc` copies the box's local pose (0x0081CB11-0x0081CB30) and `CreateTriggerShapes` makes the
+    /// twin in the box's own actor (0x00820263-0x0082026D): the placeable's place and turn carry it, its box 5 m along
+    /// the model's x standing 5 m along y under a quarter turn about z, and nowhere the model alone would put it; a
+    /// second placeable's twin is its own (`SetShapeOwner` 0x0081C880 from the box's, 0x00820289).
+    #[test]
+    fn create_trigger_shapes_0x00820120_puts_the_twin_at_its_box_in_the_placeable() {
+        use paragon_core::game::traps::TRIGGER_MARGIN;
+        let g = scene(&[]);
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2).to_array();
+        g.add_placeable(
+            OWNER,
+            &phy_of_actors(&[[5.0, 0.0, 0.0]]),
+            &[],
+            [0.0, 0.0, 3.0],
+            quarter,
+            true,
+            false,
+        )
+        .expect("a prop");
+        g.add_placeable(
+            OWNER + 1,
+            &phy_of_actors(&[[0.0; 3]]),
+            &[],
+            [20.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+            true,
+            false,
+        )
+        .expect("a second");
+        let met = |feet: [f32; 3]| g.box_overlaps(CAPSULE, feet, TRIGGER_MARGIN, &|_| true);
+        let above = |x: f32, y: f32, z: f32| [x, y, z - CAPSULE.above];
+        assert_eq!(met(above(0.0, 5.0, 3.0)), [(OWNER, 0)].into_iter().collect());
+        assert!(
+            met(above(5.0, 0.0, 3.0)).is_empty(),
+            "not where the model alone puts it"
+        );
+        assert!(met(above(0.0, 5.0, 0.0)).is_empty(), "nor below the placeable's place");
+        assert_eq!(met(above(20.0, 0.0, 0.0)), [(OWNER + 1, 0)].into_iter().collect());
     }
 }

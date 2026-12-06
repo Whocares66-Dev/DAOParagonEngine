@@ -199,3 +199,24 @@ fn a_doors_mask_is_its_own_while_it_blocks_and_items_alone_while_open() {
     );
     assert_eq!(open & crate::game::combat::projectile::ARROW_MASK, 0);
 }
+
+/// When a door's or a dead placeable's collision is written, the placeable shall immediately hold the one mask written
+/// over every shape, its trigger twins' too, and a placeable over which nothing is written each shape's own: so an open
+/// door or a removed dead placeable has no Placeables bit (4) left for the trigger report. [SetCollisionBlocking
+/// 0x0074D350 -> PhysicsObject::SetGroupsMask 0x008398A0 -> PhysicsActor::SetGroupsMask 0x0081E5F0; SetCurrentHealth
+/// 0x0074E8E0 at 0x0074E92A; CreateTriggerShapes 0x00820120]
+#[test]
+fn a_written_mask_stands_over_every_shape_and_its_twin() {
+    use crate::physics::physics_actor::shape_groups_mask;
+    let object = || 0x8100_0004;
+    #[rustfmt::skip]
+    let cases = [(Shapes::Door { blocks: true }, Some(0x8100_0004)), (Shapes::Door { blocks: false }, Some(DOOR_OPEN_MASK)), (Shapes::Dead, Some(DOOR_OPEN_MASK)), (Shapes::Own, None), (Shapes::Off, None)];
+    for (shapes, written) in cases {
+        assert_eq!(shapes.written_mask(object), written, "{shapes:?}");
+    }
+    for shapes in [Shapes::Door { blocks: false }, Shapes::Dead] {
+        let held = shape_groups_mask(0x8100_0004, shapes.written_mask(object));
+        assert_eq!(held & crate::game::traps::PLACEABLE_MASK, 0, "{shapes:?}");
+    }
+    assert!(!Shapes::Off.in_scene() && Shapes::Own.in_scene() && Shapes::Dead.in_scene());
+}
