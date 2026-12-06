@@ -4605,13 +4605,7 @@ fn set_training_mode_0x006636f0_fails_on_a_cell_that_is_no_int() {
     let mut world = World::default();
     world.interface_mut().tutorials.show = true;
     world.enter_mode(GameMode::Explore);
-    let script = Arc::new(Script::assemble(
-        "test",
-        vec![Op::Const(Value::Float(3.0)), action(SET_TRAINING_MODE, 1), Op::Retn],
-    ));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(&mut world);
-    assert!(machine.run(&script, &mut functions).is_err());
+    assert!(call(&mut world, vec![float(3.0)], SET_TRAINING_MODE, 1).is_err());
     assert_eq!(world.interface().training_mode, 0);
     assert!(!world.paused());
 }
@@ -4758,14 +4752,7 @@ fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
         ]
     };
     for bad in [8, 20, 30, -1] {
-        let script = Arc::new(Script::assemble("test", set(bad)));
-        let mut machine = Machine::default();
-        assert!(
-            machine
-                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
-                .is_err(),
-            "parameter {bad}"
-        );
+        assert!(run_status(&mut w, set(bad)).is_err(), "parameter {bad}");
     }
     run(&mut w, set(3));
     assert_eq!(w.interface().atmosphere.len(), 1);
@@ -6638,23 +6625,16 @@ fn show_popup_over(
     cells: [Op; 5],
 ) -> Result<Vec<Value>, String> {
     let [message, kind, owner, input, default_input] = cells;
-    let script = Arc::new(Script::assemble(
-        "test",
-        vec![
-            default_input,
-            input,
-            owner,
-            kind,
-            message,
-            action(SHOW_POPUP, 5),
-            Op::Retn,
-        ],
-    ));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(world);
-    functions.game.tables = Some(tables);
-    let result = machine.run(&script, &mut functions);
-    result.map(|_| machine.stack().to_vec()).map_err(|e| e.to_string())
+    let ops = vec![
+        default_input,
+        input,
+        owner,
+        kind,
+        message,
+        action(SHOW_POPUP, 5),
+        Op::Retn,
+    ];
+    execute(world, Some(tables), ops).map(|(_, stack)| stack)
 }
 
 /// [`show_popup_over`] the tables [`popup_labels`] gives.
