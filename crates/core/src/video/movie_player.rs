@@ -205,82 +205,58 @@ mod tests {
         assert_eq!(h.next_key_frame(41), None);
     }
 
-    /// 0x0046860F..0x00468619: with the external clock 0 (`Play` clears it at 0x004693EC) no jump is made however far behind;
-    /// the same step with a clock set jumps.
+    /// `MoviePlayerInternal::Update`'s jump past a lag, a row each (the movie, the external clock, the frame due, the
+    /// frame shown; the key frame jumped to):
+    /// - 0x0046860F..0x00468619: with the external clock 0 (`Play` clears it at 0x004693EC) no jump is made however far
+    ///   behind; the same step with a clock set jumps.
+    /// - 0x0046861E: a movie with no key frame after frame 1 (+0x4C at -1) never jumps.
+    /// - 0x00468623..0x0046866D: the frame asked is `rate * clock / divider + 0.5`, truncated: 12.5 + 0.5 is 13, past the
+    ///   2 + 10 allowed; 12.4 + 0.5 truncates to 12, not past it. The divider divides (20 / 2 is 10 a second).
+    /// - `JBE` at 0x00468677: frame 12 asked, 2 due and 10 allowed, is not behind (inclusive); 13 is.
+    /// - 0x00468727..0x0046874A: the jump is past the frame shown plus how far behind the frame due was: 30 asked, 2
+    ///   due, 5 shown after skipping makes 33, so 41, not 31.
+    /// - `BinkGoto` at 0x0046874A leaves the key frame the one due (+0xC): the next step, the clock a frame on, asks for a
+    ///   frame within the interval of it and makes no second jump; with the frame due still one past the frame shown
+    ///   before, it would (31 asked, 3 due: 28 behind, past 31 + 28 = 59).
+    /// - 0x00468739 with 0x81: a target that is itself a key frame jumps to the next one (31 to 41).
+    /// - 0x0046873F `JBE` to 0x00468752: no key frame past the target, the movie goes on to its next frame.
+    /// - 0x004686FC: a step showing the last frame ends the movie and makes no jump, however far behind.
     #[test]
-    fn no_external_clock_makes_no_jump() {
+    fn update_jumps_to_the_key_frame_past_the_lag() {
+        let movie = |frames, rate, div, keys: &[u32]| BinkHeader::parse(&bik(frames, rate, div, 0, keys)).unwrap();
+        let tens = [1, 11, 21, 31, 41];
         let h = every_ten();
-        assert_eq!(update(&h, 0.0, 2, 2), None);
-        assert_eq!(update(&h, 3.0, 2, 2), Some(31));
-    }
-
-    /// 0x0046861E: a movie with no key frame after frame 1 (+0x4C at -1) never jumps.
-    #[test]
-    fn no_key_interval_makes_no_jump() {
-        let h = BinkHeader::parse(&bik(50, 10, 1, 0, &[1])).unwrap();
-        assert_eq!(update(&h, 4.0, 2, 2), None);
-    }
-
-    /// 0x00468623..0x0046866D: the frame asked is `rate * clock / divider + 0.5`, truncated: 12.5 + 0.5 is 13, past the
-    /// 2 + 10 allowed; 12.4 + 0.5 truncates to 12, not past it. The divider divides (20 / 2 is 10 a second).
-    #[test]
-    fn the_frame_asked_is_rounded_at_the_rate_over_its_divider() {
-        let h = every_ten();
-        assert_eq!(update(&h, 1.25, 2, 2), Some(21));
-        assert_eq!(update(&h, 1.24, 2, 2), None);
-        let halved = BinkHeader::parse(&bik(50, 20, 2, 0, &[1, 11, 21, 31, 41])).unwrap();
-        assert_eq!(update(&halved, 1.25, 2, 2), Some(21));
-        assert_eq!(update(&halved, 1.24, 2, 2), None);
-    }
-
-    /// `JBE` at 0x00468677: frame 12 asked, 2 due and 10 allowed, is not behind (inclusive); 13 is.
-    #[test]
-    fn behind_by_exactly_the_interval_makes_no_jump() {
-        let h = every_ten();
-        assert_eq!(update(&h, 1.2, 2, 2), None);
-        assert_eq!(update(&h, 1.3, 2, 2), Some(21));
-    }
-
-    /// 0x00468727..0x0046874A: the jump is past the frame shown plus how far behind the frame due was: 30 asked, 2 due, 5
-    /// shown after skipping makes 33, so 41, not 31.
-    #[test]
-    fn the_jump_is_past_the_shown_frame_plus_the_lag() {
-        let h = every_ten();
-        assert_eq!(update(&h, 3.0, 2, 5), Some(41));
-        assert_eq!(update(&h, 3.0, 2, 2), Some(31));
-    }
-
-    /// `BinkGoto` at 0x0046874A leaves the key frame the one due (+0xC): the next step, the clock a frame on, asks for a frame
-    /// within the interval of it and makes no second jump; with the frame due still one past the frame shown before, it would.
-    #[test]
-    fn the_step_after_a_jump_is_no_longer_behind() {
-        let h = BinkHeader::parse(&bik(100, 10, 1, 0, &[1, 11, 21, 31, 41, 51, 61, 71])).unwrap();
-        assert_eq!(update(&h, 3.0, 2, 2), Some(31));
-        assert_eq!(update(&h, 3.1, 31, 31), None);
-        // 31 asked, 3 due: 28 behind, past 31 + 28 = 59.
-        assert_eq!(update(&h, 3.1, 3, 31), Some(61));
-    }
-
-    /// 0x00468739 with 0x81: a target that is itself a key frame jumps to the next one (31 to 41).
-    #[test]
-    fn a_target_on_a_key_frame_jumps_to_the_next() {
-        let h = every_ten();
-        assert_eq!(update(&h, 3.1, 2, 2), Some(41));
-    }
-
-    /// 0x0046873F `JBE` to 0x00468752: no key frame past the target, the movie goes on to its next frame.
-    #[test]
-    fn no_key_frame_past_the_target_goes_on() {
-        let h = BinkHeader::parse(&bik(50, 10, 1, 0, &[1, 11])).unwrap();
-        assert_eq!(update(&h, 3.0, 2, 2), None);
-        assert_eq!(update(&h, 1.3, 2, 2), None);
-    }
-
-    /// 0x004686FC: a step showing the last frame ends the movie and makes no jump, however far behind.
-    #[test]
-    fn the_last_frame_ends_without_a_jump() {
-        let h = BinkHeader::parse(&bik(50, 10, 1, 0, &[1, 11, 21, 31, 41, 50])).unwrap();
-        assert_eq!(update(&h, 4.9, 30, 50), None);
-        assert_eq!(update(&h, 4.9, 30, 30), Some(50));
+        let first_only = movie(50, 10, 1, &[1]);
+        let halved = movie(50, 20, 2, &tens);
+        let long = movie(100, 10, 1, &[1, 11, 21, 31, 41, 51, 61, 71]);
+        let two_keys = movie(50, 10, 1, &[1, 11]);
+        let last_key = movie(50, 10, 1, &[1, 11, 21, 31, 41, 50]);
+        let rows = [
+            (&h, 0.0, 2, 2, None),
+            (&h, 3.0, 2, 2, Some(31)),
+            (&first_only, 4.0, 2, 2, None),
+            (&h, 1.25, 2, 2, Some(21)),
+            (&h, 1.24, 2, 2, None),
+            (&halved, 1.25, 2, 2, Some(21)),
+            (&halved, 1.24, 2, 2, None),
+            (&h, 1.2, 2, 2, None),
+            (&h, 1.3, 2, 2, Some(21)),
+            (&h, 3.0, 2, 5, Some(41)),
+            (&long, 3.0, 2, 2, Some(31)),
+            (&long, 3.1, 31, 31, None),
+            (&long, 3.1, 3, 31, Some(61)),
+            (&h, 3.1, 2, 2, Some(41)),
+            (&two_keys, 3.0, 2, 2, None),
+            (&two_keys, 1.3, 2, 2, None),
+            (&last_key, 4.9, 30, 50, None),
+            (&last_key, 4.9, 30, 30, Some(50)),
+        ];
+        for (movie, clock, due, shown, jump) in rows {
+            assert_eq!(
+                update(movie, clock, due, shown),
+                jump,
+                "{movie:?} at {clock}, {due} due, {shown} shown"
+            );
+        }
     }
 }

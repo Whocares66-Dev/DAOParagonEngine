@@ -55,44 +55,35 @@ pub fn locale_search_order(code: &str) -> Vec<&'static str> {
 mod tests {
     use super::*;
 
-    /// Language::CodeToLocaleName 0x00402390: each of the nine codes (0x00ADE208 down to 0x00ADE188) names its locale.
-    #[test]
-    fn code_to_locale_name_0x00402390_each_code_names_its_locale() {
-        assert_eq!(locale_name("en"), Some("en-us"));
-        assert_eq!(locale_name("fr"), Some("fr-fr"));
-        assert_eq!(locale_name("de"), Some("de-de"));
-        assert_eq!(locale_name("it"), Some("it-it"));
-        assert_eq!(locale_name("es"), Some("es-es"));
-        assert_eq!(locale_name("cz"), Some("cs-cz"));
-        assert_eq!(locale_name("hu"), Some("hu-hu"));
-        assert_eq!(locale_name("pl"), Some("pl-pl"));
-        assert_eq!(locale_name("ru"), Some("ru-ru"));
-    }
-
-    /// EqualsNoCase 0x004C0AA0: the code is compared with ASCII case ignored.
-    #[test]
-    fn code_to_locale_name_0x00402390_ignores_case() {
-        assert_eq!(locale_name("DE"), Some("de-de"));
-        assert_eq!(locale_name("De"), Some("de-de"));
-        assert_eq!(locale_name("CZ"), Some("cs-cz"));
-    }
-
-    /// EqualsNoCase compares lengths first (0x004C0AC6): only the whole code matches.
-    #[test]
-    fn code_to_locale_name_0x00402390_matches_only_the_whole_code() {
-        assert_eq!(locale_name("eng"), None);
-        assert_eq!(locale_name("e"), None);
-        assert_eq!(locale_name("en-us"), None);
-        // The Czech code is "cz" (0x00ADE1B8), not the locale's "cs".
-        assert_eq!(locale_name("cs"), None);
-        assert_eq!(locale_name(" en"), None);
-    }
-
+    /// `Language::CodeToLocaleName` 0x00402390, a row each (the code, its locale): each of the nine codes (0x00ADE208
+    /// down to 0x00ADE188) names its locale; `EqualsNoCase` 0x004C0AA0 compares with ASCII case ignored, and lengths
+    /// first (0x004C0AC6), so only the whole code matches (the Czech code is "cz", 0x00ADE1B8, not the locale's "cs");
     /// 0x0040255D: a code that is none of the nine, the empty one too, leaves the result empty (no locale).
     #[test]
-    fn code_to_locale_name_0x0040255d_an_unknown_code_gives_no_locale() {
-        assert_eq!(locale_name("jp"), None);
-        assert_eq!(locale_name(""), None);
+    fn code_to_locale_name_0x00402390_names_the_locale_of_a_whole_code_in_any_case() {
+        for (code, locale) in [
+            ("en", Some("en-us")),
+            ("fr", Some("fr-fr")),
+            ("de", Some("de-de")),
+            ("it", Some("it-it")),
+            ("es", Some("es-es")),
+            ("cz", Some("cs-cz")),
+            ("hu", Some("hu-hu")),
+            ("pl", Some("pl-pl")),
+            ("ru", Some("ru-ru")),
+            ("DE", Some("de-de")),
+            ("De", Some("de-de")),
+            ("CZ", Some("cs-cz")),
+            ("eng", None),
+            ("e", None),
+            ("en-us", None),
+            ("cs", None),
+            (" en", None),
+            ("jp", None),
+            ("", None),
+        ] {
+            assert_eq!(locale_name(code), locale, "{code:?}");
+        }
     }
 
     /// SetUpFileAliases 0x0040F000: the installed locale first, then "en-us"; an unknown code gives "en-us" alone and an
@@ -112,57 +103,39 @@ mod tests {
         v
     }
 
-    /// The buffer's UTF-16 units: the bytes given RegQueryValueExW, two to a unit.
-    const UNITS: usize = INSTALLED_CODE_BYTES / 2;
-
-    /// Language::ReadInstalledCode 0x00402270: a key or value that cannot be read leaves the code empty (0x00402308,
-    /// 0x0040233A).
+    /// `Language::ReadInstalledCode` 0x00402270, a row each (the value read, its byte size, the code):
+    /// - A key or value that cannot be read leaves the code empty (0x00402308, 0x0040233A).
+    /// - 0x00402349: a read of 0 bytes wraps (cbData - 1) above 0xFF, and a read of more than the buffer's 0x100 bytes
+    ///   leaves the code empty; exactly 0x100 bytes is accepted, so a value filling the buffer is read whole; 1 byte is
+    ///   too.
+    /// - `ECString::Assign` 0x004C2AD0, called at 0x00402352: the value is taken as a wide C string, up to its first NUL.
+    /// - The code read feeds CodeToLocaleName (0x00402390) in SetUpFileAliases: a registry "DE" names "de-de".
     #[test]
-    fn read_installed_code_0x00402270_an_unreadable_value_gives_an_empty_code() {
-        assert_eq!(installed_code(None, 0), "");
-        assert_eq!(installed_code(None, 6), "");
-    }
-
-    /// 0x00402349: a read of 0 bytes wraps (cbData - 1) above 0xFF and leaves the code empty.
-    #[test]
-    fn read_installed_code_0x00402349_zero_bytes_gives_an_empty_code() {
-        assert_eq!(installed_code(Some(&wide("en", UNITS)), 0), "");
-    }
-
-    /// 0x00402349: a read of more than the buffer's 0x100 bytes leaves the code empty.
-    #[test]
-    fn read_installed_code_0x00402349_more_than_the_buffer_gives_an_empty_code() {
-        assert_eq!(
-            installed_code(Some(&wide("en", UNITS + 1)), INSTALLED_CODE_BYTES + 1),
-            ""
-        );
-        assert_eq!(
-            installed_code(Some(&wide("en", UNITS + 1)), INSTALLED_CODE_BYTES + 2),
-            ""
-        );
-    }
-
-    /// ECString::Assign 0x004C2AD0, called at 0x00402352: the value is taken as a wide C string, up to its first NUL.
-    #[test]
-    fn read_installed_code_0x00402352_takes_the_value_up_to_its_first_nul() {
-        assert_eq!(installed_code(Some(&wide("en", UNITS)), 6), "en");
-        let mut v = wide("de", UNITS);
-        v[3] = u16::from(b'x');
-        assert_eq!(installed_code(Some(&v), 10), "de");
-        assert_eq!(installed_code(Some(&wide("", UNITS)), 2), "");
-    }
-
-    /// 0x00402349: exactly 0x100 bytes is accepted, so a value filling the buffer is read whole; 1 byte is too.
-    #[test]
-    fn read_installed_code_0x00402349_takes_a_value_filling_the_buffer() {
-        let full: Vec<u16> = std::iter::repeat_n(u16::from(b'a'), UNITS).collect();
-        assert_eq!(installed_code(Some(&full), INSTALLED_CODE_BYTES), "a".repeat(UNITS));
-        assert_eq!(installed_code(Some(&wide("en", UNITS)), 1), "en");
-    }
-
-    /// The code read feeds CodeToLocaleName (0x00402390) in SetUpFileAliases: a registry "DE" names "de-de".
-    #[test]
-    fn read_installed_code_0x00402270_feeds_the_locale_lookup() {
+    fn read_installed_code_0x00402270_takes_a_value_of_1_to_0x100_bytes_up_to_its_first_nul() {
+        const BYTES: usize = INSTALLED_CODE_BYTES;
+        const UNITS: usize = BYTES / 2;
+        let en = wide("en", UNITS);
+        let long = wide("en", UNITS + 1);
+        let mut dex = wide("de", UNITS);
+        dex[3] = u16::from(b'x');
+        let full = vec![u16::from(b'a'); UNITS];
+        let empty = wide("", UNITS);
+        let filled = "a".repeat(UNITS);
+        let rows: [(Option<&[u16]>, usize, &str); 10] = [
+            (None, 0, ""),
+            (None, 6, ""),
+            (Some(en.as_slice()), 0, ""),
+            (Some(long.as_slice()), BYTES + 1, ""),
+            (Some(long.as_slice()), BYTES + 2, ""),
+            (Some(en.as_slice()), 6, "en"),
+            (Some(dex.as_slice()), 10, "de"),
+            (Some(empty.as_slice()), 2, ""),
+            (Some(full.as_slice()), BYTES, &filled),
+            (Some(en.as_slice()), 1, "en"),
+        ];
+        for (value, cb_data, code) in rows {
+            assert_eq!(installed_code(value, cb_data), code, "{cb_data} bytes");
+        }
         assert_eq!(locale_name(&installed_code(Some(&wide("DE", UNITS)), 6)), Some("de-de"));
     }
 }
