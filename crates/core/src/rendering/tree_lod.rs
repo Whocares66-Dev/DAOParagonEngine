@@ -239,50 +239,50 @@ mod tests {
         }
     }
 
-    /// SpeedTree::SetCameraAndLodFactor 0x0052E8F0, explore and combat (0x0052E9DC game mode 0, 0x0052E9E1 mode 1): the squared factor is the
-    /// graphics detail's squared, whatever the camera's fov.
+    /// The squared factor a fresh factor of `detail` takes for a camera of `fov` in `mode`.
+    fn squared(detail: f32, fov: f32, mode: GameMode) -> f32 {
+        let mut lod = factor(detail);
+        lod.set_camera_and_lod_factor(Some(fov), mode);
+        lod.squared
+    }
+
     #[test]
-    fn set_camera_and_lod_factor_0x0052e8f0_in_explore_and_combat_is_the_detail_squared() {
-        for mode in [GameMode::Explore, GameMode::Combat] {
-            let mut lod = factor(1.5);
-            lod.set_camera_and_lod_factor(Some(0.2), mode);
-            assert_eq!(lod.squared, 2.25);
+    fn set_camera_and_lod_factor_0x0052e8f0_by_the_mode_and_the_fov() {
+        let degrees = f32::to_radians;
+        for (detail, fov, mode, want, tolerance) in [
+            // SpeedTree::SetCameraAndLodFactor 0x0052E8F0, explore and combat (0x0052E9DC game mode 0, 0x0052E9E1 mode
+            // 1): the squared factor is the graphics detail's squared, whatever the camera's fov.
+            (1.5, 0.2, GameMode::Explore, 2.25, 0.0),
+            (1.5, 0.2, GameMode::Combat, 2.25, 0.0),
+            // 0x0052E8F0 in any other mode: min(3, 1 / (fov / 60 degrees)) times the detail, squared. A camera of 60
+            // degrees changes nothing, 30 degrees doubles the factor, and 10 degrees is held by the cap (0x0052EA0E: the
+            // cap is kept when the reciprocal is not below 3).
+            (1.0, degrees(60.0), GameMode::Dialog, 1.0, 1e-5),
+            (1.0, degrees(30.0), GameMode::Cutscene, 4.0, 1e-4),
+            (1.0, degrees(10.0), GameMode::Cutscene, 9.0, 1e-4),
+            (0.5, degrees(30.0), GameMode::Gui, 1.0, 1e-4),
+            // 0x0052E8F0 with no game mode controller: `GetGameMode` (0x005D5E70) answers -1, which is neither mode 0
+            // (0x0052E9DC) nor 1 (0x0052E9E1), so the fov's scale applies.
+            (1.0, degrees(30.0), GameMode::Invalid, 4.0, 1e-4),
+            // 0x0052E8F0 with a fov of zero: the reciprocal is infinite and the cap of 3 holds (0x0052EA0E, the divide at
+            // 0x0052E9EF), where a fov below zero keeps its negative reciprocal.
+            (1.0, 0.0, GameMode::Dialog, 9.0, 0.0),
+            // 0x0052EA0E: a reciprocal at or past the cap (0x00AF0C38) is the cap; one below it is kept, a negative
+            // fov's negative one too (its square is the detail's); an unordered comparison (a NaN fov) keeps the NaN.
+            (
+                2.0,
+                degrees(10.0),
+                GameMode::Dialog,
+                (CAP as f32 * 2.0) * (CAP as f32 * 2.0),
+                0.0,
+            ),
+            (2.0, 1e-6, GameMode::Dialog, 36.0, 0.0),
+            (2.0, -SIXTY_DEGREES as f32, GameMode::Dialog, 4.0, 1e-5),
+        ] {
+            let got = squared(detail, fov, mode);
+            assert!((got - want).abs() <= tolerance, "{detail} {fov} {mode:?}: {got}");
         }
-    }
-
-    /// 0x0052E8F0 in any other mode: min(3, 1 / (fov / 60 degrees)) times the detail, squared. A camera of 60 degrees changes
-    /// nothing, 30 degrees doubles the factor, and 10 degrees is held by the cap (0x0052EA0E: the cap is kept when the
-    /// reciprocal is not below 3).
-    #[test]
-    fn set_camera_and_lod_factor_0x0052e8f0_elsewhere_scales_by_the_capped_fov() {
-        let mut lod = factor(1.0);
-        lod.set_camera_and_lod_factor(Some(60f32.to_radians()), GameMode::Dialog);
-        assert!((lod.squared - 1.0).abs() < 1e-5);
-        lod.set_camera_and_lod_factor(Some(30f32.to_radians()), GameMode::Cutscene);
-        assert!((lod.squared - 4.0).abs() < 1e-4);
-        lod.set_camera_and_lod_factor(Some(10f32.to_radians()), GameMode::Cutscene);
-        assert!((lod.squared - 9.0).abs() < 1e-4);
-        let mut lod = factor(0.5);
-        lod.set_camera_and_lod_factor(Some(30f32.to_radians()), GameMode::Gui);
-        assert!((lod.squared - 1.0).abs() < 1e-4);
-    }
-
-    /// 0x0052E8F0 with a fov of zero: the reciprocal is infinite and the cap of 3 holds (0x0052EA0E, the divide at 0x0052E9EF), where a
-    /// fov below zero keeps its negative reciprocal.
-    #[test]
-    fn set_camera_and_lod_factor_0x0052e8f0_a_zero_fov_takes_the_cap() {
-        let mut lod = factor(1.0);
-        lod.set_camera_and_lod_factor(Some(0.0), GameMode::Dialog);
-        assert_eq!(lod.squared, 9.0);
-    }
-
-    /// 0x0052E8F0 with no game mode controller: `GetGameMode` (0x005D5E70) answers -1, which is neither mode 0 (0x0052E9DC)
-    /// nor 1 (0x0052E9E1), so the fov's scale applies.
-    #[test]
-    fn set_camera_and_lod_factor_0x0052e8f0_an_unknown_mode_scales_by_the_fov() {
-        let mut lod = factor(1.0);
-        lod.set_camera_and_lod_factor(Some(30f32.to_radians()), GameMode::Invalid);
-        assert!((lod.squared - 4.0).abs() < 1e-4);
+        assert!(squared(2.0, f32::NAN, GameMode::Dialog).is_nan());
     }
 
     /// 0x0052E8F0 while the game does not render (the graphics slot 0xF8, 0x0052E9C3): the factor is 1 whatever the detail
@@ -316,62 +316,30 @@ mod tests {
     }
 
     /// 0x0052E90D: a camera of kind 3 returns before anything, so the factor keeps its value (the caller passes no fov).
-    #[test]
-    fn set_camera_and_lod_factor_0x0052e8f0_a_camera_of_kind_3_keeps_the_factor() {
-        let mut lod = factor(1.5);
-        lod.squared = 0.7;
-        lod.set_camera_and_lod_factor(None, GameMode::Explore);
-        assert_eq!(lod.squared, 0.7);
-    }
-
     /// 0x0052E951 (a kind-2 camera whose wrapped camera is null returns) and 0x0052E94A, 0x0052E9AB (another kind leaves
     /// the camera null and the factor is skipped): no camera chosen keeps the factor, in any mode and whether rendering.
-    #[test]
-    fn set_camera_and_lod_factor_0x0052e8f0_no_camera_chosen_keeps_the_factor() {
-        for mode in [GameMode::Explore, GameMode::Dialog, GameMode::Invalid] {
-            for rendering_enabled in [true, false] {
-                let mut lod = TreeLodFactor {
-                    squared: 0.3,
-                    detail: 1.2,
-                    rendering_enabled,
-                    capture_movie: false,
-                };
-                lod.set_camera_and_lod_factor(None, mode);
-                assert_eq!(lod.squared, 0.3);
-            }
-        }
-    }
-
     /// 0x0052E9A3: while a movie is captured the factor keeps its value, whatever the camera, mode, detail or rendering.
     #[test]
-    fn set_camera_and_lod_factor_0x0052e8f0_a_captured_movie_keeps_the_factor() {
-        for mode in [GameMode::Explore, GameMode::Cutscene] {
+    fn set_camera_and_lod_factor_0x0052e8f0_no_camera_or_a_captured_movie_keeps_the_factor() {
+        for mode in [
+            GameMode::Explore,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::Invalid,
+        ] {
             for rendering_enabled in [true, false] {
-                let mut lod = TreeLodFactor {
-                    squared: 0.3,
-                    detail: 1.5,
-                    rendering_enabled,
-                    capture_movie: true,
-                };
-                lod.set_camera_and_lod_factor(Some(0.2), mode);
-                assert_eq!(lod.squared, 0.3);
+                for (fov, capture_movie) in [(None, false), (Some(0.2), true)] {
+                    let mut lod = TreeLodFactor {
+                        squared: 0.3,
+                        detail: 1.5,
+                        rendering_enabled,
+                        capture_movie,
+                    };
+                    lod.set_camera_and_lod_factor(fov, mode);
+                    assert_eq!(lod.squared, 0.3, "{mode:?} {rendering_enabled} {fov:?}");
+                }
             }
         }
-    }
-
-    /// 0x0052EA0E: a reciprocal at or past the cap (0x00AF0C38) is the cap; one below it is kept, a negative fov's
-    /// negative one too (its square is the detail's); an unordered comparison (a NaN fov) keeps the NaN.
-    #[test]
-    fn set_camera_and_lod_factor_0x0052e8f0_the_cap_holds_at_3_and_keeps_what_is_below() {
-        let mut lod = factor(2.0);
-        lod.set_camera_and_lod_factor(Some(10f32.to_radians()), GameMode::Dialog);
-        assert_eq!(lod.squared, (CAP as f32 * 2.0) * (CAP as f32 * 2.0));
-        lod.set_camera_and_lod_factor(Some(1e-6), GameMode::Dialog);
-        assert_eq!(lod.squared, 36.0);
-        lod.set_camera_and_lod_factor(Some(-SIXTY_DEGREES as f32), GameMode::Dialog);
-        assert!((lod.squared - 4.0).abs() < 1e-5, "{}", lod.squared);
-        lod.set_camera_and_lod_factor(Some(f32::NAN), GameMode::Dialog);
-        assert!(lod.squared.is_nan());
     }
 
     /// 0x0052E9EF..0x0052EA38: fov / 60 degrees stored as a float, its reciprocal capped and stored as a float, times the
@@ -382,34 +350,30 @@ mod tests {
             let share = (f64::from(fov) / SIXTY_DEGREES) as f32;
             let capped = (1.0 / f64::from(share)).min(CAP) as f32;
             let product = capped * detail;
-            let mut lod = factor(detail);
-            lod.set_camera_and_lod_factor(Some(fov), GameMode::Cutscene);
-            assert_eq!(lod.squared.to_bits(), (product * product).to_bits(), "fov {fov}");
+            let got = squared(detail, fov, GameMode::Cutscene);
+            assert_eq!(got.to_bits(), (product * product).to_bits(), "fov {fov}");
         }
     }
 
-    /// UpdateBoundingSphere 0x0052E360 (0x0052E42B..0x0052E479): the size is the root of the scaled half box's squares.
     #[test]
-    fn update_bounding_sphere_0x0052e360_size_is_the_scaled_half_boxs_length() {
-        assert_eq!(lod_size(Vec3::new(3.0, 4.0, 12.0), 1.0), 13.0);
-        assert_eq!(lod_size(Vec3::new(3.0, 4.0, 0.0), 1.0), 5.0);
-    }
-
-    /// 0x0052E44A, 0x0052E45A..0x0052E46C: the box's height counts as its x and y do.
-    #[test]
-    fn update_bounding_sphere_0x0052e360_size_counts_the_height() {
-        assert_eq!(lod_size(Vec3::new(0.0, 0.0, 5.0), 1.0), 5.0);
-        assert_eq!(lod_size(Vec3::new(0.0, 3.0, 4.0), 1.0), 5.0);
-        assert_eq!(lod_size(Vec3::new(3.0, 0.0, 4.0), 1.0), 5.0);
-    }
-
-    /// 0x0052E42B..0x0052E44A: the instance's scale multiplies each half before the root.
-    #[test]
-    fn update_bounding_sphere_0x0052e360_size_scales_with_the_instance() {
+    fn update_bounding_sphere_0x0052e360_size() {
         let half = Vec3::new(3.0, 4.0, 12.0);
-        assert_eq!(lod_size(half, 2.0), 26.0);
-        assert_eq!(lod_size(half, 0.5), 6.5);
-        assert_eq!(lod_size(half, 0.0), 0.0);
+        for (half, scale, size) in [
+            // UpdateBoundingSphere 0x0052E360 (0x0052E42B..0x0052E479): the size is the root of the scaled half box's
+            // squares.
+            (half, 1.0, 13.0),
+            (Vec3::new(3.0, 4.0, 0.0), 1.0, 5.0),
+            // 0x0052E44A, 0x0052E45A..0x0052E46C: the box's height counts as its x and y do.
+            (Vec3::new(0.0, 0.0, 5.0), 1.0, 5.0),
+            (Vec3::new(0.0, 3.0, 4.0), 1.0, 5.0),
+            (Vec3::new(3.0, 0.0, 4.0), 1.0, 5.0),
+            // 0x0052E42B..0x0052E44A: the instance's scale multiplies each half before the root.
+            (half, 2.0, 26.0),
+            (half, 0.5, 6.5),
+            (half, 0.0, 0.0),
+        ] {
+            assert_eq!(lod_size(half, scale), size, "{half:?} x {scale}");
+        }
     }
 
     /// The size at +0x110 is what SetLodDistances (0x0052E260, read at 0x0052E263) takes: a size of 16 is halfway
@@ -424,43 +388,36 @@ mod tests {
         assert_eq!(lod_distances(lod_size(half, 2.0), 2), (40.0, 240.0));
     }
 
-    /// SetLodDistances 0x0052E260 (0x0052E275..0x0052E2A5): a size at or below 2 is 2, so near and far are the least,
-    /// 15 and 35 m, times the draw distance's factors.
     #[test]
-    fn set_lod_distances_0x0052e260_a_size_at_or_below_2_is_the_least() {
-        for size in [2.0, 1.0, 0.0] {
-            assert_eq!(lod_distances(size, 0), (15.0, 35.0));
+    fn set_lod_distances_0x0052e260() {
+        for (size, draw_distance, distances) in [
+            // SetLodDistances 0x0052E260 (0x0052E275..0x0052E2A5): a size at or below 2 is 2, so near and far are the
+            // least, 15 and 35 m, times the draw distance's factors.
+            (2.0, 0, (15.0, 35.0)),
+            (1.0, 0, (15.0, 35.0)),
+            (0.0, 0, (15.0, 35.0)),
+            (0.5, 1, (22.5, 52.5)),
+            // 0x0052E28D..0x0052E2B7: a size at or above 30 is 30, so near and far are the most, 20 and 120 m.
+            (30.0, 0, (20.0, 120.0)),
+            (31.0, 0, (20.0, 120.0)),
+            (1000.0, 0, (20.0, 120.0)),
+            (50.0, 2, (40.0, 240.0)),
+            // 0x0052E2C1..0x0052E31C: between 2 and 30 the share (size - 2) / 28 takes near from 15 to 20 m and far from
+            // 35 to 120 m: a size of 16 is halfway, 9 a quarter of the way.
+            (16.0, 0, (17.5, 77.5)),
+            (9.0, 0, (16.25, 56.25)),
+            // The draw distance's factors (near 0x00AF6E50: 1, 1.5, 2, 0.001; far 0x00AF6E60: 1, 1.5, 2, 0.004), indexed
+            // by the byte at +0x116 (0x0052E2C7): at 3 near and far are scaled apart.
+            (16.0, 1, (17.5 * 1.5, 77.5 * 1.5)),
+            (16.0, 2, (35.0, 155.0)),
+            (16.0, 3, (17.5f32 * 0.001f32, 77.5f32 * 0.004f32)),
+        ] {
+            assert_eq!(
+                lod_distances(size, draw_distance),
+                distances,
+                "{size} at {draw_distance}"
+            );
         }
-        assert_eq!(lod_distances(0.5, 1), (22.5, 52.5));
-    }
-
-    /// 0x0052E28D..0x0052E2B7: a size at or above 30 is 30, so near and far are the most, 20 and 120 m.
-    #[test]
-    fn set_lod_distances_0x0052e260_a_size_at_or_above_30_is_the_most() {
-        for size in [30.0, 31.0, 1000.0] {
-            assert_eq!(lod_distances(size, 0), (20.0, 120.0));
-        }
-        assert_eq!(lod_distances(50.0, 2), (40.0, 240.0));
-    }
-
-    /// 0x0052E2C1..0x0052E31C: between 2 and 30 the share (size - 2) / 28 takes near from 15 to 20 m and far from 35 to
-    /// 120 m: a size of 16 is halfway, 9 a quarter of the way.
-    #[test]
-    fn set_lod_distances_0x0052e260_between_2_and_30_is_linear_in_the_size() {
-        assert_eq!(lod_distances(16.0, 0), (17.5, 77.5));
-        assert_eq!(lod_distances(9.0, 0), (16.25, 56.25));
-    }
-
-    /// The draw distance's factors (near 0x00AF6E50: 1, 1.5, 2, 0.001; far 0x00AF6E60: 1, 1.5, 2, 0.004), indexed by the
-    /// byte at +0x116 (0x0052E2C7): at 3 near and far are scaled apart.
-    #[test]
-    fn set_lod_distances_0x0052e260_the_draw_distance_picks_the_factors() {
-        assert_eq!(lod_distances(16.0, 0), (17.5, 77.5));
-        assert_eq!(lod_distances(16.0, 1), (17.5 * 1.5, 77.5 * 1.5));
-        assert_eq!(lod_distances(16.0, 2), (35.0, 155.0));
-        let (near, far) = lod_distances(16.0, 3);
-        assert_eq!(near.to_bits(), (17.5f32 * 0.001f32).to_bits());
-        assert_eq!(far.to_bits(), (77.5f32 * 0.004f32).to_bits());
     }
 
     /// 0x0052E2D8: the share stored as a float; 0x0052E2F6, 0x0052E31C: share x (most - least) + least worked unrounded
@@ -498,69 +455,42 @@ mod tests {
         let dot = (f64::from(l.y) * f64::from(d.y) + f64::from(l.x) * f64::from(d.x)) as f32;
         let half = ((f64::from(dot) + 1.0) * BILLBOARD_WEIGHT_HALF) as f32;
         assert_eq!(billboard_weight(l, d).to_bits(), (1.0 - half).to_bits());
-        // A dot so small that 1 + it is 1 as a float: the weight is a half exactly.
-        assert_eq!(
-            billboard_weight(Vec3::new(1e-9, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
-            0.5
-        );
     }
 
-    /// 0x0053100D..0x00531024, 0x00531055: the exe copies x and y of both directions with z set to 0 (FLDZ), and adds
-    /// 0 x 0 for the z term.
     #[test]
-    fn the_billboard_weight_reads_only_x_and_y() {
-        let flat = billboard_weight(Vec3::new(0.6, 0.0, 0.0), Vec3::new(0.5, 0.0, 0.0));
-        assert_eq!(
-            billboard_weight(Vec3::new(0.6, 0.0, 0.8), Vec3::new(0.5, 0.0, -0.9)),
-            flat
-        );
-        // Straight up and straight down: no x or y, a half.
-        assert_eq!(
-            billboard_weight(Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, -1.0)),
-            0.5
-        );
-    }
-
-    /// 0x00530FEB, 0x00531028, 0x00531037: the normalised copies are not what the product reads; lengths count.
-    #[test]
-    fn the_billboard_weight_does_not_normalise() {
-        // A light of length 0.5 along x, looked along: 1 - (0.5 + 1) / 2.
-        assert_eq!(
-            billboard_weight(Vec3::new(0.5, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
-            0.25
-        );
-        // A light with z, whose x and y are short of 1: (0.6, 0) . (1, 0) = 0.6, not 1.
-        assert_eq!(
-            billboard_weight(Vec3::new(0.6, 0.0, 0.8), Vec3::new(1.0, 0.0, 0.0)),
-            1.0 - 0.8
-        );
-        // Both long: 2 x 2 = 4, 1 - 2.5.
-        assert_eq!(
-            billboard_weight(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)),
-            -1.5
-        );
-    }
-
-    /// Looking along the light's horizontal pull: 0, against it: 1, across: a half.
-    #[test]
-    fn the_billboard_weight_is_0_along_1_against_a_half_across() {
-        let sun = Vec3::new(1.0, 0.0, 0.0);
-        assert_eq!(billboard_weight(sun, sun), 0.0);
-        assert_eq!(billboard_weight(sun, -sun), 1.0);
-        assert_eq!(billboard_weight(sun, Vec3::new(0.0, 1.0, 0.0)), 0.5);
-        assert_eq!(
-            billboard_weight(Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, -1.0, 0.0)),
-            1.0
-        );
+    fn billboard_weight_0x00530db0() {
+        let x = |x: f32| Vec3::new(x, 0.0, 0.0);
+        let flat = billboard_weight(x(0.6), x(0.5));
+        for (light, camera, weight) in [
+            // A dot so small that 1 + it is 1 as a float: the weight is a half exactly.
+            (x(1e-9), x(1.0), 0.5),
+            // 0x0053100D..0x00531024, 0x00531055: the exe copies x and y of both directions with z set to 0 (FLDZ), and
+            // adds 0 x 0 for the z term.
+            (Vec3::new(0.6, 0.0, 0.8), Vec3::new(0.5, 0.0, -0.9), flat),
+            // Straight up and straight down: no x or y, a half.
+            (Vec3::Z, -Vec3::Z, 0.5),
+            // 0x00530FEB, 0x00531028, 0x00531037: the normalised copies are not what the product reads; lengths count.
+            // A light of length 0.5 along x, looked along: 1 - (0.5 + 1) / 2.
+            (x(0.5), x(1.0), 0.25),
+            // A light with z, whose x and y are short of 1: (0.6, 0) . (1, 0) = 0.6, not 1.
+            (Vec3::new(0.6, 0.0, 0.8), x(1.0), 1.0 - 0.8),
+            // Both long: 2 x 2 = 4, 1 - 2.5.
+            (x(2.0), x(2.0), -1.5),
+            // Looking along the light's horizontal pull: 0, against it: 1, across: a half.
+            (x(1.0), x(1.0), 0.0),
+            (x(1.0), x(-1.0), 1.0),
+            (x(1.0), Vec3::Y, 0.5),
+            (Vec3::Y, -Vec3::Y, 1.0),
+        ] {
+            assert_eq!(billboard_weight(light, camera), weight, "{light:?} {camera:?}");
+        }
     }
 
     /// MSVC's generator after srand(1): 41, 18467, 6334; the area's offset is its second value mod 100. A byte's alpha
     /// survives the tag's 16 bits whole; the wind's bits sit above them.
     #[test]
     fn wind_tag_offset_and_generator() {
-        assert_eq!(msvc_rand(1, 1), 41);
-        assert_eq!(msvc_rand(1, 2), 18467);
-        assert_eq!(msvc_rand(1, 3), 6334);
+        assert_eq!([1, 2, 3].map(|n| msvc_rand(1, n)), [41, 18467, 6334]);
         assert_eq!(wind_offset(1), 18467 % 100);
         for byte in 0..=255u32 {
             let tag = lod_tag(byte as f32 / 255.0) | wind_tag(7, 13);
@@ -583,11 +513,15 @@ mod tests {
 
     /// 0x00531E33..0x00531E41: the constructor reseeds with the second and draws once, so BuildTreeForests' rand() % 100
     /// (0x005CBFB7) is the second value of that seed, not the first: srand(1) gives 41 then 18467, so 67, not 41.
+    /// 0x005CBFB7: every instance's offset is rand() % 100 drawn right after its constructor reseeded the generator with
+    /// the time (0x00531E33), so the second value of the generator seeded by the second: the same for every instance of
+    /// one second. MSVC's generator gives 38 then 7719 after srand(0) and 41 then 18467 after srand(1).
     #[test]
     fn speed_tree_instance_0x00531d00_reseeds_so_the_forest_takes_the_seconds_second_draw() {
+        assert_eq!(wind_offset(0), 19);
         assert_eq!(wind_offset(1), 67);
         assert_ne!(wind_offset(1), msvc_rand(1, 1) % 100);
-        for seconds in [0u32, 5, 1_234_567, 1_700_000_000] {
+        for seconds in [0u32, 2, 5, 1_234_567, 1_700_000_000, u32::MAX] {
             assert_eq!(wind_offset(seconds), msvc_rand(seconds, 2) % 100);
             assert!(wind_offset(seconds) < 100);
         }
@@ -606,12 +540,8 @@ mod tests {
     #[test]
     fn build_tree_forests_0x005cbde0_places_the_node_by_the_rooms_turn_and_place() {
         let s = std::f32::consts::FRAC_1_SQRT_2;
-        let (at, _) = build_tree_forests(
-            Vec3::new(10.0, 20.0, 30.0),
-            Quat::from_xyzw(0.0, 0.0, s, s),
-            Vec3::new(1.0, 0.0, 0.0),
-            Quat::IDENTITY,
-        );
+        let quarter = Quat::from_xyzw(0.0, 0.0, s, s);
+        let (at, _) = build_tree_forests(Vec3::new(10.0, 20.0, 30.0), quarter, Vec3::X, Quat::IDENTITY);
         assert!(near(at, Vec3::new(10.0, 21.0, 30.0)), "{at:?}");
     }
 
@@ -633,7 +563,7 @@ mod tests {
     #[test]
     fn build_tree_forests_0x005cbde0_takes_the_turns_as_given() {
         let long = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
-        let (at, _) = build_tree_forests(Vec3::ZERO, long, Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
+        let (at, _) = build_tree_forests(Vec3::ZERO, long, Vec3::X, Quat::IDENTITY);
         assert!(near(at, Vec3::new(-1.0, 2.0, 0.0)), "{at:?}");
         let (_, turn) = build_tree_forests(Vec3::ZERO, Quat::IDENTITY, Vec3::ZERO, long);
         assert!(near_quat(turn, long), "{turn:?}");
@@ -647,17 +577,5 @@ mod tests {
         let (placed, turned) = build_tree_forests(Vec3::ZERO, Quat::IDENTITY, at, turn);
         assert!(near(placed, at));
         assert!(near_quat(turned, turn));
-    }
-
-    /// 0x005CBFB7: every instance's offset is rand() % 100 drawn right after its constructor reseeded the generator with the
-    /// time (0x00531E33), so the second value of the generator seeded by the second: the same for every instance of one second.
-    /// MSVC's generator gives 38 then 7719 after srand(0) and 41 then 18467 after srand(1).
-    #[test]
-    fn build_tree_forests_0x005cbde0_the_wind_offset_is_the_seconds_second_rand_mod_100() {
-        assert_eq!(wind_offset(0), 19);
-        assert_eq!(wind_offset(1), 67);
-        for seconds in [2u32, 1_700_000_000, u32::MAX] {
-            assert!(wind_offset(seconds) < 100);
-        }
     }
 }
