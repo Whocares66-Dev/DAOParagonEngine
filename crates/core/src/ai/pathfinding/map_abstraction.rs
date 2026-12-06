@@ -11,7 +11,7 @@ const CHILD_BLOCKS_PER_SIDE: i32 = 2;
 
 /// The parent byte of a first-level entrance with no second-level entrance over it: DAOLib's -1 (#215) as the
 /// unsigned byte `MapAbstraction::ParentEntrance` reads (MOVZX at 0x00A49F54).
-const NO_PARENT_ENTRANCE: u8 = 0xFF;
+pub const NO_PARENT_ENTRANCE: u8 = 0xFF;
 
 /// An entrance of a block of the pathfinder's coarse grid: its cell, and its edges to entrances of neighbouring blocks,
 /// each (block, entrance).
@@ -21,8 +21,9 @@ pub struct Entrance {
     pub row: i32,
     pub edges: Vec<(u32, u8)>,
     /// On the first level of a two-level grid, the index of the covering second-level entrance within its parent block
-    /// (the block `MapAbstraction::ParentBlock` 0x00A49D10 gives); -1 otherwise (DAOLib #215).
-    pub parent: i32,
+    /// (the block `MapAbstraction::ParentBlock` 0x00A49D10 gives): the byte as the layout holds it and
+    /// `MapAbstraction::ParentEntrance` reads it (MOVZX at 0x00A49F54), [`NO_PARENT_ENTRANCE`] for none (DAOLib's -1, #215).
+    pub parent: u8,
 }
 
 /// A coarse level of the pathfinder's: blocks of `block_cells` cells a side, `columns` by `rows` of them, each with its
@@ -155,11 +156,7 @@ impl WalkGrid {
         if block == u32::MAX {
             return None;
         }
-        first
-            .blocks
-            .get(block as usize)?
-            .get(k as usize)
-            .map(|e| e.parent as u8)
+        first.blocks.get(block as usize)?.get(k as usize).map(|e| e.parent)
     }
 
     /// A cell as the second level's place byte holds it (0x00A4A8E0, lib-agent-2's pf3 section 1b): in sixteenths of

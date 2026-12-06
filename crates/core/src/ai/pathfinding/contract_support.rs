@@ -197,7 +197,7 @@ pub(crate) fn row_of_blocks() -> WalkGrid {
                 column,
                 row,
                 edges,
-                parent: -1,
+                parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
             }]
         })
         .collect();
@@ -219,7 +219,7 @@ pub(crate) fn three_blocks(middle: &[(i32, i32)], through: u8) -> WalkGrid {
         column,
         row,
         edges,
-        parent: -1,
+        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
     };
     let mut blocks: Vec<Vec<Entrance>> = vec![Vec::new(); 9];
     blocks[0] = vec![entrance((2, 4), vec![(1, through)])];
@@ -343,7 +343,7 @@ pub(crate) fn strip(n: i32) -> WalkGrid {
                 column,
                 row,
                 edges,
-                parent: r,
+                parent: r as u8,
             }]
         })
         .collect();
@@ -360,7 +360,7 @@ pub(crate) fn strip(n: i32) -> WalkGrid {
                         column: 8 * k as i32 + 4,
                         row: 4 * e as i32 + 1,
                         edges,
-                        parent: -1,
+                        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
                     }
                 })
                 .collect()
@@ -388,11 +388,12 @@ pub(crate) fn strip(n: i32) -> WalkGrid {
 /// parent bytes `parents[block]`.
 pub(crate) fn successors_grid(edges: Vec<(u32, u8)>, parents: [&[i32]; 8]) -> WalkGrid {
     let mut g = make(vec![0u8; 256], 16);
+    // A parent of -1 in the tables is the byte 0xFF, none.
     let entrance = |parent: i32, edges: Vec<(u32, u8)>| Entrance {
         column: 1,
         row: 1,
         edges,
-        parent,
+        parent: parent as u8,
     };
     let mut first: Vec<Vec<Entrance>> = parents
         .iter()
@@ -447,7 +448,7 @@ pub(crate) fn first_cost_grid() -> WalkGrid {
         column: 0,
         row: 0,
         edges: Vec::new(),
-        parent: -1,
+        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
     };
     let mut blocks = vec![vec![entrance.clone(); 2]; 4];
     blocks[ONE_ENTRANCE as usize] = vec![entrance];
@@ -1323,7 +1324,7 @@ pub(crate) fn two_ways(upper: (i32, i32), lower: (i32, i32)) -> WalkGrid {
         column,
         row,
         edges,
-        parent: -1,
+        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
     };
     let mut blocks: Vec<Vec<Entrance>> = vec![Vec::new(); 9];
     blocks[0] = vec![entrance((2, 4), vec![(1, 0), (1, 1)])];
@@ -1400,11 +1401,12 @@ pub(crate) fn super_places(g: &WalkGrid) -> Vec<(i32, i32)> {
 /// `parents[b]` (none past its end); the second `second_columns` wide, its blocks with no entrances.
 pub(crate) fn child_grid(columns: i32, rows: i32, second_columns: i32, parents: &[&[i32]]) -> WalkGrid {
     let mut g = make(vec![0u8; 100], 10);
+    // A parent of -1 in the tables is the byte 0xFF, none.
     let entrance = |parent: i32| Entrance {
         column: 1,
         row: 1,
         edges: Vec::new(),
-        parent,
+        parent: parent as u8,
     };
     let first = (0..(columns * rows) as usize)
         .map(|b| {
@@ -1445,7 +1447,7 @@ pub(crate) fn super_grid(
         column,
         row,
         edges: Vec::new(),
-        parent: -1,
+        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
     };
     g.levels = Arc::new(vec![
         GridLevel {
@@ -1480,7 +1482,7 @@ pub(crate) fn flood_grid(entrances: &[((i32, i32), Vec<(u32, u8)>)], walls: &[(i
         column,
         row,
         edges,
-        parent: -1,
+        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
     };
     g.levels = Arc::new(vec![GridLevel {
         block_cells: 4,
@@ -1529,7 +1531,7 @@ pub(crate) fn cell_block(
                                 column: 0,
                                 row: 0,
                                 edges: Vec::new(),
-                                parent: -1,
+                                parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
                             }]
                         } else {
                             Vec::new()

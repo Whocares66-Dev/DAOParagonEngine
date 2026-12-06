@@ -45,7 +45,8 @@ pub fn read(arl: &[u8]) -> daolib_sys::Result<WalkGrid> {
                             column: e.column,
                             row: e.row,
                             edges: e.edges,
-                            parent: e.parent,
+                            // DAOLib's -1 for none is the byte 0xFF the exe reads (`NO_PARENT_ENTRANCE`).
+                            parent: e.parent as u8,
                         })
                         .collect()
                 })

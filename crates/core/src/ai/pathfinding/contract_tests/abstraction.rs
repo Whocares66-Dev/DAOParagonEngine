@@ -297,7 +297,7 @@ fn a_super_entrances_child_is_the_first_match_top_left_bottom_left_top_right_bot
 #[test]
 fn a_goal_in_the_last_odd_column_drops_the_right_children() {
     let mut g = make(vec![0u8; 100], 10);
-    let entrance = |parent: i32| Entrance {
+    let entrance = |parent: u8| Entrance {
         column: 5,
         row: 1,
         edges: Vec::new(),
@@ -316,7 +316,7 @@ fn a_goal_in_the_last_odd_column_drops_the_right_children() {
             block_cells: 8,
             columns: 2,
             rows: 1,
-            blocks: vec![vec![entrance(-1)]; 2],
+            blocks: vec![vec![entrance(crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE)]; 2],
         },
     ]);
     struct Goal {

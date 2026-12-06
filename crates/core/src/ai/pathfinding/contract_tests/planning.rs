@@ -259,7 +259,7 @@ fn a_replan_drops_two_nodes_and_appends_the_rest_from_the_new_tail() {
         column,
         row,
         edges,
-        parent: -1,
+        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
     };
     g.levels = Arc::new(vec![GridLevel {
         block_cells: 8,
