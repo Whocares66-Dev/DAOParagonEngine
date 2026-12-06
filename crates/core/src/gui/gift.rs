@@ -48,24 +48,37 @@ mod tests {
         );
     }
 
-    /// `GameModeGUI::HandleMessage_GiftItemMessage` (0x00718210): after the gift's DeliverNow (0x007182A6) the message drains
-    /// the events due, unbudgeted (`AIMaster::Update(0)`, the CALL at 0x007182B8): one already waiting, due now, runs inside
-    /// the call, after the follower's handler.
-    #[test]
-    fn gift_item_drains_the_events_due_after_the_gift() {
-        struct Loads(Vec<String>);
-        impl crate::scripting::events::Scripts for Loads {
-            fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
-                self.0.push(name.to_owned());
-                None
-            }
+    struct Loads(Vec<String>);
+    impl crate::scripting::events::Scripts for Loads {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
+            self.0.push(name.to_owned());
+            None
         }
+    }
+
+    /// `GameModeGUI::HandleMessage_GiftItemMessage` (0x00718210): `AIMaster::DeliverNow` (the CALL at 0x007182A6) runs the
+    /// follower's handler before the message returns, so nothing is left queued; then the message drains the events due,
+    /// unbudgeted (`AIMaster::Update(0)`, the CALL at 0x007182B8): one already waiting, due now, runs inside the call,
+    /// after the follower's handler.
+    #[test]
+    fn gift_item_delivers_at_once_then_drains_the_events_due() {
         let mut w = World::default();
         let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         w.script_state_mut(f).unwrap().script = "gifted".into();
         let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
         w.script_state_mut(g).unwrap().script = "waiting".into();
         let item = w.add(ObjectType::Item, "i", "", w.module(), Vec3::ZERO);
+        let mut scripts = Loads(Vec::new());
+        let mut functions = crate::scripting::delivery::functions(&mut w);
+        functions.game.scripts = Some(&mut scripts);
+        gift_item(&mut functions, f, item);
+        assert_eq!(
+            scripts.0,
+            ["gifted"],
+            "the handler ran inside the call, nothing else was due"
+        );
+        assert!(w.take_due_events_for_test().is_empty());
+
         let at = w.world_ms();
         w.queue_to(
             g,
@@ -80,29 +93,6 @@ mod tests {
         functions.game.scripts = Some(&mut scripts);
         gift_item(&mut functions, f, item);
         assert_eq!(scripts.0, ["gifted", "waiting"], "the gift first, then the drain");
-        assert!(w.take_due_events_for_test().is_empty());
-    }
-
-    /// `GameModeGUI::HandleMessage_GiftItemMessage` (0x00718210): `AIMaster::DeliverNow` (the CALL at 0x007182A6) runs the
-    /// follower's handler before the message returns, so nothing is left queued.
-    #[test]
-    fn gift_item_delivers_the_event_at_once() {
-        struct Loads(Vec<String>);
-        impl crate::scripting::events::Scripts for Loads {
-            fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
-                self.0.push(name.to_owned());
-                None
-            }
-        }
-        let mut w = World::default();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
-        w.script_state_mut(f).unwrap().script = "gifted".into();
-        let item = w.add(ObjectType::Item, "i", "", w.module(), Vec3::ZERO);
-        let mut scripts = Loads(Vec::new());
-        let mut functions = crate::scripting::delivery::functions(&mut w);
-        functions.game.scripts = Some(&mut scripts);
-        gift_item(&mut functions, f, item);
-        assert_eq!(scripts.0, ["gifted"], "the handler ran inside the call");
         assert!(w.take_due_events_for_test().is_empty());
     }
 }

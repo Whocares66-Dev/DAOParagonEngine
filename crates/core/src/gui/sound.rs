@@ -52,20 +52,27 @@ pub enum SoundRequest {
     },
 }
 
-/// The character `PlayGUISound`'s argument is cut at (`PUSH 0x20` at 0x0051BBA0, `std::wstring::find` from 0).
-const PLAY_GUI_SOUND_SEPARATOR: char = '\u{20}';
+/// The character a movie's `PlayGUISound` and `StopGUISound` argument is cut at (`PUSH 0x20` at 0x0051BBA0 and 0x0051BC90,
+/// `std::wstring::find` from 0).
+const GUI_SOUND_SEPARATOR: char = '\u{20}';
 
-/// `GuiFSCommand::PlayGUISound` 0x0051BB60, a movie's "<row of sound_gui> <column>": the row and the column it hands
-/// `GUI::GUIManager::PlayGUISound` (0x00522C30), which is always called. The argument is not trimmed: it is cut at its
-/// first space (0x0051BBAE); the row is the text before it as `ForScript_StringToInt` reads it (`wcstol` base 0,
-/// 0x004C0950: leading blanks skipped, the base from the prefix, the rest ignored, 0 for no digits), and the column the
-/// text after it (`substr(pos + 1)`, 0x0051BBE5). With no space the find answers npos: the row is read from the whole
-/// argument, and npos + 1 wraps to 0, so the column is the whole argument too.
-pub fn gui_fs_command_play_gui_sound(args: &str) -> (i32, &str) {
-    match args.split_once(PLAY_GUI_SOUND_SEPARATOR) {
+/// The cut both `GuiFSCommand` sound commands make of their "<row of sound_gui> <column>" argument, not trimmed: at its first
+/// space; the row is the text before it as `ForScript_StringToInt` reads it (`wcstol` base 0, 0x004C0950: leading blanks
+/// skipped, the base from the prefix, the rest ignored, 0 for no digits), and the column the text after it (`substr(pos + 1)`).
+/// With no space the find answers npos: the row is read from the whole argument, and npos + 1 wraps to 0, so the column is the
+/// whole argument too.
+fn split_row_and_column(args: &str) -> (i32, &str) {
+    match args.split_once(GUI_SOUND_SEPARATOR) {
         Some((row, column)) => (crate::scripting::strings::wcstol(row), column),
         None => (crate::scripting::strings::wcstol(args), args),
     }
+}
+
+/// `GuiFSCommand::PlayGUISound` 0x0051BB60, a movie's "<row of sound_gui> <column>": the row and the column it hands
+/// `GUI::GUIManager::PlayGUISound` (0x00522C30), which is always called. The cut is at the first space (0x0051BBAE) and the
+/// column is `substr(pos + 1)` (0x0051BBE5); see [`split_row_and_column`].
+pub fn gui_fs_command_play_gui_sound(args: &str) -> (i32, &str) {
+    split_row_and_column(args)
 }
 
 /// The row of `sound_gui` `GUIManager::PlayGUISound` (0x00522C30) asks for where the row it was given has no sound in the
@@ -96,20 +103,11 @@ pub fn play_gui_sound(row: i32, column: &str, cell: impl Fn(i32, &str) -> Option
     found(row).or_else(|| found(PLAY_GUI_SOUND_FALLBACK_ROW))
 }
 
-/// The character `StopGUISound`'s argument is cut at (`PUSH 0x20` at 0x0051BC90, `std::wstring::find` from 0).
-const STOP_GUI_SOUND_SEPARATOR: char = '\u{20}';
-
 /// `GuiFSCommand::StopGUISound` 0x0051BC50, a movie's "<row of sound_gui> <column>": the row and the column it hands
-/// `GUI::GUIManager::StopGUISound` (0x00522DC0, called at 0x0051BCEC whatever the argument), read as `PlayGUISound`'s are.
-/// The argument is not trimmed: it is cut at its first space (0x0051BC9E); the row is the text before it as
-/// `ForScript_StringToInt` reads it (`wcstol` base 0, 0x004C0950), and the column the text after it (`substr(pos + 1)`,
-/// 0x0051BCD5). With no space the find answers npos: the row is read from the whole argument, and npos + 1 wraps to 0, so
-/// the column is the whole argument too.
+/// `GUI::GUIManager::StopGUISound` (0x00522DC0, called at 0x0051BCEC whatever the argument), read as `PlayGUISound`'s are:
+/// the cut at the first space (0x0051BC9E), the column `substr(pos + 1)` (0x0051BCD5); see [`split_row_and_column`].
 pub fn gui_fs_command_stop_gui_sound(args: &str) -> (i32, &str) {
-    match args.split_once(STOP_GUI_SOUND_SEPARATOR) {
-        Some((row, column)) => (crate::scripting::strings::wcstol(row), column),
-        None => (crate::scripting::strings::wcstol(args), args),
-    }
+    split_row_and_column(args)
 }
 
 /// `GuiFSCommand::PlaySound` 0x0051D300, a movie's "<event path>": the event `GUI::GUIManager::PlaySound` (0x00522BF0)
@@ -202,77 +200,6 @@ mod tests {
             world.told::<SoundRequest>(),
             [SoundRequest::StartObject(sound), SoundRequest::StartObject(sound)]
         );
-    }
-
-    /// A top cell that is not an object fails the pop (0x0065BD52): nothing plays and the script fails (-0x27F).
-    #[test]
-    fn soundobjectplay_0x0065bd40_fails_the_script_without_an_object() {
-        let (mut world, _, _) = sound_world();
-        assert!(run_script(&mut world, vec![Op::Const(Value::Int(5)), play_sound_object()]).is_err());
-        assert!(run_script(&mut world, vec![text("fire"), play_sound_object()]).is_err());
-        assert!(world.told::<SoundRequest>().is_empty());
-    }
-
-    /// An id with no object plays nothing, and the script goes on (0x0065BD6E).
-    #[test]
-    fn soundobjectplay_0x0065bd40_no_object_plays_nothing() {
-        let (mut world, _, sound) = sound_world();
-        let stack = run_script(
-            &mut world,
-            vec![
-                Op::Const(Value::Object(crate::scripting::value::OBJECT_INVALID)),
-                play_sound_object(),
-                Op::Const(Value::Object(sound + 1000)),
-                play_sound_object(),
-                Op::Const(Value::Int(1)),
-            ],
-        )
-        .unwrap();
-        assert_eq!(stack, [Value::Int(1)]);
-        assert!(world.told::<SoundRequest>().is_empty());
-    }
-
-    /// An object that is not a sound object plays nothing: its cast (slot +0x40) answers null (0x0065BD7B).
-    #[test]
-    fn soundobjectplay_0x0065bd40_other_kinds_play_nothing() {
-        let (mut world, area, _) = sound_world();
-        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        let trigger = world.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-        let module = world.module();
-        let mut ops = Vec::new();
-        for o in [creature, placeable, trigger, area, module] {
-            ops.push(Op::Const(Value::Object(o)));
-            ops.push(play_sound_object());
-        }
-        run_script(&mut world, ops).unwrap();
-        assert!(world.told::<SoundRequest>().is_empty());
-        for o in [creature, placeable, trigger, area, module] {
-            assert!(world.sound(o).is_none(), "{o}: no sound object's flags");
-        }
-    }
-
-    /// The command answers 0 and pushes nothing, whether or not something played (0x0065BD84).
-    #[test]
-    fn soundobjectplay_0x0065bd40_pushes_nothing() {
-        let (mut world, area, sound) = sound_world();
-        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        for o in [sound, creature, crate::scripting::value::OBJECT_INVALID] {
-            let stack = run_script(&mut world, vec![Op::Const(Value::Object(o)), play_sound_object()]).unwrap();
-            assert!(stack.is_empty(), "{o}");
-        }
-    }
-
-    /// The play leaves Active (+0x4A0) as it was: `ForScript_PlaySoundObject` (0x007C20F0) writes the playing flag alone.
-    #[test]
-    fn soundobjectplay_0x0065bd40_leaves_active_as_it_was() {
-        let (mut world, _, sound) = sound_world();
-        set_flags(&mut world, sound, false, false);
-        run_script(&mut world, vec![Op::Const(Value::Object(sound)), play_sound_object()]).unwrap();
-        assert_eq!(flags(&world, sound), (false, true));
-        let (mut world, _, sound) = sound_world();
-        run_script(&mut world, vec![Op::Const(Value::Object(sound)), play_sound_object()]).unwrap();
-        assert_eq!(flags(&world, sound), (true, true), "the Active it was made with");
     }
 
     fn set_music_intensity() -> Op {
@@ -598,54 +525,104 @@ mod tests {
         }
     }
 
-    /// SOUNDOBJECTSTOP (0x0065BD90): a top cell that is not an object fails the pop (0x0065BDA4, -0x27F): the script
-    /// fails and nothing is stopped.
-    #[test]
-    fn soundobjectstop_0x0065bd90_fails_the_script_without_an_object() {
-        let (mut world, _, sound) = sound_world();
-        set_flags(&mut world, sound, true, true);
-        assert!(run_script(&mut world, vec![Op::Const(Value::Int(5)), stop_sound_object()]).is_err());
-        assert!(run_script(&mut world, vec![text("fire"), stop_sound_object()]).is_err());
-        assert!(world.told::<SoundRequest>().is_empty());
-        assert_eq!(flags(&world, sound), (true, true));
-    }
+    /// The two commands on one sound object each, as (name, op).
+    const OBJECT_COMMANDS: [(&str, fn() -> Op); 2] = [
+        ("SOUNDOBJECTPLAY 0x0065BD40", play_sound_object),
+        ("SOUNDOBJECTSTOP 0x0065BD90", stop_sound_object),
+    ];
 
-    /// An id with no object (`GetObjectById` null, 0x0065BDBE) stops nothing, and the script goes on.
+    /// SOUNDOBJECTPLAY (0x0065BD52) and SOUNDOBJECTSTOP (0x0065BDA4): a top cell that is not an object fails the pop
+    /// (-0x27F): the script fails, nothing plays or stops, and the object's flags are left.
     #[test]
-    fn soundobjectstop_0x0065bd90_no_object_stops_nothing() {
-        let (mut world, _, sound) = sound_world();
-        let stack = run_script(
-            &mut world,
-            vec![
-                Op::Const(Value::Object(crate::scripting::value::OBJECT_INVALID)),
-                stop_sound_object(),
-                Op::Const(Value::Object(sound + 1000)),
-                stop_sound_object(),
-                Op::Const(Value::Int(1)),
-            ],
-        )
-        .unwrap();
-        assert_eq!(stack, [Value::Int(1)]);
-        assert!(world.told::<SoundRequest>().is_empty());
-    }
-
-    /// An object that is not a sound object is not stopped: its cast (slot +0x40) answers null (0x0065BDCB).
-    #[test]
-    fn soundobjectstop_0x0065bd90_other_kinds_stop_nothing() {
-        let (mut world, area, _) = sound_world();
-        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        let trigger = world.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-        let module = world.module();
-        let mut ops = Vec::new();
-        for o in [creature, placeable, trigger, area, module] {
-            ops.push(Op::Const(Value::Object(o)));
-            ops.push(stop_sound_object());
+    fn soundobject_commands_fail_the_script_without_an_object() {
+        for (name, op) in OBJECT_COMMANDS {
+            let (mut world, _, sound) = sound_world();
+            set_flags(&mut world, sound, true, true);
+            assert!(
+                run_script(&mut world, vec![Op::Const(Value::Int(5)), op()]).is_err(),
+                "{name}"
+            );
+            assert!(run_script(&mut world, vec![text("fire"), op()]).is_err(), "{name}");
+            assert!(world.told::<SoundRequest>().is_empty(), "{name}");
+            assert_eq!(flags(&world, sound), (true, true), "{name}");
         }
-        run_script(&mut world, ops).unwrap();
-        assert!(world.told::<SoundRequest>().is_empty());
-        for o in [creature, placeable, trigger, area, module] {
-            assert!(world.sound(o).is_none(), "{o}: no sound object's flags");
+    }
+
+    /// An id with no object (`GetObjectById` null, 0x0065BD6E and 0x0065BDBE) plays or stops nothing, and the script goes on.
+    #[test]
+    fn soundobject_commands_with_no_object_do_nothing() {
+        for (name, op) in OBJECT_COMMANDS {
+            let (mut world, _, sound) = sound_world();
+            let stack = run_script(
+                &mut world,
+                vec![
+                    Op::Const(Value::Object(crate::scripting::value::OBJECT_INVALID)),
+                    op(),
+                    Op::Const(Value::Object(sound + 1000)),
+                    op(),
+                    Op::Const(Value::Int(1)),
+                ],
+            )
+            .unwrap();
+            assert_eq!(stack, [Value::Int(1)], "{name}");
+            assert!(world.told::<SoundRequest>().is_empty(), "{name}");
+        }
+    }
+
+    /// An object that is not a sound object plays or stops nothing: its cast (slot +0x40) answers null (0x0065BD7B,
+    /// 0x0065BDCB).
+    #[test]
+    fn soundobject_commands_on_other_kinds_do_nothing() {
+        for (name, op) in OBJECT_COMMANDS {
+            let (mut world, area, _) = sound_world();
+            let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+            let trigger = world.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+            let module = world.module();
+            let mut ops = Vec::new();
+            for o in [creature, placeable, trigger, area, module] {
+                ops.push(Op::Const(Value::Object(o)));
+                ops.push(op());
+            }
+            run_script(&mut world, ops).unwrap();
+            assert!(world.told::<SoundRequest>().is_empty(), "{name}");
+            for o in [creature, placeable, trigger, area, module] {
+                assert!(world.sound(o).is_none(), "{name}: {o}: no sound object's flags");
+            }
+        }
+    }
+
+    /// Both commands answer 0 and push nothing, whether or not something played or stopped (0x0065BD84, 0x0065BDD4): what
+    /// lay under the argument is left.
+    #[test]
+    fn soundobject_commands_push_nothing() {
+        for (name, op) in OBJECT_COMMANDS {
+            let (mut world, area, sound) = sound_world();
+            let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            for o in [sound, creature, crate::scripting::value::OBJECT_INVALID] {
+                let ops = vec![Op::Const(Value::Int(9)), Op::Const(Value::Object(o)), op()];
+                assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(9)], "{name}: {o}");
+            }
+        }
+    }
+
+    /// The play and the stop leave Active (+0x4A0) as it was: `ForScript_PlaySoundObject` (0x007C20F0) and 0x007C1FF0 write
+    /// the playing flag (+0x4A1) alone.
+    #[test]
+    fn soundobject_commands_leave_active_as_it_was() {
+        // (name, op, flags before, flags after, flags after on a fresh object, as made).
+        let rows: [(&str, fn() -> Op, (bool, bool), (bool, bool), (bool, bool)); 2] = [
+            ("play", play_sound_object, (false, false), (false, true), (true, true)),
+            ("stop", stop_sound_object, (true, true), (true, false), (true, false)),
+        ];
+        for (name, op, before, after, after_fresh) in rows {
+            let (mut world, _, sound) = sound_world();
+            set_flags(&mut world, sound, before.0, before.1);
+            run_script(&mut world, vec![Op::Const(Value::Object(sound)), op()]).unwrap();
+            assert_eq!(flags(&world, sound), after, "{name}");
+            let (mut world, _, sound) = sound_world();
+            run_script(&mut world, vec![Op::Const(Value::Object(sound)), op()]).unwrap();
+            assert_eq!(flags(&world, sound), after_fresh, "{name}: the Active it was made with");
         }
     }
 
@@ -670,37 +647,6 @@ mod tests {
             world.told::<SoundRequest>(),
             [SoundRequest::StopObject(sound), SoundRequest::StopObject(sound)]
         );
-    }
-
-    /// The stop leaves Active (+0x4A0) as it was: 0x007C1FF0 writes the playing flag (+0x4A1) alone.
-    #[test]
-    fn soundobjectstop_0x0065bd90_leaves_active_as_it_was() {
-        let (mut world, _, sound) = sound_world();
-        set_flags(&mut world, sound, true, true);
-        run_script(&mut world, vec![Op::Const(Value::Object(sound)), stop_sound_object()]).unwrap();
-        assert_eq!(flags(&world, sound), (true, false));
-        let (mut world, _, sound) = sound_world();
-        run_script(&mut world, vec![Op::Const(Value::Object(sound)), stop_sound_object()]).unwrap();
-        assert_eq!(flags(&world, sound), (true, false), "the Active it was made with");
-    }
-
-    /// The command answers 0 and pushes nothing, whether or not something stopped (0x0065BDD4).
-    #[test]
-    fn soundobjectstop_0x0065bd90_pushes_nothing() {
-        let (mut world, area, sound) = sound_world();
-        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        for o in [sound, creature, crate::scripting::value::OBJECT_INVALID] {
-            let stack = run_script(
-                &mut world,
-                vec![
-                    Op::Const(Value::Int(9)),
-                    Op::Const(Value::Object(o)),
-                    stop_sound_object(),
-                ],
-            )
-            .unwrap();
-            assert_eq!(stack, [Value::Int(9)], "{o}");
-        }
     }
 
     /// STOPSOUND (0x00651190) pops its one string (0x006511DA) and asks the backend to stop that event (0x00651203).
@@ -907,108 +853,72 @@ mod tests {
         assert_eq!(t.asked(), vec![(5, "click".to_owned())]);
     }
 
-    /// `GuiFSCommand::PlayGUISound` 0x0051BB60 cuts at the first space (0x0051BBAE): the row before it, the column all of
-    /// what follows (`substr(pos + 1)`, 0x0051BBE5), later spaces and all.
+    /// The two movie commands as (name, function): `GuiFSCommand::PlayGUISound` 0x0051BB60 and `StopGUISound` 0x0051BC50.
+    const GUI_FS_COMMANDS: [(&str, fn(&str) -> (i32, &str)); 2] = [
+        ("PlayGUISound", gui_fs_command_play_gui_sound),
+        ("StopGUISound", gui_fs_command_stop_gui_sound),
+    ];
+
+    /// Both commands cut at the first space (0x0051BBAE, 0x0051BC9E): the row before it, the column all of what follows
+    /// (`substr(pos + 1)`, 0x0051BBE5, 0x0051BCD5), later spaces and all. Only the space (0x20) cuts: a tab does not, so with
+    /// no space the column is the whole argument.
     #[test]
-    fn play_gui_sound_0x0051bb60_cuts_at_the_first_space() {
-        assert_eq!(gui_fs_command_play_gui_sound("43 Click"), (43, "Click"));
-        assert_eq!(gui_fs_command_play_gui_sound("7 Click Two "), (7, "Click Two "));
-        assert_eq!(gui_fs_command_play_gui_sound("7  Click"), (7, " Click"));
-        let cut = format!("5{PLAY_GUI_SOUND_SEPARATOR}Open");
-        assert_eq!(gui_fs_command_play_gui_sound(&cut), (5, "Open"));
-        // A tab is not the cut: the row reads up to it, the column is the whole argument (no space).
-        assert_eq!(gui_fs_command_play_gui_sound("5\tOpen"), (5, "5\tOpen"));
+    fn gui_fs_commands_cut_at_the_first_space() {
+        for (name, command) in GUI_FS_COMMANDS {
+            assert_eq!(command("43 Click"), (43, "Click"), "{name}");
+            assert_eq!(command("7 Click Two "), (7, "Click Two "), "{name}");
+            assert_eq!(command("7  Click"), (7, " Click"), "{name}");
+            let cut = format!("5{GUI_SOUND_SEPARATOR}Open");
+            assert_eq!(command(&cut), (5, "Open"), "{name}");
+            assert_eq!(command("5\tOpen"), (5, "5\tOpen"), "{name}: a tab is not the cut");
+        }
     }
 
-    /// The row is `ForScript_StringToInt`'s (0x004C0950, `wcstol` base 0): the base from the prefix, a sign, the rest
-    /// ignored, 0 for no digits; the command is handed on all the same.
+    /// The row is `ForScript_StringToInt`'s (0x004C0950, `wcstol` base 0): leading blanks skipped, the base from the prefix, a
+    /// sign, the rest ignored, 0 for no digits; the command is handed on all the same.
     #[test]
-    fn play_gui_sound_0x0051bb60_reads_the_row_as_wcstol_base_0() {
-        assert_eq!(gui_fs_command_play_gui_sound("0x10 Click"), (16, "Click"));
-        assert_eq!(gui_fs_command_play_gui_sound("010 Click"), (8, "Click"));
-        assert_eq!(gui_fs_command_play_gui_sound("-3 Click"), (-3, "Click"));
-        assert_eq!(gui_fs_command_play_gui_sound("12z Click"), (12, "Click"));
-        assert_eq!(gui_fs_command_play_gui_sound("abc Click"), (0, "Click"));
+    fn gui_fs_commands_read_the_row_as_wcstol_base_0() {
+        for (name, command) in GUI_FS_COMMANDS {
+            assert_eq!(command("0x10 Click"), (16, "Click"), "{name}");
+            assert_eq!(command("010 Click"), (8, "Click"), "{name}");
+            assert_eq!(command("-3 Click"), (-3, "Click"), "{name}");
+            assert_eq!(command("12z Click"), (12, "Click"), "{name}");
+            assert_eq!(command("abc Click"), (0, "Click"), "{name}");
+            assert_eq!(command("\t9 Click"), (9, "Click"), "{name}");
+        }
     }
 
     /// The argument is not trimmed first: a leading space is the first space (position 0), so the row is read from the
     /// empty text (0) and the column is the rest.
     #[test]
-    fn play_gui_sound_0x0051bb60_does_not_trim_the_argument() {
-        assert_eq!(gui_fs_command_play_gui_sound(" 43 Click"), (0, "43 Click"));
-        assert_eq!(gui_fs_command_play_gui_sound("43 "), (43, ""));
+    fn gui_fs_commands_do_not_trim_the_argument() {
+        for (name, command) in GUI_FS_COMMANDS {
+            assert_eq!(command(" 43 Click"), (0, "43 Click"), "{name}");
+            assert_eq!(command("43 "), (43, ""), "{name}");
+        }
     }
 
-    /// No space: `find` answers npos, the row is read from the whole argument and npos + 1 wraps to 0 (0x0051BBD6), so
-    /// the column is the whole argument too.
+    /// No space: `find` answers npos, the row is read from the whole argument and npos + 1 wraps to 0 (0x0051BBD6,
+    /// 0x0051BCC6), so the column is the whole argument too.
     #[test]
-    fn play_gui_sound_0x0051bb60_without_a_space_uses_the_whole_argument_for_both() {
-        assert_eq!(gui_fs_command_play_gui_sound("43"), (43, "43"));
-        assert_eq!(gui_fs_command_play_gui_sound("Click"), (0, "Click"));
-        assert_eq!(gui_fs_command_play_gui_sound(""), (0, ""));
+    fn gui_fs_commands_without_a_space_use_the_whole_argument_for_both() {
+        for (name, command) in GUI_FS_COMMANDS {
+            assert_eq!(command("43"), (43, "43"), "{name}");
+            assert_eq!(command("Click"), (0, "Click"), "{name}");
+            assert_eq!(command(""), (0, ""), "{name}");
+        }
     }
 
-    /// `GUIManager::PlayGUISound` (0x00522C30) is called on every path (0x0051BBFC): every argument gives a row and a
-    /// column, a negative row included (the callee is what drops it).
+    /// `GUIManager::PlayGUISound` (0x00522C30) and `StopGUISound` (0x00522DC0) are called on every path (0x0051BBFC,
+    /// 0x0051BCEC): every argument gives a row and a column, a negative row and an empty column included (the callee is
+    /// what drops a negative row).
     #[test]
-    fn play_gui_sound_0x0051bb60_always_hands_a_row_and_column_on() {
-        assert_eq!(gui_fs_command_play_gui_sound("-1 Click"), (-1, "Click"));
-        assert_eq!(gui_fs_command_play_gui_sound(" "), (0, ""));
-        assert_eq!(gui_fs_command_play_gui_sound("  "), (0, " "));
-    }
-
-    /// `GuiFSCommand::StopGUISound` 0x0051BC50 cuts at the first space (0x0051BC9E): the row before it, the column all of
-    /// what follows (`substr(pos + 1)`, 0x0051BCD5), later spaces and all.
-    #[test]
-    fn stop_gui_sound_0x0051bc50_cuts_at_the_first_space() {
-        assert_eq!(gui_fs_command_stop_gui_sound("43 Click"), (43, "Click"));
-        assert_eq!(gui_fs_command_stop_gui_sound("7 Click Two "), (7, "Click Two "));
-        let cut = format!("5{STOP_GUI_SOUND_SEPARATOR}Open");
-        assert_eq!(gui_fs_command_stop_gui_sound(&cut), (5, "Open"));
-    }
-
-    /// The argument is not trimmed first: a leading space is the cut (row 0), and a second space stays in the column.
-    #[test]
-    fn stop_gui_sound_0x0051bc50_does_not_trim_the_argument() {
-        assert_eq!(gui_fs_command_stop_gui_sound(" 43 Click"), (0, "43 Click"));
-        assert_eq!(gui_fs_command_stop_gui_sound("7  Click"), (7, " Click"));
-        assert_eq!(gui_fs_command_stop_gui_sound("43 "), (43, ""));
-    }
-
-    /// The row is `ForScript_StringToInt`'s (0x004C0950, `wcstol` base 0): leading blanks skipped, the base from the
-    /// prefix, a sign, the rest ignored, 0 for no digits.
-    #[test]
-    fn stop_gui_sound_0x0051bc50_reads_the_row_as_wcstol_base_0() {
-        assert_eq!(gui_fs_command_stop_gui_sound("0x10 Click"), (16, "Click"));
-        assert_eq!(gui_fs_command_stop_gui_sound("010 Click"), (8, "Click"));
-        assert_eq!(gui_fs_command_stop_gui_sound("-3 Click"), (-3, "Click"));
-        assert_eq!(gui_fs_command_stop_gui_sound("12z Click"), (12, "Click"));
-        assert_eq!(gui_fs_command_stop_gui_sound("abc Click"), (0, "Click"));
-        assert_eq!(gui_fs_command_stop_gui_sound("\t9 Click"), (9, "Click"));
-    }
-
-    /// Only the space (0x20) cuts: a tab does not, so with no space the column is the whole argument.
-    #[test]
-    fn stop_gui_sound_0x0051bc50_cuts_only_at_a_space() {
-        assert_eq!(gui_fs_command_stop_gui_sound("5\tOpen"), (5, "5\tOpen"));
-    }
-
-    /// No space: `find` answers npos, the row is read from the whole argument and npos + 1 wraps to 0 (0x0051BCC6), so
-    /// the column is the whole argument too.
-    #[test]
-    fn stop_gui_sound_0x0051bc50_without_a_space_uses_the_whole_argument_for_both() {
-        assert_eq!(gui_fs_command_stop_gui_sound("43"), (43, "43"));
-        assert_eq!(gui_fs_command_stop_gui_sound("Click"), (0, "Click"));
-        assert_eq!(gui_fs_command_stop_gui_sound(""), (0, ""));
-    }
-
-    /// `GUIManager::StopGUISound` (0x00522DC0) is called on every path (0x0051BCEC): every argument gives a row and a
-    /// column, a negative row and an empty column included (the callee is what drops a negative row).
-    #[test]
-    fn stop_gui_sound_0x0051bc50_always_hands_a_row_and_column_on() {
-        assert_eq!(gui_fs_command_stop_gui_sound("-1 Click"), (-1, "Click"));
-        assert_eq!(gui_fs_command_stop_gui_sound("0 "), (0, ""));
-        assert_eq!(gui_fs_command_stop_gui_sound(" "), (0, ""));
-        assert_eq!(gui_fs_command_stop_gui_sound("  "), (0, " "));
+    fn gui_fs_commands_always_hand_a_row_and_column_on() {
+        for (name, command) in GUI_FS_COMMANDS {
+            assert_eq!(command("-1 Click"), (-1, "Click"), "{name}");
+            assert_eq!(command("0 "), (0, ""), "{name}");
+            assert_eq!(command(" "), (0, ""), "{name}");
+            assert_eq!(command("  "), (0, " "), "{name}");
+        }
     }
 }
