@@ -1,16 +1,16 @@
 //! The shader families the host's materials draw a pass's pixel shader with, and the draw groups' order (moved from the
 //! app's render/material.rs, #392).
 
-/// The game draws in the groups of `dadefaultsub.sub.xml` (packages/core/data/subqueuefiles.erf; core's SubmissionProgram,
-/// DAOLib #293; dev/EFFECTS.md, "The draw order"), in the order the file lists them: among them the sky dome (`SkyDome`,
-/// the clouds' draw among it), the water (`WaterPlanes`: "render water planes before everything else transparent"), and
-/// `TransparentGeometry`, the emitters and the transparent class sorted farthest first. Paragon sorts its one transparent
-/// phase by the eye's distance from each mesh's origin plus the material's bias (the sort key, `Transparent3d`'s
-/// distance, which paragon's render/draw_order.rs puts in place of Bevy's view depth, #430), so a material is
-/// given a bias of its group's distance in groups from `TransparentGeometry`, `GROUP_STEP` a group, past any depth a level
-/// has: a water plane's middle can lie behind the camera (the Fade's, 1000 m square, put it after the anvil's fire and over
-/// the flames, #212). `group` is the group the program puts the material in, the one that claims it
-/// (`daolib_sys::Materials::draw_group`; a `keep copy` class draws it in an earlier group too) among `groups`
+/// The game draws in the groups of `dadefaultsub.sub.xml` (packages/core/data/subqueuefiles.erf; core's
+/// SubmissionProgram, DAOLib #293; dev/EFFECTS.md, "The draw order"), in the order the file lists them: among them the
+/// sky dome (`SkyDome`, the clouds' draw among it), the water (`WaterPlanes`: "render water planes before everything
+/// else transparent"), and `TransparentGeometry`, the emitters and the transparent class sorted farthest first. Paragon
+/// sorts its one transparent phase by the eye's distance from each mesh's origin plus the material's bias (the sort
+/// key, `Transparent3d`'s distance, which paragon's render/draw_order.rs puts in place of Bevy's view depth, #430), so
+/// a material is given a bias of its group's distance in groups from `TransparentGeometry`, `GROUP_STEP` a group, past
+/// any depth a level has: a water plane's middle can lie behind the camera (the Fade's, 1000 m square, put it after the
+/// anvil's fire and over the flames, #212). `group` is the group the program puts the material in, the one that claims
+/// it (`daolib_sys::Materials::draw_group`; a `keep copy` class draws it in an earlier group too) among `groups`
 /// (`daolib_sys::Materials::draw_groups`); 0 where it is in none or the program has no `TransparentGeometry`.
 pub fn order_bias(groups: &[String], group: Option<usize>) -> f32 {
     let Some(transparent) = groups.iter().position(|g| g == "TransparentGeometry") else {
@@ -65,22 +65,23 @@ pub const EYELASH_VARIANT: u8 = 7;
 /// Character.sta: opaque), a head's lower hair (model_lod.rs).
 pub const HAIR2_VARIANT: u8 = 8;
 
-/// `DaoCharacterParams::variant`'s x for Cloth.mat's Cloth1.psh with Cloth1.vsh (DAOElgaraShaders out-asm cloth1.vsh.fxo
-/// and cloth1.psh.fxo, fxc /dumpbin, read 2026-10-24), on a level's banners, flags and tent cloth: Ch1 (variant 5)'s four
-/// tints with the vertex's normal in place of the normal map (as Ch2), a heraldry map (smpHeraldry, s6) under the colour.
-/// DAMshOpqe2S.sta and, for the Blend semantic, DAMshNorm2S.sta: both cull nothing.
+/// `DaoCharacterParams::variant`'s x for Cloth.mat's Cloth1.psh with Cloth1.vsh (DAOElgaraShaders out-asm
+/// cloth1.vsh.fxo and cloth1.psh.fxo, fxc /dumpbin, read 2026-10-24), on a level's banners, flags and tent cloth: Ch1
+/// (variant 5)'s four tints with the vertex's normal in place of the normal map (as Ch2), a heraldry map (smpHeraldry,
+/// s6) under the colour. DAMshOpqe2S.sta and, for the Blend semantic, DAMshNorm2S.sta: both cull nothing.
 pub const CLOTH_VARIANT: u8 = 9;
 
 /// `DaoCharacterParams::variant`'s x for the `multnt` shaders (Ch1MulTnt.psh and its Ch2, Alph and Em twins; listing of
-/// ch1multnt.psh from the install's shaders.erf, read against ch1notnt.psh and ch1.psh): Ch1ArmTnt's skin and tinted colours
-/// multiplied on the texture, `decal x skin x (1 + (tinted - 1) x (w.r + w.g + w.b))`, and Ch1's four-channel tinted highlight.
+/// ch1multnt.psh from the install's shaders.erf, read against ch1notnt.psh and ch1.psh): Ch1ArmTnt's skin and tinted
+/// colours multiplied on the texture, `decal x skin x (1 + (tinted - 1) x (w.r + w.g + w.b))`, and Ch1's four-channel
+/// tinted highlight.
 const MULTNT_VARIANT: u8 = 10;
 
 /// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt, 1 Ch1NoTnt, 5 Ch1
 /// (LerpedTint: helmets, weapons), 10 Ch1MulTnt. Each comes also as its Ch1Alph twin, which differs only in taking the
-/// decal's alpha times the opacity as its alpha (Ch1AlphArmTnt.psh against Ch1ArmTnt.psh), and as its Em twin, which adds the
-/// emissive mask as light (`character_emissive`); the four tints with `em`, `alph`, and both (`ch1alphemmultnt.psh`) are
-/// the install's. Each Ch2 shader is its Ch1 one's (`character_ch2`).
+/// decal's alpha times the opacity as its alpha (Ch1AlphArmTnt.psh against Ch1ArmTnt.psh), and as its Em twin, which
+/// adds the emissive mask as light (`character_emissive`); the four tints with `em`, `alph`, and both
+/// (`ch1alphemmultnt.psh`) are the install's. Each Ch2 shader is its Ch1 one's (`character_ch2`).
 pub fn character_variant(pixel_shader: &str) -> Option<u8> {
     match pixel_shader {
         // Weapon1 (Weapon.mat) is Ch1 with a heraldry texture under the albedo (lerped to it by its alpha, the
@@ -103,9 +104,9 @@ pub fn character_variant(pixel_shader: &str) -> Option<u8> {
     }
 }
 
-/// Whether a character pixel shader reads the emissive mask (smpEmissiveMask, s4) and adds it to the lit colour as light:
-/// the `em` variants of Ch1, Ch2 and Weapon1 (DAOElgaraShaders' survey of Character.mat: `D * albedo + emissive`, then the
-/// highlights).
+/// Whether a character pixel shader reads the emissive mask (smpEmissiveMask, s4) and adds it to the lit colour as
+/// light: the `em` variants of Ch1, Ch2 and Weapon1 (DAOElgaraShaders' survey of Character.mat: `D * albedo +
+/// emissive`, then the highlights).
 pub fn character_emissive(pixel_shader: &str) -> bool {
     ["ch1em", "ch2em", "ch1alphem", "ch2alphem"]
         .iter()
@@ -150,7 +151,8 @@ pub enum StaticVariant {
     /// Static3.psh: the far level meshes' vertex-lit shader (static.mat's LOD3): lightmap, the
     /// lamps and sun worked out at the vertices, no normal map or highlight.
     Static3 = 8,
-    /// Static3_Alpha.psh: Static3 with the diffuse texture's alpha times the opacity as its alpha (static.mat's LOD3Punch).
+    /// Static3_Alpha.psh: Static3 with the diffuse texture's alpha times the opacity as its alpha (static.mat's
+    /// LOD3Punch).
     Static3Alpha = 9,
 }
 

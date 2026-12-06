@@ -288,7 +288,8 @@ pub const MESH_PARTICLE_HALF: f32 = 0.5;
 pub const MESH_PARTICLE_CARRY_STEP: f32 = 1e-6;
 pub const SPRITE_CARRY_STEP: f32 = 1e-6;
 
-/// One step of a particle's motion at `position` with `velocity` and `age` (the one particle rule, [`Particle::advance`]).
+/// One step of a particle's motion at `position` with `velocity` and `age` (the one particle rule,
+/// [`Particle::advance`]).
 pub fn sprite_particle_update(
     position: &mut Vec3,
     velocity: &mut Vec3,

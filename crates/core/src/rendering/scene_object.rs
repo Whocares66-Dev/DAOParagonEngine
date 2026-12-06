@@ -1,18 +1,18 @@
-//! The rules of the renderer's scene object (`GraphicsStructures::Object`, 0x310 bytes) and its nodes that need no engine,
-//! read in the GOG exe (DAOLib dev/SCENE.md for the layout): what a change of the object's flag bits does to its nodes,
-//! how its tint is made of a colour and an alpha, and its bounds from its mesh nodes. Paragon's Bevy side draws; these are
-//! the rules it follows.
+//! The rules of the renderer's scene object (`GraphicsStructures::Object`, 0x310 bytes) and its nodes that need no
+//! engine, read in the GOG exe (DAOLib dev/SCENE.md for the layout): what a change of the object's flag bits does to
+//! its nodes, how its tint is made of a colour and an alpha, and its bounds from its mesh nodes. Paragon's Bevy side
+//! draws; these are the rules it follows.
 //!
 //! - `Object::SetFlagBits` (0x00549640) changes the flag word (+0x3C; SCENE.md's +0x260 of the
 //!   interface) and calls `OnFlagsChanged` (0x005489A0) with the old word, always.
-//! - `OnFlagsChanged`: when flag 1 or flag 2 differs from before, every renderable node (the vector at +0x64) has its flag
-//!   0x200 cleared when the object has 1 and not 2, set otherwise, and a node whose word changed has Umbra's properties
-//!   synced (`IRenderableNode::SyncUmbraProperties` 0x0053AD40); then the object's Umbra proxy visibility is synced
-//!   (`SyncUmbraProxyVisibility` 0x00543B40). Else when flag 0x4000 differs, only the proxy is synced.
-//! - `Object::SetTintColor` (0x00546920) and `SetTintAlpha` (0x00546970) each build a four-float tint from the one given and
-//!   the other half of the object's own, and hand it to `ApplyTintColor` (0x005452C0) for every mesh node.
-//! - `Object::ComputeBoundsFromMeshNodes` (0x00549140): the box of the mesh nodes that have bounds, each box moved by its
-//!   node's world translation and by minus the object's place; none gives zeros.
+//! - `OnFlagsChanged`: when flag 1 or flag 2 differs from before, every renderable node (the vector at +0x64) has its
+//!   flag 0x200 cleared when the object has 1 and not 2, set otherwise, and a node whose word changed has Umbra's
+//!   properties synced (`IRenderableNode::SyncUmbraProperties` 0x0053AD40); then the object's Umbra proxy visibility is
+//!   synced (`SyncUmbraProxyVisibility` 0x00543B40). Else when flag 0x4000 differs, only the proxy is synced.
+//! - `Object::SetTintColor` (0x00546920) and `SetTintAlpha` (0x00546970) each build a four-float tint from the one
+//!   given and the other half of the object's own, and hand it to `ApplyTintColor` (0x005452C0) for every mesh node.
+//! - `Object::ComputeBoundsFromMeshNodes` (0x00549140): the box of the mesh nodes that have bounds, each box moved by
+//!   its node's world translation and by minus the object's place; none gives zeros.
 
 use crate::math::vec4::{Vec4, normalize_w};
 use crate::math::{Mat4, Quat, Vec3};
@@ -31,12 +31,12 @@ pub const PROXY_ONLY: u32 = 0x4000;
 const FLAG_0X100_SHIFT: u32 = 8;
 /// The bit of the shifted word it keeps: the `AND AL, 0x1` at 0x00537FA3.
 const FLAG_0X100_LOW_BIT: u32 = 1;
-/// The object's flag 0x100: the bit `ObjectLacksFlag0x100` (0x00537F90) tests, the word's bit 8 (its shift at 0x00537F9E
-/// and mask at 0x00537FA3).
+/// The object's flag 0x100: the bit `ObjectLacksFlag0x100` (0x00537F90) tests, the word's bit 8 (its shift at
+/// 0x00537F9E and mask at 0x00537FA3).
 pub const FLAG_0X100: u32 = FLAG_0X100_LOW_BIT << FLAG_0X100_SHIFT;
-/// The object's flag 0x2000: its animation is timed by the animation manager's real clock, which goes on while the game is
-/// paused (`GetFrameDelta` 0x005502D0: the word shifted down 13 at 0x005502E3 and inverted at 0x005502E6 is the `game`
-/// argument of `AnimationManager::GetFrameDelta` 0x00810340). An effect's PauseAnimate row sets it (0x007EA9CA).
+/// The object's flag 0x2000: its animation is timed by the animation manager's real clock, which goes on while the game
+/// is paused (`GetFrameDelta` 0x005502D0: the word shifted down 13 at 0x005502E3 and inverted at 0x005502E6 is the
+/// `game` argument of `AnimationManager::GetFrameDelta` 0x00810340). An effect's PauseAnimate row sets it (0x007EA9CA).
 pub const PAUSE_ANIMATE: u32 = 0x2000;
 /// The object's own animation speed (+0x2E8, a double) as its constructor leaves it: the `FLD1` at 0x0054FD5C. Only
 /// `Object::SetAnimationSpeed` (0x0054F830) writes it otherwise, and no function of the exe calls that (the effects
@@ -44,10 +44,11 @@ pub const PAUSE_ANIMATE: u32 = 0x2000;
 /// controller's speed multiplier).
 pub const ANIMATION_SPEED: f64 = 1.0;
 
-/// An object's animation frame delta (`Object::GetFrameDelta` 0x005502D0, which `ModelAnimationTree::UpdateWeights` 0x00814340
-/// inlines at 0x00814348..0x0081437A to step its weight tweens): the animation manager's delta of the frame, its real clock's
-/// (+0x80) for an object with [`PAUSE_ANIMATE`] and its game clock's (+0x88) otherwise (`AnimationManager::GetFrameDelta`
-/// 0x00810340), times the object's animation speed (the `FMUL` of +0x2E8 at 0x005502F3 and 0x0081436B), stored as a float.
+/// An object's animation frame delta (`Object::GetFrameDelta` 0x005502D0, which `ModelAnimationTree::UpdateWeights`
+/// 0x00814340 inlines at 0x00814348..0x0081437A to step its weight tweens): the animation manager's delta of the frame,
+/// its real clock's (+0x80) for an object with [`PAUSE_ANIMATE`] and its game clock's (+0x88) otherwise
+/// (`AnimationManager::GetFrameDelta` 0x00810340), times the object's animation speed (the `FMUL` of +0x2E8 at
+/// 0x005502F3 and 0x0081436B), stored as a float.
 pub fn frame_delta(flags: u32, game: f32, real: f32, speed: f64) -> f32 {
     let delta = if flags & PAUSE_ANIMATE != 0 { real } else { game };
     (f64::from(delta) * speed) as f32
@@ -82,14 +83,14 @@ pub fn on_flags_changed(old: u32, new: u32) -> FlagsChanged {
 pub struct ObjectFlags(pub u32);
 
 impl ObjectFlags {
-    /// `GraphicsStructures::Object::GetFlags` (0x0054F850): the whole flag word, as it stands (the same word `SetFlagBits`
-    /// and `ClearFlagBits` change).
+    /// `GraphicsStructures::Object::GetFlags` (0x0054F850): the whole flag word, as it stands (the same word
+    /// `SetFlagBits` and `ClearFlagBits` change).
     pub const fn get_flags(&self) -> u32 {
         self.0
     }
 
-    /// `SetFlagBits` (0x00549640): the bits on, and what to do (always asked, as the exe calls it whether or not the word
-    /// changed; the answer is then empty).
+    /// `SetFlagBits` (0x00549640): the bits on, and what to do (always asked, as the exe calls it whether or not the
+    /// word changed; the answer is then empty).
     pub fn set_flag_bits(&mut self, mask: u32) -> FlagsChanged {
         let old = self.0;
         self.0 |= mask;
@@ -105,22 +106,24 @@ pub struct ObjectTint {
 }
 
 impl ObjectTint {
-    /// `SetTintColor` (0x00546920): the colour from the caller, the alpha the object's. Returns the four floats applied.
+    /// `SetTintColor` (0x00546920): the colour from the caller, the alpha the object's. Returns the four floats
+    /// applied.
     pub fn set_tint_color(&mut self, rgb: [f32; 3]) -> [f32; 4] {
         self.rgb = rgb;
         self.applied()
     }
 
-    /// `SetTintAlpha` (0x00546970): the alpha from the caller, the colour the object's. Returns the four floats applied.
+    /// `SetTintAlpha` (0x00546970): the alpha from the caller, the colour the object's. Returns the four floats
+    /// applied.
     pub fn set_tint_alpha(&mut self, alpha: f32) -> [f32; 4] {
         self.alpha = alpha;
         self.applied()
     }
 
-    /// `AnimBase::SetTintColor` (0x00A5D730), the model's slot 0x24, unforced (every caller pushes 0: `CCPlaceable::SetGlow`
-    /// 0x0074BD00, `CCCreature::SetGlow` 0x006A1B80): a colour equal to the one held, in each of x, y and z exactly
-    /// (`Vector3::NotEquals` 0x004D4EF0), changes nothing and gives none; another is kept and handed on to
-    /// [`Self::set_tint_color`] (slot 0x10c, 0x00546920), the four floats applied returned.
+    /// `AnimBase::SetTintColor` (0x00A5D730), the model's slot 0x24, unforced (every caller pushes 0:
+    /// `CCPlaceable::SetGlow` 0x0074BD00, `CCCreature::SetGlow` 0x006A1B80): a colour equal to the one held, in each of
+    /// x, y and z exactly (`Vector3::NotEquals` 0x004D4EF0), changes nothing and gives none; another is kept and handed
+    /// on to [`Self::set_tint_color`] (slot 0x10c, 0x00546920), the four floats applied returned.
     pub fn anim_base_set_tint_color(&mut self, rgb: [f32; 3]) -> Option<[f32; 4]> {
         (self.rgb != rgb).then(|| self.set_tint_color(rgb))
     }
@@ -130,21 +133,22 @@ impl ObjectTint {
     }
 }
 
-/// A mesh node's contribution to the object's bounds: its own box (None: the node has none, as its slot 0x84 answers) and its
-/// world translation.
+/// A mesh node's contribution to the object's bounds: its own box (None: the node has none, as its slot 0x84 answers)
+/// and its world translation.
 #[derive(Debug, Clone, Copy)]
 pub struct NodeBox {
     pub bounds: Option<(Vec3, Vec3)>,
     pub world_translation: Vec3,
 }
 
-/// `ComputeBoundsFromMeshNodes` (0x00549140): the least box holding every node's box moved to the node's place, relative to
-/// the object's `place` (+0x100). No node with a box gives (0, 0, 0) both (the out-parameters' `FLDZ` stores, 0x0054922F).
-/// Only the place's position is taken off (no rotation). The first node with a box sets both corners (0x0054931B), then
-/// every node's moved corners are folded in. Each moved corner is box + translation then minus the place on the x87
-/// stack, rounded to a float once (0x005493A9). The fold keeps the held corner unless the moved one is strictly beyond it:
-/// min takes the node's only when the held is greater (`TEST AH, 0x41`, `JZ` at 0x005493DE), max only when the held is less
-/// (`TEST AH, 0x5`, `JNP` at 0x0054946E), so an equal or unordered compare keeps the held value.
+/// `ComputeBoundsFromMeshNodes` (0x00549140): the least box holding every node's box moved to the node's place,
+/// relative to the object's `place` (+0x100). No node with a box gives (0, 0, 0) both (the out-parameters' `FLDZ`
+/// stores, 0x0054922F). Only the place's position is taken off (no rotation). The first node with a box sets both
+/// corners (0x0054931B), then every node's moved corners are folded in. Each moved corner is box + translation then
+/// minus the place on the x87 stack, rounded to a float once (0x005493A9). The fold keeps the held corner unless the
+/// moved one is strictly beyond it: min takes the node's only when the held is greater (`TEST AH, 0x41`, `JZ` at
+/// 0x005493DE), max only when the held is less (`TEST AH, 0x5`, `JNP` at 0x0054946E), so an equal or unordered compare
+/// keeps the held value.
 pub fn bounds_from_mesh_nodes(place: Vec3, nodes: &[NodeBox]) -> (Vec3, Vec3) {
     let moved = |corner: Vec3, at: Vec3| -> [f32; 3] {
         let one = |corner: f32, at: f32, place: f32| ((f64::from(corner) + f64::from(at)) - f64::from(place)) as f32;
@@ -201,9 +205,9 @@ const QUARTER: f64 = 0.25;
 /// keeps the first bone node so named, the case not compared (`EqualsNoCase`), while the game draws.
 pub const ROOT_BONE: &str = "Root";
 
-/// What `GraphicsStructures::Object::GetWorldBoundingSphere` (0x00545540, the `IBaseObject`'s slot 47) reads of an object:
-/// its flags (slot 41, `GetFlags` 0x0054F850), its box (`boundsMin`, `boundsMax`), its place, orientation and uniform
-/// scale, the world translation of the node it tracks (`trackedNode`, [`ROOT_BONE`]), and the sphere it holds
+/// What `GraphicsStructures::Object::GetWorldBoundingSphere` (0x00545540, the `IBaseObject`'s slot 47) reads of an
+/// object: its flags (slot 41, `GetFlags` 0x0054F850), its box (`boundsMin`, `boundsMax`), its place, orientation and
+/// uniform scale, the world translation of the node it tracks (`trackedNode`, [`ROOT_BONE`]), and the sphere it holds
 /// (`boundingSphereCenter`, `boundingSphereRadius`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ObjectBounds {
@@ -258,10 +262,10 @@ fn corner_over_w(corner: Vec4) -> Vec3 {
 impl ObjectBounds {
     /// `ObjectBlueprint::Instantiate` (0x00568590): the object's box is its blueprint's (the model's last `bbox`,
     /// `ModelHierarchyReader::ReadNodeBoundingBox` 0x0058D2F0), each corner over its w; then each part's
-    /// `ExpandObjectBounds` (0x00566410), in the parts' order, widens it by the part's blueprint's box: each corner times
-    /// 1 over its w (1 where the w is 0: the `FDIVRP` at 0x005664F0, the `FLD1` at 0x005664F4), the minimum by `MINPS`
-    /// (0x00566538) and the maximum by `MAXPS`, which keep the object's lane only where it is strictly beyond the part's,
-    /// so an equal or unordered compare takes the part's. Everything else is as [`ObjectBounds::default`].
+    /// `ExpandObjectBounds` (0x00566410), in the parts' order, widens it by the part's blueprint's box: each corner
+    /// times 1 over its w (1 where the w is 0: the `FDIVRP` at 0x005664F0, the `FLD1` at 0x005664F4), the minimum by
+    /// `MINPS` (0x00566538) and the maximum by `MAXPS`, which keep the object's lane only where it is strictly beyond
+    /// the part's, so an equal or unordered compare takes the part's. Everything else is as [`ObjectBounds::default`].
     pub fn instantiate(blueprint: [Vec4; 2], parts: impl IntoIterator<Item = [Vec4; 2]>) -> Self {
         let [min, max] = blueprint;
         let mut bounds = Self {
@@ -292,9 +296,9 @@ impl ObjectBounds {
     /// matrix of the object's orientation, scale and a translation (`FromQuaternionTranslationScale` 0x004D3E30,
     /// `MultiplyVector4` 0x004D3730, then over its w): the tracked node's world translation where the object has
     /// [`FLAG_0X100`] and tracks a node (0x005455E2-0x0054560E), its place otherwise. The radius is half the diagonal
-    /// (0x00545750); for an object so tracked, the distance from its place to the centre where its square is more than a
-    /// quarter of the squared diagonal (stored as a float, 0x0054570D; an unordered compare takes the half diagonal). An
-    /// object with [`KEEPS_SPHERE`] then holds the sphere made, its centre's w 1, and takes [`SPHERE_HELD`]
+    /// (0x00545750); for an object so tracked, the distance from its place to the centre where its square is more than
+    /// a quarter of the squared diagonal (stored as a float, 0x0054570D; an unordered compare takes the half diagonal).
+    /// An object with [`KEEPS_SPHERE`] then holds the sphere made, its centre's w 1, and takes [`SPHERE_HELD`]
     /// (0x0054576C-0x005457C7).
     ///
     /// `Math::FastSqrt` (0x0052CFF0) is the processor's estimate refined; the exact root is taken.
@@ -913,8 +917,8 @@ mod bounds_tests {
         assert!((radius - half_diagonal).abs() < 1e-6, "{radius}");
     }
 
-    /// 0x00545582, 0x0054576C-0x005457C7: an object with flag 0x10000 shall hold the first sphere it makes and give that
-    /// one after, wherever it goes; one without shall make its sphere anew each time.
+    /// 0x00545582, 0x0054576C-0x005457C7: an object with flag 0x10000 shall hold the first sphere it makes and give
+    /// that one after, wherever it goes; one without shall make its sphere anew each time.
     #[test]
     fn world_bounding_sphere_0x00545540_flag_0x10000_holds_the_first_sphere() {
         let mut kept = ObjectBounds {

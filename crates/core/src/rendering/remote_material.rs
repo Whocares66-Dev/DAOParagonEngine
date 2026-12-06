@@ -72,10 +72,10 @@ pub fn remove_remote_material<M: PartialEq>(laid: &mut Option<M>, effects: Optio
 
 /// `GraphicsStructures::Object::ApplyRemoteMaterial` (0x00546350): the object lays `remote` on itself. Each mesh node's
 /// material (slot +0x18) that has the `mml_tRMPDecal` texture parameter (`HasTextureParameter` 0x004FF330) is given the
-/// remote material's decal (`SetTextureParameter` 0x004F5CE0, its +0x10); `takes_decal` says whether any of the object's
-/// materials has it. When one does, the object holds `remote` as the one laid (+0x2F8, its byte +0x2FC set, 0x0054645C),
-/// over whatever was laid, and true is returned. With no remote material (null, 0x0054637F; `TakeOverFrom` 0x0054E725
-/// hands on the other object's slot, which may be empty) or no material taking the decal, nothing changes.
+/// remote material's decal (`SetTextureParameter` 0x004F5CE0, its +0x10); `takes_decal` says whether any of the
+/// object's materials has it. When one does, the object holds `remote` as the one laid (+0x2F8, its byte +0x2FC set,
+/// 0x0054645C), over whatever was laid, and true is returned. With no remote material (null, 0x0054637F; `TakeOverFrom`
+/// 0x0054E725 hands on the other object's slot, which may be empty) or no material taking the decal, nothing changes.
 ///
 /// Left: the slot and byte are written once, not once per material taking the decal (0x0054645C in the loop writes the
 /// same pointer each time); the vector accessor's out-of-range default (0x005463C2), which a loop up to the vector's

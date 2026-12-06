@@ -7,9 +7,9 @@
 pub const DEFAULT_MATERIAL_OBJECT: &str = "Default_Miss01.mao";
 
 /// `SetMaterialObject` (0x004F49B0): the name of the material object an instance takes. The one given when
-/// `MaterialObject::IsValid` (0x004FE920, the flag `ApplyMaterialDefaults` 0x00502BB0 leaves) says so (0x004F49EC), else
-/// the default material object (`MaterialObjectManager::GetObject` of the default name). The flag is clear when the
-/// object's material is not valid (`Material::Validate` 0x00503240: it has a valid semantic, any of them, not the
+/// `MaterialObject::IsValid` (0x004FE920, the flag `ApplyMaterialDefaults` 0x00502BB0 leaves) says so (0x004F49EC),
+/// else the default material object (`MaterialObjectManager::GetObject` of the default name). The flag is clear when
+/// the object's material is not valid (`Material::Validate` 0x00503240: it has a valid semantic, any of them, not the
 /// object's own). `ApplyParamDefaults` 0x005028C0 can clear it too, but only for a Vector4f array parameter with no
 /// "has a value" byte, which `MaterialArtVector4f::SetDefault` 0x0050F540 sets for every parameter a .mat makes
 /// (0x0050F540's first statement, called by `CreateArt` with the empty text where there is no Default): never.
@@ -18,8 +18,8 @@ pub fn set_material_object(name: &str, material_valid: bool) -> &str {
 }
 
 /// Whether an instance that kept its material object draws anything: not when its own semantic (the object's
-/// `DefaultSemantic`, else the material's default) has no technique, valid being the other semantics' business only
-/// for the material (`MaterialObjectInstance::Render` 0x004F5840 draws what the semantic's technique gives, 0x004F58FD).
+/// `DefaultSemantic`, else the material's default) has no technique, valid being the other semantics' business only for
+/// the material (`MaterialObjectInstance::Render` 0x004F5840 draws what the semantic's technique gives, 0x004F58FD).
 pub fn instance_draws(own_semantic_valid: bool) -> bool {
     own_semantic_valid
 }
@@ -32,10 +32,10 @@ const SKIPPED_OPACITY: f32 = 0.0;
 /// fade considered. `override_applied` is whether its `MaterialStateOverride` put its states on the passes this frame
 /// (+0xD1, the override's +0x1D, which `MaterialStateOverride::Apply` 0x004F5720 sets while the fade is on, +0xD0).
 /// `opacity` is the override's mml_fOpacityMultiplier (+0xDC, the parameter `SetOpacity` 0x004F43C0 writes the fade's
-/// opacity to), `None` before any opacity was set. A faded instance at an opacity of exactly 0 draws nothing (0x004F58E8:
-/// Render returns at once). An opacity of -0 counts as 0, and a NaN is drawn: the FCOMP is unordered, and the JP at
-/// 0x004F58E6 takes the draw. Any other opacity draws its passes under the override's states (0x004F58EF, the flag the
-/// passes are given). An instance with no fade on draws them too. Whether it has a semantic at all is
+/// opacity to), `None` before any opacity was set. A faded instance at an opacity of exactly 0 draws nothing
+/// (0x004F58E8: Render returns at once). An opacity of -0 counts as 0, and a NaN is drawn: the FCOMP is unordered, and
+/// the JP at 0x004F58E6 takes the draw. Any other opacity draws its passes under the override's states (0x004F58EF, the
+/// flag the passes are given). An instance with no fade on draws them too. Whether it has a semantic at all is
 /// [`instance_draws`].
 pub fn render(override_applied: bool, opacity: Option<f32>) -> bool {
     !(override_applied && opacity == Some(SKIPPED_OPACITY))
@@ -161,8 +161,8 @@ pub fn parse_material_category(token: &str) -> u64 {
 }
 
 /// `Graphics::ParseMaterialCategories` (0x004F6B40): the categories a list names, the bits of its names or'd together.
-/// The list is split at commas and spaces, empty names between them skipped (`wcstok` with ", ", 0x00AF0C98), and a name
-/// that is no category adds nothing ([`parse_material_category`]).
+/// The list is split at commas and spaces, empty names between them skipped (`wcstok` with ", ", 0x00AF0C98), and a
+/// name that is no category adds nothing ([`parse_material_category`]).
 ///
 /// Left: the exe reads only the list's first 0x1FF wide characters (its static buffer at 0xC30488, the CMP with 0x200
 /// at 0x004F6B5F). No list reaches that: every caller but `MaterialSemantic::SetCategories` (0x004F6D60) passes one
@@ -279,7 +279,8 @@ pub fn apply_material_params<P: Clone>(
     }
 }
 
-/// The mode [`apply_morph`] puts a morph on in: its parameters set, its vertices taken (the `SUB EAX, 0x0` at 0x0055B585).
+/// The mode [`apply_morph`] puts a morph on in: its parameters set, its vertices taken (the `SUB EAX, 0x0` at
+/// 0x0055B585).
 pub const MORPH_MODE_APPLY: i32 = 0;
 /// The mode that sets the morph's parameters and takes no vertices (the `SUB EAX, 0x1` at 0x0055B58E).
 pub const MORPH_MODE_PARAMETERS: i32 = 1;
@@ -330,9 +331,9 @@ pub fn apply_morph<P: Clone>(
 }
 
 /// `MaterialObjectManager::Load` (0x004F72D0): the resource a material object is read from, `exists` saying whether the
-/// install has a resource of that name. The name is made a ".mao" one when it is shorter than 4 characters or does not end
-/// in ".mao" (0x004F735C, 0x004F738F, case-insensitive); "X.mao.xml" is looked up first, and "X.mao" only when it is
-/// not found (0x004F7485). `None` when neither is (0x004F74FF: nothing is parsed, the object stays null and
+/// install has a resource of that name. The name is made a ".mao" one when it is shorter than 4 characters or does not
+/// end in ".mao" (0x004F735C, 0x004F738F, case-insensitive); "X.mao.xml" is looked up first, and "X.mao" only when it
+/// is not found (0x004F7485). `None` when neither is (0x004F74FF: nothing is parsed, the object stays null and
 /// `GetObject` 0x004F78E0 takes the default material object).
 pub fn material_object_resource(name: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
     let lower = name.to_ascii_lowercase();
@@ -357,17 +358,18 @@ pub trait MaterialObjectManager {
     type Object: Clone;
     /// `Find` 0x004F7230: the object held under `name`, if any.
     fn find(&self, name: &str) -> Option<Self::Object>;
-    /// `Load` 0x004F72D0: the object read from `name`'s resource ([`material_object_resource`]); `None` when there is no
-    /// resource or it does not parse.
+    /// `Load` 0x004F72D0: the object read from `name`'s resource ([`material_object_resource`]); `None` when there is
+    /// no resource or it does not parse.
     fn load(&mut self, name: &str) -> Option<Self::Object>;
     /// `Register` 0x004F7830: holds a loaded object under `name`.
     fn register(&mut self, name: &str, object: Self::Object);
 }
 
 /// `MaterialObjectManager::GetObject` (0x004F78E0): the material object of `name`. The one held under it (0x004F7930);
-/// else the one loaded from its resource, which is registered (0x004F7967); else, when that gives no object, the default
-/// material object ([`DEFAULT_MATERIAL_OBJECT`], 0x004F6F30), asked for the same way (0x004F7991). The name that gave
-/// no object being the default's, compared case-insensitively (0x004F797C), it is not asked again and there is none.
+/// else the one loaded from its resource, which is registered (0x004F7967); else, when that gives no object, the
+/// default material object ([`DEFAULT_MATERIAL_OBJECT`], 0x004F6F30), asked for the same way (0x004F7991). The name
+/// that gave no object being the default's, compared case-insensitively (0x004F797C), it is not asked again and there
+/// is none.
 pub fn get_object<M: MaterialObjectManager + ?Sized>(manager: &mut M, name: &str) -> Option<M::Object> {
     if let Some(held) = manager.find(name) {
         return Some(held);
@@ -446,14 +448,15 @@ const LIGHTMAP_DECLARATION: &str = "lightmap";
 /// The parameter a lightmap is bound to: the wide string "mml_tLightmap" at 0x00AF2810 (0x004F643A).
 pub const LIGHTMAP_PARAMETER: &str = "mml_tLightmap";
 
-/// `Graphics::MaterialObjectInstance::ApplyDeclaredTextures` (0x004F6310): the textures an instance binds for its material
-/// object's declared textures (`requests`, `GetDeclaredTextures` 0x004FE910) given a texture variant `infix`, as
-/// (parameter, texture) pairs in the declarations' order. With an infix, each is its `base` + the infix + its `extension`
-/// (0x004F63CE to 0x004F63F1). With none, each is its `substitute` (0x004F63F8, the name of its +0x3C). A declaration whose
-/// texture is empty, a substitute it has none of, binds nothing (0x004F6417). A declaration named "lightmap" is bound to
-/// [`LIGHTMAP_PARAMETER`] (0x004F6438), any other to its own name (0x004F646C). Callers: a mesh node's instantiation with
-/// the empty infix (`ObjectNodeMeshBlueprint::Instantiate` 0x0057D23E), and `ObjectNodeMesh::ApplyTextureVariant`
-/// (0x0055AB10) with the object's variant + the node's name, or the empty one for an object with no variant.
+/// `Graphics::MaterialObjectInstance::ApplyDeclaredTextures` (0x004F6310): the textures an instance binds for its
+/// material object's declared textures (`requests`, `GetDeclaredTextures` 0x004FE910) given a texture variant `infix`,
+/// as (parameter, texture) pairs in the declarations' order. With an infix, each is its `base` + the infix + its
+/// `extension` (0x004F63CE to 0x004F63F1). With none, each is its `substitute` (0x004F63F8, the name of its +0x3C). A
+/// declaration whose texture is empty, a substitute it has none of, binds nothing (0x004F6417). A declaration named
+/// "lightmap" is bound to [`LIGHTMAP_PARAMETER`] (0x004F6438), any other to its own name (0x004F646C). Callers: a mesh
+/// node's instantiation with the empty infix (`ObjectNodeMeshBlueprint::Instantiate` 0x0057D23E), and
+/// `ObjectNodeMesh::ApplyTextureVariant` (0x0055AB10) with the object's variant + the node's name, or the empty one for
+/// an object with no variant.
 ///
 /// Left: the graphics object's byte +0xC6 (0x004F637A), which when clear binds the substitute under any infix
 /// (0x004F63C7): its constructor sets it (0x0052ADCC) and its one setter, `IGraphicsInternal::SetFlag_0xC6` 0x00527770,
@@ -488,7 +491,8 @@ pub fn vector(value: &str) -> Option<[f32; 4]> {
     (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
 }
 
-/// The opacity below which `AnimBase::ApplyModelOpacity` raises it (the FLDZ at 0x00A612D3, stored over it at 0x00A612E0).
+/// The opacity below which `AnimBase::ApplyModelOpacity` raises it (the FLDZ at 0x00A612D3, stored over it at
+/// 0x00A612E0).
 pub const MODEL_OPACITY_FLOOR: f32 = 0.0;
 
 /// The opacity from which `AnimBase::ApplyModelOpacity` ends the fade instead (the FLD1 at 0x00A61344).
@@ -502,18 +506,18 @@ pub enum ModelOpacity {
     /// 0x004F4900 -> `SetOpacity` 0x004F43C0 writes it over the instance's own), the pass blended under mode 4
     /// (`FadeMode::Model`) or mode 5 (`FadeMode::Tile`).
     Faded(f32),
-    /// A model's at 1 or more, or NaN; a tile's within 0.001 of 1: `MaterialStateOverride::End` (0x004F3200): the pass's
-    /// own state again, the multiplier `ENDED_MULTIPLIER`.
+    /// A model's at 1 or more, or NaN; a tile's within 0.001 of 1: `MaterialStateOverride::End` (0x004F3200): the
+    /// pass's own state again, the multiplier `ENDED_MULTIPLIER`.
     Ended,
 }
 
-/// `AnimBase::ApplyModelOpacity` (0x00A61280): a model given an opacity. Below 0 it is 0 (0x00A612D5-0x00A612E0; a NaN is
-/// kept, the FCOM being unordered); below 1 every mesh is faded to it, else every mesh's fade ends (the FCOMP at 0x00A61346,
-/// whose JNZ at 0x00A6134F takes the end for 1, more, or a NaN). A mesh is faded only from idle or from mode 4 already
-/// (`IsIdle` 0x004F25B0, `SetMaterialOpacity`'s mode test 0x004F4907): Paragon's model fades and its roof cutoff never
-/// share a mesh. Not drawn here: the nodes' flag 0x10 (Umbra's occluder property, 0x0053AD40) and the caller's 0x80000,
-/// the object's flag 0x4000 (slots 0x9C and 0xA0, its Umbra proxy) and the last opacity kept at 0x00C4C150, none of which
-/// Paragon has a reader of.
+/// `AnimBase::ApplyModelOpacity` (0x00A61280): a model given an opacity. Below 0 it is 0 (0x00A612D5-0x00A612E0; a NaN
+/// is kept, the FCOM being unordered); below 1 every mesh is faded to it, else every mesh's fade ends (the FCOMP at
+/// 0x00A61346, whose JNZ at 0x00A6134F takes the end for 1, more, or a NaN). A mesh is faded only from idle or from
+/// mode 4 already (`IsIdle` 0x004F25B0, `SetMaterialOpacity`'s mode test 0x004F4907): Paragon's model fades and its
+/// roof cutoff never share a mesh. Not drawn here: the nodes' flag 0x10 (Umbra's occluder property, 0x0053AD40) and the
+/// caller's 0x80000, the object's flag 0x4000 (slots 0x9C and 0xA0, its Umbra proxy) and the last opacity kept at
+/// 0x00C4C150, none of which Paragon has a reader of.
 pub fn apply_model_opacity(opacity: f32) -> ModelOpacity {
     let opacity = if opacity < MODEL_OPACITY_FLOOR {
         MODEL_OPACITY_FLOOR
@@ -539,13 +543,13 @@ pub const TILE_OPACITY_TOLERANCE: f32 = 0.001;
 /// details are (`ChunkTile::Update` 0x005CD180, `ChunkTile::PlaceModel` 0x005CC9E0). The opacity less 1, as a float, is
 /// taken within [`TILE_OPACITY_TOLERANCE`] of none (the FCOMP at 0x005CC81E, whose JNP at 0x005CC829 takes the end only
 /// for a strict less; a NaN is unordered and fades): there every mesh's mode-5 fade ends (`MaterialStateOverride::End`
-/// 0x004F3200, called only on an override in mode 5, 0x005CC9A8: a mesh never faded, or faded by another mode, is left as
-/// it is); else every mesh is faded to the opacity itself under mode 5 ([`ModelOpacity::Faded`], the opacity unclamped),
-/// entered from idle (`IsIdle` 0x004F25B0, then `Reset` and the states 0x005CC8BC-0x005CC906) or rewritten in mode 5
-/// already (`SetMaterialOpacity` 0x004F4900), a mesh in another mode left as it is (0x005CC8BA). The callers give it 0 to
-/// 1 only: 0 and 1 (0x005CCA90, 0x005CCB94), 1 (0x005CD1C9), and the sine fade's twice its progress or twice what is left
-/// of it (0x005CD207, 0x005CD219), so `SetMaterialOpacity`'s skip of a negative's write (0x004F4911) is never taken.
-/// Not drawn here: the nodes' flag 0x20, set while faded and cleared at the end (0x005CC917-0x005CC929,
+/// 0x004F3200, called only on an override in mode 5, 0x005CC9A8: a mesh never faded, or faded by another mode, is left
+/// as it is); else every mesh is faded to the opacity itself under mode 5 ([`ModelOpacity::Faded`], the opacity
+/// unclamped), entered from idle (`IsIdle` 0x004F25B0, then `Reset` and the states 0x005CC8BC-0x005CC906) or rewritten
+/// in mode 5 already (`SetMaterialOpacity` 0x004F4900), a mesh in another mode left as it is (0x005CC8BA). The callers
+/// give it 0 to 1 only: 0 and 1 (0x005CCA90, 0x005CCB94), 1 (0x005CD1C9), and the sine fade's twice its progress or
+/// twice what is left of it (0x005CD207, 0x005CD219), so `SetMaterialOpacity`'s skip of a negative's write (0x004F4911)
+/// is never taken. Not drawn here: the nodes' flag 0x20, set while faded and cleared at the end (0x005CC917-0x005CC929,
 /// 0x005CC9B4-0x005CC9C6) for Umbra (`SyncUmbraProperties` 0x0053AD40), which Paragon has no reader of.
 pub fn set_model_opacity(opacity: f32) -> ModelOpacity {
     if ((f64::from(opacity) - TILE_OPACITY_FULL) as f32).abs() < TILE_OPACITY_TOLERANCE {
@@ -568,8 +572,8 @@ pub enum CutoffToMesh {
     /// the override stays on: `MaterialObjectInstance::Render` 0x004F58B4 applies it while its +0x1C is set, which only
     /// `Reset` 0x004F44C0 and `End` 0x004F3200 clear, neither called on a cut-away mesh). The mesh is shown.
     Kept,
-    /// At 0 or less: the mesh is hidden (the caller, 0x00467169, sets the node's flag 0x100 on the true returned) and its
-    /// material left as it is.
+    /// At 0 or less: the mesh is hidden (the caller, 0x00467169, sets the node's flag 0x100 on the true returned) and
+    /// its material left as it is.
     Hidden,
     /// Between: mml_fOpacityMultiplier is the cutoff itself (`SetMaterialOpacity` 0x004F4900 -> `SetOpacity` 0x004F43C0
     /// writes it over the instance's own), the pass blended under mode 0 (entered from idle, 0x004669C5-0x004669F6).
@@ -577,14 +581,15 @@ pub enum CutoffToMesh {
     Faded(f32),
 }
 
-/// `EclipseUmbraScene::ApplyCutoffToMesh` (0x00466930): a cut-away mesh given the scene's cutoff. The FCOMP at 0x0046696D
-/// passes only a cutoff below 1 (JNP at 0x00466975: 1 or more returns at once); below it, the FCOMP at 0x0046697D hides one
-/// at 0 or less (0x00466985) and fades the rest. The roofs' fade (`paragon_core::game_modes::roof_fade::RoofFade`) runs between 0 and 1,
-/// never a NaN (which the exe takes to the fade, where `SetMaterialOpacity`'s FCOM at 0x004F4911 skips the write).
-/// Not drawn here: the node's flag bit 0 (cleared at 0x0046695E, set again at 0x00466991 and 0x00466A09 for a mesh hidden
-/// or faded), which only Umbra reads (`SetCutoff` 0x004670C0 makes a node with it or 0x10 no occluder; `SyncUmbraProperties`
-/// 0x0053AD40 looks at 0x400, 0x100, 0x200 and 0x10), and the mesh whose override is in another mode (0x004669C3, left as
-/// it is): a cut-away mesh is a room's level mesh, which the model's, the tile's and the trees' fades never reach.
+/// `EclipseUmbraScene::ApplyCutoffToMesh` (0x00466930): a cut-away mesh given the scene's cutoff. The FCOMP at
+/// 0x0046696D passes only a cutoff below 1 (JNP at 0x00466975: 1 or more returns at once); below it, the FCOMP at
+/// 0x0046697D hides one at 0 or less (0x00466985) and fades the rest. The roofs' fade
+/// (`paragon_core::game_modes::roof_fade::RoofFade`) runs between 0 and 1, never a NaN (which the exe takes to the
+/// fade, where `SetMaterialOpacity`'s FCOM at 0x004F4911 skips the write). Not drawn here: the node's flag bit 0
+/// (cleared at 0x0046695E, set again at 0x00466991 and 0x00466A09 for a mesh hidden or faded), which only Umbra reads
+/// (`SetCutoff` 0x004670C0 makes a node with it or 0x10 no occluder; `SyncUmbraProperties` 0x0053AD40 looks at 0x400,
+/// 0x100, 0x200 and 0x10), and the mesh whose override is in another mode (0x004669C3, left as it is): a cut-away mesh
+/// is a room's level mesh, which the model's, the tile's and the trees' fades never reach.
 pub fn apply_cutoff_to_mesh(cutoff: f32) -> CutoffToMesh {
     if cutoff >= CUTOFF_FULL {
         CutoffToMesh::Kept
@@ -788,7 +793,8 @@ mod tests {
             (1.0005, ModelOpacity::Ended),
             (0.9995, ModelOpacity::Ended),
             // The JNP at 0x005CC829 ends only on a strict less than 0.001: 0.998 and 1.002 fade, to themselves,
-            // unclamped, and so do 0 and a value past 1 (0x005CC894 hands the opacity as given to `SetMaterialOpacity`).
+            // unclamped, and so do 0 and a value past 1 (0x005CC894 hands the opacity as given to
+            // `SetMaterialOpacity`).
             (0.0, ModelOpacity::Faded(0.0)),
             (0.5, ModelOpacity::Faded(0.5)),
             (0.998, ModelOpacity::Faded(0.998)),
@@ -975,8 +981,8 @@ mod tests {
         format!("{DEFAULT_MATERIAL_OBJECT}.xml")
     }
 
-    /// GetObject 0x004F78E0: an object held under the name (Find 0x004F7230) is given as it is, with no Load (0x004F7930
-    /// jumps to 0x004F79B7).
+    /// GetObject 0x004F78E0: an object held under the name (Find 0x004F7230) is given as it is, with no Load
+    /// (0x004F7930 jumps to 0x004F79B7).
     #[test]
     fn get_object_0x004f78e0_gives_a_held_object_without_loading() {
         let mut manager = Manager::default();
@@ -1082,8 +1088,9 @@ mod tests {
         );
     }
 
-    /// ApplyDeclaredTextures 0x004F6310: with the empty variant, a declaration binds its substitute (0x004F63F8). An lm.dds
-    /// one binds the missing texture while rendering, else DEFAULT_BLACK (`AddTextureRequest` 0x00500E98 to 0x00500EC1).
+    /// ApplyDeclaredTextures 0x004F6310: with the empty variant, a declaration binds its substitute (0x004F63F8). An
+    /// lm.dds one binds the missing texture while rendering, else DEFAULT_BLACK (`AddTextureRequest` 0x00500E98 to
+    /// 0x00500EC1).
     #[test]
     fn apply_declared_textures_0x004f6310_the_empty_variant_binds_the_substitute() {
         let rendering = declared(&[("mml_tLightmap", "LM.dds")]);
@@ -1103,7 +1110,8 @@ mod tests {
     }
 
     /// ApplyDeclaredTextures 0x004F6310: only a declaration named exactly "lightmap" is bound to mml_tLightmap
-    /// (0x004F6431 compares with case, 0x004F643A). Another name, "Lightmap" included, is bound under itself (0x004F646C).
+    /// (0x004F6431 compares with case, 0x004F643A). Another name, "Lightmap" included, is bound under itself
+    /// (0x004F646C).
     #[test]
     fn apply_declared_textures_0x004f6310_lightmap_is_bound_to_mml_tlightmap() {
         let requests = declared(&[("lightmap", "a.dds"), ("Lightmap", "b.dds"), ("mml_tLightmap", "c.dds")]);
@@ -1114,8 +1122,8 @@ mod tests {
         assert_eq!(parameters, [LIGHTMAP_PARAMETER, "Lightmap", "mml_tLightmap"]);
     }
 
-    /// ApplyDeclaredTextures 0x004F6310: every declaration is visited in order (0x004F639D to 0x004F6485). One that binds
-    /// nothing does not stop those after it.
+    /// ApplyDeclaredTextures 0x004F6310: every declaration is visited in order (0x004F639D to 0x004F6485). One that
+    /// binds nothing does not stop those after it.
     #[test]
     fn apply_declared_textures_0x004f6310_visits_every_declaration_in_order() {
         let requests = declared(&[("a", "x.dds"), ("b", "LM.dds"), ("c", "y.dds"), ("d", "lm.dds")]);
@@ -1155,8 +1163,8 @@ mod tests {
         }
     }
 
-    /// MaterialObjectInstance::Render 0x004F5840: an instance whose semantic is null draws nothing (0x004F58FD), whatever
-    /// its fade says: the semantic and the fade must both allow the draw.
+    /// MaterialObjectInstance::Render 0x004F5840: an instance whose semantic is null draws nothing (0x004F58FD),
+    /// whatever its fade says: the semantic and the fade must both allow the draw.
     #[test]
     fn render_0x004f5840_draws_nothing_with_no_semantic() {
         for (semantic, applied, opacity) in [(false, false, None), (false, true, Some(0.5))] {
@@ -1377,8 +1385,8 @@ mod vector4_array_insert_tests {
         }
     }
 
-    /// 0x00502120, 0x0050213C, 0x0050217D, 0x005021B6: the key is linked beside the hint only where that keeps the order,
-    /// so the table is in ascending key order whatever order its keys came in.
+    /// 0x00502120, 0x0050213C, 0x0050217D, 0x005021B6: the key is linked beside the hint only where that keeps the
+    /// order, so the table is in ascending key order whatever order its keys came in.
     #[test]
     fn the_table_stays_in_ascending_key_order() {
         let mut table: Parameters<Vec<[f32; 4]>> = Parameters::new();
@@ -1389,8 +1397,8 @@ mod vector4_array_insert_tests {
         assert_eq!(names, ["a", "b", "c", "d", "e"]);
     }
 
-    /// The JNCs at 0x005020B7, 0x005020FC, 0x0050213F, 0x00502180 and 0x005021B9 let an equal key reach the plain insert
-    /// (0x00501E40), which answers the entry already there: no second entry, its value untouched.
+    /// The JNCs at 0x005020B7, 0x005020FC, 0x0050213F, 0x00502180 and 0x005021B9 let an equal key reach the plain
+    /// insert (0x00501E40), which answers the entry already there: no second entry, its value untouched.
     #[test]
     fn a_held_key_keeps_its_entry_and_value() {
         let mut table = Parameters::from([(key("a"), array(1.0)), (key("b"), array(2.0))]);
@@ -1400,9 +1408,9 @@ mod vector4_array_insert_tests {
         assert_eq!(table[&key("b")], array(2.0));
     }
 
-    /// `operator[]` (0x00502610) inserts an empty array only for a key it did not find, and
-    /// `SetVector4ArrayParameter` (0x00502770) then assigns the given array to the entry answered: a set name's array is
-    /// replaced, a new name's added, the others left.
+    /// `operator[]` (0x00502610) inserts an empty array only for a key it did not find, and `SetVector4ArrayParameter`
+    /// (0x00502770) then assigns the given array to the entry answered: a set name's array is replaced, a new name's
+    /// added, the others left.
     #[test]
     fn set_vector4_array_parameter_replaces_a_held_array_through_the_entry() {
         let mut table = Parameters::from([(key("a"), array(1.0)), (key("b"), array(2.0))]);
@@ -1431,7 +1439,8 @@ mod apply_morph_tests {
         Parameters::from([(key("opacity"), "0.5")])
     }
 
-    /// [`apply_morph`] of [`node`] on a mesh node with a chunk and the byte clear; `vertices` whether the morph has some.
+    /// [`apply_morph`] of [`node`] on a mesh node with a chunk and the byte clear; `vertices` whether the morph has
+    /// some.
     fn morph(instance: &mut Parameters<&'static str>, vertices: bool, mode: i32) -> bool {
         apply_morph(true, Some(&node()), vertices, Some(instance), false, mode)
     }

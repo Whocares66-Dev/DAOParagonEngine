@@ -3,25 +3,28 @@
 use crate::world::World;
 use crate::world::state::object::model_state::ModelState;
 
-/// The LOD class a `CCObject` is constructed with (+0x240, 0x00699AB2), and the two it is later given: a member of the party or the
-/// non-party followers (0x00637760, 0x00634352), and a former one or one given an appearance (0x0063791A, 0x00631E80, 0x006C1551).
+/// The LOD class a `CCObject` is constructed with (+0x240, 0x00699AB2), and the two it is later given: a member of the
+/// party or the non-party followers (0x00637760, 0x00634352), and a former one or one given an appearance (0x0063791A,
+/// 0x00631E80, 0x006C1551).
 pub const LOD_CLASS_CONSTRUCTED: i32 = 2;
 pub const LOD_CLASS_PARTY: i32 = 0;
 pub const LOD_CLASS_LEFT: i32 = 1;
 
-/// The bits of the four model levels in a holder's unavailable levels (`ForceModelLevel` 0x007CD160: `AND 0xF` on the shifted
-/// complement).
+/// The bits of the four model levels in a holder's unavailable levels (`ForceModelLevel` 0x007CD160: `AND 0xF` on the
+/// shifted complement).
 pub const MODEL_LEVELS: u8 = 0xF;
-/// Level 1's bit, which `AnimBase::UnavailableLevels` (0x00A5CB10) always sets in what it answers (`OR EAX, 2`), so the band's
-/// choice (0x00A5D5D0) never takes level 1 from a row (band 1 is kept only where no level is free, 0x00A5D606) and `CCObject::GetUnavailableLevels` (0x00695240) answers it set.
+/// Level 1's bit, which `AnimBase::UnavailableLevels` (0x00A5CB10) always sets in what it answers (`OR EAX, 2`), so the
+/// band's choice (0x00A5D5D0) never takes level 1 from a row (band 1 is kept only where no level is free, 0x00A5D606)
+/// and `CCObject::GetUnavailableLevels` (0x00695240) answers it set.
 pub const LEVEL_1_UNAVAILABLE: u8 = 2;
 /// The model level `CCObject::GetModelLodLevel` (0x00695DE0) answers an object with no model (`OR EAX, 0xffffffff` at
 /// 0x00695DE6), and the one `CCObject::CCObject` (0x006999A5) and `RestoreLodState` (0x006952EC) leave kept at +0x428.
 pub const NO_MODEL_LEVEL: i32 = -1;
 
-/// The unavailable levels `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) gives the actor's model: every level but its
-/// CutsceneActorLod (+0x4E8), `~(1 << (lod & 0x1F)) & 0xF`. The shift takes the low five bits of any value, so a lod of -1 or
-/// of 4 and up leaves no level free (0xF), and the band's choice then falls back to the band itself (0x00A5D5D0).
+/// The unavailable levels `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) gives the actor's model: every level but
+/// its CutsceneActorLod (+0x4E8), `~(1 << (lod & 0x1F)) & 0xF`. The shift takes the low five bits of any value, so a
+/// lod of -1 or of 4 and up leaves no level free (0xF), and the band's choice then falls back to the band itself
+/// (0x00A5D5D0).
 pub fn forced_unavailable_levels(lod: i32) -> u8 {
     // The shift count is CL's low five bits, as the x86 SHL masks it (0x007CD16E): `wrapping_shl` masks the same way.
     (!1u32.wrapping_shl(lod as u32) & u32::from(MODEL_LEVELS)) as u8
@@ -58,18 +61,19 @@ impl World {
         self.model_level(object).map_or(NO_MODEL_LEVEL, |l| l.0)
     }
 
-    /// `CCObject::RestoreLodState` (0x006952C0), called by `Conversation::ReleaseLookAt` (0x007F2839): the object's kept levels
-    /// set back and its keeping cleared ([`ModelState::restore_lod_state`]), and between the two the kept model level
-    /// handed to slot 0x144 (CALL at 0x006952E0: `CCCreature::SetModelLodLevel` 0x0069F180 for a creature, which hands
-    /// it to the model as a band, [`crate::rendering::lod_band::set_band`], as the band pass does). The model level
-    /// comes back on the restored levels; an object with no model (no [`ModelLevel`]) takes nothing (the null model at
-    /// 0x00695E2B). A kept [`NO_MODEL_LEVEL`] is handed as no band: the model's choice reads it as band 0's row
-    /// (`LodManager::LevelOrderRow` 0x00617024), as [`crate::rendering::model_node::lod_of_band`] reads no band.
+    /// `CCObject::RestoreLodState` (0x006952C0), called by `Conversation::ReleaseLookAt` (0x007F2839): the object's
+    /// kept levels set back and its keeping cleared ([`ModelState::restore_lod_state`]), and between the two the kept
+    /// model level handed to slot 0x144 (CALL at 0x006952E0: `CCCreature::SetModelLodLevel` 0x0069F180 for a creature,
+    /// which hands it to the model as a band, [`crate::rendering::lod_band::set_band`], as the band pass does). The
+    /// model level comes back on the restored levels; an object with no model (no [`ModelLevel`]) takes nothing (the
+    /// null model at 0x00695E2B). A kept [`NO_MODEL_LEVEL`] is handed as no band: the model's choice reads it as band
+    /// 0's row (`LodManager::LevelOrderRow` 0x00617024), as [`crate::rendering::model_node::lod_of_band`] reads no
+    /// band.
     ///
-    /// Left: slot 0x144 of an object that is not a creature (`CCObject::SetModelLodLevel` 0x00695E00, a bound placeable's),
-    /// which sets its model's level with no AI level to choose. Paragon keeps no band for a placeable
-    /// ([`crate::rendering::lod_band::set_band`] stores a creature's only, as in [`crate::world::objects::scene::active_changed`]) and draws its model at
-    /// one level, so nothing would read it.
+    /// Left: slot 0x144 of an object that is not a creature (`CCObject::SetModelLodLevel` 0x00695E00, a bound
+    /// placeable's), which sets its model's level with no AI level to choose. Paragon keeps no band for a placeable
+    /// ([`crate::rendering::lod_band::set_band`] stores a creature's only, as in
+    /// [`crate::world::objects::scene::active_changed`]) and draws its model at one level, so nothing would read it.
     pub fn restore_lod_state(&mut self, object: u32) {
         let Some(model_level) = self.model_state_mut(object).map(ModelState::restore_lod_state) else {
             return;
@@ -88,8 +92,8 @@ mod lod_state_tests {
     use crate::math::Vec3;
     use crate::world::state::object::ObjectType;
 
-    /// `ForceModelLevel` (0x007CD160): every level but the lod unavailable, `~(1 << (lod & 0x1F)) & 0xF`; -1 and 4 and up leave
-    /// none free.
+    /// `ForceModelLevel` (0x007CD160): every level but the lod unavailable, `~(1 << (lod & 0x1F)) & 0xF`; -1 and 4 and
+    /// up leave none free.
     #[test]
     fn force_model_level_0x007cd160_frees_only_the_actors_level() {
         /// Fixture: the cut's usual CutsceneActorLod, and one past the four levels.
@@ -108,8 +112,9 @@ mod lod_state_tests {
         assert_eq!(forced_unavailable_levels(LOD_2), LOD_2_MASK);
     }
 
-    /// `Actor::Bind` forces the levels (0x007E39C6) before `BindLookAt` saves them (0x007F24C9), so `ReleaseLookAt`'s restore
-    /// (0x007F2839) puts back the forced levels, not the ones from before the cut (#467), and clears what it kept.
+    /// `Actor::Bind` forces the levels (0x007E39C6) before `BindLookAt` saves them (0x007F24C9), so `ReleaseLookAt`'s
+    /// restore (0x007F2839) puts back the forced levels, not the ones from before the cut (#467), and clears what it
+    /// kept.
     #[test]
     fn save_lod_state_0x006952a0_after_the_force_keeps_the_cuts_levels_past_the_release() {
         let mut w = World::default();
@@ -129,8 +134,9 @@ mod lod_state_tests {
         assert_eq!(fresh.unavailable_levels, LEVEL_1_UNAVAILABLE);
     }
 
-    /// `CCObject::GetUnavailableLevels` (0x00695240) answers a model's levels as `AnimBase::UnavailableLevels` (0x00A5CB10,
-    /// `OR EAX, 2`) does: level 1 set, so none stored answers level 1 alone and a forced set answers itself with level 1.
+    /// `CCObject::GetUnavailableLevels` (0x00695240) answers a model's levels as `AnimBase::UnavailableLevels`
+    /// (0x00A5CB10, `OR EAX, 2`) does: level 1 set, so none stored answers level 1 alone and a forced set answers
+    /// itself with level 1.
     #[test]
     fn get_unavailable_levels_0x00695240_sets_level_1_on_a_models_levels() {
         let mut w = World::default();
@@ -146,8 +152,8 @@ mod lod_state_tests {
         assert_eq!(o.get_unavailable_levels(), MODEL_LEVELS);
     }
 
-    /// The model's other bits are passed through as stored (0x00A5CB10 reads +0x15C whole): each level's bit, with level 1
-    /// set or not before, comes back with level 1 added and nothing else changed.
+    /// The model's other bits are passed through as stored (0x00A5CB10 reads +0x15C whole): each level's bit, with
+    /// level 1 set or not before, comes back with level 1 added and nothing else changed.
     #[test]
     fn get_unavailable_levels_0x00695240_passes_the_other_levels_through() {
         let mut w = World::default();
@@ -178,8 +184,8 @@ mod lod_state_tests {
         assert_eq!(o.unavailable_levels, MODEL_LEVELS);
     }
 
-    /// `SaveLodState` (0x006952A0) keeps `GetUnavailableLevels`' answer at +0x424 (0x006952AB): the stored levels with level
-    /// 1 added, even where level 1 was clear.
+    /// `SaveLodState` (0x006952A0) keeps `GetUnavailableLevels`' answer at +0x424 (0x006952AB): the stored levels with
+    /// level 1 added, even where level 1 was clear.
     #[test]
     fn save_lod_state_0x006952a0_keeps_the_levels_with_level_1() {
         let mut w = World::default();
@@ -190,8 +196,8 @@ mod lod_state_tests {
         assert_eq!(o.saved_unavailable_levels, 0b0101 | LEVEL_1_UNAVAILABLE);
     }
 
-    /// `SaveLodState` keeps slot 0x64's answer at +0x428 (0x006952B8): `GetModelLodLevel` (0x00695DE0), the level its model is
-    /// drawn at, -1 with no model.
+    /// `SaveLodState` keeps slot 0x64's answer at +0x428 (0x006952B8): `GetModelLodLevel` (0x00695DE0), the level its
+    /// model is drawn at, -1 with no model.
     #[test]
     fn save_lod_state_0x006952a0_keeps_the_model_level() {
         let mut w = World::default();
@@ -209,8 +215,8 @@ mod lod_state_tests {
         assert_eq!(w.model_state(placeable).unwrap().saved_model_level, NO_MODEL_LEVEL);
     }
 
-    /// `SaveLodState` writes only +0x424 and +0x428: the model's stored levels and the level it is drawn at are read, not
-    /// changed.
+    /// `SaveLodState` writes only +0x424 and +0x428: the model's stored levels and the level it is drawn at are read,
+    /// not changed.
     #[test]
     fn save_lod_state_0x006952a0_changes_nothing_it_reads() {
         let mut w = World::default();
@@ -224,7 +230,8 @@ mod lod_state_tests {
         assert_eq!(w.model_level(hero), Some(&ModelLevel(2)));
     }
 
-    /// Each save stores both values whole (0x006952AB, 0x006952B8): a second save replaces the first's, nothing combined.
+    /// Each save stores both values whole (0x006952AB, 0x006952B8): a second save replaces the first's, nothing
+    /// combined.
     #[test]
     fn save_lod_state_0x006952a0_a_second_save_replaces_the_first() {
         let mut w = World::default();
@@ -266,8 +273,8 @@ mod lod_state_tests {
         );
     }
 
-    /// The kept model level goes to slot 0x144 (0x006952E0, `CCCreature::SetModelLodLevel` 0x0069F180): the creature's band
-    /// is that level again, whatever the band pass handed it since.
+    /// The kept model level goes to slot 0x144 (0x006952E0, `CCCreature::SetModelLodLevel` 0x0069F180): the creature's
+    /// band is that level again, whatever the band pass handed it since.
     #[test]
     fn restore_lod_state_0x006952c0_hands_the_kept_level_back_as_the_band() {
         let mut w = World::default();
@@ -281,8 +288,8 @@ mod lod_state_tests {
         }
     }
 
-    /// Where the hand-over changed the level, `CCCreature::SetModelLodLevel` runs `UpdateAILevel` at once (0x0069F1BA): a
-    /// creature in combat kept at level 0 and since handed band 3 has its AI level chosen anew on band 0
+    /// Where the hand-over changed the level, `CCCreature::SetModelLodLevel` runs `UpdateAILevel` at once (0x0069F1BA):
+    /// a creature in combat kept at level 0 and since handed band 3 has its AI level chosen anew on band 0
     /// (`AdjustAILevelForBand` 0x007C49B0: base 2, +2 for level 0).
     #[test]
     fn restore_lod_state_0x006952c0_chooses_the_ai_level_anew() {
@@ -338,8 +345,8 @@ mod lod_state_tests {
         assert_eq!(crate::rendering::lod_band::band(&w, c), Some(2));
     }
 
-    /// An object with no model takes no level (the null model at 0x00695E2B, so no `UpdateAILevel`, 0x0069F1AE): the band
-    /// and the AI level it has stay, and its keeping is cleared all the same.
+    /// An object with no model takes no level (the null model at 0x00695E2B, so no `UpdateAILevel`, 0x0069F1AE): the
+    /// band and the AI level it has stay, and its keeping is cleared all the same.
     #[test]
     fn restore_lod_state_0x006952c0_a_creature_with_no_model_takes_no_band() {
         let mut w = World::default();
@@ -358,9 +365,9 @@ mod lod_state_tests {
         assert_eq!(w.model_state(c).unwrap().saved_unavailable_levels, 0);
     }
 
-    /// A kept -1 (+0x428 as constructed, 0x006999A5) is handed to slot 0x144 as the band -1, which the model's choice reads
-    /// as band 0's row (`LevelOrderRow` 0x00617024, in `LodLevelFromBand` 0x00A5D5D0): with the restored levels leaving
-    /// level 0 free, the creature draws level 0 and its AI level is chosen on it (base 2, +2).
+    /// A kept -1 (+0x428 as constructed, 0x006999A5) is handed to slot 0x144 as the band -1, which the model's choice
+    /// reads as band 0's row (`LevelOrderRow` 0x00617024, in `LodLevelFromBand` 0x00A5D5D0): with the restored levels
+    /// leaving level 0 free, the creature draws level 0 and its AI level is chosen on it (base 2, +2).
     #[test]
     fn restore_lod_state_0x006952c0_a_kept_minus_1_draws_band_0s_level() {
         let mut w = World::default();
@@ -372,7 +379,8 @@ mod lod_state_tests {
         assert_eq!(crate::ai::ai_level::ai_level(&w, c), 4);
     }
 
-    /// `Conversation::ReleaseLookAt` (0x007F2800) restores at 0x007F2839: the band kept by the bind is the creature's again.
+    /// `Conversation::ReleaseLookAt` (0x007F2800) restores at 0x007F2839: the band kept by the bind is the creature's
+    /// again.
     #[test]
     fn restore_lod_state_0x006952c0_is_run_by_the_release() {
         let mut w = World::default();
@@ -384,8 +392,8 @@ mod lod_state_tests {
         assert_eq!(crate::rendering::lod_band::band(&w, c), Some(2));
     }
 
-    /// A constructed object keeps -1 at +0x428 (`CCObject::CCObject` 0x006999A5), and `RestoreLodState` (0x006952EC) puts
-    /// -1 back after a save.
+    /// A constructed object keeps -1 at +0x428 (`CCObject::CCObject` 0x006999A5), and `RestoreLodState` (0x006952EC)
+    /// puts -1 back after a save.
     #[test]
     fn save_lod_state_0x006952a0_kept_level_is_minus_1_before_and_after() {
         let mut w = World::default();

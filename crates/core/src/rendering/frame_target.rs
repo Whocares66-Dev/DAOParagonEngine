@@ -1,6 +1,7 @@
-//! A frame effect's render targets as they are created: `Renderer::FBRenderTargetResource::Create` (0x00461C00), which the
-//! effect file's builder calls at each target's end element (`FBEffectBuilderXML2::OnEndElement` 0x00469CC0, slot +4 at
-//! 0x00469E1D), and the registry of shared targets by name it reads and writes (`s_sharedTargets`, the map at 0x00C1EA80).
+//! A frame effect's render targets as they are created: `Renderer::FBRenderTargetResource::Create` (0x00461C00), which
+//! the effect file's builder calls at each target's end element (`FBEffectBuilderXML2::OnEndElement` 0x00469CC0, slot
+//! +4 at 0x00469E1D), and the registry of shared targets by name it reads and writes (`s_sharedTargets`, the map at
+//! 0x00C1EA80).
 
 use std::collections::HashSet;
 
@@ -49,13 +50,13 @@ impl SharedTargets {
     /// `Renderer::FBRenderTargetResource::Create` 0x00461C00.
     ///
     /// A shared target (0x00461C34) whose name is registered (`IsRegistered` 0x00457150 at 0x00461C3C, the name matched
-    /// exactly) adopts the registered target, whatever else it says. Any other is made only with a texture of its own to
-    /// make (0x00461C5E) and is refused otherwise (0x00461C64). One made takes the count for its texture's name and
+    /// exactly) adopts the registered target, whatever else it says. Any other is made only with a texture of its own
+    /// to make (0x00461C5E) and is refused otherwise (0x00461C64). One made takes the count for its texture's name and
     /// raises it (0x00461C98 to 0x00461CB6), and a shared one is then registered under its name (`RegisterSharedTarget`
     /// 0x00458E50 at 0x00461DCD, behind the test at 0x00461DC2); an unshared one never is, so each is its own texture.
     ///
-    /// Left to the caller, which holds the textures: the guard on a target already created (flag 8 at 0x00461C2E, set by
-    /// `AdoptShared`; the builder calls `Create` once a resource), `ReleaseTexture` 0x0045DDB0 before the making
+    /// Left to the caller, which holds the textures: the guard on a target already created (flag 8 at 0x00461C2E, set
+    /// by `AdoptShared`; the builder calls `Create` once a resource), `ReleaseTexture` 0x0045DDB0 before the making
     /// (0x00461C7C; a new resource holds none), the size, format and depth flags given to `CreateRenderTarget`
     /// (0x00461CD9 to 0x00461D03), the driver surface and its viewport (0x00461D62 to 0x00461DBF), a target left not
     /// created because the device gave no surface (0x00461D6C), and the autoclear list (`AddClearedResource` 0x00457B30
@@ -77,10 +78,10 @@ impl SharedTargets {
 
     /// How many of a file's effects its builder keeps, given each effect's targets in the file's order, every target
     /// put through `Create` as it is read. A target refused leaves its created byte +0x28 clear, which
-    /// `FBEffectBuilderXML2::OnEndElement` 0x00469CC0 tests at 0x00469E22 and answers with the error state (`PushState(10)`
-    /// at 0x00469E2C); in that state it reads nothing more (0x00469CC7), so the refused target's effect and every effect
-    /// after it are not there. The effects before it are, and every target made before the refused one stays made and
-    /// registered.
+    /// `FBEffectBuilderXML2::OnEndElement` 0x00469CC0 tests at 0x00469E22 and answers with the error state
+    /// (`PushState(10)` at 0x00469E2C); in that state it reads nothing more (0x00469CC7), so the refused target's
+    /// effect and every effect after it are not there. The effects before it are, and every target made before the
+    /// refused one stays made and registered.
     pub fn effects_created<'a, E, T>(&mut self, effects: E) -> usize
     where
         E: IntoIterator<Item = T>,
@@ -121,9 +122,9 @@ mod tests {
         Created::Made(format!("{name}{ANONYMOUS_SUFFIX}{count}"))
     }
 
-    /// Create 0x00461C00: a shared target (0x00461C34) whose name is registered (0x00461C3C) adopts the registered target
-    /// (AdoptShared at 0x00461C54) and makes no texture, so the count is not raised. The lookup comes before the test at
-    /// 0x00461C5E, so one with neither format nor depth is created too.
+    /// Create 0x00461C00: a shared target (0x00461C34) whose name is registered (0x00461C3C) adopts the registered
+    /// target (AdoptShared at 0x00461C54) and makes no texture, so the count is not raised. The lookup comes before the
+    /// test at 0x00461C5E, so one with neither format nor depth is created too.
     #[test]
     fn create_0x00461c00_adopts_a_registered_shared_target() {
         let mut targets = SharedTargets::default();

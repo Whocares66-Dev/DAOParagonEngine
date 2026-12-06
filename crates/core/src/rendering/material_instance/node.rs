@@ -4,8 +4,8 @@
 use super::{LIGHTMAP_PARAMETER, ParameterKind, TextureRequest, apply_declared_textures};
 
 /// The offset and scale a lightmap the variant names is laid by: the material's default, `mml_vLightmapOffsetAndScale`
-/// Default = "0 0 1 1" in Static.mat (materials.erf). The variant sets none (`ApplyTextureVariant` 0x0055AB10 only calls
-/// `ApplyDeclaredTextures` 0x004F6310; `SetLightmapOffsetAndScale` is not reached).
+/// Default = "0 0 1 1" in Static.mat (materials.erf). The variant sets none (`ApplyTextureVariant` 0x0055AB10 only
+/// calls `ApplyDeclaredTextures` 0x004F6310; `SetLightmapOffsetAndScale` is not reached).
 pub const DEFAULT_LIGHTMAP_OFFSET_SCALE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 /// The lightmap a room model's mesh node takes.
@@ -21,15 +21,15 @@ pub enum Lightmap {
 /// "The atlas against the variant"). A model whose atlas list is not empty takes the atlas, whatever its variant: the
 /// first record naming the node (`records`, each record's node name in list order; `Object::ApplyLightmapRecords`
 /// 0x00548860, the name compared with case), and a node no record names is left alone. A node whose material object
-/// declares no texture (`textured` false: `HasTextureParameters` 0x004F2990 is false, JZ 0x00548980 at 0x00548903) is left
-/// alone whatever the records name: its record is not looked for. Only with the list empty does `EnvModelInstanceID`
-/// apply (`SetTextureVariant` 0x005459E0, name 0x0055AB10): the node's declared textures (`requests`, its material
-/// object's `AddTextureRequest` 0x00500DF0 records) are bound with the id + its MMHID as the variant
-/// ([`apply_declared_textures`]: `LM` + the id + its MMHID + `.dds` for the shipped `LM.dds`). Never both. A node left
-/// alone keeps what its instantiation bound (`ObjectNodeMeshBlueprint::Instantiate` 0x0057D23E, the empty variant): the
-/// substitute of a declaration that has one, the missing texture for `LM.dds`. The lightmap is what is bound to
-/// [`LIGHTMAP_PARAMETER`], a declaration named "lightmap" included, the last such where there are several; none where
-/// nothing is.
+/// declares no texture (`textured` false: `HasTextureParameters` 0x004F2990 is false, JZ 0x00548980 at 0x00548903) is
+/// left alone whatever the records name: its record is not looked for. Only with the list empty does
+/// `EnvModelInstanceID` apply (`SetTextureVariant` 0x005459E0, name 0x0055AB10): the node's declared textures
+/// (`requests`, its material object's `AddTextureRequest` 0x00500DF0 records) are bound with the id + its MMHID as the
+/// variant ([`apply_declared_textures`]: `LM` + the id + its MMHID + `.dds` for the shipped `LM.dds`). Never both. A
+/// node left alone keeps what its instantiation bound (`ObjectNodeMeshBlueprint::Instantiate` 0x0057D23E, the empty
+/// variant): the substitute of a declaration that has one, the missing texture for `LM.dds`. The lightmap is what is
+/// bound to [`LIGHTMAP_PARAMETER`], a declaration named "lightmap" included, the last such where there are several;
+/// none where nothing is.
 pub fn choose_lightmap<'a>(
     records: impl IntoIterator<Item = &'a str>,
     instance_id: &str,
@@ -54,8 +54,8 @@ pub fn choose_lightmap<'a>(
             None => declared(""),
         };
     }
-    // An empty id is not given to the object (0x005733A6), and a node told it but binding nothing for it: either way the
-    // node keeps its instantiation's empty variant.
+    // An empty id is not given to the object (0x005733A6), and a node told it but binding nothing for it: either way
+    // the node keeps its instantiation's empty variant.
     match apply_texture_variant(instance_id, mmhid) {
         Some(infix) => declared(&infix),
         None => declared(""),
@@ -106,8 +106,8 @@ mod tests {
     use super::super::add_texture_request;
     use super::*;
 
-    /// The requests `AddTextureRequest` 0x00500DF0 makes of (name, resource) pairs while rendering, with "missing" as the
-    /// missing texture.
+    /// The requests `AddTextureRequest` 0x00500DF0 makes of (name, resource) pairs while rendering, with "missing" as
+    /// the missing texture.
     fn declared(pairs: &[(&str, &str)]) -> Vec<TextureRequest> {
         let mut requests = Vec::new();
         for (name, resource) in pairs {
@@ -255,8 +255,8 @@ mod tests {
         }
     }
 
-    /// `SetVector4ArrayParameter` 0x004F4780: the instance's array is made as long as the object's, whose further vectors
-    /// it keeps; a float or a vector is told from the object's text by its count.
+    /// `SetVector4ArrayParameter` 0x004F4780: the instance's array is made as long as the object's, whose further
+    /// vectors it keeps; a float or a vector is told from the object's text by its count.
     #[test]
     fn an_instances_own_values_go_over_the_objects_by_their_kind() {
         let object = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];

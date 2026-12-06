@@ -1,14 +1,14 @@
 //! A model made by its name, with or without its extension (`Eclipse::IGraphicsInternal::CreateModelNode`, 0x005275C0:
 //! the graphics interface's slot 0x88, which makes a crust model over a target through the structures manager's
-//! `CreateCrustObject` 0x005733C0, or `CreateCrustObjectDirect` 0x00579EB0 on the streaming thread), as a pure rule; and
-//! a model's levels of detail: the file each level is drawn with, the names a holder leaves undrawn at a level, and the
-//! level a band draws (moved from the app's creature/character.rs and creature/model_lod.rs, #392).
+//! `CreateCrustObject` 0x005733C0, or `CreateCrustObjectDirect` 0x00579EB0 on the streaming thread), as a pure rule;
+//! and a model's levels of detail: the file each level is drawn with, the names a holder leaves undrawn at a level, and
+//! the level a band draws (moved from the app's creature/character.rs and creature/model_lod.rs, #392).
 
 /// What the second attempt adds to the name (the wide string at 0x00AF6C70).
 pub const MODEL_EXTENSION: &str = ".mmh";
 
-/// `Eclipse::IGraphicsInternal::CreateModelNode` (0x005275C0): the model `create` makes of `name` as given (the calls at
-/// 0x00527669 and 0x0052763B) and, where that makes nothing (the test at 0x0052766B), of `name` with
+/// `Eclipse::IGraphicsInternal::CreateModelNode` (0x005275C0): the model `create` makes of `name` as given (the calls
+/// at 0x00527669 and 0x0052763B) and, where that makes nothing (the test at 0x0052766B), of `name` with
 /// [`MODEL_EXTENSION`] added (0x005276FC, 0x005276A2), whose answer is the function's whatever it is (0x00527724).
 ///
 /// Left: which of the manager's two slots is called and the pool id handed to the direct one (the streaming-thread test
@@ -23,8 +23,8 @@ pub fn create_model_node<T, E>(name: &str, mut create: impl FnMut(&str) -> Resul
 pub const CRUST_NAME_EXTENSION: &str = ".mmh";
 
 /// `GraphicsStructures::GraphicsStructuresManager::CreateCrustObjectDirect` (0x00579EB0; the manager's slot 0x18, which
-/// `CreateCrustObject` 0x005733C0 calls on the graphics thread and queues to it from any other): the blueprint of `name`
-/// lowercased A to Z (`String::ToLowerAscii`, CALL 0x004C3970 at 0x00579F38) and cut before its first
+/// `CreateCrustObject` 0x005733C0 calls on the graphics thread and queues to it from any other): the blueprint of
+/// `name` lowercased A to Z (`String::ToLowerAscii`, CALL 0x004C3970 at 0x00579F38) and cut before its first
 /// [`CRUST_NAME_EXTENSION`] (the `find` at 0x00579F4D from 0, the `substr(0, at)` at 0x00579F63 where it is there), so
 /// a name with the extension and one without ask for the same blueprint; `blueprint` is the manager's lookup of that
 /// name (slot 0x94, CALL at 0x00579F99) and, where it has none (the test at 0x00579F9B), its load (slot 0x9C, CALL at
@@ -127,23 +127,24 @@ pub fn lod_of_band(band: Option<i32>) -> usize {
     lod_of_band_unavailable(band, 0)
 }
 
-/// The levels `CCObject::SetUnavailableLevels` (0x00695220 -> `AnimBase::SetUnavailableLevels` 0x00A5CAE0) gives the clone the
-/// book's paperdoll draws (`GUIPaperdoll::RefreshPaperCreature` 0x007B8600: `PUSH 0xE` at 0x007B86B3, CALL 0x00695220 at
-/// 0x007B86BE) and the portrait renderer's (`PortraitRenderer::Setup` 0x007F3E20: `PUSH 0xE` at 0x007F4005, CALL at 0x007F4009):
-/// levels 1, 2 and 3 unavailable, so the clone draws level 0 whatever its band.
+/// The levels `CCObject::SetUnavailableLevels` (0x00695220 -> `AnimBase::SetUnavailableLevels` 0x00A5CAE0) gives the
+/// clone the book's paperdoll draws (`GUIPaperdoll::RefreshPaperCreature` 0x007B8600: `PUSH 0xE` at 0x007B86B3, CALL
+/// 0x00695220 at 0x007B86BE) and the portrait renderer's (`PortraitRenderer::Setup` 0x007F3E20: `PUSH 0xE` at
+/// 0x007F4005, CALL at 0x007F4009): levels 1, 2 and 3 unavailable, so the clone draws level 0 whatever its band.
 pub const CLONE_UNAVAILABLE_LEVELS: u8 = 0xE;
 
-/// The level of detail a band draws with a holder's unavailable levels (`mask`, holder +0x15C, set by `SetUnavailableLevels`):
-/// [`lod_level_from_band`]'s level, drawn at level 0 where that is -1 (no band and no level of band 0's row free).
+/// The level of detail a band draws with a holder's unavailable levels (`mask`, holder +0x15C, set by
+/// `SetUnavailableLevels`): [`lod_level_from_band`]'s level, drawn at level 0 where that is -1 (no band and no level of
+/// band 0's row free).
 pub fn lod_of_band_unavailable(band: Option<i32>, mask: u8) -> usize {
     lod_level_from_band(band, mask).unwrap_or(0)
 }
 
-/// The level `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) leaves a model holder drawing: its unavailable levels made
-/// every one but the actor's CutsceneActorLod ([`crate::rendering::model_lod_level::forced_unavailable_levels`], CALL 0x00A5CAE0 at 0x007CD18B), then
-/// the holder's band choice asked with that lod as the band (slot 0x44, the CALL at 0x007CD1A0). `Actor::Bind`
-/// (0x007E36B0, at 0x007E39C6) asks it of the model `GetEntity` (0x007CF410) gives. A mapped creature's holder is chosen
-/// again by its object's band at the next band pass
+/// The level `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) leaves a model holder drawing: its unavailable levels
+/// made every one but the actor's CutsceneActorLod ([`crate::rendering::model_lod_level::forced_unavailable_levels`],
+/// CALL 0x00A5CAE0 at 0x007CD18B), then the holder's band choice asked with that lod as the band (slot 0x44, the CALL
+/// at 0x007CD1A0). `Actor::Bind` (0x007E36B0, at 0x007E39C6) asks it of the model `GetEntity` (0x007CF410) gives. A
+/// mapped creature's holder is chosen again by its object's band at the next band pass
 /// ([`crate::world::state::object::model_state::ModelState::force_model_level`] keeps the levels for it); the figure of
 /// an actor's own template (+0x1E0) is no object of the area's and has no band pass, so it keeps this level.
 pub fn force_model_level(lod: i32) -> usize {
@@ -154,16 +155,17 @@ pub fn force_model_level(lod: i32) -> usize {
 }
 
 /// `AnimBase::LodLevelFromBand` (slot 0x44, 0x00A5D5D0): the level a model holder takes for a band with its unavailable
-/// levels (`mask`, holder +0x15C). The levels are read with level 1 always set (`AnimBase::UnavailableLevels` 0x00A5CB10 at
-/// 0x00A5D5D5, [`crate::rendering::model_lod_level::LEVEL_1_UNAVAILABLE`]); the band's row of g_modelLodOrder is `LodManager::LevelOrderRow`'s
-/// (0x00617020), no band (-1) taking band 0's row (0x00617024); the first level of the row not unavailable is taken
-/// (0x00A5D5F0-0x00A5D608), and with none free the band itself (EBP kept, 0x00A5D606). None is the level -1: no band
-/// with no level of its row free. Whether the level differs from the one held, and the reload it then makes (0x00A5D60A-
-/// 0x00A5D621), are the holder's ([`crate::rendering::lod_band::set_band`]).
+/// levels (`mask`, holder +0x15C). The levels are read with level 1 always set (`AnimBase::UnavailableLevels`
+/// 0x00A5CB10 at 0x00A5D5D5, [`crate::rendering::model_lod_level::LEVEL_1_UNAVAILABLE`]); the band's row of
+/// g_modelLodOrder is `LodManager::LevelOrderRow`'s (0x00617020), no band (-1) taking band 0's row (0x00617024); the
+/// first level of the row not unavailable is taken (0x00A5D5F0-0x00A5D608), and with none free the band itself (EBP
+/// kept, 0x00A5D606). None is the level -1: no band with no level of its row free. Whether the level differs from the
+/// one held, and the reload it then makes (0x00A5D60A- 0x00A5D621), are the holder's
+/// ([`crate::rendering::lod_band::set_band`]).
 ///
 /// Left: a band past 3, which `LevelOrderRow` reads past the table with (0x0061702B): the band pass hands 0 to 3
-/// ([`crate::rendering::lod_band::band_of`]), a deactivation 3 (`party::DEACTIVATED_BAND`, 0x00698DE9) and `RestoreLodState` a kept
-/// level, 0 to 3 or -1 ([`crate::world::World::restore_lod_state`]).
+/// ([`crate::rendering::lod_band::band_of`]), a deactivation 3 (`party::DEACTIVATED_BAND`, 0x00698DE9) and
+/// `RestoreLodState` a kept level, 0 to 3 or -1 ([`crate::world::World::restore_lod_state`]).
 pub fn lod_level_from_band(band: Option<i32>, mask: u8) -> Option<usize> {
     let unavailable = crate::rendering::model_lod_level::LEVEL_1_UNAVAILABLE | mask;
     let band = band
@@ -180,10 +182,10 @@ mod tests {
     use super::*;
     use crate::rendering::model_lod_level::{LEVEL_1_UNAVAILABLE, MODEL_LEVELS, forced_unavailable_levels};
 
-    /// `Actor::Bind` 0x007E36B0 (0x007E39BA..0x007E39C6) through `ForceModelLevel` 0x007CD160: the model `GetEntity` gives
-    /// has every level but the actor's CutsceneActorLod made unavailable and its band choice asked with that lod (the CALL
-    /// at 0x007CD1A0), so it draws that level; a lod of 1, the level always unavailable (0x00A5CB10), leaves none free
-    /// and the choice keeps the band it was asked with (0x00A5D606), 1.
+    /// `Actor::Bind` 0x007E36B0 (0x007E39BA..0x007E39C6) through `ForceModelLevel` 0x007CD160: the model `GetEntity`
+    /// gives has every level but the actor's CutsceneActorLod made unavailable and its band choice asked with that lod
+    /// (the CALL at 0x007CD1A0), so it draws that level; a lod of 1, the level always unavailable (0x00A5CB10), leaves
+    /// none free and the choice keeps the band it was asked with (0x00A5D606), 1.
     #[test]
     fn actor_bind_0x007e36b0_forces_its_model_to_the_actors_level() {
         assert_eq!(force_model_level(0), 0);
@@ -375,7 +377,8 @@ mod tests {
         assert_eq!(model_file_for_level(&lists, "eye", 2, has).as_deref(), Some("eye_0"));
     }
 
-    /// The loop at 0x00A67C33 over the level's row of g_modelLodOrder (0x00B03B98): the first file there in the row's order.
+    /// The loop at 0x00A67C33 over the level's row of g_modelLodOrder (0x00B03B98): the first file there in the row's
+    /// order.
     #[test]
     fn the_first_file_of_the_levels_row_is_taken() {
         let rows = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
@@ -464,7 +467,8 @@ mod tests {
         }
     }
 
-    /// `CCObject::SetUnavailableLevels(0xE)` (0x00695220, the JZ at 0x0069522D not taken): a clone draws level 0 in every band.
+    /// `CCObject::SetUnavailableLevels(0xE)` (0x00695220, the JZ at 0x0069522D not taken): a clone draws level 0 in
+    /// every band.
     #[test]
     fn set_unavailable_levels_of_a_clone_draw_level_0_in_every_band() {
         /// Fixture: every band a figure can be in (none, then 0 to 3).
@@ -477,8 +481,8 @@ mod tests {
         assert_eq!(lod_of_band_unavailable(Some(MID_BAND), 0), MID_BAND as usize);
     }
 
-    /// A cut actor's lod -1 (`ForceModelLevel` 0x007CD160: 0xF) leaves no level free, so the band's choice takes the band
-    /// itself (0x00A5D5D0), level 1 included; a lod of 2 draws level 2 in every band.
+    /// A cut actor's lod -1 (`ForceModelLevel` 0x007CD160: 0xF) leaves no level free, so the band's choice takes the
+    /// band itself (0x00A5D5D0), level 1 included; a lod of 2 draws level 2 in every band.
     #[test]
     fn lod_level_from_band_0x00a5d5d0_with_a_forced_level() {
         for band in 0..4 {
@@ -499,8 +503,8 @@ mod tests {
             (0, 0, 0),
             (2, 0, 2),
             (3, 0, 3),
-            // Level 1 is always passed over (`OR EAX, 2` of 0x00A5CB10, called at 0x00A5D5D5), in the holder's levels or
-            // not: band 1's row 1, 0, 2, 3 gives 0, and band 2's row 2, 1, 0, 3 without level 2 gives 0, not 1.
+            // Level 1 is always passed over (`OR EAX, 2` of 0x00A5CB10, called at 0x00A5D5D5), in the holder's levels
+            // or not: band 1's row 1, 0, 2, 3 gives 0, and band 2's row 2, 1, 0, 3 without level 2 gives 0, not 1.
             (1, 0, 0),
             (1, LEVEL_1_UNAVAILABLE, 0),
             (2, level_bit(2), 0),
@@ -529,8 +533,8 @@ mod tests {
         }
     }
 
-    /// No band (-1) reads band 0's row (`LevelOrderRow` 0x00617024): band 0's first free level, and with none free the band
-    /// -1 itself (None), which is drawn at level 0.
+    /// No band (-1) reads band 0's row (`LevelOrderRow` 0x00617024): band 0's first free level, and with none free the
+    /// band -1 itself (None), which is drawn at level 0.
     #[test]
     fn lod_level_from_band_0x00a5d5d0_no_band_reads_band_0s_row() {
         for band in [None, Some(-1)] {

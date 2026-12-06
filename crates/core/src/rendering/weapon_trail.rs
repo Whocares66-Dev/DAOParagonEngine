@@ -1,8 +1,8 @@
 //! A weapon trail's history, as the engine's `ObjectNodeWeapontrail` keeps it (issue #181; read in the GOG exe):
 //!
 //! - **The node**: a model's `wtrl` node (the arrow's `Cylinder01`, a sword's `Cylinder04`) with
-//!   `MMHWeapontrailSegmentLength` and `MMHWeapontrailDuration`. Its instance (the blueprint's maker 0x005B1A60) keeps the
-//!   length (+0x1AC) and Duration x 120, chopped, entries (+0x1BC), each the trail's two edge points at one time.
+//!   `MMHWeapontrailSegmentLength` and `MMHWeapontrailDuration`. Its instance (the blueprint's maker 0x005B1A60) keeps
+//!   the length (+0x1AC) and Duration x 120, chopped, entries (+0x1BC), each the trail's two edge points at one time.
 //! - **Each update** (0x005B0F60): the edge is the node's world place, (0, 0, 0) and (0, 0, length) in the node. On
 //!   a reset every entry is the edge. Otherwise, the frame's dt times 120 truncated (`_ftol2`, 0x008E34F0) is how many
 //!   entries the history moves down by; those moved in are filled between the last head and the new one
@@ -12,10 +12,10 @@
 //! - **Switched** by 0x007E7FC0 for a projectile (a straight trail: +0x1C3 = 0), at its load and its launch on and at
 //!   its arrival off (DAOLib dev/EFFECTS.md, "The states"), and by `AnimBaseWield` slot 22 (0x00A676F0) for a
 //!   creature's main and off hand weapons (slots 3 and 4; a curved trail, +0x1C3 = 1), which only the script command
-//!   `EnableWeaponTrail` calls (0x006A01B0). On: +0x1C0 and the reset +0x1C1 set; off: +0x1C2, fading, from 0. A switch to
-//!   what it is already does nothing. The command switches the weapons the creature holds as it runs and no other: the
-//!   byte it leaves on the creature (+0xB6D) is read by nothing, and a weapon's model loaded afterwards has nodes of its
-//!   own, off as their maker leaves them ([`TrailSetting`]).
+//!   `EnableWeaponTrail` calls (0x006A01B0). On: +0x1C0 and the reset +0x1C1 set; off: +0x1C2, fading, from 0. A switch
+//!   to what it is already does nothing. The command switches the weapons the creature holds as it runs and no other:
+//!   the byte it leaves on the creature (+0xB6D) is read by nothing, and a weapon's model loaded afterwards has nodes
+//!   of its own, off as their maker leaves them ([`TrailSetting`]).
 //!
 //! The ribbon drawn from the entries, and its material, are the app's (render/trails.rs).
 
@@ -30,9 +30,9 @@ pub const RATE: f32 = 120.0;
 ///
 /// The command calls `AnimBaseWield::SetWeaponTrailsEnabled` (0x00A676F0) once, on the weapons in the main and the off
 /// hand at that moment, and leaves the setting in the creature's byte +0xB6D, which the constructor clears (the store
-/// of 0 beside the creature's other defaults) and nothing reads: a weapon taken up later keeps its own nodes' state, off
-/// from their maker (0x005B1900), until the command runs again. Core keeps the setting on the creature; the host hands
-/// it to this each frame and switches the held weapons only when it answers.
+/// of 0 beside the creature's other defaults) and nothing reads: a weapon taken up later keeps its own nodes' state,
+/// off from their maker (0x005B1900), until the command runs again. Core keeps the setting on the creature; the host
+/// hands it to this each frame and switches the held weapons only when it answers.
 ///
 /// Left: a command that asks for what the creature's setting already is. The exe carries it out all the same, on the
 /// weapons then held, so it turns on a weapon taken up since the last command; the setting alone does not show such a
@@ -117,18 +117,20 @@ impl WeaponTrail {
     /// model's `turn` now, `dt` the frame's time.
     ///
     /// - A reset makes every entry the edge and ends (0x005B1088-0x005B10EF).
-    /// - Fading (0x005B113E-0x005B12CF): the fade gains `dt`, the head is the edge, and each later entry is the one before
-    ///   it, as just made, times the fade plus itself times 1 less the fade; at a fade of 1 or more the fading ends and the
-    ///   fade is 0.
-    /// - Else the history moves down by `dt` x 120 truncated, from none to all of it (0x005B10F4-0x005B12FA), the entries
-    ///   moved in are filled between the last head and the edge, the one nearest the tail first, and the head is the edge.
+    /// - Fading (0x005B113E-0x005B12CF): the fade gains `dt`, the head is the edge, and each later entry is the one
+    ///   before it, as just made, times the fade plus itself times 1 less the fade; at a fade of 1 or more the fading
+    ///   ends and the fade is 0.
+    /// - Else the history moves down by `dt` x 120 truncated, from none to all of it (0x005B10F4-0x005B12FA), the
+    ///   entries moved in are filled between the last head and the edge, the one nearest the tail first, and the head
+    ///   is the edge.
     /// - The turn is kept in every case (0x005B1184, 0x005B1760).
     ///
-    /// Left to the caller, the app's render/trails.rs: the edge from the node's world matrix (0x005B0F96-0x005B1056), the
-    /// model's turn (0x005B105A), the animation manager's clock as `dt` (0x005B1080), and the entries' upload to the vertex
-    /// buffer while on or fading (0x005B1788-0x005B180C; [`Self::drawn_now`]). The exe's `RCPSS` (0x005B13B5) and
-    /// `Math::FastSqrt` (0x0052CFF0) are the processor's estimates; the exact reciprocal and root are used. A `dt` x 120
-    /// past an `i32` (`_ftol2`'s 0x80000000, a move of none) needs a frame of 2^31 / 120 seconds and is not made.
+    /// Left to the caller, the app's render/trails.rs: the edge from the node's world matrix (0x005B0F96-0x005B1056),
+    /// the model's turn (0x005B105A), the animation manager's clock as `dt` (0x005B1080), and the entries' upload to
+    /// the vertex buffer while on or fading (0x005B1788-0x005B180C; [`Self::drawn_now`]). The exe's `RCPSS`
+    /// (0x005B13B5) and `Math::FastSqrt` (0x0052CFF0) are the processor's estimates; the exact reciprocal and root are
+    /// used. A `dt` x 120 past an `i32` (`_ftol2`'s 0x80000000, a move of none) needs a frame of 2^31 / 120 seconds and
+    /// is not made.
     pub fn update(&mut self, a: Vec3, b: Vec3, turn: Quat, dt: f32) {
         let n = self.entries.len();
         if n == 0 {
@@ -159,8 +161,8 @@ impl WeaponTrail {
             self.turn = turn;
             return;
         }
-        // `_ftol2` truncates; a negative count is 0.
-        // No remainder is carried, so above 120 frames a second nothing moves, as read (0x005B10FC, 0x005B110B-0x005B1127).
+        // `_ftol2` truncates; a negative count is 0. No remainder is carried, so above 120 frames a second nothing
+        // moves, as read (0x005B10FC, 0x005B110B-0x005B1127).
         let moved = ((f64::from(dt) * f64::from(RATE)) as i64).clamp(0, n as i64) as usize;
         if moved > 0 && n > moved {
             self.entries.copy_within(0..n - moved, moved);
@@ -175,8 +177,8 @@ impl WeaponTrail {
             .normalized_or_x_axis()
             .dot((old[1] - old[0]).normalized_or_x_axis())
             .abs();
-        // The exe's reciprocal of `back` (`RCPSS` with a Newton step, 0x005B13B5-0x005B13FB), taken exactly; at `back` 0
-        // it is infinite and the push NaN, as the exe's.
+        // The exe's reciprocal of `back` (`RCPSS` with a Newton step, 0x005B13B5-0x005B13FB), taken exactly; at `back`
+        // 0 it is infinite and the push NaN, as the exe's.
         let inverse_back = f64::from(1.0 / back);
         // The share starts at 1/moved, a float, and each entry nearer the tail adds it again, rounded to a float
         // (0x005B12FD-0x005B132F, 0x005B16CD-0x005B16E4): summed, not each made as k/moved.
@@ -494,7 +496,8 @@ mod tests {
         }
     }
 
-    /// The head is the edge after the fill and the turn is kept: the next update slerps from it (0x005B1729-0x005B1782).
+    /// The head is the edge after the fill and the turn is kept: the next update slerps from it
+    /// (0x005B1729-0x005B1782).
     #[test]
     fn the_head_is_the_edge_and_the_turn_is_kept() {
         let turn = Quat::from_rotation_x(1.0);
@@ -511,7 +514,8 @@ mod tests {
     }
 
     /// A curved trail's filled entries stand along the model's turn slerped between the last update's and this one's
-    /// (0x004CBC10) and turned onto z (0x004CB6D0): with no turn either time each entry's edge is the node's length along z.
+    /// (0x004CBC10) and turned onto z (0x004CB6D0): with no turn either time each entry's edge is the node's length
+    /// along z.
     #[test]
     fn a_curved_trails_filled_edges_stand_along_the_turned_z() {
         let mut t = trail(8);

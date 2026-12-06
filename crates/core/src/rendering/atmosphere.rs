@@ -1,15 +1,17 @@
 //! An area's live atmosphere: the layout's values with a script's sets written over them.
 //!
-//! The area's chunk manager holds two blocks of the same floats (`AtmosphereConstants`): the area's own, filled from its
-//! layout's atmosphere and cloud fields when the area loads (0x005D00B0, which ends by copying the live block to the
-//! area's own), and the live one the sky, the clouds and the fog are drawn from. `SetAtmosphere` (0x00664A10) writes one
-//! float of the live block by its id, `SetAtmosphereRGB` (0x00664D60) three, each marking the block changed (+0x84), and
-//! `ResetAtmosphere` (0x00664E80) copies the area's own block back over it (`ChunkManager::SetAtmosphere` 0x005CFB70).
-//! The script's values are the floats the layout's fields fill, in the same units: nothing converts them on the way in.
+//! The area's chunk manager holds two blocks of the same floats (`AtmosphereConstants`): the area's own, filled from
+//! its layout's atmosphere and cloud fields when the area loads (0x005D00B0, which ends by copying the live block to
+//! the area's own), and the live one the sky, the clouds and the fog are drawn from. `SetAtmosphere` (0x00664A10)
+//! writes one float of the live block by its id, `SetAtmosphereRGB` (0x00664D60) three, each marking the block changed
+//! (+0x84), and `ResetAtmosphere` (0x00664E80) copies the area's own block back over it (`ChunkManager::SetAtmosphere`
+//! 0x005CFB70). The script's values are the floats the layout's fields fill, in the same units: nothing converts them
+//! on the way in.
 //!
-//! The install's and the add-ins' scripts call SetAtmosphere 265 times in 24 scripts and SetAtmosphereRGB 48 times in 22
-//! (a scan of the 2,766 compiled scripts, 2026-12-04): the king's camp at night and the Korcari wilds in the campaign,
-//! the rest in the add-ins. The ids they give are 3 to 7, 9, 14 to 18, 22 and 24 to 28, and the colours 20, 21 and 23.
+//! The install's and the add-ins' scripts call SetAtmosphere 265 times in 24 scripts and SetAtmosphereRGB 48 times in
+//! 22 (a scan of the 2,766 compiled scripts, 2026-12-04): the king's camp at night and the Korcari wilds in the
+//! campaign, the rest in the add-ins. The ids they give are 3 to 7, 9, 14 to 18, 22 and 24 to 28, and the colours 20,
+//! 21 and 23.
 
 use crate::gui::script_commands::FOG_COLOUR;
 
@@ -53,12 +55,12 @@ pub const FOG_COLOUR_VALUE: &str = "AtmoFogColor";
 /// with each of the script's `sets` on that field written over its float, in the order set
 /// ([`crate::gui::Interface::atmosphere_of`] gives the sets of an area; a reset has emptied them).
 ///
-/// The fog's water intensity and cap are floats of their own (+0x1C, +0x20) that take the fog's intensity and cap only at
-/// the area's load, where the layout lacks them (0x005D00B0): a script's fog intensity does not reach them, so the host
-/// asks for those two from the layout alone.
+/// The fog's water intensity and cap are floats of their own (+0x1C, +0x20) that take the fog's intensity and cap only
+/// at the area's load, where the layout lacks them (0x005D00B0): a script's fog intensity does not reach them, so the
+/// host asks for those two from the layout alone.
 ///
-/// Left: a float of a colour the layout lacks, where a script set another of its floats but not this one, is 0 here; the
-/// exe has the block's default there (`AtmosphereSky::SetDefaults` 0x0055C910, whose values are not ported).
+/// Left: a float of a colour the layout lacks, where a script set another of its floats but not this one, is 0 here;
+/// the exe has the block's default there (`AtmosphereSky::SetDefaults` 0x0055C910, whose values are not ported).
 pub fn live_value(name: &str, area: Option<&[f32]>, sets: &[(i32, [f32; 3])]) -> Option<Vec<f32>> {
     let mut value = area.map(<[f32]>::to_vec);
     let mut write = |at: usize, given: f32| {
@@ -89,9 +91,9 @@ mod tests {
     use super::*;
 
     /// Where a script gives SetAtmosphere an id, the value written shall be the float of the area's atmosphere that id
-    /// names: the sun's and the clouds' colours by channel, the sky's, the clouds', the fog's and the moon's values each
-    /// by its own id, and nothing for an id with no float. [SETATMOSPHERE 0x00664A10: the cases' stores, by the offsets
-    /// the area's load 0x005D00B0 fills from the layout's fields]
+    /// names: the sun's and the clouds' colours by channel, the sky's, the clouds', the fog's and the moon's values
+    /// each by its own id, and nothing for an id with no float. [SETATMOSPHERE 0x00664A10: the cases' stores, by the
+    /// offsets the area's load 0x005D00B0 fills from the layout's fields]
     #[test]
     fn each_atmosphere_id_names_one_float_of_the_areas_atmosphere() {
         #[rustfmt::skip]

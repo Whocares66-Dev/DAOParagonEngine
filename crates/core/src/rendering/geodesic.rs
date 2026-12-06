@@ -80,10 +80,10 @@ impl GeodesicSphere {
         out.extend_from_slice(&[i0, m01, m02, m01, i1, m21, m01, m21, m02, m02, m21, i2]);
     }
 
-    /// `GeodesicSphere::AddUniqueVertex` (0x00A3CA10): the point normalised (`Vector3::Normalized`, so a point too short
-    /// to have a direction is (1, 0, 0)), and the index of the first vertex within [`SAME_VERTEX`] of it on all three
-    /// axes (the float difference's magnitude, strictly under; a NaN is never the same). With none, it is added at the
-    /// end and its index is the old count.
+    /// `GeodesicSphere::AddUniqueVertex` (0x00A3CA10): the point normalised (`Vector3::Normalized`, so a point too
+    /// short to have a direction is (1, 0, 0)), and the index of the first vertex within [`SAME_VERTEX`] of it on all
+    /// three axes (the float difference's magnitude, strictly under; a NaN is never the same). With none, it is added
+    /// at the end and its index is the old count.
     pub fn add_unique_vertex(&mut self, point: Vec3) -> u32 {
         let p = point.normalized();
         if let Some(at) = self.vertices.iter().position(|&v| {

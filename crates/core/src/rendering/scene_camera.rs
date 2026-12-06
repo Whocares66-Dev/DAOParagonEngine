@@ -2,13 +2,13 @@
 //! by the game mode, and the environment models' cut-away override.
 
 /// `GraphicsStructures::Object::SetEnvModelCutAwayOverride` 0x00546650 (Object slot 0x148), which a room's model
-/// creation (0x0053A510, at 0x0053A737..0x0053A755) calls with false for an EnvModelCutAwayOverride of 1 and true for 2,
-/// and not at all for any other. Every node of the Object (its list, +0x5C..+0x60) whose kind (the node's slot 0x1C) is
-/// 1, a mesh, has its cut-away byte (+0x1C9, the one the area's cutoff tests, 0x00466F40) set to `over`, whatever the
-/// mesh's own MMHMeshCutAway was; a node of any other kind is left as it is. Then the Object's flag bit 8 (+0x258) is set
-/// for true and cleared for false (0x005466D9..0x005466EB), the bit by which the cutoff writes the Object's emitters'
-/// opacity. `meshes` is the Object's nodes in order, each mesh node's cut-away byte and `None` for a node that is not a
-/// mesh; `emitters_cut_away` is the flag's bit.
+/// creation (0x0053A510, at 0x0053A737..0x0053A755) calls with false for an EnvModelCutAwayOverride of 1 and true for
+/// 2, and not at all for any other. Every node of the Object (its list, +0x5C..+0x60) whose kind (the node's slot 0x1C)
+/// is 1, a mesh, has its cut-away byte (+0x1C9, the one the area's cutoff tests, 0x00466F40) set to `over`, whatever
+/// the mesh's own MMHMeshCutAway was; a node of any other kind is left as it is. Then the Object's flag bit 8 (+0x258)
+/// is set for true and cleared for false (0x005466D9..0x005466EB), the bit by which the cutoff writes the Object's
+/// emitters' opacity. `meshes` is the Object's nodes in order, each mesh node's cut-away byte and `None` for a node
+/// that is not a mesh; `emitters_cut_away` is the flag's bit.
 pub fn set_env_model_cut_away_override(over: bool, meshes: &mut [Option<bool>], emitters_cut_away: &mut bool) {
     for cut_away in meshes.iter_mut().flatten() {
         *cut_away = over;
@@ -16,14 +16,14 @@ pub fn set_env_model_cut_away_override(over: bool, meshes: &mut [Option<bool>], 
     *emitters_cut_away = over;
 }
 
-/// The part of `CClientExoApp::FrameUpdate` (0x005D7560) at 0x005D7729 to 0x005D776A: the float the frame gives the scene
-/// camera after its place, field of view and shake offset (its slot 0x24, `SceneCamera::SetFloat138` 0x005377D0, which
-/// passes it to the render camera's slot 0x24, `ICameraInternal::SetFloat138` 0x00465690: the camera's +0x138). In a
-/// cutscene or a conversation (`GetGameMode` 0x005D5E70 answering 5 or 4) it is 0. In any other mode, while the rig holds
-/// an orbit (`CameraRig::HasOrbit` 0x006C3260), it is 1 less the rig's eased zoom (+0x24, 0 tactical to 1 close:
-/// `Camera::scene`), which is `orbit_zoom` here. With no orbit the camera is given nothing (`None`) and keeps the float it
-/// has. `ShadowMaps::UpdateSplits` (0x00453740) reads it back and moves the sun's maps out as the view zooms out
-/// (`shadow_maps::update_splits_widened`).
+/// The part of `CClientExoApp::FrameUpdate` (0x005D7560) at 0x005D7729 to 0x005D776A: the float the frame gives the
+/// scene camera after its place, field of view and shake offset (its slot 0x24, `SceneCamera::SetFloat138` 0x005377D0,
+/// which passes it to the render camera's slot 0x24, `ICameraInternal::SetFloat138` 0x00465690: the camera's +0x138).
+/// In a cutscene or a conversation (`GetGameMode` 0x005D5E70 answering 5 or 4) it is 0. In any other mode, while the
+/// rig holds an orbit (`CameraRig::HasOrbit` 0x006C3260), it is 1 less the rig's eased zoom (+0x24, 0 tactical to 1
+/// close: `Camera::scene`), which is `orbit_zoom` here. With no orbit the camera is given nothing (`None`) and keeps
+/// the float it has. `ShadowMaps::UpdateSplits` (0x00453740) reads it back and moves the sun's maps out as the view
+/// zooms out (`shadow_maps::update_splits_widened`).
 pub fn frame_update_split_blend(mode: crate::gui::GameMode, orbit_zoom: Option<f32>) -> Option<f32> {
     if matches!(mode, crate::gui::GameMode::Cutscene | crate::gui::GameMode::Dialog) {
         return Some(0.0);
@@ -31,20 +31,22 @@ pub fn frame_update_split_blend(mode: crate::gui::GameMode, orbit_zoom: Option<f
     orbit_zoom.map(|zoom| 1.0 - zoom)
 }
 
-/// How far from 1 the pixel-aspect ratio must be to be kept: the double 0.05 at 0x00AF70B0, which `UpdateAspectCorrection`
-/// compares the float distance against unrounded (0x0086A6DB); 0.05 as a float is a hair above it.
+/// How far from 1 the pixel-aspect ratio must be to be kept: the double 0.05 at 0x00AF70B0, which
+/// `UpdateAspectCorrection` compares the float distance against unrounded (0x0086A6DB); 0.05 as a float is a hair above
+/// it.
 pub const PIXEL_ASPECT_BAND: f64 = 0.05;
 
 /// `UpdateAspectCorrection` (0x0086A500): the factor for the primary display's registry mode of `display` pixels (w, h)
-/// under a back buffer of `back`. 1.0 windowed, with `DisableAspectRatioCorrection` set, or when the ratio's distance from
-/// 1 is at most [`PIXEL_ASPECT_BAND`] (kept only when strictly over it, a NaN not). Else (display w / back w) / (display
-/// h / back h). A display of no mode (0 pixels, `EnumDisplaySettingsW` failing or lacking its sizes) gives 1.0.
+/// under a back buffer of `back`. 1.0 windowed, with `DisableAspectRatioCorrection` set, or when the ratio's distance
+/// from 1 is at most [`PIXEL_ASPECT_BAND`] (kept only when strictly over it, a NaN not). Else (display w / back w) /
+/// (display h / back h). A display of no mode (0 pixels, `EnumDisplaySettingsW` failing or lacking its sizes) gives
+/// 1.0.
 ///
 /// Not ported: the inverted quotient at 0x0086A5C0. With `DM_DISPLAYORIENTATION` set the exe reads the word at the
 /// `DEVMODEW`'s +0x4C (0x0086A5B0), which for a display is the low half of `dmPosition.x`, not `dmDisplayOrientation`
 /// (+0x54), and inverts when it is neither 0 nor 2. The mode asked for is the primary display's (a null device name,
-/// 0x0086A561), whose desktop position is always (0, 0): the word is 0 and the branch is never taken, however the display
-/// is turned.
+/// 0x0086A561), whose desktop position is always (0, 0): the word is 0 and the branch is never taken, however the
+/// display is turned.
 #[cfg_attr(not(test), allow(dead_code))] // for a stretched fullscreen mode, which Paragon does not offer
 pub fn pixel_aspect(display: (u32, u32), back: (u32, u32), fullscreen: bool, disabled: bool) -> f32 {
     if !fullscreen || disabled || display.0 == 0 || display.1 == 0 || back.0 == 0 || back.1 == 0 {
@@ -157,8 +159,8 @@ mod tests {
         }
     }
 
-    /// `FrameUpdate` (0x005D774C to 0x005D7751): in every other mode, with an orbit on the rig (`HasOrbit` 0x006C3260), the
-    /// float is 1 less the rig's eased zoom (+0x24): 1 at the tactical end, 0 at the close one.
+    /// `FrameUpdate` (0x005D774C to 0x005D7751): in every other mode, with an orbit on the rig (`HasOrbit` 0x006C3260),
+    /// the float is 1 less the rig's eased zoom (+0x24): 1 at the tactical end, 0 at the close one.
     #[test]
     fn an_orbit_gives_the_camera_one_less_its_zoom() {
         for mode in ORBIT_MODES {
@@ -172,8 +174,8 @@ mod tests {
         }
     }
 
-    /// `FrameUpdate` (0x005D774A): outside a cutscene and a conversation, a rig with no orbit jumps over the camera's slot
-    /// 0x24, so the camera is given nothing.
+    /// `FrameUpdate` (0x005D774A): outside a cutscene and a conversation, a rig with no orbit jumps over the camera's
+    /// slot 0x24, so the camera is given nothing.
     #[test]
     fn no_orbit_gives_the_camera_nothing() {
         for mode in ORBIT_MODES {
@@ -188,7 +190,8 @@ mod tests {
         for (display, back, fullscreen, disabled, factor) in [
             // 0x0086A548: windowed, the factor is 1.0 however the display would stretch.
             ((1920, 1080), (1024, 768), false, false, 1.0),
-            // 0x0086A52B: `DisableAspectRatioCorrection` set, the factor is 1.0 even fullscreen on a stretching display.
+            // 0x0086A52B: `DisableAspectRatioCorrection` set, the factor is 1.0 even fullscreen on a stretching
+            // display.
             ((1920, 1080), (1024, 768), true, true, 1.0),
             // 0x0086A579-0x0086A593: no display mode (the enumeration failing or lacking its sizes) leaves the factor
             // 1.0.

@@ -4,8 +4,9 @@ use crate::ai::ai_level::update_ai_level;
 use crate::game::party::membership::is_creature;
 use crate::world::World;
 
-// What the model holder stores at +0x150 is the creature's `ModelLevels::level` (lib-agent-2's band reading, dev/PARTY.md):
-// none for -1, else 0, 2 or 3; 1 only as band 1 kept where no level of its row is free (0x00A5D5D0, 0x00A5D606).
+// What the model holder stores at +0x150 is the creature's `ModelLevels::level` (lib-agent-2's band reading,
+// dev/PARTY.md): none for -1, else 0, 2 or 3; 1 only as band 1 kept where no level of its row is free (0x00A5D5D0,
+// 0x00A5D606).
 
 /// The band's thresholds for a game mode (slot 26 of each GameMode, 0x00616FF0): explore, combat, loading and the base
 /// mode 10 and 29 m (0x00AE72F8, 0x00B0EB3C), a cutscene 19 and 39 m (0x00B0E6B4, 0x00B0E6B0).
@@ -19,12 +20,13 @@ pub(crate) const BAND_HYSTERESIS: f32 = 0.5;
 pub const BAND_PERIOD: f32 = 1.0 / 3.0;
 
 /// The band a distance falls in, by the LodManager's bands' edges (each band's edge e and e + 0.5, set per game mode by
-/// 0x00616FF0: 10 and 29 m for bands 0 and 2, band 1's 0, a cutscene's 19 and 39) and the band the creature has
-/// (read 2026-10-23): beyond band 2's outer edge, 3 at once (0x00618A90); else the first band i whose edge the distance
-/// is under (0x00618B60), or whose [e, e + 0.5) it is in, where a creature already in i or i + 1 keeps its band and any
+/// 0x00616FF0: 10 and 29 m for bands 0 and 2, band 1's 0, a cutscene's 19 and 39) and the band the creature has (read
+/// 2026-10-23): beyond band 2's outer edge, 3 at once (0x00618A90); else the first band i whose edge the distance is
+/// under (0x00618B60), or whose [e, e + 0.5) it is in, where a creature already in i or i + 1 keeps its band and any
 /// other takes i. So 0 to 10.5 m is band 0 coming in and going out (band 1 never kept: no creature has it), and band 3
 /// is kept down to 29 m. The band put in may be further out: a full band passes the object on (the cap of 10 objects,
-/// `PutInBand` 0x006184E0, [`crate::game::performing::LodManager::put_in_band`]); the band compared with is the model's (object +0x70's slot 25, taken to give the stored band \[I\]).
+/// `PutInBand` 0x006184E0, [`crate::game::performing::LodManager::put_in_band`]); the band compared with is the model's
+/// (object +0x70's slot 25, taken to give the stored band \[I\]).
 pub fn band_of(distance: f32, previous: Option<i32>, cutscene: bool) -> i32 {
     let (near, mid) = band_edges(cutscene);
     if distance > mid + BAND_HYSTERESIS {
@@ -47,12 +49,13 @@ pub fn band_of(distance: f32, previous: Option<i32>, cutscene: bool) -> i32 {
 
 /// A band handed to a creature (object slot 81, 0x0069F180 -> `CCObject::SetModelLodLevel` 0x00695E00): the model
 /// (holder slot 0x60, `GetAnimation` 0x0069A000) is handed the band through its slot 0x44 (`AnimBase::LodLevelFromBand`
-/// 0x00A5D5D0, CALL at 0x00695E53), which stores at +0x150 not the band but the level it draws: the first of the band's row
-/// of g_modelLodOrder that the object's unavailable levels leave free
+/// 0x00A5D5D0, CALL at 0x00695E53), which stores at +0x150 not the band but the level it draws: the first of the band's
+/// row of g_modelLodOrder that the object's unavailable levels leave free
 /// ([`crate::rendering::model_node::lod_level_from_band`]), and answers whether that level is another than the one held
-/// (0x00A5D60A). Only then does the creature run `UpdateAILevel` (0x0069F1AC). So a band whose level is the one held, as
-/// any band of a cut actor pinned to one level, changes nothing. None is the band -1 (a kept [`crate::rendering::model_lod_level::NO_MODEL_LEVEL`]
-/// handed back by [`World::restore_lod_state`]): band 0's row, and the level -1, none stored, where no level of it is free.
+/// (0x00A5D60A). Only then does the creature run `UpdateAILevel` (0x0069F1AC). So a band whose level is the one held,
+/// as any band of a cut actor pinned to one level, changes nothing. None is the band -1 (a kept
+/// [`crate::rendering::model_lod_level::NO_MODEL_LEVEL`] handed back by [`World::restore_lod_state`]): band 0's row,
+/// and the level -1, none stored, where no level of it is free.
 ///
 /// Left: the band replaced by 0 while `EclipseGame` +0x258 is set (0x00695E0C-0x00695E14). That byte is cleared by the
 /// constructor (0x0040DF06) and set only by `EclipseGame::ProcessCommandLineOption` (0x00404B10, at 0x00404E25) in its
@@ -76,8 +79,8 @@ pub fn set_band(world: &mut World, o: u32, band: Option<i32>) {
     update_ai_level(world, o);
 }
 
-/// What a creature's model holds at +0x150: the level of detail the band it was last handed draws ([`set_band`]), which is
-/// the band itself while no level but 1 is unavailable.
+/// What a creature's model holds at +0x150: the level of detail the band it was last handed draws ([`set_band`]), which
+/// is the band itself while no level but 1 is unavailable.
 pub fn band(world: &World, o: u32) -> Option<i32> {
     world.creature(o).and_then(|c| c.model_levels.level)
 }
@@ -184,8 +187,8 @@ mod tests {
         }
     }
 
-    /// No band (-1) is band 0's row (`LodManager::LevelOrderRow` 0x00617024): the model takes band 0's first free level and,
-    /// that being another than the one held, the creature runs UpdateAILevel with its bonus (0x00A5D628).
+    /// No band (-1) is band 0's row (`LodManager::LevelOrderRow` 0x00617024): the model takes band 0's first free level
+    /// and, that being another than the one held, the creature runs UpdateAILevel with its bonus (0x00A5D628).
     #[test]
     fn lod_level_from_band_0x00a5d5d0_no_band_stores_band_0s_level() {
         let mut w = World::default();
@@ -199,8 +202,9 @@ mod tests {
         assert_eq!(ai_level(&w, pinned), 1);
     }
 
-    /// No band with every level unavailable keeps the band -1 as the level (0x00A5D606): another than a level held, so it
-    /// is stored and UpdateAILevel runs with no bonus; the same -1 again is the level held and changes nothing (0x00A5D630).
+    /// No band with every level unavailable keeps the band -1 as the level (0x00A5D606): another than a level held, so
+    /// it is stored and UpdateAILevel runs with no bonus; the same -1 again is the level held and changes nothing
+    /// (0x00A5D630).
     #[test]
     fn lod_level_from_band_0x00a5d5d0_no_band_with_no_level_free_is_level_minus_1() {
         let mut w = World::default();
@@ -216,8 +220,8 @@ mod tests {
         assert_eq!(ai_level(&w, c), 1);
     }
 
-    /// Only a creature's slot 0x144 is `CCCreature::SetModelLodLevel`: a placeable handed a band keeps none and its level is
-    /// not chosen again here.
+    /// Only a creature's slot 0x144 is `CCCreature::SetModelLodLevel`: a placeable handed a band keeps none and its
+    /// level is not chosen again here.
     #[test]
     fn set_model_lod_level_0x0069f180_is_a_creatures_only() {
         let mut w = World::default();
@@ -234,8 +238,8 @@ mod tests {
         let (explore, cut) = (false, true);
         for (distance, previous, cutscene, band) in [
             // `LodManager::SetBandEdge` (0x00616FF0) stores a band's outer edge as its edge plus the double 0.5
-            // (0x00AE70F8, `FADD` at 0x0061700A): from the edge up to, not at, edge + 0.5 a creature in that band or the
-            // next keeps it, and any other takes the band; at edge + 0.5 the window is over. Band 2's window, 29 to
+            // (0x00AE70F8, `FADD` at 0x0061700A): from the edge up to, not at, edge + 0.5 a creature in that band or
+            // the next keeps it, and any other takes the band; at edge + 0.5 the window is over. Band 2's window, 29 to
             // 29.5 m: band 2 or 3 kept, band 0 taking 2.
             (29.0, Some(3), explore, 3),
             (29.4, Some(2), explore, 2),
@@ -260,9 +264,9 @@ mod tests {
             (10.2, Some(2), explore, 0),
             (10.2, Some(1), explore, 1),
             (10.5, None, explore, 2),
-            // Band 1's edge is 0 (`FLDZ` at 0x006942FC and 0x00691E92), its outer edge 0.5: no distance is under it, and
-            // its window [0, 0.5) is inside band 0's, which is tested first, so a creature that close is in band 0, a
-            // band-1 one too.
+            // Band 1's edge is 0 (`FLDZ` at 0x006942FC and 0x00691E92), its outer edge 0.5: no distance is under it,
+            // and its window [0, 0.5) is inside band 0's, which is tested first, so a creature that close is in band 0,
+            // a band-1 one too.
             (0.0, None, explore, 0),
             (0.2, Some(1), explore, 0),
             (0.2, Some(1), cut, 0),
@@ -297,9 +301,10 @@ mod party_tests {
     use crate::test_support::call;
     use crate::test_support::creature;
 
-    /// The LOD class (`CCObject` +0x240, what `LodManager::UpdateObjectBand` 0x00618A90 files a distance under) is 2 as constructed
-    /// (0x00699AB2), 0 once a non-party follower (`AddNonPartyFollower` 0x00634352) or a party member (`CCParty::Add` 0x00637760), and
-    /// 1 once removed from either (`RemoveNonPartyFollower` 0x00631E80, `CCParty::Remove` 0x0063791A).
+    /// The LOD class (`CCObject` +0x240, what `LodManager::UpdateObjectBand` 0x00618A90 files a distance under) is 2 as
+    /// constructed (0x00699AB2), 0 once a non-party follower (`AddNonPartyFollower` 0x00634352) or a party member
+    /// (`CCParty::Add` 0x00637760), and 1 once removed from either (`RemoveNonPartyFollower` 0x00631E80,
+    /// `CCParty::Remove` 0x0063791A).
     #[test]
     fn lod_class_0x00618a90_follows_the_party_and_follower_lists() {
         use crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED;

@@ -1,6 +1,7 @@
-//! A sun shadow map's partition (`Renderer::ShadowMaps::Partition`): the sun's frame, the slice's hull in it, the box of
-//! the casters the map's projection is made over, and who casts. The maps' switch, level and reaches are [`crate::rendering::shadow_maps`]; the
-//! light camera that tests a caster against a slice is [`crate::rendering::light_camera`].
+//! A sun shadow map's partition (`Renderer::ShadowMaps::Partition`): the sun's frame, the slice's hull in it, the box
+//! of the casters the map's projection is made over, and who casts. The maps' switch, level and reaches are
+//! [`crate::rendering::shadow_maps`]; the light camera that tests a caster against a slice is
+//! [`crate::rendering::light_camera`].
 
 use crate::math::Vec3;
 use crate::rendering::shadow_maps::ShadowMaps;
@@ -30,8 +31,8 @@ pub struct Maps {
 }
 
 impl ShadowMaps {
-    /// The maps the flag and level give: none while off or at level 0; else level 1 and 2 give a side of 512 and 3 gives
-    /// 1024 (0x00455580), the near map blurred at 2 and 3 (0x004518E0).
+    /// The maps the flag and level give: none while off or at level 0; else level 1 and 2 give a side of 512 and 3
+    /// gives 1024 (0x00455580), the near map blurred at 2 and 3 (0x004518E0).
     pub fn maps(&self) -> Option<Maps> {
         match self.detail() {
             _ if !self.enabled() => None,
@@ -59,27 +60,28 @@ pub enum CasterSource {
 
 /// Whether a mesh is drawn into the sun's maps. The sun's light camera reports the objects it sees and the exe marks a
 /// node only when its instance's object carries one of two flags, and then only if the mesh's own casts-shadow slot is
-/// true (`GetByte_0x48` 0x0055B450, MMHMeshCastRuntimeShadow). The level's geometry is no such object: its shadows are its
-/// lightmaps (DAOElgaraShaders: drawing the level by the sun's matrix wrote 1375 of 262144 samples; Terrain1, Terrain3,
-/// Static2 and the props have no shadow variant). Drawn in, the ground shaded itself by its own unbiased depth and
-/// flickered (#452). The rule leaves out only the level's own geometry (the measured case); every object's own model
-/// keeps its flag.
+/// true (`GetByte_0x48` 0x0055B450, MMHMeshCastRuntimeShadow). The level's geometry is no such object: its shadows are
+/// its lightmaps (DAOElgaraShaders: drawing the level by the sun's matrix wrote 1375 of 262144 samples; Terrain1,
+/// Terrain3, Static2 and the props have no shadow variant). Drawn in, the ground shaded itself by its own unbiased
+/// depth and flickered (#452). The rule leaves out only the level's own geometry (the measured case); every object's
+/// own model keeps its flag.
 pub fn casts_into_sun_maps(source: CasterSource, mesh_flag: bool) -> bool {
     mesh_flag && source == CasterSource::Model
 }
 
 /// The place whose room is the scene's focus: the controlled creature's, and while a cut runs the camera rig's
-/// (`GameModeCutscene::Update` 0x00692C60 compares the scene's focus with `CCArea::RoomAt` of the rig's place, rig +0x70,
-/// at 0x00692CCD and sets it where they differ, every update the cut is running).
+/// (`GameModeCutscene::Update` 0x00692C60 compares the scene's focus with `CCArea::RoomAt` of the rig's place, rig
+/// +0x70, at 0x00692CCD and sets it where they differ, every update the cut is running).
 pub fn focus_place(creature: Vec3, cutscene_camera: Option<Vec3>) -> Vec3 {
     cutscene_camera.unwrap_or(creature)
 }
 
-/// `Renderer::ShadowMaps::SetLightDirection` (0x00452A90): the sun's frame for light going `going`, its rows across, up,
-/// and toward the sun. The way is made unit by `Vector3::Normalized` (0x00451A30, called at 0x00452ABD: (1, 0, 0) for no
-/// way); where the arc cosine of its z (0x00452ADF) is past [`STEEPEST`] (the limit less than the angle, 0x00452AF0, so
-/// a NaN angle holds nothing) its z becomes minus the limit's cosine (0x00452AFB to 0x00452B14) and it is made unit
-/// again (0x00452B1A). The second row is (1, 0, 0) x the way and the first the way x that, each through `Normalized`.
+/// `Renderer::ShadowMaps::SetLightDirection` (0x00452A90): the sun's frame for light going `going`, its rows across,
+/// up, and toward the sun. The way is made unit by `Vector3::Normalized` (0x00451A30, called at 0x00452ABD: (1, 0, 0)
+/// for no way); where the arc cosine of its z (0x00452ADF) is past [`STEEPEST`] (the limit less than the angle,
+/// 0x00452AF0, so a NaN angle holds nothing) its z becomes minus the limit's cosine (0x00452AFB to 0x00452B14) and it
+/// is made unit again (0x00452B1A). The second row is (1, 0, 0) x the way and the first the way x that, each through
+/// `Normalized`.
 pub fn set_light_direction(going: Vec3) -> [Vec3; 3] {
     let mut d = going.normalized();
     if STEEPEST < d.z.acos() {
@@ -92,8 +94,9 @@ pub fn set_light_direction(going: Vec3) -> [Vec3; 3] {
 }
 
 /// The view's camera as `BuildFrustum` (0x00451DB0) asks it (a `Renderer::PerspectiveCamera`): its place (slot 0x38,
-/// `GetPosition`), its forward and right (slots 0x2C and 0x34, `GetForward` and `GetRight`), its field of view in radians
-/// (slot 0x84, `GetFieldOfView`, the vertical one) and its aspect ratio (slot 0x1C, `GetAspectRatio`, width over height).
+/// `GetPosition`), its forward and right (slots 0x2C and 0x34, `GetForward` and `GetRight`), its field of view in
+/// radians (slot 0x84, `GetFieldOfView`, the vertical one) and its aspect ratio (slot 0x1C, `GetAspectRatio`, width
+/// over height).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewCamera {
     pub position: Vec3,
@@ -111,12 +114,12 @@ pub struct SliceFrustum {
     pub centre: Vec3,
 }
 
-/// `Renderer::ShadowMaps::Partition::BuildFrustum` (0x00451DB0): the slice of `camera`'s view from `near` (+0xC0) to `far`
-/// (+0xC4). Up is right x forward (0x00451E8B to 0x00451EDB, not made unit); each plane's half height is its distance
-/// times the tangent of half the field of view (0x00451E19) and its half width that times the aspect (0x00451E65; no
-/// aspect correction). A plane's corners are its centre, the camera's place plus the distance along forward, plus and
-/// less those (0x00451F97 to 0x0045206C near, 0x00452141 to 0x004521F1 far). The centre is the near plus half the way
-/// to the far, along forward (0x00452278 to 0x004522CB).
+/// `Renderer::ShadowMaps::Partition::BuildFrustum` (0x00451DB0): the slice of `camera`'s view from `near` (+0xC0) to
+/// `far` (+0xC4). Up is right x forward (0x00451E8B to 0x00451EDB, not made unit); each plane's half height is its
+/// distance times the tangent of half the field of view (0x00451E19) and its half width that times the aspect
+/// (0x00451E65; no aspect correction). A plane's corners are its centre, the camera's place plus the distance along
+/// forward, plus and less those (0x00451F97 to 0x0045206C near, 0x00452141 to 0x004521F1 far). The centre is the near
+/// plus half the way to the far, along forward (0x00452278 to 0x004522CB).
 pub fn build_frustum(camera: &ViewCamera, near: f32, far: f32) -> SliceFrustum {
     let ViewCamera {
         position,
@@ -170,8 +173,8 @@ impl Bounds {
 }
 
 /// `Renderer::ShadowMaps::Partition::ComputeLightSpaceBounds` (0x004534A0): the slice's hull, the box of its eight
-/// corners (level frame) taken through the sun's frame `axes` (the light's view rows at 0x00C1E830, 0x00453509): x and y
-/// their least and greatest, z their range toward the sun. The exe stores z's greatest with the mins (+0x288) and its
+/// corners (level frame) taken through the sun's frame `axes` (the light's view rows at 0x00C1E830, 0x00453509): x and
+/// y their least and greatest, z their range toward the sun. The exe stores z's greatest with the mins (+0x288) and its
 /// least with the maxes (+0x298), and AddSphere (0x00452570) reads it so; here min and max are true.
 pub fn compute_light_space_bounds(axes: &[Vec3; 3], corners: &[Vec3; 8]) -> Bounds {
     let [across, up, toward_sun] = *axes;
@@ -180,8 +183,9 @@ pub fn compute_light_space_bounds(axes: &[Vec3; 3], corners: &[Vec3; 8]) -> Boun
 
 /// `Renderer::ShadowMaps::Partition::BuildLightSpaceHull` (0x00453680), as `Partition::BeginFrame` (0x00453710) runs it
 /// each frame: the slice's hull ([`compute_light_space_bounds`], 0x00453684) and the margin its casters' sun side may
-/// pass it by, the hull's depth times [`NEAR_MARGIN`] (+0x6AC), made positive (`FABS` at 0x004536AB; +0x6B0). The casters'
-/// box starts from [`EMPTY`] (0x004536BB to 0x004536F8) and the frame's casters from none (+0x67C, 0x00453729).
+/// pass it by, the hull's depth times [`NEAR_MARGIN`] (+0x6AC), made positive (`FABS` at 0x004536AB; +0x6B0). The
+/// casters' box starts from [`EMPTY`] (0x004536BB to 0x004536F8) and the frame's casters from none (+0x67C,
+/// 0x00453729).
 pub fn build_light_space_hull(axes: &[Vec3; 3], corners: &[Vec3; 8]) -> (Bounds, f32) {
     let hull = compute_light_space_bounds(axes, corners);
     let margin = ((hull.max.z - hull.min.z) * NEAR_MARGIN).abs();
@@ -207,9 +211,9 @@ pub fn add_sphere(casters: &mut Bounds, hull: &Bounds, margin: f32, c: Vec3, r: 
     casters.max.y = hull.max.y.min(casters.max.y.max(c.y + r));
     casters.max.z = (hull.max.z + margin).min(casters.max.z.max(c.z + r));
     casters.min.z = hull.min.z.max(casters.min.z.min(c.z - r));
-    // The end of AddSphere (0x00452570, from 0x00452824): in x and y, min = min(min, max - 1), then max = max(max, min + 1),
-    // so a thin box (or an inverted one, a sphere outside the hull) grows on its min side only. z's two lines of the same
-    // shape leave it as it is (max(z, z + 1) written with its arguments crossed).
+    // The end of AddSphere (0x00452570, from 0x00452824): in x and y, min = min(min, max - 1), then max = max(max,
+    // min + 1), so a thin box (or an inverted one, a sphere outside the hull) grows on its min side only. z's two lines
+    // of the same shape leave it as it is (max(z, z + 1) written with its arguments crossed).
     casters.min.x = casters.min.x.min(casters.max.x - LEAST_THICKNESS);
     casters.max.x = casters.max.x.max(casters.min.x + LEAST_THICKNESS);
     casters.min.y = casters.min.y.min(casters.max.y - LEAST_THICKNESS);
@@ -224,11 +228,12 @@ pub struct PartitionNode {
     pub hidden: bool,
 }
 
-/// `Renderer::IPartitionUmbraCommander::MarkObjectInPartition` (0x00454BD0): an object the sun's camera reports goes into
-/// the casters' box as its one world bounding `sphere` (level frame; none when the object answers no sphere, 0x00454C12),
-/// and only when one of its `nodes` casts and is not hidden (the flag at [ESP+0x13], 0x00454D08). Its centre is taken
-/// through the light's view rows `axes` (0x00C1E830, w 1 and divided through by it: a rotation, so the dot products,
-/// 0x00454D3C and 0x00454D49), its radius as it is ([`add_sphere`], 0x00454D5E). Answers whether the sphere went in.
+/// `Renderer::IPartitionUmbraCommander::MarkObjectInPartition` (0x00454BD0): an object the sun's camera reports goes
+/// into the casters' box as its one world bounding `sphere` (level frame; none when the object answers no sphere,
+/// 0x00454C12), and only when one of its `nodes` casts and is not hidden (the flag at [ESP+0x13], 0x00454D08). Its
+/// centre is taken through the light's view rows `axes` (0x00C1E830, w 1 and divided through by it: a rotation, so the
+/// dot products, 0x00454D3C and 0x00454D49), its radius as it is ([`add_sphere`], 0x00454D5E). Answers whether the
+/// sphere went in.
 pub fn mark_object_in_partition(
     casters: &mut Bounds,
     hull: &Bounds,
@@ -258,8 +263,8 @@ const CAMERA_TURN_COSINE: f32 = 0.95;
 
 /// `Renderer::ShadowMaps::SetCamera` (0x00452960): whether the view's camera, at `now` (its place and forward) after
 /// `last`, jumped: moved more than 5 m or turned past the cosine 0.95. Then both partitions are invalidated
-/// (`Partition::Invalidate` 0x004517F0), and the next fit takes the frame's bounds whole ([`fit_projection`] with no last
-/// bounds) instead of easing in from the old view's.
+/// (`Partition::Invalidate` 0x004517F0), and the next fit takes the frame's bounds whole ([`fit_projection`] with no
+/// last bounds) instead of easing in from the old view's.
 pub fn camera_jumped(last: (Vec3, Vec3), now: (Vec3, Vec3)) -> bool {
     let (was_at, was_facing) = last;
     let (at, facing) = now;
@@ -329,8 +334,8 @@ mod tests {
     }
 
     /// BuildFrustum 0x00451DB0 (0x00451EDF to 0x0045206C): the near corners are on the plane `near` along forward,
-    /// tan(fov / 2) x near up and down and that times the aspect across: top left, top right, bottom right, bottom left.
-    /// 0x00452073 to 0x004521F1: the far corners follow the near ones, the same way at `far`.
+    /// tan(fov / 2) x near up and down and that times the aspect across: top left, top right, bottom right, bottom
+    /// left. 0x00452073 to 0x004521F1: the far corners follow the near ones, the same way at `far`.
     #[test]
     fn build_frustum_0x00451db0_puts_the_corners_at_near_and_far_along_forward() {
         let slice = build_frustum(&view_camera(), 2.0, 10.0);
@@ -449,8 +454,8 @@ mod tests {
         }
     }
 
-    /// `GameModeCutscene::Update` (0x00692C60, 0x00692CCD): a running cut's focus room is the camera rig's place's, not the
-    /// controlled creature's.
+    /// `GameModeCutscene::Update` (0x00692C60, 0x00692CCD): a running cut's focus room is the camera rig's place's, not
+    /// the controlled creature's.
     #[test]
     fn the_focus_follows_the_cuts_camera_rig() {
         let (creature, eye) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(40.0, 50.0, 60.0));
@@ -528,8 +533,9 @@ mod tests {
         assert!(toward.z > 0.0);
     }
 
-    /// 0x00452ABD: the way is made unit by `Vector3::Normalized`, which gives (1, 0, 0) for no length, so no way at all is
-    /// taken as +x and held steeper from there. A way straight down keeps its frame: (0, 1, 0) across, +z toward the sun.
+    /// 0x00452ABD: the way is made unit by `Vector3::Normalized`, which gives (1, 0, 0) for no length, so no way at all
+    /// is taken as +x and held steeper from there. A way straight down keeps its frame: (0, 1, 0) across, +z toward the
+    /// sun.
     #[test]
     fn a_way_with_no_length_is_normalizeds_x_axis_and_straight_down_keeps_its_frame() {
         let [_, _, toward] = set_light_direction(Vec3::ZERO);
@@ -589,8 +595,9 @@ mod tests {
         assert_eq!(xy(corner), (1.0, 5.0, -5.0, -1.0));
     }
 
-    /// AddSphere 0x00452570 (0x00452743 to 0x004527A8): z's sun side takes centre plus radius, capped at the hull's sun side
-    /// plus the margin (+0x288 + +0x6B0, 0x00452768): within the margin it passes the hull, beyond it it stops there.
+    /// AddSphere 0x00452570 (0x00452743 to 0x004527A8): z's sun side takes centre plus radius, capped at the hull's sun
+    /// side plus the margin (+0x288 + +0x6B0, 0x00452768): within the margin it passes the hull, beyond it it stops
+    /// there.
     #[test]
     fn add_sphere_0x00452570_lets_zs_sun_side_pass_the_hull_by_the_margin() {
         let margin = 6.0;
@@ -604,8 +611,8 @@ mod tests {
         );
     }
 
-    /// AddSphere 0x00452570 (0x004527B6 to 0x0045281E): z's far side takes centre less radius, held up at the hull's far
-    /// side (+0x298, 0x004527E6), whatever the margin.
+    /// AddSphere 0x00452570 (0x004527B6 to 0x0045281E): z's far side takes centre less radius, held up at the hull's
+    /// far side (+0x298, 0x004527E6), whatever the margin.
     #[test]
     fn add_sphere_0x00452570_holds_zs_far_side_in_the_hull() {
         assert_eq!(
@@ -625,8 +632,8 @@ mod tests {
     }
 
     /// AddSphere 0x00452570: a sphere wholly outside the hull in x is clamped to an inverted box, which the tail
-    /// (0x00452824) turns into one a metre thick, its min its max less 1: on the hull's high side min 4 and max 5, on its
-    /// low side the box lies past the hull, at the sphere's clamped side.
+    /// (0x00452824) turns into one a metre thick, its min its max less 1: on the hull's high side min 4 and max 5, on
+    /// its low side the box lies past the hull, at the sphere's clamped side.
     #[test]
     fn add_sphere_0x00452570_leaves_a_sphere_outside_the_hull_a_metre_thick() {
         let high = added(&small_hull(), 0.0, &[(Vec3::new(20.0, 0.0, 0.0), 1.0)]);
@@ -636,15 +643,16 @@ mod tests {
         assert!(low.min.x <= low.max.x);
     }
 
-    /// AddSphere 0x00452570 (0x004528C2 to 0x00452900): z gets no thickness; its tail lines leave a thin z as the clamps gave it.
+    /// AddSphere 0x00452570 (0x004528C2 to 0x00452900): z gets no thickness; its tail lines leave a thin z as the
+    /// clamps gave it.
     #[test]
     fn add_sphere_0x00452570_leaves_z_thin() {
         let box_ = added(&wide_hull(), 0.0, &[(Vec3::ZERO, 0.25)]);
         assert_eq!((box_.min.z, box_.max.z), (-0.25, 0.25));
     }
 
-    /// AddSphere 0x00452570: spheres add up into one box, each widening what the last left; with no thickening it is the
-    /// same box whichever goes first.
+    /// AddSphere 0x00452570: spheres add up into one box, each widening what the last left; with no thickening it is
+    /// the same box whichever goes first.
     #[test]
     fn add_sphere_0x00452570_adds_spheres_up_in_either_order() {
         let a = (Vec3::new(1.0, 2.0, 3.0), 2.0);
@@ -658,8 +666,8 @@ mod tests {
         CasterBounds { min, max, cast }
     }
 
-    /// `FitProjection` (0x00453240, 0x00453266 to 0x004532F5): after a frame with casters, each of min and max x, y, z is the
-    /// last's plus 0.35 (0x00BF2088) of the way to this frame's.
+    /// `FitProjection` (0x00453240, 0x00453266 to 0x004532F5): after a frame with casters, each of min and max x, y, z
+    /// is the last's plus 0.35 (0x00BF2088) of the way to this frame's.
     #[test]
     fn the_bounds_ease_from_the_last_frames_with_casters() {
         let was = caster_bounds(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0), true);
@@ -683,8 +691,8 @@ mod tests {
         }
     }
 
-    /// 0x00453266 and 0x0045342B: what a frame fits is the next's last, and its casters decide whether the next eases: casters,
-    /// casters (eased), none, casters (not eased).
+    /// 0x00453266 and 0x0045342B: what a frame fits is the next's last, and its casters decide whether the next eases:
+    /// casters, casters (eased), none, casters (not eased).
     #[test]
     fn the_next_frame_eases_only_after_a_frame_with_casters() {
         let a = caster_bounds(Vec3::ZERO, splat(10.0), true);
@@ -712,8 +720,8 @@ mod tests {
 
     /// `ComputeLightSpaceBounds` (0x004534A0): the hull is the corners' box in the sun's frame (the light's view rows,
     /// 0x00C1E830), not in the level's: a slanted sun gives the box of the corners' dot products with its rows.
-    /// `BeginFrame` (0x00453710) through `BuildLightSpaceHull` (0x00453684): the frame's hull is the corners' box in the
-    /// sun's frame, `ComputeLightSpaceBounds`'s own.
+    /// `BeginFrame` (0x00453710) through `BuildLightSpaceHull` (0x00453684): the frame's hull is the corners' box in
+    /// the sun's frame, `ComputeLightSpaceBounds`'s own.
     #[test]
     fn the_hull_is_the_corners_box_in_the_suns_frame() {
         let axes = set_light_direction(Vec3::new(1.0, 1.0, -2.0));
@@ -753,9 +761,9 @@ mod tests {
         );
     }
 
-    /// 0x00453597 to 0x004535BF: z is the corners' range toward the sun (greatest at +0x288, least at +0x298). The caster
-    /// box's sun side is capped at the greatest plus the margin (AddSphere 0x0045276E), its far side held at the least
-    /// (0x004527E6).
+    /// 0x00453597 to 0x004535BF: z is the corners' range toward the sun (greatest at +0x288, least at +0x298). The
+    /// caster box's sun side is capped at the greatest plus the margin (AddSphere 0x0045276E), its far side held at the
+    /// least (0x004527E6).
     #[test]
     fn the_hulls_depth_caps_the_casters_sides() {
         let hull = compute_light_space_bounds(&LEVEL_AXES, &slice_corners());
@@ -765,9 +773,9 @@ mod tests {
         assert_eq!((box_.min.z, box_.max.z), (-1.0, 1.0 + margin));
     }
 
-    /// 0x00453689 to 0x004536B5: the margin is |depth x +0x6AC| ([`NEAR_MARGIN`]), positive whichever way the sun faces.
-    /// BuildLightSpaceHull 0x00453680 (0x00453689 to 0x0045369D): the margin is the hull's own depth toward the sun
-    /// (+0x288 less +0x298) times [`NEAR_MARGIN`] (+0x6AC), under a slanted sun as under a straight one.
+    /// 0x00453689 to 0x004536B5: the margin is |depth x +0x6AC| ([`NEAR_MARGIN`]), positive whichever way the sun
+    /// faces. BuildLightSpaceHull 0x00453680 (0x00453689 to 0x0045369D): the margin is the hull's own depth toward the
+    /// sun (+0x288 less +0x298) times [`NEAR_MARGIN`] (+0x6AC), under a slanted sun as under a straight one.
     /// BuildLightSpaceHull 0x00453680 (FABS at 0x004536AB): the margin is never negative, whichever way the sun's frame
     /// faces the slice, and a slice flat toward the sun gives none.
     #[test]
@@ -797,8 +805,8 @@ mod tests {
     }
 
     /// BuildLightSpaceHull 0x00453680 (0x004536BB to 0x004536F8, the floats at 0x00AE7124 and 0x00AE7120): the casters'
-    /// box starts inverted at 1e33, x and y and the far side of z (+0x518) high, the maxes and z's sun side (+0x508) low.
-    /// So the first sphere inside the hull is the box, exactly.
+    /// box starts inverted at 1e33, x and y and the far side of z (+0x518) high, the maxes and z's sun side (+0x508)
+    /// low. So the first sphere inside the hull is the box, exactly.
     #[test]
     fn build_light_space_hull_0x00453680_starts_the_casters_box_empty() {
         assert_eq!(EMPTY, bounds(splat(1.0e33), splat(-1.0e33)));
@@ -807,8 +815,8 @@ mod tests {
         assert_eq!(first, bounds(Vec3::new(1.0, -1.0, -1.0), Vec3::new(3.0, 1.0, 1.0)));
     }
 
-    /// BuildLightSpaceHull 0x00453680 then AddSphere 0x00452570 (0x00452768 reads +0x6B0): the frame's margin is how far
-    /// the casters' sun side may pass the hull, and no further.
+    /// BuildLightSpaceHull 0x00453680 then AddSphere 0x00452570 (0x00452768 reads +0x6B0): the frame's margin is how
+    /// far the casters' sun side may pass the hull, and no further.
     #[test]
     fn build_light_space_hull_0x00453680_gives_add_sphere_its_margin() {
         let (hull, margin) = build_light_space_hull(&LEVEL_AXES, &slice_corners());
@@ -857,16 +865,16 @@ mod tests {
     }
 
     /// 0x00454C0E and 0x00454C12: an object that answers no world bounding sphere adds nothing, whatever its nodes.
-    /// `MarkNodeInPartition` (0x00454D70), 0x00454DC8: a lone node that answers no sphere (its slot +0x7c) adds nothing,
-    /// though it casts and is shown.
+    /// `MarkNodeInPartition` (0x00454D70), 0x00454DC8: a lone node that answers no sphere (its slot +0x7c) adds
+    /// nothing, though it casts and is shown.
     #[test]
     fn an_object_without_a_sphere_adds_nothing() {
         assert_eq!(marked(&wide_hull(), &LEVEL_AXES, None, &[CASTING]), (false, EMPTY));
     }
 
-    /// 0x00454C4F, 0x00454C5B and 0x00454D0D: with no node that both casts and lacks the hidden flag 0x400, the object's
-    /// sphere is not added. 0x00454DCE: a lone node with the hidden flag 0x400 adds nothing, though it casts and has a
-    /// sphere. 0x00454DE6: a lone node whose casts-shadow slot (+0x20) is false adds nothing.
+    /// 0x00454C4F, 0x00454C5B and 0x00454D0D: with no node that both casts and lacks the hidden flag 0x400, the
+    /// object's sphere is not added. 0x00454DCE: a lone node with the hidden flag 0x400 adds nothing, though it casts
+    /// and has a sphere. 0x00454DE6: a lone node whose casts-shadow slot (+0x20) is false adds nothing.
     #[test]
     fn an_object_with_no_casting_shown_node_adds_nothing() {
         let sphere = Some((Vec3::new(1.0, 2.0, 3.0), 2.0));
@@ -879,9 +887,9 @@ mod tests {
         }
     }
 
-    /// 0x00454C6E and 0x00454D5E: one casting, shown node among others is enough, and the sphere goes in once however many
-    /// there are: the box is that of the one sphere. 0x00454E63: a lone node with a sphere, shown and casting, adds its
-    /// sphere once: the box is `AddSphere`'s for it.
+    /// 0x00454C6E and 0x00454D5E: one casting, shown node among others is enough, and the sphere goes in once however
+    /// many there are: the box is that of the one sphere. 0x00454E63: a lone node with a sphere, shown and casting,
+    /// adds its sphere once: the box is `AddSphere`'s for it.
     #[test]
     fn an_object_with_a_casting_shown_node_adds_its_sphere_once() {
         let sphere = (Vec3::new(1.0, 2.0, 3.0), 2.0);
@@ -896,8 +904,8 @@ mod tests {
         }
     }
 
-    /// 0x00454D0F to 0x00454D49: the centre is (x, y, z, 1) through the light's view rows (0x00C1E830) and divided by w,
-    /// so its place in the sun's frame is its dot products with the three rows. 0x00454E41 and 0x00454E4E: a lone
+    /// 0x00454D0F to 0x00454D49: the centre is (x, y, z, 1) through the light's view rows (0x00C1E830) and divided by
+    /// w, so its place in the sun's frame is its dot products with the three rows. 0x00454E41 and 0x00454E4E: a lone
     /// node's centre is (x, y, z, 1) through the light's view rows (0x00C1E830) divided by w: its dot products with the
     /// sun's frame `SetLightDirection` gives.
     #[test]
@@ -926,9 +934,9 @@ mod tests {
         );
     }
 
-    /// 0x00454D4E and 0x00454D5E: the radius goes to `AddSphere` as it is, so the box is held in the hull and the sun side
-    /// only passes it by the margin. 0x00454E53: a lone node's radius goes to `AddSphere` as it is: a small one gives its
-    /// own width, a large one is held in the hull but for the sun side of z, which passes it by the margin.
+    /// 0x00454D4E and 0x00454D5E: the radius goes to `AddSphere` as it is, so the box is held in the hull and the sun
+    /// side only passes it by the margin. 0x00454E53: a lone node's radius goes to `AddSphere` as it is: a small one
+    /// gives its own width, a large one is held in the hull but for the sun side of z, which passes it by the margin.
     #[test]
     fn the_radius_goes_in_as_it_is_through_add_sphere() {
         let (hull, margin) = build_light_space_hull(&LEVEL_AXES, &slice_corners());
@@ -996,8 +1004,8 @@ mod tests {
         assert_eq!(at.maps(), None);
     }
 
-    /// Create 0x00455580 (0x004555E6 to 0x00455631): the maps are made reaching 10 m (0x00AE72F8) and the square root of
-    /// the far reach squared (900 in the image at 0x00BF20B4), 30 m, until a level changes while the game runs.
+    /// Create 0x00455580 (0x004555E6 to 0x00455631): the maps are made reaching 10 m (0x00AE72F8) and the square root
+    /// of the far reach squared (900 in the image at 0x00BF20B4), 30 m, until a level changes while the game runs.
     #[test]
     fn create_0x00455580_makes_the_maps_with_the_created_reaches() {
         assert_eq!(CREATED_REACHES, (10.0, 30.0));
@@ -1006,8 +1014,8 @@ mod tests {
         assert_eq!(maps.reaches(), CREATED_REACHES);
     }
 
-    /// BlurPartition 0x004518E0: any partition but 0 returns at 0x004518EE, so the maps carry the near map's blur alone and
-    /// no far one (the pattern below names every field: a far blur added to `Maps` fails it).
+    /// BlurPartition 0x004518E0: any partition but 0 returns at 0x004518EE, so the maps carry the near map's blur alone
+    /// and no far one (the pattern below names every field: a far blur added to `Maps` fails it).
     #[test]
     fn blur_partition_0x004518e0_blurs_partition_0_alone() {
         let mut maps = ShadowMaps::at_start(&Default::default());

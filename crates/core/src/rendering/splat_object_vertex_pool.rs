@@ -1,12 +1,12 @@
 //! A splat emitter's vertex pool (`GraphicsStructures::SplatObjectVertexPool`): the slots of grids its splats are drawn
 //! from, each slot a grid of `columns` by `rows` vertices and the triangles over it.
 
-/// Indices to a square of a slot's grid, two triangles: the count of squares times 3 then doubled (`lea eax, [eax + eax*2]`
-/// at 0x00562807, `add eax, eax` at 0x0056280A).
+/// Indices to a square of a slot's grid, two triangles: the count of squares times 3 then doubled (`lea eax, [eax +
+/// eax*2]` at 0x00562807, `add eax, eax` at 0x0056280A).
 pub const INDICES_PER_SQUARE: u32 = 6;
 
-/// The pool's slots as `SplatObjectVertexPool`'s constructor (0x00562760) lays them out: the vertices' texture coordinates
-/// and the 16-bit index list over every slot.
+/// The pool's slots as `SplatObjectVertexPool`'s constructor (0x00562760) lays them out: the vertices' texture
+/// coordinates and the 16-bit index list over every slot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SplatObjectVertexPool {
     /// Vertices to a slot: columns * rows (stored at 0x005627F9).
@@ -19,14 +19,14 @@ pub struct SplatObjectVertexPool {
     pub indices: Vec<u16>,
 }
 
-/// `GraphicsStructures::SplatObjectVertexPool::SplatObjectVertexPool` (0x00562760): the pool of `slots` grids of `columns`
-/// by `rows` vertices. Each vertex's u is its column / (columns - 1) and v its row / (rows - 1), the counts converted as
-/// unsigned (0x0056296E-0x005629DD). The indices are 16-bit, slot after slot; a slot's square at column i of row j has
-/// corners a (the slot's first vertex + the row's start + i), b = a + 1, c = a + columns, d = c + 1, and is cut
-/// a-c-b, b-c-d where (i xor j) is even and a-d-b, a-c-d where it is odd (0x00562873-0x005628CE). The row's start
-/// steps by `rows` from one row to the next (0x005628EB), not by `columns` as the vertices are laid out, so the indices
-/// follow the vertices' rows only where rows equals columns. Every count wraps as the exe's 32-bit unsigned does, and each index is cut to
-/// 16 bits as it is stored.
+/// `GraphicsStructures::SplatObjectVertexPool::SplatObjectVertexPool` (0x00562760): the pool of `slots` grids of
+/// `columns` by `rows` vertices. Each vertex's u is its column / (columns - 1) and v its row / (rows - 1), the counts
+/// converted as unsigned (0x0056296E-0x005629DD). The indices are 16-bit, slot after slot; a slot's square at column i
+/// of row j has corners a (the slot's first vertex + the row's start + i), b = a + 1, c = a + columns, d = c + 1, and
+/// is cut a-c-b, b-c-d where (i xor j) is even and a-d-b, a-c-d where it is odd (0x00562873-0x005628CE). The row's
+/// start steps by `rows` from one row to the next (0x005628EB), not by `columns` as the vertices are laid out, so the
+/// indices follow the vertices' rows only where rows equals columns. Every count wraps as the exe's 32-bit unsigned
+/// does, and each index is cut to 16 bits as it is stored.
 pub fn splat_object_vertex_pool(columns: u32, rows: u32, slots: u32) -> SplatObjectVertexPool {
     let vertices_per_slot = columns.wrapping_mul(rows);
     let (squares_across, squares_down) = (columns.wrapping_sub(1), rows.wrapping_sub(1));
