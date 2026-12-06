@@ -1,7 +1,7 @@
-//! An area's load as rules on plain data (issue #392), moved out of the app's world/area.rs and level.rs's `spawn_area`: how an
-//! area's VarTables and instance fields become the script world's locals and states, and how the area, its triggers, waypoints and
-//! stores and sound objects become objects of the script world. The app reads the files (`.are`, templates), draws what is
-//! placed and applies a save's overlay; this is the script world's side of it.
+//! An area's load as rules on plain data (issue #392), moved out of the app's world/area.rs and level.rs's
+//! `spawn_area`: how an area's VarTables and instance fields become the script world's locals and states, and how the
+//! area, its triggers, waypoints and stores and sound objects become objects of the script world. The app reads the
+//! files (`.are`, templates), draws what is placed and applies a save's overlay; this is the script world's side of it.
 
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -15,35 +15,36 @@ use crate::world::state::script_variables::Locals;
 pub const RESOURCE_TEXT: u8 = 12;
 
 /// The changed flag `ScriptVariableTable::ReadFromGff3` (0x00704240) is given for an area's own VarTable: 0, pushed by
-/// `CCArea::ReadFromSave` at 0x00688323 (the module's loader pushes the same at 0x00602451). No variable's changed byte is
-/// set, so a save writes none of them until a script sets it.
+/// `CCArea::ReadFromSave` at 0x00688323 (the module's loader pushes the same at 0x00602451). No variable's changed byte
+/// is set, so a save writes none of them until a script sets it.
 pub const AREA_VARS_CHANGED: bool = false;
 
 /// The changed flag `ScriptVariableTable::ReadFromGff3` (0x00704240) is given for an `.are` instance's VarTable.
 /// `CCObject::ReadFields` passes `(flags & 1) != 1` (0x0069B1DC..0x0069B1E6), and every instance loader calls the field
-/// reader with flags 2: a creature's at 0x006ABFBD, a placeable's at 0x0074F0F4, a trigger's at 0x0079A362, a store's at
-/// 0x007EB948 and a waypoint's (`CCWayPoint::Load`, the call at 0x007C457E). So each variable the instance has is stored
-/// with its changed byte set, and the next save writes it. A template's load passes flags 1 or 9 (`LEA [reg*8 + 1]`:
-/// 0x0074C0BB, 0x006A286B, 0x00799DC5, 0x007EB4A3), which leaves the bytes clear: [`crate::world::state::script_variables::Vars::declare`].
+/// reader with flags 2: a creature's at 0x006ABFBD, a placeable's at 0x0074F0F4, a trigger's at 0x0079A362, a store's
+/// at 0x007EB948 and a waypoint's (`CCWayPoint::Load`, the call at 0x007C457E). So each variable the instance has is
+/// stored with its changed byte set, and the next save writes it. A template's load passes flags 1 or 9 (`LEA [reg*8 +
+/// 1]`: 0x0074C0BB, 0x006A286B, 0x00799DC5, 0x007EB4A3), which leaves the bytes clear:
+/// [`crate::world::state::script_variables::Vars::declare`].
 pub const INSTANCE_VARS_CHANGED: bool = true;
 
 /// `ScriptVariableTable::ReadFromGff3` (0x00704240) for an area file's or an `.are` instance's VarTable, laid over what
 /// the locals have: each entry is stored through its type's setter with create 1 (pushed by every caller: 0x00688325,
 /// 0x0069B1E7, 0x00602453), so a name the locals lack is made and one they have takes the value; `changed` is the
-/// caller's flag ([`AREA_VARS_CHANGED`], [`INSTANCE_VARS_CHANGED`]), which sets the record's changed byte when it is 1 and
-/// leaves the byte as it is when 0 (the setters' `CMP byte [ESP + 0x10], 0`, as 0x00703DC5). `texts` are (name, type,
-/// text): type 12 a resource (0x0070473F), any other a string (type 3, 0x0070448A).
+/// caller's flag ([`AREA_VARS_CHANGED`], [`INSTANCE_VARS_CHANGED`]), which sets the record's changed byte when it is 1
+/// and leaves the byte as it is when 0 (the setters' `CMP byte [ESP + 0x10], 0`, as 0x00703DC5). `texts` are (name,
+/// type, text): type 12 a resource (0x0070473F), any other a string (type 3, 0x0070448A).
 ///
 /// The entries come sorted by the kind of their `Value` field, not by `Type` (the jump table at 0x00704416): in the
 /// shipped files the two agree, every Value an Int for Type 1, a Float for 2 and a String for 3 and 12 (DAOLib's
 /// `core::area::Variables`, all 297 areas surveyed 2026-10-17).
 ///
 /// Left: the other types the switch reads. An object (4, declared as -1 at 0x00704520) is declared for a template
-/// (`paragon_formats::template::Variable::Object`), and no `.are` VarTable holds one (the same survey). A location (5), an event (8),
-/// a command (9), an effect (10) and an item property (11) read a `Value` struct: no template of the install has a
-/// struct under a VarTable entry (DAOLib's dev/gff3_schema_ut{c,i,p,m,t}.csv list `VarTable[]` with Name, Type and Value
-/// alone, where a struct's fields are listed under its own path), and no area has one. A player (6, a DWORD) is in no
-/// area either; a template kind's `Type` takes at most five values in those tables, the five read here.
+/// (`paragon_formats::template::Variable::Object`), and no `.are` VarTable holds one (the same survey). A location (5),
+/// an event (8), a command (9), an effect (10) and an item property (11) read a `Value` struct: no template of the
+/// install has a struct under a VarTable entry (DAOLib's dev/gff3_schema_ut{c,i,p,m,t}.csv list `VarTable[]` with Name,
+/// Type and Value alone, where a struct's fields are listed under its own path), and no area has one. A player (6, a
+/// DWORD) is in no area either; a template kind's `Type` takes at most five values in those tables, the five read here.
 pub fn set_vars(
     locals: &mut Locals,
     ints: &[(String, i64)],
@@ -66,9 +67,9 @@ pub fn set_vars(
     }
 }
 
-/// The area object's variables as the area is made with them, before a save's are laid over: the `.are`'s whole VarTable
-/// (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) and AREA_ID (its row of areadata.gda, which the engine reads when the area loads,
-/// 0x00688340).
+/// The area object's variables as the area is made with them, before a save's are laid over: the `.are`'s whole
+/// VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) and AREA_ID (its row of areadata.gda, which the engine reads
+/// when the area loads, 0x00688340).
 pub fn declared_locals(
     ints: &[(String, i64)],
     floats: &[(String, f32)],
@@ -94,9 +95,9 @@ pub struct InstanceValues {
     pub rank: Option<i32>,
 }
 
-/// The byte fields `CCCreature::ReadFields` (0x006C06F0) reads of a creature's template (`.utc`) which the typed view of
-/// the template does not carry: none where the template lacks the field, which then keeps the creature's own value (each
-/// is read with the current value as the default, `CResGFF::ReadFieldBYTE` 0x00A36E90).
+/// The byte fields `CCCreature::ReadFields` (0x006C06F0) reads of a creature's template (`.utc`) which the typed view
+/// of the template does not carry: none where the template lacks the field, which then keeps the creature's own value
+/// (each is read with the current value as the default, `CResGFF::ReadFieldBYTE` 0x00A36E90).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CreatureTemplateBytes {
     /// NoPermDeath (the string 0x00B1071C, read at 0x006C0A0E).
@@ -105,18 +106,18 @@ pub struct CreatureTemplateBytes {
     pub is_selectable: Option<u8>,
 }
 
-/// A creature template's byte fields as script states (`CCCreature::ReadFields` 0x006C06F0), to be set with the template's
-/// others: NoPermDeath widened as it is into +0xBD8 (`MOVZX EDX, AL` at 0x006C0A13, the store at 0x006C0A26), the state
-/// `no_perm_death` the decay reads (`CanCorpseDecay` 0x006A3AD0); IsSelectable as whether it is not 0 (`TEST AL, AL` and
-/// `SETNZ AL`, 0x006C0A68) through `CCObject::SetObjectInteractive` (0x0069BA70, the call at 0x006C0A70), the state
-/// `interactive`. A field the template lacks gives no state.
+/// A creature template's byte fields as script states (`CCCreature::ReadFields` 0x006C06F0), to be set with the
+/// template's others: NoPermDeath widened as it is into +0xBD8 (`MOVZX EDX, AL` at 0x006C0A13, the store at
+/// 0x006C0A26), the state `no_perm_death` the decay reads (`CanCorpseDecay` 0x006A3AD0); IsSelectable as whether it is
+/// not 0 (`TEST AL, AL` and `SETNZ AL`, 0x006C0A68) through `CCObject::SetObjectInteractive` (0x0069BA70, the call at
+/// 0x006C0A70), the state `interactive`. A field the template lacks gives no state.
 ///
 /// The exe reads three more fields the same way, each with the creature's own value as its default: StealthMode, a byte
 /// given to `SetStealthEnabled` (0x006A2400, the read at 0x006C0B08 and the call at 0x006C0B13); StealthRadius, a float
-/// stored at +0x7F4 (0x006C0B2F, 0x006C0B36); and Trackable, an int stored at +0xB94 (0x006C0AB5, 0x006C0AC0). They have
-/// no state here because no template of the install changes them (DAOLib dev/COMBAT.md, "Templates and monsters": of
-/// 7,235 readable .utc files only `aluviandarkstar.utc` has StealthMode, and it is 0, the creature's own value; none has
-/// StealthRadius or Trackable). An `.are` instance's Trackable is `instance_state`'s.
+/// stored at +0x7F4 (0x006C0B2F, 0x006C0B36); and Trackable, an int stored at +0xB94 (0x006C0AB5, 0x006C0AC0). They
+/// have no state here because no template of the install changes them (DAOLib dev/COMBAT.md, "Templates and monsters":
+/// of 7,235 readable .utc files only `aluviandarkstar.utc` has StealthMode, and it is 0, the creature's own value; none
+/// has StealthRadius or Trackable). An `.are` instance's Trackable is `instance_state`'s.
 pub fn creature_template_state(f: &CreatureTemplateBytes) -> Vec<(&'static str, i32)> {
     [
         ("creature.profile.no_permanent_death", f.no_perm_death.map(i32::from)),
@@ -127,8 +128,8 @@ pub fn creature_template_state(f: &CreatureTemplateBytes) -> Vec<(&'static str, 
     .collect()
 }
 
-/// A template's conversation as its load keeps it: a creature's DialogResRef (`CCCreature::ReadFields` 0x006C06F0, read at
-/// 0x006C0B69) and a placeable's Conversation (`CCObject::ReadFields` 0x0069AAD0), each copied in lower case
+/// A template's conversation as its load keeps it: a creature's DialogResRef (`CCCreature::ReadFields` 0x006C06F0, read
+/// at 0x006C0B69) and a placeable's Conversation (`CCObject::ReadFields` 0x0069AAD0), each copied in lower case
 /// (`CResRef::CopyLowered` 0x00A2A090, the calls at 0x006C0B87 and 0x0069B21F) into the object's dialog (+0x3D8), which
 /// HasConversation asks ([`Dialog::is_set`](crate::world::state::object::Dialog::is_set)). `dialog` is empty for a
 /// template without the field or with an empty one, which on an object just made are the same: no dialog.
@@ -139,8 +140,9 @@ pub fn load_template_dialog(o: &mut crate::world::state::object::Object, dialog:
     o.dialog.conversation = dialog.to_ascii_lowercase();
 }
 
-/// What `CCObject::ReadFields` (0x0069AAD0) reads of an `.are` instance besides its template's fields: none where the instance
-/// lacks the field, which then keeps the object's own value (each is read with the current value as the default).
+/// What `CCObject::ReadFields` (0x0069AAD0) reads of an `.are` instance besides its template's fields: none where the
+/// instance lacks the field, which then keeps the object's own value (each is read with the current value as the
+/// default).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InstanceReactions {
     /// LastHostileActor (+0x3B4).
@@ -170,23 +172,26 @@ pub struct InstanceReactions {
 }
 
 impl World {
-    /// The instance block of `CCObject::ReadFields` (0x0069AAD0), in its order, each field read with the object's current value
-    /// as the default (so one the instance lacks leaves the template's):
-    /// - EventScript, only where written and not empty (`CResRef::GetLength` at 0x0069ADD4): the object's script (+0x26C,
-    ///   0x0069AE13);
+    /// The instance block of `CCObject::ReadFields` (0x0069AAD0), in its order, each field read with the object's
+    /// current value as the default (so one the instance lacks leaves the template's):
+    /// - EventScript, only where written and not empty (`CResRef::GetLength` at 0x0069ADD4): the object's script
+    ///   (+0x26C, 0x0069AE13);
     /// - IsDestroyable (+0x2BC, 0x0069AE67), Plot (+0x2C4, 0x0069AE8C) and Immortal (+0x2C0, read at 0x0069AE92);
-    /// - the EventScripts' EnabledEvents: each EventId inserted in the object's switched-off set (+0x28C, CALL 0x00600F00 at
-    ///   0x0069AF5F, the set `SetEventEnabled` 0x00698C00 puts a type in to switch it off), added to what the template has;
-    /// - the EventListeners appended to the object's list (0x0069B0B1 loops over the records, each pushed with its ids);
-    /// - LastHostileActor, GroupOverridden and GroupForceHsti (the reads from 0x0069B0CB on), each byte into its own word
-    ///   (+0x3B8 and +0x3BC, [`crate::world::state::standing::Allegiance::reaction_set`] and `reaction_value`);
+    /// - the EventScripts' EnabledEvents: each EventId inserted in the object's switched-off set (+0x28C, CALL
+    ///   0x00600F00 at 0x0069AF5F, the set `SetEventEnabled` 0x00698C00 puts a type in to switch it off), added to what
+    ///   the template has;
+    /// - the EventListeners appended to the object's list (0x0069B0B1 loops over the records, each pushed with its
+    ///   ids);
+    /// - LastHostileActor, GroupOverridden and GroupForceHsti (the reads from 0x0069B0CB on), each byte into its own
+    ///   word (+0x3B8 and +0x3BC, [`crate::world::state::standing::Allegiance::reaction_set`] and `reaction_value`);
     /// - GroupId (+0x3C0, 0x0069B13C);
-    /// - AILevel, only where written: the object's slot 0x150 (`CCObject::SetAILevel` 0x00699FC0, CALL at 0x0069B18B), which
-    ///   stores the value as given in +0x2B0 and does not go through `AIMaster::SetAILevel`'s range check or level lists,
-    ///   then the lock (+0x2B4 = 1 at 0x0069B18D) against later changes;
+    /// - AILevel, only where written: the object's slot 0x150 (`CCObject::SetAILevel` 0x00699FC0, CALL at 0x0069B18B),
+    ///   which stores the value as given in +0x2B0 and does not go through `AIMaster::SetAILevel`'s range check or
+    ///   level lists, then the lock (+0x2B4 = 1 at 0x0069B18D) against later changes;
     /// - Conversation, lowered (`CResRef::CopyLowered`, CALL 0x00A2A090 at 0x0069B21F): the object's dialog.
     ///
-    /// TeamId and InteractRadius, read between them, are a creature's `instance_state`'s and a placeable's class's reader's.
+    /// TeamId and InteractRadius, read between them, are a creature's `instance_state`'s and a placeable's class's
+    /// reader's.
     pub fn read_instance_reactions(&mut self, object: u32, r: &InstanceReactions) {
         let Some(s) = self.script_state_mut(object) else {
             return;
@@ -245,15 +250,15 @@ impl World {
     }
 }
 
-/// A creature instance's own fields as script states, those it has alone, to be set over its template's (#275). The engine
-/// loads the template, then runs the creature's field reader over the .are instance (`CCCreature::ReadFields` 0x006C06F0),
-/// each field read with the current value as the default (0x00A37050), so a field the instance has replaces the template's
-/// and one it lacks leaves it: TreasureCategory (+0xBD0, getter 315's), IsSelectable the interactive flag
-/// (SetObjectInteractive, getter 677), TeamId (GetTeam's, 807, into both teams as `CCObject::ReadFields` 0x0069AAD0 reads
-/// it), Rank (GetCreatureRank's, 183) and Trackable (+0xB94, as the int the instance holds: 0x006C0AB5, the store at
-/// 0x006C0AC0), which the party's tracking and GetCreatureCanBeTracked (765) read. InteractRadius is the host's (the object's
-/// own interaction radius). A placeable's instance is read by its class's reader
-/// ([`crate::world::objects::placeable::saved::read_fields`]); any other kind has none of these.
+/// A creature instance's own fields as script states, those it has alone, to be set over its template's (#275). The
+/// engine loads the template, then runs the creature's field reader over the .are instance (`CCCreature::ReadFields`
+/// 0x006C06F0), each field read with the current value as the default (0x00A37050), so a field the instance has
+/// replaces the template's and one it lacks leaves it: TreasureCategory (+0xBD0, getter 315's), IsSelectable the
+/// interactive flag (SetObjectInteractive, getter 677), TeamId (GetTeam's, 807, into both teams as
+/// `CCObject::ReadFields` 0x0069AAD0 reads it), Rank (GetCreatureRank's, 183) and Trackable (+0xB94, as the int the
+/// instance holds: 0x006C0AB5, the store at 0x006C0AC0), which the party's tracking and GetCreatureCanBeTracked (765)
+/// read. InteractRadius is the host's (the object's own interaction radius). A placeable's instance is read by its
+/// class's reader ([`crate::world::objects::placeable::saved::read_fields`]); any other kind has none of these.
 pub fn instance_state(f: &InstanceValues, kind: ObjectType) -> Vec<(&'static str, i32)> {
     if kind != ObjectType::Creature {
         return Vec::new();
@@ -279,24 +284,25 @@ pub fn names(template: &str, tag: &str) -> (String, String) {
     )
 }
 
-/// The gender byte `CAppearance::SizeFromAprBase` (0x00748A40) compares the appearance's +0x50 with: 2, a woman (the `CMP byte ptr [ESI + 0x50], 0x2` at 0x00748A7C).
+/// The gender byte `CAppearance::SizeFromAprBase` (0x00748A40) compares the appearance's +0x50 with: 2, a woman (the
+/// `CMP byte ptr [ESI + 0x50], 0x2` at 0x00748A7C).
 pub const FEMALE_GENDER: i32 = 2;
 
-/// The preset radius `CAppearance::SizeFromAprBase` (0x00748A40) starts with: the float 0x3F19999A (0.6), kept where its
-/// `CRules::GetFloat` finds no cell (the call at 0x00748A77, the preset stored at 0x00748A51).
+/// The preset radius `CAppearance::SizeFromAprBase` (0x00748A40) starts with: the float 0x3F19999A (0.6), kept where
+/// its `CRules::GetFloat` finds no cell (the call at 0x00748A77, the preset stored at 0x00748A51).
 pub const PRESET_RADIUS: f32 = 0.6;
 /// The preset height of the same function: the float 0x3FE66666 (1.8), kept where its second `CRules::GetFloat`
 /// (the call at 0x00748AAA) finds no cell.
 pub const PRESET_HEIGHT: f32 = 1.8;
 
-/// Whether an appearance's gender byte (+0x50) is a woman's, which `CAppearance::SizeFromAprBase` (0x00748A7C) tests to read
-/// the female height.
+/// Whether an appearance's gender byte (+0x50) is a woman's, which `CAppearance::SizeFromAprBase` (0x00748A7C) tests to
+/// read the female height.
 pub fn is_female(gender: i32) -> bool {
     gender == FEMALE_GENDER
 }
 
-/// The apr_base column `CAppearance::SizeFromAprBase` reads the height from (by its name's hash): `Height_F` for a woman
-/// (0x00748A8B, `PUSH 0x1b23d645`), else `Height` (0x00748A9C, `PUSH 0xdd1f4c1`).
+/// The apr_base column `CAppearance::SizeFromAprBase` reads the height from (by its name's hash): `Height_F` for a
+/// woman (0x00748A8B, `PUSH 0x1b23d645`), else `Height` (0x00748A9C, `PUSH 0xdd1f4c1`).
 pub fn height_column(female: bool) -> &'static str {
     if female { "Height_F" } else { "Height" }
 }
@@ -316,11 +322,11 @@ impl AprBaseSize {
     }
 }
 
-/// `CAppearance::SizeFromAprBase` (0x00748A40): an appearance sized from its apr_base row (`cell` reads a column of that row,
-/// `None` where it has none, as `CRules::GetFloat` 0x00A2CC80 finds no cell or there are no rules). The radius is `PerSpace`
-/// (0x00748A77) over [`PRESET_RADIUS`], the height [`height_column`] of `gender` (0x00748A7C, 0x00748AAA) over
-/// [`PRESET_HEIGHT`]: a found cell is taken whatever it holds, 0 too. `SetRadius` (0x00748AB9), then `SetHeight` (0x00748AC8),
-/// store them.
+/// `CAppearance::SizeFromAprBase` (0x00748A40): an appearance sized from its apr_base row (`cell` reads a column of
+/// that row, `None` where it has none, as `CRules::GetFloat` 0x00A2CC80 finds no cell or there are no rules). The
+/// radius is `PerSpace` (0x00748A77) over [`PRESET_RADIUS`], the height [`height_column`] of `gender` (0x00748A7C,
+/// 0x00748AAA) over [`PRESET_HEIGHT`]: a found cell is taken whatever it holds, 0 too. `SetRadius` (0x00748AB9), then
+/// `SetHeight` (0x00748AC8), store them.
 pub fn size_from_apr_base(cell: impl Fn(&str) -> Option<f32>, gender: i32) -> AprBaseSize {
     AprBaseSize {
         radius: cell("PerSpace").unwrap_or(PRESET_RADIUS),
@@ -329,8 +335,8 @@ pub fn size_from_apr_base(cell: impl Fn(&str) -> Option<f32>, gender: i32) -> Ap
 }
 
 /// The height `CAppearance::SizeFromAprBase` (0x00748A40) hands `SetHeight` (0x00748AC8), alone, for a reader of the
-/// appearance's +0x64 that has no use for its radius: the row's [`height_column`] of `gender` (0x00748A7C, the `GetFloat` at
-/// 0x00748AAA), a found cell whatever it holds, [`PRESET_HEIGHT`] (0x00748A5D) where `cell` finds none.
+/// appearance's +0x64 that has no use for its radius: the row's [`height_column`] of `gender` (0x00748A7C, the
+/// `GetFloat` at 0x00748AAA), a found cell whatever it holds, [`PRESET_HEIGHT`] (0x00748A5D) where `cell` finds none.
 pub fn height_from_apr_base(cell: impl Fn(&str) -> Option<f32>, gender: i32) -> f32 {
     cell(height_column(is_female(gender))).unwrap_or(PRESET_HEIGHT)
 }
@@ -362,17 +368,17 @@ pub fn template_name(saved: &str) -> &str {
 /// `Math::IsWithinTolerance` 0x004EDDE0), the same value widened as the double at 0x00AE09B0 (X, inline at 0x0068359F).
 const ROOM_MATCH_TOLERANCE: f32 = 1e-6;
 
-/// Whether `b` lies within `tolerance` of `a`, the ends included, as `Math::IsWithinTolerance` (0x004EDDE0) compares on the
-/// x87 stack: `b <= a + tolerance` and `b >= a - tolerance`, the sums wider than a float.
+/// Whether `b` lies within `tolerance` of `a`, the ends included, as `Math::IsWithinTolerance` (0x004EDDE0) compares on
+/// the x87 stack: `b <= a + tolerance` and `b >= a - tolerance`, the sums wider than a float.
 pub(crate) fn within_tolerance(a: f32, b: f32, tolerance: f32) -> bool {
     let (a, b, t) = (f64::from(a), f64::from(b), f64::from(tolerance));
     b <= a + t && b >= a - t
 }
 
-/// A restored placeable's rooms (RoomID1, RoomID2), which a save does not keep: those of the first placeable of the .are's
-/// PlaceableList (struct type 9) whose X and Y the restored one's are within tolerance of, whatever its template; (-1, -1)
-/// where none is (`CCArea::ReadPlaceableList` 0x00683380, its save branch, 0x0068354F-0x00683633). `file` is the .are's
-/// placeables' (X, Y) and rooms, in the list's order.
+/// A restored placeable's rooms (RoomID1, RoomID2), which a save does not keep: those of the first placeable of the
+/// .are's PlaceableList (struct type 9) whose X and Y the restored one's are within tolerance of, whatever its
+/// template; (-1, -1) where none is (`CCArea::ReadPlaceableList` 0x00683380, its save branch, 0x0068354F-0x00683633).
+/// `file` is the .are's placeables' (X, Y) and rooms, in the list's order.
 pub fn saved_placeable_rooms(at: Vec2, file: impl IntoIterator<Item = (Vec2, (i32, i32))>) -> (i32, i32) {
     file.into_iter()
         .find(|(p, _)| {
@@ -397,20 +403,20 @@ pub fn on_area_trigger_list(kind: i32) -> bool {
     kind != REVERB_REGION && kind != SOUNDS_REGION
 }
 
-/// A trigger's class as the save keeps it (SavegameAreaTriggerType 16112, which `CCTrigger::Create` 0x0067A690 makes it by) in
-/// the kinds an area's load knows: 3 a reverb region, 4 a reverb region with sounds, 5 a music region; the plain trigger, the
-/// transition and the trap (0, 1, 2), and a value past 5 (core's `Trigger::KindOf`: a plain one), are -1, one made from its
-/// template. A trigger of the .are with no Type is a plain one (`CCArea::ReadTriggerList` 0x00687AC0: `PUSH 0x0` at 0x00687D83
-/// is ReadFieldINT's default), as is a save's with no 16112 (its default 0, `MOV [ESP + 0x30],EBP` at 0x00687B9D) and one
-/// past 5 (`CCTrigger::Create` 0x0067A690's default case makes a `CCTrigger`).
+/// A trigger's class as the save keeps it (SavegameAreaTriggerType 16112, which `CCTrigger::Create` 0x0067A690 makes it
+/// by) in the kinds an area's load knows: 3 a reverb region, 4 a reverb region with sounds, 5 a music region; the plain
+/// trigger, the transition and the trap (0, 1, 2), and a value past 5 (core's `Trigger::KindOf`: a plain one), are -1,
+/// one made from its template. A trigger of the .are with no Type is a plain one (`CCArea::ReadTriggerList` 0x00687AC0:
+/// `PUSH 0x0` at 0x00687D83 is ReadFieldINT's default), as is a save's with no 16112 (its default 0, `MOV [ESP +
+/// 0x30],EBP` at 0x00687B9D) and one past 5 (`CCTrigger::Create` 0x0067A690's default case makes a `CCTrigger`).
 pub fn trigger_kind(saved_type: Option<i32>) -> i32 {
     saved_type
         .filter(|kind| (REVERB_REGION..=MUSIC_REGION).contains(kind))
         .unwrap_or(-1)
 }
 
-/// The class a trigger of a kind is saved as (16112): a reverb, sounds or music region its own (3, 4, 5); one made from a
-/// template the plain trigger's (0: the .are has no Type for it, which reads 0).
+/// The class a trigger of a kind is saved as (16112): a reverb, sounds or music region its own (3, 4, 5); one made from
+/// a template the plain trigger's (0: the .are has no Type for it, which reads 0).
 pub fn trigger_type_of(kind: i32) -> i32 {
     if (REVERB_REGION..=MUSIC_REGION).contains(&kind) {
         kind
@@ -437,13 +443,13 @@ pub struct TemplateLocals {
     pub locals: Locals,
 }
 
-/// The area as an object of the script world: under the id a save gave it, its script, and the file's whole VarTable as its locals
-/// (also kept as `declared_vars`, what the file declared before a save's variables go over them). The caller applies what the save
-/// tree kept of the area object (its variables and effects) over these.
+/// The area as an object of the script world: under the id a save gave it, its script, and the file's whole VarTable as
+/// its locals (also kept as `declared_vars`, what the file declared before a save's variables go over them). The caller
+/// applies what the save tree kept of the area object (its variables and effects) over these.
 ///
-/// `name_strref` is the `.are`'s `Name` LocString, which the `.are` loader reads into the area's LocString member at +0x158
-/// (DAOLib dev/GUI.md, "What it is filled from"); GetName of an area is that member's text (`GETNAME` 0x0066BBA0, at
-/// 0x0066BC58), kept here as the object's `name.strref`.
+/// `name_strref` is the `.are`'s `Name` LocString, which the `.are` loader reads into the area's LocString member at
+/// +0x158 (DAOLib dev/GUI.md, "What it is filled from"); GetName of an area is that member's text (`GETNAME`
+/// 0x0066BBA0, at 0x0066BC58), kept here as the object's `name.strref`.
 pub fn add_area_object(
     world: &mut World,
     saved_id: Option<u32>,
@@ -468,8 +474,8 @@ pub fn add_area_object(
 }
 
 /// The hero joins the area made for the load, whose list becomes the current one the scripts' GetObjectByTag searches
-/// (`World::by_tag`). The hero joins the area's lists here, as the area is made, so that what the load does next finds it
-/// there; the arrival's ENTER is the party's placement's ([`arrive`]), after the area's objects are in.
+/// (`World::by_tag`). The hero joins the area's lists here, as the area is made, so that what the load does next finds
+/// it there; the arrival's ENTER is the party's placement's ([`arrive`]), after the area's objects are in.
 pub fn enter_area(world: &mut World, area_object: u32) {
     let hero = world.hero();
     world.put_in_area(hero, area_object);
@@ -477,33 +483,34 @@ pub fn enter_area(world: &mut World, area_object: u32) {
 }
 
 /// The controlled creature placed in the area arrived in (`GameModeLoading::PlaceParty` 0x006C73C0, each member's
-/// `SetLocation` reaching `CCArea::AddObject` 0x0068BF90): the area hears ENTER from it, queued with no delay unless the
-/// area has ENTER switched off, and becomes the current area. It comes after the objects waiting for their models have
-/// entered (their SPAWNs queued first, 0x0067F420) and before the area's load steps ([`area_load_steps`]), which deliver it.
+/// `SetLocation` reaching `CCArea::AddObject` 0x0068BF90): the area hears ENTER from it, queued with no delay unless
+/// the area has ENTER switched off, and becomes the current area. It comes after the objects waiting for their models
+/// have entered (their SPAWNs queued first, 0x0067F420) and before the area's load steps ([`area_load_steps`]), which
+/// deliver it.
 pub fn arrive(world: &mut World, area: u32) -> bool {
     let controlled = crate::game::party::selection::controlled(world.party_state());
-    // Its placing focuses the area's scene on it (`CCCreature::SetLocation` 0x006B6BC0 -> `CCArea::SetFocusObject` 0x0067F5C0):
-    // the area's frame effects become current, eased from the area left where its list still is.
+    // Its placing focuses the area's scene on it (`CCCreature::SetLocation` 0x006B6BC0 -> `CCArea::SetFocusObject`
+    // 0x0067F5C0): the area's frame effects become current, eased from the area left where its list still is.
     if let Some(tag) = world.get(area).map(|a| a.tag.clone()) {
         world.frame_effects_mut().select_for_focus(&tag);
     }
     world.add_object(controlled, area, crate::world::area_objects::Entry::Arrival)
 }
 
-/// script.ldf's `EVENT_TYPE_AREALOAD_SPECIAL`: `CCArea::RaiseAreaLoadSpecialEvent`'s `ADD ECX, 0x28` (0x0067F24D), one more after a
-/// saved game's load (AREALOADSAVE_SPECIAL).
+/// script.ldf's `EVENT_TYPE_AREALOAD_SPECIAL`: `CCArea::RaiseAreaLoadSpecialEvent`'s `ADD ECX, 0x28` (0x0067F24D), one
+/// more after a saved game's load (AREALOADSAVE_SPECIAL).
 pub const AREALOAD_SPECIAL: i32 = 0x28;
 
 /// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0), the area load's step 3: the event the area's script runs at once,
-/// AREALOAD_SPECIAL (40), or AREALOADSAVE_SPECIAL (41) after a saved game's load (`SETNZ` on the saved flag and
-/// `ADD ECX, 0x28` at 0x0067F246). Its creator is the player's controlled creature (`GetControlledCreature` 0x0069D2E0, its
+/// AREALOAD_SPECIAL (40), or AREALOADSAVE_SPECIAL (41) after a saved game's load (`SETNZ` on the saved flag and `ADD
+/// ECX, 0x28` at 0x0067F246). Its creator is the player's controlled creature (`GetControlledCreature` 0x0069D2E0, its
 /// id stored at +0x24 by 0x0067F25F), left OBJECT_INVALID (the event's constructor's -1) where no object answers the
-/// controlled id (the `JZ` at 0x0067F255): not the hero where another member is controlled. Only the type (+0x20) and the
-/// creator are written: the event's target field (+0x28) stays the constructor's -1 (0x0069BB06), the area being the
-/// object the event is handed to, not a field of it. The exe hands it to the area's handler (`CCArea::EventHandler`
-/// 0x0067F180, CALL at 0x0067F275), which runs the area's script asking no switched-off set: [`area_load_steps`] gives it
-/// to the host to run so, inside the step. Its null-player test (0x0067F1EC) is never taken: that one caller passes the
-/// client's player, which the load always has.
+/// controlled id (the `JZ` at 0x0067F255): not the hero where another member is controlled. Only the type (+0x20) and
+/// the creator are written: the event's target field (+0x28) stays the constructor's -1 (0x0069BB06), the area being
+/// the object the event is handed to, not a field of it. The exe hands it to the area's handler (`CCArea::EventHandler`
+/// 0x0067F180, CALL at 0x0067F275), which runs the area's script asking no switched-off set: [`area_load_steps`] gives
+/// it to the host to run so, inside the step. Its null-player test (0x0067F1EC) is never taken: that one caller passes
+/// the client's player, which the load always has.
 pub fn area_load_special_event(world: &World, saved: bool) -> EventData {
     let mut e = EventData::new(AREALOAD_SPECIAL + i32::from(saved)); // MOV [ESI+0x20], ECX at 0x0067F252
     let controlled = crate::game::party::selection::controlled(world.party_state());
@@ -522,51 +529,52 @@ pub const AREALOAD_POSTLOADEXIT: i32 = 0x27;
 pub const SAVED_LOAD_STEP: i32 = 4;
 
 /// `GameModeLoading::AreaLoadSteps` (0x006C8EF0), the loading mode's routine of the kind 6 (`GameModeLoading::Update`
-/// 0x006C9680, the CALL at 0x006C9705): the steps an area's load ends with, one a frame by the state's +0x74 (step 6 falls
-/// into 7 and 7 into 8). Steps 3, 4 and 8 each ask for the controlled creature and its area (`CCPlayer::GetControlledCreature`
-/// and `CCObject::Area` at 0x006C9008, slot +0xA0 at 0x006C9086 and 0x006C9294): the area the load's events go to, and with
-/// nobody controlled or the creature in no area the step raises nothing. `saved` is the loading state's byte +0x68, 1 after
-/// a saved game's load. The host calls
-/// it once, when the load's routine is over ([`World::begin_area_load_steps`]): step 3's event is run at once through
-/// `run_now` (the host runs it on the area's script, as the area's handler does), steps 4 and 8 queue theirs due now, and
-/// the queue's drain stands for the frames between them. Nothing is drained before step 4, so an area's script hears its
-/// SPECIAL first, then, from one drain, the arrival's ENTER (queued by [`arrive`] before this) and PRELOADEXIT.
-/// - **Step 1** (0x006C8F5C): the world map's player pins are found again for the area entered (`WorldMap::RefreshPlayerPins`
-///   0x00700A90, CALL 0x006C8F74).
+/// 0x006C9680, the CALL at 0x006C9705): the steps an area's load ends with, one a frame by the state's +0x74 (step 6
+/// falls into 7 and 7 into 8). Steps 3, 4 and 8 each ask for the controlled creature and its area
+/// (`CCPlayer::GetControlledCreature` and `CCObject::Area` at 0x006C9008, slot +0xA0 at 0x006C9086 and 0x006C9294): the
+/// area the load's events go to, and with nobody controlled or the creature in no area the step raises nothing. `saved`
+/// is the loading state's byte +0x68, 1 after a saved game's load. The host calls it once, when the load's routine is
+/// over ([`World::begin_area_load_steps`]): step 3's event is run at once through `run_now` (the host runs it on the
+/// area's script, as the area's handler does), steps 4 and 8 queue theirs due now, and the queue's drain stands for the
+/// frames between them. Nothing is drained before step 4, so an area's script hears its SPECIAL first, then, from one
+/// drain, the arrival's ENTER (queued by [`arrive`] before this) and PRELOADEXIT.
+/// - **Step 1** (0x006C8F5C): the world map's player pins are found again for the area entered
+///   (`WorldMap::RefreshPlayerPins` 0x00700A90, CALL 0x006C8F74).
 /// - **Step 2** (0x006C8FBA): with the world map the load's screen (`GameModeLoading` +0x14C == 0x10,
 ///   [`World::loading_screen_is_world_map`]) and a travel in progress (`WorldMap::IsTravelInProgress` 0x006FFB20),
-///   `WorldMap::RaisePostTransitionEvent` (0x007008D0, [`World::world_map_post_transition`]): its script runs in the call.
+///   `WorldMap::RaisePostTransitionEvent` (0x007008D0, [`World::world_map_post_transition`]): its script runs in the
+///   call.
 /// - **Step 3** (0x006C8FF4): the area's AREALOAD_SPECIAL ([`area_load_special_event`], CALL 0x006C9030), run at once.
-/// - **Step 4** (0x006C9043): AREALOAD_PRELOADEXIT, 0x26, or 0x2A after a saved game's load (0x006C90B8..0x006C90D1), its
-///   creator the controlled creature (its id stored at the event's +0x24, 0x006C90DC), queued to the creature's area
-///   (`AIMaster::AddEventDeltaTime(0, 0, .., area, 10, event)` 0x0064ACE0 at 0x006C9110) and delivered in the step
+/// - **Step 4** (0x006C9043): AREALOAD_PRELOADEXIT, 0x26, or 0x2A after a saved game's load (0x006C90B8..0x006C90D1),
+///   its creator the controlled creature (its id stored at the event's +0x24, 0x006C90DC), queued to the creature's
+///   area (`AIMaster::AddEventDeltaTime(0, 0, .., area, 10, event)` 0x0064ACE0 at 0x006C9110) and delivered in the step
 ///   (`AIMaster::Update` 0x0064AF00 at 0x006C9122). Only the type and the creator are written: the event's target field
 ///   stays its constructor's -1, the area being the object it is queued to.
 /// - **Step 5** (0x006C9135) is the drain's, as PRELOADEXIT is taken: the world update with a new list's scripts
 ///   (`vm::list_scripts`, 0x006C915E) and `CCArea::CreatePoolCreatures` (0x006C9186, `World::pools_due`).
-/// - **Steps 6 and 7** (0x006C9199, 0x006C91F2) are the queue's hold of POSTLOADEXIT (`World::world_map_holds`), the pause
-///   they ask for (`World::load_step_pause`) and the LOD gate ([`World::set_loading_lod`]).
-/// - **Step 8** (0x006C9250): AREALOAD_POSTLOADEXIT, 0x27, or 0x2B after a saved game's load (0x006C92C4..0x006C92D9), made
-///   and queued as step 4's (0x006C9320, 0x006C9333).
+/// - **Steps 6 and 7** (0x006C9199, 0x006C91F2) are the queue's hold of POSTLOADEXIT (`World::world_map_holds`), the
+///   pause they ask for (`World::load_step_pause`) and the LOD gate ([`World::set_loading_lod`]).
+/// - **Step 8** (0x006C9250): AREALOAD_POSTLOADEXIT, 0x27, or 0x2B after a saved game's load (0x006C92C4..0x006C92D9),
+///   made and queued as step 4's (0x006C9320, 0x006C9333).
 ///
 /// Left:
-/// - The tests for no player and no AI master (0x006C900E, 0x006C904E, 0x006C925C): the load's routine before the steps has
-///   made both.
-/// - Step 3's test of the game's own cutscene (`EclipseGame` +0x158, the length of the name at +0x144, 0x006C8FF9), step 5's
-///   same test (0x006C9149) and step 8's play of it (`GameModeCutsceneData::Create` 0x00692150 at 0x006C94B0, staged by
-///   +0x160): nothing in Paragon holds that name, so it is empty here.
-/// - Step 1's `RegisterAreaToken` (0x006C6FD0: the GUI's "Area" token and the journal's plot givers and destinations, which
-///   the host's map builds as it draws, `panels::map::rebuild_plot_destinations`), its request for the explore mode
-///   (`SetGameMode(0, 1, 0)` 0x006414A0 at 0x006C8F91) and step 8's kind 1 through slot +0x38 (0x006C9357), which ends the
-///   loading state so the request is taken: the host leaves the mode itself once the steps' events have run. The camera's
-///   reset (0x006C8FA7) is [`World::begin_area_load_steps`]'s answer.
+/// - The tests for no player and no AI master (0x006C900E, 0x006C904E, 0x006C925C): the load's routine before the steps
+///   has made both.
+/// - Step 3's test of the game's own cutscene (`EclipseGame` +0x158, the length of the name at +0x144, 0x006C8FF9),
+///   step 5's same test (0x006C9149) and step 8's play of it (`GameModeCutsceneData::Create` 0x00692150 at 0x006C94B0,
+///   staged by +0x160): nothing in Paragon holds that name, so it is empty here.
+/// - Step 1's `RegisterAreaToken` (0x006C6FD0: the GUI's "Area" token and the journal's plot givers and destinations,
+///   which the host's map builds as it draws, `panels::map::rebuild_plot_destinations`), its request for the explore
+///   mode (`SetGameMode(0, 1, 0)` 0x006414A0 at 0x006C8F91) and step 8's kind 1 through slot +0x38 (0x006C9357), which
+///   ends the loading state so the request is taken: the host leaves the mode itself once the steps' events have run.
+///   The camera's reset (0x006C8FA7) is [`World::begin_area_load_steps`]'s answer.
 /// - Step 6's count of the rooms still loading (`IAreaLayout::CountPendingRooms` 0x005C84D0, 0x006C91C5): the host has
 ///   the area's rooms in before it calls this, so the count is 0 and the step falls through.
-/// - Step 8's rest, each the host's or with no port: the module's byte +0x49C (0x006C9347), the area's scene, sounds and
-///   effects turned on (0x006C9375..0x006C9385), the game's startup script run on the controlled creature (`EclipseGame`
-///   +0x128, 0x006C93D6, with the shutdown where it fails), the rooms the party stands in marked seen (`CCArea::RoomsSeen`
-///   0x006886F0 at 0x006C947D), the online telemetry of the area's name (0x006C959D, 0x006C95CE) and the two tick counts
-///   (+0x144, +0x150).
+/// - Step 8's rest, each the host's or with no port: the module's byte +0x49C (0x006C9347), the area's scene, sounds
+///   and effects turned on (0x006C9375..0x006C9385), the game's startup script run on the controlled creature
+///   (`EclipseGame` +0x128, 0x006C93D6, with the shutdown where it fails), the rooms the party stands in marked seen
+///   (`CCArea::RoomsSeen` 0x006886F0 at 0x006C947D), the online telemetry of the area's name (0x006C959D, 0x006C95CE)
+///   and the two tick counts (+0x144, +0x150).
 pub fn area_load_steps(world: &mut World, saved: bool, run_now: &mut dyn FnMut(&mut World, u32, EventData)) {
     world.refresh_player_pins(); // step 1, CALL 0x00700A90 at 0x006C8F74
     world.world_map_post_transition(); // step 2, CALL 0x007008D0 at 0x006C8FE1
@@ -606,18 +614,18 @@ pub const MODULE_START: i32 = 19;
 /// script.ldf's `EVENT_TYPE_MODULE_GETCHARSTAGE`: `CCModule::Load` builds it with 0x3F (0x0060576A's block).
 pub const MODULE_GETCHARSTAGE: i32 = 63;
 
-/// The module's load, as `CCModule::Load` (0x00605430) raises it (DAOLib dev/LOAD_EVENTS.md): MODULE_LOAD (20) and, for a new game
-/// (`ReadFromSave` false), MODULE_START (19), each queued to the module (`AddEventDeltaTime`) only where the module's switched-off
-/// set holds no entry for it (the `equal_range` count on +0x178 at 0x006055FE and 0x006056F8 must be 0; `EnablevEvent`'s set, the
-/// module object's `disabled_events`). Then MODULE_GETCHARSTAGE (63), not queued but run at once on the module's script
-/// (`RunEventScripts` 0x005FEB00, called at 0x0060576E), the module its creator and target: the event is answered for the caller
-/// to run at once, after the two are queued.
+/// The module's load, as `CCModule::Load` (0x00605430) raises it (DAOLib dev/LOAD_EVENTS.md): MODULE_LOAD (20) and, for
+/// a new game (`ReadFromSave` false), MODULE_START (19), each queued to the module (`AddEventDeltaTime`) only where the
+/// module's switched-off set holds no entry for it (the `equal_range` count on +0x178 at 0x006055FE and 0x006056F8 must
+/// be 0; `EnablevEvent`'s set, the module object's `disabled_events`). Then MODULE_GETCHARSTAGE (63), not queued but
+/// run at once on the module's script (`RunEventScripts` 0x005FEB00, called at 0x0060576E), the module its creator and
+/// target: the event is answered for the caller to run at once, after the two are queued.
 ///
-/// MODULE_LOAD and MODULE_START carry their type alone: `CCModule::Load` writes no creator and no target into them (both
-/// stay the -1 `CScriptEvent`'s constructor gives), the module being the queue entry's caller and target
-/// (`AddEventDeltaTime(0, 0, module, module, 10, event)`), and the module's handler runs its script with the event as it
-/// came (`CCModule::EventHandler` 0x005FF850). GetEventCreator and GetEventTarget answer OBJECT_INVALID in them; only
-/// MODULE_GETCHARSTAGE has the two set (0x0060576A's block).
+/// MODULE_LOAD and MODULE_START carry their type alone: `CCModule::Load` writes no creator and no target into them
+/// (both stay the -1 `CScriptEvent`'s constructor gives), the module being the queue entry's caller and target
+/// (`AddEventDeltaTime(0, 0, module, module, 10, event)`), and the module's handler runs its script with the event as
+/// it came (`CCModule::EventHandler` 0x005FF850). GetEventCreator and GetEventTarget answer OBJECT_INVALID in them;
+/// only MODULE_GETCHARSTAGE has the two set (0x0060576A's block).
 pub fn send_module_events(world: &mut World, from_save: bool) -> EventData {
     let module = world.module();
     let kinds: &[i32] = if from_save {
@@ -649,10 +657,10 @@ pub const DEFAULT_CHAR_STAGE_NAME: &str = "char_stage";
 pub const DEFAULT_PARTY_PICKER_NAME: &str = "partypicker";
 
 /// `CCModule::Load` (0x00605430) after its MODULE_GETCHARSTAGE has run (0x006057DF): where the module's stage area name
-/// (+0x350, whose length +0x364 is tested) is still empty, as no SetPartyPickerStage gave it one, the area and the party
-/// picker's table (+0x36C) both take their defaults (0x006057F3, 0x00605803). A table given with an empty area is
-/// overwritten too; an area given keeps its table as it is. The stage (`SharedCharacterStage` 0x007072E0, module +0x388) is
-/// then built on the area's name: that building is the host's, which stands its stage on `char_stage`.
+/// (+0x350, whose length +0x364 is tested) is still empty, as no SetPartyPickerStage gave it one, the area and the
+/// party picker's table (+0x36C) both take their defaults (0x006057F3, 0x00605803). A table given with an empty area is
+/// overwritten too; an area given keeps its table as it is. The stage (`SharedCharacterStage` 0x007072E0, module
+/// +0x388) is then built on the area's name: that building is the host's, which stands its stage on `char_stage`.
 pub fn default_char_stage_names(world: &mut World) {
     let ui = world.interface_mut();
     if ui.party_picker_area.is_empty() {
@@ -661,18 +669,18 @@ pub fn default_char_stage_names(world: &mut World) {
     }
 }
 
-/// Whether the module's own load events are due as an area is shown: once, with the first area, and not while the start menu holds
-/// the module unloaded (the engine's pregame mode: New Game's `LoadModule` sends them).
+/// Whether the module's own load events are due as an area is shown: once, with the first area, and not while the start
+/// menu holds the module unloaded (the engine's pregame mode: New Game's `LoadModule` sends them).
 pub fn module_events_due(sent: bool, held: bool) -> bool {
     !sent && !held
 }
 
-/// A trigger an area places (any kind: one from a template, or a region), as an object of the area: with no SPAWN if a save
-/// restored it (`World::mark_spawned`; `CCTrigger::LoadFromStruct` 0x0079A7E0 sets its first-entry flag +0x500), its script and
-/// locals from its template (a `.utt`) where it has one, else its region's script, and its own VarTable over them (`vars`). It
-/// takes a new id, a restored one too: `CCArea::ReadTriggerList` (0x00687AC0) reads no ObjectID for a trigger (its save branch
-/// 0x00687B16-0x00687D15 reads the class, `PUSH 0x3ef0` at 0x00687C26, and no field 0x17, where the waypoints' reader pushes
-/// 0x17 at 0x0067DF13 and the creatures' at 0x006839E0).
+/// A trigger an area places (any kind: one from a template, or a region), as an object of the area: with no SPAWN if a
+/// save restored it (`World::mark_spawned`; `CCTrigger::LoadFromStruct` 0x0079A7E0 sets its first-entry flag +0x500),
+/// its script and locals from its template (a `.utt`) where it has one, else its region's script, and its own VarTable
+/// over them (`vars`). It takes a new id, a restored one too: `CCArea::ReadTriggerList` (0x00687AC0) reads no ObjectID
+/// for a trigger (its save branch 0x00687B16-0x00687D15 reads the class, `PUSH 0x3ef0` at 0x00687C26, and no field
+/// 0x17, where the waypoints' reader pushes 0x17 at 0x0067DF13 and the creatures' at 0x006839E0).
 pub struct TriggerObject<'a> {
     pub restored: bool,
     /// The type its class is made by (the .are's Type, a save's SavegameAreaTriggerType 16112: `CCTrigger::Create`
@@ -684,17 +692,17 @@ pub struct TriggerObject<'a> {
     pub active: bool,
     pub template_locals: Option<TemplateLocals>,
     pub region_script: &'a str,
-    /// The instance's block of `CCObject::ReadFields` (0x0069AAD0, called by `CCTrigger::ReadFields` 0x007993C0); empty for
-    /// one restored from a save.
+    /// The instance's block of `CCObject::ReadFields` (0x0069AAD0, called by `CCTrigger::ReadFields` 0x007993C0); empty
+    /// for one restored from a save.
     pub reactions: &'a InstanceReactions,
 }
 
-/// Makes the trigger an object under the area object; returns its id. Its fields are read before it joins the area, as its
-/// load reads them (`CCTrigger::ReadFields` 0x007993C0 over the template's, then the add to the area, slot 62 at 0x00687C82):
-/// an EventScript over the template's or region's script, and an EnabledEvents that switches SPAWN off sends it none.
-/// `template_fields` hands the template's fields by name to the read it is given, where the trigger has a template: the
-/// class's read begins with CCObject's (`CCObject::ReadFields` 0x0069AAD0 from 0x007993C0: GroupId, TeamId, Plot,
-/// Immortal, IsDestroyable, the name, InteractRadius), before the instance's.
+/// Makes the trigger an object under the area object; returns its id. Its fields are read before it joins the area, as
+/// its load reads them (`CCTrigger::ReadFields` 0x007993C0 over the template's, then the add to the area, slot 62 at
+/// 0x00687C82): an EventScript over the template's or region's script, and an EnabledEvents that switches SPAWN off
+/// sends it none. `template_fields` hands the template's fields by name to the read it is given, where the trigger has
+/// a template: the class's read begins with CCObject's (`CCObject::ReadFields` 0x0069AAD0 from 0x007993C0: GroupId,
+/// TeamId, Plot, Immortal, IsDestroyable, the name, InteractRadius), before the instance's.
 pub fn add_trigger(
     world: &mut World,
     area_object: u32,
@@ -730,8 +738,9 @@ pub fn add_trigger(
     id
 }
 
-/// A waypoint of the area as an object the scripts find by tag (a transition's destination, a patrol's): its orientation
-/// the loaded quaternion's y axis (`CCObject::ReadFields` 0x0069AC75, `crate::math::angle::y_axis`). The caller sets its map note (CCWayPoint load, exe 0x007C4522) and applies what a save kept of it.
+/// A waypoint of the area as an object the scripts find by tag (a transition's destination, a patrol's): its
+/// orientation the loaded quaternion's y axis (`CCObject::ReadFields` 0x0069AC75, `crate::math::angle::y_axis`). The
+/// caller sets its map note (CCWayPoint load, exe 0x007C4522) and applies what a save kept of it.
 pub fn add_waypoint(
     world: &mut World,
     area_object: u32,
@@ -753,9 +762,10 @@ pub fn add_waypoint(
 }
 
 /// A sound object of the area's own list (`CCArea::ReadSoundList` 0x0067DA40) as it is made: under the id it is read
-/// with, the `.are` entry's ObjectId (0x0067DBF2) or a save's field 0x17 (0x0067DB1C), which `CCSoundObject::CCSoundObject`
-/// (0x007C1F10) hands to `CCObject` (none for an entry without one, which takes a new id); its tag, place and quaternion;
-/// and its Active flag (+0x4A0) as read (the `.are`'s `SetActive`, a save's `LoadFromSaveStruct` 0x007C2BE0).
+/// with, the `.are` entry's ObjectId (0x0067DBF2) or a save's field 0x17 (0x0067DB1C), which
+/// `CCSoundObject::CCSoundObject` (0x007C1F10) hands to `CCObject` (none for an entry without one, which takes a new
+/// id); its tag, place and quaternion; and its Active flag (+0x4A0) as read (the `.are`'s `SetActive`, a save's
+/// `LoadFromSaveStruct` 0x007C2BE0).
 pub struct SoundObject<'a> {
     pub id: Option<u32>,
     pub tag: &'a str,
@@ -764,13 +774,13 @@ pub struct SoundObject<'a> {
     pub active: bool,
 }
 
-/// Makes a sound object of the area's own list an object of the area, which `ActivateSoundByTag` (`CCArea::ActivateSoundByTag`
-/// 0x0067C230, over the area's list), `PlaySoundObject` and `StopSoundObject` reach and a save writes; returns its id. Each one
-/// read is added to the area (`CCSoundObject::AddToArea` 0x007C3110, called at 0x0067DB6D and 0x0067DC65: `CCObject::SetLocation`
-/// 0x00696F90 and so `CCArea::AddObject`). Its playing flag (+0x4A1) is clear, as the constructor leaves it (0x007C1F10) and
-/// neither load sets it. It has no script and gets no SPAWN. A sounds region's objects are not made here:
-/// `CCTriggerAudioVolume::LoadSoundListFromSave` (0x0079A620) only places them (`CCObject::SetPosition`), never adding
-/// them to the area, so the area's list does not hold them.
+/// Makes a sound object of the area's own list an object of the area, which `ActivateSoundByTag`
+/// (`CCArea::ActivateSoundByTag` 0x0067C230, over the area's list), `PlaySoundObject` and `StopSoundObject` reach and a
+/// save writes; returns its id. Each one read is added to the area (`CCSoundObject::AddToArea` 0x007C3110, called at
+/// 0x0067DB6D and 0x0067DC65: `CCObject::SetLocation` 0x00696F90 and so `CCArea::AddObject`). Its playing flag (+0x4A1)
+/// is clear, as the constructor leaves it (0x007C1F10) and neither load sets it. It has no script and gets no SPAWN. A
+/// sounds region's objects are not made here: `CCTriggerAudioVolume::LoadSoundListFromSave` (0x0079A620) only places
+/// them (`CCObject::SetPosition`), never adding them to the area, so the area's list does not hold them.
 pub fn add_sound(world: &mut World, area_object: u32, s: SoundObject) -> u32 {
     let id = world.add_as(s.id, ObjectType::Sound, s.tag, "", area_object, s.at);
     if let Some(o) = world.place_mut(id) {
@@ -782,19 +792,19 @@ pub fn add_sound(world: &mut World, area_object: u32, s: SoundObject) -> u32 {
     id
 }
 
-/// A store of the area as an object the merchants' plots find by tag (`store_` and the merchant's), with its template's script and
-/// variables, active as the area has it, and its own VarTable over them. A store reads no ObjectID from a save: it gets a new id at
-/// each load (SAVES.md). The caller gives it its mark-up, mark-down and stock.
+/// A store of the area as an object the merchants' plots find by tag (`store_` and the merchant's), with its template's
+/// script and variables, active as the area has it, and its own VarTable over them. A store reads no ObjectID from a
+/// save: it gets a new id at each load (SAVES.md). The caller gives it its mark-up, mark-down and stock.
 ///
-/// `CCArea::ReadStoreList` (0x0067AC00) makes each store (`Store::Store` 0x007ED830, whose `CCObject::CCObject` 0x00699670 takes
-/// its id from `CGameObjectArray::AddObject`) and then loads it (`Store::LoadFromStruct` 0x007EB7F0). The load reads the template
-/// first (vtable +0x1C8, at 0x007EB8C0 for a save's store and 0x007EB939 for the .are's) and reads the area's fields over it
-/// (+0x88 at 0x007EB8D5, +0x5C at 0x007EB94E) only when that worked, returning the template's answer (0x007EB997). A store whose
-/// template does not load (`template_locals` `None`: no TemplateResRef, or no .utm by it) is deleted again (vtable slot 0 with 1,
-/// 0x0067AD17 and 0x0067ADFA) and never joins the area, its id spent. Answers the store's id, `None` for one deleted so.
-/// `template_fields` hands the template's fields by name to the read it is given: `Store::ReadFields` (0x007EBDD0) begins
-/// with CCObject's (`CCObject::ReadFields` 0x0069AAD0: GroupId, TeamId, Plot, Immortal, IsDestroyable, the name,
-/// InteractRadius).
+/// `CCArea::ReadStoreList` (0x0067AC00) makes each store (`Store::Store` 0x007ED830, whose `CCObject::CCObject`
+/// 0x00699670 takes its id from `CGameObjectArray::AddObject`) and then loads it (`Store::LoadFromStruct` 0x007EB7F0).
+/// The load reads the template first (vtable +0x1C8, at 0x007EB8C0 for a save's store and 0x007EB939 for the .are's)
+/// and reads the area's fields over it (+0x88 at 0x007EB8D5, +0x5C at 0x007EB94E) only when that worked, returning the
+/// template's answer (0x007EB997). A store whose template does not load (`template_locals` `None`: no TemplateResRef,
+/// or no .utm by it) is deleted again (vtable slot 0 with 1, 0x0067AD17 and 0x0067ADFA) and never joins the area, its
+/// id spent. Answers the store's id, `None` for one deleted so. `template_fields` hands the template's fields by name
+/// to the read it is given: `Store::ReadFields` (0x007EBDD0) begins with CCObject's (`CCObject::ReadFields` 0x0069AAD0:
+/// GroupId, TeamId, Plot, Immortal, IsDestroyable, the name, InteractRadius).
 pub fn add_store(
     world: &mut World,
     area_object: u32,
@@ -808,7 +818,8 @@ pub fn add_store(
 ) -> Option<u32> {
     let id = world.add_as(None, ObjectType::Store, tag, template, area_object, at);
     let Some(tt) = template_locals else {
-        // Never in the area and nothing made of it yet: it leaves no trace but its spent id, which the pool's cursor keeps.
+        // Never in the area and nothing made of it yet: it leaves no trace but its spent id, which the pool's cursor
+        // keeps.
         world.despawn_object(id);
         return None;
     };
@@ -821,8 +832,8 @@ pub fn add_store(
     Some(id)
 }
 
-/// A test's stand for the host's run of step 3's event at once ([`area_load_steps`]'s `run_now`): the event queued to the
-/// area due now, for the tests that read what the steps made rather than the order a script hears them in.
+/// A test's stand for the host's run of step 3's event at once ([`area_load_steps`]'s `run_now`): the event queued to
+/// the area due now, for the tests that read what the steps made rather than the order a script hears them in.
 #[cfg(test)]
 pub(crate) fn queue_handed_on(world: &mut World, area: u32, event: EventData) {
     let at = world.world_ms();
@@ -902,8 +913,8 @@ mod tests {
         std::iter::from_fn(|| w.next_due_to()).any(|(t, q)| t == to && q.event.kind == SPAWN)
     }
 
-    /// `CCTrigger::ReadFields` (0x007993C0) runs `CCObject::ReadFields` before the trigger joins the area (0x00687C82): an
-    /// instance whose EnabledEvents lists SPAWN (inserted in +0x28C at 0x0069AF5F) is sent none at its first entry;
+    /// `CCTrigger::ReadFields` (0x007993C0) runs `CCObject::ReadFields` before the trigger joins the area (0x00687C82):
+    /// an instance whose EnabledEvents lists SPAWN (inserted in +0x28C at 0x0069AF5F) is sent none at its first entry;
     /// without the instance switching it off, the trigger's first entry sends its SPAWN.
     #[test]
     fn read_fields_0x0069af5f_a_triggers_switched_off_spawn_is_not_sent() {
@@ -917,9 +928,9 @@ mod tests {
         }
     }
 
-    /// `CCTrigger::SetLocation` (0x0079B6B0) pushes a trigger on its area's +0x1C0 (0x0079B716) only when its class's slots
-    /// 0x1D4 and 0x1D8 answer 0: the plain trigger, the transition and the trap (read as -1) and the music region do; the
-    /// reverb and sounds regions do not.
+    /// `CCTrigger::SetLocation` (0x0079B6B0) pushes a trigger on its area's +0x1C0 (0x0079B716) only when its class's
+    /// slots 0x1D4 and 0x1D8 answer 0: the plain trigger, the transition and the trap (read as -1) and the music region
+    /// do; the reverb and sounds regions do not.
     #[test]
     fn set_location_0x0079b6b0_only_the_reverb_and_sounds_regions_stay_off_the_trigger_list() {
         assert!(!on_area_trigger_list(REVERB_REGION));
@@ -930,9 +941,9 @@ mod tests {
         }
     }
 
-    /// When a trigger first enters an area, it shall queue SPAWN to itself, due at once, the event naming no creator and
-    /// no target of its own (the trigger is the queue entry's caller and target, not the event's). [`CCTrigger::SetLocation`
-    /// 0x0079B6B0: 0x0079B71B-0x0079B78D]
+    /// When a trigger first enters an area, it shall queue SPAWN to itself, due at once, the event naming no creator
+    /// and no target of its own (the trigger is the queue entry's caller and target, not the event's).
+    /// [`CCTrigger::SetLocation` 0x0079B6B0: 0x0079B71B-0x0079B78D]
     #[test]
     fn set_location_0x0079b6b0_the_first_entry_queues_spawn_from_and_to_the_trigger_now() {
         let mut w = World::default();
@@ -947,9 +958,9 @@ mod tests {
         assert_eq!(q.at, w.world_ms());
     }
 
-    /// `CCTrigger::SetLocation` (0x0079B6B0): +0x500 is set at 0x0079B79F whether or not SPAWN was enabled (the `JNZ` at
-    /// 0x0079B731 skips only the event): a trigger whose SPAWN was off gets none later, its SPAWN switched on again. The
-    /// flag set (`TEST EAX, EAX; JNZ` at 0x0079B723), a trigger set into another area is sent no second SPAWN.
+    /// `CCTrigger::SetLocation` (0x0079B6B0): +0x500 is set at 0x0079B79F whether or not SPAWN was enabled (the `JNZ`
+    /// at 0x0079B731 skips only the event): a trigger whose SPAWN was off gets none later, its SPAWN switched on again.
+    /// The flag set (`TEST EAX, EAX; JNZ` at 0x0079B723), a trigger set into another area is sent no second SPAWN.
     #[test]
     fn set_location_0x0079b6b0_a_second_entry_sends_no_spawn() {
         for (case, reactions) in [("SPAWN off", spawn_off()), ("SPAWN on", InstanceReactions::default())] {
@@ -982,8 +993,8 @@ mod tests {
         assert!(spawned(&mut w, t), "the first entry's SPAWN queued");
     }
 
-    /// `CCArea::ReadPlaceableList` (0x00683380) loads a placeable (0x0074EFE0, its ReadFields at 0x0074F0FA) before adding it to
-    /// the area (0x006834DA): the instance's switched-off SPAWN, read first, holds back the add's SPAWN.
+    /// `CCArea::ReadPlaceableList` (0x00683380) loads a placeable (0x0074EFE0, its ReadFields at 0x0074F0FA) before
+    /// adding it to the area (0x006834DA): the instance's switched-off SPAWN, read first, holds back the add's SPAWN.
     #[test]
     fn read_fields_0x0069af5f_a_placeables_switched_off_spawn_read_before_the_add_is_not_sent() {
         let mut w = World::default();
@@ -993,9 +1004,9 @@ mod tests {
         assert!(!spawned(&mut w, p));
     }
 
-    /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): the template first (0x0074F0BE), then the instance's fields over it
-    /// (`ReadFields` 0x00750370 at 0x0074F0FA), each read with the current value as its default: a field the instance has
-    /// replaces the template's, one it lacks leaves it.
+    /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): the template first (0x0074F0BE), then the instance's fields
+    /// over it (`ReadFields` 0x00750370 at 0x0074F0FA), each read with the current value as its default: a field the
+    /// instance has replaces the template's, one it lacks leaves it.
     #[test]
     fn load_from_area_instance_0x0074f0fa_the_instances_fields_go_over_the_templates() {
         use crate::test_support::Fields;
@@ -1019,8 +1030,8 @@ mod tests {
         assert_eq!(w.placeable(p).map(|h| h.lock.pick_lock), Some(30));
     }
 
-    /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): an instance with no TemplateResRef loads no template (the `JZ` at
-    /// 0x0074F0A7), but its own fields are still read (0x0074F0FA) and the add still follows the load.
+    /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): an instance with no TemplateResRef loads no template (the `JZ`
+    /// at 0x0074F0A7), but its own fields are still read (0x0074F0FA) and the add still follows the load.
     #[test]
     fn load_from_area_instance_0x0074f0a7_an_instance_without_a_template_still_reads_its_fields() {
         use crate::test_support::Fields;
@@ -1042,8 +1053,9 @@ mod tests {
         assert!(spawned(&mut w, p));
     }
 
-    /// `CCArea::ReadPlaceableList` (0x00683380) adds the placeable once `LoadFromAreaInstance` (0x0074EFE0) has returned: one a
-    /// save restored (its first-entry flag set by its load) is sent no SPAWN, one placed fresh is sent one.
+    /// `CCArea::ReadPlaceableList` (0x00683380) adds the placeable once `LoadFromAreaInstance` (0x0074EFE0) has
+    /// returned: one a save restored (its first-entry flag set by its load) is sent no SPAWN, one placed fresh is sent
+    /// one.
     #[test]
     fn load_from_area_instance_0x0074efe0_the_add_follows_the_load_and_a_restored_one_gets_no_spawn() {
         let mut w = World::default();
@@ -1086,7 +1098,8 @@ mod tests {
     }
 
     /// 0x006C0A13 (`MOVZX EDX, AL`) and 0x006C0A26: the template's NoPermDeath byte is +0xBD8 as it is, widened.
-    /// 0x006C0A68 (`TEST AL, AL`, `SETNZ AL`) and 0x006C0A70: SetObjectInteractive is given whether IsSelectable is not 0.
+    /// 0x006C0A68 (`TEST AL, AL`, `SETNZ AL`) and 0x006C0A70: SetObjectInteractive is given whether IsSelectable is not
+    /// 0.
     #[test]
     fn read_fields_0x006c06f0_no_perm_death_is_widened_and_is_selectable_is_its_truth() {
         let death = |v| CreatureTemplateBytes {
@@ -1180,10 +1193,10 @@ mod tests {
         }
     }
 
-    /// 0x006C0B87 (`CResRef::CopyLowered`): a found DialogResRef is the creature's dialog in lower case, and HasConversation
-    /// is then 1. 0x006C0B6E: with no DialogResRef the copy and the HasConversation byte are both jumped past.
-    /// `CResRef::IsNotEmpty` (0x00A29F60) tests only the name's first byte (+0x21, `SETNZ` at 0x00A29F65): a name of one
-    /// character is set.
+    /// 0x006C0B87 (`CResRef::CopyLowered`): a found DialogResRef is the creature's dialog in lower case, and
+    /// HasConversation is then 1. 0x006C0B6E: with no DialogResRef the copy and the HasConversation byte are both
+    /// jumped past. `CResRef::IsNotEmpty` (0x00A29F60) tests only the name's first byte (+0x21, `SETNZ` at 0x00A29F65):
+    /// a name of one character is set.
     #[test]
     fn read_fields_0x006c06f0_the_dialog_is_kept_in_lower_case_with_has_conversation() {
         for (dialog, kept) in [("PRE100_Duncan_Talk", "pre100_duncan_talk"), ("", ""), ("X", "x")] {
@@ -1195,8 +1208,8 @@ mod tests {
         }
     }
 
-    /// `CResRef::IsNotEmpty` (0x00A29F60): an instance's empty Conversation over a template's set one is an empty resref,
-    /// and HasConversation's byte becomes 0.
+    /// `CResRef::IsNotEmpty` (0x00A29F60): an instance's empty Conversation over a template's set one is an empty
+    /// resref, and HasConversation's byte becomes 0.
     #[test]
     fn is_not_empty_0x00a29f60_an_empty_instance_conversation_is_no_conversation() {
         let (mut w, area) = crate::test_support::world();
@@ -1212,9 +1225,10 @@ mod tests {
         assert!(!w.get(c).unwrap().dialog.is_set());
     }
 
-    /// A restored placeable stands between the rooms of the file's placeable at its place, whatever that one's template, and
-    /// between none when it has been moved (`CCArea::ReadPlaceableList` 0x00683380: X failing 0x006835B4 `JZ 0x0068369c` or
-    /// 0x006835C3 `JNZ 0x006836a2`, Y failing `Math::IsWithinTolerance` 0x004EDDE0 at 0x006835F1 `JZ 0x006836a2`).
+    /// A restored placeable stands between the rooms of the file's placeable at its place, whatever that one's
+    /// template, and between none when it has been moved (`CCArea::ReadPlaceableList` 0x00683380: X failing 0x006835B4
+    /// `JZ 0x0068369c` or 0x006835C3 `JNZ 0x006836a2`, Y failing `Math::IsWithinTolerance` 0x004EDDE0 at 0x006835F1 `JZ
+    /// 0x006836a2`).
     #[test]
     fn a_restored_placeables_rooms_are_the_file_placeables_at_its_place() {
         let file = [(Vec2::new(1.0, 2.0), (3, 4)), (Vec2::new(5.0, 6.0), (7, -1))];
@@ -1228,9 +1242,9 @@ mod tests {
         );
     }
 
-    /// The kinds a save keeps come back as the area's load makes them: the regions as themselves (`CCTrigger::Create` 0x0067A690
-    /// cases 3 to 5), the template triggers as template triggers, and a class past 5 or none as a plain one (Create's default
-    /// case; 16112's default 0 at 0x00687B9D).
+    /// The kinds a save keeps come back as the area's load makes them: the regions as themselves (`CCTrigger::Create`
+    /// 0x0067A690 cases 3 to 5), the template triggers as template triggers, and a class past 5 or none as a plain one
+    /// (Create's default case; 16112's default 0 at 0x00687B9D).
     #[test]
     fn a_triggers_kind_survives_its_save() {
         for kind in [-1, 3, 4, 5] {
@@ -1253,8 +1267,9 @@ mod tests {
         move |column| cells.iter().find(|(c, _)| *c == column).map(|(_, v)| *v)
     }
 
-    /// `CAppearance::SizeFromAprBase` (0x00748A40, the GetFloat at 0x00748A77): the radius is the row's PerSpace, whatever the
-    /// gender. The gender byte 2 reads Height_F (0x00748A7C-0x00748A8B), any other gender Height (0x00748A9C).
+    /// `CAppearance::SizeFromAprBase` (0x00748A40, the GetFloat at 0x00748A77): the radius is the row's PerSpace,
+    /// whatever the gender. The gender byte 2 reads Height_F (0x00748A7C-0x00748A8B), any other gender Height
+    /// (0x00748A9C).
     #[test]
     fn size_from_apr_base_0x00748a40_radius_is_per_space_and_a_woman_reads_height_f() {
         let cells = row(&[("PerSpace", 0.45), ("Height", 1.75), ("Height_F", 1.55)]);
@@ -1300,8 +1315,8 @@ mod tests {
         assert!((preset.size() - (1.2f32 * 1.2 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
     }
 
-    /// The height handed to `SetHeight` (0x00748AC8) is the gender's column over the 1.8 preset, the PerSpace cell having
-    /// no part in it: a reader of the height alone gets what the whole size holds.
+    /// The height handed to `SetHeight` (0x00748AC8) is the gender's column over the 1.8 preset, the PerSpace cell
+    /// having no part in it: a reader of the height alone gets what the whole size holds.
     #[test]
     fn size_from_apr_base_0x00748a40_height_alone_matches_the_size() {
         let full = row(&[("PerSpace", 0.4), ("Height", 1.75), ("Height_F", 1.55)]);
@@ -1315,9 +1330,9 @@ mod tests {
         assert_eq!(height_from_apr_base(row(&[("Height", 0.0)]), 1), 0.0);
     }
 
-    /// A creature the siege's pool made is saved under its resource's name, and must come back under its template's: with
-    /// the extension on, no model or template is found and the creature stands bodiless, its commands never carried out
-    /// (#411; `CreatePool` 0x006598D0 takes a resource, `create_object` strips the extension).
+    /// A creature the siege's pool made is saved under its resource's name, and must come back under its template's:
+    /// with the extension on, no model or template is found and the creature stands bodiless, its commands never
+    /// carried out (#411; `CreatePool` 0x006598D0 takes a resource, `create_object` strips the extension).
     #[test]
     fn a_pooled_creature_comes_back_under_its_templates_name() {
         assert_eq!(template_name("arl101cr_undead.utc"), "arl101cr_undead");
@@ -1338,9 +1353,9 @@ mod tests {
 
     /// `Store::LoadFromStruct` (0x007EB7F0) reads the area's fields only over a loaded template: the store is active as
     /// the area has it and the area's variables lie over the template's. `CCArea::ReadStoreList` (0x0067AC00): a store
-    /// that loads joins the area, the add-to-area slot +0xF8 called with the area and the store's location (`PUSH EBX` /
-    /// `LEA EAX,[ESI + 0x120]` at 0x0067AD22, 0x0067AE09): it is the area's object, where it was read, under its tag and
-    /// template.
+    /// that loads joins the area, the add-to-area slot +0xF8 called with the area and the store's location (`PUSH EBX`
+    /// / `LEA EAX,[ESI + 0x120]` at 0x0067AD22, 0x0067AE09): it is the area's object, where it was read, under its tag
+    /// and template.
     #[test]
     fn read_store_list_0x0067ac00_a_loaded_store_joins_the_area_with_the_areas_fields() {
         for active in [false, true] {
@@ -1375,9 +1390,9 @@ mod tests {
 
     /// A store whose template does not load fails `Store::LoadFromStruct` (0x007EB997 answers the template's load) and
     /// `CCArea::ReadStoreList` deletes it (0x0067AD17, 0x0067ADFA): no store is placed, but the id its constructor took
-    /// (`CCObject::CCObject` 0x00699670, `CGameObjectArray::AddObject`) stays spent, so what comes after numbers on past it.
-    /// The stores are made one after another in the list's order (0x0067AD2C, 0x0067AE1C), each taking its id at its
-    /// construction: their ids rise in that order.
+    /// (`CCObject::CCObject` 0x00699670, `CGameObjectArray::AddObject`) stays spent, so what comes after numbers on
+    /// past it. The stores are made one after another in the list's order (0x0067AD2C, 0x0067AE1C), each taking its id
+    /// at its construction: their ids rise in that order.
     #[test]
     fn read_store_list_0x0067ac00_stores_take_ids_in_list_order_past_a_failed_one() {
         let mut world = World::default();

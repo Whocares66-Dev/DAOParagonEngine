@@ -12,9 +12,9 @@ fn named(guid: &str, resref: &str) -> PlotData {
     }
 }
 
-/// When a plot is asked by a key, the plot manager shall immediately take the plot whose GUID is the key, else the first
-/// whose resref is the key, each compared exactly, case included. [FindPlot 0x0075E850: the map's find 0x0075E893 over
-/// 0x00A28B50, the resref walk 0x0075E980, 0x0075E8A9; none 0x0075E879, 0x0075E9C1]
+/// When a plot is asked by a key, the plot manager shall immediately take the plot whose GUID is the key, else the
+/// first whose resref is the key, each compared exactly, case included. [FindPlot 0x0075E850: the map's find 0x0075E893
+/// over 0x00A28B50, the resref walk 0x0075E980, 0x0075E8A9; none 0x0075E879, 0x0075E9C1]
 #[test]
 fn a_plot_is_found_by_its_exact_guid_then_its_exact_resref() {
     struct Case {
@@ -56,9 +56,9 @@ fn open_item_3_of_two_plots_of_one_resref_the_first_entered_is_found() {
     assert_eq!(w.plots().manager.guid_by_resref("plt_same"), Some("CCCC"));
 }
 
-/// When a plot's root is asked, the plot manager shall immediately answer the name and resref of the topmost plot up its
-/// parents that is not a heading, the walk ending at a parent it lacks. [GetRootPlotName 0x0075EE60, GetRootPlotResRef
-/// 0x0075F160; IsPlotGroupType 0x0075BCA0]
+/// When a plot's root is asked, the plot manager shall immediately answer the name and resref of the topmost plot up
+/// its parents that is not a heading, the walk ending at a parent it lacks. [GetRootPlotName 0x0075EE60,
+/// GetRootPlotResRef 0x0075F160; IsPlotGroupType 0x0075BCA0]
 #[test]
 fn a_plots_root_is_its_topmost_ancestor_that_is_not_a_heading() {
     /// A plot: (resref, parent, entry type, name), its GUID "guid_" and its resref.

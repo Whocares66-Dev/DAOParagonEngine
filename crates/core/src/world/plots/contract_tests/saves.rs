@@ -1,5 +1,5 @@
-//! A new game's plots and journal, a load, and a save: what the plot manager holds from the files, what a save writes and
-//! a load puts back, the codex unlocked from the flags, and the journal replayed through its own rules.
+//! A new game's plots and journal, a load, and a save: what the plot manager holds from the files, what a save writes
+//! and a load puts back, the codex unlocked from the flags, and the journal replayed through its own rules.
 
 use super::*;
 use crate::test_support::{Fixture, TableRows};
@@ -29,8 +29,8 @@ fn typed(resref: &str, entry_type: i32, name: u32) -> Arc<PlotData> {
     })
 }
 
-/// A journal whose codex has the sections of `sections`, after the plots `plots` are filed as a new game files them, the
-/// types `codex` codex types.
+/// A journal whose codex has the sections of `sections`, after the plots `plots` are filed as a new game files them,
+/// the types `codex` codex types.
 fn filed(sections: &[i32], codex: &[i32], plots: &[Arc<PlotData>]) -> Journal {
     let mut j = Journal {
         codex: Codex::with_groups(sections.iter().copied()),
@@ -93,8 +93,8 @@ fn a_new_game_gives_codex_plots_articles_and_heading_plots_headings() {
 }
 
 /// When a new game enters the plots, the journal shall immediately keep the headings in the order their plots came, add
-/// the heading "" after the last, and name a heading a save brought in place. [LoadPlotResources 0x0075DB80: ListNames at
-/// 0x0075DC4F, AddPlotGroup("", 0x557F7) at 0x0075E281; AddPlotGroup 0x006F1DF0]
+/// the heading "" after the last, and name a heading a save brought in place. [LoadPlotResources 0x0075DB80: ListNames
+/// at 0x0075DC4F, AddPlotGroup("", 0x557F7) at 0x0075E281; AddPlotGroup 0x006F1DF0]
 #[test]
 fn a_new_games_headings_stand_in_the_plots_order_then_the_unsorted() {
     struct Case {
@@ -144,9 +144,9 @@ fn a_new_games_codex_is_sorted_and_numbered() {
     assert_eq!(index, [1, 2, 3]);
 }
 
-/// When a new game enters a plot file whose GUID the plot manager holds already, the plot manager shall immediately take
-/// it again only from the resource named for its resref with ".plo", in any case. [LoadPlotResources 0x0075DB80: the
-/// find at 0x0075DE18, JZ at 0x0075DE36, the suffix 0x0075DE86, 0x0075DE9A, 0x0075DEC1]
+/// When a new game enters a plot file whose GUID the plot manager holds already, the plot manager shall immediately
+/// take it again only from the resource named for its resref with ".plo", in any case. [LoadPlotResources 0x0075DB80:
+/// the find at 0x0075DE18, JZ at 0x0075DE36, the suffix 0x0075DE86, 0x0075DE9A, 0x0075DEC1]
 #[test]
 fn a_held_guid_is_taken_again_only_from_its_own_file() {
     struct Case {
@@ -187,9 +187,9 @@ fn a_held_guid_is_taken_again_only_from_its_own_file() {
     }
 }
 
-/// When a new game enters the plots, the plot manager shall immediately hold every plot of the files with the four words
-/// its file gives, and a save written then shall list every one. [LoadPlotResources 0x0075DB80: 0x0075E005..0x0075E015;
-/// WriteToSave 0x0075CE00]
+/// When a new game enters the plots, the plot manager shall immediately hold every plot of the files with the four
+/// words its file gives, and a save written then shall list every one. [LoadPlotResources 0x0075DB80:
+/// 0x0075E005..0x0075E015; WriteToSave 0x0075CE00]
 #[test]
 fn a_new_game_holds_every_plot_at_its_files_words() {
     let (w, _) = game();
@@ -281,9 +281,9 @@ fn codex_plot(guid: &str, resref: &str, entry_type: i32, flags: &[(i32, u32)]) -
     }
 }
 
-/// When a save's plots are loaded, the codex shall immediately unlock each codex plot's article from its set stored flags
-/// alone, each flag's text at its index, a flag with no text unlocking with none. [PlotManager::Load 0x0075E300: the loop
-/// 0x0075E730..0x0075E7B1, 0x0075E6D3, 0x0075E73E, 0x0075E78F; GetFlagJournalText 0x0075C720]
+/// When a save's plots are loaded, the codex shall immediately unlock each codex plot's article from its set stored
+/// flags alone, each flag's text at its index, a flag with no text unlocking with none. [PlotManager::Load 0x0075E300:
+/// the loop 0x0075E730..0x0075E7B1, 0x0075E6D3, 0x0075E73E, 0x0075E78F; GetFlagJournalText 0x0075C720]
 #[test]
 fn a_load_unlocks_each_codex_article_from_its_set_flags() {
     struct Case {
@@ -333,8 +333,8 @@ fn a_load_unlocks_each_codex_article_from_its_set_flags() {
 }
 
 /// When a save's plots are loaded, the codex shall immediately mark unread exactly the articles the save's unread list
-/// names, its resref exactly, and raise no alert and queue no event. [PlotManager::Load 0x0075E300: StringList::Contains
-/// at 0x0075E76A, notify and banner pushed false at 0x0075E76F and 0x0075E778]
+/// names, its resref exactly, and raise no alert and queue no event. [PlotManager::Load 0x0075E300:
+/// StringList::Contains at 0x0075E76A, notify and banner pushed false at 0x0075E76F and 0x0075E778]
 #[test]
 fn a_load_marks_unread_only_what_the_save_names_and_tells_nothing() {
     let mut w = codex_world(&["cod_a", "cod_b", "cod_c"]);
@@ -369,7 +369,8 @@ fn full(resref: &str, parent: &str, updated: bool) -> JournalEntry {
     }
 }
 
-/// The journal read from a save of these lists, story text and active quest, with no talk table: names compare by resref.
+/// The journal read from a save of these lists, story text and active quest, with no talk table: names compare by
+/// resref.
 fn read_journal(w: &mut World, lists: [Vec<JournalEntry>; 3], story_text: u32, active_quest: &str) {
     let [in_progress, completed, orphans] = lists;
     let saved = SavedJournal {
@@ -454,8 +455,8 @@ fn a_saves_journal_is_replayed_through_the_journals_rules() {
     }
 }
 
-/// When a save's journal is read, the journal shall make the saved active quest active last, over the first quest filed,
-/// none for "" or a quest not listed. [ReadFromSave 0x006F7290: SetActivePlot at 0x006F81F5]
+/// When a save's journal is read, the journal shall make the saved active quest active last, over the first quest
+/// filed, none for "" or a quest not listed. [ReadFromSave 0x006F7290: SetActivePlot at 0x006F81F5]
 #[test]
 fn a_saves_active_quest_is_made_active_last() {
     struct Case {
@@ -491,9 +492,9 @@ fn a_saves_story_text_is_put_back() {
     assert_eq!(w.plots().journal.story_text, STORY);
 }
 
-/// When a save's headings are read, the journal shall immediately raise the heading counter to the highest saved number,
-/// so a heading first filed under after the load takes the next. [ReadFromSave 0x006F7290 at 0x006F7486; AssignIdIfUnset
-/// 0x006EB5C0]
+/// When a save's headings are read, the journal shall immediately raise the heading counter to the highest saved
+/// number, so a heading first filed under after the load takes the next. [ReadFromSave 0x006F7290 at 0x006F7486;
+/// AssignIdIfUnset 0x006EB5C0]
 #[test]
 fn a_saves_headings_raise_the_heading_counter() {
     let mut w = World::default();
@@ -516,8 +517,8 @@ fn a_saves_headings_raise_the_heading_counter() {
 }
 
 /// When the journal is saved, the journal shall immediately write its three lists whole and in order, each entry's own
-/// fields, Updated and the offer for PlotList only, and change nothing. [WriteToSave 0x006ED770: 0x006ED905, 0x006ED991,
-/// the loops 0x006ED9FE..0x006EDB26 and 0x006EDBB4..0x006EDCE0]
+/// fields, Updated and the offer for PlotList only, and change nothing. [WriteToSave 0x006ED770: 0x006ED905,
+/// 0x006ED991, the loops 0x006ED9FE..0x006EDB26 and 0x006EDBB4..0x006EDCE0]
 #[test]
 fn a_save_writes_the_three_lists_updated_and_the_offer_for_plotlist_only() {
     let written_entry = |resref: &str| JournalEntry {

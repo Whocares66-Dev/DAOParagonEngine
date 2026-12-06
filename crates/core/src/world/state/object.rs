@@ -27,9 +27,11 @@ pub enum ObjectType {
     Party,
     /// A projectile a script fired (FireProjectile, FireHomingProjectile: effects.rs).
     Projectile,
-    /// An area of effect (`CCAreaOfEffectObject`, `OBJECT_TYPE_AREAOFEFFECTOBJECT`): made by an EFFECT_TYPE_AOE's apply (aoe.rs).
+    /// An area of effect (`CCAreaOfEffectObject`, `OBJECT_TYPE_AREAOFEFFECTOBJECT`): made by an EFFECT_TYPE_AOE's apply
+    /// (aoe.rs).
     AreaOfEffect,
-    /// A world map (`OBJECT_TYPE_MAP`) and one of its pins, which the scripts call locations (`OBJECT_TYPE_MAPPATCH`): worldmap.rs.
+    /// A world map (`OBJECT_TYPE_MAP`) and one of its pins, which the scripts call locations (`OBJECT_TYPE_MAPPATCH`):
+    /// worldmap.rs.
     Map,
     MapPatch,
 }
@@ -40,10 +42,10 @@ pub fn type_byte_of_bit(bit: i32) -> u8 {
 }
 
 impl ObjectType {
-    /// Whether the exe gives its class a script variable table and a current-event slot: an area and the module by their own
-    /// type bytes, any other object by a cast that answers itself for `CCObject` and what derives from it and nothing for the
-    /// party, a world map and a pin (the script commands GetLocalCommand, SetLocalPlayer and GetCurrentEvent give those no
-    /// table and no event).
+    /// Whether the exe gives its class a script variable table and a current-event slot: an area and the module by
+    /// their own type bytes, any other object by a cast that answers itself for `CCObject` and what derives from it and
+    /// nothing for the party, a world map and a pin (the script commands GetLocalCommand, SetLocalPlayer and
+    /// GetCurrentEvent give those no table and no event).
     pub fn has_script_state(self) -> bool {
         !matches!(self, ObjectType::Party | ObjectType::Map | ObjectType::MapPatch)
     }
@@ -68,8 +70,8 @@ impl ObjectType {
         }
     }
 
-    /// Its type byte as the exe holds it (`CGameObject` +0x14): the `OBJECT_TYPE_*` bit's place plus one (a creature's 32 is
-    /// 6), which an area's team maps are keyed by (`CCArea::GetTeamMapForType` 0x006863C0).
+    /// Its type byte as the exe holds it (`CGameObject` +0x14): the `OBJECT_TYPE_*` bit's place plus one (a creature's
+    /// 32 is 6), which an area's team maps are keyed by (`CCArea::GetTeamMapForType` 0x006863C0).
     pub fn type_byte(self) -> u8 {
         type_byte_of_bit(self.bit())
     }
@@ -128,9 +130,9 @@ pub struct Object {
 }
 
 /// A talk-table string as the exe's `LocString` holds it: the talk table's strref (the dword at +4, -1 none) and a text
-/// given in place of it (the wstring at +8), each set or cleared on its own (`ForScript_SetLocName` 0x00699F80 sets both,
-/// SetName 0x0066BA00 the text, SetLocName 0x00664440 the strref). A reader takes the text where there is one, else the
-/// strref's string. Made with neither.
+/// given in place of it (the wstring at +8), each set or cleared on its own (`ForScript_SetLocName` 0x00699F80 sets
+/// both, SetName 0x0066BA00 the text, SetLocName 0x00664440 the strref). A reader takes the text where there is one,
+/// else the strref's string. Made with neither.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TlkString {
     /// The strref, none for -1 or never given.
@@ -157,14 +159,14 @@ impl TlkString {
     }
 }
 
-// `CCObject`'s records, each a concern of the fields `CCObject::CCObject` (0x00699670) makes: EBX is 0 from 0x006996B4 and
-// EAX -1 from 0x00699AFA, so a field stored from EBX is made 0 or off and one from EAX -1.
+// `CCObject`'s records, each a concern of the fields `CCObject::CCObject` (0x00699670) makes: EBX is 0 from 0x006996B4
+// and EAX -1 from 0x00699AFA, so a field stored from EBX is made 0 or off and one from EAX -1.
 
 /// An object's AI level and a script's pin on it (`CCObject`): which of `AIMaster`'s level lists it is on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AiLevel {
-    /// The level (+0x2B0): -1 as made (0x00699B0A). A placeable, a trigger and an area of effect are given 0 by their own
-    /// constructors (`AIMaster::SetAILevel(this, 0)`), as the world makes them.
+    /// The level (+0x2B0): -1 as made (0x00699B0A). A placeable, a trigger and an area of effect are given 0 by their
+    /// own constructors (`AIMaster::SetAILevel(this, 0)`), as the world makes them.
     pub level: i32,
     /// SetAILevel's lock (+0x2B4): off as made (0x00699B10); any level but -1 a script sets pins it.
     pub lock: bool,
@@ -193,12 +195,13 @@ crate::record! { Placement {
     manual: Flag;
 } }
 
-/// An object's first entry into an area, the one flag a creature, a placeable and a trigger each hold (`CCCreature` +0xC54,
-/// `CCPlaceable` +0x6D0, `CCTrigger` +0x500) and their add-to-area reads ([`World::add_to_area`]): no other class has it.
+/// An object's first entry into an area, the one flag a creature, a placeable and a trigger each hold (`CCCreature`
+/// +0xC54, `CCPlaceable` +0x6D0, `CCTrigger` +0x500) and their add-to-area reads ([`World::add_to_area`]): no other
+/// class has it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lifecycle {
-    /// Whether it has entered an area or was restored from a save (its class's `LoadFromStruct`, vtable +0x88, sets it),
-    /// after which it is sent no SPAWN: 0 as each class makes it (0x006B4551, 0x0074ECB0, 0x0079B1F9).
+    /// Whether it has entered an area or was restored from a save (its class's `LoadFromStruct`, vtable +0x88, sets
+    /// it), after which it is sent no SPAWN: 0 as each class makes it (0x006B4551, 0x0074ECB0, 0x0079B1F9).
     pub spawned: bool,
 }
 
@@ -206,8 +209,9 @@ crate::record! { Lifecycle {
     spawned: Flag;
 } }
 
-/// An item holder's purse and its backpack's size (the `Inventory`'s money, +0x28, and its backpack's `ListItemLocation`):
-/// a creature's own, the party's for a member of the pool ([`World::pack_of`]), a placeable's or a store's.
+/// An item holder's purse and its backpack's size (the `Inventory`'s money, +0x28, and its backpack's
+/// `ListItemLocation`): a creature's own, the party's for a member of the pool ([`World::pack_of`]), a placeable's or a
+/// store's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Purse {
     /// The money in copper (`Money` +0x90, an `Attribute<int>`): 0 as made (`Money::Money` 0x007CA240, at 0x007CA2FF).
@@ -234,10 +238,10 @@ impl Purse {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dialog {
     /// The resref, in lower case: empty as made; its template's `Conversation` (`CCObject::ReadFields` 0x0069AAD0,
-    /// `CResRef::CopyLowered` at 0x0069B21F) or a creature's `DialogResRef` (`CCCreature::ReadFields` 0x006C06F0, the copy
-    /// at 0x006C0B87), then an area instance's `Conversation` over it. No save writes it (`CCObject::SaveToStruct`
-    /// 0x00697EE0, `CCCreature::SaveToStruct` 0x006B2470, `CCPlaceable::SaveToStruct` 0x0074D600 have no +0x3D8): a loaded
-    /// object has its template's.
+    /// `CResRef::CopyLowered` at 0x0069B21F) or a creature's `DialogResRef` (`CCCreature::ReadFields` 0x006C06F0, the
+    /// copy at 0x006C0B87), then an area instance's `Conversation` over it. No save writes it (`CCObject::SaveToStruct`
+    /// 0x00697EE0, `CCCreature::SaveToStruct` 0x006B2470, `CCPlaceable::SaveToStruct` 0x0074D600 have no +0x3D8): a
+    /// loaded object has its template's.
     pub conversation: String,
 }
 
@@ -286,8 +290,8 @@ impl Object {
     }
 
     /// One field of the object's own records stored by its path, `record.field` ([`record::set`]): the remote control's
-    /// setter, and the lists that still name an object's fields by a string (a template's, an area instance's, a save's),
-    /// whose walk family 5's declarations take over; those go through
+    /// setter, and the lists that still name an object's fields by a string (a template's, an area instance's, a
+    /// save's), whose walk family 5's declarations take over; those go through
     /// [`World::set_object_field`](crate::world::World::set_object_field), which reaches the standing's and the kind
     /// part's records too. False, with nothing stored, for a path no record of the object has.
     pub fn set_field(&mut self, path: &str, value: record::Value) -> bool {
@@ -329,39 +333,40 @@ impl World {
         }
     }
 
-    /// A made object put as `CCObject`'s constructor leaves it (0x00699670): the visible byte (+0x1AC) clear (0x00699841), so
-    /// out of the scene, and the registered byte (+0x431) clear (0x006999CE), so not on `ClientAIMaster`'s id list. Its first
-    /// `SetVisible(1)` (0x0069A950) lists it (`AddObject` 0x00649BE0 at 0x0069A9A6), behind what was shown before it
-    /// ([`Self::track_visible`]).
+    /// A made object put as `CCObject`'s constructor leaves it (0x00699670): the visible byte (+0x1AC) clear
+    /// (0x00699841), so out of the scene, and the registered byte (+0x431) clear (0x006999CE), so not on
+    /// `ClientAIMaster`'s id list. Its first `SetVisible(1)` (0x0069A950) lists it (`AddObject` 0x00649BE0 at
+    /// 0x0069A9A6), behind what was shown before it ([`Self::track_visible`]).
     pub(crate) fn make_unshown(&mut self, id: u32) {
         let Some(m) = self.model_state_mut(id) else { return };
         m.scene = crate::world::objects::scene::Scene::gone();
         self.visible_order.retain(|&v| v != id);
     }
 
-    /// An object's area as the script's GetArea (0x00655000) answers it: the object found by `GetObjectById`, and its own
-    /// stored area dword (`MOV ESI, [EAX+0x254]` at 0x00655048, reached by the `JNZ` at 0x00655046 for command 0xDF), read directly and for an item too, with no call to the
-    /// holder. OBJECT_INVALID for an id `GetObjectById` does not find (an area, the module, the party, a world map, a pin).
+    /// An object's area as the script's GetArea (0x00655000) answers it: the object found by `GetObjectById`, and its
+    /// own stored area dword (`MOV ESI, [EAX+0x254]` at 0x00655048, reached by the `JNZ` at 0x00655046 for command
+    /// 0xDF), read directly and for an item too, with no call to the holder. OBJECT_INVALID for an id `GetObjectById`
+    /// does not find (an area, the module, the party, a world map, a pin).
     pub fn area_of(&self, id: u32) -> u32 {
         self.object(id).and(self.place(id)).map_or(OBJECT_INVALID, |o| o.area)
     }
 
-    /// `CCObject::Area` (0x00695180): the area an object is in. Its slot 0xA0 (`CCObject::GetArea` 0x00695CD0, called at
-    /// 0x00695188) finds the game object its area id (+0x254) names and asks that object's slot 8, which answers 0 for
-    /// any object that is not an area (`Stub::ReturnZero` 0x004137B0); the area found answers its own slot 8 (0x00695195).
-    /// None where the object is gone, its area id names nothing, or names an object that is not an area (`JZ` at
-    /// 0x0069518C to `XOR EAX, EAX` at 0x00695197). The area's slot 8 gives the exe's inner area (+0xE8); Paragon's area
-    /// is one object named by its id, so the id is the answer. GetArea's test of the game object array (0x00695CE5) has
-    /// no case here: a `World` always holds its objects.
+    /// `CCObject::Area` (0x00695180): the area an object is in. Its slot 0xA0 (`CCObject::GetArea` 0x00695CD0, called
+    /// at 0x00695188) finds the game object its area id (+0x254) names and asks that object's slot 8, which answers 0
+    /// for any object that is not an area (`Stub::ReturnZero` 0x004137B0); the area found answers its own slot 8
+    /// (0x00695195). None where the object is gone, its area id names nothing, or names an object that is not an area
+    /// (`JZ` at 0x0069518C to `XOR EAX, EAX` at 0x00695197). The area's slot 8 gives the exe's inner area (+0xE8);
+    /// Paragon's area is one object named by its id, so the id is the answer. GetArea's test of the game object array
+    /// (0x00695CE5) has no case here: a `World` always holds its objects.
     pub fn area(&self, id: u32) -> Option<u32> {
         let area = self.place(id)?.area;
         self.get(area).filter(|a| a.kind == ObjectType::Area).map(|_| area)
     }
 
-    /// `CCObject::SetEventEnabled` (0x00698C00, EnablevEvent's body): the event type is put in the object's switched-off set
-    /// (+0x28C, a set insert, 0x00600E40) when `enable` is false and taken out of it (0x006010C0) when true; no range check
-    /// on the type, nothing for an object that is not there. The set starts empty, so every event passes until a script
-    /// switches one off
+    /// `CCObject::SetEventEnabled` (0x00698C00, EnablevEvent's body): the event type is put in the object's
+    /// switched-off set (+0x28C, a set insert, 0x00600E40) when `enable` is false and taken out of it (0x006010C0) when
+    /// true; no range check on the type, nothing for an object that is not there. The set starts empty, so every event
+    /// passes until a script switches one off
     /// ([`ScriptState::disabled_events`](crate::world::state::script_variables::ScriptState::disabled_events), read at
     /// each delivery by `CCObject::HandleEvent`'s gate 0x00698490).
     pub fn set_event_enabled(&mut self, object: u32, kind: i32, enable: bool) {
@@ -374,18 +379,17 @@ impl World {
         }
     }
 
-    /// An object listens to another's events of a type (RegisterEventListener): appended, with no
-    /// check for one already there, so registering twice hears twice (0x0069B270, DAOLib
-    /// dev/script_commands/events.md). The exe keeps one record per type in the target (`FindEventEntry` 0x00697350, sorted
-    /// by type) with the listeners' ids in order; one list of (target, listener, type) in registration order is the same
-    /// delivery order.
+    /// An object listens to another's events of a type (RegisterEventListener): appended, with no check for one already
+    /// there, so registering twice hears twice (0x0069B270, DAOLib dev/script_commands/events.md). The exe keeps one
+    /// record per type in the target (`FindEventEntry` 0x00697350, sorted by type) with the listeners' ids in order;
+    /// one list of (target, listener, type) in registration order is the same delivery order.
     pub fn listen(&mut self, target: u32, listener: u32, kind: i32) {
         self.listeners.push((target, listener, kind));
     }
 
-    /// Every registration of the listener for the type taken off (`CCObject::UnregisterEventListener` 0x006983A0: the type's
-    /// record found by `FindEventEntry` 0x00697350 and every copy of the id removed from it; no record or no such listener
-    /// does nothing, and an emptied record stays, which a flat list does not need).
+    /// Every registration of the listener for the type taken off (`CCObject::UnregisterEventListener` 0x006983A0: the
+    /// type's record found by `FindEventEntry` 0x00697350 and every copy of the id removed from it; no record or no
+    /// such listener does nothing, and an emptied record stays, which a flat list does not need).
     pub fn unlisten(&mut self, target: u32, listener: u32, kind: i32) {
         self.listeners.retain(|l| *l != (target, listener, kind));
     }
@@ -400,9 +404,9 @@ impl World {
     }
 }
 
-/// An object's activity set while the game runs: the byte's write of `CCObject::SetActive` (0x00698CD0; `CMP` at 0x00698CFC,
-/// `MOV` at 0x00698D02), and a change told to the host's pictures (`VisualOrder::Activity`). Whether it changed. The
-/// whole function is [`crate::world::objects::script_commands::set_active`].
+/// An object's activity set while the game runs: the byte's write of `CCObject::SetActive` (0x00698CD0; `CMP` at
+/// 0x00698CFC, `MOV` at 0x00698D02), and a change told to the host's pictures (`VisualOrder::Activity`). Whether it
+/// changed. The whole function is [`crate::world::objects::script_commands::set_active`].
 pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
     let Some(o) = world.activity_mut(id) else {
         return false;
@@ -422,8 +426,8 @@ mod object_rule_tests {
     use crate::test_support::world;
     use crate::world::state::object::ObjectType;
 
-    /// `CAppearance::SetGore` (0x00747C40) belongs to a creature's appearance. Anything but a creature has none and takes no gore,
-    /// so its gore stays 0.
+    /// `CAppearance::SetGore` (0x00747C40) belongs to a creature's appearance. Anything but a creature has none and
+    /// takes no gore, so its gore stays 0.
     #[test]
     fn appearance_set_gore_0x00747c40_a_non_creature_takes_none() {
         let (mut w, area) = world();

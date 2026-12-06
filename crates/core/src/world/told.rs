@@ -1,21 +1,21 @@
-//! What the rules tell the host (#532, plan-boundary step B4): each record is a Bevy message of core's own type, written by
-//! the rule at the point it decides it ([`World::tell`]) and read by the host's `MessageReader` where it carries it out.
-//! A message keeps the order of its writes, one type per record, so a reader that reads several reads them in its own
-//! order, as it read their lists.
+//! What the rules tell the host (#532, plan-boundary step B4): each record is a Bevy message of core's own type,
+//! written by the rule at the point it decides it ([`World::tell`]) and read by the host's `MessageReader` where it
+//! carries it out. A message keeps the order of its writes, one type per record, so a reader that reads several reads
+//! them in its own order, as it read their lists.
 //!
-//! The types are registered with the Bevy world as the rules' world is installed ([`register`]), so that a world with no
-//! host (a test's, the campaign's made beside the app's) keeps what its rules told; a rules' world moved into the place of
-//! another carries its untaken messages there, in place of the other's ([`replace`]), as it carried its lists.
+//! The types are registered with the Bevy world as the rules' world is installed ([`register`]), so that a world with
+//! no host (a test's, the campaign's made beside the app's) keeps what its rules told; a rules' world moved into the
+//! place of another carries its untaken messages there, in place of the other's ([`replace`]), as it carried its lists.
 //!
-//! A message is kept until Bevy updates the buffers, which, with the time plugin, waits for a fixed step; while the game
-//! is paused no fixed step runs and every message told in the pause stays readable to its end. So each type has one
-//! reader in the host that runs every frame, with no run condition: a reader skipped for a while, or one added later,
-//! would read the pause's backlog again; and a reader that does not run for two updates loses what it missed.
+//! A message is kept until Bevy updates the buffers, which, with the time plugin, waits for a fixed step; while the
+//! game is paused no fixed step runs and every message told in the pause stays readable to its end. So each type has
+//! one reader in the host that runs every frame, with no run condition: a reader skipped for a while, or one added
+//! later, would read the pause's backlog again; and a reader that does not run for two updates loses what it missed.
 //!
-//! A record that is a call on one object (B5: a creature located, a death's hook, a death's step begun again, its physics
-//! let go) is an entity event told on the object's entity ([`World::tell_on`]): its observers run inside the rule's call.
-//! The host's observers mark what they draw for the system that carries the record out at its point of the frame, so the
-//! record is carried out where its list was taken.
+//! A record that is a call on one object (B5: a creature located, a death's hook, a death's step begun again, its
+//! physics let go) is an entity event told on the object's entity ([`World::tell_on`]): its observers run inside the
+//! rule's call. The host's observers mark what they draw for the system that carries the record out at its point of the
+//! frame, so the record is carried out where its list was taken.
 
 use crate::world::World;
 use bevy_ecs::message::{Message, MessageRegistry, Messages};
@@ -61,7 +61,8 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::world::state::movement_controller::PathCleared>();
     v.each::<crate::world::state::movement_controller::HardStopped>();
     v.each::<crate::world::state::movement_controller::MovementPathSetUp>();
-    // The objects placed by a teleport (a script's place), whose drawings are put there with their emitters' motion reset.
+    // The objects placed by a teleport (a script's place), whose drawings are put there with their emitters' motion
+    // reset.
     v.each::<crate::world::state::movement_controller::Placed>();
     // The uses that failed, whose conjure visuals the tables' side takes off.
     v.each::<crate::game::cast::use_ability::FailedUse>();
@@ -97,8 +98,8 @@ pub(crate) fn register(ecs: &mut bevy_ecs::world::World) {
     }
 }
 
-/// An observer of the despawn of each object's entity in `ecs` that records the object's id ([`World::despawned`]), once:
-/// an object destroyed is told to the host by its entity's despawn alone.
+/// An observer of the despawn of each object's entity in `ecs` that records the object's id ([`World::despawned`]),
+/// once: an object destroyed is told to the host by its entity's despawn alone.
 #[cfg(test)]
 fn hear_despawns(ecs: &mut bevy_ecs::world::World) {
     use crate::world::state::object_table::ObjectId;
@@ -118,7 +119,8 @@ fn hear_despawns(ecs: &mut bevy_ecs::world::World) {
     );
 }
 
-/// The objects an entity event of type `E` was told on, by id, in order: what a test's world heard ([`World::told_on`]).
+/// The objects an entity event of type `E` was told on, by id, in order: what a test's world heard
+/// ([`World::told_on`]).
 #[cfg(test)]
 #[derive(bevy_ecs::resource::Resource)]
 struct Heard<E>(Vec<u32>, std::marker::PhantomData<E>);
@@ -141,9 +143,9 @@ fn hear<E: bevy_ecs::event::EntityEvent>(ecs: &mut bevy_ecs::world::World) {
     );
 }
 
-/// `to`'s untaken messages of every type let go, and `from`'s put in their place in their order (`from`'s emptied): a rules'
-/// world moved into the place of another ([`World::move_into`], [`World::unload_module`]) tells the host what it told,
-/// and nothing the world it replaces told, as its lists replaced the other's. Both have the types [`register`]ed.
+/// `to`'s untaken messages of every type let go, and `from`'s put in their place in their order (`from`'s emptied): a
+/// rules' world moved into the place of another ([`World::move_into`], [`World::unload_module`]) tells the host what it
+/// told, and nothing the world it replaces told, as its lists replaced the other's. Both have the types [`register`]ed.
 pub(crate) fn replace(to: &mut bevy_ecs::world::World, from: &mut bevy_ecs::world::World) {
     struct Replace<'a> {
         to: &'a mut bevy_ecs::world::World,
@@ -161,8 +163,8 @@ pub(crate) fn replace(to: &mut bevy_ecs::world::World, from: &mut bevy_ecs::worl
 }
 
 impl World {
-    /// A call on the object `object` told to the host: the event `event` makes for the object's entity, triggered there, its
-    /// observers run at once. An id with no object tells nothing.
+    /// A call on the object `object` told to the host: the event `event` makes for the object's entity, triggered
+    /// there, its observers run at once. An id with no object tells nothing.
     pub fn tell_on<'a, E: bevy_ecs::event::Event<Trigger<'a>: Default>>(
         &mut self,
         object: u32,
@@ -182,8 +184,8 @@ impl World {
         );
     }
 
-    /// The records of type `M` told and kept, oldest first, read in place without taking them: in a world no host updates
-    /// (a test's) every one told; in the app's, those Bevy has not yet let go, read or not.
+    /// The records of type `M` told and kept, oldest first, read in place without taking them: in a world no host
+    /// updates (a test's) every one told; in the app's, those Bevy has not yet let go, read or not.
     pub fn told_iter<M: Message>(&self) -> impl Iterator<Item = &M> {
         let messages = self.0.resource::<Messages<M>>();
         (messages.oldest_message_count()..).map_while(move |id| messages.get_message(id).map(|(message, _)| message))
@@ -236,8 +238,8 @@ mod tests {
     use super::*;
     use crate::game::combat::projectile_manager::StuckRemoval;
 
-    /// A rules' world moved into the place of another shall tell the host what it told, in its order, and nothing the world
-    /// it replaces had told and the host had not taken, as the lists it carried replaced the other's.
+    /// A rules' world moved into the place of another shall tell the host what it told, in its order, and nothing the
+    /// world it replaces had told and the host had not taken, as the lists it carried replaced the other's.
     #[test]
     fn a_world_moved_into_anothers_place_tells_what_it_told_and_not_the_others() {
         let mut made = World::default();

@@ -11,8 +11,8 @@ fn heard<const N: usize>(printed: &[String]) -> Option<[&str; N]> {
 }
 
 /// If a set names no plot, a plot known only from a save, or a flag its file does not list, then the plot manager shall
-/// immediately change nothing: no bit, no script, no journal entry. [SetPlotFlag 0x0075F7E0's head: FindPlot 0x0075E850,
-/// the save-only test, FindFlagStruct 0x0075C250]
+/// immediately change nothing: no bit, no script, no journal entry. [SetPlotFlag 0x0075F7E0's head: FindPlot
+/// 0x0075E850, the save-only test, FindFlagStruct 0x0075C250]
 #[test]
 fn a_set_of_no_plot_or_an_unlisted_flag_changes_nothing() {
     struct Case<'a> {
@@ -42,8 +42,8 @@ fn a_set_of_no_plot_or_an_unlisted_flag_changes_nothing() {
     }
 }
 
-/// When a stored flag n is set, the plot manager shall immediately make bit n mod 32 of word n div 32 the value and leave
-/// every other bit as it was. [Plots::SetStoredFlag 0x0075BC40: 0x0075BC5E for TRUE, 0x0075BC64 for FALSE]
+/// When a stored flag n is set, the plot manager shall immediately make bit n mod 32 of word n div 32 the value and
+/// leave every other bit as it was. [Plots::SetStoredFlag 0x0075BC40: 0x0075BC5E for TRUE, 0x0075BC64 for FALSE]
 #[test]
 fn a_stored_flag_is_its_own_bit_of_the_four_words() {
     struct Case {
@@ -79,9 +79,9 @@ fn a_stored_flag_is_its_own_bit_of_the_four_words() {
     }
 }
 
-/// When a stored flag is read, the plot manager shall immediately answer its bit as the party holds it: the file's until
-/// a set, a save's after a load, FALSE for a plot it lacks. [GetPlotFlag 0x0075EA60: 0x0075EAA8, 0x0075EB5A signed,
-/// 0x0075ED3D; LoadPlotResources 0x0075E005]
+/// When a stored flag is read, the plot manager shall immediately answer its bit as the party holds it: the file's
+/// until a set, a save's after a load, FALSE for a plot it lacks. [GetPlotFlag 0x0075EA60: 0x0075EAA8, 0x0075EB5A
+/// signed, 0x0075ED3D; LoadPlotResources 0x0075E005]
 #[test]
 fn a_stored_flag_reads_its_bit() {
     struct Case {
@@ -152,9 +152,9 @@ fn a_stored_read_runs_the_script_first_only_when_asked() {
 }
 
 /// When a defined flag (128 and up) is read, the plot manager shall immediately answer the integer its plot's script
-/// returns, not 0, TRUE when it returns none or leaves more than one cell, FALSE for a plot with no script. [GetPlotFlag
-/// 0x0075EA60 at 0x0075EBE2; RunPlotScript 0x0075BEA0, 0x0075BFD9; GetReturnInteger 0x00A2D1B0; RunScript 0x00A31E70:
-/// the return value is set only for exactly one int cell more than at entry]
+/// returns, not 0, TRUE when it returns none or leaves more than one cell, FALSE for a plot with no script.
+/// [GetPlotFlag 0x0075EA60 at 0x0075EBE2; RunPlotScript 0x0075BEA0, 0x0075BFD9; GetReturnInteger 0x00A2D1B0; RunScript
+/// 0x00A31E70: the return value is set only for exactly one int cell more than at entry]
 #[test]
 fn a_defined_flag_reads_the_integer_its_script_returns() {
     struct Case {

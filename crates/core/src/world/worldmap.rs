@@ -4,16 +4,16 @@
 //! The record is the engine's `WorldMap` (one on the module, `CCModule` +0x48C), its maps (`MapObject`, one a `.map`
 //! resource) and each map's pins (`MapLocation`). A map is an object of type 19 and a pin one of type 17, so a script
 //! finds them by tag and holds them by id. The record says which maps exist, which is shown (the primary) and which the
-//! movie can swap to (the secondary), each pin's status, which pin the party is at on each map, what the interface may do
-//! with the map (the GUI status), and where a journey stands. The movie (`worldmap.gfx`) draws the record, takes the
+//! movie can swap to (the secondary), each pin's status, which pin the party is at on each map, what the interface may
+//! do with the map (the GUI status), and where a journey stands. The movie (`worldmap.gfx`) draws the record, takes the
 //! click and times the route's animation; the module's script decides whether a journey meets a random encounter and
 //! where it arrives. Nothing here runs per frame.
 //!
 //! What happens, and which file holds it:
 //! 1. The maps come to exist with the module ([`maps`]): every `.map` resource is made a map, an add-in's map is merged
 //!    into the one it names as its parent, and each map and pin is made an object found by its tag.
-//! 2. Which map is shown and where the party is ([`shown`]): the scripts set the primary and secondary maps, each set and
-//!    every area load putting each shown map's player pin at the pin of the current area.
+//! 2. Which map is shown and where the party is ([`shown`]): the scripts set the primary and secondary maps, each set
+//!    and every area load putting each shown map's player pin at the pin of the current area.
 //! 3. A pin's status ([`pins`]): the scripts set it; the first activation flashes the pin, and the status before the
 //!    last change is kept for the Fade map's movie.
 //! 4. A journey ([`journey`], the one owner of its flow): the click raises BEGIN_TRAVEL to the module, whose script
@@ -50,8 +50,8 @@ use crate::world::worldmap::maps::{PinDef, TrailDef};
 /// A string id no entry has: a pin's name or tooltip its file does not give.
 pub const NO_STRING: u32 = u32::MAX;
 
-/// A pin's status, script.ldf's `WM_LOCATION_*`: 1 not active, 2 active, 3 greyed out, 4 unlockable, 5 completed,
-/// 6 destroyed. The engine tests only for active (`MapLocation::SetStatus` 0x0066DA00); the other values are the scripts'
+/// A pin's status, script.ldf's `WM_LOCATION_*`: 1 not active, 2 active, 3 greyed out, 4 unlockable, 5 completed, 6
+/// destroyed. The engine tests only for active (`MapLocation::SetStatus` 0x0066DA00); the other values are the scripts'
 /// and the movie's. A script may set any number, and a save keeps the status as a byte.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PinStatus(pub i32);
@@ -212,8 +212,8 @@ impl Pin {
     }
 }
 
-/// The module's world map (`WorldMap`, 0x104 bytes): its maps and pins by object id, which are shown, the GUI status and
-/// the journey.
+/// The module's world map (`WorldMap`, 0x104 bytes): its maps and pins by object id, which are shown, the GUI status
+/// and the journey.
 #[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
 pub struct WorldMap {
     /// Every map, in the order the resources were listed (`WorldMap` +0x58): an id is given in that order.
@@ -223,8 +223,8 @@ pub struct WorldMap {
     primary: Option<u32>,
     /// `SecondaryMap` (+0x78): the map the movie's toggle swaps to.
     secondary: Option<u32>,
-    /// `GUIStatus` (+0x98), `WM_GUI_STATUS_*`: 0 no use (the map does not open), 1 read only, 2 use. A script stores any
-    /// number; only 0 is tested by the engine (0x0060B260), the rest by the movie.
+    /// `GUIStatus` (+0x98), `WM_GUI_STATUS_*`: 0 no use (the map does not open), 1 read only, 2 use. A script stores
+    /// any number; only 0 is tested by the engine (0x0060B260), the rest by the movie.
     gui_status: i32,
     /// `LastClickedPinIndex` (+0xB8): the journey's destination, an index into the primary map's pins, which the movie
     /// writes at the click and a save keeps.
@@ -302,8 +302,8 @@ impl WorldMap {
         self.maps.iter().find(|(_, m)| m.tag == tag).map(|(id, _)| *id)
     }
 
-    /// The pin of a tag on a map (`MapObject::FindPinByTag` 0x007C6110): its walk does not stop at a match, so of two pins
-    /// with the tag it is the last.
+    /// The pin of a tag on a map (`MapObject::FindPinByTag` 0x007C6110): its walk does not stop at a match, so of two
+    /// pins with the tag it is the last.
     pub fn pin_tagged(&self, map: u32, tag: &str) -> Option<u32> {
         self.pins_of(map)
             .filter(|(_, p)| p.def.tag == tag)
@@ -311,15 +311,15 @@ impl WorldMap {
             .map(|(id, _)| id)
     }
 
-    /// A map's `PlayerLocation.AreaTag` as the movie reads it: the player pin's area, which is the area a pin last named,
-    /// not the area the party is in (an interior no pin names keeps the exterior's pin, whose area the click then sends
-    /// as the journey's start). Empty with no player pin.
+    /// A map's `PlayerLocation.AreaTag` as the movie reads it: the player pin's area, which is the area a pin last
+    /// named, not the area the party is in (an interior no pin names keeps the exterior's pin, whose area the click
+    /// then sends as the journey's start). Empty with no player pin.
     pub fn player_area(&self, map: &Map) -> &str {
         map.player.and_then(|p| self.pins.get(&p)).map_or("", |p| p.area())
     }
 
-    /// The first pin of a map whose area is `area`, compared exactly, case and all (`MapObject::SetPlayerLocationByArea`
-    /// 0x007C5D60 and `FindPinByString` 0x007C5E30, the wide-string `==`).
+    /// The first pin of a map whose area is `area`, compared exactly, case and all
+    /// (`MapObject::SetPlayerLocationByArea` 0x007C5D60 and `FindPinByString` 0x007C5E30, the wide-string `==`).
     fn first_pin_of_area(&self, map: u32, area: &str) -> Option<u32> {
         self.pins_of(map).find(|(_, p)| p.def.area == area).map(|(id, _)| id)
     }

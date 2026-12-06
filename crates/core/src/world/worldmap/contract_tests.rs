@@ -1,9 +1,11 @@
-//! The world map's contract (the area's page, part 5): what a script, the player or a save observes, each property asked
-//! at the world map's boundary (the script commands, the movie's messages, the area load, the save) and named for what
-//! it holds. Every property's results are exact: indexes, ids, statuses, events, and points read from the files' integers.
+//! The world map's contract (the area's page, part 5): what a script, the player or a save observes, each property
+//! asked at the world map's boundary (the script commands, the movie's messages, the area load, the save) and named for
+//! what it holds. Every property's results are exact: indexes, ids, statuses, events, and points read from the files'
+//! integers.
 //!
 //! Properties 9 to 11 are the explored map's, whose record is the app's map screen's today: the cell rules are core's
-//! (`gui::panels::fog::Grid`) and asked here; what needs the record on the area is marked ignored with what must change.
+//! (`gui::panels::fog::Grid`) and asked here; what needs the record on the area is marked ignored with what must
+//! change.
 
 use crate::gui::panels::fog::{Grid, SEEN};
 use crate::scripting::commands::names::{
@@ -251,9 +253,9 @@ fn the_click_runs_the_modules_begin_travel_before_it_returns() {
 }
 
 /// Property 4: BEGIN_TRAVEL's values: strings (the start pin's area, the destination's area, its waypoint), integers
-/// (the start's terrain, the destination's, the destination map's type), object 0 the start pin, the module its target and
-/// no creator; with no pin of the primary map of the area sent, the start's values are empty, 0 and the invalid object
-/// (0x00700CA0, 0x007006F0).
+/// (the start's terrain, the destination's, the destination map's type), object 0 the start pin, the module its target
+/// and no creator; with no pin of the primary map of the area sent, the start's values are empty, 0 and the invalid
+/// object (0x00700CA0, 0x007006F0).
 #[test]
 fn begin_travel_carries_the_start_and_the_destination() {
     for (from, start) in [("camp", true), ("den100ar_interior", false)] {
@@ -302,8 +304,8 @@ fn a_click_on_nothing_raises_nothing() {
 }
 
 /// Property 5: given `WorldMapStartTravelling(area, waypoint[, pin])`, the route runs from the given pin, or the player
-/// pin, to the primary map's pin at `LastClickedPinIndex` (0x007009DB); with both strings the state is ToEncounter and of
-/// the route's n points the first k = rand() % (n - 2(n/3)) + n/3 + 1 come before the encounter (0x007C7AE3); with
+/// pin, to the primary map's pin at `LastClickedPinIndex` (0x007009DB); with both strings the state is ToEncounter and
+/// of the route's n points the first k = rand() % (n - 2(n/3)) + n/3 + 1 come before the encounter (0x007C7AE3); with
 /// either string empty the state is ToDestination and every point comes after.
 #[test]
 fn starting_a_journey_routes_to_the_last_clicked_pin_and_cuts_it_at_the_encounter() {

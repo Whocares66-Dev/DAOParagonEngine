@@ -8,8 +8,8 @@
 //!    0x007C70B0), a trail's length its count of points; each trail is then walked from the end the route has reached,
 //!    its points appended to the list after the encounter.
 //! 4. With an encounter, the first k of the route's n points move to the list before it, k = rand() % (n - 2(n/3)) +
-//!    n/3 + 1, so the encounter is met past the route's first third; a journey with no route meets it halfway between the
-//!    player's pin and the destination.
+//!    n/3 + 1, so the encounter is met past the route's first third; a journey with no route meets it halfway between
+//!    the player's pin and the destination.
 
 use crate::world::World;
 use crate::world::worldmap::maps::TrailDef;
@@ -27,8 +27,8 @@ struct Connection {
 
 impl World {
     /// Builds the primary map's route to the pin at `destination` (an index into its pins) from `start`, else the map's
-    /// player pin, cut at a random encounter when `encounter` (`MapObject::BuildTravelPath` 0x007C7720). The encounter's
-    /// split takes one draw of the C runtime's `rand()` (0x007C7AE3).
+    /// player pin, cut at a random encounter when `encounter` (`MapObject::BuildTravelPath` 0x007C7720). The
+    /// encounter's split takes one draw of the C runtime's `rand()` (0x007C7AE3).
     pub(super) fn build_travel_path(&mut self, destination: u32, encounter: bool, start: Option<u32>) {
         let wm = self.world_map();
         let Some((primary, map)) = wm.primary() else { return };
@@ -64,11 +64,11 @@ fn halfway(map: &Map, pins: &BTreeMap<u32, Pin>, destination: usize) -> Option<(
 
 /// The route's points from `start` to the pin at index `destination`: the trails of [`least_cost_trails`], each walked
 /// forward when the tag the walk stands on is the trail's first tag, else backward, the walk then standing on the
-/// trail's other end (0x007C7899, the wide-string `==`; the second tag is never compared). The start is the first pin of
-/// its tag on the map (`FindPinIndexByTag` 0x007C5F40). None where the start's tag is not on the map or no trails join the
-/// two; empty where the start is the destination. A pin is found by its index (`MapObject::PinAt` 0x007C5EE0, none past
-/// the map's pins), so a destination past the map's pins has no route (the exe's search
-/// writes past its arrays there; no script or movie sends such an index).
+/// trail's other end (0x007C7899, the wide-string `==`; the second tag is never compared). The start is the first pin
+/// of its tag on the map (`FindPinIndexByTag` 0x007C5F40). None where the start's tag is not on the map or no trails
+/// join the two; empty where the start is the destination. A pin is found by its index (`MapObject::PinAt` 0x007C5EE0,
+/// none past the map's pins), so a destination past the map's pins has no route (the exe's search writes past its
+/// arrays there; no script or movie sends such an index).
 fn trail_points(map: &Map, pins: &BTreeMap<u32, Pin>, start: u32, destination: usize) -> Option<Vec<(f32, f32)>> {
     let tag = |id: &u32| pins.get(id).map(|p| p.def.tag.as_str());
     let mut standing = tag(&start)?.to_owned();
@@ -95,8 +95,9 @@ fn trail_points(map: &Map, pins: &BTreeMap<u32, Pin>, start: u32, destination: u
     Some(points)
 }
 
-/// Each pin's connections, in the trails' order (`MapObject::ResolveRouteConnections` 0x007C5FF0): a trail whose two tags
-/// are pins of the map (the first pin of each tag, compared exactly) links both ends, its cost its count of points.
+/// Each pin's connections, in the trails' order (`MapObject::ResolveRouteConnections` 0x007C5FF0): a trail whose two
+/// tags are pins of the map (the first pin of each tag, compared exactly) links both ends, its cost its count of
+/// points.
 fn connections(map: &Map, pins: &BTreeMap<u32, Pin>) -> Vec<Vec<Connection>> {
     let index_of = |tag: &str| {
         map.pins

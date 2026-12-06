@@ -1,9 +1,9 @@
 //! What the rules keep of a creature's movement, beside the creature: its movement controller's off byte
 //! ([`MovementOff`]), whether the controller is moving as its walker last answered ([`Moving`]) and its move direction
-//! ([`MoveDirection`]), its path's walk target ([`PathTarget`]) and its path blocker ([`PathBlocker`]); and a creature's
-//! command ends its walker has yet to be given ([`crate::game::end_shared::CommandEnds`]). Each is a component of the
-//! object's entity, found by the object's id through [`World`]'s accessors, and goes with the entity. What the rules tell
-//! the host of a creature's walker and of an object placed as a teleport ([`Placed`]) are messages.
+//! ([`MoveDirection`]), its path's walk target ([`PathTarget`]) and its path blocker ([`PathBlocker`]); and a
+//! creature's command ends its walker has yet to be given ([`crate::game::end_shared::CommandEnds`]). Each is a
+//! component of the object's entity, found by the object's id through [`World`]'s accessors, and goes with the entity.
+//! What the rules tell the host of a creature's walker and of an object placed as a teleport ([`Placed`]) are messages.
 //! The walker itself is a Bevy component of the host that the rules cannot reach; these are what the rules read of it
 //! (#532, plan-objects step B5). To go to `ai/movement/`.
 
@@ -52,20 +52,20 @@ pub struct PathBlocker(pub u32);
 
 /// An object a script placed or turned (SetPosition, SetLocation, SetFacing, SetOrientation, SetFacingPosition,
 /// SetFacingObject, a pooled creature taken by CreateObject, a move that ends where `CCObject::SetLocation` 0x00696F90
-/// would: `World::after_set_location`), told to the host ([`World::tell`]) as a teleport: what shows it is put at its new
-/// place with its effects' emitters' motion frames reset (`SetPlaceTeleport`, Object slot 6, 0x00547940), not drawn along
-/// a move, and a cut's actor is put there too. That a script's placing goes through `SetPlaceTeleport` and not through
-/// `SetPlace` is inferred (#169). The drawing follows the object's place whatever moves it; this tells only that the move
-/// was a teleport. Read through [`World::is_placed`].
+/// would: `World::after_set_location`), told to the host ([`World::tell`]) as a teleport: what shows it is put at its
+/// new place with its effects' emitters' motion frames reset (`SetPlaceTeleport`, Object slot 6, 0x00547940), not drawn
+/// along a move, and a cut's actor is put there too. That a script's placing goes through `SetPlaceTeleport` and not
+/// through `SetPlace` is inferred (#169). The drawing follows the object's place whatever moves it; this tells only
+/// that the move was a teleport. Read through [`World::is_placed`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct Placed {
     pub object: u32,
 }
 
-/// A creature's movement path cleared (`MovementPath::Clear` 0x00A62F30, which `CCCreature::RemoveFromArea` 0x006B6E60 runs on
-/// its `Movement` at 0x006B6E93, and `GameModeLoading::PlaceParty` 0x006C73C0 on each creature of the party pool at
-/// 0x006C74D7), told to the host ([`World::tell`]): it drops the walker's path and its search, as the exe's zeroed record is,
-/// the controller's state left to the path's end.
+/// A creature's movement path cleared (`MovementPath::Clear` 0x00A62F30, which `CCCreature::RemoveFromArea` 0x006B6E60
+/// runs on its `Movement` at 0x006B6E93, and `GameModeLoading::PlaceParty` 0x006C73C0 on each creature of the party
+/// pool at 0x006C74D7), told to the host ([`World::tell`]): it drops the walker's path and its search, as the exe's
+/// zeroed record is, the controller's state left to the path's end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct PathCleared {
     pub creature: u32,
@@ -79,11 +79,11 @@ pub struct HardStopped {
     pub creature: u32,
 }
 
-/// A creature's movement path set up (`CCCreature::SetupMovementPath` 0x006A2A40, which `CCCreature::SetLocation` 0x006B6BC0
-/// calls at 0x006B6D22), with the model level it read (the model holder's slot 0x64, 0x006A2AB5; none for the holder's -1),
-/// told to the host ([`World::tell`]): it gives the level to the creature's movement controller
-/// ([`crate::ai::movement::movement_controller::MovementController::model_lod`]), where it has one (`Movement` non-null,
-/// 0x006A2A4C).
+/// A creature's movement path set up (`CCCreature::SetupMovementPath` 0x006A2A40, which `CCCreature::SetLocation`
+/// 0x006B6BC0 calls at 0x006B6D22), with the model level it read (the model holder's slot 0x64, 0x006A2AB5; none for
+/// the holder's -1), told to the host ([`World::tell`]): it gives the level to the creature's movement controller
+/// ([`crate::ai::movement::movement_controller::MovementController::model_lod`]), where it has one (`Movement`
+/// non-null, 0x006A2A4C).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct MovementPathSetUp {
     pub creature: u32,
@@ -131,8 +131,8 @@ impl MovementParts {
 }
 
 impl World {
-    /// The creature's movement controller's byte +0x75 (`MovementController::IsMoving` 0x00A630E0 tests it first, 0x00A630E0):
-    /// set but between a bind and its release ([`MovementOff`]). Set for an id naming no object.
+    /// The creature's movement controller's byte +0x75 (`MovementController::IsMoving` 0x00A630E0 tests it first,
+    /// 0x00A630E0): set but between a bind and its release ([`MovementOff`]). Set for an id naming no object.
     pub fn movement_enabled(&self, id: u32) -> bool {
         self.part::<MovementOff>(id).is_none()
     }
@@ -228,8 +228,9 @@ impl World {
         }
     }
 
-    /// What was told of the object of id `id` placed ([`Placed`]) and not yet taken let go, the others told kept in their
-    /// order: a place filed for it that no longer stands (a transition's, [`crate::world::transition::put_hero`]).
+    /// What was told of the object of id `id` placed ([`Placed`]) and not yet taken let go, the others told kept in
+    /// their order: a place filed for it that no longer stands (a transition's,
+    /// [`crate::world::transition::put_hero`]).
     pub fn unmark_placed(&mut self, id: u32) {
         let kept: Vec<Placed> = self
             .take_told::<Placed>()

@@ -41,13 +41,14 @@ pub mod worldmap;
 /// script.ldf's `EVENT_TYPE_TRAINING_UNPAUSE` (0x42D), the event a training step waits for to let the player unpause.
 pub const TRAINING_UNPAUSE: i32 = 1069;
 
-/// The game's world as the rules see it: a view of the Bevy world that holds the game (#532, the objects' plan, step B2).
-/// It is the Bevy world itself, made transparent so that a host holding the Bevy world reaches the same rules by a cast
-/// ([`World::from_ecs_mut`]), never by a copy. Each object is an entity, found by its id through
-/// [`Objects`](crate::world::state::object_table::Objects) ([`World::get`]); what the world keeps besides its objects is
-/// one resource, [`WorldState`], which `World` dereferences to, so the rules read `world.areas` as before, and its clock
-/// another, [`WorldClock`] ([`World::clock`]); each concern that has left the state is a resource of its own, reached
-/// through its accessors (the interface, [`World::interface`]; the mode controller, [`World::game_mode_controller`]; ...).
+/// The game's world as the rules see it: a view of the Bevy world that holds the game (#532, the objects' plan, step
+/// B2). It is the Bevy world itself, made transparent so that a host holding the Bevy world reaches the same rules by a
+/// cast ([`World::from_ecs_mut`]), never by a copy. Each object is an entity, found by its id through
+/// [`Objects`](crate::world::state::object_table::Objects) ([`World::get`]); what the world keeps besides its objects
+/// is one resource, [`WorldState`], which `World` dereferences to, so the rules read `world.areas` as before, and its
+/// clock another, [`WorldClock`] ([`World::clock`]); each concern that has left the state is a resource of its own,
+/// reached through its accessors (the interface, [`World::interface`]; the mode controller,
+/// [`World::game_mode_controller`]; ...).
 #[repr(transparent)]
 pub struct World(bevy_ecs::world::World);
 
@@ -59,17 +60,18 @@ pub struct WorldState {
     /// What each area keeps of the objects in it, by the area's id (`CCArea`'s lists, teams and creature tree:
     /// [`crate::world::area_objects::Area`]).
     pub(crate) areas: std::collections::BTreeMap<u32, crate::world::area_objects::Area>,
-    /// The module's tag index (`CCModule` +0x198): every tagged object, kept sorted by tag ([`crate::world::module::TagIndex`]).
+    /// The module's tag index (`CCModule` +0x198): every tagged object, kept sorted by tag
+    /// ([`crate::world::module::TagIndex`]).
     pub(crate) tag_index: crate::world::module::TagIndex,
     /// Each area's creatures as the same rebuild found them (`SceneCreatures`): a walker's sweep meets its area's.
     pub(crate) scene_creatures: crate::world::area::creature_tree::SceneCreatures,
-    /// The events waiting: the order queued, the object each is delivered to, the event, and its caller (`CAIEvent` +0xC, the third argument of `AIMaster::AddEventDeltaTime` 0x0064ACE0:
-    /// the object that queued it, which is not always the event's creator, and which a save writes as field 0x40F9).
-    /// The last is set for an event whose due time the exe keeps with milliseconds outside a day (`WorldTimer::AddTime`
-    /// 0x00A35B90 for a delay that takes the time of day below 0; a save's record read so): the day of that pair, whose
-    /// milliseconds are then the event's count less that day's. `CompareTimes` (0x00A35BE0) answers -2 with such a time
-    /// on either side, so the queue's walks pass it by and the drain takes it as due (world/state/ai_master.rs,
-    /// `insert_later`).
+    /// The events waiting: the order queued, the object each is delivered to, the event, and its caller (`CAIEvent`
+    /// +0xC, the third argument of `AIMaster::AddEventDeltaTime` 0x0064ACE0: the object that queued it, which is not
+    /// always the event's creator, and which a save writes as field 0x40F9). The last is set for an event whose due
+    /// time the exe keeps with milliseconds outside a day (`WorldTimer::AddTime` 0x00A35B90 for a delay that takes the
+    /// time of day below 0; a save's record read so): the day of that pair, whose milliseconds are then the event's
+    /// count less that day's. `CompareTimes` (0x00A35BE0) answers -2 with such a time on either side, so the queue's
+    /// walks pass it by and the drain takes it as due (world/state/ai_master.rs, `insert_later`).
     queue: Vec<(u32, Queued, u32, Option<i32>)>,
     /// The next command sequence number to give (`CommandPool::New` 0x007468C0; the handler's word +0x48).
     next_command: u16,
@@ -80,7 +82,8 @@ pub struct WorldState {
     pub(crate) loading_mode: crate::game_modes::game_mode_loading::GameModeLoading,
     /// The hostiles dialogue mode deactivated (GameModeDialog +0x1B8), to be activated as it is left.
     dialog_deactivated: Vec<u32>,
-    /// `ClientAIMaster`'s id list (app+0xC4): the objects set visible and not yet faded out, in the order each was put on it.
+    /// `ClientAIMaster`'s id list (app+0xC4): the objects set visible and not yet faded out, in the order each was put
+    /// on it.
     visible_order: Vec<u32>,
     /// The clip events raised and not yet handed out (`Animation::AnimationManager`'s list; animation/clip_events.rs).
     pub clip_events: crate::animation::clip_events::ClipEvents,
@@ -105,8 +108,8 @@ pub struct WorldState {
     pub(crate) party_rows_loaded: bool,
     /// The party-wide properties (ids 2000 and up, `s_partyProperties`): one set for the whole game, by id less 2000.
     pub(crate) party_properties: Vec<Option<crate::world::properties::property::Property>>,
-    /// The walkers the last leave answered (the loop over +0x2F4 in `Leave` 0x006910D0): the host sets each one's wait to run out
-    /// ([`crate::ai::in_way::Blocked::release`], through [`World::take_released_walkers`]).
+    /// The walkers the last leave answered (the loop over +0x2F4 in `Leave` 0x006910D0): the host sets each one's wait
+    /// to run out ([`crate::ai::in_way::Blocked::release`], through [`World::take_released_walkers`]).
     pub(crate) released_walkers: Vec<u32>,
     /// The dialogue and GUI modes' own bytes their enter and leave read and the controller's take asks
     /// ([`crate::game_modes::enter_leave::ModeStates`]).
@@ -115,28 +118,30 @@ pub struct WorldState {
     /// ([`crate::animation::sync_align::SyncRequest`]).
     pub sync_requests: Vec<crate::animation::sync_align::SyncRequest>,
     /// What changes of combat state asked of creatures' bodies, in the order asked, as (creature, change): the overlays
-    /// and the trees `CCCreature::EnterCombat` (0x006ABA40) and `LeaveCombat` (0x006ABBF0) play and set inside the script's
-    /// call ([`crate::game::combat::combat_state`]), which the host does at each creature's next turn.
+    /// and the trees `CCCreature::EnterCombat` (0x006ABA40) and `LeaveCombat` (0x006ABBF0) play and set inside the
+    /// script's call ([`crate::game::combat::combat_state`]), which the host does at each creature's next turn.
     pub combat_body: Vec<(u32, crate::game::combat::combat_state::BodyChange)>,
-    /// The creatures' updates called out of the pass's order (`CCCreature::Update` 0x006BE4B0 through the creature's slot
-    /// 0x15C, as `Conversation::SendAmbientContinue` 0x007F26F0 calls it at 0x007F27B3), each with the time its `ObjectTimer`
-    /// read at the call: the world pass runs them whole before its levels' walk ([`crate::world_update::take_owed`](crate::frame::take_owed)).
+    /// The creatures' updates called out of the pass's order (`CCCreature::Update` 0x006BE4B0 through the creature's
+    /// slot 0x15C, as `Conversation::SendAmbientContinue` 0x007F26F0 calls it at 0x007F27B3), each with the time its
+    /// `ObjectTimer` read at the call: the world pass runs them whole before its levels' walk
+    /// ([`crate::world_update::take_owed`](crate::frame::take_owed)).
     pub(crate) owed_updates: Vec<crate::frame::Owed>,
-    /// The barks asked to end (`CAmbientDialogManager::Clear` 0x006FF8E0) by the world's side: `ClearAmbientDialogs`, an
-    /// object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant. The barks
-    /// are [`crate::conversation::ambient::AmbientDialogs`]'s, which ends each one a request takes, in order, and takes the list.
-    /// The exe ends them inside each call (`Clear` runs `EndEntry` 0x006FF020 for each bark it takes: the conversation
-    /// deleted, its end action run); here the manager is the app's (its `Barks` resource) and an end runs a conversation's
-    /// walk (a [`crate::conversation::walk::Talk`]: the install's scripts and conversation files), which the asking
-    /// callers, `World::destroy` first among them, do not hold, so the list is an order the barks carry out at their own
-    /// frame (`clear_asked`, before their update). The manager's rules are core's already; what a `Game` lacks to end the
-    /// barks inside the call is the manager itself and the conversation files ([`crate::conversation::Files`]): the list
-    /// goes when a `Game` holds both (#350 family 1).
+    /// The barks asked to end (`CAmbientDialogManager::Clear` 0x006FF8E0) by the world's side: `ClearAmbientDialogs`,
+    /// an object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant.
+    /// The barks are [`crate::conversation::ambient::AmbientDialogs`]'s, which ends each one a request takes, in order,
+    /// and takes the list. The exe ends them inside each call (`Clear` runs `EndEntry` 0x006FF020 for each bark it
+    /// takes: the conversation deleted, its end action run); here the manager is the app's (its `Barks` resource) and
+    /// an end runs a conversation's walk (a [`crate::conversation::walk::Talk`]: the install's scripts and conversation
+    /// files), which the asking callers, `World::destroy` first among them, do not hold, so the list is an order the
+    /// barks carry out at their own frame (`clear_asked`, before their update). The manager's rules are core's already;
+    /// what a `Game` lacks to end the barks inside the call is the manager itself and the conversation files
+    /// ([`crate::conversation::Files`]): the list goes when a `Game` holds both (#350 family 1).
     pub bark_clears: Vec<crate::conversation::ambient::BarkClear>,
 
     /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
     pools: Vec<pool::AreaPool>,
-    /// Whether an area's load has reached its step 5 (PRELOADEXIT delivered), where `CreatePoolCreatures` runs (0x006C9186).
+    /// Whether an area's load has reached its step 5 (PRELOADEXIT delivered), where `CreatePoolCreatures` runs
+    /// (0x006C9186).
     pub(crate) pools_due: bool,
     /// Each area's list by its resref and its tag, lowercase: the campaign's tree (the host's).
     area_lists: HashMap<String, String>,
@@ -180,7 +185,8 @@ impl WorldState {
 }
 
 impl Default for WorldState {
-    /// The state of a world before anything is made in it: no module, no hero, no party ([`World::install`] makes them).
+    /// The state of a world before anything is made in it: no module, no hero, no party ([`World::install`] makes
+    /// them).
     fn default() -> Self {
         Self {
             module: OBJECT_INVALID,
@@ -188,7 +194,8 @@ impl Default for WorldState {
             tag_index: Default::default(),
             scene_creatures: Default::default(),
             queue: Vec::new(),
-            // `CSCommandHandler::CSCommandHandler` (0x00746840) starts the word at 1 (0x0074689C), so the first command is 1.
+            // `CSCommandHandler::CSCommandHandler` (0x00746840) starts the word at 1 (0x0074689C), so the first command
+            // is 1.
             next_command: 1,
             hero: OBJECT_INVALID,
             party: OBJECT_INVALID,
@@ -228,8 +235,8 @@ impl Default for WorldState {
 }
 
 impl Default for World {
-    /// A world with its module and nothing else, in a Bevy world of its own (a test's, a tool's, a module made before it
-    /// stands in for the one played: [`World::unload_module`]).
+    /// A world with its module and nothing else, in a Bevy world of its own (a test's, a tool's, a module made before
+    /// it stands in for the one played: [`World::unload_module`]).
     fn default() -> Self {
         let mut ecs = bevy_ecs::world::World::new();
         Self::install(&mut ecs);
@@ -254,9 +261,9 @@ impl std::ops::DerefMut for World {
 impl std::fmt::Debug for World {
     /// The objects in id order with the effects each holds, its place, its activity, its orders, its script state, its
     /// model state, its holdings, its standing, its abilities, properties, sub-action progress and loaded shots, and
-    /// its kind part, its movement records, a walked trigger's outline, its animation and scene records and the variables
-    /// it was declared with; then the state, the plots, the party, the conversation's state, the deaths, the party's
-    /// tracking, the clock, and the concerns of the interface, the world map, the modes and the input.
+    /// its kind part, its movement records, a walked trigger's outline, its animation and scene records and the
+    /// variables it was declared with; then the state, the plots, the party, the conversation's state, the deaths, the
+    /// party's tracking, the clock, and the concerns of the interface, the world map, the modes and the input.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let effects: Vec<_> = self.ids().into_iter().map(|id| (id, self.effects(id))).collect();
         let places: Vec<_> = self.ids().into_iter().map(|id| (id, self.place(id))).collect();
@@ -352,8 +359,8 @@ impl std::fmt::Debug for World {
     }
 }
 
-/// What a concern that has left [`WorldState`] for a resource of its own does as a world is installed (`None`: its default
-/// put in) or moved into a Bevy world (`Some(made)`: the made world's taken, [`World::take_resource`]).
+/// What a concern that has left [`WorldState`] for a resource of its own does as a world is installed (`None`: its
+/// default put in) or moved into a Bevy world (`Some(made)`: the made world's taken, [`World::take_resource`]).
 type Concern = fn(&mut bevy_ecs::world::World, Option<&mut World>);
 
 fn concern<R>(ecs: &mut bevy_ecs::world::World, made: Option<&mut World>)
@@ -410,12 +417,13 @@ impl World {
             ecs.contains_resource::<WorldState>(),
             "a Bevy world the rules' world was installed in"
         );
-        // SAFETY: as in `from_ecs`: one layout, so the exclusive borrow of the Bevy world is the exclusive borrow of this.
+        // SAFETY: as in `from_ecs`: one layout, so the exclusive borrow of the Bevy world is the exclusive borrow of
+        // this.
         unsafe { &mut *std::ptr::from_mut(ecs).cast::<World>() }
     }
 
-    /// Makes the rules' world in `ecs`: its object table, state and clock, then its module, the party and the hero, as a new
-    /// world has them.
+    /// Makes the rules' world in `ecs`: its object table, state and clock, then its module, the party and the hero, as
+    /// a new world has them.
     pub fn install(ecs: &mut bevy_ecs::world::World) -> &mut World {
         ecs.insert_resource(crate::world::state::object_table::Objects::default());
         ecs.insert_resource(WorldState::default());
@@ -431,19 +439,18 @@ impl World {
         world.create_party();
         world.create_hero();
         // The hero's making ends in its `RestoreState` (0x006A8AC0), whose `SetFollowerState(hero, 1)` joins it to the
-        // empty party, which makes it the leader and the selection (`CCParty::Add` 0x006376A3). A save's load starts again
-        // from an empty party (`membership::empty_for_load`).
+        // empty party, which makes it the leader and the selection (`CCParty::Add` 0x006376A3). A save's load starts
+        // again from an empty party (`membership::empty_for_load`).
         let hero = world.hero;
         crate::game::party::membership::set_follower_state(world, hero, crate::game::party::membership::ACTIVE);
         world
     }
 
     /// This world made the rules' world of `ecs`, whole: its objects moved in under their ids (with its id pools), its
-    /// state and clock put in, randoms and all, and what it told the host and the host has not taken ([`told`]), in place
-    /// of the rules' world `ecs` held, whose objects are despawned with their entities; `ecs`'s own entities and resources
-    /// stay. A host's start takes the campaign's world it made beside so (the
-    /// exe's first module is made in place, no `UnloadModule`: [`World::unload_module`] is the change of module), and a
-    /// test the world it made.
+    /// state and clock put in, randoms and all, and what it told the host and the host has not taken ([`told`]), in
+    /// place of the rules' world `ecs` held, whose objects are despawned with their entities; `ecs`'s own entities and
+    /// resources stay. A host's start takes the campaign's world it made beside so (the exe's first module is made in
+    /// place, no `UnloadModule`: [`World::unload_module`] is the change of module), and a test the world it made.
     pub fn move_into(mut self, ecs: &mut bevy_ecs::world::World) -> &mut World {
         if !ecs.contains_resource::<crate::world::state::object_table::Objects>() {
             ecs.insert_resource(crate::world::state::object_table::Objects::default());
@@ -491,24 +498,24 @@ impl World {
         &mut self.0
     }
 
-    /// This world with its state changed by `set`: what a struct literal over a default world was when the state was the
-    /// world's own fields (`World { pools_due: true, ..World::default() }` is
-    /// `World::default().with(|s| s.pools_due = true)`).
+    /// This world with its state changed by `set`: what a struct literal over a default world was when the state was
+    /// the world's own fields (`World { pools_due: true, ..World::default() }` is `World::default().with(|s|
+    /// s.pools_due = true)`).
     pub fn with(mut self, set: impl FnOnce(&mut WorldState)) -> World {
         let state: &mut WorldState = &mut self;
         set(state);
         self
     }
 
-    /// This world with its clock changed by `set`, as [`World::with`] changes its state (`World::default().with_clock(|c|
-    /// c.now = 5.0)`).
+    /// This world with its clock changed by `set`, as [`World::with`] changes its state
+    /// (`World::default().with_clock(|c| c.now = 5.0)`).
     pub fn with_clock(mut self, set: impl FnOnce(&mut WorldClock)) -> World {
         set(self.clock_mut());
         self
     }
 
-    /// The world's clock ([`WorldClock`]): the world timer, the frame clock's total, the game's pause, a cut's hold and the
-    /// stop of the clocks, a resource of the Bevy world beside the state.
+    /// The world's clock ([`WorldClock`]): the world timer, the frame clock's total, the game's pause, a cut's hold and
+    /// the stop of the clocks, a resource of the Bevy world beside the state.
     pub fn clock(&self) -> &WorldClock {
         self.0.resource::<WorldClock>()
     }
@@ -545,13 +552,13 @@ impl World {
         self.0.resource_mut::<Randoms>().into_inner()
     }
 
-    /// `ScriptBackend::ForScript_LogStoryEvent` (0x00643BF0): an element appended to the save record's story-so-far list
-    /// (0x00643C2F) with the id, the play time's whole seconds (`ForScript_GetPlayTime` at 0x00643C92), the UTC time
-    /// (`_time64` at 0x00643C77) and the screenshot's string, as given; no dedup.
-    /// Not ported, as play cannot reach them: the exits for a save record with no story-so-far struct (`JZ` at 0x00643C02),
-    /// no list in it (0x00643C20) or no element after the append (0x00643C54), since the list here is a `Vec` that is
-    /// always there; and the play time left 0 with no client app or player (0x00643C86, 0x00643C90), which both callers
-    /// (`LOGSTORYEVENT` 0x00666DA0, the screenshot handler 0x00642050) run only in a loaded game.
+    /// `ScriptBackend::ForScript_LogStoryEvent` (0x00643BF0): an element appended to the save record's story-so-far
+    /// list (0x00643C2F) with the id, the play time's whole seconds (`ForScript_GetPlayTime` at 0x00643C92), the UTC
+    /// time (`_time64` at 0x00643C77) and the screenshot's string, as given; no dedup. Not ported, as play cannot reach
+    /// them: the exits for a save record with no story-so-far struct (`JZ` at 0x00643C02), no list in it (0x00643C20)
+    /// or no element after the append (0x00643C54), since the list here is a `Vec` that is always there; and the play
+    /// time left 0 with no client app or player (0x00643C86, 0x00643C90), which both callers (`LOGSTORYEVENT`
+    /// 0x00666DA0, the screenshot handler 0x00642050) run only in a loaded game.
     pub fn for_script_log_story_event(&mut self, id: i32, screenshot: &str) {
         let event = crate::save::story_so_far::StoryEvent {
             id: id as u32,
@@ -579,8 +586,8 @@ mod tests {
     struct Drawing;
 
     /// When a world made beside (the campaign's at a host's start, a test's) is moved into the host's Bevy world, the
-    /// rules' world there shall be the one made: its objects under their ids, its state and its random streams whole, and
-    /// none of the objects the host's world held; the host's own entities and resources stay.
+    /// rules' world there shall be the one made: its objects under their ids, its state and its random streams whole,
+    /// and none of the objects the host's world held; the host's own entities and resources stay.
     #[test]
     fn the_world_moved_into_the_app_is_the_one_made() {
         let mut made = World::default();
@@ -650,9 +657,9 @@ mod tests {
         assert_eq!(world.chanter_board().as_ref().map(|b| b.id), Some(MADE_BOARD));
     }
 
-    /// `ReturnToStartMenu` (0x005DD310): with bShowCredits and a module, the module's name is what its credits are looked
-    /// for under (`ForScript_GetName` at 0x005DD452); without credits (`JZ` at 0x005DD3FD) or without a module (`JZ` at
-    /// 0x005DD449) none.
+    /// `ReturnToStartMenu` (0x005DD310): with bShowCredits and a module, the module's name is what its credits are
+    /// looked for under (`ForScript_GetName` at 0x005DD452); without credits (`JZ` at 0x005DD3FD) or without a module
+    /// (`JZ` at 0x005DD449) none.
     #[test]
     fn return_to_start_menu_0x005dd310_keeps_the_modules_name_for_credits_alone() {
         let mut w = World::default();
@@ -699,7 +706,8 @@ mod tests {
         assert_eq!(times, [10, 42], "truncated, not rounded, and read at each log");
     }
 
-    /// The play time logged is the one GetPlayTime gives after a reset (`ResetPlayTime` 0x0069D2B0), not the world's clock.
+    /// The play time logged is the one GetPlayTime gives after a reset (`ResetPlayTime` 0x0069D2B0), not the world's
+    /// clock.
     #[test]
     fn for_script_log_story_event_0x00643bf0_play_time_counts_from_the_reset() {
         let mut w = World::default();
@@ -710,7 +718,8 @@ mod tests {
         assert_eq!(w.interface().story_so_far.events[0].play_time, 7);
     }
 
-    /// Field 0x424D is the UTC time of the log in seconds since 1970 (`_time64` at 0x00643C77, SetUInt64 at 0x00643CDC).
+    /// Field 0x424D is the UTC time of the log in seconds since 1970 (`_time64` at 0x00643C77, SetUInt64 at
+    /// 0x00643CDC).
     #[test]
     fn for_script_log_story_event_0x00643bf0_stamps_the_utc_time_of_the_log() {
         let mut w = World::default();
@@ -721,9 +730,10 @@ mod tests {
         assert!((before..=after).contains(&at), "{before} <= {at} <= {after}");
     }
 
-    /// `GameModeLoading::Enter` (0x006C5950) runs `GameMode::Enter` (0x00694AE0, the CALL at 0x006C595A): entering the loading
-    /// mode asks the band pass and is a switch to a mode the host seeds the mode's idle cursor on, and a forced re-entry
-    /// does both again and clears the interruptible byte (+0x148, 0x006C5966) and the LOD gate (+0x14B, 0x006C5953) again.
+    /// `GameModeLoading::Enter` (0x006C5950) runs `GameMode::Enter` (0x00694AE0, the CALL at 0x006C595A): entering the
+    /// loading mode asks the band pass and is a switch to a mode the host seeds the mode's idle cursor on, and a forced
+    /// re-entry does both again and clears the interruptible byte (+0x148, 0x006C5966) and the LOD gate (+0x14B,
+    /// 0x006C5953) again.
     #[test]
     fn game_mode_loading_enter_0x006c5950_runs_the_base_enter_each_time() {
         /// The switches into the loading mode since the last ask, as the module's event 60 tells them (0x00641F72).

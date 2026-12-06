@@ -1,19 +1,20 @@
 //! The areas' creature pools: creatures made once, kept out of the world, and lent out by `CreateObject` (#417).
 //!
 //! What the exe has (GOG, read 2026-11-05):
-//! - `CCArea::CreatePool` (0x00687410, over the script's `CreatePool` 0x006598D0): in the loading mode (9) only, for a size of 1 to
-//!   50 and a template that has no pool in the area yet, a vector of `size` slots, each -1, in the area's map at +0x1D0 by the
-//!   template's name (the resource's string, with its extension).
-//! - `CCArea::CreatePoolCreatures` (0x00687570), at the area load's step 5 (0x006C9186, `GameModeLoading::AreaLoadSteps`, for the
-//!   controlled creature's area, after the step's world update): for each pool, each slot still -1 gets a creature made from the
-//!   template at (65505, 65505, 0), its id put in the slot, its pool reference ensured (`CreaturePoolRef::Ensure` 0x0069FCC0: a
-//!   `CreaturePool`, 0x20 bytes, name and the available byte at +0x1C, true from its constructor 0x0069F870), tagged
-//!   `pool_<resref without extension><index>`, and `SetActive(false)` (slot 0x140), which makes it available
+//! - `CCArea::CreatePool` (0x00687410, over the script's `CreatePool` 0x006598D0): in the loading mode (9) only, for a
+//!   size of 1 to 50 and a template that has no pool in the area yet, a vector of `size` slots, each -1, in the area's
+//!   map at +0x1D0 by the template's name (the resource's string, with its extension).
+//! - `CCArea::CreatePoolCreatures` (0x00687570), at the area load's step 5 (0x006C9186,
+//!   `GameModeLoading::AreaLoadSteps`, for the controlled creature's area, after the step's world update): for each
+//!   pool, each slot still -1 gets a creature made from the template at (65505, 65505, 0), its id put in the slot, its
+//!   pool reference ensured (`CreaturePoolRef::Ensure` 0x0069FCC0: a `CreaturePool`, 0x20 bytes, name and the available
+//!   byte at +0x1C, true from its constructor 0x0069F870), tagged `pool_<resref without extension><index>`, and
+//!   `SetActive(false)` (slot 0x140), which makes it available
 //!   ([`set_active`](crate::world::objects::script_commands::set_active)).
-//! - `CCArea::AddPooledObject` (0x00687360, from `SetLocation` 0x006B6E0B): with a pool name, the id is appended to the pool's vector
-//!   unless it is in it (`FindOrAppend` 0x0076B540 = `VectorIndexOf`, else `push_back`), the vector made empty when the name has none.
-//!   It never fills a -1 slot: a save's pool members are appended in the order the area's creatures load, and a pool already open
-//!   makes `CreatePool` refuse.
+//! - `CCArea::AddPooledObject` (0x00687360, from `SetLocation` 0x006B6E0B): with a pool name, the id is appended to the
+//!   pool's vector unless it is in it (`FindOrAppend` 0x0076B540 = `VectorIndexOf`, else `push_back`), the vector made
+//!   empty when the name has none. It never fills a -1 slot: a save's pool members are appended in the order the area's
+//!   creatures load, and a pool already open makes `CreatePool` refuse.
 //!
 //! Slots are compared as the exe does: ids, -1 for none.
 
@@ -26,9 +27,9 @@ pub const EMPTY_SLOT: u32 = u32::MAX;
 /// Where `CCArea::CreatePoolCreatures` (0x00687570) makes its creatures (65505, 65505, 0): away from every area.
 pub const PARKING: Vec3 = Vec3::new(65505.0, 65505.0, 0.0);
 
-/// A creature's pool reference (`CCCreature` +0xB60, a `CreaturePool`): its pool's name, the pool's key as `CreatePool` made it
-/// ([`pool_key`], `arl101cr_undead.utc`; a save keeps it, 0x405E, and so does `GetResRef` of a pooled creature, whose +0x1CC is the resref
-/// `CreatePoolCreatures` made it from, 0x006A27B0), and whether it may be taken (+0x1C).
+/// A creature's pool reference (`CCCreature` +0xB60, a `CreaturePool`): its pool's name, the pool's key as `CreatePool`
+/// made it ([`pool_key`], `arl101cr_undead.utc`; a save keeps it, 0x405E, and so does `GetResRef` of a pooled creature,
+/// whose +0x1CC is the resref `CreatePoolCreatures` made it from, 0x006A27B0), and whether it may be taken (+0x1C).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PoolRef {
     pub name: String,
@@ -39,8 +40,8 @@ pub struct PoolRef {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AreaPool {
     area: u32,
-    /// The pool's key ([`pool_key`]): the map's text, which `CreatePoolCreatures` (0x00687570) makes its creatures from, names
-    /// their pool references with and cuts their tags from.
+    /// The pool's key ([`pool_key`]): the map's text, which `CreatePoolCreatures` (0x00687570) makes its creatures
+    /// from, names their pool references with and cuts their tags from.
     name: String,
     slots: Vec<u32>,
 }
@@ -48,15 +49,17 @@ pub(crate) struct AreaPool {
 /// The longest a resource name is kept (`CResRef::SetFromWString` 0x00A2A220 copies at most 0x20 characters).
 pub const RESREF_LEN: usize = 0x20;
 
-/// A template's name as the pools key it: the script's string made a `CResRef` (`CResRef::FromWString` 0x00A2A2B0, called by
-/// `CREATEPOOL` 0x006598D0 and the script's CreateObject) and turned back to text (`ResRef::ToString` 0x00A29EE0): lower case,
-/// at most [`RESREF_LEN`] characters, its extension kept. The pool map (+0x1D0) keys that exact text (`CCArea::CreatePool` 0x00687410
-/// at 0x0068749B, and `CreateObject`'s lookup), so `wolf` and `wolf.utc` are two pools.
+/// A template's name as the pools key it: the script's string made a `CResRef` (`CResRef::FromWString` 0x00A2A2B0,
+/// called by `CREATEPOOL` 0x006598D0 and the script's CreateObject) and turned back to text (`ResRef::ToString`
+/// 0x00A29EE0): lower case, at most [`RESREF_LEN`] characters, its extension kept. The pool map (+0x1D0) keys that
+/// exact text (`CCArea::CreatePool` 0x00687410 at 0x0068749B, and `CreateObject`'s lookup), so `wolf` and `wolf.utc`
+/// are two pools.
 pub fn pool_key(name: &str) -> String {
     name.chars().take(RESREF_LEN).map(|c| c.to_ascii_lowercase()).collect()
 }
 
-/// `Crc32Wide`'s start value and the reflected polynomial of its table (0x00AF07E0, whose entry 1 is 0x77073096): `OR EAX,-1` at 0x004CA9A4.
+/// `Crc32Wide`'s start value and the reflected polynomial of its table (0x00AF07E0, whose entry 1 is 0x77073096): `OR
+/// EAX,-1` at 0x004CA9A4.
 pub(crate) const CRC_START: u32 = u32::MAX;
 pub(crate) const CRC_POLYNOMIAL: u32 = -306_674_912_i32 as u32; // entry 0x80 of the table at 0x00AF09E0 (0x00AF07E0 + 0x80 * 4), 0xEDB88320
 /// An insert grows the map when `maxidx <= size / 4` (0x004C6A5B: `maxidx <= (size) >> 2`).
@@ -64,8 +67,8 @@ const MAP_LOAD_SHIFT: u32 = 2; // 0x004C6A50
 /// The mask doubles as `2 mask + 1` (0x004C6A8F).
 const MASK_GROWTH_FACTOR: u32 = 2; // 0x004C6A8F
 
-/// `Crc32Wide` (0x004CA9A0): the standard CRC-32 (the table at 0x00AF07E0 starts 0, 0x77073096) over the characters' two bytes each,
-/// low byte first, which `StringMap` hashes its keys with.
+/// `Crc32Wide` (0x004CA9A0): the standard CRC-32 (the table at 0x00AF07E0 starts 0, 0x77073096) over the characters'
+/// two bytes each, low byte first, which `StringMap` hashes its keys with.
 pub(crate) fn crc_32_wide(key: &[u16]) -> u32 {
     let mut crc = CRC_START;
     for byte in key.iter().flat_map(|c| c.to_le_bytes()) {
@@ -81,14 +84,15 @@ pub(crate) fn crc_32_wide(key: &[u16]) -> u32 {
     !crc
 }
 
-/// The order a `StringMap` (`stdext::hash_map<wstring, void*>`, `CCArea` +0x1D0) lists its keys in, which `CreatePoolCreatures`
-/// (0x00687570) walks: the keys given in the order they were inserted (`CCArea::CreatePool`). The map is MSVC 8's: one list, the nodes
-/// grouped by bucket, a bucket's in the order of the key's characters (the loop at 0x004C6E40), the bucket the key's CRC masked
-/// (`& mask`, +0x20; an index from `maxidx`, +0x24, up folded by `- 1 - (mask >> 1)`). The constructor (0x00849EA0) starts both at 1.
-/// An insert (`FUN_004C6A50`) first grows the table when `maxidx <= size / 4` (0x004C6A5B): the mask doubles (`2 mask + 1`) when
-/// below `maxidx`, the bucket `maxidx - 1 - (mask >> 1)` has the nodes whose masked CRC is no longer its own moved to the list's end,
-/// in order, and `maxidx` rises by one. Returns the indices of `keys`. (The table's vector, 9 entries at the start, is not grown
-/// past `maxidx` 7, 28 keys; a map of more is ordered as if it could be.)
+/// The order a `StringMap` (`stdext::hash_map<wstring, void*>`, `CCArea` +0x1D0) lists its keys in, which
+/// `CreatePoolCreatures` (0x00687570) walks: the keys given in the order they were inserted (`CCArea::CreatePool`). The
+/// map is MSVC 8's: one list, the nodes grouped by bucket, a bucket's in the order of the key's characters (the loop at
+/// 0x004C6E40), the bucket the key's CRC masked (`& mask`, +0x20; an index from `maxidx`, +0x24, up folded by `- 1 -
+/// (mask >> 1)`). The constructor (0x00849EA0) starts both at 1. An insert (`FUN_004C6A50`) first grows the table when
+/// `maxidx <= size / 4` (0x004C6A5B): the mask doubles (`2 mask + 1`) when below `maxidx`, the bucket `maxidx - 1 -
+/// (mask >> 1)` has the nodes whose masked CRC is no longer its own moved to the list's end, in order, and `maxidx`
+/// rises by one. Returns the indices of `keys`. (The table's vector, 9 entries at the start, is not grown past `maxidx`
+/// 7, 28 keys; a map of more is ordered as if it could be.)
 pub fn string_map_order(keys: &[String]) -> Vec<usize> {
     let units: Vec<Vec<u16>> = keys.iter().map(|k| k.encode_utf16().collect()).collect();
     let crcs: Vec<u32> = units.iter().map(|k| crc_32_wide(k)).collect();
@@ -125,8 +129,8 @@ pub fn string_map_order(keys: &[String]) -> Vec<usize> {
 }
 
 impl World {
-    /// `CCArea::CreatePool` (0x00687410): the pool of the template in the area, `size` slots empty. Refused (false) outside the
-    /// loading mode, for a size outside 1 to 50 and for a template that already has a pool there.
+    /// `CCArea::CreatePool` (0x00687410): the pool of the template in the area, `size` slots empty. Refused (false)
+    /// outside the loading mode, for a size outside 1 to 50 and for a template that already has a pool there.
     pub fn create_pool(&mut self, area: u32, name: &str, size: i32) -> bool {
         let key = pool_key(name);
         if self.game_mode_controller().mode() != crate::gui::GameMode::Loading
@@ -143,7 +147,8 @@ impl World {
         true
     }
 
-    /// The area's pool of a template: its slots in order (empty ones are [`EMPTY_SLOT`]), none when the area has no pool of it.
+    /// The area's pool of a template: its slots in order (empty ones are [`EMPTY_SLOT`]), none when the area has no
+    /// pool of it.
     pub fn pool(&self, area: u32, name: &str) -> Option<&[u32]> {
         let key = pool_key(name);
         self.pools
@@ -171,15 +176,17 @@ impl World {
         }
     }
 
-    /// Part of `CreaturePoolRef::GetAvailable`: `CreaturePoolRef::GetAvailable` (0x0069E310): false for a creature without one.
+    /// Part of `CreaturePoolRef::GetAvailable`: `CreaturePoolRef::GetAvailable` (0x0069E310): false for a creature
+    /// without one.
     pub fn get_pool_available(&self, id: u32) -> bool {
         self.creature(id)
             .and_then(|c| c.pool.as_ref())
             .is_some_and(|p| p.available)
     }
 
-    /// `CCArea::AddPooledObject` (0x00687360): the creature, through its pool reference's name, joins the area's pool of it (made
-    /// empty where the area has none), appended unless already in it. Nothing for a creature with no pool or a nameless one.
+    /// `CCArea::AddPooledObject` (0x00687360): the creature, through its pool reference's name, joins the area's pool
+    /// of it (made empty where the area has none), appended unless already in it. Nothing for a creature with no pool
+    /// or a nameless one.
     pub fn add_pooled_object(&mut self, area: u32, id: u32) {
         let Some(name) = self
             .creature(id)
@@ -207,8 +214,8 @@ impl World {
         }
     }
 
-    /// The first creature of the area's pool of the template that exists and is available (`CCArea::CreateObject` 0x00687830's
-    /// loop over the slots, `GetCreatureById` non-null and `GetAvailable`).
+    /// The first creature of the area's pool of the template that exists and is available (`CCArea::CreateObject`
+    /// 0x00687830's loop over the slots, `GetCreatureById` non-null and `GetAvailable`).
     pub fn first_available_pooled(&self, area: u32, name: &str) -> Option<u32> {
         self.pool(area, name)?.iter().copied().find(|&id| {
             self.creature(id)
@@ -217,9 +224,9 @@ impl World {
         })
     }
 
-    /// The slots `CreatePoolCreatures` fills for an area, in the order it walks them: each pool of the area, in the order
-    /// the area's `StringMap` lists them ([`string_map_order`]), by its key (the node's string at +0x8, copied at 0x0068762A),
-    /// with its empty slots' indices.
+    /// The slots `CreatePoolCreatures` fills for an area, in the order it walks them: each pool of the area, in the
+    /// order the area's `StringMap` lists them ([`string_map_order`]), by its key (the node's string at +0x8, copied at
+    /// 0x0068762A), with its empty slots' indices.
     pub(crate) fn empty_pool_slots(&self, area: u32) -> Vec<(String, Vec<usize>)> {
         let pools: Vec<&AreaPool> = self.pools.iter().filter(|p| p.area == area).collect();
         let keys: Vec<String> = pools.iter().map(|p| p.name.clone()).collect();
@@ -275,8 +282,8 @@ mod tests {
             ("lowered", "Arl101Cr_Undead", "arl101cr_undead".to_owned()),
             ("lowered, all capitals", "WOLF", "wolf".to_owned()),
             ("lowered, other characters kept", "a_B-9", "a_b-9".to_owned()),
-            // It copies at most 0x20 characters (the loop's bound at 0x00A2A250..0x00A2A25E): a longer name is cut to its
-            // first [`RESREF_LEN`], and one of exactly that length is kept whole.
+            // It copies at most 0x20 characters (the loop's bound at 0x00A2A250..0x00A2A25E): a longer name is cut to
+            // its first [`RESREF_LEN`], and one of exactly that length is kept whole.
             ("cut to RESREF_LEN", long.as_str(), "b".repeat(RESREF_LEN)),
             ("RESREF_LEN kept whole", exact.as_str(), exact.clone()),
             ("one short kept whole", one_short.as_str(), one_short.clone()),
@@ -294,8 +301,8 @@ mod tests {
 
     /// `Crc32Wide` (0x004CA9A0) is the standard CRC-32 (table 0x00AF07E0) over two bytes per character: a length of 0
     /// reads no byte (JZ 0x004CA9F9), so the start value 0xFFFFFFFF is inverted to 0; one U+0000 is the CRC-32 of two
-    /// zero bytes, 0x41D912FF; the lowered `Spider` is the literal 0x9378FA6A compared at 0x006B6445, which only the low
-    /// byte first (0x004CA9C0, then 0x004CA9CE) gives, and no case is folded: `Spider` is not it.
+    /// zero bytes, 0x41D912FF; the lowered `Spider` is the literal 0x9378FA6A compared at 0x006B6445, which only the
+    /// low byte first (0x004CA9C0, then 0x004CA9CE) gives, and no case is folded: `Spider` is not it.
     #[test]
     fn crc_32_wide_is_the_crc_32_of_each_characters_two_bytes_low_first() {
         assert_eq!(crc_32_wide(&[]), 0);
@@ -307,8 +314,8 @@ mod tests {
         assert_ne!(crc_32_wide(&wide("Spider")), crc_32_wide(&wide("spider")));
     }
 
-    /// `Crc32Wide` (0x004CA9A0): the high byte of each character is hashed (0x004CA9CE), so U+0041 and U+0141 differ; it
-    /// counts characters, not stopping at a NUL (0x004CA9C0..0x004CA9F5): an embedded or trailing U+0000 changes the
+    /// `Crc32Wide` (0x004CA9A0): the high byte of each character is hashed (0x004CA9CE), so U+0041 and U+0141 differ;
+    /// it counts characters, not stopping at a NUL (0x004CA9C0..0x004CA9F5): an embedded or trailing U+0000 changes the
     /// hash.
     #[test]
     fn crc_32_wide_hashes_every_byte_of_every_character_nuls_too() {

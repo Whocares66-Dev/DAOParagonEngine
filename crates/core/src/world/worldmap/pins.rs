@@ -1,10 +1,10 @@
 //! A pin's status and name, as the scripts and the Fade map's movie change them.
 //!
-//! A script sets a pin's status (`SetWorldMapLocationStatus`). The first time a pin becomes active it is marked as having
-//! been active and, unless the script suppresses it, flashes (the movie's `RecentlyActivated`); no later activation
-//! flashes. A status that differs from the pin's moves the old one into `LastState`, which the Fade map's movie reads to
-//! animate what changed since its last opening, and writes back with the status it showed. A script can also give the
-//! pin a name of its own (`SetWorldMapLocationLocName`).
+//! A script sets a pin's status (`SetWorldMapLocationStatus`). The first time a pin becomes active it is marked as
+//! having been active and, unless the script suppresses it, flashes (the movie's `RecentlyActivated`); no later
+//! activation flashes. A status that differs from the pin's moves the old one into `LastState`, which the Fade map's
+//! movie reads to animate what changed since its last opening, and writes back with the status it showed. A script can
+//! also give the pin a name of its own (`SetWorldMapLocationLocName`).
 
 use crate::world::worldmap::{PinStatus, WorldMap};
 

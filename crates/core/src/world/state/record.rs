@@ -1,31 +1,33 @@
 //! A record's declaration: the fields of one exe class that change and are read together, named once beside their
 //! struct, so that what reads or writes a record by name walks the declaration and names no field itself.
 //!
-//! A record is a struct of typed fields with the class constructor's values as its `Default` (each field's doc gives its
-//! offset and that value). Beside it, one [`record!`](crate::record) block lists its fields, a line a field: its name, its
-//! kind, and where the exe's readers and writers find it: its template label and width (`template "PickLock" I32`, as the
-//! class's `ReadFields` reads the GFF3 template by name), its save label and width (`save OBJECT_PICK_LOCK I32`, a
-//! constant of [`crate::save::labels`], as the class's `SaveToStruct` and `LoadFromStruct` write and read the GFF4 struct),
-//! and `setter HANDLE` where the class's load hands the field to a setter that does more than store it. The block makes the
-//! record's [`Record::FIELDS`] and, for each setter's field, its [`Handle`] (`Durability::HEALTH`), with which the class's
-//! own code reads that field alone. The walkers read the declaration and nothing else names a field:
-//! - [`view`]: every field's value by its name, a held record's as a nested list, as the remote control prints an object;
+//! A record is a struct of typed fields with the class constructor's values as its `Default` (each field's doc gives
+//! its offset and that value). Beside it, one [`record!`](crate::record) block lists its fields, a line a field: its
+//! name, its kind, and where the exe's readers and writers find it: its template label and width (`template "PickLock"
+//! I32`, as the class's `ReadFields` reads the GFF3 template by name), its save label and width (`save OBJECT_PICK_LOCK
+//! I32`, a constant of [`crate::save::labels`], as the class's `SaveToStruct` and `LoadFromStruct` write and read the
+//! GFF4 struct), and `setter HANDLE` where the class's load hands the field to a setter that does more than store it.
+//! The block makes the record's [`Record::FIELDS`] and, for each setter's field, its [`Handle`] (`Durability::HEALTH`),
+//! with which the class's own code reads that field alone. The walkers read the declaration and nothing else names a
+//! field:
+//! - [`view`]: every field's value by its name, a held record's as a nested list, as the remote control prints an
+//!   object;
 //! - [`set`]: one field stored by its dotted path (`"key.name"`), as the remote control's setter stores one;
 //! - [`read_template`] and [`read_save`]: each field with a label of that side asked of a [`Source`] at its width and
 //!   stored where the source has it, left as it stands where it has none (the exe's `ReadField*` and `Get*` with the
 //!   current value as the default, and its `HasField` guards); a setter's field is left to the class's code;
 //! - [`write_save`]: each field with a save label set into a [`Sink`] at its width, a setter's field too, wherever the
-//!   struct's template has the label (the exe's `HasField` guard; the template places the fields, so the order is not the
-//!   walker's).
+//!   struct's template has the label (the exe's `HasField` guard; the template places the fields, so the order is not
+//!   the walker's).
 //!
-//! A store through [`set`] or a read walker is a plain store. Where the exe writes a field through a setter that does more
-//! (`SetImmortal`, `SetCurrentHealth`), that setter is the rule's, and a caller that wants it runs it.
+//! A store through [`set`] or a read walker is a plain store. Where the exe writes a field through a setter that does
+//! more (`SetImmortal`, `SetCurrentHealth`), that setter is the rule's, and a caller that wants it runs it.
 //!
 //! The kinds are the fields' Rust types as the exe types them: [`Value::Flag`] a byte flag (`bool`), [`Value::Int`] an
-//! int (`i32`), [`Value::Float`] a float (`f32`), [`Value::Object`] an object reference (`Option<u32>`, none for OBJECT_INVALID), [`Value::MaybeInt`] an int
-//! with the flag that says it is set (`Option<i32>`), [`Value::MaybeFlag`] a flag that may be unset (`Option<bool>`),
-//! [`Value::Text`] a text (`String`), [`Value::Tlk`] a talk-table string (the exe's `LocString`),
-//! [`Value::Record`] a record held inside this one.
+//! int (`i32`), [`Value::Float`] a float (`f32`), [`Value::Object`] an object reference (`Option<u32>`, none for
+//! OBJECT_INVALID), [`Value::MaybeInt`] an int with the flag that says it is set (`Option<i32>`), [`Value::MaybeFlag`]
+//! a flag that may be unset (`Option<bool>`), [`Value::Text`] a text (`String`), [`Value::Tlk`] a talk-table string
+//! (the exe's `LocString`), [`Value::Record`] a record held inside this one.
 
 use crate::scripting::value::object_from_script;
 
@@ -415,9 +417,9 @@ enum Side {
     Save,
 }
 
-/// `r`'s fields read from a template: each with a template label asked of `s` at its width and stored where the template
-/// has it; one it lacks is left as it stands, as the class's `ReadField*` with the current value as its default leaves
-/// it. A setter's field is left to the class's code; a held record is read through its own declaration.
+/// `r`'s fields read from a template: each with a template label asked of `s` at its width and stored where the
+/// template has it; one it lacks is left as it stands, as the class's `ReadField*` with the current value as its
+/// default leaves it. A setter's field is left to the class's code; a held record is read through its own declaration.
 pub fn read_template<R: Record>(r: &mut R, s: &dyn Source) {
     read(r, s, Side::Template);
 }
@@ -467,9 +469,9 @@ pub fn write_save<R: Record>(r: &R, s: &mut dyn Sink) {
 }
 
 /// The field of `r` at `path` (a name, or names joined by `.` through held records) stored with `value`. A value of the
-/// field's own kind is stored as it is; an [`Value::Int`] is taken as the word a list by name holds (see [`Value::word`]):
-/// a flag where it is not 0, an object by its script id, an int set to it. False, with nothing stored, for a path that
-/// names no field or a value that does not fit it.
+/// field's own kind is stored as it is; an [`Value::Int`] is taken as the word a list by name holds (see
+/// [`Value::word`]): a flag where it is not 0, an object by its script id, an int set to it. False, with nothing
+/// stored, for a path that names no field or a value that does not fit it.
 pub fn set<R: Record>(r: &mut R, path: &str, value: Value) -> bool {
     let (name, rest) = split_path(path);
     let Some(f) = R::FIELDS.iter().find(|f| f.name == name) else {
@@ -506,12 +508,12 @@ fn get_in(fields: &[(&'static str, Value)], path: &str) -> Option<Value> {
     }
 }
 
-/// A record's declaration: `record! { Name { field: Kind, template "Label" Width, save LABEL Width, setter HANDLE; ... } }`,
-/// a line a field, each part after the kind left out where the field has none. The kind is one of `Flag`, `Int`,
-/// `Float`, `Object`, `MaybeInt`, `MaybeFlag`, `Text`, `Tlk` (a talk-table string) or `Record` (a held record that has its own
-/// block); a `save` label is a constant of [`crate::save::labels`] by its name; a width is a [`Width`](crate::world::state::record::Width).
-/// It makes the record's [`Record::FIELDS`] and a [`Handle`](crate::world::state::record::Handle) constant for each
-/// `setter`.
+/// A record's declaration: `record! { Name { field: Kind, template "Label" Width, save LABEL Width, setter HANDLE; ...
+/// } }`, a line a field, each part after the kind left out where the field has none. The kind is one of `Flag`, `Int`,
+/// `Float`, `Object`, `MaybeInt`, `MaybeFlag`, `Text`, `Tlk` (a talk-table string) or `Record` (a held record that has
+/// its own block); a `save` label is a constant of [`crate::save::labels`] by its name; a width is a
+/// [`Width`](crate::world::state::record::Width). It makes the record's [`Record::FIELDS`] and a
+/// [`Handle`](crate::world::state::record::Handle) constant for each `setter`.
 #[macro_export]
 macro_rules! record {
     ($name:ident { $(
@@ -652,8 +654,8 @@ mod tests {
         );
     }
 
-    /// When a field is set by its path, the walker shall store a value of its kind as it is and an int word as a list by
-    /// name holds it, and shall store nothing for a path that names no field or a value that does not fit it.
+    /// When a field is set by its path, the walker shall store a value of its kind as it is and an int word as a list
+    /// by name holds it, and shall store nothing for a path that names no field or a value that does not fit it.
     #[test]
     fn a_set_by_path_stores_a_value_or_a_word() {
         struct Case {
@@ -774,8 +776,8 @@ mod tests {
         assert_eq!(get(&r, "int.x"), None);
     }
 
-    /// When a talk-table string's strref is set by its path, the walker shall store it as the string's strref, leaving its
-    /// text, and answer it by the same path; its text has no word a list holds.
+    /// When a talk-table string's strref is set by its path, the walker shall store it as the string's strref, leaving
+    /// its text, and answer it by the same path; its text has no word a list holds.
     #[test]
     fn a_talk_table_strings_strref_is_set_and_got_by_its_part() {
         let mut r = Outer::default();
@@ -901,8 +903,8 @@ mod tests {
         );
     }
 
-    /// When a record is written into a save's struct, the walker shall set every field with a save label at its width, a
-    /// setter's and a held record's too, wherever the struct's template has the label, and nothing else.
+    /// When a record is written into a save's struct, the walker shall set every field with a save label at its width,
+    /// a setter's and a held record's too, wherever the struct's template has the label, and nothing else.
     /// [CCPlaceable::SaveToStruct 0x0074D600: HasField 0x004D9F90 before each guarded Set*]
     #[test]
     fn a_save_write_sets_every_saved_field_the_template_has() {

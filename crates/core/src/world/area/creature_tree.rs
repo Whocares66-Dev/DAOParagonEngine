@@ -12,15 +12,15 @@
 //!    the tree it was last built with.
 //! 2. A creature that leaves its area is taken out of its leaf, the leaf found by descending on where it stands then
 //!    ([`World::remove_from_creature_tree`]).
-//! 3. A query walks the tree from the asker's side of each split ([`creatures_near`]); a leaf answers its creature where
-//!    it stands now, if it was alive and active at the build and is within the radius.
+//! 3. A query walks the tree from the asker's side of each split ([`creatures_near`]); a leaf answers its creature
+//!    where it stands now, if it was alive and active at the build and is within the radius.
 //!
 //! So a creature made or brought in since the build is not met until the next one, and one that left is not met at all.
 //!
-//! In the exe: `CCArea::RebuildCreatureTree` 0x00686C10, `BuildCreatureTreeNode` 0x00685D20, `KDCreatureList::PartitionAt`
-//! 0x0067B580, `KDCreatureBranch::Set` 0x0067F960, `GetNodeMasks` 0x0067E420, `SpatialQuerySphere` 0x00686F70,
-//! `SpatialQueryNode` 0x00685B50, `KDCreatureTree::RemoveCreature` 0x0067B4F0; DAOLib dev/script_commands/effect_access.md,
-//! "The area's creature tree".
+//! In the exe: `CCArea::RebuildCreatureTree` 0x00686C10, `BuildCreatureTreeNode` 0x00685D20,
+//! `KDCreatureList::PartitionAt` 0x0067B580, `KDCreatureBranch::Set` 0x0067F960, `GetNodeMasks` 0x0067E420,
+//! `SpatialQuerySphere` 0x00686F70, `SpatialQueryNode` 0x00685B50, `KDCreatureTree::RemoveCreature` 0x0067B4F0; DAOLib
+//! dev/script_commands/effect_access.md, "The area's creature tree".
 
 use crate::math::Vec3;
 use crate::world::World;
@@ -35,35 +35,36 @@ const X: usize = 0;
 const Y: usize = 1;
 
 /// An area's creature tree (`KDCreatureBranch` / `KDCreatureNode`), walked in its own order, not by distance nor by id:
-/// whoever the walk meets first is announced first, and a creature's first combat round is run on its first hostile APPEAR
-/// (#304: vanilla's hurlocks go for Shale, met first, though the hero is nearer and more hated). The exe's nodes are linked
-/// lists in the two sort orders (`KDCreatureNode::LinkSorted` 0x0067A270); the sorted vectors of [`CreatureTree::build`] hold
-/// the same orders.
+/// whoever the walk meets first is announced first, and a creature's first combat round is run on its first hostile
+/// APPEAR (#304: vanilla's hurlocks go for Shale, met first, though the hero is nearer and more hated). The exe's nodes
+/// are linked lists in the two sort orders (`KDCreatureNode::LinkSorted` 0x0067A270); the sorted vectors of
+/// [`CreatureTree::build`] hold the same orders.
 #[derive(Clone, Debug)]
 pub enum CreatureTree {
-    /// A creature, none once it left the area (`RemoveCreature` 0x0067B4F0 clears the entry), and whether the walk may take
-    /// it: the flags of the build (dead, bit 0, and active, bit 2; taken with bit 0 clear and bit 2 set, 0x00685B50).
+    /// A creature, none once it left the area (`RemoveCreature` 0x0067B4F0 clears the entry), and whether the walk may
+    /// take it: the flags of the build (dead, bit 0, and active, bit 2; taken with bit 0 clear and bit 2 set,
+    /// 0x00685B50).
     Leaf { creature: Option<u32>, live: bool },
     Branch {
         axis: usize,
         split: f32,
-        /// The rooms either child's mask holds as of the build (`KDCreatureBranch::Set` 0x0067F960 fills the second half of
-        /// +0x18 alone, the rooms each room sees).
+        /// The rooms either child's mask holds as of the build (`KDCreatureBranch::Set` 0x0067F960 fills the second
+        /// half of +0x18 alone, the rooms each room sees).
         rooms: RoomMask,
         left: Box<CreatureTree>,
         right: Box<CreatureTree>,
     },
 }
 
-/// What the host answers for a creature's room, for the creature trees: the rooms that room sees, the second half of its
-/// mask (room +0x288: the room's own bit and those of its visibility list, `IRoomLayout::BuildVisibilityMasks`
+/// What the host answers for a creature's room, for the creature trees: the rooms that room sees, the second half of
+/// its mask (room +0x288: the room's own bit and those of its visibility list, `IRoomLayout::BuildVisibilityMasks`
 /// 0x00A28FC0; every bit for a terrain chunk, 0x00A29097), as the creature stands now. No bit for a creature in no room
 /// (+0x41C null). [`RoomMask::ALL`] where the host has no rooms.
 pub type RoomsSeen<'a> = &'a dyn Fn(&World, u32) -> RoomMask;
 
-/// `KDCreatureList::PartitionAt` 0x0067B580: a list split at `split` on `axis`, walked in its own order while fewer than
-/// `limit` have gone left: a member above the split goes right, any other left; what is left unwalked goes right as it
-/// stands.
+/// `KDCreatureList::PartitionAt` 0x0067B580: a list split at `split` on `axis`, walked in its own order while fewer
+/// than `limit` have gone left: a member above the split goes right, any other left; what is left unwalked goes right
+/// as it stands.
 fn partition_at(list: &[Member], axis: usize, split: f32, limit: usize) -> (Vec<Member>, Vec<Member>) {
     let (mut left, mut right) = (Vec::new(), Vec::new());
     let mut at = 0;
@@ -81,12 +82,12 @@ fn partition_at(list: &[Member], axis: usize, split: f32, limit: usize) -> (Vec<
 }
 
 impl CreatureTree {
-    /// The build (`CCArea::RebuildCreatureTree` 0x00686C10): the members sorted on y and on x, each from the area's member
-    /// order, then split from the root on x. The sorts (0x00680C00, 0x00680CF0) are MSVC 8's `std::sort` with a strict `<` on
-    /// the coordinate alone ([`crate::msvc_sort::sort`]): up to 32 members an insertion sort, so ties keep the order the
-    /// creatures joined the area in; over 32 the introsort's own order of ties (0x00686D3D). `room` is a creature's room's
-    /// mask as the build finds it ([`RoomsSeen`]), which the branches keep. `axis` is the root's split axis, x for the area's
-    /// rebuild. None for no member.
+    /// The build (`CCArea::RebuildCreatureTree` 0x00686C10): the members sorted on y and on x, each from the area's
+    /// member order, then split from the root on x. The sorts (0x00680C00, 0x00680CF0) are MSVC 8's `std::sort` with a
+    /// strict `<` on the coordinate alone ([`crate::msvc_sort::sort`]): up to 32 members an insertion sort, so ties
+    /// keep the order the creatures joined the area in; over 32 the introsort's own order of ties (0x00686D3D). `room`
+    /// is a creature's room's mask as the build finds it ([`RoomsSeen`]), which the branches keep. `axis` is the root's
+    /// split axis, x for the area's rebuild. None for no member.
     fn build(members: Vec<Member>, axis: usize, room: &dyn Fn(u32) -> RoomMask) -> Option<CreatureTree> {
         let sorted = |axis: usize| {
             let mut list = members.clone();
@@ -98,12 +99,12 @@ impl CreatureTree {
         CreatureTree::node(sorted(Y), sorted(X), axis, room)
     }
 
-    /// `CCArea::BuildCreatureTreeNode` 0x00685D20 (area, ylist, xlist, axis): one member is a leaf (0x00685D40), none no node
-    /// (0x00685D4B). Otherwise the axis's own list splits at the middle of its extent (`SplitAtMiddle` 0x0067B6F0: the first
-    /// always goes left, then those below `(last - first) * 0.5 + first`), the split is the left tail's coordinate, and the
-    /// other list is partitioned at that split with the left count as its limit ([`partition_at`], 0x00685D95), which gives
-    /// the same two sets except where members tie on the split. The branch's mask takes the rooms of both children's
-    /// ([`CreatureTree::rooms`], ORed in at 0x0067F99D-0x0067F9D2).
+    /// `CCArea::BuildCreatureTreeNode` 0x00685D20 (area, ylist, xlist, axis): one member is a leaf (0x00685D40), none
+    /// no node (0x00685D4B). Otherwise the axis's own list splits at the middle of its extent (`SplitAtMiddle`
+    /// 0x0067B6F0: the first always goes left, then those below `(last - first) * 0.5 + first`), the split is the left
+    /// tail's coordinate, and the other list is partitioned at that split with the left count as its limit
+    /// ([`partition_at`], 0x00685D95), which gives the same two sets except where members tie on the split. The
+    /// branch's mask takes the rooms of both children's ([`CreatureTree::rooms`], ORed in at 0x0067F99D-0x0067F9D2).
     fn node(
         ylist: Vec<Member>,
         xlist: Vec<Member>,
@@ -146,7 +147,8 @@ impl CreatureTree {
     }
 
     /// `KDCreatureBranch::GetNodeMasks` (0x0067E420) as `Set` asks it of each child at the build: a branch's own mask
-    /// (+0x18), a leaf's creature's room's (+0x41C, its mask's second half; none for a creature in no room, 0x0067E499).
+    /// (+0x18), a leaf's creature's room's (+0x41C, its mask's second half; none for a creature in no room,
+    /// 0x0067E499).
     fn rooms(&self, room: &dyn Fn(u32) -> RoomMask) -> RoomMask {
         match self {
             CreatureTree::Branch { rooms, .. } => *rooms,
@@ -156,9 +158,10 @@ impl CreatureTree {
 
     /// The sphere query's walk (`CCArea::SpatialQueryNode` 0x00685B50): a branch whose mask shares no room with `query`
     /// (`RoomMask::IntersectsRoomMask` 0x0067A400) is passed by with all under it; else the centre's side first (right
-    /// where the centre is past the split), the other only where the split is within the radius. A leaf takes its creature
-    /// where it stands now (+0x120, `DistanceSquared` at 0x00685C9A), within the radius inclusive, if it was alive and
-    /// active at the build; the creature's own room test (0x0067A3C0, its room as it is now) is the callers' `view`.
+    /// where the centre is past the split), the other only where the split is within the radius. A leaf takes its
+    /// creature where it stands now (+0x120, `DistanceSquared` at 0x00685C9A), within the radius inclusive, if it was
+    /// alive and active at the build; the creature's own room test (0x0067A3C0, its room as it is now) is the callers'
+    /// `view`.
     fn walk(
         &self,
         place: &dyn Fn(u32) -> Option<Vec3>,
@@ -195,8 +198,8 @@ impl CreatureTree {
     }
 
     /// `KDCreatureTree::RemoveCreature` (0x0067B4F0): down from the root on the side `at` (the creature's place as it
-    /// leaves) falls on, right where the split is below it (0x0067B53C), to a leaf, which is cleared only if it holds the
-    /// creature. A creature that crossed a split since the build is not found, and its leaf keeps it.
+    /// leaves) falls on, right where the split is below it (0x0067B53C), to a leaf, which is cleared only if it holds
+    /// the creature. A creature that crossed a split since the build is not found, and its leaf keeps it.
     fn remove(&mut self, creature: u32, at: Vec3) {
         match self {
             CreatureTree::Leaf { creature: held, .. } => {
@@ -218,10 +221,10 @@ impl CreatureTree {
     }
 }
 
-/// Each area's creatures as the frame's rebuild found them, in id order: the creatures of the area's physics scene, whose
-/// controllers `Controller::move` (0x10005FC0, nxcharacter.dll) walks for a mover's sweep ([`crate::ai::movement::obstacles`]),
-/// so a mover's obstacles are its area's and no scan of the world. Whether each has a controller and blocks is asked live
-/// there.
+/// Each area's creatures as the frame's rebuild found them, in id order: the creatures of the area's physics scene,
+/// whose controllers `Controller::move` (0x10005FC0, nxcharacter.dll) walks for a mover's sweep
+/// ([`crate::ai::movement::obstacles`]), so a mover's obstacles are its area's and no scan of the world. Whether each
+/// has a controller and blocks is asked live there.
 #[derive(Debug, Default)]
 pub struct SceneCreatures(std::collections::HashMap<u32, Vec<u32>>);
 
@@ -240,13 +243,13 @@ impl SceneCreatures {
     }
 }
 
-/// The rebuild, once a frame: `World_Update` (0x0064B010, at 0x0064B05F) before the creatures' updates, not while paused,
-/// in whatever game mode, of the controlled creature's area alone (`GetControlledCreatureArea` gates it, 0x00686C31): every
-/// other area keeps the tree it was last built with. The members are the area's creatures in a room (`view` of itself,
-/// +0x41C), in the order they joined the area (its mobile list, +0x680, whose items and projectiles are no creature); the
-/// dead and inactive are built in, as they shape the splits, each leaf keeping whether it is alive and active now.
-/// `rooms` gives each member's room's mask as it stands now, which the branches keep until the next rebuild. The scene's
-/// creatures ([`SceneCreatures`]) are gathered in the same pass.
+/// The rebuild, once a frame: `World_Update` (0x0064B010, at 0x0064B05F) before the creatures' updates, not while
+/// paused, in whatever game mode, of the controlled creature's area alone (`GetControlledCreatureArea` gates it,
+/// 0x00686C31): every other area keeps the tree it was last built with. The members are the area's creatures in a room
+/// (`view` of itself, +0x41C), in the order they joined the area (its mobile list, +0x680, whose items and projectiles
+/// are no creature); the dead and inactive are built in, as they shape the splits, each leaf keeping whether it is
+/// alive and active now. `rooms` gives each member's room's mask as it stands now, which the branches keep until the
+/// next rebuild. The scene's creatures ([`SceneCreatures`]) are gathered in the same pass.
 pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool, rooms: RoomsSeen<'_>) {
     let mut scenes: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
     for id in world.ids() {
@@ -278,9 +281,10 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
     world.area_entry(area).tree = tree;
 }
 
-/// The creatures of an area's tree a sphere query about `centre` meets, in the walk's order (`CCArea::SpatialQuerySphere`
-/// 0x00686F70). None where the area has no tree (0x00686F70 walks only a set root). `query` is the mask of the room the
-/// query is made from (its first argument, a room's +0x278: [`RoomsSeen`]'s answer for it).
+/// The creatures of an area's tree a sphere query about `centre` meets, in the walk's order
+/// (`CCArea::SpatialQuerySphere` 0x00686F70). None where the area has no tree (0x00686F70 walks only a set root).
+/// `query` is the mask of the room the query is made from (its first argument, a room's +0x278: [`RoomsSeen`]'s answer
+/// for it).
 pub fn creatures_near(world: &World, area: u32, query: RoomMask, centre: Vec3, radius: f32) -> Vec<u32> {
     let mut met = Vec::new();
     if let Some(tree) = world.area_lists(area).and_then(|a| a.tree.as_ref()) {

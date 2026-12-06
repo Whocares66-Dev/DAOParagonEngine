@@ -1,13 +1,13 @@
 //! A creature's properties in its save record and back.
 //!
 //! What happens on a save (`CreatureProperties::WriteToSave` 0x00797000): three lists, the creature's own properties
-//! (0x3FDE), its heroic ones (0x3FDF) and, in the hero's record alone, the party-wide set (0x3FE0); each gets an element
-//! for every property of its list that has changed since it was last cleared (`WriteToSaveList` 0x00796CD0 asking each
-//! `IsModified`), with its index (0x3FE1) and what its class writes. The own properties were cleared as the template
-//! loaded, so only what changed since is written; the heroic and party-wide ones never were, so each is written once it
-//! is held. On a load (`CreatureProperties::Load` 0x00795E30) each element is handed to the property at its index in its
-//! list, which reads it as written, nothing clamped; an index past the list is skipped, and the party-wide list is read
-//! for the hero alone (`CCCreature::IsHero` 0x00660A20).
+//! (0x3FDE), its heroic ones (0x3FDF) and, in the hero's record alone, the party-wide set (0x3FE0); each gets an
+//! element for every property of its list that has changed since it was last cleared (`WriteToSaveList` 0x00796CD0
+//! asking each `IsModified`), with its index (0x3FE1) and what its class writes. The own properties were cleared as the
+//! template loaded, so only what changed since is written; the heroic and party-wide ones never were, so each is
+//! written once it is held. On a load (`CreatureProperties::Load` 0x00795E30) each element is handed to the property at
+//! its index in its list, which reads it as written, nothing clamped; an index past the list is skipped, and the
+//! party-wide list is read for the hero alone (`CCCreature::IsHero` 0x00660A20).
 
 use super::property::SavedProperty;
 use super::set::{CreatureProperties, List, saved_list};
@@ -24,10 +24,10 @@ pub struct SavedProperties {
     pub party: Vec<SavedProperty>,
 }
 
-/// `CreatureProperties::WriteToSave` (0x00797000): a creature's properties into its save record; the party-wide set only
-/// where `is_hero` (`CMP byte ptr [ESP + 0x28], 0x0` at 0x0079707E; `CCCreatureStats::SaveToStruct` 0x0071BA40 passes the
-/// creature's +0x7D4 being 1, at 0x0071BB5F). `properties` are the creature's as they are written (its passives
-/// swapped, `crate::game::abilities::passives::saved_properties`).
+/// `CreatureProperties::WriteToSave` (0x00797000): a creature's properties into its save record; the party-wide set
+/// only where `is_hero` (`CMP byte ptr [ESP + 0x28], 0x0` at 0x0079707E; `CCCreatureStats::SaveToStruct` 0x0071BA40
+/// passes the creature's +0x7D4 being 1, at 0x0071BB5F). `properties` are the creature's as they are written (its
+/// passives swapped, `crate::game::abilities::passives::saved_properties`).
 pub fn write_to_save(world: &World, properties: &CreatureProperties, is_hero: bool) -> SavedProperties {
     SavedProperties {
         own: properties.saved(List::Own),

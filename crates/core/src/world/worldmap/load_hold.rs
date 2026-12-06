@@ -3,9 +3,9 @@
 //!
 //! In the exe the area load's step 7 (`GameModeLoading::AreaLoadSteps` 0x006C91A0 to 0x006C9247), with the world map
 //! the load's screen and its scene up, asks the movie each frame whether it is still travelling
-//! (`GUI::GUIWorldMap::PollTravelDone` 0x0072EDC0) and holds the load, the game paused (`SetPaused(1, 0)` at 0x006C922E),
-//! until it is not; then it unpauses (`SetPaused(0, 0)` at 0x006C9242) and goes on to step 8, the area's POSTLOADEXIT.
-//! Every area load unpauses there, the pause the GUI mode took for the map included.
+//! (`GUI::GUIWorldMap::PollTravelDone` 0x0072EDC0) and holds the load, the game paused (`SetPaused(1, 0)` at
+//! 0x006C922E), until it is not; then it unpauses (`SetPaused(0, 0)` at 0x006C9242) and goes on to step 8, the area's
+//! POSTLOADEXIT. Every area load unpauses there, the pause the GUI mode took for the map included.
 //!
 //! Paragon's load is the event queue: its steps' events are queued at once and the queue's drain stands for the frames
 //! between them. So the hold is the queue's: the area's POSTLOADEXIT (39, or 43 after a saved game's load) is not taken
@@ -82,10 +82,10 @@ impl World {
     }
 
     /// The pause step 7 makes as the queue's drain takes an event (`released`, none where none was due): taking
-    /// POSTLOADEXIT is the step letting the load go, which unpauses (`SetPaused(0, 0)` at 0x006C9242); a drain that took
-    /// nothing while the load waits on a travelling movie pauses (`SetPaused(1, 0)` at 0x006C922E). Both are the game's
-    /// pause ([`World::set_paused`]), whoever paused before. Step 7's first test, the area's resources still loading
-    /// (0x006C91D6), never holds here: the host has loaded them before the steps begin.
+    /// POSTLOADEXIT is the step letting the load go, which unpauses (`SetPaused(0, 0)` at 0x006C9242); a drain that
+    /// took nothing while the load waits on a travelling movie pauses (`SetPaused(1, 0)` at 0x006C922E). Both are the
+    /// game's pause ([`World::set_paused`]), whoever paused before. Step 7's first test, the area's resources still
+    /// loading (0x006C91D6), never holds here: the host has loaded them before the steps begin.
     pub(crate) fn load_step_pause(&mut self, released: Option<i32>) {
         match released {
             Some(kind) if POSTLOADEXIT.contains(&kind) => {

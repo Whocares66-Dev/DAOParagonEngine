@@ -1,6 +1,7 @@
 //! A level's files by their names.
 
-/// The detail level a terrain tile's own room file is of; its far detail, drawn in its tile's stead from a distance, is 1.
+/// The detail level a terrain tile's own room file is of; its far detail, drawn in its tile's stead from a distance, is
+/// 1.
 const NEAR_DETAIL: &str = "0";
 
 /// Whether a resource of the install is a room of the level (`level` in lower case): `<level>.rml` or

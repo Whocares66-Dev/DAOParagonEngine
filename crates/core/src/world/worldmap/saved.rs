@@ -1,15 +1,16 @@
 //! The world map in a save: what the module's `WRLD` struct keeps of the record, and its load.
 //!
-//! A save keeps the primary and secondary maps by tag, the GUI status and the last pin clicked, and for each map its tag,
-//! its player pin by area, its route's two lists and, for each pin, its tag, status, last status, flash, "active once"
-//! byte and name (`WorldMap::WriteToSave` 0x00700FE0, `MapObject::SaveToStruct` 0x007C61B0, `MapLocation::SaveToStruct`
-//! 0x007F6B60). It does not keep the journey: its state, its begun transition and the encounter's area and waypoint.
+//! A save keeps the primary and secondary maps by tag, the GUI status and the last pin clicked, and for each map its
+//! tag, its player pin by area, its route's two lists and, for each pin, its tag, status, last status, flash, "active
+//! once" byte and name (`WorldMap::WriteToSave` 0x00700FE0, `MapObject::SaveToStruct` 0x007C61B0,
+//! `MapLocation::SaveToStruct` 0x007F6B60). It does not keep the journey: its state, its begun transition and the
+//! encounter's area and waypoint.
 //!
 //! The load, in order (`WorldMap::ReadFromSave` 0x00701250, then `ApplyLoadedMaps` 0x00701120):
 //! 1. Each saved map is matched with a map by tag and loaded (`MapObject::LoadFromSave` 0x007C7DD0): each saved pin
 //!    matched by tag and loaded (`MapLocation::LoadFromSave` 0x007F7090), the two route lists replaced (even by empty
-//!    ones), and the player pin made the first pin whose area is the saved one, kept where none is. A map or pin the save
-//!    has and the files have not is passed by; one the save lacks keeps its file's values.
+//!    ones), and the player pin made the first pin whose area is the saved one, kept where none is. A map or pin the
+//!    save has and the files have not is passed by; one the save lacks keeps its file's values.
 //! 2. The primary and secondary are the maps of the saved tags, none where no map has the tag; the GUI status and the
 //!    last pin clicked are taken as saved.
 //! 3. The primary and then the secondary, where set, are set again through their setters, each finding the player pins

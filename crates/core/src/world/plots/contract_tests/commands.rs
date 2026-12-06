@@ -1,5 +1,5 @@
-//! The plot script commands' own pops and pushes: a flag read and set by a script, a plot's names, its GUID by its resref,
-//! and a flag's reward.
+//! The plot script commands' own pops and pushes: a flag read and set by a script, a plot's names, its GUID by its
+//! resref, and a flag's reward.
 
 use super::*;
 use crate::scripting::commands::names::{
@@ -20,9 +20,9 @@ enum Named {
     Nobody,
 }
 
-/// When GetPartyPlotFlag runs, the script command shall pop the object, the plot, the flag and, past three arguments, the
-/// call-script int, and push the plot manager's answer, whatever the object. [GetPartyPlotFlag
-/// 0x00660200: 0x00660255, 0x00660280, 0x006602BB, 0x006602C4, 0x006602D6, 0x0066030D, 0x00660337, 0x00660346]
+/// When GetPartyPlotFlag runs, the script command shall pop the object, the plot, the flag and, past three arguments,
+/// the call-script int, and push the plot manager's answer, whatever the object. [GetPartyPlotFlag 0x00660200:
+/// 0x00660255, 0x00660280, 0x006602BB, 0x006602C4, 0x006602D6, 0x0066030D, 0x00660337, 0x00660346]
 #[test]
 fn get_party_plot_flag_answers_the_party_plot_managers_flag() {
     struct Case {
@@ -71,8 +71,9 @@ fn get_party_plot_flag_answers_the_party_plot_managers_flag() {
     }
 }
 
-/// If the client has no party, then the script command GetPartyPlotFlag shall immediately push FALSE and run no plot script.
-/// [GetPartyPlotFlag 0x00660200: GetParty 0x005D57C0, the JZs at 0x00660300 and 0x0066030B, ESI zeroed at 0x00660233]
+/// If the client has no party, then the script command GetPartyPlotFlag shall immediately push FALSE and run no plot
+/// script. [GetPartyPlotFlag 0x00660200: GetParty 0x005D57C0, the JZs at 0x00660300 and 0x0066030B, ESI zeroed at
+/// 0x00660233]
 #[test]
 fn get_party_plot_flag_with_no_party_answers_false() {
     for (flag, call) in [(0, 0), (0, 1), (256, 1)] {
@@ -105,8 +106,8 @@ fn get_party_plot_flag_fails_on_a_wrong_pop() {
     }
 }
 
-/// When GetPartyPlotFlag asks a plot script, the script command shall give the running script's caller as the owner, the
-/// event's object 0. [GetPartyPlotFlag 0x00660200: MOV EDX,[EDI+0x8] at 0x00660323, pushed at 0x00660329]
+/// When GetPartyPlotFlag asks a plot script, the script command shall give the running script's caller as the owner,
+/// the event's object 0. [GetPartyPlotFlag 0x00660200: MOV EDX,[EDI+0x8] at 0x00660323, pushed at 0x00660329]
 #[test]
 fn get_party_plot_flag_gives_the_caller_as_the_owner() {
     let (mut w, mut scripts) = game();
@@ -123,9 +124,10 @@ fn get_party_plot_flag_gives_the_caller_as_the_owner() {
     assert_eq!(f.game.printed()[7], owner.to_string());
 }
 
-/// When a script sets a flag or asks a plot's names, the script command shall pop its arguments and push the plot's flag
-/// name, its name's string id or its resref, SetPartyPlotFlag nothing. [SetPartyPlotFlag 0x0065FB90; GetPlotFlagName
-/// 0x0065FFB0 over GetFlagName 0x0075F420; GetPlotEntryName 0x00660390; GetPlotResRef 0x0065FD30 over 0x0075F070]
+/// When a script sets a flag or asks a plot's names, the script command shall pop its arguments and push the plot's
+/// flag name, its name's string id or its resref, SetPartyPlotFlag nothing. [SetPartyPlotFlag 0x0065FB90;
+/// GetPlotFlagName 0x0065FFB0 over GetFlagName 0x0075F420; GetPlotEntryName 0x00660390; GetPlotResRef 0x0065FD30 over
+/// 0x0075F070]
 #[test]
 fn the_plot_commands_set_a_flag_and_answer_a_plots_names() {
     struct Case {
@@ -185,8 +187,8 @@ fn the_plot_commands_set_a_flag_and_answer_a_plots_names() {
     );
 }
 
-/// When GetPlotGUID runs with a party, the script command shall pop one string and push the GUID of the plot whose resref
-/// is that string exactly, "" for any other string. [GetPlotGUID 0x0065FE60: 0x0065FEAA, 0x0065FF08, 0x0065FF44;
+/// When GetPlotGUID runs with a party, the script command shall pop one string and push the GUID of the plot whose
+/// resref is that string exactly, "" for any other string. [GetPlotGUID 0x0065FE60: 0x0065FEAA, 0x0065FF08, 0x0065FF44;
 /// ForScript_GetPlotGUID 0x0075CB30: field 3 compared at 0x0075CBF4, 0x0075CC2A]
 #[test]
 fn get_plot_guid_answers_the_guid_of_the_exact_resref() {
@@ -233,7 +235,8 @@ fn get_plot_guid_answers_the_guid_of_the_exact_resref() {
 
 /// When GetPlotFlagRewardID runs, the script command shall pop the plot then the flag and push the reward of the first
 /// flag of that id the plot lists, 0 for a plot or flag not found. [GetPlotFlagRewardID 0x00660100: 0x00660149,
-/// 0x00660175, 0x006601AF; FindPlot 0x0075E850, the JZ at 0x0075F749; FindFlagStruct 0x0075C250: 0x0075C2DC, 0x0075C30D]
+/// 0x00660175, 0x006601AF; FindPlot 0x0075E850, the JZ at 0x0075F749; FindFlagStruct 0x0075C250: 0x0075C2DC,
+/// 0x0075C30D]
 #[test]
 fn get_plot_flag_reward_id_answers_the_listed_flags_reward() {
     struct Case {

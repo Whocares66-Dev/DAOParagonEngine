@@ -1,27 +1,28 @@
 //! An object's own fields read from its template and from a save's struct, and written into a save's struct: what every
-//! placed object's class does first, before its own fields (`CCObject::ReadFields` 0x0069AAD0, `CCObject::LoadFromStruct`
-//! 0x00698ED0, `CCObject::SaveToStruct` 0x00697EE0 with `CGameObject::SaveToStruct` 0x00A582C0).
+//! placed object's class does first, before its own fields (`CCObject::ReadFields` 0x0069AAD0,
+//! `CCObject::LoadFromStruct` 0x00698ED0, `CCObject::SaveToStruct` 0x00697EE0 with `CGameObject::SaveToStruct`
+//! 0x00A582C0).
 //!
 //! What happens, in order, as the exe has it:
-//! - The save's read ([`load_from_struct`]): the position, the orientation where the struct has it, the effect list, then
-//!   Active, Immortal and Plot where it has them, the script variables, the event script, the name, the tag (the template's
-//!   resref where the save wrote none), the team, the interaction radius where it has it, and last the commands and the
-//!   action queue.
-//! - The save's write ([`save_to_struct`]): the id, the position, the orientation, the effects, Active (an object about to
-//!   deactivate is written inactive), Immortal and Plot, the template's resref, the variables, the event script, the name,
-//!   the tag ("" where it is the template's resref), the commands and the action queue. The team and the interaction
-//!   radius are its class's to write (`CCPlaceable::SaveToStruct` 0x0074D600 sets both).
+//! - The save's read ([`load_from_struct`]): the position, the orientation where the struct has it, the effect list,
+//!   then Active, Immortal and Plot where it has them, the script variables, the event script, the name, the tag (the
+//!   template's resref where the save wrote none), the team, the interaction radius where it has it, and last the
+//!   commands and the action queue.
+//! - The save's write ([`save_to_struct`]): the id, the position, the orientation, the effects, Active (an object about
+//!   to deactivate is written inactive), Immortal and Plot, the template's resref, the variables, the event script, the
+//!   name, the tag ("" where it is the template's resref), the commands and the action queue. The team and the
+//!   interaction radius are its class's to write (`CCPlaceable::SaveToStruct` 0x0074D600 sets both).
 //! - The template's read ([`read_fields`]): the records' fields the template has by name, Immortal, the name and the
 //!   interaction radius.
 //!
 //! The lists (effects, variables, commands, a placeable's items) are read and written by their own loads and writes at
-//! their places, which the host hands in ([`LoadLists`], [`SaveLists`]): in family 5's pilot they stay on the save's typed
-//! records. A field outside the object's records is named once, by its handle here.
+//! their places, which the host hands in ([`LoadLists`], [`SaveLists`]): in family 5's pilot they stay on the save's
+//! typed records. A field outside the object's records is named once, by its handle here.
 //!
-//! Left of `CCObject::ReadFields` (0x0069AAD0) for the template: the position and orientation (the area's instance places
-//! the object), the tag, Active, the template's resref, the event script, the enabled events and the listeners, GroupOverridden and
-//! GroupForceHsti, AILevel, the effects, the variables and the conversation, which the host reads with the template's
-//! script and variables, and for an instance through [`World::read_instance_reactions`].
+//! Left of `CCObject::ReadFields` (0x0069AAD0) for the template: the position and orientation (the area's instance
+//! places the object), the tag, Active, the template's resref, the event script, the enabled events and the listeners,
+//! GroupOverridden and GroupForceHsti, AILevel, the effects, the variables and the conversation, which the host reads
+//! with the template's script and variables, and for an instance through [`World::read_instance_reactions`].
 
 use crate::game::Game;
 use crate::math::{Quat, Vec3};
@@ -68,8 +69,8 @@ pub trait LoadLists {
     fn variables(&mut self, game: &mut Game<'_>, id: u32);
     /// The commands (16721, each `Command::Read`) and the action queue (16740, `CurrentActionQueue::Read`).
     fn commands(&mut self, game: &mut Game<'_>, id: u32);
-    /// A placeable's items with their MaxItems (16223, 16226: its inventory's slot 0x18, `ListItemLocation::LoadItemList`
-    /// 0x007CA990).
+    /// A placeable's items with their MaxItems (16223, 16226: its inventory's slot 0x18,
+    /// `ListItemLocation::LoadItemList` 0x007CA990).
     fn items(&mut self, game: &mut Game<'_>, id: u32);
 }
 
@@ -124,8 +125,8 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
         // The class's ForScript_SetLocName with the LocString read.
         crate::world::objects::placeables::for_script_set_loc_name(world, id, name.text, name.strref);
     }
-    // The tag: the save's, or where it wrote none the template's resref (0x00699366 to 0x00699377), set where it differs
-    // from the object's (`SetTag` 0x00696590 at 0x0069939D).
+    // The tag: the save's, or where it wrote none the template's resref (0x00699366 to 0x00699377), set where it
+    // differs from the object's (`SetTag` 0x00696590 at 0x0069939D).
     let tag = TAG
         .read_save(s)
         .filter(|t| !t.is_empty())
@@ -146,8 +147,8 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
 /// `CCObject::SaveToStruct` (0x00697EE0, after `CGameObject::SaveToStruct` 0x00A582C0's id): the object's own fields
 /// set into a save's struct, each where the struct's template has it.
 ///
-/// Left: the looping animation (0x3F80), in no struct a placeable has; the event script's set byte (+0x288), which the exe
-/// tests before writing the script: Paragon keeps no such byte, and writes the script the object has.
+/// Left: the looping animation (0x3F80), in no struct a placeable has; the event script's set byte (+0x288), which the
+/// exe tests before writing the script: Paragon keeps no such byte, and writes the script the object has.
 pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn SaveLists) {
     let (Some(o), Some(place), Some(standing)) = (world.get(id), world.place(id), world.standing(id)) else {
         return;
@@ -172,9 +173,9 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
 }
 
 /// `CCObject::ReadFields` (0x0069AAD0), its part over the object's records: each record field the template or instance
-/// has by name (GroupId, TeamId into both teams, LastHostileActor, Plot, IsDestroyable), Immortal's byte stored as read,
-/// the name (`ForScript_SetLocName` with the LocString read) and the interaction radius, each read with the current
-/// value as the default.
+/// has by name (GroupId, TeamId into both teams, LastHostileActor, Plot, IsDestroyable), Immortal's byte stored as
+/// read, the name (`ForScript_SetLocName` with the LocString read) and the interaction radius, each read with the
+/// current value as the default.
 pub fn read_fields(world: &mut World, id: u32, s: &dyn Source) {
     let name = NAME.read_template(s);
     let Some(o) = world.standing_mut(id) else { return };

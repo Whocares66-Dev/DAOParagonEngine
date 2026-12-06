@@ -1,6 +1,6 @@
-//! The journal's own rules, as a set or a load reaches them: an entry filed by its name, the parts swept after their quest,
-//! a quest completed with its parts, a heading's quests completed, a quest removed, the active quest, and the headings and
-//! their numbers.
+//! The journal's own rules, as a set or a load reaches them: an entry filed by its name, the parts swept after their
+//! quest, a quest completed with its parts, a heading's quests completed, a quest removed, the active quest, and the
+//! headings and their numbers.
 
 use super::*;
 use crate::test_support::{Fixture, Strings};
@@ -46,9 +46,9 @@ fn complete(w: &mut World, resref: &str, fire_event: bool) {
     functions(w, &names(), None).complete_plot(resref, fire_event);
 }
 
-/// When an entry is filed, the journal shall immediately find the first entry of its name in PlotList, names comparing by
-/// string id, or by text where either has no id or a text of its own. [FindEntryIndexByName 0x006EB9B0 at 0x006EBA2A;
-/// LocString::operator== 0x004D1F00: 0x004D1F08, 0x004D1F13, 0x004D1F19, 0x004D1F2C..0x004D1F4A]
+/// When an entry is filed, the journal shall immediately find the first entry of its name in PlotList, names comparing
+/// by string id, or by text where either has no id or a text of its own. [FindEntryIndexByName 0x006EB9B0 at
+/// 0x006EBA2A; LocString::operator== 0x004D1F00: 0x004D1F08, 0x004D1F13, 0x004D1F19, 0x004D1F2C..0x004D1F4A]
 #[test]
 fn an_entry_is_found_by_its_name_the_first_match() {
     struct Case {
@@ -98,9 +98,9 @@ fn an_entry_whose_name_is_completed_files_nothing() {
     assert_eq!(w.plots().journal.orphans, [waiting_part]);
 }
 
-/// When an entry's name is in PlotList, the journal shall immediately give that entry the new text and Updated, and keep
-/// its resref, parent, area and offer, add no entry and sweep no part. [UpdateEntry 0x006F5040: 0x006F50D7, 0x006F50E8,
-/// the jump to 0x006F535F]
+/// When an entry's name is in PlotList, the journal shall immediately give that entry the new text and Updated, and
+/// keep its resref, parent, area and offer, add no entry and sweep no part. [UpdateEntry 0x006F5040: 0x006F50D7,
+/// 0x006F50E8, the jump to 0x006F535F]
 #[test]
 fn an_entry_whose_name_is_listed_takes_the_text_alone() {
     let listed_entry = JournalEntry {
@@ -125,8 +125,8 @@ fn an_entry_whose_name_is_listed_takes_the_text_alone() {
     assert_eq!(waiting(&w), ["part"]);
 }
 
-/// When an entry of a new name is filed, the journal shall immediately append it to PlotList with the resref, name, text,
-/// area, group, Completed, Updated and offer given. [UpdateEntry 0x006F5040: 0x006F5115..0x006F51CD]
+/// When an entry of a new name is filed, the journal shall immediately append it to PlotList with the resref, name,
+/// text, area, group, Completed, Updated and offer given. [UpdateEntry 0x006F5040: 0x006F5115..0x006F51CD]
 #[test]
 fn a_new_entry_is_appended_with_the_fields_given() {
     let given = JournalEntry {
@@ -246,8 +246,8 @@ fn a_new_entry_sweeps_its_waiting_parts_after_it() {
 }
 
 /// When the sweep files a waiting part, the journal shall in this order: file it by its own name, then take it off the
-/// waiting list, keeping its index, so a part moved up into that index is passed over. [UpdateEntry 0x006F5040: SUB EBX,1
-/// then ADD EBX,1 at 0x006F5350, 0x006F533C]
+/// waiting list, keeping its index, so a part moved up into that index is passed over. [UpdateEntry 0x006F5040: SUB
+/// EBX,1 then ADD EBX,1 at 0x006F5350, 0x006F533C]
 #[test]
 fn the_sweep_files_each_part_by_its_name_then_passes_the_index_on() {
     let mut w = journal_world(
@@ -299,9 +299,9 @@ fn completing_a_quest_not_listed_changes_nothing() {
     assert!(completions(&w).is_empty());
 }
 
-/// When a listed quest with no parent is completed, the journal shall immediately move it and every PlotList entry whose
-/// parents reach it, in PlotList order, to the end of CompletedPlots. [CompletePlot 0x006F5380:
-/// 0x006F5481, 0x006F548B, EqualsNoCase 0x004C0A50 at 0x006F54C2]
+/// When a listed quest with no parent is completed, the journal shall immediately move it and every PlotList entry
+/// whose parents reach it, in PlotList order, to the end of CompletedPlots. [CompletePlot 0x006F5380: 0x006F5481,
+/// 0x006F548B, EqualsNoCase 0x004C0A50 at 0x006F54C2]
 #[test]
 fn completing_a_quest_moves_it_with_every_part_under_it_in_list_order() {
     struct Case {
@@ -376,7 +376,8 @@ fn completing_a_quest_marks_it_and_clears_updated_on_what_moves() {
 }
 
 /// When a listed entry with a parent is completed, the journal shall immediately mark it Completed and nothing more: it
-/// stays in PlotList, nothing moves, the active quest stays, no event is queued. [CompletePlot 0x006F5380 at 0x006F541B]
+/// stays in PlotList, nothing moves, the active quest stays, no event is queued. [CompletePlot 0x006F5380 at
+/// 0x006F541B]
 #[test]
 fn completing_a_part_only_marks_it() {
     let mut w = journal_world(
@@ -465,9 +466,9 @@ fn completing_a_quest_queues_event_98_with_its_name() {
     }
 }
 
-/// When a heading's quests are completed, the journal shall immediately complete, in PlotList order, each PlotList entry
-/// of that group exactly as CompletePlot does, the event as asked. [CompletePlotGroup 0x006F5DA0: the copy at 0x006F5DD6,
-/// std::operator== 0x004C0DE0 at 0x006F5E33, CompletePlot at 0x006F5E67 with the flag at 0x006F5E5B]
+/// When a heading's quests are completed, the journal shall immediately complete, in PlotList order, each PlotList
+/// entry of that group exactly as CompletePlot does, the event as asked. [CompletePlotGroup 0x006F5DA0: the copy at
+/// 0x006F5DD6, std::operator== 0x004C0DE0 at 0x006F5E33, CompletePlot at 0x006F5E67 with the flag at 0x006F5E5B]
 #[test]
 fn a_headings_quests_are_completed_in_list_order() {
     let member = |resref: &str, parent: &str, group: &str| JournalEntry {
@@ -669,9 +670,9 @@ fn the_active_quest_is_a_listed_one_or_none() {
     assert_eq!(j.active_quest, "");
 }
 
-/// When a heading is added, the journal shall immediately append it, named, open in both lists and unnumbered, unless one
-/// of its resref in any case is there, which it only renames. [AddPlotGroup
-/// 0x006F1DF0: FindGroup 0x006F13B0, 0x006F1E4A, 0x006F1E88, 0x006F1EC1; PlotGroup::PlotGroup 0x006EC420]
+/// When a heading is added, the journal shall immediately append it, named, open in both lists and unnumbered, unless
+/// one of its resref in any case is there, which it only renames. [AddPlotGroup 0x006F1DF0: FindGroup 0x006F13B0,
+/// 0x006F1E4A, 0x006F1E88, 0x006F1EC1; PlotGroup::PlotGroup 0x006EC420]
 #[test]
 fn a_heading_is_added_once_and_renamed_after() {
     const GROUP: &str = "cir_plot_group";

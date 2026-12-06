@@ -4,15 +4,15 @@
 //!
 //! What happens, in order: each row makes a property of its Type's kind with its Min, Max, EngineLink and, for
 //! properties.gda, its two regeneration columns (`CreatureProperty::Create` 0x00796230, `SetLimitsFromRow` 0x0079C390,
-//! `CreatureProperties::LoadDefinitions` 0x007964F0, `LoadHeroicDefinitions` 0x007966D0). A creature's own properties are
-//! the prototypes as a template load leaves them (`CloneDefaultProperties` 0x00796170, then `ResetToDefaults` 0x00795C10
-//! and `ClearAllModified` 0x00795DA0 from `CCCreatureStats::LoadFromTemplate` 0x0071F520, which every template load runs,
-//! `CCCreature::LoadTemplate` 0x006A27B0); its heroic ones as `Create`
-//! makes them, never cleared. A creature copies them when its properties are first written ([`super::set`]); until then
-//! it reads them here, as `CreatureProperties::GetProperty` (0x00642E20) answers the shared default element.
+//! `CreatureProperties::LoadDefinitions` 0x007964F0, `LoadHeroicDefinitions` 0x007966D0). A creature's own properties
+//! are the prototypes as a template load leaves them (`CloneDefaultProperties` 0x00796170, then `ResetToDefaults`
+//! 0x00795C10 and `ClearAllModified` 0x00795DA0 from `CCCreatureStats::LoadFromTemplate` 0x0071F520, which every
+//! template load runs, `CCCreature::LoadTemplate` 0x006A27B0); its heroic ones as `Create` makes them, never cleared. A
+//! creature copies them when its properties are first written ([`super::set`]); until then it reads them here, as
+//! `CreatureProperties::GetProperty` (0x00642E20) answers the shared default element.
 //!
-//! Without the tables (a world built by a test, or a host with no data), every id is held: health and mana or stamina as
-//! depletables from 1 and 0, every other own and heroic id an unbounded attribute, every party-wide id an unbounded
+//! Without the tables (a world built by a test, or a host with no data), every id is held: health and mana or stamina
+//! as depletables from 1 and 0, every other own and heroic id an unbounded attribute, every party-wide id an unbounded
 //! simple one ([`Definitions::without_tables`]).
 
 use std::collections::HashMap;
@@ -23,8 +23,8 @@ use crate::world::game::Data;
 
 /// properties.gda's number among the m2da tables.
 pub(super) const TABLE: i32 = 98;
-/// HeroicStats, the creature's own statistics (ids 1000 and up), and HeroicPartyStats, the party-wide ones (ids 2000 and
-/// up) (`LoadHeroicDefinitions` 0x007966D0, 0x00796817 to 0x00796844).
+/// HeroicStats, the creature's own statistics (ids 1000 and up), and HeroicPartyStats, the party-wide ones (ids 2000
+/// and up) (`LoadHeroicDefinitions` 0x007966D0, 0x00796817 to 0x00796844).
 pub(super) const TABLE_HEROIC: i32 = 269;
 pub(super) const TABLE_HEROIC_PARTY: i32 = 270;
 
@@ -204,8 +204,8 @@ pub(super) fn made_row(data: &dyn Data, table: i32, id: i32, regenerates: bool) 
     }
 }
 
-/// A row for each of a table's rows up to its row count, at `first` plus the row's index: the order `Create` pushes them
-/// in (0x007965CC, 0x007967C2, 0x007968CC), a row's cells read by its ID.
+/// A row for each of a table's rows up to its row count, at `first` plus the row's index: the order `Create` pushes
+/// them in (0x007965CC, 0x007967C2, 0x007968CC), a row's cells read by its ID.
 fn read_rows(data: &dyn Data, table: i32, first: i32, regenerates: bool, rows: &mut Rows) {
     for index in 0..data.m2da_rows(table, "").unwrap_or(0) {
         let id = data.m2da_row_id(table, index, "").unwrap_or(index);

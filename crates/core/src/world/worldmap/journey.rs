@@ -5,9 +5,10 @@
 //! 1. **The click** (`AreaTransition <area> <index>`): the movie has written the destination's index
 //!    (`LastClickedPinIndex`); BEGIN_TRAVEL (91) is delivered to the module inside the call, carrying the pin the party
 //!    starts from and the destination ([`Functions::world_map_travel`]).
-//! 2. **The script starts the travel** (`WorldMapStartTravelling(area, waypoint[, start pin])`): with both strings given
-//!    the journey goes first to a random encounter at that area and waypoint, else straight to the destination; the
-//!    route is built to the pin at `LastClickedPinIndex` and the map is asked up ([`World::world_map_start_travelling`]).
+//! 2. **The script starts the travel** (`WorldMapStartTravelling(area, waypoint[, start pin])`): with both strings
+//!    given the journey goes first to a random encounter at that area and waypoint, else straight to the destination;
+//!    the route is built to the pin at `LastClickedPinIndex` and the map is asked up
+//!    ([`World::world_map_start_travelling`]).
 //! 3. **The pre-transition** (the movie, as its animation of the route begins): the journey's transition has begun. To
 //!    an encounter, the engine itself asks for the area transition to the stored area and waypoint, and a refused one
 //!    completes the encounter at once; to the destination, PRETRANSITION (92) is delivered to the module, whose script
@@ -15,8 +16,8 @@
 //! 4. **The load**: while the world map is the load's screen and the transition has begun, every area load delivers
 //!    POSTTRANSITION (103) to the module at its step 2, before the area's own load events
 //!    ([`World::world_map_post_transition`]); the load then waits on the movie ([`super::load_hold`]).
-//! 5. **After an encounter**, the script's `WorldMapCompleteRandomEncounter` sends the journey on to the destination and
-//!    asks the map up again; the movie animates the rest of the route and step 3 runs again.
+//! 5. **After an encounter**, the script's `WorldMapCompleteRandomEncounter` sends the journey on to the destination
+//!    and asks the map up again; the movie animates the rest of the route and step 3 runs again.
 //! 6. **The close** (the movie's `WorldMapClosed`, at every take-down of its scene): the journey ends and
 //!    WORLD_MAP_CLOSED (75) is delivered to the module with the message's integer ([`Functions::world_map_closed`]).
 //!
@@ -101,9 +102,9 @@ impl World {
         crate::scripting::delivery::functions(self).world_map_travel(from_area, index)
     }
 
-    /// `WorldMapStartTravelling` (`WorldMap::StartTravelling` 0x00700990), in its order: the encounter's area and waypoint
-    /// stored; an encounter only when both are given; the primary map's route built to the pin at `LastClickedPinIndex`
-    /// from `start`, else the player pin ([`super::route`]); the state set; the map asked up.
+    /// `WorldMapStartTravelling` (`WorldMap::StartTravelling` 0x00700990), in its order: the encounter's area and
+    /// waypoint stored; an encounter only when both are given; the primary map's route built to the pin at
+    /// `LastClickedPinIndex` from `start`, else the player pin ([`super::route`]); the state set; the map asked up.
     pub fn world_map_start_travelling(&mut self, area: &str, waypoint: &str, start: Option<u32>) {
         let journey = &mut self.world_map_mut().journey;
         journey.encounter_area = area.to_owned();
@@ -120,8 +121,8 @@ impl World {
     }
 
     /// `ScriptBackend::ForScript_WorldMapCompleteRandomEncounter` (0x00700A60): the journey goes on to the destination,
-    /// and the map is asked up again (`OpenPrimaryWorldMap`). No test that an encounter was under way; the stored area and
-    /// waypoint stay.
+    /// and the map is asked up again (`OpenPrimaryWorldMap`). No test that an encounter was under way; the stored area
+    /// and waypoint stay.
     pub fn world_map_complete_random_encounter(&mut self) {
         self.world_map_mut().journey.state = TravelState::ToDestination;
         self.world_map_mut().open_screen();
@@ -133,10 +134,10 @@ impl World {
     }
 
     /// Step 2 of an area load (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, the CALL at 0x006C8FE1): with the world map
-    /// the load's screen ([`Self::loading_screen_is_world_map`]) and the journey's transition begun, POSTTRANSITION (103) is
-    /// delivered to the module, its script run before this returns (`WorldMap::RaisePostTransitionEvent` 0x007008D0 hands
-    /// it to `CCModule::EventHandler` itself, 0x00700973). It has no arguments, the module as its target and no creator.
-    /// So it is raised on an encounter's load and on the destination's.
+    /// the load's screen ([`Self::loading_screen_is_world_map`]) and the journey's transition begun, POSTTRANSITION
+    /// (103) is delivered to the module, its script run before this returns (`WorldMap::RaisePostTransitionEvent`
+    /// 0x007008D0 hands it to `CCModule::EventHandler` itself, 0x00700973). It has no arguments, the module as its
+    /// target and no creator. So it is raised on an encounter's load and on the destination's.
     pub fn world_map_post_transition(&mut self) {
         if !self.loading_screen_is_world_map() || !self.world_map().journey.transition_begun {
             return;
@@ -153,18 +154,19 @@ impl World {
     }
 
     /// Whether the loading screen is the world map (`GameModeLoading` +0x14C is 0x10, tested at 0x006C8FBA): the load's
-    /// kind asked for it (`UseWorldMapAsScreen` 0x006C6060, called by `SetLoadKind` 0x006C63F0 for the kinds 4, 5 and 7)
-    /// and a journey was under way then (0x006C6092). The scene's being up, its other test, holds wherever this is acted
-    /// on: the journey's transition has begun only under the scene, and every close of the scene ends the journey.
+    /// kind asked for it (`UseWorldMapAsScreen` 0x006C6060, called by `SetLoadKind` 0x006C63F0 for the kinds 4, 5 and
+    /// 7) and a journey was under way then (0x006C6092). The scene's being up, its other test, holds wherever this is
+    /// acted on: the journey's transition has begun only under the scene, and every close of the scene ends the
+    /// journey.
     pub fn loading_screen_is_world_map(&self) -> bool {
         self.interface().loading_world_map_asked && self.world_map().journey.state != TravelState::Idle
     }
 
     /// The click's own part (`BeginTravelFromAreaTransition` 0x00700CA0): the destination is the primary map's pin at
-    /// the index (none past the end: nothing is raised) and the index is stored as the movie stores it at the click; the
-    /// start is the primary map's first pin of the area the movie sent (compared exactly), else a pin of no id with empty
-    /// values. Only the GUI mode takes the message (its one handler, 0x007180E0, is registered for that mode alone,
-    /// 0x00718A60): in any other mode it is dropped.
+    /// the index (none past the end: nothing is raised) and the index is stored as the movie stores it at the click;
+    /// the start is the primary map's first pin of the area the movie sent (compared exactly), else a pin of no id with
+    /// empty values. Only the GUI mode takes the message (its one handler, 0x007180E0, is registered for that mode
+    /// alone, 0x00718A60): in any other mode it is dropped.
     fn begin_travel_event(&mut self, from_area: &str, index: usize) -> Option<EventData> {
         if self.game_mode_controller().mode() != GameMode::Gui {
             return None;
@@ -195,9 +197,9 @@ impl World {
 
     /// The pre-transition's own part (0x00700B90), in its order: the transition has begun (on every message, in every
     /// state); to an encounter, the area transition to the stored area and waypoint is asked of the module
-    /// (`CCModule::ForScript_DoAreaTransition` 0x00600A40), and where there is no module or the area is not the module's
-    /// the encounter is completed at once (0x00700C48). True where PRETRANSITION is to be raised: on the way to the
-    /// destination, as the state stood when the message came.
+    /// (`CCModule::ForScript_DoAreaTransition` 0x00600A40), and where there is no module or the area is not the
+    /// module's the encounter is completed at once (0x00700C48). True where PRETRANSITION is to be raised: on the way
+    /// to the destination, as the state stood when the message came.
     fn begin_transition(&mut self) -> bool {
         let journey = &mut self.world_map_mut().journey;
         journey.transition_begun = true;
@@ -217,9 +219,10 @@ impl World {
         }
     }
 
-    /// The close's own part (0x00700610), in its order: the transition no longer begun, the journey ended, and the event
-    /// to deliver: WORLD_MAP_CLOSED with the message's integer (1 where a pin's travel closed the map, 0 for a cancel), the
-    /// module its creator (0x00700696). With the scene gone the screen is down and there is no movie to wait on.
+    /// The close's own part (0x00700610), in its order: the transition no longer begun, the journey ended, and the
+    /// event to deliver: WORLD_MAP_CLOSED with the message's integer (1 where a pin's travel closed the map, 0 for a
+    /// cancel), the module its creator (0x00700696). With the scene gone the screen is down and there is no movie to
+    /// wait on.
     fn end_journey(&mut self, kind: i32) -> EventData {
         self.world_map_mut().journey.transition_begun = false;
         self.world_map_mut().journey.state = TravelState::Idle;
@@ -250,8 +253,8 @@ impl Functions<'_> {
 
     /// The movie's `WorldMapPreTransition` (0x00700B90): the journey's transition begun and, on the way to the
     /// destination, PRETRANSITION (92) delivered to the module with no arguments, the module its target and no creator
-    /// (`RaisePreTransitionEvent` 0x00700830, `AIMaster::DeliverNow` at 0x007008AE). Every message acts; true always (the
-    /// handler's answer).
+    /// (`RaisePreTransitionEvent` 0x00700830, `AIMaster::DeliverNow` at 0x007008AE). Every message acts; true always
+    /// (the handler's answer).
     pub fn world_map_pre_transition(&mut self) -> bool {
         if self.game.world.begin_transition() {
             let module = self.game.world.module();

@@ -24,12 +24,12 @@ pub struct Allegiance {
     /// `CCObject::ReadFields` (0x0069AAD0) writes into both teams (0x0069B154, 0x0069B15A). SetTeamId and the save's
     /// load write the current team alone.
     pub original_team: i32,
-    /// The reaction override's set word (+0x3B8): 0 as made (0x00699B2E); SetReactionOverride writes 1, ResetReaction 0,
-    /// and an instance's GroupOverridden its byte (`CCObject::ReadFields` 0x0069AAD0). Read `== 1` by `IsCreatureHostile`
-    /// (0x0064B900) and `!= 0` by `IsCreatureHostileToGroup` (0x0064B9E0).
+    /// The reaction override's set word (+0x3B8): 0 as made (0x00699B2E); SetReactionOverride writes 1, ResetReaction
+    /// 0, and an instance's GroupOverridden its byte (`CCObject::ReadFields` 0x0069AAD0). Read `== 1` by
+    /// `IsCreatureHostile` (0x0064B900) and `!= 0` by `IsCreatureHostileToGroup` (0x0064B9E0).
     pub reaction_set: i32,
-    /// The reaction override's value word (+0x3BC), hostile only for 1: 0 as made (0x00699B34); SetReactionOverride writes
-    /// its int, ResetReaction 0, and an instance's GroupForceHsti its byte. Kept whatever the set word, and
+    /// The reaction override's value word (+0x3BC), hostile only for 1: 0 as made (0x00699B34); SetReactionOverride
+    /// writes its int, ResetReaction 0, and an instance's GroupForceHsti its byte. Kept whatever the set word, and
     /// `IsCreatureHostile` reads it of both creatures whenever either's set word is 1.
     pub reaction_value: i32,
     /// The last object hostile to it (+0x3B4): OBJECT_INVALID as made (0x00699B16), none.
@@ -339,9 +339,9 @@ mod tests {
     }
 
     /// When an object is made it shall stand as `CCObject`'s constructor makes it: no group or team, not plot nor
-    /// immortal, destroyable, interactive, no plot to give, its map pin not shown (`MapNoteVisible` false, 0x00699670); its
-    /// standing shall be found by the object's id, on the
-    /// object's own entity; once the object is destroyed its id shall find none.
+    /// immortal, destroyable, interactive, no plot to give, its map pin not shown (`MapNoteVisible` false, 0x00699670);
+    /// its standing shall be found by the object's id, on the object's own entity; once the object is destroyed its id
+    /// shall find none.
     ///
     /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
     /// standing.

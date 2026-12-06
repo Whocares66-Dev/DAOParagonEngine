@@ -1,29 +1,30 @@
 //! One property of one creature: a named number with limits, held as the exe's four classes hold it.
 //!
-//! What it is for: every number a creature has (an attribute, health and mana, a resistance, its level, its class) is one
-//! of these. A property is one of four kinds, each the one before with more: a *derived* property has only its limits; a
-//! *simple* one adds a base; an *attribute* a modifier; a *depletable* (health, mana or stamina) a current, the two
-//! properties whose totals regenerate it, whether it regenerates, and the least its current may fall to.
+//! What it is for: every number a creature has (an attribute, health and mana, a resistance, its level, its class) is
+//! one of these. A property is one of four kinds, each the one before with more: a *derived* property has only its
+//! limits; a *simple* one adds a base; an *attribute* a modifier; a *depletable* (health, mana or stamina) a current,
+//! the two properties whose totals regenerate it, whether it regenerates, and the least its current may fall to.
 //!
 //! What happens, in order, on a read: the total is the engine link's share (worked out by the set that holds the
 //! property, [`super::formulas`]), plus the base, plus the modifier, held between the limits. On a write to a
-//! depletable's base or modifier, its current is then put back between its minimum and its new total, so a lowered total
-//! pulls the current down and a raised one leaves it where it was.
+//! depletable's base or modifier, its current is then put back between its minimum and its new total, so a lowered
+//! total pulls the current down and a raised one leaves it where it was.
 //!
 //! Each field a save may write keeps the copy `ClearModified` last took of it ([`Kept`]): a property is modified, and
 //! written by a save, where any differs.
 //!
 //! The exe's classes: `CreatureProperty` (vtable 0x00B1FA04: the limits, `IsModified` 0x0079C3F0, `ClearModified`
-//! 0x0079C420, `GetCurrent` 0x00795940, `SetLimits` 0x0079C370), `CreaturePropertySimple` (0x00B21064: `GetTotal` 0x0079C6D0, `SetBase` 0x0079C6B0,
-//! `GetBase` 0x00795A10, `IsModified` 0x0079C430, `ClearModified` 0x0079C450, `WriteToSave` 0x0079C9E0, `ReadFromSave`
-//! 0x0079D1E0), `CreaturePropertyAttribute` (0x00B1FA74: `GetTotal` 0x0079C760, `GetModifier` 0x00795A20, `AddModifier`
-//! 0x00795A30, `SetModifier` 0x00795A40, `IsModified` 0x0079C460, `ClearModified` 0x0079C480, `WriteToSave` 0x0079CA00,
-//! `ReadFromSave` 0x0079D200), `CreaturePropertyDepletable` (0x00B210BC: `SetBase` 0x0079C860, `SetModifier` 0x0079C890,
-//! `AddModifier` 0x0079C8B0, its current read by `Stub::GetFloat_0x5C` 0x0054F7B0, `SetCurrent` 0x0079C8D0, `AddCurrent` 0x0079C4A0, `SetMinimumCurrent` 0x0079C490, `Regenerate`
-//! 0x0079CAD0, `SetRegenerationParameter` 0x0079C4D0, `IsModified` 0x0079C510, `ClearModified` 0x0079C540, `WriteToSave`
-//! 0x0079CA80, `ReadFromSave` 0x0079D230) and `CreaturePropertyDerived` (0x00B1FAD4: `GetTotal` 0x0079C970), with
-//! `Math::Clamp` 0x0079C2D0. The owner's dirty byte the writers set is the interface mirror's, which Paragon reads fresh
-//! (`super::refresh_creature_attribute`).
+//! 0x0079C420, `GetCurrent` 0x00795940, `SetLimits` 0x0079C370), `CreaturePropertySimple` (0x00B21064: `GetTotal`
+//! 0x0079C6D0, `SetBase` 0x0079C6B0, `GetBase` 0x00795A10, `IsModified` 0x0079C430, `ClearModified` 0x0079C450,
+//! `WriteToSave` 0x0079C9E0, `ReadFromSave` 0x0079D1E0), `CreaturePropertyAttribute` (0x00B1FA74: `GetTotal`
+//! 0x0079C760, `GetModifier` 0x00795A20, `AddModifier` 0x00795A30, `SetModifier` 0x00795A40, `IsModified` 0x0079C460,
+//! `ClearModified` 0x0079C480, `WriteToSave` 0x0079CA00, `ReadFromSave` 0x0079D200), `CreaturePropertyDepletable`
+//! (0x00B210BC: `SetBase` 0x0079C860, `SetModifier` 0x0079C890, `AddModifier` 0x0079C8B0, its current read by
+//! `Stub::GetFloat_0x5C` 0x0054F7B0, `SetCurrent` 0x0079C8D0, `AddCurrent` 0x0079C4A0, `SetMinimumCurrent` 0x0079C490,
+//! `Regenerate` 0x0079CAD0, `SetRegenerationParameter` 0x0079C4D0, `IsModified` 0x0079C510, `ClearModified` 0x0079C540,
+//! `WriteToSave` 0x0079CA80, `ReadFromSave` 0x0079D230) and `CreaturePropertyDerived` (0x00B1FAD4: `GetTotal`
+//! 0x0079C970), with `Math::Clamp` 0x0079C2D0. The owner's dirty byte the writers set is the interface mirror's, which
+//! Paragon reads fresh (`super::refresh_creature_attribute`).
 
 /// A property's kind, properties.gda's Type: the exe's four classes (`CreatureProperty::Create` 0x00796230 compares the
 /// upper-cased string with ATTRIBUTE, SIMPLE, DEPLETABLE and DERIVED; any other makes a simple one). No shipped row is
@@ -37,8 +38,8 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// The number `GetCreaturePropertyType` answers a script: the class's vtable slot 0 (attribute 0x0079B310 answers 1,
-    /// simple 0x004CCAE0 2, depletable 0x004CE240 3, derived 0x00A11120 4).
+    /// The number `GetCreaturePropertyType` answers a script: the class's vtable slot 0 (attribute 0x0079B310 answers
+    /// 1, simple 0x004CCAE0 2, depletable 0x004CE240 3, derived 0x00A11120 4).
     pub(crate) fn script_number(self) -> i32 {
         match self {
             Kind::Attribute => 1,
@@ -140,9 +141,9 @@ pub(crate) struct Property {
     values: Values,
 }
 
-/// What a save's element holds of one property, as its class's `WriteToSave` writes it and `ReadFromSave` reads it back:
-/// the base (0x3FAC), an attribute's or depletable's modifier (0x3FAD), a depletable's current (0x3FAE) and regeneration
-/// ids (0x3FB0 out of combat, 0x3FAF in it). `index` (0x3FE1) is its place in the list it belongs to.
+/// What a save's element holds of one property, as its class's `WriteToSave` writes it and `ReadFromSave` reads it
+/// back: the base (0x3FAC), an attribute's or depletable's modifier (0x3FAD), a depletable's current (0x3FAE) and
+/// regeneration ids (0x3FB0 out of combat, 0x3FAF in it). `index` (0x3FE1) is its place in the list it belongs to.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SavedProperty {
     pub index: i32,
@@ -246,10 +247,11 @@ impl Property {
         }
     }
 
-    /// The total with the engine link's `share`: the base, plus the share, plus the modifier (`Evaluate`'s share kept as
-    /// a double at 0x0079C77E, slot 5's base on the FPU with the share added at 0x0079C79B, then +0x54 at 0x0079C7A0),
-    /// the three summed on the FPU and made a float once (`FSTP dword` at 0x0079C7A3), then held by `Math::Clamp`
-    /// between the maximum +0x34 and the minimum +0x2C. A derived property's is its share alone (0x0079C970).
+    /// The total with the engine link's `share`: the base, plus the share, plus the modifier (`Evaluate`'s share kept
+    /// as a double at 0x0079C77E, slot 5's base on the FPU with the share added at 0x0079C79B, then +0x54 at
+    /// 0x0079C7A0), the three summed on the FPU and made a float once (`FSTP dword` at 0x0079C7A3), then held by
+    /// `Math::Clamp` between the maximum +0x34 and the minimum +0x2C. A derived property's is its share alone
+    /// (0x0079C970).
     pub(crate) fn total(&self, share: f32) -> f32 {
         let sum = match self.values {
             Values::Derived => share,
@@ -356,16 +358,16 @@ impl Property {
         }
     }
 
-    /// `ResetToDefaults`'s step for one property (0x00795D5A, 0x00795D88): `SetBase(default)` then `SetCurrent(default)`;
-    /// the modifier kept.
+    /// `ResetToDefaults`'s step for one property (0x00795D5A, 0x00795D88): `SetBase(default)` then
+    /// `SetCurrent(default)`; the modifier kept.
     pub(crate) fn reset_to_default(&mut self, share: f32) {
         let value = self.default_value();
         self.set_base(value, share);
         self.set_current(value, share);
     }
 
-    /// `IsModified` (slot 16): the limits, then by kind the base, the modifier, the current and the two regeneration ids,
-    /// each against the copy its `ClearModified` last took.
+    /// `IsModified` (slot 16): the limits, then by kind the base, the modifier, the current and the two regeneration
+    /// ids, each against the copy its `ClearModified` last took.
     pub(crate) fn is_modified(&self) -> bool {
         let limits = self.minimum.modified() || self.maximum.modified();
         limits
@@ -423,8 +425,8 @@ impl Property {
         }
     }
 
-    /// `ReadFromSave` (slot 18): the fields the class saves, stored as read with nothing clamped (a depletable's current
-    /// directly, 0x0079D230); a regeneration id the element lacks is left as it was.
+    /// `ReadFromSave` (slot 18): the fields the class saves, stored as read with nothing clamped (a depletable's
+    /// current directly, 0x0079D230); a regeneration id the element lacks is left as it was.
     pub(crate) fn read_saved(&mut self, saved: &SavedProperty) {
         match &mut self.values {
             Values::Derived => {}

@@ -1,25 +1,27 @@
-//! The journal: what the player has been told of the story. The quests in progress and done, the parts of quests waiting for
-//! their quest to be listed (the orphans), the quest headings (the groups), the active quest, the story text, the objects the
-//! map points to for each plot (the destinations), the last conversations, and the codex (codex.rs).
+//! The journal: what the player has been told of the story. The quests in progress and done, the parts of quests
+//! waiting for their quest to be listed (the orphans), the quest headings (the groups), the active quest, the story
+//! text, the objects the map points to for each plot (the destinations), the last conversations, and the codex
+//! (codex.rs).
 //!
 //! The journal decides nothing about flags: a flag set TRUE tells it what changed (told.rs), and a load replays a save
 //! through the same rules (saves.rs). What happens to a quest, in order:
-//! 1. Its first flag with journal text files it ([`Journal::update_entry`]): at the end of the quests in progress, under its
-//!    group if its parent is a heading, the active quest if there was none; then each orphan whose parent it is is filed
-//!    after it. A part whose quest is not listed yet waits among the orphans ([`Journal::add_entry`]).
+//! 1. Its first flag with journal text files it ([`Journal::update_entry`]): at the end of the quests in progress,
+//!    under its group if its parent is a heading, the active quest if there was none; then each orphan whose parent it
+//!    is is filed after it. A part whose quest is not listed yet waits among the orphans ([`Journal::add_entry`]).
 //! 2. A later flag with text, found by the quest's name, replaces its text and marks it updated.
-//! 3. A flag that ends it completes it ([`Journal::complete_plot`]): a quest with no parent moves to the completed quests
-//!    with every listed part under it; a part is only marked.
+//! 3. A flag that ends it completes it ([`Journal::complete_plot`]): a quest with no parent moves to the completed
+//!    quests with every listed part under it; a part is only marked.
 //!
 //! It stands for the exe's `Journal` (0x1EC bytes at `CCModule+0x490`, made by `Journal::Journal` 0x006F6350) and its
-//! `JournalEntry` (0x1A8) and `PlotGroup` (0xE4): `UpdateEntry` 0x006F5040, `AddEntry` 0x006F1CF0, `CompletePlot` 0x006F5380,
-//! `CompletePlotGroup` 0x006F5DA0, `RemovePlot` 0x006EF5E0, `SetActivePlot` 0x006F4080, `FindEntryIndexByName` 0x006EB9B0,
-//! `FindEntryIndexByResRef` 0x006EBA40, `IsInPlotList` 0x006EBB70, `IsInCompletedPlots` 0x006EBBF0, `IsInPlotGroups` 0x006EBAC0,
-//! `AddPlotGroup` 0x006F1DF0, `PlotGroup::AssignIdIfUnset` 0x006EB5C0, `AddPlotDestination` 0x006F6130, the destination's
-//! removal 0x006F58E0, `SetStoryText` 0x006EAF40, `SetStoryPlot` 0x0064DBA0, the conversation records
-//! (`BeginConversationRecord` 0x006F4A40, `AddConversationLine` 0x006F25E0, `AddPlayerConversationLine` 0x006F26B0) and
-//! `WriteToSave` 0x006ED770. The shown lists the exe rebuilds from the destinations and the givers (`RebuildPlotDestinations`
-//! 0x006F20E0, `RebuildPlotGivers` 0x006F1FE0) are made when the map asks (gui/panels/map.rs).
+//! `JournalEntry` (0x1A8) and `PlotGroup` (0xE4): `UpdateEntry` 0x006F5040, `AddEntry` 0x006F1CF0, `CompletePlot`
+//! 0x006F5380, `CompletePlotGroup` 0x006F5DA0, `RemovePlot` 0x006EF5E0, `SetActivePlot` 0x006F4080,
+//! `FindEntryIndexByName` 0x006EB9B0, `FindEntryIndexByResRef` 0x006EBA40, `IsInPlotList` 0x006EBB70,
+//! `IsInCompletedPlots` 0x006EBBF0, `IsInPlotGroups` 0x006EBAC0, `AddPlotGroup` 0x006F1DF0,
+//! `PlotGroup::AssignIdIfUnset` 0x006EB5C0, `AddPlotDestination` 0x006F6130, the destination's removal 0x006F58E0,
+//! `SetStoryText` 0x006EAF40, `SetStoryPlot` 0x0064DBA0, the conversation records (`BeginConversationRecord`
+//! 0x006F4A40, `AddConversationLine` 0x006F25E0, `AddPlayerConversationLine` 0x006F26B0) and `WriteToSave` 0x006ED770.
+//! The shown lists the exe rebuilds from the destinations and the givers (`RebuildPlotDestinations` 0x006F20E0,
+//! `RebuildPlotGivers` 0x006F1FE0) are made when the map asks (gui/panels/map.rs).
 
 use crate::world::codex;
 use crate::world::worldmap::NO_STRING;
@@ -40,8 +42,8 @@ pub struct JournalEntry {
     pub title: Option<u32>,
     /// The text of the last flag set.
     pub text: Option<u32>,
-    /// Changed since the player last looked (the journal screen marks it). A save keeps it for the quests in progress only
-    /// ([`Journal::write_to_save`]).
+    /// Changed since the player last looked (the journal screen marks it). A save keeps it for the quests in progress
+    /// only ([`Journal::write_to_save`]).
     pub updated: bool,
     /// The tag of the area the quest sends the player to, "" for none.
     pub area: String,
@@ -53,7 +55,8 @@ pub struct JournalEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlotGroup {
     pub resref: String,
-    /// Its name's string id: the one `AddPlotGroup` was last given for it, [`NO_STRING`] for none (a save keeps no name).
+    /// Its name's string id: the one `AddPlotGroup` was last given for it, [`NO_STRING`] for none (a save keeps no
+    /// name).
     pub name: u32,
     /// Its order among the headings: [`PLOT_GROUP_UNSET`] until a quest is first filed under it, then the next number
     /// ([`Journal::assign_id_if_unset`]), or what a save gives it.
@@ -66,8 +69,8 @@ pub struct PlotGroup {
 /// (`g_plotGroupLastId` 0x00C04410 holds FF FF in the exe, and a load resets it to that, 0x006F7326).
 pub const PLOT_GROUP_UNSET: u16 = 0xFFFF;
 
-/// The name of the heading with no resref, the quests filed under no group: "Unsorted Quests" in the core's talk table, the
-/// string `LoadPlotResources` (0x0075DB80) gives `AddPlotGroup("", ...)` after the last plot (0x0075E255).
+/// The name of the heading with no resref, the quests filed under no group: "Unsorted Quests" in the core's talk table,
+/// the string `LoadPlotResources` (0x0075DB80) gives `AddPlotGroup("", ...)` after the last plot (0x0075E255).
 pub const UNSORTED_QUESTS_NAME: u32 = 0x557F7;
 
 /// How many conversations the journal keeps (Journal's constructor 0x006F6350 stores 0x19 at +0x1E8, 0x006F6577).
@@ -102,10 +105,11 @@ pub struct Journal {
     /// The resref of the plot whose flags tell the story (`SetStoryPlot`, read by `Journal::GetStoryPlotResRef`
     /// 0x0075BC10), "" for none. A save does not keep it.
     pub story_plot: String,
-    /// The story text: the journal text of the last flag set of the story plot, `u32::MAX` for none. A save's record shows it.
+    /// The story text: the journal text of the last flag set of the story plot, `u32::MAX` for none. A save's record
+    /// shows it.
     pub story_text: u32,
-    /// The plot destinations: for each tag the map points to, in the tags' order, the GUIDs of the plots that point there in
-    /// the order they were added (`PlotDestinationMap` at +0x118).
+    /// The plot destinations: for each tag the map points to, in the tags' order, the GUIDs of the plots that point
+    /// there in the order they were added (`PlotDestinationMap` at +0x118).
     pub destinations: Vec<(String, Vec<String>)>,
     /// The conversations the journal remembers, the newest first, each its lines as `[speaker's name strref (0 for the
     /// player's), line strref, reply]`.
@@ -136,8 +140,8 @@ impl Default for Journal {
     }
 }
 
-/// An entry's name as `LocString::operator==` (0x004D1F00) compares it: by string id where both have one with text, else
-/// by text; a plot whose name has no text is named by its resref (`SetPlotFlag` makes the name a literal of it,
+/// An entry's name as `LocString::operator==` (0x004D1F00) compares it: by string id where both have one with text,
+/// else by text; a plot whose name has no text is named by its resref (`SetPlotFlag` makes the name a literal of it,
 /// 0x0075FE83..0x0075FEAC).
 enum EntryName {
     Talk(u32),
@@ -168,9 +172,9 @@ impl EntryName {
 }
 
 impl Journal {
-    /// A quest told of a flag with journal text (`Journal::UpdateEntry` 0x006F5040), found by its name: nothing where the
-    /// name is among the completed quests; the text replaced and the entry marked updated where it is in progress; else
-    /// filed anew. So two plots that share a name share an entry, as in the game.
+    /// A quest told of a flag with journal text (`Journal::UpdateEntry` 0x006F5040), found by its name: nothing where
+    /// the name is among the completed quests; the text replaced and the entry marked updated where it is in progress;
+    /// else filed anew. So two plots that share a name share an entry, as in the game.
     pub fn update_entry(&mut self, entry: JournalEntry, text: TalkText) {
         if self.find_by_name(&self.completed, &entry, text).is_some() {
             return;
@@ -184,8 +188,8 @@ impl Journal {
         }
     }
 
-    /// A part whose quest is not listed yet put among the orphans (`Journal::AddEntry` 0x006F1CF0): its resref, name, text,
-    /// parent, area tag and offer; never a group, Completed or Updated (AddEntry sets those six alone).
+    /// A part whose quest is not listed yet put among the orphans (`Journal::AddEntry` 0x006F1CF0): its resref, name,
+    /// text, parent, area tag and offer; never a group, Completed or Updated (AddEntry sets those six alone).
     pub fn add_entry(&mut self, entry: JournalEntry) {
         self.orphans.push(JournalEntry {
             resref: entry.resref,
@@ -198,12 +202,12 @@ impl Journal {
         });
     }
 
-    /// A quest completed (`Journal::CompletePlot` 0x006F5380), found by its resref exactly among the quests in progress; none
-    /// found, nothing. It is marked Completed. A part (it has a parent) is only marked: it stays, and nothing is sent
-    /// (0x006F541B). A quest with no parent moves to the end of the completed quests with every quest in progress whose chain
-    /// of listed parents ends at it, in their order, each with Updated cleared; the active quest is cleared only when it is
-    /// this quest itself (0x006F5652). Answers the quest's name text when it moved: the string the module's
-    /// `EVENT_TYPE_PLOT_COMPLETED` carries, sent by the caller that asks for it.
+    /// A quest completed (`Journal::CompletePlot` 0x006F5380), found by its resref exactly among the quests in
+    /// progress; none found, nothing. It is marked Completed. A part (it has a parent) is only marked: it stays, and
+    /// nothing is sent (0x006F541B). A quest with no parent moves to the end of the completed quests with every quest
+    /// in progress whose chain of listed parents ends at it, in their order, each with Updated cleared; the active
+    /// quest is cleared only when it is this quest itself (0x006F5652). Answers the quest's name text when it moved:
+    /// the string the module's `EVENT_TYPE_PLOT_COMPLETED` carries, sent by the caller that asks for it.
     pub fn complete_plot(&mut self, resref: &str, text: TalkText) -> Option<String> {
         let at = Self::find_entry_index_by_resref(&self.in_progress, resref)?;
         self.in_progress[at].completed = true;
@@ -228,8 +232,8 @@ impl Journal {
         Some(name)
     }
 
-    /// Every quest in progress filed under a heading completed (`Journal::CompletePlotGroup` 0x006F5DA0, the heading compared
-    /// exactly), in the list's order. Answers the names of the quests that moved, for the events.
+    /// Every quest in progress filed under a heading completed (`Journal::CompletePlotGroup` 0x006F5DA0, the heading
+    /// compared exactly), in the list's order. Answers the names of the quests that moved, for the events.
     pub fn complete_plot_group(&mut self, group: &str, text: TalkText) -> Vec<String> {
         let members: Vec<String> = self
             .in_progress
@@ -243,8 +247,8 @@ impl Journal {
             .collect()
     }
 
-    /// A quest taken out of the journal (`Journal::RemovePlot` 0x006EF5E0): the first entry of that resref, exactly, from
-    /// each of the three lists; the active quest is not looked at. Answers whether any was there.
+    /// A quest taken out of the journal (`Journal::RemovePlot` 0x006EF5E0): the first entry of that resref, exactly,
+    /// from each of the three lists; the active quest is not looked at. Answers whether any was there.
     pub fn remove_plot(&mut self, resref: &str) -> bool {
         let mut removed = false;
         for list in [&mut self.in_progress, &mut self.completed, &mut self.orphans] {
@@ -256,8 +260,8 @@ impl Journal {
         removed
     }
 
-    /// The active quest set (`Journal::SetActivePlot` 0x006F4080): cleared, then the quest in progress of that resref, exactly,
-    /// where there is one. The exe then rebuilds the map's pins, which here are made when the map asks.
+    /// The active quest set (`Journal::SetActivePlot` 0x006F4080): cleared, then the quest in progress of that resref,
+    /// exactly, where there is one. The exe then rebuilds the map's pins, which here are made when the map asks.
     pub fn set_active_plot(&mut self, resref: &str) {
         self.active_quest.clear();
         if !resref.is_empty() && self.is_in_plot_list(resref) {
@@ -275,7 +279,8 @@ impl Journal {
         Self::find_entry_index_by_resref(&self.completed, resref).is_some()
     }
 
-    /// The first entry of the list whose resref is the one given, exactly (`Journal::FindEntryIndexByResRef` 0x006EBA40).
+    /// The first entry of the list whose resref is the one given, exactly (`Journal::FindEntryIndexByResRef`
+    /// 0x006EBA40).
     pub fn find_entry_index_by_resref(list: &[JournalEntry], resref: &str) -> Option<usize> {
         list.iter().position(|e| e.resref == resref)
     }
@@ -285,8 +290,8 @@ impl Journal {
         self.groups.iter().any(|g| g.resref.eq_ignore_ascii_case(name))
     }
 
-    /// A heading named (`Journal::AddPlotGroup` 0x006F1DF0): the heading of that resref, found ignoring case, given the name,
-    /// or a new one appended.
+    /// A heading named (`Journal::AddPlotGroup` 0x006F1DF0): the heading of that resref, found ignoring case, given the
+    /// name, or a new one appended.
     pub fn add_plot_group(&mut self, resref: &str, name: u32) -> &mut PlotGroup {
         let at = match self.groups.iter().position(|g| g.resref.eq_ignore_ascii_case(resref)) {
             Some(at) => {
@@ -301,8 +306,9 @@ impl Journal {
         &mut self.groups[at]
     }
 
-    /// A heading numbered when a quest is first filed under it (`PlotGroup::AssignIdIfUnset` 0x006EB5C0): a heading whose
-    /// Priority is unset takes the counter plus 1, as a 16-bit number (0x006EB5DB), so the first heading filed under is 0.
+    /// A heading numbered when a quest is first filed under it (`PlotGroup::AssignIdIfUnset` 0x006EB5C0): a heading
+    /// whose Priority is unset takes the counter plus 1, as a 16-bit number (0x006EB5DB), so the first heading filed
+    /// under is 0.
     pub fn assign_id_if_unset(&mut self, group: &str) {
         let Some(g) = self.groups.iter_mut().find(|g| g.resref.eq_ignore_ascii_case(group)) else {
             return;
@@ -313,8 +319,8 @@ impl Journal {
         }
     }
 
-    /// One heading of a save (`Journal::ReadFromSave` 0x006F7290): added with no name, its Priority and open flags set, and
-    /// the counter raised to its Priority when the counter is unset or below it (0x006F7461..0x006F748F).
+    /// One heading of a save (`Journal::ReadFromSave` 0x006F7290): added with no name, its Priority and open flags set,
+    /// and the counter raised to its Priority when the counter is unset or below it (0x006F7461..0x006F748F).
     pub fn read_plot_group_from_save(
         &mut self,
         resref: &str,
@@ -332,9 +338,9 @@ impl Journal {
         }
     }
 
-    /// A plot points the map at a tag (`Journal::AddPlotDestination` 0x006F6130): its GUID pushed under the tag, even where
-    /// the tag holds it already; a new tag takes its place in the tags' order (code unit by code unit, case kept, as the
-    /// map's `lower_bound` 0x006EE3E0 compares). An empty tag adds nothing.
+    /// A plot points the map at a tag (`Journal::AddPlotDestination` 0x006F6130): its GUID pushed under the tag, even
+    /// where the tag holds it already; a new tag takes its place in the tags' order (code unit by code unit, case kept,
+    /// as the map's `lower_bound` 0x006EE3E0 compares). An empty tag adds nothing.
     pub fn add_plot_destination(&mut self, tag: &str, guid: &str) {
         if tag.is_empty() {
             return;
@@ -350,9 +356,10 @@ impl Journal {
         }
     }
 
-    /// A plot stops pointing the map at a tag (0x006F58E0): every copy of its GUID taken from the tag, and a tag left with
-    /// none leaves the map. The exe then clears the destination byte of the tag's objects (`CCObject::SetPlotDestination`
-    /// 0x0069F1E0); here an object is a destination by its tag being in the map, so the tag's leaving is the clearing.
+    /// A plot stops pointing the map at a tag (0x006F58E0): every copy of its GUID taken from the tag, and a tag left
+    /// with none leaves the map. The exe then clears the destination byte of the tag's objects
+    /// (`CCObject::SetPlotDestination` 0x0069F1E0); here an object is a destination by its tag being in the map, so the
+    /// tag's leaving is the clearing.
     pub fn remove_plot_destination(&mut self, tag: &str, guid: &str) {
         if let Some(at) = self.destinations.iter().position(|(t, _)| t == tag) {
             self.destinations[at].1.retain(|g| g != guid);
@@ -362,8 +369,8 @@ impl Journal {
         }
     }
 
-    /// A save's conversation records (newest first) replayed (`Journal::ReadFromSave` 0x006F7290, 0x006F7FCF on): from the
-    /// oldest, a record with no lines skipped, so a load keeps at most 25 and none empty.
+    /// A save's conversation records (newest first) replayed (`Journal::ReadFromSave` 0x006F7290, 0x006F7FCF on): from
+    /// the oldest, a record with no lines skipped, so a load keeps at most 25 and none empty.
     pub fn read_conversations_from_save(&mut self, records: &[Vec<[u32; 3]>]) {
         for record in records.iter().rev().filter(|r| !r.is_empty()) {
             self.begin_conversation();
@@ -377,8 +384,8 @@ impl Journal {
         }
     }
 
-    /// A conversation begins (`Journal::BeginConversationRecord` 0x006F4A40): a new record at the front, the oldest let go
-    /// past 25.
+    /// A conversation begins (`Journal::BeginConversationRecord` 0x006F4A40): a new record at the front, the oldest let
+    /// go past 25.
     pub fn begin_conversation(&mut self) {
         self.conversations.insert(0, Vec::new());
         self.conversations.truncate(JOURNAL_CONVERSATIONS);
@@ -392,15 +399,16 @@ impl Journal {
         }
     }
 
-    /// A reply taken (`Journal::AddPlayerConversationLine` 0x006F26B0): the player's line, speaker 0 and the reply flag set.
+    /// A reply taken (`Journal::AddPlayerConversationLine` 0x006F26B0): the player's line, speaker 0 and the reply flag
+    /// set.
     pub fn add_player_line(&mut self, text: u32) {
         if let Some(record) = self.conversations.first_mut() {
             record.push([0, text, 1]);
         }
     }
 
-    /// The three quest lists as a save writes them (`Journal::WriteToSave` 0x006ED770), each in its order: the quests in
-    /// progress with each entry's Updated and offer, the completed quests and the orphans without them.
+    /// The three quest lists as a save writes them (`Journal::WriteToSave` 0x006ED770), each in its order: the quests
+    /// in progress with each entry's Updated and offer, the completed quests and the orphans without them.
     pub fn write_to_save(&self) -> [Vec<JournalWritten<'_>>; 3] {
         fn bare(list: &[JournalEntry]) -> Vec<JournalWritten<'_>> {
             list.iter()
@@ -423,12 +431,12 @@ impl Journal {
         [in_progress, bare(&self.completed), bare(&self.orphans)]
     }
 
-    /// The new-entry branch of `UpdateEntry`: a parent that is a heading becomes the entry's group, numbered if it has no
-    /// number; any other parent stays its parent. The entry is appended to the quests in progress, made the active quest
-    /// if there is none, and then each orphan whose parent is this resref (ignoring case, 0x006F52A5) is filed through
-    /// `UpdateEntry` itself (its group "", Completed 0, Updated 1) and only then taken off the orphans; the sweep's index
-    /// does not move after a removal (0x006F5350), so an orphan that moved up during a nested sweep is passed by, as in the
-    /// exe.
+    /// The new-entry branch of `UpdateEntry`: a parent that is a heading becomes the entry's group, numbered if it has
+    /// no number; any other parent stays its parent. The entry is appended to the quests in progress, made the active
+    /// quest if there is none, and then each orphan whose parent is this resref (ignoring case, 0x006F52A5) is filed
+    /// through `UpdateEntry` itself (its group "", Completed 0, Updated 1) and only then taken off the orphans; the
+    /// sweep's index does not move after a removal (0x006F5350), so an orphan that moved up during a nested sweep is
+    /// passed by, as in the exe.
     fn file_entry(&mut self, mut entry: JournalEntry, text: TalkText) {
         if !entry.parent.is_empty() && self.has_group(&entry.parent) {
             entry.group = std::mem::take(&mut entry.parent);
@@ -467,9 +475,9 @@ impl Journal {
             .position(|e| EntryName::of(e, text).same(EntryName::of(entry, text), text))
     }
 
-    /// The entry at the top of an entry's chain of parents in progress (each found by resref, exactly). The exe's walk has
-    /// no bound; this one stops after as many steps as there are entries, so a list that names an entry its own ancestor
-    /// cannot hang the game.
+    /// The entry at the top of an entry's chain of parents in progress (each found by resref, exactly). The exe's walk
+    /// has no bound; this one stops after as many steps as there are entries, so a list that names an entry its own
+    /// ancestor cannot hang the game.
     fn root_of(&self, mut at: usize) -> usize {
         for _ in 0..self.in_progress.len() {
             match Self::find_entry_index_by_resref(&self.in_progress, &self.in_progress[at].parent) {

@@ -106,8 +106,8 @@ pub(crate) struct Campaign {
     pub pins: [u32; 3],
 }
 
-/// A world with [`campaign_map`], made primary, the party's pin the camp, in the GUI mode the click needs, and an area of
-/// each pin's own.
+/// A world with [`campaign_map`], made primary, the party's pin the camp, in the GUI mode the click needs, and an area
+/// of each pin's own.
 pub(crate) fn campaign() -> (World, Campaign) {
     let mut w = World::default();
     w.add_world_maps(vec![campaign_map()]);

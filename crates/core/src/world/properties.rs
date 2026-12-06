@@ -4,7 +4,8 @@
 //! What the area holds, as the exe holds it (`CCCreatureStats` +0x190, `CreatureProperties`):
 //! - [`property`]: one property, a record of its kind (derived, simple, attribute, depletable) with its limits, its
 //!   values and the copies a save's modified test compares them with.
-//! - [`set`]: a creature's own and heroic properties, one vector each indexed by id, with the routing of an id to its list.
+//! - [`set`]: a creature's own and heroic properties, one vector each indexed by id, with the routing of an id to its
+//!   list.
 //! - [`formulas`]: the engine link's share of a total, worked out from the attributes on every read.
 //! - [`definitions`]: the prototypes, one per row of the definitions tables, read once.
 //! - [`save`]: the three lists of a creature's save record and their load.
@@ -12,10 +13,10 @@
 //!
 //! What happens on a read, in order: the id is routed (below 1000 the own list, 1000 to 1999 the heroic one, 2000 and
 //! up the party-wide set the world holds); the property answers the value asked for ([`PropertyValue`]): its total as
-//! base, modifier and the engine's share held between its limits, its base or modifier as stored, a depletable's current
-//! (any other kind's is -1); an id with no property answers 0. A write goes the same way and does nothing for an id with
-//! no property; a depletable's current is then put back between its minimum and its total. Who is told of a write to
-//! health or mana is the creature's (`crate::world::creature::life`).
+//! base, modifier and the engine's share held between its limits, its base or modifier as stored, a depletable's
+//! current (any other kind's is -1); an id with no property answers 0. A write goes the same way and does nothing for
+//! an id with no property; a depletable's current is then put back between its minimum and its total. Who is told of a
+//! write to health or mana is the creature's (`crate::world::creature::life`).
 //!
 //! The interface's attribute mirror (`CCreatureAttribute`, refreshed by `CCCreatureStats::RefreshCreatureAttributes`
 //! 0x0071E300 when the set's dirty byte is set) is read fresh from the properties ([`refresh_creature_attribute`]), so
@@ -86,9 +87,9 @@ pub(crate) const MODIFIER: PropertyValue = PropertyValue::Modifier;
 pub(crate) const PROPERTIES_TABLE: i32 = definitions::TABLE;
 
 impl World {
-    /// A property of an object as `GetCreatureProperty` answers it (its total `GetTotal` 0x006435C0, worked out on every
-    /// read; its base `GetBase` 0x006436B0; its current `GetCurrent` 0x006437A0); 0 for no object. A party-wide id reads
-    /// the one party-wide set whichever object asks (`CMP EDI, 0x7D0` at 0x0064360C).
+    /// A property of an object as `GetCreatureProperty` answers it (its total `GetTotal` 0x006435C0, worked out on
+    /// every read; its base `GetBase` 0x006436B0; its current `GetCurrent` 0x006437A0); 0 for no object. A party-wide
+    /// id reads the one party-wide set whichever object asks (`CMP EDI, 0x7D0` at 0x0064360C).
     pub fn property(&self, object: u32, id: i32, value: PropertyValue) -> f32 {
         let Some(o) = self.properties(object) else { return 0.0 };
         match List::of(id) {
@@ -193,8 +194,8 @@ impl World {
     /// What the object's slot +0x120 answers, the int under both GetHealth (`ScriptCommand` 233, 0x0065A1E0) and IsDead
     /// (237, 0x0065A3A0 into `CCObject::ForScript_IsDead` 0x00695300). A creature's health current, truncated to an int
     /// (0.4 is 0); a placeable's health (+0x66C, `CCPlaceable::GetHealth` 0x00750F50, its maximum `GetMaxHealth`
-    /// 0x00750F60; 0 where none was set: `InitFields` 0x0074EA90 stores 0, and `ReadFields` 0x00750370 reads "Health" as
-    /// a short defaulting to the current value); a waypoint's slot answers 1; every other object, and no object, -1.
+    /// 0x00750F60; 0 where none was set: `InitFields` 0x0074EA90 stores 0, and `ReadFields` 0x00750370 reads "Health"
+    /// as a short defaulting to the current value); a waypoint's slot answers 1; every other object, and no object, -1.
     pub fn health_of(&self, object: u32) -> i32 {
         let Some(o) = self.get(object) else { return -1 };
         match o.kind {
@@ -207,9 +208,9 @@ impl World {
         }
     }
 
-    /// `IsDead` (0x0065A3A0 -> 0x00695300): the slot +0x120's health at or below 0, for an object that exists, else FALSE.
-    /// There is no dead flag; so a placeable with no health, an item or a trigger answers dead too (-1), as the exe's does.
-    /// Code that means a creature dead asks `creature_dead`.
+    /// `IsDead` (0x0065A3A0 -> 0x00695300): the slot +0x120's health at or below 0, for an object that exists, else
+    /// FALSE. There is no dead flag; so a placeable with no health, an item or a trigger answers dead too (-1), as the
+    /// exe's does. Code that means a creature dead asks `creature_dead`.
     pub fn is_dead(&self, object: u32) -> bool {
         self.get(object).is_some() && self.health_of(object) <= 0
     }
@@ -238,11 +239,11 @@ fn level_up_points(world: &World, creature: u32) -> f32 {
         .sum()
 }
 
-/// `CCCreature::UpdateCanLevelUp` (0x006ACA10): the creature's level-up flag (+0xB84) is whether its attribute, skill and
-/// talent points (a property it lacks counts 0) add to more than 0. Read by `GetCanLevelUp` (633) and the party bar's
-/// `PortraitLevelUp` token. When the flag changes the engine calls `Notifications::SetLevelUp` (a
-/// [`crate::gui::LevelUpNotice`] told, for the alerts' mark). Run by `SetCanLevelUp` (760, its flag argument unused) and by the save's
-/// restore after the stats (0x006BE980).
+/// `CCCreature::UpdateCanLevelUp` (0x006ACA10): the creature's level-up flag (+0xB84) is whether its attribute, skill
+/// and talent points (a property it lacks counts 0) add to more than 0. Read by `GetCanLevelUp` (633) and the party
+/// bar's `PortraitLevelUp` token. When the flag changes the engine calls `Notifications::SetLevelUp` (a
+/// [`crate::gui::LevelUpNotice`] told, for the alerts' mark). Run by `SetCanLevelUp` (760, its flag argument unused)
+/// and by the save's restore after the stats (0x006BE980).
 pub fn update_can_level_up(world: &mut World, creature: u32) {
     if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
@@ -292,8 +293,9 @@ impl SpecialisationRow {
 
 /// `CCCreature::CanLevelUp` (0x006ACBC0), which `GuiExternal::CanLevelUpFromCharacterSheet` (0x00713FE0) and the
 /// level-up message answer with: the creature's attribute, skill and talent points (properties 34, 35, 36) add to more
-/// than 0, or it has a specialisation point (property 38 above 0) and a row of the classes table is a specialisation open
-/// to it ([`SpecialisationRow::open_to`]). Unlike [`update_can_level_up`]'s stored flag it is worked out when asked.
+/// than 0, or it has a specialisation point (property 38 above 0) and a row of the classes table is a specialisation
+/// open to it ([`SpecialisationRow::open_to`]). Unlike [`update_can_level_up`]'s stored flag it is worked out when
+/// asked.
 pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
     if level_up_points(world, creature) > 0.0 {
         return true;
@@ -323,7 +325,8 @@ pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
 }
 
 /// One element of a creature's attribute mirror, the interface's `Attributes.<id>` (a `CCreatureAttribute`: Base +0x58,
-/// Current +0x68, Total +0x78, Modifier +0x88). A field the refresh does not write keeps the constructor's 0.0 (0x006A96C0).
+/// Current +0x68, Total +0x78, Modifier +0x88). A field the refresh does not write keeps the constructor's 0.0
+/// (0x006A96C0).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CreatureAttribute {
     pub base: f32,
@@ -332,8 +335,8 @@ pub struct CreatureAttribute {
     pub modifier: f32,
 }
 
-/// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) for one property: what it writes into the creature's mirror
-/// element, by the property's kind (`ForScript_GetCreaturePropertyType`, 0x0071E404). A depletable gives Current
+/// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) for one property: what it writes into the creature's
+/// mirror element, by the property's kind (`ForScript_GetCreaturePropertyType`, 0x0071E404). A depletable gives Current
 /// (0x0071E449), Total (0x0071E49A) and Modifier (0x0071E4EE); an attribute Base (0x0071E534), Total and Modifier; any
 /// other, and a property with no row, its Total alone (0x0071E581). The party's mirrors of the heroic (1000 on,
 /// 0x0071E6B9) and the party-wide properties (2000 on, 0x0071E891) take Base and Total alone. The exe copies only while
@@ -378,8 +381,8 @@ pub fn property_ids(world: &World) -> Vec<i32> {
 }
 
 /// What a creature's animation set is asked, for the host that has its figure to do in order: an
-/// `ApplyAnimationTree(kind, name, 0)` (0x006B5B30; kind 0 apply, 2 remove) its abilities asked for, or the trees' move of an
-/// `UpdateWeaponTrees` (0x006A56B0: at a draw `equip`, at a sheathe not).
+/// `ApplyAnimationTree(kind, name, 0)` (0x006B5B30; kind 0 apply, 2 remove) its abilities asked for, or the trees' move
+/// of an `UpdateWeaponTrees` (0x006A56B0: at a draw `equip`, at a sheathe not).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TreeOrder {
     Apply { kind: i32, name: String },
@@ -503,8 +506,8 @@ mod level_up_tests {
     }
 
     /// When a creature has attribute, skill or talent points, the creature shall be able to level up whatever the
-    /// classes table holds; with none and no specialisation point, it shall not. [CCCreature::CanLevelUp 0x006ACBC0: the
-    /// sum of stats 0x22, 0x23, 0x24 above 0; stat 0x26 above 0 before the table is read]
+    /// classes table holds; with none and no specialisation point, it shall not. [CCCreature::CanLevelUp 0x006ACBC0:
+    /// the sum of stats 0x22, 0x23, 0x24 above 0; stat 0x26 above 0 before the table is read]
     #[test]
     fn points_alone_let_a_creature_level_up_and_no_points_do_not() {
         use crate::world::state::object::ObjectType;

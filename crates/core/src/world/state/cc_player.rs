@@ -6,27 +6,28 @@ use crate::world::World;
 use crate::world::state::object::ObjectType;
 
 impl World {
-    /// The seconds played in this playthrough (GetPlayTime, the saves' `SavegamePlayerTimePlayed`): counted on the frame
-    /// clock (`ForScript_GetPlayTime` 0x0069D340 reads `g_eclipseGame`+0xB4's total), which the game's pause does not stop
-    /// and no cap shortens, from the sample of the last reset or load.
+    /// The seconds played in this playthrough (GetPlayTime, the saves' `SavegamePlayerTimePlayed`): counted on the
+    /// frame clock (`ForScript_GetPlayTime` 0x0069D340 reads `g_eclipseGame`+0xB4's total), which the game's pause does
+    /// not stop and no cap shortens, from the sample of the last reset or load.
     pub fn play_time(&self) -> f64 {
         let clock = self.clock();
         clock.frame_clock() - clock.play_zero
     }
 
-    /// `CCPlayer::ResetPlayTime` (0x0069D2B0): the total played back to 0 (+0x88)
-    /// at 0x0069D2B3, and the frame clock's whole seconds kept as the last sample (+0x84, the clock `g_eclipseGame`+0xB4
-    /// truncated by `_ftol2_sse` at 0x0069D2CF).
-    /// GetPlayTime (0x0069D340) adds the whole seconds the clock has moved since its last sample, so what it reads after is
-    /// the clock's whole seconds less the sample's: `play_zero` stands where the play time's truncation gives that.
+    /// `CCPlayer::ResetPlayTime` (0x0069D2B0): the total played back to 0 (+0x88) at 0x0069D2B3, and the frame clock's
+    /// whole seconds kept as the last sample (+0x84, the clock `g_eclipseGame`+0xB4 truncated by `_ftol2_sse` at
+    /// 0x0069D2CF). GetPlayTime (0x0069D340) adds the whole seconds the clock has moved since its last sample, so what
+    /// it reads after is the clock's whole seconds less the sample's: `play_zero` stands where the play time's
+    /// truncation gives that.
     pub fn reset_play_time(&mut self) {
         let clock = self.clock_mut();
         clock.play_zero = clock.frame_clock().trunc();
     }
 
-    /// `CCPlayer::CreateHero` (0x0069D910) as far as the world holds it, before its template is laid over: a new creature
-    /// (`CCCreature(-1, 1, 1)`, the next free id), made the hero, with CharType 1 (`SetIsPlayerCharacter(true)` 0x0069E480,
-    /// the call at 0x0069DA05). Its template (default_player, or the save record's resref) is the host's to load.
+    /// `CCPlayer::CreateHero` (0x0069D910) as far as the world holds it, before its template is laid over: a new
+    /// creature (`CCCreature(-1, 1, 1)`, the next free id), made the hero, with CharType 1
+    /// (`SetIsPlayerCharacter(true)` 0x0069E480, the call at 0x0069DA05). Its template (default_player, or the save
+    /// record's resref) is the host's to load.
     pub(crate) fn create_hero(&mut self) -> u32 {
         self.hero = self.add(
             ObjectType::Creature,
@@ -45,7 +46,8 @@ impl World {
         if let Some(h) = self.standing_mut(hero) {
             h.allegiance.group = 0;
         }
-        // Its party data, which its join to the pool (`AddToPool` 0x0063A020, CALL at 0x0063A11C) makes where it has none.
+        // Its party data, which its join to the pool (`AddToPool` 0x0063A020, CALL at 0x0063A11C) makes where it has
+        // none.
         crate::gui::quickbar::ensure_party_data(self, self.hero);
         self.hero
     }
@@ -53,18 +55,17 @@ impl World {
     /// `CCPlayer::CreateParty` (0x0069D200): a new `CCParty` (0x4B0 bytes, its constructor 0x0063A3C0, a new object id)
     /// at the player's +0x58, as the constructor starts every party: what Paragon keeps of it, its state (`PartyData`'s
     /// default is the constructor's), its inventory (+0x20C, the new object's own, with no recipes), its tracking
-    /// (+0x414..+0x430) and the plot
-    /// manager it makes afresh (`EnsurePlotManager` 0x0062EBC0: +0x210 is 0 from the constructor), and the player's MapZoom
-    /// 1.0 and LegendVisible false (the Set calls through slot 0x54 after it).
+    /// (+0x414..+0x430) and the plot manager it makes afresh (`EnsurePlotManager` 0x0062EBC0: +0x210 is 0 from the
+    /// constructor), and the player's MapZoom 1.0 and LegendVisible false (the Set calls through slot 0x54 after it).
     pub(crate) fn create_party(&mut self) {
         self.party = self.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
         *self.party_state_mut() = crate::game::party::PartyData::default();
         self.tracking_mut().survival = Default::default();
         self.tracking_mut().tracked.clear();
         self.plots_mut().manager.reset();
-        // The alert container (+0x330) is built empty (`Notifications::Notifications` 0x00629520, the CALL at 0x0063A81E):
-        // an alert raised before this went into the old party's container, so what the host has not taken yet is not the
-        // new party's. What the host already took, `Tree::set_party` empties.
+        // The alert container (+0x330) is built empty (`Notifications::Notifications` 0x00629520, the CALL at
+        // 0x0063A81E): an alert raised before this went into the old party's container, so what the host has not taken
+        // yet is not the new party's. What the host already took, `Tree::set_party` empties.
         self.forget_told::<crate::gui::ApprovalNotice>();
         self.forget_told::<crate::gui::LevelUpNotice>();
         self.forget_told::<crate::gui::AlertRequest>();
@@ -82,8 +83,8 @@ impl World {
 mod clock_tests {
     use super::*;
 
-    /// `ResetPlayTime` (0x0069D2B0) clears the total played (+0x88, 0x0069D2B3) and samples the clock (+0x84, 0x0069D2D4):
-    /// whatever was played before, the play time reads 0 straight after.
+    /// `ResetPlayTime` (0x0069D2B0) clears the total played (+0x88, 0x0069D2B3) and samples the clock (+0x84,
+    /// 0x0069D2D4): whatever was played before, the play time reads 0 straight after.
     #[test]
     fn reset_play_time_0x0069d2b0_reads_zero_whatever_was_played() {
         let mut w = World::default();
@@ -93,8 +94,9 @@ mod clock_tests {
         assert_eq!(w.play_time() as i32, 0);
     }
 
-    /// The sample is the clock truncated to whole seconds (`_ftol2_sse` at 0x0069D2CF), so the play time after counts the
-    /// clock's whole seconds crossed, not the seconds elapsed: reset at 10.7, 10.9 is still 0, 11.1 is 1, 12.2 is 2.
+    /// The sample is the clock truncated to whole seconds (`_ftol2_sse` at 0x0069D2CF), so the play time after counts
+    /// the clock's whole seconds crossed, not the seconds elapsed: reset at 10.7, 10.9 is still 0, 11.1 is 1, 12.2 is
+    /// 2.
     #[test]
     fn reset_play_time_0x0069d2b0_counts_whole_seconds_crossed_from_the_sample() {
         let mut w = World::default();
@@ -108,8 +110,8 @@ mod clock_tests {
         assert_eq!(w.play_time() as i32, 2);
     }
 
-    /// The clock sampled is the frame's (`g_eclipseGame`+0xB4, slot +0x14 at 0x0069D2CD), not the world timer: held after
-    /// the reset, the world's time stands but the play time goes on.
+    /// The clock sampled is the frame's (`g_eclipseGame`+0xB4, slot +0x14 at 0x0069D2CD), not the world timer: held
+    /// after the reset, the world's time stands but the play time goes on.
     #[test]
     fn reset_play_time_0x0069d2b0_counts_on_while_the_world_is_held() {
         let mut w = World::default();
@@ -144,9 +146,10 @@ mod clock_tests {
         );
     }
 
-    /// While the game is paused, the time played shall count on with the frame clock, and a long frame shall count whole:
-    /// GetPlayTime reads the frame clock's total (`g_eclipseGame`+0xB4), which nothing pauses and no cap shortens, not the
-    /// world timer. [`ForScript_GetPlayTime` 0x0069D340; `EclipseGame::FrameStep` 0x004025C0; `ITimer::Update` 0x004CB160]
+    /// While the game is paused, the time played shall count on with the frame clock, and a long frame shall count
+    /// whole: GetPlayTime reads the frame clock's total (`g_eclipseGame`+0xB4), which nothing pauses and no cap
+    /// shortens, not the world timer. [`ForScript_GetPlayTime` 0x0069D340; `EclipseGame::FrameStep` 0x004025C0;
+    /// `ITimer::Update` 0x004CB160]
     #[test]
     fn get_play_time_0x0069d340_counts_on_with_the_frame_clock_under_a_pause_and_a_long_frame() {
         let mut w = World::default();
@@ -286,8 +289,9 @@ mod tests {
         assert!(w.party_recipes().is_empty());
     }
 
-    /// 0x0063A81E: a new party's alert container (+0x330) is built empty (`Notifications::Notifications` 0x00629520), so an
-    /// alert raised before the party was made, which went into the old party's container, does not reach the new one.
+    /// 0x0063A81E: a new party's alert container (+0x330) is built empty (`Notifications::Notifications` 0x00629520),
+    /// so an alert raised before the party was made, which went into the old party's container, does not reach the new
+    /// one.
     #[test]
     fn ccparty_0x0063a3c0_alerts_raised_before_a_new_party_do_not_reach_it() {
         let mut w = World::default();
@@ -313,9 +317,10 @@ mod tests {
         assert!(w.told::<crate::world::codex::CodexUpdate>().is_empty());
     }
 
-    /// ScriptBackend::ForScript_GetPlayTime 0x0069D340 after a load: the load's `ResetPlayTime` (0x0069D2B0) samples the clock's whole
-    /// seconds, so the time played is the save's total plus the whole seconds the clock has passed since, not the truncated difference:
-    /// loaded at 120.4 s, 121.2 s is 1 whole second on (121 - 120), where the difference of 0.8 s would have given none.
+    /// ScriptBackend::ForScript_GetPlayTime 0x0069D340 after a load: the load's `ResetPlayTime` (0x0069D2B0) samples
+    /// the clock's whole seconds, so the time played is the save's total plus the whole seconds the clock has passed
+    /// since, not the truncated difference: loaded at 120.4 s, 121.2 s is 1 whole second on (121 - 120), where the
+    /// difference of 0.8 s would have given none.
     #[test]
     fn get_play_time_0x0069d340_counts_the_clocks_whole_seconds_from_the_load() {
         /// Fixture: the world's clock when the save is loaded.

@@ -1,17 +1,18 @@
-//! Placeables' and doors' rules as plain data (issue #392), moved out of the app's world/doors.rs: what the exe decides about a
-//! placeable's aim point, whether its walk patch is on the grid, its use spot with no patch, its opacity as a door. Positions
-//! are arrays in the game's space (z up). The app reads the install's tables, the walk grid and the scene, calls these and acts on
-//! the answer.
+//! Placeables' and doors' rules as plain data (issue #392), moved out of the app's world/doors.rs: what the exe decides
+//! about a placeable's aim point, whether its walk patch is on the grid, its use spot with no patch, its opacity as a
+//! door. Positions are arrays in the game's space (z up). The app reads the install's tables, the walk grid and the
+//! scene, calls these and acts on the answer.
 
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::world::objects::placeable::Placeable;
 
-/// A placeable's aim point, `CCPlaceable` slot 29 (`0x0074D580`, the point `Combat::LineOfSight` `0x0067C750` rays to; DAOLib
-/// dev/PLACEABLES.md, "The placeable's aim point"): its place; but with a model whose crust hook 1 has a node (`node`, the
-/// node's world translation and w, `ObjectNode::UpdateAndGetWorldTranslation` 0x0055DE20: its world matrix's translation
-/// column), that point over its w (`Vector4f::NormalizedW` 0x00452EF0, called at 0x0074D5F1) REPLACES the place, it is not added to it
-/// ([`crate::game::combat::attack::line_of_sight::placeable_strike_point`] finds the node).
+/// A placeable's aim point, `CCPlaceable` slot 29 (`0x0074D580`, the point `Combat::LineOfSight` `0x0067C750` rays to;
+/// DAOLib dev/PLACEABLES.md, "The placeable's aim point"): its place; but with a model whose crust hook 1 has a node
+/// (`node`, the node's world translation and w, `ObjectNode::UpdateAndGetWorldTranslation` 0x0055DE20: its world
+/// matrix's translation column), that point over its w (`Vector4f::NormalizedW` 0x00452EF0, called at 0x0074D5F1)
+/// REPLACES the place, it is not added to it ([`crate::game::combat::attack::line_of_sight::placeable_strike_point`]
+/// finds the node).
 pub fn aim_point(position: Vec3, node: Option<[f32; 4]>) -> Vec3 {
     match node {
         // `Vector4f::NormalizeW` 0x004D4650 ([`crate::math::vec4::normalize_w`]).
@@ -23,16 +24,17 @@ pub fn aim_point(position: Vec3, node: Option<[f32; 4]>) -> Vec3 {
     }
 }
 
-/// The "to" state that asks for the from state's own cell, its idle (`CMP SI, 0xffff` at 0x00A3BA8A; `ForScript_SetPlaceableState`
-/// 0x0074F9D0 passes it at 0x0074FA1F for the new state's idle).
+/// The "to" state that asks for the from state's own cell, its idle (`CMP SI, 0xffff` at 0x00A3BA8A;
+/// `ForScript_SetPlaceableState` 0x0074F9D0 passes it at 0x0074FA1F for the new state's idle).
 const SAME_STATE: u16 = 0xFFFF;
 
-/// `PlaceableStateTable::GetTransitionAnimation` (0x00A3BA80): the animation of a state controller table's cell \[from\]\[to\],
-/// `cell` reading it from a table of `count` rows. Both states are taken as their 16 bits (`ushort` arguments, the caller's
-/// `PUSH EBP` of the whole state), a "to" of 0xFFFF (so -1 too) being the from state itself (0x00A3BA91). Either state not
-/// below the count answers nothing (the `JGE`s at 0x00A3BA9C and 0x00A3BAA3), and an animation of 0 is none: the 0 the
-/// function returns there, which the caller tests (`TEST EDI, EDI` at 0x0074FA35, `TEST EBX, EBX` at 0x0074FA7F). Any other
-/// cell, a negative one too, is returned whole (`MOV EAX, [EDX + ESI*4]` at 0x00A3BAAE).
+/// `PlaceableStateTable::GetTransitionAnimation` (0x00A3BA80): the animation of a state controller table's cell
+/// \[from\]\[to\], `cell` reading it from a table of `count` rows. Both states are taken as their 16 bits (`ushort`
+/// arguments, the caller's `PUSH EBP` of the whole state), a "to" of 0xFFFF (so -1 too) being the from state itself
+/// (0x00A3BA91). Either state not below the count answers nothing (the `JGE`s at 0x00A3BA9C and 0x00A3BAA3), and an
+/// animation of 0 is none: the 0 the function returns there, which the caller tests (`TEST EDI, EDI` at 0x0074FA35,
+/// `TEST EBX, EBX` at 0x0074FA7F). Any other cell, a negative one too, is returned whole (`MOV EAX, [EDX + ESI*4]` at
+/// 0x00A3BAAE).
 pub fn get_transition_animation(
     count: i32,
     from: i32,
@@ -50,7 +52,8 @@ pub fn get_transition_animation(
     cell(from.into(), to.into()).filter(|&id| id != 0)
 }
 
-/// A state's index into a placeable's patches, none for a negative state; the patch itself is none past the patch count.
+/// A state's index into a placeable's patches, none for a negative state; the patch itself is none past the patch
+/// count.
 pub fn patch_index(state: i32) -> Option<usize> {
     usize::try_from(state).ok()
 }
@@ -60,20 +63,20 @@ pub fn facing_direction(degrees: f32) -> Vec2 {
     Vec3::from_angle(degrees).xy() // `Vector3::FromAngle` 0x004EAE30
 }
 
-/// Whether a placeable's walk patch is taken out for being dead: `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73) with
-/// health at or below 0 and a type that IS removed when dead (`IsRemovedWhenDead` 0x0074D1B0, `RemoveWhenDead`) takes the
-/// state's patch out (`ApplyWalkPatch` 0x0074DBA0, flag 1) and its collision off; a type that stays keeps its patch. A dead
-/// one of the removed kind is not stamped again either: ApplyWalkPatch returns at once for health below 1 and that type.
-/// The engine acts on the call; here the state's health stands for it, as the exe tests it: the health (+0x66C), which the
-/// constructor sets to 0 (`InitFields` 0x0074EEC4, DAOLib dev/PLACEABLES.md) and the template's or the instance's Health
-/// replaces, below 1. `Placeable_HandleSpawned` (placeable_h.nss) raises only the maximum (`SetMaxHealth` leaves the health), so
-/// a placeable of a removed-when-dead type whose health is 0 is never stamped.
+/// Whether a placeable's walk patch is taken out for being dead: `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73)
+/// with health at or below 0 and a type that IS removed when dead (`IsRemovedWhenDead` 0x0074D1B0, `RemoveWhenDead`)
+/// takes the state's patch out (`ApplyWalkPatch` 0x0074DBA0, flag 1) and its collision off; a type that stays keeps its
+/// patch. A dead one of the removed kind is not stamped again either: ApplyWalkPatch returns at once for health below 1
+/// and that type. The engine acts on the call; here the state's health stands for it, as the exe tests it: the health
+/// (+0x66C), which the constructor sets to 0 (`InitFields` 0x0074EEC4, DAOLib dev/PLACEABLES.md) and the template's or
+/// the instance's Health replaces, below 1. `Placeable_HandleSpawned` (placeable_h.nss) raises only the maximum
+/// (`SetMaxHealth` leaves the health), so a placeable of a removed-when-dead type whose health is 0 is never stamped.
 pub fn patch_lost_dead(placeable: Option<&Placeable>, removed_when_dead: impl FnOnce() -> bool) -> bool {
     placeable.map(|h| h.durability.health).unwrap_or(0) < 1 && removed_when_dead()
 }
 
-/// The radius of the circle a placeable with no patch for its state has for the rectangle, 4 times the user's PersonalSpace (read at
-/// 0x0074F240).
+/// The radius of the circle a placeable with no patch for its state has for the rectangle, 4 times the user's
+/// PersonalSpace (read at 0x0074F240).
 pub fn no_patch_radius(personal_space: f32) -> f32 {
     4.0 * personal_space
 }
@@ -82,11 +85,12 @@ pub fn no_patch_radius(personal_space: f32) -> f32 {
 /// `CacheBodyBagAppearanceType` 0x0074CB30).
 pub const BODY_BAG_APPEARANCE: &str = "placeable.container.body_bag_appearance";
 
-/// `CCPlaceable::CacheBodyBagAppearanceType` (0x0074CB30): the first time it is asked (the cache, +0x668, at 0), the appearance row of
-/// a creature is kept, its word (+0x58 of its +0x7B0 record, 0x0074CB5B): the one the asker passes (the decay step's
-/// `GetBodyBagModelName(bag, creature)`, 0x00752764), else the one the bag holds (+0x664, `GetCreatureById`, 0x0074CB43); none
-/// gives 0, which is kept too (0x0074CB5E to 0x0074CB67). Asked again, it keeps what it has unless that is 0. One cache for the
-/// model's name (`GetBodyBagModelName` 0x0074CB80) and the use radius (`GetBodyBagPersonalSpace` 0x0074CC30).
+/// `CCPlaceable::CacheBodyBagAppearanceType` (0x0074CB30): the first time it is asked (the cache, +0x668, at 0), the
+/// appearance row of a creature is kept, its word (+0x58 of its +0x7B0 record, 0x0074CB5B): the one the asker passes
+/// (the decay step's `GetBodyBagModelName(bag, creature)`, 0x00752764), else the one the bag holds (+0x664,
+/// `GetCreatureById`, 0x0074CB43); none gives 0, which is kept too (0x0074CB5E to 0x0074CB67). Asked again, it keeps
+/// what it has unless that is 0. One cache for the model's name (`GetBodyBagModelName` 0x0074CB80) and the use radius
+/// (`GetBodyBagPersonalSpace` 0x0074CC30).
 pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32, creature: Option<u32>) {
     if world.get(bag).is_none() {
         return;
@@ -121,8 +125,9 @@ pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32,
     }
 }
 
-/// `CCPlaceable::GetBodyBagModelName` (0x0074CB80): the cache asked with `creature` ([`cache_body_bag_appearance_type`]), then
-/// apr_base's `CorpseModel` of that row (column hash 0xCE39BFCD), or `PLC_BonePile_01_0` where it is empty or there is none.
+/// `CCPlaceable::GetBodyBagModelName` (0x0074CB80): the cache asked with `creature`
+/// ([`cache_body_bag_appearance_type`]), then apr_base's `CorpseModel` of that row (column hash 0xCE39BFCD), or
+/// `PLC_BonePile_01_0` where it is empty or there is none.
 pub fn get_body_bag_model_name(
     world: &mut crate::world::World,
     data: Option<&dyn crate::world::game::Data>,
@@ -142,28 +147,30 @@ pub fn get_body_bag_model_name(
 /// The model a body bag takes where its creature's appearance names none (`GetBodyBagModelName` 0x0074CB80).
 pub const BONE_PILE_MODEL: &str = "PLC_BonePile_01_0";
 
-/// The slack `MeleeRingSpot` (0x0074F240) adds to a body bag's circle (`s_useSpotExtraRadius`, 0x00C0CBC4, 5.0 in the image).
+/// The slack `MeleeRingSpot` (0x0074F240) adds to a body bag's circle (`s_useSpotExtraRadius`, 0x00C0CBC4, 5.0 in the
+/// image).
 const USE_SPOT_EXTRA_RADIUS: f32 = 5.0;
 
-/// `CCPlaceable::GetBodyBagPersonalSpace` (0x0074CC30): the held creature's PerSpace, apr_base's cell (worksheet 2) at the cached
-/// appearance row (`FindTable(2)`, slot 0x24 with the hash 0xB04DB298). The out-float starts at 0.0 (`FLDZ`, 0x0074CC4D) and the
-/// lookup writes it only on a hit, so a missing row, cell or table gives 0.0, not the 0.6 [`crate::game::combat::attack::reach::per_space_of`] falls back to
-/// for a creature's own personal space.
+/// `CCPlaceable::GetBodyBagPersonalSpace` (0x0074CC30): the held creature's PerSpace, apr_base's cell (worksheet 2) at
+/// the cached appearance row (`FindTable(2)`, slot 0x24 with the hash 0xB04DB298). The out-float starts at 0.0 (`FLDZ`,
+/// 0x0074CC4D) and the lookup writes it only on a hit, so a missing row, cell or table gives 0.0, not the 0.6
+/// [`crate::game::combat::attack::reach::per_space_of`] falls back to for a creature's own personal space.
 pub fn get_body_bag_personal_space(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> f32 {
     data.and_then(|d| d.m2da_float(crate::TABLE_APPEARANCE, "PerSpace", appearance, ""))
         .unwrap_or(0.0)
 }
 
-/// The radius of that circle for a body bag with its creature (+0x664 not -1): the creature's PerSpace (`GetBodyBagPersonalSpace`
-/// 0x0074CC30, apr_base by the cached appearance) + 0.5 + the slack + the user's PersonalSpace, in place of 4 times the latter.
+/// The radius of that circle for a body bag with its creature (+0x664 not -1): the creature's PerSpace
+/// (`GetBodyBagPersonalSpace` 0x0074CC30, apr_base by the cached appearance) + 0.5 + the slack + the user's
+/// PersonalSpace, in place of 4 times the latter.
 pub fn body_bag_radius(bag_space: f32, personal_space: f32) -> f32 {
     bag_space + 0.5 + USE_SPOT_EXTRA_RADIUS + personal_space
 }
 
 /// The radius of the circle `MeleeRingSpot` (0x0074F240) makes about a placeable its patch gives no spot for
-/// (0x0074F2F9..0x0074F324, [`crate::ai::pathfinding::UseRing::circle`]): a body bag holding its creature (+0x664 not -1)
-/// has [`body_bag_radius`] of the creature's PerSpace by the appearance it cached (`GetBodyBagPersonalSpace` 0x0074CC30 at
-/// 0x0074F305), any other placeable [`no_patch_radius`].
+/// (0x0074F2F9..0x0074F324, [`crate::ai::pathfinding::UseRing::circle`]): a body bag holding its creature (+0x664 not
+/// -1) has [`body_bag_radius`] of the creature's PerSpace by the appearance it cached (`GetBodyBagPersonalSpace`
+/// 0x0074CC30 at 0x0074F305), any other placeable [`no_patch_radius`].
 pub fn use_circle_radius(
     data: Option<&dyn crate::world::game::Data>,
     target: Option<&Placeable>,

@@ -2,10 +2,11 @@
 //! command, an effect, an item property, a player), held by value in the cell that holds them. To go to `scripting/`.
 //!
 //! The exe keeps each as a C++ object the cell points to: a copy of the cell copies the object
-//! (`CopyGameDefinedStructure` 0x00674AF0 from `CVirtualMachineStack::CopyValue` 0x00A2D4E0), and the object is freed with
-//! its cell (`DestroyGameDefinedStructure` 0x0066DFB0 from `FreeCellValue` 0x00A2F260), the variable, the queued event or
-//! the object that holds it. No script command changes a structure in place (each setter makes a new one), so here a
-//! structure is shared by its copies ([`std::sync::Arc`], [`crate::scripting::value::Engine`]) and dropped with the last.
+//! (`CopyGameDefinedStructure` 0x00674AF0 from `CVirtualMachineStack::CopyValue` 0x00A2D4E0), and the object is freed
+//! with its cell (`DestroyGameDefinedStructure` 0x0066DFB0 from `FreeCellValue` 0x00A2F260), the variable, the queued
+//! event or the object that holds it. No script command changes a structure in place (each setter makes a new one), so
+//! here a structure is shared by its copies ([`std::sync::Arc`], [`crate::scripting::value::Engine`]) and dropped with
+//! the last.
 
 use crate::game::commands::CommandData;
 use crate::game::commands::Location;
@@ -18,7 +19,8 @@ pub enum EngineData {
     Event(EventData),
     Location(Location),
     Command(CommandData),
-    /// An effect; an item property is one too (`CreateGameDefinedStructure` 0x00652D60 makes a `CGameEffect` for type 4).
+    /// An effect; an item property is one too (`CreateGameDefinedStructure` 0x00652D60 makes a `CGameEffect` for type
+    /// 4).
     Effect(EffectData),
     /// A player: the exe's cell holds the `CCPlayer` pointer itself (type 5 is copied as given, 0x00674AF0), here the
     /// handle the variable tables give.

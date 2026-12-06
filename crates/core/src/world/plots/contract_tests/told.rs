@@ -1,5 +1,6 @@
-//! What a flag set TRUE tells the player: a quest filed, updated or completed with its alerts, the story text, the map's
-//! destinations, a codex article unlocked, a tutorial page queued; and what a repeated or a FALSE set tells nobody.
+//! What a flag set TRUE tells the player: a quest filed, updated or completed with its alerts, the story text, the
+//! map's destinations, a codex article unlocked, a tutorial page queued; and what a repeated or a FALSE set tells
+//! nobody.
 
 use super::*;
 use crate::gui::GameMode;
@@ -33,9 +34,9 @@ fn quest_tables(plot_ref: &str) -> Fixture {
     Fixture::default().tables(rows).strings(strings)
 }
 
-/// The quests (resref, entry type, parent, priority, name), each GUID its resref in capitals, its name its own string, with
-/// flags 0 text 10; 1 text 11, ending; 2 text 12; 3 no text, ending; 5 text 15; [`DEFINED`] text 20 pointing at "door";
-/// each flag's area tag "area<id>" and offer "offer<id>".
+/// The quests (resref, entry type, parent, priority, name), each GUID its resref in capitals, its name its own string,
+/// with flags 0 text 10; 1 text 11, ending; 2 text 12; 3 no text, ending; 5 text 15; [`DEFINED`] text 20 pointing at
+/// "door"; each flag's area tag "area<id>" and offer "offer<id>".
 const QUESTS: [(&str, i32, &str, i32, u32); 10] = [
     ("top1", 1, "grp", 0, 50),
     ("top2", 1, "", 2, 51),
@@ -66,8 +67,9 @@ fn quest_flag(id: i32, journal: u32, ends_plot: bool) -> PlotFlagData {
     }
 }
 
-/// The world of [`QUESTS`], with "texts" (type 1, priority 5, name 60: 0 text 9, 1 text 8, 2 text 7, 3 none), "nameless" (type 1,
-/// priority 5, no name) and "assisting" (0 points at "npc", 1 stops pointing at it, 2 at "foo", "Foo", "bar", "foo").
+/// The world of [`QUESTS`], with "texts" (type 1, priority 5, name 60: 0 text 9, 1 text 8, 2 text 7, 3 none),
+/// "nameless" (type 1, priority 5, no name) and "assisting" (0 points at "npc", 1 stops pointing at it, 2 at "foo",
+/// "Foo", "bar", "foo").
 fn quests() -> World {
     let flags = || {
         let defined = PlotFlagData {
@@ -213,9 +215,9 @@ fn a_flag_set_false_tells_nothing() {
     }
 }
 
-/// When a top quest not in PlotList gets a flag with text that does not end it, the plot manager shall immediately raise
-/// the quest banner if its priority is 0 or 1. [SetPlotFlag 0x0075F7E0: 0x0075FEFD, AddUberQuestAlert 0x00628FE0 at
-/// 0x0075FF59; IsInPlotList 0x006EBB70 exact; IsInPlotGroups 0x006EBAC0]
+/// When a top quest not in PlotList gets a flag with text that does not end it, the plot manager shall immediately
+/// raise the quest banner if its priority is 0 or 1. [SetPlotFlag 0x0075F7E0: 0x0075FEFD, AddUberQuestAlert 0x00628FE0
+/// at 0x0075FF59; IsInPlotList 0x006EBB70 exact; IsInPlotGroups 0x006EBAC0]
 #[test]
 fn a_new_top_quest_of_priority_0_or_1_gets_the_banner() {
     struct Case {
@@ -295,9 +297,9 @@ fn a_quest_flag_filed_without_a_banner_says_updated() {
     }
 }
 
-/// When an ending flag of a quest in PlotList is set TRUE, the plot manager shall in this order: raise the alert, saying
-/// completed for a top quest and updated for a part, then complete the plot. [SetPlotFlag 0x0075F7E0: 0x0075FFD9,
-/// 0x007600F0, CompletePlot 0x006F5380 at 0x00760101]
+/// When an ending flag of a quest in PlotList is set TRUE, the plot manager shall in this order: raise the alert,
+/// saying completed for a top quest and updated for a part, then complete the plot. [SetPlotFlag 0x0075F7E0:
+/// 0x0075FFD9, 0x007600F0, CompletePlot 0x006F5380 at 0x00760101]
 #[test]
 fn an_ending_flag_of_a_listed_quest_alerts_then_completes_it() {
     struct Case {
@@ -408,8 +410,8 @@ fn a_quests_flag_with_text_files_its_entry() {
     assert_eq!(filed, [("lot100pt_chanter", "", "lot_plot_group"), ("lot100pt_bandits2", "lot100pt_chanter", ""), ("lot100pt_bandits2_sub", "lot100pt_bandits2", "")]);
 }
 
-/// If a quest flag's journal text does not resolve or is empty, then the plot manager shall immediately file nothing for
-/// it and leave a listed entry's text as it was. [SetPlotFlag 0x0075F7E0's gate; LocString::HasText 0x004D1ED0:
+/// If a quest flag's journal text does not resolve or is empty, then the plot manager shall immediately file nothing
+/// for it and leave a listed entry's text as it was. [SetPlotFlag 0x0075F7E0's gate; LocString::HasText 0x004D1ED0:
 /// 0x004D1EDA, 0x004D1EE3, 0x004D1EE9]
 #[test]
 fn a_quest_flag_without_text_files_nothing() {
@@ -462,8 +464,8 @@ fn a_part_of_a_quest_not_listed_waits_unseen() {
     assert!(listed(&w).is_empty() && banners(&w).is_empty() && notices(&w).is_empty());
 }
 
-/// If a board quest's flag is the VisibleFlag of the jobboardplots row whose PlotRef is its resref exactly, then the plot
-/// manager shall immediately file nothing for it. [SetPlotFlag 0x0075F7E0: 0x0075FD41, std::operator== 0x004C0DE0]
+/// If a board quest's flag is the VisibleFlag of the jobboardplots row whose PlotRef is its resref exactly, then the
+/// plot manager shall immediately file nothing for it. [SetPlotFlag 0x0075F7E0: 0x0075FD41, std::operator== 0x004C0DE0]
 #[test]
 fn a_board_quests_visible_flag_files_nothing() {
     struct Case {
@@ -497,8 +499,8 @@ fn a_plot_of_no_quest_or_codex_type_tells_nothing() {
     assert!(read_by(&mut w, &quest_tables("board_top"), "story", 0));
 }
 
-/// When a quest alert is raised, the plot manager shall immediately give it the game mode of that moment, kept after the
-/// mode changes. [AddJournalAlert 0x00629CA0: the loading test at 0x00629CAE, from SetPlotFlag 0x0075F7E0]
+/// When a quest alert is raised, the plot manager shall immediately give it the game mode of that moment, kept after
+/// the mode changes. [AddJournalAlert 0x00629CA0: the loading test at 0x00629CAE, from SetPlotFlag 0x0075F7E0]
 #[test]
 fn a_quest_alert_keeps_the_mode_it_was_raised_in() {
     let mut w = quests();
@@ -509,8 +511,8 @@ fn a_quest_alert_keeps_the_mode_it_was_raised_in() {
     assert_eq!(modes, [GameMode::Loading]);
 }
 
-/// When a flag of the journal's story plot is set TRUE, the plot manager shall immediately make its journal text the story
-/// text, changed or not. [SetPlotFlag 0x0075F7E0: 0x0075FBB7..0x0075FC40, GetStoryPlotResRef at 0x0075FBEA]
+/// When a flag of the journal's story plot is set TRUE, the plot manager shall immediately make its journal text the
+/// story text, changed or not. [SetPlotFlag 0x0075F7E0: 0x0075FBB7..0x0075FC40, GetStoryPlotResRef at 0x0075FBEA]
 #[test]
 fn a_story_plot_flag_sets_the_story_text() {
     struct Case {
@@ -536,9 +538,9 @@ fn a_story_plot_flag_sets_the_story_text() {
     }
 }
 
-/// When a defined flag with text is set TRUE, the plot manager shall immediately tell the journal again at every such set,
-/// and point the map at none of its assist tags. [SetPlotFlag 0x0075F7E0: GetStoredFlag of a flag past 127 is 0, the gate
-/// 0x0075FC78; the branch at 0x0075F94B passes the assists]
+/// When a defined flag with text is set TRUE, the plot manager shall immediately tell the journal again at every such
+/// set, and point the map at none of its assist tags. [SetPlotFlag 0x0075F7E0: GetStoredFlag of a flag past 127 is 0,
+/// the gate 0x0075FC78; the branch at 0x0075F94B passes the assists]
 #[test]
 fn a_defined_flags_set_tells_the_journal_every_time_and_points_the_map_nowhere() {
     let mut w = quests();
@@ -614,7 +616,8 @@ fn codex_tables() -> Fixture {
         .strings(Strings::default().string(7, "text"))
 }
 
-/// A world of one codex plot of `entry_type`, priority 0, resref "cod_a", its flag 2 of text 7, with its locked article.
+/// A world of one codex plot of `entry_type`, priority 0, resref "cod_a", its flag 2 of text 7, with its locked
+/// article.
 fn one_article(entry_type: i32) -> World {
     let flags = vec![PlotFlagData {
         journal: 7,
@@ -645,9 +648,9 @@ fn a_codex_flag_with_text_unlocks_its_article_unread() {
     assert_eq!(w.plots().journal.codex.get_unread_codex_entry_names(), ["codex_art"]);
 }
 
-/// When a codex article is updated by a set of a plot not of a tutorial type, the codex shall immediately queue event 100
-/// to the module, string 0 the resref, int 0 = 1 when the article was locked. [UpdateCodexEntry 0x006F42D0, notify from
-/// SetPlotFlag 0x0075F7E0: !IsTutorialType 0x0075BCF0]
+/// When a codex article is updated by a set of a plot not of a tutorial type, the codex shall immediately queue event
+/// 100 to the module, string 0 the resref, int 0 = 1 when the article was locked. [UpdateCodexEntry 0x006F42D0, notify
+/// from SetPlotFlag 0x0075F7E0: !IsTutorialType 0x0075BCF0]
 #[test]
 fn a_codex_update_queues_event_100_to_the_module() {
     let (mut w, _) = game();
@@ -668,8 +671,8 @@ fn a_codex_update_queues_event_100_to_the_module() {
     assert!(queued(&w, CODEX_UPDATED_EVENT).is_empty());
 }
 
-/// When a codex article that was locked is unlocked by a set of a plot of priority 0 or 1 and not of a tutorial type, the
-/// codex shall immediately raise the codex banner. [UpdateCodexEntry 0x006F42D0, AddUberCodexAlert]
+/// When a codex article that was locked is unlocked by a set of a plot of priority 0 or 1 and not of a tutorial type,
+/// the codex shall immediately raise the codex banner. [UpdateCodexEntry 0x006F42D0, AddUberCodexAlert]
 #[test]
 fn a_newly_unlocked_article_raises_the_codex_banner() {
     struct Case {
@@ -690,8 +693,8 @@ fn a_newly_unlocked_article_raises_the_codex_banner() {
     }
 }
 
-/// When a flag of a plot whose plottypes IsTutorial cell is not 0 is set TRUE, the plot manager shall immediately queue a
-/// tutorial page, with the ShowTutorials option on. [SetPlotFlag 0x0075F7E0: 0x0076014A, 0x00760162; IsTutorialType
+/// When a flag of a plot whose plottypes IsTutorial cell is not 0 is set TRUE, the plot manager shall immediately queue
+/// a tutorial page, with the ShowTutorials option on. [SetPlotFlag 0x0075F7E0: 0x0076014A, 0x00760162; IsTutorialType
 /// 0x0075BCF0, SETNZ at 0x0075BD27]
 #[test]
 fn a_tutorial_types_flag_queues_a_page() {
@@ -734,9 +737,9 @@ fn a_tutorial_types_flag_queues_a_page() {
     }
 }
 
-/// When a tutorial plot's flag n is set TRUE, the plot manager shall immediately set flag n + 1 TRUE through the same set
-/// and key while the plot lists it, ShowTutorials on or off. [SetPlotFlag 0x0075F7E0: 0x007601AB..0x007601C5, the key
-/// passed on at 0x007601AE; HasFlag 0x0075F640, 0x0075F67E]
+/// When a tutorial plot's flag n is set TRUE, the plot manager shall immediately set flag n + 1 TRUE through the same
+/// set and key while the plot lists it, ShowTutorials on or off. [SetPlotFlag 0x0075F7E0: 0x007601AB..0x007601C5, the
+/// key passed on at 0x007601AE; HasFlag 0x0075F640, 0x0075F67E]
 #[test]
 fn a_tutorial_flag_sets_the_next_while_the_plot_lists_it() {
     struct Case {

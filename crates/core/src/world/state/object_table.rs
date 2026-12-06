@@ -42,8 +42,8 @@ use bevy_ecs::world::DeferredWorld;
 use std::collections::BTreeMap;
 
 /// An object's id (`CGameObject`'s id, what `CGameObjectArray` finds it by): the component that makes an entity one of
-/// the world's objects. Immutable, so its hooks see every change: an insert lists the entity under the id in [`Objects`],
-/// a discard (a re-insert under another id, a despawn) takes it off.
+/// the world's objects. Immutable, so its hooks see every change: an insert lists the entity under the id in
+/// [`Objects`], a discard (a re-insert under another id, a despawn) takes it off.
 #[derive(bevy_ecs::component::Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[component(immutable)]
 #[component(on_insert = ObjectId::listed, on_discard = ObjectId::unlisted)]
@@ -72,15 +72,15 @@ impl ObjectId {
     }
 }
 
-/// An object's type as it was made (`CGameObject`'s type byte, what `GetObjectType` answers), beside its [`ObjectId`]: what
-/// a query over one kind of object filters by. The rules read [`Object::kind`], which a test may change on an object made;
-/// this is the kind the object was made as.
+/// An object's type as it was made (`CGameObject`'s type byte, what `GetObjectType` answers), beside its [`ObjectId`]:
+/// what a query over one kind of object filters by. The rules read [`Object::kind`], which a test may change on an
+/// object made; this is the kind the object was made as.
 #[derive(bevy_ecs::component::Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[component(immutable)]
 pub struct Kind(pub ObjectType);
 
-/// The world database (`WorldDatabase`, DAOLib dev/SAVES.md): every object's entity by its id, in ascending id order, kept
-/// by [`ObjectId`]'s hooks, and the id pools every object's id comes from.
+/// The world database (`WorldDatabase`, DAOLib dev/SAVES.md): every object's entity by its id, in ascending id order,
+/// kept by [`ObjectId`]'s hooks, and the id pools every object's id comes from.
 #[derive(bevy_ecs::resource::Resource, Debug, Default)]
 pub struct Objects {
     by_id: BTreeMap<u32, Entity>,
@@ -116,9 +116,10 @@ impl World {
         self.add_as(None, kind, tag, resref, area, position)
     }
 
-    /// Adds an object under the id a save kept for it (issue #20), else the next free one (`WorldDatabase::AddObject` 0x004D6760,
-    /// `AddObjectWithId` 0x004D6610: [`area_index::WorldIds::take`](crate::world::area_index::WorldIds::take)): the pool's cursor moves up to a saved id, so what is made
-    /// later never takes it.
+    /// Adds an object under the id a save kept for it (issue #20), else the next free one (`WorldDatabase::AddObject`
+    /// 0x004D6760, `AddObjectWithId` 0x004D6610:
+    /// [`area_index::WorldIds::take`](crate::world::area_index::WorldIds::take)): the pool's cursor moves up to a saved
+    /// id, so what is made later never takes it.
     pub fn add_as(
         &mut self,
         wanted: Option<u32>,
@@ -172,12 +173,13 @@ impl World {
         if kind.is_object() {
             self.visible_order.push(id);
         }
-        // Registered under its tag as it is made (`CGameObjectArray::AddObject`), and in the lists of the area it is made in.
+        // Registered under its tag as it is made (`CGameObjectArray::AddObject`), and in the lists of the area it is
+        // made in.
         self.register(id);
         self.join_lists(id, area);
-        // `AIMaster::SetAILevel(this, 0)` as each is made (`CCPlaceable::InitFields` at 0x0074EF7A, `CCTrigger::CCTrigger` at
-        // 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085): on list 0 from now, behind those listed
-        // before it (`LevelList::AddUnique` 0x0064B2B0).
+        // `AIMaster::SetAILevel(this, 0)` as each is made (`CCPlaceable::InitFields` at 0x0074EF7A,
+        // `CCTrigger::CCTrigger` at 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085): on list 0
+        // from now, behind those listed before it (`LevelList::AddUnique` 0x0064B2B0).
         if matches!(
             kind,
             ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect
@@ -188,8 +190,8 @@ impl World {
                 o.ai_level.level = crate::world::objects::placeables::INITIAL_AI_LEVEL;
             }
         }
-        // A creature entering an area is placed (SetLocation 0x00696F90 runs UpdateAILevel), and is in its area's scene at once
-        // (a controller made with it joins the scene's list then, not at the next frame's rebuild).
+        // A creature entering an area is placed (SetLocation 0x00696F90 runs UpdateAILevel), and is in its area's scene
+        // at once (a controller made with it joins the scene's list then, not at the next frame's rebuild).
         if kind == ObjectType::Creature {
             self.scene_creatures.join(area, id);
             crate::ai::ai_level::update_ai_level(self, id);
@@ -208,9 +210,10 @@ impl World {
         self.get_mut(id).filter(|o| o.kind.is_object())
     }
 
-    /// A creature's own fields as `CClientExoApp::GetCreatureById` (0x005D58C0) finds them: none alike for an id naming no
-    /// object (`CGameObjectArray::GetGameObject` failing) and for an object that is not a creature (its type byte, +0x14,
-    /// not 6). The one lookup a rule that reads a creature's fields by id makes; the answer it gives for none is its own.
+    /// A creature's own fields as `CClientExoApp::GetCreatureById` (0x005D58C0) finds them: none alike for an id naming
+    /// no object (`CGameObjectArray::GetGameObject` failing) and for an object that is not a creature (its type byte,
+    /// +0x14, not 6). The one lookup a rule that reads a creature's fields by id makes; the answer it gives for none is
+    /// its own.
     pub fn creature(&self, id: u32) -> Option<&crate::game::combat::CreatureData> {
         self.part(id)
     }
@@ -265,7 +268,8 @@ impl World {
         }
     }
 
-    /// Puts the first id pool's cursor to the save's, where the game numbered its last object (`IdPool::Load` 0x004D5CD0).
+    /// Puts the first id pool's cursor to the save's, where the game numbered its last object (`IdPool::Load`
+    /// 0x004D5CD0).
     pub fn number_from(&mut self, id: u32) {
         self.0.resource_mut::<Objects>().ids.load(0, id.saturating_sub(1));
     }
@@ -286,8 +290,8 @@ impl World {
         self.0.resource_mut::<Objects>().ids.load(pool, cursor);
     }
 
-    /// Every object's id, in ascending order: [`Objects`] keeps them ordered, so every pass over them takes the same order
-    /// each run, whatever order their entities were made in.
+    /// Every object's id, in ascending order: [`Objects`] keeps them ordered, so every pass over them takes the same
+    /// order each run, whatever order their entities were made in.
     pub fn ids(&self) -> Vec<u32> {
         self.0.resource::<Objects>().by_id.keys().copied().collect()
     }
@@ -301,7 +305,8 @@ impl World {
             .filter_map(move |&e| ecs.get::<Object>(e))
     }
 
-    /// The entity of the object of id `id`: what a host that keeps its own components on an object's entity reaches it by.
+    /// The entity of the object of id `id`: what a host that keeps its own components on an object's entity reaches it
+    /// by.
     pub fn entity_of(&self, id: u32) -> Option<Entity> {
         self.0.resource::<Objects>().entity(id)
     }
@@ -390,8 +395,8 @@ impl World {
         self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;
     }
 
-    /// The object of id `id` taken out of the table and its entity despawned, with none of a destruction's steps: what is
-    /// made and never placed leaves no trace but its spent id, which its pool's cursor keeps.
+    /// The object of id `id` taken out of the table and its entity despawned, with none of a destruction's steps: what
+    /// is made and never placed leaves no trace but its spent id, which its pool's cursor keeps.
     pub(crate) fn despawn_object(&mut self, id: u32) -> Option<Object> {
         let entity = self.entity_of(id)?;
         let o = self.0.entity_mut(entity).take::<Object>();
@@ -400,21 +405,21 @@ impl World {
         o
     }
 
-    /// An area's objects let go (the party left it; the host wrote them to the save tree first): destroyed with what they
-    /// hold. The queue is left alone, as the engine's is (lib-agent-2): AIMaster's one global queue (app+0x1AC) is
-    /// neither purged nor saved by an area swap (0x00683C80 writes no events); an event is delivered by target id,
-    /// and ProcessEvent (0x0064A8C0) frees it silently when no object answers (0x0064A9B5, `dispatch`). So one not
-    /// yet due reaches the object rebuilt under the same id, and one that falls due while the object is absent is
-    /// dropped. A creator is never resolved, only passed through. The perception lists keep the dead ids until the
-    /// perceiver's next update drops them by lookup (perception.rs). What the host keeps by object id (path
-    /// blockers, the walkers' motion) is dropped here; what the rules told the
-    /// host for an object's body (its additive animations, its release's play) finds no drawing of the object once its
-    /// entity is gone. And the melee rings: released as the attacker's command ends (0x006A3610, 0x007CC060). A destroyed creature's
-    /// command ends before it goes: `CCCreature::~CCCreature` (0x006BAFE0) and event 0xB's handler (`CCObject::EventHandler`
-    /// 0x00698A50, slot 0xFC) both run `CCCreature::RemoveFromArea` (0x006B6E60), which calls `ClearAllCommands(1, 0)`
-    /// (0x0073C930), whose `ClearCurrentCommand` (0x0073C730) ends the current command through `Commands::End`: `EndShared`
-    /// (0x00746900, at 0x00746A65) releases the claim on the target's rings. So the claims go with the attacker, here at once (a claim by
-    /// a missing id would otherwise mark a place taken, `MeleeRing::MarkPerceivedBody` 0x007CC870).
+    /// An area's objects let go (the party left it; the host wrote them to the save tree first): destroyed with what
+    /// they hold. The queue is left alone, as the engine's is (lib-agent-2): AIMaster's one global queue (app+0x1AC) is
+    /// neither purged nor saved by an area swap (0x00683C80 writes no events); an event is delivered by target id, and
+    /// ProcessEvent (0x0064A8C0) frees it silently when no object answers (0x0064A9B5, `dispatch`). So one not yet due
+    /// reaches the object rebuilt under the same id, and one that falls due while the object is absent is dropped. A
+    /// creator is never resolved, only passed through. The perception lists keep the dead ids until the perceiver's
+    /// next update drops them by lookup (perception.rs). What the host keeps by object id (path blockers, the walkers'
+    /// motion) is dropped here; what the rules told the host for an object's body (its additive animations, its
+    /// release's play) finds no drawing of the object once its entity is gone. And the melee rings: released as the
+    /// attacker's command ends (0x006A3610, 0x007CC060). A destroyed creature's command ends before it goes:
+    /// `CCCreature::~CCCreature` (0x006BAFE0) and event 0xB's handler (`CCObject::EventHandler` 0x00698A50, slot 0xFC)
+    /// both run `CCCreature::RemoveFromArea` (0x006B6E60), which calls `ClearAllCommands(1, 0)` (0x0073C930), whose
+    /// `ClearCurrentCommand` (0x0073C730) ends the current command through `Commands::End`: `EndShared` (0x00746900, at
+    /// 0x00746A65) releases the claim on the target's rings. So the claims go with the attacker, here at once (a claim
+    /// by a missing id would otherwise mark a place taken, `MeleeRing::MarkPerceivedBody` 0x007CC870).
     pub fn unload(&mut self, ids: &[u32]) {
         let gone: std::collections::HashSet<u32> = ids.iter().copied().collect();
         for id in ids {
@@ -428,11 +433,12 @@ impl World {
     /// Removes an object: its entity is despawned, which is how the host learns of it (the despawn of its
     /// [`ObjectId`]). An item leaves whoever holds it (items.rs); the items an object holds go with it.
     pub fn destroy(&mut self, id: u32) -> Option<Object> {
-        // A creature destroyed in an area is taken out of it first (`~CCCreature` 0x006BAFE0 calls `RemoveFromArea` 0x006B6E60 where
-        // `CCObject::GetArea` 0x00695CD0 finds one): its regions left with EXIT to each (0x006AE100 with an empty
-        // set, aoe.rs), its areas of effect removed from the area, its commands cleared.
+        // A creature destroyed in an area is taken out of it first (`~CCCreature` 0x006BAFE0 calls `RemoveFromArea`
+        // 0x006B6E60 where `CCObject::GetArea` 0x00695CD0 finds one): its regions left with EXIT to each (0x006AE100
+        // with an empty set, aoe.rs), its areas of effect removed from the area, its commands cleared.
         let creature = self.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
-        // Before that it leaves the party (`CCParty::Remove` and `RemoveFromPartyPool` forced, 0x006BB120 and 0x006BB131).
+        // Before that it leaves the party (`CCParty::Remove` and `RemoveFromPartyPool` forced, 0x006BB120 and
+        // 0x006BB131).
         if creature {
             crate::game::party::membership::remove_destroyed(self, id);
         }
@@ -447,18 +453,18 @@ impl World {
             // Off the corpses waiting to decay (`VectorRemoveValue` on 0x00C3552C, 0x006BB15D), the list's only remover
             // besides the decay's own end.
             self.deaths_mut().decay.forget(id);
-            // Off its AI level's list (`AIMaster::ClearAILevel` 0x0064B240, CALL 0x006BB20F, with the AI master app+0x1AC).
+            // Off its AI level's list (`AIMaster::ClearAILevel` 0x0064B240, CALL 0x006BB20F, with the AI master
+            // app+0x1AC).
             crate::ai::ai_level::clear_ai_level(self, id);
         }
-        // An item's destructor (`CCItem::~CCItem` 0x00755F60) clears its AI level too (`AIMaster::ClearAILevel` 0x0064B240,
-        // CALL 0x0075607A): an item holds none (-1) unless a script gave it one (`ForScript_SetAILevel` 0x0064B480), and
-        // then it leaves that level's list as it is destroyed. Its other steps leave nothing here: the tag index entry it
-        // drops (0x00600270) is `tagged`'s filter over the objects there are, its `RemoveFromArea` (0x00697060, where its
-        // possessor has an area, `CCItem::GetArea` 0x00753030) takes it off lists the object's removal below ends, and its
-        // animation's release (0x00752B80) is the host's.
-        // So do a placeable's, a trigger's and an area of effect's (`AIMaster::ClearAILevel` called by `CCPlaceable`'s
-        // 0x00751160, `CCTrigger`'s 0x0079ADD0 and `CCAreaOfEffectObject`'s 0x007E5770): off list 0, or the list a script
-        // moved it to.
+        // An item's destructor (`CCItem::~CCItem` 0x00755F60) clears its AI level too (`AIMaster::ClearAILevel`
+        // 0x0064B240, CALL 0x0075607A): an item holds none (-1) unless a script gave it one (`ForScript_SetAILevel`
+        // 0x0064B480), and then it leaves that level's list as it is destroyed. Its other steps leave nothing here: the
+        // tag index entry it drops (0x00600270) is `tagged`'s filter over the objects there are, its `RemoveFromArea`
+        // (0x00697060, where its possessor has an area, `CCItem::GetArea` 0x00753030) takes it off lists the object's
+        // removal below ends, and its animation's release (0x00752B80) is the host's. So do a placeable's, a trigger's
+        // and an area of effect's (`AIMaster::ClearAILevel` called by `CCPlaceable`'s 0x00751160, `CCTrigger`'s
+        // 0x0079ADD0 and `CCAreaOfEffectObject`'s 0x007E5770): off list 0, or the list a script moved it to.
         if self.get(id).is_some_and(|o| {
             matches!(
                 o.kind,
@@ -467,11 +473,11 @@ impl World {
         }) {
             crate::ai::ai_level::clear_ai_level(self, id);
         }
-        // An object's destructor ends all its effects with the script events off (the effects holder's 0x007A16F0, called
-        // from the object destructors at 0x0069A297 and 0x0068AADF: each valid effect through EndEffect 0x007A0A90): no
-        // REMOVE_EFFECT is raised, but a native type's remove handler runs. The area of effect an EFFECT_TYPE_AOE effect
-        // made (0x007A0520) is asked to be destroyed. The other native handlers (visuals, movement rate, alpha) leave
-        // nothing in this world once their holder is gone.
+        // An object's destructor ends all its effects with the script events off (the effects holder's 0x007A16F0,
+        // called from the object destructors at 0x0069A297 and 0x0068AADF: each valid effect through EndEffect
+        // 0x007A0A90): no REMOVE_EFFECT is raised, but a native type's remove handler runs. The area of effect an
+        // EFFECT_TYPE_AOE effect made (0x007A0520) is asked to be destroyed. The other native handlers (visuals,
+        // movement rate, alpha) leave nothing in this world once their holder is gone.
         let areas: Vec<u32> = self.effects(id).map_or_else(Vec::new, |o| {
             o.valid()
                 .filter(|e| e.kind == crate::game::effects::TYPE_AOE)
@@ -481,8 +487,8 @@ impl World {
         for aoe in areas {
             crate::game::combat::aoe::area_of_effect_effect_ended(self, aoe);
         }
-        // A placeable's destructor takes it out of its area first (`~CCPlaceable` 0x00751160 -> `CCPlaceable::RemoveFromArea`
-        // 0x00750A60): its patch lifted from the grid.
+        // A placeable's destructor takes it out of its area first (`~CCPlaceable` 0x00751160 ->
+        // `CCPlaceable::RemoveFromArea` 0x00750A60): its patch lifted from the grid.
         if self.get(id).is_some_and(|o| o.kind == ObjectType::Placeable) {
             self.apply_current_walk_patch(id, crate::world::objects::walk_patch::PatchWrite::Lift);
         }
@@ -495,14 +501,16 @@ impl World {
         let item = self.remove_part::<crate::game::items::ItemData>(id);
         let creature = self.remove_part::<crate::game::combat::CreatureData>(id);
         let o = self.despawn_object(id)?;
-        // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0, 1)`).
+        // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0,
+        // 1)`).
         let clear = crate::conversation::ambient::BarkClear::of(id, true);
         if !self.bark_clears.contains(&clear) {
             self.bark_clears.push(clear);
         }
-        // Its floaties go with it (`RemoveFloatiesOfOwner` 0x0063DD70, the floaty layer's `markers` for an object gone), and its
-        // visual effects are stopped gracefully (`RemoveEffectsOfObject(id, true)` 0x0079EC20, ~CCObject's at 0x0069A440). A
-        // creature's are destroyed at once before that (`~CCCreature` passes false, `PUSH EBX` at 0x006BB373, CALL 0x006BB37C).
+        // Its floaties go with it (`RemoveFloatiesOfOwner` 0x0063DD70, the floaty layer's `markers` for an object
+        // gone), and its visual effects are stopped gracefully (`RemoveEffectsOfObject(id, true)` 0x0079EC20,
+        // ~CCObject's at 0x0069A440). A creature's are destroyed at once before that (`~CCCreature` passes false, `PUSH
+        // EBX` at 0x006BB373, CALL 0x006BB37C).
         self.tell(VisualOrder::Removal(VfxRemoval {
             object: id,
             gracefully: o.kind != ObjectType::Creature,
@@ -515,10 +523,10 @@ impl World {
             self.tell(crate::audio::sound_set::ProjectStep::Unload(set.clone()));
         }
         self.visible_order.retain(|&v| v != id);
-        // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another made)
-        // has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived from the
-        // links here (`carry_attached`) and so needs no step.
-        // Each object is changed alone, so the pass takes the entities in any order; one is marked changed only where it is.
+        // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another
+        // made) has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived
+        // from the links here (`carry_attached`) and so needs no step. Each object is changed alone, so the pass takes
+        // the entities in any order; one is marked changed only where it is.
         let mut attached = self.0.query::<&mut crate::game::combat::aoe::AoeData>();
         for mut a in attached.iter_mut(&mut self.0) {
             if a.owner == id {
@@ -554,9 +562,9 @@ impl World {
         for item in held {
             self.destroy(item);
         }
-        // A creature's destructor (0x006BAFE0) destroys its body bag (+0x790) with it only while the bag is still a body bag
-        // (+0x600 != 0, 0x006BB17F; JZ 0x006BB185 skips it): the decay's `InitBodyBagFromCreature` (0x007526F0) clears that
-        // flag, so a decayed corpse's bag stays, its link (+0x664) left as it was.
+        // A creature's destructor (0x006BAFE0) destroys its body bag (+0x790) with it only while the bag is still a
+        // body bag (+0x600 != 0, 0x006BB17F; JZ 0x006BB185 skips it): the decay's `InitBodyBagFromCreature`
+        // (0x007526F0) clears that flag, so a decayed corpse's bag stays, its link (+0x664) left as it was.
         let bag = creature
             .as_ref()
             .map_or(OBJECT_INVALID, crate::game::combat::body_bag::recorded_body_bag);
@@ -600,8 +608,8 @@ mod tests {
         assert_eq!(w.slice().list(2), &[ids[0], ids[2]]);
     }
 
-    /// `~CCItem` 0x00755F60: an item holding no level (-1) changes no list (`ClearAILevel` 0x0064B240 does nothing for a
-    /// level outside 0 to 4, 0x0064B24D).
+    /// `~CCItem` 0x00755F60: an item holding no level (-1) changes no list (`ClearAILevel` 0x0064B240 does nothing for
+    /// a level outside 0 to 4, 0x0064B24D).
     #[test]
     fn cc_item_destructor_0x00755f60_an_unlevelled_item_changes_no_list() {
         let mut w = World::default();
@@ -633,8 +641,8 @@ mod tests {
         assert!(at(b) < at(a));
     }
 
-    /// `~CCItem` 0x00755F60: a rune slot holding -1 is skipped (`CMP EAX,-1 / JZ` at 0x00756035), the runes after it still
-    /// destroyed.
+    /// `~CCItem` 0x00755F60: a rune slot holding -1 is skipped (`CMP EAX,-1 / JZ` at 0x00756035), the runes after it
+    /// still destroyed.
     #[test]
     fn cc_item_destructor_0x00755f60_skips_an_empty_rune_slot() {
         let mut w = World::default();
@@ -653,7 +661,8 @@ mod tests {
         assert_eq!(gone, want);
     }
 
-    /// `~CCItem` 0x00755F60: a rune id naming no object is skipped (`GetItemById` null, `TEST EAX,EAX / JZ` at 0x00756046).
+    /// `~CCItem` 0x00755F60: a rune id naming no object is skipped (`GetItemById` null, `TEST EAX,EAX / JZ` at
+    /// 0x00756046).
     #[test]
     fn cc_item_destructor_0x00755f60_skips_a_rune_id_naming_nothing() {
         let mut w = World::default();
@@ -668,7 +677,8 @@ mod tests {
         assert!(!w.despawned().contains(&gone));
     }
 
-    /// `~CCItem` 0x00755F60: the item leaves the module's tag index (0x00600270, CALL 0x00755FEB): its tag finds nothing.
+    /// `~CCItem` 0x00755F60: the item leaves the module's tag index (0x00600270, CALL 0x00755FEB): its tag finds
+    /// nothing.
     #[test]
     fn cc_item_destructor_0x00755f60_the_item_is_no_longer_found_by_tag() {
         let mut w = World::default();
@@ -678,8 +688,8 @@ mod tests {
         assert_eq!(w.by_tag("lonely_tag", 0), None);
     }
 
-    /// `~CCItem` 0x00755F60: 0x00600270 removes the entry matching the item's id (0x00600332): the others of its tag stay
-    /// found, in their order.
+    /// `~CCItem` 0x00755F60: 0x00600270 removes the entry matching the item's id (0x00600332): the others of its tag
+    /// stay found, in their order.
     #[test]
     fn cc_item_destructor_0x00755f60_other_objects_of_its_tag_stay_found() {
         let mut w = World::default();

@@ -1,9 +1,9 @@
-//! Which map is shown and where the party is on it: the primary map (the one shown and travelled on), the secondary (the
-//! one the movie's toggle swaps to), each map's player pin, the GUI status and the screen asked for.
+//! Which map is shown and where the party is on it: the primary map (the one shown and travelled on), the secondary
+//! (the one the movie's toggle swaps to), each map's player pin, the GUI status and the screen asked for.
 //!
 //! A map is made primary or secondary by a script (`SetWorldMapPrimary`, `SetWorldMapSecondary`), by the movie's swap
-//! and by a save's load. Each of these, and every area load (its step 1), ends by putting each shown map's player pin at
-//! the first of its pins whose area is the current one; a map with no such pin keeps the pin it had
+//! and by a save's load. Each of these, and every area load (its step 1), ends by putting each shown map's player pin
+//! at the first of its pins whose area is the current one; a map with no such pin keeps the pin it had
 //! (`WorldMap::RefreshPlayerPins` 0x00700A90). A script can also put the player pin on any pin of a map's own
 //! (`SetWorldMapPlayerLocation`).
 

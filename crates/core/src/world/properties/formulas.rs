@@ -2,11 +2,11 @@
 //! spellpower, health, mana or stamina and the two resistances, worked out on every read so nothing derived is stored.
 //!
 //! What happens: a property's row names an engine link (properties.gda's EngineLink); `DerivedFunctionality::Evaluate`
-//! (0x0079C5B0) calls the link's formula from the table at 0x00C0F604 with the property's own set, and each formula reads
-//! the attributes' totals (1 STR, 2 DEX, 3 WIL, 4 MAG, 5 CUN, 6 CON) through it. A link of 0, 3, 10 or 11, or of 12 or
-//! more, shares nothing. A property of no set (the party-wide ones) has no formula: its link is never evaluated
-//! (`Evaluate`'s owner test, 0x0079C5B9). The re-entry guard (0x0079C5CD) never trips: the formulas read the attributes,
-//! whose rows have no link.
+//! (0x0079C5B0) calls the link's formula from the table at 0x00C0F604 with the property's own set, and each formula
+//! reads the attributes' totals (1 STR, 2 DEX, 3 WIL, 4 MAG, 5 CUN, 6 CON) through it. A link of 0, 3, 10 or 11, or of
+//! 12 or more, shares nothing. A property of no set (the party-wide ones) has no formula: its link is never evaluated
+//! (`Evaluate`'s owner test, 0x0079C5B9). The re-entry guard (0x0079C5CD) never trips: the formulas read the
+//! attributes, whose rows have no link.
 
 const STRENGTH: i32 = 1;
 const DEXTERITY: i32 = 2;

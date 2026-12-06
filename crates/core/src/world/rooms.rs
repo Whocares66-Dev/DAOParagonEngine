@@ -1,12 +1,13 @@
-//! What the party sees of an area's rooms. The area keeps what outlives its layout ([`AreaRooms`]: the rooms ever seen, the
-//! party's rooms at the last update, the byte that asks for the rooms to be worked out again, its doors by pair of rooms);
-//! the layout's rooms hold each room's seen state and darkness ([`RoomVisibility`]).
+//! What the party sees of an area's rooms. The area keeps what outlives its layout ([`AreaRooms`]: the rooms ever seen,
+//! the party's rooms at the last update, the byte that asks for the rooms to be worked out again, its doors by pair of
+//! rooms); the layout's rooms hold each room's seen state and darkness ([`RoomVisibility`]).
 //!
-//! In order, each frame of the area shown ([`World::update_area_rooms`](crate::world::World::update_area_rooms), `CCArea::Update` 0x0068AF30): nothing while a cut
-//! has the area suspended; the party's rooms gathered, and where they changed or the byte is set `RoomsSeen` (0x006886F0)
-//! finds the rooms in view through the doors as they stand (the walk 0x00686A70), adds them to the rooms ever seen and
-//! gives every room its state and a fade toward its darkness; then each room's fade steps on (0x005D2DF0). The app draws the
-//! states and darkness; the doors' BlockVis comes from the install through `Data`.
+//! In order, each frame of the area shown ([`World::update_area_rooms`](crate::world::World::update_area_rooms),
+//! `CCArea::Update` 0x0068AF30): nothing while a cut has the area suspended; the party's rooms gathered, and where they
+//! changed or the byte is set `RoomsSeen` (0x006886F0) finds the rooms in view through the doors as they stand (the
+//! walk 0x00686A70), adds them to the rooms ever seen and gives every room its state and a fade toward its darkness;
+//! then each room's fade steps on (0x005D2DF0). The app draws the states and darkness; the doors' BlockVis comes from
+//! the install through `Data`.
 
 use crate::math::ease::sine_ease;
 use crate::world::World;
@@ -19,8 +20,8 @@ pub const ROOM_1: &str = "placeable.rooms.room_1";
 pub const ROOM_2: &str = "placeable.rooms.room_2";
 
 /// A room's seen state for its area (`CRoom` +0x100, set by `CRoom::SetSeen` 0x005D2210 from `CCArea::RoomsSeen`
-/// 0x006886F0): what the party has of it. A placeable keeps its rooms' state (`CCPlaceable` +0x6E4, its `Rooms::seen`) as
-/// the number: 0 never seen, 1 in view, 2 seen before.
+/// 0x006886F0): what the party has of it. A placeable keeps its rooms' state (`CCPlaceable` +0x6E4, its `Rooms::seen`)
+/// as the number: 0 never seen, 1 in view, 2 seen before.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RoomSeen {
     /// Never seen by the party: hidden, fading to black.
@@ -98,11 +99,12 @@ impl SineFade {
         }
     }
 
-    /// `CRoom::StartDarknessFade` (0x005D2150), reached through `CRoom::SetSeen` (0x005D2210): the fade starts again toward
-    /// `seen`'s darkness ([`dark_target`]) from the level it has reached (+0x334 into +0x328), its elapsed 0 (+0x33C), even
-    /// to the target it already had. Its length (+0x330) is [`FADE_SECONDS`], or 0 when `immediate` (the caller's flag, or
-    /// the game mode loading, 9, at 0x005D21A4): then the level is the target at once and `Advance` never moves it
-    /// (0x005D21DE), which an elapsed at the length stands for here. The room's darkness (+0x364) is the level.
+    /// `CRoom::StartDarknessFade` (0x005D2150), reached through `CRoom::SetSeen` (0x005D2210): the fade starts again
+    /// toward `seen`'s darkness ([`dark_target`]) from the level it has reached (+0x334 into +0x328), its elapsed 0
+    /// (+0x33C), even to the target it already had. Its length (+0x330) is [`FADE_SECONDS`], or 0 when `immediate` (the
+    /// caller's flag, or the game mode loading, 9, at 0x005D21A4): then the level is the target at once and `Advance`
+    /// never moves it (0x005D21DE), which an elapsed at the length stands for here. The room's darkness (+0x364) is the
+    /// level.
     pub fn start_darkness_fade(&mut self, seen: RoomSeen, immediate: bool) {
         let to = dark_target(Some(seen));
         *self = Self {
@@ -113,8 +115,8 @@ impl SineFade {
         };
     }
 
-    /// Advance by `dt` seconds (0x005CC4D0, as `CRoom::UpdateDarkness` 0x005D2DF0 does each frame for a loaded room): nothing once
-    /// the elapsed has reached the length.
+    /// Advance by `dt` seconds (0x005CC4D0, as `CRoom::UpdateDarkness` 0x005D2DF0 does each frame for a loaded room):
+    /// nothing once the elapsed has reached the length.
     pub fn advance(&mut self, dt: f32) {
         if self.elapsed < FADE_SECONDS {
             self.elapsed = (self.elapsed + dt).min(FADE_SECONDS);
@@ -126,13 +128,13 @@ impl SineFade {
 /// The darkness at which a room is hidden: fully dark (`CRoom::ApplyDarknessLevel` 0x005D2800, the FLD1 at 0x005D2843).
 pub const DARK_HIDDEN: f32 = 1.0;
 
-/// Whether a room is drawn at `darkness`: `CRoom::UpdateDarkness` (0x005D2DF0), each frame for a loaded room, advances the
-/// fade ([`SineFade::advance`]) and, when its level differs from the one last applied (+0x36C), gives it to
-/// `CRoom::ApplyDarknessLevel` (0x005D2800), which keeps it as the room's darkness (+0x364) and calls `Show` (slot +0x7C,
-/// 0x005D2360) with it not [`DARK_HIDDEN`]. So a room is hidden only once its darkness is exactly 1: a never-seen room
-/// fading toward black stays drawn until the fade ends, and one fading out of black is drawn from its first step. The
-/// room's fade switch (+0x2F4, 0 making the applied darkness 0 whatever the fade holds, 0x005D2DF0) is set by the
-/// constructor (0x005D370B), cleared for every room as a cut suspends the area (`CCArea::SuspendForCutscene`
+/// Whether a room is drawn at `darkness`: `CRoom::UpdateDarkness` (0x005D2DF0), each frame for a loaded room, advances
+/// the fade ([`SineFade::advance`]) and, when its level differs from the one last applied (+0x36C), gives it to
+/// `CRoom::ApplyDarknessLevel` (0x005D2800), which keeps it as the room's darkness (+0x364) and calls `Show` (slot
+/// +0x7C, 0x005D2360) with it not [`DARK_HIDDEN`]. So a room is hidden only once its darkness is exactly 1: a
+/// never-seen room fading toward black stays drawn until the fade ends, and one fading out of black is drawn from its
+/// first step. The room's fade switch (+0x2F4, 0 making the applied darkness 0 whatever the fade holds, 0x005D2DF0) is
+/// set by the constructor (0x005D370B), cleared for every room as a cut suspends the area (`CCArea::SuspendForCutscene`
 /// 0x0067C980, `CRoom::SetFadeEnabled(false)` 0x005D2100) and set again as the area resumes (`ResumeAfterCutscene`
 /// 0x0067CAD0). It is not kept: the suspension also puts each room in view with its fade settled at 0
 /// ([`RoomVisibility::suspend_rooms_for_cutscene`]), so a room's darkness is 0 through the cut either way, and the
@@ -150,7 +152,8 @@ pub fn dark_target(state: Option<RoomSeen>) -> f32 {
     }
 }
 
-/// The level's room graph: for each room, the rooms it sees and the rooms it connects to (none for a room the level does not have).
+/// The level's room graph: for each room, the rooms it sees and the rooms it connects to (none for a room the level
+/// does not have).
 pub trait RoomGraph {
     fn sees(&self, room: i32) -> Option<&[i32]>;
     fn connects(&self, room: i32) -> Option<&[i32]>;
@@ -255,8 +258,9 @@ pub fn door_of(
 
 /// Whether the doors registered between rooms `a` and `b` all block (0x00686A70's step: taken when no door is
 /// registered for the pair, or when any registered door does not block). The doors between the pair are
-/// `CCArea::GetDoorsBetweenRooms` (0x00685100, called at 0x00686B48): keyed on the lower room then the higher, so either order
-/// asks the same, and an id that names no placeable now is left out, here by `doors` holding the placeables there are.
+/// `CCArea::GetDoorsBetweenRooms` (0x00685100, called at 0x00686B48): keyed on the lower room then the higher, so
+/// either order asks the same, and an id that names no placeable now is left out, here by `doors` holding the
+/// placeables there are.
 pub fn pair_blocked(doors: &[Door], a: i32, b: i32) -> bool {
     let pair = (a.min(b), a.max(b));
     let mut between = doors.iter().filter(|d| d.pair == pair).peekable();
@@ -290,8 +294,8 @@ pub fn area_layout_load_cutoff_enabled(chunked: bool, stored: Option<bool>) -> b
 }
 
 /// The area's cutoff height as `IAreaLayout::Load` (0x005D1290) leaves it at +0x78: the `.arl`'s EnvAreaCutoffHeight
-/// (0xC39, `stored`) as a dword, or 0 where the file has no such field (the default set at 0x005D15C1, which `ReadDword`
-/// 0x004E4300 gives back for a missing field; stored at 0x005D15E4). `GetRoofCutoffHeight`
+/// (0xC39, `stored`) as a dword, or 0 where the file has no such field (the default set at 0x005D15C1, which
+/// `ReadDword` 0x004E4300 gives back for a missing field; stored at 0x005D15E4). `GetRoofCutoffHeight`
 /// ([`get_roof_cutoff_height`](crate::camera::get_roof_cutoff_height)) compares it unsigned, so a negative value keeps
 /// its bits.
 pub fn area_layout_load_cutoff_height(stored: Option<i32>) -> u32 {
@@ -312,8 +316,8 @@ pub fn room_from_hits(hits: &[i32], known: &dyn Fn(i32) -> bool) -> i32 {
     hits.iter().copied().find(|room| known(*room)).unwrap_or(LAYOUT_CHUNK)
 }
 
-/// A room's two masks (`IRoomLayout` +0x278): its own room (the half `CRoom::SeesRoom` 0x00A285D0 tests of the room seen)
-/// and the rooms it sees (+0x288, the half a viewer's room tests with).
+/// A room's two masks (`IRoomLayout` +0x278): its own room (the half `CRoom::SeesRoom` 0x00A285D0 tests of the room
+/// seen) and the rooms it sees (+0x288, the half a viewer's room tests with).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RoomMasks {
     pub own: RoomMask,
@@ -342,8 +346,8 @@ impl RoomMasks {
 
 /// The rooms an area's load makes from its layout's room list (`list`, the `.arl`'s numbers in file order), each with
 /// its masks, built once when every room is made:
-/// - a chunked area (`LoadExteriorChunks` 0x005C8E50): a chunk for each number that is not negative (its cell's room id tested at the loop's head), its
-///   masks every bit (`BuildVisibilityMasks(0)` at 0x005C8EFE, [`RoomMasks::ALL`]);
+/// - a chunked area (`LoadExteriorChunks` 0x005C8E50): a chunk for each number that is not negative (its cell's room id
+///   tested at the loop's head), its masks every bit (`BuildVisibilityMasks(0)` at 0x005C8EFE, [`RoomMasks::ALL`]);
 /// - an interior (`LoadInteriorRooms` 0x005C8F90): a room for every number, its bit its place in the list
 ///   ([`area_layout_load_room_places`]), whether or not its `.rml` was read; then `BuildRoomMasks` (0x005C87F0) gives
 ///   each `BuildVisibilityMasks` (0x00A28FC0) with the layout: its own bit on both halves (`RoomMask::SetOwn`
@@ -377,8 +381,8 @@ pub fn build_room_masks<'a>(
         .collect()
 }
 
-/// A level's room graph as two lists by room: the rooms each sees (its `.rml`'s EnvRoomVisibilityList) and the rooms each
-/// connects to (EnvRoomConnectivityList).
+/// A level's room graph as two lists by room: the rooms each sees (its `.rml`'s EnvRoomVisibilityList) and the rooms
+/// each connects to (EnvRoomConnectivityList).
 struct Lists<'a> {
     sees: &'a HashMap<i32, Vec<i32>>,
     connects: &'a HashMap<i32, Vec<i32>>,
@@ -394,10 +398,10 @@ impl RoomGraph for Lists<'_> {
     }
 }
 
-/// The rooms of the level shown (`CRoom`, owned by the area's layout): each room's seen state and darkness as `RoomsSeen`
-/// (0x006886F0) last set them, the graph they are worked out over, and whether the area is suspended for a cut. What the
-/// party has seen is the area's ([`AreaRooms`]), which outlives the layout. The app's rooms.rs holds it as a resource and
-/// draws it; [`crate::world::World::update_area_rooms`] works it out each frame.
+/// The rooms of the level shown (`CRoom`, owned by the area's layout): each room's seen state and darkness as
+/// `RoomsSeen` (0x006886F0) last set them, the graph they are worked out over, and whether the area is suspended for a
+/// cut. What the party has seen is the area's ([`AreaRooms`]), which outlives the layout. The app's rooms.rs holds it
+/// as a resource and draws it; [`crate::world::World::update_area_rooms`] works it out each frame.
 #[derive(Default)]
 pub struct RoomVisibility {
     /// Rooms are hidden and dimmed in this area (a room level with a party).
@@ -413,11 +417,11 @@ pub struct RoomVisibility {
     /// 0x006C8EF0, made in game mode 9).
     pub first: bool,
     /// Area +0x3FC cleared: the cut has suspended the area (`SuspendForCutscene` 0x0067C980 writes 0 at 0x0067C9F9;
-    /// `ResumeAfterCutscene` 0x0067CAD0 writes 1 at 0x0067CADE; `CCArea::CCArea` 1 at 0x006891B9). While it is, the area's
-    /// update skips the rooms (the test at 0x0068AF68).
+    /// `ResumeAfterCutscene` 0x0067CAD0 writes 1 at 0x0067CADE; `CCArea::CCArea` 1 at 0x006891B9). While it is, the
+    /// area's update skips the rooms (the test at 0x0068AF68).
     pub suspended: bool,
-    /// The objects not drawn: those other than creatures in a never-seen room (a creature goes by its shown-in-room flag,
-    /// [`crate::world::creature::room_visibility::shown_in_room`]).
+    /// The objects not drawn: those other than creatures in a never-seen room (a creature goes by its shown-in-room
+    /// flag, [`crate::world::creature::room_visibility::shown_in_room`]).
     pub hidden: HashSet<u32>,
 }
 
@@ -454,14 +458,15 @@ impl RoomVisibility {
         }
     }
 
-    /// The darkness of the room an object stands in, as the client update asks it of the object's room (`CCObject` +0x41C,
-    /// `CRoom::GetDarknessLevel` 0x005D33E0 through the room's vtable +0x6C, [`crate::world::creature::room_visibility::refresh_shown_in_room`]); none for
-    /// an object with no room. The exe's room of a place is `CCArea::RoomAt` (0x0067B3A0), the layout's `IAreaLayout::RoomAt`
-    /// (0x005D1E00): a physics-scene ray (mask 0x20) from above the place, the first hit that carries a room the area holds,
-    /// else the layout chunk (`GetLayoutChunk` 0x005CA100, [`LAYOUT_CHUNK`], the app's `Ground::room_at`), whose darkness is the
-    /// `CExteriorChunk`'s own slot +0x6C: `Stub::ReturnZeroFloat` (0x0083A430, vtable 0x00AFFEF4), 0 always. Rooms are hidden
-    /// here only while `engaged`: an area that is not (outdoors, or no party in a room) has its objects in view, and each
-    /// has a room at darkness 0 there.
+    /// The darkness of the room an object stands in, as the client update asks it of the object's room (`CCObject`
+    /// +0x41C, `CRoom::GetDarknessLevel` 0x005D33E0 through the room's vtable +0x6C,
+    /// [`crate::world::creature::room_visibility::refresh_shown_in_room`]); none for an object with no room. The exe's
+    /// room of a place is `CCArea::RoomAt` (0x0067B3A0), the layout's `IAreaLayout::RoomAt` (0x005D1E00): a
+    /// physics-scene ray (mask 0x20) from above the place, the first hit that carries a room the area holds, else the
+    /// layout chunk (`GetLayoutChunk` 0x005CA100, [`LAYOUT_CHUNK`], the app's `Ground::room_at`), whose darkness is the
+    /// `CExteriorChunk`'s own slot +0x6C: `Stub::ReturnZeroFloat` (0x0083A430, vtable 0x00AFFEF4), 0 always. Rooms are
+    /// hidden here only while `engaged`: an area that is not (outdoors, or no party in a room) has its objects in view,
+    /// and each has a room at darkness 0 there.
     pub fn darkness_of_room(&self, room: Option<i32>) -> Option<f32> {
         if self.engaged {
             room.map(|r| if r == LAYOUT_CHUNK { 0.0 } else { self.dark_of(r) })
@@ -470,8 +475,8 @@ impl RoomVisibility {
         }
     }
 
-    /// Part of `CCArea::SuspendForCutscene`: SuspendForCutscene's rooms (0x0067C980): each in view with no darkness, nothing
-    /// hidden, and the area's +0x608 set, so the update after the cut works the rooms out again.
+    /// Part of `CCArea::SuspendForCutscene`: SuspendForCutscene's rooms (0x0067C980): each in view with no darkness,
+    /// nothing hidden, and the area's +0x608 set, so the update after the cut works the rooms out again.
     pub fn suspend_rooms_for_cutscene(&mut self, area: &mut AreaRooms) {
         let rooms: Vec<i32> = self.sees.keys().copied().collect();
         for room in rooms {
@@ -484,9 +489,10 @@ impl RoomVisibility {
         self.hidden.clear();
     }
 
-    /// The area's +0x3FC as the cut moves it: cleared once as a cut starts (`SuspendForCutscene` 0x0067C980, at 0x0067C9F9), its
-    /// rooms then all in view ([`Self::suspend_rooms_for_cutscene`]), and set again as it is let go (`ResumeAfterCutscene` 0x0067CAD0, at
-    /// 0x0067CADE). Whether the area is suspended now, so its update skips the rooms (0x0068AF68).
+    /// The area's +0x3FC as the cut moves it: cleared once as a cut starts (`SuspendForCutscene` 0x0067C980, at
+    /// 0x0067C9F9), its rooms then all in view ([`Self::suspend_rooms_for_cutscene`]), and set again as it is let go
+    /// (`ResumeAfterCutscene` 0x0067CAD0, at 0x0067CADE). Whether the area is suspended now, so its update skips the
+    /// rooms (0x0068AF68).
     pub fn suspended_for_cut(&mut self, cut: bool, area: &mut AreaRooms) -> bool {
         if cut != self.suspended {
             self.suspended = cut;
@@ -497,14 +503,14 @@ impl RoomVisibility {
         self.suspended
     }
 
-    /// `RoomsSeen` (0x006886F0) where the party's rooms changed or the area's +0x608 is set: the rooms in view worked out
-    /// ([`rooms_in_view`], the doors' blocks between pairs), each added to the area's rooms ever seen, and every room's
-    /// state made and its fade started again (slot +0x58, `CRoom::SetSeen` 0x005D2210, at 0x00688944 and
-    /// 0x0068897D/0x00688985, for every room whether its state changed or not: [`SineFade::start_darkness_fade`]), at once
-    /// on the first run (the load step's) and in game mode 9 (`loading`: `StartDarknessFade` 0x005D2150 asks
-    /// `GetGameMode() == 9`; RoomsSeen's own flag is 0). The rooms in view, where it ran. A changed list sets +0x608 and is
-    /// kept (`CCArea::Update` 0x0068AFB1/0x0068AFB8); an area with no rooms (`GetRoomCount` 0 at 0x00688724) is then left as
-    /// it is, +0x608 set.
+    /// `RoomsSeen` (0x006886F0) where the party's rooms changed or the area's +0x608 is set: the rooms in view worked
+    /// out ([`rooms_in_view`], the doors' blocks between pairs), each added to the area's rooms ever seen, and every
+    /// room's state made and its fade started again (slot +0x58, `CRoom::SetSeen` 0x005D2210, at 0x00688944 and
+    /// 0x0068897D/0x00688985, for every room whether its state changed or not: [`SineFade::start_darkness_fade`]), at
+    /// once on the first run (the load step's) and in game mode 9 (`loading`: `StartDarknessFade` 0x005D2150 asks
+    /// `GetGameMode() == 9`; RoomsSeen's own flag is 0). The rooms in view, where it ran. A changed list sets +0x608
+    /// and is kept (`CCArea::Update` 0x0068AFB1/0x0068AFB8); an area with no rooms (`GetRoomCount` 0 at 0x00688724) is
+    /// then left as it is, +0x608 set.
     pub fn rooms_seen(
         &mut self,
         area: &mut AreaRooms,
@@ -552,8 +558,8 @@ impl RoomVisibility {
         }
     }
 
-    /// The frame's step of each room's fade (`CRoom::UpdateDarkness` 0x005D2DF0), the fades [`Self::rooms_seen`] started; the
-    /// first run (loading) is over after it.
+    /// The frame's step of each room's fade (`CRoom::UpdateDarkness` 0x005D2DF0), the fades [`Self::rooms_seen`]
+    /// started; the first run (loading) is over after it.
     pub fn advance_fades(&mut self, dt: f32) {
         for fade in self.dark.values_mut() {
             fade.advance(dt);
@@ -562,10 +568,10 @@ impl RoomVisibility {
         self.engaged = true;
     }
 
-    /// Whether an object is in a never-seen room, so not drawn. A placeable with two RoomIDs (`rooms`, a door between rooms)
-    /// stands in both: it is hidden only while neither has been seen, not by the one room its place casts into (inferred,
-    /// #169: Castle Cousland's main hall door, cast into the unseen hall, was neither drawn nor clickable from the corridor);
-    /// any other object by the room its place casts into (`room_of`, asked only then).
+    /// Whether an object is in a never-seen room, so not drawn. A placeable with two RoomIDs (`rooms`, a door between
+    /// rooms) stands in both: it is hidden only while neither has been seen, not by the one room its place casts into
+    /// (inferred, #169: Castle Cousland's main hall door, cast into the unseen hall, was neither drawn nor clickable
+    /// from the corridor); any other object by the room its place casts into (`room_of`, asked only then).
     pub fn unseen(&self, rooms: Option<(i32, i32)>, room_of: impl FnOnce() -> Option<i32>) -> bool {
         let never = |room: i32| self.state.get(&room) == Some(&NeverSeen);
         match rooms {
@@ -575,15 +581,15 @@ impl RoomVisibility {
     }
 }
 
-/// What an area keeps of its rooms (`CCArea`'s), for as long as the area is in memory, its layout loaded or not: the rooms
-/// the party has ever seen in it (+0x460, which its save writes and its read from a save restores, field 0x3E92), the rooms
-/// the party stood in at the last update (+0x60C), the byte that says the rooms must be worked out again (+0x608), and its
-/// doors by the pair of rooms each stands between (`RegisterDoorBetweenRooms` 0x0068C190).
+/// What an area keeps of its rooms (`CCArea`'s), for as long as the area is in memory, its layout loaded or not: the
+/// rooms the party has ever seen in it (+0x460, which its save writes and its read from a save restores, field 0x3E92),
+/// the rooms the party stood in at the last update (+0x60C), the byte that says the rooms must be worked out again
+/// (+0x608), and its doors by the pair of rooms each stands between (`RegisterDoorBetweenRooms` 0x0068C190).
 ///
 /// The byte is set where the exe sets it: by the area's making (`CCArea::CCArea` 0x00688CB0, at 0x0068934A), a door's
 /// registration (0x0068C190), a state set on a placeable naming a room (`ForScript_SetPlaceableState` 0x0074F9D0, at
-/// 0x0074FAF7), a cut's suspension (`SuspendForCutscene` 0x0067C980) and the update's own finding that the party's rooms
-/// changed (0x0068AFB1); `RoomsSeen` clears it ([`RoomVisibility::rooms_seen`]).
+/// 0x0074FAF7), a cut's suspension (`SuspendForCutscene` 0x0067C980) and the update's own finding that the party's
+/// rooms changed (0x0068AFB1); `RoomsSeen` clears it ([`RoomVisibility::rooms_seen`]).
 #[derive(Clone, Debug)]
 pub struct AreaRooms {
     ever_seen: Vec<i32>,
@@ -610,14 +616,15 @@ impl AreaRooms {
         &self.ever_seen
     }
 
-    /// `CCArea::RegisterDoorBetweenRooms` (0x0068C190): the door kept under its pair of rooms, the lower first, after any
-    /// door the pair has; the rooms to be worked out again.
+    /// `CCArea::RegisterDoorBetweenRooms` (0x0068C190): the door kept under its pair of rooms, the lower first, after
+    /// any door the pair has; the rooms to be worked out again.
     fn register_door(&mut self, door: u32, a: i32, b: i32) {
         self.doors.entry((a.min(b), a.max(b))).or_default().push(door);
         self.changed = true;
     }
 
-    /// Whether `object` is registered as a door of the area (`CCPlaceable` +0x610 cleared by its registration, 0x00750C47).
+    /// Whether `object` is registered as a door of the area (`CCPlaceable` +0x610 cleared by its registration,
+    /// 0x00750C47).
     pub fn is_door(&self, object: u32) -> bool {
         self.doors.values().any(|ids| ids.contains(&object))
     }
@@ -629,8 +636,8 @@ impl World {
         self.area_lists(area).map(|a| &a.rooms)
     }
 
-    /// The rooms the party has ever seen in `area` (+0x460), which its save writes (`CCArea::WriteToSave` 0x00683C80, field
-    /// 0x3E92); none for an area not in memory.
+    /// The rooms the party has ever seen in `area` (+0x460), which its save writes (`CCArea::WriteToSave` 0x00683C80,
+    /// field 0x3E92); none for an area not in memory.
     pub fn rooms_ever_seen(&self, area: u32) -> &[i32] {
         self.area_rooms(area).map_or(&[], AreaRooms::ever_seen)
     }
@@ -641,8 +648,8 @@ impl World {
     }
 
     /// The area's +0x608 set: its rooms are worked out again at its next update. The writes not made inside the area's
-    /// own flows: a placeable's state set (0x0074FAF7), and the load steps' last step, which works the arrival's rooms out
-    /// as its layout is shown (`RoomsSeen` at 0x006C947D).
+    /// own flows: a placeable's state set (0x0074FAF7), and the load steps' last step, which works the arrival's rooms
+    /// out as its layout is shown (`RoomsSeen` at 0x006C947D).
     pub fn mark_rooms_changed(&mut self, area: u32) {
         if self
             .get(area)
@@ -652,9 +659,10 @@ impl World {
         }
     }
 
-    /// `CCPlaceable::SetLocation` (0x00750B10)'s registration: a placeable entering `area` whose state table has a state
-    /// with BlockVis (the walk over the table's states, 0x00750BE5) and whose RoomIDs are not both -1 and not equal
-    /// (0x00750C19) is registered as a door between them ([`door_of`] says which). `data` answers the state table.
+    /// `CCPlaceable::SetLocation` (0x00750B10)'s registration: a placeable entering `area` whose state table has a
+    /// state with BlockVis (the walk over the table's states, 0x00750BE5) and whose RoomIDs are not both -1 and not
+    /// equal (0x00750C19) is registered as a door between them ([`door_of`] says which). `data` answers the state
+    /// table.
     pub fn register_placeable_door(&mut self, area: u32, placeable: u32, data: &dyn Data) {
         let Some((a, b)) = self.get(placeable).and(self.model_state(placeable)).and_then(|model| {
             let count = data.placeable_state_count(model.appearance).unwrap_or(0);
@@ -671,8 +679,8 @@ impl World {
         self.area_entry(area).rooms.register_door(placeable, a, b);
     }
 
-    /// The doors registered in `area`, each with whether it blocks sight now (`CCPlaceable::DoorBlocks` 0x0074BCC0, asked
-    /// live, [`crate::world::objects::door::door_blocks`]); an id that names no object now is left out, as
+    /// The doors registered in `area`, each with whether it blocks sight now (`CCPlaceable::DoorBlocks` 0x0074BCC0,
+    /// asked live, [`crate::world::objects::door::door_blocks`]); an id that names no object now is left out, as
     /// `GetDoorsBetweenRooms` (0x00685100) leaves it.
     pub fn area_doors(&self, area: u32, data: &dyn Data) -> Vec<Door> {
         let Some(rooms) = self.area_rooms(area) else {
@@ -691,10 +699,10 @@ impl World {
     }
 
     /// The rooms' part of the area's update (`CCArea::Update` 0x0068AF30) for the area shown, `vis` its layout's rooms:
-    /// nothing while a cut has the area suspended (the suspension made once as the cut starts, [`RoomVisibility::suspended_for_cut`],
-    /// the test of +0x3FC at 0x0068AF68); else `RoomsSeen` where the party's rooms (`party`, `CCParty::GatherMemberRooms`
-    /// 0x00635FD0 at 0x0068AF97) changed or +0x608 is set, through the area's doors as they stand
-    /// ([`RoomVisibility::rooms_seen`]). The rooms in view, where it ran.
+    /// nothing while a cut has the area suspended (the suspension made once as the cut starts,
+    /// [`RoomVisibility::suspended_for_cut`], the test of +0x3FC at 0x0068AF68); else `RoomsSeen` where the party's
+    /// rooms (`party`, `CCParty::GatherMemberRooms` 0x00635FD0 at 0x0068AF97) changed or +0x608 is set, through the
+    /// area's doors as they stand ([`RoomVisibility::rooms_seen`]). The rooms in view, where it ran.
     pub fn update_area_rooms(
         &mut self,
         area: u32,
@@ -715,8 +723,9 @@ impl World {
     }
 }
 
-/// `CCParty::GatherMemberRooms` (0x00635FD0): each member's room (+0x150) in the party's order, once, a member in no room (-1,
-/// `None` here) adding none. Every member counts, a dead or inactive one too: the function tests nothing else.
+/// `CCParty::GatherMemberRooms` (0x00635FD0): each member's room (+0x150) in the party's order, once, a member in no
+/// room (-1, `None` here) adding none. Every member counts, a dead or inactive one too: the function tests nothing
+/// else.
 pub fn gather_member_rooms(members: &[u32], room_of: impl Fn(u32) -> Option<i32>) -> Vec<i32> {
     members.iter().filter_map(|&m| room_of(m)).fold(Vec::new(), |mut v, r| {
         if !v.contains(&r) {
@@ -745,8 +754,8 @@ impl RoomMask {
         }
     }
 
-    /// The pair `RoomMask::SetOwn` (0x0067B890) makes: the object's own room (+0x0) and the rooms it counts as in (+0x10),
-    /// which start as the own room and are zero for -1 (the exe ORs the own mask into a cleared pair).
+    /// The pair `RoomMask::SetOwn` (0x0067B890) makes: the object's own room (+0x0) and the rooms it counts as in
+    /// (+0x10), which start as the own room and are zero for -1 (the exe ORs the own mask into a cleared pair).
     pub fn set_own(index: i32) -> (Self, Self) {
         let own = Self::from_index(index);
         (own, if index == -1 { Self(0) } else { own })
@@ -783,9 +792,9 @@ mod tests {
         assert_eq!(height(false, None), ROOF_CUTOFF_DEFAULT);
     }
 
-    /// `IAreaLayout::Load` 0x005D1290 maps each element of the room list by its place, from 0 in file order, to its room
-    /// number (0x005D1AD0-0x005D1BEC): a room's index is its place, whatever its number. A layout with no room list, or
-    /// an empty one, maps no rooms (0x005D1A8B-0x005D1ABC).
+    /// `IAreaLayout::Load` 0x005D1290 maps each element of the room list by its place, from 0 in file order, to its
+    /// room number (0x005D1AD0-0x005D1BEC): a room's index is its place, whatever its number. A layout with no room
+    /// list, or an empty one, maps no rooms (0x005D1A8B-0x005D1ABC).
     #[test]
     fn area_layout_load_gives_a_room_its_place_in_the_list() {
         let places = area_layout_load_room_places([7, 2, 40]);
@@ -849,8 +858,8 @@ mod tests {
     }
 
     /// 0x0067B3BE, the layout's slot +8 (`IAreaLayout::RoomAt` 0x005D1E00): the first hit whose room the list holds
-    /// (`GetRoomById` 0x005CFAF0), though a hit before it is not one. A layout always answers a room: no hit, or none the
-    /// list holds, is the layout chunk (`GetLayoutChunk` 0x005CA100), not none.
+    /// (`GetRoomById` 0x005CFAF0), though a hit before it is not one. A layout always answers a room: no hit, or none
+    /// the list holds, is the layout chunk (`GetLayoutChunk` 0x005CA100), not none.
     #[test]
     fn room_at_0x0067b3a0_takes_the_first_hit_the_room_list_holds_else_the_layout_chunk() {
         let known = |room: i32| [4, 5].contains(&room);

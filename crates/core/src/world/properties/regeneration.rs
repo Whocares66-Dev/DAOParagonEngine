@@ -1,11 +1,12 @@
 //! Health and mana or stamina coming back over time: each creature's regeneration in its world update.
 //!
 //! What happens, in order (`CCCreatureStats::UpdateRegeneration` 0x0071B0E0, from the statue block of
-//! `CCCreature::Update` 0x006BE4B0): health's and mana's currents are noted; the update's milliseconds (all the time since
-//! the creature's last update) are added to its accumulator; while that is strictly past the period (2000 ms while the
-//! combat state is exactly 1, else 3000) the period is taken off and, if health's current is above 0, every depletable
-//! gains the total of its rate property ([`super::set::CreatureProperties::regenerate_all`]); then, every call, health and
-//! mana are notified with the currents noted, which raises MANA_STAM_DEPLETED for a step that took mana from above 0.
+//! `CCCreature::Update` 0x006BE4B0): health's and mana's currents are noted; the update's milliseconds (all the time
+//! since the creature's last update) are added to its accumulator; while that is strictly past the period (2000 ms
+//! while the combat state is exactly 1, else 3000) the period is taken off and, if health's current is above 0, every
+//! depletable gains the total of its rate property ([`super::set::CreatureProperties::regenerate_all`]); then, every
+//! call, health and mana are notified with the currents noted, which raises MANA_STAM_DEPLETED for a step that took
+//! mana from above 0.
 
 use crate::game::Game;
 use crate::game::combat::{HEALTH, MANA_STAMINA};
@@ -16,8 +17,8 @@ use crate::world::properties;
 const PERIOD_MS: f32 = 3000.0;
 const PERIOD_IN_COMBAT_MS: f32 = 2000.0;
 
-/// One creature's regeneration at its turn in the world pass, `seconds` the frame's. In a held world (a cutscene) nothing
-/// runs.
+/// One creature's regeneration at its turn in the world pass, `seconds` the frame's. In a held world (a cutscene)
+/// nothing runs.
 pub fn regenerate_one(game: &mut Game<'_>, id: u32, seconds: f32) {
     properties::read_property_tables(game.world, game.tables());
     if game.world.world_held() {

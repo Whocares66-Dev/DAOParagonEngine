@@ -1,18 +1,19 @@
-//! A creature's properties: its own (one per row of properties.gda, the id the index) and its heroic ones (ids 1000 up),
-//! with the routing of an id to its list and the engine link's share worked out from the same set.
+//! A creature's properties: its own (one per row of properties.gda, the id the index) and its heroic ones (ids 1000
+//! up), with the routing of an id to its list and the engine link's share worked out from the same set.
 //!
-//! What happens, in order, on a read: the id picks a list ([`List::of`]: below 1000 the own, 1000 to 1999 the heroic, 2000
-//! and up the party-wide set, which is the world's); the property at its index answers (a creature whose properties were
-//! never written answers the definitions' prototype, as `CreatureProperties::GetProperty` 0x00642E20 answers the shared
-//! default element); an id past its list, or a gap, answers 0 and a write to it does nothing. A total adds the engine
-//! link's share, read from the same set's attributes ([`super::formulas`]). On a write the set first takes its own copy
-//! of the prototypes (`CloneDefaultProperties` 0x00796170), then the property writes itself.
+//! What happens, in order, on a read: the id picks a list ([`List::of`]: below 1000 the own, 1000 to 1999 the heroic,
+//! 2000 and up the party-wide set, which is the world's); the property at its index answers (a creature whose
+//! properties were never written answers the definitions' prototype, as `CreatureProperties::GetProperty` 0x00642E20
+//! answers the shared default element); an id past its list, or a gap, answers 0 and a write to it does nothing. A
+//! total adds the engine link's share, read from the same set's attributes ([`super::formulas`]). On a write the set
+//! first takes its own copy of the prototypes (`CloneDefaultProperties` 0x00796170), then the property writes itself.
 //!
 //! The exe's `CreatureProperties` (0x24 bytes at `CCCreatureStats`+0x190): the routing getters `GetTotal` 0x006435C0,
-//! `GetBase` 0x006436B0, `GetCurrent` 0x006437A0, `GetModifier` 0x00643890 and setters `SetBase` 0x0066C870, `SetCurrent`
-//! 0x0066C960, `SetModifier` 0x0071A620, `AddCurrent` 0x0071A710, `AddModifier` 0x0071A800; `ResetToDefaults` 0x00795C10,
-//! `ResetToDefaultsFromTemplate` 0x00795E20 (a call to it), `ClearAllModified` 0x00795DA0, `RegenerateAll` 0x00795BA0, `DeleteHeroicStatList` 0x00796FF0. Its dirty byte (+0x20) is
-//! the interface mirror's, which Paragon reads fresh.
+//! `GetBase` 0x006436B0, `GetCurrent` 0x006437A0, `GetModifier` 0x00643890 and setters `SetBase` 0x0066C870,
+//! `SetCurrent` 0x0066C960, `SetModifier` 0x0071A620, `AddCurrent` 0x0071A710, `AddModifier` 0x0071A800;
+//! `ResetToDefaults` 0x00795C10, `ResetToDefaultsFromTemplate` 0x00795E20 (a call to it), `ClearAllModified`
+//! 0x00795DA0, `RegenerateAll` 0x00795BA0, `DeleteHeroicStatList` 0x00796FF0. Its dirty byte (+0x20) is the interface
+//! mirror's, which Paragon reads fresh.
 
 use std::sync::Arc;
 
@@ -314,8 +315,8 @@ impl CreatureProperties {
         }
     }
 
-    /// `RegenerateAll` (0x00795BA0): each own property's step in index order, a depletable gaining the total of its rate
-    /// property for the combat state given, through `AddCurrent`.
+    /// `RegenerateAll` (0x00795BA0): each own property's step in index order, a depletable gaining the total of its
+    /// rate property for the combat state given, through `AddCurrent`.
     pub(crate) fn regenerate_all(&mut self, in_combat: bool) {
         for id in 0..self.list(List::Own).len() as i32 {
             let Some(rate) = self.property(id).and_then(|p| p.regeneration_rate(in_combat)) else {

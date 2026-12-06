@@ -1,5 +1,5 @@
-//! The maps come to exist with the module: what a `.map` file gives, an add-in's map merged into its parent, and each map
-//! and pin made an object a script finds by its tag.
+//! The maps come to exist with the module: what a `.map` file gives, an add-in's map merged into its parent, and each
+//! map and pin made an object a script finds by its tag.
 //!
 //! In order, as `CCModule::Load` (0x00605430) runs it:
 //! 1. Every `.map` resource is read, in the order the resource manager lists them (`WorldMap::LoadMapResources`
@@ -9,8 +9,8 @@
 //! 3. Each map left and each of its pins becomes an object of the module, found by its tag (`WorldMap::ApplyLoadedMaps`
 //!    0x00701120, `MapObject::RegisterObjects` 0x007C63C0, `MapLocation::RegisterObject` 0x007F6A80).
 //!
-//! The map's picture is named from its row of `worldmaps` and the client's language ([`map_image_name`]); the Fade map is
-//! the map of the resource `fade_map.map` ([`super::WorldMap::fade_map`]).
+//! The map's picture is named from its row of `worldmaps` and the client's language ([`map_image_name`]); the Fade map
+//! is the map of the resource `fade_map.map` ([`super::WorldMap::fade_map`]).
 
 use crate::math::Vec3;
 use crate::world::World;
@@ -64,14 +64,15 @@ pub struct PinDef {
 /// The resource of the Fade map, which `WorldMap.FadeMap` names (0x00701B5D compares the resource's name with it).
 const FADE_MAP: &str = "fade_map.map";
 
-/// The language a map's picture falls back to (0x007C914F, the string appended where the language's picture is missing).
+/// The language a map's picture falls back to (0x007C914F, the string appended where the language's picture is
+/// missing).
 pub const FALLBACK_LANGUAGE: &str = "en-us";
 
 /// Merges each add-in's map into its parent, in one pass over the maps in the order listed (`WorldMap::MergeLoadedMaps`
-/// 0x00701550). A map whose parent names a loaded map (the first whose resource name is the parent with `.map` after it,
-/// compared without case: `FindLoadedMapByName` 0x00700F50) is taken out of the list; when that map has no parent of its
-/// own, the child's pins and trails are first appended to it (`CopyPinsFrom` 0x007C9440). So a child of a child is
-/// dropped with its pins, and a map whose parent is not loaded stays a map of its own.
+/// 0x00701550). A map whose parent names a loaded map (the first whose resource name is the parent with `.map` after
+/// it, compared without case: `FindLoadedMapByName` 0x00700F50) is taken out of the list; when that map has no parent
+/// of its own, the child's pins and trails are first appended to it (`CopyPinsFrom` 0x007C9440). So a child of a child
+/// is dropped with its pins, and a map whose parent is not loaded stays a map of its own.
 pub fn merge_loaded_maps(mut maps: Vec<MapDef>) -> Vec<MapDef> {
     let mut i = 0;
     while i < maps.len() {
@@ -79,7 +80,8 @@ pub fn merge_loaded_maps(mut maps: Vec<MapDef>) -> Vec<MapDef> {
             i += 1;
             continue;
         };
-        // A parent that has a parent of its own takes nothing (its +0x148, the parent name's length, tested at 0x007015B3).
+        // A parent that has a parent of its own takes nothing (its +0x148, the parent name's length, tested at
+        // 0x007015B3).
         let takes = maps[parent].parent.is_empty();
         let child = maps.remove(i);
         if takes {
@@ -101,9 +103,9 @@ fn loaded_parent(maps: &[MapDef], i: usize) -> Option<usize> {
     maps.iter().position(|m| m.name.eq_ignore_ascii_case(&name))
 }
 
-/// The world map's picture for a `worldmaps` row's `Map` text: `<text>_<language>.dds`, and `<text>_en-us.dds` where the
-/// install has no picture in the client's language (`MapObject::LoadFromResource` 0x007C8E40: the language joined at
-/// 0x007C9019, the fall back at 0x007C914F where `HasResource` answers false).
+/// The world map's picture for a `worldmaps` row's `Map` text: `<text>_<language>.dds`, and `<text>_en-us.dds` where
+/// the install has no picture in the client's language (`MapObject::LoadFromResource` 0x007C8E40: the language joined
+/// at 0x007C9019, the fall back at 0x007C914F where `HasResource` answers false).
 pub fn map_image_name(text: &str, language: &str, has: impl Fn(&str) -> bool) -> String {
     let named = format!("{text}_{language}.dds");
     if has(&named) {
@@ -122,8 +124,8 @@ impl WorldMap {
 
 impl World {
     /// Makes the module's maps from their files (`WorldMap::LoadMapResources` 0x00701990, then `ApplyLoadedMaps`
-    /// 0x00701120): the add-ins' maps merged into their parents ([`merge_loaded_maps`]), then each map and each of its pins
-    /// an object of the module found by its tag, a pin at its file's status.
+    /// 0x00701120): the add-ins' maps merged into their parents ([`merge_loaded_maps`]), then each map and each of its
+    /// pins an object of the module found by its tag, a pin at its file's status.
     pub fn add_world_maps(&mut self, defs: Vec<MapDef>) {
         for def in merge_loaded_maps(defs) {
             self.add_world_map(def);

@@ -1,36 +1,39 @@
-//! The snap SetPosition ends in (`CCCreature::SetPosition` 0x006B5EF0 calls 0x006B1790 unless the game mode is 9, loading;
-//! DAOLib dev/PATHFINDING.md and dev/COLLISION.md section 5, #233, 64955be, issue #144): the creature's body is put at the ground's
-//! z, and where its capsule would overlap a shape there, at the nearest safe place instead.
+//! The snap SetPosition ends in (`CCCreature::SetPosition` 0x006B5EF0 calls 0x006B1790 unless the game mode is 9,
+//! loading; DAOLib dev/PATHFINDING.md and dev/COLLISION.md section 5, #233, 64955be, issue #144): the creature's body
+//! is put at the ground's z, and where its capsule would overlap a shape there, at the nearest safe place instead.
 //!
-//! - **The overlap test** (0x006B1600 over `PhysicsScene::OverlapCapsule` 0x0082EC20, mask 0x02011134) \[C\]: a vertical
-//!   capsule from (x, y, c - h/2) to (x, y, c + h/2), c the feet's z plus the creature's +0x784, its radius the
-//!   controller's (+0x64) and h its height (+0x6C); true when any shape the mask meets overlaps it. The mask has the
-//!   creatures' controllers' bit (0x10); the mover's own is excluded by id (below). False with no controller or no area.
-//! - **The search** \[C\]: on an overlap, GetSafeLocation (0x0073E370, 10 m, snapped to the ground; at 0x006B18E0), for a
-//!   moving creature NearestFree (0x0073E7F0; at 0x006B18A9). With no overlap only the ground z is taken.
-//! - **The capsule's size** (0x006B1ED0, PATHFINDING.md:523-528) \[C\]: h = min(the creature's
-//!   height, 1.7) (slot 0x1B0 through 0x0069EE10: apr_base Height), r = apr_base PerSpace; a member of the active party
-//!   (the "big kind" 0x006A2CE0 is IsFollower 0x00631830 == 1 on the party's +0x234 map) has the floors h >= 1.426 and
-//!   r >= 0.35 (0x00B0F280, 0x00B0F284). With s = 0.6 r: cr = max(s, 0.1) (+0x77C, 0x006B2024..0x006B207A), ch =
-//!   max(h - 2 s - 0.2, cr + 0.1) (+0x780), the centre above the feet s + ch/2 + 0.1 (+0x784, 0x006B20B7). The controller's
-//!   radius is cr and its height ch.
-//! - **The mover is excluded by id** \[C\] (PATHFINDING.md:361, COLLISION.md section 5 :247, :263, :291): 0x006B1600 pushes the creature's own id (0x006F1340, 0x006B16AF..0x006B16C8)
-//!   into the exclusion list given to OverlapCapsule, whose report (0x00827690, callback 0x008276B0) skips any shape whose
-//!   GetActorObjectId (0x0081C970) is in it. The mover's own controller never counts, wherever it still stands; only other
-//!   creatures' controllers (0x10), static shapes and placeables do. A short move onto free ground runs no search.
+//! - **The overlap test** (0x006B1600 over `PhysicsScene::OverlapCapsule` 0x0082EC20, mask 0x02011134) \[C\]: a
+//!   vertical capsule from (x, y, c - h/2) to (x, y, c + h/2), c the feet's z plus the creature's +0x784, its radius
+//!   the controller's (+0x64) and h its height (+0x6C); true when any shape the mask meets overlaps it. The mask has
+//!   the creatures' controllers' bit (0x10); the mover's own is excluded by id (below). False with no controller or no
+//!   area.
+//! - **The search** \[C\]: on an overlap, GetSafeLocation (0x0073E370, 10 m, snapped to the ground; at 0x006B18E0), for
+//!   a moving creature NearestFree (0x0073E7F0; at 0x006B18A9). With no overlap only the ground z is taken.
+//! - **The capsule's size** (0x006B1ED0, PATHFINDING.md:523-528) \[C\]: h = min(the creature's height, 1.7) (slot 0x1B0
+//!   through 0x0069EE10: apr_base Height), r = apr_base PerSpace; a member of the active party (the "big kind"
+//!   0x006A2CE0 is IsFollower 0x00631830 == 1 on the party's +0x234 map) has the floors h >= 1.426 and r >= 0.35
+//!   (0x00B0F280, 0x00B0F284). With s = 0.6 r: cr = max(s, 0.1) (+0x77C, 0x006B2024..0x006B207A), ch = max(h - 2 s -
+//!   0.2, cr + 0.1) (+0x780), the centre above the feet s + ch/2 + 0.1 (+0x784, 0x006B20B7). The controller's radius is
+//!   cr and its height ch.
+//! - **The mover is excluded by id** \[C\] (PATHFINDING.md:361, COLLISION.md section 5 :247, :263, :291): 0x006B1600
+//!   pushes the creature's own id (0x006F1340, 0x006B16AF..0x006B16C8) into the exclusion list given to OverlapCapsule,
+//!   whose report (0x00827690, callback 0x008276B0) skips any shape whose GetActorObjectId (0x0081C970) is in it. The
+//!   mover's own controller never counts, wherever it still stands; only other creatures' controllers (0x10), static
+//!   shapes and placeables do. A short move onto free ground runs no search.
 //!
-//! - **IsLocationSafe** \[C\] (PATHFINDING.md :61, 266466d): the grid's IsFree and one diagonal ray from pos + (-s, -s, 0) to
-//!   pos + (s, s, 2 s) (:409, mask 0x02011134, s = max(0.6 PerSpace, 0.1)); with creatureCheck also 0x0073D780, a 2-D segment
-//!   against creatures' discs (:415). The snap passes creatureCheck 0 (:423); the script SetPosition's 5 m search (safe
-//!   flag, 0x006554B0, :808) passes 1, so `safe_probe(object, true)` there. Their `mc` is creature+0xA40, not +0xA30.
-//! - **The search's kind** \[C\] (PATHFINDING.md:953): NearestFree for a creature whose movement controller is "moving" (0x00A630E0: not bound by
-//!   a scene or conversation, and its movement state +0xF0 not 0, walking, running, stopping, turning in place, or its
-//!   drawn figure's movement tree not yet faded), else GetSafeLocation. `World::moving` is kept by walk.rs;
-//!   `World::movement_enabled` is the bind.
+//! - **IsLocationSafe** \[C\] (PATHFINDING.md :61, 266466d): the grid's IsFree and one diagonal ray from pos + (-s, -s,
+//!   0) to pos + (s, s, 2 s) (:409, mask 0x02011134, s = max(0.6 PerSpace, 0.1)); with creatureCheck also 0x0073D780, a
+//!   2-D segment against creatures' discs (:415). The snap passes creatureCheck 0 (:423); the script SetPosition's 5 m
+//!   search (safe flag, 0x006554B0, :808) passes 1, so `safe_probe(object, true)` there. Their `mc` is creature+0xA40,
+//!   not +0xA30.
+//! - **The search's kind** \[C\] (PATHFINDING.md:953): NearestFree for a creature whose movement controller is "moving"
+//!   (0x00A630E0: not bound by a scene or conversation, and its movement state +0xF0 not 0, walking, running, stopping,
+//!   turning in place, or its drawn figure's movement tree not yet faded), else GetSafeLocation. `World::moving` is
+//!   kept by walk.rs; `World::movement_enabled` is the bind.
 //!
 //! NearestFree's direction is minus the creature's normalised movement direction (0x006B1850, `placement::toward`).
-//! INFERRED here: the level's statics are asked through the host ([`crate::world::game::Data::capsule_overlaps`]); the other
-//! creatures' controllers are tested as capsules of the same size at their positions (dead ones not: a corpse's
+//! INFERRED here: the level's statics are asked through the host ([`crate::world::game::Data::capsule_overlaps`]); the
+//! other creatures' controllers are tested as capsules of the same size at their positions (dead ones not: a corpse's
 //! controller is taken as gone).
 
 use crate::game::combat::decay;
@@ -48,19 +51,20 @@ use crate::world::state::object::ObjectType;
 /// The most the creature's height is taken as (0x0069EE10's cap, the double at 0x00B0F310 and the float at 0x00B0F30C).
 const HEIGHT_CAP: f32 = 1.7;
 
-/// `CCCreature::GetControllerHeight` (0x0069EE10): the creature's `GetHeight(0)` (slot 0x1B0) where it is below 1.7, else
-/// 1.7. A NaN height is unordered and takes 1.7 (`TEST AH, 0x5` / `JP` at 0x0069EE28), as `f32::min` does.
+/// `CCCreature::GetControllerHeight` (0x0069EE10): the creature's `GetHeight(0)` (slot 0x1B0) where it is below 1.7,
+/// else 1.7. A NaN height is unordered and takes 1.7 (`TEST AH, 0x5` / `JP` at 0x0069EE28), as `f32::min` does.
 pub fn get_controller_height(height: f32) -> f32 {
     height.min(HEIGHT_CAP)
 }
 /// The least controller radius (`CreatePhysicsController` 0x006B1ED0: the double at 0x00AE7D70 it compares with, which
 /// is the float 0.1 widened, and the float at 0x00B0F290 it stores).
 pub const LEAST_RADIUS: f32 = 0.1;
-/// The double at 0x00B0F500, by which `CreatePhysicsController` makes s of the personal space (0x006B2028): the float 0.6
-/// widened (0x3FE3333340000000), not the double 0.6.
+/// The double at 0x00B0F500, by which `CreatePhysicsController` makes s of the personal space (0x006B2028): the float
+/// 0.6 widened (0x3FE3333340000000), not the double 0.6.
 const SPACE_SHARE: f64 = 0.600_000_023_841_857_9;
-/// The double at 0x00AE7D70 (0x3FB99999A0000000), the float 0.1 widened: what `CreatePhysicsController` adds to the radius
-/// for the least cylinder and to the centre's height, and the step of `UpdateControllerExtents` (0x006B12FD, 0x006B147B).
+/// The double at 0x00AE7D70 (0x3FB99999A0000000), the float 0.1 widened: what `CreatePhysicsController` adds to the
+/// radius for the least cylinder and to the centre's height, and the step of `UpdateControllerExtents` (0x006B12FD,
+/// 0x006B147B).
 const TENTH: f64 = 0.100_000_001_490_116_12;
 /// The double at 0x00AF7608 (0x3FC99999A0000000), the float 0.2 widened: what the cylinder is shortened by.
 const CYLINDER_TRIM: f64 = 0.200_000_002_980_232_24;
@@ -70,16 +74,17 @@ pub const EXTENTS_AS_MADE: f32 = 1e-6;
 /// How near its own extent a grown one counts as reached (the float at 0x00B0F2A4, the `FCOMP`s at 0x006B14CA and
 /// 0x006B1525): the creature's own is then put aside (-1) and that extent is asked for no more.
 const EXTENTS_REACHED: f32 = 1e-6;
-/// The groups mask `UpdateControllerExtents` asks `OverlapCapsule` with (`PUSH 0x11024` at 0x006B1441): placeables (0x4),
-/// the level's statics (0x20), trees (0x1000) and 0x10000; not the creatures' controllers (0x10), so another creature
-/// standing there does not hold the capsule small.
+/// The groups mask `UpdateControllerExtents` asks `OverlapCapsule` with (`PUSH 0x11024` at 0x006B1441): placeables
+/// (0x4), the level's statics (0x20), trees (0x1000) and 0x10000; not the creatures' controllers (0x10), so another
+/// creature standing there does not hold the capsule small.
 pub const EXTENTS_MASK: u32 = 0x0001_1024;
 /// The floors of an active party member's height and personal space (0x00B0F280, 0x00B0F284).
 const PARTY_HEIGHT: f32 = 1.426;
 const PARTY_SPACE: f32 = 0.35;
 /// How far the snap's GetSafeLocation goes for a standing creature (0x00B0F298, 10.0).
 pub const SNAP_REACH: f32 = 10.0;
-/// How far the snap's NearestFree goes for a moving creature (`SnapToGround` 0x006B1790 pushes 0x3F800000 at 0x006B1896).
+/// How far the snap's NearestFree goes for a moving creature (`SnapToGround` 0x006B1790 pushes 0x3F800000 at
+/// 0x006B1896).
 pub const NEAREST_FREE_REACH: f32 = 1.0;
 
 /// How far 0x0067CFA0 lifts both ends of IsLocationSafe's ray (0xB0DAA0, 0.500001).
@@ -94,15 +99,16 @@ pub struct Controller {
 }
 
 impl Controller {
-    /// `CreatePhysicsController` (0x006B1ED0) from the creature's controller height (`GetControllerHeight` 0x0069EE10, capped
-    /// once by the caller, [`controller_wanted`]; an active party member's then floored) and personal space: s = 0.6 PerSpace
-    /// (0x006B2028); the radius s, at least [`LEAST_RADIUS`] (+0x77C, 0x006B2059..0x006B207A); the cylinder h - 2 s - 0.2, at
-    /// least the radius + 0.1 (+0x780, 0x006B2082..0x006B20B1); the centre s + cylinder / 2 + 0.1 over the feet (+0x784,
-    /// 0x006B20B7..0x006B20CB). The cylinder and the centre take s unfloored. Each floor is the exe's compare: a NaN keeps
-    /// the value compared (the JNZ at 0x006B2066, the JP at 0x006B2099). The exe's constants are doubles (0.6 at
-    /// 0x00B0F500, 0.1 at 0x00AE7D70, 0.2 at 0x00AF7608, 0.5 at 0x00AE70F8; the first three are floats widened:
-    /// [`SPACE_SHARE`], [`TENTH`], [`CYLINDER_TRIM`]) and each of s, the cylinder and the centre is rounded to a float where
-    /// it is stored (0x006B202E, 0x006B20A1, 0x006B20C3), so the sums are made in f64 here.
+    /// `CreatePhysicsController` (0x006B1ED0) from the creature's controller height (`GetControllerHeight` 0x0069EE10,
+    /// capped once by the caller, [`controller_wanted`]; an active party member's then floored) and personal space: s =
+    /// 0.6 PerSpace (0x006B2028); the radius s, at least [`LEAST_RADIUS`] (+0x77C, 0x006B2059..0x006B207A); the
+    /// cylinder h - 2 s - 0.2, at least the radius + 0.1 (+0x780, 0x006B2082..0x006B20B1); the centre s + cylinder / 2
+    /// + 0.1 over the feet (+0x784, 0x006B20B7..0x006B20CB). The cylinder and the centre take s unfloored. Each floor
+    /// is the exe's compare: a NaN keeps the value compared (the JNZ at 0x006B2066, the JP at 0x006B2099). The exe's
+    /// constants are doubles (0.6 at 0x00B0F500, 0.1 at 0x00AE7D70, 0.2 at 0x00AF7608, 0.5 at 0x00AE70F8; the first
+    /// three are floats widened: [`SPACE_SHARE`], [`TENTH`], [`CYLINDER_TRIM`]) and each of s, the cylinder and the
+    /// centre is rounded to a float where it is stored (0x006B202E, 0x006B20A1, 0x006B20C3), so the sums are made in
+    /// f64 here.
     pub fn new(height: f32, personal_space: f32) -> Self {
         let s = (f64::from(personal_space) * SPACE_SHARE) as f32;
         let radius = if s < LEAST_RADIUS { LEAST_RADIUS } else { s };
@@ -116,9 +122,9 @@ impl Controller {
         }
     }
 
-    /// Whether this controller at `feet` and another at theirs share a point: two vertical capsules, the distance between
-    /// their segments within the radii's sum. Standalone reference for hosts without physics; Paragon supplies PhysX
-    /// through `Data::controllers_overlap`.
+    /// Whether this controller at `feet` and another at theirs share a point: two vertical capsules, the distance
+    /// between their segments within the radii's sum. Standalone reference for hosts without physics; Paragon supplies
+    /// PhysX through `Data::controllers_overlap`.
     pub fn overlaps(&self, feet: Vec3, other: &Controller, other_feet: Vec3) -> bool {
         let span = |c: &Controller, f: Vec3| {
             let mid = f.z + c.above;
@@ -139,8 +145,8 @@ pub struct Placed {
 }
 
 impl Placed {
-    /// Whether the segment `from` to `to` touches the capsule: the distance between it and the capsule's vertical segment
-    /// within the radius.
+    /// Whether the segment `from` to `to` touches the capsule: the distance between it and the capsule's vertical
+    /// segment within the radius.
     pub fn meets_segment(&self, from: Vec3, to: Vec3) -> bool {
         let mid = self.feet.z + self.controller.above;
         let half = self.controller.height * 0.5;
@@ -150,8 +156,8 @@ impl Placed {
     }
 }
 
-/// One creature `IsSegmentClearOfCreatures` (0x0073D780) tests a segment against: its id, its xy and its radius (its movement
-/// parameters' +4, max(0.6 PerSpace, 0.1)).
+/// One creature `IsSegmentClearOfCreatures` (0x0073D780) tests a segment against: its id, its xy and its radius (its
+/// movement parameters' +4, max(0.6 PerSpace, 0.1)).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Disc {
     pub id: u32,
@@ -190,8 +196,8 @@ pub fn segment_clear_of_creatures(from: Vec2, to: Vec2, mover_radius: f32, discs
         .any(|d| segment_meets_disc(from, to, d.centre, d.radius + mover))
 }
 
-/// The geometry of `CCArea::IsSegmentClearOfCreatures` (0x0073D780) for one creature: whether the segment `from` to `to`
-/// comes within `reach` of `centre`.
+/// The geometry of `CCArea::IsSegmentClearOfCreatures` (0x0073D780) for one creature: whether the segment `from` to
+/// `to` comes within `reach` of `centre`.
 ///
 /// - A centre farther from `from` than `reach` plus the segment's length is not met (0x0073DB17-0x0073DB37).
 /// - A vertical segment (the ends' x equal, 0x0073DB3D): level with its lower end or below it the distance to that end,
@@ -201,7 +207,8 @@ pub fn segment_clear_of_creatures(from: Vec2, to: Vec2, mover_radius: f32, discs
 /// The first test is implied by the others (a point within `reach` of the segment is within `reach` plus its length of
 /// its start); it is kept in the exe's order.
 /// - Any other: the line's distance from the centre, strictly under `reach` (0x0073DCF4), and the chord the circle cuts
-///   from the line overlapping the segment's x range (0x0073DD57-0x0073DDCD). A line only touching the circle is not met.
+///   from the line overlapping the segment's x range (0x0073DD57-0x0073DDCD). A line only touching the circle is not
+///   met.
 fn segment_meets_disc(from: Vec2, to: Vec2, centre: Vec2, reach: f32) -> bool {
     let length = from.distance(to);
     if from.distance(centre) > reach + length {
@@ -236,14 +243,16 @@ fn segment_meets_disc(from: Vec2, to: Vec2, centre: Vec2, reach: f32) -> bool {
     (x_min <= low || x_min <= high) && (low <= x_max || high <= x_max)
 }
 
-/// What `CCArea::GetSafeLocation` (0x0073E370) answered and wrote to its `out`, for the one caller that uses both (the script
-/// command GETSAFELOCATION, 0x0065B0D0): the callers that only ask for a spot take [`SafeSearch::Found`] and nothing else.
+/// What `CCArea::GetSafeLocation` (0x0073E370) answered and wrote to its `out`, for the one caller that uses both (the
+/// script command GETSAFELOCATION, 0x0065B0D0): the callers that only ask for a spot take [`SafeSearch::Found`] and
+/// nothing else.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SafeSearch {
     /// Answer 1, `out` written: the point itself if it is safe, else the first safe point of the rings about it.
     Found(Vec3),
-    /// Answer 0, `out` written: the point on the ground, where the search ended before the rings (the point is blocked by
-    /// the level's geometry under the reachable flag's sphere test, returned at 0x0073E496; or the grid has no cell size, returned at 0x0073E4D1).
+    /// Answer 0, `out` written: the point on the ground, where the search ended before the rings (the point is blocked
+    /// by the level's geometry under the reachable flag's sphere test, returned at 0x0073E496; or the grid has no cell
+    /// size, returned at 0x0073E4D1).
     Stopped(Vec3),
     /// Answer 0, `out` left as the caller had it: the rings held no safe point.
     Nothing,
@@ -255,9 +264,9 @@ pub struct SafeProbe {
     /// s: the ray runs from (-s, -s, 0) to (+s, +s, 2 s) about the spot.
     pub half: f32,
     pub others: Vec<Placed>,
-    /// The mover's own controller where it stands: the one hit the ray's test lets pass when it is the closest (a hit with the
-    /// controller flag 0x10 and the mover's id, `IsSegmentClearExceptMover` 0x0067D0C9..0x0067D0D7). None for a caller with
-    /// no mover.
+    /// The mover's own controller where it stands: the one hit the ray's test lets pass when it is the closest (a hit
+    /// with the controller flag 0x10 and the mover's id, `IsSegmentClearExceptMover` 0x0067D0C9..0x0067D0D7). None for
+    /// a caller with no mover.
     pub mover: Option<Placed>,
     /// creatureCheck's discs (0x0073D780): other creatures' xy and radius, empty when the check is off.
     pub discs: Vec<Disc>,
@@ -276,9 +285,10 @@ impl SafeProbe {
         )
     }
 
-    /// Whether the ray's hit test meets none of the other creatures' controllers (`IsSegmentClearExceptMover` 0x0067CFA0 over
-    /// 0x0073DE70's ray): from (x - s, y - s, z) to (x + s, y + s, z + 2 s) about `at`, both ends lifted by [`RAY_LIFT`].
-    /// Standalone reference for hosts without physics, which test the level's shapes in the same ray.
+    /// Whether the ray's hit test meets none of the other creatures' controllers (`IsSegmentClearExceptMover`
+    /// 0x0067CFA0 over 0x0073DE70's ray): from (x - s, y - s, z) to (x + s, y + s, z + 2 s) about `at`, both ends
+    /// lifted by [`RAY_LIFT`]. Standalone reference for hosts without physics, which test the level's shapes in the
+    /// same ray.
     pub fn controllers_clear_of_ray(&self, at: Vec3) -> bool {
         let s = self.half;
         let from = Vec3::new(at.x - s, at.y - s, at.z + RAY_LIFT);
@@ -326,8 +336,8 @@ fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
 }
 
 /// A creature's controller as it stands: the capsule of its own extents ([`controller_wanted`]) while
-/// `UpdateControllerExtents` has not held it smaller ([`update_controller_extents`]), else of the radius and height that
-/// function last accepted, about the same centre (+0x784 is made once, of the creature's own height).
+/// `UpdateControllerExtents` has not held it smaller ([`update_controller_extents`]), else of the radius and height
+/// that function last accepted, about the same centre (+0x784 is made once, of the creature's own height).
 pub fn controller_of(world: &World, tables: &dyn Data, object: u32) -> Controller {
     let wanted = controller_wanted(world, tables, object);
     match world.creature(object).and_then(|c| c.controller.extents) {
@@ -430,13 +440,14 @@ pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32
 
 /// A creature's controller by its height (`GetControllerHeight` 0x0069EE10 over `GetHeight(0)` 0x006A1A30: the
 /// appearance's Height, Height_F for a woman, a found 0 kept, 1.8 with no cell) and its appearance's PerSpace: the
-/// extents `CreatePhysicsController` (0x006B1ED0) leaves in the creature's +0x77C and +0x780 for the capsule to grow to.
+/// extents `CreatePhysicsController` (0x006B1ED0) leaves in the creature's +0x77C and +0x780 for the capsule to grow
+/// to.
 pub fn controller_wanted(world: &World, tables: &dyn Data, object: u32) -> Controller {
     let appearance = world.model_state(object).map_or(0, |o| o.appearance);
     let height = get_controller_height(objects::get_height(world, tables, object, true));
     let space = crate::game::combat::attack::reach::per_space_of(tables, appearance);
-    // The "big kind": a member of the active party has floors on both (0x006A2CE0 at 0x006B1FE5), each the exe's compare
-    // (the JPs at 0x006B1FFD and 0x006B2018): a NaN is kept.
+    // The "big kind": a member of the active party has floors on both (0x006A2CE0 at 0x006B1FE5), each the exe's
+    // compare (the JPs at 0x006B1FFD and 0x006B2018): a NaN is kept.
     if membership::is_active_party_member(world, object) {
         let floor = |v: f32, least: f32| if v < least { least } else { v };
         return Controller::new(floor(height, PARTY_HEIGHT), floor(space, PARTY_SPACE));
@@ -444,10 +455,10 @@ pub fn controller_wanted(world: &World, tables: &dyn Data, object: u32) -> Contr
     Controller::new(height, space)
 }
 
-/// What IsLocationSafe's ray needs for a place and not a mover (0x0073DE70): `half` is s, the mover's movement parameters'
-/// +4, and `except` the mover whose own controller passes, none for a caller with no mover (`ISLOCATIONSAFE` 0x0065AF40
-/// builds a path whose radius is the literal 0.5). The living creatures' controllers in `area` are the ray's hit
-/// test's besides the level's shapes. No discs: creatureCheck is for [`safe_probe`].
+/// What IsLocationSafe's ray needs for a place and not a mover (0x0073DE70): `half` is s, the mover's movement
+/// parameters' +4, and `except` the mover whose own controller passes, none for a caller with no mover
+/// (`ISLOCATIONSAFE` 0x0065AF40 builds a path whose radius is the literal 0.5). The living creatures' controllers in
+/// `area` are the ray's hit test's besides the level's shapes. No discs: creatureCheck is for [`safe_probe`].
 pub fn safe_probe_at(world: &World, tables: &dyn Data, area: u32, half: f32, except: Option<u32>) -> SafeProbe {
     SafeProbe {
         half,
@@ -484,9 +495,9 @@ fn movement_radius(world: &World, tables: &dyn Data, object: u32) -> f32 {
     (0.6 * crate::game::combat::attack::reach::per_space_of(tables, appearance)).max(0.1)
 }
 
-/// What IsLocationSafe's ray needs of the world for a mover (0x0073DE70, DAOLib dev/PATHFINDING.md): s = max(0.6 PerSpace,
-/// 0.1) (the movement parameters' +4, :249/:306), and the other living creatures' controllers in its area, which the
-/// ray's hit test counts besides the level's shapes (the mover's own passes).
+/// What IsLocationSafe's ray needs of the world for a mover (0x0073DE70, DAOLib dev/PATHFINDING.md): s = max(0.6
+/// PerSpace, 0.1) (the movement parameters' +4, :249/:306), and the other living creatures' controllers in its area,
+/// which the ray's hit test counts besides the level's shapes (the mover's own passes).
 ///
 /// With `creature_check` (the script SetPosition's GetSafeLocation passes creatureCheck 1, PATHFINDING.md :808) the
 /// spot is also tested against the creatures' discs (0x0073D780, [`SafeProbe::discs`]); the snap, jumps and
@@ -495,10 +506,11 @@ pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check:
     let half = movement_radius(world, tables, object);
     let area = world.place(object).map_or(OBJECT_INVALID, |o| o.area);
     let SafeProbe { others, .. } = safe_probe_at(world, tables, area, half, Some(object));
-    // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own movement
-    // parameters' +4 (max(0.6 PerSpace, 0.1)) at its xy (the filters: vtable +0x1D0 IsDead, +0x138 GetEffectsEmit =
-    // shown in its room and (party side or not stealthed), and the +0x70 member's +0x6C IsActive; DAOLib's PATHFINDING.md
-    // and the items-world second reading). The room test is the creature's flag ([`crate::world::creature::room_visibility::shown_in_room`]).
+    // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own
+    // movement parameters' +4 (max(0.6 PerSpace, 0.1)) at its xy (the filters: vtable +0x1D0 IsDead, +0x138
+    // GetEffectsEmit = shown in its room and (party side or not stealthed), and the +0x70 member's +0x6C IsActive;
+    // DAOLib's PATHFINDING.md and the items-world second reading). The room test is the creature's flag
+    // ([`crate::world::creature::room_visibility::shown_in_room`]).
     let discs = if creature_check {
         world
             .ids()
@@ -538,8 +550,8 @@ pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check:
 
 /// Whether the creature's capsule at `feet` overlaps a shape of the level or another creature's controller (its own is
 /// excluded by id): `CCCreature::ControllerOverlaps` (0x006B1600). False for a creature with no controller (+0x770, the
-/// JZ at 0x006B1636) or no area (slot 0xA0 `GetArea` 0x00695CD0, [`crate::world::World::area`]; the JZ at 0x006B1648). The
-/// exe's null `position` (the controller's own place) has no caller: SnapToGround always passes its ground point.
+/// JZ at 0x006B1636) or no area (slot 0xA0 `GetArea` 0x00695CD0, [`crate::world::World::area`]; the JZ at 0x006B1648).
+/// The exe's null `position` (the controller's own place) has no caller: SnapToGround always passes its ground point.
 pub fn placement_overlaps(world: &World, tables: &dyn Data, object: u32, feet: Vec3) -> bool {
     if !has_controller(world, tables, object) {
         return false;
@@ -617,9 +629,10 @@ pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p:
 /// [`crate::world::World::area`]), and not a ghost (+0xC90, the JNZ at 0x006B1FC5 after `DestroyPhysicsController`: the
 /// `ghost` state SetCreatureIsGhost leaves). Nor has a creature a scene holds: `Conversation::BindObjectForScene`
 /// (0x007F2460) turns its movement controller off (+0xAA5 at 0x007F25BD) and destroys its physics controller
-/// (`DestroyPhysicsController` 0x0069EDC0 at 0x007F25EE), and `Conversation::ReleaseObjectFromScene` (0x007F2800) turns the
-/// one on (0x007F2A9D) and makes the other again (`CreatePhysicsController` at 0x007F2B00); they are the only writers of
-/// that byte, so a creature whose movement controller is off ([`World::movement_enabled`]) has no physics controller.
+/// (`DestroyPhysicsController` 0x0069EDC0 at 0x007F25EE), and `Conversation::ReleaseObjectFromScene` (0x007F2800) turns
+/// the one on (0x007F2A9D) and makes the other again (`CreatePhysicsController` at 0x007F2B00); they are the only
+/// writers of that byte, so a creature whose movement controller is off ([`World::movement_enabled`]) has no physics
+/// controller.
 pub fn has_controller(world: &World, tables: &dyn Data, object: u32) -> bool {
     if world.creature_dead(object) && decay::behaviour(world, tables, object) != 2 {
         return false;
@@ -627,8 +640,8 @@ pub fn has_controller(world: &World, tables: &dyn Data, object: u32) -> bool {
     has_controller_but_for_death(world, object)
 }
 
-/// [`has_controller`]'s tests other than the corpse's: active, not playing dead, local int 11 clear, in an area, no ghost,
-/// not held by a scene.
+/// [`has_controller`]'s tests other than the corpse's: active, not playing dead, local int 11 clear, in an area, no
+/// ghost, not held by a scene.
 fn has_controller_but_for_death(world: &World, object: u32) -> bool {
     let Some(o) = world.get(object) else {
         return false;
@@ -640,7 +653,8 @@ fn has_controller_but_for_death(world: &World, object: u32) -> bool {
     {
         return false;
     }
-    // The script local the gate reads is local int 11, PHYSICS_DISABLED (`GetLocalInt` with key {0, 0xB} at 0x006B1F5F, called at 0x006B1F67).
+    // The script local the gate reads is local int 11, PHYSICS_DISABLED (`GetLocalInt` with key {0, 0xB} at 0x006B1F5F,
+    // called at 0x006B1F67).
     let disabled = world
         .script_state(object)
         .and_then(|s| s.locals.ints.get(crate::gui::PHYSICS_DISABLED).copied());
@@ -652,9 +666,9 @@ fn has_controller_but_for_death(world: &World, object: u32) -> bool {
 
 /// Whether the creature's physics controller stands now, for another creature's sweep to meet and its own move to step:
 /// [`has_controller`]'s answer, but a creature that is dying keeps the controller it had until its DEATH takes it
-/// (`DestroyPhysicsController` after the event is raised, sub-action 51 0x007AAC10: `finish_death`), where the creation's
-/// test (0x006B1F29) would already refuse one made anew. Its death clip's event 0x23 takes it out of the others' sweeps
-/// before that by its interaction count (`DisableControllerCollision` 0x006A0DF0).
+/// (`DestroyPhysicsController` after the event is raised, sub-action 51 0x007AAC10: `finish_death`), where the
+/// creation's test (0x006B1F29) would already refuse one made anew. Its death clip's event 0x23 takes it out of the
+/// others' sweeps before that by its interaction count (`DisableControllerCollision` 0x006A0DF0).
 pub fn controller_stands(world: &World, tables: &dyn Data, object: u32) -> bool {
     if world.deaths().dying.iter().any(|d| d.creature == object) {
         return has_controller_but_for_death(world, object);
@@ -666,9 +680,10 @@ pub fn controller_stands(world: &World, tables: &dyn Data, object: u32) -> bool 
 /// direction (`Vector3::Normalized(creature+0xAB0)` 0x00451A30 at 0x006B1850, scaled by the double at 0x00AF0E48, the
 /// controller's move direction, `World::move_direction`, flat here), a zero one being the normalizer's (1, 0, 0). None
 /// for a creature that is not moving (`MovementController::IsMoving` 0x00A630E0, called at 0x006B183B):
-/// GetSafeLocation. Whether it moves is asked as the walker last answered ([`World::moving`](crate::world::World::moving));
-/// `IsMoving`'s test of the controller's off byte (+0x75) never fails here, since a creature whose movement controller is
-/// off has no physics controller to snap ([`has_controller`]: a scene's bind turns off the one and destroys the other).
+/// GetSafeLocation. Whether it moves is asked as the walker last answered
+/// ([`World::moving`](crate::world::World::moving)); `IsMoving`'s test of the controller's off byte (+0x75) never fails
+/// here, since a creature whose movement controller is off has no physics controller to snap ([`has_controller`]: a
+/// scene's bind turns off the one and destroys the other).
 fn toward(world: &World, object: u32) -> Option<Vec2> {
     if !world.moving(object) {
         return None;
@@ -692,10 +707,10 @@ pub fn snap_placement_forced(world: &World, tables: &dyn Data, object: u32, at: 
 }
 
 /// `CCCreature::SnapToGround` (0x006B1790) with its `forced` flag: nothing for a creature with no physics controller
-/// (+0x770, the JZ at 0x006B17A4: `at` as given); else the ground's z (`RefreshGroundCache` 0x006954C0, +0x1C0), and the
-/// search (NearestFree for a moving creature, else GetSafeLocation) where the flag is set or the capsule overlaps there
-/// (ControllerOverlaps 0x006B1600); the spot it finds, else the ground point. The exe's test of the area before the
-/// search (slot 0xA0 `GetArea`, the JZ at 0x006B1801) has no case here: [`has_controller`] already answers false
+/// (+0x770, the JZ at 0x006B17A4: `at` as given); else the ground's z (`RefreshGroundCache` 0x006954C0, +0x1C0), and
+/// the search (NearestFree for a moving creature, else GetSafeLocation) where the flag is set or the capsule overlaps
+/// there (ControllerOverlaps 0x006B1600); the spot it finds, else the ground point. The exe's test of the area before
+/// the search (slot 0xA0 `GetArea`, the JZ at 0x006B1801) has no case here: [`has_controller`] already answers false
 /// for a creature in no area, as CreatePhysicsController (0x006B1ED0) builds no controller for one.
 ///
 /// Not kept, each being the PhysX controller's own state: the +0x774 "in snap" byte about the exe's SetPosition
@@ -726,15 +741,18 @@ fn snap_to_ground(world: &World, tables: &dyn Data, object: u32, at: Vec3, force
     ground
 }
 
-/// `CCCreature::OnPositionChanged` (0x006B5EF0)'s gate before the snap: the creature has a physics controller (+0x770, the JZ
-/// at 0x006B5F06; [`has_controller`]), is not in manual placement (+0x420, 0x006B5F13; [`Placement::manual`](crate::world::state::object::Placement::manual))
-/// and not inside its own snap (+0x774, 0x006B5F20: `SnapToGround` sets it around its own SetPosition, 0x006B18F6 to
-/// 0x006B1914; [`snap_placement`] places through no SetPosition, so it is never set here); then the new place is
-/// more than [`crate::world::objects::script_commands::SNAP_MOVE_SQUARED`] squared from the controller's (its position less the +0x784 lift, 0x006B5F36: the
-/// creature's place before the move, as each OnPositionChanged leaves the controller), or `force` (the call's flag,
-/// 0x006B5F61). The exe measures from the capsule's feet, not from the place the creature left: core keeps one place for
-/// both, so a run of moves each under the threshold, which in the exe add up at the capsule left behind until one snaps,
-/// never snaps here (the host's walker keeps a capsule apart only after a step that found no ground). The squared distance is `DistanceSquared` (0x0045B080): x, y and z summed as a float; a NaN goes to the flag.
+/// `CCCreature::OnPositionChanged` (0x006B5EF0)'s gate before the snap: the creature has a physics controller (+0x770,
+/// the JZ at 0x006B5F06; [`has_controller`]), is not in manual placement (+0x420, 0x006B5F13;
+/// [`Placement::manual`](crate::world::state::object::Placement::manual)) and not inside its own snap (+0x774,
+/// 0x006B5F20: `SnapToGround` sets it around its own SetPosition, 0x006B18F6 to 0x006B1914; [`snap_placement`] places
+/// through no SetPosition, so it is never set here); then the new place is more than
+/// [`crate::world::objects::script_commands::SNAP_MOVE_SQUARED`] squared from the controller's (its position less the
+/// +0x784 lift, 0x006B5F36: the creature's place before the move, as each OnPositionChanged leaves the controller), or
+/// `force` (the call's flag, 0x006B5F61). The exe measures from the capsule's feet, not from the place the creature
+/// left: core keeps one place for both, so a run of moves each under the threshold, which in the exe add up at the
+/// capsule left behind until one snaps, never snaps here (the host's walker keeps a capsule apart only after a step
+/// that found no ground). The squared distance is `DistanceSquared` (0x0045B080): x, y and z summed as a float; a NaN
+/// goes to the flag.
 pub(crate) fn on_position_changed(
     world: &World,
     tables: &dyn Data,
@@ -802,8 +820,8 @@ mod tests {
         controller_of(&w, data, c)
     }
 
-    /// The height capped is `GetHeight(0)` (slot 0x1B0, the 0 pushed at 0x0069EE1C): the apr_base Height, Height_F for a woman
-    /// (gender 2, 0x00748A7C), a found 0 kept, and 1.8 with no cell, which the cap makes 1.7.
+    /// The height capped is `GetHeight(0)` (slot 0x1B0, the 0 pushed at 0x0069EE1C): the apr_base Height, Height_F for
+    /// a woman (gender 2, 0x00748A7C), a found 0 kept, and 1.8 with no cell, which the cap makes 1.7.
     #[test]
     fn the_height_capped_is_get_height_zero() {
         let rows = heights(Some(1.2), Some(1.4));
@@ -820,7 +838,8 @@ mod tests {
     }
 
     /// `CreatePhysicsController` (0x006B1ED0) floors an active party member's height and personal space (0x00B0F280,
-    /// 0x00B0F284) where `IsActivePartyMember` (0x006A2CE0) is true; with the party gone it is false and no floor applies.
+    /// 0x00B0F284) where `IsActivePartyMember` (0x006A2CE0) is true; with the party gone it is false and no floor
+    /// applies.
     #[test]
     fn an_active_party_members_controller_has_the_floors_and_none_without_a_party() {
         const SMALL: crate::test_support::Tables = crate::test_support::Tables {
@@ -877,8 +896,8 @@ mod tests {
         assert!(c.above.is_nan());
     }
 
-    /// 0x006B2059..0x006B207A: s = 0.6 PerSpace at or over 0.1 is the radius itself. A human, its height capped at 1.7, of
-    /// PerSpace 0.5: radius 0.3, cylinder max(1.7 - 0.6 - 0.2, 0.4) = 0.9, centre 0.3 + 0.45 + 0.1.
+    /// 0x006B2059..0x006B207A: s = 0.6 PerSpace at or over 0.1 is the radius itself. A human, its height capped at 1.7,
+    /// of PerSpace 0.5: radius 0.3, cylinder max(1.7 - 0.6 - 0.2, 0.4) = 0.9, centre 0.3 + 0.45 + 0.1.
     #[test]
     fn the_capsule_is_sized_as_the_engine_sizes_it() {
         let c = Controller::new(get_controller_height(1.9), 0.5);
@@ -922,8 +941,8 @@ mod tests {
         }
     }
 
-    /// 0x006B1ED0 asks slot 0x6C first (JZ 0x006B1F13): an inactive creature, or one pending deactivation (+0x421), has no
-    /// controller, and so is no shape the ray or the overlap test meets.
+    /// 0x006B1ED0 asks slot 0x6C first (JZ 0x006B1F13): an inactive creature, or one pending deactivation (+0x421), has
+    /// no controller, and so is no shape the ray or the overlap test meets.
     #[test]
     fn create_physics_controller_builds_none_for_an_inactive_creature() {
         let mut world = World::default();
@@ -940,8 +959,8 @@ mod tests {
         assert!(!has_controller(&world, &NoTables, other));
     }
 
-    /// `IsDead` (slot 0x1D0) and `GetDecayBehaviour` (0x006A3A80, `CMP EAX, 2` at 0x006B1F36): a corpse has no controller
-    /// unless its decay behaviour is 2; a living creature has one whatever its behaviour.
+    /// `IsDead` (slot 0x1D0) and `GetDecayBehaviour` (0x006A3A80, `CMP EAX, 2` at 0x006B1F36): a corpse has no
+    /// controller unless its decay behaviour is 2; a living creature has one whatever its behaviour.
     #[test]
     fn create_physics_controller_builds_one_for_a_corpse_only_of_decay_behaviour_2() {
         let mut world = World::default();
@@ -954,8 +973,8 @@ mod tests {
         assert!(has_controller(&world, &Decays, other));
     }
 
-    /// `HasSimulateDeath` (0x0079FD80 at 0x006B1F49, JNZ 0x006B1F80): a creature playing dead has no controller; an invalid
-    /// SimulateDeath effect does not count.
+    /// `HasSimulateDeath` (0x0079FD80 at 0x006B1F49, JNZ 0x006B1F80): a creature playing dead has no controller; an
+    /// invalid SimulateDeath effect does not count.
     #[test]
     fn create_physics_controller_builds_none_under_simulate_death() {
         let mut world = World::default();
@@ -973,8 +992,8 @@ mod tests {
         assert!(!has_controller(&world, &NoTables, other));
     }
 
-    /// The script local the gate reads is local int 11, PHYSICS_DISABLED (key {0, 0xB} at 0x006B1F5F, JNZ 0x006B1F6E), not
-    /// CREATURE_SPAWN_DEAD (key {0, 4}): a creature with the first set has none, one with the second set may.
+    /// The script local the gate reads is local int 11, PHYSICS_DISABLED (key {0, 0xB} at 0x006B1F5F, JNZ 0x006B1F6E),
+    /// not CREATURE_SPAWN_DEAD (key {0, 4}): a creature with the first set has none, one with the second set may.
     #[test]
     fn create_physics_controller_builds_none_with_local_int_11_set() {
         let mut world = World::default();
@@ -990,10 +1009,10 @@ mod tests {
         assert!(has_controller(&world, &NoTables, other));
     }
 
-    /// While a scene holds a creature it shall have no physics controller, and it shall have one again once the scene lets
-    /// it go. [Conversation::BindObjectForScene 0x007F2460: +0xAA5 cleared at 0x007F25BD, DestroyPhysicsController at
-    /// 0x007F25EE; Conversation::ReleaseObjectFromScene 0x007F2800: +0xAA5 set at 0x007F2A9D, CreatePhysicsController at
-    /// 0x007F2B00]
+    /// While a scene holds a creature it shall have no physics controller, and it shall have one again once the scene
+    /// lets it go. [Conversation::BindObjectForScene 0x007F2460: +0xAA5 cleared at 0x007F25BD, DestroyPhysicsController
+    /// at 0x007F25EE; Conversation::ReleaseObjectFromScene 0x007F2800: +0xAA5 set at 0x007F2A9D,
+    /// CreatePhysicsController at 0x007F2B00]
     #[test]
     fn a_creature_a_scene_holds_has_no_physics_controller() {
         let mut world = World::default();
@@ -1005,8 +1024,8 @@ mod tests {
         assert!(has_controller(&world, &NoTables, other));
     }
 
-    /// GetArea (slot 0xA0, 0x006B1F94) and the area's slot 8 (0x006B1FB1): a creature whose area id names nothing, or an
-    /// object that is not an area, has no controller.
+    /// GetArea (slot 0xA0, 0x006B1F94) and the area's slot 8 (0x006B1FB1): a creature whose area id names nothing, or
+    /// an object that is not an area, has no controller.
     #[test]
     fn create_physics_controller_builds_none_outside_an_area() {
         let mut world = World::default();
@@ -1021,8 +1040,8 @@ mod tests {
         assert!(has_controller(&world, &NoTables, other));
     }
 
-    /// +0xC90, the ghost byte SetCreatureIsGhost sets, ends the build after `DestroyPhysicsController` (JNZ 0x006B1FC5): a
-    /// ghost has no controller; one whose flag is 0 again has one.
+    /// +0xC90, the ghost byte SetCreatureIsGhost sets, ends the build after `DestroyPhysicsController` (JNZ
+    /// 0x006B1FC5): a ghost has no controller; one whose flag is 0 again has one.
     #[test]
     fn create_physics_controller_builds_none_for_a_ghost() {
         let mut world = World::default();
@@ -1033,23 +1052,24 @@ mod tests {
         assert!(has_controller(&world, &NoTables, other));
     }
 
-    /// The sizes take s = 0.6 PerSpace (0x006B2028): the radius is floored at [`LEAST_RADIUS`], the cylinder and the centre take s
-    /// unfloored (the FLD ST4 at 0x006B2086, the FADDP ST3 at 0x006B20BD). PerSpace 0.1: s 0.06, radius 0.1, cylinder
-    /// 1.7 - 0.12 - 0.2 = 1.38, centre 0.06 + 0.69 + 0.1 = 0.85.
+    /// The sizes take s = 0.6 PerSpace (0x006B2028): the radius is floored at [`LEAST_RADIUS`], the cylinder and the
+    /// centre take s unfloored (the FLD ST4 at 0x006B2086, the FADDP ST3 at 0x006B20BD). PerSpace 0.1: s 0.06, radius
+    /// 0.1, cylinder 1.7 - 0.12 - 0.2 = 1.38, centre 0.06 + 0.69 + 0.1 = 0.85.
     #[test]
     fn the_cylinder_and_centre_take_the_unfloored_share_of_personal_space() {
         let c = Controller::new(get_controller_height(1.9), 0.1);
         assert_eq!(c.radius, LEAST_RADIUS);
         assert!((c.height - 1.38).abs() < 1e-6);
         assert!((c.above - 0.85).abs() < 1e-6);
-        // The cylinder's floor is the floored radius + 0.1: a short creature of PerSpace 0.1 (h 0.3: 0.3 - 0.12 - 0.2 < 0.2).
+        // The cylinder's floor is the floored radius + 0.1: a short creature of PerSpace 0.1 (h 0.3: 0.3 - 0.12 - 0.2 <
+        // 0.2).
         let short = Controller::new(0.3, 0.1);
         assert!((short.height - 0.2).abs() < 1e-6);
         assert!((short.above - (0.06 + 0.1 + 0.1)).abs() < 1e-6);
     }
 
-    /// Each floor is the exe's compare: a NaN PerSpace fails `s < 0.1` (the JNZ at 0x006B2066 takes s) and the cylinder's
-    /// compare (the JP at 0x006B2099 keeps it), so all three sizes are NaN, not floored.
+    /// Each floor is the exe's compare: a NaN PerSpace fails `s < 0.1` (the JNZ at 0x006B2066 takes s) and the
+    /// cylinder's compare (the JP at 0x006B2099 keeps it), so all three sizes are NaN, not floored.
     #[test]
     fn a_nan_personal_space_survives_the_floors() {
         let c = Controller::new(1.7, f32::NAN);
@@ -1199,8 +1219,8 @@ mod tests {
         assert_eq!(grown(&mut world, &host, hero), own);
     }
 
-    /// While a size a tenth on toward a creature's own extents overlaps a shape, the creature's controller shall keep the
-    /// last size that overlapped nothing, and when the shape overlaps no more, the next update shall grow it on.
+    /// While a size a tenth on toward a creature's own extents overlaps a shape, the creature's controller shall keep
+    /// the last size that overlapped nothing, and when the shape overlaps no more, the next update shall grow it on.
     /// [CCCreature::UpdateControllerExtents 0x006B11D0: the tenth 0x006B12FD, the loop's end on an overlap, the own
     /// extent put aside only within 1e-6 of it 0x006B14CA]
     #[test]
@@ -1221,7 +1241,8 @@ mod tests {
     }
 
     /// When a creature that lost its controller has one again, the controller shall start as made, not at the size the
-    /// old one had grown to. [CCCreature::CreatePhysicsController 0x006B1ED0: radius and height 1e-6 in the description]
+    /// old one had grown to. [CCCreature::CreatePhysicsController 0x006B1ED0: radius and height 1e-6 in the
+    /// description]
     #[test]
     fn a_controller_made_again_starts_as_made() {
         let mut world = World::default();
@@ -1242,8 +1263,8 @@ mod tests {
         );
     }
 
-    /// The capsule OverlapCapsule is given (0x006B16D7..0x006B173B): at the position passed, not where the creature stands,
-    /// with the controller's own radius (+0x64), cylinder height (+0x6C) and centre over the feet (+0x784).
+    /// The capsule OverlapCapsule is given (0x006B16D7..0x006B173B): at the position passed, not where the creature
+    /// stands, with the controller's own radius (+0x64), cylinder height (+0x6C) and centre over the feet (+0x784).
     #[test]
     fn the_capsule_tested_is_the_controllers_at_the_position_given() {
         struct Record(std::sync::Mutex<Option<(Vec3, f32, f32, f32)>>);
@@ -1276,8 +1297,8 @@ mod tests {
         assert_eq!(*record.0.lock().unwrap(), Some((at, me.radius, me.height, me.above)));
     }
 
-    /// Only a creature in the mover's own area and with a controller is a controller the capsule can meet: one on the spot in
-    /// another area, or inactive, is not.
+    /// Only a creature in the mover's own area and with a controller is a controller the capsule can meet: one on the
+    /// spot in another area, or inactive, is not.
     #[test]
     fn creatures_in_another_area_or_with_no_controller_are_not_met() {
         let mut world = World::default();
@@ -1298,8 +1319,9 @@ mod tests {
         assert!(!placement_overlaps(&world, &NoTables, hero, Vec3::new(3.0, 0.0, 0.0)));
     }
 
-    /// GetActorObjectId (0x0081C970) gives -1 for an actor with no owner (0x0081C9A1), so the mover's id on the exclusion
-    /// list never removes a level shape: a static the capsule meets counts even for a mover alone in its area.
+    /// GetActorObjectId (0x0081C970) gives -1 for an actor with no owner (0x0081C9A1), so the mover's id on the
+    /// exclusion list never removes a level shape: a static the capsule meets counts even for a mover alone in its
+    /// area.
     #[test]
     fn a_static_shape_has_no_owner_so_the_movers_exclusion_never_removes_it() {
         let mut world = World::default();
@@ -1310,8 +1332,9 @@ mod tests {
         assert!(!placement_overlaps(&world, &nothing, hero, Vec3::ZERO));
     }
 
-    /// GetActorObjectId (0x0081C970) gives an owned actor its owner's id (0x0081C99A, or the attribute 0x0081C995): another
-    /// creature's controller is reported under that creature's id, not the mover's, so it counts where it stands.
+    /// GetActorObjectId (0x0081C970) gives an owned actor its owner's id (0x0081C99A, or the attribute 0x0081C995):
+    /// another creature's controller is reported under that creature's id, not the mover's, so it counts where it
+    /// stands.
     #[test]
     fn another_creatures_controller_is_its_own_id_and_counts() {
         let mut world = World::default();
@@ -1323,8 +1346,8 @@ mod tests {
     }
 
     /// OverlapCapsule's report (0x008276B0) skips a shape whose GetActorObjectId (0x0081C970) is on the exclusion list
-    /// 0x006B1600 fills with the mover's id: the mover's own controller never counts, wherever it stands, even under a host
-    /// that says every pair of controllers overlaps; another's at the same place still does.
+    /// 0x006B1600 fills with the mover's id: the mover's own controller never counts, wherever it stands, even under a
+    /// host that says every pair of controllers overlaps; another's at the same place still does.
     #[test]
     fn the_movers_own_controller_never_counts_wherever_it_stands() {
         let mut world = World::default();
@@ -1338,8 +1361,8 @@ mod tests {
         assert!(placement_overlaps(&world, &all, hero, Vec3::ZERO));
     }
 
-    /// The report 0x008276B0 with no exclusion list (+0x14 null, 0x008276D5) keeps every shape it meets, the mover's own
-    /// included; with the mover's id on it, the mover's own is dropped and only it.
+    /// The report 0x008276B0 with no exclusion list (+0x14 null, 0x008276D5) keeps every shape it meets, the mover's
+    /// own included; with the mover's id on it, the mover's own is dropped and only it.
     #[test]
     fn with_no_exclusion_list_every_controller_is_kept_the_movers_own_included() {
         let mut world = World::default();
@@ -1393,8 +1416,8 @@ mod tests {
     /// Fixture: a place outside it.
     const OUTSIDE: Vec3 = Vec3::new(5.0, 0.0, 0.0);
 
-    /// A world with a plate trigger over (-1..1, -1..1) and a living, active creature at `at`, its trigger set as `regions`
-    /// says (not refreshed from its place): what a SetPosition's handler would change is seen against it.
+    /// A world with a plate trigger over (-1..1, -1..1) and a living, active creature at `at`, its trigger set as
+    /// `regions` says (not refreshed from its place): what a SetPosition's handler would change is seen against it.
     fn plate(at: Vec3, regions: bool) -> (World, u32, u32) {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
@@ -1436,7 +1459,8 @@ mod tests {
     }
 
     /// 0x0069555E: without force, a place equal to the object's own (Vector3::Equals 0x004D4EB0) returns at once (JZ
-    /// 0x006955A9): OnPositionChanged is not called, so a creature's trigger set is not refreshed and nothing is queued.
+    /// 0x006955A9): OnPositionChanged is not called, so a creature's trigger set is not refreshed and nothing is
+    /// queued.
     #[test]
     fn set_position_to_its_own_place_without_force_does_nothing_0x0069555e() {
         // Standing outside with a stale set: a refresh would empty it and queue an EXIT.
@@ -1470,8 +1494,8 @@ mod tests {
         }
     }
 
-    /// 0x004D4EB0's FUCOMPP with JP: an unordered compare (a NaN) is unequal, so a creature standing at a NaN place set to that
-    /// same NaN place is still stored and its handler run: its stale set emptied, the EXIT queued.
+    /// 0x004D4EB0's FUCOMPP with JP: an unordered compare (a NaN) is unequal, so a creature standing at a NaN place set
+    /// to that same NaN place is still stored and its handler run: its stale set emptied, the EXIT queued.
     #[test]
     fn a_nan_place_is_never_equal_so_set_position_always_runs_the_handler() {
         let nan = Vec3::new(f32::NAN, 0.0, 0.0);
@@ -1488,8 +1512,9 @@ mod tests {
         assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::EXIT]);
     }
 
-    /// 0x004D4EB0's FUCOMPP sets C3 for -0 against +0: a place differing only in the sign of its zero components is equal,
-    /// so without force set_position returns at once: the +0 place is kept as it was and the stale set is not refreshed.
+    /// 0x004D4EB0's FUCOMPP sets C3 for -0 against +0: a place differing only in the sign of its zero components is
+    /// equal, so without force set_position returns at once: the +0 place is kept as it was and the stale set is not
+    /// refreshed.
     #[test]
     fn a_place_differing_only_in_the_sign_of_a_zero_is_equal_so_set_position_does_nothing() {
         let (mut w, trigger, c) = plate(OUTSIDE, true);
@@ -1501,8 +1526,8 @@ mod tests {
         assert!(kinds(&mut w, trigger).is_empty());
     }
 
-    /// 0x00695549-0x00695554: with force the compare is skipped (JNZ 0x0069556A): a place equal to its own is stored and the
-    /// handler runs, refreshing a stale set.
+    /// 0x00695549-0x00695554: with force the compare is skipped (JNZ 0x0069556A): a place equal to its own is stored
+    /// and the handler runs, refreshing a stale set.
     #[test]
     fn set_position_with_force_runs_the_handler_at_its_own_place_0x00695554() {
         let (mut w, trigger, c) = plate(OUTSIDE, true);
@@ -1516,23 +1541,23 @@ mod tests {
         assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::ENTER]);
     }
 
-    /// A host whose ground is at z 2 everywhere and where nothing overlaps: the snap (0x006B1790) puts a creature on it.
-    /// Fixture: the ground's height under every place.
+    /// A host whose ground is at z 2 everywhere and where nothing overlaps: the snap (0x006B1790) puts a creature on
+    /// it. Fixture: the ground's height under every place.
     const GROUND_Z: f32 = 2.0;
     const GROUND: crate::test_support::Collision = crate::test_support::Collision {
         ground: Some(GROUND_Z),
         ..shapes(false, false)
     };
 
-    /// `CCCreature::OnPositionChanged` (0x006B5EF0) on a creature of `plate` moved to `to` by SetPosition over the flat ground
-    /// at [`GROUND_Z`]: where it is then.
+    /// `CCCreature::OnPositionChanged` (0x006B5EF0) on a creature of `plate` moved to `to` by SetPosition over the flat
+    /// ground at [`GROUND_Z`]: where it is then.
     fn moved(w: &mut World, c: u32, to: Vec3) -> Vec3 {
         set_position(w, &GROUND, c, to, false);
         w.place(c).unwrap().position
     }
 
-    /// The base `CCObject::OnPositionChanged` (0x006B5FC3, its MoveLinkedObjects): an area of effect attached to the creature is
-    /// at the creature's new place, the snapped one, by the call's return.
+    /// The base `CCObject::OnPositionChanged` (0x006B5FC3, its MoveLinkedObjects): an area of effect attached to the
+    /// creature is at the creature's new place, the snapped one, by the call's return.
     #[test]
     fn cccreature_on_position_changed_0x006b5ef0_carries_its_areas_of_effect() {
         let (mut w, _, c) = plate(OUTSIDE, false);
@@ -1549,8 +1574,8 @@ mod tests {
         assert_eq!(w.place(aoe).unwrap().position, at);
     }
 
-    /// The handler runs after the store (MOVAPS at 0x0069558E, CALL at 0x006955A7): the creature's set is refreshed against
-    /// the new place inside the call, its ENTER or EXIT queued by its return.
+    /// The handler runs after the store (MOVAPS at 0x0069558E, CALL at 0x006955A7): the creature's set is refreshed
+    /// against the new place inside the call, its ENTER or EXIT queued by its return.
     #[test]
     fn set_position_refreshes_the_trigger_set_against_the_new_place_inside_the_call() {
         let (mut w, trigger, c) = plate(OUTSIDE, false);
@@ -1562,8 +1587,8 @@ mod tests {
         assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::EXIT]);
     }
 
-    /// A host whose ground rises with x (z = x / 2) west of x = 10, has no ground from there, and where nothing overlaps:
-    /// the ground the cache (`CCObject::RefreshGroundCache` 0x006954C0) holds under a place for the snap.
+    /// A host whose ground rises with x (z = x / 2) west of x = 10, has no ground from there, and where nothing
+    /// overlaps: the ground the cache (`CCObject::RefreshGroundCache` 0x006954C0) holds under a place for the snap.
     struct Slope;
     impl crate::world::game::Data for Slope {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
@@ -1592,9 +1617,9 @@ mod tests {
         w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO)
     }
 
-    /// `RefreshGroundCache` (0x006954C0) asks `GroundHeight` (CALL 0x00685430 at 0x0069551A) under the object's own place
-    /// (+0x120, LEA at 0x00695511): the height the snap (0x006B1790) puts it at is the ground straight under the place it is
-    /// given, its x and y kept.
+    /// `RefreshGroundCache` (0x006954C0) asks `GroundHeight` (CALL 0x00685430 at 0x0069551A) under the object's own
+    /// place (+0x120, LEA at 0x00695511): the height the snap (0x006B1790) puts it at is the ground straight under the
+    /// place it is given, its x and y kept.
     #[test]
     fn refresh_ground_cache_0x006954c0_holds_the_ground_straight_under_the_place() {
         let mut w = World::default();
@@ -1609,8 +1634,8 @@ mod tests {
         );
     }
 
-    /// Where no ground is met under the place, the cached height is the object's own z (+0x128 stored at 0x006954FC, which
-    /// `GroundHeight`'s miss answers again, its result being the place's z): the snap leaves the place as it is.
+    /// Where no ground is met under the place, the cached height is the object's own z (+0x128 stored at 0x006954FC,
+    /// which `GroundHeight`'s miss answers again, its result being the place's z): the snap leaves the place as it is.
     #[test]
     fn refresh_ground_cache_0x006954c0_keeps_the_own_z_where_no_ground_is_met() {
         let mut w = World::default();

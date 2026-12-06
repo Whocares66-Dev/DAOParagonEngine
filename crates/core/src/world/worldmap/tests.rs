@@ -81,8 +81,8 @@ fn an_add_ins_map_merges_into_its_parent_in_one_pass() {
     }
 }
 
-/// What a map's file gives the map and its pins (`MapObject::LoadFromResource` 0x007C8E40): its kind, its pins in order,
-/// each the file's status; a map with no tag is kept with an empty one.
+/// What a map's file gives the map and its pins (`MapObject::LoadFromResource` 0x007C8E40): its kind, its pins in
+/// order, each the file's status; a map with no tag is kept with an empty one.
 #[test]
 fn a_maps_file_gives_its_kind_and_its_pins_in_order() {
     let mut w = World::default();
@@ -107,7 +107,8 @@ fn a_maps_file_gives_its_kind_and_its_pins_in_order() {
 }
 
 /// The lookups by name: a map by its tag, the first of two, exactly (`FindMapByName` 0x00700EB0); a pin by its tag on a
-/// map, the last of two, exactly (`FindPinByTag` 0x007C6110); the Fade map by its resource, whatever its tag (0x00701B5D).
+/// map, the last of two, exactly (`FindPinByTag` 0x007C6110); the Fade map by its resource, whatever its tag
+/// (0x00701B5D).
 #[test]
 fn maps_and_pins_are_found_by_their_names() {
     let mut w = World::default();
@@ -197,7 +198,8 @@ fn which_map_is_shown() {
 }
 
 /// The refresh's own rules (0x00700A90): each shown map, the primary then the secondary, takes its pin of the current
-/// area; with no current area nothing moves; the current area is the stage's while one is set (`CCModule::CurrentArea`).
+/// area; with no current area nothing moves; the current area is the stage's while one is set
+/// (`CCModule::CurrentArea`).
 #[test]
 fn the_player_pins_follow_the_current_area() {
     let (mut w, c) = campaign();

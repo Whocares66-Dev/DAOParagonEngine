@@ -104,16 +104,17 @@ pub struct Locals {
     /// Resources by name (`GetLocalResource`), held as their names.
     pub resources: Vars<String>,
     pub locations: HashMap<String, Location>,
-    /// Players and item properties by name, as the handles the scripts gave (objects.rs). `GetSaveLabelForType` (0x007024A0)
-    /// and `WriteValueField` (0x00702BC0) handle only int, float, string, object and resource, so these are not saved.
+    /// Players and item properties by name, as the handles the scripts gave (objects.rs). `GetSaveLabelForType`
+    /// (0x007024A0) and `WriteValueField` (0x00702BC0) handle only int, float, string, object and resource, so these
+    /// are not saved.
     pub players: HashMap<String, crate::scripting::value::Value>,
     pub commands: HashMap<String, CommandData>,
     pub item_properties: HashMap<String, crate::scripting::value::Value>,
 }
 
-/// The kinds of variable a save keeps (`ScriptVarTable`'s SVI1, SVF1, SVS1, SVO1 and SVR1 elements): `GetSaveLabelForType`
-/// (0x007024A0) and `WriteValueField` (0x00702BC0) handle only these five; the writer and the readers (0x00705E90, 0x007053D0)
-/// skip the rest.
+/// The kinds of variable a save keeps (`ScriptVarTable`'s SVI1, SVF1, SVS1, SVO1 and SVR1 elements):
+/// `GetSaveLabelForType` (0x007024A0) and `WriteValueField` (0x00702BC0) handle only these five; the writer and the
+/// readers (0x00705E90, 0x007053D0) skip the rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LocalKind {
     Int,
@@ -261,8 +262,8 @@ pub enum SavedVar {
 impl Locals {
     /// The variables as `ScriptVariableTable::WriteToSave` (0x00705A70) writes them, for every object (creature,
     /// placeable, item, area, module): only a record whose changed byte (+0x10) is set, and only the five types
-    /// `GetSaveLabelForType` (0x007024A0) and `WriteValueField` (0x00702BC0) handle: int 1, float 2, string 3, object 4,
-    /// resource 12. A player or item-property variable is not written. In the writer's order: the buckets by type
+    /// `GetSaveLabelForType` (0x007024A0) and `WriteValueField` (0x00702BC0) handle: int 1, float 2, string 3, object
+    /// 4, resource 12. A player or item-property variable is not written. In the writer's order: the buckets by type
     /// (`byType[0..13]`), each in the order its variables were made. The writer puts a variable the save's list already
     /// holds in its place there and appends the others in this order (`missing`); the save's writer does the same with
     /// this list.

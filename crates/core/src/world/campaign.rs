@@ -1,6 +1,7 @@
 //! The module's script variables as its load declares them from the campaign's info files (`.cif`): the add-ins' that
 //! extend the campaign, then the campaign's own (`CCModule::LoadCampaignCif` 0x00604E30). The files are read by
-//! paragon-formats' `campaign`; the add-ins whose files are read are [`crate::app::add_ins::collect_enabled_add_in_names`]'s.
+//! paragon-formats' `campaign`; the add-ins whose files are read are
+//! [`crate::app::add_ins::collect_enabled_add_in_names`]'s.
 
 use crate::scripting::value::{Engine, Value};
 use crate::world::World;
@@ -24,11 +25,11 @@ pub enum CampaignVar {
     Resource(String),
 }
 
-/// `ScriptVariableTable::ReadFromListField17000` (0x00704F60) over one file's table, with the module's load's arguments:
-/// create 1 and changed 0 (`ReadScriptVariablesFromCifs` 0x005FF010 and `LoadCampaignCif` 0x00604E30 both pass
-/// `(reader, 1, false)`). Each variable is given to its kind's setter, which makes a name the table lacks and stores
-/// the value over one it has, and leaves the record's changed byte as it is (the setters' `if (flag)`), so a save writes
-/// none of them until a script sets it.
+/// `ScriptVariableTable::ReadFromListField17000` (0x00704F60) over one file's table, with the module's load's
+/// arguments: create 1 and changed 0 (`ReadScriptVariablesFromCifs` 0x005FF010 and `LoadCampaignCif` 0x00604E30 both
+/// pass `(reader, 1, false)`). Each variable is given to its kind's setter, which makes a name the table lacks and
+/// stores the value over one it has, and leaves the record's changed byte as it is (the setters' `if (flag)`), so a
+/// save writes none of them until a script sets it.
 pub fn read_from_list_field_17000(locals: &mut Locals, table: &[(String, CampaignVar)]) {
     for (name, value) in table {
         let name = name.clone();
@@ -95,7 +96,8 @@ mod tests {
 
     /// When the module loads, each of the campaign's object variables shall be declared on the module as
     /// OBJECT_INVALID, its changed byte clear, and be what the module was made with. [`ReadFromListField17000`
-    /// 0x00704F60: `case 4: ForScript_SetLocalObject(&key, ty == 4 ? ReadDword() : -1, create, flag)`, create 1, flag 0]
+    /// 0x00704F60: `case 4: ForScript_SetLocalObject(&key, ty == 4 ? ReadDword() : -1, create, flag)`, create 1, flag
+    /// 0]
     #[test]
     fn read_from_list_field_17000_0x00704f60_declares_the_campaigns_objects_invalid() {
         let mut w = World::default();
