@@ -359,14 +359,10 @@ pub fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, emitter_at: Vec3, opaci
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
-    use crate::math::{Quat, Vec2, Vec3};
-    #[allow(unused_imports)]
-    use crate::rendering::emitter::blueprint::*;
-    #[allow(unused_imports)]
-    use crate::rendering::emitter::sim::*;
-    #[allow(unused_imports)]
-    use crate::rendering::emitter::test_frames::*;
+    use crate::rendering::emitter::fade::{EmitterBounds, EmitterBox};
+    use crate::rendering::emitter::orientation::WORLD_AXES;
+    use crate::rendering::emitter::sim::Ribbon;
+    use crate::rendering::emitter::test_frames::Components;
 
     /// A ribbon's fill let through: its emitter's opacity 1, its object seen, no time passed.
     const SHOWN: LinkedFill = LinkedFill {
@@ -375,20 +371,15 @@ mod tests {
         frame_delta: 0.0,
     };
 
-    #[test]
-    fn the_age_map_is_linear_and_flat_past_its_ends() {
-        let key = |t: f32, s: f32, a: f32| AgeKey {
-            life_elapsed: t,
-            scale_x: s,
-            scale_y: s,
-            colour: [1.0, 1.0, 1.0, a],
-        };
-        // The wisp's glow: transparent at birth, opaque at a tenth, gone at its death.
-        let keys = [key(0.0, 0.6, 0.0), key(0.1, 0.56, 1.0), key(1.0, 0.2, 0.0)];
-        assert_eq!(evaluate_age_map(&keys, 0.0).0[3], 0.0);
-        assert!((evaluate_age_map(&keys, 0.05).0[3] - 0.5).abs() < 1e-5);
-        assert!((evaluate_age_map(&keys, 0.55).1 - 0.38).abs() < 1e-5);
-        assert_eq!(evaluate_age_map(&keys, 2.0).1, 0.2);
+    /// The fill of an emitter at the origin, unscaled and opaque.
+    fn fill(
+        sim: &mut EmitterSim,
+        emitter: &Emitter,
+        tangents: bool,
+        linked: LinkedFill,
+        budget: &mut QuadBudget,
+    ) -> Option<Vec<Quad>> {
+        quads(sim, emitter, Vec3::ZERO, 1.0, 1.0, tangents, linked, budget)
     }
 
     /// `EvaluateAgeMap` 0x005607C0: the first key past `t` is the upper one (0x0056081A, `t < key.time`) and the factor is
@@ -561,23 +552,6 @@ mod tests {
     #[test]
     fn an_empty_age_map_is_the_zero_key() {
         assert_eq!(evaluate_age_map(&[], 0.5), ([0.0; 4], 0.0, 0.0));
-    }
-
-    /// The budget: over the pool, the next frame's share falls, at least a quad each; a refusal past its end.
-    #[test]
-    fn the_quad_budget_thins_a_frame_late() {
-        let mut budget = QuadBudget::default();
-        assert_eq!(budget.allocate(1, 257), None);
-        for _ in 0..19 {
-            assert_eq!(budget.allocate(1, 256), Some(256));
-        }
-        assert_eq!(budget.allocate(1, 256), None, "past the 5000 quads");
-        budget.next_frame();
-        assert_eq!(budget.percentage[1], 5000 * 100 / (256 * 20));
-        assert_eq!(budget.allocate(1, 256), Some(256 * 97 / 100));
-        assert_eq!(budget.allocate(1, 1), Some(1));
-        budget.next_frame();
-        assert_eq!(budget.percentage[1], 100);
     }
 
     /// `Unlock` 0x00562500: asked past the pool (`JA` at 0x00562536), the share is size * 100 / asked, rounded down
@@ -778,169 +752,6 @@ mod tests {
         assert_eq!(budget.allocate(1, 200), Some(200 * share / 100));
     }
 
-    /// A newborn particle at `at`, moving with `velocity`, its angle `angle` and its node's turned unit x and y `axes`
-    /// (their cross the node's z), held in its A and B until InitOrientation sets them.
-    fn newborn(at: Vec3, velocity: Vec3, angle: f32, axes: (Vec3, Vec3)) -> Particle {
-        Particle {
-            position: at,
-            velocity,
-            body: velocity,
-            falls: None,
-            age: 0.0,
-            inv_life: 1.0,
-            size: 1.0,
-            spin: 0.0,
-            angle,
-            frame: 0.0,
-            axes: crate::rendering::emitter::orientation::Axes {
-                a: axes.0,
-                b: axes.1,
-                normal: axes.0.cross(axes.1),
-            },
-        }
-    }
-
-    /// The camera in the level's space: its place, forward, up and right.
-    struct Eye {
-        at: Vec3,
-        forward: Vec3,
-        up: Vec3,
-        right: Vec3,
-    }
-
-    /// The A and B InitOrientation (0x0057C520) gives the newborn `p` by the emitter's facing.
-    fn axes_of(emitter: &Emitter, p: &Particle, eye: &Eye) -> (Vec3, Vec3) {
-        let eye = crate::rendering::emitter::orientation::Eye {
-            at: eye.at,
-            forward: eye.forward,
-            up: eye.up,
-            right: eye.right,
-        };
-        let node = [p.axes.a, p.axes.b, p.axes.normal];
-        let mut axes = p.axes;
-        crate::rendering::emitter::orientation::sprite_particle_init_orientation(
-            emitter.orientation_behavior,
-            &eye,
-            p.position,
-            p.velocity,
-            node,
-            p.angle,
-            &mut axes,
-        );
-        (axes.a, axes.b)
-    }
-
-    fn facing(orientation_behavior: u32) -> Emitter {
-        Emitter {
-            life: 1.0,
-            orientation_behavior,
-            ..Default::default()
-        }
-    }
-
-    /// An eye at (1, -5, 2) looking along +y, up +z, right +x.
-    fn birth_eye() -> Eye {
-        Eye {
-            at: Vec3::new(1.0, -5.0, 2.0),
-            forward: Vec3::Y,
-            up: Vec3::Z,
-            right: Vec3::X,
-        }
-    }
-
-    /// `Vector3::RotateAboutAxis` (0x0053DFA0), as InitOrientation turns A and B (0x0057C761, 0x0057C77F).
-    fn turned(v: Vec3, axis: Vec3, angle: f32) -> Vec3 {
-        v.rotate_about_axis(axis, angle)
-    }
-
-    /// `Vector3::NormalizedPair` (0x0057BDF0): each of the two scaled to unit length.
-    fn pair(a: Vec3, b: Vec3) -> (Vec3, Vec3) {
-        (a.normalized(), b.normalized())
-    }
-
-    fn assert_near(got: Vec3, want: Vec3, what: &str) {
-        assert!((got - want).length() < 1e-3, "{what}: {got:?} against {want:?}");
-    }
-
-    /// InitOrientation (0x0057C58E-0x0057C5DA), facing 0: A = -up (+0x20), B = right (+0x30), N = -forward (+0x10), A and
-    /// B turned about N by the angle.
-    #[test]
-    fn a_screen_facing_newborn_is_minus_up_and_right_turned_about_minus_forward() {
-        let e = birth_eye();
-        let p = newborn(Vec3::new(3.0, 4.0, 5.0), Vec3::X, 0.7, (Vec3::ZERO, Vec3::ZERO));
-        let (a, b) = axes_of(&facing(0), &p, &e);
-        assert_near(a, turned(-e.up, -e.forward, 0.7), "A");
-        assert_near(b, turned(e.right, -e.forward, 0.7), "B");
-    }
-
-    /// Facing 1 (0x0057C5DF-0x0057C61A): A, B and N the node's orientation's x, y and z axes, A and B turned about N.
-    #[test]
-    fn an_emitter_z_facing_newborn_takes_the_nodes_axes_turned_about_its_z() {
-        // A node turned a quarter about +x: its x is +x, its y +z, its z -y.
-        let (x, y, z) = (Vec3::X, Vec3::Z, (-Vec3::Y));
-        let p = newborn(Vec3::ZERO, Vec3::X, 0.4, (x, y));
-        let (a, b) = axes_of(&facing(1), &p, &birth_eye());
-        assert_near(a, turned(x, z, 0.4), "A");
-        assert_near(b, turned(y, z, 0.4), "B");
-    }
-
-    /// Facing 2 (0x0057C61F-0x0057C63C): the world's unit x and y, turned about its unit z.
-    #[test]
-    fn a_world_z_facing_newborn_is_the_worlds_x_and_y_turned_about_z() {
-        let p = newborn(Vec3::ZERO, Vec3::X, -1.1, (Vec3::Y, Vec3::Z));
-        let (a, b) = axes_of(&facing(2), &p, &birth_eye());
-        assert_near(a, turned(Vec3::X, Vec3::Z, -1.1), "A");
-        assert_near(b, turned(Vec3::Y, Vec3::Z, -1.1), "B");
-    }
-
-    /// Facing 3 (0x0057C641-0x0057C737): (A, B) = NormalizedPair(-v, (-v) x forward (+0x10)), N = A x B, A and B turned
-    /// about N by the angle.
-    #[test]
-    fn a_velocity_facing_newborn_crosses_minus_its_velocity_with_the_forward() {
-        let e = birth_eye();
-        let v = Vec3::new(0.0, 0.0, 3.0);
-        // Off the eye's line: the forward, not the way to the eye, is what is crossed.
-        let p = newborn(Vec3::new(4.0, 2.0, 2.0), v, 0.6, (Vec3::ZERO, Vec3::ZERO));
-        let (a0, b0) = pair(-v, (-v).cross(e.forward));
-        let n = a0.cross(b0);
-        let (a, b) = axes_of(&facing(3), &p, &e);
-        assert_near(a, turned(a0, n, 0.6), "A");
-        assert_near(b, turned(b0, n, 0.6), "B");
-    }
-
-    /// Facing 4 (0x0057C6B2-0x0057C737): (A, B) = NormalizedPair(-Z, (-Z) x (P - eye)), N = A x B, A and B turned about N.
-    #[test]
-    fn a_world_z_axis_newborn_crosses_minus_z_with_the_way_from_the_eye() {
-        let e = birth_eye();
-        let at = Vec3::new(4.0, 2.0, 2.0);
-        let p = newborn(at, Vec3::X, 0.9, (Vec3::ZERO, Vec3::ZERO));
-        let (a0, b0) = pair(-Vec3::Z, (-Vec3::Z).cross(at - e.at));
-        let n = a0.cross(b0);
-        let (a, b) = axes_of(&facing(4), &p, &e);
-        assert_near(a, turned(a0, n, 0.9), "A");
-        assert_near(b, turned(b0, n, 0.9), "B");
-    }
-
-    /// The turn is skipped only for an angle of exactly 0 (`TEST AH, 0x44` / `JNP` at 0x0057C748): a NaN turns, and
-    /// RotateAboutAxis by a NaN is NaN.
-    #[test]
-    fn a_nan_angle_turns_the_axes() {
-        let p = newborn(Vec3::ZERO, Vec3::X, f32::NAN, (Vec3::X, Vec3::Y));
-        let (a, b) = axes_of(&facing(2), &p, &birth_eye());
-        assert!(Vec3::X.rotate_about_axis(Vec3::Z, f32::NAN).is_nan());
-        assert!(a.is_nan() && b.is_nan(), "{a:?} {b:?}");
-    }
-
-    /// An angle of exactly 0 leaves the facing's A and B (0x0057C74B).
-    #[test]
-    fn a_zero_angle_leaves_the_facings_axes() {
-        let e = birth_eye();
-        let p = newborn(Vec3::ZERO, Vec3::X, 0.0, (Vec3::X, Vec3::Z));
-        assert_eq!(axes_of(&facing(2), &p, &e), (Vec3::X, Vec3::Y));
-        assert_eq!(axes_of(&facing(1), &p, &e), (Vec3::X, Vec3::Z));
-        assert_eq!(axes_of(&facing(0), &p, &e), (-e.up, e.right));
-    }
-
     /// A sprite emitter whose age map holds the half-sizes `sx` and `sy` all its life, its multipliers 1.
     fn sized(sx: f32, sy: f32) -> Emitter {
         Emitter {
@@ -957,19 +768,25 @@ mod tests {
         }
     }
 
-    /// The sim of `emitter` holding newborn particles at `places`.
+    /// The sim of `emitter` holding newborn particles at `places`, their axes the world's.
     fn holding(emitter: &Emitter, places: &[Vec3]) -> EmitterSim {
         let mut sim = EmitterSim::bare(emitter);
         sim.particles = places
             .iter()
-            .map(|&at| newborn(at, Vec3::ZERO, 0.0, (Vec3::X, Vec3::Y)))
+            .map(|&position| Particle {
+                position,
+                inv_life: 1.0,
+                size: 1.0,
+                axes: WORLD_AXES,
+                ..Particle::default()
+            })
             .collect();
         sim
     }
 
     /// A box from its least corner to its greatest.
-    fn box_of(min: [f32; 3], max: [f32; 3]) -> crate::rendering::emitter::fade::EmitterBox {
-        crate::rendering::emitter::fade::EmitterBox {
+    fn box_of(min: [f32; 3], max: [f32; 3]) -> EmitterBox {
+        EmitterBox {
             min: Vec3::from_array(min),
             max: Vec3::from_array(max),
         }
@@ -1051,45 +868,54 @@ mod tests {
     }
 
     /// With no particles (the count, vtable +0x9C, is 0: `JBE` at 0x0055087F) the fill asks the pool for nothing, draws
-    /// nothing and leaves no box.
+    /// nothing and leaves no box. FillQuadsTangentVertex 0x00550D80: with no particles (`JBE` at 0x00550D9F) nothing is
+    /// asked of either pool, no quad drawn and no box left.
     #[test]
     fn a_fill_with_no_particles_asks_draws_and_boxes_nothing() {
         let emitter = sized(1.0, 1.0);
-        let mut sim = holding(&emitter, &[]);
-        let mut budget = QuadBudget::default();
-        assert_eq!(
-            quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, SHOWN, &mut budget),
-            None
-        );
-        assert_eq!(budget.requested, [0, 0]);
-        fill_bounds(&mut sim, &emitter, 1.0, false, 0);
-        assert!(!sim.bounds.boxed);
+        for tangents in [false, true] {
+            let mut sim = holding(&emitter, &[]);
+            let mut budget = QuadBudget::default();
+            assert_eq!(fill(&mut sim, &emitter, tangents, SHOWN, &mut budget), None);
+            assert_eq!(budget.requested, [0, 0]);
+            fill_bounds(&mut sim, &emitter, 1.0, tangents, 0);
+            assert!(!sim.bounds.boxed);
+        }
     }
 
     /// The fill asks the 32-byte pool (`Allocate` 0x00562570) for its particles' quads and fills only the first so many it
-    /// grants; a refusal (null, 0x00550914) fills none.
+    /// grants; a refusal (null, 0x00550914) fills none. 0x00550D80 asks the 68-byte tangent pool (0x00C31A70,
+    /// `Allocate` 0x00562570), not the 32-byte one: the first quads it grants are filled, and when it is spent the fill
+    /// is refused (0x00550E5C) whatever the 32-byte pool holds.
     #[test]
-    fn a_fill_takes_the_first_quads_the_pool_grants_and_none_when_refused() {
+    fn a_fill_takes_the_first_quads_its_pool_grants_and_none_when_refused() {
         let emitter = sized(1.0, 1.0);
         let places: Vec<Vec3> = (0..4).map(|i| Vec3::new(i as f32, 0.0, 0.0)).collect();
         let mut sim = holding(&emitter, &places);
-        let mut budget = QuadBudget::default();
-        budget.percentage[0] = 50;
-        let got = quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, SHOWN, &mut budget).expect("granted");
-        assert_eq!(budget.requested, [4, 0], "the 32-byte pool is asked");
-        assert_eq!(got, sprite_quads(&sim, &emitter, 1.0, 1.0, false)[..2].to_vec());
+        for tangents in [false, true] {
+            let (pool, other) = if tangents { (1, 0) } else { (0, 1) };
+            let mut budget = QuadBudget::default();
+            budget.percentage[pool] = 50;
+            let got = fill(&mut sim, &emitter, tangents, SHOWN, &mut budget).expect("granted");
+            let mut asked = [0; 2];
+            asked[pool] = 4;
+            assert_eq!(budget.requested, asked, "its own pool is asked");
+            assert_eq!(got, sprite_quads(&sim, &emitter, 1.0, 1.0, tangents)[..2].to_vec());
 
-        let mut budget = QuadBudget::default();
-        budget.used[0] = POOL_QUADS[0];
-        assert_eq!(
-            quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, SHOWN, &mut budget),
-            None
-        );
+            let mut budget = QuadBudget::default();
+            budget.used[pool] = POOL_QUADS[pool];
+            assert_eq!(fill(&mut sim, &emitter, tangents, SHOWN, &mut budget), None);
+            let mut budget = QuadBudget::default();
+            budget.used[other] = POOL_QUADS[other];
+            assert!(fill(&mut sim, &emitter, tangents, SHOWN, &mut budget).is_some());
+        }
     }
 
     /// The age map at each particle's share of life (0x00550A10-0x00550A54: 0 for an inverse life of exactly -1, 1 for an
     /// age below 0, the age's share held at 1), times the live colour (+0x39C), the live scale multipliers (+0x3AC,
-    /// +0x3B0) and the particle's size (+0x28), as EvaluateAgeMap (0x005607C0) is handed them.
+    /// +0x3B0) and the particle's size (+0x28), as EvaluateAgeMap (0x005607C0) is handed them. 0x00550D80 reads the age
+    /// map at the share of life (0x00550F48-0x00550F8C: 0 for an inverse life of -1, 1 for an age below 0, held at 1),
+    /// times the live colour (+0x39C), scale multipliers (+0x3AC, +0x3B0) and size (+0x28).
     #[test]
     fn a_particles_colour_and_size_are_its_age_maps_times_the_multipliers_and_its_size() {
         let key = |t: f32, s: f32, r: f32| AgeKey {
@@ -1103,42 +929,47 @@ mod tests {
             age_map: vec![key(0.0, 1.0, 0.0), key(1.0, 3.0, 0.5)],
             ..Default::default()
         };
-        // Half-size X and the red at a share of life: the corner P - A - B at the origin is (-sx, -sy, 0).
-        let at = |age: f32, inv_life: f32| {
-            let mut sim = one_at(&emitter, Vec3::ZERO);
-            sim.particles[0].age = age;
-            sim.particles[0].inv_life = inv_life;
-            let q = sprite_quads(&sim, &emitter, 1.0, 1.0, false)[0];
-            (-q.corners[0].at.x, q.corners[0].colour[0])
-        };
-        assert_eq!(at(0.5, 1.0), (2.0, 0.25), "half its life");
-        assert_eq!(at(0.5, -1.0), (1.0, 0.0), "an inverse life of -1 is never aged");
-        assert_eq!(at(-0.5, 1.0), (3.0, 0.5), "an age below 0 is the end of life");
-        assert_eq!(at(4.0, 1.0), (3.0, 0.5), "past its life, held at 1");
+        for tangents in [false, true] {
+            // Half-size X and the red at a share of life: the corner P - A - B at the origin is (-sx, -sy, 0).
+            let at = |age: f32, inv_life: f32| {
+                let mut sim = one_at(&emitter, Vec3::ZERO);
+                sim.particles[0].age = age;
+                sim.particles[0].inv_life = inv_life;
+                let q = sprite_quads(&sim, &emitter, 1.0, 1.0, tangents)[0];
+                (-q.corners[0].at.x, q.corners[0].colour[0])
+            };
+            assert_eq!(at(0.5, 1.0), (2.0, 0.25), "half its life");
+            assert_eq!(at(0.5, -1.0), (1.0, 0.0), "an inverse life of -1 is never aged");
+            assert_eq!(at(-0.5, 1.0), (3.0, 0.5), "an age below 0 is the end of life");
+            assert_eq!(at(4.0, 1.0), (3.0, 0.5), "past its life, held at 1");
 
-        let mut sim = one_at(&emitter, Vec3::ZERO);
-        sim.particles[0].age = 0.5;
-        sim.particles[0].size = 2.0;
-        sim.live.scale_x = 3.0;
-        sim.live.scale_y = 0.5;
-        sim.live.colour = [2.0, 1.0, 1.0, 1.0];
-        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, false)[0];
-        assert_eq!(q.corners[0].at, Vec3::new(-12.0, -2.0, 0.0));
-        assert_eq!(q.corners[0].colour[0], 0.5);
+            let mut sim = one_at(&emitter, Vec3::ZERO);
+            sim.particles[0].age = 0.5;
+            sim.particles[0].size = 2.0;
+            sim.live.scale_x = 3.0;
+            sim.live.scale_y = 0.5;
+            sim.live.colour = [2.0, 1.0, 1.0, 1.0];
+            let q = sprite_quads(&sim, &emitter, 1.0, 1.0, tangents)[0];
+            assert_eq!(q.corners[0].at, Vec3::new(-12.0, -2.0, 0.0));
+            assert_eq!(q.corners[0].colour[0], 0.5);
+        }
     }
 
     /// The alpha is multiplied by the opacity (+0x4F4 * +0x4E0, 0x00550AA4) before the colour is held to 0..1
-    /// (`Vector4f::Saturate` 0x0053DD70).
+    /// (`Vector4f::Saturate` 0x0053DD70). 0x00550D80: the alpha is multiplied by the opacity (+0x4F4 * +0x4E0,
+    /// 0x00550FDE) before Saturate (0x0053DD70).
     #[test]
     fn the_opacity_fades_the_alpha_before_it_is_saturated() {
         let mut emitter = sized(1.0, 1.0);
         emitter.age_map[0].colour = [0.5, 0.25, 1.0, 0.8];
         let mut sim = one_at(&emitter, Vec3::ZERO);
         sim.live.colour = [2.0, 2.0, 0.5, 2.0];
-        let q = sprite_quads(&sim, &emitter, 1.0, 0.5, false)[0];
-        assert_eq!(q.corners[0].colour, [1.0, 0.5, 0.5, 0.8]);
-        let q = sprite_quads(&sim, &emitter, 1.0, -1.0, false)[0];
-        assert_eq!(q.corners[0].colour[3], 0.0, "a negative alpha is held at 0");
+        for tangents in [false, true] {
+            let q = sprite_quads(&sim, &emitter, 1.0, 0.5, tangents)[0];
+            assert_eq!(q.corners[0].colour, [1.0, 0.5, 0.5, 0.8]);
+            let q = sprite_quads(&sim, &emitter, 1.0, -1.0, tangents)[0];
+            assert_eq!(q.corners[0].colour[3], 0.0, "a negative alpha is held at 0");
+        }
     }
 
     /// The corners' offsets are axis A (+0x40) times half-size X and axis B (+0x50) times half-size Y, each times the
@@ -1156,24 +987,28 @@ mod tests {
     }
 
     /// A quad's corners, in order (0x00550BCC-0x00550C90): P-A-B (0, 0), P+A-B (0, 1), P+A+B (1, 1), P-A+B (1, 0), each
-    /// with the particle's frame (+0x30), a w of 0, and the one colour.
+    /// with the particle's frame (+0x30), a w of 0, and the one colour. 0x00550D80's corners, in order: P-A-B (0, 0),
+    /// P+A-B (0, 1), P+A+B (1, 1), P-A+B (1, 0), each with the frame (+0x30) and a w of 1 (0x00550EDE-0x00550F2F), and
+    /// the one colour.
     #[test]
     fn a_quads_corners_run_minus_a_minus_b_round_to_minus_a_plus_b() {
         let mut emitter = sized(1.0, 2.0);
         emitter.age_map[0].colour = [0.25, 0.5, 0.75, 1.0];
         let mut sim = one_at(&emitter, Vec3::new(1.0, 2.0, 3.0));
         sim.particles[0].frame = 5.0;
-        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, false)[0];
         let want = [
             (Vec3::new(0.0, 0.0, 3.0), [0.0, 0.0]),
             (Vec3::new(2.0, 0.0, 3.0), [0.0, 1.0]),
             (Vec3::new(2.0, 4.0, 3.0), [1.0, 1.0]),
             (Vec3::new(0.0, 4.0, 3.0), [1.0, 0.0]),
         ];
-        for (corner, (at, [u, v])) in q.corners.iter().zip(want) {
-            assert_eq!(corner.at, at);
-            assert_eq!(corner.texcoord, [u, v, 5.0, 0.0]);
-            assert_eq!(corner.colour, [0.25, 0.5, 0.75, 1.0]);
+        for (tangents, w) in [(false, 0.0), (true, 1.0)] {
+            let q = sprite_quads(&sim, &emitter, 1.0, 1.0, tangents)[0];
+            for (corner, (at, [u, v])) in q.corners.iter().zip(want) {
+                assert_eq!(corner.at, at);
+                assert_eq!(corner.texcoord, [u, v, 5.0, w]);
+                assert_eq!(corner.colour, [0.25, 0.5, 0.75, 1.0]);
+            }
         }
     }
 
@@ -1193,97 +1028,6 @@ mod tests {
         );
     }
 
-    /// FillQuadsTangentVertex 0x00550D80: with no particles (`JBE` at 0x00550D9F) nothing is asked of either pool, no quad
-    /// drawn and no box left.
-    #[test]
-    fn a_tangent_fill_with_no_particles_asks_draws_and_boxes_nothing() {
-        let emitter = sized(1.0, 1.0);
-        let mut sim = holding(&emitter, &[]);
-        let mut budget = QuadBudget::default();
-        assert_eq!(
-            quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, SHOWN, &mut budget),
-            None
-        );
-        assert_eq!(budget.requested, [0, 0]);
-        fill_bounds(&mut sim, &emitter, 1.0, true, 0);
-        assert!(!sim.bounds.boxed);
-    }
-
-    /// 0x00550D80 asks the 68-byte tangent pool (0x00C31A70, `Allocate` 0x00562570), not the 32-byte one: the first quads
-    /// it grants are filled, and when it is spent the fill is refused (0x00550E5C) whatever the 32-byte pool holds.
-    #[test]
-    fn a_tangent_fill_takes_the_tangent_pools_grant() {
-        let emitter = sized(1.0, 1.0);
-        let places: Vec<Vec3> = (0..4).map(|i| Vec3::new(i as f32, 0.0, 0.0)).collect();
-        let mut sim = holding(&emitter, &places);
-        let mut budget = QuadBudget::default();
-        budget.percentage[1] = 50;
-        let got = quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, SHOWN, &mut budget).expect("granted");
-        assert_eq!(budget.requested, [0, 4], "the tangent pool is asked");
-        assert_eq!(got, sprite_quads(&sim, &emitter, 1.0, 1.0, true)[..2].to_vec());
-
-        let mut budget = QuadBudget::default();
-        budget.used[1] = POOL_QUADS[1];
-        assert_eq!(
-            quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, SHOWN, &mut budget),
-            None
-        );
-        let mut budget = QuadBudget::default();
-        budget.used[0] = POOL_QUADS[0];
-        assert!(quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, SHOWN, &mut budget).is_some());
-    }
-
-    /// 0x00550D80 reads the age map at the share of life (0x00550F48-0x00550F8C: 0 for an inverse life of -1, 1 for an
-    /// age below 0, held at 1), times the live colour (+0x39C), scale multipliers (+0x3AC, +0x3B0) and size (+0x28).
-    #[test]
-    fn a_tangent_fills_colour_and_size_are_its_age_maps_times_the_multipliers_and_its_size() {
-        let key = |t: f32, s: f32, r: f32| AgeKey {
-            life_elapsed: t,
-            scale_x: s,
-            scale_y: s,
-            colour: [r, 0.5, 0.5, 0.5],
-        };
-        let emitter = Emitter {
-            life: 1.0,
-            age_map: vec![key(0.0, 1.0, 0.0), key(1.0, 3.0, 0.5)],
-            ..Default::default()
-        };
-        let at = |age: f32, inv_life: f32| {
-            let mut sim = one_at(&emitter, Vec3::ZERO);
-            sim.particles[0].age = age;
-            sim.particles[0].inv_life = inv_life;
-            let q = sprite_quads(&sim, &emitter, 1.0, 1.0, true)[0];
-            (-q.corners[0].at.x, q.corners[0].colour[0])
-        };
-        assert_eq!(at(0.5, 1.0), (2.0, 0.25), "half its life");
-        assert_eq!(at(0.5, -1.0), (1.0, 0.0), "an inverse life of -1 is never aged");
-        assert_eq!(at(-0.5, 1.0), (3.0, 0.5), "an age below 0 is the end of life");
-        assert_eq!(at(4.0, 1.0), (3.0, 0.5), "past its life, held at 1");
-
-        let mut sim = one_at(&emitter, Vec3::ZERO);
-        sim.particles[0].age = 0.5;
-        sim.particles[0].size = 2.0;
-        sim.live.scale_x = 3.0;
-        sim.live.scale_y = 0.5;
-        sim.live.colour = [2.0, 1.0, 1.0, 1.0];
-        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, true)[0];
-        assert_eq!(q.corners[0].at, Vec3::new(-12.0, -2.0, 0.0));
-        assert_eq!(q.corners[0].colour[0], 0.5);
-    }
-
-    /// 0x00550D80: the alpha is multiplied by the opacity (+0x4F4 * +0x4E0, 0x00550FDE) before Saturate (0x0053DD70).
-    #[test]
-    fn a_tangent_fills_opacity_fades_the_alpha_before_it_is_saturated() {
-        let mut emitter = sized(1.0, 1.0);
-        emitter.age_map[0].colour = [0.5, 0.25, 1.0, 0.8];
-        let mut sim = one_at(&emitter, Vec3::ZERO);
-        sim.live.colour = [2.0, 2.0, 0.5, 2.0];
-        let q = sprite_quads(&sim, &emitter, 1.0, 0.5, true)[0];
-        assert_eq!(q.corners[0].colour, [1.0, 0.5, 0.5, 0.8]);
-        let q = sprite_quads(&sim, &emitter, 1.0, -1.0, true)[0];
-        assert_eq!(q.corners[0].colour[3], 0.0, "a negative alpha is held at 0");
-    }
-
     /// 0x00550D80 takes no object's scale (no +0x154 call; 0x00551064-0x005510DA): the corners are A times half-size X
     /// and B times half-size Y alone, and the pad the larger half-size alone.
     #[test]
@@ -1298,50 +1042,20 @@ mod tests {
         assert_eq!(sim.bounds.bounds, box_of([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]));
     }
 
-    /// 0x00550D80's corners, in order: P-A-B (0, 0), P+A-B (0, 1), P+A+B (1, 1), P-A+B (1, 0), each with the frame (+0x30)
-    /// and a w of 1 (0x00550EDE-0x00550F2F), and the one colour.
+    /// SetParticleVertexTangent 0x005506B0 (0x00550759-0x00550777): the TANGENT is the particle's axis A (+0x40) as
+    /// 0x00550D80 hands it, as stored: not made unit, not scaled by the half-size the corners take. SetParticleVertexTangent
+    /// 0x005506B0 (0x00550734-0x00550756): the BINORMAL is the particle's axis B (+0x50) as 0x00550D80 hands it, as
+    /// stored: not made unit, not scaled by the half-size, not squared to the tangent.
     #[test]
-    fn a_tangent_quads_corners_run_round_with_a_w_of_one() {
-        let mut emitter = sized(1.0, 2.0);
-        emitter.age_map[0].colour = [0.25, 0.5, 0.75, 1.0];
-        let mut sim = one_at(&emitter, Vec3::new(1.0, 2.0, 3.0));
-        sim.particles[0].frame = 5.0;
-        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, true)[0];
-        let want = [
-            (Vec3::new(0.0, 0.0, 3.0), [0.0, 0.0]),
-            (Vec3::new(2.0, 0.0, 3.0), [0.0, 1.0]),
-            (Vec3::new(2.0, 4.0, 3.0), [1.0, 1.0]),
-            (Vec3::new(0.0, 4.0, 3.0), [1.0, 0.0]),
-        ];
-        for (corner, (at, [u, v])) in q.corners.iter().zip(want) {
-            assert_eq!(corner.at, at);
-            assert_eq!(corner.texcoord, [u, v, 5.0, 1.0]);
-            assert_eq!(corner.colour, [0.25, 0.5, 0.75, 1.0]);
-        }
-    }
-
-    /// A tangent quad of one particle at the origin, its half-sizes 3 and 4, with axes A and B as given (neither unit
-    /// nor square to the other).
-    fn skewed_quad() -> Quad {
+    fn a_tangent_quad_carries_axes_a_and_b_as_its_tangent_and_binormal() {
+        // One particle at the origin, its half-sizes 3 and 4, its axes neither unit nor square to each other.
         let emitter = sized(3.0, 4.0);
         let mut sim = one_at(&emitter, Vec3::ZERO);
         sim.particles[0].axes.a = Vec3::new(0.0, 2.0, 0.0);
         sim.particles[0].axes.b = Vec3::new(1.0, 0.0, 3.0);
-        sprite_quads(&sim, &emitter, 2.0, 1.0, true)[0]
-    }
-
-    /// SetParticleVertexTangent 0x005506B0 (0x00550759-0x00550777): the TANGENT is the particle's axis A (+0x40) as
-    /// 0x00550D80 hands it, as stored: not made unit, not scaled by the half-size the corners take.
-    #[test]
-    fn a_tangent_quad_carries_axis_a_as_its_tangent() {
-        assert_eq!(skewed_quad().across, Vec3::new(0.0, 2.0, 0.0));
-    }
-
-    /// SetParticleVertexTangent 0x005506B0 (0x00550734-0x00550756): the BINORMAL is the particle's axis B (+0x50) as
-    /// 0x00550D80 hands it, as stored: not made unit, not scaled by the half-size, not squared to the tangent.
-    #[test]
-    fn a_tangent_quad_carries_axis_b_as_its_binormal() {
-        assert_eq!(skewed_quad().along, Vec3::new(1.0, 0.0, 3.0));
+        let q = sprite_quads(&sim, &emitter, 2.0, 1.0, true)[0];
+        assert_eq!(q.across, Vec3::new(0.0, 2.0, 0.0));
+        assert_eq!(q.along, Vec3::new(1.0, 0.0, 3.0));
     }
 
     /// SetParticleVertexTangent 0x005506B0 (0x005506B5-0x0055070C): each vertex's place and TEXCOORD0 are the corner's
@@ -1449,7 +1163,7 @@ mod tests {
         let mut sim = holding(&ribbon, &[Vec3::ZERO]);
         fill_bounds(&mut sim, &ribbon, 1.0, false, 1);
         assert!(!sim.bounds.boxed);
-        assert_eq!(sim.bounds, crate::rendering::emitter::fade::EmitterBounds::default());
+        assert_eq!(sim.bounds, EmitterBounds::default());
     }
 
     /// A ribbon (linked) whose age map holds the half-sizes 1 and `sy` and the colour `colour` all its life, its live
@@ -1498,16 +1212,7 @@ mod tests {
         let emitter = flipbook(emitter);
         for gate in [0.0, -1.0] {
             let mut budget = QuadBudget::default();
-            let got = quads(
-                &mut sim,
-                &emitter,
-                Vec3::ZERO,
-                1.0,
-                1.0,
-                false,
-                linked_fill(gate, true, 1.0),
-                &mut budget,
-            );
+            let got = fill(&mut sim, &emitter, false, linked_fill(gate, true, 1.0), &mut budget);
             assert_eq!(got, None, "{gate}");
             assert_eq!(budget.requested, [0, 0]);
             assert_eq!(sim.ribbon.unwrap().frame, 0.0);
@@ -1525,16 +1230,7 @@ mod tests {
         );
         assert_eq!(got.expect("filled").len(), 2);
         let mut budget = QuadBudget::default();
-        let got = quads(
-            &mut sim,
-            &emitter,
-            Vec3::ZERO,
-            1.0,
-            1.0,
-            false,
-            linked_fill(f32::NAN, true, 0.0),
-            &mut budget,
-        );
+        let got = fill(&mut sim, &emitter, false, linked_fill(f32::NAN, true, 0.0), &mut budget);
         assert_eq!(got.expect("a NaN is not 0 or less").len(), 2);
     }
 
@@ -1547,16 +1243,7 @@ mod tests {
             ..flipbook(emitter)
         };
         let mut budget = QuadBudget::default();
-        let got = quads(
-            &mut sim,
-            &emitter,
-            Vec3::ZERO,
-            1.0,
-            1.0,
-            false,
-            linked_fill(1.0, false, 1.0),
-            &mut budget,
-        );
+        let got = fill(&mut sim, &emitter, false, linked_fill(1.0, false, 1.0), &mut budget);
         assert_eq!(got, None);
         assert_eq!(budget.requested, [0, 0]);
         assert_eq!(sim.ribbon.unwrap().frame, 0.0);
@@ -1568,9 +1255,8 @@ mod tests {
         let (emitter, mut sim) = ribbon_of(&[], 1.0, [1.0; 4], -1);
         let emitter = flipbook(emitter);
         let mut budget = QuadBudget::default();
-        let shown = linked_fill(1.0, true, 1.0);
         assert_eq!(
-            quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, shown, &mut budget),
+            fill(&mut sim, &emitter, false, linked_fill(1.0, true, 1.0), &mut budget),
             None
         );
         assert_eq!(budget.requested, [0, 0]);
@@ -1585,23 +1271,14 @@ mod tests {
         let (emitter, mut sim) = ribbon_of(&places, 1.0, [1.0; 4], -1);
         let mut budget = QuadBudget::default();
         budget.percentage[0] = 50;
-        let got = quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, SHOWN, &mut budget).expect("granted");
+        let got = fill(&mut sim, &emitter, true, SHOWN, &mut budget).expect("granted");
         assert_eq!(budget.requested, [4, 0], "the 32-byte pool is asked");
         assert_eq!(got, ribbon_quads(&sim, &emitter, Vec3::ZERO, 1.0)[..2].to_vec());
 
         let emitter = flipbook(emitter);
         let mut budget = QuadBudget::default();
         budget.used[0] = POOL_QUADS[0];
-        let got = quads(
-            &mut sim,
-            &emitter,
-            Vec3::ZERO,
-            1.0,
-            1.0,
-            true,
-            linked_fill(1.0, true, 1.0),
-            &mut budget,
-        );
+        let got = fill(&mut sim, &emitter, true, linked_fill(1.0, true, 1.0), &mut budget);
         assert_eq!(got, None);
         assert_eq!(sim.ribbon.unwrap().frame, 0.0, "a refused fill leaves the frame");
     }
@@ -1614,31 +1291,12 @@ mod tests {
         let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO, Vec3::X], 1.0, [1.0; 4], -1);
         let animated = flipbook(emitter.clone());
         let mut budget = QuadBudget::default();
-        let got = quads(
-            &mut sim,
-            &animated,
-            Vec3::ZERO,
-            1.0,
-            1.0,
-            false,
-            linked_fill(1.0, true, 0.5),
-            &mut budget,
-        )
-        .expect("granted");
+        let got = fill(&mut sim, &animated, false, linked_fill(1.0, true, 0.5), &mut budget).expect("granted");
         assert_eq!(sim.ribbon.unwrap().frame, 1.0);
         assert!(got.iter().flat_map(|q| q.corners).all(|c| c.texcoord[2] == 1.0));
 
         let mut budget = QuadBudget::default();
-        quads(
-            &mut sim,
-            &emitter,
-            Vec3::ZERO,
-            1.0,
-            1.0,
-            false,
-            linked_fill(1.0, true, 0.5),
-            &mut budget,
-        );
+        fill(&mut sim, &emitter, false, linked_fill(1.0, true, 0.5), &mut budget);
         assert_eq!(sim.ribbon.unwrap().frame, 1.0, "no flipbook type: unmoved");
 
         let rowless = Emitter {
@@ -1646,16 +1304,7 @@ mod tests {
             ..animated
         };
         let mut budget = QuadBudget::default();
-        quads(
-            &mut sim,
-            &rowless,
-            Vec3::ZERO,
-            1.0,
-            1.0,
-            false,
-            linked_fill(1.0, true, 0.5),
-            &mut budget,
-        );
+        fill(&mut sim, &rowless, false, linked_fill(1.0, true, 0.5), &mut budget);
         assert_eq!(sim.ribbon.unwrap().frame, f32::INFINITY);
     }
 
@@ -1762,7 +1411,7 @@ mod tests {
         let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO, Vec3::X], 1.0, [1.0; 4], -1);
         let before = sim.bounds;
         let mut budget = QuadBudget::default();
-        assert!(quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, SHOWN, &mut budget).is_some());
+        assert!(fill(&mut sim, &emitter, false, SHOWN, &mut budget).is_some());
         assert_eq!(sim.bounds, before);
     }
 

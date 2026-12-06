@@ -68,19 +68,12 @@ mod tests {
         FALL as MESH_PARTICLE_FALL, Pull as MeshParticleTarget, REACHES_EVERYWHERE as MESH_PARTICLE_EVERYWHERE, TWO_PI,
         apply_movement_spread, mesh_spread_axes, step_spin,
     };
-    use crate::rendering::emitter::test_frames::assert_close;
+    use crate::rendering::emitter::test_frames::{MESH_PARTICLE_HALF, assert_close, sprite_particle_update};
 
     // The mesh particle's step as the exe writes it (0x005AC5E0, 0x005ACB00, 0x005ACCE0), asked of the one particle rule
-    // its tests now follow.
+    // its tests now follow. Its carry (0x005AC605: inheritance and a step over 1e-6 s) is the step's, tested there.
 
-    const MESH_PARTICLE_HALF: f32 = 0.5;
     const MESH_PARTICLE_SIGNED_SHIFT: f32 = 1.0;
-    const MESH_PARTICLE_CARRY_STEP: f32 = 1e-6;
-
-    /// Whether the step carries the particle with its frame: inheritance, and a step over 1e-6 s (0x005AC605).
-    fn mesh_particle_update_carries(inherits: bool, dt: f32) -> bool {
-        inherits && dt > MESH_PARTICLE_CARRY_STEP
-    }
 
     /// The draws of a closure of raw bits, as the mesh particles' stream gives them.
     struct Bits<'a, F: FnMut() -> u32>(&'a mut F);
@@ -122,33 +115,6 @@ mod tests {
             mesh_particle_apply_movement_spread(velocity, forward, spread, delay, dt, draw);
         }
         step_spin(spin, angle, spin_acceleration, dt);
-    }
-
-    fn mesh_particle_update(
-        position: &mut Vec3,
-        velocity: &mut Vec3,
-        age: &mut f32,
-        acceleration: f32,
-        world_acceleration: Vec3,
-        gravity: f32,
-        target: Option<MeshParticleTarget>,
-        dt: f32,
-    ) {
-        let mut p = Particle {
-            position: *position,
-            velocity: *velocity,
-            body: *velocity,
-            falls: None,
-            age: *age,
-            inv_life: 1.0,
-            size: 1.0,
-            spin: 0.0,
-            angle: 0.0,
-            frame: 0.0,
-            axes: Default::default(),
-        };
-        p.advance(acceleration, world_acceleration, gravity, target, dt);
-        (*position, *velocity, *age) = (p.position, p.velocity, p.age);
     }
     use crate::math::{FROM_TO_OPPOSITE_DOT, FROM_TO_OPPOSITE_TOLERANCE, NORMALIZE_MIN_LENGTH_SQUARED};
 
@@ -354,8 +320,13 @@ mod tests {
         dt: f32,
     ) -> (Vec3, Vec3, f32) {
         let (mut p, mut v, mut a) = (position, velocity, age);
-        mesh_particle_update(&mut p, &mut v, &mut a, acceleration, world, gravity, target, dt);
+        sprite_particle_update(&mut p, &mut v, &mut a, acceleration, world, gravity, target, dt);
         (p, v, a)
+    }
+
+    /// One step of a particle aged 0.5 from the origin at `velocity`, with no acceleration and no gravity, toward `target`.
+    fn moved(velocity: Vec3, target: Option<MeshParticleTarget>, dt: f32) -> (Vec3, Vec3, f32) {
+        step(Vec3::ZERO, velocity, 0.5, 0.0, Vec3::ZERO, 0.0, target, dt)
     }
 
     /// One spread of `velocity` under the camera's `forward`, the draws given in turn: the velocity after and how many were
@@ -576,30 +547,12 @@ mod tests {
         })
     }
 
-    /// 0x005AC5F5-0x005AC612: the carry needs the inheritance byte and a dt over 1e-6; at 1e-6 there is none.
-    #[test]
-    fn the_carry_needs_inheritance_and_a_step_over_its_least() {
-        assert!(mesh_particle_update_carries(true, 0.5));
-        assert!(mesh_particle_update_carries(true, MESH_PARTICLE_CARRY_STEP * 2.0));
-        assert!(!mesh_particle_update_carries(true, MESH_PARTICLE_CARRY_STEP));
-        assert!(!mesh_particle_update_carries(true, 0.0));
-        assert!(!mesh_particle_update_carries(false, 0.5));
-    }
-
     /// 0x005AC974 compares the speed's step with the distance taken before the pull (0x005AC868), not what the pull left.
     #[test]
     fn the_hit_reads_the_distance_from_before_the_pull() {
         // Moved to 0.5, the target 1 m on; pulled 0.75 m, 0.25 m left; the step of 0.5 m passes that but not the 1 m.
-        let (p, v, age) = step(
-            Vec3::ZERO,
-            Vec3::new(4.0, 0.0, 0.0),
-            0.5,
-            0.0,
-            Vec3::ZERO,
-            0.0,
-            aim(Vec3::new(1.5, 0.0, 0.0), 6.0, MESH_PARTICLE_EVERYWHERE, true),
-            0.125,
-        );
+        let target = aim(Vec3::new(1.5, 0.0, 0.0), 6.0, MESH_PARTICLE_EVERYWHERE, true);
+        let (p, v, age) = moved(Vec3::new(4.0, 0.0, 0.0), target, 0.125);
         assert_eq!(p, Vec3::new(1.25, 0.0, 0.0));
         assert_eq!(v, Vec3::new(4.0, 0.0, 0.0));
         assert_eq!(age, 0.5);
@@ -663,16 +616,7 @@ mod tests {
     /// 0x005AC821: without a target there is neither a pull nor a hit.
     #[test]
     fn without_a_target_there_is_no_pull_and_no_hit() {
-        let (p, v, age) = step(
-            Vec3::ZERO,
-            Vec3::new(8.0, 0.0, 0.0),
-            0.5,
-            0.0,
-            Vec3::ZERO,
-            0.0,
-            None,
-            0.5,
-        );
+        let (p, v, age) = moved(Vec3::new(8.0, 0.0, 0.0), None, 0.5);
         assert_eq!(p, Vec3::new(4.0, 0.0, 0.0));
         assert_eq!(v, Vec3::new(8.0, 0.0, 0.0));
         assert_eq!(age, 0.5);
@@ -682,40 +626,17 @@ mod tests {
     /// along the velocity normalised (`Vector3::Normalized`), (1, 0, 0) for none.
     #[test]
     fn the_pull_runs_along_the_target_or_nearer_along_the_velocity() {
-        let (p, _, _) = step(
-            Vec3::ZERO,
-            Vec3::ZERO,
-            0.5,
-            0.0,
-            Vec3::ZERO,
-            0.0,
-            aim(Vec3::new(3.0, 4.0, 0.0), 10.0, -1.0, false),
-            0.5,
-        );
+        let (p, _, _) = moved(Vec3::ZERO, aim(Vec3::new(3.0, 4.0, 0.0), 10.0, -1.0, false), 0.5);
         let k = 1.0f32 / 5.0;
         assert_eq!(p, Vec3::new(5.0 * (k * 3.0), 5.0 * (k * 4.0), 0.0));
         // Moved onto the target by its velocity: the pull goes on along the velocity.
-        let (p, _, _) = step(
-            Vec3::ZERO,
+        let (p, _, _) = moved(
             Vec3::new(0.0, 2.0, 0.0),
-            0.5,
-            0.0,
-            Vec3::ZERO,
-            0.0,
             aim(Vec3::new(0.0, 1.0, 0.0), 2.0, -1.0, false),
             0.5,
         );
         assert_eq!(p, Vec3::new(0.0, 2.0, 0.0));
-        let (p, _, _) = step(
-            Vec3::ZERO,
-            Vec3::ZERO,
-            0.5,
-            0.0,
-            Vec3::ZERO,
-            0.0,
-            aim(Vec3::ZERO, 2.0, -1.0, false),
-            0.5,
-        );
+        let (p, _, _) = moved(Vec3::ZERO, aim(Vec3::ZERO, 2.0, -1.0, false), 0.5);
         assert_eq!(p, Vec3::new(1.0, 0.0, 0.0));
     }
 
@@ -724,13 +645,8 @@ mod tests {
     #[test]
     fn the_pull_falls_off_to_the_radius_and_reaches_everywhere_at_minus_1() {
         let pulled = |radius: f32, attraction: f32| {
-            step(
+            moved(
                 Vec3::ZERO,
-                Vec3::ZERO,
-                0.5,
-                0.0,
-                Vec3::ZERO,
-                0.0,
                 aim(Vec3::new(2.0, 0.0, 0.0), attraction, radius, false),
                 0.5,
             )
@@ -750,13 +666,8 @@ mod tests {
     fn a_hit_is_the_speeds_step_past_the_distance() {
         // Moved to -1, the target 0.5 on: 1 m in the step passes it.
         let hit = |target: f32, kill: bool| {
-            step(
-                Vec3::ZERO,
+            moved(
                 Vec3::new(-1.0, 0.0, 0.0),
-                0.5,
-                0.0,
-                Vec3::ZERO,
-                0.0,
                 aim(Vec3::new(target, 0.0, 0.0), 0.0, 0.0, kill),
                 1.0,
             )
@@ -779,23 +690,18 @@ mod tests {
     }
 
     fn mesh_particle(age: f32, inv_life: f32, size: f32) -> Particle {
-        Particle {
+        let mut p = Particle {
             position: Vec3::new(1.0, 2.0, 3.0),
             velocity: Vec3::new(0.0, 1.0, 0.0),
-            body: Vec3::ZERO,
-            falls: None,
             age,
             inv_life,
             size,
-            spin: 0.0,
             angle: 0.5,
             frame: 4.0,
-            axes: crate::rendering::emitter::orientation::Axes {
-                a: Vec3::Z,
-                b: Vec3::X,
-                normal: Vec3::ZERO,
-            },
-        }
+            ..Particle::default()
+        };
+        (p.axes.a, p.axes.b) = (Vec3::Z, Vec3::X);
+        p
     }
 
     fn key(life_elapsed: f32, scale_x: f32, colour: [f32; 4]) -> AgeKey {

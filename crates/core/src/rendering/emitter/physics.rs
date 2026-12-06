@@ -175,41 +175,18 @@ mod tests {
         assert!(!body_falls(-2.0));
     }
 
+    /// `RegisterPhysics` 0x00550370: a physics emitter's material is its Friction, [`PARTICLE_STATIC_FRICTION`] whatever
+    /// its numbers, and its Bounciness, unclamped; any other emitter registers none.
     #[test]
-    fn an_emitter_that_is_not_physics_registers_no_material() {
+    fn register_physics_gives_only_a_physics_emitter_its_material() {
         assert_eq!(register_physics(false, 0.5, 0.25), None);
-    }
-
-    #[test]
-    fn a_physics_emitters_dynamic_friction_is_its_friction() {
-        let m = register_physics(true, 0.75, 0.25).unwrap();
-        assert_eq!(m.dynamic_friction, 0.25);
-    }
-
-    #[test]
-    fn a_physics_emitters_static_friction_is_half_whatever_its_numbers() {
-        for (bounciness, friction) in [(0.75, 0.25), (0.0, 0.0), (2.0, 3.0)] {
-            let m = register_physics(true, bounciness, friction).unwrap();
-            assert_eq!(m.static_friction, PARTICLE_STATIC_FRICTION);
-        }
-    }
-
-    #[test]
-    fn a_physics_emitters_restitution_is_its_bounciness() {
-        let m = register_physics(true, 0.75, 0.25).unwrap();
-        assert_eq!(m.restitution, 0.75);
-    }
-
-    #[test]
-    fn a_physics_emitters_numbers_pass_unclamped() {
-        let m = register_physics(true, -0.5, 1.5).unwrap();
-        assert_eq!(
-            m,
-            ParticleMaterial {
-                dynamic_friction: 1.5,
+        for (bounciness, friction) in [(0.75, 0.25), (0.0, 0.0), (2.0, 3.0), (-0.5, 1.5)] {
+            let material = ParticleMaterial {
+                dynamic_friction: friction,
                 static_friction: PARTICLE_STATIC_FRICTION,
-                restitution: -0.5,
-            }
-        );
+                restitution: bounciness,
+            };
+            assert_eq!(register_physics(true, bounciness, friction), Some(material));
+        }
     }
 }

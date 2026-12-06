@@ -566,4 +566,119 @@ mod tests {
             assert_eq!(r.angle, turn_of(1.5, DT));
         }
     }
+
+    /// An eye at (1, -5, 2) looking along +y, up +z, right +x.
+    const BIRTH_EYE: Eye = Eye {
+        at: Vec3::new(1.0, -5.0, 2.0),
+        forward: Vec3::new(0.0, 1.0, 0.0),
+        up: Vec3::Z,
+        right: Vec3::new(1.0, 0.0, 0.0),
+    };
+
+    /// The A and B `InitOrientation` (0x0057C520) gives a newborn under [`BIRTH_EYE`] by `facing`: at `at`, moving with
+    /// `velocity`, at `angle`, its node's turned unit x and y `node` (their cross the node's z).
+    fn born(facing: u32, at: Vec3, velocity: Vec3, angle: f32, node: (Vec3, Vec3)) -> (Vec3, Vec3) {
+        let mut axes = Axes {
+            a: node.0,
+            b: node.1,
+            normal: node.0.cross(node.1),
+        };
+        let node = [axes.a, axes.b, axes.normal];
+        sprite_particle_init_orientation(facing, &BIRTH_EYE, at, velocity, node, angle, &mut axes);
+        (axes.a, axes.b)
+    }
+
+    /// Whether a newborn's axes are near `a` and `b`.
+    fn born_near((got_a, got_b): (Vec3, Vec3), a: Vec3, b: Vec3) -> bool {
+        near(got_a, a) && near(got_b, b)
+    }
+
+    /// InitOrientation (0x0057C58E-0x0057C5DA), facing 0: A = -up (+0x20), B = right (+0x30), N = -forward (+0x10), A and
+    /// B turned about N by the angle.
+    #[test]
+    fn a_screen_facing_newborn_is_minus_up_and_right_turned_about_minus_forward() {
+        let e = BIRTH_EYE;
+        let got = born(0, Vec3::new(3.0, 4.0, 5.0), Vec3::X, 0.7, (Vec3::ZERO, Vec3::ZERO));
+        let n = -e.forward;
+        assert!(
+            born_near(
+                got,
+                (-e.up).rotate_about_axis(n, 0.7),
+                e.right.rotate_about_axis(n, 0.7)
+            ),
+            "{got:?}"
+        );
+    }
+
+    /// Facing 1 (0x0057C5DF-0x0057C61A): A, B and N the node's orientation's x, y and z axes, A and B turned about N.
+    #[test]
+    fn an_emitter_z_facing_newborn_takes_the_nodes_axes_turned_about_its_z() {
+        // A node turned a quarter about +x: its x is +x, its y +z, its z -y.
+        let (x, y, z) = (Vec3::X, Vec3::Z, -Vec3::Y);
+        let got = born(1, Vec3::ZERO, Vec3::X, 0.4, (x, y));
+        assert!(
+            born_near(got, x.rotate_about_axis(z, 0.4), y.rotate_about_axis(z, 0.4)),
+            "{got:?}"
+        );
+    }
+
+    /// Facing 2 (0x0057C61F-0x0057C63C): the world's unit x and y, turned about its unit z.
+    #[test]
+    fn a_world_z_facing_newborn_is_the_worlds_x_and_y_turned_about_z() {
+        let got = born(2, Vec3::ZERO, Vec3::X, -1.1, (Vec3::Y, Vec3::Z));
+        let turned = |v: Vec3| v.rotate_about_axis(Vec3::Z, -1.1);
+        assert!(born_near(got, turned(Vec3::X), turned(Vec3::Y)), "{got:?}");
+    }
+
+    /// Facing 3 (0x0057C641-0x0057C737): (A, B) = NormalizedPair(-v, (-v) x forward (+0x10)), N = A x B, A and B turned
+    /// about N by the angle.
+    #[test]
+    fn a_velocity_facing_newborn_crosses_minus_its_velocity_with_the_forward() {
+        let v = Vec3::new(0.0, 0.0, 3.0);
+        // Off the eye's line: the forward, not the way to the eye, is what is crossed.
+        let got = born(
+            FACING_VELOCITY,
+            Vec3::new(4.0, 2.0, 2.0),
+            v,
+            0.6,
+            (Vec3::ZERO, Vec3::ZERO),
+        );
+        let (a, b) = normalized_pair(-v, (-v).cross(BIRTH_EYE.forward));
+        let n = a.cross(b);
+        assert!(
+            born_near(got, a.rotate_about_axis(n, 0.6), b.rotate_about_axis(n, 0.6)),
+            "{got:?}"
+        );
+    }
+
+    /// Facing 4 (0x0057C6B2-0x0057C737): (A, B) = NormalizedPair(-Z, (-Z) x (P - eye)), N = A x B, A and B turned about N.
+    #[test]
+    fn a_world_z_axis_newborn_crosses_minus_z_with_the_way_from_the_eye() {
+        let at = Vec3::new(4.0, 2.0, 2.0);
+        let got = born(FACING_WORLD_Z_AXIS, at, Vec3::X, 0.9, (Vec3::ZERO, Vec3::ZERO));
+        let (a, b) = normalized_pair(-Vec3::Z, (-Vec3::Z).cross(at - BIRTH_EYE.at));
+        let n = a.cross(b);
+        assert!(
+            born_near(got, a.rotate_about_axis(n, 0.9), b.rotate_about_axis(n, 0.9)),
+            "{got:?}"
+        );
+    }
+
+    /// The turn is skipped only for an angle of exactly 0 (`TEST AH, 0x44` / `JNP` at 0x0057C748): a NaN turns, and
+    /// RotateAboutAxis by a NaN is NaN.
+    #[test]
+    fn a_nan_angle_turns_the_newborns_axes() {
+        let (a, b) = born(2, Vec3::ZERO, Vec3::X, f32::NAN, (Vec3::X, Vec3::Y));
+        assert!(is_nan(Vec3::X.rotate_about_axis(Vec3::Z, f32::NAN)));
+        assert!(is_nan(a) && is_nan(b), "{a:?} {b:?}");
+    }
+
+    /// An angle of exactly 0 leaves the facing's A and B (0x0057C74B).
+    #[test]
+    fn a_zero_angle_leaves_the_facings_axes() {
+        let unturned = |facing| born(facing, Vec3::ZERO, Vec3::X, 0.0, (Vec3::X, Vec3::Z));
+        assert_eq!(unturned(2), (Vec3::X, Vec3::Y));
+        assert_eq!(unturned(1), (Vec3::X, Vec3::Z));
+        assert_eq!(unturned(0), (-BIRTH_EYE.up, BIRTH_EYE.right));
+    }
 }

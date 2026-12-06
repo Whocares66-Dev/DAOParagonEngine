@@ -402,64 +402,6 @@ mod tests {
         assert!(!bounds.sizeless);
     }
 
-    #[test]
-    fn an_emitter_past_its_reach_fades_out_by_the_frame_step() {
-        let mut fade = fade_at(1.0, 0.0);
-        fade.fade_out();
-        fade.update_distance_fade(0.0625);
-        assert_eq!(fade, fade_at(0.9375, FADING_OUT));
-        fade.update_distance_fade(0.03125);
-        assert_eq!(fade, fade_at(0.90625, FADING_OUT));
-    }
-
-    #[test]
-    fn an_emitter_past_its_reach_already_faded_out_stays_at_0() {
-        let mut fade = fade_at(0.0, 0.0);
-        fade.fade_out();
-        fade.update_distance_fade(0.0625);
-        assert_eq!(fade, fade_at(0.0, 0.0));
-    }
-
-    #[test]
-    fn an_emitter_within_its_reach_fades_in_by_the_frame_step() {
-        let mut fade = fade_at(0.0, 0.0);
-        fade.fade_in();
-        fade.update_distance_fade(0.0625);
-        assert_eq!(fade, fade_at(0.0625, FADING_IN));
-        fade.update_distance_fade(0.03125);
-        assert_eq!(fade, fade_at(0.09375, FADING_IN));
-    }
-
-    #[test]
-    fn an_emitter_within_its_reach_already_faded_in_stays_at_1() {
-        let mut fade = fade_at(1.0, 0.0);
-        fade.fade_in();
-        fade.update_distance_fade(0.0625);
-        assert_eq!(fade, fade_at(1.0, 0.0));
-    }
-
-    #[test]
-    fn a_fade_in_past_1_ends_at_exactly_1() {
-        let mut fade = fade_at(0.984375, FADING_IN);
-        fade.update_distance_fade(0.0625);
-        assert_eq!(fade, fade_at(1.0, 0.0));
-        // Then it is let back out from 1, not from above it.
-        fade.fade_out();
-        fade.update_distance_fade(0.0625);
-        assert_eq!(fade.amount, 0.9375);
-    }
-
-    #[test]
-    fn a_fade_out_past_0_ends_at_exactly_0() {
-        let mut fade = fade_at(0.015625, FADING_OUT);
-        fade.update_distance_fade(0.0625);
-        assert_eq!((fade.amount, fade.turn), (0.0, Turn::Still));
-        // Then it is let back in from 0, not from below it.
-        fade.fade_in();
-        fade.update_distance_fade(0.0625);
-        assert_eq!(fade.amount, 0.0625);
-    }
-
     /// A fade of `amount`, turned `direction`, hidden.
     fn hidden_at(amount: f32, direction: f32) -> DistanceFade {
         DistanceFade {
@@ -468,76 +410,57 @@ mod tests {
         }
     }
 
+    /// `UpdateDistanceFade` 0x0053F070: (the fade before, the step, the fade after), each case named beside it.
     #[test]
-    fn a_fade_turned_in_gains_the_step_below_full() {
-        let mut fade = fade_at(0.25, FADING_IN);
-        fade.update_distance_fade(0.5);
-        assert_eq!(fade, fade_at(0.75, FADING_IN));
-    }
-
-    #[test]
-    fn a_fade_turned_in_stops_at_full_and_is_still() {
-        let mut fade = fade_at(0.75, FADING_IN);
-        fade.update_distance_fade(0.5);
-        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "past full it is full");
-        let mut fade = fade_at(0.5, FADING_IN);
-        fade.update_distance_fade(0.5);
-        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "at full exactly");
-        let mut fade = fade_at(FULL_FADE, FADING_IN);
-        fade.update_distance_fade(0.25);
-        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "already full, it gains nothing");
-    }
-
-    #[test]
-    fn a_fade_turned_in_shows_the_emitter_on_every_step() {
-        let mut fade = hidden_at(0.0, FADING_IN);
-        fade.update_distance_fade(0.25);
-        assert_eq!(fade, fade_at(0.25, FADING_IN));
-        let mut fade = hidden_at(FULL_FADE, FADING_IN);
-        fade.update_distance_fade(0.25);
-        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "shown even when already full");
-        let mut fade = hidden_at(0.0, FADING_IN);
-        fade.update_distance_fade(0.0);
-        assert_eq!(fade, fade_at(0.0, FADING_IN), "shown with no time gone");
-    }
-
-    #[test]
-    fn a_fade_turned_out_loses_the_step_above_zero() {
-        let mut fade = fade_at(0.75, FADING_OUT);
-        fade.update_distance_fade(0.5);
-        assert_eq!(fade, fade_at(0.25, FADING_OUT), "still shown and still turned out");
-    }
-
-    #[test]
-    fn a_fade_turned_out_stops_at_zero_still_and_hidden() {
-        let mut fade = fade_at(0.25, FADING_OUT);
-        fade.update_distance_fade(0.5);
-        assert_eq!(fade, hidden_at(0.0, 0.0), "past 0 it is 0");
-        let mut fade = fade_at(0.5, FADING_OUT);
-        fade.update_distance_fade(0.5);
-        assert_eq!(fade, hidden_at(0.0, 0.0), "at 0 exactly");
-        let mut fade = fade_at(0.0, FADING_OUT);
-        fade.update_distance_fade(0.25);
-        assert_eq!(
-            fade,
-            hidden_at(0.0, 0.0),
-            "already at 0, it loses nothing and is hidden"
-        );
-    }
-
-    #[test]
-    fn a_still_fade_changes_nothing() {
-        for fade in [
-            fade_at(0.5, 0.0),
-            fade_at(0.0, 0.0),
-            fade_at(FULL_FADE, 0.0),
-            hidden_at(0.0, 0.0),
-            hidden_at(0.5, 0.0),
-        ] {
-            let mut stepped = fade;
-            stepped.update_distance_fade(0.25);
-            assert_eq!(stepped, fade);
+    fn update_distance_fade_moves_the_fade_the_way_it_is_turned() {
+        let still = |amount| fade_at(amount, 0.0);
+        let cases = [
+            (fade_at(0.25, FADING_IN), 0.5, fade_at(0.75, FADING_IN)), // turned in, it gains the step below full
+            (fade_at(0.75, FADING_IN), 0.5, still(FULL_FADE)),         // past full it is full and still
+            (fade_at(0.984375, FADING_IN), 0.0625, still(FULL_FADE)),  // past full by less than a step
+            (fade_at(0.5, FADING_IN), 0.5, still(FULL_FADE)),          // at full exactly
+            (fade_at(FULL_FADE, FADING_IN), 0.25, still(FULL_FADE)),   // already full, it gains nothing
+            (hidden_at(0.0, FADING_IN), 0.25, fade_at(0.25, FADING_IN)), // turned in, it is shown
+            (hidden_at(FULL_FADE, FADING_IN), 0.25, still(FULL_FADE)), // shown even when already full
+            (hidden_at(0.0, FADING_IN), 0.0, fade_at(0.0, FADING_IN)), // shown with no time gone
+            (fade_at(0.75, FADING_OUT), 0.5, fade_at(0.25, FADING_OUT)), // turned out, it loses the step above 0
+            (fade_at(0.25, FADING_OUT), 0.5, hidden_at(0.0, 0.0)),     // past 0 it is 0, still and hidden
+            (fade_at(0.015625, FADING_OUT), 0.0625, hidden_at(0.0, 0.0)), // past 0 by less than a step
+            (fade_at(0.5, FADING_OUT), 0.5, hidden_at(0.0, 0.0)),      // at 0 exactly
+            (fade_at(0.0, FADING_OUT), 0.25, hidden_at(0.0, 0.0)),     // already at 0, it loses nothing and is hidden
+            (still(0.5), 0.25, still(0.5)),                            // still between
+            (still(0.0), 0.25, still(0.0)),                            // still at 0
+            (still(FULL_FADE), 0.25, still(FULL_FADE)),                // still at full
+            (hidden_at(0.0, 0.0), 0.25, hidden_at(0.0, 0.0)),          // still and hidden at 0
+            (hidden_at(0.5, 0.0), 0.25, hidden_at(0.5, 0.0)),          // still and hidden between
+        ];
+        for (case, (before, dt, after)) in cases.into_iter().enumerate() {
+            let mut fade = before;
+            fade.update_distance_fade(dt);
+            assert_eq!(fade, after, "case {case}");
         }
+    }
+
+    /// `FadeIn` 0x0053DCD0 turns a fade in only below full, `FadeOut` 0x0053DCB0 out only above 0; one at the end it
+    /// would move toward stays still.
+    #[test]
+    fn fade_in_and_fade_out_turn_only_a_fade_with_room() {
+        for amount in [0.0, 0.5] {
+            let mut fade = fade_at(amount, 0.0);
+            fade.fade_in();
+            assert_eq!(fade, fade_at(amount, FADING_IN));
+        }
+        for amount in [0.5, FULL_FADE] {
+            let mut fade = fade_at(amount, 0.0);
+            fade.fade_out();
+            assert_eq!(fade, fade_at(amount, FADING_OUT));
+        }
+        let mut full = fade_at(FULL_FADE, 0.0);
+        full.fade_in();
+        assert_eq!(full, fade_at(FULL_FADE, 0.0));
+        let mut empty = fade_at(0.0, 0.0);
+        empty.fade_out();
+        assert_eq!(empty, fade_at(0.0, 0.0));
     }
 
     #[test]

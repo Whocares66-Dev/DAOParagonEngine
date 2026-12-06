@@ -199,42 +199,27 @@ mod tests {
 
     #[test]
     fn an_armed_burst_spawns_its_drawn_rate_truncated_and_is_disarmed() {
-        let mut draws = Draws {
-            signed: vec![0.75],
-            ..Default::default()
-        };
-        let (mut carry, mut armed) = (0.3, true);
-        let n = compute_spawn_count(
-            &rates(1, false, 5.0, 2.0),
-            &mut carry,
-            &mut armed,
-            Vec3::ZERO,
-            0.5,
-            &mut draws,
+        assert_eq!(
+            step(rates(1, false, 5.0, 2.0), 0.3, true, Vec3::ZERO, 0.5, &[0.75], &[]),
+            (6, 0.3, false, 1, 0)
         );
-        assert_eq!(n, 6);
-        assert!(!armed);
-        assert_eq!(carry, 0.3);
-        assert_eq!((draws.signed_made, draws.unit_made), (1, 0));
     }
 
     #[test]
     fn an_unarmed_burst_or_another_kind_spawns_nothing_and_changes_nothing() {
-        for (kind, was_armed) in [(1, false), (2, true), (7, false)] {
-            let mut draws = Draws::default();
-            let (mut carry, mut armed) = (0.3, was_armed);
-            let n = compute_spawn_count(
-                &rates(kind, false, 5.0, 2.0),
-                &mut carry,
-                &mut armed,
-                Vec3::new(1.0, 1.0, 1.0),
-                0.5,
-                &mut draws,
+        for (kind, armed) in [(1, false), (2, true), (7, false)] {
+            assert_eq!(
+                step(
+                    rates(kind, false, 5.0, 2.0),
+                    0.3,
+                    armed,
+                    Vec3::new(1.0, 1.0, 1.0),
+                    0.5,
+                    &[],
+                    &[]
+                ),
+                (0, 0.3, armed, 0, 0)
             );
-            assert_eq!(n, 0);
-            assert_eq!(carry, 0.3);
-            assert_eq!(armed, was_armed);
-            assert_eq!((draws.signed_made, draws.unit_made), (0, 0));
         }
     }
 
@@ -242,149 +227,94 @@ mod tests {
     fn a_rate_of_zero_or_less_or_nan_spawns_nothing_and_clears_the_carry() {
         for rate in [0.0, -1.0, f32::NAN] {
             for per_metre in [false, true] {
-                let mut draws = Draws::default();
-                let (mut carry, mut armed) = (0.3, false);
-                let n = compute_spawn_count(
-                    &rates(0, per_metre, rate, 1.0),
-                    &mut carry,
-                    &mut armed,
-                    Vec3::new(3.0, 4.0, 0.0),
-                    0.5,
-                    &mut draws,
+                assert_eq!(
+                    step(
+                        rates(0, per_metre, rate, 1.0),
+                        0.3,
+                        false,
+                        Vec3::new(3.0, 4.0, 0.0),
+                        0.5,
+                        &[],
+                        &[]
+                    ),
+                    (0, 0.0, false, 0, 0)
                 );
-                assert_eq!(n, 0);
-                assert_eq!(carry, 0.0);
-                assert_eq!((draws.signed_made, draws.unit_made), (0, 0));
             }
         }
     }
 
     #[test]
     fn a_negative_step_is_taken_as_zero() {
-        let mut draws = Draws::default();
-        let (mut carry, mut armed) = (0.5, false);
-        let n = compute_spawn_count(
-            &rates(0, false, 1.0, 0.0),
-            &mut carry,
-            &mut armed,
-            Vec3::ZERO,
-            -1.0,
-            &mut draws,
-        );
-        assert_eq!(n, 0);
-        assert_eq!(carry, 0.5);
+        let (n, carry, ..) = step(rates(0, false, 1.0, 0.0), 0.5, false, Vec3::ZERO, -1.0, &[], &[]);
+        assert_eq!((n, carry), (0, 0.5));
     }
 
     #[test]
     fn by_the_metre_the_carry_gains_the_move_and_loses_what_is_spawned_over_the_rate() {
-        let mut draws = Draws {
-            signed: vec![0.0],
-            ..Default::default()
-        };
-        let (mut carry, mut armed) = (0.25, false);
         // 0.25 + 5 metres at 2 a metre: 10.5, so 10, and 5.25 - 10 / 2 = 0.25 kept.
-        let n = compute_spawn_count(
-            &rates(0, true, 2.0, 1.0),
-            &mut carry,
-            &mut armed,
-            Vec3::new(3.0, 4.0, 0.0),
-            0.5,
-            &mut draws,
+        assert_eq!(
+            step(
+                rates(0, true, 2.0, 1.0),
+                0.25,
+                false,
+                Vec3::new(3.0, 4.0, 0.0),
+                0.5,
+                &[0.0],
+                &[]
+            ),
+            (10, 0.25, false, 1, 0)
         );
-        assert_eq!(n, 10);
-        assert_eq!(carry, 0.25);
-        assert_eq!((draws.signed_made, draws.unit_made), (1, 0));
     }
 
     #[test]
     fn by_the_metre_a_drawn_rate_of_zero_or_less_spawns_nothing_and_keeps_the_gained_carry() {
         for s in [-0.5, -1.0] {
-            let mut draws = Draws {
-                signed: vec![s],
-                ..Default::default()
-            };
-            let (mut carry, mut armed) = (0.25, false);
-            let n = compute_spawn_count(
-                &rates(0, true, 1.0, 2.0),
-                &mut carry,
-                &mut armed,
+            let (n, carry, ..) = step(
+                rates(0, true, 1.0, 2.0),
+                0.25,
+                false,
                 Vec3::new(3.0, 4.0, 0.0),
                 0.5,
-                &mut draws,
+                &[s],
+                &[],
             );
-            assert_eq!(n, 0);
-            assert_eq!(carry, 5.25);
+            assert_eq!((n, carry), (0, 5.25));
         }
     }
 
     #[test]
     fn by_the_second_with_a_range_one_or_more_is_truncated_with_no_second_draw() {
-        let mut draws = Draws {
-            signed: vec![0.5, 0.5],
-            ..Default::default()
-        };
-        let (mut carry, mut armed) = (0.0, false);
         // (10 + 0.5 * 4) * 0.25 = 3; (10 + 0.5 * 4) * 0.375 = 4.5.
-        let n = compute_spawn_count(
-            &rates(0, false, 10.0, 4.0),
-            &mut carry,
-            &mut armed,
-            Vec3::ZERO,
-            0.25,
-            &mut draws,
-        );
-        assert_eq!(n, 3);
-        let n = compute_spawn_count(
-            &rates(0, false, 10.0, 4.0),
-            &mut carry,
-            &mut armed,
-            Vec3::ZERO,
-            0.375,
-            &mut draws,
-        );
-        assert_eq!(n, 4);
-        assert_eq!((draws.signed_made, draws.unit_made), (2, 0));
+        for (dt, n) in [(0.25, 3), (0.375, 4)] {
+            assert_eq!(
+                step(rates(0, false, 10.0, 4.0), 0.0, false, Vec3::ZERO, dt, &[0.5], &[]),
+                (n, 0.0, false, 1, 0)
+            );
+        }
     }
 
     #[test]
     fn by_the_second_with_a_range_below_one_spawns_one_when_at_or_over_the_unit_draw() {
         // (2 + 0 * 1) * 0.25 = 0.5 against draws of 0.5, 0.25 and 0.75.
         for (u, expected) in [(0.5, 1), (0.25, 1), (0.75, 0)] {
-            let mut draws = Draws {
-                signed: vec![0.0],
-                unit: vec![u],
-                ..Default::default()
-            };
-            let (mut carry, mut armed) = (0.0, false);
-            let n = compute_spawn_count(
-                &rates(0, false, 2.0, 1.0),
-                &mut carry,
-                &mut armed,
-                Vec3::ZERO,
-                0.25,
-                &mut draws,
+            assert_eq!(
+                step(rates(0, false, 2.0, 1.0), 0.0, false, Vec3::ZERO, 0.25, &[0.0], &[u]),
+                (expected, 0.0, false, 1, 1)
             );
-            assert_eq!(n, expected);
-            assert_eq!((draws.signed_made, draws.unit_made), (1, 1));
         }
     }
 
     #[test]
     fn by_the_second_with_a_range_the_carry_is_untouched() {
         for (s, u) in [(0.5, 0.0), (0.0, 0.75), (0.0, 0.25)] {
-            let mut draws = Draws {
-                signed: vec![s],
-                unit: vec![u],
-                ..Default::default()
-            };
-            let (mut carry, mut armed) = (0.3, false);
-            compute_spawn_count(
-                &rates(0, false, 2.0, 1.0),
-                &mut carry,
-                &mut armed,
+            let (_, carry, ..) = step(
+                rates(0, false, 2.0, 1.0),
+                0.3,
+                false,
                 Vec3::new(3.0, 4.0, 0.0),
                 0.25,
-                &mut draws,
+                &[s],
+                &[u],
             );
             assert_eq!(carry, 0.3);
         }
@@ -392,31 +322,16 @@ mod tests {
 
     #[test]
     fn by_the_second_with_no_range_the_carry_spawns_and_is_cleared_once_any_is() {
-        let mut draws = Draws::default();
-        let (mut carry, mut armed) = (0.0, false);
         // 0.125 * 4 = 0.5: none, the carry kept.
-        let n = compute_spawn_count(
-            &rates(0, false, 4.0, 0.0),
-            &mut carry,
-            &mut armed,
-            Vec3::ZERO,
-            0.125,
-            &mut draws,
+        assert_eq!(
+            step(rates(0, false, 4.0, 0.0), 0.0, false, Vec3::ZERO, 0.125, &[], &[]),
+            (0, 0.125, false, 0, 0)
         );
-        assert_eq!(n, 0);
-        assert_eq!(carry, 0.125);
         // 0.375 * 4 = 1.5: one, and the half's remainder dropped with the carry.
-        let n = compute_spawn_count(
-            &rates(0, false, 4.0, 0.0),
-            &mut carry,
-            &mut armed,
-            Vec3::ZERO,
-            0.25,
-            &mut draws,
+        assert_eq!(
+            step(rates(0, false, 4.0, 0.0), 0.125, false, Vec3::ZERO, 0.25, &[], &[]),
+            (1, 0.0, false, 0, 0)
         );
-        assert_eq!(n, 1);
-        assert_eq!(carry, 0.0);
-        assert_eq!((draws.signed_made, draws.unit_made), (0, 0));
     }
 
     /// One step with the draws given: (count, carry after, armed after, signed draws made, unit draws made).

@@ -203,14 +203,7 @@ pub fn fill_splats(records: &[SplatRecord], splat: &Splat, colour_multiplier: Co
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
-    use crate::math::{Quat, Vec2, Vec3};
-    #[allow(unused_imports)]
-    use crate::rendering::emitter::blueprint::*;
-    #[allow(unused_imports)]
-    use crate::rendering::emitter::sim::*;
-    #[allow(unused_imports)]
-    use crate::rendering::emitter::test_frames::*;
+    use crate::rendering::emitter::blueprint::AgeKey;
 
     /// Ground whose height under a point is the function's.
     struct Floor(fn(Vec3) -> Option<f32>);
@@ -449,37 +442,6 @@ mod tests {
         assert_eq!((records[0].frame, random.0), (0.0, once.0));
     }
 
-    /// At most five live, a sixth dropped; each goes at its life's end; a held flipbook stops on its last frame.
-    #[test]
-    fn a_splat_ages_and_a_sixth_is_dropped() {
-        let splat = Splat {
-            width: 1.0,
-            height: 1.0,
-            samples_width: 2,
-            samples_height: 2,
-            life: 1.0,
-            flipbook_type: 1,
-            flipbook_frames_per_second: 4.0,
-            flipbook_rows: 2,
-            flipbook_columns: 2,
-            hold_last_frame: true,
-            ..Default::default()
-        };
-        let mut records = Vec::new();
-        let mut random = Lcg::default();
-        for _ in 0..6 {
-            spawn_splat(&mut records, &splat, Vec3::ZERO, None, &mut random);
-        }
-        assert_eq!(records.len(), MOST_SPLATS);
-        update_splats(&mut records, &splat, 0.5);
-        assert!((records[0].frame - 0.5).abs() < 1e-5);
-        update_splats(&mut records, &splat, 0.25);
-        assert!((records[0].frame - 0.75).abs() < 1e-5);
-        update_splats(&mut records, &splat, 0.2);
-        update_splats(&mut records, &splat, 0.1);
-        assert!(records.is_empty());
-    }
-
     /// A record with no samples, aged `age`, of inverse life `inv_life`, on flipbook frame `frame`.
     fn record(age: f32, inv_life: f32, frame: f32) -> SplatRecord {
         SplatRecord {
@@ -587,14 +549,7 @@ mod tests {
 
     /// A 2 by 2 splat living 1 second.
     fn small_splat() -> Splat {
-        Splat {
-            width: 1.0,
-            height: 1.0,
-            samples_width: 2,
-            samples_height: 2,
-            life: 1.0,
-            ..Default::default()
-        }
+        grid(1.0, 1.0, 2, 2)
     }
 
     /// Where each record was laid: its first vertex's x, the particle's x less half the width.
@@ -624,32 +579,13 @@ mod tests {
     }
 
     #[test]
-    fn a_pool_with_room_keeps_a_new_splat() {
-        let (splat, mut random) = (small_splat(), Lcg::default());
-        let mut records = Vec::new();
-        for n in 1..=MOST_SPLATS {
-            spawn_at(&mut records, &splat, 0.0, &mut random);
-            assert_eq!(records.len(), n);
-        }
-    }
-
-    #[test]
-    fn a_new_splat_comes_after_every_live_one() {
+    fn a_new_splat_comes_after_every_live_one_and_a_dead_ones_slot_is_taken_again() {
         let (splat, mut random) = (small_splat(), Lcg::default());
         let mut records = Vec::new();
         for x in [10.0, 20.0, 30.0] {
             spawn_at(&mut records, &splat, x, &mut random);
         }
         assert_eq!(places(&records), [9.5, 19.5, 29.5]);
-    }
-
-    #[test]
-    fn a_dead_splats_slot_is_taken_again_after_the_survivors() {
-        let (splat, mut random) = (small_splat(), Lcg::default());
-        let mut records = Vec::new();
-        for x in [10.0, 20.0, 30.0] {
-            spawn_at(&mut records, &splat, x, &mut random);
-        }
         update_splats(&mut records, &splat, 0.6);
         for x in [40.0, 50.0] {
             spawn_at(&mut records, &splat, x, &mut random);
