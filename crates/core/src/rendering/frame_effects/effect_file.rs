@@ -544,7 +544,7 @@ pub struct FloatResource {
 }
 
 /// An effect's file made ready: what one instance of it is made from.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Program {
     /// The effect's name (`FrameBufferEffect` +0x08), which a list's `Find` 0x00456CA0 matches without regard to case.
     pub id: String,

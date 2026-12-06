@@ -116,6 +116,12 @@ mod tests {
         asked: usize,
     }
 
+    impl Files {
+        fn new(files: Vec<(&'static str, u32, &'static [&'static str])>) -> Self {
+            Self { files, asked: 0 }
+        }
+    }
+
     impl EffectFiles for Files {
         fn load_effect_file(&mut self, name: &str, _: &mut SharedTargets) -> Option<Arc<Program>> {
             self.asked += 1;
@@ -170,7 +176,7 @@ mod tests {
         ];
         for (case, files, want) in cases {
             let mut e = FrameEffects::default();
-            e.load_named_by_material("e", &mut Files { files, asked: 0 });
+            e.load_named_by_material("e", &mut Files::new(files));
             assert_eq!(loaded_names(&e), want, "{case}");
             assert!(e.running_names().len() == want.len(), "{case}: all on with e");
         }
@@ -180,14 +186,11 @@ mod tests {
     /// (0x004579E3, 0x00456280).
     #[test]
     fn a_requirement_is_loaded_once_and_its_file_read_once() {
-        let mut files = Files {
-            files: vec![
-                ("a", 1, &["shared", "missing"]),
-                ("b", 2, &["shared", "missing"]),
-                ("shared", 0, &[]),
-            ],
-            asked: 0,
-        };
+        let mut files = Files::new(vec![
+            ("a", 1, &["shared", "missing"]),
+            ("b", 2, &["shared", "missing"]),
+            ("shared", 0, &[]),
+        ]);
         let mut e = FrameEffects::default();
         e.load_named_by_material("a", &mut files);
         e.load_named_by_material("b", &mut files);
@@ -202,10 +205,7 @@ mod tests {
     fn a_release_carries_down_and_weighs_each_requirement() {
         for mid_on in [true, false] {
             let mut e = FrameEffects::default();
-            let mut files = Files {
-                files: vec![("a", 0, &["mid"]), ("mid", 0, &["base"]), ("base", 0, &[])],
-                asked: 0,
-            };
+            let mut files = Files::new(vec![("a", 0, &["mid"]), ("mid", 0, &["base"]), ("base", 0, &[])]);
             e.load_named_by_material("a", &mut files);
             let (a, mid, base) = (id_of(&e, "a"), id_of(&e, "mid"), id_of(&e, "base"));
             e.effect_mut(mid).store_enabled(mid_on, 0);
@@ -216,15 +216,12 @@ mod tests {
             );
         }
         let mut e = FrameEffects::default();
-        let mut files = Files {
-            files: vec![
-                ("a", 0, &["shared", "own"]),
-                ("b", 0, &["shared"]),
-                ("shared", 0, &[]),
-                ("own", 0, &[]),
-            ],
-            asked: 0,
-        };
+        let mut files = Files::new(vec![
+            ("a", 0, &["shared", "own"]),
+            ("b", 0, &["shared"]),
+            ("shared", 0, &[]),
+            ("own", 0, &[]),
+        ]);
         e.load_named_by_material("a", &mut files);
         e.load_named_by_material("b", &mut files);
         e.set_enabled(id_of(&e, "a"), false);
@@ -237,10 +234,7 @@ mod tests {
     #[test]
     fn the_start_asks_the_detail_floor_alone() {
         let mut e = FrameEffects::default();
-        let mut files = Files {
-            files: vec![("a", 0, &[])],
-            asked: 0,
-        };
+        let mut files = Files::new(vec![("a", 0, &[])]);
         e.load_named_by_material("a", &mut files);
         let a = id_of(&e, "a");
         e.begin_frame(1.0, false);
@@ -260,10 +254,7 @@ mod tests {
     #[test]
     fn a_material_switches_its_effect_on_again() {
         let mut e = FrameEffects::default();
-        let mut files = Files {
-            files: vec![("named", 0, &["req"]), ("req", 0, &[])],
-            asked: 0,
-        };
+        let mut files = Files::new(vec![("named", 0, &["req"]), ("req", 0, &[])]);
         e.load_named_by_material("named", &mut files);
         let named = id_of(&e, "named");
         e.set_enabled(named, false);

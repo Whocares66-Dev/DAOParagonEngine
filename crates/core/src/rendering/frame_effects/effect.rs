@@ -255,8 +255,6 @@ pub(crate) mod tests {
     pub(crate) fn program(id: &str, floats: &[(&str, f32)]) -> Arc<Program> {
         Arc::new(Program {
             id: id.to_owned(),
-            layer: 0,
-            min_lod: 0,
             available: true,
             floats: floats
                 .iter()
@@ -265,11 +263,7 @@ pub(crate) mod tests {
                     value: *value,
                 })
                 .collect(),
-            vectors: Vec::new(),
-            runtimes: Vec::new(),
-            requires: Vec::new(),
-            targets: Vec::new(),
-            steps: Vec::new(),
+            ..Program::default()
         })
     }
 

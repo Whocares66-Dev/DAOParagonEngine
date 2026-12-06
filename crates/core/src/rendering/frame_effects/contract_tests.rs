@@ -3,6 +3,7 @@
 //! runs, the order and the comparisons are exact.
 
 use super::cut_actions::{CutEffect, CutParameter};
+use super::effect::tests::program;
 use super::effect_file::{EffectFiles, FloatResource, Program, Runtime};
 use super::screen_fade::BlurState;
 use super::{FrameEffects, areas::AreaRow, areas::Grade};
@@ -25,22 +26,9 @@ impl EffectFiles for Files {
 /// An effect's file: its name, its layer, its floats.
 fn file(id: &str, layer: u32, floats: &[(&str, f32)]) -> Program {
     Program {
-        id: id.to_owned(),
         layer,
-        min_lod: 0,
         available: false,
-        floats: floats
-            .iter()
-            .map(|(name, value)| FloatResource {
-                name: (*name).to_owned(),
-                value: *value,
-            })
-            .collect(),
-        vectors: Vec::new(),
-        runtimes: Vec::new(),
-        requires: Vec::new(),
-        targets: Vec::new(),
-        steps: Vec::new(),
+        ..Program::clone(&program(id, floats))
     }
 }
 
