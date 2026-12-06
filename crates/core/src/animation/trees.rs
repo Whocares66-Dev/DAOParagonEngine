@@ -611,34 +611,26 @@ pub fn mode_trees(world: &World, data: &dyn Data, creature: u32) -> Vec<String> 
 mod tests {
     use super::*;
 
-    /// 0x00813CD2-0x00813CDE: a node whose plays-once bit is clear loops.
+    /// 0x00813CD2-0x00813CDE: a node whose plays-once bit is clear loops, one with it set plays once (0x00813CDA); the mask
+    /// is BL = 1 (0x00813CDC), so only bit 0 is read; FindNode's -1 (no node) returns false with `looping` unwritten, no
+    /// answer (0x00813CBA).
     #[test]
-    fn is_looping_0x00813ca0_a_node_without_the_plays_once_bit_loops() {
-        assert_eq!(is_looping(Some(0)), Some(true));
-    }
-
-    /// 0x00813CDA: a node with the plays-once bit set plays once.
-    #[test]
-    fn is_looping_0x00813ca0_a_node_with_the_plays_once_bit_does_not_loop() {
-        assert_eq!(is_looping(Some(NODE_PLAYS_ONCE)), Some(false));
-    }
-
-    /// 0x00813CDC masks with BL = 1: only bit 0 is read, the other bits change nothing.
-    #[test]
-    fn is_looping_0x00813ca0_reads_bit_0_alone() {
-        assert_eq!(is_looping(Some(0xFE)), Some(true));
-        assert_eq!(is_looping(Some(0x2)), Some(true));
-        assert_eq!(is_looping(Some(0xFF)), Some(false));
+    fn is_looping_0x00813ca0_reads_the_plays_once_bit_alone() {
+        for (flags, looping) in [
+            (0, true),
+            (NODE_PLAYS_ONCE, false),
+            (0xFE, true),
+            (0x2, true),
+            (0xFF, false),
+        ] {
+            assert_eq!(is_looping(Some(flags)), Some(looping), "{flags:#x}");
+        }
         assert_eq!(is_looping(Some(0x100 | NODE_PLAYS_ONCE)), Some(false));
-    }
-
-    /// 0x00813CBA: FindNode's -1 (no node) returns false with `looping` unwritten: no answer.
-    #[test]
-    fn is_looping_0x00813ca0_answers_nothing_for_no_node() {
         assert_eq!(is_looping(None), None);
     }
 
-    fn set(names: &[&str]) -> TreeSet {
+    /// A set of the trees named, in that order.
+    pub(super) fn set(names: &[&str]) -> TreeSet {
         let mut set = TreeSet::default();
         for n in names {
             set.add(n);
@@ -646,7 +638,8 @@ mod tests {
         set
     }
 
-    fn order(set: &TreeSet) -> Vec<&str> {
+    /// The names of a set, in order.
+    pub(super) fn order(set: &TreeSet) -> Vec<&str> {
         set.names().collect()
     }
 
@@ -770,51 +763,6 @@ mod tests {
 
     fn has_in(trees: &'static [(&'static str, i32)]) -> impl Fn(&str, i32) -> bool {
         move |t, row| trees.contains(&(t, row))
-    }
-
-    #[test]
-    fn applying_adds_once_at_the_end_and_kind_one_puts_it_first() {
-        let mut s = set(&["own"]);
-        assert_eq!(s.apply(APPLY, "Stance.anb", None), None);
-        assert_eq!(s.apply(APPLY, "Stance.cub", None), None);
-        assert_eq!(order(&s), ["own", "Stance"], "the extension cut off, not added twice");
-        s.apply(APPLY_FIRST, "other.anb", None);
-        assert_eq!(order(&s), ["other", "own", "Stance"]);
-        // An empty name, or an unknown kind, changes nothing.
-        s.apply(APPLY, "", None);
-        s.apply(7, "x", None);
-        assert_eq!(s.names().count(), 3);
-    }
-
-    #[test]
-    fn removing_the_tree_the_playing_clip_is_from_plays_it_again() {
-        let has = has_in(&[("stance", 5), ("stance", 1)]);
-        let playing = |loops| Playing {
-            row: 5,
-            loops,
-            has: &has,
-        };
-        // A looping clip is played again as the same animation, from whatever tree has it now.
-        let mut s = set(&["stance"]);
-        assert_eq!(s.apply(REMOVE, "stance.anb", Some(playing(true))), Some(5));
-        assert_eq!(s.names().count(), 0);
-        // A one-shot goes to the pause.
-        let mut s = set(&["stance"]);
-        assert_eq!(s.apply(REMOVE, "stance", Some(playing(false))), Some(1));
-        // The playing clip is from another tree first: no replay, the tree still goes.
-        let mut s = set(&["other", "stance"]);
-        let has = has_in(&[("other", 5), ("stance", 5)]);
-        let playing = Playing {
-            row: 5,
-            loops: true,
-            has: &has,
-        };
-        assert_eq!(s.apply(REMOVE, "stance", Some(playing)), None);
-        assert_eq!(order(&s), ["other"]);
-        // Nothing playing, or a tree the set lacks: nothing.
-        let mut s = set(&["a"]);
-        assert_eq!(s.apply(REMOVE, "zz", None), None);
-        assert_eq!(order(&s), ["a"]);
     }
 
     /// `ApplyAnimationTree` (0x006B5B30) at 0x006B5B6F: an empty name does nothing for any kind, a removal's replay included.
@@ -1096,56 +1044,14 @@ mod tests {
         assert_eq!(find_node(&s, 5, &nodes, &asked).as_deref(), Some("own:5"));
     }
 
-    #[test]
-    fn the_facade_asks_all_trees_only_without_a_name() {
-        let s = set(&["a", "b"]);
-        let only_b = |tree: &str| (tree == "b").then_some(1);
-        assert_eq!(s.ask("", only_b), Some(1));
-        assert_eq!(s.ask("B", only_b), Some(1));
-        assert_eq!(s.ask("a", only_b), None);
-    }
-
-    #[test]
-    fn a_named_tree_is_found_without_case() {
-        // FindAnimationTree (0x005485E0) compares each tree's name with EqualsNoCase: any case finds the tree.
-        let s = set(&["stance", "combat"]);
-        let name = |tree: &str| Some(tree.to_owned());
-        assert_eq!(s.ask("COMBAT", name).as_deref(), Some("combat"));
-        assert_eq!(s.ask("Stance", name).as_deref(), Some("stance"));
-    }
-
-    #[test]
-    fn a_tree_name_the_set_lacks_reaches_no_tree() {
-        // FindAnimationTree answers null and StopAnimationNode returns at 0x00546EBE without touching a tree.
-        let s = set(&["stance", "combat"]);
-        let reached = std::cell::Cell::new(false);
-        let ask = |_: &str| {
-            reached.set(true);
-            Some(())
-        };
-        assert_eq!(s.ask("ambient", ask), None);
-        assert!(!reached.get());
-    }
-
-    #[test]
-    fn a_named_tree_is_the_only_one_asked_even_when_it_lacks_the_node() {
-        // The tree found is the one StopNode is called on (0x00546ED6), once: no other tree is tried after it.
-        let s = set(&["stance", "combat"]);
-        let asked = std::cell::RefCell::new(Vec::new());
-        let only_combat_has_it = |tree: &str| {
-            asked.borrow_mut().push(tree.to_owned());
-            (tree == "combat").then_some(())
-        };
-        assert_eq!(s.ask("stance", only_combat_has_it), None);
-        assert_eq!(*asked.borrow(), ["stance"]);
-    }
-
     /// `ModelAnimationTree::GetClipLength`'s (0x00813E60) answer for a node its tree lacks, in seconds: the -1.0 that
     /// `GetNodeLengthByName` (0x00A5EE50) turns into `MISSING_NODE_MS`.
     const MISSING: f32 = crate::game::cast::MISSING_NODE_MS as f32 / 1000.0;
 
     /// `Object::GetClipLength` (0x00547210) over `s`: `ask`, each tree answering its length for `node` from `clips`
-    /// (tree, node, seconds), and -1.0 where no tree answers. Records the trees asked, in order.
+    /// (tree, node, seconds), and -1.0 where no tree answers. Records the trees asked, in order. `StopAnimationNode` finds
+    /// its tree the same way (`FindAnimationTree` 0x005485E0: none reaches no tree, 0x00546EBE; the one found alone is
+    /// asked, 0x00546ED6).
     fn get_clip_length(
         s: &TreeSet,
         tree: &str,
@@ -1244,20 +1150,16 @@ mod tests {
         assert_eq!(MISSING, -1.0);
     }
 
-    /// 0x00813E82: `FindNode` answers -1, and the -1.0 of 0x00AE2E00 stored at 0x00813E61 is returned untouched.
+    /// 0x00813E82: `FindNode` answers -1, and the -1.0 of 0x00AE2E00 stored at 0x00813E61 is returned untouched;
+    /// 0x00813EB1..0x00813EB6: a found entry's answer (`Entry::GetClipLength` 0x00811CE0) is the answer, unchanged: a length,
+    /// zero, and the entry's own -1.0 where it holds no clip.
     #[test]
-    fn model_animation_tree_get_clip_length_0x00813e60_no_node_is_minus_one() {
+    fn model_animation_tree_get_clip_length_0x00813e60_answers_the_entrys_length_or_minus_one() {
         assert_eq!(model_animation_tree_get_clip_length(None), -1.0);
         assert_eq!(model_animation_tree_get_clip_length(None), NO_CLIP_LENGTH);
-    }
-
-    /// 0x00813EB1..0x00813EB6: the found entry's answer (`Entry::GetClipLength` 0x00811CE0) is the answer, unchanged:
-    /// a length, zero, and the entry's own -1.0 where it holds no clip.
-    #[test]
-    fn model_animation_tree_get_clip_length_0x00813e60_a_found_node_answers_its_entrys_length() {
-        assert_eq!(model_animation_tree_get_clip_length(Some(2.267)), 2.267);
-        assert_eq!(model_animation_tree_get_clip_length(Some(0.0)), 0.0);
-        assert_eq!(model_animation_tree_get_clip_length(Some(-1.0)), -1.0);
+        for length in [2.267, 0.0, -1.0] {
+            assert_eq!(model_animation_tree_get_clip_length(Some(length)), length);
+        }
     }
 
     /// `Object::GetClipLength` (0x00547210) goes on to its next tree while a tree answers -1.0 (0x0054728D), and
@@ -1280,6 +1182,7 @@ mod tests {
 /// (0x007A4F90), through core's public API.
 #[cfg(test)]
 mod ability_animation_tests {
+    use super::tests::set as set_of;
     use crate::animation::body_overlay::{Slot0, slot0_weight, slot1_weight};
     use crate::animation::look_at::Switches;
     use crate::animation::trees::{APPLY, AppearanceTrees, TreeSet};
@@ -1427,15 +1330,6 @@ mod ability_animation_tests {
         assert_eq!(s.primary, [true, true, false]);
     }
 
-    /// A set of the trees named, in that order.
-    fn set_of(names: &[&str]) -> TreeSet {
-        let mut set = TreeSet::default();
-        for n in names {
-            set.add(n);
-        }
-        set
-    }
-
     fn order(set: &TreeSet) -> Vec<String> {
         set.names().map(str::to_owned).collect()
     }
@@ -1546,6 +1440,7 @@ mod ability_animation_tests {
 /// 0x006B8E70, `BuildModel` 0x006BDC70).
 #[cfg(test)]
 mod weapon_tree_tests {
+    use super::tests::{order as names, set as set_of};
     use super::*;
     use crate::game::combat::combat_data::WeaponSet;
 
@@ -1614,27 +1509,25 @@ mod weapon_tree_tests {
         AppearanceTrees::of(&d, 7).is_combat_humanoid()
     }
 
-    /// 0x0069F0BC: "combat_humanoid" found anywhere in the name makes a combat humanoid.
+    /// `CAppearance::IsCombatHumanoid` (0x0069F030): "combat_humanoid" found anywhere in the name makes a combat humanoid
+    /// (0x0069F0BC), matched case-sensitively (`wstring::find` 0x004C0F70); without the name the answer stays 0
+    /// (0x0069F063); no rules or no cell answers false, as does an empty name (0x0069F07D/0x0069F097).
     #[test]
-    fn is_combat_humanoid_0x0069f030_finds_the_name_anywhere() {
-        assert!(humanoid_with("combat_humanoid"));
-        assert!(humanoid_with("combat_humanoid.anb"));
-        assert!(humanoid_with("x_combat_humanoid_y"));
-        assert!(humanoid_with("big_combat_humanoid"));
-    }
-
-    /// `wstring::find` (0x004C0F70) matches case-sensitively.
-    #[test]
-    fn is_combat_humanoid_0x0069f030_is_case_sensitive() {
-        assert!(!humanoid_with("COMBAT_HUMANOID"));
-        assert!(!humanoid_with("Combat_Humanoid.anb"));
-    }
-
-    /// 0x0069F063: without the name the answer stays 0.
-    #[test]
-    fn is_combat_humanoid_0x0069f030_other_names_are_not() {
-        assert!(!humanoid_with("c_wolf_combat.anb"));
-        assert!(!humanoid_with("combat_humanoi"));
+    fn is_combat_humanoid_0x0069f030_finds_the_name_anywhere_with_case() {
+        for (name, humanoid) in [
+            ("combat_humanoid", true),
+            ("combat_humanoid.anb", true),
+            ("x_combat_humanoid_y", true),
+            ("big_combat_humanoid", true),
+            ("COMBAT_HUMANOID", false),
+            ("Combat_Humanoid.anb", false),
+            ("c_wolf_combat.anb", false),
+            ("combat_humanoi", false),
+            ("", false),
+        ] {
+            assert_eq!(humanoid_with(name), humanoid, "{name}");
+        }
+        assert!(!AppearanceTrees::of(&TableRows::default(), 7).is_combat_humanoid());
     }
 
     /// 0x0069F088/0x0069F08E: only table 2's CombatModelTree at the asked row is read.
@@ -1647,18 +1540,6 @@ mod weapon_tree_tests {
         put(&mut d, 6, 7, "CombatModelTree", "combat_humanoid.anb");
         assert!(!AppearanceTrees::of(&d, 7).is_combat_humanoid());
         assert!(AppearanceTrees::of(&d, 8).is_combat_humanoid());
-    }
-
-    /// 0x0069F07D/0x0069F097: no rules or no cell answers false, as does an empty name.
-    #[test]
-    fn is_combat_humanoid_0x0069f030_unread_or_empty_is_not() {
-        assert!(!AppearanceTrees::of(&TableRows::default(), 7).is_combat_humanoid());
-        assert!(!humanoid_with(""));
-    }
-
-    /// The names of a list, in order.
-    fn names(set: &TreeSet) -> Vec<&str> {
-        set.names().collect()
     }
 
     /// The row's clip as the animation set finds it: a table of (tree, row) -> clip, the first tree of the list that has the row.
@@ -1768,15 +1649,6 @@ mod weapon_tree_tests {
         assert_eq!(WieldTrees::of(WeaponSet::of_id(-1), None), WieldTrees::default());
     }
 
-    /// A set of the trees named, in that order.
-    fn set_of(list: &[&str]) -> TreeSet {
-        let mut set = TreeSet::default();
-        for name in list {
-            set.add(name);
-        }
-        set
-    }
-
     fn humanoid() -> AppearanceTrees {
         AppearanceTrees {
             model: "humanoid.anb".into(),
@@ -1862,22 +1734,10 @@ mod weapon_tree_tests {
     /// The weapon set records' trees (+4, +0x20): OW, WS, TW, DW, and the none record's (-1) empty names.
     #[test]
     fn update_weapon_trees_0x006a56b0_record_trees() {
-        assert_eq!(
-            WieldTrees::of(WeaponSet::of_id(0), None),
-            wield("OW.anb", "OWOverlay.anb")
-        );
-        assert_eq!(
-            WieldTrees::of(WeaponSet::of_id(1), None),
-            wield("WS.anb", "WSOverlay.anb")
-        );
-        assert_eq!(
-            WieldTrees::of(WeaponSet::of_id(2), None),
-            wield("TW.anb", "TWOverlay.anb")
-        );
-        assert_eq!(
-            WieldTrees::of(WeaponSet::of_id(3), None),
-            wield("DW.anb", "DWOverlay.anb")
-        );
+        for (id, tree) in [(0, "OW"), (1, "WS"), (2, "TW"), (3, "DW")] {
+            let want = wield(&format!("{tree}.anb"), &format!("{tree}Overlay.anb"));
+            assert_eq!(WieldTrees::of(WeaponSet::of_id(id), None), want);
+        }
         assert_eq!(WieldTrees::of(WeaponSet::of_id(-1), None), wield("", ""));
     }
 
@@ -1951,30 +1811,6 @@ mod weapon_tree_tests {
         assert_eq!(orders(&mut w), [TreeOrder::WeaponTrees { equip: false }]);
     }
 
-    /// 0x006A6640 (`RefreshWieldedWeapons`): after an item changes, a creature drawn keeps its weapons for a slot outside the hands
-    /// and has them raised again (events 3 and 4: two draws of the trees), and any other goes to sheathed (`UpdateWeaponTrees(0, 0)`:
-    /// one sheathe of the trees).
-    #[test]
-    fn refresh_wielded_weapons_asks_the_trees_0x006a6640() {
-        let mut w = World::default();
-        let module = w.module();
-        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-        let orders = |w: &mut World| std::mem::take(&mut w.creature_data_mut(c).tree_orders);
-        crate::world::creature::drawn_weapons::equip_animation_event(w.creature_data_mut(c), 3);
-        orders(&mut w);
-        crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.creature_data_mut(c), 4);
-        assert_eq!(
-            orders(&mut w),
-            [
-                TreeOrder::WeaponTrees { equip: true },
-                TreeOrder::WeaponTrees { equip: true }
-            ]
-        );
-        crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.creature_data_mut(c), 0);
-        assert_eq!(orders(&mut w), [TreeOrder::WeaponTrees { equip: false }]);
-        assert!(!w.creature_data(c).combat.weapons_drawn());
-    }
-
     /// A creature with the weapon set record and drawn hands given, and its tree orders cleared.
     fn armed(record: i32, main: bool, off: bool) -> (World, u32) {
         let mut w = World::default();
@@ -1989,7 +1825,8 @@ mod weapon_tree_tests {
         (w, c)
     }
 
-    /// 0x006A6669, 0x006A6672: drawn weapons and a slot outside the hands raise EquipR then EquipL: both hands drawn, two draws.
+    /// `RefreshWieldedWeapons` (0x006A6640) after an item changes: drawn weapons and a slot outside the hands raise EquipR then
+    /// EquipL (0x006A6669, 0x006A6672): both hands drawn, two draws of the trees.
     #[test]
     fn refresh_wielded_weapons_0x006a6640_redraws_for_a_slot_outside_the_hands() {
         for slot in [2, 3, 4, 10] {
@@ -2109,8 +1946,8 @@ mod weapon_tree_tests {
     /// 0x006B79C2: the ask's blend is the float at 0x00B0F26C, 0.05, and it is what the overlay's asks take a wield ask at.
     #[test]
     fn apply_wield_model_trees_asks_the_overlay_at_its_blend_0x006b79c2() {
-        use crate::animation::body_overlay::{OverlayAsks, Step};
         use crate::animation::body_overlay::BLEND;
+        use crate::animation::body_overlay::{OverlayAsks, Step};
         assert_eq!(BLEND, 0.05);
         let mut asks = OverlayAsks::default();
         assert_eq!(
@@ -2397,9 +2234,13 @@ mod weapon_tree_tests {
         assert!(at("StaffOverlay") < at("WSOverlay"));
     }
 
-    /// 0x007C3567: a two-handed Type 2 main hand is TW, the off hand never read.
+    /// `ChooseWeaponSetRecord` (0x007C3500): a two-handed Type 2 main hand is TW, the off hand never read (0x007C3567); a
+    /// one-handed one is OW with nothing in the off hand (0x007C35DE), WS with a Type 3 off hand, a shield (0x007C35B3), DW
+    /// with a Type 2 off hand, its two-handedness not asked (0x007C35CB), and the none record with any other off hand
+    /// (0x007C35C9); an empty main hand, or one whose Type is not 2, is the none record whatever the off hand (0x007C3544,
+    /// 0x007C3554).
     #[test]
-    fn choose_weapon_set_record_0x007c3500_a_two_handed_melee_main_is_tw() {
+    fn choose_weapon_set_record_0x007c3500_reads_the_hands_types() {
         for off in [
             None,
             Some((3, false)),
@@ -2409,39 +2250,19 @@ mod weapon_tree_tests {
         ] {
             assert_eq!(choose_weapon_set_record(Some((2, true)), off), 2, "{off:?}");
         }
-    }
-
-    /// 0x007C35DE: a one-handed Type 2 main hand with nothing in the off hand is OW.
-    #[test]
-    fn choose_weapon_set_record_0x007c3500_one_hand_and_an_empty_off_hand_is_ow() {
-        assert_eq!(choose_weapon_set_record(Some((2, false)), None), 0);
-    }
-
-    /// 0x007C35B3: a one-handed Type 2 main hand with a Type 3 off hand (a shield) is WS.
-    #[test]
-    fn choose_weapon_set_record_0x007c3500_a_shield_in_the_off_hand_is_ws() {
-        assert_eq!(choose_weapon_set_record(Some((2, false)), Some((3, false))), 1);
-        assert_eq!(choose_weapon_set_record(Some((2, false)), Some((3, true))), 1);
-    }
-
-    /// 0x007C35CB: a one-handed Type 2 main hand with a Type 2 off hand is DW, the off hand's two-handedness not asked.
-    #[test]
-    fn choose_weapon_set_record_0x007c3500_a_melee_off_hand_is_dw() {
-        assert_eq!(choose_weapon_set_record(Some((2, false)), Some((2, false))), 3);
-        assert_eq!(choose_weapon_set_record(Some((2, false)), Some((2, true))), 3);
-    }
-
-    /// 0x007C35C9: any other off hand Type next to a one-handed melee main hand leaves the none record.
-    #[test]
-    fn choose_weapon_set_record_0x007c3500_another_off_hand_is_none() {
+        let one_handed = [
+            (None, 0),
+            (Some((3, false)), 1),
+            (Some((3, true)), 1),
+            (Some((2, false)), 3),
+            (Some((2, true)), 3),
+        ];
+        for (off, record) in one_handed {
+            assert_eq!(choose_weapon_set_record(Some((2, false)), off), record, "{off:?}");
+        }
         for t in [0, 1, 4, 5, 6, 7] {
             assert_eq!(choose_weapon_set_record(Some((2, false)), Some((t, false))), -1, "{t}");
         }
-    }
-
-    /// 0x007C3544, 0x007C3554: an empty main hand, or one whose Type is not 2, is the none record whatever the off hand.
-    #[test]
-    fn choose_weapon_set_record_0x007c3500_no_melee_main_hand_is_none() {
         for off in [None, Some((3, false)), Some((2, false))] {
             assert_eq!(choose_weapon_set_record(None, off), -1, "{off:?}");
             for t in [0, 3, 5, 6] {
