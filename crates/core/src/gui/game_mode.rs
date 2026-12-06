@@ -412,10 +412,10 @@ mod tests {
         }
     }
 
-    /// GameModeLoading::ShouldUpdateLod 0x006C58E0 has no store: asking leaves the gate and the load's other bytes as they
-    /// were, a second ask answers the same, and the active and interruptible bytes do not enter the answer.
+    /// GameModeLoading::ShouldUpdateLod 0x006C58E0 has no store (the world's answer takes it shared): the active and
+    /// interruptible bytes do not enter the answer.
     #[test]
-    fn should_update_lod_0x006c58e0_reads_only_its_byte_and_writes_nothing() {
+    fn should_update_lod_0x006c58e0_reads_only_its_byte() {
         for gate in [false, true] {
             for interruptible in [false, true] {
                 let mut world = crate::world::World::default();
@@ -424,19 +424,11 @@ mod tests {
                     world.set_loading_lod();
                 }
                 world.interface_mut().loading.interruptible = interruptible;
-                let before = (
-                    world.interface().loading_lod,
-                    world.interface().loading,
-                    world.game_mode_controller().mode(),
+                assert_eq!(
+                    world.should_update_lod(false),
+                    gate,
+                    "gate {gate}, interruptible {interruptible}"
                 );
-                assert_eq!(world.should_update_lod(false), gate);
-                assert_eq!(world.should_update_lod(false), gate);
-                let after = (
-                    world.interface().loading_lod,
-                    world.interface().loading,
-                    world.game_mode_controller().mode(),
-                );
-                assert_eq!(before, after);
             }
         }
     }

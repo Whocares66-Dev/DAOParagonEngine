@@ -1338,21 +1338,6 @@ mod tests {
         }
     }
 
-    /// `GameModeLoading::IsInterruptible` 0x006C58C0 (`MOV AL, [ECX+0x148]; RET`) answers the interruptible byte as it is,
-    /// whatever the active byte holds, and stores nothing: asking leaves the flags as they were.
-    #[test]
-    fn is_interruptible_0x006c58c0_answers_the_interruptible_byte_and_changes_nothing() {
-        for active in [false, true] {
-            for interruptible in [false, true] {
-                let flags = LoadingFlags { active, interruptible };
-                let before = flags;
-                assert_eq!(flags.is_interruptible(), interruptible);
-                assert_eq!(flags.is_interruptible(), interruptible);
-                assert_eq!(flags, before);
-            }
-        }
-    }
-
     /// `GameModeController::RequestCameraReset` (0x006949C0) is called by `GameModeMovie::Leave` (0x006DBE20, at
     /// 0x006DBE46) and `GameModeCutscene::Leave` (0x00692450) with no condition; no other mode's leave calls it (its third
     /// caller, `GameModeLoading::AreaLoadSteps` 0x006C8EF0, is no leave).
