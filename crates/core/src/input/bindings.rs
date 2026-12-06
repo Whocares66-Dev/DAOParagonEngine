@@ -1777,34 +1777,77 @@ mod tests {
         (label.to_owned(), ini_text(key))
     }
 
-    /// `Input::SetPerformActionKeys` 0x006E2FD0, run last by `ResetKeys`: `PerformPrimaryAction`'s first key is the right
-    /// mouse button with no modifier (`MakeMouse` 0x00880590 of 0xD and 0: 0x2000000D; `SetKey` at 0x006E304D, slot 0).
+    /// `Input::SetDefaultKeyBindings` 0x006E9510, which `ResetKeys` runs with no keymap rows too. A keyboard default is
+    /// `MakeKeyboard`'s word (0x00880570, 0x10000000 | modifiers | scancode), a mouse default `MakeMouse`'s (0x00880590,
+    /// 0x20000000 | code). The second-slot defaults (the `PUSH 1` at 0x006E987F, 0x006EA654, 0x006EA6B2, 0x006EA828,
+    /// 0x006EA889) sit beside their action's first; an action given no second default has none. It ends with
+    /// `Input::SetPerformActionKeys` 0x006E2FD0 (the CALL at 0x006EA8CC): `PerformPrimaryAction`'s first key is the right
+    /// button with no modifier (`SetKey` at 0x006E304D, slot 0), `PerformSecondaryAction`'s Shift with it (`SetKey` at
+    /// 0x006E30A8, slot 0). Each default goes through `SetKey` (0x00894CC0), which takes its key from any holder: no key
+    /// is held by two slots afterward.
     #[test]
-    fn set_perform_action_keys_0x006e2fd0_gives_the_primary_action_the_right_button() {
-        let mut keys = ActionKeys::default();
-        keys.reset(Vec::new());
+    fn set_default_key_bindings_0x006e9510_sets_each_default_once() {
+        let mut defaults = ActionKeys::default();
+        defaults.set_default_key_bindings();
+        let mut reset = ActionKeys::default();
+        reset.reset(Vec::new());
+        let shift = |word: InputWord| word.with(Modifiers::SHIFT);
+        let right = InputWord::mouse(mouse::RIGHT);
+        use Action::*;
+        let rows = [
+            (SelectPartyMember1, 0, InputWord::key(F1)),
+            (SelectPartyMember1Inclusive, 0, shift(InputWord::key(F1))),
+            (ToggleJournal, 0, InputWord::key(J)),
+            (ToggleFullPartySelect, 1, InputWord(0x1020_001E)),
+            (ToggleFullPartySelect, 0, InputWord(0x1000_000D)),
+            (MoveCameraLeft, 1, InputWord(0x1010_001E)),
+            (MoveCameraLeft, 0, InputWord(0x1000_001E)),
+            (MoveCameraRight, 1, InputWord(0x1010_0020)),
+            (MoveCameraRight, 0, InputWord(0x1000_0020)),
+            (ZoomIn, 1, InputWord(0x1000_00D1)),
+            (ZoomOut, 1, InputWord(0x1000_00C9)),
+            (ToggleJournal, 1, InputWord::NONE),
+            (PanCamera, 0, InputWord::mouse(mouse::MIDDLE)),
+            (ZoomIn, 0, InputWord::mouse(mouse::WHEEL_UP)),
+            (ZoomOut, 0, InputWord::mouse(mouse::WHEEL_DOWN)),
+            (PerformPrimaryAction, 0, right),
+            (PerformSecondaryAction, 0, shift(right)),
+        ];
+        for (action, slot, word) in rows {
+            assert_eq!(defaults.get(action, slot), word, "{action:?} {slot}");
+            assert_eq!(reset.get(action, slot), word, "{action:?} {slot}, reset");
+        }
+        let words = [
+            InputWord::key(F1),
+            shift(InputWord::key(F1)),
+            InputWord::mouse(mouse::MIDDLE),
+            right,
+            shift(right),
+        ];
         assert_eq!(
-            keys.get(Action::PerformPrimaryAction, 0),
-            InputWord::mouse(mouse::RIGHT)
+            words.map(|w| w.0),
+            [0x1000_003B, 0x1010_003B, 0x2000_000E, 0x2000_000D, 0x2010_000D]
         );
-        assert_eq!(keys.get(Action::PerformPrimaryAction, 0), InputWord(0x2000_000D));
-    }
-
-    /// `Input::SetPerformActionKeys` 0x006E2FD0: `PerformSecondaryAction`'s first key is Shift with the right mouse button
-    /// (`MakeMouse` of 0xD and 0x100000: 0x2010000D; `SetKey` at 0x006E30A8, slot 0).
-    #[test]
-    fn set_perform_action_keys_0x006e2fd0_gives_the_secondary_action_shift_and_the_right_button() {
-        let mut keys = ActionKeys::default();
-        keys.reset(Vec::new());
-        assert_eq!(
-            keys.get(Action::PerformSecondaryAction, 0),
-            InputWord::mouse(mouse::RIGHT).with(Modifiers::SHIFT)
-        );
-        assert_eq!(keys.get(Action::PerformSecondaryAction, 0), InputWord(0x2010_000D));
+        // Every keyboard and mouse default as the table has it, in its slot.
+        for (action, key, slot) in DEFAULT_KEYS {
+            assert_eq!(defaults.get(*action, *slot), *key, "{action:?} {slot}");
+        }
+        let mut seen = HashMap::new();
+        for action in Action::ALL {
+            for slot in 0..2 {
+                let key = defaults.get(action, slot);
+                if !key.is_none()
+                    && let Some(other) = seen.insert(key, (action, slot))
+                {
+                    panic!("{key:?} held by {other:?} and {:?}", (action, slot));
+                }
+            }
+        }
     }
 
     /// `Input::SetPerformActionKeys` 0x006E2FD0 after the keymap's rows (0x006EAC6A): each key is taken from whatever slot
-    /// the keymap gave it to (`SetKey`'s `TakeKey`, 0x00894D3E), even the other perform action's.
+    /// the keymap gave it to (`SetKey`'s `TakeKey`, 0x00894D3E), even the other perform action's; it sets only slot 0 (the
+    /// `PUSH 0` at 0x006E3028 and 0x006E3083), so a second key the keymap gave either perform action stays.
     #[test]
     fn set_perform_action_keys_0x006e2fd0_takes_its_keys_from_the_keymaps_slots() {
         let right = InputWord::mouse(mouse::RIGHT);
@@ -1830,12 +1873,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// `Input::SetPerformActionKeys` 0x006E2FD0 sets only slot 0 (the `PUSH 0` at 0x006E3028 and 0x006E3083): a second
-    /// key the keymap gave either perform action stays.
-    #[test]
-    fn set_perform_action_keys_0x006e2fd0_leaves_the_second_slots() {
         let middle = InputWord::mouse(mouse::MIDDLE);
         let shift_middle = middle.with(Modifiers::SHIFT);
         let mut keys = ActionKeys::default();
@@ -1861,91 +1898,6 @@ mod tests {
         for action in Action::ALL {
             for slot in 0..2 {
                 assert_ne!(keys.get(action, slot), z, "{action:?} {slot}");
-            }
-        }
-    }
-
-    /// `Input::SetDefaultKeyBindings` 0x006E9510: a keyboard default is `MakeKeyboard`'s word (0x00880570, 0x10000000 |
-    /// modifiers | scancode): F1 for the first member (0x006E958B), Shift+F1 for its inclusive select (0x006E96EF), J for
-    /// the journal (0x006E9A03).
-    #[test]
-    fn set_default_key_bindings_0x006e9510_sets_the_keyboard_words() {
-        let mut keys = ActionKeys::default();
-        keys.set_default_key_bindings();
-        assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::key(F1));
-        assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord(0x1000_003B));
-        assert_eq!(
-            keys.get(Action::SelectPartyMember1Inclusive, 0),
-            InputWord::key(F1).with(Modifiers::SHIFT)
-        );
-        assert_eq!(keys.get(Action::SelectPartyMember1Inclusive, 0), InputWord(0x1010_003B));
-        assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::key(J));
-        // Every keyboard and mouse default as the table has it, in its slot.
-        for (action, key, slot) in DEFAULT_KEYS {
-            assert_eq!(keys.get(*action, *slot), *key, "{action:?} {slot}");
-        }
-    }
-
-    /// `Input::SetDefaultKeyBindings` 0x006E9510: the second-slot defaults (the `PUSH 1` at 0x006E987F, 0x006EA654,
-    /// 0x006EA6B2, 0x006EA828, 0x006EA889), each beside its action's first.
-    #[test]
-    fn set_default_key_bindings_0x006e9510_fills_the_second_slots() {
-        let mut keys = ActionKeys::default();
-        keys.set_default_key_bindings();
-        assert_eq!(keys.get(Action::ToggleFullPartySelect, 1), InputWord(0x1020_001E));
-        assert_eq!(keys.get(Action::ToggleFullPartySelect, 0), InputWord(0x1000_000D));
-        assert_eq!(keys.get(Action::MoveCameraLeft, 1), InputWord(0x1010_001E));
-        assert_eq!(keys.get(Action::MoveCameraLeft, 0), InputWord(0x1000_001E));
-        assert_eq!(keys.get(Action::MoveCameraRight, 1), InputWord(0x1010_0020));
-        assert_eq!(keys.get(Action::MoveCameraRight, 0), InputWord(0x1000_0020));
-        assert_eq!(keys.get(Action::ZoomIn, 1), InputWord(0x1000_00D1));
-        assert_eq!(keys.get(Action::ZoomOut, 1), InputWord(0x1000_00C9));
-        // An action given no second default has none.
-        assert_eq!(keys.get(Action::ToggleJournal, 1), InputWord::NONE);
-    }
-
-    /// `Input::SetDefaultKeyBindings` 0x006E9510: the mouse defaults are `MakeMouse`'s words (0x00880590, 0x20000000 |
-    /// code): the middle button pans (0x006EA735), the wheel zooms (0x006EA792, 0x006EA7F2).
-    #[test]
-    fn set_default_key_bindings_0x006e9510_sets_the_mouse_words() {
-        let mut keys = ActionKeys::default();
-        keys.set_default_key_bindings();
-        assert_eq!(keys.get(Action::PanCamera, 0), InputWord::mouse(mouse::MIDDLE));
-        assert_eq!(keys.get(Action::PanCamera, 0), InputWord(0x2000_000E));
-        assert_eq!(keys.get(Action::ZoomIn, 0), InputWord::mouse(mouse::WHEEL_UP));
-        assert_eq!(keys.get(Action::ZoomOut, 0), InputWord::mouse(mouse::WHEEL_DOWN));
-    }
-
-    /// `Input::SetDefaultKeyBindings` 0x006E9510 ends with `SetPerformActionKeys` (the CALL at 0x006EA8CC): the perform
-    /// actions' first keys are right-click and Shift+right-click with no keymap at all.
-    #[test]
-    fn set_default_key_bindings_0x006e9510_ends_with_the_perform_keys() {
-        let mut keys = ActionKeys::default();
-        keys.set_default_key_bindings();
-        let right = InputWord::mouse(mouse::RIGHT);
-        assert_eq!(keys.get(Action::PerformPrimaryAction, 0), right);
-        assert_eq!(
-            keys.get(Action::PerformSecondaryAction, 0),
-            right.with(Modifiers::SHIFT)
-        );
-    }
-
-    /// `Input::SetDefaultKeyBindings` 0x006E9510: each default goes through `SetKey` (0x00894CC0), which takes its key from
-    /// any holder: no key is held by two slots afterward.
-    #[test]
-    fn set_default_key_bindings_0x006e9510_holds_each_key_once() {
-        let mut keys = ActionKeys::default();
-        keys.set_default_key_bindings();
-        let mut seen = HashMap::new();
-        for action in Action::ALL {
-            for slot in 0..2 {
-                let key = keys.get(action, slot);
-                if key.is_none() {
-                    continue;
-                }
-                if let Some(other) = seen.insert(key, (action, slot)) {
-                    panic!("{key:?} held by {other:?} and {:?}", (action, slot));
-                }
             }
         }
     }
