@@ -72,20 +72,6 @@ pub(crate) fn update_loading_mode(world: &mut World) {
 /// the request: the arrival read (`ReadArrivalPoint` 0x006C7080: none for the area the party is in, which ends the
 /// load), then the light loading or the list swap, the party placed, the area's load steps begun.
 fn change_area(world: &mut World, tag: &str, waypoint: &str) {
-    let (tag, waypoint) = (tag.to_owned(), waypoint.to_owned());
-    // A transition to the area the party is already in sets no load: `ReadArrivalPoint` finds the target's id equal to
-    // the controlled creature's area (0x006C7236) and answers false, so the kind becomes 1, which ends the load.
-    // Nothing is saved, unloaded or loaded, the waypoint isn't read and the arrival isn't reached (DAOLib
-    // dev/LOAD_EVENTS.md:202; issue #140). Scripts move within an area with UT_LocalJump and UT_TeamJump instead.
-    let current = paragon_core::world::transition::is_current_area(
-        world.resource::<AreaToShow>().0.as_ref().map(|a| a.tag.as_str()),
-        &tag,
-    );
-    if current {
-        info!("area transition to {tag} at {waypoint}: the area is the current one, so nothing is done");
-        rules::rules_mut(world).update_area_transition(&tag, |_| false);
-        return;
-    }
     // PARAGON_PROFILE: this transition's time and its phases, when the function ends.
     struct Report(std::time::Instant);
     impl Drop for Report {
@@ -100,6 +86,21 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
                 crate::world::level::pictures::report_pictures("after the transition");
             }
         }
+    }
+
+    let (tag, waypoint) = (tag.to_owned(), waypoint.to_owned());
+    // A transition to the area the party is already in sets no load: `ReadArrivalPoint` finds the target's id equal to
+    // the controlled creature's area (0x006C7236) and answers false, so the kind becomes 1, which ends the load.
+    // Nothing is saved, unloaded or loaded, the waypoint isn't read and the arrival isn't reached (DAOLib
+    // dev/LOAD_EVENTS.md:202; issue #140). Scripts move within an area with UT_LocalJump and UT_TeamJump instead.
+    let current = paragon_core::world::transition::is_current_area(
+        world.resource::<AreaToShow>().0.as_ref().map(|a| a.tag.as_str()),
+        &tag,
+    );
+    if current {
+        info!("area transition to {tag} at {waypoint}: the area is the current one, so nothing is done");
+        rules::rules_mut(world).update_area_transition(&tag, |_| false);
+        return;
     }
     let _report = Report(std::time::Instant::now());
     let _phase = daolib_sys::profile::phase("change_area (self)");

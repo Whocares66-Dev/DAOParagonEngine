@@ -155,6 +155,10 @@ fn which_effects_draw_and_in_what_order() {
 /// file's order; the screen list, sorted at each add, flips its equal layers at each add.
 #[test]
 fn equal_layers_come_out_reversed_at_each_sort() {
+    fn screen(e: &FrameEffects) -> Vec<&str> {
+        e.running_names()[4..].to_vec()
+    }
+
     let mut files = install();
     let mut e = started(&mut files);
     let none: &[(String, f32)] = &[];
@@ -175,9 +179,6 @@ fn equal_layers_come_out_reversed_at_each_sort() {
         ..Default::default()
     };
     e.update_cut_actions(&[action(0, "cut_tint")], &mut files);
-    fn screen(e: &FrameEffects) -> Vec<&str> {
-        e.running_names()[4..].to_vec()
-    }
     assert_eq!(screen(&e), ["cut_tint", "da_dof"]);
     e.update_cut_actions(&[action(0, "cut_tint"), action(1, "cut_glow")], &mut files);
     assert_eq!(screen(&e), ["cut_glow", "da_dof", "cut_tint"]);

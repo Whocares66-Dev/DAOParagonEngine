@@ -471,13 +471,14 @@ mod tests {
     /// every band.
     #[test]
     fn set_unavailable_levels_of_a_clone_draw_level_0_in_every_band() {
+        /// Fixture: a band whose own level is available when nothing is masked.
+        const MID_BAND: i32 = 2;
+
         /// Fixture: every band a figure can be in (none, then 0 to 3).
         const BANDS: [Option<i32>; 5] = [None, Some(0), Some(1), Some(2), Some(3)];
         for band in BANDS {
             assert_eq!(lod_of_band_unavailable(band, CLONE_UNAVAILABLE_LEVELS), 0);
         }
-        /// Fixture: a band whose own level is available when nothing is masked.
-        const MID_BAND: i32 = 2;
         assert_eq!(lod_of_band_unavailable(Some(MID_BAND), 0), MID_BAND as usize);
     }
 

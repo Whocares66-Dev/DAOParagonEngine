@@ -156,10 +156,11 @@ fn begin_conversation_cuts_the_name_at_its_first_dot() {
 /// 0x0069772E]
 #[test]
 fn an_empty_name_opens_the_targets_own_conversation() {
-    let (mut world, _, target) = live_world();
-    world.get_mut(target).unwrap().dialog.conversation = "own".into();
     // (case, the name given, the conversation opened)
     const CASES: [(&str, &str, &str); 2] = [("an empty name", "", "own"), ("a name given", "other", "other")];
+
+    let (mut world, _, target) = live_world();
+    world.get_mut(target).unwrap().dialog.conversation = "own".into();
     for (case, given, opened) in CASES {
         assert_eq!(conversation_to_open(&world, target, given), opened, "{case}");
     }

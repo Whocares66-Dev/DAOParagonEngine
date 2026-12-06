@@ -300,6 +300,9 @@ fn a_new_plays_record_holds_the_commands_loops_next_lead_and_blend() {
 /// 0x0066F1D2, 0x00670010, CDataArrays::WriteToSave 0x00A5AA60, ReadFromSave 0x00A5BAD0, Vector3::FromAngle 0x004EAE30]
 #[test]
 fn a_saved_moves_places_come_back_as_written() {
+    // A tilted orientation vector that is not unit, which a facing could not carry, for each command with a place.
+    const TILTED: Vec3 = Vec3::new(0.6, 0.0, 1.6);
+
     // A move with its run and deactivate flags.
     let mut flags = vec![false; 11];
     flags[1] = true;
@@ -343,8 +346,6 @@ fn a_saved_moves_places_come_back_as_written() {
     };
     assert_eq!(points.to_saved().data.vectors().len(), 7);
     assert_eq!(round_trip(points.clone()).locations, points.locations);
-    // A tilted orientation vector that is not unit, which a facing could not carry, for each command with a place.
-    const TILTED: Vec3 = Vec3::new(0.6, 0.0, 1.6);
     let position = Vec3::new(1.0, 2.0, 3.0);
     for kind in [MOVE_TO_LOCATION, FLY, JUMP_TO_LOCATION] {
         let original = record(

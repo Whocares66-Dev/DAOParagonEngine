@@ -1066,6 +1066,8 @@ mod tests {
     /// that made no attack, missed or had no target shall ask for no sound (`BuildAttackImpactSoundKey` 0x006A04A0).
     #[test]
     fn a_blows_impact_sounds_by_the_struck_creatures_body_or_the_struck_placeable() {
+        const HIT: i32 = 1;
+
         let t = hit_tables();
         let mut world = World::default();
         let armoured = creature_in(&mut world, None, CHAIN_MATERIAL, 0xFF);
@@ -1079,7 +1081,6 @@ mod tests {
             (hand.target, hand.result) = (target, result);
             hit(&t, &world, attacker, &m, EVENT_IMPACT, "", false)
         };
-        const HIT: i32 = 1;
         assert_eq!(struck(armoured, HIT), Some(Some("hits/sword/chain".into())));
         assert_eq!(
             struck(beast, HIT),

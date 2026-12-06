@@ -270,6 +270,12 @@ fn the_interfaces_is_hostile_follows_the_partys_hostility() {
 /// at its step's head; World_Update 0x0064B010 runs each creature whole in turn; ForScript_SetGroupId 0x006B8450]
 #[test]
 fn a_change_in_an_earlier_turn_is_announced_by_a_later_turn_of_the_same_frame() {
+    fn frame<'a>(w: &'a mut World, scripts: Option<&'a mut (dyn crate::scripting::events::Scripts + 'a)>) {
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.scripts = scripts;
+        update_creatures(&mut f, 16.0, false, &Sight::default(), &mut |_, _| {});
+    }
+
     use crate::scripting::machine::{Op, Script};
     struct Handler(std::sync::Arc<Script>);
     impl crate::scripting::events::Scripts for Handler {
@@ -286,11 +292,6 @@ fn a_change_in_an_earlier_turn_is_announced_by_a_later_turn_of_the_same_frame() 
     crate::ai::ai_level::store_ai_level(&mut w, a, 4);
     crate::ai::ai_level::store_ai_level(&mut w, b, 3);
     w.script_state_mut(a).unwrap().script = "a_handler".into();
-    fn frame<'a>(w: &'a mut World, scripts: Option<&'a mut (dyn crate::scripting::events::Scripts + 'a)>) {
-        let mut f = crate::scripting::delivery::functions(w);
-        f.game.scripts = scripts;
-        update_creatures(&mut f, 16.0, false, &Sight::default(), &mut |_, _| {});
-    }
     frame(&mut w, None);
     assert!(perceives(&mut w, b, a) && perceives(&mut w, a, b));
     call(&mut w, b, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);

@@ -536,18 +536,19 @@ fn clear_ambient_dialogs_answers_1() {
 /// barks, each with its face fade cut. [~CCObject 0x0069A140, CCCreature::RemoveFromArea 0x006B6E60: Clear(id, 0, 1)]
 #[test]
 fn a_destroyed_or_departed_creatures_barks_end() {
-    let (mut w, area) = crate::test_support::world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.destroy(c);
-    assert_eq!(w.bark_clears, [BarkClear::of(c, true)], "destroyed");
-    w.bark_clears.clear();
-    let hero = w.hero();
     struct NoScripts;
     impl crate::scripting::events::Scripts for NoScripts {
         fn load(&mut self, _: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
             None
         }
     }
+
+    let (mut w, area) = crate::test_support::world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    w.destroy(c);
+    assert_eq!(w.bark_clears, [BarkClear::of(c, true)], "destroyed");
+    w.bark_clears.clear();
+    let hero = w.hero();
     crate::scripting::events::controlled_exits_area(&mut w, &mut NoScripts, None);
     assert!(w.bark_clears.contains(&BarkClear::of(hero, true)), "left its area");
 }

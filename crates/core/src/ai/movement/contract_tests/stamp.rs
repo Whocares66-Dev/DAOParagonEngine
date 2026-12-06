@@ -390,16 +390,17 @@ fn a_core_takes_kind_6_or_5_and_skips_a_cell_already_6_or_more() {
 /// [AddRingCounter 0x00A491A0: CMP EAX,3; JGE at 0x00A491D3, AND DL,0x3f at 0x00A491E1]
 #[test]
 fn a_ring_step_adds_one_under_3_and_keeps_the_low_six_bits() {
-    let mut g = ones();
-    let i = 10 * 20 + 11;
-    let low = (2 << 4) | 3;
-    set_byte(&mut g, i, low);
-    let ringing = soft(at(5.25, 5.25, 0.0));
     struct Stamped {
         name: &'static str,
         id: u32,
         counter: u8,
     }
+
+    let mut g = ones();
+    let i = 10 * 20 + 11;
+    let low = (2 << 4) | 3;
+    set_byte(&mut g, i, low);
+    let ringing = soft(at(5.25, 5.25, 0.0));
     #[rustfmt::skip]
     let stamps = [
         Stamped { name: "the first counts 1", id: 1, counter: 1 },
@@ -506,11 +507,6 @@ const ONE_BYTE_MORE: f32 = 0.5;
 /// shrunk (JLE 0x00A62776), filled 0x00A6277D-0x00A627AE; #458]
 #[test]
 fn a_grown_record_makes_the_next_lift_whole() {
-    let record_of = |ps: f32| get_stamp_record_size(Some(&ones_of(4)), at(0.0, 0.0, ps).radius() + RECORD_MARGIN);
-    assert_eq!(
-        (record_of(HUMAN), record_of(SAME_RECORD), record_of(ONE_BYTE_MORE)),
-        (4, 4, 5)
-    );
     struct Case {
         name: &'static str,
         first: f32,
@@ -518,6 +514,12 @@ fn a_grown_record_makes_the_next_lift_whole() {
         after: &'static [f32],
         whole: bool,
     }
+
+    let record_of = |ps: f32| get_stamp_record_size(Some(&ones_of(4)), at(0.0, 0.0, ps).radius() + RECORD_MARGIN);
+    assert_eq!(
+        (record_of(HUMAN), record_of(SAME_RECORD), record_of(ONE_BYTE_MORE)),
+        (4, 4, 5)
+    );
     #[rustfmt::skip]
     let cases = [
         Case { name: "no growth", first: HUMAN, before: &[], after: &[], whole: false },

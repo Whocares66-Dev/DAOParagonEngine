@@ -4467,10 +4467,6 @@ pub struct ObjectReactions {
 
 impl ObjectReactions {
     fn of(raw: *const ffi::Area, kind: u32, at: u32) -> Self {
-        let mut r = ffi::dl_area_object_reactions::default();
-        if unsafe { ffi::dl_area_object_reactions_at(raw, kind, at, &mut r) } == 0 {
-            return Self::default();
-        }
         const LAST_HOSTILE_ACTOR: u32 = 1;
         const GROUP_OVERRIDDEN: u32 = LAST_HOSTILE_ACTOR << 1;
         const GROUP_FORCE_HOSTILE: u32 = GROUP_OVERRIDDEN << 1;
@@ -4479,6 +4475,11 @@ impl ObjectReactions {
         const IMMORTAL: u32 = PLOT << 1;
         const GROUP_ID: u32 = IMMORTAL << 1;
         const AI_LEVEL: u32 = GROUP_ID << 1;
+
+        let mut r = ffi::dl_area_object_reactions::default();
+        if unsafe { ffi::dl_area_object_reactions_at(raw, kind, at, &mut r) } == 0 {
+            return Self::default();
+        }
         let text = |p: *const c_char| {
             (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned())
         };

@@ -2381,6 +2381,11 @@ mod weapon_tree_tests {
     /// then the refresh sheathes (the trees' move of `UpdateWeaponTrees(0, 0)`); the same item taken off asks them removed (kind 2).
     #[test]
     fn on_item_equipped_applies_the_wield_trees_0x006c1812() {
+        use crate::scripting::{
+            machine::{Machine, Op, Script},
+            value::Value,
+        };
+
         let mut d = data();
         put(&mut d, 6, STAFF, "Type", "5");
         let mut w = World::default();
@@ -2400,10 +2405,6 @@ mod weapon_tree_tests {
             ]
         );
         // Taken off (UnequipItem, 393): `OnItemUnequipped` 0x006C1A95 asks them removed.
-        use crate::scripting::{
-            machine::{Machine, Op, Script},
-            value::Value,
-        };
         let ops = vec![
             Op::Const(Value::Object(staff)),
             Op::Const(Value::Object(c)),

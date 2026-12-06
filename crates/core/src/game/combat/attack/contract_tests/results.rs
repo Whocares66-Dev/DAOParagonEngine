@@ -121,6 +121,9 @@ fn the_hands_results_merge_into_the_one_the_clip_is_picked_by() {
 /// 0x006A4125, 0x006A412B, 0x006A4133; GetWeaponStyle 0x006A3C30]
 #[test]
 fn a_swings_mask_is_every_hand_but_a_dual_wielders_hands_that_struck() {
+    /// Fixture: results no hand lands with (neither 1, 2, 3 nor 9).
+    const OTHER: [i32; 2] = [6, 7];
+
     // (case, weapon style, main hand, off hand, mask)
     const CASES: [(&str, i32, i32, i32, u8); 8] = [
         ("one weapon, the main hand", 1, HIT, 0, EVERY_HAND),
@@ -145,8 +148,6 @@ fn a_swings_mask_is_every_hand_but_a_dual_wielders_hands_that_struck() {
         assert_eq!(dual(landed, RESULT_MISS), Some(EVERY_HAND), "main {landed}, off a miss");
         assert_eq!(dual(RESULT_BLOCKED, landed), Some(2), "main a block, off {landed}");
     }
-    /// Fixture: results no hand lands with (neither 1, 2, 3 nor 9).
-    const OTHER: [i32; 2] = [6, 7];
     assert_eq!(dual(RESULT_BLOCKED, 0), Some(0));
     assert_eq!(dual(RESULT_BLOCKED, OTHER[1]), Some(0));
     assert_eq!(dual(OTHER[0], RESULT_BLOCKED), Some(0));

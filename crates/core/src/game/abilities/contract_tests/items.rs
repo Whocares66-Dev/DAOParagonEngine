@@ -94,6 +94,9 @@ fn each_told(whom: &[u32], int0: i32) -> Vec<(u32, Vec<i32>)> {
 /// read at 0x007A8649]
 #[test]
 fn an_item_abilitys_pending_step_reserves_its_item_once() {
+    /// An id no object of the test's world has.
+    const GONE: u32 = 0x7777;
+
     /// Whose the item is.
     #[derive(Clone, Copy, PartialEq)]
     enum Owner {
@@ -133,8 +136,6 @@ fn an_item_abilitys_pending_step_reserves_its_item_once() {
         Row { case: "the item gone, allowed: no reservation, the script decides", owner: Owner::Gone, stack: 3, before: Before::Nobody, times: 1, allow: true, answer: Ok(()), after: None },
         Row { case: "the item gone, refused", owner: Owner::Gone, stack: 3, before: Before::Nobody, times: 1, allow: false, answer: Err(FAILED), after: None },
     ];
-    /// An id no object of the test's world has.
-    const GONE: u32 = 0x7777;
     for row in rows {
         let (mut w, hero, item) = poultice_scene(row.stack);
         let area = area_of(&w, hero);

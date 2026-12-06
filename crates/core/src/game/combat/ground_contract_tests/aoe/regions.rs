@@ -446,6 +446,8 @@ fn linked(owned: bool) -> (World, u32, u32, u32, u32) {
 /// 0x006983D0]
 #[test]
 fn a_creature_carries_its_attached_area_effects_where_it_moves() {
+    use Setup::Reattached;
+
     #[derive(Clone, Copy)]
     enum Setup {
         Owned,
@@ -460,7 +462,6 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
     }
     // (case, setup, the first area effect's place after, the near one listed)
     let v = Vec3::new;
-    use Setup::Reattached;
     #[rustfmt::skip]
     let cases: [(&str, Setup, Vec3, bool); 5] = [
         ("owned: to the owner's place, entering the near one", Setup::Owned, v(10.0, 0.0, 0.0), true),

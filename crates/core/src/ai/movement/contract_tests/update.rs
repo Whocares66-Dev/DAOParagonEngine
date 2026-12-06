@@ -227,6 +227,13 @@ fn setting_off_forgets_the_stop_named_and_the_turn_asked() {
 /// 0x00A6B180..0x00A6B1F6; UpdateAnimController 0x00A63CE0: 0x00A63CF2]
 #[test]
 fn the_anim_input_is_what_the_step_left() {
+    struct Strafe {
+        name: &'static str,
+        combat: bool,
+        target: Option<u32>,
+        strafing: bool,
+    }
+
     let running = || {
         let mut c = MovementController::<()> {
             motion: Motion::Moving,
@@ -268,12 +275,6 @@ fn the_anim_input_is_what_the_step_left() {
         input.speed == 0.0 && !crate::ai::movement::compute_move_flags(&input).moves(),
         "the speed as the step left it"
     );
-    struct Strafe {
-        name: &'static str,
-        combat: bool,
-        target: Option<u32>,
-        strafing: bool,
-    }
     #[rustfmt::skip]
     let strafes = [
         Strafe { name: "out of combat, no target", combat: false, target: None, strafing: false },

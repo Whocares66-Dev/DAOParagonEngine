@@ -289,6 +289,8 @@ pub(super) fn spawn_creature(
     lighting: &ObjectLighting,
     animated_by: Option<Entity>,
 ) -> Creature {
+    const CHEST: i32 = 4;
+
     let _phase = daolib_sys::profile::phase("spawn_creature (self)");
     let install = loader.install;
     // A creature's template (PARAGON_CHARACTER naming a .utc) is assembled from its parts; any
@@ -588,7 +590,6 @@ pub(super) fn spawn_creature(
             .map(|i| i.base_item)
             .or_else(|| base_item_of(install, &equipment, slot))
     };
-    const CHEST: i32 = 4;
     let chest_base = base_of(CHEST);
     for weapon in &weapons {
         // The push off the body on a node (`weapon_offset`): the node's row of weaponparts is its base item's Wear or

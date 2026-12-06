@@ -101,8 +101,6 @@ fn the_figure_hides_its_weapons_only_in_the_heads_camera_mode() {
 /// PlayVoice 0x00A5DBD7, SetPosition 0x00A5CD85]
 #[test]
 fn the_paper_creatures_voice_is_at_the_listener_and_no_other() {
-    let (speaker_at, listener) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
-    let above = Vec3::new(1.0, 2.0, 3.0 + VOICE_EMITTER_HEIGHT);
     struct Case {
         case: &'static str,
         speaker: Option<u32>,
@@ -124,6 +122,9 @@ fn the_paper_creatures_voice_is_at_the_listener_and_no_other() {
         row("no figure made", Some(7), None, Is::No),
         row("neither", None, None, Is::No),
     ];
+
+    let (speaker_at, listener) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
+    let above = Vec3::new(1.0, 2.0, 3.0 + VOICE_EMITTER_HEIGHT);
     for Case {
         case,
         speaker,
@@ -222,6 +223,15 @@ fn a_committed_head_is_written_over_the_save_and_set_on_the_hero() {
 /// 0x007FEE81, 0x007FEEB9]
 #[test]
 fn the_portrait_saved_writes_its_seven_values_as_held() {
+    struct Case<'a> {
+        case: &'a str,
+        mine: PortraitRecord,
+        before: PortraitRecord,
+    }
+    fn row<'a>(case: &'a str, mine: PortraitRecord, before: PortraitRecord) -> Case<'a> {
+        Case { case, mine, before }
+    }
+
     let wide = PortraitRecord {
         pitch: -400.0,
         yaw: 1000.0,
@@ -232,14 +242,6 @@ fn the_portrait_saved_writes_its_seven_values_as_held() {
         expression: 99.5,
     };
 
-    struct Case<'a> {
-        case: &'a str,
-        mine: PortraitRecord,
-        before: PortraitRecord,
-    }
-    fn row<'a>(case: &'a str, mine: PortraitRecord, before: PortraitRecord) -> Case<'a> {
-        Case { case, mine, before }
-    }
     let cases = [
         row("distinct values over zeros", DISTINCT, PortraitRecord::default()),
         row("values out of range", wide, PortraitRecord::default()),

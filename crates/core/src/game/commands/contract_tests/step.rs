@@ -490,6 +490,13 @@ fn a_clear_before_the_next_step_ends_a_finished_command_as_cleared() {
 /// answer as its result, static or not. [StepCommands 0x0073D3C3..0x0073D436: ClearCurrentCommand(answer, 1, 1, 0)]
 #[test]
 fn a_failing_sub_action_ends_its_command_in_that_step_with_its_answer() {
+    // (case, whether static, the failure)
+    const CASES: [(&str, bool, i32); 3] = [
+        ("a plain wait", false, FAILED),
+        ("a static wait", true, FAILED),
+        ("another failure", false, -4),
+    ];
+
     // An attack's approach finding its target gone (ApproachMelee 0x007AA560, -7).
     let (mut s, c, target) = duel();
     let attack = s.cmd(c, COMMAND_ATTACK, &[O(target), I(1)]).remove(0);
@@ -504,12 +511,6 @@ fn a_failing_sub_action_ends_its_command_in_that_step_with_its_answer() {
         "ended in the step that failed"
     );
     assert_eq!(s.completes(c), [(ATTACK, TARGET_DESTROYED)]);
-    // (case, whether static, the failure)
-    const CASES: [(&str, bool, i32); 3] = [
-        ("a plain wait", false, FAILED),
-        ("a static wait", true, FAILED),
-        ("another failure", false, -4),
-    ];
     for (case, is_static, failure) in CASES {
         let (mut w, _, c) = owner();
         failed(

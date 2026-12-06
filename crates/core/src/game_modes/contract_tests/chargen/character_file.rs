@@ -325,20 +325,6 @@ fn a_read_file_keeps_its_name_as_filename_and_no_preset() {
 /// three lists by index and size, and nothing for another name. [CharData::CharData 0x007B7A60: 0x007B7BF8..0x007B7F61]
 #[test]
 fn a_character_record_answers_its_named_members_and_no_other() {
-    let d = CharData {
-        gender: 2,
-        race: 1,
-        class: 3,
-        background: 5,
-        name: "Tester".into(),
-        filename: "seed.chr".into(),
-        attribute_ids: vec![1, 4],
-        attribute_points: vec![2, -1],
-        abilities: vec![7, 8, 9],
-        portrait: vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7],
-        preset: "HM_CPS_P01.mop".into(),
-    };
-    let new = CharData::default();
     struct Case {
         case: &'static str,
         path: &'static [&'static str],
@@ -378,16 +364,6 @@ fn a_character_record_answers_its_named_members_and_no_other() {
         row("an empty name", &[""], None, None),
         row("a single member by index", &["Gender", "0"], None, None),
     ];
-    for Case {
-        case,
-        path,
-        answer,
-        new_answer,
-    } in CASES
-    {
-        assert_eq!(d.get(path).as_deref(), answer, "{case}");
-        assert_eq!(new.get(path).as_deref(), new_answer, "a new record: {case}");
-    }
     struct Count {
         case: &'static str,
         list: &'static str,
@@ -409,6 +385,31 @@ fn a_character_record_answers_its_named_members_and_no_other() {
         count_row("a single member", "Gender", None, None),
         count_row("the portrait floats", "Portrait", None, None),
     ];
+
+    let d = CharData {
+        gender: 2,
+        race: 1,
+        class: 3,
+        background: 5,
+        name: "Tester".into(),
+        filename: "seed.chr".into(),
+        attribute_ids: vec![1, 4],
+        attribute_points: vec![2, -1],
+        abilities: vec![7, 8, 9],
+        portrait: vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7],
+        preset: "HM_CPS_P01.mop".into(),
+    };
+    let new = CharData::default();
+    for Case {
+        case,
+        path,
+        answer,
+        new_answer,
+    } in CASES
+    {
+        assert_eq!(d.get(path).as_deref(), answer, "{case}");
+        assert_eq!(new.get(path).as_deref(), new_answer, "a new record: {case}");
+    }
     for Count {
         case,
         list,

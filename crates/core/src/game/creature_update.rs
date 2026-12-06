@@ -1696,10 +1696,11 @@ mod tests {
     /// (enabled), 0x006BE616 (past 3000), 0x006BE627 (RUNNING), 0x006BE5C2 (in the party), 0x006BE6CB (run at once).
     #[test]
     fn the_ambient_clock_counts_only_while_enabled_and_its_event_runs_at_once() {
-        let (mut w, c) = setup();
-        w.script_state_mut(c).unwrap().script = "amb".into();
         /// Fixture: one update's milliseconds.
         const TICK_MS: f32 = 1000.0;
+
+        let (mut w, c) = setup();
+        w.script_state_mut(c).unwrap().script = "amb".into();
         // The turn runs the branch only where its ambient flag is set (`Turn::ambient`).
         let tick = |w: &mut World| {
             let mut asked = Asked::default();

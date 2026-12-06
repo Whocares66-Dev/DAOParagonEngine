@@ -43,6 +43,8 @@ pub(in crate::scripting) fn lod_bands(
     mut cut_seen: Local<Option<String>>,
     mut line_seen: Local<Option<(String, u32)>>,
 ) {
+    use paragon_core::game::performing::{Candidate, ChunkOrigin, PassContext};
+
     if !rules::has_rules(world) {
         return;
     }
@@ -96,7 +98,6 @@ pub(in crate::scripting) fn lod_bands(
         })
         .collect();
     let world = rules::rules_mut(world);
-    use paragon_core::game::performing::{Candidate, ChunkOrigin, PassContext};
     // `GameMode::Update` (0x00694640, 0x0069465D) runs `LodManager::Update` only when the mode's slot 0x44 says so; its
     // timer takes no time while it does not (it advances inside the update).
     let mode = world.game_mode_controller().mode();

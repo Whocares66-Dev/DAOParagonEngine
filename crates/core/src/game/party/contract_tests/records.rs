@@ -266,11 +266,12 @@ fn an_item_entering_the_pack_gives_its_ability_to_the_pool() {
 /// 0x0062D896; AbilityInstance 0x0075A230]
 #[test]
 fn an_item_ability_given_updates_the_instance_of_its_tag_or_appends_one() {
+    type Row = (i32, &'static str, u32);
+
     /// Fixture: two item ids.
     const ITEM_A: u32 = 2;
     const ITEM_B: u32 = 3;
     let none = OBJECT_INVALID;
-    type Row = (i32, &'static str, u32);
     // (case, the instances before, the ability and item given, the instances after)
     let cases: [(&str, Vec<Row>, i32, Option<(u32, &str)>, Vec<Row>); 7] = [
         (
@@ -553,6 +554,8 @@ fn a_creature_leaving_the_pool_loses_its_party_data() {
 /// 0x00795A10; 0x0071B059]
 #[test]
 fn the_hero_names_the_party_and_its_background_names_the_dog() {
+    type Stored = &'static [(i32, crate::world::properties::PropertyValue, f32)];
+
     use crate::game::party::names::{BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, set_hero};
     use crate::world::properties::definitions::Row;
     use crate::world::properties::property::Kind;
@@ -570,7 +573,6 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
         regen: 0,
         regen_combat: 0,
     };
-    type Stored = &'static [(i32, crate::world::properties::PropertyValue, f32)];
     // (case, race, the property rows given, the values stored (property, value kind, value), the row the dog's name is
     // read from)
     let cases: [(&str, i32, Vec<(i32, Row)>, Stored, i32); 4] = [

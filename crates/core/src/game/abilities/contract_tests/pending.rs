@@ -176,6 +176,9 @@ fn the_pending_events_location_is_the_steps_vector() {
 /// EAX,-1 at 0x007A879B]
 #[test]
 fn the_pending_step_allows_only_a_command_result_of_1() {
+    /// An id no object of the test's world has.
+    const GONE: u32 = 0x7777;
+
     struct Row {
         case: &'static str,
         creature: bool,
@@ -194,8 +197,6 @@ fn the_pending_step_allows_only_a_command_result_of_1() {
         Row { case: "none set, an earlier 0: refused", creature: true, set: None, earlier: 0, answer: Err(FAILED) },
         Row { case: "no creature: -3, no event", creature: false, set: Some(RESULT_SUCCESS), earlier: 0, answer: Err(NOT_A_CREATURE) },
     ];
-    /// An id no object of the test's world has.
-    const GONE: u32 = 0x7777;
     for row in rows {
         let (mut w, caster, target) = bolt_scene();
         w.orders_mut(caster).unwrap().command_result = row.earlier; // CCCreature +0xC30

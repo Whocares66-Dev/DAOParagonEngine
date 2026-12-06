@@ -197,6 +197,43 @@ fn rebuilt(kind: i32, doll: Doll) -> Vec<SelectStep> {
 /// 0x00736A6C, 0x00736BFA, 0x00736CFC, 0x00736E86, 0x007FCDF7, 0x007FCEE2, 0x007FCBD4]
 #[test]
 fn every_event_is_for_the_messages_creature_as_its_word() {
+    struct Word {
+        case: &'static str,
+        word: &'static str,
+        object: u32,
+    }
+    const fn row(case: &'static str, word: &'static str, object: u32) -> Word {
+        Word { case, word, object }
+    }
+    const WORDS: [Word; 4] = [
+        row("an id", "130", 130),
+        row("above i32's range", "4294967295", u32::MAX),
+        row("-1", "-1", u32::MAX),
+        row("-2", "-2", u32::MAX - 1),
+    ];
+    struct End {
+        case: &'static str,
+        words: &'static [&'static str],
+        creature: u32,
+        mode: i32,
+        exit: i32,
+    }
+    const fn end_row(case: &'static str, words: &'static [&'static str], creature: u32, mode: i32, exit: i32) -> End {
+        End {
+            case,
+            words,
+            creature,
+            mode,
+            exit,
+        }
+    }
+    const ENDS: [End; 4] = [
+        end_row("whole", &["130", "1", "1"], 130, 1, 1),
+        end_row("its exit missing", &["130"], 130, 0, 0),
+        end_row("its mode unreadable", &["130", "x", "3"], 130, 0, 3),
+        end_row("no words", &[], 0, 0, 0),
+    ];
+
     let w = world();
     let objects = |message: &str, words: &[&str]| -> Vec<u32> {
         match message {
@@ -224,20 +261,6 @@ fn every_event_is_for_the_messages_creature_as_its_word() {
             other => panic!("{other}"),
         }
     };
-    struct Word {
-        case: &'static str,
-        word: &'static str,
-        object: u32,
-    }
-    const fn row(case: &'static str, word: &'static str, object: u32) -> Word {
-        Word { case, word, object }
-    }
-    const WORDS: [Word; 4] = [
-        row("an id", "130", 130),
-        row("above i32's range", "4294967295", u32::MAX),
-        row("-1", "-1", u32::MAX),
-        row("-2", "-2", u32::MAX - 1),
-    ];
     for message in ["gender", "background", "attribute", "ability", "voice", "end"] {
         for Word { case, word, object } in WORDS {
             assert_eq!(objects(message, &[word, "4", "5", "0"]), [object], "{message}: {case}");
@@ -259,28 +282,6 @@ fn every_event_is_for_the_messages_creature_as_its_word() {
             .ints(),
         [0, 0]
     );
-    struct End {
-        case: &'static str,
-        words: &'static [&'static str],
-        creature: u32,
-        mode: i32,
-        exit: i32,
-    }
-    const fn end_row(case: &'static str, words: &'static [&'static str], creature: u32, mode: i32, exit: i32) -> End {
-        End {
-            case,
-            words,
-            creature,
-            mode,
-            exit,
-        }
-    }
-    const ENDS: [End; 4] = [
-        end_row("whole", &["130", "1", "1"], 130, 1, 1),
-        end_row("its exit missing", &["130"], 130, 0, 0),
-        end_row("its mode unreadable", &["130", "x", "3"], 130, 0, 3),
-        end_row("no words", &[], 0, 0, 0),
-    ];
     for End {
         case,
         words,
@@ -331,7 +332,6 @@ fn an_attribute_assigned_delivers_assign_attributes_with_the_points_as_given() {
 /// 0x007FCF28, 0x007FCF44]
 #[test]
 fn an_ability_assigned_delivers_assign_abilities_where_there_is_a_module() {
-    let w = world();
     struct Case {
         case: &'static str,
         words: [&'static str; 3],
@@ -345,6 +345,8 @@ fn an_ability_assigned_delivers_assign_abilities_where_there_is_a_module() {
         row("taken back", ["130", "-5", "0"], [-5, 0]),
         row("ability 0", ["130", "0", "0"], [0, 0]),
     ];
+
+    let w = world();
     for Case { case, words, ints } in CASES {
         let mut want = EventData::new(CHARGEN_ASSIGN_ABILITIES);
         want.creator = w.module();
@@ -461,6 +463,15 @@ fn creations_start_refreshes_the_paperdoll_then_delivers_chargen_start() {
 /// 0x00736F9F, 0x00736FDE, 0x00736FEF, 0x00737005, 0x00737025; 0x00B1B250]
 #[test]
 fn a_name_chosen_is_delivered_then_its_creature_made_the_hero() {
+    struct Case<'a> {
+        case: &'a str,
+        name: &'a str,
+        steps: Vec<SelectNameStep>,
+    }
+    fn row<'a>(case: &'a str, name: &'a str, steps: Vec<SelectNameStep>) -> Case<'a> {
+        Case { case, name, steps }
+    }
+
     let w = world();
     let event = |name: &str| {
         let mut e = EventData::new(CHARGEN_NAME);
@@ -471,14 +482,6 @@ fn a_name_chosen_is_delivered_then_its_creature_made_the_hero() {
         SelectNameStep::DeliverNow(Box::new(e))
     };
 
-    struct Case<'a> {
-        case: &'a str,
-        name: &'a str,
-        steps: Vec<SelectNameStep>,
-    }
-    fn row<'a>(case: &'a str, name: &'a str, steps: Vec<SelectNameStep>) -> Case<'a> {
-        Case { case, name, steps }
-    }
     #[rustfmt::skip]
     let cases = [
         row("a name given", "Ana", vec![event("Ana"), SelectNameStep::SetHero(42)]),

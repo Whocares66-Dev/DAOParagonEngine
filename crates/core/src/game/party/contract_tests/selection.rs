@@ -335,6 +335,15 @@ fn a_click_selects_the_creature_alone_and_runs_on_select_at_once() {
 /// creator and the target, before the call returns. [Select 0x00639E50, 0x00639F34-0x00639F58]
 #[test]
 fn a_click_that_changes_the_selection_runs_on_select_at_once() {
+    // The script ON_SELECT runs: SetLocalInt(OBJECT_SELF's member, "picked", 1), its write there on return.
+    struct Table(std::sync::Arc<crate::scripting::machine::Script>);
+    impl crate::scripting::events::Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
+            (name == "sel").then(|| self.0.clone())
+        }
+    }
+    use crate::scripting::machine::Op;
+
     type Entry = fn(&mut World, u32) -> bool;
     // (case, the way in)
     let entries: [(&str, Entry); 2] = [
@@ -369,14 +378,6 @@ fn a_click_that_changes_the_selection_runs_on_select_at_once() {
         "no data"
     );
 
-    // The script ON_SELECT runs: SetLocalInt(OBJECT_SELF's member, "picked", 1), its write there on return.
-    struct Table(std::sync::Arc<crate::scripting::machine::Script>);
-    impl crate::scripting::events::Scripts for Table {
-        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
-            (name == "sel").then(|| self.0.clone())
-        }
-    }
-    use crate::scripting::machine::Op;
     let (mut w, _, a, _) = three();
     #[rustfmt::skip]
     let ops = vec![

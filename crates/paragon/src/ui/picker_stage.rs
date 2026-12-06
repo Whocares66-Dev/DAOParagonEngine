@@ -241,6 +241,10 @@ fn clone_looks(
     sources: Query<(), (Without<PickerClone>, With<Children>)>,
     objects: crate::scripting::ObjectDrawings,
 ) -> CloneFrame {
+    use paragon_core::gui::panels::party::{
+        StageEntry, StageMark, StageMarks, create_stage_clone, sort_and_place_entries,
+    };
+
     let up = tree.lock().picker.is_some();
     if !up || stage.made || root.single().is_err() {
         return CloneFrame { up, made: None };
@@ -252,9 +256,6 @@ fn clone_looks(
     let heroes: Vec<u32> = built.iter().filter(|e| e.hero).map(|e| e.creature).collect();
     // Each entry's key, tag and stature, and the stage's marks (its waypoints: tag, place, the loaded quaternion's y axis), for
     // core's `sort_and_place_entries` (0x0076AE90) over the lists `StageMarks::gather` (0x0076CC90) files.
-    use paragon_core::gui::panels::party::{
-        StageEntry, StageMark, StageMarks, create_stage_clone, sort_and_place_entries,
-    };
     let mut entries: Vec<StageEntry> = built
         .iter()
         .map(|entry| StageEntry {

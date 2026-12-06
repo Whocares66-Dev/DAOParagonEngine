@@ -302,9 +302,10 @@ mod tests {
     /// ID asked, its priority), the rows of each rule under its sentence.
     #[test]
     fn get_row_priority_0x007e9ca0_reads_vfx_bases_priority_by_row_id() {
-        assert_eq!((VISUAL_EFFECTS, PRIORITY_HASH), (8, 0x76E5_BBCB));
         const T: i32 = VISUAL_EFFECTS;
         const P: u32 = PRIORITY_HASH;
+
+        assert_eq!((VISUAL_EFFECTS, PRIORITY_HASH), (8, 0x76E5_BBCB));
         let cases: &[(&[(i32, u32, i32, i32)], u32, i32)] = &[
             // A row's priority is its Priority cell in vfx_base (table 8, 0x007E9CB0) by the column hash 0x76E5BBCB
             // (0x007E9CC8), as stored: a negative one and 0 too (0x007E9CD2).

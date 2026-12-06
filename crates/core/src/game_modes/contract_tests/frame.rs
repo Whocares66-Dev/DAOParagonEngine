@@ -211,6 +211,8 @@ fn the_frames_clock_advances_before_the_switch() {
 /// [GameMode::Update 0x00694640: the module at 0x006946AC, slot 0x50 at 0x006946B9; UpdateCooldowns 0x006FC7B0]
 #[test]
 fn the_module_is_updated_only_where_the_mode_allows() {
+    use GameMode::*;
+
     let mut w = world();
     let hero = w.hero();
     w.party_state_mut().selection.put(&[hero]);
@@ -219,7 +221,6 @@ fn the_module_is_updated_only_where_the_mode_allows() {
     w.plots_mut().actions.set_state(1, 1);
     w.plots_mut().actions.set_set(1);
     w.plots_mut().actions.set_plot_action_cooldown(1, 10.0, 7, 0, 0, "");
-    use GameMode::*;
     for Runs { current, runs } in [
         Runs {
             current: Loading,

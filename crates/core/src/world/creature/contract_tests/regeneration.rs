@@ -97,6 +97,9 @@ fn stepped(name: &'static str, combat_state: i32, health: f32, given: Given, aft
 /// `AddCurrent` 0x0079C4A0, `ForScript_SetPlot` 0x006AD1A0]
 #[test]
 fn a_step_adds_each_rate_propertys_total() {
+    // An attribute whose row names rate properties is no depletable: a step leaves it.
+    const RATED_ATTRIBUTE: i32 = 51;
+
     use Given::{ManaRateIds, Plot, Rates};
     #[rustfmt::skip]
     let cases = [
@@ -124,8 +127,6 @@ fn a_step_adds_each_rate_propertys_total() {
         assert_eq!(after(&mut w, c, &[ms]), case.after, "{}", case.name);
     }
 
-    // An attribute whose row names rate properties is no depletable: a step leaves it.
-    const RATED_ATTRIBUTE: i32 = 51;
     let rated = Row {
         regen: HEALTH_REGEN,
         regen_combat: HEALTH_REGEN_COMBAT,

@@ -557,6 +557,13 @@ fn a_plain_goal_stands_off_the_place_toward_the_creature() {
 /// 0x00AE70F8 at 0x007A3285]
 #[test]
 fn a_plain_goal_asks_the_safe_spot_then_nearest_free_by_the_band() {
+    // The radius: most - least, at least 0.5, every ask.
+    struct Radius {
+        name: &'static str,
+        band: (f32, f32),
+        radius: f32,
+    }
+
     struct Case {
         name: &'static str,
         answer: &'static dyn Fn(Vec3, Option<Vec2>) -> Option<Vec3>,
@@ -593,12 +600,6 @@ fn a_plain_goal_asks_the_safe_spot_then_nearest_free_by_the_band() {
             .map(|&(r, t)| (raw.xy().extend(place.z), r, t.map(|t| Vec2::new(t[0], t[1]))))
             .collect();
         assert_eq!(asks, want, "{}", case.name);
-    }
-    // The radius: most - least, at least 0.5, every ask.
-    struct Radius {
-        name: &'static str,
-        band: (f32, f32),
-        radius: f32,
     }
     #[rustfmt::skip]
     let radii = [
@@ -989,10 +990,6 @@ fn a_fresh_search_stops_only_a_walk_not_begun_and_settles() {
 /// 1 by bit 4; WithinBand 0x007A3090: float 2 + 0.05 about vector 1; PersonalSpaces 0x00695320]
 #[test]
 fn within_the_band_the_walk_arrives_or_closes_in_for_a_sight() {
-    let band = crate::game::approach::Band::ranged(Vec2::new(10.0, 0.0), 3.0, 1.0);
-    assert!(band.holds(Vec2::new(12.0, 0.0)), "2 m off a float 2 of 2");
-    assert!(band.holds(Vec2::new(12.04, 0.0)), "within the 0.05");
-    assert!(!band.holds(Vec2::new(12.1, 0.0)));
     struct Case {
         name: &'static str,
         within: bool,
@@ -1000,6 +997,11 @@ fn within_the_band_the_walk_arrives_or_closes_in_for_a_sight() {
         float2: f32,
         after: (bool, f32, bool),
     }
+
+    let band = crate::game::approach::Band::ranged(Vec2::new(10.0, 0.0), 3.0, 1.0);
+    assert!(band.holds(Vec2::new(12.0, 0.0)), "2 m off a float 2 of 2");
+    assert!(band.holds(Vec2::new(12.04, 0.0)), "within the 0.05");
+    assert!(!band.holds(Vec2::new(12.1, 0.0)));
     #[rustfmt::skip]
     let cases = [
         Case { name: "seen: arrived", within: true, seen: true, float2: 5.0, after: (true, 5.0, false) },

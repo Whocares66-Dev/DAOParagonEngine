@@ -126,6 +126,9 @@ impl<N> MovementController<N> {
     /// The update of a creature not drawn: it sets off where it has a way, steps, takes the frame's facing, and ends a
     /// stop or a standing turn with no clip to wait for.
     fn update_unanimated(&mut self, frame: &mut Frame<'_>) -> Updated {
+        // No clip is held for a creature that plays none.
+        const NO_CLIP: bool = false;
+
         if self.is_walking() && self.motion != Motion::Moving {
             self.set_off();
         }
@@ -137,8 +140,6 @@ impl<N> MovementController<N> {
         let stepped = self.step_frame(frame, None);
         // The creature's facing is the frame's (the move update's `SetOrientation`).
         self.orientation = frame.orientation;
-        // No clip is held for a creature that plays none.
-        const NO_CLIP: bool = false;
         self.end_turn_or_stop(frame.drawn, NO_CLIP, NO_CLIP, frame.orientation);
         Updated {
             stepped: stepped.is_some(),

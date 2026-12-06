@@ -1089,12 +1089,13 @@ fn a_non_party_follower_stays_with_its_area() {
 /// ClearAILevel 0x0064B240; Remove 0x006377E0; RemoveFromPartyPool 0x0063B8B0; CCPlayer::SetControlled 0x0069D554]
 #[test]
 fn a_destroyed_creature_leaves_the_party_by_force() {
-    let (mut w, hero, a, b) = hero_a_b();
-    set_selection(&mut w, a, false);
-    w.forget_told::<crate::gui::LevelUpNotice>();
     // The AI level the creature's activity holds as it goes with the creature.
     #[derive(bevy_ecs::resource::Resource, Default)]
     struct LevelAtEnd(Option<i32>);
+
+    let (mut w, hero, a, b) = hero_a_b();
+    set_selection(&mut w, a, false);
+    w.forget_told::<crate::gui::LevelUpNotice>();
     w.ecs_mut().init_resource::<LevelAtEnd>();
     w.ecs_mut().add_observer(
         |gone: bevy_ecs::observer::On<bevy_ecs::lifecycle::Remove<crate::world::state::activity::Activity>>,

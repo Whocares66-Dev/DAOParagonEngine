@@ -177,6 +177,9 @@ struct Delay {
 /// `SecondsToDays` 0x00A35D80, `SecondsToDayMilliseconds` 0x00A35CF0 (0x00A35CFF, 0x00A35D45, 0x00A35D68)]
 #[test]
 fn delay_event_files_the_event_its_seconds_later() {
+    /// The world timer's reading when the script runs, far enough on that the NaN's delay back stays within it.
+    const CLOCK: (i32, i32) = (1_000, 0);
+
     let day = DAY_MS;
     #[rustfmt::skip]
     let rows = [
@@ -205,8 +208,6 @@ fn delay_event_files_the_event_its_seconds_later() {
         // a day and keeps the count less a day's milliseconds, 32 bits wide, so the pair filed reads 2^31 ms on.
         Delay { name: "a NaN is the truncation's indefinite, carried as an unsigned count", seconds: f32::NAN, delay_ms: -i64::from(i32::MIN) },
     ];
-    /// The world timer's reading when the script runs, far enough on that the NaN's delay back stays within it.
-    const CLOCK: (i32, i32) = (1_000, 0);
     for row in rows {
         let mut w = bare_world();
         loaded_clock(&mut w, CLOCK.0, CLOCK.1, 0.0);

@@ -361,6 +361,13 @@ fn the_start_refuses_a_bad_caster_row_item_or_gate_in_order() {
 /// 0x006A6489]
 #[test]
 fn an_item_abilitys_use_takes_the_item_given_else_the_backpacks() {
+    struct Row {
+        case: &'static str,
+        tag: &'static str,
+        object_1: u32,
+        used: u32,
+    }
+
     let (mut w, area) = world();
     let c = living(&mut w, area);
     listed(&mut w, c, AbilityType::Talent, ITEM_ABILITY);
@@ -369,12 +376,6 @@ fn an_item_abilitys_use_takes_the_item_given_else_the_backpacks() {
     let other = living(&mut w, area);
     let theirs = owned_item(&mut w, other, 1, ITEM_ABILITY, "gen_im_potion", None);
     owned_item(&mut w, c, 1, ITEM_ABILITY, "worn", Some(SLOT_MAIN));
-    struct Row {
-        case: &'static str,
-        tag: &'static str,
-        object_1: u32,
-        used: u32,
-    }
     #[rustfmt::skip]
     let rows = [
         Row { case: "none given: the backpack's", tag: "", object_1: OBJECT_INVALID, used: potion },
@@ -632,14 +633,15 @@ fn the_start_adds_the_held_conjure_effect_at_once() {
 /// 0x00743F50: 0x007441F8, 0x00744204]
 #[test]
 fn the_start_writes_the_attack_target_unless_on_itself() {
-    let (mut w, area) = world();
-    let c = living(&mut w, area);
-    let t = living(&mut w, area);
     struct Row {
         case: &'static str,
         target: Option<u32>,
         attack_target: Option<u32>,
     }
+
+    let (mut w, area) = world();
+    let c = living(&mut w, area);
+    let t = living(&mut w, area);
     // In this order, on one caster.
     #[rustfmt::skip]
     let rows = [
@@ -692,6 +694,14 @@ fn a_row_with_an_unreadable_conjure_column_has_no_use_step() {
 /// 0x00744387..0x00744406]
 #[test]
 fn the_ranged_approach_walks_on_for_a_sight_by_the_rows_projectile() {
+    struct Walk {
+        case: &'static str,
+        approach_sight: bool,
+        projectile: i32,
+        unseen: bool,
+        walks: bool,
+    }
+
     struct Row {
         case: &'static str,
         projectile: Option<i32>,
@@ -716,13 +726,6 @@ fn the_ranged_approach_walks_on_for_a_sight_by_the_rows_projectile() {
             row.case
         );
     }
-    struct Walk {
-        case: &'static str,
-        approach_sight: bool,
-        projectile: i32,
-        unseen: bool,
-        walks: bool,
-    }
     #[rustfmt::skip]
     let walks = [
         Walk { case: "the flag, unseen: it walks on", approach_sight: true, projectile: 0, unseen: true, walks: true },
@@ -746,6 +749,13 @@ fn the_ranged_approach_walks_on_for_a_sight_by_the_rows_projectile() {
 /// [UseAbilityStart 0x00743F50: 0x00744433..0x00744440; ApproachTargetValid 0x007A59C0]
 #[test]
 fn the_ranged_approach_goes_on_to_a_dead_target_only_for_a_body_ability() {
+    struct Walk {
+        case: &'static str,
+        target_type: i32,
+        dead: bool,
+        goes_on: bool,
+    }
+
     struct Row {
         case: &'static str,
         range: i32,
@@ -766,12 +776,6 @@ fn the_ranged_approach_goes_on_to_a_dead_target_only_for_a_body_ability() {
             ..Default::default()
         };
         assert_eq!(ability.approach_allows_dead(), row.allows_dead, "{}", row.case);
-    }
-    struct Walk {
-        case: &'static str,
-        target_type: i32,
-        dead: bool,
-        goes_on: bool,
     }
     #[rustfmt::skip]
     let walks = [

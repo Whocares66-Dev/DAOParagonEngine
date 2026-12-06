@@ -1684,12 +1684,13 @@ fn a_spawn_playing_dead_holds_one_marked_simulated_death() {
 /// RemoveDeathEffects 0x007A0D30 at 0x006BF83A, RemoveMatchingEffects(TypeIs 0x415, 1) 0x006BF83C-0x006BF85D]
 #[test]
 fn a_spawn_read_as_minus_1_ends_its_deaths_and_simulated_deaths() {
-    let (mut w, c) = spawned(-1);
     struct Listed {
         id: i32,
         kind: i32,
         duration_type: i32,
     }
+
+    let (mut w, c) = spawned(-1);
     #[rustfmt::skip]
     let effects: [Listed; 5] = [
         Listed { id: 900, kind: 1, duration_type: DURATION_DEATH },

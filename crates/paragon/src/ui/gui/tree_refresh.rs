@@ -20,6 +20,8 @@ use paragon_data::tables::Tables;
 /// (0x0060C830) the tree took since the last frame, in order (`paragon_core::gui::quickbar::set_selected_char`), then the one it holds.
 /// Exclusive: the step is a rule over the whole world.
 pub(super) fn quickbars_update(world: &mut World) {
+    use paragon_core::gui::GameMode;
+
     let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
         return;
     };
@@ -40,7 +42,6 @@ pub(super) fn quickbars_update(world: &mut World) {
     let w = rules::rules_mut(world);
     w.interface_mut().selected_char =
         Some(selected.unwrap_or_else(|| paragon_core::game::party::selection::controlled(w.party_state())));
-    use paragon_core::gui::GameMode;
     if !matches!(
         w.game_mode_controller().mode(),
         GameMode::Explore | GameMode::Combat | GameMode::Gui | GameMode::CharGen

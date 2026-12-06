@@ -205,6 +205,15 @@ fn a_ranged_reach_is_a_band_on_the_ground() {
 /// 0x006A3DCE, 0x006A3DE4, 0x006A3E26..0x006A3E5C]
 #[test]
 fn a_swings_striking_reach_is_the_melee_reach_and_a_metre_on_the_ground() {
+    /// apr_base of PerSpace alone: the wolf 0.45, every other row 0.35; no ring offset.
+    const WIDE: Tables = Tables {
+        floats: &[
+            (TABLE_APPEARANCE, "PerSpace", WOLF, 0.45),
+            (TABLE_APPEARANCE, "PerSpace", ANY, 0.35),
+        ],
+        ..Tables::NONE
+    };
+
     let within = 0.35 + 0.35 + MELEE_REACH + STRIKING_EXTRA;
     let beyond = f32::from_bits(within.to_bits() + 1);
     // (case, the target's appearance, its place, in reach)
@@ -223,14 +232,6 @@ fn a_swings_striking_reach_is_the_melee_reach_and_a_metre_on_the_ground() {
         ("a NaN x", HUMAN, Vec3::new(f32::NAN, 0.0, 0.0), true),
         ("a NaN y", HUMAN, Vec3::new(0.0, f32::NAN, 0.0), true),
     ];
-    /// apr_base of PerSpace alone: the wolf 0.45, every other row 0.35; no ring offset.
-    const WIDE: Tables = Tables {
-        floats: &[
-            (TABLE_APPEARANCE, "PerSpace", WOLF, 0.45),
-            (TABLE_APPEARANCE, "PerSpace", ANY, 0.35),
-        ],
-        ..Tables::NONE
-    };
     for (case, appearance, at, expected) in cases {
         let (mut w, _, a, t) = scripted(HIT, 0);
         w.model_state_mut(t).unwrap().appearance = appearance;

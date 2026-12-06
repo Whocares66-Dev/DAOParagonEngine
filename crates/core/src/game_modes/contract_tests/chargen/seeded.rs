@@ -90,12 +90,6 @@ fn without_the_screens_paperdoll_the_seeded_list_is_emptied_and_nothing_read() {
 /// 0x007BB3A0: ReadCharFile at 0x007BB4CE, 0x007BB4F8, 0x007BB506, 0x007BB602]
 #[test]
 fn a_seeded_pick_chooses_the_files_gender_race_class_and_background() {
-    let seeded = vec![CharData::from_read(seeded_file("A", 1))];
-    let mut fresh = seeded_file("A", 2);
-    fresh.gender = 2;
-    fresh.class = 3;
-    fresh.background = 4;
-
     struct Case<'a> {
         case: &'a str,
         read: Option<CharFields>,
@@ -104,6 +98,13 @@ fn a_seeded_pick_chooses_the_files_gender_race_class_and_background() {
     fn row<'a>(case: &'a str, read: Option<CharFields>, news: [i32; 4]) -> Case<'a> {
         Case { case, read, news }
     }
+
+    let seeded = vec![CharData::from_read(seeded_file("A", 1))];
+    let mut fresh = seeded_file("A", 2);
+    fresh.gender = 2;
+    fresh.class = 3;
+    fresh.background = 4;
+
     let cases = [
         row("the file read again", Some(fresh), [2, 2, 3, 4]),
         row("a file it cannot read again", None, [0, 0, 0, 0]),
@@ -155,6 +156,15 @@ fn a_seeded_picks_head_comes_from_the_listed_file() {
 /// 0x007BB654, 0x007BB657, 0x007BB663..0x007BB7BD, SavePortraitSettingsToPlayerChar at 0x007BB7C4]
 #[test]
 fn a_seeded_picks_portrait_is_the_listed_floats_where_the_read_holds_seven() {
+    struct Case<'a> {
+        case: &'a str,
+        read: Option<CharFields>,
+        portrait: Option<PortraitRecord>,
+    }
+    fn row<'a>(case: &'a str, read: Option<CharFields>, portrait: Option<PortraitRecord>) -> Case<'a> {
+        Case { case, read, portrait }
+    }
+
     let mut listed = seeded_file("A", 1);
     listed.portrait = seven_floats(1.0);
     let seeded = vec![CharData::from_read(listed)];
@@ -173,14 +183,6 @@ fn a_seeded_picks_portrait_is_the_listed_floats_where_the_read_holds_seven() {
         expression: 7.0,
     };
 
-    struct Case<'a> {
-        case: &'a str,
-        read: Option<CharFields>,
-        portrait: Option<PortraitRecord>,
-    }
-    fn row<'a>(case: &'a str, read: Option<CharFields>, portrait: Option<PortraitRecord>) -> Case<'a> {
-        Case { case, read, portrait }
-    }
     #[rustfmt::skip]
     let cases = [
         row("seven floats read again", read_with(seven_floats(20.0)), Some(listed_portrait)),
@@ -199,7 +201,6 @@ fn a_seeded_picks_portrait_is_the_listed_floats_where_the_read_holds_seven() {
 /// 0x007BB430, 0x007BB43C, 0x007BB449, 0x007BB860]
 #[test]
 fn a_seeded_pick_past_the_list_or_without_the_paperdoll_is_unhandled() {
-    let seeded = vec![CharData::from_read(seeded_file("A", 1))];
     // (case, the list, the index, the paperdoll's creature)
     struct Case<'a> {
         case: &'a str,
@@ -215,6 +216,8 @@ fn a_seeded_pick_past_the_list_or_without_the_paperdoll_is_unhandled() {
             paperdoll,
         }
     }
+
+    let seeded = vec![CharData::from_read(seeded_file("A", 1))];
     let cases = [
         row("one past the list", &seeded, 1, Some(7)),
         row("u32::MAX", &seeded, u32::MAX, Some(7)),

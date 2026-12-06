@@ -436,14 +436,15 @@ mod tests {
     /// kept by the frame's rebuild and joined by a creature made since), and no other object of the world.
     #[test]
     fn obstacles_are_the_scenes_creatures() {
+        // A placeable beside it is no creature of the scene.
+        /// Fixture: where the placeable stands, within the walker's reach.
+        const PLACEABLE_AT: Vec3 = Vec3::new(1.5, 0.0, 0.0);
+
         let (mut w, area) = world();
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
         // A creature made in the area is in its scene at once, before any rebuild.
         creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         assert!(met(&mut w, walker).contains(&Vec3::new(1.0, 0.0, 0.0)));
-        // A placeable beside it is no creature of the scene.
-        /// Fixture: where the placeable stands, within the walker's reach.
-        const PLACEABLE_AT: Vec3 = Vec3::new(1.5, 0.0, 0.0);
         w.add(ObjectType::Placeable, "p", "p", area, PLACEABLE_AT);
         rebuild(&mut w);
         let after = met(&mut w, walker);
@@ -856,12 +857,13 @@ mod tests {
     /// SnapToGround 0x006A5DE0]
     #[test]
     fn a_creature_with_no_controller_walks_the_line_lifted_by_its_height() {
-        use crate::ai::pathfinding::placement::WALK_SEGMENT_LIFT;
-        use crate::game::NoTables;
-        let (mut w, area) = world();
         /// Fixture: where the creature stands and where it is sent.
         const FROM: Vec3 = Vec3::new(1.0, 2.0, 3.0);
         const TARGET: Vec3 = Vec3::new(4.0, 2.0, 7.0);
+
+        use crate::ai::pathfinding::placement::WALK_SEGMENT_LIFT;
+        use crate::game::NoTables;
+        let (mut w, area) = world();
         let c = creature(&mut w, area, 0, FROM);
         let mover = creature(&mut w, area, 0, FROM);
         for alive in [c, mover] {

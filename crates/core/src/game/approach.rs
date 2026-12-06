@@ -1353,12 +1353,13 @@ mod approach_tests {
     /// the dword equal to 1).
     #[test]
     fn the_combat_state_is_tested_as_each_exe_function_tests_it() {
+        /// Fixture: a combat state other than 1, set for the run and the limit, and no `IsInCombat`.
+        const OTHER_COMBAT_STATE: i32 = 2;
+
         use crate::game::approach::{fighting, is_in_combat, quick_stall};
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
         assert!(!fighting(&w, c) && !is_in_combat(&w, c) && !quick_stall(&w, c));
-        /// Fixture: a combat state other than 1, set for the run and the limit, and no `IsInCombat`.
-        const OTHER_COMBAT_STATE: i32 = 2;
         w.creature_data_mut(c)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::from_script(
@@ -1411,10 +1412,6 @@ mod approach_tests {
     /// however near the walker is.
     #[test]
     fn a_use_arrives_by_in_melee_reach_unless_the_placeable_is_a_door() {
-        use crate::game::approach::use_arrived;
-        use crate::world::state::object::ObjectType;
-        let (mut w, area) = crate::test_support::world();
-        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(0.0, 0.0, 0.0));
         /// Fixture: a place on the chest's x axis inside the 1.0 reach.
         const INSIDE: Vec3 = Vec3::new(0.5, 0.0, 0.0);
         /// Fixture: a place on the chest's x axis beyond the reach.
@@ -1423,12 +1420,17 @@ mod approach_tests {
         const NEARER_SPOT: Vec3 = Vec3::new(1.5, 0.0, 0.0);
         /// Fixture: a spot on the chest's x axis farther than any walker here.
         const FAR_SPOT: Vec3 = Vec3::new(3.0, 0.0, 0.0);
-        assert!(use_arrived(&w, chest, INSIDE, FAR_SPOT));
-        assert!(!use_arrived(&w, chest, BEYOND, NEARER_SPOT));
-        assert!(use_arrived(&w, chest, NEARER_SPOT, BEYOND));
         // In 3-D: a walker 2 m above is no nearer than the spot on the ground at 1.5.
         /// Fixture: a walker 2 m above the chest.
         const ABOVE: Vec3 = Vec3::new(0.0, 0.0, 2.0);
+
+        use crate::game::approach::use_arrived;
+        use crate::world::state::object::ObjectType;
+        let (mut w, area) = crate::test_support::world();
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(0.0, 0.0, 0.0));
+        assert!(use_arrived(&w, chest, INSIDE, FAR_SPOT));
+        assert!(!use_arrived(&w, chest, BEYOND, NEARER_SPOT));
+        assert!(use_arrived(&w, chest, NEARER_SPOT, BEYOND));
         assert!(!use_arrived(&w, chest, ABOVE, NEARER_SPOT));
         if let Some(h) = w.placeable_mut(chest) {
             h.base_type = Some(1);
@@ -1443,9 +1445,10 @@ mod approach_tests {
     /// first, not by id.
     #[test]
     fn creatures_in_the_way_come_in_the_trees_walk_order() {
-        let (mut w, area) = crate::test_support::world();
         /// Fixture: how far either side of the mover the neighbours stand on x.
         const APART: f32 = 0.9;
+
+        let (mut w, area) = crate::test_support::world();
         let west = crate::test_support::creature(&mut w, area, 1, Vec3::new(-APART, 0.0, 0.0));
         let me = crate::test_support::creature(&mut w, area, 1, Vec3::new(0.0, 0.0, 0.0));
         let east = crate::test_support::creature(&mut w, area, 1, Vec3::new(APART, 0.0, 0.0));

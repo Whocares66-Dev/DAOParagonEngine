@@ -526,6 +526,8 @@ fn the_hands_give_the_weapon_style() {
 /// 0x0071B9DD, 0x0071BA09, 0x0071BA2B]
 #[test]
 fn a_conditional_passive_follows_the_hands_on_equip_and_unequip() {
+    use WeaponStyle::{DualWeapons, NoStyle, OneWeapon, WeaponAndShield};
+
     let rows = passive_rows();
     let (mut w, cr) = scene();
     give_p(&mut w, cr, DUAL_FINESSE);
@@ -547,7 +549,6 @@ fn a_conditional_passive_follows_the_hands_on_equip_and_unequip() {
     step(&mut w, "the sword again");
     unequip(&mut w, &rows, cr, second);
     step(&mut w, "the off hand taken off");
-    use WeaponStyle::{DualWeapons, NoStyle, OneWeapon, WeaponAndShield};
     #[rustfmt::skip]
     let expected = [
         ("nothing in hand", NoStyle, 0.0),

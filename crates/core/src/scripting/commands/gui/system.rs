@@ -23,10 +23,11 @@ impl Functions<'_> {
     /// integers and a string for any argument at all; Screenshot (0x0064E7B0) two strings, then an integer for more
     /// than 2 arguments; OpenJournalPRCTab (0x00666CB0) a string for any argument at all.
     pub(crate) fn take_screenshot(&mut self, m: &mut Machine, command: u16, count: u8) -> Result<(), String> {
+        use crate::scripting::commands::names::{OPEN_JOURNAL_PRC_TAB, SCREENSHOT, TAKE_SCREENSHOT};
+
         let Some(&(_, cells)) = NOTHING_YET.iter().find(|n| n.0 == command) else {
             return Err(format!("script function {command} is not one NOTHING_YET lists"));
         };
-        use crate::scripting::commands::names::{OPEN_JOURNAL_PRC_TAB, SCREENSHOT, TAKE_SCREENSHOT};
         match command {
             TAKE_SCREENSHOT => {
                 if count > 0 {

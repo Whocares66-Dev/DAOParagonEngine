@@ -479,6 +479,9 @@ fn the_nearest_search_considers_the_areas_objects_of_the_filtered_tag() {
 /// [CCObject::FindNearestByTag 0x006973B0: 0x0069742F, 0x0069745E, 0x0069748C; CCObject::Area 0x00695180]
 #[test]
 fn the_nearest_search_finds_nothing_for_an_empty_tag_or_no_area() {
+    /// Fixture: an id no object has.
+    const GONE: u32 = 0x00FF_FF00;
+
     let (mut w, area) = crate::test_support::world();
     let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
     let blank = w.add(ObjectType::Placeable, "", "p", area, Vec3::new(1.0, 0.0, 0.0));
@@ -507,8 +510,6 @@ fn the_nearest_search_finds_nothing_for_an_empty_tag_or_no_area() {
         None,
         "an area id of no area"
     );
-    /// Fixture: an id no object has.
-    const GONE: u32 = 0x00FF_FF00;
     assert!(w.get(GONE).is_none());
     let astray = crate::test_support::creature(&mut w, GONE, 0, Vec3::ZERO);
     w.add(ObjectType::Placeable, "crate", "crate", GONE, Vec3::new(1.0, 0.0, 0.0));

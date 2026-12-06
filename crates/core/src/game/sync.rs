@@ -782,6 +782,8 @@ mod tests {
     /// victim); a plain one binds none.
     #[test]
     fn a_sync_effect_shown_binds_its_holder_to_its_partner() {
+        const ABILITY: i32 = 1;
+
         // Every ability has a sync row.
         let every_row = crate::test_support::TableRows::default().with(&EFFECT_ROWS).float(
             TABLE_SYNC_ABILITIES,
@@ -789,7 +791,6 @@ mod tests {
             crate::test_support::ANY,
             1.0,
         );
-        const ABILITY: i32 = 1;
         let mut w = World::default();
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let hero = creature(&mut w, Vec3::new(1.0, 0.0, 0.0), 0.0);

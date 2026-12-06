@@ -838,9 +838,10 @@ fn set_command_float_never_changes_a_waits_time() {
 /// `resize` at 0x00A5B9CF, the store at 0x00A5B9F8; COMMANDJUMPTOLOCATION 0x00670010: object 0 at 0x0067012A]
 #[test]
 fn set_command_object_pushes_a_copy_with_the_object_set() {
+    const SET: u32 = 0x0012_3456;
+
     let mut f = fixture();
     let (c, t, jump) = (f.c, f.t, f.jump_place.clone());
-    const SET: u32 = 0x0012_3456;
     let w = &mut f.w;
     let attack = made(w, c, COMMAND_ATTACK, &[O(t), I(7)]);
     let ability = made(w, c, COMMAND_USE_ABILITY, &use_ability_args(3, c, POINT, 0.5, ""));
@@ -923,10 +924,11 @@ fn get_command_is_player_issued_answers_whether_the_player_ordered_it() {
 /// saved one. [Command::Read 0x00744DF0, Command::Write 0x007439C0]
 #[test]
 fn a_loaded_commands_record_is_the_saved_one() {
-    let mut f = fixture();
-    let (c, t, place, jump) = (f.c, f.t, f.place.clone(), f.jump_place.clone());
     /// The owner's area and facing a load hands on: not the jump's own area.
     const OWNER_AREA: u32 = 9;
+
+    let mut f = fixture();
+    let (c, t, place, jump) = (f.c, f.t, f.place.clone(), f.jump_place.clone());
     let array = Value::array(0x41, vec![place.clone(), jump.clone()]);
     let w = &mut f.w;
     // (case, the command)

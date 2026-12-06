@@ -223,9 +223,10 @@ fn each_volume_slider_sets_its_own_categories() {
 /// `cutscene` does not play (0x005BAC30).
 #[test]
 fn stop_sound_takes_the_exact_path_and_music_plays_only_from_a_cutscene() {
+    use crate::audio::sound_manager::resolves_in_its_group;
+
     assert!(stop_sound_matches("gui/click", "gui/click"));
     assert!(!stop_sound_matches("gui/Click", "gui/click"));
-    use crate::audio::sound_manager::resolves_in_its_group;
     assert!(resolves_in_its_group("music/cutscene/arl220_connor_intro_swt", "music"));
     assert!(!resolves_in_its_group("music/Mage Origin/main", "music"));
     assert!(resolves_in_its_group(
@@ -239,13 +240,14 @@ fn stop_sound_takes_the_exact_path_and_music_plays_only_from_a_cutscene() {
 /// conversations and cutscenes (0x006B6290, 0x006A2400, 0x007C4A80).
 #[test]
 fn footsteps_are_spaced_quieted_in_stealth_and_dropped_at_the_far_level() {
+    use crate::game::creature_update::should_play_movement_sound;
+
     use crate::audio::movement_sounds::{FOLEY_GAP_MS, STEP_GAP_MS, gap_passed};
     assert!(!gap_passed(1_000, 1_000 + STEP_GAP_MS, STEP_GAP_MS));
     assert!(gap_passed(1_000, 1_001 + STEP_GAP_MS, STEP_GAP_MS));
     assert!(gap_passed(1_000, 1_001 + FOLEY_GAP_MS, FOLEY_GAP_MS));
     let settings = SoundSettings::from_values(Some(-12.0), None, None, None, None);
     assert_eq!(settings.stealth_db, Some(-12.0));
-    use crate::game::creature_update::should_play_movement_sound;
     assert!(!should_play_movement_sound("Medium", 3, GameMode::Explore));
     assert!(should_play_movement_sound("Medium", 3, GameMode::Cutscene));
     assert!(should_play_movement_sound("Large", 3, GameMode::Explore));

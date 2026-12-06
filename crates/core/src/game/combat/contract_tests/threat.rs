@@ -511,12 +511,6 @@ const BENEATH: Value = I(7);
 /// 0x0065A0A0, GetThreatValueByObjectID 0x0065A140]
 #[test]
 fn each_threat_command_pops_its_creature_first_and_pushes_its_answer() {
-    let (c, a, b, d) = three_threats(&mut World::default());
-    // The two tables three_threats leaves, and what the two changes leave of c's.
-    let c_table: Entries = vec![(a, 5.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)];
-    let a_table: Entries = vec![(c, 1.5, 0.0)];
-    let a_raised: Entries = vec![(a, 6.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)];
-    let b_cleared: Entries = vec![(a, 5.0, 0.0), (d, 3.0, 0.0)];
     /// A threat command run on `cells` (top first): the stack it leaves and c's and a's tables after.
     struct Case {
         case: &'static str,
@@ -526,6 +520,13 @@ fn each_threat_command_pops_its_creature_first_and_pushes_its_answer() {
         c_after: Entries,
         a_after: Entries,
     }
+
+    let (c, a, b, d) = three_threats(&mut World::default());
+    // The two tables three_threats leaves, and what the two changes leave of c's.
+    let c_table: Entries = vec![(a, 5.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)];
+    let a_table: Entries = vec![(c, 1.5, 0.0)];
+    let a_raised: Entries = vec![(a, 6.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)];
+    let b_cleared: Entries = vec![(a, 5.0, 0.0), (d, 3.0, 0.0)];
     let row = |case, command, cells: &[Value], stack: &[Value], c_after: &Entries, a_after: &Entries| Case {
         case,
         command,

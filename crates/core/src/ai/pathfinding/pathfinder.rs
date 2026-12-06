@@ -98,8 +98,9 @@ impl WalkGrid {
         flag_a: bool,
         ignore_counter: bool,
     ) -> bool {
-        let wide = mover_size > self.cell;
         const RING: [usize; 8] = [0, 1, 2, 5, 8, 7, 6, 3];
+
+        let wide = mover_size > self.cell;
         let blocked = |r: i32, c: i32| {
             let kind = self.kind(r, c);
             kind >= 8 || kind == 7 || (!flag_a && ((kind == 6 && class == 0) || (kind == 5 && class != 0)))

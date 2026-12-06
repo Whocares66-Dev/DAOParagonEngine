@@ -61,9 +61,6 @@ fn save_info(
 /// at 0x0073739F, 0x007373FD, 0x0073742A]
 #[test]
 fn the_save_shows_the_scene_makes_the_folder_writes_pictures_and_file_then_closes() {
-    let w = hero_named("Ana");
-    let file = Some(Path::new(PLAYERS).join("Ana").join("Ana.chr"));
-
     struct Case<'a> {
         case: &'a str,
         made: Folder,
@@ -72,6 +69,10 @@ fn the_save_shows_the_scene_makes_the_folder_writes_pictures_and_file_then_close
     fn row<'a>(case: &'a str, made: Folder, steps: Vec<SaveInfoStep>) -> Case<'a> {
         Case { case, made, steps }
     }
+
+    let w = hero_named("Ana");
+    let file = Some(Path::new(PLAYERS).join("Ana").join("Ana.chr"));
+
     #[rustfmt::skip]
     let cases = [
         row("the folder made", Folder::Made, vec![SaveInfoStep::ShowScene(0x24), SaveInfoStep::RefreshPaperdoll, SaveInfoStep::WriteCharFile(file.clone()), SaveInfoStep::CloseScene(0x24)]),
@@ -88,7 +89,6 @@ fn the_save_shows_the_scene_makes_the_folder_writes_pictures_and_file_then_close
 /// CreateCharacterFolder 0x00645FC0 at 0x0073723E]
 #[test]
 fn the_save_names_and_makes_the_heros_folder() {
-    let w = hero_named("Ana");
     struct Case {
         case: &'static str,
         before: Option<&'static str>,
@@ -101,6 +101,8 @@ fn the_save_names_and_makes_the_heros_folder() {
         row("no folder", None, "Fresh"),
         row("a folder kept", Some("Kept"), "Kept"),
     ];
+
+    let w = hero_named("Ana");
     for Case { case, before, after } in CASES {
         let (_, folder, asked) = save_info(&w, CreationMode::Up, before, Folder::Made);
         assert_eq!(folder.as_deref(), Some(after), "{case}");
@@ -114,13 +116,6 @@ fn the_save_names_and_makes_the_heros_folder() {
 /// 0x00B1B258; fopen in WriteCharFile 0x007BFC27]
 #[test]
 fn the_save_writes_the_file_named_by_the_hero_in_the_games_folder() {
-    let players = Path::new(PLAYERS);
-    let hero_gone = {
-        let (mut w, hero) = hero_at_row(1);
-        w.destroy(hero);
-        w
-    };
-
     struct Case<'a> {
         case: &'a str,
         w: World,
@@ -130,6 +125,14 @@ fn the_save_writes_the_file_named_by_the_hero_in_the_games_folder() {
     fn row<'a>(case: &'a str, w: World, folder: Option<&'a str>, file: Option<PathBuf>) -> Case<'a> {
         Case { case, w, folder, file }
     }
+
+    let players = Path::new(PLAYERS);
+    let hero_gone = {
+        let (mut w, hero) = hero_at_row(1);
+        w.destroy(hero);
+        w
+    };
+
     #[rustfmt::skip]
     let cases = [
         row("the hero's name", hero_named("Ana Maria"), Some("AnaMaria1"), Some(players.join("AnaMaria1").join("Ana Maria.chr"))),

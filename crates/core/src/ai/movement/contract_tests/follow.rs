@@ -113,6 +113,8 @@ fn a_step_goes_toward_the_next_waypoint_and_never_past_it() {
 /// 0x00A64161..0x00A641E0]
 #[test]
 fn the_heading_is_blended_into_the_last_one() {
+    const NORTHWARD: [Vec2; 2] = [v(0.0, 0.0), v(0.0, 10.0)];
+
     struct Case {
         name: &'static str,
         step: f32,
@@ -128,7 +130,6 @@ fn the_heading_is_blended_into_the_last_one() {
     for case in cases {
         assert_eq!(heading_blend(case.step), case.blend, "{}", case.name);
     }
-    const NORTHWARD: [Vec2; 2] = [v(0.0, 0.0), v(0.0, 10.0)];
     let a = heading_blend(0.05);
     let blended = advance_along_path(v(0.0, 0.0), &NORTHWARD, 1, 0.0, 0.05, v(1.0, 0.0), false);
     assert_eq!(blended.direction, unit(1.0 - a, a), "blended from east");
@@ -211,6 +212,20 @@ fn the_stop_begins_where_the_stop_clip_would_carry_the_mover_to_the_end() {
 /// 0x00A6345F]
 #[test]
 fn a_followed_step_is_the_step_times_the_slope_along_the_followers_aim() {
+    struct Left {
+        name: &'static str,
+        remaining: f32,
+        stops: bool,
+    }
+    // The step is the follower's.
+    const SLANTED: &[Vec2] = &[v(0.0, 0.0), v(3.0, 4.0), v(6.0, 4.0)];
+    // The desired facing.
+    struct Facing {
+        name: &'static str,
+        target: Option<Vec3>,
+        facing: Vec2,
+    }
+
     let f = follow_path(FollowPathInput {
         step: step_length(2.0, 50),
         slope: 0.5,
@@ -229,11 +244,6 @@ fn a_followed_step_is_the_step_times_the_slope_along_the_followers_aim() {
         band.stop && step.position.distance(v(0.0, 0.1)) < 1e-5 && step.slope == 1.0,
         "uncut"
     );
-    struct Left {
-        name: &'static str,
-        remaining: f32,
-        stops: bool,
-    }
     #[rustfmt::skip]
     let lefts = [
         Left { name: "none left", remaining: 0.0, stops: true },
@@ -245,8 +255,6 @@ fn a_followed_step_is_the_step_times_the_slope_along_the_followers_aim() {
         assert_eq!((f.step.is_none(), f.stop), (true, case.stops), "{}", case.name);
     }
     assert!(follow_path(follow(0.001)).step.is_some());
-    // The step is the follower's.
-    const SLANTED: &[Vec2] = &[v(0.0, 0.0), v(3.0, 4.0), v(6.0, 4.0)];
     let f = follow_path(FollowPathInput {
         path: SLANTED,
         step: 1.0,
@@ -272,12 +280,6 @@ fn a_followed_step_is_the_step_times_the_slope_along_the_followers_aim() {
     .step
     .unwrap();
     assert_eq!(aimed.move_dir, own.move_dir);
-    // The desired facing.
-    struct Facing {
-        name: &'static str,
-        target: Option<Vec3>,
-        facing: Vec2,
-    }
     let half = 0.5_f32.sqrt();
     #[rustfmt::skip]
     let facings = [

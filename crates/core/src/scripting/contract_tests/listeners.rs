@@ -297,13 +297,14 @@ fn a_listener_gate_switched_off_stops_the_listeners_after_it() {
 /// 0x005FEB00; an object's own delivery fills the target at 0x0069867B]
 #[test]
 fn an_area_listener_hears_through_its_own_script_with_no_target() {
+    use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TARGET, PRINT_OBJECT};
+
     let mut w = world();
     let a = area(&mut w);
     let source = object_in(&mut w, a, ObjectType::Creature, "s", "s");
     let watcher = object_in(&mut w, a, ObjectType::Creature, "w", "w");
     w.script_state_mut(a).unwrap().script = "ar".into();
     w.set_event_enabled(a, LISTENER, false);
-    use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TARGET, PRINT_OBJECT};
     let print_target = || {
         vec![
             i(0),

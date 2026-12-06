@@ -354,6 +354,12 @@ fn a_straight_walk_is_sampled_by_its_3d_length_along_the_ground() {
 /// 0x00A46771-0x00A46799; the pathfinder's +0xC4 and +0xC0, set by RequestPath 0x0073EA80 and StepPath 0x00A467A0]
 #[test]
 fn an_areas_straight_walk_is_its_grids_for_the_pathfinders_mover_and_false_with_no_grid() {
+    struct Cell {
+        name: &'static str,
+        kind: u8,
+        counter: bool,
+    }
+
     use crate::ai::pathfinding::area_grids::PathfinderMover;
     let (a, b) = (Vec3::new(1.0, 1.0, 0.0), Vec3::new(4.0, 1.0, 0.0));
     let (mut w, area) = crate::test_support::world();
@@ -363,11 +369,6 @@ fn an_areas_straight_walk_is_its_grids_for_the_pathfinders_mover_and_false_with_
             !w.can_walk_straight(area, a, b, f.stamps_pass, f.counter_unasked),
             "no grid, {f:?}"
         );
-    }
-    struct Cell {
-        name: &'static str,
-        kind: u8,
-        counter: bool,
     }
     #[rustfmt::skip]
     let cells = [

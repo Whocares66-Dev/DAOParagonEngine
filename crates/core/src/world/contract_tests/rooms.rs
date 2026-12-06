@@ -314,6 +314,8 @@ struct ShownRow {
 /// 0x005D2360; `CRoom::UpdateDarkness` 0x005D2DF0]
 #[test]
 fn a_room_is_shown_below_full_darkness_and_hidden_at_it() {
+    use crate::world::rooms::FADE_SECONDS;
+
     #[rustfmt::skip]
     let rows = [
         ShownRow { name: "in view", darkness: 0.0, shown: true },
@@ -324,7 +326,6 @@ fn a_room_is_shown_below_full_darkness_and_hidden_at_it() {
     for row in rows {
         assert_eq!(room_shown(row.darkness), row.shown, "{}", row.name);
     }
-    use crate::world::rooms::FADE_SECONDS;
     let (mut w, _, a, _) = two_areas();
     let mut fading = layout(&[(1, &[]), (2, &[])], &[]);
     rooms_update(&mut w, a, &mut fading, &[1], false);

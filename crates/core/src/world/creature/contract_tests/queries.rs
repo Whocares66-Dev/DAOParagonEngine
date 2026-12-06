@@ -27,6 +27,13 @@ fn effect(kind: i32, invalid: bool) -> EffectData {
 /// 0x006B9081-0x006B9089, 0x006B90C1; HasPoisonEffect 0x006B90E0: 0x006B9111-0x006B9119, 0x006B9154; 0x00A64D10]
 #[test]
 fn a_paralysis_or_a_poison_is_a_valid_effect_of_its_type() {
+    struct Row {
+        case: &'static str,
+        held: Vec<EffectData>,
+        paralysed: bool,
+        poisoned: bool,
+    }
+
     let any = |kind| EffectData {
         kind,
         creator: 41,
@@ -35,12 +42,6 @@ fn a_paralysis_or_a_poison_is_a_valid_effect_of_its_type() {
         duration_type: 2,
         ..Default::default()
     };
-    struct Row {
-        case: &'static str,
-        held: Vec<EffectData>,
-        paralysed: bool,
-        poisoned: bool,
-    }
     #[rustfmt::skip]
     let rows = [
         Row { case: "none held", held: vec![], paralysed: false, poisoned: false },

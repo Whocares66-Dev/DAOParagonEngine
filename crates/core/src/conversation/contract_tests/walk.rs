@@ -215,19 +215,6 @@ fn a_spoken_line_is_recorded_by_its_visibility() {
 /// 0x007F1996, 0x007F199B]
 #[test]
 fn a_line_is_recorded_before_its_action_runs() {
-    // A shown line, as the dialogue plays it.
-    let mut first = npc(10, &[]);
-    let l = first.as_mut().unwrap();
-    l.visibility = 2;
-    l.action = script("act");
-    let mut s = Stage::new(file(vec![first], &[0]));
-    s.begin();
-    assert_eq!(
-        s.book.ran("act")[0].seen,
-        [10],
-        "a shown line: recorded before its action"
-    );
-
     /// (case, visibility, the action's script, what the action saw of the game's list, the conversation's list after,
     /// the line Advance goes on to)
     struct Case(
@@ -258,6 +245,20 @@ fn a_line_is_recorded_before_its_action_runs() {
             None,
         ),
     ];
+
+    // A shown line, as the dialogue plays it.
+    let mut first = npc(10, &[]);
+    let l = first.as_mut().unwrap();
+    l.visibility = 2;
+    l.action = script("act");
+    let mut s = Stage::new(file(vec![first], &[0]));
+    s.begin();
+    assert_eq!(
+        s.book.ran("act")[0].seen,
+        [10],
+        "a shown line: recorded before its action"
+    );
+
     for Case(case, visibility, action, seen, recorded, goes_to) in CASES {
         let mut world = World::default();
         let mut log = Log::default();
@@ -808,6 +809,9 @@ fn a_line_passed_over_before_the_first_shown_acts_before_the_mode_is_entered() {
 /// 0x007F0703..0x007F0767, 0x007F072C; GetLineActiveValueTag 0x007EFF80]
 #[test]
 fn a_switch_acts_by_its_value_and_phase() {
+    /// Values no switch has: 0 (an entry without one), 5, -1, and past 16 bits with a low half of 1 to 4.
+    const NO_SWITCH: [i32; 7] = [0, 5, -1, 0x0001_0001, 0x0001_0002, 0x0001_0003, 0x0001_0004];
+
     /// (case, the switches over `a` (inactive) and `b` (active), the line's play (else the walk leaving it), a and b after)
     struct Case(&'static str, &'static [(&'static str, i32)], bool, [bool; 2]);
     const CASES: [Case; 9] = [
@@ -861,8 +865,6 @@ fn a_switch_acts_by_its_value_and_phase() {
         switch(&mut world, &mut Log::default(), owner, &switching(switches), at_play);
         assert_eq!(actives(&world, &[a, b]), after, "{case}");
     }
-    /// Values no switch has: 0 (an entry without one), 5, -1, and past 16 bits with a low half of 1 to 4.
-    const NO_SWITCH: [i32; 7] = [0, 5, -1, 0x0001_0001, 0x0001_0002, 0x0001_0003, 0x0001_0004];
     for value in NO_SWITCH {
         for at_play in [true, false] {
             let (mut world, _, owner, a, b) = switch_world();

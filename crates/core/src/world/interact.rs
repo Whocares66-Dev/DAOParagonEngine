@@ -1230,14 +1230,15 @@ mod tests {
     /// other id is queued.
     #[test]
     fn use_order_0x007f6550_skips_only_minus_one() {
+        /// Fixture: an object id other than -1 (any is ordered, a high one as much as another).
+        const ANY_OTHER: u32 = 0x7F00_0000;
+
         let mut world = World::default();
         let user = world.add(ObjectType::Creature, "u", "u", 0, Vec3::ZERO);
         let mut f = crate::scripting::delivery::functions(&mut world);
         f.game.tables = Some(&crate::game::commands::queue::CommandsGda);
         use_order(&mut f, crate::scripting::value::OBJECT_INVALID, user, 0);
         assert!(f.game.world.orders(user).unwrap().commands.is_empty());
-        /// Fixture: an object id other than -1 (any is ordered, a high one as much as another).
-        const ANY_OTHER: u32 = 0x7F00_0000;
         use_order(&mut f, ANY_OTHER, user, 0);
         let commands = &world.orders(user).unwrap().commands;
         assert_eq!(commands.back().map(|c| c.objects.clone()), Some(vec![ANY_OTHER]));

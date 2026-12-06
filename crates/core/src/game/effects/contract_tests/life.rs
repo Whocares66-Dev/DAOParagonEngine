@@ -158,17 +158,18 @@ fn an_area_of_effects_script_name_is_kept_lower_cased_without_its_first_ncs() {
 /// game-wide counter, which GetEffectID answers. [the counter 0x00C1CF10; GetEffectID, IsEffectValid]
 #[test]
 fn a_new_effect_takes_the_next_id_of_the_game_wide_counter() {
-    let mut w = World::default();
-    let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-    let first = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
-    let second = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
-    let none = cmd(&mut w, None, c, EFFECT, &[I(0)]).0.remove(0);
     struct Case {
         case: &'static str,
         e: Value,
         id: i32,
         valid: i32,
     }
+
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+    let first = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
+    let second = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
+    let none = cmd(&mut w, None, c, EFFECT, &[I(0)]).0.remove(0);
     #[rustfmt::skip]
     let cases: [Case; 3] = [
         Case { case: "the first effect made", e: first.clone(), id: 1, valid: 1 },
@@ -355,6 +356,12 @@ fn an_impacts_creator_is_its_caller_when_that_is_an_object() {
 /// JL` at 0x00A650DF, the call at 0x00A6533E]
 #[test]
 fn a_new_effect_reads_its_types_row_only_for_a_scripted_type() {
+    struct Case {
+        case: &'static str,
+        kind: i32,
+        read: (i32, i32, i32),
+    }
+
     /// The row of effects.gda with no Animation.
     const NO_ANIMATION_ROW: i32 = 1300;
     /// effects.gda (m2da 0x88): each row's Priority, Animation and Flags are its number plus 1, 2 and 3; the row
@@ -374,11 +381,6 @@ fn a_new_effect_reads_its_types_row_only_for_a_scripted_type() {
         }
     }
     let first = crate::game::effects::LAST_NATIVE + 1;
-    struct Case {
-        case: &'static str,
-        kind: i32,
-        read: (i32, i32, i32),
-    }
     #[rustfmt::skip]
     let cases: [Case; 6] = [
         Case { case: "a negative type reads no row", kind: -1, read: (0, 0, 0) },
@@ -878,6 +880,12 @@ fn an_invalid_effect_leaves_at_the_holders_next_update_unheard() {
 /// placeable or area of effect, and on no other object. [ApplyEffectOnObject 0x0065CA20: 0x0065CAFB-0x0065CB07]
 #[test]
 fn an_effect_on_an_object_is_listed_on_a_creature_placeable_or_area_of_effect() {
+    struct Case {
+        case: &'static str,
+        target: u32,
+        listed_on: bool,
+    }
+
     let mut w = World::default();
     let keeper = drawn(&mut w, "keeper");
     let bare = drawn(&mut w, "");
@@ -886,11 +894,6 @@ fn an_effect_on_an_object_is_listed_on_a_creature_placeable_or_area_of_effect() 
     let sword = w.add(ObjectType::Item, "i", "", module, Vec3::ZERO);
     let wp = w.add(ObjectType::Waypoint, "wp", "", module, Vec3::ZERO);
     let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "", module, Vec3::ZERO);
-    struct Case {
-        case: &'static str,
-        target: u32,
-        listed_on: bool,
-    }
     #[rustfmt::skip]
     let cases: [Case; 6] = [
         Case { case: "a creature with no script, nothing run", target: bare, listed_on: true },
@@ -1231,6 +1234,13 @@ type Followed = fn(u32, u32, u32) -> Vec<u32>;
 /// flag 3 at 0x007A0928; `ListRemoveValue` 0x00745230 at 0x007EED1C]
 #[test]
 fn an_effect_with_flag_3_takes_its_holder_off_the_follow_list_at_its_removal() {
+    struct Case {
+        case: &'static str,
+        before: Followed,
+        remove: Remove,
+        after: Followed,
+    }
+
     let by_id: Remove = |w, c| {
         rule(w, None, |f| {
             crate::game::effects::life::remove_effect(&mut f.game, c, 1);
@@ -1249,12 +1259,6 @@ fn an_effect_with_flag_3_takes_its_holder_off_the_follow_list_at_its_removal() {
             crate::game::effects::life::remove_effects_where(&mut f.game, c, |_| true);
         });
     };
-    struct Case {
-        case: &'static str,
-        before: Followed,
-        remove: Remove,
-        after: Followed,
-    }
     #[rustfmt::skip]
     let cases: [Case; 6] = [
         Case { case: "removed by a script", before: |c, _, _| vec![c], remove: by_script, after: |_, _, _| vec![] },
@@ -1380,6 +1384,16 @@ fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
 /// `ApplyMovementRate` 0x007A0610, `RemoveMovementRate` 0x007A0690; `MovementController::GetSpeed` 0x00A63120]
 #[test]
 fn movement_rate_effects_multiply_the_creatures_speed() {
+    // What the creature's controller moves at: the table speed plus the catch-up, times the product (0x00A63195,
+    // 0x00A6319D, 0x00A631A4).
+    const RUN: f32 = 4.0;
+    const CATCH_UP: f32 = 1.0;
+    /// The creature's appearance runs at [`RUN`].
+    const RUNS: Tables = Tables {
+        floats: &[(crate::tables::apr_base::ID, "Game_RunSpeed", ANY, RUN)],
+        ..Tables::NONE
+    };
+
     let factor = |w: &mut World, c: u32, kind: i32, by: f32| {
         let e = made(w, None, c, kind);
         let e = set(w, c, SET_EFFECT_ENGINE_FLOAT, e, 1, Value::Float(by));
@@ -1396,21 +1410,12 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
     remove_kind(&mut w, c, TYPE_MOVEMENT_RATE_DEBUFF);
     assert_eq!(speed(&w), Some(1.0));
 
-    // What the creature's controller moves at: the table speed plus the catch-up, times the product (0x00A63195,
-    // 0x00A6319D, 0x00A631A4).
-    const RUN: f32 = 4.0;
-    const CATCH_UP: f32 = 1.0;
     let mut w = World::default();
     let c = drawn(&mut w, "");
     let rate = |kind: i32, id: i32, by: f32| {
         let mut e = held(kind, DURATION_PERMANENT, 0, c, id);
         e.engine.set_floats(vec![0.0, by]);
         e
-    };
-    /// The creature's appearance runs at [`RUN`].
-    const RUNS: Tables = Tables {
-        floats: &[(crate::tables::apr_base::ID, "Game_RunSpeed", ANY, RUN)],
-        ..Tables::NONE
     };
     let moves = |w: &World| crate::ai::movement::get_speed(w, &RUNS, c, crate::ai::movement::SpeedColumn::Run);
     let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
@@ -1437,6 +1442,14 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
 /// 0x0079FA30, `GetEffectFloatProduct` 0x0079F910]
 #[test]
 fn alpha_effects_multiply_the_holders_fade() {
+    struct Case {
+        case: &'static str,
+        placeable: bool,
+        held_effects: Vec<EffectData>,
+        handed: EffectData,
+        fade: f32,
+    }
+
     let factor = |w: &mut World, c: u32, by: f32| {
         let e = made(w, None, c, TYPE_ALPHA);
         let e = set(w, c, SET_EFFECT_ENGINE_FLOAT, e, 1, Value::Float(by));
@@ -1468,13 +1481,6 @@ fn alpha_effects_multiply_the_holders_fade() {
         other(3, TYPE_MOVEMENT_RATE),
         other(4, TYPE_MOVEMENT_RATE_DEBUFF),
     ];
-    struct Case {
-        case: &'static str,
-        placeable: bool,
-        held_effects: Vec<EffectData>,
-        handed: EffectData,
-        fade: f32,
-    }
     #[rustfmt::skip]
     let cases: [Case; 4] = [
         Case { case: "ended alphas and other types add nothing", placeable: false, held_effects: ended_and_others, handed: alpha(1, &[0.0, 0.5], false), fade: 0.5 },
@@ -1548,6 +1554,17 @@ fn a_placeables_movement_rate_effects_change_nothing() {
 /// 0x0079F2A0, `EndEffect` 0x007A0A90, `RaiseRemoveEffect` 0x007A0840, the answer 1 at 0x007A0BF6]
 #[test]
 fn a_temporary_effect_ends_at_the_update_that_reaches_its_duration() {
+    const S: i32 = 1000;
+    const T: i32 = DURATION_TEMPORARY;
+    struct Case {
+        case: &'static str,
+        duration_type: i32,
+        duration_ms: i32,
+        elapsed_ms: i32,
+        step_ms: i32,
+        after: Option<i32>,
+    }
+
     let (mut w, c) = holder("keeper");
     w.clock_mut().now = 10.0;
     update(&mut w, None, c);
@@ -1564,16 +1581,6 @@ fn a_temporary_effect_ends_at_the_update_that_reaches_its_duration() {
     );
     assert!(list_of(&w, c).is_empty(), "gone when that update returns");
 
-    const S: i32 = 1000;
-    const T: i32 = DURATION_TEMPORARY;
-    struct Case {
-        case: &'static str,
-        duration_type: i32,
-        duration_ms: i32,
-        elapsed_ms: i32,
-        step_ms: i32,
-        after: Option<i32>,
-    }
     #[rustfmt::skip]
     let cases: [Case; 9] = [
         Case { case: "a permanent effect counts no time", duration_type: DURATION_PERMANENT, duration_ms: 0, elapsed_ms: 0, step_ms: 5 * S, after: Some(0) },
@@ -1810,6 +1817,13 @@ fn an_effect_whose_visual_has_not_begun_waits() {
 /// 0x006517B0; `EndEffect` 0x007A0A90: 0x007A0A9D]
 #[test]
 fn a_removal_by_id_ends_the_valid_effect_of_that_id() {
+    struct Case {
+        name: String,
+        held_effects: Vec<EffectData>,
+        after: Vec<(i32, bool)>,
+        told: bool,
+    }
+
     const ASKED: i32 = 1;
     const OTHER: i32 = 2;
     let ended_already = EffectData {
@@ -1817,12 +1831,6 @@ fn a_removal_by_id_ends_the_valid_effect_of_that_id() {
         ..fx(ASKED, BARE, DURATION_PERMANENT)
     };
     let two = vec![fx(ASKED, BARE, DURATION_TEMPORARY), fx(OTHER, BARE, DURATION_PERMANENT)];
-    struct Case {
-        name: String,
-        held_effects: Vec<EffectData>,
-        after: Vec<(i32, bool)>,
-        told: bool,
-    }
     #[rustfmt::skip]
     let mut cases: Vec<Case> = vec![
         Case { name: "the effect of the id is ended, the others left".to_string(), held_effects: two, after: vec![(ASKED, false), (OTHER, true)], told: true },
@@ -1955,6 +1963,14 @@ type Filter = fn() -> EffectFilter<'static>;
 /// 0x00695400]
 #[test]
 fn a_filtered_removal_ends_each_valid_effect_every_test_passes() {
+    struct Case {
+        case: &'static str,
+        held_effects: &'static [(i32, i32, i32)],
+        filter: Filter,
+        include_protected: bool,
+        ended: &'static [i32],
+    }
+
     const T: i32 = DURATION_TEMPORARY;
     let id_2: Filter = || EffectFilter::default().require(Test::Id(2));
     let id_7: Filter = || EffectFilter::default().require(Test::Id(7));
@@ -1967,13 +1983,6 @@ fn a_filtered_removal_ends_each_valid_effect_every_test_passes() {
             .exclude(Test::DurationType(DURATION_PERMANENT))
     };
     let all: Filter = EffectFilter::default;
-    struct Case {
-        case: &'static str,
-        held_effects: &'static [(i32, i32, i32)],
-        filter: Filter,
-        include_protected: bool,
-        ended: &'static [i32],
-    }
     #[rustfmt::skip]
     let cases: [Case; 11] = [
         Case { case: "the id asked", held_effects: &[(1, 1013, T), (2, 1013, T)], filter: id_2, include_protected: false, ended: &[2] },
@@ -2121,12 +2130,13 @@ fn the_walk_tests_each_effect_when_it_reaches_it() {
 /// `RemoveAllEffectsAndDrop` 0x007A1570 with `RemoveEffectAndDrop` 0x007A0C20]
 #[test]
 fn a_quiet_drop_empties_the_holder() {
-    let protected = [DURATION_EQUIPPED, DURATION_INNATE, DURATION_DEATH, DURATION_TEMPORARY];
     struct Case {
         case: &'static str,
         validity: &'static [bool],
         fade: f32,
     }
+
+    let protected = [DURATION_EQUIPPED, DURATION_INNATE, DURATION_DEATH, DURATION_TEMPORARY];
     #[rustfmt::skip]
     let cases: [Case; 2] = [
         Case { case: "valid ones' handlers run", validity: &[true, true, true, true], fade: 1.0 },

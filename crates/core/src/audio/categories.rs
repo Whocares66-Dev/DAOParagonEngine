@@ -135,8 +135,9 @@ mod tests {
     /// - 0x005C3B54..0x005C3CF1: only the named node and its child set are written.
     #[test]
     fn set_category_ducks_the_category_and_its_children_and_an_empty_name_all() {
-        let all = ALL_CATEGORIES;
         type Row<'a> = (&'a [(&'a str, f32)], &'a [(&'a str, f32)]);
+
+        let all = ALL_CATEGORIES;
         let rows: [Row; 10] = [
             (&[("music", 0.5), ("music", 0.75)], &[("music", 0.5)]),
             (&[("music", 0.5), ("music", 0.75), ("music", 0.5)], &[("music", 0.5)]),

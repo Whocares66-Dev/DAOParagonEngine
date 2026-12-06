@@ -686,6 +686,9 @@ mod tests {
     /// and one in flight whose object went with no arrival lands where it is.
     #[test]
     fn an_arrow_whose_object_went_is_let_go_from_the_hand_and_lands_in_flight() {
+        /// Fixture: an object id the world does not hold.
+        const GONE: u32 = 4_000;
+
         let held = |key: u32| Drawn::new(1, key, 1, 0, false);
         let mut world = paragon_core::world::World::default();
         let standing = world.add(
@@ -699,8 +702,6 @@ mod tests {
             standing,
             paragon_core::game::effects::projectiles::Projectile::default(),
         );
-        /// Fixture: an object id the world does not hold.
-        const GONE: u32 = 4_000;
         assert_eq!(gone(world.projectile(GONE), &held(GONE)), Some(Gone::Released));
         assert_eq!(gone(world.projectile(standing), &held(standing)), None);
         let flying = Drawn {

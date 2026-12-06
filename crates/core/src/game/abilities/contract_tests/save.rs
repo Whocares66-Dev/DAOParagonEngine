@@ -62,6 +62,12 @@ fn a_save_writes_the_three_lists_in_order() {
 /// currents put back after the write; `ApplyPassive` 0x0071B600]
 #[test]
 fn a_save_writes_the_unconditional_passives_alone() {
+    struct Case {
+        name: &'static str,
+        health: f32,
+        written_health: f32,
+    }
+
     let (w, c) = saved_creature();
     let saved = as_saved(&w, &rows(), c);
     assert_eq!(saved.value(ATTACK, MODIFIER), 0.0, "the conditional passive out");
@@ -78,11 +84,6 @@ fn a_save_writes_the_unconditional_passives_alone() {
         .int(passive_abilities::ID, "Conditional", 2, 8)
         .int(passive_abilities::ID, "Prop1", 2, MANA_STAMINA)
         .float(passive_abilities::ID, "Modifier1", 2, 10.0);
-    struct Case {
-        name: &'static str,
-        health: f32,
-        written_health: f32,
-    }
     #[rustfmt::skip]
     let cases = [
         Case { name: "one short of full: written full by the top-up", health: 119.0, written_health: 120.0 },

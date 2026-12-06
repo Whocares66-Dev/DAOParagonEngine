@@ -37,11 +37,12 @@ pub fn read_grid(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    use crate::movement::ground::{Ground, attach_to_physics_scene};
+
     let _phase = daolib_sys::profile::phase("read_grid (self)");
     // The level's collision, for the ground under a creature (issue #72). The trees' actors, which vanilla makes as
     // each tree is placed (render/trees.rs), go in the area's scene unless its static physics is loaded
     // (`attach_to_physics_scene`, 0x00531E90): so not in a level's own scene.
-    use crate::movement::ground::{Ground, attach_to_physics_scene};
     // The area's one scene, its static physics in it or not.
     let ground = Ground::read(&install.0, &level.0);
     if let Some(trees) = &trees {

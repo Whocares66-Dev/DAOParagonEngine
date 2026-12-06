@@ -1740,6 +1740,11 @@ mod tests {
     /// action would fall back to the track's.
     #[test]
     fn a_step_runs_the_live_actions_through_each_start_and_stop_by_category() {
+        // The jump's place is the stage file's (`ActionJumpToPlace::Update` 0x007DC720: without a file the
+        // constructor's origin stands, 0x007DC580).
+        /// Fixture: the stage place `spot`'s position.
+        const SPOT: [f32; 3] = [7.0, 8.0, 9.0];
+
         /// Fixture: the track's start.
         const TRACK_STARTS: f32 = 0.0;
         /// Fixture: the track's stop.
@@ -1782,10 +1787,6 @@ mod tests {
             [JUMP_STARTS, TRACK_STOPS, JUMP_STOPS]
         );
         let mut playing = play(cut);
-        // The jump's place is the stage file's (`ActionJumpToPlace::Update` 0x007DC720: without a file the
-        // constructor's origin stands, 0x007DC580).
-        /// Fixture: the stage place `spot`'s position.
-        const SPOT: [f32; 3] = [7.0, 8.0, 9.0];
         playing.stage_file = Some(Stage {
             places: vec![stage_place("spot", SPOT, "")],
             cameras: vec![],

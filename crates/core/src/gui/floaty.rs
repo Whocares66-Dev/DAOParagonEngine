@@ -4254,6 +4254,9 @@ mod tests {
     /// 0x007649C8-0x007649D0: a floaty that should not show is hidden only if it was shown, once.
     #[test]
     fn update_0x00764820_hides_what_does_not_show() {
+        // The sight and the mode each: off, nothing shows; on, the icon shows; off again, it is hidden.
+        type Switch = fn(&Sight, bool);
+
         {
             let scene = Sight::new();
             let mut layer = FloatyLayer::default();
@@ -4263,8 +4266,6 @@ mod tests {
             assert_eq!(layer.pass(0.1, &scene).hide_ids, [id]);
             assert!(!layer.floaties[&id].shown);
         }
-        // The sight and the mode each: off, nothing shows; on, the icon shows; off again, it is hidden.
-        type Switch = fn(&Sight, bool);
         let switches: [(&str, Switch); 2] = [
             ("sight", |scene, on| scene.sight.set(on)),
             ("mode", |scene, on| scene.mode.set(on)),

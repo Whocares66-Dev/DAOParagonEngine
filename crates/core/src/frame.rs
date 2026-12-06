@@ -1546,6 +1546,9 @@ mod tests {
     /// (0x006BE87B); the ambient flag (0x006BE5F4) gives the twitch's first call (0x006BE6D2) instead.
     #[test]
     fn turn_of_0x006be4b0_decides_each_block_once_at_the_head() {
+        /// Fixture: the controlled creature's AI level (`CSERVERAIMASTER_AI_LEVEL_VERY_HIGH`).
+        const CONTROLLED_LEVEL: i32 = 4;
+
         let mut w = World::default();
         let c = creature(&mut w, "c", 1);
         let turn = turn_of(&w, c).expect("an active creature in a level list is updated");
@@ -1572,8 +1575,6 @@ mod tests {
         // The controlled creature's statue block runs the party's update.
         let hero = w.hero();
         w.activity_mut(hero).unwrap().active = true;
-        /// Fixture: the controlled creature's AI level (`CSERVERAIMASTER_AI_LEVEL_VERY_HIGH`).
-        const CONTROLLED_LEVEL: i32 = 4;
         crate::ai::ai_level::store_ai_level(&mut w, hero, CONTROLLED_LEVEL);
         assert!(turn_of(&w, hero).is_some_and(|t| t.controlled && t.party_update()));
         // Inactive: the update returns at its head, and nothing of it runs.
@@ -1687,13 +1688,14 @@ mod tests {
     /// (0x006BE4D9 jumps past `StepCommands`, 0x006BE958).
     #[test]
     fn a_creature_whose_update_returns_at_its_head_does_not_step() {
+        /// Fixture: one frame's milliseconds.
+        const FRAME_MS: f32 = 16.0;
+
         let mut w = World::default();
         w.slice_mut().set_clock(|| 0);
         let a = creature(&mut w, "a", 1);
         let b = creature(&mut w, "b", 1);
         w.activity_mut(b).unwrap().active = false;
-        /// Fixture: one frame's milliseconds.
-        const FRAME_MS: f32 = 16.0;
         let mut stepped = Vec::new();
         run(&mut w, FRAME_MS, &mut |_, id| stepped.push(id));
         assert!(stepped.contains(&a) && !stepped.contains(&b), "{stepped:?}");

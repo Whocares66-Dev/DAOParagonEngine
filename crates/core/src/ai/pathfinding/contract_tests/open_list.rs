@@ -40,6 +40,13 @@ fn heap_of(pushed: &[HeapItem]) -> EngineHeap {
 /// 0x00A52368, 0x00A52383, 0x00A523A1; HeapNodeWorse 0x00A53700: 0x00A537BC-0x00A53845]
 #[test]
 fn a_node_is_worse_by_a_higher_f_or_among_equal_f_a_lower_g() {
+    struct Fine {
+        name: &'static str,
+        first: (u16, u16),
+        second: (u16, u16),
+        worse: bool,
+    }
+
     struct Compare {
         name: &'static str,
         first: (f32, f32),
@@ -72,12 +79,6 @@ fn a_node_is_worse_by_a_higher_f_or_among_equal_f_a_lower_g() {
     for row in rows {
         let (a, b) = (node(row.first.0, row.first.1, 0), node(row.second.0, row.second.1, 1));
         assert_eq!(EngineHeap::worse(&a, &b), row.worse, "{}", row.name);
-    }
-    struct Fine {
-        name: &'static str,
-        first: (u16, u16),
-        second: (u16, u16),
-        worse: bool,
     }
     // (g, heuristic) in half cells.
     #[rustfmt::skip]
@@ -140,6 +141,13 @@ fn open_nodes_pop_by_lowest_f_then_larger_g_and_a_full_tie_by_the_heaps_shape() 
 /// 0x00A53408-0x00A53416; HeapUpdate 0x00A53290; SiftUpNode 0x00A55280: 0x00A552BB, 0x00A552C5]
 #[test]
 fn a_relaxed_node_lowers_its_f_by_the_g_saved_and_rises_from_its_place() {
+    struct Raise {
+        name: &'static str,
+        pushed: Vec<HeapItem>,
+        relaxed: HeapItem,
+        popped: Vec<usize>,
+    }
+
     struct Relax {
         name: &'static str,
         g: f32,
@@ -169,12 +177,6 @@ fn a_relaxed_node_lowers_its_f_by_the_g_saved_and_rises_from_its_place() {
         "the last entry relaxed under the front comes first"
     );
     assert_eq!(pops(&mut heap), vec![0, 1]);
-    struct Raise {
-        name: &'static str,
-        pushed: Vec<HeapItem>,
-        relaxed: HeapItem,
-        popped: Vec<usize>,
-    }
     #[rustfmt::skip]
     let raised = [
         Raise { name: "past every worse ancestor, under a better root", pushed: vec![fine(0, 2, 0), fine(0, 8, 1), fine(0, 10, 2), fine(0, 12, 3)], relaxed: fine(0, 4, 3), popped: vec![0, 3, 1, 2] },
@@ -229,14 +231,15 @@ fn a_node_is_unseen_until_pushed_open_until_popped_and_then_closed() {
 /// turn, a relaxation none and only for a strictly smaller g. [internal; PushOpenNode 0x00A552E0: 0x00A5534D; 0x00A55480]
 #[test]
 fn a_push_charges_a_turn_in_half_cells_and_a_relaxation_does_not() {
-    assert_eq!(pushed_g2(1.5, false), 3, "1.5 without a turn");
-    assert_eq!(pushed_g2(1.5, true), 5, "with a turn, + 1");
     struct Relaxed {
         name: &'static str,
         stored: u16,
         cost: f32,
         g2: Option<u16>,
     }
+
+    assert_eq!(pushed_g2(1.5, false), 3, "1.5 without a turn");
+    assert_eq!(pushed_g2(1.5, true), 5, "with a turn, + 1");
     #[rustfmt::skip]
     let rows = [
         Relaxed { name: "1.9 of 2.5 stored", stored: 5, cost: 1.9, g2: Some(3) },
@@ -306,6 +309,12 @@ fn a_corner_is_obtuse_when_its_sides_squares_sum_under_the_thirds() {
 /// 0x00A469A8]
 #[test]
 fn a_mover_is_wide_when_its_stamp_radius_is_over_the_areas_cell() {
+    struct Width {
+        name: &'static str,
+        personal_space: f32,
+        wide: bool,
+    }
+
     struct Cell {
         name: &'static str,
         grid: Option<(i32, i32, f32)>,
@@ -342,11 +351,6 @@ fn a_mover_is_wide_when_its_stamp_radius_is_over_the_areas_cell() {
         !m.is_wide(get_cell_size(Some(&sized_grid(10, 10, 2.0)))),
         "narrow under a 2 m cell"
     );
-    struct Width {
-        name: &'static str,
-        personal_space: f32,
-        wide: bool,
-    }
     #[rustfmt::skip]
     let widths = [
         Width { name: "a bear, PersonalSpace 1.0", personal_space: 1.0, wide: true },

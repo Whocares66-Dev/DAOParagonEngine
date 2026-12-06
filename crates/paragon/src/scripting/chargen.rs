@@ -411,8 +411,6 @@ mod chargen_tests {
     /// holds (the template's AbilityID; 200000 and -1 are none).
     #[test]
     fn each_origin_makes_the_games_hero() {
-        let poultices = || vec![("gen_im_qck_health_101".to_owned(), 3)];
-        let worn = |list: &[(i32, &str)]| list.iter().map(|(s, r)| (*s, (*r).to_owned())).collect::<Vec<_>>();
         struct Origin {
             name: &'static str,
             c: Chargen,
@@ -428,6 +426,9 @@ mod chargen_tests {
             area: &'static str,
             appearance: i32,
         }
+
+        let poultices = || vec![("gen_im_qck_health_101".to_owned(), 3)];
+        let worn = |list: &[(i32, &str)]| list.iter().map(|(s, r)| (*s, (*r).to_owned())).collect::<Vec<_>>();
         let origins = [
             Origin {
                 name: "human mage",

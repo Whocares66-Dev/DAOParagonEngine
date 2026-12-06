@@ -160,8 +160,6 @@ fn an_end_takes_its_steps_in_the_exes_order() {
 /// 0x007FCBE5, 0x007FCBF4, 0x007FCC01, 0x007FCC16]
 #[test]
 fn an_end_delivers_one_chargen_end_with_the_messages_words() {
-    let w = world();
-    let module = w.module();
     struct Case {
         case: &'static str,
         m: CharGenEnd,
@@ -175,6 +173,9 @@ fn an_end_delivers_one_chargen_end_with_the_messages_words() {
         row("a level-up's end", CharGenEnd { creature: 77, mode: 1, exit: 1, }),
         row("words passed on unread", CharGenEnd { creature: 5, mode: 3, exit: -4, }),
     ];
+
+    let w = world();
+    let module = w.module();
     for Case { case, m } in CASES {
         let steps = end(&w, &m, true, true);
         assert_eq!(

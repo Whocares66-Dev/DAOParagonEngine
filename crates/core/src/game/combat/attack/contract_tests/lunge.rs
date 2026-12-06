@@ -171,6 +171,13 @@ fn a_lunge_lasts_until_its_command_ends() {
 /// 0x007A62C4, 0x007A62CB, 0x007A630F, 0x007A6342]
 #[test]
 fn only_a_creature_with_turn_attacks_strikes_to_the_side() {
+    /// How a case turns the attacker.
+    #[derive(Clone, Copy, Debug)]
+    enum Turned {
+        Facing(f32),
+        Orientation(Vec3),
+    }
+
     /// Fixture: the ogre's appearance row, the one with turn attacks.
     const OGRE: i32 = 47;
     const TURN_ATTACKS: Tables = Tables {
@@ -187,12 +194,6 @@ fn only_a_creature_with_turn_attacks_strikes_to_the_side() {
         (pitched.to_angle() + 90.0).abs() < 1e-3,
         "its bearing is still the target's"
     );
-    /// How a case turns the attacker.
-    #[derive(Clone, Copy, Debug)]
-    enum Turned {
-        Facing(f32),
-        Orientation(Vec3),
-    }
     #[rustfmt::skip]
     let cases = [
         ("90 degrees off", OGRE, Turned::Facing(0.0), true),

@@ -27,6 +27,10 @@ fn end_attack(world: &mut World, attacker: u32, target: u32) {
 /// MeleeRing::ReleaseClaim 0x007CC000; ClearClaimMargin 0x007CB1C0; EndShared 0x00746900 at 0x00746A65]
 #[test]
 fn a_commands_end_releases_its_claim_on_that_targets_rings() {
+    // Through a whole attack: the claim its approach made is released when the command ends by a clear.
+    /// More rings than a creature has (`CreateMeleeRings` 0x006AC2A0: ring 0 and tables 125 to 133).
+    const RINGS: usize = 10;
+
     #[derive(Clone, Copy)]
     enum Ends {
         /// The attacker's attack on the target it claimed on.
@@ -96,9 +100,6 @@ fn a_commands_end_releases_its_claim_on_that_targets_rings() {
             );
         }
     }
-    // Through a whole attack: the claim its approach made is released when the command ends by a clear.
-    /// More rings than a creature has (`CreateMeleeRings` 0x006AC2A0: ring 0 and tables 125 to 133).
-    const RINGS: usize = 10;
     let held = |s: &Stage, t: u32, a: u32| (0..RINGS).any(|ring| claimants(&s.w, t, ring).contains(&a));
     let (mut s, a, t) = fight(FAR);
     attack(&mut s, a, t, HIT);

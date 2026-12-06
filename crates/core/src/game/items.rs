@@ -997,6 +997,20 @@ mod items_tests {
     /// heraldry list a save keeps, GFF4 0x3FC6).
     #[test]
     fn slot_of_inventory_slot_and_mask_to_slot_pick_the_appearance_slot_that_equip_and_unequip_write() {
+        /// Fixture: a chest item's base item and variation.
+        const BASE_ITEM: u16 = 123;
+        /// Fixture: a chest item's variation.
+        const VARIATION: u8 = 4;
+        /// Fixture: the chest's inventory slot.
+        const CHEST: i32 = 4;
+        /// Fixture: a heraldry byte.
+        const HERALDRY: u8 = 9;
+        /// Fixture: a material.
+        const MATERIAL: i32 = 33;
+        // An inventory slot with no appearance slot writes nothing.
+        /// Fixture: an inventory slot with no appearance slot.
+        const NO_APPEARANCE_SLOT: i32 = 3;
+
         use crate::animation::character::{
             NO_BASE_ITEM, NO_SLOT, NO_VARIATION, SlotLooks, mask_to_slot, slot_of_inventory_slot,
         };
@@ -1010,16 +1024,6 @@ mod items_tests {
             [1, NO_SLOT, 19, NO_SLOT]
         );
         let mut looks = SlotLooks::default();
-        /// Fixture: a chest item's base item and variation.
-        const BASE_ITEM: u16 = 123;
-        /// Fixture: a chest item's variation.
-        const VARIATION: u8 = 4;
-        /// Fixture: the chest's inventory slot.
-        const CHEST: i32 = 4;
-        /// Fixture: a heraldry byte.
-        const HERALDRY: u8 = 9;
-        /// Fixture: a material.
-        const MATERIAL: i32 = 33;
         looks.set_slot_from_item(CHEST, BASE_ITEM, VARIATION, HERALDRY, MATERIAL);
         assert_eq!((looks.heraldry[0], looks.material[0]), (Some(HERALDRY), MATERIAL));
         // The base item and variation are kept too (0x00748DA0: SetSlotBaseItem, SetSlotVariation), read by 0x00747CF0, 0x00747D30.
@@ -1027,9 +1031,6 @@ mod items_tests {
             (looks.get_slot_base_item(0), looks.get_slot_variation(0)),
             (BASE_ITEM, VARIATION)
         );
-        // An inventory slot with no appearance slot writes nothing.
-        /// Fixture: an inventory slot with no appearance slot.
-        const NO_APPEARANCE_SLOT: i32 = 3;
         looks.set_slot_from_item(NO_APPEARANCE_SLOT, BASE_ITEM, VARIATION, HERALDRY, MATERIAL);
         assert_eq!(looks.heraldry.iter().flatten().count(), 1);
         looks.clear_inventory_slot(CHEST);

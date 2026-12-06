@@ -710,6 +710,14 @@ fn the_follow_runs_only_with_someone_to_follow() {
 /// 0x00631DAF, 0x00631DB3, 0x00631DBA, 0x00631DE4]
 #[test]
 fn a_followers_slot_is_its_place_in_the_lists() {
+    /// A creature far off in the hero's area made a pool member out of the active party.
+    fn camp(w: &mut World) -> u32 {
+        let c = stranger(w, "camp");
+        put(w, c, Vec3::new(50.0, 0.0, 0.0));
+        set_follower_state(w, c, AVAILABLE);
+        c
+    }
+
     // (case, followers, the setup giving the follower and the leader asked about, the slot: -1 and below none)
     #[rustfmt::skip]
     let cases: [(&str, usize, fn(&mut World, &[u32]) -> (u32, u32), i32); 14] = [
@@ -744,13 +752,6 @@ fn a_followers_slot_is_its_place_in_the_lists() {
         }, 0),
         ("a stranger", 1, |w, _| (stranger(w, "stranger"), w.hero()), -1),
     ];
-    /// A creature far off in the hero's area made a pool member out of the active party.
-    fn camp(w: &mut World) -> u32 {
-        let c = stranger(w, "camp");
-        put(w, c, Vec3::new(50.0, 0.0, 0.0));
-        set_follower_state(w, c, AVAILABLE);
-        c
-    }
     for (case, n, setup, slot) in cases {
         let (mut w, f) = party(n, BEHIND);
         let (follower, leader) = setup(&mut w, &f);

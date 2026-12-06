@@ -288,6 +288,13 @@ fn fan_grid() -> (WalkGrid, Vec2) {
 /// under 180; none with no step]
 #[test]
 fn the_fans_candidates_are_rings_a_step_apart_each_angle_before_its_mirror() {
+    struct Ring {
+        name: &'static str,
+        reach: f32,
+        d: f32,
+        candidates: usize,
+    }
+
     let (g, start) = fan_grid();
     let rings = |reach: f32| {
         let mut ds: Vec<f32> = Vec::new();
@@ -302,12 +309,6 @@ fn the_fans_candidates_are_rings_a_step_apart_each_angle_before_its_mirror() {
     let close = |a: Vec<f32>, b: &[f32]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < NEAR);
     assert!(close(rings(1.0), &[0.25, 0.5, 0.75, 1.0]), "{:?}", rings(1.0));
     assert!(close(rings(0.3), &[0.25]) && close(rings(0.1), &[0.1]));
-    struct Ring {
-        name: &'static str,
-        reach: f32,
-        d: f32,
-        candidates: usize,
-    }
     #[rustfmt::skip]
     let per_ring = [
         Ring { name: "at the step: 45 degrees", reach: 1.0, d: 0.25, candidates: 7 },

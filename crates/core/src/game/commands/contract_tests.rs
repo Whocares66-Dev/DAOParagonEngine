@@ -396,12 +396,13 @@ impl MovementAnimation<()> for StageClips {
         None
     }
     fn enter_stop(&mut self, controller: &MovementController<()>, remaining: f32) -> Option<Held<()>> {
+        /// The least share of its travel a stop clip is scaled to (`EnterStop` 0x00A6AD50).
+        const LEAST_SCALE: f32 = 0.25;
+
         self.stops.push(remaining);
         if controller.anim.stop_row() != STOP_ROW {
             return None;
         }
-        /// The least share of its travel a stop clip is scaled to (`EnterStop` 0x00A6AD50).
-        const LEAST_SCALE: f32 = 0.25;
         let scale = if remaining < 0.0 {
             1.0
         } else {

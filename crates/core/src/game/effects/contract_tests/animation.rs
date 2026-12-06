@@ -138,6 +138,30 @@ struct TopCase {
 /// 0x00A64640: the scan from the back and the `JLE` at 0x00A6469E]
 #[test]
 fn the_top_is_the_highest_priority_above_0_the_later_of_equals() {
+    // The same through the script's applies.
+    const LOW: i32 = 1502;
+    const EQUAL: i32 = 1501;
+    const UNRANKED: i32 = 1503;
+    const ROWS: Tables = Tables {
+        ints: &[
+            (136, "Priority", SCRIPTED, 5),
+            (136, "Animation", SCRIPTED, 300),
+            (136, "Priority", EQUAL, 5),
+            (136, "Animation", EQUAL, 301),
+            (136, "Priority", LOW, 3),
+            (136, "Animation", LOW, 302),
+            (136, "Priority", UNRANKED, 0),
+            (136, "Animation", UNRANKED, 303),
+        ],
+        ..Tables::NONE
+    };
+    struct Case {
+        case: &'static str,
+        kind: i32,
+        duration_type: i32,
+        after: Option<i32>,
+    }
+
     let death = EffectData {
         duration_type: DURATION_DEATH,
         ..ranked(1, LOOP_ROW, 0)
@@ -167,30 +191,7 @@ fn the_top_is_the_highest_priority_above_0_the_later_of_equals() {
         let (w, c) = listing(effects);
         assert_eq!(top_id(&w, c), top, "{case}");
     }
-    // The same through the script's applies.
-    const LOW: i32 = 1502;
-    const EQUAL: i32 = 1501;
-    const UNRANKED: i32 = 1503;
-    const ROWS: Tables = Tables {
-        ints: &[
-            (136, "Priority", SCRIPTED, 5),
-            (136, "Animation", SCRIPTED, 300),
-            (136, "Priority", EQUAL, 5),
-            (136, "Animation", EQUAL, 301),
-            (136, "Priority", LOW, 3),
-            (136, "Animation", LOW, 302),
-            (136, "Priority", UNRANKED, 0),
-            (136, "Animation", UNRANKED, 303),
-        ],
-        ..Tables::NONE
-    };
     let (mut w, c) = holder("");
-    struct Case {
-        case: &'static str,
-        kind: i32,
-        duration_type: i32,
-        after: Option<i32>,
-    }
     #[rustfmt::skip]
     let applies: [Case; 5] = [
         Case { case: "priority 0 owns nothing", kind: UNRANKED, duration_type: DURATION_PERMANENT, after: None },
@@ -1075,6 +1076,13 @@ fn a_living_creature_under_a_death_top_is_put_to_death_at_its_update() {
 /// [CSSubActionHandler::ExecuteEffect 0x007AAC10 at 0x007AACFD; SkipToStateLoop 0x00696060]
 #[test]
 fn a_pose_starts_at_its_states_loop_for_a_creature_already_in_the_state() {
+    struct Case {
+        case: &'static str,
+        current: i32,
+        flag: i32,
+        row: i32,
+    }
+
     let rows = overwhelm_tables(
         TableRows::default()
             .int(ANY, "State", 2019, 2)
@@ -1083,12 +1091,6 @@ fn a_pose_starts_at_its_states_loop_for_a_creature_already_in_the_state() {
             .int(ANY, "TransitionTo", 2019, 2020)
             .int(ANY, "Type", 2020, 1),
     );
-    struct Case {
-        case: &'static str,
-        current: i32,
-        flag: i32,
-        row: i32,
-    }
     #[rustfmt::skip]
     let cases: [Case; 3] = [
         Case { case: "the same state: its loop", current: 2053, flag: 0, row: 2020 },
@@ -1123,6 +1125,22 @@ fn a_pose_starts_at_its_states_loop_for_a_creature_already_in_the_state() {
 /// [CSSubActionHandler::ExecuteEffect 0x007AAC10]
 #[test]
 fn a_pose_ends_on_its_transition_past_a_loop_or_the_pause() {
+    // The holder's model has the clip of row 21 in a tree whose node plays once, though its Type says it loops: whether
+    // it loops is the holder's (`CCObject::IsAnimationLooping` 0x00695390, the tree's flag before the table), so the
+    // pose ends on it.
+    struct OnceNode;
+    impl Data for OnceNode {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+            Data::m2da_int(&ROWS, table, column, row, file)
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == crate::tables::anim_base::ID && column == "AnimName").then(|| format!("anim{row}"))
+        }
+        fn clip_loops(&self, _: &crate::animation::trees::TreeSet, row: i32) -> crate::animation::ClipNodeLoops {
+            Some(Some(row != 21))
+        }
+    }
+
     const ROWS: Tables = Tables {
         ints: &[
             (crate::tables::anim_base::ID, "TransitionTo", 10, 11),
@@ -1149,21 +1167,6 @@ fn a_pose_ends_on_its_transition_past_a_loop_or_the_pause() {
     let (w, c) = listing(Vec::new());
     for Case { case, row, end } in cases {
         assert_eq!(pose_end_row(&w, &ROWS, c, row), end, "{case}");
-    }
-    // The holder's model has the clip of row 21 in a tree whose node plays once, though its Type says it loops: whether
-    // it loops is the holder's (`CCObject::IsAnimationLooping` 0x00695390, the tree's flag before the table), so the
-    // pose ends on it.
-    struct OnceNode;
-    impl Data for OnceNode {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-            Data::m2da_int(&ROWS, table, column, row, file)
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == crate::tables::anim_base::ID && column == "AnimName").then(|| format!("anim{row}"))
-        }
-        fn clip_loops(&self, _: &crate::animation::trees::TreeSet, row: i32) -> crate::animation::ClipNodeLoops {
-            Some(Some(row != 21))
-        }
     }
     assert_eq!(pose_end_row(&w, &OnceNode, c, 20), 21, "the tree's node plays once");
 }
@@ -1705,6 +1708,12 @@ fn taken(e: &EffectData) -> (bool, bool, bool) {
 /// [CGameEffect::IsSync 0x00A653D0]
 #[test]
 fn which_effects_are_sync() {
+    struct Case {
+        case: &'static str,
+        e: EffectData,
+        sync: bool,
+    }
+
     let no_animation = EffectData {
         animation: 0,
         ..half(1, TYPE_GRABBING, 1, GRAB, 2)
@@ -1713,11 +1722,6 @@ fn which_effects_are_sync() {
         priority: 0,
         ..half(1, TYPE_GRABBING, 1, GRAB, 2)
     };
-    struct Case {
-        case: &'static str,
-        e: EffectData,
-        sync: bool,
-    }
     #[rustfmt::skip]
     let cases: [Case; 8] = [
         Case { case: "a grab's half, whose ability has a sync row", e: half(1, TYPE_GRABBING, 1, GRAB, 2), sync: true },
@@ -1739,17 +1743,18 @@ fn which_effects_are_sync() {
 /// 0x0079F4F0]
 #[test]
 fn a_sync_effects_partner_is_the_named_creature_or_the_creator() {
-    let (attacker, victim) = (1, 2);
-    let names_none = EffectData {
-        script: DataArrays::default(),
-        ..half(1, TYPE_GRABBING, attacker, GRAB, victim)
-    };
     struct Case {
         case: &'static str,
         holder: u32,
         e: EffectData,
         other: u32,
     }
+
+    let (attacker, victim) = (1, 2);
+    let names_none = EffectData {
+        script: DataArrays::default(),
+        ..half(1, TYPE_GRABBING, attacker, GRAB, victim)
+    };
     #[rustfmt::skip]
     let cases: [Case; 3] = [
         Case { case: "the attacker's own half: its victim", holder: attacker, e: half(1, TYPE_GRABBING, attacker, GRAB, victim), other: victim },
@@ -2572,15 +2577,16 @@ fn the_execute_effect_takes_over_what_the_start_took() {
 /// 0x007A0DC0, called at 0x00698E3A, 0x00655643, 0x007A3F48, 0x007A42AD]
 #[test]
 fn a_holder_moved_elsewhere_loses_its_sync_effects() {
-    let grab = |id: i32, ability: i32, duration_type: i32| EffectData {
-        duration_type,
-        ..half(id, TYPE_GRABBED, 1, ability, 2)
-    };
     struct Case {
         case: &'static str,
         effects: Vec<EffectData>,
         kept: Vec<i32>,
     }
+
+    let grab = |id: i32, ability: i32, duration_type: i32| EffectData {
+        duration_type,
+        ..half(id, TYPE_GRABBED, 1, ability, 2)
+    };
     let cases: [Case; 4] = [
         Case {
             case: "every sync effect goes, temporary or permanent",

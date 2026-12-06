@@ -9,6 +9,9 @@ use super::*;
 /// 0x007A42F1..0x007A4306, 0x007A4352; with no grid the location is the spot]
 #[test]
 fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
+    // On the stage, from the script commands.
+    const THERE: Vec3 = Vec3::new(4.0, 3.0, 0.0);
+
     let there = Vec3::new(3.0, 0.0, 0.0);
     let spot = Vec3::new(3.5, 0.5, 0.0);
     // (case, the location's orientation, the safe spot found over open ground (None: no grid), where it lands)
@@ -36,8 +39,6 @@ fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
         assert!(completes(&mut w, c).is_empty(), "{case}: the start ends nothing");
         assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)], "{case}");
     }
-    // On the stage, from the script commands.
-    const THERE: Vec3 = Vec3::new(4.0, 3.0, 0.0);
     let (mut s, c) = alone();
     s.bodies.get_mut(&c).unwrap().landing = Some(THERE);
     let place = Location {

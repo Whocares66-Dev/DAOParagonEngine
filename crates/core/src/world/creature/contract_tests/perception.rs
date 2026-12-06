@@ -688,6 +688,13 @@ enum Blocks {
 /// find it blocking sight; open or inactive, it shall not. [0x0074BCC0; statecnt_door's BlockVis column]
 #[test]
 fn a_door_blocks_sight_while_closed_and_active() {
+    // (case, its state, active or not, blocking or not)
+    const CASES: [(&str, i32, Door, Blocks); 3] = [
+        ("closed", 0, Door::Active, Blocks::Blocking),
+        ("open", 2, Door::Active, Blocks::Clear),
+        ("closed and inactive", 0, Door::Inactive, Blocks::Clear),
+    ];
+
     let rows = crate::test_support::Placeables::default()
         .state(crate::test_support::ANY, 0, [0, 0, 0, 0, 0, 0, 1])
         .state(
@@ -695,12 +702,6 @@ fn a_door_blocks_sight_while_closed_and_active() {
             crate::test_support::ANY,
             [0, 0, 0, 0, 0, 0, 0],
         );
-    // (case, its state, active or not, blocking or not)
-    const CASES: [(&str, i32, Door, Blocks); 3] = [
-        ("closed", 0, Door::Active, Blocks::Blocking),
-        ("open", 2, Door::Active, Blocks::Clear),
-        ("closed and inactive", 0, Door::Inactive, Blocks::Clear),
-    ];
     for (case, state, door_is, blocks) in CASES {
         let (mut w, area) = world();
         let door = placeable(&mut w, area, Vec3::ZERO);

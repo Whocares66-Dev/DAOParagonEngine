@@ -402,6 +402,9 @@ fn a_players_command_runs_player_command_added_before_its_clear() {
 /// type 0x5A, the creator the creature's id, the target the object]
 #[test]
 fn the_players_attack_order_goes_in_front_after_its_soft_clear_then_tells_the_creature() {
+    // (case, the ordered is a creature)
+    const CASES: [(&str, bool); 2] = [("a creature", true), ("the area, no creature", false)];
+
     use crate::gui::explore_actions::{ORDER_RECEIVED, attack_order};
     use crate::scripting::commands::names::{GET_EVENT_TARGET, SET_LOCAL_OBJECT};
     // The event's target, kept by the creature's script as it runs ORDER_RECEIVED (the recorder keeps its creator).
@@ -415,8 +418,6 @@ fn the_players_attack_order_goes_in_front_after_its_soft_clear_then_tells_the_cr
             action(SET_LOCAL_OBJECT, 3),
         ],
     );
-    // (case, the ordered is a creature)
-    const CASES: [(&str, bool); 2] = [("a creature", true), ("the area, no creature", false)];
     for (case, creature) in CASES {
         let (mut s, c) = alone();
         s.data = Some(&CommandsGda);

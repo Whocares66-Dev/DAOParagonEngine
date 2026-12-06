@@ -43,14 +43,15 @@ impl Loader<'_> {
         mesh: &daolib_sys::MeshRef,
         told: bool,
     ) -> Option<LightmapPart> {
+        use paragon_core::rendering::material_instance::node::{
+            DEFAULT_LIGHTMAP_OFFSET_SCALE, Lightmap, choose_lightmap,
+        };
+
         let lower = mesh.material.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key);
         let requests = object.as_ref().map_or(&[][..], |o| o.texture_requests.as_slice());
         let instance_id = if told { placed.instance_id.as_str() } else { "" };
-        use paragon_core::rendering::material_instance::node::{
-            DEFAULT_LIGHTMAP_OFFSET_SCALE, Lightmap, choose_lightmap,
-        };
         let records = placed.parts.iter().map(|p| p.part.as_str());
         match choose_lightmap(records, instance_id, &mesh.part, requests)? {
             Lightmap::Record(i) => placed.parts.get(i).cloned(),

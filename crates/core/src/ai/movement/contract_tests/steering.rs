@@ -379,6 +379,12 @@ fn the_heading_and_facing_are_the_direction_turned_by_the_yaw() {
 /// 0x007637BB-0x00763805; the bound 0x00B1CEF0]
 #[test]
 fn the_drive_is_asked_on_a_change_or_when_not_driven() {
+    struct Case {
+        name: &'static str,
+        length: f32,
+        run: bool,
+    }
+
     let mut s = settled(Vec3::Y, 1.0, 40.0);
     assert!(s.apply_steering(Some(40.0), true).is_none(), "driven, unchanged");
     assert!(
@@ -395,11 +401,6 @@ fn the_drive_is_asked_on_a_change_or_when_not_driven() {
     let steer = s.apply_steering(Some(100.0), true).unwrap();
     assert_eq!((steer.heading, steer.facing, steer.yaw), (s.heading, s.facing, s.yaw));
     assert!(s.yaw == 100.0 && (s.heading - 10.0).abs() < ANGLE_TOLERANCE);
-    struct Case {
-        name: &'static str,
-        length: f32,
-        run: bool,
-    }
     #[rustfmt::skip]
     let cases = [
         Case { name: "0.95 itself walks", length: 0.95, run: false },

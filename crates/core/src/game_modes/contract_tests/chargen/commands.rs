@@ -30,6 +30,15 @@ fn start_char_gen_asks_for_creation_only_for_a_creature() {
 /// 0x0071BE90 at 0x0066C54C, 0x0066C55A]
 #[test]
 fn the_background_defaults_row_is_race_class_and_background_or_minus_1() {
+    struct Case<'a> {
+        case: &'a str,
+        o: u32,
+        answer: i32,
+    }
+    fn row<'a>(case: &'a str, o: u32, answer: i32) -> Case<'a> {
+        Case { case, o, answer }
+    }
+
     let mut w = world();
     let hero = w.hero();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
@@ -45,14 +54,6 @@ fn the_background_defaults_row_is_race_class_and_background_or_minus_1() {
         p.store(BACKGROUND, BASE, 5.0);
     }
 
-    struct Case<'a> {
-        case: &'a str,
-        o: u32,
-        answer: i32,
-    }
-    fn row<'a>(case: &'a str, o: u32, answer: i32) -> Case<'a> {
-        Case { case, o, answer }
-    }
     let cases = [
         row("a creature with stats", made, 3_205),
         row("a creature without stats", bare, -1),

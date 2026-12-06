@@ -101,6 +101,14 @@ fn a_drawn_bow_or_staff_shifts_the_sight_to_the_right() {
 /// 0x0067C7B1, 0x0067C7D7..0x0067C827, 0x0067C88C, 0x0067C896, 0x0067C89A, 0x0067C8AC]
 #[test]
 fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
+    // The attack's own ray takes the shift of a drawn bow on the level, though the target is higher.
+    /// Fixture: bitm_base's row 9, a bow (Type 6).
+    const BOW_ROW: i32 = 9;
+    const BOWS: Tables = Tables {
+        ints: &[(6, "Type", BOW_ROW, 6)],
+        ..Tables::NONE
+    };
+
     let (mut w, area) = world();
     let me = creature(&mut w, area, 0, Vec3::new(0.0, 0.0, 2.0));
     w.model_state_mut(me).unwrap().posed.head = Some(2.4);
@@ -151,13 +159,6 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
         (unshifted.x - 1.0).abs() < TOLERANCE && (unshifted.y - 1.0).abs() < TOLERANCE,
         "{unshifted:?}"
     );
-    // The attack's own ray takes the shift of a drawn bow on the level, though the target is higher.
-    /// Fixture: bitm_base's row 9, a bow (Type 6).
-    const BOW_ROW: i32 = 9;
-    const BOWS: Tables = Tables {
-        ints: &[(6, "Type", BOW_ROW, 6)],
-        ..Tables::NONE
-    };
     let (mut w, _, a, t) = crate::game::combat::attack::tests_support::fight(HIT, 0);
     w.place_mut(t).unwrap().position = Vec3::new(3.0, 0.0, 4.0);
     let bow = weapon(&mut w, BOW_ROW);

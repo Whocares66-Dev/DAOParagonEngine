@@ -340,6 +340,8 @@ mod tests {
     /// enciphered or compressed, an entry's bytes shall be refused.
     #[test]
     fn an_enciphered_archives_directory_is_read_and_its_bytes_refused() {
+        const COMPRESSED: u32 = 1 << 29;
+
         const BLOWFISH: u32 = 2 << 4;
         let bytes = archive(Version::V22, BLOWFISH, &[("kcc100.ncs", "cipher")]);
         let directory = Directory::read(&bytes).expect("a directory");
@@ -350,7 +352,6 @@ mod tests {
         assert_eq!(directory.entries[0].size, 6);
         assert!(directory.bytes_of(&bytes, &directory.entries[0]).is_err());
 
-        const COMPRESSED: u32 = 1 << 29;
         let packed = archive(Version::V22, COMPRESSED, &[("a.gda", "z")]);
         let directory = Directory::read(&packed).expect("a directory");
         assert_eq!(directory.header.compression(), 1);

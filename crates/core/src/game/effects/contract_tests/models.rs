@@ -67,18 +67,19 @@ fn a_weapon_model_rebuild_suspends_the_hand_items_and_resumes_an_active_creature
 /// 0x006BE004, 0x006BE09F, 0x006BE0AF, 0x006BE0F0]
 #[test]
 fn a_model_built_for_a_changed_appearance_resumes_the_creatures_and_items_effects() {
-    use crate::gui::GameMode::{Explore, Loading};
-    let unmade = |holder| {
-        let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, holder, FIRST_ID);
-        e.script.set_ints(vec![VISUAL]);
-        e
-    };
     struct Case {
         case: &'static str,
         changed: bool,
         mode: GameMode,
         made: bool,
     }
+
+    use crate::gui::GameMode::{Explore, Loading};
+    let unmade = |holder| {
+        let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, holder, FIRST_ID);
+        e.script.set_ints(vec![VISUAL]);
+        e
+    };
     #[rustfmt::skip]
     let cases: [Case; 3] = [
         Case { case: "the same appearance", changed: false, mode: Explore, made: false },
@@ -118,6 +119,12 @@ fn a_model_built_for_a_changed_appearance_resumes_the_creatures_and_items_effect
 /// 0x006BDD57, 0x006BDD61]
 #[test]
 fn a_model_build_resumes_a_combat_humanoids_hand_items_unless_its_model_type_is_s() {
+    struct Case {
+        case: &'static str,
+        row: i32,
+        resumed: bool,
+    }
+
     let cells = [
         (5, "CombatModelTree", "combat_humanoid.anb"),
         (5, "ModelType", "P"),
@@ -132,11 +139,6 @@ fn a_model_build_resumes_a_combat_humanoids_hand_items_unless_its_model_type_is_
     let rows = cells.iter().fold(TableRows::default(), |t, &(row, column, value)| {
         t.text(crate::TABLE_APPEARANCE, column, row, value)
     });
-    struct Case {
-        case: &'static str,
-        row: i32,
-        resumed: bool,
-    }
     #[rustfmt::skip]
     let cases: [Case; 5] = [
         Case { case: "a combat humanoid of model type P", row: 5, resumed: true },

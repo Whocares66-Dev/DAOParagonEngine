@@ -67,6 +67,9 @@ fn a_loaded_creature_faces_along_the_quaternions_y_axis() {
 /// keeping pitch and roll, `CCObject::OnOrientationChanged` 0x006955C0]
 #[test]
 fn a_saved_rotation_is_the_models_turn_or_without_a_model_its_vector_with_no_roll() {
+    /// The tolerance of a vector read back through a quaternion made of angles.
+    const READ_BACK_TOLERANCE: f32 = 1e-3;
+
     /// A case: the object, how its rotation was last set, and the vector a load of the saved rotation faces along.
     struct Case {
         name: &'static str,
@@ -95,8 +98,6 @@ fn a_saved_rotation_is_the_models_turn_or_without_a_model_its_vector_with_no_rol
         Case { name: "a turned placeable keeps its pitch and roll", kind: ObjectType::Placeable, set: Set::Loaded(rolled, Some(-70.0)), reads_back: Quat::from_yaw_pitch_roll(-70.0, 10.0, 20.0).y_axis() },
         Case { name: "a placeable with no model writes no roll", kind: ObjectType::Placeable, set: Set::Modelless(ROLLED_30_DEGREES), reads_back: ROLLED_30_DEGREES.y_axis() },
     ];
-    /// The tolerance of a vector read back through a quaternion made of angles.
-    const READ_BACK_TOLERANCE: f32 = 1e-3;
     for case in cases {
         let (mut w, a) = world();
         let o = object(&mut w, a, case.kind, "o", Vec3::ZERO);

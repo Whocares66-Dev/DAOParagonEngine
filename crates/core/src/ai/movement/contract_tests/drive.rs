@@ -347,6 +347,8 @@ fn a_creature_held_from_moving_fails_its_drive_at_once() {
 /// 0x007A8D5B, 0x007A8DC2-0x007A8E1F]
 #[test]
 fn a_drives_first_run_gives_the_direction_the_weapon_state_and_a_replan() {
+    use crate::game::combat::combat_data::CombatState;
+
     struct Case {
         name: &'static str,
         start_in_combat: bool,
@@ -360,7 +362,6 @@ fn a_drives_first_run_gives_the_direction_the_weapon_state_and_a_replan() {
         Case { name: "begun in combat: draw, though out of it at the run", start_in_combat: true, drawn: false, run_in_combat: false, weapon_mode: 1 },
         Case { name: "the template draws", start_in_combat: false, drawn: true, run_in_combat: false, weapon_mode: 1 },
     ];
-    use crate::game::combat::combat_data::CombatState;
     for case in cases {
         let mut w = World::default();
         let c = controlled_driver(&mut w);

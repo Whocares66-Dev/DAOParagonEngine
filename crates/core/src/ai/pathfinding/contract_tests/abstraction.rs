@@ -288,6 +288,13 @@ fn a_super_entrances_child_is_the_first_match_top_left_bottom_left_top_right_bot
 /// only the left two children of a super entrance. [FindChildEntrance 0x00A4A080: 0x00A4A0D6, 0x00A4A0E9]
 #[test]
 fn a_goal_in_the_last_odd_column_drops_the_right_children() {
+    struct Goal {
+        name: &'static str,
+        node: (u32, u8),
+        goal_block: u32,
+        child: Option<(u32, u8)>,
+    }
+
     let mut g = open_of(10);
     let entrance = |parent: u8| Entrance {
         column: 5,
@@ -301,12 +308,6 @@ fn a_goal_in_the_last_odd_column_drops_the_right_children() {
         coarse_level(4, 3, 2, first),
         coarse_level(8, 2, 1, vec![vec![entrance(NO_PARENT_ENTRANCE)]; 2]),
     ]);
-    struct Goal {
-        name: &'static str,
-        node: (u32, u8),
-        goal_block: u32,
-        child: Option<(u32, u8)>,
-    }
     #[rustfmt::skip]
     let rows = [
         Goal { name: "a goal off the last column: all four, block 1 found", node: (0, 0), goal_block: 0, child: Some((1, 0)) },

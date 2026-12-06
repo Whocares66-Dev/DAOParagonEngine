@@ -64,17 +64,18 @@ fn set_sound_set_stores_a_new_name_and_its_default() {
 /// 0x006BD0E0: 0x006BD13C, 0x006BD14D, 0x006BD173, 0x006BD182; SoundManager::UnloadProject 0x005B8630]
 #[test]
 fn a_set_change_unloads_the_old_project_then_loads_the_new() {
-    use ProjectStep::{Load, Unload};
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    let load = |name: &str| Load(c, name.to_owned());
-    let unload = |name: &str| Unload(name.to_owned());
     struct Row {
         case: &'static str,
         name: &'static str,
         default: bool,
         steps: Vec<ProjectStep>,
     }
+
+    use ProjectStep::{Load, Unload};
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    let load = |name: &str| Load(c, name.to_owned());
+    let unload = |name: &str| Unload(name.to_owned());
     // In this order, on one creature.
     #[rustfmt::skip]
     let rows = [

@@ -163,11 +163,6 @@ fn the_reset_message_clears_the_token_then_refreshes_and_publishes_the_new_hero(
 /// is empty. [SaveLoadProxy::ResetForPregame 0x006D0720: 0x006D077C, 0x006D07BA, 0x006D07DB, 0x006D07E9, 0x006D086F]
 #[test]
 fn the_start_menu_chooses_the_first_hero_listed_or_none() {
-    let hero = |name: &str| HeroEntry {
-        name: name.into(),
-        folder: name.into(),
-        ..Default::default()
-    };
     // (case, heroes listed, hero chosen after)
     struct Case<'a> {
         case: &'a str,
@@ -177,6 +172,12 @@ fn the_start_menu_chooses_the_first_hero_listed_or_none() {
     fn row<'a>(case: &'a str, heroes: Vec<HeroEntry>, chosen: &'a str) -> Case<'a> {
         Case { case, heroes, chosen }
     }
+
+    let hero = |name: &str| HeroEntry {
+        name: name.into(),
+        folder: name.into(),
+        ..Default::default()
+    };
     let cases = [
         row("heroes listed", vec![hero("Aeducan"), hero("Surana")], "Aeducan"),
         row("an empty list", vec![], ""),

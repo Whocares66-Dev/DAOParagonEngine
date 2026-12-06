@@ -592,12 +592,13 @@ fn a_lines_voice_follows_the_party_leaders_gender() {
 /// 0x0068D584, 0x0068D629, 0x0068D641; Vector3::Normalized 0x00451A30]
 #[test]
 fn the_close_up_stands_along_the_way_to_the_partner() {
+    // (case, facing, eyes, partner, the camera's x and y, and z where asked; tolerance 1e-4)
+    struct Case(&'static str, Vec3, Option<Vec3>, Option<Vec3>, f32, f32, Option<f32>);
+
     let swing = 15f32.to_radians();
     let eyes = Some(Vec3::new(0.0, 0.0, 1.7));
     let facing_y = Vec3::new(0.0, 1.0, 0.0);
     let facing_x = Vec3::new(1.0, 0.0, 0.0);
-    // (case, facing, eyes, partner, the camera's x and y, and z where asked; tolerance 1e-4)
-    struct Case(&'static str, Vec3, Option<Vec3>, Option<Vec3>, f32, f32, Option<f32>);
     let along = |d: f32| (d * swing.cos(), d * swing.sin());
     let (x09, y09) = along(SHOT_DISTANCE);
     let (x9, y9) = along(9.0);

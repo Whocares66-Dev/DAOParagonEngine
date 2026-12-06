@@ -2591,12 +2591,13 @@ mod tests {
         /// nothing moves; a speed the fall leaves still moves the offset.
         #[test]
         fn pull_to_party_0x0076fdd0_the_falling_speed_stops_at_zero_and_moves_nothing() {
+            /// Fixture: a speed above one frame's fall of 900 / 60.
+            const FAST: f32 = 40.0;
+
             let pan = Vec3::new(0.0, 1.0, 0.5);
             let focus = Vec3::new(0.0, 2.0, 0.0);
             let stopped = pulled(pan, Vec3::ZERO, focus, &[Vec3::ZERO], true);
             assert_eq!((stopped.pull_speed, stopped.pan), (0.0, pan));
-            /// Fixture: a speed above one frame's fall of 900 / 60.
-            const FAST: f32 = 40.0;
             let stage = Stage {
                 party: Party {
                     members: vec![member_at(Vec3::ZERO, true)],

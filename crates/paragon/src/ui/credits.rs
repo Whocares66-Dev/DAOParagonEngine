@@ -59,9 +59,10 @@ fn refresh_credit_entries(
     install: &daolib_sys::Index,
     talks: &Talks,
 ) -> Vec<paragon_core::gui::mode_effects::CreditEntry> {
+    use paragon_core::gui::mode_effects::handle_message_refresh_credit_entries_message as refresh;
+
     let records = install.addins(); // the manager's records, 0x0064D8C4 to 0x0064D8D5
     let add_ins: Vec<(&str, &str)> = records.iter().map(|r| (r.name.as_str(), r.title.as_str())).collect();
-    use paragon_core::gui::mode_effects::handle_message_refresh_credit_entries_message as refresh;
     let title = talks.string(CREDITS_TITLE_STRING).unwrap_or_default();
     refresh(&title, &add_ins, &daolib_sys::language(), |file| install.has(file)) // text factory 0x00788FA0; GetLocalizedText 0x005EDEE0
 }

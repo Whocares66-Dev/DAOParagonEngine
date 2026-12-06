@@ -1340,7 +1340,6 @@ mod tests {
 
     #[test]
     fn a_placeables_lock_rank_treasure_and_maximum_health_survive_a_save() {
-        let (mut world, chest) = placeable_world("chest");
         const KEPT: [(&str, i32); 6] = [
             ("placeable.trap.checks.detection", 30),
             ("placeable.trap.checks.disarm", 35),
@@ -1349,6 +1348,8 @@ mod tests {
             ("placeable.container.treasure_category", 7),
             ("placeable.lock.pick_lock", 25),
         ];
+
+        let (mut world, chest) = placeable_world("chest");
         for (key, v) in KEPT {
             world.set_object_field(chest, key, paragon_core::world::state::record::Value::Int(v));
         }

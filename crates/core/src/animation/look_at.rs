@@ -1965,6 +1965,12 @@ mod tests {
     /// reaches 0 does not give the look; the next does, once.
     #[test]
     fn update_cursor_shape_0x0070f600_gives_the_look_the_frame_after_the_countdown_reaches_zero() {
+        // 250 to 499 ms at 100 ms a frame: three to five frames to 0, the look on the frame after.
+        /// Fixture: the fewest frames the look can take (three to count down, one more to give it).
+        const FEWEST_FRAMES: i32 = 4;
+        /// Fixture: the most frames it can take (five to count down, one more).
+        const MOST_FRAMES_TAKEN: i32 = 6;
+
         /// Fixture: hovered.
         const HOVERED: u32 = 7;
         /// Fixture: first frame.
@@ -1989,11 +1995,6 @@ mod tests {
             }
         };
         assert_eq!(given, Some(Slot2::Set(HOVERED)));
-        // 250 to 499 ms at 100 ms a frame: three to five frames to 0, the look on the frame after.
-        /// Fixture: the fewest frames the look can take (three to count down, one more to give it).
-        const FEWEST_FRAMES: i32 = 4;
-        /// Fixture: the most frames it can take (five to count down, one more).
-        const MOST_FRAMES_TAKEN: i32 = 6;
         assert!((FEWEST_FRAMES..=MOST_FRAMES_TAKEN).contains(&frames), "{frames}");
     }
 

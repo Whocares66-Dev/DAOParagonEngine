@@ -1109,7 +1109,6 @@ mod tests {
     /// 0x006FDA69: `FindTable(0x8E)`: the actions come from table 0x8E's rows alone; another table's rows make none.
     #[test]
     fn load_army_infos_from_gda_0x006fda30_reads_plotactiondefines() {
-        assert_eq!(PLOT_ACTION_DEFINES, 0x8E);
         struct Other;
         impl crate::world::game::Data for Other {
             fn m2da_int(&self, table: i32, _: &str, _: i32, _: &str) -> Option<i32> {
@@ -1122,6 +1121,8 @@ mod tests {
                 (table != PLOT_ACTION_DEFINES).then_some(index + 1)
             }
         }
+
+        assert_eq!(PLOT_ACTION_DEFINES, 0x8E);
         let mut a = PlotActions::default();
         a.load_army_infos_from_gda(&Other);
         assert!(a.table.is_empty());

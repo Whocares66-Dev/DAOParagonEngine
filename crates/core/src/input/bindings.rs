@@ -1916,13 +1916,14 @@ mod tests {
     /// is held by two slots afterward.
     #[test]
     fn set_default_key_bindings_0x006e9510_sets_each_default_once() {
+        use Action::*;
+
         let mut defaults = ActionKeys::default();
         defaults.set_default_key_bindings();
         let mut reset = ActionKeys::default();
         reset.reset(Vec::new());
         let shift = |word: InputWord| word.with(Modifiers::SHIFT);
         let right = InputWord::mouse(mouse::RIGHT);
-        use Action::*;
         let rows = [
             (SelectPartyMember1, 0, InputWord::key(F1)),
             (SelectPartyMember1Inclusive, 0, shift(InputWord::key(F1))),

@@ -151,6 +151,8 @@ fn record_json(v: &paragon_core::world::state::record::Value) -> Value {
 }
 
 pub(super) fn object_json(world: &World, id: u32) -> Value {
+    use paragon_core::world::properties::PropertyValue;
+
     let script = rules::rules(world);
     let (Some(o), Some(listed), Some(place), Some(state), Some(model), Some(known), Some(own)) = (
         script.get(id),
@@ -167,7 +169,6 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         return Value::Null;
     };
     // Each property the creature holds its own copy of: [id, value kind, value] for its base, current and modifier.
-    use paragon_core::world::properties::PropertyValue;
     let values = [
         (2, PropertyValue::Base),
         (3, PropertyValue::Current),

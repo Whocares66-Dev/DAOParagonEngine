@@ -25,6 +25,8 @@ fn all_places() -> Vec<usize> {
 /// MeleeRing::Clear 0x007CBDD0: 0x007CBE0F..0x007CBE98]
 #[test]
 fn a_ring_nobody_claims_is_emptied_at_its_owners_refresh() {
+    const NODE: Vec3 = xyz(20.0, 0.0, 0.0);
+
     // (case, the owner's row, the ring read, the claimant leaves before the second refresh, the body's marks kept after
     // it)
     #[rustfmt::skip]
@@ -34,7 +36,6 @@ fn a_ring_nobody_claims_is_emptied_at_its_owners_refresh() {
         ("update-always: kept with no claimant", ALWAYS, 0, true, true),
         ("a meleering ring lacking the column keeps ring 0's update-always", SPARSE, 1, true, true),
     ];
-    const NODE: Vec3 = xyz(20.0, 0.0, 0.0);
     for (case, row, ring, leaves, kept) in cases {
         let mut world = World::default();
         let owner = with_nodes(&mut world, row, Vec3::ZERO, &[(LEFT, NODE)]);

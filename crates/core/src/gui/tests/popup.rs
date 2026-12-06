@@ -216,9 +216,10 @@ fn set_object_property_0x0066be50_physics_controller_leaves_a_placeable() {
 /// Case 0x325: the look-at asked enabled for any non-zero int (`SETNZ` at 0x0066BFDF), disabled for 0.
 #[test]
 fn set_object_property_0x0066be50_look_at_enabled_is_a_flag() {
+    use crate::scripting::commands::names::SET_LOOK_AT_ENABLED;
+
     let mut world = World::default();
     let c = physics_creature(&mut world);
-    use crate::scripting::commands::names::SET_LOOK_AT_ENABLED;
     crate::test_support::call(&mut world, c, SET_LOOK_AT_ENABLED, &[O(c), I(5)]);
     crate::test_support::call(&mut world, c, SET_LOOK_AT_ENABLED, &[O(c), I(0)]);
     assert_eq!(crate::test_support::asked_written(&world), [(c, true), (c, false)]);

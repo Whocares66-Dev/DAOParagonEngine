@@ -669,12 +669,6 @@ fn set_event_vector(p: &mut Stage, ev: Value, index: i32, position: Vec3) -> Val
 /// 0x00A5AA1F, SetSize at 0x00A5AA28, the store at 0x00A5AA3C]
 #[test]
 fn get_event_location_answers_the_position_set_at_the_index() {
-    let [a, b, c] = [
-        Vec3::new(1.0, 2.0, 3.0),
-        Vec3::new(4.0, 5.0, 6.0),
-        Vec3::new(7.0, 8.0, 9.0),
-    ];
-    let replaced = Vec3::new(9.0, 8.0, 7.0);
     struct Row {
         case: &'static str,
         /// The sets in order: (index, position).
@@ -682,6 +676,13 @@ fn get_event_location_answers_the_position_set_at_the_index() {
         index: i32,
         answer: Vec3,
     }
+
+    let [a, b, c] = [
+        Vec3::new(1.0, 2.0, 3.0),
+        Vec3::new(4.0, 5.0, 6.0),
+        Vec3::new(7.0, 8.0, 9.0),
+    ];
+    let replaced = Vec3::new(9.0, 8.0, 7.0);
     let row = |case, sets: &[(i32, Vec3)], index, answer| Row {
         case,
         sets: sets.to_vec(),
@@ -846,13 +847,14 @@ fn event_resource(name: &str) -> Value {
 /// 0x004C55FE, 0x004C5604, 0x004C563C..0x004C569C]
 #[test]
 fn get_event_resource_answers_a_valid_resource_name_or_empty() {
-    let at_most = format!("{}.nss", "a".repeat(28));
-    let over = format!("{}.nss", "a".repeat(29));
     struct Row<'a> {
         case: &'static str,
         name: &'a str,
         taken: bool,
     }
+
+    let at_most = format!("{}.nss", "a".repeat(28));
+    let over = format!("{}.nss", "a".repeat(29));
     #[rustfmt::skip]
     let rows = [
         Row { case: "empty", name: "", taken: false },

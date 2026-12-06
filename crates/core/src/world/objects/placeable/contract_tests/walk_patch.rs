@@ -248,6 +248,8 @@ fn a_dead_placeable_loaded_before_it_enters_its_area_leaves_the_grid() {
 /// StampTrapPatch 0x0074E5E0: 0x0074E5ED]
 #[test]
 fn a_trap_detected_counts_its_cells_and_undetected_takes_the_count_off() {
+    use crate::scripting::commands::names::SET_TRAP_DETECTED;
+
     let (mut w, area) = patched_area(false);
     let trap = unplaced(&mut w, SHUT_STATE, false);
     w.add_object(trap, area, Entry::Arrival);
@@ -264,7 +266,6 @@ fn a_trap_detected_counts_its_cells_and_undetected_takes_the_count_off() {
     // Through the script command, the count held within 0 to 3.
     let (mut w, p, _) = stage(CHEST, CLOSED);
     on_grid(&mut w, p, false, false);
-    use crate::scripting::commands::names::SET_TRAP_DETECTED;
     #[rustfmt::skip]
     let steps = [(1, 1), (1, 1), (2, 2), (0, 1), (0, 1)];
     for (value, count) in steps {

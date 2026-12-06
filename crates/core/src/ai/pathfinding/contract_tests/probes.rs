@@ -86,7 +86,6 @@ fn a_segment_of_no_length_is_clear_of_every_creature() {
 /// other line, strictly under the reach), 0x0073DD57-0x0073DDCD (past an end)]
 #[test]
 fn a_segment_meets_a_creature_within_the_two_radii_and_the_margin() {
-    let reach = reach_of(RADIUS, RADIUS);
     struct Meet {
         name: &'static str,
         from: (f32, f32),
@@ -94,6 +93,8 @@ fn a_segment_meets_a_creature_within_the_two_radii_and_the_margin() {
         centre: (f32, f32),
         met: bool,
     }
+
+    let reach = reach_of(RADIUS, RADIUS);
     #[rustfmt::skip]
     let rows = [
         Meet { name: "a level line, just inside the reach", from: (0.0, 0.0), to: (4.0, 0.0), centre: (2.0, reach - 0.001), met: true },

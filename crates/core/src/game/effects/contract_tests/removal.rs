@@ -541,13 +541,6 @@ type Cells = fn(u32) -> Vec<Value>;
 /// 0x006747F0: 0x0067481F, 0x0067484B; REMOVEALLITEMVFXS 0x006748E0: 0x0067490F]
 #[test]
 fn the_item_visual_removals_pop_their_arguments_and_push_nothing() {
-    const BY_ID: u16 = REMOVE_ITEM_VISUAL_EFFECT;
-    const ALL: u16 = REMOVE_ALL_ITEM_VISUAL_EFFECTS;
-    const BOTH: &[i32] = &[FIRST_ID, SECOND_ID];
-    let id_on_item: Cells = |item| vec![Value::Int(SECOND_ID), Value::Object(item)];
-    let item_alone: Cells = |item| vec![Value::Object(item)];
-    let int_under_item: Cells = |item| vec![Value::Int(42), Value::Object(item)];
-    let no_item: Cells = |_| vec![Value::Int(FIRST_ID)];
     struct Case {
         case: &'static str,
         command: u16,
@@ -557,6 +550,14 @@ fn the_item_visual_removals_pop_their_arguments_and_push_nothing() {
         left: &'static [i32],
         stack: &'static [i32],
     }
+
+    const BY_ID: u16 = REMOVE_ITEM_VISUAL_EFFECT;
+    const ALL: u16 = REMOVE_ALL_ITEM_VISUAL_EFFECTS;
+    const BOTH: &[i32] = &[FIRST_ID, SECOND_ID];
+    let id_on_item: Cells = |item| vec![Value::Int(SECOND_ID), Value::Object(item)];
+    let item_alone: Cells = |item| vec![Value::Object(item)];
+    let int_under_item: Cells = |item| vec![Value::Int(42), Value::Object(item)];
+    let no_item: Cells = |_| vec![Value::Int(FIRST_ID)];
     #[rustfmt::skip]
     let cases = [
         Case { case: "by id: the item, then the id", command: BY_ID, cells: id_on_item, args: 2, fails: false, left: &[FIRST_ID], stack: &[] },

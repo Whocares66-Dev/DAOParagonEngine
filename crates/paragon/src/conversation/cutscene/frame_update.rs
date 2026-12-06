@@ -873,15 +873,16 @@ mod tests {
     /// `GameModeController::Update` 0x00641F90 makes releases at three places of the frame]
     #[test]
     fn a_release_is_settled_in_the_frame_it_is_made_and_once() {
+        /// The frame whose rules release the creature.
+        const RELEASE_FRAME: u32 = 2;
+        /// The speed the creature walks at between settles, which a settle of its release stops.
+        const WALKING: f32 = 1.0;
+
         use crate::world::level::Walker;
         use paragon_core::conversation::scene_objects::{ReleasePlay, ReleaseShown};
         let Some(install) = crate::test_support::install() else {
             return;
         };
-        /// The frame whose rules release the creature.
-        const RELEASE_FRAME: u32 = 2;
-        /// The speed the creature walks at between settles, which a settle of its release stops.
-        const WALKING: f32 = 1.0;
         let mut app = App::new();
         seam::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.insert_resource(crate::world::level::Install(install))

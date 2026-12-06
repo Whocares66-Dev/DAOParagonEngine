@@ -105,6 +105,13 @@ fn the_preset_named_is_the_entry_at_the_slider_cut_to_a_whole_number() {
 /// 0x004DB2A0, 0x007FEF67, 0x007FEF69]
 #[test]
 fn the_paper_creature_is_made_again_only_where_the_save_holds_no_head() {
+    /// A gate's case: its name, the paperdoll there, its creature there.
+    struct Gate {
+        case: &'static str,
+        doll: Doll,
+        creature: Is,
+    }
+
     /// A save's case: its name, the hero's head field, whether the paper creature is made again.
     struct Save {
         case: &'static str,
@@ -129,12 +136,6 @@ fn the_paper_creature_is_made_again_only_where_the_save_holds_no_head() {
         let made = rebuild_paper_creature(true, true, || has_saved_player_morph(field));
         assert_eq!(Is::of(made), made_again, "{case}");
     }
-    /// A gate's case: its name, the paperdoll there, its creature there.
-    struct Gate {
-        case: &'static str,
-        doll: Doll,
-        creature: Is,
-    }
     #[rustfmt::skip]
     let gates = [
         Gate { case: "no paperdoll", doll: Doll::Without, creature: Is::Yes, },
@@ -155,17 +156,6 @@ fn the_paper_creature_is_made_again_only_where_the_save_holds_no_head() {
 /// 0x007B43DE, 0x007B43F2, 0x007B43FA..0x007B440A]
 #[test]
 fn a_char_files_head_resets_then_loads_a_gff_v4_file_and_places_the_slider() {
-    assert_eq!(
-        (CHAR_FILE_HEADER_SIZE, &CHAR_FILE_MAGIC, &CHAR_FILE_VERSION),
-        (0x1C, b"GFF ", b"V4.0")
-    );
-    let good = char_file();
-    let mut magic = good.clone();
-    magic[3] = b'2';
-    let mut version = good.clone();
-    version[4..8].copy_from_slice(b"V3.2");
-    let twice: Vec<String> = ["A", "B", "B"].map(String::from).to_vec();
-    let heads = heads();
     /// A load's case: its name, the paper creature there, the file, the preset named, the race and gender's list, the
     /// answer.
     struct Load<'a> {
@@ -193,6 +183,18 @@ fn a_char_files_head_resets_then_loads_a_gff_v4_file_and_places_the_slider() {
             head,
         }
     }
+
+    assert_eq!(
+        (CHAR_FILE_HEADER_SIZE, &CHAR_FILE_MAGIC, &CHAR_FILE_VERSION),
+        (0x1C, b"GFF ", b"V4.0")
+    );
+    let good = char_file();
+    let mut magic = good.clone();
+    magic[3] = b'2';
+    let mut version = good.clone();
+    version[4..8].copy_from_slice(b"V3.2");
+    let twice: Vec<String> = ["A", "B", "B"].map(String::from).to_vec();
+    let heads = heads();
     let (yes, no) = (Is::Yes, Is::No);
     let loaded = |preset_at| CharFileHead::Loaded { preset_at };
     #[rustfmt::skip]

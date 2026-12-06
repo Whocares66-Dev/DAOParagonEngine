@@ -274,6 +274,8 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
     // What the mode gives `GUISystem::SetCursor` (None: nothing this frame).
     let shape = update_cursor_shape(crate::scripting::rules::rules(world).game_mode_controller().mode());
     let (inputs, idle_request, install) = {
+        use paragon_core::input::tables::NumberedInput;
+
         let Ok(mut f) = frame.get_mut(world) else {
             return;
         };
@@ -300,7 +302,6 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
             None
         };
         // The function's three buttons are numbered inputs, read through the groups' gate (`Input::IsDown` 0x00892340).
-        use paragon_core::input::tables::NumberedInput;
         let inputs = PickInputs {
             under: *f.under,
             over_gui: f.over.over,

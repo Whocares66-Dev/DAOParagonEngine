@@ -882,11 +882,12 @@ fn tutorial_option(
     let Some(tree) = tree else { return };
     let mut t = tree.0.lock().unwrap();
     if t.options.loaded() {
-        orders.set_show_tutorials(t.options.number("GameOptions.ShowTutorials") != 0.0);
         // The training modes seen (ClientOptions +0x1C8, which `SetTrainingMode` 0x00692E90 adds to on leaving a mode
         // and saves, 0x00692F1A..0x00692F6C): kept in Paragon's own options file, never the game's DragonAge.ini. Read
         // once and ordered to the world, then written when the world's word moves.
         const SEEN: &str = "GameOptions.CompletedTraining";
+
+        orders.set_show_tutorials(t.options.number("GameOptions.ShowTutorials") != 0.0);
         let stored = t
             .options
             .get(&["GameOptions", "CompletedTraining"])

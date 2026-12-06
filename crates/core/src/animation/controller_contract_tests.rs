@@ -278,6 +278,8 @@ fn a_target_is_eased_toward_by_the_frames_share_of_the_time_left_and_a_lunge_run
 /// creature's look-at does nothing. Exact: the choice.
 #[test]
 fn it_looks_at_the_first_slot_near_and_in_front_and_only_others_glance() {
+    const PLAYER: u32 = 7;
+
     let eye = Vec3::ZERO;
     let limits = Globals::shipped().slot_limits();
     let behind = Some(Vec3::new(0.0, -2.0, 0.0));
@@ -300,7 +302,6 @@ fn it_looks_at_the_first_slot_near_and_in_front_and_only_others_glance() {
     );
 
     let mut rng = Randoms::default();
-    const PLAYER: u32 = 7;
     let mut controlled = Glance {
         target: Some(PLAYER),
         ..Glance::default()

@@ -47,6 +47,13 @@ fn conjuring(left: &Option<Casting>) -> bool {
 /// Combat::LineOfSight 0x007A4E0E..0x007A4E1A, LineOfSightToPoint 0x007A4E24..0x007A4E28]
 #[test]
 fn the_aim_is_queued_only_where_its_target_or_point_is_seen() {
+    struct Row {
+        case: &'static str,
+        target: u32,
+        clear: SightOf,
+        aims: bool,
+    }
+
     use crate::game::combat::ability::queue_aim_fire_if_seen;
     use crate::game::combat::attack::line_of_sight::{NO_IGNORE, attack_sight_ray, point_sight_ray};
     let (mut w, area) = world();
@@ -60,12 +67,6 @@ fn the_aim_is_queued_only_where_its_target_or_point_is_seen() {
     .unwrap()
     .end;
     let to_point = point_sight_ray(&w, me, point).unwrap().end;
-    struct Row {
-        case: &'static str,
-        target: u32,
-        clear: SightOf,
-        aims: bool,
-    }
     #[rustfmt::skip]
     let rows = [
         Row { case: "a target seen", target: foe, clear: SightOf { ignore: foe, end: to_foe }, aims: true },
@@ -426,6 +427,15 @@ fn an_impacts_object_1_is_the_item_only_for_an_item_ability() {
 /// 0x00746C84; AbilityIs 0x006517F0; EffectMatcher::VfxIs 0x00742D10: 0x00742D19, 0x00742D20]
 #[test]
 fn a_failed_use_removes_its_conjure_visual_by_ability_and_row() {
+    /// One visual: its ability, its engine int 2, its script int 0.
+    type Visual = (i32, i32, i32);
+    struct Row {
+        case: &'static str,
+        ended: i32,
+        visuals: &'static [Visual],
+        listed: &'static [bool],
+    }
+
     const WITH: i32 = 7;
     const WITHOUT: i32 = 8;
     const ROW: i32 = 12;
@@ -436,14 +446,6 @@ fn a_failed_use_removes_its_conjure_visual_by_ability_and_row() {
         .int(abi_base::ID, "Range", crate::test_support::ANY, 0)
         .int(abi_base::ID, "ConjureVFX", WITH, ROW)
         .int(abi_base::ID, "ConjureVFX", crate::test_support::ANY, 0);
-    /// One visual: its ability, its engine int 2, its script int 0.
-    type Visual = (i32, i32, i32);
-    struct Row {
-        case: &'static str,
-        ended: i32,
-        visuals: &'static [Visual],
-        listed: &'static [bool],
-    }
     #[rustfmt::skip]
     let rows = [
         Row { case: "no ConjureVFX: nothing", ended: WITHOUT, visuals: &[(WITH, ROW, 0), (WITH, OTHER_ROW, 0), (WITHOUT, ROW, 0)], listed: &[true, true, true] },

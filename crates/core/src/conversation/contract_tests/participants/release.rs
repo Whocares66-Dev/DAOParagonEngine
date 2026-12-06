@@ -302,9 +302,10 @@ fn held_creature() -> (World, u32) {
 /// 0x007F0F50: 0x007F0F80]
 #[test]
 fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
-    let held = FRAME_MS * HELD_FRAMES as f32;
     // (case, how the world stands as it is sent, the update owed)
     type Setup = fn(&mut World, u32);
+
+    let held = FRAME_MS * HELD_FRAMES as f32;
     let cases: [(&str, Setup, Option<Owed>); 4] = [
         (
             "active, no participant",
@@ -430,9 +431,10 @@ enum Who {
 /// 0x006A5E4C, 0x006A5E5D, 0x006A5E77..0x006A5E9B]
 #[test]
 fn a_released_creature_is_placed_again() {
-    let at = Vec3::new(4.0, 3.0, 9.0);
     // (case, who, a controlled creature's area, the safe spot, where it stands after, the safe radius asked)
     type Row = (&'static str, Who, bool, Option<Vec3>, Vec3, Option<f32>);
+
+    let at = Vec3::new(4.0, 3.0, 9.0);
     let cases: [Row; 9] = [
         (
             "a pool member, a safe spot",

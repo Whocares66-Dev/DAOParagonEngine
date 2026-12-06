@@ -321,6 +321,8 @@ fn get_has_achievement_answers_has_achievement_by_name() {
 /// 0x00629360); neither is dropped as "nothing yet".
 #[test]
 fn unlock_notifications_reach_the_hosts_alerts() {
+    use crate::gui::panels::approval::{ALERT_AREA_UNLOCKED, ALERT_SPEC_UNLOCKED};
+
     use crate::gui::AlertRequest::UberNotification;
     let classes = crate::test_support::Fixture::default()
         .tables(
@@ -356,7 +358,6 @@ fn unlock_notifications_reach_the_hosts_alerts() {
             other => panic!("{other:?}"),
         })
         .collect();
-    use crate::gui::panels::approval::{ALERT_AREA_UNLOCKED, ALERT_SPEC_UNLOCKED};
     assert_eq!(
         got,
         [

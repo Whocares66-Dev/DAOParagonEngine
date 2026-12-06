@@ -359,6 +359,8 @@ const TURN_DONE: f32 = 1e-6;
 /// than the angle left (0x0074CEFB), the way of its sign (0x0074CF1D). The facing is set (`SetOrientation`) on every update that
 /// is turning.
 pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32, dt: f32) {
+    use crate::math::angle::{HALF_TURN, wrap_degrees};
+
     let facing = world
         .place(o)
         .map_or(0.0, crate::world::state::object::place::Place::facing);
@@ -376,7 +378,6 @@ pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32,
     };
     let rate = turn_rate(data, appearance);
     // `Angle::Wrap(target - facing, -180, 180)` (CALL 0x004EDD70 at 0x0074CEAE): into [-180, 180], both ends kept.
-    use crate::math::angle::{HALF_TURN, wrap_degrees};
     let left = wrap_degrees(target - facing, -HALF_TURN, HALF_TURN);
     // 0x0074CEDE `TEST AH, 0x41` and 0x0074CEED `TEST AH, 0x5; JP`: an unordered compare ends the turn as well.
     let done = left.is_nan() || left.abs() <= TURN_DONE || rate.is_nan() || rate <= 0.0;

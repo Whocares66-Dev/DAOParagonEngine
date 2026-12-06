@@ -1145,6 +1145,8 @@ fn place_listener(
     cameras: Query<&GlobalTransform, With<Camera3d>>,
     player: Query<&GlobalTransform, With<crate::movement::follow::Controlled>>,
 ) {
+    use paragon_core::gui::GameMode;
+
     let _phase = daolib_sys::profile::phase("sys mixer::place_listener");
     let playing = cutscenes.as_ref().and_then(|c| c.playing.as_ref());
     if let Some((eye, turn, _)) = playing.and_then(|p| p.camera) {
@@ -1170,7 +1172,6 @@ fn place_listener(
         return;
     };
     // The orientation is the camera's where the position is (0x005D6701), not in a load, the start menu or no mode.
-    use paragon_core::gui::GameMode;
     if let Some(cam) = cam.filter(|_| !matches!(mode, GameMode::Loading | GameMode::Pregame | GameMode::Invalid)) {
         let right = to_game(cam.right().as_vec3());
         listener.right = Vec3::new(right.x, right.y, 0.0).try_normalize().unwrap_or(Vec3::X);

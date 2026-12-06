@@ -625,6 +625,9 @@ fn a_talk_to_a_target_with_no_radius_follows_it_to_its_reach() {
 /// 0x007452A0: 0x007453EC..0x007454A5, Vector3::Normalized 0x00451A30, `test ah, 5` 0x00745516]
 #[test]
 fn a_talk_to_a_target_with_a_radius_walks_to_its_spot_from_farther_only() {
+    /// The speaker's PerSpace in every row.
+    const SPACE: f32 = 0.5;
+
     // (case, radius, the target's place, its facing, the speaker's place, the walk's spot or none)
     let far = Vec3::new(30.0, 30.0, 0.0);
     #[rustfmt::skip]
@@ -639,8 +642,6 @@ fn a_talk_to_a_target_with_a_radius_walks_to_its_spot_from_farther_only() {
         ("nearer than the spot: here", 1.0, Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0),
             Vec3::new(10.0, 1.0, 0.0), None),
     ];
-    /// The speaker's PerSpace in every row.
-    const SPACE: f32 = 0.5;
     for (case, radius, target, facing, speaker, spot) in cases {
         match (talk_approach(radius, SPACE, target, facing, speaker), spot) {
             (TalkApproach::ToSpot { spot, range, face }, Some(expected)) => {

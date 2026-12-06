@@ -262,6 +262,9 @@ fn a_held_visual_effect_is_fitted_once_begun_unless_a_conjures() {
 /// RemoveDeathEffectHandler 0x007A1410]
 #[test]
 fn an_innate_visual_effect_added_under_a_death_has_no_visual_until_its_removal() {
+    // The death the creature's health reaching 0 made, the visual effects applied by a script, then the revive.
+    const SECOND_VISUAL: i32 = 78;
+
     // A death effect listed, the visual effect added as the manager adds it.
     let (mut w, c) = standing(Stands::Dead, "");
     hand(&mut w, None, c, naming(VFX, INNATE, ROW));
@@ -269,8 +272,6 @@ fn an_innate_visual_effect_added_under_a_death_has_no_visual_until_its_removal()
     let e = added(&w, c);
     assert!(!e.invalid && !e.visual.is_made(), "a death listed");
 
-    // The death the creature's health reaching 0 made, the visual effects applied by a script, then the revive.
-    const SECOND_VISUAL: i32 = 78;
     let rows = |w: &World| w.visuals().shown().iter().map(|v| v.2).collect::<Vec<_>>();
     let (mut w, c) = holder("");
     write_health(&mut w, c, 20.0);
@@ -722,17 +723,18 @@ fn a_holders_effect_picture_is_owned_by_the_holder() {
 /// 0x00A64B10; ApplyAllEffects 0x007A17D0; ApplyVisualEffect 0x007A00A0: 0x007A00D6]
 #[test]
 fn a_loaded_holder_makes_the_visuals_its_effects_name() {
-    let saved = |kind: i32, duration_type: i32| {
-        let mut e = naming(kind, duration_type, ROW);
-        e.engine.set_ints(vec![0, 0, ROW]);
-        e
-    };
     struct Case {
         name: &'static str,
         how: Stands,
         e: EffectData,
         row: Option<i32>,
     }
+
+    let saved = |kind: i32, duration_type: i32| {
+        let mut e = naming(kind, duration_type, ROW);
+        e.engine.set_ints(vec![0, 0, ROW]);
+        e
+    };
     #[rustfmt::skip]
     let cases: [Case; 7] = [
         Case { name: "a visual effect shows its row", how: Stands::Near, e: saved(VFX, PERMANENT), row: Some(ROW) },
@@ -1060,6 +1062,13 @@ fn a_markers_visual_follows_the_option_and_the_game_mode_at_each_update() {
 /// 0x007A07F0]
 #[test]
 fn a_conversations_start_hides_the_markers_of_its_area() {
+    struct Case {
+        name: &'static str,
+        effects: Vec<EffectData>,
+        unmade: Vec<bool>,
+        stopped: Vec<i32>,
+    }
+
     let effect = |id: i32, kind: i32, made: bool, valid: bool| {
         let mut e = EffectData {
             id,
@@ -1074,12 +1083,6 @@ fn a_conversations_start_hides_the_markers_of_its_area() {
         }
         e
     };
-    struct Case {
-        name: &'static str,
-        effects: Vec<EffectData>,
-        unmade: Vec<bool>,
-        stopped: Vec<i32>,
-    }
     let cases: [Case; 2] = [
         Case {
             name: "a marker's made visual; an unmade marker and a visual effect are left",

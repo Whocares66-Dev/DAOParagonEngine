@@ -34,6 +34,16 @@ fn handle_ids(answer: &[Value]) -> Vec<i32> {
 /// duration type 0 and id -1 are the any values]
 #[test]
 fn get_effects_answers_the_valid_effects_every_filter_passes_in_list_order() {
+    struct Case {
+        case: &'static str,
+        kind: i32,
+        ability: i32,
+        creator: u32,
+        duration_type: i32,
+        id: i32,
+        answer: &'static [i32],
+    }
+
     const EVERYONE: u32 = OBJECT_INVALID;
     let mut gone = held(PLAIN, DURATION_PERMANENT, 0, 5, 6);
     gone.invalid = true;
@@ -47,15 +57,6 @@ fn get_effects_answers_the_valid_effects_every_filter_passes_in_list_order() {
         held(1015, DURATION_PERMANENT, 0, 5, 0),
         gone,
     ]);
-    struct Case {
-        case: &'static str,
-        kind: i32,
-        ability: i32,
-        creator: u32,
-        duration_type: i32,
-        id: i32,
-        answer: &'static [i32],
-    }
     #[rustfmt::skip]
     let cases = [
         Case { case: "every filter open: the valid ones in list order", kind: 0, ability: 0, creator: EVERYONE, duration_type: 0, id: -1, answer: &[1, 2, 3, 4, 5, 0] },
@@ -101,6 +102,12 @@ fn get_effects_answers_the_valid_effects_every_filter_passes_in_list_order() {
 /// 0x00A64950]
 #[test]
 fn the_effects_by_creator_are_the_creators_valid_ones_in_its_area() {
+    struct Case {
+        case: &'static str,
+        ability: i32,
+        answer: &'static [i32],
+    }
+
     let (mut w, _, c, far) = apart();
     let mut gone = held(PLAIN, DURATION_PERMANENT, 0, c, 9);
     gone.invalid = true;
@@ -112,11 +119,6 @@ fn the_effects_by_creator_are_the_creators_valid_ones_in_its_area() {
     ]
     .into();
     *w.effects_mut(far).unwrap() = vec![held(PLAIN, DURATION_PERMANENT, 0, c, 4)].into();
-    struct Case {
-        case: &'static str,
-        ability: i32,
-        answer: &'static [i32],
-    }
     #[rustfmt::skip]
     let cases: [Case; 3] = [
         Case { case: "0 is any", ability: 0, answer: &[1, 2, 3] },
@@ -143,6 +145,19 @@ const FLAGS_APPEARANCE: i32 = 10;
 /// ORed with every valid effect's flags. [GetEffectsFlags 0x00A64740, GetEffectFlags 0x00A646E0, 0x006A9000]
 #[test]
 fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
+    // Through a script's applies: a camera shake the apply refuses lays none of its flags.
+    const OTHER: i32 = 1501;
+    const OTHER_FLAGS: i32 = 0x40;
+    const REFUSED_FLAGS: i32 = 0x100;
+    const ROWS: Tables = Tables {
+        ints: &[
+            (2, "DefaultEffectFlags", FLAGS_APPEARANCE, 3),
+            (136, "Flags", SCRIPTED, SHOWN_FLAGS),
+            (136, "Flags", OTHER, OTHER_FLAGS),
+        ],
+        ..Tables::NONE
+    };
+
     use ObjectType::{Creature as C, Placeable as P};
     const WHOLE: i32 = i32::MIN | 0x0012_3400;
     const COMBAT_SKILLS: i32 = FLAG_DISABLE_COMBAT | FLAG_DISABLE_SKILLS;
@@ -192,18 +207,6 @@ fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
         });
         assert_eq!(flags(&mut w, Some(&rows), o), answer, "{case}");
     }
-    // Through a script's applies: a camera shake the apply refuses lays none of its flags.
-    const OTHER: i32 = 1501;
-    const OTHER_FLAGS: i32 = 0x40;
-    const REFUSED_FLAGS: i32 = 0x100;
-    const ROWS: Tables = Tables {
-        ints: &[
-            (2, "DefaultEffectFlags", FLAGS_APPEARANCE, 3),
-            (136, "Flags", SCRIPTED, SHOWN_FLAGS),
-            (136, "Flags", OTHER, OTHER_FLAGS),
-        ],
-        ..Tables::NONE
-    };
     let (mut w, c) = holder("");
     w.model_state_mut(c).unwrap().appearance = FLAGS_APPEARANCE;
     apply_kind(&mut w, Some(&ROWS), c, SCRIPTED, DURATION_PERMANENT, 0.0);
@@ -242,6 +245,13 @@ fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
 /// selected creature's effect flags, all ones with nobody selected. [CCParty::GetCommonEffectFlags 0x0062FFC0]
 #[test]
 fn the_common_effect_flags_are_the_and_of_the_selections() {
+    struct Case {
+        case: &'static str,
+        selected: Vec<u32>,
+        b_flags: Option<i32>,
+        answer: i32,
+    }
+
     let mut w = World::default();
     let a = drawn(&mut w, "");
     let b = drawn(&mut w, "");
@@ -250,12 +260,6 @@ fn the_common_effect_flags_are_the_and_of_the_selections() {
         ..held(1014, DURATION_PERMANENT, 0, c, id)
     };
     *w.effects_mut(a).unwrap() = vec![stun(FLAG_DISABLE_COMBAT | FLAG_DISABLE_SPELLS, a, 1)].into();
-    struct Case {
-        case: &'static str,
-        selected: Vec<u32>,
-        b_flags: Option<i32>,
-        answer: i32,
-    }
     #[rustfmt::skip]
     let cases: [Case; 4] = [
         Case { case: "nobody selected: all ones", selected: vec![], b_flags: None, answer: -1 },

@@ -643,18 +643,6 @@ fn a_deathblow_of_a_main_hand_of_no_class_is_refused() {
 /// 0x007461A6..0x00746234]
 #[test]
 fn a_deathblow_kills_its_victim_with_the_row_or_the_plain_death() {
-    for (case, kind, ints) in [
-        ("a script's row", SCRIPT_ROW, vec![SCRIPT_ROW, 1]),
-        ("the plain death", 0, vec![1, 0]),
-    ] {
-        let mut w = World::default();
-        let (a, t) = pair(&mut w, HUMAN, PLAIN);
-        let (choice, ..) = begun(start(&mut w, a, t, kind, BLADE));
-        assert_eq!(choice.victim, Some(t), "{case}");
-        let d = deaths(&w, t);
-        assert_eq!(d.len(), 1, "{case}");
-        assert_eq!((d[0].creator, d[0].script.ints().to_vec()), (a, ints), "{case}");
-    }
     // Through the whole command: a script's CommandDeathBlow given and the attacker's first frame stepped.
     /// Every appearance a combat humanoid's, and every animation row named: the cast the start adds is a play of a row
     /// the animation table knows (`CSSubActionHandler::PlayAnimation` 0x007A4390 fails a row without a name).
@@ -675,6 +663,19 @@ fn a_deathblow_kills_its_victim_with_the_row_or_the_plain_death() {
         ],
         ..Tables::NONE
     };
+
+    for (case, kind, ints) in [
+        ("a script's row", SCRIPT_ROW, vec![SCRIPT_ROW, 1]),
+        ("the plain death", 0, vec![1, 0]),
+    ] {
+        let mut w = World::default();
+        let (a, t) = pair(&mut w, HUMAN, PLAIN);
+        let (choice, ..) = begun(start(&mut w, a, t, kind, BLADE));
+        assert_eq!(choice.victim, Some(t), "{case}");
+        let d = deaths(&w, t);
+        assert_eq!(d.len(), 1, "{case}");
+        assert_eq!((d[0].creator, d[0].script.ints().to_vec()), (a, ints), "{case}");
+    }
     let mut s = Stage::new();
     s.data = Some(&HUMANOIDS);
     let a = s.creature(HERE);
@@ -783,6 +784,17 @@ fn a_deathblow_binds_its_attacker_to_its_victim() {
 /// [DeathblowStart 0x0074618F, 0x007463AB; SetDwarfOffsetFromTable 0x007C1600 at 0x007463D4]
 #[test]
 fn a_dwarfs_offset_is_the_victims_rows() {
+    // The binding alone: a dwarf takes the offset, another attacker keeps what it held.
+    const DWARF: Tables = Tables {
+        floats: &[(
+            crate::game::sync::TABLE_DEATHBLOW_DEFAULT,
+            COLUMN_DWARF_OFFSET,
+            DWARF_APPEARANCE + 1,
+            DEFAULT_OFFSET,
+        )],
+        ..Tables::NONE
+    };
+
     // (case, the attacker's row, the target's row or none for no target, the type, the main hand, the offset after)
     #[rustfmt::skip]
     let cases = [
@@ -810,16 +822,6 @@ fn a_dwarfs_offset_is_the_victims_rows() {
             "{case}"
         );
     }
-    // The binding alone: a dwarf takes the offset, another attacker keeps what it held.
-    const DWARF: Tables = Tables {
-        floats: &[(
-            crate::game::sync::TABLE_DEATHBLOW_DEFAULT,
-            COLUMN_DWARF_OFFSET,
-            DWARF_APPEARANCE + 1,
-            DEFAULT_OFFSET,
-        )],
-        ..Tables::NONE
-    };
     for (attacker_row, offset) in [(DWARF_APPEARANCE, DEFAULT_OFFSET), (DWARF_APPEARANCE + 1, HELD)] {
         let mut w = World::default();
         let a = attacker(&mut w);
@@ -1128,11 +1130,6 @@ fn a_deathblows_key_matches_its_rows_column_by_column() {
 /// 0x007460DB..0x0074613F]
 #[test]
 fn a_deathblow_with_no_target_is_looked_up_by_its_weapon() {
-    // Rows 2 blunt (PiercingType 0) in one weapon, 4 a blade in one weapon, 6 a blade in WeaponWield 2.
-    let table = Table102 {
-        count: 8,
-        rows: vec![weapon_row(2, 0, 1), weapon_row(4, 1, 1), weapon_row(6, 1, 2)],
-    };
     // (case, the item's piercing and wield, the roll, (the row, the draws))
     const CASES: [(&str, (i32, i32), u32, (i32, u32)); 4] = [
         ("a blade in one weapon, rolled 0: the blunt row", (1, 1), 0, (2, 1)),
@@ -1140,6 +1137,12 @@ fn a_deathblow_with_no_target_is_looked_up_by_its_weapon() {
         ("a blunt weapon (the item's 2): the blunt row alone", (2, 1), 1, (2, 0)),
         ("a blade in WeaponWield 2: that row alone", (1, 2), 1, (6, 0)),
     ];
+
+    // Rows 2 blunt (PiercingType 0) in one weapon, 4 a blade in one weapon, 6 a blade in WeaponWield 2.
+    let table = Table102 {
+        count: 8,
+        rows: vec![weapon_row(2, 0, 1), weapon_row(4, 1, 1), weapon_row(6, 1, 2)],
+    };
     for (case, weapon, roll, expected) in CASES {
         assert_eq!(picked_from(&table, weapon, roll), expected, "{case}");
     }

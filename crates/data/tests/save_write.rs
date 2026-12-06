@@ -683,9 +683,6 @@ fn blank_metadata_takes_every_field_it_is_given() {
 /// is byte for byte the file, and a `.das.met` beside it likewise. Skipped where the variable is not set.
 #[test]
 fn every_save_in_a_folder_is_written_back_byte_for_byte() {
-    let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
-        return;
-    };
     fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
@@ -696,6 +693,10 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
             }
         }
     }
+
+    let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
+        return;
+    };
     let mut saves = Vec::new();
     files(std::path::Path::new(&root), &mut saves);
     saves.sort();
@@ -747,10 +748,6 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
 /// ones, and the grown file written again with the same story is unchanged. At least one save has a story to read.
 #[test]
 fn every_saves_story_so_far_round_trips() {
-    use paragon_core::save::story_so_far::{StoryEvent, StoryItem, StoryLevelUp};
-    let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
-        return;
-    };
     fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
@@ -761,6 +758,11 @@ fn every_saves_story_so_far_round_trips() {
             }
         }
     }
+
+    use paragon_core::save::story_so_far::{StoryEvent, StoryItem, StoryLevelUp};
+    let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
+        return;
+    };
     let mut saves = Vec::new();
     files(std::path::Path::new(&root), &mut saves);
     let mut told = 0;
@@ -826,11 +828,6 @@ fn every_saves_story_so_far_round_trips() {
 /// the areas', the creatures', the placeables' and the triggers' lists are asked; at least one is.
 #[test]
 fn every_variable_list_the_exe_wrote_whole_writes_back_in_its_order() {
-    use daolib_sys::save::{Var, VarValue};
-    use paragon_core::world::state::script_variables::{Locals, SavedVar};
-    let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
-        return;
-    };
     fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
@@ -851,6 +848,12 @@ fn every_variable_list_the_exe_wrote_whole_writes_back_in_its_order() {
             VarValue::Resource(v) => (SavedVar::Resource(v.clone()), 12),
         }
     }
+
+    use daolib_sys::save::{Var, VarValue};
+    use paragon_core::world::state::script_variables::{Locals, SavedVar};
+    let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
+        return;
+    };
     let mut saves = Vec::new();
     files(std::path::Path::new(&root), &mut saves);
     let mut asked = 0;

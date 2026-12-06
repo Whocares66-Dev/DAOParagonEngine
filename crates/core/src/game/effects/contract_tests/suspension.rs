@@ -346,6 +346,12 @@ type Setup = fn(&mut World, u32);
 /// 0x00698E35; RemoveVisualEffects 0x006978C0; StopAllEffectVisuals 0x007A0750: 0x007A079E, 0x007A07CD]
 #[test]
 fn a_deactivated_holders_visuals_are_stopped() {
+    struct Case {
+        name: &'static str,
+        setup: Setup,
+        ids: &'static [i32],
+    }
+
     let two_visual_effects: Setup = |w, c| {
         hold_visual(w, c, 1);
         hold_visual(w, c, 2);
@@ -363,11 +369,6 @@ fn a_deactivated_holders_visuals_are_stopped() {
         unmade.script.set_ints(vec![VISUAL]);
         *w.effects_mut(c).unwrap() = vec![slow, unmade].into();
     };
-    struct Case {
-        name: &'static str,
-        setup: Setup,
-        ids: &'static [i32],
-    }
     #[rustfmt::skip]
     let cases: [Case; 4] = [
         Case { name: "each visual effect's, in list order", setup: two_visual_effects, ids: &[1, 2] },
@@ -586,12 +587,13 @@ fn a_kept_removal_runs_each_handler_and_keeps_the_effects() {
 /// `RemoveParalyze` 0x007A05F0]
 #[test]
 fn a_kept_removal_stops_the_visuals_of_the_types_that_show_one() {
-    let paralyze = crate::game::effects::animation::TYPE_PARALYZE;
     struct Case {
         case: &'static str,
         kind: i32,
         stopped: bool,
     }
+
+    let paralyze = crate::game::effects::animation::TYPE_PARALYZE;
     #[rustfmt::skip]
     let cases: [Case; 8] = [
         Case { case: "the interactive marker", kind: 2, stopped: true },

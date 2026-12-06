@@ -1251,6 +1251,15 @@ mod tests {
     /// creature standing in it, whose membership no save keeps, is listed again by its next crossing with ENTER.
     #[test]
     fn an_area_of_effect_round_trips() {
+        /// The install's persistent.gda (table 96, aoe.rs's `TABLE_PERSISTENT`) as far as the load reads it: row 10's
+        /// Label, the floor plate's tag (seen in the running game, aoe.rs's `AoeData::shaped`).
+        struct Persistent;
+        impl paragon_core::world::game::Data for Persistent {
+            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+                (table == 96 && column == "Label" && row == 10).then(|| "AOE_PRESSURE_PLATE_SQR_DWF".to_owned())
+            }
+        }
+
         let (mut world, area) = party_area();
         let aoe = world.add(ObjectType::AreaOfEffect, "", "", area, Vec3::new(4.0, 5.0, 0.5).core());
         let pad = world.add(
@@ -1304,14 +1313,6 @@ mod tests {
         assert_eq!(&saved, s);
 
         let (mut again, area2) = party_area();
-        /// The install's persistent.gda (table 96, aoe.rs's `TABLE_PERSISTENT`) as far as the load reads it: row 10's
-        /// Label, the floor plate's tag (seen in the running game, aoe.rs's `AoeData::shaped`).
-        struct Persistent;
-        impl paragon_core::world::game::Data for Persistent {
-            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-                (table == 96 && column == "Label" && row == 10).then(|| "AOE_PRESSURE_PLATE_SQR_DWF".to_owned())
-            }
-        }
         let mut f = functions(&mut again);
         f.game.tables = Some(&Persistent);
         let id = savegame::area_overlay::restore_aoe(&mut f, area2, &saved);

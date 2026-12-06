@@ -138,11 +138,6 @@ fn next_event(w: &mut World) -> EventData {
 /// 0x0065E050: 0x0065E09D, 0x0065E0F0..0x0065E165; CDataArrays::GetObject 0x00A5A2B0]
 #[test]
 fn set_ability_result_fills_the_cast_record_from_the_use_under_way() {
-    let (mut w, caster, target) = using();
-    let hero = w.hero();
-    let area = w.place(caster).unwrap().area;
-    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-    let point = Vec3::new(3.0, 4.0, 5.0);
     // (case, the use's item, the record before, the cells, the arguments, the record after, the cells left)
     type Case = (
         &'static str,
@@ -153,6 +148,12 @@ fn set_ability_result_fills_the_cast_record_from_the_use_under_way() {
         CastRecord,
         Vec<Value>,
     );
+
+    let (mut w, caster, target) = using();
+    let hero = w.hero();
+    let area = w.place(caster).unwrap().area;
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    let point = Vec3::new(3.0, 4.0, 5.0);
     let before = CastRecord {
         hits: 5,
         item: 1234,

@@ -892,6 +892,13 @@ fn the_reaction_leaves_all_alone_unless_clear_and_minded() {
 /// the JGE at 0x007A3B19]
 #[test]
 fn between_party_members_control_then_slot_decide() {
+    struct Case {
+        name: &'static str,
+        walker: u32,
+        met: u32,
+        repaths: bool,
+    }
+
     let mut w = World::default();
     let hero = w.hero();
     let one = member(&mut w, Vec3::ZERO);
@@ -902,12 +909,6 @@ fn between_party_members_control_then_slot_decide() {
         crate::game::party::follow::slot_raw(&w, two, hero),
     );
     let (low, high) = if s1 < s2 { (one, two) } else { (two, one) };
-    struct Case {
-        name: &'static str,
-        walker: u32,
-        met: u32,
-        repaths: bool,
-    }
     #[rustfmt::skip]
     let cases = [
         Case { name: "the controlled walker searches again", walker: hero, met: one, repaths: true },
@@ -1045,6 +1046,12 @@ fn a_run_out_wait_turns_to_a_search_again() {
 /// CCCreature::UpdateMovement 0x006BB890: 0x006BB8F6-0x006BB909]
 #[test]
 fn a_fresh_search_settles_for_200_ms_then_clears() {
+    struct Case {
+        name: &'static str,
+        state: Blocked,
+        after: Blocked,
+    }
+
     let mut b = Blocked::Repath;
     b.searched();
     assert_eq!((b, b.state(), SETTLE_MS), (Blocked::Settling(200), 3, 200));
@@ -1055,11 +1062,6 @@ fn a_fresh_search_settles_for_200_ms_then_clears() {
     }
     // 200 ms at 16: under 1 after the 13th update (200 - 13 x 16 = -8), clear at the 14th.
     assert_eq!((updates, b.state()), (14, 0));
-    struct Case {
-        name: &'static str,
-        state: Blocked,
-        after: Blocked,
-    }
     #[rustfmt::skip]
     let cases = [
         Case { name: "1 ms left: counted down", state: Blocked::Settling(1), after: Blocked::Settling(-15) },

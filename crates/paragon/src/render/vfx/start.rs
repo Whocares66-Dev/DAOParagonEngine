@@ -1608,6 +1608,9 @@ mod tests {
         let by_move: fn(&mut World) = |w| rules::rules_into(w, paragon_core::world::World::default());
         let by_unload: fn(&mut World) = |w| rules::unload_module(w, paragon_core::world::World::default());
         for (case, replace) in [("moved in", by_move), ("unloaded", by_unload)] {
+            const OLD: u32 = 7;
+            const NEW: u32 = 8;
+
             let mut app = App::new();
             rules::rules_into(app.world_mut(), paragon_core::world::World::default());
             let record = |In(orders): In<Option<EffectOrders>>, mut taken: ResMut<Taken>| {
@@ -1616,8 +1619,6 @@ mod tests {
             app.add_message::<VisualOrder>()
                 .init_resource::<Taken>()
                 .add_systems(Update, take_effect_orders.pipe(record));
-            const OLD: u32 = 7;
-            const NEW: u32 = 8;
             tell(&mut app, [show(OLD)]);
             app.update();
             replace(app.world_mut());

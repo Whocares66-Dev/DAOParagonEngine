@@ -499,10 +499,11 @@ impl EffectLibrary {
 
     /// A white texel of each dimension, bound where a family samples the other.
     fn blanks(&mut self, images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>) {
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
         if let Some(made) = &self.blanks {
             return made.clone();
         }
-        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
         let mut blank = |dimension| {
             images.add(Image::new_fill(
                 Extent3d {

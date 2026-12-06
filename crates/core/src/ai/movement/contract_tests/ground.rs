@@ -170,6 +170,18 @@ fn a_move_that_hit_overhead_is_made_again_without_a_step() {
 /// 0x006B5F61, 0x006B5F76, SnapToGround at 0x006B5F80; SetPosition's PUSH 0 at 0x00695577]
 #[test]
 fn a_long_move_is_snapped_to_the_ground() {
+    // Through SetPosition over flat ground at z 2: what the creature ends at.
+    const GROUND: crate::test_support::Collision = flat_ground(2.0);
+    struct Moved {
+        name: &'static str,
+        to: Vec3,
+        force: bool,
+        ghost: bool,
+        manual: bool,
+        loading: bool,
+        ends: Vec3,
+    }
+
     struct Case {
         name: &'static str,
         to: Vec3,
@@ -200,17 +212,6 @@ fn a_long_move_is_snapped_to_the_ground() {
     w.place_mut(c).unwrap().placement.manual = false;
     w.activity_mut(c).unwrap().active = false;
     assert!(!flagged(&w), "no controller");
-    // Through SetPosition over flat ground at z 2: what the creature ends at.
-    const GROUND: crate::test_support::Collision = flat_ground(2.0);
-    struct Moved {
-        name: &'static str,
-        to: Vec3,
-        force: bool,
-        ghost: bool,
-        manual: bool,
-        loading: bool,
-        ends: Vec3,
-    }
     #[rustfmt::skip]
     let moves = [
         Moved { name: "a long move, on the ground", to: Vec3::new(8.0, 1.0, 0.0), force: false, ghost: false, manual: false, loading: false, ends: Vec3::new(8.0, 1.0, 2.0) },

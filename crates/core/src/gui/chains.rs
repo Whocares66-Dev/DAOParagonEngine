@@ -99,35 +99,6 @@ pub fn handle_message_find_ability_chains_message(
 
 /// The creature's list of a type for a mode, in the engine's order.
 pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32) -> Vec<ChainEntry> {
-    if !(1..=3).contains(&kind) {
-        return Vec::new();
-    }
-    let Some(d) = f.game.tables else { return Vec::new() };
-    let int = |c: &str, id: i32| d.m2da_int(ABI_BASE, c, id, "").unwrap_or(0);
-    // The tree of the type (`AbilityChains::Find` 0x0062E9C0 picks the root after `Build`, 0x0062E9D1..0x0062EA08).
-    let [talents, spells, skills] = build(d);
-    let listed = match kind {
-        1 => talents,
-        2 => spells,
-        _ => skills,
-    };
-    let rows: Vec<Row> = listed
-        .into_iter()
-        .map(|id| Row {
-            id,
-            gui_type: int("GUIType", id),
-            prereq: int("PrereqAbility", id),
-            show: d.m2da_int(ABI_BASE, "ShowInCharGen", id, "").unwrap_or(7),
-        })
-        .collect();
-    let abilities = f.game.world.abilities(creature).cloned().unwrap_or_default();
-    let appearance = f.game.world.model_state(creature).map_or(0, |m| m.appearance);
-    let has = |id: i32| abilities.holds(id);
-    let humanoid = d
-        .m2da_string(APPEARANCE, "CombatModelTree", appearance, "")
-        .is_some_and(|t| t.contains("combat_humanoid"));
-    let gui = |g: i32, c: &str| d.m2da_int(GUI_TYPES, c, g, "").unwrap_or(0);
-    let mut out: Vec<ChainEntry> = Vec::new();
     // The walk (`Walk` 0x0062DCD0): roots are the rows with no prerequisite; a node is filed, its record and its state, in
     // its visit. `row` is the row counter and whether a sibling's subtree has just closed (the exe's function-level
     // static `s_justClosed`): the counter goes on before every walked sibling but the first.
@@ -159,6 +130,36 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
             row.1 = true;
         }
     }
+
+    if !(1..=3).contains(&kind) {
+        return Vec::new();
+    }
+    let Some(d) = f.game.tables else { return Vec::new() };
+    let int = |c: &str, id: i32| d.m2da_int(ABI_BASE, c, id, "").unwrap_or(0);
+    // The tree of the type (`AbilityChains::Find` 0x0062E9C0 picks the root after `Build`, 0x0062E9D1..0x0062EA08).
+    let [talents, spells, skills] = build(d);
+    let listed = match kind {
+        1 => talents,
+        2 => spells,
+        _ => skills,
+    };
+    let rows: Vec<Row> = listed
+        .into_iter()
+        .map(|id| Row {
+            id,
+            gui_type: int("GUIType", id),
+            prereq: int("PrereqAbility", id),
+            show: d.m2da_int(ABI_BASE, "ShowInCharGen", id, "").unwrap_or(7),
+        })
+        .collect();
+    let abilities = f.game.world.abilities(creature).cloned().unwrap_or_default();
+    let appearance = f.game.world.model_state(creature).map_or(0, |m| m.appearance);
+    let has = |id: i32| abilities.holds(id);
+    let humanoid = d
+        .m2da_string(APPEARANCE, "CombatModelTree", appearance, "")
+        .is_some_and(|t| t.contains("combat_humanoid"));
+    let gui = |g: i32, c: &str| d.m2da_int(GUI_TYPES, c, g, "").unwrap_or(0);
+    let mut out: Vec<ChainEntry> = Vec::new();
     let allowed = |r: &Row| {
         if r.show & mode == 0 {
             return false;

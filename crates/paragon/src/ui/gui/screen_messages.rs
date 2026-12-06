@@ -644,6 +644,8 @@ fn abilities_chains(
 /// when the creature's abilities, level or attributes change. The skills' and the spells' screen likewise, for the creature
 /// selected, in the book's mode (gui_abilities.rs). Exclusive: the lists are made by the rules over the whole world.
 pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64)>>) {
+    use std::hash::{Hash, Hasher};
+
     let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
         return;
     };
@@ -661,7 +663,6 @@ pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64
             return;
         }
     };
-    use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let w = rules::rules(world);
     if let Some(o) = w.abilities(creature) {

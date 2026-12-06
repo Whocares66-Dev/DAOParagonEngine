@@ -588,10 +588,11 @@ pub(super) fn chargen_message(
         // int 0 the mode. Creation's screen always has its paperdoll; its refresh of the source creature is the figure's
         // own following of the hero here (stage.rs), so that step has nothing to do.
         "GUICharGen.CharGenStart" => {
+            use paragon_core::game_modes::chargen::gui_char_gen::CharGenStartStep;
+
             let creature = tokens.first().and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             let mode = tokens.get(1).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
             drop(tree);
-            use paragon_core::game_modes::chargen::gui_char_gen::CharGenStartStep;
             for step in paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_start_message(
                 world, creature, mode, true,
             ) {
@@ -677,10 +678,11 @@ pub(super) fn chargen_message(
         // screen keeps (`GUICharGen.TempCharName`, which the movie writes first), "Hero" written back where it is empty;
         // SELECT_NAME for the message's creature; that creature made the party's hero.
         "GUICharGen.CharGenSelectName" => {
+            use paragon_core::game_modes::chargen::gui_char_gen::SelectNameStep;
+
             let creature = tokens.first().and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             let temp = tree.written.get(TEMP_CHAR_NAME).cloned().unwrap_or_default();
             drop(tree);
-            use paragon_core::game_modes::chargen::gui_char_gen::SelectNameStep;
             for step in paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_select_name_message(
                 world, creature, &temp,
             ) {

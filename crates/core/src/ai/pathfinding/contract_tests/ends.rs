@@ -161,6 +161,12 @@ fn a_grid_of_no_cells_is_clear_nowhere() {
 /// 0x00A47068; TriangleClear 0x00A471E0: MINPS/MAXPS 0x00A47257-0x00A47286, 0x00A47297, 0x00A472AC]
 #[test]
 fn an_unbounded_box_is_clear_without_a_cell_read() {
+    struct Nan {
+        name: &'static str,
+        triangle: [Vec2; 3],
+        clear: bool,
+    }
+
     let g = make(vec![WALL; 100], 10);
     assert!(
         !g.is_free_with(Vec2::new(1.0, 1.0), 0.5, false, false),
@@ -174,11 +180,6 @@ fn an_unbounded_box_is_clear_without_a_cell_read() {
             g.triangle_clear([Vec2::new(x, 0.0), Vec2::new(x, 1.0), Vec2::new(x, 2.0)]),
             "a triangle at x {x}"
         );
-    }
-    struct Nan {
-        name: &'static str,
-        triangle: [Vec2; 3],
-        clear: bool,
     }
     let [a, b, c] = CLOCKWISE;
     #[rustfmt::skip]

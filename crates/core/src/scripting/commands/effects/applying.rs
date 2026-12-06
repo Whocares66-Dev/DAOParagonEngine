@@ -1192,11 +1192,12 @@ mod tests {
         /// -1), which the game's scripts pass 38 times to mean any creator; another creator is a `CreatorIs`.
         #[test]
         fn remove_effects_by_parameters_0x00673940_skips_the_creator_filter_only_for_minus_one() {
-            let (mut w, c, _) = two();
             /// Fixture: the id of the effect the creature made.
             const BY_C: i32 = 1;
             /// Fixture: the id of the effect with no creator.
             const BY_NONE: i32 = 2;
+
+            let (mut w, c, _) = two();
             let both = || {
                 vec![
                     held(BY_C, HELD_KIND, 0, c, 3),

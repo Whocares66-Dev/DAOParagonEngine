@@ -386,6 +386,8 @@ fn read_image_sampled(install: &Index, file: &str, srgb: bool, sampler: Sampler)
 /// material that has it (49 of the install's states.erf `.sta`s, e.g. Weapon.sta, Character.sta): linear in min, mag
 /// and mip, wrap in U and V, clamp in W.
 fn read_volume(bytes: &[u8]) -> Option<Image> {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
     let word = |at: usize| {
         bytes
             .get(at..at + 4)
@@ -401,7 +403,6 @@ fn read_volume(bytes: &[u8]) -> Option<Image> {
     }
     let size = usize::try_from(width * height * depth).ok()?;
     let data = bytes.get(128..128 + size)?.to_vec();
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
     let mut image = Image::new(
         Extent3d {
             width,

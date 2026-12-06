@@ -471,10 +471,6 @@ fn completing_a_quest_queues_event_98_with_its_name() {
 /// 0x006F5DD6, std::operator== 0x004C0DE0 at 0x006F5E33, CompletePlot at 0x006F5E67 with the flag at 0x006F5E5B]
 #[test]
 fn a_headings_quests_are_completed_in_list_order() {
-    let member = |resref: &str, parent: &str, group: &str| JournalEntry {
-        group: group.into(),
-        ..child(resref, parent)
-    };
     struct Case {
         name: &'static str,
         completed: Vec<JournalEntry>,
@@ -484,6 +480,11 @@ fn a_headings_quests_are_completed_in_list_order() {
         done: &'static [&'static str],
         events: usize,
     }
+
+    let member = |resref: &str, parent: &str, group: &str| JournalEntry {
+        group: group.into(),
+        ..child(resref, parent)
+    };
     let cases = [
         Case {
             name: "the group exactly, the event asked",

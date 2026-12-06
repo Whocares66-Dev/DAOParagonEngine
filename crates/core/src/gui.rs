@@ -673,6 +673,8 @@ impl Interface {
 /// away from loading (`IsLoading` 0x00640070, the current mode +0x78 is 9); in loading, shut where the loading mode's
 /// kind (its slot +0x34, called at 0x006CB77D) is 2 or 3 (`CMP AX` at 0x006CB782, 0x006CB788), open for any other.
 pub fn may_autosave(world: &crate::world::World) -> bool {
+    use crate::gui::mode_effects::LoadKind;
+
     let ui = world.interface();
     let has_loading_request = world.game_mode_controller().has_loading_request(); // CALL 0x00640360
     if has_loading_request {
@@ -680,7 +682,6 @@ pub fn may_autosave(world: &crate::world::World) -> bool {
     }
     // IsLoading, CALL 0x00640070 at 0x006CB760.
     // The kind, `GetLoadKind` 0x006C58D0 through slot +0x34; 2 and 3 refused (`CMP AX` at 0x006CB782, 0x006CB788).
-    use crate::gui::mode_effects::LoadKind;
     let kind = LoadKind::from_i32(ui.loading_kind);
     world.game_mode_controller().mode() != GameMode::Loading
         || !matches!(kind, Some(LoadKind::GameLoad | LoadKind::Save))

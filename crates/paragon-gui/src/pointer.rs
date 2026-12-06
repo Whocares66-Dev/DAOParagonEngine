@@ -111,10 +111,11 @@ pub enum ButtonCall {
 /// plain bit nor its double-click bit in the movie's held mask (+0x34: bit n for button n, bit n+4 for its double click; masks
 /// 0x11, 0x44, 0x22) is pressed; one that is up and has either is released.
 pub fn sync_buttons(held_mask: u8, down: [bool; 3]) -> Vec<ButtonCall> {
-    let [left, middle, right] = down;
-    let mut calls = Vec::new();
     // Each button's number and its bits in the held mask: left 0 and 0x11, middle 2 and 0x44, right 1 and 0x22 (0x00518BD0).
     const BUTTONS: [(u8, u8); 3] = [(0, 0x11), (2, 0x44), (1, 0x22)];
+
+    let [left, middle, right] = down;
+    let mut calls = Vec::new();
     for (is_down, (button, bits)) in [left, middle, right].into_iter().zip(BUTTONS) {
         let held = held_mask & bits != 0;
         if is_down && !held {

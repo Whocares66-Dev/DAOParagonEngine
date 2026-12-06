@@ -722,6 +722,13 @@ fn a_projectile_whose_model_fails_goes_at_the_first_update_with_game_time() {
 /// 0x007E8731]
 #[test]
 fn a_flying_projectile_is_drawn_in_its_area_or_in_none() {
+    struct Case {
+        case: &'static str,
+        id: u32,
+        shown: Option<u32>,
+        drawn: bool,
+    }
+
     const ROW: i32 = 5;
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
@@ -731,12 +738,6 @@ fn a_flying_projectile_is_drawn_in_its_area_or_in_none() {
     let scripts = rule(&mut w, None, |f| fire_at(f, ROW, to, me)).0;
     let placeables = added_projectile(&mut w, ROW, area, Vec3::ZERO, |p| p.phase = Phase::Flying);
     let held = added_projectile(&mut w, ROW, area, Vec3::ZERO, |_| {});
-    struct Case {
-        case: &'static str,
-        id: u32,
-        shown: Option<u32>,
-        drawn: bool,
-    }
     #[rustfmt::skip]
     let cases: [Case; 7] = [
         Case { case: "a script's in no area, none shown", id: scripts, shown: None, drawn: true },
@@ -1026,11 +1027,6 @@ fn a_projectiles_own_impact_event_is_raised_in_place_of_the_attack_impact() {
 /// 0x007E8935, 0x007E8940..0x007E894C]
 #[test]
 fn the_impact_is_queued_from_the_projectile_to_its_event_target_due_now() {
-    let (mut w, id, receiver, _) = impacting(7);
-    w.clock_mut().now = 5.0;
-    let landed = w.world_ms();
-    let landing = land(&mut w, id);
-    let (sw, sid, sreceiver, sweep) = swept(&[40, 41]);
     struct Case {
         case: &'static str,
         found: Vec<(u32, i64, EventData)>,
@@ -1038,6 +1034,12 @@ fn the_impact_is_queued_from_the_projectile_to_its_event_target_due_now() {
         to: u32,
         at: i64,
     }
+
+    let (mut w, id, receiver, _) = impacting(7);
+    w.clock_mut().now = 5.0;
+    let landed = w.world_ms();
+    let landing = land(&mut w, id);
+    let (sw, sid, sreceiver, sweep) = swept(&[40, 41]);
     #[rustfmt::skip]
     let cases: [Case; 2] = [
         Case { case: "a landing", found: landing, p: id, to: receiver, at: landed },
@@ -1087,6 +1089,13 @@ fn no_impact_is_raised_without_an_event_target() {
 /// birth 0x00697258..0x00697264]
 #[test]
 fn the_impacts_ints_are_the_records_and_the_base_item() {
+    struct Case {
+        case: &'static str,
+        event: EventData,
+        expect: [i32; 3],
+        named: [(Int, i32); 3],
+    }
+
     use crate::game::data_arrays::Int;
     use crate::scripting::event_types::attack_impact::{BASE_ITEM, EFFECT, RESULT};
     let (mut w, id, _, _) = impacting(7);
@@ -1094,12 +1103,6 @@ fn the_impacts_ints_are_the_records_and_the_base_item() {
     let (mut w, id, _, _) = impacting(0);
     let b = land(&mut w, id).remove(0).2;
     let c = swept(&[40]).3.remove(0).2;
-    struct Case {
-        case: &'static str,
-        event: EventData,
-        expect: [i32; 3],
-        named: [(Int, i32); 3],
-    }
     #[rustfmt::skip]
     let cases: [Case; 3] = [
         Case { case: "base item 7", event: a, expect: [0, -1, 7], named: [(RESULT, 0), (EFFECT, -1), (BASE_ITEM, 7)] },
@@ -1125,11 +1128,6 @@ fn the_impacts_ints_are_the_records_and_the_base_item() {
 /// 0x007E8838, 0x007E88A8, 0x007E88BD]
 #[test]
 fn the_impacts_objects_are_the_event_target_then_the_struck() {
-    use crate::scripting::event_types::attack_impact::{STRIKER, STRUCK};
-    let (mut w, id, receiver, _) = impacting(0);
-    let landing = land(&mut w, id).remove(0).2;
-    let (_, _, sreceiver, mut found) = swept(&[42, 40, 41]);
-    let sweep = found.remove(0).2;
     struct Case {
         case: &'static str,
         event: EventData,
@@ -1137,6 +1135,12 @@ fn the_impacts_objects_are_the_event_target_then_the_struck() {
         striker: u32,
         struck: Vec<u32>,
     }
+
+    use crate::scripting::event_types::attack_impact::{STRIKER, STRUCK};
+    let (mut w, id, receiver, _) = impacting(0);
+    let landing = land(&mut w, id).remove(0).2;
+    let (_, _, sreceiver, mut found) = swept(&[42, 40, 41]);
+    let sweep = found.remove(0).2;
     #[rustfmt::skip]
     let cases: [Case; 2] = [
         Case { case: "a landing: the record's target", event: landing, expect: vec![receiver, OBJECT_INVALID],
@@ -1187,17 +1191,18 @@ fn the_impacts_place_is_where_the_projectile_is() {
 /// 0x00658470: GetVector 0x00A59F10 at 0x00658503]
 #[test]
 fn the_impacts_direction_is_the_flights_heading() {
-    let along_x = script_location(swept(&[40]).3.remove(0).2, 1);
-    let turning = script_location(turning_strike().2, 1);
-    let (mut w, _, _) = fired_by_placeable(|f, me| fire_at(f, 3, Vec3::new(0.0, 20.0, 0.0), me));
-    frames_to(&mut w, 5.0);
-    let landing = script_location(due(&mut w).remove(0).2, 1);
     struct Case {
         case: &'static str,
         heading: Vec3,
         expect: Vec3,
         tolerance: f32,
     }
+
+    let along_x = script_location(swept(&[40]).3.remove(0).2, 1);
+    let turning = script_location(turning_strike().2, 1);
+    let (mut w, _, _) = fired_by_placeable(|f, me| fire_at(f, 3, Vec3::new(0.0, 20.0, 0.0), me));
+    frames_to(&mut w, 5.0);
+    let landing = script_location(due(&mut w).remove(0).2, 1);
     #[rustfmt::skip]
     let cases: [Case; 3] = [
         Case { case: "a sweep along +x", heading: along_x, expect: Vec3::new(1.0, 0.0, 0.0), tolerance: 1e-5 },
@@ -1261,13 +1266,14 @@ fn a_wall_ends_the_flight_at_the_hit_point() {
 /// is its target or caster. [SweepCollision 0x007E8C10: 0x007E8CF2..0x007E8D0D, the JZs at 0x007E8CFF, 0x007E8D07]
 #[test]
 fn an_object_in_the_way_ends_the_flight_unless_it_is_the_target_or_caster() {
-    let (w, id, _, target) = sweep_world(sweeping(true, true, 0.0), true);
-    let caster = w.projectile(id).unwrap().owner;
     struct Case {
         case: &'static str,
         hit: u32,
         flies_on: bool,
     }
+
+    let (w, id, _, target) = sweep_world(sweeping(true, true, 0.0), true);
+    let caster = w.projectile(id).unwrap().owner;
     #[rustfmt::skip]
     let cases: [Case; 3] = [
         Case { case: "another object", hit: 77, flies_on: false },
@@ -1348,7 +1354,6 @@ fn the_object_ray_runs_along_the_step() {
 /// object rays a step, beside its own. [SweepCollision 0x007E8C10: the double 0x00AE7D70 compared at 0x007E8D7C]
 #[test]
 fn a_wide_model_asks_two_side_rays() {
-    let point = Vec3::new(20.0, 0.0, 0.0);
     struct Case {
         case: &'static str,
         width: f32,
@@ -1362,6 +1367,8 @@ fn a_wide_model_asks_two_side_rays() {
         Case { case: "none", width: 0.0, rays: 1 },
         Case { case: "a NaN", width: f32::NAN, rays: 1 },
     ];
+
+    let point = Vec3::new(20.0, 0.0, 0.0);
     for Case { case, width, rays } in CASES {
         assert_eq!(rays_asked(point, 10.0, width).len(), rays, "{case}");
     }
@@ -1573,7 +1580,6 @@ fn an_arrival_on_no_object_does_nothing() {
 /// above 0. [CProjectile::Arrive 0x007E90B0: FLDZ / FCOMP / TEST AH,0x5 / JP at 0x007E90F5..0x007E90FF]
 #[test]
 fn an_arrival_sticks_where_the_impact_timeout_is_above_0() {
-    let (w, creature, _, _) = ended_on();
     struct Case {
         case: &'static str,
         timeout: Option<f32>,
@@ -1588,6 +1594,8 @@ fn an_arrival_sticks_where_the_impact_timeout_is_above_0() {
         Case { case: "a NaN", timeout: Some(f32::NAN), sticks: false },
         Case { case: "no cell", timeout: None, sticks: false },
     ];
+
+    let (w, creature, _, _) = ended_on();
     for Case { case, timeout, sticks } in CASES {
         let arrival = arrival_on(&arriving(timeout, None), &w, ARRIVING_ROW, creature).expect(case);
         assert_eq!(arrival.stick, sticks, "{case}");
@@ -1599,7 +1607,6 @@ fn an_arrival_sticks_where_the_impact_timeout_is_above_0() {
 /// slot +0xD8 at 0x007E9147: PlayImpactSound 0x006A0220, CCPlaceable::PlayImpactSound 0x0074C110]
 #[test]
 fn an_arrival_sounds_the_rows_material_on_the_object() {
-    let (w, creature, placeable, waypoint) = ended_on();
     struct Case {
         case: &'static str,
         timeout: f32,
@@ -1608,6 +1615,8 @@ fn an_arrival_sounds_the_rows_material_on_the_object() {
         stick: bool,
         sound: Option<&'static str>,
     }
+
+    let (w, creature, placeable, waypoint) = ended_on();
     #[rustfmt::skip]
     let cases: [Case; 5] = [
         Case { case: "a creature: its armour's label", timeout: 3.0, material: Some(SOUND_MATERIAL), on: creature, stick: true, sound: Some("hits/arrow/chain") },

@@ -961,6 +961,8 @@ mod commands_tests {
     /// int 2 (0x007A00EA..0x007A00F5) and is handed to the host.
     #[test]
     fn apply_effect_type_2_0x007a01a0_starts_its_visual_only_with_loot_shimmer_on() {
+        use crate::game::effects::shimmer::SHIMMER_ROW;
+
         use crate::scripting::value::Value::{Engine as E, Float, Int, Object};
         let (mut w, area) = world();
         let hero = w.hero();
@@ -1001,7 +1003,6 @@ mod commands_tests {
                 handed == [(c, e.id, SHIMMER_ROW)],
             )
         };
-        use crate::game::effects::shimmer::SHIMMER_ROW;
         assert_eq!(shown(&mut w, false), (0, false));
         assert_eq!(shown(&mut w, true), (SHIMMER_ROW, true));
     }

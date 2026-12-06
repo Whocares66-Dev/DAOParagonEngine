@@ -106,14 +106,15 @@ fn an_effect_moves_on_as_its_clips_end_and_goes_after_its_last() {
 /// Property 4 (0x0079E3E0, 0x007E9AD0): a stop that is not immediate, phase by phase and tree by tree.
 #[test]
 fn a_stop_plays_the_cessation_or_lets_the_effect_play_out() {
+    // (case, the tree's phases, advances after placing, held, the stop's answer, the phase after)
+    type Case = (&'static str, &'static [Phase], usize, bool, Stop, Phase);
+
     let cessation = |fade_duration| {
         Stop::Entered(PhaseChange {
             to: Cessation,
             fade_duration,
         })
     };
-    // (case, the tree's phases, advances after placing, held, the stop's answer, the phase after)
-    type Case = (&'static str, &'static [Phase], usize, bool, Stop, Phase);
     let cases: &[Case] = &[
         (
             "an impact without a duration plays out",

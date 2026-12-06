@@ -271,9 +271,6 @@ fn a_placeables_height_is_its_types_or_its_boxs_top() {
 /// no model, whatever its z. [CCPlaceable::GetHeight 0x00750F80; GetModelTopHeight 0x0074CC80: 0x0074CCA1, 0x0074CCC6]
 #[test]
 fn a_placeables_height_is_its_types_with_a_model_whatever_its_place() {
-    use crate::world::objects::get_height;
-    let heights = crate::test_support::TableRows::default().float(93, "Height", 7, 2.5);
-    let zero = crate::test_support::TableRows::default().float(93, "Height", crate::test_support::ANY, 0.0);
     struct Case {
         name: &'static str,
         appearance: i32,
@@ -299,6 +296,10 @@ fn a_placeables_height_is_its_types_with_a_model_whatever_its_place() {
             height,
         }
     }
+
+    use crate::world::objects::get_height;
+    let heights = crate::test_support::TableRows::default().float(93, "Height", 7, 2.5);
+    let zero = crate::test_support::TableRows::default().float(93, "Height", crate::test_support::ANY, 0.0);
     #[rustfmt::skip]
     let cases = [
         row("its type's, with a model", 7, 0.0, Some("heights"), true, 2.5),

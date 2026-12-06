@@ -61,6 +61,8 @@ impl Functions<'_> {
 
     // CharGen_ClearAbilityList 0x0066A0D0.
     pub(crate) fn char_gen_clear_ability_list(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+        use crate::game::abilities::held::AbilityType;
+
         // CharGen_ClearAbilityList (0x0071F160, DAOLib dev/script_commands/spells_combat.md): a creature's abilities
         // of a type removed, by abi_base's AbilityType: 0 for the vectors of talents, spells and skills (1 to 3, the
         // vector of 4 skipped: 0x0071F18B), 1 to 3 that one alone; any other kind nothing (0x0071F17C: the loop
@@ -72,7 +74,6 @@ impl Functions<'_> {
         // CHARGEN_CLEARABILITYLIST 0x0066A0D0: the kind is popped for more than 1 argument alone (`CMP argc,1 / JLE`
         // at 0x0066A106), else 0.
         let kind = if args > 1 { m.pop_int()? } else { 0 };
-        use crate::game::abilities::held::AbilityType;
         let vectors: &[AbilityType] = match kind {
             0 => &[AbilityType::Talent, AbilityType::Spell, AbilityType::Skill],
             1 => &[AbilityType::Talent],

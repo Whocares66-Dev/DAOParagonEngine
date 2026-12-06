@@ -138,6 +138,8 @@ fn new_game_routine(world: &mut bevy::ecs::world::World) {
 
 /// The routine's work: the game started over from `loaded` and its area built.
 fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> Result<(), String> {
+    type Step = (&'static str, fn(&mut bevy::ecs::world::World) -> Result<(), String>);
+
     use crate::world::level::{
         AreaToShow, GameDir, Install, LevelBounds, LevelName, LevelRoot, ModuleLoaded, Player, StartAt,
     };
@@ -203,7 +205,6 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     world.insert_resource(crate::world::area::Fixtures::default());
     world.insert_resource(crate::save::savewrite::HeroFolder::default()); // the save's own folder is the game's (0x006460E0)
     world.insert_resource(loaded);
-    type Step = (&'static str, fn(&mut bevy::ecs::world::World) -> Result<(), String>);
     let steps: [Step; 4] = [
         ("level", |w| {
             w.run_system_cached(crate::world::level::spawn_level)
@@ -237,6 +238,8 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
 /// module and goes to the pregame mode, which shows the start menu; DAOLib dev/GUI.md).
 #[cfg(feature = "gui")]
 pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
+    type Step = (&'static str, fn(&mut bevy::ecs::world::World) -> Result<(), String>);
+
     use crate::world::level::{
         AreaToShow, GameDir, Install, LevelBounds, LevelName, LevelRoot, ModuleLoaded, Paperdoll, Player, StartAt,
     };
@@ -291,7 +294,6 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     world.insert_resource(LevelBounds::default());
     world.insert_resource(StartAt::default());
     world.insert_resource(AreaToShow(Some(area)));
-    type Step = (&'static str, fn(&mut bevy::ecs::world::World) -> Result<(), String>);
     let steps: [Step; 4] = [
         ("level", |w| {
             w.run_system_cached(crate::world::level::spawn_level)

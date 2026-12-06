@@ -122,6 +122,8 @@ fn a_standing_ask_begins_a_turn_or_is_dropped_or_kept() {
 /// one, else toward its desired facing. [TurnTowardMovement 0x00A63B20: 0x00A63B55, 0x00A63B95..0x00A63B9C]
 #[test]
 fn the_turn_aims_at_the_move_target_else_the_desired_facing() {
+    use crate::ai::strafe::direction_to_target;
+
     for state in [1, 3, 4] {
         let mut c = walker_in(state);
         c.desired_facing = Vec3::Y;
@@ -139,7 +141,6 @@ fn the_turn_aims_at_the_move_target_else_the_desired_facing() {
     c.drop_walk();
     assert_eq!((look(&c).desired_facing, c.turn_target(None)), (Vec3::X, None));
     // The direction to a target is the 3-D difference made unit, +x on the target's own point.
-    use crate::ai::strafe::direction_to_target;
     assert!(direction_to_target(Vec3::ZERO, Vec3::new(3.0, 0.0, 4.0)).distance(Vec3::new(0.6, 0.0, 0.8)) < 1e-6);
     let at = Vec3::new(2.0, 3.0, 1.0);
     assert_eq!(direction_to_target(at, at), Vec3::X);

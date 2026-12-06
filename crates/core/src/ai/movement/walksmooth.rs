@@ -1326,18 +1326,8 @@ mod tests {
     /// 0x00A4CC46-0x00A4CD6E; the setback 0x00AE70F8, its least 0x00B2B578]
     #[test]
     fn a_corner_whose_cut_is_blocked_is_rounded_by_setback_points_that_keep_the_corners_height() {
-        // One kind 8 cell on the cut from (4, 1) to (7, 4), at x 5.5 to 6 and y 2.5 to 3.
-        let mut g = open(40);
-        g.set_kind(5, 11, 8);
-        let mut s = small_mover();
-        s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 7.0)]);
         /// Fixture: the corner's height, which both setback points keep (0x00A4CC4E, 0x00A4CCB1).
         const CORNER_HEIGHT: f32 = 0.75;
-        s.points[1].z = CORNER_HEIGHT;
-        assert!(!s.walks(&g, flat(4.0, 1.0), flat(7.0, 4.0)));
-        // Only the added count is set (0x00A4CD6E): the changed flag stays 0.
-        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (1, false));
-        assert_eq!(s.points.len(), 4);
         // The first 0.5 m short of the corner on the way from the previous midpoint (4, 1), the second on the way from the
         // corner toward the next midpoint (7, 4), 0.5 m short of it (0x00A4CCB1).
         /// Fixture: where the first setback point falls, by the rule above.
@@ -1346,6 +1336,17 @@ mod tests {
         const SECOND: Vec3 = Vec3::new(7.0, 3.5, 0.0);
         /// Fixture: how close the points must be.
         const CLOSE: f32 = 1e-3;
+
+        // One kind 8 cell on the cut from (4, 1) to (7, 4), at x 5.5 to 6 and y 2.5 to 3.
+        let mut g = open(40);
+        g.set_kind(5, 11, 8);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 7.0)]);
+        s.points[1].z = CORNER_HEIGHT;
+        assert!(!s.walks(&g, flat(4.0, 1.0), flat(7.0, 4.0)));
+        // Only the added count is set (0x00A4CD6E): the changed flag stays 0.
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (1, false));
+        assert_eq!(s.points.len(), 4);
         assert!(distance_2d(s.points[1], FIRST) < CLOSE, "{:?}", s.points);
         assert!(distance_2d(s.points[2], SECOND) < CLOSE, "{:?}", s.points);
         assert_eq!((s.points[1].z, s.points[2].z), (CORNER_HEIGHT, CORNER_HEIGHT));
@@ -1504,6 +1505,12 @@ mod tests {
     /// and pull W.3C back to that W.30 only where it is past it. [internal; SmoothWindow 0x00A4CE40: 0x00A4CEA9-0x00A4CEC8]
     #[test]
     fn a_slid_window_sets_its_marks_to_its_end_less_the_points_removed() {
+        struct Case {
+            name: &'static str,
+            settled: i64,
+            settled_after: i64,
+        }
+
         let g = open(40);
         let mut s = small_mover();
         s.points = quarter_line(20);
@@ -1514,11 +1521,6 @@ mod tests {
         assert_eq!(s.clone().smooth(&g, 3, 13), 9, "3..=13 smoothed: nine go");
         assert!(!s.step(&g, 0, false, false));
         assert_eq!((s.tail, s.run_end), (4, 4), "13 less 9");
-        struct Case {
-            name: &'static str,
-            settled: i64,
-            settled_after: i64,
-        }
         #[rustfmt::skip]
         let cases = [
             Case { name: "past the new tail: pulled back to it", settled: 15, settled_after: 1 },

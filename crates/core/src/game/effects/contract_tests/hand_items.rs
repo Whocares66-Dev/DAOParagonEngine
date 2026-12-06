@@ -39,14 +39,15 @@ fn a_ghosts_hand_items_wear_the_ghost_visual_until_it_stops_being_one() {
 /// 0x006BC420, ApplyHandItemStealth 0x006BC360, ClearHandItemStealth 0x006BC340]
 #[test]
 fn a_stealthed_party_creatures_hand_items_wear_the_stealth_mark_once() {
-    use crate::game::effects::set_stealth_enabled;
-    let (mut w, creature, item) = armed();
     struct Case {
         case: &'static str,
         stealth: i32,
         before: &'static [i32],
         after: &'static [i32],
     }
+
+    use crate::game::effects::set_stealth_enabled;
+    let (mut w, creature, item) = armed();
     #[rustfmt::skip]
     let cases: [Case; 3] = [
         Case { case: "stealth on", stealth: 1, before: &[], after: &[STEALTH_ABILITY] },
