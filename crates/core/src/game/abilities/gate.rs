@@ -65,7 +65,8 @@ pub struct Refusal {
     pub why: String,
 }
 
-/// The double at 0x00AE7FF0 the fatigue's modifier is multiplied by (`FMUL qword` at 0x0071D055): the float 0.01, widened.
+/// The double at 0x00AE7FF0 the fatigue's modifier is multiplied by (`FMUL qword` at 0x0071D055): the float 0.01,
+/// widened.
 const FATIGUE_PER_CENT: f64 = 0.009_999_999_776_482_582;
 
 /// The cost the gate compares with mana or stamina: abi_base's `Cost` × (1 + fatigue's modifier / 100), whole, with no
@@ -154,7 +155,8 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
             format!("the ability's conditions are not met (reason {written:?})"),
         ));
     }
-    // The timer looked under is the function's own tag, which takes the asked tag only for an item ability (0x0071CF08).
+    // The timer looked under is the function's own tag, which takes the asked tag only for an item ability
+    // (0x0071CF08).
     let cooldown_tag = if ability_type == ITEM_TYPE { tag } else { "" };
     let left = abilities.cooldowns().remaining(ability, cooldown_tag);
     if left > 0.0 {
@@ -177,16 +179,16 @@ pub fn uses_mana(tables: &dyn Data, class: i32) -> bool {
 }
 
 /// An ability's use conditions (`ScriptBackend::ForScript_CanUseConditionedAbility` 0x0071C310): those of abi_base's
-/// `Conditions` also in `asked` (the gate asks every bit; the scripts' CanUseConditionedAbility its mask). Answers whether
-/// they pass and the line left written: a failure's own, and on a pass the line of a weapon test that failed before a
-/// later one passed (each failure is written at once, 0x0071C41B, 0x0071C43A, 0x0071C458, and nothing clears it), which
-/// the gate keeps when its cooldown refuses.
+/// `Conditions` also in `asked` (the gate asks every bit; the scripts' CanUseConditionedAbility its mask). Answers
+/// whether they pass and the line left written: a failure's own, and on a pass the line of a weapon test that failed
+/// before a later one passed (each failure is written at once, 0x0071C41B, 0x0071C43A, 0x0071C458, and nothing clears
+/// it), which the gate keeps when its cooldown refuses.
 ///
 /// In order:
 /// - the weapons (melee 0x1, shield 0x2, ranged 0x4, dual 0x40, two-handed 0x80), by the main and off hands' bitm_base
 ///   `Type` (2 melee, 3 shield, 6 ranged): ranged decides alone; otherwise each of melee, shield and dual sets one flag
-///   in turn, so the last tested decides; two-handed needs a two-handed melee main hand, refusing at once, and passes the
-///   weapons whatever the flag;
+///   in turn, so the last tested decides; two-handed needs a two-handed melee main hand, refusing at once, and passes
+///   the weapons whatever the flag;
 /// - the appearance group (0x100): `Condition_AppGroup` and the appearance's restriction group must share a bit;
 /// - the class (0x800 warrior, 0x200 mage, 0x400 rogue), when any is asked: the creature's class bit, any other class
 ///   passing;
@@ -323,10 +325,11 @@ pub(crate) fn conjuring_for_test(world: &mut World, creature: u32, ability: i32)
 
 #[cfg(test)]
 mod cost_tests {
-    /// When a caster with fatigue 19 and 47.6 mana or stamina asks for an ability whose table cost is 40, the gate shall
-    /// let the cost be paid: the factor is made in double from the fatigue and the float 0.01 and rounded to a float
-    /// once, which gives 47.599998 and not single precision's 47.600002. [CCCreatureStats::CanUseAbility 0x0071CE90:
-    /// FMUL qword [0x00AE7FF0], FADD qword 1.0, FSTP float at 0x0071D055..0x0071D061, then FMUL float, FSTP float]
+    /// When a caster with fatigue 19 and 47.6 mana or stamina asks for an ability whose table cost is 40, the gate
+    /// shall let the cost be paid: the factor is made in double from the fatigue and the float 0.01 and rounded to a
+    /// float once, which gives 47.599998 and not single precision's 47.600002. [CCCreatureStats::CanUseAbility
+    /// 0x0071CE90: FMUL qword [0x00AE7FF0], FADD qword 1.0, FSTP float at 0x0071D055..0x0071D061, then FMUL float, FSTP
+    /// float]
     #[test]
     fn a_caster_pays_a_cost_whose_fatigue_factor_is_made_in_double() {
         let held = 47.6_f32;

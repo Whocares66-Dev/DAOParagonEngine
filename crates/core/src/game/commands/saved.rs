@@ -1,14 +1,14 @@
-//! A command as a save holds it, and the script world's command made from it and back. A save keeps a command as the exe's
-//! record: its type, its two bytes and its parameter block (`Command::Write` 0x007439C0 and `Command::Read` 0x00744DF0,
-//! the block by `CDataArrays::WriteToSave` 0x00A5AA60 and `CDataArrays::ReadFromSave` 0x00A5BAD0, each array whole and by
-//! index; DAOLib dev/script_commands/commands.md). The script world keeps a command as its constructors make it
-//! ([`CommandData`]), which differs for a few kinds: a wait's milliseconds are seconds here, an animation's ints are the
-//! script's arguments in their order, a move's two vectors are a [`Location`].
+//! A command as a save holds it, and the script world's command made from it and back. A save keeps a command as the
+//! exe's record: its type, its two bytes and its parameter block (`Command::Write` 0x007439C0 and `Command::Read`
+//! 0x00744DF0, the block by `CDataArrays::WriteToSave` 0x00A5AA60 and `CDataArrays::ReadFromSave` 0x00A5BAD0, each
+//! array whole and by index; DAOLib dev/script_commands/commands.md). The script world keeps a command as its
+//! constructors make it ([`CommandData`]), which differs for a few kinds: a wait's milliseconds are seconds here, an
+//! animation's ints are the script's arguments in their order, a move's two vectors are a [`Location`].
 //!
-//! What a load does with them (DAOLib dev/SAVES.md): the common object read (0x00698ED0) restores an object's commands and
-//! action queue only on a saved game's load, not when an area comes back from the kept list. The restore (0x00744DF0,
-//! 0x00747100) puts the queue back in order and the command under way as the current one with its sub-actions raw, its
-//! start handler not called: it resumes (SAVES.md :92), and is never in the queue (:98).
+//! What a load does with them (DAOLib dev/SAVES.md): the common object read (0x00698ED0) restores an object's commands
+//! and action queue only on a saved game's load, not when an area comes back from the kept list. The restore
+//! (0x00744DF0, 0x00747100) puts the queue back in order and the command under way as the current one with its
+//! sub-actions raw, its start handler not called: it resumes (SAVES.md :92), and is never in the queue (:98).
 
 use super::{
     ATTACK, CommandData, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_POINTS, PLAY_ANIMATION, Subaction,
@@ -38,8 +38,8 @@ impl CommandData {
     ///
     /// A move's, a flight's and a jump's vector 1 is the location's orientation vector as the constructor copied it
     /// (`CommandMoveToLocation` 0x0066F080: `CDataArrays::SetVector(1, ..)` at 0x0066F1D2 of the location's +0x10 to
-    /// +0x18), which the save writes and reads back raw: it is kept as it is ([`Location::with_vector`]), not made a facing
-    /// and a vector again.
+    /// +0x18), which the save writes and reads back raw: it is kept as it is ([`Location::with_vector`]), not made a
+    /// facing and a vector again.
     pub fn from_saved(c: &SavedCommand, area: u32, facing: f32) -> Self {
         let d = &c.data;
         let int = |i: usize| d.ints().get(i).copied().unwrap_or(0);
@@ -133,8 +133,8 @@ impl CommandData {
     ///
     /// A place's vector 1 is its orientation vector as the location holds it ([`Location::vector`]: the vector kept,
     /// else the flat unit direction of its facing). A place with no orientation at all (the empty vector of
-    /// [`Location::unoriented`]: a click's move, which `QueueMoveToLocation` 0x0069EF30 builds with vector 0 alone) writes
-    /// none.
+    /// [`Location::unoriented`]: a click's move, which `QueueMoveToLocation` 0x0069EF30 builds with vector 0 alone)
+    /// writes none.
     pub fn to_saved(&self) -> SavedCommand {
         let mut d = DataArrays::from(Lists {
             ints: self.ints.clone(),
@@ -155,9 +155,9 @@ impl CommandData {
                 d.set_ints(vec![(float(0) * crate::ai::ai_slice::MS_PER_SECOND).round() as i32]);
                 d.set_floats(Vec::new());
             }
-            // The explicit next and the lead are the data's ints 4 and 5 (the idle twitch's lead of 400, `UpdateIdleTwitch`
-            // 0x006AB6E0 at 0x006AB890), and a queued block's blend its int 7 (`QueuePlayAnimation` 0x0073D150), which
-            // `Commands::PlayAnimationStart` (0x00744870) copies to the play's sub-action.
+            // The explicit next and the lead are the data's ints 4 and 5 (the idle twitch's lead of 400,
+            // `UpdateIdleTwitch` 0x006AB6E0 at 0x006AB890), and a queued block's blend its int 7 (`QueuePlayAnimation`
+            // 0x0073D150), which `Commands::PlayAnimationStart` (0x00744870) copies to the play's sub-action.
             PLAY_ANIMATION => {
                 use super::animation::{BLOCK_BLEND_FOLLOW_ON, BLOCK_BLEND_INT};
                 let blend = if self.ints.len() > 3 && int(3) == 0 {
@@ -237,9 +237,9 @@ impl World {
     }
 
     /// An object's commands as a save keeps them: its queue, the command under way and that command's sub-actions
-    /// (`SubAction::Write` 0x00743C70, from `CCObject::SaveToStruct` 0x00697EE0, which writes the action queue whole). The
-    /// sub-actions are an empty list for a command all done (it ends with success on a load), those the body gives for an
-    /// ExecuteEffect's pose (`live`), else
+    /// (`SubAction::Write` 0x00743C70, from `CCObject::SaveToStruct` 0x00697EE0, which writes the action queue whole).
+    /// The sub-actions are an empty list for a command all done (it ends with success on a load), those the body gives
+    /// for an ExecuteEffect's pose (`live`), else
     /// the list as it is ([`crate::game::carry_out::SubActionList::saved`]): the command under way always comes back
     /// under way.
     pub fn saved_commands(

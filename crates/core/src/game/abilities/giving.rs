@@ -14,10 +14,10 @@
 //!
 //! Every way one is taken goes through [`remove_ability`] (`CCCreatureStats::RemoveAbility` 0x0071EF00):
 //! the scripts' RemoveAbility, character creation's clearing of a list, the party's pack losing an item. Nothing for an
-//! ability not held. Unless the ability is kept ([`Removal::KeepAbility`]): an item ability tells the script; the passive
-//! comes off; the cooldown timer is let go (a running one runs out); the ability leaves its list; the party's tracking is
-//! worked out again; the tree's count goes down and the tree is asked removed at 0; the quickbar lets go of it. Then, in
-//! every mode, the creature's queued uses of the ability are dropped.
+//! ability not held. Unless the ability is kept ([`Removal::KeepAbility`]): an item ability tells the script; the
+//! passive comes off; the cooldown timer is let go (a running one runs out); the ability leaves its list; the party's
+//! tracking is worked out again; the tree's count goes down and the tree is asked removed at 0; the quickbar lets go of
+//! it. Then, in every mode, the creature's queued uses of the ability are dropped.
 
 use super::held::AbilityType;
 use super::passives::Direction;
@@ -62,8 +62,8 @@ pub(crate) const ACQUIRED: i32 = 1;
 pub(crate) const LOST: i32 = -1;
 
 /// `CCCreatureStats::QueueAbilityAcquiredEvent` (0x0071A450), for an item ability only: EVENT_TYPE_ABILITY_ACQUIRED
-/// queued to the creature with no delay (`AIMaster::AddEventDeltaTime` 0x0064ACE0), its creator and target the creature,
-/// objects the creature and the item, ints `sign` and the ability.
+/// queued to the creature with no delay (`AIMaster::AddEventDeltaTime` 0x0064ACE0), its creator and target the
+/// creature, objects the creature and the item, ints `sign` and the ability.
 fn queue_ability_acquired(world: &mut World, creature: u32, ability: i32, item: u32, sign: i32) {
     let mut event = crate::scripting::events::EventData::new(ABILITY_ACQUIRED);
     event.creator = creature;

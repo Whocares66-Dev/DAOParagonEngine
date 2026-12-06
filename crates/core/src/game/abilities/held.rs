@@ -4,13 +4,13 @@
 //! (stats +0x150, +0x160, +0x170, +0x180; `GetAbilityVector` 0x007199D0). Each list is in the order its abilities were
 //! given: a new one is appended (`ECDynArray::FindOrAppend` 0x0076B540) and a taken one erased with the others keeping
 //! their places (`Core::VectorRemoveValue` 0x004E9640). An ability is filed under the type abi_base gives it, never the
-//! type a caller names (`AddAbility` 0x0071EAC0 asks `GetAbilityType(ability, 0)`), so an ability is in at most one list,
-//! once.
+//! type a caller names (`AddAbility` 0x0071EAC0 asks `GetAbilityType(ability, 0)`), so an ability is in at most one
+//! list, once.
 //!
 //! Beside the lists the stats keep what follows from them, which this type holds with them: the timers of the
-//! abilities' cooldowns ([`super::cooldowns`]), the weapon style the passives were last put on for ([`super::passives`]),
-//! and how many held abilities ask for each animation tree (stats +0x108, [`super::giving`]). Only the area's own flows
-//! write any of it; everyone else reads.
+//! abilities' cooldowns ([`super::cooldowns`]), the weapon style the passives were last put on for
+//! ([`super::passives`]), and how many held abilities ask for each animation tree (stats +0x108, [`super::giving`]).
+//! Only the area's own flows write any of it; everyone else reads.
 
 use super::cooldowns::Cooldowns;
 use super::passives::WeaponStyle;
@@ -95,15 +95,16 @@ pub struct Abilities {
     pub(super) trees: BTreeMap<String, i32>,
 }
 
-/// `CCCreatureStats::ReapplyAnimationTrees` (0x0071C990): each tree the creature's held abilities ask for (stats +0x108,
-/// its element list walked 0x0071C9B0..0x0071C9F6) asked applied again, `ApplyAnimationTree(0, name, 0)` (CALL 0x006B5B30
-/// at 0x0071C9CE), as `CCCreature::BuildModel` (0x006BDC70) does once a rebuilt model has loaded its appearance's trees
-/// (`LoadAppearanceTree` four times, then this call, CCCreature.cpp:13061). The exe's rebuild keeps the abilities' trees
-/// in the set it changes in place, so there the asks change nothing; Paragon's host builds each figure's set anew
-/// ([`crate::animation::trees::built_trees`]) and asks these of every new figure, without which a creature drawn again
-/// for a new appearance lost its abilities' trees. Answered as orders, in name order: the exe walks the hash map's
-/// element list, whose order follows the names' hashes and is not reproduced; kind 0 keeps a tree the set has where it
-/// is, so the order counts only among the trees a new set lacks. An empty name asks nothing (0x006B5B3E).
+/// `CCCreatureStats::ReapplyAnimationTrees` (0x0071C990): each tree the creature's held abilities ask for (stats
+/// +0x108, its element list walked 0x0071C9B0..0x0071C9F6) asked applied again, `ApplyAnimationTree(0, name, 0)` (CALL
+/// 0x006B5B30 at 0x0071C9CE), as `CCCreature::BuildModel` (0x006BDC70) does once a rebuilt model has loaded its
+/// appearance's trees (`LoadAppearanceTree` four times, then this call, CCCreature.cpp:13061). The exe's rebuild keeps
+/// the abilities' trees in the set it changes in place, so there the asks change nothing; Paragon's host builds each
+/// figure's set anew ([`crate::animation::trees::built_trees`]) and asks these of every new figure, without which a
+/// creature drawn again for a new appearance lost its abilities' trees. Answered as orders, in name order: the exe
+/// walks the hash map's element list, whose order follows the names' hashes and is not reproduced; kind 0 keeps a tree
+/// the set has where it is, so the order counts only among the trees a new set lacks. An empty name asks nothing
+/// (0x006B5B3E).
 pub fn reapply_animation_trees(world: &World, creature: u32) -> Vec<crate::world::properties::TreeOrder> {
     world.abilities(creature).map_or_else(Vec::new, |o| {
         o.trees
@@ -171,8 +172,8 @@ impl Abilities {
         true
     }
 
-    /// A test's creature given an ability as `AddAbility` files it, in its type's list with its timer, and nothing else of
-    /// the flow (no passive, no tree, no party tracking).
+    /// A test's creature given an ability as `AddAbility` files it, in its type's list with its timer, and nothing else
+    /// of the flow (no passive, no tree, no party tracking).
     #[cfg(test)]
     pub(crate) fn give(&mut self, kind: AbilityType, ability: i32) {
         if self.push(kind, ability) {
@@ -200,8 +201,8 @@ impl Abilities {
         self.erase(kind, ability);
     }
 
-    /// The ability erased from its type's list, the others keeping their order (`VectorRemoveValue` 0x004E9640); whether
-    /// it was there.
+    /// The ability erased from its type's list, the others keeping their order (`VectorRemoveValue` 0x004E9640);
+    /// whether it was there.
     pub(super) fn erase(&mut self, kind: AbilityType, ability: i32) -> bool {
         let list = self.of_type_mut(kind);
         let before = list.len();

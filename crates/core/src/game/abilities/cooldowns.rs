@@ -1,11 +1,11 @@
 //! How long until each ability may be used again.
 //!
-//! A creature has one timer for each ability it was given, and for an item's ability one for each item tag it came under
-//! (`CooldownEntry` 0x0071A8F0, kept by the stats' `CooldownManager` 0x0071C660). The engine never starts a timer: the
-//! ability's script does, at the use's impact (the scripts' SetCooldown). What happens, in order:
+//! A creature has one timer for each ability it was given, and for an item's ability one for each item tag it came
+//! under (`CooldownEntry` 0x0071A8F0, kept by the stats' `CooldownManager` 0x0071C660). The engine never starts a
+//! timer: the ability's script does, at the use's impact (the scripts' SetCooldown). What happens, in order:
 //! 1. an ability given makes its timer, idle ([`Cooldowns::find_or_create`], from `AddAbility`);
-//! 2. the scripts' SetCooldown starts it, for the seconds given ([`Cooldowns::set`]); only a timer the creature still holds
-//!    the ability for can be started;
+//! 2. the scripts' SetCooldown starts it, for the seconds given ([`Cooldowns::set`]); only a timer the creature still
+//!    holds the ability for can be started;
 //! 3. each client update of the creature takes the update's seconds off every running timer, to 0 and no further
 //!    ([`Cooldowns::tick`]); at 0 it stops;
 //! 4. an ability taken away lets go of its timer ([`Cooldowns::forget`]): an idle one goes, a running one runs on to 0,
@@ -92,8 +92,8 @@ impl Cooldowns {
         self.find(ability, tag).map_or(0.0, |at| self.entries[at].left)
     }
 
-    /// The timer of an ability given (`CooldownManager::FindOrCreate` 0x0071D6D0): an orphaned one is held again with its
-    /// time left; none, a new idle one.
+    /// The timer of an ability given (`CooldownManager::FindOrCreate` 0x0071D6D0): an orphaned one is held again with
+    /// its time left; none, a new idle one.
     pub(super) fn find_or_create(&mut self, ability: i32, tag: &str) {
         match self.find(ability, tag) {
             Some(at) => {
@@ -114,8 +114,8 @@ impl Cooldowns {
     }
 
     /// The timer of a held ability started for `duration` seconds, a negative time taken as 0
-    /// (`CooldownManager::SetCooldown` 0x0071D630); whether there was one. An orphaned timer is not started: the creature
-    /// no longer holds its ability. A time of 0 still runs, and the next tick stops it.
+    /// (`CooldownManager::SetCooldown` 0x0071D630); whether there was one. An orphaned timer is not started: the
+    /// creature no longer holds its ability. A time of 0 still runs, and the next tick stops it.
     pub fn set(&mut self, ability: i32, tag: &str, duration: f32) -> bool {
         let Some(at) = self.find(ability, tag) else {
             return false;
@@ -133,7 +133,8 @@ impl Cooldowns {
     }
 
     /// One client update of the creature (`CooldownManager::Tick` 0x0071C840): `seconds` off each running timer, none
-    /// below 0 and a NaN made 0, the fraction worked out again (0 for a timer of no duration); a timer at 0 stops, and an orphaned one goes.
+    /// below 0 and a NaN made 0, the fraction worked out again (0 for a timer of no duration); a timer at 0 stops, and
+    /// an orphaned one goes.
     pub fn tick(&mut self, seconds: f32) {
         self.entries.retain_mut(|entry| {
             if entry.standing == Standing::Idle {
@@ -174,8 +175,8 @@ impl Cooldowns {
         }
     }
 
-    /// The timer of an ability taken away let go (`CooldownManager::Remove` 0x0071C7E0): an idle one goes, a running one
-    /// runs on orphaned.
+    /// The timer of an ability taken away let go (`CooldownManager::Remove` 0x0071C7E0): an idle one goes, a running
+    /// one runs on orphaned.
     pub(super) fn forget(&mut self, ability: i32, tag: &str) {
         let Some(at) = self.find(ability, tag) else {
             return;

@@ -2,17 +2,18 @@
 //! DAOrigins.exe 1.05; two readings reconciled by paragon-agent-2, GitHub #360 item 1).
 //!
 //! The script command (`InteractWithObject`, 0x0065C110) queues the command (`functions.rs`). Its start
-//! (`Commands::InteractStart`, 0x00743690) queues sub-actions: a reposition (14 then 42, or 15 then 39) unless the script
-//! asked to skip it, then sub-action 53 (0x007A6EA0), the sync animation. This module holds what is pure: the placement
-//! maths (`GdaTables::ComputeSyncPlacement`, 0x005CA860), the reposition chosen, the clip columns (0x007A4BC0) and the
-//! phase sequence of sub-action 53. The host walks, turns and plays the clips.
+//! (`Commands::InteractStart`, 0x00743690) queues sub-actions: a reposition (14 then 42, or 15 then 39) unless the
+//! script asked to skip it, then sub-action 53 (0x007A6EA0), the sync animation. This module holds what is pure: the
+//! placement maths (`GdaTables::ComputeSyncPlacement`, 0x005CA860), the reposition chosen, the clip columns
+//! (0x007A4BC0) and the phase sequence of sub-action 53. The host walks, turns and plays the clips.
 //!
 //! Read in the exe: a placeable's +0x130 is its orientation vector, the Y axis of the rotation its area instance stores
 //! (`CCPlaceable::LoadFromAreaInstance` 0x0074EFE0: field 5, a quaternion at +0x13C, then `Quaternion::GetYAxis` into
-//! `SetOrientation` 0x00694CE0), so a pure yaw of theta about +Z gives (-sin theta, cos theta); and the yaw is counter-clockwise
-//! about +Z (`Quaternion::FromYawPitchRoll` 0x004EE200 builds Rz(yaw) Rx(pitch) Ry(roll), `RotateVector` turns x, y by the usual
-//! cos and sin). The spot's height is the partner's plus Distance times the rotated vector's z, the partner's for a horizontal one.
-//! The host passes the partner's +0x130 as it holds it (`Place::orientation`).
+//! `SetOrientation` 0x00694CE0), so a pure yaw of theta about +Z gives (-sin theta, cos theta); and the yaw is
+//! counter-clockwise about +Z (`Quaternion::FromYawPitchRoll` 0x004EE200 builds Rz(yaw) Rx(pitch) Ry(roll),
+//! `RotateVector` turns x, y by the usual cos and sin). The spot's height is the partner's plus Distance times the
+//! rotated vector's z, the partner's for a horizontal one. The host passes the partner's +0x130 as it holds it
+//! (`Place::orientation`).
 
 use super::CommandData;
 use crate::ai::movement;
@@ -157,8 +158,9 @@ pub(crate) fn clips_of(data: &dyn Data, table: i32, first: bool, id: i32) -> Vec
     rows
 }
 
-/// A clip a phase hands a creature to play (`PlayClipWithPlacement` 0x007A6C10): its row, whether it is placed against the
-/// other creature or placeable (`ComputeClipPlacement` 0x007A5A30), and the record's initiator byte (+4) for that placement.
+/// A clip a phase hands a creature to play (`PlayClipWithPlacement` 0x007A6C10): its row, whether it is placed against
+/// the other creature or placeable (`ComputeClipPlacement` 0x007A5A30), and the record's initiator byte (+4) for that
+/// placement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhaseClip {
     pub row: i32,
@@ -236,8 +238,8 @@ pub enum Step {
     End(i32),
 }
 
-/// Sub-action 53's state between steps: its ints 0 and 1 (the interaction and pose it plays), int 3 (the phase) and flag 0
-/// (begun).
+/// Sub-action 53's state between steps: its ints 0 and 1 (the interaction and pose it plays), int 3 (the phase) and
+/// flag 0 (begun).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Interaction {
     id: i32,
@@ -255,11 +257,11 @@ impl Interaction {
     /// One step (0x007A6EA0): `id`, `pose`, `loops` and `play_exit` as the creature holds them now (a later
     /// InteractWithObject changes them under way), `finished` whether the playing phase's time is up.
     ///
-    /// Not ported: the null owner or sub-action data (-3, 0x007A6EC4), which sub-action 53's one queuer (`InteractStart`
-    /// 0x00743690, [`begin`]) never gives; the creature's own copy of the asks (+0xC74..+0xC80, 0x007A6F5C) and its
-    /// write-back to int 2 and flag 4, which are the command's ints and flags the host reads each step ([`asks`]); and the
-    /// controller off and manual placement set again on each restart (0x007A7130), which [`controller_off`] did when the
-    /// play began.
+    /// Not ported: the null owner or sub-action data (-3, 0x007A6EC4), which sub-action 53's one queuer
+    /// (`InteractStart` 0x00743690, [`begin`]) never gives; the creature's own copy of the asks (+0xC74..+0xC80,
+    /// 0x007A6F5C) and its write-back to int 2 and flag 4, which are the command's ints and flags the host reads each
+    /// step ([`asks`]); and the controller off and manual placement set again on each restart (0x007A7130), which
+    /// [`controller_off`] did when the play began.
     pub fn step(&mut self, id: i32, pose: i32, loops: i32, play_exit: bool, finished: bool) -> Step {
         let id_changed = self.begun && id != self.id;
         // A changed row starts at Enter; a changed pose in the pose phase plays the phase again.
@@ -329,11 +331,11 @@ pub fn asks(c: &CommandData) -> (i32, i32, i32, bool) {
     )
 }
 
-/// The clips an actor's interaction makes its creature partner play: `InteractWithObject` (0x007A6EA0) plays the partner's
-/// clip of the other side in the actor's own step (CALL 0x007A7206), so the actor's step readies the rows of the family it
-/// does not take (`first_side` of the actor, inverted) in the creature table, whether or not the partner has a command of its
-/// own. Asked of the one actor whose step it is, for its interact command under way or waiting; none for another command, a
-/// partner that is no creature, or the actor itself.
+/// The clips an actor's interaction makes its creature partner play: `InteractWithObject` (0x007A6EA0) plays the
+/// partner's clip of the other side in the actor's own step (CALL 0x007A7206), so the actor's step readies the rows of
+/// the family it does not take (`first_side` of the actor, inverted) in the creature table, whether or not the partner
+/// has a command of its own. Asked of the one actor whose step it is, for its interact command under way or waiting;
+/// none for another command, a partner that is no creature, or the actor itself.
 pub fn partner_rows(world: &World, actor: u32, data: &dyn Data) -> Option<(u32, Vec<i32>)> {
     let o = world.orders(actor)?;
     let command = o.current.as_ref().or(o.commands.front())?;
@@ -359,8 +361,8 @@ pub fn partner_rows(world: &World, actor: u32, data: &dyn Data) -> Option<(u32, 
 /// Where the creature is turned once it has walked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Turn {
-    /// To a facing (sub-action 42): the way on the ground (the facing's x and y, its z dropped), as `TurnToward` (0x007A51F0)
-    /// takes it.
+    /// To a facing (sub-action 42): the way on the ground (the facing's x and y, its z dropped), as `TurnToward`
+    /// (0x007A51F0) takes it.
     Facing(Vec3),
     /// To the partner (sub-action 39).
     Partner,
@@ -446,8 +448,9 @@ pub fn begin(
 }
 
 /// Sub-action 53's first run (0x007A6EA0) takes the creature's controller out of the way: the interaction count 0
-/// (`SetControllerInteractionCount(0)`, CALL 0x0069EBB0 at 0x007A7130) and the manual placement flag set (+0x420, the store
-/// at 0x007A7139, [`Placement::manual`](crate::world::state::object::Placement::manual)). [`interact_end`] gives both back.
+/// (`SetControllerInteractionCount(0)`, CALL 0x0069EBB0 at 0x007A7130) and the manual placement flag set (+0x420, the
+/// store at 0x007A7139, [`Placement::manual`](crate::world::state::object::Placement::manual)). [`interact_end`] gives
+/// both back.
 pub fn controller_off(world: &mut World, object: u32) {
     movement::set_controller_interaction_count(world, object, 0);
     if let Some(o) = world.place_mut(object) {
@@ -455,11 +458,12 @@ pub fn controller_off(world: &mut World, object: u32) {
     }
 }
 
-/// `Commands::InteractEnd` (0x007472E0), the interact command's end handler, run by every end of it whatever the status (a
-/// clear's, a failure's, a success's) before `EndShared` (0x00746900, at 0x0074731F): for an object that is a creature (its
-/// slot +0x10, 0x007472FD) the controller counted in again (`SetControllerInteractionCount(1)`, CALL 0x0069EBB0 at 0x00747309)
-/// and its manual placement ended (slot +0x178, `EndManualPlacement` 0x006BA870, at 0x00747318), which snaps it to the
-/// ground where sub-action 53 had set it ([`controller_off`]). Nothing for an object that is no creature.
+/// `Commands::InteractEnd` (0x007472E0), the interact command's end handler, run by every end of it whatever the status
+/// (a clear's, a failure's, a success's) before `EndShared` (0x00746900, at 0x0074731F): for an object that is a
+/// creature (its slot +0x10, 0x007472FD) the controller counted in again (`SetControllerInteractionCount(1)`, CALL
+/// 0x0069EBB0 at 0x00747309) and its manual placement ended (slot +0x178, `EndManualPlacement` 0x006BA870, at
+/// 0x00747318), which snaps it to the ground where sub-action 53 had set it ([`controller_off`]). Nothing for an object
+/// that is no creature.
 ///
 /// Left: the tests of a null object (0x007472EB) and a null command (0x007472F1). The one caller,
 /// `World::command_completed`, passes the object whose command ended and that command.

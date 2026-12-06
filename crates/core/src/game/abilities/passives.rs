@@ -12,7 +12,8 @@
 //!    passive comes off for the old style and goes on for the new, one ability at a time, talents first
 //!    ([`reapply_passives_for_weapons`]);
 //! 4. a save writes the properties with every passive off for the style and on for no style, so the save holds the
-//!    unconditional passives and none of the conditional ones ([`saved_properties`]); the live creature is left as it was.
+//!    unconditional passives and none of the conditional ones ([`saved_properties`]); the live creature is left as it
+//!    was.
 //!
 //! After a save's load the properties are the saved ones and the style no style ([`properties_loaded`]): the first
 //! equip that gives a style puts the conditional passives back.
@@ -210,8 +211,8 @@ pub fn saved_properties(
 }
 
 /// A creature whose properties a save has just restored: its stats read as new ones are, the style no style. The saved
-/// modifiers hold the unconditional passives only ([`saved_properties`]); the restored equipment's on-equip, which works
-/// the style out again ([`reapply_passives_for_weapons`]), puts the conditional ones on. The exe's creature is
+/// modifiers hold the unconditional passives only ([`saved_properties`]); the restored equipment's on-equip, which
+/// works the style out again ([`reapply_passives_for_weapons`]), puts the conditional ones on. The exe's creature is
 /// made for the load and its stats are the constructor's (0x0071EA8F); Paragon's was made from its template first, and
 /// its template's equipment may have set a style.
 pub fn properties_loaded(world: &mut World, creature: u32) {

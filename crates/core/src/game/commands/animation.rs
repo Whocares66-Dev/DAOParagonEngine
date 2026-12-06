@@ -3,8 +3,9 @@
 use super::{CommandData, INVALID_DATA, LOOPING, SUCCESSFUL};
 use crate::world::game::Data;
 
-/// The blend of a play call (`CCCreature::Play`, 0x006AA7E0, its third argument; DAOLib dev/ANIMATION.md, "The play call"):
-/// a rate in weight a second, so a fade from 0 to 1 lasts 1 / rate, or one of the codes the call resolves first.
+/// The blend of a play call (`CCCreature::Play`, 0x006AA7E0, its third argument; DAOLib dev/ANIMATION.md, "The play
+/// call"): a rate in weight a second, so a fade from 0 to 1 lasts 1 / rate, or one of the codes the call resolves
+/// first.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Blend {
     /// A rate: 2.5 by default (0xB03B08, 0.4 s), 3.0 for a clip the animation player follows on to (0xAE7130, 1/3 s),
@@ -12,8 +13,8 @@ pub enum Blend {
     Rate(f32),
     /// -1.0 (0xAE2E00): the weight jumps at once, bBlendIn = FALSE (0x00815100).
     Instant,
-    /// -2.0 (0xAFF63C): 20 % of the clip's step length, the exit clip of a play-next chain (0x007A4748; 0x0069B3D0 turns
-    /// the code into the rate 1000 / (0.20 x the length in ms)).
+    /// -2.0 (0xAFF63C): 20 % of the clip's step length, the exit clip of a play-next chain (0x007A4748; 0x0069B3D0
+    /// turns the code into the rate 1000 / (0.20 x the length in ms)).
     ExitClip,
 }
 
@@ -55,7 +56,8 @@ pub enum AnimationStep {
 pub struct PlayRows<'a> {
     /// `CCCreature::AnimationLength` (0x00694E50) of a row, seconds: the clip's own node.
     pub length: &'a dyn Fn(i32) -> f32,
-    /// `CCCreature::AnimationStepLength` (0x006957A0) of a row, seconds: the clip and what it runs on into up to its first loop.
+    /// `CCCreature::AnimationStepLength` (0x006957A0) of a row, seconds: the clip and what it runs on into up to its
+    /// first loop.
     pub step_length: &'a dyn Fn(i32) -> f32,
     /// `CCObject::IsAnimationLooping` (0x00695390) of a row on the creature.
     pub loops: &'a dyn Fn(i32) -> bool,
@@ -72,28 +74,28 @@ pub struct PlayRows<'a> {
 /// `TransitionTo` is taken up and timed the same way (a looping one by nLoops), else the command
 /// ends with 1; a loop ended: nLoops below 0 ends it with COMMAND_LOOPING (2), so nLoops -1 ends it
 /// as soon as the loop is reached, the clip going on looping on the creature (the end handler
-/// `PlayAnimationEnd` 0x00746E80 and `EndShared` 0x00746900 stop no animation: neither calls the animation player); else with bPlayNext the loop's `TransitionTo` (its
-/// exit) is played and timed, else it ends with 1; the play-next tail ended, 1. A creature that
-/// lacks a clip has its length 0 in the exe, so the step is untimed. A one-shot with bPlayNext whose
-/// row has no TransitionTo plays, then takes up animation 0 and fails the next step's test: -3
+/// `PlayAnimationEnd` 0x00746E80 and `EndShared` 0x00746900 stop no animation: neither calls the animation player);
+/// else with bPlayNext the loop's `TransitionTo` (its exit) is played and timed, else it ends with 1; the play-next
+/// tail ended, 1. A creature that lacks a clip has its length 0 in the exe, so the step is untimed. A one-shot with
+/// bPlayNext whose row has no TransitionTo plays, then takes up animation 0 and fails the next step's test: -3
 /// (the exe's quirk, from the code, not seen in play).
 ///
-/// The blends: the first clip at 2.5, or at once where bBlendIn is FALSE (the constructor's int 7 = 2, 0x0066FC20), or at 3.0
-/// where a queued block's int 7 is 1 (0x007A456B: the evade's, `PlayMissEvadeReaction` 0x006AAE20); the
-/// loop's exit at -2.0, a fifth of its length (0x007A4748); a chain's next clip, taken up by the sub-action (an explicit
-/// next animation, int 4, or a lead time, int 5), at 1000 / the lead (0x007A47CB), the step ending the lead before the
-/// clip does (0x007A1AE0), the lead 100 ms at least for an explicit next that is not the TransitionTo (0x007A4530);
-/// the TransitionTo itself, which the exe leaves to its animation player, at 3.0 (the Done handler).
+/// The blends: the first clip at 2.5, or at once where bBlendIn is FALSE (the constructor's int 7 = 2, 0x0066FC20), or
+/// at 3.0 where a queued block's int 7 is 1 (0x007A456B: the evade's, `PlayMissEvadeReaction` 0x006AAE20); the
+/// loop's exit at -2.0, a fifth of its length (0x007A4748); a chain's next clip, taken up by the sub-action (an
+/// explicit next animation, int 4, or a lead time, int 5), at 1000 / the lead (0x007A47CB), the step ending the lead
+/// before the clip does (0x007A1AE0), the lead 100 ms at least for an explicit next that is not the TransitionTo
+/// (0x007A4530); the TransitionTo itself, which the exe leaves to its animation player, at 3.0 (the Done handler).
 ///
-/// Departure: the exe leaves a one-shot's TransitionTo to its animation player, where here the host is asked to play it at
-/// the player's 3.0. A play another command's start adds ([`PlayingAnimation::added_by_start`], a deathblow's cast)
+/// Departure: the exe leaves a one-shot's TransitionTo to its animation player, where here the host is asked to play it
+/// at the player's 3.0. A play another command's start adds ([`PlayingAnimation::added_by_start`], a deathblow's cast)
 /// carries its clip's placement (flags 1 and 2, floats 1 and 2, vector 1) and flag 5, the controller interaction count,
-/// which the step's driver carries out (`carry_out/step/play_animation.rs`). Not modelled: the speed (float 3), flag 3's
-/// cut, flag 6 (the play skipped for the clip already playing) and int 6, which neither `Commands::PlayAnimationStart`
-/// (0x00744870) nor the deathblow's start sets. For a command's own play the set-up still calls `ApplyAnimationPlacement`
-/// (0x007A3370, at 0x007A460D) with an empty placement: no target is set, and only the root motion's end time is stored,
-/// 101 ms (float 1 of 0 times the length, raised to 0x65), which nothing reads with no target to ease to; it is not kept
-/// here.
+/// which the step's driver carries out (`carry_out/step/play_animation.rs`). Not modelled: the speed (float 3), flag
+/// 3's cut, flag 6 (the play skipped for the clip already playing) and int 6, which neither
+/// `Commands::PlayAnimationStart` (0x00744870) nor the deathblow's start sets. For a command's own play the set-up
+/// still calls `ApplyAnimationPlacement` (0x007A3370, at 0x007A460D) with an empty placement: no target is set, and
+/// only the root motion's end time is stored, 101 ms (float 1 of 0 times the length, raised to 0x65), which nothing
+/// reads with no target to ease to; it is not kept here.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayingAnimation {
     pub animation: i32,
@@ -101,7 +103,8 @@ pub struct PlayingAnimation {
     next: bool,
     /// bBlendIn (the constructor's int 7 = 2 where it is FALSE).
     blend_in: bool,
-    /// The data's int 7 is 1 (a queued block's, [`BLOCK_BLEND_FOLLOW_ON`]): the first clip fades in at 3.0 (0x007A456B).
+    /// The data's int 7 is 1 (a queued block's, [`BLOCK_BLEND_FOLLOW_ON`]): the first clip fades in at 3.0
+    /// (0x007A456B).
     follow_on: bool,
     /// The explicit next animation (int 4) and the lead time in ms (int 5).
     explicit: i32,
@@ -143,8 +146,8 @@ pub(crate) const BLOCK_BLEND_FOLLOW_ON: i32 = 1;
 /// rate -1.0 at 0x007A4566).
 pub(crate) const BLEND_CODE_INSTANT: i32 = 2;
 
-/// A PlayAnimation command's ints as `QueuePlayAnimation` (0x0073D150) makes them of a block with a blend of its own (the
-/// block's +4, the data's int 7): [`command_ints`] of the row and the kind (the block's +8), then the blend at
+/// A PlayAnimation command's ints as `QueuePlayAnimation` (0x0073D150) makes them of a block with a blend of its own
+/// (the block's +4, the data's int 7): [`command_ints`] of the row and the kind (the block's +8), then the blend at
 /// [`BLOCK_BLEND_INT`].
 pub(crate) fn block_ints(row: i32, kind: i32, blend: i32) -> Vec<i32> {
     let mut ints = command_ints(row, kind);
@@ -231,18 +234,19 @@ impl PlayingAnimation {
         }
     }
 
-    /// The lead in ms the sub-action's data holds now (its int 5): the command's, at least 100 for an explicit next that is
-    /// not the TransitionTo once set up (0x007A4530), and 0 once a step's end has taken up the next clip (0x007A46FF, 0x007A47F2).
+    /// The lead in ms the sub-action's data holds now (its int 5): the command's, at least 100 for an explicit next
+    /// that is not the TransitionTo once set up (0x007A4530), and 0 once a step's end has taken up the next clip
+    /// (0x007A46FF, 0x007A47F2).
     pub fn lead(&self) -> i32 {
         self.lead
     }
 
     /// The play as its sub-action's data holds it, which a save writes (`SubAction::Write` 0x00743C70): the animation
     /// now playing (int 0), nLoops (int 2), the phase (int 3), the explicit next and the lead (ints 4 and 5), the first
-    /// clip's blend (int 7: 1 the 3.0 fade, 2 at once); the placement's share and yaw (floats 1 and 2) and place (vector
-    /// 1); flag 0 the set-up done, flags 1 and 2 the placement's place and yaw given, flag 4 play next, flag 5 the
-    /// controller counted out. These are the indices `CSSubActionHandler::PlayAnimation` (0x007A4390) reads them from and
-    /// `Commands::PlayAnimationStart` (0x00744870) copies a command's into.
+    /// clip's blend (int 7: 1 the 3.0 fade, 2 at once); the placement's share and yaw (floats 1 and 2) and place
+    /// (vector 1); flag 0 the set-up done, flags 1 and 2 the placement's place and yaw given, flag 4 play next, flag 5
+    /// the controller counted out. These are the indices `CSSubActionHandler::PlayAnimation` (0x007A4390) reads them
+    /// from and `Commands::PlayAnimationStart` (0x00744870) copies a command's into.
     pub fn write(&self, record: &mut crate::game::commands::Subaction) {
         let blend = if !self.blend_in {
             BLEND_CODE_INSTANT
@@ -311,12 +315,13 @@ impl PlayingAnimation {
         }
     }
 
-    /// One step (`CSSubActionHandler::PlayAnimation` 0x007A4390), at the command's start and each time the last one's time is
-    /// up, on the creature `rows` tells of. The set-up times the clip by its `AnimationLength` with play next (flag 4, or an
-    /// explicit next) and by its `AnimationStepLength` without (0x007A444E); a loop (`IsAnimationLooping`, 0x007A44D0) by that
-    /// times nLoops. At a one-shot's end a deactivation pending (+0x421, 0x007A478B) ends the command with 1, nothing taken up;
-    /// the next clip's lead is cleared as it is taken up (`SetInteger(5, 0)`, 0x007A46FF and 0x007A47F2); a loop's exit is
-    /// timed by its `AnimationStepLength` (0x007A4723).
+    /// One step (`CSSubActionHandler::PlayAnimation` 0x007A4390), at the command's start and each time the last one's
+    /// time is up, on the creature `rows` tells of. The set-up times the clip by its `AnimationLength` with play next
+    /// (flag 4, or an explicit next) and by its `AnimationStepLength` without (0x007A444E); a loop
+    /// (`IsAnimationLooping`, 0x007A44D0) by that times nLoops. At a one-shot's end a deactivation pending (+0x421,
+    /// 0x007A478B) ends the command with 1, nothing taken up; the next clip's lead is cleared as it is taken up
+    /// (`SetInteger(5, 0)`, 0x007A46FF and 0x007A47F2); a loop's exit is timed by its `AnimationStepLength`
+    /// (0x007A4723).
     pub fn step(&mut self, data: &dyn Data, rows: &PlayRows) -> AnimationStep {
         // GetAnimNameOrEmpty (0x005CB810): a row with no name is no row.
         let has_row = |a: i32| a != 0 && !crate::animation::rows::name_or_empty(data, a).is_empty();
