@@ -61,24 +61,40 @@ fn a_scene_raises_gui_opened_once_until_closed() {
     assert_eq!(training_event(22, false), None);
 }
 
-fn run(world: &mut World, ops: Vec<Op>) -> (Vec<String>, Vec<Value>) {
+/// Runs `ops` on `world` (over `tables` when given): what the script printed and the stack after, or the run's error.
+fn execute(
+    world: &mut World,
+    tables: Option<&dyn crate::world::game::Data>,
+    ops: Vec<Op>,
+) -> Result<(Vec<String>, Vec<Value>), String> {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     let mut functions = crate::scripting::delivery::functions(world);
-    machine.run(&script, &mut functions).unwrap();
-    let log = functions.game.take_printed();
-    (log, machine.stack().to_vec())
+    functions.game.tables = tables;
+    machine.run(&script, &mut functions).map_err(|e| e.to_string())?;
+    Ok((functions.game.take_printed(), machine.stack().to_vec()))
+}
+
+fn run(world: &mut World, ops: Vec<Op>) -> (Vec<String>, Vec<Value>) {
+    execute(world, None, ops).unwrap()
 }
 
 /// [`run`] over the tables given.
 fn run_over(world: &mut World, tables: &dyn crate::world::game::Data, ops: Vec<Op>) -> (Vec<String>, Vec<Value>) {
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(world);
-    functions.game.tables = Some(tables);
-    machine.run(&script, &mut functions).unwrap();
-    let log = functions.game.take_printed();
-    (log, machine.stack().to_vec())
+    execute(world, Some(tables), ops).unwrap()
+}
+
+/// `ops` run on `world`: the stack after, or the error the command failed with.
+fn run_status(world: &mut World, ops: Vec<Op>) -> Result<Vec<Value>, String> {
+    execute(world, None, ops).map(|(_, stack)| stack)
+}
+
+/// `command` called with `args` over the cells `pushed`: the stack left, or the run's error.
+fn call(world: &mut World, pushed: Vec<Op>, command: u16, args: u8) -> Result<Vec<Value>, String> {
+    let mut ops = pushed;
+    ops.push(Op::Action { command, args });
+    ops.push(Op::Retn);
+    run_status(world, ops)
 }
 
 fn int(i: i32) -> Op {
@@ -87,13 +103,7 @@ fn int(i: i32) -> Op {
 
 /// LOGSTORYEVENT (0x00666DA0) run on `world` with `pushed` under the call: the stack after, or the command's error.
 fn log_story_event(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
-    let mut ops = pushed;
-    ops.push(Op::Action {
-        command: LOG_STORY_EVENT,
-        args: 1,
-    });
-    ops.push(Op::Retn);
-    run_status(world, ops)
+    call(world, pushed, LOG_STORY_EVENT, 1)
 }
 
 /// An id above 0 is logged once through `ForScript_LogStoryEvent(id, L"")` (0x00643BF0, CALL at 0x00666E36; the empty
@@ -416,12 +426,7 @@ fn read_ini_entries(data: &dyn crate::world::game::Data, entries: &[(&str, &str)
         ]);
     }
     ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(&mut world);
-    functions.game.tables = Some(data);
-    machine.run(&script, &mut functions).unwrap();
-    machine.stack().to_vec()
+    execute(&mut world, Some(data), ops).unwrap().1
 }
 
 fn ini_text(t: &str) -> Value {
@@ -522,12 +527,7 @@ fn is_prc_available(data: Option<&dyn crate::world::game::Data>, below: &[Value]
         args: 0,
     });
     ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(&mut world);
-    functions.game.tables = data;
-    machine.run(&script, &mut functions).unwrap();
-    machine.stack().to_vec()
+    execute(&mut world, data, ops).unwrap().1
 }
 
 /// IsPRCAvailable answers TRUE where the add-in manager lists an add-in (its count above 0, `SETG` at 0x0066D97E).
@@ -592,13 +592,9 @@ fn get_prc_enabled_asks_the_install_and_is_package_loaded_the_campaigns_packages
         },
         Op::Retn,
     ];
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(&mut world);
-    functions.game.tables = Some(&AddIns);
-    machine.run(&script, &mut functions).unwrap();
+    let (_, stack) = run_over(&mut world, &AddIns, ops);
     assert_eq!(
-        machine.stack(),
+        stack,
         [
             Value::Int(1),
             Value::Int(0),
@@ -669,19 +665,7 @@ fn flycam_hidden_and_the_start_menu() {
 
 /// ShowStartMenu with the given cells pushed and `args` as the instruction's count: the stack left, or the run's error.
 fn show_start_menu(world: &mut World, pushed: Vec<Op>, args: u8) -> Result<Vec<Value>, String> {
-    let mut ops = pushed;
-    ops.push(Op::Action {
-        command: SHOW_START_MENU,
-        args,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(world);
-    machine
-        .run(&script, &mut functions)
-        .map(|_| machine.stack().to_vec())
-        .map_err(|e| e.to_string())
+    call(world, pushed, SHOW_START_MENU, args)
 }
 
 /// `ScriptCommand::SHOWSTARTMENU` 0x0066A5A0: bShowCredits non-zero (any, SETNZ at 0x0066A61A) sets the music's end-credits
@@ -781,19 +765,7 @@ fn showstartmenu_0x0066a5a0_pushes_nothing() {
 
 /// ToggleGamePause with the given cells pushed (one argument, as script.ldf declares it): the stack left, or the run's error.
 fn toggle_game_pause(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
-    let mut ops = pushed;
-    ops.push(Op::Action {
-        command: TOGGLE_GAME_PAUSE,
-        args: 1,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(world);
-    machine
-        .run(&script, &mut functions)
-        .map(|_| machine.stack().to_vec())
-        .map_err(|e| e.to_string())
+    call(world, pushed, TOGGLE_GAME_PAUSE, 1)
 }
 
 /// `ScriptCommand::TOGGLEGAMEPAUSE` 0x0066A7A0: an int that is not 0 pauses the game, SetPaused(1, 0) at 0x0066A7EB, whatever
@@ -1080,13 +1052,7 @@ fn the_party_picker_is_asked_in_any_mode() {
 
 /// DoAutoSave (`ScriptCommand::AUTOSAVE` 0x00660B20) with the given cells under it: the run's stack.
 fn do_auto_save(world: &mut World, under: Vec<Op>) -> Vec<Value> {
-    let mut ops = under;
-    ops.push(Op::Action {
-        command: DO_AUTO_SAVE,
-        args: 0,
-    });
-    ops.push(Op::Retn);
-    run(world, ops).1
+    call(world, under, DO_AUTO_SAVE, 0).unwrap()
 }
 
 /// 0x00660B20 pops nothing and pushes nothing (it answers 0, XOR EAX,EAX at 0x00660BBC): the cells under the call stay.
@@ -1129,19 +1095,12 @@ fn autosave_0x00660b20_is_taken_in_every_mode_away_from_a_load() {
 /// DisplayPortraitMessage (`ScriptCommand::DISPLAYPORTRAITMESSAGE` 0x00661F40) over the given cells (pushed in order, so the
 /// last is popped first): the stack left, or the run's error.
 fn display_portrait_message(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
-    let mut ops = pushed;
-    ops.push(Op::Action {
-        command: crate::scripting::commands::names::DISPLAY_PORTRAIT_MESSAGE,
-        args: 3,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(world);
-    machine
-        .run(&script, &mut functions)
-        .map(|_| machine.stack().to_vec())
-        .map_err(|e| e.to_string())
+    call(
+        world,
+        pushed,
+        crate::scripting::commands::names::DISPLAY_PORTRAIT_MESSAGE,
+        3,
+    )
 }
 
 /// The arguments as a script pushes them for `DisplayPortraitMessage(object, text, colour)`: the colour first, so the object
@@ -1236,19 +1195,7 @@ fn displayportraitmessage_0x00661f40_pushes_nothing() {
 
 /// ShowDeathScreen (`ScriptCommand::SHOWDEATHSCREEN` 0x00660D60) over the given cells: the stack left, or the run's error.
 fn show_death_screen(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
-    let mut ops = pushed;
-    ops.push(Op::Action {
-        command: SHOW_DEATH_SCREEN,
-        args: 1,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(world);
-    machine
-        .run(&script, &mut functions)
-        .map(|_| machine.stack().to_vec())
-        .map_err(|e| e.to_string())
+    call(world, pushed, SHOW_DEATH_SCREEN, 1)
 }
 
 /// CapturedOnDeath is `bCaptured == 1` (CMP / SETZ at 0x00660D85): 1 alone sets it; 2, -1 and 0 clear it, an earlier TRUE
@@ -1446,13 +1393,7 @@ fn popups_pickers_and_death_are_asked_of_the_host() {
 /// pending zoom it left.
 fn set_camera_zoom(pushed: Vec<Op>) -> (Result<Vec<Value>, String>, Option<f32>) {
     let mut world = World::default();
-    let mut ops = pushed;
-    ops.push(Op::Action {
-        command: SET_ZOOM_LEVEL,
-        args: 1,
-    });
-    ops.push(Op::Retn);
-    let outcome = run_status(&mut world, ops);
+    let outcome = call(&mut world, pushed, SET_ZOOM_LEVEL, 1);
     (outcome, world.interface().camera_zoom)
 }
 
@@ -2832,77 +2773,38 @@ fn plot_givers_names_stores_and_the_party_picker() {
 
 /// Runs `SetPartyPickerStage(area, table)` on the world.
 fn set_party_picker_stage(world: &mut World, area: &str, table: &str) {
-    let mut functions = crate::scripting::delivery::functions(world);
-    let script = Arc::new(Script::assemble(
-        "test",
-        vec![
-            s(table),
-            s(area),
-            Op::Action {
-                command: SET_PARTY_PICKER_STAGE,
-                args: 2,
-            },
-            Op::Retn,
-        ],
-    ));
-    Machine::default().run(&script, &mut functions).unwrap();
+    set_party_picker_stage_with(world, vec![s(table), s(area)]).unwrap();
 }
 
 /// `CCModule::SetSharedCharAreaName` (0x00652370) stores the area name in the module (+0x350, `operator=` at
-/// 0x006523A3) exactly as given: case, spaces and dots kept, nothing checked.
+/// 0x006523A3) exactly as given: case, spaces and dots kept, nothing checked. Each call overwrites the name (no test of
+/// the old one): the last stored wins, and an empty name is assigned like any other, so the module's name is cleared.
 #[test]
-fn set_shared_char_area_name_0x00652370_stores_the_name_as_given() {
+fn set_shared_char_area_name_0x00652370_stores_the_name_as_given_the_last_one_winning() {
     let mut world = World::default();
     set_party_picker_stage(&mut world, " My_Stage.ARE ", "picker");
     assert_eq!(world.interface().party_picker_area, " My_Stage.ARE ");
-}
-
-/// Each call overwrites the name (`operator=` at 0x006523A3, no test of the old one): the last stored wins.
-#[test]
-fn set_shared_char_area_name_0x00652370_keeps_the_last_name_stored() {
-    let mut world = World::default();
     set_party_picker_stage(&mut world, "stage_a", "picker");
     set_party_picker_stage(&mut world, "stage_b", "picker");
     assert_eq!(world.interface().party_picker_area, "stage_b");
-}
-
-/// An empty name is assigned like any other (0x006523A3): the module's area name is cleared at the call.
-#[test]
-fn set_shared_char_area_name_0x00652370_stores_an_empty_name() {
-    let mut world = World::default();
-    set_party_picker_stage(&mut world, "stage_a", "picker");
     set_party_picker_stage(&mut world, "", "picker");
     assert_eq!(world.interface().party_picker_area, "");
 }
-
 /// `CCModule::SetSharedChar2DAName` (0x006523D0) stores the table name in the module (+0x36C, `operator=` at
-/// 0x00652403) exactly as given: case, spaces and dots kept, nothing checked.
+/// 0x00652403) exactly as given: case, spaces and dots kept, nothing checked; an empty name is assigned like any other
+/// (0x00652403), clearing it at the call. The table name and the area name (+0x350) are two fields: each call writes
+/// the table's alone into the table name, so the two never take each other's value.
 #[test]
-fn set_shared_char_2da_name_0x006523d0_stores_the_name_as_given() {
+fn set_shared_char_2da_name_0x006523d0_stores_the_name_as_given_in_its_own_field() {
     let mut world = World::default();
     set_party_picker_stage(&mut world, "stage", " Party_Picker.GDA ");
     assert_eq!(world.interface().party_picker_table, " Party_Picker.GDA ");
-}
-
-/// An empty name is assigned like any other (0x00652403): the module's table name is cleared at the call.
-#[test]
-fn set_shared_char_2da_name_0x006523d0_stores_an_empty_name() {
-    let mut world = World::default();
-    set_party_picker_stage(&mut world, "stage", "picker");
     set_party_picker_stage(&mut world, "stage", "");
     assert_eq!(world.interface().party_picker_table, "");
-}
-
-/// The table name (+0x36C) and the area name (+0x350) are two fields: each call writes the table's alone into the table
-/// name, so the two never take each other's value.
-#[test]
-fn set_shared_char_2da_name_0x006523d0_writes_the_table_name_alone() {
-    let mut world = World::default();
     set_party_picker_stage(&mut world, "the_area", "the_table");
     assert_eq!(world.interface().party_picker_table, "the_table");
     assert_eq!(world.interface().party_picker_area, "the_area");
 }
-
 /// `CCModule::GetPartyPicker` (0x0062EE20) answers the module's table name (+0x36C) as last stored: the default before
 /// any SetPartyPickerStage, then exactly the name `SetSharedChar2DAName` (0x006523D0) wrote, case and all, the last call
 /// winning.
@@ -2921,62 +2823,38 @@ fn get_party_picker_answers_the_table_name_last_stored() {
 
 /// SetPartyPickerStage with the given cells pushed (two arguments): the stack left, or the run's error.
 fn set_party_picker_stage_with(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
-    let mut ops = pushed;
-    ops.push(Op::Action {
-        command: SET_PARTY_PICKER_STAGE,
-        args: 2,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(world);
-    machine
-        .run(&script, &mut functions)
-        .map(|_| machine.stack().to_vec())
-        .map_err(|e| e.to_string())
+    call(world, pushed, SET_PARTY_PICKER_STAGE, 2)
 }
 
 /// `ScriptCommand::SETSHAREDCHARAREANAME` 0x0065F8F0: a first cell that is no string fails StackPopString (JNZ at
-/// 0x0065F953 not taken), so the command answers -639 (0x0065F970) and fails the script, with neither name changed.
-#[test]
-fn setsharedcharareaname_0x0065f8f0_a_failed_first_pop_fails_and_sets_nothing() {
-    let mut world = World::default();
-    set_party_picker_stage(&mut world, "old_area", "old_table");
-    assert!(set_party_picker_stage_with(&mut world, vec![s("new_table"), int(3)]).is_err());
-    assert_eq!(world.interface().party_picker_area, "old_area");
-    assert_eq!(world.interface().party_picker_table, "old_table");
-}
-
-/// A second cell that is no string fails the second StackPopString (JNZ at 0x0065F988 not taken, the jump to
+/// 0x0065F953 not taken), so the command answers -639 (0x0065F970) and fails the script, with neither name changed. A
+/// second cell that is no string fails the second StackPopString (JNZ at 0x0065F988 not taken, the jump to
 /// 0x0065F955): -639, and the area name is not set although its pop succeeded.
 #[test]
-fn setsharedcharareaname_0x0065f8f0_a_failed_second_pop_fails_and_sets_neither_name() {
-    let mut world = World::default();
-    set_party_picker_stage(&mut world, "old_area", "old_table");
-    assert!(set_party_picker_stage_with(&mut world, vec![int(3), s("new_area")]).is_err());
-    assert_eq!(world.interface().party_picker_area, "old_area");
-    assert_eq!(world.interface().party_picker_table, "old_table");
+fn setsharedcharareaname_0x0065f8f0_a_failed_pop_fails_and_sets_neither_name() {
+    for (case, pushed) in [
+        ("first pop", vec![s("new_table"), int(3)]),
+        ("second pop", vec![int(3), s("new_area")]),
+    ] {
+        let mut world = World::default();
+        set_party_picker_stage(&mut world, "old_area", "old_table");
+        assert!(set_party_picker_stage_with(&mut world, pushed).is_err(), "{case}");
+        assert_eq!(world.interface().party_picker_area, "old_area", "{case}");
+        assert_eq!(world.interface().party_picker_table, "old_table", "{case}");
+    }
 }
-
 /// The first string popped is the area name, the second the table's (0x0065F9A2 copies local 0x24, the first pop's, for
-/// SetSharedCharAreaName; 0x0065F9D1 local 0x8, the second's, for SetSharedChar2DAName).
+/// SetSharedCharAreaName; 0x0065F9D1 local 0x8, the second's, for SetSharedChar2DAName). A success answers 0 (XOR EAX,EAX
+/// at 0x0065FA1C) and pushes nothing: the cells under the two arguments are left as they were, alone.
 #[test]
-fn setsharedcharareaname_0x0065f8f0_the_first_string_is_the_area_the_second_the_table() {
+fn setsharedcharareaname_0x0065f8f0_the_first_string_is_the_area_the_second_the_table_and_nothing_is_pushed() {
     let mut world = World::default();
     set_party_picker_stage_with(&mut world, vec![s("second"), s("first")]).unwrap();
     assert_eq!(world.interface().party_picker_area, "first");
     assert_eq!(world.interface().party_picker_table, "second");
-}
-
-/// A success answers 0 (XOR EAX,EAX at 0x0065FA1C) and pushes nothing: the cells under the two arguments are left as
-/// they were, alone.
-#[test]
-fn setsharedcharareaname_0x0065f8f0_pushes_nothing() {
-    let mut world = World::default();
     let stack = set_party_picker_stage_with(&mut world, vec![int(7), s("table"), s("area")]).unwrap();
     assert_eq!(stack, [Value::Int(7)]);
 }
-
 #[test]
 fn messages_go_to_the_log_and_defaults_answer_nothing() {
     let mut world = World::default();
@@ -3940,18 +3818,7 @@ fn open_inventory_0x0065fa40_a_cell_that_is_no_object_fails_the_command() {
     let hero = world.hero();
     let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
     for ops in [vec![int(1), o(hero), int(7)], vec![int(1), int(7), o(chest)]] {
-        let mut ops = ops;
-        ops.push(Op::Action {
-            command: OPEN_INVENTORY,
-            args: 3,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        assert!(
-            Machine::default()
-                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
-                .is_err()
-        );
+        assert!(call(&mut world, ops, OPEN_INVENTORY, 3).is_err());
         assert_eq!(world.interface().open_container, None);
     }
 }
@@ -4457,14 +4324,6 @@ fn the_switch_closes_the_hud_before_the_new_modes_events() {
         .interface_mut()
         .display_status_message("Target Required", TARGET_REQUIRED_COLOUR);
     assert_eq!(world.interface().floaties.len(), 1);
-}
-
-/// DISPLAYSTATUSMESSAGE 0x006623E0 runs `ops` on `world`: the stack after, or the error the command failed with.
-fn run_status(world: &mut World, ops: Vec<Op>) -> Result<Vec<Value>, String> {
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let result = machine.run(&script, &mut crate::scripting::delivery::functions(world));
-    result.map(|_| machine.stack().to_vec()).map_err(|e| e.to_string())
 }
 
 /// DisplayStatusMessage(sMessage, nColour), pushed last argument first.
@@ -6581,16 +6440,7 @@ fn unlock_notifications_reach_the_hosts_alerts() {
 fn show_spec_unlocked_notification_fails_on_a_cell_that_is_no_int() {
     for pushed in [vec![s("5")], vec![]] {
         let mut world = World::default();
-        let mut ops = pushed;
-        ops.push(Op::Action {
-            command: SHOW_SPEC_UNLOCKED_NOTIFICATION,
-            args: 1,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let mut functions = crate::scripting::delivery::functions(&mut world);
-        assert!(machine.run(&script, &mut functions).is_err());
+        assert!(call(&mut world, pushed, SHOW_SPEC_UNLOCKED_NOTIFICATION, 1).is_err());
         assert!(
             world.told::<crate::gui::AlertRequest>().is_empty(),
             "{:?}",
