@@ -37,11 +37,11 @@ fn load_cutscene_args(
         Value::Object(player),
         Value::Int(immediately),
         Value::array(
-            crate::scripting::strings::STRINGS,
+            crate::scripting::value::STRINGS,
             tags.iter().map(|t| Value::String(Arc::from(*t))).collect(),
         ),
         Value::array(
-            crate::game::combat::OBJECTS,
+            crate::scripting::value::OBJECTS,
             objects.iter().map(|&o| Value::Object(o)).collect(),
         ),
         Value::Int(weapons),

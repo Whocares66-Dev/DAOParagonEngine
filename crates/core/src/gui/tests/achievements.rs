@@ -47,12 +47,6 @@ fn an_achievement_counter_unlocks_at_its_threshold_once() {
 fn an_achievement_unlocked_by_id_is_had_by_name_and_the_other_way() {
     struct Table;
     impl crate::world::game::Data for Table {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             let names = ["ACH_A", "ACH_B", ""];
             (table == 268 && column == "AchievementID")

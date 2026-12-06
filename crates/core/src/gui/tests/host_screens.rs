@@ -393,15 +393,6 @@ fn openfademap_0x00665010_pops_and_pushes_nothing() {
 struct Slides;
 
 impl crate::world::game::Data for Slides {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn conversation_opens(&self, name: &str) -> bool {
         matches!(name, "epi_slides" | "cir_slides")
     }
