@@ -876,14 +876,6 @@ impl Ground {
         })
     }
 
-    /// Whether the ray between two points meets nothing under the eye-to-eye mask.
-    pub fn clear(&self, from: [f32; 3], to: [f32; 3]) -> bool {
-        self.0
-            .collision
-            .read()
-            .is_ok_and(|c| c.cast(from, to, SIGHT_MASK).is_none())
-    }
-
     /// The room a creature stands in (see the module), cast once while it stays where it is; none for an object in no area.
     /// The ray starts the object's `GetHeight(0)` above it (`UpdateRoom` 0x00695DA5,
     /// [`paragon_core::world::objects::get_height`]: a placeable has a model where its type names one, as the level draws
@@ -1109,7 +1101,7 @@ impl Ground {
             return true;
         };
         let eye = |p: [f32; 3]| [p[0], p[1], p[2] + paragon_core::game::combat::perception::EYE_HEIGHT];
-        self.clear(eye(a.position.to_array()), eye(b.position.to_array()))
+        self.ray_clear(eye(a.position.to_array()), eye(b.position.to_array()), SIGHT_MASK)
     }
 }
 
@@ -1539,7 +1531,10 @@ mod tests {
         let scene = tree_scene(true);
         assert!(scene.is_static_physics_loaded());
         assert!(!attach_to_physics_scene(Some(&scene), &one_tree()));
-        assert!(scene.clear(TREE_RAY.0, TREE_RAY.1), "no tree shape is in the scene");
+        assert!(
+            scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK),
+            "no tree shape is in the scene"
+        );
     }
 
     /// 0x00531EB3 to 0x00531F09: a scene without static physics gets the tree's actor (`CreatePhysicsActor` 0x005313E0) and
@@ -1548,9 +1543,12 @@ mod tests {
     fn attach_to_physics_scene_makes_the_actor_where_no_static_physics_is_loaded() {
         let scene = tree_scene(false);
         assert!(!scene.is_static_physics_loaded());
-        assert!(scene.clear(TREE_RAY.0, TREE_RAY.1), "an empty scene");
+        assert!(scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK), "an empty scene");
         assert!(attach_to_physics_scene(Some(&scene), &one_tree()));
-        assert!(!scene.clear(TREE_RAY.0, TREE_RAY.1), "the tree's sphere stops the ray");
+        assert!(
+            !scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK),
+            "the tree's sphere stops the ray"
+        );
     }
 
     /// The test at 0x00531EAF is of the scene, not of the tree: the same trees are refused by a scene with static physics
@@ -1562,8 +1560,8 @@ mod tests {
         assert!(!attach_to_physics_scene(Some(&with), &trees));
         assert!(attach_to_physics_scene(Some(&without), &trees));
         assert!(!attach_to_physics_scene(Some(&with), &trees));
-        assert!(with.clear(TREE_RAY.0, TREE_RAY.1));
-        assert!(!without.clear(TREE_RAY.0, TREE_RAY.1));
+        assert!(with.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK));
+        assert!(!without.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK));
     }
 
     /// `CreatePhysicsActor` (0x005313E0, called at 0x00531F03) makes no actor for a tree with no collision object
@@ -1574,7 +1572,7 @@ mod tests {
         let mut trees = one_tree();
         trees[0].objects = Arc::new(Vec::new());
         assert!(attach_to_physics_scene(Some(&scene), &trees));
-        assert!(scene.clear(TREE_RAY.0, TREE_RAY.1), "nothing to meet");
+        assert!(scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK), "nothing to meet");
     }
 
     fn two() -> (World, u32, u32) {
@@ -1735,7 +1733,7 @@ mod tests {
         assert!(sweep().is_none(), "the open door's mask filters PhysX candidates");
         assert!(sdk_end() > 19.9, "opening invalidates the SDK controller scene");
         assert_eq!(first(&g), Some((1, Some(7))));
-        assert!(g.clear(eye, [20.0, 0.0, 1.7]));
+        assert!(g.ray_clear(eye, [20.0, 0.0, 1.7], SIGHT_MASK));
         assert!(g.segment_hit_distance(eye, [20.0, 0.0, 1.7]).is_none());
         set(Shapes::Door { blocks: true });
         assert!(
@@ -1743,7 +1741,7 @@ mod tests {
             "restoring the mask restores collision without rebuilding the SDK index"
         );
         assert_eq!(first(&g), Some((0x8100_0004, Some(7))));
-        assert!(!g.clear(eye, [20.0, 0.0, 1.7]));
+        assert!(!g.ray_clear(eye, [20.0, 0.0, 1.7], SIGHT_MASK));
         assert!(sdk_end() < 10.0, "closing restores SDK controller collision");
         set(Shapes::Off);
         assert!(sweep().is_none(), "inactive props are absent from every query");
@@ -1764,14 +1762,17 @@ mod tests {
         let sight = sight.expect("the placeables' scene");
         let (eye, beyond) = ([0.0, 0.0, 1.7], [20.0, 0.0, 1.7]);
         assert!(
-            sight.line_of_sight(eye, beyond) && sight.clear(eye, beyond),
+            sight.line_of_sight(eye, beyond) && sight.ray_clear(eye, beyond, SIGHT_MASK),
             "nothing in the way"
         );
         let (phy, mmh) = model_shapes(&install, "plc_invisowide_01_0").expect("the exit's shapes");
         sight
             .add_placeable(7, &phy, &mmh, [10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
             .expect("a prop");
-        assert!(!sight.clear(eye, beyond), "the eye-to-eye ray stops at the placeable");
+        assert!(
+            !sight.ray_clear(eye, beyond, SIGHT_MASK),
+            "the eye-to-eye ray stops at the placeable"
+        );
         assert!(!sight.line_of_sight(eye, beyond), "and so does the line of sight");
     }
 
@@ -2933,9 +2934,9 @@ mod tests {
     #[test]
     fn is_segment_clear_0x0067c530_a_segment_meeting_nothing_is_clear() {
         assert_eq!(SIGHT_MASK, 0x24);
-        assert!(scene(&[]).clear(SEGMENT.0, SEGMENT.1));
+        assert!(scene(&[]).ray_clear(SEGMENT.0, SEGMENT.1, SIGHT_MASK));
         let aside = boxes_at(&[(OWNER, [10.0, 5.0, 0.0]), (8, [30.0, 0.0, 0.0])]);
-        assert!(aside.clear(SEGMENT.0, SEGMENT.1));
+        assert!(aside.ray_clear(SEGMENT.0, SEGMENT.1, SIGHT_MASK));
     }
 
     /// 0x0067C5DE: a placeable's shape (group 0x4) or static geometry (group 0x20: a tree's collision object, mask
@@ -2943,12 +2944,12 @@ mod tests {
     #[test]
     fn is_segment_clear_0x0067c530_a_placeable_or_static_geometry_blocks() {
         let placeable = boxes_at(&[(OWNER, [10.0, 0.0, 0.0])]);
-        assert!(!placeable.clear(SEGMENT.0, SEGMENT.1));
-        assert!(!placeable.clear(SEGMENT.1, SEGMENT.0));
+        assert!(!placeable.ray_clear(SEGMENT.0, SEGMENT.1, SIGHT_MASK));
+        assert!(!placeable.ray_clear(SEGMENT.1, SEGMENT.0, SIGHT_MASK));
         let level = scene(&[]);
-        assert!(level.clear(SEGMENT.0, SEGMENT.1));
+        assert!(level.ray_clear(SEGMENT.0, SEGMENT.1, SIGHT_MASK));
         assert!(level.add_trees(&one_tree()) > 0);
-        assert!(!level.clear(SEGMENT.0, SEGMENT.1));
+        assert!(!level.ray_clear(SEGMENT.0, SEGMENT.1, SIGHT_MASK));
     }
 
     /// PUSH 0x24 at 0x0067C5C7: a shape in neither group 0x4 nor 0x20 (here a creature's group 0x2 with Walkable
@@ -2969,9 +2970,9 @@ mod tests {
             .expect("a prop");
         let set = |mask: u32| g.0.collision.write().unwrap().set_prop_mask(prop, mask);
         set(0x2 | 0x0200_0000);
-        assert!(g.clear(SEGMENT.0, SEGMENT.1));
+        assert!(g.ray_clear(SEGMENT.0, SEGMENT.1, SIGHT_MASK));
         set(PLACEABLES_GROUP);
-        assert!(!g.clear(SEGMENT.0, SEGMENT.1));
+        assert!(!g.ray_clear(SEGMENT.0, SEGMENT.1, SIGHT_MASK));
     }
 
     /// FindPerceptionNewcomers (0x006B8540) casts it between the two creatures' eyes, each `EYE_HEIGHT` (1.8) above its
