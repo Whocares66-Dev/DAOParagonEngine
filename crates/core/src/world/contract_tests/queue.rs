@@ -72,6 +72,29 @@ fn take(w: &mut World, steps: &[Step]) {
     }
 }
 
+/// The kinds of the events the world delivers by this frame, in delivery order.
+fn delivered_kinds(w: &mut World) -> Vec<i32> {
+    due(w).into_iter().map(|(_, kind, _)| kind).collect()
+}
+
+/// A row's steps made, a frame at its `at_s`, and what was delivered and what waits asserted.
+fn assert_drain(row: &Delivered) {
+    let mut w = made(row.steps);
+    frame(&mut w, row.at_s);
+    assert_eq!(delivered_kinds(&mut w), row.delivered, "{}", row.name);
+    assert_eq!(waiting_kinds(&w), row.left, "{}", row.name);
+}
+
+/// The object a row's events are queued to: a new placeable, or the hero.
+fn target(w: &mut World, to_placeable: bool) -> u32 {
+    if to_placeable {
+        let module = w.module();
+        object(w, module, ObjectType::Placeable, "p", Vec3::ZERO)
+    } else {
+        w.hero()
+    }
+}
+
 #[derive(Debug)]
 struct Refused {
     name: &'static str,
@@ -313,11 +336,7 @@ fn the_drain_delivers_from_the_front_while_it_is_due() {
         Delivered { name: "earliest first, then the insert's order", steps: &[Put(10.0, 0, 0, 1), Put(10.0, 0, 0, 2), Put(10.0, 0, 0, 3), Put(10.0, 0, 1_000, 4), Put(10.0, 0, 1_000, 5), Put(10.0, 0, 500, 6)], at_s: 11.0, delivered: &[1, 2, 3, 6, 5, 4], left: &[] },
     ];
     for row in rows {
-        let mut w = made(row.steps);
-        frame(&mut w, row.at_s);
-        let delivered: Vec<i32> = due(&mut w).into_iter().map(|(_, kind, _)| kind).collect();
-        assert_eq!(delivered, row.delivered, "{}", row.name);
-        assert_eq!(waiting_kinds(&w), row.left, "{}", row.name);
+        assert_drain(&row);
     }
 }
 
@@ -345,11 +364,7 @@ fn events_due_in_one_millisecond_are_due_together() {
         Delivered { name: "not due in the millisecond before", steps: &[Put(1.0006, 0, 1_000, 1)], at_s: 1.9999, delivered: &[], left: &[1] },
     ];
     for row in drains {
-        let mut w = made(row.steps);
-        frame(&mut w, row.at_s);
-        let delivered: Vec<i32> = due(&mut w).into_iter().map(|(_, kind, _)| kind).collect();
-        assert_eq!(delivered, row.delivered, "{}", row.name);
-        assert_eq!(waiting_kinds(&w), row.left, "{}", row.name);
+        assert_drain(&row);
     }
 }
 
@@ -385,11 +400,7 @@ fn an_event_timed_outside_the_day_is_ordered_against_no_other() {
         Delivered { name: "a save's record below 0 is due", steps: &[Saved(1, (0, -5))], at_s: 0.0, delivered: &[1], left: &[] },
     ];
     for row in drains {
-        let mut w = made(row.steps);
-        frame(&mut w, row.at_s);
-        let delivered: Vec<i32> = due(&mut w).into_iter().map(|(_, kind, _)| kind).collect();
-        assert_eq!(delivered, row.delivered, "{}", row.name);
-        assert_eq!(waiting_kinds(&w), row.left, "{}", row.name);
+        assert_drain(&row);
     }
     // The pair a save writes: the day after, the milliseconds the sum less a day's.
     let w = made(&[Put(1.0, 0, BELOW, 1)]);
@@ -429,12 +440,7 @@ fn a_due_event_is_handed_as_queued_to_its_object() {
     ];
     for row in rows {
         let mut w = made(&[]);
-        let to = if row.to_placeable {
-            let module = w.module();
-            object(&mut w, module, ObjectType::Placeable, "p", Vec3::ZERO)
-        } else {
-            w.hero()
-        };
+        let to = target(&mut w, row.to_placeable);
         let mut event = script_event(1001, 7, 8);
         event.data.set_ints(vec![1, 2]);
         assert!(
@@ -560,8 +566,7 @@ fn a_conversation_holds_no_queued_event() {
     assert!(!world_held(&w));
     assert!(queue_kind(&mut w, (0, 1_000), 2));
     frame(&mut w, 11.0);
-    let delivered: Vec<i32> = due(&mut w).into_iter().map(|(_, kind, _)| kind).collect();
-    assert_eq!(delivered, [2]);
+    assert_eq!(delivered_kinds(&mut w), [2]);
 }
 
 /// While a cut holds the clocks, the AI master shall time a delay from the frozen reading, so the event falls due its
@@ -577,15 +582,14 @@ fn a_delay_queued_in_a_cut_counts_from_its_frozen_time() {
     assert!(queue_kind(&mut w, (0, 2_000), 4));
     frame(&mut w, 20.0);
     switch_mode(&mut w, GameMode::Explore);
-    let delivered = |w: &mut World| -> Vec<i32> { due(w).into_iter().map(|(_, kind, _)| kind).collect() };
     frame(&mut w, 20.5);
-    assert_eq!(delivered(&mut w), [2], "the one due at the frozen time");
+    assert_eq!(delivered_kinds(&mut w), [2], "the one due at the frozen time");
     frame(&mut w, 21.0);
-    assert_eq!(delivered(&mut w), [1], "the one due a second after the cut began");
+    assert_eq!(delivered_kinds(&mut w), [1], "the one due a second after the cut began");
     frame(&mut w, 21.9);
-    assert!(delivered(&mut w).is_empty(), "not before its whole delay");
+    assert!(delivered_kinds(&mut w).is_empty(), "not before its whole delay");
     frame(&mut w, 22.0);
-    assert_eq!(delivered(&mut w), [4]);
+    assert_eq!(delivered_kinds(&mut w), [4]);
 }
 
 #[derive(Debug)]
@@ -707,12 +711,7 @@ fn a_due_plain_event_is_freed_and_runs_no_script() {
     ];
     for row in rows {
         let mut w = made(&[]);
-        let to = if row.to_placeable {
-            let module = w.module();
-            object(&mut w, module, ObjectType::Placeable, "p", Vec3::ZERO)
-        } else {
-            w.hero()
-        };
+        let to = target(&mut w, row.to_placeable);
         load_queue(&mut w, vec![saved_event((0, 1_000), CALLER, to, row.id, None)]);
         frame(&mut w, 2.0);
         assert!(next_due(&mut w).is_none(), "{}: handed to no script", row.name);
