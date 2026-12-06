@@ -9,7 +9,6 @@ use std::collections::{HashMap, HashSet};
 use super::OFFSET_FADE;
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::conversation::cutscene::actions::ActionKind;
-use crate::conversation::cutscene::actions::AppliedGad;
 use crate::conversation::cutscene::actor::AFTER_LAST;
 use crate::conversation::cutscene::actor::BEFORE_FIRST;
 use crate::conversation::cutscene::actor_gads::Extended;
@@ -570,8 +569,8 @@ pub fn animation_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut Actor
 
 /// `Actor::RemoveAnimationsNotCovering` (0x007D6080): each clip record whose action's window does not cover `t` (`t <
 /// start || stop <= t`) is dropped, in order, and its action's directly applied travel taken back (`UndoAppliedGad`
-/// 0x007D10B0: only for a clip with PlayGad and neither BlendGad nor ExtendGad, 0x007D10C3..0x007D10D5; the place less
-/// the delta, the turn times the conjugate, then `ResetAppliedGad` CALL 0x007D113E).
+/// 0x007D10B0: not for a clip with ExtendGad, 0x007D10D5; the place less the delta, the turn times the conjugate, then
+/// `ResetAppliedGad` CALL 0x007D113E).
 pub fn remove_animations_not_covering(ctx: &Ctx, a: usize, state: &mut ActorState, t: f32) {
     let actions = &ctx.actors[a].actions;
     let mut kept = Vec::with_capacity(state.recorded.len());
@@ -581,19 +580,14 @@ pub fn remove_animations_not_covering(ctx: &Ctx, a: usize, state: &mut ActorStat
             kept.push(m);
             continue;
         }
-        let Some((delta, turn)) = state.applied.remove(&m) else {
+        let Some(applied) = state.applied.remove(&m) else {
             continue;
-        };
-        let g = AppliedGad {
-            play_gad: y.play_gad,
-            blend_gad: y.blend_gad,
-            extend_gad: y.extend_gad,
-            position: delta,
-            orientation: turn,
         };
         let place = state.position.unwrap_or(Vec3::ZERO);
         let orientation = state.orientation.unwrap_or(Quat::IDENTITY);
-        if let Some((p, o)) = crate::conversation::cutscene::actions::undo_applied_gad(&g, place, orientation) {
+        if let Some((p, o)) =
+            crate::conversation::cutscene::actions::undo_applied_gad(y.extend_gad, applied, place, orientation)
+        {
             if state.position.is_some() {
                 state.position = Some(p);
                 set_model_place(ctx, a, state); // UndoAppliedGad's SetStagePlace
@@ -2463,23 +2457,21 @@ mod tests {
         );
     }
 
-    /// 0x007D6080's undo is `UndoAppliedGad`'s, which takes nothing back for a clip with BlendGad or ExtendGad
-    /// (0x007D10CC, 0x007D10D5): the record goes, the place and the turn stay.
+    /// 0x007D6080's undo is `UndoAppliedGad`'s, which takes nothing back for a clip with ExtendGad (0x007D10D5): the record
+    /// goes, the place and the turn stay. (A clip with BlendGad never has a record: its step goes to the blend list.)
     #[test]
-    fn remove_animations_not_covering_0x007d6080_leaves_a_blended_or_extended_clips_travel() {
-        for (blend, extend) in [(true, false), (false, true)] {
-            let mut state = ActorState {
-                position: Some(Vec3::new(5.0, 0.0, 0.0)),
-                orientation: Some(Quat::IDENTITY),
-                recorded: vec![0],
-                applied: HashMap::from([(0, (Vec3::new(1.0, 0.0, 0.0), Quat::from_rotation_z(0.5)))]),
-                ..ActorState::default()
-            };
-            not_covering(vec![gad_clip(0.0, 1.0, true, blend, extend)], &mut state, 1.0);
-            assert!(state.recorded.is_empty());
-            assert_eq!(state.position, Some(Vec3::new(5.0, 0.0, 0.0)));
-            assert_eq!(state.orientation, Some(Quat::IDENTITY));
-        }
+    fn remove_animations_not_covering_0x007d6080_leaves_an_extended_clips_travel() {
+        let mut state = ActorState {
+            position: Some(Vec3::new(5.0, 0.0, 0.0)),
+            orientation: Some(Quat::IDENTITY),
+            recorded: vec![0],
+            applied: HashMap::from([(0, (Vec3::new(1.0, 0.0, 0.0), Quat::from_rotation_z(0.5)))]),
+            ..ActorState::default()
+        };
+        not_covering(vec![gad_clip(0.0, 1.0, true, false, true)], &mut state, 1.0);
+        assert!(state.recorded.is_empty());
+        assert_eq!(state.position, Some(Vec3::new(5.0, 0.0, 0.0)));
+        assert_eq!(state.orientation, Some(Quat::IDENTITY));
     }
 
     /// 0x007D6080: the undo resets the action's applied travel (`ResetAppliedGad` CALL 0x007D113E), so a later pass

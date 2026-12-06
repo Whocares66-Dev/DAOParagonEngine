@@ -164,31 +164,24 @@ pub fn jump_applies_at_bind(start: f32) -> bool {
     start <= 0.0
 }
 
-/// An animation action's travel flags and the travel it last applied directly. The constructor (0x007DAD20) reads three bytes of
-/// the file: PlayGad into the action's +0x80, BlendGad into +0x81, ExtendGad into +0x82. `ApplyGadStep` (0x007D92E0) keeps a direct
-/// step's delta (+0x90) and orientation (+0xA0); each update starts by resetting them (`ResetAppliedGad` 0x007CD360: zero and the
-/// identity).
-#[derive(Clone, Copy, Debug)]
-pub struct AppliedGad {
-    pub play_gad: bool,
-    pub blend_gad: bool,
-    pub extend_gad: bool,
-    pub position: Vec3,
-    pub orientation: Quat,
-}
-
-/// `ActionPlayAnimation::UndoAppliedGad` (0x007D10B0): a clip with PlayGad and neither BlendGad nor ExtendGad (0x007D10C3,
-/// 0x007D10CC, 0x007D10D5) gives back its last direct step: the actor's place less the delta, its orientation times the
-/// conjugate of the one it multiplied in (`cur x conj(applied)`); then the record is reset (`ResetAppliedGad` CALL 0x007D113E).
-/// None where there is nothing to undo.
-pub fn undo_applied_gad(g: &AppliedGad, local_position: Vec3, local_orientation: Quat) -> Option<(Vec3, Quat)> {
-    if !g.play_gad || g.blend_gad || g.extend_gad {
+/// `ActionPlayAnimation::UndoAppliedGad` (0x007D10B0): a clip's last direct step (`applied`: the delta and the turn
+/// `ApplyGadStep` 0x007D92E0 kept at +0x90 and +0xA0) given back: the actor's place less the delta, its orientation times
+/// the conjugate of the turn it multiplied in (`cur x conj(applied)`); then the record is reset (`ResetAppliedGad` CALL
+/// 0x007D113E). None for a clip with ExtendGad (the file's byte at +0x82, 0x007D10D5), whose direct steps before its end
+/// stay. The function also asks PlayGad (+0x80, 0x007D10C3) and BlendGad (+0x81, 0x007D10CC); a record is only ever made
+/// by the direct step of a clip with PlayGad and without BlendGad (a blended one goes to the blend list), and one never
+/// made is the reset's zero delta and identity, which gives nothing back: so ExtendGad alone decides.
+pub fn undo_applied_gad(
+    extend_gad: bool,
+    applied: (Vec3, Quat),
+    local_position: Vec3,
+    local_orientation: Quat,
+) -> Option<(Vec3, Quat)> {
+    if extend_gad {
         return None;
     }
-    Some((
-        local_position - g.position,
-        local_orientation * g.orientation.conjugate(),
-    ))
+    let (delta, turn) = applied;
+    Some((local_position - delta, local_orientation * turn.conjugate()))
 }
 
 /// `ActionMakeActiveCamera::Update` (0x007D11E0): an id of -1 leaves the player's active camera as it is; any other id sets it to
@@ -849,50 +842,20 @@ mod tests {
         assert_eq!(make_active_camera(Some(0), &[], 10), None);
     }
 
-    /// A direct step's record: PlayGad alone, the given delta and turn.
-    fn direct_gad(position: Vec3, orientation: Quat) -> AppliedGad {
-        AppliedGad {
-            play_gad: true,
-            blend_gad: false,
-            extend_gad: false,
-            position,
-            orientation,
-        }
-    }
-
-    /// `UndoAppliedGad` (0x007D10B0): only PlayGad with neither BlendGad nor ExtendGad is undone (0x007D10C3, 0x007D10CC,
-    /// 0x007D10D5); every other combination leaves the actor as it is.
+    /// `UndoAppliedGad` (0x007D10B0): a clip with ExtendGad (0x007D10D5) gives nothing back; one without gives its record.
     #[test]
-    fn undo_applied_gad_only_for_play_gad_alone() {
-        let g = direct_gad(Vec3::new(1.0, 0.0, 0.0), Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0));
+    fn undo_applied_gad_not_for_an_extended_clip() {
+        let applied = (Vec3::new(1.0, 0.0, 0.0), Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0));
         let (place, turn) = (Vec3::new(3.0, 3.0, 3.0), Quat::IDENTITY);
-        assert!(undo_applied_gad(&g, place, turn).is_some());
-        for (play_gad, blend_gad, extend_gad) in [
-            (false, false, false),
-            (false, true, false),
-            (false, false, true),
-            (true, true, false),
-            (true, false, true),
-            (true, true, true),
-        ] {
-            let g = AppliedGad {
-                play_gad,
-                blend_gad,
-                extend_gad,
-                ..g
-            };
-            assert!(
-                undo_applied_gad(&g, place, turn).is_none(),
-                "{play_gad} {blend_gad} {extend_gad}"
-            );
-        }
+        assert!(undo_applied_gad(false, applied, place, turn).is_some());
+        assert!(undo_applied_gad(true, applied, place, turn).is_none());
     }
 
     /// `UndoAppliedGad` (0x007D10B0): the place less the applied delta (`SUBPS` at 0x007D10F8), every component.
     #[test]
     fn undo_applied_gad_takes_the_delta_off_the_place() {
-        let g = direct_gad(Vec3::new(1.0, -2.0, 0.5), Quat::IDENTITY);
-        let (place, _) = undo_applied_gad(&g, Vec3::new(3.0, 3.0, 3.0), Quat::IDENTITY).unwrap();
+        let applied = (Vec3::new(1.0, -2.0, 0.5), Quat::IDENTITY);
+        let (place, _) = undo_applied_gad(false, applied, Vec3::new(3.0, 3.0, 3.0), Quat::IDENTITY).unwrap();
         assert_eq!(place, Vec3::new(2.0, 5.0, 2.5));
     }
 
@@ -902,8 +865,7 @@ mod tests {
     fn undo_applied_gad_multiplies_the_conjugate_on_the_right() {
         let before = Quat::from_yaw_pitch_roll(40.0, 10.0, -5.0);
         let applied = Quat::from_yaw_pitch_roll(25.0, -15.0, 20.0);
-        let g = direct_gad(Vec3::ZERO, applied);
-        let (_, turn) = undo_applied_gad(&g, Vec3::ZERO, before * applied).unwrap();
+        let (_, turn) = undo_applied_gad(false, (Vec3::ZERO, applied), Vec3::ZERO, before * applied).unwrap();
         assert!(near_turn(turn, before), "{turn:?}");
         assert_eq!(turn, (before * applied) * applied.conjugate());
         let swapped = applied.conjugate() * (before * applied);
@@ -914,9 +876,9 @@ mod tests {
     /// inverse: an applied turn that is not unit is not cancelled, the result scaled by its squared length.
     #[test]
     fn undo_applied_gad_uses_the_conjugate_not_the_inverse() {
-        let g = direct_gad(Vec3::ZERO, Quat::from_xyzw(0.0, 0.0, 0.0, 2.0));
+        let applied = (Vec3::ZERO, Quat::from_xyzw(0.0, 0.0, 0.0, 2.0));
         let before = Quat::from_yaw_pitch_roll(40.0, 10.0, -5.0);
-        let (_, turn) = undo_applied_gad(&g, Vec3::ZERO, before).unwrap();
+        let (_, turn) = undo_applied_gad(false, applied, Vec3::ZERO, before).unwrap();
         let doubled = Quat::from_xyzw(before.x * 2.0, before.y * 2.0, before.z * 2.0, before.w * 2.0);
         assert!(near_turn(turn, doubled), "{turn:?}");
     }
