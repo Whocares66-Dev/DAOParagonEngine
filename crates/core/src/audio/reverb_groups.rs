@@ -330,7 +330,7 @@ mod tests {
     }
 
     // The groups whose last set fades (a set sent at once runs its fade's clock too, so the clock does not tell).
-    fn fading(g: &mut ReverbGroups) -> Vec<usize> {
+    fn fading(g: &ReverbGroups) -> Vec<usize> {
         (1..REVERB_GROUPS)
             .filter(|&i| g.last_set(i).apply == Some(ReverbApply::Fade))
             .collect()
@@ -442,7 +442,7 @@ mod tests {
                 assert!(g.set_reverb(name, time), "row {i}");
             }
             assert_eq!(names(&g), after, "row {i}");
-            let f = fading(&mut g);
+            let f = fading(&g);
             assert!(fades.iter().all(|group| f.contains(group)), "row {i}: {f:?}");
         }
         let mut g = abc();

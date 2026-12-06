@@ -14,7 +14,7 @@ impl Functions<'_> {
     // Locals of type resource (`ScriptBackend::ForScript_GetLocalResource` 0x00703370, `ForScript_SetLocalResource`
     // 0x00704200).
     // GetLocalResource 0x00657980: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_local_resource(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_local_resource(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?;
         // The table is an area's (+0x260, type byte 4), the module's (+0x394, type 3) or a CCObject's (+0x2E0, its slot
@@ -49,7 +49,7 @@ impl Functions<'_> {
     // Locals of type location, player and item property (a location's: `ScriptBackend::ForScript_GetLocalLocation`
     // 0x00702FE0, `ForScript_SetLocalLocation` 0x00703EB0).
     // GetLocalLocation 0x00656BC0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_local_location(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_local_location(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?;
         // The table is an area's (+0x260, type byte 4), the module's (+0x394, type 3) or a CCObject's (+0x2E0, its slot
@@ -88,7 +88,7 @@ impl Functions<'_> {
     // GetLocalPlayer 0x00656EF0 (ForScript_GetLocalPlayer 0x007030A0: the variable table's type-6 entry by name, its
     // value at +0xC; 0 for none)
     /// The handler of `GET_LOCAL_PLAYER`.
-    pub(crate) fn get_local_player(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_local_player(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?;
         // The table is an area's (+0x260, type byte 4), the module's (+0x394, type 3) or a CCObject's (+0x2E0,

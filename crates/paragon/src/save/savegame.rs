@@ -299,12 +299,12 @@ mod tests {
                 flag.name,
                 talks.string(flag.journal)
             );
-            let mut cache = crate::scripting::ScriptCache::default();
+            let cache = crate::scripting::ScriptCache::default();
             let hero = world.hero();
             crate::scripting::plots::set_plot_flag(
                 &mut world,
                 &install,
-                &mut cache,
+                &cache,
                 Some(&talks),
                 plot,
                 flag.id,

@@ -36,7 +36,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_max_level(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_max_level(&self, m: &mut Machine) -> Result<(), String> {
         // GetMaxLevel (0x00662F00, inventory.md): the last row index of the experience table
         // (164) whose XP is at most properties.gda's (98) Max for experience (row 19), as the
         // party's constructor works it out.
@@ -182,7 +182,7 @@ impl Functions<'_> {
     // (`JNZ` at 0x0066B8B2 not taken). Left: the failed pop's code, -638 here (0x0066B8B4) where other handlers give
     // -639: a failed pop is an `Err` with no code and aborts the script alike for either; and the push's failure
     // (-639, 0x0066B8ED..0x0066B8F6), the VM stack unable to grow: `Machine::push` grows a `Vec` and cannot fail.
-    pub(crate) fn get_can_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_can_level_up(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B8AB
         let creature = is_creature(self.game.world, o); // CALL 0x005D58C0 at 0x0066B8CA
         let ui = self.game.world.interface();
@@ -198,7 +198,7 @@ impl Functions<'_> {
     // Left: the null test on the creature's stats (`SmartData::Attribute::Get` 0x0053CC40 of +0x7C4, the `JZ` at
     // 0x0066B9C8): a creature here always has its stats, they are the `Object`'s own fields; and the push's failure
     // (-639, 0x0066B9DF..0x0066B9E8), the VM stack unable to grow: `Machine::push` grows a `Vec` and cannot fail.
-    pub(crate) fn get_auto_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_auto_level_up(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B993
         let creature = is_creature(self.game.world, o); // CALL 0x005D58C0 at 0x0066B9B2
         let auto = if creature {

@@ -149,7 +149,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st:
 /// 0x007A7206 and 0x007A7261). A clip the creature has not got plays nothing and lasts no time: the phase is over at
 /// the next run.
 fn play_phase<N>(
-    cx: &mut StepCx<'_, '_>,
+    cx: &StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
     st: &mut Interacting,
     command: &CommandData,

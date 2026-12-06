@@ -1022,7 +1022,7 @@ mod cast_end_tests {
         install: &daolib_sys::Index,
         run: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>, &mut Host<'_, '_, ()>) -> T,
     ) -> T {
-        let (mut cache, mut trace) = (crate::scripting::ScriptCache::default(), ScriptTrace::default());
+        let (cache, mut trace) = (crate::scripting::ScriptCache::default(), ScriptTrace::default());
         let at = Transform::default();
         let mut walker = crate::world::level::Walker::default();
         let mut body = Caster {
@@ -1045,7 +1045,7 @@ mod cast_end_tests {
             body: &mut body,
             own: (),
         };
-        crate::scripting::with_world_functions(world, install, &mut cache, None, |f| run(f, &mut host))
+        crate::scripting::with_world_functions(world, install, &cache, None, |f| run(f, &mut host))
     }
 
     /// One run of the use's cast step (sub-action 8) where the use is still its owner's command: the state while it is

@@ -19,7 +19,7 @@ use crate::world::interact;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(crate) fn get_background_defaults_index(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_background_defaults_index(&self, m: &mut Machine) -> Result<(), String> {
         // GetBackgroundDefaultsIndex (0x0066C500 over 0x0071BE90): race * 1000 + class * 100 + background, as the
         // party's hero set-up computes it (party/names.rs); -1 for anything not a creature.
         let o = m.pop_object()?;
@@ -37,7 +37,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn is_immortal(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_immortal(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         m.push(Value::Int(is_immortal(self.game.world, o)));
         Ok(())
@@ -52,7 +52,7 @@ impl Functions<'_> {
 
     // GetWeaponsUnsheathedStatus (0x00668A20 case 0): `CCCombatData::WeaponsDrawn` on a creature's combat block, 0 for
     // anything else.
-    pub(crate) fn get_weapons_unsheathed_status(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_weapons_unsheathed_status(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, _, _) = Self::pop_object_property(m, args)?;
         let v = self
             .game
@@ -65,7 +65,7 @@ impl Functions<'_> {
 
     // GetAILevel (0x00659DE0) and SetAILevel (0x00659E40), DAOLib dev/PARTY.md:519, :525: the level as
     // the engine chooses it (or the one a script pinned), -1 unlocking.
-    pub(crate) fn get_ai_level(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_ai_level(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         // The object found by `GetObjectById` (CALL 0x005D5BE0 at 0x00659E0B): an area, the module or the party is
         // none, and so is an id not there; the answer then stays -1 (`OR ESI, -1` at 0x00659E08, `JZ` at 0x00659E12).
@@ -117,7 +117,7 @@ impl Functions<'_> {
 
     /// GetCreatureGender (`ScriptCommand::GETCREATUREGENDER` 0x0065A400): the object popped; a creature's gender (its
     /// appearance's byte +0x50, the constructor's 0 where none was given), -1 for anything else and for no object.
-    pub(crate) fn get_creature_gender(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creature_gender(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = match self.game.world.get(o) {
             Some(x) if x.kind == ObjectType::Creature => appearance::gender(self.game.world.creature(o)),
@@ -130,7 +130,7 @@ impl Functions<'_> {
     /// GetCreatureRacialType (`ScriptCommand::GETCREATURERACIALTYPE` 0x0065A590): the object popped; a creature's
     /// racial type (`CCCreature::GetRacialType` 0x006A7D90: the stats' value, the template's race here), -1 for
     /// anything else and for no object.
-    pub(crate) fn get_creature_racial_type(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creature_racial_type(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = self.game.world.creature(o).map_or(-1, |c| c.identity.race);
         m.push(Value::Int(v));
@@ -141,7 +141,7 @@ impl Functions<'_> {
     /// appearance as it stands is a humanoid's (`ScriptBackend::ForScript_IsHumanoid` 0x006A25A0: apr_base's
     /// CombatModelTree contains "combat_humanoid"), so a hero whose race creation has just changed is answered for the
     /// new look.
-    pub(crate) fn is_humanoid(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_humanoid(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = i32::from(
             self.game.world.get(o).is_some()
@@ -154,7 +154,7 @@ impl Functions<'_> {
     /// GetActiveWeaponSet (`ScriptCommand::GETACTIVEWEAPONSET` 0x0065CD20): the object popped; a creature's active
     /// weapon set (`Equipment::GetActiveWeaponSet` on its +0xBE0), 0 for anything `GetCreatureById` finds no creature
     /// for.
-    pub(crate) fn get_active_weapon_set(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_active_weapon_set(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         m.push(Value::Int(self.creature_field(o, |c| c.gear.active_weapon_set)));
         Ok(())
@@ -163,7 +163,7 @@ impl Functions<'_> {
     /// GetGroupId (`ScriptCommand::GETGROUPID` 0x0065BAA0): the object popped; its group (+0x3C0, the constructor's -1
     /// 0x00699670 until ReadFields 0x0069AAD0 reads GroupId over it), -1 where `GetObjectById` (0x005D5BE0) finds none:
     /// no object, an area, the module or the party.
-    pub(crate) fn get_group_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_group_id(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = self.game.world.object_standing(o).map_or(-1, |x| x.allegiance.group);
         m.push(Value::Int(v));
@@ -172,7 +172,7 @@ impl Functions<'_> {
 
     /// GetTeamId (`ScriptCommand::GETTEAMID` 0x0065BCD0): the object popped; its team (+0x3C4), -1 where
     /// `GetObjectById` (0x005D5BE0) finds none.
-    pub(crate) fn get_team_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_team_id(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = self.game.world.object_standing(o).map_or(-1, |s| s.allegiance.team);
         m.push(Value::Int(v));
@@ -181,7 +181,7 @@ impl Functions<'_> {
 
     /// GetCombatState (`ScriptCommand::GETCOMBATSTATE` 0x0065DDD0): the object popped; a creature's combat state (the
     /// first word of its +0xC60), 0 for anything `GetCreatureById` finds no creature for.
-    pub(crate) fn get_combat_state(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_combat_state(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let state = self
             .game
@@ -195,7 +195,7 @@ impl Functions<'_> {
     /// GetObjectInteractive (case 0x2A5 of `ScriptCommand::GetObjectProperty` 0x00668A20): the shared pops, then the
     /// interactive byte (+0x42C, 1 until something clears it) of the object `GetObjectById` (0x005D5BE0) finds; 0
     /// where it finds none (no object, an area, the module or the party: the answer's 0 set before the lookup).
-    pub(crate) fn get_object_interactive(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_object_interactive(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, _, _) = Self::pop_object_property(m, args)?;
         let v = self
             .game
@@ -208,7 +208,7 @@ impl Functions<'_> {
 
     /// GetCreatureRank (`ScriptCommand::GETCREATURERANK` 0x0066BB30): the object popped; a creature's rank (the
     /// attribute at +0x4B0), 0 for anything `GetCreatureById` finds no creature for.
-    pub(crate) fn get_creature_rank(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creature_rank(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         m.push(Value::Int(self.creature_field(o, |c| c.profile.rank)));
         Ok(())
@@ -216,7 +216,7 @@ impl Functions<'_> {
 
     /// IsPlot (`ScriptCommand::ISPLOT` 0x00659B10): the object popped; its plot byte (+0x2C4), 0 where `GetObjectById`
     /// (0x005D5BE0) finds none.
-    pub(crate) fn is_plot(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_plot(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = self
             .game
@@ -229,7 +229,7 @@ impl Functions<'_> {
 
     /// GetPackage (`ScriptCommand::GETPACKAGE` 0x00661430): the object popped; a creature's package (+0x7E8), 0 for
     /// anything `GetCreatureById` finds no creature for.
-    pub(crate) fn get_package(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_package(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         m.push(Value::Int(self.creature_field(o, |c| c.profile.package)));
         Ok(())
@@ -237,7 +237,7 @@ impl Functions<'_> {
 
     /// GetPackageAI (`ScriptCommand::GETPACKAGEAI` 0x00661490): the object popped; a creature's AI package (+0x7EC), 0
     /// for anything `GetCreatureById` finds no creature for.
-    pub(crate) fn get_package_ai(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_package_ai(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         m.push(Value::Int(self.creature_field(o, |c| c.profile.package_ai)));
         Ok(())
@@ -245,7 +245,7 @@ impl Functions<'_> {
 
     /// GetCombatantType (`ScriptCommand::GETCOMBATANTTYPE` 0x00664640): the object popped; a creature's `Combatant`
     /// (+0xBD4), 0 unless the template says otherwise and for anything `GetCreatureById` finds no creature for.
-    pub(crate) fn get_combatant_type(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_combatant_type(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         m.push(Value::Int(self.creature_field(o, |c| c.profile.combatant)));
         Ok(())
@@ -253,7 +253,7 @@ impl Functions<'_> {
 
     /// GetStealthEnabled (case 0x2F7 of `ScriptCommand::GetObjectProperty` 0x00668A20): the shared pops, then a
     /// creature's stealth mode; 0 for any other object and for none.
-    pub(crate) fn get_stealth_enabled(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_stealth_enabled(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, _, _) = Self::pop_object_property(m, args)?;
         m.push(Value::Int(self.creature_field(o, |c| c.concealment.stealth_mode)));
         Ok(())
@@ -262,7 +262,7 @@ impl Functions<'_> {
     /// GetCreatureTreasureCategory (`ScriptCommand::GETCREATURETREASURECATEGORY` 0x0065F430): the object popped; a
     /// creature's TreasureCategory (+0xBD0, the template's where the host gives it), 0 for anything `GetCreatureById`
     /// finds no creature for.
-    pub(crate) fn get_creature_treasure_category(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creature_treasure_category(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         m.push(Value::Int(self.creature_field(o, |c| c.profile.treasure_category)));
         Ok(())
@@ -271,7 +271,7 @@ impl Functions<'_> {
     /// GetCreatureCanBeTracked (case 0x2FD of `ScriptCommand::GetObjectProperty` 0x00668A20): the shared pops, then a
     /// creature's trackable word, 1 until a script says otherwise (whether the Survival skill can track it); 0 for any
     /// other object and for none.
-    pub(crate) fn get_creature_can_be_tracked(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_creature_can_be_tracked(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, _, _) = Self::pop_object_property(m, args)?;
         m.push(Value::Int(self.creature_field(o, |c| c.concealment.trackable)));
         Ok(())

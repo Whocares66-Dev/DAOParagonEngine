@@ -12,7 +12,7 @@ use crate::scripting::value::Value;
 
 impl Functions<'_> {
     // Weapons and appearance.
-    pub(crate) fn get_weapon_style(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_weapon_style(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetWeaponStyle (0x00668A20 to 0x006A3C30, DAOLib dev/script_commands/
         // spells_combat.md): the style of its combat animation set, 0 for anything not a
         // creature. The set is not kept: it is taken from the weapons in hand (items.rs).
@@ -21,7 +21,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn deprecated_get_creature_strength_modifier(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn deprecated_get_creature_strength_modifier(&self, m: &mut Machine) -> Result<(), String> {
         // DEPRECATED_GetCreatureStrengthModifier (0x0066A490, spells_combat.md): computes
         // nothing; 0 for a creature (which has its stats), -1 for anything else.
         let o = m.pop_object()?;
@@ -30,7 +30,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `GET_WEAPON_ATTACK_RATING | GET_WEAPON_BASE_DAMAGE | GET_WEAPON_ARMOR_PENETRATION`.
-    pub(crate) fn get_weapon_attack_rating(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_weapon_attack_rating(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         // GetWeaponAttackRating, GetWeaponBaseDamage, GetWeaponArmorPenetration: a bitm_base column of the hand's
         // weapon (items.rs). Their shared handler, 0x0066A3B0, starts its float answer at -0.1 (0x00B0839C) and its int
         // at -1, and keeps them for an attacker that is no creature (GetCreatureById 0x005D58C0), or with 703 a target
@@ -61,7 +61,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_weapon_strength_modifier(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_weapon_strength_modifier(&self, m: &mut Machine) -> Result<(), String> {
         // GetWeaponStrengthModifier: always -0.1. Its case in 0x0066A3B0 (0x0066A4B6) pops the hand, then looks up a
         // target it never popped (handle -1, always none) and so answers the handler's default float, -0.1
         // (0x00B0839C); the backend reading bitm_base's StrengthModifier (0x006A8770) is never reached (read by

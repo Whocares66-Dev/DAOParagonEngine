@@ -14,7 +14,7 @@ impl Functions<'_> {
     // Campaign::packages), NOT from the add-ins (GetPRCEnabled 828 is the add-in test). Single Player lists none,
     // so it answers 0 there.
     // The handler pops the one string whatever the call's count (StackPopString at 0x006657F9; no argc is read).
-    pub(in crate::scripting::commands) fn is_package_loaded(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn is_package_loaded(&self, m: &mut Machine) -> Result<(), String> {
         let name = m.pop_string()?;
         m.push(Value::Int(self.game.world.is_package_loaded(&name).into()));
         Ok(())

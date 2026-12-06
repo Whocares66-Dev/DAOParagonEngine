@@ -29,7 +29,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_has_achievement_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_has_achievement_by_id(&self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         m.push(Value::Int(
             self.game.world.interface().achievements.contains(&id).into(),
@@ -94,7 +94,7 @@ impl Functions<'_> {
     }
 
     // GetHasAchievement 0x00651CF0: `OnlineFeatures::HasAchievementByName` 0x0047A610.
-    pub(crate) fn get_has_achievement(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_has_achievement(&self, m: &mut Machine) -> Result<(), String> {
         let name = m.pop_string()?;
         let has = self
             .game
@@ -106,7 +106,7 @@ impl Functions<'_> {
     }
 
     // GetAchievementCountByID 0x00666810: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_achievement_count_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_achievement_count_by_id(&self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         let count = self.game.world.interface().achievement_counts.get(&id).copied();
         m.push(Value::Int(count.unwrap_or(0)));
@@ -115,7 +115,7 @@ impl Functions<'_> {
 
     // GetOnlineStatistic 0x00652050 (ForScript_GetOnlineStatistic 0x00480980: asks the service, only with the online
     // layer on; the answer comes back later by a callback): nothing here, 0.0.
-    pub(crate) fn get_online_statistic(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_online_statistic(&self, m: &mut Machine) -> Result<(), String> {
         m.pop_string()?;
         m.pop_int()?;
         m.push(Value::Float(0.0));

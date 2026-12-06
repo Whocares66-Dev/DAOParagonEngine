@@ -20,7 +20,7 @@ pub fn send_module_events(
     world: &mut paragon_core::world::World,
     from_save: bool,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
 ) {
     let stage = paragon_core::world::area::send_module_events(world, from_save);

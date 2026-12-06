@@ -59,7 +59,7 @@ impl Functions<'_> {
     }
 
     // GetStringByStringId 0x00650680: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_string_by_string_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_string_by_string_id(&self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         let s = self.game.tables().string(id).unwrap_or_default();
         m.push(Value::String(Arc::from(s)));

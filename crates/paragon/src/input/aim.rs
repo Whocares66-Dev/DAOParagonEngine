@@ -77,7 +77,7 @@ impl Plugin for AimPlugin {
 pub fn perform_ability(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     ability: i32,
     caster: u32,
@@ -139,7 +139,7 @@ fn take_script_request(
 fn deliver_target_event(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     request: &paragon_core::gui::explore_targeting::ScriptTarget,
     target: u32,
@@ -159,7 +159,7 @@ fn deliver_target_event(
 fn pick_for_aim(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     aim: &Aim,
     target: u32,
@@ -192,7 +192,7 @@ fn pick_for_aim(
 pub fn perform_on_object(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     object: u32,
 ) {
@@ -232,7 +232,7 @@ fn perform_on_selected(
 fn use_ability(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     ability: i32,
     caster: u32,
@@ -261,7 +261,7 @@ fn pick_point(under: &UnderCursor, w: &paragon_core::world::World) -> Option<Vec
 pub fn perform_on_target_under_cursor(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     under: &UnderCursor,
     portrait: Option<u32>,

@@ -574,7 +574,7 @@ impl Stage {
     }
 
     /// A location kept for a script.
-    pub(crate) fn keep(&mut self, l: crate::game::commands::Location) -> Value {
+    pub(crate) fn keep(&self, l: crate::game::commands::Location) -> Value {
         crate::game::commands::script_commands::location_value(l)
     }
 }

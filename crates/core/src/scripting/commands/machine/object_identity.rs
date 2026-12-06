@@ -8,11 +8,7 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(in crate::scripting::commands) fn get_object_active(
-        &mut self,
-        m: &mut Machine,
-        args: u8,
-    ) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn get_object_active(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetObjectActive is `GetObjectProperty` (0x00668A20) with the property 0x8D: the object is asked of
         // `CClientExoApp::GetObjectById` (0x005D5BE0), which finds none for an area, the module or the party, and the
         // 0 the answer began as is pushed.
@@ -29,7 +25,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(in crate::scripting::commands) fn is_object_valid(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn is_object_valid(&self, m: &mut Machine) -> Result<(), String> {
         // IsObjectValid (0x006593C0, DAOLib dev/script_commands/objects.md): any object
         // there, an area and the module too, but not the party, which the exe's object
         // array does not answer as one. An object whose destroy is pending stays valid
@@ -41,7 +37,7 @@ impl Functions<'_> {
     }
 
     // GetObjectType 0x00659470: handler (DAOLib dev/script_commands)
-    pub(in crate::scripting::commands) fn get_object_type(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn get_object_type(&self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         // The party is not answered by the object array's lookup (0x00659470, as IsObjectValid): type 0 (the null
         // answer's branch, 0x006594A9).
@@ -51,7 +47,7 @@ impl Functions<'_> {
     }
 
     // GetResRef 0x006594E0: handler (DAOLib dev/script_commands)
-    pub(in crate::scripting::commands) fn get_res_ref(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn get_res_ref(&self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let resref = match self.game.world.get(object) {
             // The wide string at +0x1CC, the resref the creature was loaded from (CCCreature::LoadTemplate 0x006A27B0:
@@ -73,7 +69,7 @@ impl Functions<'_> {
     }
 
     // GetTag 0x006596A0: handler (DAOLib dev/script_commands)
-    pub(in crate::scripting::commands) fn get_tag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn get_tag(&self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let tag = match self.game.world.get(object) {
             // An object with no slot 0x18 (0x00659730) has its tag read by its type byte alone, an area's (4, +0x180),
@@ -87,7 +83,7 @@ impl Functions<'_> {
     }
 
     // GetObjectByTag 0x006597E0: handler (DAOLib dev/script_commands)
-    pub(in crate::scripting::commands) fn get_object_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn get_object_by_tag(&self, m: &mut Machine) -> Result<(), String> {
         // GetObjectByTag: the module's tag index (World::by_tag); a negative nNth
         // finds nothing.
         let tag = m.pop_string()?;
@@ -97,7 +93,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(in crate::scripting::commands) fn get_area(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn get_area(&self, m: &mut Machine) -> Result<(), String> {
         // GetArea (0x00655000, objects.md): the object's area by `GetObjectById`, so an
         // area, the module or the party gives OBJECT_INVALID, not itself or the module; an item's is its own
         // stored dword like any other's (`World::area_of`, `MOV ESI, [EAX+0x254]` at 0x00655048).
@@ -107,7 +103,7 @@ impl Functions<'_> {
     }
 
     // GetModule 0x00669850: handler (DAOLib dev/script_commands)
-    pub(in crate::scripting::commands) fn get_module(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn get_module(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Object(self.game.world.module()));
         Ok(())
     }

@@ -144,7 +144,7 @@ pub(in crate::scripting) fn play_stance(
 /// body at a 3.0 blend, no command, the weapons moving at its events; with no such clip the combat trees change at
 /// once.
 pub(crate) fn set_weapon_state(
-    world: &mut paragon_core::world::World,
+    world: &paragon_core::world::World,
     performer: &mut Performer,
     player: &mut AnimationPlayer,
     object: u32,

@@ -263,7 +263,7 @@ impl Dialogue {
 
     /// Who speaks, the line, and the replies offered, as shown.
     #[cfg_attr(not(feature = "remote"), allow(dead_code))]
-    pub fn view(&self, talks: &mut Talks) -> Option<(String, String, Vec<String>)> {
+    pub fn view(&self, talks: &Talks) -> Option<(String, String, Vec<String>)> {
         let line = self.mode.shown_line()?;
         let file = self.mode.file()?;
         let npc = file.line(line)?;

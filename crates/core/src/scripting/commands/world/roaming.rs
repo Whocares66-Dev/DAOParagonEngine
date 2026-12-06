@@ -40,7 +40,7 @@ impl Functions<'_> {
     }
 
     // GetRoamLocation 0x006668D0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_roam_location(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_roam_location(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         // 0x0066696F: a creature found gives its roam position (+0xCD0, zero until set: the creature's
         // memory is zeroed when it is made), its own area (+0x254) and the zero orientation; none found keeps the

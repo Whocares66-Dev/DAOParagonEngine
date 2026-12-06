@@ -36,7 +36,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `SET_EFFECT_CREATOR | SET_EFFECT_ABILITY_ID | SET_EFFECT_FLAGS | SET_EFFECT_ANIMATION`.
-    pub(crate) fn set_effect_creator(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn set_effect_creator(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         // The setters (0x0065C360): on a null effect the value is popped, nothing written and the null pushed
         // back (effect_access.md, SetEffectCreator).
         let e = script_commands::pop_effect_or_null(m)?;
@@ -62,7 +62,7 @@ impl Functions<'_> {
 
     // GetEffectInteger 0x00651270: handler (DAOLib dev/script_commands)
     /// The handler of `GET_EFFECT_INTEGER | GET_EFFECT_FLOAT | GET_EFFECT_OBJECT | GET_EFFECT_STRING`.
-    pub(crate) fn get_effect_integer(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_effect_integer(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         // GetEffectInteger, Float, Object, String: a null effect gives -1, -1.0, OBJECT_INVALID and the empty
         // string (effect_access.md).
         let e = script_commands::pop_effect_or_null(m)?;
@@ -136,7 +136,7 @@ impl Functions<'_> {
     }
 
     // GetCurrentEffect 0x006604D0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_current_effect(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_current_effect(&self, m: &mut Machine) -> Result<(), String> {
         // GetCurrentEffect (ScriptCommand::GETCURRENTEFFECT 0x006604D0): a copy of the effect 0 of the calling
         // object's own current event where that is an APPLY_EFFECT or REMOVE_EFFECT one ([`Self::current_effect`]),
         // so a script run on the object by no event of its own (Deprecated_ExecuteScript) inside one reads it too;
@@ -286,7 +286,7 @@ impl Functions<'_> {
     /// IsEffectValid (`ScriptCommand::GETEFFECTVALID` 0x0065D290): the effect popped; 1 for an effect with a type
     /// (+0x24) that is not marked invalid (+0x48), 0 for one without, and for the null handle an empty effect variable
     /// holds (RSADD pushes null, effect_access.md "The factory returns null").
-    pub(crate) fn is_effect_valid(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_effect_valid(&self, m: &mut Machine) -> Result<(), String> {
         let e = script_commands::pop_effect_or_null(m)?;
         let valid = e.is_some_and(|e| e.kind != 0 && !e.invalid);
         m.push(Value::Int(valid.into()));
@@ -298,7 +298,7 @@ impl Functions<'_> {
     /// (`ScriptCommand::GetEffectProperty` 0x0065C270), which pops the effect and switches on the number for the field
     /// of the copy. The null handle answers the -1 the answer starts with (`or eax,-1`), OBJECT_INVALID for the
     /// creator, which alone is pushed as an object; a type-0 effect from Effect() answers its fields.
-    pub(crate) fn get_effect_property(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_effect_property(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         let Some(e) = script_commands::pop_effect_or_null(m)? else {
             m.push(match command {
                 GET_EFFECT_CREATOR => Value::Object(OBJECT_INVALID),
@@ -325,7 +325,7 @@ impl Functions<'_> {
     /// into the script's arguments of the effect (`CDataArrays::SetInteger` and its like: the list grows to the index;
     /// -1 empties it, [`DataArrays::set_int_at`](crate::game::data_arrays::DataArrays::set_int_at) and its kin) and
     /// the effect is pushed back; for a null effect nothing is written and the null is pushed back.
-    pub(crate) fn set_effect_value(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn set_effect_value(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         let mut e = script_commands::pop_effect_or_null(m)?;
         let i = m.pop_int()?;
         match command {
@@ -364,7 +364,7 @@ impl Functions<'_> {
     /// (0x00660752), so a value of another type fails the command for a null effect too (0xFFFFFD81). The value goes
     /// into the engine's arguments of the effect, apart from the script's (effect+0x54, effect_access.md), and the
     /// effect is pushed back; for a null effect nothing is written and the null is pushed back.
-    pub(crate) fn set_effect_engine_value(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn set_effect_engine_value(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         let mut e = script_commands::pop_effect_or_null(m)?;
         let i = m.pop_int()?;
         match command {

@@ -15,11 +15,7 @@ impl Functions<'_> {
     // GetLocalInt 0x00655FA0, GetLocalFloat 0x00656290, GetLocalString 0x00656590, GetLocalObject 0x006568D0: handler
     // (DAOLib dev/script_commands)
     /// The handler of `GET_LOCAL_INT | GET_LOCAL_FLOAT | GET_LOCAL_STRING | GET_LOCAL_OBJECT`.
-    pub(in crate::scripting::commands) fn get_local_int(
-        &mut self,
-        m: &mut Machine,
-        command: u16,
-    ) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn get_local_int(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         // ForScript_GetLocalInt (0x00702E90), Float (0x00702EC0), String (0x00702EF0), Object (0x00702FB0): the
         // type's own table, so one name can be an int and a float apart; the type's default on a miss, a
         // destroyed object's stored id returned as it is.
@@ -85,7 +81,7 @@ impl Functions<'_> {
     }
 
     // GetLocalEvent 0x006571F0: handler (DAOLib dev/script_commands)
-    pub(in crate::scripting::commands) fn get_local_event(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn get_local_event(&self, m: &mut Machine) -> Result<(), String> {
         // GetLocalEvent: the object popped (0x0065723E), then the name (0x00657269). The table as the other
         // getters find it: an area's (type byte 4, slot 8's +0x260, 0x006572B3), the module's (3, slot 0x1C's
         // +0x394, 0x006572C6), else slot 0x18's +0x2E0, which the party, a world map and a pin do not answer

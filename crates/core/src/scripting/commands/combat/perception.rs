@@ -20,7 +20,7 @@ impl Functions<'_> {
     // IsPerceiving (command 170, `ScriptCommand::IsPerceivingOrInAOE` 0x0066E040): the perceiver found by
     // `GetCreatureById` (0x005D58C0, the `JZ` at 0x0066E08C), the other id only looked for in its perceived set
     // (`std::set::Contains` 0x008704D0 on +0xC18 at 0x0066E0AB), whatever it names, a creature gone too.
-    pub(crate) fn is_perceiving(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_perceiving(&self, m: &mut Machine) -> Result<(), String> {
         let a = m.pop_object()?;
         let b = m.pop_object()?;
         let yes = combat::is_creature(self.game.world, a)
@@ -29,7 +29,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn is_perceiving_hostiles(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn is_perceiving_hostiles(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // IsPerceivingHostiles (0x006AC230, DAOLib dev/script_commands/get_nearest.md): any hostile in the creature's
         // perception list; FALSE for anything not a creature.
         let (o, _, _) = Self::pop_object_property(m, args)?;
@@ -38,7 +38,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn is_party_perceiving_hostiles(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn is_party_perceiving_hostiles(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // IsPartyPerceivingHostiles (0x0062F9F0, get_nearest.md): the creature is only a
         // gate (FALSE unless it is a creature); the answer is the active party's, whoever
         // asks: any member perceiving a hostile. The pool outside the party is not asked.
@@ -100,7 +100,7 @@ impl Functions<'_> {
 
     // GetPerceivedCreatureList (GETPERCEIVEDCREATURELIST 0x00670D40 over ForScript_GetPerceivedCreatureList; an object
     // that is no creature answers an empty array)
-    pub(crate) fn get_perceived_creature_list(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_perceived_creature_list(&self, m: &mut Machine) -> Result<(), String> {
         // GetPerceivedCreatureList (COMMAND_GETPERCEIVEDCREATURELIST 0x00670D40): pops the object, then bHostile.
         let o = m.pop_object()?;
         // The filter is 0 (all) or 1 (the hostile); any other value answers an empty array (the test at 0x006B33C4).
@@ -147,7 +147,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_creatures_in_melee_ring(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_creatures_in_melee_ring(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetCreaturesInMeleeRing: the perceived bodies standing on the owner's ring (melee_ring.rs).
         let owner = m.pop_object()?;
         let start = m.pop_float()?;

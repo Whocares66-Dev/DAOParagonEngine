@@ -171,14 +171,11 @@ fn the_creature_a_mover_last_walked_to_is_no_blocker_of_its_safe_place() {
     let area = w.place(hero).unwrap().area;
     let walked_to = in_room(&mut w, area, Vec3::new(1.0, 0.0, 0.0));
     let bystander = in_room(&mut w, area, Vec3::new(2.0, 0.0, 0.0));
-    assert_eq!(
-        probe_discs(&mut w, hero, &[walked_to, bystander]),
-        [walked_to, bystander]
-    );
+    assert_eq!(probe_discs(&w, hero, &[walked_to, bystander]), [walked_to, bystander]);
     w.insert_path_target(hero, walked_to);
-    assert_eq!(probe_discs(&mut w, hero, &[walked_to, bystander]), [bystander]);
+    assert_eq!(probe_discs(&w, hero, &[walked_to, bystander]), [bystander]);
     // Another mover's walk target is nothing to this one.
-    assert_eq!(probe_discs(&mut w, bystander, &[walked_to]), [walked_to]);
+    assert_eq!(probe_discs(&w, bystander, &[walked_to]), [walked_to]);
 }
 
 /// When a mover's probe is gathered with the creature check, the area shall immediately list as discs only the active
@@ -191,19 +188,16 @@ fn a_probes_discs_are_the_active_creatures_shown_and_not_stealthed() {
     let area = w.place(hero).unwrap().area;
     let a = in_room(&mut w, area, Vec3::new(1.0, 0.0, 0.0));
     let b = in_room(&mut w, area, Vec3::new(2.0, 0.0, 0.0));
-    assert_eq!(probe_discs(&mut w, hero, &[a, b]), [a, b], "both active and shown");
+    assert_eq!(probe_discs(&w, hero, &[a, b]), [a, b], "both active and shown");
     w.creature_data_mut(b).concealment.stealth_mode = 1;
-    assert_eq!(probe_discs(&mut w, hero, &[a, b]), [a], "a stealthed one is no disc");
+    assert_eq!(probe_discs(&w, hero, &[a, b]), [a], "a stealthed one is no disc");
     w.creature_data_mut(b).concealment.stealth_mode = 0;
     crate::world::creature::room_visibility::set_shown_in_room(&mut w, b, false);
     assert_eq!(
-        probe_discs(&mut w, hero, &[a, b]),
+        probe_discs(&w, hero, &[a, b]),
         [a],
         "one in a room out of view is no disc"
     );
     w.activity_mut(a).unwrap().active = false;
-    assert!(
-        probe_discs(&mut w, hero, &[a, b]).is_empty(),
-        "an inactive one is no disc"
-    );
+    assert!(probe_discs(&w, hero, &[a, b]).is_empty(), "an inactive one is no disc");
 }

@@ -17,7 +17,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_appearance_type(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_appearance_type(&self, m: &mut Machine) -> Result<(), String> {
         // GetAppearanceType (0x0065D6D0, DAOLib dev/script_commands/bio_appearance.md): a
         // creature's apr_base row, a placeable's placeable_types row, each a u16; -1 for
         // anything else and no object.
@@ -36,7 +36,7 @@ impl Functions<'_> {
     }
 
     // GetName 0x0066BBA0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_name(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_name(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // CALL StackPopObject at 0x0066BBF2
         // The talk table's text of the name's strref, where it has one with text.
         let text = |x: &crate::world::state::object::Object| {
@@ -63,7 +63,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_creature_gore_level(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creature_gore_level(&self, m: &mut Machine) -> Result<(), String> {
         // GetCreatureGoreLevel (0x0065D5D0, bio_appearance.md): a creature's gore (its
         // appearance's +0x180); 0.0 for anything else. The exe answers 0.0 when the gore option is off:
         // the option is `ShowGore`, the client options' byte at +0x88 (`[0x00C32938]+0x88` read by

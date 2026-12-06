@@ -472,7 +472,7 @@ fn with_current_module(world: &World, save: &mut Save) {
 /// The running game written as a save of the original: over `base`, else (`base` none, and the game not loaded from a
 /// save of the original, or `blank`) over core's blank save.
 pub fn save_original(
-    world: &mut World,
+    world: &World,
     base: Option<&str>,
     slot: Option<&str>,
     name: &str,

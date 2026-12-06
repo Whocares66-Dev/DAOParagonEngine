@@ -257,7 +257,7 @@ impl<'a> Functions<'a> {
     }
 
     /// An event's handle, kept in the world.
-    pub(crate) fn event_value(&mut self, event: EventData) -> Value {
+    pub(crate) fn event_value(&self, event: EventData) -> Value {
         let id = EngineData::Event(event);
         Value::Engine(Engine::new(EVENT, id))
     }
@@ -268,13 +268,13 @@ impl<'a> Functions<'a> {
     /// do not test for and fault on, and a few answer apart (SetEventType pushes it back null,
     /// GetEventInteger answers -1: DAOLib dev/script_commands/events.md); here it is the empty
     /// event, as safe.
-    pub(crate) fn pop_event(&mut self, m: &mut Machine) -> Result<EventData, String> {
+    pub(crate) fn pop_event(&self, m: &mut Machine) -> Result<EventData, String> {
         Ok(self.pop_event_or_null(m)?.unwrap_or_else(|| EventData::new(0)))
     }
 
     /// As [`Self::pop_event`], with `None` for the null event, the handle that stands for nothing (the exe's null
     /// pointer).
-    pub(crate) fn pop_event_or_null(&mut self, m: &mut Machine) -> Result<Option<EventData>, String> {
+    pub(crate) fn pop_event_or_null(&self, m: &mut Machine) -> Result<Option<EventData>, String> {
         match m.pop()? {
             Value::Engine(Engine { kind: EVENT, data: id }) => Ok(match id.as_deref() {
                 Some(EngineData::Event(e)) => Some(e.clone()),

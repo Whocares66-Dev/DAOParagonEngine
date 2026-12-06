@@ -850,7 +850,7 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
 }
 
 /// The world's picture without the interface, put into `into` when it comes (a save's, saving.rs: [`crate::ui::picture`]).
-pub fn shot_into(world: &mut World, into: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>) {
+pub fn shot_into(world: &World, into: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>) {
     if let Some(picture) = world.get_resource::<crate::ui::picture::Picture>() {
         picture.ask(into);
     }
@@ -871,7 +871,7 @@ pub fn write_picture_to(path: &std::path::Path, picture: Option<Vec<u8>>) {
     }
 }
 
-fn refresh_world(world: &mut World) {
+fn refresh_world(world: &World) {
     let tree = world.resource::<crate::ui::gui::SharedTree>().clone();
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let talks = world.resource::<Talks>().clone();

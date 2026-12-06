@@ -226,7 +226,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
     }
     seed_achievements(&mut world, install);
     // The property definitions (CreatureProperties::LoadDefinitions 0x007964F0) are read when the engine starts.
-    with_world_functions(&mut world, install, &mut ScriptCache::default(), None, |f| {
+    with_world_functions(&mut world, install, &ScriptCache::default(), None, |f| {
         paragon_core::world::properties::read_property_tables(f.game.world, f.game.tables());
     });
     // The module's journal and the party's plot manager (`CCModule::CCModule` 0x00604410, `CCParty::EnsurePlotManager`
@@ -471,7 +471,7 @@ fn ensure_script_host(world: &mut bevy::ecs::world::World, mut with_talks: Local
 pub(crate) fn run_now_in(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     name: &str,
     caller: u32,
@@ -511,7 +511,7 @@ pub(crate) fn run_now_in(
 pub fn event_now(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     target: u32,
     event: paragon_core::scripting::events::EventData,
@@ -527,7 +527,7 @@ pub fn event_now(
 pub fn event_now_with(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     target: u32,
     event: paragon_core::scripting::events::EventData,
@@ -565,7 +565,7 @@ pub fn event_now_with(
 pub(crate) fn queue_player_order(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     object: u32,
     command: paragon_core::game::commands::CommandData,
@@ -591,7 +591,7 @@ pub(crate) fn queue_player_order(
 pub(crate) fn with_world_functions<T>(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
 ) -> T {
@@ -914,7 +914,7 @@ struct InstallScripts<'a> {
 
 impl InstallScripts<'_> {
     /// `load`, a failure reported at `level` (a list script's absence is expected: `load_list_script`).
-    fn load_reporting(&mut self, name: &str, quiet: bool) -> Option<Arc<paragon_core::scripting::machine::Script>> {
+    fn load_reporting(&self, name: &str, quiet: bool) -> Option<Arc<paragon_core::scripting::machine::Script>> {
         let key = name.to_ascii_lowercase();
         let mut cache = self.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(found) = cache.get(&key) {

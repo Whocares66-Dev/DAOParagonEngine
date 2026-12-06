@@ -13,7 +13,7 @@ use paragon_core::world::World;
 pub fn make_character(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     c: &Chargen,
 ) -> Result<Vec<String>, String> {
@@ -31,7 +31,7 @@ pub fn make_character(
 pub fn chargen_event(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     kind: i32,
     ints: Vec<i32>,
@@ -46,7 +46,7 @@ pub fn chargen_event(
 pub fn chargen_event_on(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     creature: u32,
     kind: i32,
@@ -68,7 +68,7 @@ pub fn chargen_event_on(
 pub fn finish_character(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     c: &Chargen,
 ) -> Result<Vec<String>, String> {
@@ -103,7 +103,7 @@ pub fn finish_character(
 pub fn end_character(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     message: &CharGenEnd,
     paperdoll: bool,
@@ -139,7 +139,7 @@ pub fn end_character(
 pub fn char_gen_end(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     message: &CharGenEnd,
     paperdoll: bool,
@@ -284,7 +284,7 @@ mod chargen_tests {
         let game = game()?;
         let install = crate::test_support::install()?;
         let mut world = world_of_campaign(&game, &install);
-        let mut cache = ScriptCache::default();
+        let cache = ScriptCache::default();
         // The script world's machine, as the frame installs it before any system calls into core (ensure_script_host):
         // the party's pack gives an item's ability through it, its type abi_base's.
         world.set_script_host(std::sync::Arc::new(crate::scripting::InstallHost {
@@ -292,7 +292,7 @@ mod chargen_tests {
             talks: None,
             cache: cache.clone(),
         }));
-        make_character(&mut world, &install, &mut cache, None, c).expect("made");
+        make_character(&mut world, &install, &cache, None, c).expect("made");
         // What the end of creation queued for the module (MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the
         // origin's area), delivered as the frame's dispatcher does.
         let mut scripts = InstallScripts {

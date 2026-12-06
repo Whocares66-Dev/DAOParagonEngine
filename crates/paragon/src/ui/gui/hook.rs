@@ -81,7 +81,7 @@ impl Hook {
 
     /// A movie's message sent (`Messages::Send` 0x004D20C0), by the fscommand's text or `GuiExternal::SendMessage`'s
     /// values (0x0051C800) made into the same text.
-    fn send_message(&mut self, message: &str) {
+    fn send_message(&self, message: &str) {
         // Answered as it is sent, as the engine's `Messages::Send` is: the movie reads the result on its next line.
         let tree = &self.tree;
         let handled = self.lend.with(|lent| {
@@ -242,7 +242,7 @@ impl Host for Hook {
                     crate::scripting::with_world_functions(
                         &mut lent.world,
                         &self.install,
-                        &mut lent.cache,
+                        &lent.cache,
                         Some(&self.talks),
                         |f| paragon_core::game::combat::has_ability_pre_requisites(f.game.world, f.game.tables(), args),
                     )
@@ -261,7 +261,7 @@ impl Host for Hook {
                     crate::scripting::with_world_functions(
                         &mut lent.world,
                         &self.install,
-                        &mut lent.cache,
+                        &lent.cache,
                         Some(&self.talks),
                         |f| paragon_core::game::items::can_use::creature_can_use_item(&mut f.game, args),
                     )
@@ -317,7 +317,7 @@ impl Host for Hook {
                         crate::ui::tactics::question(
                             &mut lent.world,
                             &self.install,
-                            &mut lent.cache,
+                            &lent.cache,
                             &self.talks,
                             name,
                             args,

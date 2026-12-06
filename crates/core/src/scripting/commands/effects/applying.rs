@@ -178,7 +178,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_effects_by_creator(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_effects_by_creator(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetEffectsByCreator (COMMAND_GETEFFECTSBYCREATOR 0x00673FB0): pops the creator, nAbilityID and, with three
         // arguments, nType (0 any). The effects of every object in the creator's area (an area as creator: itself) and
         // then the area's own, each holder's list in order, collected by `EffectList::CollectMatchingEffects`
@@ -217,7 +217,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn has_death_effect(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn has_death_effect(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // HasDeathEffect (0x00668A20, case 0x00668B85; DAOLib dev/script_commands/stats.md): the creature's top effect
         // a valid death-duration one (`HasTopDeathEffect` 0x0079F4A0, called at 0x00668B90 on the holder, `ADD
         // ECX,0x70`), and with the first int above 0 (`SETG`, 0x00668B89) its flag 3 set too; dead by health alone, or
@@ -233,7 +233,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_effects_flags(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_effects_flags(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetEffectsFlags (0x00668A20, effect_access.md): the flags of its valid effects together with a creature's
         // base flags (0x006A9000, apr_base's DefaultEffectFlags, 0x00748434); 0 for an area or the module.
         let (object, _, _) = Self::pop_object_property(m, args)?;
@@ -344,7 +344,7 @@ impl Functions<'_> {
     /// any) and the duration type (0 any), each otherwise exactly. So an effect listed invalid, a refused one before
     /// its holder's next age among them, is not given back. GetEffects pushes the matches as an effect array;
     /// GetHasEffects pushes whether there is any, by the same filters, the creator, duration type and id among them.
-    pub(crate) fn get_effects_or_has_effects(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+    pub(crate) fn get_effects_or_has_effects(&self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let object = m.pop_object()?;
         let kind = m.pop_int()?;
         let ability = m.pop_int()?;

@@ -13,7 +13,7 @@ use crate::world::area_index;
 use crate::world::creature::nearest::Nearest;
 
 impl Functions<'_> {
-    pub(crate) fn get_distance_between(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_distance_between(&self, m: &mut Machine) -> Result<(), String> {
         let a = m.pop_object()?;
         let b = m.pop_object()?;
         // GetDistanceBetween (0x00655A50): each id found (`GetGameObjectById` 0x005D5840) and taken as an object (its
@@ -51,12 +51,7 @@ impl Functions<'_> {
     /// empty array is pushed (`JZ` at 0x00671715 to 0x00671828), though objects may carry that id as their area.
     ///
     /// Either way the ids are cut to the count (0x00671845) and pushed as an object array (0x006718C4).
-    pub(crate) fn get_nearest_objects_command(
-        &mut self,
-        m: &mut Machine,
-        command: u16,
-        args: u8,
-    ) -> Result<(), String> {
+    pub(crate) fn get_nearest_objects_command(&self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let mut from = crate::scripting::value::OBJECT_INVALID;
         let mut location = None;
         if command == GET_NEAREST_OBJECT_TO_LOCATION {

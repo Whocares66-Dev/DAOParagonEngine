@@ -11,7 +11,7 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 impl Functions<'_> {
     // Control and leadership.
     // GetMainControlled 0x00660AE0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_main_controlled(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_main_controlled(&self, m: &mut Machine) -> Result<(), String> {
         // GetControlled (0x00660AE0): `GetControlledCreatureId` (0x005D5CA0 at 0x00660AF9) only where the client has a
         // party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00660AF1 and 0x00660AF7: `get_party`); with none,
         // the -1 set up front (`OR EAX,-1` at 0x00660AEC), OBJECT_INVALID.
@@ -76,7 +76,7 @@ impl Functions<'_> {
     }
 
     // GetAutoLevelFollowers 0x00666300: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_auto_level_followers(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_auto_level_followers(&self, m: &mut Machine) -> Result<(), String> {
         // GetAutoLevelFollowers (0x00666300): the party's AutoLevelDefault (+0x84, getter 0x00838210), 0 or 1.
         m.push(Value::Int(i32::from(self.game.world.party_state().auto_level_default)));
         Ok(())

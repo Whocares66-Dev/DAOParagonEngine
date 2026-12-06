@@ -195,12 +195,7 @@ pub(super) fn approach<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>
 
 /// What sub-action 4 answers for its walk's run: arrived, it is done; with no path, the spot is asked again where the
 /// target itself bars the way ([`respot_barred`]), else the command fails with -9 and the blocker or -4.
-fn answer<N>(
-    cx: &mut StepCx<'_, '_>,
-    host: &mut dyn CommandHost<N>,
-    step: &mut ApproachMelee,
-    walked: Walked,
-) -> Answer {
+fn answer<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee, walked: Walked) -> Answer {
     match walked {
         Walked::GoingOn => Answer::GoingOn,
         Walked::Arrived => Answer::Done,
@@ -264,12 +259,7 @@ fn use_target_gone(world: &World, object: u32, target: u32) -> bool {
 /// the user at its place: an object that is no placeable nor creature answers its own place (`CCObject::MeleeRingSpot`
 /// 0x0069A0E0), its height its own; a placeable its use spot on the ground under it (`CCPlaceable::GetUseSpot`
 /// 0x0074F240). None where the melee ring has no room.
-fn ask_use_spot<N>(
-    cx: &mut StepCx<'_, '_>,
-    host: &mut dyn CommandHost<N>,
-    target: u32,
-    personal_space: f32,
-) -> Option<Vec3> {
+fn ask_use_spot<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, target: u32, personal_space: f32) -> Option<Vec3> {
     let object = cx.object;
     let here = host.here();
     // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0, 0x0074F56A and
@@ -326,7 +316,7 @@ fn use_spot_floor(cx: &StepCx<'_, '_>, target: u32, spot: Vec2) -> f32 {
 /// (0x007AA5F7), which no start passes (`Commands::UseObjectStart` 0x00745920 and `MoveToObjectStart` 0x00746F00 add
 /// sub-action 4 for a creature they have, with data they made) and no command's step meets (it runs for the creatures
 /// of the world's areas, and ApproachTargetValid has held the target's area to the walker's by then).
-fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Option<Answer> {
+fn later_run<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Option<Answer> {
     let object = cx.object;
     let target = step.target;
     if use_target_gone(cx.game.world, object, target) {
@@ -379,7 +369,7 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
 /// succeeds, 0x007A6D82) starts on the next update. Asked on every such -9 (a spot behind barred again asks again), int
 /// 3 set to 1500 (0x007AA846); no spot is -5 (0x007AA822 `JZ 0x007aa654`). Any other fails the command with -9 and the
 /// blocker or -4, a walk under way stopping where it is.
-fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Answer {
+fn respot_barred<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Answer {
     let object = cx.object;
     let target = step.target;
     let here = host.here();

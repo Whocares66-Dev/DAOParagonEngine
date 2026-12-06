@@ -10,7 +10,7 @@ use std::sync::Arc;
 impl Functions<'_> {
     // GetPlotResRef 0x0065FD30 (ForScript_GetPlotResRef 0x0075F070, over PlotManager::FindPlot 0x0075E850, which takes
     // a GUID or a resref)
-    pub(crate) fn get_plot_res_ref(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_plot_res_ref(&self, m: &mut Machine) -> Result<(), String> {
         // GetPlotResRef: the plot's resref; "" for a plot not known (wrappers_h then
         // names it by what it was given).
         let plot = m.pop_string()?;
@@ -20,7 +20,7 @@ impl Functions<'_> {
     }
 
     // GetPlotEntryName 0x00660390: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_plot_entry_name(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_plot_entry_name(&self, m: &mut Machine) -> Result<(), String> {
         // GetPlotEntryName: the plot's name, its id in the talk table; -1 for none.
         let plot = m.pop_string()?;
         let name = self.plot(&plot).map_or(-1, |p| p.name as i32);
@@ -29,7 +29,7 @@ impl Functions<'_> {
     }
 
     // GetPlotFlagName 0x0065FFB0 (PlotManager::GetFlagName 0x0075F420)
-    pub(crate) fn get_plot_flag_name(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_plot_flag_name(&self, m: &mut Machine) -> Result<(), String> {
         // GetPlotFlagName: the flag's constant as the plot names it; "" for none.
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;

@@ -320,7 +320,7 @@ impl MultiMove {
     }
 
     /// The run's end with the move update's answer: any answer but 0 lets the alternate path go.
-    fn finish<M: Mover>(&mut self, mover: &mut M, answer: i32) -> i32 {
+    fn finish<M: Mover>(&self, mover: &mut M, answer: i32) -> i32 {
         if answer != 0 {
             mover.slots().free_alternate();
         }

@@ -38,7 +38,7 @@ impl Functions<'_> {
     }
 
     // GetFollowPartyLeader 0x0065EBC0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_follow_party_leader(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_follow_party_leader(&self, m: &mut Machine) -> Result<(), String> {
         // GetFollowPartyLeader (0x00632A80, Party.md): the follower map's entry +9; TRUE
         // for a creature with no entry (the backend's default). #34: a new entry is made
         // with it 1 (0x0063A0D5, DAOLib dev/PARTY.md), whoever the creature is. The handler asks only where the client
@@ -67,7 +67,7 @@ impl Functions<'_> {
 
     // GetFollowerApproval 0x00661190 (ForScript_GetFollowerApproval 0x006341C0: the approval record of that follower id
     // in the party's list, its approval attribute; 0 for none)
-    pub(crate) fn get_follower_approval(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_follower_approval(&self, m: &mut Machine) -> Result<(), String> {
         // Asked only where the client has a party (`GetParty` 0x005D57C0 at 0x006611B3, the JZ at 0x006611BE:
         // `get_party`); with none, the 0 set at 0x006611BA is pushed.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066119B
@@ -226,7 +226,7 @@ impl Functions<'_> {
     /// 0x0065E9F7); the follower map's entry +4, 0 for a creature with no entry (not in the pool, or not a creature
     /// at all). Asked only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065EA18
     /// and 0x0065EA1F: `get_party`); with none, 0 is pushed (`XOR ESI,ESI` at 0x0065E9F5).
-    pub(crate) fn get_follower_sub_state(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_follower_sub_state(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = if get_party(self.game.world).is_some() {
             for_script_get_follower_sub_state(self.game.world, o) // 0x006328E0
@@ -241,7 +241,7 @@ impl Functions<'_> {
     /// 0x006329B0, Party.md): the object popped (CALL 0x00A2F6D0 at 0x0065EAE7); the follower map's entry +8, 0 for a
     /// creature with no entry. Asked only where the client has a party (the JZs at 0x0065EB08 and 0x0065EB0F:
     /// `get_party`); with none, 0 is pushed (`XOR ESI,ESI` at 0x0065EAE5).
-    pub(crate) fn is_follower_locked(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_follower_locked(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = if get_party(self.game.world).is_some() {
             i32::from(for_script_is_follower_locked(self.game.world, o)) // 0x006329B0

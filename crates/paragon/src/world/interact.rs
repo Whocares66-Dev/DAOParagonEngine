@@ -159,7 +159,7 @@ fn cross_triggers(world: &mut World) {
 pub fn use_object(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     object: u32,
     user: u32,

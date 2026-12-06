@@ -14,7 +14,7 @@ use crate::world::placement::{SafeProbe, SafeSearch};
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(crate) fn get_orientation_from_location(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_orientation_from_location(&self, m: &mut Machine) -> Result<(), String> {
         // GetOrientationFromLocation (0x0065B7B0, locations.md): the orientation vector, raw; a default location's
         // is (0, 0, 0), a normalized one's keeps its z. A null location handle is not ported: the exe reads +0x10 of
         // the null pointer the pop copies (0x0065B7F6) and faults; `pop_location` answers the default location's.
@@ -24,7 +24,7 @@ impl Functions<'_> {
     }
 
     // SetLocationPosition 0x0065B580: handler (DAOLib dev/script_commands)
-    pub(crate) fn set_location_position(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_location_position(&self, m: &mut Machine) -> Result<(), String> {
         let mut l = script_commands::pop_location(m)?;
         l.position = m.pop_vector()?;
         m.push(script_commands::location_value(l));
@@ -32,7 +32,7 @@ impl Functions<'_> {
     }
 
     // SetLocationFacing 0x0065B6F0: handler (DAOLib dev/script_commands)
-    pub(crate) fn set_location_facing(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_location_facing(&self, m: &mut Machine) -> Result<(), String> {
         let l = script_commands::pop_location(m)?;
         let l = set_location_facing(l, m.pop_float()?);
         m.push(script_commands::location_value(l));
@@ -40,14 +40,14 @@ impl Functions<'_> {
     }
 
     // SetLocationArea 0x00651000: handler (DAOLib dev/script_commands)
-    pub(crate) fn set_location_area(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_location_area(&self, m: &mut Machine) -> Result<(), String> {
         let mut l = script_commands::pop_location(m)?;
         l.area = m.pop_object()?;
         m.push(script_commands::location_value(l));
         Ok(())
     }
 
-    pub(crate) fn set_location_orientation(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_location_orientation(&self, m: &mut Machine) -> Result<(), String> {
         let l = script_commands::pop_location(m)?;
         let l = set_location_orientation(l, m.pop_vector()?);
         m.push(script_commands::location_value(l));
@@ -64,7 +64,7 @@ impl Functions<'_> {
             .then(|| placement::safe_probe_at(world, self.game.tables(), area, LOCATION_SAFE_RADIUS, None))
     }
 
-    pub(crate) fn is_location_safe(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_location_safe(&self, m: &mut Machine) -> Result<(), String> {
         // ISLOCATIONSAFE (0x0065AF40): takes no object. No area at the location's id: 0. Else CCArea::IsLocationSafe
         // (0x0073DE70) with creatureCheck 0: the walk grid's IsFree and one ray clear of the level and every creature's
         // controller (none excepted), the radius the literal 0.5. No test of creatures' positions.
@@ -79,7 +79,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_safe_location(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_safe_location(&self, m: &mut Machine) -> Result<(), String> {
         // GetSafeLocation (0x0065B0D0): CCArea::GetSafeLocation (0x0073E370) in the location's area with the throw-away
         // mover ISLOCATIONSAFE builds (radius 0.5, id -1), 20.0 (0x00AE72FC), reachable 1, snap 1, creatureCheck 0,
         // minimum radius 0.0. The handler copies the search's `out` into the location only when the search answered

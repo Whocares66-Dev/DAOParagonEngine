@@ -44,7 +44,7 @@ pub(crate) fn enter_plots(world: &mut paragon_core::world::World, install: &daol
 pub fn plot_flag(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     plot: &str,
     flag: i32,
@@ -57,7 +57,7 @@ pub fn plot_flag(
 pub fn set_plot_flag(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     plot: &str,
     flag: i32,

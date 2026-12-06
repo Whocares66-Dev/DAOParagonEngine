@@ -21,7 +21,7 @@ fn eye(p: Vec3) -> Vec3 {
 impl Functions<'_> {
     // Objects.
     // UT_GetNearestObjectByTag 0x0066DB20: handler (DAOLib dev/script_commands)
-    pub(crate) fn ut_get_nearest_object_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn ut_get_nearest_object_by_tag(&self, m: &mut Machine) -> Result<(), String> {
         // UT_GetNearestObjectByTag: of any type, in the object's area, inactive ones too:
         // the exe's search filter (0x0067FEC0) leaves out an inactive object only when no
         // tag is given (lib-agent-2, DAOLib dev/PARTY.md). bhm000pt_tranquility's
@@ -71,7 +71,7 @@ impl Functions<'_> {
 
     // GetObjectsInArea (command 0x2C3 of 0x00672CC0; its branch at 0x00672D1E): the area's objects, the tag optional
     // (scripting/commands.rs).
-    pub(crate) fn get_objects_in_area(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_objects_in_area(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         let area = m.pop_object()?;
         // The tag is popped for more than 1 argument alone (`JLE` at 0x00672D3A), else empty.
         let tag = if args > 1 { m.pop_string()? } else { Arc::from("") };
@@ -117,7 +117,7 @@ impl Functions<'_> {
 
     // Space.
     /// The handler of `GET_OBJECTS_IN_SHAPE | FILTER_OBJECTS_IN_SHAPE`.
-    pub(crate) fn get_objects_in_shape(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+    pub(crate) fn get_objects_in_shape(&self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let among = if command == FILTER_OBJECTS_IN_SHAPE {
             Some(crate::world::objects::script_commands::pop_objects(m)?)
         } else {
@@ -149,7 +149,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn check_line_of_sight_object(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn check_line_of_sight_object(&self, m: &mut Machine) -> Result<(), String> {
         // CheckLineOfSightObject (0x00668DB0, math.md): FALSE for an object missing or in another area;
         // else the ray from the source's position to the target's, each 1.8 m up (`EYE_HEIGHT`), over
         // the level (`Data::line_of_sight`, 0x0067C3F0). Where the host has no collision, seen.
@@ -174,7 +174,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn check_line_of_sight_vector(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn check_line_of_sight_vector(&self, m: &mut Machine) -> Result<(), String> {
         // CheckLineOfSightVector (0x00655CA0, math.md): the same ray between two ground points, 1.8 m
         // added to each z (the float at 0x00B0F264, 0x00655D34), in OBJECT_SELF's area, the first vector popped
         // the ray's start (`CCArea::LineOfSight` 0x0067C3F0, called at 0x00655D5E). FALSE for a caller that
@@ -189,7 +189,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn is_in_trigger(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_in_trigger(&self, m: &mut Machine) -> Result<(), String> {
         // IsInTrigger (`ScriptCommand::INTRIGGER` 0x0066DA90): the object, then the trigger; for a creature, whether
         // the trigger's id is in its +0xBA8 vector, the one list `UpdateTriggerSet` 0x006AE100 keeps (the triggers and
         // areas of effect its position is in, set by `RefreshTriggerMembership` 0x006B2F70): `creature.regions`, which

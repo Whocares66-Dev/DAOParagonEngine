@@ -82,7 +82,7 @@ impl Functions<'_> {
     }
 
     // GetOrientation 0x00655290: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_orientation(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_orientation(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         // Its +0x130 as it is (not normalized, z kept, 0x00655307); (0, 0, 0) for no object, and for an area, the
         // module or the party, which `GetGameObjectById` (0x005D5840) finds but whose slot 0x18 (AsCCObject, called at
@@ -114,7 +114,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_angle_between_objects(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_angle_between_objects(&self, m: &mut Machine) -> Result<(), String> {
         // GetAngleBetweenObjects 0x00655910: b = normalize(A - B) in 3D (0x00451A30), s = SignedAngleBetween(A's
         // orientation, b) (0x004D4D10: acos of the clamped dot, negated when the xy cross is negative), the answer
         // s + 180: the angle from A's facing to B, counterclockwise, 0 ahead (360 exactly ahead), 90 left, 180
@@ -199,7 +199,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_melee_ring_position(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_melee_ring_position(&self, m: &mut Machine) -> Result<(), String> {
         // GetMeleeRingPosition (0x0066CAC0, objects.md): the centre of the creature's ring
         // nRingIndex, (0, 0, 0) for anything not a creature or an index not below its
         // ring count (compared unsigned, so a negative one too). The rings are melee_ring.rs's:
@@ -215,7 +215,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_visual_effect_location(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_visual_effect_location(&self, m: &mut Machine) -> Result<(), String> {
         // GetVisualEffectLocation (0x006646B0, DAOLib dev/script_commands/
         // effect_access.md): for a visual effect (type 4) alone, by its object 0, which its
         // start makes its holder: an area gives the effect's vectors 0 and 1 as position and

@@ -105,7 +105,7 @@ pub(super) fn begin_again<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
 /// `Commands::UseAbilityEnd` (0x00746BA0) on the caster's body for a use that did not succeed: handed back, or only its
 /// path let go where a command that plays its own clips has taken its place ([`Casting::end_on_body`]). A use that
 /// succeeded handed its body back as its cast was done.
-pub(super) fn use_end<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, after: Option<i32>) {
+pub(super) fn use_end<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, after: Option<i32>) {
     let (now, ms) = (cx.now, cx.update_ms);
     host.using(now, ms, &mut |caster| {
         Casting::end_on_body(caster, after);

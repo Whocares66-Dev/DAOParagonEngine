@@ -2434,7 +2434,7 @@ impl Places {
     }
 
     /// A location kept for a script.
-    pub(super) fn keep(&mut self, l: Location) -> Value {
+    pub(super) fn keep(&self, l: Location) -> Value {
         crate::game::commands::script_commands::location_value(l)
     }
 }

@@ -9,14 +9,14 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 
 impl Functions<'_> {
     // DialogIsAmbient (0x0065DC00): the client app's +0x214, which the conversation's last action or condition set.
-    pub(crate) fn dialog_is_ambient(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn dialog_is_ambient(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.game.world.conversation_state().globals.ambient.into()));
         Ok(())
     }
 
     // GetConversationEntryParameter (0x0065DBD0): the client app's +0x210, the last action's or condition's
     // ScriptParameter.
-    pub(crate) fn get_conversation_entry_parameter(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_conversation_entry_parameter(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.game.world.conversation_state().globals.parameter));
         Ok(())
     }
@@ -28,7 +28,7 @@ impl Functions<'_> {
     // 0x00A31E70's fourth argument): one run with none, as Deprecated_ExecuteScript of a target
     // not found (0x00653E99) and a cutscene's end script (0x006925DC) are, OBJECT_SELF invalid
     // in Paragon, answers OBJECT_INVALID (the -1 at 0x00661870).
-    pub(crate) fn get_pc_speaker(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_pc_speaker(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Object(if m.self_valid() {
             selection::controlled(self.game.world.party_state())
         } else {
@@ -40,7 +40,7 @@ impl Functions<'_> {
     // HasConversation (0x0065DB60, DAOLib dev/script_commands/dialog.md): `GetObjectById` (0x005D5BE0, the call at
     // 0x0065DB95: an object not there, an area, the module or the party answers 0), then `CResRef::IsNotEmpty`
     // (0x00A29F60) of its dialog (+0x3D8, 0x0065DB9E).
-    pub(crate) fn has_conversation(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn has_conversation(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let set = self.game.world.object(o).is_some_and(|o| o.dialog.is_set());
         m.push(Value::Int(set.into()));

@@ -16,7 +16,7 @@ impl Functions<'_> {
     // GetRemainingCooldown 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the seconds left on the creature's timer of
     // the ability and the tag (`ForScript_GetRemainingCooldown` 0x0071CE60), 0 for anything not a creature
     // (`GetCreatureById` 0x005D58C0 at 0x0066A337).
-    pub(crate) fn get_remaining_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_remaining_cooldown(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
         // The tag for 3 or more arguments alone (`CMP argc,3 / JL` at 0x0066A2FC).
@@ -53,7 +53,7 @@ impl Functions<'_> {
     // or any other none. With the third, the result is walked from its end and an ability with no time left under the
     // empty tag is taken out by moving the last into its place, so only those cooling stay, in the swap-removal's
     // order. An empty array for a creature without the party's data (`GetStats` 0x0069FE20 is null, 0x00673144).
-    pub(crate) fn get_ability_list(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_ability_list(&self, m: &mut Machine) -> Result<(), String> {
         use crate::game::abilities::held::AbilityType;
         let o = m.pop_object()?;
         let kind = m.pop_int()?;
@@ -95,7 +95,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_ability_count(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_ability_count(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetAbilityCount (GetObjectProperty 0x00668A20 over `CCCreatureStats::CountAbilities` 0x0071A2F0, stats.md):
         // the stats' type vectors (abilities.rs); nType 0 counts the four (+0x150 to +0x180), 1 to 4 one, any other the
         // talents (0x007199D0's fallback). Anything not a creature, 0.
@@ -110,7 +110,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_abilities_due_to_aoes(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_abilities_due_to_aoes(&self, m: &mut Machine) -> Result<(), String> {
         // GetAbilitiesDueToAOEs (0x006734B0, DAOLib dev/script_commands.csv): the creature's +0xBA8 list walked in
         // order, the triggers skipped, each area of effect's ability (+0x4D4) pushed when it is not 0; an
         // array. Empty for anything not a creature (`GetCreatureById` 0x005D58C0, the `JZ` at 0x00673529). Each id
@@ -154,7 +154,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn is_conjuring(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_conjuring(&self, m: &mut Machine) -> Result<(), String> {
         // IsConjuring (ScriptCommand 0x00659CC0): 1 when ForScript_IsConjuring (0x0073C7B0) gives sub-action type 7
         // (the compare at 0x00659CFA), the front step of the current command's list, which is the conjure of an
         // ability's use; rules_core's damage test of a caster asks it.

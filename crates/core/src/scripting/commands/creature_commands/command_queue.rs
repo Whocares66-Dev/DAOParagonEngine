@@ -85,7 +85,7 @@ impl Functions<'_> {
     // object is `GetObjectById`'s (0x005D5BE0 at 0x0066D1ED, `World::object`): an id not found, or the module's, an
     // area's or the party's, answers 0 (ESI cleared at 0x0066D1CD).
     // Left: the -0x27E of a push out of memory (0x0066D20A): `Machine::push` cannot fail.
-    pub(crate) fn get_command_queue_size(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_command_queue_size(&self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         m.push(Value::Int(
             self.game
@@ -139,7 +139,7 @@ impl Functions<'_> {
     }
 
     // GetCommandType 0x0066EBA0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_command_type(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_command_type(&self, m: &mut Machine) -> Result<(), String> {
         let c = script_commands::pop_command(m)?;
         m.push(Value::Int(c.kind));
         Ok(())
@@ -148,7 +148,7 @@ impl Functions<'_> {
     // GetCommandInt 0x0066EC70, GetCommandFloat 0x0066EDB0, GetCommandObject 0x0066EF20 (a null command or an index
     // past the list answers OBJECT_INVALID): handler (DAOLib dev/script_commands)
     /// The handler of `GET_COMMAND_INT | GET_COMMAND_FLOAT | GET_COMMAND_OBJECT`.
-    pub(crate) fn get_command_int(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_command_int(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         // GetCommandInt (0x0066EC70): both pops first (0x0066EC8E, 0x0066ECAF), then the command's int by
         // `CDataArrays::GetInteger` (0x00A5A220 at 0x0066ECC8, `CommandData::get_integer`) over the exe's layout:
         // a wait's int 0 its milliseconds. A null command skips the read and pushes 0 (ESI cleared at
@@ -185,7 +185,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn set_command_int(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_command_int(&self, m: &mut Machine) -> Result<(), String> {
         // SetCommandInt (0x0066ED10, commands.md): set on the handler's own copy, which it
         // then frees, returning nothing: it changes no command at all.
         script_commands::pop_command(m)?;
@@ -279,14 +279,14 @@ impl Functions<'_> {
 
     // GetCommandIsPlayerIssued (0x00651090): the command's +0x10 (read at 0x006510C0), which QueuePlayerCommand sets
     // (`player_issued`), 0 for a script's own and for the null command.
-    pub(crate) fn get_command_is_player_issued(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_command_is_player_issued(&self, m: &mut Machine) -> Result<(), String> {
         let c = script_commands::pop_command(m)?;
         m.push(Value::Int(c.player_issued.into())); // CALL 0x006510CA
         Ok(())
     }
 
     // GetCommandPriority (0x0066EC10): always 0, nothing read.
-    pub(crate) fn get_command_priority(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_command_priority(&self, m: &mut Machine) -> Result<(), String> {
         script_commands::pop_command(m)?;
         m.push(Value::Int(0));
         Ok(())

@@ -51,7 +51,7 @@ pub(super) fn stop_left(
 /// `paragon_core::ai::move_update::plain_goal`): the target's `place` with the least distance toward the walker, made
 /// safe where the level has a walk grid; for a rule of core's asking its host, the script functions in hand.
 pub(super) fn ranged_goal_in(
-    f: &mut paragon_core::scripting::commands::Functions<'_>,
+    f: &paragon_core::scripting::commands::Functions<'_>,
     object: u32,
     here: Vec2,
     place: Vec3,

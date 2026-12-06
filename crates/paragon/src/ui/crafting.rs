@@ -124,7 +124,7 @@ pub(crate) fn message(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));

@@ -13,7 +13,7 @@ use crate::world::state::object;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(crate) fn get_team(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_team(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetTeam (COMMAND_GETTEAM 0x0066E570, over `CCArea::GetTeam` 0x0066E3D0): the current area's team of
         // one object type, in the order the objects joined it (`AddObjectToTeam` 0x00687980). The type is
         // `OBJECT_TYPE_*`'s highest set bit as the exe's own number (log2 + 1; creature 32 is its 6): a
@@ -43,7 +43,7 @@ impl Functions<'_> {
 
     // IsObjectHostile 0x0065BA20 (ForScript_IsObjectHostile 0x0064BB40: both ids resolved as creatures, then
     // IsCreatureHostile)
-    pub(crate) fn is_object_hostile(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_object_hostile(&self, m: &mut Machine) -> Result<(), String> {
         // By their groups, as GetGroupHostility, unless the target's reaction is
         // overridden (SetReactionOverride): the same answer perception takes.
         let a = m.pop_object()?;

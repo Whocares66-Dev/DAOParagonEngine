@@ -34,7 +34,7 @@ pub(crate) fn message(
     tree: &crate::ui::gui::SharedTree,
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {
     if !message.starts_with(TOKEN) {
@@ -78,7 +78,7 @@ pub(crate) fn set_value(tree: &mut Tree, world: &mut paragon_core::world::World,
 pub(crate) fn question(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
     name: &str,
     args: &str,

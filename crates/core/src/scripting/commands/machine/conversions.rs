@@ -10,13 +10,13 @@ impl Functions<'_> {
     // IntToFloat 0x0064F3A0, FloatToInt 0x0064F3F0 (truncates; NaN and out of range give i32::MIN, the x87's
     // integer indefinite, where Rust would saturate), IntToString 0x0064F440, StringToInt 0x0064F510,
     // FloatToString 0x00669100 (the width is the whole field's, padded with spaces).
-    pub(in crate::scripting::commands) fn int_to_float(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn int_to_float(&self, m: &mut Machine) -> Result<(), String> {
         let i = m.pop_int()?;
         m.push(Value::Float(i as f32));
         Ok(())
     }
 
-    pub(in crate::scripting::commands) fn float_to_int(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn float_to_int(&self, m: &mut Machine) -> Result<(), String> {
         let f = m.pop_float()?;
         m.push(Value::Int(if f.is_nan() || f.abs() >= 2_147_483_648.0 {
             i32::MIN
@@ -26,7 +26,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(in crate::scripting::commands) fn int_to_string(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn int_to_string(&self, m: &mut Machine) -> Result<(), String> {
         let i = m.pop_int()?;
         m.push(text(i.to_string()));
         Ok(())
@@ -35,13 +35,13 @@ impl Functions<'_> {
     /// `ScriptCommand::StringToInt` (0x0064F510), the handler of both StringToInt (0x33) and HexStringToInt (0x3A): the
     /// int the string starts with as `wcstol` with base 0 reads it (`ForScript_StringToInt` 0x004C0950), so a string
     /// without "0x" is read as decimal by either.
-    pub(in crate::scripting::commands) fn string_to_int(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn string_to_int(&self, m: &mut Machine) -> Result<(), String> {
         let s = m.pop_string()?;
         m.push(Value::Int(crate::scripting::strings::wcstol(&s)));
         Ok(())
     }
 
-    pub(in crate::scripting::commands) fn float_to_string(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn float_to_string(&self, m: &mut Machine) -> Result<(), String> {
         let f = m.pop_float()?;
         let width = m.pop_int()?;
         let decimals = m.pop_int()?;
@@ -49,7 +49,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(in crate::scripting::commands) fn get_string_length(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn get_string_length(&self, m: &mut Machine) -> Result<(), String> {
         let s = m.pop_string()?;
         m.push(Value::Int(s.encode_utf16().count() as i32)); // in UTF-16 units (0x00657CC0)
         Ok(())

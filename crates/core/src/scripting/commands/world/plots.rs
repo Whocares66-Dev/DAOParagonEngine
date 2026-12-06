@@ -98,7 +98,7 @@ impl Functions<'_> {
     }
 
     // Plots, by their files (plots.rs).
-    pub(crate) fn get_plot_summary(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_plot_summary(&self, m: &mut Machine) -> Result<(), String> {
         // GetPlotSummary (0x006640B0): the flag's journal text (0x0075F520) cut to what lies between "<summary>"
         // (0x00B08044) and "</summary>" (0x00B0802C); "" when the text is empty or lacks either marker.
         let plot = m.pop_string()?;
@@ -115,7 +115,7 @@ impl Functions<'_> {
 
     // GetPlotGUID 0x0065FE60 (ForScript_GetPlotGUID 0x0075CB30: the plot found by its resref, answering the manager's
     // key, its GUID)
-    pub(crate) fn get_plot_guid(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_plot_guid(&self, m: &mut Machine) -> Result<(), String> {
         // GetPlotGUID: the plot's GUID by its resref; "" for none.
         let plot = m.pop_string()?;
         // ForScript_GetPlotGUID (0x0075CB30, called at 0x0065FF01): a GUID, or a resref in another case, answers ""
@@ -134,7 +134,7 @@ impl Functions<'_> {
     }
 
     // GetPlotFlagRewardId 0x00660100 (ForScript_GetPlotFlagRewardId 0x0075F710 over FindPlot 0x0075E850)
-    pub(crate) fn get_plot_flag_reward_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_plot_flag_reward_id(&self, m: &mut Machine) -> Result<(), String> {
         // GetPlotFlagRewardId: the flag's reward (a row of the rewards table); 0 for none.
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;

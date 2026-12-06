@@ -258,7 +258,7 @@ impl Performer {
     /// 0x00A6AE30), whatever the command.
     pub(super) fn begin_move(
         &self,
-        walker: &mut crate::world::level::Walker,
+        walker: &crate::world::level::Walker,
         player: &mut AnimationPlayer,
         transitions: &mut ClipSet,
         rows: &mut paragon_core::animation::playing::PlayingRows,

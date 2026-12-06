@@ -92,7 +92,7 @@ pub(super) fn release_remote_pointer(windows: Query<&Window, With<PrimaryWindow>
 
 /// A message as a movie sends it, for a test (the remote control's `gui` action `send`).
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
-pub fn send(world: &mut World, text: &str) {
+pub fn send(world: &World, text: &str) {
     world.resource::<Messages>().0.lock().unwrap().push(text.to_owned());
 }
 

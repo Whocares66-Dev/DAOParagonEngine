@@ -204,7 +204,7 @@ fn place<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &Playin
 /// exe leaves it: a loop that ends as "looping" goes on, a one-shot of a command or a cast is let run out, a flight's
 /// is left to its clip set.
 fn end<N>(
-    cx: &mut StepCx<'_, '_>,
+    cx: &StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
     added_by: PlayAddedBy,
     status: i32,

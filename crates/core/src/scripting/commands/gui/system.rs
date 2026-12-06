@@ -22,7 +22,7 @@ impl Functions<'_> {
     /// whose exe handlers test the call's count (`count`), which pop as those do: TakeScreenshot (0x00653700) four
     /// integers and a string for any argument at all; Screenshot (0x0064E7B0) two strings, then an integer for more
     /// than 2 arguments; OpenJournalPRCTab (0x00666CB0) a string for any argument at all.
-    pub(crate) fn take_screenshot(&mut self, m: &mut Machine, command: u16, count: u8) -> Result<(), String> {
+    pub(crate) fn take_screenshot(&self, m: &mut Machine, command: u16, count: u8) -> Result<(), String> {
         use crate::scripting::commands::names::{OPEN_JOURNAL_PRC_TAB, SCREENSHOT, TAKE_SCREENSHOT};
 
         let Some(&(_, cells)) = NOTHING_YET.iter().find(|n| n.0 == command) else {
@@ -77,7 +77,7 @@ impl Functions<'_> {
     // 0x006750F2), a run started with the command line's runcutscene (EclipseGame +0x251, set by
     // ProcessCommandLineOption 0x00404ED5) answers "1" (0x00AE8078) for ("DebugOptions", "SkipCharGen"), both
     // compared without case (WideEqualNoCase folds A to Z only).
-    pub(crate) fn read_ini_entry(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn read_ini_entry(&self, m: &mut Machine) -> Result<(), String> {
         let heading = m.pop_string()?;
         let label = m.pop_string()?;
         let text = if &*heading == "OnlineOptions" {
@@ -123,7 +123,7 @@ impl Functions<'_> {
     // GetTime: the timer's running total in seconds (the scripts' AI timers count seconds). A load leaves it
     // alone (`WorldTimer::Load` sets the day and ms offsets, not the total: DAOLib dev/SAVES.md).
     // GetTime 0x00653C50: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_time(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_time(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.game.world.clock().now as i32));
         Ok(())
     }
@@ -135,7 +135,7 @@ impl Functions<'_> {
     // last reading added to the running total). Each reading's added change telescopes to the clock's whole seconds now
     // less those at the sample the reset or load took (`World::set_clocks`, `reset_play_time`), which is what
     // truncating `play_time` gives.
-    pub(crate) fn get_play_time(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_play_time(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.game.world.play_time() as i32));
         Ok(())
     }
@@ -144,7 +144,7 @@ impl Functions<'_> {
     // (exactly as given) installed, enabled and authorised. Here: installed, enabled in AddIns.xml and its
     // content readable (core's Index::Whole), Paragon's stand-in for "authorised": an add-in whose archives
     // can't be read can't be played. "" or an unknown UID: 0.
-    pub(crate) fn get_prc_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_prc_enabled(&self, m: &mut Machine) -> Result<(), String> {
         let uid = m.pop_string()?;
         let whole = !uid.is_empty() && self.game.tables().addin_whole(&uid);
         m.push(Value::Int(whole.into()));
@@ -153,21 +153,21 @@ impl Functions<'_> {
 
     // GetPlatform: PLATFORM_PC.
     // GetPlatform 0x00651AB0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_platform(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_platform(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(1));
         Ok(())
     }
 
     // BuyDownload, IsPRC: no DLC store to send to, no add-in loaded; FALSE.
     // BuyDownload 0x00666B80: handler (DAOLib dev/script_commands)
-    pub(crate) fn buy_download(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn buy_download(&self, m: &mut Machine) -> Result<(), String> {
         m.pop_string()?;
         m.push(Value::Int(0));
         Ok(())
     }
 
     // IsPRC 0x00652260: handler (DAOLib dev/script_commands)
-    pub(crate) fn is_prc(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_prc(&self, m: &mut Machine) -> Result<(), String> {
         m.pop_string()?;
         m.pop_int()?;
         m.push(Value::Int(0));
@@ -175,32 +175,32 @@ impl Functions<'_> {
     }
 
     // GetGraphicsDetailLevel: the host's option.
-    pub(crate) fn get_graphics_detail_level(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_graphics_detail_level(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.game.world.interface().graphics_detail_level));
         Ok(())
     }
 
     // The options the host sets (DragonAge.ini): GetAutoPauseCombatStatus 0x0065E520, GetShowSpecialMoveFloaties
     // 0x00666340 and GetGamePlotAssist 0x00666B10 read them from ClientOptions.
-    pub(crate) fn get_auto_pause_combat_status(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_auto_pause_combat_status(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.game.world.interface().auto_pause_combat.into()));
         Ok(())
     }
 
-    pub(crate) fn get_show_special_move_floaties(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_show_special_move_floaties(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(
             self.game.world.interface().show_special_move_floaties.into(),
         ));
         Ok(())
     }
 
-    pub(crate) fn get_game_plot_assist(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_game_plot_assist(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.game.world.interface().plot_assist));
         Ok(())
     }
 
     // Debug helpers off (GetDebugHelpersEnabled 0x00653C30: always 0).
-    pub(crate) fn get_debug_helpers_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_debug_helpers_enabled(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(0));
         Ok(())
     }
@@ -210,7 +210,7 @@ impl Functions<'_> {
     // 0x0066D97B, `SETG` at 0x0066D97E, answered at 0x0066D9C8..0x0066D9D2), else the online features' list (+0x6D1C,
     // 0x1D0 an entry: 0x0066D99B..0x0066D9C0). That list is filled over the network by the store's offers; Paragon
     // makes no such connection, so it lists none and only the add-ins count.
-    pub(crate) fn is_prc_available(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_prc_available(&self, m: &mut Machine) -> Result<(), String> {
         let listed = self.game.tables().addin_count() > 0; // the manager's list, CALL 0x0066D955
         m.push(Value::Int(listed.into())); // StackPushInteger, CALL 0x0066D9DF
         Ok(())

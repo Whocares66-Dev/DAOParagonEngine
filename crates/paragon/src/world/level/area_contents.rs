@@ -84,10 +84,10 @@ fn load_area(
     if paragon_core::world::area::module_events_due(module_loaded.sent, held) {
         world.resource_mut::<ModuleLoaded>().sent = true;
         // A clone of the cache shares its scripts: what the calls read is kept.
-        let mut cache = world.resource::<crate::scripting::ScriptCache>().clone();
+        let cache = world.resource::<crate::scripting::ScriptCache>().clone();
         let w = rules::rules_mut(world);
         let from_save = w.save_marks().loaded_from_save();
-        send_module_events(w, from_save, &install, &mut cache, None); // CALL 0x00605430 at 0x006C7B83
+        send_module_events(w, from_save, &install, &cache, None); // CALL 0x00605430 at 0x006C7B83
         // The game load's step 0xB, once a load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER (and DEATH).
         if !paragon_core::game::party::player::load_from_savegame(w) {
             // `FailLoad(0x23)`, the CALL of 0x006C5A60 in `UpdateGameLoad` (0x006C76F0).
@@ -127,7 +127,7 @@ fn load_area(
         let detail = rules::rules(world).interface().graphics_detail_level;
         let to_build = paragon_core::world::transition::areas_to_build(rules::rules(world), &area.tag); // CALL 0x006C8D5F
         let mut built = Vec::new();
-        let mut cache = world.resource::<crate::scripting::ScriptCache>().clone();
+        let cache = world.resource::<crate::scripting::ScriptCache>().clone();
         for tag in to_build {
             if tag.eq_ignore_ascii_case(&area.tag) {
                 let area_object = make_area_object(rules::rules_mut(world), area); // CALL 0x006FAD72
@@ -146,7 +146,7 @@ fn load_area(
                 let (made, finish) = make_area_contents(
                     rules::rules_mut(world),
                     &install,
-                    &mut cache,
+                    &cache,
                     area,
                     area_object,
                     &creature_looks,
@@ -182,7 +182,7 @@ fn load_area(
             let (made, _) = make_area_contents(
                 rules::rules_mut(world),
                 &install,
-                &mut cache,
+                &cache,
                 &other,
                 other_object,
                 &looks,
@@ -250,7 +250,7 @@ fn load_area(
     // The party placed (`PlaceParty` 0x006C73C0): the controlled creature's ENTER queued (`CCArea::AddObject`
     // 0x0068BF90), after the SPAWNs, with what a save's load or a list swap does round it (core's `save::game_load`): a
     // saved game's events taken back first, its selection after.
-    let mut cache = world.resource::<crate::scripting::ScriptCache>().clone();
+    let cache = world.resource::<crate::scripting::ScriptCache>().clone();
     let w = rules::rules_mut(world);
     let restored = w.place_party_after_load(area_object, |w| {
         paragon_core::world::area::arrive(w, area_object);
@@ -265,7 +265,7 @@ fn load_area(
     // PRELOADEXIT.
     let saved = w.save_marks().loaded_from_save();
     paragon_core::world::area::area_load_steps(w, saved, &mut |w, area, special| {
-        crate::scripting::with_world_functions(w, &install, &mut cache, None, |f| {
+        crate::scripting::with_world_functions(w, &install, &cache, None, |f| {
             f.run_event_script(area, special); // CALL 0x0067F180 at 0x0067F275
         });
     });
@@ -672,7 +672,7 @@ fn keep_area(world: &mut World, area_object: u32, area: crate::world::area::Area
 fn make_area_contents(
     world: &mut paragon_core::world::World,
     install: &Arc<Index>,
-    script_cache: &mut crate::scripting::ScriptCache,
+    script_cache: &crate::scripting::ScriptCache,
     area: &crate::world::area::Area,
     area_object: u32,
     creature_looks: &[Option<daolib_sys::Look>],
@@ -1262,17 +1262,8 @@ mod tests {
         let area_object = make_area_object(&mut world, area);
         let looks = creature_looks_of(install, area);
         let models = placeable_models(install, area);
-        let mut cache = crate::scripting::ScriptCache::default();
-        make_area_contents(
-            &mut world,
-            install,
-            &mut cache,
-            area,
-            area_object,
-            &looks,
-            &models,
-            None,
-        );
+        let cache = crate::scripting::ScriptCache::default();
+        make_area_contents(&mut world, install, &cache, area, area_object, &looks, &models, None);
         let doors = world
             .ids()
             .into_iter()

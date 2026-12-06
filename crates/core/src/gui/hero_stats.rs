@@ -464,12 +464,12 @@ mod tests {
     }
 
     /// What the function answers for the world's hero, the characters' folder `players`.
-    fn written(w: &mut World, data: &Fixture, folder: &str) -> Option<HeroStatsXml> {
+    fn written(w: &World, data: &Fixture, folder: &str) -> Option<HeroStatsXml> {
         write_hero_stats_xml(w, Some(data), Path::new("players"), folder)
     }
 
     /// The `PlayerCharacter` element written for the folder `Ana`.
-    fn player(w: &mut World, data: &Fixture) -> Element {
+    fn player(w: &World, data: &Fixture) -> Element {
         written(w, data, "Ana")
             .expect("the hero is a creature")
             .player_character
@@ -516,7 +516,7 @@ mod tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().kind = ObjectType::Placeable;
         w.remove_part::<crate::game::combat::CreatureData>(hero);
-        assert_eq!(written(&mut w, &Fixture::default(), "Ana"), None);
+        assert_eq!(written(&w, &Fixture::default(), "Ana"), None);
     }
 
     /// 0x007B8FF3 to 0x007B904A: the file is `<players><folder>\<folder>.xml`. 0x007BA6EF (0x004C3AE0, the byte copied at
@@ -524,11 +524,11 @@ mod tests {
     /// character and one below is itself; the Folder attribute keeps the name.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_names_the_file_by_the_folder_narrowed_to_each_characters_low_byte() {
-        let mut w = World::default();
-        let made = written(&mut w, &Fixture::default(), "Ana").unwrap();
+        let w = World::default();
+        let made = written(&w, &Fixture::default(), "Ana").unwrap();
         assert_eq!(made.path, Path::new("players").join("Ana").join("Ana.xml"));
         // U+0142 keeps its low byte 0x42, `B`; U+00E9 is its own low byte.
-        let made = written(&mut w, &Fixture::default(), "E\u{142}k\u{e9}").unwrap();
+        let made = written(&w, &Fixture::default(), "E\u{142}k\u{e9}").unwrap();
         let narrow = "EBk\u{e9}";
         assert_eq!(
             made.path,
@@ -541,8 +541,8 @@ mod tests {
     /// no byte order mark before it (+0x44 clear), then the one `PlayerCharacter` element, a line end after each.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_prints_the_declaration_then_the_one_element() {
-        let mut w = World::default();
-        let text = written(&mut w, &Fixture::default(), "Ana").unwrap().text();
+        let w = World::default();
+        let text = written(&w, &Fixture::default(), "Ana").unwrap().text();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>");
         assert!(lines[1].starts_with("<PlayerCharacter "));
@@ -554,8 +554,8 @@ mod tests {
     /// 0x007B9320 to 0x007B9800 and the seven LinkEndChild calls after: the attributes and the children in the exe's order.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_sets_the_attributes_and_children_in_order() {
-        let mut w = World::default();
-        let root = player(&mut w, &Fixture::default());
+        let w = World::default();
+        let root = player(&w, &Fixture::default());
         let attributes: Vec<&str> = root.attributes.iter().map(|a| a.0.as_str()).collect();
         assert_eq!(
             attributes,
@@ -603,7 +603,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         w.get_mut(hero).unwrap().name.text = Some("Ana Maria".to_owned());
-        let root = player(&mut w, &Fixture::default());
+        let root = player(&w, &Fixture::default());
         assert_eq!(root.attribute("Name"), Some("Ana Maria"));
         assert_eq!(root.attribute("Folder"), Some("Ana"));
         assert_eq!(root.attribute("Portrait"), Some("Ana_portrait.png"));
@@ -624,7 +624,7 @@ mod tests {
         }
         set(&mut w, CLASS, BASE, 2.9);
         set(&mut w, BACKGROUND, BASE, 4.2);
-        let root = player(&mut w, &Fixture::default());
+        let root = player(&w, &Fixture::default());
         assert_eq!(root.attribute("Race"), Some("3"));
         assert_eq!(root.attribute("Class"), Some("2"));
         assert_eq!(root.attribute("Gender"), Some("2"));
@@ -641,13 +641,13 @@ mod tests {
         let area = w.add(ObjectType::Area, "ost100ar", "ost100ar", module, Vec3::ZERO);
         w.get_mut(area).unwrap().name.strref = Some(55);
         w.module_lists_mut().stage_area = Some(area);
-        assert_eq!(player(&mut w, &data).attribute("Area"), Some("Ostagar"));
+        assert_eq!(player(&w, &data).attribute("Area"), Some("Ostagar"));
 
         let mut nowhere = World::default();
         let hero = nowhere.hero();
         nowhere.module_lists_mut().stage_area = None;
         nowhere.put_in_area(hero, OBJECT_INVALID);
-        assert_eq!(player(&mut nowhere, &data).attribute("Area"), Some(""));
+        assert_eq!(player(&nowhere, &data).attribute("Area"), Some(""));
     }
 
     /// 0x007B9621 to 0x007B9649: the purse of the hero's inventory. 0x007B9680, 0x007B96CE, 0x007B971C, 0x007B976A: health's
@@ -666,7 +666,7 @@ mod tests {
         set(&mut w, LEVEL, BASE, 7.0);
         set(&mut w, EXPERIENCE, BASE, 2_000.8);
         w.creature_data_mut(hero).portrait_background = Some(3.9);
-        let root = player(&mut w, &Fixture::default());
+        let root = player(&w, &Fixture::default());
         for (attribute, expected) in [
             ("Money", "10203"),
             ("CurrentHealth", "25"),
@@ -688,7 +688,7 @@ mod tests {
         let needed = |xp: f32, data: &Fixture| {
             let mut w = World::default();
             set(&mut w, EXPERIENCE, BASE, xp);
-            player(&mut w, data).attribute("XPNeeded").map(str::to_owned)
+            player(&w, data).attribute("XPNeeded").map(str::to_owned)
         };
         let table = Fixture::default().experience(&[0, 2_000, 5_000]);
         assert_eq!(needed(100.0, &table).as_deref(), Some("2000"));
@@ -721,7 +721,7 @@ mod tests {
         for ability in [10, 11, 13] {
             w.abilities_mut(hero).unwrap().give_by_table(&data, ability);
         }
-        let root = player(&mut w, &data);
+        let root = player(&w, &data);
         assert_eq!(
             entries(root.child("SpellList").unwrap()),
             [("Spell", Some("0"), Some("11"))]
@@ -744,7 +744,7 @@ mod tests {
         set(&mut w, 1, BASE, 15.7);
         set(&mut w, 1, MODIFIER, 2.9);
         set(&mut w, 6, BASE, 12.0);
-        let root = player(&mut w, &data);
+        let root = player(&w, &data);
         let stats = root.child("StatList").unwrap();
         assert_eq!(names(&stats.children), labels);
         assert_eq!(pairs(&stats.children[0]), [("Base", "15"), ("Modifier", "2")]);
@@ -762,7 +762,7 @@ mod tests {
         let mut w = World::default();
         set(&mut w, 1001, BASE, 4.6);
         set(&mut w, 1001, MODIFIER, 1.0);
-        let with = player(&mut w, &data);
+        let with = player(&w, &data);
         let heroic = with.child("HeroicStatList").unwrap();
         assert_eq!(names(&heroic.children), ["Kills", "Deaths"]);
         let kills = &heroic.children[0];
@@ -774,7 +774,7 @@ mod tests {
         assert_eq!(heroic.children[1].attribute("ID"), Some("1002"));
         assert!(with.child("HeroicPartyStatList").unwrap().children.is_empty());
 
-        let without = player(&mut w, &Fixture::default());
+        let without = player(&w, &Fixture::default());
         assert!(without.child("HeroicStatList").unwrap().children.is_empty());
         assert!(without.child("HeroicPartyStatList").unwrap().children.is_empty());
     }
@@ -795,7 +795,7 @@ mod tests {
             h.equipped.insert(5, worn);
             w.creature_data_mut(hero).gear.active_weapon_set = 1;
         }
-        let root = player(&mut w, &Fixture::default());
+        let root = player(&w, &Fixture::default());
         let equipped = root.child("EquippedItems").unwrap();
         assert_eq!(pairs(equipped), [("ActiveSet", "1")]);
         assert_eq!(names(&equipped.children), ["Slot", "Slot", "Slot"]);
@@ -822,7 +822,7 @@ mod tests {
                 h.weapon_sets.insert((1 - active, SLOT_OFFHAND), bow);
                 w.creature_data_mut(hero).gear.active_weapon_set = active;
             }
-            let root = player(&mut w, &Fixture::default());
+            let root = player(&w, &Fixture::default());
             let equipped = root.child("EquippedItems").unwrap();
             equipped
                 .children
@@ -868,7 +868,7 @@ mod tests {
             h.equipped.insert(SLOT_MAIN, sword);
             h.equipped.insert(SLOT_RANGEDAMMO, arrows);
         }
-        let root = player(&mut w, &Fixture::default());
+        let root = player(&w, &Fixture::default());
         let slots = &root.child("EquippedItems").unwrap().children;
         assert_eq!(
             pairs(&slots[0]),
@@ -901,7 +901,7 @@ mod tests {
             h.equipped.insert(SLOT_MAIN, sword);
             h.equipped.insert(4, plain);
         }
-        let root = player(&mut w, &Fixture::default());
+        let root = player(&w, &Fixture::default());
         let slots = &root.child("EquippedItems").unwrap().children;
         assert_eq!(names(&slots[0].children), ["ItemPropertyList", "ItemPropertyPowerList"]);
         assert_eq!(
@@ -936,7 +936,7 @@ mod tests {
         w.abilities_mut(hero)
             .unwrap()
             .give(crate::game::abilities::held::AbilityType::Talent, 10);
-        let text = written(&mut w, &data, "Ana").unwrap().text();
+        let text = written(&w, &data, "Ana").unwrap().text();
         let lines: Vec<&str> = text.lines().collect();
         let at = lines
             .iter()
@@ -963,7 +963,7 @@ mod tests {
         let hero = w.hero();
         let name = "A&B <\"x\"> 'y'\t";
         w.get_mut(hero).unwrap().name.text = Some(name.to_owned());
-        let made = written(&mut w, &Fixture::default(), "It's").unwrap();
+        let made = written(&w, &Fixture::default(), "It's").unwrap();
         assert_eq!(made.player_character.attribute("Name"), Some(name));
         let text = made.text();
         assert!(text.contains(" Name='A&amp;B &lt;&quot;x&quot;&gt; &apos;y&apos;&#x09;' "));

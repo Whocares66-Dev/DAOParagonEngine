@@ -99,7 +99,7 @@ fn worker_hero_place(world: &mut bevy::ecs::world::World, save_kind: i32) -> Opt
 }
 
 /// The running game saved under `name` (a file of Paragon's saves folder); its path.
-pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<PathBuf, String> {
+pub fn save_game(world: &bevy::ecs::world::World, name: &str) -> Result<PathBuf, String> {
     let (save, _) = capture_game(world)?;
     write_named(&save, name)
 }

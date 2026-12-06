@@ -58,7 +58,7 @@ pub fn world_from_save(
         talks,
         save,
         (now, frame_clock),
-        &mut crate::scripting::ScriptCache::default(),
+        &crate::scripting::ScriptCache::default(),
     )
 }
 
@@ -69,7 +69,7 @@ fn world_from_save_running(
     talks: &crate::conversation::dialogue::talks::Talks,
     save: &Save,
     clocks: (f64, Option<f64>),
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
 ) -> World {
     let _phase = daolib_sys::profile::phase("world_from_save");
     let mut world = module_made(game, install, save, clocks);
@@ -214,7 +214,7 @@ fn read_hero(
     world: &mut World,
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     save: &Save,
 ) {
     crate::creature::character::embed_morph(save.hero.morph.clone());
@@ -234,7 +234,7 @@ fn read_party(
     world: &mut World,
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     save: &Save,
 ) {
     world
@@ -411,26 +411,26 @@ pub fn import_hero(
         has_hero: true,
         has_party: save.has_party,
     };
-    let mut cache = crate::scripting::ScriptCache::default();
+    let cache = crate::scripting::ScriptCache::default();
     let load_hero = |w: &mut World, hero: u32| {
         // The record's template (`CreateHero` 0x0069D910 with the record), empty included.
         let template = paragon_core::game::party::player::hero_template(Some(&save.hero.template));
         if !crate::scripting::hero_template_script(w, install, hero, &template) {
             return false;
         }
-        crate::scripting::with_world_functions(w, install, &mut cache, Some(talks), |f| {
+        crate::scripting::with_world_functions(w, install, &cache, Some(talks), |f| {
             restore_hero(f, hero, &save.hero);
         });
         true
     };
-    let mut cache = crate::scripting::ScriptCache::default();
+    let cache = crate::scripting::ScriptCache::default();
     let saved_plots: Vec<_> = save.party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
     let load_party = |w: &mut World| {
         crate::scripting::install_data::with_install_data(w, install, |f| {
             f.load_plots_from_save(&saved_plots, &save.party.unread_codex);
         });
         let party = w.party();
-        crate::scripting::with_world_functions(w, install, &mut cache, Some(talks), |f| {
+        crate::scripting::with_world_functions(w, install, &cache, Some(talks), |f| {
             restore_inventory(f, party, &save.party);
         });
     };
@@ -821,7 +821,7 @@ mod tests {
         ];
         ops.extend(body);
         ops.push(Op::Retn);
-        let mut cache = crate::scripting::ScriptCache::holding(Script::assemble(SCRIPT, ops));
+        let cache = crate::scripting::ScriptCache::holding(Script::assemble(SCRIPT, ops));
         // The smallest save that shows the order: a hero wearing a chest piece (inventory slot 4), its script the
         // test's, and a party whose plot manager holds the plot with the flag set.
         let chest = daolib_sys::save::SavedItem {
@@ -850,7 +850,7 @@ mod tests {
         };
         let save = Save::from_parts(campaign, hero, party, Vec::new(), Vec::new(), 0, 0);
         let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
-        let world = world_from_save_running(&game, &install, &talks, &save, (0.0, None), &mut cache);
+        let world = world_from_save_running(&game, &install, &talks, &save, (0.0, None), &cache);
         assert_eq!(
             world.script_state(HERO).and_then(|h| h.locals.ints.get(SEEN)).copied(),
             Some(1),

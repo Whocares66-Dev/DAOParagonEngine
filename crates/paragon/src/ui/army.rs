@@ -51,7 +51,7 @@ pub fn message(
     message: &str,
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {
     let Some(args) = message.strip_prefix("ArmyControl.UsePlotAction") else {

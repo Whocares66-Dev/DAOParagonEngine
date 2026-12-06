@@ -88,20 +88,20 @@ impl Functions<'_> {
 
     // The running script: its name, and as a resource with its extension.
     // GetCurrentScriptName 0x00654D40: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_current_script_name(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_current_script_name(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::String(m.script.clone().into()));
         Ok(())
     }
 
     // GetCurrentScriptResource 0x00654D70: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_current_script_resource(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_current_script_resource(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Resource(format!("{}.ncs", m.script).into()));
         Ok(())
     }
 
     // Events' locations and resources.
     /// The handler of `GET_EVENT_LOCATION | GET_EVENT_RESOURCE`.
-    pub(crate) fn get_event_location(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_event_location(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         let e = self.pop_event(m)?;
         // A negative index passes the exe's signed `count > index` test (JLE at 0x00658500) and reads outside the
         // vector; that read is undefined, so it answers the past-the-end (0, 0, 0) here.
@@ -138,7 +138,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `SET_EVENT_LOCATION | SET_EVENT_RESOURCE`.
-    pub(crate) fn set_event_location(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn set_event_location(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         // SetEventLocation (0x006585F0) keeps the location's position alone, its area and
         // orientation dropped; SetEventResource (0x006591D0, `ScriptBackend::ForScript_SetEventResource` 0x0069CF90)
         // the name as given, unchecked.

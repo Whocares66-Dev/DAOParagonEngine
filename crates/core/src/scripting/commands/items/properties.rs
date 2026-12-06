@@ -46,7 +46,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_item_sub_items(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_item_sub_items(&self, m: &mut Machine) -> Result<(), String> {
         // GetItemSubItems (0x00670BE0, DAOLib dev/script_commands/items.md): the item's rune vector as it is,
         // an empty slot included; an empty object[] for no item.
         let item = m.pop_object()?;
@@ -79,7 +79,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `c if GETTERS.contains(&c)`.
-    pub(crate) fn get_base_item_type(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+    pub(crate) fn get_base_item_type(&self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let item = if crate::scripting::commands::OBJECT_PROPERTY_GETTERS.contains(&command) {
             Self::pop_object_property(m, args)?.0
         } else {
@@ -243,7 +243,7 @@ impl Functions<'_> {
     }
 
     // GetItemStat 0x00665670 (over `ForScript_GetItemStat` 0x00753CE0, see `stat_of`).
-    pub(crate) fn get_item_stat(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_item_stat(&self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let stat = m.pop_int()?;
         m.push(Value::Float(equipment::item_stat(
@@ -255,7 +255,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_item_attack_rating(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_item_attack_rating(&self, m: &mut Machine) -> Result<(), String> {
         // GetItemAttackRating (0x0065E230, items.md): bitm_base's CombatRating at the base
         // item's row, no material or properties; 0.0 for no item.
         let item = m.pop_object()?;
@@ -272,7 +272,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_item_visual_effects_ids(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_item_visual_effects_ids(&self, m: &mut Machine) -> Result<(), String> {
         // GetItemVisualEffectsIDs(oTarget) (0x00673BE0, DAOLib dev/script_commands/effect_access.md): for an item
         // (0x005D5870), the ids (+0x20) of the type-4 effects in its effect record (+0x158, the list at +4), as
         // an int[]: the ids RemoveItemVisualEffect (782) takes. Not an item: empty. Read-only. The record is the

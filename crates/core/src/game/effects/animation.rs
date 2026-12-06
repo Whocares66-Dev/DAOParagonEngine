@@ -263,7 +263,7 @@ pub(super) fn execute_effect(game: &mut Game<'_>, target: u32, e: &EffectData) {
 /// handlers before it (`if (type - 1 <= 10 && applyHandlers[type])`, the dispatch ahead of the sync test), so a
 /// placeable's death effect never comes here, and the table's other rows with a clip and a priority above 0 are
 /// creatures' effects (the 2026-12-04 census of effects.gda).
-pub(super) fn animate_effect(world: &mut World, tables: Option<&dyn Data>, target: u32, e: &mut EffectData) -> bool {
+pub(super) fn animate_effect(world: &World, tables: Option<&dyn Data>, target: u32, e: &mut EffectData) -> bool {
     let Some(o) = world.get(target) else {
         return true;
     };

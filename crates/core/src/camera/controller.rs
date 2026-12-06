@@ -874,7 +874,7 @@ impl CameraController {
     /// `ApplyOrbit` (0x0076EFA0): unless the rig has both an orbit and a look-at (a switch of mode removes them), they
     /// are started about the focus; then every frame both are refreshed with the pivot's offset, the radii, the close
     /// pitch and the focus, and the rig's release runs only while no focus ease does.
-    fn apply_orbit(&mut self, rig: &mut CameraRig) {
+    fn apply_orbit(&self, rig: &mut CameraRig) {
         let offset = Vec3::new(0.0, 0.0, self.pivot_height(rig));
         let (offset4, focus4) = (
             [offset.x, offset.y, offset.z, 0.0],
@@ -2915,7 +2915,7 @@ mod tests {
         /// the rig's measured pitch, its speeds 0, its zoom target the rig's zoom, its radii 3 and 20 m.
         #[test]
         fn apply_orbit_0x0076efa0_starts_the_orbit_anew_when_the_rig_has_none() {
-            let mut c = CameraController {
+            let c = CameraController {
                 focus: Vec3::new(1.0, 2.0, 3.0),
                 height: TALL,
                 ..CameraController::default()

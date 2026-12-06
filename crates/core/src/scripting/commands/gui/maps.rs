@@ -63,7 +63,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_map_pin_state(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_map_pin_state(&self, m: &mut Machine) -> Result<(), String> {
         // GetMapPinState (0x0065EE00, waypatches.md): a waypoint's MapNoteEnabled (+0x444) as its load or
         // SetMapPinState left it, 0 as made; -1 for anything not a waypoint.
         let pin = m.pop_object()?;

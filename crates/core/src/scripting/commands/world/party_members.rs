@@ -9,7 +9,7 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 
 impl Functions<'_> {
     // GetHero 0x00660AA0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_hero(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_hero(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Object(self.game.world.hero()));
         Ok(())
     }
@@ -18,7 +18,7 @@ impl Functions<'_> {
     // GetPartyLeader 0x0066AC20: the client party's leader attribute (+0x1E8, 0x0066AC33) where there is a party
     // (`CClientExoApp::GetParty` 0x005D57C0, the JZ at 0x0066AC31: `get_party`), else OBJECT_INVALID (`OR ESI,-1` at
     // 0x0066AC27).
-    pub(crate) fn get_party_leader(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_party_leader(&self, m: &mut Machine) -> Result<(), String> {
         let leader = match membership::get_party(self.game.world) {
             Some(_) => membership::leader(self.game.world.party_state()),
             None => OBJECT_INVALID,
@@ -27,7 +27,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn is_hero(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_hero(&self, m: &mut Machine) -> Result<(), String> {
         // IsHero (0x00660A20, DAOLib dev/script_commands/players.md): the creature's CharType is 1.
         let o = m.pop_object()?;
         m.push(Value::Int(self.game.world.is_hero(o).into()));
@@ -35,7 +35,7 @@ impl Functions<'_> {
     }
 
     // IsFollower 0x00660CF0: handler (DAOLib dev/script_commands)
-    pub(crate) fn is_follower(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_follower(&self, m: &mut Machine) -> Result<(), String> {
         // A member of the player's party, the hero too (core_h's IsPartyMember is this):
         // party.rs. Asked only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at
         // 0x00660D20 and 0x00660D27); with none, 0 is pushed (`XOR ESI,ESI` at 0x00660CFD).
@@ -47,7 +47,7 @@ impl Functions<'_> {
     }
 
     // GetFollowerState 0x0065E670 (ForScript_GetFollowerState 0x00632810: the party's follower map's entry, 0 for none)
-    pub(crate) fn get_follower_state(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_follower_state(&self, m: &mut Machine) -> Result<(), String> {
         // As SetFollowerState set it; FOLLOWER_STATE_INVALID until then, but for the hero,
         // FOLLOWER_STATE_ACTIVE (1): read, the hero's making calls SetFollowerState(hero, 1) (`RestoreState`
         // 0x006A8AC0 after `CreateHero` 0x0069D910's template load; an import's `CreateHeroFromChargen` 0x0069DF10 at
@@ -66,7 +66,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_party(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_party(&self, m: &mut Machine) -> Result<(), String> {
         // GetParty (0x00651610) is a stub: it pops its argument and pushes OBJECT_INVALID, whatever it is given
         // (DAOLib dev/script_commands/plotman.md; `GetPartyLeader` and `GetPartyPoolList` are the working ones).
         m.pop_object()?;
@@ -74,7 +74,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_party_list(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_party_list(&self, m: &mut Machine) -> Result<(), String> {
         // GetPartyList (COMMAND_GETPARTYLIST 0x00672BA0): the party object's member vector (+0x234), whichever
         // object is asked about; empty with no party. The player's party (party.rs). The vector is copied (0x00672C24)
         // only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672C11 and
@@ -93,7 +93,7 @@ impl Functions<'_> {
 
     // GETPARTYSIZE (398, not in script.ldf; 0x0065E610 over ForScript_GETPARTYSIZE 0x0062F9D0): the object popped and
     // ignored, the length of the party's member list (the one GetPartyList copies); 0 with no party.
-    pub(crate) fn get_party_size(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_party_size(&self, m: &mut Machine) -> Result<(), String> {
         m.pop_object()?;
         m.push(Value::Int(membership::members(self.game.world).len() as i32));
         Ok(())
@@ -103,7 +103,7 @@ impl Functions<'_> {
     // popped; the party's pool vector (+0x244, copied at 0x00672B1C) where the client has a party
     // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672B03 and 0x00672B0A: `get_party`), else the empty vector
     // made at 0x00672AE9; pushed as an object array (0x00672B3F).
-    pub(crate) fn get_party_pool_list(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_party_pool_list(&self, m: &mut Machine) -> Result<(), String> {
         let pool = match membership::get_party(self.game.world) {
             Some(_) => membership::pool(self.game.world)
                 .into_iter()

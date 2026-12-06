@@ -303,7 +303,7 @@ impl Functions<'_> {
     }
 
     // GetPartyPickerGUIStatus 0x006636B0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_party_picker_gui_status(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_party_picker_gui_status(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.game.world.interface().party_picker));
         Ok(())
     }

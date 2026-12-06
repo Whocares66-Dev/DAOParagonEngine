@@ -48,7 +48,7 @@ impl Functions<'_> {
     }
 
     // Event 0x006580D0: handler (DAOLib dev/script_commands)
-    pub(in crate::scripting::commands) fn event(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn event(&self, m: &mut Machine) -> Result<(), String> {
         let kind = m.pop_int()?;
         let mut e = EventData::new(kind);
         e.creator = m.caller;
@@ -58,14 +58,14 @@ impl Functions<'_> {
     }
 
     // IsEventValid 0x006581B0: handler (DAOLib dev/script_commands)
-    pub(in crate::scripting::commands) fn is_event_valid(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn is_event_valid(&self, m: &mut Machine) -> Result<(), String> {
         let e = self.pop_event(m)?;
         m.push(Value::Int((e.kind != 0).into()));
         Ok(())
     }
 
     // GetCurrentEvent 0x00658210: handler (DAOLib dev/script_commands)
-    pub(in crate::scripting::commands) fn get_current_event(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn get_current_event(&self, m: &mut Machine) -> Result<(), String> {
         // The running object's own current event (0x00658210: the object by command +8, its event at +0x2A8, an area's
         // at +0x3C4 (0x0065825F), the module's at +0x390), the null event for an object with none or one with no
         // variable table's class (the party, a map or a pin: slot 0x18 null and no area or module type). That null is
@@ -88,7 +88,7 @@ impl Functions<'_> {
     // dev/script_commands)
     /// The handler of `GET_EVENT_CREATOR | GET_EVENT_TYPE | GET_EVENT_TARGET`.
     pub(in crate::scripting::commands) fn get_event_creator(
-        &mut self,
+        &self,
         m: &mut Machine,
         command: u16,
     ) -> Result<(), String> {
@@ -104,7 +104,7 @@ impl Functions<'_> {
     // SetEventCreator 0x00658310: the event popped, then the object (StackPopObject 0x00658343, either failure the
     // script's -639); the creator (+0x24) written only on an event that is there (`JZ` at 0x0065834C), and the
     // pointer pushed back as it is (0x00658361): the null event stays null, its creator still -1.
-    pub(in crate::scripting::commands) fn set_event_creator(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn set_event_creator(&self, m: &mut Machine) -> Result<(), String> {
         let event = self.pop_event_or_null(m)?;
         let creator = m.pop_object()?;
         let Some(mut e) = event else {
@@ -120,7 +120,7 @@ impl Functions<'_> {
     // SetEventType 0x006583F0: the event popped, then the type (StackPopInteger 0x0065841E, either failure the
     // script's -639); the type (+0x20) written only on an event that is there (`JZ` at 0x0065842C), and the
     // pointer pushed back as it is (0x00658441): the null event stays null, its type still 0.
-    pub(in crate::scripting::commands) fn set_event_type(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn set_event_type(&self, m: &mut Machine) -> Result<(), String> {
         let event = self.pop_event_or_null(m)?;
         let kind = m.pop_int()?;
         let Some(mut e) = event else {
@@ -137,7 +137,7 @@ impl Functions<'_> {
     // handler (DAOLib dev/script_commands)
     /// The handler of `GET_EVENT_INTEGER | GET_EVENT_FLOAT | GET_EVENT_OBJECT | GET_EVENT_STRING`.
     pub(in crate::scripting::commands) fn get_event_integer(
-        &mut self,
+        &self,
         m: &mut Machine,
         command: u16,
     ) -> Result<(), String> {
@@ -171,7 +171,7 @@ impl Functions<'_> {
     // dev/script_commands)
     /// The handler of `SET_EVENT_INTEGER | SET_EVENT_FLOAT | SET_EVENT_OBJECT | SET_EVENT_STRING`.
     pub(in crate::scripting::commands) fn set_event_integer(
-        &mut self,
+        &self,
         m: &mut Machine,
         command: u16,
     ) -> Result<(), String> {

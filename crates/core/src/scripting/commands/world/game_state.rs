@@ -11,7 +11,7 @@ use std::sync::Arc;
 const MICROSECONDS_PER_MS: i64 = 1000;
 
 impl Functions<'_> {
-    pub(crate) fn command_to_string(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn command_to_string(&self, m: &mut Machine) -> Result<(), String> {
         // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters;
         // `ForScript_FloatToString` 0x004C2B80), an object as its tag (the `CCObject`'s +0xB8 string, read at
         // 0x00669037); any other type, a string too, is the text below. An id `GetGameObjectById` (0x005D5840) finds no
@@ -64,14 +64,14 @@ impl Functions<'_> {
     }
 
     // IsStringEmpty 0x00657D80: handler (DAOLib dev/script_commands)
-    pub(crate) fn is_string_empty(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_string_empty(&self, m: &mut Machine) -> Result<(), String> {
         let s = m.pop_string()?;
         m.push(Value::Int(s.is_empty().into()));
         Ok(())
     }
 
     // GetArraySize 0x006608F0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_array_size(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_array_size(&self, m: &mut Machine) -> Result<(), String> {
         let size = match m.pop()? {
             Value::Array(_, elements) => elements.len() as i32,
             // A value that is not an array has size 0, pushed as the command's answer (0x006609AD).
@@ -84,7 +84,7 @@ impl Functions<'_> {
     // GetGameMode (0x0065E490, DAOLib dev/script_commands/game_modes.md): the mode as the
     // last switch set it, GM_EXPLORE at first; in GM_FLYCAM (6) the mode it was switched
     // from, so a script never sees FlyCam unless FlyCam followed FlyCam.
-    pub(crate) fn get_game_mode(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_game_mode(&self, m: &mut Machine) -> Result<(), String> {
         let mode = self.game.world.game_mode_controller().script_mode();
         m.push(Value::Int(mode as i32));
         Ok(())
@@ -92,7 +92,7 @@ impl Functions<'_> {
 
     // GetGameDifficulty (0x00654CB0, DAOLib dev/script_commands/actionsys.md): the client options' difficulty,
     // which the host puts here (gui_options.rs); GAME_DIFFICULTY_NORMAL, 1, without one.
-    pub(crate) fn get_game_difficulty(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_game_difficulty(&self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.game.world.interface().game_difficulty));
         Ok(())
     }
@@ -102,7 +102,7 @@ impl Functions<'_> {
     // ([`crate::ai::ai_slice::SliceState::now_us`]) in whole milliseconds, wrapped the same way. Scripts take the
     // difference of two readings. Left: the count's origin, Windows' start in the exe and the clock's first reading
     // here, so a first reading is small where the exe's is the machine's uptime.
-    pub(crate) fn get_low_res_timer(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_low_res_timer(&self, m: &mut Machine) -> Result<(), String> {
         let ms = self.game.world.slice().now_us().div_euclid(MICROSECONDS_PER_MS);
         m.push(Value::Int(ms as u32 as i32));
         Ok(())

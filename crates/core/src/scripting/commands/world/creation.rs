@@ -40,7 +40,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn is_destroyable(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_destroyable(&self, m: &mut Machine) -> Result<(), String> {
         // IsDestroyable (0x00659A50): the flag +0x2BC, as SetDestroyable or the template
         // set it, TRUE by default (World::destroyable); FALSE for no object, an area, the
         // module or the party.

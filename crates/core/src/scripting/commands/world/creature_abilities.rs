@@ -35,7 +35,7 @@ impl Functions<'_> {
     }
 
     // IsModalAbilityActive 0x0066DD80: handler (DAOLib dev/script_commands)
-    pub(crate) fn is_modal_ability_active(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_modal_ability_active(&self, m: &mut Machine) -> Result<(), String> {
         // IsModalAbilityActive: as Engine_SetModalAbilityGUI set it. Without it the AI
         // switches a modal ability on again each time it may (the Rage demon's
         // MONSTER_AURA_FIRE, 90151, every frame).
@@ -50,7 +50,7 @@ impl Functions<'_> {
     }
 
     // GetItemInEquipSlot 0x00669C70: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_item_in_equip_slot(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_item_in_equip_slot(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetItemInEquipSlot (items.rs): the set -1, the active one.
         let slot = m.pop_int()?;
         let creature = m.pop_object()?;
@@ -79,7 +79,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_class_rank(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_class_rank(&self, m: &mut Machine) -> Result<(), String> {
         // GetClassRank (0x0065F510 into `CCCreature::ForScript_GetClassRank` 0x006B1560): the rank of the first entry
         // of the class in a creature's list (+0x544, walked in order), else 0. The list is a save's as loaded, then as
         // SetClassRank changes it.

@@ -40,8 +40,8 @@ pub(super) fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 
 /// The conversation playing: who speaks, the line, and the replies offered (numbered from 1).
 pub(super) fn dialogue(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
-    world.resource_scope(|world, mut talks: Mut<Talks>| {
-        let view = world.resource::<Dialogue>().view(&mut talks);
+    world.resource_scope(|world, talks: Mut<Talks>| {
+        let view = world.resource::<Dialogue>().view(&talks);
         Ok(match view {
             Some((speaker, line, replies)) => json!({ "speaker": speaker, "line": line, "replies": replies }),
             None => Value::Null,

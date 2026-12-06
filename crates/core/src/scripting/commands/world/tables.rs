@@ -11,7 +11,7 @@ use std::sync::Arc;
 impl Functions<'_> {
     // The data tables.
     // GetM2DARows 0x006549D0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_m2da_rows(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_m2da_rows(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         let table = m.pop_int()?;
         // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
         let file = if args >= 2 { m.pop_string()? } else { Arc::from("") };
@@ -30,7 +30,7 @@ impl Functions<'_> {
     // Left: the error codes, -639 for a failed pop (0x0065444F) and -638 for a failed push (0x006544C3): a
     // failed pop is the pop's `Err` here, the script's failure as the VM reports it, and `Machine::push` cannot
     // fail. The wide string's constructor and destructors (0x004C0D90, 0x004C0DB0) are the `Arc<str>`'s drop.
-    pub(crate) fn get_m2da_row_id_from_row_index(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_m2da_row_id_from_row_index(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         let table = m.pop_int()?;
         let index = m.pop_int()?;
         // GETM2DAROWIDFROMROWINDEX 0x006543B0: the file name is popped for more than 2 arguments alone (`0065441f CMP
@@ -50,7 +50,7 @@ impl Functions<'_> {
     // answer is dropped (nothing reads EAX after 0x0065479A), as `unwrap_or` drops it here. The error codes,
     // -639 for a failed pop (0x00654736) and -638 for a failed push (0x006547AC): a failed pop is the pop's
     // `Err`, the script's failure as the VM reports it, and `Machine::push` cannot fail.
-    pub(crate) fn get_hashed_m2da_int(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_hashed_m2da_int(&self, m: &mut Machine) -> Result<(), String> {
         let table = m.pop_int()?;
         let hash = m.pop_int()?;
         let row = m.pop_int()?;

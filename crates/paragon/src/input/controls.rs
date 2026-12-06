@@ -875,7 +875,7 @@ impl paragon_core::gui::explore_actions::ActionHost for ClickHost<'_> {
 pub(crate) fn act_on(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     target: u32,
     talkers: Vec<u32>,

@@ -602,7 +602,7 @@ fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &Clip
 
 /// The override rows' clips' weights, each as its clip's list plays it: an override clip's against the normal layer
 /// ([`crate::creature::anim::Layers`], which the normal clips come to as a whole whatever they total).
-fn apply_overrides(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &ClipKinds) {
+fn apply_overrides(set: &ClipSet, player: &mut AnimationPlayer, kinds: &ClipKinds) {
     for &(node, weight) in &set.overrides {
         if let Some(active) = player.animation_mut(node) {
             active.set_weight(kinds.layer_weight(node, weight));

@@ -25,7 +25,7 @@ fn or_controlled(world: &World, o: u32) -> u32 {
 }
 
 impl Functions<'_> {
-    pub(crate) fn get_max_inventory_size(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_max_inventory_size(&self, m: &mut Machine) -> Result<(), String> {
         // GetMaxInventorySize (0x0066C2A0, inventory.md): the backpack's size (the Inventory +0xBF0's Backpack +0x8,
         // its +0x28), the party's for a pool member, for a creature; -1 for anything else. OBJECT_INVALID is the
         // controlled creature (`GetControlledCreatureId` 0x005D5CA0 at 0x0066C2D5), not the hero: with none
@@ -54,7 +54,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_items_in_inventory(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_items_in_inventory(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetItemsInInventory (COMMAND_GETITEMSININVENTORY 0x00672410): pops the object, nGetItemsOptions, the base
         // type (0 any, else the item's +0x464), the tag ("" any; compared exactly, case and all) and, when the call
         // has five arguments, bIgnorePlotItems. By the object's type: a creature lists its equipment when the
@@ -226,7 +226,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn count_items_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn count_items_by_tag(&self, m: &mut Machine) -> Result<(), String> {
         // CountItemsByTag (0x00666210, inventory.md): a stack counts its size where the
         // item stacks, else 1; a creature's backpack and equipment. A placeable's, a store's and the party's
         // (`ItemPossessor::CountItemsByTag` 0x007630D0, `TakeItemsByTag` 0x00763070) go to its one inventory, a
@@ -241,7 +241,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_item_possessed_by(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_item_possessed_by(&self, m: &mut Machine) -> Result<(), String> {
         // GetItemPossessedBy (0x0065CBA0, inventory.md): the first in the backpack, else in
         // the equipment.
         let o = m.pop_object()?;

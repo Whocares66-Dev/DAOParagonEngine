@@ -23,7 +23,7 @@ fn refused(w: &World, command: u16, o: u32) -> bool {
 impl Functions<'_> {
     /// The handler of the getters `FIELDS` lists, and of GetPlaceableState (0x0065F590, +0x658) and GetPlaceableAction
     /// (0x0065EF60, +0x68C), which read the placeable's own words.
-    pub(crate) fn get_placeable_state(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+    pub(crate) fn get_placeable_state(&self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let word: Option<fn(&Placeable) -> i32> = match command {
             GET_PLACEABLE_STATE => Some(Placeable::state),
             GET_PLACEABLE_ACTION => Some(Placeable::action_in_use),
@@ -89,7 +89,7 @@ impl Functions<'_> {
     }
 
     /// The handler of the getters `TEXTS` lists.
-    pub(crate) fn get_placeable_popup_text(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_placeable_popup_text(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         let Some(&(_, key)) = TEXTS.iter().find(|t| t.0 == command) else {
             return Err(format!("script function {command} is not one of TEXTS' getters"));
         };
@@ -131,7 +131,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_placeable_base_type(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_placeable_base_type(&self, m: &mut Machine) -> Result<(), String> {
         // GetPlaceableBaseType (0x0065EFC0, placeables.md): the placeable's byte +0x638
         // ([`crate::world::objects::placeable::base_type`]), 0 for anything not a placeable.
         let o = m.pop_object()?;

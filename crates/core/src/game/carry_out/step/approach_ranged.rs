@@ -279,7 +279,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
 /// one from call 1 even while one is under way (0x007A9240); then the timeout, -10 (ApproachTimedOut 0x007A2210).
 /// Before the move update's own tests, as there. A walk away follows nothing (its flag 5 skips the re-goal,
 /// 0x007AA4D0). Some where the run ends here.
-fn follow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachRanged) -> Option<Answer> {
+fn follow<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachRanged) -> Option<Answer> {
     let object = cx.object;
     let seen = step.seen?;
     if !(step.walk.moving || step.walk.searching.is_some()) {

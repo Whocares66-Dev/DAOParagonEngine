@@ -80,7 +80,7 @@ impl Functions<'_> {
     }
 
     // IsMoving 0x00666550: handler (DAOLib dev/script_commands)
-    pub(crate) fn is_moving(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_moving(&self, m: &mut Machine) -> Result<(), String> {
         // IsMoving (0x00666550): a creature (`GetCreatureById`, 0x00666582) whose mover's state (+0xB20, the movement
         // controller's +0xF0) is not 0 (`CMP [EAX+0xB20], EDX` at 0x0066658D, `SETNZ`): walking, running, stopping or
         // turning in place, whatever drives it, not only a move command. The host keeps those creatures in
@@ -92,7 +92,7 @@ impl Functions<'_> {
     }
 
     // Death and bodies.
-    pub(crate) fn get_can_die_permanently(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_can_die_permanently(&self, m: &mut Machine) -> Result<(), String> {
         // GetCanDiePermanently (0x006645A0, spells_combat.md): a creature not in the party pool whose template's
         // NoPermDeath (+0xBD8, `Profile::no_permanent_death`) is 0; anything not a creature FALSE. Death is not
         // consulted. The pool is `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
@@ -109,7 +109,7 @@ impl Functions<'_> {
     }
 
     // GetCreatureBodyBag 0x0065F3D0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_creature_body_bag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creature_body_bag(&self, m: &mut Machine) -> Result<(), String> {
         // The body bag SpawnBodyBag recorded (the exe's CCCreature +0x790), a destroyed one's id too; else none.
         let o = m.pop_object()?;
         m.push(Value::Object(get_creature_body_bag(self.game.world, o)));

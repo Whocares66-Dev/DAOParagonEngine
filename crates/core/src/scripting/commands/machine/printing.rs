@@ -36,7 +36,7 @@ impl Functions<'_> {
     // two objects, two ints and two strings, and a third string only with 8 arguments or more; else the exe fills a
     // default string. It sends nothing, the game's telemetry.
     pub(in crate::scripting::commands) fn send_game_event_run_database(
-        &mut self,
+        &self,
         m: &mut Machine,
         args: u8,
     ) -> Result<(), String> {
@@ -120,7 +120,7 @@ impl Functions<'_> {
     }
 
     // Probe 0x0064E8B0: pops the string, then the float (0x0064E8F0), and uses neither: no log line, no state.
-    pub(in crate::scripting::commands) fn probe(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn probe(&self, m: &mut Machine) -> Result<(), String> {
         m.pop_string()?;
         m.pop_float()?;
         Ok(())

@@ -631,7 +631,7 @@ impl Theme {
 
     /// `StopAllEvents` (0x005BFEC0): the playing track, `main`, `combat`, the stinger, `death` and the two preloaded
     /// stingers stopped over their fades; the track being left is not among them.
-    fn stop_all_events(&mut self, host: &mut impl MusicHost) {
+    fn stop_all_events(&self, host: &mut impl MusicHost) {
         let events = [
             self.playing,
             self.main,

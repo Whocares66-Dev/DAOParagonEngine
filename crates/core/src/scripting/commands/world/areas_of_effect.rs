@@ -7,7 +7,7 @@ use crate::scripting::value::OBJECTS;
 use crate::scripting::value::Value;
 
 impl Functions<'_> {
-    pub(crate) fn get_aoe_flags(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_aoe_flags(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetAOEFlags (0x00668A20, the AOE cast's block at 0x00668CA7, aoe.md): the area of effect's +0x4DC;
         // 0 for anything else.
         let (o, _, _) = Self::pop_object_property(m, args)?;
@@ -25,7 +25,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_creatures_in_aoe(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creatures_in_aoe(&self, m: &mut Machine) -> Result<(), String> {
         // GetCreaturesInAOE (0x00672CC0 → 0x007E5E60): the area's creatures listed in the area of effect.
         let aoe = m.pop_object()?;
         let creatures = crate::game::combat::aoe::creatures_in(self.game.world, aoe);
@@ -36,7 +36,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn is_in_aoe(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_in_aoe(&self, m: &mut Machine) -> Result<(), String> {
         // IsInAOE (0x0066E040, aoe.md): whether the creature's list of the areas of effect
         // it has entered, as their scans keep it (+0xBA8, 0x006AE2B0), holds the id; FALSE for
         // anything not a creature, and for an id that is no area of effect (not looked up).

@@ -31,7 +31,7 @@ impl Functions<'_> {
     /// GetItemPropertyPower (`ScriptCommand::GETITEMPROPERTYPOWER` 0x00665570): the item, the property and the
     /// sub-items flag popped; the property's power summed over the item (`CCItem::SumPropertyPower`), its runes too
     /// where the flag is not 0; 0 for no item.
-    pub(crate) fn get_item_property_power(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_item_property_power(&self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let id = m.pop_int()?;
         let sub_items = m.pop_int()? != 0;
@@ -42,7 +42,7 @@ impl Functions<'_> {
 
     /// GetItemProperties (`ScriptCommand::GETITEMPROPERTIES` 0x00674260): the item and the sub-items flag popped;
     /// the item's property ids as an int array, its runes' too where the flag is not 0.
-    pub(crate) fn get_item_properties(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_item_properties(&self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let sub_items = m.pop_int()? != 0;
         let ids = item_props::item_property_ids(self.game.world, item, sub_items)

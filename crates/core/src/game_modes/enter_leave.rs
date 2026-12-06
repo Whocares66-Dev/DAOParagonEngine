@@ -153,7 +153,7 @@ impl World {
     /// with the animation let run (`SetWorldClocksStopped(1)` at 0x00692B17, [`Self::set_held`]), the party's area slots
     /// let go (0x00692BFA: the host's, on the switch published, [`GameMode::releases_party_area_slots`]) and the area's
     /// type 2 effects' visuals stopped (0x00692BFF).
-    fn cutscene_mode_enter(&mut self, host: &mut dyn FrameHost) {
+    fn cutscene_mode_enter(&mut self, host: &dyn FrameHost) {
         self.tell(crate::game_modes::roof_fade::ShowRoofsForScene { restore: false }); // 0x006929F4
         self.conversation_state_mut().cutscene_mode.enter();
         self.set_held(true);

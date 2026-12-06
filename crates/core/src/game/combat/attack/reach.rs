@@ -61,7 +61,7 @@ pub fn ranged_flight_seconds(game: &mut Game<'_>, attacker: u32, target: u32) ->
 }
 
 /// The prj_base `Flight` of a ranged attacker's projectile: none without a projectile row.
-fn ranged_flight(game: &mut Game<'_>, attacker: u32) -> Option<crate::game::combat::ability::Flight> {
+fn ranged_flight(game: &Game<'_>, attacker: u32) -> Option<crate::game::combat::ability::Flight> {
     crate::game::items::equipment::weapon_projectile(game.world, game.tables(), attacker)
         .and_then(|row| crate::game::combat::ability::Flight::read(game.tables(), row))
 }

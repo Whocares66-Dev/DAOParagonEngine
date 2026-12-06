@@ -13,7 +13,7 @@ impl Functions<'_> {
     // money moved in: DAOLib dev/script_commands/inventory.md), kept on the party object;
     // SetFollowerState moves a joining creature's own money in. The notice (bNotify) is
     // the interface's.
-    pub(crate) fn get_creature_money(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creature_money(&self, m: &mut Machine) -> Result<(), String> {
         // GetCreatureMoney (0x0066A980): 0 for anything not a creature.
         let o = m.pop_object()?;
         let v = if is_creature(self.game.world, o) {

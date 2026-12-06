@@ -525,7 +525,7 @@ fn full_screen_shown(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: &Talks,
     screen: Screen,
 ) {
@@ -549,7 +549,7 @@ pub(super) fn make_chains(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: &Talks,
     creature: u32,
     kind: i32,
@@ -611,7 +611,7 @@ fn abilities_chains(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: &Talks,
     creature: u32,
 ) {
@@ -697,7 +697,7 @@ pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64
 fn run_chargen(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: &Talks,
     creature: u32,
     kind: i32,
@@ -731,7 +731,7 @@ pub(crate) fn character_record_show(cx: &mut Cx) {
 fn run_event(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: &Talks,
     event: paragon_core::scripting::events::EventData,
 ) {

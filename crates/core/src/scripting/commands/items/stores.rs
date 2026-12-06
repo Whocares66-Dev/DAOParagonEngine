@@ -18,7 +18,7 @@ impl Functions<'_> {
     /// 0x00677881 and 0x00677897). It pops the object and pushes its store's money, -1 where the object is no store. So
     /// SetStoreMoney sets nothing: nMoney is never popped, and the script's stack is then two cells off what its
     /// compiler expected, as in the exe (whose VM does not check the depth). No shipped script calls it.
-    pub(crate) fn get_store_money(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_store_money(&self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         m.push(Value::Int(
             self.game
@@ -31,7 +31,7 @@ impl Functions<'_> {
 
     /// GetStoreMaxBuyPrice (`ScriptCommand::STOREGETMAXBUYPRICE` 0x0065A9F0): the most the store pays for a sale, -1
     /// where the object is no store.
-    pub(crate) fn get_store_max_buy_price(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_store_max_buy_price(&self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         m.push(Value::Int(
             self.game
@@ -46,7 +46,7 @@ impl Functions<'_> {
     /// (`ScriptCommand::STOREGETMARKUP_STOREGETMARKDOWN` 0x0065AB50, registered for both, 0x006778D9 and 0x00677905).
     /// It pushes the most the store pays for a sale (+0x478), not either percentage; 100 where the object is no store.
     /// No shipped script calls either.
-    pub(crate) fn get_store_mark_up_or_down(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_store_mark_up_or_down(&self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         m.push(Value::Int(
             self.game

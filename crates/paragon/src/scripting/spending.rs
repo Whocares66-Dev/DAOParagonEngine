@@ -16,7 +16,7 @@ use paragon_core::world::World;
 pub fn use_item(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
+    cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     caster: u32,
     item: u32,
@@ -45,7 +45,7 @@ pub struct LevelUpReport {
 pub fn level_up_points(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     creature: u32,
 ) -> Points {
@@ -63,7 +63,7 @@ pub fn level_up_points(
 pub fn level_up(
     world: &mut World,
     install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
+    cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     creature: u32,
     spend: &Spending,

@@ -33,7 +33,7 @@ impl Functions<'_> {
     }
 
     // IsControlled 0x00660C90: handler (DAOLib dev/script_commands)
-    pub(crate) fn is_controlled(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_controlled(&self, m: &mut Machine) -> Result<(), String> {
         // #34: IsControlled (0x006316D0): in the party's selection, the controlled
         // creature or any other the player has selected with it (party.rs).
         let o = m.pop_object()?;
@@ -42,7 +42,7 @@ impl Functions<'_> {
     }
 
     // GetGroupHostility 0x0065B920: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_group_hostility(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_group_hostility(&self, m: &mut Machine) -> Result<(), String> {
         // GetGroupHostility (0x0064B9A0, reaction.md): the matrix alone, overrides not
         // read; a group is never hostile to itself.
         let a = m.pop_int()?;
