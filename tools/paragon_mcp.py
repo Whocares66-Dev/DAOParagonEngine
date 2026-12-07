@@ -114,8 +114,11 @@ def launch(args):
     # Above normal, so the window never inherits the builds' BelowNormal (tools/env.ps1) and lags
     # behind rustc (the user, 2026-10-19).
     flags = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0)
+    # A new game or a loaded save chooses its own area (the origin's start, the save's area): no level named then.
+    starts_itself = "PARAGON_NEW_GAME" in env or "PARAGON_LOAD" in env
+    area = args.get("area") or (None if starts_itself else "bhm100ar_tower_level_1")
     process = subprocess.Popen(
-        [exe, args.get("area", "bhm100ar_tower_level_1")],
+        [exe] + ([area] if area else []),
         cwd=root,
         env=env,
         stdout=log,
@@ -366,7 +369,7 @@ TOOLS = {
     "paragon_launch": (
         launch,
         "Start Paragon (built with --features remote) on an area, with its remote control on. "
-        "area: an area or level (default bhm100ar_tower_level_1); env: more "
+        "area: an area or level (default bhm100ar_tower_level_1, none with PARAGON_NEW_GAME or PARAGON_LOAD in env); env: more "
         "PARAGON_* switches; waitSeconds; exe, or worktree (its target/debug/paragon.exe), for another "
         "build; port (default 15702; refused if anything answers there); instance, its name (default "
         "main), which the other tools take to choose among several.",
