@@ -812,20 +812,20 @@ fn a_line_passed_over_before_the_first_shown_acts_before_the_mode_is_entered() {
 #[test]
 fn a_continue_walked_through_lines_passed_over_offers_the_last_ones_replies() {
     /// Line `text` passed over (its Skip set), its action the script `name`.
-    fn passed(text: u32, children: &[u32], name: &str) -> Option<FileLine> {
+    fn passed(text: u32, children: &[u32], name: &str) -> FileLine {
         let mut l = npc(text, children);
         l.skip = true;
         l.action = script(name);
-        Some(l)
+        l
     }
     // The phylactery's walk (bhm700_phylacteryj, #590): a line shown whose continue leads through one line passed over
     // with no worded reply to a second passed over with two.
     let lines = vec![
         Some(npc(10, &[1])),
         Some(reply(0, &[2])),
-        passed(12, &[3], "first"),
+        Some(passed(12, &[3], "first")),
         Some(reply(0, &[4])),
-        passed(14, &[5, 6], "second"),
+        Some(passed(14, &[5, 6], "second")),
         Some(reply(15, &[])),
         Some(reply(16, &[])),
     ];
