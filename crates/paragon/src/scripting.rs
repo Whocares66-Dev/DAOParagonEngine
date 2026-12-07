@@ -91,6 +91,12 @@ pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero
     // The template load's sound set (0x006C06F0): the template's, until character creation's SetSoundSet.
     paragon_core::world::creature::set_sound_set::load_sound_set(world, hero, &t.sound_set);
     lay_template_looks(world, install, hero, template);
+    // `CCCreature::Load`'s last step (`OnCreated` 0x006C2010, called through slot 0x1D8 at 0x006AC060), with its model
+    // loaded: its melee rings built (#589: a hero with none could never be struck in melee). A save's or an import's
+    // record laid over the hero after this ends its load again (world_restore.rs, `restore_hero`).
+    crate::scripting::install_data::with_install_data(world, install, |f| {
+        paragon_core::world::creature::model_loaded::on_created(&mut f.game, hero);
+    });
     true
 }
 

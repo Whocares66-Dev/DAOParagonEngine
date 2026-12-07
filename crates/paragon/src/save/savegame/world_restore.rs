@@ -295,6 +295,9 @@ fn read_party(
             let state = if m.follower_state == 0 { 2 } else { m.follower_state };
             paragon_core::game::party::membership::set_follower_state(f.game.world, id, state);
             apply_creature(f, id, m);
+            // The end of the member's `CCCreature::Load` (0x006ABDC0, from `CCParty::Load` at 0x00637E8E): `OnCreated`
+            // (0x006C2010, slot 0x1D8 at 0x006AC060), its melee rings built among the rest (#589).
+            paragon_core::world::creature::model_loaded::on_created(&mut f.game, id);
             barred.push((id, m));
         }
         // The leader, as the party's read sets it (`ForScript_SetPartyLeader` called at 0x00637EDD; a leader the world
@@ -371,6 +374,10 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
             h.event_script.clone()
         };
     }
+    // The end of the hero's `CCCreature::Load` (0x006ABDC0, from `LoadCreatureFromTemplate` at 0x0069D834) over the
+    // saved record: `OnCreated` (0x006C2010, slot 0x1D8 at 0x006AC060), its melee rings built for the appearance the
+    // record gave it, its drawn weapons and statue byte given again, a dead hero's marker (#589).
+    paragon_core::world::creature::model_loaded::on_created(&mut f.game, hero);
 }
 
 /// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70), handed to core's `inventory_load`:
@@ -868,6 +875,59 @@ mod tests {
                 .contains(&(PLOT.to_owned(), [1 << FLAG, 0, 0, 0])),
             "the load reads the plot after"
         );
+    }
+
+    /// When a saved game is loaded, the hero and each member of the party's pool shall have their melee rings, so a foe
+    /// can claim a place about them (#589: a hero loaded from a save had none, and every melee attack on it failed with
+    /// no space in the ring). [`CCCreature::Load` 0x006ABDC0 calls `OnCreated` 0x006C2010 through slot 0x1D8 at
+    /// 0x006AC060, from `LoadCreatureFromTemplate` at 0x0069D834 for the hero and from `CCParty::Load` at 0x00637E8E
+    /// for the pool; `OnModelLoaded` 0x006C04C0 builds the rings at 0x006C058E]
+    #[test]
+    fn a_loaded_hero_and_its_party_have_melee_rings() {
+        /// Fixture: ids the save gives the hero, a pool member, the party and the module, above what the campaign's
+        /// world numbers.
+        const HERO: u32 = 0x0100_0001;
+        const MEMBER: u32 = 0x0100_0002;
+        const PARTY: u32 = 0x0100_0003;
+        const MODULE: u32 = 0x0100_0004;
+        /// Fixture: a companion's template the install has.
+        const MEMBER_TEMPLATE: &str = "gen00fl_alistair";
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let game = std::env::var("PARAGON_GAME").map_or_else(
+            |_| std::path::PathBuf::from(crate::GOG_INSTALL),
+            std::path::PathBuf::from,
+        );
+        let hero = SavedCreature {
+            id: HERO,
+            ..Default::default()
+        };
+        let member = SavedCreature {
+            id: MEMBER,
+            template: MEMBER_TEMPLATE.into(),
+            tag: MEMBER_TEMPLATE.into(),
+            ..Default::default()
+        };
+        let party = daolib_sys::save::SavedParty {
+            id: PARTY,
+            pool: vec![member],
+            ..Default::default()
+        };
+        let campaign = daolib_sys::save::SavedCampaign {
+            id: MODULE,
+            ..Default::default()
+        };
+        let save = Save::from_parts(campaign, hero, party, Vec::new(), Vec::new(), 0, 0);
+        let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
+        let cache = crate::scripting::ScriptCache::default();
+        let world = world_from_save_running(&game, &install, &talks, &save, (0.0, None), &cache);
+        for (who, id) in [("the hero", HERO), ("the pool's member", MEMBER)] {
+            assert!(
+                paragon_core::game::combat::melee_ring::ring_centre(&world, id, 0).is_some(),
+                "{who} has its melee rings"
+            );
+        }
     }
 
     /// `CCParty::Load` (0x00637D50) applies AutoLevelDefault, QuickbarLocked, HoldPositions and RunInDriveMode only
