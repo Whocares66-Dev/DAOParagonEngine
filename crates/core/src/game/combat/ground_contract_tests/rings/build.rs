@@ -152,6 +152,43 @@ fn a_rings_centre_stays_until_it_is_made_again() {
     }
 }
 
+/// Whenever the frame's client pass gives a creature its client update, the creature's rings shall be centred where it
+/// stands then, so a claim on them is made about the creature and not about the place its model was loaded at (#589:
+/// an attacker beside the hero found no place on a ring left where the hero's model was loaded); a creature off the
+/// shown list keeps its old centres. [AIUpdate 0x006BD4D0: the loop 0x006BD5D2..0x006BD5F4, UpdateMeleeRingCentre
+/// 0x006A3060; ClientAIMaster::Update 0x0064A2D0 at 0x0064A463]
+#[test]
+fn the_client_pass_centres_a_shown_creatures_rings_where_it_stands() {
+    /// The frame's seconds.
+    const STEP: f32 = 0.016;
+    // (case, whether it is shown, the centres made again)
+    let cases = [
+        ("shown: its client update makes them again", true, true),
+        ("off the shown list: no client update", false, false),
+    ];
+    let (old_node, new_node, new_at) = (xyz(5.0, 0.0, 0.0), xyz(7.0, 0.0, 0.0), xyz(10.0, 0.0, 0.0));
+    for (case, shown, again) in cases {
+        let mut world = World::default();
+        let c = with_nodes(&mut world, HANDS, Vec3::ZERO, &[(LEFT, old_node)]);
+        let _ = centres(&mut world, c);
+        if !shown {
+            crate::world::objects::scene::set_visibility_immediate(&mut world, c, false);
+        }
+        let o = world.place_mut(c).unwrap();
+        o.position = new_at;
+        o.orientation = Vec3::X;
+        world.model_state_mut(c).unwrap().posed.crust_nodes = vec![(LEFT, new_node)];
+        crate::frame::client_parts(&mut crate::scripting::delivery::functions(&mut world), STEP);
+        let want = if again {
+            [new_at + Vec3::X * MOST_OFFSET * OFFSET_SHARE, new_node]
+        } else {
+            [OFFSET_CENTRE, old_node]
+        };
+        let got = centres(&mut world, c);
+        assert!(near(got[0], want[0]) && near(got[1], want[1]), "{case}: {got:?}");
+    }
+}
+
 /// When a creature's model is built for a new appearance or loaded, the creature shall immediately hold no claim and no
 /// body on its rings, and have the rings of its appearance now. [CreateMeleeRings 0x006AC2A0 at 0x006AC2B4, from
 /// BuildModel 0x006BDC70 at 0x006BE1E6 and OnModelLoaded 0x006C04C0 at 0x006C058E]

@@ -34,8 +34,8 @@
 //!      tilt (0x006A7AE0), the look-at, the fade [world
 //!      `a_shown_object_gets_its_client_update_every_frame_outside_the_levels`]. The movement sounds are core's
 //!      ([`crate::audio::movement_sound_state`]), each creature's run by the host in its turn after its movement;
-//!    - (b) core's parts ([`client_parts`], #536): the shown corpses' decay (0x006BD58C), the cooldowns
-//!      (`TickCooldowns` 0x0071CA70), the quickbar (0x006BD6B0, 0x006BD6BE) [scripting
+//!    - (b) core's parts ([`client_parts`], #536): the shown corpses' decay (0x006BD58C), the melee rings' centres
+//!      (0x006BD5F4), the cooldowns (`TickCooldowns` 0x0071CA70), the quickbar (0x006BD6B0, 0x006BD6BE) [scripting
 //!      `the_frames_drain_comes_after_the_client_pass`];
 //!    - (c) last, the projectiles (`CProjectileManager::Update` 0x00679D20, 0x0064A4D2 to 0x0064A4F2), the host's part
 //!      [`HostPart::Projectiles`], over its level's rays [world `the_projectiles_fly_by_the_frames_step_above_0`; frame
@@ -242,11 +242,12 @@ pub const FRAME: [Declared; 8] = [
 
 /// Core's parts of the client pass (`ClientAIMaster::Update` 0x0064A2D0, called at 0x00641FC0), for every object whose
 /// client update runs this frame ([`World::client_secs`]): the cooldowns' tick (`TickCooldowns` 0x0071CA70), the shown
-/// corpses' decay (0x006BD58C), the quickbar's step and rebuild (0x006BD6B0, 0x006BD6BE). The drain after it so reads
-/// them as this frame's pass left them.
+/// corpses' decay (0x006BD58C), the melee rings' centres (0x006BD5F4), the quickbar's step and rebuild (0x006BD6B0,
+/// 0x006BD6BE). The drain after it so reads them as this frame's pass left them.
 pub fn client_parts(f: &mut Functions<'_>, seconds: f32) {
     crate::world::properties::tick_cooldowns(f.game.world, seconds); // TickCooldowns 0x0071CA70
     crate::game::combat::decay::decay_corpses_shown(&mut f.game, seconds); // 0x006BD58C
+    crate::game::combat::melee_ring::update_melee_ring_centres_shown(f.game.world, seconds); // 0x006BD5F4
     crate::gui::quickbar::update_quickbars_in_client_update(f, seconds); // 0x006BD6B0, 0x006BD6BE
 }
 

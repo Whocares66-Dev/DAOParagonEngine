@@ -664,6 +664,19 @@ pub fn update_melee_ring_centre(world: &mut World, creature: u32) {
     }
 }
 
+/// The client update's part of the rings (`CCCreature::AIUpdate` 0x006BD4D0: every ring's centre, the loop 0x006BD5D2
+/// to 0x006BD5F4 calling `UpdateMeleeRingCentre` 0x006A3060, after the movement (slot 0x110) and the corpse's decay,
+/// before the cooldowns' tick): each object whose client update runs this frame ([`World::client_secs`]: on
+/// `ClientAIMaster`'s list and past its throttle) has its rings' centres made again from where it stands now. A shown
+/// creature's rings follow it only here, so a claim on them stands about the creature, not where its model was loaded.
+pub fn update_melee_ring_centres_shown(world: &mut World, seconds: f32) {
+    for id in world.ids() {
+        if world.client_secs(id, seconds).is_some() {
+            update_melee_ring_centre(world, id);
+        }
+    }
+}
+
 /// A creature's slot 29 point as asked with `from` (`CCCreature` slot 29, `CCCreature::GetStrikePoint` `0x006A4EA0`,
 /// DAOLib dev/TURN_BASED.md): its position, overridden by the centre of the nearest usable ring
 /// ([`nearest_usable_ring`]); the position where none is usable. One source with the rings the approach claims. A
