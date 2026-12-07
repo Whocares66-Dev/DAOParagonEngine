@@ -804,6 +804,50 @@ fn a_line_passed_over_before_the_first_shown_acts_before_the_mode_is_entered() {
     );
 }
 
+/// When a shown line's continue walks through lines passed over to one whose replies are offered, the dialogue mode
+/// shall go on offering that last line's replies, not the shown line's continue, at each later offer of the timer, a
+/// Skip or a finished cut, and shall run each passed line's action once. [PlayLine 0x007F1EF0: +0x2C0 written at
+/// 0x007F2197; OfferReplies 0x007F1A40: the pass-through at 0x007F1E66; GameModeDialog::Update 0x0068DDD0: the offers
+/// on +0x2C0 at 0x0068DE90 and 0x0068E209; HandleMessage_SkipDialogMessage 0x0068DC10: 0x0068DCE4]
+#[test]
+fn a_continue_walked_through_lines_passed_over_offers_the_last_ones_replies() {
+    /// Line `text` passed over (its Skip set), its action the script `name`.
+    fn passed(text: u32, children: &[u32], name: &str) -> Option<FileLine> {
+        let mut l = npc(text, children);
+        l.skip = true;
+        l.action = script(name);
+        Some(l)
+    }
+    // The phylactery's walk (bhm700_phylacteryj, #590): a line shown whose continue leads through one line passed over
+    // with no worded reply to a second passed over with two.
+    let lines = vec![
+        Some(npc(10, &[1])),
+        Some(reply(0, &[2])),
+        passed(12, &[3], "first"),
+        Some(reply(0, &[4])),
+        passed(14, &[5, 6], "second"),
+        Some(reply(15, &[])),
+        Some(reply(16, &[])),
+    ];
+    let mut s = Stage::new(file(lines, &[0]));
+    s.begin();
+    s.skip_line();
+    let offered = |s: &Stage| s.mode.replies().iter().map(|r| r.line()).collect::<Vec<_>>();
+    assert_eq!(
+        offered(&s),
+        [Some(5), Some(6)],
+        "the continue walked to the last line passed over"
+    );
+    // The timer the pass-through wrote 0 runs out and offers again; then a Skip offers again.
+    s.update(0.1);
+    assert_eq!(offered(&s), [Some(5), Some(6)], "the timer's offer");
+    s.skip();
+    s.update(0.0);
+    assert_eq!(offered(&s), [Some(5), Some(6)], "a Skip's offer");
+    assert_eq!(s.mode.shown_line(), Some(0), "lines passed over are never shown");
+    assert_eq!((s.book.ran("first").len(), s.book.ran("second").len()), (1, 1));
+}
+
 // ---- The switches.
 
 /// When a line's switches of a phase apply, the conversation shall immediately, in the list's order, switch 1 on and 3

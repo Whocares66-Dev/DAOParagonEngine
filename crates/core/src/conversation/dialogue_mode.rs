@@ -78,6 +78,11 @@ pub struct Screen {
     forced: bool,
     /// The line shown (+0x174) and its speaker (+0x16C).
     shown: Option<u32>,
+    /// The NPC line last played (+0x2C0), shown or passed over: `PlayLine`'s tail writes it for every line of a
+    /// dialogue (0x007F2197), and the offers of a Skip (0x0068DCE4), a finished cut (0x0068DE90) and the timer
+    /// (0x0068E209) are of its replies. After a shown line's continue walks through lines passed over, it is the last
+    /// of them, whose replies are the ones on offer.
+    npc_line: Option<u32>,
     speaker: u32,
     /// A line shown that the host has not yet voiced: it plays the voice, the gesture and the revert of the last one.
     unvoiced: bool,
@@ -113,6 +118,12 @@ impl Screen {
     /// `ShowResponses` (0x00690B70): the replies offered, an empty list until the line's time is up.
     pub(super) fn offer(&mut self, replies: Vec<u32>) {
         self.replies = replies.into_iter().map(Reply::of).collect();
+    }
+
+    /// `PlayLine`'s tail in a dialogue (0x007F2197): the line played, shown or passed over, its action run, is the one
+    /// whose replies the mode offers ([`Screen::npc_line`]).
+    pub(super) fn played(&mut self, line: u32) {
+        self.npc_line = Some(line);
     }
 
     /// `OfferReplies`'s pass-through writes the line's timer 0 (0x007F1E66).
@@ -648,10 +659,12 @@ impl DialogueMode {
         SkipDialog::Passed { cut_skipped, took }
     }
 
-    /// The replies of the line shown offered now (`OfferReplies` 0x007F1A40 on +0x2C0, from the timer, a finished cut
-    /// or a Skip). A line passed over is never shown, so nothing is passed on from here.
+    /// The replies of the NPC line last played offered now (`OfferReplies` 0x007F1A40 on +0x2C0, from the timer, a
+    /// finished cut or a Skip): the line shown, or the last line passed over after it, whose own offer showed these
+    /// replies when the walk reached it. Nothing is passed on from here: the walk passes on from a line passed over in
+    /// its own offer, as it plays it (the walk's `play`).
     fn offer_shown(&mut self, talk: &mut Talk<'_>) {
-        let (Some(conversation), Some(line)) = (self.conversation.as_mut(), self.screen.shown) else {
+        let (Some(conversation), Some(line)) = (self.conversation.as_mut(), self.screen.npc_line) else {
             return;
         };
         conversation.offer_replies(talk, line, Some(&mut self.screen));

@@ -331,7 +331,8 @@ impl Conversation {
     ///    (`Clear(speaker, 0, 0)` at 0x007F20DD), and it is passed over (Skip, or neither text nor cut: +0x90 counted)
     ///    or shown (dialogue mode begun at the first, `BeginOnce` 0x007EED30; `GameModeDialog::ShowLine` 0x0068E250;
     ///    +0x90 = 0);
-    /// 4. the tail (0x007F215A): marked seen, made the current line, its action run, whose failure fails the line; a
+    /// 4. the tail (0x007F215A): marked seen, made the current line, its action run, whose failure fails the line; in a
+    ///    dialogue the line made the mode's NPC line (+0x2C0, 0x007F2197), shown or passed over, the probe's too; a
     ///    shown line has no replies until its time is up (`ShowResponses` of none, 0x007F21D5).
     ///
     /// Answers what was played and whether the line was passed over.
@@ -359,6 +360,11 @@ impl Conversation {
             }
             self.spoken.passed += 1;
             let played = if self.tail(talk, line, l) {
+                if self.kind == Kind::Dialogue
+                    && let Some(screen) = screen
+                {
+                    screen.played(line);
+                }
                 Played::GoesOn
             } else {
                 Played::Ends
@@ -396,6 +402,7 @@ impl Conversation {
         if !self.tail(talk, line, l) {
             return (Played::Ends, passed);
         }
+        screen.played(line);
         if !passed {
             screen.offer(Vec::new());
         }
