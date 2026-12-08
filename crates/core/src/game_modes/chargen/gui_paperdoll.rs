@@ -226,28 +226,17 @@ impl CharData {
     /// [`CharFields::attributes`] cannot hold, and each list's notice to its observers (slot +0x24 at 0x007BABEC,
     /// 0x007BABFD, 0x007BACD9, 0x007BADB5), which a `Vec` has none of.
     pub fn from_read(fields: CharFields) -> Self {
-        let mut abilities = Vec::new();
-        for a in fields.abilities {
-            if !abilities.contains(&a) {
-                abilities.push(a);
-            }
-        }
-        let mut portrait: Vec<f32> = Vec::new();
-        for f in fields.portrait {
-            if !portrait.contains(&f) {
-                portrait.push(f);
-            }
-        }
+        let (attribute_ids, attribute_points) = fields.attributes.into_iter().unzip();
         Self {
             gender: fields.gender,
             race: fields.race,
             class: fields.class,
             background: fields.background,
             name: fields.name,
-            attribute_ids: fields.attributes.iter().map(|(id, _)| *id).collect(),
-            attribute_points: fields.attributes.iter().map(|(_, points)| *points).collect(),
-            abilities,
-            portrait,
+            attribute_ids,
+            attribute_points,
+            abilities: push_unique(fields.abilities),
+            portrait: push_unique(fields.portrait),
             // The reader reads no preset name (no field 0x3D0FD among those it asks for): the record keeps the one its
             // constructor made empty. `LoadHeadFromCharFile` (0x007B4210) reads that field from the file itself.
             preset: String::new(),
@@ -275,14 +264,15 @@ impl CharData {
         preset: &str,
     ) -> Option<Self> {
         let hero = hero.filter(|_| has_head)?;
+        let (attribute_ids, attribute_points) = picks.attributes().unzip();
         Some(Self {
             gender: hero.gender,
             race: hero.race,
             class: hero.class,
             background: hero.background,
             name: hero.name,
-            attribute_ids: picks.attributes().map(|(id, _)| id).collect(),
-            attribute_points: picks.attributes().map(|(_, points)| points).collect(),
+            attribute_ids,
+            attribute_points,
             abilities: picks.abilities().to_vec(),
             portrait: portrait.to_list().to_vec(),
             preset: preset.to_owned(),
@@ -315,6 +305,16 @@ impl CharData {
     pub fn seeded_portrait(&self) -> Option<PortraitRecord> {
         PortraitRecord::from_list(&self.portrait)
     }
+}
+
+fn push_unique<T: PartialEq>(items: Vec<T>) -> Vec<T> {
+    let mut kept = Vec::new();
+    for item in items {
+        if !kept.contains(&item) {
+            kept.push(item);
+        }
+    }
+    kept
 }
 
 /// The files `LoadSeededCharacters` (0x007BB090) lists in the `SEEDEDCHARACTERS` folder: the pattern given `FindFiles`

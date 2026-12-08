@@ -5,6 +5,7 @@ use crate::game_modes::chargen::CHARGEN_CLASS;
 use crate::game_modes::chargen::CHARGEN_GENDER;
 use crate::game_modes::chargen::CHARGEN_RACE;
 use crate::game_modes::chargen::CHARGEN_SPECIALIZATION;
+use crate::game_modes::game_mode_controller::module_event;
 
 /// A `CharGenSelect*` message's choice (the GUICharGen handlers, GOG 0x00736760 gender, 0x00736860 race, 0x007369F0
 /// class, 0x00736B80 specialization, 0x00736C80 background): the event it raises and the paper creature's rebuild kind.
@@ -76,22 +77,17 @@ impl Select {
         // The id is a dword the handlers pass on as it is (`MOV EAX,[EBX+4]` 0x007367D6 to `SetObject` 0x007367E6, no
         // test between), read as every char-gen message reads it.
         let (creature, _, _) = creature_and_two(tokens);
-        if kind == SelectKind::Specialization {
-            Self {
-                kind,
-                creature,
-                old: 0,
-                new: n(1),
-                update: n(2) != 0,
-            }
+        let (old, new, update_idx) = if kind == SelectKind::Specialization {
+            (0, n(1), 2)
         } else {
-            Self {
-                kind,
-                creature,
-                old: n(1),
-                new: n(2),
-                update: n(3) != 0,
-            }
+            (n(1), n(2), 3)
+        };
+        Self {
+            kind,
+            creature,
+            old,
+            new,
+            update: n(update_idx) != 0,
         }
     }
 
@@ -125,12 +121,12 @@ impl Select {
             .events()
             .into_iter()
             .map(|ints| {
-                let mut e = crate::scripting::events::EventData::new(self.kind.event());
-                e.creator = module;
-                e.target = module;
-                e.data.set_objects(vec![self.creature]);
-                e.data.set_ints(ints);
-                SelectStep::DeliverNow(Box::new(e))
+                SelectStep::DeliverNow(Box::new(module_event(
+                    module,
+                    self.kind.event(),
+                    vec![self.creature],
+                    ints,
+                )))
             })
             .collect();
         if self.update {
@@ -200,12 +196,12 @@ impl AssignAttribute {
     /// (`AIMaster::DeliverNow(module, module, 10, event)` 0x007FCE3D). The message is always handled (`MOV AL,1`
     /// 0x007FCE42).
     pub fn handle_message(&self, module: u32) -> crate::scripting::events::EventData {
-        let mut e = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_ASSIGN_ATTRIBUTES);
-        e.creator = module;
-        e.target = module;
-        e.data.set_objects(vec![self.creature]);
-        e.data.set_ints(vec![self.attribute, self.points]);
-        e
+        module_event(
+            module,
+            crate::gui::levelup::CHARGEN_ASSIGN_ATTRIBUTES,
+            vec![self.creature],
+            vec![self.attribute, self.points],
+        )
     }
 }
 
@@ -242,12 +238,12 @@ impl AssignAbility {
     pub fn handle_message(&self, world: &crate::world::World) -> Option<crate::scripting::events::EventData> {
         let module = world.module();
         world.get(module)?;
-        let mut e = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_ASSIGN_ABILITIES);
-        e.creator = module;
-        e.target = module;
-        e.data.set_objects(vec![self.creature]);
-        e.data.set_ints(vec![self.ability, self.specialization]);
-        Some(e)
+        Some(module_event(
+            module,
+            crate::gui::levelup::CHARGEN_ASSIGN_ABILITIES,
+            vec![self.creature],
+            vec![self.ability, self.specialization],
+        ))
     }
 }
 
@@ -319,11 +315,12 @@ pub enum CharGenEndStep {
 /// Left to Rust's values: the event's allocation (0x50 bytes, `operator new` 0x00413660 at 0x007FCF9A) and its null
 /// test.
 pub fn handle_message_auto_level_up_message(module: u32, creature: u32) -> crate::scripting::events::EventData {
-    let mut e = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_AUTOLEVEL);
-    e.creator = module;
-    e.target = module;
-    e.data.set_objects(vec![creature]);
-    e
+    module_event(
+        module,
+        crate::gui::levelup::CHARGEN_AUTOLEVEL,
+        vec![creature],
+        Vec::new(),
+    )
 }
 
 /// `GUI::GUICharGenBase::HandleMessage_CharGenEndMessage` (0x007FCA90): the end of creation (mode 0) or of a level-up
@@ -359,12 +356,12 @@ pub fn handle_message_char_gen_end_message(
         } else if heros_end {
             steps.push(CharGenEndStep::SendOnlineTelemetry);
         }
-        let mut e = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_END);
-        e.creator = module;
-        e.target = module;
-        e.data.set_objects(vec![message.creature]);
-        e.data.set_ints(vec![message.mode, message.exit]);
-        steps.push(CharGenEndStep::DeliverNow(Box::new(e)));
+        steps.push(CharGenEndStep::DeliverNow(Box::new(module_event(
+            module,
+            crate::gui::levelup::CHARGEN_END,
+            vec![message.creature],
+            vec![message.mode, message.exit],
+        ))));
         let hero_creature = world
             .get(hero)
             .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);

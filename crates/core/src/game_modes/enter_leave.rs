@@ -18,6 +18,7 @@
 //! its rules are (the cutscene mode's, the loading state, character creation's, the movie's, the picker's).
 
 use super::game_mode_controller::FrameHost;
+use super::roof_fade::ShowRoofsForScene;
 use crate::gui::GameMode;
 use crate::world::World;
 
@@ -147,7 +148,7 @@ impl World {
         if std::mem::take(&mut self.modes.dialog.began) {
             use crate::input::{modes::Slot, tables::Group};
             self.input_mut().modes.deactivate(Slot::GameMode, Group::GameModeDialog);
-            self.tell(crate::game_modes::roof_fade::ShowRoofsForScene { restore: true });
+            self.tell(ShowRoofsForScene { restore: true });
         }
         host.delete_conversation(self);
         self.released_walkers = self.conversation_state_mut().keep_out.leave();
@@ -162,7 +163,7 @@ impl World {
     /// area slots let go (0x00692BFA: the host's, on the switch published, [`GameMode::releases_party_area_slots`]) and
     /// the area's type 2 effects' visuals stopped (0x00692BFF).
     fn cutscene_mode_enter(&mut self, host: &dyn FrameHost) {
-        self.tell(crate::game_modes::roof_fade::ShowRoofsForScene { restore: false }); // 0x006929F4
+        self.tell(ShowRoofsForScene { restore: false }); // 0x006929F4
         self.conversation_state_mut().cutscene_mode.enter();
         self.set_held(true);
         self.clear_current_area_type2_visuals(host);
@@ -175,7 +176,7 @@ impl World {
         self.conversation_state_mut().cutscene_mode.subtitle_mut().clear(None);
         host.end_cutscene(self);
         self.set_held(false);
-        self.tell(crate::game_modes::roof_fade::ShowRoofsForScene { restore: true });
+        self.tell(ShowRoofsForScene { restore: true });
     }
 
     /// The dialogue's and the cut's enters alike, after the party's area slots are let go:

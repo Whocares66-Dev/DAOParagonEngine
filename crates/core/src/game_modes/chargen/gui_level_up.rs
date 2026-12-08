@@ -2,7 +2,7 @@
 
 use crate::game_modes::chargen::CHARGEN_SPECIALIZATION;
 use crate::game_modes::chargen::CHARGEN_START;
-use crate::game_modes::chargen::gui_char_gen::module_event;
+use crate::game_modes::game_mode_controller::module_event;
 
 /// `GUI::GUILevelUp::HandleMessage_CharGenStartMessage` (0x00733D10): the level-up screen's start, CHARGEN_START
 /// (`[event+0x20] = 0x2C` at 0x00733D8C) from the module to it, object 0 the message's creature (+4, 0x00733D77) and
@@ -14,7 +14,7 @@ pub fn level_up_handle_message_char_gen_start_message(
     creature: u32,
     mode: i32,
 ) -> crate::scripting::events::EventData {
-    module_event(module, CHARGEN_START, creature, mode)
+    module_event(module, CHARGEN_START, vec![creature], vec![mode])
 }
 
 /// `GUI::GUILevelUp::HandleMessage_CharGenSelectLevelupClassMessage` (0x00733DD0): the level-up screen's
@@ -26,5 +26,5 @@ pub fn level_up_handle_message_char_gen_select_levelup_class_message(
     creature: u32,
     class: i32,
 ) -> crate::scripting::events::EventData {
-    module_event(module, CHARGEN_SPECIALIZATION, creature, class)
+    module_event(module, CHARGEN_SPECIALIZATION, vec![creature], vec![class])
 }

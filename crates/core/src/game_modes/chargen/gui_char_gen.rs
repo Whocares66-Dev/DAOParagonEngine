@@ -5,6 +5,7 @@ use crate::game_modes::chargen::CHARGEN_START;
 use crate::game_modes::chargen::CHARGEN_VOICE;
 use crate::game_modes::chargen::cc_player::reset_for_char_gen;
 use crate::game_modes::chargen::gui_char_gen_base::creature_and_two;
+use crate::game_modes::game_mode_controller::module_event;
 
 /// A `CharGenSelectAppearanceAndSoundSet` message as the movie sends it, `<creature> <n> <sound set>` (message +4, +8,
 /// +0xC). The handler reads only +4 (`MOV EAX,[EBX+0x4]` at 0x00736E86) and +0xC (`ADD EBX,0xC` at 0x00736E9B), so
@@ -54,6 +55,15 @@ pub enum CharGenStartStep {
     DeliverNow(Box<crate::scripting::events::EventData>),
 }
 
+fn live_module(world: &crate::world::World) -> u32 {
+    let module = world.module();
+    if world.get(module).is_some() {
+        module
+    } else {
+        crate::scripting::value::OBJECT_INVALID
+    }
+}
+
 /// `GUI::GUICharGen::HandleMessage_CharGenStartMessage` (0x00736680): creation's start. Where the screen has its
 /// paperdoll it refreshes its source creature first. Then CHARGEN_START ([`CHARGEN_START`], `[event+0x20] = 0x2C` at
 /// 0x0073671D) from the module to it, or from and to OBJECT_INVALID where there is none (`OR EDI,0xFFFFFFFF` at
@@ -65,9 +75,7 @@ pub fn handle_message_char_gen_start_message(
     mode: i32,
     paperdoll: bool,
 ) -> Vec<CharGenStartStep> {
-    let module = Some(world.module())
-        .filter(|m| world.get(*m).is_some())
-        .unwrap_or(crate::scripting::value::OBJECT_INVALID);
+    let module = live_module(world);
     let mut steps = Vec::new();
     if paperdoll {
         steps.push(CharGenStartStep::RefreshSourceCreature);
@@ -75,20 +83,10 @@ pub fn handle_message_char_gen_start_message(
     steps.push(CharGenStartStep::DeliverNow(Box::new(module_event(
         module,
         CHARGEN_START,
-        creature,
-        mode,
+        vec![creature],
+        vec![mode],
     ))));
     steps
-}
-
-/// An event of `kind` from `module` to it, object 0 `creature` and int 0 `int`: the shape these handlers share.
-pub(super) fn module_event(module: u32, kind: i32, creature: u32, int: i32) -> crate::scripting::events::EventData {
-    let mut e = crate::scripting::events::EventData::new(kind);
-    e.creator = module;
-    e.target = module;
-    e.data.set_objects(vec![creature]);
-    e.data.set_ints(vec![int]);
-    e
 }
 
 /// The name an unnamed hero is given: the string at 0x00B1B250 (`CharGenSelectNameMessage`'s, pushed at 0x00736F66).
@@ -121,21 +119,15 @@ pub fn handle_message_char_gen_select_name_message(
     creature: u32,
     temp_name: &str,
 ) -> Vec<SelectNameStep> {
-    let module = Some(world.module())
-        .filter(|m| world.get(*m).is_some())
-        .unwrap_or(crate::scripting::value::OBJECT_INVALID);
     let mut steps = Vec::new();
     let name = if temp_name.is_empty() {
         steps.push(SelectNameStep::WriteTempCharName(UNNAMED_HERO.to_owned()));
-        UNNAMED_HERO.to_owned()
+        UNNAMED_HERO
     } else {
-        temp_name.to_owned()
+        temp_name
     };
-    let mut e = crate::scripting::events::EventData::new(CHARGEN_NAME);
-    e.creator = module;
-    e.target = module;
-    e.data.set_objects(vec![creature]);
-    e.data.set_strings(vec![name]);
+    let mut e = module_event(live_module(world), CHARGEN_NAME, vec![creature], Vec::new());
+    e.data.set_strings(vec![name.to_owned()]);
     steps.push(SelectNameStep::DeliverNow(Box::new(e)));
     steps.push(SelectNameStep::SetHero(creature));
     steps
@@ -153,13 +145,8 @@ pub fn handle_message_char_gen_select_appearance_and_sound_set(
     message: &SelectAppearanceAndSoundSet,
     paperdoll: bool,
 ) -> Vec<AppearanceAndSoundSetStep> {
-    let module = Some(world.module())
-        .filter(|m| world.get(*m).is_some())
-        .unwrap_or(crate::scripting::value::OBJECT_INVALID);
-    let mut e = crate::scripting::events::EventData::new(CHARGEN_VOICE);
-    e.creator = module;
-    e.target = module;
-    e.data.set_objects(vec![message.creature]);
+    let module = live_module(world);
+    let mut e = module_event(module, CHARGEN_VOICE, vec![message.creature], Vec::new());
     e.data.set_strings(vec![message.sound_set.clone()]);
     let mut steps = vec![AppearanceAndSoundSetStep::DeliverNow(Box::new(e))];
     if paperdoll {
@@ -343,12 +330,13 @@ pub fn handle_message_char_gen_reset_creature_message(
     world: &mut crate::world::World,
     load_template: impl FnOnce(&mut crate::world::World, u32) -> bool,
 ) -> Vec<ResetCreatureStep> {
-    let mut steps = vec![ResetCreatureStep::ClearCharGenCreature];
     reset_for_char_gen(world, load_template);
     let hero = world.hero();
-    steps.push(ResetCreatureStep::RefreshPaperdoll(hero));
-    steps.push(ResetCreatureStep::SetCharGenCreature(hero));
-    steps
+    vec![
+        ResetCreatureStep::ClearCharGenCreature,
+        ResetCreatureStep::RefreshPaperdoll(hero),
+        ResetCreatureStep::SetCharGenCreature(hero),
+    ]
 }
 
 /// One step of [`handle_message_update_hero_appearance_message`], in order, for the host to carry out.

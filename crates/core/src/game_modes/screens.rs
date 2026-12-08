@@ -136,13 +136,16 @@ pub fn picker_start(world: &World) -> (Vec<u32>, Vec<u32>) {
     (chosen, locked)
 }
 
+fn is_active_or_available(world: &World, who: u32) -> bool {
+    matches!(
+        crate::game::party::membership::follower_state(world, who),
+        ACTIVE | AVAILABLE
+    )
+}
+
 /// Whether an entry can be toggled: not the hero, and in follower state ACTIVE (1) or AVAILABLE (2); 3, 5 and 7 never.
 fn togglable(world: &World, who: u32) -> bool {
-    who != world.hero()
-        && matches!(
-            crate::game::party::membership::follower_state(world, who),
-            ACTIVE | AVAILABLE
-        )
+    who != world.hero() && is_active_or_available(world, who)
 }
 
 /// A free slot of the picker's four (the slot array's -1, +0x124): `chosen` keeps a deselected entry's place as this,
@@ -165,10 +168,7 @@ pub const PICKER_FREE: u32 = u32::MAX;
 pub fn picker_toggle(world: &mut World, chosen: &mut Vec<u32>, status: i32, who: u32) -> bool {
     if status != PP_GUI_STATUS_USE
         || who == crate::game::party::membership::leader(world.party_state())
-        || !matches!(
-            crate::game::party::membership::follower_state(world, who),
-            ACTIVE | AVAILABLE
-        )
+        || !is_active_or_available(world, who)
     {
         return false;
     }
@@ -294,11 +294,8 @@ pub fn picker_clear(world: &World, chosen: &mut Vec<u32>, locked: &[u32], status
 /// event: only `AIMaster::Update` (0x0064AF00) delivers it, so it waits for a frame that runs the world.
 fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {
     let module = world.module();
-    let mut e = EventData::new(kind);
-    e.creator = module;
-    e.target = module;
-    e.data.set_objects(object.into_iter().collect());
-    world.add_event_now(e.target, e);
+    let e = super::game_mode_controller::module_event(module, kind, object.into_iter().collect(), Vec::new());
+    world.add_event_now(module, e);
 }
 
 /// Accept (0x00766C10), over the picker's own entry states (an entry is 1 if chosen, else 2, for the followers in world

@@ -106,11 +106,7 @@ impl Chargen {
                 .iter()
                 .map(|a| (crate::gui::levelup::CHARGEN_ASSIGN_ABILITIES, vec![*a, 0], vec![])),
         );
-        let name = if self.name.is_empty() {
-            UNNAMED_HERO.to_owned()
-        } else {
-            self.name.clone()
-        };
+        let name = if self.name.is_empty() { UNNAMED_HERO } else { &self.name }.to_owned();
         steps.push((CHARGEN_NAME, vec![], vec![name]));
         steps
     }
@@ -134,15 +130,18 @@ impl Picks {
     /// refund) and an entry that comes to 0 is erased; an attribute not there yet is inserted with the points as given,
     /// even 0. The sum is a 32-bit add that wraps (`ADD EDX,[ESI+0x10]` 0x007B7139).
     pub fn assign_attribute(&mut self, attribute: u32, points: i32) {
-        match self.attributes.get_mut(&attribute) {
-            Some(total) => {
-                *total = total.wrapping_add(points);
-                if *total == 0 {
-                    self.attributes.remove(&attribute);
+        use std::collections::btree_map::Entry;
+        match self.attributes.entry(attribute) {
+            Entry::Occupied(mut e) => {
+                let total = e.get().wrapping_add(points);
+                if total == 0 {
+                    e.remove();
+                } else {
+                    *e.get_mut() = total;
                 }
             }
-            None => {
-                self.attributes.insert(attribute, points);
+            Entry::Vacant(e) => {
+                e.insert(points);
             }
         }
     }
@@ -151,11 +150,11 @@ impl Picks {
     /// the ability back (its absolute value is removed), any other is added once. The kind (the message's +0xC) is not
     /// read.
     pub fn assign_ability(&mut self, ability: i32) {
+        let id = ability.unsigned_abs();
         if ability < 0 {
-            let taken = ability.unsigned_abs();
-            self.abilities.retain(|a| *a != taken);
-        } else if !self.abilities.contains(&ability.unsigned_abs()) {
-            self.abilities.push(ability.unsigned_abs());
+            self.abilities.retain(|&a| a != id);
+        } else if !self.abilities.contains(&id) {
+            self.abilities.push(id);
         }
     }
 

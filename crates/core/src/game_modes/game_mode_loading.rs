@@ -250,9 +250,10 @@ impl World {
         if self.loading_routine() != Some(LoadRoutine::AreaLoadSteps) {
             return;
         }
-        let area_load_events = crate::world::area::AREALOAD_PRELOADEXIT
-            ..=crate::world::area::AREALOAD_POSTLOADEXIT + crate::world::area::SAVED_LOAD_STEP;
-        if area_load_events.into_iter().any(|kind| self.has_queued(kind)) {
+        if (crate::world::area::AREALOAD_PRELOADEXIT
+            ..=crate::world::area::AREALOAD_POSTLOADEXIT + crate::world::area::SAVED_LOAD_STEP)
+            .any(|kind| self.has_queued(kind))
+        {
             return;
         }
         self.set_loading_lod(); // step 6, 0x006C9199

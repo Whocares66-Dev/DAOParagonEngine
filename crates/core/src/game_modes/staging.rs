@@ -391,6 +391,19 @@ pub fn turn_step(angle: f32, dt: f32) -> f32 {
     angle.clamp(-most, most)
 }
 
+/// The item in `items` strictly nearest `leader` in xy under `NO_ENTRY_YET` (`f32::MAX`), with its index.
+fn nearest_by<T>(items: impl IntoIterator<Item = T>, leader: Vec3, pos: impl Fn(&T) -> Vec3) -> Option<(usize, T)> {
+    let mut best: Option<(usize, T, f32)> = None;
+    for (i, item) in items.into_iter().enumerate() {
+        let far = distance_2d(pos(&item), leader);
+        let limit = best.as_ref().map_or(NO_ENTRY_YET, |b| b.2);
+        if far < limit {
+            best = Some((i, item, far));
+        }
+    }
+    best.map(|(i, item, _)| (i, item))
+}
+
 /// The area's stage entry a line's cut stands on: of those with the line's name, the nearest to the party leader in xy,
 /// the z term zeroed (`CCArea::FindNearestNamedEntry` 0x0067CDD0, `fldz; fmul` at 0x0067CEB6). The leader is the
 /// party's +0x1E8 (`SetStageByTag` 0x007D2AA0), not the hero. The distance is the rounded one [`distance_2d`] measures
@@ -399,14 +412,7 @@ pub fn turn_step(angle: f32, dt: f32) -> f32 {
 /// ah, 0x41` at 0x0067CEE1), the best starting at [`NO_ENTRY_YET`]: the first of equals, and none at that distance or
 /// past it.
 pub fn nearest_entry_xy(entries: &[Vec3], leader: Vec3) -> Option<usize> {
-    let mut best = (None, NO_ENTRY_YET);
-    for (i, e) in entries.iter().enumerate() {
-        let far = distance_2d(*e, leader);
-        if far < best.1 {
-            best = (Some(i), far);
-        }
-    }
-    best.0
+    nearest_by(entries.iter().copied(), leader, |&p| p).map(|(i, _)| i)
 }
 
 /// The distance `FindNearestNamedEntry` starts its search from, the float at 0x00AF0D18 (0x0067CDDC): `f32::MAX`.
@@ -452,9 +458,7 @@ pub fn set_stage_by_tag(
         let speaker = speaker?;
         (speaker, (leader - speaker).normalized())
     } else {
-        let named: Vec<&StageEntry> = entries.iter().filter(|e| e.tag == stage).collect();
-        let places: Vec<Vec3> = named.iter().map(|e| e.at).collect();
-        let e = named[nearest_entry_xy(&places, leader)?];
+        let (_, e) = nearest_by(entries.iter().filter(|e| e.tag == stage), leader, |e| e.at)?;
         (e.at, e.facing)
     };
     let radians = crate::math::angle::degrees_to_radians(facing.to_angle());

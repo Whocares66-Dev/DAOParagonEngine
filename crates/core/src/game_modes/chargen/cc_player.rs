@@ -1,5 +1,18 @@
 //! `CCPlayer`'s part in character generation: `ResetForCharGen` and `CreateHeroFromChargen`.
 
+fn replace_party_and_hero(
+    world: &mut crate::world::World,
+    load_template: impl FnOnce(&mut crate::world::World, u32) -> bool,
+) -> Option<u32> {
+    let old = world.hero();
+    if world.get(old).is_some() {
+        world.destroy(old);
+    }
+    crate::game::party::player::destroy_party(world);
+    world.create_party();
+    crate::game::party::player::create_hero(world, load_template)
+}
+
 /// `CCPlayer::ResetForCharGen` (0x0069E120), which the creation screen's `CharGenResetCreature` runs (0x00738410, the
 /// call at 0x0073848E) as its first scene starts: the play time back to 0 (`ResetPlayTime` 0x0069D2B0, the call at
 /// 0x0069E124), the hero deleted where there is one (its deleting destructor, slot 0, at 0x0069E14B; none skips it,
@@ -15,13 +28,7 @@ pub fn reset_for_char_gen(
     load_template: impl FnOnce(&mut crate::world::World, u32) -> bool,
 ) -> u32 {
     world.reset_play_time();
-    let old = world.hero();
-    if world.get(old).is_some() {
-        world.destroy(old);
-    }
-    crate::game::party::player::destroy_party(world);
-    world.create_party();
-    crate::game::party::player::create_hero(world, load_template);
+    replace_party_and_hero(world, load_template);
     let hero = world.hero();
     // The rest of `LoadFromSavegame(NULL)` (0x0069E161): the party's hero must be there for its entry events; the
     // answer is dropped (the exe's call returns nothing, 0x0069E166).
@@ -66,13 +73,7 @@ pub fn create_hero_from_chargen(
     if !saved.has_hero || !saved.has_party {
         return false;
     }
-    let old = world.hero();
-    if world.get(old).is_some() {
-        world.destroy(old);
-    }
-    crate::game::party::player::destroy_party(world);
-    world.create_party();
-    let made = crate::game::party::player::create_hero(world, load_hero).is_some();
+    let made = replace_party_and_hero(world, load_hero).is_some();
     let hero = world.hero();
     // The active party's count (0x0062F9D0 at 0x0069DFC1).
     let joined = |w: &crate::world::World| !crate::game::party::membership::members(w).is_empty();

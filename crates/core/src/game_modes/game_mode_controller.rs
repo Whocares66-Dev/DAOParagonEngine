@@ -83,12 +83,26 @@ pub fn publish_switch(world: &mut bevy_ecs::world::World, switch: Switch) {
     world.run_schedule(bevy_state::state::StateTransition);
 }
 
-/// What the second take of a switch gave (`TakeRequest` 0x00640C60 called again at 0x00641DE9).
-enum SecondTake {
-    /// A request from the stack that replaces the first, its data accepted: its mode.
-    Request(GameMode),
-    /// The take ended with nothing taken at a data mode's request with no data: the first request stands.
+/// What taking from the controller's queue gave (`TakeRequest` 0x00640C60).
+enum QueueTake {
+    /// A request from the queue whose data was accepted: its mode and force flag.
+    Accepted(GameMode, bool),
+    /// The take ended with nothing taken at a data mode's request with no data.
     Ended,
+    /// Every queued request was dropped or the queue was empty.
+    Empty,
+}
+
+/// Builds a module-to-module script event with object and integer payloads.
+pub(super) fn module_event(module: u32, kind: i32, objects: Vec<u32>, ints: Vec<i32>) -> EventData {
+    let mut e = EventData::new(kind);
+    e.creator = module;
+    e.target = module;
+    e.data.set_objects(objects);
+    if !ints.is_empty() {
+        e.data.set_ints(ints);
+    }
+    e
 }
 
 /// The exe's `GameModeController` (0xD8 bytes, one for the run, made by `CClientExoApp::Initialize` at 0x005DC030,
@@ -208,12 +222,7 @@ impl GameModeController {
     /// A loading request for an area transition (kinds 4, 5, 7) replaces the newest queued one of those kinds in its
     /// place, with its force and data (0x00641534 to 0x006415A7), instead of joining the queue.
     pub fn set_game_mode(&mut self, mode: GameMode, force: bool, data: Option<crate::gui::ModeData>) -> bool {
-        if mode == GameMode::Invalid {
-            self.base_mode = mode;
-            self.base_force = force;
-            return false;
-        }
-        if mode.is_base() {
+        if mode == GameMode::Invalid || mode.is_base() {
             self.base_mode = mode;
             self.base_force = force;
             return crate::game_modes::screens::mode_saving(mode) == Some(false);
@@ -445,15 +454,19 @@ impl World {
 pub struct CutscenesAsked(pub Vec<(String, Vec<(String, u32)>)>);
 
 impl World {
+    fn insert_forced(&mut self, mode: GameMode, data: crate::gui::ModeData) {
+        self.game_mode_controller_mut().insert_request(crate::gui::ModeRequest {
+            mode,
+            force: true,
+            data: Some(data),
+        });
+    }
+
     /// A conversation asked for (`GameModeController::SetGameMode(4, 1, data)`, 0x006414A0): the request joins the
     /// queue with its conversation, and the controller's take hands it to the dialogue mode's `AcceptData` (0x0068FDA0,
     /// [`FrameHost::accept_conversation`]) once the current mode gives way to it.
     pub fn ask_conversation(&mut self, request: ConversationRequest) {
-        self.game_mode_controller_mut().insert_request(crate::gui::ModeRequest {
-            mode: GameMode::Dialog,
-            force: true,
-            data: Some(crate::gui::ModeData::Conversation(request)),
-        });
+        self.insert_forced(GameMode::Dialog, crate::gui::ModeData::Conversation(request));
     }
 
     /// A slideshow a script asked for (`ScriptCommand::BEGINSLIDESHOW` 0x0065DC30: `Create(-1, -1, name, 1)`, then its
@@ -498,11 +511,10 @@ impl World {
     /// 0x0066D467): the request joins the queue with its cut, whatever the mode, and the controller's update takes it
     /// once the mode gives way to it, handing the cut to the cutscene mode as it is entered.
     pub fn load_cutscene(&mut self, name: String, replacements: Vec<(String, u32)>) {
-        self.game_mode_controller_mut().insert_request(crate::gui::ModeRequest {
-            mode: GameMode::Cutscene,
-            force: true,
-            data: Some(crate::gui::ModeData::Cutscene { name, replacements }),
-        });
+        self.insert_forced(
+            GameMode::Cutscene,
+            crate::gui::ModeData::Cutscene { name, replacements },
+        );
     }
 
     /// The walkers the dialogue mode's leave let go, for the host to set each one's wait to run out
@@ -611,6 +623,34 @@ impl World {
         }
     }
 
+    /// The queue side of `GameModeController::TakeRequest` (0x00640C60): pops requests until one is accepted or
+    /// missing data ends the take, dropping unforced requests for `against` and refused data.
+    fn take_queued_request(&mut self, against: GameMode, host: &mut dyn FrameHost) -> QueueTake {
+        while let Some(request) = self.game_mode_controller_mut().requests.pop_front() {
+            if !request.force && request.mode == against {
+                continue;
+            }
+            if request.mode.slots().takes_data && request.data.is_none() {
+                return QueueTake::Ended;
+            }
+            if !self.accept_data(request.data, host) {
+                continue;
+            }
+            return QueueTake::Accepted(request.mode, request.force);
+        }
+        QueueTake::Empty
+    }
+
+    /// The base-request side of `GameModeController::TakeRequest` (0x00640C60): answers the base mode when the gate
+    /// allows taking from the base request and it is forced or differs from `against`.
+    fn take_base_request(&self, against: GameMode) -> Option<GameMode> {
+        if !self.take_gate(false) {
+            return None;
+        }
+        let c = self.game_mode_controller();
+        (c.base_mode != against || c.base_force).then_some(c.base_mode)
+    }
+
     /// `GameModeController::TakeRequest` (0x00640C60) and the switch to what it took: the oldest request on the queue
     /// (the back popped at 0x00640D0F), else the base request (+0x8C), which is not cleared. A request for the current
     /// mode, not forced, is dropped: from the queue the take goes on to the next (0x00640C80), from the base request it
@@ -622,30 +662,16 @@ impl World {
     /// finished) a take whose requests were all dropped ends with nothing taken (0x00640CC1 to 0x00640D86, false at
     /// 0x00640E2B) and the base request waits. Answers the switch made, if any.
     fn take_and_switch(&mut self, host: &mut dyn FrameHost) -> Option<Switch> {
-        loop {
-            let Some(request) = self.game_mode_controller_mut().requests.pop_front() else {
-                if !self.take_gate(false) {
-                    return None;
-                }
-                let base = self.game_mode_controller().base_mode;
+        let current = self.game_mode_controller().current;
+        match self.take_queued_request(current, host) {
+            QueueTake::Accepted(mode, force) => self.switch_taken(mode, force, host, false),
+            QueueTake::Ended => None,
+            QueueTake::Empty => {
                 // A forced request for the current mode is taken all the same (0x00640D3E); an unforced one is dropped
                 // (0x00640D45). The request keeps its mode; its force word is zeroed by the switch (0x00641EB7).
-                let taken = base != self.game_mode_controller().current || self.game_mode_controller().base_force;
-                if taken {
-                    return self.switch_taken(base, true, host, true);
-                }
-                return None;
-            };
-            if !request.force && request.mode == self.game_mode_controller().current {
-                continue;
+                let base = self.take_base_request(current)?;
+                self.switch_taken(base, true, host, true)
             }
-            if request.mode.slots().takes_data && request.data.is_none() {
-                return None;
-            }
-            if !self.accept_data(request.data, host) {
-                continue;
-            }
-            return self.switch_taken(request.mode, request.force, host, false);
         }
     }
 
@@ -676,36 +702,10 @@ impl World {
         }
     }
 
-    /// The second `TakeRequest` of a switch whose first request came from the base request (0x00641DB7, 0x00641DC6, the
-    /// CALL to `TakeRequest` 0x00640C60 at 0x00641DE9): after the old mode's leave, a request the leave queued (a
-    /// conversation's end action loading a cut, a cut's end script asking for a conversation) replaces the base
-    /// request. The take is the same one: the oldest on the queue, a request for the mode being left unforced dropped,
-    /// a data mode's request with no data ending the take, its data accepted before the enter. Answers what the queue
-    /// gave ([`SecondTake`]), or `None` where every request was dropped: the take's fall to the base request is
-    /// [`Self::switch_taken`]'s.
-    fn second_take(&mut self, old: GameMode, host: &mut dyn FrameHost) -> Option<SecondTake> {
-        while let Some(request) = self.game_mode_controller_mut().requests.pop_front() {
-            if !request.force && request.mode == old {
-                continue;
-            }
-            // The same take (0x00640C60): a data mode's request with no data ends it with 0, so the first request
-            // stands (0x00641DF0) and, the second take having read the queue, the base request's force word is left
-            // (0x00641EB0).
-            if request.mode.slots().takes_data && request.data.is_none() {
-                return Some(SecondTake::Ended);
-            }
-            if !self.accept_data(request.data, host) {
-                continue;
-            }
-            return Some(SecondTake::Request(request.mode));
-        }
-        None
-    }
-
     /// The switch's body (`GameModeController::SwitchMode` 0x00641D30 from 0x00641DA4 on), for a request the take made,
     /// `from_base` where it came from the base request rather than the queue:
     /// 1. the mode left recorded (+0x88, 0x00641DA4) and the old mode's leave ([`Self::leave_game_mode`], 0x00641DB0);
-    /// 2. for a base request, a request the leave queued replaces it ([`Self::second_take`], 0x00641DE9), else the base
+    /// 2. for a base request, a request the leave queued replaces it (second `TakeRequest`, 0x00641DE9), else the base
     ///    request as the leave left it, and the base force word zeroed (0x00641EB7);
     /// 3. the mode stored (+0x78, 0x00641E2C), the rig's behaviours cleared (`ClearBehaviours` 0x006C4410 at
     ///    0x00641E7E: the host's rig, cleared as the switch is published, [`publish_switch`]) and the new mode's enter
@@ -734,28 +734,25 @@ impl World {
         // take (0x00641DB7, 0x00641DC6, 0x00641DF0). The base force word (+0x94) is zeroed only where the request that
         // stands came from the base request: the second take rewrites the from-the-queue byte the switch tests
         // (0x00641EB0), so a request from the queue that replaces the first leaves the word as it was.
-        let queue_waiting = from_base && !self.game_mode_controller().requests.is_empty(); // 0x00641DC6
-        let second = if queue_waiting {
-            self.second_take(old, host)
-        } else {
-            None
-        };
-        match second {
-            Some(SecondTake::Request(second_mode)) => mode = second_mode,
-            Some(SecondTake::Ended) => {}
-            None if from_base => {
-                // A second take whose queued requests were all dropped ends at the base request as the leave left it
-                // (`TakeRequest` 0x00640C60: 0x00640D17, taken where forced or not the mode being left, 0x00640D3E,
-                // 0x00640D45), and that request replaces the first (0x00641DF2); one dropped there leaves the first.
-                if queue_waiting && self.take_gate(false) {
-                    let base = self.game_mode_controller().base_mode;
-                    if base != old || self.game_mode_controller().base_force {
+        if from_base {
+            let queue_waiting = !self.game_mode_controller().requests.is_empty(); // 0x00641DC6
+            let taken = if queue_waiting {
+                self.take_queued_request(old, host)
+            } else {
+                QueueTake::Empty
+            };
+            match taken {
+                QueueTake::Accepted(second_mode, _) => mode = second_mode,
+                QueueTake::Ended => {}
+                QueueTake::Empty => {
+                    // A second take whose queued requests were all dropped ends at the base request as the leave left
+                    // it (`TakeRequest` 0x00640C60: 0x00640D17), and that request replaces the first (0x00641DF2).
+                    if queue_waiting && let Some(base) = self.take_base_request(old) {
                         mode = base;
                     }
+                    self.game_mode_controller_mut().base_force = false; // 0x00641EB7
                 }
-                self.game_mode_controller_mut().base_force = false; // 0x00641EB7
             }
-            None => {}
         }
         self.game_mode_controller_mut().current = mode;
         self.enter_game_mode(mode, old, host);
@@ -769,15 +766,11 @@ impl World {
             entered: mode,
             left: old,
         };
-        if self.module == OBJECT_INVALID {
+        let module = self.module;
+        if module == OBJECT_INVALID {
             return Some(switch);
         }
-        let mut event = EventData::new(GAMEMODE_CHANGE);
-        event.target = self.module;
-        event.creator = self.module;
-        event.data.set_objects(vec![self.module]);
-        event.data.set_ints(vec![mode as i32, old as i32]);
-        let module = self.module;
+        let event = module_event(module, GAMEMODE_CHANGE, vec![module], vec![mode as i32, old as i32]);
         self.deliver_now(module, event, None); // AIMaster::DeliverNow, CALL at 0x00641F72
         Some(switch)
     }
