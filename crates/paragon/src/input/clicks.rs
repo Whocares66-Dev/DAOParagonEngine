@@ -18,7 +18,7 @@ use crate::input::KeyMessage;
 use crate::input::controls::{GroundClick, MouseButtons, UnderCursor};
 use crate::scripting::rules;
 use crate::ui::hud::GuiTaken;
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::input::explore::MoveClick;
 
@@ -46,105 +46,118 @@ pub(crate) struct ClickFrame<'w, 's> {
     under: Res<'w, UnderCursor>,
     over: Res<'w, crate::ui::hud::PointerOverGui>,
     ground: ResMut<'w, GroundClick>,
-    sounds: Res<'w, crate::audio::gamesound::InterfaceSounds>,
 }
 
-/// The frame's click messages, in the order they were sent. Exclusive: each click runs the rules whole (an order's
-/// events at once on the scripts), between which the app's own answers are kept.
-pub(crate) fn handle(world: &mut World, frame: &mut SystemState<ClickFrame>) {
-    if !rules::has_rules(world) || !world.contains_resource::<crate::world::level::Install>() {
+/// Read the frame's clicks in dispatch order, on the pick the frame began with.
+pub(crate) fn handle(
+    mut commands: Commands,
+    install: Option<Res<crate::world::level::Install>>,
+    state: Option<Res<paragon_core::world::WorldState>>,
+    frame: Option<ClickFrame>,
+    sounds: Option<Res<crate::audio::gamesound::InterfaceSounds>>,
+) {
+    let Some(mut frame) = frame.filter(|_| install.is_some() && state.is_some() && sounds.is_some()) else {
+        return;
+    };
+    frame.ground.0 = None;
+    let under = *frame.under;
+    let portrait = frame.over.targeted_player;
+    for &message in frame.messages.read() {
+        if released_by(message, *frame.buttons).is_some_and(|button| frame.gui.took_press(button)) {
+            continue;
+        }
+        if matches!(
+            message,
+            KeyMessage::CancelAbilityTargeting
+                | KeyMessage::PreMoveCharacterToLocation
+                | KeyMessage::MoveCharacterToLocation
+                | KeyMessage::PerformPrimaryActionUnderCursor
+                | KeyMessage::SelectPartyMemberUnderCursor { .. }
+                | KeyMessage::SelectHostileUnderCursor
+                | KeyMessage::CenterOnObjectUnderCursor
+                | KeyMessage::PerformAbilityOnTargetUnderCursor
+        ) {
+            commands.queue(move |world: &mut World| apply_click(world, message, under, portrait));
+        }
+    }
+}
+
+/// Apply each click before the next. A click can run NSS and change the mode, selection or aim seen by later clicks.
+fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portrait: Option<u32>) {
+    // An aim begun in the GUI mode lives on there (`GameModeGUI::PerformAbility` 0x00718110), and Escape cancels
+    // it.
+    if message == KeyMessage::CancelAbilityTargeting {
+        let (row, column) = rules::rules_mut(world).input_mut().aim.cancel();
+        world
+            .resource::<crate::audio::gamesound::InterfaceSounds>()
+            .push(row, column);
         return;
     }
-    let (messages, under, portrait, sounds) = {
-        let Ok(mut f) = frame.get_mut(world) else {
-            return;
-        };
-        f.ground.0 = None;
-        let buttons = *f.buttons;
-        let gui = &f.gui;
-        // A release whose press the interface took is the interface's.
-        let messages: Vec<KeyMessage> = f
-            .messages
-            .read()
-            .copied()
-            .filter(|&message| !released_by(message, buttons).is_some_and(|button| gui.took_press(button)))
-            .collect();
-        (messages, *f.under, f.over.targeted_player, f.sounds.clone())
-    };
-    for message in messages {
-        // An aim begun in the GUI mode lives on there (`GameModeGUI::PerformAbility` 0x00718110), and Escape cancels
-        // it.
-        if message == KeyMessage::CancelAbilityTargeting {
-            let (row, column) = rules::rules_mut(world).input_mut().aim.cancel();
-            sounds.push(row, column);
-            continue;
+    if !rules::rules(world).game_mode_controller().mode().is_explore_or_combat() {
+        return;
+    }
+    let object = under.object();
+    match message {
+        KeyMessage::PreMoveCharacterToLocation => rules::rules_mut(world).pre_move_character_to_location(),
+        KeyMessage::MoveCharacterToLocation => {
+            let record = match under {
+                UnderCursor::Ground { at, walkable } => Some((at.to_array(), walkable)),
+                _ => None,
+            };
+            match rules::rules_mut(world).move_character_to_location(record) {
+                MoveClick::Click => world.resource::<crate::audio::gamesound::InterfaceSounds>().push(
+                    paragon_core::game::party::follow::CLICK_SOUND_INDEX,
+                    paragon_core::game::party::follow::CLICK_SOUND,
+                ),
+                MoveClick::Walk(at) => {
+                    world.resource_mut::<GroundClick>().0 = Some(Vec3::from_array(at));
+                }
+                MoveClick::Nothing => {}
+            }
         }
-        if !rules::rules(world).game_mode_controller().mode().is_explore_or_combat() {
-            continue;
-        }
-        let object = under.object();
-        match message {
-            KeyMessage::PreMoveCharacterToLocation => rules::rules_mut(world).pre_move_character_to_location(),
-            KeyMessage::MoveCharacterToLocation => {
-                let record = match under {
-                    UnderCursor::Ground { at, walkable } => Some((at.to_array(), walkable)),
-                    _ => None,
-                };
-                match rules::rules_mut(world).move_character_to_location(record) {
-                    MoveClick::Click => sounds.push(
-                        paragon_core::game::party::follow::CLICK_SOUND_INDEX,
-                        paragon_core::game::party::follow::CLICK_SOUND,
-                    ),
-                    MoveClick::Walk(at) => {
-                        world.resource_mut::<GroundClick>().0 = Some(Vec3::from_array(at));
-                    }
-                    MoveClick::Nothing => {}
-                }
-            }
-            KeyMessage::PerformPrimaryActionUnderCursor => {
-                if let Some(target) = object {
-                    let talkers = paragon_core::conversation::asking::with_conversation(rules::rules(world));
-                    rules::with_scripts(world, |rules, install, cache, talks| {
-                        crate::input::controls::act_on(rules, install, cache, talks, target, talkers);
-                    });
-                }
-            }
-            KeyMessage::SelectPartyMemberUnderCursor { inclusive } => {
-                if let Some(target) = object {
-                    let mut f = paragon_core::scripting::delivery::functions(rules::rules_mut(world));
-                    paragon_core::game::party::selection::handle_message_select_party_member_under_cursor_message(
-                        &mut f.game,
-                        target,
-                        inclusive,
-                    );
-                }
-            }
-            KeyMessage::SelectHostileUnderCursor => {
-                if let Some(target) = object {
-                    rules::with_scripts(world, |rules, install, cache, talks| {
-                        let host = crate::input::controls::ClickHost::new(install, Vec::new());
-                        crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
-                            paragon_core::gui::explore_actions::select_hostile_under_cursor(f, &host, target);
-                        });
-                    });
-                    if let Some(mut selected) = world.get_resource_mut::<crate::ui::hud::Selected>() {
-                        selected.0 = Some(target);
-                    }
-                }
-            }
-            KeyMessage::CenterOnObjectUnderCursor => {
-                if let Some(target) = object {
-                    let snap = crate::ui::hud::center_on_object(rules::rules_mut(world), target);
-                    world.write_message(snap);
-                }
-            }
-            KeyMessage::PerformAbilityOnTargetUnderCursor => {
+        KeyMessage::PerformPrimaryActionUnderCursor => {
+            if let Some(target) = object {
+                let talkers = paragon_core::conversation::asking::with_conversation(rules::rules(world));
                 rules::with_scripts(world, |rules, install, cache, talks| {
-                    crate::input::aim::perform_on_target_under_cursor(rules, install, cache, talks, &under, portrait);
+                    crate::input::controls::act_on(rules, install, cache, talks, target, talkers);
                 });
             }
-            _ => {}
         }
+        KeyMessage::SelectPartyMemberUnderCursor { inclusive } => {
+            if let Some(target) = object {
+                let mut f = paragon_core::scripting::delivery::functions(rules::rules_mut(world));
+                paragon_core::game::party::selection::handle_message_select_party_member_under_cursor_message(
+                    &mut f.game,
+                    target,
+                    inclusive,
+                );
+            }
+        }
+        KeyMessage::SelectHostileUnderCursor => {
+            if let Some(target) = object {
+                rules::with_scripts(world, |rules, install, cache, talks| {
+                    let host = crate::input::controls::ClickHost::new(install, Vec::new());
+                    crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
+                        paragon_core::gui::explore_actions::select_hostile_under_cursor(f, &host, target);
+                    });
+                });
+                if let Some(mut selected) = world.get_resource_mut::<crate::ui::hud::Selected>() {
+                    selected.0 = Some(target);
+                }
+            }
+        }
+        KeyMessage::CenterOnObjectUnderCursor => {
+            if let Some(target) = object {
+                let snap = crate::ui::hud::center_on_object(rules::rules_mut(world), target);
+                world.write_message(snap);
+            }
+        }
+        KeyMessage::PerformAbilityOnTargetUnderCursor => {
+            rules::with_scripts(world, |rules, install, cache, talks| {
+                crate::input::aim::perform_on_target_under_cursor(rules, install, cache, talks, &under, portrait);
+            });
+        }
+        _ => {}
     }
 }
 
@@ -159,6 +172,41 @@ mod tests {
     /// What the click's handling saw under the cursor.
     #[derive(Resource, Default)]
     struct Seen(Option<UnderCursor>);
+
+    #[test]
+    fn a_press_arms_movement_before_the_pick_systems_run() {
+        use crate::audio::gamesound::InterfaceSounds;
+        use crate::ui::hud::PointerOverGui;
+        use crate::world::level::Install;
+        use paragon_core::input::InputState;
+
+        let mut app = App::new();
+        let mut world = paragon_core::world::World::default();
+        world
+            .game_mode_controller_mut()
+            .set_mode_for_test(paragon_core::gui::GameMode::Explore);
+        rules::rules_into(app.world_mut(), world);
+        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+        let install = paragon_assets::Index::build(&empty, None, None).expect("empty install index");
+        app.insert_resource(Install(std::sync::Arc::new(install)))
+            .insert_resource(MouseButtons {
+                act: MouseButton::Right,
+                select: MouseButton::Left,
+            })
+            .init_resource::<GuiTaken>()
+            .init_resource::<GroundClick>()
+            .init_resource::<UnderCursor>()
+            .init_resource::<PointerOverGui>()
+            .init_resource::<InterfaceSounds>()
+            .add_message::<KeyMessage>()
+            .add_systems(PreUpdate, handle.in_set(ClickMessages))
+            .add_systems(
+                PreUpdate,
+                (|input: Res<InputState>| assert!(input.explore.move_armed())).after(ClickMessages),
+            );
+        app.world_mut().write_message(KeyMessage::PreMoveCharacterToLocation);
+        app.world_mut().run_schedule(PreUpdate);
+    }
 
     /// A click acts on the pick its frame began with: the frame's click messages are handled as the input is
     /// dispatched, before the mode's update makes the frame's pick. [`EclipseGame::Update` 0x00412EB0: the dispatch,

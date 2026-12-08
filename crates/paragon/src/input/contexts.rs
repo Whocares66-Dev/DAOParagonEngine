@@ -15,19 +15,24 @@
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
-use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::GameMode;
 use paragon_core::gui::mode_effects::{enter_clears_pull_in, loading_enter_retargets_camera};
-use paragon_core::input::contexts::{ContextCommand, ExploreCursor, apply, training_group};
+use paragon_core::input::InputState;
+use paragon_core::input::contexts::{
+    ContextCommand, ExploreCursor, apply, explore_update_input_context, training_group, update_input_context,
+};
+use paragon_core::input::modes::Slot;
 use paragon_core::input::tables::Group;
+use paragon_core::world::WorldState;
 use std::sync::{Arc, Mutex};
 
 /// The movies' commands since the last frame, shared with the interface's hosts (gui.rs), which run apart.
 #[derive(Resource, Clone, Default)]
 pub struct ContextCommands(Arc<Mutex<Vec<ContextCommand>>>);
 
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[cfg(any(feature = "gui", test))]
 impl ContextCommands {
     pub fn send(&self, command: ContextCommand) {
         self.0.lock().unwrap().push(command);
@@ -35,9 +40,13 @@ impl ContextCommands {
 }
 
 /// The movies' commands applied to the world's gate, in the order they came ([`apply`]).
-pub fn interface(commands: Res<ContextCommands>, mut input: ResMut<paragon_core::input::InputState>) {
-    let commands = std::mem::take(&mut *commands.0.lock().unwrap());
-    for command in commands {
+pub fn interface(
+    commands: Res<ContextCommands>,
+    mut input: ResMut<InputState>,
+    mut pending: Local<Vec<ContextCommand>>,
+) {
+    std::mem::swap(&mut *pending, &mut *commands.0.lock().unwrap());
+    for command in pending.drain(..) {
         debug!("input context: {command:?}");
         apply(&mut input.modes, command);
     }
@@ -101,8 +110,8 @@ pub fn mode_changed(
 /// end pops it (0x006930A2), as the world's training session changes ([`training_group`]).
 pub fn training(
     interface: Res<paragon_core::gui::Interface>,
-    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
-    mut input: ResMut<paragon_core::input::InputState>,
+    controller: Res<GameModeController>,
+    mut input: ResMut<InputState>,
     mut context: ResMut<ModeContext>,
 ) {
     let session = interface.training_mode;
@@ -119,36 +128,49 @@ pub fn training(
 
 /// `CCCreature::RefreshInputEffectGroups` (0x0069F200) on the gate for each creature the party asked it of (core's
 /// `World::refresh_input_effect_groups`), with the install's tables. Every frame, its list nearly always empty.
-/// Exclusive: the groups are the creatures' effects', read over the whole world.
-pub fn effect_groups(world: &mut World) {
-    if !rules::has_rules(world) {
-        return;
+pub fn effect_groups(mut commands: Commands, state: Option<Res<WorldState>>) {
+    if state.is_some() {
+        // Core keeps the pending refreshes private to the party's selection state.
+        commands.queue(|world: &mut World| {
+            let refreshes = paragon_core::game::party::selection::take_input_group_refreshes(rules::rules_mut(world));
+            if refreshes.is_empty() {
+                return;
+            }
+            let install = crate::world::level::Install::of(world);
+            let data = InstallData::of(install.as_deref());
+            let mut modes = std::mem::take(&mut world.resource_mut::<InputState>().modes);
+            for id in refreshes {
+                paragon_core::game::creature_update::refresh_input_effect_groups(
+                    rules::rules(world),
+                    as_data(data.as_ref()),
+                    id,
+                    &mut modes,
+                );
+            }
+            world.resource_mut::<InputState>().modes = modes;
+        });
     }
-    let install = crate::world::level::Install::of(world);
-    let data = InstallData::of(install.as_deref());
-    rules::rules_mut(world).refresh_input_effect_groups(as_data(data.as_ref()));
 }
 
 /// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the
-/// others), from what this frame's pick found: the camera's look latch, the drag box, the pointer over the interface,
-/// the cursor's object (a portrait's creature among them) and ground, and the aim's judgement of the pick's record. The
-/// group is the input gate's own state, set every frame. Exclusive: the group is judged over the cursor's object in the
-/// rules.
-pub fn cursor(world: &mut World, scene: &mut SystemState<CursorScene>) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let Ok(CursorScene {
-        under,
-        over,
-        orbit,
-        drag,
-    }) = scene.get(world)
-    else {
+/// others), from this frame's pick, the camera's look latch, the drag box and the pointer over the interface.
+pub fn cursor(
+    mut commands: Commands,
+    controller: Option<Res<GameModeController>>,
+    state: Option<Res<WorldState>>,
+    scene: Option<CursorScene>,
+    mut access: ParamSet<(&World, ResMut<InputState>)>,
+) {
+    let (Some(controller), Some(_), Some(scene)) = (controller, state, scene) else {
         return;
     };
-    let w = rules::rules(world);
-    let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
+    if !controller.mode().is_explore_or_combat() {
+        update_input_context(&mut access.p1().modes, scene.over.over);
+        return;
+    }
+    let under = *scene.under;
+    let w = rules::rules(access.p0());
+    let portrait = scene.over.targeted_player.filter(|id| w.get(*id).is_some());
     let aim = w.input().aim.aim().map(|aim| {
         let record = paragon_core::gui::explore_targeting::aim_record_valid(
             w,
@@ -159,14 +181,20 @@ pub fn cursor(world: &mut World, scene: &mut SystemState<CursorScene>) {
         (record, aim.target_type)
     });
     let context = ExploreCursor {
-        look: orbit.latched,
-        dragging: drag.dragging(),
-        over_gui: over.over,
+        look: scene.orbit.latched,
+        dragging: scene.drag.dragging(),
+        over_gui: scene.over.over,
         object: under.object(),
         walkable_ground: under.walkable_ground(),
         aim,
     };
-    rules::rules_mut(world).update_cursor_input_context(&context);
+    let next = explore_update_input_context(w, &context);
+    if next.disarm && w.input().explore.move_armed() {
+        // Core's update also clears its private move-pressed state.
+        commands.queue(move |world: &mut World| rules::rules_mut(world).update_cursor_input_context(&context));
+    } else {
+        access.p1().modes.activate(Slot::Cursor, next.group);
+    }
 }
 
 /// What the cursor's group reads of the app: the pick, the pointer over the interface, the look's latch and the drag.

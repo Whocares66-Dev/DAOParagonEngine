@@ -6,9 +6,20 @@
 //! stepping out EVENT_TYPE_EXIT (9), the creature the creator and target, as the scripts read them
 //! (GetEventCreator in the .utt scripts); its height is not looked at.
 
+use crate::movement::ground::{Ground, PhysicsStep};
 use crate::scripting::rules;
+use crate::world::level::Install;
+use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta};
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
+use paragon_core::game::traps::{self, PlaceableShape, ShapePair, TriggerReports};
+use paragon_core::world::WorldState;
+use paragon_core::world::placement;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
+use std::collections::{HashMap, HashSet};
 
 /// A placeable's place, for E.
 #[derive(Component)]
@@ -25,9 +36,12 @@ impl Plugin for InteractPlugin {
             Update,
             (
                 // The crossings of the frame's moves (`UpdateTriggerSet` 0x006AE100, from each `OnPositionChanged`).
-                cross_triggers.after(crate::scripting::world_pass::world_frame),
-                trigger_report.after(crate::scripting::world_pass::world_frame),
-            ),
+                cross_triggers,
+                trigger_report,
+            )
+                .chain()
+                .after(crate::scripting::world_pass::world_frame)
+                .before(crate::frame::ModeUpdateSet),
         );
     }
 }
@@ -35,9 +49,52 @@ impl Plugin for InteractPlugin {
 /// What `trigger_report` keeps between frames.
 #[derive(Default)]
 struct ReportState {
-    report: paragon_core::game::traps::TriggerReport,
+    previous: HashSet<ShapePair>,
+    overlapping: HashSet<ShapePair>,
     /// Whether a placeable_types row has a non-zero EnableCollisionEvent, by row.
-    enabled: std::collections::HashMap<i32, bool>,
+    enabled: HashMap<i32, bool>,
+}
+
+impl ReportState {
+    fn finish_step(&mut self, reports: &mut TriggerReports) {
+        for &pair in &self.overlapping {
+            if self.previous.contains(&pair) {
+                reports.staying.push(pair);
+            } else {
+                reports.entered.push(pair);
+            }
+        }
+        reports.entered.sort_unstable();
+        reports.staying.sort_unstable();
+        std::mem::swap(&mut self.previous, &mut self.overlapping);
+    }
+}
+
+#[derive(Default)]
+struct PendingReports(TriggerReports);
+
+impl SystemBuffer for PendingReports {
+    fn apply(&mut self, _meta: &SystemMeta, world: &mut World) {
+        deliver_reports(world, &self.0);
+        self.0.entered.clear();
+        self.0.staying.clear();
+    }
+
+    fn queue(&mut self, _meta: &SystemMeta, mut world: DeferredWorld) {
+        if self.0.entered.is_empty() && self.0.staying.is_empty() {
+            return;
+        }
+        let reports = std::mem::take(&mut self.0);
+        world
+            .commands()
+            .queue(move |world: &mut World| deliver_reports(world, &reports));
+    }
+}
+
+fn deliver_reports(world: &mut World, reports: &TriggerReports) {
+    if !reports.entered.is_empty() || !reports.staying.is_empty() {
+        rules::rules_mut(world).with_installed_tables(|f| traps::on_trigger(f.game.world, f.game.tables(), reports));
+    }
 }
 
 /// The physics scene's trigger report (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0), both its branches from one
@@ -56,59 +113,34 @@ struct ReportState {
 /// events are delivered at the next drain, `AIMaster::Update` coming before the physics step in the world pass, so this
 /// runs after the world's frame. Left: a placeable's spheres, capsules and meshes, which the first branch also meets,
 /// and the vector the trap event carries (the placeable actor's velocity, zero for one not being moved: zero is given
-/// always). Exclusive: the trap's events and the snap are rules over the whole world.
-fn trigger_report(world: &mut World, mut state: Local<ReportState>) {
-    use paragon_core::game::traps::{self, PlaceableShape};
-    use paragon_core::world::placement;
-    use paragon_core::world::state::object::ObjectType;
-    if !rules::has_rules(world)
-        || !world.contains_resource::<crate::world::level::Install>()
-        || !world.contains_resource::<crate::movement::ground::Ground>()
-    {
+/// always). The overlap query is read-only. The reports can queue events or snap creatures and are applied afterward.
+fn trigger_report(
+    world: &World,
+    install: Option<Res<Install>>,
+    ground: Option<Res<Ground>>,
+    step: Option<Res<PhysicsStep>>,
+    rules: Option<rules::Rules>,
+    objects: Option<Res<Objects>>,
+    places: Query<(&Object, &Place)>,
+    mut state: Local<ReportState>,
+    mut pending: Deferred<PendingReports>,
+) {
+    let (Some(install), Some(ground), Some(rules), Some(objects)) = (install, ground, rules, objects) else {
+        return;
+    };
+    if step.is_none_or(|step| step.substeps == 0) {
         return;
     }
-    if world
-        .get_resource::<crate::movement::ground::PhysicsStep>()
-        .is_none_or(|step| step.substeps == 0)
-    {
-        return;
-    }
-    let w = rules::rules(world);
-    let who = paragon_core::game::party::selection::controlled(w.party_state());
-    let mut overlapping = std::collections::HashSet::new();
-    if let Some(area) = w.place(who).map(|o| o.area) {
-        let capsules: Vec<(u32, [f32; 3], placement::Controller)> =
-            rules::rules_mut(world).with_installed_tables(|f| {
-                let mut found = Vec::new();
-                for id in f.game.world.ids() {
-                    let Some(feet) = f
-                        .game
-                        .world
-                        .get(id)
-                        .filter(|o| o.kind == ObjectType::Creature)
-                        .and(f.game.world.place(id))
-                        .filter(|o| o.area == area)
-                        .map(|o| o.position.to_array())
-                    else {
-                        continue;
-                    };
-                    if placement::has_controller(f.game.world, f.game.tables(), id) {
-                        let whole = placement::controller_of(f.game.world, f.game.tables(), id);
-                        found.push((id, feet, whole));
-                    }
-                }
-                found
-            });
-        let ReportState { enabled, .. } = &mut *state;
+    let ReportState {
+        overlapping, enabled, ..
+    } = &mut *state;
+    overlapping.clear();
+    let who = paragon_core::game::party::selection::controlled(rules.party_state());
+    if let Some(area) = rules.place(who).map(|o| o.area) {
         let enabled = std::cell::RefCell::new(enabled);
-        let (install, ground) = (
-            world.resource::<crate::world::level::Install>(),
-            world.resource::<crate::movement::ground::Ground>(),
-        );
-        let w = rules::rules(world);
-        let placeable = |owner: u32| w.get(owner).is_some_and(|o| o.kind == ObjectType::Placeable);
-        let twinned = |owner: u32| {
-            let Some(appearance) = w.model_state(owner).map(|m| m.appearance) else {
+        let placeable = |owner| rules.get(owner).is_some_and(|o| o.kind == ObjectType::Placeable);
+        let twinned = |owner| {
+            let Some(appearance) = rules.model_state(owner).map(|m| m.appearance) else {
                 return false;
             };
             *enabled.borrow_mut().entry(appearance).or_insert_with(|| {
@@ -120,34 +152,48 @@ fn trigger_report(world: &mut World, mut state: Local<ReportState>) {
                     .is_some_and(|n| n != 0.0)
             })
         };
-        for (creature, feet, whole) in capsules {
-            let report = placement::Controller {
-                radius: whole.radius * traps::REPORT_CAPSULE_SCALE,
-                height: whole.height * traps::REPORT_CAPSULE_SCALE,
-                above: whole.above,
-            };
-            for (owner, number) in ground.box_overlaps(report, feet, 0.0, &placeable) {
-                overlapping.insert((creature, owner, PlaceableShape::Own(number)));
+        let w = rules::rules(world);
+        w.with_tables(|tables| {
+            let tables = tables.unwrap_or(&paragon_core::game::NoTables);
+            for (creature, entity) in objects.iter() {
+                let Ok((object, place)) = places.get(entity) else {
+                    continue;
+                };
+                if object.kind != ObjectType::Creature
+                    || place.area != area
+                    || !placement::has_controller(w, tables, creature)
+                {
+                    continue;
+                }
+                let whole = placement::controller_of(w, tables, creature);
+                let report = placement::Controller {
+                    radius: whole.radius * traps::REPORT_CAPSULE_SCALE,
+                    height: whole.height * traps::REPORT_CAPSULE_SCALE,
+                    above: whole.above,
+                };
+                let feet = place.position.to_array();
+                for (owner, number) in ground.box_overlaps(report, feet, 0.0, &placeable) {
+                    overlapping.insert((creature, owner, PlaceableShape::Own(number)));
+                }
+                for (owner, number) in ground.box_overlaps(report, feet, traps::TRIGGER_MARGIN, &twinned) {
+                    overlapping.insert((creature, owner, PlaceableShape::Twin(number)));
+                }
             }
-            for (owner, number) in ground.box_overlaps(report, feet, traps::TRIGGER_MARGIN, &twinned) {
-                overlapping.insert((creature, owner, PlaceableShape::Twin(number)));
-            }
-        }
+        });
     }
-    let reports = state.report.step(&overlapping);
-    if !reports.entered.is_empty() || !reports.staying.is_empty() {
-        rules::rules_mut(world).with_installed_tables(|f| traps::on_trigger(f.game.world, f.game.tables(), &reports));
-    }
+    state.finish_step(&mut pending.0);
 }
 
 /// Each creature's crossings of the area's triggers and areas of effect, as ENTER and EXIT to each: the one record of
 /// what a creature stands in and its diff (paragon_core's `creatures_moved`, the engine's 0x006AE100; DAOLib
 /// dev/script_commands/aoe.md, "A creature walking in"), a trigger's test its outline (0x00799130, an even-odd crossing
-/// count in x and y), the outlines the area's load gave the world (`World::trigger_outline`). Exclusive: the crossings'
-/// events are rules over the whole world.
-fn cross_triggers(world: &mut World) {
-    if rules::has_rules(world) {
-        paragon_core::game::combat::aoe::creatures_moved(rules::rules_mut(world));
+/// count in x and y), the outlines the area's load gave the world (`World::trigger_outline`). Core moves linked
+/// areas of effect and queues the crossings together.
+fn cross_triggers(mut commands: Commands, state: Option<Res<WorldState>>) {
+    if state.is_some() {
+        commands.queue(|world: &mut World| {
+            paragon_core::game::combat::aoe::creatures_moved(rules::rules_mut(world));
+        });
     }
 }
 
@@ -155,7 +201,7 @@ fn cross_triggers(world: &mut World) {
 /// cleared), carried out by its walk to the placeable and EVENT_TYPE_USE to its script. The order's
 /// action (the command's int 0, which GetPlaceableAction reads as the use begins) is the one the
 /// placeable's state controller offers for its state (`placeable_action`).
-#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's use (remote.rs); a click goes through the core's rules
+#[cfg(feature = "remote")]
 pub fn use_object(
     world: &mut paragon_core::world::World,
     install: &paragon_assets::Index,
@@ -175,11 +221,13 @@ pub fn use_object(
     info!("use order: {}", world.get(object).map_or("?", |o| o.tag.as_str()));
 }
 
+#[cfg(feature = "remote")]
 use paragon_core::world::interact::interactive;
 
 /// A placeable's action `n` (0 the primary, 1 the secondary) in its present state: core's rule
 /// (`paragon_core::world::objects::placeable::placeable_action`, `CCPlaceable::GetAction` 0x0074C720) over the
 /// install's tables.
+#[cfg(feature = "remote")]
 pub fn placeable_action_of(
     world: &paragon_core::world::World,
     install: &paragon_assets::Index,
@@ -188,4 +236,28 @@ pub fn placeable_action_of(
 ) -> i32 {
     let data = crate::scripting::install_data::InstallData::new(install, None);
     paragon_core::world::objects::placeable::placeable_action(world, Some(&data), object, n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reusing_overlap_buffers_keeps_the_core_reports_and_their_order() {
+        let mut state = ReportState::default();
+        let mut core = traps::TriggerReport::default();
+        let first = (1, 2, PlaceableShape::Own(0));
+        let second = (1, 2, PlaceableShape::Twin(1));
+        let third = (2, 3, PlaceableShape::Own(0));
+        let mut reports = TriggerReports::default();
+        for pairs in [[third, first].as_slice(), &[first, second], &[], &[second, first]] {
+            state.overlapping.clear();
+            state.overlapping.extend(pairs.iter().copied());
+            let expected = core.step(&state.overlapping);
+            state.finish_step(&mut reports);
+            assert_eq!(reports, expected);
+            reports.entered.clear();
+            reports.staying.clear();
+        }
+    }
 }

@@ -30,6 +30,8 @@ use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Install;
 use bevy::animation::graph::{AnimationGraph, AnimationNodeType};
 use bevy::camera::primitives::Aabb;
+use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta, SystemParam};
+use bevy::ecs::world::DeferredWorld;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::Index;
@@ -42,6 +44,7 @@ use paragon_core::audio::movement_sounds::{
     FOLEY_GAP_MS, STEP_GAP_MS, gap_passed, movement_sound_parameters, play_movement_sound_slot,
 };
 use paragon_core::audio::voice;
+use paragon_core::world::state::object::ObjectType;
 use paragon_data::tables::Tables;
 use std::sync::Arc;
 
@@ -547,9 +550,9 @@ impl Plugin for CreatureSoundPlugin {
                 Update,
                 (
                     play_vegetation,
-                    emitter_rules.pipe(update_sound_emitters),
+                    update_sound_emitters,
                     release_clip_sounds,
-                    clip_rules.pipe(clip_sounds),
+                    clip_sounds,
                     // A cut's bind stops them in the frame it binds (`bound_to_cut`, after the cutscene mode's enter).
                     stop_all_sounds.after(crate::scripting::performer::combat_moves::bound_to_cut),
                 )
@@ -561,9 +564,7 @@ impl Plugin for CreatureSoundPlugin {
             // In the frame the scripts launch or land a projectile (carry_out).
             .add_systems(
                 Update,
-                projectile_rules
-                    .pipe(projectile_sounds)
-                    .after(crate::scripting::world_pass::world_frame),
+                projectile_sounds.after(crate::scripting::world_pass::world_frame),
             );
     }
 }
@@ -647,6 +648,53 @@ pub(crate) struct TurnFrame<'w, 's> {
     walkers: Query<'w, 's, &'static crate::world::level::hero::Walker>,
 }
 
+/// The hosts sampled before any of their turns are applied to core's movement-sound state and CRT stream.
+#[derive(Default)]
+pub(crate) struct MovementSoundTurns(Vec<(Entity, u32, f32, MovementSoundHost)>);
+
+impl SystemBuffer for MovementSoundTurns {
+    fn apply(&mut self, _meta: &SystemMeta, world: &mut World) {
+        apply_movement_sound_turns(world, &mut self.0);
+    }
+
+    fn queue(&mut self, _meta: &SystemMeta, mut world: DeferredWorld) {
+        if self.0.is_empty() {
+            return;
+        }
+        let mut turns = std::mem::take(&mut self.0);
+        world
+            .commands()
+            .queue(move |world: &mut World| apply_movement_sound_turns(world, &mut turns));
+    }
+}
+
+fn apply_movement_sound_turns(world: &mut World, turns: &mut Vec<(Entity, u32, f32, MovementSoundHost)>) {
+    if turns.is_empty() {
+        return;
+    }
+    let Some(install) = Install::of(world).filter(|_| rules::has_rules(world)) else {
+        turns.clear();
+        return;
+    };
+    let data = InstallData::new(&install, None);
+    for (entity, id, dt, host) in turns.drain(..) {
+        paragon_core::audio::movement_sound_state::update_movement_sound_state(
+            rules::rules_mut(world),
+            &data,
+            id,
+            dt,
+            host,
+        );
+        let heard = world.get_resource_mut::<Voices>().map(|mut voices| {
+            let voice = voices.0.entry(entity).or_default();
+            voice.heard_at.replace(host.place)
+        });
+        if heard.is_some_and(|was| was != Some(host.place)) {
+            paragon_core::audio::movement_sound_state::position_changed(rules::rules_mut(world), &data, id, host.place);
+        }
+    }
+}
+
 /// The movement sounds' part of each creature's client update, in the client pass's order (the gate's, its
 /// [`crate::creature::update_gate::ClientAiMaster`] turns), each creature's whole before the next's (#577):
 /// `UpdateMovementSoundState` (0x006AD8F0, core's
@@ -664,50 +712,29 @@ pub(crate) struct TurnFrame<'w, 's> {
 /// (0x006BD53A against slot 0x110 at 0x006BD55A) and reads its place before the step, which this turn, after the
 /// movement, reads after it; and the exe rustles inside every call that changes the place, where a place changed
 /// outside the movement (a script's jump in the world update) is heard here at the creature's next turn.
-pub(crate) fn movement_sound_turns(world: &mut World, frame: &mut bevy::ecs::system::SystemState<TurnFrame>) {
+pub(crate) fn movement_sound_turns(
+    client: Option<ResMut<crate::creature::update_gate::ClientAiMaster>>,
+    install: Option<Res<Install>>,
+    state: Option<Res<paragon_core::world::WorldState>>,
+    frame: TurnFrame,
+    mut pending: Deferred<MovementSoundTurns>,
+) {
     let _phase = paragon_assets::profile::phase("sys creature_sound::movement_sound_turns");
-    let turns = world
-        .get_resource_mut::<crate::creature::update_gate::ClientAiMaster>()
-        .map_or_default(|mut client| std::mem::take(&mut client.turns));
-    if !rules::has_rules(world) {
+    let Some(mut client) = client else { return };
+    let turns = client.turns.drain(..);
+    if install.is_none() || state.is_none() {
         return;
     }
-    let Some(install) = crate::world::level::Install::of(world) else {
-        return;
-    };
-    let hosts: Vec<(Entity, u32, f32, MovementSoundHost)> = {
-        let Ok(f) = frame.get(world) else { return };
-        turns
-            .into_iter()
-            .filter_map(|(entity, id, dt)| {
-                let place = game_at(&crate::transforms::world_transform(&f.transforms, entity)?).core();
-                let mover_state = f.walkers.get(entity).map_or(0, |w| w.sound_state());
-                let host = MovementSoundHost {
-                    place,
-                    animation: Some(place),
-                    mover_state,
-                };
-                Some((entity, id, dt, host))
-            })
-            .collect()
-    };
-    let data = InstallData::new(&install, None);
-    for (entity, id, dt, host) in hosts {
-        paragon_core::audio::movement_sound_state::update_movement_sound_state(
-            rules::rules_mut(world),
-            &data,
-            id,
-            dt,
-            host,
-        );
-        let heard = world.get_resource_mut::<Voices>().map(|mut voices| {
-            let voice = voices.0.entry(entity).or_default();
-            voice.heard_at.replace(host.place)
-        });
-        if heard.is_some_and(|was| was != Some(host.place)) {
-            paragon_core::audio::movement_sound_state::position_changed(rules::rules_mut(world), &data, id, host.place);
-        }
-    }
+    pending.0.extend(turns.filter_map(|(entity, id, dt)| {
+        let place = game_at(&crate::transforms::world_transform(&frame.transforms, entity)?).core();
+        let mover_state = frame.walkers.get(entity).map_or(0, |w| w.sound_state());
+        let host = MovementSoundHost {
+            place,
+            animation: Some(place),
+            mover_state,
+        };
+        Some((entity, id, dt, host))
+    }));
 }
 
 /// The vegetation's rustles the creatures' turns told (core's [`VegetationSound`], `PlayOneShot` 0x006A5644 in
@@ -739,31 +766,48 @@ fn play_vegetation(mut told: MessageReader<VegetationSound>, listener: Res<Liste
 /// and 0x006AA6D4), and the sound manager's update hands a changed place to every instance it holds
 /// (`SoundEmitter::FlushTransformToInstances` 0x005B7710, from `SoundManager::Update` 0x005BD880).
 ///
-/// Each creature's height is read from the rules' world first ([`emitter_rules`]). The body's emitter is at the
-/// creature's place as it stands this frame (+0x120, the object's own), its transforms brought up to date
+/// The body's emitter is at the creature's place as it stands this frame (+0x120, the object's own), its transforms brought up to date
 /// ([`crate::transforms::world_transform`]: this runs in `Update`, before the frame's propagation); the main hand's
 /// model is read as the graphics last placed it (`GetPlace` 0x0054F6F0). The preset asked is of the place core's turn
 /// gave (the body's emitter as the turn found it). The asks are read every frame.
 fn update_sound_emitters(
-    In(heights): In<HashMap<Entity, f32>>,
+    rules: Option<rules::Rules>,
+    install: Option<Res<Install>>,
     mut asked: MessageReader<EmitterReverb>,
     drawings: crate::scripting::objects::ObjectDrawings,
     shown: Res<crate::world::level::AreaToShow>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
-    creatures: Query<Entity, (Drawing, With<GlobalTransform>)>,
+    creatures: Query<(Entity, Option<&Draws>), (Drawing, With<GlobalTransform>)>,
     transforms: bevy::transform::helper::TransformHelper,
     weapons: crate::creature::figure::Figured<&crate::world::level::creature_spawn::Weapons>,
     models: Query<&GlobalTransform>,
 ) {
     let _phase = paragon_assets::profile::phase("sys creature_sound::update_sound_emitters");
     voices.0.retain(|e, _| creatures.contains(*e));
-    for entity in &creatures {
+    let data = install.as_ref().map(|install| InstallData::new(&install.0, None));
+    for (entity, draws) in &creatures {
+        let (Some(rules), Some(data), Some(&draws)) = (&rules, &data, draws) else {
+            continue;
+        };
+        let Some(object) = rules.drawn(draws).filter(|o| o.kind == ObjectType::Creature) else {
+            continue;
+        };
         let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
             continue;
         };
-        let Some(&height) = heights.get(&entity) else {
-            continue;
+        let height = match rules.drawn_model_state(draws) {
+            Some(model) if rules.place(object.id).is_some() => {
+                let creature = rules.drawn_creature(draws);
+                creature.and_then(|c| c.appearance_height).unwrap_or_else(|| {
+                    paragon_core::world::area::apr_base_height(
+                        data,
+                        model.appearance,
+                        paragon_core::world::creature::appearance::gender(creature),
+                    )
+                })
+            }
+            _ => 0.0,
         };
         let body = body_emitter_at(game_at(&g).core(), Some(height)).glam();
         // `AnimBaseWield::GetWeapon(3)` (0x006AA690): the model in the main hand's slot, where the figure wields.
@@ -801,31 +845,6 @@ fn update_sound_emitters(
             .or_default()
             .set_reverb_preset_name(&mut mixer, preset);
     }
-}
-
-fn rules_and_install(world: &World) -> Option<(&paragon_core::world::World, InstallData<'_>)> {
-    let install = world.get_resource::<Install>().filter(|_| rules::has_rules(world))?;
-    Some((rules::rules(world), InstallData::new(&install.0, None)))
-}
-
-/// What [`update_sound_emitters`] reads of each creature of the rules' world, by its entity: its height
-/// (`GetHeight(0)`).
-fn emitter_rules(world: &World, creatures: Query<(Entity, &Draws)>) -> HashMap<Entity, f32> {
-    let Some((w, data)) = rules_and_install(world) else {
-        return HashMap::default();
-    };
-    creatures
-        .iter()
-        .filter_map(|(entity, draws)| {
-            let o = world
-                .get::<paragon_core::world::state::object::Object>(draws.0)
-                .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)?;
-            // `InitMembers` makes the appearance object with the creature (0x006B4114), so `GetHeight(0)` is always
-            // asked.
-            let height = paragon_core::world::objects::get_height(w, &data, o.id, true); // 0x006AA61C
-            Some((entity, height))
-        })
-        .collect()
 }
 
 /// The clip event a placeable's own sound is (events.gda 27, PlaceableSound: a door's ClosedToOpened).
@@ -894,43 +913,41 @@ struct ClipRules {
     hit: Option<Option<String>>,
 }
 
-/// [`ClipRules`] for each sound event its clips raised, in the order raised: none for an entity that is no object.
-fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Query<&Draws>) -> Vec<Option<ClipRules>> {
-    let Some((w, data)) = rules_and_install(world) else {
-        return events.read().map(|_| None).collect();
-    };
-    events
-        .read()
-        .map(|ev| {
-            let id = creatures.get(ev.entity).ok()?.id(world)?;
-            let placeable = (ev.id == PLACEABLE_SOUND)
-                .then(|| {
-                    w.model_state(id)
-                        .and_then(|o| sound_tables::placeable_sound(&data, o.appearance, &ev.text))
-                })
-                .flatten();
-            let materials = (ev.id != PLACEABLE_SOUND).then(|| materials(&data, w, id)).flatten();
-            let allowed = materials.as_ref().is_some_and(|m| movement_sound_allowed(w, id, m));
-            // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the
-            // event.
-            let left = !paragon_core::game::combat::attack::swing::swing_is_main_hand(&ev.text);
-            let hit = match (&materials, ev.id) {
-                (Some(m), 1 | 7) => sound_tables::hit(&data, w, id, m, ev.id, &ev.text, left),
-                _ => None,
-            };
-            Some(ClipRules {
-                object: id,
-                placeable,
-                allowed,
-                party_controlled: id == paragon_core::game::party::selection::controlled(w.party_state()),
-                stealthed: w.creature(id).is_some_and(|o| o.concealment.stealth_mode != 0),
-                appearance: w.model_state(id).map_or(0, |o| o.appearance),
-                gait: w.movement_sound_state(id).map_or(0.0, |s| s.gait),
-                hit,
-                materials,
-            })
+/// Core's hit-material rule follows the attack record to the object it struck.
+fn clip_rules(world: &World, data: &InstallData, ev: &ClipSound, draws: Draws) -> Option<ClipRules> {
+    let id = draws.id(world)?;
+    let w = rules::rules(world);
+    let placeable = (ev.id == PLACEABLE_SOUND)
+        .then(|| {
+            w.model_state(id)
+                .and_then(|o| sound_tables::placeable_sound(data, o.appearance, &ev.text))
         })
-        .collect()
+        .flatten();
+    let materials = (ev.id != PLACEABLE_SOUND).then(|| materials(data, w, id)).flatten();
+    let allowed = materials.as_ref().is_some_and(|m| movement_sound_allowed(w, id, m));
+    // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the event.
+    let left = !paragon_core::game::combat::attack::swing::swing_is_main_hand(&ev.text);
+    let hit = match (&materials, ev.id) {
+        (Some(m), 1 | 7) => sound_tables::hit(data, w, id, m, ev.id, &ev.text, left),
+        _ => None,
+    };
+    Some(ClipRules {
+        object: id,
+        placeable,
+        allowed,
+        party_controlled: id == paragon_core::game::party::selection::controlled(w.party_state()),
+        stealthed: w.creature(id).is_some_and(|o| o.concealment.stealth_mode != 0),
+        appearance: w.model_state(id).map_or(0, |o| o.appearance),
+        gait: w.movement_sound_state(id).map_or(0.0, |s| s.gait),
+        hit,
+        materials,
+    })
+}
+
+#[derive(SystemParam)]
+struct SoundOutput<'w> {
+    mixer: ResMut<'w, Mixer>,
+    voices: ResMut<'w, Voices>,
 }
 
 fn weapon_action_spec(id: u32, left: bool) -> Option<(bool, &'static str, &'static str)> {
@@ -949,14 +966,13 @@ fn weapon_action_spec(id: u32, left: bool) -> Option<(bool, &'static str, &'stat
 /// The creature's sounds for each sound event its clips raised (0x006B6290), with what [`clip_rules`] read of the
 /// rules' world for each.
 fn clip_sounds(
-    In(read): In<Vec<Option<ClipRules>>>,
+    mut access: ParamSet<(&World, SoundOutput)>,
     mut events: MessageReader<ClipSound>,
     real: Res<Time<Real>>,
     install: Res<Install>,
     listener: Res<Listener>,
-    mut mixer: ResMut<Mixer>,
-    mut voices: ResMut<Voices>,
-    creatures: Query<&GlobalTransform, With<Draws>>,
+    state: Option<Res<paragon_core::world::WorldState>>,
+    creatures: Query<(&GlobalTransform, &Draws)>,
     names: Query<&Name>,
     centres: Query<&ModelCentre>,
 ) {
@@ -965,8 +981,8 @@ fn clip_sounds(
     let data = InstallData::new(&install.0, None);
     // The layout's sound bytes, of the world's grid of the area shown.
     let grid = crate::movement::walk::current();
-    for (ev, read) in events.read().zip(read) {
-        if mixer.off {
+    for ev in events.read() {
+        if access.p1().mixer.off {
             continue;
         }
         debug!(
@@ -977,9 +993,16 @@ fn clip_sounds(
             names.get(ev.entity).ok(),
             ev.weight
         );
-        let (Ok(g), Some(read)) = (creatures.get(ev.entity), read) else {
+        let Ok((g, &draws)) = creatures.get(ev.entity) else {
             continue;
         };
+        if state.is_none() {
+            continue;
+        }
+        let Some(read) = clip_rules(access.p0(), &data, ev, draws) else {
+            continue;
+        };
+        let SoundOutput { mut mixer, mut voices } = access.p1();
         if ev.id == PLACEABLE_SOUND {
             if let Some(path) = read.placeable {
                 // 0x0074C64C: the sound is at the centre of the model's bounds, else at the object's own place
@@ -1172,34 +1195,21 @@ struct Flights(Vec<InFlight>);
 /// A flying sound left without its arrival (the shot cleared in flight) is stopped this long after it was due.
 const FLIGHT_GRACE: f32 = 1.0;
 
-/// The impact sound of each projectile's arrival on an object (`arrival_on`, read from the rules' world), in the order
-/// the projectiles' sounds are asked; none for any other phase.
-fn projectile_rules(world: &World, mut events: MessageReader<ProjectileSound>) -> Vec<Option<String>> {
-    let Some((w, data)) = rules_and_install(world) else {
-        return events.read().map(|_| None).collect();
-    };
-    events
-        .read()
-        .map(|ev| match ev.phase {
-            ProjectilePhase::Arrived { ended: Some((on, _)) } => {
-                paragon_core::game::effects::projectiles::arrival_on(&data, w, ev.row, on)
-                    .and_then(|arrival| arrival.impact_sound)
-            }
-            _ => None,
-        })
-        .collect()
+#[derive(SystemParam)]
+struct ProjectileOutput<'w> {
+    mixer: ResMut<'w, Mixer>,
+    flights: ResMut<'w, Flights>,
 }
 
 /// The projectiles' sounds (`ProjectileSound`): the flying loop started at the launch and moved along the flight each
-/// frame, stopped at the arrival, and the impact on the target ([`projectile_rules`]).
+/// frame, stopped at the arrival, and the impact on the target.
 fn projectile_sounds(
-    In(impacts): In<Vec<Option<String>>>,
+    mut access: ParamSet<(&World, ProjectileOutput)>,
     mut events: MessageReader<ProjectileSound>,
     time: Res<Time>,
     install: Res<Install>,
     listener: Res<Listener>,
-    mut mixer: ResMut<Mixer>,
-    mut flights: ResMut<Flights>,
+    state: Option<Res<paragon_core::world::WorldState>>,
 ) {
     let now = time.elapsed_secs();
     let install = &install.0;
@@ -1211,7 +1221,15 @@ fn projectile_sounds(
             .and_then(|c| c.text().map(|t| t.trim().to_owned()))
             .filter(|t| !t.is_empty())
     };
-    for (ev, impact) in events.read().zip(impacts) {
+    for ev in events.read() {
+        let impact = match ev.phase {
+            ProjectilePhase::Arrived { ended: Some((on, _)) } if state.is_some() => {
+                paragon_core::game::effects::projectiles::arrival_on(&data, rules::rules(access.p0()), ev.row, on)
+                    .and_then(|arrival| arrival.impact_sound)
+            }
+            _ => None,
+        };
+        let ProjectileOutput { mut mixer, mut flights } = access.p1();
         match ev.phase {
             ProjectilePhase::Launched { from, to, seconds } => {
                 let voices = prj_text(ev.row, "SoundFlying").map_or_else(Vec::new, |path| {
@@ -1262,6 +1280,7 @@ fn projectile_sounds(
             }
         }
     }
+    let ProjectileOutput { mut mixer, mut flights } = access.p1();
     flights.0.retain(|f| {
         let t = now - f.started;
         if t > f.seconds + FLIGHT_GRACE {
@@ -1690,7 +1709,7 @@ mod tests {
             .insert_resource(test_mixer())
             .init_resource::<Voices>()
             .init_resource::<Time>()
-            .add_systems(Update, emitter_rules.pipe(update_sound_emitters));
+            .add_systems(Update, update_sound_emitters);
         (app, entity)
     }
 
