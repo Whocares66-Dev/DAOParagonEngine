@@ -84,15 +84,12 @@ pub fn resolve_object_tag_at(
     if tag == PLAYER_TAG {
         return Some(crate::game::party::membership::leader(world.party_state()));
     }
-    let units: Vec<u16> = tag.encode_utf16().collect();
-    // ResolveObjectTag 0x007F2D80: 0x007F2DFF `cmp eax, 9; jbe` (the length, +0x14), 0x007F2E08 `push 5` (StartsWith
-    // "HENCH").
-    if units.len() > 9 && tag.starts_with("HENCH") {
+    if tag.starts_with("HENCH") && tag.encode_utf16().nth(9).is_some() {
         let party = crate::game::party::membership::members(world);
         // ResolveObjectTag 0x007F2D80: 0x007F2E38 `push 5` (operator[]), 0x007F2E49 `cmp ax, 0x3a`; 0x007F2E55 `push 6`
         // (substr).
-        if units[5] == u16::from(b':') {
-            let wanted = String::from_utf16_lossy(&units[6..]);
+        if tag.as_bytes().get(5) == Some(&b':') {
+            let wanted = &tag[6..];
             return party
                 .iter()
                 .skip(1)
@@ -102,7 +99,13 @@ pub fn resolve_object_tag_at(
         // ResolveObjectTag 0x007F2D80: 0x007F2F1B `push 9` (substr from the tenth unit), only where no index was given
         // (0x007F2F15); the place is compared unsigned (`JBE` at 0x007F2F58), so a negative number is past the end.
         let index = if index == 0 {
-            usize::try_from(wcstol(&String::from_utf16_lossy(&units[9..]))).ok()
+            let tail: std::borrow::Cow<'_, str> = if tag.is_ascii() {
+                std::borrow::Cow::Borrowed(&tag[9..])
+            } else {
+                let units: Vec<u16> = tag.encode_utf16().skip(9).collect();
+                std::borrow::Cow::Owned(String::from_utf16_lossy(&units))
+            };
+            usize::try_from(wcstol(&tail)).ok()
         } else {
             Some(index)
         };
@@ -138,12 +141,10 @@ const FILTERED_TAG_LAST_INDEX: usize = 0x3E;
 /// `FUN_004c3bc0` (called at 0x00697564 on `FindNearestByTag`'s tag before each compare): the tag's UTF-16 units that
 /// are alphanumeric (`_iswalnum`, the C locale: ASCII) or `_` (0x5F), the first 63 of them.
 pub fn filter_tag(tag: &str) -> String {
-    let units: Vec<u16> = tag
-        .encode_utf16()
-        .filter(|&u| u == u16::from(b'_') || u8::try_from(u).is_ok_and(|b| b.is_ascii_alphanumeric()))
+    tag.chars()
+        .filter(|&c| c == '_' || c.is_ascii_alphanumeric())
         .take(FILTERED_TAG_LAST_INDEX + 1)
-        .collect();
-    String::from_utf16_lossy(&units)
+        .collect()
 }
 
 // `ScriptBackend::ForScript_StringToInt`: `_wcstol(str, &end, 0)` (0x004C0975), the one parse.

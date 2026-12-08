@@ -312,7 +312,7 @@ pub fn starts(
     actors: &[step::Actor],
     times: &[f32],
     before: f32,
-    t: f32,
+    _t: f32,
     play_all: bool,
     started: &mut HashSet<(usize, usize)>,
 ) -> Vec<Started> {
@@ -321,13 +321,16 @@ pub fn starts(
     const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
     const SOUND: u8 = ActionKind::Sound as u8;
     // Each run's `dt` is the time since the run before it (the first has none before it).
-    let first_run = |x: &step::Action| {
+    let live_steps = |start: f32, stop: f32| {
         let mut previous = before;
-        times.iter().any(|&s| {
+        times.iter().filter_map(move |&s| {
             let dt = s - std::mem::replace(&mut previous, s);
-            crate::conversation::cutscene::actor::live(x.start, x.stop, s)
-                && crate::conversation::cutscene::actions::first_run_starts(s - x.start, dt)
+            crate::conversation::cutscene::actor::live(start, stop, s).then_some((s, dt))
         })
+    };
+    let first_run = |x: &step::Action| {
+        live_steps(x.start, x.stop)
+            .any(|(s, dt)| crate::conversation::cutscene::actions::first_run_starts(s - x.start, dt))
     };
     let mut out = Vec::new();
     if !play_all {
@@ -335,54 +338,42 @@ pub fn starts(
     }
     for (a, actor) in actors.iter().enumerate() {
         for (n, x) in actor.actions.iter().enumerate() {
-            if x.kind_type == ANIMATE_FACE && x.text != u32::MAX && !started.contains(&(a, n)) && first_run(x) {
-                out.push(Started::Face(a, n));
-                continue;
-            }
-            if x.kind_type == PLAY_MOVIE {
-                let mut previous = before;
-                for &s in times {
-                    let dt = s - std::mem::replace(&mut previous, s);
-                    if !crate::conversation::cutscene::actor::live(x.start, x.stop, s) {
-                        continue;
-                    }
-                    let begun = started.contains(&(a, n));
-                    match crate::conversation::cutscene::actions::movie_step(begun, s - x.start, dt, x.stop - x.start) {
-                        MovieStep::StartAndAdvance => {
-                            started.insert((a, n));
-                            out.push(Started::Movie(a, n));
+            match x.kind_type {
+                ANIMATE_FACE if x.text != u32::MAX && !started.contains(&(a, n)) && first_run(x) => {
+                    out.push(Started::Face(a, n));
+                }
+                PLAY_MOVIE => {
+                    for (s, dt) in live_steps(x.start, x.stop) {
+                        let begun = started.contains(&(a, n));
+                        match crate::conversation::cutscene::actions::movie_step(
+                            begun,
+                            s - x.start,
+                            dt,
+                            x.stop - x.start,
+                        ) {
+                            MovieStep::StartAndAdvance => {
+                                started.insert((a, n));
+                                out.push(Started::Movie(a, n));
+                            }
+                            MovieStep::Stop => {
+                                started.remove(&(a, n));
+                                out.push(Started::MovieStopped(a, n));
+                            }
+                            MovieStep::Advance => {}
                         }
-                        MovieStep::Stop => {
-                            started.remove(&(a, n));
-                            out.push(Started::MovieStopped(a, n));
-                        }
-                        MovieStep::Advance => {}
                     }
                 }
-                continue;
-            }
-            if x.kind_type == SOUND {
                 // Not playing and not begun (0x007D3230..0x007D324D), at any run while live: started (0x007D32CB).
-                if !started.contains(&(a, n))
-                    && times
-                        .iter()
-                        .any(|&s| crate::conversation::cutscene::actor::live(x.start, x.stop, s))
-                {
+                SOUND if !started.contains(&(a, n)) && live_steps(x.start, x.stop).next().is_some() => {
                     started.insert((a, n));
                     out.push(Started::Sound(a, n));
                 }
-                continue;
+                SPEAK_LINE if !started.contains(&(a, n)) && first_run(x) => {
+                    started.insert((a, n));
+                    out.push(Started::Line(a, n));
+                }
+                _ => {}
             }
-            if x.kind_type != SPEAK_LINE || x.start - NEAR > t || x.stop < t - NEAR {
-                continue;
-            }
-            if !first_run(x) {
-                continue;
-            }
-            if !started.insert((a, n)) {
-                continue;
-            }
-            out.push(Started::Line(a, n));
         }
     }
     out

@@ -36,7 +36,6 @@ use crate::game_modes::staging::{self, CancelFade, EntryStep, LineTimer, Lockout
 use crate::gui::ConversationRequest;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
-use std::sync::Arc;
 
 /// The object of the call a reply chosen makes into the conversation movie: `Conversation.HandleResponseSelection` (the
 /// wide string at 0x00B0E0E8, pushed at 0x0068D168).
@@ -205,12 +204,10 @@ pub(super) fn show_line(
     speaker: u32,
     line: u32,
 ) {
-    let file = Arc::clone(conversation.file_arc());
+    let text = conversation.file().text(line);
+    let has_cut = conversation.file().line(line).is_some_and(|l| l.cutscene && !l.skip);
     let name = speaker_name_strref(talk.world, speaker);
-    talk.world
-        .plots_mut()
-        .journal
-        .add_conversation_line(name, file.text(line));
+    talk.world.plots_mut().journal.add_conversation_line(name, text);
     screen.shown = Some(line);
     screen.speaker = speaker;
     screen.unvoiced = true;
@@ -218,7 +215,6 @@ pub(super) fn show_line(
     if screen.forced {
         return;
     }
-    let has_cut = file.line(line).is_some_and(|l| l.cutscene && !l.skip);
     if has_cut {
         screen.timer = LineTimer::default();
         return;
@@ -359,12 +355,18 @@ impl DialogueMode {
         continue_waits_for_click(no_vo, cut_runs_on.then_some(false))
     }
 
+    fn reply_text_state(&self, files: &dyn Files, reply: Reply) -> Option<bool> {
+        reply
+            .line()
+            .map(|i| self.file().is_some_and(|f| !files.shows_no_text(f.text(i))))
+    }
+
     /// Whether the first reply offered is a continue: the -1, or a reply with no text (0x0068DD25 to 0x0068DD61).
     fn first_reply_empty(&self, files: &dyn Files) -> bool {
-        self.screen.replies.first().is_some_and(|r| match r.line() {
-            None => true,
-            Some(i) => self.file().is_none_or(|f| files.shows_no_text(f.text(i))),
-        })
+        self.screen
+            .replies
+            .first()
+            .is_some_and(|&r| !self.reply_text_state(files, r).unwrap_or(false))
     }
 
     /// Each offered reply's text state, as the select message tests it: none for the continue, else whether it has
@@ -373,10 +375,7 @@ impl DialogueMode {
         self.screen
             .replies
             .iter()
-            .map(|r| {
-                r.line()
-                    .map(|i| self.file().is_some_and(|f| !files.shows_no_text(f.text(i))))
-            })
+            .map(|&r| self.reply_text_state(files, r))
             .collect()
     }
 
@@ -619,10 +618,9 @@ impl DialogueMode {
         waits_for_click: bool,
         index: usize,
     ) -> Option<crate::gui::views::Invoke> {
-        let texts = self.reply_texts(files);
-        let queued = handle_select_response_message(false, self.screen.lockout.left(), waits_for_click, &texts, index)
-            && index < self.screen.replies.len();
-        if !queued {
+        let &reply = self.screen.replies.get(index)?;
+        let text = self.reply_text_state(files, reply);
+        if !handle_select_response_message(false, self.screen.lockout.left(), waits_for_click, &[text], 0) {
             return None;
         }
         self.screen.queued = Some(index);
@@ -663,10 +661,7 @@ impl DialogueMode {
             }
             None => false,
         };
-        self.screen.timer_pending = false;
-        if self.screen.timer.offer() {
-            self.offer_shown(talk);
-        }
+        self.offer_pending(talk);
         let took = staging::skip_takes_reply(self.screen.replies.len(), self.first_reply_empty(talk.files));
         if took {
             self.screen.queued.get_or_insert(0);
@@ -674,6 +669,13 @@ impl DialogueMode {
             self.screen.cancel_fade.skip_took_nothing();
         }
         SkipDialog::Passed { cut_skipped, took }
+    }
+
+    fn offer_pending(&mut self, talk: &mut Talk<'_>) {
+        self.screen.timer_pending = false;
+        if self.screen.timer.offer() {
+            self.offer_shown(talk);
+        }
     }
 
     /// The replies of the NPC line last played offered now (`OfferReplies` 0x007F1A40 on +0x2C0, from the timer, a
@@ -691,10 +693,7 @@ impl DialogueMode {
     /// at once where the timer has not (0x0068DE8E), and a lone continue that does not wait for its click taken by this
     /// update (0x0068DED1).
     pub fn cut_finished(&mut self, talk: &mut Talk<'_>, waits_for_click: bool) {
-        self.screen.timer_pending = false;
-        if self.screen.timer.offer() {
-            self.offer_shown(talk);
-        }
+        self.offer_pending(talk);
         let first_empty = self.first_reply_empty(talk.files);
         if !waits_for_click && staging::lone_reply(self.screen.replies.len(), first_empty) {
             self.screen.continue_now = true;

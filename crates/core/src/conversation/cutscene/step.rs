@@ -7,15 +7,13 @@
 use std::collections::{HashMap, HashSet};
 
 use super::OFFSET_FADE;
-use super::actions::{
-    ActionKind, jump_applies_at_bind, link_attached, link_offset, make_active_camera, undo_applied_gad,
-};
+use super::actions::{ActionKind, jump_applies_at_bind, link_attached, link_offset, undo_applied_gad};
 use super::actor::{
     AFTER_LAST, BEFORE_FIRST, camera_target_turn, covers, crossings, get_stage_local_orientation,
     get_stage_local_position, live, set_stage_place, skips_when_seeking,
 };
 use super::actor_gads::{Extended, Placed, get_extended_gad_orientation};
-use super::actor_realign::{CrossingActor, Realign, has_headtracking_action, has_realign_cont_at};
+use super::actor_realign::{CrossingActor, Realign, is_realign_cont_at};
 use super::curve::{Vertex, slope_at};
 use super::follower_ani_hack::{PoseTimer, follower_realign};
 use crate::ai::pathfinding::grid::WalkGrid;
@@ -341,6 +339,27 @@ pub fn set_model_place(ctx: &Ctx, a: usize, state: &mut ActorState) {
     state.subset.set_model_place(ctx.mapped[a], ctx.light_occlusion, cell);
 }
 
+fn set_place(ctx: &Ctx, a: usize, state: &mut ActorState, place: Vec3, store_base: bool) {
+    state.position = Some(place);
+    set_model_place(ctx, a, state);
+    if store_base {
+        state.base = place;
+    }
+}
+
+fn add_stage_delta(ctx: &Ctx, a: usize, state: &mut ActorState, delta: Vec3) {
+    let (s, q) = ctx.stage;
+    let (place, _) = standing(ctx, a, state);
+    let local = get_stage_local_position(place, s, q);
+    set_place(ctx, a, state, set_stage_place(local + delta, s, q), false);
+}
+
+fn mul_stage_turn(ctx: &Ctx, a: usize, state: &mut ActorState, turn: Quat) {
+    let q = ctx.stage.1;
+    let (_, cur) = standing(ctx, a, state);
+    state.orientation = Some(q * (get_stage_local_orientation(cur, q) * turn));
+}
+
 /// Where a position track puts its actor (`SetStagePlace` 0x007D0660): S.p + R(S.q)(O.p + R(O.q) c), `c` its three
 /// curves' values, O the actor's origin and S the stage.
 pub fn track_position(actor: &Actor, c: Vec3, stage: (Vec3, Quat)) -> Vec3 {
@@ -503,19 +522,20 @@ pub fn update_between_categories(
         // figure), the neutral reset from a previous pose (0x007D866F to 0x007D86B7), then for a head tracking the
         // flags at the cut's start and by `RealignCont`, then `RealignOrientation`, whose placement is due.
         let actor = &ctx.actors[a];
-        let kinds: Vec<u8> = actor.actions.iter().map(|x| x.kind_type).collect();
-        let tracks: Vec<(bool, f32, f32)> = actor
-            .actions
-            .iter()
-            .filter(|x| x.kind_type == HEADTRACKING)
-            .map(|x| (x.realign_continue, x.start, x.stop))
-            .collect();
+        let t64 = f64::from(t);
+        let (mut has_headtracking, mut realign_cont_at) = (false, false);
+        for x in &actor.actions {
+            if x.kind_type == HEADTRACKING {
+                has_headtracking = true;
+                realign_cont_at |= is_realign_cont_at(x.realign_continue, x.start, x.stop, t64);
+            }
+        }
         let crossed = state.realign.crossing(
             t,
             CrossingActor {
                 has_look_at: ctx.has_look_at[a],
-                has_headtracking: has_headtracking_action(&kinds),
-                realign_cont_at: has_realign_cont_at(&tracks, t),
+                has_headtracking,
+                realign_cont_at,
                 // +0x454 and +0x458 as the bind left them (`UpdatePoseTransition` 0x007CE490, `ApplyFollowerAniHack`
                 // 0x007E33C0).
                 pose: state.pose.pose,
@@ -582,8 +602,7 @@ pub fn remove_animations_not_covering(ctx: &Ctx, a: usize, state: &mut ActorStat
         let orientation = state.orientation.unwrap_or(Quat::IDENTITY);
         if let Some((p, o)) = undo_applied_gad(y.extend_gad, applied, place, orientation) {
             if state.position.is_some() {
-                state.position = Some(p);
-                set_model_place(ctx, a, state); // UndoAppliedGad's SetStagePlace
+                set_place(ctx, a, state, p, false); // UndoAppliedGad's SetStagePlace
             }
             if state.orientation.is_some() {
                 state.orientation = Some(o);
@@ -645,17 +664,10 @@ pub fn gad_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState)
         state.blend.push((weight, delta, orientation));
         return;
     }
-    let (s, q) = ctx.stage;
+    let q = ctx.stage.1;
     let moved = q.rotate(delta);
-    let (place, turn) = standing(ctx, a, state);
-    // GetStageLocalPosition (CALL 0x007D939E) plus the delta (`ADDPS` at 0x007D93B5), set back by SetStagePlace.
-    let local_place = get_stage_local_position(place, s, q);
-    state.position = Some(set_stage_place(local_place + delta, s, q));
-    set_model_place(ctx, a, state); // ApplyGadStep's SetStagePlace CALL 0x007D93BD
-    // GetStageLocalOrientation (CALL 0x007D93D1) times the key (`Multiply` CALL 0x007D93DC, the local turn first), set
-    // back by SetStageLocalOrientation (CALL 0x007D93E8, storeBase 0).
-    let local_turn = get_stage_local_orientation(turn, q) * orientation;
-    state.orientation = Some(q * local_turn);
+    add_stage_delta(ctx, a, state, delta); // ApplyGadStep's SetStagePlace CALL 0x007D93BD
+    mul_stage_turn(ctx, a, state, orientation); // SetStageLocalOrientation CALL 0x007D93E8, storeBase 0
     // The step's travel kept as the action's applied record (+0x90, +0xA0), which an undo takes back.
     state.applied.insert(n, (moved, orientation));
 }
@@ -672,8 +684,7 @@ pub fn cross_twenty(ctx: &Ctx, a: usize, state: &mut ActorState) {
     let mut placed = Some(Placed { position, orientation });
     let moved = super::actor_gads::cross_twenty(&mut placed, ctx.stage.1, &state.extended, &mut blend);
     if moved && let Some(placed) = placed {
-        state.position = Some(placed.position);
-        set_model_place(ctx, a, state); // ApplyExtendedGads' SetStagePlace CALL 0x007D859C, ApplyBlendGads' 0x007D8448
+        set_place(ctx, a, state, placed.position, false); // ApplyExtendedGads' SetStagePlace CALL 0x007D859C, ApplyBlendGads' 0x007D8448
         state.orientation = Some(placed.orientation);
     }
 }
@@ -726,9 +737,7 @@ pub fn cross_fifty(
         // The stage-local turn (`GetStageLocalOrientation` CALL 0x007D88CE, the model's: [`standing`]) times the
         // offset's (`Multiply` CALL 0x007D88D9, the local turn first), set back by `SetStageLocalOrientation` (CALL
         // 0x007D88E4).
-        let (_, o) = standing(ctx, a, state);
-        let local_turn = get_stage_local_orientation(o, stage_turn) * super::euler(v.x, v.y, v.z);
-        state.orientation = Some(stage_turn * local_turn);
+        mul_stage_turn(ctx, a, state, super::euler(v.x, v.y, v.z));
         player.offset += v;
     }
 }
@@ -745,7 +754,6 @@ pub fn cross_fifty(
 /// (CALL 0x007D108A).
 pub fn shake(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, player: &mut PlayerState) {
     let x = &ctx.actors[a].actions[n];
-    let (s, q) = ctx.stage;
     let tables = state.shakes.entry(n).or_insert_with(|| ctx.host.shake_tables(a, n));
     let local = t - x.start;
     if local > x.stop - x.start {
@@ -756,9 +764,7 @@ pub fn shake(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, play
     };
     match x.shake_type {
         SHAKE_TURNS => {
-            let (_, turn) = standing(ctx, a, state);
-            let local_turn = get_stage_local_orientation(turn, q) * super::euler(v.x, v.y, v.z);
-            state.orientation = Some(q * local_turn);
+            mul_stage_turn(ctx, a, state, super::euler(v.x, v.y, v.z));
             // The active camera actor of a line's cut also adds the turn to the conversation's offset
             // (0x007D1025..0x007D104F), which the crossing of category 50 has just reset where the shake's category is
             // below 50.
@@ -766,12 +772,7 @@ pub fn shake(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, play
                 player.offset += v;
             }
         }
-        SHAKE_MOVES => {
-            let (place, _) = standing(ctx, a, state);
-            let local_place = get_stage_local_position(place, s, q);
-            state.position = Some(set_stage_place(local_place + v, s, q));
-            set_model_place(ctx, a, state); // SetStagePlace CALL 0x007D108A, then SetModelPlace
-        }
+        SHAKE_MOVES => add_stage_delta(ctx, a, state, v), // SetStagePlace CALL 0x007D108A, then SetModelPlace
         _ => {}
     }
 }
@@ -888,9 +889,7 @@ pub fn action_jump_to_place_update(ctx: &Ctx, a: usize, n: usize, state: &mut Ac
             fov: None,
         }
     });
-    state.position = Some(pose.position);
-    set_model_place(ctx, a, state); // ActionJumpToPlace::Update CALL 0x007DC863
-    state.base = pose.position; // storeBase, `PUSH 0x1` at 0x007DC85D
+    set_place(ctx, a, state, pose.position, true); // ActionJumpToPlace::Update CALL 0x007DC863, storeBase 1
     state.orientation = Some(pose.orientation);
 }
 
@@ -917,9 +916,7 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         // MoveSpline (0x007D32F0): the place absolutely, and the curves' slopes stored as the actor's velocity.
         POSITION => {
             let place = track_position(actor, three(ctx), ctx.stage);
-            state.position = Some(place);
-            set_model_place(ctx, a, state); // MoveSpline's SetStagePlace CALL 0x007D3388
-            state.base = place; // storeBase, `PUSH 0x1` at 0x007D3379
+            set_place(ctx, a, state, place, true); // MoveSpline's SetStagePlace CALL 0x007D3388, storeBase 1
             state.velocity = track_velocity(x, t);
         }
         // ActionRotate::Update (0x007D3460): yaw, pitch and roll from curves 0 to 2, turned by the actor's base.
@@ -932,12 +929,7 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         // (the place read by the CALL at 0x007D1294 and set back by the one at 0x007D12B2): one no track or place has
         // set yet is lifted from its own place, a bound creature's where it was bound, a figure's where its origin drew
         // it. The lift is added to the stage-local place (`ADDPS` at 0x007D12AA), so it goes up the stage's z.
-        AUTO_ADJUST_HEIGHT => {
-            let (standing, _) = standing(ctx, a, state);
-            let local = get_stage_local_position(standing, s, q);
-            state.position = Some(set_stage_place(local + Vec3::Z * ctx.auto_lift, s, q));
-            set_model_place(ctx, a, state); // AutoAdjustHeight's SetStagePlace CALL 0x007D12B2
-        }
+        AUTO_ADJUST_HEIGHT => add_stage_delta(ctx, a, state, Vec3::Z * ctx.auto_lift),
         JUMP_TO_PLACE => action_jump_to_place_update(ctx, a, n, state),
         // A stage camera (`ActionJumpToCamera::Update` 0x007DF2F0): the .stg's camera the action names, placed by the
         // host (`PlaceStageCamera`, the CALL at 0x007DF458), its field of view the camera's. Where none is found the
@@ -951,16 +943,14 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
                     fov: Some(STAGE_CAMERA_DEFAULT_FOV),
                 })
             });
-            state.position = Some(pose.position);
-            set_model_place(ctx, a, state); // ActionJumpToCamera::Update CALL 0x007DF46A
-            state.base = pose.position; // storeBase, `PUSH 0x1` at 0x007DF464
+            set_place(ctx, a, state, pose.position, true); // ActionJumpToCamera::Update CALL 0x007DF46A, storeBase 1
             state.orientation = Some(pose.orientation);
             state.fov = pose.fov;
         }
-        ACTIVE_CAMERA => {
+        ACTIVE_CAMERA if x.actor != -1 => {
             // -1 keeps the active camera; another id takes that actor's, or none (0x007D11E8).
-            let ids: Vec<u32> = ctx.actors.iter().map(|a| a.id).collect();
-            player.camera_id = make_active_camera(player.camera_id, &ids, x.actor);
+            let id = x.actor.cast_unsigned();
+            player.camera_id = ctx.actors.iter().any(|a| a.id == id).then_some(id);
         }
         // ActionChangeVisibility (0x007D44C0): every live update, nothing restoring it until the release.
         CHANGE_VISIBILITY => {
@@ -983,12 +973,8 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
             let snapped = snap_to_walkmesh(p, |at, range| ctx.host.trace_ground_height(at, range));
             let local = get_stage_local_position(p, s, q);
             if let Some((base, local)) = super::actions::snap_to_walkmesh(p, snapped, state.base, local) {
-                let base = set_stage_place(base, s, q);
-                state.position = Some(base);
-                set_model_place(ctx, a, state); // SnapToWalkmesh's SetStagePlace CALL 0x007DCDDD
-                state.base = base;
-                state.position = Some(set_stage_place(local, s, q));
-                set_model_place(ctx, a, state); // SnapToWalkmesh's SetStagePlace CALL 0x007DCDFB
+                set_place(ctx, a, state, set_stage_place(base, s, q), true); // SnapToWalkmesh CALL 0x007DCDDD
+                set_place(ctx, a, state, set_stage_place(local, s, q), false); // SnapToWalkmesh CALL 0x007DCDFB
             }
         }
         SET_GORE => state.gore = Some(x.gore),

@@ -53,6 +53,23 @@ struct Participant {
     pose: PoseRecord,
 }
 
+impl Participant {
+    fn release(&mut self) -> Option<Released> {
+        if !self.bound {
+            return None;
+        }
+        let ambient = std::mem::replace(&mut self.ambient, -1);
+        self.pose = PoseRecord::default();
+        self.bound = false;
+        self.marked = true;
+        Some(Released {
+            id: self.id,
+            froze: false,
+            ambient,
+        })
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Participants(Vec<Participant>);
 
@@ -127,22 +144,16 @@ impl Participants {
     /// `ReleaseParticipant` (0x007F0790): the creature to release, if it was bound. It stays in the list, unbound and
     /// marked, so still frozen.
     pub fn release(&mut self, id: u32) -> Option<Released> {
-        let p = self.find(id).filter(|p| p.bound)?;
-        let ambient = std::mem::replace(&mut p.ambient, -1);
-        p.pose = PoseRecord::default();
-        p.bound = false;
-        p.marked = true;
-        Some(Released {
-            id,
-            froze: false,
-            ambient,
-        })
+        self.find(id).and_then(Participant::release)
     }
 
     /// Each chosen record released as `ReleaseParticipant`, in list order.
     fn release_each(&mut self, chosen: impl Fn(&Participant) -> bool) -> Vec<Released> {
-        let ids: Vec<u32> = self.0.iter().filter(|p| chosen(p)).map(|p| p.id).collect();
-        ids.into_iter().filter_map(|id| self.release(id)).collect()
+        self.0
+            .iter_mut()
+            .filter(|p| chosen(p))
+            .filter_map(Participant::release)
+            .collect()
     }
 
     /// `ReleaseAllParticipants` (0x007F0870), in list order.
@@ -160,10 +171,11 @@ impl Participants {
 
     /// `RemoveParticipant` (0x007F1370): one released, then erased. Answers the release, and whether it was listed.
     pub fn remove(&mut self, id: u32) -> (Option<Released>, bool) {
-        let released = self.release(id);
-        let listed = self.0.iter().any(|p| p.id == id);
-        self.0.retain(|p| p.id != id);
-        (released, listed)
+        let Some(pos) = self.0.iter().position(|p| p.id == id) else {
+            return (None, false);
+        };
+        let mut p = self.0.remove(pos);
+        (p.release(), true)
     }
 
     /// `MakeLineCutscene`'s release for a StageAtCurrentLocation line (0x007F0960): every participant but the line's

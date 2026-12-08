@@ -461,19 +461,24 @@ impl AmbientDialogs {
         }
     }
 
+    /// The entries in the map's order (by bucket, each bucket's keys ascending, [`BarkBuckets`]).
+    fn ordered_entries(&self) -> Vec<&BarkEntry> {
+        let mut entries: Vec<&BarkEntry> = self.entries.iter().collect();
+        entries.sort_by_key(|e| (self.buckets.bucket(e.owner), e.owner));
+        entries
+    }
+
     /// The owners in the map's order (by bucket, each bucket's keys ascending, [`BarkBuckets`]).
     fn map_order(&self) -> Vec<u32> {
-        let mut owners: Vec<u32> = self.entries.iter().map(|e| e.owner).collect();
-        owners.sort_by_key(|&o| (self.buckets.bucket(o), o));
-        owners
+        self.ordered_entries().into_iter().map(|e| e.owner).collect()
     }
 
     /// Each entry as `Clear` and `Arm` compare it, in the map's order: its owner, its conversation's participants, when
     /// made.
     fn compared(&self) -> Vec<(u32, Vec<u32>, f64)> {
-        self.map_order()
+        self.ordered_entries()
             .into_iter()
-            .filter_map(|o| self.entry(o).map(|e| (o, e.participants(), e.started)))
+            .map(|e| (e.owner, e.participants(), e.started))
             .collect()
     }
 
@@ -590,12 +595,12 @@ impl AmbientDialogs {
 
     /// `Clear(id, all, cancelFade)` (0x006FF8E0): the entries it takes ([`BarkClear::ended`]) ended in the map's order.
     pub fn clear(&mut self, talk: &mut Talk<'_>, clear: BarkClear) {
-        let compared = self.compared();
-        let active = active_barks(&compared);
-        let owners: Vec<u32> = clear
-            .ended(&active, &self.buckets)
+        let of = clear.of;
+        let owners: Vec<u32> = self
+            .ordered_entries()
             .into_iter()
-            .map(|i| compared[i].0)
+            .filter(|e| of.is_none_or(|id| e.owner == id || e.participants().contains(&id)))
+            .map(|e| e.owner)
             .collect();
         for owner in owners {
             self.end_entry(talk, owner, clear.cancel_fade);
@@ -679,9 +684,8 @@ impl AmbientDialogs {
     /// `WriteToSave` (0x006FE900): each entry, in the map's order, as its owner, speaker, conversation name and current
     /// line's text strref (list 16530).
     pub fn write_to_save(&self) -> Vec<BarkSave> {
-        self.map_order()
+        self.ordered_entries()
             .into_iter()
-            .filter_map(|o| self.entry(o))
             .map(|e| BarkSave {
                 owner: e.owner,
                 speaker: e.speaker,

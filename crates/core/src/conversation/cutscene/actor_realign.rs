@@ -7,15 +7,19 @@ pub fn has_headtracking_action(kinds: &[u8]) -> bool {
     kinds.contains(&(ActionKind::Headtracking as u8))
 }
 
+pub(super) fn is_realign_cont_at(realign: bool, start: f32, stop: f32, time: f64) -> bool {
+    realign && f64::from(start) <= time + SEEK_NEAR && time - SEEK_NEAR <= f64::from(stop) // 0x007D0AEF
+}
+
 /// `Actor::HasRealignContAt` (0x007D0A50): whether any head-tracking action with RealignCont (+0x31) holds the time,
 /// from `start <= time + 1e-4` to `time - 1e-4 <= stop`. `tracks` are those actions' (realign, start, stop). The sums
 /// are the x87's, in double with the double 1e-4 ([`SEEK_NEAR`]) and never rounded to a float (`FCOMPP` at 0x007D0AEF,
 /// the stop's at 0x007D0AFF).
 pub fn has_realign_cont_at(tracks: &[(bool, f32, f32)], time: f32) -> bool {
     let time = f64::from(time);
-    tracks.iter().any(|&(realign, start, stop)| {
-        realign && f64::from(start) <= time + SEEK_NEAR && time - SEEK_NEAR <= f64::from(stop) // 0x007D0AEF
-    })
+    tracks
+        .iter()
+        .any(|&(realign, start, stop)| is_realign_cont_at(realign, start, stop, time))
 }
 
 /// The double 1e-4 at 0x00B10B98 a time is compared with for the cut's start (`UpdateBetweenCategories` 0x007D8687,
@@ -129,9 +133,7 @@ impl Realign {
         }
         let reset_to_neutral = pose.is_none() && previous_pose.is_some() && f64::from(time) < SEEK_NEAR;
         if reset_to_neutral {
-            self.offset = true;
-            self.skip_test = true;
-            self.start = true;
+            self.update();
         }
         if !has_headtracking {
             return Crossed {

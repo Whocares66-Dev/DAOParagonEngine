@@ -166,9 +166,9 @@ pub fn actor_dependencies(ids: &[i32], camera_targets: &[Option<i32>], links: &[
 /// [`move_crust_actors_to_end`] over what that left. `tags[a]` is actor `a`'s mapping tag and `has_crust[a]` whether it
 /// has a crust parent; each answer is a list of the actors' indices.
 pub fn bind_order(tags: &[String], has_crust: &[bool]) -> Vec<usize> {
-    let moved = move_henchman_actors_to_end(tags);
-    let crust: Vec<bool> = moved.iter().map(|&a| has_crust[a]).collect();
-    move_crust_actors_to_end(&crust).into_iter().map(|i| moved[i]).collect()
+    let mut moved = move_henchman_actors_to_end(tags);
+    moved.sort_by_key(|&a| has_crust[a]);
+    moved
 }
 
 /// The order a cut's actors are stepped in: [`sort_actors`] over the actors bound, once the binds are done and nothing
@@ -260,11 +260,12 @@ pub fn apply_henchman_actions<A: Clone>(
     let Some(own) = actors.get_mut(henchman) else {
         return;
     };
-    for i in (1..own.len()).rev() {
-        if kind(&own[i]) == ActionKind::PlayAnimation as u8 {
-            own.remove(i);
-        }
-    }
+    let mut idx = 0;
+    own.retain(|a| {
+        let keep = idx == 0 || kind(a) != ActionKind::PlayAnimation as u8;
+        idx += 1;
+        keep
+    });
     own.extend(
         template
             .iter()

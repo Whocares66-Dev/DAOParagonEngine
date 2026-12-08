@@ -43,6 +43,15 @@ pub struct Placed {
 /// end, from `AddExtendedGadAtEnd` 0x007D9450 as an action ends), which is by stop, ties by the action vector's order
 /// (`Advance` 0x007DA1E0 updates the actions in it). `placed` is none for an actor not placed yet, which the blends
 /// then leave be. True when an entry moved the actor (the engine's `SetStagePlace` ran).
+/// Moves `placed` by `delta` and multiplies its stage-local orientation on the left by `turn`.
+fn apply_stage_move(placed: Option<&mut Placed>, stage_turn: Quat, delta: Vec3, turn: Quat) {
+    if let Some(p) = placed {
+        p.position += stage_turn.rotate(delta);
+        let local = get_stage_local_orientation(p.orientation, stage_turn);
+        p.orientation = stage_turn * (turn * local);
+    }
+}
+
 pub fn cross_twenty(
     placed: &mut Option<Placed>,
     stage_turn: Quat,
@@ -54,16 +63,7 @@ pub fn cross_twenty(
         match e.weight {
             None => {
                 moved = true;
-                if let Some(p) = placed.as_mut() {
-                    // GetStageLocalPosition plus the stored position (`ADDPS` at 0x007D8591), set back by SetStagePlace
-                    // (CALL 0x007D859C): the world place gains the position turned by the stage.
-                    p.position += stage_turn.rotate(e.position);
-                    // The entry times the stage-local turn (`Multiply` CALL 0x007D85B9, the entry first), set back by
-                    // SetStageLocalOrientation (CALL 0x007D85C4): the world turn becomes `stage x ext x conj(stage) x
-                    // cur`.
-                    let local = get_stage_local_orientation(p.orientation, stage_turn);
-                    p.orientation = stage_turn * (e.orientation * local);
-                }
+                apply_stage_move(placed.as_mut(), stage_turn, e.position, e.orientation);
             }
             Some(w) => blend.push((w, e.position, e.orientation)),
         }
@@ -95,11 +95,12 @@ pub fn apply_blend_gads(mut placed: Option<&mut Placed>, stage_turn: Quat, blend
     }
     for (w, position, orientation) in list {
         let s = w / total;
-        if let Some(p) = placed.as_deref_mut() {
-            p.position += stage_turn.rotate(position * s);
-            let local = get_stage_local_orientation(p.orientation, stage_turn);
-            p.orientation = stage_turn * (Quat::IDENTITY.slerp(orientation, s) * local);
-        }
+        apply_stage_move(
+            placed.as_deref_mut(),
+            stage_turn,
+            position * s,
+            Quat::IDENTITY.slerp(orientation, s),
+        );
     }
     true
 }

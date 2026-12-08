@@ -118,10 +118,6 @@ impl Conversation {
         &self.file
     }
 
-    pub(super) fn file_arc(&self) -> &Arc<ConversationFile> {
-        &self.file
-    }
-
     pub fn owner(&self) -> u32 {
         self.owner
     }
@@ -209,13 +205,12 @@ impl Conversation {
     /// cannot run, or the walk stops at a line passed over that offers worded replies (`OfferReplies` keeps them, shows
     /// nothing before dialogue mode is begun, and +0x3C stays -1).
     pub(super) fn start(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs) -> bool {
-        let file = Arc::clone(&self.file);
         let first = first_available(
             talk.world,
             talk.scripts,
             self.owner,
-            &file.lines,
-            &file.starts,
+            &self.file.lines,
+            &self.file.starts,
             false,
             &self.spoken,
         );
@@ -424,14 +419,13 @@ impl Conversation {
     fn become_bark(&mut self, talk: &mut Talk<'_>) {
         let player = std::mem::replace(&mut self.player, OBJECT_INVALID);
         let (released, listed) = self.participants.remove(player);
-        release_effects(talk.world, talk.scripts, &released.into_iter().collect::<Vec<_>>());
+        release_effects(talk.world, talk.scripts, released.as_slice());
         self.kind = Kind::Bark;
         if std::mem::take(&mut self.freezes) {
-            let mut ids = self.participants.ids();
+            erase(talk.world, &self.participants.ids());
             if listed {
-                ids.push(player);
+                talk.world.remove_frozen(player);
             }
-            erase(talk.world, &ids);
         }
     }
 
@@ -511,12 +505,11 @@ impl Conversation {
     /// the NPC line to play next, none where the walk ends ([`advance`]).
     pub(super) fn advance(&mut self, talk: &mut Talk<'_>, reply: Option<u32>) -> Option<u32> {
         let cur = self.current.or(self.start)?;
-        let file = Arc::clone(&self.file);
         advance(
             talk.world,
             talk.scripts,
             self.owner,
-            &file.lines,
+            &self.file.lines,
             &mut self.spoken,
             cur,
             match (reply, self.kind) {
@@ -561,8 +554,13 @@ impl Conversation {
         if modes {
             talk.world.conversation_state_mut().ending = true;
         }
-        let end = self.file.end.clone();
-        run_action(talk.world, talk.scripts, self.owner, &end, self.kind == Kind::Bark);
+        run_action(
+            talk.world,
+            talk.scripts,
+            self.owner,
+            &self.file.end,
+            self.kind == Kind::Bark,
+        );
         self.let_go(talk);
         if std::mem::take(&mut self.begun) {
             abort_conversation(talk.world, talk.scripts);
