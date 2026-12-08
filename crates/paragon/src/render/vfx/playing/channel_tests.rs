@@ -241,6 +241,10 @@ fn any_track_has_key_0x00544270_a_channel_one_clip_keys_is_driven() {
     let nodes = give_nodes(&mut world, entity, 1);
     frame(&mut world);
     assert_eq!(translation_of(&world, nodes[0]), Vec3::new(1.0, 2.0, 3.0));
+    world.clear_trackers();
+    frame(&mut world);
+    assert!(!world.entity(nodes[0]).get_ref::<Transform>().unwrap().is_changed());
+    assert!(!world.entity(entity).get_ref::<VisualEffect>().unwrap().is_changed());
 }
 
 /// 0x0054429E-0x005442A2: a channel no row keys is false after every row, and its controller is skipped: the node

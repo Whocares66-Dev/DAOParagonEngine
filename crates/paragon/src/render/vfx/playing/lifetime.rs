@@ -32,6 +32,7 @@ pub(crate) fn object_delta(animation: &Time<crate::frame::Animation>, real_clock
 }
 
 /// The duration's clip fading out as the cessation's fades in.
+#[derive(Clone, Copy)]
 pub(crate) struct Leaving {
     pub(super) time: f32,
     pub(super) weight: f32,
@@ -117,84 +118,103 @@ pub(crate) fn stop(commands: &mut Commands, entity: Entity, effect: &mut VisualE
 
 /// A burst event's arming: the emitters core's `trigger_emitter_burst` (0x00549800) picks by their emit type and their
 /// item's name are armed (their +0x410).
-fn arm_bursts(emitters: &mut [EmitterSim], asset: &EffectAsset, name: &str) {
+fn arm_bursts(emitters: &mut [EmitterSim], asset: &EffectAsset, name: &str) -> bool {
     let items = &asset.effect.items;
+    let mut armed = false;
     for sim in emitters {
         let item = &items[sim.item()];
-        if item
-            .emitter
-            .as_ref()
-            .is_some_and(|e| e.kind == paragon_core::rendering::visual_effect::clip::BURST_EMIT_TYPE)
+        if !sim.is_armed()
+            && item
+                .emitter
+                .as_ref()
+                .is_some_and(|e| e.kind == paragon_core::rendering::visual_effect::clip::BURST_EMIT_TYPE)
             && (name.is_empty() || item.name.eq_ignore_ascii_case(name))
         {
             sim.arm_burst();
+            armed = true;
         }
     }
+    armed
 }
 
 /// Advances `effect`'s temporary timer, fade weights, phase time, clip events, and phase transitions by `step`.
 /// Returns `false` if the effect ended and was despawned.
-pub(super) fn step_effect(commands: &mut Commands, entity: Entity, effect: &mut VisualEffect, step: f32) -> bool {
+pub(super) fn step_effect(commands: &mut Commands, entity: Entity, effect: &mut Mut<VisualEffect>, step: f32) -> bool {
     // An instant effect made temporary runs out (AgeEffect 0x007A0B9E, its end 0x007A0A90).
-    if let Some(left) = effect.stop_after.as_mut() {
-        *left -= step;
-        if *left <= 0.0 {
+    if let Some(left) = effect.stop_after {
+        let remaining = left - step;
+        if remaining <= 0.0 {
             effect.stop_after = None;
             effect.removed = true;
             if stop(commands, entity, effect) {
                 return false;
             }
+        } else if remaining.to_bits() != left.to_bits() {
+            effect.stop_after = Some(remaining);
         }
     }
     // A frame's weights move before its times (0x00546B90: 0x100, then 1), by the rate (0x008151F0); a clip at no
     // weight is out of the blend (0x008149D0).
-    effect.weight = (effect.weight + BLEND_RATE * step).min(1.0);
-    let fading = effect.leaving.as_mut().map(|l| {
-        l.weight -= BLEND_RATE * step;
-        l.time += step;
-        l.weight
-    });
-    if fading.is_some_and(|w| w <= 0.0) {
-        effect.leaving = None;
+    let blend = BLEND_RATE * step;
+    let weight = (effect.weight + blend).min(1.0);
+    if weight.to_bits() != effect.weight.to_bits() {
+        effect.weight = weight;
+    }
+    if let Some(leaving) = effect.leaving {
+        let time = leaving.time + step;
+        let weight = leaving.weight - blend;
+        if weight <= 0.0 {
+            effect.leaving = None;
+        } else if time.to_bits() != leaving.time.to_bits() || weight.to_bits() != leaving.weight.to_bits() {
+            effect.leaving = Some(Leaving { time, weight });
+        }
     }
     let before = effect.time;
-    effect.time += step;
-    let asset = &effect.asset;
-    let Some(clip) = clip_of_phase(asset, effect.life.phase()) else {
+    let time = before + step;
+    if time.to_bits() != before.to_bits() {
+        effect.time = time;
+    }
+    let state = effect.bypass_change_detection();
+    let asset = &state.asset;
+    let Some(clip) = clip_of_phase(asset, state.life.phase()) else {
         return true;
     };
+    let mut armed = false;
     if step > 0.0 {
         // The events the step passes; one at the phase's start with its first step.
         for (at, name) in &clip.events {
-            if (*at > before && *at <= effect.time) || (before == 0.0 && *at == 0.0) {
-                arm_bursts(&mut effect.emitters, asset, name);
+            if (*at > before && *at <= time) || (before == 0.0 && *at == 0.0) {
+                armed |= arm_bursts(&mut state.emitters, asset, name);
             }
         }
     }
-    if effect.time >= clip.length {
+    if time >= clip.length {
         // The clip's end (the animation system's event 13), which core's phases answer
         // (`DestroyEffectIfFinished` 0x0079E3A0).
-        match effect.life.clip_ended() {
+        match state.life.clip_ended() {
             ClipEnd::Loops => {
                 // The events at the duration's start fire again.
-                effect.time -= clip.length;
-                let t = effect.time;
+                state.time -= clip.length;
                 for (at, name) in &clip.events {
-                    if *at <= t {
-                        arm_bursts(&mut effect.emitters, asset, name);
+                    if *at <= state.time {
+                        arm_bursts(&mut state.emitters, asset, name);
                     }
                 }
             }
             // The clips a phase leaves behind stop outright (0x007EAC30); its own starts at the blend rate.
             ClipEnd::Entered(_) => {
-                effect.time = 0.0;
-                effect.weight = (BLEND_RATE * step).min(1.0);
+                state.time = 0.0;
+                state.weight = blend.min(1.0);
             }
             ClipEnd::Destroyed => {
+                effect.set_changed();
                 end(commands, entity);
                 return false;
             }
         }
+        effect.set_changed();
+    } else if armed {
+        effect.set_changed();
     }
     true
 }

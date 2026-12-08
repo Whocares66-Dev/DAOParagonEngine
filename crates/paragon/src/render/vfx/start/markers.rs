@@ -13,15 +13,18 @@ pub(crate) struct MoveMarkers(pub(super) paragon_core::game::move_marker::AreaSl
 /// the active party, +0x234; at every enter, a cut following a cut too: each switch published since the last frame into
 /// a mode whose enter does it, `GameMode::releases_party_area_slots`, crate::modes), the update then reserving again
 /// for whoever still has a move target. The slots are taken out of [`MoveMarkers`] for the update over the rules by
-/// [`take_move_markers`] and put back by [`keep_move_markers`]; answers whether any was asked of, which marks the
-/// markers changed.
+/// [`take_move_markers`] and put back by [`keep_move_markers`], which marks the resource when reservations change.
 pub(crate) fn update_move_markers(
     In(mut slots): In<paragon_core::game::move_marker::AreaSlots>,
     world: &World,
     mut switches: MessageReader<StateTransitionEvent<paragon_core::gui::GameMode>>,
+    mut before: Local<Vec<(u32, u32)>>,
 ) -> (paragon_core::game::move_marker::AreaSlots, bool) {
     use paragon_core::gui::GameMode;
+    use paragon_core::world::state::object_table::Objects;
     let w = rules::rules(world);
+    before.clear();
+    before.extend(slots.held().map(|(owner, slot)| (owner, slot.serial)));
     // Every message read, so none is seen again next frame.
     let scenes = switches
         .read()
@@ -30,11 +33,14 @@ pub(crate) fn update_move_markers(
     if scenes > 0 {
         slots.remove_members_area_entries(w);
     }
-    let ids = w.ids();
-    for &id in &ids {
+    for (id, _) in w.ecs().resource::<Objects>().iter() {
         slots.update(w, id);
     }
-    (slots, scenes > 0 || !ids.is_empty())
+    let changed = slots
+        .held()
+        .map(|(owner, slot)| (owner, slot.serial))
+        .ne(before.iter().copied());
+    (slots, changed)
 }
 
 /// The area slots taken out of [`MoveMarkers`] for [`update_move_markers`], which reads the rules' whole world, the
@@ -43,14 +49,13 @@ pub(crate) fn take_move_markers(mut markers: ResMut<MoveMarkers>) -> paragon_cor
     std::mem::take(&mut markers.bypass_change_detection().0)
 }
 
-/// The area slots [`update_move_markers`] brought up to date put back, the markers marked changed where it asked any of
-/// them, as its writes through the resource did.
+/// Puts the area slots back and notifies the planner when a reservation changed.
 pub(crate) fn keep_move_markers(
-    In((slots, asked)): In<(paragon_core::game::move_marker::AreaSlots, bool)>,
+    In((slots, changed)): In<(paragon_core::game::move_marker::AreaSlots, bool)>,
     mut markers: ResMut<MoveMarkers>,
 ) {
     markers.bypass_change_detection().0 = slots;
-    if asked {
+    if changed {
         markers.set_changed();
     }
 }

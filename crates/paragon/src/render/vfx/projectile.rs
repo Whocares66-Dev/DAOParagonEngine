@@ -41,8 +41,24 @@ impl Landed {
     /// Its model's alpha while its removal fades it (state 4, 0x007E6CB0: the model's slot 0x20): as read, over the
     /// whole length, not the 0.75 s. None before the fade.
     pub fn alpha(&self) -> Option<f32> {
+        self.alpha_at(self.t)
+    }
+
+    fn alpha_at(&self, time: f32) -> Option<f32> {
         let length = self.ceasing?;
-        (self.alpha_fade && length - self.t <= ALPHA_FADE).then(|| (length - self.t.min(length)) / length.max(1e-6))
+        self.is_fading_at(time, length)
+            .then(|| (length - time.min(length)) / length.max(1e-6))
+    }
+
+    fn is_fading_at(&self, time: f32, length: f32) -> bool {
+        self.alpha_fade && length - time <= ALPHA_FADE
+    }
+
+    fn updates_effects_at(&self, time: f32) -> bool {
+        match self.ceasing {
+            None => time >= self.timeout,
+            Some(length) => self.is_fading_at(time, length),
+        }
     }
 }
 
@@ -62,19 +78,40 @@ pub(crate) fn land_projectiles(
     time: Res<Time>,
     mut landed: Query<(Entity, &mut Landed)>,
     mut effects: Query<(Entity, &mut VisualEffect)>,
+    mut owned: Local<Vec<(Entity, usize, Entity)>>,
 ) {
     let step = time.delta_secs().min(WORLD_STEP_MAX);
+    owned.clear();
+    if landed.iter().any(|(_, l)| l.updates_effects_at(l.t + step)) {
+        // Scan effects once, then visit each projectile's effects in their original query order.
+        owned.extend(effects.iter().enumerate().filter_map(|(order, (entity, effect))| {
+            let (_, l) = landed.get(effect.owner).ok()?;
+            l.updates_effects_at(l.t + step)
+                .then_some((effect.owner, order, entity))
+        }));
+        owned.sort_unstable();
+    }
     for (owner, mut l) in &mut landed {
-        l.t += step;
+        let next = l.t + step;
+        if next.to_bits() != l.t.to_bits() {
+            l.t = next;
+        }
+        let owned_effects = || {
+            let first = owned.partition_point(|&(entity, _, _)| entity < owner);
+            owned[first..]
+                .iter()
+                .take_while(move |&&(entity, _, _)| entity == owner)
+                .map(|&(_, _, effect)| effect)
+        };
         match l.ceasing {
             None if l.t >= l.timeout => {
                 // The removal: the model's cessation if its tree has one (its length in T),
                 // at least 0.75 s with AlphaFade.
                 let mut length: f32 = 0.0;
-                for (entity, mut effect) in &mut effects {
-                    if effect.owner != owner {
+                for entity in owned_effects() {
+                    let Ok((_, mut effect)) = effects.get_mut(entity) else {
                         continue;
-                    }
+                    };
                     if let Some(clip) = crate::render::vfx::playing::clip_of_phase(&effect.asset, Phase::Cessation) {
                         length = length.max(clip.length);
                     }
@@ -90,8 +127,10 @@ pub(crate) fn land_projectiles(
             }
             Some(length) => {
                 if let Some(alpha) = l.alpha() {
-                    for (_, mut effect) in &mut effects {
-                        if effect.owner == owner {
+                    for entity in owned_effects() {
+                        if let Ok((_, mut effect)) = effects.get_mut(entity)
+                            && effect.opacity.to_bits() != alpha.to_bits()
+                        {
                             effect.opacity = alpha;
                         }
                     }
@@ -254,9 +293,12 @@ mod tests {
         run(&mut ecs, STEP, 13);
         let alpha = opacity(&ecs, effect);
         assert_eq!(ecs.get::<Landed>(arrow).unwrap().t, 13.0 * STEP);
+        ecs.clear_trackers();
         run(&mut ecs, 0.0, 100);
         assert_eq!(ecs.get::<Landed>(arrow).unwrap().t, 13.0 * STEP);
         assert_eq!(opacity(&ecs, effect), alpha);
+        assert!(!ecs.entity(arrow).get_ref::<Landed>().unwrap().is_changed());
+        assert!(!ecs.entity(effect).get_ref::<VisualEffect>().unwrap().is_changed());
     }
 
     /// Without AlphaFade (the row's byte +0x3B 0, `JZ` at 0x007E6CD8) the model's alpha is never set, to the last

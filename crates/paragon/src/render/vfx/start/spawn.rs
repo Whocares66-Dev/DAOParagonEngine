@@ -13,23 +13,28 @@ use bevy::prelude::*;
 use paragon_core::rendering::lights::effect::LightSim;
 use std::sync::Arc;
 
-fn spawn_hidden_mesh<'a>(
-    commands: &'a mut Commands,
+fn spawn_hidden_mesh(
+    commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     name: String,
-    raw_mesh: Mesh,
+    raw_mesh: Option<Mesh>,
     level_root: Entity,
-) -> (EntityCommands<'a>, Handle<Mesh>) {
-    let mesh = meshes.add(raw_mesh);
-    let entity = commands.spawn((
+    draw: impl Bundle,
+) -> (Entity, Handle<Mesh>) {
+    let base = (
         Name::new(name),
-        Mesh3d(mesh.clone()),
         Transform::IDENTITY,
         Visibility::Hidden,
         NoFrustumCulling,
         ChildOf(level_root),
-    ));
-    (entity, mesh)
+    );
+    if let Some(mesh) = raw_mesh {
+        let mesh = meshes.add(mesh);
+        let entity = commands.spawn((base, Mesh3d(mesh.clone()), draw)).id();
+        (entity, mesh)
+    } else {
+        (commands.spawn((base, draw)).id(), Handle::default())
+    }
 }
 
 /// An effect's nodes spawned on its owner: the whole at the owner (a crust-attached one's is then moved to
@@ -58,8 +63,9 @@ pub(crate) fn spawn_effect(
         ))
         .id();
     let crust = asset.row.crust;
-    let counts = copy_counts(&asset.effect.items, crust, |id| hooks_of(owner_hooks, id).count());
-    let paired = hooks_pair(&asset.effect.items, crust, &counts, owner_hooks);
+    let counts = crust.then(|| copy_counts(&asset.effect.items, true, |id| hooks_of(owner_hooks, id).count()));
+    let copies = |item: usize| counts.as_ref().map_or(1, |counts| counts[item]);
+    let paired = !crust || hooks_pair(&asset.effect.items, owner_hooks);
     let mut nodes: Vec<Entity> = Vec::with_capacity(asset.effect.items.len());
     let mut extra_nodes: Vec<(usize, usize, Entity)> = Vec::new();
     let mut rest = Vec::with_capacity(asset.effect.items.len());
@@ -72,7 +78,7 @@ pub(crate) fn spawn_effect(
         let hook_id = item.crust_hook.filter(|_| crust);
         // A node with no copy (no hook of its id on the owner) is kept as a bare node at the root, to keep the items'
         // indices; nothing is drawn from it.
-        for copy in 0..counts[at].max(1) {
+        for copy in 0..copies(at).max(1) {
             let (parent, transform) = match hook_id {
                 Some(_) if !paired => (
                     item.parent.and_then(|p| nodes.get(p).copied()).unwrap_or(root),
@@ -108,7 +114,7 @@ pub(crate) fn spawn_effect(
     // Its meshes, each under its node, so the clips' transforms carry it; a VFX mesh's kept, for its colour.
     let mut vfx_meshes = Vec::new();
     for m in &asset.meshes {
-        for copy in 0..counts[m.item] {
+        for copy in 0..copies(m.item) {
             let Some(node) = node_of(&nodes, &extra_nodes, m.item, copy) else {
                 continue;
             };
@@ -133,7 +139,7 @@ pub(crate) fn spawn_effect(
     let mut lights = Vec::new();
     for (i, item) in asset.effect.items.iter().enumerate() {
         let Some(light) = item.light.as_ref() else { continue };
-        for copy in 0..counts[i] {
+        for copy in 0..copies(i) {
             lights.push(LightSim {
                 item: i,
                 copy,
@@ -165,34 +171,40 @@ pub(crate) fn spawn_effect(
         // The distortion's material takes the tangent vertex (a vertex stream of kind 6, 0x00553D4D).
         let tangents = matches!(material, VfxMaterial::Distortion(_));
         let target = crate::render::vfx::emitter::resolve_target(&asset.effect, emitter);
-        for copy in 0..counts[i] {
-            let (mut drawn, mesh) = spawn_hidden_mesh(
-                commands,
-                meshes,
-                format!("particles {}", item.name),
-                emitter_mesh(),
-                level_root,
-            );
+        for copy in 0..copies(i) {
+            let name = format!("particles {}", item.name);
             // Its sort centre, moved to its quads each frame (#380); `calculate_bounds` leaves out what is never
             // culled.
-            drawn.insert(Aabb::default());
-            match material {
-                VfxMaterial::Sprite(m) => drawn.insert(MeshMaterial3d(m.clone())),
-                VfxMaterial::Distortion(m) => drawn.insert(crate::render::distortion_mask::DistortionDraw(m.clone())),
+            let bounds = Aabb::default();
+            let (mesh_entity, mesh) = match material {
+                VfxMaterial::Sprite(m) => spawn_hidden_mesh(
+                    commands,
+                    meshes,
+                    name,
+                    Some(emitter_mesh()),
+                    level_root,
+                    (bounds, MeshMaterial3d(m.clone())),
+                ),
+                VfxMaterial::Distortion(m) => spawn_hidden_mesh(
+                    commands,
+                    meshes,
+                    name,
+                    Some(emitter_mesh()),
+                    level_root,
+                    (bounds, crate::render::distortion_mask::DistortionDraw(m.clone())),
+                ),
                 // Its own entities draw it ([`crate::render::vfx::emitter::mesh_particles::draw_mesh_particles`]).
-                VfxMaterial::Mesh(..) => drawn.remove::<Mesh3d>(),
+                VfxMaterial::Mesh(..) => spawn_hidden_mesh(commands, meshes, name, None, level_root, bounds),
             };
-            let mesh_entity = drawn.id();
             let splat_mesh = asset.splat_materials.get(i).and_then(Option::as_ref).map(|material| {
-                let (mut entity, mesh) = spawn_hidden_mesh(
+                spawn_hidden_mesh(
                     commands,
                     meshes,
                     format!("splats {}", item.name),
-                    empty_mesh(),
+                    Some(empty_mesh()),
                     level_root,
-                );
-                entity.insert(MeshMaterial3d(material.clone()));
-                (entity.id(), mesh)
+                    MeshMaterial3d(material.clone()),
+                )
             });
             emitters.push(EmitterSim {
                 scratch: Default::default(),

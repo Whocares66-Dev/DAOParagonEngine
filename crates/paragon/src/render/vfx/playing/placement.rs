@@ -3,6 +3,11 @@
 use super::{PartOf, VisualEffect};
 use bevy::prelude::*;
 use bevy::transform::helper::TransformHelper;
+use std::cell::RefCell;
+
+thread_local! {
+    static SPAWN_PARTS: RefCell<Vec<Entity>> = const { RefCell::new(Vec::new()) };
+}
 
 /// The node of an item's `copy`th copy (the first, `nodes`, is every item's; a crust hook's others are `extra`). An
 /// item with no such copy gives its first.
@@ -19,26 +24,29 @@ pub(crate) fn node_of(nodes: &[Entity], extra: &[(usize, usize, Entity)], item: 
 /// Spawns an effect with `extra` on its entity, and makes the entities it already holds its [`PartOf`]. (The emitters'
 /// mesh particles join it as they are made.)
 pub(crate) fn spawn_visual(commands: &mut Commands, extra: impl Bundle, effect: VisualEffect) -> Entity {
-    let parts: Vec<Entity> = effect
-        .nodes
-        .iter()
-        .chain([&effect.root])
-        .copied()
-        .chain(effect.extra_nodes.iter().map(|n| n.2))
-        .chain(effect.emitters.iter().map(|e| e.mesh_entity))
-        .chain(
+    SPAWN_PARTS.with_borrow_mut(|parts| {
+        parts.extend(
             effect
-                .emitters
+                .nodes
                 .iter()
-                .filter_map(|e| e.splat_mesh.as_ref().map(|s| s.0)),
-        )
-        .chain(effect.anchor)
-        .collect();
-    let entity = commands.spawn((effect, extra)).id();
-    for part in parts {
-        commands.entity(part).try_insert(PartOf(entity));
-    }
-    entity
+                .chain([&effect.root])
+                .copied()
+                .chain(effect.extra_nodes.iter().map(|n| n.2))
+                .chain(effect.emitters.iter().map(|e| e.mesh_entity))
+                .chain(
+                    effect
+                        .emitters
+                        .iter()
+                        .filter_map(|e| e.splat_mesh.as_ref().map(|s| s.0)),
+                )
+                .chain(effect.anchor),
+        );
+        let entity = commands.spawn((effect, extra)).id();
+        for part in parts.drain(..) {
+            commands.entity(part).try_insert(PartOf(entity));
+        }
+        entity
+    })
 }
 
 /// Destroys an effect: its parts go with it ([`PartOf`]), the nodes on the owner's hooks among them.
@@ -103,10 +111,8 @@ pub(crate) fn follow_owners(
     }
     let mut writes = transforms.p1();
     for (root, local) in placed.drain(..) {
-        if let Ok(mut transform) = writes.get_mut(root)
-            && *transform != local
-        {
-            *transform = local;
+        if let Ok(mut transform) = writes.get_mut(root) {
+            transform.set_if_neq(local);
         }
     }
 }

@@ -76,7 +76,7 @@ pub(crate) fn spawn_location_anchor(
 fn apply_effect_plan(
     commands: &mut Commands,
     (install, definitions, look): (&paragon_assets::Index, &paragon_assets::Materials, &AreaLook),
-    (library, assets): (&mut EffectLibrary, &mut VfxAssets),
+    (library, assets): (&mut ResMut<EffectLibrary>, &mut VfxAssets),
     (objects, children, hooks, physics): (
         &Query<(), With<Draws>>,
         &Query<&Children>,
@@ -84,6 +84,7 @@ fn apply_effect_plan(
         &OwnerParts,
     ),
     playing: &mut Query<(Entity, &mut VisualEffect)>,
+    owner_hooks: &mut Vec<(u8, Entity)>,
     (level_root, plan): (Entity, EffectPlan),
 ) {
     let area = plan.area;
@@ -151,7 +152,10 @@ fn apply_effect_plan(
         let Some(owner) = anchor.or(drawn) else {
             continue;
         };
-        let owner_hooks = collect_owner_hooks(owner, children, hooks);
+        owner_hooks.clear();
+        if asset.row.crust {
+            collect_owner_hooks(owner_hooks, owner, children, hooks);
+        }
         // A crust row is made only on an owner with crust hooks (0x00579EB0): an item without one keeps its remote
         // material and no particles.
         let is_item = wearer.is_some();
@@ -165,7 +169,7 @@ fn apply_effect_plan(
             &mut assets.meshes,
             asset,
             owner,
-            &owner_hooks,
+            owner_hooks,
             level_root,
             id.map(|id| (object, id)),
             scale,
@@ -181,7 +185,7 @@ fn apply_effect_plan(
                 commands.entity(sim.mesh_entity).despawn();
             }
         } else {
-            bind_emitter_attachments(&mut effect, install, &owner_hooks, is_item, children, objects, physics);
+            bind_emitter_attachments(&mut effect, install, owner_hooks, is_item, children, objects, physics);
             if !effect.shapes.is_empty() {
                 debug!(
                     "vfx {row} on {object}: {} shapes bound (item {is_item})",
@@ -217,6 +221,7 @@ pub(crate) fn start_effects(
     physics: OwnerParts,
     roots: Query<Entity, With<LevelRoot>>,
     mut playing: Query<(Entity, &mut VisualEffect)>,
+    mut owner_hooks: Local<Vec<(u8, Entity)>>,
     (models, room_models, placed_rows): (
         Query<(Entity, &ModelEffect), Added<ModelEffect>>,
         Query<(Entity, &RoomEffect), Added<RoomEffect>>,
@@ -250,7 +255,7 @@ pub(crate) fn start_effects(
             effect.scale = room.scale;
             effect.cut_away = room.cut_away;
             for sim in &effect.emitters {
-                let (Some(emitter), Some(Some(material))) = (
+                let (Some(emitter), Some(Some(material @ VfxMaterial::Sprite(base)))) = (
                     effect.asset.effect.items[sim.item()].emitter.as_ref(),
                     effect.asset.materials.get(sim.item()),
                 ) else {
@@ -265,6 +270,7 @@ pub(crate) fn start_effects(
                 };
                 if let VfxMaterial::Sprite(handle) =
                     library.with_user_colour(&mut assets, material, Vec4::from_array(*value))
+                    && handle != *base
                 {
                     commands.entity(sim.mesh_entity).insert(MeshMaterial3d(handle));
                 }
@@ -278,7 +284,10 @@ pub(crate) fn start_effects(
         let Some((asset, ratio)) = library.effect(&install.0, &definitions.0, &mut assets, &look, placed.0, 0.0) else {
             continue;
         };
-        let owner_hooks = collect_owner_hooks(owner, &children, &hooks);
+        owner_hooks.clear();
+        if asset.row.crust {
+            collect_owner_hooks(&mut owner_hooks, owner, &children, &hooks);
+        }
         if asset.row.crust && owner_hooks.is_empty() {
             continue;
         }
@@ -316,6 +325,7 @@ pub(crate) fn start_effects(
             (&mut library, &mut assets),
             (&objects, &children, &hooks, &physics),
             &mut playing,
+            &mut owner_hooks,
             (level_root, plan),
         );
     }

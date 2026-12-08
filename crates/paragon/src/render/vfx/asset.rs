@@ -7,10 +7,10 @@ use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{Effect, EffectRow};
-use paragon_core::rendering::emitter::model_for_size;
-use paragon_core::rendering::emitter::tag;
+use paragon_core::rendering::emitter::{decal_file, tag};
 use paragon_core::rendering::visual_effect::phases::PLAYED;
-use std::sync::Arc;
+use std::borrow::Cow;
+use std::sync::{Arc, OnceLock};
 
 use paragon_core::animation::controllers::Channel;
 use paragon_core::rendering::visual_effect::clip::PhaseClip;
@@ -31,6 +31,7 @@ pub struct EffectAsset {
     pub(crate) splat_materials: Vec<Option<Handle<DaoVfx>>>,
     /// Its model's mesh nodes (`mshh`) whose material's family is drawn ([`EffectLibrary::effect_meshes`]).
     pub(crate) meshes: Vec<EffectMesh>,
+    pub(crate) remote_decal_file: OnceLock<String>,
 }
 
 impl EffectAsset {
@@ -38,6 +39,36 @@ impl EffectAsset {
     pub(crate) fn emitter(&self, item: usize) -> Option<&paragon_core::rendering::emitter::blueprint::Emitter> {
         self.emitters.get(item).and_then(Option::as_ref)
     }
+
+    pub(crate) fn remote_decal_file(&self) -> &str {
+        self.remote_decal_file
+            .get_or_init(|| decal_file(&self.effect.remote_decal))
+    }
+}
+
+/// The selected model's first case-insensitive slot and scale, using core's `model_for_size` selection rule.
+fn sized_model(sizes: &[(String, f32)], size: f32) -> Option<(usize, &str, f32)> {
+    let sizes = &sizes[..sizes.iter().take_while(|(name, _)| !name.is_empty()).count()];
+    let first = sizes.first()?;
+    let (name, chosen) = if size > 0.0 && first.1 > 0.0 && size > first.1 {
+        match sizes.windows(2).find(|w| size <= w[1].1) {
+            Some([below, above]) if above.1 - size < size - below.1 => above,
+            Some([below, _]) => below,
+            _ => sizes.last()?,
+        }
+    } else {
+        first
+    };
+    let ratio = if size > 0.0 && *chosen > 0.0 {
+        size / chosen
+    } else {
+        1.0
+    };
+    let name = paragon_core::trim(name, &paragon_core::SPACE_AND_TAB)?;
+    let slot = sizes.iter().position(|(model, _)| {
+        paragon_core::trim(model, &paragon_core::SPACE_AND_TAB).is_some_and(|m| m.eq_ignore_ascii_case(name))
+    })?;
+    Some((slot, name, ratio))
 }
 
 /// An effect model's mesh node: the item it hangs from, its chunk and its material.
@@ -64,8 +95,8 @@ pub struct EffectLibrary {
     models: HashMap<String, Option<Arc<EffectAsset>>>,
     /// The rows read, by ID.
     rows: HashMap<i64, Option<EffectRow>>,
-    /// The rows' effects by the model each loads, by row and model in lower case.
-    sized: HashMap<(i64, String, Option<[u32; 4]>), Option<Arc<EffectAsset>>>,
+    /// The rows' effects by row, model slot and tint.
+    sized: HashMap<(i64, usize, Option<[u32; 4]>), Option<Arc<EffectAsset>>>,
     /// Each appearance's PerSpace (apr_base), by its row.
     spaces: HashMap<i32, f32>,
     pub(crate) blanks: Option<(Handle<Image>, Handle<Image>)>,
@@ -74,7 +105,7 @@ pub struct EffectLibrary {
 impl EffectLibrary {
     /// A row's effect for an owner of a size (its PerSpace; 0 for anything but a creature), and
     /// the scale it is drawn at: the model of ModelName1 to 3 whose Size is nearest, scaled by
-    /// size over Size ([`model_for_size`]).
+    /// size over Size ([`sized_model`]).
     pub(crate) fn effect(
         &mut self,
         install: &paragon_assets::Index,
@@ -111,16 +142,14 @@ impl EffectLibrary {
                     .map_err(|e| warn!("visual effect {id}: {e}"))
                     .ok()
             })
-            .clone()?;
-        let (model, ratio) = model_for_size(&row.sizes, size)?;
-        let key = (
-            id,
-            model.to_ascii_lowercase(),
-            tint.map(|t| t.to_array().map(f32::to_bits)),
-        );
+            .as_ref()?;
+        let (slot, model, ratio) = sized_model(&row.sizes, size)?;
+        let key = (id, slot, tint.map(|t| t.to_array().map(f32::to_bits)));
         if let Some(found) = self.sized.get(&key) {
             return found.clone().map(|a| (a, ratio));
         }
+        let model = model.to_ascii_lowercase();
+        let row = row.clone();
         let made = self.build(install, definitions, assets, look, row, &model, tint); // CALL 0x007EA817, CALL 0x007EA986
         if let Err(e) = &made {
             warn!("visual effect {id}: {e}");
@@ -157,15 +186,15 @@ impl EffectLibrary {
         look: &AreaLook,
         model: &str,
     ) -> Option<Arc<EffectAsset>> {
-        let key = model.trim().to_ascii_lowercase();
-        if let Some(found) = self.models.get(&key) {
+        let key = ascii_lowercase(model.trim());
+        if let Some(found) = self.models.get(key.as_ref()) {
             return found.clone();
         }
         let row = EffectRow {
-            label: key.clone(),
+            label: key.as_ref().to_owned(),
             kind: "D".into(),
             tree: if install.read(&format!("{key}.anb")).is_ok() {
-                key.clone()
+                key.as_ref().to_owned()
             } else {
                 String::new()
             },
@@ -176,7 +205,7 @@ impl EffectLibrary {
             warn!("model effect {key}: {e}");
         }
         let made = made.ok().map(Arc::new);
-        self.models.insert(key, made.clone());
+        self.models.insert(key.into_owned(), made.clone());
         made
     }
 
@@ -197,11 +226,10 @@ impl EffectLibrary {
         let Some(model) = paragon_core::trim(model, &paragon_core::SPACE_AND_TAB) else {
             return Err("its row names no model".into());
         };
-        let model = model.to_ascii_lowercase();
         let mut file = String::new();
         let crust = row.crust;
         let read = |file: &str| install.read(file).and_then(|b| Effect::parse(&b));
-        let effect = paragon_core::rendering::model_node::create_model_node(&model, |name| {
+        let effect = paragon_core::rendering::model_node::create_model_node(model, |name| {
             // Only a crust row's model is a crust object (`AnimBaseVFX::LoadModel`'s test at 0x00A67884): each attempt
             // asks the manager for the blueprint of the name cut before its `.mmh` (0x00579EB0), whose file is that
             // name with the extension added back (`LoadObjectBlueprint` 0x0057A6F0). Any other row's model is read by
@@ -287,7 +315,7 @@ impl EffectLibrary {
             row.label,
             effect.items.iter().filter(|i| i.emitter.is_some()).count(),
             meshes.len(),
-            phases.iter().map(Option::is_some).collect::<Vec<_>>()
+            phases.each_ref().map(Option::is_some)
         );
         Ok(EffectAsset {
             row,
@@ -298,7 +326,16 @@ impl EffectLibrary {
             materials,
             splat_materials,
             meshes,
+            remote_decal_file: OnceLock::new(),
         })
+    }
+}
+
+fn ascii_lowercase(name: &str) -> Cow<'_, str> {
+    if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Cow::Owned(name.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(name)
     }
 }
 
@@ -411,4 +448,32 @@ pub(crate) fn node_meshes(bytes: &[u8]) -> HashMap<String, NodeMesh> {
         stack.extend(node.list(CHILDREN));
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sized_model;
+    use paragon_core::rendering::emitter::model_for_size;
+
+    #[test]
+    fn model_slots_preserve_model_choice_and_scale() {
+        let sized = [
+            (" small\t", 1.0),
+            ("large", 2.0),
+            ("LARGE", 4.0),
+            ("", 8.0),
+            ("ignored", 16.0),
+        ]
+        .map(|(name, size)| (name.to_owned(), size));
+        let no_sizes = [("small".to_owned(), 0.0), ("large".to_owned(), 2.0)];
+        for models in [&sized[..], &no_sizes, &[(" \t".to_owned(), 1.0)][..], &[]] {
+            for size in [f32::NAN, -1.0, 0.0, 0.5, 1.5, 2.0, 3.0, 4.0, 16.0] {
+                assert_eq!(
+                    sized_model(models, size).map(|(_, name, ratio)| (name.to_owned(), ratio)),
+                    model_for_size(models, size),
+                );
+            }
+        }
+        assert_eq!(sized_model(&sized, 4.0), Some((1, "LARGE", 1.0)));
+    }
 }

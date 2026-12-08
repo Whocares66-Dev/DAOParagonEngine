@@ -43,6 +43,7 @@ fn bind_shapes(
         .collect();
     parts.sort_by_key(|p| p.order);
     let mut by_node: HashMap<String, Vec<BoundShape>> = HashMap::new();
+    let mut nodes = HashMap::new();
     for part in parts {
         let Ok(bytes) = install.read(&format!("{}.phy", part.model.to_ascii_lowercase())) else {
             continue;
@@ -51,7 +52,7 @@ fn bind_shapes(
         if shapes.is_empty() {
             continue;
         }
-        let mut nodes: HashMap<String, Entity> = HashMap::new();
+        nodes.clear();
         for e in children.iter_descendants(part.scope) {
             if let Ok(name) = physics.names.get(e) {
                 nodes.entry(name.as_str().to_ascii_lowercase()).or_insert(e);

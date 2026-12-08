@@ -45,6 +45,7 @@ pub(crate) fn start_paperdoll_effects(
     hooks: Query<&CrustHook>,
     physics: OwnerParts,
     roots: Query<Entity, With<LevelRoot>>,
+    mut owner_hooks: Local<Vec<(u8, Entity)>>,
 ) {
     let Ok(level_root) = roots.single() else { return };
     for (owner, figure, tree, rows) in &figures {
@@ -58,7 +59,7 @@ pub(crate) fn start_paperdoll_effects(
         };
         commands.entity(owner).insert(super::PaperEffectsStarted);
         let size = library.appearance_size(&install.0, appearance);
-        let owner_hooks = collect_owner_hooks(owner, &children, &hooks);
+        collect_owner_hooks(&mut owner_hooks, owner, &children, &hooks);
         for &row in &rows.0 {
             let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
                 continue;

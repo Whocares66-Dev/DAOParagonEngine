@@ -62,7 +62,9 @@ pub(crate) fn ring_located(located: On<Located>, objects: Query<&Drawings>, mut 
         return;
     };
     for drawing in drawings.iter() {
-        if let Ok(mut ring) = rings.get_mut(drawing) {
+        if let Ok(mut ring) = rings.get_mut(drawing)
+            && !ring.located
+        {
             ring.located = true;
         }
     }
@@ -118,7 +120,7 @@ pub(crate) fn selection_rings(
             }
             _ => false,
         };
-        let Some((id, creature)) = ids.get(draws.0).ok().and_then(|id| Some((id.0, creatures.get(&id.0)?))) else {
+        let Some((id, creature)) = draws.id_in(&ids).and_then(|id| Some((id, creatures.get(&id)?))) else {
             continue;
         };
         let Some(mut state) = state else {
@@ -132,7 +134,9 @@ pub(crate) fn selection_rings(
         let updated = UpdateGate::dt(gate, time.delta_secs()).is_some() && creature.not_combatant;
         let built = figure.is_some_and(|f| f.is_changed());
         let cursor = state.targeted != inputs.targeted;
-        state.targeted = inputs.targeted;
+        if cursor {
+            state.targeted = inputs.targeted;
+        }
         // `SetActive` (0x006B5D90, 0x006B5E67) places the held row again or takes it away as the creature's activity
         // turns.
         let placement = if located {
@@ -145,7 +149,9 @@ pub(crate) fn selection_rings(
         } else {
             continue;
         };
-        state.held = placement.held;
+        if state.held != placement.held {
+            state.held = placement.held;
+        }
         if placement.remove
             && let Some(r) = ring
         {
@@ -241,6 +247,9 @@ pub(crate) fn ring_creatures(
             continue;
         };
         let id = o.id;
+        let bevy::platform::collections::hash_map::Entry::Vacant(entry) = creatures.entry(id) else {
+            continue;
+        };
         let Some(c) = world.get::<paragon_core::game::combat::CreatureData>(draws.0) else {
             continue;
         };
@@ -267,14 +276,11 @@ pub(crate) fn ring_creatures(
             targeted: c.cursor_targeted,
             controlled_has_ability,
         };
-        creatures.insert(
-            id,
-            RingCreature {
-                inputs,
-                appearance: w.model_state(id).map_or(0, |m| m.appearance),
-                not_combatant: c.profile.combatant == 0,
-            },
-        );
+        entry.insert(RingCreature {
+            inputs,
+            appearance: w.model_state(id).map_or(0, |m| m.appearance),
+            not_combatant: c.profile.combatant == 0,
+        });
     }
     RingsSeen {
         shown,
@@ -319,7 +325,9 @@ pub(crate) fn aim_ring(
         .filter(|d| *d != Vec2::ZERO)
         .map_or(Quat::IDENTITY, |d| Quat::from_rotation_z((-d.x).atan2(d.y)));
     if let Some((_, anchor, _, _)) = *placed {
-        if let Ok(mut place) = anchors.get_mut(anchor) {
+        if let Ok(mut place) = anchors.get_mut(anchor)
+            && (place.translation != mark.at || place.rotation != rotation)
+        {
             place.translation = mark.at;
             place.rotation = rotation;
         }

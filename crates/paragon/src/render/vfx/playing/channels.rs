@@ -10,7 +10,6 @@ use paragon_core::animation::clip_set::Sampling;
 use paragon_core::animation::controllers::channel_value;
 use paragon_core::physics::object_node::{ExportValue, NodeField, get_export_value};
 use paragon_core::rendering::emitter::tag;
-use paragon_core::rendering::lights::effect::drive_lights;
 use paragon_core::rendering::visual_effect::{
     clip::PhaseClip,
     phases::{CLIP_PHASES, Phase},
@@ -37,19 +36,22 @@ fn drive_material_colour(
     item: usize,
     value: [f32; 4],
     drawn: &Query<&MeshMaterial3d<DaoVfxMesh>>,
-    materials: &mut Assets<DaoVfxMesh>,
-) {
+    materials: &mut ResMut<Assets<DaoVfxMesh>>,
+) -> bool {
     let colour = Vec4::from_array(value);
+    let mut bound = false;
     for node in nodes.iter_mut().filter(|n| n.item == item) {
-        if node.own.is_none() {
-            let Some(copy) = drawn.get(node.entity).ok().and_then(|m| materials.get(&m.0)).cloned() else {
+        let Some(own) = &node.own else {
+            let Some(mut copy) = drawn.get(node.entity).ok().and_then(|m| materials.get(&m.0)).cloned() else {
                 continue;
             };
+            copy.params.external_colour = colour;
             let own = materials.add(copy);
             commands.entity(node.entity).try_insert(MeshMaterial3d(own.clone()));
             node.own = Some(own);
-        }
-        let Some(own) = &node.own else { continue };
+            bound = true;
+            continue;
+        };
         // Written only on a change: a material's every write is sent to the device again.
         if materials.get(own).is_some_and(|m| m.params.external_colour != colour)
             && let Some(mut m) = materials.get_mut(own)
@@ -57,6 +59,7 @@ fn drive_material_colour(
             m.params.external_colour = colour;
         }
     }
+    bound
 }
 
 /// Track indices, in the same first-binding order as `VisualEffect::bound`.
@@ -119,15 +122,16 @@ impl ChannelBindings {
 /// Evaluates each bound channel against the active clips and drives its target node, material, light, or emitter.
 fn drive_bound_channels(
     commands: &mut Commands,
-    effect: &mut VisualEffect,
+    effect: &mut Mut<VisualEffect>,
     indices: &mut HashMap<(usize, u32), usize>,
     transforms: &mut Query<&mut Transform>,
     drawn: &Query<&MeshMaterial3d<DaoVfxMesh>>,
-    mesh_materials: &mut Assets<DaoVfxMesh>,
+    mesh_materials: &mut ResMut<Assets<DaoVfxMesh>>,
 ) {
-    let asset = &effect.asset;
+    let state = effect.bypass_change_detection();
+    let asset = &state.asset;
     // The active clips, heaviest last as the tree's list has them: the cessation over the fading duration.
-    let fading = effect.leaving.as_ref().and_then(|l| {
+    let fading = state.leaving.as_ref().and_then(|l| {
         let slot = Phase::Duration.clip_slot()?;
         let clip = asset.phases[slot].as_ref()?;
         Some(ActiveClip {
@@ -137,24 +141,26 @@ fn drive_bound_channels(
             weight: l.weight,
         })
     });
-    let current = effect.life.phase().clip_slot().and_then(|slot| {
+    let current = state.life.phase().clip_slot().and_then(|slot| {
         let clip = asset.phases[slot].as_ref()?;
-        (effect.weight > 0.0).then(|| ActiveClip {
+        (state.weight > 0.0).then(|| ActiveClip {
             slot,
             clip,
-            time: clip.quantised(effect.time),
-            weight: effect.weight,
+            time: clip.quantised(state.time),
+            weight: state.weight,
         })
     });
     let active = [fading, current];
+    let before = state.channel_bindings.phases;
     for clip in active.into_iter().flatten() {
-        effect.channel_bindings.bind(&mut effect.bound, clip, indices);
+        state.channel_bindings.bind(&mut state.bound, clip, indices);
     }
+    let mut changed = before != state.channel_bindings.phases;
 
     // Each bound channel, its controller's value from the active clips (core's `channel_value`: 0x00544F30,
     // 0x00544410), a normal clip that does not key it counting as the channel's rest, as nothing active does: so a
     // phase's values do not outlast it (#237).
-    for (&(item, parameter), tracks) in effect.bound.iter().zip(&effect.channel_bindings.tracks) {
+    for (&(item, parameter), tracks) in state.bound.iter().zip(&state.channel_bindings.tracks) {
         // The field the item's node answers for the tag (`ObjectNode::GetExportValue` 0x0055DBE0), where the tag is
         // none of its kind's own.
         let field = get_export_value(parameter);
@@ -165,7 +171,7 @@ fn drive_bound_channels(
         if matches!(field, Some(ExportValue::Object(_))) {
             continue;
         }
-        let rest = rest_value(effect, item, parameter);
+        let rest = rest_value(state, item, parameter);
         let mut keyed = [(None, 0.0, Sampling::Normal); 2];
         let mut count = 0;
         for clip in active.into_iter().flatten() {
@@ -174,26 +180,30 @@ fn drive_bound_channels(
         }
         let value = channel_value(parameter, rest, &keyed[..count]);
         if let Some(ExportValue::Node(field)) = field {
-            let Some(&first) = effect.nodes.get(item) else {
+            let Some(&first) = state.nodes.get(item) else {
                 continue;
             };
-            let rest = effect.rest[item];
-            let start = effect.extra_nodes.partition_point(|n| n.0 < item);
-            let copies = effect.extra_nodes[start..]
+            let rest = state.rest[item];
+            let start = state.extra_nodes.partition_point(|n| n.0 < item);
+            let copies = state.extra_nodes[start..]
                 .iter()
                 .take_while(|n| n.0 == item)
                 .map(|n| n.2);
             for node in std::iter::once(first).chain(copies) {
-                if let Ok(mut transform) = transforms.get_mut(node) {
+                if let Ok(transform) = transforms.get_mut(node) {
                     match field {
-                        NodeField::Rotation => transform.rotation = Quat::from_array(value).normalize(),
+                        NodeField::Rotation => transform
+                            .map_unchanged(|t| &mut t.rotation)
+                            .set_if_neq(Quat::from_array(value).normalize()),
                         // A key is the node's scale (+0x110).
-                        NodeField::Scale => transform.scale = Vec3::new(value[0], value[1], value[2]),
+                        NodeField::Scale => transform
+                            .map_unchanged(|t| &mut t.scale)
+                            .set_if_neq(Vec3::new(value[0], value[1], value[2])),
                         // A translation key is an offset from the node's rest (core's Clip.h).
-                        NodeField::Translation => {
-                            transform.translation = rest.translation + Vec3::new(value[0], value[1], value[2]);
-                        }
-                    }
+                        NodeField::Translation => transform
+                            .map_unchanged(|t| &mut t.translation)
+                            .set_if_neq(rest.translation + Vec3::new(value[0], value[1], value[2])),
+                    };
                 }
             }
             continue;
@@ -201,30 +211,48 @@ fn drive_bound_channels(
         match parameter {
             tag::REMOTE_TINT | tag::REMOTE_FALLOFF | tag::REMOTE_ALPHA => {
                 use paragon_core::rendering::remote_material::{RemoteMaterialField, get_remote_material_field};
-                if let Some((r, field)) = get_remote_material_field(effect.remote.as_mut(), parameter) {
+                if let Some((r, field)) = get_remote_material_field(state.remote.as_mut(), parameter) {
                     match field {
-                        RemoteMaterialField::Tint => r.tint = value,
-                        RemoteMaterialField::FresnelFalloff => r.falloff = value[0],
-                        RemoteMaterialField::Alpha => r.alpha = value[0],
+                        RemoteMaterialField::Tint => {
+                            changed |= r.tint.map(f32::to_bits) != value.map(f32::to_bits);
+                            r.tint = value;
+                        }
+                        RemoteMaterialField::FresnelFalloff => {
+                            changed |= r.falloff.to_bits() != value[0].to_bits();
+                            r.falloff = value[0];
+                        }
+                        RemoteMaterialField::Alpha => {
+                            changed |= r.alpha.to_bits() != value[0].to_bits();
+                            r.alpha = value[0];
+                        }
                     }
                 }
             }
             tag::LIGHT_COLOUR | tag::LIGHT_RADIUS => {
-                let start = effect.lights.partition_point(|light| light.item < item);
-                let lights = &mut effect.lights[start..];
-                let count = lights.partition_point(|light| light.item == item);
-                drive_lights(&mut lights[..count], item, parameter, value);
+                let start = state.lights.partition_point(|light| light.item < item);
+                for light in state.lights[start..].iter_mut().take_while(|light| light.item == item) {
+                    changed |= match parameter {
+                        tag::LIGHT_COLOUR => light.colour.map(f32::to_bits) != value.map(f32::to_bits),
+                        _ => light.radius.to_bits() != value[0].to_bits(),
+                    };
+                    light.get_export_value(parameter, value);
+                }
             }
             tag::MATERIAL_COLOUR => {
-                drive_material_colour(commands, &mut effect.vfx_meshes, item, value, drawn, mesh_materials);
+                changed |= drive_material_colour(commands, &mut state.vfx_meshes, item, value, drawn, mesh_materials);
             }
             parameter => {
-                let start = effect.emitters.partition_point(|e| e.item() < item);
-                for e in effect.emitters[start..].iter_mut().take_while(|e| e.item() == item) {
+                let start = state.emitters.partition_point(|e| e.item() < item);
+                for e in state.emitters[start..].iter_mut().take_while(|e| e.item() == item) {
+                    let before = e.live().value(parameter).map(f32::to_bits);
                     e.set_live(parameter, value);
+                    changed |= e.live().value(parameter).map(f32::to_bits) != before;
                 }
             }
         }
+    }
+    if changed {
+        effect.set_changed();
     }
 }
 
@@ -251,7 +279,9 @@ pub(crate) fn advance_effects(
         let real_clock = effect.asset.row.pause_animate
             || effect.object_flags & paragon_core::rendering::scene_object::PAUSE_ANIMATE != 0;
         let step = object_delta(&animation, real_clock);
-        effect.step = step;
+        if effect.step.to_bits() != step.to_bits() {
+            effect.step = step;
+        }
         match effect.life.phase() {
             Phase::Done => {
                 end(&mut commands, entity);

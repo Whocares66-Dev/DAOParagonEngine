@@ -196,6 +196,35 @@ fn spawn_picture(app: &mut App, c: u32, drawing: Entity) -> Entity {
     app.world_mut().spawn(picture).id()
 }
 
+#[test]
+fn a_missing_marker_is_planned_again_with_an_unchanged_reservation() {
+    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, Location, MOVE_TO_LOCATION};
+
+    let (mut app, _, _) = planned_frames();
+    let world = rules::rules_mut(app.world_mut());
+    let hero = world.hero();
+    let area = world.module();
+    let mut order = CommandData {
+        kind: MOVE_TO_LOCATION,
+        location: Some(Location::default()),
+        ..Default::default()
+    };
+    order.set_flag(FLAG_PLAYER, true);
+    world.orders_mut(hero).unwrap().commands.push_back(order);
+
+    let mut markers = MoveMarkers::default();
+    let slot = markers.0.update(world, hero).unwrap();
+    app.insert_resource(markers);
+    app.insert_resource(crate::world::level::ShownArea(Some(area)));
+    let key = (area, Some(-(slot.serial as i32)));
+    // The planner's recorder doesn't spawn the first picture, so the next frame should try it again.
+    app.update();
+    app.update();
+    for (_, starts) in &app.world().resource::<Planned>().0 {
+        assert_eq!(*starts, [key]);
+    }
+}
+
 /// The rules' orders to the effects' pictures told, in this order, before the next frame.
 fn tell(app: &mut App, orders: impl IntoIterator<Item = VisualOrder>) {
     let w = rules::rules_mut(app.world_mut());

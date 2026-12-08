@@ -23,20 +23,23 @@ pub(super) fn hook_bones(
         return Vec::new();
     }
     let items = &asset.effect.items;
-    let counts = copy_counts(items, true, |id| hooks_of(owner_hooks, id).count());
-    if !hooks_pair(items, true, &counts, owner_hooks) {
+    if !items.iter().any(is_followed_actor_emitter) {
+        return Vec::new();
+    }
+    if !hooks_pair(items, owner_hooks) {
         return Vec::new();
     }
     items
         .iter()
-        .enumerate()
-        .map(|(at, item)| {
-            let hook_item = is_followed_actor_emitter(item)
+        .map(|item| {
+            let Some(hook_id) = is_followed_actor_emitter(item)
                 .then(|| item_crust_hook(items, item))
-                .flatten();
-            (0..counts[at].max(1))
-                .map(|copy| {
-                    let hook = hooks_of(owner_hooks, hook_item?).nth(copy)?;
+                .flatten()
+            else {
+                return Vec::new();
+            };
+            hooks_of(owner_hooks, hook_id)
+                .map(|hook| {
                     let bone = parents.get(hook).ok()?.parent();
                     Some(names.get(bone).ok()?.as_str().to_ascii_lowercase())
                 })
@@ -58,22 +61,15 @@ pub(super) fn attach_effect_object(
     names: &Query<&Name>,
     level_root: Entity,
 ) {
-    let mut nodes = Vec::new();
-    let mut stack: Vec<Entity> = children
-        .get(effect.owner)
-        .map_or_default(|below| below.iter().rev().collect());
-    while let Some(node) = stack.pop() {
-        nodes.push(node);
-        if let Ok(below) = children.get(node) {
-            stack.extend(below.iter().rev());
-        }
-    }
-    let found = paragon_core::rendering::visual_effect::placement::attach_effect_object(
-        nodes
-            .iter()
-            .map(|&node| names.get(node).map_or("", |name| name.as_str())),
-    );
-    let parent = found.map_or(level_root, |at| nodes[at]);
+    use paragon_core::rendering::visual_effect::placement::EFFECT_OBJECT_NODE;
+    let parent = children
+        .iter_descendants_depth_first(effect.owner)
+        .find(|&node| {
+            names
+                .get(node)
+                .is_ok_and(|name| name.as_str().eq_ignore_ascii_case(EFFECT_OBJECT_NODE))
+        })
+        .unwrap_or(level_root);
     commands.entity(effect.root).insert(ChildOf(parent));
 }
 
@@ -89,20 +85,15 @@ pub(super) fn hooks_of(owner_hooks: &[(u8, Entity)], id: u8) -> impl Iterator<It
 /// (`ObjectNodeCrustBlueprint::InstantiateHook` 0x005B3180 files each copy with `Object::AddCrustNode` 0x0054EA50; the
 /// node `Instantiate` 0x005B3080 hangs the copies on is filed nowhere), so two hook items of one id hold twice the
 /// owner's hooks of it and the whole pairing is refused, every id's.
-pub(super) fn hooks_pair(
-    items: &[paragon_assets::EffectItem],
-    crust: bool,
-    counts: &[usize],
-    owner_hooks: &[(u8, Entity)],
-) -> bool {
-    let own: Vec<u8> = items
+pub(super) fn hooks_pair(items: &[paragon_assets::EffectItem], owner_hooks: &[(u8, Entity)]) -> bool {
+    if owner_hooks.is_empty() {
+        return true;
+    }
+    let mut seen = [false; 256];
+    items
         .iter()
-        .zip(counts)
-        .filter_map(|(item, &copies)| item.crust_hook.filter(|_| crust).map(|id| (id, copies)))
-        .flat_map(|(id, copies)| std::iter::repeat_n(id, copies))
-        .collect();
-    let other: Vec<u8> = owner_hooks.iter().map(|hook| hook.0).collect();
-    paragon_core::rendering::visual_effect::placement::has_same_node_counts(&own, &other)
+        .filter_map(|item| item.crust_hook)
+        .all(|id| !std::mem::replace(&mut seen[usize::from(id)], true) || !owner_hooks.iter().any(|h| h.0 == id))
 }
 
 /// By item, how many copies of it the effect makes: a crust hook's subtree is made once per hook of its id on the owner
@@ -127,12 +118,15 @@ pub(super) fn copy_counts(
 }
 
 pub(super) fn collect_owner_hooks(
+    collected: &mut Vec<(u8, Entity)>,
     owner: Entity,
     children: &Query<&Children>,
     hooks: &Query<&CrustHook>,
-) -> Vec<(u8, Entity)> {
-    children
-        .iter_descendants(owner)
-        .filter_map(|e| hooks.get(e).ok().map(|h| (h.0, e)))
-        .collect()
+) {
+    collected.clear();
+    collected.extend(
+        children
+            .iter_descendants(owner)
+            .filter_map(|e| hooks.get(e).ok().map(|h| (h.0, e))),
+    );
 }
