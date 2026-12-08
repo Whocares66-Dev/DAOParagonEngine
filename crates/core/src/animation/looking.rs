@@ -565,7 +565,9 @@ impl LookAt {
             &globals,
             world.random_mut(),
         );
-        let filled: AttackSlot = frame.object.map(|me| attack_slot(world, me)).unwrap_or_default();
+        let filled: AttackSlot = frame
+            .object
+            .map_or_else(AttackSlot::default, |me| attack_slot(world, me));
         let world = &*world;
         let place = |id: Option<u32>| {
             let id = id.filter(|&t| t != crate::scripting::value::OBJECT_INVALID)?;

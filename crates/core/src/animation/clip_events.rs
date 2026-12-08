@@ -357,8 +357,10 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
         }
         // `EnableControllerCollision` 0x006A0E10.
         ClipEventKind::ControllerOn => movement::enable_controller_collision(f.game.world, f.game.tables(), creature),
-        ClipEventKind::HideNode => body.show_node(creature, text.trim(), false),
-        ClipEventKind::ShowNode => body.show_node(creature, text.trim(), true),
+        // 0x006A0605-0x006A0640 constructs the lookup name from the complete event
+        // value. Whitespace is part of the node name, not argument padding.
+        ClipEventKind::HideNode => body.show_node(creature, text, false),
+        ClipEventKind::ShowNode => body.show_node(creature, text, true),
         _ => return false,
     }
     true

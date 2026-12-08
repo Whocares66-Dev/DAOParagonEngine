@@ -596,24 +596,22 @@ fn main_hand_wield(world: &World, data: &dyn Data, creature: u32) -> Option<Wiel
 pub fn wield_trees_of(world: &World, data: &dyn Data, creature: u32) -> WieldTrees {
     let record = world
         .creature(creature)
-        .map(|o| o.combat.weapon_set())
-        .unwrap_or_default();
+        .map_or_else(crate::game::combat::combat_data::WeaponSet::default, |o| {
+            o.combat.weapon_set()
+        });
     WieldTrees::of(record, main_hand_wield(world, data, creature).as_ref())
 }
 
 /// The BlendTree of each of the creature's active modal abilities (`CCCreatureStats` +0xF8, the list `SetCombatTrees`
 /// walks at 0x006A823C: abi_base's `BlendTree`), in the list's order; an empty name is kept out.
 pub fn mode_trees(world: &World, data: &dyn Data, creature: u32) -> Vec<String> {
-    world
-        .creature(creature)
-        .map(|o| {
-            o.modal
-                .iter()
-                .filter_map(|&ability| data.m2da_string(crate::TABLE_ABILITIES, "BlendTree", ability, ""))
-                .filter(|t| !t.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
+    world.creature(creature).map_or_else(Vec::new, |o| {
+        o.modal
+            .iter()
+            .filter_map(|&ability| data.m2da_string(crate::TABLE_ABILITIES, "BlendTree", ability, ""))
+            .filter(|t| !t.is_empty())
+            .collect()
+    })
 }
 
 #[cfg(test)]

@@ -116,8 +116,9 @@ pub fn target(
             let forward = orientation.xy() * p.space;
             let lift = at.z + p.height;
             let (ahead, behind) = ((at.xy() + forward).extend(lift), (at.xy() - forward).extend(lift));
-            match [probe(ahead), probe(behind)] {
-                [Some(a), Some(b)] => {
+            // 0x006A7792 skips the rear GroundHeight call when the front ray misses.
+            match probe(ahead).and_then(|a| probe(behind).map(|b| (a, b))) {
+                Some((a, b)) => {
                     let (pa, ra) = sample(a, orientation);
                     let (pb, rb) = sample(b, orientation);
                     ((pa + pb) * 0.5, (ra + rb) * 0.5)
