@@ -1,0 +1,100 @@
+//! Recent script activity and game diagnostics.
+
+use bevy::prelude::*;
+use paragon_core::world::resources::WorldNotes;
+
+/// What the scripts did lately, numbered from 1: events delivered and commands begun and ended,
+/// the last thousand kept (for the remote control's `paragon/trace`).
+#[derive(Resource, Default)]
+pub struct ScriptTrace {
+    lines: std::collections::VecDeque<(u64, String)>,
+    next: u64,
+}
+
+// Read by the remote control alone (remote.rs).
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+impl ScriptTrace {
+    pub fn push(&mut self, line: String) {
+        self.next += 1;
+        self.lines.push_back((self.next, line));
+        if self.lines.len() > 1000 {
+            self.lines.pop_front();
+        }
+    }
+
+    /// The lines after the `after`th.
+    pub fn since(&self, after: u64) -> impl Iterator<Item = (u64, &str)> {
+        self.lines
+            .iter()
+            .filter(move |(n, _)| *n > after)
+            .map(|(n, l)| (*n, l.as_str()))
+    }
+
+    pub fn last(&self) -> u64 {
+        self.next
+    }
+}
+
+/// The game's diagnostics noted since the last frame, written as warnings ([`paragon_core::world::World::take_notes`]).
+pub(super) fn log_notes(notes: Option<ResMut<WorldNotes>>) {
+    let Some(mut notes) = notes else { return };
+    if notes.0.is_empty() {
+        return;
+    }
+    for line in notes.0.drain(..) {
+        warn!("game: {line}");
+    }
+}
+
+/// `PARAGON_SCRIPT_TRACE`, read once: the creatures' steps ask it every turn.
+pub(crate) fn script_trace() -> bool {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TRACE.get_or_init(|| std::env::var_os("PARAGON_SCRIPT_TRACE").is_some())
+}
+
+/// The scripts a dispatch ran, traced (PARAGON_SCRIPT_TRACE's lines) and their failures logged.
+pub(crate) fn trace_ran(
+    trace: &mut ScriptTrace,
+    now: f64,
+    ran: Vec<(String, u32, i32, Result<(), paragon_core::scripting::machine::Error>)>,
+) {
+    for (name, target, kind, result) in ran {
+        match result {
+            Ok(()) => trace.push(format!("{now:.2} s: event {kind} to {target}: {name}")),
+            Err(e) => {
+                trace.push(format!("{now:.2} s: event {kind} to {target}: {name} failed: {e}"));
+                warn!("script {name} on event {kind} of {target}: {e}");
+            }
+        }
+    }
+}
+
+/// One pass of the time slice as PARAGON_SLICE_PROFILE logs it (target `slice`): a line per level that lists anybody
+/// (how many it reached of how many, the microseconds its creatures took against the budget left it), then a line per
+/// listed creature (what its update took, and the named parts of that update: the route search and its grid copy).
+pub(crate) fn log_slice(report: &paragon_core::ai::ai_slice::FrameReport, at: f32) {
+    for (level, l) in report.levels.iter().enumerate().rev().filter(|(_, l)| l.listed > 0) {
+        info!(
+            target: "slice",
+            "{at:.3} s level {level}: reached {}/{}, took {} us of {} (table {})",
+            l.reached,
+            l.listed,
+            l.charged_us,
+            l.budget_us,
+            paragon_core::ai::ai_slice::LEVEL_BUDGET_US[level]
+        );
+    }
+    for c in &report.creatures {
+        let parts: Vec<String> = c.parts.iter().map(|(p, us)| format!("{p} {us} us")).collect();
+        info!(
+            target: "slice",
+            "{at:.3} s level {} object {}: {} took {} us{}{}",
+            c.level,
+            c.id,
+            if c.reached { "ran," } else { "skipped," },
+            c.charge_us,
+            if parts.is_empty() { "" } else { "; " },
+            parts.join(", ")
+        );
+    }
+}
