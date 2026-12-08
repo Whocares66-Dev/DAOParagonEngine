@@ -78,7 +78,7 @@ fn main() {
             let nodes = model.nodes();
             let mut chains: Vec<Vec<Trs>> = Vec::with_capacity(nodes.len());
             for node in &nodes {
-                let mut chain = node.parent.map(|p| chains[p].clone()).unwrap_or_default();
+                let mut chain = node.parent.map_or_default(|p| chains[p].clone());
                 chain.push(Trs {
                     q: quat(node.rotation),
                     t: node.translation,

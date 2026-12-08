@@ -778,7 +778,7 @@ fn every_saves_story_so_far_round_trips() {
             "{}: the story written back changed the file",
             path.display()
         );
-        let mut grown = story.clone();
+        let mut grown = story;
         grown.level_ups.push(StoryLevelUp {
             id: 100_099,
             level: 99,

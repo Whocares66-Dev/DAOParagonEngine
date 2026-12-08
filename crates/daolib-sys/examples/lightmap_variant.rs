@@ -37,13 +37,12 @@ fn main() {
                     .read(&format!("{}.mmh", placed.file))
                     .ok()
                     .and_then(|b| Model::parse(&b).ok())
-                    .map(|m| {
+                    .map_or_default(|m| {
                         m.nodes()
                             .into_iter()
                             .filter_map(|n| n.mesh.map(|m| (m.part, m.material)))
                             .collect()
                     })
-                    .unwrap_or_default()
             });
             let mut takes = false;
             for (part, material) in meshes.iter() {
