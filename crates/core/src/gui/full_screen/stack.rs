@@ -1,0 +1,153 @@
+use super::{CYCLE, Screen};
+
+/// `DragonAgeGUISystem`'s full-screen stack and the shown bytes of its scenes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FullScreenStack {
+    /// The stack (+0x1E4), the last on top.
+    ids: Vec<Screen>,
+    /// The full-screen scenes shown (each scene's +0xBC): a scene pushed twice is shown once, and closed by the first
+    /// pop.
+    shown: Vec<Screen>,
+    /// The last scene of the ring shown (+0x1D0).
+    last_ring: Screen,
+    /// The scenes closed whose movies are still to be told `FinishSceneFromGame`, in the order closed.
+    closed: Vec<Screen>,
+    /// The GUI mode's screen (`GameModeGUI` +0x98, `SetScreen` 0x007183C0) asked while a conversation or a cutscene
+    /// holds the mode's request (the controller keeps it until that mode is over): the last one asked, shown then.
+    pub(super) waiting: Option<Screen>,
+}
+
+impl Default for FullScreenStack {
+    /// The constructor's: an empty stack, and the inventory (8) as the ring's last (0x00613C99).
+    fn default() -> Self {
+        Self {
+            ids: Vec::new(),
+            shown: Vec::new(),
+            last_ring: Screen::Inventory,
+            closed: Vec::new(),
+            waiting: None,
+        }
+    }
+}
+
+impl FullScreenStack {
+    /// `ShowAndPushScene` (0x00610CE0): kept as the ring's last when it is in the ring, shown, and pushed. A scene
+    /// shown already is pushed all the same (`ShowScene` 0x0060AEB0 refuses it, the push at 0x00610D13 does not).
+    pub fn show_and_push(&mut self, screen: Screen) {
+        if screen == Screen::None {
+            return;
+        }
+        if CYCLE.contains(&screen) {
+            self.last_ring = screen;
+        }
+        self.show(screen);
+        self.ids.push(screen);
+    }
+
+    /// `ShowOnlyFullScreen` (0x00611740): every scene popped, then this one shown and pushed.
+    pub fn show_only(&mut self, screen: Screen) {
+        self.pop_all();
+        self.show_and_push(screen);
+    }
+
+    /// `PopFullScreen` (0x0060F1E0): the top closed and taken off; nothing on an empty stack.
+    pub fn pop(&mut self) {
+        if let Some(top) = self.ids.last().copied() {
+            self.close(top);
+            self.ids.pop();
+        }
+    }
+
+    /// `PopAllFullScreens` (0x0060F240): popped until empty, the top first.
+    pub fn pop_all(&mut self) {
+        while !self.ids.is_empty() {
+            self.pop();
+        }
+    }
+
+    /// `HideAndUnstack` (0x0060FAC0): the scene closed, then every one of its ids taken off the stack, the others
+    /// keeping their order.
+    pub fn hide_and_unstack(&mut self, screen: Screen) {
+        self.close(screen);
+        self.ids.retain(|s| *s != screen);
+    }
+
+    /// Every id of the scene taken off with no close (`VectorRemoveValue` on +0x1E4, as `DialogBoxClosedMessage`
+    /// 0x0060FB50 takes the popup layer off): the scene stays shown.
+    pub fn remove(&mut self, screen: Screen) {
+        self.ids.retain(|s| *s != screen);
+    }
+
+    /// The scene on top; none for an empty stack.
+    pub fn top(&self) -> Screen {
+        self.ids.last().copied().unwrap_or_default()
+    }
+
+    /// The scene at the stack's bottom, the one the others were pushed over; none for an empty stack.
+    pub fn base(&self) -> Screen {
+        self.ids.first().copied().unwrap_or_default()
+    }
+
+    /// The ids on the stack, the bottom first.
+    pub fn ids(&self) -> &[Screen] {
+        &self.ids
+    }
+
+    /// Whether the stack holds no id.
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    /// Whether the scene is shown (its +0xBC).
+    pub(super) fn is_up(&self, screen: Screen) -> bool {
+        self.shown.contains(&screen)
+    }
+
+    /// The last scene of the ring shown, which `DisplayLastFullScreenGUIMessage` shows again.
+    pub fn last_ring(&self) -> Screen {
+        self.last_ring
+    }
+
+    /// The scene Tab or Shift+Tab shows: only with exactly one id on the stack and that id in the ring
+    /// (`CycleFullScreenGUILeft` 0x006117B0, `Right` 0x00611890: the stack's count tested at 0x006117CC).
+    pub fn cycled(&self, right: bool) -> Option<Screen> {
+        match self.ids.as_slice() {
+            [only] => only.cycled(right),
+            _ => None,
+        }
+    }
+
+    /// The scenes closed since the host last took them: each movie is to be told `_root.FinishSceneFromGame()`, then
+    /// dropped unless its scene is shown again.
+    pub fn take_closed(&mut self) -> Vec<Screen> {
+        std::mem::take(&mut self.closed)
+    }
+
+    /// The screen asked for while a conversation or a cutscene held the GUI mode's request, taken to be shown now.
+    pub fn take_waiting(&mut self) -> Option<Screen> {
+        self.waiting.take()
+    }
+
+    /// The scenes closed and not yet taken.
+    pub fn closed(&self) -> &[Screen] {
+        &self.closed
+    }
+
+    /// `ShowScene` (0x0060AEB0) of a full-screen scene: nothing for one shown already. The stack is not touched: a
+    /// scene shown so alone (the party picker's cover, 0x22, `GameModePartyPicker::Enter` 0x0076CF40) is up but on no
+    /// stack, so it asks for no GUI mode ([`super::Tree::follow_gui_mode`]).
+    pub fn show(&mut self, screen: Screen) {
+        if !self.shown.contains(&screen) {
+            self.shown.push(screen);
+        }
+    }
+
+    /// `CloseScene` (0x00606650): a scene shown is closed (its `Close`, 0x00A55910: shown cleared, its movie finished);
+    /// one not shown is left. The stack is not touched.
+    pub fn close(&mut self, screen: Screen) {
+        if let Some(at) = self.shown.iter().position(|s| *s == screen) {
+            self.shown.remove(at);
+            self.closed.push(screen);
+        }
+    }
+}
