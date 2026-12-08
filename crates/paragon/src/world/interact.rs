@@ -12,9 +12,11 @@ use crate::world::level::Install;
 use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta};
 use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
+use paragon_core::game::party::{PartyData, selection::controlled};
 use paragon_core::game::traps::{self, PlaceableShape, ShapePair, TriggerReports};
 use paragon_core::world::WorldState;
 use paragon_core::world::placement;
+use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
@@ -119,13 +121,13 @@ fn trigger_report(
     install: Option<Res<Install>>,
     ground: Option<Res<Ground>>,
     step: Option<Res<PhysicsStep>>,
-    rules: Option<rules::Rules>,
+    party: Option<Res<PartyData>>,
     objects: Option<Res<Objects>>,
-    places: Query<(&Object, &Place)>,
+    shapes: ReportShapes,
     mut state: Local<ReportState>,
     mut pending: Deferred<PendingReports>,
 ) {
-    let (Some(install), Some(ground), Some(rules), Some(objects)) = (install, ground, rules, objects) else {
+    let (Some(install), Some(ground), Some(party), Some(objects)) = (install, ground, party, objects) else {
         return;
     };
     if step.is_none_or(|step| step.substeps == 0) {
@@ -135,18 +137,27 @@ fn trigger_report(
         overlapping, enabled, ..
     } = &mut *state;
     overlapping.clear();
-    let who = paragon_core::game::party::selection::controlled(rules.party_state());
-    if let Some(area) = rules.place(who).map(|o| o.area) {
+    let who = controlled(&party);
+    if let Some(area) = objects
+        .entity(who)
+        .and_then(|e| shapes.places.get(e).ok())
+        .map(|p| p.area)
+    {
         let enabled = std::cell::RefCell::new(enabled);
-        let placeable = |owner| rules.get(owner).is_some_and(|o| o.kind == ObjectType::Placeable);
+        let placeable = |owner| {
+            objects
+                .entity(owner)
+                .and_then(|e| shapes.objects.get(e).ok())
+                .is_some_and(|o| o.kind == ObjectType::Placeable)
+        };
         let twinned = |owner| {
-            let Some(appearance) = rules.model_state(owner).map(|m| m.appearance) else {
+            let Some(model) = objects.entity(owner).and_then(|e| shapes.models.get(e).ok()) else {
                 return false;
             };
-            *enabled.borrow_mut().entry(appearance).or_insert_with(|| {
+            *enabled.borrow_mut().entry(model.appearance).or_insert_with(|| {
                 install
                     .0
-                    .table_cell("placeable_types.gda", appearance, "EnableCollisionEvent")
+                    .table_cell("placeable_types.gda", model.appearance, "EnableCollisionEvent")
                     .ok()
                     .and_then(|c| c.number())
                     .is_some_and(|n| n != 0.0)
@@ -156,7 +167,7 @@ fn trigger_report(
         w.with_tables(|tables| {
             let tables = tables.unwrap_or(&paragon_core::game::NoTables);
             for (creature, entity) in objects.iter() {
-                let Ok((object, place)) = places.get(entity) else {
+                let (Ok(object), Ok(place)) = (shapes.objects.get(entity), shapes.places.get(entity)) else {
                     continue;
                 };
                 if object.kind != ObjectType::Creature
@@ -184,13 +195,24 @@ fn trigger_report(
     state.finish_step(&mut pending.0);
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct ReportShapes<'w, 's> {
+    objects: Query<'w, 's, &'static Object>,
+    places: Query<'w, 's, &'static Place>,
+    models: Query<'w, 's, &'static ModelState>,
+}
+
 /// Each creature's crossings of the area's triggers and areas of effect, as ENTER and EXIT to each: the one record of
 /// what a creature stands in and its diff (paragon_core's `creatures_moved`, the engine's 0x006AE100; DAOLib
 /// dev/script_commands/aoe.md, "A creature walking in"), a trigger's test its outline (0x00799130, an even-odd crossing
 /// count in x and y), the outlines the area's load gave the world (`World::trigger_outline`). Core moves linked
 /// areas of effect and queues the crossings together.
-fn cross_triggers(mut commands: Commands, state: Option<Res<WorldState>>) {
-    if state.is_some() {
+fn cross_triggers(
+    mut commands: Commands,
+    state: Option<Res<WorldState>>,
+    creatures: Query<&Object, With<paragon_core::world::state::object_table::ObjectId>>,
+) {
+    if state.is_some() && creatures.iter().any(|o| o.kind == ObjectType::Creature) {
         commands.queue(|world: &mut World| {
             paragon_core::game::combat::aoe::creatures_moved(rules::rules_mut(world));
         });

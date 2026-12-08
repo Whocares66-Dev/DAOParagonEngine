@@ -1,15 +1,20 @@
 //! The creatures' level of detail bands and the scene's fades.
 
+use crate::conversation::cutscene::Playing;
 use crate::scripting::{Draws, rules};
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::game::performing::{BandPassAsked, Candidate, ChunkOrigin, LodManager, PassContext};
+use paragon_core::conversation::dialog_participant::SceneBound;
+use paragon_core::game::performing::{BandPassAsked, Candidate, ChunkOrigin, LayoutOrigin, LodManager, PassContext};
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{GameMode, Interface};
 use paragon_core::world::WorldState;
+use paragon_core::world::state::activity::Activity;
+use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState};
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 use std::sync::Arc;
 
 /// The LodManager's band pass (0x006184E0, tick 0x00619060; DAOLib dev/PARTY.md:529 on), every 1/3 s of game time
@@ -40,6 +45,7 @@ pub(in crate::scripting) fn lod_bands(
     state: Option<Res<WorldState>>,
     mut asked: Option<MessageReader<BandPassAsked>>,
     scene: Option<LodScene>,
+    mut bindings: Option<SceneBindings>,
     mut pass: Local<LodPass>,
 ) {
     if state.is_none() {
@@ -52,7 +58,9 @@ pub(in crate::scripting) fn lod_bands(
         asked.clear();
         pass.asked = true;
     }
-    let Some(scene) = scene else { return };
+    let (Some(scene), Some(bindings)) = (scene, bindings.as_mut()) else {
+        return;
+    };
     let mode = scene.mode.mode();
     let movie_playing = scene.movies.as_ref().is_some_and(|m| m.playing());
     let update = mode.should_update_lod(movie_playing, scene.interface.loading_lod);
@@ -71,14 +79,23 @@ pub(in crate::scripting) fn lod_bands(
 
     let mut eye = None;
     let mut force = false;
-    let mut bound = Vec::new();
     if update {
         let playing = scene.cut.as_ref().and_then(|c| c.playing.as_ref());
         let dialogue_playing = scene.dialogue.as_ref().is_some_and(|d| d.is_playing());
-        if let Some(playing) = playing
-            && (mode == GameMode::Cutscene || (mode == GameMode::Dialog && !dialogue_playing))
-        {
-            bound = playing.bound_objects();
+        let bound = playing
+            .filter(|_| mode == GameMode::Cutscene || (mode == GameMode::Dialog && !dialogue_playing))
+            .map_or_else(Vec::new, Playing::bound_objects);
+        for (entity, id) in &bindings.held {
+            if !bound.contains(&id.0) {
+                commands.entity(entity).remove::<SceneBound>();
+            }
+        }
+        for id in bound {
+            if let Some(entity) = bindings.objects.entity(id)
+                && !bindings.held.contains(entity)
+            {
+                commands.entity(entity).insert_if_new(SceneBound);
+            }
         }
 
         // Run a cut's or a dialogue line's first pass to completion after its camera has been placed.
@@ -110,21 +127,23 @@ pub(in crate::scripting) fn lod_bands(
             at.core()
         });
     }
-    if eye.is_some() || jumped {
-        let shown = Arc::make_mut(&mut pass.shown);
-        shown.clear();
-        // The figure can move independently of its object while a cut plays.
-        shown.extend(scene.figures.iter().filter_map(|(draws, tree, at)| {
-            let id = draws.id_in(&scene.ids)?;
-            Some((id, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
-        }));
+    if eye.is_none() && !jumped {
+        if let Some(copied) = copy {
+            bindings.origin.0 = Some(copied.core());
+        }
+        return;
     }
+    let shown = Arc::make_mut(&mut pass.shown);
+    shown.clear();
+    // The figure can move independently of its object while a cut plays.
+    shown.extend(scene.figures.iter().filter_map(|(draws, tree, at)| {
+        let id = draws.id_in(&scene.ids)?;
+        Some((id, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
+    }));
     let update = LodUpdate {
         asked: std::mem::take(&mut pass.asked),
-        bound,
         shown: Arc::clone(&pass.shown),
         install: scene.install.0.clone(),
-        refresh_bound: update,
         eye,
         force,
         copied: copy.map(ToCore::core),
@@ -161,10 +180,8 @@ struct BandClassifier {
 
 struct LodUpdate {
     asked: bool,
-    bound: Vec<u32>,
     shown: Arc<HashMap<u32, ShownFigure>>,
     install: Arc<paragon_assets::Index>,
-    refresh_bound: bool,
     eye: Option<paragon_core::math::Vec3>,
     force: bool,
     copied: Option<paragon_core::math::Vec3>,
@@ -179,9 +196,6 @@ impl BandClassifier {
         }
         // Applying a band updates the AI level and can reapply an object's effects. Keep those mutations in core.
         let world = rules::rules_mut(world);
-        if update.refresh_bound {
-            world.set_scene_bound(&update.bound);
-        }
         let manager = &mut self.manager;
         let shown = &update.shown;
         let sizes = &mut self.sizes;
@@ -197,12 +211,19 @@ impl BandClassifier {
             let mut list = Vec::new();
             // A placeable with no model drawn is not in the list (it is scene-controlled as its model loads), nor is an
             // inactive object, so the pass gives it no band and no AI level change while it is inactive.
-            for id in paragon_core::world::objects::scene::scene_controlled_list(w, |id| shown.contains_key(&id)) {
-                let (Some(o), Some(m)) = (w.get(id), w.model_state(id)) else {
+            for (id, entity) in w.ecs().resource::<Objects>().iter() {
+                let (Some(object), Some(model), Some(activity)) = (
+                    w.ecs().get::<Object>(entity),
+                    w.ecs().get::<ModelState>(entity),
+                    w.ecs().get::<Activity>(entity),
+                ) else {
                     continue;
                 };
-                let creature = o.kind == paragon_core::world::state::object::ObjectType::Creature;
-                let (look, model) = shown
+                let creature = object.kind == ObjectType::Creature;
+                if !(creature || object.kind == ObjectType::Placeable && shown.contains_key(&id)) || !activity.active {
+                    continue;
+                }
+                let (look, position) = shown
                     .get(&id)
                     .map_or((None, None), |(look, at)| (*look, Some(at.core())));
                 // The creature's size, of its appearance's row and the height its sizing stored (core's
@@ -221,8 +242,8 @@ impl BandClassifier {
                 let door = paragon_core::world::objects::door::is_door(w, None, id);
                 list.push(Candidate {
                     id,
-                    distance: paragon_core::game::performing::band_distance(w, id, eye, model, size, door),
-                    class: usize::try_from(m.lod_class).unwrap_or(0),
+                    distance: paragon_core::game::performing::band_distance(w, id, eye, position, size, door),
+                    class: usize::try_from(model.lod_class).unwrap_or(0),
                 });
             }
             list
@@ -277,6 +298,13 @@ pub(in crate::scripting) fn scene_fades(
     });
 }
 
+#[derive(SystemParam)]
+pub(in crate::scripting) struct SceneBindings<'w, 's> {
+    objects: Res<'w, Objects>,
+    held: Query<'w, 's, (Entity, &'static ObjectId), With<SceneBound>>,
+    origin: ResMut<'w, LayoutOrigin>,
+}
+
 /// What the band pass reads of the app: the clocks, the install, the cameras, the cut and the conversation playing, the
 /// movies, and each drawn figure's look and place.
 #[derive(SystemParam)]
@@ -310,7 +338,6 @@ mod tests {
     use super::*;
     use crate::creature::update_gate::UpdateGateSet;
     use paragon_core::world::objects::scene::{draw_alpha, set_visibility_target};
-    use paragon_core::world::state::object::ObjectType;
     use std::time::Duration;
 
     #[test]

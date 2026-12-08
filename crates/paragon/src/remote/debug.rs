@@ -2,7 +2,6 @@
 //! position, immortality, a sight ray, the walk grid's stamps.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::remote::inspection::{object_component, object_component_mut};
 use crate::remote::{
     bad, float3, game, named_object, object_of, param, param_bool, param_f64, param_i64, param_str, param_u64, scripts,
     tagged,
@@ -15,7 +14,7 @@ use paragon_core::ai::pathfinding::{area_grids::AreaGrids, grid::WalkGrid};
 use paragon_core::gui::Interface;
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::{
-    state::{effects_holder::Effects, object::place::Place, timer::WorldClock},
+    state::{effects_holder::Effects, object::place::Place, object_table::Objects, timer::WorldClock},
     worldmap::{Pin, PinStatus, WorldMap},
 };
 use serde_json::{Value, json};
@@ -66,7 +65,7 @@ pub(super) fn shown_grid(world: &World) -> Option<&WalkGrid> {
 /// Issue #130, debug: the creatures' stamps on the walk grid: how many, what the sync system has cost, and with `at`
 /// ([x, y], the game's) the kinds and ring counters of the cells about it (rows from the north) and with `tag` that
 /// creature's stamp.
-pub(super) fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn stamps(In(params): In<Option<Value>>, world: &World) -> BrpResult {
     let Some(grid) = shown_grid(world) else {
         return Err(bad("no walk grid"));
     };
@@ -112,13 +111,11 @@ pub(super) fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 /// Debug: what a ray between two points (`from`, `to`, game coordinates) meets under a mask (`mask`, the eye-to-eye
 /// 0x24 by default) in the area's static physics and placeables: `clear`, or the hit's point, distance, mask bits, room
 /// and prop.
-pub(super) fn sight(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn sight(In(params): In<Option<Value>>, ground: Option<Res<crate::movement::ground::Ground>>) -> BrpResult {
     let from = float3(param(params.as_ref(), "from")).ok_or_else(|| bad("sight wants from: [x, y, z]"))?;
     let to = float3(param(params.as_ref(), "to")).ok_or_else(|| bad("sight wants to: [x, y, z]"))?;
     let mask = param_u64(params.as_ref(), "mask").map_or(crate::movement::ground::SIGHT_MASK, |m| m as u32);
-    let ground = world
-        .get_resource::<crate::movement::ground::Ground>()
-        .ok_or_else(|| bad("no collision in this area"))?;
+    let ground = ground.ok_or_else(|| bad("no collision in this area"))?;
     Ok(match ground.first_hit(from, to, mask) {
         None => json!({ "clear": true }),
         Some(h) => json!({
@@ -158,39 +155,48 @@ pub(super) fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 /// Debug (#33): an effect of a type kept on a creature without its scripts, or taken off by its id, so that its pose
 /// can be looked at: `{tag, type}` answers the effect's id, `{tag, remove: id}` takes it off. The scripts' rules (a
 /// stun's penalties) are not run.
-pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn effect(
+    In(params): In<Option<Value>>,
+    mut access: ParamSet<(&World, Query<&mut Effects>)>,
+    objects: Res<Objects>,
+    places: Query<&Place>,
+    install: Option<Res<crate::world::level::Install>>,
+) -> BrpResult {
     let tag = param_str(params.as_ref(), "tag").ok_or_else(|| bad("effect wants a tag"))?;
     let at = param(params.as_ref(), "at").and_then(Value::as_array).map(|a| {
         let n = |i: usize| a.get(i).and_then(Value::as_f64).unwrap_or(0.0) as f32;
         [n(0), n(1), n(2)]
     });
-    let mut object = object_of(world, tag)?;
+    let mut object = object_of(access.p0(), tag)?;
     // With `at`, on the object's area at that place, as Engine_ApplyEffectAtLocation applies it.
     if at.is_some()
-        && let Some(o) = object_component::<Place>(world, object)
+        && let Some(o) = objects.entity(object).and_then(|entity| places.get(entity).ok())
     {
         object = o.area;
     }
+    let entity = objects.entity(object);
+    let mut effects = access.p1();
     if let Some(id) = param_i64(params.as_ref(), "remove") {
-        if let Some(mut listed) = object_component_mut::<Effects>(world, object) {
+        if let Some(mut listed) = entity.and_then(|entity| effects.get_mut(entity).ok()) {
             listed.0.with_invalid_mut().retain(|e| e.id != id as i32);
         }
         return Ok(json!({ "object": object, "removed": id }));
     }
     let kind = param_i64(params.as_ref(), "type").ok_or_else(|| bad("effect wants a type (or remove)"))? as i32;
-    let install = &world.resource::<crate::world::level::Install>().0;
-    let id = 900_000 + object_component::<Effects>(world, object).map_or(0, |o| o.0.with_invalid().len() as i32);
+    let install = install.ok_or_else(super::no_game)?;
+    let listed = entity.and_then(|entity| effects.get_mut(entity).ok());
+    let id = 900_000 + listed.as_ref().map_or(0, |o| o.0.with_invalid().len() as i32);
     // Its row's flags and animation as the effect's constructor copies them (effects.gda), so what it disables is
     // disabled.
     let (flags, animation) = {
         use paragon_core::world::game::Data;
-        let data = crate::scripting::install_data::InstallData::new(install, None);
+        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
         let column = |c: &str| data.m2da_int(136, c, kind, "").unwrap_or(0);
         (column("Flags"), column("Animation"))
     };
     let row = param_i64(params.as_ref(), "row").map(|r| r as i32);
     let seconds = param_f64(params.as_ref(), "seconds").map(|s| s as f32);
-    if let Some(mut listed) = object_component_mut::<Effects>(world, object) {
+    if let Some(mut listed) = listed {
         listed
             .0
             .with_invalid_mut()
@@ -219,17 +225,15 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 
 /// #112, debug: the primary map's pins as `{tag, area, status}`; with `pin` (a tag) and `status` (1 not active, 2
 /// active) that pin's status is set as SetWorldMapLocationStatus sets it (the flash suppressed).
-pub(super) fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn pin(In(params): In<Option<Value>>, mut wm: ResMut<WorldMap>) -> BrpResult {
     if let Some(tag) = param_str(params.as_ref(), "pin") {
         let status = param_i64(params.as_ref(), "status").unwrap_or(2) as i32;
-        let mut wm = world.resource_mut::<WorldMap>();
         let id = wm
             .maps()
             .find_map(|(map, _)| wm.pins_of(map).find(|(_, p)| p.tag() == tag).map(|(id, _)| id))
             .ok_or_else(|| bad(format!("no pin {tag}")))?;
         wm.set_pin_status(id, PinStatus(status), true);
     }
-    let wm = world.resource::<WorldMap>();
     let Some((primary, map)) = wm.primary() else {
         return Ok(json!({ "pins": [], "player": null }));
     };
@@ -265,25 +269,39 @@ pub(super) fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 
 /// The tutorials' control (paragon-core's tutorials.rs), debug: `{consume?: "head" | "all"}` first takes the head or
 /// all (`ConsumeTutorial`), then answers the pages waiting (title and text resolved), `enabled`, `paused` and `show`.
-pub(super) fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn tutorials(
+    In(params): In<Option<Value>>,
+    talks: Res<Talks>,
+    #[cfg(feature = "gui")] mut interface: ResMut<Interface>,
+    #[cfg(not(feature = "gui"))] interface: Res<Interface>,
+    clock: Res<WorldClock>,
+    #[cfg(feature = "gui")] mode: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    #[cfg(feature = "gui")] mut commands: Commands,
+) -> BrpResult {
     let consume = match param_str(params.as_ref(), "consume") {
         None => None,
         Some("head") => Some(paragon_core::gui::tutorials::Consume::Head),
         Some("all") => Some(paragon_core::gui::tutorials::Consume::All),
         Some(_) => return Err(bad("consume is head or all")),
     };
-    // The interface's tutorial box consumes it; without the interface (no-default-features) there is no box to consume.
+    let training = interface.training_mode;
+    let world_paused = clock.paused();
     #[cfg(feature = "gui")]
-    if let Some(what) = consume {
-        rules::rules_mut(world).consume_tutorial(what);
-    }
+    let world_paused = if let Some(what) = consume
+        && interface.tutorials.consume_in(what, mode.mode())
+        && world_paused
+    {
+        // BRP flushes the command before replying. SetPaused refreshes the popup if training keeps the game paused.
+        commands.queue(|world: &mut World| {
+            rules::rules_mut(world).set_paused(false);
+        });
+        training != 0
+    } else {
+        world_paused
+    };
     #[cfg(not(feature = "gui"))]
     let _ = consume;
-    let talks = world.resource::<Talks>();
     let text = |id: u32| talks.string(id).unwrap_or_default();
-    let interface = world.resource::<Interface>();
-    let training = interface.training_mode;
-    let world_paused = world.resource::<WorldClock>().paused();
     let t = &interface.tutorials;
     let entries: Vec<Value> = t
         .entries

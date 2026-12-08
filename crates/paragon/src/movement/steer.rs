@@ -17,10 +17,12 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use paragon_core::ai::drive::steering::{PlayerSteering, read_direction, read_input};
 use paragon_core::ai::drive::{self, Steer, camera_latch, turn_to_angle, turning_camera, turns_to_camera};
+use paragon_core::game::commands::queue::Orders;
 use paragon_core::game::party::PartyData;
 use paragon_core::input::tables::NumberedInput;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World as ScriptWorld;
+use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::timer::WorldClock;
 
 /// The camera's way as the steering takes it, degrees (`Vector3::ToAngle` 0x004EE570 of its level forward: from the
@@ -97,6 +99,8 @@ pub(crate) struct Steering<'w, 's> {
 // GameModeExplore::UpdatePlayerSteering (0x0070BE60) gives the controlled walker its input.
 pub(crate) fn drive_leader(
     mut params: ParamSet<(&World, Option<Steering>)>,
+    orders: Query<&Orders>,
+    table: Option<Res<Objects>>,
     clock: Option<Res<WorldClock>>,
     party: Option<Res<PartyData>>,
     mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
@@ -137,7 +141,7 @@ pub(crate) fn drive_leader(
         }
         drawn.and_then(|d| scene.ids.get(d.0).ok()).map(|id| id.0)
     };
-    // Core still reads health and effect flags through its world API.
+    // Health and effect flags use core's property and appearance rules. Orders can be read off the drawn entity.
     let (flags, driving) = if let Some(id) = object {
         let script = ScriptWorld::from_ecs(params.p0());
         if script.creature_dead(id) {
@@ -146,13 +150,17 @@ pub(crate) fn drive_leader(
         let data = InstallData::of(install.as_deref().map(|i| i.0.as_ref()));
         (
             paragon_core::game::effects::queries::effects_flags(script, as_data(data.as_ref()), id),
-            script.orders(id).is_some_and(|orders| {
-                !orders.sub_actions.is_empty()
-                    && orders
-                        .current
-                        .as_ref()
-                        .is_some_and(|command| command.kind == drive::DRIVE)
-            }),
+            table
+                .as_ref()
+                .and_then(|table| table.entity(id))
+                .and_then(|entity| orders.get(entity).ok())
+                .is_some_and(|orders| {
+                    !orders.sub_actions.is_empty()
+                        && orders
+                            .current
+                            .as_ref()
+                            .is_some_and(|command| command.kind == drive::DRIVE)
+                }),
         )
     } else {
         (0, false)
@@ -265,7 +273,7 @@ fn drive_scripted(
     // (0x006A2580) as the move update asks it of the creatures in the way, CALL 0x007A959B in 0x007A9130.
     let in_combat = |w: &ScriptWorld, o: u32| paragon_core::game::approach::is_in_combat(w, o); // CALL 0x007A959B
     // The creatures' clock (`scripting::creature_clock`): the world's time.
-    let now = ScriptWorld::from_ecs(world).clock().now as f32;
+    let now = world.resource::<WorldClock>().now as f32;
     // The level's sight, held apart from the world for the calls (a copy of its scene's handle).
     let ground = crate::movement::ground::Ground::walk_of(world).cloned();
     let step = {

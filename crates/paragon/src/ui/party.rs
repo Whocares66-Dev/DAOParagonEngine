@@ -60,18 +60,19 @@ pub(crate) fn open(tree: Res<SharedTree>, left: Option<Res<PreviousState<GameMod
 /// The update's opening step (`GameModePartyPicker::Update` 0x0076C720,
 /// [`paragon_core::gui::mode_effects::PartyPickerPhase::update`]): once the cover is ready or 2 s have passed, the
 /// module's PARTYPICKER_INIT is run, the entries are built, scene 0x1B is shown and the cover 0x22 hidden. Run in mode
-/// 12 alone (its run condition, gui.rs). Exclusive: PARTYPICKER_INIT runs the rules whole.
-pub(crate) fn open_step(world: &mut World) {
-    if !rules::has_rules(world) || !world.contains_resource::<crate::conversation::dialogue::talks::Talks>() {
-        return;
-    }
-    let (Some(tree), Some(install)) = (
-        world.get_resource::<SharedTree>().cloned(),
-        world.get_resource::<Install>().map(|i| i.0.clone()),
-    ) else {
+/// 12 alone (its run condition, gui.rs).
+pub(crate) fn open_step(
+    state: Option<Res<paragon_core::world::WorldState>>,
+    tree: Option<Res<SharedTree>>,
+    install: Option<Res<Install>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
+    time: Res<Time<Real>>,
+    mut commands: Commands,
+) {
+    let (Some(_), Some(tree), Some(install), Some(_)) = (state, tree, install, talks) else {
         return;
     };
-    let delta = world.resource::<Time<Real>>().delta_secs();
+    let delta = time.delta_secs();
     let mut t = tree.lock();
     if !t.picker_phase.opening {
         return;
@@ -80,11 +81,23 @@ pub(crate) fn open_step(world: &mut World) {
     if t.picker_phase.update(delta, ready) != paragon_core::gui::mode_effects::PickerStep::Open {
         return;
     }
-    t.picker_phase = Default::default();
-    t.fade_complete = false;
-    // `CloseScene(0x22)` (0x0076C720): the cover was shown on no stack.
-    t.full_screens.close(Screen::FadeToBlackLoading);
     drop(t);
+    let tree = SharedTree::clone(&tree);
+    let install = install.0.clone();
+    commands.queue(move |world: &mut World| finish_opening(world, &tree, &install));
+}
+
+fn finish_opening(world: &mut World, tree: &SharedTree, install: &paragon_assets::Index) {
+    {
+        let mut t = tree.lock();
+        if !t.picker_phase.opening {
+            return;
+        }
+        t.picker_phase = Default::default();
+        t.fade_complete = false;
+        // `CloseScene(0x22)` (0x0076C720): the cover was shown on no stack.
+        t.full_screens.close(Screen::FadeToBlackLoading);
+    }
     let module = rules::rules(world).module();
     let mut e = paragon_core::scripting::events::EventData::new(PARTYPICKER_INIT);
     e.creator = module;
@@ -99,8 +112,8 @@ pub(crate) fn open_step(world: &mut World) {
     // `BuildEntries` (0x0076C170, core's `build_entries`), which `Update` (0x0076C720) runs after PARTYPICKER_INIT: the
     // entries, the slots and the locks; none where the module's picker table is missing.
     let built =
-        crate::ui::picker_stage::build_entries(&install, w, &w.interface().party_picker_table).unwrap_or_default();
-    let order = picker_order(&install, &w.interface().party_picker_table);
+        crate::ui::picker_stage::build_entries(install, w, &w.interface().party_picker_table).unwrap_or_default();
+    let order = picker_order(install, &w.interface().party_picker_table);
     info!(
         "party picker: open (status {}), chosen {:?}, locked {:?}, entries {:?}, offered {:?}",
         w.interface().party_picker,
@@ -162,33 +175,34 @@ fn picker_order(install: &paragon_assets::Index, table: &str) -> Vec<String> {
 /// lists it first).
 const PICKER_TAG_COLUMN: usize = 2;
 
-/// Refreshes the picker and tests its stage ray using direct ECS reads. The tooltip's property formulas
-/// and the click's portrait notification use core's world APIs after the reads have finished.
+/// Refreshes the picker and tests its stage ray. Only a click needs to apply core's picker transition.
 pub(crate) fn pointer(
     read: PointerRead,
     w: rules::Rules,
     interface: Res<paragon_core::gui::Interface>,
-    mut gui: ResMut<crate::ui::hud::GuiTaken>,
-    mut remote: ResMut<crate::ui::gui::remote_hooks::GuiInput>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    mut input: ParamSet<(&World, PointerInput)>,
+    mut scratch: Local<PointerScratch>,
     mut commands: Commands,
 ) {
-    let tree = SharedTree::clone(&read.tree);
-    let Some(over) = pointer_over(read, &w, &interface, remote.cursor) else {
-        remote.last_press = None;
-        return;
+    let (over, tree, click, over_gui) = {
+        let mut input = input.p1();
+        let tree = SharedTree::clone(&read.tree);
+        let Some(over) = pointer_over(read, &w, &interface, input.remote.cursor, &mut scratch) else {
+            input.remote.last_press = None;
+            return;
+        };
+        let remote_click = input.remote.last_press.take().is_some();
+        let over_gui = input.gui.0 && !remote_click;
+        input.gui.0 = true;
+        let click = input.mouse.just_pressed(MouseButton::Left) || remote_click;
+        (over, tree, click, over_gui)
     };
-    let remote_click = remote.last_press.take().is_some();
-    let over_gui = gui.0 && !remote_click;
-    gui.0 = true;
-    let click = mouse.just_pressed(MouseButton::Left) || remote_click;
-    commands.queue(move |world: &mut World| {
-        let mut t = tree.lock();
-        let status = t.picker_status;
-        let phase = t.picker_phase;
-        let Some(picker) = t.picker.as_mut() else { return };
-        // The property evaluator is encapsulated in core's world API. Keep its full formula semantics.
-        let described = over.map(|o| {
+    let mut t = tree.lock();
+    let runs = t.picker_phase.runs();
+    let Some(picker) = t.picker.as_mut() else { return };
+    if runs {
+        picker.over = over.map(|o| {
+            let world = input.p0();
             let install = world.resource::<Install>();
             let talks = world.resource::<crate::conversation::dialogue::talks::Talks>();
             let data = crate::scripting::install_data::InstallData::new(&install.0, Some(talks));
@@ -197,22 +211,39 @@ pub(crate) fn pointer(
             let name = picker.names.get(&o).map_or_else(String::new, |n| n.0.clone());
             (o, name, description)
         });
-        if phase.runs() {
-            picker.over = described;
-        }
-        if click
-            && paragon_core::game_modes::screens::handle_message_select_party_member_under_cursor_message(
+    }
+    drop(t);
+    if click && !over_gui && over.is_some() {
+        commands.queue(move |world: &mut World| {
+            let mut t = tree.lock();
+            let status = t.picker_status;
+            let phase = t.picker_phase;
+            let Some(picker) = t.picker.as_mut() else { return };
+            if paragon_core::game_modes::screens::handle_message_select_party_member_under_cursor_message(
                 rules::rules_mut(world),
                 &mut picker.chosen,
                 &phase,
                 status,
                 over_gui,
                 over,
-            )
-        {
-            info!("party picker: {over:?} toggled, chosen {:?}", picker.chosen);
-        }
-    });
+            ) {
+                info!("party picker: {over:?} toggled, chosen {:?}", picker.chosen);
+            }
+        });
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct PointerInput<'w> {
+    gui: ResMut<'w, crate::ui::hud::GuiTaken>,
+    remote: ResMut<'w, crate::ui::gui::remote_hooks::GuiInput>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+}
+
+#[derive(Default)]
+pub(crate) struct PointerScratch {
+    offered: Vec<u32>,
+    hits: Vec<(f32, paragon_core::gui::panels::party::StageHit)>,
 }
 
 /// What [`pointer`] reads of the app: the tree, the tables and the portraits' names, the window and the camera, and the
@@ -246,6 +277,7 @@ fn pointer_over(
     w: &rules::Rules,
     interface: &paragon_core::gui::Interface,
     remote_cursor: Option<(f64, f64)>,
+    scratch: &mut PointerScratch,
 ) -> Option<Option<u32>> {
     let PointerRead {
         tree,
@@ -263,20 +295,17 @@ fn pointer_over(
     t.picker_status = interface.party_picker;
     // The update picks only while the picker is open (0x0076C720, core's `runs`): a closing one keeps the entry it had.
     let picker = t.picker.as_mut()?;
-    let offered: Vec<u32> = picker
-        .order
-        .iter()
-        .flat_map(|tag| {
-            w.party_state().membership.pool().iter().copied().filter(move |&id| {
-                id != w.hero()
-                    && id != paragon_core::scripting::value::OBJECT_INVALID
-                    && w.get(id).is_some_and(|o| {
-                        o.kind == paragon_core::world::state::object::ObjectType::Creature && o.tag == *tag
-                    })
-            })
+    scratch.offered.clear();
+    scratch.offered.extend(picker.order.iter().flat_map(|tag| {
+        w.party_state().membership.pool().iter().copied().filter(move |&id| {
+            id != w.hero()
+                && id != paragon_core::scripting::value::OBJECT_INVALID
+                && w.get(id).is_some_and(|o| {
+                    o.kind == paragon_core::world::state::object::ObjectType::Creature && o.tag == *tag
+                })
         })
-        .collect();
-    for &o in offered.iter().chain(&picker.chosen) {
+    }));
+    for &o in scratch.offered.iter().chain(&picker.chosen) {
         let Some(obj) = w.get(o) else { continue };
         // Its `.ObjectID.Name` (`LocString::GetText` 0x004D1EB0 of the creature's +0xD4).
         let name = obj.name.get_text(|id| talks.string(id));
@@ -307,7 +336,8 @@ fn pointer_over(
         .and_then(|ray| {
             use crate::input::controls::{body_hit, body_size, selection_capsule};
             use paragon_core::gui::panels::party::{StageHit, pick_entry_under_cursor};
-            let mut met: Vec<(f32, StageHit)> = Vec::new();
+            let met = &mut scratch.hits;
+            met.clear();
             for (clone, o, at) in &clones {
                 let owner = Some(o.0);
                 if let Some((_, model)) = w.get(o.0).zip(w.model_state(o.0)) {
@@ -330,13 +360,16 @@ fn pointer_over(
             }
             met.sort_by(|a, b| a.0.total_cmp(&b.0));
             // PickEntryUnderCursor's buffer of 0x20 records and its selection-volume flag (0x007676A4).
-            let kept = paragon_core::input::pick::raycast(met, crate::movement::ground::CURSOR_HITS, true, |(_, h)| {
-                (h.owner, h.groups)
-            });
+            let kept = paragon_core::input::pick::raycast(
+                met.iter().copied(),
+                crate::movement::ground::CURSOR_HITS,
+                true,
+                |(_, h)| (h.owner, h.groups),
+            );
             let hits: Vec<StageHit> = kept.into_iter().map(|(_, hit)| hit).collect();
             pick_entry_under_cursor(&hits, &picker.entries).map(|i| picker.entries[i].creature)
         })
-        .filter(|o| offered.contains(o));
+        .filter(|o| scratch.offered.contains(o));
     Some(over)
 }
 

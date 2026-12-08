@@ -71,7 +71,11 @@ pub(in crate::scripting) fn additive_animations(
     let now = clock.now as f32;
     let data = InstallData::of(install.as_ref().map(|i| i.0.as_ref()));
     asked.clear();
-    asked.extend(told.read().copied());
+    if data.is_some() {
+        asked.extend(told.read().copied());
+    } else {
+        told.clear();
+    }
     let AdditiveBodies {
         mut creatures,
         objects,
@@ -82,13 +86,15 @@ pub(in crate::scripting) fn additive_animations(
         let Ok(&ObjectId(object)) = objects.get(draws.0) else {
             continue;
         };
-        // GetPlayingAnimation 0x006956B0, the recorded +0x13C.
-        let playing = rows
-            .of(entity)
-            .map(paragon_core::animation::playing::PlayingRows::current);
+        // Read the recorded playing row only when an overlay is actually requested.
+        let mut playing = None;
         for &AdditivePlay { row, force, .. } in asked.iter().filter(|a| a.creature == object) {
             let Some(data) = data.as_ref() else { continue };
             // PLAYOVERLAYANIMATION (0x00659300) declines while the playing animation's State is 1 (0x00659387).
+            let playing = *playing.get_or_insert_with(|| {
+                rows.of(entity)
+                    .map(paragon_core::animation::playing::PlayingRows::current)
+            });
             if !playing.is_some_and(|playing| {
                 paragon_core::game::performing::script_command_play_overlay_animation(data, playing)
             }) {
@@ -244,14 +250,16 @@ fn queue_evade(world: &mut World, attacker: u32, target: u32, now: f32) {
         return;
     };
     // A creature without an evade node resolves the row to its pause.
-    let has_clip = performer.clips.get(&EVADE_V1).is_some_and(|c| c.0 != performer.pause);
+    if performer.clips.get(&EVADE_V1).is_none_or(|c| c.0 == performer.pause) {
+        return;
+    }
     let mut rng = performer.rng;
     let install = crate::world::level::Install::of(world);
     let data = InstallData::of(install.as_deref());
     let mut functions = paragon_core::scripting::delivery::functions(rules::rules_mut(world));
     functions.game.tables = as_data(data.as_ref());
     let evaded =
-        paragon_core::game::performing::play_miss_evade_reaction(&mut functions, attacker, target, has_clip, || {
+        paragon_core::game::performing::play_miss_evade_reaction(&mut functions, attacker, target, true, || {
             paragon_core::game::performing::xorshift(&mut rng)
         });
     if let Some(mut performer) = world.get_mut::<Performer>(entity) {
@@ -317,7 +325,7 @@ mod figure_tests {
             }
             app.world_mut().get_mut::<AnimationPlayer>(entity).unwrap().play(node);
             // Past the clip's end.
-            rules::rules_mut(app.world_mut()).clock_mut().now = 2.0;
+            app.world_mut().resource_mut::<WorldClock>().now = 2.0;
             app.update();
             let performer = app.world().get::<Performer>(entity).unwrap();
             assert!(
