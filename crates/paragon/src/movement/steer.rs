@@ -211,9 +211,7 @@ pub(crate) fn drive_leader(
         let at = at.translation;
         let stance = scene.stances.single().ok();
         commands.queue(move |world: &mut World| {
-            rules::body_scope(world, entity, |world, walker: &mut Walker| {
-                drive_scripted(world, walker, object, at, stance, turn, steer);
-            });
+            drive_scripted(world, entity, object, at, stance, turn, steer);
         });
     } else {
         if let Some(camera) = turn {
@@ -233,13 +231,18 @@ pub(crate) fn drive_leader(
 /// Queue or refresh the scripted drive and run its sub-action. Command delivery can run arbitrary scripts.
 fn drive_scripted(
     world: &mut World,
-    walker: &mut Walker,
+    entity: Entity,
     object: u32,
     at: Vec3,
     stance: Option<Entity>,
     turn: Option<f32>,
     steer: Option<Steer>,
 ) {
+    let Some(walker) = world.get::<Walker>(entity) else {
+        return;
+    };
+    let facing = walker.facing();
+    let mover = walker.mover();
     let install = crate::world::level::Install::of(world);
     let data = InstallData::of(install.as_deref());
     let tables = as_data(data.as_ref());
@@ -249,7 +252,7 @@ fn drive_scripted(
         turn_to_angle(&mut f.game, object, camera);
     }
     if let Some(steer) = steer {
-        drive::steer_formation(&mut world.resource_mut::<PartyData>().follow, walker.facing(), steer);
+        drive::steer_formation(&mut world.resource_mut::<PartyData>().follow, facing, steer);
         let script = ScriptWorld::from_ecs_mut(world);
         if let Some(command) = script
             .orders_mut(object)
@@ -279,7 +282,7 @@ fn drive_scripted(
     let step = {
         let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
         f.game.tables = tables;
-        paragon_core::ai::drive::drive(&mut f.game, object, walker.mover())
+        paragon_core::ai::drive::drive(&mut f.game, object, mover)
     };
     let Some(step) = step else {
         return;
@@ -287,25 +290,15 @@ fn drive_scripted(
     // `Drive`'s first run (0x007A8DC2): `SetWeaponState` (0x007A4F90) with the command's mode and its overlay set:
     // a creature out of combat whose template does not have its weapons drawn sheathes them over the legs as the
     // walk begins; one in combat or whose template draws takes them out. `CheckModalAbilities` follows (core's
-    // `step`). The clips are held out of the world for the call, the performer with a bare one in its place.
+    // `step`).
     if let Some(mode) = step.weapon_mode
         && let Some(stance) = stance
     {
-        rules::body_scope(world, stance, |world, player: &mut AnimationPlayer| {
-            let bare = crate::scripting::performer::Performer::new(AnimationNodeIndex::new(0), Default::default());
-            rules::body_scope_or(world, stance, bare, |world, performer| {
-                crate::scripting::performer::weapons::set_weapon_state(
-                    ScriptWorld::from_ecs_mut(world),
-                    performer,
-                    player,
-                    object,
-                    mode,
-                    now,
-                );
-            });
-        });
+        rules::drive_weapon_state(world, stance, object, mode, now);
     }
-    if let Some(apply) = &step.apply {
+    if let Some(apply) = &step.apply
+        && let Some(mut walker) = world.get_mut::<Walker>(entity)
+    {
         walker.give_drive(apply);
     }
     let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
@@ -325,21 +318,27 @@ fn drive_scripted(
     // move target: the point a tenth of a metre ahead along its facing, the facing checked
     // (`IsWithinCombatApproachRange` 0x006A8380); else it clears it. Only a creature with the strafe clips takes
     // one.
-    if let Some(apply) = &step.apply {
+    if let Some(apply) = &step.apply
+        && let Some(walker) = world.get::<Walker>(entity)
+    {
         let ahead = at + apply.facing.glam().extend(0.0) * paragon_core::ai::strafe::DRIVE_AHEAD;
         let target = walker.strafe.and_then(|_| {
             paragon_core::ai::strafe::within_approach_range(
-                f.game.world,
-                f.game.tables(),
+                ScriptWorld::from_ecs(world),
+                tables.unwrap_or(&paragon_core::game::NoTables),
                 object,
                 ahead.core(),
                 true,
                 walker.move_target.is_some(),
             )
         });
-        walker.take_move_target(target);
+        if let Some(mut walker) = world.get_mut::<Walker>(entity) {
+            walker.take_move_target(target);
+        }
     }
-    if step.ended {
+    if step.ended
+        && let Some(mut walker) = world.get_mut::<Walker>(entity)
+    {
         walker.clear_move_target();
     }
 }

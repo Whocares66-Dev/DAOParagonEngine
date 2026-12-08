@@ -13,11 +13,11 @@
 //! - [`rules`] and [`rules_mut`], core's world in an exclusive system or a `&World` reader (core's `World::from_ecs`),
 //!   and [`has_rules`], whether there is one.
 //! - [`with_scripts`] and [`with_game`], the one maker of a script call's parts and of core's `Functions` over them:
-//!   the install, the scripts read so far ([`ScriptCache`]) and the talk tables, scoped out of the world for the call.
+//!   the install, the scripts read so far ([`ScriptCache`]) and the talk tables.
 //! - [`rules_into`], a world made beside (a test's, the campaign's at the start) made the app's, and [`unload_module`],
 //!   the next module's world in place of the one held (a load, a new game); each counted in [`RulesReplaced`].
 //! - [`body_scope`] (and [`body_scope_or`] for a component with no default), one of a creature's components held across
-//!   a core call that needs the whole world; [`bodies_scope`], one component of many creatures.
+//!   the command step's core call that needs the whole world.
 //!
 //! No reader waits on the state's change ticks (plan-b2c step C2): the redraws wait on an object's (`Changed<Object>`
 //! or `Changed<ModelState>`, world/level/redraw.rs), and every write marks the state as a `ResMut` written does. A
@@ -261,7 +261,7 @@ fn replaced(app: &mut World) {
 }
 
 /// `call` given core's world with the parts a script call is made with: the install, the scripts read so far and the
-/// talk tables where they are loaded (scoped out of the world for the call, and put back). None where the app has no
+/// talk tables where they are loaded. None where the app has no
 /// install, no script cache or no rules' world: no rule that needs them runs.
 pub(crate) fn with_scripts<T>(
     world: &mut World,
@@ -273,15 +273,8 @@ pub(crate) fn with_scripts<T>(
     if !has_rules(world) {
         return None;
     }
-    let run = move |world: &mut World, talks: Option<&Talks>| call(rules_mut(world), &install, &mut cache, talks);
-    if world.contains_resource::<Talks>() {
-        world.try_resource_scope(|world, talks: Mut<Talks>| {
-            let talks: &Talks = &talks;
-            run(world, Some(talks))
-        })
-    } else {
-        Some(run(world, None))
-    }
+    let talks = world.get_resource::<Talks>().cloned();
+    Some(call(rules_mut(world), &install, &mut cache, talks.as_ref()))
 }
 
 /// Core's script functions over the rules' world with the install's scripts and data, for one call ([`with_scripts`]'s
@@ -306,6 +299,44 @@ pub(crate) fn with_tables<T>(world: &mut World, call: impl FnOnce(&mut paragon_c
     }
 }
 
+/// Apply the drive's weapon overlay after its rules have released the world.
+pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32, mode: i32, now: f32) {
+    use super::performer::{Performer, combat_moves::play_overlay_for_weapons};
+    use paragon_core::game::combat::combat_data::WeaponSet;
+    use paragon_core::game::performing;
+
+    let Some(wanted) = performing::weapon_state_wanted(mode) else {
+        return;
+    };
+    let Some(creature) = rules(world).creature(object) else {
+        return;
+    };
+    let combat = &creature.combat;
+    let (drawn, in_combat, has_weapon_set) = (
+        combat.weapons_drawn(),
+        combat.is_in_combat(),
+        combat.weapon_set() != WeaponSet::None,
+    );
+    let Ok(mut drawing) = world.get_entity_mut(stance) else {
+        return;
+    };
+    let Ok((mut performer, mut player)) = drawing.get_components_mut::<(&mut Performer, &mut AnimationPlayer)>() else {
+        return;
+    };
+    let trees = if drawn == wanted {
+        performing::as_asked_trees(performer.stance_wanted, wanted, has_weapon_set)
+    } else {
+        let has_clip = performer.clips.contains_key(&performing::overlay_row(wanted));
+        if has_clip {
+            play_overlay_for_weapons(&mut performer, &mut player, drawn, wanted, now);
+        }
+        performing::overlay_path_trees(has_clip, in_combat, wanted)
+    };
+    if let Some(on) = trees {
+        performer.stance_wanted = on;
+    }
+}
+
 /// One component of `entity` held by `call` across a core call that needs the whole world: taken out in place (the
 /// component's default left, change detection bypassed, so no archetype moves and nothing reads as added), handed to
 /// `call` with the world, and put back after, marked changed as a `Mut` written is. Where `call` despawned the entity
@@ -322,7 +353,7 @@ where
 }
 
 /// [`body_scope`] for a component with no default of its own: `placeholder` left in its place for the call (a
-/// creature's performer, held while the command step or the steering's drive changes its weapons).
+/// creature's performer during its command step).
 pub(crate) fn body_scope_or<C, T>(
     world: &mut World,
     entity: Entity,
