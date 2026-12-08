@@ -1,0 +1,226 @@
+use super::*;
+use std::mem::{align_of, offset_of};
+
+#[test]
+fn gpu_layout_matches_wgsl() {
+    assert_eq!(align_of::<ClothUniforms>(), 16);
+    assert_eq!(offset_of!(ClothUniforms, acceleration), 16);
+    assert_eq!(offset_of!(ClothUniforms, integration), 32);
+    assert_eq!(offset_of!(ClothParticle, prev_pos), 16);
+    assert_eq!(offset_of!(ClothParticle, held_pos), 32);
+    assert_eq!(offset_of!(ClothConstraint, a), 0);
+    assert_eq!(offset_of!(ClothConstraint, b), 4);
+    assert_eq!(offset_of!(ClothConstraint, rest_len), 8);
+    assert_eq!(offset_of!(ClothConstraint, stiffness), 12);
+    assert_eq!(offset_of!(ClothNormalAccum, adjacency), 16);
+    assert_eq!(offset_of!(ClothTriangle, vertices), 0);
+    assert_eq!(ClothUniforms::min_size().get(), size_of::<ClothUniforms>() as u64);
+    assert_eq!(ClothParticle::min_size().get(), size_of::<ClothParticle>() as u64);
+    assert_eq!(ClothConstraint::min_size().get(), size_of::<ClothConstraint>() as u64);
+    assert_eq!(ClothTriangle::min_size().get(), size_of::<ClothTriangle>() as u64);
+    assert_eq!(ClothNormalAccum::min_size().get(), size_of::<ClothNormalAccum>() as u64);
+}
+
+#[test]
+fn wgsl_parse() {
+    wgsl_parse::parse_str(include_str!("../../shaders/dao_cloth_compute.wgsl")).expect("portable cloth WGSL parses");
+}
+
+fn fixture() -> (Sheet, Solver) {
+    let (rest, indices) = {
+        let rest: Vec<Vec3> = (0..4)
+            .flat_map(|row| (0..4).map(move |col| Vec3::new(0.0, col as f32 * 0.4 - 0.6, -(row as f32) * 0.4)))
+            .collect();
+        let indices: Vec<u32> = (0..3)
+            .flat_map(|row| {
+                (0..3).flat_map(move |col| {
+                    let a = row * 4 + col;
+                    [a, a + 1, a + 4, a + 1, a + 5, a + 4]
+                })
+            })
+            .collect();
+        (rest, indices)
+    };
+    (
+        Sheet::new(&rest, &indices, &super::super::top_row(&rest)),
+        Solver {
+            stretch: 1.0,
+            bend: 0.1,
+            damping: 0.001,
+            iterations: 5,
+            gravity: true,
+            bending: true,
+            damped: true,
+            external: Vec3::ZERO,
+        },
+    )
+}
+
+#[test]
+fn coloring_has_zero_vertex_conflicts_and_preserves_every_edge() {
+    let (sheet, solver) = fixture();
+    let frame = Frame::new(&sheet, &solver, Vec3::ZERO, 1);
+    assert_eq!(frame.constraints.len(), sheet.stretch.len() + sheet.bend.len());
+    for &(offset, count) in &frame.batches {
+        let mut used = HashSet::new();
+        for c in &frame.constraints[offset as usize..(offset + count) as usize] {
+            assert!(used.insert(c.a));
+            assert!(used.insert(c.b));
+        }
+    }
+    let mut actual: Vec<_> = frame
+        .constraints
+        .iter()
+        .map(|c| (c.a, c.b, c.rest_len.to_bits(), c.stiffness.to_bits()))
+        .collect();
+    let mut expected: Vec<_> = sheet
+        .stretch
+        .iter()
+        .map(|&(a, b, l)| (a as u32, b as u32, l.to_bits(), solver.stretch.to_bits()))
+        .chain(
+            sheet
+                .bend
+                .iter()
+                .map(|&(a, b, l)| (a as u32, b as u32, l.to_bits(), solver.bend.to_bits())),
+        )
+        .collect();
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
+    let repeat = Frame::new(&sheet, &solver, Vec3::ZERO, 1);
+    assert_eq!(frame.batches, repeat.batches);
+    assert_eq!(
+        frame.constraints.iter().map(|c| (c.a, c.b)).collect::<Vec<_>>(),
+        repeat.constraints.iter().map(|c| (c.a, c.b)).collect::<Vec<_>>()
+    );
+}
+
+/// Scalar execution of exactly the shader's integration, ordered color dispatches,
+/// pinned inverse masses, and adjacency gathering. No calls to Sheet::step/relax.
+fn mirror(frame: &mut Frame) {
+    for _ in 0..frame.steps {
+        for p in &mut frame.particles {
+            if p.held_pos.w > 0.5 {
+                p.pos = p.held_pos.truncate().extend(0.0);
+                p.prev_pos = p.pos;
+            } else {
+                let now = p.pos;
+                let dt = frame.uniforms.integration.x;
+                p.pos += (p.pos - p.prev_pos) * frame.uniforms.integration.y + frame.uniforms.acceleration * dt * dt;
+                p.prev_pos = now;
+            }
+        }
+        for _ in 0..frame.iterations {
+            for &(offset, count) in &frame.batches {
+                for c in &frame.constraints[offset as usize..(offset + count) as usize] {
+                    let (a, b) = (c.a as usize, c.b as usize);
+                    let delta = frame.particles[b].pos - frame.particles[a].pos;
+                    let distance = delta.length();
+                    if distance < 1e-6 {
+                        continue;
+                    }
+                    let wa = u32::from(frame.particles[a].held_pos.w <= 0.5) as f32;
+                    let wb = u32::from(frame.particles[b].held_pos.w <= 0.5) as f32;
+                    if wa + wb == 0.0 {
+                        continue;
+                    }
+                    let correction = delta * ((distance - c.rest_len) / distance * c.stiffness);
+                    frame.particles[a].pos += correction * wa / (wa + wb);
+                    frame.particles[b].pos -= correction * wb / (wa + wb);
+                }
+            }
+        }
+    }
+    for n in &mut frame.normals {
+        let mut sum = Vec3::ZERO;
+        for j in n.adjacency.x..n.adjacency.x + n.adjacency.y {
+            let t = frame.triangles[frame.adjacency[j as usize].x as usize].vertices;
+            let a = frame.particles[t.x as usize].pos.truncate();
+            sum += (frame.particles[t.y as usize].pos.truncate() - a)
+                .cross(frame.particles[t.z as usize].pos.truncate() - a);
+        }
+        n.normal = sum.normalize_or(Vec3::Z).extend(0.0);
+    }
+}
+
+#[test]
+fn colored_mirror_converges_with_cpu_and_preserves_pins_and_normals() {
+    let (mut cpu, solver) = fixture();
+    let wind = Vec3::new(0.3, 0.0, 0.0);
+    let mut frame = Frame::new(&cpu, &solver, wind, 600);
+    mirror(&mut frame);
+    for _ in 0..600 {
+        cpu.step(super::super::MAX_TIMESTEP, &solver, wind);
+    }
+    // Coloring changes Gauss-Seidel order: compare convergence, not bit identity.
+    for (i, p) in frame.particles.iter().enumerate() {
+        if p.held_pos.w > 0.5 {
+            assert_eq!(p.pos.truncate(), p.held_pos.truncate());
+            assert_eq!(p.prev_pos.truncate(), p.held_pos.truncate());
+            assert_eq!(p.pos.truncate(), cpu.places[i]);
+        }
+        assert!(p.pos.truncate().distance(cpu.places[i]) < 0.01);
+    }
+    for c in frame.constraints.iter().filter(|c| c.stiffness == solver.stretch) {
+        let length = frame.particles[c.a as usize]
+            .pos
+            .distance(frame.particles[c.b as usize].pos);
+        assert!((length - c.rest_len).abs() < 0.01);
+    }
+    let positions: Vec<_> = frame.particles.iter().map(|p| p.pos.truncate()).collect();
+    let normals = Sheet::new(&positions, &cpu.indices, &[]).normals();
+    for ((gpu, gathered), cpu) in frame.normals.iter().zip(normals).zip(cpu.normals()) {
+        assert!((gpu.normal.length() - 1.0).abs() < 1e-5);
+        assert!(gpu.normal.truncate().distance(gathered) < 1e-5);
+        assert!(gpu.normal.truncate().dot(cpu) > 0.98);
+    }
+}
+
+#[test]
+fn empty_and_degenerate_normals_are_safe() {
+    let mut sheet = Sheet::new(&[Vec3::ZERO; 3], &[0, 1, 2], &[]);
+    let (_, solver) = fixture();
+    let mut frame = Frame::new(&sheet, &solver, Vec3::ZERO, 1);
+    mirror(&mut frame);
+    sheet.step(super::super::MAX_TIMESTEP, &solver, Vec3::ZERO);
+    assert!(frame.normals.iter().all(|n| n.normal == Vec4::Z));
+    assert_eq!(
+        Frame::new(&Sheet::new(&[], &[], &[]), &solver, Vec3::ZERO, 0)
+            .particles
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn verlet_mirror_matches_cpu_for_flags_wind_and_multiple_substeps() {
+    for gravity in [false, true] {
+        for damped in [false, true] {
+            let rest = [Vec3::ZERO, Vec3::X, Vec3::Y];
+            let mut cpu = Sheet::new(&rest, &[], &[0]);
+            cpu.before[0] = Vec3::splat(100.0);
+            cpu.before[1] -= Vec3::new(0.02, 0.01, 0.03);
+            let solver = Solver {
+                gravity,
+                damped,
+                damping: 0.3,
+                iterations: 0,
+                bending: false,
+                stretch: 1.0,
+                bend: 1.0,
+                external: Vec3::splat(100.0),
+            };
+            let wind = Vec3::new(1.0, -2.0, 0.5);
+            let mut frame = Frame::new(&cpu, &solver, wind, 3);
+            mirror(&mut frame);
+            for _ in 0..3 {
+                cpu.step(super::super::MAX_TIMESTEP, &solver, wind);
+            }
+            for (i, p) in frame.particles.iter().enumerate() {
+                assert!(p.pos.truncate().distance(cpu.places[i]) < 1e-6);
+                assert!(p.prev_pos.truncate().distance(cpu.before[i]) < 1e-6);
+                assert_eq!(frame.normals[i].normal, Vec4::Z);
+            }
+        }
+    }
+}

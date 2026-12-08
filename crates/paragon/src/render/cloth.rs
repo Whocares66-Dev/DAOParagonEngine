@@ -35,6 +35,8 @@
 //! The wind (`GustTrain`, its generator and its channels) and the run gate's test are core's
 //! (`paragon_core::physics::cloth_wind`).
 
+mod compute;
+
 use crate::render::dynamic_mesh::VertexWrites;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::LevelRoot;
@@ -387,7 +389,11 @@ fn simulate_cloth(
     mut cloths: Query<(&mut ClothNode, &GlobalTransform, &InheritedVisibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut writes: ResMut<VertexWrites>,
+    mut compute_frames: Option<ResMut<compute::ClothComputeFrames>>,
 ) {
+    if let Some(frames) = compute_frames.as_mut() {
+        frames.0.clear();
+    }
     let Ok(root) = roots.single() else {
         return;
     };
@@ -447,6 +453,11 @@ fn simulate_cloth(
         }
         let steps = if runs { physics.substeps } else { 0 };
         if sheet_born || steps > 0 {
+            if let Some(frames) = compute_frames.as_mut()
+                && let Some(sheet) = cloth.sheet.as_ref()
+            {
+                frames.0.push(compute::Frame::new(sheet, &cloth.solver, blow, steps));
+            }
             active.push((cloth, node.to_matrix().inverse() * root.to_matrix(), blow, steps));
         }
     }
@@ -512,6 +523,14 @@ pub struct ClothPlugin;
 
 impl Plugin for ClothPlugin {
     fn build(&self, app: &mut App) {
+        // Minimal headless apps have neither the asset registry nor a render world.
+        if app
+            .world()
+            .contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+        {
+            bevy::asset::embedded_asset!(app, "shaders/dao_cloth_compute.wgsl");
+        }
+        compute::install(app);
         if !app.is_plugin_added::<crate::movement::ground::PhysicsClockPlugin>() {
             app.add_plugins(crate::movement::ground::PhysicsClockPlugin);
         }
