@@ -5,8 +5,8 @@
 //! for what the next state does not name (`MaterialState` and its manager, 0x004F93B0 to 0x004FC2C0; `ApplyState`
 //! 0x004FBFF0 step 7), so a pass never inherits from the one before. Core reads that (`sta::Effective`; the shim gives
 //! it as [`RenderState`]); this maps the engine's own codes (`sta::DeviceValue`, 0x004F98B0, and `sta::SamplerValue`,
-//! 0x004F9F10) to wgpu's. The anisotropy is never a material's: the engine refuses SAMP_MAXANISOTROPY from a file
-//! (0x004F9EB8), the options give it.
+//! 0x004F9F10) to wgpu's. The engine takes the anisotropy level from its options (0x004F9EB8). Paragon requests
+//! 16x when a pass selects TEXFILT_ANISOTROPIC.
 //!
 //! An alpha test is not a pipeline setting in wgpu: [`Draw::alpha_test`] reaches each shader's uniform instead.
 //!
@@ -373,6 +373,7 @@ const TEXADD_MIRROR_ONCE: u32 = 4;
 const TEXFILT_NONE: u32 = 5;
 const TEXFILT_POINT: u32 = 6;
 const TEXFILT_LINEAR: u32 = 7;
+const TEXFILT_ANISOTROPIC: u32 = 8;
 
 /// BORDERCOLOR's opaque white and opaque black, as Direct3D 9's ARGB words: the shadow maps' 4294967295 in every lit
 /// family's state; Sky.sta's smpCelestialBody is 0, transparent black.
@@ -424,15 +425,12 @@ impl Sampler {
         }
     }
 
-    /// The sampler as Bevy's `Image` holds it. No anisotropy: the engine refuses SAMP_MAXANISOTROPY from a file
-    /// (0x004F9EB8), and the device starts every sampler at the driver's +0x10C (set to 1 by D3DGraphicsDriver's
-    /// constructor, 0x0086BAD5; slot 94, 0x0086B510, sets it, and slot 95, 0x0086B520, gives it, as the reset at
-    /// 0x0086FD5E reads it), so TEXFILT_ANISOTROPIC filters as Direct3D 9 does at 1, linearly (DAOLib dev/SCENE.md). A
-    /// mip filter of TEXFILT_NONE samples the largest picture alone.
+    /// The sampler as Bevy's `Image` holds it. wgpu requires linear min, mag and mip filters for anisotropy.
+    /// A mip filter of TEXFILT_NONE still restricts sampling to the largest mip.
     pub fn descriptor(self) -> ImageSamplerDescriptor {
         let [u, v, w] = self.address.map(address_mode);
         let bordered = self.address.contains(&TEXADD_BORDER);
-        ImageSamplerDescriptor {
+        let mut descriptor = ImageSamplerDescriptor {
             address_mode_u: u,
             address_mode_v: v,
             address_mode_w: w,
@@ -446,7 +444,11 @@ impl Sampler {
             },
             border_color: bordered.then(|| border_colour(self.border)),
             ..ImageSamplerDescriptor::default()
+        };
+        if [self.mag, self.min, self.mip].contains(&TEXFILT_ANISOTROPIC) {
+            descriptor.set_anisotropic_filter(16);
         }
+        descriptor
     }
 }
 
@@ -462,8 +464,8 @@ fn address_mode(code: u32) -> ImageAddressMode {
     }
 }
 
-/// SAMP_MAGFILTER, MINFILTER and MIPFILTER: TEXFILT_POINT and TEXFILT_NONE nearest, the rest (LINEAR, ANISOTROPIC at an
-/// anisotropy of 1, PYRAMIDALQUAD, GAUSSIANQUAD) linear. NONE is no filter only as a mip filter
+/// SAMP_MAGFILTER, MINFILTER and MIPFILTER: TEXFILT_POINT and TEXFILT_NONE nearest, the other filter modes
+/// (LINEAR, PYRAMIDALQUAD, GAUSSIANQUAD) linear. NONE is no filter only as a mip filter
 /// ([`Sampler::descriptor`] clamps the level); as a min or mag filter (BSSRDFBlur.sta's stage 0) Direct3D 9 takes it as
 /// point.
 fn filter(code: u32) -> ImageFilterMode {
@@ -485,9 +487,6 @@ fn border_colour(argb: u32) -> ImageSamplerBorderColor {
 #[cfg(test)]
 mod sampler_tests {
     use super::*;
-
-    /// `sta::SamplerValue`'s TEXFILT_ANISOTROPIC (0x004F9F10), which NormalMapState.sta names as a min filter.
-    const TEXFILT_ANISOTROPIC: u32 = 8;
 
     fn states(set: &[(usize, u32)]) -> [Option<u32>; paragon_assets::SAMPLER_STATE_COUNT] {
         let mut states = [None; paragon_assets::SAMPLER_STATE_COUNT];
@@ -521,6 +520,7 @@ mod sampler_tests {
         assert_eq!(d.address_mode_v, ImageAddressMode::ClampToEdge);
         assert_eq!(d.address_mode_w, ImageAddressMode::Repeat);
         assert_eq!(d.border_color, None);
+        assert_eq!(d.anisotropy_clamp, 1);
     }
 
     /// D3DStateCache::Reset (0x0086F550): a sampler no state sets is wrapped, point-filtered, with no mip filter.
@@ -562,10 +562,9 @@ mod sampler_tests {
         assert_eq!(shadow.descriptor().border_color, white);
     }
 
-    /// DefaultState.sta's stages: linear and mipmapped; anisotropy stays 1 whatever the filter (0x004F9EB8,
-    /// 0x0086BAD5).
+    /// DefaultState.sta's stages are linear and mipmapped.
     #[test]
-    fn the_default_stages_are_linear_and_never_anisotropic() {
+    fn the_default_stages_are_linear_without_anisotropy() {
         for sampler in [Sampler::LINEAR_WRAP, Sampler::LINEAR_CLAMP] {
             let d = sampler.descriptor();
             let filters = [d.mag_filter, d.min_filter, d.mipmap_filter];
@@ -577,10 +576,37 @@ mod sampler_tests {
         assert_eq!(wrap.address_mode_u, ImageAddressMode::Repeat);
         let clamp = Sampler::LINEAR_CLAMP.descriptor();
         assert_eq!(clamp.address_mode_u, ImageAddressMode::ClampToEdge);
+    }
+
+    #[test]
+    fn anisotropic_stages_use_all_linear_filters_and_a_16x_clamp() {
+        for stage in [SAMP_MIN_FILTER, SAMP_MAG_FILTER, SAMP_MIP_FILTER] {
+            let d = Sampler::of(&states(&[
+                (SAMP_MIN_FILTER, TEXFILT_POINT),
+                (SAMP_MAG_FILTER, TEXFILT_POINT),
+                (SAMP_MIP_FILTER, TEXFILT_POINT),
+                (stage, TEXFILT_ANISOTROPIC),
+            ]))
+            .descriptor();
+            assert_eq!(d.anisotropy_clamp, 16);
+            assert_eq!(
+                [d.mag_filter, d.min_filter, d.mipmap_filter],
+                [ImageFilterMode::Linear; 3]
+            );
+            assert!(d.lod_max_clamp > 0.0);
+        }
+    }
+
+    #[test]
+    fn an_anisotropic_stage_with_no_mip_filter_keeps_the_base_level_clamp() {
         let anisotropic = Sampler::of(&states(&[(SAMP_MIN_FILTER, TEXFILT_ANISOTROPIC)]));
         let d = anisotropic.descriptor();
-        assert_eq!(d.min_filter, ImageFilterMode::Linear);
-        assert_eq!(d.anisotropy_clamp, 1);
+        assert_eq!(d.anisotropy_clamp, 16);
+        assert_eq!(
+            [d.mag_filter, d.min_filter, d.mipmap_filter],
+            [ImageFilterMode::Linear; 3]
+        );
+        assert_eq!(d.lod_max_clamp, 0.0);
     }
 
     /// TEXADD_MIRROR (PPQuadNoBlendMirror.sta) mirrors.

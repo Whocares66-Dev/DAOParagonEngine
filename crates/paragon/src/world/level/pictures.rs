@@ -14,6 +14,33 @@ use paragon_core::rendering::texture_manager::{
     MISSING_TEXTURE, TextureLoad, texture_cache_name, texture_manager_load,
 };
 
+fn decode_color_as_srgb() -> bool {
+    !matches!(
+        std::env::var("PARAGON_VANILLA_GAMMA").as_deref(),
+        Ok("1" | "true" | "TRUE")
+    )
+}
+
+/// Material slots whose RGB channels carry authored sRGB color. Other slots keep their stored values.
+pub(crate) fn slot_is_color_texture(slot: &str) -> bool {
+    matches!(
+        slot.to_ascii_lowercase().as_str(),
+        "mml_tdiffuse"
+            | "mml_tdiffusemap"
+            | "mml_tcolormap"
+            | "mml_tcolortexture"
+            | "mml_tdecal"
+            | "mml_trmpdecal"
+            | "mml_theraldrymap"
+            | "mml_temissive"
+            | "mml_temissivemap"
+            | "mml_tlightmap"
+            | "palette"
+            | "lowlodmap"
+            | "celestialbody"
+    )
+}
+
 /// PARAGON_PROFILE: each bake reused, as often as it was (issue #93). The load's picture hash counts a reused picture
 /// as many times as it is asked for, so that it stays the hash of the pictures the figures are drawn with, as before
 /// the bakes were shared.
@@ -188,9 +215,8 @@ impl Loader<'_> {
         handles
     }
 
-    /// A texture a material object names, decoded as sRGB for Bevy's own materials, or as stored for the game's
-    /// shaders, which work in gamma space. One the install has no copy of is the game's `default_missing.dds`, as
-    /// TextureManager::Load (GOG 0x00845D80, ID 22934) answers a name it does not find (0x008461AE-0x008461FB: it
+    /// A texture a material object names, with sRGB decoding when requested. TextureManager::Load (GOG 0x00845D80,
+    /// ID 22934) answers a name it does not find with `default_missing.dds` (0x008461AE-0x008461FB: it
     /// loads again under "default_missing", the global 0x00C39DA0; DAOLib dev/GUI.md); a material object instance
     /// takes its textures through it (the call at 0x004F5D30). dirtrocks.mao names ter_dirtrock_*.dds, which no
     /// source of the install has: the game draws them so, a flat grey. Read with DefaultState.sta's sampler, for a
@@ -199,10 +225,14 @@ impl Loader<'_> {
         self.image_sampled(name, srgb, Sampler::LINEAR_WRAP)
     }
 
-    /// The texture `name` a material object binds to its parameter `slot`, as stored, with the sampler its pass gives
-    /// that parameter ([`MaterialObject::sampler`]).
+    /// The texture `name` a material object binds to its parameter `slot`, with the sampler its pass gives that
+    /// parameter ([`MaterialObject::sampler`]). The slot determines whether the RGB channels carry color.
     pub(super) fn object_image(&mut self, object: &MaterialObject, slot: &str, name: &str) -> Option<Handle<Image>> {
-        self.image_sampled(name, false, object.sampler(slot))
+        self.image_sampled(
+            name,
+            decode_color_as_srgb() && slot_is_color_texture(slot),
+            object.sampler(slot),
+        )
     }
 
     /// [`Self::image`] with a sampler: the Image holds the sampler in Bevy, so it is part of the cache's key.
@@ -279,7 +309,7 @@ impl Loader<'_> {
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         match self.object(&key) {
             Some(object) => self.object_image(&object, slot, name),
-            None => self.image(name, false),
+            None => self.image(name, decode_color_as_srgb() && slot_is_color_texture(slot)),
         }
     }
 
@@ -328,13 +358,16 @@ impl Loader<'_> {
         made.unwrap_or_else(|| self.defaults.black_cube.clone())
     }
 
-    /// A tinted bake made on the pool, its pixels as stored (the character shader works in the game's gamma space).
+    /// A tinted sRGB bake made on the pool. The legacy gamma path samples its pixels as stored.
     pub(super) fn bake(&mut self, kind: Bake, look: &convert::FaceLook) -> Handle<Image> {
         let look = look.clone();
+        let srgb = decode_color_as_srgb();
         self.later(1, move |install| {
-            let mut stored = baked(install, kind, &look)?;
-            stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
-            Ok(vec![stored])
+            let mut image = baked(install, kind, &look)?;
+            if !srgb {
+                image.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+            }
+            Ok(vec![image])
         })
         .remove(0)
     }
@@ -346,8 +379,7 @@ fn picture_sampler(sampler: Sampler) -> ImageSampler {
     ImageSampler::Descriptor(sampler.descriptor())
 }
 
-/// A texture of the game's (`<name>.dds`), decoded as sRGB for Bevy's own materials, or as stored
-/// for the game's shaders, which work in gamma space; tiling, linear (DefaultState.sta's stages).
+/// A texture of the game's (`<name>.dds`), with optional sRGB decoding and DefaultState.sta's linear tiling sampler.
 pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, String> {
     read_image_sampled(install, file, srgb, Sampler::LINEAR_WRAP)
 }
@@ -438,9 +470,77 @@ fn read_volume(bytes: &[u8]) -> Option<Image> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PictureStats, picture_hash, read_volume};
+    use super::{PictureStats, picture_hash, read_volume, slot_is_color_texture};
     use bevy::image::{ImageAddressMode, ImageSampler};
     use bevy::prelude::*;
+
+    #[test]
+    fn authored_color_slots_use_srgb() {
+        for slot in [
+            "mml_tDiffuse",
+            "mml_tDiffuseMap",
+            "mml_tColorMap",
+            "mml_tColorTexture",
+            "mml_tDecal",
+            "mml_tRMPDecal",
+            "mml_tHeraldryMap",
+            "mml_tEmissive",
+            "mml_tEmissiveMap",
+            "mml_tLightmap",
+            "Palette",
+            "LowLodMap",
+            "CelestialBody",
+        ] {
+            assert!(slot_is_color_texture(slot), "{slot}");
+        }
+    }
+
+    #[test]
+    fn material_data_and_unknown_slots_stay_linear() {
+        for slot in [
+            "mml_tNormalMap",
+            "mml_tCorneaNormalMap",
+            "mat_tNormalMap",
+            "Normal",
+            "mml_tSpecularMask",
+            "mml_tRoughness",
+            "mml_tGlossMap",
+            "mml_tTintMask",
+            "mml_tEmissiveMask",
+            "mml_tFresnelMask",
+            "mml_tPackedTexture",
+            "mml_tDistortion",
+            "mml_tDistortionModifiers",
+            "mml_tNoise",
+            "mml_tTintNoise",
+            "PerlinNoise",
+            "SkyTextureA",
+            "SkyTextureB",
+            "mml_tBeckmann",
+            "mml_tBRDFLut",
+            "mml_tWaterMask",
+            "gore_default",
+            "mml_tAgeDiffuseMap",
+            "mml_tAgeNormalMap",
+            "mml_tBrowStubble",
+            "mml_tBrowStubbleNormal",
+            "mml_tEmotionsMask0",
+            "mml_tEmotionsMask1",
+            "mml_tEmotionsNormal",
+            "mml_tTattooMask",
+            "mml_tReliefMap",
+            "mml_tHeightMap",
+            "mml_tAlphaMap",
+            "mml_tShadowMap",
+            "MaskV",
+            "MaskA",
+            "MaskA2",
+            "unknown",
+            "",
+        ] {
+            assert!(!slot_is_color_texture(slot), "{slot}");
+        }
+    }
 
     #[test]
     fn picture_statistics_belong_to_each_app() {
@@ -496,16 +596,12 @@ mod tests {
 }
 
 #[cfg(test)]
-mod set_max_anisotropy_tests {
+mod picture_sampler_tests {
     use super::{Sampler, picture_sampler};
     use bevy::image::{ImageAddressMode, ImageSampler};
 
-    /// D3DGraphicsDriver::SetMaxAnisotropy (slot 94, 0x0086B510) has no caller, so the driver's +0x10C stays at the 1
-    /// of the constructor (0x0086BAD5) and every sampler is reset to it (0x0086FD5E): a picture's sampler has a maximum
-    /// anisotropy of 1, however it is addressed. D3DGraphicsDriver::GetMaxAnisotropy (slot 95, 0x0086B520) gives that
-    /// +0x10C as it stands, unclamped, so the 1 is the one value every sampler carries.
     #[test]
-    fn every_picture_sampler_keeps_the_constructors_anisotropy_of_one() {
+    fn default_picture_samplers_keep_their_address_modes_and_anisotropy_of_one() {
         for (sampler, mode) in [
             (Sampler::LINEAR_WRAP, ImageAddressMode::Repeat),
             (Sampler::LINEAR_CLAMP, ImageAddressMode::ClampToEdge),
