@@ -1,0 +1,41 @@
+use super::Area;
+use super::fields::{flag, strref, text, variables};
+use super::objects::{creature, placeable, placed, sound, trigger, waypoint};
+use crate::bytes::ReadError;
+use crate::gff3;
+
+/// The file's type.
+const AREA_TYPE: &str = "ARE";
+
+/// An area's file. An error for bytes that are no GFF3 and for a GFF3 of another type than `"ARE"`.
+pub fn read(bytes: &[u8]) -> Result<Area, ReadError> {
+    let file = gff3::File::parse(bytes)?;
+    if file.file_type() != AREA_TYPE {
+        return Err(ReadError {
+            at: 0,
+            what: "a GFF3 that is no area",
+        });
+    }
+    let root = file.root();
+    Ok(Area {
+        name: strref(&root, "Name"),
+        tag: text(&root, "Tag"),
+        template_res_ref: text(&root, "TemplateResRef"),
+        script: text(&root, "ScriptResRefID"),
+        comments: text(&root, "Comments"),
+        no_teleport: flag(&root, "NoTeleport").unwrap_or(false),
+        map: text(&root, "Map"),
+        north: root.i32("North").unwrap_or(0),
+        layout: text(&root, "Layout"),
+        reverb_preset: text(&root, "ReverbPreset"),
+        music_preset: text(&root, "MusicPreset"),
+        variables: variables(&root),
+        creatures: root.map_list("CreatureList", |entry| creature(&entry)).collect(),
+        placeables: root.map_list("PlaceableList", |entry| placeable(&entry)).collect(),
+        triggers: root.map_list("TriggerList", |entry| trigger(&entry)).collect(),
+        stores: root.map_list("StoreList", |entry| placed(&entry)).collect(),
+        stages: root.map_list("StageList", |entry| placed(&entry)).collect(),
+        waypoints: root.map_list("WaypointList", |entry| waypoint(&entry)).collect(),
+        sounds: root.map_list("SoundList", |entry| sound(&entry)).collect(),
+    })
+}
