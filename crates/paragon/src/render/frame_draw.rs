@@ -578,7 +578,7 @@ mod tests {
             "the mask samples the whole texel, alpha included: {body}"
         );
         assert!(
-            body.contains("let mask = c * (dot(c.rgb, LUMA) + value(0u)) * (1.0 + value(1u));"),
+            body.contains("let mask = c * (dot(mask_rgb, LUMA) + value(0u)) * (1.0 + value(1u));"),
             "the whole texel is scaled by the mask: {body}"
         );
         assert!(
@@ -589,6 +589,17 @@ mod tests {
             body.contains("return vec4<f32>(max(mask.rgb, vec3<f32>(0.0)), saturate(mask.a));"),
             "HDR keeps highlights above one and bounds the blend weight: {body}"
         );
+    }
+
+    #[test]
+    fn hdr_bloom_uses_the_same_unclamped_srgb_weight_in_raster_and_compute() {
+        let raster = include_str!("shaders/dao_frame.wesl");
+        let compute = include_str!("shaders/dao_frame_compute_hdr.wgsl");
+        let transfer = |shader| crate::render::shader_fn_body(shader, "linear_to_srgb");
+        assert_eq!(transfer(raster), transfer(compute));
+        let hdr_mask = "let mask_rgb = linear_to_srgb(max(c.rgb, vec3<f32>(0.0)));";
+        assert!(crate::render::shader_fn_body(raster, "bloom_mask").contains(hdr_mask));
+        assert!(crate::render::shader_fn_body(compute, "bloom_mask").contains(hdr_mask));
     }
 
     /// Every row's values fit its uniform, and none but the matrix's reach its slots.

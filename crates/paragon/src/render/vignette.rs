@@ -1,4 +1,4 @@
-//! The game's vignette, for the vanilla path (#25): da_vignette.dds blended over the frame's two
+//! The game's vignette (#25): da_vignette.dds blended over the frame's two
 //! top corners after the grade, as the engine's GUI pass draws it before the interface's movies.
 //!
 //! Read in the exe (GOG 1.05):
@@ -71,7 +71,7 @@ impl Plugin for VignettePlugin {
     }
 }
 
-/// da_vignette.dds as stored (its colour near black, its alpha the darkening).
+/// da_vignette.dds (its colour near black, its alpha the darkening).
 #[derive(Resource, ExtractResource, Clone, Default)]
 #[extract_app(RenderApp)]
 struct VignetteTexture(Handle<Image>);
@@ -79,6 +79,12 @@ struct VignetteTexture(Handle<Image>);
 fn load_texture(mut commands: Commands, install: Res<crate::world::level::Install>, mut images: ResMut<Assets<Image>>) {
     let file = "da_vignette.dds";
     let handle = crate::render::stored_texture(file, install.0.read(file), &mut images).unwrap_or_default();
+    if !crate::render::frame_space::vanilla_gamma_enabled()
+        && let Some(mut image) = images.get_mut(&handle)
+    {
+        // The HDR blend operates on linear RGB. The sRGB texture view decodes RGB and keeps alpha as stored.
+        image.texture_descriptor.format = TextureFormat::Rgba8UnormSrgb;
+    }
     commands.insert_resource(VignetteTexture(handle));
 }
 

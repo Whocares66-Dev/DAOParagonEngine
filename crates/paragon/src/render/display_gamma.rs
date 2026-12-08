@@ -13,19 +13,37 @@
 //! Here (frame_space.rs has the whole order of the frame): after Bevy's UI pass (the Bink movies and the stand-ins are
 //! its nodes), after the interface's movies (gui.rs, which orders itself between them) and before the blit to the
 //! window, a fullscreen pass over the camera's frame. On the vanilla path the frame is the 8-bit gamma-space one, and
-//! the shader does what the device does: byte `i` becomes `ramp[i] >> 8`. The option is the player's, not part of the
-//! vanilla look.
+//! the shader does what the device does: byte `i` becomes `ramp[i] >> 8`. On the linear path the pass encodes RGB
+//! before the ramp lookup and decodes the result for the final blit.
 
+use crate::render::frame_space::vanilla_gamma_enabled;
 use crate::render::render_path::PathCamera;
+use bevy::asset::uuid_handle;
 use bevy::core_pipeline::fullscreen_material::{FullscreenMaterial, FullscreenMaterialPlugin};
 use bevy::core_pipeline::upscaling::upscaling;
 use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_resource::ShaderType;
-use bevy::shader::ShaderRef;
+use bevy::shader::{Shader, ShaderDefVal, ShaderRef};
 use bevy::ui_render::ui_pass;
 use paragon_core::rendering::display_gamma::{RAMP_LEN, apply_brightness_contrast_gamma};
+
+const GAMMA_SHADER_PATH: &str = "embedded://paragon/render/shaders/dao_display_gamma.wesl";
+const LINEAR_GAMMA_SHADER: Handle<Shader> = uuid_handle!("6d7dfc9f-f88e-4c41-a6fb-06f7f35893cb");
+const LINEAR_GAMMA_SOURCE: &str = r"
+import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
+import paragon::render::shaders::dao_display_gamma::{frame, shown};
+import paragon::render::shaders::dao_frame::{linear_to_srgb, srgb_to_linear};
+
+@fragment
+fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let colour = textureLoad(frame, vec2<i32>(in.position.xy), 0);
+    let byte = vec3<u32>(round(saturate(linear_to_srgb(colour.rgb)) * 255.0));
+    let ramp_srgb = vec3<f32>(shown(byte.r), shown(byte.g), shown(byte.b));
+    return vec4<f32>(srgb_to_linear(ramp_srgb), colour.a);
+}
+";
 
 /// The gamma `GetGamma` gives for the option now; 1 is the identity.
 #[derive(Resource, Clone, Copy, PartialEq)]
@@ -64,7 +82,11 @@ impl Default for DisplayGamma {
 
 impl FullscreenMaterial for DisplayGamma {
     fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_display_gamma.wesl".into()
+        if vanilla_gamma_enabled() {
+            GAMMA_SHADER_PATH.into()
+        } else {
+            ShaderRef::Handle(LINEAR_GAMMA_SHADER)
+        }
     }
 
     fn schedule_configs(
@@ -80,10 +102,28 @@ pub struct DisplayGammaPlugin;
 impl Plugin for DisplayGammaPlugin {
     fn build(&self, app: &mut App) {
         bevy::asset::embedded_asset!(app, "shaders/dao_display_gamma.wesl");
+        if !vanilla_gamma_enabled() {
+            app.add_systems(Startup, load_linear_gamma_shader);
+        }
         app.init_resource::<GammaOption>()
             .add_plugins(FullscreenMaterialPlugin::<DisplayGamma>::default())
             .add_systems(Update, give_cameras_the_ramp);
     }
+}
+
+fn load_linear_gamma_shader(assets: Res<AssetServer>, mut shaders: ResMut<Assets<Shader>>) {
+    let mut shader = Shader::from_wesl(
+        LINEAR_GAMMA_SOURCE,
+        "embedded://paragon/render/shaders/dao_display_gamma_linear.wesl",
+    );
+    shader.shader_defs = vec![ShaderDefVal::Bool("DAO_HDR_FRAME".into(), true)];
+    shader.file_dependencies = vec![
+        assets.load(GAMMA_SHADER_PATH),
+        assets.load("embedded://paragon/render/shaders/dao_frame.wesl"),
+    ];
+    shaders
+        .insert(LINEAR_GAMMA_SHADER.id(), shader)
+        .expect("the display gamma shader has a UUID handle");
 }
 
 /// The ramp on the game's camera, while the gamma is not 1: what `D3DGraphicsDriver::SetGammaRamp` (0x00869C30) hands
@@ -171,5 +211,13 @@ mod tests {
         let shader = include_str!("shaders/dao_display_gamma.wesl");
         assert!(shader.contains("gamma.ramp[i >> 2u][i & 3u] >> 8u"));
         assert!(shader.contains("shown(byte.r), shown(byte.g), shown(byte.b)"));
+    }
+
+    #[test]
+    fn the_linear_frame_uses_display_encoded_ramp_indices_and_decodes_the_result() {
+        wgsl_parse::parse_str(LINEAR_GAMMA_SOURCE).expect("linear display gamma shader parses");
+        let body = crate::render::shader_fn_body(LINEAR_GAMMA_SOURCE, "fragment");
+        assert!(body.contains("round(saturate(linear_to_srgb(colour.rgb)) * 255.0)"));
+        assert!(body.contains("vec4<f32>(srgb_to_linear(ramp_srgb), colour.a)"));
     }
 }

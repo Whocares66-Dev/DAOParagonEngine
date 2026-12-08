@@ -16,6 +16,12 @@ struct PassValues {
 const LUMA: vec3<f32> = vec3<f32>(0.2125, 0.7154, 0.0721);
 const WEIGHTS: array<f32, 7> = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
 
+// IEC 61966-2-1, matching dao_frame.wesl's raster bloom mask.
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let encoded = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(encoded, 12.92 * c, c <= vec3<f32>(0.0031308));
+}
+
 fn value(i: u32) -> f32 {
     return values.v[i / 4u][i % 4u];
 }
@@ -94,7 +100,8 @@ fn blur(coord: vec2<u32>, lane: u32, axis: vec2<f32>, kind: u32) {
 @compute @workgroup_size(8, 8, 1)
 fn bloom_mask(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = textureSampleLevel(source, point_sampler, uv_at(id.xy), 0.0);
-    let mask = c * (dot(c.rgb, LUMA) + value(0u)) * (1.0 + value(1u));
+    let mask_rgb = linear_to_srgb(max(c.rgb, vec3<f32>(0.0)));
+    let mask = c * (dot(mask_rgb, LUMA) + value(0u)) * (1.0 + value(1u));
     store(id.xy, vec4<f32>(max(mask.rgb, vec3<f32>(0.0)), saturate(mask.a)));
 }
 

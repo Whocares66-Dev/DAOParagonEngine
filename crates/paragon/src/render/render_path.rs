@@ -1,7 +1,7 @@
 //! What a level's meshes are drawn with and how the camera is set up (dev/FEASIBILITY.md, "Decisions"): the game's
 //! shaders ported family by family, each mesh carrying its [`Vanilla`] material ([`PathMaterials`]), which is put on
 //! the entity as the mesh's `MeshMaterial3d` (the game's shader where its family is ported, Bevy's own material
-//! otherwise). The forward camera uses HDR with ACES tonemapping by default and supports an 8-bit gamma comparison mode.
+//! otherwise). The forward camera uses HDR by default and supports an 8-bit gamma comparison mode.
 
 use crate::render::frame_space::vanilla_gamma_enabled;
 use crate::render::material::character::DaoCharacter;
@@ -351,7 +351,7 @@ fn set_camera_frame_space(camera: &mut EntityCommands, vanilla_gamma: bool) {
     } else {
         camera
             .remove::<CompositingSpace>()
-            .insert((Hdr, Tonemapping::AcesFitted));
+            .insert((Hdr, Tonemapping::SomewhatBoringDisplayTransform));
     }
 }
 
@@ -382,11 +382,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn camera_uses_hdr_with_aces_or_vanilla_srgb_without_tonemapping() {
+    fn camera_uses_analytic_hdr_tonemapping_or_vanilla_srgb() {
         let mut world = World::new();
         let camera = world.spawn(Camera3d::default()).id();
 
-        for vanilla in [false, true] {
+        for vanilla in [false, true, false] {
             set_camera_frame_space(&mut world.commands().entity(camera), vanilla);
             world.flush();
             let camera = world.entity(camera);
@@ -398,7 +398,7 @@ mod tests {
             let tonemapping = if vanilla {
                 Tonemapping::None
             } else {
-                Tonemapping::AcesFitted
+                Tonemapping::SomewhatBoringDisplayTransform
             };
             assert_eq!(camera.get::<Tonemapping>(), Some(&tonemapping));
         }

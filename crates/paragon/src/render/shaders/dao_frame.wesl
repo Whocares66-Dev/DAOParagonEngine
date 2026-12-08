@@ -23,6 +23,17 @@ const LUMA: vec3<f32> = vec3<f32>(0.2125, 0.7154, 0.0721);
 const BLUR_WEIGHTS: array<f32, 7> = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
 const TAU: f32 = 6.2831853;
 
+// IEC 61966-2-1. The power branch uses a nonnegative base even when select takes the linear branch.
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let encoded = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(encoded, 12.92 * c, c <= vec3<f32>(0.0031308));
+}
+
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let decoded = pow(max((c + 0.055) / 1.055, vec3<f32>(0.0)), vec3<f32>(2.4));
+    return select(decoded, c / 12.92, c <= vec3<f32>(0.04045));
+}
+
 fn value(i: u32) -> f32 {
     return values.v[i / 4u][i % 4u];
 }
@@ -46,7 +57,11 @@ fn out(c: vec3<f32>) -> vec4<f32> {
 @fragment
 fn bloom_mask(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let c = textureSample(source, point_sampler, in.uv);
-    let mask = c * (dot(c.rgb, LUMA) + value(0u)) * (1.0 + value(1u));
+    @if(DAO_HDR_FRAME)
+    let mask_rgb = linear_to_srgb(max(c.rgb, vec3<f32>(0.0)));
+    @if(!DAO_HDR_FRAME)
+    let mask_rgb = c.rgb;
+    let mask = c * (dot(mask_rgb, LUMA) + value(0u)) * (1.0 + value(1u));
     @if(DAO_HDR_FRAME)
     return vec4<f32>(max(mask.rgb, vec3<f32>(0.0)), saturate(mask.a));
     @if(!DAO_HDR_FRAME)
@@ -162,6 +177,13 @@ fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let t = saturate(x / fade);
     let original = textureSample(extra, point_sampler, in.uv).rgb;
     let blurred = textureSample(source, linear_sampler, in.uv).rgb;
+    @if(DAO_HDR_FRAME) {
+        let base = saturate(blurred);
+        let headroom = max(blurred - 1.0, vec3<f32>(0.0));
+        let graded = srgb_to_linear(saturate(hsl(linear_to_srgb(base)))) + headroom;
+        return out(original + t * (graded - original));
+    }
+    @if(!DAO_HDR_FRAME)
     return out(original + t * (hsl(blurred) - original));
 }
 
@@ -171,17 +193,25 @@ fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn grade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let input = textureSample(source, linear_sampler, in.uv);
+    @if(DAO_HDR_FRAME)
+    let base = saturate(input.rgb);
+    @if(DAO_HDR_FRAME)
+    let m = saturate(hsl(linear_to_srgb(base)));
+    @if(!DAO_HDR_FRAME)
     let m = hsl(input.rgb);
-    let curve = vec3<f32>(
+    let curve_srgb = vec3<f32>(
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.r, 0.5), 0.0).r,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.g, 0.5), 0.0).g,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.b, 0.5), 0.0).b,
     );
-    // The curve covers [0, 1]. Carry values above its upper endpoint through to tone mapping.
-    @if(DAO_HDR_FRAME)
-    return vec4<f32>(curve + max(m - vec3<f32>(1.0), vec3<f32>(0.0)), input.a);
+    @if(DAO_HDR_FRAME) {
+        // Tint the excess by the curve's whitepoint, measured in linear light.
+        let headroom = max(input.rgb - 1.0, vec3<f32>(0.0));
+        let whitepoint = srgb_to_linear(textureSampleLevel(extra, linear_sampler, vec2<f32>(1.0, 0.5), 0.0).rgb);
+        return vec4<f32>(srgb_to_linear(curve_srgb) + headroom * whitepoint, input.a);
+    }
     @if(!DAO_HDR_FRAME)
-    return vec4<f32>(saturate(curve), input.a);
+    return vec4<f32>(saturate(curve_srgb), input.a);
 }
 
 // LinearFade.psh (fDeltaT, fTimeToFade, vStartColour, vEndColour; its fxc listing): the start colour to the end, by the
@@ -191,5 +221,11 @@ fn color_fade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let t = saturate(value(0u) / value(1u));
     let from_colour = vec4<f32>(value(2u), value(3u), value(4u), value(5u));
     let to_colour = vec4<f32>(value(6u), value(7u), value(8u), value(9u));
+    @if(DAO_HDR_FRAME) {
+        let from_linear = vec4<f32>(srgb_to_linear(from_colour.rgb), from_colour.a);
+        let to_linear = vec4<f32>(srgb_to_linear(to_colour.rgb), to_colour.a);
+        return from_linear + t * (to_linear - from_linear);
+    }
+    @if(!DAO_HDR_FRAME)
     return from_colour + t * (to_colour - from_colour);
 }
