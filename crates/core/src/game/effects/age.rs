@@ -39,14 +39,15 @@
 //! `CCArea::UpdateTimerAndEffects` 0x0067A050), with `EffectsManager::AgeEffect` 0x007A0B10 as the callback of its walk
 //! and `CGameEffect::AddElapsed` 0x0079F2A0 as its step of time.
 
-use super::manager::{Callback, EffectFilter, Walked, place_of};
+use super::manager::{Callback, EffectFilter, Walked, effect_at};
 use super::shimmer::{self, TYPE_INTERACTIVE_MARKER};
 use super::{DURATION_INSTANT, DURATION_TEMPORARY, EffectData};
 use crate::game::Game;
 use crate::game::effects::life::Notify;
 use crate::world::World;
-use crate::world::game::Data;
+use crate::world::state::effects_holder::Effects;
 use crate::world::state::object::ObjectType;
+use bevy_ecs::change_detection::{DetectChangesMut, Mut};
 
 /// One object's update of its effects, at its turn in the world's pass, and for a creature its death's next step.
 ///
@@ -81,68 +82,49 @@ pub(crate) fn age_area_effects(game: &mut Game<'_>, area: u32) {
 /// Every effect the holder lists, aged at its turn in list order ([`age_one`]); the walk takes each one off the list at
 /// once when its age says so (`EffectsManager::Update` 0x007A1500: `ForEachMatchingEffect` 0x0079F5D0 with no matcher).
 fn age_listed(game: &mut Game<'_>, holder: u32) {
-    let Some(listed) = game.world.effects(holder) else {
+    let step = game.world.activity(holder).map(|o| o.timer.step_ms());
+    let data = game.tables;
+    let Some(mut effects) = holder_effects_mut(game.world, holder) else {
         return;
     };
-    // If no effect can run a handler, the list stays in place and its timers can be written directly.
-    // Effects that can start, end, or change a marker still use the snapshot walk.
-    if listed
-        .with_invalid()
-        .iter()
-        .all(|e| e.started && !e.invalid && e.duration_type != DURATION_INSTANT && e.kind != TYPE_INTERACTIVE_MARKER)
-    {
-        if !listed
-            .with_invalid()
-            .iter()
-            .any(|e| e.duration_type == DURATION_TEMPORARY)
-        {
-            return;
+    // Advance the prefix that can stay in place. Once a callback or a drop is needed, finish in list order
+    // through the manager. The expiring effect's elapsed time is written at its turn in that walk.
+    let mut changed = false;
+    let next = effects.bypass_change_detection().list.iter_mut().position(|e| {
+        if e.invalid || e.kind == TYPE_INTERACTIVE_MARKER {
+            return true;
         }
-        let Some(step) = game.world.activity(holder).map(|o| o.timer.step_ms()) else {
-            return;
-        };
-        if listed.with_invalid().iter().all(|e| {
-            e.duration_type != DURATION_TEMPORARY
-                || i64::from(e.elapsed_ms) + i64::from(step) < i64::from(e.duration_ms)
-        }) {
-            if let Some(effects) = game.world.effects_mut(holder) {
-                for e in effects
-                    .with_invalid_mut()
-                    .iter_mut()
-                    .filter(|e| e.duration_type == DURATION_TEMPORARY)
-                {
-                    e.add_elapsed(step);
-                }
+        if !e.started {
+            changed = true;
+            if !super::visuals::start(data, e) {
+                return false;
             }
-            return;
         }
+        if e.duration_type == DURATION_INSTANT {
+            return true;
+        }
+        let Some(step) = step.filter(|_| e.duration_type == DURATION_TEMPORARY) else {
+            return false;
+        };
+        let elapsed = e.elapsed_after(step);
+        if elapsed >= e.duration_ms {
+            return true;
+        }
+        e.elapsed_ms = elapsed;
+        changed = true;
+        false
+    });
+    if changed {
+        effects.set_changed();
     }
-    super::manager::for_each_matching_effect(game, holder, &EffectFilter::default(), Callback::Age, Notify::Told);
+    if let Some(at) = next {
+        super::manager::walk_from(game, holder, at, &EffectFilter::default(), Callback::Age, Notify::Told);
+    }
 }
 
-/// What an update reads of a listed effect.
-#[derive(Clone, Copy)]
-struct Aged {
-    invalid: bool,
-    started: bool,
-    is_marker: bool,
-    is_instant: bool,
-    is_temporary: bool,
-}
-
-impl Aged {
-    /// The holder's effect `id`, which the walk found at `at`, as it is listed now; none once it is gone.
-    fn read(world: &World, holder: u32, id: i32, at: usize) -> Option<Self> {
-        let place = place_of(world, holder, id, at)?;
-        let e = &world.effects(holder)?.with_invalid()[place];
-        Some(Self {
-            invalid: e.invalid,
-            started: e.started,
-            is_marker: e.kind == TYPE_INTERACTIVE_MARKER,
-            is_instant: e.duration_type == DURATION_INSTANT,
-            is_temporary: e.duration_type == DURATION_TEMPORARY,
-        })
-    }
+fn holder_effects_mut(world: &mut World, holder: u32) -> Option<Mut<'_, Effects>> {
+    let entity = world.entity_of(holder)?;
+    world.ecs_mut().get_mut(entity)
 }
 
 /// One effect's turn in its holder's update: the five steps of the module's head, in that order. The answer tells the
@@ -158,76 +140,58 @@ impl Aged {
 /// 0x007A0BB1, so a temporary marker would have its visual made again as it ends); the markers the engine makes are
 /// innate (`AddInteractiveEffect` 0x0069B900) and never end here.
 pub(super) fn age_one(game: &mut Game<'_>, holder: u32, id: i32, at: usize) -> Walked {
-    let Some(effect) = Aged::read(game.world, holder, id, at) else {
+    let step = game.world.activity(holder).map(|o| o.timer.step_ms());
+    let Some(mut effects) = holder_effects_mut(game.world, holder) else {
         return Walked::Keep;
     };
+    let effect = &mut effects.bypass_change_detection().list[at];
     if effect.invalid {
         return Walked::Drop;
     }
-    let started = effect.started || start(game.tables, game.world, holder, id, at);
-    // The start may have made the effect temporary (the fit to its visual): its duration type is read after it, as the
-    // exe reads it (0x007A0B75).
-    let is_temporary = Aged::read(game.world, holder, id, at).is_some_and(|now| now.is_temporary);
-    if is_temporary && started && add_holders_step(game.world, holder, id, at) == Time::UsedUp {
+    let marker = effect.kind == TYPE_INTERACTIVE_MARKER;
+    let mut changed = !effect.started;
+    let started = super::visuals::start(game.tables, effect);
+    // Starting can fit the visual's duration and make the effect temporary.
+    let mut expired = false;
+    if let Some(step) = step.filter(|_| started && effect.duration_type == DURATION_TEMPORARY) {
+        effect.elapsed_ms = effect.elapsed_after(step);
+        expired = effect.elapsed_ms >= effect.duration_ms;
+        changed = true;
+    }
+    let drop = started && effect.duration_type == DURATION_INSTANT;
+    if changed {
+        effects.set_changed();
+    }
+    if expired {
         super::life::end_listed_effect(game, holder, id, at, Notify::Told);
     }
-    if effect.is_marker {
+    if marker {
         shimmer::show_or_hide(game.world, holder, id);
     }
-    match Aged::read(game.world, holder, id, at) {
-        Some(now) if now.invalid || (now.is_instant && now.started) => Walked::Drop,
-        _ => Walked::Keep,
-    }
-}
-
-/// Starts the holder's effect `id`, which the walk found at `at`, if this is the first update to find it not started,
-/// and says whether it is started now ([`super::visuals::start`]: an effect whose visual has not begun waits, and a
-/// visual effect's duration is fitted to its visual).
-fn start(data: Option<&dyn Data>, world: &mut World, holder: u32, id: i32, at: usize) -> bool {
-    let Some(place) = place_of(world, holder, id, at) else {
-        return false;
-    };
-    world
-        .effects_mut(holder)
-        .is_some_and(|o| super::visuals::start(data, &mut o.with_invalid_mut()[place]))
-}
-
-/// Whether a temporary effect has time left after a step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Time {
-    Left,
-    UsedUp,
-}
-
-/// Adds the step of the holder's timer to the elapsed time of its temporary effect `id`, and says whether its duration
-/// is used up (`AgeEffect` 0x007A0B10 from 0x007A0B87: the holder's timer through its slot 0x2C, a holder with none
-/// adding nothing; then the test at 0x007A0BA5, which a duration of 0 meets at once).
-fn add_holders_step(world: &mut World, holder: u32, id: i32, at: usize) -> Time {
-    let Some(place) = place_of(world, holder, id, at) else {
-        return Time::Left;
-    };
-    let Some(step_ms) = world.activity(holder).map(|o| o.timer.step_ms()) else {
-        return Time::Left;
-    };
-    let Some(effects) = world.effects_mut(holder) else {
-        return Time::Left;
-    };
-    let effect = &mut effects.with_invalid_mut()[place];
-    effect.add_elapsed(step_ms);
-    if effect.elapsed_ms >= effect.duration_ms {
-        Time::UsedUp
+    // A removal handler can change the list, and making a marker's visual resets its started byte.
+    let drop = if expired || marker {
+        effect_at(game.world, holder, id, at)
+            .is_some_and(|e| e.invalid || (e.started && e.duration_type == DURATION_INSTANT))
     } else {
-        Time::Left
-    }
+        drop
+    };
+    if drop { Walked::Drop } else { Walked::Keep }
+}
+
+/// Used for scripted and death effects, whose duration type is preserved when starting.
+pub(super) fn may_expire(world: &World, holder: u32, effect: &EffectData) -> bool {
+    effect.duration_type == DURATION_TEMPORARY
+        && world
+            .activity(holder)
+            .is_some_and(|o| effect.elapsed_after(o.timer.step_ms()) >= effect.duration_ms)
 }
 
 /// An effect's time.
 impl EffectData {
-    /// `CGameEffect::AddElapsed` (0x0079F2A0): a step of time added to the elapsed time, which never passes the
-    /// duration.
-    fn add_elapsed(&mut self, step_ms: u32) {
+    /// `CGameEffect::AddElapsed` (0x0079F2A0): time after adding a step, capped at the duration.
+    fn elapsed_after(&self, step_ms: u32) -> i32 {
         let sum = i64::from(self.elapsed_ms) + i64::from(step_ms);
-        self.elapsed_ms = sum.min(i64::from(self.duration_ms)) as i32;
+        sum.min(i64::from(self.duration_ms)) as i32
     }
 
     /// The milliseconds a temporary effect has left, never below 0; none for an effect of any other duration type,
@@ -257,4 +221,36 @@ pub(crate) fn expire_effects_in(game: &mut crate::game::Game<'_>) {
 #[cfg(test)]
 pub(crate) fn expire_effects(functions: &mut crate::scripting::commands::Functions<'_>) {
     expire_effects_in(&mut functions.game);
+}
+
+#[cfg(test)]
+#[test]
+fn aging_copies_keeps_their_order_when_a_removal_can_reenter_the_walk() {
+    let mut world = World::default();
+    let holder = world.add(ObjectType::Placeable, "", "", world.module(), crate::math::Vec3::ZERO);
+    let effect = |kind, duration_ms, invalid| EffectData {
+        id: 1,
+        kind,
+        duration_type: DURATION_TEMPORARY,
+        duration_ms,
+        invalid,
+        started: true,
+        ..EffectData::default()
+    };
+    let before = [
+        effect(super::TYPE_DAMAGE, 0, true),
+        effect(super::TYPE_DAMAGE, 1000, false),
+        effect(super::TYPE_DAMAGE, 0, false),
+        effect(super::TYPE_DAMAGE, 2000, false),
+    ];
+    world.effects_mut(holder).unwrap().list.extend(before);
+    age_listed(&mut crate::scripting::delivery::functions(&mut world).game, holder);
+    let remaining = world.effects(holder).unwrap().with_invalid();
+    assert_eq!(
+        remaining,
+        [
+            effect(super::TYPE_DAMAGE, 1000, false),
+            effect(super::TYPE_DAMAGE, 2000, false)
+        ]
+    );
 }

@@ -27,6 +27,7 @@
 use super::manager::{EffectFilter, Test};
 use super::{DURATION_EQUIPPED, DURATION_PERMANENT, TYPE_VISUAL_EFFECT};
 use crate::game::Game;
+use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 
 /// The `itemprps` id an item holds as its shown property visual when it has none (`CCItem::InitDefaults` 0x00752E90).
@@ -144,19 +145,34 @@ pub(crate) fn apply_property_vfx(game: &mut Game<'_>, item: u32, outer: u32, ind
 /// `CCItem::ApplyLastOnHitPropertyVfx` (0x00759880): shows the last IPType-2 property of the item's list, and failing
 /// that the first of its runes' lists that has one. Whether one was shown.
 pub(crate) fn apply_last_on_hit_property_vfx(game: &mut Game<'_>, item: u32, outer: u32) -> bool {
-    let list = crate::game::items::item_props::item_properties(game.world, item);
-    for (index, (property, power)) in list.iter().enumerate().rev() {
-        if crate::tables::itemprps::ip_type(game.tables(), *property) == IP_ON_HIT {
-            apply_property_vfx(game, item, outer, index, *property, *power);
-            return true;
-        }
-    }
-    for rune in crate::game::items::item_props::runes_of(game.world, item) {
-        if game.world.item(rune).is_some() && apply_last_on_hit_property_vfx(game, rune, outer) {
-            return true;
-        }
-    }
-    false
+    let Some((owner, index, property, power)) = last_on_hit_property(game.world, game.tables(), item) else {
+        return false;
+    };
+    apply_property_vfx(game, owner, outer, index, property, power);
+    true
+}
+
+fn last_on_hit_property(
+    world: &World,
+    tables: &dyn crate::world::game::Data,
+    item: u32,
+) -> Option<(u32, usize, i32, i32)> {
+    let i = world.item(item)?;
+    i.props
+        .properties
+        .iter()
+        .zip(&i.props.powers)
+        .enumerate()
+        .rev()
+        .find(|&(_, (&property, _))| crate::tables::itemprps::ip_type(tables, property) == IP_ON_HIT)
+        .map(|(index, (&property, &power))| (item, index, property, power))
+        .or_else(|| {
+            i.runes
+                .iter()
+                .copied()
+                .filter(|&rune| rune != OBJECT_INVALID && rune != item)
+                .find_map(|rune| last_on_hit_property(world, tables, rune))
+        })
 }
 
 /// `CCItem::RemovePropertyVfx` (0x007579F0): the shown property's effect off the outer item (the effects of its
@@ -175,14 +191,13 @@ pub(crate) fn remove_property_vfx(game: &mut Game<'_>, item: u32, outer: u32) {
         .require(Test::When(&mine));
     super::life::remove_matching_effects(game, outer, filter, true);
     // The index is looked up with `item`'s own shown property (this+0x6D8), as the exe does: a rune's is its own.
-    let own = game
-        .world
-        .item(item)
-        .map_or(NO_PROPERTY_VFX, |i| i.property_vfx.current);
-    if let Some(at) = crate::game::items::item_props::item_properties(game.world, item)
-        .iter()
-        .position(|p| p.0 == own)
-    {
+    if let Some(at) = game.world.item(item).and_then(|i| {
+        i.props
+            .properties
+            .iter()
+            .zip(&i.props.powers)
+            .position(|(&property, _)| property == i.property_vfx.current)
+    }) {
         set_property_vfx_id(game.world, item, at, -1);
     }
     if let Some(o) = game.world.item_mut(outer) {
@@ -239,7 +254,7 @@ pub(crate) fn remove_created_item_vfx(game: &mut Game<'_>, item: u32, creator: u
     super::life::remove_matching_effects(game, item, filter, true);
     remove_property_vfx(game, item, item);
     if let Some(i) = game.world.item_mut(item) {
-        i.property_vfx.effects.iter_mut().for_each(|e| *e = -1);
+        i.property_vfx.effects.fill(-1);
     }
 }
 

@@ -81,13 +81,17 @@ pub(crate) fn caster_hold_node(world: &World, owner: u32, caster_hook: i32) -> O
     if caster_hook == 0 {
         return posed.prop01;
     }
-    let index = posed.crust_nodes.iter().position(|(id, _)| *id == caster_hook)?;
+    let (index, &(_, node)) = posed
+        .crust_nodes
+        .iter()
+        .enumerate()
+        .find(|(_, (id, _))| *id == caster_hook)?;
     let turn = posed
         .crust_turns
         .get(index)
         .copied()
         .unwrap_or(crate::math::Quat::IDENTITY);
-    Some((posed.crust_nodes[index].1, turn))
+    Some((node, turn))
 }
 
 /// Whether a projectile's weapon trails are on, as `CProjectile::SetWeaponTrailsActive` (0x007E7FC0) is called on it:

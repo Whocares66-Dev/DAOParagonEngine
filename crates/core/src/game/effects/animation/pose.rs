@@ -1,7 +1,7 @@
 //! Selecting the effect pose and tracking the impacts of its animation clip.
 
 use super::super::{EffectData, EffectList, death, queries, sync_pair};
-use super::{DEATH_EFFECTS, TYPE_PARALYZE, animation_priority, object_animation_loops, top_animation_effect};
+use super::{DEATH_EFFECTS, TYPE_PARALYZE, animation_priority, object_animation_loops};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -152,7 +152,7 @@ pub fn shows_an_effect(world: &World, object: u32) -> bool {
 
 /// Whether the holder's effect list keeps sub-action 51 active.
 pub fn has_pose_effect(effects: &EffectList) -> bool {
-    top_animation_effect(effects).is_some()
+    effects.list.iter().any(|e| !e.top_skipped && animation_priority(e) > 0)
 }
 
 /// The clip a pose plays, for its ability impacts: its animation events 7 (`ANIMATION_EVENT_ABILITY_IMPACT`), each its
@@ -187,6 +187,9 @@ impl PoseClip {
             return Vec::new();
         }
         self.raised = to;
+        if self.impacts.is_empty() {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         if self.repeat && self.length > 0.05 {
             let first = (from.max(0.0) / self.length).floor() as i64;

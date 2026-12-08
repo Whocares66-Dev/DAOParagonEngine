@@ -101,7 +101,17 @@ fn top_animation_index(effects: &EffectList) -> Option<usize> {
 /// found again by `FindTopAnimationEffect` (0x00A64640), which passes over no invalid effect, so the ones the listing
 /// skipped count again.
 pub(crate) fn remove_effect(effects: &mut EffectList, index: usize) -> EffectData {
-    let was_top = top_animation_index(effects) == Some(index);
+    let effect = &effects.list[index];
+    let priority = animation_priority(effect);
+    let was_top = !effect.top_skipped
+        && priority > 0
+        && !effects.list.iter().enumerate().rev().any(|(at, other)| {
+            if at == index || other.top_skipped {
+                return false;
+            }
+            let other_priority = animation_priority(other);
+            other_priority > priority || (other_priority == priority && at > index)
+        });
     let removed = effects.list.remove(index);
     if was_top {
         effects.list.iter_mut().for_each(|e| e.top_skipped = false);
@@ -150,13 +160,15 @@ pub(super) fn queue_top_execute_effect(world: &mut World, object: u32) {
 /// for it (0x00695F20). So a 32 ended while its effect still stands (SetActive(FALSE)'s ClearAllCommands(1, 1)) comes
 /// back on the next update. The host calls it each frame for each creature it updates. Whether queued.
 pub(crate) fn update_execute_effect(world: &mut World, creature: u32) -> bool {
-    let Some(o) = world
-        .get(creature)
-        .filter(|o| o.kind == ObjectType::Creature)
-        .and(world.orders(creature))
-    else {
+    if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+        return false;
+    }
+    let Some(o) = world.orders(creature) else {
         return false;
     };
+    if o.current.as_ref().is_some_and(|c| c.kind == EXECUTE_EFFECT) {
+        return false;
+    }
     // 0x006BE706 the top there, 0x006BE70A `CMP [EBX+0x48], 0; JNZ` valid, then 0x006BE714 `0x0073C650(0x20)`.
     let Some(top) = world
         .effects(creature)
@@ -165,7 +177,7 @@ pub(crate) fn update_execute_effect(world: &mut World, creature: u32) -> bool {
     else {
         return false;
     };
-    if has_execute_effect(o) {
+    if o.commands.iter().any(|c| c.kind == EXECUTE_EFFECT) {
         return false;
     }
     let command = effect_command(top);
@@ -246,9 +258,10 @@ pub(super) fn execute_effect(game: &mut Game<'_>, target: u32, e: &EffectData) {
     let (Some(o), Some(effects)) = (game.world.orders(target), game.world.effects(target)) else {
         return;
     };
-    let outranks = e.duration_type == DURATION_INSTANT
-        && top_animation_effect(effects).is_some_and(|top| priority >= animation_priority(top));
-    if has_execute_effect(o) && !outranks {
+    if has_execute_effect(o)
+        && !(e.duration_type == DURATION_INSTANT
+            && top_animation_effect(effects).is_some_and(|top| priority >= animation_priority(top)))
+    {
         return;
     }
     crate::game::commands::queue::queue_command_front(game.world, target, effect_command(e), ADD_BY_THE_TABLE);
@@ -404,15 +417,18 @@ pub(crate) fn death_hold(world: &mut World, object: u32, data: &dyn Data, playin
     // 0x006BE729 `CALL SEffectsHolder::HasTopDeathEffect(0)`, 0x006BE730 `JZ`; 0x006BE73C slot 0x120 (the health),
     // 0x006BE740 `JLE`; 0x006BE749 `CMP EAX, 0x1; JZ` (the playing animation the pause); 0x006BE758
     // `CALL CCObject::IsAnimationLooping`, 0x006BE75F `JZ`; 0x006BE769 `PUSH 0x1; PUSH 0x0; CALL [EAX+0x124]`.
-    let Some(effects) = world.effects(object) else {
-        return false;
-    };
-    if !super::death::has_top_death_effect(effects, false) || world.health_of(object) <= 0 {
-        return false;
-    }
     let Some(row) = playing.filter(|&r| r != crate::game::performing::PAUSE_ROW) else {
         return false;
     };
+    if world.health_of(object) <= 0 {
+        return false;
+    }
+    if !world
+        .effects(object)
+        .is_some_and(|e| super::death::has_top_death_effect(e, false))
+    {
+        return false;
+    }
     if !object_animation_loops(world, data, object, row) {
         return false;
     }

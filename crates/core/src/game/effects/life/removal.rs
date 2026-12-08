@@ -1,6 +1,6 @@
 //! Ending and removing listed effects, with their remove handlers.
 
-use super::super::manager::{Callback, EffectFilter, Test, Walked, place_of};
+use super::super::manager::{Callback, EffectFilter, Test, Walked, effect_at, effect_at_mut, place_of};
 use super::super::totals::{self, Change};
 use super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, EffectData, TYPE_UPKEEP, sync_pair, visuals};
 use super::{CAMERA_FOLLOWS_MARK, EngineType, Notify, is_lone_simulated_death, raise_effect_event};
@@ -106,7 +106,7 @@ pub(in crate::game::effects) fn end_listed_effect(
 /// (`EffectsManager::RemoveEffect` 0x007A08E0). The effect itself is left as it is, on the list: an end has marked
 /// it invalid before, and a holder being suspended keeps it valid, to apply it again.
 pub(in crate::game::effects) fn remove(game: &mut Game<'_>, holder: u32, id: i32, at: usize, notify: Notify) {
-    let Some(e) = listed(game.world, holder, id, at) else {
+    let Some(e) = effect_at(game.world, holder, id, at) else {
         return;
     };
     let kind = e.kind;
@@ -123,14 +123,14 @@ pub(in crate::game::effects) fn remove(game: &mut Game<'_>, holder: u32, id: i32
         // effect's link to it cleared (0x007A0588).
         Some(EngineType::AreaOfEffect) => {
             visuals::stop_listed(game.world, holder, id, at);
-            if let Some(e) = listed_mut(game.world, holder, id, at) {
+            if let Some(e) = effect_at_mut(game.world, holder, id, at) {
                 // Ending the area of effect only queues its destroy event.
                 let mut unlinked = EffectData {
                     script: std::mem::take(&mut e.script),
                     ..EffectData::default()
                 };
                 crate::game::combat::aoe::remove_area_of_effect(game.world, &mut unlinked);
-                if let Some(e) = listed_mut(game.world, holder, id, at) {
+                if let Some(e) = effect_at_mut(game.world, holder, id, at) {
                     e.script = unlinked.script;
                 }
             }
@@ -162,16 +162,19 @@ pub(in crate::game::effects) fn remove(game: &mut Game<'_>, holder: u32, id: i32
 /// simulated death's holder revived unless a death or another simulated death still holds it down (the holder's
 /// slot 0x7C, 0x007A09B0); an upkeep effect's cost taken out of the holder's total.
 fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, notify: Notify) {
-    let Some(e) = listed(game.world, holder, id, at) else {
+    let mut flags = std::mem::take(&mut game.world.effect_events_mut().release_flags);
+    let Some(e) = effect_at(game.world, holder, id, at) else {
+        game.world.effect_events_mut().release_flags = flags;
         return;
     };
     // The script can change the holder's list. Keep the release information from before it ran.
+    flags.extend_from_slice(e.engine.flags());
     let mut release = EffectData {
         id,
         kind: e.kind,
         creator: e.creator,
         engine: Lists {
-            flags: e.engine.flags().to_vec(),
+            flags,
             ..Lists::default()
         }
         .into(),
@@ -179,12 +182,22 @@ fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, no
     };
     raise_remove_effect(game, holder, id, at, notify);
     sync_pair::release(game.world, game.tables, holder, &mut release);
-    if let Some(listed) = listed_mut(game.world, holder, id, at)
-        && listed.engine.flags() != release.engine.flags()
+    let mut flags = Lists::from(std::mem::take(&mut release.engine)).flags;
+    if let Some(listed) = effect_at_mut(game.world, holder, id, at)
+        && listed.engine.flags() != flags.as_slice()
     {
-        listed
-            .engine
-            .set_flags(Lists::from(std::mem::take(&mut release.engine)).flags);
+        if listed.engine.flags().len() == flags.len() {
+            for (index, &flag) in flags.iter().enumerate() {
+                listed.engine.set_flag(index, flag);
+            }
+        } else {
+            listed.engine.set_flags(std::mem::take(&mut flags));
+        }
+    }
+    let cached = &mut game.world.effect_events_mut().release_flags;
+    if flags.capacity() > cached.capacity() {
+        flags.clear();
+        *cached = flags;
     }
     if is_lone_simulated_death(game.world, holder, &release) {
         super::super::death::on_revive(game.world, holder);
@@ -199,7 +212,7 @@ fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, no
 /// off, 0x007A0874, then `RemoveVisualEffect` at 0x007A08C0 either way).
 fn raise_remove_effect(game: &mut Game<'_>, holder: u32, id: i32, at: usize, notify: Notify) {
     if notify == Notify::Told
-        && let Some(e) = listed(game.world, holder, id, at).cloned()
+        && let Some(e) = effect_at(game.world, holder, id, at).cloned()
     {
         game.world.effect_events_mut().removing.push((holder, id));
         raise_effect_event(game, holder, crate::scripting::event_types::remove_effect::removing(e));
@@ -226,16 +239,4 @@ pub(crate) fn drop_ended_effect(world: &mut World, holder: u32, id: i32) {
 /// 0x007A1740: `RemoveMatchingEffects` with the id and the protected durations spared, 0x007A179C).
 pub(crate) fn remove_effect_by_id(game: &mut Game<'_>, holder: u32, id: i32) {
     remove_matching_effects(game, holder, EffectFilter::default().require(Test::Id(id)), false);
-}
-
-/// The effect a walk or an end is at, as the holder lists it now ([`place_of`]).
-fn listed(world: &World, holder: u32, id: i32, at: usize) -> Option<&EffectData> {
-    let place = place_of(world, holder, id, at)?;
-    world.effects(holder)?.list.get(place)
-}
-
-/// [`listed`], to write what a removal changes of the effect.
-fn listed_mut(world: &mut World, holder: u32, id: i32, at: usize) -> Option<&mut EffectData> {
-    let place = place_of(world, holder, id, at)?;
-    world.effects_mut(holder)?.list.get_mut(place)
 }

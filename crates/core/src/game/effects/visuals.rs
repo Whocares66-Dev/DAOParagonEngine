@@ -211,10 +211,14 @@ struct HolderNow {
 }
 
 impl HolderNow {
-    fn of(world: &World, holder: u32) -> Self {
+    fn of(world: &World, holder: u32, e: &EffectData) -> Self {
         Self {
-            dead: world.effects(holder).is_some_and(|o| has_top_death_effect(o, false)),
-            model_level: world.get_model_lod_level(holder),
+            dead: e.is_innate_visual() && world.effects(holder).is_some_and(|o| has_top_death_effect(o, false)),
+            model_level: if e.duration_type == DURATION_INSTANT {
+                world.get_model_lod_level(holder)
+            } else {
+                -1
+            },
         }
     }
 }
@@ -309,7 +313,10 @@ impl EffectData {
 /// 0x007A00A0): step 1 of the module's head, for the two types that name their row in the script integer 0. The
 /// effect is the one being applied, on its holder's list or not yet.
 pub(super) fn make(world: &mut World, holder: u32, e: &mut EffectData) -> VisualApplied {
-    let applied = e.make_visual(holder, HolderNow::of(world, holder));
+    if e.visual.is_made() {
+        return VisualApplied::Kept;
+    }
+    let applied = e.make_visual(holder, HolderNow::of(world, holder, e));
     if applied == VisualApplied::Made {
         show(world, holder, e);
     }
@@ -319,11 +326,19 @@ pub(super) fn make(world: &mut World, holder: u32, e: &mut EffectData) -> Visual
 /// [`make`] for the valid effect of an id and a type that the holder lists: the marker's turn in its holder's update,
 /// which makes its visual again after a conversation (`ApplyVisualEffect` called from `AgeEffect` at 0x007A0BE6).
 pub(super) fn make_listed(world: &mut World, holder: u32, id: i32, effect_type: i32) {
-    let onto = HolderNow::of(world, holder);
-    let listed = world
-        .effects_mut(holder)
-        .and_then(|o| o.valid_mut().find(|e| e.id == id && e.kind == effect_type));
-    let Some(e) = listed else {
+    let Some((at, e)) = world.effects(holder).and_then(|o| {
+        o.list
+            .iter()
+            .enumerate()
+            .find(|(_, e)| !e.invalid && e.id == id && e.kind == effect_type)
+    }) else {
+        return;
+    };
+    if e.visual.is_made() {
+        return;
+    }
+    let onto = HolderNow::of(world, holder, e);
+    let Some(e) = world.effects_mut(holder).and_then(|o| o.list.get_mut(at)) else {
         return;
     };
     if e.make_visual(holder, onto) != VisualApplied::Made {
@@ -348,9 +363,12 @@ pub(super) fn make_listed(world: &mut World, holder: u32, id: i32, effect_type: 
 /// impact, takes it away again at the effect's first update (`FitDurationToVisual` 0x0079FA70, the branch for a held
 /// or non-visual effect); the host is told of none.
 pub(crate) fn make_named(world: &mut World, holder: u32, e: &mut EffectData) -> Option<i32> {
-    let near_enough = near_enough_to_show(e.duration_type, world.get_model_lod_level(holder));
     let row = e.visual_row_named();
-    if row <= 0 || e.invalid || !near_enough {
+    if row <= 0
+        || e.invalid
+        || (e.duration_type == DURATION_INSTANT
+            && !near_enough_to_show(e.duration_type, world.get_model_lod_level(holder)))
+    {
         e.engine.set(VISUAL_ROW, 0);
         return None;
     }
@@ -367,18 +385,18 @@ pub(crate) fn make_named(world: &mut World, holder: u32, e: &mut EffectData) -> 
 /// (`StartHeldVisualCallback` 0x0079F3B0) and, where its visual is made, the host told (`VfxManager::StartHeldEffect`
 /// 0x0079D810 on the effect's handle). Nothing else changes and nothing is removed.
 pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
-    let Some(listed) = world.effects_mut(holder) else {
-        return;
-    };
     // Writing a message does not run a callback or change the list.
-    for at in 0..listed.list.len() {
-        let Some(e) = world
-            .effects_mut(holder)
-            .and_then(|o| o.list.get_mut(at))
-            .filter(|e| e.id == id && e.visual_row_named() != 0 && e.held())
-        else {
-            continue;
+    let mut next = 0;
+    while let Some(at) = world.effects(holder).and_then(|o| {
+        o.list[next..]
+            .iter()
+            .position(|e| e.id == id && e.visual_row_named() != 0 && e.held())
+            .map(|offset| next + offset)
+    }) {
+        let Some(e) = world.effects_mut(holder).and_then(|o| o.list.get_mut(at)) else {
+            break;
         };
+        next = at + 1;
         e.engine.set(HELD, 0);
         if e.visual.is_made()
             && let Some(order) = shown(holder, e)
@@ -455,10 +473,7 @@ pub(crate) fn stop(world: &mut World, holder: u32, id: i32) {
 /// handle, +0x74, at 0x007A017E), never the visual of another copy listed under the same id. An effect whose visual
 /// is not made has nothing stopped (0x007A0162).
 pub(super) fn stop_listed(world: &mut World, holder: u32, id: i32, at: usize) {
-    let Some(place) = super::manager::place_of(world, holder, id, at) else {
-        return;
-    };
-    let Some(e) = world.effects_mut(holder).and_then(|listed| listed.list.get_mut(place)) else {
+    let Some(e) = super::manager::effect_at_mut(world, holder, id, at) else {
         return;
     };
     if !e.visual.is_made() {

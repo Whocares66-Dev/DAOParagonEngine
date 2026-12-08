@@ -173,6 +173,8 @@ pub struct Running {
     /// as `immediate`.
     pub(super) keeping: Vec<u32>,
     pub(super) depth: u32,
+    pub(super) walk: super::manager::WalkScratch,
+    pub(super) release_flags: Vec<i32>,
     /// The last effect id given ([`EffectData::id`], [`super::record::effect_counter`]).
     pub(crate) last_id: i32,
 }

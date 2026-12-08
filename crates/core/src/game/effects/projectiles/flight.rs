@@ -7,6 +7,7 @@ use crate::game::combat::projectile::{RESULT_BLOCKED, Struck};
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use std::collections::HashSet;
 
 /// What a projectile's update asks of its host, and tells it.
 pub trait ProjectileHost {
@@ -90,25 +91,9 @@ pub struct Arrived {
 
 /// One projectile's update (`CProjectile::Update` 0x007E9630), run by the manager's
 /// ([`crate::game::combat::projectile_manager::update_projectiles`]): one marked for removal goes; a held one waits for
-/// its launch; one flown past 1000 m begins its cessation, with no impact; a flying one is flown ([`fly`]).
-pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32) {
-    let Some(p) = game.world.projectile(id) else {
-        return;
-    };
-    match p.phase {
-        Phase::Removed => {
-            game.world.destroy(id);
-        }
-        Phase::Held => {}
-        Phase::Flying if p.flying.flown_too_far() => {
-            host.ended(game.world, id, p, None);
-            game.world.destroy(id);
-        }
-        Phase::Flying => fly(game, host, id),
-    }
-}
-
-/// One update of a flying projectile (`CProjectile::UpdateFlying` 0x007E9170), in its order: the destination read again
+/// its launch; one flown past 1000 m begins its cessation, with no impact.
+///
+/// In flight (`CProjectile::UpdateFlying` 0x007E9170), in order: the destination read again
 /// (the target's hook node, else where the target stands, else the point: `GetDestination` 0x007E7120), the step toward
 /// it, and the step swept (`SweepCollision` 0x007E8C10). The sweep's first part is the level's static ray, which a
 /// wall, or an object that is neither its target (+0x4C0) nor its caster (+0x4BC), stops (0x007E8CF9..0x007E8D07): it
@@ -118,8 +103,21 @@ pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id:
 /// them, raised from where the step began (0x007E900D, before `SetPosition` 0x007E94BA); only an update that flew a
 /// step sweeps (the launch's returns first, 0x007E918A). A flight that ends, on a stop or at its destination, arrives
 /// ([`arrive`]); a launch that finds no arc ends with no impact (0x007E6850). A frame of no time moves nothing.
-fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32) {
+pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32) {
     let Some(p) = game.world.projectile(id) else { return };
+    match p.phase {
+        Phase::Removed => {
+            game.world.destroy(id);
+            return;
+        }
+        Phase::Held => return,
+        Phase::Flying if p.flying.flown_too_far() => {
+            host.ended(game.world, id, p, None);
+            game.world.destroy(id);
+            return;
+        }
+        Phase::Flying => {}
+    }
     let (owner, target, mut hook) = (p.owner, p.target, p.hook);
     let flight = p.flight;
     let now = game.world.clock().now;
@@ -140,9 +138,10 @@ fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32) {
             None => flying.finish(aim, None, 0.0, owner, target, &mut roll, &mut ray),
         }
     };
-    let Some(p) = game.world.projectile(id) else { return };
     if arrived && stop.is_none() && flying.unreachable() {
-        let mut ended = p.clone();
+        let Some(mut ended) = game.world.projectile(id).cloned() else {
+            return;
+        };
         ended.flying = flying;
         ended.hook = hook;
         host.ended(game.world, id, &ended, None);
@@ -151,7 +150,7 @@ fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32) {
     }
     let passed = match flight {
         Some(flight) if flight.dynamic_collisions && stop.is_none() && step_began.launched() && dt > 0.0 => {
-            raycast_object_ids(host, game.world, from, flying.at, flight.width, p)
+            raycast_object_ids(host, game.world, from, flying.at, flight.width, id)
         }
         _ => Vec::new(),
     };
@@ -168,12 +167,12 @@ fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32) {
     }
     // The end callback sees both the old component in the world and the updated flight. A continuing impact can
     // move the component's payload out while it queues events, after the last host callback.
-    let mut p = if arrived || stop.is_some() {
-        p.clone()
+    let p = if arrived || stop.is_some() {
+        game.world.projectile(id).cloned()
     } else {
-        let Some(p) = game.world.projectile_mut(id) else { return };
-        std::mem::take(p)
+        game.world.projectile_mut(id).map(std::mem::take)
     };
+    let Some(mut p) = p else { return };
     p.flying = flying;
     p.hook = hook;
     if !passed.is_empty() {
@@ -301,15 +300,13 @@ fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, receive
 /// (+0x498), its target (+0x4C0) and its caster (+0x4BC) are taken out (`VectorRemoveValue`, 0x007E8FB6..0x007E8FF4).
 fn raycast_object_ids(
     host: &mut dyn ProjectileHost,
-    world: &World,
+    world: &mut World,
     from: Vec3,
     to: Vec3,
     width: f32,
-    p: &Projectile,
+    projectile: u32,
 ) -> Vec<u32> {
-    let eligible = |id: u32| id != p.target && id != p.owner && !p.hits.contains(&id);
-    let mut found = host.objects(world, from, to, DYNAMIC_MASK);
-    retain_unique_hits(&mut found, eligible);
+    let mut rays = [host.objects(world, from, to, DYNAMIC_MASK), Vec::new(), Vec::new()];
     // The f32 width against the double (`FLD float` / `FCOMP double` at 0x007E8D76..0x007E8D7C; not above it, or a NaN,
     // casts no side rays: `TEST AH,0x41` / `JNZ` at 0x007E8D84).
     if f64::from(width) > SIDE_RAYS_OVER {
@@ -317,16 +314,46 @@ fn raycast_object_ids(
         // and normalized again (0x007E8DFB): across the step, level; (1, 0, 0) where either is too short to have a
         // direction.
         let side = (to - from).normalized().cross(Vec3::Z).normalized() * width;
-        for shift in [side, -side] {
-            let mut side_hits = host.objects(world, from + shift, to + shift, DYNAMIC_MASK);
-            if found.is_empty() && found.capacity() < side_hits.len() {
-                retain_unique_hits(&mut side_hits, eligible);
-                found = side_hits;
-            } else {
-                for id in side_hits {
-                    if eligible(id) && !found.contains(&id) {
-                        found.push(id);
-                    }
+        for (hits, shift) in rays[1..].iter_mut().zip([side, -side]) {
+            *hits = host.objects(world, from + shift, to + shift, DYNAMIC_MASK);
+        }
+    }
+    let Some(p) = world.projectile(projectile) else {
+        return Vec::new();
+    };
+    // Short rays are cheaper to compact in place. Crowded sweeps share one set across the rays and retain its
+    // storage for the next sweep.
+    if rays.iter().map(Vec::len).sum::<usize>() <= LINEAR_SWEEP_LIMIT {
+        return merge_hits(rays, |id, found| {
+            id != p.target && id != p.owner && !p.hits.contains(&id) && !found.contains(&id)
+        });
+    }
+    let mut seen = std::mem::take(&mut world.ecs_mut().get_resource_or_init::<SweepScratch>().into_inner().0);
+    if let Some(p) = world.projectile(projectile) {
+        seen.extend(p.hits.iter().copied());
+        seen.extend([p.target, p.owner]);
+    }
+    let found = merge_hits(rays, |id, _| seen.insert(id));
+    seen.clear();
+    world.ecs_mut().resource_mut::<SweepScratch>().0 = seen;
+    found
+}
+
+#[derive(Default, bevy_ecs::resource::Resource)]
+struct SweepScratch(HashSet<u32>);
+
+const LINEAR_SWEEP_LIMIT: usize = 32;
+
+fn merge_hits([mut found, left, right]: [Vec<u32>; 3], mut keep: impl FnMut(u32, &[u32]) -> bool) -> Vec<u32> {
+    retain_hits(&mut found, &mut keep);
+    for mut hits in [left, right] {
+        if found.is_empty() && found.capacity() < hits.len() {
+            retain_hits(&mut hits, &mut keep);
+            found = hits;
+        } else {
+            for id in hits {
+                if keep(id, &found) {
+                    found.push(id);
                 }
             }
         }
@@ -335,11 +362,11 @@ fn raycast_object_ids(
 }
 
 /// Compacts the host's buffer in scene order so it can carry the sweep's hits.
-fn retain_unique_hits(hits: &mut Vec<u32>, eligible: impl Fn(u32) -> bool) {
+fn retain_hits(hits: &mut Vec<u32>, keep: &mut impl FnMut(u32, &[u32]) -> bool) {
     let mut kept = 0;
     for at in 0..hits.len() {
         let id = hits[at];
-        if eligible(id) && !hits[..kept].contains(&id) {
+        if keep(id, &hits[..kept]) {
             hits[kept] = id;
             kept += 1;
         }
@@ -350,3 +377,39 @@ fn retain_unique_hits(hits: &mut Vec<u32>, eligible: impl Fn(u32) -> bool) {
 /// A model's width at most this casts no side rays (the double at 0x00AE7D70, compared at 0x007E8D7C with the f32 width
 /// widened: a width of 0.1f32, just above the double, casts them).
 const SIDE_RAYS_OVER: f64 = 0.1;
+
+#[cfg(test)]
+#[test]
+fn crowded_sweeps_remember_hits_and_keep_the_order_of_the_rays() {
+    use crate::game::combat::ability::Flight;
+
+    let mut world = World::default();
+    let id = super::add_projectile(&mut world, None, 1, OBJECT_INVALID, Vec3::ZERO, |p| {
+        p.phase = Phase::Flying;
+        p.point = Vec3::new(20.0, 0.0, 0.0);
+        p.owner = 98;
+        p.target = 99;
+        p.hits.push(100);
+        p.flight = Some(Flight {
+            initial: 10.0,
+            acceleration: 0.0,
+            min: 10.0,
+            top: 10.0,
+            simulation: false,
+            mass: 0.0,
+            static_collisions: false,
+            dynamic_collisions: true,
+            length: 0.0,
+            width: 0.5,
+        });
+    });
+    fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+    for last in [139, 140] {
+        world.clock_mut().now += 0.1;
+        let center = (98..135).rev().collect();
+        let mut rays = [center, vec![123, 135, 136], vec![135, 137, 138, last]].into_iter();
+        fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| rays.next().unwrap());
+    }
+    let expected: Vec<_> = std::iter::once(100).chain((101..135).rev()).chain(135..=140).collect();
+    assert_eq!(world.projectile(id).unwrap().hits, expected);
+}
