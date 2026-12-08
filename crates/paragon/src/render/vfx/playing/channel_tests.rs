@@ -1,0 +1,360 @@
+use super::*;
+use crate::render::vfx::asset::WHITE;
+use crate::render::vfx::playing::channels::rest_value;
+
+fn effect_with(items: Vec<paragon_assets::EffectItem>) -> VisualEffect {
+    let n = items.len();
+    // The effect's own entities, made as a world makes them: its nodes, its root and the object it is on.
+    let mut world = World::new();
+    let nodes: Vec<Entity> = (0..n).map(|_| world.spawn_empty().id()).collect();
+    let root = world.spawn_empty().id();
+    let owner = world.spawn_empty().id();
+    let mut effect = VisualEffect::bare([None, None, None, None], owner);
+    Arc::get_mut(&mut effect.asset)
+        .expect("the effect's own asset")
+        .effect
+        .items = items;
+    effect.nodes = nodes;
+    effect.rest = vec![Transform::IDENTITY; n];
+    effect.root = root;
+    effect
+}
+
+/// GetExportValue (0x0053C890): a point light's tags 24 and 25 rest at its model light's colour and radius where no
+/// clip keys them; an item that is no light has nothing there.
+#[test]
+fn a_point_lights_colour_and_radius_rest_at_its_models() {
+    let light = paragon_assets::EffectItem {
+        kind: "nplt".into(),
+        light: Some(paragon_assets::EffectLight {
+            colour: [0.5, 0.25, 1.0, 1.0],
+            radius: 6.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let effect = effect_with(vec![light, paragon_assets::EffectItem::default()]);
+    assert_eq!(rest_value(&effect, 0, tag::LIGHT_COLOUR), [0.5, 0.25, 1.0, 1.0]);
+    assert_eq!(rest_value(&effect, 0, tag::LIGHT_RADIUS), [6.0, 0.0, 0.0, 0.0]);
+    assert_eq!(rest_value(&effect, 1, tag::LIGHT_COLOUR), [0.0; 4]);
+    assert_eq!(rest_value(&effect, 1, tag::LIGHT_RADIUS), [0.0; 4]);
+}
+
+/// An effect mesh's material, drawn under Direct3D's default state, its aur_vExternalColor `colour`.
+fn vfx_mesh_material(colour: [f32; 4]) -> DaoVfxMesh {
+    use crate::render::material::effects::DaoVfxMeshParams;
+    use paragon_assets::{RenderState, SAMPLER_STAGES, SAMPLER_STATE_COUNT, STATE_COUNT};
+    DaoVfxMesh {
+        params: DaoVfxMeshParams {
+            user_colour: Vec4::ONE,
+            external_colour: Vec4::from_array(colour),
+            fog_colour: Vec4::ZERO,
+            misc: Vec4::ZERO,
+            family: Vec4::ZERO,
+        },
+        decal: Handle::default(),
+        state: crate::render::state::draw(&RenderState {
+            device: [None; STATE_COUNT],
+            samplers: [[None; SAMPLER_STATE_COUNT]; SAMPLER_STAGES],
+        }),
+    }
+}
+
+/// The model's VFX mesh node on item 0 at `colour`, drawn with `material`.
+fn vfx_mesh(material: Handle<DaoVfxMesh>, colour: [f32; 4]) -> crate::render::vfx::asset::EffectMesh {
+    crate::render::vfx::asset::EffectMesh {
+        item: 0,
+        mesh: Handle::default(),
+        material,
+        material_colour: Some(colour),
+    }
+}
+
+/// `ObjectNodeVFXMesh::GetExportValue` (0x00559FC0): tag 36 rests at the VFX mesh node's own colour, its +0x1D0 as
+/// `Instantiate` (0x0057D010) copied it from the blueprint's MMHMeshMaterialColor; an item with no VFX mesh binds
+/// nothing (`ObjectNode::GetExportValue` answers none above tag 27, 0x0055DBE9), and is left at white.
+#[test]
+fn a_vfx_meshs_material_colour_rests_at_its_nodes() {
+    let mut effect = effect_with(vec![
+        paragon_assets::EffectItem::default(),
+        paragon_assets::EffectItem::default(),
+    ]);
+    let colour = [0.25, 0.5, 0.75, 0.5];
+    Arc::get_mut(&mut effect.asset).expect("the effect's own asset").meshes = vec![vfx_mesh(Handle::default(), colour)];
+    assert_eq!(rest_value(&effect, 0, tag::MATERIAL_COLOUR), colour);
+    assert_eq!(rest_value(&effect, 1, tag::MATERIAL_COLOUR), WHITE);
+}
+
+/// The AoE indicator's case (fxg_aoe_p's Indicator, a VFX mesh node exporting `indicator_materialcolor`, tag 36):
+/// its clip's MaterialColor is the node's colour (`ObjectNodeVFXMesh::GetExportValue` 0x00559FC0), which each draw
+/// gives the shader (`RenderPasses` 0x0055AAD0, the submission's +0xD0). The node's colour is its own: the material
+/// it shared with every node of its material object keeps the model's colour.
+#[test]
+fn a_clips_material_colour_colours_its_vfx_mesh() {
+    let rest = [0.25, 0.5, 0.75, 1.0];
+    let mut materials = Assets::<DaoVfxMesh>::default();
+    let shared = materials.add(vfx_mesh_material(rest));
+    let mut made = asset([None, None, Some(keyed(&[(0, tag::MATERIAL_COLOUR)])), None]);
+    made.effect.items = vec![paragon_assets::EffectItem {
+        kind: "mshh".into(),
+        ..Default::default()
+    }];
+    made.meshes = vec![vfx_mesh(shared.clone(), rest)];
+    let (mut ecs, entity) = spawned(made, materials, None);
+    assert_eq!(effect(&mut ecs, entity).life.phase(), DURATION);
+    let drawing = effect(&mut ecs, entity).vfx_meshes[0].entity;
+    run(&mut ecs, 0.1, 1);
+    let own = ecs
+        .get::<MeshMaterial3d<DaoVfxMesh>>(drawing)
+        .expect("its material")
+        .0
+        .clone();
+    assert_ne!(own, shared, "its own material");
+    let materials = ecs.resource::<Assets<DaoVfxMesh>>();
+    let keyed_colour = Vec4::new(1.0, 2.0, 3.0, 0.0);
+    assert_eq!(materials.get(&own).expect("made").params.external_colour, keyed_colour);
+    assert_eq!(
+        materials.get(&shared).expect("kept").params.external_colour,
+        Vec4::from_array(rest)
+    );
+}
+
+/// AcquireTrackRow 0x0054D380: an object with no exports (0x0054D398, 0x0054D3B5) has nothing bound; its clips
+/// carry no channel an export names.
+#[test]
+fn an_object_without_exports_binds_nothing() {
+    let (mut world, entity) = world_playing([None, Some(keyed(&[])), None, None], IMPACT, 0.5);
+    frame(&mut world);
+    assert!(bound(&world, entity).is_empty());
+}
+
+/// AcquireTrackRow 0x0054D380: the entry's clip has its tracks bound to the exports (0x0054D48D), every one of
+/// them.
+#[test]
+fn a_weighted_clip_has_every_channel_bound() {
+    let channels = [(0, tag::TRANSLATION), (1, tag::TRANSLATION), (1, tag::GOB_TRANSLATION)];
+    let (mut world, entity) = world_playing([None, Some(keyed(&channels)), None, None], IMPACT, 0.5);
+    frame(&mut world);
+    assert_eq!(bound(&world, entity), channels);
+}
+
+/// UpdateWeights 0x008143B5: only an entry whose weight is above 0 is given a row.
+#[test]
+fn a_clip_at_no_weight_is_not_bound() {
+    let channels = [(0, tag::TRANSLATION)];
+    let (mut world, entity) = world_playing([None, Some(keyed(&channels)), None, None], IMPACT, 0.0);
+    frame(&mut world);
+    assert!(bound(&world, entity).is_empty());
+}
+
+/// UpdateWeights 0x008143A7-0x008143B5: the weight tested is the one the frame's step leaves, so a clip from no
+/// weight is bound the first frame it fades in.
+#[test]
+fn a_clip_is_bound_the_frame_its_weight_steps_above_zero() {
+    let channels = [(0, tag::TRANSLATION)];
+    let (mut world, entity) = world_playing([None, Some(keyed(&channels)), None, None], IMPACT, 0.0);
+    step_clocks(&mut world);
+    frame(&mut world);
+    assert_eq!(effect_of(&world, entity).weight, BLEND_RATE * STEP);
+    assert_eq!(bound(&world, entity), channels);
+}
+
+/// UpdateWeights 0x00814394-0x0081439B: an entry not active is neither stepped nor bound; an unstarted effect (the
+/// exe's phase 0) has no clip playing, so its weight stands and none of its channels is bound.
+#[test]
+fn an_unstarted_effect_steps_no_weight_and_binds_nothing() {
+    let channels = [(0, tag::TRANSLATION)];
+    let (mut world, entity) = world_playing([Some(keyed(&channels)), Some(keyed(&channels)), None, None], CAST, 0.5);
+    hold(&mut world, entity);
+    step_clocks(&mut world);
+    frame(&mut world);
+    assert_eq!(effect_of(&world, entity).weight, 0.5);
+    assert!(bound(&world, entity).is_empty());
+}
+
+/// AcquireTrackRow 0x0054D48F: the entry's row is set, so the next frames (0x008143C2) bind it no more.
+#[test]
+fn a_bound_clip_is_bound_once() {
+    let channels = [(0, tag::TRANSLATION), (1, tag::GOB_TRANSLATION)];
+    let (mut world, entity) = world_playing([None, Some(keyed(&channels)), None, None], IMPACT, 0.5);
+    frame(&mut world);
+    frame(&mut world);
+    frame(&mut world);
+    assert_eq!(bound(&world, entity), channels);
+}
+
+/// AcquireTrackRow 0x0054D3D2-0x0054D429: a new entry takes a free row or a new one, so the entries bound before
+/// keep theirs; a channel both clips key is bound once.
+#[test]
+fn a_second_clip_binds_beside_the_first() {
+    let impact = [(0, tag::TRANSLATION), (1, tag::TRANSLATION)];
+    let duration = [(1, tag::TRANSLATION), (2, tag::GOB_TRANSLATION)];
+    let (mut world, entity) = world_playing([None, Some(keyed(&impact)), Some(keyed(&duration)), None], IMPACT, 0.5);
+    frame(&mut world);
+    assert_eq!(bound(&world, entity), impact);
+    {
+        let mut e = world.get_mut::<VisualEffect>(entity).unwrap();
+        advance_phase(&mut e);
+        e.weight = 0.5;
+    }
+    frame(&mut world);
+    assert_eq!(
+        bound(&world, entity),
+        [(0, tag::TRANSLATION), (1, tag::TRANSLATION), (2, tag::GOB_TRANSLATION)]
+    );
+}
+
+/// Where a node starts in the gate's tests: away from its rest and from any key, so a node no controller wrote is
+/// plain.
+const UNTOUCHED: Vec3 = Vec3::new(9.0, 9.0, 9.0);
+
+/// `count` nodes for the effect `entity`, each at [`UNTOUCHED`] with its rest at the origin.
+fn give_nodes(world: &mut World, entity: Entity, count: usize) -> Vec<Entity> {
+    let nodes: Vec<Entity> = (0..count)
+        .map(|_| world.spawn(Transform::from_translation(UNTOUCHED)).id())
+        .collect();
+    let mut e = world.get_mut::<VisualEffect>(entity).unwrap();
+    e.nodes = nodes.clone();
+    e.rest = vec![Transform::default(); count];
+    nodes
+}
+
+fn translation_of(world: &World, node: Entity) -> Vec3 {
+    world.get::<Transform>(node).expect("the node is there").translation
+}
+
+/// AnyTrackHasKey 0x00544270, 0x00544279: no row keys any channel, so it is false for each and no controller runs
+/// (UpdateFloatController 0x00544F52): nothing is bound and no node moves.
+#[test]
+fn any_track_has_key_0x00544270_with_no_track_drives_nothing() {
+    let (mut world, entity) = world_playing([None, Some(keyed(&[])), None, None], IMPACT, 0.5);
+    let nodes = give_nodes(&mut world, entity, 1);
+    frame(&mut world);
+    assert!(bound(&world, entity).is_empty());
+    assert_eq!(translation_of(&world, nodes[0]), UNTOUCHED);
+}
+
+/// 0x00544294-0x005442A9: one row keying the channel makes it true, so its controller sets the node from the key.
+#[test]
+fn any_track_has_key_0x00544270_a_channel_one_clip_keys_is_driven() {
+    let (mut world, entity) = world_playing([None, Some(keyed(&[(0, tag::TRANSLATION)])), None, None], IMPACT, 0.5);
+    let nodes = give_nodes(&mut world, entity, 1);
+    frame(&mut world);
+    assert_eq!(translation_of(&world, nodes[0]), Vec3::new(1.0, 2.0, 3.0));
+}
+
+/// 0x0054429E-0x005442A2: a channel no row keys is false after every row, and its controller is skipped: the node
+/// is left as it is, not put to its rest.
+#[test]
+fn any_track_has_key_0x00544270_a_channel_no_clip_keys_is_left_as_it_is() {
+    let (mut world, entity) = world_playing([None, Some(keyed(&[(0, tag::TRANSLATION)])), None, None], IMPACT, 0.5);
+    let nodes = give_nodes(&mut world, entity, 2);
+    frame(&mut world);
+    assert!(!bound(&world, entity).contains(&(1, tag::TRANSLATION)));
+    assert_eq!(translation_of(&world, nodes[1]), UNTOUCHED);
+}
+
+/// 0x0054428B-0x0054429C: only the channel's own slot in each row is read, so a clip keying another channel of the
+/// same node (its rotation) does not make the node's translation keyed.
+#[test]
+fn any_track_has_key_0x00544270_reads_only_the_channels_own_slot() {
+    let (mut world, entity) = world_playing([None, Some(keyed(&[(0, tag::ROTATION)])), None, None], IMPACT, 0.5);
+    let nodes = give_nodes(&mut world, entity, 1);
+    frame(&mut world);
+    assert_eq!(bound(&world, entity), [(0, tag::ROTATION)]);
+    assert_eq!(translation_of(&world, nodes[0]), UNTOUCHED);
+}
+
+/// 0x00544299-0x005442A0: every row is walked, so a channel keyed only by the second active clip (the cessation
+/// over the fading duration) is driven as one keyed only by the first is. Each is then the tree's mean
+/// (BlendTreeFloat 0x00544410) of its key and, for the clip not keying it, its rest: half the key at equal weights.
+#[test]
+fn any_track_has_key_0x00544270_a_key_in_any_row_drives_the_channel() {
+    let duration = Some(keyed(&[(0, tag::TRANSLATION)]));
+    let cessation = Some(keyed(&[(1, tag::TRANSLATION)]));
+    let (mut world, entity) = world_playing([None, None, duration, cessation], CESSATION, 0.5);
+    world.get_mut::<VisualEffect>(entity).unwrap().leaving = Some(Leaving { time: 0.0, weight: 0.5 });
+    let nodes = give_nodes(&mut world, entity, 2);
+    frame(&mut world);
+    for node in nodes {
+        assert_eq!(translation_of(&world, node), Vec3::new(0.5, 1.0, 1.5));
+    }
+}
+
+/// 0x007E99D0: the fading clip still drives its channels, by its weight: the tree's mean (0x00544410) of its key at
+/// weight 3/4 and, for the cessation not keying the channel, the rest (0) at 1/4.
+#[test]
+fn fade_out_phase_animation_0x007e99d0_drives_its_channels_by_its_weight() {
+    let duration = Some(keyed(&[(0, tag::TRANSLATION)]));
+    let cessation = Some(keyed(&[(1, tag::TRANSLATION)]));
+    let (mut world, entity) = world_playing([None, None, duration, cessation], CESSATION, 0.25);
+    world.get_mut::<VisualEffect>(entity).unwrap().leaving = Some(Leaving {
+        time: 0.0,
+        weight: 0.75,
+    });
+    let nodes = give_nodes(&mut world, entity, 1);
+    frame(&mut world);
+    assert_eq!(translation_of(&world, nodes[0]), Vec3::new(0.75, 1.5, 2.25));
+}
+
+/// 0x007E99DD and SetWeightById 0x00A5C840: with no clip for the duration's row nothing fades, by either caller,
+/// and the cessation is entered as ever.
+#[test]
+fn fade_out_phase_animation_0x007e99d0_without_a_duration_clip_fades_nothing() {
+    let phases = || [Some(clip(1.0)), None, None, Some(clip(0.5))];
+    let (mut world, entity) = world_playing(phases(), CAST, 0.5);
+    assert!(!stopped(&mut world, entity));
+    let e = effect_of(&world, entity);
+    assert!(e.leaving.is_none());
+    assert_eq!(e.life.phase(), CESSATION);
+    let e = advanced(phases(), CAST);
+    assert!(e.leaving.is_none());
+    assert_eq!(e.life.phase(), CESSATION);
+}
+
+/// `ObjectNode::GetExportValue` (0x0055DBE0): a channel of a node tag (0, 1, 27) is bound to the node's own field
+/// (0x0055DBFC to 0x0055DC0C) and moves it; one of an object tag (2, 3, 4, 5, 26) is bound to a field of the node's
+/// object (the pointer read from node +0x154, 0x0055DC14 to 0x0055DC4C), so the node that exports it stays as it
+/// is.
+#[test]
+fn a_node_tag_moves_its_node_and_an_object_tag_moves_none() {
+    let channels = [
+        (0, tag::TRANSLATION),
+        (1, tag::GOB_TRANSLATION),
+        (2, tag::GOB_ROTATION),
+        (3, tag::GOB_SCALE),
+        (4, tag::MIN_BBOX),
+        (5, tag::MAX_BBOX),
+        (6, tag::SCALE),
+    ];
+    let (mut world, entity) = world_playing([None, Some(keyed(&channels)), None, None], IMPACT, 1.0);
+    let nodes: Vec<Entity> = (0..channels.len())
+        .map(|_| world.spawn(Transform::IDENTITY).id())
+        .collect();
+    {
+        let mut effect = world.get_mut::<VisualEffect>(entity).unwrap();
+        effect.nodes.clone_from(&nodes);
+        effect.rest = vec![Transform::IDENTITY; nodes.len()];
+    }
+    frame(&mut world);
+    assert_eq!(bound(&world, entity), channels, "each is bound all the same");
+    let at = |item: usize| *world.get::<Transform>(nodes[item]).expect("the node");
+    // The clip's one key, (1, 2, 3, 0): the node's translation from its rest, and its scale.
+    assert_eq!(at(0).translation, Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(at(6).scale, Vec3::new(1.0, 2.0, 3.0));
+    for item in 1..=5 {
+        assert_eq!(at(item), Transform::IDENTITY, "item {item}'s node is not the object");
+    }
+}
+
+#[test]
+fn a_duplicate_track_samples_the_first_keyed_track() {
+    let channel = (0, tag::TRANSLATION);
+    let mut clip = keyed(&[channel, channel]);
+    clip.channels[1].keys[0].1 = [4.0, 5.0, 6.0, 0.0];
+    let (mut world, entity) = world_playing([None, Some(clip), None, None], IMPACT, 1.0);
+    let nodes = give_nodes(&mut world, entity, 1);
+    frame(&mut world);
+    assert_eq!(bound(&world, entity), [channel]);
+    assert_eq!(translation_of(&world, nodes[0]), Vec3::new(1.0, 2.0, 3.0));
+}
