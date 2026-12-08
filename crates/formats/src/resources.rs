@@ -246,14 +246,11 @@ impl Index {
     /// Every copy of a name the walk could take, in the manager's order: the first is [`Index::find`]'s.
     pub fn copies(&self, name: &str) -> Vec<Found> {
         let lowered = name.to_ascii_lowercase();
-        self.by_type
-            .get(type_of(&lowered))
-            .map(|list| {
-                list.iter()
-                    .filter_map(|&place| self.found_in(place, &lowered))
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.by_type.get(type_of(&lowered)).map_or_default(|list| {
+            list.iter()
+                .filter_map(|&place| self.found_in(place, &lowered))
+                .collect()
+        })
     }
 
     fn found_in(&self, place: usize, lowered: &str) -> Option<Found> {

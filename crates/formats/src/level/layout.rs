@@ -296,8 +296,8 @@ pub fn read(bytes: &[u8]) -> Result<LevelLayout, ReadError> {
         sun_colour_on_characters: four(&root, SUN_COLOUR_ON_CHARACTERS),
         sun_occluded_on_characters: root.u8(SUN_OCCLUDED_ON_CHARACTERS).map(|b| b != 0),
         force_character_lighting: root.i8(FORCE_CHARACTER_LIGHTING).unwrap_or(0) != 0,
-        atmosphere: root.child(ATMOSPHERE).map(|s| by_name(&s)).unwrap_or_default(),
-        clouds: root.child(CLOUDS).map(|s| by_name(&s)).unwrap_or_default(),
+        atmosphere: root.child(ATMOSPHERE).map_or_default(|s| by_name(&s)),
+        clouds: root.child(CLOUDS).map_or_default(|s| by_name(&s)),
         trees: root
             .structs(TREES)
             .iter()
@@ -337,7 +337,7 @@ fn effect(s: &gff4::Struct<'_>) -> FrameEffect {
             .iter()
             .map(|p| EffectParameter {
                 name: p.string(EFFECT_PARAMETER_NAME).unwrap_or_default(),
-                value: p.floats(EFFECT_PARAMETER_VALUE).map(|f| f.to_vec()).unwrap_or_default(),
+                value: p.floats(EFFECT_PARAMETER_VALUE).map_or_default(|f| f.to_vec()),
             })
             .collect(),
     }
@@ -352,7 +352,7 @@ fn by_name(s: &gff4::Struct<'_>) -> Vec<NamedFloats> {
                 .iter()
                 .find(|(label, _)| *label == field.label)
                 .map_or_else(|| field.label.to_string(), |(_, name)| (*name).to_owned()),
-            floats: s.floats(field.label).map(|f| f.to_vec()).unwrap_or_default(),
+            floats: s.floats(field.label).map_or_default(|f| f.to_vec()),
         })
         .collect()
 }

@@ -80,7 +80,6 @@ pub(super) fn read(s: &Struct<'_>) -> GameState {
         next_effect_id: fields::unset_aware(s, l::EFFECT_STARTING_ID, fields::int),
         events: s
             .child(l::AI_MASTER)
-            .map(|m| m.structs(l::EVENT_QUEUE).iter().map(SavedEvent::read).collect())
-            .unwrap_or_default(),
+            .map_or_default(|m| m.structs(l::EVENT_QUEUE).iter().map(SavedEvent::read).collect()),
     }
 }

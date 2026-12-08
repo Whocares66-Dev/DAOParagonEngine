@@ -216,19 +216,16 @@ fn channel_of(s: &gff4::Struct<'_>, length: f32) -> Channel {
         None => (name.clone(), String::new()),
     };
     let target = s.u8(TARGET).unwrap_or(0);
-    let keys = s
-        .child(NODE_DATA)
-        .map(|list| {
-            list.structs(NODE_DATA)
-                .iter()
-                .map_while(|key| {
-                    let value = value_of(key, target)?;
-                    let time = f32::from(key.u16(KEY_TIME).unwrap_or(0)) / TIME_STEPS * length;
-                    Some(Key { time, value })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let keys = s.child(NODE_DATA).map_or_default(|list| {
+        list.structs(NODE_DATA)
+            .iter()
+            .map_while(|key| {
+                let value = value_of(key, target)?;
+                let time = f32::from(key.u16(KEY_TIME).unwrap_or(0)) / TIME_STEPS * length;
+                Some(Key { time, value })
+            })
+            .collect()
+    });
     Channel {
         name,
         node,

@@ -86,10 +86,7 @@ impl SavedParty {
     pub(super) fn read(s: &Struct<'_>) -> Self {
         let party_flag = |label| fields::byte(s, label).map(|b| b == FLAG_TRUE);
         let approvals = s.structs(l::APPROVALS);
-        let (plots, unread_codex) = s
-            .child(l::PLOT_MANAGER)
-            .map(|m| journal::plot_manager(&m))
-            .unwrap_or_default();
+        let (plots, unread_codex) = s.child(l::PLOT_MANAGER).map_or_default(|m| journal::plot_manager(&m));
         Self {
             id: fields::dword(s, l::OBJECT_ID).unwrap_or(0),
             pool: s.structs(l::POOL_MEMBERS).iter().map(SavedCreature::read).collect(),

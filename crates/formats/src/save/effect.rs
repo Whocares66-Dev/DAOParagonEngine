@@ -48,7 +48,7 @@ impl DataArrays {
 
     /// The data array a struct field holds; empty where the struct has none.
     pub(super) fn of(s: &Struct<'_>, label: u32) -> Self {
-        s.child(label).map(|d| Self::read(&d)).unwrap_or_default()
+        s.child(label).map_or_default(|d| Self::read(&d))
     }
 }
 

@@ -323,28 +323,24 @@ impl SavedCreature {
     pub(super) fn read(s: &Struct<'_>) -> Self {
         let stats = s.child(l::CREATURE_STATS);
         let st = stats.as_ref();
-        let numbers = |label| st.map(|t| fields::ints(t, label)).unwrap_or_default();
-        let stat_list = |label| -> Vec<Stat> {
-            st.map(|t| t.structs(label).iter().map(Stat::read).collect())
-                .unwrap_or_default()
-        };
-        let quickslots: Vec<Quickslot> = st
-            .map(|t| {
-                QUICKBARS
-                    .iter()
-                    .zip(0..)
-                    .flat_map(|(&label, bar)| {
-                        t.structs(label).into_iter().map(move |q| Quickslot {
-                            ability: fields::int(&q, l::QS_ABILITY).unwrap_or(0),
-                            item_tag: fields::text(&q, l::QS_ITEM_TAG).unwrap_or_default(),
-                            template: fields::text(&q, l::QS_TEMPLATE).unwrap_or_default(),
-                            number: fields::sbyte(&q, l::QS_NUMBER),
-                            bar,
-                        })
+        let numbers = |label| st.map_or_default(|t| fields::ints(t, label));
+        let stat_list =
+            |label| -> Vec<Stat> { st.map_or_default(|t| t.structs(label).iter().map(Stat::read).collect()) };
+        let quickslots: Vec<Quickslot> = st.map_or_default(|t| {
+            QUICKBARS
+                .iter()
+                .zip(0..)
+                .flat_map(|(&label, bar)| {
+                    t.structs(label).into_iter().map(move |q| Quickslot {
+                        ability: fields::int(&q, l::QS_ABILITY).unwrap_or(0),
+                        item_tag: fields::text(&q, l::QS_ITEM_TAG).unwrap_or_default(),
+                        template: fields::text(&q, l::QS_TEMPLATE).unwrap_or_default(),
+                        number: fields::sbyte(&q, l::QS_NUMBER),
+                        bar,
                     })
-                    .collect()
-            })
-            .unwrap_or_default();
+                })
+                .collect()
+        });
         let (current_command, current_subactions) = action_queue(s);
         let name = s.tlk_text(l::OBJECT_NAME).filter(|n| !n.is_empty());
         let tactics = fields::byte(s, l::TACTICS_HAS_TABLE)
@@ -404,10 +400,7 @@ impl SavedCreature {
             auto_level_up: st.and_then(|t| fields::sbyte(t, l::AUTO_LEVEL_UP)),
             module_names: st.and_then(|t| fields::text(t, l::MODULE_NAMES)),
             module_overrides: st.and_then(|t| fields::text(t, l::MODULE_OVERRIDES)),
-            appearance: s
-                .child(l::APPEARANCE)
-                .map(|a| SavedAppearance::read(&a))
-                .unwrap_or_default(),
+            appearance: s.child(l::APPEARANCE).map_or_default(|a| SavedAppearance::read(&a)),
             equipment_set: fields::int(s, l::EQUIPMENT_ACTIVE_SET),
             equipment: items_if_present(s, l::EQUIPMENT_ITEMS),
             backpack: items_if_present(s, l::BACKPACK),

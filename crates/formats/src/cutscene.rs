@@ -930,14 +930,8 @@ impl Curve {
                 .iter()
                 .map(|t| Transition {
                     kind: slot_byte(bytes, t, TRANSITION_KIND).unwrap_or(BEZIER),
-                    control1: t
-                        .child(TRANSITION_CONTROL1)
-                        .map(|c| Vertex::of(bytes, &c))
-                        .unwrap_or_default(),
-                    control2: t
-                        .child(TRANSITION_CONTROL2)
-                        .map(|c| Vertex::of(bytes, &c))
-                        .unwrap_or_default(),
+                    control1: t.child(TRANSITION_CONTROL1).map_or_default(|c| Vertex::of(bytes, &c)),
+                    control2: t.child(TRANSITION_CONTROL2).map_or_default(|c| Vertex::of(bytes, &c)),
                 })
                 .collect(),
         }

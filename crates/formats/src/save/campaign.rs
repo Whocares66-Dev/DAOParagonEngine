@@ -89,8 +89,8 @@ pub struct SavedCampaign {
 
 impl SavedCampaign {
     pub(super) fn read(s: &Struct<'_>) -> Self {
-        let journal = s.child(l::JOURNAL).map(|j| journal::read(&j)).unwrap_or_default();
-        let map = s.child(l::WORLDMAP).map(|w| world_map::read(&w)).unwrap_or_default();
+        let journal = s.child(l::JOURNAL).map_or_default(|j| journal::read(&j));
+        let map = s.child(l::WORLDMAP).map_or_default(|w| world_map::read(&w));
         let actions = s.child(l::PLOT_ACTIONS);
         Self {
             id: fields::dword(s, l::OBJECT_ID).unwrap_or(super::NO_OBJECT),

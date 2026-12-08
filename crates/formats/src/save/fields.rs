@@ -85,7 +85,7 @@ pub(super) fn ints(s: &Struct<'_>, label: u32) -> Vec<i32> {
 
 /// A list of U8 values; empty where there is none.
 pub(super) fn bytes(s: &Struct<'_>, label: u32) -> Vec<u8> {
-    s.list_bytes(label, Type::U8).map(<[u8]>::to_vec).unwrap_or_default()
+    s.list_bytes(label, Type::U8).map_or_default(<[u8]>::to_vec)
 }
 
 /// A list of Vector3 values, each element 16 bytes in the file with its fourth float junk; empty where there is none.

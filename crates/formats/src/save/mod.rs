@@ -141,19 +141,12 @@ impl Save {
             at: 20,
             what: "a saved game with no struct",
         })?;
-        let state = top
-            .child(labels::GAME_STATE)
-            .map(|g| events::read(&g))
-            .unwrap_or_default();
-        let player = top
-            .child(labels::PLAYERCHAR)
-            .map(|p| party::player(&p))
-            .unwrap_or_default();
+        let state = top.child(labels::GAME_STATE).map_or_default(|g| events::read(&g));
+        let player = top.child(labels::PLAYERCHAR).map_or_default(|p| party::player(&p));
         Ok(Self {
             campaign: top
                 .child(labels::CAMPAIGN)
-                .map(|c| campaign::SavedCampaign::read(&c))
-                .unwrap_or_default(),
+                .map_or_default(|c| campaign::SavedCampaign::read(&c)),
             hero: player.hero,
             party: top.child(labels::PARTY_LIST).map(|p| party::SavedParty::read(&p)),
             areas: top
@@ -162,10 +155,7 @@ impl Save {
                 .map(area::SavedArea::read)
                 .collect(),
             seconds_played: player.seconds_played,
-            version: top
-                .child(labels::VERSION)
-                .map(|v| meta::Version::read(&v))
-                .unwrap_or_default(),
+            version: top.child(labels::VERSION).map_or_default(|v| meta::Version::read(&v)),
             map_zoom: player.map_zoom,
             map_legend: player.map_legend,
             add_ins: meta::add_ins(&top),
