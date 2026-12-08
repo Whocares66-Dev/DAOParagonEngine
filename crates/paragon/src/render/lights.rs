@@ -523,19 +523,14 @@ fn flicker_statics(lights: Option<Res<LevelLights>>, mut instances: ResMut<Stati
             .and_then(|light| light.point())
             .map_or(1.0, |point| point.flicker)
     };
-    instances.feed(|fed_by| {
-        fed_by.iter().any(|&i| flickers(i)).then(|| {
-            fed_by
-                .iter()
-                .take(4)
-                .map(|&i| {
-                    lights
-                        .lamp(i)
-                        .map_or(Vec4::ZERO, |lamp| (lamp.colour * flicker_of(i)).extend(1.0))
-                })
-                .collect()
-        })
-    });
+    instances.feed(
+        |fed_by| fed_by.iter().any(|&i| flickers(i)),
+        |i| {
+            lights
+                .lamp(i)
+                .map_or(Vec4::ZERO, |lamp| (lamp.colour * flicker_of(i)).extend(1.0))
+        },
+    );
 }
 
 #[cfg(test)]

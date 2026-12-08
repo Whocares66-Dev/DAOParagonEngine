@@ -100,6 +100,8 @@ impl Default for StaticInstance {
 impl StaticInstance {
     /// Lightmap, two arrays of local lights, twelve probe rows and the light count.
     const BYTES: usize = (1 + 2 * MAX_STATIC_LIGHTS + 12 + 1) * 16;
+    /// Byte offset of `light_color[0]` inside a serialized row (`lightmap_offset_scale` + `light_position_reach`).
+    const LIGHT_COLOR_OFFSET: usize = (1 + MAX_STATIC_LIGHTS) * 16;
 
     /// Gives the object its lights, up to the storage buffer limit.
     pub fn set_lights(&mut self, lights: &[PointLight]) {
@@ -111,17 +113,25 @@ impl StaticInstance {
         self.lamp_count.x = given as f32;
     }
 
-    fn write(&self, out: &mut Vec<u8>) {
-        let rows = std::iter::once(&self.lightmap_offset_scale)
-            .chain(&self.light_position_reach)
-            .chain(&self.light_color)
-            .chain(&self.irradiance)
-            .chain(std::iter::once(&self.lamp_count));
-        for row in rows {
-            for v in row.to_array() {
-                out.extend_from_slice(&v.to_ne_bytes());
+    fn write_at(&self, dst: &mut [u8]) {
+        let mut cursor = 0;
+        let mut put = |v: Vec4| {
+            for f in v.to_array() {
+                dst[cursor..cursor + 4].copy_from_slice(&f.to_ne_bytes());
+                cursor += 4;
             }
+        };
+        put(self.lightmap_offset_scale);
+        for v in self.light_position_reach {
+            put(v);
         }
+        for v in self.light_color {
+            put(v);
+        }
+        for v in self.irradiance {
+            put(v);
+        }
+        put(self.lamp_count);
     }
 }
 
@@ -131,9 +141,13 @@ pub const STATIC_INSTANCES: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("6c
 /// Every static mesh's [`StaticInstance`] row, and which of them a flickering lamp feeds (render/lights.rs
 /// `flicker_statics`: the lamps of its registers in order): given at the level's load, uploaded as [`STATIC_INSTANCES`]
 /// when a row changed.
+///
+/// Serialized row bytes are maintained incrementally so per-frame lamp flickering patches only the changed 16-byte
+/// `light_color` slots instead of re-serializing every static mesh in the level.
 #[derive(Resource)]
 pub struct StaticInstances {
     rows: Vec<StaticInstance>,
+    bytes: Vec<u8>,
     feeds: Vec<(u32, Vec<usize>)>,
     dirty: bool,
 }
@@ -141,8 +155,12 @@ pub struct StaticInstances {
 impl Default for StaticInstances {
     /// Row 0 is the default, what a mesh with no row of its own reads (tag 0).
     fn default() -> Self {
+        let row0 = StaticInstance::default();
+        let mut bytes = vec![0u8; 64 * StaticInstance::BYTES];
+        row0.write_at(&mut bytes[..StaticInstance::BYTES]);
         Self {
-            rows: vec![StaticInstance::default()],
+            rows: vec![row0],
+            bytes,
             feeds: Vec::new(),
             dirty: true,
         }
@@ -150,10 +168,24 @@ impl Default for StaticInstances {
 }
 
 impl StaticInstances {
+    fn patch_color_bytes(bytes: &mut [u8], row_index: usize, register: usize, colour: Vec4) {
+        let base = row_index * StaticInstance::BYTES + StaticInstance::LIGHT_COLOR_OFFSET + register * 16;
+        for (i, f) in colour.to_array().into_iter().enumerate() {
+            bytes[base + i * 4..base + (i + 1) * 4].copy_from_slice(&f.to_ne_bytes());
+        }
+    }
+
     /// Gives a mesh its row; `fed_by` the level's lamps of its registers where any of them flickers. The tag to set.
     pub fn add(&mut self, row: StaticInstance, fed_by: Vec<usize>) -> u32 {
         let at = self.rows.len() as u32;
         self.rows.push(row);
+        let capacity = self.rows.len().next_power_of_two().max(64);
+        let needed = capacity * StaticInstance::BYTES;
+        if self.bytes.len() < needed {
+            self.bytes.resize(needed, 0);
+        }
+        let start = at as usize * StaticInstance::BYTES;
+        self.rows[at as usize].write_at(&mut self.bytes[start..start + StaticInstance::BYTES]);
         if !fed_by.is_empty() {
             self.feeds.push((at, fed_by));
         }
@@ -161,17 +193,26 @@ impl StaticInstances {
         at
     }
 
-    /// Sets the colour registers of each row a flickering lamp feeds: `colours_of` the row's lamps (the lamps' colours
-    /// times their flicker), none to leave the row as it is.
-    pub fn feed(&mut self, mut colours_of: impl FnMut(&[usize]) -> Option<Vec<Vec4>>) {
-        let Self { rows, feeds, dirty } = self;
+    /// Updates each flickering row's colour registers in place without allocating a temporary `Vec` per mesh.
+    pub fn feed(&mut self, mut has_flicker: impl FnMut(&[usize]) -> bool, mut colour_of: impl FnMut(usize) -> Vec4) {
+        let Self {
+            rows,
+            bytes,
+            feeds,
+            dirty,
+        } = self;
         for (at, fed_by) in feeds.iter() {
-            let (Some(colours), Some(row)) = (colours_of(fed_by.as_slice()), rows.get_mut(*at as usize)) else {
+            if !has_flicker(fed_by.as_slice()) {
+                continue;
+            }
+            let Some(row) = rows.get_mut(*at as usize) else {
                 continue;
             };
-            for (register, colour) in colours.iter().take(MAX_STATIC_LIGHTS).enumerate() {
-                if row.light_color[register] != *colour {
-                    row.light_color[register] = *colour;
+            for (register, &lamp) in fed_by.iter().take(MAX_STATIC_LIGHTS).enumerate() {
+                let colour = colour_of(lamp);
+                if row.light_color[register] != colour {
+                    row.light_color[register] = colour;
+                    Self::patch_color_bytes(bytes, *at as usize, register, colour);
                     *dirty = true;
                 }
             }
@@ -181,14 +222,8 @@ impl StaticInstances {
     /// The buffer as the rows are now, padded to a power of two rows so that it keeps its size (a buffer of another
     /// size is a new buffer and each material's bind group is made again; the same size is written in place).
     pub(super) fn buffer(&mut self) -> ShaderBuffer {
-        let capacity = self.rows.len().next_power_of_two().max(64);
-        let mut bytes = Vec::with_capacity(capacity * StaticInstance::BYTES);
-        for row in &self.rows {
-            row.write(&mut bytes);
-        }
-        bytes.resize(capacity * StaticInstance::BYTES, 0);
         self.dirty = false;
-        ShaderBuffer::new(bytes, RenderAssetUsages::default())
+        ShaderBuffer::new(self.bytes.clone(), RenderAssetUsages::default())
     }
 }
 
@@ -196,9 +231,14 @@ pub(super) fn upload_static_instances(
     mut instances: ResMut<StaticInstances>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
-    if instances.dirty
-        && let Err(e) = buffers.insert(STATIC_INSTANCES.id(), instances.buffer())
-    {
+    if !instances.dirty {
+        return;
+    }
+    if let Some(mut existing) = buffers.get_mut(STATIC_INSTANCES.id()) {
+        existing.clear();
+        existing.extend_from_slice(&instances.bytes);
+        instances.dirty = false;
+    } else if let Err(e) = buffers.insert(STATIC_INSTANCES.id(), instances.buffer()) {
         error!("the static instances' buffer: {e}");
     }
 }
@@ -279,8 +319,8 @@ mod static_instance_tests {
             colour: Vec3::new(0.5, 0.25, 0.125),
         }]);
         row.irradiance[11] = Vec4::splat(7.0);
-        let mut bytes = Vec::new();
-        row.write(&mut bytes);
+        let mut bytes = vec![0u8; StaticInstance::BYTES];
+        row.write_at(&mut bytes);
         assert_eq!(bytes.len(), StaticInstance::BYTES);
         let floats: Vec<f32> = bytes
             .chunks(4)
@@ -309,7 +349,7 @@ mod static_instance_tests {
         let mut instances = StaticInstances::default();
         let index = instances.add(row, (0..16).collect());
         instances.buffer();
-        instances.feed(|_| Some(vec![Vec4::splat(0.5); 16]));
+        instances.feed(|_| true, |_| Vec4::splat(0.5));
         assert!(instances.dirty);
         assert_eq!(instances.rows[index as usize].light_color[15], Vec4::splat(0.5));
         for count in 0..=4 {
