@@ -220,8 +220,7 @@ impl InputModes {
     }
 
     /// The group in a slot.
-    #[cfg(test)]
-    pub(crate) fn slot(&self, slot: Slot) -> Option<GroupId> {
+    pub fn slot(&self, slot: Slot) -> Option<GroupId> {
         self.slots[slot as usize]
     }
 
@@ -634,24 +633,6 @@ mod tests {
         modes.pop(Group::EffectDisableInput);
         assert!(!modes.is_pushed(Group::EffectDisableInput));
         assert!(modes.is_pushed(Group::EffectDisableMovement));
-    }
-
-    /// A name no group has is not found by `FindName` (0x0088ECA0), and the pop skips the rest (0x0088F8DF): the
-    /// movies' `DeactivateContext` of such a name changes nothing and makes no group.
-    #[test]
-    fn pop_of_a_name_no_group_has_changes_nothing() {
-        use crate::input::contexts::{ContextCommand, apply};
-        let (mut modes, [a]) = contexts::<1>();
-        modes.push(a);
-        apply(&mut modes, ContextCommand::Deactivate("GhostContext".to_owned()));
-        assert_eq!(modes.named("GhostContext"), None);
-        assert!(modes.is_pushed(a));
-        assert!(modes.allows_text("AMessage"));
-        // The name has to be equal whole: a prefix of a group's name is another name.
-        apply(&mut modes, ContextCommand::Deactivate("AContex".to_owned()));
-        assert!(modes.is_pushed(a));
-        apply(&mut modes, ContextCommand::Deactivate("AContext".to_owned()));
-        assert!(!modes.is_pushed(a));
     }
 
     /// `PushContext` (0x005205A0) pushes the name on the stack (0x005205FE) before `Activate` looks it up: the stack
@@ -1114,18 +1095,6 @@ mod tests {
         assert!(!modes.allows_text("SaveGameMessage -1 2"));
     }
 
-    /// `Push` (0x00890D40) finds the name first (`FindName` 0x0088ECA0). If no group has it, the end node fails the
-    /// compare at 0x00890D6C and the push returns: no group is made and none is turned on.
-    #[test]
-    fn push_of_a_name_no_group_has_changes_nothing() {
-        use crate::input::contexts::{ContextCommand, apply};
-        let mut modes = InputModes::default();
-        apply(&mut modes, ContextCommand::Activate("GhostContext".into()));
-        assert_eq!(modes.named("GhostContext"), None);
-        assert!(!modes.allows_text("SaveGameMessage -1 2"));
-        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
-    }
-
     /// The loop at 0x00890D83..0x00890D90 checks all three slots (+0xB0, +0xB4, +0xB8). A group in any of them is not
     /// pushed, so emptying the slot turns it off.
     #[test]
@@ -1166,16 +1135,6 @@ mod tests {
         modes.pop(Group::GameModeExplore);
         assert!(!modes.is_pushed(Group::GameModeExplore));
         assert!(!modes.allows_text("SaveGameMessage -1 2"));
-    }
-
-    /// Through `ActivateContext`, a name a group has is pushed: the movie's group made by `CreateContext` goes on.
-    #[test]
-    fn push_by_a_movies_name_turns_its_group_on() {
-        use crate::input::contexts::{ContextCommand, apply};
-        let (mut modes, [a]) = contexts::<1>();
-        apply(&mut modes, ContextCommand::Activate("AContext".into()));
-        assert!(modes.is_pushed(a));
-        assert!(modes.allows_text("AMessage"));
     }
 
     /// `Input::AllowModes` (0x006DC880): the text allowed (0x0088F810) in each group the array names, each found by

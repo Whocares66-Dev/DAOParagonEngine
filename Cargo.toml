@@ -20,6 +20,7 @@ paragon-convert = { path = "crates/convert" }
 paragon-data = { path = "crates/data" }
 paragon-formats = { path = "crates/formats" }
 paragon-gui = { path = "crates/paragon-gui" }
+paragon-input = { path = "crates/paragon-input" }
 paragon-math = { path = "crates/paragon-math" }
 paragon-native = { path = "crates/paragon-native" }
 paragon-physics = { path = "crates/paragon-physics" }
@@ -84,6 +85,9 @@ opt-level = 1
 [profile.dev.package.paragon-core]
 opt-level = 3
 
+[profile.dev.package.paragon-input]
+opt-level = 3
+
 [profile.dev.package.paragon-math]
 opt-level = 3
 
@@ -103,6 +107,9 @@ opt-level = 3
 # over the day's trains, went from 246 to 336 s at 3 to about 30 s warm at 1 for a patch touching one file of core. The
 # per-level figures of a single quiet run are still to be measured. The game itself keeps core at 3.
 [profile.test.package.paragon-core]
+opt-level = 1
+
+[profile.test.package.paragon-input]
 opt-level = 1
 
 [profile.test.package.paragon-math]

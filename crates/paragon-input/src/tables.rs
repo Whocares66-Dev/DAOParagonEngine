@@ -11,8 +11,6 @@
 //!
 //! A transcription kept whole: not every input, action or key has a reader in Paragon yet.
 
-#![allow(dead_code)]
-
 use super::word::InputWord;
 
 /// A numbered input (`RegisterInputNames` 0x00895F10): what the bindings drive and the groups allow or bar.
@@ -2170,7 +2168,6 @@ pub const GROUP_RULES: &[(Group, Rule)] = &[
 /// An action of the controls screen (`GroupedInputs`, registered by `AddAction` 0x00894530): what the player binds
 /// two keys to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[allow(clippy::enum_variant_names)] // the engine's names: PerformPrimaryAction, PerformSecondaryAction
 pub enum Action {
     SelectPartyMember1,
     SelectPartyMember2,
@@ -3938,7 +3935,7 @@ pub fn parse(text: &str) -> InputWord {
 }
 
 fn input_word_parse(text: &str) -> Option<InputWord> {
-    use crate::{SPACE_AND_TAB, trim};
+    use paragon_math::parse::{SPACE_AND_TAB, trim};
     let pieces: Vec<&str> = text.split(KEY_TEXT_SEPARATORS).filter(|p| !p.is_empty()).collect();
     let (name, prefixes) = pieces.split_last()?;
     let mut modifiers = super::word::Modifiers::NONE;

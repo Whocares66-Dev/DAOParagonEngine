@@ -36,7 +36,7 @@ impl ClickTimes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::word::mouse;
+    use crate::word::mouse;
 
     /// Fixture: a time well after the clock's start, milliseconds.
     const T: u32 = 10_000;

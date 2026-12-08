@@ -164,8 +164,8 @@ pub enum ModeCursor {
 /// `GameMode::UpdateCursorShape` (0x00694800) and its overrides: the cursor `mode` asks for. The base's is every mode
 /// that does not override it: the loading, GUI, character creation, party picker, fixed, fly-camera, dead and
 /// start-menu modes.
-pub fn update_cursor_shape(mode: crate::gui::GameMode) -> ModeCursor {
-    use crate::gui::GameMode;
+pub fn update_cursor_shape(mode: paragon_types::GameMode) -> ModeCursor {
+    use paragon_types::GameMode;
     match mode {
         GameMode::Explore | GameMode::Combat => ModeCursor::Pick,
         GameMode::Dialog | GameMode::Cutscene | GameMode::Movie => ModeCursor::Idle,
@@ -264,8 +264,8 @@ pub struct PickCountdowns {
 
 impl PickCountdowns {
     /// The countdown of `mode`'s object.
-    pub fn of(&mut self, mode: crate::gui::GameMode) -> &mut PickCountdown {
-        if mode == crate::gui::GameMode::Combat {
+    pub fn of(&mut self, mode: paragon_types::GameMode) -> &mut PickCountdown {
+        if mode == paragon_types::GameMode::Combat {
             &mut self.combat
         } else {
             &mut self.explore
@@ -462,8 +462,8 @@ mod tests {
     /// target alone.
     #[test]
     fn update_cursor_shape_0x0070f600_reads_its_buttons_through_the_groups() {
-        use crate::input::modes::{InputModes, Slot};
-        use crate::input::tables::{Group, NumberedInput};
+        use crate::modes::{InputModes, Slot};
+        use crate::tables::{Group, NumberedInput};
         let allowed = |cursor: Group, input: NumberedInput| {
             let mut modes = InputModes::default();
             modes.activate(Slot::GameMode, Group::GameModeExplore);
@@ -692,7 +692,7 @@ mod tests {
     /// `GUISystem::SetCursor` (0x00523960) shows the interface's own cursor.
     #[test]
     fn update_cursor_shape_0x00694800_asks_the_base_modes_for_the_interface_cursor() {
-        use crate::gui::GameMode;
+        use paragon_types::GameMode;
         for mode in [
             GameMode::Dead,
             GameMode::Gui,
@@ -713,7 +713,7 @@ mod tests {
     /// the pointer (0x0070F600), a conversation, a cutscene and a movie have the idle cursor (0x0068CD50).
     #[test]
     fn update_cursor_shape_0x00694800_is_overridden_by_explore_combat_and_the_idle_modes() {
-        use crate::gui::GameMode;
+        use paragon_types::GameMode;
         assert_eq!(update_cursor_shape(GameMode::Explore), ModeCursor::Pick);
         assert_eq!(update_cursor_shape(GameMode::Combat), ModeCursor::Pick);
         for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Movie] {
@@ -726,7 +726,7 @@ mod tests {
     /// and the name reaching the platform is only ever the interface's own cursor of that frame.
     #[test]
     fn update_cursor_shape_0x00694800_asks_the_same_every_frame() {
-        use crate::gui::GameMode;
+        use paragon_types::GameMode;
         let first = update_cursor_shape(GameMode::Gui);
         for _ in 0..3 {
             assert_eq!(update_cursor_shape(GameMode::Gui), first);
@@ -800,7 +800,7 @@ mod tests {
     /// explore's goes on where it was.
     #[test]
     fn game_mode_explore_update_0x00712f90_explore_and_combat_count_down_apart() {
-        use crate::gui::GameMode;
+        use paragon_types::GameMode;
         let mut countdowns = PickCountdowns::default();
         let pointer = (10, 20);
         assert!(countdowns.of(GameMode::Explore).explore_update(0.01, false, pointer));

@@ -5243,6 +5243,7 @@ dependencies = [
  "bevy_state",
  "paragon-audio",
  "paragon-camera",
+ "paragon-input",
  "paragon-math",
  "paragon-physics",
  "paragon-rendering",
@@ -5282,6 +5283,15 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "wgpu",
+]
+
+[[package]]
+name = "paragon-input"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "paragon-math",
+ "paragon-types",
 ]
 
 [[package]]

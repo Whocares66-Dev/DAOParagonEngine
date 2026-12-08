@@ -12,17 +12,13 @@
 //! casts the cursor's ray and runs the systems.
 
 pub mod aim;
-pub mod bindings;
-pub mod clicks;
 pub mod contexts;
 #[cfg(test)]
 mod contract_tests;
-pub mod cursor;
 pub mod explore;
-pub mod modes;
 pub mod pick;
-pub mod tables;
-pub mod word;
+
+pub use paragon_input::{bindings, clicks, cursor, modes, tables, word};
 
 use tables::NumberedInput;
 
