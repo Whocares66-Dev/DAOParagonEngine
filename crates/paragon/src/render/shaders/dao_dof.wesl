@@ -69,27 +69,28 @@ fn near_coc(blurred: vec4<f32>, original: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(blurred.rgb, 2.0 * max(blurred.a, original.a) - original.a);
 }
 
+// Shared seven-tap kernel; each stage chooses the original CoC independently.
+fn blur_coc(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
+    var sum = vec4<f32>(0.0);
+    for (var k = 0; k < 7; k++) {
+        sum += textureSample(first, point_sampler, uv + f32(k - 3) * step) * WEIGHTS[k];
+    }
+    return sum;
+}
+
 // HBlurCoC (fBlurWidth, fWindowWidth, the half-size target's as the file says): seven taps a WeightBlur of its texel
 // apart along x, from the downsampled circle.
 @fragment
 fn dof_hblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let step = vec2<f32>(value(0u) / value(1u), 0.0);
-    var sum = vec4<f32>(0.0);
-    for (var k = 0; k < 7; k++) {
-        sum += textureSample(first, point_sampler, in.uv + f32(k - 3) * step) * WEIGHTS[k];
-    }
-    return near_coc(sum, textureSample(first, point_sampler, in.uv));
+    let blurred = blur_coc(in.uv, vec2<f32>(value(0u) / value(1u), 0.0));
+    return near_coc(blurred, textureSample(first, point_sampler, in.uv));
 }
 
 // VBlurCoC (fBlurWidth, fWindowHeight): the same along y over the horizontal blur; the original is still the downsampled circle (second).
 @fragment
 fn dof_vblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let step = vec2<f32>(0.0, value(0u) / value(1u));
-    var sum = vec4<f32>(0.0);
-    for (var k = 0; k < 7; k++) {
-        sum += textureSample(first, point_sampler, in.uv + f32(k - 3) * step) * WEIGHTS[k];
-    }
-    return near_coc(sum, textureSample(second, point_sampler, in.uv));
+    let blurred = blur_coc(in.uv, vec2<f32>(0.0, value(0u) / value(1u)));
+    return near_coc(blurred, textureSample(second, point_sampler, in.uv));
 }
 
 // SmallBlur (fBlurWidth, fWindowWidth, fWindowHeight): the four corners half an ArtifactBlur of a texel from the pixel, averaged.

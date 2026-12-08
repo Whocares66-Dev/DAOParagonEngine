@@ -2,7 +2,7 @@
 
 use super::{FrameTarget, FrameTargets};
 use bevy::render::render_resource::{
-    Extent3d, TextureDescriptor, TextureDimension, TextureUsages, TextureViewDescriptor,
+    Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor,
 };
 use bevy::render::renderer::RenderDevice;
 use bevy::render::view::ViewTarget;
@@ -46,7 +46,14 @@ impl FrameTargets {
                 sample_count: 1,
                 dimension: TextureDimension::D2,
                 format,
-                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                usage: TextureUsages::RENDER_ATTACHMENT
+                    | TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::COPY_DST
+                    | if format == TextureFormat::Rgba8Unorm {
+                        TextureUsages::STORAGE_BINDING
+                    } else {
+                        TextureUsages::empty()
+                    },
                 view_formats: &[],
             });
             let target_view = texture.create_view(&TextureViewDescriptor::default());

@@ -20,6 +20,7 @@ struct PassValues {
 @group(0) @binding(4) var<uniform> values: PassValues;
 
 const LUMA: vec3<f32> = vec3<f32>(0.2125, 0.7154, 0.0721);
+const BLUR_WEIGHTS: array<f32, 7> = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
 const TAU: f32 = 6.2831853;
 
 fn value(i: u32) -> f32 {
@@ -118,9 +119,8 @@ fn fade_distort(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 // pixel shader weighs them 0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05 (alpha 1).
 fn blur_tapped(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
     var sum = vec3<f32>(0.0);
-    let weights = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
     for (var k = 0; k < 7; k++) {
-        sum += frame_at(uv + f32(k - 3) * step, linear_sampler) * weights[k];
+        sum += frame_at(uv + f32(k - 3) * step, linear_sampler) * BLUR_WEIGHTS[k];
     }
     return vec4<f32>(sum, 1.0);
 }

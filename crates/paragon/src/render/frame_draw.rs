@@ -21,14 +21,14 @@ use bevy::core_pipeline::tonemapping::tonemapping;
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_resource::binding_types::{
-    sampler, texture_2d, texture_depth_2d_multisampled, uniform_buffer,
+    sampler, texture_2d, texture_depth_2d_multisampled, texture_storage_2d, uniform_buffer,
 };
 use bevy::render::render_resource::{
     BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation, BlendState,
-    CachedRenderPipelineId, ColorTargetState, ColorWrites, DynamicUniformBuffer, Extent3d, FilterMode, FragmentState,
-    PipelineCache, RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
-    TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
-    TextureViewDescriptor,
+    CachedComputePipelineId, CachedRenderPipelineId, ColorTargetState, ColorWrites, ComputePipelineDescriptor,
+    DynamicUniformBuffer, Extent3d, FilterMode, FragmentState, PipelineCache, RenderPipelineDescriptor, Sampler,
+    SamplerBindingType, SamplerDescriptor, ShaderStages, StorageTextureAccess, TextureDescriptor, TextureDimension,
+    TextureFormat, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor,
 };
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::view::ViewTarget;
@@ -132,6 +132,7 @@ impl Plugin for FrameDrawPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/dao_frame.wesl");
         embedded_asset!(app, "shaders/dao_dof.wesl");
+        embedded_asset!(app, "shaders/dao_frame_compute.wgsl");
         app.add_plugins(ExtractResourcePlugin::<FadeMasks>::default())
             .add_systems(Startup, load_masks);
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -171,6 +172,10 @@ fn extract_plan(
 pub(crate) struct FramePipelines {
     frame_layout: BindGroupLayoutDescriptor,
     dof_layout: BindGroupLayoutDescriptor,
+    compute_frame_layout: BindGroupLayoutDescriptor,
+    compute_dof_layout: BindGroupLayoutDescriptor,
+    compute_shader: Handle<Shader>,
+    compute_ids: HashMap<usize, CachedComputePipelineId>,
     point: Sampler,
     linear: Sampler,
     /// A texture a pass doesn't read.
@@ -218,6 +223,24 @@ fn init_pipelines(
             ),
         ),
     );
+    let compute_entries = BindGroupLayoutEntries::sequential(
+        ShaderStages::COMPUTE,
+        (
+            colour(),
+            colour(),
+            sampler(SamplerBindingType::Filtering),
+            sampler(SamplerBindingType::Filtering),
+            uniform_buffer::<PassValues>(true),
+            texture_storage_2d(TextureFormat::Rgba8Unorm, StorageTextureAccess::WriteOnly),
+        ),
+    );
+    let compute_frame_layout = BindGroupLayoutDescriptor::new("dao_frame_compute_layout", &compute_entries);
+    let mut dof_entries = compute_entries.to_vec();
+    dof_entries.extend_from_slice(&BindGroupLayoutEntries::with_indices(
+        ShaderStages::COMPUTE,
+        ((6, texture_depth_2d_multisampled()),),
+    ));
+    let compute_dof_layout = BindGroupLayoutDescriptor::new("dao_dof_compute_layout", &dof_entries);
     // Clamped at the edges, point and linear as the effects' states say.
     let point = device.create_sampler(&SamplerDescriptor {
         mag_filter: FilterMode::Nearest,
@@ -248,6 +271,10 @@ fn init_pipelines(
     commands.insert_resource(FramePipelines {
         frame_layout,
         dof_layout,
+        compute_frame_layout,
+        compute_dof_layout,
+        compute_shader: assets.load("embedded://paragon/render/shaders/dao_frame_compute.wgsl"),
+        compute_ids: HashMap::new(),
         point,
         linear,
         blank,
@@ -295,6 +322,20 @@ fn prepare_pipelines(
     for view in &views {
         let format = view.main_texture_format();
         for (at, semantic) in SEMANTICS.iter().enumerate() {
+            if semantic.workgroup_size().is_some() && !pipelines.compute_ids.contains_key(&at) {
+                let layout = match semantic.family {
+                    Family::Frame => pipelines.compute_frame_layout.clone(),
+                    Family::Dof => pipelines.compute_dof_layout.clone(),
+                };
+                let id = cache.queue_compute_pipeline(ComputePipelineDescriptor {
+                    label: Some(format!("dao_compute_{}", semantic.entry).into()),
+                    layout: vec![layout],
+                    shader: pipelines.compute_shader.clone(),
+                    entry_point: Some(semantic.entry.into()),
+                    ..default()
+                });
+                pipelines.compute_ids.insert(at, id);
+            }
             if pipelines.ids.contains_key(&(at, format)) {
                 continue;
             }
@@ -367,6 +408,40 @@ pub(crate) use dispatch::frame_effects;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compute_shader_parses() {
+        wgsl_parse::parse_str(include_str!("shaders/dao_frame_compute.wgsl")).expect("portable frame compute WGSL");
+    }
+
+    #[test]
+    fn only_unblended_offscreen_stages_have_compute_equivalents() {
+        let expected = [
+            ("bloom_mask", (8, 8)),
+            ("bloom_hblur", (64, 1)),
+            ("bloom_vblur", (1, 64)),
+            ("book_hblur", (64, 1)),
+            ("book_vblur", (1, 64)),
+            ("dof_downsample", (8, 8)),
+            ("dof_hblur", (64, 1)),
+            ("dof_vblur", (1, 64)),
+            ("dof_small", (8, 8)),
+        ];
+        for semantic in SEMANTICS {
+            let workgroup = expected
+                .iter()
+                .find(|(entry, _)| *entry == semantic.entry)
+                .map(|(_, group)| *group);
+            assert_eq!(semantic.workgroup_size(), workgroup, "{}", semantic.entry);
+        }
+        for (entry, _) in expected {
+            let original = SEMANTICS.iter().find(|s| s.entry == entry).expect("semantic");
+            for blend in [Blend::Add, Blend::Mix, Blend::Fade] {
+                let blended = Semantic { blend, ..*original };
+                assert_eq!(blended.workgroup_size(), None);
+            }
+        }
+    }
 
     /// HSLMatrix.vsh's rows go where the shaders read them, after the values they came from.
     #[test]

@@ -202,3 +202,18 @@ pub(super) fn hsl_matrix(values: &mut [f32; SLOTS]) {
         values[8 + i * 4..12 + i * 4].copy_from_slice(&row.to_array());
     }
 }
+
+impl Semantic {
+    /// Only the unblended blur/mask stages have compute equivalents.
+    pub(super) fn workgroup_size(&self) -> Option<(u32, u32)> {
+        if self.blend != Blend::None {
+            return None;
+        }
+        match self.entry {
+            "bloom_mask" | "dof_downsample" | "dof_small" => Some((8, 8)),
+            "bloom_hblur" | "book_hblur" | "dof_hblur" => Some((64, 1)),
+            "bloom_vblur" | "book_vblur" | "dof_vblur" => Some((1, 64)),
+            _ => None,
+        }
+    }
+}
