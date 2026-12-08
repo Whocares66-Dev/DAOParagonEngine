@@ -1,0 +1,1066 @@
+//! Mixer regression tests and shared audio test fixtures.
+
+use super::bus::send_of;
+use super::systems::{add_mode_hooks, drive, track_mode};
+use super::voice::{Live, State};
+use super::*;
+use crate::audio::reverb::NO_SEND;
+use crate::audio::soundbank::{EventRef, PcmData, SoundBank, Wave};
+use bevy::audio::Decodable;
+use bevy::prelude::*;
+use bevy::tasks::AsyncComputeTaskPool;
+use paragon_core::audio::event_properties::{SoundPlayParams, decibels_to_gain};
+use paragon_core::audio::mixer::pause_names;
+use paragon_core::audio::reverb_groups::{ReverbGroups, ReverbSend, reverb_dry, reverb_send};
+use paragon_core::audio::voice;
+use paragon_core::gui::GameMode;
+use paragon_formats::fev;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// A mixer that plays, with no bank behind it (its voices stay loading).
+pub(crate) fn test_mixer() -> Mixer {
+    AsyncComputeTaskPool::get_or_init(Default::default);
+    let mut m = Mixer::new(Arc::new(SoundBank::new(std::path::Path::new("."))));
+    m.off = false;
+    m
+}
+
+/// What to play: a wave of a bank that is not there, at full gain.
+pub(crate) fn test_spec() -> VoiceSpec {
+    let wave = Wave {
+        bank: "none".into(),
+        index: 0,
+    };
+    VoiceSpec::new("test", wave, 1.0)
+}
+
+/// Heard from `at`, rolled off by its own curve from 1 m to 10 m, occludable, at the scale 1.
+pub(crate) fn spatial(at: Vec3) -> Spatial {
+    Spatial {
+        at,
+        min: 1.0,
+        max: 10.0,
+        envelope: None,
+        occludable: true,
+        scale: 1.0,
+        custom_rolloff: true,
+        relative: false,
+    }
+}
+
+/// A voice that sounds as `entity`, a wave of no samples with `seconds` left from its start, at full gain.
+fn sounding(entity: Entity, seconds: f32) -> Live {
+    Live {
+        entity,
+        pcm: Arc::new(PcmData {
+            samples: Vec::new(),
+            rate: 100,
+            channels: 1,
+            markers: Vec::new(),
+        }),
+        start: 0.0,
+        lead: 0.0,
+        controls: Arc::new(Controls::default()),
+        seconds,
+        age: 0.0,
+        fade: 1.0,
+        target: 1.0,
+        rate: f32::INFINITY,
+        stopping: false,
+    }
+}
+
+fn clip(samples: Vec<i16>, channels: u16, start: usize, lead: usize, looping: bool) -> Clip {
+    let controls = Arc::new(Controls::default());
+    controls.set(1.0, 0.5);
+    Clip {
+        pcm: Arc::new(PcmData {
+            samples,
+            rate: 100,
+            channels,
+            markers: vec![],
+        }),
+        controls,
+        start,
+        lead,
+        looping,
+        tap: None,
+        bus: None,
+    }
+}
+
+#[test]
+fn an_event_sends_to_the_listeners_reverb_unless_its_group_is_gui_music_or_master() {
+    let mut g = paragon_core::audio::reverb_groups::ReverbGroups::default();
+    g.set_reverb("hall", 0.0);
+    g.set_reverb_presets(&["hall".into(), "cave".into(), String::new()]);
+    // No preset of its own: group 1, FMOD instance 0.
+    assert_eq!(send_of("bhm100/amb/wind", "", false, &g), 0);
+    // A preset a group holds: that group's instance (group 2 holds "cave" after the listener's "hall"... by name).
+    assert_eq!(send_of("bhm100/amb/drip", "cave", false, &g), 1);
+    // A preset no group holds falls back to the listener's.
+    assert_eq!(send_of("bhm100/amb/drip", "nowhere", false, &g), 0);
+    // gui, music and master are dry; so is the music's voice.
+    assert_eq!(send_of("glo_gui/gui/click", "", false, &g), NO_SEND);
+    assert_eq!(send_of("x/music/theme", "", false, &g), NO_SEND);
+    assert_eq!(send_of("x/master/y", "", false, &g), NO_SEND);
+    assert_eq!(send_of("a/b/c", "", true, &g), NO_SEND);
+    // audio_cat keeps its authored sends: none of ours.
+    assert_eq!(send_of("audio_cat/duck", "", false, &g), NO_SEND);
+}
+
+fn test_voice(m: &mut Mixer, category: &str) -> VoiceId {
+    m.play(VoiceSpec {
+        category: category.into(),
+        ..test_spec()
+    })
+}
+
+/// `GameModePartyPicker::Enter` (0x0076CF40) shall hold `ambient` and `vfxamb_combat` (0x0076CFD5, 0x0076D00B) as
+/// the switch enters the picker, and its `Leave` (0x0076BEC0) let them go (0x0076C0B8, 0x0076C0F0) as the switch
+/// leaves it, at the switch; a switch between other modes shall touch neither.
+#[test]
+fn the_pickers_enter_and_leave_hold_and_release_its_categories_at_the_switch() {
+    let mut m = test_mixer();
+    let ambient = test_voice(&mut m, "ambient");
+    let combat = test_voice(&mut m, "vfxamb_combat");
+    let mut app = App::new();
+    crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+    app.insert_resource(m).add_plugins(crate::modes::ModesPlugin);
+    add_mode_hooks(&mut app);
+    app.update();
+    let held = |app: &App| {
+        let m = app.world().resource::<Mixer>();
+        (m.is_held(ambient), m.is_held(combat))
+    };
+    assert_eq!(held(&app), (false, false));
+    crate::modes::enter_for_test(app.world_mut(), GameMode::Gui);
+    assert_eq!(held(&app), (false, false), "another mode's switch");
+    crate::modes::enter_for_test(app.world_mut(), GameMode::PartyPicker);
+    assert_eq!(held(&app), (true, true), "the picker's enter");
+    crate::modes::enter_for_test(app.world_mut(), GameMode::Explore);
+    assert_eq!(held(&app), (false, false), "the picker's leave");
+}
+
+/// `ForScript_PlaySound` 0x005BC7F0 sets the block's volume (0x005BC8AC) and pitch offset (0x005BC8BF) on its new
+/// instance before `Start` (0x005BC8FC): each voice of the instance, not yet sounding, takes the gain on its own
+/// and the offset added to its own pitch; a voice of another instance is untouched.
+#[test]
+fn for_script_play_sound_settings_reach_only_the_new_instances_voices_before_they_sound() {
+    let mut m = test_mixer();
+    let a = test_voice(&mut m, "ambient");
+    let b = test_voice(&mut m, "ambient");
+    let other = test_voice(&mut m, "ambient");
+    m.voices.get_mut(&b).unwrap().spec.gain = 0.5;
+    m.voices.get_mut(&b).unwrap().spec.pitch = 0.25;
+    let params = SoundPlayParams {
+        volume: Some(-6.0),
+        pitch_offset: Some(0.5),
+    };
+    m.apply_play_params(&[a, b], &params);
+    let gain = decibels_to_gain(-6.0);
+    assert!(matches!(m.voices[&a].state, State::Loading(_)));
+    assert_eq!((m.voices[&a].spec.gain, m.voices[&a].spec.pitch), (gain, 0.5));
+    assert_eq!((m.voices[&b].spec.gain, m.voices[&b].spec.pitch), (0.5 * gain, 0.75));
+    assert_eq!((m.voices[&other].spec.gain, m.voices[&other].spec.pitch), (1.0, 0.0));
+}
+
+/// A block of no flags (the null block of every caller but `PlayPhaseSound`) leaves the voices as the event made
+/// them.
+#[test]
+fn for_script_play_sound_without_settings_leaves_the_voices_as_they_are() {
+    let mut m = test_mixer();
+    let a = test_voice(&mut m, "ambient");
+    m.apply_play_params(&[a], &SoundPlayParams::default());
+    assert_eq!((m.voices[&a].spec.gain, m.voices[&a].spec.pitch), (1.0, 0.0));
+}
+
+// SetCategoryPaused 0x005B7540, 0x005B7684: the backend's category is paused whatever the name, one the instance
+// walk never reaches (footsteps is neither ambient, vfxamb_combat nor VO…, 0x005B75BB) included.
+#[test]
+fn set_category_paused_0x005b7540_holds_the_backends_category_for_any_name() {
+    let mut m = test_mixer();
+    let steps = test_voice(&mut m, "footsteps");
+    m.set_category_paused("footsteps", true);
+    assert!(m.is_held(steps));
+}
+
+// 0x005B7684: the category itself is held (the backend's), so a voice of it begun after the pause is held too,
+// until resumed.
+#[test]
+fn set_category_paused_0x005b7540_holds_voices_begun_after_the_pause() {
+    let mut m = test_mixer();
+    m.set_category_paused("footsteps", true);
+    let later = test_voice(&mut m, "footsteps");
+    assert!(m.is_held(later));
+    m.set_category_paused("footsteps", false);
+    assert!(!m.is_held(later));
+}
+
+// 0x005B75A7 ambient, 0x005B75B7 vfxamb_combat and 0x005B75BB a name with VO at its start: the instances of that
+// category (0x005B763C) are paused (0x005B6670) in the same call, and resumed (0x005B6690) by the call that lets it
+// go. The callers' names: the party picker's (0x0076CFD5, 0x0076D00B) and the pause's speech
+// (0x005D687B..0x005D68E3).
+#[test]
+fn set_category_paused_0x005b7540_holds_the_walked_names_instances_at_once() {
+    let mut m = test_mixer();
+    let names = paragon_core::audio::categories::PARTY_PICKER_CATEGORIES
+        .iter()
+        .chain(paragon_core::audio::categories::PAUSE_SPEECH_CATEGORIES.iter());
+    for name in names {
+        let v = test_voice(&mut m, &name.to_ascii_lowercase());
+        m.set_category_paused(name, true);
+        assert!(m.is_held(v), "{name}: held by the call");
+        m.set_category_paused(name, false);
+        assert!(!m.is_held(v), "{name}: let go by the call");
+    }
+}
+
+// 0x005B763C: an instance whose category is another name is not touched; the backend's category holds its children
+// (vfxamb_combat under vfxambient, `parent_category`), not its siblings or its parent.
+#[test]
+fn set_category_paused_0x005b7540_holds_the_named_category_and_its_children_only() {
+    let mut m = test_mixer();
+    let ambient = test_voice(&mut m, "ambient");
+    let speech = test_voice(&mut m, "voambient");
+    let steps = test_voice(&mut m, "footsteps");
+    m.set_category_paused("ambient", true);
+    assert!(m.is_held(ambient) && !m.is_held(speech) && !m.is_held(steps));
+    let parent = test_voice(&mut m, "vfxambient");
+    let child = test_voice(&mut m, "vfxamb_combat");
+    m.set_category_paused("vfxambient", true);
+    assert!(
+        m.is_held(parent) && m.is_held(child),
+        "the parent's pause holds its child"
+    );
+    m.set_category_paused("vfxambient", false);
+    m.set_category_paused("vfxamb_combat", true);
+    assert!(
+        m.is_held(child) && !m.is_held(parent),
+        "the child's pause does not hold its parent"
+    );
+}
+
+// 0x005B7583: with no backend (+0x90 null; here the mixer off) nothing is paused.
+#[test]
+fn set_category_paused_0x005b7540_with_no_backend_does_nothing() {
+    let mut m = test_mixer();
+    let ambient = test_voice(&mut m, "ambient");
+    m.off = true;
+    m.set_category_paused("ambient", true);
+    assert!(!m.is_held(ambient));
+    assert!(m.paused_categories.is_empty());
+}
+
+// 0x005B7684 with false, and 0x005B6690 for the walked names: a voice held since before the call sounds again, and
+// the other categories held stay held.
+#[test]
+fn set_category_paused_0x005b7540_resuming_lets_the_held_voices_go() {
+    let mut m = test_mixer();
+    let ambient = test_voice(&mut m, "ambient");
+    let steps = test_voice(&mut m, "footsteps");
+    m.set_category_paused("ambient", true);
+    m.set_category_paused("footsteps", true);
+    m.set_category_paused("ambient", false);
+    assert!(!m.is_held(ambient));
+    assert!(m.is_held(steps), "another category's pause stands");
+    m.set_category_paused("footsteps", false);
+    assert!(!m.is_held(steps));
+    assert!(m.paused_categories.is_empty());
+}
+
+// OnStart 0x005B9170 pauses each category of its #pause: orders; OnStop 0x005B9250 resumes them and clears the
+// list. OnStart: 0x005B917A and 0x005B918F (the duck list, none or empty: the pauses follow), 0x005B9196 and
+// 0x005B91A5 (the walk's bounds, Rust's slices), 0x005B91BF (the next duck); then 0x005B91C9 and 0x005B91EE (no
+// categories: return), 0x005B91FB and 0x005B921A (bounds), 0x005B9242 (the next category). OnStop: the same at
+// 0x005B925A, 0x005B926F, 0x005B9276, 0x005B9285, 0x005B929F (ducks) and 0x005B92AF, 0x005B92D1, 0x005B92DB,
+// 0x005B92F7, 0x005B931C (categories). The ducks' half is ducking.rs's, where a duck restarts per envelope; an
+// event with no `#pause:` order has no category to walk and starts and ends with nothing paused.
+#[test]
+fn an_event_pauses_its_categories_as_it_starts_and_gives_them_back_as_it_ends() {
+    let names = [
+        "music_state",
+        "#pause:movement",
+        "#pause:VOambient_ss, 33,0,33,-6",
+        "#pause:movement",
+        "#duck:music,1,1,1,-6",
+    ];
+    let orders = pause_names(names.into_iter());
+    assert_eq!(orders, ["movement", "VOambient_ss"], "once each, the first field");
+    let mut m = test_mixer();
+    let quiet = test_voice(&mut m, "voambient_ss");
+    let event_voice = test_voice(&mut m, "cutscene");
+    m.begin_pauses(&[event_voice], orders);
+    assert!(
+        m.is_held(quiet),
+        "0x005B9235: SetCategoryPaused(category, true) for each"
+    );
+    assert!(m.paused_categories.contains("movement"));
+    m.end_voice(event_voice);
+    assert!(!m.is_held(quiet), "0x005B930F: resumed as the instance stops");
+    assert!(m.paused_categories.is_empty());
+    assert!(!m.alive(event_voice));
+    // No orders: no category is walked.
+    let plain = test_voice(&mut m, "cutscene");
+    m.begin_pauses(&[plain], Vec::new());
+    assert!(m.paused_categories.is_empty());
+    m.end_voice(plain);
+    assert!(m.paused_categories.is_empty());
+}
+
+/// An event of no layers whose parameters are named `names`, in a project of its own.
+fn event_named(path: &str, names: &[&str]) -> EventRef {
+    let event = fev::Event {
+        simple: true,
+        name: path.rsplit('/').next().unwrap_or(path).into(),
+        guid: [0; 16],
+        volume: 1.0,
+        pitch: 0.0,
+        pitch_randomization: 0.0,
+        volume_randomization: 0.0,
+        unknown16: 0,
+        max_playbacks: 1,
+        unknown24: 0,
+        mode: 0,
+        min_distance: 1.0,
+        max_distance: 10.0,
+        flags2: 0,
+        speakers: [0.0; 8],
+        cone_inside: 360.0,
+        cone_outside: 360.0,
+        cone_outside_volume: 1.0,
+        max_playbacks_behaviour: 0,
+        doppler: 0.0,
+        reverb_dry: 0.0,
+        reverb_wet: 0.0,
+        spread: 0.0,
+        fade_in_ms: 0,
+        fade_out_ms: 0,
+        spawn_intensity: 0.0,
+        spawn_intensity_randomization: 0.0,
+        pan_level: 0.0,
+        position_randomization: 0,
+        layers: Vec::new(),
+        parameters: names
+            .iter()
+            .map(|n| fev::Parameter {
+                name: (*n).into(),
+                velocity: 0.0,
+                min: 0.0,
+                max: 1.0,
+                flags: 0,
+                seek_speed: 0.0,
+                unknown: [0; 2],
+            })
+            .collect(),
+        properties: Vec::new(),
+        unknown_tail: 1,
+        category: "cutscene".into(),
+    };
+    let project = fev::Project {
+        version: fev::VERSION,
+        unknown: [0; 2],
+        name: "test".into(),
+        banks: Vec::new(),
+        categories: fev::Category {
+            name: "master".into(),
+            volume: 1.0,
+            pitch: 0.0,
+            unknown: [0; 2],
+            children: Vec::new(),
+        },
+        groups: Vec::new(),
+        templates: Vec::new(),
+        definitions: Vec::new(),
+        reverbs: Vec::new(),
+        trailer: Vec::new(),
+    };
+    EventRef {
+        fev: Arc::new(paragon_data::sound_files::Project {
+            project,
+            events: vec![paragon_data::sound_files::ProjectEvent {
+                path: path.into(),
+                event,
+            }],
+        }),
+        index: 0,
+        asked: path.into(),
+        line: None,
+    }
+}
+
+// OnStart 0x005B9170, 0x005B917A..0x005B91BF: every `#duck:` order of the instance starts as it does
+// (SoundDuck::OnStart 0x005B6240), its ducks run while it sounds, the first voice standing for the instance.
+#[test]
+fn on_start_0x005b9170_starts_the_events_ducks() {
+    let mut m = test_mixer();
+    let event = event_named(
+        "x/vo/1_m",
+        &["#duck:music,500,0,2000,-6", "#duck:ambient,500,0,2000,-3"],
+    );
+    let (a, b) = (
+        test_voice(&mut m, "voconversation"),
+        test_voice(&mut m, "voconversation"),
+    );
+    m.on_start(&[a, b], &event);
+    let running: Vec<VoiceId> = m.ducking_events().iter().map(|(v, _)| *v).collect();
+    assert_eq!(running, [a]);
+    assert_eq!(
+        m.ducking_events()[0].1.event().parameters.len(),
+        2,
+        "both orders, the event's own"
+    );
+}
+
+// 0x005B91C1..0x005B9242: each category of the event's `#pause:` orders is paused (SetCategoryPaused(name, true)).
+#[test]
+fn on_start_0x005b9170_pauses_each_category_its_orders_name() {
+    let mut m = test_mixer();
+    let event = event_named("x/cs/score", &["#pause:movement", "volume", "#pause:VOambient,1,2"]);
+    let steps = test_voice(&mut m, "movement");
+    let speech = test_voice(&mut m, "voambient");
+    let other = test_voice(&mut m, "footsteps");
+    let v = test_voice(&mut m, "cutscene");
+    m.on_start(&[v], &event);
+    assert!(m.is_held(steps) && m.is_held(speech));
+    assert!(!m.is_held(other), "a category no order names plays on");
+}
+
+// The list at +0x8C holds each name once (ParseEventParameters' FindOrAppend), so OnStart pauses a twice-named
+// category once, and OnStop gives it back once.
+#[test]
+fn on_start_0x005b9170_pauses_a_category_named_twice_once() {
+    let event = event_named("x/cs/score", &["#pause:movement", "#pause:movement,1"]);
+    assert_eq!(pause_orders(&event), ["movement"]);
+    let mut m = test_mixer();
+    let v = test_voice(&mut m, "cutscene");
+    m.on_start(&[v], &event);
+    m.end_voice(v);
+    assert!(m.paused_categories.is_empty());
+}
+
+// 0x005B918F and 0x005B91EE: an event with no orders walks two empty lists: no duck started, no category paused.
+#[test]
+fn on_start_0x005b9170_with_no_orders_changes_nothing() {
+    let mut m = test_mixer();
+    let event = event_named("glo_gui/gui/click", &["volume", "#music:"]);
+    let v = test_voice(&mut m, "gui");
+    m.on_start(&[v], &event);
+    assert!(m.ducking_events().is_empty());
+    assert!(m.paused_categories.is_empty());
+}
+
+// SoundEventInstance::Start 0x005BACD2..0x005BAD02: OnStart (the ducks, the pauses), then a non-empty track to
+// PlayTrack, whoever started the event and with no voice sounding (an event out of earshot, a cut's switch event of
+// no sound).
+#[test]
+fn a_start_runs_its_pauses_and_hands_its_track_with_or_without_a_voice() {
+    let mut m = test_mixer();
+    let switch = event_named("music/cutscene/switch", &["#pause:movement", "#music:stinger,1,500"]);
+    m.on_start(&[], &switch);
+    let orders = m.take_music_orders();
+    assert_eq!(orders.len(), 1);
+    assert_eq!((orders[0].track.as_str(), orders[0].return_to_main), ("stinger", true));
+    assert!(m.take_music_orders().is_empty(), "each start hands its track once");
+    let v = test_voice(&mut m, "cutscene");
+    m.on_start(&[v], &switch);
+    assert!(
+        m.paused_categories.contains("movement"),
+        "OnStart's pauses (0x005BACD2)"
+    );
+    assert_eq!(m.take_music_orders().len(), 1);
+    // No order, or an empty track (0x005BACDE): nothing handed.
+    let plain = event_named("glo_gui/gui/click", &["#music:", "volume"]);
+    m.on_start(&[], &plain);
+    assert!(m.take_music_orders().is_empty());
+}
+
+// ForScript_StopSound 0x005BA100: every voice of the event's instances, whoever started them, is stopped by its own
+// fade (`Stop(false)`, PUSH 0x0 at 0x005BA1D7), not at once; another event's voice and a voice of no event play on.
+#[test]
+fn stop_sound_fades_every_voice_of_the_event_and_no_other() {
+    /// Fixture: the voices' own fade-out, seconds.
+    const FADE: f32 = 0.5;
+    let mut m = test_mixer();
+    let event = event_named("glo_gui/gui/click", &[]);
+    let other = event_named("glo_gui/gui/hover", &[]);
+    let (a, b) = (test_voice(&mut m, "gui"), test_voice(&mut m, "gui"));
+    m.on_start(&[a], &event);
+    m.on_start(&[b], &event);
+    let c = test_voice(&mut m, "gui");
+    m.on_start(&[c], &other);
+    let bare = test_voice(&mut m, "gui");
+    for id in [a, b, c, bare] {
+        m.voices.get_mut(&id).unwrap().spec.fade_out = FADE;
+    }
+    m.stop_sound("glo_gui/gui/click");
+    assert_eq!(m.voices[&a].stop_after, Some(FADE), "by its fade, not at once");
+    assert_eq!(m.voices[&b].stop_after, Some(FADE), "every instance, not the first");
+    assert_eq!(m.voices[&c].stop_after, None);
+    assert_eq!(m.voices[&bare].stop_after, None);
+    m.stop_sound("GLO_GUI/gui/hover");
+    assert_eq!(m.voices[&c].stop_after, None, "another case stops nothing (0x005BA1B0)");
+}
+
+// 0x005BA19B: the name compared is the instance's GetEventPath (0x005B6860), the path as it was asked, not the
+// bank's path: the asked string stops it, the bank's spelling does not.
+#[test]
+fn stop_sound_compares_the_name_the_event_was_asked_by() {
+    let mut m = test_mixer();
+    let mut event = event_named("glo_gui/gui/click", &[]);
+    event.asked = "GLO_GUI/Gui/click".into();
+    let v = test_voice(&mut m, "gui");
+    m.on_start(&[v], &event);
+    m.stop_sound("glo_gui/gui/click");
+    assert!(
+        m.voices[&v].stop_after.is_none(),
+        "the bank's spelling is not the instance's name"
+    );
+    m.stop_sound("GLO_GUI/Gui/click");
+    assert!(m.voices[&v].stop_after.is_some());
+}
+
+// Resolve 0x005BA530's fallback: a line played through a template first stops every instance named as the asked
+// path (StopByPath 0x005BA100), and its own voices go by GetEventPath 0x005B6860, the template's folder as loaded
+// and the line's name; another line's instance plays on.
+#[test]
+fn a_template_line_stops_the_asked_paths_instances_and_goes_by_its_own_name() {
+    let mut m = test_mixer();
+    let mut line = event_named("bank/VO/VOconversation", &[]);
+    line.asked = "bank/vo/1_m".into();
+    line.line = Some(paragon_core::audio::sound_manager::TemplateLine {
+        template: "bank/vo/VOconversation".into(),
+        index: 0,
+        line: "1_m".into(),
+    });
+    let earlier = test_voice(&mut m, "voconversation");
+    m.on_start(&[earlier], &line);
+    assert_eq!(m.voices[&earlier].event.as_deref(), Some("bank/vo/1_m"));
+    let other = test_voice(&mut m, "voconversation");
+    m.on_start(&[other], &event_named("bank/vo/2_m", &[]));
+    let now = test_voice(&mut m, "voconversation");
+    m.on_start(&[now], &line);
+    assert!(m.voices[&earlier].stop_after.is_some(), "the line's earlier instance");
+    assert!(m.voices[&now].stop_after.is_none(), "not the one starting");
+    assert!(m.voices[&other].stop_after.is_none(), "another line's");
+    // The line asked by its own path, `VO` and all, is not the template instance's name: nothing stops.
+    line.asked = "bank/VO/1_m".into();
+    let again = test_voice(&mut m, "voconversation");
+    m.on_start(&[again], &line);
+    assert!(m.voices[&now].stop_after.is_none());
+}
+
+// SoundEventInstance::OnStart 0x005B9170: every instance's start walks its ducks (0x005B917A..0x005B91BF,
+// SoundDuck::OnStart) and then its pauses, whoever started it; OnStop 0x005B9250 lets the ducks go on to hold and
+// release. So an event's `#duck:` orders run while its first voice sounds, from any start, and an event with none
+// has nothing to run.
+#[test]
+fn every_event_started_runs_its_ducks_while_its_voice_sounds() {
+    let mut m = test_mixer();
+    let ducks = event_named(
+        "arl100cs_sunset/score",
+        &["#duck:music,1000,0,1000,-60", "#pause:movement"],
+    );
+    let plain = event_named("glo_gui/gui/click", &["music_state"]);
+    let a = test_voice(&mut m, "cutscene");
+    let b = test_voice(&mut m, "cutscene");
+    m.on_start(&[a, b], &ducks);
+    let c = test_voice(&mut m, "gui");
+    m.on_start(&[c], &plain);
+    let running: Vec<VoiceId> = m.ducking_events().iter().map(|(v, _)| *v).collect();
+    assert_eq!(
+        running,
+        [a],
+        "the first voice stands for the instance; an event with no order adds none"
+    );
+    assert!(
+        m.paused_categories.contains("movement"),
+        "the pauses follow the ducks (0x005B91C9)"
+    );
+    m.end_voice(a);
+    assert!(
+        m.ducking_events().is_empty(),
+        "the voice ended: its ducks are let go to release"
+    );
+    assert!(m.paused_categories.is_empty());
+    // Nothing started: no instance, no ducks.
+    m.on_start(&[], &ducks);
+    assert!(m.ducking_events().is_empty());
+}
+
+// TestOcclusion 0x005B72E8: an event that is not there has no occlusion test; here only a voice that sounds is
+// visited. And the start's distance 0x005B7273 is the position itself for a head-relative voice (`Spatial::offset`,
+// tested above).
+#[test]
+fn only_a_sounding_spatial_voice_is_visited_by_the_occlusion_pass() {
+    let mut m = test_mixer();
+    let id = test_voice(&mut m, "vfx");
+    m.voices.get_mut(&id).unwrap().spec.spatial = Some(spatial(Vec3::ZERO));
+    let mut seen = 0;
+    m.each_spatial(&Volumes::default(), |_, _, _| seen += 1);
+    assert_eq!(seen, 0, "still loading: no event to test (0x005B72E8)");
+    let live = State::Live(Live {
+        fade: 0.5,
+        rate: 1.0,
+        ..sounding(World::new().spawn_empty().id(), 4.0)
+    });
+    m.voices.get_mut(&id).unwrap().state = live;
+    m.each_spatial(&Volumes::default(), |_, _, gain| {
+        seen += 1;
+        assert_eq!(gain, 0.5, "the volume times the fade");
+    });
+    assert_eq!(seen, 1);
+}
+
+// SoundEventInstance::Start 0x005BAC80: 0x005BACB7 and 0x005BAD27: an event that does not load starts nothing;
+// 0x005BACDE and 0x005BACEC: a music order of the event goes to the music controller (gamesound.rs's `#music:`
+// orders, which `PlayTrack` refuses without a theme); 0x005BAE2A: this mixer's play always takes the voice;
+// 0x005BAE5C and 0x005BAE90 (the category's count of instances), 0x005BAEBD (the length of the event) and
+// 0x005BAEEC (the result) have no part in what is heard here.
+#[test]
+fn a_voice_event_that_does_not_exist_starts_nothing() {
+    let mut m = test_mixer();
+    let l = Listener::default();
+    assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO, "").is_none());
+    m.off = true;
+    assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO, "").is_none());
+}
+
+// SetReverbPresetName 0x005B69A0, 0x005B69AC: the name is assigned to the instance's +0x54, replacing the one it
+// had; an empty name (PlayVoice's caller with none, 0x00A5DB7A) replaces it with empty.
+#[test]
+fn set_reverb_preset_name_0x005b69a0_the_instance_keeps_the_name_given() {
+    let mut m = test_mixer();
+    let v = test_voice(&mut m, "voconversation");
+    m.set_reverb_preset_name(v, "cave");
+    assert_eq!(m.voices[&v].spec.reverb_preset, "cave");
+    m.set_reverb_preset_name(v, "hall");
+    assert_eq!(m.voices[&v].spec.reverb_preset, "hall", "replaced, not kept");
+    m.set_reverb_preset_name(v, "");
+    assert_eq!(m.voices[&v].spec.reverb_preset, "", "an empty name empties it");
+}
+
+// 0x005B69C3: the name goes to the content (slot +0x8C, its +0x70), the preset its reverb send is chosen by
+// (ApplyReverbInstance 0x005C1B40, core's reverb_send): after the call the send is the group holding the new
+// name's.
+#[test]
+fn set_reverb_preset_name_0x005b69a0_the_send_follows_the_new_name() {
+    let mut g = ReverbGroups::default();
+    g.set_reverb_presets(&["hall".into(), "cave".into(), String::new()]);
+    let mut m = test_mixer();
+    let v = test_voice(&mut m, "ambient");
+    m.voices.get_mut(&v).unwrap().spec.reverb_path = "bhm100/amb/drip".into();
+    let send = |m: &Mixer| {
+        let s = &m.voices[&v].spec;
+        reverb_send(
+            &s.reverb_path,
+            &s.reverb_preset,
+            reverb_dry(&s.reverb_path, s.music),
+            &g,
+        )
+    };
+    m.set_reverb_preset_name(v, "cave");
+    assert_eq!(send(&m), ReverbSend::Instance(1), "group 2 holds cave");
+    m.set_reverb_preset_name(v, "");
+    assert_eq!(send(&m), ReverbSend::Instance(0), "no preset of its own: group 1");
+}
+
+// The call names one instance (ECX at 0x005B69A6): another instance keeps its own preset.
+#[test]
+fn set_reverb_preset_name_0x005b69a0_only_the_instance_called_on_changes() {
+    let mut m = test_mixer();
+    let (given, other) = (
+        test_voice(&mut m, "voconversation"),
+        test_voice(&mut m, "voconversation"),
+    );
+    m.set_reverb_preset_name(other, "hall");
+    m.set_reverb_preset_name(given, "cave");
+    assert_eq!(m.voices[&given].spec.reverb_preset, "cave");
+    assert_eq!(m.voices[&other].spec.reverb_preset, "hall");
+}
+
+/// An app that runs the mixer's frame over `m`, as the game does.
+fn driven(m: Mixer) -> App {
+    let mut app = App::new();
+    app.init_resource::<Time<crate::frame::Frame>>()
+        .init_resource::<Listener>()
+        .init_resource::<Volumes>()
+        .init_resource::<Assets<Clip>>()
+        .insert_resource(m)
+        .add_systems(Update, drive);
+    app
+}
+
+// SoundEventInstance::IsPlaying 0x005B6560..0x005B6564, 0x005B6570: an instance with no content (+0x70 null)
+// answers false and asks nothing. Here the instance without content is an id that holds no voice of the mixer.
+#[test]
+fn an_instance_with_no_content_is_not_playing() {
+    let mut m = test_mixer();
+    assert!(!m.alive(0), "nothing was started");
+    // A start that takes no voice (sound off) gives its instance no content.
+    m.off = true;
+    let silent = test_voice(&mut m, "vfx");
+    assert!(!m.alive(silent), "0x005B6570: XOR AL, AL");
+    m.off = false;
+    let started = test_voice(&mut m, "vfx");
+    assert!(!m.alive(silent), "another instance's content is not its own");
+    assert!(!m.alive(started + 1), "an id not given yet");
+}
+
+// SoundEventInstance::IsPlaying 0x005B6566..0x005B656E: an instance with content answers what its content's slot
+// +0x10 says, unchanged: true while its event plays, false once it has ended; each instance for its own content
+// alone. The event here ends as the mixer's frame finds its wave does not load (the bank is not there).
+#[test]
+fn an_instance_with_content_plays_until_its_event_ends() {
+    let mut m = test_mixer();
+    let id = test_voice(&mut m, "vfx");
+    assert!(m.alive(id), "started: the event plays");
+    let mut app = driven(m);
+    for _ in 0..5000 {
+        app.update();
+        if !app.world().resource::<Mixer>().alive(id) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        !app.world().resource::<Mixer>().alive(id),
+        "ended: the event no longer plays"
+    );
+    let other = test_voice(&mut app.world_mut().resource_mut::<Mixer>(), "vfx");
+    let m = app.world().resource::<Mixer>();
+    assert!(m.alive(other), "each instance answers for its own event");
+    assert!(!m.alive(id), "and the ended one stays ended");
+}
+
+// GetChannelGroupPositionMs 0x005BF2C0 for this mixer's one-channel group; none before the voice sounds (no
+// channel).
+#[test]
+fn a_voice_answers_its_position_in_ms_wrapped_in_its_wave() {
+    let mut m = test_mixer();
+    let id = test_voice(&mut m, "music");
+    assert_eq!(m.position_ms(id), None);
+    let live = |age| {
+        State::Live(Live {
+            start: 1.0,
+            age,
+            rate: 1.0,
+            ..sounding(World::new().spawn_empty().id(), 4.0)
+        })
+    };
+    m.voices.get_mut(&id).unwrap().state = live(0.5);
+    assert_eq!(m.position_ms(id), Some(1500));
+    m.voices.get_mut(&id).unwrap().state = live(3.5);
+    assert_eq!(m.position_ms(id), Some(500), "wrapped");
+}
+
+// SoundManager::Update 0x005BD970: out of a conversation or cutscene a widened sound goes back to the scale 1.
+#[test]
+fn a_widened_sound_goes_back_to_its_own_reach_after_the_conversation() {
+    let mut m = test_mixer();
+    let id = test_voice(&mut m, "vfx");
+    m.voices.get_mut(&id).unwrap().spec.spatial = Some(Spatial {
+        scale: 1.8,
+        ..spatial(Vec3::ZERO)
+    });
+    let reach = |m: &Mixer| m.voices[&id].spec.spatial.as_ref().unwrap().reach();
+    m.mode = GameMode::Dialog;
+    m.restore_scales();
+    assert!((reach(&m) - 18.0).abs() < 1e-5);
+    m.mode = GameMode::Explore;
+    m.restore_scales();
+    assert_eq!(reach(&m), 10.0);
+}
+
+/// A voice of `category` that sounds, its entity made in the app's own world, with `seconds` of wave left to play.
+fn sounding_in(app: &mut App, category: &str, seconds: f32) -> VoiceId {
+    let entity = app.world_mut().spawn_empty().id();
+    let mut m = app.world_mut().resource_mut::<Mixer>();
+    let id = test_voice(&mut m, category);
+    m.voices.get_mut(&id).unwrap().state = State::Live(sounding(entity, seconds));
+    id
+}
+
+/// The gains the frame gave a sounding voice.
+fn gains(app: &App, id: VoiceId) -> [f32; 2] {
+    live(app.world().resource::<Mixer>(), id).controls.get()
+}
+
+// SoundManager::Update 0x005BD8BB..0x005BD8C8: the manager's mode (+0x5C) is the one each call is given, whatever
+// it was.
+#[test]
+fn update_0x005bd880_takes_the_mode_each_frame_gives() {
+    let mut app = App::new();
+    crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+    app.insert_resource(test_mixer()).add_systems(Update, track_mode);
+    for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Explore] {
+        crate::scripting::rules::rules_mut(app.world_mut())
+            .game_mode_controller_mut()
+            .set_mode_for_test(mode);
+        app.update();
+        assert_eq!(app.world().resource::<Mixer>().mode, mode);
+    }
+}
+
+// SoundManager::Update 0x005BD8DE: the ducks are updated before the instances are walked, so a duck that stands as
+// the call begins is in the volume the walk applies in that same call (0x005BDBF2).
+#[test]
+fn update_0x005bd880_the_frames_ducks_reach_the_instances_it_walks() {
+    let mut app = driven(test_mixer());
+    let ducked = sounding_in(&mut app, "vfx", 60.0);
+    let other = sounding_in(&mut app, "ambient", 60.0);
+    app.world_mut().resource_mut::<Mixer>().ducks.insert("vfx".into(), 0.25);
+    app.update();
+    assert_eq!(gains(&app, ducked), [0.25, 0.25]);
+    assert_eq!(
+        gains(&app, other),
+        [1.0, 1.0],
+        "another category's instance is not ducked"
+    );
+}
+
+// SoundManager::Update 0x005BDBF2: a playing instance has its volume applied again each call (ApplyVolumeAndPitch
+// 0x005C3D10: its category's volume times its own), so a change to either is heard from the next call.
+#[test]
+fn update_0x005bd880_applies_a_playing_instances_volume_again_each_frame() {
+    let mut app = driven(test_mixer());
+    let id = sounding_in(&mut app, "vfx", 60.0);
+    app.update();
+    assert_eq!(gains(&app, id), [1.0, 1.0]);
+    let mut m = app.world_mut().resource_mut::<Mixer>();
+    m.voices.get_mut(&id).unwrap().spec.gain = 0.5;
+    m.ducks.insert("vfx".into(), 0.5);
+    app.update();
+    assert_eq!(gains(&app, id), [0.25, 0.25], "its own volume times its category's");
+    app.world_mut().resource_mut::<Mixer>().ducks.clear();
+    app.update();
+    assert_eq!(gains(&app, id), [0.5, 0.5]);
+}
+
+// SoundManager::Update 0x005BD8EE..0x005BDBC1: the count is zeroed and raised by one per playing instance of
+// VOambient, VOambient_ss or CRambient_ss: an event of two sounds is one instance, an instance of another category
+// is none.
+#[test]
+fn update_0x005bd880_recounts_the_ambient_vo_by_instance() {
+    let mut app = driven(test_mixer());
+    let (a, b) = (
+        sounding_in(&mut app, voice::AMBIENT_VO[0], 60.0),
+        sounding_in(&mut app, voice::AMBIENT_VO[0], 60.0),
+    );
+    sounding_in(&mut app, voice::AMBIENT_VO[1], 60.0);
+    sounding_in(&mut app, "voconversation", 60.0);
+    // Its wave is over: the walk finds it no longer playing.
+    let ended = sounding_in(&mut app, voice::AMBIENT_VO[2], 0.0);
+    let mut m = app.world_mut().resource_mut::<Mixer>();
+    m.on_start(&[a, b], &event_named("ss_test/VO/1_m", &[]));
+    m.ambient_vo = 9;
+    app.update();
+    let m = app.world().resource::<Mixer>();
+    assert!(!m.alive(ended));
+    assert_eq!(
+        m.ambient_vo, 2,
+        "from 0: the event of two sounds once and the lone voice, not the one that stopped or another category's"
+    );
+}
+
+// SoundManager::Update 0x005BD9E4..0x005BDA0C: an instance found no longer playing gets OnStop (0x005B9250): the
+// categories it paused are resumed and its ducks are let go; one that still plays keeps its pauses.
+#[test]
+fn update_0x005bd880_an_instance_that_stopped_playing_gets_on_stop() {
+    let mut app = driven(test_mixer());
+    let ending = sounding_in(&mut app, "cutscene", 0.0);
+    let playing = sounding_in(&mut app, "cutscene", 60.0);
+    let mut m = app.world_mut().resource_mut::<Mixer>();
+    m.on_start(
+        &[ending],
+        &event_named("test/ending", &["#pause:movement", "#duck:music,1,1,1,-6"]),
+    );
+    m.on_start(&[playing], &event_named("test/playing", &["#pause:ambient"]));
+    assert_eq!(m.ducking_events().len(), 1);
+    app.update();
+    let mut m = app.world_mut().resource_mut::<Mixer>();
+    assert!(!m.alive(ending));
+    assert!(!m.category_held("movement"), "0x005B930F: resumed by OnStop");
+    assert!(m.ducking_events().is_empty(), "its ducks are told the instance stopped");
+    assert!(m.alive(playing));
+    assert!(m.category_held("ambient"), "a playing instance gets no OnStop");
+}
+
+// SoundManager::Update 0x005BD8CB: without a backend (+0x90 null; here the mixer off) no instance is walked and the
+// ambient VO count is left as it was.
+#[test]
+fn update_0x005bd880_without_a_backend_walks_nothing() {
+    let mut m = test_mixer();
+    m.off = true;
+    m.ambient_vo = 2;
+    let mut app = driven(m);
+    app.update();
+    assert_eq!(app.world().resource::<Mixer>().ambient_vo, 2);
+}
+
+// A paused voice sounds nothing and keeps its place.
+#[test]
+fn a_paused_clip_plays_silence_and_does_not_move_on() {
+    let c = clip(vec![i16::MAX; 8], 1, 0, 0, false);
+    c.controls.set_paused(true);
+    let mut d = c.decoder();
+    let out: Vec<f32> = (&mut d).take(6).collect();
+    assert!(out.iter().all(|s| *s == 0.0));
+    assert_eq!(d.frame, 0);
+}
+
+#[test]
+fn a_mono_clip_plays_to_both_sides_by_their_gains_and_ends() {
+    let c = clip(vec![i16::MAX, i16::MAX], 1, 0, 0, false);
+    let out: Vec<f32> = c.decoder().collect();
+    assert_eq!(out.len(), 4);
+    assert!((out[0] - 1.0).abs() < 1e-3 && (out[1] - 0.5).abs() < 1e-3);
+}
+
+#[test]
+fn a_clip_starts_where_asked_after_its_lead_and_a_loop_wraps() {
+    let c = clip(vec![0, 0, i16::MAX, i16::MAX], 2, 1, 2, true);
+    let out: Vec<f32> = c.decoder().take(10).collect();
+    // Two frames of silence, then frame 1, then frame 0 again.
+    assert!(out[..4].iter().all(|s| *s == 0.0));
+    assert!(out[4] > 0.9 && out[5] > 0.4);
+    assert_eq!(out[6], 0.0);
+}
+
+// PlayMovementSoundInstance 0x006AA940: the controlled creature's footstep is refused only its occlusion test
+// (+0xBD); it stays heard from its place (the body's emitter), and another creature's stays occludable.
+#[test]
+fn the_controlled_creatures_movement_sound_stays_3d_and_is_only_not_occluded() {
+    let mut m = test_mixer();
+    let mine = test_voice(&mut m, "footsteps");
+    let theirs = test_voice(&mut m, "footsteps");
+    let flat = test_voice(&mut m, "footsteps");
+    m.voices.get_mut(&mine).unwrap().spec.spatial = Some(spatial(Vec3::new(1.0, 2.0, 0.9)));
+    m.voices.get_mut(&theirs).unwrap().spec.spatial = Some(spatial(Vec3::new(5.0, 2.0, 0.9)));
+    m.set_movement_instance_occludable(mine, true);
+    m.set_movement_instance_occludable(theirs, false);
+    m.set_movement_instance_occludable(flat, true);
+    let s = m.voices[&mine].spec.spatial.as_ref().expect("still 3-D");
+    assert!(!s.occludable);
+    assert_eq!(s.at, Vec3::new(1.0, 2.0, 0.9), "at the body's emitter");
+    assert!(m.voices[&theirs].spec.spatial.as_ref().unwrap().occludable);
+    assert!(
+        m.voices[&flat].spec.spatial.is_none(),
+        "an event heard as it is is not made 3-D"
+    );
+}
+
+use crate::audio::creature_sound::CLIP_RELEASE_FADE;
+
+/// A sounding voice at full gain, its own fade-out `own` seconds.
+fn sounding_voice(m: &mut Mixer, own: f32) -> VoiceId {
+    let id = test_voice(m, "vfx");
+    let e = m.voices.get_mut(&id).unwrap();
+    e.spec.fade_out = own;
+    e.state = State::Live(sounding(World::new().spawn_empty().id(), 60.0));
+    id
+}
+
+fn live(m: &Mixer, id: VoiceId) -> &Live {
+    match &m.voices[&id].state {
+        State::Live(l) => l,
+        State::Loading(_) => panic!("loading"),
+    }
+}
+
+// StopEvent 0x005BE650: property 0x25 set to 0x190 ms (0x005BE671), then Event::stop(event, false) (0x005BE681):
+// the event fades to silence over 400 ms and then ends.
+#[test]
+fn an_event_stopped_by_stop_event_fades_out_over_400_ms_and_then_ends() {
+    assert_eq!(CLIP_RELEASE_FADE, 0.4, "0x190 ms");
+    let mut m = test_mixer();
+    let id = sounding_voice(&mut m, 2.0);
+    m.fade_out(id, CLIP_RELEASE_FADE);
+    let l = live(&m, id);
+    assert!(l.stopping && l.target == 0.0);
+    let half = voice::fade_step(l.fade, l.target, l.rate, 0.2);
+    assert!((half - 0.5).abs() < 1e-5, "halfway down at 200 ms: {half}");
+    let gone = voice::fade_step(half, l.target, l.rate, 0.2);
+    assert_eq!(
+        gone, 0.0,
+        "silent at 400 ms, when the mixer's frame ends it (fade <= 0 while stopping)"
+    );
+}
+
+// StopEvent sets property 0x25 before the stop: the 400 ms replaces the fade-out the event was loaded with (at
+// least MIN_FADE_OUT_MS), which a plain Event::stop (Mixer::stop_event) would run.
+#[test]
+fn stop_events_400_ms_replaces_the_events_own_fade_out() {
+    let mut m = test_mixer();
+    let own = paragon_core::audio::event::fade_out_seconds(paragon_core::audio::event::MIN_FADE_OUT_MS);
+    let released = sounding_voice(&mut m, own);
+    let plain = sounding_voice(&mut m, own);
+    m.fade_out(released, CLIP_RELEASE_FADE);
+    m.stop_event(plain);
+    assert!((live(&m, released).rate - 1.0 / CLIP_RELEASE_FADE).abs() < 1e-4);
+    assert!(
+        (live(&m, plain).rate - 1.0 / own).abs() < 1e-2,
+        "the plain stop keeps the event's own"
+    );
+    let slow = sounding_voice(&mut m, 3.0);
+    m.fade_out(slow, CLIP_RELEASE_FADE);
+    assert!(
+        (live(&m, slow).rate - 1.0 / CLIP_RELEASE_FADE).abs() < 1e-4,
+        "a longer own fade-out is not used either"
+    );
+}
+
+// An event still loading when StopEvent reaches it is stopped all the same: the 400 ms is kept for its start, which
+// begins it fading out at that rate.
+#[test]
+fn an_event_still_loading_is_stopped_with_the_400_ms_fade() {
+    let mut m = test_mixer();
+    let id = test_voice(&mut m, "vfx");
+    assert!(matches!(m.voices[&id].state, State::Loading(_)));
+    m.fade_out(id, CLIP_RELEASE_FADE);
+    assert!(m.is_stopping(id));
+    assert_eq!(m.voices[&id].stop_after, Some(CLIP_RELEASE_FADE));
+    assert!((voice::fade_rate(m.voices[&id].stop_after, 0.0) - 1.0 / CLIP_RELEASE_FADE).abs() < 1e-4);
+}
+
+// ForScript_StopSoundObject 0x007C1FF0 stops the object's event with Stop(false) (PUSH 0x0 at 0x007C1FFC): the
+// voice the app stops for it (`Mixer::stop_event`) fades out by its own fade-out, not at once.
+#[test]
+fn stop_sound_object_0x007c1ff0_fades_the_event_by_its_own_fade_out() {
+    /// Fixture: the voice's own fade-out, seconds.
+    const FADE: f32 = 0.75;
+    let mut m = test_mixer();
+    let id = sounding_voice(&mut m, FADE);
+    m.stop_event(id);
+    assert!(m.is_stopping(id) && m.alive(id), "fading, not cut");
+    assert!((live(&m, id).rate - 1.0 / FADE).abs() < 1e-2);
+}
+
+// StopEvent 0x005BE655: a null event (an id holding no voice) is not touched and nothing is stopped.
+#[test]
+fn stop_event_on_no_event_stops_nothing() {
+    let mut m = test_mixer();
+    let other = sounding_voice(&mut m, 1.0);
+    m.fade_out(other + 1, CLIP_RELEASE_FADE);
+    m.fade_out(0, CLIP_RELEASE_FADE);
+    assert!(!m.alive(other + 1) && !m.alive(0));
+    assert!(!m.is_stopping(other), "another event plays on");
+    assert_eq!(m.voices.len(), 1);
+}
+
+/// `SoundManager::UnregisterInstance` (0x005B7AC0, CALL 0x005B7AD6): the ended instance leaves the manager's list
+/// (+0xA8) and the others stay. Nothing asked of it afterwards reaches it: a stop asked of the ended one stops
+/// nothing, and the others play on.
+#[test]
+fn unregister_instance_0x005b7ac0_takes_the_ended_instance_off_the_managers_list() {
+    let mut m = test_mixer();
+    let [a, b, c] = std::array::from_fn(|_| test_voice(&mut m, "gui"));
+    m.end_voice(b);
+    assert!(!m.alive(b));
+    assert!(m.alive(a) && m.alive(c));
+    assert_eq!(m.voices.len(), 2);
+    assert!(m.place_and_preset(b).is_none());
+    m.stop(b);
+    assert!(!m.is_stopping(b) && !m.is_stopping(a) && !m.is_stopping(c));
+}
