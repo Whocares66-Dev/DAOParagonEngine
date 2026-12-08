@@ -33,12 +33,17 @@ pub mod set;
 
 use std::sync::Arc;
 
+use crate::game::abilities::held::Abilities;
+use crate::game::combat::CreatureData;
 use crate::game::party::membership;
 use crate::world::World;
 use crate::world::properties::definitions::Definitions;
 use crate::world::properties::property::{Kind, Property};
+use crate::world::properties::set::CreatureProperties;
 use crate::world::properties::set::List;
-use crate::world::state::object::ObjectType;
+use crate::world::state::object::model_state::ModelState;
+use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object_table::ObjectId;
 
 /// Which value of a property is asked or written: script.ldf's `PROPERTY_VALUE_*`, 1 to 4, which the scripts pass and
 /// [`PropertyValue::from_script`] reads.
@@ -155,10 +160,11 @@ impl World {
     /// Definitions put in place: every object made from now on, and every object not yet written, reads them; the
     /// party-wide set is empty until the hero is set up.
     pub(crate) fn install_property_definitions(&mut self, definitions: Arc<Definitions>) {
-        for id in self.ids() {
-            if let Some(o) = self.properties_mut(id) {
-                o.use_definitions(definitions.clone());
-            }
+        let ecs = self.ecs_mut();
+        let mut query = ecs.query::<(&ObjectId, &mut CreatureProperties)>();
+        // Definitions are installed independently on each set; no events or RNG depend on order.
+        for (_, mut properties) in query.iter_mut(ecs) {
+            properties.use_definitions(definitions.clone());
         }
         self.property_definitions = definitions;
         self.party_properties = Vec::new();
@@ -416,19 +422,37 @@ pub fn read_property_tables(world: &mut World, tables: &dyn Data) {
 /// throttled, the world held or paused: [`World::client_secs`]) is not ticked, nor one whose combatant type is not 0
 /// (0x006BD600); a throttled creature's gathered seconds come with its next update.
 pub fn tick_cooldowns(world: &mut World, seconds: f32) {
-    for id in world.ids() {
-        let (Some(_), Some(abilities)) = (world.get(id), world.abilities(id)) else {
-            continue;
-        };
-        // The tick is the creature's update's: an object of another class runs none.
-        if abilities.cooldowns().entries().is_empty() || world.creature(id).is_none_or(|c| c.profile.combatant != 0) {
-            continue;
-        }
-        let Some(dt) = world.client_secs(id, seconds) else {
-            continue;
-        };
-        if let Some(o) = world.abilities_mut(id) {
-            o.cooldowns_mut().tick(dt);
+    if world.client_update_held() {
+        return;
+    }
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(
+        bevy_ecs::entity::Entity,
+        &ObjectId,
+        &Object,
+        &Abilities,
+        &CreatureData,
+        Option<&ModelState>,
+    )>();
+    let mut ticks: Vec<_> = query
+        .iter(world.ecs())
+        .filter(|(_, _, _, abilities, creature, _)| {
+            !abilities.cooldowns().entries().is_empty() && creature.profile.combatant == 0
+        })
+        .filter_map(|(entity, id, _, _, _, model)| {
+            let listed = model.is_some_and(|m| m.scene.listed());
+            world
+                .slice()
+                .client_secs(id.0, listed, seconds)
+                .map(|dt| (id.0, entity, dt))
+        })
+        .collect();
+    ticks.sort_unstable_by_key(|&(id, _, _)| id);
+    let ecs = world.ecs_mut();
+    let mut abilities = ecs.query::<&mut Abilities>();
+    for (_, entity, dt) in ticks {
+        if let Ok(mut abilities) = abilities.get_mut(ecs, entity) {
+            abilities.cooldowns_mut().tick(dt);
         }
     }
 }

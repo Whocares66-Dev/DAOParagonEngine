@@ -7,7 +7,10 @@ use crate::game::party::membership::members;
 use crate::game::party::selection::controlled;
 use crate::rendering::lod_band::set_band;
 use crate::world::World;
-use crate::world::state::object::ObjectType;
+use crate::world::state::activity::Activity;
+use crate::world::state::object::model_state::ModelState;
+use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object_table::ObjectId;
 
 /// Where an object stands in the scene (CCObject +0x1A8 / +0x188 / +0x189, +0x18C..0x194, the fade's alpha; a
 /// creature's and a placeable's alike): one in it has its model animated, and so raises its animation events; one out
@@ -319,17 +322,22 @@ pub(crate) const DEACTIVATED_BAND: i32 = 3;
 /// reads (0x00698E70). It is derived here, in the world's order of ids, with no id to fetch: the band pass sorts its
 /// queues by distance (`RebuildBands` 0x00618DC0), so the list's order gives no object its band.
 pub fn scene_controlled_list(world: &World, model_loaded: impl Fn(u32) -> bool) -> Vec<u32> {
-    world
-        .ids()
-        .into_iter()
-        .filter(|&id| {
-            world.activity(id).is_some_and(|a| a.active)
-                && world.get(id).is_some_and(|o| match o.kind {
-                    ObjectType::Creature => true,
-                    ObjectType::Placeable => model_loaded(id),
-                    _ => false,
-                })
+    let ecs = world.ecs();
+    let Some(mut query) = ecs.try_query::<(&ObjectId, &Object, &Activity)>() else {
+        return Vec::new();
+    };
+    let mut candidates: Vec<_> = query
+        .iter(ecs)
+        .filter(|(_, object, activity)| {
+            activity.active && matches!(object.kind, ObjectType::Creature | ObjectType::Placeable)
         })
+        .map(|(id, object, _)| (id.0, object.kind))
+        .collect();
+    // Keep callback evaluation, as well as the returned list, in ascending id order.
+    candidates.sort_unstable_by_key(|&(id, _)| id);
+    candidates
+        .into_iter()
+        .filter_map(|(id, kind)| (kind == ObjectType::Creature || model_loaded(id)).then_some(id))
         .collect()
 }
 
@@ -475,14 +483,31 @@ fn fade_target_of(world: &World, o: u32, shown: bool) -> f32 {
 /// holds or hastens a fade. `game_dt` is the frame's game seconds, which the time away is counted in (a pause spends
 /// none out of the scene).
 pub fn tick_scene(world: &mut World, dt: f32, game_dt: f32) {
-    for id in world.ids() {
-        let target = get_fade_target_alpha(world, id);
-        if world.object(id).is_some()
-            && let Some(m) = world.model_state_mut(id)
-        {
-            step_fade(&mut m.scene, dt, game_dt, target);
+    let nobody_controlled = world.get(controlled(world.party_state())).is_none();
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(&ObjectId, Option<&Object>, &mut ModelState)>();
+    let mut changes: Vec<_> = query
+        .iter_mut(ecs)
+        .filter_map(|(id, object, mut model)| {
+            if let Some(object) = object.filter(|o| o.kind.is_object()) {
+                let target = if (object.kind == ObjectType::Creature && nobody_controlled) || model.scene.shown {
+                    1.0
+                } else {
+                    0.0
+                };
+                step_fade(&mut model.scene, dt, game_dt, target);
+            }
+            model.scene.relist().map(|on| (id.0, on))
+        })
+        .collect();
+    // Relisting appends to the client list, so apply changes in the world's id order.
+    changes.sort_unstable_by_key(|&(id, _)| id);
+    for (id, on) in changes {
+        if on {
+            world.visible_order.push(id);
+        } else {
+            world.visible_order.retain(|&listed| listed != id);
         }
-        world.track_visible(id);
     }
 }
 
@@ -559,6 +584,43 @@ mod tests {
     use crate::ai::ai_level::for_script_set_ai_level;
     use crate::game::effects::{DURATION_PERMANENT, EffectData, TYPE_VISUAL_EFFECT, Visual};
     use crate::math::Vec3;
+
+    #[test]
+    fn scene_queries_keep_id_order_across_archetypes_and_saved_ids() {
+        let mut w = World::default();
+        let area = w.place(w.hero()).unwrap().area;
+        let mut made = Vec::new();
+        for (id, kind) in [
+            (900, ObjectType::Placeable),
+            (700, ObjectType::Creature),
+            (800, ObjectType::Placeable),
+        ] {
+            made.push(w.add_as(Some(id), kind, "", "", area, Vec3::ZERO));
+        }
+        let calls = std::cell::RefCell::new(Vec::new());
+        let list = scene_controlled_list(&w, |id| {
+            calls.borrow_mut().push(id);
+            true
+        });
+        assert_eq!(*calls.borrow(), [800, 900]);
+        assert!(list.windows(2).all(|pair| pair[0] < pair[1]));
+        for &id in &made {
+            let scene = &mut w.model_state_mut(id).unwrap().scene;
+            scene.shown = false;
+            scene.alpha = 0.0;
+            scene.settled = true;
+            w.track_visible(id);
+            w.model_state_mut(id).unwrap().scene.shown = true;
+        }
+        tick_scene(&mut w, 0.1, 0.1);
+        let listed: Vec<_> = w
+            .visible_order()
+            .iter()
+            .copied()
+            .filter(|id| made.contains(id))
+            .collect();
+        assert_eq!(listed, [700, 800, 900]);
+    }
 
     /// Fixture: the visual row of the item's visual effect.
     const ITEM_VISUAL: i32 = 77;

@@ -1,6 +1,8 @@
 //! `CCCreature::SetShownInRoom` and the cutscene's suspend and resume.
 
-use crate::world::state::object::ObjectType;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object_table::ObjectId;
 
 /// `CCCreature::GetShownInRoom` (0x006A0E70, vtable +0x138; the safe-location discs ask it; `GETISVISIBLE` does not, it
 /// reads the byte +0x23C itself): the object's room flag (`CCObject::GetShownInRoom`, +0x23C,
@@ -110,14 +112,15 @@ pub fn refresh_shown_in_room(world: &mut crate::world::World, creature: u32, dar
 /// it from its room; every other object takes `emit` (the cut player passes 1). The rooms, the area's update and +0x608
 /// are the host's (world/rooms.rs). A creature turned on stores its throttle's wake-up value ([`set_shown_in_room`]).
 pub fn suspend_for_cutscene(world: &mut crate::world::World, area: u32, emit: bool) {
-    for id in world.ids() {
-        if !world
-            .get(id)
-            .zip(world.place(id))
-            .is_some_and(|(o, place)| o.kind.is_object() && place.area == area)
-        {
-            continue;
-        }
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(&ObjectId, &Object, &Place)>();
+    let mut ids: Vec<_> = query
+        .iter(ecs)
+        .filter(|(_, object, place)| object.kind.is_object() && place.area == area)
+        .map(|(id, _, _)| id.0)
+        .collect();
+    ids.sort_unstable();
+    for id in ids {
         let party = crate::game::party::membership::in_party(world, id);
         set_shown_in_room(world, id, if party { false } else { emit });
         if party && let Some(m) = world.model_state_mut(id) {
@@ -130,14 +133,15 @@ pub fn suspend_for_cutscene(world: &mut crate::world::World, area: u32, emit: bo
 /// list: every object is shown and takes its automatic showing back (+0x23D set), so the creature update makes the flag
 /// from its room again. A creature turned on stores its throttle's wake-up value, as in [`suspend_for_cutscene`].
 pub fn resume_after_cutscene(world: &mut crate::world::World, area: u32) {
-    for id in world.ids() {
-        if !world
-            .get(id)
-            .zip(world.place(id))
-            .is_some_and(|(o, place)| o.kind.is_object() && place.area == area)
-        {
-            continue;
-        }
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(&ObjectId, &Object, &Place)>();
+    let mut ids: Vec<_> = query
+        .iter(ecs)
+        .filter(|(_, object, place)| object.kind.is_object() && place.area == area)
+        .map(|(id, _, _)| id.0)
+        .collect();
+    ids.sort_unstable();
+    for id in ids {
         set_shown_in_room(world, id, true);
         if let Some(m) = world.model_state_mut(id) {
             m.shown_automatic = true;

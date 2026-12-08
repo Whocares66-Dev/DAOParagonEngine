@@ -25,7 +25,9 @@
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::rooms::RoomMask;
-use crate::world::state::object::ObjectType;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object_table::ObjectId;
 
 /// A creature in the tree's build: its id, its place then and whether the walk may take it.
 type Member = (u32, Vec3, bool);
@@ -247,14 +249,15 @@ impl SceneCreatures {
 /// next rebuild. The scene's creatures ([`SceneCreatures`]) are gathered in the same pass.
 pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool, rooms: RoomsSeen<'_>) {
     let mut scenes: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
-    for id in world.ids() {
-        if let Some(o) = world
-            .get(id)
-            .filter(|o| o.kind == ObjectType::Creature)
-            .and(world.place(id))
-        {
-            scenes.entry(o.area).or_default().push(id);
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(&ObjectId, &Object, &Place)>();
+    for (id, object, place) in query.iter(ecs) {
+        if object.kind == ObjectType::Creature {
+            scenes.entry(place.area).or_default().push(id.0);
         }
+    }
+    for creatures in scenes.values_mut() {
+        creatures.sort_unstable();
     }
     world.scene_creatures = SceneCreatures(scenes);
     let Some(area) = world

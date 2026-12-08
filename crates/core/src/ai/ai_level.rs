@@ -4,7 +4,8 @@ use crate::game::combat::is_creature;
 use crate::game::party::membership::in_party;
 use crate::game::party::selection::controlled;
 use crate::world::World;
-use crate::world::state::object::ObjectType;
+use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object_table::ObjectId;
 
 /// `CSERVERAIMASTER_AI_LEVEL_*` of the chooser: very high for the controlled, normal for a party member.
 pub(crate) const AI_CONTROLLED: i32 = 4;
@@ -176,8 +177,17 @@ pub(crate) fn request_ai_level_update(world: &mut World, o: u32) {
 /// `UpdateAILevel` for every creature: an area load or a change of the controlled creature's area (the exe's show/hide
 /// pass 0x006AA890 and the full band pass of an area load, which run it).
 pub fn update_all_ai_levels(world: &mut World) {
-    for o in world.ids() {
-        update_ai_level(world, o);
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(&ObjectId, &Object)>();
+    let mut creatures: Vec<_> = query
+        .iter(ecs)
+        .filter(|(_, object)| object.kind == ObjectType::Creature)
+        .map(|(id, _)| id.0)
+        .collect();
+    // Level changes append to the AI lists, whose order controls subsequent updates.
+    creatures.sort_unstable();
+    for id in creatures {
+        update_ai_level(world, id);
     }
 }
 
@@ -271,6 +281,27 @@ pub(crate) mod tests {
                 id
             })
             .collect()
+    }
+
+    #[test]
+    fn updating_all_levels_appends_in_id_order_for_saved_ids() {
+        let mut w = World::default();
+        let here = hero_area(&w);
+        let mut ids = Vec::new();
+        for id in [900, 700, 800] {
+            let id = w.add_as(Some(id), ObjectType::Creature, "", "", here, Vec3::ZERO);
+            clear_ai_level(&mut w, id);
+            ids.push(id);
+        }
+        update_all_ai_levels(&mut w);
+        let listed: Vec<_> = w
+            .slice()
+            .list(1)
+            .iter()
+            .copied()
+            .filter(|id| ids.contains(id))
+            .collect();
+        assert_eq!(listed, [700, 800, 900]);
     }
 
     /// The five level lists as they stand.
