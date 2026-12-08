@@ -1,10 +1,8 @@
 //! Scalar, vector and structured comparisons and arithmetic.
 
-use std::sync::Arc;
-
 use super::{Machine, Pair};
 use crate::math::Vec3;
-use crate::scripting::value::Value;
+use crate::scripting::value::{Value, concat_text};
 
 /// What a run that divides by zero ends with: the exe's code -644 (`MOV EAX,0xFFFFFD7C` at 0x00A31BD8), which DIV and
 /// MOD of ints and DIV of floats and of a vector by a float all jump to.
@@ -110,20 +108,33 @@ impl Machine {
     /// (0x00A30EDC's `JNP`, 0x00A3120A's `JNE`, 0x00A311C6's `JE` not taken), and the run goes on.
     pub(super) fn compare(&mut self, pair: Pair, f: impl Fn(std::cmp::Ordering) -> bool) -> Result<(), String> {
         match pair {
-            Pair::IntInt => return self.ints(|a, b| i32::from(f(a.cmp(&b)))),
-            Pair::FloatFloat => {}
-            other => return Err(format!("an order of {other:?}")),
+            Pair::IntInt => self.ints(|a, b| i32::from(f(a.cmp(&b)))),
+            Pair::FloatFloat => self.float_pair(|a, b| Ok(Value::Int(i32::from(a.partial_cmp(&b).is_some_and(f))))),
+            other => Err(format!("an order of {other:?}")),
         }
-        if let [.., Value::Float(a), Value::Float(b)] = self.stack.as_slice() {
-            let answer = i32::from(a.partial_cmp(b).is_some_and(f));
-            let len = self.stack.len();
-            self.stack[len - 2] = Value::Int(answer);
-            self.stack.pop();
-            return Ok(());
+    }
+
+    fn float_pair(&mut self, f: impl FnOnce(f32, f32) -> Result<Value, String>) -> Result<(), String> {
+        if let [rest @ .., left, Value::Float(b)] = self.stack.as_mut_slice()
+            && let Some(a) = left.float()
+        {
+            return match f(a, *b) {
+                Ok(result) => {
+                    *left = result;
+                    self.stack.pop();
+                    Ok(())
+                }
+                Err(error) => {
+                    let remaining = rest.len();
+                    self.stack.truncate(remaining);
+                    Err(error)
+                }
+            };
         }
+        // The right operand is consumed even if the left operand has the wrong type.
         let b = self.pop_float()?;
         let a = self.pop_float()?;
-        self.stack.push(Value::Int(i32::from(a.partial_cmp(&b).is_some_and(f))));
+        self.stack.push(f(a, b)?);
         Ok(())
     }
 
@@ -132,44 +143,21 @@ impl Machine {
             Pair::IntInt => return self.binary_int(|a, b| op.ints(a, b)),
             // `RunScriptChunk` (`0x00A30DE5..0x00A30E57` for ADD; `0x00A3157C..0x00A315EE` for SUB/MUL/DIV):
             // 0x21 pops two floats, 0x25 pops a float then an int (`FILD`), 0x26 pops an int (`FILD`) then a float.
-            Pair::FloatFloat | Pair::IntFloat | Pair::FloatInt => {
-                let (a, b) = match pair {
-                    Pair::FloatFloat => {
-                        let b = self.pop_float()?;
-                        let a = self.pop_float()?;
-                        (a, b)
-                    }
-                    Pair::IntFloat => {
-                        let b = self.pop_float()?;
-                        let a = self.pop_int()? as f32;
-                        (a, b)
-                    }
-                    Pair::FloatInt => {
-                        let b = self.pop_int()? as f32;
-                        let a = self.pop_float()?;
-                        (a, b)
-                    }
-                    _ => unreachable!(),
+            Pair::FloatFloat => return self.float_pair(|a, b| op.float_cell(a, b)),
+            Pair::IntFloat | Pair::FloatInt => {
+                let (a, b) = if pair == Pair::IntFloat {
+                    let b = self.pop_float()?;
+                    (self.pop_int()? as f32, b)
+                } else {
+                    let b = self.pop_int()? as f32;
+                    (self.pop_float()?, b)
                 };
-                if op == Arith::Div {
-                    nonzero_divisor(b)?; // 0x00A3164E, an int divisor already made a float (FILD at 0x00A31598)
-                }
-                self.stack.push(Value::Float(op.floats(a, b)));
+                self.stack.push(op.float_cell(a, b)?);
             }
             Pair::StringString if op == Arith::Add => {
                 let b = self.pop_string()?;
                 let a = self.pop_string()?;
-                let joined = if a.is_empty() {
-                    b
-                } else if b.is_empty() {
-                    a
-                } else {
-                    let mut out = String::with_capacity(a.len() + b.len());
-                    out.push_str(&a);
-                    out.push_str(&b);
-                    Arc::from(out)
-                };
-                self.stack.push(Value::String(joined));
+                self.stack.push(Value::String(concat_text(a, b)));
             }
             Pair::VectorVector if matches!(op, Arith::Add | Arith::Sub) => {
                 let b = self.pop_vector()?;
@@ -222,6 +210,13 @@ impl Arith {
             Self::Div if b == 0 => return Err(DIVISION_BY_ZERO),
             Self::Div => a.wrapping_div(b),
         })
+    }
+
+    fn float_cell(self, a: f32, b: f32) -> Result<Value, String> {
+        if self == Self::Div {
+            nonzero_divisor(b)?; // 0x00A3164E, an int divisor already made a float (FILD at 0x00A31598)
+        }
+        Ok(Value::Float(self.floats(a, b)))
     }
 
     fn floats(self, a: f32, b: f32) -> f32 {

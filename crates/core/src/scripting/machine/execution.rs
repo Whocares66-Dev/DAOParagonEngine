@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
+use super::bytecode::DecodedInstruction;
 use super::operators::{Arith, shift_right};
-use super::stack::default_cell;
-use super::{Error, Host, Instruction, Machine, Op, SavedState, Script, StoredState};
+use super::{Error, Host, Machine, Op, SavedState, Script, StoredState};
 use crate::scripting::value::{Kind, Value, element_kind};
 
 /// How many instructions the outermost run and every run nested in it may count together: the exe's loop adds one to
@@ -150,7 +150,7 @@ impl Machine {
                     "out of instructions (a loop?) (-632)",
                 ));
             }
-            match self.step(script, at, instruction, &mut spent, host) {
+            match self.step(script, at + 1, instruction, &mut spent, host) {
                 Ok(Some(next)) => at = next,
                 Ok(None) => {
                     SPENT.set(spent);
@@ -176,18 +176,17 @@ impl Machine {
     fn step(
         &mut self,
         script: &Arc<Script>,
-        at: usize,
-        instruction: &Instruction,
+        next: usize,
+        instruction: &DecodedInstruction,
         spent: &mut u64,
         host: &mut dyn Host,
     ) -> Result<Option<usize>, String> {
-        let next = at + 1;
         match &instruction.op {
             Op::CpDownSp { offset, size } => {
                 let to = self.cell_from_top(*offset)?;
                 self.copy_down(to, *size, "CPDOWNSP")?;
             }
-            Op::RsAdd(kind) => self.stack.push(default_cell(*kind)),
+            Op::RsAdd(kind) => self.stack.push(kind.default_value()),
             Op::CpTopSp { offset, size } => {
                 let from = self.cell_from_top(*offset)?;
                 self.copy_top(from, *size, "CPTOPSP")?;
@@ -239,7 +238,7 @@ impl Machine {
                     self.stack.truncate(keep);
                 }
             }
-            Op::Jmp(by) => return script.target(at, instruction.offset, *by).map(Some),
+            Op::Jmp(by) => return instruction.target(*by).map(Some),
             Op::Jsr(by) => {
                 // `PushReturnAddress` 0x00A2D180 stores the address, then answers whether the depth is still below
                 // 0x80; JSR ends the run with -638 when it is not (`JZ 0x00A31BBA` at 0x00A30A75).
@@ -252,16 +251,16 @@ impl Machine {
                 if depth >= RETURNS_MAX {
                     return Err(format!("{RETURNS_MAX} return addresses (-638)"));
                 }
-                return script.target(at, instruction.offset, *by).map(Some);
+                return instruction.target(*by).map(Some);
             }
             Op::Jz(by) => {
                 if self.pop_int()? == 0 {
-                    return script.target(at, instruction.offset, *by).map(Some);
+                    return instruction.target(*by).map(Some);
                 }
             }
             Op::Jnz(by) => {
                 if self.pop_int()? != 0 {
-                    return script.target(at, instruction.offset, *by).map(Some);
+                    return instruction.target(*by).map(Some);
                 }
             }
             Op::Retn => {
@@ -320,7 +319,7 @@ impl Machine {
             }
             Op::StoreState { resume, bp, sp } => {
                 // Only kept: the frame is made when the command pops it ([`Machine::stack_pop_command`]).
-                let resume = script.target(at, instruction.offset, i32::from(*resume))?;
+                let resume = instruction.target(i32::from(*resume))?;
                 self.state = Some(StoredState {
                     script: script.clone(),
                     resume,
@@ -371,11 +370,10 @@ impl Machine {
                         if let Some(kind) = element_kind(*tag)
                             && kind.byte() == value.type_byte()
                         {
-                            let gap = match kind {
+                            elements.store_with_gap(index, value.clone(), || match kind {
                                 Kind::Object => Value::Object(0),
-                                _ => default_cell(kind),
-                            };
-                            elements.store(index, value.clone(), gap);
+                                _ => kind.default_value(),
+                            });
                         }
                     }
                     v => return Err(format!("an array wanted, {v:?} found")),
@@ -394,7 +392,9 @@ impl Machine {
                 // take `GetNearestObjectByTag(...)[0]` and test it with IsObjectValid
                 // (cir000ip_fade_jump, on a portal with no waypoint of its tag).
                 let element = match &self.stack[at] {
-                    Value::Array(tag, elements) => elements.get(index).or_else(|| element_kind(*tag).map(default_cell)),
+                    Value::Array(tag, elements) => elements
+                        .get(index)
+                        .or_else(|| element_kind(*tag).map(Kind::default_value)),
                     v => return Err(format!("an array wanted, {v:?} found")),
                 };
                 self.stack

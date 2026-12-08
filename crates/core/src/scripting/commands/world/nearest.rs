@@ -2,6 +2,7 @@
 //! each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::script_commands;
+use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::machine::helpers::objects_array;
 use crate::scripting::commands::names::{
@@ -9,11 +10,17 @@ use crate::scripting::commands::names::{
     GET_NEAREST_OBJECT_TO_LOCATION,
 };
 use crate::scripting::machine::Machine;
-use crate::scripting::value::Value;
+use crate::scripting::value::{OBJECT_INVALID, OBJECTS, Value};
 use crate::world::area_index;
 use crate::world::creature::nearest::Nearest;
+use crate::world::state::object::Object;
+use crate::world::state::object::place::Place;
 
 impl Functions<'_> {
+    pub(super) fn placed_object_in_area(&self, id: u32) -> Option<&Place> {
+        self.placed_object(id).filter(|place| self.is_area(place.area))
+    }
+
     pub(crate) fn get_distance_between(&self, m: &mut Machine) -> Result<(), String> {
         let a = m.pop_object()?;
         let b = m.pop_object()?;
@@ -52,7 +59,7 @@ impl Functions<'_> {
     ///
     /// Either way the ids are cut to the count (0x00671845) and pushed as an object array (0x006718C4).
     pub(crate) fn get_nearest_objects_command(&self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        let mut from = crate::scripting::value::OBJECT_INVALID;
+        let mut from = OBJECT_INVALID;
         let mut location = None;
         if command == GET_NEAREST_OBJECT_TO_LOCATION {
             location = Some(script_commands::pop_location(m)?);
@@ -60,8 +67,9 @@ impl Functions<'_> {
             from = m.pop_object()?;
         }
         let mut what = Nearest::any();
+        let mut tag = None;
         match command {
-            GET_NEAREST_OBJECT_BY_TAG => what.tag = m.pop_string()?.to_string(),
+            GET_NEAREST_OBJECT_BY_TAG => tag = Some(m.pop_string()?),
             GET_NEAREST_OBJECT_BY_GROUP => what.group = m.pop_int()?,
             GET_NEAREST_OBJECT_BY_HOSTILITY => what.hostile = m.pop_int()? != 0,
             _ => {}
@@ -74,14 +82,14 @@ impl Functions<'_> {
             let include_self_from = if command == GET_NEAREST_OBJECT { 6 } else { 7 };
             let include_self =
                 crate::scripting::commands::machine::helpers::opt_bool(m, args, include_self_from, false)?;
-            let source = self
-                .placed_object(from)
-                .and_then(|o| self.game.world.area(from).map(|area| (area, o.position)));
-            let found = source.map_or_else(Vec::new, |(area, at)| {
+            let found = self.placed_object_in_area(from).map_or_else(Vec::new, |source| {
+                if let Some(tag) = tag {
+                    what.tag = tag.to_string();
+                }
                 crate::world::creature::get_nearest_objects(
                     self.game.world,
-                    area,
-                    at,
+                    source.area,
+                    source.position,
                     from,
                     kind,
                     count,
@@ -91,34 +99,32 @@ impl Functions<'_> {
                     &what,
                 ) // 0x00671800
             });
-            m.push(Value::array(crate::scripting::value::OBJECTS, found));
+            m.push(Value::array(OBJECTS, found));
             return Ok(());
         };
-        let count = count as usize;
-        let sorted = if self.game.world.get(l.area).is_some() {
-            self.game.world.objects_by_x(l.area)
-        } else {
-            Vec::new()
-        };
-        let world = &*self.game.world;
-        let found = area_index::nearest_objects(
-            &sorted,
-            l.position,
-            kind as u32,
-            count,
-            |id| {
-                world
-                    .get(id)
-                    .zip(world.place(id))
-                    .map(|(o, place)| crate::world::area_index::Spatial {
-                        kind: o.kind.bit().trailing_zeros() as u8 + 1,
-                        pos: place.position,
-                    })
-            },
-            |id| world.place(id).map(|o| o.position.x),
-        );
-        m.push(objects_array(found.into_iter().take(count))); // StackPushArray called at 0x006718C4
+        m.push(self.nearest_to_location(l.area, l.position, kind, count as usize));
         Ok(())
+    }
+
+    fn nearest_to_location(&self, area: u32, position: Vec3, kind: i32, count: usize) -> Value {
+        let world = &*self.game.world;
+        if world.get(area).is_none() {
+            return Value::array(OBJECTS, Vec::new());
+        }
+        let sorted = world.objects_by_x(area);
+        let Some(start) = area_index::find_index_by_x(&sorted, position.x, |id| world.place(id).map(|p| p.position.x))
+        else {
+            return Value::array(OBJECTS, Vec::new());
+        };
+        let found = area_index::walk_nearest(&sorted, start, position, count, Vec::new(), |id| {
+            let entity = world.entity_of(id)?;
+            let object = world.ecs().get::<Object>(entity)?;
+            if object.kind.bit() & kind == 0 {
+                return None;
+            }
+            world.ecs().get::<Place>(entity).map(|p| p.position)
+        });
+        objects_array(found.into_iter().take(count).map(|(_, id)| id))
     }
 }
 

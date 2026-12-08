@@ -170,17 +170,59 @@ pub struct Instruction {
 
 const INVALID_TARGET: u32 = u32::MAX;
 
+#[derive(Debug)]
+pub(super) struct DecodedInstruction {
+    pub(super) offset: u32,
+    pub(super) op: Op,
+    /// Instruction index for a branch or STORE_STATE, resolved before execution.
+    target: u32,
+}
+
+impl DecodedInstruction {
+    fn new(offset: u32, op: Op) -> Self {
+        Self {
+            offset,
+            op,
+            target: INVALID_TARGET,
+        }
+    }
+
+    fn displacement(&self) -> Option<i32> {
+        match self.op {
+            Op::Jmp(by) | Op::Jsr(by) | Op::Jz(by) | Op::Jnz(by) => Some(by),
+            Op::StoreState { resume, .. } => Some(i32::from(resume)),
+            _ => None,
+        }
+    }
+
+    /// Invalid targets fail only if the instruction actually takes the branch.
+    pub(super) fn target(&self, by: i32) -> Result<usize, String> {
+        if self.target == INVALID_TARGET {
+            let target = i64::from(self.offset) + i64::from(by);
+            Err(format!("a jump to {target}, no instruction there"))
+        } else {
+            Ok(self.target as usize)
+        }
+    }
+}
+
 /// A compiled script's instructions, in order.
 #[derive(Debug)]
 pub struct Script {
     pub name: String,
-    pub(super) code: Vec<Instruction>,
-    /// Pre-resolved target instruction index for jump/store-state instructions (`INVALID_TARGET` if invalid or unused).
-    targets: Vec<u32>,
+    pub(super) code: Vec<DecodedInstruction>,
 }
 
 impl Script {
     pub fn new(name: impl Into<String>, code: Vec<Instruction>) -> Self {
+        let code = code
+            .into_iter()
+            .map(|Instruction { offset, op }| DecodedInstruction::new(offset, op))
+            .collect();
+        Self::from_code(name.into(), code)
+    }
+
+    fn from_code(name: String, mut code: Vec<DecodedInstruction>) -> Self {
         let sorted = code.windows(2).all(|w| w[0].offset < w[1].offset);
         let at_map = (!sorted).then(|| {
             code.iter()
@@ -188,7 +230,7 @@ impl Script {
                 .map(|(i, c)| (c.offset, i))
                 .collect::<HashMap<u32, usize>>()
         });
-        let resolve = |from: u32, by: i32| -> u32 {
+        let resolve = |code: &[DecodedInstruction], from: u32, by: i32| -> u32 {
             let Ok(target) = u32::try_from(i64::from(from) + i64::from(by)) else {
                 return INVALID_TARGET;
             };
@@ -201,30 +243,13 @@ impl Script {
                 .filter(|&i| i != INVALID_TARGET)
                 .unwrap_or(INVALID_TARGET)
         };
-        let targets = code
-            .iter()
-            .map(|c| match &c.op {
-                Op::Jmp(by) | Op::Jsr(by) | Op::Jz(by) | Op::Jnz(by) => resolve(c.offset, *by),
-                Op::StoreState { resume, .. } => resolve(c.offset, i32::from(*resume)),
-                _ => INVALID_TARGET,
-            })
-            .collect();
-        Self {
-            name: name.into(),
-            code,
-            targets,
+        for at in 0..code.len() {
+            let instruction = &code[at];
+            if let Some(by) = instruction.displacement() {
+                code[at].target = resolve(&code, instruction.offset, by);
+            }
         }
-    }
-
-    /// Resolves the precomputed jump target for instruction `at`, or formats the invalid-jump error.
-    pub(super) fn target(&self, at: usize, from: u32, by: i32) -> Result<usize, String> {
-        let idx = self.targets[at];
-        if idx == INVALID_TARGET {
-            let target = i64::from(from) + i64::from(by);
-            Err(format!("a jump to {target}, no instruction there"))
-        } else {
-            Ok(idx as usize)
-        }
+        Self { name, code }
     }
 
     /// A script laid out from its instructions alone, each after the last (for tests).
@@ -235,9 +260,67 @@ impl Script {
             .map(|op| {
                 let here = offset;
                 offset += op.encoded_size();
-                Instruction { offset: here, op }
+                DecodedInstruction::new(here, op)
             })
             .collect();
-        Self::new(name, code)
+        Self::from_code(name.into(), code)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scripting::machine::{Host, Machine};
+    use std::sync::Arc;
+
+    struct NoCommands;
+
+    impl Host for NoCommands {
+        fn call(&mut self, _: &mut Machine, _: u16, _: u8) -> Result<(), String> {
+            panic!("this script has no commands");
+        }
+    }
+
+    #[test]
+    fn duplicate_offsets_resolve_to_last_instruction() {
+        let script = Script::new(
+            "duplicate",
+            vec![
+                Instruction {
+                    offset: 10,
+                    op: Op::Jmp(-8),
+                },
+                Instruction {
+                    offset: 2,
+                    op: Op::AbortScript,
+                },
+                Instruction {
+                    offset: 2,
+                    op: Op::Const(Value::Int(42)),
+                },
+                Instruction {
+                    offset: 8,
+                    op: Op::Retn,
+                },
+            ],
+        );
+        let mut machine = Machine::default();
+        machine.run(&Arc::new(script), &mut NoCommands).unwrap();
+        assert_eq!(machine.return_integer(), Some(42));
+    }
+
+    #[test]
+    fn invalid_branch_errors_only_when_taken() {
+        for condition in [0, 1] {
+            let script = Script::assemble("branch", vec![Op::Const(Value::Int(condition)), Op::Jz(-8), Op::Retn]);
+            let result = Machine::default().run(&Arc::new(script), &mut NoCommands);
+            if condition == 0 {
+                let error = result.unwrap_err();
+                assert_eq!(error.offset, 6);
+                assert_eq!(error.what, "a jump to -2, no instruction there");
+            } else {
+                result.unwrap();
+            }
+        }
     }
 }

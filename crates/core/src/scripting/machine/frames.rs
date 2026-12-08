@@ -36,7 +36,7 @@ impl fmt::Debug for SavedState {
 
 /// What the last `STORE_STATE` left on the machine for the command taking the action: the code it resumes at and its
 /// two sizes (VM +0x195C, +0x1960, +0x1964, which `StackPopCommand` 0x00A2FD10 reads).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct StoredState {
     pub(super) script: Arc<Script>,
     pub(super) resume: usize,
@@ -76,8 +76,12 @@ impl Machine {
             .len()
             .checked_sub(locals)
             .ok_or("STORE_STATE's locals past the stack")?;
+        let globals_start = self.bp - globals;
+        if locals_start == self.bp {
+            return Ok((self.stack[globals_start..].to_vec(), globals));
+        }
         let mut stack = Vec::with_capacity(globals + locals);
-        stack.extend_from_slice(&self.stack[self.bp - globals..self.bp]);
+        stack.extend_from_slice(&self.stack[globals_start..self.bp]);
         stack.extend_from_slice(&self.stack[locals_start..]);
         Ok((stack, globals))
     }

@@ -3,7 +3,7 @@
 
 use crate::game::abilities::giving;
 use crate::game::abilities::giving::{Acquisition, Removal};
-use crate::game::abilities::held::AbilityType;
+use crate::game::abilities::held::{Abilities, AbilityType, ITEM};
 use crate::game::combat::modal;
 use crate::game::items::equipment;
 use crate::game::party::membership;
@@ -14,6 +14,7 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::tables::abi_base;
 use crate::world::creature::setters::set_class_rank;
+use crate::world::state::object::{Object, ObjectType};
 
 impl Functions<'_> {
     // Engine_SetModalAbilityGUI 0x00669E80: handler (DAOLib dev/script_commands)
@@ -116,35 +117,39 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
         let third = opt_int(m, args, 3, 0)?;
-        let creature = self.is_creature(o);
-        let kind = abi_base::ability_type(self.game.tables(), ability);
-        let known = ability > 0 && creature && kind.is_some();
-        let item_ability = kind == Some(4);
+        let world = &*self.game.world;
+        let creature = if ability > 0 {
+            world
+                .entity_of(o)
+                .and_then(|entity| world.ecs().get_entity(entity).ok())
+                .filter(|e| e.get::<Object>().is_some_and(|o| o.kind == ObjectType::Creature))
+        } else {
+            None
+        };
+        let kind = creature
+            .as_ref()
+            .and_then(|_| abi_base::ability_type(self.game.tables(), ability));
+        if command == HAS_ABILITY {
+            let has = kind.is_some()
+                && creature
+                    .and_then(|c| c.get::<Abilities>())
+                    .is_some_and(|c| c.holds(ability));
+            m.push(Value::Int(has.into()));
+            return Ok(());
+        }
+        let Some(kind) = kind.filter(|&kind| kind != ITEM) else {
+            return Ok(());
+        };
         match command {
-            HAS_ABILITY => {
-                let has = known && self.game.world.abilities(o).is_some_and(|c| c.holds(ability));
-                m.push(Value::Int(has.into()));
-            }
             ADD_ABILITY => {
-                if !known || item_ability {
-                    return Ok(());
-                }
                 // CALL 0x0071EAC0 at 0x00669BCB
                 giving::add_ability(&mut self.game, o, ability, None, Acquisition::Live);
                 if third != 0 && membership::in_pool(self.game.world, o) {
-                    crate::world::creature::alert_ability_given(
-                        self.game.world,
-                        self.game.tables(),
-                        o,
-                        ability,
-                        kind.unwrap_or(0),
-                    );
+                    crate::world::creature::alert_ability_given(self.game.world, self.game.tables(), o, ability, kind);
                 }
             }
             _ => {
-                if let Some(kind) =
-                    AbilityType::of_ability(self.game.tables(), ability).filter(|_| known && !item_ability)
-                {
+                if let Some(kind) = AbilityType::of_number(kind) {
                     // CALL 0x0071EF00 at 0x00669BA2
                     giving::remove_ability(&mut self.game, o, ability, kind, "", Removal::Whole);
                 }

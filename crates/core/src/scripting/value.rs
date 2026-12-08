@@ -1,7 +1,26 @@
 //! The values a script's stack holds.
 
 use crate::world::state::engine_structures::{EngineData, structures_equal};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+
+static EMPTY_TEXT: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from(""));
+
+/// Concatenates two owned strings directly into their shared allocation.
+pub(super) fn concat_text(a: Arc<str>, b: Arc<str>) -> Arc<str> {
+    if a.is_empty() {
+        return b;
+    }
+    if b.is_empty() {
+        return a;
+    }
+    let mut bytes = Arc::<[u8]>::new_uninit_slice(a.len() + b.len());
+    let (left, right) = Arc::get_mut(&mut bytes).expect("new allocation").split_at_mut(a.len());
+    left.write_copy_of_slice(a.as_bytes());
+    right.write_copy_of_slice(b.as_bytes());
+    // SAFETY: Both slices were initialized. Their concatenation is UTF-8, and [u8] and str have
+    // the same layout and byte-length metadata.
+    unsafe { Arc::from_raw(Arc::into_raw(bytes.assume_init()) as *const str) }
+}
 
 /// The object no object is: -1. The script VM's CONST of an object (`CVirtualMachine::RunScriptChunk` 0x00A301B0, case
 /// 4 with type 6) pushes 0xFFFFFFFF for the operand 1 (`StackPushObject(-1)`) and for the operand 0 (`OBJECT_SELF`)
@@ -126,11 +145,22 @@ impl Elements {
     /// Stores `value` at `index` in the array every copy shares, growing it to `index + 1` with `gap` where it is
     /// shorter (`WriteArrayElement` 0x00A2EC20: the vector's resize, then the element written).
     pub fn store(&self, index: usize, value: Value, gap: Value) {
+        self.store_with_gap(index, value, || gap);
+    }
+
+    pub(super) fn store_with_gap(&self, index: usize, value: Value, gap: impl FnOnce() -> Value) {
         let mut elements = self.lock();
-        if elements.len() <= index {
-            elements.resize(index + 1, gap);
+        if let Some(element) = elements.get_mut(index) {
+            *element = value;
+        } else {
+            // Include the new element in the reservation so a sparse write grows the buffer once.
+            let additional = index - elements.len() + 1;
+            if additional > 1 {
+                elements.reserve(additional);
+                elements.resize(index, gap());
+            }
+            elements.push(value);
         }
-        elements[index] = value;
     }
 }
 
@@ -276,10 +306,10 @@ impl Kind {
         match self {
             Self::Int => Value::Int(0),
             Self::Float => Value::Float(0.0),
-            Self::String => Value::String(Arc::from("")),
+            Self::String => Value::String(Arc::clone(&EMPTY_TEXT)),
             Self::Object => Value::Object(OBJECT_INVALID),
             Self::Engine(kind) => Value::Engine(Engine::null(kind)),
-            Self::Resource => Value::Resource(Arc::from("")),
+            Self::Resource => Value::Resource(Arc::clone(&EMPTY_TEXT)),
             // A new array of its own each time (`StackPushNewArray` 0x00A2F140 makes a `ScriptArray` with its own
             // elements, `ScriptArray::ScriptArray` 0x00A2E920).
             Self::Array(tag) => Value::array(tag, Vec::new()),
@@ -290,6 +320,18 @@ impl Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concat_text_preserves_utf8_and_reuses_empty_operands() {
+        let left = Arc::<str>::from("hé");
+        let right = Arc::<str>::from("🦀");
+        assert_eq!(&*concat_text(left.clone(), right.clone()), "hé🦀");
+        assert!(Arc::ptr_eq(&concat_text(left.clone(), Arc::clone(&EMPTY_TEXT)), &left));
+        assert!(Arc::ptr_eq(
+            &concat_text(Arc::clone(&EMPTY_TEXT), right.clone()),
+            &right
+        ));
+    }
 
     /// `Kind::of` matches `RunScriptChunk`'s `RSADD` type switch (`0x00A30700..0x00A307E5`):
     /// scalars 3..=6, engine structures `0x10..=0x19` (`lea eax, [ebx-0x10]; cmp eax, 9` at `0x00A307BE`),

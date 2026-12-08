@@ -1,20 +1,10 @@
 //! Stack cells, typed pops and the instructions that copy or address cells.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use super::Machine;
 use crate::math::Vec3;
 use crate::scripting::value::{Kind, OBJECT_INVALID, Value};
-
-/// Empty text is immutable, while each reserved array needs its own element storage.
-pub(super) fn default_cell(kind: Kind) -> Value {
-    static EMPTY_TEXT: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from(""));
-    match kind {
-        Kind::String => Value::String(Arc::clone(&EMPTY_TEXT)),
-        Kind::Resource => Value::Resource(Arc::clone(&EMPTY_TEXT)),
-        _ => kind.default_value(),
-    }
-}
 
 impl Machine {
     /// The stack as it stands (what a script left: a conditional's answer).
@@ -119,6 +109,13 @@ impl Machine {
 
     /// A vector, its x pushed first and z on top.
     pub fn pop_vector(&mut self) -> Result<Vec3, String> {
+        if let [rest @ .., Value::Float(x), Value::Float(y), Value::Float(z)] = self.stack.as_slice() {
+            let vector = Vec3::new(*x, *y, *z);
+            let remaining = rest.len();
+            self.stack.truncate(remaining);
+            return Ok(vector);
+        }
+        // Preserve the partial pops when one of the three cells has the wrong type.
         let z = self.pop_float()?;
         let y = self.pop_float()?;
         let x = self.pop_float()?;
@@ -169,14 +166,18 @@ impl Machine {
             .len()
             .checked_sub(cells)
             .ok_or_else(|| format!("{op} past the stack"))?;
-        if to + cells > self.stack.len() {
+        let end = to + cells;
+        if end > self.stack.len() {
             return Err(format!("{op} past the stack"));
+        }
+        if to == from || cells == 0 {
+            return Ok(());
         }
         if cells == 1 {
             self.stack[to] = self.stack[from].clone();
-        } else if to + cells <= from {
+        } else if end <= from {
             let (dst, src) = self.stack.split_at_mut(from);
-            dst[to..to + cells].clone_from_slice(&src[..cells]);
+            dst[to..end].clone_from_slice(src);
         } else {
             for i in 0..cells {
                 self.stack[to + i] = self.stack[from + i].clone();
@@ -188,15 +189,16 @@ impl Machine {
     /// CPTOPSP and CPTOPBP (`op` in the error): a copy of the `size` bytes from the cell `from` on pushed.
     pub(super) fn copy_top(&mut self, from: usize, size: u16, op: &str) -> Result<(), String> {
         let cells = usize::from(size / 4);
+        if cells == 1 {
+            let cell = self.stack.get(from).ok_or_else(|| format!("{op} past the stack"))?;
+            self.stack.push(cell.clone());
+            return Ok(());
+        }
         let end = from + cells;
         if end > self.stack.len() {
             return Err(format!("{op} past the stack"));
         }
-        if cells == 1 {
-            self.stack.push(self.stack[from].clone());
-        } else {
-            self.stack.extend_from_within(from..end);
-        }
+        self.stack.extend_from_within(from..end);
         Ok(())
     }
 

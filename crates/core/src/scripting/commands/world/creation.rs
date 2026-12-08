@@ -1,6 +1,8 @@
 //! The script commands' handlers that make and destroy objects (CreateObject, DestroyObject, IsDestroyable,
 //! SetDestroyable), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use bevy_ecs::entity::Entity;
+
 use crate::game::commands::script_commands;
 use crate::game::items::inventory;
 use crate::scripting::commands::Functions;
@@ -8,9 +10,16 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::destroy;
 use crate::world::objects::create;
-use crate::world::state::object::ObjectType;
+use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::standing::Standing;
 
 impl Functions<'_> {
+    fn script_object_entity(&self, id: u32) -> Option<Entity> {
+        let world = &*self.game.world;
+        let entity = world.entity_of(id)?;
+        world.ecs().get::<Object>(entity)?.kind.is_object().then_some(entity)
+    }
+
     pub(crate) fn destroy_object(&mut self, m: &mut Machine) -> Result<(), String> {
         // DestroyObject (0x006599E0, DAOLib dev/script_commands/objects.md): never inside
         // the calling script. Its slot +0x198 (0x00696A60) sets the destroy pending
@@ -45,7 +54,10 @@ impl Functions<'_> {
         // set it, TRUE by default (World::destroyable); FALSE for no object, an area, the
         // module or the party.
         let o = m.pop_object()?;
-        let yes = self.game.world.destroyable(o);
+        let yes = self
+            .script_object_entity(o)
+            .and_then(|entity| self.game.world.ecs().get::<Standing>(entity))
+            .is_some_and(|s| s.removal.destroyable);
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -57,7 +69,9 @@ impl Functions<'_> {
         // for an area, the module or the party.
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        if let Some(o) = self.game.world.object_standing_mut(o) {
+        if let Some(entity) = self.script_object_entity(o)
+            && let Some(mut o) = self.game.world.ecs_mut().get_mut::<Standing>(entity)
+        {
             o.removal.destroyable = v != 0;
         }
         Ok(())

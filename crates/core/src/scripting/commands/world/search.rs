@@ -4,7 +4,7 @@
 use crate::game::commands::script_commands;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::machine::helpers::{objects_array, opt_bool, opt_string};
+use crate::scripting::commands::machine::helpers::{objects_array, opt_bool};
 use crate::scripting::commands::names::FILTER_OBJECTS_IN_SHAPE;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::OBJECTS;
@@ -31,23 +31,19 @@ impl Functions<'_> {
         // GetNearestObjects (0x006849C0) over the reference's area with the reference, type -1, count 1, the tag, group
         // -1 and no hostile, living or perceived filter (0x0066DC0A): equidistant matches come in the area's x-sorted
         // list's walk order, and a reference not in the list gives none.
-        let what = crate::world::creature::nearest::Nearest {
-            tag: tag.to_string(),
-            group: -1,
-            hostile: false,
-        };
         // The reference by `GetObjectById` (0x005D5BE0 at 0x0066DBD8: an area, the module or the party is none) and its
         // area by `CCObject::Area` (0x00695180 at 0x0066DBE5: an area id naming no area is none); either missing
         // pushes OBJECT_INVALID, the handler's -1 (0x0066DB51), unsearched.
-        let source = self
-            .placed_object(from)
-            .map(|f| f.position)
-            .zip(self.game.world.area(from));
-        let found = source.and_then(|(at, area)| {
+        let found = self.placed_object_in_area(from).and_then(|source| {
+            let what = crate::world::creature::nearest::Nearest {
+                tag: tag.to_string(),
+                group: -1,
+                hostile: false,
+            };
             let nearest = creature::get_nearest_objects(
                 self.game.world,
-                area,
-                at,
+                source.area,
+                source.position,
                 from,
                 -1,
                 1,
@@ -70,31 +66,29 @@ impl Functions<'_> {
     pub(crate) fn get_objects_in_area(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         let area = m.pop_object()?;
         // The tag is popped for more than 1 argument alone (`JLE` at 0x00672D3A), else empty.
-        let tag = opt_string(m, args, 2)?;
+        let tag = if args >= 2 { Some(m.pop_string()?) } else { None };
+        let tag = tag.as_deref().unwrap_or("");
         // `GetAreaById` (0x005D5960, called at 0x00672D7B): an id that is no area (the module, any other object,
         // none at all) answers null and the empty vector is pushed (`JZ` at 0x00672D82, then 0x00672DC0).
-        let ids: Vec<u32> = if !self.is_area(area) {
-            Vec::new()
+        let objects = if !self.is_area(area) {
+            Value::array(OBJECTS, Vec::new())
         } else if tag.is_empty() {
             // No tag: the area's own list, +0x690 (0x00672D8A: `objectVector = area + 0x690`), in its x order.
-            self.game.world.objects_by_x(area) // the list `FindObjectIndexByX` keeps, CALL 0x006824AB
-        } else if tag.encode_utf16().count() > crate::world::module::TAG_INDEX_UNITS {
+            objects_array(self.game.world.objects_by_x(area)) // `FindObjectIndexByX`, CALL 0x006824AB
+        } else if tag.encode_utf16().nth(crate::world::module::TAG_INDEX_UNITS).is_some() {
             // `GetObjectsInAreaByTag` (0x00601860, called at 0x00672DAA) compares each index entry, which the index
             // holds cut to its first 64 units, with the whole tag (`std::operator==`, the call at 0x00601954, the
             // test at 0x0060195B): a longer tag is equal to none and the walk ends at the first entry.
-            Vec::new()
+            Value::array(OBJECTS, Vec::new())
         } else {
             // A tag: the module's tag index from the tag's first entry, in the index's order (`FindTagIndex` 0x005FF370
             // at 0x006018CE, the walk 0x006018E0..0x00601A38), the objects whose area is the one asked (the slot 0xA0
             // answer against the area at 0x006019E0).
-            self.game
-                .world
-                .tagged(&tag) // `FindTagIndex`, CALL 0x006018CE
-                .into_iter()
-                .filter(|&id| self.game.world.place(id).is_some_and(|o| o.area == area))
-                .collect()
+            let mut ids = self.game.world.tagged(tag); // `FindTagIndex`, CALL 0x006018CE
+            ids.retain(|&id| self.game.world.place(id).is_some_and(|o| o.area == area));
+            objects_array(ids)
         };
-        m.push(objects_array(ids));
+        m.push(objects);
         Ok(())
     }
 
@@ -151,9 +145,8 @@ impl Functions<'_> {
         // `CCObject::Area` (0x00668E75, `World::area`): none, as for an area id naming nothing or no area, skips the
         // ray (the `JZ` at 0x00668ECB) and is FALSE; else its id must be the target's own area id (+0x254, the `CMP`
         // at 0x00668EA8).
-        let source_area = self.game.world.area(a);
-        let seen = match (self.placed_object(a), self.placed_object(b), source_area) {
-            (Some(a), Some(b), Some(area)) if b.area == area => self
+        let seen = match (self.placed_object_in_area(a), self.placed_object(b)) {
+            (Some(a), Some(b)) if b.area == a.area => self
                 .game
                 .tables()
                 .line_of_sight(eye(a.position), eye(b.position))
@@ -173,7 +166,7 @@ impl Functions<'_> {
         // (`CCObject::Area` 0x00695180, the `JZ` at 0x00655D32: `World::area`).
         let from = m.pop_vector()?;
         let to = m.pop_vector()?;
-        let in_area = self.game.world.object(m.caller).is_some() && self.game.world.area(m.caller).is_some();
+        let in_area = self.placed_object_in_area(m.caller).is_some();
         let seen = in_area && self.game.tables().line_of_sight(eye(from), eye(to)).unwrap_or(true);
         m.push(Value::Int(seen.into()));
         Ok(())
