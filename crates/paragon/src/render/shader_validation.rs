@@ -218,29 +218,27 @@ fn source_tokens(source: &str) -> Vec<&str> {
 #[test]
 fn all_shader_files_are_embedded_in_paragon() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let shader_dir = src.join("render/shaders");
     let mut embedded = BTreeSet::new();
     for path in files_with_extensions(&src, &["rs"]) {
+        let dir = path.parent().expect("source parent directory");
         let source = read(&path);
         let tokens = source_tokens(&source);
         for (i, window) in tokens.windows(3).enumerate() {
             if window == ["embedded_asset", "!", "("] {
-                // embedded_asset!(app, "shaders/name.wgsl"), optionally followed by more arguments.
+                // embedded_asset!(app, "relative/path.wgsl"), resolved relative to the calling source file.
                 if let Some(&literal) = tokens.get(i + 5)
                     && tokens.get(i + 4) == Some(&",")
                     && let Some(asset) = literal.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+                    && let Ok(resolved) = dir.join(asset).canonicalize()
                 {
-                    embedded.insert(asset.to_owned());
+                    embedded.insert(resolved);
                 }
             }
         }
     }
     let missing: Vec<_> = shaders()
         .into_iter()
-        .filter(|path| {
-            let relative = path.strip_prefix(&shader_dir).expect("shader directory");
-            !embedded.contains(&format!("shaders/{}", relative.to_string_lossy().replace('\\', "/")))
-        })
+        .filter(|path| !path.canonicalize().is_ok_and(|resolved| embedded.contains(&resolved)))
         .collect();
     assert!(
         missing.is_empty(),

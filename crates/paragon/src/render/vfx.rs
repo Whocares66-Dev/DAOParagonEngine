@@ -70,6 +70,9 @@ impl Plugin for VfxPlugin {
         if !app.is_plugin_added::<crate::movement::ground::PhysicsClockPlugin>() {
             app.add_plugins(crate::movement::ground::PhysicsClockPlugin);
         }
+        if !app.is_plugin_added::<crate::render::material::effects::compute::VfxComputePlugin>() {
+            app.add_plugins(crate::render::material::effects::compute::VfxComputePlugin);
+        }
         app.init_resource::<EffectLibrary>()
             .init_resource::<Lcg>()
             .init_resource::<start::MoveMarkers>()
