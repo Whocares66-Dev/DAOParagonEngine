@@ -54,7 +54,15 @@ impl SceneClock {
     /// world's clocks stand: a pause, a script cutscene's hold), which hands the scene 0. The substeps of
     /// [`MAX_TIMESTEP`] the scene takes now.
     pub fn simulate(&mut self, elapsed: f32, paused: bool) -> u32 {
-        let elapsed = if paused { 0.0 } else { elapsed.min(LONGEST_ELAPSED) };
+        // 0x0082D055–0x0082D062: an unordered elapsed survives the cap.
+        // f32::min would replace NaN with a full second instead.
+        let elapsed = if paused {
+            0.0
+        } else if elapsed > LONGEST_ELAPSED {
+            LONGEST_ELAPSED
+        } else {
+            elapsed
+        };
         self.owed += elapsed;
         let whole = (self.owed / MAX_TIMESTEP) as u32;
         let taken = whole.min(MAX_ITERATIONS);
