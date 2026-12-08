@@ -1,8 +1,7 @@
 //! The game's profile (`Settings\Profile.dap`, core's `profile::Read`, DAOLib #310): the account in use and its
 //! achievements (DAOLib dev/SAVES.md, "Achievements and the profile"). Read only: nothing here writes the file.
 
-use crate::{Result, ffi, last_error};
-use std::ffi::CStr;
+use crate::{Error, Result};
 use std::path::PathBuf;
 
 /// One `ACHV` record of the account in use.
@@ -29,31 +28,24 @@ pub struct Profile {
 impl Profile {
     /// The profile in `bytes` (a GFF4 `PSAV` file).
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let raw = unsafe { ffi::dl_profile_parse(bytes.as_ptr(), bytes.len()) };
-        if raw.is_null() {
-            return Err(last_error());
-        }
-        let mut out = Self {
-            has_account: unsafe { ffi::dl_profile_has_account(raw) } != 0,
-            ..Default::default()
+        let parsed = paragon_formats::profile::read(bytes).map_err(|e| Error(e.to_string()))?;
+        let Some(account) = parsed.current() else {
+            return Ok(Self::default());
         };
-        for i in 0..unsafe { ffi::dl_profile_unlocked_count(raw) } {
-            let name = unsafe { CStr::from_ptr(ffi::dl_profile_unlocked(raw, i)) };
-            out.unlocked.push(name.to_string_lossy().into_owned());
-        }
-        for i in 0..unsafe { ffi::dl_profile_achievement_count(raw) } {
-            let (mut id, mut is_new, mut online, mut count) = (0, 0, 0, 0);
-            if unsafe { ffi::dl_profile_achievement(raw, i, &mut id, &mut is_new, &mut online, &mut count) } != 0 {
-                out.achievements.push(ProfileAchievement {
-                    id,
-                    is_new: is_new != 0,
-                    online: online != 0,
-                    count,
-                });
-            }
-        }
-        unsafe { ffi::dl_profile_free(raw) };
-        Ok(out)
+        Ok(Self {
+            has_account: true,
+            unlocked: account.unlocked.clone(),
+            achievements: account
+                .achievements
+                .iter()
+                .map(|a| ProfileAchievement {
+                    id: a.index,
+                    is_new: a.is_new,
+                    online: a.online,
+                    count: a.count,
+                })
+                .collect(),
+        })
     }
 
     /// The player's profile, `Settings\Profile.dap` of the profile folder ([`crate::profile_folder`]:

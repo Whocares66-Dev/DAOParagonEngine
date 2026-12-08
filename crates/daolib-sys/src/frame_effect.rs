@@ -2,9 +2,8 @@
 //! `.ffx.xml` holds as the engine's builder (FBEffectBuilderXML2, 0x004698E0) holds them: resources, requirements,
 //! stages by event, each filter's instructions. Copied out of the shim into Rust values, as the other wrappers are.
 
-use crate::{Result, ffi, last_error, text};
-use std::ffi::c_char;
-use std::ptr::null;
+use crate::Result;
+use paragon_formats::frame_effect as ffx;
 
 /// A resource element's kind, by the engine's number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,14 +15,14 @@ pub enum ResourceKind {
     Runtime,
 }
 
-impl ResourceKind {
-    fn of(kind: i32) -> Self {
+impl From<ffx::ResourceKind> for ResourceKind {
+    fn from(kind: ffx::ResourceKind) -> Self {
         match kind {
-            1 => Self::BackBuffer,
-            3 => Self::Float,
-            4 => Self::Vector4f,
-            5 => Self::Runtime,
-            _ => Self::RenderTarget,
+            ffx::ResourceKind::RenderTarget => Self::RenderTarget,
+            ffx::ResourceKind::BackBuffer => Self::BackBuffer,
+            ffx::ResourceKind::Float => Self::Float,
+            ffx::ResourceKind::Vector4f => Self::Vector4f,
+            ffx::ResourceKind::Runtime => Self::Runtime,
         }
     }
 }
@@ -63,20 +62,20 @@ pub enum Event {
     Other,
 }
 
-impl Event {
-    fn of(event: i32) -> Self {
+impl From<ffx::Event> for Event {
+    fn from(event: ffx::Event) -> Self {
         match event {
-            0 => Self::Start,
-            1 => Self::Stop,
-            2 => Self::BeginFrame,
-            3 => Self::EndFrame,
-            5 => Self::StaticGeomStart,
-            6 => Self::StaticGeomEnd,
-            7 => Self::MotionGeometryStart,
-            8 => Self::MotionGeometryEnd,
-            9 => Self::DistortionMaskEnd,
-            10 => Self::UserDefined,
-            _ => Self::Other,
+            ffx::Event::Start => Self::Start,
+            ffx::Event::Stop => Self::Stop,
+            ffx::Event::BeginFrame => Self::BeginFrame,
+            ffx::Event::EndFrame => Self::EndFrame,
+            ffx::Event::StaticGeomStart => Self::StaticGeomStart,
+            ffx::Event::StaticGeomEnd => Self::StaticGeomEnd,
+            ffx::Event::MotionGeometryStart => Self::MotionGeometryStart,
+            ffx::Event::MotionGeometryEnd => Self::MotionGeometryEnd,
+            ffx::Event::DistortionMaskEnd => Self::DistortionMaskEnd,
+            ffx::Event::UserDefined => Self::UserDefined,
+            ffx::Event::Other => Self::Other,
         }
     }
 }
@@ -169,131 +168,109 @@ impl FrameEffectFile {
 /// The effects of a `.ffx.xml`'s text, in file order, what the engine would hold with its cinematics flag off
 /// (0x00C1E8B7): a broken effect not there, nothing after a cinematics-only one.
 pub fn read_frame_effects(text_of_file: &[u8]) -> Result<Vec<FrameEffectFile>> {
-    let raw = unsafe { ffi::dl_ffx_read(text_of_file.as_ptr().cast::<c_char>(), text_of_file.len(), 0) };
-    if raw.is_null() {
-        return Err(last_error());
-    }
-    let effects = (0..unsafe { ffi::dl_ffx_effect_count(raw) })
-        .map(|e| effect_at(raw, e))
-        .collect();
-    unsafe { ffi::dl_ffx_free(raw) };
-    Ok(effects)
+    let source = String::from_utf8_lossy(text_of_file);
+    let effects = ffx::read(
+        &source,
+        ffx::Options {
+            cinematics_allowed: false,
+        },
+    );
+    Ok(effects.into_iter().map(effect_of).collect())
 }
 
-fn effect_at(raw: *const ffi::Ffx, e: u32) -> FrameEffectFile {
-    // SAFETY: a plain C struct of numbers and pointers, zero a valid value for all.
-    let mut info: ffi::dl_ffx_effect_info = unsafe { std::mem::zeroed() };
-    unsafe { ffi::dl_ffx_effect(raw, e, &mut info) };
-    let resources = (0..info.resources)
-        .map(|r| {
-            let (mut kind, mut id, mut index, mut attributes) = (0, null(), 1, 0);
-            unsafe { ffi::dl_ffx_resource(raw, e, r, &mut kind, &mut id, &mut index, &mut attributes) };
-            Resource {
-                kind: ResourceKind::of(kind),
-                id: text(id),
-                index,
-                attributes: (0..attributes)
-                    .map(|a| {
-                        let (mut name, mut value) = (null(), null());
-                        unsafe { ffi::dl_ffx_resource_attribute(raw, e, r, a, &mut name, &mut value) };
-                        (text(name), text(value))
-                    })
-                    .collect(),
-            }
+fn effect_of(e: ffx::Effect) -> FrameEffectFile {
+    let resources = e
+        .resources
+        .into_iter()
+        .map(|r| Resource {
+            kind: r.kind.into(),
+            id: r.id,
+            attributes: r.attributes.into_iter().map(|a| (a.name, a.value)).collect(),
+            index: r.index,
         })
         .collect();
-    let requires = (0..info.requirements)
-        .map(|r| {
-            let (mut id, mut effect) = (null(), null());
-            unsafe { ffi::dl_ffx_requirement(raw, e, r, &mut id, &mut effect) };
-            text(effect)
-        })
-        .collect();
-    let stages = (0..info.stages)
-        .map(|s| {
-            let (mut id, mut event, mut filters) = (null(), 0, 0);
-            unsafe { ffi::dl_ffx_stage(raw, e, s, &mut id, &mut event, &mut filters) };
-            Stage {
-                id: text(id),
-                event: Event::of(event),
-                filters: (0..filters).map(|f| filter_at(raw, e, s, f)).collect(),
-            }
+    let requires = e.requirements.into_iter().map(|r| r.effect_id).collect();
+    let stages = e
+        .stages
+        .into_iter()
+        .map(|s| Stage {
+            id: s.id,
+            event: s.event.into(),
+            filters: s.filters.into_iter().map(filter_of).collect(),
         })
         .collect();
     FrameEffectFile {
-        id: text(info.id),
-        layer: info.layer,
-        min_lod: info.min_lod,
-        cinematics: info.cinematics != 0,
-        available: info.available != 0,
+        id: e.id,
+        layer: e.layer,
+        min_lod: e.min_lod,
+        cinematics: e.cinematics,
+        available: e.available,
         resources,
         requires,
         stages,
     }
 }
 
-fn filter_at(raw: *const ffi::Ffx, e: u32, s: u32, f: u32) -> Filter {
-    let (mut id, mut material, mut count) = (null(), null(), 0);
-    unsafe { ffi::dl_ffx_filter(raw, e, s, f, &mut id, &mut material, &mut count) };
+fn filter_of(f: ffx::Filter) -> Filter {
     Filter {
-        id: text(id),
-        material: text(material),
-        instructions: (0..count)
-            .map(|at| {
-                // SAFETY: as above.
-                let mut i: ffi::dl_ffx_instruction_info = unsafe { std::mem::zeroed() };
-                unsafe { ffi::dl_ffx_instruction(raw, e, s, f, at, &mut i) };
-                instruction_of(&i)
-            })
-            .collect(),
+        id: f.id,
+        material: f.material,
+        instructions: f.instructions.into_iter().map(instruction_of).collect(),
     }
 }
 
-fn instruction_of(i: &ffi::dl_ffx_instruction_info) -> Instruction {
-    let (name, other) = (text(i.name), text(i.other));
-    match i.kind {
-        0 => Instruction::SetResource {
-            resource: name,
-            value: i.value,
+fn instruction_of(i: ffx::Instruction) -> Instruction {
+    match i {
+        ffx::Instruction::SetResource { resource, value } => Instruction::SetResource { resource, value },
+        ffx::Instruction::ParameterFromResource {
+            parameter,
+            resource,
+            kind,
+        } => Instruction::ParameterFromResource {
+            parameter,
+            resource,
+            kind: kind.into(),
         },
-        1 => Instruction::ParameterFromResource {
-            parameter: name,
-            resource: other,
-            kind: ResourceKind::of(i.number),
+        ffx::Instruction::TextureFromResource { parameter, resource } => {
+            Instruction::TextureFromResource { parameter, resource }
+        }
+        ffx::Instruction::ParameterValue { parameter, value } => Instruction::ParameterValue { parameter, value },
+        ffx::Instruction::ParameterSize {
+            parameter,
+            target,
+            height,
+        } => Instruction::ParameterSize {
+            parameter,
+            target,
+            height,
         },
-        2 => Instruction::TextureFromResource {
-            parameter: name,
-            resource: other,
+        ffx::Instruction::Copy {
+            source,
+            destination,
+            filter,
+            from_back_buffer,
+        } => Instruction::Copy {
+            source,
+            destination,
+            filter,
+            from_back_buffer,
         },
-        3 => Instruction::ParameterValue {
-            parameter: name,
-            value: i.value,
-        },
-        4 => Instruction::ParameterSize {
-            parameter: name,
-            target: other,
-            height: i.flag != 0,
-        },
-        5 => Instruction::Copy {
-            source: name,
-            destination: other,
-            filter: i.number,
-            from_back_buffer: i.flag != 0,
-        },
-        6 => Instruction::Bind {
-            subject: match i.flag {
-                1 => BindSubject::BackBuffer,
-                2 => BindSubject::Unbind,
-                _ => BindSubject::Resource(name),
+        ffx::Instruction::Bind {
+            subject,
+            resource,
+            index,
+            viewport,
+        } => Instruction::Bind {
+            subject: match subject {
+                ffx::BindSubject::Resource => BindSubject::Resource(resource),
+                ffx::BindSubject::BackBuffer => BindSubject::BackBuffer,
+                ffx::BindSubject::Unbind => BindSubject::Unbind,
             },
-            slot: i.number,
-            viewport: i.viewport,
+            slot: index,
+            viewport: viewport as i32,
         },
-        7 => Instruction::Run { semantic: name },
-        _ => Instruction::Dump {
-            target: name,
-            path: other,
-        },
+        ffx::Instruction::Run { semantic } => Instruction::Run { semantic },
+        ffx::Instruction::Dump { target, path } => Instruction::Dump { target, path },
     }
 }
 

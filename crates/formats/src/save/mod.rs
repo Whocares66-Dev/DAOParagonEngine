@@ -59,6 +59,7 @@ pub mod story;
 pub mod trigger;
 pub mod variables;
 pub mod world_map;
+pub mod write;
 
 #[cfg(test)]
 mod tests;

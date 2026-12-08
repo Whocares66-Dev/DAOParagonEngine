@@ -2,64 +2,135 @@
 //! the clip, which the engine moves a creature by while the clip plays with root motion (native/daolib_shim.h, "A
 //! clip's root motion").
 
-use crate::{Result, ffi, last_error};
+use crate::{Error, Result};
+use paragon_formats::gad as fmt;
 
-/// A clip's `.gad`, sampled through core as the engine samples it.
-pub struct Gad(*mut ffi::Gad);
+/// The slerp's own cut-off (0x004CBAA0): two keys this close are blended straight.
+const NEARLY_ONE: f32 = 1e-6;
 
-// Read only after it is parsed.
-unsafe impl Send for Gad {}
-unsafe impl Sync for Gad {}
-
-impl Drop for Gad {
-    fn drop(&mut self) {
-        unsafe { ffi::dl_gad_free(self.0) }
-    }
+/// A clip's `.gad`, sampled as the engine samples it.
+pub struct Gad {
+    gad: fmt::Gad,
+    travel: [f32; 3],
+    yaw_degrees: f32,
 }
 
 impl Gad {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let raw = unsafe { ffi::dl_gad_parse(bytes.as_ptr(), bytes.len()) };
-        if raw.is_null() {
-            Err(last_error())
+        let gad = fmt::read(bytes).map_err(|e| Error(e.to_string()))?;
+        let travel = if let (Some(first), Some(last)) = (gad.translation.first(), gad.translation.last()) {
+            [
+                last.position[0] - first.position[0],
+                last.position[1] - first.position[1],
+                last.position[2] - first.position[2],
+            ]
         } else {
-            Ok(Self(raw))
-        }
+            [0.0; 3]
+        };
+        let yaw_degrees = if let (Some(first), Some(last)) = (gad.rotation.first(), gad.rotation.last()) {
+            yaw_degrees(turn_from(first.orientation, last.orientation))
+        } else {
+            0.0
+        };
+        Ok(Self {
+            gad,
+            travel,
+            yaw_degrees,
+        })
     }
 
     /// Its length, seconds.
     pub fn length(&self) -> f32 {
-        unsafe { ffi::dl_gad_length(self.0) }
+        self.gad.length
     }
 
     /// AnimationHasGobAnim (4008): whether it moves the creature at all.
     pub fn has_gob_anim(&self) -> bool {
-        unsafe { ffi::dl_gad_has_gob_anim(self.0) != 0 }
+        self.gad.has_gob_anim
     }
 
     /// The last translation key less the first (metres, the clip's own axes).
     pub fn travel(&self) -> [f32; 3] {
-        let mut xyz = [0.0; 3];
-        unsafe { ffi::dl_gad_travel(self.0, xyz.as_mut_ptr()) };
-        xyz
+        self.travel
     }
 
     /// The turn from the first rotation key to the last, degrees (Quaternion::Yaw: +y's heading, toward -x positive).
     pub fn yaw_degrees(&self) -> f32 {
-        unsafe { ffi::dl_gad_yaw_degrees(self.0) }
+        self.yaw_degrees
     }
 
     /// The gob's translation at a time (seconds), none where it has no keys.
     pub fn position_at(&self, time: f32) -> Option<[f32; 3]> {
-        let mut xyz = [0.0; 3];
-        (unsafe { ffi::dl_gad_position_at(self.0, time, xyz.as_mut_ptr()) } != 0).then_some(xyz)
+        let (from, to, fraction) = keys_around(&self.gad.translation, time, |k| k.time)?;
+        let mut position = [0.0; 3];
+        for i in 0..3 {
+            let a = from.position[i];
+            position[i] = a + ((to.position[i] - a) * fraction);
+        }
+        Some(position)
     }
 
     /// The gob's rotation at a time (seconds), x, y, z, w; none where it has no keys.
     pub fn orientation_at(&self, time: f32) -> Option<[f32; 4]> {
-        let mut xyzw = [0.0; 4];
-        (unsafe { ffi::dl_gad_orientation_at(self.0, time, xyzw.as_mut_ptr()) } != 0).then_some(xyzw)
+        let (from, to, fraction) = keys_around(&self.gad.rotation, time, |k| k.time)?;
+        Some(slerp(from.orientation, to.orientation, fraction))
     }
+}
+
+fn keys_around<K>(keys: &[K], time: f32, key_time: impl Fn(&K) -> f32) -> Option<(&K, &K, f32)> {
+    let first = keys.first()?;
+    if time <= key_time(first) {
+        return Some((first, first, 0.0));
+    }
+    for next in 1..keys.len() {
+        let to_time = key_time(&keys[next]);
+        if to_time > time {
+            let from = &keys[next - 1];
+            let from_time = key_time(from);
+            return Some((from, &keys[next], (time - from_time) / (to_time - from_time)));
+        }
+    }
+    let last = keys.last()?;
+    Some((last, last, 0.0))
+}
+
+fn slerp(a: [f32; 4], mut b: [f32; 4], fraction: f32) -> [f32; 4] {
+    let mut dot = (a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]) + (a[3] * b[3]);
+    if dot < 0.0 {
+        for part in &mut b {
+            *part = -*part;
+        }
+        dot = -dot;
+    }
+    let mut first = 1.0 - fraction;
+    let mut second = fraction;
+    if 1.0 - dot > NEARLY_ONE {
+        let sine = (1.0 - (dot * dot)).sqrt();
+        let angle = sine.atan2(dot);
+        first = (first * angle).sin() / sine;
+        second = (second * angle).sin() / sine;
+    }
+    [
+        (first * a[0]) + (second * b[0]),
+        (first * a[1]) + (second * b[1]),
+        (first * a[2]) + (second * b[2]),
+        (first * a[3]) + (second * b[3]),
+    ]
+}
+
+fn turn_from(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let [ax, ay, az, aw] = a;
+    let [bx, by, bz, bw] = b;
+    [
+        (aw * bx) - (ax * bw) - (ay * bz) + (az * by),
+        (aw * by) + (ax * bz) - (ay * bw) - (az * bx),
+        (aw * bz) - (ax * by) + (ay * bx) - (az * bw),
+        (aw * bw) + (ax * bx) + (ay * by) + (az * bz),
+    ]
+}
+
+fn yaw_degrees([x, y, z, w]: [f32; 4]) -> f32 {
+    (-2.0 * ((x * y) - (w * z))).atan2(1.0 - (2.0 * ((x * x) + (z * z)))) * (180.0 / std::f32::consts::PI)
 }
 
 #[cfg(test)]

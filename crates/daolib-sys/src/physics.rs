@@ -1,7 +1,7 @@
-//! A model's physics shapes (core's `collision::ShapesOf` over its .phy, native/daolib_shim.h): what an effect's
-//! emitters are born on.
+//! A model's physics shapes (parsed in pure Rust via `paragon_formats::collision::shapes_of` over its `.phy`): what
+//! an effect's emitters are born on.
 
-use crate::{ffi, text};
+use paragon_formats::{collision, gff4, model};
 
 /// A shape's kind (MMHShapeType).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +64,7 @@ pub fn physics_object_get_groups_mask(phy: &[u8], mmh: &[u8]) -> u32 {
     let nodes = if mmh.is_empty() {
         Vec::new()
     } else {
-        crate::Model::parse(mmh).map(|m| m.nodes()).unwrap_or_default()
+        model::read(mmh).map_or_default(|m| m.nodes)
     };
     let mut actors = vec![0u32; nodes.len()];
     let mut others: Vec<(&str, u32)> = Vec::new();
@@ -107,77 +107,63 @@ pub fn physics_object_get_groups_mask(phy: &[u8], mmh: &[u8]) -> u32 {
     others.into_iter().map(|o| o.1).find(|&mask| mask != 0).unwrap_or(0)
 }
 
-/// The lowest MMHShapeType `ReadPHYShape` keeps, a sphere's: the 1 it takes from the type at 0x0058A303 before its
-/// compare.
-const SHAPE_TYPE_FIRST: i32 = 1;
-
-/// A box's MMHShapeType: the second entry (0x0058A53C) of the jump table the switch at 0x0058A30F goes through, the
-/// case that reads the dimensions 0x17B7.
-const SHAPE_TYPE_BOX: i32 = 2;
-
-/// A capsule's MMHShapeType: the table's third entry (0x0058A540), the case at 0x0058A36B that reads the radius and
-/// the height.
-const SHAPE_TYPE_CAPSULE: i32 = 3;
-
-/// How far above [`SHAPE_TYPE_FIRST`] a kept MMHShapeType may be: the 4 of the unsigned compare at 0x0058A306, so
-/// the last kept is 5, a mesh's.
-const SHAPE_TYPE_SPAN: u32 = 4;
-
-/// `ReadPHYShape` (0x00589DB0), the end of it: one shape as DAOLib's `core::collision::ShapesOf` read it from its
-/// `shap` struct (`raw`, with the name of the node it hangs under), added to its collision object or cancelled. The
-/// reads themselves are DAOLib's (`ShapeOf` and `MaskOf`, Collision.cpp), field for field what the exe reads: the
-/// type 0x17AA, the position 0x17AD and rotation 0x17AC, the volume 0x1860, MMHShapeAllowEmitterSpawn 0x1864, bits0
-/// from the mask flags of 0x00589F99-0x0058A1CD (All every bit, Items 0x1, Creatures 0x2, Placeables 0x4, Triggers
-/// 0x8, StaticGeometry 0x20, Nonwalkable 0x01000000, Walkable 0x02000000, Water 0x100, TerrainWall 0x10000,
-/// 0x80000000 with any, None read and dropped) and its 0x2000 for static geometry that is not MMHShapeFadeable
-/// (0x0058A1D3-0x0058A20F), then from the type's struct 0x1B56 a sphere's radius 0x17B8, a box's dimensions 0x17B7,
-/// a capsule's radius and height 0x17B9, a mesh's cooked stream 0x17BD. What is settled here is the switch at
-/// 0x0058A2FF-0x0058A30F: a type from 1 to 5 ends in the builder's slot 0x74 (`PHYToBlueprintBuilder::AddShape`
-/// 0x005AEE20), any other in its slot 0x78 (0x0058A4DE-0x0058A4E5, `CancelShape` 0x005AEE40), which made no
-/// prototype for it (`SetShapeType` 0x005AF600, its setters each passing over a null one) and so leaves the object
-/// without the shape: `None`. A convex (4) and a mesh (5) are kept as [`ShapeKind::Other`].
-fn read_phy_shape(raw: &ffi::dl_shape, node: String) -> Option<PhysicsShape> {
-    // One unsigned compare, as the exe's: a type below the first wraps above the span.
-    if raw.kind.wrapping_sub(SHAPE_TYPE_FIRST) as u32 > SHAPE_TYPE_SPAN {
-        return None;
+/// Converts a 3x3 row-major rotation matrix into a quaternion `(x, y, z, w)` (matching `daolib_shim.cpp`'s
+/// `QuaternionOf`).
+fn quaternion_of(r: &[f32; 9]) -> [f32; 4] {
+    let trace = r[0] + r[4] + r[8];
+    if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        [(r[7] - r[5]) / s, (r[2] - r[6]) / s, (r[3] - r[1]) / s, 0.25 * s]
+    } else if r[0] > r[4] && r[0] > r[8] {
+        let s = (1.0 + r[0] - r[4] - r[8]).sqrt() * 2.0;
+        [0.25 * s, (r[1] + r[3]) / s, (r[2] + r[6]) / s, (r[7] - r[5]) / s]
+    } else if r[4] > r[8] {
+        let s = (1.0 + r[4] - r[0] - r[8]).sqrt() * 2.0;
+        [(r[1] + r[3]) / s, 0.25 * s, (r[5] + r[7]) / s, (r[2] - r[6]) / s]
+    } else {
+        let s = (1.0 + r[8] - r[0] - r[4]).sqrt() * 2.0;
+        [(r[2] + r[6]) / s, (r[5] + r[7]) / s, 0.25 * s, (r[3] - r[1]) / s]
     }
+}
+
+/// `ReadPHYShape` (0x00589DB0), the end of it: one shape as `paragon_formats::collision::shapes_of` read it from its
+/// `shap` struct, added to its collision object or cancelled. A type from 1 to 5 ends in the builder's slot 0x74
+/// (`PHYToBlueprintBuilder::AddShape` 0x005AEE20), any other (`Kind::Unknown`) in its slot 0x78 (0x0058A4DE-0x0058A4E5,
+/// `CancelShape` 0x005AEE40), which leaves the object without the shape: `None`. A convex (4) and a mesh (5) are kept
+/// as [`ShapeKind::Other`].
+fn read_phy_shape(shape: collision::Shape) -> Option<PhysicsShape> {
+    let kind = match shape.kind {
+        collision::Kind::Sphere => ShapeKind::Sphere,
+        collision::Kind::Box => ShapeKind::Box,
+        collision::Kind::Capsule => ShapeKind::Capsule,
+        collision::Kind::Convex | collision::Kind::Mesh => ShapeKind::Other,
+        collision::Kind::Unknown => return None,
+    };
+    let local = collision::local_pose_of(&shape);
     Some(PhysicsShape {
-        node,
-        kind: match raw.kind {
-            SHAPE_TYPE_FIRST => ShapeKind::Sphere,
-            SHAPE_TYPE_BOX => ShapeKind::Box,
-            SHAPE_TYPE_CAPSULE => ShapeKind::Capsule,
-            _ => ShapeKind::Other,
-        },
-        position: raw.position,
-        rotation: raw.rotation,
-        dimensions: raw.dimensions,
-        radius: raw.radius,
-        height: raw.height,
-        allow_emitter_spawn: raw.allow_emitter_spawn != 0,
-        volume: raw.volume,
-        mask: raw.mask,
+        node: shape.node,
+        kind,
+        position: local.translation,
+        rotation: quaternion_of(&local.rotation),
+        dimensions: shape.dimensions,
+        radius: shape.radius,
+        height: shape.height,
+        allow_emitter_spawn: shape.allow_emitter_spawn,
+        volume: shape.volume,
+        mask: shape.mask,
     })
 }
 
 /// The shapes of a .phy's bytes, in the file's order, each as [`read_phy_shape`] keeps it; none for bytes that are
 /// no .phy.
 pub fn physics_shapes(phy: &[u8]) -> Vec<PhysicsShape> {
-    let raw = unsafe { ffi::dl_shapes_parse(phy.as_ptr(), phy.len()) };
-    if raw.is_null() {
+    let Ok(file) = gff4::File::parse(phy) else {
         return Vec::new();
-    }
-    let shapes = (0..unsafe { ffi::dl_shapes_count(raw) })
-        .filter_map(|i| {
-            let mut s = ffi::dl_shape::default();
-            if unsafe { ffi::dl_shapes_at(raw, i, &mut s) } == 0 {
-                return None;
-            }
-            read_phy_shape(&s, text(unsafe { ffi::dl_shapes_node(raw, i) }))
-        })
-        .collect();
-    unsafe { ffi::dl_shapes_free(raw) };
-    shapes
+    };
+    collision::shapes_of(&file)
+        .into_iter()
+        .filter_map(read_phy_shape)
+        .collect()
 }
 
 #[cfg(test)]
