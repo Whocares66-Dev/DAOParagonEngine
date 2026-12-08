@@ -1,0 +1,252 @@
+//! Instantiate an effect's hierarchy, meshes, lights, and emitter simulations.
+use super::hooks::{copy_counts, hooks_of, hooks_pair};
+use crate::render::material::effects::{ATTRIBUTE_VFX_BINORMAL, ATTRIBUTE_VFX_FRAME};
+use crate::render::vfx::asset::EffectAsset;
+use crate::render::vfx::emitter::EmitterSim;
+use crate::render::vfx::materials::VfxMaterial;
+use crate::render::vfx::playing::{VfxMeshNode, VisualEffect, life_of, node_of};
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::primitives::Aabb;
+use bevy::camera::visibility::NoFrustumCulling;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::prelude::*;
+use paragon_core::rendering::lights::effect::LightSim;
+use std::sync::Arc;
+
+fn spawn_hidden_mesh<'a>(
+    commands: &'a mut Commands,
+    meshes: &mut Assets<Mesh>,
+    name: String,
+    raw_mesh: Mesh,
+    level_root: Entity,
+) -> (EntityCommands<'a>, Handle<Mesh>) {
+    let mesh = meshes.add(raw_mesh);
+    let entity = commands.spawn((
+        Name::new(name),
+        Mesh3d(mesh.clone()),
+        Transform::IDENTITY,
+        Visibility::Hidden,
+        NoFrustumCulling,
+        ChildOf(level_root),
+    ));
+    (entity, mesh)
+}
+
+/// An effect's nodes spawned on its owner: the whole at the owner (a crust-attached one's is then moved to
+/// the owner's GOB, [`super::hooks::attach_effect_object`] 0x00543BD0), a crust row's hooks under the owner's hooks of their ids,
+/// taking their place (`NodeAttachDependency`, 0x0079D690); and each sprite emitter's drawing
+/// under the level's root. `scale` is the model's (its size's ratio, 0x007E9C40). Where the pairing is refused
+/// ([`hooks_pair`]) no copy is given a dependency (0x0056302C skips them all), and each stays in the effect where
+/// `Instantiate` (0x005B3080) made it: under its item's parent, below the crust node that holds the copies, which
+/// carries the item's transform as each copy does (`InitNode` 0x00572230 at 0x005B30E0 and 0x005B31BF), so twice.
+pub(crate) fn spawn_effect(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    asset: Arc<EffectAsset>,
+    owner: Entity,
+    owner_hooks: &[(u8, Entity)],
+    level_root: Entity,
+    key: Option<(u32, i32)>,
+    scale: f32,
+) -> VisualEffect {
+    let root = commands
+        .spawn((
+            Name::new(format!("vfx {}", asset.row.label)),
+            Transform::from_scale(Vec3::splat(scale)),
+            Visibility::default(),
+            ChildOf(owner),
+        ))
+        .id();
+    let crust = asset.row.crust;
+    let counts = copy_counts(&asset.effect.items, crust, |id| hooks_of(owner_hooks, id).count());
+    let paired = hooks_pair(&asset.effect.items, crust, &counts, owner_hooks);
+    let mut nodes: Vec<Entity> = Vec::with_capacity(asset.effect.items.len());
+    let mut extra_nodes: Vec<(usize, usize, Entity)> = Vec::new();
+    let mut rest = Vec::with_capacity(asset.effect.items.len());
+    for (at, item) in asset.effect.items.iter().enumerate() {
+        let own = Transform {
+            translation: Vec3::from_array(item.translation),
+            rotation: Quat::from_array(item.rotation).normalize(),
+            scale: Vec3::splat(item.scale),
+        };
+        let hook_id = item.crust_hook.filter(|_| crust);
+        // A node with no copy (no hook of its id on the owner) is kept as a bare node at the root, to keep the items'
+        // indices; nothing is drawn from it.
+        for copy in 0..counts[at].max(1) {
+            let (parent, transform) = match hook_id {
+                Some(_) if !paired => (
+                    item.parent.and_then(|p| nodes.get(p).copied()).unwrap_or(root),
+                    own * own,
+                ),
+                Some(id) => match hooks_of(owner_hooks, id).nth(copy) {
+                    Some(hook) => (hook, Transform::from_scale(Vec3::splat(scale))),
+                    None => (root, own),
+                },
+                None => (
+                    item.parent
+                        .and_then(|p| node_of(&nodes, &extra_nodes, p, copy))
+                        .unwrap_or(root),
+                    own,
+                ),
+            };
+            let node = commands
+                .spawn((
+                    Name::new(item.name.clone()),
+                    transform,
+                    Visibility::default(),
+                    ChildOf(parent),
+                ))
+                .id();
+            if copy == 0 {
+                rest.push(transform);
+                nodes.push(node);
+            } else {
+                extra_nodes.push((at, copy, node));
+            }
+        }
+    }
+    // Its meshes, each under its node, so the clips' transforms carry it; a VFX mesh's kept, for its colour.
+    let mut vfx_meshes = Vec::new();
+    for m in &asset.meshes {
+        for copy in 0..counts[m.item] {
+            let Some(node) = node_of(&nodes, &extra_nodes, m.item, copy) else {
+                continue;
+            };
+            let entity = commands
+                .spawn((
+                    Name::new(format!("mesh {}", asset.effect.items[m.item].name)),
+                    Mesh3d(m.mesh.clone()),
+                    MeshMaterial3d(m.material.clone()),
+                    Transform::IDENTITY,
+                    ChildOf(node),
+                ))
+                .id();
+            if m.material_colour.is_some() {
+                vfx_meshes.push(VfxMeshNode {
+                    item: m.item,
+                    entity,
+                    own: None,
+                });
+            }
+        }
+    }
+    let mut lights = Vec::new();
+    for (i, item) in asset.effect.items.iter().enumerate() {
+        let Some(light) = item.light.as_ref() else { continue };
+        for copy in 0..counts[i] {
+            lights.push(LightSim {
+                item: i,
+                copy,
+                colour: light.colour,
+                radius: light.radius,
+                domain: light.affect_domain,
+                tint: asset
+                    .tint
+                    .filter(|_| light.use_variation_tint)
+                    .map_or([1.0; 4], |tint| tint.to_array()),
+                wave: (
+                    light.intensity_variation,
+                    light.intensity_period,
+                    light.intensity_period_delta,
+                ),
+                intensity: 1.0,
+            });
+        }
+    }
+    let mut emitters = Vec::new();
+    for (i, item) in asset.effect.items.iter().enumerate() {
+        let Some(emitter) = asset.emitter(i) else { continue };
+        let Some(Some(material)) = asset.materials.get(i) else {
+            continue;
+        };
+        if skipped_emitter(&item.name) {
+            continue;
+        }
+        // The distortion's material takes the tangent vertex (a vertex stream of kind 6, 0x00553D4D).
+        let tangents = matches!(material, VfxMaterial::Distortion(_));
+        let target = crate::render::vfx::emitter::resolve_target(&asset.effect, emitter);
+        for copy in 0..counts[i] {
+            let (mut drawn, mesh) = spawn_hidden_mesh(
+                commands,
+                meshes,
+                format!("particles {}", item.name),
+                emitter_mesh(),
+                level_root,
+            );
+            // Its sort centre, moved to its quads each frame (#380); `calculate_bounds` leaves out what is never
+            // culled.
+            drawn.insert(Aabb::default());
+            match material {
+                VfxMaterial::Sprite(m) => drawn.insert(MeshMaterial3d(m.clone())),
+                VfxMaterial::Distortion(m) => drawn.insert(crate::render::distortion_mask::DistortionDraw(m.clone())),
+                // Its own entities draw it ([`crate::render::vfx::emitter::mesh_particles::draw_mesh_particles`]).
+                VfxMaterial::Mesh(..) => drawn.remove::<Mesh3d>(),
+            };
+            let mesh_entity = drawn.id();
+            let splat_mesh = asset.splat_materials.get(i).and_then(Option::as_ref).map(|material| {
+                let (mut entity, mesh) = spawn_hidden_mesh(
+                    commands,
+                    meshes,
+                    format!("splats {}", item.name),
+                    empty_mesh(),
+                    level_root,
+                );
+                entity.insert(MeshMaterial3d(material.clone()));
+                (entity.id(), mesh)
+            });
+            emitters.push(EmitterSim {
+                scratch: Default::default(),
+                sim: paragon_core::rendering::emitter::sim::EmitterSim::new(i, copy, emitter, tangents, target),
+                chunky: Vec::new(),
+                splat_mesh,
+                mesh_entity,
+                mesh,
+            });
+        }
+    }
+    let life = life_of(&asset, false);
+    VisualEffect {
+        key,
+        nodes,
+        extra_nodes,
+        rest,
+        scale,
+        lights,
+        vfx_meshes,
+        emitters,
+        ..VisualEffect::new(asset, life, root, owner)
+    }
+}
+
+/// PARAGON_VFX_SKIP="smoke,glow" leaves the emitters of those node names out, to see which of an effect's
+/// emitters a difference from the game comes from.
+fn skipped_emitter(name: &str) -> bool {
+    static SKIP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    SKIP.get_or_init(|| {
+        std::env::var("PARAGON_VFX_SKIP").map_or_default(|v| {
+            v.split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+    })
+    .iter()
+    .any(|s| s.eq_ignore_ascii_case(name))
+}
+
+fn empty_mesh() -> Mesh {
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; 4])
+        .with_inserted_attribute(ATTRIBUTE_VFX_FRAME, vec![[0.0f32; 2]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0f32; 4]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, 1.0]; 4])
+        .with_inserted_indices(Indices::U32(vec![0, 1, 2, 2, 3, 0]))
+}
+
+/// An emitter's quads' mesh: [`empty_mesh`] with the binormal its fill writes (the 68-byte vertex's,
+/// `SetParticleVertexTangent` 0x005506B0).
+fn emitter_mesh() -> Mesh {
+    empty_mesh().with_inserted_attribute(ATTRIBUTE_VFX_BINORMAL, vec![[0.0f32, 1.0, 0.0]; 4])
+}
