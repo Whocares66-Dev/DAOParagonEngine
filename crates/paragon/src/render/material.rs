@@ -12,7 +12,7 @@ use crate::render::material::terrain::{DaoTerrain, DaoVista};
 use crate::render::material::tree::DaoTree;
 use crate::render::material::water::{DaoFlowingWater, DaoLava, DaoWater};
 use crate::render::state::Draw;
-use bevy::asset::{AssetEventSystems, RenderAssetUsages, embedded_asset};
+use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::{ExtractSchedule, RenderApp};
@@ -120,9 +120,7 @@ impl Plugin for DaoMaterialPlugin {
         .add_systems(PostUpdate, face_heads.after(TransformSystems::Propagate))
         .add_systems(
             PostUpdate,
-            sync_character_lights
-                .after(crate::render::lights::flicker_statics)
-                .before(AssetEventSystems),
+            sync_character_lights.after(crate::render::lights::flicker_statics),
         );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.add_systems(ExtractSchedule, write_scene_lights);
