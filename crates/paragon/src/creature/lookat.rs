@@ -53,23 +53,35 @@ use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::creature::clipset::ClipSet;
 use crate::input::controls::UnderCursor;
 use crate::input::cursor::ResetCursor;
+use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::objects::{Naming, named};
-use crate::scripting::{Draws, rules};
+use crate::scripting::objects::{Naming, named_in};
+#[cfg(test)]
+use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use bevy::app::AnimationSystems;
-use bevy::ecs::system::{SystemParam, SystemState};
-use bevy::platform::collections::HashMap;
+use bevy::ecs::system::SystemParam;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use paragon_core::animation::clip_set::compose_additive_rotation;
+use paragon_core::animation::look_at::{AttackSlot, attack_slot_from_target, eyes_from_model};
 use paragon_core::animation::look_at::{
     Controller, CursorHover, Globals, ModelPose, PartConfig, Slot2, Which, controlled_look_offset, get_model_placement,
     model_level_at_most_2_or_null, object_eye_placement,
 };
-use paragon_core::animation::looking::{Heard, Look, Track};
+use paragon_core::animation::looking::{Heard, Look, LookAtWrites, Track, hear_look_at, update_look_at_frame};
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game::effects::projectiles::Projectile;
+use paragon_core::game::end_shared::LoadedShots;
 use paragon_core::input::cursor::{HoverStep, cursor_hover_step};
+use paragon_core::random::Randoms;
 use paragon_core::scripting::value::OBJECT_INVALID;
+use paragon_core::world::WorldState;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 
 /// The bones the look turns, by name in lower case: the head's, the eyes' and the body's.
 pub const BONES: [&str; 9] = [
@@ -92,7 +104,8 @@ pub struct LookAtPlugin;
 
 impl Plugin for LookAtPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<ResetCursor>()
+        app.init_resource::<DeadLookOwners>()
+            .add_message::<ResetCursor>()
             .add_systems(
                 Update,
                 (cursor_spot.pipe(controlled_look).in_set(crate::frame::ModeUpdateSet),),
@@ -101,7 +114,9 @@ impl Plugin for LookAtPlugin {
             // motion.
             .add_systems(
                 crate::scripting::world_pass::ClientPass,
-                update_look_at.after(crate::creature::root_motion::RootMotionSet),
+                (read_dead_look_owners, update_look_at)
+                    .chain()
+                    .after(crate::creature::root_motion::RootMotionSet),
             )
             .add_systems(
                 PostUpdate,
@@ -144,7 +159,7 @@ pub(crate) fn controlled_look(
     let lead = controlled.iter().next();
     let camera = camera.as_deref().filter(|c| c.is_on());
     let active = controller.mode().is_explore_or_combat() && lead.is_some() && camera.is_some();
-    let mut writes: Vec<Slot2> = Vec::new();
+    let mut writes = [None; 2];
     let mut cursor_cleared = false;
     let mut offset = (0.0, 0.0);
     if let (true, Some((lead_entity, _, at)), Some(camera)) = (active, lead, camera) {
@@ -189,16 +204,16 @@ pub(crate) fn controlled_look(
             HoverStep::Hover => hover.update(dt, spot, &globals, &mut random),
         };
         cursor_cleared |= hovered == Some(Slot2::Clear);
-        writes.extend(hovered);
+        writes[0] = hovered;
         let now = input.explore.selected_target;
         if now != *last_selected {
             *last_selected = now;
-            writes.push(now.map_or(Slot2::Clear, Slot2::Set));
+            writes[1] = Some(now.map_or(Slot2::Clear, Slot2::Set));
         }
     } else if std::mem::take(&mut *was_active) {
         let cleared = hover.clear_cursor_look_target();
         cursor_cleared |= cleared.is_some();
-        writes.extend(cleared);
+        writes[0] = cleared;
     }
     // Clearing a remembered look target (0x0070BF00) also sets the GUI cursor to "standard", unlike the selected
     // target's change.
@@ -216,8 +231,8 @@ pub(crate) fn controlled_look(
         let (yaw, pitch) = if mine { offset } else { (0.0, 0.0) };
         look.look.set_look_at_offset(yaw, pitch);
         if mine {
-            for write in &writes {
-                look.look.set_cursor_target(lead_object, *write);
+            for write in writes.into_iter().flatten() {
+                look.look.set_cursor_target(lead_object, write);
             }
         }
     }
@@ -225,9 +240,16 @@ pub(crate) fn controlled_look(
 
 /// The object under the cursor (+0xCC) where it is a creature, with whether it is stealthed by its word +0x7F0: what
 /// [`controlled_look`]'s hover reads of the rules' objects.
-fn cursor_spot(rules: rules::Rules, under: Option<Res<UnderCursor>>) -> Option<(u32, bool)> {
+fn cursor_spot(
+    objects: Res<Objects>,
+    creatures: Query<&CreatureData>,
+    under: Option<Res<UnderCursor>>,
+) -> Option<(u32, bool)> {
     match under.as_deref() {
-        Some(UnderCursor::Object(id)) => rules.creature(*id).map(|o| (*id, o.concealment.stealthed())),
+        Some(UnderCursor::Object(id)) => creatures
+            .get(objects.entity(*id)?)
+            .ok()
+            .map(|o| (*id, o.concealment.stealthed())),
         _ => None,
     }
 }
@@ -542,157 +564,159 @@ fn talk_pair(dialogue: Option<&Dialogue>, hero: u32, controlled: u32) -> Option<
     Some((dialogue.speaker()?, partner))
 }
 
-/// The look-at of each creature, a frame at a time, in the creature's own pass (`CCCreature::UpdateLookAt` 0x0069EAF0
-/// from `CCCreature::AIUpdate` 0x006BD4D0, before the commands step): what was written to it heard, its eyes placed,
-/// its target chosen and its parts turned (core's `LookAt::hear`, `place_eyes` or `realign`, and `look`). The bones are
-/// drawn later, after the animation ([`look_at`]).
-///
-/// Exclusive, in the client pass: the look's choice draws from the rules' world (core's `LookAt::look` over the whole
-/// world), so each figure's look-at is taken out of its component for its frame and put back after; what the frame
-/// reads of the app is read before, and the cut's head steps, resets and realigns are taken as they come.
-pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFrame>) {
-    if !rules::has_rules(world) {
-        return;
+/// Core's health property is read through its world API. Keep just the dead owners for the look-at pass.
+#[derive(Resource, Default)]
+struct DeadLookOwners(HashSet<u32>);
+
+fn read_dead_look_owners(
+    mut access: ParamSet<(&World, ResMut<DeadLookOwners>)>,
+    figures: Query<&crate::creature::figure::FigureOf, With<LookAt>>,
+    naming: Query<Naming>,
+    ids: Query<&ObjectId>,
+    mut dead: Local<HashSet<u32>>,
+) {
+    dead.clear();
+    {
+        let world = access.p0();
+        if world.contains_resource::<WorldState>() {
+            let script = paragon_core::world::World::from_ecs(world);
+            dead.extend(
+                figures
+                    .iter()
+                    .filter_map(|of| named_in(&ids, naming.get(of.0).ok()?))
+                    .filter(|&id| script.creature_dead(id)),
+            );
+        }
     }
-    let install = crate::world::level::Install::of(world);
-    let data = InstallData::of(install.as_deref());
-    let (dt, player, talking, line, tracks, figures) = {
-        let Ok(f) = frame.get(world) else { return };
-        let w = rules::rules(world);
-        let dt = f.time.delta_secs().min(0.1);
-        let leader = f
-            .controlled
-            .iter()
-            .next()
-            .map(|d| d.and_then(|d| d.id(world)).unwrap_or(OBJECT_INVALID));
-        // The creature the glances go to: the controlled one (0x005D5CA0), the hero where none is.
-        let player = leader.unwrap_or_else(|| w.hero());
-        let talking = f.dialogue.as_ref().is_some_and(|d| d.is_playing());
-        let line = talk_pair(f.dialogue.as_deref(), w.hero(), leader.unwrap_or(OBJECT_INVALID));
-        // A cut's head tracking, by the entity that tracks: the action and where the actor it looks at has its eyes.
-        let tracks: HashMap<Entity, Track> = f
-            .cutscenes
-            .as_ref()
-            .and_then(|c| c.playing.as_ref())
-            .map_or_default(crate::conversation::cutscene::Playing::headtracks)
-            .into_iter()
-            .map(|(entity, track, target)| {
-                // The target actor's eyes (`GetModelPlacement` 0x007D07A0 on the target, the CALL at 0x007D0E13, its
-                // place alone): its model's (the creature's, in the script world), else the actor's own place. An actor
-                // that is no creature of the script world has no posed model here: above its place.
-                let eyes = target.and_then(|t| {
-                    let at = f.places.get(t).ok()?;
-                    let object = f.creatures.get(t).ok().and_then(|(n, _)| named(world, n));
-                    let Some((o, m)) = object.and_then(|o| w.get(o).zip(w.model_state(o))) else {
-                        return Some(at.translation + Vec3::Z * NO_MODEL_EYES);
-                    };
-                    let pose = w.creature(o.id).map(|_| ModelPose::of(&m.posed));
-                    Some(
-                        get_model_placement(pose.as_ref(), None, at.translation.core(), at.rotation.core())
-                            .position
-                            .glam(),
-                    )
-                });
-                let track = Track {
+    std::mem::swap(&mut access.p1().0, &mut dead);
+}
+
+/// Hear the creature's look-at writes, place its eyes, and update its aim before the animation draws its bones.
+pub(crate) fn update_look_at(
+    frame: Option<LookFrame>,
+    objects: Option<LookObjects>,
+    mut tracks: Local<HashMap<Entity, Track>>,
+    mut hooks: Local<Vec<(i32, paragon_core::math::Vec3, paragon_core::math::Quat)>>,
+) {
+    let (Some(mut f), Some(objects)) = (frame, objects) else {
+        return;
+    };
+    let hero = f.state.hero();
+    let dt = f.time.delta_secs().min(0.1);
+    let leader = f.controlled.iter().next().map(|drawn| {
+        drawn
+            .and_then(|d| f.ids.get(d.0).ok())
+            .map_or(OBJECT_INVALID, |id| id.0)
+    });
+    let player = leader.unwrap_or(hero);
+    let talking = f.dialogue.as_ref().is_some_and(|d| d.is_playing());
+    let line = talk_pair(f.dialogue.as_deref(), hero, leader.unwrap_or(OBJECT_INVALID));
+    let data = InstallData::of(f.install.as_deref().map(|install| install.0.as_ref()));
+    let mut cut = f
+        .cutscenes
+        .as_mut()
+        .and_then(|c| c.bypass_change_detection().playing.as_mut());
+    tracks.clear();
+    if let Some(cut) = &cut {
+        tracks.extend(cut.headtracks().into_iter().map(|(entity, track, target)| {
+            let eyes = target.and_then(|t| {
+                let at = f.places.get(t).ok()?;
+                let object = f.creatures.get(t).ok().and_then(|(n, _)| named_in(&f.ids, n));
+                let entity = object.and_then(|id| objects.table.entity(id));
+                let Some((_, model)) = entity.and_then(|e| objects.objects.get(e).ok().zip(objects.models.get(e).ok()))
+                else {
+                    return Some(at.translation.core() + paragon_core::math::Vec3::Z * NO_MODEL_EYES);
+                };
+                let pose = entity
+                    .filter(|&e| objects.creatures.contains(e))
+                    .map(|_| ModelPose::of(&model.posed));
+                Some(get_model_placement(pose.as_ref(), None, at.translation.core(), at.rotation.core()).position)
+            });
+            (
+                entity,
+                Track {
                     start: track.start,
                     speed: track.speed,
-                    eyes: eyes.core(),
-                };
-                (entity, track)
-            })
-            .collect();
-        let figures: Vec<(Entity, Entity, bool)> = f
-            .figures
-            .iter()
-            .map(|(figure, of, look, _)| (figure, of.0, look.by_owner))
-            .collect();
-        (dt, player, talking, line, tracks, figures)
-    };
-    for (figure, entity, by_owner) in figures {
-        // The steps the cut's head tracking took for the creature since the last frame (`LookAt::Apply` CALL
-        // 0x007D0E9A, core's `ActorState::head_steps`), taken whatever becomes of the look-at below: an `Apply` of a
-        // look-at that is off does nothing (0x006CA996), so a step it does not turn by is gone, not kept for a later
-        // frame.
-        let cut_steps = world
-            .get_resource_mut::<Cutscenes>()
-            .and_then(|mut c| {
-                c.bypass_change_detection()
-                    .playing
-                    .as_mut()
-                    .map(|p| p.take_head_steps(entity))
-            })
-            .unwrap_or_default();
-        // Its owner's own update runs it (`update_by_owner`).
-        if by_owner {
+                    eyes,
+                },
+            )
+        }));
+    }
+    for (figure, of, mut figure_look, lods) in &mut f.figures {
+        let entity = of.0;
+        // A step expires even if the figure's owner updates its own look-at.
+        let cut_steps = cut.as_mut().map_or_else(Vec::new, |cut| cut.take_head_steps(entity));
+        if figure_look.by_owner {
             continue;
         }
-        // The creature the look-at is the figure's of: its place and facing, its object, whether a cut acts it; and the
-        // figure's look-at, taken for its frame.
-        let (mut look, seen) = {
-            let Ok(mut f) = frame.get(world) else { continue };
-            let (Ok((object, acting)), Ok(at)) = (f.creatures.get(entity), f.places.get(entity).copied()) else {
-                continue;
-            };
-            let object = named(world, object);
-            let Ok((_, _, look, lods)) = f.figures.get(figure) else {
-                continue;
-            };
-            let mut look = look.look.clone();
-            let level = object.map(|_| lods.map_or(-1, crate::creature::model_lod::ModelLods::level));
-            let w = rules::rules(world);
-            // `UpdateLookAt` (0x0069EAF0) is the client update's (slot 0x160), which `ClientAIMaster::Update`
-            // (0x0064A2D0) runs only for the objects on its list: a creature out of the scene keeps its look where it
-            // was; what was written to its look-at meanwhile was written to it all the same.
-            if let Some(o) = object.filter(|&o| !paragon_core::world::objects::scene::client_listed(w, o)) {
-                look.take_writes(w, o);
-                (look, None)
-            } else {
-                // The current animation's row (the recorded +0x13C, 0x006956B8), which ResumeLookAt reads (0x006A0040);
-                // a creature with no performer has no animation object (`GetAnimation`, slot 0x60, null at 0x006A0050).
-                let animated = f.performers.get(entity).ok();
-                let playing = animated
-                    .and_then(|_| f.rows.of(entity))
-                    .map(paragon_core::animation::playing::PlayingRows::current);
-                let heard = Heard {
-                    object,
-                    line,
-                    talking,
-                    acting,
-                    actor_reset: f.resets.get(entity).ok().map(|r| r.participant),
-                    combat_trees: animated.is_some_and(|(p, _)| p.clips.combat_trees()),
-                    playing,
-                    disables_look_at: match (data.as_ref(), playing) {
-                        (Some(data), Some(row)) => paragon_core::game::performing::disables_look_at(data, row),
-                        _ => false,
-                    },
-                };
-                if heard.actor_reset.is_some() {
-                    f.commands.entity(entity).remove::<ActorReset>();
-                }
-                look.hear(w, &heard);
-                let dead = object.is_some_and(|o| w.creature_dead(o));
-                let far = !model_level_at_most_2_or_null(level);
-                // Its eyes (`GetObjectEyePlacement` 0x006CABF0): its model's hook 5, 6 or 1 as the model was last
-                // posed, with the model's rotation and the offset the hook gives, else its own place and facing.
-                let pose = object
-                    .filter(|&o| w.creature(o).is_some())
-                    .and_then(|o| w.model_state(o))
-                    .map(|m| ModelPose::of(&m.posed))
-                    .filter(|pose| !pose.hooks.is_empty());
-                let placement = object_eye_placement(
-                    pose.as_ref(),
-                    at.translation.core(),
-                    orientation_of(&at).core(),
-                    Some(look.parts()),
-                    None,
-                );
-                (look, Some((object, acting, at, placement, pose, dead, far)))
-            }
-        };
-        let Some((object, acting, at, placement, pose, dead, far)) = seen else {
-            put_look(world, figure, look);
+        let (Ok((naming, acting)), Ok(at)) = (f.creatures.get(entity), f.places.get(entity)) else {
             continue;
         };
+        let object = named_in(&f.ids, naming);
+        let owner = object.and_then(|id| objects.table.entity(id));
+        let model = owner.and_then(|e| objects.models.get(e).ok());
+        let written = owner.and_then(|e| objects.writes.get(e).ok().map(|(_, written)| written));
+        if let Some(id) = object.filter(|_| !model.is_some_and(|m| m.scene.listed())) {
+            // Core exposes the writes-only path through the world for figures outside the client list.
+            if written.is_some() {
+                f.commands.queue(move |world: &mut World| {
+                    rules_take_writes(world, figure, id);
+                });
+            }
+            continue;
+        }
+        let look = &mut figure_look.look;
+        let animated = f.performers.get(entity).ok();
+        let playing = animated
+            .and_then(|_| f.rows.of(entity))
+            .map(paragon_core::animation::playing::PlayingRows::current);
+        let heard = Heard {
+            object,
+            line,
+            talking,
+            acting,
+            actor_reset: f.resets.get(entity).ok().map(|r| r.participant),
+            combat_trees: animated.is_some_and(|(p, _)| p.clips.combat_trees()),
+            playing,
+            disables_look_at: match (data.as_ref(), playing) {
+                (Some(data), Some(row)) => paragon_core::game::performing::disables_look_at(data, row),
+                _ => false,
+            },
+        };
+        if heard.actor_reset.is_some() {
+            f.commands.entity(entity).remove::<ActorReset>();
+        }
+        let shots = owner.and_then(|e| objects.shots.get(e).ok());
+        hear_look_at(look, &heard, shots, written);
+        let dead = object.is_some_and(|id| f.dead.0.contains(&id));
+        let level = object.map(|_| lods.map_or(-1, crate::creature::model_lod::ModelLods::level));
+        let far = !model_level_at_most_2_or_null(level);
+        let pose = model
+            .filter(|_| owner.is_some_and(|e| objects.creatures.contains(e)))
+            .filter(|m| !m.posed.crust_nodes.is_empty())
+            .map(|m| {
+                hooks.clear();
+                hooks.extend(m.posed.crust_nodes.iter().enumerate().map(|(i, &(id, at))| {
+                    let turn = m
+                        .posed
+                        .crust_turns
+                        .get(i)
+                        .copied()
+                        .unwrap_or(paragon_core::math::Quat::IDENTITY);
+                    (id, at, turn)
+                }));
+                ModelPose {
+                    hooks: std::mem::take(&mut *hooks),
+                    turn: m.posed.model_turn.unwrap_or(paragon_core::math::Quat::IDENTITY),
+                }
+            });
+        let placement = object_eye_placement(
+            pose.as_ref(),
+            at.translation.core(),
+            orientation_of(at).core(),
+            Some(look.parts()),
+            None,
+        );
         // A head-tracking actor a cut has bound: the crossing's reset (0x007D8692 and 0x007D86A0), then placed as
         // `RealignOrientation` places it (0x007D0850, which `UpdateBetweenCategories` calls at 0x007D871F for an actor
         // `HasHeadtrackingAction` says has one, 0x007D86B9): at a step that made the call only, from the actor's
@@ -700,11 +724,7 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
         // placed from the model each update (core's `LookAt::place_eyes`).
         let bound_acting = look.is_bound() && acting;
         let mut forward = paragon_core::math::Vec3::new(0.0, 1.0, 0.0);
-        let mut cutscenes = world.get_resource_mut::<Cutscenes>();
-        let playing_cut = cutscenes
-            .as_mut()
-            .and_then(|c| c.bypass_change_detection().playing.as_mut())
-            .filter(|_| bound_acting);
+        let playing_cut = cut.as_deref_mut().filter(|_| bound_acting);
         match playing_cut {
             Some(cut) => {
                 if cut.take_reset_to_neutral(entity) {
@@ -737,19 +757,58 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
             track: tracks.get(&entity).copied().filter(|_| acting),
             cut_steps: &cut_steps,
         };
-        look.look(rules::rules_mut(world), &step);
-        put_look(world, figure, look);
+        if let Some(pose) = pose {
+            *hooks = pose.hooks;
+        }
+        update_look_at_frame(look, &step, &mut f.random, |[conversation, cursor, glance]| {
+            let attack = match (object, owner, shots) {
+                (Some(id), Some(owner), Some(shots)) if objects.objects.contains(owner) => {
+                    let target = objects.creatures.get(owner).ok().and_then(|c| c.combat.attack_target());
+                    let projectile = shots
+                        .queue
+                        .first()
+                        .and_then(|&id| objects.table.entity(id))
+                        .and_then(|e| objects.projectiles.get(e).ok());
+                    attack_slot_from_target(id, target, projectile)
+                }
+                _ => AttackSlot::default(),
+            };
+            [attack.slot, conversation, cursor, glance].map(|id| {
+                let target = objects.table.entity(id.filter(|&id| id != OBJECT_INVALID)?)?;
+                if !objects.objects.contains(target)
+                    || objects.creatures.get(target).is_ok_and(|c| c.concealment.stealthed())
+                {
+                    return None;
+                }
+                let at = objects.positions.get(target).ok()?;
+                let model = objects.models.get(target).ok()?;
+                Some(eyes_from_model(at, model, Some(&attack.aim)))
+            })
+        });
     }
-    // What was asked this frame is heard.
-    paragon_core::animation::looking::writes_heard(rules::rules_mut(world));
-    frame.apply(world);
+    for (object, _) in &objects.writes {
+        f.commands.entity(object).try_remove::<LookAtWrites>();
+    }
 }
 
-/// A figure's look-at given back after its frame.
-fn put_look(world: &mut World, figure: Entity, look: paragon_core::animation::looking::LookAt) {
-    if let Some(mut held) = world.get_mut::<LookAt>(figure) {
-        held.look = look;
-    }
+fn rules_take_writes(world: &mut World, figure: Entity, id: u32) {
+    let Some(mut look) = world.get::<LookAt>(figure).map(|f| f.look.clone()) else {
+        return;
+    };
+    look.take_writes(paragon_core::world::World::from_ecs(world), id);
+    world.get_mut::<LookAt>(figure).unwrap().look = look;
+}
+
+#[derive(SystemParam)]
+pub(crate) struct LookObjects<'w, 's> {
+    table: Res<'w, Objects>,
+    objects: Query<'w, 's, (), With<Object>>,
+    creatures: Query<'w, 's, &'static CreatureData>,
+    models: Query<'w, 's, &'static ModelState>,
+    positions: Query<'w, 's, &'static Place>,
+    projectiles: Query<'w, 's, &'static Projectile>,
+    shots: Query<'w, 's, &'static LoadedShots>,
+    writes: Query<'w, 's, (Entity, &'static LookAtWrites)>,
 }
 
 /// What the look-at's frame reads of the app: the clock, the conversation and the cut, each figure and its creature,
@@ -757,15 +816,20 @@ fn put_look(world: &mut World, figure: Entity, look: paragon_core::animation::lo
 #[derive(SystemParam)]
 pub(crate) struct LookFrame<'w, 's> {
     time: Res<'w, Time>,
+    state: Res<'w, WorldState>,
+    install: Option<Res<'w, crate::world::level::Install>>,
+    random: ResMut<'w, Randoms>,
+    dead: Res<'w, DeadLookOwners>,
+    ids: Query<'w, 's, &'static ObjectId>,
     dialogue: Option<Res<'w, Dialogue>>,
-    cutscenes: Option<Res<'w, Cutscenes>>,
+    cutscenes: Option<ResMut<'w, Cutscenes>>,
     figures: Query<
         'w,
         's,
         (
             Entity,
             &'static crate::creature::figure::FigureOf,
-            &'static LookAt,
+            &'static mut LookAt,
             Option<&'static crate::creature::model_lod::ModelLods>,
         ),
     >,
@@ -793,6 +857,38 @@ pub(crate) fn look_at(mut figures: Query<&mut LookAt>, mut bones: Query<&mut Tra
 mod figure_tests {
     use super::*;
     use crate::creature::figure::fixture::{change_shape, dangling, draw};
+
+    #[test]
+    fn the_client_pass_hears_and_drains_look_at_writes() {
+        use paragon_core::animation::look_at::Mode;
+        use paragon_core::world::objects::scene::Scene;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut app = App::new();
+        let mut script = paragon_core::world::World::default();
+        let shown = script.add(ObjectType::Creature, "shown", "", script.module(), Default::default());
+        let hidden = script.add(ObjectType::Creature, "hidden", "", script.module(), Default::default());
+        script.model_state_mut(hidden).unwrap().scene = Scene::gone();
+        for id in [shown, hidden] {
+            script.look_at(id).unwrap().disable();
+        }
+        rules::rules_into(app.world_mut(), script);
+        app.init_resource::<Time>().add_plugins(LookAtPlugin);
+
+        let figures = [shown, hidden].map(|id| {
+            let world = app.world_mut();
+            let owner = crate::scripting::objects::spawn_drawing(world, id, Transform::IDENTITY);
+            draw(world, owner, false).figure
+        });
+        app.world_mut().run_schedule(crate::scripting::world_pass::ClientPass);
+
+        let [shown_look, hidden_look] = figures.map(|figure| app.world().get::<LookAt>(figure).unwrap().look.mode());
+        assert_ne!(shown_look, Mode::Automatic);
+        assert_eq!(hidden_look, Mode::Automatic);
+        for id in [shown, hidden] {
+            assert!(rules::rules(app.world()).look_at_written(id).is_none());
+        }
+    }
 
     /// The look-at turns the bones of the figure it is a component of, through shape changes: the new figure's turns
     /// its own, and no list on the creature is left holding the old.

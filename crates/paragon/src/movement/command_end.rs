@@ -34,6 +34,9 @@ pub(crate) fn apply_command_ends(
     mut creatures: Query<(&Draws, &mut Walker)>,
     ends: Query<(Entity, &CommandEnds)>,
 ) {
+    if ends.is_empty() {
+        return;
+    }
     for (drawn, mut walker) in &mut creatures {
         if let Ok((_, waiting)) = ends.get(drawn.0) {
             end_walker(&waiting.0, &mut walker);

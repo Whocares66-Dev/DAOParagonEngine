@@ -3,12 +3,24 @@
 //! drawn in the area shown, each with its movement controller (the [`Walker`]), and keeps what the sync costs for the
 //! remote.
 
+use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::{Draws, rules};
 use crate::world::level::hero::Walker;
-use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::ai::movement::creature_stamps::StampSync;
+use paragon_core::ai::movement::movement_controller::MovementController;
+use paragon_core::ai::pathfinding::area_grids::AreaGrids;
+use paragon_core::world::WorldState;
+use paragon_core::world::state::object_table::ObjectId;
+
+type StampController = MovementController<AnimationNodeIndex>;
+
+/// Scratch space for the controllers lent to core's stamp sync, retained between frames.
+#[derive(Default)]
+pub struct StampFrame {
+    stamps: StampSync,
+    drawn: Vec<(Entity, u32, Option<StampController>)>,
+}
 
 /// What `sync` has cost (nanoseconds over frames, the slowest frame, and the stamps it placed), for the remote's
 /// debugging (`paragon/stamps`): the frame cost of the model.
@@ -22,12 +34,10 @@ pub fn cost(world: &World) -> serde_json::Value {
     serde_json::json!({ "frames": c[0], "mean_us": c[1] as f64 / c[0].max(1) as f64 / 1000.0, "max_us": c[2] as f64 / 1000.0, "placed": c[3] })
 }
 
-/// Sets each drawn creature's stamp on the walk grid of the area shown to what its life leaves it: core's
-/// [`StampSync::sync`] over the creatures drawn, each with its movement controller where it has one. The controllers
-/// are handed over without marking them changed: the stop it takes is the host's own bookkeeping. Exclusive: the stamps
-/// are a rule over the whole world, the walkers held out of it for the call ([`rules::bodies_scope`]).
-pub fn sync(world: &mut World, creatures: &mut SystemState<Query<(Entity, &Draws)>>, mut stamps: Local<StampSync>) {
-    if !rules::has_rules(world) {
+/// Sets each drawn creature's stamp on the walk grid of the area shown. Core's stamp sync borrows the
+/// world and the drawing's controllers together, so lend it the controllers without marking the walkers changed.
+pub fn sync(world: &mut World, creatures: &mut QueryState<(Entity, &Draws)>, mut frame: Local<StampFrame>) {
+    if !world.contains_resource::<WorldState>() {
         return;
     }
     let Some(install) = crate::world::level::Install::of(world) else {
@@ -37,33 +47,43 @@ pub fn sync(world: &mut World, creatures: &mut SystemState<Query<(Entity, &Draws
         .get_resource::<crate::world::level::ShownArea>()
         .and_then(|s| s.0)
         .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-    if rules::rules(world).walk_grid(area).is_none() {
+    if world
+        .get_resource::<AreaGrids>()
+        .and_then(|grids| grids.get(area))
+        .is_none()
+    {
         return;
     }
-    let Ok(creatures) = creatures.get(world) else {
-        return;
-    };
     let started = std::time::Instant::now();
     let data = InstallData::new(&install, None);
-    let (ids, drawn): (Vec<u32>, Vec<Entity>) = creatures
-        .iter()
-        .filter_map(|(entity, object)| Some((object.id(world)?, entity)))
-        .unzip();
-    // A creature's stamp moves no revision (`walk::keep_current`'s copy is of the level's and the placeables' ground,
-    // which IsFree reads; it ignores the creatures').
-    let placed_now = rules::bodies_scope::<Walker, _>(world, &drawn, |world, walkers| {
-        stamps.sync(
-            rules::rules_mut(world),
-            area,
-            &data,
-            ids.iter()
-                .zip(walkers.iter_mut())
-                .map(|(&id, walker)| (id, walker.as_mut().map(|w| &mut w.controller))),
-        )
-    });
+    let StampFrame { stamps, drawn } = &mut *frame;
+    drawn.extend(
+        creatures
+            .iter(world)
+            .filter_map(|(entity, object)| Some((entity, world.get::<ObjectId>(object.0)?.0, None))),
+    );
+    for (entity, _, controller) in &mut *drawn {
+        *controller = world
+            .get_mut::<Walker>(*entity)
+            .map(|mut walker| std::mem::take(&mut walker.bypass_change_detection().controller));
+    }
+    // Creature stamps do not move the grid revision used by the placeables' ground copy.
+    let placed = stamps.sync(
+        paragon_core::world::World::from_ecs_mut(world),
+        area,
+        &data,
+        drawn.iter_mut().map(|(_, id, controller)| (*id, controller.as_mut())),
+    );
+    for (entity, _, controller) in drawn.drain(..) {
+        if let Some(controller) = controller
+            && let Some(mut walker) = world.get_mut::<Walker>(entity)
+        {
+            walker.bypass_change_detection().controller = controller;
+        }
+    }
     world
         .get_resource_or_init::<StampCost>()
-        .record(started.elapsed().as_nanos() as u64, placed_now);
+        .record(started.elapsed().as_nanos() as u64, placed);
 }
 
 impl StampCost {

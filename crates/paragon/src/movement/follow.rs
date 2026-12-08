@@ -19,12 +19,15 @@
 
 use crate::camera::CameraTarget;
 use crate::input::KeyMessage;
-use crate::scripting::{Draws, rules};
+use crate::scripting::Draws;
+use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{hero::Player, hero::Walker};
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::game::party::PartyData;
 use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::{World as ScriptWorld, WorldState};
 
 /// A formation spot on free ground (`paragon_core::game::party::follow::Ground`): the engine's cleanup takes the spot
 /// if it is free (IsFree 0x00A46FC0, `WalkGrid::is_free`), else the nearest free ground within 2 m back toward the
@@ -98,43 +101,37 @@ impl Plugin for FollowPlugin {
 /// - the keypad's `/` (Divide), `ToggleRunWalk` (0x0062EC60): the party's run/walk toggle.
 ///
 /// The keys' messages (input.rs: `SelectPartyMember1Inclusive`, Shift+F1, sends `SelectPartyMemberIndexMessage 0 1`),
-/// let through by the modes that take them (`Input::RegisterInputMessages` 0x006DC900). Exclusive: the selection and
-/// the party's options are rules over the whole world.
-fn party_keys(world: &mut World, messages: &mut SystemState<MessageReader<KeyMessage>>) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let keys: Vec<KeyMessage> = match messages.get_mut(world) {
-        Ok(mut reader) => reader.read().copied().collect(),
-        Err(_) => return,
-    };
-    for m in keys {
-        // Borrowed to write only for a key's message: a frame with none leaves the world unchanged.
-        let w = rules::rules_mut(world);
-        match m {
-            KeyMessage::SelectPartyMember { index, inclusive } => {
-                paragon_core::game::party::selection::handle_message_select_party_member_index_message(
-                    &mut paragon_core::scripting::delivery::functions(w).game,
-                    u16::from(index),
-                    inclusive,
+/// let through by the modes that take them (Input::RegisterInputMessages 0x006DC900).
+fn party_keys(input: Option<(Res<WorldState>, MessageReader<KeyMessage>)>, mut commands: Commands) {
+    use paragon_core::game::party::selection;
+    let Some((_, mut messages)) = input else { return };
+    for &message in messages.read() {
+        match message {
+            KeyMessage::SelectPartyMember { index, inclusive } => commands.queue(move |world: &mut World| {
+                let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
+                selection::handle_message_select_party_member_index_message(&mut f.game, u16::from(index), inclusive);
+            }),
+            KeyMessage::ToggleFullPartySelect => commands.queue(|world: &mut World| {
+                selection::select_all(ScriptWorld::from_ecs_mut(world));
+            }),
+            KeyMessage::SelectAdjacentCharacter(next) => commands.queue(move |world: &mut World| {
+                selection::select_next(
+                    ScriptWorld::from_ecs_mut(world),
+                    if next {
+                        selection::CYCLE_NEXT
+                    } else {
+                        selection::CYCLE_PREVIOUS
+                    },
                 );
-            }
-            KeyMessage::ToggleFullPartySelect => paragon_core::game::party::selection::select_all(w),
-            // JMP 0x00636CD0 at 0x00636E28 (next) and 0x00636E38 (previous).
-            KeyMessage::SelectAdjacentCharacter(next) => paragon_core::game::party::selection::select_next(
-                w,
-                if next {
-                    paragon_core::game::party::selection::CYCLE_NEXT
-                } else {
-                    paragon_core::game::party::selection::CYCLE_PREVIOUS
-                },
-            ),
-            KeyMessage::ToggleHoldParty => {
-                paragon_core::game::party::options::handle_message_toggle_hold_party_message(w);
-            }
-            KeyMessage::ToggleRunWalk => {
-                paragon_core::game::party::options::handle_message_toggle_run_walk_message(w);
-            }
+            }),
+            KeyMessage::ToggleHoldParty => commands.queue(|world: &mut World| {
+                let mut party = world.resource_mut::<PartyData>();
+                party.hold = !party.hold;
+            }),
+            KeyMessage::ToggleRunWalk => commands.queue(|world: &mut World| {
+                let mut party = world.resource_mut::<PartyData>();
+                party.run = !party.run;
+            }),
             _ => {}
         }
     }
@@ -226,30 +223,36 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::g
     })
 }
 
-/// What a conversation's end asks of the party (`paragon_core::game::party::follow::party_after_conversation`), the
-/// frame it ends. Exclusive: the party is placed by a rule over the whole world, the level's sight held apart for the
-/// call (a copy of its scene's handle).
-fn party_after_talk(world: &mut World, mut talking: Local<bool>) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let Some(playing) = world
-        .get_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
-        .map(crate::conversation::dialogue::open_conversation::Dialogue::is_playing)
-    else {
+/// Place the party as the conversation's mode leaves, on the frame it ends.
+fn party_after_talk(
+    state: Option<Res<WorldState>>,
+    dialogue: Option<Res<crate::conversation::dialogue::open_conversation::Dialogue>>,
+    level: Option<Res<crate::movement::ground::Ground>>,
+    mut talking: Local<bool>,
+    mut commands: Commands,
+) {
+    let (Some(_), Some(dialogue)) = (state, dialogue) else {
         return;
     };
+    let playing = dialogue.is_playing();
     if *talking && !playing {
-        let level = crate::movement::ground::Ground::walk_of(world).cloned();
-        // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]).
+        let level = level
+            .as_deref()
+            .and_then(crate::movement::ground::Ground::walk)
+            .cloned();
         let grid = crate::movement::walk::current();
-        let ground = |spot: CoreVec3, toward: CoreVec3| free_toward(grid.as_deref()?, spot, toward);
-        let ground: paragon_core::game::party::follow::Ground = &ground;
-        // `IsStillPerceived` (0x006A8D60) asks the rooms' view and the eye-to-eye ray alone, not the room walk.
-        let view = |w: &paragon_core::world::World, a: u32, b: u32| level.as_ref().is_none_or(|g| g.views(w, a, b));
-        let ray = |w: &paragon_core::world::World, a: u32, b: u32| level.as_ref().is_none_or(|g| g.sees(w, a, b));
-        let w = rules::rules_mut(world);
-        paragon_core::game::party::follow::party_after_conversation(w, Some(ground), &view, &ray); // Leave: 0x006911B2
+        commands.queue(move |world: &mut World| {
+            let ground = |spot, toward| free_toward(grid.as_deref()?, spot, toward);
+            // IsStillPerceived asks the rooms' view and the eye-to-eye ray alone.
+            let view = |w: &ScriptWorld, a, b| level.as_ref().is_none_or(|g| g.views(w, a, b));
+            let ray = |w: &ScriptWorld, a, b| level.as_ref().is_none_or(|g| g.sees(w, a, b));
+            paragon_core::game::party::follow::party_after_conversation(
+                ScriptWorld::from_ecs_mut(world),
+                Some(&ground),
+                &view,
+                &ray,
+            );
+        });
     }
     *talking = playing;
 }
@@ -268,65 +271,42 @@ struct FollowScene<'w, 's> {
     camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
 }
 
-/// The party's update (`CCParty::Update` 0x00630F60), run by the controlled creature's at its turn in the world pass,
-/// with the walkers as they stand then. Exclusive: the follow is a rule over the whole world; what it reads of the
-/// walkers and the camera is taken first.
-fn follow_party(world: &mut World, scene: &mut SystemState<FollowScene>) {
-    if !rules::has_rules(world) {
+/// The party's update runs at the controlled creature's turn, with the walkers as they stand then.
+fn follow_party(scene: Option<FollowScene>, party: Option<ResMut<PartyData>>, mut commands: Commands) {
+    let (Some(scene), Some(mut party)) = (scene, party) else {
+        return;
+    };
+    if !scene.pass.turn.party_update() {
         return;
     }
-    let (on_screen, motion, seconds) = {
-        let Ok(FollowScene {
-            time,
-            pass,
-            walkers,
-            transforms,
-            ids,
-            camera,
-        }) = scene.get(world)
-        else {
-            return;
-        };
-        // The controlled creature's statue block (its turn's `party_update`, CALL 0x006BE876).
-        if !pass.turn.party_update() {
-            return;
-        }
-        // `IsObjectOnScreen` (0x007C4D20), for the catch-up: `SetCatchUp` asks it of the creature's place itself, no
-        // offset or margins (0x007604DF-0x007604E6): the object's place (+0x120) as it stands, against the camera last
-        // drawn.
-        let view = camera
-            .iter()
-            .find(|(c, _)| c.is_active)
-            .and_then(|(c, eye)| Some((c, eye, c.physical_viewport_size()?.as_vec2())));
-        let id = |drawn: &Draws| ids.get(drawn.0).ok().map(|id| id.0);
-        let on_screen: std::collections::HashSet<u32> = walkers
-            .iter()
-            .filter(|(entity, ..)| {
-                let place = crate::transforms::world_transform(&transforms, *entity);
-                view.zip(place).is_some_and(|((c, eye, size), place)| {
-                    crate::camera::projection::is_object_on_screen(c, eye, size, place.translation(), [0.0; 2])
-                })
-            })
-            .filter_map(|(_, drawn, ..)| id(drawn))
-            .collect();
-        // The movement of each creature walking a path of more than one point: its end and the way to
-        // its next point.
-        let motion: Vec<(u32, paragon_core::game::party::follow::Motion)> = walkers
-            .iter()
-            .filter_map(|(_, drawn, at, walker)| Some((id(drawn)?, leader_motion(walker, at.translation)?)))
-            .collect();
-        (on_screen, motion, time.delta_secs())
-    };
-    let party = rules::rules_mut(world).party_state_mut();
-    party.on_screen = on_screen;
+    // IsObjectOnScreen checks the object's own place against the camera last drawn.
+    let view = scene
+        .camera
+        .iter()
+        .find(|(c, _)| c.is_active)
+        .and_then(|(c, eye)| Some((c, eye, c.physical_viewport_size()?.as_vec2())));
+    party.on_screen.clear();
     party.motion.clear();
-    party.motion.extend(motion);
-    // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]).
+    for (entity, drawn, at, walker) in &scene.walkers {
+        let Ok(id) = scene.ids.get(drawn.0) else { continue };
+        if view.is_some_and(|(camera, eye, size)| {
+            crate::transforms::world_transform(&scene.transforms, entity).is_some_and(|place| {
+                crate::camera::projection::is_object_on_screen(camera, eye, size, place.translation(), [0.0; 2])
+            })
+        }) {
+            party.on_screen.insert(id.0);
+        }
+        if let Some(motion) = leader_motion(walker, at.translation) {
+            party.motion.insert(id.0, motion);
+        }
+    }
+    let seconds = scene.time.delta_secs();
     let grid = crate::movement::walk::current();
-    let ground = |spot: CoreVec3, toward: CoreVec3| free_toward(grid.as_deref()?, spot, toward);
-    let ground: paragon_core::game::party::follow::Ground = &ground;
-    rules::with_game(world, |f| {
-        paragon_core::game::party::follow::party_follow(&mut f.game, seconds, Some(ground));
+    commands.queue(move |world: &mut World| {
+        let ground = |spot, toward| free_toward(grid.as_deref()?, spot, toward);
+        rules::with_game(world, |f| {
+            paragon_core::game::party::follow::party_follow(&mut f.game, seconds, Some(&ground));
+        });
     });
 }
 

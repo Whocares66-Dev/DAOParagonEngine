@@ -8,7 +8,6 @@ use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
-use bevy::ecs::system::SystemState;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
@@ -185,105 +184,81 @@ pub(super) fn toggle_overlay(keys: Res<ButtonInput<KeyCode>>, mut overlay: Query
     }
 }
 
-/// What the click's route reads of the app: the act button's release on the ground and the controlled creature's walker
-/// (#34: follow.rs, the hero unless control was switched).
+/// What the click's route reads of the app and the controlled creature's walker.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ClickScene<'w, 's> {
     ground_click: Res<'w, crate::input::controls::GroundClick>,
     walkers: Query<
         'w,
         's,
-        (Entity, &'static Transform, Option<&'static crate::scripting::Draws>),
-        (With<Walker>, With<crate::movement::follow::Controlled>),
+        (
+            &'static Transform,
+            Option<&'static crate::scripting::Draws>,
+            &'static mut Walker,
+        ),
+        With<crate::movement::follow::Controlled>,
     >,
     ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
 }
 
-/// A click on the ground: the controlled creature's move there, else a route walked or drawn. Exclusive: the move is a
-/// rule over the whole world, and the routes draw the world's randoms.
-pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>) {
-    if !rules::has_rules(world) {
+/// A click on the ground issues a group move, or computes the route directly for an unscripted level.
+pub(crate) fn click_route(
+    scene: Option<ClickScene>,
+    rules: Option<(
+        Res<paragon_core::world::WorldState>,
+        ResMut<paragon_core::random::Randoms>,
+    )>,
+    mut route: ResMut<Route>,
+    mut commands: Commands,
+) {
+    let (Some(mut scene), Some((_, mut random))) = (scene, rules) else {
         return;
-    }
-    // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]): its placeables' patches are
-    // on it.
+    };
+    let Some(at) = scene.ground_click.0 else { return };
     let Some(grid) = crate::movement::walk::current() else {
         return;
     };
-    let (at, walker) = {
-        let Ok(scene) = scene.get_mut(world) else {
-            return;
-        };
-        // The act button's release on no object (controls.rs): the ground walked to, the pick's point
-        // (`MoveCharacterToLocationMessage` 0x0070C9A0 moves only to a non-null record with the can-move flag set).
-        let Some(at) = scene.ground_click.0 else {
-            return;
-        };
-        let walker = scene.walkers.single().ok().map(|(entity, place, object)| {
-            let id = object.and_then(|o| scene.ids.get(o.0).ok()).map(|id| id.0);
-            (entity, place.translation, id)
-        });
-        (at, walker)
-    };
-    let (hit, height) = (at.truncate(), Some(at.z));
-    // With a creature in the level, a click is where it walks to: as the game's, a move order to the
-    // controlled creature, carried out as the scripts' are; none for a dead one. #34: the party's
-    // group move (paragon-core's group_move, 0x006389F0): the player's order (the follow leaves
-    // it), the other selected members each to its slot about the point, a move under way
-    // retargeted in place; what else they were doing hard-cleared by the new move's add behaviour (a cast cut short;
-    // commands.gda row 20, issue_move).
-    if let Some((entity, place, object)) = walker {
-        if let Some(object) = object {
-            if rules::rules(world).creature_dead(object) {
-                return;
-            }
-            // PlayerSteering::MoveToPoint's two filters (0x00764020: the repeat within 1000 ms and 0.1 m, and the
-            // walk's own goal, B+0x30, within 0.1 m) are the core's `group_move`; the click's order received (90) and
-            // its training event (1073) the core's `move_click` (0x0070C9A0, 0x0070BE80).
-            let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
-                crate::movement::follow::free_toward(&grid, spot, toward)
-            };
-            // The group move is asked with run 1 (`move_click`, 0x00764122); whether the walk then runs is the move
-            // update's, on a long path only (`runs`, 0x007A9130).
-            let point = Vec3::new(hit.x, hit.y, height.unwrap_or(place.z)).core();
-            if world.contains_resource::<Install>() {
-                rules::with_game(world, |f| {
-                    paragon_core::game::party::follow::move_click(&mut f.game, point, Some(&ground));
-                });
-            } else {
-                // A level shown with no install's scripts: the move alone, its events left to the dispatcher.
-                rules::rules_mut(world).with_installed_tables(|f| {
-                    paragon_core::game::party::follow::move_click(&mut f.game, point, Some(&ground));
-                });
-            }
-            world.resource_mut::<Route>().start = None;
+    let hit = at.truncate();
+    if let Ok((place, drawn, mut walker)) = scene.walkers.single_mut() {
+        if let Some(object) = drawn.and_then(|o| scene.ids.get(o.0).ok()).map(|id| id.0) {
+            commands.queue(move |world: &mut World| {
+                let script = paragon_core::world::World::from_ecs(world);
+                if script.creature_dead(object) {
+                    return;
+                }
+                // The click's repeat/goal filters and group move run with the script host's tables and events.
+                let ground = |spot, toward| crate::movement::follow::free_toward(&grid, spot, toward);
+                let order = |f: &mut paragon_core::scripting::commands::Functions<'_>| {
+                    paragon_core::game::party::follow::move_click(&mut f.game, at.core(), Some(&ground));
+                };
+                if world.contains_resource::<Install>() {
+                    rules::with_game(world, order);
+                } else {
+                    paragon_core::world::World::from_ecs_mut(world).with_installed_tables(order);
+                }
+                world.resource_mut::<Route>().start = None;
+            });
             return;
         }
         let ground = walk_scene();
         if let Some(path) = grid.find_path(
-            place.truncate().core(),
+            place.translation.truncate().core(),
             hit.core(),
             Some(&SceneOf(ground.as_ref())),
-            rules::rules_mut(world).random_mut(),
+            &mut random,
         ) {
-            {
-                let mut route = world.resource_mut::<Route>();
-                route.path = path.clone().glam();
-                route.start = None;
-            }
-            if let Some(mut walker) = world.get_mut::<Walker>(entity) {
-                walker.path = path;
-                walker.next = 1;
-            }
+            route.path.clear();
+            route.path.extend(path.iter().map(|p| p.glam()));
+            route.start = None;
+            walker.path = path;
+            walker.next = 1;
         } else {
             info!("no route to {hit:?}");
         }
         return;
     }
-    let start = world.resource_mut::<Route>().start.take();
-    match start {
+    match route.start.take() {
         None => {
-            let mut route = world.resource_mut::<Route>();
             route.start = Some(hit);
             route.path.clear();
             info!("route from {hit:?}");
@@ -293,11 +268,11 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
                 start.core(),
                 hit.core(),
                 Some(&SceneOf(walk_scene().as_ref())),
-                rules::rules_mut(world).random_mut(),
+                &mut random,
             ) {
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
                 info!("route to {hit:?}: {} waypoints, {length:.1} m", path.len());
-                world.resource_mut::<Route>().path = path.glam();
+                route.path = path.glam();
             } else {
                 info!("no route to {hit:?}");
             }
