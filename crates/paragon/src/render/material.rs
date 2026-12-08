@@ -111,7 +111,10 @@ impl Plugin for DaoMaterialPlugin {
             MaterialPlugin::<DaoVfxMesh>::default(),
             MaterialPlugin::<DaoTree>::default(),
         ))
-        .add_systems(PreStartup, (make_defaults, upload_static_lighting, sync_character_lights))
+        .add_systems(
+            PreStartup,
+            (make_defaults, upload_static_lighting, sync_character_lights),
+        )
         .add_systems(Startup, load_common_library)
         .add_systems(
             PostUpdate,

@@ -378,6 +378,7 @@ mod tests {
                 let Some(rest) = t
                     .strip_prefix("pub struct ")
                     .or_else(|| t.strip_prefix("pub(crate) struct "))
+                    .or_else(|| t.strip_prefix("pub(super) struct "))
                     .or_else(|| t.strip_prefix("struct "))
                 else {
                     continue;
