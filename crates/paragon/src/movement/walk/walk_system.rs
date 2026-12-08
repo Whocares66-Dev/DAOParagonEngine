@@ -71,6 +71,48 @@ struct WalkerAnimation<'a, 'r, 'w, 's> {
     combat: bool,
 }
 
+impl WalkerAnimation<'_, '_, '_, '_> {
+    fn enter_idle_if(
+        &mut self,
+        pause: Option<AnimationNodeIndex>,
+        should_enter: impl FnOnce(&ClipSet, AnimationNodeIndex) -> bool,
+    ) {
+        if let (Some(pause), Some(player), Some(transitions), Some(rows)) = (
+            pause,
+            self.player.as_deref_mut(),
+            self.transitions.as_deref_mut(),
+            self.rows.as_deref_mut(),
+        ) && should_enter(transitions, pause)
+            && let Some(active) = transitions.enter_idle(rows, player, pause, MOVE_BLEND)
+        {
+            active.repeat();
+        }
+    }
+}
+
+/// Whether `node` is a cycle the set is fading out (`ClipSet::is_releasing`): left to fade over the blend rather
+/// than stopped with the speed (`0x00A6B6C0`, DAOLib dev/ANIMATION.md "Movement animation"), so a stop clip's first
+/// frames are drawn over the stride, not over a bare pose.
+fn is_releasing(transitions: Option<&ClipSet>, node: AnimationNodeIndex) -> bool {
+    transitions.is_some_and(|c| c.is_releasing(node))
+}
+
+/// Ensures `node` is playing as a repeating loop at `speed`, seeking only when newly started.
+fn ensure_looping(player: &mut AnimationPlayer, node: AnimationNodeIndex, speed: f32, seek: Option<f32>) -> bool {
+    if !player.is_playing_animation(node) {
+        let active = player.play(node).repeat();
+        if let Some(at) = seek {
+            active.set_seek_time(at);
+        }
+    }
+    if let Some(active) = player.animation_mut(node) {
+        active.set_speed(speed);
+        true
+    } else {
+        false
+    }
+}
+
 impl StopClip<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     fn stop_trigger_guard(&self, controller: &Controller) -> f32 {
         self.install.map_or(0.0, |install| {
@@ -248,33 +290,22 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     fn enter_idle(&mut self, over: &AnimationNodeIndex) {
         // `EnterIdle` (0x00A6ABF0): the pause over the movement tree (+0x13C 0, 0x00A6AC81), unless something else has
         // taken the creature's clip meanwhile.
-        if let (Some(p), Some(player), Some(transitions), Some(rows)) = (
-            self.performer,
-            self.player.as_deref_mut(),
-            self.transitions.as_deref_mut(),
-            self.rows.as_deref_mut(),
-        ) && transitions.main() == Some(*over)
-            && let Some(pause) = transitions.enter_idle(rows, player, p.pause, MOVE_BLEND)
-        {
-            pause.repeat();
-        }
+        self.enter_idle_if(self.performer.map(|p| p.pause), |transitions, _| {
+            transitions.main() == Some(*over)
+        });
     }
 
     fn idle_after_stop(&mut self, _: &Controller, ended: Option<&AnimationNodeIndex>) {
         // The controller's mode 1 (`EndTransition` 0x00A6BF70, `0xA6BCC0`: a stop with no clip is a crossfade to the
         // idle, the Motion tree to 0 and the base idle back to 1) is the controller's own, whoever moved the creature:
         // a follower's follow has no command whose arrival would play the pause.
-        if let (Some(pause), Some(player), Some(clips), Some(rows)) = (
-            self.performer.map(|p| p.pause).or(self.clips.pause),
-            self.player.as_deref_mut(),
-            self.transitions.as_deref_mut(),
-            self.rows.as_deref_mut(),
-        ) && hands_back_to_pause(clips.main(), pause, &move_nodes(&self.clips, ended.copied()))
+        let clips = self.clips;
+        let ended = ended.copied();
+        let pause = self.performer.map(|p| p.pause).or(clips.pause);
+        self.enter_idle_if(pause, |set, pause| {
             // `EnterIdle` (0x00A6ABF0): the pause over the movement tree (+0x13C 0, 0x00A6AC81).
-            && let Some(pause) = clips.enter_idle(rows, player, pause, MOVE_BLEND)
-        {
-            pause.repeat();
-        }
+            hands_back_to_pause(set.main(), pause, &move_nodes(&clips, ended))
+        });
     }
 
     fn play_loops(&mut self, controller: &mut Controller, input: MoveInput, flags: MoveFlags, ms: i32) {
@@ -302,11 +333,6 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             (controller.walk_speed, controller.clip_speed),
             (controller.run_speed, controller.run_clip_speed),
         );
-        // A cycle the set is fading out (the main clip a transition clip took over from, `ClipSet::play`) is left to
-        // fade over the blend, not stopped with the speed: the controller fades `Motion` out at its blend while the
-        // `Transition` clip fades in (0x00A6B6C0, DAOLib dev/ANIMATION.md "Movement animation"), so a stop clip's first
-        // frames are drawn over the stride, not over a bare pose.
-        let fading = |node: AnimationNodeIndex, clips: Option<&ClipSet>| clips.is_some_and(|c| c.is_releasing(node));
         // The weights follow the speed, not the run flag (`UpdateMotionWeights` 0x00A6B7A0: Run = `ComputeRunBlend` of
         // the speed, Walk the rest): a run that drops to a walk (state 2 to 1) slows at 8 m/s^2 and its run cycle fades
         // out over the slowdown, the walk's fading in, not a pop. In combat the tree's one run leaf takes all (blend 1)
@@ -369,44 +395,40 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         // loop out of weight while the creature walks on is only stopped: the exe plays it on at no weight and calls no
         // `StopClipGroup`, so its sounds are kept.
         let mut leaves: Vec<AnimationNodeIndex> = Vec::new();
-        if let Some((left_node, right_node)) = clips.run_lean {
-            for (node, weight, share) in [
-                (left_node, now.left.max(left_target), MoveShare::LeanLeft),
-                (right_node, now.right.max(right_target), MoveShare::LeanRight),
-            ] {
-                if walking && weight > 0.0 {
-                    if !player.is_playing_animation(node) {
-                        player.play(node).repeat();
-                    }
-                    if let Some(active) = player.animation_mut(node) {
-                        active.set_speed(rate);
-                        controller.anim.add_share(node, share);
-                    }
-                } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
-                    if walking {
-                        player.stop(node);
-                    } else if !leaves.contains(&node) {
-                        leaves.push(node);
-                    }
-                }
-            }
-        }
         let run_weight = now.run.max(run_target);
-        for (node, share) in [(clips.walk, MoveShare::Walk { blended }), (clips.run, MoveShare::Run)] {
-            let Some(node) = node else { continue };
-            let wanted =
-                walking && (Some(node) == cycle || (blended && (Some(node) != clips.run || run || run_weight > 0.0)));
+        let lean_leaves = clips.run_lean.into_iter().flat_map(|(left, right)| {
+            [
+                (
+                    left,
+                    walking && now.left.max(left_target) > 0.0,
+                    MoveShare::LeanLeft,
+                    false,
+                ),
+                (
+                    right,
+                    walking && now.right.max(right_target) > 0.0,
+                    MoveShare::LeanRight,
+                    false,
+                ),
+            ]
+        });
+        let cycle_leaves = [(clips.walk, MoveShare::Walk { blended }), (clips.run, MoveShare::Run)]
+            .into_iter()
+            .filter_map(|(node, share)| {
+                let node = node?;
+                let wanted = walking
+                    && (Some(node) == cycle || (blended && (Some(node) != clips.run || run || run_weight > 0.0)));
+                Some((node, wanted, share, true))
+            });
+        for (node, wanted, share, seek_phase) in lean_leaves.chain(cycle_leaves) {
             if wanted {
-                if !player.is_playing_animation(node) {
-                    // The loops restart together, at the phase a clip's event 26 left (`StartLeafClips` 0x00A69AD0).
-                    let at = *phase.get_or_insert_with(|| controller.anim.restart_loops_phase());
-                    player.play(node).repeat().set_seek_time(at);
-                }
-                if let Some(active) = player.animation_mut(node) {
-                    active.set_speed(rate);
+                // The loops restart together, at the phase a clip's event 26 left (`StartLeafClips` 0x00A69AD0).
+                let seek = (seek_phase && !player.is_playing_animation(node))
+                    .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
+                if ensure_looping(player, node, rate, seek) {
                     controller.anim.add_share(node, share);
                 }
-            } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
+            } else if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
                 if walking {
                     player.stop(node);
                 } else if !leaves.contains(&node) {
@@ -446,14 +468,10 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             }
             for (i, (&node, weight)) in set.nodes.iter().zip(weights).enumerate() {
                 if strafing && (weight > 0.0 || i == 0) {
-                    if !player.is_playing_animation(node) {
-                        player.play(node).repeat();
-                    }
-                    if let Some(active) = player.animation_mut(node) {
-                        active.set_speed(strafe_rate);
+                    if ensure_looping(player, node, strafe_rate, None) {
                         shares.push((node, weight));
                     }
-                } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
+                } else if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
                     // Out of the strafe: the controller fades the tree's leaves out at its blend as the movement
                     // tree's are (0x00A6B6C0; `ClipSet::let_go`, as a stop clip's play lets the stride go), the main
                     // clip back to the cycle that moves it, the others let go beside it.
@@ -549,23 +567,25 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
     // Where each drawn creature stands this frame, as the rules have it, kept as each walker moves: the obstacles of
     // the walkers after it.
     let standing = rules::rules(world);
-    let mut positions: std::collections::HashMap<u32, CoreVec3> = drawn_walkers
-        .iter()
-        .filter_map(|(_, _, object)| {
-            let id = named(world, object)?;
-            Some((id, standing.place(id)?.position))
-        })
-        .collect();
-    let order: Vec<(Entity, Option<u32>)> = drawn_walkers
-        .iter()
-        .map(|(entity, _, object)| (entity, named(world, object)))
-        .collect();
-    let entities: Vec<Entity> = order.iter().map(|&(entity, _)| entity).collect();
+    let mut positions = std::collections::HashMap::new();
+    let mut entities = Vec::new();
+    let mut objects = Vec::new();
     // Each body's rows are on the object its drawing draws (`clipset::rows_holder`), held out with its clip set.
-    let holders: Vec<Entity> = entities
-        .iter()
-        .map(|&entity| crate::creature::clipset::rows_holder(entity, world.get::<Draws>(entity)))
-        .collect();
+    let mut holders = Vec::new();
+    for (entity, _, object) in &drawn_walkers {
+        let id = named(world, object);
+        if let Some(id) = id
+            && let Some(place) = standing.place(id)
+        {
+            positions.insert(id, place.position);
+        }
+        entities.push(entity);
+        objects.push(id);
+        holders.push(crate::creature::clipset::rows_holder(
+            entity,
+            world.get::<Draws>(entity),
+        ));
+    }
     let frame = WalkFrame {
         dt: frame_dt,
         grid: &grid,
@@ -587,7 +607,9 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
                                 .iter_mut()
                                 .zip(players.iter_mut())
                                 .zip(sets.iter_mut().zip(rows.iter_mut()));
-                            for (&(entity, object), ((walker, player), (set, rows))) in order.iter().zip(bodies) {
+                            for ((&entity, &object), ((walker, player), (set, rows))) in
+                                entities.iter().zip(objects.iter()).zip(bodies)
+                            {
                                 if let Some(walker) = walker.as_mut() {
                                     let body = WalkerBody {
                                         entity,
@@ -1087,6 +1109,32 @@ mod physics_tests {
         }
     }
 
+    fn step_x(
+        ground: &Ground,
+        script: &mut paragon_core::world::World,
+        data: Option<&dyn Data>,
+        id: u32,
+        at: Vec3,
+        to: f32,
+        walker: &mut Walker,
+    ) -> Vec3 {
+        controller_move(
+            ground,
+            script,
+            data,
+            id,
+            &std::collections::HashMap::new(),
+            at,
+            Vec2::new(to, 0.0),
+            walker,
+            FRAME,
+        )
+    }
+
+    fn capsule_pair(walker: &Walker, msg: &str) -> (Vec3, Vec3) {
+        walker.capsule.map(|(w, c)| (w.glam(), c.glam())).expect(msg)
+    }
+
     /// `CCCreature::SyncPositionFromController` (0x006B2220): with its manual placement set (+0x420, 0x006B2240) the
     /// creature is not placed from its controller and stays exactly where it was, while `UpdateController` (0x006B6880,
     /// which tests only +0x770) has moved the capsule; the next step goes on from the capsule.
@@ -1097,29 +1145,16 @@ mod physics_tests {
         let (mut script, id) = one_creature(at.to_array());
         script.place_mut(id).unwrap().placement.manual = true;
         let mut walker = Walker::default();
-        let positions = std::collections::HashMap::new();
-        let mut step = |to: f32, walker: &mut Walker| {
-            controller_move(
-                &ground,
-                &mut script,
-                None,
-                id,
-                &positions,
-                at,
-                Vec2::new(to, 0.0),
-                walker,
-                FRAME,
-            )
-        };
-        assert_eq!(step(STEP, &mut walker), at, "the creature does not move");
-        let (was, capsule) = walker
-            .capsule
-            .map(|(w, c)| (w.glam(), c.glam()))
-            .expect("the capsule apart from the creature");
+        assert_eq!(
+            step_x(&ground, &mut script, None, id, at, STEP, &mut walker),
+            at,
+            "the creature does not move"
+        );
+        let (was, capsule) = capsule_pair(&walker, "the capsule apart from the creature");
         assert_eq!(was, at);
         assert!((capsule.x - STEP).abs() < 0.01, "the capsule moved: {capsule:?}");
-        assert_eq!(step(2.0 * STEP, &mut walker), at);
-        let (_, capsule) = walker.capsule.map(|(w, c)| (w.glam(), c.glam())).expect("still apart");
+        assert_eq!(step_x(&ground, &mut script, None, id, at, 2.0 * STEP, &mut walker), at);
+        let (_, capsule) = capsule_pair(&walker, "still apart");
         assert!(
             (capsule.x - 2.0 * STEP).abs() < 0.01,
             "on from where it was: {capsule:?}"
@@ -1135,17 +1170,7 @@ mod physics_tests {
         let at = Vec3::ZERO;
         let (mut script, id) = one_creature(at.to_array());
         let mut walker = Walker::default();
-        let placed = controller_move(
-            &ground,
-            &mut script,
-            None,
-            id,
-            &std::collections::HashMap::new(),
-            at,
-            Vec2::new(STEP, 0.0),
-            &mut walker,
-            FRAME,
-        );
+        let placed = step_x(&ground, &mut script, None, id, at, STEP, &mut walker);
         assert!((placed.x - STEP).abs() < 0.01 && placed.y.abs() < 0.01, "{placed:?}");
         assert!(
             placed.z > -0.01 && placed.z < paragon_core::ai::movement::controller::SKIN + 0.01,
@@ -1164,23 +1189,10 @@ mod physics_tests {
         let at = Vec3::new(0.0, 0.0, START_Z);
         let (mut script, id) = one_creature(at.to_array());
         let mut walker = Walker::default();
-        let placed = controller_move(
-            &ground,
-            &mut script,
-            Some(&Ground2),
-            id,
-            &std::collections::HashMap::new(),
-            at,
-            Vec2::new(STEP, 0.0),
-            &mut walker,
-            FRAME,
-        );
+        let placed = step_x(&ground, &mut script, Some(&Ground2), id, at, STEP, &mut walker);
         assert!((placed.x - STEP).abs() < 0.01 && placed.y.abs() < 0.01, "{placed:?}");
         assert_eq!(placed.z, START_Z, "its own z, not the capsule's");
-        let (was, capsule) = walker
-            .capsule
-            .map(|(w, c)| (w.glam(), c.glam()))
-            .expect("the capsule snapped apart");
+        let (was, capsule) = capsule_pair(&walker, "the capsule snapped apart");
         assert_eq!(was, placed);
         assert_eq!(
             capsule,

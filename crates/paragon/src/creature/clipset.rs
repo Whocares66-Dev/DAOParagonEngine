@@ -194,6 +194,11 @@ impl ClipSet {
         )))
     }
 
+    /// The set's animation table as [`Data`], if one was attached.
+    fn table_ref(&self) -> Option<&dyn Data> {
+        self.table.as_ref().map(|t| t.0.as_ref() as &dyn Data)
+    }
+
     /// Sets a node's weight tween to 0 over `blend` from the weight it has (`SetWeightById(node, 0, blend)`,
     /// 0x00A5F9C0), the sounds released where `AnimBase::SetWeight` (0x00A605E0, core's
     /// [`set_weight`](paragon_core::animation::clip_set::set_weight)) lets them go.
@@ -203,6 +208,17 @@ impl ClipSet {
             // ReleaseClipAttachments, called at 0x00A60675.
             self.released.push(node);
         }
+    }
+
+    /// If `node` is actively playing (not paused), marks it releasing and fades its weight to 0 over `blend`.
+    fn release_active(&mut self, player: &AnimationPlayer, node: AnimationNodeIndex, blend: Duration) {
+        let Some(active) = player.animation(node).filter(|a| !a.is_paused()) else {
+            return;
+        };
+        if !self.releasing.contains(&node) {
+            self.releasing.push(node);
+        }
+        self.fade_to_zero(node, active.weight(), blend);
     }
 
     /// Plays the animation table's `row` as the main clip, `node` its clip, fading out the one before it over `blend`
@@ -233,8 +249,7 @@ impl ClipSet {
         node: AnimationNodeIndex,
         blend: Duration,
     ) -> &'p mut ActiveAnimation {
-        let table = self.table.as_ref().map(|t| t.0.as_ref() as &dyn Data);
-        rows.load_saved(row, table);
+        rows.load_saved(row, self.table_ref());
         self.play_node(player, node, blend)
     }
 
@@ -328,14 +343,8 @@ impl ClipSet {
             self.set_current_animation(rows, MOVEMENT_ANIMATION);
         }
         // The next animation to 0 over the tree's blend (0x00A6A6CE); the main clip's fade is the play's below.
-        if let Some(next) = next.filter(|&n| Some(n) != self.main && n != node)
-            && let Some(active) = player.animation(next).filter(|a| !a.is_paused())
-        {
-            let weight = active.weight();
-            if !self.releasing.contains(&next) {
-                self.releasing.push(next);
-            }
-            self.fade_to_zero(next, weight, blend);
+        if let Some(next) = next.filter(|&n| Some(n) != self.main && n != node) {
+            self.release_active(player, next, blend);
         }
         let left = match handover.left {
             LeftFade::Tree => blend,
@@ -386,12 +395,8 @@ impl ClipSet {
         // (0x00A5F9C0: `SetWeightById(previous, 0, blend)`, the node's own `SetLinear(1, blend)`).
         if let Some(old) = self.main.replace(node)
             && old != node
-            && let Some(active) = player.animation(old)
-            && !active.is_paused()
         {
-            let weight = active.weight();
-            self.releasing.push(old);
-            self.fade_to_zero(old, weight, left); // the previous clip to 0 over the blend, 0x00A5F9C0
+            self.release_active(player, old, left); // the previous clip to 0 over the blend, 0x00A5F9C0
         }
         self.releasing.retain(|&n| n != node);
         self.tweens
@@ -411,8 +416,7 @@ impl ClipSet {
     /// through, whether or not the clip is started again), the next row read from the set's table and the body's trees
     /// (the rows' own, [`PlayingRows::trees`]).
     fn set_current_animation(&self, rows: &mut PlayingRows, row: i32) {
-        let table = self.table.as_ref().map(|t| t.0.as_ref() as &dyn Data);
-        rows.play(row, table);
+        rows.play(row, self.table_ref());
     }
 
     /// The main clip at `node` reached its BlendStart mark (`CCObject::OnAnimEventBlendStart` 0x00696BD0 on a normal
@@ -520,15 +524,9 @@ impl ClipSet {
     /// Lets a clip played beside the main one go over `blend`, as a play lets the clip before it go: its weight fades
     /// from what it has to 0 and it is stopped when out (`expire`). Not the main clip (a play replaces that).
     pub fn let_go(&mut self, player: &AnimationPlayer, node: AnimationNodeIndex, blend: Duration) {
-        if self.main == Some(node) || self.releasing.contains(&node) {
-            return;
+        if self.main != Some(node) && !self.releasing.contains(&node) {
+            self.release_active(player, node, blend); // a clip to 0 over a blend, as the play switch does, 0x00A5F9C0
         }
-        let Some(active) = player.animation(node).filter(|a| !a.is_paused()) else {
-            return;
-        };
-        let weight = active.weight();
-        self.releasing.push(node);
-        self.fade_to_zero(node, weight, blend); // a clip to 0 over a blend, as the play switch does, 0x00A5F9C0
     }
 
     /// Whether a clip is being let go: faded out by a play after it, its weight on its way to 0 (it is stopped when
@@ -585,16 +583,14 @@ fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &Clip
             });
         }
     }
-    let Some(main) = main else {
-        apply_overrides(set, player, kinds);
-        return;
-    };
-    // The clips played with the main one are weighed against its share, to total what it has.
-    // With the main clip not among them, their shares are their weights.
-    let main_share = set.shares.iter().find(|(n, _)| *n == main).map(|&(_, s)| s);
-    for &(node, share) in set.shares.iter().filter(|(n, _)| *n != main) {
-        if let Some(active) = player.animation_mut(node) {
-            active.set_weight(share_weight(share, main_share, main_weight));
+    if let Some(main) = main {
+        // The clips played with the main one are weighed against its share, to total what it has.
+        // With the main clip not among them, their shares are their weights.
+        let main_share = set.shares.iter().find(|(n, _)| *n == main).map(|&(_, s)| s);
+        for &(node, share) in set.shares.iter().filter(|(n, _)| *n != main) {
+            if let Some(active) = player.animation_mut(node) {
+                active.set_weight(share_weight(share, main_share, main_weight));
+            }
         }
     }
     apply_overrides(set, player, kinds);
@@ -690,23 +686,21 @@ pub fn advance(world: &mut World, frame: &mut SystemState<Advancing>) {
             None => AnimationDone::Handled,
         };
         let Ok(mut f) = frame.get_mut(world) else { continue };
-        let Ok((_, mut set, mut player, performer, _)) = f.sets.get_mut(entity) else {
-            continue;
-        };
-        let Some(mut rows) = f.rows.of_mut(entity) else {
-            continue;
-        };
-        if done == AnimationDone::Deactivated {
-            // Deactivated in place of the next play (0x00696CC7): nothing is handed on.
-            set.next.clear();
+        if let Ok((_, mut set, mut player, performer, _)) = f.sets.get_mut(entity)
+            && let Some(mut rows) = f.rows.of_mut(entity)
+        {
+            if done == AnimationDone::Deactivated {
+                // Deactivated in place of the next play (0x00696CC7): nothing is handed on.
+                set.next.clear();
+            }
+            advance_set(
+                &mut set,
+                &mut rows,
+                &mut player,
+                performer.map_or(&plain, |p| &p.kinds),
+                dt,
+            );
         }
-        advance_set(
-            &mut set,
-            &mut rows,
-            &mut player,
-            performer.map_or(&plain, |p| &p.kinds),
-            dt,
-        );
     }
 }
 
@@ -838,6 +832,16 @@ pub fn rows_in(world: &World, drawing: Entity) -> Option<&PlayingRows> {
     world.get::<PlayingRows>(rows_holder(drawing, world.get::<Draws>(drawing)))
 }
 
+/// Applies `f` to the entity holding `drawing`'s [`PlayingRows`] (either `drawing` itself or its drawn object).
+fn with_rows_holder<R>(drawing: &mut EntityWorldMut, f: impl FnOnce(&mut EntityWorldMut) -> R) -> Option<R> {
+    let holder = rows_holder(drawing.id(), drawing.get::<Draws>());
+    if holder == drawing.id() {
+        Some(f(drawing))
+    } else {
+        drawing.world_scope(|world| world.get_entity_mut(holder).ok().map(|mut object| f(&mut object)))
+    }
+}
+
 /// The rows of the body `drawing` plays, taken from where they are before it is made to draw another object
 /// (`scripting::objects::draw`): none where it has no clip set. A body whose rows went with the object it drew
 /// (despawned) has its first ones (`AnimBase::AnimBase` 0x00A60B50).
@@ -845,32 +849,15 @@ pub(crate) fn take_rows(drawing: &mut EntityWorldMut) -> Option<PlayingRows> {
     if !drawing.contains::<ClipSet>() {
         return None;
     }
-    let holder = rows_holder(drawing.id(), drawing.get::<Draws>());
-    let taken = if holder == drawing.id() {
-        drawing.take::<PlayingRows>()
-    } else {
-        drawing.world_scope(|world| {
-            world
-                .get_entity_mut(holder)
-                .ok()
-                .and_then(|mut object| object.take::<PlayingRows>())
-        })
-    };
+    let taken = with_rows_holder(drawing, |holder| holder.take::<PlayingRows>()).flatten();
     Some(taken.unwrap_or_default())
 }
 
 /// The rows [`take_rows`] took put where they are now that `drawing` draws another object (or none).
 pub(crate) fn put_rows(drawing: &mut EntityWorldMut, rows: PlayingRows) {
-    let holder = rows_holder(drawing.id(), drawing.get::<Draws>());
-    if holder == drawing.id() {
-        drawing.insert(rows);
-    } else {
-        drawing.world_scope(|world| {
-            if let Ok(mut object) = world.get_entity_mut(holder) {
-                object.insert(rows);
-            }
-        });
-    }
+    with_rows_holder(drawing, |holder| {
+        holder.insert(rows);
+    });
 }
 
 pub struct ClipSetPlugin;
@@ -1811,21 +1798,30 @@ mod tests {
             .is_root_motion_clip_held()
     }
 
+    fn assert_stop_holding(node: AnimationNodeIndex, clip: &str, expect_held: bool) {
+        let mut world = World::new();
+        let Some(creature) = holding(&mut world, node) else {
+            return;
+        };
+        stop_animation(&mut world.entity_mut(creature), clip, node);
+        assert_eq!(clip_held(&world, creature), expect_held);
+        assert!(
+            !world
+                .entity(creature)
+                .get::<AnimationPlayer>()
+                .unwrap()
+                .is_playing_animation(node)
+        );
+        assert_eq!(world.get_mut::<ClipSet>(creature).unwrap().take_released(), [node]);
+    }
+
     /// `AnimBase::StopAnimation` (0x00A606B0) of the clip the root motion holds: the root motion reset at once
     /// (0x00A606E3), so the creature is no longer carried by the clip; the clip stopped on its tree (0x00A60723) and
     /// its kept sounds let go (`ReleaseClipAttachments` 0x00A603C0, 0x00A6072A).
     #[test]
     fn stop_animation_0x00a606b0_of_the_held_clip_ends_its_root_motion() {
         let (node, _) = nodes();
-        let mut world = World::new();
-        let Some(creature) = holding(&mut world, node) else {
-            return;
-        };
-        stop_animation(&mut world.entity_mut(creature), HELD_NAME, node);
-        assert!(!clip_held(&world, creature));
-        let e = world.entity(creature);
-        assert!(!e.get::<AnimationPlayer>().unwrap().is_playing_animation(node));
-        assert_eq!(world.get_mut::<ClipSet>(creature).unwrap().take_released(), [node]);
+        assert_stop_holding(node, HELD_NAME, false);
     }
 
     /// `AnimBase::StopAnimation` (0x00A606B0) of another clip: the root motion runs on (the names differ at
@@ -1833,15 +1829,7 @@ mod tests {
     #[test]
     fn stop_animation_0x00a606b0_of_another_clip_keeps_the_root_motion() {
         let (_, node) = nodes();
-        let mut world = World::new();
-        let Some(creature) = holding(&mut world, node) else {
-            return;
-        };
-        stop_animation(&mut world.entity_mut(creature), "pause", node);
-        assert!(clip_held(&world, creature));
-        let e = world.entity(creature);
-        assert!(!e.get::<AnimationPlayer>().unwrap().is_playing_animation(node));
-        assert_eq!(world.get_mut::<ClipSet>(creature).unwrap().take_released(), [node]);
+        assert_stop_holding(node, "pause", true);
     }
 
     /// `AnimBase::StopAnimation` (0x00A606B0) on a creature with no root motion at all (the `JZ` at 0x00A606C3 to
