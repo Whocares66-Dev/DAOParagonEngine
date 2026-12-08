@@ -36,9 +36,16 @@ use crate::input::KeyMessage;
 use crate::input::controls::creature_kind;
 use crate::render::render_path::PathCamera;
 use crate::scripting::{Draws, rules};
-use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
-use paragon_core::gui::target_cycle::{Candidate, TargetRule};
+use paragon_core::gui::target_cycle::{Candidate, TargetRule, select_target, step_sorted_target};
+use paragon_core::input::InputState;
+
+#[derive(Default)]
+pub struct CycleScratch {
+    requests: Vec<(TargetRule, i32)>,
+    candidates: Vec<Candidate>,
+    by_id: bevy::platform::collections::HashMap<u32, Option<Candidate>>,
+}
 
 /// The pending target's slot 0x19C as `GetTargetingStartObjectId` (0x0070C7F3) asks it: `CanGlow` for a creature
 /// (0x006AD200: [`crate::render::glow::creature_can_glow`]); else `CCObject::CanGlow` 0x00695640 of its +0x23C, see
@@ -86,15 +93,19 @@ pub fn cycle(
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
     objects: Query<(&Draws, &GlobalTransform)>,
     install: Res<crate::world::level::Install>,
+    mut scratch: Local<CycleScratch>,
 ) -> Option<Option<u32>> {
-    let asks: Vec<(TargetRule, i32)> = messages
-        .read()
-        .filter_map(|m| match m {
-            KeyMessage::Other(text) => request(text),
-            _ => None,
-        })
-        .collect();
-    if asks.is_empty() {
+    let CycleScratch {
+        requests,
+        candidates,
+        by_id,
+    } = &mut *scratch;
+    requests.clear();
+    requests.extend(messages.read().filter_map(|m| match m {
+        KeyMessage::Other(text) => request(text),
+        _ => None,
+    }));
+    if requests.is_empty() {
         return None;
     }
     let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
@@ -105,15 +116,18 @@ pub fn cycle(
     }
     // `AreaObjectsIterator::CollectCandidates` (0x007C5430): only the controlled creature's area's objects.
     let in_area = paragon_core::gui::target_cycle::AreaObjectsIterator::new(w).collect_candidates(w);
-    let mut candidates: Vec<Candidate> = Vec::new();
+    by_id.clear();
+    by_id.extend(in_area.iter().map(|&id| (id, None)));
+    let size = camera.logical_viewport_size();
     for (drawn, at) in &objects {
         let Some(o) = world.get::<paragon_core::world::state::object::Object>(drawn.0) else {
             continue;
         };
         let id = o.id;
-        if !in_area.contains(&id) || candidates.iter().any(|c| c.id == id) {
+        // Use the first drawing of each object in the area.
+        let Some(slot @ None) = by_id.get_mut(&id) else {
             continue;
-        }
+        };
         // The rules ask the type themselves where they ask it: the hostile's (0x0070EF20) reads no type byte, so
         // whatever has a primary action kind is its candidate.
         let is_creature = o.kind == paragon_core::world::state::object::ObjectType::Creature;
@@ -122,11 +136,10 @@ pub fn cycle(
         let dialog = is_creature && paragon_core::conversation::asking::conversation_resref(w, id).is_some();
         let has_primary_action = creature_kind(w, &install.0, id, dialog) != 0;
         let position = at.translation();
-        let size = camera.logical_viewport_size();
         // `IsObjectOnScreen` (0x007C4D20) of the place, no offset or margins (0x0070BFF0, 0x0070EF77, 0x0070EFFD).
         let on_screen =
             size.is_some_and(|s| crate::camera::projection::is_object_on_screen(camera, eye, s, position, [0.0; 2]));
-        candidates.push(Candidate {
+        *slot = Some(Candidate {
             id,
             // `World::ObjectScreenX` (0x007C4EB0): the camera's integer projection of the place (slot 0x48, CALL
             // 0x007C4F1D), its x truncated as `_ftol2` does, in front or not (the flag is never read); only x's initial
@@ -150,68 +163,11 @@ pub fn cycle(
     }
     // The candidates in the order the area's list gave them (0x007C5470..0x007C54D0), which the sort by screen x keeps
     // for two at one x.
-    candidates.sort_by_key(|c| in_area.iter().position(|&id| id == c.id));
-    for (rule, step) in asks {
-        let selected = &mut selected;
-        // Each message's handler in the core: `SelectTarget`'s console line, if any, is logged (0x0070D10C: there is no
-        // console window).
-        let line = match (rule, step > 0) {
-            // `SelectNextCreatureTargetMessage` (0x0070EE10).
-            (TargetRule::Creature, true) => {
-                paragon_core::gui::target_cycle::handle_message_select_next_creature_target_message(
-                    w,
-                    &candidates,
-                    selected,
-                    object_name,
-                )
-            }
-            // `SelectPreviousCreatureTargetMessage` (0x0070EE90).
-            (TargetRule::Creature, false) => {
-                paragon_core::gui::target_cycle::handle_message_select_previous_creature_target_message(
-                    w,
-                    &candidates,
-                    selected,
-                    object_name,
-                )
-            }
-            // `SelectNextHostileTargetMessage` (0x0070F400).
-            (TargetRule::Hostile, true) => {
-                paragon_core::gui::target_cycle::handle_message_select_next_hostile_target_message(
-                    w,
-                    &candidates,
-                    selected,
-                    object_name,
-                )
-            }
-            // `SelectPreviousHostileTargetMessage` (0x0070F480).
-            (TargetRule::Hostile, false) => {
-                paragon_core::gui::target_cycle::handle_message_select_previous_hostile_target_message(
-                    w,
-                    &candidates,
-                    selected,
-                    object_name,
-                )
-            }
-            // `SelectNextUsableObjectMessage` (0x0070F500).
-            (TargetRule::Usable, true) => {
-                paragon_core::gui::target_cycle::handle_message_select_next_usable_object_message(
-                    w,
-                    &candidates,
-                    selected,
-                    object_name,
-                )
-            }
-            // `SelectPreviousUsableObjectMessage` (0x0070F580).
-            (TargetRule::Usable, false) => {
-                paragon_core::gui::target_cycle::handle_message_select_previous_usable_object_message(
-                    w,
-                    &candidates,
-                    selected,
-                    object_name,
-                )
-            }
-        };
-        if let Some(Some(line)) = line {
+    candidates.clear();
+    candidates.extend(in_area.into_iter().filter_map(|id| by_id.remove(&id).flatten()));
+    for &(rule, step) in requests.iter() {
+        let next = step_sorted_target(candidates, rule, selected, step);
+        if let Some(Some(line)) = select_target(w, &mut selected, next, object_name) {
             info!("console: {line}");
         }
     }
@@ -219,7 +175,7 @@ pub fn cycle(
 }
 
 /// The explore mode's selected target (`g_selectedTarget`) as [`cycle`] stepped it, written where it changed.
-pub fn select_cycled(In(selected): In<Option<Option<u32>>>, mut input: ResMut<paragon_core::input::InputState>) {
+pub fn select_cycled(In(selected): In<Option<Option<u32>>>, mut input: ResMut<InputState>) {
     if let Some(selected) = selected
         && input.explore.selected_target != selected
     {
@@ -232,91 +188,74 @@ pub fn select_cycled(In(selected): In<Option<Option<u32>>>, mut input: ResMut<pa
 /// under the cursor, and `PerformDefaultActionOnTargetMessage` (0x00713350) and `PerformSecondaryActionOnTargetMessage`
 /// (0x00713390) on the target the cycling messages selected (`g_selectedTarget`): the object's primary or secondary
 /// kind, carried out as a click does (core `gui/explore_actions.rs`). An object gone does nothing.
-pub fn perform_actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
-    if !rules::has_rules(world) {
+pub fn perform_actions(
+    frame: Option<ActionFrame>,
+    state: Option<Res<paragon_core::world::WorldState>>,
+    mut commands: Commands,
+) {
+    let (Some(mut f), Some(_)) = (frame, state) else {
         return;
-    }
-    let (messages, under, install) = {
-        let Ok(mut f) = frame.get_mut(world) else {
-            return;
-        };
-        let messages: Vec<KeyMessage> = f.messages.read().copied().collect();
-        (messages, *f.under, f.install.0.clone())
     };
-    for m in &messages {
-        let (target, secondary) = match m {
-            // The pad's targeting modes select the object they begin from: `ActivateLinearTargetModeMessage`
-            // (0x0070D650, [`paragon_core::gui::target_cycle::handle_message_activate_linear_target_mode_message`]) and
-            // `ActivateAnalogTargetModeMessage` (0x0070D680,
-            // [`paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message`]).
-            KeyMessage::Other(text @ ("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage")) => {
-                let w = rules::rules(world);
-                let pending = w.input().explore.pending_target();
-                let mut selected = w.input().explore.selected_target;
-                let can_glow =
-                    |id, o: &paragon_core::world::state::object::Object| pending_can_glow(w, &install, id, o);
-                let line = if *text == "ActivateLinearTargetModeMessage" {
-                    paragon_core::gui::target_cycle::handle_message_activate_linear_target_mode_message(
+    let under = *f.under;
+    for &message in f.messages.read() {
+        match message {
+            KeyMessage::Other("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage") => {
+                let install = f.install.0.clone();
+                commands.queue(move |world: &mut World| {
+                    let w = rules::rules(world);
+                    let old = w.input().explore.selected_target;
+                    let mut selected = old;
+                    // Both activation handlers use the same core rule.
+                    let line = paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message(
                         w,
-                        pending,
+                        w.input().explore.pending_target(),
                         &mut selected,
-                        can_glow,
+                        |id, o| pending_can_glow(w, &install, id, o),
                         object_name,
-                    )
-                } else {
-                    paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message(
-                        w,
-                        pending,
-                        &mut selected,
-                        can_glow,
-                        object_name,
-                    )
-                };
-                if let Some(Some(line)) = line {
-                    info!("console: {line}");
-                }
-                if w.input().explore.selected_target != selected {
-                    rules::rules_mut(world).input_mut().explore.selected_target = selected;
-                }
-                continue;
+                    );
+                    if let Some(Some(line)) = line {
+                        info!("console: {line}");
+                    }
+                    if old != selected {
+                        world.resource_mut::<InputState>().explore.selected_target = selected;
+                    }
+                });
             }
-            KeyMessage::PerformSecondaryActionUnderCursor => match under {
-                crate::input::controls::UnderCursor::Object(id) => (id, true),
-                _ => continue,
-            },
-            KeyMessage::Other("PerformDefaultActionOnTargetMessage") => {
-                match rules::rules(world).input().explore.selected_target {
-                    Some(id) => (id, false),
-                    None => continue,
-                }
+            KeyMessage::PerformSecondaryActionUnderCursor
+            | KeyMessage::Other("PerformDefaultActionOnTargetMessage" | "PerformSecondaryActionOnTargetMessage") => {
+                // Resolve the selection when each command runs: the previous message's script may change it.
+                commands.queue(move |world: &mut World| {
+                    let w = rules::rules(world);
+                    let (target, secondary) = match message {
+                        KeyMessage::PerformSecondaryActionUnderCursor => (under.object(), true),
+                        _ => (
+                            w.input().explore.selected_target,
+                            message == KeyMessage::Other("PerformSecondaryActionOnTargetMessage"),
+                        ),
+                    };
+                    let Some(target) = target.filter(|&id| w.get(id).is_some()) else {
+                        return;
+                    };
+                    let talkers = paragon_core::conversation::asking::with_conversation(w);
+                    rules::with_scripts(world, |rules, install, cache, talks| {
+                        let host = crate::input::controls::ClickHost::new(install, talkers);
+                        crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
+                            if secondary {
+                                paragon_core::gui::explore_actions::perform_secondary_action(f, &host, target);
+                            } else {
+                                paragon_core::gui::explore_actions::perform_primary_action(f, &host, target);
+                            }
+                        });
+                        info!(
+                            "{} action on {}",
+                            if secondary { "secondary" } else { "primary" },
+                            rules.get(target).map_or("?", |o| o.tag.as_str())
+                        );
+                    });
+                });
             }
-            KeyMessage::Other("PerformSecondaryActionOnTargetMessage") => {
-                match rules::rules(world).input().explore.selected_target {
-                    Some(id) => (id, true),
-                    None => continue,
-                }
-            }
-            _ => continue,
-        };
-        if rules::rules(world).get(target).is_none() {
-            continue;
+            _ => {}
         }
-        let talkers = paragon_core::conversation::asking::with_conversation(rules::rules(world));
-        rules::with_scripts(world, |rules, install, cache, talks| {
-            let host = crate::input::controls::ClickHost::new(install, talkers);
-            crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
-                if secondary {
-                    paragon_core::gui::explore_actions::perform_secondary_action(f, &host, target);
-                } else {
-                    paragon_core::gui::explore_actions::perform_primary_action(f, &host, target);
-                }
-            });
-            info!(
-                "{} action on {}",
-                if secondary { "secondary" } else { "primary" },
-                rules.get(target).map_or("?", |o| o.tag.as_str())
-            );
-        });
     }
 }
 
@@ -345,8 +284,12 @@ mod tests {
         /// Fixture: the camera's near plane in metres.
         const NEAR: f32 = 0.1;
         let mut camera = Camera::default();
-        #[allow(deprecated)] // Bevy's own camera projection: reversed, infinite.
-        let clip_from_view = Mat4::perspective_infinite_reverse_rh(FOV, SIZE.x / SIZE.y, NEAR);
+        let clip_from_view = bevy::camera::CameraProjection::get_clip_from_view(&PerspectiveProjection {
+            fov: FOV,
+            aspect_ratio: SIZE.x / SIZE.y,
+            near: NEAR,
+            ..default()
+        });
         camera.computed.clip_from_view = clip_from_view;
         let eye = GlobalTransform::IDENTITY;
         // The key is the projection's x whatever the in-front flag says (it isn't read), not the 0 a refused projection

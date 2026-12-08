@@ -20,11 +20,13 @@
 
 use crate::camera::projection::Segment;
 use crate::scripting::{Draws, rules};
-use bevy::ecs::system::SystemState;
+use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use paragon_core::gui::Interface;
 use paragon_core::input::pick::{Hit, Met, Picked, Verdict, creature_verdict, pick};
+use paragon_core::world::state::object::{ObjectType, model_state::ModelState};
 use paragon_data::tables::Tables;
 
 /// Which button acts and which selects.
@@ -182,8 +184,16 @@ pub struct CursorFrame<'w, 's> {
     creatures: Creatures<'w, 's>,
     install: Res<'w, crate::world::level::Install>,
     scene: PickScene<'w, 's>,
-    under: Res<'w, UnderCursor>,
-    last: Res<'w, LastPick>,
+    hits: Local<'s, Vec<Hit>>,
+}
+
+/// The cursor and highlight writes, after the core pick's read-only world access ends.
+#[derive(SystemParam)]
+pub struct CursorWrites<'w, 's> {
+    under: ResMut<'w, UnderCursor>,
+    last: ResMut<'w, LastPick>,
+    interface: Option<ResMut<'w, Interface>>,
+    models: Query<'w, 's, &'static mut ModelState>,
 }
 
 /// The pick (`UpdateCursor` 0x0070F270; [`UnderCursor`]). At most 15 times a second, as the mode's update's countdown
@@ -193,12 +203,13 @@ pub struct CursorFrame<'w, 's> {
 /// the frame after one with no pointer in the window. Between runs the last answer stands, and so do the cursor shape's
 /// and the look-at hover's (their own dt is the frame's: INFERRED, that `UpdateCursorShape` is called every frame).
 /// The pick reads the scene in parallel; its resulting cursor and highlight writes are applied together.
-pub fn update_cursor(world: &World, frame: Option<CursorFrame>, mut commands: Commands) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let Some(mut f) = frame else { return };
-    let (before, found, kept) = {
+pub fn update_cursor(mut frame: Option<CursorFrame>, mut access: ParamSet<(&World, CursorWrites)>) {
+    let Some(f) = &mut frame else { return };
+    let (found, kept, highlight) = {
+        let world = access.p0();
+        if !rules::has_rules(world) {
+            return;
+        }
         let w = rules::rules(world);
         // `AxisPair(CursorPosition)` (input 0x2B, 0x0071308F): -1 on both with the cursor held or out of the client
         // area.
@@ -214,8 +225,6 @@ pub fn update_cursor(world: &World, frame: Option<CursorFrame>, mut commands: Co
         // CanMoveTo's mover: the controlled creature's safe-location probe (its movement parameters' +4 and the other
         // creatures' controllers), read from the world and the install's tables.
         let controlled = paragon_core::game::party::selection::controlled(w.party_state());
-        let tables = crate::scripting::install_data::InstallData::new(&f.install.0, None);
-        let probe = paragon_core::world::placement::safe_probe(w, &tables, controlled, false);
         // The id the pick keeps ([`LastPick`]), where this pick set it.
         let mut kept = None;
         let picked = 'pick: {
@@ -247,7 +256,7 @@ pub fn update_cursor(world: &World, frame: Option<CursorFrame>, mut commands: Co
                 kept = Some(None); // MOV dword ptr [EBX + 0x6e8], ESI at 0x0070EDF2
                 break 'pick Picked::Nothing;
             };
-            let mut last = f.last.0;
+            let mut last = world.resource::<LastPick>().0;
             let picked = cursor_pick(
                 w,
                 &f.install.0,
@@ -256,6 +265,7 @@ pub fn update_cursor(world: &World, frame: Option<CursorFrame>, mut commands: Co
                 collision,
                 &f.scene,
                 &f.creatures,
+                &mut f.hits,
                 None,
             );
             kept = Some(last);
@@ -267,6 +277,11 @@ pub fn update_cursor(world: &World, frame: Option<CursorFrame>, mut commands: Co
         let mover = w.get(controlled).is_some();
         let grid = crate::movement::walk::current();
         let found = match paragon_core::input::pick::update_cursor(f.over.targeted_player, picked, |at, byte| {
+            if !byte || !mover {
+                return false;
+            }
+            let tables = crate::scripting::install_data::InstallData::new(&f.install.0, None);
+            let probe = paragon_core::world::placement::safe_probe(w, &tables, controlled, false);
             can_move_to(byte, mover, at, &probe, grid.as_deref())
         }) {
             Picked::Object(target) => UnderCursor::Object(target),
@@ -276,21 +291,58 @@ pub fn update_cursor(world: &World, frame: Option<CursorFrame>, mut commands: Co
             },
             Picked::Nothing => UnderCursor::Nothing,
         };
-        (*f.under, found, kept)
+        // UpdateHighlightedObject (0x0070D6E0) resolves each id first. If both are missing, keep the stored id.
+        let highlight = if mode.is_explore_or_combat() {
+            let old = w.interface().highlighted_object.filter(|&id| w.get(id).is_some());
+            let new = found.object().filter(|&id| w.get(id).is_some());
+            (old != new).then(|| {
+                (
+                    old.map_or([None; 2], |id| highlighted_models(w, id)),
+                    new.map_or([None; 2], |id| highlighted_models(w, id)),
+                    new,
+                )
+            })
+        } else {
+            None
+        };
+        (found, kept, highlight)
     };
-    commands.queue(move |world: &mut World| {
-        if let Some(kept) = kept {
-            world.resource_mut::<LastPick>().set_if_neq(LastPick(kept));
+    let mut write = access.p1();
+    if let Some(kept) = kept {
+        write.last.set_if_neq(LastPick(kept));
+    }
+    write.under.set_if_neq(found);
+    if let Some((old, new, id)) = highlight {
+        for (entities, highlighted) in [(old, false), (new, true)] {
+            for entity in entities.into_iter().flatten() {
+                if let Ok(mut model) = write.models.get_mut(entity) {
+                    model.highlighted = highlighted;
+                }
+            }
         }
-        if before != found {
-            *world.resource_mut::<UnderCursor>() = found;
+        if let Some(interface) = &mut write.interface {
+            interface.highlighted_object = id;
         }
-        // `UpdateHighlightedObject` (0x0070D6E0), called on the pick at 0x00713071 by the explore mode's update (combat's
-        // inherits it): the highlight moves to the cursor object. The bytes are read by the floaties' pass each frame.
-        if rules::rules(world).game_mode_controller().mode().is_explore_or_combat() {
-            paragon_core::input::pick::update_highlighted_object(rules::rules_mut(world), found.object());
-        }
-    });
+    }
+}
+
+/// The object's highlight also goes to its recorded body bag if the object has a model and the bag still exists.
+fn highlighted_models(w: &paragon_core::world::World, id: u32) -> [Option<Entity>; 2] {
+    let entity = w.entity_of(id).filter(|_| w.model_state(id).is_some());
+    let bag = entity
+        .filter(|_| w.get(id).is_some_and(|o| o.kind == ObjectType::Creature))
+        .and_then(|_| w.creature(id))
+        .map(|c| {
+            c.corpse
+                .body_bag
+                .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID)
+        })
+        .filter(|&bag| {
+            w.get(bag).is_some_and(|o| o.kind == ObjectType::Placeable)
+                && w.placeable(bag).is_some_and(|p| p.container.is_body_bag != 0)
+        })
+        .and_then(|bag| w.entity_of(bag));
+    [entity, bag]
 }
 
 /// `GameModeExplore::CanMoveTo` (0x0070C840) for the pick's ground record: the record is ground (kind 1) and its
@@ -378,6 +430,7 @@ fn pick_system(
     let w = rules::rules(world);
     let collision = scene.scene().ok_or("the area has no physics scene")?;
     let mut trace = Vec::new();
+    let mut hits = Vec::new();
     // A pick beside the cursor's: the id the cursor's pick keeps is read, not written.
     let mut kept = last.0;
     let picked = cursor_pick(
@@ -388,6 +441,7 @@ fn pick_system(
         collision,
         &scene,
         &creatures,
+        &mut hits,
         Some(&mut trace),
     );
     Ok(match picked {
@@ -488,7 +542,7 @@ impl CreatureShapes<'_, '_> {
                 .filter(|(_, _, _, v)| **v != Visibility::Hidden)
                 .filter_map(|(entity, drawn, at, _)| {
                     let id = self.ids.get(drawn.0).ok()?.0;
-                    let bodies = body_capsules(&self.figures, &self.shapes, &self.globals, entity);
+                    let bodies = body_capsules(&self.figures, &self.shapes, &self.globals, entity).collect();
                     Some((id, at.translation(), bodies))
                 })
                 .collect(),
@@ -557,7 +611,7 @@ impl PickScene<'_, '_> {
         self.near_fade.as_ref().is_some_and(|n| n.is_faded_object(creature))
     }
 
-    fn body_capsules(&self, creature: Entity) -> Vec<(Vec3, Vec3, f32)> {
+    fn body_capsules(&self, creature: Entity) -> impl Iterator<Item = (Vec3, Vec3, f32)> + '_ {
         body_capsules(&self.figures, &self.shapes, &self.globals, creature)
     }
 
@@ -589,17 +643,37 @@ impl PickScene<'_, '_> {
 
 /// A creature's body capsules in the world's space (creature/body_shapes.rs `BodyShapes`), none until its figure has
 /// them.
-fn body_capsules(
+fn body_capsules<'a>(
     figures: &Query<&crate::creature::figure::HasFigure>,
-    shapes: &Query<&crate::creature::body_shapes::BodyShapes>,
-    globals: &Query<&GlobalTransform>,
+    shapes: &'a Query<&crate::creature::body_shapes::BodyShapes>,
+    globals: &'a Query<&GlobalTransform>,
     creature: Entity,
-) -> Vec<(Vec3, Vec3, f32)> {
+) -> impl Iterator<Item = (Vec3, Vec3, f32)> + 'a {
     figures
         .get(creature)
         .ok()
         .and_then(|f| shapes.get(f.entity()).ok())
-        .map_or_else(Vec::new, |s| s.capsules(globals))
+        .into_iter()
+        .flat_map(|s| &s.0)
+        .filter_map(|(node, local, shape)| {
+            let at = globals.get(*node).ok()?.affine() * *local;
+            let radius = shape.radius * at.matrix3.y_axis.length();
+            match shape.kind {
+                paragon_assets::ShapeKind::Capsule => {
+                    let half = shape.height * 0.5;
+                    Some((
+                        at.transform_point3(Vec3::new(0.0, -half, 0.0)),
+                        at.transform_point3(Vec3::new(0.0, half, 0.0)),
+                        radius,
+                    ))
+                }
+                paragon_assets::ShapeKind::Sphere => {
+                    let centre = Vec3::from(at.translation);
+                    Some((centre, centre, radius))
+                }
+                _ => None,
+            }
+        })
 }
 
 /// The script object `drawn` draws where it is an active creature: the only objects the pick's creature shapes are
@@ -660,22 +734,23 @@ pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32
 /// whose hit the pick keeps as a fallback, 0x0070ECC7) and the nearest of its body capsules (its model's `.phy` bone
 /// shapes under the cursor's mask bit 2, for the living and the dead alike, `body`; a hit that ends the walk); active
 /// and drawn creatures only.
-fn creature_bodies<'a>(
-    w: &paragon_core::world::World,
+fn creature_bodies<'a, B: IntoIterator<Item = (Vec3, Vec3, f32)>>(
+    w: &'a paragon_core::world::World,
     size: impl Fn(
         &paragon_core::world::state::object::Object,
         &paragon_core::world::state::object::model_state::ModelState,
-    ) -> (f32, f32),
-    body: impl Fn(Entity) -> Vec<(Vec3, Vec3, f32)>,
-    faded: impl Fn(Entity) -> bool,
+    ) -> (f32, f32)
+    + 'a,
+    body: impl Fn(Entity) -> B + 'a,
+    faded: impl Fn(Entity) -> bool + 'a,
     ray: Ray3d,
-    creatures: impl Iterator<Item = (Entity, &'a Draws, &'a GlobalTransform, &'a Visibility)>,
-) -> Vec<(u32, f32, bool)> {
+    creatures: impl Iterator<Item = (Entity, &'a Draws, &'a GlobalTransform, &'a Visibility)> + 'a,
+) -> impl Iterator<Item = (u32, f32, bool)> + 'a {
     creatures
         // The pick passes over an object the camera rig is fading (`IsFadedObject`, 0x0070EAA0, the call at
         // 0x0070EBF4).
-        .filter(|(e, _, _, v)| **v != Visibility::Hidden && !faded(*e))
-        .filter_map(|(entity, drawn, at, _)| {
+        .filter(move |(e, _, _, v)| **v != Visibility::Hidden && !faded(*e))
+        .filter_map(move |(entity, drawn, at, _)| {
             let c = active_creature(w, *drawn)?;
             let model = w
                 .ecs()
@@ -695,7 +770,6 @@ fn creature_bodies<'a>(
             Some(selection.into_iter().chain(bodies))
         })
         .flatten()
-        .collect()
 }
 
 /// The engine's pick of what is under the cursor (#256): `GameModeExplore::CastCursorRay` (0x0070B590) casts the ray
@@ -713,6 +787,7 @@ fn cursor_pick(
     collision: &crate::movement::ground::Ground,
     scene: &PickScene,
     creatures: &Creatures,
+    hits: &mut Vec<Hit>,
     trace: Option<&mut Vec<String>>,
 ) -> Picked {
     let game = |v: Vec3| crate::coords::to_game(v).to_array();
@@ -746,7 +821,7 @@ fn cursor_pick(
             let (ps, height) = body_size(install, w.creature(c.id), model);
             let selection =
                 (!w.creature_dead(c.id)).then(|| ("selection", selection_capsule(at.translation(), ps, height)));
-            let bodies = scene.body_capsules(entity).into_iter().map(|b| ("bone", b));
+            let bodies = scene.body_capsules(entity).map(|b| ("bone", b));
             for (what, (a, b, r)) in selection.into_iter().chain(bodies) {
                 if let Some(t) = body_hit(ray, a, b, r) {
                     trace.push(format!(
@@ -758,31 +833,38 @@ fn cursor_pick(
             }
         }
     }
-    let mut hits: Vec<Hit> = raw
-        .into_iter()
-        .map(|(h, owner)| Hit::of(h.distance, h.bits0, owner, h.point))
-        .collect();
+    hits.clear();
     hits.extend(
-        creature_bodies(
-            w,
-            |c, model| body_size(install, w.creature(c.id), model),
-            |e| scene.body_capsules(e),
-            |e| scene.is_faded_object(e), // CALL 0x006c37a0 at 0x0070ebf4
-            ray,
-            creatures.iter(),
-        )
-        .into_iter()
-        .map(|(id, distance, selection)| Hit {
-            distance,
-            met: Met::Object(id),
-            selection,
-        }),
+        raw.into_iter()
+            .map(|(h, owner)| Hit::of(h.distance, h.bits0, owner, h.point)),
     );
     hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-    // The creatures' shapes are in the one scene World::Raycast reads, so its buffer of 0x20 (0x00649948) holds them
-    // and the scene's together: the nearest 32 of both. Their ids are the creatures' and the placeables' apart, and
-    // each creature gives one body hit, so no more of Raycast's keep rule (core's `raycast`) falls on the merge.
-    hits.truncate(crate::movement::ground::CURSOR_HITS);
+    // Keep the nearest 32 and insert after ties, so scene hits
+    // precede creature hits at the same distance and creature hits keep their traversal order.
+    for (id, distance, selection) in creature_bodies(
+        w,
+        |c, model| body_size(install, w.creature(c.id), model),
+        |e| scene.body_capsules(e),
+        |e| scene.is_faded_object(e),
+        ray,
+        creatures.iter(),
+    ) {
+        let index = hits.partition_point(|h| h.distance.total_cmp(&distance).is_le());
+        if index == crate::movement::ground::CURSOR_HITS {
+            continue;
+        }
+        if hits.len() == crate::movement::ground::CURSOR_HITS {
+            hits.pop();
+        }
+        hits.insert(
+            index,
+            Hit {
+                distance,
+                met: Met::Object(id),
+                selection,
+            },
+        );
+    }
     // `CCArea::RoomAt` (0x0067B3A0, the area layout's slot +8 at +0x658: `IAreaLayout::RoomAt` 0x005D1E00, read
     // 2026-11-07) of the ground's point, as `Ground::room_at` has it (placeable shapes skipped, the room list, the
     // layout chunk): its room's seen state (+0x100) 0, never seen.
@@ -791,7 +873,7 @@ fn cursor_pick(
     };
     let (skips, aim_target_type) = (scene.skips(w), w.input().aim.aim_target_type());
     pick(
-        &hits,
+        hits,
         scene.flag_b(),
         last,
         hidden_room,
@@ -856,14 +938,14 @@ fn object_verdict(
 /// data, and which creatures have a conversation (the dialogue marks).
 pub struct ClickHost<'a> {
     data: crate::scripting::install_data::InstallData<'a>,
-    talkers: Vec<u32>,
+    talkers: std::borrow::Cow<'a, [u32]>,
 }
 
 impl<'a> ClickHost<'a> {
     pub fn new(install: &'a paragon_assets::Index, talkers: Vec<u32>) -> Self {
         Self {
             data: crate::scripting::install_data::InstallData::new(install, None),
-            talkers,
+            talkers: talkers.into(),
         }
     }
 }
@@ -908,7 +990,11 @@ pub fn creature_kind(
     target: u32,
     has_dialog: bool,
 ) -> i32 {
-    let host = ClickHost::new(install, if has_dialog { vec![target] } else { Vec::new() });
+    let talker = [target];
+    let host = ClickHost {
+        data: crate::scripting::install_data::InstallData::new(install, None),
+        talkers: std::borrow::Cow::Borrowed(if has_dialog { &talker } else { &[] }),
+    };
     paragon_core::gui::explore_actions::get_primary_action_kind(w, &host, target)
 }
 
@@ -931,6 +1017,7 @@ pub struct DragBox {
     /// The interface took the press this hold began with, so the game's input never saw it: the hold is not a drag's
     /// until the button is up (the exe's GUI input context keeps the press from the explore mode's `IsDown`, #253).
     interface_hold: bool,
+    projected: bevy::platform::collections::HashMap<u32, [i32; 2]>,
 }
 
 impl DragBox {
@@ -982,116 +1069,99 @@ pub(crate) struct DragFrame<'w, 's> {
 }
 
 /// The drag box's outline on the screen.
-pub(crate) type DragOutlines<'w, 's> = Query<'w, 's, (&'static mut Node, &'static mut Visibility), With<DragOutline>>;
+pub(crate) type DragOutlines<'w, 's> =
+    Query<'w, 's, (Entity, &'static mut Node, &'static mut Visibility), With<DragOutline>>;
 
-/// Exclusive: the selection a drag ends in is the rules' (`set_selection_list`), over the whole world.
+/// The box's input and projections. Core owns the drag state and applies its selection on release.
 pub(crate) fn drag_box(
-    world: &mut World,
-    frame: &mut SystemState<DragFrame>,
-    outlines: &mut SystemState<DragOutlines>,
+    frame: Option<DragFrame>,
+    state: Option<Res<paragon_core::world::WorldState>>,
+    mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
+    input: Option<Res<paragon_core::input::InputState>>,
+    mut drag: Option<ResMut<DragBox>>,
+    mut outlines: DragOutlines,
+    mut commands: Commands,
 ) {
-    if !rules::has_rules(world) {
+    use paragon_core::input::tables::NumberedInput;
+
+    let (Some(_), Some(mode), Some(input), Some(drag)) = (state, mode, input, &mut drag) else {
+        return;
+    };
+    // The mode's leave hides the box (0x0071160B). Only explore and combat can start one.
+    if !mode.mode().is_explore_or_combat() {
+        if drag.select.has_start() {
+            drag.select = Default::default();
+            drag.interface_hold = false;
+            drag.projected.clear();
+            if let Ok((_, _, mut shown)) = outlines.single_mut() {
+                *shown = Visibility::Hidden;
+            }
+        }
         return;
     }
-    let state = rules::rules(world);
-    let explore = state.game_mode_controller().mode().is_explore_or_combat();
-    // The targeting contexts bind no drag while an ability is aimed (0x00710120).
-    let aimed = state.input().aim.is_in_targeting_mode();
-    world.try_resource_scope(|world, mut drag: Mut<DragBox>| {
-        // The drag is the explore mode's update (0x00712450, from 0x00712F90), and its leave hides the box (0x0071160B:
-        // the box's visible byte +0x78 cleared): in another mode no press begins one.
-        if !explore {
-            if drag.select.has_start() {
-                *drag = DragBox::default();
-                if let Ok(mut outline) = outlines.get_mut(world)
-                    && let Ok((_, mut shown)) = outline.single_mut()
-                {
-                    *shown = Visibility::Hidden;
-                }
-            }
-            return;
+    let Some(f) = frame else {
+        return;
+    };
+    // The numbered cursor axes keep reporting in whole physical pixels while the drag is outside the window.
+    let (x, y) = f.inputs.axis_pair(NumberedInput::CursorPosition);
+    let cursor = [x, y];
+    let inclusive = f.inputs.is_down(NumberedInput::InclusiveDragSelect);
+    let down = inclusive || f.inputs.is_down(NumberedInput::DragSelect);
+    if !down {
+        drag.interface_hold = false;
+    } else if f.gui.took_press(f.buttons.select) {
+        drag.interface_hold = true;
+    }
+    // A hold taken by the interface never becomes the game's drag. Aiming only prevents a new start.
+    let held =
+        down && !drag.interface_hold && (drag.select.has_start() || (!f.gui.0 && !input.aim.is_in_targeting_mode()));
+    if !held && !drag.select.has_start() && !drag.select.dragging() {
+        if let Ok((_, _, mut shown)) = outlines.single_mut() {
+            *shown = Visibility::Hidden;
         }
-        let Ok(f) = frame.get(world) else {
+        return;
+    }
+
+    drag.projected.clear();
+    if held
+        && drag.select.dragging()
+        && let Some((camera, eye)) = f.cameras.iter().find(|(c, _)| c.is_active)
+    {
+        drag.projected.extend(f.creatures.iter().filter_map(|(drawn, _)| {
+            let id = drawn.id_in(&f.ids)?;
+            let (_, place) = f.creatures.get(f.objects.entity(id)?).ok()?;
+            let point = camera.world_to_viewport(eye, place.translation()).ok()?;
+            Some((id, f.pointer.pixel(point).as_ivec2().to_array()))
+        }));
+    }
+    let outline = outlines.single().ok().map(|(entity, _, _)| entity);
+    let scale = f.pointer.window.single().map_or(1.0, Window::scale_factor);
+    commands.queue(move |world: &mut World| {
+        let corners = world.resource_scope(|world, mut drag: Mut<DragBox>| {
+            let DragBox { select, projected, .. } = &mut *drag;
+            select.update_drag_select(rules::rules_mut(world), held, cursor, inclusive, |id| {
+                projected.get(&id).copied()
+            })
+        });
+        let Some(outline) = outline else {
             return;
         };
-        // The box's points are `AxisPair(CursorPosition)` (input 0x2B, 0x00892670), ints in the window's pixels
-        // (`UpdateDragSelect` 0x00712450 reads it for the start, the test and the corners). It is read whether or not
-        // the pointer is in the window: the exe has no test of it (0x00712677, corners always from AxisPair), so a drag
-        // goes on past the window's edge.
-        let (x, y) = f
-            .inputs
-            .axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
-        let cursor = [x, y];
-        // The interface takes a press in the frame's Update, after this system (#253): the hold that press began is not
-        // the game's input, so the mode never sees `DragSelect` down for it (the exe's GUI context), and a drag begun
-        // under it ends.
-        if f.gui.took_press(f.buttons.select) {
-            drag.interface_hold = true;
-        }
-        // The drag is held while `DragSelect` (input 48, 0x30) or `InclusiveDragSelect` (49, 0x31) is down (0x00712450,
-        // to 0x007124D9).
-        let mut held = f.inputs.is_down(paragon_core::input::tables::NumberedInput::DragSelect)
-            || f.inputs
-                .is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
-        if !held {
-            drag.interface_hold = false;
-        }
-        held &= !drag.interface_hold;
-        // The start is taken on the first frame the input is down with no start, with no press-edge test. The targeting
-        // contexts bind no drag while an ability is aimed, and the interface's own press is not the game's input:
-        // neither begins a hold.
-        held &= drag.select.has_start() || (!f.gui.0 && !aimed);
-        // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.
-        let inclusive = f
-            .inputs
-            .is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
-        let camera = f.cameras.iter().find(|(c, _)| c.is_active);
-        // The creature's origin projected to the window's whole physical pixel, as the exe's test takes it (0x007123B4,
-        // all ints); none behind the camera.
-        let project = |m: u32| {
-            let (camera, eye) = camera?;
-            let (_, place) = f.creatures.get(f.objects.entity(m)?).ok()?;
-            let p = camera.world_to_viewport(eye, place.translation()).ok()?;
-            Some(f.pointer.pixel(p).as_ivec2().to_array())
-        };
-        // The rule projects the members only while a drag is under way: each drawn object's projection is made then,
-        // before the rule runs over the whole world.
-        let dragging = drag.select.dragging();
-        let projected: std::collections::HashMap<u32, [i32; 2]> = if dragging {
-            f.creatures
-                .iter()
-                .filter_map(|(drawn, _)| {
-                    let id = f.ids.get(drawn.0).ok()?.0;
-                    project(id).map(|p| (id, p))
-                })
-                .collect()
-        } else {
-            std::collections::HashMap::new()
-        };
-        let project = |m: u32| projected.get(&m).copied();
-        let shown = drag
-            .select
-            .update_drag_select(rules::rules_mut(world), held, cursor, inclusive, project);
-        // The outline takes the window's logical pixels.
-        let Ok(f) = frame.get(world) else {
-            return;
-        };
-        let corners = shown.map(|([lx, ly], [hx, hy])| (f.pointer.logical(lx, ly), f.pointer.logical(hx, hy)));
-        let Ok(mut outline) = outlines.get_mut(world) else {
-            return;
-        };
-        let Ok((mut node, mut visibility)) = outline.single_mut() else {
-            return;
-        };
-        match corners {
-            Some((low, high)) => {
+        if let Some(([lx, ly], [hx, hy])) = corners {
+            let low = Vec2::new(lx as f32, ly as f32) / scale;
+            let high = Vec2::new(hx as f32, hy as f32) / scale;
+            if let Some(mut node) = world.get_mut::<Node>(outline) {
                 node.left = Val::Px(low.x);
                 node.top = Val::Px(low.y);
                 node.width = Val::Px(high.x - low.x);
                 node.height = Val::Px(high.y - low.y);
-                *visibility = Visibility::Visible;
             }
-            None => *visibility = Visibility::Hidden,
+        }
+        if let Some(mut visibility) = world.get_mut::<Visibility>(outline) {
+            *visibility = if corners.is_some() {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
         }
     });
 }
@@ -1283,15 +1353,15 @@ mod tests {
                 ray,
                 std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
             )
-            .first()
-            .map(|(id, _, _)| *id)
+            .next()
+            .map(|(id, _, _)| id)
         };
         assert_eq!(pick(ray(0.0), Visibility::Inherited), Some(friend));
         assert_eq!(pick(ray(0.7), Visibility::Inherited), None);
         assert_eq!(pick(ray(0.0), Visibility::Hidden), None);
         // A creature the camera rig is fading is passed over (`IsFadedObject`, 0x0070EBF4).
         let (inherited, none) = (Visibility::Inherited, |_: Entity| Vec::new());
-        let faded_one = creature_bodies(
+        let mut faded_one = creature_bodies(
             &w,
             size,
             none,
@@ -1299,7 +1369,7 @@ mod tests {
             ray(0.0),
             std::iter::once((faded, &object, &place, &inherited)),
         );
-        assert!(faded_one.is_empty());
+        assert!(faded_one.next().is_none());
     }
 
     /// 0x0070EC41: the one selected creature is passed over by the pick's verdict, not left out of the ray's hits: its
@@ -1320,7 +1390,7 @@ mod tests {
             Ray3d::new(Vec3::new(0.0, 1.0, 10.0), Dir3::NEG_Z),
             std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
         );
-        assert_eq!(met.iter().map(|(id, _, _)| *id).collect::<Vec<_>>(), vec![hero]);
+        assert_eq!(met.map(|(id, _, _)| id).collect::<Vec<_>>(), vec![hero]);
     }
 
     /// #253: the interface's press is the interface's release too, per button.
@@ -1388,7 +1458,7 @@ mod tests {
             ray,
             std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
         );
-        (friend, met)
+        (friend, met.collect())
     }
 
     /// It carries the creature's id (SetActorObjectId at 0x006A196B): with its group, ClassifyHit (0x00648B70) makes a

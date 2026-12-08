@@ -24,7 +24,7 @@ use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
-use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 
 pub struct DoorsPlugin;
 
@@ -41,7 +41,7 @@ impl Plugin for DoorsPlugin {
         // are propagated.
         .add_systems(
             PostUpdate,
-            (show_doors_for_scene, placeable_alphas.pipe(fade_placeables))
+            (show_doors_for_scene, fade_placeables)
                 .chain()
                 .in_set(crate::camera::CameraFadeSystems)
                 .after(TransformSystems::Propagate),
@@ -99,11 +99,11 @@ fn placeable_looks(
         mut graphs,
         mut placeables,
         mut kinds,
+        mut ended,
     }: Looks,
 ) {
     // The placeables whose animation ended this frame: `CCPlaceable::OnAnimEventAnimationDone` (0x0074D200) runs for
     // each.
-    let mut ended: Vec<u32> = Vec::new();
     for (entity, drawn, rest, shown, player) in &mut placeables {
         let (Some(object), Some(model), Some(placeable)) = (
             rules.drawn(*drawn),
@@ -193,18 +193,12 @@ fn placeable_looks(
             },
         ));
     }
-    if !ended.is_empty() {
+    // The core completion rule clears private transition flags and can fade and queue a dead placeable for removal.
+    for id in ended.drain(..) {
         let install = install.0.clone();
-        // Completion can fade a dead placeable and queue its destruction through core's rules.
         commands.queue(move |world: &mut World| {
             let data = crate::scripting::install_data::InstallData::new(&install, None);
-            for o in ended {
-                paragon_core::world::objects::placeable::placeable_animation_done(
-                    rules::rules_mut(world),
-                    Some(&data),
-                    o,
-                );
-            }
+            paragon_core::world::objects::placeable::placeable_animation_done(rules::rules_mut(world), Some(&data), id);
         });
     }
 }
@@ -230,6 +224,7 @@ struct Looks<'w, 's> {
         ),
     >,
     kinds: Local<'s, HashMap<i32, Option<(String, Option<String>)>>>,
+    ended: Local<'s, Vec<u32>>,
 }
 
 /// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::melee_ring_spot`, 0x0074F240 over
@@ -379,34 +374,45 @@ pub(crate) fn show_doors_for_scene(
 /// (0x0074E850) writes through slot 0x5C.
 pub(crate) fn placeable_alphas(
     world: &World,
-    placeables: Query<(Entity, &Draws), With<PlaceableRest>>,
-) -> Vec<(Entity, f32)> {
-    if !rules::has_rules(world) {
-        return Vec::new();
+    placeables: &Query<(Entity, &Draws), With<PlaceableRest>>,
+    ids: &Query<&ObjectId>,
+    alphas: &mut Vec<(Entity, f32)>,
+) {
+    if rules::has_rules(world) {
+        let rules = rules::rules(world);
+        alphas.extend(placeables.iter().filter_map(|(entity, drawn)| {
+            let id = drawn.id_in(ids)?;
+            let alpha = paragon_core::world::objects::scene::draw_alpha(rules, id);
+            Some((entity, alpha))
+        }));
     }
-    let w = rules::rules(world);
-    placeables
-        .iter()
-        // slot 0x5C CALL at 0x0074E8A9
-        .filter_map(|(entity, object)| {
-            Some((
-                entity,
-                paragon_core::world::objects::scene::draw_alpha(w, object.id(world)?),
-            ))
-        })
-        .collect()
+}
+
+#[derive(SystemParam)]
+pub(crate) struct FadePlaceables<'w, 's> {
+    commands: Commands<'w, 's>,
+    children: Query<'w, 's, &'static Children>,
+    meshes: Query<'w, 's, (&'static mut PathMaterials, Option<&'static CameraFaded>)>,
+    assets: FadeAssets<'w>,
+    given: Local<'s, HashMap<Entity, f32>>,
 }
 
 /// Each drawn placeable's alpha ([`placeable_alphas`]) given to its meshes where it changed.
 pub(crate) fn fade_placeables(
-    In(alphas): In<Vec<(Entity, f32)>>,
-    mut commands: Commands,
-    children: Query<&Children>,
-    mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
-    mut assets: FadeAssets,
-    mut given: Local<HashMap<Entity, f32>>,
+    mut access: ParamSet<(&World, FadePlaceables)>,
+    placeables: Query<(Entity, &Draws), With<PlaceableRest>>,
+    ids: Query<&ObjectId>,
+    mut alphas: Local<Vec<(Entity, f32)>>,
 ) {
-    for (entity, alpha) in alphas {
+    placeable_alphas(access.p0(), &placeables, &ids, &mut alphas);
+    let FadePlaceables {
+        mut commands,
+        children,
+        mut meshes,
+        mut assets,
+        mut given,
+    } = access.p1();
+    for (entity, alpha) in alphas.drain(..) {
         if given.get(&entity).copied().unwrap_or(1.0) == alpha {
             continue;
         }
