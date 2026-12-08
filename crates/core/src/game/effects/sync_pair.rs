@@ -212,8 +212,10 @@ impl EffectData {
 /// end of `ApplyEffect` 0x007A0E30, from 0x007A12A0). `events` is the holder's notify byte (+4, read at 0x007A12AE):
 /// off, while the holder's effects are applied again quietly, nothing is started.
 pub(super) fn start(world: &mut World, tables: Option<&dyn Data>, holder: u32, e: &mut EffectData, notify: Notify) {
-    let Some(data) = tables else { return };
-    if may_start(world, data, holder, e) && notify == Notify::Told {
+    if notify == Notify::Told
+        && let Some(data) = tables
+        && may_start(world, data, holder, e)
+    {
         take_holder(world, data, holder, e);
     }
 }
@@ -478,12 +480,19 @@ mod tests {
             Object(attacker),
             Int(ABILITY),
         ];
-        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: ENGINE_APPLY_EFFECT_ON_OBJECT,
-            args: args.len() as u8,
-        });
-        ops.push(Op::Retn);
+        let arg_count = args.len() as u8;
+        let ops = args
+            .into_iter()
+            .rev()
+            .map(Op::Const)
+            .chain([
+                Op::Action {
+                    command: ENGINE_APPLY_EFFECT_ON_OBJECT,
+                    args: arg_count,
+                },
+                Op::Retn,
+            ])
+            .collect();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = attacker;
@@ -492,12 +501,11 @@ mod tests {
         machine.run(&script, &mut f).unwrap();
     }
 
-    fn listed(w: &World, victim: u32) -> EffectData {
+    fn listed(w: &World, victim: u32) -> &EffectData {
         w.effects(victim)
             .unwrap()
             .iter()
             .find(|e| e.kind == SCRIPTED_TYPE)
-            .cloned()
             .expect("the effect is listed")
     }
 

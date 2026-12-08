@@ -387,16 +387,15 @@ pub(crate) fn count_abilities(world: &World, tables: &dyn Data, o: u32, kind: i3
     let Some(c) = world.abilities(o) else {
         return 0;
     };
-    let data = tables;
-    let held: Vec<i32> = match AbilityType::of_number(kind) {
-        None => c.iter().copied().collect(),
-        Some(kind) => c.of_type(kind).to_vec(),
-    };
-    let counted = |a: i32| {
+    let counted = |&&a: &&i32| {
         gui == 0
-            || (gui_ability_record_exists(data, a) && data.m2da_int(TABLE_ABILITIES, "GUIType", a, "") == Some(gui))
+            || (gui_ability_record_exists(tables, a) && tables.m2da_int(TABLE_ABILITIES, "GUIType", a, "") == Some(gui))
     };
-    held.into_iter().filter(|&a| counted(a)).count() as i32
+    let count = match AbilityType::of_number(kind) {
+        None => c.iter().filter(counted).count(),
+        Some(kind) => c.of_type(kind).iter().filter(counted).count(),
+    };
+    count as i32
 }
 
 /// Whether a creature could take an ability, as `CCCreatureStats` 0x0071BEF0 answers IsAbilityAvailable (DAOLib

@@ -275,13 +275,17 @@ pub(crate) fn plan_shot(
         (_, Some(t)) => Some(fire_at + t),
         _ => None,
     };
-    let mut steps = Vec::new();
-    if wait > 0.0 && clips.aim.is_some() && clips.aim_loop {
+    let has_aim_loop = wait > 0.0 && clips.aim.is_some() && clips.aim_loop;
+    let has_fire = clips.fire.is_some();
+    let has_withdraw = has_fire && clips.withdraw.is_some();
+    let step_count = usize::from(has_aim_loop) + usize::from(has_fire) + usize::from(has_withdraw);
+    let mut steps = Vec::with_capacity(step_count);
+    if has_aim_loop {
         steps.push((now + aim_seconds, AIM_LOOP, true, Blend::Transition));
     }
     if let Some(length) = clips.fire {
         steps.push((fire_at, FIRE, false, Blend::Usual));
-        if clips.withdraw.is_some() {
+        if has_withdraw {
             steps.push((fire_at + length, WITHDRAW, false, Blend::Transition));
         }
     }
@@ -395,19 +399,17 @@ mod tests {
         // Facings on the ground whose y, the dot with the way +y, steps down from cos 67 degrees a float at a time:
         // each step turns the angle by less than a float's step at 67.5, so one lands on it exactly.
         let start = 67.0_f32.to_radians().cos().to_bits();
-        let facings: Vec<Vec3> = (0..600_000u32)
-            .map(|i| {
+        let facings = || {
+            (0..600_000u32).map(|i| {
                 let y = f32::from_bits(start - i);
                 Vec3::new((1.0 - y * y).sqrt(), y, 0.0)
             })
-            .collect();
-        let at = *facings
-            .iter()
-            .find(|&&o| angle(o) == AIM_CONE)
+        };
+        let at = facings()
+            .find(|&o| angle(o) == AIM_CONE)
             .expect("a facing exactly on the cone");
-        let over = *facings
-            .iter()
-            .find(|&&o| angle(o) > AIM_CONE)
+        let over = facings()
+            .find(|&o| angle(o) > AIM_CONE)
             .expect("a facing past the cone");
         let run = |facing| aim_wait_failure(&w, shooter, target, None, facing, || true, |_| true);
         assert_eq!(run(at), None);
@@ -603,8 +605,10 @@ mod tests {
             (plan.fire_seconds - 1.2).abs() < 1e-5,
             "the shot lasts through Fire and its Withdraw"
         );
-        let times: Vec<f32> = plan.steps.iter().map(|s| s.0).collect();
-        assert!(times.windows(2).all(|w| w[0] <= w[1]), "the steps follow in order");
+        assert!(
+            plan.steps.windows(2).all(|w| w[0].0 <= w[1].0),
+            "the steps follow in order"
+        );
         assert_eq!(
             plan.steps.last().map(|s| (s.1, s.3)),
             Some((WITHDRAW, Blend::Transition))
