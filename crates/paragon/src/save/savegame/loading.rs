@@ -3,18 +3,17 @@
 
 use crate::save::savegame::area_overlay::overlay_area;
 use crate::save::savegame::saved_objects::hero_turn;
-use crate::save::savegame::{LoadedGame, SaveTree, open};
+use crate::save::savegame::{LoadedGame, SaveTree};
 use crate::scripting::rules;
 use crate::world::area::Area;
 use bevy::prelude::*;
 use paragon_core::world::state::object::ObjectType;
-use std::collections::HashMap;
 
 /// A saved game loaded into the running game (the remote control's `paragon/load`): the save opened and its load asked
 /// for ([`load_opened`]); the loading mode's routine ([`load_routine`]) makes the rest.
-#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+#[cfg(feature = "remote")]
 pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<String, String> {
-    let loaded = open(name)?;
+    let loaded = super::open(name)?;
     load_opened(world, loaded)
 }
 
@@ -23,20 +22,20 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
 /// GUI's highlights are the old world's and go with it, the random streams and the achievements go on. The app's
 /// `SaveGame` (+0x14C), which the unload keeps while a saved game is loading (the loading data's byte +0x68,
 /// 0x005D6AE0), is the [`LoadedGame`] below; the start-over, which unloads with no save loading, removes it.
-/// [`load_game`] with the save already opened (`SaveGame::LoadFromSlot` first, then the module's load, whose
+/// Load with the save already opened (`SaveGame::LoadFromSlot` first, then the module's load, whose
 /// failure `LoadGameFromSlot` 0x005DA500 tells from the save's own): `CClientExoApp::LoadModule` (0x005D95C0), which
 /// tests the save's module and asks for the loading mode with a saved game's request (`SetGameMode(9, 1, data)` at
 /// 0x005D9A5F). The save is kept for the routine, as the exe's `SaveGame` (+0x14C) holds the tree it read. Answers the
 /// area the load arrives in.
 pub fn load_opened(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> Result<String, String> {
     let (name, save) = (loaded.name.as_str(), &loaded.save);
-    let game = world.resource::<crate::world::level::GameDir>().0.clone();
+    let game = &world.resource::<crate::world::level::GameDir>().0;
     // `LoadModule` (0x005D95C0) with the save's campaign: a module whose file cannot be opened asks for the missing
     // module box, named from the save's add-ins (`SaveGame::LoadAddInNames` 0x00647280 in the options' language), and
     // loads nothing; the world shown stays. Paragon's own saves made with no base save name no campaign (capture.rs)
     // and are of the module Paragon plays.
     let module = &save.campaign.resource;
-    if !module.is_empty() && !crate::scripting::module_file_opens(&game, module) {
+    if !module.is_empty() && !crate::scripting::module_file_opens(game, module) {
         let add_ins = paragon_core::gui::load_slot::load_add_in_names(
             save.add_ins.iter().map(|a| (a.uid.as_str(), a.names.as_slice())),
             &paragon_assets::language(),
@@ -138,14 +137,9 @@ fn new_game_routine(world: &mut bevy::ecs::world::World) {
 
 /// The routine's work: the game started over from `loaded` and its area built.
 fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> Result<(), String> {
-    type Step = (&'static str, fn(&mut bevy::ecs::world::World) -> Result<(), String>);
-
-    use crate::world::level::{
-        AreaToShow, GameDir, Install, LevelBounds, LevelName, LevelRoot, ModuleLoaded, Player, StartAt,
-    };
+    use crate::world::level::{AreaToShow, GameDir, Install, LevelBounds, LevelName, ModuleLoaded, StartAt};
     let install = world.resource::<Install>().0.clone();
-    let game = world.resource::<GameDir>().0.clone();
-    let save = loaded.save.clone();
+    let save = &loaded.save;
     let mut area = Area::read(&install, &save.campaign.entry_area)?;
     // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
     let detail = rules::rules(world).interface().graphics_detail_level;
@@ -162,18 +156,12 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     if let Err(e) = world.run_system_cached(crate::conversation::cutscene::loading::let_go_line) {
         warn!("load: the line's cut: {e}");
     }
-    let roots: Vec<Entity> = world.query_filtered::<Entity, With<LevelRoot>>().iter(world).collect();
-    for root in roots {
-        world.despawn(root);
-    }
-    let heroes: Vec<Entity> = world.query_filtered::<Entity, With<Player>>().iter(world).collect();
-    for hero in heroes {
-        world.despawn(hero);
-    }
+    crate::world::transition::despawn_level(world);
     let now = world.resource::<Time>().elapsed_secs_f64();
     let frame_clock = world.resource::<Time<crate::frame::Frame>>().elapsed_secs_f64();
-    let talks = world.resource::<crate::conversation::dialogue::talks::Talks>().clone();
-    let script = loaded.world(&game, &install, &talks, now, Some(frame_clock));
+    let game = &world.resource::<GameDir>().0;
+    let talks = world.resource::<crate::conversation::dialogue::talks::Talks>();
+    let script = loaded.world(game, &install, talks, now, Some(frame_clock));
     // The random streams and the achievements are the process's, not the save's: the unload carries them over.
     rules::unload_module(world, script); // CALL 0x005D6A50 at 0x006C78CB
     // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is
@@ -199,37 +187,13 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     world.insert_resource(AreaToShow(Some(area)));
     world.insert_resource(SaveTree::of(save.clone()));
     // The rows the hero and the pool were saved looping, played when each is drawn (#571); the last game's go with it.
-    world.insert_resource(crate::scripting::performer::play_rows::LoopingRows::of_party(&save));
+    world.insert_resource(crate::scripting::performer::play_rows::LoopingRows::of_party(save));
     // The list in memory goes with the game it was built for.
     world.insert_resource(crate::world::area::KeptAreas::default());
     world.insert_resource(crate::world::area::Fixtures::default());
     world.insert_resource(crate::save::savewrite::HeroFolder::default()); // the save's own folder is the game's (0x006460E0)
     world.insert_resource(loaded);
-    let steps: [Step; 4] = [
-        ("level", |w| {
-            w.run_system_cached(crate::world::level::spawn_level)
-                .map_err(|e| e.to_string())
-        }),
-        ("walk grid", |w| {
-            w.run_system_cached(crate::movement::walk::grid_overlay::read_grid)
-                .map_err(|e| e.to_string())
-        }),
-        ("area", |w| {
-            w.run_system_cached(crate::world::level::spawn_area)
-                .map_err(|e| e.to_string())
-        }),
-        ("character", |w| {
-            if std::env::var_os("PARAGON_NO_CHARACTER").is_some() {
-                return Ok(());
-            }
-            w.run_system_cached(crate::world::level::spawn_character)
-                .map_err(|e| e.to_string())
-        }),
-    ];
-    for (what, step) in steps {
-        step(world).map_err(|e| format!("load: {what}: {e}"))?;
-    }
-    Ok(())
+    spawn_scene(world, "load")
 }
 
 /// Back to the start menu (the Escape menu's Quit, `ExitToStartMenuMessage`; creation's own exit): the game let go as a
@@ -238,13 +202,10 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
 /// module and goes to the pregame mode, which shows the start menu; DAOLib dev/GUI.md).
 #[cfg(feature = "gui")]
 pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
-    type Step = (&'static str, fn(&mut bevy::ecs::world::World) -> Result<(), String>);
-
     use crate::world::level::{
         AreaToShow, GameDir, Install, LevelBounds, LevelName, LevelRoot, ModuleLoaded, Paperdoll, Player, StartAt,
     };
     let install = world.resource::<Install>().0.clone();
-    let game = world.resource::<GameDir>().0.clone();
     let area = Area::read(&install, "char_stage")?;
     world.resource_scope(
         |world, mut dialogue: Mut<crate::conversation::dialogue::open_conversation::Dialogue>| {
@@ -256,17 +217,13 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
         warn!("start menu: the line's cut: {e}");
     }
     world.resource_mut::<crate::conversation::cutscene::Cutscenes>().playing = None;
-    let gone: Vec<Entity> = world
-        .query_filtered::<Entity, Or<(With<LevelRoot>, With<Player>, With<Paperdoll>)>>()
-        .iter(world)
-        .collect();
-    for entity in gone {
-        // A figure may be under a root let go before it.
-        if let Ok(e) = world.get_entity_mut(entity) {
-            e.despawn();
-        }
-    }
-    let fresh = crate::scripting::world_of_campaign(&game, &install);
+    world
+        .run_system_cached(
+            crate::world::transition::despawn_entities::<Or<(With<LevelRoot>, With<Player>, With<Paperdoll>)>>,
+        )
+        .expect("start menu scene can be despawned");
+    let game = &world.resource::<GameDir>().0;
+    let fresh = crate::scripting::world_of_campaign(game, &install);
     // A new game goes on with the process's random streams and the profile's achievements: the unload carries them
     // over. CALL 0x005D6A50 at 0x0064CB9F (the pregame mode's enter) and 0x006C5B2D (a failed load).
     rules::unload_module(world, fresh);
@@ -294,26 +251,23 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     world.insert_resource(LevelBounds::default());
     world.insert_resource(StartAt::default());
     world.insert_resource(AreaToShow(Some(area)));
-    let steps: [Step; 4] = [
-        ("level", |w| {
-            w.run_system_cached(crate::world::level::spawn_level)
-                .map_err(|e| e.to_string())
-        }),
-        ("walk grid", |w| {
-            w.run_system_cached(crate::movement::walk::grid_overlay::read_grid)
-                .map_err(|e| e.to_string())
-        }),
-        ("area", |w| {
-            w.run_system_cached(crate::world::level::spawn_area)
-                .map_err(|e| e.to_string())
-        }),
-        ("character", |w| {
-            w.run_system_cached(crate::world::level::spawn_character)
-                .map_err(|e| e.to_string())
-        }),
-    ];
-    for (what, step) in steps {
-        step(world).map_err(|e| format!("start menu: {what}: {e}"))?;
+    spawn_scene(world, "start menu")
+}
+
+fn spawn_scene(world: &mut World, operation: &str) -> Result<(), String> {
+    world
+        .run_system_cached(crate::world::level::spawn_level)
+        .map_err(|e| format!("{operation}: level: {e}"))?;
+    world
+        .run_system_cached(crate::movement::walk::grid_overlay::read_grid)
+        .map_err(|e| format!("{operation}: walk grid: {e}"))?;
+    world
+        .run_system_cached(crate::world::level::spawn_area)
+        .map_err(|e| format!("{operation}: area: {e}"))?;
+    if std::env::var_os("PARAGON_NO_CHARACTER").is_none() {
+        world
+            .run_system_cached(crate::world::level::spawn_character)
+            .map_err(|e| format!("{operation}: character: {e}"))?;
     }
     Ok(())
 }
@@ -337,59 +291,46 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
     let mut kept = world
         .remove_resource::<crate::world::area::KeptAreas>()
         .unwrap_or_default();
-    let kept_audio: HashMap<u32, crate::save::capture::audio_state::AudioNow> = kept
-        .0
-        .iter()
-        .filter(|(id, _)| Some(**id) != shown && areas.contains(id))
-        .map(|(id, k)| (*id, crate::save::capture::audio_state::AudioNow::of_kept(world, k)))
-        .collect();
     let mut tree = world.remove_resource::<SaveTree>().unwrap_or_default();
     let mut left = Vec::new();
-    let gone = {
-        let w = rules::rules_mut(world);
-        for &area in areas {
-            let Some(tag) = w
-                .get(area)
-                .filter(|a| a.kind == ObjectType::Area)
-                .map(|a| a.tag.clone())
-            else {
-                continue;
-            };
-            let Some(mut saved) = crate::save::capture::area_record::area_of(w, area, &fixtures, &|_, _| None) else {
-                continue;
-            };
-            if !saved.whole
-                && let Some(before) = tree.area(&tag)
-            {
-                crate::save::capture::audio_state::keep_audio(&mut saved, &before);
-            }
-            let audio = if Some(area) == shown {
-                shown_audio.as_ref()
-            } else {
-                kept_audio.get(&area)
-            };
-            if let Some(audio) = audio {
+    let w = rules::rules(world);
+    for &area in areas {
+        if !w.get(area).is_some_and(|a| a.kind == ObjectType::Area) {
+            continue;
+        }
+        let Some(mut saved) = crate::save::capture::area_record::area_of(w, area, &fixtures, &|_, _| None) else {
+            continue;
+        };
+        if !saved.whole
+            && let Some(before) = tree.area(&saved.tag)
+        {
+            crate::save::capture::audio_state::keep_audio(&mut saved, &before);
+        }
+        if Some(area) == shown {
+            if let Some(audio) = &shown_audio {
                 audio.apply(&mut saved);
             }
-            looping.apply_area(&mut saved);
-            let (created, placeables) = (saved.creatures.len(), saved.placeables.len());
-            tree.write(saved);
-            info!("area {tag} left: {created} creatures and {placeables} placeables written to the save tree");
-            left.push(tag);
+        } else if let Some(kept) = kept.0.get(&area) {
+            crate::save::capture::audio_state::AudioNow::of_kept(world, kept).apply(&mut saved);
         }
-        // Then the list dropped, every area of it destroyed with its objects (core's `drop_area_list`, step 5); its
-        // triggers' shapes and what was kept of it go with them.
-        let gone = paragon_core::world::transition::drop_area_list(w, areas);
-        info!("area list left: {} objects let go", gone.len());
-        for id in &gone {
-            fixtures.triggers.remove(id);
-        }
-        for area in areas {
-            fixtures.areas.remove(area);
-            kept.0.remove(area);
-        }
-        gone
-    };
+        looping.apply_area(&mut saved);
+        let (created, placeables) = (saved.creatures.len(), saved.placeables.len());
+        let tag = saved.tag.clone();
+        tree.write(saved);
+        info!("area {tag} left: {created} creatures and {placeables} placeables written to the save tree");
+        left.push(tag);
+    }
+    // Then the list dropped, every area of it destroyed with its objects (core's `drop_area_list`, step 5); its
+    // triggers' shapes and what was kept of it go with them.
+    let gone = paragon_core::world::transition::drop_area_list(rules::rules_mut(world), areas);
+    info!("area list left: {} objects let go", gone.len());
+    for id in &gone {
+        fixtures.triggers.remove(id);
+    }
+    for area in areas {
+        fixtures.areas.remove(area);
+        kept.0.remove(area);
+    }
     // Nor is a row kept for a creature let go: its struct in the tree holds it.
     if let Some(mut rows) = world.get_resource_mut::<crate::scripting::performer::play_rows::LoopingRows>() {
         for id in &gone {
