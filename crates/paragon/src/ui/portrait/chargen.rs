@@ -4,6 +4,10 @@ use super::{PAPERDOLL, PortraitNames, Registered};
 use crate::scripting::rules;
 use crate::world::level::Install;
 use bevy::prelude::*;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::world::ActiveHero;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 use paragon_gui::gfx::Image as Picture;
 
 /// `GUICharGen::HandleMessage_CharGenSaveInfoMessage` (0x007371C0, core's
@@ -72,24 +76,38 @@ pub(super) type SaveInfoSteps = Vec<paragon_core::game_modes::chargen::gui_char_
 /// steps name it (made in the characters folder where it is new) answered with them, for the caller to keep.
 pub(super) fn save_info_steps(
     chargen: Res<crate::ui::gui::chargen_messages::CharGenState>,
-    world: &World,
+    controller: Res<GameModeController>,
+    hero: Res<ActiveHero>,
+    table: Res<Objects>,
+    objects: Query<&Object>,
     folder: Res<crate::save::savewrite::HeroFolder>,
 ) -> Option<(SaveInfoSteps, Option<String>)> {
+    use paragon_core::game_modes::chargen::gui_char_gen::{SAVE_INFO_SCENE, SaveInfoStep, chr_path};
     if !chargen.save_info_due {
         return None;
     }
-    let players = paragon_assets::save::own_characters_dir();
-    let w = rules::rules(world);
-    let hero_name = name_of(w.get(w.hero()));
     let mut named = folder.0.clone();
-    let steps = paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_save_info_message(
-        w,
-        w.game_mode_controller().mode() == paragon_core::gui::GameMode::CharGen,
+    if controller.mode() != paragon_core::gui::GameMode::CharGen {
+        return Some((Vec::new(), named));
+    }
+    let players = paragon_assets::save::own_characters_dir();
+    let hero_object = table.entity(hero.0).and_then(|e| objects.get(e).ok());
+    let hero_name = name_of(hero_object);
+    let mut steps = vec![SaveInfoStep::ShowScene(SAVE_INFO_SCENE)];
+    if paragon_core::gui::panels::saves::create_character_folder(
         &mut named,
         &players,
         || crate::save::savewrite::make_new_hero_folder_name(&players, hero_name),
         |path| make_folder(path, "character file"),
-    );
+    ) {
+        steps.push(SaveInfoStep::RefreshPaperdoll);
+    }
+    let creature_name = hero_object
+        .filter(|c| c.kind == ObjectType::Creature)
+        .map(|c| c.name.text.as_deref().unwrap_or(""));
+    let path = chr_path(&players, named.as_deref().unwrap_or_default(), creature_name);
+    steps.push(SaveInfoStep::WriteCharFile(path));
+    steps.push(SaveInfoStep::CloseScene(SAVE_INFO_SCENE));
     Some((steps, named))
 }
 
@@ -105,8 +123,9 @@ pub(super) fn save_info_steps(
 pub(super) fn update_character_portrait(
     mut commands: Commands,
     mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
-    rules: rules::Rules,
-    hero: Res<paragon_core::world::ActiveHero>,
+    table: Res<Objects>,
+    objects: Query<&Object>,
+    hero: Res<ActiveHero>,
     mut folder: ResMut<crate::save::savewrite::HeroFolder>,
     names: Res<PortraitNames>,
     registered: Res<Registered>,
@@ -126,7 +145,7 @@ pub(super) fn update_character_portrait(
             .get(&name.to_ascii_lowercase())
             .map(Picture::png)
     });
-    let hero_name = name_of(rules.get(hero.0));
+    let hero_name = name_of(table.entity(hero.0).and_then(|e| objects.get(e).ok()));
     let written = paragon_core::gui::paperdoll::update_character_portrait(
         &mut folder.0,
         &players,

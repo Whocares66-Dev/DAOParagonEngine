@@ -47,10 +47,11 @@ pub(in crate::scripting) fn controller_off(
 
 #[cfg(test)]
 mod controller_off_tests {
-    use super::{ControllerOffAt, WorldClock, controller_off};
-    use crate::scripting::{objects::spawn_drawing, rules};
+    use super::{ControllerOffAt, CreatureData, Place, WorldClock, controller_off};
+    use crate::scripting::objects::spawn_drawing;
     use bevy::prelude::*;
     use paragon_core::world::state::object::ObjectType;
+    use paragon_core::world::state::object_table::Objects;
 
     /// The animation event must wait for its timestamp, then make the same controller and placement changes as core.
     #[test]
@@ -66,14 +67,16 @@ mod controller_off_tests {
         }
         paragon_core::ai::movement::disable_controller_collision(&mut made, reference);
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), made);
+        made.move_into(app.world_mut());
         app.add_systems(Update, controller_off);
+        let creature_entity = app.world().resource::<Objects>().entity(creature).unwrap();
+        let reference_entity = app.world().resource::<Objects>().entity(reference).unwrap();
         let drawing = spawn_drawing(app.world_mut(), creature, ControllerOffAt(2.0));
         app.update();
         assert!(app.world().get::<ControllerOffAt>(drawing).is_some());
         assert_eq!(
-            rules::rules(app.world())
-                .creature(creature)
+            app.world()
+                .get::<CreatureData>(creature_entity)
                 .unwrap()
                 .controller
                 .interaction_count,
@@ -82,9 +85,8 @@ mod controller_off_tests {
         app.world_mut().resource_mut::<WorldClock>().now = 2.0;
         app.update();
         assert!(app.world().get::<ControllerOffAt>(drawing).is_none());
-        let w = rules::rules(app.world());
-        let actual = w.creature(creature).unwrap();
-        let expected = w.creature(reference).unwrap();
+        let actual = app.world().get::<CreatureData>(creature_entity).unwrap();
+        let expected = app.world().get::<CreatureData>(reference_entity).unwrap();
         assert_eq!(actual.root_motion.is_lunging(), expected.root_motion.is_lunging());
         assert_eq!(
             actual.controller.interaction_count,
@@ -92,8 +94,8 @@ mod controller_off_tests {
         );
         assert_eq!(actual.controller.included, expected.controller.included);
         assert_eq!(
-            w.place(creature).unwrap().placement.manual,
-            w.place(reference).unwrap().placement.manual
+            app.world().get::<Place>(creature_entity).unwrap().placement.manual,
+            app.world().get::<Place>(reference_entity).unwrap().placement.manual
         );
     }
 }

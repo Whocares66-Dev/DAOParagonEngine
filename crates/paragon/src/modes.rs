@@ -90,7 +90,6 @@ pub fn update_for_test(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scripting::rules;
     use crate::scripting::world_pass::{
         ClientPass, ClientProjectiles, CreatureStatue, CreatureStep, CreatureTwitch, FrameSwitched,
     };
@@ -110,7 +109,7 @@ mod tests {
         let mut world = paragon_core::world::World::default();
         world.game_mode_controller_mut().set_mode_for_test(GameMode::CharGen);
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), world);
+        world.move_into(app.world_mut());
         app.add_plugins(bevy::time::TimePlugin)
             .insert_resource(crate::world::level::Install(install))
             .init_resource::<crate::scripting::ScriptCache>()
@@ -197,7 +196,7 @@ mod tests {
     #[test]
     fn a_forced_request_for_the_current_mode_runs_its_leave_and_enter_hooks_once() {
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        paragon_core::world::World::install(app.world_mut());
         app.add_plugins(ModesPlugin)
             .init_resource::<Hooks>()
             .add_systems(OnExit(ExploreOrCombat), |mut h: ResMut<Hooks>| {
@@ -266,7 +265,7 @@ mod tests {
     #[test]
     fn the_hooks_of_one_transition_write_disjoint_state() {
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        paragon_core::world::World::install(app.world_mut());
         app.add_plugins((ModesPlugin, crate::input::InputPlugin, crate::render::glow::GlowPlugin));
         #[cfg(feature = "gui")]
         {
@@ -340,7 +339,7 @@ mod tests {
     fn the_published_mode_agrees_with_cores_after_every_kind_of_request() {
         use GameMode::{Dialog, Explore, Gui};
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        paragon_core::world::World::install(app.world_mut());
         app.add_plugins(ModesPlugin);
         app.update();
         let mut host = Host::default();

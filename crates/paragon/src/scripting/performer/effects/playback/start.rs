@@ -13,13 +13,51 @@ use crate::scripting::performer::{
 };
 use crate::scripting::rules;
 use bevy::prelude::*;
+use paragon_core::animation::playing::PlayingRows;
 use paragon_core::animation::sync_align::SyncRequest;
-use paragon_core::game::effects::animation::{
-    EFFECT_KNOCKDOWN, PoseClip, TYPE_PARALYZE, object_animation_loops, pose_start_row,
-};
+use paragon_core::animation::trees::NO_TREES;
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game::effects::animation::{EFFECT_KNOCKDOWN, PoseClip, TYPE_PARALYZE, pose_start_row};
 use paragon_core::world::game::Data;
+use paragon_core::world::state::effects_holder::Effects;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 use std::collections::HashMap;
 use std::time::Duration;
+
+fn effects_flags_of(object: Option<&Object>, model: Option<&ModelState>, effects: &Effects, data: &InstallData) -> i32 {
+    let Some(object) = object.filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module)) else {
+        return 0;
+    };
+    let default_flags = (object.kind == ObjectType::Creature)
+        .then(|| {
+            model.and_then(|m| data.m2da_int(paragon_core::TABLE_APPEARANCE, "DefaultEffectFlags", m.appearance, ""))
+        })
+        .flatten()
+        .unwrap_or(0);
+    effects.valid().fold(default_flags, |flags, e| flags | e.flags)
+}
+
+fn killer_rows_of(access: &mut PoseAccess, holder: Entity) -> Option<(i32, i32)> {
+    const TYPE_DEATH: i32 = 7;
+    let world = access.p0();
+    let own = world.get::<CreatureData>(holder)?;
+    let effects = world.get::<Effects>(holder)?;
+    let objects = world.resource::<Objects>();
+    let killer = effects
+        .with_invalid()
+        .iter()
+        .find(|e| e.kind == TYPE_DEATH)
+        .and_then(|e| objects.entity(e.creator))
+        .and_then(|entity| world.get::<CreatureData>(entity));
+    Some((
+        paragon_core::animation::get_deathblow_attack_animation_id(own.combat.weapon_set()),
+        killer.map_or(0, |k| {
+            paragon_core::animation::get_killer_death_animation(k.combat.weapon_set())
+        }),
+    ))
+}
 
 /// The fade into an effect's pose as it begins: a knockdown's fall at 3.0 (seen in play, Eluvian's animation.played:
 /// 148 at blend 3.0), the rest at the commands' 2.5 (a stun's dazed loop was seen at -2.0, a fifth of its step: not
@@ -49,20 +87,26 @@ pub(super) fn start_pose(
     let (kind, animation, ability, partner, creator) = top;
     // The row sub-action 51 starts with: through SkipToStateLoop from the row shown now where the effect's
     // flag 0 is 0 (0x007AACFD).
-    let world = access.p0();
-    let rules = rules::rules(world);
-    let animation = rules
-        .effects(object)
-        .and_then(|effects| {
-            pose_start_row(
-                effects,
-                data,
-                playing_row,
-                |row| object_animation_loops(rules, data, object, row),
-                || paragon_core::game::effects::queries::effects_flags(rules, Some(data), object),
-            )
-        })
-        .unwrap_or(animation);
+    let animation = {
+        let world = access.p0();
+        let object_data = world.get::<Object>(holder);
+        let model = world.get::<ModelState>(holder);
+        let trees = object_data
+            .zip(model)
+            .map(|_| world.get::<PlayingRows>(holder).map_or(&*NO_TREES, PlayingRows::trees));
+        world
+            .get::<Effects>(holder)
+            .and_then(|effects| {
+                pose_start_row(
+                    effects,
+                    data,
+                    playing_row,
+                    |row| paragon_core::animation::body_animation_loops(data, trees, row),
+                    || effects_flags_of(object_data, model, effects, data),
+                )
+            })
+            .unwrap_or(animation)
+    };
     if replacing_paralysis {
         let mut p = access.p1();
         let Ok((_, _, _, mut player, ..)) = p.creatures.get_mut(entity) else {
@@ -116,7 +160,7 @@ pub(super) fn start_pose(
     }
     // The killer's rows the one-shot's step adds (`AnimationStepLength` 0x006957A0), as the world has them
     // now.
-    let killer = paragon_core::game::effects::death::killer_rows(rules::rules(access.p0()), object);
+    let killer = killer_rows_of(access, holder);
     // The commands wait and go on after the pose; the clip of the effect and its step.
     let shown_clip = {
         let mut p = access.p1();

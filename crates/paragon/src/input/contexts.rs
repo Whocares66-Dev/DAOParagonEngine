@@ -145,10 +145,11 @@ pub fn cursor(
     mut commands: Commands,
     controller: Option<Res<GameModeController>>,
     object_table: Option<Res<Objects>>,
+    objects: Query<(), With<Object>>,
     scene: Option<CursorScene>,
     mut access: ParamSet<(&World, ResMut<InputState>)>,
 ) {
-    let (Some(controller), Some(_), Some(scene)) = (controller, object_table, scene) else {
+    let (Some(controller), Some(table), Some(scene)) = (controller, object_table, scene) else {
         return;
     };
     if !controller.mode().is_explore_or_combat() {
@@ -156,34 +157,35 @@ pub fn cursor(
         return;
     }
     let under = *scene.under;
-    let world = access.p0();
-    let objects = world.resource::<Objects>();
-    let portrait = scene.over.targeted_player.filter(|&id| {
-        objects
-            .entity(id)
-            .is_some_and(|entity| world.get::<Object>(entity).is_some())
-    });
-    let input = world.resource::<InputState>();
-    let w = RulesWorld::from_ecs(world);
-    let aim = input.aim.aim().map(|aim| {
-        let record = paragon_core::gui::explore_targeting::aim_record_valid(
-            w,
-            aim.target_type,
-            crate::input::aim::pointed(&under),
-            portrait,
-        );
-        (record, aim.target_type)
-    });
-    let context = ExploreCursor {
-        look: scene.orbit.latched,
-        dragging: scene.drag.dragging(),
-        over_gui: scene.over.over,
-        object: under.object(),
-        walkable_ground: under.walkable_ground(),
-        aim,
+    let portrait = scene
+        .over
+        .targeted_player
+        .filter(|&id| table.entity(id).is_some_and(|entity| objects.contains(entity)));
+    let (context, next, armed) = {
+        let world = access.p0();
+        let input = world.resource::<InputState>();
+        let w = RulesWorld::from_ecs(world);
+        let aim = input.aim.aim().map(|aim| {
+            let record = paragon_core::gui::explore_targeting::aim_record_valid(
+                w,
+                aim.target_type,
+                crate::input::aim::pointed(&under),
+                portrait,
+            );
+            (record, aim.target_type)
+        });
+        let context = ExploreCursor {
+            look: scene.orbit.latched,
+            dragging: scene.drag.dragging(),
+            over_gui: scene.over.over,
+            object: under.object(),
+            walkable_ground: under.walkable_ground(),
+            aim,
+        };
+        let next = explore_update_input_context(w, &context);
+        (context, next, input.explore.move_armed())
     };
-    let next = explore_update_input_context(w, &context);
-    if next.disarm && input.explore.move_armed() {
+    if next.disarm && armed {
         // Core's update also clears its private move-pressed state.
         commands.queue(move |world: &mut World| RulesWorld::from_ecs_mut(world).update_cursor_input_context(&context));
     } else {
@@ -205,7 +207,6 @@ mod tests {
     use super::*;
     use crate::camera::CameraTarget;
     use crate::camera::projection::SceneClip;
-    use crate::scripting::rules;
     use paragon_core::gui::mode_effects::fly_cam_clip;
 
     /// The camera's messages the switches sent.
@@ -220,7 +221,7 @@ mod tests {
     #[test]
     fn a_switch_moves_the_camera_as_the_mode_left_and_the_mode_entered_ask() {
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        RulesWorld::install(app.world_mut());
         app.init_resource::<SceneClip>()
             .add_message::<CameraTarget>()
             .init_resource::<Targets>()
@@ -264,7 +265,7 @@ mod tests {
     #[test]
     fn a_training_session_pushes_the_tutorials_group_while_it_lasts() {
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        RulesWorld::install(app.world_mut());
         app.init_resource::<ModeContext>().add_systems(Update, training);
         let pushed = |app: &App| {
             app.world()
@@ -321,7 +322,7 @@ mod tests {
         // The input's systems that need the install or the interface are passed over: the gate's read and the movies'
         // commands are asked.
         app.set_error_handler(bevy::ecs::error::ignore);
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        RulesWorld::install(app.world_mut());
         app.add_plugins(crate::input::InputPlugin)
             .insert_resource(crate::input::ActionKeys(
                 paragon_core::input::bindings::ActionKeys::load(Vec::<(String, String)>::new(), None),

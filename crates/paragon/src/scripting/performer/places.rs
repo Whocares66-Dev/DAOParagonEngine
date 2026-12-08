@@ -3,8 +3,6 @@
 
 use crate::scripting::Draws;
 use crate::scripting::objects::Drawings;
-#[cfg(test)]
-use crate::scripting::rules;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::ecs::system::SystemParam;
@@ -294,6 +292,12 @@ mod acting_places {
         app.world().get::<Place>(object_entity(app, id)).unwrap()
     }
 
+    fn model_state(app: &App, id: u32) -> &paragon_core::world::state::object::model_state::ModelState {
+        app.world()
+            .get::<paragon_core::world::state::object::model_state::ModelState>(object_entity(app, id))
+            .unwrap()
+    }
+
     fn script_place(app: &mut App, id: u32, at: Vec3) {
         let object = object_entity(app, id);
         app.world_mut().get_mut::<Place>(object).unwrap().position = at.core();
@@ -306,7 +310,7 @@ mod acting_places {
     /// has them: the teleports, the places drawn, the poses read.
     fn drawn_places(world: RulesWorld) -> App {
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), world);
+        world.move_into(app.world_mut());
         app.add_message::<crate::render::vfx::PlaceTeleport>()
             .add_message::<Placed>()
             .add_systems(Update, (teleport_drawings, draw_places, places_to_world).chain());
@@ -374,7 +378,7 @@ mod acting_places {
         let mut world = RulesWorld::default();
         let id = creature(&mut world, "c", STOOD);
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), world);
+        world.move_into(app.world_mut());
         app.init_resource::<Seen>()
             .add_schedule(schedule(ClientPass))
             .add_plugins(RootMotionPlugin);
@@ -405,11 +409,7 @@ mod acting_places {
             crate::vector::yaw_rotation(facing),
             "turned as its step turned it"
         );
-        assert_eq!(
-            rules::rules(app.world()).place(id).map(|p| p.position),
-            Some(STEPPED.core()),
-            "the rules' place"
-        );
+        assert_eq!(place(&app, id).position, STEPPED.core(), "the rules' place");
     }
 
     /// When a frame passes in which nothing moves an object, a reader of `Changed<Place>` after the frame's drawing of
@@ -469,7 +469,7 @@ mod acting_places {
         let mut world = RulesWorld::default();
         let id = creature(&mut world, "c", PARKED);
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), world);
+        world.move_into(app.world_mut());
         app.add_message::<crate::render::vfx::PlaceTeleport>()
             .add_message::<Placed>()
             .init_resource::<Began>()
@@ -510,7 +510,7 @@ mod acting_places {
         let mut world = RulesWorld::default();
         let id = creature(&mut world, "c", Vec3::ZERO);
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), world);
+        world.move_into(app.world_mut());
         app.add_message::<crate::render::vfx::PlaceTeleport>()
             .add_systems(Update, places_to_world);
         let creature = crate::scripting::objects::spawn_drawing(
@@ -528,9 +528,8 @@ mod acting_places {
             GlobalTransform::from_xyz(5.0, 7.0, 9.0),
         ));
         app.update();
-        let w = rules::rules(app.world());
         assert_eq!(
-            w.model_state(id).unwrap().posed.crust_nodes,
+            model_state(&app, id).posed.crust_nodes,
             vec![(3, Vec3::new(5.0, 7.0, 9.0).core())]
         );
     }
@@ -546,7 +545,7 @@ mod acting_places {
         let mut world = RulesWorld::default();
         let id = creature(&mut world, "c", Vec3::ZERO);
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), world);
+        world.move_into(app.world_mut());
         app.add_message::<crate::render::vfx::PlaceTeleport>()
             .add_systems(Update, places_to_world);
         let creature =
@@ -566,7 +565,7 @@ mod acting_places {
             Vec3::ZERO
         );
         app.update();
-        let height = rules::rules(app.world()).model_state(id).unwrap().posed.head;
+        let height = model_state(&app, id).posed.head;
         assert!(height.is_some_and(|h| (h - HEIGHT).abs() < 1e-5), "{height:?}");
     }
 }

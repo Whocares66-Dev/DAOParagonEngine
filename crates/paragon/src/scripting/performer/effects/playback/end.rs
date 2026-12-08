@@ -7,12 +7,55 @@ use super::super::{
 };
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::{BLEND, TRANSITION_BLEND, clips::load_row};
-use crate::scripting::rules;
 use bevy::prelude::*;
-use paragon_core::game::effects::animation::{TYPE_PARALYZE, object_animation_loops, pose_exit_row};
+use paragon_core::animation::playing::PlayingRows;
+use paragon_core::animation::trees::NO_TREES;
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game::effects::animation::{TYPE_PARALYZE, pose_exit_row};
 use paragon_core::game::performing::PAUSE_ROW;
+use paragon_core::game::sync::{PlacedPlay, Placement};
+use paragon_core::world::game::Data;
+use paragon_core::world::state::effects_holder::Effects;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object_table::Objects;
 use std::collections::HashMap;
 use std::time::Duration;
+
+fn killer_rows_of(access: &mut PoseAccess, holder: Entity) -> Option<(i32, i32)> {
+    const TYPE_DEATH: i32 = 7;
+    let world = access.p0();
+    let own = world.get::<CreatureData>(holder)?;
+    let effects = world.get::<Effects>(holder)?;
+    let objects = world.resource::<Objects>();
+    let killer = effects
+        .with_invalid()
+        .iter()
+        .find(|e| e.kind == TYPE_DEATH)
+        .and_then(|e| objects.entity(e.creator))
+        .and_then(|entity| world.get::<CreatureData>(entity));
+    Some((
+        paragon_core::animation::get_deathblow_attack_animation_id(own.combat.weapon_set()),
+        killer.map_or(0, |k| {
+            paragon_core::animation::get_killer_death_animation(k.combat.weapon_set())
+        }),
+    ))
+}
+
+fn end_clip_placement(access: &mut PoseAccess, data: &InstallData, holder: Entity) -> PlacedPlay {
+    const DEFAULT_PERCENTAGE: f32 = 0.25;
+    let placement = access.p0().get::<Place>(holder).map(|place| {
+        let mut position = place.position;
+        if let Some(z) = data.ground_height(position) {
+            position.z = z;
+        }
+        Placement {
+            position: Some(position),
+            facing: None,
+            percentage: DEFAULT_PERCENTAGE,
+        }
+    });
+    PlacedPlay::from(placement)
+}
 
 pub(super) fn end_pose(
     access: &mut PoseAccess,
@@ -43,9 +86,16 @@ pub(super) fn end_pose(
         performer.pose = None;
         return None;
     }
-    let end = pose_exit_row(data, row, |end| {
-        object_animation_loops(rules::rules(access.p0()), data, object, end)
-    });
+    let end = {
+        let (_, rows) = access.p2();
+        let trees = rows
+            .get(holder)
+            .ok()
+            .map(|rows| rows.map_or(&*NO_TREES, PlayingRows::trees));
+        pose_exit_row(data, row, |end| {
+            paragon_core::animation::body_animation_loops(data, trees, end)
+        })
+    };
     let made = if access.p1().loops(data, entity, end) {
         None
     } else {
@@ -68,15 +118,7 @@ pub(super) fn end_pose(
         // The end clip is played once (`PlayClipOnce` 0x007A5E80 at 0x007AB77B: no partner, on the ground
         // under the holder), faded in by its record's share and timed by its step length (`PlayClipTimed`
         // 0x007A4D50: `AnimationStepLength` 0x006957A0 at 0x007A4D5F).
-        let once = paragon_core::game::sync::play_clip_once(
-            rules::rules(access.p0()),
-            data,
-            object,
-            paragon_core::scripting::value::OBJECT_INVALID,
-            false,
-            true,
-        );
-        let killer = paragon_core::game::effects::death::killer_rows(rules::rules(access.p0()), object);
+        let (once, killer) = (end_clip_placement(access, data, holder), killer_rows_of(access, holder));
         let mut p = access.p1();
         let Ok((_, _, mut performer, mut player, mut transitions, walker, graph, rest, tree, at)) =
             p.creatures.get_mut(entity)

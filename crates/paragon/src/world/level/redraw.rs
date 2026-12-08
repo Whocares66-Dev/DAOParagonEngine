@@ -176,7 +176,10 @@ pub(super) fn keep_through_redress(
     let level = e
         .get::<Draws>()
         .map(|draws| draws.0)
-        .filter(|&object| rules::has_rules(e.world()) && e.world().get::<ObjectId>(object).is_some())
+        .filter(|&object| {
+            e.world().contains_resource::<paragon_core::world::ActiveModule>()
+                && e.world().get::<ObjectId>(object).is_some()
+        })
         .map(|object| {
             let band = e
                 .world()
@@ -338,7 +341,6 @@ mod hero_redraw_tests {
 #[cfg(test)]
 mod redraw_changed_tests {
     use super::redraw_changed;
-    use crate::scripting::rules;
     use crate::world::level::creature_spawn::DrawnAs;
     use bevy::prelude::*;
     use paragon_core::world::state::object::ObjectType;
@@ -356,7 +358,7 @@ mod redraw_changed_tests {
         let here = rules.place(rules.hero()).unwrap().area;
         let object = rules.add(ObjectType::Creature, "shifter", "", here, Default::default());
         rules.model_state_mut(object).unwrap().appearance = DRAWN;
-        rules::rules_into(app.world_mut(), rules);
+        rules.move_into(app.world_mut());
         app.add_systems(Update, redraw_changed);
         let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), object, DrawnAs(DRAWN));
         app.update();
@@ -396,7 +398,6 @@ mod redraw_changed_tests {
 #[cfg(test)]
 mod redraw_worn_tests {
     use super::{DrawnHands, redraw_worn};
-    use crate::scripting::rules;
     use crate::world::level::creature_spawn::DrawnAs;
     use bevy::prelude::*;
     use paragon_core::game::items::SLOT_MAIN;
@@ -424,7 +425,7 @@ mod redraw_worn_tests {
         let here = rules.place(rules.hero()).unwrap().area;
         let creature = rules.add(ObjectType::Creature, "armed", "", here, Default::default());
         let sword = rules.add(ObjectType::Item, "sword", "", here, Default::default());
-        rules::rules_into(app.world_mut(), rules);
+        rules.move_into(app.world_mut());
         app.add_systems(Update, redraw_worn);
         let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), creature, DrawnAs(DRAWN));
         app.update();
@@ -448,9 +449,9 @@ mod redraw_worn_tests {
 mod hero_made_again_tests {
     use super::redraw_hero;
     use crate::scripting::objects::{Draws, despawn_gone, drawing_in, mark_gone, spawn_drawing};
-    use crate::scripting::rules;
     use crate::world::level::Player;
     use bevy::prelude::*;
+    use paragon_core::world::ActiveHero;
 
     /// The hero deleted and a new creature made the hero in its place, as character creation's reset does
     /// (`ResetForCharGen` 0x0069E120; `CCPlayer::CreateHero` 0x0069D910), its template laid over with nothing to
@@ -468,14 +469,14 @@ mod hero_made_again_tests {
     #[test]
     fn the_hero_made_again_is_walked_by_the_same_drawing() {
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        paragon_core::world::World::install(app.world_mut());
         app.add_observer(mark_gone)
             .add_systems(Update, (make_the_hero_again, redraw_hero).chain())
             .add_systems(Last, despawn_gone);
-        let old = rules::rules(app.world()).hero();
+        let old = app.world().resource::<ActiveHero>().0;
         let walked = spawn_drawing(app.world_mut(), old, Player);
         app.update();
-        let new = rules::rules(app.world()).hero();
+        let new = app.world().resource::<ActiveHero>().0;
         assert_ne!(new, old, "a new creature is the hero");
         let new_entity = app
             .world()

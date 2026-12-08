@@ -45,6 +45,8 @@ use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::{Draws, rules};
 use bevy::prelude::*;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::input::InputState;
 use std::collections::VecDeque;
 
 /// The glow's two globals: the key's byte (0x00C3525C) and the object under the cursor (0x00C36048).
@@ -78,7 +80,7 @@ pub struct GlowPlugin;
 impl Plugin for GlowPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ObjectGlow>()
-            .add_systems(Update, (highlight_key, hover.pipe(set_hover), draw).chain())
+            .add_systems(Update, (highlight_key, hover, draw).chain())
             .add_systems(OnEnter(crate::modes::ExploreOrCombat), enter_explore)
             .add_systems(OnExit(crate::modes::ExploreOrCombat), leave_explore);
     }
@@ -120,31 +122,38 @@ fn highlight_key(mut messages: MessageReader<crate::input::KeyMessage>, mut glow
 /// selected when the mode comes back is not lit until it changes. Read over the rules; the hover is kept by
 /// [`set_hover`].
 fn hover(
-    world: &World,
+    input: Res<InputState>,
+    controller: Res<GameModeController>,
     under: Res<UnderCursor>,
     over: Res<crate::ui::hud::PointerOverGui>,
     install: Res<crate::world::level::Install>,
     mut last_selected: Local<Option<u32>>,
-    glow: Res<ObjectGlow>,
-) -> Option<u32> {
-    let w = rules::rules(world);
-    let selected = w.input().explore.selected_target;
+    mut access: ParamSet<(&World, ResMut<ObjectGlow>)>,
+) {
+    let selected = input.explore.selected_target;
     let before = if std::mem::replace(&mut *last_selected, selected) == selected {
-        glow.hover
+        access.p1().hover
     } else {
         selected
     };
-    if w.game_mode_controller().mode().is_explore_or_combat() {
-        let cursor = under.object();
-        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-        paragon_core::world::interact::update_hover_object(w, Some(&data), selected, before, cursor, over.over)
-    } else {
+    let now = if !controller.mode().is_explore_or_combat() {
         None
-    }
-}
-
-/// The object under the cursor that glows, as [`hover`] found it, written where it changed.
-fn set_hover(In(now): In<Option<u32>>, mut glow: ResMut<ObjectGlow>) {
+    } else if selected.is_some() {
+        before
+    } else if over.over || under.object().is_none() {
+        None
+    } else {
+        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+        paragon_core::world::interact::update_hover_object(
+            rules::rules(access.p0()),
+            Some(&data),
+            selected,
+            before,
+            under.object(),
+            over.over,
+        )
+    };
+    let mut glow = access.p1();
     if glow.hover != now {
         glow.hover = now;
     }
@@ -167,7 +176,7 @@ pub(crate) fn creature_can_glow(w: &paragon_core::world::World, install: &parago
 /// `UpdateGlow` (0x006965E0) of an object, as the colour its slot 0x1B8 gives: black for none.
 fn colour_of(
     w: &paragon_core::world::World,
-    install: &paragon_assets::Index,
+    data: &crate::scripting::install_data::InstallData<'_>,
     glow: &ObjectGlow,
     drag: &[u32],
     aimed: &[u32],
@@ -202,7 +211,8 @@ fn colour_of(
         }
         paragon_core::world::state::object::ObjectType::Creature => {
             // Slot 0x1A4 is true for a creature. Slot 0x1B8, `set_glow` (0x006A1B80), never gets level 2 from it.
-            let level = update_glow(w.placeable(id), creature_can_glow(w, install, id), true, marks);
+            let can = paragon_core::world::interact::creature_can_glow(w, Some(data), id);
+            let level = update_glow(w.placeable(id), can, true, marks);
             // The cached attribute (+0x4E8), as `SetGlow` reads it: not the relation to the controlled creature.
             paragon_core::world::interact::set_glow(level, paragon_core::gui::explore_actions::is_hostile(w, id))
                 .map_or(Vec3::ZERO, Vec3::from_array)
@@ -302,10 +312,11 @@ fn draw(
     if !glow.key && glow.hover.is_none() && drag.is_empty() && aimed.is_empty() && glowing.is_empty() {
         return;
     }
+    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
     let world = access.p0();
     let w = rules::rules(world);
     colours.extend(objects.iter().filter_map(|(entity, object, glowing)| {
-        let colour = colour_of(w, &install.0, &glow, drag, aimed, object.id(world)?);
+        let colour = colour_of(w, &data, &glow, drag, aimed, object.id(world)?);
         (colour != Vec3::ZERO || glowing.is_some()).then_some((entity, colour, glowing.map(|g| g.0)))
     }));
 
@@ -349,7 +360,7 @@ mod tests {
             inputs.hold(NumberedInput::ObjectGlowEnabled);
         }
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), world);
+        world.move_into(app.world_mut());
         app.insert_resource(inputs)
             .init_resource::<ObjectGlow>()
             .add_message::<crate::input::KeyMessage>()
