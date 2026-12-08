@@ -24,8 +24,7 @@ pub struct UpgradeView {
 ///
 /// Left:
 /// - the pool's id that is no creature (`GetCreatureById` null, 0x0073033B) and the creature with no `Equipment`
-///   (0x0073034E): [`crate::game::party::membership::pool`] gives live creatures only, and every creature has its
-///   `weapon_sets`;
+///   (0x0073034E): the party's membership pool gives live creatures only, and every creature has its `weapon_sets`;
 /// - the two lists' change notices (the +0x24 calls at 0x00730414 and 0x00730425) and `GUIScene::OnShow` (0x00A55820):
 ///   the tree is made again each frame and read live, and the screen's show is the tree's own
 ///   (`up(Screen::ItemUpgrade)`).
@@ -34,7 +33,7 @@ pub fn gui_item_upgrade_on_show(world: &crate::world::World) -> Vec<(u32, u32)> 
         return Vec::new();
     }
     let mut lists = Vec::new();
-    for owner in crate::game::party::membership::pool(world) {
+    for &owner in world.party_state().membership.pool() {
         let Some(o) = world.holdings(owner) else { continue };
         lists.extend(o.weapon_sets.values().map(|&item| (item, owner))); // CALL 0x00798190, then the loop at 0x00730380
     }
@@ -154,13 +153,13 @@ pub fn count(tree: &Tree, path: &str) -> Option<usize> {
 /// between the backpack and the slot), as the movie lists again at once and the copy is made from the world once a
 /// frame.
 pub fn view_changed(tree: &mut Tree, message: &str) {
-    let (name, args) = message.split_once(' ').unwrap_or((message, ""));
-    let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     if !tree.up(Screen::ItemUpgrade) {
         return;
     }
+    let (name, args) = message.split_once(' ').unwrap_or((message, ""));
+    let mut numbers = args.split_whitespace().filter_map(|a| a.parse::<i64>().ok());
     if let Some(token) = name.strip_suffix(".AttachRuneToItem") {
-        let (Some(&rune), Some(&slot)) = (n.first(), n.get(1)) else {
+        let (Some(rune), Some(slot)) = (numbers.next(), numbers.next()) else {
             return;
         };
         let Some(view) = tree.upgrade.as_mut() else { return };
@@ -178,7 +177,7 @@ pub fn view_changed(tree: &mut Tree, message: &str) {
             item.runes[slot as usize] = rune;
         }
     } else if let Some(token) = name.strip_suffix(".DetachRuneFromItem") {
-        let Some(&slot) = n.first() else { return };
+        let Some(slot) = numbers.next() else { return };
         let Some(rune) = item_at_mut(tree, token).and_then(|i| i.runes.get_mut(usize::try_from(slot).ok()?)?.take())
         else {
             return;
@@ -234,7 +233,10 @@ mod tests {
         assert_eq!(tree.get("Party.Backpack.0.RuneSlotMask"), Some("3".into()));
         assert_eq!(tree.count("Party.Backpack"), 1);
         assert_eq!(tree.count("Party.Members.0.Equipment"), 1);
-        view_changed(&mut tree, "Party.Members.0.Equipment.0.AttachRuneToItem 20 0");
+        view_changed(
+            &mut tree,
+            "Party.Members.0.Equipment.0.AttachRuneToItem ignored 20 ignored 0 99",
+        );
         assert_eq!(tree.count("Party.Backpack"), 0);
         assert_eq!(tree.get("Party.Members.0.Equipment.0.RuneSlots.0"), Some("20".into()));
         view_changed(&mut tree, "Party.Members.0.Equipment.0.DetachRuneFromItem 1");

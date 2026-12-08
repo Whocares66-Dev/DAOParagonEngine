@@ -20,6 +20,8 @@ use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::worldmap::journey::TravelState;
 use crate::world::worldmap::{Pin, WorldMap};
+use std::fmt::Write as _;
+use std::io::Write as _;
 
 /// The world map as the movie reads it (`WorldMap.PrimaryMap.*`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -58,7 +60,11 @@ impl WorldMapView {
             kind: map.kind(),
             other: wm.secondary().map(|(_, m)| m.kind()),
             resource: resource(map.kind()),
-            pins: wm.pins_of(id).map(|(_, p)| pin_view(p, text)).collect(),
+            pins: {
+                let mut pins = Vec::with_capacity(map.pins().len());
+                pins.extend(wm.pins_of(id).map(|(_, p)| pin_view(p, text)));
+                pins
+            },
             player_area: wm.player_area(map).to_owned(),
             travel_status: wm.travel_state().number(),
             // The attribute is unsigned (`SmartData::Attribute<unsigned int>`): a script's negative number reads as its
@@ -118,7 +124,7 @@ pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mu
             let from = a.next().unwrap_or("");
             match a.next().and_then(index) {
                 Some(index) if f.world_map_travel(from, index) => {
-                    let tag = t.worldmap.pins.get(index).map(|p| p.tag.clone());
+                    let tag = t.worldmap.pins.get(index).map(|p| p.tag.as_str());
                     log.push(format!("world map: travel to {tag:?} from {from}"));
                 }
                 Some(_) => {}
@@ -237,11 +243,20 @@ fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelP
 /// save keeps). `WorldMap.PrimaryMap.Locations.<n>.RecentlyActivated` is the primary map's n-th pin; "true" or "1" sets
 /// it, any other text clears it. Each write is taken out of the tree. True where a pin took one.
 pub fn take_recently_activated(tree: &mut Tree, wm: &mut WorldMap) -> bool {
-    let pins: Vec<u32> = wm.primary().map_or_default(|(_, m)| m.pins().to_vec());
-    take_pin_writes(tree, &pins, "WorldMap.PrimaryMap", "RecentlyActivated", |pin, v| {
-        wm.set_pin_recently_activated(pin, matches!(v, "true" | "1"));
-        true
-    })
+    let Some((map, primary)) = wm.primary() else {
+        return false;
+    };
+    take_indexed_pin_writes(
+        tree,
+        primary.pins().len(),
+        "WorldMap.PrimaryMap",
+        "RecentlyActivated",
+        |n, v| {
+            let pin = wm.map(map).expect("the primary map is still present").pins()[n];
+            wm.set_pin_recently_activated(pin, matches!(v, "true" | "1"));
+            true
+        },
+    )
 }
 
 /// The movie's writes of one field of a map's pins, each taken out of the tree: `<map>.Locations.<n>.<field>` is the
@@ -254,10 +269,36 @@ pub(crate) fn take_pin_writes(
     field: &str,
     mut apply: impl FnMut(u32, &str) -> bool,
 ) -> bool {
+    take_indexed_pin_writes(tree, pins.len(), map, field, |n, v| apply(pins[n], v))
+}
+
+fn take_indexed_pin_writes(
+    tree: &mut Tree,
+    count: usize,
+    map: &str,
+    field: &str,
+    mut apply: impl FnMut(usize, &str) -> bool,
+) -> bool {
+    const PATH_CAPACITY: usize = 128;
+    if tree.written.is_empty() {
+        return false;
+    }
+    // Keep the WorldMap and FadeMap paths on the stack. Reuse one buffer for longer paths.
+    let mut path = [0; PATH_CAPACITY];
+    let mut long_path = String::new();
     let mut taken = false;
-    for (n, &pin) in pins.iter().enumerate() {
-        if let Some(v) = tree.written.remove(&format!("{map}.Locations.{n}.{field}")) {
-            taken |= apply(pin, &v);
+    for n in 0..count {
+        let mut spare = path.as_mut_slice();
+        let key = if write!(spare, "{map}.Locations.{n}.{field}").is_ok() {
+            let len = PATH_CAPACITY - spare.len();
+            str::from_utf8(&path[..len]).expect("formatted path is UTF-8")
+        } else {
+            long_path.clear();
+            write!(long_path, "{map}.Locations.{n}.{field}").expect("writing to a String succeeds");
+            long_path.as_str()
+        };
+        if let Some(v) = tree.written.remove(key) {
+            taken |= apply(n, &v);
         }
     }
     taken
@@ -352,6 +393,7 @@ mod tests {
     fn the_movies_recently_activated_is_kept_on_the_primary_maps_pins() {
         let (mut w, _) = campaign();
         let path = format!("WorldMap.PrimaryMap.Locations.{LOTHERING}.RecentlyActivated");
+        let other = format!("WorldMap.PrimaryMap.Locations.0{LOTHERING}.RecentlyActivated");
         let flashed = |wm: &WorldMap| {
             let (id, _) = wm.primary().expect("the primary map");
             wm.pins_of(id)
@@ -359,12 +401,14 @@ mod tests {
                 .is_some_and(|(_, p)| p.recently_activated())
         };
         let mut tree = Tree::default();
+        tree.written.insert(other.clone(), "1".into());
+        assert!(!take_recently_activated(&mut tree, w.world_map_mut()));
         tree.written.insert(path.clone(), "1".into());
         assert!(take_recently_activated(&mut tree, w.world_map_mut()));
         assert!(flashed(w.world_map()));
         tree.written.insert(path, "false".into());
         assert!(take_recently_activated(&mut tree, w.world_map_mut()));
         assert!(!flashed(w.world_map()));
-        assert!(tree.written.is_empty());
+        assert_eq!(tree.written, [(other, "1".into())].into());
     }
 }
