@@ -1,0 +1,128 @@
+use super::event::{mapping_state, state_trigger};
+use super::{ActionKeys, Event, Remapping, merge_event};
+use crate::modes::InputModes;
+use crate::tables::{REGISTRATIONS, Registration};
+use crate::word::Modifiers;
+use std::collections::HashMap;
+
+/// One message entry: its text, sent when its key's event comes.
+#[derive(Clone, Debug, Default)]
+pub struct Mapper {
+    /// By the event's word with its modifiers (+0x14).
+    exact: HashMap<Event, Vec<&'static str>>,
+    /// By the word without them, for entries keyed whatever is held (+0x38).
+    any: HashMap<Event, Vec<&'static str>>,
+}
+
+impl Mapper {
+    /// The mapper as the actions' keys make it. An action's entry is filed under its key put with the entry's state
+    /// (`GroupedInputs::SetKey` 0x00893A40 hands each of the slot's mapper entries the key, and
+    /// `InputMapper::SetMappingValue` 0x0087D5A0 files the entry again under [`merge_event`] of the key and the entry's
+    /// state, storing both): the event the key's own device makes, so a keyboard key given to a wheel's mapping sends
+    /// its text on the key's press, and the wheel given to a key's mapping on a notch. A key the state cannot go with
+    /// merges to none and none, an entry no event reaches.
+    ///
+    /// Left: the exe merges with the state the entry holds, which is the last merge's, not the registered one, so an
+    /// entry once merged to none (a key its action refuses, which only `LoadFromConfig` 0x00895783 can give it, with no
+    /// `IsKeyValid` asked) takes no later key until the keys are cleared. Here each build merges with the registered
+    /// state; for every pair that does not merge to none the two give the same entry.
+    pub fn build(keys: &ActionKeys) -> Self {
+        let mut m = Self::default();
+        for r in REGISTRATIONS {
+            match *r {
+                Registration::Message { action, trigger, text } => {
+                    for slot in 0..2 {
+                        let (word, state) = merge_event(keys.get(action, slot), mapping_state(action, trigger));
+                        if word.is_none() {
+                            continue;
+                        }
+                        if let Some(trigger) = state_trigger(state) {
+                            m.exact.entry(Event { word, trigger }).or_default().push(text);
+                        }
+                    }
+                }
+                Registration::FixedMessage {
+                    key,
+                    trigger,
+                    text,
+                    any_modifiers,
+                } => {
+                    let map = if any_modifiers { &mut m.any } else { &mut m.exact };
+                    let word = if any_modifiers { key.with(Modifiers::NONE) } else { key };
+                    map.entry(Event { word, trigger }).or_default().push(text);
+                }
+                _ => {}
+            }
+        }
+        m
+    }
+
+    /// The message texts an event sends, in the order they were registered.
+    pub fn texts(&self, event: Event) -> impl Iterator<Item = &'static str> + '_ {
+        let bare = Event {
+            word: event.word.with(Modifiers::NONE),
+            ..event
+        };
+        let exact = self.exact.get(&event).into_iter().flatten();
+        let any = self.any.get(&bare).into_iter().flatten();
+        exact.chain(any).copied()
+    }
+
+    /// `InputMapper::CollectMessages` (0x0087C950): the event's message texts in order, each kept only if the groups on
+    /// let it through (`InputModes::AllowsText` 0x0088F430, the test at 0x0087CA39); a barred text is passed over and
+    /// the walk goes on to the next (0x0087CA9F). The exe is handed one key's list at a time by `InputMapper::Dispatch`
+    /// (0x0087D690), the word's with its modifiers (0x0087D7CF) then the word's without (0x0087D8A6): [`Mapper::texts`]
+    /// gives the two in that order.
+    ///
+    /// Not ported: a text let through whose name the binding registry has no class for (`Messages::FromBindingText`
+    /// 0x007957D0 null) ends its list's walk (0x0087CA4E). Of the mapper's names only `CursorScrollUpMessage`,
+    /// `CursorScrollDownMessage` and `StopDragSelectMessage` have no class there (`Messages::RegisterFactories`
+    /// 0x0078D1A0 files every other, `DragonAgeGUISystem` 0x00613B40 `InvokeCallbackMessage`), and no group's rule
+    /// allows those three: only `MapInputs` lets every text through, and the exe names that group only where it makes
+    /// it (0x006DE6A9), never to turn it on. So they stop at the gate and the null is not met.
+    pub fn collect_messages<'a>(
+        &'a self,
+        event: Event,
+        modes: &'a InputModes,
+    ) -> impl Iterator<Item = &'static str> + 'a {
+        self.texts(event).filter(|text| modes.allows_text(text))
+    }
+
+    /// `InputMapper::Dispatch` (0x0087D690), the frame's events taken whole. While a key is waited for (the mapper's
+    /// remapping byte +0x5C, read once as the dispatch begins, 0x0087D6F4) each event goes out raw and ungated
+    /// (`RawInputMessage`, 0x0087D9A5) to the remap ([`Remapping::raw_input`]) and none sends a message. Else each
+    /// event's texts are gated ([`Self::collect_messages`]) against the groups as they stand when the dispatch begins:
+    /// every event is mapped before any message is handled, so a message that changes the mode or the groups does not
+    /// change what the same frame's other keys send.
+    pub fn dispatch(
+        &self,
+        events: &[Event],
+        modes: &InputModes,
+        remapping: &mut Remapping,
+        keys: &mut ActionKeys,
+    ) -> Dispatched {
+        let mut dispatched = Dispatched::default();
+        if remapping.is_on() {
+            for event in events {
+                dispatched.remapped |= remapping.raw_input(keys, event.word);
+            }
+        } else {
+            for event in events {
+                dispatched.messages.extend(self.collect_messages(*event, modes));
+            }
+        }
+        dispatched
+    }
+}
+
+/// What a frame's key events came to ([`Mapper::dispatch`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dispatched {
+    /// The message texts the gate let through, in the events' order, each event's in its lists' order.
+    pub messages: Vec<&'static str>,
+    /// The remap set a key on an action: the actions' keys changed, and the mapper and bindings are to be built again.
+    pub remapped: bool,
+}
+
+#[cfg(test)]
+mod tests;
