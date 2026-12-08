@@ -700,7 +700,7 @@ mod tests {
             assert!(
                 paragon_math::random::UNIT_SCALE < 1.0 / 32767.0,
                 "under the double 1/32767"
-            )
+            );
         };
         for seed in [5u32, 600, 0x1357_9BDF] {
             let (p, _) = sample_volume(&cylinder([0.0, 0.0, 1.0], false, true, false), &mut Lcg(seed));

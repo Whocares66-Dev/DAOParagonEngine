@@ -167,7 +167,8 @@ pub const BILLBOARD_WEIGHT_HALF: f64 = 0.5;
 /// The alpha multiplier of a tree with collision objects while the roofs fade (`UpdateAlphaMultiplier` 0x0052CC60:
 /// max(cutoff 0x00BF73FC, 0.12 at 0x00AF6E98), for a model whose +0x1BC has bit 0x40000000, 0x0052CC84..0x0052CD3D).
 pub fn cut_alpha(cutoff: f32) -> f32 {
-    cutoff.max(0.12)
+    // 0x0052CCA5 keeps an unordered cutoff. Rust max would discard its NaN.
+    if cutoff < 0.12 { 0.12 } else { cutoff }
 }
 
 /// An instance's size for its levels of detail: the length of half its box times its scale
@@ -193,7 +194,9 @@ pub fn lod_distances(size: f32, draw_distance: i32) -> (f32, f32) {
         3 => (0.001, 0.004),
         _ => (1.0, 1.0),
     };
-    let t = f64::from((size.clamp(2.0, 30.0) - 2.0) / 28.0);
+    // 0x0052E27C/0x0052E2A1 choose the lower bound on unordered size.
+    let size = if size.is_nan() { 2.0 } else { size.clamp(2.0, 30.0) };
+    let t = f64::from((size - 2.0) / 28.0);
     let lerp = |least: f64, most: f64| (t * (most - least) + least) as f32;
     (
         // Near: between the least 15 and the most 20 (0x00BF73E0, 0x00BF73E4) by the size (0x0052E260), times the draw
@@ -208,11 +211,12 @@ pub fn lod_distances(size: f32, draw_distance: i32) -> (f32, f32) {
 /// which SetGraphicsDetailLevel (0x00458EB0) sets by VideoOptions.GraphicsDetailLevel: 0.5, 1, 1.2, 1.5
 /// ([`TreeLodFactor::detail`]). Other modes also multiply by min(3, 60° / fov), in the host's `apply_tree_camera`.
 pub fn lod_factor(detail: i32) -> f32 {
-    match detail.clamp(0, 3) {
+    match detail {
         0 => 0.5,
         1 => 1.0,
-        2 => 1.2,
-        _ => 1.5,
+        3 => 1.5,
+        // 0x00458EF7-0x00458F1A: every other level takes the default branch.
+        _ => 1.2,
     }
 }
 

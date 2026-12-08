@@ -50,7 +50,6 @@ pub const PIXEL_ASPECT_BAND: f64 = 0.05;
 /// (+0x54), and inverts when it is neither 0 nor 2. The mode asked for is the primary display's (a null device name,
 /// 0x0086A561), whose desktop position is always (0, 0): the word is 0 and the branch is never taken, however the
 /// display is turned.
-#[cfg_attr(not(test), allow(dead_code))] // for a stretched fullscreen mode, which Paragon does not offer
 pub fn pixel_aspect(display: (u32, u32), back: (u32, u32), fullscreen: bool, disabled: bool) -> f32 {
     if !fullscreen || disabled || display.0 == 0 || display.1 == 0 || back.0 == 0 || back.1 == 0 {
         return 1.0;

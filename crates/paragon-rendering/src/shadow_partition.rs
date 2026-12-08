@@ -268,7 +268,11 @@ const CAMERA_TURN_COSINE: f32 = 0.95;
 pub fn camera_jumped(last: (Vec3, Vec3), now: (Vec3, Vec3)) -> bool {
     let (was_at, was_facing) = last;
     let (at, facing) = now;
-    at.distance_squared(was_at) > CAMERA_JUMP_SQUARED || facing.dot(was_facing) < CAMERA_TURN_COSINE
+    // 0x004529F1 (JNP after TEST AH,5) invalidates on unordered distance too.
+    matches!(
+        at.distance_squared(was_at).partial_cmp(&CAMERA_JUMP_SQUARED),
+        Some(std::cmp::Ordering::Greater) | None
+    ) || facing.dot(was_facing) < CAMERA_TURN_COSINE
 }
 
 /// A map's bounds in the sun's frame as last kept (the partition's +0x640 and +0x650), and whether any figure was in

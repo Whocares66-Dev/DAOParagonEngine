@@ -6,7 +6,7 @@
 //! applied (the `!=` of 0x004C0E50 on the two texts):
 //! - `VideoOptions.EnableShadows` (0x005E18BB, `JZ` over the call when unchanged): the flag takes the option's byte
 //!   (0x005E18CD);
-//! - `VideoOptions.GraphicsDetailLevel` (0x005E1B7C, after the first): `SetGraphicsDetailLevel` (0x00458EB0), which
+//! - `VideoOptions.GraphicsDetailLevel` (0x005E1B77, after the first): `SetGraphicsDetailLevel` (0x00458EB0), which
 //!   sets the flag for any level but 0 and clears it for 0 (each of its four branches by the level: 0, 1, 3 and the
 //!   rest), whatever `EnableShadows` says, and gives the maps the level (`ShadowMaps::SetDetailLevel`).
 //!
@@ -156,7 +156,7 @@ impl ShadowMaps {
     }
 
     /// `CClientOptions::ApplyChangedOptions` (0x005E1370): the shadows option first (0x005E18BB), then the level
-    /// (0x005E1B7C), each where it differs from the value last applied.
+    /// (0x005E1B77), each where it differs from the value last applied.
     pub fn apply_changed_options(&mut self, options: &impl ShadowOptions) {
         let shadows = shadows_option_of(options);
         if shadows != self.applied_shadows {
@@ -256,7 +256,7 @@ impl ShadowReach {
         self.drawn = true;
         let far = self.far_reach_squared.sqrt();
         self.reset_matrices();
-        if far <= near { near } else { far }
+        if far > near { far } else { near }
     }
 
     /// `Renderer::ShadowMaps::Update` (0x00453900) for a frame: with the maps on (bit 2 of `s_flags`, the test at
@@ -311,8 +311,9 @@ pub fn update_splits_widened(near: f32, far: f32, blend: f32) -> (f32, f32) {
 /// and then capped at the camera's far clip (`s_cameraFar` 0x00BF20A8; the compares at 0x004537E9 and 0x0045380A,
 /// stored to +0x794). `SetCamera` (0x00452960) sets both clips from the camera (its slots 0x94 and 0x40).
 pub fn update_splits_slices(camera_near: f32, camera_far: f32, near: f32, far: f32) -> [(f32, f32); 2] {
-    let held = if far <= near { near } else { far };
-    let far = if camera_far <= held { camera_far } else { held };
+    // 0x004537F0 and 0x00453813 also take their branches when unordered.
+    let held = if far > near { far } else { near };
+    let far = if camera_far > held { held } else { camera_far };
     [(camera_near, near), (near, far)]
 }
 
@@ -362,7 +363,7 @@ mod tests {
     }
 
     /// SetGraphicsDetailLevel 0x00458EB0: a changed level sets the flag for any level but 0 and clears it for 0,
-    /// whatever EnableShadows says, and the maps are given the level; ApplyChangedOptions (0x005E1B7C) runs it after
+    /// whatever EnableShadows says, and the maps are given the level; ApplyChangedOptions (0x005E1B77) runs it after
     /// the shadows option's own, and not at all for an unchanged level (0x005E1B65).
     #[test]
     fn set_graphics_detail_level_0x00458eb0_sets_the_flag_by_the_level_not_the_option() {

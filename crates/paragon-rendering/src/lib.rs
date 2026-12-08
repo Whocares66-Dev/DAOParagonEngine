@@ -21,3 +21,6 @@ pub mod tree_lod;
 pub mod vignette;
 pub mod visual_effect;
 pub mod weapon_trail;
+
+#[cfg(test)]
+mod contract_tests;
