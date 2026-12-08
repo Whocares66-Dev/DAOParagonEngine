@@ -7,11 +7,15 @@ use bevy::prelude::*;
 /// A game loaded, by the load screen, the death screen's Load last save or the remote control (#159): every screen let
 /// go and the front end the game's, from the start menu too.
 pub fn into_game(world: &mut World) {
-    close_screens(world);
     // Without the interface (PARAGON_GUI=off) there are no screens.
-    if let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>() {
-        tree.lock().front_end = 2;
+    let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>().cloned() else {
+        return;
+    };
+    let mut tree = tree.lock();
+    if rules::has_rules(world) {
+        tree.close_screens(paragon_core::world::World::from_ecs_mut(world));
     }
+    tree.front_end = 2;
 }
 
 /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the
@@ -50,5 +54,7 @@ pub(super) fn close_screens(world: &mut World) {
     if !rules::has_rules(world) {
         return;
     }
-    tree.lock().close_screens(rules::rules_mut(world));
+    // Dismissing a modal can finish its GUI mode and update the world's screen state.
+    tree.lock()
+        .close_screens(paragon_core::world::World::from_ecs_mut(world));
 }

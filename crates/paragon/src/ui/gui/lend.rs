@@ -45,7 +45,7 @@ impl<'a> Lending<'a> {
             && world.contains_resource::<CharGenState>()
     }
 
-    /// The app's world lent ([`Self::can_lend`] says it can be), marked changed as the rules written are.
+    /// Lends the app's world so movie hooks can answer script calls synchronously.
     pub(super) fn new(
         lend: &'a Lend,
         world: &'a mut bevy::prelude::World,
@@ -55,7 +55,7 @@ impl<'a> Lending<'a> {
         let job = std::mem::take(&mut *world.resource_mut::<crate::ui::saves::SaveJob>());
         let chargen = std::mem::take(&mut *world.resource_mut::<CharGenState>());
         let stand_in = spare.take().unwrap_or_default();
-        let rules = std::mem::replace(crate::scripting::rules::rules_mut(world), stand_in);
+        let rules = std::mem::replace(paragon_core::world::World::from_ecs_mut(world), stand_in);
         *lend.0.borrow_mut() = Some(Lent {
             world: rules,
             cache,

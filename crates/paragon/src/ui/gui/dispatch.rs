@@ -202,9 +202,15 @@ pub(crate) fn with_cx<T>(world: &mut World, tree: &SharedTree, call: impl FnOnce
 
 /// What the movies asked the engine to do. A click on a quickbar slot is `GameModeController.PerformAbility <ability>
 /// <creature> <item>`: aim.rs `perform_ability`, as the engine's `PerformAbilityMessage` handler (0x00711B50).
-/// Exclusive: each message is answered by the rules over the whole world (its scripts at once), between which the app's
-/// own answers are kept.
-pub(super) fn actions(world: &mut World, mut logged: Local<std::collections::HashSet<String>>) {
+/// Queues dispatch only when there are posted messages. Handlers can run scripts synchronously and post replies
+/// that must be handled in the same pass.
+pub(super) fn actions(messages: Option<Res<Messages>>, mut commands: Commands) {
+    if messages.is_some_and(|messages| !messages.0.lock().unwrap().is_empty()) {
+        commands.run_system_cached(deliver_actions);
+    }
+}
+
+fn deliver_actions(world: &mut World, mut logged: Local<std::collections::HashSet<String>>) {
     if !super::scripts_ready(world)
         || !world.contains_resource::<Messages>()
         || !world.contains_resource::<SharedTree>()
@@ -309,7 +315,7 @@ pub(super) fn actions(world: &mut World, mut logged: Local<std::collections::Has
             .and_then(|a| a.parse::<i64>().ok())
         {
             // `CenterOnObjectMessage` (0x0070C140): the object selected, the camera snapped to the controlled creature.
-            let target = crate::ui::hud::center_on_object(rules::rules_mut(world), id as u32);
+            let target = crate::ui::hud::center_on_object(paragon_core::world::World::from_ecs_mut(world), id as u32);
             world.write_message(target);
         } else if message.trim() == "GameModeController.SkipDialogMessage" {
             // The slideshow's click, Enter or Space (Slideshow.as's listener): `SkipDialogMessage`, the message the

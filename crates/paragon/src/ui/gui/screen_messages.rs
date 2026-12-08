@@ -512,8 +512,20 @@ pub(super) fn screen_message(
 /// ShowCraftingGUI, OpenItemUpgradeGUI, OpenFadeMap), each handed to the GUI system once, in order, as each command's
 /// `Messages::Send` does in its call; a scene shown runs what a message's show runs. Kept until the game is up.
 ///
-/// Exclusive: a scene's show runs the rules whole (its scripts at once).
-pub(super) fn script_screen_asks(world: &mut World) {
+/// Showing a scene can run scripts synchronously, so defer only when there are requests to open.
+pub(super) fn script_screen_asks(
+    tree: Option<Res<SharedTree>>,
+    interface: Option<Res<paragon_core::gui::Interface>>,
+    mut commands: Commands,
+) {
+    if interface.is_some_and(|interface| !interface.screen_asks.is_empty())
+        && tree.is_some_and(|tree| tree.lock().front_end == 2)
+    {
+        commands.run_system_cached(deliver_screen_asks);
+    }
+}
+
+fn deliver_screen_asks(world: &mut World, mut asks: Local<Vec<paragon_core::gui::panels::openers::ScreenAsk>>) {
     let Some(tree) = world.get_resource::<SharedTree>() else {
         return;
     };
@@ -525,9 +537,14 @@ pub(super) fn script_screen_asks(world: &mut World) {
         return;
     }
     let tree = tree.clone();
-    let asks = std::mem::take(&mut world.resource_mut::<paragon_core::gui::Interface>().screen_asks);
-    for ask in asks {
-        let shown = tree.lock().handle_screen_ask(rules::rules_mut(world), ask);
+    std::mem::swap(
+        &mut *asks,
+        &mut world.resource_mut::<paragon_core::gui::Interface>().screen_asks,
+    );
+    for ask in asks.drain(..) {
+        let shown = tree
+            .lock()
+            .handle_screen_ask(paragon_core::world::World::from_ecs_mut(world), ask);
         info!("gui: {ask:?}: {shown:?}");
         // The container's own inventory is its view: shown, it keeps the container the others let go.
         if let Some(screen) = shown.filter(|_| ask != paragon_core::gui::panels::openers::ScreenAsk::Container) {
@@ -665,33 +682,40 @@ fn abilities_chains(
 /// While the level-up screen is up its three lists are kept for the creature (the engine answers `FindAbilityChains` as
 /// the message is sent, before the movie's next statement reads the list, which a message taken a frame later cannot
 /// do): made again when the creature's abilities, level or attributes change. The skills' and the spells' screen
-/// likewise, for the creature selected, in the book's mode (gui_abilities.rs). Exclusive: the lists are made by the
-/// rules over the whole world.
-pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64)>>, mut abilities: Local<Vec<i32>>) {
+/// likewise, for the creature selected, in the book's mode (gui_abilities.rs).
+pub(super) fn levelup_chains(tree: Option<Res<SharedTree>>, mut was_open: Local<bool>, mut commands: Commands) {
+    let Some(tree) = tree else { return };
+    let tree = tree.lock();
+    let selected = if tree.up(Screen::LevelUp) {
+        Some((tree.levelup, None))
+    } else {
+        paragon_core::gui::panels::abilities::kind_of_selected(&tree).map(|(creature, kind)| (creature, Some(kind)))
+    };
+    let reopened = selected.is_some() && !*was_open;
+    *was_open = selected.is_some();
+    if let Some((creature, kind)) = selected {
+        commands.run_system_cached_with(update_chains, (creature, kind, reopened));
+    }
+}
+
+fn update_chains(
+    In((creature, kind, reopened)): In<(u32, Option<i32>, bool)>,
+    world: &mut World,
+    mut last: Local<Option<(u32, u64)>>,
+    mut abilities: Local<Vec<i32>>,
+) {
     use std::hash::{Hash, Hasher};
 
-    let Some(tree) = world.get_resource::<SharedTree>() else {
-        return;
-    };
+    if reopened {
+        *last = None;
+    }
     if !super::scripts_ready(world) {
         return;
     }
-    let selected_kind;
-    let (creature, mode, kinds) = {
-        let tree = tree.lock();
-        if tree.up(Screen::LevelUp) {
-            (tree.levelup, 2, &[1, 2, 3][..])
-        } else if let Some((id, kind)) = paragon_core::gui::panels::abilities::kind_of_selected(&tree) {
-            selected_kind = kind;
-            (
-                id,
-                paragon_core::gui::panels::abilities::SPELLBOOK,
-                std::slice::from_ref(&selected_kind),
-            )
-        } else {
-            *last = None;
-            return;
-        }
+    let (mode, kinds) = if kind.is_some() {
+        (paragon_core::gui::panels::abilities::SPELLBOOK, kind.as_slice())
+    } else {
+        (2, &[1, 2, 3][..])
     };
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let w = rules::rules(world);
@@ -716,7 +740,9 @@ pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64
         return;
     }
     *last = Some(now);
-    let tree = tree.clone();
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
     rules::with_scripts(world, |world, install, cache, talks| {
         let Some(talks) = talks else { return };
         for &kind in kinds {

@@ -353,8 +353,8 @@ mod tests {
             }),
             ..EffectData::default()
         };
-        crate::scripting::rules::rules_mut(app.world_mut())
-            .tell(paragon_core::game::effects::CameraShakeApplied { holder: 1, effect });
+        app.world_mut()
+            .write_message(paragon_core::game::effects::CameraShakeApplied { holder: 1, effect });
     }
 
     fn shake(app: &mut App) -> Mut<'_, paragon_core::camera::CameraShake> {

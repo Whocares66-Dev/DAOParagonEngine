@@ -17,6 +17,7 @@ use paragon_core::audio::event::Repeat;
 use paragon_core::audio::sound_set::{ProjectStep, disables_2da_probabilities};
 use paragon_core::gui::sound::SoundRequest;
 use paragon_data::tables::Tables;
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -66,7 +67,7 @@ impl Plugin for GameSoundPlugin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum InterfaceSound {
     /// `PlayGUISound`: a row of `sound_gui` and a column.
-    Play(i32, String),
+    Play(i32, Cow<'static, str>),
     /// `StopGUISound`: the same.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the interface movies ask; without them nothing does
     Stop(i32, String),
@@ -88,7 +89,7 @@ impl InterfaceSounds {
     }
 
     pub fn push(&self, row: i32, column: &str) {
-        self.send(InterfaceSound::Play(row, column.to_owned()));
+        self.send(InterfaceSound::Play(row, Cow::Owned(column.to_owned())));
     }
 
     #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the interface movies ask; without them nothing does
@@ -113,12 +114,20 @@ fn interface_sounds(
     install: Res<crate::world::level::Install>,
     listener: Res<crate::audio::mixer::Listener>,
     mut mixer: ResMut<Mixer>,
+    mut taken: Local<Vec<InterfaceSound>>,
 ) {
     let _phase = paragon_assets::profile::phase("sys gamesound::interface_sounds");
-    let taken = std::mem::take(&mut *sounds.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-    for sound in taken {
+    {
+        let mut queue = sounds.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if queue.is_empty() {
+            return;
+        }
+        std::mem::swap(&mut *taken, &mut *queue);
+    }
+    for sound in taken.drain(..) {
         let (row, column) = match &sound {
-            InterfaceSound::Play(row, column) | InterfaceSound::Stop(row, column) => (*row, column.as_str()),
+            InterfaceSound::Play(row, column) => (*row, column.as_ref()),
+            InterfaceSound::Stop(row, column) => (*row, column.as_str()),
             InterfaceSound::Event(path) => {
                 crate::audio::creature_sound::start_event(
                     &mut mixer,
@@ -192,12 +201,8 @@ fn sound_set_line(
         .trim()
         .to_ascii_lowercase();
     let count = install.table_number(&format!("sst_{set}.gda"), entry, "Count").ok()? as i32;
-    let strid = |row: i32| {
-        install
-            .table_number(&format!("sse_{set}.gda"), row, "StrID")
-            .ok()
-            .map(|v| v as i32)
-    };
+    let entries = format!("sse_{set}.gda");
+    let strid = |row: i32| install.table_number(&entries, row, "StrID").ok().map(|v| v as i32);
     let tables = paragon_core::audio::sound_set::EntryTables {
         count,
         lines: (0..count.max(0)).map(|i| strid(entry * 100 + i)).collect(),
@@ -374,15 +379,13 @@ fn script_requests(
 ) {
     let _phase = paragon_assets::profile::phase("sys gamesound::script_requests");
     let install = &r.install.0;
-    let steps: Vec<_> = r.steps.read().cloned().collect();
-    let requests: Vec<_> = r.requests.read().cloned().collect();
     let mixer = &mut *output.mixer;
     let ambience = &mut *output.ambience;
     // The sets `SetSoundSet` (0x006BD0E0) assigned: each project's `Disable2DAProbabilities` raises the creature's flag
     // (+0x969) at the assignment (0x006BD1EB), never lowered, before any of this frame's barks. The manager holds each
     // project once per load (0x005BA220) and lets it go, its shuffle bags with it, at its last unload (0x005B8630): the
     // set a creature left or was destroyed with, in the order the calls were made.
-    for step in steps {
+    for step in r.steps.read() {
         match step {
             ProjectStep::Unload(set) => {
                 bags.unload_project(&set.trim().to_ascii_lowercase());
@@ -394,7 +397,7 @@ fn script_requests(
                 if load_sound_set(&mixer.bank, &lower)
                     && let Some(mut c) = output
                         .table
-                        .entity(creature)
+                        .entity(*creature)
                         .and_then(|e| output.creatures.get_mut(e).ok())
                 {
                     c.voice.ignores_probabilities = true; // 0x006BD1ED
@@ -402,12 +405,12 @@ fn script_requests(
             }
         }
     }
-    for request in requests {
+    for request in r.requests.read() {
         match request {
             // `PlayGUISound` (the party's selection's Click, 0x006368F0): the interface sounds play it
             // (`interface_sounds`).
             SoundRequest::Gui { row, column } => {
-                r.interface.push(row, column);
+                r.interface.send(InterfaceSound::Play(*row, Cow::Borrowed(column)));
             }
             // `ScriptCommand::PLAYSOUND` (0x0065CEB0) calls `SoundManager::PlayOneShot(path, &position, 0, 0)`
             // (0x005BC7F0): the event resolved, placed (`Set3DPosition`, which a 2-D event does not hear) and
@@ -420,7 +423,7 @@ fn script_requests(
                 crate::audio::creature_sound::start_event(
                     mixer,
                     &listener,
-                    &event,
+                    event,
                     position.glam(),
                     true,
                     true,
@@ -444,15 +447,15 @@ fn script_requests(
                     "engine",
                 );
             }
-            SoundRequest::Stop { event } => mixer.stop_sound(&event),
+            SoundRequest::Stop { event } => mixer.stop_sound(event),
             SoundRequest::MusicIntensity(n) => {
-                output.music.write(MusicCommand::State(n as i32));
+                output.music.write(MusicCommand::State(*n as i32));
             }
             SoundRequest::MusicVolumeState { trigger, state } => {
-                if let Some(o) = output.table.entity(trigger).and_then(|e| output.objects.get(e).ok()) {
+                if let Some(o) = output.table.entity(*trigger).and_then(|e| output.objects.get(e).ok()) {
                     output.music.write(MusicCommand::RegionState {
                         tag: o.tag.clone(),
-                        state,
+                        state: *state,
                     });
                 }
             }
@@ -467,10 +470,13 @@ fn script_requests(
                 // scene or within earshot; what follows the draw (0x006B58BB bag draw, 0x006B5A78 roll) is
                 // playback alone.
                 let (found, voice_playing, forced, female) = {
-                    let voice = output.table.entity(creature).and_then(|e| output.creatures.get(e).ok());
+                    let voice = output
+                        .table
+                        .entity(*creature)
+                        .and_then(|e| output.creatures.get(e).ok());
                     let found = r
                         .objects
-                        .entity(creature)
+                        .entity(*creature)
                         .and_then(|e| r.creatures.get(e).ok())
                         .and_then(|entity| Some((entity, crate::transforms::world_transform(&r.transforms, entity)?)));
                     // The creature's model's voice (0x006B579D, `IsVoicePlaying` 0x00A5C9E0): none tested where
@@ -481,8 +487,8 @@ fn script_requests(
                         r.barking.iter().any(|s| s.0 == creature_voice)
                     });
                     let forced = paragon_core::audio::sound_set::for_script_play_sound_set_gate(
-                        entry,
-                        force,
+                        *entry,
+                        *force,
                         voice_playing,
                         voice.map_or("", |c| c.voice.sound_set.as_str()),
                     );
@@ -504,10 +510,13 @@ fn script_requests(
                 let Some((set, strref)) = sound_set_line(
                     install,
                     &mut output.random,
-                    output.table.entity(creature).and_then(|e| output.creatures.get(e).ok()),
+                    output
+                        .table
+                        .entity(*creature)
+                        .and_then(|e| output.creatures.get(e).ok()),
                     &mut bags,
-                    entry,
-                    probability,
+                    *entry,
+                    *probability,
                 ) else {
                     debug!("sound set: object {creature} entry {entry}: no line");
                     continue;
@@ -522,7 +531,7 @@ fn script_requests(
                 let at = r
                     .stage
                     .iter()
-                    .find(|(c, _)| c.0 == creature)
+                    .find(|(c, _)| c.0 == *creature)
                     .and_then(|(_, clone)| crate::transforms::world_transform(&r.transforms, clone))
                     .unwrap_or(at);
                 let creature_voice = crate::audio::VoiceSlot::Bark(entity);
@@ -561,7 +570,7 @@ fn script_requests(
                     output.speak.write(Speak {
                         slot: creature_voice,
                         clip,
-                        speaker: Some(creature),
+                        speaker: Some(*creature),
                         reverb: voice.reverb,
                         keep_previous: Some(true), // the 1 pushed at 0x0069FF40
                     });
@@ -607,20 +616,20 @@ fn script_requests(
             // The object's own: the scripts' sound commands name it by its id, an object of the area's own
             // sound list that the area's load made (level.rs) and the audio host follows.
             SoundRequest::StartObject(o) => {
-                let n = ambience.play(o);
+                let n = ambience.play(*o);
                 info!("sound object {o}: played ({n} objects)");
             }
             SoundRequest::StopObject(o) => {
-                for v in ambience.stop(o) {
+                for v in ambience.stop(*o) {
                     mixer.stop_event(v);
                 }
                 info!("sound object {o}: stopped");
             }
             SoundRequest::ActivateObject { object, active } => {
-                let n = ambience.set_active(object, active);
+                let n = ambience.set_active(*object, *active);
                 info!(
                     "sound object {object}: {} ({n} objects)",
-                    if active { "activated" } else { "deactivated" }
+                    if *active { "activated" } else { "deactivated" }
                 );
             }
         }
@@ -729,9 +738,9 @@ mod tests {
             row: 0x2B,
             column: "Click",
         };
-        rules::rules_mut(app.world_mut()).tell(click);
+        app.world_mut().write_message(click);
         let sounds = app.world().resource::<InterfaceSounds>().clone();
-        let played = vec![InterfaceSound::Play(0x2B, "Click".to_owned())];
+        let played = vec![InterfaceSound::Play(0x2B, Cow::Borrowed("Click"))];
         app.update();
         assert_eq!(queued(&sounds), played, "played in the frame asked");
         app.update();

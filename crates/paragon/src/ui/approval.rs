@@ -30,12 +30,15 @@
 //!   first of the type taken off.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::game::party::{PartyData, approval::ApprovalRecord};
 use paragon_core::gui::{AlertRequest, ApprovalNotice, ItemsReceived, LevelUpNotice, QuestBanner, QuestNotice};
+use paragon_core::world::WorldState;
 use paragon_core::world::codex::CodexUpdate;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object_table::Objects;
 
 use paragon_core::gui::panels::approval::*;
 
@@ -66,7 +69,11 @@ pub(crate) struct Notices<'w, 's> {
 /// Each frame: the approval records as the world holds them, and the notices the scripts raised taken into the alerts.
 /// The rules are read, not written: the alerts are the tree's.
 pub(crate) fn refresh(
-    w: rules::Rules,
+    state: Res<WorldState>,
+    party: Res<PartyData>,
+    table: Res<Objects>,
+    objects: Query<&Object>,
+    mut previous: Local<Vec<ApprovalRecord>>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     tree: Res<SharedTree>,
     talks: Res<Talks>,
@@ -75,26 +82,30 @@ pub(crate) fn refresh(
 ) {
     // The follower's name (`.ObjectID.Name`), read once a notice comes.
     let name = |id: u32| {
-        w.get(id)
+        table
+            .entity(id)
+            .and_then(|entity| objects.get(entity).ok())
             .map_or_else(String::new, |o| o.name.get_text(|id| talks.string(id)))
     };
     let mut tree = tree.lock();
     // Before the notices are taken in: they were raised on the party the world has now, whose container a new party's
     // constructor built empty (`Tree::set_party`).
-    tree.set_party(w.party());
-    tree.approvals.clear();
-    tree.approvals.extend(w.party_state().approval.iter().map(|r| {
-        ApprovalView {
-            id: r.follower,
-            approval: r.approval,
-            // The record's own description (its strref, kept through saves since #161).
-            description: r
-                .description
-                .filter(|&d| d > 0)
-                .and_then(|d| talks.string(d))
-                .unwrap_or_default(),
-        }
-    }));
+    tree.set_party(state.party());
+    if *previous != party.approval || talks.is_changed() || tree.approvals.len() != party.approval.len() {
+        tree.approvals.clear();
+        tree.approvals.extend(party.approval.iter().map(|r| {
+            ApprovalView {
+                id: r.follower,
+                approval: r.approval,
+                description: r
+                    .description
+                    .filter(|&d| d > 0)
+                    .and_then(|d| talks.string(d))
+                    .unwrap_or_default(),
+            }
+        }));
+        previous.clone_from(&party.approval);
+    }
     for &ApprovalNotice { follower, amount } in told.approvals.read() {
         info!("gui: approval notice {follower} {amount:+}");
         tree.alerts.add_approval_change(follower, name(follower), amount);
@@ -184,6 +195,7 @@ pub fn hide_uber(alerts: &mut Alerts, world: &paragon_core::world::World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scripting::rules;
 
     /// While the game is paused (an inventory or a party screen up: `Time<Virtual>` paused, so no fixed step runs and
     /// Bevy keeps every message written until the pause ends), an approval notice a rule raised on the paused screen
@@ -202,15 +214,11 @@ mod tests {
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         add_notices(&mut app);
         app.world_mut().resource_mut::<Time<Virtual>>().pause();
-        let follower = {
-            let world = rules::rules_mut(app.world_mut());
-            let follower = world.hero();
-            world.tell(ApprovalNotice {
-                follower,
-                amount: AMOUNT,
-            });
-            follower
-        };
+        let follower = app.world().resource::<paragon_core::world::WorldState>().hero();
+        app.world_mut().write_message(ApprovalNotice {
+            follower,
+            amount: AMOUNT,
+        });
         let shown = |app: &App| -> Vec<i32> {
             let tree = app.world().resource::<SharedTree>().lock();
             tree.alerts

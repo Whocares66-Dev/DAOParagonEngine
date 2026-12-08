@@ -20,7 +20,7 @@ use paragon_data::tables::Tables;
 /// world first: each `SetSelectedChar` (0x0060C830) the tree took since the last frame, in order
 /// (`paragon_core::gui::quickbar::set_selected_char`), then the one it holds. Exclusive: the step is a rule over the
 /// whole world.
-pub(super) fn quickbars_update(world: &mut World) {
+pub(super) fn quickbars_update(world: &mut World, mut asks: Local<Vec<u32>>) {
     use paragon_core::gui::GameMode;
 
     let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
@@ -29,22 +29,25 @@ pub(super) fn quickbars_update(world: &mut World) {
     if !super::scripts_ready(world) {
         return;
     }
-    let (selected, asks) = {
+    let selected = {
         let mut t = tree.lock();
-        (t.selected_char, std::mem::take(&mut t.selected_asks))
+        std::mem::swap(&mut *asks, &mut t.selected_asks);
+        t.selected_char
     };
     if !asks.is_empty() {
         rules::with_game(world, |f| {
-            for creature in asks {
+            for creature in asks.drain(..) {
                 paragon_core::gui::quickbar::set_selected_char(f, creature);
             }
         });
     }
-    let w = rules::rules_mut(world);
-    w.interface_mut().selected_char =
-        Some(selected.unwrap_or_else(|| paragon_core::game::party::selection::controlled(w.party_state())));
+    let selected = selected.unwrap_or_else(|| {
+        paragon_core::game::party::selection::controlled(world.resource::<paragon_core::game::party::PartyData>())
+    });
+    world.resource_mut::<paragon_core::gui::Interface>().selected_char = Some(selected);
+    let mode = world.resource::<paragon_core::game_modes::game_mode_controller::GameModeController>();
     if !matches!(
-        w.game_mode_controller().mode(),
+        mode.mode(),
         GameMode::Explore | GameMode::Combat | GameMode::Gui | GameMode::CharGen
     ) {
         return;
@@ -117,10 +120,9 @@ pub(super) fn refresh_tree(
     // (A level shown alone has the hero in no area: the last one made is the area shown.)
     let hero_area = w.get(w.place(w.hero()).map_or(0, |h| h.area));
     let area = hero_area.or_else(|| {
-        w.ids().into_iter().rev().find_map(|id| {
-            w.get(id)
-                .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Area)
-        })
+        w.objects()
+            .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Area)
+            .last()
     });
     if let Some(area) = area
         && !area_names.0.eq_ignore_ascii_case(&area.tag)
@@ -482,14 +484,21 @@ pub(super) fn refresh_tree(
                 .clone(),
         })
     };
-    tree.members = ids.iter().filter_map(|&id| view(id)).collect();
+    tree.members.clear();
+    tree.members.extend(ids.iter().filter_map(|&id| view(id)));
     // The party's pool (+0x244), `Party.PoolMembers`, each a creature's view (a member of the bar's is the one just
     // made), and the bar's summons (+0x100, `Party.Summons`), a slot each, as the bar's rebuild stores them
     // (0x00635F2E).
-    let pool: Vec<Member> = paragon_core::game::party::membership::pool(w)
-        .into_iter()
-        .filter_map(|id| tree.members.iter().find(|m| m.id == id).cloned().or_else(|| view(id)))
-        .collect();
+    let mut pool = std::mem::take(&mut tree.pool_members);
+    pool.clear();
+    pool.extend(
+        w.party_state()
+            .membership
+            .pool()
+            .iter()
+            .copied()
+            .filter_map(|id| tree.members.iter().find(|m| m.id == id).cloned().or_else(|| view(id))),
+    );
     tree.pool_members = pool;
     tree.summons = bar.summon_slots().map(&mut view);
     tree.selectable_members = bar.selectable;
@@ -500,14 +509,13 @@ pub(super) fn refresh_tree(
     // (`Attributes.34`, `35`, `36`) and the attributes as each assignment changes them (AttributeAdjuster observes
     // `Attributes.<n>.Total`).
     tree.chargen_creature = if tree.front_end == 1 { view(w.hero()) } else { None };
-    let module_name = paragon_core::gui::system::gui_external_get_current_module_name(w);
-    if tree.module_name != module_name {
-        tree.module_name = module_name;
+    let module_name = w.get(w.module()).map(|_| w.module_lists().module_name.as_str());
+    if tree.module_name.as_deref() != module_name {
+        tree.module_name = module_name.map(str::to_owned);
     }
     let controlled = paragon_core::game::party::selection::controlled(w.party_state());
     tree.in_camp = paragon_core::game::party::membership::in_camp(w);
     // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220).
-    let selection_now = paragon_core::game::party::selection::selection(w);
     let selection_changed = selection_changes.read().count() > 0;
     if tree.last_controlled != controlled || selection_changed {
         tree.on_selection_changed(controlled);
@@ -525,8 +533,11 @@ pub(super) fn refresh_tree(
     // `GuiFSCommand::GetObjectNameByID` (0x007160B0) answers any object's name (`GetObjectById`, its +0xD4 attribute):
     // the movie asks for the pool's, the tactics screen's per-follower targets and conditions, and for the objects a
     // row's TargetID and ConditionID name, which a follower that left the pool may still be.
-    tree.object_names = tree.pool_members.iter().map(|m| (m.id, m.name.clone())).collect();
-    for member in paragon_core::game::party::membership::pool(w) {
+    let mut object_names = std::mem::take(&mut tree.object_names);
+    object_names.clear();
+    object_names.extend(tree.pool_members.iter().map(|m| (m.id, m.name.clone())));
+    tree.object_names = object_names;
+    for &member in w.party_state().membership.pool() {
         let rows = paragon_core::ai::tactics::party_tactics::PartyTactics::of(w, member).map_or(&[][..], |t| t.rows());
         for e in rows {
             for id in [e.target_follower(), e.condition_follower()]
@@ -542,7 +553,12 @@ pub(super) fn refresh_tree(
         }
     }
     // The party's inventory, for the item list and `IsCommandValid`'s.
-    tree.selection = selection_now;
+    tree.selection.clear();
+    tree.selection
+        .extend(w.party_state().selection.ids().iter().copied().filter(|&id| {
+            w.get(id)
+                .is_some_and(|object| object.kind == paragon_core::world::state::object::ObjectType::Creature)
+        }));
     tree.hold = w.party_state().hold;
     tree.quickbar_locked = w.party_state().quickbar_locked;
     tree.quickbar_expand = w.party_state().quickbar_expand;
@@ -554,7 +570,9 @@ pub(super) fn refresh_tree(
     // (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's
     // ability row read once. An item slot shows its item (0x0062D760: SourceItem, its tag, name and template, and the
     // item's own icon in place of the ability's).
-    let mut slots = vec![Slot::default(); paragon_core::gui::quickbar::QUICKSLOTS as usize];
+    tree.slots.clear();
+    tree.slots
+        .resize_with(paragon_core::gui::quickbar::QUICKSLOTS as usize, Slot::default);
     if let Some(bar) = w.interface().quickbars.get(&selected_id) {
         for (&(b, n), record) in &bar.slots {
             let (ability, item) = (record.ability, record.item);
@@ -580,7 +598,7 @@ pub(super) fn refresh_tree(
                     .unwrap_or_default();
                 slot.source = Some(view);
             }
-            slots[n as usize] = slot;
+            tree.slots[n as usize] = slot;
         }
     }
     // How much of its cooldown an ability instance has left: its own timer's fraction left as the timer holds it (the
@@ -605,41 +623,24 @@ pub(super) fn refresh_tree(
             .get(&selected_id)
             .is_some_and(|bar| bar.pending(ability, tag))
     };
-    tree.slots = slots
-        .into_iter()
-        .enumerate()
-        .map(|(n, mut slot)| {
-            // The slot's record's tag: with its ability, the key of the instance the slot shows (`FindInstance`).
-            let tag = w
-                .interface()
-                .quickbars
-                .get(&selected_id)
-                .and_then(|bar| bar.slots.get(&(bar.current, n as i32)))
-                .map_or_default(|record| record.tag.clone());
-            slot.cooling = cooling(slot.ability, &tag);
-            slot.pending = slot.ability != 0 && pending(slot.ability, &tag);
-            // The slot's ability instance's IsError and Error, as the quickbar's step last published them
-            // (`PublishQuickslotReasons` 0x0071D2B0 through `SetInstanceError` 0x0062AFD0: IsError is Error other than
-            // -1).
-            let error = w
-                .interface()
-                .quickbars
-                .get(&selected_id)
-                .and_then(|bar| {
-                    let record = bar.slots.get(&(bar.current, n as i32))?;
-                    Some(bar.error(record.ability, &record.tag))
-                })
-                .unwrap_or(-1);
-            slot.unusable = slot.ability != 0 && error != -1;
-            slot.error = error;
-            // The instance's Status, which Engine_SetModalAbilityGUI sets (the slot's ActiveHighlight).
-            slot.status = w
-                .creature(selected_id)
-                .filter(|_| slot.ability != 0)
-                .map_or(0, |c| c.ability_status(slot.ability));
-            slot
-        })
-        .collect();
+    for (n, slot) in tree.slots.iter_mut().enumerate() {
+        // The slot's record's tag: with its ability, the key of the instance the slot shows (`FindInstance`).
+        let bar = w.interface().quickbars.get(&selected_id);
+        let record = bar.and_then(|bar| bar.slots.get(&(bar.current, n as i32)));
+        let tag = record.map_or("", |record| record.tag.as_str());
+        slot.cooling = cooling(slot.ability, tag);
+        slot.pending = slot.ability != 0 && pending(slot.ability, tag);
+        // `PublishQuickslotReasons` sets IsError when Error is anything other than -1.
+        let error = bar
+            .zip(record)
+            .map_or(-1, |(bar, record)| bar.error(record.ability, tag));
+        slot.unusable = slot.ability != 0 && error != -1;
+        slot.error = error;
+        slot.status = w
+            .creature(selected_id)
+            .filter(|_| slot.ability != 0)
+            .map_or(0, |c| c.ability_status(slot.ability));
+    }
     // GUIInventory's backpack view's entries' `AbilityInstance` (`Refresh` 0x007FB9CB): the selected character's
     // instance (`GetAbilityGuiInfo` 0x00719A70) for each entry's ability and tag, read as the quickbar's slots read
     // theirs.
@@ -687,7 +688,11 @@ pub(super) fn refresh_tree(
         .chain(tree.container.iter().flat_map(|c| &c.items))
         .chain(tree.store.iter().flat_map(|s| &s.items))
         .filter(|e| e.newly_acquired && w.item(e.id).is_some_and(|i| !i.newly_acquired))
-        .cloned()
+        .map(|entry| paragon_core::gui::tree::ItemView {
+            id: entry.id,
+            newly_acquired: true,
+            ..Default::default()
+        })
         .collect();
     Refreshed {
         world_map,

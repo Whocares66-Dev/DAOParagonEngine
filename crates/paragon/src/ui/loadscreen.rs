@@ -204,6 +204,7 @@ fn run(
     interface: Option<ResMut<Interface>>,
     marks: Option<Res<SaveMarks>>,
     world_map: Option<Res<WorldMap>>,
+    (generation, mut last_hold): (Option<Res<rules::RulesReplaced>>, Local<Option<(u32, bool)>>),
     mut commands: Commands,
 ) {
     let (Some(talks), Some(module), Some(_), Some(controller), Some(mut interface), Some(marks), Some(world_map)) =
@@ -260,7 +261,13 @@ fn run(
         );
     }
     let held = screen.up && screen.kind == Kind::WorldMap && screen.world_map;
-    commands.queue(move |world: &mut World| rules::rules_mut(world).set_world_map_load_screen(held));
+    let hold = (generation.as_deref().map_or(0, |generation| generation.0), held);
+    if *last_hold != Some(hold) || world_map.is_added() {
+        *last_hold = Some(hold);
+        commands.queue(move |world: &mut World| {
+            paragon_core::world::World::from_ecs_mut(world).set_world_map_load_screen(held);
+        });
+    }
 }
 
 fn advance_outro(screen: &mut LoadScreen, loading: bool, compiling: &Compiling, drew_level: bool) {

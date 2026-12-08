@@ -59,7 +59,9 @@ use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::input::InputState;
 use paragon_core::input::cursor::{Early, Idle, ModeCursor, Picked, early, explore_pick, update_cursor_shape};
 use paragon_core::input::cursor::{STANDARD, set_cursor};
-use std::borrow::Cow;
+use paragon_core::world::WorldState;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 use std::collections::HashMap;
 
 /// The names `LoadCursors` (0x004158C0) loads, in its order and as the exe spells them (the strings at 0x00AE0744,
@@ -142,6 +144,7 @@ const NAMES: [&str; 69] = [
 struct Cursors {
     by_name: HashMap<String, CustomCursorImage>,
     current: String,
+    lowercase: String,
 }
 
 /// The cursor files' extension, put on a name not already ending in it (the string at 0x00AE0218, compared with the
@@ -159,8 +162,15 @@ impl Cursors {
         if !in_client || held {
             return None;
         }
-        let lower = name.to_ascii_lowercase();
-        let key = lower.strip_suffix(CUR).unwrap_or(&lower);
+        let name = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            self.lowercase.clear();
+            self.lowercase.push_str(name);
+            self.lowercase.make_ascii_lowercase();
+            &self.lowercase
+        } else {
+            name
+        };
+        let key = name.strip_suffix(CUR).unwrap_or(name);
         if key == self.current {
             return None;
         }
@@ -270,6 +280,9 @@ struct ChooseFrame<'w, 's> {
     install: Res<'w, crate::world::level::Install>,
     mode: Res<'w, GameModeController>,
     input: ResMut<'w, InputState>,
+    _state: Res<'w, WorldState>,
+    table: Res<'w, Objects>,
+    objects: Query<'w, 's, &'static Object>,
     resets: MessageReader<'w, 's, ResetCursor>,
     switches: MessageReader<'w, 's, StateTransitionEvent<paragon_core::gui::GameMode>>,
 }
@@ -287,163 +300,153 @@ struct PickInputs {
 }
 
 /// The frame's cursor (0x0070F600), set on the window whenever the requested image changes (0x00415490).
-fn choose(mut params: ParamSet<(Option<ChooseFrame>, &World)>) {
+fn choose(frame: Option<ChooseFrame>) {
     use paragon_core::input::tables::NumberedInput;
 
-    if !crate::scripting::rules::has_rules(params.p1()) {
-        return;
+    let Some(mut f) = frame else { return };
+    let shape = update_cursor_shape(f.mode.mode());
+    let entered = f
+        .switches
+        .read()
+        .filter(|switch| switch.entered.is_some_and(paragon_core::gui::GameMode::has_enter))
+        .count();
+    let at = f.inputs.axis_pair(NumberedInput::CursorPosition);
+    if entered > 0 {
+        f.idle.enter(at);
     }
-    let (shape, inputs, idle_request, ended) = {
-        let Some(mut f) = params.p0() else { return };
-        let shape = update_cursor_shape(f.mode.mode());
-        // Each mode entered seeds its idle cursor (0x00694AE0) from the pointer through the input groups' gate.
-        let entered = f
-            .switches
-            .read()
-            .filter(|switch| switch.entered.is_some_and(paragon_core::gui::GameMode::has_enter))
-            .count();
-        let at = f.inputs.axis_pair(NumberedInput::CursorPosition);
-        if entered > 0 {
-            f.idle.enter(at);
-        }
-        let dt = f.time.delta_secs();
-        let idle_request = if shape == ModeCursor::Idle {
-            f.idle.step(at, dt)
-        } else {
-            None
-        };
-        let inputs = PickInputs {
-            under: *f.under,
-            over_gui: f.over.over,
-            portrait: f.over.targeted_player,
-            panning: panning(&f.inputs, f.camera.as_deref()),
-            selecting: f.inputs.is_down(NumberedInput::PreSelection),
-            pressed: f.inputs.is_down(NumberedInput::PrePerformAbility),
-            secondary: f.inputs.is_down(NumberedInput::ShowSecondaryInteraction),
-            act_down: f.mouse.pressed(f.buttons.act),
-        };
-        // An aim ended since the last frame (EndTargeting 0x007113F0) asks for "standard" before this frame's choice.
-        let ended = f.input.aim.take_ended_cursor();
-        (shape, inputs, idle_request, ended)
-    };
-    let request = match shape {
-        ModeCursor::Pick => pick_cursor(crate::scripting::rules::rules(params.p1()), &inputs),
-        ModeCursor::Idle => idle_request.map(|name| CursorRequest::Name(Cow::Borrowed(name))),
-        _ => Some(CursorRequest::Name(Cow::Borrowed(""))),
-    };
-    let Some(mut f) = params.p0() else { return };
     let in_client = f
         .window
         .windows
         .iter()
         .any(|(_, window)| window.cursor_position().is_some());
     let held = f.camera.as_ref().is_some_and(|c| c.cursor_held);
-    let earlier = CursorRequests {
-        ended,
-        resets: f.resets.read().count(),
-        asked: std::mem::take(&mut f.over.asked),
+    let ended = f.input.aim.take_ended_cursor();
+    let interface = &f.over.cursor;
+    for name in ended.into_iter().chain(f.resets.read().map(|_| STANDARD)) {
+        f.window.apply(set_cursor(name, interface), in_client, held);
+    }
+    let over = &mut *f.over;
+    for name in over.asked.drain(..) {
+        f.window.apply(set_cursor(&name, &over.cursor), in_client, held);
+    }
+
+    let inputs = PickInputs {
+        under: *f.under,
+        over_gui: f.over.over,
+        portrait: f.over.targeted_player,
+        panning: panning(&f.inputs, f.camera.as_deref()),
+        selecting: f.inputs.is_down(NumberedInput::PreSelection),
+        pressed: f.inputs.is_down(NumberedInput::PrePerformAbility),
+        secondary: f.inputs.is_down(NumberedInput::ShowSecondaryInteraction),
+        act_down: f.mouse.pressed(f.buttons.act),
     };
-    let ChooseFrame {
-        window, over, install, ..
-    } = &mut f;
+    let request = match shape {
+        ModeCursor::Pick => pick_cursor(&f, &inputs),
+        ModeCursor::Idle => f.idle.step(at, f.time.delta_secs()).map(CursorRequest::Name),
+        _ => Some(CursorRequest::Name("")),
+    };
     match request {
         Some(CursorRequest::Object(id)) => {
-            let install = install.0.clone();
-            window.commands.queue(move |world: &mut World| {
-                // The shared rule also handles places whose action refreshes their labels (0x006A8860).
-                let w = crate::scripting::rules::rules_mut(world);
-                let talkers = if paragon_core::conversation::asking::conversation_resref(w, id).is_some() {
-                    vec![id]
-                } else {
-                    Vec::new()
+            let install = f.install.0.clone();
+            f.window.commands.queue(move |world: &mut World| {
+                // The action rule also refreshes placeable labels (0x006A8860).
+                let rules = paragon_core::world::World::from_ecs_mut(world);
+                let host = CursorActionHost {
+                    data: crate::scripting::install_data::InstallData::new(&install, None),
+                    talker: paragon_core::conversation::asking::conversation_resref(rules, id).map(|_| id),
                 };
-                let host = crate::input::controls::ClickHost::new(&install, talkers);
                 let name = paragon_core::gui::explore_actions::get_object_cursor_name(
-                    w,
+                    rules,
                     &host,
                     id,
                     inputs.secondary,
                     inputs.act_down,
                 );
-                let _ = world.run_system_cached_with(apply_object_cursor, (earlier, name, in_client, held));
+                let _ = world.run_system_cached_with(apply_resolved_cursor, (name, in_client, held));
             });
         }
-        Some(CursorRequest::Name(name)) => earlier.apply(window, &over.cursor, Some(name), in_client, held),
-        None => earlier.apply(window, &over.cursor, None, in_client, held),
+        Some(CursorRequest::Aim { aim, portrait }) if in_client && !held => {
+            f.window.commands.queue(move |world: &mut World| {
+                let name = crate::input::aim::cursor_name(
+                    paragon_core::world::World::from_ecs(world),
+                    &aim,
+                    &inputs.under,
+                    portrait,
+                    inputs.pressed,
+                );
+                let _ = world.run_system_cached_with(apply_resolved_cursor, (name, in_client, held));
+            });
+        }
+        Some(CursorRequest::Name(name)) => f.window.apply(set_cursor(name, &f.over.cursor), in_client, held),
+        _ => {}
     }
 }
 
 enum CursorRequest {
-    Name(Cow<'static, str>),
+    Name(&'static str),
     Object(u32),
+    Aim {
+        aim: paragon_core::input::aim::Aim,
+        portrait: Option<u32>,
+    },
 }
 
-/// A cleared look target precedes the movies' SetCursorMessages and the mode's own ask.
-struct CursorRequests {
-    ended: Option<&'static str>,
-    resets: usize,
-    asked: Vec<String>,
+struct CursorActionHost<'a> {
+    data: crate::scripting::install_data::InstallData<'a>,
+    talker: Option<u32>,
 }
 
-impl CursorRequests {
-    fn apply(
-        self,
-        window: &mut CursorWindow,
-        interface: &str,
-        request: Option<Cow<'_, str>>,
-        in_client: bool,
-        held: bool,
-    ) {
-        let names = self
-            .ended
-            .into_iter()
-            .chain(std::iter::repeat_n(STANDARD, self.resets))
-            .map(Cow::Borrowed)
-            .chain(self.asked.into_iter().map(Cow::Owned))
-            .chain(request);
-        for name in names {
-            window.apply(set_cursor(&name, interface), in_client, held);
-        }
+impl paragon_core::gui::explore_actions::ActionHost for CursorActionHost<'_> {
+    fn data(&self) -> Option<&dyn paragon_core::world::game::Data> {
+        Some(&self.data)
+    }
+
+    fn has_conversation(&self, creature: u32) -> bool {
+        self.talker == Some(creature)
     }
 }
 
-fn pick_cursor(w: &paragon_core::world::World, inputs: &PickInputs) -> Option<CursorRequest> {
-    let aim = w.input().aim.aim();
+fn pick_cursor(f: &ChooseFrame, inputs: &PickInputs) -> Option<CursorRequest> {
+    let object = |id| f.table.entity(id).and_then(|entity| f.objects.get(entity).ok());
+    let aim = f.input.aim.aim();
     match early(
         inputs.panning,
         inputs.over_gui,
         inputs.under.object().is_some(),
         aim.is_some(),
     ) {
-        Early::Name(name) => Some(CursorRequest::Name(Cow::Borrowed(name))),
-        Early::Interface => Some(CursorRequest::Name(Cow::Borrowed(""))),
+        Early::Name(name) => Some(CursorRequest::Name(name)),
+        Early::Interface => Some(CursorRequest::Name("")),
         Early::Pick => {
             if let Some(aim) = aim.filter(|_| !inputs.selecting) {
-                let portrait = inputs.portrait.filter(|id| w.get(*id).is_some());
-                let name = crate::input::aim::cursor_name(w, aim, &inputs.under, portrait, inputs.pressed);
-                return Some(CursorRequest::Name(Cow::Owned(name)));
+                return Some(CursorRequest::Aim {
+                    aim: aim.clone(),
+                    portrait: inputs.portrait.filter(|id| object(*id).is_some()),
+                });
             }
-            let object = inputs.under.object().map(|id| (id, w.get(id).is_some()));
             match explore_pick(
                 inputs.selecting,
-                object,
+                inputs.under.object().map(|id| (id, object(id).is_some())),
                 inputs.under.walkable_ground(),
-                w.input().explore.move_armed(),
+                f.input.explore.move_armed(),
             ) {
-                Picked::Name(name) => Some(CursorRequest::Name(Cow::Borrowed(name))),
-                Picked::Object(id) => Some(CursorRequest::Object(id)),
+                Picked::Name(name) => Some(CursorRequest::Name(name)),
+                Picked::Object(id) => match object(id).map(|o| o.kind) {
+                    Some(ObjectType::Creature | ObjectType::Placeable) => Some(CursorRequest::Object(id)),
+                    _ => Some(CursorRequest::Name(STANDARD)),
+                },
                 Picked::Nothing => None,
             }
         }
     }
 }
 
-fn apply_object_cursor(
-    In((earlier, name, in_client, held)): In<(CursorRequests, String, bool, bool)>,
+fn apply_resolved_cursor(
+    In((name, in_client, held)): In<(String, bool, bool)>,
     mut window: CursorWindow,
     over: Res<crate::ui::hud::PointerOverGui>,
 ) {
-    earlier.apply(&mut window, &over.cursor, Some(Cow::Owned(name)), in_client, held);
+    window.apply(set_cursor(&name, &over.cursor), in_client, held);
 }
 
 /// 0x0070F600's pan test: input 0x10 `CameraPanMode` down (the pan's button, through the groups' gate, 0x0070F651) with

@@ -22,7 +22,7 @@ pub(crate) struct TurnFrame<'w, 's> {
 
 /// The hosts sampled before any of their turns are applied to core's movement-sound state and CRT stream.
 #[derive(Default)]
-pub(crate) struct MovementSoundTurns(Vec<(Entity, u32, f32, MovementSoundHost)>);
+pub(crate) struct MovementSoundTurns(Vec<(u32, f32, MovementSoundHost, bool)>);
 
 impl SystemBuffer for MovementSoundTurns {
     fn apply(&mut self, _meta: &SystemMeta, world: &mut World) {
@@ -40,7 +40,7 @@ impl SystemBuffer for MovementSoundTurns {
     }
 }
 
-fn apply_movement_sound_turns(world: &mut World, turns: &mut Vec<(Entity, u32, f32, MovementSoundHost)>) {
+fn apply_movement_sound_turns(world: &mut World, turns: &mut Vec<(u32, f32, MovementSoundHost, bool)>) {
     if turns.is_empty() {
         return;
     }
@@ -49,23 +49,14 @@ fn apply_movement_sound_turns(world: &mut World, turns: &mut Vec<(Entity, u32, f
         return;
     };
     let data = InstallData::new(&install, None);
-    // Both rules read object components and share the CRT stream. Keep each creature's two calls together.
-    let mut apply = |world: &mut World, mut voices: Option<Mut<Voices>>| {
-        let rules = rules::rules_mut(world);
-        for (entity, id, dt, host) in turns.drain(..) {
-            movement_sound_state::update_movement_sound_state(rules, &data, id, dt, host);
-            if let Some(voices) = voices.as_deref_mut()
-                && voices.0.entry(entity).or_default().heard_at.replace(host.place) != Some(host.place)
-            {
-                movement_sound_state::position_changed(rules, &data, id, host.place);
-            }
+    // The core turns walk the creature, its area and the walk grid and may attach movement sound state.
+    // Keep each creature's two calls together so they draw from the CRT stream in client-pass order.
+    let rules = paragon_core::world::World::from_ecs_mut(world);
+    for (id, dt, host, moved) in turns.drain(..) {
+        movement_sound_state::update_movement_sound_state(rules, &data, id, dt, host);
+        if moved {
+            movement_sound_state::position_changed(rules, &data, id, host.place);
         }
-    };
-    if world
-        .try_resource_scope(|world, voices| apply(world, Some(voices)))
-        .is_none()
-    {
-        apply(world, None);
     }
 }
 
@@ -91,6 +82,7 @@ pub(crate) fn movement_sound_turns(
     install: Option<Res<Install>>,
     state: Option<Res<WorldState>>,
     frame: super::TurnFrame,
+    mut voices: Option<ResMut<Voices>>,
     mut pending: Deferred<super::MovementSoundTurns>,
 ) {
     let _phase = paragon_assets::profile::phase("sys creature_sound::movement_sound_turns");
@@ -107,7 +99,10 @@ pub(crate) fn movement_sound_turns(
             animation: Some(place),
             mover_state,
         };
-        Some((entity, id, dt, host))
+        let moved = voices
+            .as_deref_mut()
+            .is_some_and(|voices| voices.0.entry(entity).or_default().heard_at.replace(place) != Some(place));
+        Some((id, dt, host, moved))
     }));
 }
 

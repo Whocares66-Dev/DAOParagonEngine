@@ -1,7 +1,7 @@
 //! Drag selection and its screen-space outline.
 
 use super::{MouseButtons, Pointer};
-use crate::scripting::{Draws, rules};
+use crate::scripting::Draws;
 use bevy::prelude::*;
 
 /// The select button's drag box (DAOLib dev/PARTY.md "Box selection", "In detail"; b6602c8, read statically): a drag
@@ -69,8 +69,8 @@ pub(crate) struct DragFrame<'w, 's> {
     gui: Res<'w, crate::ui::hud::GuiTaken>,
     pointer: Pointer<'w, 's>,
     cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
-    creatures: Query<'w, 's, (&'static Draws, &'static GlobalTransform)>,
-    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
+    creatures: Query<'w, 's, &'static GlobalTransform, With<Draws>>,
+    party: Res<'w, paragon_core::game::party::PartyData>,
     objects: crate::scripting::ObjectDrawings<'w, 's>,
 }
 
@@ -133,21 +133,26 @@ pub(crate) fn drag_box(
         && drag.select.dragging()
         && let Some((camera, eye)) = f.cameras.iter().find(|(c, _)| c.is_active)
     {
-        drag.projected.extend(f.creatures.iter().filter_map(|(drawn, _)| {
-            let id = drawn.id_in(&f.ids)?;
-            let (_, place) = f.creatures.get(f.objects.entity(id)?).ok()?;
-            let point = camera.world_to_viewport(eye, place.translation()).ok()?;
-            Some((id, f.pointer.pixel(point).as_ivec2().to_array()))
-        }));
+        drag.projected
+            .extend(f.party.membership.active().iter().copied().filter_map(|id| {
+                let place = f.creatures.get(f.objects.entity(id)?).ok()?;
+                let point = camera.world_to_viewport(eye, place.translation()).ok()?;
+                Some((id, f.pointer.pixel(point).as_ivec2().to_array()))
+            }));
     }
     let outline = outlines.single().ok().map(|(entity, _, _)| entity);
     let scale = f.pointer.scale_factor();
     commands.queue(move |world: &mut World| {
         let corners = world.resource_scope(|world, mut drag: Mut<DragBox>| {
             let DragBox { select, projected, .. } = &mut *drag;
-            select.update_drag_select(rules::rules_mut(world), held, cursor, inclusive, |id| {
-                projected.get(&id).copied()
-            })
+            // A release applies the party's selection through the core object graph.
+            select.update_drag_select(
+                paragon_core::world::World::from_ecs_mut(world),
+                held,
+                cursor,
+                inclusive,
+                |id| projected.get(&id).copied(),
+            )
         });
         let Some(outline) = outline else {
             return;

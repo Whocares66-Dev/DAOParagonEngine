@@ -2,10 +2,15 @@
 //! the values are from and what takes effect).
 
 use crate::audio::mixer::Volumes;
-use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::panels::options::DisplayChange;
+use paragon_core::scripting::events::{EventData, Queued};
+use paragon_core::world::WorldState;
+use paragon_core::world::resources::EventQueue;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::timer::WorldClock;
 use paragon_data::tables::Tables;
 
 /// The client options' group of the Controls tab, whose save, read and restore are the key bindings' too
@@ -92,22 +97,70 @@ struct OptionsTold {
     saved: paragon_core::gui::panels::options::Options,
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct ModuleEvents<'w, 's> {
+    state: Res<'w, WorldState>,
+    table: Res<'w, Objects>,
+    objects: Query<'w, 's, (), With<Object>>,
+    clock: Res<'w, WorldClock>,
+    queue: ResMut<'w, EventQueue>,
+}
+
+impl ModuleEvents<'_, '_> {
+    fn options_changed(&mut self) {
+        let module = self.state.module();
+        if !self
+            .table
+            .entity(module)
+            .is_some_and(|entity| self.objects.contains(entity))
+        {
+            return;
+        }
+
+        let mut event = EventData::new(96); // EVENT_TYPE_OPTIONS_CHANGED
+        event.creator = module;
+        event.target = module;
+        let at = self.clock.world_ms();
+        let (day, time_of_day) = self.clock.world_timer();
+        let off = (time_of_day < 0).then_some(day);
+        // AddEventNow delivers after events already due at this time, skipping out-of-range saved times.
+        let queue = &mut self.queue.0;
+        let index = queue
+            .iter()
+            .position(|(_, queued, _, off)| off.is_none() && queued.at > at)
+            .unwrap_or(queue.len());
+        queue.insert(
+            index,
+            (
+                module,
+                Queued {
+                    at,
+                    event,
+                    script: None,
+                },
+                module,
+                off,
+            ),
+        );
+    }
+}
+
 /// Applies the app's options and updates the rules' interface and frame effects directly.
-/// The module notification is queued through core's event API after these writes.
+/// An OK also queues the module's OPTIONS_CHANGED event for the next world drain.
 pub fn apply(
     frame: ApplyFrame,
     mut interface: ResMut<paragon_core::gui::Interface>,
     mut effects: ResMut<paragon_core::rendering::frame_effects::FrameEffects>,
-    mut commands: Commands,
+    mut module_events: Option<ModuleEvents>,
 ) {
     let told = apply_options(frame);
     if interface.game_difficulty != told.difficulty {
         interface.game_difficulty = told.difficulty;
     }
-    if told.options_changed {
-        commands.queue(|world: &mut World| {
-            paragon_core::gui::panels::options::raise_options_changed(rules::rules_mut(world));
-        });
+    if told.options_changed
+        && let Some(events) = &mut module_events
+    {
+        events.options_changed();
     }
     if interface.show_gore != told.show_gore {
         interface.show_gore = told.show_gore;
@@ -300,10 +353,10 @@ pub fn key_remap(
     use paragon_core::gui::tree::KeyFileAsk;
     use paragon_core::input::tables::Action;
     let mut t = tree.lock();
-    for message in std::mem::take(&mut t.remap_messages) {
+    for message in t.remap_messages.drain(..) {
         remap.handle(message);
     }
-    for ask in std::mem::take(&mut t.key_file_asks) {
+    for ask in t.key_file_asks.drain(..) {
         match ask {
             KeyFileAsk::Save => keys.save_key_bindings(),
             KeyFileAsk::Load => keys.load_key_bindings(),
@@ -387,6 +440,69 @@ mod tests {
         for (case, held, let_go) in cases {
             assert!(!alt_enter_released(&keys(held, let_go)), "{case}");
         }
+    }
+
+    #[test]
+    fn options_changed_uses_the_core_event_queue_order() {
+        use bevy::ecs::system::RunSystemOnce;
+        use paragon_core::gui::panels::options::raise_options_changed;
+
+        let mut rules = paragon_core::world::World::default();
+        let module = rules.module();
+        assert!(rules.get(module).is_some());
+        let now = rules.world_ms();
+        let entries = [(now, 10, None), (now + 5, 11, Some(0)), (now + 10, 12, None)];
+        let waiting = || {
+            EventQueue(
+                entries
+                    .iter()
+                    .map(|&(at, kind, off)| {
+                        let event = EventData {
+                            creator: module,
+                            target: module,
+                            ..EventData::new(kind)
+                        };
+                        (
+                            module,
+                            Queued {
+                                at,
+                                event,
+                                script: None,
+                            },
+                            module,
+                            off,
+                        )
+                    })
+                    .collect(),
+            )
+        };
+
+        rules.ecs_mut().insert_resource(waiting());
+        raise_options_changed(&mut rules);
+        let expected = rules.ecs_mut().remove_resource::<EventQueue>().unwrap();
+        rules.ecs_mut().insert_resource(waiting());
+        rules
+            .ecs_mut()
+            .run_system_once(|mut events: ModuleEvents| events.options_changed())
+            .unwrap();
+
+        let records = |queue: &EventQueue| {
+            queue
+                .0
+                .iter()
+                .map(|(to, queued, caller, off)| {
+                    (
+                        *to,
+                        queued.at,
+                        queued.event.clone(),
+                        queued.script.clone(),
+                        *caller,
+                        *off,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(records(rules.ecs().resource::<EventQueue>()), records(&expected));
     }
 
     fn texture_pack(value: &str) -> Options {

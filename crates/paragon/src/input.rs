@@ -38,6 +38,7 @@ use crate::scripting::rules;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::world::WorldState;
+use paragon_core::world::state::timer::WorldClock;
 
 /// The input's two steps, in `PreUpdate` after Bevy's input.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -128,31 +129,36 @@ mod game_mode_explore {
     /// interaction markers and before the drag select and the steering, `CClientExoApp::SetPaused(1, 0)` (the call at
     /// 0x00713135, byPlayer 0) every frame one of the pausing inputs is down (`paragon_core::input::target_mode_down`).
     /// It only pauses (a held key does not toggle) and the world's training-mode refusal is of an unpause. Run in
-    /// explore or combat alone (its run condition, crate::modes). Exclusive: the mode's update runs the rules over the
-    /// whole world (the aim's check, the target marker).
-    pub(super) fn update(world: &mut World) {
-        if !rules::has_rules(world) {
-            return;
-        }
-        let (Some(clock), Some(inputs)) = (
-            world.get_resource::<Time<crate::frame::Frame>>(),
-            world.get_resource::<Inputs>(),
-        ) else {
+    /// explore or combat alone (its run condition, crate::modes). The aim and target marker rules run after input
+    /// sampling, using the object graph.
+    pub(super) fn update(
+        mut commands: Commands,
+        state: Option<Res<WorldState>>,
+        clock: Option<Res<Time<crate::frame::Frame>>>,
+        inputs: Option<Res<Inputs>>,
+    ) {
+        let (Some(_), Some(clock), Some(inputs)) = (state, clock, inputs) else {
             return;
         };
         let seconds = clock.delta_secs();
         let pausing = paragon_core::input::target_mode_down(|input| inputs.is_down(input));
-        let updated = rules::with_scripts(world, |rules, install, cache, talks| {
-            crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
-                paragon_core::input::explore::update_explore_input(f, seconds);
+        commands.queue(move |world: &mut World| {
+            let updated = rules::with_scripts(world, |rules, install, cache, talks| {
+                crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
+                    paragon_core::input::explore::update_explore_input(f, seconds);
+                });
+                update_target_and_pause(rules, Some(install), pausing);
             });
-            update_target_and_pause(rules, Some(install), pausing);
+            // The aim and filter wait for the script host. The target marker and pause still run.
+            if updated.is_none() && rules::has_rules(world) {
+                let install = Install::of(world);
+                update_target_and_pause(
+                    paragon_core::world::World::from_ecs_mut(world),
+                    install.as_deref(),
+                    pausing,
+                );
+            }
         });
-        // The aim and filter wait for the script host. The rest of the update still runs.
-        if updated.is_none() {
-            let install = Install::of(world);
-            update_target_and_pause(rules::rules_mut(world), install.as_deref(), pausing);
-        }
     }
 
     fn update_target_and_pause(
@@ -185,9 +191,9 @@ fn user_pause(mut commands: Commands, mut messages: MessageReader<KeyMessage>) {
                 return;
             }
             for _ in 0..toggles {
-                let pause = !rules::rules(world).paused();
+                let pause = !world.resource::<WorldClock>().paused();
                 rules::with_game(world, |f| f.user_set_paused(pause));
-                info!("user pause: {}", rules::rules(world).paused());
+                info!("user pause: {}", world.resource::<WorldClock>().paused());
             }
         });
     }
@@ -197,7 +203,6 @@ fn user_pause(mut commands: Commands, mut messages: MessageReader<KeyMessage>) {
 mod tests {
     use super::*;
     use crate::frame::{FrameOrderPlugin, InputDispatchSet, WorldPassSet};
-    use paragon_core::world::state::timer::WorldClock;
 
     #[test]
     fn the_world_pass_sees_the_pause_from_the_same_frames_input() {
