@@ -19,8 +19,8 @@
 //! equip that gives a style puts the conditional passives back.
 
 use crate::game::Game;
-use crate::game::abilities::held::{Abilities, AbilityType};
-use crate::game::combat::HEALTH;
+use crate::game::abilities::held::Abilities;
+use crate::game::combat::{HEALTH, is_creature};
 use crate::game::items;
 use crate::tables::{abi_base, passive_abilities};
 use crate::world::World;
@@ -28,7 +28,6 @@ use crate::world::creature::life;
 use crate::world::game::Data;
 use crate::world::properties::set::CreatureProperties;
 use crate::world::properties::{CURRENT, MODIFIER, TOTAL};
-use crate::world::state::object::ObjectType;
 
 /// How a creature wields its weapons, for the conditional passives (`GetWeaponStyleCondition` 0x0071A0C0); a script and
 /// a row of passive_abilities see the bit.
@@ -90,22 +89,23 @@ pub enum Direction {
 /// or the first Modifier the row lacks (0x0071B8FB). Every pair the walk reaches is answered, an amount of 0 too: the
 /// exe adds each (`AddModifier` 0x0071B2D0 with flag 1), which puts a depletable's current back within its total
 /// (0x0079C8B0) and tells health, whatever the amount.
-fn passive_of(tables: &dyn Data, ability: i32, style: WeaponStyle) -> Vec<(i32, f32)> {
+fn passive_of(tables: &dyn Data, ability: i32, style: WeaponStyle) -> impl Iterator<Item = (i32, f32)> + use<> {
     let row = abi_base::passive_id(tables, ability);
-    if row == 0 {
-        return Vec::new();
-    }
-    let conditional = passive_abilities::conditional(tables, row);
-    let factor = if conditional == 0 || style.bit().is_some_and(|bit| conditional & bit != 0) {
-        1.0
+    let (factor, pairs) = if row == 0 {
+        (0.0, [(0, None); 3])
     } else {
-        0.0
+        let conditional = passive_abilities::conditional(tables, row);
+        let factor = if conditional == 0 || style.bit().is_some_and(|bit| conditional & bit != 0) {
+            1.0
+        } else {
+            0.0
+        };
+        (factor, passive_abilities::pairs(tables, row))
     };
-    passive_abilities::pairs(tables, row)
+    pairs
         .into_iter()
         // 0x0071B8FB: a Prop of 0, or a Modifier the row lacks, ends the walk.
-        .map_while(|(property, amount)| Some((property, amount.filter(|_| property != 0)? * factor)))
-        .collect()
+        .map_while(move |(property, amount)| Some((property, amount.filter(|_| property != 0)? * factor)))
 }
 
 /// Whether a health passive put on raises the current with it: the property is health, the maximum (health's total,
@@ -146,7 +146,7 @@ pub(crate) fn apply_passive(
 
 /// The style of a creature's hands now (`GetWeaponStyleCondition` 0x0071A0C0); no style for anything but a creature.
 pub(crate) fn weapon_style_of_hands(world: &World, tables: &dyn Data, creature: u32) -> WeaponStyle {
-    if !world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+    if !is_creature(world, creature) {
         return WeaponStyle::NoStyle;
     }
     let (main, off, two_handed) = items::hand_types(world, tables, creature);
@@ -158,10 +158,10 @@ pub(crate) fn weapon_style_of_hands(world: &World, tables: &dyn Data, creature: 
 /// abilities in turn, has its passive taken off for the old style and put on for the new before the next; then the
 /// new style is kept. No other moment looks at the style.
 pub(crate) fn reapply_passives_for_weapons(game: &mut Game<'_>, creature: u32) {
-    let style = weapon_style_of_hands(game.world, game.tables(), creature);
-    if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+    if !is_creature(game.world, creature) {
         return;
     }
+    let style = weapon_style_of_hands(game.world, game.tables(), creature);
     let Some(o) = game.world.abilities(creature) else {
         return;
     };
@@ -169,10 +169,7 @@ pub(crate) fn reapply_passives_for_weapons(game: &mut Game<'_>, creature: u32) {
     if held == style {
         return;
     }
-    let abilities: Vec<i32> = AbilityType::ALL
-        .into_iter()
-        .flat_map(|kind| o.of_type(kind).to_vec())
-        .collect();
+    let abilities: Vec<i32> = o.iter().copied().collect();
     for ability in abilities {
         apply_passive(game, creature, ability, held, Direction::Off);
         apply_passive(game, creature, ability, style, Direction::On);

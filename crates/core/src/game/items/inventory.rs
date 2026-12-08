@@ -169,6 +169,21 @@ fn place_in(world: &mut World, to: u32, item: u32) -> bool {
     added
 }
 
+/// Sets `item`'s area, position, and owner to `owner`'s; false when `owner` has no place.
+pub(super) fn place_at_owner(world: &mut World, item: u32, owner: u32) -> bool {
+    let Some(&crate::world::state::object::place::Place { area, position, .. }) = world.place(owner) else {
+        return false;
+    };
+    if let Some(o) = world.place_mut(item) {
+        o.area = area;
+        o.position = position;
+    }
+    if let Some(i) = world.item_mut(item) {
+        i.owner = owner;
+    }
+    true
+}
+
 /// Takes an item off whoever holds it: out of its slot (what its stats added taken off) or its inventory. Answers the
 /// holder, the slot it was equipped in (of the active set) and the weapon set it was equipped in (any set), for the
 /// caller to run the equipment's remove callback
@@ -176,12 +191,16 @@ fn place_in(world: &mut World, to: u32, item: u32) -> bool {
 /// goes.
 pub(crate) fn detach(game: &mut Game<'_>, item: u32) -> (u32, Option<i32>, Option<i32>) {
     let owner = game.world.item(item).map_or(OBJECT_INVALID, |i| i.owner);
-    let set = equipment::set_of(game.world, owner, item);
+    let active = super::active_set(game.world, owner);
     let mut slot = None;
+    let mut set = None;
     if let Some(o) = game.world.holdings_mut(owner) {
         slot = o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s);
         if let Some(s) = slot {
             o.equipped.remove(&s);
+            set = Some(active);
+        } else {
+            set = o.weapon_sets.iter().find(|(_, i)| **i == item).map(|((s, _), _)| *s);
         }
         o.weapon_sets.retain(|_, i| *i != item);
         o.inventory.retain(|i| *i != item);
@@ -259,7 +278,7 @@ pub(crate) fn read_entry_fields(world: &mut World, item: u32, entry: &TemplateIt
 pub fn load_items_from_template(game: &mut Game<'_>, creature: u32, template: &str, replace: bool) {
     let template = template.to_ascii_lowercase();
     let template = template.strip_suffix(".utc").unwrap_or(&template);
-    if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+    if !crate::game::combat::is_creature(game.world, creature) {
         return;
     }
     let Some(items) = game.tables().creature_items(template) else {
@@ -417,20 +436,28 @@ pub(crate) fn items_from_template(game: &mut Game<'_>, resref: &str, count: i32)
     items
 }
 
+fn held_iter(world: &World, o: u32, option: i32) -> impl Iterator<Item = u32> + '_ {
+    let object = world.holdings(o);
+    let equipped = (option != OPTION_BACKPACK)
+        .then(|| {
+            object
+                .into_iter()
+                .flat_map(|h| h.equipped.values().chain(h.weapon_sets.values()))
+                .copied()
+        })
+        .into_iter()
+        .flatten();
+    let pack = (option != OPTION_EQUIPPED && object.is_some())
+        .then(|| world.backpack(o).iter().copied())
+        .into_iter()
+        .flatten();
+    equipped.chain(pack)
+}
+
 /// The items an object holds: equipped (each weapon set's) and in its backpack, by
 /// `GET_ITEMS_OPTION_*`.
 pub(crate) fn held(world: &World, o: u32, option: i32) -> Vec<u32> {
-    let Some(object) = world.holdings(o) else {
-        return Vec::new();
-    };
-    let mut items = Vec::new();
-    if option != OPTION_BACKPACK {
-        items.extend(object.equipped.values().chain(object.weapon_sets.values()));
-    }
-    if option != OPTION_EQUIPPED {
-        items.extend(world.backpack(o));
-    }
-    items
+    held_iter(world, o, option).collect()
 }
 
 /// A creature's pack in the order the exe's Inventory walks it: the Backpack's items, then the PlotItems'
@@ -439,8 +466,10 @@ pub(crate) fn held(world: &World, o: u32, option: i32) -> Vec<u32> {
 /// (`Inventory::FindLocationFor` 0x0073F710 tests the byte +0x2C4 first), so the plot items go last, each group in the
 /// pack's own order.
 pub(crate) fn backpack_then_plot(world: &World, items: Vec<u32>) -> Vec<u32> {
-    let (plot, rest): (Vec<u32>, Vec<u32>) = items.into_iter().partition(|&i| world.item(i).is_some_and(|d| d.plot));
-    rest.into_iter().chain(plot).collect()
+    let (plot, mut rest): (Vec<u32>, Vec<u32>) =
+        items.into_iter().partition(|&i| world.item(i).is_some_and(|d| d.plot));
+    rest.extend(plot);
+    rest
 }
 
 /// The items of a possessor's item location (its slot +0x18, `GetItemLocation`) in the order the location's iterator
@@ -451,17 +480,19 @@ pub(crate) fn backpack_then_plot(world: &World, items: Vec<u32>) -> Vec<u32> {
 /// the PlotItems', never the Money's copper. A placeable's or a store's (`Store::GetItemLocation` 0x007EB500) is its
 /// one list, walked as it is. What is worn is the Equipment, another location, and is not listed.
 pub(crate) fn location_items(world: &World, o: u32) -> Vec<u32> {
-    let pack = held(world, o, OPTION_BACKPACK);
     if !world.is_inventory(o) {
-        return pack;
+        return held(world, o, OPTION_BACKPACK);
     }
-    let mut listed = backpack_then_plot(world, pack);
-    listed.retain(|&i| {
-        world
-            .item(i)
-            .is_none_or(|d| InventoryList::of(d) != InventoryList::Money)
-    });
-    listed
+    let (mut rest, mut plot) = (Vec::new(), Vec::new());
+    for i in held_iter(world, o, OPTION_BACKPACK) {
+        match world.item(i).map(InventoryList::of) {
+            Some(InventoryList::Money) => {}
+            Some(InventoryList::PlotItems) => plot.push(i),
+            _ => rest.push(i),
+        }
+    }
+    rest.extend(plot);
+    rest
 }
 
 /// The items with exactly this tag an object holds, for `CountItemsByTag` (0x006A2EA0 to `Backpack::CountByTag`, which
@@ -479,25 +510,22 @@ pub(crate) fn location_items(world: &World, o: u32) -> Vec<u32> {
 /// either; a placeable's or a store's one list is counted whole.
 pub(crate) fn held_by_tag(world: &World, o: u32, tag: &str) -> Vec<u32> {
     let inventory = world.is_inventory(o);
-    let mut pack = held(world, o, OPTION_BACKPACK);
-    if inventory {
-        pack.retain(|&i| {
-            world
-                .item(i)
-                .is_none_or(|d| InventoryList::of(d) != InventoryList::Money)
-        });
-    }
-    pack.into_iter()
-        .chain(held(world, o, OPTION_EQUIPPED))
-        .filter(|i| world.get(*i).is_some_and(|i| *i.tag == *tag))
+    held_iter(world, o, OPTION_BACKPACK)
+        .filter(|&i| {
+            !inventory
+                || world
+                    .item(i)
+                    .is_none_or(|d| InventoryList::of(d) != InventoryList::Money)
+        })
+        .chain(held_iter(world, o, OPTION_EQUIPPED))
+        .filter(|&i| world.get(i).is_some_and(|i| *i.tag == *tag))
         .collect()
 }
 
 /// The items with a tag an object holds, by `GET_ITEMS_OPTION_*`.
 pub(crate) fn held_by_tag_in(world: &World, o: u32, tag: &str, option: i32) -> Vec<u32> {
-    held(world, o, option)
-        .into_iter()
-        .filter(|i| world.get(*i).is_some_and(|i| i.tag.eq_ignore_ascii_case(tag)))
+    held_iter(world, o, option)
+        .filter(|&i| world.get(i).is_some_and(|i| i.tag.eq_ignore_ascii_case(tag)))
         .collect()
 }
 
@@ -508,8 +536,7 @@ pub(crate) fn is_placeable(world: &World, o: u32) -> bool {
 /// A placeable's items the party's map (+0x434, `PartyData::stored_items`) notes as stored for `owner`.
 pub(crate) fn stored_in(world: &World, chest: u32, owner: u32) -> Vec<u32> {
     let stored = &world.party_state().stored_items;
-    held(world, chest, OPTION_BACKPACK)
-        .into_iter()
+    held_iter(world, chest, OPTION_BACKPACK)
         .filter(|i| stored.get(i).is_some_and(|s| s.owner == owner))
         .collect()
 }
@@ -542,10 +569,9 @@ pub(crate) fn remove_item(game: &mut Game<'_>, item: u32, n: i32) -> i32 {
 /// nothing) and the count removed; None for no item. `Remove` takes made ammunition as any item: RemoveItem's handler
 /// leaves it before the take ([`remove_item`]).
 pub(crate) fn take_count(game: &mut Game<'_>, item: u32, n: i32) -> Option<(Option<u32>, i32)> {
-    let (stack, infinite) = game.world.item(item).map(|i| (i.stack, i.props.infinite))?;
+    let (stack, infinite, owner) = game.world.item(item).map(|i| (i.stack, i.props.infinite, i.owner))?;
     if let Removal::Part(n) = Removal::of(stack, infinite, n) {
         // The record's place is the stack's, found before the split (`FindItemLocationOrInvalid`, CALL 0x00761A42).
-        let owner = game.world.item(item).map_or(OBJECT_INVALID, |i| i.owner);
         let set = equipment::set_of(game.world, owner, item);
         let copy = stacking::split_off(game, item, n);
         if let Some(copy) = copy {

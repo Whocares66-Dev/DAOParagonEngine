@@ -14,7 +14,7 @@ use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
-use crate::world::state::script_variables::Locals;
+use crate::world::state::script_variables::{Locals, Vars};
 
 /// `SlotItemLocation::PositionToLocation` (0x00797420): an equipment item's saved `Position` as its slot and weapon
 /// set. Each float is converted with the x87 rounding mode set to toward zero (`FNSTCW`, `OR 0xC00` at 0x00797432, then
@@ -80,6 +80,12 @@ fn list_group_of(position_y: f32) -> f32 {
     (position_y as i64) as u32 as f32
 }
 
+fn merge_vars<T: Clone>(dst: &mut Vars<T>, src: &Vars<T>) {
+    for (k, v) in src {
+        dst.insert(k.clone(), v.clone());
+    }
+}
+
 /// An item as a save's load puts it back (the item-list loader `ItemLocation::LoadItemList` 0x007626C0 with the global
 /// flags' 0x40, which keeps the newly-acquired mark off, and the item's own `CCItem::LoadFromStruct` 0x00758340): under
 /// its saved id, with its saved values over its template's, in its owner's slot or backpack (a stackable pack item
@@ -89,7 +95,8 @@ fn list_group_of(position_y: f32) -> f32 {
 /// the active set raises EQUIP as the Equipment loader's add does (below). An equipped item's stats are not added to
 /// its wearer's modifiers: the save's properties already hold them; they are only kept to be taken off again.
 pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding: Holding) -> Option<u32> {
-    let mut resref = saved.resref.to_ascii_lowercase();
+    let base_resref = saved.resref.to_ascii_lowercase();
+    let mut resref = base_resref.clone();
     // The game makes some items from a base template and a material, naming them for both
     // (gen_im_arm_cht_mas_wms: the massive chest piece in the material wms): no .uti of that name, the
     // base's is the template, the saved material the rest.
@@ -107,7 +114,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     let no_template = template.is_none();
     let t = template.unwrap_or_else(|| {
         game.note(format!("restore: no template for item {}", saved.resref));
-        resref = saved.resref.to_ascii_lowercase();
+        resref.clone_from(&base_resref);
         ItemTemplate {
             stack: saved.stack,
             cost: saved.value,
@@ -125,7 +132,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
         (saved.id != 0).then_some(saved.id),
         ObjectType::Item,
         &tag,
-        &saved.resref.to_ascii_lowercase(),
+        &base_resref,
         OBJECT_INVALID,
         Vec3::ZERO,
     );
@@ -210,21 +217,11 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
         data.props.stacking_group = 0.0;
     }
     let mut locals = t.locals;
-    for (k, v) in &saved.locals.ints {
-        locals.ints.insert(k.clone(), *v);
-    }
-    for (k, v) in &saved.locals.floats {
-        locals.floats.insert(k.clone(), *v);
-    }
-    for (k, v) in &saved.locals.strings {
-        locals.strings.insert(k.clone(), v.clone());
-    }
-    for (k, v) in &saved.locals.resources {
-        locals.resources.insert(k.clone(), v.clone());
-    }
-    for (k, v) in &saved.locals.objects {
-        locals.objects.insert(k.clone(), *v);
-    }
+    merge_vars(&mut locals.ints, &saved.locals.ints);
+    merge_vars(&mut locals.floats, &saved.locals.floats);
+    merge_vars(&mut locals.strings, &saved.locals.strings);
+    merge_vars(&mut locals.resources, &saved.locals.resources);
+    merge_vars(&mut locals.objects, &saved.locals.objects);
     game.world.insert_part(id, data)?;
     let s = game.world.script_state_mut(id)?;
     s.script = t.script;
@@ -258,25 +255,17 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
             }
         }
         Holding::Slot { slot, set } => {
-            let active = active_set(game.world, owner);
+            let in_active = set == active_set(game.world, owner) || !WEAPON_SLOTS.contains(&slot);
             let Some(c) = game.world.holdings_mut(owner) else {
                 return Some(id);
             };
-            if set == active || !WEAPON_SLOTS.contains(&slot) {
+            if in_active {
                 c.equipped.insert(slot, id);
             } else {
                 c.weapon_sets.insert((set, slot), id);
             }
-            let Some(&crate::world::state::object::place::Place { area, position, .. }) = game.world.place(owner)
-            else {
+            if !inventory::place_at_owner(game.world, id, owner) {
                 return Some(id);
-            };
-            if let Some(o) = game.world.place_mut(id) {
-                o.area = area;
-                o.position = position;
-            }
-            if let Some(i) = game.world.item_mut(id) {
-                i.owner = owner;
             }
             // The style is not saved (the creature's writer 0x006B2470 writes none of the combat data, its restore
             // 0x006BE980 calls neither 0x006B8D40 nor 0x006BDC70; DAOLib dev/ITEMS.md, "When it is recomputed",
@@ -299,7 +288,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
             // load never merges). It is the event player_core's `ItemSet_Update` answers (and the enchantment's), which
             // puts a worn set's "Item Set Bonus" (ability 200253) on a creature whose save lists no effect for it: a
             // party-pool member's list is never saved (#422).
-            if set == active || !WEAPON_SLOTS.contains(&slot) {
+            if in_active {
                 equipment::equip_event(game, super::EVENT_EQUIP, owner, id, slot);
             }
         }

@@ -20,6 +20,7 @@ use crate::world::creature::life;
 use crate::world::game::Data;
 use crate::world::properties::TOTAL;
 use crate::world::state::object::ObjectType;
+use std::fmt::Write as _;
 
 /// `itemprps.IPType` of a restriction ("Required: ...").
 pub const RESTRICTION: i32 = 3;
@@ -215,7 +216,7 @@ pub fn has_item_ability(ability: i32) -> bool {
 /// mid-loop: the count is fixed at 0x006AE9C3, and the list is copied here before the loop); the null check of the
 /// event's allocation (0x006AEA8F, C++ storage).
 pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
-    if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+    if !crate::game::combat::is_creature(game.world, creature) {
         return false;
     }
     let Some(i) = game.world.item(item) else {
@@ -342,14 +343,14 @@ pub fn get_item_requirements(
             let ok = creature
                 .as_ref()
                 .is_none_or(|c| meets_item_requirement(total(property), value, c.in_pool));
-            let mut text = format!("{requires}: {}", value as i32);
+            let _ = write!(out, "{};{requires}: {}", u8::from(ok), value as i32);
             if names {
-                match properties::name_lower_str_id(d, property) {
-                    0 => text += &format!(" ?({})", properties::stat(d, property)),
-                    name => text += &format!(" {}", d.string(name).unwrap_or_default()),
-                }
+                let _ = match properties::name_lower_str_id(d, property) {
+                    0 => write!(out, " ?({})", properties::stat(d, property)),
+                    name => write!(out, " {}", d.string(name).unwrap_or_default()),
+                };
             }
-            out += &format!("{};{text};", u8::from(ok));
+            out.push(';');
         }
     }
     if itemprps::present(d) {
@@ -357,12 +358,11 @@ pub fn get_item_requirements(
             if itemprps::ip_type(d, property) != RESTRICTION {
                 continue;
             }
-            let text = match itemprps::name_str_id(d, property) {
-                0 => format!("?({})", itemprps::label(d, property)),
-                name => d.string(name).unwrap_or_default(),
-            };
             let ok = creature.as_ref().is_none_or(|c| (c.condition)(property));
-            out += &format!("{};{text};", u8::from(ok));
+            let _ = match itemprps::name_str_id(d, property) {
+                0 => write!(out, "{};?({});", u8::from(ok), itemprps::label(d, property)),
+                name => write!(out, "{};{};", u8::from(ok), d.string(name).unwrap_or_default()),
+            };
         }
     }
     if let Some(c) = &creature

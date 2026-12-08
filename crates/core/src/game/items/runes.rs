@@ -52,7 +52,6 @@ pub const RUNE_ENABLED: &str = "ITEM_RUNE_ENABLED";
 
 /// How many rune slots an item has now (0x00753D90).
 pub(crate) fn rune_slot_count(world: &World, tables: &dyn Data, item: u32) -> usize {
-    let Some(_) = world.get(item) else { return 0 };
     let Some(i) = world.item(item) else { return 0 };
     let enabled = world
         .script_state(item)

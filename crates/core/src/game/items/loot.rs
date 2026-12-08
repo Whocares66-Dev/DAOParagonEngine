@@ -14,6 +14,7 @@
 use crate::game::Game;
 use crate::game::combat::body_bag;
 use crate::game::combat::decay;
+use crate::game::combat::is_creature;
 use crate::game::effects::shimmer;
 use crate::game::items::equipment;
 use crate::game::items::inventory;
@@ -154,7 +155,7 @@ pub fn fill_body_bag(game: &mut Game<'_>, bag: u32) {
     let Some(creature) = game.world.placeable(bag).and_then(|h| h.container.lootable_object) else {
         return;
     };
-    if game.world.get(creature).is_none_or(|c| c.kind != ObjectType::Creature) {
+    if !is_creature(game.world, creature) {
         return;
     }
     // Each weapon set below `Equipment::GetSetCount` (0x007977B0), 0x006B9665..0x006B9680.
@@ -162,7 +163,6 @@ pub fn fill_body_bag(game: &mut Game<'_>, bag: u32) {
         equipment::destroy_made_ammo(game, creature, set);
     }
     let Some(c) = game.world.holdings(creature) else { return };
-    let droppable = |game: &Game<'_>, i: &u32| game.world.item(*i).is_some_and(|i| i.droppable);
     // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here). The
     // Inventory's iterator (`ItemIteratorHandle` 0x007641D0, CALL 0x006B9696; `Inventory::CreateIterator` 0x00740530)
     // is a copy of the Backpack's items then the PlotItems' (0x00740566, 0x00740582), so the moves do not disturb it. A
@@ -171,7 +171,7 @@ pub fn fill_body_bag(game: &mut Game<'_>, bag: u32) {
     let carried = inventory::backpack_then_plot(game.world, game.world.backpack(creature).to_vec());
     let worn: Vec<u32> = c.equipped.values().chain(c.weapon_sets.values()).copied().collect();
     for item in carried.into_iter().chain(worn) {
-        if droppable(game, &item) {
+        if game.world.item(item).is_some_and(|i| i.droppable) {
             inventory::move_into(game, item, bag);
         }
     }
@@ -207,7 +207,9 @@ pub fn lootable_body_bag(world: &World, tables: &dyn Data, creature: u32) -> Opt
         return None;
     }
     let bag = body_bag::body_bag(world, creature);
-    world.get(bag).filter(|b| b.kind == ObjectType::Placeable)?;
+    if !inventory::is_placeable(world, bag) {
+        return None;
+    }
     if placeable::placeable_action(world, Some(tables), bag, 0) == 0 {
         return None;
     }
@@ -235,53 +237,33 @@ fn handle_emptied_body_bag(game: &mut Game<'_>, creature: u32, coin_bag: bool) {
 /// with +0x614 have their destroy queued ([`crate::world::destroy::queue`]), so the container is still there for the
 /// rest of the check and is destroyed when the event falls due. An ordinary body bag stays.
 pub(crate) fn emptied(game: &mut Game<'_>, container: u32) {
-    if game
-        .world
-        .get(container)
-        .is_none_or(|o| o.kind != ObjectType::Placeable)
+    if !inventory::is_placeable(game.world, container)
+        || game.world.holdings(container).is_some_and(|h| !h.inventory.is_empty())
     {
-        return;
-    }
-    if game.world.holdings(container).is_some_and(|h| !h.inventory.is_empty()) {
         return;
     }
     // After the +0x618 block, whatever +0x618 is, an empty inventory has its innate type-2 effects removed (0x0074E81E:
     // `RemoveInnateType2Effects`, 0x0074E81C the count test).
-    if game
-        .world
-        .placeable(container)
-        .is_none_or(|h| !h.container.cannot_add_items)
-    {
+    let Some(placeable) = game.world.placeable(container).filter(|h| h.container.cannot_add_items) else {
         shimmer::remove_markers(game, container);
         return;
-    }
+    };
     // The model's name is asked only inside the +0x664 != -1 branch (0x0074E77C), with the creature by that id
     // (`GetBodyBagModelName` 0x0074CB80, CALL 0x0074E7A5, which caches its appearance): a placeable with no linked
     // creature is never a coin bag here.
-    let creature = game
-        .world
-        .placeable(container)
-        .and_then(|h| h.container.lootable_object.map(|o| o as i32))
-        .map(|c| c as u32);
+    let creature = placeable.container.lootable_object;
+    let die_when_empty = placeable.container.die_when_empty;
     let coin_bag = creature.is_some_and(|c| {
         let model = doors::get_body_bag_model_name(game.world, Some(game.tables()), container, Some(c));
         model.eq_ignore_ascii_case(COIN_BAG_MODEL)
     });
-    let Some(_) = game.world.get(container) else {
-        return;
-    };
-    let destroy = coin_bag
-        || game
-            .world
-            .placeable(container)
-            .is_some_and(|h| h.container.die_when_empty);
     shimmer::set_object_interactive(game, container, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
     if let Some(creature) = creature.filter(|&c| game.world.get(c).is_some()) {
         handle_emptied_body_bag(game, creature, coin_bag);
     }
     // `ForScript_DestroyObject(0)` (0x00696A60), for the coin bag and then for +0x614: the destroy's flag set and event
     // 0xB queued, behind the INVENTORY_REMOVED its removal queued; the second call finds the flag set.
-    if destroy {
+    if coin_bag || die_when_empty {
         crate::world::destroy::queue(game.world, container, 0);
     }
     shimmer::remove_markers(game, container); // 0x0074E81E

@@ -81,13 +81,9 @@ fn engine_cost(cost: f32, fatigue: f32) -> f32 {
 /// `CreatureAbilities::CanUseItem` (0x0062AA80): the instance of the ability and `tag`, its source item an item that
 /// exists, and the creature's use test of that item (`ForScript_CanUseItem` 0x006AE8B0).
 fn can_use_item(game: &mut Game<'_>, creature: u32, ability: i32, tag: &str) -> bool {
-    let Some(item) = item_abilities::instance_of(game.world, creature, ability, tag).map(|i| i.item) else {
-        return false;
-    };
-    if game.world.item(item).is_none() {
-        return false;
-    }
-    can_use::can_use_item(game, creature, item)
+    item_abilities::instance_of(game.world, creature, ability, tag)
+        .map(|i| i.item)
+        .is_some_and(|item| can_use::can_use_item(game, creature, item))
 }
 
 /// `CCCreatureStats::CanUseAbility(ability, reason, tag)` (0x0071CE90): the module's head, in its order. `tag` is the
@@ -121,9 +117,7 @@ pub(crate) fn can_use_ability(
         }
     }
     let world = &*game.world;
-    let (Some(_), Some(properties), Some(abilities)) =
-        (world.get(caster), world.properties(caster), world.abilities(caster))
-    else {
+    let (Some(properties), Some(abilities)) = (world.properties(caster), world.abilities(caster)) else {
         return Err(no(FAILED, None, "the caster is gone".into()));
     };
     // The stats asked are a creature's (`CCCreatureStats`): its callers have the creature's.
@@ -141,11 +135,10 @@ pub(crate) fn can_use_ability(
             "an effect on the caster disables abilities of this type".into(),
         ));
     }
-    let property = |p: i32, kind: crate::world::properties::PropertyValue| properties.value(p, kind);
-    let mana = property(crate::game::combat::MANA_STAMINA, CURRENT);
-    let cost = engine_cost(abi_base::cost(tables, ability), property(FATIGUE, MODIFIER));
+    let mana = properties.value(crate::game::combat::MANA_STAMINA, CURRENT);
+    let cost = engine_cost(abi_base::cost(tables, ability), properties.value(FATIGUE, MODIFIER));
     if cost > mana && !c.modal.contains(&BLOOD_MAGIC) {
-        let uses_mana = uses_mana(tables, property(CURRENT_CLASS, BASE) as i32);
+        let uses_mana = uses_mana(tables, properties.value(CURRENT_CLASS, BASE) as i32);
         return Err(no(
             FAILED,
             Some(if uses_mana { REASON_NO_MANA } else { REASON_NO_STAMINA }),
@@ -219,22 +212,16 @@ pub(crate) fn use_conditions(
             }
         } else {
             let mut passed = true;
-            if mask & 0x1 != 0 {
-                passed = melee(main) || melee(off) || main == 0;
-                if !passed {
-                    written = Some(REASON_MELEE);
-                }
-            }
-            if mask & 0x2 != 0 {
-                passed = off == 3;
-                if !passed {
-                    written = Some(REASON_SHIELD);
-                }
-            }
-            if mask & 0x40 != 0 {
-                passed = melee(off) && main == off; // 0x0071C44A, 0x0071C44E
-                if !passed {
-                    written = Some(REASON_DUAL);
+            for (bit, ok, reason) in [
+                (0x1, melee(main) || melee(off) || main == 0, REASON_MELEE),
+                (0x2, off == 3, REASON_SHIELD),
+                (0x40, melee(off) && main == off, REASON_DUAL), // 0x0071C44A, 0x0071C44E
+            ] {
+                if mask & bit != 0 {
+                    passed = ok;
+                    if !passed {
+                        written = Some(reason);
+                    }
                 }
             }
             if mask & 0x80 != 0 {

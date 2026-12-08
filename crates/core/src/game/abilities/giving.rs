@@ -88,7 +88,7 @@ fn ability_tree(tables: &dyn Data, ability: i32) -> String {
 /// An ability given to a creature (the module's head; `CCCreatureStats::AddAbility` 0x0071EAC0), `item` the item it
 /// comes from; whether it is new.
 pub fn add_ability(game: &mut Game<'_>, creature: u32, ability: i32, item: Option<u32>, how: Acquisition) -> bool {
-    if !game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+    if !crate::game::combat::is_creature(game.world, creature) {
         return false;
     }
     let Some(kind) = AbilityType::of_ability(game.tables(), ability) else {

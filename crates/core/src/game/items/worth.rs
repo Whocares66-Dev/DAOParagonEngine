@@ -42,51 +42,26 @@ pub(crate) fn recalculate_cost(world: &mut World, tables: &dyn Data, item: u32) 
     };
     let rule = materialtypes::material(tables, i.material).unwrap_or(DEFAULT_MATERIAL_RULE);
     let multiplier = materialrules::cost_multiplier(tables, rule);
-    let properties: Option<Vec<PropertyCost>> = (i.props.properties.len() == i.props.powers.len()).then(|| {
-        i.props
-            .properties
-            .iter()
-            .zip(&i.props.powers)
-            .map(|(&id, &power)| PropertyCost {
-                base_cost: itemprps::base_cost(tables, id),
-                power,
-            })
-            .collect()
-    });
-    let ammunition = bitm_base::type_(tables, i.base_item) == TYPE_AMMO;
+    let mut value = (i.base_cost as f32 * multiplier) as i32;
+    // Where the lists differ in length, the exe skips both the property sum and the ammunition cut (`JNZ` at 0x00755526).
+    if i.props.properties.len() == i.props.powers.len() {
+        for (&id, &power) in i.props.properties.iter().zip(&i.props.powers) {
+            value = value.saturating_add(itemprps::base_cost(tables, id).saturating_mul(power));
+        }
+        if bitm_base::type_(tables, i.base_item) == TYPE_AMMO && value > 0 {
+            // `FILD` the count, `FMUL qword`, `_ftol` (0x00755605 to 0x0075560F): the product is the double's, cut toward
+            // 0.
+            value = ((f64::from(value) * AMMUNITION_SHARE) as i32).max(LEAST_AMMUNITION_COST);
+        }
+    }
     let runes = i
         .runes
         .iter()
         .filter_map(|&rune| world.item(rune))
         .map(|rune| rune.value)
         .fold(0, i32::saturating_add);
-    let value = cost_of(i.base_cost, multiplier, properties.as_deref(), ammunition).saturating_add(runes);
+    let value = value.saturating_add(runes);
     if let Some(i) = world.item_mut(item) {
         i.value = value;
     }
-}
-
-/// One property's part of an item's cost: its itemprps `BaseCost` and the item's power of it.
-#[derive(Clone, Copy)]
-struct PropertyCost {
-    base_cost: i32,
-    power: i32,
-}
-
-/// Steps 1 and 2 of the count. `properties` is none where the lists differ in length: the exe then skips the sum and
-/// the ammunition cut alike (`JNZ` at 0x00755526 to the runes' loop).
-fn cost_of(base_cost: i32, multiplier: f32, properties: Option<&[PropertyCost]>, ammunition: bool) -> i32 {
-    let mut value = (base_cost as f32 * multiplier) as i32;
-    let Some(properties) = properties else {
-        return value;
-    };
-    for p in properties {
-        value = value.saturating_add(p.base_cost.saturating_mul(p.power));
-    }
-    if ammunition && value > 0 {
-        // `FILD` the count, `FMUL qword`, `_ftol` (0x00755605 to 0x0075560F): the product is the double's, cut toward
-        // 0.
-        value = ((f64::from(value) * AMMUNITION_SHARE) as i32).max(LEAST_AMMUNITION_COST);
-    }
-    value
 }

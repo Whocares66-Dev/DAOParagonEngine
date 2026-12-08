@@ -164,11 +164,7 @@ fn party_item_added(game: &mut Game<'_>, item: u32) {
 /// `RaiseInventoryAddedEvent` on that creature's possessor, 0x00631415); none with no controlled creature.
 fn raise_to_controlled(game: &mut Game<'_>, event: InventoryEvent, item: u32) {
     let controlled = selection::controlled(game.world.party_state());
-    if game
-        .world
-        .get(controlled)
-        .is_some_and(|o| o.kind == ObjectType::Creature)
-    {
+    if crate::game::combat::is_creature(game.world, controlled) {
         raise_inventory_event(game, event, controlled, item);
     }
 }

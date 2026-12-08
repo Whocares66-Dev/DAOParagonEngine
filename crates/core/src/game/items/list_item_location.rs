@@ -107,7 +107,7 @@ impl World {
     /// the flag), its [`Purse`] the purse (+0x28, copper) and the backpack's +0x28.
     /// Equipment stays on each creature (+0xBE0).
     pub fn pack_of(&self, o: u32) -> u32 {
-        if self.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && membership::in_pool(self, o) {
+        if crate::game::combat::is_creature(self, o) && membership::in_pool(self, o) {
             self.party
         } else {
             o
@@ -177,12 +177,7 @@ impl World {
         let inventory = self.is_inventory(o);
         self.backpack(o)
             .iter()
-            .filter(|&&i| {
-                !inventory
-                    || self
-                        .item(i)
-                        .is_some_and(|i| !i.plot && i.base_item != crate::game::items::loot::COPPER)
-            })
+            .filter(|&&i| !inventory || super::inventory::in_backpack(self, i))
             .count()
     }
 }
