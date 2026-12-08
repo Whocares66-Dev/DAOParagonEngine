@@ -24,6 +24,7 @@ use bevy::ecs::schedule::ScheduleLabel;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use paragon_core::ai::ai_slice::SliceState;
+use paragon_core::app::host_orders::HostOrders;
 use paragon_core::frame::{CreatureHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
 use paragon_core::world::ActiveHero;
@@ -33,6 +34,7 @@ use paragon_core::world::rooms::Door;
 use paragon_core::world::state::death_effect::Deaths;
 use paragon_core::world::state::object::{Object, place::Place};
 use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::script_variables::ScriptState;
 use paragon_core::world::state::timer::WorldClock;
 
 /// The creature whose turn it is in the world pass, its entity (none for a creature with no body), and its turn: what
@@ -187,13 +189,11 @@ fn begin(world: &mut World) -> FrameRun {
         (time.elapsed_secs_f64(), time.delta_secs())
     };
     world.resource_mut::<WorldClock>().set_frame_clock(frame);
-    let lines = world
-        .try_resource_scope(|world, mut orders: Mut<paragon_core::app::host_orders::HostOrders>| {
-            orders.apply(rules::rules_mut(world))
-        })
-        .unwrap_or_default();
-    for line in lines {
-        info!("{line}");
+    if let Some(orders) = world.get_resource_mut::<HostOrders>() {
+        let mut orders = std::mem::take(orders.into_inner());
+        for line in orders.apply(rules::rules_mut(world)) {
+            info!("{line}");
+        }
     }
     crate::conversation::mode_host::begin_frame(world, elapsed, seconds).expect("the frame head's resources")
 }
@@ -292,16 +292,23 @@ fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option
     }
     // A death the update finished is DEATH (4) delivered by the host, not through the queue: traced as the queued ones
     // are.
-    let rules = rules::rules(world);
-    let now = rules.clock().now;
+    let now = world.resource::<WorldClock>().now;
+    let dying = &world.resource::<Deaths>().dying;
+    let objects = world.resource::<Objects>();
     trace.finished.clear();
     trace.finished.extend(
         trace
             .dying
             .iter()
             .copied()
-            .filter(|&id| !rules.deaths().dying.iter().any(|d| d.creature == id))
-            .map(|id| (id, rules.script_state(id).map_or_default(|o| o.script.clone()))),
+            .filter(|&id| !dying.iter().any(|d| d.creature == id))
+            .map(|id| {
+                let script = objects
+                    .entity(id)
+                    .and_then(|entity| world.get::<ScriptState>(entity))
+                    .map_or_default(|state| state.script.clone());
+                (id, script)
+            }),
     );
     let Some(mut lines) = world.get_resource_mut::<ScriptTrace>() else {
         return part;
@@ -407,19 +414,16 @@ mod tests {
     /// and every later part of the frame see it.
     #[test]
     fn a_host_parts_commands_are_applied_before_the_next_core_step() {
+        let mut made = paragon_core::world::World::default();
+        let id = made.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "turn",
+            "",
+            made.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        let id = {
-            let w = rules::rules_mut(app.world_mut());
-            let area = w.module();
-            w.add(
-                paragon_core::world::state::object::ObjectType::Creature,
-                "turn",
-                "",
-                area,
-                paragon_core::math::Vec3::ZERO,
-            )
-        };
+        rules::rules_into(app.world_mut(), made);
         app.add_schedule(schedule(CreatureStep));
         app.add_systems(CreatureStep, |mut commands: Commands, pass: Res<PassCreature>| {
             if let Some(entity) = pass.entity {

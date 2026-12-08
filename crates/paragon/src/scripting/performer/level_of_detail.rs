@@ -158,10 +158,7 @@ pub(in crate::scripting) fn lod_bands(
             game_dt: scene.time.delta_secs(),
         },
     };
-    commands.queue(move |world: &mut World| {
-        world.init_resource::<BandClassifier>();
-        world.resource_scope(|world, mut classifier: Mut<BandClassifier>| classifier.apply(world, update));
-    });
+    commands.run_system_cached_with(apply_bands, update);
 }
 
 type ShownFigure = (Option<(i32, i32)>, Vec3);
@@ -176,7 +173,7 @@ pub(in crate::scripting) struct LodPass {
     shown: Arc<HashMap<u32, ShownFigure>>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct BandClassifier {
     manager: LodManager,
     sizes: HashMap<(i32, i32, Option<u32>), f32>,
@@ -193,98 +190,89 @@ struct LodUpdate {
     context: PassContext,
 }
 
-impl BandClassifier {
-    fn apply(&mut self, world: &mut World, update: LodUpdate) {
-        if update.asked {
-            self.manager.ask();
-        }
-        // Applying a band updates the AI level and can reapply an object's effects. Keep those mutations in core.
-        let manager = &mut self.manager;
-        let shown = &update.shown;
-        let sizes = &mut self.sizes;
-        let install = &update.install;
-        let cx = update.context;
-        let began_at = std::time::Instant::now();
-        let mut clock = || began_at.elapsed().as_millis() as u64;
-        // `RebuildBands` over the list of scene-controlled objects (0x00618DC0): each creature's and placeable's
-        // `BandDistance` from the point `eye` (`UpdateOrigin` 0x006170B0) and LOD class (+0x240, `ModelState::lod_class`: 0
-        // for the party and the non-party followers, 1 once removed from either or given an appearance, the constructor's 2
-        // else).
-        let mut gather = |w: &paragon_core::world::World, eye: paragon_core::math::Vec3| -> Vec<Candidate> {
-            let mut list = Vec::new();
-            // A placeable with no model drawn is not in the list (it is scene-controlled as its model loads), nor is an
-            // inactive object, so the pass gives it no band and no AI level change while it is inactive.
-            for (id, entity) in w.ecs().resource::<Objects>().iter() {
-                let (Some(object), Some(model), Some(activity)) = (
-                    w.ecs().get::<Object>(entity),
-                    w.ecs().get::<ModelState>(entity),
-                    w.ecs().get::<Activity>(entity),
-                ) else {
-                    continue;
-                };
-                let creature = object.kind == ObjectType::Creature;
-                if !(creature || object.kind == ObjectType::Placeable && shown.contains_key(&id)) || !activity.active {
-                    continue;
-                }
-                let (look, position) = shown
-                    .get(&id)
-                    .map_or((None, None), |(look, at)| (*look, Some(at.core())));
-                // The creature's size, of its appearance's row and the height its sizing stored (core's
-                // `appearance::height`); the placeable's door, of its BaseType byte (+0x638).
-                let size = match look {
-                    Some((appearance, gender)) if creature => {
-                        let stored = w.creature(id).and_then(|c| c.appearance_height);
-                        *sizes
-                            .entry((appearance, gender, stored.map(f32::to_bits)))
-                            .or_insert_with(|| {
-                                crate::world::level::appearance_size(install, appearance, gender, stored)
-                            })
-                    }
-                    _ => 0.0,
-                };
-                let door = paragon_core::world::objects::door::is_door(w, None, id);
-                list.push(Candidate {
-                    id,
-                    distance: paragon_core::game::performing::band_distance(w, id, eye, position, size, door),
-                    class: usize::try_from(model.lod_class).unwrap_or(0),
-                });
+// Applying a band updates the AI level and can reapply an object's effects through core's game API.
+fn apply_bands(In(update): In<LodUpdate>, world: &mut World, mut classifier: Local<BandClassifier>) {
+    let BandClassifier { manager, sizes } = &mut *classifier;
+    if update.asked {
+        manager.ask();
+    }
+    let shown = &update.shown;
+    let install = &update.install;
+    let cx = update.context;
+    let began_at = std::time::Instant::now();
+    let mut clock = || began_at.elapsed().as_millis() as u64;
+    // `RebuildBands` over the list of scene-controlled objects (0x00618DC0): each creature's and placeable's
+    // `BandDistance` from the point `eye` (`UpdateOrigin` 0x006170B0) and LOD class (+0x240, `ModelState::lod_class`: 0
+    // for the party and the non-party followers, 1 once removed from either or given an appearance, the constructor's 2
+    // else).
+    let mut gather = |w: &paragon_core::world::World, eye: paragon_core::math::Vec3| -> Vec<Candidate> {
+        let mut list = Vec::new();
+        // A placeable with no model drawn is not in the list (it is scene-controlled as its model loads), nor is an
+        // inactive object, so the pass gives it no band and no AI level change while it is inactive.
+        for (id, entity) in w.ecs().resource::<Objects>().iter() {
+            let (Some(object), Some(model), Some(activity)) = (
+                w.ecs().get::<Object>(entity),
+                w.ecs().get::<ModelState>(entity),
+                w.ecs().get::<Activity>(entity),
+            ) else {
+                continue;
+            };
+            let creature = object.kind == ObjectType::Creature;
+            if !(creature || object.kind == ObjectType::Placeable && shown.contains_key(&id)) || !activity.active {
+                continue;
             }
-            list
-        };
-        // A due pass's point (`UpdateOrigin` 0x006170B0): the layout's, written below before each update; none, and no
-        // rebuild, with no controlled creature's area or no layout point.
-        let mut from_origin =
-            |w: &paragon_core::world::World| paragon_core::game::performing::update_origin(w).map(|eye| gather(w, eye));
-        if let Some(eye) = update.eye {
-            world.resource_mut::<LayoutOrigin>().set_if_neq(LayoutOrigin(Some(eye)));
-        }
-        let rules = rules::rules_mut(world);
-        if update.eye.is_some() {
-            crate::scripting::install_data::with_install_data(rules, install, |f| {
-                manager.update(&mut f.game, cx.game_dt, cx, &mut from_origin, 0, &mut clock);
-                if update.force {
-                    manager.update(&mut f.game, 1000.0, cx, &mut from_origin, 0, &mut clock);
+            let (look, position) = shown
+                .get(&id)
+                .map_or((None, None), |(look, at)| (*look, Some(at.core())));
+            // The creature's size, of its appearance's row and the height its sizing stored (core's
+            // `appearance::height`); the placeable's door, of its BaseType byte (+0x638).
+            let size = match look {
+                Some((appearance, gender)) if creature => {
+                    let stored = w.creature(id).and_then(|c| c.appearance_height);
+                    *sizes
+                        .entry((appearance, gender, stored.map(f32::to_bits)))
+                        .or_insert_with(|| crate::world::level::appearance_size(install, appearance, gender, stored))
                 }
+                _ => 0.0,
+            };
+            let door = paragon_core::world::objects::door::is_door(w, None, id);
+            list.push(Candidate {
+                id,
+                distance: paragon_core::game::performing::band_distance(w, id, eye, position, size, door),
+                class: usize::try_from(model.lod_class).unwrap_or(0),
             });
         }
-        if let Some(copied) = update.copied {
-            rules
-                .ecs_mut()
-                .resource_mut::<LayoutOrigin>()
-                .set_if_neq(LayoutOrigin(Some(copied)));
-        }
-        if update.jumped {
-            crate::scripting::install_data::with_install_data(rules, install, |f| {
-                manager.update(
-                    &mut f.game,
-                    1000.0,
-                    cx,
-                    &mut from_origin,
-                    ChunkOrigin::JUMP_BUDGET_MS,
-                    &mut clock,
-                );
-            });
-        }
+        list
+    };
+    // A due pass's point (`UpdateOrigin` 0x006170B0): the layout's, written below before each update; none, and no
+    // rebuild, with no controlled creature's area or no layout point.
+    let mut from_origin =
+        |w: &paragon_core::world::World| paragon_core::game::performing::update_origin(w).map(|eye| gather(w, eye));
+    if let Some(eye) = update.eye {
+        world.resource_mut::<LayoutOrigin>().set_if_neq(LayoutOrigin(Some(eye)));
+        crate::scripting::install_data::with_install_data(rules::rules_mut(world), install, |f| {
+            manager.update(&mut f.game, cx.game_dt, cx, &mut from_origin, 0, &mut clock);
+            if update.force {
+                manager.update(&mut f.game, 1000.0, cx, &mut from_origin, 0, &mut clock);
+            }
+        });
+    }
+    if let Some(copied) = update.copied {
+        world
+            .resource_mut::<LayoutOrigin>()
+            .set_if_neq(LayoutOrigin(Some(copied)));
+    }
+    if update.jumped {
+        crate::scripting::install_data::with_install_data(rules::rules_mut(world), install, |f| {
+            manager.update(
+                &mut f.game,
+                1000.0,
+                cx,
+                &mut from_origin,
+                ChunkOrigin::JUMP_BUDGET_MS,
+                &mut clock,
+            );
+        });
     }
 }
 
@@ -351,20 +339,17 @@ mod tests {
 
     #[test]
     fn client_gate_sees_fades_advanced_in_the_same_pass() {
+        let mut made = paragon_core::world::World::default();
+        let object = made.add(
+            ObjectType::Placeable,
+            "fade",
+            "",
+            made.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        set_visibility_target(&mut made, object, false);
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        let object = {
-            let w = rules::rules_mut(app.world_mut());
-            let p = w.add(
-                ObjectType::Placeable,
-                "fade",
-                "",
-                w.module(),
-                paragon_core::math::Vec3::ZERO,
-            );
-            set_visibility_target(w, p, false);
-            p
-        };
+        rules::rules_into(app.world_mut(), made);
         let mut real = Time::<Real>::default();
         real.advance_by(Duration::from_millis(100));
         app.insert_resource(real).init_resource::<Time>().add_systems(

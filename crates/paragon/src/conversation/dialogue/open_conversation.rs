@@ -122,12 +122,19 @@ impl Dialogue {
     /// `DialogueMode::skip`), its replies offered over the app's rules' world (`OfferReplies` 0x007F1A40 asks each
     /// reply's `IsLineAvailable`, whose conditions run scripts and read plots). None without a conversation, or without
     /// the parts a conversation's rule runs with.
-    pub fn cut_skipped(&mut self, world: &mut World, seek: &mut dyn FnMut() -> bool) -> Option<SkipDialog> {
-        if !self.mode.is_playing() {
+    pub(crate) fn cut_skipped(world: &mut World, seek: &mut dyn FnMut() -> bool) -> Option<SkipDialog> {
+        let mut dialogue = world.resource_mut::<Self>();
+        if !dialogue.mode.is_playing() {
             return None;
         }
-        let mode = &mut self.mode;
-        talk(world, |talk| mode.skip(talk, Some(seek)))
+        let mut mode = std::mem::take(&mut dialogue.bypass_change_detection().mode);
+        let result = talk(world, |talk| mode.skip(talk, Some(seek)));
+        let mut dialogue = world.resource_mut::<Self>();
+        dialogue.bypass_change_detection().mode = mode;
+        if matches!(result, Some(SkipDialog::Sought | SkipDialog::Passed { .. })) {
+            dialogue.set_changed();
+        }
+        result
     }
 
     /// The line `file` `line`'s cut was made, `length` its timer's: the cut is made the pass after the line is shown
@@ -323,6 +330,7 @@ pub fn let_go_requests(world: &mut World) {
         .iter()
         .any(|request| matches!(request.data, Some(ModeData::Conversation(_))))
     {
+        // Core owns the queue and removes only conversation requests, preserving the remaining order.
         crate::scripting::rules::rules_mut(world).drop_conversations();
     }
     let mut messages = world.resource_mut::<Messages<StartConversation>>();

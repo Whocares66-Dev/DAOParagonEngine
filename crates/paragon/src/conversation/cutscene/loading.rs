@@ -8,7 +8,7 @@ use crate::creature::anim::Layers;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, rules as seam};
 use crate::world::level::{AreaToShow, Install};
-use bevy::ecs::system::{InMut, SystemParam};
+use bevy::ecs::system::{InMut, SystemParam, SystemState};
 use bevy::ecs::world::CommandQueue;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -56,14 +56,10 @@ pub(super) fn read_line_cut(conversation: &[u8], line: u32) -> Result<Cutscene, 
 /// (`World::load_cutscene`), taken by the controller's next update, or on the stack behind the mode playing.
 pub(crate) fn take_asked(world: &mut paragon_core::world::World, install: &paragon_assets::Index, area_shown: bool) {
     if !world.cutscenes_asked().is_empty() {
-        world.ecs_mut().resource_scope(|world, mut asked: Mut<CutscenesAsked>| {
-            drain_asked(
-                &mut asked,
-                &mut world.resource_mut::<GameModeController>(),
-                install,
-                area_shown,
-            );
-        });
+        let world = world.ecs_mut();
+        let mut state = SystemState::<(ResMut<CutscenesAsked>, ResMut<GameModeController>)>::new(world);
+        let (mut asked, mut controller) = state.get_mut(world).expect("cutscene request resources");
+        drain_asked(&mut asked, &mut controller, install, area_shown);
     }
 }
 
@@ -227,15 +223,9 @@ fn enter_drawings(
 /// (`MarkFinished` 0x00691F40) and the player held in `finished` until the controller's next update leaves the mode,
 /// whose leave runs [`CutsceneEnd`] ([`crate::conversation::mode_host::ModeHost`]). Where the mode is no longer 5 there
 /// is no leave to come, and the cut is ended now.
-pub(super) fn finish(
-    queue: &mut CommandQueue,
-    playing: Playing,
-    finished: &mut Option<Playing>,
-    world: &mut World,
-    area_shown: bool,
-) {
+pub(super) fn finish(queue: &mut CommandQueue, playing: Playing, world: &mut World, area_shown: bool) {
     if mark_finished(world) {
-        *finished = Some(playing);
+        world.resource_mut::<Cutscenes>().finished = Some(playing);
         return;
     }
     seam::with_scripts(world, |world, install, cache, talks| {

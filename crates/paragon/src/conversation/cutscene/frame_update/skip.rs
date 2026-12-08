@@ -88,31 +88,28 @@ pub(in crate::conversation::cutscene) fn skip(
 /// A line skip offers replies whose availability conditions can run arbitrary scripts.
 fn skip_dialogue(world: &mut World) {
     use paragon_core::conversation::dialogue_mode::SkipDialog;
-    world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
-        world.resource_scope(|world, mut dialogue: Mut<Dialogue>| {
-            let Some(playing) = cutscenes.bypass_change_detection().playing.as_mut() else {
-                return;
-            };
-            match dialogue
-                .bypass_change_detection()
-                .cut_skipped(world, &mut || playing.player.seek_to_next_skip_marker())
-            {
-                None | Some(SkipDialog::Ignored) => return,
-                Some(SkipDialog::Sought) => {
-                    info!("cutscene {}: seeking to its next skip marker", playing.name);
-                    dialogue.set_changed();
-                    cutscenes.set_changed();
-                    return;
-                }
-                Some(SkipDialog::Passed { cut_skipped, .. }) => {
-                    if cut_skipped {
-                        playing.player.mark_skipped_to_end();
-                        cutscenes.set_changed();
-                    }
-                }
-            }
-            dialogue.set_changed();
-            world.write_message(crate::audio::music::MusicCommand::ReturnToMain);
-        });
-    });
+    let mut cutscenes = world.resource_mut::<Cutscenes>();
+    let Some(mut playing) = cutscenes.bypass_change_detection().playing.take() else {
+        return;
+    };
+    let result = Dialogue::cut_skipped(world, &mut || playing.player.seek_to_next_skip_marker());
+    let changed = match result {
+        Some(SkipDialog::Sought) => {
+            info!("cutscene {}: seeking to its next skip marker", playing.name);
+            true
+        }
+        Some(SkipDialog::Passed { cut_skipped: true, .. }) => {
+            playing.player.mark_skipped_to_end();
+            true
+        }
+        _ => false,
+    };
+    let mut cutscenes = world.resource_mut::<Cutscenes>();
+    cutscenes.bypass_change_detection().playing = Some(playing);
+    if changed {
+        cutscenes.set_changed();
+    }
+    if matches!(result, Some(SkipDialog::Passed { .. })) {
+        world.write_message(crate::audio::music::MusicCommand::ReturnToMain);
+    }
 }
