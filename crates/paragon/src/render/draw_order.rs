@@ -391,24 +391,36 @@ fn order_opaque(
 /// Install the callback after Bevy's bin sort. Its synthetic entity belongs only to this phase.
 fn queue_character_draw(phase: &mut BinnedRenderPhase<Opaque3d>, has_characters: bool, draw_function: DrawFunctionId) {
     let entity = MainEntity::from(Entity::PLACEHOLDER);
-    phase.remove(entity);
-    if has_characters {
-        phase.add(
-            Opaque3dBatchSetKey {
-                pipeline: CachedRenderPipelineId::INVALID,
-                draw_function,
-                material_bind_group_index: None,
-                slabs: MeshSlabs::default(),
-                lightmap_slab: None,
-            },
-            Opaque3dBinKey {
-                asset_id: AssetId::<Mesh>::default().untyped(),
-            },
-            (Entity::PLACEHOLDER, entity),
-            InputUniformIndex::default(),
-            BinnedRenderPhaseType::NonMesh,
-        );
+    if !has_characters {
+        phase.remove(entity);
+        return;
     }
+    let key = (
+        Opaque3dBatchSetKey {
+            pipeline: CachedRenderPipelineId::INVALID,
+            draw_function,
+            material_bind_group_index: None,
+            slabs: MeshSlabs::default(),
+            lightmap_slab: None,
+        },
+        Opaque3dBinKey {
+            asset_id: AssetId::<Mesh>::default().untyped(),
+        },
+    );
+    if let Some(index) = phase.non_mesh_items.get_index_of(&key) {
+        // Match the order of removing and re-appending the bin while keeping its entity map allocated.
+        let last = phase.non_mesh_items.len() - 1;
+        phase.non_mesh_items.swap_indices(index, last);
+        return;
+    }
+    phase.remove(entity);
+    phase.add(
+        key.0,
+        key.1,
+        (Entity::PLACEHOLDER, entity),
+        InputUniformIndex::default(),
+        BinnedRenderPhaseType::NonMesh,
+    );
 }
 
 /// A bin's entities share a mesh and material. Read its stage once, then keep Bevy's order within each stage.
@@ -511,11 +523,12 @@ fn keep_blended_characters_unbatched(
     character_draws: [DrawFunctionId; 2],
 ) {
     for (index, item) in phase.items.values_mut().enumerate() {
-        if character_draws.contains(&item.draw_function) {
-            item.draw_function = draw_material;
-        }
-        if item.draw_function == draw_material && characters.contains(&item.main_entity()) {
-            item.draw_function = character_draws[index % 2];
+        if item.draw_function == draw_material || character_draws.contains(&item.draw_function) {
+            item.draw_function = if characters.contains(&item.main_entity()) {
+                character_draws[index % 2]
+            } else {
+                draw_material
+            };
         }
     }
 }
@@ -746,6 +759,33 @@ mod tests {
                 .flat_map(|bin| bin.entities().keys().copied()),
         );
         assert_eq!(draw_order, [ground, world_prop, ring, figures[0], figures[1]]);
+
+        let other = world.spawn_empty().id().into();
+        let mut opaque = world.resource_mut::<ViewBinnedRenderPhases<Opaque3d>>();
+        let phase = opaque.get_mut(&view).unwrap();
+        let other_draw = DrawFunctionId(callback.0 + 1);
+        phase.add(
+            Opaque3dBatchSetKey {
+                draw_function: other_draw,
+                ..key(3)
+            },
+            bin,
+            (Entity::PLACEHOLDER, other),
+            InputUniformIndex::default(),
+            BinnedRenderPhaseType::NonMesh,
+        );
+        queue_character_draw(phase, true, callback);
+        assert_eq!(
+            phase
+                .non_mesh_items
+                .keys()
+                .map(|(key, _)| key.draw_function)
+                .collect::<Vec<_>>(),
+            [other_draw, callback],
+        );
+        queue_character_draw(phase, false, callback);
+        assert_eq!(phase.non_mesh_items.len(), 1);
+        assert_eq!(phase.non_mesh_items.keys().next().unwrap().0.draw_function, other_draw);
     }
 
     /// The eye at the origin looking down -Z (Bevy's view axis). `near_side` is 9 m deep and 8 m to the side, so 12.04

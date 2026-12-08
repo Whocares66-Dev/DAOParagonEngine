@@ -134,23 +134,38 @@ impl FadeAssets<'_> {
     /// The fade at `alpha` (none: a model's, ended) on `materials`, from the original's state: blended while faded, the
     /// original's blending at the end; the opacity [`multiplier`]'s.
     fn write(&mut self, materials: &PathMaterials, original: &PathMaterials, alpha: Option<f32>, mode: FadeMode) {
+        let opacity = multiplier(alpha);
+        let changed =
+            |held_opacity: f32, held_state, state| held_opacity.to_bits() != opacity.to_bits() || held_state != state;
         match (&materials.vanilla, &original.vanilla) {
             (Vanilla::Static(h), Vanilla::Static(o)) => {
                 let Some(state) = self.statics.get(o).map(|m| m.state) else {
                     return;
                 };
-                if let Some(mut m) = self.statics.get_mut(h) {
-                    m.params.misc.x = multiplier(alpha);
-                    m.state = faded_state(state, alpha, mode);
+                let state = faded_state(state, alpha, mode);
+                if self
+                    .statics
+                    .get(h)
+                    .is_some_and(|m| changed(m.params.misc.x, m.state, state))
+                    && let Some(mut m) = self.statics.get_mut(h)
+                {
+                    m.params.misc.x = opacity;
+                    m.state = state;
                 }
             }
             (Vanilla::Character(h), Vanilla::Character(o)) => {
                 let Some(state) = self.characters.get(o).map(|m| m.state) else {
                     return;
                 };
-                if let Some(mut m) = self.characters.get_mut(h) {
-                    m.params.misc.x = multiplier(alpha);
-                    m.state = faded_state(state, alpha, mode);
+                let state = faded_state(state, alpha, mode);
+                if self
+                    .characters
+                    .get(h)
+                    .is_some_and(|m| changed(m.params.misc.x, m.state, state))
+                    && let Some(mut m) = self.characters.get_mut(h)
+                {
+                    m.params.misc.x = opacity;
+                    m.state = state;
                 }
             }
             _ => {}
@@ -263,6 +278,36 @@ mod tests {
     fn drawn(world: &World, mesh: Entity) -> (f32, Draw) {
         let m = world.resource::<Assets<DaoStatic>>().get(&handle(world, mesh)).unwrap();
         (m.params.misc.x, m.state)
+    }
+
+    #[test]
+    fn a_repeated_fade_marks_the_asset_only_if_its_state_changes() {
+        type Events = Messages<AssetEvent<DaoStatic>>;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<DaoStatic>()
+            .init_asset::<DaoCharacter>();
+        let original = material(app.world_mut(), 1.0);
+        let mesh = mesh(app.world_mut(), &original);
+        fade(app.world_mut(), mesh, 0.5, FadeMode::Cutoff);
+        app.update();
+
+        let mut cursor = app.world().resource::<Events>().get_cursor_current();
+        fade(app.world_mut(), mesh, 0.5, FadeMode::Cutoff);
+        app.update();
+        assert_eq!(cursor.read(app.world().resource::<Events>()).count(), 0);
+
+        fade(app.world_mut(), mesh, 0.5, FadeMode::Tile { biased: false });
+        app.update();
+        let id = handle(app.world(), mesh).id();
+        assert_eq!(
+            cursor
+                .read(app.world().resource::<Events>())
+                .copied()
+                .collect::<Vec<_>>(),
+            [AssetEvent::Modified { id }],
+        );
+        assert!(!drawn(app.world(), mesh).1.depth_write);
     }
 
     fn own(world: &World, material: &Handle<DaoStatic>) -> f32 {
