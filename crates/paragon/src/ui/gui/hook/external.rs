@@ -1,0 +1,160 @@
+use super::{Hook, gui_external_send_message};
+use bevy::prelude::*;
+use paragon_gui::player::ExternalValue;
+use std::borrow::Cow;
+
+impl Hook {
+    pub(super) fn handle_external(&self, name: &str, args: &[ExternalValue]) -> ExternalValue {
+        let string = match args.first() {
+            Some(ExternalValue::String(p)) => Some(p.as_str()),
+            _ => None,
+        };
+        let path = string.unwrap_or_default();
+        match name {
+            // The typed route (`ExternalCommands.SendMessageValues`, [`gui_external_send_message`]): the message the
+            // values make is sent as the fscommand's is, answered as it is sent. No shipped movie calls it.
+            "SendMessage" => gui_external_send_message(args, |message| {
+                info!("gui {}: SendMessage (values) {message}", self.movie);
+                self.send_message(message);
+            }),
+            // `GuiExternal::GetNumber` 0x0051CFD0 (core's `gui_external_get_number`): one string argument, its
+            // attribute's number; anything else null.
+            "GetNumber" => paragon_core::gui::system::gui_external_get_number(args.len(), string, |path| {
+                self.tree_value(name, path, |text| text.parse().unwrap_or(0.0))
+            })
+            .map_or(ExternalValue::Null, ExternalValue::Number),
+            // `GuiExternal::GetValue` 0x0051EC60 (`GetString` 0x0051EE00 is its jump; core's `gui_external_get_value`):
+            // one string argument, its attribute's text; anything else null.
+            "GetValue" | "GetString" => paragon_core::gui::system::gui_external_get_value(args.len(), string, |path| {
+                self.tree_value(name, path, |text| match text {
+                    Cow::Borrowed(text) => text.to_owned(),
+                    Cow::Owned(text) => text,
+                })
+            })
+            .map_or(ExternalValue::Null, ExternalValue::String),
+            // `GuiExternal::ReplaceDesignerTags` 0x0051F2F0 (core's `gui_external_replace_designer_tags`): the first
+            // argument's string through ReplaceDesignerTags (0x0051F110,
+            // [`paragon_core::gui::tree::Tree::replace_designer_tags`]), always answered as a string.
+            "ReplaceDesignerTags" => {
+                let text = paragon_core::gui::system::gui_external_replace_designer_tags(string, |text| {
+                    self.tree
+                        .lock()
+                        .replace_designer_tags(text, &self.tags, |id| self.talks.string(id))
+                });
+                self.log(format!("external ReplaceDesignerTags {args:?} -> {text:?}"));
+                ExternalValue::String(text)
+            }
+            // The characters the front movie's text field refuses (the popups' name entry):
+            // `GuiExternal::FilterKeyboardInput` 0x0051C760: with exactly one argument (0x0051C78F), its string to
+            // `ScaleformManager::SetKeyboardFilter` 0x005110F0, which pushes the text field's input group for a filter
+            // and pops it for none; any other count changes nothing.
+            "FilterKeyboardInput" => {
+                if let Some((filter, command)) = paragon_core::input::contexts::filter_keyboard_input(args.len(), path)
+                {
+                    self.contexts.send(command);
+                    self.tree.lock().illegal = filter;
+                }
+                ExternalValue::Undefined
+            }
+            // `GuiExternal::CanLevelUpFromCharacterSheet` 0x00713FE0: with exactly one argument (0x00714003), its
+            // creature (core's `gui_external_id`, `GetCreatureById`, any creature) answers whether it can level up
+            // (`CCCreature::CanLevelUp`), a bool; any other count, or no such creature (0x00714045), sets no value. The
+            // creatures the tree has views of are the bar's, the summons, the pool and the screens' creature: the
+            // record shows one of them, in camp any of the pool.
+            "CanLevelUpFromCharacterSheet" => {
+                let [ExternalValue::Number(n)] = args else {
+                    return ExternalValue::Undefined;
+                };
+                let id = paragon_core::gui::system::gui_external_id(*n);
+                let tree = self.tree.lock();
+                tree.creature(id)
+                    .map_or(ExternalValue::Undefined, |m| ExternalValue::Bool(m.can_level_up))
+            }
+            // (GuiExternal::GetGender 0x007140C0): the creature's byte, 0 for no creature; any argument count but none
+            // (`JC` at 0x007140E8). The id is core's `gui_external_id`, truncated.
+            "GetGender" => {
+                let id = match args.first() {
+                    Some(ExternalValue::Number(n)) => paragon_core::gui::system::gui_external_id(*n),
+                    _ => return ExternalValue::Undefined,
+                };
+                let gender = self.tree.lock().creature(id).map_or(0, |m| m.gender);
+                ExternalValue::Number(f64::from(gender))
+            }
+            // (GuiExternal::IgnoreItemRequirements 0x00713F00): one numeric argument (0x00713F23) and an item
+            // (0x00713F65), else no answer; the id is core's `gui_external_id`, truncated. The answer is core's
+            // `ignores_requirements` (0x00755E50).
+            "IgnoreItemRequirements" => {
+                let [ExternalValue::Number(id)] = args else {
+                    return ExternalValue::Undefined;
+                };
+                let tree = self.tree.lock();
+                let data = crate::scripting::install_data::InstallData::new(&self.install, None);
+                tree.item(paragon_core::gui::system::gui_external_id(*id))
+                    .map_or(ExternalValue::Undefined, |item| {
+                        ExternalValue::Bool(paragon_core::game::items::can_use::ignores_requirements(
+                            &data,
+                            &item.properties,
+                        ))
+                    })
+            }
+            // "<ability>": whether `GuiAbilityRecords::Find` (0x0062C730, core's `gui_ability_record_exists`) holds the
+            // ability, the number 1 or 0 (`GuiExternal::AbilityExists` 0x0051D130, core's
+            // `gui_external_ability_exists`; the crafting screen hides its runes' tab without Awakening's RUNECRAFTING,
+            // 410000). No argument, 0.
+            "AbilityExists" => {
+                let first = args.first().map(|a| match a {
+                    ExternalValue::Number(n) => *n,
+                    _ => f64::NAN,
+                });
+                let data = crate::scripting::install_data::InstallData::new(&self.install, None);
+                ExternalValue::Number(paragon_core::gui::system::gui_external_ability_exists(first, |id| {
+                    paragon_core::game::combat::gui_ability_record_exists(&data, id) // 0x0051D186
+                }))
+            }
+            // The module's name (GuiExternal::GetCurrentModuleName 0x0051EE10, core's
+            // `gui_external_get_current_module_name`, read into the tree): module +0x230 as a string, null with no
+            // module. Character creation's first page shows its backgrounds box only in the campaign's module
+            // (CharGen.as MakeNewCharacter: `== "single player"`, DAConstants.DAO_MODULE_NAME).
+            "GetCurrentModuleName" => {
+                let tree = self.tree.lock();
+                tree.module_name
+                    .clone()
+                    .map_or(ExternalValue::Null, ExternalValue::String)
+            }
+            // The level-up's ability of a list member (a token path; `GuiExternal::GetAbilityAttributes` 0x00714570):
+            // [ID, UseType, Icon, GUIType, PrereqAbilityID, DisplayState], which the bridge puts in
+            // `_root.ReturnedAbilityAttributes` as the engine does.
+            "GetAbilityAttributes" => {
+                debug!("gui: GetAbilityAttributes {path}");
+                let mut parts = path.split('.');
+                match parts.next() {
+                    Some("CharGenCreature") => {}
+                    Some("GUI") if parts.next() == Some("SelectedChar") => {}
+                    _ => return ExternalValue::Undefined,
+                }
+                let (Some("Stats"), Some(list), Some(n), None) =
+                    (parts.next(), parts.next(), parts.next(), parts.next())
+                else {
+                    return ExternalValue::Undefined;
+                };
+                self.tree
+                    .lock()
+                    .chain(list, n.parse().unwrap_or(usize::MAX))
+                    .map_or(ExternalValue::Undefined, |c| {
+                        ExternalValue::List(vec![
+                            ExternalValue::Number(f64::from(c.entry.id)),
+                            ExternalValue::Number(f64::from(c.entry.use_type)),
+                            ExternalValue::String(c.entry.icon.clone()),
+                            ExternalValue::Number(f64::from(c.entry.gui_type)),
+                            ExternalValue::Number(f64::from(c.entry.prereq)),
+                            ExternalValue::Number(f64::from(c.entry.state)),
+                        ])
+                    })
+            }
+            _ => {
+                self.log(format!("external {name} {args:?}"));
+                ExternalValue::Undefined
+            }
+        }
+    }
+}

@@ -1,0 +1,305 @@
+use super::CharGenState;
+use crate::conversation::dialogue::talks::Talks;
+use crate::ui::gui::SharedTree;
+use crate::world::level::Install;
+use bevy::prelude::*;
+use paragon_core::gui::tree::{Member, Tree};
+
+/// What the appearance page is made for: the creature's own race, gender and background (property 37), as the scripts
+/// left them. The select handlers keep none of the choices (0x00736760 to 0x00736C80 only raise the events, whose
+/// scripts set them on the creature), so they are read off the creature: the world's hero where a handler has just run
+/// its events, the tree's `CharGenCreature` (read from the hero each frame) in the frame's own pass.
+#[derive(Clone, Copy)]
+pub(super) struct Looks {
+    pub(super) race: i32,
+    /// The appearance's gender, 2 female and any other 1 (the race and gender's row, `race_gender`).
+    gender: i32,
+    pub(super) background: i32,
+}
+
+/// The creature's property that is its background (`Attributes.37`, as the creation movie reads it for the background
+/// defaults' row, CreatureUtils.BackgroundDefaultsIndex).
+const BACKGROUND: i32 = 37;
+/// The appearance's female gender; any other is made male.
+const FEMALE: i32 = 2;
+const MALE: i32 = 1;
+
+impl Looks {
+    fn new(race: i32, gender: i32, background: f32) -> Self {
+        Self {
+            race,
+            gender: if gender == FEMALE { FEMALE } else { MALE },
+            background: background as i32,
+        }
+    }
+
+    /// The world's hero, the creature creation works on.
+    pub(super) fn of_hero(world: &paragon_core::world::World) -> Self {
+        let hero = world.hero();
+        let c = world.creature(hero);
+        Self::new(
+            c.map_or(0, |c| c.identity.race),
+            paragon_core::world::creature::appearance::gender(c),
+            world.property(hero, BACKGROUND, paragon_core::world::properties::PropertyValue::Total),
+        )
+    }
+
+    /// The creature as the tree last read it.
+    fn of_member(m: &Member) -> Self {
+        Self::new(m.race, m.gender, m.attributes.get(&BACKGROUND).map_or(0.0, |a| a.1))
+    }
+}
+
+/// The appearance page's groups and sliders made again for the race and gender chosen (GUIPaperdoll builds them for the
+/// hero's, 0x0080ADA0), their first values read back from the head preset at `state.preset_at` (0x0080AC50,
+/// gui_appearance.rs). The movie's values written for the old ones are let go.
+pub(super) fn appearance_sliders(
+    state: &mut CharGenState,
+    looks: Looks,
+    tree: &mut Tree,
+    install: &paragon_assets::Index,
+    talks: &Talks,
+) {
+    if looks.race == 0 {
+        return;
+    }
+    if state.morph_config.is_none() {
+        // `Load` (0x00802290) makes the lists whether or not the file is found: with none, each only its empty entry.
+        let bytes = install.read("chargenmorphcfg.xml").unwrap_or_else(|e| {
+            warn!("character creation: chargenmorphcfg.xml: {e}");
+            Vec::new()
+        });
+        state.morph_config = Some(paragon_assets::MorphConfig::load(&bytes));
+    }
+    let Some(config) = &state.morph_config else { return };
+    let Looks {
+        race,
+        gender,
+        background,
+    } = looks;
+    let rg = paragon_core::gui::panels::appearance::race_gender(race, gender);
+    let lists = crate::ui::appearance::lists(config, rg);
+    state.preset = paragon_core::gui::panels::appearance::preset(&lists, state.preset_at)
+        .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
+        .filter(|file| paragon_core::gui::panels::appearance::load_head_preset_by_name(Some(file)).is_some())
+        .unwrap_or_default();
+    state.loaded = crate::ui::appearance::loaded_edits(install, &state.preset, race, gender, background, config);
+    let mut loaded = paragon_assets::HeadPreset::parse(&state.preset).ok();
+    if let Some(p) = loaded.as_mut() {
+        for edit in &state.loaded {
+            crate::ui::appearance::apply_edit(edit, p);
+        }
+    }
+    let preset = loaded.as_ref().and_then(|p| p.compose(install).ok());
+    let models = loaded.as_mut().map_or_default(paragon_assets::HeadPreset::models);
+    let name = |id: u32| talks.string(id).unwrap_or_default();
+    tree.appearance = paragon_core::gui::panels::appearance::AppearanceView {
+        groups: paragon_core::gui::panels::appearance::groups(&name),
+        sliders: paragon_core::gui::panels::appearance::sliders(
+            &lists,
+            race,
+            gender,
+            background,
+            preset.as_ref().map(crate::ui::appearance::preset_head).as_ref(),
+            &models,
+            state.preset_at,
+            &name,
+        ),
+        beard: false,
+    };
+    // The portrait sliders read the paper creature's portrait record, which the appearance scene's start filled from
+    // the Default row (0x00739D20, getters 0x007FE900 to 0x007FE9C0).
+    let pose = crate::ui::portrait::paper_default(install);
+    for s in &mut tree.appearance.sliders {
+        if let Some(v) = pose.slider_value(s.id) {
+            s.value = v;
+            s.stored = v;
+        }
+    }
+    tree.written
+        .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
+    state.head_made = None;
+}
+
+/// The head the appearance sliders make, made again when the movie moves one (GUIPaperdoll's setters queue
+/// CommandCreateMorph, 0x00802BF0) and given to the paperdoll's figure (character::make_head). A new place of the
+/// Preset slider loads that preset and reads the sliders back from it (0x0080AC50).
+pub(in crate::ui::gui) fn appearance_head(
+    tree: Res<SharedTree>,
+    install: Res<Install>,
+    talks: Res<Talks>,
+    mut state: ResMut<CharGenState>,
+) {
+    let mut t = tree.lock();
+    let Some(looks) = t.chargen_creature.as_ref().map(Looks::of_member) else {
+        return;
+    };
+    make_appearance_head(&mut state, looks, &mut t, &install.0, &talks);
+}
+
+/// [`appearance_head`]'s work, which `CommitHeadMorph` (0x00803000) also has done before it takes the head: the
+/// paperdoll's queued commands run (0x00803060 to 0x00803116), so the head is the one the sliders stand on.
+pub(super) fn make_appearance_head(
+    state: &mut CharGenState,
+    looks: Looks,
+    t: &mut Tree,
+    install: &paragon_assets::Index,
+    talks: &Talks,
+) {
+    if t.front_end != 1 || looks.race == 0 || t.appearance.sliders.is_empty() {
+        return;
+    }
+    // The sliders the movie has moved, with their values.
+    let moved = |t: &Tree| paragon_core::gui::panels::appearance::moved(&t.appearance.sliders, &t.written);
+    let mut now = moved(t);
+    if let Some(&(_, at)) = now.iter().find(|(id, _)| *id == 0x28) {
+        // `SetHeadPreset` (0x0080AD80) gives the value as the movie sets it to `LoadHeadPreset`, which keeps it
+        // (+0x298).
+        state.preset_at = at;
+        appearance_sliders(state, looks, t, install, talks);
+        now = moved(t);
+    }
+    let key = (state.preset_at, now);
+    if state.head_made.as_ref() == Some(&key) {
+        return;
+    }
+    let Some(config) = &state.morph_config else { return };
+    let Looks {
+        race,
+        gender,
+        background,
+    } = looks;
+    let head = crate::ui::appearance::HeadOf {
+        config,
+        race,
+        background,
+        gender,
+        preset: &state.preset,
+        loaded: &state.loaded,
+        sliders: &t.appearance.sliders,
+        moved: &key.1,
+    };
+    let beard = crate::ui::appearance::head_bearded(&head);
+    match crate::ui::appearance::compose(install, &head) {
+        Ok(morph) => crate::creature::character::make_head(Some(morph)),
+        Err(e) => warn!("character creation: the head: {e}"),
+    }
+    t.appearance.beard = beard;
+    // A beard sets the mouth's, the cheeks', the chin's and the jaw's sliders to 0 in the editor (0x00809980's
+    // setters), which the movie is shown (seen in the game: they stay 0 when the beard is taken off again). The build's
+    // own setters ask for no other head (`CommandCreateMorph::Execute` 0x007C11D0's building byte): the head stands
+    // made from the sliders as they are left.
+    let rg = paragon_core::gui::panels::appearance::race_gender(race, gender);
+    let Tree {
+        appearance, written, ..
+    } = t;
+    let left = paragon_core::gui::panels::appearance::command_create_morph_execute(
+        &mut appearance.sliders,
+        written,
+        rg,
+        beard,
+    );
+    state.head_made = Some((key.0, left));
+}
+
+pub(super) fn appearance_message(
+    name: &str,
+    tokens: &[&str],
+    state: &mut CharGenState,
+    tree: &mut Tree,
+    world: &mut paragon_core::world::World,
+    install: &paragon_assets::Index,
+    talks: &Talks,
+) -> bool {
+    match name {
+        // `CharGenStartAppearanceScene <forward> <seeded>` (0x00739D20): whichever page it begins, the head is reset
+        // (`CAppearance::ResetHead` 0x0074BA60, called at 0x00739E44, and the head saved before is forgotten,
+        // `ClearPlayerCharMorph` 0x007FEED0 at 0x00739E4F) before the message's words are read (0x00739E54). Going
+        // forward (the first word 1) with the second 0 the paperdoll loads its first head preset (`LoadHeadPreset(0)`,
+        // 0x00739E7A), so the sliders go back to its values, and the portrait sliders to the Default row's camera;
+        // otherwise the preset, the moved values and the portrait record stay (core's
+        // `handle_message_char_gen_start_appearance_scene_message`). The sliders are made again either way (0x0073A0C6
+        // on), from the editor as it then is.
+        "GUICharGen.CharGenStartAppearanceScene" => {
+            use paragon_core::game_modes::chargen::gui_char_gen::AppearanceSceneStep;
+            let word = |at: usize| tokens.get(at).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+            let mut begun_over = false;
+            for step in
+                paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_start_appearance_scene_message(
+                    word(0),
+                    word(1),
+                )
+            {
+                match step {
+                    AppearanceSceneStep::ResetHead => {
+                        crate::creature::character::reset_head();
+                        // `ResetHead`'s `SetMorphName("")` (0x0074BAC5) on the paperdoll's hero's appearance (+0x58,
+                        // +0x7B0).
+                        let hero = world.hero();
+                        if let Some(h) = world.creature_mut(hero) {
+                            h.morph_name = paragon_core::animation::character::set_morph_name("").to_owned();
+                        }
+                    }
+                    AppearanceSceneStep::ClearPlayerCharMorph => crate::creature::character::clear_player_char_morph(),
+                    // The portrait record's Default row camera is `paper_default`'s, which the sliders read as they are
+                    // made.
+                    AppearanceSceneStep::BeginOver => {
+                        state.preset_at = 0.0;
+                        begun_over = true;
+                    }
+                    AppearanceSceneStep::MakeSliders => {
+                        // Not begun over, the editor and the portrait record stay as the page left them: the values the
+                        // movie moved the sliders to are kept, read back as the sliders are made again, and the head is
+                        // made from them again.
+                        let kept: Vec<(String, String)> = if begun_over {
+                            Vec::new()
+                        } else {
+                            tree.written
+                                .iter()
+                                .filter(|(path, _)| path.starts_with("GUICharGen.AppearanceSliders."))
+                                .map(|(p, v)| (p.clone(), v.clone()))
+                                .collect()
+                        };
+                        appearance_sliders(state, Looks::of_hero(world), tree, install, talks);
+                        tree.written.extend(kept);
+                    }
+                }
+            }
+        }
+        // `CharGenResetCreature` (0x00738410, core's `handle_message_char_gen_reset_creature_message`), which the movie
+        // sends as its first scene, the choice between a new hero and an imported one, starts (CharGen.as
+        // StartScene_CharacterGeneration). The template is laid over the new hero here, with the install's script. The
+        // screen's creature (+0xC0) is the world's hero; the paperdoll's refresh is the slider put back at 0 and the
+        // sliders made again from that preset (the figure follows the hero's looks, stage.rs); `CharGenCreature` is
+        // republished from the world's hero each frame (`chargen_creature` above), so its publication has nothing to
+        // do.
+        "GUICharGen.CharGenResetCreature" => {
+            use paragon_core::game_modes::chargen::gui_char_gen::ResetCreatureStep;
+            let steps = paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_reset_creature_message(
+                world,
+                |w, hero| {
+                    let template = paragon_core::game::party::player::hero_template(None);
+                    if !crate::scripting::hero_template_script(w, install, hero, &template) {
+                        return false;
+                    }
+                    crate::ui::stage::dress_as_default_player(w, install, hero);
+                    true
+                },
+            );
+            for step in steps {
+                match step {
+                    ResetCreatureStep::ClearCharGenCreature => tree.chargen_creature = None,
+                    ResetCreatureStep::RefreshPaperdoll(hero) => {
+                        state.preset_at = 0.0;
+                        appearance_sliders(state, Looks::of_hero(world), tree, install, talks);
+                        info!("character creation: the hero made again ({hero})");
+                    }
+                    ResetCreatureStep::SetCharGenCreature(_) => {}
+                }
+            }
+        }
+
+        _ => return false,
+    }
+    true
+}
