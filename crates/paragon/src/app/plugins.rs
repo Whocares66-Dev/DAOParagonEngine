@@ -1,0 +1,159 @@
+use super::window::{add_window_systems, window_size};
+#[cfg(feature = "remote")]
+use crate::remote;
+use crate::{
+    audio, camera, conversation, create_main_window, creature, frame, input, log_json, movement, render, save,
+    scripting, ui, world,
+};
+use bevy::camera_controller::free_camera::FreeCameraPlugin;
+use bevy::prelude::*;
+
+/// PARAGON_GPU: Bevy's render diagnostics, added after the render plugins that they record into.
+struct GpuDiagnostics;
+
+impl Plugin for GpuDiagnostics {
+    fn build(&self, app: &mut App) {
+        if std::env::var_os("PARAGON_GPU").is_some() {
+            app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+        }
+    }
+}
+
+/// The engine's plugins and the window's: Bevy's (its audio and gamepads left out, the log, the renderer on Vulkan, the
+/// main window), the diagnostics asked for, Bevy's picking switched off, and the platform's systems over the window.
+pub(super) fn add_engine_plugins(app: &mut App) {
+    // PARAGON_FPS: the frame rate in the log, once a second; PARAGON_GPU: and each render pass's time on the GPU and
+    // the CPU (Bevy's render diagnostics, which need the adapter's timestamp queries; the interface's own passes,
+    // Ruffle's, are not among them).
+    if std::env::var_os("PARAGON_FPS").is_some() || std::env::var_os("PARAGON_GPU").is_some() {
+        app.add_plugins((
+            bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
+            bevy::diagnostic::LogDiagnosticsPlugin::default(),
+        ));
+    }
+    app.add_plugins(
+        DefaultPlugins
+            .build()
+            // audio_device.rs plays in its place and survives the output going (#221).
+            .disable::<bevy::audio::AudioPlugin>()
+            // The game's devices are the keyboard and the mouse (`RawInputWin32::Poll` 0x008804F0): no gamepad is
+            // polled.
+            .disable::<bevy::gilrs::GilrsPlugin>()
+            .set(bevy::log::LogPlugin {
+                // Bevy warns once that a 3D camera's request for the sRGB compositing space resolves to linear;
+                // frame_space.rs sets it right after.
+                filter: format!("{},bevy_render::view::composition=error", bevy::log::DEFAULT_FILTER),
+                // PARAGON_LOG_JSON=<file>: the log as JSON lines too, whole, for paragon/log (#86).
+                custom_layer: log_json::layer,
+                ..default()
+            })
+            // Vulkan, the backend wgpu has picked on Windows in every run (issue #93: all 876 logs kept), unless
+            // WGPU_BACKEND names another. Bevy's default asks for every backend, and wgpu then makes a D3D12 device on
+            // each adapter and an OpenGL context to compare them before taking Vulkan's: 0.4 s on a quiet machine, 4 to
+            // 6 s when other games hold the GPU, which made the start 10 to 12 s in place of 5 to 6.
+            .set(bevy::render::RenderPlugin {
+                render_creation: bevy::render::settings::WgpuSettings {
+                    backends: Some(bevy::render::settings::Backends::from_env().unwrap_or(
+                        if cfg!(target_os = "macos") {
+                            bevy::render::settings::Backends::METAL
+                        } else {
+                            bevy::render::settings::Backends::VULKAN
+                        },
+                    )),
+                    // TEXADD_BORDER, which the game's states name (Sky.sta's smpCelestialBody, the shadow maps'): the
+                    // pictures' samplers take it from their pass (render/state.rs's Sampler).
+                    features: bevy::render::settings::WgpuFeatures::ADDRESS_MODE_CLAMP_TO_BORDER,
+                    ..default()
+                }
+                .into(),
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(create_main_window(window_size(), ui::options::load().vsync())),
+                ..default()
+            }),
+    )
+    .add_plugins(GpuDiagnostics)
+    // Bevy's picking (input.rs says why the cursor's pick is not one of its backends) is left with nothing to do: no
+    // pointer input, no hover map, and the interface's nodes asked only under a marker no camera carries.
+    .insert_resource(bevy::picking::PickingSettings {
+        is_enabled: false,
+        ..default()
+    })
+    .insert_resource(bevy::picking::input::PointerInputSettings {
+        is_mouse_enabled: false,
+        is_touch_enabled: false,
+    })
+    .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true });
+    add_window_systems(app);
+}
+
+/// The game's plugins, in the order the frame's systems are added in.
+pub(super) fn add_game_plugins(app: &mut App, game: &std::path::Path) {
+    app.add_plugins(render::distortion_mask::DistortionMaskPlugin)
+        .add_plugins(render::dynamic_mesh::DynamicMeshPlugin)
+        .add_plugins((
+            FreeCameraPlugin,
+            audio::audio_device::AudioDevicePlugin,
+            render::material::DaoMaterialPlugin,
+            render::render_path::RenderPathPlugin,
+            render::draw_order::DrawOrderPlugin,
+            render::frame::FramePlugin,
+            movement::walk::WalkPlugin,
+            scripting::ScriptPlugin,
+            creature::lookat::LookAtPlugin,
+            conversation::dialogue::DialoguePlugin,
+            world::transition::TransitionPlugin,
+            world::interact::InteractPlugin,
+            conversation::cutscene::CutscenePlugin,
+            movement::follow::FollowPlugin,
+            #[cfg(feature = "remote")]
+            remote::ParagonRemotePlugin,
+        ))
+        .add_plugins((
+            creature::model_lod::ModelLodPlugin,
+            creature::clip_events::ClipEventsPlugin,
+            creature::root_motion::RootMotionPlugin,
+            creature::gore::GorePlugin,
+            render::vignette::VignettePlugin,
+            render::pillarbox::PillarboxPlugin,
+            save::saving::SavingPlugin,
+        ))
+        .add_plugins(render::screenshot::ScreenshotPlugin)
+        .add_plugins((
+            ui::hud::HudPlugin,
+            render::frame_space::FrameSpacePlugin,
+            ui::video::VideoPlugin,
+            creature::face::FacePlugin,
+            ui::loadscreen::LoadScreenPlugin,
+            render::shadow::SunShadowPlugin,
+            creature::tilt::TiltPlugin,
+            render::sky::SkyPlugin,
+            world::doors::DoorsPlugin,
+            world::rooms::RoomsPlugin,
+            (
+                camera::GameCameraPlugin,
+                input::controls::ControlsPlugin,
+                input::InputPlugin,
+                input::cursor::CursorPlugin,
+                render::glow::GlowPlugin,
+                input::aim::AimPlugin,
+            ),
+            audio::SoundPlugin,
+            audio::gamesound::GameSoundPlugin(game.to_path_buf()),
+            render::vfx::VfxPlugin,
+            render::arrows::ArrowsPlugin,
+        ))
+        .add_plugins(render::display_gamma::DisplayGammaPlugin)
+        .add_plugins(frame::FrameOrderPlugin)
+        .add_plugins(creature::clipset::ClipSetPlugin)
+        .add_plugins(creature::pose_gate::PoseGatePlugin)
+        .add_plugins((
+            render::trails::TrailsPlugin,
+            render::cloth::ClothPlugin,
+            render::trees::TreesPlugin,
+            camera::CameraFadePlugin,
+            render::lights::SceneLightsPlugin,
+            world::room_anim::RoomAnimationPlugin,
+        ));
+}

@@ -1,0 +1,265 @@
+use crate::{conversation, creature, render, save, scripting, ui, world};
+use bevy::prelude::*;
+use paragon_assets::{Index, Materials};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// How the game starts. The game starts at its start menu (GameModePregame shows StartMenu, DAOLib dev/GUI.md): so does
+/// Paragon, run with no level named and none of the developer's shortcuts (PARAGON_LOAD, PARAGON_NEW_GAME,
+/// PARAGON_GUI).
+pub(super) struct Start {
+    /// PARAGON_GUI: the interface's movies named, where it is set.
+    #[cfg(feature = "gui")]
+    gui_named: Option<String>,
+    /// The game starts at its start menu.
+    pub(super) start_menu: bool,
+    /// The start menu or character creation is among the interface's movies: with no level named, the stage they are
+    /// played over is char_stage, the area the game's creation screen is behind (gui_stage.rs).
+    pub(super) front_end: bool,
+}
+
+impl Start {
+    pub(super) fn from_env() -> Self {
+        let shortcut = std::env::args().nth(1).is_some()
+            || std::env::var_os("PARAGON_LOAD").is_some()
+            || std::env::var_os("PARAGON_NEW_GAME").is_some();
+        let gui_named = std::env::var("PARAGON_GUI").ok();
+        let start_menu = cfg!(feature = "gui")
+            && match &gui_named {
+                Some(g) => g.split(',').any(|m| m.trim() == "startmenu2"),
+                None => !shortcut,
+            };
+        let front_end = start_menu
+            || gui_named
+                .as_deref()
+                .is_some_and(|g| g.split(',').any(|m| m.trim() == "chargen"));
+        Self {
+            #[cfg(feature = "gui")]
+            gui_named,
+            start_menu,
+            front_end,
+        }
+    }
+
+    /// The game's Flash movies over the frame (issue #19, Ruffle): its HUD's set ("hud") unless PARAGON_GUI names
+    /// others, the start menu and creation before it when the game starts at the menu; none where PARAGON_GUI=off
+    /// leaves them out for Paragon's stand-ins.
+    #[cfg(feature = "gui")]
+    pub(super) fn gui_movies(self) -> Option<Vec<String>> {
+        let movie = self.gui_named.unwrap_or_else(|| {
+            if self.start_menu {
+                "startmenu2,credits,chargen,hud"
+            } else {
+                "hud"
+            }
+            .to_owned()
+        });
+        if movie.trim() == "off" {
+            return None;
+        }
+        // "hud" is the game's HUD: the quickbar, the portraits and the minimap.
+        let movies = movie
+            .split(',')
+            .flat_map(|m| match m.trim() {
+                "hud" => [
+                    // The floaty layer (scene 0x2F, layer 0, under the rest): names, health bars, damage numbers,
+                    // barks' lines, plot icons and the arrows at the edge (ui/floaty.rs, #356).
+                    "floatylayer",
+                    "quickbar",
+                    "portraits",
+                    "minimap",
+                    "navbar",
+                    "notifications",
+                    "conversation",
+                    "slideshow",
+                    "inventory",
+                    "characterrecord",
+                    "levelup",
+                    // The book the full-screen screens are read in: its backing (scene 0x3B, layer 2, under the pages)
+                    // and its front (0x3C, layer 4).
+                    "bookback",
+                    "bookfront",
+                    "tooltips",
+                    "load_town",
+                    "load_light",
+                    "mainmenu",
+                    "deathscreen",
+                    "saveload",
+                    "journal",
+                    "map",
+                    "worldmap",
+                    "optionsmenu",
+                    "store",
+                    "partypicker",
+                    "chanters",
+                    "tactics",
+                    "crafting",
+                    "itemupgrade",
+                    "fademap",
+                    // The cover the party picker's exit shows (scene 0x22, ui/party.rs).
+                    "load_fade",
+                    "abilities",
+                    "itemexamine",
+                    // The plot-action bar (the HUD scene ArmyControl, 0x1C; gui_army.rs, #282).
+                    "armycontrol",
+                    "popuplayer",
+                    // The Saving scene, layer 8 over the popups' 7 (GUI.md's scene table).
+                    "savescreen",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+                other => vec![other.to_owned()],
+            })
+            .collect();
+        Some(movies)
+    }
+}
+
+/// The install's index at `game`, read with what the player's options choose before any file is: the texture quality
+/// and the two languages, which are saved where they changed.
+pub(super) fn read_install(
+    game: &std::path::Path,
+    options: &mut paragon_core::gui::panels::options::Options,
+) -> Result<Arc<Index>, String> {
+    // The archives' directories are kept between runs (core's install::Options::cache).
+    let cache = std::env::temp_dir().join("paragon-index");
+    // The player's plain copies of the add-ins' archives core cannot read (DAOLib #211's archiveCopies):
+    // PARAGON_ADDINS, else `%LOCALAPPDATA%\Paragonddins` where it exists. Laid out <uid>/<the archive's path,
+    // full name>/<file>; made by the player outside Paragon, which only reads it.
+    let addins = std::env::var_os("PARAGON_ADDINS").map(PathBuf::from).or_else(|| {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|d| PathBuf::from(d).join("Paragon").join("addins"))
+            .filter(|d| d.is_dir())
+    });
+    if let Some(addins) = &addins {
+        eprintln!("add-ins' archive copies from {}", addins.display());
+    }
+    // The player's Documents\BioWare\Dragon Age (PARAGON_DOCUMENTS names another), as the game reads it: its
+    // AddIns.xml (which add-ins are enabled) and its override folder. None where it isn't there.
+    let documents = paragon_assets::profile_folder().filter(|d| d.is_dir());
+    // The texture quality option (VideoOptions.TexturePack, the client options' +0x4A0) before the index and any
+    // picture: it chooses the textures folder (BuildTextureFolders 0x005FB800) and the mips dropped (SetTextureQuality
+    // 0x00459060), given as read, unclamped (core's Options::texture_quality, EclipseGame::InitializeGraphics
+    // 0x0040E4F0).
+    paragon_assets::set_texture_quality(options.texture_quality());
+    // The two languages, the text's (Locale, the options' +0x118: the locale folders and the talk tables) and the
+    // voice's (VOLanguage, +0x140: the voice folders), as `EclipseGame::SetUpFileAliases` (0x0040F000) settles them
+    // against the install before any file is read, and saves them (with the subtitles it may turn on) where they
+    // changed. The campaign stays "Single Player" (core's default) until a module says otherwise.
+    let settled = paragon_assets::settled_languages(
+        game,
+        options.locale(),
+        options.vo_language(),
+        &paragon_assets::setup_language(),
+    );
+    if options.settle_languages(&settled.locale, &settled.voice) {
+        ui::options::commit(options);
+    }
+    paragon_assets::set_language(&settled.locale);
+    paragon_assets::set_voice(&settled.voice);
+    Index::build_with_copies(game, documents.as_deref(), Some(&cache), addins.as_deref())
+        .map(Arc::new)
+        .map_err(|e| format!("no install read at {}: {e}", game.display()))
+}
+
+/// What the shim keeps once it is asked (the merged tables, the animation trees, the table files) is asked for beside
+/// the rest of the start, by drawing a creature of the core's that nothing is made of: the first creature of an area
+/// took the time otherwise (issue #93). The area waits for it (world::level::spawn_area).
+pub(super) fn warm_up(index: Arc<Index>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        paragon_assets::profile::on_pool(|| {
+            let _phase = paragon_assets::profile::phase("warm-up");
+            let _ = creature::character::assemble(&index, "gen00fl_alistair");
+            let _ = index.anim_clip(1, 1, 1);
+        });
+    })
+}
+
+/// The level to show and its area: an area (`<name>.are`) is shown on its level, with what it places (a loaded game's
+/// as the save has it); any other name is a level, with no area.
+pub(super) fn read_area(
+    index: &Index,
+    level: String,
+    loaded: Option<&save::savegame::LoadedGame>,
+) -> (String, Option<world::area::Area>) {
+    let Ok(mut area) = world::area::Area::read(index, &level) else {
+        return (level, None);
+    };
+    // The creatures the graphics detail chooses (VideoOptions.GraphicsDetailLevel, ClientOptions +0x4F0; #438).
+    let detail = render::shadow::graphics_detail();
+    if let Some(saved) = loaded.and_then(|l| l.save.area(&area.tag)) {
+        save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
+    } else {
+        area.select_creatures(detail);
+    }
+    info!(
+        "area {}: level {}, {} creatures, {} placeables, {} waypoints",
+        area.tag,
+        area.layout,
+        area.creatures.len(),
+        area.placeables.len(),
+        area.waypoints.len()
+    );
+    (area.layout.to_ascii_lowercase(), Some(area))
+}
+
+/// The material definitions, each material's technique chosen by the graphics detail (SelectTechnique, DAOLib #298),
+/// clamped to 0 to 3 as the start-up's reader does (0x0040E4F0), as the shadow maps' size is (render/shadow.rs).
+pub(super) fn read_materials(game: &std::path::Path) -> Result<Materials, String> {
+    let materials =
+        Materials::open(game).map_err(|e| format!("no material definitions read at {}: {e}", game.display()))?;
+    materials.set_detail(render::shadow::graphics_detail());
+    Ok(materials)
+}
+
+/// The area's colour grade (the frame's last pass on the vanilla path): the area's own AREA_ID, or PARAGON_AREA_ID's
+/// for a level shown alone (lak303d, the mage origin's tower, is 54).
+pub(super) fn area_grade(index: &Index, area: Option<&world::area::Area>) -> Option<render::grade::AreaGrade> {
+    area.and_then(|a| a.area_id)
+        .or_else(|| {
+            std::env::var("PARAGON_AREA_ID")
+                .ok()
+                .and_then(|s| s.parse::<i32>().ok())
+        })
+        .and_then(|id| {
+            let _phase = paragon_assets::profile::phase("render::grade::of_area");
+            render::grade::of_area(index, id)
+                .map_err(|e| eprintln!("area {id}: no grade: {e}"))
+                .ok()
+        })
+}
+
+/// The script world the game starts with: a loaded game's, its load asked for, or the campaign's, a new game's module
+/// load asked for where `new_game`; its `Random` seeded and the movie mode's no-movies byte set.
+pub(super) fn script_world(
+    game: &std::path::Path,
+    index: &Index,
+    talks: &conversation::dialogue::talks::Talks,
+    loaded: Option<&save::savegame::LoadedGame>,
+    new_game: bool,
+    options: &paragon_core::gui::panels::options::Options,
+) -> paragon_core::world::World {
+    let mut world = if let Some(l) = loaded {
+        // The saved game's load asked for (`LoadModule` 0x005D95C0), which the controller takes before the area is
+        // built ([`super::take_the_load`]): the area's build is the load's routine, in the loading mode.
+        let mut world = l.world(game, index, talks, 0.0, None);
+        world.ask_game_load();
+        world
+    } else {
+        let mut world = scripting::world_of_campaign(game, index);
+        // A new game's module load asked for (`LoadModule` 0x005D95C0, a kind 8 request) where an area is built for
+        // it and the start menu does not hold the module back: the controller takes it before the area is built
+        // ([`super::take_the_load`]), so the module's start and the area's arrival are the loading mode's, as New Game's
+        // are.
+        if new_game {
+            world.ask_new_game();
+        }
+        world
+    };
+    // The scripts' `Random` is seeded from entropy once, at launch (0x004E7510); every later world goes on from it.
+    *world.random_mut() = paragon_core::random::Randoms::from_entropy();
+    // The movie mode's no-movies byte, its constructor's copy of `[DebugOptions] DisableMovies` (0x006DC62D), made with
+    // the controller's modes once the options are read (`GameModeController::Initialize` 0x00641870).
+    world.interface_mut().movie.disabled = options.disable_movies();
+    world
+}
