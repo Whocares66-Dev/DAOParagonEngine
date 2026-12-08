@@ -31,43 +31,51 @@ pub(crate) fn draw_mesh_particles(
 ) {
     let up = paragon_core::math::Vec3::from_array(emitter.mesh_up_axis);
     let shown = object_node_emitter_mesh_shown(opacity, sim.particles().len());
-    while sim.chunky.len() < shown {
-        let Some(material) = materials.get(base).cloned().map(|m| materials.add(m)) else {
-            return;
-        };
-        let slot = commands
-            .spawn((
-                Name::new("mesh particle"),
-                Transform::IDENTITY,
-                Visibility::Hidden,
-                ChildOf(root),
-                PartOf(effect),
-            ))
-            .id();
-        for chunk in chunks {
-            commands.spawn((
-                Mesh3d(chunk.clone()),
-                MeshMaterial3d(material.clone()),
-                NoFrustumCulling,
-                Transform::IDENTITY,
-                ChildOf(slot),
-            ));
-        }
-        sim.chunky.push((slot, material));
+    let EmitterSim { sim: rules, chunky, .. } = sim;
+    if chunky.len() < shown && !materials.contains(base) {
+        return;
     }
-    let EmitterSim { sim: rules, chunky, .. } = &*sim;
     let live = rules.live();
-    for (i, (slot, material)) in chunky.iter().enumerate() {
-        let Some(p) = rules.particles().get(i).filter(|_| i < shown) else {
-            commands.entity(*slot).try_insert(Visibility::Hidden);
-            continue;
-        };
+    let tint = tint.map(|t| t.to_array());
+    for (i, p) in rules.particles()[..shown].iter().enumerate() {
         // RenderPasses (0x00583960) draws each particle by the same rule as Render (0x00583640).
-        let look = object_node_emitter_mesh_render(&emitter.age_map, up, live, p, opacity, tint.map(|t| t.to_array()));
-        if let Some(mut m) = materials.get_mut(material) {
-            m.params.external_colour = Vec4::from_array(look.colour);
-        }
-        commands.entity(*slot).try_insert((
+        let look = object_node_emitter_mesh_render(&emitter.age_map, up, live, p, opacity, tint);
+        let colour = Vec4::from_array(look.colour);
+        let slot = if let Some((slot, material)) = chunky.get(i) {
+            if let Some(mut m) = materials.get_mut(material)
+                && m.params.external_colour.to_array().map(f32::to_bits) != look.colour.map(f32::to_bits)
+            {
+                m.params.external_colour = colour;
+            }
+            *slot
+        } else {
+            let Some(mut material) = materials.get(base).cloned() else {
+                return;
+            };
+            material.params.external_colour = colour;
+            let material = materials.add(material);
+            let slot = commands
+                .spawn((
+                    Name::new("mesh particle"),
+                    Transform::IDENTITY,
+                    Visibility::Hidden,
+                    ChildOf(root),
+                    PartOf(effect),
+                ))
+                .id();
+            for chunk in chunks {
+                commands.spawn((
+                    Mesh3d(chunk.clone()),
+                    MeshMaterial3d(material.clone()),
+                    NoFrustumCulling,
+                    Transform::IDENTITY,
+                    ChildOf(slot),
+                ));
+            }
+            chunky.push((slot, material));
+            slot
+        };
+        commands.entity(slot).try_insert((
             Visibility::Inherited,
             Transform {
                 translation: look.at.glam(),
@@ -75,5 +83,8 @@ pub(crate) fn draw_mesh_particles(
                 scale: Vec3::splat(look.scale),
             },
         ));
+    }
+    for (slot, _) in &chunky[shown..] {
+        commands.entity(*slot).try_insert(Visibility::Hidden);
     }
 }
