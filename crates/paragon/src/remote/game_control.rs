@@ -1,7 +1,7 @@
 //! The remote control's game control: quit, pause, travel, an object made, a creature selected, events and
 //! script commands sent, a placeable used, the hero made.
 
-use crate::remote::inspection::object_json;
+use crate::remote::inspection::{object_component, object_component_mut, object_json};
 use crate::remote::{
     bad, float3, game, named_object, object_of, param, param_bool, param_f64, param_i64, param_str, param_u64, scripts,
     tagged,
@@ -9,7 +9,17 @@ use crate::remote::{
 use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
+use paragon_core::game::party::{PartyData, selection::controlled};
+use paragon_core::game_modes::{
+    game_mode_controller::GameModeController,
+    game_mode_loading::{ArrivalPoint, LoadingRequest},
+};
+use paragon_core::gui::{GameMode, Interface, ModeData};
 use paragon_core::scripting::commands::NO_PERM_DEATH_CLEAR;
+use paragon_core::world::{
+    WorldState,
+    state::{object::place::Place, standing::Standing, timer::WorldClock},
+};
 use serde_json::{Value, json};
 
 /// Quits, as closing the window does.
@@ -26,19 +36,13 @@ pub(super) fn quit(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// what draws objects made after an area's load: `template` (a .utc or .utp name), `placeable`
 /// true for a placeable, `at` [x, y, z] in the game's axes (the hero's place by default).
 pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let template = param_str(params.as_ref(), "template")
-        .ok_or_else(|| bad("spawn wants a template"))?
-        .to_owned();
+    let template = param_str(params.as_ref(), "template").ok_or_else(|| bad("spawn wants a template"))?;
     let placeable = param_bool(params.as_ref(), "placeable").unwrap_or(false);
     let facing = param_f64(params.as_ref(), "facing").unwrap_or(0.0) as f32;
     let group = param_i64(params.as_ref(), "group");
-    let (area, here) = {
-        let script = rules::rules(world);
-        script
-            .place(script.hero())
-            .map(|h| (h.area, h.position))
-            .ok_or_else(|| bad("no hero"))?
-    };
+    let hero = world.resource::<WorldState>().hero();
+    let place = object_component::<Place>(world, hero).ok_or_else(|| bad("no hero"))?;
+    let (area, here) = (place.area, place.position);
     let at = float3(param(params.as_ref(), "at")).unwrap_or(here.to_array());
     let kind = if placeable { 512 } else { 32 };
     let id = game(world, |f| {
@@ -52,7 +56,7 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         paragon_core::world::objects::create::create_object(
             &mut f.game,
             kind,
-            &template,
+            template,
             l,
             "",
             true,
@@ -64,12 +68,11 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         let on = h.get(2).and_then(Value::as_bool).unwrap_or(true);
         rules::rules_mut(world).set_group_hostility(n(0), n(1), i32::from(on));
     }
-    if let Some(g) = group {
-        let script = rules::rules_mut(world);
-        if let Some(o) = script.standing_mut(id) {
-            o.allegiance.group = g as i32;
-            paragon_core::game::combat::perception::cache_hostility(script, id);
-        }
+    if let Some(g) = group
+        && let Some(mut standing) = object_component_mut::<Standing>(world, id)
+    {
+        standing.allegiance.group = g as i32;
+        paragon_core::game::combat::perception::cache_hostility(rules::rules_mut(world), id);
     }
     Ok(json!({ "object": id }))
 }
@@ -90,17 +93,24 @@ pub(super) fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     // transition.
     let hint = param_i64(params.as_ref(), "hint");
     let table = param_i64(params.as_ref(), "table").unwrap_or(206);
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    let script = rules::rules_mut(world);
+    let install = &world.resource::<crate::world::level::Install>().0;
     if let Some(hint) = hint {
         // As SetLoadHint resolves it at the call (core's `set_load_hint`, 0x00660EE0): the row's StrRef, the earlier
         // hint kept for a table or row not found.
-        let data = crate::scripting::install_data::InstallData::new(&install, None);
+        let data = crate::scripting::install_data::InstallData::new(install, None);
         if let Some(strref) = paragon_core::gui::script_commands::set_load_hint(&data, table as i32, hint as i32) {
-            script.interface_mut().load_hint = Some(strref);
+            world.resource_mut::<Interface>().load_hint = Some(strref);
         }
     }
-    script.ask_area_transition(area, waypoint, paragon_core::scripting::value::OBJECT_INVALID);
+    world.resource_mut::<GameModeController>().set_game_mode(
+        GameMode::Loading,
+        true,
+        Some(ModeData::Loading(LoadingRequest::AreaTransition(ArrivalPoint {
+            area: area.to_owned(),
+            waypoint: waypoint.to_owned(),
+            caller: paragon_core::scripting::value::OBJECT_INVALID,
+        }))),
+    );
     Ok(json!({ "area": area, "waypoint": waypoint }))
 }
 
@@ -108,12 +118,10 @@ pub(super) fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 /// Runs a script of the install at once (`scripting::run_now_in`, as RunScript runs one), for a test of what a script
 /// command asks of the host: `{script, tag?}`, the caller the object of that tag (`#module` by default).
 pub(super) fn run(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let name = param_str(params.as_ref(), "script")
-        .ok_or_else(|| bad("run wants a script"))?
-        .to_owned();
+    let name = param_str(params.as_ref(), "script").ok_or_else(|| bad("run wants a script"))?;
     let caller = object_of(world, param_str(params.as_ref(), "tag").unwrap_or("#module"))?;
     let result = scripts(world, |rules, install, cache, talks| {
-        crate::scripting::run_now_in(rules, install, cache, talks, &name, caller)
+        crate::scripting::run_now_in(rules, install, cache, talks, name, caller)
     })?;
     match result {
         Ok(value) => Ok(json!({ "script": name, "caller": caller, "result": value })),
@@ -132,8 +140,7 @@ pub(super) fn script_command(In(params): In<Option<Value>>, world: &mut World) -
     let command = param_u64(params.as_ref(), "command").ok_or_else(|| bad("script wants a command number"))? as u16;
     let args = param(params.as_ref(), "args")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .map_or(&[][..], Vec::as_slice);
     // The compiler pushes the last argument first, so the first is on top.
     let mut ops = Vec::with_capacity(args.len() + 2);
     for arg in args.iter().rev() {
@@ -166,7 +173,7 @@ pub(super) fn script_command(In(params): In<Option<Value>>, world: &mut World) -
     ops.push(Op::Retn);
     let script = std::sync::Arc::new(Script::assemble("remote", ops));
     let caller = if rules::has_rules(world) {
-        paragon_core::game::party::selection::controlled(rules::rules(world).party_state())
+        controlled(world.resource::<PartyData>())
     } else {
         0
     };
@@ -186,21 +193,17 @@ pub(super) fn script_command(In(params): In<Option<Value>>, world: &mut World) -
 pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let object = tagged(world, params.as_ref(), "event")?;
     let kind = param_i64(params.as_ref(), "type").ok_or_else(|| bad("event wants a type"))?;
-    let ints = param(params.as_ref(), "ints")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_i64).map(|i| i as i32).collect())
-        .unwrap_or_default();
+    let ints = param_ints(params.as_ref(), "ints");
     // `delay`: seconds from now (a pending event, as DelayCommand's, for a test of the saves' event queue).
     let delay = param_f64(params.as_ref(), "delay").unwrap_or(0.0).max(0.0);
-    let script = rules::rules_mut(world);
     let mut e = paragon_core::scripting::events::EventData::new(kind as i32);
     e.target = object;
-    e.creator = script.hero();
+    e.creator = world.resource::<WorldState>().hero();
     // `creator`: an object's id (or a tag) for the event's creator, as an attacker is the ATTACKED event's.
     if let Some(c) = param(params.as_ref(), "creator") {
         e.creator = match (c.as_u64(), c.as_str()) {
             (Some(id), _) => id as u32,
-            (_, Some(tag)) => script
+            (_, Some(tag)) => rules::rules(world)
                 .by_tag(tag, 0)
                 .ok_or_else(|| bad(format!("no object tagged {tag}")))?,
             _ => e.creator,
@@ -214,10 +217,10 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     if delay == 0.0 {
         // As a script's SignalEvent with its immediate flag (`AIMaster::DeliverNow` 0x0064AD80): the handler has run
         // when this answers, in a paused game and in a mode that does not run the world too.
-        script.deliver_now(object, e, None);
+        rules::rules_mut(world).deliver_now(object, e, None);
     } else {
-        let at = script.world_ms() + (delay * 1000.0) as i64;
-        script.queue_to(
+        let at = world.resource::<WorldClock>().world_ms() + (delay * 1000.0) as i64;
+        rules::rules_mut(world).queue_to(
             object,
             paragon_core::scripting::events::Queued {
                 at,
@@ -248,27 +251,14 @@ pub(super) fn pause(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 /// Answers what the scripts logged and the hero after.
 pub(super) fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let int = |name: &str, default: i32| param_i64(params.as_ref(), name).map_or(default, |v| v as i32);
-    let pairs = |name: &str| -> Vec<(i32, i32)> {
-        param(params.as_ref(), name)
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|p| Some((p.get(0)?.as_i64()? as i32, p.get(1)?.as_i64()? as i32)))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
     let c = paragon_core::game_modes::chargen::Chargen {
         gender: int("gender", 1),
         race: int("race", 3),
         class: int("class", 2),
         background: int("background", 4),
         sound_set: param_str(params.as_ref(), "soundSet").unwrap_or("").to_owned(),
-        attributes: pairs("attributes"),
-        abilities: param(params.as_ref(), "abilities")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_i64).map(|v| v as i32).collect())
-            .unwrap_or_default(),
+        attributes: param_attributes(params.as_ref()),
+        abilities: param_ints(params.as_ref(), "abilities"),
         name: param_str(params.as_ref(), "name").unwrap_or("").to_owned(),
         exit: None,
     };
@@ -276,10 +266,34 @@ pub(super) fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         crate::scripting::chargen::make_character(rules, install, cache, talks, &c)
     })?;
     let log = log.map_err(bad)?;
-    let hero = rules::rules(world).hero();
+    let hero = world.resource::<WorldState>().hero();
     let mut answer = object_json(world, hero);
     answer["log"] = json!(log);
     Ok(answer)
+}
+
+/// The integer entries of a JSON array, ignoring malformed entries.
+pub(super) fn param_ints(params: Option<&Value>, name: &str) -> Vec<i32> {
+    param(params, name)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_i64)
+        .map(|value| value as i32)
+        .collect()
+}
+
+/// The attribute and point pairs shared by character creation and level-up.
+pub(super) fn param_attributes(params: Option<&Value>) -> Vec<(i32, i32)> {
+    param(params, "attributes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|pair| {
+            let pair = pair.as_array()?;
+            Some((pair.first()?.as_i64()? as i32, pair.get(1)?.as_i64()? as i32))
+        })
+        .collect()
 }
 
 /// Uses a placeable (`tag`) as the hero would: EVENT_TYPE_USE to its script.

@@ -1,11 +1,12 @@
 //! The remote control's pictures: a screenshot, frames recorded, the camera read or placed, the cursor's pick.
 
+use crate::remote::inspection::object_component;
 use crate::remote::{bad, bevy_space, float3, game_space, param, param_f64, param_str};
-use crate::scripting::rules;
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use paragon_core::world::state::object::Object;
 use serde_json::{Value, json};
 
 /// What the cursor's pick answers at `cursor` [x, y] in window pixels from the camera as placed, or along a ray given
@@ -24,22 +25,17 @@ pub(super) fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         crate::input::controls::PickFrom::Cursor(Vec2::new(c[0], c[1]))
     };
     let (kind, id, walkable, hits) = crate::input::controls::pick_at(world, from).map_err(bad)?;
-    let object = id.and_then(|id| rules::rules(world).get(id));
-    let object = object.map(|o| (o.tag.clone(), o.kind as i32));
-    Ok(
-        json!({ "kind": kind, "id": id, "tag": object.as_ref().map(|o| o.0.clone()),
-        "type": object.map(|o| o.1), "walkable": walkable, "hits": hits }),
-    )
+    let object = id.and_then(|id| object_component::<Object>(world, id));
+    Ok(json!({ "kind": kind, "id": id, "tag": object.map(|o| &o.tag),
+        "type": object.map(|o| o.kind as i32), "walkable": walkable, "hits": hits }))
 }
 
 /// Saves the window's next frame to `path` (a PNG); the file appears a frame or two later.
 pub(super) fn screenshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let path = param_str(params.as_ref(), "path")
-        .ok_or_else(|| bad("screenshot wants a path"))?
-        .to_owned();
+    let path = param_str(params.as_ref(), "path").ok_or_else(|| bad("screenshot wants a path"))?;
     world
         .spawn(Screenshot::primary_window())
-        .observe(save_to_disk(path.clone()));
+        .observe(save_to_disk(std::path::PathBuf::from(path)));
     Ok(json!({ "path": path }))
 }
 
@@ -56,14 +52,12 @@ pub(super) struct Recording {
 /// Saves the window's frames for `seconds` (default 10) at `fps` (default 15) as `<prefix>NNNNN.png`,
 /// for making a video of (ffmpeg); the frames are written a frame or two after they are taken.
 pub(super) fn record(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let prefix = param_str(params.as_ref(), "prefix")
-        .ok_or_else(|| bad("record wants a prefix"))?
-        .to_owned();
+    let prefix = param_str(params.as_ref(), "prefix").ok_or_else(|| bad("record wants a prefix"))?;
     let fps = param_f64(params.as_ref(), "fps").unwrap_or(15.0).max(1.0);
     let seconds = param_f64(params.as_ref(), "seconds").unwrap_or(10.0);
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     *world.resource_mut::<Recording>() = Recording {
-        prefix: prefix.clone(),
+        prefix: prefix.to_owned(),
         every: 1.0 / fps,
         next: now,
         until: now + seconds,

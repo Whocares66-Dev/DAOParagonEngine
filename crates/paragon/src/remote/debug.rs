@@ -2,6 +2,7 @@
 //! position, immortality, a sight ray, the walk grid's stamps.
 
 use crate::conversation::dialogue::talks::Talks;
+use crate::remote::inspection::{object_component, object_component_mut};
 use crate::remote::{
     bad, float3, game, named_object, object_of, param, param_bool, param_f64, param_i64, param_str, param_u64, scripts,
     tagged,
@@ -10,8 +11,15 @@ use crate::scripting::rules;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
-use paragon_core::world::worldmap::PinStatus;
+use paragon_core::ai::pathfinding::{area_grids::AreaGrids, grid::WalkGrid};
+use paragon_core::gui::Interface;
+use paragon_core::scripting::value::OBJECT_INVALID;
+use paragon_core::world::{
+    state::{effects_holder::Effects, object::place::Place, timer::WorldClock},
+    worldmap::{Pin, PinStatus, WorldMap},
+};
 use serde_json::{Value, json};
+use std::fmt::Write;
 
 /// sf-objects: sets a creature's property (properties.gda's row) of a value type (1 total, 2
 /// base, 3 current, 4 modifier) as SetCreatureProperty would, for testing a fight's end: `tag`
@@ -45,11 +53,21 @@ pub(super) fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     Ok(json!({ "object": object }))
 }
 
+pub(super) fn shown_grid(world: &World) -> Option<&WalkGrid> {
+    if !rules::has_rules(world) {
+        return None;
+    }
+    let area = world
+        .get_resource::<crate::world::level::ShownArea>()
+        .and_then(|shown| shown.0);
+    world.resource::<AreaGrids>().get(area.unwrap_or(OBJECT_INVALID))
+}
+
 /// Issue #130, debug: the creatures' stamps on the walk grid: how many, what the sync system has cost, and with `at`
 /// ([x, y], the game's) the kinds and ring counters of the cells about it (rows from the north) and with `tag` that
 /// creature's stamp.
 pub(super) fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let Some(grid) = crate::movement::walk::shown_grid_in(world) else {
+    let Some(grid) = shown_grid(world) else {
         return Err(bad("no walk grid"));
     };
     let mut out =
@@ -63,25 +81,26 @@ pub(super) fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         let rows: Vec<String> = (-4..=4)
             .rev()
             .map(|dr| {
-                (-4..=4)
-                    .map(|dc| {
-                        format!(
-                            "{}{}",
-                            grid.kind(row + dr, column + dc),
-                            grid.ring_of(row + dr, column + dc)
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ")
+                let mut cells = String::new();
+                for dc in -4..=4 {
+                    if dc != -4 {
+                        cells.push(' ');
+                    }
+                    write!(
+                        cells,
+                        "{}{}",
+                        grid.kind(row + dr, column + dc),
+                        grid.ring_of(row + dr, column + dc)
+                    )
+                    .expect("writing to a String cannot fail");
+                }
+                cells
             })
             .collect();
         out["cells"] = json!(rows);
     }
     if let Some(tag) = param_str(params.as_ref(), "tag") {
         let object = object_of(world, tag)?;
-        let Some(grid) = crate::movement::walk::shown_grid_in(world) else {
-            return Err(bad("no walk grid"));
-        };
         out["stamp"] = grid.creature_stamp(object).map_or(
             Value::Null,
             |s| json!({ "at": [s.position.x, s.position.y], "soft": s.soft, "ghost": s.ghost, "ps": s.personal_space }),
@@ -99,7 +118,6 @@ pub(super) fn sight(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let mask = param_u64(params.as_ref(), "mask").map_or(crate::movement::ground::SIGHT_MASK, |m| m as u32);
     let ground = world
         .get_resource::<crate::movement::ground::Ground>()
-        .cloned()
         .ok_or_else(|| bad("no collision in this area"))?;
     Ok(match ground.first_hit(from, to, mask) {
         None => json!({ "clear": true }),
@@ -149,54 +167,52 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     let mut object = object_of(world, tag)?;
     // With `at`, on the object's area at that place, as Engine_ApplyEffectAtLocation applies it.
     if at.is_some()
-        && let Some(o) = rules::rules(world).place(object)
+        && let Some(o) = object_component::<Place>(world, object)
     {
         object = o.area;
     }
-    let script = rules::rules_mut(world);
     if let Some(id) = param_i64(params.as_ref(), "remove") {
-        if let Some(listed) = script.effects_mut(object) {
-            listed.with_invalid_mut().retain(|e| e.id != id as i32);
+        if let Some(mut listed) = object_component_mut::<Effects>(world, object) {
+            listed.0.with_invalid_mut().retain(|e| e.id != id as i32);
         }
         return Ok(json!({ "object": object, "removed": id }));
     }
     let kind = param_i64(params.as_ref(), "type").ok_or_else(|| bad("effect wants a type (or remove)"))? as i32;
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    let script = rules::rules_mut(world);
-    let id = 900_000 + script.effects(object).map_or(0, |o| o.with_invalid().len() as i32);
+    let install = &world.resource::<crate::world::level::Install>().0;
+    let id = 900_000 + object_component::<Effects>(world, object).map_or(0, |o| o.0.with_invalid().len() as i32);
     // Its row's flags and animation as the effect's constructor copies them (effects.gda), so what it disables is
     // disabled.
     let (flags, animation) = {
         use paragon_core::world::game::Data;
-        let data = crate::scripting::install_data::InstallData::new(&install, None);
+        let data = crate::scripting::install_data::InstallData::new(install, None);
         let column = |c: &str| data.m2da_int(136, c, kind, "").unwrap_or(0);
         (column("Flags"), column("Animation"))
     };
-    let script = rules::rules_mut(world);
     let row = param_i64(params.as_ref(), "row").map(|r| r as i32);
     let seconds = param_f64(params.as_ref(), "seconds").map(|s| s as f32);
-    if let Some(listed) = script.effects_mut(object) {
-        listed.with_invalid_mut().push(paragon_core::game::effects::EffectData {
-            id,
-            kind,
-            flags,
-            animation,
-            // With `row`, a visual effect of that row: permanent, or for `seconds`.
-            script: paragon_core::game::data_arrays::DataArrays::from(paragon_core::game::data_arrays::Lists {
-                ints: row.map(|r| vec![r]).unwrap_or_default(),
-                vectors: at
-                    .map(|a| vec![paragon_core::math::Vec3::from_array(a)])
-                    .unwrap_or_default(),
-                ..Default::default()
-            }),
-            duration_type: if seconds.is_some() {
-                paragon_core::game::effects::DURATION_TEMPORARY
-            } else {
-                0
-            },
-            duration_ms: seconds.map_or(0, |s| (s * paragon_core::ai::ai_slice::MS_PER_SECOND) as i32),
-            ..paragon_core::game::effects::EffectData::default()
-        });
+    if let Some(mut listed) = object_component_mut::<Effects>(world, object) {
+        listed
+            .0
+            .with_invalid_mut()
+            .push(paragon_core::game::effects::EffectData {
+                id,
+                kind,
+                flags,
+                animation,
+                // With `row`, a visual effect of that row: permanent, or for `seconds`.
+                script: paragon_core::game::data_arrays::DataArrays::from(paragon_core::game::data_arrays::Lists {
+                    ints: row.into_iter().collect(),
+                    vectors: at.into_iter().map(paragon_core::math::Vec3::from_array).collect(),
+                    ..Default::default()
+                }),
+                duration_type: if seconds.is_some() {
+                    paragon_core::game::effects::DURATION_TEMPORARY
+                } else {
+                    0
+                },
+                duration_ms: seconds.map_or(0, |s| (s * paragon_core::ai::ai_slice::MS_PER_SECOND) as i32),
+                ..paragon_core::game::effects::EffectData::default()
+            });
     }
     Ok(json!({ "object": object, "effect": id }))
 }
@@ -204,15 +220,16 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 /// #112, debug: the primary map's pins as `{tag, area, status}`; with `pin` (a tag) and `status` (1 not active, 2
 /// active) that pin's status is set as SetWorldMapLocationStatus sets it (the flash suppressed).
 pub(super) fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let wm = rules::rules_mut(world).world_map_mut();
     if let Some(tag) = param_str(params.as_ref(), "pin") {
         let status = param_i64(params.as_ref(), "status").unwrap_or(2) as i32;
+        let mut wm = world.resource_mut::<WorldMap>();
         let id = wm
             .maps()
             .find_map(|(map, _)| wm.pins_of(map).find(|(_, p)| p.tag() == tag).map(|(id, _)| id))
             .ok_or_else(|| bad(format!("no pin {tag}")))?;
         wm.set_pin_status(id, PinStatus(status), true);
     }
+    let wm = world.resource::<WorldMap>();
     let Some((primary, map)) = wm.primary() else {
         return Ok(json!({ "pins": [], "player": null }));
     };
@@ -220,7 +237,7 @@ pub(super) fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
         .pins_of(primary)
         .map(|(_, p)| json!({ "tag": p.tag(), "area": p.area(), "status": p.status().0, "terrain": p.terrain() }))
         .collect();
-    let player = map.player().and_then(|p| wm.pin(p)).map(|p| p.tag().to_owned());
+    let player = map.player().and_then(|p| wm.pin(p)).map(Pin::tag);
     Ok(json!({ "pins": pins, "player": player }))
 }
 
@@ -228,9 +245,7 @@ pub(super) fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
 /// plot's script told first), the hero its owner: `{plot, flag, value?}`, the plot by name or GUID.
 /// Answers the flag's value and whether it was set.
 pub(super) fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let name = param_str(params.as_ref(), "plot")
-        .ok_or_else(|| bad("plot wants a plot"))?
-        .to_owned();
+    let name = param_str(params.as_ref(), "plot").ok_or_else(|| bad("plot wants a plot"))?;
     let flag = param_i64(params.as_ref(), "flag").ok_or_else(|| bad("plot wants a flag"))? as i32;
     // With no `value` the flag is read (a defined flag asks its plot's script, as GetPlotFlag does); with one it
     // is set (paragon-agent-2, 2026-10-19: a call meant as a read used to set the flag).
@@ -239,10 +254,10 @@ pub(super) fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         let hero = rules.hero();
         match value {
             Some(value) => {
-                crate::scripting::plots::set_plot_flag(rules, install, cache, talks, &name, flag, value, hero);
+                crate::scripting::plots::set_plot_flag(rules, install, cache, talks, name, flag, value, hero);
                 value
             }
-            None => crate::scripting::plots::plot_flag(rules, install, cache, talks, &name, flag, hero),
+            None => crate::scripting::plots::plot_flag(rules, install, cache, talks, name, flag, hero),
         }
     })?;
     Ok(json!({ "plot": name, "flag": flag, "value": now, "set": value.is_some() }))
@@ -266,10 +281,10 @@ pub(super) fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> Brp
     let _ = consume;
     let talks = world.resource::<Talks>();
     let text = |id: u32| talks.string(id).unwrap_or_default();
-    let state = rules::rules(world);
-    let training = state.interface().training_mode;
-    let world_paused = state.paused();
-    let t = &state.interface().tutorials;
+    let interface = world.resource::<Interface>();
+    let training = interface.training_mode;
+    let world_paused = world.resource::<WorldClock>().paused();
+    let t = &interface.tutorials;
     let entries: Vec<Value> = t
         .entries
         .iter()

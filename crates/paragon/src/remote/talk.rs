@@ -1,10 +1,12 @@
 //! The remote control's conversations, cutscenes and movies.
 
 use crate::conversation::dialogue::{DialogueInput, StartConversation, open_conversation::Dialogue, talks::Talks};
+use crate::remote::inspection::object_component;
 use crate::remote::{bad, object_of, param_bool, param_str, param_u64};
 use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
+use paragon_core::{game_modes::game_mode_controller::CutscenesAsked, world::state::object::Object};
 use serde_json::{Value, json};
 
 /// Opens a creature's conversation (its own, or `file`).
@@ -18,8 +20,9 @@ pub(super) fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     let object = object_of(world, tag)?;
     let file = match param_str(params.as_ref(), "file") {
         Some(f) => f.to_owned(),
-        None => paragon_core::conversation::asking::conversation_resref(rules::rules(world), object)
-            .map(str::to_owned)
+        None => object_component::<Object>(world, object)
+            .filter(|o| o.dialog.is_set())
+            .map(|o| o.dialog.conversation.clone())
             .ok_or_else(|| bad(format!("{tag} has no conversation")))?,
     };
     // With `line`, the conversation opens at that line, its conditions not asked.
@@ -39,13 +42,15 @@ pub(super) fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 }
 
 /// The conversation playing: who speaks, the line, and the replies offered (numbered from 1).
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
+)]
 pub(super) fn dialogue(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
-    world.resource_scope(|world, talks: Mut<Talks>| {
-        let view = world.resource::<Dialogue>().view(&talks);
-        Ok(match view {
-            Some((speaker, line, replies)) => json!({ "speaker": speaker, "line": line, "replies": replies }),
-            None => Value::Null,
-        })
+    let view = world.resource::<Dialogue>().view(world.resource::<Talks>());
+    Ok(match view {
+        Some((speaker, line, replies)) => json!({ "speaker": speaker, "line": line, "replies": replies }),
+        None => Value::Null,
     })
 }
 
@@ -93,7 +98,10 @@ pub(super) fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 )]
 pub(super) fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if let Some(name) = param_str(params.as_ref(), "name") {
-        rules::rules_mut(world).ask_cutscene(name.to_owned(), Vec::new());
+        world
+            .resource_mut::<CutscenesAsked>()
+            .0
+            .push((name.to_owned(), Vec::new()));
         return Ok(json!({ "loading": name }));
     }
     let held = replies_held(world);

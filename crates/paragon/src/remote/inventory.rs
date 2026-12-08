@@ -1,11 +1,19 @@
 //! The remote control's items: gifts, stores, equipment, the quick bars, the level-up, the loot panel.
 
+use crate::remote::game_control::{param_attributes, param_ints};
+use crate::remote::inspection::object_component;
 use crate::remote::{
     bad, game, named_object, object_named, object_of, param, param_i64, param_str, param_u64, scripts, tagged,
 };
 use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
+use paragon_core::game::{
+    items::{ItemData, list_item_location::Holdings},
+    party::{PartyData, selection::controlled},
+    store::Store,
+};
+use paragon_core::world::state::object::{Object, ObjectType};
 use serde_json::{Value, json};
 
 /// Gives the item `item` (an id from the party's backpack) to the follower `tag` (or `id`), as the gift screen does
@@ -15,7 +23,7 @@ pub(super) fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     let follower = named_object(world, params.as_ref())?.ok_or_else(|| bad("gift wants a follower tag or id"))?;
     let item = param_u64(params.as_ref(), "item").ok_or_else(|| bad("gift wants an item id"))? as u32;
     let script = rules::rules(world);
-    if script.get(item).is_none() {
+    if object_component::<Object>(world, item).is_none() {
         return Err(bad("no such item"));
     }
     let before = paragon_core::game::party::approval::for_script_get_follower_approval(script, follower); // 0x006341C0
@@ -29,13 +37,11 @@ pub(super) fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 /// Makes `count` items of the template `item` in the inventory of `tag`, for a loot panel to show.
 pub(super) fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param_str(params.as_ref(), "tag").ok_or_else(|| bad("give wants a tag"))?;
-    let item = param_str(params.as_ref(), "item")
-        .ok_or_else(|| bad("give wants an item template"))?
-        .to_owned();
+    let item = param_str(params.as_ref(), "item").ok_or_else(|| bad("give wants an item template"))?;
     let count = param_i64(params.as_ref(), "count").unwrap_or(1) as i32;
     let object = object_of(world, tag)?;
     let made = game(world, |f| {
-        paragon_core::game::items::inventory::create_items(&mut f.game, &item, object, count, "", true)
+        paragon_core::game::items::inventory::create_items(&mut f.game, item, object, count, "", true)
     })?;
     Ok(json!({ "object": object, "item": made }))
 }
@@ -78,22 +84,18 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         (sold, bought)
     })?;
     let script = rules::rules(world);
-    let o = script.get(store).ok_or_else(|| bad("no such store"))?;
-    let stock: Vec<Value> = script
-        .holdings(store)
+    let o = object_component::<Object>(world, store).ok_or_else(|| bad("no such store"))?;
+    let stock: Vec<Value> = object_component::<Holdings>(world, store)
         .ok_or_else(|| bad("no such store"))?
         .inventory
         .iter()
         .filter_map(|i| {
-            let item = script.get(*i)?;
-            let data = script.item(*i)?;
+            let item = object_component::<Object>(world, *i)?;
+            let data = object_component::<ItemData>(world, *i)?;
             Some(json!([i, item.resref, data.stack, data.props.infinite]))
         })
         .collect();
-    let d = script
-        .store(store)
-        .map(paragon_core::game::store::Store::fields)
-        .unwrap_or_default();
+    let d = object_component::<Store>(world, store).map_or_else(Default::default, Store::fields);
     Ok(json!({
         "store": store, "tag": o.tag, "template": o.resref,
         "markup": d.markup, "markdown": d.markdown, "gold": d.money, "maxBuyPrice": d.max_buy_price,
@@ -146,7 +148,7 @@ pub(super) fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let o = match param_str(params.as_ref(), "tag") {
         Some(t) => object_of(world, t)?,
-        None => paragon_core::game::party::selection::controlled(rules::rules(world).party_state()),
+        None => controlled(world.resource::<PartyData>()),
     };
     scripts(world, |script, install, cache, talks| {
         if let Some(set) = param(params.as_ref(), "set") {
@@ -206,8 +208,8 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                     "ability": s.ability,
                     "item": s.item,
                     "item_exists": w.get(s.item).is_some(),
-                    "item_tag": copies.map(|c| c.tag.clone()),
-                    "template": copies.map(|c| c.template.clone()),
+                    "item_tag": copies.map(|c| &c.tag),
+                    "template": copies.map(|c| &c.template),
                 });
                 if b == bar.current {
                     let usable = usable.get(&n).copied().unwrap_or(Err(None));
@@ -228,27 +230,10 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 /// answers the points left. Refused whole, with the reason, where any pick is not allowed.
 pub(super) fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let creature = tagged(world, params.as_ref(), "levelup")?;
-    let ids = |name: &str| -> Vec<i32> {
-        param(params.as_ref(), name)
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_i64).map(|v| v as i32).collect())
-            .unwrap_or_default()
-    };
-    let attributes: Vec<(i32, i32)> = param(params.as_ref(), "attributes")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|pair| {
-                    let pair = pair.as_array()?;
-                    Some((pair.first()?.as_i64()? as i32, pair.get(1)?.as_i64()? as i32))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     let spend = paragon_core::gui::levelup::Spending {
-        attributes,
-        abilities: ids("abilities"),
-        specializations: ids("specializations"),
+        attributes: param_attributes(params.as_ref()),
+        abilities: param_ints(params.as_ref(), "abilities"),
+        specializations: param_ints(params.as_ref(), "specializations"),
     };
     let points = |p: paragon_core::gui::levelup::Points| json!({ "attribute": p.attribute, "skill": p.skill, "talent": p.talent, "specialization": p.specialization });
     scripts(world, |rules, install, cache, talks| {
@@ -288,22 +273,20 @@ pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         Some(v) if !selected => Some(object_named(world, v)?),
         _ => None,
     };
-    let to_default = paragon_core::game::party::selection::controlled(rules::rules(world).party_state());
+    let to_default = controlled(world.resource::<PartyData>());
     if into.is_none() && to_default == paragon_core::scripting::value::OBJECT_INVALID {
         return Err(bad("nobody is controlled, give `into`"));
     }
     let to = into.unwrap_or(to_default);
     let script = rules::rules(world);
-    let placeable = script
-        .get(to)
-        .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable);
+    let placeable = object_component::<Object>(world, to).is_some_and(|o| o.kind == ObjectType::Placeable);
     // The tags before the take: a merged item is gone after it.
     let tags: std::collections::HashMap<u32, String> = container
         .into_iter()
-        .filter_map(|c| script.get(c))
+        .filter_map(|c| object_component::<Object>(world, c))
         .flat_map(|c| script.backpack(c.id).iter().copied())
         .chain(item)
-        .filter_map(|i| Some((i, script.get(i)?.tag.clone())))
+        .filter_map(|i| Some((i, object_component::<Object>(world, i)?.tag.clone())))
         .collect();
     let taken = game(world, |f| match (container, item) {
         (Some(c), None) => Ok(paragon_core::game::items::loot::acquire_all_items(&mut f.game, to, c)),

@@ -2,11 +2,48 @@
 
 use crate::remote::{bad, float3, game, object_of, param, param_f64, param_i64, param_str, param_u64};
 use crate::scripting::{Draws, ScriptTrace, rules};
+use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
 use paragon_core::game::commands::mirror_facing;
+use paragon_core::game::{
+    abilities::held::Abilities,
+    combat::CreatureData,
+    commands::queue::Orders,
+    items::{ItemData, list_item_location::Holdings},
+    party::PartyData,
+};
+use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::GameMode;
+use paragon_core::world::objects::placeable::Placeable;
+use paragon_core::world::{
+    WorldState,
+    plots::Plots,
+    properties::set::CreatureProperties,
+    state::{
+        activity::Activity,
+        effects_holder::Effects,
+        object::{Object, ObjectType, model_state::ModelState, place::Place},
+        object_table::Objects,
+        script_variables::ScriptState,
+        standing::Standing,
+        timer::WorldClock,
+    },
+};
 use serde_json::{Value, json};
+
+/// An object's component, addressed by the id used in remote commands.
+pub(super) fn object_component<T: Component>(world: &World, id: u32) -> Option<&T> {
+    world.get(world.resource::<Objects>().entity(id)?)
+}
+
+pub(super) fn object_component_mut<T: Component<Mutability = Mutable>>(
+    world: &mut World,
+    id: u32,
+) -> Option<Mut<'_, T>> {
+    let entity = world.resource::<Objects>().entity(id)?;
+    world.get_mut(entity)
+}
 
 /// Every creature of the script world placed in the area: id, tag, place, facing, its command
 /// under way and how many wait, its ambient state, whether it has a conversation.
@@ -18,22 +55,25 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
     let near = float3(param(params.as_ref(), "near"));
     let radius = param_f64(params.as_ref(), "radius").map(|r| r as f32);
     let mut placed = world.query::<(&Draws, Option<&crate::world::level::hero::Walker>)>();
-    let listed: Vec<(u32, Option<f32>)> = placed
-        .iter(world)
-        .filter_map(|(o, w)| Some((o.id(world)?, w.map(|w| w.speed))))
-        .collect();
     let script = rules::rules(world);
-    let ground = crate::movement::ground::Ground::walk_of(world).cloned();
+    let ground = crate::movement::ground::Ground::walk_of(world);
     let rooms = world.resource::<crate::world::rooms::RoomVisibility>();
     let mut out = Vec::new();
-    for (id, speed) in listed {
-        let (Some(o), Some(place), Some(state)) = (script.get(id), script.place(id), script.script_state(id)) else {
+    for (draws, walker) in placed.iter(world) {
+        let (Some(id), Some(o), Some(place), Some(state)) = (
+            draws.id(world),
+            world.get::<Object>(draws.0),
+            world.get::<Place>(draws.0),
+            world.get::<ScriptState>(draws.0),
+        ) else {
             continue;
         };
-        let dialog = paragon_core::conversation::asking::conversation_resref(script, id);
+        let dialog = o.dialog.is_set().then_some(o.dialog.conversation.as_str());
+        let orders = world.get::<Orders>(draws.0);
+        let activity = world.get::<Activity>(draws.0);
         // Its room and that room's seen state (0 never, 1 in view, 2 seen before) and darkness, as Eluvian's creatures
         // tool gives them (rooms.rs); `shown` is false for one the room visibility culls.
-        let room = ground.as_ref().and_then(|g| g.room_of(script, id));
+        let room = ground.and_then(|g| g.room_of(script, id));
         let seen = room
             .and_then(|r| rooms.state_of(r))
             .map(paragon_core::world::rooms::RoomSeen::number);
@@ -51,10 +91,10 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
             "tag": o.tag,
             "position": place.position.to_array(),
             "facing": mirror_facing(place.facing()),
-            "active": script.activity(id).is_some_and(|a| a.active),
+            "active": activity.is_some_and(|a| a.active),
             "script": state.script,
-            "command": script.orders(id).and_then(|q| q.current.as_ref()).map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats, "objects": c.objects })),
-            "queued": script.orders(id).map_or(0, |q| q.commands.len()),
+            "command": orders.and_then(|q| q.current.as_ref()).map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats, "objects": c.objects })),
+            "queued": orders.map_or(0, |q| q.commands.len()),
             "ambient": state.locals.ints.get("AMBIENT_SYSTEM_STATE"),
             "room": room,
             "seen": seen,
@@ -63,7 +103,7 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
             "conversation": dialog,
             // The walker's speed, which the walk cycle is rated from (the controller's, `MovementAnimController`
             // [+0x134]).
-            "speed": speed,
+            "speed": walker.map(|w| w.speed),
         }));
     }
     Ok(json!({ "creatures": out }))
@@ -77,10 +117,10 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     let id = match (param_str(params.as_ref(), "tag"), param_u64(params.as_ref(), "id")) {
         (Some(tag), _) => object_of(world, tag)?,
         (None, Some(id)) => id as u32,
-        (None, None) => rules::rules(world).hero(),
+        (None, None) => world.resource::<WorldState>().hero(),
     };
     if let Some(script) = param_str(params.as_ref(), "script")
-        && let Some(o) = rules::rules_mut(world).script_state_mut(id)
+        && let Some(mut o) = object_component_mut::<ScriptState>(world, id)
     {
         o.script = script.to_owned();
     }
@@ -130,7 +170,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     }
     // With `appearance`, its apr_base row is set first, as SetAppearanceType does (a shape taken).
     if let Some(appearance) = param_i64(params.as_ref(), "appearance")
-        && let Some(m) = rules::rules_mut(world).model_state_mut(id)
+        && let Some(mut m) = object_component_mut::<ModelState>(world, id)
     {
         m.appearance = appearance as i32;
     }
@@ -158,20 +198,27 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
     use paragon_core::world::properties::PropertyValue;
 
     let script = rules::rules(world);
-    let (Some(o), Some(listed), Some(place), Some(state), Some(model), Some(known), Some(own)) = (
-        script.get(id),
-        script.effects(id),
-        script.place(id),
-        script.script_state(id),
-        script.model_state(id),
-        script.abilities(id),
-        script.properties(id),
+    let Some(entity) = world.resource::<Objects>().entity(id) else {
+        return Value::Null;
+    };
+    let Ok(object) = world.get_entity(entity) else {
+        return Value::Null;
+    };
+    let (Some(o), Some(effects), Some(place), Some(state), Some(model), Some(known), Some(own), Some(held)) = (
+        object.get::<Object>(),
+        object.get::<Effects>(),
+        object.get::<Place>(),
+        object.get::<ScriptState>(),
+        object.get::<ModelState>(),
+        object.get::<Abilities>(),
+        object.get::<CreatureProperties>(),
+        object.get::<Holdings>(),
     ) else {
         return Value::Null;
     };
-    let Some(held) = script.holdings(id) else {
-        return Value::Null;
-    };
+    let listed = &effects.0;
+    let activity = object.get::<Activity>();
+    let orders = object.get::<Orders>();
     // Each property the creature holds its own copy of: [id, value kind, value] for its base, current and modifier.
     let values = [
         (2, PropertyValue::Base),
@@ -186,7 +233,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
     let mut abilities: Vec<_> = known.iter().copied().collect();
     abilities.sort_unstable();
     // A creature's own fields; an object of another class has none, and answers null for each.
-    let creature = script.creature(id);
+    let creature = object.get::<CreatureData>();
     // Its records (its standing's and its own), those of where it is, its model's, its activity's and its holdings',
     // each by its name, as their declarations give them.
     let records: Vec<_> = script
@@ -195,12 +242,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         .into_iter()
         .chain(place.records())
         .chain(model.records())
-        .chain(
-            script
-                .activity(id)
-                .map(paragon_core::world::state::activity::Activity::records)
-                .unwrap_or_default(),
-        )
+        .chain(activity.into_iter().flat_map(Activity::records))
         .chain(held.records())
         .collect();
     json!({
@@ -210,7 +252,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "area": place.area,
         "position": place.position.to_array(),
         "appearance": model.appearance,
-        "active": script.activity(id).is_some_and(|a| a.active),
+        "active": activity.is_some_and(|a| a.active),
         "script": state.script,
         // A creature's combat record's words (the object's other fields are its records, below).
         "state": creature
@@ -231,7 +273,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "threat": creature.map(|c| c.combat.threat().entries().iter().map(|e| json!([e.enemy(), e.hatred()])).collect::<Vec<_>>()),
         "modal": creature.map(|c| &c.modal),
         // The command queue (kind, id) behind the current one, and whether the current one is finished.
-        "queue": script.orders(id).map(|q| q.commands.iter().map(|c| json!([c.kind, c.id])).collect::<Vec<_>>()),
+        "queue": orders.map(|q| q.commands.iter().map(|c| json!([c.kind, c.id])).collect::<Vec<_>>()),
         "finished": script.finished(id),
         "effects": listed.with_invalid().len(),
         // Each effect's type and source ability, for looking at what the AI's conditions see.
@@ -285,16 +327,16 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "decay": json!({ "deadMs": creature.map(|c| c.decay.dead_ms), "stepped": creature.map(|c| c.decay.stepped), "fade": creature.and_then(|c| c.decay.fade), "destroyAt": paragon_core::world::destroy::due_at(script, o.id), "totalMs": script.deaths().decay.total_ms, "limit": paragon_core::game::combat::decay::get_corpse_limit(script.interface().graphics_detail_level) }),
         "maxInventory": script.max_slots(o.id),
         "sharedInventory": script.pack_of(o.id) != o.id,
-        "item": script.item(id).map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
+        "item": object.get::<ItemData>().map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
         // A placeable's state machine (paragon-core's world/objects/placeable.rs): its state, the action a use is
         // carrying out, whether a transition plays, the trap's detected word.
-        "placeable": script.placeable(id).map(|p| json!({
+        "placeable": object.get::<Placeable>().map(|p| json!({
             "state": p.state(),
             "actionInUse": p.action_in_use(),
             "transitionPlaying": p.transition_playing(),
             "trapDetected": p.trap_detected(),
         })),
-        "areaTransition": script.area_transition_asked().map(|a| (a.area.clone(), a.waypoint.clone())),
+        "areaTransition": script.area_transition_asked().map(|a| (&a.area, &a.waypoint)),
     })
 }
 
@@ -328,33 +370,33 @@ fn mode_name(mode: GameMode) -> &'static str {
 /// object; `file` writes it there as well. Not given: the events `cursor`, Paragon having no events bus.
 pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     use paragon_core::scripting::value::OBJECT_INVALID;
-    use paragon_core::world::state::object::ObjectType;
     use std::collections::HashMap;
-    let paused = rules::rules(world).paused();
+    let paused = world.resource::<WorldClock>().paused();
     let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
     // The plots first: a defined flag's read runs its script, which needs the world mutable.
     let plots = match param(params.as_ref(), "plots") {
         None => None,
-        Some(Value::Array(names)) => {
-            let names: Vec<String> = names.iter().filter_map(Value::as_str).map(str::to_owned).collect();
-            Some(snapshot_plots(world, &names)?)
-        }
+        Some(Value::Array(names)) => Some(snapshot_plots(world, names.iter().filter_map(Value::as_str))?),
         Some(_) => return Err(bad(r#"snapshot: `plots` lists plots by name, like ["bed000pt_main"]"#)),
     };
     let script = rules::rules(world);
-    let hero = script.hero();
-    let area = script.place(hero).map_or(OBJECT_INVALID, |h| h.area);
-    let mut creatures: Vec<&paragon_core::world::state::object::Object> = script
-        .ids()
-        .into_iter()
-        .filter_map(|id| script.get(id))
-        .filter(|o| o.kind == ObjectType::Creature && script.place(o.id).is_some_and(|at| at.area == area))
+    let state = world.resource::<WorldState>();
+    let party = world.resource::<PartyData>();
+    let hero = state.hero();
+    let area = object_component::<Place>(world, hero).map_or(OBJECT_INVALID, |h| h.area);
+    let creatures: Vec<_> = world
+        .resource::<Objects>()
+        .iter()
+        .filter_map(|(_, entity)| {
+            let o = world.get::<Object>(entity)?;
+            let place = world.get::<Place>(entity)?;
+            (o.kind == ObjectType::Creature && place.area == area).then_some((o, place, entity))
+        })
         .collect();
-    creatures.sort_unstable_by_key(|o| o.id);
     let mut counts: HashMap<(&str, &str), u32> = HashMap::new();
     let keys: HashMap<u32, String> = creatures
         .iter()
-        .map(|o| {
+        .map(|(o, _, _)| {
             let k = counts.entry((o.tag.as_str(), o.resref.as_str())).or_default();
             *k += 1;
             (o.id, format!("{}|{}#{}", o.tag, o.resref, *k - 1))
@@ -371,15 +413,15 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         json!({ "current": script.property(id, p, paragon_core::world::properties::PropertyValue::Current), "max": script.property(id, p, paragon_core::world::properties::PropertyValue::Total) })
     };
     let mut listed = serde_json::Map::new();
-    for o in &creatures {
-        let (Some(c), Some(place)) = (script.creature(o.id), script.place(o.id)) else {
+    for (o, place, entity) in creatures {
+        let Some(c) = world.get::<CreatureData>(entity) else {
             continue;
         };
         let key = &keys[&o.id];
-        let effects: Vec<Value> = script
-            .effects(o.id)
+        let effects: Vec<Value> = world
+            .get::<Effects>(entity)
             .into_iter()
-            .flat_map(paragon_core::game::effects::EffectList::valid)
+            .flat_map(|effects| effects.0.valid())
             .map(|e| {
                 json!({
                     "type": paragon_assets::effect_type_name(e.kind).map_or_else(|| json!(e.kind), |n| json!(n)),
@@ -404,33 +446,31 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "health": depletable(o.id, 7),
                 "stamina": depletable(o.id, 8),
                 "dead": script.is_dead(o.id),
-                "active": script.activity(o.id).is_some_and(paragon_core::world::state::activity::Activity::is_active),
-                "group": script.standing(o.id).map(|s| s.allegiance.group),
+                "active": world.get::<Activity>(entity).is_some_and(Activity::is_active),
+                "group": world.get::<Standing>(entity).map(|s| s.allegiance.group),
                 "combatState": c.combat.state().script_value(),
                 "attackTarget": c.combat.attack_target().map_or(Value::Null, key_of),
-                "command": script.orders(o.id).and_then(|q| q.current.as_ref()).map(|c| c.kind),
+                "command": world.get::<Orders>(entity).and_then(|q| q.current.as_ref()).map(|c| c.kind),
                 "effects": effects,
             }),
         );
     }
-    let party: Vec<Value> = paragon_core::game::party::membership::members(script)
-        .into_iter()
-        .map(key_of)
-        .collect();
-    let (day, ms) = script.world_timer();
+    let members: Vec<Value> = party.membership.active().iter().copied().map(key_of).collect();
+    let controlled = paragon_core::game::party::selection::controlled(party);
+    let (day, ms) = world.resource::<WorldClock>().world_timer();
     let mut answer = json!({
         "schema": "eluvian/snapshot 1",
         "source": "paragon",
-        "area": script.get(area).map(|a| a.tag.clone()),
-        "mode": mode_name(script.game_mode_controller().mode()),
+        "area": object_component::<Object>(world, area).map(|a| &a.tag),
+        "mode": mode_name(world.resource::<GameModeController>().mode()),
         "paused": paused,
         // The world timer a save writes and a load restores, in seconds: a day is DAY_MS.
         "gameTime": f64::from(day) * (paragon_core::world::state::timer::DAY_MS / 1000) as f64 + f64::from(ms) / 1000.0,
         "worldTime": { "day": day, "ms": ms },
         "frame": frame,
         "creatures": listed,
-        "party": party,
-        "controlled": key_of(paragon_core::game::party::selection::controlled(script.party_state())),
+        "party": members,
+        "controlled": key_of(controlled),
     });
     if let Some(plots) = plots {
         answer["plots"] = plots;
@@ -450,10 +490,10 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
             let object = var.get("object").and_then(Value::as_str).unwrap_or("module");
             let kind = var.get("type").and_then(Value::as_str).unwrap_or("int");
             let id = match object {
-                "module" => script.module(),
+                "module" => state.module(),
                 "area" => area,
                 "hero" => hero,
-                "controlled" => paragon_core::game::party::selection::controlled(script.party_state()),
+                "controlled" => controlled,
                 _ => by_key
                     .get(object)
                     .copied()
@@ -470,11 +510,11 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                     })?,
             };
             // A variable the object does not keep reads as 0 or empty, as the game's GetLocal* answer it.
-            let locals = script.script_state(id).map(|o| &o.locals);
+            let locals = object_component::<ScriptState>(world, id).map(|o| &o.locals);
             let value = match kind {
                 "int" => json!(locals.and_then(|l| l.ints.get(name)).copied().unwrap_or(0)),
                 "float" => json!(locals.and_then(|l| l.floats.get(name)).copied().unwrap_or(0.0)),
-                "string" => json!(locals.and_then(|l| l.strings.get(name)).cloned().unwrap_or_default()),
+                "string" => json!(locals.and_then(|l| l.strings.get(name)).map_or("", String::as_str)),
                 "object" => key_of(
                     locals
                         .and_then(|l| l.objects.get(name))
@@ -502,29 +542,24 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 
 /// The plots asked of a snapshot, {plot: {flag name: set}}: every flag the plot names, its stored flags as kept and its
 /// defined ones as its script answers them (GetPartyPlotFlag with nCallScript FALSE, which Eluvian's snapshot calls).
-fn snapshot_plots(world: &mut World, names: &[String]) -> Result<Value, BrpError> {
+fn snapshot_plots<'a>(world: &mut World, names: impl Iterator<Item = &'a str>) -> Result<Value, BrpError> {
     let mut plots = serde_json::Map::new();
     for name in names {
-        let plot = rules::rules(world)
-            .plots()
+        let plot = world
+            .resource::<Plots>()
             .manager
             .plot(name)
             .cloned()
             .ok_or_else(|| bad(format!("snapshot: no plot {name}")))?;
-        let flags: Vec<(String, i32)> = plot
-            .flags
-            .iter()
-            .filter(|f| !f.name.is_empty() && f.id < 512)
-            .map(|f| (f.name.clone(), f.id))
-            .collect();
-        let hero = rules::rules(world).hero();
+        let hero = world.resource::<WorldState>().hero();
         let values = game(world, |f| {
-            flags
+            plot.flags
                 .iter()
-                .map(|(flag, id)| (flag.clone(), json!(f.plot_flag(&plot.guid, *id, hero, false))))
+                .filter(|flag| !flag.name.is_empty() && flag.id < 512)
+                .map(|flag| (flag.name.clone(), json!(f.plot_flag(&plot.guid, flag.id, hero, false))))
                 .collect::<serde_json::Map<_, _>>()
         })?;
-        plots.insert(name.clone(), Value::Object(values));
+        plots.insert(name.to_owned(), Value::Object(values));
     }
     Ok(Value::Object(plots))
 }
@@ -573,7 +608,7 @@ pub(super) fn trace(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 
 #[cfg(test)]
 mod tests {
-    use super::mirror_facing;
+    use super::*;
 
     /// The report mirrors the engine angle as `GetFacing` does: a creature walking +y (engine angle 0) reads 180 and
     /// one walking -y (180) reads 0, as Eluvian's do; along x the two angles agree (#376).
@@ -584,5 +619,29 @@ mod tests {
         assert_eq!(mirror_facing(-90.0), -90.0);
         assert_eq!(mirror_facing(90.0), 90.0);
         assert!((mirror_facing(30.0) - 150.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn snapshot_numbers_duplicate_creatures_in_object_id_order() {
+        use paragon_core::scripting::value::OBJECT_INVALID;
+
+        let mut rules = paragon_core::world::World::default();
+        for id in [900, 300] {
+            let object = rules.add(
+                ObjectType::Creature,
+                "duplicate",
+                "creature",
+                OBJECT_INVALID,
+                paragon_core::math::Vec3::ZERO,
+            );
+            rules.rekey(object, id);
+        }
+        let mut world = World::new();
+        rules.move_into(&mut world);
+        world.init_resource::<bevy::diagnostic::FrameCount>();
+
+        let answer = snapshot(In(None), &mut world).expect("snapshot");
+        assert_eq!(answer["creatures"]["duplicate|creature#0"]["id"], 300);
+        assert_eq!(answer["creatures"]["duplicate|creature#1"]["id"], 900);
     }
 }

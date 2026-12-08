@@ -1,5 +1,7 @@
 //! The remote control's commands, orders, party and tactics.
 
+use crate::remote::debug::shown_grid;
+use crate::remote::inspection::{object_component, object_component_mut};
 use crate::remote::{
     bad, float3, game, named_object, object_named, object_of, param, param_bool, param_f64, param_i64, param_str,
     param_u64, scripts, tagged,
@@ -9,7 +11,15 @@ use crate::vector::ToCore;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
 use paragon_core::game::commands::mirror_facing;
-use paragon_core::game::commands::{CommandData, Location};
+use paragon_core::game::commands::{CommandData, Location, queue::Orders};
+use paragon_core::game::{
+    combat::CreatureData,
+    party::{PartyData, selection::controlled},
+};
+use paragon_core::world::state::{
+    activity::Activity,
+    object::{Object, ObjectType, place::Place},
+};
 use serde_json::{Value, json};
 
 /// AddCommand's nOverrideAddBehavior where a script gives none (-1, 0x0066E165): commands.gda's row for the command's
@@ -40,38 +50,38 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     // it); `action` says another.
     let use_action = (kind == "use" && param(params.as_ref(), "action").is_none())
         .then(|| {
-            let install = world.resource::<crate::world::level::Install>().0.clone();
+            let install = &world.resource::<crate::world::level::Install>().0;
             let o = target?;
             Some(crate::world::interact::placeable_action_of(
                 rules::rules(world),
-                &install,
+                install,
                 o,
                 0,
             ))
         })
         .flatten();
-    let grid = crate::movement::walk::shown_grid_in(world).cloned();
-    let script = rules::rules_mut(world);
+    let party = world.resource::<PartyData>();
+    let is_controlled = controlled(party) == object;
+    let is_player_move = kind == "move" && param_bool(params.as_ref(), "player").unwrap_or(is_controlled);
+    let to = float3(param(params.as_ref(), "to"));
     // The controlled creature's player move is the click's: the party's group move (0x00764020, 0x006389F0), which also
     // plans the follow at once and swaps the formation's sides for a point behind the leader (`group_move`), as
     // Eluvian's `order` move does in the game (the followers' first orders come about 1.0 s after it) and
     // `paragon/party` `order` does here. A bare queued command skips that, and the followers then move into the
     // leader's way (#341).
-    if kind == "move"
-        && param_bool(params.as_ref(), "player")
-            .unwrap_or_else(|| paragon_core::game::party::selection::controlled(script.party_state()) == object)
-        && paragon_core::game::party::selection::controlled(script.party_state()) == object
-        && let Some(to) = float3(param(params.as_ref(), "to"))
+    if is_player_move
+        && is_controlled
+        && let Some(to) = to
     {
+        let grid = shown_grid(world).cloned();
         if param_bool(params.as_ref(), "clear").unwrap_or(false) {
             clear_commands(world, object);
         }
-        let script = rules::rules_mut(world);
-        let run = param_bool(params.as_ref(), "run").unwrap_or(script.party_state().run);
+        let run = param_bool(params.as_ref(), "run").unwrap_or(world.resource::<PartyData>().run);
         let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
             crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
         };
-        let z = script.place(object).map_or(0.0, |o| o.position.z);
+        let z = object_component::<Place>(world, object).map_or(0.0, |o| o.position.z);
         with_orders(world, |f| {
             paragon_core::game::party::follow::group_move(
                 &mut f.game,
@@ -82,9 +92,9 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         })?;
         return Ok(json!({ "object": object }));
     }
-    let area = script.place(object).map_or(0, |o| o.area);
+    let area = object_component::<Place>(world, object).map_or(0, |o| o.area);
     let place = || {
-        float3(param(params.as_ref(), "to")).map(|p| Location {
+        to.map(|p| Location {
             area,
             position: paragon_core::math::Vec3::from_array(p),
             facing: 0.0,
@@ -98,12 +108,8 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             // move (flag 6, PARTY.md "Orders to the selected"): run or walked as the party's run/walk toggle says (on,
             // as the game's party runs until told to walk). Any other creature's move is a script's AddCommand
             // (CommandMoveToLocation, bRun 0: a walk). `player` and `run` say otherwise.
-            let player = kind == "move"
-                && param_bool(params.as_ref(), "player").unwrap_or_else(|| {
-                    paragon_core::game::party::selection::controlled(script.party_state()) == object
-                });
-            let run =
-                kind == "move" && param_bool(params.as_ref(), "run").unwrap_or(player && script.party_state().run);
+            let player = is_player_move;
+            let run = kind == "move" && param_bool(params.as_ref(), "run").unwrap_or(player && party.run);
             let mut c = CommandData {
                 kind: if kind == "move" {
                     paragon_core::game::commands::MOVE_TO_LOCATION
@@ -196,7 +202,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         // (`ScriptCommand::COMMANDDEATHBLOW` 0x0066E860 sets the static word at 0x0066E973), queued below.
         "deathblow" => {
             let t = target.ok_or_else(|| bad("deathblow wants a target (a tag)"))?;
-            if let Some(c) = script.creature_mut(object) {
+            if let Some(mut c) = object_component_mut::<CreatureData>(world, object) {
                 c.attack.hands[0] = paragon_core::game::combat::attack::attack_record::Hand {
                     result: paragon_core::game::combat::attack::RESULT_DEATHBLOW,
                     target: t,
@@ -214,8 +220,8 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         // S5: CommandUseAbility(ability, target, the ground point, conjure time -1, no item).
         "ability" => {
             let ability = num("ability").ok_or_else(|| bad("ability wants an ability (an abi_base ID)"))? as i32;
-            let point = float3(param(params.as_ref(), "to")).unwrap_or_default();
-            if target.is_none() && float3(param(params.as_ref(), "to")).is_none() {
+            let point = to.unwrap_or_default();
+            if target.is_none() && to.is_none() {
                 return Err(bad("ability wants a target (a tag) or `to`: [x, y]"));
             }
             // A selected creature's is the player's order, as the quickbar's (`Orders::UseAbility` 0x007F6690 →
@@ -223,8 +229,10 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             // override -1), so after commands.gda's add behaviour (QueueCommand 0x0073CD10: row 25, AddBehavior 2,
             // AddBehaviorSelf 1) at the back of the queue (`queue_player_command`), which raises PLAYER_COMMAND_ADDED
             // (94) and its order line; any other creature's is a script's CommandUseAbility. `player` says otherwise.
-            let player = param_bool(params.as_ref(), "player")
-                .unwrap_or_else(|| paragon_core::game::party::selection::selection(script).contains(&object));
+            let player = param_bool(params.as_ref(), "player").unwrap_or_else(|| {
+                party.selection.ids().contains(&object)
+                    && object_component::<Object>(world, object).is_some_and(|o| o.kind == ObjectType::Creature)
+            });
             let mut c = CommandData {
                 kind: paragon_core::game::commands::USE_ABILITY,
                 ints: vec![ability],
@@ -314,44 +322,38 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let attack = param(params.as_ref(), "attack")
         .map(|v| object_named(world, v))
         .transpose()?;
-    let grid = crate::movement::walk::shown_grid_in(world).cloned();
-    let script = rules::rules_mut(world);
-    if let Some(o) = control {
-        paragon_core::game::party::selection::select(
-            &mut paragon_core::scripting::delivery::functions(script).game,
-            o,
-            false,
-        );
-    }
-    if let Some(o) = add {
-        paragon_core::game::party::selection::select(
-            &mut paragon_core::scripting::delivery::functions(script).game,
-            o,
-            true,
-        );
+    let grid = order.and_then(|_| shown_grid(world).cloned());
+    for (member, additive) in [(control, false), (add, true)] {
+        if let Some(member) = member {
+            let script = rules::rules_mut(world);
+            paragon_core::game::party::selection::select(
+                &mut paragon_core::scripting::delivery::functions(script).game,
+                member,
+                additive,
+            );
+        }
     }
     if param_bool(params.as_ref(), "all").unwrap_or(false) {
-        paragon_core::game::party::selection::select_all(script);
+        paragon_core::game::party::selection::select_all(rules::rules_mut(world));
     }
     if let Some(hold) = param_bool(params.as_ref(), "hold") {
-        script.party_state_mut().hold = hold;
+        world.resource_mut::<PartyData>().hold = hold;
     }
     if let Some(run) = param_bool(params.as_ref(), "run") {
-        script.party_state_mut().run = run;
+        world.resource_mut::<PartyData>().run = run;
     }
     if let Some((o, on)) = follow {
-        paragon_core::game::party::follower_info::for_script_set_follow_party_leader(script, o, on);
+        paragon_core::game::party::follower_info::for_script_set_follow_party_leader(rules::rules_mut(world), o, on);
     }
     if let Some((o, on)) = ai
-        && let Some(t) = paragon_core::ai::tactics::party_tactics::PartyTactics::of_mut(script, o)
+        && let Some(t) = object_component_mut::<CreatureData>(world, o).and_then(|c| c.into_inner().tactics.as_mut())
     {
         t.set_party_ai(on);
     }
     if let Some(point) = order {
         // What each mover was doing is hard-cleared by its new move's add behaviour (issue_move, commands.gda row 20).
-        let z = script
-            .place(paragon_core::game::party::selection::controlled(script.party_state()))
-            .map_or(0.0, |o| o.position.z);
+        let controlled = controlled(world.resource::<PartyData>());
+        let z = object_component::<Place>(world, controlled).map_or(0.0, |o| o.position.z);
         let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
             crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
         };
@@ -375,50 +377,40 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
             );
         })?;
     }
-    let script = rules::rules_mut(world);
-    let controlled = paragon_core::game::party::selection::controlled(script.party_state());
-    let perceived = script
-        .creature(controlled)
-        .map(|c| c.perception.perceived().collect::<Vec<_>>())
-        .unwrap_or_default();
-    let mut members = paragon_core::game::party::membership::members(script);
-    let outside: Vec<u32> = script
-        .party_state()
-        .membership
-        .non_party()
-        .iter()
-        .copied()
-        .filter(|m| !members.contains(m))
-        .collect();
-    members.extend(outside);
-    let members: Vec<Value> = members
-        .into_iter()
+    let script = rules::rules(world);
+    let party = world.resource::<PartyData>();
+    let controlled = controlled(party);
+    let observer = object_component::<CreatureData>(world, controlled);
+    let active = party.membership.active();
+    let outside = party.membership.non_party().iter().filter(|m| !active.contains(m));
+    let members: Vec<Value> = active.iter().chain(outside).copied()
         .filter_map(|m| {
-            let o = script.get(m)?;
-            let place = script.place(m)?;
+            let o = object_component::<Object>(world, m)?;
+            let place = object_component::<Place>(world, m)?;
+            let orders = object_component::<Orders>(world, m);
             Some(json!({
                 "id": m,
                 "tag": o.tag,
                 "slot": (m != controlled).then(|| paragon_core::game::party::follow::slot_of(script, m, controlled)).flatten(),
                 "position": place.position.to_array(),
                 "facing": mirror_facing(place.facing()),
-                "command": script.orders(m).and_then(|q| q.current.as_ref()).map(|c| json!({ "kind": c.kind, "ints": c.ints,
+                "command": orders.and_then(|q| q.current.as_ref()).map(|c| json!({ "kind": c.kind, "ints": c.ints,
                     "to": c.location.map(|l| l.position.to_array()), "player": c.player_issued })),
-                "queued": script.orders(m).map_or(0, |q| q.commands.len()),
-                "perceived": perceived.contains(&m),
+                "queued": orders.map_or(0, |q| q.commands.len()),
+                "perceived": observer.is_some_and(|c| c.perception.perceives(m)),
                 "follow": paragon_core::game::party::follower_info::for_script_get_follow_party_leader(script, m),
-                "aiLevel": script.activity(m).map(|a| a.ai_level.level),
+                "aiLevel": object_component::<Activity>(world, m).map(|a| a.ai_level.level),
             }))
         })
         .collect();
     Ok(json!({
         "selection": paragon_core::game::party::selection::selection(script),
         "controlled": controlled,
-        "leader": paragon_core::game::party::membership::leader(script.party_state()),
-        "hold": script.party_state().hold,
-        "run": script.party_state().run,
-        "swapped": script.party_state().follow.swapped,
-        "moving": script.party_state().motion.get(&controlled).map(|m| m.destination.to_array()),
+        "leader": paragon_core::game::party::membership::leader(party),
+        "hold": party.hold,
+        "run": party.run,
+        "swapped": party.follow.swapped,
+        "moving": party.motion.get(&controlled).map(|m| m.destination.to_array()),
         "members": members,
     }))
 }
@@ -435,8 +427,7 @@ pub(super) fn follower(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 /// the preset and each row (counted from 1, as the scripts count them).
 pub(super) fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let id = named_object(world, params.as_ref())?.ok_or_else(|| bad("tactics wants a tag or an id"))?;
-    let script = rules::rules(world);
-    let Some(t) = paragon_core::ai::tactics::party_tactics::PartyTactics::of(script, id) else {
+    let Some(t) = object_component::<CreatureData>(world, id).and_then(|c| c.tactics.as_ref()) else {
         return Ok(json!({ "object": id, "tactics": null }));
     };
     let rows: Vec<Value> = t

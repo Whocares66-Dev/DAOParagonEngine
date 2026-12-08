@@ -15,7 +15,7 @@
 //!   1).
 //! - `wheel`: notches (positive away from the player: in toward the close view), as lines.
 
-use crate::remote::bad;
+use crate::remote::{bad, float3, param, param_f64, param_str, param_u64};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel};
@@ -163,29 +163,29 @@ fn send<M: Message + Clone + Into<WindowEvent>>(world: &mut World, message: M) {
 
 /// `paragon/input`: see the module's head.
 pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let get = |name: &str| params.as_ref().and_then(|p| p.get(name));
+    let params = params.as_ref();
+    let get = |name: &str| param(params, name);
     let Some(window) = world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next() else {
         return Err(bad("no window"));
     };
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
-    let seconds = get("seconds").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
-    let action = get("action").and_then(Value::as_str).unwrap_or("tap");
+    let seconds = param_f64(params, "seconds").unwrap_or(0.0).max(0.0);
+    let action = param_str(params, "action").unwrap_or("tap");
     if !matches!(action, "tap" | "press" | "release") {
         return Err(bad("action: tap, press or release"));
     }
     let mut done = Vec::new();
 
-    if let Some(at) = get("cursor").and_then(Value::as_array) {
-        let f = |i: usize| at.get(i).and_then(Value::as_f64).map(|v| v as f32);
-        let (Some(x), Some(y)) = (f(0), f(1)) else {
+    if let Some(at @ Value::Array(_)) = get("cursor") {
+        let Some([x, y, _]) = float3(Some(at)) else {
             return Err(bad("cursor: [x, y]"));
         };
         // A pointer of its own, not the window's: setting the window's moves the player's mouse (#311). The readers
         // take it before the window's (controls.rs `Pointer`, gui.rs), Bevy's own from the message.
-        let scale = world.get::<Window>(window).map_or(1.0, Window::scale_factor);
         // The interface reads this pointer first; without the interface there is none to give it to.
         #[cfg(feature = "gui")]
         {
+            let scale = world.get::<Window>(window).map_or(1.0, Window::scale_factor);
             world.init_resource::<crate::ui::gui::remote_hooks::GuiInput>();
             world
                 .resource_mut::<crate::ui::gui::remote_hooks::GuiInput>()
@@ -202,14 +202,12 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         done.push(json!({ "cursor": [x, y] }));
     }
 
-    let mut names: Vec<String> = Vec::new();
-    if let Some(k) = get("key").and_then(Value::as_str) {
-        names.push(k.to_owned());
-    }
-    if let Some(ks) = get("keys").and_then(Value::as_array) {
-        names.extend(ks.iter().filter_map(Value::as_str).map(str::to_owned));
-    }
-    for name in &names {
+    let keys = get("keys")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
+    for name in param_str(params, "key").into_iter().chain(keys) {
         let code = key_code(name).ok_or_else(|| bad(format!("unknown key {name}")))?;
         if action != "release" {
             send_key(world, window, code, name, ButtonState::Pressed);
@@ -225,7 +223,7 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         done.push(json!({ "key": name, "action": action, "seconds": seconds }));
     }
 
-    if let Some(name) = get("button").and_then(Value::as_str) {
+    if let Some(name) = param_str(params, "button") {
         let b = button(name).ok_or_else(|| bad("button: Left, Right or Middle"))?;
         let with_cursor = get("cursor").is_some();
         match action {
@@ -246,17 +244,16 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         done.push(json!({ "button": name, "action": action, "seconds": seconds }));
     }
 
-    if let Some(m) = get("motion").and_then(Value::as_array) {
-        let f = |i: usize| m.get(i).and_then(Value::as_f64).map(|v| v as f32);
-        let (Some(x), Some(y)) = (f(0), f(1)) else {
+    if let Some(motion @ Value::Array(_)) = get("motion") {
+        let Some([x, y, _]) = float3(Some(motion)) else {
             return Err(bad("motion: [dx, dy]"));
         };
-        let frames = get("frames").and_then(Value::as_u64).unwrap_or(1).clamp(1, 600) as u32;
+        let frames = param_u64(params, "frames").unwrap_or(1).clamp(1, 600) as u32;
         world.resource_mut::<PendingInput>().motion = Some((Vec2::new(x, y), frames));
         done.push(json!({ "motion": [x, y], "frames": frames }));
     }
 
-    if let Some(n) = get("wheel").and_then(Value::as_f64) {
+    if let Some(n) = param_f64(params, "wheel") {
         send(
             world,
             MouseWheel {
@@ -321,7 +318,7 @@ pub fn drain_input(
         false
     });
     // After the releases, so a tap's release comes a frame after its press, as one sent without a cursor does.
-    for (button, hold) in std::mem::take(&mut pending.presses) {
+    for (button, hold) in pending.presses.drain(..) {
         let press = MouseButtonInput {
             button,
             state: ButtonState::Pressed,
