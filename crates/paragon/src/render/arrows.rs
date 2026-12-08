@@ -20,6 +20,7 @@ use crate::world::level::{Install, LevelRoot, ShownArea, drawing::DrawModel};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_core::game::combat::projectile_manager::{ProjectilesCleared, StuckRemoval};
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 
 /// m2da_base's Projectiles, prj_base.
@@ -156,9 +157,11 @@ fn draw_arrows(
     mut commands: Commands,
     mut seen: MessageReader<ArrowSeen>,
     rules: rules::Rules,
+    table: Res<Objects>,
     install: Res<Install>,
     objects: ObjectDrawings,
     mut drawn: Query<(Entity, &mut Drawn)>,
+    mut made: Local<HashMap<(u32, u32), Entity>>,
     // The arrows' transforms written, and the target's hook brought up to date (the helper reads every `Transform`):
     // one at a time.
     mut places: ParamSet<(
@@ -177,178 +180,174 @@ fn draw_arrows(
         return;
     };
     let to_level = root_at.affine().inverse();
-    let mut events = creatures_projectiles(&rules);
-    events.extend(seen.read().cloned());
-    if !events.is_empty() {
-        let mut made: HashMap<(u32, u32), Entity> = HashMap::default();
-        for ev in events {
-            let found = drawn
-                .iter()
-                .find(|(_, d)| d.shooter == ev.shooter && d.key == ev.key)
-                .map(|(e, _)| e)
-                .or_else(|| made.get(&(ev.shooter, ev.key)).copied());
-            let model = || model_of(&install.0, ev.row);
-            let shooter_at = objects
-                .entity(ev.shooter)
-                .and_then(|e| globals.get(e).ok())
-                .map_or(Vec3::ZERO, |g| to_level.transform_point3(g.translation()));
-            match ev.phase {
-                ArrowPhase::Held { at } => {
-                    if let Some(entity) = found {
-                        if let Ok((_, mut d)) = drawn.get_mut(entity) {
-                            place_crust(&mut commands, entity, ev.crust, &mut d.crust_placed);
-                        }
-                        continue;
+    let events = creatures_projectiles(&rules, &table).chain(seen.read().cloned());
+    made.clear();
+    for ev in events {
+        let found = drawn
+            .iter()
+            .find(|(_, d)| d.shooter == ev.shooter && d.key == ev.key)
+            .map(|(e, _)| e)
+            .or_else(|| made.get(&(ev.shooter, ev.key)).copied());
+        let model = || model_of(&install.0, ev.row);
+        let shooter_at = objects
+            .entity(ev.shooter)
+            .and_then(|e| globals.get(e).ok())
+            .map_or(Vec3::ZERO, |g| to_level.transform_point3(g.translation()));
+        match ev.phase {
+            ArrowPhase::Held { at } => {
+                if let Some(entity) = found {
+                    if let Ok((_, mut d)) = drawn.get_mut(entity) {
+                        place_crust(&mut commands, entity, ev.crust, &mut d.crust_placed);
                     }
-                    // Held at Prop01 at (0, 0, ProjectileOffset) in the node's frame (core's `attach_to_hold_node`).
-                    let (Some(model), Some(hand)) = (
-                        model(),
-                        objects
-                            .entity(ev.shooter)
-                            .and_then(|e| node_named(e, "Prop01", &children, &names)),
-                    ) else {
-                        continue;
-                    };
-                    // HideLaunch: its alpha 0 until it is released (0x007E8700); off for arrows and bolts.
-                    let hidden = install
-                        .0
-                        .worksheet_cell(PROJECTILES, ev.row, "HideLaunch")
-                        .ok()
-                        .and_then(|c| c.number())
-                        .is_some_and(|v| v != 0.0);
+                    continue;
+                }
+                // Held at Prop01 at (0, 0, ProjectileOffset) in the node's frame (core's `attach_to_hold_node`).
+                let (Some(model), Some(hand)) = (
+                    model(),
+                    objects
+                        .entity(ev.shooter)
+                        .and_then(|e| node_named(e, "Prop01", &children, &names)),
+                ) else {
+                    continue;
+                };
+                // HideLaunch: its alpha 0 until it is released (0x007E8700); off for arrows and bolts.
+                let hidden = install
+                    .0
+                    .worksheet_cell(PROJECTILES, ev.row, "HideLaunch")
+                    .ok()
+                    .and_then(|c| c.number())
+                    .is_some_and(|v| v != 0.0);
+                let entity = commands
+                    .spawn((
+                        Name::new(format!("arrow {model}")),
+                        Drawn::new(ev.shooter, ev.key, ev.row, ev.crust, false),
+                        Transform::from_translation(at),
+                        if hidden {
+                            Visibility::Hidden
+                        } else {
+                            Visibility::default()
+                        },
+                        DrawModel { model, at: shooter_at },
+                        ChildOf(hand),
+                    ))
+                    .id();
+                made.insert((ev.shooter, ev.key), entity);
+            }
+            ArrowPhase::Flying { at, heading } | ArrowPhase::Arrived { at, heading, .. } => {
+                let place = Transform::from_translation(at).with_rotation(along(heading));
+                let entity = if let Some(entity) = found {
+                    // Detached from the hand at the launch, flying from where it was held (0x007E817A).
+                    if let Ok((_, mut d)) = drawn.get_mut(entity) {
+                        if !d.flying {
+                            d.flying = true;
+                            commands.entity(entity).insert((
+                                ChildOf(root),
+                                Visibility::default(),
+                                launched(&install.0, ev.row),
+                            ));
+                        }
+                        if let Ok(mut t) = places.p0().get_mut(entity) {
+                            *t = place;
+                        }
+                    } else {
+                        commands.entity(entity).insert((ChildOf(root), place));
+                    }
+                    entity
+                } else {
+                    let Some(model) = model() else { continue };
                     let entity = commands
                         .spawn((
                             Name::new(format!("arrow {model}")),
-                            Drawn::new(ev.shooter, ev.key, ev.row, ev.crust, false),
-                            Transform::from_translation(at),
-                            if hidden {
-                                Visibility::Hidden
-                            } else {
-                                Visibility::default()
-                            },
-                            DrawModel { model, at: shooter_at },
-                            ChildOf(hand),
+                            Drawn::new(ev.shooter, ev.key, ev.row, ev.crust, true),
+                            place,
+                            Visibility::default(),
+                            DrawModel { model, at },
+                            launched(&install.0, ev.row),
+                            ChildOf(root),
                         ))
                         .id();
                     made.insert((ev.shooter, ev.key), entity);
+                    entity
+                };
+                let ArrowPhase::Arrived { target, kept, hook, .. } = ev.phase else {
+                    continue;
+                };
+                if let Ok((_, mut d)) = drawn.get_mut(entity) {
+                    d.landed = true;
                 }
-                ArrowPhase::Flying { at, heading } | ArrowPhase::Arrived { at, heading, .. } => {
-                    let place = Transform::from_translation(at).with_rotation(along(heading));
-                    let entity = if let Some(entity) = found {
-                        // Detached from the hand at the launch, flying from where it was held (0x007E817A).
-                        if let Ok((_, mut d)) = drawn.get_mut(entity) {
-                            if !d.flying {
-                                d.flying = true;
-                                commands.entity(entity).insert((
-                                    ChildOf(root),
-                                    Visibility::default(),
-                                    launched(&install.0, ev.row),
-                                ));
-                            }
-                            if let Ok(mut t) = places.p0().get_mut(entity) {
-                                *t = place;
-                            }
-                        } else {
-                            commands.entity(entity).insert((ChildOf(root), place));
-                        }
-                        entity
-                    } else {
-                        let Some(model) = model() else { continue };
-                        let entity = commands
-                            .spawn((
-                                Name::new(format!("arrow {model}")),
-                                Drawn::new(ev.shooter, ev.key, ev.row, ev.crust, true),
-                                place,
-                                Visibility::default(),
-                                DrawModel { model, at },
-                                launched(&install.0, ev.row),
-                                ChildOf(root),
-                            ))
-                            .id();
-                        made.insert((ev.shooter, ev.key), entity);
-                        entity
-                    };
-                    let ArrowPhase::Arrived { target, kept, hook, .. } = ev.phase else {
-                        continue;
-                    };
-                    if let Ok((_, mut d)) = drawn.get_mut(entity) {
-                        d.landed = true;
-                    }
-                    commands
-                        .entity(entity)
-                        .insert(crate::render::vfx::Landed::of_row(&install.0, ev.row));
-                    // Stuck in the object it ends on: a child of its model at its hook (+0x4A8, picked at its load by
-                    // `projectile_manager::start_hook`); a model without that hook gives hook 1, CrustHook1
-                    // (0x007E6F4A); none, and it is not attached: 0x007E7A12. The hook's world place and turn are
-                    // brought up to date before they are read (`StickInTarget` 0x007E79D0 calls
-                    // `UpdateAndGetWorldRotation` 0x0055DB10, and the attachment's update `EnsureTransformsUpdated` on
-                    // the node it hangs from): a target drawn or moved this frame gives its hook where it stands
-                    // ([`crate::transforms::world_transform`]).
-                    let Some(hook) = target
-                        .and_then(|t| objects.entity(t))
-                        .and_then(|e| {
-                            let of = |id: u32| {
-                                children
-                                    .iter_descendants(e)
-                                    .find(|n| hooks.get(*n).is_ok_and(|h| u32::from(h.0) == id))
-                            };
-                            of(hook).or_else(|| of(1))
-                        })
-                        .and_then(|h| {
-                            crate::transforms::world_transform(&places.p1(), h).map(|g| (h, to_level * g.affine()))
-                        })
-                    else {
-                        continue;
-                    };
-                    let (hook, hook_at) = hook;
-                    if let Ok((_, mut d)) = drawn.get_mut(entity) {
-                        d.stuck_in = target;
-                    }
-                    // Its place and turn in the hook (`paragon_core::game::effects::projectiles::stick_in_target`,
-                    // 0x007E79D0). The model's spawnhook and impacthook as world places where the arrow stands this
-                    // frame: their places in the arrow's model, turned and moved by its place (its transform is written
-                    // this frame, its GlobalTransform not yet). `kept` is the attack's result 5 or 3: a stop blocks the
-                    // shot (core's projectile step), a miss keeps its 3.
-                    let rotation = along(heading);
-                    let arrow_at = globals.get(entity).ok().map(|g| g.affine().inverse());
-                    let model_place = |name: &str| {
-                        let node = node_named(entity, name, &children, &names)?;
-                        let local = arrow_at?.transform_point3(globals.get(node).ok()?.translation());
-                        Some((at + rotation * local).core())
-                    };
-                    let hooks = model_place("spawnhook")
-                        .zip(model_place("impacthook"))
-                        .map(|(spawn, impact)| paragon_core::game::effects::projectiles::StickHooks { spawn, impact });
-                    let (_, hook_turn, hook_place) = hook_at.to_scale_rotation_translation();
-                    let (offset, turn) = paragon_core::game::effects::projectiles::stick_in_target(
-                        hook_turn.core(),
-                        rotation.core(),
-                        hooks,
-                        kept,
-                        at.core(),
-                        hook_place.core(),
-                    );
-                    let local = Transform::from_translation(offset.glam()).with_rotation(turn.glam());
-                    commands.entity(entity).insert((ChildOf(hook), local));
+                commands
+                    .entity(entity)
+                    .insert(crate::render::vfx::Landed::of_row(&install.0, ev.row));
+                // Stuck in the object it ends on: a child of its model at its hook (+0x4A8, picked at its load by
+                // `projectile_manager::start_hook`); a model without that hook gives hook 1, CrustHook1
+                // (0x007E6F4A); none, and it is not attached: 0x007E7A12. The hook's world place and turn are
+                // brought up to date before they are read (`StickInTarget` 0x007E79D0 calls
+                // `UpdateAndGetWorldRotation` 0x0055DB10, and the attachment's update `EnsureTransformsUpdated` on
+                // the node it hangs from): a target drawn or moved this frame gives its hook where it stands
+                // ([`crate::transforms::world_transform`]).
+                let Some(hook) = target
+                    .and_then(|t| objects.entity(t))
+                    .and_then(|e| {
+                        let of = |id: u32| {
+                            children
+                                .iter_descendants(e)
+                                .find(|n| hooks.get(*n).is_ok_and(|h| u32::from(h.0) == id))
+                        };
+                        of(hook).or_else(|| of(1))
+                    })
+                    .and_then(|h| {
+                        crate::transforms::world_transform(&places.p1(), h).map(|g| (h, to_level * g.affine()))
+                    })
+                else {
+                    continue;
+                };
+                let (hook, hook_at) = hook;
+                if let Ok((_, mut d)) = drawn.get_mut(entity) {
+                    d.stuck_in = target;
                 }
+                // Its place and turn in the hook (`paragon_core::game::effects::projectiles::stick_in_target`,
+                // 0x007E79D0). The model's spawnhook and impacthook as world places where the arrow stands this
+                // frame: their places in the arrow's model, turned and moved by its place (its transform is written
+                // this frame, its GlobalTransform not yet). `kept` is the attack's result 5 or 3: a stop blocks the
+                // shot (core's projectile step), a miss keeps its 3.
+                let rotation = along(heading);
+                let arrow_at = globals.get(entity).ok().map(|g| g.affine().inverse());
+                let model_place = |name: &str| {
+                    let node = node_named(entity, name, &children, &names)?;
+                    let local = arrow_at?.transform_point3(globals.get(node).ok()?.translation());
+                    Some((at + rotation * local).core())
+                };
+                let hooks = model_place("spawnhook")
+                    .zip(model_place("impacthook"))
+                    .map(|(spawn, impact)| paragon_core::game::effects::projectiles::StickHooks { spawn, impact });
+                let (_, hook_turn, hook_place) = hook_at.to_scale_rotation_translation();
+                let (offset, turn) = paragon_core::game::effects::projectiles::stick_in_target(
+                    hook_turn.core(),
+                    rotation.core(),
+                    hooks,
+                    kept,
+                    at.core(),
+                    hook_place.core(),
+                );
+                let local = Transform::from_translation(offset.glam()).with_rotation(turn.glam());
+                commands.entity(entity).insert((ChildOf(hook), local));
             }
         }
     }
 }
 
 /// The frame of each projectile a creature owns, as its world object stands: held at its owner's hand, or in flight.
-fn creatures_projectiles(rules: &rules::Rules) -> Vec<ArrowSeen> {
+fn creatures_projectiles<'a>(rules: &'a rules::Rules, table: &'a Objects) -> impl Iterator<Item = ArrowSeen> + 'a {
     use paragon_core::game::effects::projectiles::{Phase, attach_to_hold_node};
-    let mut frames = Vec::new();
-    for id in rules.ids() {
+    table.iter().filter_map(|(id, _)| {
         let (Some(p), Some(place)) = (rules.projectile(id), rules.place(id)) else {
-            continue;
+            return None;
         };
         if !rules
             .get(p.owner)
             .is_some_and(|w| w.kind == paragon_core::world::state::object::ObjectType::Creature)
         {
-            continue;
+            return None;
         }
         let phase = match p.phase {
             Phase::Held => ArrowPhase::Held {
@@ -360,17 +359,16 @@ fn creatures_projectiles(rules: &rules::Rules) -> Vec<ArrowSeen> {
                     .filter(|h| *h != Vec3::ZERO)
                     .unwrap_or(Vec3::Y),
             },
-            Phase::Removed => continue,
+            Phase::Removed => return None,
         };
-        frames.push(ArrowSeen {
+        Some(ArrowSeen {
             shooter: p.owner,
             key: id,
             row: p.kind,
             crust: p.crust,
             phase,
-        });
-    }
-    frames
+        })
+    })
 }
 
 /// A projectile of the script world drawn: its object, its prj_base row (+0x4A4) and its crust effect (+0x4AC); whether
@@ -394,8 +392,8 @@ fn model_of(install: &paragon_assets::Index, row: i32) -> Option<String> {
 }
 
 /// The projectiles of the script world as the rules hold them this frame, read for [`draw_fired`] ([`fired_seen`]).
-fn fired_projectiles(world: &World, shown: Res<ShownArea>, drawn: Query<&Fired>) -> FiredSeen {
-    fired_seen(rules::rules(world), drawn, shown.0)
+fn fired_projectiles(world: rules::Rules, shown: Res<ShownArea>, drawn: Query<&Fired>) -> FiredSeen {
+    fired_seen(&world, drawn, shown.0)
 }
 
 /// The projectiles of the script world drawn each frame, after core has flown them ([`fired_frame`]).
@@ -444,11 +442,7 @@ struct FiredSeen {
 
 /// [`FiredSeen`] read from the rules' world: of each drawn projectile not landed, its object; then each projectile
 /// core's `drawn_projectile` draws in the area `shown` (flying, in no area or the one shown) that has no drawing.
-fn fired_seen<'a>(
-    world: &paragon_core::world::World,
-    drawn: impl IntoIterator<Item = &'a Fired>,
-    shown: Option<u32>,
-) -> FiredSeen {
+fn fired_seen<'a>(world: &rules::Rules, drawn: impl IntoIterator<Item = &'a Fired>, shown: Option<u32>) -> FiredSeen {
     let mut seen = FiredSeen::default();
     let mut ids: HashSet<u32> = HashSet::default();
     for d in drawn {
@@ -475,7 +469,14 @@ fn fired_seen<'a>(
         let (Some(_), Some(place)) = (world.get(id), world.place(id)) else {
             continue;
         };
-        let Some(p) = paragon_core::game::effects::projectiles::drawn_projectile(world, id, shown) else {
+        let Some(p) = world.projectile(id).filter(|p| {
+            let invalid = paragon_core::scripting::value::OBJECT_INVALID;
+            p.in_flight()
+                && (place.area == invalid || place.area == shown.unwrap_or(invalid))
+                && !world
+                    .get(p.owner)
+                    .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
+        }) else {
             continue;
         };
         seen.new.push(NewFired {
@@ -594,11 +595,17 @@ fn remove_projectiles(
 /// the manager's slot 0, `RemoveProjectile` (0x00679B90, vtable 0x00B0D928), on each projectile that is stuck (+0x441)
 /// with the creature its target (+0x4C0), which destroys it with no fade. Core tells the creature as a [`StuckRemoval`]
 /// at the change; a creature told twice is one removal, its arrows gone at the first.
-fn unstick_arrows(mut commands: Commands, mut removals: MessageReader<StuckRemoval>, arrows: Query<(Entity, &Drawn)>) {
+fn unstick_arrows(
+    mut commands: Commands,
+    mut removals: MessageReader<StuckRemoval>,
+    arrows: Query<(Entity, &Drawn)>,
+    mut targets: Local<HashSet<u32>>,
+) {
     if removals.is_empty() {
         return;
     }
-    let targets: HashSet<u32> = removals.read().map(|r| r.target).collect();
+    targets.clear();
+    targets.extend(removals.read().map(|r| r.target));
     for (entity, d) in &arrows {
         if d.stuck_in.is_some_and(|target| targets.contains(&target)) {
             commands.entity(entity).despawn();
@@ -763,8 +770,8 @@ mod tests {
         }
     }
 
-    fn fired_test_seen(world: &World, drawn: Query<&Fired>) -> FiredSeen {
-        fired_seen(rules::rules(world), drawn, None)
+    fn fired_test_seen(world: rules::Rules, drawn: Query<&Fired>) -> FiredSeen {
+        fired_seen(&world, drawn, None)
     }
 
     fn fired_test_frame(

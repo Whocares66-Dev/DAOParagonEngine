@@ -89,19 +89,15 @@ impl FadeAssets<'_> {
             commands.entity(entity).try_remove::<CameraFaded>();
             return;
         };
-        let original = if let Some(f) = faded {
-            f.original.clone()
+        if let Some(faded) = faded {
+            self.write(materials, &faded.original, Some(alpha), mode);
         } else {
             let original = materials.clone();
             let own = self.own(&original);
             *materials = own.clone();
-            commands.entity(entity).try_insert(CameraFaded {
-                original: original.clone(),
-                own,
-            });
-            original
-        };
-        self.write(materials, &original, Some(alpha), mode);
+            self.write(materials, &original, Some(alpha), mode);
+            commands.entity(entity).try_insert(CameraFaded { original, own });
+        }
     }
 
     /// Copies of `original`'s materials, a mesh's own to write.

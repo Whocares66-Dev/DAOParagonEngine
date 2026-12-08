@@ -367,13 +367,16 @@ pub(crate) fn end(commands: &mut Commands, entity: Entity) {
 /// item's name are armed (their +0x410).
 fn arm_bursts(emitters: &mut [EmitterSim], asset: &EffectAsset, name: &str) {
     let items = &asset.effect.items;
-    let named = emitters.iter().map(|sim| {
+    for sim in emitters {
         let item = &items[sim.item()];
-        (item.emitter.as_ref().map_or(0, |e| e.kind), item.name.as_str())
-    });
-    let armed: Vec<usize> = paragon_core::rendering::visual_effect::clip::trigger_emitter_burst(named, name).collect();
-    for at in armed {
-        emitters[at].arm_burst();
+        if item
+            .emitter
+            .as_ref()
+            .is_some_and(|e| e.kind == paragon_core::rendering::visual_effect::clip::BURST_EMIT_TYPE)
+            && (name.is_empty() || item.name.eq_ignore_ascii_case(name))
+        {
+            sim.arm_burst();
+        }
     }
 }
 

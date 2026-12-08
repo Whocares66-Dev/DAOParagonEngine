@@ -17,7 +17,7 @@ use crate::scripting::rules;
 use crate::vector::ToCore;
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::AccumulatedMouseMotion;
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 use paragon_core::camera::{Around, CollisionMode, Frame, Input, Member, Options, Party, Target, Told, wheel_notch};
@@ -86,15 +86,24 @@ pub(super) struct CameraRules {
 }
 
 /// The rules' world read for the camera's frame ([`CameraRules`]), the script's zoom handed on.
-pub(super) fn camera_rules(In(zoom): In<Option<f32>>, world: &World) -> (Option<f32>, CameraRules) {
+/// Core's hostility test reads its private group matrix, so this pass still needs the read-only world view.
+pub(super) fn camera_rules(
+    In(zoom): In<Option<f32>>,
+    world: &World,
+    mut targets: Local<HashSet<u32>>,
+) -> (Option<f32>, CameraRules) {
     let world = rules::rules(world);
     let controlled = paragon_core::game::party::selection::controlled(world.party_state());
     let collected = paragon_core::game::party::membership::collect_active_party_members(world);
-    let hostile = collected
+    targets.clear();
+    targets.extend(
+        collected
+            .iter()
+            .filter_map(|&(member, _)| world.creature(member)?.combat.attack_target()),
+    );
+    let hostile = targets
         .iter()
-        .filter_map(|&(member, _)| world.creature(member)?.combat.attack_target())
-        .collect::<bevy::platform::collections::HashSet<_>>()
-        .into_iter()
+        .copied()
         .filter(|&t| paragon_core::game::combat::hostile_to(world, controlled, t))
         .filter(|&t| world.activity(t).is_some_and(|a| a.active))
         .filter_map(|t| world.place(t))
@@ -396,15 +405,13 @@ pub(super) fn switch_mode(
 
 /// `OnZoomChanged`'s tutorial event (0x007EE680, past its clamp: 0x007EE6F8..0x007EE733):
 /// `TutorialControl::SendEvent(0x429, 0)` on the module's control, which a training step waiting for it (the Fade's
-/// first, `genev_tutorial` session 1) takes as its end. Exclusive: the event is sent through the scripts over the whole
-/// world (core's `send_training_event`).
-pub(super) fn on_zoom_changed(
-    world: &mut World,
-    zoomed: &mut bevy::ecs::system::SystemState<MessageReader<'static, 'static, CameraZoomedIn>>,
-) {
-    let Ok(mut zoomed) = zoomed.get_mut(world) else { return };
+/// first, `genev_tutorial` session 1) takes as its end. Delivery runs through a command because the tutorial script
+/// can change any part of the world (core's `send_training_event`).
+pub(super) fn on_zoom_changed(mut commands: Commands, mut zoomed: MessageReader<CameraZoomedIn>) {
     if zoomed.read().count() > 0 {
-        rules::with_game(world, |f| f.send_training_event(ZOOM_TRAINING_EVENT, None));
+        commands.queue(|world: &mut World| {
+            rules::with_game(world, |f| f.send_training_event(ZOOM_TRAINING_EVENT, None));
+        });
     }
 }
 
