@@ -256,7 +256,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
 /// 0x0074DA40, `CCItem::Update` 0x00752B40, `CCTrigger::Update` 0x00798DB0, the area of effect's 0x007E4AF0, each
 /// calling `StepCommands` 0x0073D320 last): for an active object, the queue's head started when nothing is under way,
 /// then the list run for the object's timer step. Of the steps a start adds only the wait is carried out for such an
-/// object; the starts that need a creature add nothing for it ([`crate::game::carry_out::sub_actions::adds_nothing`]),
+/// object; the starts that need a creature add nothing for it ([`crate::game::carry_out::sub_actions::started`]),
 /// so their command ends with success at the next step.
 pub fn step_object_commands(world: &mut World, tables: &dyn Data, object: u32, update_ms: f32) {
     if !world.activity(object).is_some_and(|o| o.active) {

@@ -23,7 +23,6 @@ mod list;
 mod start;
 
 pub use list::SubActionList;
-pub(crate) use start::adds_nothing;
 pub use start::{loaded, queue_temporary_trees_removal, started};
 
 use crate::game::carry_out::step::approach_ranged::ApproachRanged;

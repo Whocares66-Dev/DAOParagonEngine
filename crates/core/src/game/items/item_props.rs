@@ -388,11 +388,6 @@ fn collect_runes(world: &World, item: u32) -> (InlineRunes, Vec<u32>) {
     (InlineRunes { buf, len }, overflow)
 }
 
-/// The runes attached to an item (+0x4BC), the empty slots left out.
-pub(crate) fn runes_of(world: &World, item: u32) -> Vec<u32> {
-    runes_iter(world, item).collect()
-}
-
 /// The on-hit events of a swing's landed blows (`CCCreature::RaiseAttackImpact` 0x006A6080): for each hand whose result
 /// is not 0 or 3 (a miss), the attacker's weapon (the bite slot's item, else the main hand's, the off hand's for the
 /// swing's: the off hand's where its animation name contains "|Left", `0x0069E690` testing the name at swing+0x1C, not
