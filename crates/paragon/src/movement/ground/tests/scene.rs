@@ -1,0 +1,76 @@
+use super::*;
+
+/// Every area has one scene (`CCArea::CCArea` 0x00688CB0, `EclipseGame::CreateScene` at 0x006892AE), its level's
+/// static physics in it or not (`IsStaticPhysicsLoaded` 0x0082D7E0, `LoadEnvStatPhys` 0x00822B10 returning at
+/// 0x00822B4E): the walk asks it only where the static physics is, the rays whatever it holds, and an empty one
+/// meets nothing, no pull-in sweep, pick or occlusion ray.
+#[test]
+fn every_area_has_one_scene_the_walk_asks_only_with_static_physics() {
+    let with = tree_scene(true);
+    assert!(with.walk().is_some_and(|g| Arc::ptr_eq(&g.0, &with.0)));
+    let rays = tree_scene(false);
+    assert!(rays.walk().is_none());
+    assert!(
+        rays.camera_sweep([0.0, 0.0, 2.0], [0.0, 3.0, 2.0], 0.25, 0x1024)
+            .is_none()
+    );
+    assert!(rays.cursor_hits([0.0, 0.0, 5.0], [0.0, 0.0, -1.0]).is_empty());
+    assert!(rays.sound_ray([0.0, 0.0, 2.0], [0.0, 5.0, 2.0]).is_empty());
+}
+
+/// 0x00531E96: with no scene the function answers false and makes nothing.
+#[test]
+fn attach_to_physics_scene_answers_false_with_no_scene() {
+    assert!(!attach_to_physics_scene(None, &one_tree()));
+}
+
+/// 0x00531EAD to 0x00531EB1: a scene whose static physics is loaded (slot 0x94) takes no tree actor; false is
+/// answered and the scene is as it was.
+#[test]
+fn attach_to_physics_scene_makes_no_actor_where_static_physics_is_loaded() {
+    let scene = tree_scene(true);
+    assert!(scene.is_static_physics_loaded());
+    assert!(!attach_to_physics_scene(Some(&scene), &one_tree()));
+    assert!(
+        scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK),
+        "no tree shape is in the scene"
+    );
+}
+
+/// 0x00531EB3 to 0x00531F09: a scene without static physics gets the tree's actor (`CreatePhysicsActor` 0x005313E0)
+/// and true is answered; the tree's shape is then met by the scene's rays.
+#[test]
+fn attach_to_physics_scene_makes_the_actor_where_no_static_physics_is_loaded() {
+    let scene = tree_scene(false);
+    assert!(!scene.is_static_physics_loaded());
+    assert!(scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK), "an empty scene");
+    assert!(attach_to_physics_scene(Some(&scene), &one_tree()));
+    assert!(
+        !scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK),
+        "the tree's sphere stops the ray"
+    );
+}
+
+/// The test at 0x00531EAF is of the scene, not of the tree: the same trees are refused by a scene with static
+/// physics and taken by one without, in either order.
+#[test]
+fn attach_to_physics_scene_goes_by_the_scene_not_the_trees() {
+    let trees = one_tree();
+    let (with, without) = (tree_scene(true), tree_scene(false));
+    assert!(!attach_to_physics_scene(Some(&with), &trees));
+    assert!(attach_to_physics_scene(Some(&without), &trees));
+    assert!(!attach_to_physics_scene(Some(&with), &trees));
+    assert!(with.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK));
+    assert!(!without.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK));
+}
+
+/// `CreatePhysicsActor` (0x005313E0, called at 0x00531F03) makes no actor for a tree with no collision object
+/// (0x00531444), yet the attach itself is done and answers true (0x00531F09).
+#[test]
+fn attach_to_physics_scene_answers_true_for_a_tree_with_no_collision_object() {
+    let scene = tree_scene(false);
+    let mut trees = one_tree();
+    trees[0].objects = Arc::new(Vec::new());
+    assert!(attach_to_physics_scene(Some(&scene), &trees));
+    assert!(scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK), "nothing to meet");
+}
