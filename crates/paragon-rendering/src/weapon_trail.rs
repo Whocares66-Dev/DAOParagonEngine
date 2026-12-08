@@ -146,13 +146,11 @@ impl WeaponTrail {
             self.fade += dt;
             self.entries[0] = [a, b];
             let fade = self.fade;
-            for i in 1..n {
-                let before = self.entries[i - 1];
-                let e = &mut self.entries[i];
-                *e = [
-                    before[0] * fade + e[0] * (1.0 - fade),
-                    before[1] * fade + e[1] * (1.0 - fade),
-                ];
+            let keep = 1.0 - fade;
+            let mut before = [a, b];
+            for e in &mut self.entries[1..] {
+                *e = [before[0] * fade + e[0] * keep, before[1] * fade + e[1] * keep];
+                before = *e;
             }
             if self.fade >= 1.0 {
                 self.fading = false;
@@ -167,40 +165,47 @@ impl WeaponTrail {
         if moved > 0 && n > moved {
             self.entries.copy_within(0..n - moved, moved);
         }
-        let old = self.entries[0];
-        // The curve's terms (0x005B12FD..0x005B1466), in the game's world space as the engine has them: half the head's
-        // move, the last head less it and its length, and how parallel the new edge is to the last.
-        let half = (a - old[0]) * 0.5;
-        let back = (old[0] - half).length();
-        // The two edges made unit by `NormalizedOrXAxis`, the calls at 0x005B140D and 0x005B1424.
-        let parallel = (b - a)
-            .normalized_or_x_axis()
-            .dot((old[1] - old[0]).normalized_or_x_axis())
-            .abs();
-        // The exe's reciprocal of `back` (`RCPSS` with a Newton step, 0x005B13B5-0x005B13FB), taken exactly; at `back`
-        // 0 it is infinite and the push NaN, as the exe's.
-        let inverse_back = f64::from(1.0 / back);
-        // The share starts at 1/moved, a float, and each entry nearer the tail adds it again, rounded to a float
-        // (0x005B12FD-0x005B132F, 0x005B16CD-0x005B16E4): summed, not each made as k/moved.
-        let step = 1.0 / moved as f32;
-        let mut t = step;
-        for j in (1..moved).rev() {
-            let p = old[0].lerp(a, t);
-            self.entries[j] = if self.curved {
-                // The model's turn slerped (0x004CBC10) gives the edge's way, z (0x004CB6D0), and the edge's foot is
-                // pushed along it by a bow: the distance of the lerped point from `half` over `back`, times pi's float
-                // (0x00AF14C8) and a half, its cosine (0x005B1542), times `back` and the edges' turn apart.
-                let z = self.turn.slerp(turn, t).rotate(Vec3::Z);
-                let distance = f64::from((p - half).length());
-                let bend = (distance * inverse_back * f64::from(std::f32::consts::PI) * 0.5) as f32;
-                let cos = f64::from(f64::from(bend).cos() as f32);
-                let push = ((-f64::from(parallel) * 0.5 + 0.5) * (0.5 * (cos * f64::from(back)))) as f32;
-                let foot = z * push + p;
-                [foot, foot + z * self.length]
+        if moved > 1 {
+            let old = self.entries[0];
+            // The share starts at 1/moved, a float, and each entry nearer the tail adds it again, rounded to a float
+            // (0x005B12FD-0x005B132F, 0x005B16CD-0x005B16E4): summed, not each made as k/moved.
+            let step = 1.0 / moved as f32;
+            let mut t = step;
+            if self.curved {
+                // The curve's terms (0x005B12FD..0x005B1466), in the game's world space as the engine has them: half
+                // the head's move, the last head less it and its length, and how parallel the new edge is to the last.
+                let half = (a - old[0]) * 0.5;
+                let back = (old[0] - half).length();
+                // The two edges made unit by `NormalizedOrXAxis`, the calls at 0x005B140D and 0x005B1424.
+                let parallel = (b - a)
+                    .normalized_or_x_axis()
+                    .dot((old[1] - old[0]).normalized_or_x_axis())
+                    .abs();
+                // The exe's reciprocal of `back` (`RCPSS` with a Newton step, 0x005B13B5-0x005B13FB), taken exactly; at
+                // `back` 0 it is infinite and the push NaN, as the exe's.
+                let inverse_back = f64::from(1.0 / back);
+                let back_f64 = f64::from(back);
+                let bow = -f64::from(parallel) * 0.5 + 0.5;
+                for entry in self.entries[1..moved].iter_mut().rev() {
+                    let p = old[0].lerp(a, t);
+                    // The model's turn slerped (0x004CBC10) gives the edge's way, z (0x004CB6D0), and the edge's foot
+                    // is pushed along it by a bow: the distance of the lerped point from `half` over `back`, times pi's
+                    // float (0x00AF14C8) and a half, its cosine (0x005B1542), times `back` and the edges' turn apart.
+                    let z = self.turn.slerp(turn, t).rotate(Vec3::Z);
+                    let distance = f64::from((p - half).length());
+                    let bend = (distance * inverse_back * f64::from(std::f32::consts::PI) * 0.5) as f32;
+                    let cos = f64::from(f64::from(bend).cos() as f32);
+                    let push = (bow * (0.5 * (cos * back_f64))) as f32;
+                    let foot = z * push + p;
+                    *entry = [foot, foot + z * self.length];
+                    t += step;
+                }
             } else {
-                [p, old[1].lerp(b, t)]
-            };
-            t += step;
+                for entry in self.entries[1..moved].iter_mut().rev() {
+                    *entry = [old[0].lerp(a, t), old[1].lerp(b, t)];
+                    t += step;
+                }
+            }
         }
         self.entries[0] = [a, b];
         self.turn = turn;

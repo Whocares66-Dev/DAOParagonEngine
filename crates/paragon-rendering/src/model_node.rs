@@ -4,6 +4,9 @@
 //! and a model's levels of detail: the file each level is drawn with, the names a holder leaves undrawn at a level, and
 //! the level a band draws (moved from the app's creature/character.rs and creature/model_lod.rs, #392).
 
+/// Stack buffer capacity used to avoid heap allocations when building temporary asset names.
+const STACK_NAME_CAP: usize = 128;
+
 /// What the second attempt adds to the name (the wide string at 0x00AF6C70).
 pub const MODEL_EXTENSION: &str = ".mmh";
 
@@ -15,7 +18,21 @@ pub const MODEL_EXTENSION: &str = ".mmh";
 /// at 0x005275E7 and 0x00527673) are the exe's threading and allocator; the other five arguments go to both attempts
 /// unchanged and are `create`'s own.
 pub fn create_model_node<T, E>(name: &str, mut create: impl FnMut(&str) -> Result<T, E>) -> Result<T, E> {
-    create(name).or_else(|_| create(&format!("{name}{MODEL_EXTENSION}")))
+    create(name).or_else(|_| {
+        let total = name.len() + MODEL_EXTENSION.len();
+        if total <= STACK_NAME_CAP {
+            let mut buf = [0u8; STACK_NAME_CAP];
+            buf[..name.len()].copy_from_slice(name.as_bytes());
+            buf[name.len()..total].copy_from_slice(MODEL_EXTENSION.as_bytes());
+            if let Ok(extended) = std::str::from_utf8(&buf[..total]) {
+                return create(extended);
+            }
+        }
+        let mut extended = String::with_capacity(total);
+        extended.push_str(name);
+        extended.push_str(MODEL_EXTENSION);
+        create(&extended)
+    })
 }
 
 /// What `CreateCrustObjectDirect` cuts from a crust's name (`g_mmhExtension`, the wide string at 0x00C31DA8, pushed at
@@ -37,6 +54,20 @@ pub const CRUST_NAME_EXTENSION: &str = ".mmh";
 /// (0x00567F80, CALL at 0x0057A056) over the target with the remaining arguments is the effect's spawn; the pool id
 /// pushed and popped (0x00579F03, 0x0057A002, 0x0057A083) is the exe's allocator.
 pub fn create_crust_object_direct<T, E>(name: &str, blueprint: impl FnOnce(&str) -> Result<T, E>) -> Result<T, E> {
+    if !name.bytes().any(|b| b.is_ascii_uppercase()) {
+        let cut = name.find(CRUST_NAME_EXTENSION).map_or(name, |at| &name[..at]);
+        return blueprint(cut);
+    }
+    if name.len() <= STACK_NAME_CAP {
+        let mut buf = [0u8; STACK_NAME_CAP];
+        let slice = &mut buf[..name.len()];
+        slice.copy_from_slice(name.as_bytes());
+        slice.make_ascii_lowercase();
+        if let Ok(lower) = std::str::from_utf8(slice) {
+            let cut = lower.find(CRUST_NAME_EXTENSION).map_or(lower, |at| &lower[..at]);
+            return blueprint(cut);
+        }
+    }
     let mut name = name.to_ascii_lowercase();
     if let Some(at) = name.find(CRUST_NAME_EXTENSION) {
         name.truncate(at);
@@ -106,19 +137,29 @@ pub fn model_file_for_level(
     if name.is_empty() || undrawn.contains(name, lod) {
         return None;
     }
-    let file = MODEL_LOD_ORDER
-        .get(lod)?
-        .iter()
-        .map(|k| format!("{name}_{k}"))
-        .find(|file| has(&format!("{file}.mmh")))
-        .unwrap_or_else(|| {
-            if has(&format!("{name}.mmh")) {
-                name.to_owned()
-            } else {
-                format!("{name}_0")
-            }
-        });
-    Some(file)
+    let order = MODEL_LOD_ORDER.get(lod)?;
+    let mut probe = String::with_capacity(name.len() + 2 + MODEL_EXTENSION.len());
+    probe.push_str(name);
+    probe.push('_');
+    let digit_at = probe.len();
+    for &k in order {
+        probe.truncate(digit_at);
+        probe.push((b'0' + k as u8) as char);
+        probe.push_str(MODEL_EXTENSION);
+        if has(&probe) {
+            probe.truncate(digit_at + 1);
+            return Some(probe);
+        }
+    }
+    probe.truncate(name.len());
+    probe.push_str(MODEL_EXTENSION);
+    if has(&probe) {
+        probe.truncate(name.len());
+        return Some(probe);
+    }
+    probe.truncate(name.len());
+    probe.push_str("_0");
+    Some(probe)
 }
 
 /// The level of detail a band draws (AnimBase slot 0x44, 0x00A5D5D0): its row of g_modelLodOrder, the first level not
@@ -324,6 +365,20 @@ mod tests {
         });
         assert_eq!(made, Ok("fxc_fire".to_owned()));
         assert_eq!(asked, ["fxc_fire"]);
+    }
+
+    /// Names longer than the stack scratch buffer follow the same extension and lowercasing rules.
+    #[test]
+    fn long_names_exceeding_stack_buffer_match_short_name_rules() {
+        let long_base = "a".repeat(STACK_NAME_CAP + 8);
+        let long_mmh = format!("{long_base}{MODEL_EXTENSION}");
+        let mut asked = Vec::new();
+        let made = create_model_node(&long_base, maker(&[long_mmh.as_str()], &mut asked));
+        assert_eq!(made, Ok(format!("model of {long_mmh}")));
+        assert_eq!(asked, [long_base.clone(), long_mmh]);
+
+        let long_upper = format!("{}.MMH", "A".repeat(STACK_NAME_CAP + 8));
+        assert_eq!(crust_asked(&long_upper, &[]).1, [long_base]);
     }
 
     /// The file `model_file_for_level` answers with these `.mmh` files there and nothing on the holder's lists.
