@@ -1,0 +1,141 @@
+//! Construct a movie player with its resources and synchronous game hooks.
+
+use crate::audio::gamesound::InterfaceSounds;
+use crate::conversation::dialogue::talks::Talks;
+use crate::ui::gui::hook::Hook;
+use crate::ui::gui::lend::Lend;
+use crate::ui::gui::movies::{Movie, atlases, converted, gui_movie};
+use crate::ui::gui::{GuiCalls, Messages, Shared, SharedTree};
+use crate::world::level::Install;
+use bevy::prelude::*;
+use paragon_core::gui::system::unescape;
+use paragon_gui::gfx;
+use paragon_gui::player::{Device, Gui};
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
+
+pub(super) struct CreateView<'a> {
+    pub(super) lend: &'a Lend,
+    pub(super) tree: &'a SharedTree,
+    pub(super) shared: &'a Shared,
+    pub(super) sounds: &'a InterfaceSounds,
+    pub(super) view: (u32, u32),
+}
+
+impl CreateView<'_> {
+    pub(super) fn make(&self, movie: &mut Movie, i: usize, device: Device) -> bool {
+        let Self {
+            lend,
+            tree,
+            shared,
+            sounds,
+            view,
+        } = *self;
+        let (index, registered, talks, calls, messages, contexts) = lend
+            .with(|lent| {
+                let ecs = lent.world.ecs();
+                (
+                    ecs.resource::<Install>().0.clone(),
+                    ecs.resource::<crate::ui::portrait::Registered>().0.clone(),
+                    ecs.resource::<Talks>().clone(),
+                    ecs.resource::<GuiCalls>().0.clone(),
+                    ecs.resource::<Messages>().0.clone(),
+                    ecs.resource::<crate::input::contexts::ContextCommands>().clone(),
+                )
+            })
+            .expect("movie creation runs with the world lent");
+        let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
+        let mut movie_size = view;
+        // A new movie's scale is real speed (`GuiMovie::GuiMovie` 0x0051A040).
+        let time_scale = Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE));
+        let advances: Arc<Mutex<Vec<f32>>> = Arc::default();
+        let result = (|| {
+            let swf = converted(&index, &file)?;
+            // What a movie loads: other movies (the fonts), and pictures by `img://`.
+            let pictures = RefCell::new(atlases(&index).fresh().with_registered(registered));
+            let install = index.clone();
+            let files = Box::new(move |url: &str| {
+                let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
+                if let Some(name) = rest {
+                    debug!("gui: img://{name}");
+                    // A file's picture (`FILE:<path>`, the bridge having escaped it into a path).
+                    let named;
+                    let name = match name.strip_prefix("file/") {
+                        Some(escaped) => {
+                            named = format!("FILE:{}", unescape(escaped));
+                            named.as_str()
+                        }
+                        None => name,
+                    };
+                    return pictures
+                        .borrow_mut()
+                        .picture(name.trim_end_matches('/'))
+                        .map(|p| p.png());
+                }
+                let file = url.rsplit('/').next().unwrap_or("");
+                // A movie loaded into a movie (the fonts'): its pictures resolved too.
+                converted(&install, &file.replace(".swf", ".gfx"))
+                    .ok()
+                    .map(|s| s.as_ref().clone())
+            });
+            let hook = Hook {
+                time_scale: time_scale.clone(),
+                advanced: 0,
+                advances: advances.clone(),
+                install: index.clone(),
+                talks,
+                tree: tree.clone(),
+                calls,
+                messages,
+                sounds: sounds.clone(),
+                contexts,
+                movie: movie.name.clone(),
+                tags: crate::conversation::dialogue::talks::dialog_tags(&index),
+                lend: lend.clone(),
+            };
+            // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie
+            // is told its authored size (`_root.OriginalStageWidth`, from its header); the layouts are made
+            // against the window.
+            let own = gfx::stage_size(&swf).unwrap_or((1024, 768));
+            movie_size = own;
+            // `gui_movie` (0x0051A040) gives it its own name too (the engine's record name, which a message
+            // box's callbacks name the movie by) and starts its cursor again.
+            let init = gui_movie(&mut tree.lock(), &movie.name, own);
+            let _device_phase = paragon_assets::profile::phase("gui Gui::on_device");
+            let mut gui = Gui::on_device(
+                device,
+                &swf,
+                &file.replace(".gfx", ".swf"),
+                view,
+                files,
+                Some(Box::new(hook)),
+                &init,
+                (shared.0.layers.clone(), i),
+            )?;
+            // The game's two fonts, as its GFxFontMap names them.
+            if let (Ok(text), Ok(title)) = (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
+                gui.register_font(&["$BodyFont", "Dragon Text"], &text);
+                gui.register_font(&["$TitleFont", "Nogard"], &title);
+            }
+            Ok::<_, String>(gui)
+        })();
+        match result {
+            Ok(gui) => {
+                movie.gui = Some(gui);
+                movie.time_scale = time_scale;
+                movie.advances = advances;
+                movie.size = view;
+                movie.own = movie_size;
+            }
+            Err(e) => {
+                error!("gui {}: {e}", movie.name);
+                movie.started = true;
+                if movie.name == "worldmap" {
+                    tree.lock().map_movie = false;
+                }
+                return false;
+            }
+        }
+        true
+    }
+}

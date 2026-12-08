@@ -1,31 +1,31 @@
 //! The movies' drive each frame: the window's input given to them, their frames stepped, their calls served.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::ui::gui::hook::Hook;
 use crate::ui::gui::lend::{Lend, Lending};
 use crate::ui::gui::movies::{
-    GUI_MOVIE_CURSOR, HUD, MovieView, Movies, PAPERDOLL_ART, atlases, blank_image, button_up, converted,
-    create_movie_view, gui_movie, play_outro_now, stop_movie,
+    HUD, MovieView, Movies, PAPERDOLL_ART, blank_image, button_up, create_movie_view, play_outro_now, stop_movie,
 };
-use crate::ui::gui::remote_hooks::{GuiInput, RemoteEvent};
+use crate::ui::gui::remote_hooks::GuiInput;
 use crate::ui::gui::screen_messages::TalkAsked;
 use crate::ui::gui::{GuiCalls, Messages, Shared, SharedTree};
 use crate::ui::hud::GuiTaken;
 use crate::world::level::Install;
 use bevy::ecs::message::{MessageCursor, Messages as BevyMessages};
-use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use paragon_core::gui::screens::{hidden_not_closed, is_hud_movie};
-use paragon_core::gui::system::unescape;
 use paragon_core::gui::tree::Invoke;
 use paragon_gui::ime::{Message, ResultString};
+use paragon_gui::keys;
 use paragon_gui::keys::RawKey;
 use paragon_gui::player::{ExternalValue, Gui};
+use paragon_gui::pointer;
 use paragon_gui::pointer::{ButtonCall, Call, HideCall, MovieInfo, Pointer, Viewport, ViewportCache};
-use paragon_gui::{gfx, keys, pointer};
-use std::cell::RefCell;
-use std::sync::{Arc, Mutex};
+
+mod input;
+mod movie_view;
+mod updates;
 
 /// The most a frame steps the interface, in seconds: `IGraphicsInternal::UpdateFrame` (0x0052A470) gives `UpdateGUI`
 /// the game's frame time where it is at most the double 0.10000000149011612 at 0x00AE7D70 (the compare at 0x0052A4B5),
@@ -69,6 +69,7 @@ pub(super) struct Kept {
     event_targets: Vec<Vec<usize>>,
     resized: Vec<(AssetId<Image>, (u32, u32))>,
     invokes: Vec<Invoke>,
+    advances: Vec<f32>,
 }
 
 /// Movie hooks answer ActionScript synchronously and can run arbitrary NSS scripts. The drive lends them the
@@ -167,138 +168,22 @@ fn drive_movies(
         .viewport
         .get_or_insert_with(|| ViewportCache::gui_system(screen_rect))
         .changed(screen_rect, window.mode != bevy::window::WindowMode::Windowed);
-    let mut notches: f32 = raw
-        .wheel
-        .read(world.resource())
-        .map(|e| {
-            if e.unit == MouseScrollUnit::Line {
-                e.y
-            } else {
-                e.y / 40.0
-            }
-        })
-        .sum();
-    let button_events = &mut keep.button_events;
-    button_events.clear();
-    let typed = &mut keep.typed;
-    typed.clear();
-    let mouse = world.resource::<ButtonInput<MouseButton>>();
-    let mouse_buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
-    let pointer_buttons = mouse_buttons.map(|button| mouse.pressed(button));
-    for (id, button) in (0u8..).zip(mouse_buttons) {
-        let pressed = mouse.just_pressed(button);
-        let released = mouse.just_released(button);
-        if pressed {
-            button_events.push((id, true));
-        }
-        if released {
-            button_events.push((id, false));
-        }
-    }
-    let remote_down = {
-        let GuiInput { events, down, .. } = world.resource_mut::<GuiInput>().into_inner();
-        for event in events.drain(..) {
-            match event {
-                RemoteEvent::Button(id, pressed) => {
-                    button_events.push((id, pressed));
-                    if let Some(state) = down.get_mut(usize::from(id)) {
-                        *state = pressed;
-                    }
-                }
-                RemoteEvent::Wheel(n) => notches += n,
-                RemoteEvent::Text(t) => typed.extend(t.chars()),
-            }
-        }
-        *down
-    };
-    // The raw input `SendKeysAndText` 0x00514C90 reads: the typed characters (the keys' text, an input method's
-    // commits, a test's typing) and the key records, the modifiers being what is held as each key goes.
-    let keyboard = world.resource::<ButtonInput<KeyCode>>();
-    let held = |a: KeyCode, b: KeyCode| keyboard.pressed(a) || keyboard.pressed(b);
-    let shift = held(KeyCode::ShiftLeft, KeyCode::ShiftRight);
-    let modifiers = keys::modifier_flags(
+    let input::WindowInput {
+        notches,
+        pointer_buttons,
+        remote_down,
         shift,
-        held(KeyCode::ControlLeft, KeyCode::ControlRight),
-        held(KeyCode::AltLeft, KeyCode::AltRight),
-    );
-    let records = &mut keep.records;
-    records.clear();
-    for k in raw.keys.read(world.resource()) {
-        if let Some(code) = vk_of(k.key_code) {
-            records.push(RawKey {
-                code,
-                state: if k.state.is_pressed() { keys::KEY_DOWN } else { 0 },
-                flags: modifiers,
-            });
-        }
-        if k.state.is_pressed()
-            && let Some(text) = &k.text
-        {
-            typed.extend(text.chars());
-        }
-    }
-    // The window's focus, as `HandleEvent` 0x009503F0 is told it: SetFocus (type 8) and KillFocus (type 9), to every
-    // movie.
-    let focus_events = &mut keep.focus_events;
-    focus_events.clear();
-    focus_events.extend(raw.focus.read(world.resource()).map(|f| f.focused));
-    // An input method's events. Under the Korean layout they are the exe's IME messages (type 14, `FUN_009D64C0`: a
-    // composition shows in the text field and a result string is inserted); under another the exe leaves them
-    // (answers 0) and a result is typed text.
-    let layout = keyboard_layout();
-    let korean = layout == paragon_gui::ime::KOREAN;
-    let ime_messages = &mut keep.ime_messages;
-    ime_messages.clear();
-    for event in raw.ime.read(world.resource()) {
-        use paragon_gui::ime;
-        let message = |message, wparam, lparam| Message {
-            kind: 0,
-            message,
-            wparam,
-            lparam,
-        };
-        match event {
-            bevy::window::Ime::Enabled { .. } if korean => {
-                ime_messages.push((
-                    message(ime::WM_IME_STARTCOMPOSITION, 0, 0),
-                    ResultString::Text(String::new()),
-                ));
-            }
-            bevy::window::Ime::Preedit { value, .. } if korean => {
-                if let Some(unit) = value.encode_utf16().next() {
-                    let lparam = ime::CS_INSERTCHAR | ime::CS_NOMOVECARET;
-                    ime_messages.push((
-                        message(ime::WM_IME_COMPOSITION, u32::from(unit), lparam),
-                        ResultString::Text(String::new()),
-                    ));
-                }
-            }
-            bevy::window::Ime::Commit { value, .. } if korean => {
-                ime_messages.push((
-                    message(ime::WM_IME_COMPOSITION, 0, ime::GCS_RESULTSTR),
-                    ResultString::Text(value.clone()),
-                ));
-            }
-            bevy::window::Ime::Disabled { .. } if korean => {
-                ime_messages.push((
-                    message(ime::WM_IME_ENDCOMPOSITION, 0, 0),
-                    ResultString::Text(String::new()),
-                ));
-            }
-            bevy::window::Ime::Commit { value, .. } => typed.extend(value.chars()),
-            _ => {}
-        }
-    }
-    // A press begins: whether the interface takes it is told below, by the movie it is over.
-    let mut taken = {
-        let mut taken = world.resource_mut::<GuiTaken>();
-        for &(id, down) in button_events.iter() {
-            if down && let Some(took) = taken.1.get_mut(usize::from(id)) {
-                *took = false;
-            }
-        }
-        GuiTaken(taken.0, taken.1)
-    };
+        layout,
+        mut taken,
+    } = input::read(world, raw, keep);
+    let Kept {
+        button_events,
+        typed,
+        records,
+        focus_events,
+        ime_messages,
+        ..
+    } = keep;
     let tree = world.resource::<SharedTree>().clone();
     let shared = world.resource::<Shared>().clone();
     let lend = world.non_send::<Lend>().clone();
@@ -523,110 +408,15 @@ fn drive_movies(
                 let Some(device) = device.clone() else {
                     break 'step false;
                 };
-                let (index, registered, talks, calls, messages, contexts) = lend
-                    .with(|lent| {
-                        let ecs = lent.world.ecs();
-                        (
-                            ecs.resource::<Install>().0.clone(),
-                            ecs.resource::<crate::ui::portrait::Registered>().0.clone(),
-                            ecs.resource::<Talks>().clone(),
-                            ecs.resource::<GuiCalls>().0.clone(),
-                            ecs.resource::<Messages>().0.clone(),
-                            ecs.resource::<crate::input::contexts::ContextCommands>().clone(),
-                        )
-                    })
-                    .expect("movie creation runs with the world lent");
-                let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
-                let mut movie_size = view;
-                // A new movie's scale is real speed (`GuiMovie::GuiMovie` 0x0051A040).
-                let time_scale = Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE));
-                let advances: Arc<Mutex<Vec<f32>>> = Arc::default();
-                let result = (|| {
-                    let swf = converted(&index, &file)?;
-                    // What a movie loads: other movies (the fonts), and pictures by `img://`.
-                    let pictures = RefCell::new(atlases(&index).fresh().with_registered(registered));
-                    let install = index.clone();
-                    let files = Box::new(move |url: &str| {
-                        let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
-                        if let Some(name) = rest {
-                            debug!("gui: img://{name}");
-                            // A file's picture (`FILE:<path>`, the bridge having escaped it into a path).
-                            let named;
-                            let name = match name.strip_prefix("file/") {
-                                Some(escaped) => {
-                                    named = format!("FILE:{}", unescape(escaped));
-                                    named.as_str()
-                                }
-                                None => name,
-                            };
-                            return pictures
-                                .borrow_mut()
-                                .picture(name.trim_end_matches('/'))
-                                .map(|p| p.png());
-                        }
-                        let file = url.rsplit('/').next().unwrap_or("");
-                        // A movie loaded into a movie (the fonts'): its pictures resolved too.
-                        converted(&install, &file.replace(".swf", ".gfx"))
-                            .ok()
-                            .map(|s| s.as_ref().clone())
-                    });
-                    let hook = Hook {
-                        time_scale: time_scale.clone(),
-                        advanced: 0,
-                        advances: advances.clone(),
-                        install: index.clone(),
-                        talks,
-                        tree: tree.clone(),
-                        calls,
-                        messages,
-                        sounds: sounds.clone(),
-                        contexts,
-                        movie: movie.name.clone(),
-                        tags: crate::conversation::dialogue::talks::dialog_tags(&index),
-                        lend: lend.clone(),
-                    };
-                    // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie
-                    // is told its authored size (`_root.OriginalStageWidth`, from its header); the layouts are made
-                    // against the window.
-                    let own = gfx::stage_size(&swf).unwrap_or((1024, 768));
-                    movie_size = own;
-                    // `gui_movie` (0x0051A040) gives it its own name too (the engine's record name, which a message
-                    // box's callbacks name the movie by) and starts its cursor again.
-                    let init = gui_movie(&mut tree.lock(), &movie.name, own);
-                    let _device_phase = paragon_assets::profile::phase("gui Gui::on_device");
-                    let mut gui = Gui::on_device(
-                        device,
-                        &swf,
-                        &file.replace(".gfx", ".swf"),
-                        view,
-                        files,
-                        Some(Box::new(hook)),
-                        &init,
-                        (shared.0.layers.clone(), i),
-                    )?;
-                    // The game's two fonts, as its GFxFontMap names them.
-                    if let (Ok(text), Ok(title)) = (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
-                        gui.register_font(&["$BodyFont", "Dragon Text"], &text);
-                        gui.register_font(&["$TitleFont", "Nogard"], &title);
-                    }
-                    Ok::<_, String>(gui)
-                })();
-                match result {
-                    Ok(gui) => {
-                        movie.gui = Some(gui);
-                        movie.time_scale = time_scale;
-                        movie.advances = advances;
-                        movie.size = view;
-                        movie.own = movie_size;
-                    }
-                    Err(e) => {
-                        error!("gui {}: {e}", movie.name);
-                        movie.started = true;
-                        if movie.name == "worldmap" {
-                            tree.lock().map_movie = false;
-                        }
-                        continue;
-                    }
+                let create = movie_view::CreateView {
+                    lend: &lend,
+                    tree: &tree,
+                    shared: &shared,
+                    sounds: &sounds,
+                    view,
+                };
+                if !create.make(movie, i, device) {
+                    continue;
                 }
             }
             let Some(gui) = movie.gui.as_mut() else { continue };
@@ -652,8 +442,8 @@ fn drive_movies(
                 let scaled = paragon_core::gui::system::movie_record_step_dt(dt, *movie.time_scale.lock().unwrap());
                 gui.tick(f64::from(scaled) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
                 // The steps its `AdvanceFrame`s asked for (the view's `Advance`, 0x0051CD11), each by its own time.
-                let advances = std::mem::take(&mut *movie.advances.lock().unwrap());
-                for dt in advances {
+                std::mem::swap(&mut keep.advances, &mut *movie.advances.lock().unwrap());
+                for dt in keep.advances.drain(..) {
                     gui.tick(f64::from(dt) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
                 }
             }
@@ -751,101 +541,7 @@ fn drive_movies(
             if runs {
                 gui.pump_tokens(delta, &mut |path| tree.lock().walk(path));
             }
-            // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and
-            // animating its route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`);
-            // gui_map.rs's `travel` holds the load.
-            if movie.name == "worldmap" && tree.lock().map_leg != paragon_core::gui::panels::world_map::Leg::None {
-                let travelling = matches!(gui.invoke("WorldMap", "GetTravelling", &[]), ExternalValue::Bool(true));
-                let animating = matches!(gui.invoke("WorldMap", "GetAnimating", &[]), ExternalValue::Bool(true));
-                tree.lock().map_motion = Some((travelling, animating));
-            }
-            // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's
-            // call from the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come,
-            // 5 s after.
-            if movie.name == paragon_core::gui::views::CONVERSATION_MOVIE {
-                let over = tree.lock().conversation.as_ref().is_some_and(|c| c.voice_over);
-                // Each frame the voice is finished, as the exe calls it (0x0068DDD0 -> 0x0068CC60); the movie's own
-                // `m_bDoCallback` lets the first call do its work (Conversation.as's OnNPCLineFinished).
-                if over
-                    && let Some(call) =
-                        paragon_core::gui::views::invoke_conversation_on_npc_line_finished(&[movie.name.as_str()])
-                {
-                    gui.invoke(&call.object, &call.method, &[]);
-                }
-            }
-            // The floaty layer's lists, given once a frame as the engine's update gives them (0x0063E5B0, floaty.rs),
-            // kept while the movie cannot take them.
-            if movie.name == "floatylayer" {
-                let batch = {
-                    let mut t = tree.lock();
-                    t.floaty_ready = true;
-                    std::mem::take(&mut t.floaty)
-                };
-                crate::ui::floaty::deliver(batch, gui);
-            }
-            // The area map's batch of creatures, as the engine pushes it (`SharedMap.Batch*`), then the movie's update.
-            //
-            // map.rs builds each scene's batch when `UpdateSharedMapCreatures` (0x00610D50) would: the minimap's at
-            // most 15 times a second, the full map's when it is shown. Each is sent once its movie has started (the
-            // exe's gate: the scene's movie found, `ScaleformManager::FindMovie`).
-            let (pending, fogged) = if matches!(movie.name.as_str(), "minimap" | "map") && movie.started {
-                let t = tree.lock();
-                let (built, sent) = if movie.name == "minimap" {
-                    (&t.mapview.minimap_batch, &mut keep.map_batch.0)
-                } else {
-                    (&t.mapview.map_batch, &mut keep.map_batch.1)
-                };
-                let pending = (built.serial != *sent).then(|| {
-                    *sent = built.serial;
-                    let list = ExternalValue::List;
-                    (
-                        list(built.ids.iter().map(|&i| ExternalValue::Number(f64::from(i))).collect()),
-                        list(
-                            built
-                                .positions
-                                .iter()
-                                .map(|&f| ExternalValue::Number(f64::from(f)))
-                                .collect(),
-                        ),
-                        list(
-                            built
-                                .flags
-                                .iter()
-                                .map(|&i| ExternalValue::Number(f64::from(i)))
-                                .collect(),
-                        ),
-                    )
-                });
-                (pending, movie.name == "map" && t.mapview.fogged)
-            } else {
-                (None, false)
-            };
-            // The area map's fog: the clip for `mapmask` holds the picture through the explored ground (gui_map.rs,
-            // fog.rs), shown as it is, in the place of the three layers' `alpha` and `erase` blends, which Ruffle does
-            // not make of them what the game's Scaleform does: that clip is drawn normally and the two copies of the
-            // picture are hidden. The host's own, set each frame the map's movie is up (no part of the batch).
-            if fogged {
-                gui.set_variable(
-                    "Map.cm_MapContainer.Map_mc.MapMask_mc.blendMode",
-                    ExternalValue::String("normal".into()),
-                );
-                for path in [
-                    "Map.cm_MapContainer.Map_mc.MapImage_mc._visible",
-                    "Map.cm_MapContainer.Map_mc.MapImageAlpha_mc._visible",
-                ] {
-                    gui.set_variable(path, ExternalValue::Bool(false));
-                }
-            }
-            if let Some((ids, positions, flags)) = pending {
-                gui.set_variable("SharedLibrary.SharedMap.BatchCreatureIDs", ids);
-                gui.set_variable("SharedLibrary.SharedMap.BatchCreaturePositionsOrientations", positions);
-                gui.set_variable("SharedLibrary.SharedMap.BatchCreatureFlags", flags);
-                if movie.name == "minimap" {
-                    gui.invoke("MiniMap.Instance", "UpdateMinimap", &[]);
-                } else {
-                    gui.invoke("Map", "UpdateAreaMap", &[]);
-                }
-            }
+            updates::deliver(&movie.name, movie.started, gui, &tree, &mut keep.map_batch);
             // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
             {
                 let mut t = tree.lock();
@@ -867,50 +563,7 @@ fn drive_movies(
                 stop_movie(movie, at);
             }
             let Some(gui) = movie.gui.as_mut() else { continue };
-            // The external drag's calls into the movies: Tooltips follows the pointer (`Tooltips.StartDragging(x, y)`
-            // after a move to it, 0x0060F3D0), and the movie the drag began in is told it is over (0x0060F5E0).
-            {
-                let mut t = tree.lock();
-                let start = movie.name == "tooltips" && std::mem::take(&mut t.drag.tell_tooltips);
-                let stop = t.drag.end.as_deref() == Some(movie.name.as_str());
-                let end_value = t.drag.end_value;
-                let drag_at = t.drag.at;
-                if stop {
-                    t.drag.end = None;
-                }
-                drop(t);
-                if start {
-                    // The handler's calls on Tooltips, in its order (0x0060F4F6-0x0060F56E), at the pointer.
-                    use paragon_core::gui::views::StartDraggingCall;
-                    let (x, y) = cursor.unwrap_or((0.0, 0.0));
-                    for call in paragon_core::gui::views::handle_message_start_dragging_message(drag_at) {
-                        match call {
-                            StartDraggingCall::Press(button) => {
-                                // As a press is given a movie below: Ruffle's hit areas, then the movies' listeners.
-                                let _ = gui.mouse_button(x, y, button, true);
-                                gui.mouse_event("onMouseDown", button);
-                            }
-                            StartDraggingCall::Move => gui.mouse_move(x, y),
-                            StartDraggingCall::Step(dt) => gui.tick(f64::from(dt)),
-                            StartDraggingCall::Invoke([a, b]) => {
-                                gui.invoke(
-                                    "Tooltips",
-                                    "StartDragging",
-                                    &[ExternalValue::Number(a), ExternalValue::Number(b)],
-                                );
-                            }
-                        }
-                    }
-                }
-                if stop {
-                    // With the message's bool, its one argument (0x0060F648-0x0060F669).
-                    gui.invoke(
-                        "Behaviour.DragAndDropable",
-                        "StopExternalDrag",
-                        &[ExternalValue::Bool(end_value)],
-                    );
-                }
-            }
+            input::external_drag(&tree, &movie.name, gui, cursor);
             // The pointer is the movie's whenever the manager's frame step (`SendMouseMoves`, above) gave it a move; a
             // press, a release or a turn of the wheel is the engine's own event, sent at the point where the movie
             // takes it.
@@ -1057,206 +710,18 @@ fn drive_movies(
             }
         }
     }
-    if !stepped {
-        return;
-    }
-    // For the cursor's pick (controls.rs `update_cursor`): MouseOverInterface (0x00511420) and GUITargetedPlayer.
-    let mut pointer_over = world.resource_mut::<crate::ui::hud::PointerOverGui>();
-    pointer_over.over = keep.pointer.over_interface(true);
-    // The default cursor (`ScaleformManager::Update` 0x00516760): the capture movie's, else the topmost one under the
-    // pointer's.
-    {
-        let mut t = tree.lock();
-        // `GUI.Dragging` (StartDraggingMessage 0x0060F3D0 sets it, StopDragging clears it).
-        pointer_over.asked.append(&mut t.cursor_asks);
-        let of = |at: Option<usize>| {
-            let movie = movies.0.get(at?).filter(|m| m.gui.is_some())?;
-            Some(t.cursors.get(&movie.name).map_or(GUI_MOVIE_CURSOR, String::as_str))
-        };
-        let capture = of(keep.pointer.capture);
-        // As `interface_default`: retain the previous cursor when over the interface with no live movie.
-        let asked = if pointer_over.over || capture.is_some() {
-            capture.or_else(|| of(keep.pointer.front()))
-        } else {
-            Some(paragon_core::input::cursor::STANDARD)
-        };
-        if let Some(asked) = asked {
-            let name = if t.drag.active {
-                paragon_core::input::cursor::DRAG_CURSOR
-            } else {
-                asked
-            };
-            pointer_over.cursor.clear();
-            pointer_over.cursor.push_str(name);
-        }
-    }
-    pointer_over.targeted_player = tree
-        .lock()
-        .written
-        .get("GameModeExplore.GUITargetedPlayer")
-        .and_then(|v| v.trim().parse::<i64>().ok())
-        .and_then(paragon_core::gui::system::targeted_player);
-    if talk_asked.is_some() {
-        world.resource_mut::<TalkAsked>().0 = talk_asked;
-    }
-    if let Some(member) = portrait_clicked
-        && world
-            .resource::<paragon_core::game::party::PartyData>()
-            .membership
-            .active()
-            .contains(&member)
-    {
-        // Selecting a party member can synchronously run the member's ON_SELECT script.
-        let world = paragon_core::world::World::from_ecs_mut(world);
-        let changed = paragon_core::game::party::selection::select(
-            &mut paragon_core::scripting::delivery::functions(world).game,
-            member,
-            shift,
-        );
-        info!(
-            "portrait click: {} {}",
-            world.get(member).map_or("?", |o| o.tag.as_str()),
-            if changed { "selected" } else { "kept" }
+    if stepped {
+        updates::publish(
+            world,
+            &tree,
+            movies,
+            keep,
+            updates::FrameResult {
+                at,
+                shift,
+                portrait_clicked,
+                talk_asked,
+            },
         );
     }
-    // `HandleMessage_InvokeCallbackMessage` (0x0060ED40) finds the movie by name and calls it now, hidden or not, and
-    // comes to nothing with none loaded: what the loop above has left of the callbacks.
-    keep.invokes
-        .extend(tree.lock().invokes.extract_if(.., |call| call.argument.is_some()));
-    for call in keep.invokes.drain(..) {
-        if let Some(gui) = movies
-            .0
-            .iter_mut()
-            .find(|m| m.name == call.movie)
-            .and_then(|m| m.gui.as_mut())
-        {
-            let args = call.argument.map(ExternalValue::String);
-            gui.invoke(&call.object, &call.method, args.as_slice());
-        } else {
-            debug!("gui: no movie {} for {}.{}", call.movie, call.object, call.method);
-        }
-    }
-    // The posted stops the loop above has left (`HandleMessage_StopMovieMessage` 0x00511A50, delivered in the GUI
-    // update after the movies' step): each stops the loaded movie of its name, hidden or not, and is dropped with none
-    // loaded.
-    keep.invokes
-        .extend(tree.lock().invokes.extract_if(.., |call| call.is_stop_movie()));
-    for stop in keep.invokes.drain(..) {
-        if let Some(movie) = movies.0.iter_mut().find(|m| m.gui.is_some() && m.name == stop.movie) {
-            stop_movie(movie, at);
-        } else {
-            debug!("gui: no movie {} to stop", stop.movie);
-        }
-    }
-    scripted(movies);
-}
-
-/// Scripted input for pictures and tests: `PARAGON_GUI_CLICK="x,y[,seconds]"` clicks the first movie.
-fn scripted(movies: &mut Movies) {
-    let Ok(spec) = std::env::var("PARAGON_GUI_CLICK") else {
-        return;
-    };
-    let v: Vec<f64> = spec.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-    let [x, y, rest @ ..] = v.as_slice() else { return };
-    let at = rest.first().copied().unwrap_or(3.0) as f32;
-    let Some(movie) = movies.0.first_mut() else { return };
-    let (elapsed, started) = (movie.elapsed, movie.started);
-    let Some(gui) = movie.gui.as_mut() else { return };
-    if !started {
-        return;
-    }
-    // The frame the time is crossed in: 20 ms either side is the same frame at any rate worth having.
-    if (elapsed - at).abs() < 0.02 {
-        gui.mouse_move(*x, *y);
-        gui.mouse_button(*x, *y, 0, true);
-    } else if (elapsed - at - 0.1).abs() < 0.02 {
-        gui.mouse_button(*x, *y, 0, false);
-    }
-}
-
-/// The language of the keyboard layout in use (`GetKeyboardLayout(0)`'s low word, 0x009D655F): 0 where there is none to
-/// ask.
-fn keyboard_layout() -> u16 {
-    #[cfg(windows)]
-    {
-        #[link(name = "user32")]
-        unsafe extern "system" {
-            fn GetKeyboardLayout(thread: u32) -> isize;
-        }
-        // SAFETY: a plain query of the calling thread's layout; no pointer is passed or kept.
-        (unsafe { GetKeyboardLayout(0) } & 0xFFFF) as u16
-    }
-    #[cfg(not(windows))]
-    {
-        0
-    }
-}
-
-/// The engine's key code (the Windows virtual key) of a key, for the raw input's key records.
-fn vk_of(key: KeyCode) -> Option<u32> {
-    use KeyCode::*;
-    const LETTERS: [KeyCode; 26] = [
-        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR,
-        KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
-    ];
-    const DIGITS: [KeyCode; 10] = [
-        Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
-    ];
-    const PADS: [KeyCode; 10] = [
-        Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9,
-    ];
-    const FUNCTION: [KeyCode; 15] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15];
-    if let Some(i) = LETTERS.iter().position(|k| *k == key) {
-        return Some(0x41 + i as u32);
-    }
-    if let Some(i) = DIGITS.iter().position(|k| *k == key) {
-        return Some(0x30 + i as u32);
-    }
-    if let Some(i) = PADS.iter().position(|k| *k == key) {
-        return Some(0x60 + i as u32);
-    }
-    if let Some(i) = FUNCTION.iter().position(|k| *k == key) {
-        return Some(0x70 + i as u32);
-    }
-    Some(match key {
-        Backspace => 0x08,
-        Tab => 0x09,
-        Enter | NumpadEnter => 0x0D,
-        ShiftLeft | ShiftRight => 0x10,
-        ControlLeft | ControlRight => 0x11,
-        AltLeft | AltRight => 0x12,
-        Pause => 0x13,
-        CapsLock => 0x14,
-        Escape => 0x1B,
-        Space => 0x20,
-        PageUp => 0x21,
-        PageDown => 0x22,
-        End => 0x23,
-        Home => 0x24,
-        ArrowLeft => 0x25,
-        ArrowUp => 0x26,
-        ArrowRight => 0x27,
-        ArrowDown => 0x28,
-        Insert => 0x2D,
-        Delete => 0x2E,
-        NumpadMultiply => 0x6A,
-        NumpadAdd => 0x6B,
-        NumpadSubtract => 0x6D,
-        NumpadDecimal => 0x6E,
-        NumpadDivide => 0x6F,
-        NumLock => 0x90,
-        ScrollLock => 0x91,
-        Semicolon => 0xBA,
-        Equal => 0xBB,
-        Comma => 0xBC,
-        Minus => 0xBD,
-        Period => 0xBE,
-        Slash => 0xBF,
-        Backquote => 0xC0,
-        BracketLeft => 0xDB,
-        Backslash => 0xDC,
-        BracketRight => 0xDD,
-        Quote => 0xDE,
-        _ => return None,
-    })
 }

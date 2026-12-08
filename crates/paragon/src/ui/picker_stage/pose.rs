@@ -1,0 +1,570 @@
+//! Opening poses, animation transitions, and their sound and crust events.
+
+use super::{PickerClone, clones::Revealed, entries::entry_row};
+use crate::scripting::rules;
+use crate::ui::gui::SharedTree;
+use crate::world::level::{Install, LevelRoot};
+use bevy::prelude::*;
+use paragon_core::game::party::picker_stage::crust_step;
+use paragon_core::game::party::picker_stage::event_passed;
+use paragon_data::tables::Tables;
+
+/// What a clone's poses read of its entry: the blend tree and effect row `BuildEntries` (0x0076C170, core's
+/// `build_entries`) gave it, and the animations and sounds [`entry_row`] (`ReadEntryRows` 0x00767830, the module's
+/// table) reads, 0 until it has.
+#[derive(Clone, Debug, Default)]
+struct Row {
+    /// BlendTree: the `pp_<name>.anb` holding animations 673 to 676 (none for the player's row).
+    blend_tree: String,
+    /// AddAnimation and RemoveAnimation: the entry's +0x14 and +0x18.
+    add_animation: i32,
+    remove_animation: i32,
+    /// AddSound and RemoveSound: the entry's +0x1C and +0x20 (soundset entries 47 SS_YES and 54 SS_CUSS).
+    add_sound: i32,
+    remove_sound: i32,
+    /// VFX: the entry's effect row (+0x2C; only Morrigan's 3042 and Wynne's 3043, the crust rows `fxc_mor_gui_c` and
+    /// `fxc_wyn_gui_c`), 0 for none.
+    vfx: i32,
+}
+
+/// An animation row's `TransitionTo` (FUN_005CA6B0, anim_base column 0xFFC372E7), 1 (the pause) where it has none.
+fn transition_to(install: &paragon_assets::Index, animation: i32) -> i32 {
+    match install.table_number("anim_base.gda", animation, "TransitionTo") {
+        Ok(n) if n as i32 != 0 => n as i32,
+        _ => 1,
+    }
+}
+
+/// How an animation is faded in: the play call's blend argument (DAOLib dev/ANIMATION.md, "Blend"): -1.0 at once, -2.0
+/// over a fifth of the clip's length, a positive number a rate (weight a second).
+#[derive(Clone, Copy)]
+enum Blend {
+    Instant,
+    Fifth,
+    Rate(f32),
+}
+
+/// The Done handler's blend when a one-shot's TransitionTo takes over (0x00696C50, 3.0).
+const DONE_BLEND: f32 = 3.0;
+
+/// One animation of a clone's mix: its weight going to a target, and its own clock.
+struct Layer {
+    node: bevy::animation::graph::AnimationNodeIndex,
+    weight: f32,
+    to: f32,
+    rate: f32,
+    t: f32,
+    len: f32,
+    repeat: bool,
+}
+
+/// A clip of a clone: its node, length and whether it loops.
+type Clip = (bevy::animation::graph::AnimationNodeIndex, f32, bool);
+
+/// A clone's poses (the engine's, FUN_00766AB0, FUN_00766040 and FUN_007661B0): its entry's state, the clips it can
+/// play by anim_base row (the pause 1 and the party poses 673 to 676 of its `pp_<name>.anb`), and the mix now.
+///
+/// The clones' animation runs on the real clock, here by hand (the engine updates the clones every frame whatever the
+/// world does, 0x00765880; the app's virtual clock is held while the picker is up, gui_party.rs `hold`, and Bevy's own
+/// advance and transitions run on it).
+#[derive(Component)]
+pub(super) struct PickerPose {
+    id: u32,
+    /// The entry's state now: 1 chosen, 2 available, 3 unavailable, 7 locked.
+    pub(super) state: i32,
+    row: Row,
+    clips: std::collections::HashMap<i32, Clip>,
+    layers: Vec<Layer>,
+    /// The TransitionTo a one-shot goes on to, and the seconds until its clip is done.
+    then: Option<(i32, f32)>,
+    /// By clip node: the seconds of its animation event 8 whose string is not 0 (`CCCreature::OnAnimationEvent`
+    /// 0x006C0BF0 files the string's integer at the creature's +0xCF4).
+    crust_events: std::collections::HashMap<bevy::animation::graph::AnimationNodeIndex, Vec<f32>>,
+    /// +0xCF4 is set: an event 8 has played since the entry's update last took it (0x007658D4).
+    crust_flag: bool,
+    /// The entry's effect (+0x30): the entity of the placed effect, none for -1.
+    effect: Option<Entity>,
+    /// Whether the entry was picked at the last effect step; none before the first (the opening poses').
+    crust_picked: Option<bool>,
+}
+
+impl PickerPose {
+    fn play(&mut self, animation: i32, blend: Blend) {
+        let Some(&(node, len, repeat)) = self.clips.get(&animation) else {
+            return;
+        };
+        // The same clip asked again neither restarts nor blends (0x00A5FA21).
+        if self.layers.iter().any(|l| l.node == node && l.to == 1.0) {
+            return;
+        }
+        let seconds = match blend {
+            Blend::Instant => 0.0,
+            Blend::Fifth => 0.2 * len,
+            Blend::Rate(r) => 1.0 / r,
+        };
+        let rate = if seconds > 0.0 { 1.0 / seconds } else { 1.0e6 };
+        let from = self.layers.iter().find(|l| l.node == node).map_or(0.0, |l| l.weight);
+        self.layers.retain(|l| l.node != node);
+        for l in &mut self.layers {
+            l.to = 0.0;
+            l.rate = rate;
+            if seconds == 0.0 {
+                l.weight = 0.0;
+            }
+        }
+        self.layers.push(Layer {
+            node,
+            weight: if seconds == 0.0 { 1.0 } else { from },
+            to: 1.0,
+            rate,
+            t: 0.0,
+            len,
+            repeat,
+        });
+    }
+
+    /// A play of a one-shot row, its TransitionTo to take over when the clip is done.
+    fn play_then(&mut self, install: &paragon_assets::Index, animation: i32, blend: Blend) {
+        self.play(animation, blend);
+        if let Some(&(_, len, repeat)) = self.clips.get(&animation)
+            && !repeat
+        {
+            self.then = Some((transition_to(install, animation), len));
+        }
+    }
+
+    fn tick(&mut self, dt: f32, player: &mut AnimationPlayer) {
+        for l in &mut self.layers {
+            let before = l.t;
+            let step = l.rate * dt;
+            l.weight = if l.weight < l.to {
+                (l.weight + step).min(l.to)
+            } else {
+                (l.weight - step).max(l.to)
+            };
+            l.t = if l.repeat {
+                (l.t + dt) % l.len.max(1e-3)
+            } else {
+                (l.t + dt).min((l.len - 1e-3).max(0.0))
+            };
+            if let Some(at) = self.crust_events.get(&l.node)
+                && at.iter().any(|&e| event_passed(before, l.t, l.len, l.repeat, e))
+            {
+                self.crust_flag = true;
+            }
+        }
+        self.layers.retain(|l| {
+            let keep = l.weight > 0.0 || l.to > 0.0;
+            if !keep {
+                player.stop(l.node);
+            }
+            keep
+        });
+        for l in &self.layers {
+            if !player.is_playing_animation(l.node) {
+                let active = player.play(l.node);
+                if l.repeat {
+                    active.repeat();
+                }
+            }
+            if let Some(active) = player.animation_mut(l.node) {
+                active.set_weight(l.weight).set_speed(0.0).set_seek_time(l.t);
+            }
+        }
+    }
+}
+
+/// What [`animate`] reads of the rules for a clone not yet posed: its object's tag, the tag its table row is found by
+/// (none where the object is no creature, `GetCreatureById` at 0x00767989), and its state on the stage (core's
+/// `picker_state`).
+struct CloneState {
+    tag: String,
+    is_creature: bool,
+    blend_tree: String,
+    vfx: i32,
+    state: i32,
+}
+
+/// The module's picker table and the entry data for each clone waiting for its opening pose.
+pub(super) struct CloneStates {
+    table: String,
+    of: std::collections::HashMap<Entity, CloneState>,
+}
+
+/// The rules [`animate`] reads, for each clone not yet posed: none while no picker is up.
+pub(super) fn clone_states(
+    world: &World,
+    tree: Res<SharedTree>,
+    figures: Query<(Entity, &PickerClone), (With<Revealed>, Without<PickerPose>)>,
+) -> Option<CloneStates> {
+    if figures.is_empty() {
+        return None;
+    }
+    let tree = tree.lock();
+    let picker = tree.picker.as_ref()?;
+    let world = rules::rules(world);
+    let of = figures
+        .iter()
+        .filter_map(|(figure, PickerClone(id))| {
+            let object = world.get(*id)?;
+            let entry = picker.entries.iter().find(|entry| entry.creature == *id);
+            Some((
+                figure,
+                CloneState {
+                    tag: object.tag.clone(),
+                    is_creature: object.kind == paragon_core::world::state::object::ObjectType::Creature,
+                    blend_tree: entry.map_or_else(String::new, |entry| entry.blend_tree.clone()),
+                    vfx: entry.map_or(0, |entry| entry.vfx),
+                    state: paragon_core::game_modes::screens::picker_state(world, &picker.chosen, &picker.locked, *id),
+                },
+            ))
+        })
+        .collect();
+    Some(CloneStates {
+        table: world.interface().party_picker_table.clone(),
+        of,
+    })
+}
+
+/// The clones' clips and the opening poses (`SetOpeningPoses` 0x00766AB0, core's `set_opening_poses`): the clips of the
+/// row's `pp_<name>.anb` and the creature's own pause, the row core picks played at once (blend -1.0). The rules are
+/// read by [`clone_states`].
+pub(super) fn animate(
+    In(read): In<Option<CloneStates>>,
+    install: Res<Install>,
+    figures: Query<
+        (
+            Entity,
+            &PickerClone,
+            &crate::world::level::creature_spawn::ClipTree,
+            &crate::world::level::creature_spawn::ClipRest,
+        ),
+        (With<Revealed>, Without<PickerPose>),
+    >,
+    mut clips: crate::audio::creature_sound::NamedClips,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut commands: Commands,
+) {
+    let Some(CloneStates { table, mut of }) = read else {
+        return;
+    };
+    for (figure, PickerClone(id), look, rest) in &figures {
+        let Some(object) = of.remove(&figure) else { continue };
+        // The entry's blend tree (`ApplyAnimationTree` at 0x0076C3FB) and effect row, as `BuildEntries` read them.
+        let mut row = Row {
+            blend_tree: object.blend_tree,
+            vfx: object.vfx,
+            ..Row::default()
+        };
+        // The poses' animations and sounds: `ReadEntryRows` (0x00767830), the creature's tag as it is (none where the
+        // id is no creature, `GetCreatureById` at 0x00767989) in the module's table.
+        let tag = object.is_creature.then_some(object.tag.as_str());
+        if let Some(read) = entry_row(&install.0, &table, tag) {
+            row.add_animation = read.add_animation;
+            row.remove_animation = read.remove_animation;
+            row.add_sound = read.add_sound;
+            row.remove_sound = read.remove_sound;
+        }
+        let mut handles = Vec::new();
+        let mut rows = Vec::new();
+        let mut events8: Vec<Vec<f32>> = Vec::new();
+        let mut add = |animation: i32, file: Option<String>| {
+            let Some(file) = file else { return };
+            let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, &file) else {
+                return;
+            };
+            let repeat = install
+                .0
+                .table_number("anim_base.gda", animation, "Type")
+                .is_ok_and(|t| t as i32 & 1 != 0);
+            // Its crust events are timed from the file itself (`crust_event_times`), not raised by Bevy's player.
+            handles.push(crate::creature::anim::figure_clip(
+                &mut clips,
+                &install.0,
+                &file,
+                &clip,
+                &rest.0,
+                rest.1,
+                crate::creature::anim::Marks::Left,
+            ));
+            rows.push((animation, clip.length, repeat));
+            events8.push(crust_event_times(&install.0, &file));
+        };
+        add(1, install.0.anim_clip(look.appearance, look.gender, 1));
+        if !row.blend_tree.is_empty() {
+            for animation in 673..=676 {
+                add(animation, install.0.anim_clip_in_tree(&row.blend_tree, animation));
+            }
+        }
+        if handles.is_empty() {
+            continue;
+        }
+        let (graph, nodes) = AnimationGraph::from_clips(handles);
+        let state = object.state;
+        let crust_events = nodes
+            .iter()
+            .copied()
+            .zip(events8)
+            .filter(|(_, e)| !e.is_empty())
+            .collect();
+        // `SetOpeningPoses` (0x00766AB0, core's `set_opening_poses`).
+        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+        let opening = paragon_core::game::party::picker_stage::set_opening_poses(
+            &data,
+            state,
+            row.add_animation,
+            row.remove_animation,
+        );
+        info!(
+            "party picker: stage: {} state {state}: opens in row {opening} of {:?}, clips {:?}",
+            object.tag,
+            row.blend_tree,
+            rows.iter().map(|r| r.0).collect::<Vec<_>>()
+        );
+        let mut pose = PickerPose {
+            id: *id,
+            state,
+            row,
+            clips: rows
+                .iter()
+                .zip(&nodes)
+                .map(|(&(a, len, repeat), &n)| (a, (n, len, repeat)))
+                .collect(),
+            layers: Vec::new(),
+            then: None,
+            crust_events,
+            crust_flag: false,
+            effect: None,
+            crust_picked: None,
+        };
+        pose.play(opening, Blend::Instant);
+        // The clone's bones are this figure's player's (its draw made them its targets).
+        commands.entity(figure).insert((
+            AnimationPlayer::default(),
+            AnimationGraphHandle(graphs.add(graph)),
+            pose,
+        ));
+    }
+}
+
+/// A line of the entry's soundset on the clone, at most once in 0.1 s (0x00C0D718): the Select (FUN_00766040) and
+/// Deselect (FUN_007661B0) functions play the row's AddSound and RemoveSound through ForScript_PlaySoundSet
+/// (0x006B5740) with probability 1.0, which the world's sound requests carry to the host. No sound for a refusal
+/// (FUN_00768AE0 plays none).
+const SOUND_GAP: f64 = 0.1;
+
+/// The posed clones' states on the stage (core's `picker_state`), read over the rules for [`poses`]: none while the
+/// picker is closing or not up.
+pub(super) fn pose_states(
+    world: &World,
+    tree: Res<SharedTree>,
+    figures: Query<(Entity, &PickerPose)>,
+) -> Option<std::collections::HashMap<Entity, i32>> {
+    let tree = tree.lock();
+    // A closing picker's update only waits (`GameModePartyPicker::Update` 0x0076C720, core's `runs`).
+    if !tree.picker_phase.runs() {
+        return None;
+    }
+    let picker = tree.picker.as_ref()?;
+    let world = rules::rules(world);
+    Some(
+        figures
+            .iter()
+            .filter_map(|(figure, pose)| {
+                let state =
+                    paragon_core::game_modes::screens::picker_state(world, &picker.chosen, &picker.locked, pose.id);
+                (state != pose.state).then_some((figure, state))
+            })
+            .collect(),
+    )
+}
+
+/// The poses and their changes: an entry that becomes chosen plays its AddAnimation (673) at blend -2.0 and goes on to
+/// its TransitionTo (674) as the clip is done (the Done handler, blend 3.0), with AddSound (SS_YES); one that is let go
+/// the RemoveAnimation (675, then 676) and RemoveSound (SS_CUSS). The states are [`pose_states`]'s.
+pub(super) fn poses(
+    In(states): In<Option<std::collections::HashMap<Entity, i32>>>,
+    time: Res<Time<Real>>,
+    install: Res<Install>,
+    mut sounds: MessageWriter<paragon_core::gui::sound::SoundRequest>,
+    mut figures: Query<(Entity, &mut PickerPose, &mut AnimationPlayer)>,
+    mut last_sound: Local<f64>,
+) {
+    let Some(states) = states else {
+        return;
+    };
+    let dt = time.delta_secs();
+    let now = time.elapsed_secs_f64();
+    for (figure, mut pose, mut player) in &mut figures {
+        let before = pose.state;
+        let state = states.get(&figure).copied().unwrap_or(before);
+        pose.state = state;
+        let picked = |s: i32| matches!(s, 1 | 7);
+        let sound = if picked(state) && !picked(before) {
+            let animation = pose.row.add_animation;
+            pose.play_then(&install.0, animation, Blend::Fifth);
+            Some(pose.row.add_sound)
+        } else if !picked(state) && picked(before) {
+            let animation = pose.row.remove_animation;
+            pose.play_then(&install.0, animation, Blend::Fifth);
+            Some(pose.row.remove_sound)
+        } else {
+            None
+        };
+        if let Some(entry) = sound {
+            info!(
+                "party picker: stage: {} {before} -> {state}, sound entry {entry}",
+                pose.id
+            );
+        }
+        if let Some(entry) = sound
+            && now - *last_sound > SOUND_GAP
+        {
+            *last_sound = now;
+            sounds.write(paragon_core::gui::sound::SoundRequest::SoundSet {
+                creature: pose.id,
+                entry,
+                probability: 1.0,
+                force: false,
+            });
+        }
+        if let Some((next, left)) = pose.then {
+            if left - dt <= 0.0 {
+                pose.then = None;
+                pose.play(next, Blend::Rate(DONE_BLEND));
+            } else {
+                pose.then = Some((next, left - dt));
+            }
+        }
+        pose.tick(dt, &mut player);
+    }
+}
+
+/// The animation event that sets a creature's +0xCF4 (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 8: the event's
+/// string to an integer by `ForScript_StringToInt`). The entry's update (`PartyPickerEntry::Update` 0x007658D4) takes a
+/// non-zero one and ends its effect.
+const CRUST_EVENT: u32 = 8;
+
+/// The seconds of a clip's events that set the flag: id 8 with a string whose integer is not 0 (`<stem>.evt`).
+fn crust_event_times(install: &paragon_assets::Index, file: &str) -> Vec<f32> {
+    let stem = file.strip_suffix(".ani").unwrap_or(file);
+    install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|b| paragon_assets::clip_events(&b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        // The text read as `_wcstol(str, &end, 0)` reads it (0x004C0975).
+        .filter(|e| e.id == CRUST_EVENT && paragon_core::scripting::strings::wcstol(&e.text) != 0)
+        .map(|e| e.time as f32)
+        .collect()
+}
+
+/// The crust effects of the clones (`PartyPickerEntry::PlaceEffect` and `EndEffect`): Morrigan's and Wynne's rows (VFX
+/// 3042 and
+/// 3043) place their crust effect on the clone while it is picked or locked, held unstarted until the pose's event 8
+/// starts it at its cast; a clone let go has it removed by the next event 8. Its hooks are the clone's own (a crust row
+/// draws on an owner with hooks only, as `start_effects` has it).
+pub(super) fn crust(
+    mut commands: Commands,
+    tree: Res<SharedTree>,
+    rules: rules::Rules,
+    install: Res<Install>,
+    definitions: Res<crate::world::level::MaterialDefinitions>,
+    look: Res<crate::render::render_path::AreaLook>,
+    mut library: ResMut<crate::render::vfx::asset::EffectLibrary>,
+    mut assets: crate::render::vfx::materials::VfxAssets,
+    roots: Query<Entity, With<LevelRoot>>,
+    children: Query<&Children>,
+    hooks: Query<&crate::creature::model_parts::CrustHook>,
+    mut figures: Query<(Entity, &mut PickerPose)>,
+    mut effects: Query<&mut crate::render::vfx::playing::VisualEffect>,
+) {
+    use crate::render::vfx::playing::{advance_phase, end, spawn_visual, start_held_effect};
+    // The entries are updated only while the picker is open (the loop at 0x0076CB70 is the update's run, core's
+    // `runs`).
+    if !tree.lock().picker_phase.runs() {
+        return;
+    }
+    let Ok(level_root) = roots.single() else { return };
+    for (figure, mut pose) in &mut figures {
+        let picked = matches!(pose.state, 1 | 7);
+        let opening = pose.crust_picked.is_none();
+        let was_picked = pose.crust_picked.unwrap_or(picked);
+        pose.crust_picked = Some(picked);
+        let flag = std::mem::take(&mut pose.crust_flag);
+        let step = crust_step(
+            pose.row.vfx > 0,
+            opening,
+            picked,
+            was_picked,
+            pose.effect.is_some(),
+            flag,
+        );
+        let mut placed = None;
+        if step.place {
+            let appearance = rules.model_state(pose.id).map_or(0, |o| o.appearance);
+            let size = if appearance > 0 {
+                library.space_of(&install.0, appearance)
+            } else {
+                0.0
+            };
+            if let Some((asset, scale)) = library.effect(
+                &install.0,
+                &definitions.0,
+                &mut assets,
+                &look,
+                i64::from(pose.row.vfx),
+                size,
+            ) {
+                let owner_hooks: Vec<(u8, Entity)> = children
+                    .iter_descendants(figure)
+                    .filter_map(|e| hooks.get(e).ok().map(|h| (h.0, e)))
+                    .collect();
+                if !(asset.row.crust && owner_hooks.is_empty()) {
+                    let mut effect = crate::render::vfx::start::spawn_effect(
+                        &mut commands,
+                        &mut assets.meshes,
+                        asset,
+                        figure,
+                        &owner_hooks,
+                        level_root,
+                        None,
+                        scale,
+                    );
+                    // Placed held (`StageEntry::PlaceEffect` 0x00765F90, held mode 1); not crust-bound, it follows the
+                    // clone.
+                    effect.life = crate::render::vfx::playing::life_of(&effect.asset, true);
+                    effect.follows = (!crate::render::vfx::remote::crust_attached(&effect.asset))
+                        .then_some(effect.asset.row.fixed_orientation);
+                    placed = Some(effect);
+                }
+            }
+        }
+        // `EndEffect(immediate)` (0x00765400, `SetOpeningPoses`' PUSH 1 at 0x00766BA8): after the start, `AdvancePhase`
+        // once more (0x0076545C), past the phase the start gave.
+        let immediate = opening && picked;
+        if let Some(mut effect) = placed {
+            if step.start {
+                start_held_effect(&mut effect);
+                if immediate {
+                    advance_phase(&mut effect);
+                }
+            }
+            let name = Name::new(format!("vfx {} on picker clone {}", pose.row.vfx, pose.id));
+            pose.effect = Some(spawn_visual(&mut commands, name, effect));
+        } else if let Some(e) = pose.effect {
+            if step.remove {
+                end(&mut commands, e);
+                pose.effect = None;
+            } else if step.start
+                && let Ok(mut effect) = effects.get_mut(e)
+            {
+                start_held_effect(&mut effect);
+                if immediate {
+                    advance_phase(&mut effect);
+                }
+            }
+        }
+    }
+}

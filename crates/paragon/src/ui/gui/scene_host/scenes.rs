@@ -1,0 +1,177 @@
+//! Scene visibility, lifecycle events, book backing, and the saving overlay.
+
+use super::QuickSaveKey;
+use crate::scripting::rules;
+use crate::ui::gui::SharedTree;
+use crate::ui::gui::movies::MovieNode;
+use bevy::prelude::*;
+use paragon_core::gui::{Interface, full_screen::Screen};
+
+/// The world behind a full-screen screen blurred and desaturated (da_blurdesaturate, switched on by the scene's
+/// book-frame bit): in over 0.25 s, out over 1 s (lib-agent-2), off on the book back's close (`GUIBookback::Close`
+/// 0x00717090), the rule [`paragon_core::rendering::frame_effects::FrameEffects::follow_book`].
+pub(in crate::ui::gui) fn book_blur(
+    tree: Res<SharedTree>,
+    mut effects: ResMut<paragon_core::rendering::frame_effects::FrameEffects>,
+) {
+    let (up, back_up) = {
+        let t = tree.lock();
+        (t.book_up(), t.bookback.back_up)
+    };
+    effects.follow_book(up, back_up);
+}
+
+pub(in crate::ui::gui) fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)>) {
+    let tree = tree.lock();
+    for (node, mut visibility) in &mut nodes {
+        let want = if tree.screen_open(&node.0) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != want {
+            *visibility = want;
+        }
+    }
+}
+
+/// The engine's ShowScene and its hide, told to the scripts: a scene that has come up raises EVENT_TYPE_GUI_OPENED (and
+/// the inventory's, the level-up's and the tactics' their training events; paragon_core::gui::system::gui_opened), a
+/// scene gone lets go of its shown flag (gui_closed). The rules' `gui_shown` is the one record of what is up as the
+/// scripts know it. Exclusive: the events run the scripts at once.
+pub(in crate::ui::gui) fn scene_events(world: &mut World) {
+    let Some(tree) = world.get_resource::<SharedTree>() else {
+        return;
+    };
+    if !super::super::scripts_ready(world) {
+        return;
+    }
+    let up = scene_snapshot(&tree.lock());
+    let shown = |scene: &i32| up.iter().flatten().any(|&(id, _)| id == *scene);
+    if world
+        .resource::<Interface>()
+        .gui_shown
+        .iter()
+        .any(|scene| !shown(scene))
+    {
+        world.resource_mut::<Interface>().gui_shown.retain(|scene| {
+            if shown(scene) {
+                true
+            } else {
+                debug!("gui: scene {scene} hidden");
+                false
+            }
+        });
+    }
+    for (scene, container) in up.into_iter().flatten() {
+        if world.resource::<Interface>().gui_shown.contains(&scene) {
+            continue;
+        }
+        rules::with_game(world, |f| paragon_core::gui::system::gui_opened(f, scene, container));
+        info!("gui: scene {scene} shown (GUI_OPENED)");
+    }
+}
+
+/// `Tree::scenes_up` in a fixed buffer: snapshot before scripts can change the tree, without a frame allocation.
+pub(super) fn scene_snapshot(
+    tree: &paragon_core::gui::tree::Tree,
+) -> [Option<(i32, bool)>; paragon_core::gui::scenes::SCENES.len()] {
+    use paragon_core::gui::scenes;
+
+    std::array::from_fn(|i| {
+        let scene = &scenes::SCENES[i];
+        let shown = tree.front_end != 0
+            && match Screen::of_id(scene.id) {
+                Screen::None => {
+                    matches!(
+                        scene.id,
+                        scenes::FLOATY_LAYER
+                            | scenes::NAV_BAR
+                            | scenes::ARMY_CONTROL
+                            | scenes::MINIMAP
+                            | scenes::PORTRAITS
+                            | scenes::QUICKBAR
+                            | scenes::NOTIFICATIONS
+                            | scenes::CONVERSATION
+                            | scenes::SLIDESHOW
+                            | scenes::DEATH_SCREEN
+                            | scenes::LOADING
+                            | scenes::LIGHT_LOADING
+                            | scenes::SAVING
+                            | scenes::BOOK_BACK
+                            | scenes::BOOK_FRONT
+                            | scenes::CHARGEN
+                    ) && tree.screen_open(scene.movie)
+                }
+                Screen::PopupLayer => false,
+                screen => tree.up(screen),
+            };
+        shown.then_some((scene.id, scene.id == scenes::INVENTORY && tree.container.is_some()))
+    })
+}
+
+/// The Saving scene's state between the save (saving.rs) and the tree the movie is shown by, and the quicksave key.
+pub(in crate::ui::gui) fn saving_scene(
+    tree: Res<SharedTree>,
+    mut key: ResMut<QuickSaveKey>,
+    saving: ResMut<crate::save::saving::Saving>,
+    mut commands: Commands,
+) {
+    if key.0 {
+        key.0 = false;
+        // A quicksave can run MODULE_PRESAVE. Publish the scene after that handler returns.
+        let tree = tree.clone();
+        commands.queue(move |world: &mut World| {
+            crate::save::saving::quicksave(world);
+            sync_saving_scene(&tree, world.resource_mut::<crate::save::saving::Saving>());
+        });
+    } else {
+        sync_saving_scene(&tree, saving.into());
+    }
+}
+
+fn sync_saving_scene(tree: &SharedTree, mut saving: Mut<crate::save::saving::Saving>) {
+    let mut t = tree.lock();
+    if std::mem::take(&mut t.saving_key_frame) {
+        saving.screen.key_frame = true;
+    }
+    if std::mem::take(&mut t.saving_closed) {
+        saving.screen.up = false;
+        saving.screen.outro = false;
+    }
+    t.saving_up = saving.screen.up;
+    t.saving_outro = saving.screen.outro;
+}
+
+/// The book's show and hide on `GUIBookback`'s switches: going away, or going up on a back not shown, it starts with
+/// its contents hidden (`SetShowBookBack(false)` 0x0060B1CD, OnShow 0x007169D0, Close 0x00717090), until its frame 2
+/// asks for them ([`book_message`]). The world map serving as the loading screen
+/// (`GameModeLoading::UseWorldMapAsScreen` 0x006C60D5) turns the black backing on, its close (0x0072EF61) off.
+pub(in crate::ui::gui) fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was_map: Local<bool>) {
+    tree.lock().book_scene(&mut was_up, &mut was_map);
+}
+
+/// The book's messages, which bookback.gfx and bookfront.gfx send: `GUIBookback.ShowBookContents` (0x00716A40: the
+/// pages may show), `ShowBookFront` (0x007170C0), `HideBookFront` (0x00717100) and `HideBookBack` (0x00717120, at the
+/// end of the book's outro). True where it was one of them.
+///
+/// `GUI::GUIBookback::RegisterHandler_ShowBookContentsMessage` (0x007172A0) is this routing for its message: the class
+/// `ShowBookContentsMessage` (its name, `GetName` 0x00716C90) is registered to GUIBookback's `HandleMessage`
+/// (0x00716A40). `GUI::GUIBookback::RegisterHandler_ShowBookFrontMessage` (0x00717320) is the same for
+/// `ShowBookFrontMessage`: it is registered to GUIBookback's `HandleMessage` (0x007170C0,
+/// [`paragon_core::gui::views::BookBack::show_book_front`]). `GUI::GUIBookback::RegisterHandler_HideBookFrontMessage`
+/// (0x007173A0) is the same for `HideBookFrontMessage`: it is registered to GUIBookback's `HandleMessage` (0x00717100,
+/// [`paragon_core::gui::views::BookBack::hide_book_front`]). `GUI::GUIBookback::RegisterHandler_HideBookBackMessage`
+/// (0x00717420) is the same for `HideBookBackMessage`: it is registered to GUIBookback's `HandleMessage` (0x00717120,
+/// [`paragon_core::gui::views::BookBack::hide_book_back`]).
+pub(in crate::ui::gui) fn book_message(message: &str, tree: &SharedTree, world: &paragon_core::world::World) -> bool {
+    let state = world.world_map().travel_state().number();
+    tree.lock().book_message(message, state)
+}
+
+/// Exit Game (the Escape menu's): the application quits.
+pub(in crate::ui::gui) fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>) {
+    if tree.lock().quit {
+        exit.write(AppExit::Success);
+    }
+}
