@@ -832,8 +832,9 @@ mod tests {
             (vec![n(3.0)], ""),
         ] {
             let text = sent("GUI.SetCursorMessage", &values).unwrap();
+            let cloned = text.clone();
             assert_eq!(set_cursor_name(&text).as_deref(), Some(expected), "{values:?}");
-            assert_eq!(set_cursor_name(&text.clone()).as_deref(), Some(expected), "{values:?}");
+            assert_eq!(set_cursor_name(&cloned).as_deref(), Some(expected), "{values:?}");
         }
         assert_eq!(
             set_cursor_name(&from_values(&[s("SetCursorMessage")]).unwrap()).as_deref(),
@@ -972,7 +973,9 @@ mod tests {
     fn start_dragging_message_clone_keeps_both_floats() {
         for (x, y) in [(0.1, 7.0), (-123.456, 0.0), (7.0, 0.3), (0.0, 1e-7)] {
             let message = sent("GUI.StartDragging", &[n(x), n(y)]).unwrap();
-            assert_eq!(floats(&message.clone()), (x as f32, y as f32));
+            let cloned = message.clone();
+            assert_eq!(floats(&message), (x as f32, y as f32));
+            assert_eq!(floats(&cloned), (x as f32, y as f32));
         }
     }
 

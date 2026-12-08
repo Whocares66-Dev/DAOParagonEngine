@@ -87,7 +87,7 @@ fn a_set_on_an_undeclared_variable_stores_nothing() {
             declared_local(&mut w, c, "OTHER", other.held.clone());
             let name = text(row.variable);
             call_declared(&mut w, t.set, &[O(c), name.clone(), t.values[0].clone()]);
-            let got = call_declared(&mut w, t.get, &[O(c), name.clone()]);
+            let got = call_declared(&mut w, t.get, &[O(c), name]);
             assert_eq!(got, vec![t.default.clone()], "{}: {}", t.name, row.name);
             let stands = call_declared(&mut w, other.get, &[O(c), text("OTHER")]);
             assert_eq!(
@@ -264,7 +264,7 @@ fn a_wrongly_typed_argument_fails_the_script() {
             Refused { name: "the get given no name", command: t.get, cells: vec![I(1), O(c)], args: 2 },
             Refused { name: "the get an argument short", command: t.get, cells: vec![O(c)], args: 2 },
             Refused { name: "the set given no object", command: t.set, cells: vec![v.clone(), text("N"), I(1)], args: 3 },
-            Refused { name: "the set given no name", command: t.set, cells: vec![v.clone(), I(1), O(c)], args: 3 },
+            Refused { name: "the set given no name", command: t.set, cells: vec![v, I(1), O(c)], args: 3 },
             Refused { name: "the set given another type", command: t.set, cells: vec![t.wrong.clone(), text("N"), O(c)], args: 3 },
             Refused { name: "the set given another type, of no object", command: t.set, cells: vec![t.wrong.clone(), text("N"), O(OBJECT_INVALID)], args: 3 },
         ];

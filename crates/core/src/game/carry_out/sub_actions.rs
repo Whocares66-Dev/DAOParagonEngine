@@ -229,9 +229,7 @@ impl SubAction {
                 record
                     .data
                     .set_ints(vec![0, i32::from(order.ranged.is_some()) * ATTACK_SHOT_CHOICE]);
-                record
-                    .data
-                    .set_floats(order.ranged.map(|range| vec![range]).unwrap_or_default());
+                record.data.set_floats(order.ranged.map_or_default(|range| vec![range]));
             }
             Self::AttackTurn { order, turning } => {
                 record.data.set_objects(vec![order.target]);

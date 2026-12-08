@@ -1051,8 +1051,7 @@ mod tests {
         /// The type-4 effects listed on `o`.
         fn visuals(w: &World, o: u32) -> Vec<EffectData> {
             w.effects(o)
-                .map(|o| o.iter().filter(|e| e.kind == TYPE_VISUAL_EFFECT).cloned().collect())
-                .unwrap_or_default()
+                .map_or_default(|o| o.iter().filter(|e| e.kind == TYPE_VISUAL_EFFECT).cloned().collect())
         }
 
         /// 0x0065D32F-0x0065D3AB: creator, target, row, duration type, duration, ability popped in that order; nothing

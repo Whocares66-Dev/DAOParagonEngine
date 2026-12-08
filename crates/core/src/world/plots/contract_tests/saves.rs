@@ -48,9 +48,7 @@ fn headings(j: &Journal) -> Vec<(&str, u32)> {
 /// The articles of a journal's codex section, (resref, name), in order.
 fn articles(j: &Journal, section: i32) -> Vec<(&str, u32)> {
     let section = j.codex.groups.iter().find(|g| g.id == section);
-    section
-        .map(|g| g.entries.iter().map(|e| (e.resref.as_str(), e.name)).collect())
-        .unwrap_or_default()
+    section.map_or_default(|g| g.entries.iter().map(|e| (e.resref.as_str(), e.name)).collect())
 }
 
 /// When a new game enters the plots, the journal shall immediately give each codex plot a locked article in its type's

@@ -346,11 +346,7 @@ pub fn handle_message_load_seeded_characters(
 ) -> bool {
     seeded.clear();
     if screen_paperdoll {
-        seeded.extend(
-            files
-                .iter()
-                .map(|name| read(name).map(CharData::from_read).unwrap_or_default()),
-        );
+        seeded.extend(files.iter().map(|name| read(name).map_or_default(CharData::from_read)));
     }
     true
 }
@@ -395,7 +391,7 @@ pub fn handle_message_update_paper_doll_from_seeded_character(
 ) -> Option<SeededUpdate> {
     let listed = seeded.get(usize::try_from(index).ok()?)?;
     let creature = paperdoll?;
-    let fresh = read(&listed.filename).map(CharData::from_read).unwrap_or_default();
+    let fresh = read(&listed.filename).map_or_default(CharData::from_read);
     let portrait = if fresh.portrait.len() >= SEEDED_PORTRAIT_FLOATS {
         PortraitRecord::from_list(&listed.portrait)
     } else {

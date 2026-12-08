@@ -1802,7 +1802,7 @@ pub(super) fn by_x(w: &World, area: u32, among: &[u32]) -> Vec<u32> {
 
 /// The area's static list (+0x660) in its order.
 pub(super) fn statics(w: &World, area: u32) -> Vec<u32> {
-    w.area_lists(area).map(|a| a.statics().to_vec()).unwrap_or_default()
+    w.area_lists(area).map_or_default(|a| a.statics().to_vec())
 }
 
 /// The area's mobile list (+0x680) in its order.
@@ -3347,8 +3347,7 @@ pub(super) fn team_now(w: &World, c: u32) -> i32 {
 /// `area`'s list of `team`'s creatures, in the order they joined it.
 pub(super) fn team_list(w: &World, area: u32, team: i32) -> Vec<u32> {
     w.area_lists(area)
-        .map(|l| l.team(ObjectType::Creature.type_byte(), team).to_vec())
-        .unwrap_or_default()
+        .map_or_default(|l| l.team(ObjectType::Creature.type_byte(), team).to_vec())
 }
 
 /// The pooled creature `id` taken by CreateObject reset (`CCCreature::ResetPooledCreature` 0x006AB900), one run.

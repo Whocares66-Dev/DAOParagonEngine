@@ -165,7 +165,7 @@ crate::record! { CreatureFilter {
 impl crate::world::World {
     /// `area`'s creature filter, as made where its lists hold nothing yet.
     pub fn creature_filter(&self, area: u32) -> CreatureFilter {
-        self.area_lists(area).map(|a| a.creature_filter).unwrap_or_default()
+        self.area_lists(area).map_or_default(|a| a.creature_filter)
     }
 
     /// `area`'s minimum importance set, as its choice of its creatures leaves it (`CCArea::ReadCreatureList`

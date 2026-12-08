@@ -120,8 +120,8 @@ impl Tree {
             ["ItemIcon"] => Some(s.icon.clone()),
             ["SourceItem"] => Some(s.source.as_ref().map_or(-1, |i| i64::from(i.id)).to_string()),
             ["SourceItem", field @ ..] => s.source.as_ref()?.field(field),
-            ["SourceItemTag"] => Some(s.source.as_ref().map(|i| i.tag.clone()).unwrap_or_default()),
-            ["SourceItemName"] => Some(s.source.as_ref().map(|i| i.name.clone()).unwrap_or_default()),
+            ["SourceItemTag"] => Some(s.source.as_ref().map_or_default(|i| i.tag.clone())),
+            ["SourceItemName"] => Some(s.source.as_ref().map_or_default(|i| i.name.clone())),
             ["RefTemplate"] => Some(s.ref_template.clone()),
             _ => None,
         }

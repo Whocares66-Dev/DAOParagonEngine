@@ -342,7 +342,7 @@ impl Slot for Vector {
 impl Slot for ObjectsFrom {
     type Value = Vec<u32>;
     fn get(self, block: &DataArrays) -> Vec<u32> {
-        block.0.objects.get(self.0..).map(<[u32]>::to_vec).unwrap_or_default()
+        block.0.objects.get(self.0..).map_or_default(<[u32]>::to_vec)
     }
     fn set(self, block: &mut DataArrays, value: Vec<u32>) {
         for (k, id) in value.into_iter().enumerate() {

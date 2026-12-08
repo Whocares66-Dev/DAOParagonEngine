@@ -14,7 +14,7 @@ impl Functions<'_> {
         // GetPlotResRef: the plot's resref; "" for a plot not known (wrappers_h then
         // names it by what it was given).
         let plot = m.pop_string()?;
-        let resref = self.plot(&plot).map(|p| p.resref.clone()).unwrap_or_default();
+        let resref = self.plot(&plot).map_or_default(|p| p.resref.clone());
         m.push(Value::String(Arc::from(resref)));
         Ok(())
     }

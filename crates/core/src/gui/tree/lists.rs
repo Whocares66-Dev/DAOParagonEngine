@@ -98,7 +98,7 @@ impl Lists {
 
     /// The notices a list has sent; a list never set has sent none.
     pub fn notices(&self, list: List) -> Notices {
-        self.by_list.get(&list).map(Attribute::notices).unwrap_or_default()
+        self.by_list.get(&list).map_or_default(Attribute::notices)
     }
 
     /// `GUI.SelectedChar` set to the screens' creature (`Set` through slot 0x54, 0x0060C830).

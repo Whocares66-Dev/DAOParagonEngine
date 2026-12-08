@@ -459,7 +459,7 @@ const CREDITS_NEWLINE_LF: u16 = 0xA;
 /// 0x0071F8CD), so it scans memory past the text, which no slice can give: an empty text counts 0 here.
 pub fn count_newlines(units: &[u16]) -> usize {
     // Each unit beside the one after it: the units below the last.
-    let next = units.split_first().map(|(_, rest)| rest).unwrap_or_default();
+    let next = units.split_first().map_or_default(|(_, rest)| rest);
     units
         .iter()
         .zip(next)

@@ -228,8 +228,7 @@ mod tests {
     /// The creature's set and default set, "" for none.
     fn sound_sets(w: &World, o: u32) -> (String, String) {
         w.creature(o)
-            .map(|c| (c.voice.sound_set.clone(), c.voice.default_sound_set.clone()))
-            .unwrap_or_default()
+            .map_or_default(|c| (c.voice.sound_set.clone(), c.voice.default_sound_set.clone()))
     }
 
     /// `SetSoundSet` (0x00664350): a first cell that is no object fails the command (-639, `JNZ` at 0x006643AD not

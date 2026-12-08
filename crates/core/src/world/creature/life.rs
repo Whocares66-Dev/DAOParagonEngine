@@ -229,16 +229,12 @@ pub(crate) fn mana_changed(world: &mut World, tables: &dyn Data, o: u32, p: i32,
 /// The effects holder's `RemoveDeathEffects` (0x007A0D30, through `RemoveMatchingEffects` with the protection off):
 /// every effect of duration type DEATH removed, each with its REMOVE_EFFECT.
 pub(crate) fn remove_death_effects(game: &mut Game<'_>, o: u32) {
-    let ids: Vec<i32> = game
-        .world
-        .effects(o)
-        .map(|x| {
-            x.valid()
-                .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
-                .map(|e| e.id)
-                .collect()
-        })
-        .unwrap_or_default();
+    let ids: Vec<i32> = game.world.effects(o).map_or_default(|x| {
+        x.valid()
+            .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
+            .map(|e| e.id)
+            .collect()
+    });
     for id in ids {
         crate::game::effects::life::remove_effect(game, o, id);
     }

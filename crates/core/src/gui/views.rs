@@ -1415,8 +1415,8 @@ pub fn refresh_command_display_strings(
     strings: &mut dyn FnMut(&crate::game::commands::CommandData) -> (String, String),
 ) -> CommandDisplayStrings {
     CommandDisplayStrings {
-        action: current.map(&mut *strings).unwrap_or_default(), // 0x006AE581
-        pending: queue.front().map(strings).unwrap_or_default(), // 0x006AE632
+        action: current.map_or_default(&mut *strings),  // 0x006AE581
+        pending: queue.front().map_or_default(strings), // 0x006AE632
     }
 }
 

@@ -483,8 +483,7 @@ impl World {
         let from = made
             .0
             .get_resource_mut::<R>()
-            .map(|mut r| std::mem::take(&mut *r))
-            .unwrap_or_default();
+            .map_or_default(|mut r| std::mem::take(&mut *r));
         std::mem::replace(self.0.get_resource_or_init::<R>().into_inner(), from)
     }
 

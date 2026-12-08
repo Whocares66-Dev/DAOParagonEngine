@@ -86,8 +86,7 @@ pub(crate) fn get_nearest_objects(
 ) -> Vec<Value> {
     let seen = world
         .creature(from)
-        .map(|c| c.perception.perceived().collect::<Vec<_>>())
-        .unwrap_or_default();
+        .map_or_default(|c| c.perception.perceived().collect::<Vec<_>>());
     let passes = |o: &crate::world::state::object::Object| {
         (world
             .activity(o.id)

@@ -668,10 +668,7 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
 
 /// The weapon set record the creature's combat data holds (`CCCombatData` +0x1C).
 fn weapon_record(world: &World, creature: u32) -> crate::game::combat::combat_data::WeaponSet {
-    world
-        .creature(creature)
-        .map(|o| o.combat.weapon_set())
-        .unwrap_or_default()
+    world.creature(creature).map_or_default(|o| o.combat.weapon_set())
 }
 
 /// The animation trees an item's equip or unequip asks of its wearer's animation set, as the handlers make the calls

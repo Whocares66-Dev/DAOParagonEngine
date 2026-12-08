@@ -245,8 +245,7 @@ impl Functions<'_> {
             self.game
                 .world
                 .script_state(caller)
-                .map(|o| o.script.clone())
-                .unwrap_or_default()
+                .map_or_default(|o| o.script.clone())
         } else {
             stem.to_owned()
         };

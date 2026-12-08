@@ -245,7 +245,7 @@ impl Report {
         match self {
             Self::Remapped => string(KEY_REMAPPED_TEXT),
             Self::Cleared(action) => {
-                let description = action.description().map(&string).unwrap_or_default();
+                let description = action.description().map_or_default(&string);
                 format!("{description}{REPORT_SEPARATOR}{}", string(KEY_CLEARED_TEXT))
             }
         }

@@ -112,7 +112,7 @@ impl Functions<'_> {
         let Some(appearance) = self.game.world.model_state(o).map(|p| p.appearance) else {
             return;
         };
-        let nodes = self.game.tables.map(|d| d.use_points(appearance)).unwrap_or_default();
+        let nodes = self.game.tables.map_or_default(|d| d.use_points(appearance));
         let Some(at) = self.game.world.place(o) else { return };
         let placed = Mat4::from_quaternion_translation(at.rotation, at.position);
         // The placeable's own list: `CollectNodePoints` is a `CCPlaceable` method, called only for one.

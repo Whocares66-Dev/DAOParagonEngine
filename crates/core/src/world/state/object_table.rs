@@ -497,7 +497,7 @@ impl World {
         self.forget_in_area(id);
         // What it holds, taken before its entity goes, for its items to go with it below, and the parts of its kind the
         // steps below read: an item's values, a creature's own fields.
-        let holdings = self.holdings_mut(id).map(std::mem::take).unwrap_or_default();
+        let holdings = self.holdings_mut(id).map_or_default(std::mem::take);
         let item = self.remove_part::<crate::game::items::ItemData>(id);
         let creature = self.remove_part::<crate::game::combat::CreatureData>(id);
         let o = self.despawn_object(id)?;

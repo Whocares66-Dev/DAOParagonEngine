@@ -122,8 +122,7 @@ impl Functions<'_> {
             .world
             .creature(o)
             .filter(|_| combat::is_creature(self.game.world, o))
-            .map(|c| c.regions.clone())
-            .unwrap_or_default()
+            .map_or_default(|c| c.regions.clone())
             .into_iter()
             .filter_map(|r| {
                 self.game

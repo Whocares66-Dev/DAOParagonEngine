@@ -34,7 +34,7 @@ impl FadeMapView {
 /// `WorldMap.FadeMap.Locations.<n>.LastState` is the Fade map's n-th pin; each write is taken out of the tree, and one
 /// that is no number is dropped. True where a pin took one.
 pub fn take_last_states(tree: &mut Tree, wm: &mut WorldMap) -> bool {
-    let pins: Vec<u32> = wm.fade_map().map(|(_, m)| m.pins().to_vec()).unwrap_or_default();
+    let pins: Vec<u32> = wm.fade_map().map_or_default(|(_, m)| m.pins().to_vec());
     take_pin_writes(tree, &pins, "WorldMap.FadeMap", "LastState", |pin, v| {
         let Ok(v) = v.parse::<i32>() else { return false };
         wm.set_pin_last_state(pin, PinStatus(v));

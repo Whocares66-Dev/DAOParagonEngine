@@ -281,19 +281,15 @@ impl Functions<'_> {
         // alike.
         let item = m.pop_object()?;
         let world = &*self.game.world;
-        let ids = world
-            .item(item)
-            .and(world.effects(item))
-            .map(|listed| {
-                // The handler walks the record itself and asks the type alone (0x00673BE0): no validity.
-                listed
-                    .with_invalid()
-                    .iter()
-                    .filter(|e| e.kind == crate::game::effects::TYPE_VISUAL_EFFECT)
-                    .map(|e| Value::Int(e.id))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let ids = world.item(item).and(world.effects(item)).map_or_default(|listed| {
+            // The handler walks the record itself and asks the type alone (0x00673BE0): no validity.
+            listed
+                .with_invalid()
+                .iter()
+                .filter(|e| e.kind == crate::game::effects::TYPE_VISUAL_EFFECT)
+                .map(|e| Value::Int(e.id))
+                .collect()
+        });
         m.push(Value::array(INTS, ids));
         Ok(())
     }

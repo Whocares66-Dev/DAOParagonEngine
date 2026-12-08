@@ -200,7 +200,7 @@ fn the_pending_step_allows_only_a_command_result_of_1() {
     for row in rows {
         let (mut w, caster, target) = bolt_scene();
         w.orders_mut(caster).unwrap().command_result = row.earlier; // CCCreature +0xC30
-        let tail = row.set.map(answer).unwrap_or_default();
+        let tail = row.set.map_or_default(answer);
         let mut scripts = Scripts::default().with(recorder(MAGE_CORE, tail));
         let owner = if row.creature { caster } else { GONE };
         let got = rule_in(&mut w, &bolt_rows(), Some(&mut scripts), |f| {

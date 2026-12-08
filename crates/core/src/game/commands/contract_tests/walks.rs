@@ -171,8 +171,7 @@ fn mover(command: CommandData) -> (World, u32) {
 /// The sub-actions on `c`'s list, the front first: the list a save writes.
 fn steps(w: &World, c: u32) -> Vec<&SubAction> {
     w.orders(c)
-        .map(|o| o.sub_actions.entries().iter().map(|e| &e.action).collect())
-        .unwrap_or_default()
+        .map_or_default(|o| o.sub_actions.entries().iter().map(|e| &e.action).collect())
 }
 
 /// The walk at the front of `c`'s list (a walk to a place, to an object or to a use spot).

@@ -492,7 +492,7 @@ pub fn check_use_why(
                 "no item of that ability (and tag) in the caster's inventory".to_owned(),
             )
         })?;
-        (item, game.world.get(item).map(|o| o.tag.clone()).unwrap_or_default())
+        (item, game.world.get(item).map_or_default(|o| o.tag.clone()))
     } else {
         (OBJECT_INVALID, String::new())
     };

@@ -236,7 +236,7 @@ fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelP
 /// save keeps). `WorldMap.PrimaryMap.Locations.<n>.RecentlyActivated` is the primary map's n-th pin; "true" or "1" sets
 /// it, any other text clears it. Each write is taken out of the tree. True where a pin took one.
 pub fn take_recently_activated(tree: &mut Tree, wm: &mut WorldMap) -> bool {
-    let pins: Vec<u32> = wm.primary().map(|(_, m)| m.pins().to_vec()).unwrap_or_default();
+    let pins: Vec<u32> = wm.primary().map_or_default(|(_, m)| m.pins().to_vec());
     take_pin_writes(tree, &pins, "WorldMap.PrimaryMap", "RecentlyActivated", |pin, v| {
         wm.set_pin_recently_activated(pin, matches!(v, "true" | "1"));
         true

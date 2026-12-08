@@ -584,7 +584,7 @@ fn an_arrivals_area_sees_its_load_event_then_the_pools_creatures_then_its_post_l
             exits,
             [
                 &[load.clone(), loading.clone(), "0".to_owned()][..],
-                &[post.clone(), loading.clone(), "1".to_owned()][..]
+                &[post.clone(), loading, "1".to_owned()][..]
             ],
             "saved: {saved}, all the script printed: {:?}",
             done.log

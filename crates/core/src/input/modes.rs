@@ -1708,7 +1708,7 @@ mod tests {
             assert!(!allowers.is_empty(), "{input:?}");
             let without = on(&allowers);
             assert!(without.allows_input(input), "{group:?} {input:?}");
-            let mut with = allowers.clone();
+            let mut with = allowers;
             with.push(*group);
             assert!(!on(&with).allows_input(input), "{group:?} {input:?}");
         }

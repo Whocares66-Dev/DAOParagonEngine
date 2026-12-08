@@ -227,8 +227,7 @@ impl<'a> Functions<'a> {
                         .game
                         .world
                         .script_state(listener)
-                        .map(|o| o.script.clone())
-                        .unwrap_or_default();
+                        .map_or_default(|o| o.script.clone());
                     self.handle_event(listener, e, &name)
                 } else {
                     let name = events::event_script(self.game.world, self.game.tables, listener, e.kind, None);

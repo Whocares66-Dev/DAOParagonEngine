@@ -77,8 +77,7 @@ fn queue_ability_acquired(world: &mut World, creature: u32, ability: i32, item: 
 fn held_style(world: &World, creature: u32) -> passives::WeaponStyle {
     world
         .abilities(creature)
-        .map(crate::game::abilities::held::Abilities::weapon_style)
-        .unwrap_or_default()
+        .map_or_default(crate::game::abilities::held::Abilities::weapon_style)
 }
 
 /// The animation tree an ability asks for: guitypes' `BlendTree` at abi_base's `GUIType` (0x0071EBB0..0x0071EBC8).

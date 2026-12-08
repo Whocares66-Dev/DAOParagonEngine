@@ -582,8 +582,7 @@ fn an_assist_tag_is_pointed_at_or_cleared_by_the_plots_guid() {
         let npc = destinations(&w)
             .into_iter()
             .find(|(t, _)| t == "npc")
-            .map(|(_, g)| g)
-            .unwrap_or_default();
+            .map_or_default(|(_, g)| g);
         assert_eq!(npc, case.npc, "{}", case.name);
     }
 }

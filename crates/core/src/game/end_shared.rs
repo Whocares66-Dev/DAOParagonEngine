@@ -174,12 +174,12 @@ impl World {
     /// The ends of the commands of the object of id `id` waiting for its walker, in the order they ended
     /// ([`CommandEnds`]); none where none waits, and for an id naming no object.
     pub fn command_ends(&self, id: u32) -> &[CommandEnd] {
-        self.part::<CommandEnds>(id).map(|e| e.0.as_slice()).unwrap_or_default()
+        self.part::<CommandEnds>(id).map_or_default(|e| e.0.as_slice())
     }
 
     /// [`World::command_ends`] taken: the walker given them.
     pub fn take_command_ends(&mut self, id: u32) -> Vec<CommandEnd> {
-        self.remove_part::<CommandEnds>(id).map(|e| e.0).unwrap_or_default()
+        self.remove_part::<CommandEnds>(id).map_or_default(|e| e.0)
     }
 
     /// A command's end kept for the walker of its object ([`CommandEnds`]); nothing for an id naming no object.

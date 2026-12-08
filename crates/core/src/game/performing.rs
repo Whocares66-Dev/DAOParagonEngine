@@ -1140,8 +1140,7 @@ pub fn start_rows(data: &dyn Data, play_animation: bool, first: i32) -> Vec<i32>
         vec![first]
     } else {
         crate::game::combat::ability::AbilityRow::read(data, first)
-            .map(|r| vec![r.conjure_anim, r.cast_anim])
-            .unwrap_or_default()
+            .map_or_default(|r| vec![r.conjure_anim, r.cast_anim])
     }
 }
 

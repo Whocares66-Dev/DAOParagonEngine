@@ -13,7 +13,7 @@ fn set_ranks(w: &mut World, c: u32, sets: &[(i32, i32)]) {
 
 /// `c`'s class list as a save writes it (SavegameCreatureClassRankList), in order.
 fn class_list(w: &World, c: u32) -> Vec<(i32, i32)> {
-    w.creature(c).map(|c| c.class_ranks.clone()).unwrap_or_default()
+    w.creature(c).map_or_default(|c| c.class_ranks.clone())
 }
 
 /// When a script sets a class's rank, the creature shall immediately hold its class list in this order: a held class

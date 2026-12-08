@@ -77,7 +77,7 @@ impl Functions<'_> {
         if let Some((initiator, name)) = asked {
             // `SetGameMode(4, 1, data)` (0x00697765): the request filed in the call, `Create(target, initiator, name,
             // 0)` (0x0068CEE0) making the initiator the conversation's other party (+0x2C).
-            let tag = self.game.world.get(target).map(|o| o.tag.clone()).unwrap_or_default();
+            let tag = self.game.world.get(target).map_or_default(|o| o.tag.clone());
             self.game.world.ask_conversation(crate::gui::ConversationRequest {
                 owner: target,
                 other: initiator,

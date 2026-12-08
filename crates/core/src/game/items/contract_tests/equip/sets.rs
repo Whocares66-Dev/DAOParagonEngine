@@ -693,11 +693,7 @@ fn closing_the_inventory_moves_a_lone_off_hand_weapon_to_the_main_hand() {
         }
         b.heard();
         b.with(|f| crate::game::items::move_lone_off_hands(&mut f.game));
-        let resref = |b: &Bench, slot| {
-            b.slot(c, slot)
-                .map(|i| b.w.get(i).unwrap().resref.clone())
-                .unwrap_or_default()
-        };
+        let resref = |b: &Bench, slot| b.slot(c, slot).map_or_default(|i| b.w.get(i).unwrap().resref.clone());
         assert_eq!(
             (resref(&b, MAIN).as_str(), resref(&b, OFF_HAND).as_str()),
             (main_after, off_after),

@@ -55,7 +55,7 @@ impl Functions<'_> {
         if party.is_none() || !journal {
             return Ok(());
         }
-        let resref = self.plot(&plot).map(|p| p.resref.clone()).unwrap_or_default(); // CALL 0x0075F070 at 0x00663E48
+        let resref = self.plot(&plot).map_or_default(|p| p.resref.clone()); // CALL 0x0075F070 at 0x00663E48
         self.game.world.plots_mut().journal.story_plot = resref;
         Ok(())
     }

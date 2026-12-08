@@ -631,8 +631,7 @@ pub(super) fn tree_commands(w: &World, c: u32) -> Vec<TreeCommand> {
 /// object of another class has none.
 pub(super) fn trees_off_at_once(w: &mut World, c: u32) -> Vec<String> {
     w.creature_mut(c)
-        .map(|c| std::mem::take(&mut c.blend_tree_changes))
-        .unwrap_or_default()
+        .map_or_default(|c| std::mem::take(&mut c.blend_tree_changes))
         .into_iter()
         .map(|change| change.tree)
         .collect()

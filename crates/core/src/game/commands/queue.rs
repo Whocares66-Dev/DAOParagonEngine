@@ -581,8 +581,7 @@ impl World {
         // event.
         let released = self
             .loaded_shots_mut(object)
-            .map(crate::game::end_shared::LoadedShots::release_look_at_and_projectiles)
-            .unwrap_or_default();
+            .map_or_default(crate::game::end_shared::LoadedShots::release_look_at_and_projectiles);
         for projectile in released {
             self.destroy(projectile);
         }
