@@ -37,6 +37,7 @@ use crate::game::abilities::held::Abilities;
 use crate::game::combat::CreatureData;
 use crate::game::party::membership;
 use crate::world::World;
+use crate::world::objects::placeable::Placeable;
 use crate::world::properties::definitions::Definitions;
 use crate::world::properties::property::{Kind, Property};
 use crate::world::properties::set::CreatureProperties;
@@ -45,6 +46,10 @@ use crate::world::resources::{PartyProperties, PropertyDefinitions};
 use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
+use bevy_ecs::change_detection::Mut;
+use bevy_ecs::entity::Entity;
+use bevy_ecs::query::{QueryState, With};
+use bevy_ecs::world::FromWorld;
 
 /// Which value of a property is asked or written: script.ldf's `PROPERTY_VALUE_*`, 1 to 4, which the scripts pass and
 /// [`PropertyValue::from_script`] reads.
@@ -98,9 +103,13 @@ impl World {
     /// id reads the one party-wide set whichever object asks (`CMP EDI, 0x7D0` at 0x0064360C).
     pub fn property(&self, object: u32, id: i32, value: PropertyValue) -> f32 {
         let Some(o) = self.properties(object) else { return 0.0 };
+        self.property_value(o, id, value)
+    }
+
+    fn property_value(&self, properties: &CreatureProperties, id: i32, value: PropertyValue) -> f32 {
         match List::of(id) {
             Some((List::Party, index)) => self.party_properties().value_at(index, value),
-            _ => o.value(id, value),
+            _ => properties.value(id, value),
         }
     }
 
@@ -185,20 +194,28 @@ impl World {
     /// 0x00750F60; 0 where none was set: `InitFields` 0x0074EA90 stores 0, and `ReadFields` 0x00750370 reads "Health"
     /// as a short defaulting to the current value); a waypoint's slot answers 1; every other object, and no object, -1.
     pub fn health_of(&self, object: u32) -> i32 {
-        let Some(o) = self.get(object) else { return -1 };
-        match o.kind {
-            ObjectType::Creature => health_from_properties(self.properties(object)),
-            ObjectType::Placeable => self.placeable(object).map_or(0, |h| h.durability.health),
+        self.entity_of(object)
+            .and_then(|entity| self.object_health(entity))
+            .unwrap_or(-1)
+    }
+
+    fn object_health(&self, entity: Entity) -> Option<i32> {
+        let ecs = self.ecs();
+        Some(match ecs.get::<Object>(entity)?.kind {
+            ObjectType::Creature => health_from_properties(ecs.get::<CreatureProperties>(entity)),
+            ObjectType::Placeable => ecs.get::<Placeable>(entity).map_or(0, |h| h.durability.health),
             ObjectType::Waypoint => 1,
             _ => -1,
-        }
+        })
     }
 
     /// `IsDead` (0x0065A3A0 -> 0x00695300): the slot +0x120's health at or below 0, for an object that exists, else
     /// FALSE. There is no dead flag; so a placeable with no health, an item or a trigger answers dead too (-1), as the
     /// exe's does. Code that means a creature dead asks `creature_dead`.
     pub fn is_dead(&self, object: u32) -> bool {
-        self.get(object).is_some() && self.health_of(object) <= 0
+        self.entity_of(object)
+            .and_then(|entity| self.object_health(entity))
+            .is_some_and(|health| health <= 0)
     }
 
     /// For tests: the creature's health 0 (dead), or, with `false`, 5 (alive).
@@ -230,10 +247,9 @@ const LEVEL_UP_POINTS: [i32; 3] = [34, 35, 36];
 
 /// The sum of a creature's attribute, skill and talent points' totals (a property it lacks counts 0).
 fn level_up_points(world: &World, creature: u32) -> f32 {
-    LEVEL_UP_POINTS
-        .iter()
-        .map(|&p| world.property(creature, p, TOTAL))
-        .sum()
+    world.properties(creature).map_or(0.0, |properties| {
+        LEVEL_UP_POINTS.iter().map(|&id| properties.total(id)).sum()
+    })
 }
 
 /// `CCCreature::UpdateCanLevelUp` (0x006ACA10): the creature's level-up flag (+0xB84) is whether its attribute, skill
@@ -339,7 +355,10 @@ pub struct CreatureAttribute {
 /// 0x0071E6B9) and the party-wide properties (2000 on, 0x0071E891) take Base and Total alone. The exe copies only while
 /// the dirty byte is set, which every write sets; read here at once, the mirror is never behind.
 pub fn refresh_creature_attribute(world: &World, creature: u32, id: i32) -> CreatureAttribute {
-    let value = |value| world.property(creature, id, value);
+    let Some(properties) = world.properties(creature) else {
+        return CreatureAttribute::default();
+    };
+    let value = |value| world.property_value(properties, id, value);
     let total = value(TOTAL);
     if id >= set::HEROIC_FIRST {
         return CreatureAttribute {
@@ -348,7 +367,13 @@ pub fn refresh_creature_attribute(world: &World, creature: u32, id: i32) -> Crea
             ..Default::default()
         };
     }
-    match world.property_kind(creature, id) {
+    if !world.property_definitions().definitions.tables_read() {
+        return CreatureAttribute {
+            total,
+            ..Default::default()
+        };
+    }
+    match properties.kind(id) {
         Some(Kind::Depletable) => CreatureAttribute {
             current: value(CURRENT),
             total,
@@ -448,10 +473,31 @@ pub fn read_property_tables(world: &mut World, tables: &dyn Data) {
             world.install_property_definitions(Arc::new(Definitions::from_rows(&rows)));
         }
     }
-    let hero_set_up = world.is_hero(world.hero());
-    if world.property_definitions().definitions.tables_read() && !world.party_properties().rows_loaded && hero_set_up {
+    if world.property_definitions().definitions.tables_read()
+        && !world.party_properties().rows_loaded
+        && world.is_hero(world.hero())
+    {
         world.party_properties_mut().properties = definitions::party_list(&definitions::read_party_rows(tables));
         world.party_properties_mut().rows_loaded = true;
+    }
+}
+
+#[derive(bevy_ecs::resource::Resource)]
+struct CooldownQuery(
+    QueryState<
+        (
+            &'static ObjectId,
+            &'static mut Abilities,
+            &'static CreatureData,
+            Option<&'static ModelState>,
+        ),
+        With<Object>,
+    >,
+);
+
+impl FromWorld for CooldownQuery {
+    fn from_world(ecs: &mut bevy_ecs::world::World) -> Self {
+        Self(ecs.query_filtered())
     }
 }
 
@@ -464,26 +510,22 @@ pub fn tick_cooldowns(world: &mut World, seconds: f32) {
     if world.client_update_held() {
         return;
     }
-    world.ecs_mut().resource_scope(
-        |ecs, slice: bevy_ecs::change_detection::Mut<crate::ai::ai_slice::SliceState>| {
-            let mut query = ecs.query::<(&ObjectId, &Object, &mut Abilities, &CreatureData, Option<&ModelState>)>();
-            let mut ticks: Vec<_> = query
-                .iter_mut(ecs)
-                .filter_map(|(id, _, abilities, creature, model)| {
-                    if abilities.cooldowns().entries().is_empty() || creature.profile.combatant != 0 {
-                        return None;
-                    }
-                    let listed = model.is_some_and(|m| m.scene.listed());
-                    let dt = slice.client_secs(id.0, listed, seconds)?;
-                    Some((id.0, abilities, dt))
-                })
-                .collect();
-            ticks.sort_unstable_by_key(|(id, ..)| *id);
-            for (_, mut abilities, dt) in ticks {
-                abilities.cooldowns_mut().tick(dt);
+    let ecs = world.ecs_mut();
+    ecs.init_resource::<CooldownQuery>();
+    ecs.resource_scope(|ecs, mut query: Mut<CooldownQuery>| {
+        ecs.resource_scope(|ecs, slice: Mut<crate::ai::ai_slice::SliceState>| {
+            // Each tick only changes the owning creature's timers.
+            for (id, mut abilities, creature, model) in query.0.iter_mut(ecs) {
+                if abilities.cooldowns().entries().is_empty() || creature.profile.combatant != 0 {
+                    continue;
+                }
+                let listed = model.is_some_and(|m| m.scene.listed());
+                if let Some(dt) = slice.client_secs(id.0, listed, seconds) {
+                    abilities.cooldowns_mut().tick(dt);
+                }
             }
-        },
-    );
+        });
+    });
 }
 
 #[cfg(test)]

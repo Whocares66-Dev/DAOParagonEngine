@@ -3,6 +3,7 @@
 use crate::game::effects::visuals::VisualOrder;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::state::activity::Activity;
 use crate::world::state::effect_pictures::ActivityChange;
 use crate::world::state::record;
 use std::hash::Hash;
@@ -337,10 +338,14 @@ impl World {
     /// An object's activity as a load gives it: one loaded inactive is out of the scene at once (`SetActive(0)` at load
     /// is `SetVisible(0)` in the loading mode, which does not fade).
     pub fn set_loaded_active(&mut self, id: u32, active: bool) {
-        if let Some(a) = self.activity_mut(id) {
+        let Some(entity) = self.entity_of(id) else {
+            return;
+        };
+        let ecs = self.ecs_mut();
+        if let Some(mut a) = ecs.get_mut::<Activity>(entity) {
             a.active = active;
         }
-        if !active && let Some(m) = self.model_state_mut(id) {
+        if !active && let Some(mut m) = ecs.get_mut::<model_state::ModelState>(entity) {
             // The list's entry goes with the next frame's fade pass (`tick_scene`), which sees the two differ.
             let (listed, always_visible) = (m.scene.listed(), m.scene.always_visible);
             m.scene = crate::world::objects::scene::Scene::gone();
@@ -364,7 +369,15 @@ impl World {
     /// 0xDF), read directly and for an item too, with no call to the holder. OBJECT_INVALID for an id `GetObjectById`
     /// does not find (an area, the module, the party, a world map, a pin).
     pub fn area_of(&self, id: u32) -> u32 {
-        self.object(id).and(self.place(id)).map_or(OBJECT_INVALID, |o| o.area)
+        let Some(entity) = self.entity_of(id) else {
+            return OBJECT_INVALID;
+        };
+        let ecs = self.ecs();
+        if ecs.get::<Object>(entity).is_some_and(|o| o.kind.is_object()) {
+            ecs.get::<place::Place>(entity).map_or(OBJECT_INVALID, |o| o.area)
+        } else {
+            OBJECT_INVALID
+        }
     }
 
     /// `CCObject::Area` (0x00695180): the area an object is in. Its slot 0xA0 (`CCObject::GetArea` 0x00695CD0, called

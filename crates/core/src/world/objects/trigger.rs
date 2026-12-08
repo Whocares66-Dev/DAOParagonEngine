@@ -151,16 +151,18 @@ impl Trigger {
     /// its class's own record where it has one.
     pub fn records(&self) -> Vec<(&'static str, record::Value)> {
         use record::{Value, view};
-        let mut records = vec![
+        let class_record = match &self.class {
+            TriggerClass::Trap(trap) => Some(("trap", Value::Record(view(trap)))),
+            TriggerClass::MusicVolume(music) => Some(("music_volume", Value::Record(view(music)))),
+            _ => None,
+        };
+        let mut records = Vec::with_capacity(3 + usize::from(class_record.is_some()));
+        records.extend([
             ("class", Value::Int(self.class.kind())),
             ("key", Value::Record(view(&self.key))),
             ("lifecycle", Value::Record(view(&self.lifecycle))),
-        ];
-        match &self.class {
-            TriggerClass::Trap(trap) => records.push(("trap", Value::Record(view(trap)))),
-            TriggerClass::MusicVolume(music) => records.push(("music_volume", Value::Record(view(music)))),
-            _ => {}
-        }
+        ]);
+        records.extend(class_record);
         records
     }
 

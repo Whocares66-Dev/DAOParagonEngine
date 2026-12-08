@@ -13,6 +13,8 @@ use crate::world::World;
 use crate::world::game::Data;
 use crate::world::placement;
 use crate::world::state::object;
+use crate::world::state::object::place::Place;
+use crate::world::state::object_table::Objects;
 
 /// A post-campaign save's kind as the loading state carries it ([`crate::save::ask::SaveKind::PostCampaign`]).
 const SAVE_KIND_POST_CAMPAIGN: i32 = crate::save::ask::SaveKind::PostCampaign as i32;
@@ -101,8 +103,12 @@ impl ListEntry {
     /// An entry as it is read: the area's name, its list's, and the Area_ID its element of the list's Area_List holds,
     /// if it has one.
     pub fn read(area: &str, list: &str, area_id: Option<u32>) -> Self {
+        Self::from_tag(area.to_owned(), list, area_id)
+    }
+
+    fn from_tag(area: String, list: &str, area_id: Option<u32>) -> Self {
         Self {
-            area: area.to_owned(),
+            area,
             list: list.to_owned(),
             id: area_id.filter(|id| *id != NO_AREA_ID),
         }
@@ -126,7 +132,7 @@ pub fn read_areas(
         .filter_map(|(name, id)| {
             let name = name.as_deref()?.to_ascii_lowercase();
             let area = tag_of(&name).filter(|t| !t.is_empty()).unwrap_or(name);
-            Some(ListEntry::read(&area, list, *id))
+            Some(ListEntry::from_tag(area, list, *id))
         })
         .collect()
 }
@@ -134,11 +140,11 @@ pub fn read_areas(
 impl ListOrder {
     /// The areas of a list, by tag, in the order its entries are read.
     pub fn areas(&self, list: &str) -> Vec<&str> {
-        self.0
-            .iter()
-            .filter(|e| e.list == list)
-            .map(|e| e.area.as_str())
-            .collect()
+        self.area_tags(list).collect()
+    }
+
+    fn area_tags<'a>(&'a self, list: &str) -> impl Iterator<Item = &'a str> {
+        self.0.iter().filter(move |e| e.list == list).map(|e| e.area.as_str())
     }
 
     /// The id the entry of an area of a list holds, the area found by its tag without case: none where the list has no
@@ -154,15 +160,15 @@ impl ListOrder {
 /// The area object of a tag, compared without case as the module's area map is keyed (`CClientExoApp::GetAreaById` on
 /// the id the list's entry holds, called at 0x006FACDF): none where it is not built.
 pub fn area_named(world: &World, tag: &str) -> Option<u32> {
-    world
-        .ids()
-        .into_iter()
-        .filter(|id| {
-            world
-                .get(*id)
-                .is_some_and(|o| o.kind == object::ObjectType::Area && o.tag.eq_ignore_ascii_case(tag))
-        })
-        .min()
+    built_areas(world).find_map(|(id, area)| area.tag.eq_ignore_ascii_case(tag).then_some(id))
+}
+
+fn built_areas(world: &World) -> impl Iterator<Item = (u32, &object::Object)> {
+    let ecs = world.ecs();
+    ecs.resource::<Objects>().iter().filter_map(|(id, entity)| {
+        let area = ecs.get::<object::Object>(entity)?;
+        (area.kind == object::ObjectType::Area).then_some((id, area))
+    })
 }
 
 /// The areas of the list `arrived` is in whose load is still to run, by tag, in the list's order:
@@ -184,12 +190,12 @@ pub fn areas_to_build(world: &World, arrived: &str) -> Vec<String> {
     let Some(list) = world.list_named(arrived) else {
         return vec![arrived.to_owned()];
     };
+    let built: Vec<_> = built_areas(world).map(|(_, area)| area.tag.as_str()).collect();
     let mut order: Vec<String> = world
         .module_lists()
         .list_order
-        .areas(&list)
-        .into_iter()
-        .filter(|tag| tag.eq_ignore_ascii_case(arrived) || area_named(world, tag).is_none())
+        .area_tags(&list)
+        .filter(|tag| tag.eq_ignore_ascii_case(arrived) || !built.iter().any(|area| area.eq_ignore_ascii_case(tag)))
         .map(str::to_owned)
         .collect();
     if !order.iter().any(|tag| tag.eq_ignore_ascii_case(arrived)) {
@@ -242,26 +248,23 @@ pub fn areas_in_list_order(world: &World) -> Vec<u32> {
     let Some(list) = world.current_list() else {
         return Vec::new();
     };
+    let built: Vec<_> = built_areas(world).collect();
     let mut ordered: Vec<u32> = world
         .module_lists()
         .list_order
-        .areas(list)
-        .into_iter()
-        .filter_map(|tag| area_named(world, tag))
-        .collect();
-    let mut rest: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|id| {
-            !ordered.contains(id)
-                && world
-                    .get(*id)
-                    .is_some_and(|o| o.kind == object::ObjectType::Area && o.list == list)
+        .area_tags(list)
+        .filter_map(|tag| {
+            built
+                .iter()
+                .find_map(|(id, area)| area.tag.eq_ignore_ascii_case(tag).then_some(*id))
         })
         .collect();
-    rest.sort_unstable();
     ordered.dedup();
-    ordered.extend(rest);
+    for (id, area) in built {
+        if area.list == list && !ordered.contains(&id) {
+            ordered.push(id);
+        }
+    }
     ordered
 }
 
@@ -274,39 +277,41 @@ pub fn areas_in_list_order(world: &World) -> Vec<u32> {
 /// under the same ids. Answers the objects let go, the areas excluded, in id order.
 pub fn drop_area_list(world: &mut World, areas: &[u32]) -> Vec<u32> {
     use object::ObjectType;
-    if !areas.is_empty() {
-        crate::game::combat::projectile_manager::clear_projectiles(world);
+    if areas.is_empty() {
+        world.unload(&[]);
+        return Vec::new();
     }
-    let travelling = membership::travelling(world);
-    let mut gone: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|id| {
-            world.get(*id).zip(world.place(*id)).is_some_and(|(o, place)| {
-                areas.contains(&place.area)
-                    && matches!(
-                        o.kind,
-                        ObjectType::Creature
-                            | ObjectType::Placeable
-                            | ObjectType::Trigger
-                            | ObjectType::Store
-                            | ObjectType::Waypoint
-                            | ObjectType::AreaOfEffect
-                            | ObjectType::Sound
-                    )
-                    && !travelling.contains(id)
-            })
+    crate::game::combat::projectile_manager::clear_projectiles(world);
+    let ecs = world.ecs();
+    let travelling = world.party_state().membership.pool();
+    let mut gone: Vec<u32> = ecs
+        .resource::<Objects>()
+        .iter()
+        .filter_map(|(id, entity)| {
+            let o = ecs.get::<object::Object>(entity)?;
+            (matches!(
+                o.kind,
+                ObjectType::Creature
+                    | ObjectType::Placeable
+                    | ObjectType::Trigger
+                    | ObjectType::Store
+                    | ObjectType::Waypoint
+                    | ObjectType::AreaOfEffect
+                    | ObjectType::Sound
+            ) && ecs.get::<Place>(entity).is_some_and(|p| areas.contains(&p.area))
+                && !travelling.contains(&id))
+            .then_some(id)
         })
         .collect();
-    gone.sort_unstable();
     for area in areas {
         if let Some(tag) = world.get(*area).map(|a| a.tag.clone()) {
             world.frame_effects_mut().destroy_area(&tag); // `~CCArea` 0x0068A7E0
         }
     }
-    let mut unloaded = gone.clone();
-    unloaded.extend_from_slice(areas);
-    world.unload(&unloaded);
+    let object_count = gone.len();
+    gone.extend_from_slice(areas);
+    world.unload(&gone);
+    gone.truncate(object_count);
     gone
 }
 
@@ -377,8 +382,12 @@ pub fn place_party(
     let Some(area) = world.place(hero).map(|h| h.area) else {
         return Vec::new();
     };
-    let plays: Vec<u32> = membership::members(world)
-        .into_iter()
+    let plays: Vec<u32> = world
+        .party_state()
+        .membership
+        .active()
+        .iter()
+        .copied()
         .filter(|m| world.get(*m).is_some())
         .collect();
     let controlled = selection::controlled(world.party_state());
@@ -395,8 +404,7 @@ pub fn place_party(
         world.tell(crate::world::state::movement_controller::HardStopped { creature: m });
         world.tell(crate::world::state::movement_controller::PathCleared { creature: m });
     }
-    let rest: Vec<u32> = pool.into_iter().filter(|m| *m != hero && !plays.contains(m)).collect();
-    for m in rest {
+    for m in pool.into_iter().filter(|m| *m != hero && !plays.contains(m)) {
         world.put_in_area(m, area);
         object::set_object_active(world, m, false); // CCObject::SetActive 0x00698CD0
     }
