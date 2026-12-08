@@ -528,7 +528,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         let creature = resref.ends_with(".utc");
         let file = Template::parse(&bytes).ok()?;
         let kind = resref.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
-        let t = crate::templates::script_from_template(self.install, &file, &kind)?;
+        let t = crate::templates::script_from_template(self.install, &file, &kind);
         // Each kind by paragon-formats' typed view.
         let (tag, appearance) = if creature {
             let c = file.creature();
@@ -632,9 +632,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         let Ok(bytes) = self.install.read(&format!("{resref}.utp")) else {
             return Vec::new();
         };
-        Template::parse(&bytes)
-            .map(|file| template_item_list(&file.placeable().item_list(), false))
-            .unwrap_or_default()
+        Template::parse(&bytes).map_or_default(|file| template_item_list(&file.placeable().item_list(), false))
     }
 }
 

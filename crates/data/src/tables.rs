@@ -13,7 +13,7 @@
 //! DAOLib's merge did not ([`m2da`] says where): a column is found among the first part's columns alone, and a cell is
 //! read by that column's ordinal in its row's own part.
 
-use daolib_sys::Index;
+use daolib_sys::{GdaTables, Index};
 use paragon_formats::{gda, m2da};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -112,14 +112,12 @@ impl File {
     }
 }
 
-/// The tables read of one install, kept on it.
+/// Row-ID indexes for the shared table files, kept on the install.
 #[derive(Default)]
 struct Kept {
     /// Each table file asked for, by its name in lower case: the copy the game takes; none where there is none or it
     /// is no table.
     files: Mutex<HashMap<String, Option<Arc<File>>>>,
-    /// The game's table store: m2da_base and every worksheet it names, merged.
-    store: OnceLock<m2da::Store>,
 }
 
 impl Kept {
@@ -129,40 +127,19 @@ impl Kept {
 
     /// A table file by its name ("apr_base.gda", any case), read the first time it is asked for.
     fn file(&self, index: &Index, name: &str) -> Option<Arc<File>> {
-        let name = name.to_ascii_lowercase();
-        if let Some(file) = self
-            .files
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&name)
-        {
-            return file.clone();
-        }
-        let file = (|| {
-            let table = gda::Table::parse(index.read(&name).ok()?).ok()?;
-            Some(Arc::new(File {
-                id_column: table.find_column(gda::ID),
-                table: Arc::new(table),
-                rows: OnceLock::new(),
-            }))
-        })();
-        self.files
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(name)
-            .or_insert(file)
-            .clone()
-    }
-
-    /// The store, built the first time it is asked for from the listing of every `.gda` the install has, in the
-    /// game's order (`ResMan::ListNames`, the index's listing), each file read once with the others asked for.
-    fn store(&self, index: &Index) -> &m2da::Store {
-        self.store.get_or_init(|| {
-            let listing = index.listed_files(".gda").unwrap_or_default();
-            m2da::Store::load(&listing, |name: &str| {
-                self.file(index, name).map(|file| Arc::clone(&file.table))
+        let key = name.to_ascii_lowercase();
+        let mut files = self.files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        files
+            .entry(key)
+            .or_insert_with(|| {
+                let table = GdaTables::of(index).file(index, name)?;
+                Some(Arc::new(File {
+                    id_column: table.find_column(gda::ID),
+                    table,
+                    rows: OnceLock::new(),
+                }))
             })
-        })
+            .clone()
     }
 
     /// A table file with an ID column.
@@ -174,8 +151,8 @@ impl Kept {
     }
 
     /// A merged table by its m2da_base number.
-    fn worksheet<'s>(&'s self, index: &Index, worksheet: i32) -> Result<&'s m2da::Merged> {
-        match self.store(index).find_table(worksheet) {
+    fn worksheet<'s>(tables: &'s GdaTables, index: &Index, worksheet: i32) -> Result<&'s m2da::Merged> {
+        match tables.worksheet(index, worksheet) {
             Some(merged) => Ok(merged),
             None => missing(format!("m2da_base names no worksheet {worksheet}")),
         }
@@ -291,8 +268,8 @@ impl Tables for Index {
     }
 
     fn worksheet_cell_hashed(&self, worksheet: i32, row: i32, column: u32) -> Result<Cell> {
-        let kept = Kept::of(self);
-        let merged = kept.worksheet(self, worksheet)?;
+        let kept = GdaTables::of(self);
+        let merged = Kept::worksheet(&kept, self, worksheet)?;
         let at = Kept::worksheet_row_index(merged, worksheet, row)?;
         let Some(c) = merged.find_column(column) else {
             return missing(format!("worksheet {worksheet} has no column of hash {column:#010X}"));
@@ -306,8 +283,8 @@ impl Tables for Index {
     }
 
     fn worksheet_cell_is_float(&self, worksheet: i32, row: i32, column: u32) -> bool {
-        let kept = Kept::of(self);
-        let Ok(merged) = kept.worksheet(self, worksheet) else {
+        let kept = GdaTables::of(self);
+        let Ok(merged) = Kept::worksheet(&kept, self, worksheet) else {
             return false;
         };
         merged
@@ -317,23 +294,26 @@ impl Tables for Index {
     }
 
     fn worksheet_rows(&self, worksheet: i32) -> Result<Vec<i32>> {
-        let kept = Kept::of(self);
-        Ok(kept.worksheet(self, worksheet)?.rows().iter().map(|r| r.id).collect())
+        let kept = GdaTables::of(self);
+        Ok(Kept::worksheet(&kept, self, worksheet)?
+            .rows()
+            .iter()
+            .map(|r| r.id)
+            .collect())
     }
 
     fn worksheet_columns(&self, worksheet: i32) -> Result<Vec<u32>> {
-        let kept = Kept::of(self);
-        let merged = kept.worksheet(self, worksheet)?;
+        let kept = GdaTables::of(self);
+        let merged = Kept::worksheet(&kept, self, worksheet)?;
         Ok(merged
             .parts()
             .first()
-            .map(|first| first.columns().iter().map(|c| c.hash).collect())
-            .unwrap_or_default())
+            .map_or_default(|first| first.columns().iter().map(|c| c.hash).collect()))
     }
 
     fn worksheet_row(&self, worksheet: i32, id: i32) -> Result<Row> {
-        let kept = Kept::of(self);
-        let merged = kept.worksheet(self, worksheet)?;
+        let kept = GdaTables::of(self);
+        let merged = Kept::worksheet(&kept, self, worksheet)?;
         let at = Kept::worksheet_row_index(merged, worksheet, id)?;
         let Some(first) = merged.parts().first() else {
             return Ok(Row(Vec::new()));
@@ -371,11 +351,40 @@ pub fn area_grade(install: &Index, area: i32) -> Result<AreaGrade> {
         curve: row
             .get("ColorCurves")
             .and_then(Cell::text)
-            .map(str::to_owned)
-            .unwrap_or_default(),
+            .map_or_default(str::to_owned),
         brightness: number("HSVBrightness"),
         contrast: number("HSVContrast"),
         hue: number("HSVHue"),
         saturation: number("HSVSaturation"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_reads_and_merged_parts_share_the_daolib_cache() {
+        let Some(index) = crate::test_support::install() else {
+            return;
+        };
+        let shared = GdaTables::of(&index);
+        let data = Kept::of(&index);
+        let file = data.file(&index, "APR_BASE.GDA").expect("appearance table");
+        assert!(Arc::ptr_eq(&file.table, &shared.file(&index, "apr_base.gda").unwrap()));
+        let merged = Kept::worksheet(&shared, &index, 2).expect("appearances worksheet");
+        assert!(merged.parts().iter().any(|part| Arc::ptr_eq(part, &file.table)));
+        assert_eq!(
+            index.worksheet_rows(2).unwrap(),
+            merged.rows().iter().map(|row| row.id).collect::<Vec<_>>()
+        );
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    assert!(Arc::ptr_eq(&GdaTables::of(&index), &shared));
+                    assert!(Arc::ptr_eq(&shared.file(&index, "APR_BASE.GDA").unwrap(), &file.table));
+                });
+            }
+        });
+    }
 }

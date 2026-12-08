@@ -29,49 +29,50 @@ fn error(e: impl std::fmt::Display) -> Error {
     Error(e.to_string())
 }
 
+type GdaFile = OnceLock<Option<Arc<gda::Table>>>;
+
 /// The data tables read of one install, kept on it ([`Index::kept`]): each table file asked for, and the game's table
 /// store (m2da_base and every worksheet it names, merged as `GdaStore::Load` 0x004E0BF0 merges them) built the first
 /// time a merged table is asked for.
 #[derive(Default)]
-pub(crate) struct Tables {
+pub struct GdaTables {
     /// Each table file by its name in lower case: the copy the game takes; none where there is none or it is no table.
-    files: Mutex<HashMap<String, Option<Arc<gda::Table>>>>,
+    files: Mutex<HashMap<String, Arc<GdaFile>>>,
     store: OnceLock<m2da::Store>,
 }
 
-impl Tables {
+pub(crate) type Tables = GdaTables;
+
+impl GdaTables {
     /// The tables kept on an install.
-    pub(crate) fn of(index: &Index) -> Arc<Self> {
+    pub fn of(index: &Index) -> Arc<Self> {
         index.kept(Self::default)
     }
 
     /// A table file by its name ("apr_base.gda", any case), read the first time it is asked for.
-    pub(crate) fn file(&self, index: &Index, name: &str) -> Option<Arc<gda::Table>> {
-        let name = name.to_ascii_lowercase();
-        if let Some(found) = self
+    pub fn file(&self, index: &Index, name: &str) -> Option<Arc<gda::Table>> {
+        let key = name.to_ascii_lowercase();
+        // Reserve the entry before reading: concurrent callers share one parse, including failures.
+        let file = self
             .files
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&name)
-        {
-            return found.clone();
-        }
-        let table = index
-            .read(&name)
-            .ok()
-            .and_then(|bytes| gda::Table::parse(&*bytes).ok())
-            .map(Arc::new);
-        self.files
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(name)
-            .or_insert(table)
-            .clone()
+            .entry(key)
+            .or_default()
+            .clone();
+        file.get_or_init(|| {
+            index
+                .read(name)
+                .ok()
+                .and_then(|bytes| gda::Table::parse(bytes).ok())
+                .map(Arc::new)
+        })
+        .clone()
     }
 
     /// The table store, built the first time it is asked for from every `.gda` the install lists, in the game's order
     /// (`ResMan::ListNames`, [`Index::listed_files`]).
-    pub(crate) fn store(&self, index: &Index) -> &m2da::Store {
+    pub fn store(&self, index: &Index) -> &m2da::Store {
         self.store.get_or_init(|| {
             let listing = index.listed_files(".gda").unwrap_or_default();
             m2da::Store::load(&listing, |name: &str| self.file(index, name))
@@ -79,7 +80,7 @@ impl Tables {
     }
 
     /// A merged table by its m2da_base number.
-    pub(crate) fn worksheet(&self, index: &Index, worksheet: i32) -> Option<&m2da::Merged> {
+    pub fn worksheet(&self, index: &Index, worksheet: i32) -> Option<&m2da::Merged> {
         self.store(index).find_table(worksheet)
     }
 }

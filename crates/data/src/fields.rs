@@ -193,8 +193,7 @@ pub fn write_looping_animations(bytes: &[u8], save: &daolib_sys::save::Save) -> 
         .and_then(|p| p.child(labels::PLAYER_CHAR_CHAR));
     let pool = root
         .child(labels::PARTY_LIST)
-        .map(|p| p.list(labels::PARTY_POOL_MEMBERS))
-        .unwrap_or_default();
+        .map_or_default(|p| p.list(labels::PARTY_POOL_MEMBERS));
     let areas = root
         .list(labels::AREA_LIST)
         .into_iter()

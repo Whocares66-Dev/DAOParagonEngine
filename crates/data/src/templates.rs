@@ -69,28 +69,22 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
     }
     let bytes = install.read(template).ok()?;
     let file = Template::parse(&bytes).ok()?;
-    script_from_template(install, &file, &kind)
+    Some(script_from_template(install, &file, &kind))
 }
 
 /// Reads script state from the same parsed template used for its other fields.
-pub(crate) fn script_from_template(install: &Index, file: &Template<'_>, kind: &str) -> Option<TemplateScript> {
+pub(crate) fn script_from_template(install: &Index, file: &Template<'_>, kind: &str) -> TemplateScript {
     match kind {
-        "utc" => Some(creature_script(install, &file.creature())),
+        "utc" => creature_script(install, &file.creature()),
         // An item's template carries a VarTable and nothing else of what the script world takes.
-        "uti" => Some(TemplateScript::of_script(
-            String::new(),
-            locals_of(&file.item().var_table()),
-        )),
-        "utp" => Some(placeable_script(&file.placeable())),
+        "uti" => TemplateScript::of_script(String::new(), locals_of(&file.item().var_table())),
+        "utp" => placeable_script(&file.placeable()),
         "utm" => {
             // A store's template carries a script and a VarTable and nothing else of what the script world takes.
             let store = file.store();
-            Some(TemplateScript::of_script(
-                store.event_script().unwrap_or_default(),
-                locals_of(&store.var_table()),
-            ))
+            TemplateScript::of_script(store.event_script().unwrap_or_default(), locals_of(&store.var_table()))
         }
-        _ => Some(trigger_script(&file.trigger())),
+        _ => trigger_script(&file.trigger()),
     }
 }
 
@@ -134,13 +128,12 @@ fn ability_list(file: &Creature<'_>, kind: i32) -> Vec<i32> {
     [AbilityList::Talents, AbilityList::Spells, AbilityList::Skills]
         .into_iter()
         .find(|list| *list as i32 == kind)
-        .map(|list| {
+        .map_or_default(|list| {
             file.abilities(list)
                 .into_iter()
                 .map(|n| n.unwrap_or(paragon_core::game::abilities::lists::NO_TEMPLATE_ABILITY))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// A creature template's script, VarTable, state and abilities, through paragon-formats' typed view.

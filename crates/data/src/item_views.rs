@@ -144,8 +144,8 @@ pub fn item_view(
     let template = cache.template(install, talks, &o.resref).clone();
     let base = cache.base(install, talks, data.base_item).clone();
     let name = template.name.or(base.name).unwrap_or_else(|| o.tag.clone());
-    let variation_icon = cache.variation_icon(install, data.base_item, data.variation).to_owned();
-    let icon = icon_of(template.icon.as_deref(), &variation_icon, &base.icon);
+    let variation_icon = cache.variation_icon(install, data.base_item, data.variation);
+    let icon = icon_of(template.icon.as_deref(), variation_icon, &base.icon);
     let restrictions = data
         .props
         .properties
@@ -203,12 +203,12 @@ pub fn gone_item_view(
     id: u32,
     copy: &paragon_core::gui::quickbar::QuickSlot,
 ) -> paragon_core::gui::tree::ItemView {
-    let template = cache.template(install, talks, &copy.template).clone();
+    let template = cache.template(install, talks, &copy.template);
     paragon_core::gui::tree::ItemView {
         id,
         tag: copy.tag.clone(),
-        name: template.name.unwrap_or_else(|| copy.tag.clone()),
-        icon: template.icon.unwrap_or_default(),
+        name: template.name.clone().unwrap_or_else(|| copy.tag.clone()),
+        icon: template.icon.clone().unwrap_or_default(),
         stack: 0,
         ability: paragon_core::game::items::can_use::NO_ITEM_ABILITY,
         ..Default::default()

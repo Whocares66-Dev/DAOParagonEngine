@@ -198,7 +198,7 @@ fn save_of(s: read::Save, file: &Arc<[u8]>) -> Result<model::Save, String> {
     let mut save = model::Save::from_parts(
         campaign(s.campaign),
         creature(hero),
-        s.party.map(party).unwrap_or_default(),
+        s.party.map_or_default(party),
         s.areas.into_iter().map(|a| area(a, file)).collect(),
         area_tags,
         s.seconds_played,
