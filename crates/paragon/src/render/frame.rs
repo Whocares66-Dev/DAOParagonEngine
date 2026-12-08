@@ -279,16 +279,35 @@ fn curve_white(picture: &paragon_assets::Picture) -> Vec3 {
 /// So an area naming a curve the game lacks draws through default_missing, not the default curve
 /// (GetColorCurveTextureRef 0x004560D0 takes the default only for no area curve), and so does the start-up's default
 /// curve where da_defaultcc is missing.
+fn curve_in_frame_space(picture: &paragon_assets::Picture, hdr: bool) -> (Vec3, Image) {
+    let white = curve_white(picture);
+    if hdr {
+        (
+            crate::render::frame_space::srgb_to_linear_rgb(white),
+            crate::convert::with_mips(
+                picture,
+                bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+                |_| {},
+            ),
+        )
+    } else {
+        (white, crate::render::stored_image(picture))
+    }
+}
+
 fn load_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option<ColourCurve> {
     let file = texture_manager_load_file(name, |f| install.has(f))?;
     match install
         .read_shipped(&file)
         .and_then(|bytes| paragon_assets::Picture::decode(&bytes, false))
     {
-        Ok(picture) => Some(ColourCurve {
-            white: curve_white(&picture),
-            image: images.add(crate::render::stored_image(&picture)),
-        }),
+        Ok(picture) => {
+            let (white, image) = curve_in_frame_space(&picture, !crate::render::frame_space::vanilla_gamma_enabled());
+            Some(ColourCurve {
+                white,
+                image: images.add(image),
+            })
+        }
         Err(e) => {
             warn!("{file}: {e}");
             None

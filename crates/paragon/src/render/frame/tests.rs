@@ -1381,6 +1381,27 @@ fn curve_white_samples_the_middle_and_keeps_full_range_without_white() {
 }
 
 #[test]
+fn curve_in_frame_space_prelinearizes_white_and_uses_srgb_format_in_hdr() {
+    use bevy::render::render_resource::TextureFormat;
+
+    let picture = paragon_assets::Picture {
+        width: 4,
+        height: 1,
+        rgba: [0, 0, 255, 0, 254, 128, 255, 0, 255, 254, 255, 0, 255, 255, 255, 0].into(),
+    };
+    let (vanilla_white, vanilla_image) = curve_in_frame_space(&picture, false);
+    assert_eq!(vanilla_white, Vec3::new(0.5, 0.75, 0.125));
+    assert_eq!(vanilla_image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+
+    let (hdr_white, hdr_image) = curve_in_frame_space(&picture, true);
+    assert!(
+        hdr_white.abs_diff_eq(crate::render::frame_space::srgb_to_linear_rgb(vanilla_white), 1e-6),
+        "{hdr_white}"
+    );
+    assert_eq!(hdr_image.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
+}
+
+#[test]
 fn cache_frame_parameters_only_dirties_frame_effects_when_planes_change() {
     let mut app = App::new();
     app.init_resource::<FrameEffects>()

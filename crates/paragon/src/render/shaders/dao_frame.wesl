@@ -57,9 +57,10 @@ fn out(c: vec3<f32>) -> vec4<f32> {
 @if(DAO_HDR_FRAME)
 fn hdr_bloom_mask(c: vec4<f32>, brightness: f32, contrast: f32) -> vec4<f32> {
     let rgb = max(c.rgb, vec3<f32>(0.0));
-    let weight = max(dot(rgb, LUMA) + brightness, 0.0) * max(1.0 + contrast, 0.0);
+    let energy = max(dot(rgb, LUMA), 0.6 * max(rgb.r, max(rgb.g, rgb.b)));
+    let weight = max(energy + brightness, 0.0) * max(1.0 + contrast, 0.0);
     let mask_rgb = rgb * weight;
-    return vec4<f32>(mask_rgb / (1.0 + 0.25 * mask_rgb), saturate(c.a * weight));
+    return vec4<f32>(mask_rgb / (1.0 + 0.15 * mask_rgb), saturate(c.a * weight));
 }
 
 @fragment
@@ -196,18 +197,39 @@ fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return out(original + t * (hsl(blurred) - original));
 }
 
-// A per-channel rational shoulder. In units of each channel's white, its slope
-// matches the linear segment at the knee and reaches zero at the 1.5 white point.
+// White-preserving rotated AgX-style gamut inset and exact inverse outset (column-major).
+// Below the highlight knee `AGX_OUTSET * AGX_INSET` is the exact identity; above the knee,
+// channel compression rotates bright red through golden-yellow toward white (never salmon/pink),
+// bright blue through ice-cyan toward white (never ACES purple), and green/neutral cleanly to white.
 @if(DAO_HDR_FRAME)
-fn shoulder(colour: vec3<f32>, white: vec3<f32>) -> vec3<f32> {
-    const KNEE: f32 = 0.76;
-    const RANGE: f32 = 1.5;
-    let normalized = colour / white;
-    let t = saturate((normalized - KNEE) / (RANGE - KNEE));
-    let remaining = 1.0 - t;
-    let shape = (RANGE - KNEE) / (1.0 - KNEE) - 2.0;
-    let rolled = 1.0 - (1.0 - KNEE) * remaining * remaining / (1.0 + shape * t);
-    return clamp(select(rolled * white, colour, normalized <= vec3<f32>(KNEE)), vec3<f32>(0.0), white);
+const AGX_INSET: mat3x3<f32> = mat3x3<f32>(
+    vec3<f32>(0.84000000, 0.07500000, 0.02200000),
+    vec3<f32>(0.13500000, 0.84000000, 0.13800000),
+    vec3<f32>(0.02500000, 0.08500000, 0.84000000),
+);
+@if(DAO_HDR_FRAME)
+const AGX_OUTSET: mat3x3<f32> = mat3x3<f32>(
+    vec3<f32>(1.20800146, -0.10642502, -0.01415402),
+    vec3<f32>(-0.19141880, 1.22746542, -0.19664168),
+    vec3<f32>(-0.01658267, -0.12104040, 1.21079571),
+);
+
+// Smooth rational highlight compression in linear light above `start`, matching identity below it.
+@if(DAO_HDR_FRAME)
+fn compress_highlight(v: vec3<f32>, start: f32) -> vec3<f32> {
+    let d = 1.0 - start;
+    let rolled = 1.0 - (d * d) / (max(v, vec3<f32>(start)) + d - start);
+    return select(rolled, v, v <= vec3<f32>(start));
+}
+
+// Pure linear-light AgX highlight compression normalized by the pre-linearized area white point.
+@if(DAO_HDR_FRAME)
+fn tonemap_linear(linear: vec3<f32>, white_lin: vec3<f32>) -> vec3<f32> {
+    const START: f32 = 0.50;
+    let scale = max(white_lin, vec3<f32>(0.001));
+    let c = max(linear, vec3<f32>(0.0)) / scale;
+    let rolled = compress_highlight(AGX_INSET * c, START);
+    return clamp(AGX_OUTSET * rolled, vec3<f32>(0.0), vec3<f32>(1.0)) * scale;
 }
 
 @if(DAO_HDR_FRAME)
@@ -221,22 +243,24 @@ fn lift_shadows(linear: vec3<f32>) -> vec3<f32> {
 // HSLMatrix.psh (da_hsvmatrix), from elgara-agent's decompilation (DAOElgaraShaders,
 // build/scratch/hlsl-work/hslmatrix.psh.fxo.hlsl): each channel a row of the colour matrix dotted with (r, g, b, 1), then
 // looked up in the area's curve, a 256 by 1 texture sampled at v = 0.5, linear and clamped; its alpha unchanged.
+// In HDR, linear tonemapping runs before the sRGB HSL/curve lookup, and the curve texture is uploaded as Rgba8UnormSrgb
+// so hardware decodes the graded output straight back into linear light.
 @fragment
 fn grade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let input = textureSample(source, linear_sampler, in.uv);
     @if(DAO_HDR_FRAME)
-    let m = shoulder(hsl(linear_to_srgb_extended(lift_shadows(input.rgb))), values.v[5].xyz);
+    let m = hsl(linear_to_srgb_extended(tonemap_linear(lift_shadows(input.rgb), values.v[5].xyz)));
     @if(!DAO_HDR_FRAME)
     let m = hsl(input.rgb);
-    let curve_srgb = vec3<f32>(
+    let curve = vec3<f32>(
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.r, 0.5), 0.0).r,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.g, 0.5), 0.0).g,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.b, 0.5), 0.0).b,
     );
     @if(DAO_HDR_FRAME)
-    return vec4<f32>(srgb_to_linear_extended(curve_srgb), input.a);
+    return vec4<f32>(curve, input.a);
     @if(!DAO_HDR_FRAME)
-    return vec4<f32>(saturate(curve_srgb), input.a);
+    return vec4<f32>(saturate(curve), input.a);
 }
 
 // LinearFade.psh (fDeltaT, fTimeToFade, vStartColour, vEndColour; its fxc listing): the start colour to the end, by the
@@ -253,11 +277,10 @@ fn color_fade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return colour;
 }
 
-// The same shoulder for a view with no area grade.
+// The same linear highlight roll-off for a view with no area grade.
 @if(DAO_HDR_FRAME)
 @fragment
 fn highlight_shoulder(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let colour = textureLoad(source, vec2<i32>(in.position.xy), 0);
-    let rolled = shoulder(linear_to_srgb_extended(colour.rgb), vec3<f32>(1.0));
-    return vec4<f32>(srgb_to_linear_extended(rolled), colour.a);
+    return vec4<f32>(tonemap_linear(colour.rgb, vec3<f32>(1.0)), colour.a);
 }

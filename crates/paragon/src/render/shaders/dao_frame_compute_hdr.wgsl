@@ -94,9 +94,10 @@ fn blur(coord: vec2<u32>, lane: u32, axis: vec2<f32>, kind: u32) {
 // Keep in sync with dao_frame.wesl. Bloom compositing is shared through the raster blend pass.
 fn hdr_bloom_mask(c: vec4<f32>, brightness: f32, contrast: f32) -> vec4<f32> {
     let rgb = max(c.rgb, vec3<f32>(0.0));
-    let weight = max(dot(rgb, LUMA) + brightness, 0.0) * max(1.0 + contrast, 0.0);
+    let energy = max(dot(rgb, LUMA), 0.6 * max(rgb.r, max(rgb.g, rgb.b)));
+    let weight = max(energy + brightness, 0.0) * max(1.0 + contrast, 0.0);
     let mask_rgb = rgb * weight;
-    return vec4<f32>(mask_rgb / (1.0 + 0.25 * mask_rgb), saturate(c.a * weight));
+    return vec4<f32>(mask_rgb / (1.0 + 0.15 * mask_rgb), saturate(c.a * weight));
 }
 
 @compute @workgroup_size(8, 8, 1)
