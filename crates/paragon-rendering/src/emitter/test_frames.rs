@@ -56,8 +56,7 @@ pub fn from_scale_rotation_translation<T: Placed>(scale: Vec3, rotation: Quat, t
 
 /// A vector's components, for a test's tolerance: the tests' own arithmetic, in a trait a test module brings in, so
 /// the vector types themselves hold nothing but the exe's operations.
-#[allow(clippy::wrong_self_convention)]
-pub trait Components {
+pub trait Components: Copy {
     fn abs(self) -> Self;
     fn max_element(self) -> f32;
     fn is_nan(self) -> bool;
