@@ -20,6 +20,7 @@ use crate::scripting::{Draws, rules};
 use crate::vector::ToCore;
 use crate::world::level::LevelRoot;
 use bevy::camera::primitives::{Aabb, Frustum, Sphere};
+use bevy::ecs::entity::EntityHashSet;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use paragon_core::rendering::emitter::blueprint::Emitter;
@@ -28,6 +29,7 @@ use paragon_core::rendering::emitter::emitter_cutoff_opacity;
 use paragon_core::rendering::emitter::instancing::Target;
 use paragon_core::rendering::emitter::orientation::Eye;
 use paragon_core::rendering::emitter::sim::{Frame, NodeFrame, ParticleScene, Pose, WorldShape, attachment_shapes};
+use std::cell::Cell;
 
 /// MSVC's `rand` as every emitter shares it (core's `Lcg`), as a resource.
 #[derive(Resource, Default)]
@@ -255,9 +257,14 @@ pub struct PlaceTeleport(pub Entity);
 
 #[derive(Default)]
 struct EmitterScratch {
-    teleported: Vec<Entity>,
+    teleported: EntityHashSet,
     shapes: Vec<WorldShape>,
     followed: Vec<WorldShape>,
+}
+
+thread_local! {
+    // The piped systems pass the owned set on the same thread.
+    static SILENT_EFFECTS: Cell<Option<EntityHashSet>> = const { Cell::new(None) };
 }
 
 /// What an emitter's drawing writes, and what moves it.
@@ -296,17 +303,17 @@ pub(crate) fn silent_effects(
     objects: Query<&Draws>,
 ) -> bevy::ecs::entity::EntityHashSet {
     let w = rules::rules(world);
-    effects
-        .iter()
-        .filter(|(_, effect)| {
-            let holder = effect
-                .key
-                .map(|(holder, _)| holder)
-                .or_else(|| objects.get(effect.owner).ok()?.id(world));
-            !paragon_core::world::creature::room_visibility::holder_emits(w, holder)
-        })
-        .map(|(entity, _)| entity)
-        .collect()
+    let mut silent = SILENT_EFFECTS.take().unwrap_or_default();
+    for (entity, effect) in &effects {
+        let holder = effect
+            .key
+            .map(|(holder, _)| holder)
+            .or_else(|| objects.get(effect.owner).ok()?.id(world));
+        if !paragon_core::world::creature::room_visibility::holder_emits(w, holder) {
+            silent.insert(entity);
+        }
+    }
+    silent
 }
 
 /// The scene's emitter manager (`EmitterManager::BeginUpdate` 0x0046E040 and the scene's distance fades,
@@ -314,7 +321,7 @@ pub(crate) fn silent_effects(
 /// each effect, its frame gathered, core's update and fill asked, and what they give drawn; an effect
 /// [`silent_effects`] found does not emit.
 pub(crate) fn simulate_emitters(
-    In(silent): In<bevy::ecs::entity::EntityHashSet>,
+    In(mut silent): In<bevy::ecs::entity::EntityHashSet>,
     mut commands: Commands,
     mut effects: Query<(Entity, &mut VisualEffect)>,
     globals: Query<&GlobalTransform>,
@@ -331,6 +338,8 @@ pub(crate) fn simulate_emitters(
     cutoff: Res<crate::camera::cutoff::RoofFade>,
 ) {
     let (Ok((root_entity, root)), Ok(camera)) = (roots.single(), cameras.single()) else {
+        silent.clear();
+        SILENT_EFFECTS.set(Some(silent));
         return;
     };
     let EmitterDraw {
@@ -369,9 +378,15 @@ pub(crate) fn simulate_emitters(
         right: eye_affine.transform_vector3(Vec3::X).normalize_or_zero().core(),
     };
     let in_level = |entity: Entity| globals.get(entity).ok().map(|g| to_level * g.affine());
+    let frustum = frusta.single().ok();
+    let real_seconds = real.delta_secs();
+    let physics_seconds = physics.as_ref().map_or(0.0, |p| p.seconds());
     for (effect_entity, mut effect) in &mut effects {
         let effect = &mut *effect;
-        let seen = effect_seen(effect, frusta.single().ok(), &globals);
+        if effect.emitters.is_empty() {
+            continue;
+        }
+        let seen = effect_seen(effect, frustum, &globals);
         let asset = &*effect.asset;
         // The Object's emit bit, which the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin).
         let emit = !silent.contains(&effect_entity);
@@ -390,7 +405,9 @@ pub(crate) fn simulate_emitters(
         // bit 8 (DAOLib dev/CAMERA.md, "The cutoff").
         let opacity = effect.opacity * emitter_cutoff_opacity(effect.cut_away, cutoff.shown);
         // The Object's orientation (`Object::GetOrientation` 0x0054F720): its model's root's turn in the level.
-        let orientation = in_level(effect.root).map_or(Quat::IDENTITY, |a| a.to_scale_rotation_translation().1);
+        let root_pose = in_level(effect.root);
+        let orientation = root_pose.map_or(Quat::IDENTITY, |a| a.to_scale_rotation_translation().1);
+        let teleported = teleported.contains(&effect.owner);
         for sim in &mut effect.emitters {
             let Some(emitter) = asset.emitter(sim.item()) else {
                 continue;
@@ -422,7 +439,7 @@ pub(crate) fn simulate_emitters(
             // models use 0 to 3 (DAOLib dev/EFFECTS.md, the emitter's fields); 4 and 5, the toolset's, are taken as 1.
             let carrier = match (emitter.particle_inheritance, node) {
                 (2, Some(n)) => parents.get(n).ok().map(ChildOf::parent).and_then(in_level),
-                (3, _) => in_level(effect.root),
+                (3, _) => root_pose,
                 _ => None,
             }
             .unwrap_or(now);
@@ -438,8 +455,8 @@ pub(crate) fn simulate_emitters(
             };
             let frame = Frame {
                 step: effect.step,
-                real_seconds: real.delta_secs(),
-                physics_seconds: physics.as_ref().map_or(0.0, |p| p.seconds()),
+                real_seconds,
+                physics_seconds,
                 node: node_frame(now),
                 carrier: pose(carrier),
                 orientation: orientation.core(),
@@ -447,7 +464,7 @@ pub(crate) fn simulate_emitters(
                 emit,
                 seen,
                 opacity,
-                teleported: teleported.contains(&effect.owner),
+                teleported,
                 presimulate: effect.presimulate,
                 eye,
                 scale: effect.scale,
@@ -460,7 +477,7 @@ pub(crate) fn simulate_emitters(
                 .or(lod_distances.last())
                 .copied()
                 .unwrap_or_default();
-            sim.fade_by_distance(real.delta_secs(), eye.at, reach);
+            sim.fade_by_distance(real_seconds, eye.at, reach);
             draw_splats(
                 sim.splats(),
                 sim.live().splat_colour,
@@ -500,6 +517,8 @@ pub(crate) fn simulate_emitters(
             show(&mut visibility, sim.mesh_entity, written.is_some());
         }
     }
+    silent.clear();
+    SILENT_EFFECTS.set(Some(silent));
 }
 
 /// A bound shape in the level's space (what the physics scene's world getters give the sampler), `at` its node's place

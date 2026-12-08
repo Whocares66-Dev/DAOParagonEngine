@@ -42,7 +42,7 @@ use crate::vector::{ToCore, ToGlam};
 use crate::world::level::LevelRoot;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Frustum;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use paragon_assets::Cloth;
@@ -180,15 +180,15 @@ impl Sheet {
     /// The vertex normals of the sheet as it lies, area weighted.
     pub fn normals(&self) -> Vec<Vec3> {
         let mut normals = vec![Vec3::ZERO; self.places.len()];
-        self.fill_normals(&mut normals);
+        Self::fill_normals(&self.places, &self.indices, &mut normals);
         normals
     }
 
-    fn fill_normals(&self, normals: &mut [Vec3]) {
+    fn fill_normals(places: &[Vec3], indices: &[u32], normals: &mut [Vec3]) {
         normals.fill(Vec3::ZERO);
-        for t in self.indices.as_chunks::<3>().0 {
+        for t in indices.as_chunks::<3>().0 {
             let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
-            let n = (self.places[b] - self.places[a]).cross(self.places[c] - self.places[a]);
+            let n = (places[b] - places[a]).cross(places[c] - places[a]);
             normals[a] += n;
             normals[b] += n;
             normals[c] += n;
@@ -276,7 +276,20 @@ pub struct ClothNode {
     /// Whether its simulation is on (+0x447): on from the constructor (0x00564EB0, at 0x00564FF3), switched by a cut's
     /// TogglePhysics on the model's cloth ([`set_cloth_simulation_in_tree`]).
     simulating: bool,
-    attributes: Vec<(bevy::mesh::MeshVertexAttribute, bevy::mesh::VertexAttributeValues)>,
+    attributes: [(MeshVertexAttribute, VertexAttributeValues); 2],
+    solve_frame: Option<ClothSolveFrame>,
+}
+
+struct ClothSolveFrame {
+    local_from_game: Mat4,
+    wind: Vec3,
+    steps: u32,
+}
+
+#[derive(Default)]
+struct ClothScratch {
+    active: Vec<Entity>,
+    rest: Vec<Vec3>,
 }
 
 /// `GraphicsStructures::Object::SetClothSimulationInTree` (0x005429E0): every cloth node under `root`, `root` itself
@@ -337,10 +350,11 @@ impl ClothNode {
             far: false,
             in_view: true,
             simulating: true,
-            attributes: vec![
+            attributes: [
                 (Mesh::ATTRIBUTE_POSITION, Vec::<[f32; 3]>::new().into()),
                 (Mesh::ATTRIBUTE_NORMAL, Vec::<[f32; 3]>::new().into()),
             ],
+            solve_frame: None,
         }
     }
 
@@ -386,10 +400,11 @@ fn simulate_cloth(
     mut random: ResMut<ClothRandom>,
     cameras: Query<(&GlobalTransform, Option<&Frustum>), With<Camera3d>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
-    mut cloths: Query<(&mut ClothNode, &GlobalTransform, &InheritedVisibility)>,
+    mut cloths: Query<(Entity, &mut ClothNode, &GlobalTransform, &InheritedVisibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut writes: ResMut<VertexWrites>,
     mut compute_frames: Option<ResMut<compute::ClothComputeFrames>>,
+    mut scratch: Local<ClothScratch>,
 ) {
     if let Some(frames) = compute_frames.as_mut() {
         frames.frames.clear();
@@ -397,27 +412,28 @@ fn simulate_cloth(
     let Ok(root) = roots.single() else {
         return;
     };
-    let eye = cameras.iter().next();
     let dt = time.delta_secs();
     let to_game = root.affine().inverse();
-    let mut active = Vec::new();
-    for (mut cloth, node, shown) in &mut cloths {
-        let world_from_node = Mat4::from(to_game) * node.to_matrix();
+    let root_matrix = root.to_matrix();
+    let eye = cameras
+        .iter()
+        .next()
+        .map(|(eye, frustum)| (to_game.transform_point3(eye.translation()).core(), frustum));
+    let ClothScratch { active, rest } = &mut *scratch;
+    active.clear();
+    for (entity, mut cloth, node, shown) in &mut cloths {
         let sheet_born = cloth.sheet.is_none();
         if sheet_born {
-            let rest: Vec<Vec3> = cloth
-                .rest
-                .iter()
-                .map(|p| world_from_node.transform_point3(*p))
-                .collect();
-            let held = held_vertices(&rest, &cloth.attachments);
-            cloth.sheet = Some(Sheet::new(&rest, &cloth.indices, &held));
+            let world_from_node = Mat4::from(to_game) * node.to_matrix();
+            rest.clear();
+            rest.extend(cloth.rest.iter().map(|p| world_from_node.transform_point3(*p)));
+            let held = held_vertices(rest, &cloth.attachments);
+            cloth.sheet = Some(Sheet::new(rest, &cloth.indices, &held));
             cloth.wind = wind.0.map(GustTrain::new);
         }
         // The camera in the game's frame against the sheet's centre (0x00563A3A-0x00563A73), and the sheet's bounding
         // sphere against the camera's frustum (`IGenericMeshFrustumCuller::TestNode` 0x00A24930, its `TestSphere`).
-        if let Some((eye, frustum)) = eye {
-            let eye_game = to_game.transform_point3(eye.translation());
+        if let Some((eye_game, frustum)) = eye {
             let (centre, radius) = {
                 let places = &cloth.sheet.as_ref().expect("sheet").places;
                 let (low, high) = places
@@ -428,7 +444,7 @@ fn simulate_cloth(
                     bounding_sphere_radius(low.core(), high.core()),
                 )
             };
-            cloth.far = !is_near(eye_game.core() - centre);
+            cloth.far = !is_near(eye_game - centre);
             if let Some(frustum) = frustum {
                 // The frustum is the world's; the level's root is turned, not scaled, so the radius stands.
                 let sphere = bevy::camera::primitives::Sphere {
@@ -461,64 +477,70 @@ fn simulate_cloth(
                     .frames
                     .push(compute::Frame::new(sheet, &cloth.solver, blow, steps));
             }
-            active.push((cloth, node.to_matrix().inverse() * root.to_matrix(), blow, steps));
+            cloth.solve_frame = Some(ClothSolveFrame {
+                local_from_game: node.to_matrix().inverse() * root_matrix,
+                wind: blow,
+                steps,
+            });
+            active.push(entity);
         }
     }
-    if active.len() >= 2 {
-        bevy::tasks::ComputeTaskPool::get().scope(|scope| {
-            for (cloth, local, blow, steps) in &mut active {
-                scope.spawn(async move {
-                    cloth.solve(*local, *blow, *steps);
-                });
+    match active.as_slice() {
+        [] => return,
+        [entity] => cloths.get_mut(*entity).expect("active cloth").1.solve(),
+        _ => cloths.par_iter_mut().for_each(|(_, mut cloth, _, _)| {
+            if cloth.solve_frame.is_some() {
+                cloth.solve();
             }
-        });
-    } else if let Some((cloth, local, blow, steps)) = active.first_mut() {
-        cloth.solve(*local, *blow, *steps);
+        }),
     }
     // Mesh writes stay ordered, including when two nodes share a mesh handle.
-    for (mut cloth, _, _, _) in active {
+    let mut solved = cloths.iter_many_mut(active.iter().copied()).matched();
+    while let Some((_, mut cloth, _, _)) = solved.fetch_next() {
         let cloth = &mut *cloth;
         writes.write_reusing(&mut meshes, &cloth.mesh, &mut cloth.attributes, None);
     }
 }
 
 impl ClothNode {
-    fn solve(&mut self, local_from_game: Mat4, blow: Vec3, steps: u32) {
+    fn solve(&mut self) {
+        let ClothSolveFrame {
+            local_from_game,
+            wind,
+            steps,
+        } = self.solve_frame.take().expect("active cloth");
         let sheet = self.sheet.as_mut().expect("sheet");
         for _ in 0..steps {
-            sheet.step(MAX_TIMESTEP, &self.solver, blow);
+            sheet.step(MAX_TIMESTEP, &self.solver, wind);
         }
-        let mut normals = std::mem::take(&mut sheet.normals);
-        sheet.fill_normals(&mut normals);
+        Sheet::fill_normals(&sheet.places, &sheet.indices, &mut sheet.normals);
         let local = Mat3::from_mat4(local_from_game);
-        for ((attribute, values), is_normal) in self.attributes.iter_mut().zip([false, true]) {
-            if !matches!(values, bevy::mesh::VertexAttributeValues::Float32x3(_)) {
-                *values = Vec::<[f32; 3]>::new().into();
-            }
-            let bevy::mesh::VertexAttributeValues::Float32x3(values) = values else {
-                unreachable!()
-            };
-            values.clear();
-            if is_normal {
-                values.extend(normals.iter().map(|n| (local * *n).normalize_or(Vec3::Y).to_array()));
-            } else {
-                values.extend(
-                    sheet
-                        .places
-                        .iter()
-                        .map(|p| local_from_game.transform_point3(*p).to_array()),
-                );
-            }
-            debug_assert_eq!(
-                attribute.id,
-                if is_normal {
-                    Mesh::ATTRIBUTE_NORMAL.id
-                } else {
-                    Mesh::ATTRIBUTE_POSITION.id
-                }
-            );
-        }
-        sheet.normals = normals;
+        let [(_, positions), (_, normals)] = &mut self.attributes;
+        fill_cloth_attribute(
+            positions,
+            sheet
+                .places
+                .iter()
+                .map(|p| local_from_game.transform_point3(*p).to_array()),
+        );
+        fill_cloth_attribute(
+            normals,
+            sheet
+                .normals
+                .iter()
+                .map(|n| (local * *n).normalize_or(Vec3::Y).to_array()),
+        );
+    }
+}
+
+fn fill_cloth_attribute(values: &mut VertexAttributeValues, vertices: impl ExactSizeIterator<Item = [f32; 3]>) {
+    let VertexAttributeValues::Float32x3(values) = values else {
+        *values = VertexAttributeValues::Float32x3(vertices.collect());
+        return;
+    };
+    values.resize(vertices.len(), [0.0; 3]);
+    for (value, vertex) in values.iter_mut().zip(vertices) {
+        *value = vertex;
     }
 }
 

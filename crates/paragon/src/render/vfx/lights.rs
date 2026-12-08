@@ -20,7 +20,12 @@ pub(crate) struct CutLight(pub(crate) paragon_core::conversation::cutscene::step
 
 /// Each running effect's lights in the scene, in the order of its `lights`.
 #[derive(Default)]
-pub(crate) struct EffectLights(HashMap<Entity, Vec<LightId>>);
+pub(crate) struct EffectLights(HashMap<Entity, JoinedLights>);
+
+struct JoinedLights {
+    ids: Vec<LightId>,
+    running: bool,
+}
 
 /// The effects' lights as the scene has them this frame: an effect's lights join as it is first seen (`AddLights`
 /// 0x00464E30; their waves are made then, as `Instantiate` 0x0055FAC0 makes them with the node) and leave when it is
@@ -40,13 +45,11 @@ pub(crate) fn light_effects(
     };
     let manager = &mut lights.scene.manager;
     let to_level = root.affine().inverse();
-    let mut running = Vec::new();
     for (entity, mut effect) in &mut effects {
         let effect = &mut *effect;
         if effect.lights.is_empty() {
             continue;
         }
-        running.push(entity);
         let (nodes, extra) = (&effect.nodes, &effect.extra_nodes);
         let place_of = |item, copy| {
             node_of(nodes, extra, item, copy)
@@ -54,12 +57,13 @@ pub(crate) fn light_effects(
                 .map_or(Vec3::ZERO, |g| to_level.transform_point3(g.translation()))
                 .core()
         };
-        let ids = joined
-            .0
-            .entry(entity)
-            .or_insert_with(|| manager.add_model(effect.lights.iter().map(|l| l.node(place_of(l.item, l.copy)))));
+        let joined = joined.0.entry(entity).or_insert_with(|| JoinedLights {
+            ids: manager.add_model(effect.lights.iter().map(|l| l.node(place_of(l.item, l.copy)))),
+            running: false,
+        });
+        joined.running = true;
         let cut = cut.get(effect.owner).ok();
-        for (light, &id) in effect.lights.iter_mut().zip(ids.iter()) {
+        for (light, &id) in effect.lights.iter_mut().zip(&joined.ids) {
             if let Some(cut) = cut {
                 light.apply_cut(&cut.0, &effect.bound);
             }
@@ -68,11 +72,11 @@ pub(crate) fn light_effects(
             node.priority |= cut.is_some();
         }
     }
-    joined.0.retain(|entity, ids| {
-        let kept = running.contains(entity);
-        if !kept {
-            manager.remove_model(ids);
+    joined.0.retain(|_, joined| {
+        let running = std::mem::take(&mut joined.running);
+        if !running {
+            manager.remove_model(&joined.ids);
         }
-        kept
+        running
     });
 }

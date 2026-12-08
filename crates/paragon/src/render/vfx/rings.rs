@@ -15,7 +15,9 @@ use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::world::creature::selection_ring::Located;
+use paragon_core::world::state::object::ObjectType;
 use paragon_core::{gui::GameMode, world::creature::selection_ring};
+use std::cell::Cell;
 
 /// On the effect that draws a creature's selection ring: the creature it stands under. The creature's [`Ring`] is the
 /// other end, so it goes with the effect (the effect's nodes are the creature's children, and a shape change takes them
@@ -105,7 +107,7 @@ pub(crate) fn selection_rings(
         shown,
         paused_pass,
         creatures,
-    } = seen;
+    } = &seen;
     for (entity, draws, ring, mut state, gate, figure) in &mut objects {
         // The creatures `CCCreature::SetLocation` was called on (0x006B6BC0) since the last run: each places its held
         // row again (0x006B6DE3). The mark is taken whether or not the creature's ring is chosen this frame.
@@ -137,8 +139,8 @@ pub(crate) fn selection_rings(
             selection_ring::set_location(state.held)
         } else if inputs.active != state.active {
             state.active = inputs.active;
-            selection_ring::set_active(state.held, state.active, shown)
-        } else if updated || paused_pass || built || cursor {
+            selection_ring::set_active(state.held, state.active, *shown)
+        } else if updated || *paused_pass || built || cursor {
             selection_ring::set_selection_vfx(state.held, selection_ring::update_selection_ring(inputs), built)
         } else {
             continue;
@@ -193,6 +195,18 @@ pub(crate) struct RingsSeen {
     creatures: HashMap<u32, RingCreature>,
 }
 
+thread_local! {
+    // Both halves of the pipe run on the same thread and pass the map by value.
+    static RING_CREATURES: Cell<Option<HashMap<u32, RingCreature>>> = const { Cell::new(None) };
+}
+
+impl Drop for RingsSeen {
+    fn drop(&mut self) {
+        self.creatures.clear();
+        RING_CREATURES.set(Some(std::mem::take(&mut self.creatures)));
+    }
+}
+
 /// [`RingsSeen`] read over the rules: the mode's slot 0x40 (0x0070B540), the paused pass, and the inputs of
 /// `UpdateSelectionRing` (0x006AAC50) for each creature drawn.
 pub(crate) fn ring_creatures(
@@ -211,16 +225,17 @@ pub(crate) fn ring_creatures(
             // `Input::IsDown(0x3A)` (0x0070B573), input 58.
             inputs.is_down(paragon_core::input::tables::NumberedInput::RadialPartySelectMode),
         );
-    let members = paragon_core::game::party::membership::members(w);
-    let controlled = paragon_core::game::party::selection::controlled(w.party_state());
+    let party = w.party_state();
+    let members = party.membership.active();
+    let controlled = paragon_core::game::party::selection::controlled(party);
     // `CCParty::IsSelected` (0x006316D0) at 0x006AACBA: the party's whole selection, not the controlled creature alone.
-    let selection = paragon_core::game::party::selection::selection(w);
+    let selection = party.selection.ids();
     let controlled_has_ability = w
         .abilities(controlled)
         .is_some_and(|c| c.holds(selection_ring::ABILITY));
     // The pass of a paused or held world (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A) chooses for every creature.
     let paused_pass = w.paused() || w.world_held();
-    let mut creatures = HashMap::new();
+    let mut creatures = RING_CREATURES.take().unwrap_or_default();
     for draws in &objects {
         let Some(o) = world.get::<paragon_core::world::state::object::Object>(draws.0) else {
             continue;
@@ -236,7 +251,7 @@ pub(crate) fn ring_creatures(
                 .activity(id)
                 .is_some_and(paragon_core::world::state::activity::Activity::is_active),
             party: members.contains(&id),
-            selected: selection.contains(&id),
+            selected: selection.contains(&id) && w.get(id).is_some_and(|o| o.kind == ObjectType::Creature),
             seen: c.seen_by_party,
             interactive: crate::render::glow::interactive(w, o),
             // The cached IsHostile byte (+0x4E8, 0x006AAD81): the relation (`GetGroupHostility` 0x0064B9A0, as

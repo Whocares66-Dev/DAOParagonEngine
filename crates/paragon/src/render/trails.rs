@@ -9,7 +9,7 @@
 //! Not yet: its Pass 1, DistortionWpnTrl.vsh and DistortionGeomVol.psh under Weapontrail.sta, which draws into the
 //! distortion mask (DAOLib dev/FRAME_EFFECTS.md).
 
-use crate::render::dynamic_mesh::VertexWrites;
+use crate::render::dynamic_mesh::{VertexWrite, VertexWrites};
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::{EffectLibrary, VfxAssets};
 use crate::scripting::{Draws, rules};
@@ -17,8 +17,9 @@ use crate::vector::ToCore;
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
+use bevy::render::render_resource::COPY_BUFFER_ALIGNMENT;
 use bevy::transform::TransformSystems;
 
 /// A weapon trail node of a model drawn: its state (core's, the instance's +0x1AC to +0x1D4) with what draws it.
@@ -185,20 +186,42 @@ fn update_trails(
                 .id();
             trail.drawn = Some((ribbon, mesh));
         }
-        let Some((ribbon, mesh)) = trail.drawn.clone() else {
+        let Some((ribbon, mesh)) = trail.drawn.as_ref() else {
             continue;
         };
-        if let Ok(mut v) = visibility.get_mut(ribbon) {
+        if let Ok(mut v) = visibility.get_mut(*ribbon) {
             v.set_if_neq(Visibility::Inherited);
         }
-        // Over the ribbon's own buffer while its entries keep their count (`render::dynamic_mesh`, #400).
-        let places: Vec<[f32; 3]> = trail.entries().iter().flatten().map(|p| p.to_array()).collect();
-        writes.write(
-            &mut assets.meshes,
-            &mesh,
-            vec![(Mesh::ATTRIBUTE_POSITION, places.into())],
-            None,
-        );
+        let positions = trail.entries().iter().flatten().map(|p| p.to_array());
+        let count = trail.entries().len() * 2;
+        let Some(asset) = assets.meshes.get_mut_untracked(mesh.id()) else {
+            continue;
+        };
+        // The trail's entry count is fixed. Keep its vertex and index layout on the normal path.
+        if asset.count_vertices() == count
+            && asset.get_vertex_size().is_multiple_of(COPY_BUFFER_ALIGNMENT)
+            && let Some(VertexAttributeValues::Float32x3(held)) = asset.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+            && held.len() == count
+        {
+            for (held, position) in held.iter_mut().zip(positions) {
+                *held = position;
+            }
+            writes.0.push(VertexWrite {
+                mesh: mesh.id(),
+                vertex_size: asset.get_vertex_size(),
+                bytes: asset.create_packed_vertex_buffer_data(),
+            });
+        } else {
+            writes.write_reusing(
+                &mut assets.meshes,
+                mesh,
+                &mut [(
+                    Mesh::ATTRIBUTE_POSITION,
+                    VertexAttributeValues::Float32x3(positions.collect()),
+                )],
+                None,
+            );
+        }
     }
 }
 
