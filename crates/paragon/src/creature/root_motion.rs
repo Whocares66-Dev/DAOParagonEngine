@@ -33,11 +33,14 @@ use crate::world::level::hero::Walker;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_assets::{Gad, Index};
-use paragon_core::ai::movement::root_motion::{Clip, GobClip, Record};
+use paragon_core::ai::movement::root_motion::{Clip, GobClip, Pose, Record};
 use paragon_core::ai::movement::{controller_ms, plain_placement};
 use paragon_core::animation::sync_align::SyncRequest;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::WorldState;
 use paragon_core::world::game::Data;
+use paragon_core::world::state::timer::WorldClock;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A clip's root motion as the controller needs it before the clip plays.
@@ -130,14 +133,20 @@ pub fn with_record(commands: &mut Commands, entity: Entity, write: impl FnOnce(&
 
 /// A write to the root motion record of the creature drawn as `entity`, made now.
 pub fn write_record(world: &mut World, entity: Entity, write: impl FnOnce(&mut Record)) {
-    let Some(id) = crate::scripting::objects::drawn_id(world, entity) else {
-        return;
-    };
-    if !rules::has_rules(world) {
+    if !world.contains_resource::<WorldState>() {
         return;
     }
-    if let Some(c) = rules::rules_mut(world).creature_mut(id) {
-        write(&mut c.root_motion);
+    let Some(draws) = world.get::<crate::scripting::Draws>(entity).copied() else {
+        return;
+    };
+    if world
+        .get::<paragon_core::world::state::object_table::ObjectId>(draws.0)
+        .is_none()
+    {
+        return;
+    }
+    if let Some(mut creature) = world.get_mut::<CreatureData>(draws.0) {
+        write(&mut creature.root_motion);
     }
 }
 
@@ -243,14 +252,16 @@ pub struct RootMotionPlugin;
 
 impl Plugin for RootMotionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SyncRootMotionOut>();
+        app.init_resource::<SyncRootMotionOut>()
+            .init_resource::<SteppedRecords>();
         // `UpdateMovement`'s (slot 0x110 of the client pass), so in the client pass as the controller is.
         // Then the drawings follow the places the movement and the root motion left (`draw_places`), before the client
         // pass's readers of a drawing after them: the tilt, the look-at and the movement sounds.
         app.add_systems(
             crate::scripting::world_pass::ClientPass,
             (
-                apply,
+                step_records,
+                apply.after(step_records),
                 apply_sync.after(apply),
                 crate::scripting::performer::places::draw_places.after(apply_sync),
             )
@@ -259,39 +270,36 @@ impl Plugin for RootMotionPlugin {
     }
 }
 
-/// Each creature whose record runs (a clip held, or the run-without-clip byte) placed and turned by it. A dead creature
-/// without a capsule is placed plainly (`plain_placed`): `MoveTo` calls `UpdateController` (CALL 0x006B6880 at
-/// 0x006BBC93), which moves a creature `CreatePhysicsController` (CALL 0x006B1ED0 at 0x006B5ECD, `SetActive`) gave no
-/// controller by `SetPosition`.
-///
-/// Exclusive, in the client pass: the record is the creature's in the rules' world and the controller's step runs over
-/// the whole world, so each creature's place, facing and walker are read before its step and written after, its walker
-/// held across the controller's step ([`rules::body_scope`]).
-fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
-    // Held with the world, as the movement controller that began it is (movement/walk.rs; inferred: the engine's anim
-    // update under a held world is not read).
-    if !rules::has_rules(world) || rules::rules(world).world_held() {
+/// The records stepped with component access, ready for placement through the capsule controller.
+#[derive(Resource, Default)]
+struct SteppedRecords {
+    creatures: Vec<(Creature, Option<(f32, Pose, CoreVec3)>)>,
+    install: Option<Arc<Index>>,
+}
+
+/// Step each record using its creature's gated time. Requests are consumed even on a throttled frame, while a held
+/// world keeps both the requests and the records for the next update.
+fn step_records(
+    frame: Placed,
+    clock: Option<Res<WorldClock>>,
+    state: Option<ResMut<WorldState>>,
+    mut records: Query<&mut CreatureData>,
+    mut stepped_records: ResMut<SteppedRecords>,
+) {
+    stepped_records.creatures.clear();
+    let Some(mut state) = state else { return };
+    if clock.as_ref().is_none_or(|clock| clock.world_held()) {
         return;
     }
-    let Ok(placed) = frame.get(world) else { return };
-    let (creatures, install) = placed.read();
-    let data = InstallData::of(install.as_deref());
-    let tables: &dyn Data = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
-    // Where each creature stands, for the controller's step to meet them.
-    let mut positions: std::collections::HashMap<u32, CoreVec3> =
-        creatures.iter().map(|c| (c.object, c.at.translation.core())).collect();
-    // What the sync-aligns' rates asked of the root motion (`SyncAlign::SetRate` 0x007C1690): the ease flags off, the
-    // clip re-based to the creature's place, or the record reset (`ResetRootMotion` 0x006A2150 -> `RootMotion::Reset`
-    // 0x00A65CF0).
-    let requests = std::mem::take(&mut rules::rules_mut(world).sync_requests);
+    let (creatures, install) = frame.read();
+    stepped_records.install = install;
+    // SyncAlign::SetRate requests flags, rebasing or a reset before RootMotion::Update.
+    let requests = std::mem::take(&mut state.sync_requests);
     for creature in creatures {
-        let Creature {
-            entity,
-            object,
-            at: transform,
-            walker,
-            dt,
-        } = creature;
+        let object = creature.object;
+        let transform = creature.at;
+        let dt = creature.dt;
+        let held = creature.held;
         // `ApplyRootMotion` (0x006A3150) steps by the dt its caller `CCCreature::UpdateMovement` (0x006BB890, slot
         // 0x110 of `RefreshIsInParty` 0x006BD4D0) was given: the creature's own, after `ThrottleUpdate` (0x006A5200). A
         // throttled frame returns before the movement (0x006BD4D0 dispatches the clip events and ends), so the root
@@ -302,7 +310,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
         // (+0x3C) is an integer. Its last frame is applied before it ends (the time held at `GetLengthMs` 0x00A38ED0),
         // so the clip's whole travel is made. A lunge holds no clip (0x00A65ED0 runs on +0x6A with +0x40 null, its time
         // never held): it ends with its flags, at its command's end.
-        let stepped = rules::rules_mut(world).creature_mut(object).and_then(|c| {
+        let stepped = records.get_mut(held).ok().and_then(|mut c| {
             let record = &mut c.root_motion;
             for request in &requests {
                 match request {
@@ -320,6 +328,40 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             // The root motion's own place (+0), which `MoveTo` (0x006BBB70) measures a walker's step from.
             Some((dt, pose, record.origin()))
         });
+        stepped_records.creatures.push((creature, stepped));
+    }
+}
+
+/// Each creature whose record runs (a clip held, or the run-without-clip byte) placed and turned by it. A dead creature
+/// without a capsule is placed plainly (`plain_placed`): `MoveTo` calls `UpdateController` (CALL 0x006B6880 at
+/// 0x006BBC93), which moves a creature `CreatePhysicsController` (CALL 0x006B1ED0 at 0x006B5ECD, `SetActive`) gave no
+/// controller by `SetPosition`.
+///
+/// The records have already stepped in [`step_records`]. Placement remains exclusive because the core capsule
+/// controller takes the whole rules world; the walker is held across that call ([`rules::body_scope`]).
+fn apply(world: &mut World) {
+    if !rules::has_rules(world) || rules::rules(world).world_held() {
+        return;
+    }
+    let install = world.resource::<SteppedRecords>().install.clone();
+    let data = InstallData::of(install.as_deref());
+    let tables: &dyn Data = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
+    // Where each creature stands, for the controller's step to meet them.
+    let mut positions: std::collections::HashMap<u32, CoreVec3> = world
+        .resource::<SteppedRecords>()
+        .creatures
+        .iter()
+        .map(|(c, _)| (c.object, c.at.translation.core()))
+        .collect();
+    let stepped = std::mem::take(&mut world.resource_mut::<SteppedRecords>().creatures);
+    for (creature, stepped) in stepped {
+        let Creature {
+            entity,
+            object,
+            at: transform,
+            walker,
+            ..
+        } = creature;
         let Some((dt, pose, origin)) = stepped else {
             continue;
         };
@@ -493,6 +535,7 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
             at: transform,
             walker,
             dt,
+            ..
         } = creature;
         if !running.contains(&object) {
             continue;
@@ -576,6 +619,7 @@ struct Placed<'w, 's> {
 /// A creature as the root motion found it this frame.
 struct Creature {
     entity: Entity,
+    held: Entity,
     object: u32,
     /// Its place and the bearing of its orientation vector, the rules' (+0x120 and +0x130), as its drawing shows them.
     at: Transform,
@@ -601,6 +645,7 @@ impl Placed<'_, '_> {
                     .with_rotation(crate::vector::yaw_rotation(place.orientation));
                 Some(Creature {
                     entity,
+                    held: draws.0,
                     object: self.ids.get(draws.0).ok()?.0,
                     at,
                     walker: walker.map(|w| w.orientation),
@@ -624,7 +669,7 @@ fn turn_walker(world: &mut World, entity: Entity, object: u32, walker: Option<Co
             None => false,
         };
     if turned {
-        rules::rules_mut(world).move_place(object, None, Some(orientation));
+        place_creature(world, object, None, orientation);
     }
 }
 
@@ -633,12 +678,98 @@ fn turn_walker(world: &mut World, entity: Entity, object: u32, walker: Option<Co
 /// [`paragon_core::world::World::move_place`]), which its drawing follows (scripting/performer/places.rs
 /// `draw_places`).
 fn place_creature(world: &mut World, object: u32, place: Option<Vec3>, orientation: CoreVec3) {
-    rules::rules_mut(world).move_place(object, place.map(ToCore::core), Some(orientation));
+    crate::movement::walk::walk_system::leave_object(world, object, place, Some(orientation));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// A one-second clip translating one metre, independent of installed assets.
+    struct MovingClip;
+
+    impl GobClip for MovingClip {
+        fn length(&self) -> f32 {
+            1.0
+        }
+
+        fn translation_at(&self, seconds: f32) -> Option<CoreVec3> {
+            Some(CoreVec3::X * seconds)
+        }
+
+        fn rotation_at(&self, _: f32) -> Option<paragon_core::math::Quat> {
+            None
+        }
+    }
+
+    /// A drawn creature playing the fixture clip.
+    fn moving_creature() -> (World, Entity, u32) {
+        let mut core = paragon_core::world::World::default();
+        let id = core.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "creature",
+            "",
+            core.module(),
+            CoreVec3::ZERO,
+        );
+        core.creature_mut(id).unwrap().root_motion =
+            Record::start(Clip(Arc::new(MovingClip)), CoreVec3::ZERO, CoreVec3::Y, 1.0, 1.0, 1.0);
+        let mut world = World::new();
+        rules::rules_into(&mut world, core);
+        let object = rules::rules(&world).entity_of(id).unwrap();
+        world.spawn((Transform::IDENTITY, crate::scripting::Draws(object)));
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(100));
+        world.insert_resource(time);
+        world.init_resource::<SteppedRecords>();
+        (world, object, id)
+    }
+
+    #[test]
+    fn records_step_by_the_frame_time_without_an_exclusive_world() {
+        let (mut world, _, _) = moving_creature();
+        world.run_system_once(step_records).unwrap();
+        let records = world.resource::<SteppedRecords>();
+        let (_, pose, _) = records.creatures[0].1.unwrap();
+        assert!((pose.place.unwrap().x - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_throttled_record_hears_its_reset_without_stepping() {
+        let (mut world, object, id) = moving_creature();
+        let drawing = world
+            .query::<(Entity, &crate::scripting::Draws)>()
+            .single(&world)
+            .unwrap()
+            .0;
+        world
+            .entity_mut(drawing)
+            .insert(crate::creature::update_gate::UpdateGate::default());
+        world
+            .resource_mut::<WorldState>()
+            .sync_requests
+            .push(SyncRequest::ResetRootMotion(id));
+        world.run_system_once(step_records).unwrap();
+        assert!(!world.get::<CreatureData>(object).unwrap().root_motion.runs());
+        assert!(world.resource::<SteppedRecords>().creatures[0].1.is_none());
+        assert!(world.resource::<WorldState>().sync_requests.is_empty());
+    }
+
+    #[test]
+    fn a_held_world_preserves_requests_and_the_record() {
+        let (mut world, object, id) = moving_creature();
+        world.resource_mut::<WorldClock>().set_held(true);
+        world
+            .resource_mut::<WorldState>()
+            .sync_requests
+            .push(SyncRequest::ResetRootMotion(id));
+        world.run_system_once(step_records).unwrap();
+        assert!(world.get::<CreatureData>(object).unwrap().root_motion.runs());
+        assert!(world.resource::<SteppedRecords>().creatures.is_empty());
+        assert_eq!(world.resource::<WorldState>().sync_requests.len(), 1);
+    }
 
     /// The walk's stop to the pause, from the install: 0.813 m over 1.033 s, no turn; played from (10, 0) facing -x
     /// (a quarter turn), partway along -x halfway, at the end ~0.81 m out, still facing -x.

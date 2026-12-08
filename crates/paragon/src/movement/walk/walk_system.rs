@@ -917,7 +917,7 @@ pub(crate) fn leave(
     orientation: Option<CoreVec3>,
 ) {
     if let Some(o) = object {
-        rules::rules_mut(world).move_place(o, translation.map(ToCore::core), orientation);
+        leave_object(world, o, translation, orientation);
         return;
     }
     if let Some(mut drawn) = world.get_mut::<Transform>(entity) {
@@ -926,6 +926,28 @@ pub(crate) fn leave(
         }
         if let Some(orientation) = orientation {
             drawn.rotation = yaw_rotation(orientation);
+        }
+    }
+}
+
+/// Write only the object's place, preserving its change tick when neither value changes.
+pub(crate) fn leave_object(world: &mut World, object: u32, translation: Option<Vec3>, orientation: Option<CoreVec3>) {
+    let Some(entity) = world
+        .get_resource::<paragon_core::world::state::object_table::Objects>()
+        .and_then(|objects| objects.entity(object))
+    else {
+        return;
+    };
+    if let Some(mut place) = world.get_mut::<paragon_core::world::state::object::place::Place>(entity) {
+        if let Some(position) = translation.map(ToCore::core)
+            && place.position != position
+        {
+            place.position = position;
+        }
+        if let Some(orientation) = orientation
+            && place.orientation != orientation
+        {
+            place.orientation = orientation;
         }
     }
 }
