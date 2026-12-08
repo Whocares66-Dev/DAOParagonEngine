@@ -49,12 +49,13 @@ pub(crate) fn spawn_stage_set(
         ResMut<Assets<crate::render::material::water::DaoWater>>,
         ResMut<Assets<crate::render::material::character::DaoCharacter>>,
     ),
-    (mut flows, mut lavas, mut clouds, mut vistas, mut distortions): (
+    (mut flows, mut lavas, mut clouds, mut vistas, mut distortions, mut picture_stats): (
         ResMut<Assets<crate::render::material::water::DaoFlowingWater>>,
         ResMut<Assets<crate::render::material::water::DaoLava>>,
         ResMut<Assets<crate::render::material::sky::DaoClouds>>,
         ResMut<Assets<crate::render::material::terrain::DaoVista>>,
         ResMut<Assets<crate::render::material::distortion::DaoDistortion>>,
+        ResMut<super::pictures::PictureStats>,
     ),
     mut images: ResMut<Assets<Image>>,
     mut instances: ResMut<crate::render::material::static_mesh::StaticInstances>,
@@ -86,6 +87,7 @@ pub(crate) fn spawn_stage_set(
         lavas: &mut lavas,
         characters: &mut characters,
         images: &mut images,
+        picture_stats: &mut picture_stats,
         defaults: &defaults,
         lamps: Vec::new(),
         probes: Vec::new(),

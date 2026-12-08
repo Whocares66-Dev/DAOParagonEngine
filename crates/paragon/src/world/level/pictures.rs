@@ -17,7 +17,20 @@ use paragon_core::rendering::texture_manager::{
 /// PARAGON_PROFILE: each bake reused, as often as it was (issue #93). The load's picture hash counts a reused picture
 /// as many times as it is asked for, so that it stays the hash of the pictures the figures are drawn with, as before
 /// the bakes were shared.
-pub static REUSED_BAKES: std::sync::Mutex<Vec<AssetId<Image>>> = std::sync::Mutex::new(Vec::new());
+#[derive(Resource, Default)]
+pub struct PictureStats {
+    pub reused_bakes: Vec<AssetId<Image>>,
+    /// Completed pictures and their hash sum, recorded when each load puts work into assets.
+    /// Independent of which first-frame systems ran before the profile report.
+    made: (usize, u64),
+}
+
+impl PictureStats {
+    fn record(&mut self, image: &Image) {
+        self.made.0 += 1;
+        self.made.1 = self.made.1.wrapping_add(picture_hash(image));
+    }
+}
 
 /// What a figure's face or hair is baked from: the files of its textures.
 #[derive(Clone, Debug)]
@@ -117,27 +130,25 @@ pub fn picture_hash(image: &Image) -> u64 {
     hasher.finish()
 }
 
-/// PARAGON_PROFILE: the pictures the loads' work has made so far (issue #93), counted as each is put into the assets:
-/// how many, and the sum of their hashes. Unlike the first frame's hash of the assets, it does not depend on which of
-/// the first frame's systems ran before the report.
-static PICTURES_MADE: std::sync::Mutex<(usize, u64)> = std::sync::Mutex::new((0, 0));
-
-/// PARAGON_PROFILE: logs [`PICTURES_MADE`].
-pub fn report_pictures(when: &str) {
+/// PARAGON_PROFILE: logs this app's completed pictures.
+pub fn report_pictures(stats: &PictureStats, when: &str) {
     if daolib_sys::profile::enabled() {
-        let (count, sum) = *PICTURES_MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (count, sum) = stats.made;
         info!("pictures made by the loads {when}: {count}, hash {sum:016x}");
     }
 }
 
-pub(super) fn put_pictures(images: &mut Assets<Image>, ids: &[AssetId<Image>], made: Result<Vec<Image>, String>) {
+pub(super) fn put_pictures(
+    images: &mut Assets<Image>,
+    stats: &mut PictureStats,
+    ids: &[AssetId<Image>],
+    made: Result<Vec<Image>, String>,
+) {
     match made {
         Ok(made) if made.len() == ids.len() => {
             for (&id, image) in ids.iter().zip(made) {
                 if daolib_sys::profile::enabled() {
-                    let mut made = PICTURES_MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    made.0 += 1;
-                    made.1 = made.1.wrapping_add(picture_hash(&image));
+                    stats.record(&image);
                 }
                 let _ = images.insert(id, image);
             }
@@ -424,9 +435,37 @@ fn read_volume(bytes: &[u8]) -> Option<Image> {
 }
 
 #[cfg(test)]
-mod volume_sampler_tests {
-    use super::read_volume;
+mod tests {
+    use super::{PictureStats, picture_hash, read_volume};
     use bevy::image::{ImageAddressMode, ImageSampler};
+    use bevy::prelude::*;
+
+    #[test]
+    fn picture_statistics_belong_to_each_app() {
+        let mut first = App::new();
+        let mut second = App::new();
+        first.init_resource::<PictureStats>().init_resource::<Assets<Image>>();
+        second.init_resource::<PictureStats>();
+        let image = Image::default();
+        let id = first
+            .world_mut()
+            .resource_mut::<Assets<Image>>()
+            .add(image.clone())
+            .id();
+        let mut stats = first.world_mut().resource_mut::<PictureStats>();
+        stats.reused_bakes.push(id);
+        stats.record(&image);
+        stats.record(&image);
+        assert_eq!(stats.made, (2, picture_hash(&image).wrapping_mul(2)));
+        assert_eq!(std::mem::take(&mut stats.reused_bakes), vec![id]);
+        let other = second.world().resource::<PictureStats>();
+        assert!(other.reused_bakes.is_empty());
+        assert_eq!(other.made, (0, 0));
+        drop(first);
+        let mut fresh = App::new();
+        fresh.init_resource::<PictureStats>();
+        assert_eq!(fresh.world().resource::<PictureStats>().made, (0, 0));
+    }
 
     /// A DDS volume of one 8-bit luminance channel, 1 x 1 x 2, as `gore_default.dds` is made.
     fn volume() -> Vec<u8> {

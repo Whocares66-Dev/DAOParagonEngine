@@ -53,7 +53,7 @@ pub(super) fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         return Err(bad("no walk grid"));
     };
     let mut out =
-        json!({ "stamped": grid.stamped_creatures().count(), "cost": crate::movement::creature_stamps::cost() });
+        json!({ "stamped": grid.stamped_creatures().count(), "cost": crate::movement::creature_stamps::cost(world) });
     if let Some(at) = param(params.as_ref(), "at").and_then(Value::as_array) {
         let at = Vec2::new(
             at.first().and_then(Value::as_f64).unwrap_or(0.0) as f32,

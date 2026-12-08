@@ -335,7 +335,7 @@ pub(super) fn update_camera(
         if frame.target.is_some() {
             game.placed = true;
             game.written = true;
-            crate::camera::publish_focus(Some(game.controller.focus()));
+            game.focus = Some(game.controller.focus());
         }
     } else if controller.mode() != paragon_core::gui::GameMode::PartyPicker {
         // Every other mode's `UpdateCamera` (0x006942C0, from `GameMode::Update` 0x00694640) is the rig's update alone:

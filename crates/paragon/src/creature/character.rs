@@ -534,6 +534,9 @@ pub fn commit_head_morph(
 
 /// The save's morph field for the hero (SavegamePlayerMorph, 16950): the head morph a loaded save carries
 /// (savegame.rs) or creation committed ([`commit_head_morph`]), under the name `hero_look` gives it.
+// Process-wide exception: prepared::prepare_creature calls assemble/assemble_look on the
+// preparation pool without World access, and morph_bytes must resolve the saved hero there.
+// Keep this registry synchronized until preparation accepts an app-owned morph snapshot.
 static EMBEDDED_MORPH: std::sync::Mutex<Option<(String, Vec<u8>)>> = std::sync::Mutex::new(None);
 
 /// The name the saved hero's morph goes by.
@@ -551,6 +554,8 @@ pub fn embed_morph(bytes: Vec<u8>) {
 /// engine's editor registers each head it makes as an in-memory morph resource `Head_Morph<n>`, n a running count
 /// (0x00802E60, DAOLib dev/CHARGEN.md), the paperdoll's figure is given it by that name, and the head is written as a
 /// morph file into the hero's save field as the page is left ([`commit_head_morph`], 0x00803000), which a save keeps.
+// Process-wide exception: the same preparation workers resolve composed head names through
+// head_morph/made_head_morph, without World access. The counter shares this registry's lifetime.
 static MADE_HEAD: std::sync::Mutex<Option<(String, Morph, Vec<u8>)>> = std::sync::Mutex::new(None);
 
 /// The stem of the name each head the sliders make is registered under (the wide string at 0x00B1BB38, pushed at

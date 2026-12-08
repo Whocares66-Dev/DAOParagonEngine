@@ -61,7 +61,13 @@ struct ProcessStart(std::time::Instant);
 
 /// PARAGON_PROFILE: the load phases' table once the first frame has begun, and each frame over a quarter of a second
 /// in the first minute (the pipelines compiling, the assets reaching the GPU).
-fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets<Image>>, start: Res<ProcessStart>) {
+fn load_report(
+    mut frames: Local<u32>,
+    time: Res<Time<Real>>,
+    images: Res<Assets<Image>>,
+    start: Res<ProcessStart>,
+    mut picture_stats: ResMut<world::level::pictures::PictureStats>,
+) {
     if !daolib_sys::profile::enabled() {
         return;
     }
@@ -73,8 +79,8 @@ fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets
             daolib_sys::profile::take_report()
         );
         // What the load made, as one number: every picture's size, format and bytes, in no order; a figure's bake
-        // shared with another figure's counted as often as it was asked for (world::level::REUSED_BAKES).
-        let reused: Vec<&Image> = std::mem::take(&mut *world::level::pictures::REUSED_BAKES.lock().unwrap())
+        // shared with another figure's counted as often as it was asked for (world::level::pictures::PictureStats).
+        let reused: Vec<&Image> = std::mem::take(&mut picture_stats.reused_bakes)
             .into_iter()
             .filter_map(|id| images.get(id))
             .collect();
@@ -90,7 +96,7 @@ fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets
             images.len() + reused.len(),
             reused.len()
         );
-        world::level::pictures::report_pictures("at the first frame");
+        world::level::pictures::report_pictures(&picture_stats, "at the first frame");
     } else if time.delta_secs() > 0.25 && at < 120.0 {
         info!("frame {} took {:.2} s (at {at:.1} s)", *frames, time.delta_secs());
         info!("{}", daolib_sys::profile::take_report());
@@ -246,6 +252,7 @@ fn build_app() -> Result<App, String> {
         .insert_resource(MaterialDefinitions(Arc::new(materials)))
         .insert_resource(LevelName(level))
         .init_resource::<LevelBounds>()
+        .init_resource::<world::level::pictures::PictureStats>()
         .insert_resource(render::render_path::AreaLight {
             ambient: world::level::lights::ambient_override(),
         })

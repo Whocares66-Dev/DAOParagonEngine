@@ -27,10 +27,11 @@ impl Area {
     /// Core's context over this area and `scene` (made by [`Self::scene`]).
     pub(crate) fn context<'s>(
         scene: &'s crate::movement::walkgrid::SceneOf<'s>,
+        focus: Option<paragon_core::math::Vec3>,
     ) -> paragon_core::ai::move_update::PathContext<'s> {
         paragon_core::ai::move_update::PathContext {
             scene: Some(scene),
-            focus: crate::camera::focus(),
+            focus,
             safe_spot: &safe_spot,
         }
     }

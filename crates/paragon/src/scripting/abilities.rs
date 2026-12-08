@@ -250,6 +250,7 @@ impl Caster<'_> {
 /// and root motions for an attack's, scripting/attack.rs).
 pub(super) struct Host<'a, 'b, X> {
     pub(super) ground: Option<&'a crate::movement::ground::Ground>,
+    pub(super) focus: Option<CoreVec3>,
     pub(super) now: f32,
     pub(super) ms: f32,
     pub(super) install: &'a daolib_sys::Index,
@@ -351,7 +352,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
             here: here.truncate().core(),
             z: here.z,
             game,
-            ctx: super::route::Area::context(&scene),
+            ctx: super::route::Area::context(&scene, self.focus),
             walker: &mut body.walker.controller,
             strafes,
             blocked: body
@@ -1036,6 +1037,7 @@ mod cast_end_tests {
         };
         let mut host = Host {
             ground: None,
+            focus: None,
             now: world.clock().now as f32,
             ms: 16.0,
             install,

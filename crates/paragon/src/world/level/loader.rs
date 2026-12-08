@@ -109,6 +109,7 @@ pub(super) struct Loader<'a> {
     pub(super) lavas: &'a mut Assets<crate::render::material::water::DaoLava>,
     pub(super) characters: &'a mut Assets<crate::render::material::character::DaoCharacter>,
     pub(super) images: &'a mut Assets<Image>,
+    pub(super) picture_stats: &'a mut super::pictures::PictureStats,
     pub(super) defaults: &'a DefaultTextures,
     /// The level's lamps, every room's, for the objects the engine gives them to.
     pub(super) lamps: Vec<LevelLamp>,
@@ -134,7 +135,7 @@ impl Loader<'_> {
         let _phase = daolib_sys::profile::phase("waiting for the pool's pictures");
         for Pending { handles, task } in std::mem::take(&mut self.pending) {
             let ids: Vec<AssetId<Image>> = handles.iter().map(Handle::id).collect();
-            put_pictures(self.images, &ids, task.made());
+            put_pictures(self.images, self.picture_stats, &ids, task.made());
         }
     }
 

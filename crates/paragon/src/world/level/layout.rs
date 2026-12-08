@@ -66,12 +66,14 @@ pub fn spawn_level(
         ResMut<crate::render::material::static_mesh::StaticInstances>,
     ),
     mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
-    (mut flows, mut lavas, mut clouds, mut vistas, mut distortions): (
+    (mut flows, mut lavas, mut clouds, mut vistas, mut distortions, mut picture_stats, mut wind_counter): (
         ResMut<Assets<crate::render::material::water::DaoFlowingWater>>,
         ResMut<Assets<crate::render::material::water::DaoLava>>,
         ResMut<Assets<crate::render::material::sky::DaoClouds>>,
         ResMut<Assets<crate::render::material::terrain::DaoVista>>,
         ResMut<Assets<crate::render::material::distortion::DaoDistortion>>,
+        ResMut<super::pictures::PictureStats>,
+        ResMut<crate::render::trees::WindCounter>,
     ),
     mut images: ResMut<Assets<Image>>,
     mut bounds: ResMut<LevelBounds>,
@@ -100,6 +102,7 @@ pub fn spawn_level(
         lavas: &mut lavas,
         characters: &mut characters,
         images: &mut images,
+        picture_stats: &mut picture_stats,
         defaults: &defaults,
         lamps: Vec::new(),
         probes: Vec::new(),
@@ -642,6 +645,7 @@ pub fn spawn_level(
                 image: &mut image,
                 flat_normal: defaults.flat_normal.clone(),
                 wind,
+                counter: &mut wind_counter,
             },
         );
         commands.insert_resource(crate::render::trees::TreeActors(actors));

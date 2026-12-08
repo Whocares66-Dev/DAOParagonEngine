@@ -12,12 +12,13 @@ use paragon_core::ai::movement::creature_stamps::StampSync;
 
 /// What `sync` has cost (nanoseconds over frames, the slowest frame, and the stamps it placed), for the remote's
 /// debugging (`paragon/stamps`): the frame cost of the model.
-static COST: std::sync::Mutex<[u64; 4]> = std::sync::Mutex::new([0; 4]);
+#[derive(Resource, Default)]
+pub struct StampCost([u64; 4]);
 
 /// `{ frames, mean_us, max_us, placed }` of `sync`'s frames so far.
 #[cfg(feature = "remote")]
-pub fn cost() -> serde_json::Value {
-    let c = COST.lock().map_or([0; 4], |c| *c);
+pub fn cost(world: &World) -> serde_json::Value {
+    let c = world.get_resource::<StampCost>().map_or([0; 4], |c| c.0);
     serde_json::json!({ "frames": c[0], "mean_us": c[1] as f64 / c[0].max(1) as f64 / 1000.0, "max_us": c[2] as f64 / 1000.0, "placed": c[3] })
 }
 
@@ -60,11 +61,38 @@ pub fn sync(world: &mut World, creatures: &mut SystemState<Query<(Entity, &Draws
                 .map(|(&id, walker)| (id, walker.as_mut().map(|w| &mut w.controller))),
         )
     });
-    if let Ok(mut c) = COST.lock() {
-        let ns = started.elapsed().as_nanos() as u64;
+    world
+        .get_resource_or_init::<StampCost>()
+        .record(started.elapsed().as_nanos() as u64, placed_now);
+}
+
+impl StampCost {
+    fn record(&mut self, ns: u64, placed: u64) {
+        let c = &mut self.0;
         c[0] += 1;
         c[1] += ns;
         c[2] = c[2].max(ns);
-        c[3] += placed_now;
+        c[3] += placed;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamp_cost_belongs_to_each_app() {
+        let mut first = App::new();
+        let mut second = App::new();
+        first.init_resource::<StampCost>();
+        second.init_resource::<StampCost>();
+        first.world_mut().resource_mut::<StampCost>().record(1000, 2);
+        first.world_mut().resource_mut::<StampCost>().record(3000, 1);
+        assert_eq!(first.world().resource::<StampCost>().0, [2, 4000, 3000, 3]);
+        assert_eq!(second.world().resource::<StampCost>().0, [0; 4]);
+        drop(first);
+        let mut fresh = App::new();
+        fresh.init_resource::<StampCost>();
+        assert_eq!(fresh.world().resource::<StampCost>().0, [0; 4]);
     }
 }

@@ -7,7 +7,7 @@ use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::Loader;
 use crate::world::level::material_object::MaterialObject;
 use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
-use crate::world::level::pictures::{Bake, REUSED_BAKES};
+use crate::world::level::pictures::Bake;
 use crate::world::level::surface_materials::{fog_uniforms, sun_uniforms};
 use bevy::prelude::*;
 use std::sync::Arc;
@@ -302,7 +302,7 @@ impl Loader<'_> {
         let key = format!("{kind:?} {look:?}");
         let stored = if let Some(made) = self.cache.bakes.get(&key) {
             if daolib_sys::profile::enabled() {
-                REUSED_BAKES.lock().unwrap().push(made.id());
+                self.picture_stats.reused_bakes.push(made.id());
             }
             made.clone()
         } else {

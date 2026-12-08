@@ -65,7 +65,8 @@ pub(super) fn ranged_goal_in(
     let probe = paragon_core::world::placement::safe_probe(f.game.world, f.game.tables(), object, false);
     let area = Area::new();
     let scene = area.scene();
-    let ctx = super::route::Area::context(&scene);
+    // Plain-goal placement only uses the scene and safe-spot search, not the movement far-goal focus.
+    let ctx = super::route::Area::context(&scene, None);
     let Some(grid) = f.game.world.walk_grid_of(object) else {
         return place.truncate() + (here - place.truncate()).normalize_or_zero() * least;
     };

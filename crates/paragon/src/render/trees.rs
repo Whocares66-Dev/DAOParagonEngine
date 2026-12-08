@@ -57,14 +57,16 @@ pub struct TreesPlugin;
 
 impl Plugin for TreesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TreeLodFactor>().add_systems(
-            PostUpdate,
-            (apply_tree_camera, tree_levels, tree_cut_fade, tree_billboard_light)
-                .chain()
-                .after(TransformSystems::Propagate)
-                .after(crate::camera::CameraFadeSystems)
-                .before(VisibilitySystems::VisibilityPropagate),
-        );
+        app.init_resource::<WindCounter>()
+            .init_resource::<TreeLodFactor>()
+            .add_systems(
+                PostUpdate,
+                (apply_tree_camera, tree_levels, tree_cut_fade, tree_billboard_light)
+                    .chain()
+                    .after(TransformSystems::Propagate)
+                    .after(crate::camera::CameraFadeSystems)
+                    .before(VisibilitySystems::VisibilityPropagate),
+            );
     }
 }
 
@@ -724,6 +726,8 @@ pub struct TreeAssets<'a> {
     pub flat_normal: Handle<Image>,
     /// The area's wind ([`wind_table`]).
     pub wind: Handle<Image>,
+    /// Counter retained by the app across loads.
+    pub counter: &'a mut WindCounter,
 }
 
 /// The billboard as a mesh: a quad from the tree's foot, its corners' right and up in UV_1 for the
@@ -872,8 +876,17 @@ fn tree_levels(
         });
 }
 
-/// The wind matrices' counter, never reset (0x00C31868).
-static WIND_COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The wind matrices' counter (0x00C31868), retained across level loads in this app.
+#[derive(Resource, Default)]
+pub struct WindCounter(u32);
+
+impl WindCounter {
+    fn next(&mut self) -> u32 {
+        let n = self.0;
+        self.0 = self.0.wrapping_add(1);
+        n
+    }
+}
 
 /// The leaf angles of the exe's wind text (`NumWindMatricesAndLeafAngles 6 8`, 0x005369C0).
 const WIND_LEAF_ANGLES: usize = 8;
@@ -1246,7 +1259,7 @@ pub fn spawn(
         let tint = Vec4::from_array(tree.tint);
         let (near, far) = lod_distances(lod_size(tree_parts.half_extent.core(), tree.scale), tree.draw_distance);
         let levels = &tree_parts.levels;
-        let wind = wind_tag(WIND_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed), offset);
+        let wind = wind_tag(assets.counter.next(), offset);
         for (part, slot) in &tree_parts.slots {
             let first = match slot {
                 LodSlot::Branch => levels.branches.iter().flatten().next(),
@@ -1374,6 +1387,20 @@ mod tests {
     use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues};
     use bevy::prelude::*;
     use paragon_core::math::angle::RADIANS_PER_DEGREE;
+
+    #[test]
+    fn wind_counter_belongs_to_each_app_and_wraps() {
+        let mut first = App::new();
+        let mut second = App::new();
+        first.init_resource::<super::WindCounter>();
+        second.init_resource::<super::WindCounter>();
+        assert_eq!(first.world_mut().resource_mut::<super::WindCounter>().next(), 0);
+        assert_eq!(first.world_mut().resource_mut::<super::WindCounter>().next(), 1);
+        assert_eq!(second.world_mut().resource_mut::<super::WindCounter>().next(), 0);
+        first.world_mut().resource_mut::<super::WindCounter>().0 = u32::MAX;
+        assert_eq!(first.world_mut().resource_mut::<super::WindCounter>().next(), u32::MAX);
+        assert_eq!(first.world_mut().resource_mut::<super::WindCounter>().next(), 0);
+    }
 
     /// A leaf as a test gives it: its centre, its four corners' normals, its card, its wind (two weights, two
     /// matrices).
@@ -2055,6 +2082,7 @@ mod tests {
             image: &mut image,
             flat_normal: Handle::default(),
             wind: Handle::default(),
+            counter: &mut super::WindCounter::default(),
         };
         let materials = tree_materials(
             TreePart::Leaf,
@@ -2574,6 +2602,7 @@ mod tests {
             image: &mut image,
             flat_normal: Handle::default(),
             wind: Handle::default(),
+            counter: &mut super::WindCounter::default(),
         };
         let look = AreaLook::default();
         let mut cut = |part| {

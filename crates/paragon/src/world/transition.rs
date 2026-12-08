@@ -73,17 +73,22 @@ pub(crate) fn update_loading_mode(world: &mut World) {
 /// load), then the light loading or the list swap, the party placed, the area's load steps begun.
 fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     // PARAGON_PROFILE: this transition's time and its phases, when the function ends.
-    struct Report(std::time::Instant);
-    impl Drop for Report {
+    struct Report<'w> {
+        started: std::time::Instant,
+        world: &'w mut World,
+    }
+    impl Drop for Report<'_> {
         fn drop(&mut self) {
             if daolib_sys::profile::enabled() {
                 info!(
                     "area transition took {:.2} s
 {}",
-                    self.0.elapsed().as_secs_f32(),
+                    self.started.elapsed().as_secs_f32(),
                     daolib_sys::profile::take_report()
                 );
-                crate::world::level::pictures::report_pictures("after the transition");
+                if let Some(stats) = self.world.get_resource::<crate::world::level::pictures::PictureStats>() {
+                    crate::world::level::pictures::report_pictures(stats, "after the transition");
+                }
             }
         }
     }
@@ -102,7 +107,11 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         rules::rules_mut(world).update_area_transition(&tag, |_| false);
         return;
     }
-    let _report = Report(std::time::Instant::now());
+    let report = Report {
+        started: std::time::Instant::now(),
+        world,
+    };
+    let world = &mut *report.world;
     let _phase = daolib_sys::profile::phase("change_area (self)");
     let install = world.resource::<Install>().0.clone();
     let mut area = match crate::world::area::Area::read(&install, &tag) {

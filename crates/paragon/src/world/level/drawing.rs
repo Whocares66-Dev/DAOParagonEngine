@@ -875,6 +875,7 @@ pub struct DrawAssets<'w> {
     pub(super) lavas: ResMut<'w, Assets<crate::render::material::water::DaoLava>>,
     pub(super) characters: ResMut<'w, Assets<crate::render::material::character::DaoCharacter>>,
     pub(super) images: ResMut<'w, Assets<Image>>,
+    pub(super) picture_stats: ResMut<'w, super::pictures::PictureStats>,
 }
 
 impl DrawAssets<'_> {
@@ -907,6 +908,7 @@ impl DrawAssets<'_> {
             lavas: &mut self.lavas,
             characters: &mut self.characters,
             images: &mut self.images,
+            picture_stats: &mut self.picture_stats,
             defaults,
             lamps,
             probes: lights.map_or_default(|l| l.probes.clone()),

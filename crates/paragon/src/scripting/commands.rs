@@ -446,6 +446,7 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
     let frame_ms = time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
     let now = creature_clock(rules::rules(world));
     let log = super::script_trace();
+    let focus = crate::camera::focus(world);
     let area = super::route::Area::new();
     let scene = area.scene();
     let mut shots = Vec::new();
@@ -547,6 +548,7 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
                             install,
                             talks,
                             ground: ground.as_ref(),
+                            focus,
                             trace,
                             log,
                             graphs,
@@ -560,7 +562,7 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
                         with_world_functions(rules, install, cache, talks, |f| {
                             let mut cx = StepCx {
                                 game: &mut f.game,
-                                ctx: super::route::Area::context(&scene),
+                                ctx: super::route::Area::context(&scene, focus),
                                 object,
                                 now,
                                 frame_ms,
@@ -766,6 +768,7 @@ struct CommandBody<'a> {
     install: &'a daolib_sys::Index,
     talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     ground: Option<&'a crate::movement::ground::Ground>,
+    focus: Option<paragon_core::math::Vec3>,
     trace: &'a mut ScriptTrace,
     /// PARAGON_SCRIPT_TRACE: the trace's lines logged too.
     log: bool,
@@ -802,6 +805,7 @@ macro_rules! carrier_host {
         };
         let mut host = super::abilities::Host {
             ground: $body.ground,
+            focus: $body.focus,
             now: $now,
             ms: $ms,
             install: $body.install,

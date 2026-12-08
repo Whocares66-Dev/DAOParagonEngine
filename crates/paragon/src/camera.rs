@@ -44,23 +44,13 @@ pub struct GameCamera {
     placed: bool,
     /// A mode's camera work wrote the rig's pose this frame, so there is one to give the scene's camera.
     written: bool,
+    /// Last focus published by the explore update, absent before its first target.
+    focus: Option<paragon_core::math::Vec3>,
 }
 
-/// The camera rig's focus as the explore update last set it ([`GameCamera`]'s `focus`), for the path search's far-goal
-/// byte (`GameModes::DistanceToFocus2D` 0x007C4A10 reads the game modes' rig, `[[0x00C327EC]+0x114]+0x60`, slot 12,
-/// from anywhere): none before the explore camera has run.
-static FOCUS: std::sync::RwLock<Option<paragon_core::math::Vec3>> = std::sync::RwLock::new(None);
-
-/// The camera rig's focus ([`FOCUS`]).
-pub fn focus() -> Option<paragon_core::math::Vec3> {
-    FOCUS.read().ok().and_then(|f| *f)
-}
-
-/// Sets the focus [`focus`] answers.
-pub(crate) fn publish_focus(focus: Option<paragon_core::math::Vec3>) {
-    if let Ok(mut f) = FOCUS.write() {
-        *f = focus;
-    }
+/// The last explore focus in this app, absent before the explore camera has a target.
+pub fn focus(world: &World) -> Option<paragon_core::math::Vec3> {
+    world.get_resource::<GameCamera>().and_then(|game| game.focus)
 }
 
 impl Default for GameCamera {
@@ -75,6 +65,7 @@ impl Default for GameCamera {
             cursor_held: false,
             placed: false,
             written: false,
+            focus: None,
         }
     }
 }
@@ -324,6 +315,23 @@ mod tests {
     use super::*;
     use crate::vector::ToCore;
     use paragon_core::game::effects::EffectData;
+
+    #[test]
+    fn explore_focus_belongs_to_each_app() {
+        let mut first = App::new();
+        let mut second = App::new();
+        assert_eq!(focus(first.world()), None);
+        first.init_resource::<GameCamera>();
+        second.init_resource::<GameCamera>();
+        let target = paragon_core::math::Vec3::new(1.0, 2.0, 3.0);
+        first.world_mut().resource_mut::<GameCamera>().focus = Some(target);
+        assert_eq!(focus(first.world()), Some(target));
+        assert_eq!(focus(second.world()), None);
+        drop(first);
+        let mut fresh = App::new();
+        fresh.init_resource::<GameCamera>();
+        assert_eq!(focus(fresh.world()), None);
+    }
 
     /// The world and the game's camera, with the system that starts the shakes the world's effects told.
     fn app() -> App {
