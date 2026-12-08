@@ -22,8 +22,105 @@ fn gpu_layout_matches_wgsl() {
 }
 
 #[test]
-fn wgsl_parse() {
-    wgsl_parse::parse_str(include_str!("../../shaders/dao_cloth_compute.wgsl")).expect("portable cloth WGSL parses");
+fn shader_bindings_match_the_host_layout() {
+    use naga::{AddressSpace, StorageAccess, TypeInner};
+
+    let source = include_str!("../../shaders/dao_cloth_compute.wgsl");
+    wgsl_parse::parse_str(source).expect("portable cloth WGSL parses");
+    let module = naga::front::wgsl::parse_str(source).unwrap();
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+        .validate(&module)
+        .unwrap();
+    assert_eq!(
+        module
+            .entry_points
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        ENTRY_POINTS
+    );
+    for entry in &module.entry_points {
+        assert_eq!(entry.stage, naga::ShaderStage::Compute);
+        assert_eq!(entry.workgroup_size, [WORKGROUP_SIZE, 1, 1]);
+    }
+
+    let mut types = naga::proc::Layouter::default();
+    types.update(module.to_ctx()).unwrap();
+    let layout = compute_layout();
+    assert_eq!(module.global_variables.len(), layout.entries.len());
+    for (_, global) in module.global_variables.iter() {
+        let binding = global.binding.unwrap();
+        assert_eq!(binding.group, 0);
+        let host = &layout.entries[binding.binding as usize];
+        assert_eq!(host.binding, binding.binding);
+        let BindingType::Buffer {
+            ty,
+            has_dynamic_offset,
+            min_binding_size,
+        } = host.ty
+        else {
+            panic!("expected a buffer binding");
+        };
+        let (expected_type, size) = match global.space {
+            AddressSpace::Uniform => (BufferBindingType::Uniform, types[global.ty].size),
+            AddressSpace::Storage { access } => {
+                let TypeInner::Array {
+                    size: naga::ArraySize::Dynamic,
+                    stride,
+                    ..
+                } = module.types[global.ty].inner
+                else {
+                    panic!("expected a runtime storage array");
+                };
+                (
+                    BufferBindingType::Storage {
+                        read_only: !access.contains(StorageAccess::STORE),
+                    },
+                    stride,
+                )
+            }
+            _ => panic!("unexpected shader buffer address space"),
+        };
+        assert_eq!(ty, expected_type);
+        assert_eq!(has_dynamic_offset, binding.binding == 6);
+        assert_eq!(min_binding_size.unwrap().get(), u64::from(size));
+    }
+    assert_eq!(DispatchUniforms::min_size().get(), 112);
+    assert_eq!(
+        naga::proc::Alignment::SIXTEEN,
+        types[module
+            .global_variables
+            .iter()
+            .find(|(_, global)| global.name.as_deref() == Some("uniforms"))
+            .unwrap()
+            .1
+            .ty]
+            .alignment
+    );
+}
+
+#[test]
+fn compute_systems_are_installed_by_default_and_absent_when_disabled() {
+    use bevy::app::SubApp;
+    use bevy::ecs::schedule::Schedules;
+
+    for (setting, enabled) in [
+        (None, true),
+        (Some("1"), true),
+        (Some("0"), false),
+        (Some("false"), false),
+    ] {
+        let mut app = App::new();
+        app.insert_sub_app(RenderApp, SubApp::new());
+        install(&mut app, setting.map(OsStr::new));
+        assert_eq!(app.world().contains_resource::<ClothComputeFrames>(), enabled);
+        let render = app.sub_app(RenderApp).world();
+        assert_eq!(render.contains_resource::<ClothComputeFrames>(), enabled);
+        let schedules = render.get_resource::<Schedules>();
+        assert_eq!(schedules.is_some_and(|s| s.contains(RenderStartup)), enabled);
+        assert_eq!(schedules.is_some_and(|s| s.contains(ExtractSchedule)), enabled);
+        assert_eq!(schedules.is_some_and(|s| s.contains(Render)), enabled);
+    }
 }
 
 fn fixture() -> (Sheet, Solver) {
@@ -190,6 +287,49 @@ fn empty_and_degenerate_normals_are_safe() {
             .len(),
         0
     );
+    let repeated_vertex = Sheet::new(&[Vec3::ZERO, Vec3::X], &[0, 0, 1], &[]);
+    let topology = Topology::from_sheet(&repeated_vertex, &solver);
+    assert_eq!(topology.constraints.len(), 1);
+    assert_eq!(topology.batches, [(0, 1)]);
+}
+
+#[test]
+fn a_sheet_upload_uses_this_frames_wind_and_anchor_transform() {
+    let (sheet, solver) = fixture();
+    let state = ClothState::new(
+        &sheet,
+        &solver,
+        &sheet.places,
+        &Mesh::new(
+            bevy::mesh::PrimitiveTopology::TriangleList,
+            bevy::asset::RenderAssetUsages::default(),
+        ),
+    );
+    let mesh = AssetId::default();
+    let paused = state.update(mesh, &solver, Mat4::IDENTITY, Vec3::X, 0);
+    assert!(paused.anchors.is_empty());
+    let world_from_node = Mat4::from_rotation_translation(Quat::from_rotation_z(0.4), Vec3::splat(2.0));
+    let moving = state.update(mesh, &solver, world_from_node, Vec3::Y, 2);
+    assert!(Arc::ptr_eq(&moving.initial, &paused.initial));
+    assert_eq!(
+        paused.uniforms.acceleration,
+        Vec3::new(1.0, 0.0, super::super::SCENE_GRAVITY_Z).extend(0.0)
+    );
+    assert_eq!(
+        moving.uniforms.acceleration,
+        Vec3::new(0.0, 1.0, super::super::SCENE_GRAVITY_Z).extend(0.0)
+    );
+    assert_eq!(moving.steps, 2);
+    assert_eq!(moving.anchors.len(), state.initial.anchor_count);
+    for (&anchor, local) in moving.anchors.iter().zip(sheet.held.iter().flatten()) {
+        assert_eq!(anchor, world_from_node.transform_point3(*local).extend(0.0));
+        assert!(
+            moving
+                .local_from_game
+                .transform_point3(anchor.truncate())
+                .abs_diff_eq(*local, 1e-6)
+        );
+    }
 }
 
 #[test]

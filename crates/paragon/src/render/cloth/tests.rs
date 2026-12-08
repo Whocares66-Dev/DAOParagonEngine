@@ -3,7 +3,7 @@ use crate::world::level::LevelRoot;
 use paragon_core::physics::cloth_wind::RUN_DISTANCE_SQUARED;
 
 #[test]
-#[ignore = "requires PARAGON_GPU_CLOTH=1 and a graphics adapter"]
+#[ignore = "requires a graphics adapter and GPU cloth enabled"]
 fn gpu_cloth_updates_bevy_slab_across_frames() {
     use crate::movement::ground::PhysicsStep;
     use bevy::render::{
@@ -126,6 +126,12 @@ fn gpu_cloth_updates_bevy_slab_across_frames() {
 
     app.world_mut().resource_mut::<Steps>().0 = 0;
     let before_pause = read_mesh(&app);
+    // Re-extracting an unchanged CPU asset may upload its rest pose over the same slab range.
+    app.world_mut()
+        .resource_mut::<Assets<Mesh>>()
+        .get_mut(mesh)
+        .unwrap()
+        .insert_attribute(Mesh::ATTRIBUTE_POSITION, cloth.positions.clone());
     app.update();
     assert_eq!(read_mesh(&app), before_pause);
     assert!(app.world().get::<ClothNode>(entity).unwrap().sheet.is_none());
@@ -720,6 +726,58 @@ fn a_cloth_out_of_the_cameras_view_is_frozen() {
     banner_at(&mut app, Vec3::new(0.0, 0.0, -20.0));
     frame(&mut app, 0.05);
     assert!(wind_ran(&app));
+}
+
+#[test]
+fn opting_out_with_a_render_app_keeps_cloth_on_the_cpu() {
+    use bevy::app::SubApp;
+    use bevy::render::RenderApp;
+    use std::ffi::OsStr;
+
+    let mut app = world_with(Some(block()));
+    app.insert_sub_app(RenderApp, SubApp::new());
+    compute::install(&mut app, Some(OsStr::new("0")));
+    let cloth = banner_at(&mut app, Vec3::ZERO);
+    frame(&mut app, 0.05);
+    frame(&mut app, 0.05);
+    let node = app.world().get::<ClothNode>(cloth).unwrap();
+    assert!(node.sheet.is_some());
+    assert!(node.gpu_sheet.is_none());
+    assert!(moved_from_rest(&app, cloth));
+    assert!(!app.world().resource::<VertexWrites>().0.is_empty());
+}
+
+#[test]
+fn default_gpu_cloth_queues_sheets_without_cpu_mesh_writes() {
+    use bevy::app::SubApp;
+    use bevy::render::RenderApp;
+
+    let mut app = world_with(Some(block()));
+    app.insert_sub_app(RenderApp, SubApp::new());
+    compute::install(&mut app, None);
+    give_eye_a_frustum(&mut app);
+    let front = banner_at(&mut app, Vec3::new(0.0, 0.0, -20.0));
+    let behind = banner_at(&mut app, Vec3::new(0.0, 0.0, 20.0));
+    place_cloth(
+        &mut app,
+        &cloth_of(&[], Vec::new()),
+        Vec3::ZERO,
+        InheritedVisibility::VISIBLE,
+    );
+
+    frame(&mut app, 0.05);
+    frame(&mut app, 0.05);
+    let world = app.world();
+    assert_eq!(world.resource::<compute::ClothComputeFrames>().frames.len(), 2);
+    assert!(world.resource::<VertexWrites>().0.is_empty());
+    for (entity, in_view) in [(front, true), (behind, false)] {
+        let node = world.get::<ClothNode>(entity).unwrap();
+        assert_eq!(node.in_view, in_view);
+        assert!(node.sheet.is_none());
+        assert!(node.gpu_sheet.is_some());
+        assert!(!moved_from_rest(&app, entity));
+    }
+    assert_ne!(wind_of(&app, front), wind_of(&app, behind));
 }
 
 /// 0x00563BF8, 0x00563BFB: a running cloth with no vertices leaves before its wind: nothing is drawn.

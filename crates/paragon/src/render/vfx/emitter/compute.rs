@@ -1,8 +1,9 @@
-//! Opt-in sprite compute. Core owns births, slot order, and gameplay-dependent motion. The renderer
+//! Sprite compute. Core owns births, slot order, and gameplay-dependent motion. The renderer
 //! keeps ordinary billboard motion in GPU buffers and expands sprites into Bevy's packed mesh format.
 
 use super::{ATTRIBUTE_VFX_BINORMAL, ATTRIBUTE_VFX_FRAME};
-use crate::render::vfx::emitter::EmitterSim;
+use crate::render::frame_space::vanilla_gamma_enabled;
+use crate::render::vfx::emitter::{EmitterSim, fill::vertex_colour};
 use crate::vector::{ToCore, ToGlam};
 use bevy::asset::embedded_asset;
 use bevy::camera::primitives::Aabb;
@@ -21,16 +22,17 @@ use paragon_core::rendering::emitter::{
     sim::{Frame, update_runs},
 };
 use std::collections::HashMap;
-use std::ops::Range;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::{ffi::OsStr, ops::Range};
 
 const QUAD_LIMIT: usize = MOST_QUADS_A_DRAW as usize;
 const VERTICES_PER_QUAD: u32 = 4;
 const WORKGROUP_SIZE: u32 = 64;
 const SEED_PARTICLE: u32 = u32::MAX;
+const ENTRY_POINTS: [&str; 2] = ["vfx_step_particles", "vfx_expand_billboards"];
 
 // Bevy orders these attributes by ID and packs them without padding between attributes.
 const ATTRIBUTES: [(bevy::mesh::MeshVertexAttribute, u64); 7] = [
@@ -121,6 +123,17 @@ impl GpuFrame {
             ..default()
         }
     }
+
+    fn can_rotate_billboards(&self) -> bool {
+        let [across, along, normal] = [self.camera_across, self.camera_along, self.camera_normal].map(Vec4::truncate);
+        // The shader normalizes the rotated billboard axes. Preserve the CPU's raw axes
+        // when a degenerate or sheared camera makes that normalization change the result.
+        across.is_normalized()
+            && along.is_normalized()
+            && normal.is_normalized()
+            && across.dot(normal).abs() < 1e-5
+            && along.dot(normal).abs() < 1e-5
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -153,7 +166,6 @@ struct EmitterState {
 }
 
 struct Update {
-    mesh: AssetId<Mesh>,
     frame: GpuFrame,
     inputs: Vec<GpuInput>,
 }
@@ -165,11 +177,7 @@ struct Ready(Arc<AtomicBool>);
 pub(crate) struct GpuVfx {
     ready: Ready,
     emitters: HashMap<AssetId<Mesh>, EmitterState>,
-    updates: Vec<Update>,
-}
-
-fn enabled(value: Option<&std::ffi::OsStr>) -> bool {
-    value == Some(std::ffi::OsStr::new("1"))
+    updates: HashMap<AssetId<Mesh>, Update>,
 }
 
 impl GpuVfx {
@@ -196,14 +204,17 @@ impl GpuVfx {
         let state = self.emitters.entry(mesh_id).or_default();
         let particles = sim.particles();
         let updating = update_runs(emitter.update_only_when_visible, frame.seen, frame.opacity);
+        let mut gpu_frame = GpuFrame::new(emitter, sim, frame);
         let step_on_gpu = updating
+            && !self.updates.contains_key(&mesh_id)
             && frame.step.is_finite()
             && frame.step >= 0.0
             && emitter.orientation_behavior == 0
             && !emitter.is_physics_emitter
             && (emitter.particle_inheritance == 0 || emitter.inherit_velocity_instead_of_pos)
             && frame.target.is_none()
-            && sim.live().movement_spread == [0.0; 2];
+            && sim.live().movement_spread == [0.0; 2]
+            && gpu_frame.can_rotate_billboards();
         if step_on_gpu {
             advance_slots(&mut state.slots, frame.step);
         } else {
@@ -237,7 +248,6 @@ impl GpuVfx {
             0
         };
 
-        let mut gpu_frame = GpuFrame::new(emitter, sim, frame);
         gpu_frame.counts.x = particles.len() as u32;
         gpu_frame.counts.y = shown;
         if shown > 0 {
@@ -252,6 +262,7 @@ impl GpuVfx {
         let mut pad = LEAST_BOX_PAD;
         let fade_scale = if tangents { 1.0 } else { frame.scale };
         let color_multiplier = Vec4::from_array(live.colour);
+        let hdr = !vanilla_gamma_enabled();
         let mut inputs = Vec::with_capacity(particles.len());
         for (index, p) in particles.iter().enumerate() {
             let source = state
@@ -277,7 +288,7 @@ impl GpuVfx {
                 input.normal = p.axes.normal.glam().extend(f32::from(tangents));
                 input.color = Vec4::from_array(color) * color_multiplier;
                 input.color.w *= opacity;
-                input.color = input.color.clamp(Vec4::ZERO, Vec4::ONE);
+                input.color = vertex_colour(input.color.map(|channel| channel.clamp(0.0, 1.0)), hdr);
 
                 // Component-wise extents of an oriented rectangle, without building its vertices.
                 let extent = (p.axes.a * (x * scale)).glam().abs() + (p.axes.b * (y * scale)).glam().abs();
@@ -298,12 +309,17 @@ impl GpuVfx {
             age: p.age,
             inv_life: p.inv_life,
         }));
-        if !inputs.is_empty() {
-            self.updates.push(Update {
-                mesh: mesh_id,
-                frame: gpu_frame,
-                inputs,
-            });
+        if inputs.is_empty() {
+            self.updates.remove(&mesh_id);
+        } else {
+            // One update per mesh per submission, since its uniform and input buffers are shared.
+            self.updates.insert(
+                mesh_id,
+                Update {
+                    frame: gpu_frame,
+                    inputs,
+                },
+            );
         }
         (shown > 0).then(|| Aabb::from_min_max(sort_bounds.min.glam(), sort_bounds.max.glam()))
     }
@@ -353,21 +369,25 @@ impl Plugin for VfxComputePlugin {
         {
             register_compute_assets(app);
         }
-        if !enabled(std::env::var_os("PARAGON_GPU_VFX").as_deref()) {
-            return;
-        }
-        let Some(render) = app.get_sub_app_mut(RenderApp) else {
-            return;
-        };
-        let ready = Ready::default();
-        render
-            .insert_resource(ready.clone())
-            .init_resource::<RenderVfx>()
-            .add_systems(RenderStartup, init_pipelines)
-            .add_systems(ExtractSchedule, extract_updates)
-            .add_systems(Render, dispatch.in_set(RenderSystems::PrepareResources));
-        app.insert_resource(GpuVfx { ready, ..default() });
+        install(app, std::env::var_os("PARAGON_GPU_VFX").as_deref());
     }
+}
+
+fn install(app: &mut App, setting: Option<&OsStr>) {
+    if setting.is_some_and(|value| value == "0" || value == "false") {
+        return;
+    }
+    let Some(render) = app.get_sub_app_mut(RenderApp) else {
+        return;
+    };
+    let ready = Ready::default();
+    render
+        .insert_resource(ready.clone())
+        .init_resource::<RenderVfx>()
+        .add_systems(RenderStartup, init_pipelines)
+        .add_systems(ExtractSchedule, extract_updates)
+        .add_systems(Render, dispatch.in_set(RenderSystems::PrepareResources));
+    app.insert_resource(GpuVfx { ready, ..default() });
 }
 
 #[derive(Resource)]
@@ -378,7 +398,22 @@ struct Pipelines {
 }
 
 fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<PipelineCache>) {
-    let layout = BindGroupLayoutDescriptor::new(
+    let layout = compute_layout();
+    let shader = assets.load(shader_path());
+    let [step, expand] = ENTRY_POINTS.map(|entry| {
+        cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some(entry.into()),
+            layout: vec![layout.clone()],
+            shader: shader.clone(),
+            entry_point: Some(entry.into()),
+            ..default()
+        })
+    });
+    commands.insert_resource(Pipelines { layout, step, expand });
+}
+
+fn compute_layout() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor::new(
         "vfx compute layout",
         &BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
@@ -390,25 +425,12 @@ fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<P
                 storage_buffer::<Vec<f32>>(false),
             ),
         ),
-    );
-    let shader = assets.load(shader_path());
-    let pipeline = |entry: &'static str| {
-        cache.queue_compute_pipeline(ComputePipelineDescriptor {
-            label: Some(entry.into()),
-            layout: vec![layout.clone()],
-            shader: shader.clone(),
-            entry_point: Some(entry.into()),
-            ..default()
-        })
-    };
-    let step = pipeline("vfx_step_particles");
-    let expand = pipeline("vfx_expand_billboards");
-    commands.insert_resource(Pipelines { layout, step, expand });
+    )
 }
 
 #[derive(Resource, Default)]
 struct RenderVfx {
-    updates: Vec<Update>,
+    updates: HashMap<AssetId<Mesh>, Update>,
     emitters: HashMap<AssetId<Mesh>, GpuEmitter>,
 }
 
@@ -540,17 +562,19 @@ fn dispatch(
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
         label: Some("vfx compute and mesh copies"),
     });
-    for mut update in updates.drain(..) {
+    for (mesh_id, mut update) in updates.drain() {
         let emitter = emitters
-            .entry(update.mesh)
+            .entry(mesh_id)
             .or_insert_with(|| GpuEmitter::new(&layout, &device, &queue));
         emitter.encode(&mut update, [step, expand], &device, &queue, &mut encoder);
         let vertices = update.frame.counts.z * VERTICES_PER_QUAD;
-        if let Some(mesh) = meshes.get(update.mesh)
+        if let Some(mesh) = meshes.get(mesh_id)
             && mesh.vertex_count == vertices
-            && let Some(slice) = allocator.mesh_vertex_slice(&update.mesh)
+            && let Some(slice) = allocator.mesh_vertex_slice(&mesh_id)
             && slice.buffer.usage().contains(BufferUsages::COPY_DST)
             && let Some((offset, size)) = copy_region(&mesh.layout.0, vertices, slice.range)
+            && size <= emitter.vertices.size()
+            && offset + size <= slice.buffer.size()
         {
             encoder.copy_buffer_to_buffer(&emitter.vertices, 0, slice.buffer, offset, size);
         }
@@ -563,7 +587,6 @@ mod tests {
     use super::*;
     use bevy::asset::{RenderAssetUsages, io::embedded::EmbeddedAssetRegistry};
     use bevy::mesh::MeshVertexBufferLayouts;
-    use std::ffi::OsStr;
     use std::mem::offset_of;
 
     fn empty_mesh() -> Mesh {
@@ -571,13 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn compute_is_opt_in_and_registers_the_correct_asset_headlessly() {
-        assert!(!enabled(None));
-        for value in ["", "0", "true"] {
-            assert!(!enabled(Some(OsStr::new(value))));
-        }
-        assert!(enabled(Some(OsStr::new("1"))));
-
+    fn the_shader_asset_is_registered_headlessly() {
         let mut app = App::new();
         app.init_resource::<EmbeddedAssetRegistry>()
             .add_plugins(VfxComputePlugin);
@@ -591,10 +608,51 @@ mod tests {
     }
 
     #[test]
+    fn compute_systems_are_installed_by_default_and_absent_when_disabled() {
+        use bevy::app::SubApp;
+        use bevy::ecs::schedule::Schedules;
+
+        for (setting, enabled) in [
+            (None, true),
+            (Some("1"), true),
+            (Some("0"), false),
+            (Some("false"), false),
+        ] {
+            let mut app = App::new();
+            app.insert_sub_app(RenderApp, SubApp::new());
+            install(&mut app, setting.map(OsStr::new));
+            assert_eq!(app.world().contains_resource::<GpuVfx>(), enabled);
+            let render = app.sub_app(RenderApp).world();
+            assert_eq!(render.contains_resource::<RenderVfx>(), enabled);
+            let schedules = render.get_resource::<Schedules>();
+            assert_eq!(schedules.is_some_and(|s| s.contains(RenderStartup)), enabled);
+            assert_eq!(schedules.is_some_and(|s| s.contains(ExtractSchedule)), enabled);
+            assert_eq!(schedules.is_some_and(|s| s.contains(Render)), enabled);
+        }
+    }
+
+    #[test]
     fn shader_inputs_match_host_abi() {
+        use naga::{AddressSpace, StorageAccess, TypeInner};
+
         let source = include_str!("../../shaders/dao_vfx_compute.wgsl");
         wgsl_parse::parse_str(source).unwrap();
         let module = naga::front::wgsl::parse_str(source).unwrap();
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+            .validate(&module)
+            .unwrap();
+        assert_eq!(
+            module
+                .entry_points
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            ENTRY_POINTS
+        );
+        for entry in &module.entry_points {
+            assert_eq!(entry.stage, naga::ShaderStage::Compute);
+            assert_eq!(entry.workgroup_size, [WORKGROUP_SIZE, 1, 1]);
+        }
         let span = |name| match module
             .types
             .iter()
@@ -609,6 +667,49 @@ mod tests {
         assert_eq!(span("Particle"), GpuParticle::min_size().get());
         assert_eq!(span("ParticleInput"), GpuInput::min_size().get());
         assert_eq!(span("Frame"), GpuFrame::min_size().get());
+        let layout = compute_layout();
+        let read_only = AddressSpace::Storage {
+            access: StorageAccess::LOAD,
+        };
+        let read_write = AddressSpace::Storage {
+            access: StorageAccess::LOAD | StorageAccess::STORE,
+        };
+        let expected = [
+            (AddressSpace::Uniform, span("Frame")),
+            (read_only, span("ParticleInput")),
+            (read_only, span("Particle")),
+            (read_write, span("Particle")),
+            (read_write, size_of::<f32>() as u64),
+        ];
+        assert_eq!(module.global_variables.len(), expected.len());
+        assert_eq!(layout.entries.len(), expected.len());
+        for (_, global) in module.global_variables.iter() {
+            let binding = global.binding.unwrap();
+            assert_eq!(binding.group, 0);
+            let index = binding.binding as usize;
+            let (address_space, bytes) = expected[index];
+            assert_eq!(global.space, address_space);
+            let ty = if address_space == AddressSpace::Uniform {
+                BufferBindingType::Uniform
+            } else {
+                assert!(matches!(module.types[global.ty].inner,
+                    TypeInner::Array { size: naga::ArraySize::Dynamic, stride, .. } if u64::from(stride) == bytes
+                ));
+                BufferBindingType::Storage {
+                    read_only: address_space == read_only,
+                }
+            };
+            let host = &layout.entries[index];
+            assert_eq!(host.binding, binding.binding);
+            assert_eq!(
+                host.ty,
+                BindingType::Buffer {
+                    ty,
+                    has_dynamic_offset: false,
+                    min_binding_size: BufferSize::new(bytes),
+                }
+            );
+        }
         let words = module
             .constants
             .iter()
@@ -644,6 +745,8 @@ mod tests {
             ]
         );
         assert_eq!(copy_region(&layout.0, 16, 32..48), Some((32 * 84, 16 * 84)));
+        assert_eq!(copy_region(&layout.0, 16, 3..19), Some((3 * 84, 16 * 84)));
+        assert!(mesh.get_vertex_size().is_multiple_of(COPY_BUFFER_ALIGNMENT));
         assert_eq!(copy_region(&layout.0, 16, 32..47), None);
         assert_eq!(copy_region(&layout.0, 0, 32..48), None);
         assert_eq!(
@@ -654,6 +757,123 @@ mod tests {
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; 16])
             .get_mesh_vertex_buffer_layout(&mut MeshVertexBufferLayouts::default());
         assert_eq!(copy_region(&wrong.0, 16, 32..48), None);
+    }
+
+    #[test]
+    fn gpu_fill_matches_cpu_sprite_attributes_without_rebuilding_a_mesh_that_fits() {
+        use paragon_core::rendering::emitter::{blueprint::AgeKey, orientation::Eye, sim::Lcg};
+
+        let emitter = Emitter {
+            birth_rate: 4.0,
+            life: 2.0,
+            age_map_colour_multiplier: [1.0; 4],
+            age_map_scale_x_multiplier: 1.0,
+            age_map_scale_y_multiplier: 1.0,
+            age_map: vec![AgeKey {
+                scale_x: 0.5,
+                scale_y: 1.5,
+                colour: [0.25, 0.5, 0.75, 1.0],
+                ..default()
+            }],
+            ..default()
+        };
+        let view = Quat::from_rotation_x(0.6) * Quat::from_rotation_z(0.3);
+        let mut frame = Frame {
+            step: 0.25,
+            real_seconds: 0.25,
+            physics_seconds: 0.0,
+            node: default(),
+            carrier: default(),
+            orientation: Quat::IDENTITY.core(),
+            target: None,
+            emit: false,
+            seen: true,
+            opacity: 0.75,
+            teleported: false,
+            presimulate: 0.0,
+            eye: Eye {
+                at: Vec3::ZERO.core(),
+                forward: (view * Vec3::NEG_Z).core(),
+                up: (view * Vec3::Y).core(),
+                right: (view * Vec3::X).core(),
+            },
+            scale: 2.0,
+        };
+        let mut sim = EmitterSim::bare(0, &emitter);
+        let mut meshes = Assets::default();
+        sim.mesh = meshes.add(empty_mesh());
+        let mesh = sim.mesh.id();
+        mesh_room(&mut meshes, mesh, 1).unwrap();
+        let original = meshes.get(mesh).unwrap().create_packed_vertex_buffer_data();
+        let mut gpu = GpuVfx::default();
+        gpu.ready.0.store(true, Ordering::Release);
+        let mut random = Lcg::default();
+        assert!(gpu.begin_frame(&meshes));
+        assert!(
+            gpu.draw(&sim, &emitter, &frame, 100.0, false, (&mut meshes, &mut default()))
+                .is_none()
+        );
+        assert!(gpu.updates.is_empty());
+
+        frame.emit = true;
+        sim.update(&emitter, &frame, None, &mut random);
+        sim.fade_by_distance(frame.real_seconds, frame.eye.at, 100.0);
+        let bounds = gpu
+            .draw(&sim, &emitter, &frame, 100.0, false, (&mut meshes, &mut default()))
+            .unwrap();
+        let update = &gpu.updates[&mesh];
+        assert_eq!(update.frame.counts.truncate(), UVec3::ONE);
+        let input = &update.inputs[0];
+        assert_eq!(input.source.x, SEED_PARTICLE);
+        assert_eq!(update.frame.camera_across.truncate(), -frame.eye.up.glam());
+        assert_eq!(update.frame.camera_along.truncate(), frame.eye.right.glam());
+        assert_eq!(update.frame.camera_normal.truncate(), -frame.eye.forward.glam());
+        assert!(update.frame.can_rotate_billboards());
+        assert!(
+            !GpuFrame {
+                camera_normal: update.frame.camera_along,
+                ..update.frame
+            }
+            .can_rotate_billboards()
+        );
+        let cpu = sim.fill(&emitter, &frame, &mut default()).unwrap();
+        let quad = &cpu[0];
+        assert_eq!(
+            input.color,
+            vertex_colour(Vec4::from_array(quad.corners[0].colour), !vanilla_gamma_enabled())
+        );
+        let centre = input.seed.position_age.truncate();
+        let across = input.across.truncate() * input.across.w;
+        let along = input.along.truncate() * input.along.w;
+        for (corner, expected) in [
+            centre - across - along,
+            centre + across - along,
+            centre + across + along,
+            centre - across + along,
+        ]
+        .into_iter()
+        .zip(quad.corners)
+        {
+            assert!(corner.abs_diff_eq(expected.at.glam(), 1e-6));
+            assert!(
+                (corner - Vec3::from(bounds.center))
+                    .abs()
+                    .cmple(Vec3::from(bounds.half_extents) + Vec3::splat(1e-6))
+                    .all()
+            );
+        }
+        assert_eq!(meshes.get(mesh).unwrap().create_packed_vertex_buffer_data(), original);
+
+        frame.step = 3.0;
+        frame.emit = false;
+        sim.update(&emitter, &frame, None, &mut random);
+        assert!(gpu.begin_frame(&meshes));
+        assert!(
+            gpu.draw(&sim, &emitter, &frame, 100.0, false, (&mut meshes, &mut default()))
+                .is_none()
+        );
+        assert!(gpu.updates.is_empty());
+        assert!(gpu.emitters[&mesh].slots.is_empty());
     }
 
     #[test]
@@ -697,7 +917,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires PARAGON_GPU_VFX=1 and a graphics adapter"]
+    #[ignore = "requires a graphics adapter and GPU VFX enabled"]
     fn gpu_steps_particles_and_copies_packed_vertices_into_bevy_mesh() {
         use bevy::render::{RenderPlugin, pipelined_rendering::PipelinedRenderingPlugin};
         use bevy::window::ExitCondition;
@@ -728,7 +948,7 @@ mod tests {
         let mesh = {
             let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
             let mesh = meshes.add(empty_mesh());
-            mesh_room(&mut meshes, mesh.id(), 2).unwrap();
+            mesh_room(&mut meshes, mesh.id(), 1).unwrap();
             mesh
         };
         for _ in 0..30 {
@@ -741,23 +961,34 @@ mod tests {
         assert!(app.world().resource::<GpuVfx>().ready.0.load(Ordering::Acquire));
 
         let mesh = mesh.id();
+        let view = Quat::from_rotation_x(0.6) * Quat::from_rotation_y(0.2);
+        let (across, along, normal) = (view * Vec3::X, view * Vec3::Y, view * Vec3::Z);
         let draw = |app: &mut App, input| {
+            let capacity = app
+                .world()
+                .resource::<Assets<Mesh>>()
+                .get(mesh)
+                .unwrap()
+                .count_vertices() as u32
+                / VERTICES_PER_QUAD;
             let frame = GpuFrame {
-                counts: UVec4::new(1, 1, 2, 0),
+                counts: UVec4::new(1, 1, capacity, 0),
                 motion: Vec4::new(0.25, 0.5, 1.0, 0.25),
                 world_frame: Vec4::new(0.5, 0.0, 1.0, 0.125),
-                camera_across: Vec4::X,
-                camera_along: Vec4::Y,
-                camera_normal: Vec4::Z,
+                camera_across: across.extend(0.0),
+                camera_along: along.extend(0.0),
+                camera_normal: normal.extend(0.0),
             };
             {
                 let mut state = app.world_mut().resource_mut::<GpuVfx>();
                 state.emitters.entry(mesh).or_default();
-                state.updates.push(Update {
+                state.updates.insert(
                     mesh,
-                    frame,
-                    inputs: vec![input],
-                });
+                    Update {
+                        frame,
+                        inputs: vec![input],
+                    },
+                );
             }
             app.update();
         };
@@ -779,6 +1010,8 @@ mod tests {
         };
         draw(&mut app, input);
 
+        // Growing the mesh reallocates its Bevy slice, while the GPU particle state survives.
+        mesh_room(&mut app.world_mut().resource_mut::<Assets<Mesh>>(), mesh, 2).unwrap();
         // Only the previous GPU particle supplies position, velocity, angle and flipbook frame.
         input.seed = GpuParticle::default();
         input.source = UVec4::ZERO;
@@ -788,7 +1021,7 @@ mod tests {
             reference.advance(0.5, Vec3::new(0.5, 0.0, 1.0).core(), 1.0, None, 0.25);
             reference.spin_by(0.25, 0.25);
             reference.frame += 0.125;
-            let rotation = Quat::from_rotation_z(reference.angle);
+            let rotation = view * Quat::from_rotation_z(reference.angle);
             let across = rotation * Vec3::X;
             let along = rotation * Vec3::Y;
 
@@ -830,7 +1063,7 @@ mod tests {
                 let expected = position
                     .to_array()
                     .into_iter()
-                    .chain(Vec3::Z.to_array())
+                    .chain(normal.to_array())
                     .chain([u, v])
                     .chain(across.extend(1.0).to_array())
                     .chain(input.color.to_array())

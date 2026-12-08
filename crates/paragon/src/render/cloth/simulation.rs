@@ -1,15 +1,34 @@
 use super::{ClothNode, ClothRandom, LevelClothWind, MAX_TIMESTEP, Sheet, compute, held_vertices, sheet_bounds};
 use crate::render::dynamic_mesh::VertexWrites;
+use crate::render::render_path::PathCamera;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::LevelRoot;
 use bevy::camera::primitives::Frustum;
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use paragon_core::physics::cloth_wind::{GustTrain, cloth_runs, is_near};
 
 pub(super) fn install(app: &mut App) {
-    app.add_systems(PostUpdate, simulate_cloth.after(TransformSystems::Propagate));
+    app.add_systems(
+        PostUpdate,
+        simulate_cloth
+            .after(TransformSystems::Propagate)
+            .after(VisibilitySystems::UpdateFrusta)
+            .after(VisibilitySystems::VisibilityPropagate),
+    );
+}
+
+/// Upper bound on how much a linear transform can stretch a sphere, including shear from parent transforms.
+fn sphere_scale(transform: Mat4) -> f32 {
+    let [x, y, z] = [transform.x_axis, transform.y_axis, transform.z_axis].map(Vec4::truncate);
+    // Maximum absolute row sum of the Gram matrix bounds its largest eigenvalue.
+    let (xy, xz, yz) = (x.dot(y).abs(), x.dot(z).abs(), y.dot(z).abs());
+    (x.length_squared() + xy + xz)
+        .max(y.length_squared() + xy + yz)
+        .max(z.length_squared() + xz + yz)
+        .sqrt()
 }
 
 pub(super) struct ClothSolveFrame {
@@ -38,7 +57,7 @@ fn simulate_cloth(
     physics: Res<crate::movement::ground::PhysicsStep>,
     wind: Res<LevelClothWind>,
     mut random: ResMut<ClothRandom>,
-    cameras: Query<(&GlobalTransform, Option<&Frustum>), With<Camera3d>>,
+    cameras: Query<(&GlobalTransform, Option<&Frustum>, Has<PathCamera>), With<Camera3d>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     mut cloths: Query<(Entity, &mut ClothNode, &GlobalTransform, &InheritedVisibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -57,8 +76,8 @@ fn simulate_cloth(
     let root_matrix = root.to_matrix();
     let eye = cameras
         .iter()
-        .next()
-        .map(|(eye, frustum)| (to_game.transform_point3(eye.translation()).core(), frustum));
+        .min_by_key(|(_, _, path_camera)| !path_camera)
+        .map(|(eye, frustum, _)| (to_game.transform_point3(eye.translation()).core(), frustum));
     let ClothScratch { active, rest } = &mut *scratch;
     active.clear();
     for (entity, mut cloth, node, shown) in &mut cloths {
@@ -82,18 +101,19 @@ fn simulate_cloth(
             }
             cloth.wind = wind.0.map(GustTrain::new);
         }
+        if cloth.rest.is_empty() {
+            continue;
+        }
         // The camera in the game's frame against the sheet's centre (0x00563A3A-0x00563A73), and the sheet's bounding
         // sphere against the camera's frustum (`IGenericMeshFrustumCuller::TestNode` 0x00A24930, its `TestSphere`).
         if let Some((eye_game, frustum)) = eye {
             let (centre, radius) = if let Some(gpu) = &cloth.gpu_sheet {
                 // Use the transformed rest sphere for the host gate. The simulated bounds stay on the GPU.
                 let (centre, radius) = gpu.bounds;
-                let scale = world_from_node
-                    .x_axis
-                    .length()
-                    .max(world_from_node.y_axis.length())
-                    .max(world_from_node.z_axis.length());
-                (world_from_node.transform_point3(centre), radius * scale)
+                (
+                    world_from_node.transform_point3(centre),
+                    radius * sphere_scale(world_from_node),
+                )
             } else {
                 sheet_bounds(&cloth.sheet.as_ref().expect("sheet").places)
             };
@@ -111,9 +131,8 @@ fn simulate_cloth(
         let mut blow = Vec3::ZERO;
         if runs {
             // Keep all shared random draws in the original query order, even with zero substeps.
-            let has_vertices = !cloth.rest.is_empty();
             blow = match cloth.wind.as_mut() {
-                Some(train) if has_vertices => {
+                Some(train) => {
                     train.update(dt, &mut random.0);
                     train.get_wind_vector().glam()
                 }
@@ -122,9 +141,7 @@ fn simulate_cloth(
         }
         let steps = if runs { physics.substeps } else { 0 };
         if let Some(frames) = compute_frames.as_mut() {
-            if let Some(sheet) = &cloth.gpu_sheet
-                && !cloth.rest.is_empty()
-            {
+            if let Some(sheet) = &cloth.gpu_sheet {
                 frames.frames.push((
                     entity,
                     sheet.update(cloth.mesh.id(), &cloth.solver, world_from_node, blow, steps),

@@ -20,7 +20,8 @@
 //!   (`NodeAttachDependency`); anything else hangs at the owner's root.
 //! - **The emitters** spawn, move, age and draw their particles as `ObjectNodeEmitterSprite`
 //!   does: in world space (the level's, Z up), each frame one step, a quad a particle, built on
-//!   the CPU and drawn with VFX.mat's family (material.rs's [`DaoVfx`]).
+//!   the GPU for sprites and distortion and drawn with VFX.mat's family (material.rs's [`DaoVfx`]).
+//!   Set `PARAGON_GPU_VFX=0` to build those quads on the CPU.
 //!
 //! Not yet: the soft (_DBA depth) family. Ribbons, mesh particles, physics particles and their splats (the blood pools,
 //! grease), the emitters' targets, the spawn volumes, the effects' lights, the presimulation and the distortion family
@@ -50,6 +51,7 @@ use crate::render::vfx::projectile::land_projectiles;
 use crate::render::vfx::remote::{remote_choices, remote_materials};
 use crate::render::vfx::rings::{aim_ring, ring_creatures, ring_located, selection_rings};
 use crate::render::vfx::start::{plan_effects, start_effects, start_paperdoll_effects, take_effect_orders};
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
@@ -108,6 +110,7 @@ impl Plugin for VfxPlugin {
                 PostUpdate,
                 (silent_effects.pipe(simulate_emitters), light_effects, effect_sounds)
                     .after(TransformSystems::Propagate)
+                    .after(VisibilitySystems::UpdateFrusta)
                     .after(crate::camera::CameraFadeSystems),
             )
             .init_resource::<EffectSounds>()

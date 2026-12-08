@@ -22,6 +22,8 @@
 //!   from it each frame in the node's own frame, which is the game's world frame turned back by the node's matrix:
 //!   the same picture as an identity matrix, with the node's place in the scene graph kept. The vertices are written
 //!   over the mesh's own buffer (`render::dynamic_mesh`), as the game fills its cloth's stream each frame.
+//!   With a renderer, GPU compute steps the sheet and writes the vertices by default.
+//!   Set `PARAGON_GPU_CLOTH=0` to use the CPU sheet and vertex writer.
 //!
 //! Left: which vertices an attachment to shapes holds (types 1 and 2: PhysX takes the vertices that lie inside the
 //! object's shapes, 0x00830581-0x008306A3). The shapes are the model's `.phy`'s (`paragon_assets::physics_shapes`), each in
@@ -211,6 +213,9 @@ impl ClothNode {
 }
 
 fn sheet_bounds(places: &[Vec3]) -> (Vec3, f32) {
+    if places.is_empty() {
+        return (Vec3::ZERO, 0.0);
+    }
     let (low, high) = places
         .iter()
         .fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
@@ -231,7 +236,7 @@ impl Plugin for ClothPlugin {
         {
             bevy::asset::embedded_asset!(app, "shaders/dao_cloth_compute.wgsl");
         }
-        compute::install(app);
+        compute::install(app, std::env::var_os("PARAGON_GPU_CLOTH").as_deref());
         if !app.is_plugin_added::<crate::movement::ground::PhysicsClockPlugin>() {
             app.add_plugins(crate::movement::ground::PhysicsClockPlugin);
         }

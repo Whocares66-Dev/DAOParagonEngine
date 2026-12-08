@@ -5,13 +5,17 @@ use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::prelude::*;
 use bevy::render::mesh::RenderMesh;
 use bevy::render::mesh::allocator::MeshAllocator;
-use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_asset::{ExtractedAssets, RenderAssets};
 use bevy::render::render_resource::binding_types::{storage_buffer, storage_buffer_read_only, uniform_buffer};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::{ExtractSchedule, GpuResourceAppExt, MainWorld, Render, RenderApp, RenderStartup, RenderSystems};
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::sync::Arc;
+
+const WORKGROUP_SIZE: u32 = 64;
+const ENTRY_POINTS: [&str; 4] = ["cloth_verlet", "cloth_solve_batch", "cloth_normals", "cloth_write_mesh"];
 
 #[derive(Clone, Copy, Default, ShaderType)]
 #[repr(C, align(16))]
@@ -116,6 +120,7 @@ impl Topology {
         {
             let edges: Vec<_> = edges
                 .iter()
+                .filter(|(a, b, _)| a != b)
                 .map(|&(a, b, rest_len)| ClothConstraint {
                     a: a as u32,
                     b: b as u32,
@@ -307,10 +312,11 @@ struct GpuSheet {
     stride: u64,
     vertex_layout: UVec3,
     destination: Option<(BufferId, u64)>,
+    needs_copy: bool,
 }
 
-pub(super) fn install(app: &mut App) {
-    if std::env::var_os("PARAGON_GPU_CLOTH").as_deref() != Some(std::ffi::OsStr::new("1")) {
+pub(super) fn install(app: &mut App, setting: Option<&OsStr>) {
+    if setting.is_some_and(|value| value == "0" || value == "false") {
         return;
     }
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -326,7 +332,22 @@ pub(super) fn install(app: &mut App) {
 }
 
 fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<PipelineCache>) {
-    let layout = BindGroupLayoutDescriptor::new(
+    let layout = compute_layout();
+    let shader = assets.load("embedded://paragon/render/shaders/dao_cloth_compute.wgsl");
+    let ids = ENTRY_POINTS.map(|entry| {
+        cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some(entry.into()),
+            layout: vec![layout.clone()],
+            shader: shader.clone(),
+            entry_point: Some(entry.into()),
+            ..default()
+        })
+    });
+    commands.insert_resource(ClothComputePipelines { layout, ids });
+}
+
+fn compute_layout() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor::new(
         "dao_cloth_layout",
         &BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
@@ -342,18 +363,7 @@ fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<P
                 storage_buffer::<Vec<u32>>(false),
             ),
         ),
-    );
-    let shader = assets.load("embedded://paragon/render/shaders/dao_cloth_compute.wgsl");
-    let ids = ["cloth_verlet", "cloth_solve_batch", "cloth_normals", "cloth_write_mesh"].map(|entry| {
-        cache.queue_compute_pipeline(ComputePipelineDescriptor {
-            label: Some(entry.into()),
-            layout: vec![layout.clone()],
-            shader: shader.clone(),
-            entry_point: Some(entry.into()),
-            ..default()
-        })
-    });
-    commands.insert_resource(ClothComputePipelines { layout, ids });
+    )
 }
 
 fn extract_frames(
@@ -394,10 +404,11 @@ impl GpuSheet {
         };
         let stride = layout.array_stride;
         let vertices = &frame.initial.vertices;
-        if [position, normal]
-            .iter()
-            .any(|attr| attr.format != VertexFormat::Float32x3 || !attr.offset.is_multiple_of(4))
-            || !stride.is_multiple_of(4)
+        if [position, normal].iter().any(|attr| {
+            attr.format != VertexFormat::Float32x3
+                || !attr.offset.is_multiple_of(COPY_BUFFER_ALIGNMENT)
+                || attr.offset + attr.format.size() > stride
+        }) || !stride.is_multiple_of(COPY_BUFFER_ALIGNMENT)
             || vertices.len() as u64 != stride * u64::from(mesh.vertex_count)
         {
             return None;
@@ -461,6 +472,7 @@ impl GpuSheet {
             stride,
             vertex_layout,
             destination: None,
+            needs_copy: false,
         })
     }
 
@@ -486,7 +498,7 @@ impl GpuSheet {
             self.anchors.write_buffer(device, queue);
         }
 
-        let groups = frame.uniforms.counts.x.div_ceil(64);
+        let groups = frame.uniforms.counts.x.div_ceil(WORKGROUP_SIZE);
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
             label: Some("dao_cloth_sheet"),
             timestamp_writes: None,
@@ -499,7 +511,7 @@ impl GpuSheet {
             for _ in 0..frame.iterations {
                 for &(offset, count) in &self.batches {
                     pass.set_bind_group(0, &self.group, &[offset]);
-                    pass.dispatch_workgroups(count.div_ceil(64), 1, 1);
+                    pass.dispatch_workgroups(count.div_ceil(WORKGROUP_SIZE), 1, 1);
                 }
             }
         }
@@ -532,6 +544,7 @@ fn dispatch_sheets(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     meshes: Res<RenderAssets<RenderMesh>>,
+    extracted_meshes: Res<ExtractedAssets<RenderMesh>>,
     allocator: Res<MeshAllocator>,
 ) {
     let [Some(verlet), Some(solve), Some(normals), Some(write_mesh)] =
@@ -541,6 +554,13 @@ fn dispatch_sheets(
     };
     let mut encoder = None;
     for (entity, frame) in &mut frames.frames {
+        // An asset upload can replace the contents of a slice without changing its address.
+        // Retain the invalidation if the render asset is deferred to a later frame.
+        if extracted_meshes.added.contains(&frame.mesh)
+            && let Some(sheet) = sheets.0.get_mut(entity)
+        {
+            sheet.needs_copy = true;
+        }
         let Some(mesh) = meshes.get(frame.mesh) else { continue };
         if mesh.vertex_count == 0 || mesh.vertex_count != frame.uniforms.counts.x {
             continue;
@@ -548,13 +568,16 @@ fn dispatch_sheets(
         let Some(slice) = allocator.mesh_vertex_slice(&frame.mesh) else {
             continue;
         };
-        if slice.range.len() < mesh.vertex_count as usize {
+        if slice.range.len() < mesh.vertex_count as usize || !slice.buffer.usage().contains(BufferUsages::COPY_DST) {
             continue;
         }
 
         let sheet = match sheets.0.entry(*entity) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
+                if frame.steps == 0 {
+                    continue;
+                }
                 let layout = cache.get_bind_group_layout(&pipelines.layout);
                 let Some(sheet) = GpuSheet::new(frame, mesh, &layout, &device, &queue) else {
                     continue;
@@ -566,9 +589,12 @@ fn dispatch_sheets(
             continue;
         }
         let offset = u64::from(slice.range.start) * sheet.stride;
+        if offset + sheet.output.size() > slice.buffer.size() {
+            continue;
+        }
         let destination = (slice.buffer.id(), offset);
-        let dispatch = frame.steps > 0 || sheet.destination.is_none();
-        if !dispatch && sheet.destination == Some(destination) {
+        let dispatch = frame.steps > 0;
+        if !dispatch && sheet.destination == Some(destination) && !sheet.needs_copy {
             continue;
         }
         let encoder = encoder.get_or_insert_with(|| {
@@ -582,6 +608,7 @@ fn dispatch_sheets(
         // Bevy's vertex slabs are COPY_DST, and their slices are measured in vertices.
         encoder.copy_buffer_to_buffer(&sheet.output, 0, slice.buffer, offset, sheet.output.size());
         sheet.destination = Some(destination);
+        sheet.needs_copy = false;
     }
     if let Some(encoder) = encoder {
         queue.submit([encoder.finish()]);
