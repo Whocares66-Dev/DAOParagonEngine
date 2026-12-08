@@ -248,7 +248,7 @@ impl Kind {
             TYPE_FLOAT => Self::Float,
             TYPE_STRING => Self::String,
             TYPE_OBJECT => Self::Object,
-            0x10..=0x1F => Self::Engine(byte),
+            0x10..=0x19 => Self::Engine(byte),
             TYPE_RESOURCE => Self::Resource,
             0x40..=0x59 => Self::Array(byte),
             _ => return None,
@@ -284,5 +284,85 @@ impl Kind {
             // elements, `ScriptArray::ScriptArray` 0x00A2E920).
             Self::Array(tag) => Value::array(tag, Vec::new()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Kind::of` matches `RunScriptChunk`'s `RSADD` type switch (`0x00A30700..0x00A307E5`):
+    /// scalars 3..=6, engine structures `0x10..=0x19` (`lea eax, [ebx-0x10]; cmp eax, 9` at `0x00A307BE`),
+    /// resource `0x60` (`0x00A3075C`), and arrays `0x40..=0x59` (`0x00A307D2..0x00A307DA`).
+    #[test]
+    fn kind_of_matches_exe_type_table() {
+        for byte in 0..=u8::MAX {
+            let expected = match byte {
+                3 => Some(Kind::Int),
+                4 => Some(Kind::Float),
+                5 => Some(Kind::String),
+                6 => Some(Kind::Object),
+                0x10..=0x19 => Some(Kind::Engine(byte)),
+                0x40..=0x59 => Some(Kind::Array(byte)),
+                0x60 => Some(Kind::Resource),
+                _ => None,
+            };
+            assert_eq!(Kind::of(byte), expected, "type byte {byte:#04x}");
+            if let Some(kind) = expected {
+                assert_eq!(kind.byte(), byte);
+                assert_eq!(kind.default_value().type_byte(), byte);
+            }
+        }
+        assert_eq!(Kind::Object.default_value(), Value::Object(OBJECT_INVALID));
+        assert_eq!(Kind::Int.default_value(), Value::Int(0));
+        assert_eq!(Kind::Float.default_value(), Value::Float(0.0));
+        assert_eq!(Kind::String.default_value(), Value::String(Arc::from("")));
+        assert_eq!(Kind::Resource.default_value(), Value::Resource(Arc::from("")));
+    }
+
+    /// `element_kind` matches `ScriptArray::ElementType` (`0x00A2D010..0x00A2D04A`):
+    /// `0x40..=0x44` map to `3, 4, 5, 6, 0x60`, `0x50..=0x59` map to `0x10..=0x19`, and `0x45..=0x4F` have no case.
+    #[test]
+    fn element_kind_matches_script_array_element_type() {
+        assert_eq!(element_kind(INTS), Some(Kind::Int));
+        assert_eq!(element_kind(FLOATS), Some(Kind::Float));
+        assert_eq!(element_kind(STRINGS), Some(Kind::String));
+        assert_eq!(element_kind(OBJECTS), Some(Kind::Object));
+        assert_eq!(element_kind(RESOURCES), Some(Kind::Resource));
+        for tag in 0x45..=0x4F {
+            assert_eq!(element_kind(tag), None, "gap tag {tag:#04x}");
+        }
+        for offset in 0..=9 {
+            assert_eq!(element_kind(0x50 + offset), Some(Kind::Engine(0x10 + offset)));
+        }
+    }
+
+    /// `Engine::script_equals` (`CompareGameDefinedStructure` `0x00652CF0`) never equates null structures,
+    /// and `Elements` shares storage across clones (`ScriptArray_copy` `0x00A2D260`) while resizing gaps
+    /// (`WriteArrayElement` `0x00A2EC20`).
+    #[test]
+    fn engine_script_equals_and_elements_sharing() {
+        let p0 = Engine::player(0);
+        let p1 = Engine::player(42);
+        let p1_copy = Engine::player(42);
+        let p2 = Engine::player(99);
+        assert!(p0.data().is_none());
+        assert_eq!(p0.player_handle(), 0);
+        assert_eq!(p1.player_handle(), 42);
+        assert!(!p0.script_equals(&p0));
+        assert!(!p0.script_equals(&p1));
+        assert!(p1.script_equals(&p1_copy));
+        assert!(!p1.script_equals(&p2));
+
+        let a = Elements::new(vec![Value::Int(10)]);
+        let b = a.clone();
+        b.store(3, Value::Int(99), Value::Int(0));
+        assert_eq!(a.len(), 4);
+        assert_eq!(a.get(1), Some(Value::Int(0)));
+        assert_eq!(a.get(3), Some(Value::Int(99)));
+        assert_eq!(a.get(4), None);
+
+        let distinct = Elements::new(vec![Value::Int(10), Value::Int(0), Value::Int(0), Value::Int(99)]);
+        assert_eq!(a, distinct);
     }
 }
