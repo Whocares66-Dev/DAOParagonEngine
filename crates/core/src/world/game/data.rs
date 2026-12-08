@@ -1,0 +1,355 @@
+use super::templates::{ObjectTemplate, PlaceableTransition};
+use crate::math::{Vec2, Vec3};
+use crate::world::World;
+
+/// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
+/// (with a table file's name for one of a group), its column and its row's id. Every method answers none (or
+/// nothing) where the host has no such data, so a host gives only what it has.
+pub trait Data {
+    fn m2da_int(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
+        None
+    }
+    /// The length of a prj_base row's model along its forward axis (+0x46C, `CProjectile::LoadModel` 0x007E7390); none
+    /// where the host has no models.
+    fn projectile_length(&self, _projectile: i32) -> Option<f32> {
+        None
+    }
+    /// The width of a prj_base row's model (+0x470, `CProjectile::LoadModel` 0x007E7633: the bounding box's extent
+    /// across the flight, along X); none where the host has no models.
+    fn projectile_width(&self, _projectile: i32) -> Option<f32> {
+        None
+    }
+    /// Whether a prj_base row's model loads (`AnimBase::LoadModel` 0x00A5CEB0, which `CProjectile::LoadModel`
+    /// 0x007E7390 calls for a row other than 0); none where the host has no models.
+    fn projectile_model_loads(&self, _projectile: i32) -> Option<bool> {
+        None
+    }
+    /// The add-ins' list scripts table, as the engine builds it from every `PRCSCR_*.gda` (`M2DA::M2DA(L"PRCSCR_")`,
+    /// 0x006FBA00): each row the game takes, (ID, AreaListName, Script), in the order of the merged table's one row
+    /// vector, by ID (DAOLib dev/FILES.md, "One merged object per table"). Empty where the host has none.
+    fn list_scripts(&self) -> Vec<(i32, String, String)> {
+        Vec::new()
+    }
+    /// Whether a conversation of that name opens (`Conversation::Open` 0x007EF310: a name, its `.dlg` found, and a
+    /// conversation's header, [`crate::conversation::file::has_conv_header`]). Without the install, none does.
+    fn conversation_opens(&self, _name: &str) -> bool {
+        false
+    }
+    /// A placeable's state controller row for a state (placeable_types' StateController table, by
+    /// the placeable's appearance): Action0, Success0, Success0a, Action1, Success1, Success1a,
+    /// BlockVis.
+    fn placeable_state(&self, _appearance: i32, _state: i32) -> Option<[i32; 7]> {
+        None
+    }
+    /// How many states a placeable's state controller table has (`[table + 0x20]`, the count
+    /// `ForScript_SetPlaceableState` 0x0074F9D0 clamps against); none where the type has no controller (`CCPlaceable`
+    /// +0x654 null). A host that gives rows only has a controller where state 0's row exists, and no count to clamp to.
+    fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+        self.placeable_state(appearance, 0).map(|_| i32::MAX)
+    }
+    /// A placeable's walk-grid patch for a state (`CCPlaceable` +0x690, its `.pwk`'s patches by state, indexed by the
+    /// state +0x658): what `CCPlaceable::Covers` (0x0074DC40) tests a point against, whether or not the appearance is
+    /// ever stamped on the grid. None where the appearance has no patches, the state is past them, or the host cannot
+    /// say.
+    fn walk_patch(&self, _appearance: i32, _state: i32) -> Option<crate::ai::pathfinding::placeable_patch::WalkPatch> {
+        None
+    }
+    /// The groups mask a placeable's model's physics object answers as the model enters the scene (`AddToScene`
+    /// 0x0074F7A0: `PhysicsObject::GetGroupsMask` 0x00839080, the first of its node actors' masks that is not 0, 0 for
+    /// a model with no shapes); none for a type with no model, or whose `EnableCollisionEvent` the table does not give.
+    fn placeable_groups_mask(&self, _appearance: i32) -> Option<u32> {
+        None
+    }
+    /// The transition animation of a state change (`PlaceableStateTable::GetTransitionAnimation(from, to)` 0x00A3BA80):
+    /// none where there is none (its id 0) or the host cannot say.
+    fn placeable_transition(&self, _appearance: i32, _from: i32, _to: i32) -> Option<PlaceableTransition> {
+        None
+    }
+    /// An appearance's `DecayBehaviour` (apr_base's column, 0x006A3A80); none where the host has no such table.
+    fn decay_behaviour(&self, _appearance: i32) -> Option<i32> {
+        None
+    }
+    /// Whether a creature's loaded model, built for the appearance row `first` (its first: the kind byte `+0x10` only
+    /// the constructors write, so a later row does not change it), can take the row `new` (`SETAPPEARANCETYPE`
+    /// 0x00674C80: the model's kind bits against `GetModelKind` of the new row; core's `character::CanTakeAppearance`);
+    /// none where the host cannot say, or where the first row has no kind (such a creature has no animation base,
+    /// `AnimBase::Create` 0x00A61770 of kind 0, and the command tests none), taken as yes.
+    fn model_takes_appearance(&self, _first: i32, _new: i32) -> Option<bool> {
+        None
+    }
+    /// The length in seconds of the clip an animation row plays in a creature's own tree (the exe's 0x00A5F7A0, via
+    /// the animation tree of the appearance and gender: `Index::anim_clip`); none where the host has none.
+    fn animation_length(&self, _appearance: i32, _gender: i32, _row: i32) -> Option<f32> {
+        None
+    }
+    /// What a body's trees `trees` say of the row's own clip, for `AnimBase::IsAnimationLooping` (0x00A5E940,
+    /// [`crate::animation::is_animation_looping`]): none where the host has no trees' files or the set is empty (no
+    /// model loaded), `Some(None)` where no tree of the set has the row's own clip (its Replacement is not followed),
+    /// else the flag of the node in the first tree, in the set's order, that has it (`FindTreeNameForClip` 0x00A5E730,
+    /// then `ModelAnimationTree::IsLooping` 0x00813CA0: `~flags & 1`).
+    fn clip_loops(&self, _trees: &crate::animation::trees::TreeSet, _row: i32) -> crate::animation::ClipNodeLoops {
+        None
+    }
+    /// The lengths in seconds of the clips the visual of a row of the visual effects table plays, one for each phase
+    /// (cast, impact, duration, cessation: [`crate::rendering::visual_effect::phases::PLAYED`]), 0 for a phase the
+    /// row's tree has no clip for: what `CCObject::AnimationLength` (0x00694E50, `AnimBase::GetNodeLengthById`
+    /// 0x00A5F7A0) answers of the visual's own object for each phase's row; `FitDurationToVisual` (0x0079FA70) and
+    /// `CCVisualEffect::GetStopMode` (0x007E9AD0) ask the rows 0x1F5 to 0x1F7. They are the lengths of the files the
+    /// row's tree names, so they are answered without the visual being drawn. None where the host has no files, or no
+    /// such row.
+    fn visual_clip_seconds(&self, _row: i32) -> Option<crate::rendering::visual_effect::phases::ClipLengths> {
+        None
+    }
+    /// `CCArea::LineOfSight` (0x0067C3F0) over the area shown, between two points as given (the callers add the
+    /// eye height): whether the closest hit under mask 0x24 lets sight through (none: yes; the level: no; a
+    /// placeable: unless it blocks sight). None where the host has no collision.
+    fn line_of_sight(&self, _from: Vec3, _to: Vec3) -> Option<bool> {
+        None
+    }
+    /// The attack's sight test (`Combat::LineOfSight`, 0x0067C750 over 0x0067C610 and 0x0067C3F0): the closest hit
+    /// under `mask` between two points as given (the ends already raised, `combat::attack::SightRay`) blocks, unless it
+    /// is a placeable that is the `ignore` object or does not block sight (doors and base type 8, 0x0067A670), or lies
+    /// within 0.1 m of `end` (the target's unraised point). None where the host has no collision.
+    fn attack_line_of_sight(&self, _from: Vec3, _to: Vec3, _ignore: u32, _end: Vec3, _mask: u32) -> Option<bool> {
+        None
+    }
+    /// The rooms' part of `CCCreature::CanPerceive` (0x006A2BB0) as `TriggerPerception` (0x0065A7B0) asks it: the
+    /// first creature has a room (its +0x150 found by 0x0067B430) and the second stands in a room that room sees
+    /// (0x00A285D0 on the second's +0x41C: 0x0067A3C0, its own bits against the first room's visible mask), the
+    /// perception update's area query's test (`perception::perceive_with`'s `view`). None where the host has no rooms
+    /// (the test is then passed).
+    fn room_views(&self, _world: &World, _a: u32, _b: u32) -> Option<bool> {
+        None
+    }
+    /// The rooms a creature's room sees, the mask a query of the area's creature tree is made with
+    /// ([`crate::world::area::creature_tree::RoomsSeen`]: `CCArea::SpatialQuerySphere` 0x00686F70's first argument, a
+    /// room's +0x278). None where the host has no rooms (every room is then taken as seen).
+    fn rooms_seen(&self, _world: &World, _id: u32) -> Option<crate::world::rooms::RoomMask> {
+        None
+    }
+    /// `CCArea::IsLocationSafe` (0x0073DE70) for the script command `ISLOCATIONSAFE` (0x0065AF40), which has no mover:
+    /// the walk grid's `IsFree` at `at` with the radius 0.25 (the path's 0.5 halved) and the one ray over the level's
+    /// shapes and the probe's controllers ([`crate::world::placement::SafeProbe::half`] 0.5). None where the host has
+    /// no walk grid: the core then takes the walk as free and tests the creatures' controllers alone.
+    fn location_safe(&self, _at: Vec3, _probe: &crate::world::placement::SafeProbe) -> Option<bool> {
+        None
+    }
+    /// The ground under a point of the area shown (the engine's GroundHeight, 0x00685430: a ray down
+    /// from z + 3.0 m, the input z where nothing is met); none where the host has no collision.
+    /// Objects made by CreateObject, and the point GetSafeLocation or a safe SetPosition finds, are
+    /// put on it.
+    fn ground_height(&self, _at: Vec3) -> Option<f32> {
+        None
+    }
+    /// The free ground a formation spot is moved to (`SlotLocation`'s cleanup, which GetFollowerWouldBeLocation's
+    /// `GetFollowerWouldBeLocation` 0x00632640 reaches through `PartyFollow::WouldBeLocation` 0x00760810): the host's
+    /// walk grid's ([`crate::game::party::follow::Ground`]); None where it has none or nothing is free, and the spot
+    /// stays as it is.
+    fn free_formation_spot(&self, _spot: Vec3, _toward: Vec3) -> Option<Vec3> {
+        None
+    }
+    /// `MovementPath::Direct(1, 1)` (0x00A626F0, which is `Pathfinding::World::CanWalkStraight` 0x00A46710 with flags 1
+    /// and 1: creature stamps and the placeable counter ignored) on the walk grid of the area shown, from `from` to
+    /// `to` for the pathfinder's `mover` as the last search left it (not the asker's). None where the host has no walk
+    /// grid.
+    fn walk_straight(
+        &self,
+        _from: Vec3,
+        _to: Vec3,
+        _mover: crate::ai::pathfinding::area_grids::PathfinderMover,
+    ) -> Option<bool> {
+        None
+    }
+    /// `CCArea::GetSafeLocation` (0x0073E370) the way `PartyFollow::SlotLocation` calls it (0x007607CD): about `at`,
+    /// rings from `min_radius` out to `max_radius`, reachable flag 1, snap 0 (the point keeps its z), creatureCheck 1
+    /// (the probe's discs); a `min_radius` other than 0 skips the test of the point itself. None where the host has no
+    /// walk grid.
+    fn safe_search_beyond(
+        &self,
+        _at: Vec3,
+        _min_radius: f32,
+        _max_radius: f32,
+        _probe: &crate::world::placement::SafeProbe,
+    ) -> Option<crate::world::placement::SafeSearch> {
+        None
+    }
+    /// Whether a creature's capsule at `feet` overlaps a shape of the area's collision under the snap's mask
+    /// (0x006B1600, `OverlapCapsule` 0x0082EC20; see `placement.rs`): vertical, of `radius`, a cylinder `height` long,
+    /// its centre `above` the feet. None where the host has no collision.
+    fn capsule_overlaps(&self, _feet: Vec3, _radius: f32, _height: f32, _above: f32) -> Option<bool> {
+        None
+    }
+    /// Whether a creature's controller capsule of `radius` and cylinder `height`, centred `above` the `feet`, overlaps
+    /// a shape of the area's collision under the mask its growth asks with ([`crate::world::placement::EXTENTS_MASK`],
+    /// `CCCreature::UpdateControllerExtents` 0x006B11D0 through `OverlapCapsule` 0x0082EC20). None where the host has
+    /// no collision.
+    fn controller_extents_overlap(&self, _feet: Vec3, _radius: f32, _height: f32, _above: f32) -> Option<bool> {
+        None
+    }
+    /// The snap's overlap between two creatures' controllers (0x006B1600, mask includes 0x10).
+    /// A physics host supplies its geometry backend; none uses the script world's standalone reference test.
+    fn controllers_overlap(
+        &self,
+        _a: crate::world::placement::Placed,
+        _b: crate::world::placement::Placed,
+    ) -> Option<bool> {
+        None
+    }
+    /// The snap's search: for a moving creature (`toward` a direction on the ground) NearestFree (0x0073E7F0, at
+    /// 0x006B18A9), else GetSafeLocation (0x0073E370 with the reachable flag 0, at 0x006B18E0): the first safe point
+    /// within `max_radius` of `at`, on the ground; the outer None where the host has no walk grid, the inner None where
+    /// nothing is found.
+    fn snap_location(
+        &self,
+        _at: Vec3,
+        _max_radius: f32,
+        _toward: Option<Vec2>,
+        _probe: &crate::world::placement::SafeProbe,
+    ) -> Option<Option<Vec3>> {
+        None
+    }
+    /// Whether an add-in (its UID, any case) is installed, enabled in AddIns.xml and wholly readable, the
+    /// host's install answering (core's `Index::Whole`, DAOLib #211). False where the host has no install.
+    fn addin_whole(&self, _uid: &str) -> bool {
+        false
+    }
+    /// How many add-ins the game's add-in manager lists (AddIns.xml's, `AddInsManager` list of 0x2A4-byte entries,
+    /// which `IsPRCAvailable` 0x0066D930 counts). 0 where the host has no install.
+    fn addin_count(&self) -> usize {
+        0
+    }
+    /// A value of the game's DragonAge.ini (`GetPrivateProfileStringW`: section and key compared without case), read as
+    /// the call is made; none for a missing file, section or key (ReadIniEntry 0x00674E90 over 0x004E1BF0).
+    fn ini_value(&self, _section: &str, _key: &str) -> Option<String> {
+        None
+    }
+    /// Whether the game was started with the command line's `runcutscene` (EclipseGame +0x251, set by
+    /// `ProcessCommandLineOption` 0x00404ED5; ReadIniEntry 0x00674E90 reads it). Paragon has no such launch option, so
+    /// its host answers false.
+    fn run_cutscene_launch(&self) -> bool {
+        false
+    }
+    /// GetSafeLocation (0x0073E370) for a creature placed at run time (a safe SetPosition): the first
+    /// safe point within `max_radius` of `at`, reachable from it, on the ground. `None` where the host
+    /// has no walk grid to search (the point is then taken as given, on the ground); `Some(None)`
+    /// where it searched and found nothing (the engine then leaves the creature where it is).
+    fn safe_location(
+        &self,
+        _at: Vec3,
+        _max_radius: f32,
+        _probe: &crate::world::placement::SafeProbe,
+    ) -> Option<Option<Vec3>> {
+        None
+    }
+    /// GetSafeLocation (0x0073E370) with what it wrote as well as its answer, as the script command GETSAFELOCATION
+    /// (0x0065B0D0) reads it. Callers that only want a spot use [`Data::safe_location`], which a host with a search
+    /// gives the [`crate::world::placement::SafeSearch::Found`] of; the default is that call's answer, a host with no
+    /// walk grid answering None.
+    fn safe_search(
+        &self,
+        at: Vec3,
+        max_radius: f32,
+        probe: &crate::world::placement::SafeProbe,
+    ) -> Option<crate::world::placement::SafeSearch> {
+        Some(match self.safe_location(at, max_radius, probe)? {
+            Some(spot) => crate::world::placement::SafeSearch::Found(spot),
+            None => crate::world::placement::SafeSearch::Nothing,
+        })
+    }
+    /// A string of the talk table by its id (`GetStringByStringId`); none where there is no
+    /// talk table or no such string.
+    fn string(&self, _id: i32) -> Option<String> {
+        None
+    }
+    /// How many rows a table has (`GetM2DARows`).
+    fn m2da_rows(&self, _table: i32, _file: &str) -> Option<i32> {
+        None
+    }
+    /// The ID of a table's row by its index from 0 (`GetM2DARowIdFromRowIndex`).
+    fn m2da_row_id(&self, _table: i32, _index: i32, _file: &str) -> Option<i32> {
+        None
+    }
+    /// An int cell by its column's hashed name (`GetHashedM2DAInt`; the hash as the scripts'
+    /// constants give it, e.g. ai_main_h_2's HASH_USECHANCE for "UseChance").
+    fn m2da_int_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<i32> {
+        None
+    }
+    /// A float cell by its column's hashed name (`CRules::GetFloat` and `GetGlobalFloat` 0x00A2CD70, the hash the exe
+    /// is given).
+    fn m2da_float_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<f32> {
+        None
+    }
+    /// A string cell by its column's hashed name (the GDA table's string getter, slot +0x20, given the hash; as
+    /// `GuiFSCommand::GetItemRequirements` 0x00715440 reads a `Label`).
+    fn m2da_string_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<String> {
+        None
+    }
+    /// Whether a table's cell is a number kept as a float in its row, for the scripts' reads, which take a cell's bytes
+    /// at the type of the getter asked ([`crate::tables::by_script`]): none where the host cannot say how a cell is
+    /// kept.
+    fn m2da_cell_is_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<bool> {
+        None
+    }
+    /// [`Data::m2da_cell_is_float`], the column by its hashed name.
+    fn m2da_cell_is_float_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<bool> {
+        None
+    }
+    /// How many columns a table has, its ID column too (`GetM2DAColumns`).
+    fn m2da_columns(&self, _table: i32) -> Option<i32> {
+        None
+    }
+    /// An item template (`<resref>.uti`) as an item is made from it (items.rs); none where there
+    /// is no such template.
+    fn item_template(&self, _resref: &str) -> Option<crate::game::items::ItemTemplate> {
+        None
+    }
+    /// A store template (`<resref>.utm`, store.rs): its values and its stock; none where there is no such template.
+    fn store_template(&self, _resref: &str) -> Option<crate::game::store::StoreTemplate> {
+        None
+    }
+    /// A creature template's items (`<resref>.utc`'s Equip_ItemList and ItemList, items.rs); none
+    /// where there is no such template.
+    fn creature_items(&self, _resref: &str) -> Option<crate::game::items::TemplateItems> {
+        None
+    }
+    /// A placeable template's items (`<resref>.utp`'s ItemList, items.rs); none where there is
+    /// no such template or it holds none.
+    fn placeable_items(&self, _resref: &str) -> Vec<crate::game::items::TemplateItem> {
+        Vec::new()
+    }
+    /// A creature's or placeable's template (`<resref>.utc`, `<resref>.utp`, its extension given)
+    /// as `CreateObject` reads it, as an area's spawn reads a placed one; none where there is no
+    /// such template.
+    fn object_template(&self, _resref: &str) -> Option<ObjectTemplate> {
+        None
+    }
+    /// A template's fields by name (`<resref>` with its extension: a `.utc`, `.utp`, `.uti`, `.utt` or `.utm`), handed
+    /// to `read` as the source its class's template read walks (`CCObject::ReadFields` 0x0069AAD0 and the class's own
+    /// over it, `CCPlaceable::ReadFields` 0x00750370, `CCItem::ReadFields` 0x007572D0); false, nothing read, where
+    /// there is no such template.
+    fn with_template_fields(
+        &self,
+        _resref: &str,
+        _read: &mut dyn FnMut(&dyn crate::world::state::record::Source),
+    ) -> bool {
+        false
+    }
+    /// Where the use-point nodes of a placeable type's model (placeable_types' row `appearance`, its ModelName) are in
+    /// the model's own frame, at rest, in the order the model lists them; empty where it has none or the host cannot
+    /// say. They are the model file's `usrp` nodes (`UserPoint01`, `UserPoint02`):
+    /// `GraphicsStructures::ReadUsePointBlueprint` (0x00590CF0) is what the model's reader runs for a struct labelled
+    /// 0x70727375, its blueprint makes an `ObjectNodeUsePoint` (0x005B0720), and
+    /// `GraphicsStructures::Object::GetUsePointCount` (0x0054BBC0) gathers the object's nodes of kind 0xF, in the order
+    /// of its node list, into the list `GetUsePointNode` (0x00547FA0) indexes. `CCPlaceable::CollectNodePoints`
+    /// (0x00751EA0) places them as the model is made
+    /// ([`crate::vm::functions::Functions::on_model_ready`](crate::scripting::commands::Functions::on_model_ready)).
+    fn use_points(&self, _appearance: i32) -> Vec<Vec3> {
+        Vec::new()
+    }
+}
