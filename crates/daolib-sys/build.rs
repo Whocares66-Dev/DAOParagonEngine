@@ -39,19 +39,23 @@ fn main() {
         }
         Err(_) => pinned_worktree(root, &pin),
     };
-    let vcpkg = env::var("VCPKG_ROOT").unwrap_or_else(|_| r"C:\vcpkg".into());
-    // The configure line every native tree shares. The vcpkg manifest is native/'s, so the core and the shim see the
-    // same DirectXTex.
-    let configure = [
-        "-GNinja".to_owned(),
-        "-DCMAKE_BUILD_TYPE=RelWithDebInfo".to_owned(),
-        format!(
-            "-DCMAKE_TOOLCHAIN_FILE={}",
-            Path::new(&vcpkg).join("scripts/buildsystems/vcpkg.cmake").display()
-        ),
-        "-DVCPKG_TARGET_TRIPLET=x64-windows-static-md".to_owned(),
-        format!("-DVCPKG_MANIFEST_DIR={}", native.display()),
-    ];
+    let configure: Vec<String> = if cfg!(target_os = "windows") {
+        let vcpkg = env::var("VCPKG_ROOT").unwrap_or_else(|_| r"C:\vcpkg".into());
+        // The configure line every native tree shares. The vcpkg manifest is native/'s, so the core and the shim see the
+        // same DirectXTex.
+        vec![
+            "-GNinja".to_owned(),
+            "-DCMAKE_BUILD_TYPE=RelWithDebInfo".to_owned(),
+            format!(
+                "-DCMAKE_TOOLCHAIN_FILE={}",
+                Path::new(&vcpkg).join("scripts/buildsystems/vcpkg.cmake").display()
+            ),
+            "-DVCPKG_TARGET_TRIPLET=x64-windows-static-md".to_owned(),
+            format!("-DVCPKG_MANIFEST_DIR={}", native.display()),
+        ]
+    } else {
+        vec!["-GNinja".to_owned(), "-DCMAKE_BUILD_TYPE=RelWithDebInfo".to_owned()]
+    };
     let physx = prebuilt(
         root,
         "physx",
@@ -66,7 +70,7 @@ fn main() {
     // Configured once per tree, and again when what it was configured with changes (the pin moved, an override, a
     // shared folder): else a bump would link the old core and pass.
     let configured = build.join("daolib-dir.txt");
-    let core_dir = core.as_ref().map(|c| c.display().to_string()).unwrap_or_default();
+    let core_dir = core.as_ref().map_or_default(|c| c.display().to_string());
     let wanted = format!("{}\n{core_dir}\n{}", daolib.display(), physx.display());
     if !build.join("CMakeCache.txt").exists() || std::fs::read_to_string(&configured).ok().as_deref() != Some(&*wanted)
     {
@@ -113,18 +117,33 @@ fn main() {
         "paragon_PhysXCooking",
         "paragon_PhysXCommon",
         "paragon_PhysXFoundation",
-        "DirectXTex",
-        "avformat",
-        "avcodec",
-        "avutil",
     ] {
         println!("cargo:rustc-link-lib=static={lib}");
     }
-    // The registry, known folders and COM, which the core and DirectXTex call; FFmpeg's randomness and sockets.
-    for lib in [
-        "ole32", "shell32", "advapi32", "bcrypt", "user32", "ws2_32", "secur32", "mfuuid", "strmiids", "mfplat", "mf",
-    ] {
-        println!("cargo:rustc-link-lib=dylib={lib}");
+    if cfg!(target_os = "windows") {
+        for lib in ["DirectXTex", "avformat", "avcodec", "avutil"] {
+            println!("cargo:rustc-link-lib=static={lib}");
+        }
+        // The registry, known folders and COM, which the core and DirectXTex call; FFmpeg's randomness and sockets.
+        for lib in [
+            "ole32", "shell32", "advapi32", "bcrypt", "user32", "ws2_32", "secur32", "mfuuid", "strmiids", "mfplat",
+            "mf",
+        ] {
+            println!("cargo:rustc-link-lib=dylib={lib}");
+        }
+    } else if cfg!(target_os = "macos") {
+        for dir in ["/opt/homebrew/lib", "/usr/local/lib"] {
+            if Path::new(dir).exists() {
+                println!("cargo:rustc-link-search=native={dir}");
+            }
+        }
+        for lib in ["c++", "avformat", "avcodec", "avutil"] {
+            println!("cargo:rustc-link-lib=dylib={lib}");
+        }
+    } else {
+        for lib in ["stdc++", "avformat", "avcodec", "avutil"] {
+            println!("cargo:rustc-link-lib=dylib={lib}");
+        }
     }
 
     println!("cargo:rerun-if-changed={}", native.display());
@@ -219,7 +238,16 @@ fn prebuilt(root: &Path, part: &str, configure: &[String], daolib: &Path, source
 /// pin without the copies.
 fn pinned_worktree(root: &Path, pin: &str) -> PathBuf {
     let projects = root.parent().unwrap();
-    let repo = env::var("DAOLIB_REPO").map_or_else(|_| projects.join("DAOLib-paragon"), PathBuf::from);
+    let repo = env::var("DAOLIB_REPO").map_or_else(
+        |_| {
+            ["DAOLib-paragon", "DAOLib", "daolib"]
+                .into_iter()
+                .map(|name| projects.join(name))
+                .find(|p| p.exists())
+                .unwrap_or_else(|| projects.join("DAOLib-paragon"))
+        },
+        PathBuf::from,
+    );
     let dir = projects.join("daolib-pins").join(pin);
     if dir.join("src").exists() {
         return dir;

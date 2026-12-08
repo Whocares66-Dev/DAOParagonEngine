@@ -1,11 +1,17 @@
 # Standalone, CPU-only PhysX 5.9.1. The archive and revision are both pinned;
 # no Packman, CUDA, GPU DLLs or Omniverse runtime are needed.
 include(FetchContent)
+if(APPLE)
+    set(_paragon_physx_patch PATCH_COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/macos/patch_physx.py" .)
+else()
+    set(_paragon_physx_patch "")
+endif()
 FetchContent_Declare(paragon_physx
     URL https://codeload.github.com/NVIDIA-Omniverse/PhysX/tar.gz/4f5f47733d72bc0966af6b1e469eb76acbae7d69
     URL_HASH SHA256=44f5d3349db4107335cf8acf3178fe6d398393e70e6ea3bd059765ab4e353510
     SOURCE_SUBDIR physx
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    ${_paragon_physx_patch}
 )
 set(PX_GENERATE_GPU_PROJECTS OFF CACHE BOOL "" FORCE)
 set(PX_GENERATE_STATIC_LIBRARIES ON CACHE BOOL "" FORCE)
@@ -13,11 +19,27 @@ set(PX_BUILDSNIPPETS OFF CACHE BOOL "" FORCE)
 set(PX_BUILDPVDRUNTIME OFF CACHE BOOL "" FORCE)
 set(NV_USE_STATIC_WINCRT OFF CACHE BOOL "" FORCE)
 set(NV_USE_DEBUG_WINCRT OFF CACHE BOOL "" FORCE)
+if(APPLE)
+    # PhysX 5.9.1's Unix foundation supports macOS (PX_OSX) and ARM64,
+    # but only ships a linux/ CMake platform folder. Reuse linux/ with AppleClang.
+    set(TARGET_BUILD_PLATFORM "linux" CACHE STRING "" FORCE)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+        set(PX_OUTPUT_ARCH "arm" CACHE STRING "" FORCE)
+        add_compile_definitions(PX_SIMD_DISABLED)
+    else()
+        set(PX_OUTPUT_ARCH "x86" CACHE STRING "" FORCE)
+    endif()
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++14 -fno-rtti -fno-exceptions -ffp-contract=off -Wno-deprecated-declarations -Wno-invalid-offsetof")
+endif()
 FetchContent_MakeAvailable(paragon_physx)
 
 # The CCT uses an SDK scene/manager; CPU libraries only, with no vehicles or GPU.
 foreach(component PhysXCharacterKinematic PhysXExtensions PhysX PhysXPvdSDK PhysXCommon PhysXCooking PhysXFoundation)
-    install(FILES $<TARGET_FILE:${component}> DESTINATION lib RENAME paragon_${component}.lib)
+    install(
+        FILES $<TARGET_FILE:${component}>
+        DESTINATION lib
+        RENAME "${CMAKE_STATIC_LIBRARY_PREFIX}paragon_${component}${CMAKE_STATIC_LIBRARY_SUFFIX}"
+    )
 endforeach()
 if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
     # Upstream calls this configuration "checked". Keep its internal object

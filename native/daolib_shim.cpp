@@ -5,6 +5,7 @@
 #include "physx_queries.h"
 #include <limits>
 
+#ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -13,6 +14,9 @@
 #endif
 #include <windows.h>
 #include <shlobj.h>
+#else
+#include <cstdlib>
+#endif
 #include <atomic>
 
 #include "dao/core/Anb.h"
@@ -58,7 +62,9 @@
 #include "dao/core/SaveMeta.h"
 #include "dao/generated/ScriptConstants.h"
 
+#ifdef _WIN32
 #include <Windows.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -98,23 +104,105 @@ std::string Utf8(std::wstring_view wide)
 {
     if (wide.empty())
         return {};
+#ifdef _WIN32
     const int size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0,
                                          nullptr, nullptr);
     std::string out(static_cast<std::size_t>(size), '\0');
     WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), out.data(), size, nullptr, nullptr);
     return out;
+#else
+    std::string out;
+    out.reserve(wide.size());
+    for (std::size_t i = 0; i < wide.size(); ++i)
+    {
+        uint32_t cp = static_cast<uint32_t>(wide[i]);
+        // Handle UTF-16 surrogate pairs in case any code stores UTF-16 code units in wchar_t.
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < wide.size())
+        {
+            const uint32_t low = static_cast<uint32_t>(wide[i + 1]);
+            if (low >= 0xDC00 && low <= 0xDFFF)
+            {
+                cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+                ++i;
+            }
+        }
+        if (cp < 0x80)
+        {
+            out.push_back(static_cast<char>(cp));
+        }
+        else if (cp < 0x800)
+        {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+        else if (cp < 0x10000)
+        {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+        else if (cp <= 0x10FFFF)
+        {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+        else
+        {
+            out.append("\xEF\xBF\xBD");
+        }
+    }
+    return out;
+#endif
 }
 
 std::wstring Wide(const char *utf8)
 {
     if (!utf8 || !*utf8)
         return {};
+#ifdef _WIN32
     const int size = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
     if (size <= 1)
         return {};
     std::wstring out(static_cast<std::size_t>(size - 1), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, utf8, -1, out.data(), size);
     return out;
+#else
+    std::wstring out;
+    const auto *s = reinterpret_cast<const unsigned char *>(utf8);
+    while (*s)
+    {
+        uint32_t cp = 0xFFFD;
+        if (*s < 0x80)
+        {
+            cp = *s++;
+        }
+        else if ((*s & 0xE0) == 0xC0 && s[1])
+        {
+            cp = ((static_cast<uint32_t>(s[0] & 0x1F)) << 6) | (s[1] & 0x3F);
+            s += 2;
+        }
+        else if ((*s & 0xF0) == 0xE0 && s[1] && s[2])
+        {
+            cp = ((static_cast<uint32_t>(s[0] & 0x0F)) << 12) | ((static_cast<uint32_t>(s[1] & 0x3F)) << 6) |
+                 (s[2] & 0x3F);
+            s += 3;
+        }
+        else if ((*s & 0xF8) == 0xF0 && s[1] && s[2] && s[3])
+        {
+            cp = ((static_cast<uint32_t>(s[0] & 0x07)) << 18) | ((static_cast<uint32_t>(s[1] & 0x3F)) << 12) |
+                 ((static_cast<uint32_t>(s[2] & 0x3F)) << 6) | (s[3] & 0x3F);
+            s += 4;
+        }
+        else
+        {
+            ++s;
+        }
+        out.push_back(static_cast<wchar_t>(cp));
+    }
+    return out;
+#endif
 }
 
 std::filesystem::path PathOf(const char *utf8)
@@ -970,6 +1058,7 @@ extern "C"
     {
         thread_local std::string found;
         found.clear();
+#ifdef _WIN32
         PWSTR path = nullptr;
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DEFAULT, nullptr, &path)) && path)
         {
@@ -977,6 +1066,13 @@ extern "C"
             found.assign(reinterpret_cast<const char *>(utf8.data()), utf8.size());
         }
         CoTaskMemFree(path);
+#else
+        if (const char *home = std::getenv("HOME"); home && *home)
+        {
+            const auto utf8 = (std::filesystem::path(home) / "Documents").u8string();
+            found.assign(reinterpret_cast<const char *>(utf8.data()), utf8.size());
+        }
+#endif
         return found.c_str();
     }
 
@@ -5286,12 +5382,14 @@ extern "C"
         });
     }
 
+    extern "C++"
+    {
     // The trees of an appearance's row as a creature plays from them, in the order they are looked in, the combat
     // trees first where `combat`.
-    extern "C++" static std::vector<const core::anb::Tree *> AnimTreesOf(const dl_index *index,
-                                                                         const core::m2da::Merged *appearances,
-                                                                         int32_t appearance, int32_t gender,
-                                                                         bool combat)
+    static std::vector<const core::anb::Tree *> AnimTreesOf(const dl_index *index,
+                                                            const core::m2da::Merged *appearances,
+                                                            int32_t appearance, int32_t gender,
+                                                            bool combat)
     {
         std::vector<const core::anb::Tree *> trees;
         static const char *const kExploring[] = {"OverrideTree", "AmbientOverride", "ModelTree", "MovementTree",
@@ -5317,7 +5415,7 @@ extern "C"
     // The clip `CCObject::Play` (0x0069B3D0) shows for a row asked of a creature: the row's own node in its trees
     // (HasAnimation 0x00694E70), else, once, its Replacement's (GetAnimReplacement 0x005CA6E0, the row masked to 16 bits
     // first) where the trees have that; the replacement's own Replacement is not followed. `own` stops at the first.
-    extern "C++" static std::optional<core::anb::Clip> PlayClipOf(const core::m2da::Merged &animations, int64_t animation,
+    static std::optional<core::anb::Clip> PlayClipOf(const core::m2da::Merged &animations, int64_t animation,
                                                      std::span<const core::anb::Tree *const> trees, bool own)
     {
         if (auto clip = core::anb::ClipOf(animations, animation, trees, false))
@@ -5333,6 +5431,7 @@ extern "C"
             return std::nullopt;
         return core::anb::ClipOf(animations, *replacement, trees, false);
     }
+    } // extern "C++"
 
     // An animation's clip as a creature's trees give it, the combat trees first where `combat`.
     static int AnimClipOf(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, bool combat,

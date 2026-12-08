@@ -12,9 +12,23 @@ if(PART STREQUAL "core")
     if(NOT EXISTS "${DAOLIB_DIR}/src/dao/core/Install.h")
         message(FATAL_ERROR "No DAOLib core at ${DAOLIB_DIR}; set DAOLIB_DIR")
     endif()
-    # A 64-bit DAOLib is its core alone (DAO_CORE_ONLY); its tests are its own.
-    set(DAO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    add_subdirectory("${DAOLIB_DIR}" daolib EXCLUDE_FROM_ALL)
+    if(WIN32)
+        # A 64-bit DAOLib is its core alone (DAO_CORE_ONLY); its tests are its own.
+        set(DAO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        add_subdirectory("${DAOLIB_DIR}" daolib EXCLUDE_FROM_ALL)
+    else()
+        # On macOS/Unix, build dao/core directly with our tiny POSIX Windows.h shim,
+        # omitting DdsWrite.cpp (DirectXTex, unused by Paragon's shim).
+        file(GLOB_RECURSE DAOLIB_CORE_SOURCES CONFIGURE_DEPENDS "${DAOLIB_DIR}/src/dao/core/*.cpp")
+        list(FILTER DAOLIB_CORE_SOURCES EXCLUDE REGEX "DdsWrite\\.cpp$")
+        add_library(daolib_core STATIC ${DAOLIB_CORE_SOURCES})
+        target_compile_features(daolib_core PUBLIC cxx_std_20)
+        target_include_directories(daolib_core PUBLIC "${DAOLIB_DIR}/src")
+        target_include_directories(daolib_core SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../macos/compat")
+        target_compile_options(daolib_core PRIVATE
+            -Wall -Wextra -Wno-missing-field-initializers
+            -include "${CMAKE_CURRENT_SOURCE_DIR}/../macos/compat/daolib_compat.hpp")
+    endif()
     add_custom_target(prebuilt ALL)
     add_dependencies(prebuilt daolib_core)
     install(FILES $<TARGET_FILE:daolib_core> DESTINATION lib)

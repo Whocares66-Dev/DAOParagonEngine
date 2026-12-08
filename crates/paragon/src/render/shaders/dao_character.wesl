@@ -133,15 +133,10 @@ struct DaoCharacter {
 @group(constants::MATERIAL_BIND_GROUP) @binding(15) var emotions_mask0_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(16) var emotions_mask0_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(17) var emotions_mask1_texture: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(18) var emotions_mask1_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(19) var emotions_normal_texture: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(20) var emotions_normal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(21) var age_normal_texture: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(22) var age_normal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(23) var brow_stubble_texture: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(24) var brow_stubble_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(25) var brow_stubble_normal_texture: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(26) var brow_stubble_normal_sampler: sampler;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(27) var gore_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(28) var gore_sampler: sampler;
@@ -581,16 +576,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var mask1 = vec4<f32>(0.0);
     if (face) {
         mask0 = textureSample(emotions_mask0_texture, emotions_mask0_sampler, in.uv);
-        mask1 = textureSample(emotions_mask1_texture, emotions_mask1_sampler, in.uv);
+        mask1 = textureSample(emotions_mask1_texture, emotions_mask0_sampler, in.uv);
         let an = material.age_normal;
         let aged = min(dot(mask0, an[0]) + dot(mask1, an[1]) + an[2].w, 1.0);
-        raw = mix(raw, textureSample(age_normal_texture, age_normal_sampler, in.uv).ag, aged);
-        let crease = textureSample(emotions_normal_texture, emotions_normal_sampler, in.uv).ag - vec2<f32>(0.5);
+        raw = mix(raw, textureSample(age_normal_texture, emotions_mask0_sampler, in.uv).ag, aged);
+        let crease = textureSample(emotions_normal_texture, emotions_mask0_sampler, in.uv).ag - vec2<f32>(0.5);
         raw += crease * (dot(mask0, material.emotions[0]) + dot(mask1, material.emotions[1]));
-        let stubble = textureSampleBias(brow_stubble_texture, brow_stubble_sampler, in.uv, -1.0);
+        let stubble = textureSampleBias(brow_stubble_texture, emotions_mask0_sampler, in.uv, -1.0);
         let brows = saturate(dot(mask1.rgb, vec3<f32>(1.0)));
         let hair = saturate(mix(dot(stubble, material.facial_hair[1]), dot(stubble, material.facial_hair[0]), brows));
-        let bristle = textureSample(brow_stubble_normal_texture, brow_stubble_normal_sampler, in.uv).ag - vec2<f32>(0.5);
+        let bristle = textureSample(brow_stubble_normal_texture, emotions_mask0_sampler, in.uv).ag - vec2<f32>(0.5);
         raw += bristle * hair;
     }
     let nx = raw.x * 2.0 - 1.0;

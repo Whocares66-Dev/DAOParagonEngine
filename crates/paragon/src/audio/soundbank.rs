@@ -242,7 +242,7 @@ pub struct SoundBank {
 
 impl SoundBank {
     pub fn new(game: &Path) -> Self {
-        let mut folders: Vec<PathBuf> = [r"modules\single player\audio\sound", r"packages\core\audio\sound"]
+        let mut folders: Vec<PathBuf> = ["modules/single player/audio/sound", "packages/core/audio/sound"]
             .iter()
             .map(|f| game.join(f))
             .filter(|f| f.is_dir())

@@ -44,6 +44,17 @@ use world::level::{Install, LevelBounds, LevelName, MaterialDefinitions};
 
 const GOG_INSTALL: &str = r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins";
 
+pub(crate) fn default_game_install() -> PathBuf {
+    #[cfg(not(windows))]
+    if let Some(home) = std::env::var_os("HOME") {
+        let mac_default = PathBuf::from(home).join("game").join("dao");
+        if mac_default.exists() {
+            return mac_default;
+        }
+    }
+    PathBuf::from(GOG_INSTALL)
+}
+
 /// When the process began its work, for the load report.
 static PROCESS_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
@@ -193,7 +204,7 @@ fn build_app() -> Result<App, String> {
         .map(|l| l.save.campaign.entry_area.clone())
         .or_else(|| std::env::args().nth(1))
         .unwrap_or_else(|| if start.front_end { "char_stage" } else { "den000d" }.into());
-    let game = std::env::var("PARAGON_GAME").map_or_else(|_| GOG_INSTALL.into(), PathBuf::from);
+    let game = std::env::var("PARAGON_GAME").map_or_else(|_| default_game_install(), PathBuf::from);
     let began = std::time::Instant::now();
     let _ = PROCESS_START.set(began);
     let mut options = ui::options::load();
@@ -569,10 +580,13 @@ fn add_engine_plugins(app: &mut App) {
             // 6 s when other games hold the GPU, which made the start 10 to 12 s in place of 5 to 6.
             .set(bevy::render::RenderPlugin {
                 render_creation: bevy::render::settings::WgpuSettings {
-                    backends: Some(
-                        bevy::render::settings::Backends::from_env()
-                            .unwrap_or(bevy::render::settings::Backends::VULKAN),
-                    ),
+                    backends: Some(bevy::render::settings::Backends::from_env().unwrap_or(
+                        if cfg!(target_os = "macos") {
+                            bevy::render::settings::Backends::METAL
+                        } else {
+                            bevy::render::settings::Backends::VULKAN
+                        },
+                    )),
                     // TEXADD_BORDER, which the game's states name (Sky.sta's smpCelestialBody, the shadow maps'): the
                     // pictures' samplers take it from their pass (render/state.rs's Sampler).
                     features: bevy::render::settings::WgpuFeatures::ADDRESS_MODE_CLAMP_TO_BORDER,

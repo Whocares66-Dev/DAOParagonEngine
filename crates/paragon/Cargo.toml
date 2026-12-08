@@ -35,7 +35,7 @@ async-channel = { version = "2", optional = true }
 # Parses the embedded shaders (render/material.rs's shader_tests): the same parser Bevy's WESL support compiles them with.
 wgsl-parse = "0.6"
 
-[build-dependencies]
+[target.'cfg(windows)'.build-dependencies]
 # Finds Visual Studio's x86 compiler for tools/spt_bake (build.rs).
 cc = "1"
 

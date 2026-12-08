@@ -252,25 +252,22 @@ pub struct DaoCharacter {
     pub emissive: Handle<Image>,
     /// Face0.psh's smpEmotionsMask0 and smpEmotionsMask1 (s11, s14) and smpEmotionsNormalMap (s12): a face's
     /// regions for the emotion weights and its creases (variant 4); black, black and flat for the rest.
+    /// All six face maps share `emotions_mask0`'s sampler (binding 16) so the fragment stage stays within Metal's
+    /// 16-sampler hardware limit.
     #[texture(15)]
     #[sampler(16)]
     pub emotions_mask0: Handle<Image>,
     #[texture(17)]
-    #[sampler(18)]
     pub emotions_mask1: Handle<Image>,
     #[texture(19)]
-    #[sampler(20)]
     pub emotions_normal: Handle<Image>,
     /// Face0.psh's smpAgeNormalMap (s9), smpBrowStubble (s3) and smpBrowStubbleNormalMap (s4): the age's normal map,
     /// the brows' and stubble's cover and their normal map (variant 4); flat, black and flat for the rest.
     #[texture(21)]
-    #[sampler(22)]
     pub age_normal: Handle<Image>,
     #[texture(23)]
-    #[sampler(24)]
     pub brow_stubble: Handle<Image>,
     #[texture(25)]
-    #[sampler(26)]
     pub brow_stubble_normal: Handle<Image>,
     /// smpGore (s8), the 3D map of the blood the creature's gore level reads (`creature/gore.rs`): gore_default.dds as
     /// stored.

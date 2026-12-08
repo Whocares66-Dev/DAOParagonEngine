@@ -165,16 +165,16 @@ impl VoiceSource for Tone {
 pub(crate) fn voice_folders(game: &Path) -> Vec<PathBuf> {
     let voice = daolib_sys::voice();
     let mut folders: Vec<PathBuf> = [
-        format!(r"modules\single player\audio\vo\{voice}\vo"),
-        format!(r"packages\core\audio\vo\{voice}\vo"),
+        format!("modules/single player/audio/vo/{voice}/vo"),
+        format!("packages/core/audio/vo/{voice}/vo"),
     ]
     .iter()
     .map(|f| game.join(f))
     .filter(|f| f.is_dir())
     .collect();
     let in_addin = [
-        format!(r"module\audio\vo\{voice}\vo"),
-        format!(r"core\audio\vo\{voice}\vo"),
+        format!("module/audio/vo/{voice}/vo"),
+        format!("core/audio/vo/{voice}/vo"),
     ];
     let mut addins: Vec<PathBuf> = std::fs::read_dir(game.join("Addins"))
         .into_iter()
