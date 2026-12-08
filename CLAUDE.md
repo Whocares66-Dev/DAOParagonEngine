@@ -18,7 +18,8 @@ Each repository has one keeper session; read any of them, write in none but a ne
 
 ```
 native/             paragon_native: standalone C ABI for PhysX 5.9.1 collision/geometry queries (paragon_native.h/cpp, physx_queries.h/cpp) and FFmpeg Bink video decoding (video.cpp; on Windows via overlay port vcpkg-ports/ffmpeg, on macOS via Homebrew ffmpeg)
-crates/daolib-sys/  pure-Rust install index, game asset wrappers over paragon-formats, and FFI bindings for PhysX and FFmpeg video; build.rs builds paragon_native via CMake; tests/ over the real install;
+crates/paragon-native/ CMake/FFI bindings for PhysX 5.9.1 collision/geometry queries and FFmpeg Bink video decoding (`build.rs` builds `native/paragon_native`)
+crates/daolib-sys/  pure-Rust install index and game asset wrappers over paragon-formats (re-exports `paragon-native` behind the optional default `native` feature); tests/ over the real install;
                     examples/ rooms and model: a level's rooms and a model's chunks printed, for looking at data
 crates/paragon/     the game, what needs Bevy (the install's files are read by paragon-data), one folder per subsystem under src/ (#350), each folder's .rs saying what it holds:
                     render/ (one path: the game's shaders ported family by family, material.rs with material/, a file a family, and render/shaders/;
@@ -33,8 +34,11 @@ crates/paragon-math/      paragon-math: pure math (Vec2/3/4, Quat, Mat4, Angle, 
 crates/paragon-types/     paragon-types: shared Bevy ECS/state vocabulary (GameMode, ModeSlots, ExploreOrCombat, CutsceneLight, effect duration and atmosphere/glow constants)
 crates/paragon-video/     paragon-video: headless Bink movie playback and keyframe/audio rules (zero deps)
 crates/paragon-physics/   paragon-physics: headless cloth simulation, wind, physics actor/scene stepping, and object nodes
+crates/paragon-anim/      paragon-anim: pure headless animation primitives (body overlays, clip sets, clip timing, channel controllers, facial animation)
 crates/paragon-audio/     paragon-audio: headless audio rules (categories, ducking, emitters, mixer, music controller/themes/ducks, occlusion, reverb, sound manager/objects/sets, voice)
 crates/paragon-camera/    paragon-camera: headless camera controller, camera rig, shake, and look latch rules
+crates/paragon-input/     paragon-input: pure headless input tables, bindings, input modes, cursor rules, key names, and clicks
+crates/paragon-pathfinding/ paragon-pathfinding: pure headless walkgrid, HPA* map abstraction, A* pathfinder, search environment, area-effect marks, and path smoothing
 crates/paragon-rendering/ paragon-rendering: headless rendering rules (atmosphere, display gamma, emitters, frame effects, lights, material instances, model nodes, remote materials, scene camera/object, shadows, tree LOD, vignette, visual effects, weapon trails)
 crates/core/       paragon-core: the remaining game logic, headless (on `bevy_ecs`, `bevy_state`, and the extracted subsystem crates above, re-exporting them under their subsystem paths for compatibility): scripting VM, world, combat, effects, items, AI, animation, conversation, input, gui, game_modes, save, app, and thin `World`-bridging adapters for audio/camera/rendering
 crates/formats/    paragon-formats: the game's file formats read in Rust with no dependencies (bytes in, plain values out), Paragon's own
