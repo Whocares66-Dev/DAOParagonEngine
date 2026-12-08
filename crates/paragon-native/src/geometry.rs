@@ -2,11 +2,11 @@
 
 /// The C ABI of native/paragon_native.h's stateless PhysX primitives.
 mod sys {
-    /// `dl_geometry`: a sphere's centre is `a`; a box's centre is `a` and half extents `b`; a capsule's spine
+    /// `DlGeometry`: a sphere's centre is `a`; a box's centre is `a` and half extents `b`; a capsule's spine
     /// endpoints are `a` and `b`. Only a box uses `rotation` (x, y, z, w).
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
-    pub struct dl_geometry {
+    pub struct DlGeometry {
         /// 1 sphere, 2 box, 3 capsule.
         pub kind: i32,
         pub a: [f32; 3],
@@ -17,14 +17,14 @@ mod sys {
 
     unsafe extern "C" {
         pub fn dl_geometry_ray(
-            geometry: *const dl_geometry,
+            geometry: *const DlGeometry,
             from: *const f32,
             direction: *const f32,
             reach: f32,
             distance: *mut f32,
         ) -> i32;
-        pub fn dl_geometry_overlaps_sphere(geometry: *const dl_geometry, centre: *const f32, radius: f32) -> i32;
-        pub fn dl_geometry_overlaps(a: *const dl_geometry, b: *const dl_geometry) -> i32;
+        pub fn dl_geometry_overlaps_sphere(geometry: *const DlGeometry, centre: *const f32, radius: f32) -> i32;
+        pub fn dl_geometry_overlaps(a: *const DlGeometry, b: *const DlGeometry) -> i32;
     }
 }
 
@@ -50,8 +50,8 @@ pub enum Geometry {
 }
 
 impl Geometry {
-    fn raw(self) -> sys::dl_geometry {
-        let mut raw = sys::dl_geometry::default();
+    fn raw(self) -> sys::DlGeometry {
+        let mut raw = sys::DlGeometry::default();
         match self {
             Self::Sphere { centre, radius } => {
                 raw.kind = 1;

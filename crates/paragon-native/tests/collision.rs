@@ -1,6 +1,6 @@
 //! PhysX-backed controller sweeps: install-free shapes framed like the game's .opf assets.
 
-use daolib_sys::{Collision, ControllerMove};
+use paragon_native::{Collision, ControllerMove};
 
 /// A capsule of radius 0.4, its cylinder 1.0 tall, swept 1 m along x.
 const RADIUS: f32 = 0.4;
@@ -462,7 +462,7 @@ fn mesh_rays_preserve_winding_and_a_mesh_overlaps_a_capsule_only_within_its_box(
 /// mask 0x01001020 (a ray with the camera's 0x1024 meets it, one with 0x4 does not).
 #[test]
 fn a_trees_collision_objects_stand_where_the_instance_puts_them() {
-    use daolib_sys::{TreeActor, TreeObject};
+    use paragon_native::{TreeActor, TreeObject};
     use std::sync::Arc;
     let capsule = TreeObject {
         kind: 1,
@@ -523,7 +523,7 @@ fn a_trees_collision_objects_stand_where_the_instance_puts_them() {
 /// One tree at (10, 0, 0), unturned and unscaled, holding one capsule (`CapsuleShapePrototype::CapsuleShapePrototype`
 /// 0x0052D380) of radius 0.5 and height 2 placed at `position` in the tree.
 fn one_capsule_tree(position: [f32; 3]) -> Collision {
-    use daolib_sys::{TreeActor, TreeObject};
+    use paragon_native::{TreeActor, TreeObject};
     let mut scene = Collision::new();
     let added = scene.add_trees(&[TreeActor {
         objects: std::sync::Arc::new(vec![TreeObject {

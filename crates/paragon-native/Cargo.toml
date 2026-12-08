@@ -1,0 +1,14 @@
+[package]
+name = "paragon-native"
+description = "PhysX 5.9.1 collision and FFmpeg Bink video FFI backend"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+links = "paragon_native"
+
+[dependencies]
+paragon-formats.workspace = true
+
+[lints]
+workspace = true

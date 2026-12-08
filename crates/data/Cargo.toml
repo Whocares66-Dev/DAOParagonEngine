@@ -7,7 +7,7 @@ version.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-daolib-sys.workspace = true
+daolib-sys = { workspace = true, default-features = false }
 paragon-core.workspace = true
 paragon-formats.workspace = true
 

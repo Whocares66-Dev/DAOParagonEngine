@@ -58,9 +58,8 @@ pub struct Grid {
     /// [`LevelLayout::light_subsets`]: crate::LevelLayout::light_subsets
     pub light_subsets: Vec<u16>,
     /// EnvStatPhysData as written: the level's static physics, the same collection as its `.opf`
-    /// (NXU's binary form; DAOLib #197), for [`Collision::add_level`]. Empty where it has none.
+    /// (NXU's binary form; DAOLib #197), for `Collision::add_level` (the `native` feature). Empty where it has none.
     ///
-    /// [`Collision::add_level`]: crate::Collision::add_level
     pub collision: Vec<u8>,
     /// The pathfinder's coarse levels: the first, and the second where the file has one.
     pub levels: Vec<GridLevel>,

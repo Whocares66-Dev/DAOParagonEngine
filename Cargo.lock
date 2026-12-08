@@ -2662,6 +2662,7 @@ name = "daolib-sys"
 version = "0.1.0"
 dependencies = [
  "paragon-formats",
+ "paragon-native",
  "serde",
  "serde_json",
 ]
@@ -5288,6 +5289,13 @@ name = "paragon-math"
 version = "0.1.0"
 dependencies = [
  "bevy_ecs",
+]
+
+[[package]]
+name = "paragon-native"
+version = "0.1.0"
+dependencies = [
+ "paragon-formats",
 ]
 
 [[package]]

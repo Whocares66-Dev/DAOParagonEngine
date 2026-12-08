@@ -827,10 +827,13 @@ mod tests {
         let shapes = physics_shapes(&file);
         assert_eq!(shapes.len(), 1);
         assert_eq!((shapes[0].kind, shapes[0].mask), (ShapeKind::Other, 0x8000_0020));
-        let mut scene = crate::Collision::new();
-        assert_eq!(scene.triangle_count(), 0);
-        scene.add_prop(&file, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0]);
-        assert_eq!(scene.triangle_count(), 2);
+        #[cfg(feature = "native")]
+        {
+            let mut scene = crate::Collision::new();
+            assert_eq!(scene.triangle_count(), 0);
+            scene.add_prop(&file, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0]);
+            assert_eq!(scene.triangle_count(), 2);
+        }
     }
 
     /// `PhysicsObject::GetGroupsMask` 0x00839080: an object with no actors never asks one (the loop skipped at

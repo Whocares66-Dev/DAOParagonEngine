@@ -1,13 +1,17 @@
 [package]
 name = "daolib-sys"
-description = "Dragon Age: Origins install index, formats, PhysX collision, and Bink video (pure Rust + PhysX/FFmpeg)"
+description = "Dragon Age: Origins install index and formats in pure Rust, with an optional native backend"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
 rust-version.workspace = true
-links = "paragon_native"
+
+[features]
+default = ["native"]
+native = ["dep:paragon-native"]
 
 [dependencies]
+paragon-native = { workspace = true, optional = true }
 paragon-formats.workspace = true
 serde = { version = "1", features = ["derive"] }
 
@@ -16,3 +20,15 @@ serde_json = "1"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "video"
+required-features = ["native"]
+
+[[test]]
+name = "install"
+required-features = ["native"]
+
+[[example]]
+name = "sphere_probe"
+required-features = ["native"]

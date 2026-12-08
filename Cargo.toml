@@ -21,6 +21,7 @@ paragon-data = { path = "crates/data" }
 paragon-formats = { path = "crates/formats" }
 paragon-gui = { path = "crates/paragon-gui" }
 paragon-math = { path = "crates/paragon-math" }
+paragon-native = { path = "crates/paragon-native" }
 paragon-physics = { path = "crates/paragon-physics" }
 paragon-rendering = { path = "crates/paragon-rendering" }
 paragon-types = { path = "crates/paragon-types" }

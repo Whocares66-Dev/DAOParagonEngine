@@ -90,10 +90,9 @@ fn main() {
         for lib in ["avformat", "avcodec", "avutil"] {
             println!("cargo:rustc-link-lib=static={lib}");
         }
-        // Shell known-folders (Documents), registry (SetupLanguage), and FFmpeg's Windows deps.
+        // FFmpeg's Windows dependencies.
         for lib in [
-            "ole32", "shell32", "advapi32", "bcrypt", "user32", "ws2_32", "secur32", "mfuuid", "strmiids", "mfplat",
-            "mf",
+            "ole32", "advapi32", "bcrypt", "user32", "ws2_32", "secur32", "mfuuid", "strmiids", "mfplat", "mf",
         ] {
             println!("cargo:rustc-link-lib=dylib={lib}");
         }

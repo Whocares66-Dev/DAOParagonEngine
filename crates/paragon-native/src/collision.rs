@@ -6,19 +6,18 @@ use paragon_formats::collision as formats;
 use std::ffi::{CStr, CString, c_char};
 
 /// The C ABI of native/paragon_native.h's collision scene, field for field.
-#[allow(non_camel_case_types)]
 mod sys {
     use std::ffi::c_char;
 
     /// The opaque scene.
     #[repr(C)]
-    pub struct dl_collision {
+    pub struct DlCollision {
         _private: [u8; 0],
     }
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
-    pub struct dl_collision_hit {
+    pub struct DlCollisionHit {
         pub point: [f32; 3],
         pub distance: f32,
         pub bits0: u32,
@@ -31,7 +30,7 @@ mod sys {
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
-    pub struct dl_tree_instance {
+    pub struct DlTreeInstance {
         pub objects: *const super::TreeObject,
         pub count: usize,
         pub at: [f32; 3],
@@ -41,7 +40,7 @@ mod sys {
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
-    pub struct dl_sweep_hit {
+    pub struct DlSweepHit {
         pub t: f32,
         pub point: [f32; 3],
         pub normal: [f32; 3],
@@ -52,7 +51,7 @@ mod sys {
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
-    pub struct dl_controller_move {
+    pub struct DlControllerMove {
         pub centre: [f32; 3],
         pub radius: f32,
         pub height: f32,
@@ -68,14 +67,14 @@ mod sys {
     /// An indexed triangle mesh in its own frame: 3 floats per point, 3 indices per triangle (borrowed for the call).
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
-    pub struct dl_parsed_mesh {
+    pub struct DlParsedMesh {
         pub points: *const f32,
         pub point_count: usize,
         pub indices: *const u32,
         pub triangle_count: usize,
     }
 
-    impl dl_parsed_mesh {
+    impl DlParsedMesh {
         pub fn of(mesh: &paragon_formats::collision::TriangleMesh) -> Self {
             Self {
                 points: mesh.points.as_ptr().cast(),
@@ -89,7 +88,7 @@ mod sys {
     /// One static level shape with its composed world pose.
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
-    pub struct dl_parsed_level_shape {
+    pub struct DlParsedLevelShape {
         pub kind: u32,
         pub bits0: u32,
         pub room: i32,
@@ -105,7 +104,7 @@ mod sys {
     /// One placeable shape, posed in its model.
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
-    pub struct dl_parsed_prop_shape {
+    pub struct DlParsedPropShape {
         pub kind: u32,
         pub mask: u32,
         pub dimensions: [f32; 3],
@@ -113,7 +112,7 @@ mod sys {
         pub height: f32,
         pub local_rotation: [f32; 9],
         pub local_translation: [f32; 3],
-        pub mesh: dl_parsed_mesh,
+        pub mesh: DlParsedMesh,
         pub is_kinematic: i32,
         pub node: *const c_char,
         pub inner_rotation: [f32; 9],
@@ -122,75 +121,71 @@ mod sys {
 
     unsafe extern "C" {
         pub fn dl_last_error() -> *const c_char;
-        pub fn dl_collision_new() -> *mut dl_collision;
-        pub fn dl_collision_free(collision: *mut dl_collision);
+        pub fn dl_collision_new() -> *mut DlCollision;
+        pub fn dl_collision_free(collision: *mut DlCollision);
         pub fn dl_collision_add_level_parsed(
-            collision: *mut dl_collision,
-            meshes: *const dl_parsed_mesh,
+            collision: *mut DlCollision,
+            meshes: *const DlParsedMesh,
             mesh_count: usize,
-            shapes: *const dl_parsed_level_shape,
+            shapes: *const DlParsedLevelShape,
             shape_count: usize,
         ) -> i64;
         pub fn dl_collision_add_prop_parsed(
-            collision: *mut dl_collision,
-            shapes: *const dl_parsed_prop_shape,
+            collision: *mut DlCollision,
+            shapes: *const DlParsedPropShape,
             shape_count: usize,
             at: *const f32,
             turn: *const f32,
             sound_material: i32,
             mesh_cache_key: u64,
         ) -> i64;
-        pub fn dl_collision_add_trees(
-            collision: *mut dl_collision,
-            trees: *const dl_tree_instance,
-            count: usize,
-        ) -> i64;
-        pub fn dl_collision_prop_enable(collision: *mut dl_collision, prop: u32, enabled: i32);
-        pub fn dl_collision_prop_set_mask(collision: *mut dl_collision, prop: u32, mask: u32);
-        pub fn dl_collision_prop_own_mask(collision: *const dl_collision, prop: u32) -> u32;
-        pub fn dl_collision_prop_node_count(collision: *const dl_collision, prop: u32) -> u32;
-        pub fn dl_collision_prop_node(collision: *const dl_collision, prop: u32, at: u32) -> *const c_char;
+        pub fn dl_collision_add_trees(collision: *mut DlCollision, trees: *const DlTreeInstance, count: usize) -> i64;
+        pub fn dl_collision_prop_enable(collision: *mut DlCollision, prop: u32, enabled: i32);
+        pub fn dl_collision_prop_set_mask(collision: *mut DlCollision, prop: u32, mask: u32);
+        pub fn dl_collision_prop_own_mask(collision: *const DlCollision, prop: u32) -> u32;
+        pub fn dl_collision_prop_node_count(collision: *const DlCollision, prop: u32) -> u32;
+        pub fn dl_collision_prop_node(collision: *const DlCollision, prop: u32, at: u32) -> *const c_char;
         pub fn dl_collision_prop_set_node_pose(
-            collision: *mut dl_collision,
+            collision: *mut DlCollision,
             prop: u32,
             node: *const c_char,
             turn: *const f32,
             at: *const f32,
         );
-        pub fn dl_collision_triangle_count(collision: *const dl_collision) -> u64;
-        pub fn dl_collision_level_meets(collision: *const dl_collision, mask: u32) -> i32;
+        pub fn dl_collision_triangle_count(collision: *const DlCollision) -> u64;
+        pub fn dl_collision_level_meets(collision: *const DlCollision, mask: u32) -> i32;
         pub fn dl_collision_cast(
-            collision: *const dl_collision,
+            collision: *const DlCollision,
             from: *const f32,
             to: *const f32,
             mask: u32,
-            hit: *mut dl_collision_hit,
+            hit: *mut DlCollisionHit,
         ) -> i32;
         pub fn dl_collision_cast_all(
-            collision: *const dl_collision,
+            collision: *const DlCollision,
             from: *const f32,
             to: *const f32,
             mask: u32,
-            hits: *mut dl_collision_hit,
+            hits: *mut DlCollisionHit,
             capacity: u32,
         ) -> u32;
         pub fn dl_collision_cast_all_front(
-            collision: *const dl_collision,
+            collision: *const DlCollision,
             from: *const f32,
             to: *const f32,
             mask: u32,
-            hits: *mut dl_collision_hit,
+            hits: *mut DlCollisionHit,
             capacity: u32,
         ) -> u32;
         pub fn dl_collision_room_hits(
-            collision: *const dl_collision,
+            collision: *const DlCollision,
             at: *const f32,
             rooms: *mut i32,
             capacity: u32,
         ) -> u32;
-        pub fn dl_collision_room_at(collision: *const dl_collision, at: *const f32) -> i32;
+        pub fn dl_collision_room_at(collision: *const DlCollision, at: *const f32) -> i32;
         pub fn dl_collision_overlap_capsule(
-            collision: *const dl_collision,
+            collision: *const DlCollision,
             feet: *const f32,
             radius: f32,
             height: f32,
@@ -198,13 +193,13 @@ mod sys {
             mask: u32,
         ) -> i32;
         pub fn dl_collision_overlap_sphere(
-            collision: *const dl_collision,
+            collision: *const DlCollision,
             centre: *const f32,
             radius: f32,
             mask: u32,
         ) -> i32;
         pub fn dl_collision_sweep_capsule(
-            collision: *const dl_collision,
+            collision: *const DlCollision,
             from: *const f32,
             to: *const f32,
             radius: f32,
@@ -213,7 +208,7 @@ mod sys {
             centre: *mut f32,
         ) -> i32;
         pub fn dl_collision_sweep_first(
-            collision: *const dl_collision,
+            collision: *const DlCollision,
             p0: *const f32,
             height: f32,
             radius: f32,
@@ -221,18 +216,18 @@ mod sys {
             mask: u32,
             others: *const f32,
             count: u32,
-            hit: *mut dl_sweep_hit,
+            hit: *mut DlSweepHit,
         ) -> i32;
         pub fn dl_collision_sweep_static(
-            collision: *const dl_collision,
+            collision: *const DlCollision,
             centre: *const f32,
             radius: f32,
             motion: *const f32,
-            hit: *mut dl_sweep_hit,
+            hit: *mut DlSweepHit,
         ) -> i32;
         pub fn dl_collision_controller_move(
-            collision: *mut dl_collision,
-            movement: *const dl_controller_move,
+            collision: *mut DlCollision,
+            movement: *const DlControllerMove,
             others: *const f32,
             count: u32,
             centre: *mut f32,
@@ -296,8 +291,8 @@ pub struct Hit {
     pub edge_angle: f32,
 }
 
-impl From<sys::dl_collision_hit> for Hit {
-    fn from(h: sys::dl_collision_hit) -> Self {
+impl From<sys::DlCollisionHit> for Hit {
+    fn from(h: sys::DlCollisionHit) -> Self {
         Self {
             point: h.point,
             distance: h.distance,
@@ -352,7 +347,7 @@ pub struct TreeActor {
 
 /// A level's static shapes and placeables, with PhysX cooked meshes and analytic primitives; a ray meets a shape when
 /// `bits0 & mask != 0`. The game's space, z up.
-pub struct Collision(*mut sys::dl_collision);
+pub struct Collision(*mut sys::DlCollision);
 
 /// Parameters for the SDK capsule controller, in z-up world metres.
 #[derive(Clone, Copy, Debug)]
@@ -401,7 +396,7 @@ impl Collision {
     /// Runs the unmodified SDK character controller. Other controllers use the same p0/height/radius layout as
     /// `sweep_first`. Requires exclusive access: the SDK owns a scene, controllers and their query caches.
     pub fn move_controller(&mut self, movement: ControllerMove, others: &[[f32; 5]]) -> Result<ControllerMoved> {
-        let raw = sys::dl_controller_move {
+        let raw = sys::DlControllerMove {
             centre: movement.centre,
             radius: movement.radius,
             height: movement.height,
@@ -441,7 +436,7 @@ impl Collision {
                 "the static physics stream is neither XML nor NXU's binary form: core read its records alone".into(),
             ));
         }
-        let meshes: Vec<sys::dl_parsed_mesh> = physics.meshes.iter().map(sys::dl_parsed_mesh::of).collect();
+        let meshes: Vec<sys::DlParsedMesh> = physics.meshes.iter().map(sys::DlParsedMesh::of).collect();
         let mut shapes = Vec::new();
         for actor in &physics.actors {
             // The actor record's fourth word, the surface's sound row (0x0081C4F0 reads the record's +0xC).
@@ -457,7 +452,7 @@ impl Collision {
                     continue;
                 }
                 let pose = formats::compose(actor.global_pose, shape.local_pose);
-                shapes.push(sys::dl_parsed_level_shape {
+                shapes.push(sys::DlParsedLevelShape {
                     kind: shape.kind as u32,
                     bits0: shape.groups_mask[0],
                     room: actor.room,
@@ -482,9 +477,9 @@ impl Collision {
     /// 0x005313E0): each tree's collision objects, scaled and placed as the instance, at mask 0x01001020. The shapes
     /// added.
     pub fn add_trees(&mut self, trees: &[TreeActor]) -> usize {
-        let instances: Vec<sys::dl_tree_instance> = trees
+        let instances: Vec<sys::DlTreeInstance> = trees
             .iter()
-            .map(|t| sys::dl_tree_instance {
+            .map(|t| sys::DlTreeInstance {
                 objects: t.objects.as_ptr().cast(),
                 count: t.objects.len(),
                 at: t.at,
@@ -524,7 +519,7 @@ impl Collision {
                 })
             })
             .collect();
-        let parsed: Vec<sys::dl_parsed_prop_shape> = shapes
+        let parsed: Vec<sys::DlParsedPropShape> = shapes
             .iter()
             .zip(&nodes)
             .map(|(shape, node)| {
@@ -538,7 +533,7 @@ impl Collision {
                 } else {
                     formats::Pose::default()
                 };
-                sys::dl_parsed_prop_shape {
+                sys::DlParsedPropShape {
                     kind: shape.kind as u32,
                     mask: shape.mask,
                     dimensions: shape.dimensions,
@@ -546,7 +541,7 @@ impl Collision {
                     height: shape.height,
                     local_rotation: local.rotation,
                     local_translation: local.translation,
-                    mesh: sys::dl_parsed_mesh::of(&shape.mesh),
+                    mesh: sys::DlParsedMesh::of(&shape.mesh),
                     is_kinematic: i32::from(node.is_some()),
                     node: node.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
                     inner_rotation: inner.rotation,
@@ -584,7 +579,7 @@ impl Collision {
 
     /// The OR of a placeable's shapes' own masks, 0 for no such placeable: one actor's groups mask
     /// (`PhysicsActor::GetGroupsMask` 0x0081E6C0) where the shapes are all one node's. The placeable's own (+0x6D8)
-    /// is [`crate::physics_object_get_groups_mask`], the first of its node actors' that is not 0.
+    /// is `daolib_sys::physics_object_get_groups_mask`, the first of its node actors' that is not 0.
     pub fn prop_own_mask(&self, prop: u32) -> u32 {
         unsafe { sys::dl_collision_prop_own_mask(self.0, prop) }
     }
@@ -687,7 +682,7 @@ impl Collision {
         others: &[[f32; 5]],
     ) -> Option<SweepHit> {
         // SAFETY: a plain C struct of numbers, all zero a valid value.
-        let mut hit: sys::dl_sweep_hit = unsafe { std::mem::zeroed() };
+        let mut hit: sys::DlSweepHit = unsafe { std::mem::zeroed() };
         let met = unsafe {
             sys::dl_collision_sweep_first(
                 self.0,
@@ -718,7 +713,7 @@ impl Collision {
     /// PhysX 2.8 reports for it is unread). A zero `motion` asks the overlap alone.
     pub fn sweep_static(&self, centre: [f32; 3], radius: f32, motion: [f32; 3]) -> Option<SweepHit> {
         // SAFETY: a plain C struct of numbers, all zero a valid value.
-        let mut hit: sys::dl_sweep_hit = unsafe { std::mem::zeroed() };
+        let mut hit: sys::DlSweepHit = unsafe { std::mem::zeroed() };
         let met = unsafe { sys::dl_collision_sweep_static(self.0, centre.as_ptr(), radius, motion.as_ptr(), &mut hit) };
         (met != 0).then_some(SweepHit {
             t: hit.t,
@@ -733,7 +728,7 @@ impl Collision {
     /// The nearest shape the segment `from` to `to` meets under `mask`.
     pub fn cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<Hit> {
         // SAFETY: a plain C struct of numbers, all zero a valid value.
-        let mut hit: sys::dl_collision_hit = unsafe { std::mem::zeroed() };
+        let mut hit: sys::DlCollisionHit = unsafe { std::mem::zeroed() };
         let met = unsafe { sys::dl_collision_cast(self.0, from.as_ptr(), to.as_ptr(), mask, &mut hit) };
         (met != 0).then(|| hit.into())
     }
@@ -752,7 +747,7 @@ impl Collision {
 
     fn cast_all_with(&self, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize, front: bool) -> Vec<Hit> {
         // SAFETY: as in `cast`.
-        let mut hits: Vec<sys::dl_collision_hit> = vec![unsafe { std::mem::zeroed() }; capacity];
+        let mut hits: Vec<sys::DlCollisionHit> = vec![unsafe { std::mem::zeroed() }; capacity];
         let cast = if front {
             sys::dl_collision_cast_all_front
         } else {

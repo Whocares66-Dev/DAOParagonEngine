@@ -1,17 +1,16 @@
 //! Dragon Age: Origins install index, file format readers/writers (pure Rust over `paragon-formats`),
-//! plus PhysX 5.9.1 collision/CCT queries and FFmpeg Bink video decoding (`native/paragon_native.h`).
+//! with optional PhysX collision and FFmpeg Bink video decoding through `paragon-native`.
 
 use std::path::Path;
 
-mod collision;
-mod geometry;
-pub use geometry::Geometry;
-mod video;
-pub use video::{Decoded, Video, VideoInfo};
+#[cfg(feature = "native")]
+pub use paragon_native::{
+    Collision, ControllerMove, ControllerMoved, Decoded, Geometry, Hit, SweepHit, TreeActor, TreeObject, Video,
+    VideoInfo,
+};
 pub mod player_profile;
 pub mod profile;
 pub mod save;
-pub use collision::{Collision, ControllerMove, ControllerMoved, Hit, SweepHit, TreeActor, TreeObject};
 mod sound;
 pub use sound::{AreaSound, MusicRegion};
 mod face;
@@ -50,6 +49,13 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+#[cfg(feature = "native")]
+impl From<paragon_native::Error> for Error {
+    fn from(error: paragon_native::Error) -> Self {
+        Self(error.0)
+    }
+}
 
 impl Error {
     /// What an error message begins with when a resource file exists on disk but its open or read failed.
@@ -110,6 +116,8 @@ pub fn documents_folder() -> Option<std::path::PathBuf> {
             data3: 0x46AF,
             data4: [0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7],
         };
+        #[link(name = "shell32")]
+        #[link(name = "ole32")]
         unsafe extern "system" {
             fn SHGetKnownFolderPath(
                 rfid: *const Guid,
@@ -329,6 +337,7 @@ pub fn setup_language() -> String {
         const HKEY_LOCAL_MACHINE: usize = 0x8000_0002;
         const RRF_RT_REG_SZ: u32 = 0x0000_0002;
         const RRF_SUBKEY_WOW6432KEY: u32 = 0x0001_0000;
+        #[link(name = "advapi32")]
         unsafe extern "system" {
             fn RegGetValueW(
                 hkey: usize,

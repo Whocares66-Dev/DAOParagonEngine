@@ -1,6 +1,6 @@
 //! Stateless PhysX queries used by animated bodies, separate from asset-backed static collision scenes.
 
-use daolib_sys::Geometry;
+use paragon_native::Geometry;
 
 fn capsule(a: [f32; 3], b: [f32; 3], radius: f32) -> Geometry {
     Geometry::Capsule { a, b, radius }
