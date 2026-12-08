@@ -101,14 +101,18 @@ pub(super) fn camera_rules(
             .iter()
             .filter_map(|&(member, _)| world.creature(member)?.combat.attack_target()),
     );
-    let hostile = targets
-        .iter()
-        .copied()
-        .filter(|&t| paragon_core::game::combat::hostile_to(world, controlled, t))
-        .filter(|&t| world.activity(t).is_some_and(|a| a.active))
-        .filter_map(|t| world.place(t))
-        .map(|o| o.position)
-        .collect();
+    let hostile = if targets.is_empty() {
+        Vec::new()
+    } else {
+        targets
+            .iter()
+            .copied()
+            .filter(|&t| paragon_core::game::combat::hostile_to(world, controlled, t))
+            .filter(|&t| world.activity(t).is_some_and(|a| a.active))
+            .filter_map(|t| world.place(t))
+            .map(|o| o.position)
+            .collect()
+    };
     (zoom, CameraRules { collected, hostile })
 }
 
@@ -139,7 +143,7 @@ pub(super) fn update_camera(
     mut free: Query<&mut FreeCameraState>,
     mut targets: MessageReader<CameraTarget>,
     (mut roofs, mut zoomed): (MessageWriter<RoofTest>, MessageWriter<CameraZoomedIn>),
-    mut waiting: Local<Vec<CameraTarget>>,
+    (mut waiting, mut party): (Local<Vec<CameraTarget>>, Local<Party>),
 ) {
     // What happened to the target waits for a creature to be followed; the pull-in's clear is the rig's alone
     // (`CameraRig::SetCollisionMode(0, true)` 0x006C2890 from a mode's enter, which asks for no target) and the reset's
@@ -176,7 +180,9 @@ pub(super) fn update_camera(
     // inputs are allowed by the explore and combat modes' groups alone (CameraControlMode 14 and CameraPanMode 16).
     let look = explore && input.mouse.pressed(input.buttons.act);
     let held = input.orbit.latched && look && game.is_on();
-    hold_cursor(&mut game, held, platform.0, &mut cursor);
+    if game.cursor_held != held {
+        hold_cursor(&mut game, held, platform.0, &mut cursor);
+    }
     let zoom_in = input.inputs.is_down(NumberedInput::ControlCameraZoomIn);
     let wheel: i32 = input
         .zooms
@@ -202,6 +208,15 @@ pub(super) fn update_camera(
         scene: ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
         find: &find,
     };
+    if !explore && waiting.is_empty() {
+        if controller.mode() != paragon_core::gui::GameMode::PartyPicker {
+            // Every other mode's `UpdateCamera` (0x006942C0, from `GameMode::Update` 0x00694640) is the rig's update
+            // alone: the controller stands as it was. The party picker's update (0x0076C720) replaces `GameMode::Update`
+            // and updates the rig itself, in its running phase alone (ui/picker_stage.rs).
+            game.rig.update_around(dt, &around);
+        }
+        return;
+    }
     let game = &mut *game;
     let controlled = paragon_core::game::party::selection::controlled(world.party_state());
     let install = followed.install.as_deref();
@@ -246,19 +261,15 @@ pub(super) fn update_camera(
     // hostile targets, which only the tactical step at -1 reads (`KeepInView` 0x00770BB0 from `TacticalStep`
     // 0x00771060).
     let CameraRules { collected, hostile } = read;
-    let party = Party {
-        members: collected
-            .iter()
-            .filter_map(|&(member, selected)| {
-                Some(Member {
-                    place: world.place(member)?.position,
-                    selected,
-                    space: space_of(member),
-                })
-            })
-            .collect(),
-        hostile_targets: hostile,
-    };
+    party.members.clear();
+    party.members.extend(collected.iter().filter_map(|&(member, selected)| {
+        Some(Member {
+            place: world.place(member)?.position,
+            selected,
+            space: space_of(member),
+        })
+    }));
+    party.hostile_targets = hostile;
     let window = input.windows.single().ok();
     let (x, y) = input.inputs.axis_pair(NumberedInput::CursorPosition);
     let pointer = &input.pointer;

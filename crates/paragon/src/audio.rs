@@ -389,6 +389,15 @@ fn paper_creature(world: &World, paper: Query<(), With<crate::world::level::figu
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SpeakSet;
 
+/// Persistent and per-frame scratch buffers for [`speak`], avoiding per-frame heap allocations.
+#[derive(Default)]
+pub(crate) struct SpeakScratch {
+    parked: Vec<Speak>,
+    sounding: Vec<Speak>,
+    due: Vec<Speak>,
+    stopped: Vec<VoiceSlot>,
+}
+
 pub(crate) fn speak(
     In(paper_creature): In<Option<u32>>,
     mut commands: Commands,
@@ -399,7 +408,7 @@ pub(crate) fn speak(
         MessageReader<RestartVoice>,
         MessageWriter<VoiceBegan>,
     ),
-    (mut parked, mut sounding): (Local<Vec<Speak>>, Local<Vec<Speak>>),
+    mut state: Local<SpeakScratch>,
     playing: Query<(Entity, &Speaking, Option<&MixerVoice>)>,
     mut pcm: ResMut<Assets<Pcm>>,
     volumes: Option<Res<crate::audio::mixer::Volumes>>,
@@ -409,43 +418,53 @@ pub(crate) fn speak(
     objects: crate::scripting::ObjectDrawings,
 ) {
     let _phase = paragon_assets::profile::phase("sys audio::speak");
+    let state = &mut *state;
+    if hushes.is_empty() && speaks.is_empty() && restarts.is_empty() && starts.is_empty() {
+        if !state.sounding.is_empty() {
+            state.sounding.retain(|p| playing.iter().any(|(_, s, _)| s.0 == p.slot));
+        }
+        return;
+    }
     let dialog = volumes.map_or(1.0, |v| v.dialog);
-    // The voices of each slot, those spawned this frame too (not yet in the query).
-    let mut voices: Vec<(VoiceSlot, Entity, Vec<crate::audio::mixer::VoiceId>)> = playing
-        .iter()
-        .map(|(e, s, m)| (s.0, e, m.map_or_default(|m| m.voices.clone())))
-        .collect();
+    state.stopped.clear();
+    state.due.clear();
     // A voice stopped is stopped as its event is (`StopVO` 0x00A5D360 deletes the content, which stops the event by its
     // own fade-out): the mixer's voices of it fade out, the others end with their entity.
     let stop = |slot: VoiceSlot,
-                voices: &mut Vec<(VoiceSlot, Entity, Vec<crate::audio::mixer::VoiceId>)>,
+                stopped: &mut Vec<VoiceSlot>,
                 commands: &mut Commands,
                 mixer: &mut Option<ResMut<crate::audio::mixer::Mixer>>| {
-        voices.retain(|(s, e, ids)| {
-            if *s == slot {
+        if stopped.contains(&slot) {
+            return;
+        }
+        stopped.push(slot);
+        for (e, s, m) in &playing {
+            if s.0 == slot {
                 // A bark's voice may be gone already, its bark ended this frame (`hush_orphans`).
-                commands.entity(*e).try_despawn();
-                if let Some(mixer) = mixer.as_mut() {
-                    for &v in ids {
+                commands.entity(e).try_despawn();
+                if let (Some(mixer), Some(m)) = (mixer.as_mut(), m) {
+                    for &v in &m.voices {
                         mixer.stop_event(v);
                     }
                 }
             }
-            *s != slot
-        });
+        }
     };
     for Hush(slot) in hushes.read() {
-        stop(*slot, &mut voices, &mut commands, &mut mixer);
-        parked.retain(|p| p.slot != *slot);
-        sounding.retain(|p| p.slot != *slot);
+        stop(*slot, &mut state.stopped, &mut commands, &mut mixer);
+        state.parked.retain(|p| p.slot != *slot);
+        state.sounding.retain(|p| p.slot != *slot);
     }
     // What has stopped sounding is not restarted.
-    sounding.retain(|p| voices.iter().any(|(s, ..)| *s == p.slot));
-    let mut due = Vec::new();
+    if !state.sounding.is_empty() {
+        state
+            .sounding
+            .retain(|p| !state.stopped.contains(&p.slot) && playing.iter().any(|(_, s, _)| s.0 == p.slot));
+    }
     for s in speaks.read() {
-        stop(s.slot, &mut voices, &mut commands, &mut mixer);
-        parked.retain(|p| p.slot != s.slot);
-        sounding.retain(|p| p.slot != s.slot);
+        stop(s.slot, &mut state.stopped, &mut commands, &mut mixer);
+        state.parked.retain(|p| p.slot != s.slot);
+        state.sounding.retain(|p| p.slot != s.slot);
         // `PlayVoice` 0x00A5DA60 stops every instance of the line's event playing, whoever started it, in its own call
         // (`ForScript_StopSound`, 0x00A5DADD or 0x00A5DB64), before the face or the call starts the new one. The slot's
         // voice no longer plays: it was stopped just above.
@@ -459,30 +478,29 @@ pub(crate) fn speak(
             }
         }
         if s.speaker.is_some() {
-            parked.push(s.clone());
+            state.parked.push(s.clone());
         } else {
-            due.push(s.clone());
+            state.due.push(s.clone());
         }
     }
     for RestartVoice(slot) in restarts.read() {
-        stop(*slot, &mut voices, &mut commands, &mut mixer);
-        if let Some(i) = sounding.iter().position(|p| p.slot == *slot) {
-            parked.push(sounding.remove(i));
+        stop(*slot, &mut state.stopped, &mut commands, &mut mixer);
+        if let Some(i) = state.sounding.iter().position(|p| p.slot == *slot) {
+            state.parked.push(state.sounding.remove(i));
         }
     }
     for start in starts.read() {
-        if let Some(i) = parked.iter().position(|p| p.slot == start.slot) {
-            due.push(parked.remove(i));
+        if let Some(i) = state.parked.iter().position(|p| p.slot == start.slot) {
+            state.due.push(state.parked.remove(i));
         }
     }
-    for s in &due {
+    for s in state.due.drain(..) {
         debug!("voice {} ({:.2} s)", s.clip.name, s.clip.seconds);
         began.write(VoiceBegan {
             slot: s.slot,
             seconds: s.clip.seconds,
         });
-        sounding.retain(|p| p.slot != s.slot);
-        sounding.push(s.clone());
+        state.sounding.retain(|p| p.slot != s.slot);
         // The line's event, its own or its project's template that lists it, played by the mixer: 3-D at its speaker
         // where the event is, with the event's volume and category. A line whose event does not resolve is not heard
         // (`PlayVoice` starts nothing, 0x00A5DB1E); the test tone, which no event plays, is played apart.
@@ -507,25 +525,26 @@ pub(crate) fn speak(
             // `PlayVoice`, from a line, a sound set's voice (CALL 0x0069FF54) or an ambient line (CALL 0x006FE71B).
             let started = crate::audio::creature_sound::start_voice(mixer, listener, &path, at, &s.reverb); // CALL 0x0068E916
             if let Some(ids) = started {
-                let entity = commands.spawn((
+                commands.spawn((
                     Speaking(s.slot),
                     MixerVoice {
-                        voices: ids.clone(),
+                        voices: ids,
                         speaker: s.speaker,
                         at_listener,
                     },
                 ));
-                voices.push((s.slot, entity.id(), ids));
+                state.sounding.push(s);
                 continue;
             }
         }
-        let Some(tone) = &s.clip.tone else { continue };
-        let entity = commands.spawn((
-            Speaking(s.slot),
-            PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(dialog)),
-            AudioPlayer::<Pcm>(pcm.add(tone.clone())),
-        ));
-        voices.push((s.slot, entity.id(), Vec::new()));
+        if let Some(tone) = &s.clip.tone {
+            commands.spawn((
+                Speaking(s.slot),
+                PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(dialog)),
+                AudioPlayer::<Pcm>(pcm.add(tone.clone())),
+            ));
+        }
+        state.sounding.push(s);
     }
 }
 

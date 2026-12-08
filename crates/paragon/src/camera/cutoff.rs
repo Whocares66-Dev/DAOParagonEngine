@@ -134,8 +134,9 @@ pub(super) fn fade_roofs(
     mut fade: ResMut<RoofFade>,
     mut scene_cutoff: ResMut<SceneCutoff>,
     mut meshes: Query<(Entity, &mut PathMaterials, Option<&CameraFaded>, &mut Visibility), With<CutAway>>,
-    added: Query<(), Added<CutAway>>,
+    added: Query<Entity, Added<CutAway>>,
     mut assets: FadeAssets,
+    mut was_released: Local<bool>,
 ) {
     // The frame's tests (`IsCameraAboveRoofCutoff` 0x0076F6E0 against the area's height): a reset's and the update's
     // own, the last of each.
@@ -153,36 +154,59 @@ pub(super) fn fade_roofs(
         fade.show_roofs_for_scene(shown.restore);
     }
     if game.eye_and_focus().is_some() {
+        *was_released = false;
         // In explore and combat, whose camera controller makes the tests (0x0076F5A0): the fade set at once by a
         // reset's, started as the frame's answer changes; in any other mode it only advances.
         let explore = controller.mode().is_explore_or_combat();
-        fade.update(explore, above, reset, time.delta_secs());
-    } else {
+        let prev = (fade.above, fade.value);
+        fade.bypass_change_detection()
+            .update(explore, above, reset, time.delta_secs());
+        if (fade.above, fade.value) != prev || reset.is_some() {
+            fade.set_changed();
+        }
+    } else if fade.is_changed() || !*was_released || fade.above || fade.value != 1.0 {
         // Another camera: the fade let go, the meshes shown again below.
         *fade = RoofFade(paragon_core::game_modes::roof_fade::RoofFade::released(fade.shown));
+        *was_released = true;
     }
     let given = fade.value;
     if scene_cutoff.0 != given {
         scene_cutoff.0 = given;
     }
     let shown = if cutoff.enabled { given } else { 1.0 };
-    if shown == fade.shown && added.is_empty() {
+    let shown_changed = shown != fade.shown;
+    if !shown_changed && added.is_empty() {
         return;
     }
-    fade.shown = shown;
+    if shown_changed {
+        fade.shown = shown;
+    }
     // `ApplyCutoffToMesh` (0x00466930) on each: faded between 0 and 1, hidden at 0, left as it is at 1.
     let cut = apply_cutoff_to_mesh(shown);
-    for (entity, mut materials, faded, mut visibility) in &mut meshes {
-        if let CutoffToMesh::Faded(alpha) = cut {
-            assets.set(&mut commands, entity, &mut materials, faded, alpha, FadeMode::Cutoff);
+    let wanted = if cut == CutoffToMesh::Hidden {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    if shown_changed {
+        for (entity, mut materials, faded, mut visibility) in &mut meshes {
+            if let CutoffToMesh::Faded(alpha) = cut {
+                assets.set(&mut commands, entity, &mut materials, faded, alpha, FadeMode::Cutoff);
+            }
+            if *visibility != wanted {
+                *visibility = wanted;
+            }
         }
-        let wanted = if cut == CutoffToMesh::Hidden {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
-        if *visibility != wanted {
-            *visibility = wanted;
+    } else {
+        for entity in &added {
+            if let Ok((entity, mut materials, faded, mut visibility)) = meshes.get_mut(entity) {
+                if let CutoffToMesh::Faded(alpha) = cut {
+                    assets.set(&mut commands, entity, &mut materials, faded, alpha, FadeMode::Cutoff);
+                }
+                if *visibility != wanted {
+                    *visibility = wanted;
+                }
+            }
         }
     }
 }
