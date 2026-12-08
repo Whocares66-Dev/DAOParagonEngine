@@ -9,6 +9,8 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
 
 mod collision;
+#[allow(dead_code, unused_imports)]
+mod game_types; // TEMP game_types wiring
 mod geometry;
 pub use geometry::Geometry;
 mod video;

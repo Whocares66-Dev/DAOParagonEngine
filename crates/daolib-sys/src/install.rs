@@ -470,6 +470,109 @@ impl InstallIndex {
         &self.options.language
     }
 
+    /// Every file of a type (`extension` with its dot, any case) the game has a copy of, in the order the game lists
+    /// them (core's `Index::Listed`): by source, then by name in lower case.
+    pub(crate) fn listed(&self, extension: &str) -> Vec<String> {
+        let extension = extension.to_ascii_lowercase();
+        self.files_where(|name| name.ends_with(&extension))
+    }
+
+    /// Every `.gda` the game has a copy of whose name starts with `prefix` (any case), in the order the game lists
+    /// them (the shim's `dl_prefix_files` over core's `SortFiles`).
+    pub(crate) fn prefixed(&self, prefix: &str) -> Vec<String> {
+        let prefix = prefix.to_ascii_lowercase();
+        self.files_where(|name| name.ends_with(".gda") && name.starts_with(&prefix))
+    }
+
+    /// The names whose first copy is the game's own, sorted as core's `SortFiles` sorts them (`GameOrder` with names).
+    fn files_where(&self, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+        let files: Vec<(&str, CopyRecord)> = self
+            .resources
+            .iter()
+            .filter(|(name, copies)| wanted(name) && copies.first().is_some_and(|c| c.unused == Unused::No))
+            .map(|(name, copies)| (name.as_str(), copies[0]))
+            .collect();
+        let keys: Vec<SortKey> = files.iter().map(|(_, copy)| key_of(self, copy)).collect();
+        let mut order: Vec<usize> = (0..files.len()).collect();
+        order.sort_by(|&a, &b| {
+            let (ca, cb) = (&files[a].1, &files[b].1);
+            (cb.unused == Unused::No)
+                .cmp(&(ca.unused == Unused::No))
+                .then_with(|| ca.priority.cmp(&cb.priority))
+                .then_with(|| keys[a].kind.cmp(&keys[b].kind))
+                .then_with(|| keys[b].name.cmp(&keys[a].name))
+                .then_with(|| files[a].0.cmp(files[b].0))
+        });
+        order.into_iter().map(|i| files[i].0.to_owned()).collect()
+    }
+
+    /// The talk tables in the order the game loads them (core's `install::LoadOrder`, before any gender reorder): each
+    /// table's file name, lower case, and whether it is a female one. Core's, the enabled add-ins' `<uid>_c` and the
+    /// offers' in their add-in order, the campaign's packages, the add-ins and offers extending the campaign, and the
+    /// campaign's own; each name its language's table or else en-us's, then the female one the same way.
+    pub(crate) fn talk_table_order(&self) -> Vec<(String, bool)> {
+        let language = self.options.language.to_ascii_lowercase();
+        let mut tables = Vec::new();
+        let mut load = |name: &str| {
+            for female in [false, true] {
+                let suffix = if female { "_f.tlk" } else { ".tlk" };
+                for lang in [language.as_str(), "en-us"] {
+                    let file = format!("{name}_{lang}{suffix}");
+                    if self.text_copy(&file).is_some() {
+                        tables.push((file, female));
+                        break;
+                    }
+                }
+            }
+        };
+        let addins = addin_order(&self.addins, true);
+        let offers = addin_order(&self.offers, false);
+        load("core");
+        for &i in &addins {
+            load(&format!("{}_c", self.addins[i].uid.to_ascii_lowercase()));
+        }
+        for &i in &offers {
+            load(&format!("{}_c", self.offers[i].uid.to_ascii_lowercase()));
+        }
+        for package in &self.packages {
+            load(package);
+        }
+        let campaign = self.options.campaign.to_ascii_lowercase();
+        let extends = |item: &AddInEntry| !campaign.is_empty() && item.extends.to_ascii_lowercase() == campaign;
+        for &i in &addins {
+            if extends(&self.addins[i]) {
+                load(&self.addins[i].uid.to_ascii_lowercase());
+            }
+        }
+        for &i in &offers {
+            if extends(&self.offers[i]) {
+                load(&self.offers[i].uid.to_ascii_lowercase());
+            }
+        }
+        if !campaign.is_empty() {
+            load(&campaign_file_name(&campaign));
+        }
+        tables
+    }
+
+    /// The bytes of a text's first copy where that copy is the game's or another language's (core's talk-table
+    /// `Readable`: a table falls back to en-us's), and readable.
+    pub(crate) fn read_text_copy(&self, name: &str) -> Result<Vec<u8>, ReadFailure> {
+        let Some(copy) = self.text_copy(name) else {
+            return Err(ReadFailure::NotFound(format!("no readable copy of {name}")));
+        };
+        match self.read_copy(&copy) {
+            Ok(Some(bytes)) => Ok(bytes),
+            Ok(None) => Err(ReadFailure::NotFound(format!("no readable copy of {name}"))),
+            Err(msg) => Err(ReadFailure::ReadError(msg)),
+        }
+    }
+
+    fn text_copy(&self, name: &str) -> Option<CopyRecord> {
+        let first = *self.find(name)?.first()?;
+        matches!(first.unused, Unused::No | Unused::Language).then_some(first)
+    }
+
     fn base_folder(&self, base: Base) -> &Path {
         match base {
             Base::Game => &self.game,

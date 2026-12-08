@@ -1,6 +1,276 @@
-//! CPU PhysX queries over DAOLib's decoded static physics and placeable shapes (native/daolib_shim.h, "Collision").
+//! CPU PhysX queries over static physics and placeable shapes decoded by `paragon_formats::collision`
+//! (native/paragon_native.h, "Collision scene").
 
-use crate::{Result, ffi, last_error};
+use crate::{Error, Result};
+use paragon_formats::collision as formats;
+use std::ffi::{CStr, CString, c_char};
+
+/// The C ABI of native/paragon_native.h's collision scene, field for field.
+#[allow(non_camel_case_types)]
+mod sys {
+    use std::ffi::c_char;
+
+    /// The opaque scene.
+    #[repr(C)]
+    pub struct dl_collision {
+        _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_collision_hit {
+        pub point: [f32; 3],
+        pub distance: f32,
+        pub bits0: u32,
+        pub prop: i32,
+        pub room: i32,
+        pub normal: [f32; 3],
+        pub sound: i32,
+        pub edge_angle: f32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_tree_instance {
+        pub objects: *const super::TreeObject,
+        pub count: usize,
+        pub at: [f32; 3],
+        pub yaw: f32,
+        pub scale: f32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_sweep_hit {
+        pub t: f32,
+        pub point: [f32; 3],
+        pub normal: [f32; 3],
+        pub bits0: u32,
+        pub other: i32,
+        pub starts_inside: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_controller_move {
+        pub centre: [f32; 3],
+        pub radius: f32,
+        pub height: f32,
+        pub motion: [f32; 3],
+        pub step: f32,
+        pub skin: f32,
+        pub slope: f32,
+        pub min_distance: f32,
+        pub dt: f32,
+        pub mask: u32,
+    }
+
+    /// An indexed triangle mesh in its own frame: 3 floats per point, 3 indices per triangle (borrowed for the call).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_parsed_mesh {
+        pub points: *const f32,
+        pub point_count: usize,
+        pub indices: *const u32,
+        pub triangle_count: usize,
+    }
+
+    impl dl_parsed_mesh {
+        pub fn of(mesh: &paragon_formats::collision::TriangleMesh) -> Self {
+            Self {
+                points: mesh.points.as_ptr().cast(),
+                point_count: mesh.points.len(),
+                indices: mesh.triangles.as_ptr().cast(),
+                triangle_count: mesh.triangles.len(),
+            }
+        }
+    }
+
+    /// One static level shape with its composed world pose.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_parsed_level_shape {
+        pub kind: u32,
+        pub bits0: u32,
+        pub room: i32,
+        pub sound: i32,
+        pub mesh_index: i32,
+        pub dimensions: [f32; 3],
+        pub radius: f32,
+        pub height: f32,
+        pub rotation: [f32; 9],
+        pub translation: [f32; 3],
+    }
+
+    /// One placeable shape, posed in its model.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_parsed_prop_shape {
+        pub kind: u32,
+        pub mask: u32,
+        pub dimensions: [f32; 3],
+        pub radius: f32,
+        pub height: f32,
+        pub local_rotation: [f32; 9],
+        pub local_translation: [f32; 3],
+        pub mesh: dl_parsed_mesh,
+        pub is_kinematic: i32,
+        pub node: *const c_char,
+        pub inner_rotation: [f32; 9],
+        pub inner_translation: [f32; 3],
+    }
+
+    unsafe extern "C" {
+        pub fn dl_last_error() -> *const c_char;
+        pub fn dl_collision_new() -> *mut dl_collision;
+        pub fn dl_collision_free(collision: *mut dl_collision);
+        pub fn dl_collision_add_level_parsed(
+            collision: *mut dl_collision,
+            meshes: *const dl_parsed_mesh,
+            mesh_count: usize,
+            shapes: *const dl_parsed_level_shape,
+            shape_count: usize,
+        ) -> i64;
+        pub fn dl_collision_add_prop_parsed(
+            collision: *mut dl_collision,
+            shapes: *const dl_parsed_prop_shape,
+            shape_count: usize,
+            at: *const f32,
+            turn: *const f32,
+            sound_material: i32,
+            mesh_cache_key: u64,
+        ) -> i64;
+        pub fn dl_collision_add_trees(
+            collision: *mut dl_collision,
+            trees: *const dl_tree_instance,
+            count: usize,
+        ) -> i64;
+        pub fn dl_collision_prop_enable(collision: *mut dl_collision, prop: u32, enabled: i32);
+        pub fn dl_collision_prop_set_mask(collision: *mut dl_collision, prop: u32, mask: u32);
+        pub fn dl_collision_prop_own_mask(collision: *const dl_collision, prop: u32) -> u32;
+        pub fn dl_collision_prop_node_count(collision: *const dl_collision, prop: u32) -> u32;
+        pub fn dl_collision_prop_node(collision: *const dl_collision, prop: u32, at: u32) -> *const c_char;
+        pub fn dl_collision_prop_set_node_pose(
+            collision: *mut dl_collision,
+            prop: u32,
+            node: *const c_char,
+            turn: *const f32,
+            at: *const f32,
+        );
+        pub fn dl_collision_triangle_count(collision: *const dl_collision) -> u64;
+        pub fn dl_collision_level_meets(collision: *const dl_collision, mask: u32) -> i32;
+        pub fn dl_collision_cast(
+            collision: *const dl_collision,
+            from: *const f32,
+            to: *const f32,
+            mask: u32,
+            hit: *mut dl_collision_hit,
+        ) -> i32;
+        pub fn dl_collision_cast_all(
+            collision: *const dl_collision,
+            from: *const f32,
+            to: *const f32,
+            mask: u32,
+            hits: *mut dl_collision_hit,
+            capacity: u32,
+        ) -> u32;
+        pub fn dl_collision_cast_all_front(
+            collision: *const dl_collision,
+            from: *const f32,
+            to: *const f32,
+            mask: u32,
+            hits: *mut dl_collision_hit,
+            capacity: u32,
+        ) -> u32;
+        pub fn dl_collision_room_hits(
+            collision: *const dl_collision,
+            at: *const f32,
+            rooms: *mut i32,
+            capacity: u32,
+        ) -> u32;
+        pub fn dl_collision_room_at(collision: *const dl_collision, at: *const f32) -> i32;
+        pub fn dl_collision_overlap_capsule(
+            collision: *const dl_collision,
+            feet: *const f32,
+            radius: f32,
+            height: f32,
+            centre_above: f32,
+            mask: u32,
+        ) -> i32;
+        pub fn dl_collision_overlap_sphere(
+            collision: *const dl_collision,
+            centre: *const f32,
+            radius: f32,
+            mask: u32,
+        ) -> i32;
+        pub fn dl_collision_sweep_capsule(
+            collision: *const dl_collision,
+            from: *const f32,
+            to: *const f32,
+            radius: f32,
+            height: f32,
+            mask: u32,
+            centre: *mut f32,
+        ) -> i32;
+        pub fn dl_collision_sweep_first(
+            collision: *const dl_collision,
+            p0: *const f32,
+            height: f32,
+            radius: f32,
+            motion: *const f32,
+            mask: u32,
+            others: *const f32,
+            count: u32,
+            hit: *mut dl_sweep_hit,
+        ) -> i32;
+        pub fn dl_collision_sweep_static(
+            collision: *const dl_collision,
+            centre: *const f32,
+            radius: f32,
+            motion: *const f32,
+            hit: *mut dl_sweep_hit,
+        ) -> i32;
+        pub fn dl_collision_controller_move(
+            collision: *mut dl_collision,
+            movement: *const dl_controller_move,
+            others: *const f32,
+            count: u32,
+            centre: *mut f32,
+            flags: *mut u32,
+        ) -> i32;
+    }
+}
+
+/// The native layer's last failure sentence.
+fn last_error() -> Error {
+    // SAFETY: a thread-local NUL-terminated string the native layer owns, or null.
+    let p: *const c_char = unsafe { sys::dl_last_error() };
+    if p.is_null() {
+        return Error(String::new());
+    }
+    Error(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
+}
+
+/// FNV-1a, 64 bits: a model's `.phy` as the key its cooked meshes are shared under.
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, &b| {
+        (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// Whether the scene makes an analytic solid of the kind.
+fn primitive(kind: formats::Kind) -> bool {
+    matches!(
+        kind,
+        formats::Kind::Box | formats::Kind::Sphere | formats::Kind::Capsule
+    )
+}
+
+/// Whether a mesh has a triangle whose three indices are all points of it (the native layer keeps those alone).
+fn has_triangles(mesh: &formats::TriangleMesh) -> bool {
+    let n = mesh.points.len();
+    mesh.triangles.iter().any(|t| t.iter().all(|&i| (i as usize) < n))
+}
 
 /// Where a ray met a shape.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,8 +296,8 @@ pub struct Hit {
     pub edge_angle: f32,
 }
 
-impl From<ffi::dl_collision_hit> for Hit {
-    fn from(h: ffi::dl_collision_hit) -> Self {
+impl From<sys::dl_collision_hit> for Hit {
+    fn from(h: sys::dl_collision_hit) -> Self {
         Self {
             point: h.point,
             distance: h.distance,
@@ -82,7 +352,7 @@ pub struct TreeActor {
 
 /// A level's static shapes and placeables, with PhysX cooked meshes and analytic primitives; a ray meets a shape when
 /// `bits0 & mask != 0`. The game's space, z up.
-pub struct Collision(*mut ffi::Collision);
+pub struct Collision(*mut sys::dl_collision);
 
 /// Parameters for the SDK capsule controller, in z-up world metres.
 #[derive(Clone, Copy, Debug)]
@@ -112,7 +382,7 @@ unsafe impl Sync for Collision {}
 
 impl Drop for Collision {
     fn drop(&mut self) {
-        unsafe { ffi::dl_collision_free(self.0) }
+        unsafe { sys::dl_collision_free(self.0) }
     }
 }
 
@@ -125,13 +395,13 @@ impl Default for Collision {
 impl Collision {
     /// An empty scene: no ray meets anything.
     pub fn new() -> Self {
-        Self(unsafe { ffi::dl_collision_new() })
+        Self(unsafe { sys::dl_collision_new() })
     }
 
     /// Runs the unmodified SDK character controller. Other controllers use the same p0/height/radius layout as
     /// `sweep_first`. Requires exclusive access: the SDK owns a scene, controllers and their query caches.
     pub fn move_controller(&mut self, movement: ControllerMove, others: &[[f32; 5]]) -> Result<ControllerMoved> {
-        let raw = ffi::dl_controller_move {
+        let raw = sys::dl_controller_move {
             centre: movement.centre,
             radius: movement.radius,
             height: movement.height,
@@ -149,7 +419,7 @@ impl Collision {
         };
         // SAFETY: the descriptors and output buffers live for this call, and &mut self excludes other scene access.
         let ok = unsafe {
-            ffi::dl_collision_controller_move(
+            sys::dl_collision_controller_move(
                 self.0,
                 &raw,
                 others.as_ptr().cast(),
@@ -163,7 +433,48 @@ impl Collision {
 
     /// Adds a level's static shapes from its `.opf`; returns how many shapes it made.
     pub fn add_level(&mut self, opf: &[u8]) -> Result<usize> {
-        let n = unsafe { ffi::dl_collision_add_level(self.0, opf.as_ptr(), opf.len()) };
+        let Some(physics) = formats::static_physics_of(opf) else {
+            return Err(Error("not a static physics collection".into()));
+        };
+        if !physics.xml && !physics.binary {
+            return Err(Error(
+                "the static physics stream is neither XML nor NXU's binary form: core read its records alone".into(),
+            ));
+        }
+        let meshes: Vec<sys::dl_parsed_mesh> = physics.meshes.iter().map(sys::dl_parsed_mesh::of).collect();
+        let mut shapes = Vec::new();
+        for actor in &physics.actors {
+            // The actor record's fourth word, the surface's sound row (0x0081C4F0 reads the record's +0xC).
+            let sound = usize::try_from(actor.record)
+                .ok()
+                .and_then(|r| physics.actor_records.get(r))
+                .map_or(0, |r| r.sound);
+            for shape in &actor.shapes {
+                let mesh = usize::try_from(shape.mesh).ok().filter(|&m| m < physics.meshes.len());
+                let is_mesh =
+                    shape.kind == formats::Kind::Mesh && mesh.is_some_and(|m| has_triangles(&physics.meshes[m]));
+                if !is_mesh && !primitive(shape.kind) {
+                    continue;
+                }
+                let pose = formats::compose(actor.global_pose, shape.local_pose);
+                shapes.push(sys::dl_parsed_level_shape {
+                    kind: shape.kind as u32,
+                    bits0: shape.groups_mask[0],
+                    room: actor.room,
+                    sound,
+                    mesh_index: if is_mesh { shape.mesh } else { -1 },
+                    dimensions: shape.dimensions,
+                    radius: shape.radius,
+                    height: shape.height,
+                    rotation: pose.rotation,
+                    translation: pose.translation,
+                });
+            }
+        }
+        // SAFETY: the meshes' and shapes' arrays, and the parsed physics they borrow from, live for this call.
+        let n = unsafe {
+            sys::dl_collision_add_level_parsed(self.0, meshes.as_ptr(), meshes.len(), shapes.as_ptr(), shapes.len())
+        };
         usize::try_from(n).map_err(|_| last_error())
     }
 
@@ -171,9 +482,9 @@ impl Collision {
     /// 0x005313E0): each tree's collision objects, scaled and placed as the instance, at mask 0x01001020. The shapes
     /// added.
     pub fn add_trees(&mut self, trees: &[TreeActor]) -> usize {
-        let instances: Vec<ffi::dl_tree_instance> = trees
+        let instances: Vec<sys::dl_tree_instance> = trees
             .iter()
-            .map(|t| ffi::dl_tree_instance {
+            .map(|t| sys::dl_tree_instance {
                 objects: t.objects.as_ptr().cast(),
                 count: t.objects.len(),
                 at: t.at,
@@ -181,7 +492,7 @@ impl Collision {
                 scale: t.scale,
             })
             .collect();
-        let n = unsafe { ffi::dl_collision_add_trees(self.0, instances.as_ptr(), instances.len()) };
+        let n = unsafe { sys::dl_collision_add_trees(self.0, instances.as_ptr(), instances.len()) };
         usize::try_from(n).unwrap_or(0)
     }
 
@@ -189,15 +500,71 @@ impl Collision {
     /// (x, y, z, w); its id, none for a model with no shapes. `mmh` is the model's hierarchy (empty for none): each
     /// shape is taken in the frame of the model node it hangs under.
     pub fn add_prop(&mut self, phy: &[u8], mmh: &[u8], at: [f32; 3], turn: [f32; 4]) -> Option<u32> {
+        let file = paragon_formats::gff4::File::parse(phy).ok()?;
+        // Each shape in its .mmh node's frame, a capsule stood up, as the engine poses the actor (ShapesOf with the
+        // model and LocalPoseOf; DAOLib dev/COLLISION.md section 2). Without the model, the file's own poses.
+        let hierarchy = (!mmh.is_empty())
+            .then(|| paragon_formats::model::read(mmh).ok())
+            .flatten();
+        let shapes = match &hierarchy {
+            Some(model) => formats::shapes_of_with_model(&file, model),
+            None => formats::shapes_of(&file),
+        };
+        let sound_material = hierarchy.as_ref().map_or(0, |h| i32::from(h.sound_material()));
+        // A kinematic shape (cobj MMHNodeCollisionObjType 1 under a model node) follows its node; the native layer
+        // lower-cases the name.
+        let nodes: Vec<Option<CString>> = shapes
+            .iter()
+            .map(|shape| {
+                let kinematic =
+                    hierarchy.is_some() && primitive(shape.kind) && shape.object_type == 1 && !shape.node.is_empty();
+                kinematic.then(|| {
+                    let name = shape.node.split('\0').next().unwrap_or_default();
+                    CString::new(name).unwrap_or_default()
+                })
+            })
+            .collect();
+        let parsed: Vec<sys::dl_parsed_prop_shape> = shapes
+            .iter()
+            .zip(&nodes)
+            .map(|(shape, node)| {
+                let local = formats::local_pose_of(shape);
+                // Its pose under its node: LocalPoseOf without the node's rest frame.
+                let inner = if node.is_some() {
+                    formats::local_pose_of(&formats::Shape {
+                        frame: formats::Pose::default(),
+                        ..shape.clone()
+                    })
+                } else {
+                    formats::Pose::default()
+                };
+                sys::dl_parsed_prop_shape {
+                    kind: shape.kind as u32,
+                    mask: shape.mask,
+                    dimensions: shape.dimensions,
+                    radius: shape.radius,
+                    height: shape.height,
+                    local_rotation: local.rotation,
+                    local_translation: local.translation,
+                    mesh: sys::dl_parsed_mesh::of(&shape.mesh),
+                    is_kinematic: i32::from(node.is_some()),
+                    node: node.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
+                    inner_rotation: inner.rotation,
+                    inner_translation: inner.translation,
+                }
+            })
+            .collect();
+        // SAFETY: the shapes, their meshes and node names, and the pose arrays live for this call; the native layer
+        // copies what it keeps.
         let n = unsafe {
-            ffi::dl_collision_add_prop(
+            sys::dl_collision_add_prop_parsed(
                 self.0,
-                phy.as_ptr(),
-                phy.len(),
-                mmh.as_ptr(),
-                mmh.len(),
+                parsed.as_ptr(),
+                parsed.len(),
                 at.as_ptr(),
                 turn.as_ptr(),
+                sound_material,
+                fnv1a64(phy),
             )
         };
         u32::try_from(n).ok()
@@ -205,29 +572,29 @@ impl Collision {
 
     /// Switches a placeable's shapes off and on (a door's state).
     pub fn set_prop_enabled(&mut self, prop: u32, enabled: bool) {
-        unsafe { ffi::dl_collision_prop_enable(self.0, prop, i32::from(enabled)) }
+        unsafe { sys::dl_collision_prop_enable(self.0, prop, i32::from(enabled)) }
     }
 
     /// Writes `mask` over the groups mask of every one of a placeable's shapes (`PhysicsActor::SetGroupsMask`
     /// 0x0081E5F0, as a door's `CCPlaceable::SetCollisionBlocking` 0x0074D350 writes its own or 1); 0 gives each shape
     /// its own again.
     pub fn set_prop_mask(&mut self, prop: u32, mask: u32) {
-        unsafe { ffi::dl_collision_prop_set_mask(self.0, prop, mask) }
+        unsafe { sys::dl_collision_prop_set_mask(self.0, prop, mask) }
     }
 
     /// The OR of a placeable's shapes' own masks, 0 for no such placeable: one actor's groups mask
     /// (`PhysicsActor::GetGroupsMask` 0x0081E6C0) where the shapes are all one node's. The placeable's own (+0x6D8)
     /// is [`crate::physics_object_get_groups_mask`], the first of its node actors' that is not 0.
     pub fn prop_own_mask(&self, prop: u32) -> u32 {
-        unsafe { ffi::dl_collision_prop_own_mask(self.0, prop) }
+        unsafe { sys::dl_collision_prop_own_mask(self.0, prop) }
     }
 
     /// The model nodes a placeable's kinematic shapes hang under (a cobj's `MMHNodeCollisionObjType` 1: a door's
     /// leaf, a sliding wall), lower case, each once.
     pub fn prop_nodes(&self, prop: u32) -> Vec<String> {
-        let n = unsafe { ffi::dl_collision_prop_node_count(self.0, prop) };
+        let n = unsafe { sys::dl_collision_prop_node_count(self.0, prop) };
         (0..n)
-            .map(|at| unsafe { std::ffi::CStr::from_ptr(ffi::dl_collision_prop_node(self.0, prop, at)) })
+            .map(|at| unsafe { CStr::from_ptr(sys::dl_collision_prop_node(self.0, prop, at)) })
             .map(|name| name.to_string_lossy().into_owned())
             .collect()
     }
@@ -237,25 +604,25 @@ impl Collision {
     /// on every node update (`ObjectNode::UpdateWorldTransform` 0x0055E9D0 -> `PhysicsActor::SetGlobalPose`
     /// 0x0081E860; DAOLib dev/COLLISION.md section 2).
     pub fn set_prop_node_pose(&mut self, prop: u32, node: &str, turn: [f32; 4], at: [f32; 3]) {
-        let Ok(node) = std::ffi::CString::new(node) else { return };
-        unsafe { ffi::dl_collision_prop_set_node_pose(self.0, prop, node.as_ptr(), turn.as_ptr(), at.as_ptr()) }
+        let Ok(node) = CString::new(node) else { return };
+        unsafe { sys::dl_collision_prop_set_node_pose(self.0, prop, node.as_ptr(), turn.as_ptr(), at.as_ptr()) }
     }
 
     /// Actual asset triangles; analytic boxes, spheres and capsules have no proxy triangles.
     pub fn triangle_count(&self) -> u64 {
-        unsafe { ffi::dl_collision_triangle_count(self.0) }
+        unsafe { sys::dl_collision_triangle_count(self.0) }
     }
 
     /// Whether any of the level's own shapes (not the placeables') meets a ray of `mask`.
     pub fn level_meets(&self, mask: u32) -> bool {
-        unsafe { ffi::dl_collision_level_meets(self.0, mask) != 0 }
+        unsafe { sys::dl_collision_level_meets(self.0, mask) != 0 }
     }
 
     /// The first room `IAreaLayout::RoomAt` (0x005D1E00) would consider at a point: a ray down from 2 m above `at`
     /// under the static geometry's mask (0x20), the first hit whose actor has a room id and whose shape is not a
     /// placeable's. None where there is none; [`Self::room_hits`] has them all, for the room list's test.
     pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
-        let room = unsafe { ffi::dl_collision_room_at(self.0, at.as_ptr()) };
+        let room = unsafe { sys::dl_collision_room_at(self.0, at.as_ptr()) };
         (room != -1).then_some(room)
     }
 
@@ -265,7 +632,7 @@ impl Collision {
     /// inferred nearest first.
     pub fn room_hits(&self, at: [f32; 3]) -> Vec<i32> {
         let mut rooms = [0i32; 64];
-        let n = unsafe { ffi::dl_collision_room_hits(self.0, at.as_ptr(), rooms.as_mut_ptr(), rooms.len() as u32) };
+        let n = unsafe { sys::dl_collision_room_hits(self.0, at.as_ptr(), rooms.as_mut_ptr(), rooms.len() as u32) };
         rooms[..n as usize].to_vec()
     }
 
@@ -275,13 +642,13 @@ impl Collision {
     /// meets the box OverlapCapsule asks of it (centred between the caps' centres, half sizes radius, radius and the
     /// length between them, 0x0082EDE5-0x0082EF3C; DAOLib #345).
     pub fn overlaps_capsule(&self, feet: [f32; 3], radius: f32, height: f32, centre_above: f32, mask: u32) -> bool {
-        unsafe { ffi::dl_collision_overlap_capsule(self.0, feet.as_ptr(), radius, height, centre_above, mask) != 0 }
+        unsafe { sys::dl_collision_overlap_capsule(self.0, feet.as_ptr(), radius, height, centre_above, mask) != 0 }
     }
 
     /// Whether a sphere at `centre` of `radius` overlaps a shape that `mask` meets (OverlapSphere 0x0082E980): shapes
     /// as [`Self::overlaps_capsule`] takes them, a mesh by its triangles alone, with no box test.
     pub fn overlaps_sphere(&self, centre: [f32; 3], radius: f32, mask: u32) -> bool {
-        unsafe { ffi::dl_collision_overlap_sphere(self.0, centre.as_ptr(), radius, mask) != 0 }
+        unsafe { sys::dl_collision_overlap_sphere(self.0, centre.as_ptr(), radius, mask) != 0 }
     }
 
     /// A capsule of `radius` from `from` to `from` + (0, 0, `height`) swept along `to` - `from` against the shapes
@@ -291,7 +658,7 @@ impl Collision {
     pub fn sweep_capsule(&self, from: [f32; 3], to: [f32; 3], radius: f32, height: f32, mask: u32) -> Option<[f32; 3]> {
         let mut centre = [0.0f32; 3];
         let met = unsafe {
-            ffi::dl_collision_sweep_capsule(
+            sys::dl_collision_sweep_capsule(
                 self.0,
                 from.as_ptr(),
                 to.as_ptr(),
@@ -320,9 +687,9 @@ impl Collision {
         others: &[[f32; 5]],
     ) -> Option<SweepHit> {
         // SAFETY: a plain C struct of numbers, all zero a valid value.
-        let mut hit: ffi::dl_sweep_hit = unsafe { std::mem::zeroed() };
+        let mut hit: sys::dl_sweep_hit = unsafe { std::mem::zeroed() };
         let met = unsafe {
-            ffi::dl_collision_sweep_first(
+            sys::dl_collision_sweep_first(
                 self.0,
                 p0.as_ptr(),
                 height,
@@ -351,8 +718,8 @@ impl Collision {
     /// PhysX 2.8 reports for it is unread). A zero `motion` asks the overlap alone.
     pub fn sweep_static(&self, centre: [f32; 3], radius: f32, motion: [f32; 3]) -> Option<SweepHit> {
         // SAFETY: a plain C struct of numbers, all zero a valid value.
-        let mut hit: ffi::dl_sweep_hit = unsafe { std::mem::zeroed() };
-        let met = unsafe { ffi::dl_collision_sweep_static(self.0, centre.as_ptr(), radius, motion.as_ptr(), &mut hit) };
+        let mut hit: sys::dl_sweep_hit = unsafe { std::mem::zeroed() };
+        let met = unsafe { sys::dl_collision_sweep_static(self.0, centre.as_ptr(), radius, motion.as_ptr(), &mut hit) };
         (met != 0).then_some(SweepHit {
             t: hit.t,
             point: hit.point,
@@ -366,8 +733,8 @@ impl Collision {
     /// The nearest shape the segment `from` to `to` meets under `mask`.
     pub fn cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<Hit> {
         // SAFETY: a plain C struct of numbers, all zero a valid value.
-        let mut hit: ffi::dl_collision_hit = unsafe { std::mem::zeroed() };
-        let met = unsafe { ffi::dl_collision_cast(self.0, from.as_ptr(), to.as_ptr(), mask, &mut hit) };
+        let mut hit: sys::dl_collision_hit = unsafe { std::mem::zeroed() };
+        let met = unsafe { sys::dl_collision_cast(self.0, from.as_ptr(), to.as_ptr(), mask, &mut hit) };
         (met != 0).then(|| hit.into())
     }
 
@@ -385,11 +752,11 @@ impl Collision {
 
     fn cast_all_with(&self, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize, front: bool) -> Vec<Hit> {
         // SAFETY: as in `cast`.
-        let mut hits: Vec<ffi::dl_collision_hit> = vec![unsafe { std::mem::zeroed() }; capacity];
+        let mut hits: Vec<sys::dl_collision_hit> = vec![unsafe { std::mem::zeroed() }; capacity];
         let cast = if front {
-            ffi::dl_collision_cast_all_front
+            sys::dl_collision_cast_all_front
         } else {
-            ffi::dl_collision_cast_all
+            sys::dl_collision_cast_all
         };
         let n = unsafe {
             cast(

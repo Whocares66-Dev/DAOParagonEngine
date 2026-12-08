@@ -239,7 +239,8 @@ pub struct File<'a> {
     file_type: [u8; 4],
     type_version: [u8; 4],
     data: usize,
-    templates: Vec<Template>,
+    /// Shared, so that [`File::over`] gives the same file over another copy of its bytes without copying them.
+    templates: std::sync::Arc<[Template]>,
 }
 
 impl<'a> File<'a> {
@@ -347,8 +348,23 @@ impl<'a> File<'a> {
             file_type,
             type_version,
             data,
-            templates,
+            templates: templates.into(),
         })
+    }
+
+    /// The same file, its header and templates as read, over another copy of its bytes (a holder that keeps the
+    /// bytes and reads them again later). The templates are shared, not copied; the bytes are taken as they are, so
+    /// they shall be the bytes this file was read from (an edited copy of the same length or longer reads as the
+    /// edit). Nothing is checked again: every read stays bounded by `bytes` and answers none past them.
+    pub fn over<'b>(&self, bytes: &'b [u8]) -> File<'b> {
+        File {
+            bytes,
+            version: self.version,
+            file_type: self.file_type,
+            type_version: self.type_version,
+            data: self.data,
+            templates: std::sync::Arc::clone(&self.templates),
+        }
     }
 
     pub fn version(&self) -> Version {
