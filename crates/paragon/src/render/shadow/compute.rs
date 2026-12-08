@@ -1,7 +1,7 @@
 //! Prefilter the near cascade's cover between Bevy's shadow and main passes.
 
 use super::{Quality, apply};
-use crate::render::material::{terrain::DaoTerrain, tree::DaoTree};
+use crate::render::material::{static_mesh::DaoStatic, terrain::DaoTerrain, tree::DaoTree};
 use bevy::asset::{AssetEventSystems, uuid_handle};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::light::DirectionalLightShadowMap;
@@ -13,15 +13,19 @@ use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::texture::GpuImage;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
+use std::ffi::OsStr;
 
 /// Reserved render-world image ID shared by the receiver bind groups.
 pub(crate) static NEAR_COVER_IMAGE: Handle<Image> = uuid_handle!("0418786d-da6c-4d3b-a76e-0a5eb3ef017c");
 
 pub(super) struct ShadowBlurPlugin;
 
+fn shadow_compute_enabled(setting: Option<&OsStr>) -> bool {
+    setting.is_none_or(|value| value != "0" && value != "false")
+}
+
 impl Plugin for ShadowBlurPlugin {
     fn build(&self, app: &mut App) {
-        let opt_in = std::env::var_os("PARAGON_SHADOW_COMPUTE").is_some();
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
@@ -35,7 +39,7 @@ impl Plugin for ShadowBlurPlugin {
                     .after(RenderSystems::ExtractCommands)
                     .before(RenderSystems::PrepareAssets),
             );
-        if opt_in {
+        if shadow_compute_enabled(std::env::var_os("PARAGON_SHADOW_COMPUTE").as_deref()) {
             render_app
                 .add_systems(ExtractSchedule, extract_settings)
                 .add_systems(RenderStartup, init_pipelines)
@@ -63,6 +67,7 @@ fn update_settings(
     quality: Res<Quality>,
     mut terrain: ResMut<Assets<DaoTerrain>>,
     mut trees: ResMut<Assets<DaoTree>>,
+    mut statics: ResMut<Assets<DaoStatic>>,
 ) {
     let size = if quality.0.maps().is_some_and(|maps| maps.near_blurred) {
         map.size as u32
@@ -75,6 +80,7 @@ fn update_settings(
         // Emit material modification events before Bevy extracts this frame's assets.
         terrain.iter_mut().for_each(drop);
         trees.iter_mut().for_each(drop);
+        statics.iter_mut().for_each(drop);
     }
 }
 
@@ -309,8 +315,22 @@ fn blur_near(
 
 #[cfg(test)]
 mod tests {
+    use super::shadow_compute_enabled;
+    use std::ffi::OsStr;
+
     const RECEIVER: &str = include_str!("../shaders/dao_shadow.wesl");
     const COMPUTE: &str = include_str!("../shaders/dao_shadow_blur.wgsl");
+
+    #[test]
+    fn compute_shadows_default_on_and_allow_opt_out() {
+        assert!(shadow_compute_enabled(None));
+        for setting in ["", "1", "true"] {
+            assert!(shadow_compute_enabled(Some(OsStr::new(setting))));
+        }
+        for setting in ["0", "false"] {
+            assert!(!shadow_compute_enabled(Some(OsStr::new(setting))));
+        }
+    }
 
     fn blur_once(s: f32) -> f32 {
         // Exact f32 encoding of the shader/exe literal 0.142857149.
@@ -474,7 +494,7 @@ mod tests {
 
     #[test]
     fn linked_shadow_receivers_lower_to_vulkan_and_metal() {
-        use bevy::asset::{AssetId, uuid_handle};
+        use bevy::asset::Assets;
         use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
         use naga::back::{msl, spv};
         use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -483,14 +503,16 @@ mod tests {
             ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
             _ => panic!("expected WGSL"),
         });
-        let shadow: AssetId<Shader> = uuid_handle!("de09b6f4-31e4-4b24-9732-1e801c627240").id();
-        let view: AssetId<Shader> = uuid_handle!("3a3c4a80-3362-4606-8fbc-cfc9eb579ca2").id();
-        let caller: AssetId<Shader> = uuid_handle!("7635c9aa-95e6-4cbe-bd96-a4f389888a5a").id();
-        cache.set_shader(
-            view,
-            Shader::from_wesl(
-                r#"
-struct View { view_from_world: mat4x4<f32> }
+        let mut shaders = Assets::<Shader>::default();
+        let mut register = |source: &'static str, path: &'static str| {
+            let shader = Shader::from_wesl(source, path);
+            let id = shaders.add(shader.clone()).id();
+            cache.set_shader(id, shader);
+            id
+        };
+        register(
+            r#"
+struct View { view_from_world: mat4x4<f32>, world_position: vec3<f32> }
 struct Cascade { clip_from_world: mat4x4<f32>, far_bound: f32 }
 struct Sun { flags: u32, depth_texture_base_index: u32, cascades: array<Cascade, 2> }
 struct Lights { directional_lights: array<Sun, 1>, n_directional_lights: u32 }
@@ -498,17 +520,35 @@ struct Lights { directional_lights: array<Sun, 1>, n_directional_lights: u32 }
 @group(0) @binding(1) var<uniform> lights: Lights;
 @group(0) @binding(5) var directional_shadow_textures: texture_depth_2d_array;
 "#,
-                "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
-            ),
+            "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
         );
-        cache.set_shader(
-            shadow,
-            Shader::from_wesl(RECEIVER, "embedded://paragon/render/shaders/dao_shadow.wesl"),
+        register(RECEIVER, "embedded://paragon/render/shaders/dao_shadow.wesl");
+        register(
+            include_str!("../shaders/dao_common.wesl"),
+            "embedded://paragon/render/shaders/dao_common.wesl",
         );
-        cache.set_shader(
-            caller,
-            Shader::from_wesl(
-                r#"
+        register(
+            r#"struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(4) world_tangent: vec4<f32>,
+    @location(6) @interpolate(flat) instance_index: u32,
+};"#,
+            "embedded://bevy_pbr/render/forward_io.wesl",
+        );
+        register(
+            "fn get_tag(instance: u32) -> u32 { return instance; }",
+            "embedded://bevy_pbr/render/mesh_functions.wesl",
+        );
+        let static_mesh = register(
+            include_str!("../shaders/dao_static.wesl"),
+            "embedded://paragon/render/shaders/dao_static.wesl",
+        );
+        let caller = register(
+            r#"
 import paragon::render::shaders::dao_shadow::{sun_shadow, sun_shadow_taps, sun_shadow_prefiltered};
 @group(3) @binding(15) var cover_tex: texture_2d<f32>;
 @group(3) @binding(16) var cover_sampler: sampler;
@@ -518,27 +558,67 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
         sun_shadow_prefiltered(p, cover_tex, cover_sampler), 1.0);
 }
 "#,
-                "shaders/shadow_caller.wesl",
-            ),
+            "shaders/shadow_caller.wesl",
         );
-        for blur in [false, true] {
-            let wgsl = cache
-                .get(0, caller, &[ShaderDefVal::Bool("SHADOW_NEAR_BLUR".into(), blur)])
+        for shader in [caller, static_mesh] {
+            for blur in [false, true] {
+                let wgsl = cache
+                    .get(
+                        0,
+                        shader,
+                        &[
+                            ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                            ShaderDefVal::Bool("SHADOW_NEAR_BLUR".into(), blur),
+                        ],
+                    )
+                    .unwrap();
+                let module =
+                    naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|err| panic!("{}", err.emit_to_string(&wgsl)));
+                if shader == static_mesh {
+                    assert_eq!(wgsl.contains("sun_shadow_prefiltered"), blur);
+                    let binding_type = |binding| {
+                        module.global_variables.iter().find_map(|(_, var)| {
+                            (var.binding == Some(naga::ResourceBinding { group: 3, binding }))
+                                .then_some(&module.types[var.ty].inner)
+                        })
+                    };
+                    for binding in 15..=17 {
+                        assert!(matches!(
+                            binding_type(binding),
+                            Some(naga::TypeInner::Array {
+                                size: naga::ArraySize::Dynamic,
+                                ..
+                            })
+                        ));
+                    }
+                    if blur {
+                        assert!(matches!(
+                            binding_type(18),
+                            Some(naga::TypeInner::Image {
+                                dim: naga::ImageDimension::D2,
+                                arrayed: false,
+                                class: naga::ImageClass::Sampled {
+                                    kind: naga::ScalarKind::Float,
+                                    multi: false
+                                },
+                            })
+                        ));
+                        assert_eq!(binding_type(19), Some(&naga::TypeInner::Sampler { comparison: false }));
+                    }
+                }
+                let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
+                    .validate(&module)
+                    .unwrap();
+                spv::write_vec(&module, &info, &spv::Options::default(), None).unwrap();
+                let (_, translation) = msl::write_string(
+                    &module,
+                    &info,
+                    &msl::Options::default(),
+                    &msl::PipelineOptions::default(),
+                )
                 .unwrap();
-            let module =
-                naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|err| panic!("{}", err.emit_to_string(&wgsl)));
-            let info = Validator::new(ValidationFlags::all(), Capabilities::all())
-                .validate(&module)
-                .unwrap();
-            spv::write_vec(&module, &info, &spv::Options::default(), None).unwrap();
-            let (_, translation) = msl::write_string(
-                &module,
-                &info,
-                &msl::Options::default(),
-                &msl::PipelineOptions::default(),
-            )
-            .unwrap();
-            assert!(translation.entry_point_names[0].is_ok());
+                assert!(translation.entry_point_names[0].is_ok());
+            }
         }
     }
 }

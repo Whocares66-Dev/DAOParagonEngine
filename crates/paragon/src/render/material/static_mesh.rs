@@ -1,6 +1,7 @@
 //! static.mat's family: [`DaoStatic`], its uniform block and the per-draw instance rows.
 
 use crate::render::material::TakesDynamicLight;
+use crate::render::shadow::compute::NEAR_COVER_IMAGE;
 use crate::render::state::Draw;
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParamItem;
@@ -371,6 +372,9 @@ macro_rules! static_material {
             scene_lights: Handle<ShaderBuffer>,
             #[storage(17, read_only, visibility(fragment))]
             light_indices: Handle<ShaderBuffer>,
+            #[texture(18, visibility(fragment))]
+            #[sampler(19, visibility(fragment))]
+            near_cover: Handle<Image>,
         }
 
         impl AsBindGroup for DaoStatic {
@@ -397,6 +401,7 @@ macro_rules! static_material {
                     $($field: self.$field.clone(),)+
                     scene_lights: SCENE_LIGHTS,
                     light_indices: STATIC_LIGHT_INDICES,
+                    near_cover: NEAR_COVER_IMAGE.clone(),
                 }
                 .build_bind_group(layout, render_device, param, force_no_bindless, output)
             }

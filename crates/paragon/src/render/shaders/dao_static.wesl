@@ -50,6 +50,8 @@ import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
 import paragon::render::shaders::dao_shadow::sun_shadow_taps;
+@if(SHADOW_NEAR_BLUR)
+import paragon::render::shaders::dao_shadow::sun_shadow_prefiltered;
 
 struct DaoStatic {
     ambient: vec4<f32>,               // g_vLightParams[4]: the area's ambient colour
@@ -106,6 +108,16 @@ struct SceneLight {
 @group(constants::MATERIAL_BIND_GROUP) @binding(12) var reflection_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(13) var relief_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(14) var relief_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(18) var near_cover: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(19) var near_cover_sampler: sampler;
+
+fn static_sun_shadow(p: vec3<f32>, fast: bool) -> f32 {
+    @if(SHADOW_NEAR_BLUR)
+    if (!fast) {
+        return sun_shadow_prefiltered(p, near_cover, near_cover_sampler);
+    }
+    return sun_shadow_taps(p, fast);
+}
 
 // The tint, the fog and the alpha test at the end of every listing: a divide by one less the tint's colour, then its
 // alpha takes away; the fog; the opacity or the texture's alpha as the alpha.
@@ -314,7 +326,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let back_face = 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0);
     var shadow = 1.0;
     if (back_face < 1.0) {
-        shadow = max(sun_shadow_taps(p, fast), back_face);
+        shadow = max(static_sun_shadow(p, fast), back_face);
     }
     let lightmap_uv = in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy;
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
