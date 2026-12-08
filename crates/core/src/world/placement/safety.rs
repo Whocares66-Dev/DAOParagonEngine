@@ -1,0 +1,275 @@
+//! Collision queries and the creature data needed by safe-location searches.
+
+use super::{MOVER_MARGIN, Placed, controller_of, has_controller};
+use crate::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
+use crate::math::{TOLERANCE, Vec2, Vec3};
+use crate::scripting::value::OBJECT_INVALID;
+use crate::world::World;
+use crate::world::creature::room_visibility;
+use crate::world::game::Data;
+use crate::world::state::object::ObjectType;
+use crate::world::state::object_table::Objects;
+
+/// How far 0x0067CFA0 lifts both ends of IsLocationSafe's ray (0xB0DAA0, 0.500001).
+pub const RAY_LIFT: f32 = 0.500_001;
+
+/// One creature `IsSegmentClearOfCreatures` (0x0073D780) tests a segment against: its id, its xy and its radius (its
+/// movement parameters' +4, max(0.6 PerSpace, 0.1)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Disc {
+    pub id: u32,
+    pub centre: Vec2,
+    pub radius: f32,
+}
+
+/// `CCArea::IsSegmentClearOfCreatures` (0x0073D780): whether the xy segment `from` to `to`, walked by a mover of
+/// `mover_radius` + [`MOVER_MARGIN`], meets no creature of `discs` that blocks. A segment of no length, each end within
+/// [`TOLERANCE`] of the other in x and in y (the double at 0x00AE09B0, the bound included, 0x0073D7A7-0x0073D7E5), is
+/// clear. A creature is met where the segment comes within its radius plus the mover's ([`segment_meets_disc`]). The
+/// list is the caller's candidates after the exe's filters (the mover, the dead, those not shown or not active:
+/// [`safe_probe`]); the exe's x-sorted +-6 m window is only a cull.
+///
+/// The exe also passes over the creature whose id the mover's path holds at +0x94 (0x0073DA4B), the walk target the
+/// move update wrote before its last RequestPath (0x007A92BB-0x007A92DA) and `MovementPath::Reset` zeroes (0x00A628CB):
+/// [`safe_probe`] leaves that creature out of the candidates ([`crate::world::World::path_target`]). The only caller,
+/// IsLocationSafe (0x0073DE70), passes `(…, path, 0, 0, 0, 0)` (0x0073DF19-0x0073DF21): no start-radii limit and no
+/// walk-target test for `CreatureContactTest` (0x0073D570), no push-aside filter (0x0073DA90) and no blocker out
+/// (0x0073DDA2), so none of them is ported.
+pub fn segment_clear_of_creatures(from: Vec2, to: Vec2, mover_radius: f32, discs: &[Disc]) -> bool {
+    let near = |a: f32, b: f32| (f64::from(a) - f64::from(b)).abs() <= TOLERANCE;
+    if near(from.x, to.x) && near(from.y, to.y) {
+        return true;
+    }
+    let mover = (f64::from(mover_radius) + MOVER_MARGIN) as f32;
+    !discs
+        .iter()
+        .any(|d| segment_meets_disc(from, to, d.centre, d.radius + mover))
+}
+
+/// The geometry of `CCArea::IsSegmentClearOfCreatures` (0x0073D780) for one creature: whether the segment `from` to
+/// `to` comes within `reach` of `centre`.
+///
+/// - A centre farther from `from` than `reach` plus the segment's length is not met (0x0073DB17-0x0073DB37).
+/// - A vertical segment (the ends' x equal, 0x0073DB3D): level with its lower end or below it the distance to that end,
+///   level with its upper end or above it the distance to that end, and between them the x within `reach` of the
+///   segment's (0x0073DC46-0x0073DC6E); each bound included.
+///
+/// The first test is implied by the others (a point within `reach` of the segment is within `reach` plus its length of
+/// its start); it is kept in the exe's order.
+/// - Any other: the line's distance from the centre, strictly under `reach` (0x0073DCF4), and the chord the circle cuts
+///   from the line overlapping the segment's x range (0x0073DD57-0x0073DDCD). A line only touching the circle is not
+///   met.
+fn segment_meets_disc(from: Vec2, to: Vec2, centre: Vec2, reach: f32) -> bool {
+    let length = from.distance(to);
+    if from.distance(centre) > reach + length {
+        return false;
+    }
+    let (x_min, x_max) = if from.x <= to.x { (from.x, to.x) } else { (to.x, from.x) };
+    let (y_min, y_max) = if from.y <= to.y { (from.y, to.y) } else { (to.y, from.y) };
+    let run = to.x - from.x;
+    if run == 0.0 {
+        if centre.y <= y_min {
+            return Vec2::new(x_min, y_min).distance(centre) <= reach;
+        }
+        if centre.y >= y_max {
+            return Vec2::new(x_max, y_max).distance(centre) <= reach;
+        }
+        return x_min - reach <= centre.x && centre.x <= reach + x_max;
+    }
+    let slope = (to.y - from.y) / run;
+    let intercept = from.y - slope * from.x;
+    // The cosine of the line's angle with x: 1 / sqrt(1 + slope^2) (0x0073D90D-0x0073D92A).
+    let cos = (1.0 / (1.0 + slope * slope)).sqrt();
+    let line_y = intercept + slope * centre.x;
+    let off = cos * (centre.y - line_y).abs();
+    if off >= reach {
+        return false;
+    }
+    let side = if centre.y < line_y { -1.0 } else { 1.0 };
+    // The foot of the perpendicular in x, and the chord's half extent in x.
+    let foot = cos * side * off * slope + centre.x;
+    let half = (reach * reach - off * off).sqrt() * cos;
+    let (low, high) = (foot - half, half + foot);
+    (x_min <= low || x_min <= high) && (low <= x_max || high <= x_max)
+}
+
+/// What `CCArea::GetSafeLocation` (0x0073E370) answered and wrote to its `out`, for the one caller that uses both (the
+/// script command GETSAFELOCATION, 0x0065B0D0): the callers that only ask for a spot take [`SafeSearch::Found`] and
+/// nothing else.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SafeSearch {
+    /// Answer 1, `out` written: the point itself if it is safe, else the first safe point of the rings about it.
+    Found(Vec3),
+    /// Answer 0, `out` written: the point on the ground, where the search ended before the rings (the point is blocked
+    /// by the level's geometry under the reachable flag's sphere test, returned at 0x0073E496; or the grid has no cell
+    /// size, returned at 0x0073E4D1).
+    Stopped(Vec3),
+    /// Answer 0, `out` left as the caller had it: the rings held no safe point.
+    Nothing,
+}
+
+/// What a candidate spot's ray needs (see [`safe_probe`]).
+#[derive(Clone, Debug, Default)]
+pub struct SafeProbe {
+    /// s: the ray runs from (-s, -s, 0) to (+s, +s, 2 s) about the spot.
+    pub half: f32,
+    pub others: Vec<Placed>,
+    /// The mover's own controller where it stands: the one hit the ray's test lets pass when it is the closest (a hit
+    /// with the controller flag 0x10 and the mover's id, `IsSegmentClearExceptMover` 0x0067D0C9..0x0067D0D7). None for
+    /// a caller with no mover.
+    pub mover: Option<Placed>,
+    /// creatureCheck's discs (0x0073D780): other creatures' xy and radius, empty when the check is off.
+    pub discs: Vec<Disc>,
+}
+
+impl SafeProbe {
+    /// 0x0073D780 for the spot: the segment (x - s, y - s) to (x + s, y + s) in xy against each disc
+    /// ([`segment_clear_of_creatures`], the mover's radius s); true when none blocks.
+    pub fn creatures_clear(&self, at: Vec2) -> bool {
+        let s = self.half;
+        segment_clear_of_creatures(
+            Vec2::new(at.x - s, at.y - s),
+            Vec2::new(at.x + s, at.y + s),
+            s,
+            &self.discs,
+        )
+    }
+
+    /// Whether the ray's hit test meets none of the other creatures' controllers (`IsSegmentClearExceptMover`
+    /// 0x0067CFA0 over 0x0073DE70's ray): from (x - s, y - s, z) to (x + s, y + s, z + 2 s) about `at`, both ends
+    /// lifted by [`RAY_LIFT`]. Standalone reference for hosts without physics, which test the level's shapes in the
+    /// same ray.
+    pub fn controllers_clear_of_ray(&self, at: Vec3) -> bool {
+        let s = self.half;
+        let from = Vec3::new(at.x - s, at.y - s, at.z + RAY_LIFT);
+        let to = Vec3::new(at.x + s, at.y + s, at.z + 2.0 * s + RAY_LIFT);
+        !self.others.iter().any(|c| c.meets_segment(from, to))
+    }
+}
+
+/// What IsLocationSafe's ray needs for a place and not a mover (0x0073DE70): `half` is s, the mover's movement
+/// parameters' +4, and `except` the mover whose own controller passes, none for a caller with no mover
+/// (`ISLOCATIONSAFE` 0x0065AF40 builds a path whose radius is the literal 0.5). The living creatures' controllers in
+/// `area` are the ray's hit test's besides the level's shapes. No discs: creatureCheck is for [`safe_probe`].
+pub fn safe_probe_at(world: &World, tables: &dyn Data, area: u32, half: f32, except: Option<u32>) -> SafeProbe {
+    SafeProbe {
+        half,
+        others: controllers_in(world, tables, area, except),
+        ..SafeProbe::default()
+    }
+}
+
+/// The controllers of the creatures in `area` that have one ([`has_controller`]), but `except`'s, where each stands, in
+/// id order.
+fn controllers_in(world: &World, tables: &dyn Data, area: u32, except: Option<u32>) -> Vec<Placed> {
+    let in_area = |id: u32| {
+        world
+            .get(id)
+            .zip(world.place(id))
+            .is_some_and(|(o, place)| o.kind == ObjectType::Creature && place.area == area)
+    };
+    world
+        .ecs()
+        .resource::<Objects>()
+        .iter()
+        .map(|(id, _)| id)
+        .filter(|&id| Some(id) != except && in_area(id) && has_controller(world, tables, id))
+        .filter_map(|id| {
+            Some(Placed {
+                controller: controller_of(world, tables, id),
+                feet: world.place(id)?.position,
+            })
+        })
+        .collect()
+}
+
+/// A creature's movement parameters' radius (+4, the stamp's radius 0x00A62730; what 0x0073F230 reads at
+/// `[[c+0xA40]+0x10]+4`): max(0.6 PerSpace, 0.1), PerSpace its appearance's, as [`Mover::stamp_radius`] takes it.
+///
+/// [`Mover::stamp_radius`]: crate::ai::movement::path_search::Mover::stamp_radius
+pub(crate) fn movement_radius(world: &World, tables: &dyn Data, object: u32) -> f32 {
+    (RADIUS_FACTOR * crate::game::combat::attack::reach::per_space(world, tables, object)).max(MIN_RADIUS)
+}
+
+/// What IsLocationSafe's ray needs of the world for a mover (0x0073DE70, DAOLib dev/PATHFINDING.md): s = max(0.6
+/// PerSpace, 0.1) (the movement parameters' +4, :249/:306), and the other living creatures' controllers in its area,
+/// which the ray's hit test counts besides the level's shapes (the mover's own passes).
+///
+/// With `creature_check` (the script SetPosition's GetSafeLocation passes creatureCheck 1, PATHFINDING.md :808) the
+/// spot is also tested against the creatures' discs (0x0073D780, [`SafeProbe::discs`]); the snap, jumps and
+/// GETSAFELOCATION pass 0.
+pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check: bool) -> SafeProbe {
+    let half = movement_radius(world, tables, object);
+    let area = world.place(object).map_or(OBJECT_INVALID, |o| o.area);
+    let others = controllers_in(world, tables, area, Some(object));
+    // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own
+    // movement parameters' +4 (max(0.6 PerSpace, 0.1)) at its xy (the filters: vtable +0x1D0 IsDead, +0x138
+    // GetEffectsEmit = shown in its room and (party side or not stealthed), and the +0x70 member's +0x6C IsActive;
+    // DAOLib's PATHFINDING.md and the items-world second reading). The room test is the creature's flag
+    // ([`crate::world::creature::room_visibility::shown_in_room`]).
+    let discs = if creature_check {
+        let target = world.path_target(object);
+        world
+            .ecs()
+            .resource::<Objects>()
+            .iter()
+            .filter_map(|(id, _)| {
+                let o = world.get(id)?;
+                let place = world.place(id)?;
+                // The mover's path's walk target is no disc (`id != target`, 0x0073DA4B).
+                (id != object
+                    && target != Some(id)
+                    && o.kind == ObjectType::Creature
+                    && place.area == area
+                    && world
+                        .activity(id)
+                        .is_some_and(crate::world::state::activity::Activity::is_active)
+                    && !world.creature_dead(id)
+                    && room_visibility::shown_in_room(world, id))
+                .then(|| Disc {
+                    id,
+                    centre: Vec2::new(place.position.x, place.position.y),
+                    radius: movement_radius(world, tables, id),
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mover = has_controller(world, tables, object).then(|| Placed {
+        controller: controller_of(world, tables, object),
+        feet: world.place(object).map_or(Vec3::ZERO, |o| o.position),
+    });
+    SafeProbe {
+        half,
+        others,
+        mover,
+        discs,
+    }
+}
+
+/// Whether the creature's capsule at `feet` overlaps a shape of the level or another creature's controller (its own is
+/// excluded by id): `CCCreature::ControllerOverlaps` (0x006B1600). False for a creature with no controller (+0x770, the
+/// JZ at 0x006B1636) or no area (slot 0xA0 `GetArea` 0x00695CD0, [`crate::world::World::area`]; the JZ at 0x006B1648).
+/// The exe's null `position` (the controller's own place) has no caller: SnapToGround always passes its ground point.
+pub fn placement_overlaps(world: &World, tables: &dyn Data, object: u32, feet: Vec3) -> bool {
+    if !has_controller(world, tables, object) {
+        return false;
+    }
+    let Some(area) = world.area(object) else {
+        return false;
+    };
+    let me = controller_of(world, tables, object);
+    if tables
+        .capsule_overlaps(feet, me.radius, me.height, me.above)
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    let a = Placed { controller: me, feet };
+    controllers_in(world, tables, area, Some(object)).into_iter().any(|b| {
+        tables
+            .controllers_overlap(a, b)
+            .unwrap_or_else(|| me.overlaps(feet, &b.controller, b.feet))
+    })
+}
