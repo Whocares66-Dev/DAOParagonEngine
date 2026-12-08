@@ -45,37 +45,35 @@ pub(super) fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut 
 /// whether a box is. A training mode's change runs the rule again (`SetTrainingMode` 0x00692E90 calls
 /// `OnGameModeChanged` after every change, 0x0069316A). The Escape menu's show hides the HUD whatever the mode's change
 /// left (`GUIMainMenu::OnShow` 0x0072E130 → HideHud), and nothing undoes that until the next change; the same show
-/// turns the tutorials off first ([`paragon_core::world::World::gui_main_menu_on_show`]). Exclusive: the menu's show is
-/// a rule over the whole world.
+/// turns the tutorials off first ([`paragon_core::world::World::gui_main_menu_on_show`]).
 pub(super) fn hud_on_mode_change(
-    world: &mut World,
+    tree: Option<Res<SharedTree>>,
+    world: Option<rules::Rules>,
+    mut interface: Option<ResMut<paragon_core::gui::Interface>>,
+    mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
     mut last_training: Local<Option<i32>>,
     mut menu_was_up: Local<bool>,
 ) {
-    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+    let (Some(tree), Some(world), Some(interface), Some(mode)) = (tree, world, interface.as_deref_mut(), mode) else {
         return;
     };
-    if !rules::has_rules(world) {
-        return;
-    }
-    let training = rules::rules(world).interface().training_mode;
+    let training = interface.training_mode;
     let mut t = tree.lock();
     t.training = training != 0;
-    let mode = rules::rules(world).game_mode_controller().mode();
-    // The screens' report, made every frame, is the interface's own state.
-    t.report_screens(rules::rules_mut(world).interface_mut());
+    t.report_screens(interface);
     if last_training.is_some_and(|last| last != training) {
-        rules::rules_mut(world).interface_mut().on_game_mode_changed(mode);
+        interface.on_game_mode_changed(mode.mode());
     }
     *last_training = Some(training);
     let menu = t.up(Screen::MainMenu);
     if menu && !*menu_was_up {
-        let w = rules::rules_mut(world);
-        w.gui_main_menu_on_show();
-        w.interface_mut().hide_hud();
+        if world.get(world.module()).is_some() {
+            interface.tutorials.enabled = false;
+        }
+        interface.hide_hud();
     }
     *menu_was_up = menu;
-    t.hud = rules::rules(world).interface().hud;
+    t.hud = interface.hud;
 }
 
 /// The engine's ShowScene and its hide, told to the scripts: a scene that has come up raises EVENT_TYPE_GUI_OPENED (and
@@ -83,31 +81,81 @@ pub(super) fn hud_on_mode_change(
 /// scene gone lets go of its shown flag (gui_closed). The rules' `gui_shown` is the one record of what is up as the
 /// scripts know it. Exclusive: the events run the scripts at once.
 pub(super) fn scene_events(world: &mut World) {
-    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+    let Some(tree) = world.get_resource::<SharedTree>() else {
         return;
     };
     if !super::scripts_ready(world) {
         return;
     }
-    let up = tree.lock().scenes_up();
-    let gone: Vec<i32> = rules::rules(world)
-        .interface()
+    let up = scene_snapshot(&tree.lock());
+    let shown = |scene: &i32| up.iter().flatten().any(|&(id, _)| id == *scene);
+    if world
+        .resource::<paragon_core::gui::Interface>()
         .gui_shown
         .iter()
-        .copied()
-        .filter(|s| !up.iter().any(|&(u, _)| u == *s))
-        .collect();
-    for scene in gone {
-        paragon_core::gui::system::gui_closed(rules::rules_mut(world), scene);
-        debug!("gui: scene {scene} hidden");
+        .any(|scene| !shown(scene))
+    {
+        world
+            .resource_mut::<paragon_core::gui::Interface>()
+            .gui_shown
+            .retain(|scene| {
+                if shown(scene) {
+                    true
+                } else {
+                    debug!("gui: scene {scene} hidden");
+                    false
+                }
+            });
     }
-    for (scene, container) in up {
-        if rules::rules(world).interface().gui_shown.contains(&scene) {
+    for (scene, container) in up.into_iter().flatten() {
+        if world
+            .resource::<paragon_core::gui::Interface>()
+            .gui_shown
+            .contains(&scene)
+        {
             continue;
         }
         rules::with_game(world, |f| paragon_core::gui::system::gui_opened(f, scene, container));
         info!("gui: scene {scene} shown (GUI_OPENED)");
     }
+}
+
+/// `Tree::scenes_up` in a fixed buffer: snapshot before scripts can change the tree, without a frame allocation.
+fn scene_snapshot(
+    tree: &paragon_core::gui::tree::Tree,
+) -> [Option<(i32, bool)>; paragon_core::gui::scenes::SCENES.len()] {
+    use paragon_core::gui::scenes;
+
+    std::array::from_fn(|i| {
+        let scene = &scenes::SCENES[i];
+        let shown = tree.front_end != 0
+            && match Screen::of_id(scene.id) {
+                Screen::None => {
+                    matches!(
+                        scene.id,
+                        scenes::FLOATY_LAYER
+                            | scenes::NAV_BAR
+                            | scenes::ARMY_CONTROL
+                            | scenes::MINIMAP
+                            | scenes::PORTRAITS
+                            | scenes::QUICKBAR
+                            | scenes::NOTIFICATIONS
+                            | scenes::CONVERSATION
+                            | scenes::SLIDESHOW
+                            | scenes::DEATH_SCREEN
+                            | scenes::LOADING
+                            | scenes::LIGHT_LOADING
+                            | scenes::SAVING
+                            | scenes::BOOK_BACK
+                            | scenes::BOOK_FRONT
+                            | scenes::CHARGEN
+                    ) && tree.screen_open(scene.movie)
+                }
+                Screen::PopupLayer => false,
+                screen => tree.up(screen),
+            };
+        shown.then_some((scene.id, scene.id == scenes::INVENTORY && tree.container.is_some()))
+    })
 }
 
 /// `QuickSave`'s `SaveGameMessage -1 2` (F5), which only the explore mode's group lets through
@@ -213,11 +261,10 @@ pub(super) fn front_end(world: &mut World, mut listed: Local<bool>, mut in_charg
     }
     // The world is borrowed to write only for a request, a New Game or creation's mode entered: the other frames leave
     // it unchanged.
-    let request = if rules::rules(world).interface().start_chargen.is_some() {
-        rules::rules_mut(world).interface_mut().start_chargen.take()
-    } else {
-        None
-    };
+    let request = world
+        .resource_mut::<paragon_core::gui::Interface>()
+        .start_chargen
+        .take();
     let front = {
         let mut t = tree.lock();
         t.movie_playing = busy;
@@ -229,7 +276,7 @@ pub(super) fn front_end(world: &mut World, mut listed: Local<bool>, mut in_charg
         match request {
             Some((_, 0)) if t.front_end == 3 => {
                 t.front_end = 1;
-                t.chargen_import = rules::rules(world).interface().chargen_import_enabled;
+                t.chargen_import = world.resource::<paragon_core::gui::Interface>().chargen_import_enabled;
                 *world.resource_mut::<CharGenState>() = CharGenState::default();
                 crate::creature::character::make_head(None);
                 info!("front end: character creation");
@@ -254,7 +301,13 @@ pub(super) fn front_end(world: &mut World, mut listed: Local<bool>, mut in_charg
         crate::ui::saves::refresh(&tree, rules::rules(world), &install.0, talks, reset); // CALL 0x0064CC20
     }
     *listed = front == 0;
-    chargen_mode(&tree, rules::rules_mut(world), &mut in_chargen);
+    let now = world
+        .resource::<paragon_core::game_modes::game_mode_controller::GameModeController>()
+        .mode()
+        == GameMode::CharGen;
+    if now != *in_chargen {
+        chargen_mode(&tree, rules::rules_mut(world), &mut in_chargen);
+    }
 }
 
 /// Character creation's mode (11, `GameModeCharGen`) as the host sees it entered, the controller's switch having made
@@ -292,6 +345,37 @@ mod tests {
     use paragon_core::game_modes::game_mode_controller::NoHost;
     use paragon_core::gui::tree::Hud;
     use paragon_core::gui::views::BookBack;
+
+    #[test]
+    fn scene_snapshot_matches_core_for_modes_screens_and_visibility() {
+        let mut tree = paragon_core::gui::tree::Tree::default();
+        for front_end in 0..=3 {
+            tree.front_end = front_end;
+            for mode in GameMode::ALL {
+                tree.game_mode = mode;
+                for scene in paragon_core::gui::scenes::SCENES {
+                    tree.full_screens.show_only(Screen::of_id(scene.id));
+                    for visible in [false, true] {
+                        tree.hud = if visible { Hud::Up } else { Hud::Down };
+                        tree.interface_hidden = !visible;
+                        tree.training = visible;
+                        tree.saving_up = visible;
+                        tree.loading_up = visible;
+                        tree.bookback.front_up = visible;
+                        tree.bookback.back_up = visible;
+                        tree.container = visible.then(Default::default);
+                        let snapshot: Vec<_> = scene_snapshot(&tree).into_iter().flatten().collect();
+                        assert_eq!(
+                            snapshot,
+                            tree.scenes_up(),
+                            "front {front_end}, {mode:?}, scene {}",
+                            scene.id
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     /// `GameModeExplore::Enter` (0x0070E820) calls `SelectDefaultCharacter` (0x0060C890, at 0x0070E959): entering
     /// explore from a screen, or combat from explore, puts the screens' creature back on the controlled one.

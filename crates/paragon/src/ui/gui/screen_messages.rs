@@ -25,23 +25,32 @@ pub(super) struct TalkAsked(pub(super) Option<u32>);
 /// The conversation a portrait's right click asks for, read from the rules; [`talk_to`] takes the ask and starts it, in
 /// the same system (piped: the read and the writes run as one, in this frame).
 pub(super) fn portrait_talk(
-    world: &World,
+    world: rules::Rules,
+    objects: Res<paragon_core::world::state::object_table::Objects>,
+    orders: Query<&paragon_core::game::commands::queue::Orders>,
     asked: Res<TalkAsked>,
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
 ) -> Option<crate::conversation::dialogue::StartConversation> {
     let member = asked.0?;
-    let world = rules::rules(world);
+    let controlled = paragon_core::game::party::selection::controlled(world.party_state());
     // Another member than the one controlled, the controlled creature having no order (the engine's rule), and no
     // conversation playing.
     if dialogue.is_playing()
-        || member == paragon_core::game::party::selection::controlled(world.party_state())
-        || !world.idle(paragon_core::game::party::selection::controlled(world.party_state()))
-        || !paragon_core::game::party::membership::members(world).contains(&member)
+        || member == controlled
+        || !objects
+            .entity(controlled)
+            .and_then(|e| orders.get(e).ok())
+            .is_some_and(|o| o.current.is_none() && o.commands.is_empty())
+        || !world.party_state().membership.active().contains(&member)
     {
         return None;
     }
-    let dialog = paragon_core::conversation::asking::conversation_resref(world, member)?;
-    let tag = world.get(member).map_or_else(String::new, |o| o.tag.clone());
+    let object = world.get(member)?;
+    if !object.dialog.is_set() {
+        return None;
+    }
+    let dialog = &object.dialog.conversation;
+    let tag = object.tag.clone();
     info!("portrait right click: talk to {tag}");
     Some(crate::conversation::dialogue::StartConversation {
         owner: member,
@@ -78,7 +87,12 @@ pub(super) fn screen_message(
 ) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     let name = name.strip_prefix("GUI.").unwrap_or(name);
-    let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+    // These handlers use at most three numbers; keep the parser's skipping of non-numeric words.
+    let mut numbers = args.split_whitespace().filter_map(|a| a.parse::<i32>().ok());
+    let parsed = [numbers.next(), numbers.next(), numbers.next()];
+    let count = parsed.iter().take_while(|n| n.is_some()).count();
+    let values = parsed.map(|n| n.unwrap_or(0));
+    let n = &values[..count];
     // The creature a `GUI.SelectedChar` message goes to.
     let controlled = paragon_core::game::party::selection::controlled(world.party_state());
     let who = tree.lock().selected_char.unwrap_or(controlled);
@@ -191,8 +205,8 @@ pub(super) fn screen_message(
         // (`CCParty::IsInPartyPool`), then its screen full screen; the next GUI mode opens on it (0x00606C60,
         // `screen_pause`).
         "GoToGuiWithFollower" | "GoToGuiWithFollowerMessage" => {
-            let pool = paragon_core::game::party::membership::pool(world);
-            let Some((screen, follower)) = paragon_core::gui::system::go_to_gui_with_follower(args, &pool) else {
+            let pool = world.party_state().membership.pool();
+            let Some((screen, follower)) = paragon_core::gui::system::go_to_gui_with_follower(args, pool) else {
                 return true;
             };
             tree.lock().gui_follower = Some(follower);
@@ -216,7 +230,8 @@ pub(super) fn screen_message(
         // message's mode and exit point, and `CharGenCreature` cleared; the creation screen is not up, so no paperdoll.
         "GUILevelUp.CharGenEnd" => {
             // The message's three words as they are (+4, +8, +0xC).
-            let words: Vec<&str> = args.split_whitespace().collect();
+            let mut words = args.split_whitespace();
+            let words = std::array::from_fn::<_, 3, _>(|_| words.next().unwrap_or_default());
             let end = paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEnd::parse(&words);
             let paperdoll = tree.lock().front_end == 1;
             // The token cleared at its turn, last (0x007FCD5B). The level-up movie ends in its own mode, never
@@ -264,7 +279,8 @@ pub(super) fn screen_message(
                 }
                 // The base's handler, as creation's (0x007FCE60): with no module nothing is raised.
                 "GUILevelUp.CharGenAssignAbility" => {
-                    let tokens: Vec<&str> = args.split_whitespace().collect();
+                    let mut tokens = args.split_whitespace();
+                    let tokens = std::array::from_fn::<_, 3, _>(|_| tokens.next().unwrap_or_default());
                     let Some(e) = AssignAbility::parse(&tokens).handle_message(world) else {
                         return true;
                     };
@@ -498,14 +514,18 @@ pub(super) fn screen_message(
 ///
 /// Exclusive: a scene's show runs the rules whole (its scripts at once).
 pub(super) fn script_screen_asks(world: &mut World) {
-    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+    let Some(tree) = world.get_resource::<SharedTree>() else {
         return;
     };
     if !super::scripts_ready(world) || tree.lock().front_end != 2 {
         return;
     }
     // Drained every frame, nearly always empty.
-    let asks = paragon_core::gui::panels::openers::take_screen_asks(rules::rules_mut(world));
+    if world.resource::<paragon_core::gui::Interface>().screen_asks.is_empty() {
+        return;
+    }
+    let tree = tree.clone();
+    let asks = std::mem::take(&mut world.resource_mut::<paragon_core::gui::Interface>().screen_asks);
     for ask in asks {
         let shown = tree.lock().handle_screen_ask(rules::rules_mut(world), ask);
         info!("gui: {ask:?}: {shown:?}");
@@ -647,21 +667,27 @@ fn abilities_chains(
 /// do): made again when the creature's abilities, level or attributes change. The skills' and the spells' screen
 /// likewise, for the creature selected, in the book's mode (gui_abilities.rs). Exclusive: the lists are made by the
 /// rules over the whole world.
-pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64)>>) {
+pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64)>>, mut abilities: Local<Vec<i32>>) {
     use std::hash::{Hash, Hasher};
 
-    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+    let Some(tree) = world.get_resource::<SharedTree>() else {
         return;
     };
     if !super::scripts_ready(world) {
         return;
     }
+    let selected_kind;
     let (creature, mode, kinds) = {
         let tree = tree.lock();
         if tree.up(Screen::LevelUp) {
-            (tree.levelup, 2, vec![1, 2, 3])
+            (tree.levelup, 2, &[1, 2, 3][..])
         } else if let Some((id, kind)) = paragon_core::gui::panels::abilities::kind_of_selected(&tree) {
-            (id, paragon_core::gui::panels::abilities::SPELLBOOK, vec![kind])
+            selected_kind = kind;
+            (
+                id,
+                paragon_core::gui::panels::abilities::SPELLBOOK,
+                std::slice::from_ref(&selected_kind),
+            )
         } else {
             *last = None;
             return;
@@ -670,7 +696,8 @@ pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let w = rules::rules(world);
     if let Some(o) = w.abilities(creature) {
-        let mut abilities: Vec<i32> = o.iter().copied().collect();
+        abilities.clear();
+        abilities.extend(o.iter().copied());
         abilities.sort_unstable();
         abilities.hash(&mut h);
         for p in 1..=6 {
@@ -689,9 +716,10 @@ pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64
         return;
     }
     *last = Some(now);
+    let tree = tree.clone();
     rules::with_scripts(world, |world, install, cache, talks| {
         let Some(talks) = talks else { return };
-        for kind in kinds {
+        for &kind in kinds {
             make_chains(&tree, world, install, cache, talks, creature, kind, mode);
         }
     });

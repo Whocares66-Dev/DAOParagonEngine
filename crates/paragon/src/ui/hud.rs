@@ -13,10 +13,11 @@
 //! properties.rs), so a health or mana maximum that grows with a level or an item shows at once.
 
 use crate::scripting::rules;
-use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::gui::system::bar_value;
 use paragon_data::tables::Tables;
+use std::fmt::Write;
+use std::sync::Arc;
 
 /// The creature the player has selected, by its object.
 #[derive(Resource, Default)]
@@ -102,6 +103,9 @@ struct QuickbarText;
 #[derive(Component)]
 struct TargetText;
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct QuickbarKeys;
+
 pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
@@ -113,10 +117,13 @@ impl Plugin for HudPlugin {
             .add_systems(
                 Update,
                 (
-                    drop_stale_selection.before(quickbar_keys),
+                    drop_stale_selection.before(QuickbarKeys),
                     center_on_party,
                     // The quickslot keys' messages are handled as the input is dispatched (0x00412EB0).
-                    quickbar_keys.in_set(crate::frame::InputDispatchSet),
+                    quickbar_key
+                        .pipe(quickbar_keys)
+                        .in_set(QuickbarKeys)
+                        .in_set(crate::frame::InputDispatchSet),
                     hud_view.pipe(update).in_set(crate::frame::InterfaceUpdateSet),
                 ),
             );
@@ -228,8 +235,7 @@ pub fn quickbar(
             .and_then(|c| c.number())
             .map(|n| n as i32)
     };
-    let mut slots: Vec<QuickSlot> = bar
-        .slots
+    bar.slots
         .iter()
         .filter(|((b, _), s)| *b == bar.current && s.ability != 0)
         .map(
@@ -242,9 +248,7 @@ pub fn quickbar(
                 item,
             },
         )
-        .collect();
-    slots.sort_unstable_by_key(|s| s.slot);
-    slots
+        .collect()
 }
 
 /// `CenterOnMainPartyMemberMessage` (`GameModeExplore` 0x0070C0E0): the explore camera controller's slot 0x20, which
@@ -280,100 +284,134 @@ pub fn center_on_object(world: &mut paragon_core::world::World, id: u32) -> crat
 /// Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose movie function presses the
 /// slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends `PerformAbilityMessage` as a click on
 /// the slot does: aim.rs `perform_ability`. Let through by the explore and combat modes (`RegisterInputMessages`
-/// 0x006DC900). Exclusive: the ability's use runs the rules whole.
-fn quickbar_keys(
-    world: &mut World,
-    frame: &mut SystemState<(MessageReader<crate::input::KeyMessage>, Res<crate::input::Inputs>)>,
-) {
-    if !world.contains_resource::<crate::world::level::Install>() || !rules::has_rules(world) {
-        return;
+/// 0x006DC900). The read is piped into [`quickbar_keys`], whose ability use runs the rules whole.
+fn quickbar_key(
+    mut messages: MessageReader<crate::input::KeyMessage>,
+    inputs: Res<crate::input::Inputs>,
+    install: Option<Res<crate::world::level::Install>>,
+    state: Option<Res<paragon_core::world::WorldState>>,
+) -> Option<(i32, bool)> {
+    if install.is_none() || state.is_none() {
+        return None;
     }
-    let Ok((mut messages, inputs)) = frame.get_mut(world) else {
-        return;
-    };
-    let Some(n) = messages.read().find_map(|m| match *m {
+    let n = messages.read().find_map(|m| match *m {
         crate::input::KeyMessage::ActivateQuickslot(n) => Some(n),
         _ => None,
-    }) else {
-        return;
-    };
+    })?;
     let force_self = inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget);
-    // Message n is the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
-    let slot = usize::from(n.saturating_sub(1));
+    Some((i32::from(n.saturating_sub(1)), force_self))
+}
+
+fn quickbar_keys(In(asked): In<Option<(i32, bool)>>, world: &mut World) {
+    let Some((slot, force_self)) = asked else { return };
     rules::with_scripts(world, |w, install, cache, talks| {
         let Some(talks) = talks else { return };
         let caster = paragon_core::game::party::selection::controlled(w.party_state());
         let selected = w.input().explore.selected_target;
-        let Some(s) = quickbar(install, talks, w).into_iter().find(|s| s.slot == slot as i32) else {
+        let Some(bar) = w.interface().quickbars.get(&caster) else {
             return;
         };
+        let Some(s) = bar.slots.get(&(bar.current, slot)).filter(|s| s.ability != 0) else {
+            return;
+        };
+        let (ability, item) = (s.ability, s.item);
         crate::input::aim::perform_ability(
             w,
             install,
             cache,
             Some(talks),
-            s.ability,
+            ability,
             caster,
-            s.item,
+            item,
             force_self,
             selected,
         );
     });
 }
 
-/// What the HUD's texts and bars show, read over the rules by [`hud_view`] for [`update`].
+/// Names are rebuilt when the displayed slots, install or talk tables change. The table identity also follows
+/// gender changes, which replace the talk tables without changing their resource wrapper.
+#[derive(Default)]
+struct HudQuickbar {
+    install: Option<Arc<paragon_assets::Index>>,
+    strings: Option<Arc<paragon_assets::Strings>>,
+    slots: Arc<Vec<QuickSlot>>,
+}
+
+/// The values that need core's property evaluator, read before the UI writes.
 struct HudView {
-    hero: String,
-    quickbar: Option<String>,
-    target: String,
+    hero: u32,
+    quickbar: Option<Arc<Vec<QuickSlot>>>,
+    target: Option<(u32, bool)>,
+    health: f32,
+    mana: f32,
     health_fill: f32,
     mana_fill: f32,
     target_fill: f32,
 }
 
-/// The HUD's texts and bars as the rules stand: none where the hero is not there.
 fn hud_view(
     world: &World,
-    install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    selected: Res<Selected>,
+    mut quickbar_cache: Local<HudQuickbar>,
+    nodes: Query<(), Or<(With<HudText>, With<QuickbarText>, With<TargetText>, With<Bar>)>>,
 ) -> Option<HudView> {
+    if nodes.is_empty() {
+        return None;
+    }
     let w = rules::rules(world);
-    let hero_id = w.hero();
-    let hero = w.get(hero_id)?;
-    // The health and the mana or stamina properties (the bars of the party movie's `Attributes.<id>`, 0x0071E300).
-    let (health, health_fill) = bar_value(w, hero_id, paragon_core::game::combat::HEALTH);
-    let (mana, mana_fill) = bar_value(w, hero_id, paragon_core::game::combat::MANA_STAMINA);
-    let name = hero.name.text.clone().unwrap_or_else(|| "Hero".into());
-    let target = selected.0.and_then(|t| w.get(t).map(|o| (t, o)));
-    // The target's health, property 7 as above (0x0071E300).
-    let target_fill = target.map(|(t, _)| bar_value(w, t, paragon_core::game::combat::HEALTH));
-    let quickbar = talks.map(|talks| {
-        quickbar(&install.0, &talks, w)
-            .iter()
-            .filter(|s| s.slot < 10)
-            .map(|s| format!("{} {}", (s.slot + 1) % 10, s.name))
-            .collect::<Vec<_>>()
-            .join("    ")
-    });
-    let target_text = match target {
-        Some((id, o)) if w.creature_dead(id) => format!("{} (dead)", o.tag),
-        Some((_, o)) => o.tag.clone(),
-        None => String::new(),
-    };
+    let hero = w.hero();
+    w.get(hero)?;
+    let (health, health_fill) = bar_value(w, hero, paragon_core::game::combat::HEALTH);
+    let (mana, mana_fill) = bar_value(w, hero, paragon_core::game::combat::MANA_STAMINA);
+    let target = world.resource::<Selected>().0.filter(|&id| w.get(id).is_some());
+    let install = world.get_resource::<crate::world::level::Install>()?;
+    let quickbar = world
+        .get_resource::<crate::conversation::dialogue::talks::Talks>()
+        .map(|talks| {
+            let strings = talks.strings();
+            let same_strings = match (&strings, &quickbar_cache.strings) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            let controlled = paragon_core::game::party::selection::controlled(w.party_state());
+            let slots = w.interface().quickbars.get(&controlled).into_iter().flat_map(|bar| {
+                bar.slots
+                    .iter()
+                    .filter(move |((number, _), slot)| *number == bar.current && slot.ability != 0)
+                    .map(|(&(_, slot), entry)| (slot, entry.ability, entry.item))
+            });
+            let same_slots = slots.eq(quickbar_cache.slots.iter().map(|s| (s.slot, s.ability, s.item)));
+            if !same_strings
+                || !same_slots
+                || !quickbar_cache
+                    .install
+                    .as_ref()
+                    .is_some_and(|index| Arc::ptr_eq(index, &install.0))
+            {
+                quickbar_cache.slots = Arc::new(quickbar(&install.0, talks, w));
+                quickbar_cache.install = Some(install.0.clone());
+                quickbar_cache.strings = strings;
+            }
+            quickbar_cache.slots.clone()
+        });
     Some(HudView {
-        hero: format!("{name}   {health:.0} health   {mana:.0} mana"),
+        hero,
         quickbar,
-        target: target_text,
+        target: target.map(|id| (id, w.creature_dead(id))),
+        health,
+        mana,
         health_fill,
         mana_fill,
-        target_fill: target_fill.map_or(0.0, |(_, f)| f),
+        target_fill: target.map_or(0.0, |id| bar_value(w, id, paragon_core::game::combat::HEALTH).1),
     })
 }
 
-/// The HUD's texts and bars as [`hud_view`] read them, each written where it changed.
+/// Reuse the text buffers and write components only when their displayed value changes.
 fn update(
     In(view): In<Option<HudView>>,
+    world: rules::Rules,
+    mut shown: Local<[String; 3]>,
     mut texts: ParamSet<(
         Query<&mut Text, With<HudText>>,
         Query<&mut Text, With<QuickbarText>>,
@@ -382,21 +420,44 @@ fn update(
     mut bars: Query<(&Bar, &mut Node)>,
 ) {
     let Some(view) = view else { return };
-    if let Ok(mut text) = texts.p0().single_mut()
-        && text.0 != view.hero
-    {
-        text.0.clone_from(&view.hero);
+    if let Ok(mut text) = texts.p0().single_mut() {
+        shown[0].clear();
+        let name = world
+            .get(view.hero)
+            .and_then(|o| o.name.text.as_deref())
+            .unwrap_or("Hero");
+        write!(shown[0], "{name}   {:.0} health   {:.0} mana", view.health, view.mana).unwrap();
+        if text.0 != shown[0] {
+            text.0.clone_from(&shown[0]);
+        }
     }
-    if let Some(shown) = &view.quickbar
+    if let Some(slots) = &view.quickbar
         && let Ok(mut text) = texts.p1().single_mut()
-        && text.0 != *shown
     {
-        text.0.clone_from(shown);
+        shown[1].clear();
+        for slot in slots.iter().filter(|s| s.slot < 10) {
+            if !shown[1].is_empty() {
+                shown[1].push_str("    ");
+            }
+            write!(shown[1], "{} {}", (slot.slot + 1) % 10, slot.name).unwrap();
+        }
+        if text.0 != shown[1] {
+            text.0.clone_from(&shown[1]);
+        }
     }
-    if let Ok(mut text) = texts.p2().single_mut()
-        && text.0 != view.target
-    {
-        text.0.clone_from(&view.target);
+    if let Ok(mut text) = texts.p2().single_mut() {
+        shown[2].clear();
+        if let Some((id, dead)) = view.target
+            && let Some(object) = world.get(id)
+        {
+            shown[2].push_str(&object.tag);
+            if dead {
+                shown[2].push_str(" (dead)");
+            }
+        }
+        if text.0 != shown[2] {
+            text.0.clone_from(&shown[2]);
+        }
     }
     for (kind, mut node) in &mut bars {
         let f = match kind {
