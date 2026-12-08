@@ -136,7 +136,6 @@ const ON_MOVIE_DUCKING: &str = "audio_categories/ducking/OnMovie";
 /// path.
 const SOUND: u8 = ActionKind::Sound as u8;
 /// ActionHeadtracking (`ACHT`, ctor 0x007DA820, update 0x007D0D00): the actor's look-at turned toward another actor.
-#[cfg(test)]
 const HEADTRACKING: u8 = ActionKind::Headtracking as u8;
 /// ActionAutoAdjustHeight (constructor 0x007DD0D0, update 0x007D1280): each update while live its actor's place goes up
 /// by the party leader's height less 1.75, read once at the cut's start, from wherever it stands then. So over a track,
@@ -173,6 +172,11 @@ fn kind_number(x: &paragon_formats::cutscene::Action, acted: Option<&Acted>, n: 
     } else {
         x.kind.number()
     }
+}
+
+/// Whether the file actor has an action of this kind, regardless of its current playback window.
+fn has_action(actor: &paragon_formats::cutscene::Actor, kind: u8) -> bool {
+    actor.actions.iter().any(|x| x.kind.number() == kind)
 }
 
 pub struct CutscenePlugin;
@@ -416,6 +420,21 @@ struct Acted {
     /// no function of the cutscene player calls `AnimBase::SetCurrentAnimation` (0x00A5FCC0, whose callers are
     /// 0x00695932, 0x00699045, AnimBase's own and the movement controller's).
     row_before: Option<i32>,
+}
+
+impl Acted {
+    /// Keep the drawing's original transform for the release, including its scale and pitch.
+    fn bind_drawing(&mut self, entity: Entity, object: u32, at: Transform) {
+        self.entity = Some(entity);
+        self.object = Some(object);
+        self.bound_at = Some(at);
+    }
+
+    /// Mark the pose bound as its initial transition updates the participant record.
+    fn bind_pose(&mut self, record: Option<&mut rules::follower_ani_hack::PoseRecord>) {
+        self.pose_bound = true;
+        self.state.pose.update_pose_transition(record);
+    }
 }
 
 impl std::ops::Deref for Acted {

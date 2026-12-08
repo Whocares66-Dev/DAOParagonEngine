@@ -1,10 +1,11 @@
 //! The cutscene's actors bound to the area's creatures and released, and the area held and let go on.
 
-use crate::conversation::cutscene::playing::quat;
+use crate::conversation::cutscene::playing::{quat, stage_pose};
 use crate::conversation::cutscene::sounds::stop_clip;
 use crate::conversation::cutscene::stage::apply_henchman_actions;
 use crate::conversation::cutscene::{
     ANIMATE_FACE, Acted, Acting, CHANGE_VISIBILITY, CutHidden, CutsceneSound, Figure, Playing, Released, SPEAK_LINE,
+    has_action,
 };
 use crate::scripting::Draws;
 use crate::vector::ToCore;
@@ -94,9 +95,7 @@ pub(super) fn bind(
         {
             let entity = *entity;
             let mut henchman_bound = false;
-            acted.entity = Some(entity);
-            acted.object = Some(object);
-            acted.bound_at = Some(*at);
+            acted.bind_drawing(entity, object, *at);
             // The bind record takes the object's facing as the creature update before it left it (BindObjectToActor
             // 0x007E30B0, +0x130): a turn the owner began at the conversation's entry is kept to the release.
             if let Some(o) = world.place_mut(object) {
@@ -150,13 +149,12 @@ pub(super) fn bind(
             // `ApplyFollowerAniHack` strips the actor is known once its tree is ([`prepare`]), which makes the
             // transition again from the record as found here.
             if !acted.pose_bound {
-                acted.pose_bound = true;
                 let record = participants.as_deref_mut().and_then(|p| {
                     p.set_ambient(object, actor.ambient_anim);
                     p.pose_record(object)
                 });
                 acted.record_found = record.as_deref().copied();
-                acted.state.pose.update_pose_transition(record);
+                acted.bind_pose(record);
             }
             on_entity(queue, entity, |mut e| {
                 e.insert(Acting);
@@ -176,8 +174,7 @@ pub(super) fn bind(
         }
         // An actor with no creature of the area's ends its bind the same way, with no participant record.
         if !acted.pose_bound {
-            acted.pose_bound = true;
-            acted.state.pose.update_pose_transition(None);
+            acted.bind_pose(None);
         }
         // `Actor::Bind` (0x007E36B0, daodecomp CutscenePlayer.cpp:1220-1306) makes the model of any actor that names
         // one, or the figure of its template, and adds it to the scene, tracks or not: one placed by a JumpToPlace
@@ -185,7 +182,10 @@ pub(super) fn bind(
         let null = actor.model.eq_ignore_ascii_case("tools_null");
         // An effect's model (fxm_, fxa_: the mercury, a transition's glow) is the effects' to draw
         // (#28), not a figure's.
-        let effect = actor.model.to_ascii_lowercase().starts_with("fx");
+        let effect = actor
+            .model
+            .get(..2)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("fx"));
         // A pair that made the model the null one (`BindObjectToActor` 0x007E32F8) leaves nothing to draw:
         // `Actor::Bind` makes the model its name gives before it looks at the template (0x007E3862 on, core's rule).
         let Some(own) = rules::player::bind_own_model(&actor.model, &actor.creature) else {
@@ -202,8 +202,11 @@ pub(super) fn bind(
         };
         // Drawn where its origin puts it until its tracks say otherwise.
         let (stage_at, stage_turn) = playing.player.stage();
-        let at = stage_at.glam() + stage_turn.glam() * Vec3::from_array(actor.origin_position);
-        let turn = stage_turn.glam() * quat(actor.origin_orientation);
+        let (at, turn) = stage_pose(
+            (stage_at.glam(), stage_turn.glam()),
+            actor.origin_position,
+            actor.origin_orientation,
+        );
         let entity = ids.alloc();
         let figure = (
             Name::new(format!("cutscene figure {}", actor.name)),
@@ -345,11 +348,7 @@ pub(super) fn release(
     // `paragon_core::conversation::cutscene::actions::action_change_visibility_reset` answers for the actor's object,
     // its effects run or taken off inside the call with the tables of the machine installed in the rules' world.
     for i in 0..playing.actors.len() {
-        if playing.cut.actors[i]
-            .actions
-            .iter()
-            .any(|x| x.kind.number() == CHANGE_VISIBILITY)
-        {
+        if has_action(&playing.cut.actors[i], CHANGE_VISIBILITY) {
             let active = paragon_core::conversation::cutscene::actions::action_change_visibility_reset(
                 world,
                 playing.actors[i].object,
@@ -408,8 +407,10 @@ pub(super) fn release(
         playing.player.played_through(),
         playing.shows_continue(),
     );
-    let speaks = |actor: &Actor| actor.actions.iter().any(|x| x.kind.number() == SPEAK_LINE);
-    if speak_line_stop.stop_voice && playing.line.is_none() && playing.cut.actors.iter().any(speaks) {
+    if speak_line_stop.stop_voice
+        && playing.line.is_none()
+        && playing.cut.actors.iter().any(|a| has_action(a, SPEAK_LINE))
+    {
         queue.push(|w: &mut World| {
             w.write_message(crate::audio::Hush(crate::audio::VoiceSlot::Cutscene));
         });
@@ -453,7 +454,7 @@ pub(super) fn release(
     // its look built again from what it has equipped, CREATURE_SPAWN_DEAD read again, event 1026), so a script hearing
     // one's release sees the earlier ones placed.
     let mut release_from_scene = release_from_scene;
-    for record in playing.player.binds().to_vec() {
+    for record in playing.player.binds() {
         let Some(acted) = playing.actors.iter().find(|a| a.object == Some(record.object)) else {
             continue;
         };
@@ -463,8 +464,7 @@ pub(super) fn release(
         // Its place and facing set by core's rule (`CutscenePlayer::place_at_end`: SetPosition 0x00695540 with its own
         // snap, only a creature sent to its stage end place moved far enough to snap), the drawing put where the world
         // has it.
-        let place =
-            world.with_installed_tables(|f| playing.player.place_at_end(f.game.world, f.game.tables(), &record));
+        let place = world.with_installed_tables(|f| playing.player.place_at_end(f.game.world, f.game.tables(), record));
         let landed = world.place(record.object).map(|o| (o.position.glam(), o.facing()));
         let back = match (place, landed, acted.bound_at) {
             (Some(EndPlace::Bound), Some((p, _)), Some(b)) => Some(b.with_translation(p)),
@@ -529,7 +529,7 @@ fn suspend_area(world: &mut paragon_core::world::World, playing: &Playing) {
         paragon_core::world::creature::room_visibility::suspend_for_cutscene(world, area, true);
     }
     paragon_core::game::combat::projectile_manager::clear_projectiles(world);
-    for object in playing.bound_objects() {
+    for object in playing.actors.iter().filter_map(|a| a.object) {
         paragon_core::world::creature::room_visibility::set_shown_in_room(world, object, true);
     }
 }
@@ -617,9 +617,7 @@ mod tests {
             let object = world.add(kind, &tag, &tag, area, BOUND_AT.core());
             let entity = ecs.spawn(Transform::from_translation(BOUND_AT)).id();
             let acted = &mut playing.actors[i];
-            acted.entity = Some(entity);
-            acted.object = Some(object);
-            acted.bound_at = Some(Transform::from_translation(BOUND_AT));
+            acted.bind_drawing(entity, object, Transform::from_translation(BOUND_AT));
             acted.position = Some(Vec3::new(4.0, 4.0, 0.0)).core();
             record_bind(&mut playing.player, &playing.cut.actors[i], object, world);
             bound.push((entity, object));
@@ -1411,10 +1409,11 @@ mod tests {
         );
         playing.paired = paired;
         bind_over(&mut ecs, &mut playing);
-        let entities: Vec<Option<Entity>> = playing.actors.iter().map(|a| a.entity).collect();
-        let answers = entities
-            .into_iter()
-            .map(|entity| {
+        let answers = playing
+            .actors
+            .iter()
+            .map(|acted| {
+                let entity = acted.entity;
                 let tree = entity
                     .and_then(|e| ecs.get::<crate::world::level::ClipTree>(e))
                     .map(|t| (t.appearance, t.gender));
