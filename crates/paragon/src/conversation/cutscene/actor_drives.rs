@@ -3,14 +3,17 @@
 use crate::conversation::cutscene::{Cutscenes, SET_GORE};
 use crate::scripting::{ObjectDrawings, rules as seam};
 use crate::vector::ToGlam;
-use bevy::ecs::system::{SystemParam, SystemState};
-use bevy::platform::collections::HashMap;
+use bevy::ecs::system::SystemParam;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_core::conversation::cutscene as rules;
 use paragon_core::conversation::cutscene::player::{
     Attachment, action_link_to_actor_unlink, attach_to_object_node, link_node,
 };
 use paragon_core::math::Quat as CoreQuat;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 
 /// SetGore (45; `ActionSetGore::Update` 0x007CFCA0, core's `action_set_gore_update`, which says what takes the level):
@@ -24,67 +27,52 @@ use paragon_data::tables::Tables;
 /// At the cut's end `Actor::Reset` (0x007D8920) calls every action's slot 2, updated or not: the SetGore action's
 /// (0x007CFD00, at 0x007CFD10) sets 0.0 through the same setter, so every creature bound to an actor with a SetGore
 /// action is clean after, whatever it had before the cut and whether or not its action ran (DAOLib dev/CUTSCENES.md).
-/// Its 0.0 on an unmapped actor's figure (0x007CFD4B) falls on a model the cut's end then despawns. Exclusive: the gore
-/// is set on the creatures' objects in the rules.
-pub(super) fn drive_gore(world: &mut World, scene: &mut SystemState<GoreScene>) {
-    if !seam::has_rules(world) {
-        return;
-    }
-    let (asked, gone) = {
-        let Ok(mut s) = scene.get(world) else {
-            return;
-        };
-        let rules = seam::rules(world);
-        let mut asked: HashMap<u32, f32> = HashMap::new();
-        let mut reset_due: std::collections::HashSet<u32> = std::collections::HashSet::new();
-        if let Some(playing) = s.cutscenes.playing.as_ref() {
-            for (acted, actor) in playing.actors.iter().zip(&playing.cut.actors) {
-                if !actor.actions.iter().any(|x| x.kind.number() == SET_GORE) {
-                    continue;
+/// Its 0.0 on an unmapped actor's figure (0x007CFD4B) falls on a model the cut's end then despawns.
+pub(super) fn drive_gore(
+    mut scene: GoreScene,
+    objects: Option<Res<Objects>>,
+    mut appearances: Query<(&Object, &mut ModelState)>,
+) {
+    let Some(objects) = objects else { return };
+    let mut set_gore = |object, gore: f32| {
+        if let Some(entity) = objects.entity(object)
+            && let Ok((object, mut model)) = appearances.get_mut(entity)
+            && object.kind == ObjectType::Creature
+        {
+            model.gore = if gore.is_nan() { 1.0 } else { gore.clamp(0.0, 1.0) };
+        }
+    };
+
+    scene.reset_due.clear();
+    if let Some(playing) = scene.cutscenes.playing.as_ref() {
+        for (acted, actor) in playing.actors.iter().zip(&playing.cut.actors) {
+            if !super::has_action(actor, SET_GORE) {
+                continue;
+            }
+            if let Some(object) = acted.object {
+                scene.reset_due.insert(object);
+                if let Some(gore) = acted.gore {
+                    set_gore(object, gore);
                 }
-                if let Some(object) = acted.object {
-                    reset_due.insert(object);
-                }
-                let Some(gore) = acted.gore else { continue };
-                match paragon_core::conversation::cutscene::actions::action_set_gore_update(
-                    rules,
-                    acted.object,
-                    &actor.model,
-                    &actor.creature,
-                ) {
-                    Some(paragon_core::conversation::cutscene::actions::GoreTaker::Appearance(object)) => {
-                        asked.insert(object, gore);
-                    }
-                    Some(paragon_core::conversation::cutscene::actions::GoreTaker::Model) => {
-                        if let Some(model) = acted.entity {
-                            crate::creature::gore::set_model_gore_threshold(
-                                &mut s.commands,
-                                model,
-                                gore,
-                                &s.children,
-                                &s.paths,
-                            );
-                        }
-                    }
-                    None => {}
-                }
+            } else if let (Some(model), Some(gore)) = (acted.entity, acted.gore)
+                && actor.model.is_empty()
+                && !actor.creature.is_empty()
+            {
+                crate::creature::gore::set_model_gore_threshold(
+                    &mut scene.commands,
+                    model,
+                    gore,
+                    &scene.children,
+                    &scene.paths,
+                );
             }
         }
-        // The cut ended (or the actor let its object go): each SetGore action's Reset (0x007CFD00).
-        let gone: Vec<u32> = s.driven.difference(&reset_due).copied().collect();
-        *s.driven = reset_due;
-        (asked, gone)
-    };
-    if !asked.is_empty() || !gone.is_empty() {
-        let rules = seam::rules_mut(world);
-        for (&object, &gore) in &asked {
-            rules.set_gore(object, gore);
-        }
-        for object in gone {
-            rules.set_gore(object, 0.0);
-        }
     }
-    scene.apply(world);
+    // The cut ended (or the actor let its object go): each SetGore action's Reset (0x007CFD00).
+    for &object in scene.driven.difference(&scene.reset_due) {
+        set_gore(object, 0.0);
+    }
+    std::mem::swap(&mut *scene.driven, &mut *scene.reset_due);
 }
 
 /// What SetGore reads of the app beside the rules: the cut, the creatures it drove, a figure's meshes, and the commands
@@ -93,7 +81,8 @@ pub(super) fn drive_gore(world: &mut World, scene: &mut SystemState<GoreScene>) 
 pub(super) struct GoreScene<'w, 's> {
     commands: Commands<'w, 's>,
     cutscenes: Res<'w, Cutscenes>,
-    driven: Local<'s, std::collections::HashSet<u32>>,
+    driven: Local<'s, HashSet<u32>>,
+    reset_due: Local<'s, HashSet<u32>>,
     children: Query<'w, 's, &'static Children>,
     paths: Query<'w, 's, &'static crate::render::render_path::PathMaterials>,
 }

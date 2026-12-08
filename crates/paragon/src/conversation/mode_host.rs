@@ -133,11 +133,8 @@ impl FrameHost for ModeHost<'_> {
     }
 
     fn end_cutscene(&mut self, world: &mut World) {
-        // The teardown's writes to the app, queued beside the rule and handed to the head's queue after it, in the
-        // order made.
-        let mut queue = CommandQueue::default();
         CutsceneEnd {
-            queue: &mut queue,
+            queue: &mut *self.queue,
             playing: self.cutscenes.finished.take(),
             install: self.install,
             cache: &mut *self.cache,
@@ -145,7 +142,6 @@ impl FrameHost for ModeHost<'_> {
             area_shown: self.area_shown,
         }
         .end_cutscene(world);
-        self.queue.append(&mut queue);
     }
 
     fn data(&self) -> Option<&dyn paragon_core::world::game::Data> {

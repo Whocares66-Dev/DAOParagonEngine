@@ -13,6 +13,7 @@ use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 use paragon_core::conversation::participants::{admit, erase, release_effects};
+use paragon_core::conversation::state::ConversationState;
 use paragon_formats::conversation::Cut;
 
 /// What following the conversation's lines reads of the app beside the rules: the clock, the area shown, the drawings a
@@ -64,14 +65,12 @@ fn follow_with(
     cutscenes: &mut Mut<Cutscenes>,
     later: &mut CommandQueue,
 ) {
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    let current = dialogue.current_line();
-    let key = current.as_ref().map(|(file, at, ..)| (file.clone(), *at));
-    if cutscenes
-        .playing
-        .as_ref()
-        .is_some_and(|p| p.line.is_some() && p.line != key)
-        && let Some(old) = cutscenes.playing.take()
+    let key = dialogue.current_line_ref().map(|(file, at, ..)| (file, at));
+    if cutscenes.playing.as_ref().is_some_and(|p| {
+        p.line
+            .as_ref()
+            .is_some_and(|(file, at)| Some((file.as_str(), *at)) != key)
+    }) && let Some(old) = cutscenes.playing.take()
     {
         dialogue.set_camera_offset(old.offset);
         release(later, old, seam::rules_mut(world), dialogue.participants_mut(), None);
@@ -79,26 +78,35 @@ fn follow_with(
     let Ok(mut f) = frame.get(world) else {
         return;
     };
-    let rules = seam::rules(world);
-    if key.is_none() {
+    let Some((file, at, line, owner)) = dialogue.current_line_ref() else {
         *f.started = None;
         *f.shown_line = None;
+        return;
+    };
+    let new_line = f.shown_line.as_ref().map(|(file, at)| (file.as_str(), *at)) != Some((file, at));
+    if new_line {
+        *f.shown_line = Some((file.to_owned(), at));
     }
-    let new_line = key.is_some() && *f.shown_line != key;
-    *f.shown_line = key.clone();
     // A Skip line's cut never plays (PlayLine passes it over first, 0x007F20E5), nor does a slideshow's line stage
     // anything, cut or none (`ShowLine` 0x0068E476, core's `Playing::stages_line`).
     let staged = dialogue.stages_line();
-    let mut line_cut = None;
-    if let Some((ref file, at, ref line, owner)) = current
-        && staged
+    let try_cut = staged
         && line.cut.is_some()
         && line.skip.unwrap_or(0) == 0
         && cutscenes.playing.is_none()
-        && f.started.as_ref() != key.as_ref()
-    {
-        *f.started = key.clone();
-        let speaker_tag = line.speaker.as_deref().unwrap_or_default();
+        && f.started.as_ref().map(|(file, at)| (file.as_str(), *at)) != Some((file, at));
+    let stage_new_line = new_line && staged && cutscenes.playing.is_none();
+    if !(try_cut || stage_new_line) {
+        return;
+    }
+    let speaker_tag = line.speaker.as_deref().unwrap_or_default();
+    let rules = seam::rules(world);
+    let speaker = paragon_core::conversation::tags::speaker_of(rules, owner, speaker_tag);
+    let mut line_cut = None;
+    if try_cut {
+        let install = world.resource::<crate::world::level::Install>();
+        let key = (file.to_owned(), at);
+        *f.started = Some(key.clone());
         // `GetLineCutResRef` (0x007EFD80): the .cut a CUTR names; "" for a cut of another kind.
         let cut_name = match &line.cut {
             Some(Cut::Named(Some(name))) => name.as_str(),
@@ -108,12 +116,13 @@ fn follow_with(
         let at_speaker = line.stage_at_current_location.unwrap_or(0) != 0;
         let cut = if matches!(line.cut, Some(Cut::InLine)) {
             install
+                .0
                 .read(&format!("{file}.dlg"))
                 .map_err(|e| e.to_string())
                 .and_then(|b| read_line_cut(&b, at))
         } else {
             let stem = cut_name.strip_suffix(".cut").unwrap_or(cut_name);
-            read_cut(&install, stem)
+            read_cut(&install.0, stem)
         };
         match cut {
             Ok(cut) => {
@@ -122,9 +131,16 @@ fn follow_with(
                 // speaker's place faces it (SetStageByTag 0x007D2AA0).
                 let hero =
                     place(paragon_core::game::party::membership::leader(rules.party_state())).unwrap_or(Vec3::ZERO);
-                let speaker = place(paragon_core::conversation::tags::speaker_of(rules, owner, speaker_tag));
+                let speaker_place = place(speaker);
                 // `GameModeDialog::ShowLine`'s CALL to `SetStageByTag` (0x0068E584).
-                let set_stage = set_stage_by_tag(&cut.stage, stage_name, at_speaker, f.shown.0.as_ref(), hero, speaker);
+                let set_stage = set_stage_by_tag(
+                    &cut.stage,
+                    stage_name,
+                    at_speaker,
+                    f.shown.0.as_ref(),
+                    hero,
+                    speaker_place,
+                );
                 // The player's constructor leaves the identity where the stage was not set (0x007E27A7).
                 let stage = set_stage.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
                 let name = if cut_name.is_empty() {
@@ -138,13 +154,13 @@ fn follow_with(
                     cut.actors.len(),
                     stage.0
                 );
-                let mut playing = Playing::of_line(name, cut, stage, key, at_speaker);
+                let mut playing = Playing::of_line(name, cut, stage, Some(key.clone()), at_speaker);
                 playing.incoming = dialogue.camera_offset();
                 playing.offset = playing.incoming;
                 playing.no_voice = line.no_vo_in_game.unwrap_or(0) != 0;
-                dialogue.cut_line_shown(file, at, playing.line_length());
+                dialogue.cut_line_shown(&key.0, at, playing.line_length());
                 if !playing.has_voice_action() {
-                    dialogue.cut_is_silent(file, at, f.time.elapsed_secs());
+                    dialogue.cut_is_silent(&key.0, at, f.time.elapsed_secs());
                 }
                 // The cut's .stg is bound only where SetStageByTag succeeded (0x007D2BBC, the find and the store to
                 // +0xC0 after the success path's SetStage); each of its false returns leaves +0xC0 null.
@@ -152,6 +168,7 @@ fn follow_with(
                     let file = playing.cut.stage.to_ascii_lowercase();
                     let file = file.strip_suffix(".stg").unwrap_or(&file);
                     playing.stage_file = install
+                        .0
                         .read(&format!("{file}.stg"))
                         .map_err(|e| e.to_string())
                         .and_then(|b| paragon_formats::stage::Stage::parse(&b).map_err(|e| e.to_string()))
@@ -162,7 +179,7 @@ fn follow_with(
                     playing,
                     owner,
                     at_speaker,
-                    speaker: paragon_core::conversation::tags::speaker_of(rules, owner, speaker_tag),
+                    speaker,
                     drawn: f.drawings.places(),
                 });
             }
@@ -221,7 +238,7 @@ fn follow_with(
                 z: turn.z,
                 w: turn.w,
             };
-            seam::rules_mut(world).conversation_state_mut().keep_out.from_stage(
+            world.resource_mut::<ConversationState>().keep_out.from_stage(
                 paragon_core::conversation::cutscene::actor_list::stage_bounds(&points, at.core(), turn),
             );
         }
@@ -230,17 +247,11 @@ fn follow_with(
     // A line with no cut (or one that would not load, which MakeLineCutscene answers as none): ShowLine's other branch
     // (0x0068E250) adds the line's speaker and the camera partner (GetCameraPartner 0x0068D270), then removes the
     // marked participants and releases all the rest (0x007F12E0, 0x007F0870). The ones it adds are frozen from then.
-    if new_line
-        && staged
-        && cutscenes.playing.is_none()
-        && let Some((_, _, line, owner)) = &current
-    {
+    if stage_new_line && cutscenes.playing.is_none() {
         let state = seam::rules(world);
-        let speaker =
-            paragon_core::conversation::tags::speaker_of(state, *owner, line.speaker.as_deref().unwrap_or_default());
         let partner = paragon_core::game_modes::staging::partner_is(
             paragon_core::game::party::selection::controlled(state.party_state()),
-            *owner,
+            owner,
             state.hero(),
             paragon_core::scripting::value::OBJECT_INVALID,
         );
@@ -248,8 +259,8 @@ fn follow_with(
         // 0x0068E250, 0x0068E9C0-0x0068EA77: set where the speaker is there, and the partner).
         if let (Some(speaker), Some(partner)) = (state.place(speaker), state.place(partner)) {
             let (speaker, partner) = (speaker.position, partner.position);
-            seam::rules_mut(world)
-                .conversation_state_mut()
+            world
+                .resource_mut::<ConversationState>()
                 .keep_out
                 .around(speaker, partner);
         }
@@ -276,23 +287,29 @@ pub(crate) fn hold_replies(world: &mut World) {
     let Some(now) = world.get_resource::<Time>().map(Time::elapsed_secs) else {
         return;
     };
-    world.try_resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
-        world.try_resource_scope(|world, mut dialogue: Mut<Dialogue>| {
-            let speaking = dialogue.mode.voice_speaking(now);
-            if let Some(playing) = cutscenes.playing.as_mut()
-                && playing.line.is_some()
-                && playing.finished(speaking)
-                && !playing.continued
-            {
-                playing.continued = true;
-                dialogue.cut_finished(world, playing.shows_continue());
-            }
-            let hold = dialogue.mode.cut_holds_replies();
-            if let Some(mut held) = world.get_resource_mut::<RepliesHeld>()
-                && held.0 != hold
-            {
-                held.0 = hold;
-            }
+    let (Some(cutscenes), Some(dialogue)) = (world.get_resource::<Cutscenes>(), world.get_resource::<Dialogue>())
+    else {
+        return;
+    };
+    let speaking = dialogue.mode.voice_speaking(now);
+    if cutscenes
+        .playing
+        .as_ref()
+        .is_some_and(|playing| playing.line.is_some() && !playing.continued && playing.finished(speaking))
+    {
+        world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
+            world.resource_scope(|world, mut dialogue: Mut<Dialogue>| {
+                if let Some(playing) = cutscenes.playing.as_mut() {
+                    playing.continued = true;
+                    dialogue.cut_finished(world, playing.shows_continue());
+                }
+            });
         });
-    });
+    }
+    let hold = world.resource::<Dialogue>().mode.cut_holds_replies();
+    if let Some(mut held) = world.get_resource_mut::<RepliesHeld>()
+        && held.0 != hold
+    {
+        held.0 = hold;
+    }
 }

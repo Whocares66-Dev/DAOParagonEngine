@@ -29,16 +29,16 @@ pub struct Dialogue {
 impl Dialogue {
     /// The install's reading of the active conversation's file, read once a conversation.
     pub(super) fn follow_source(&mut self, install: &paragon_assets::Index) {
-        let Some(name) = self.mode.file().map(|f| f.name.clone()) else {
+        let Some(name) = self.mode.file().map(|f| &f.name) else {
             self.source = None;
             return;
         };
-        if self.source.as_ref().is_some_and(|(n, _)| *n == name) {
+        if self.source.as_ref().is_some_and(|(n, _)| n == name) {
             return;
         }
-        self.source = paragon_core::conversation::file::open(&name, |r| install.read(r).ok())
+        self.source = paragon_core::conversation::file::open(name, |r| install.read(r).ok())
             .and_then(|bytes| Conversation::parse(&bytes).ok())
-            .map(|c| (name, c));
+            .map(|c| (name.clone(), c));
     }
 
     /// The conversation the dialogue mode's enter has just made the active one followed: the install's reading of its
@@ -197,10 +197,14 @@ impl Dialogue {
 
     /// The NPC line shown: the conversation's file, the line's index, the line as the install read it, and the owner.
     pub fn current_line(&self) -> Option<(String, u32, Line, u32)> {
+        self.current_line_ref()
+            .map(|(file, line, source, owner)| (file.to_owned(), line, source.clone(), owner))
+    }
+
+    pub(in crate::conversation) fn current_line_ref(&self) -> Option<(&str, u32, &Line, u32)> {
         let line = self.mode.shown_line()?;
-        let file = self.mode.file()?.name.clone();
-        let l = self.source_line(line)?.clone();
-        Some((file, line, l, self.mode.conversation()?.owner()))
+        let file = self.mode.file()?.name.as_str();
+        Some((file, line, self.source_line(line)?, self.mode.conversation()?.owner()))
     }
 
     /// Whether the line shown is staged: not a slideshow's.

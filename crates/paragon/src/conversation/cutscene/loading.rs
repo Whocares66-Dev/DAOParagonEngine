@@ -18,6 +18,7 @@ use paragon_core::conversation::cutscene::cutscene_player::loads;
 use paragon_core::conversation::cutscene::follower_ani_hack::AniHacks;
 use paragon_core::conversation::cutscene::follower_ani_hack::apply_follower_ani_hack;
 use paragon_core::conversation::scene_objects;
+use paragon_core::conversation::state::ConversationState;
 use paragon_core::game_modes::game_mode_controller::FrameHost;
 use paragon_data::tables::Tables;
 use paragon_formats::cutscene::{Cutscene, Kind};
@@ -74,15 +75,8 @@ pub(crate) struct EnterFrame<'w, 's> {
     commands: Commands<'w, 's>,
     drawings: Drawings<'w, 's>,
     objects: crate::scripting::ObjectDrawings<'w, 's>,
-    controlled: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static mut crate::scripting::performer::Performer,
-            &'static mut crate::world::level::Walker,
-        ),
-    >,
+    controlled:
+        Query<'w, 's, (Entity, &'static mut crate::world::level::Walker), With<crate::scripting::performer::Performer>>,
 }
 
 /// The cut a script asked for, taken by the cutscene mode as it is entered (`GameModeCutscene::Enter` 0x00692980,
@@ -115,18 +109,19 @@ fn load_with(
 ) {
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let area_shown = world.resource::<crate::world::level::AreaToShow>().0.is_some();
-    let state = seam::rules_mut(world);
-    take_asked(state, &install, area_shown);
-    let Some(request) = state.conversation_state_mut().cutscene_mode.take_request() else {
+    if !seam::rules(world).cutscenes_asked().is_empty() {
+        take_asked(seam::rules_mut(world), &install, area_shown);
+    }
+    let Some(request) = world.resource_mut::<ConversationState>().cutscene_mode.take_request() else {
         return;
     };
-    let stem = request.name.strip_suffix(".cut").unwrap_or(&request.name).to_owned();
+    let stem = request.name.strip_suffix(".cut").unwrap_or(&request.name);
     // A line's cut still held by a conversation that has just ended is let go first. A script's cut is never playing
     // here: the take hands a cut over only once the one playing has finished (`World::takes_request_now`).
     if let Some(old) = cutscenes.playing.take() {
         release(later, old, seam::rules_mut(world), None, None);
     }
-    let cut = match read_cut(&install, &stem) {
+    let cut = match read_cut(&install, stem) {
         Ok(c) => c,
         Err(e) => {
             warn!("cutscene {stem}: {e}");
@@ -157,12 +152,12 @@ fn load_with(
         };
         // The release's writes come before the stop's, as they were made.
         f.commands.append(later);
-        if let Some((entity, _, mut walker)) = f.objects.entity(hero).and_then(|e| f.controlled.get_mut(e).ok()) {
+        if let Some((entity, mut walker)) = f.objects.entity(hero).and_then(|e| f.controlled.get_mut(e).ok()) {
             crate::scripting::performer::stops::hard_stop(&mut f.commands, entity, &mut walker);
         }
         f.drawings.places()
     };
-    let mut playing = Playing::new(stem, cut, (Vec3::ZERO, Quat::IDENTITY), None);
+    let mut playing = Playing::new(stem.to_owned(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
     // LoadCutscene's pairs, each bound to the actor named by its tag (`BindObjectIdToActorByTag` 0x007E3390, the CALL
     // at 0x0066D4CC) once the player is built; a script's cut has no owner (-1, the constructors 0x007E26E0 and
     // 0x007E2A70).
@@ -305,7 +300,7 @@ pub(super) fn prepare(
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
     };
-    let tree_name = playing.cut.blend_tree.clone();
+    let tree_name = &playing.cut.blend_tree;
     // The height a creature's appearance keeps (+0x64, core's `appearance::height`): what its sizing stored, else its
     // figure's row's at its gender.
     let height_of = |object: Option<u32>, t: &crate::world::level::ClipTree| {
@@ -373,7 +368,7 @@ pub(super) fn prepare(
                 Kind::PlayAnimation(animation) => Some(
                     install
                         .0
-                        .tree_node_clip(&tree_name, &animation.animation)
+                        .tree_node_clip(tree_name, &animation.animation)
                         .unwrap_or_default(),
                 ),
                 _ => None,
@@ -465,7 +460,7 @@ pub(super) fn prepare(
                 debug!("cutscene {}: actor {i}'s action {n} names no animation", playing.name);
                 continue;
             }
-            if let Some(file) = install.0.tree_node_clip(&tree_name, &animation.animation) {
+            if let Some(file) = install.0.tree_node_clip(tree_name, &animation.animation) {
                 let clip = node_of(file.clone(), &mut graph);
                 if let Some(node) = with_sounds(acted, &install.0, clip, &file) {
                     acted.clips.insert(n, node);
@@ -489,7 +484,7 @@ pub(super) fn prepare(
             }
         } else if let Some(pose) = actor.pose {
             let name = format!("pose_{pose}");
-            if let Some(file) = install.0.tree_node_clip(&tree_name, &name) {
+            if let Some(file) = install.0.tree_node_clip(tree_name, &name) {
                 let clip = node_of(file.clone(), &mut graph);
                 acted.pose = with_sounds(acted, &install.0, clip, &file);
                 if let Some(pose) = acted.pose {
@@ -506,7 +501,7 @@ pub(super) fn prepare(
         let named = [acted.state.pose.entering_clip(), acted.state.pose.transition_clip()];
         for (n, name) in named.into_iter().enumerate() {
             let Some(name) = name else { continue };
-            let Some(file) = install.0.tree_node_clip(&tree_name, &name) else {
+            let Some(file) = install.0.tree_node_clip(tree_name, &name) else {
                 debug!("cutscene {}: {tree_name} has no {name}", playing.name);
                 continue;
             };

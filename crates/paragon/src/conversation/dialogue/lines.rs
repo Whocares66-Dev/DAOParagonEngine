@@ -7,6 +7,7 @@ use crate::conversation::dialogue::barks::Barks;
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
 use crate::conversation::dialogue::rules_host::{talk, talk_parts};
 use crate::conversation::dialogue::talks::voice_of;
+use crate::scripting::performer::play_rows::PlayRow;
 use crate::scripting::rules as seam;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
@@ -40,11 +41,12 @@ pub(super) struct ChooseFrame<'w, 's> {
     held: Res<'w, RepliesHeld>,
     cutscenes: Option<Res<'w, crate::conversation::cutscene::Cutscenes>>,
     tree: InterfaceTree<'w>,
+    face: Option<SpeakerFace<'w, 's>>,
 }
 
 /// Whether the speaker's face plays the conversation's voice: what the update is told of the line's voice.
 #[derive(SystemParam)]
-pub(super) struct SpeakerFace<'w, 's> {
+struct SpeakerFace<'w, 's> {
     faces: Query<'w, 's, &'static crate::creature::face::FacePlay>,
     objects: crate::scripting::ObjectDrawings<'w, 's>,
 }
@@ -54,13 +56,13 @@ pub(super) struct SpeakerFace<'w, 's> {
 /// is handled as the message is, before the mode's update (`GameModeDialog::Update` 0x0068DDD0), which then runs.
 /// Exclusive: the choice, the skip and the update run the conversation's rules (its scripts and plots) over the whole
 /// world.
-pub(super) fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>, face: &mut SystemState<SpeakerFace>) {
+pub(super) fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
     if !talk_parts(world) {
         return;
     }
     world.try_resource_scope(|world, mut dialogue: Mut<Dialogue>| {
         world.try_resource_scope(|world, mut barks: Mut<Barks>| {
-            choose_with(world, frame, face, &mut dialogue, &mut barks);
+            choose_with(world, frame, &mut dialogue, &mut barks);
         });
     });
 }
@@ -69,7 +71,6 @@ pub(super) fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>, fa
 fn choose_with(
     world: &mut World,
     frame: &mut SystemState<ChooseFrame>,
-    face: &mut SystemState<SpeakerFace>,
     dialogue: &mut Mut<Dialogue>,
     barks: &mut Mut<Barks>,
 ) {
@@ -125,7 +126,7 @@ fn choose_with(
     if !line_cut && (skipped || given == Some(0)) {
         talk(world, |talk| mode.skip(talk, None));
     }
-    let face_playing = face.get(world).is_ok_and(|f| {
+    let face_playing = frame.get_mut(world).ok().and_then(|f| f.face).is_some_and(|f| {
         mode.speaker()
             .and_then(|s| f.faces.get(f.objects.entity(s)?).ok())
             .is_some_and(crate::creature::face::FacePlay::plays_conversation_voice)
@@ -155,7 +156,8 @@ pub(super) struct VoiceScene<'w, 's> {
 /// What [`voice_line`] tells the audio and the performers, written once the line's rule has run.
 #[derive(Default)]
 struct VoiceOut {
-    rows: Vec<crate::scripting::performer::play_rows::PlayRow>,
+    revert: Option<PlayRow>,
+    gesture: Option<PlayRow>,
     cancel: bool,
     hush: bool,
     speak: Option<Speak>,
@@ -191,7 +193,7 @@ pub(super) fn voice_line(world: &mut World, scene: &mut SystemState<VoiceScene>)
                 mode.line_voiced(talk, Some(v.speaker), v.has_voice, v.length, v.by_cut, v.dt);
             });
         }
-        for row in out.rows {
+        for row in out.revert.into_iter().chain(out.gesture) {
             world.write_message(row);
         }
         if out.cancel {
@@ -223,8 +225,7 @@ fn voice_of_line(
             out.hush = true;
         }
         if let Some(object) = s.revert.take() {
-            out.rows
-                .push(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
+            out.revert = Some(PlayRow { object, row: 1 });
         }
         return None;
     }
@@ -234,18 +235,16 @@ fn voice_of_line(
         return None;
     }
     if let Some(object) = s.revert.take() {
-        out.rows
-            .push(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
+        out.revert = Some(PlayRow { object, row: 1 });
     }
     let (Some(line), Some(speaker), Some(file)) = (mode.shown_line(), mode.speaker(), mode.file()) else {
         return None;
     };
-    let l = file.line(line).cloned()?;
-    let bank = file.voice_bank.clone();
+    let l = file.line(line)?;
     let speaks = mode.stages_line() && !l.cutscene && world.get(speaker).is_some();
     if speaks {
         if let Some(row) = l.animation {
-            out.rows.push(crate::scripting::performer::play_rows::PlayRow {
+            out.gesture = Some(PlayRow {
                 object: speaker,
                 row: row as i32,
             });
@@ -256,7 +255,7 @@ fn voice_of_line(
     }
     let by_cut = mode.plays_cut();
     let voice = (by_cut || speaks)
-        .then(|| voice_of(&s.voices, world, &bank, l.text, l.no_vo_in_game))
+        .then(|| voice_of(&s.voices, world, &file.voice_bank, l.text, l.no_vo_in_game))
         .flatten();
     // The speaker's face player starts the voice when its face's time passes 0 (`FacialAnimationPlayer::Update`
     // 0x00850FB0), a head with no face starting it at once; the line's length is the face's duration while the face

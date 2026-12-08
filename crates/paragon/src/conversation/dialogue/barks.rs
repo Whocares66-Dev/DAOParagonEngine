@@ -8,7 +8,8 @@ use crate::conversation::dialogue::talks::{Talks, dialog_tags, voice_of};
 use crate::scripting::rules as seam;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
-use paragon_core::conversation::ambient::{AmbientDialogs, BarkEvent, BarkSave};
+use paragon_core::conversation::ambient::{AmbientDialogs, BARK_RANGE, BarkEvent, BarkSave};
+use paragon_core::game::party::{PartyData, selection};
 
 /// The bark manager, core's.
 #[derive(Resource, Default)]
@@ -82,7 +83,7 @@ impl BarkOut {
 /// seconds are the mode's (`GameMode::Update` 0x00694640 hands its own `dt` on at 0x00694640's call of the manager),
 /// the frame clock's and not the world timer's: a line's 7 seconds do not stretch with the game's time scale.
 /// Exclusive: the entries run the conversation's rules over the whole world.
-pub(super) fn bark_on(world: &mut World, scene: &mut SystemState<BarkScene>) {
+pub(super) fn bark_on(world: &mut World, scene: &mut SystemState<BarkScene>, mut done: Local<Vec<(u32, bool)>>) {
     if !talk_parts(world) {
         return;
     }
@@ -90,27 +91,22 @@ pub(super) fn bark_on(world: &mut World, scene: &mut SystemState<BarkScene>) {
         let Ok(s) = scene.get(world) else {
             return;
         };
-        let entity_of = |owner: u32| s.shown.iter().find(|(_, b)| b.owner == owner).map(|(e, _)| e);
-        let voice_done = |owner: u32| {
-            let entity = entity_of(owner)?;
-            let voiced = barks
-                .0
-                .entry(owner)
-                .is_some_and(paragon_core::conversation::ambient::BarkEntry::voiced);
-            voiced.then(|| !s.speaking.iter().any(|sp| sp.0 == VoiceSlot::Bark(entity)))
-        };
-        let done: Vec<(u32, Option<bool>)> = barks
-            .0
-            .entries()
-            .iter()
-            .map(|e| (e.owner(), voice_done(e.owner())))
-            .collect();
+        // Keep the voice state from before any entry runs its line actions this frame.
+        done.clear();
+        done.extend(barks.0.entries().iter().filter_map(|entry| {
+            if !entry.voiced() {
+                return None;
+            }
+            let (entity, _) = s.shown.iter().find(|(_, bark)| bark.owner == entry.owner())?;
+            let speaking = s.speaking.iter().any(|sp| sp.0 == VoiceSlot::Bark(entity));
+            Some((entry.owner(), !speaking))
+        }));
         let dt = s.clock.delta_secs();
         let ambient = &mut barks.0;
         talk(world, |talk| {
             ambient.clear_asked(talk);
             ambient.update(talk, dt, &|owner| {
-                done.iter().find(|(o, _)| *o == owner).and_then(|(_, d)| *d)
+                done.iter().find(|(o, _)| *o == owner).map(|(_, d)| *d)
             });
         });
         let mut out = BarkOut::default();
@@ -307,41 +303,43 @@ pub(super) fn restore_barks(
     }
 }
 
-/// The barks whose speaker the hero is within 35 m of (core's `near_hero`), read from the rules for [`bark_place`].
-pub(super) fn barks_near(world: &World, barks: Query<(Entity, &Bark)>) -> Option<Vec<Entity>> {
-    if !seam::has_rules(world) {
-        return None;
-    }
-    let world = seam::rules(world);
-    Some(
-        barks
-            .iter()
-            .filter(|(_, bark)| paragon_core::conversation::ambient::near_hero(world, bark.speaker))
-            .map(|(entity, _)| entity)
-            .collect(),
-    )
+/// The controlled creature whose place is used to check the bark's range.
+pub(super) fn barks_near(party: Option<Res<PartyData>>) -> Option<u32> {
+    party.map(|party| selection::controlled(&party))
 }
 
-/// Each bark over its speaker's head, shown while the hero is within 35 m of the speaker ([`barks_near`]): Paragon's
+/// Each bark over its speaker's head, shown while the controlled creature is within 35 m of the speaker: Paragon's
 /// own text, where the floaty layer's movie is not played (else its ambient message is the line's, floaty.rs).
 pub(super) fn bark_place(
-    In(near): In<Option<Vec<Entity>>>,
+    In(controlled): In<Option<u32>>,
+    world: Option<seam::Rules>,
     floaty: Option<Res<crate::ui::FloatyLayerPlayed>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     speakers: Query<&GlobalTransform>,
     objects: crate::scripting::ObjectDrawings,
-    mut barks: Query<(Entity, &Bark, &mut Node, &mut Visibility, &ComputedNode)>,
+    mut barks: Query<(&Bark, &mut Node, &mut Visibility, &ComputedNode)>,
 ) {
-    let Some(near_hero) = near else { return };
+    let (Some(controlled), Some(world)) = (controlled, world) else {
+        return;
+    };
     let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
         return;
     };
-    for (entity, bark, mut node, mut visibility, computed) in &mut barks {
+    let hero = world.place(controlled);
+    for (bark, mut node, mut visibility, computed) in &mut barks {
         if floaty.is_some() {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        let near = near_hero.contains(&entity);
+        let near = hero.is_some_and(|hero| {
+            world
+                .object(bark.speaker)
+                .and(world.place(bark.speaker))
+                .is_some_and(|speaker| {
+                    let d = speaker.position - hero.position;
+                    speaker.area == hero.area && (d.x * d.x + d.y * d.y + d.z * d.z).sqrt() <= BARK_RANGE
+                })
+        });
         // Over the head: the speaker's place two metres up, in Bevy's axes.
         let head = objects
             .entity(bark.speaker)
