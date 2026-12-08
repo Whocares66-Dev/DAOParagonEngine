@@ -117,11 +117,7 @@ pub fn spawn_level(
             if !layout.sky_dome.is_empty()
                 && let Some((colour, _, _)) = loader.look.fog
             {
-                clear.0 = if crate::render::frame_space::vanilla_gamma_enabled() {
-                    Color::srgb(colour.x, colour.y, colour.z)
-                } else {
-                    Color::linear_rgb(colour.x, colour.y, colour.z)
-                };
+                clear.0 = Color::linear_rgb(colour.x, colour.y, colour.z);
             } else if layout.sky_dome.is_empty() {
                 // The game clears to black: what a never-seen room shows (rooms.rs) and what lies past a cave's walls.
                 clear.0 = Color::BLACK;
@@ -198,7 +194,7 @@ pub fn spawn_level(
             true,
         );
     }
-    let lightmap_srgb = !crate::render::frame_space::vanilla_gamma_enabled();
+    let lightmap_srgb = true;
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
     // Each room's number in the layout's room list, by its definition's name (rooms.rs).
     let rooms_phase = paragon_assets::profile::phase("rooms read");

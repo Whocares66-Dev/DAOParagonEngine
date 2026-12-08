@@ -1,6 +1,6 @@
 //! The SpeedTree materials: [`DaoTree`], its uniform block, its parts and vertex attributes.
 
-use crate::render::frame_space::linearize_unclamped_if_hdr;
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::shadow::compute::NEAR_COVER_IMAGE;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
@@ -97,7 +97,7 @@ impl From<&DaoTree> for DaoTreeParams {
     fn from(tree: &DaoTree) -> Self {
         let mut params = tree.params.clone();
         let tint = params.color_multiplier;
-        params.color_multiplier = linearize_unclamped_if_hdr(tint.truncate()).extend(tint.w);
+        params.color_multiplier = srgb_to_linear_rgb(tint.truncate()).extend(tint.w);
         params
     }
 }
@@ -238,17 +238,13 @@ impl From<&DaoTree> for DaoTreeKey {
 #[cfg(test)]
 mod tests {
     use super::{DaoTree, DaoTreeKey, DaoTreeParams, TreePart};
-    use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+    use crate::render::frame_space::srgb_to_linear_rgb;
     use bevy::prelude::*;
 
     #[test]
     fn tree_uniform_decodes_the_tint_and_preserves_frame_space_lighting() {
         let tint = Vec4::new(0.5, 0.25, 2.0, -0.0);
-        let rgb = if vanilla_gamma_enabled() {
-            tint.truncate()
-        } else {
-            srgb_to_linear_rgb(tint.truncate())
-        };
+        let rgb = srgb_to_linear_rgb(tint.truncate());
         let tree = DaoTree {
             params: DaoTreeParams {
                 color_multiplier: tint,

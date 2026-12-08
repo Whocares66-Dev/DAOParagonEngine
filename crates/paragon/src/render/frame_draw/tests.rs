@@ -1,61 +1,49 @@
 use super::plan::linearize_bloom_brightness;
 use super::*;
-use bevy::shader::ShaderDefVal;
 use paragon_core::rendering::frame_effects::{PlannedStep, PlannedValue};
 
 #[test]
-fn compute_shader_variants_match_the_dispatch_and_storage_formats() {
-    let shaders = [
-        (
-            include_str!("../shaders/dao_frame_compute.wgsl"),
-            naga::StorageFormat::Rgba8Unorm,
-        ),
-        (
-            include_str!("../shaders/dao_frame_compute_hdr.wgsl"),
-            naga::StorageFormat::Rgba16Float,
-        ),
-    ];
-    for (shader, format) in shaders {
-        let module = naga::front::wgsl::parse_str(shader).expect("Naga parses frame compute WGSL");
-        let (_, output) = module
-            .global_variables
-            .iter()
-            .find(|(_, var)| var.binding == Some(naga::ResourceBinding { group: 0, binding: 5 }))
-            .expect("frame compute output binding");
-        assert_eq!(
-            module.types[output.ty].inner,
-            naga::TypeInner::Image {
-                dim: naga::ImageDimension::D2,
-                arrayed: false,
-                class: naga::ImageClass::Storage {
-                    format,
-                    access: naga::StorageAccess::STORE
-                },
-            }
-        );
-        for (semantic, (width, height)) in SEMANTICS
-            .iter()
-            .filter_map(|semantic| semantic.workgroup_size().map(|group| (semantic, group)))
-        {
-            assert!(
-                module.entry_points.iter().any(|entry| {
-                    entry.name == semantic.entry
-                        && entry.stage == naga::ShaderStage::Compute
-                        && entry.workgroup_size == [width, height, 1]
-                }),
-                "missing or mismatched compute entry {}",
-                semantic.entry
-            );
+fn compute_shader_matches_the_dispatch_and_hdr_storage_format() {
+    let shader = include_str!("../shaders/dao_frame_compute.wgsl");
+    let module = naga::front::wgsl::parse_str(shader).expect("Naga parses frame compute WGSL");
+    let (_, output) = module
+        .global_variables
+        .iter()
+        .find(|(_, var)| var.binding == Some(naga::ResourceBinding { group: 0, binding: 5 }))
+        .expect("frame compute output binding");
+    assert_eq!(
+        module.types[output.ty].inner,
+        naga::TypeInner::Image {
+            dim: naga::ImageDimension::D2,
+            arrayed: false,
+            class: naga::ImageClass::Storage {
+                format: naga::StorageFormat::Rgba16Float,
+                access: naga::StorageAccess::STORE
+            },
         }
+    );
+    for (semantic, (width, height)) in SEMANTICS
+        .iter()
+        .filter_map(|semantic| semantic.workgroup_size().map(|group| (semantic, group)))
+    {
         assert!(
-            module
-                .entry_points
-                .iter()
-                .any(|entry| entry.name == "dof_downsample_single"
+            module.entry_points.iter().any(|entry| {
+                entry.name == semantic.entry
                     && entry.stage == naga::ShaderStage::Compute
-                    && entry.workgroup_size == [8, 8, 1])
+                    && entry.workgroup_size == [width, height, 1]
+            }),
+            "missing or mismatched compute entry {}",
+            semantic.entry
         );
     }
+    assert!(
+        module
+            .entry_points
+            .iter()
+            .any(|entry| entry.name == "dof_downsample_single"
+                && entry.stage == naga::ShaderStage::Compute
+                && entry.workgroup_size == [8, 8, 1])
+    );
 }
 
 #[test]
@@ -100,38 +88,17 @@ fn the_matrix_slots() {
     assert!((values[18] - 1.0).abs() < 1e-5);
 }
 
-/// IlluminationMaskMult.psh scales the whole texel it samples, alpha with it (`texld r0` then `mul r0, r0, r1.x`
-/// into oC0): the bloom mask keeps the back buffer's alpha, which the blurs' centre test and FinalComp's SRCALPHA
-/// blend read, and puts no alpha of its own in place of it.
-#[test]
-fn the_bloom_mask_scales_the_frame_alpha_with_its_colour() {
-    let body = crate::render::shader_fn_body(include_str!("../shaders/dao_frame.wesl"), "bloom_mask");
-    assert!(
-        body.contains("let c = textureSample(source, point_sampler, in.uv);"),
-        "the mask samples the whole texel, alpha included: {body}"
-    );
-    assert!(
-        body.contains("let mask = c * (dot(mask_rgb, LUMA) + value(0u)) * (1.0 + value(1u));"),
-        "the whole texel is scaled by the mask: {body}"
-    );
-    assert!(
-        body.contains("return saturate(mask);"),
-        "vanilla mode clamps the whole texel: {body}"
-    );
-}
-
 #[test]
 fn hdr_bloom_mask_math_matches_in_raster_and_compute() {
     let body = crate::render::shader_fn_body;
     let raster = include_str!("../shaders/dao_frame.wesl");
-    let compute = include_str!("../shaders/dao_frame_compute_hdr.wgsl");
+    let compute = include_str!("../shaders/dao_frame_compute.wgsl");
     assert_eq!(body(raster, "hdr_bloom_mask"), body(compute, "hdr_bloom_mask"));
     for shader in [raster, compute] {
         assert!(body(shader, "bloom_mask").contains("hdr_bloom_mask(c, value(0u), value(1u))"));
     }
     let comp = body(raster, "bloom_comp");
     assert!(comp.contains("mask.a * mask.a * value(0u)"));
-    assert!(comp.contains("mask.a * value(0u)"));
 }
 
 #[test]
@@ -204,13 +171,11 @@ fn frame_effects_run_before_bevy_dithering_and_ui() {
 }
 
 #[test]
-fn grade_uses_the_area_white_and_keeps_the_vanilla_matrix_path() {
+fn grade_uses_the_area_white_in_linear_hdr() {
     let source = include_str!("../shaders/dao_frame.wesl");
     let grade = crate::render::shader_fn_body(source, "grade");
     assert!(grade.contains("hsl(linear_to_srgb_extended(tonemap_linear(lift_shadows(input.rgb), values.v[5].xyz)))"));
     assert!(grade.contains("return vec4<f32>(curve, input.a);"));
-    assert!(grade.contains("let m = hsl(input.rgb);"));
-    assert!(grade.contains("return vec4<f32>(saturate(curve), input.a);"));
     assert_eq!(grade.matches("textureSampleLevel(extra").count(), 3);
 }
 
@@ -307,37 +272,31 @@ fn linked_frame_shader_validates_for_vulkan_and_metal() {
         include_str!("../shaders/dao_frame.wesl"),
         "embedded://paragon/render/shaders/dao_frame.wesl",
     );
-    for hdr in [false, true] {
-        let wgsl = cache
-            .get(0, frame.id(), &[ShaderDefVal::Bool("DAO_HDR_FRAME".into(), hdr)])
-            .unwrap();
-        let module = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|err| panic!("{}", err.emit_to_string(&wgsl)));
-        let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
-            .validate(&module)
-            .unwrap();
-        let shoulder = module
-            .entry_points
-            .iter()
-            .position(|entry| entry.name == "highlight_shoulder");
-        assert_eq!(shoulder.is_some(), hdr);
-        if let Some(shoulder) = shoulder {
-            for (handle, global) in module.global_variables.iter() {
-                assert_eq!(
-                    !info.get_entry_point(shoulder)[handle].is_empty(),
-                    global.binding == Some(naga::ResourceBinding { group: 0, binding: 0 })
-                );
-            }
-        }
-        spv::write_vec(&module, &info, &spv::Options::default(), None).expect("Vulkan SPIR-V");
-        let (_, translation) = msl::write_string(
-            &module,
-            &info,
-            &msl::Options::default(),
-            &msl::PipelineOptions::default(),
-        )
-        .expect("Metal MSL");
-        assert!(translation.entry_point_names.into_iter().all(|entry| entry.is_ok()));
+    let wgsl = cache.get(0, frame.id(), &[]).unwrap();
+    let module = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|err| panic!("{}", err.emit_to_string(&wgsl)));
+    let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
+        .validate(&module)
+        .unwrap();
+    let shoulder = module
+        .entry_points
+        .iter()
+        .position(|entry| entry.name == "highlight_shoulder")
+        .expect("highlight_shoulder entry point");
+    for (handle, global) in module.global_variables.iter() {
+        assert_eq!(
+            !info.get_entry_point(shoulder)[handle].is_empty(),
+            global.binding == Some(naga::ResourceBinding { group: 0, binding: 0 })
+        );
     }
+    spv::write_vec(&module, &info, &spv::Options::default(), None).expect("Vulkan SPIR-V");
+    let (_, translation) = msl::write_string(
+        &module,
+        &info,
+        &msl::Options::default(),
+        &msl::PipelineOptions::default(),
+    )
+    .expect("Metal MSL");
+    assert!(translation.entry_point_names.into_iter().all(|entry| entry.is_ok()));
 }
 
 /// Every row's values fit its uniform, and none but the matrix's reach its slots.

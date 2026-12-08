@@ -156,7 +156,7 @@ pub(crate) fn spawn_stage_set(
             ChildOf(root),
         ))
         .id();
-    let lightmap_srgb = !crate::render::frame_space::vanilla_gamma_enabled();
+    let lightmap_srgb = true;
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
     // The stage's light manager (its constructor 0x00464BE0), its rooms' lights joined, its lists' capacities by the
     // graphics detail (`ApplyQuality` 0x00462210). Its own sun is none: the area's shows.

@@ -79,9 +79,7 @@ struct VignetteTexture(Handle<Image>);
 fn load_texture(mut commands: Commands, install: Res<crate::world::level::Install>, mut images: ResMut<Assets<Image>>) {
     let file = "da_vignette.dds";
     let handle = crate::render::stored_texture(file, install.0.read(file), &mut images).unwrap_or_default();
-    if !crate::render::frame_space::vanilla_gamma_enabled()
-        && let Some(mut image) = images.get_mut(&handle)
-    {
+    if let Some(mut image) = images.get_mut(&handle) {
         // The HDR blend operates on linear RGB. The sRGB texture view decodes RGB and keeps alpha as stored.
         image.texture_descriptor.format = TextureFormat::Rgba8UnormSrgb;
     }

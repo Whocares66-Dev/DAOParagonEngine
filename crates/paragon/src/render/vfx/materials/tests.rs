@@ -1,6 +1,5 @@
 use super::*;
 use crate::render::vfx::asset::EffectLibrary;
-use crate::world::level::pictures::decode_color_as_srgb;
 
 /// Fixture: a tint an object is given.
 const TINT: Vec4 = Vec4::new(0.25, 0.5, 0.75, 0.5);
@@ -9,14 +8,10 @@ const OWN: Vec4 = Vec4::new(2.0, 3.0, 4.0, 1.0);
 
 #[test]
 fn material_colour_uses_frame_space_and_preserves_alpha() {
-    use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+    use crate::render::frame_space::srgb_to_linear_rgb;
 
     let authored = Vec4::new(-0.25, 0.5, 2.0, -0.0);
-    let expected = if vanilla_gamma_enabled() {
-        authored
-    } else {
-        srgb_to_linear_rgb(authored.truncate()).extend(authored.w)
-    };
+    let expected = srgb_to_linear_rgb(authored.truncate()).extend(authored.w);
     assert_eq!(
         rgba_in_frame_space(authored).to_array().map(f32::to_bits),
         expected.to_array().map(f32::to_bits)
@@ -91,14 +86,8 @@ fn decal_and_distortion_can_sample_the_same_texture_in_different_spaces() {
     let linear = library.image(&install, &mut images, "vfx_test", false);
     let srgb = library.image(&install, &mut images, "vfx_test", true);
     assert_eq!(
-        library
-            .image(&install, &mut images, "vfx_test", decode_color_as_srgb())
-            .as_ref(),
-        if decode_color_as_srgb() {
-            srgb.as_ref()
-        } else {
-            linear.as_ref()
-        }
+        library.image(&install, &mut images, "vfx_test", true).as_ref(),
+        srgb.as_ref()
     );
     std::fs::remove_dir_all(&game).unwrap();
     let linear = images.get(&linear.expect("linear texture")).unwrap();

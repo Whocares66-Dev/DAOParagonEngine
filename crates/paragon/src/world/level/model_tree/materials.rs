@@ -1,8 +1,8 @@
 use super::{Assembly, MorphNodeParameters, MorphValue};
 use crate::convert;
-use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::render_path::{PathMaterials, Vanilla};
-use crate::world::level::figure_materials::tint_mask_in_mode;
+use crate::world::level::figure_materials::tint_mask_uniforms;
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::{Loader, ascii_lowercase};
 use bevy::platform::collections::{HashMap, HashSet};
@@ -203,12 +203,7 @@ impl<'a> ModelMaterials<'a> {
                 TINT_MASK_SKIN_LABELS
                     .map(|label| convert::tint_label(&skin, label).map_or(TINT_BLOCK_DEFAULT_COLOUR, |v| v.to_array()))
             });
-            tinted.params.tint_mask = equipment_tint_mask(
-                tinted.params.tint_mask,
-                setup_tint.or(item.copied()),
-                skin,
-                vanilla_gamma_enabled(),
-            );
+            tinted.params.tint_mask = equipment_tint_mask(tinted.params.tint_mask, setup_tint.or(item.copied()), skin);
             // Read by Weapon1.psh alone (`character_material`); a heraldry row with no texture leaves the material's.
             if let Some(name) = self.heraldry
                 && let Some(map) = loader.material_texture(material, "mml_theraldrymap", name)
@@ -223,19 +218,12 @@ impl<'a> ModelMaterials<'a> {
 }
 
 /// Equipment and skin blocks carry authored colours. The inherited mask is already in draw space.
-fn equipment_tint_mask(
-    inherited: [Vec4; 10],
-    authored: Option<[Vec4; 10]>,
-    skin: Option<[[f32; 4]; 4]>,
-    vanilla_gamma: bool,
-) -> [Vec4; 10] {
-    let mut tint = authored.map_or(inherited, |tint| tint_mask_in_mode(tint, vanilla_gamma));
+fn equipment_tint_mask(inherited: [Vec4; 10], authored: Option<[Vec4; 10]>, skin: Option<[[f32; 4]; 4]>) -> [Vec4; 10] {
+    let mut tint = authored.map_or(inherited, tint_mask_uniforms);
     if let Some(mut block) = skin {
-        if !vanilla_gamma {
-            for value in &mut block[2..] {
-                let colour = Vec4::from_array(*value);
-                *value = srgb_to_linear_rgb(colour.truncate()).extend(colour.w).to_array();
-            }
+        for value in &mut block[2..] {
+            let colour = Vec4::from_array(*value);
+            *value = srgb_to_linear_rgb(colour.truncate()).extend(colour.w).to_array();
         }
         let mut colours = tint.map(|value| value.to_array());
         copy_tint_block_to_tint_mask_colors(&mut colours, block);
@@ -262,17 +250,10 @@ mod tint_block_tests {
     use bevy::prelude::*;
 
     #[test]
-    fn equipment_tint_decodes_authored_rgb_only_in_hdr() {
+    fn equipment_tint_decodes_authored_rgb() {
         let colour = Vec4::new(0.5, 0.25, 1.5, -0.0);
         let authored = [colour; 10];
-        let legacy = equipment_tint_mask([Vec4::ZERO; 10], Some(authored), None, true);
-        for (actual, authored) in legacy.into_iter().zip(authored) {
-            assert_eq!(
-                actual.to_array().map(f32::to_bits),
-                authored.to_array().map(f32::to_bits)
-            );
-        }
-        let hdr = equipment_tint_mask([Vec4::ZERO; 10], Some(authored), None, false);
+        let hdr = equipment_tint_mask([Vec4::ZERO; 10], Some(authored), None);
         assert_eq!(hdr[..2], authored[..2]);
         for value in &hdr[2..] {
             assert!(
@@ -293,20 +274,13 @@ mod tint_block_tests {
             [0.5, 0.25, 1.0, 0.4],
             [0.25, 0.5, 1.0, 0.8],
         ];
-        for vanilla_gamma in [true, false] {
-            let tint = equipment_tint_mask(inherited, None, Some(skin), vanilla_gamma);
-            assert_eq!(tint[2..8], inherited[2..8]);
-            assert_eq!(tint[0].truncate(), inherited[0].truncate());
-            assert_eq!(tint[0].w.to_bits(), (-0.0_f32).to_bits());
-            assert_eq!(tint[1].w, 0.75);
-            let expected = if vanilla_gamma {
-                Vec4::from_array(skin[2])
-            } else {
-                Vec4::new(0.21404114, 0.05087609, 1.0, 0.4)
-            };
-            assert!(tint[8].abs_diff_eq(expected, 1e-6));
-            assert_eq!(tint[9].w, 0.8);
-        }
+        let tint = equipment_tint_mask(inherited, None, Some(skin));
+        assert_eq!(tint[2..8], inherited[2..8]);
+        assert_eq!(tint[0].truncate(), inherited[0].truncate());
+        assert_eq!(tint[0].w.to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(tint[1].w, 0.75);
+        assert!(tint[8].abs_diff_eq(Vec4::new(0.21404114, 0.05087609, 1.0, 0.4), 1e-6));
+        assert_eq!(tint[9].w, 0.8);
     }
 
     fn node(name: &str) -> paragon_assets::Node {

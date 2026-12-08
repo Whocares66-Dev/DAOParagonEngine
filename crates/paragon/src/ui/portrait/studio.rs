@@ -7,7 +7,6 @@ use super::{
     Compiling, LAYER, PAPERDOLL, PortraitNames, PortraitRig, Registered, Rig, drawn, figure_camera, figure_meshes,
     gamma_target, light, sitter_look, stand_in_light, unpadded,
 };
-use crate::render::frame_space::{as_stored, vanilla_gamma_enabled};
 use crate::render::material::character::DaoCharacter;
 use crate::scripting::{Draws, rules};
 use crate::world::level::{Install, figures::Paperdoll};
@@ -520,14 +519,14 @@ pub(super) fn make(
             Msaa::Off,
             Camera {
                 order: -2,
-                clear_color: as_stored(Color::srgba(red, green, blue, alpha)).into(),
+                clear_color: Color::srgba(red, green, blue, alpha).into(),
                 ..default()
             },
+            Hdr,
             Transform::default(),
             RenderLayers::layer(LAYER),
             Rig,
         ))
-        .insert_if(Hdr, || !vanilla_gamma_enabled())
         .id();
     studio.current = Some(Current {
         member,

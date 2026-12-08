@@ -2,7 +2,7 @@
 
 use super::{FramePlan, SEMANTICS};
 use crate::render::frame::ColourCurves;
-use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+use crate::render::frame_space::srgb_to_linear_rgb;
 use bevy::prelude::*;
 use bevy::render::Extract;
 use paragon_core::rendering::frame_effects::{FrameEffects, PlannedStep, PlannedValue};
@@ -11,23 +11,21 @@ pub(super) fn extract_plan(
     mut plan: ResMut<FramePlan>,
     effects: Extract<Option<Res<FrameEffects>>>,
     curves: Extract<Option<Res<ColourCurves>>>,
-    mut previous: Local<Option<bool>>,
+    mut active: Local<bool>,
 ) {
     let (Some(effects), Some(curves)) = (effects.as_ref(), curves.as_ref()) else {
-        if previous.take().is_some() {
+        if *active {
+            *active = false;
             *plan = FramePlan::default();
         }
         return;
     };
-    let linear = !vanilla_gamma_enabled();
-    if *previous == Some(linear) && !effects.is_changed() && !curves.is_changed() && !plan.is_added() {
+    if *active && !effects.is_changed() && !curves.is_changed() && !plan.is_added() {
         return;
     }
-    *previous = Some(linear);
+    *active = true;
     *plan = FramePlan::of(effects, curves);
-    if linear {
-        linearize_bloom_brightness(&mut plan);
-    }
+    linearize_bloom_brightness(&mut plan);
 }
 
 pub(super) fn linearize_bloom_brightness(plan: &mut FramePlan) {

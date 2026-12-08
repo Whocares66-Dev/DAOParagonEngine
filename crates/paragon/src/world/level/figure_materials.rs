@@ -1,7 +1,7 @@
 //! The materials of a figure's parts: the character shader's, the eye's, the tinted bakes and the hair's passes.
 
 use crate::convert;
-use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::lights::uniform_rgba;
 use crate::render::material::{
     character::{DaoCharacter, DaoCharacterParams, FaceMaps},
@@ -35,18 +35,12 @@ fn vector_array<const N: usize>(text: &str) -> Option<[Vec4; N]> {
     Some(vectors)
 }
 
-pub(super) fn tint_mask_in_mode(mut tint: [Vec4; 10], vanilla_gamma: bool) -> [Vec4; 10] {
-    if !vanilla_gamma {
-        // The first two vectors are mask weights. The remaining eight are diffuse and specular colours.
-        for colour in &mut tint[2..] {
-            *colour = srgb_to_linear_rgb(colour.truncate()).extend(colour.w);
-        }
+pub(super) fn tint_mask_uniforms(mut tint: [Vec4; 10]) -> [Vec4; 10] {
+    // The first two vectors are mask weights. The remaining eight are diffuse and specular colours.
+    for colour in &mut tint[2..] {
+        *colour = srgb_to_linear_rgb(colour.truncate()).extend(colour.w);
     }
     tint
-}
-
-fn tint_mask_uniforms(tint: [Vec4; 10]) -> [Vec4; 10] {
-    tint_mask_in_mode(tint, vanilla_gamma_enabled())
 }
 
 pub(super) fn set_character_lamps(params: &mut DaoCharacterParams, lamps: &[LevelLamp], lighting: &ObjectLighting) {

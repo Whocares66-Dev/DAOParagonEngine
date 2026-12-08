@@ -20,5 +20,4 @@ mod sampler;
 
 pub use device::{AlphaTest, Draw, FadeMode, draw};
 pub use pipeline::apply;
-pub(super) use pipeline::hdr_frame_shader_def;
 pub use sampler::Sampler;

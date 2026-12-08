@@ -99,23 +99,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // the authored opacity directly in linear light (since srgb_to_linear is monotonic,
         // srgb_to_linear(min(a, max(rgb_srgb))) == min(srgb_to_linear(a), max(rgb_lin))) and
         // scale additive emissives into linear HDR radiance headroom.
-        @if(DAO_HDR_FRAME) {
-            const ADDV_HDR_GAIN: f32 = 4.0;
-            let peak = max(max(tinted.r, tinted.g), tinted.b);
-            let alpha_lin = min(srgb_to_linear_extended(vec3<f32>(saturate(tinted.a))).x, peak);
-            out = vec4<f32>(tinted.rgb * ADDV_HDR_GAIN, alpha_lin);
-        }
-        @if(!DAO_HDR_FRAME)
-        out = vec4<f32>(tinted.rgb, min(tinted.a, max(max(tinted.r, tinted.g), tinted.b)));
+        const ADDV_HDR_GAIN: f32 = 4.0;
+        let peak = max(max(tinted.r, tinted.g), tinted.b);
+        let alpha_lin = min(srgb_to_linear_extended(vec3<f32>(saturate(tinted.a))).x, peak);
+        out = vec4<f32>(tinted.rgb * ADDV_HDR_GAIN, alpha_lin);
     } else {
         // vfx0.psh: the colour times the multiplier, fogged by max(the share kept, the cap's
         // floor), its alpha times the multiplier's; drawn SRCALPHA, INVSRCALPHA.
         let kept = max(in.fog, material.misc.x);
         let fog = material.fog_colour.rgb;
-        @if(DAO_HDR_FRAME)
         let rgb = mix_hdr_fog(tinted.rgb, fog, kept);
-        @if(!DAO_HDR_FRAME)
-        let rgb = kept * (tinted.rgb - fog) + fog;
         out = vec4<f32>(rgb, tinted.a);
     }
     if (material.misc.w > 0.5 && out.a <= 0.0) {

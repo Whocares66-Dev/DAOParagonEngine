@@ -56,10 +56,7 @@ fn apply_fog(colour: vec3<f32>, to_eye: vec3<f32>, fog_colour: vec4<f32>, fog_pa
     if (fog_params.y > 0.0) {
         let d2 = dot(to_eye, to_eye);
         let kept = max(min(exp(-d2 * fog_colour.w), 1.0), fog_params.x);
-        @if(DAO_HDR_FRAME)
         return mix_hdr_fog(colour, fog_colour.rgb, kept);
-        @if(!DAO_HDR_FRAME)
-        return fog_colour.rgb + kept * (colour - fog_colour.rgb);
     }
     return colour;
 }
@@ -106,20 +103,13 @@ fn unpack_dx9_normal(texel: vec4<f32>) -> vec3<f32> {
 }
 
 fn frame_colour(colour: vec3<f32>) -> vec3<f32> {
-    @if(DAO_HDR_FRAME)
     return max(colour, vec3<f32>(0.0));
-    @if(!DAO_HDR_FRAME)
-    return saturate(colour);
 }
 
 fn tint_divide(colour: vec3<f32>, tint: vec4<f32>) -> vec3<f32> {
     let divisor = vec3<f32>(1.0) - tint.rgb;
-    @if(DAO_HDR_FRAME)
     let safe_divisor = select(divisor, vec3<f32>(0.0001), abs(divisor) < vec3<f32>(0.0001));
-    @if(DAO_HDR_FRAME)
     return frame_colour(colour / safe_divisor) * (1.0 - tint.a);
-    @if(!DAO_HDR_FRAME)
-    return saturate(colour / divisor) * (1.0 - tint.a);
 }
 
 // Bevy world axes to the original game's axes.

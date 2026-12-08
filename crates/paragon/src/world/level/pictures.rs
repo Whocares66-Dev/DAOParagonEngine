@@ -14,10 +14,6 @@ use paragon_core::rendering::texture_manager::{
     MISSING_TEXTURE, TextureLoad, texture_cache_name, texture_manager_load,
 };
 
-pub(crate) fn decode_color_as_srgb() -> bool {
-    !crate::render::frame_space::vanilla_gamma_enabled()
-}
-
 /// Material slots whose RGB channels carry authored sRGB color. Hardware `*Srgb` formats decode RGB
 /// to linear while keeping alpha linear (preserving `mml_tSpecularMask`'s alpha gloss exponent).
 pub(crate) fn slot_is_color_texture(slot: &str) -> bool {
@@ -221,11 +217,7 @@ impl Loader<'_> {
     /// The texture `name` a material object binds to its parameter `slot`, with the sampler its pass gives that
     /// parameter ([`MaterialObject::sampler`]). The slot determines whether the RGB channels carry color.
     pub(super) fn object_image(&mut self, object: &MaterialObject, slot: &str, name: &str) -> Option<Handle<Image>> {
-        self.image_sampled(
-            name,
-            decode_color_as_srgb() && slot_is_color_texture(slot),
-            object.sampler(slot),
-        )
+        self.image_sampled(name, slot_is_color_texture(slot), object.sampler(slot))
     }
 
     /// [`Self::image`] with a sampler: the Image holds the sampler in Bevy, so it is part of the cache's key.
@@ -299,7 +291,7 @@ impl Loader<'_> {
         let key = lower.strip_suffix(".mao").unwrap_or(&lower);
         match self.object(key) {
             Some(object) => self.object_image(&object, slot, name),
-            None => self.image(name, decode_color_as_srgb() && slot_is_color_texture(slot)),
+            None => self.image(name, slot_is_color_texture(slot)),
         }
     }
 
@@ -338,24 +330,17 @@ impl Loader<'_> {
             .install
             .read(&file)
             .and_then(|b| paragon_assets::Cube::decode(&b))
-            .map(|cube| self.images.add(convert::cube_image(&cube, decode_color_as_srgb())))
+            .map(|cube| self.images.add(convert::cube_image(&cube, true)))
             .map_err(|e| self.cache.missing.push(format!("{file}: {e}")))
             .ok();
         self.cache.cubes.insert(file, made.clone());
         made.unwrap_or_else(|| self.defaults.black_cube.clone())
     }
 
-    /// A tinted sRGB bake made on the pool. The legacy gamma path samples its pixels as stored.
+    /// A tinted sRGB bake made on the pool.
     pub(super) fn bake(&mut self, kind: Bake, look: &convert::FaceLook) -> Handle<Image> {
         let look = look.clone();
-        let srgb = decode_color_as_srgb();
-        self.later(move |install| {
-            let mut image = baked(install, kind, &look)?;
-            if !srgb {
-                image.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
-            }
-            Ok(image)
-        })
+        self.later(move |install| baked(install, kind, &look))
     }
 }
 

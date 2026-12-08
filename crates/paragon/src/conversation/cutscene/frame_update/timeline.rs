@@ -8,7 +8,7 @@ use crate::conversation::cutscene::binding::set_visible;
 use crate::conversation::cutscene::loading::finish;
 use crate::conversation::cutscene::{CutsceneSound, Cutscenes, Playing};
 use crate::conversation::dialogue::open_conversation::Dialogue;
-use crate::render::frame_space::linearize_unclamped_if_hdr;
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::scripting::{ScriptCache, rules as seam};
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
@@ -106,7 +106,7 @@ pub(super) fn update_player(playing: &mut Playing, dt: f32, world: &mut paragon_
             .chain(&mut playing.cut.henchman_actions)
         {
             if let Kind::SetFog(fog) = &mut action.kind {
-                fog.color = linearize_unclamped_if_hdr(Vec3::from_array(fog.color)).to_array();
+                fog.color = srgb_to_linear_rgb(Vec3::from_array(fog.color)).to_array();
             }
         }
     }

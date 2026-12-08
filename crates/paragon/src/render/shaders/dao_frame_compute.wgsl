@@ -9,7 +9,7 @@ struct PassValues {
 @group(0) @binding(2) var point_sampler: sampler;
 @group(0) @binding(3) var linear_sampler: sampler;
 @group(0) @binding(4) var<uniform> values: PassValues;
-@group(0) @binding(5) var destination: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(5) var destination: texture_storage_2d<rgba16float, write>;
 // Each downsample entry point uses one of these depth views at binding 6.
 @group(0) @binding(6) var depth: texture_depth_multisampled_2d;
 @group(0) @binding(6) var depth_single: texture_depth_2d;
@@ -91,10 +91,19 @@ fn blur(coord: vec2<u32>, lane: u32, axis: vec2<f32>, kind: u32) {
     store(coord, colour);
 }
 
+// Keep in sync with dao_frame.wesl. Bloom compositing is shared through the raster blend pass.
+fn hdr_bloom_mask(c: vec4<f32>, brightness: f32, contrast: f32) -> vec4<f32> {
+    let rgb = max(c.rgb, vec3<f32>(0.0));
+    let energy = max(dot(rgb, LUMA), 0.6 * max(rgb.r, max(rgb.g, rgb.b)));
+    let weight = max(energy + brightness, 0.0) * max(1.0 + contrast, 0.0);
+    let mask_rgb = rgb * weight;
+    return vec4<f32>(mask_rgb / (1.0 + 0.15 * mask_rgb), saturate(c.a * weight));
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn bloom_mask(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = textureSampleLevel(source, point_sampler, uv_at(id.xy), 0.0);
-    store(id.xy, saturate(c * (dot(c.rgb, LUMA) + value(0u)) * (1.0 + value(1u))));
+    store(id.xy, hdr_bloom_mask(c, value(0u), value(1u)));
 }
 
 @compute @workgroup_size(64, 1, 1)

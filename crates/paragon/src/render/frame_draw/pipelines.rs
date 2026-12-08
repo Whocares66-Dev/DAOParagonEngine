@@ -97,16 +97,10 @@ pub(super) fn init_pipelines(
             ),
         )
     };
-    let compute = [
-        (
-            TextureFormat::Rgba8Unorm,
-            "embedded://paragon/render/shaders/dao_frame_compute.wgsl",
-        ),
-        (
-            TextureFormat::Rgba16Float,
-            "embedded://paragon/render/shaders/dao_frame_compute_hdr.wgsl",
-        ),
-    ]
+    let compute = [(
+        TextureFormat::Rgba16Float,
+        "embedded://paragon/render/shaders/dao_frame_compute.wgsl",
+    )]
     .into_iter()
     .map(|(format, path)| {
         let entries = BindGroupLayoutEntries::sequential(
@@ -232,7 +226,6 @@ fn prepare_shoulder(pipelines: &mut FramePipelines, cache: &PipelineCache) {
             vertex: pipelines.vertex.clone(),
             fragment: Some(FragmentState {
                 shader: pipelines.frame_shader.clone(),
-                shader_defs: vec![ShaderDefVal::Bool("DAO_HDR_FRAME".into(), true)],
                 entry_point: Some("highlight_shoulder".into()),
                 targets: vec![Some(ColorTargetState {
                     format: TextureFormat::Rgba16Float,
@@ -290,10 +283,7 @@ pub(super) fn prepare_pipelines(
                 Family::Frame => pipelines.frame_shader.clone(),
                 Family::Dof => pipelines.dof_shader.clone(),
             };
-            let shader_defs = vec![
-                ShaderDefVal::Bool("DAO_HDR_FRAME".into(), format == TextureFormat::Rgba16Float),
-                ShaderDefVal::Bool("DAO_DOF_MSAA".into(), multisampled_depth),
-            ];
+            let shader_defs = vec![ShaderDefVal::Bool("DAO_DOF_MSAA".into(), multisampled_depth)];
             let descriptor = RenderPipelineDescriptor {
                 label: Some(format!("dao_frame_{}", semantic.entry).into()),
                 layout: vec![layout],

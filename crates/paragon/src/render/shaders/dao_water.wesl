@@ -122,10 +122,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var colour = frame_colour(fresnel * (mirrored - diffuse) + diffuse);
 
     let kept = max(fog_kept, material.water_fog.y);
-    @if(DAO_HDR_FRAME)
     colour = mix_hdr_fog(colour, material.fog_colour.rgb, kept);
-    @if(!DAO_HDR_FRAME)
-    colour = kept * (colour - material.fog_colour.rgb) + material.fog_colour.rgb;
     // The game's 8-bit target clamped the alpha; a float target must (elgara-agent).
     return vec4<f32>(colour, saturate(alpha));
 }

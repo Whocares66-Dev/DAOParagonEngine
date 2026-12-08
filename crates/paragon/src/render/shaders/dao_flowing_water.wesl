@@ -117,10 +117,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     colour = material.psh[0].w * (vertex_colour.rgb - colour) + colour;   // lrp(c4.w, v2, r0)
 
     let kept = max(fog_kept, material.water_fog.y);
-    @if(DAO_HDR_FRAME)
     colour = mix_hdr_fog(colour, material.fog_colour.rgb, kept);
-    @if(!DAO_HDR_FRAME)
-    colour = kept * (colour - material.fog_colour.rgb) + material.fog_colour.rgb;
     // The game's 8-bit target clamped the colour and alpha; a float target must.
     return vec4<f32>(frame_colour(colour), saturate(alpha));
 }

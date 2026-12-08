@@ -11,12 +11,10 @@ pub(crate) fn atmosphere_uniforms(
     value: &dyn Fn(&str) -> Option<Vec<f32>>,
     sun: Vec3,
     has_dome: bool,
-    vanilla_gamma: bool,
 ) -> (DaoSkyParams, Option<DaoCloudsParams>) {
     let values = |name: &str| {
         let mut values = value(name)?;
-        if !vanilla_gamma
-            && matches!(name, "AtmoSunColor" | "AtmoFogColor" | "CloudColor")
+        if matches!(name, "AtmoSunColor" | "AtmoFogColor" | "CloudColor")
             && let Some(rgb) = values.first_chunk_mut::<3>()
         {
             *rgb = srgb_to_linear_rgb(Vec3::from_array(*rgb)).to_array();
@@ -109,15 +107,11 @@ mod tests {
             "AtmoSunIntensity" | "CloudRangeMultiplier2" => Some(vec![0.5]),
             _ => None,
         };
-        let (legacy, legacy_clouds) = atmosphere_uniforms(&value, Vec3::NEG_Z, true, true);
-        let (hdr, hdr_clouds) = atmosphere_uniforms(&value, Vec3::NEG_Z, true, false);
+        let (hdr, hdr_clouds) = atmosphere_uniforms(&value, Vec3::NEG_Z, true);
         let sun = |sky: DaoSkyParams| Vec3::new(sky.params[1].w, sky.params[2].w, sky.params[3].w);
         let linear = srgb_to_linear_rgb(authored);
-        assert_eq!(sun(legacy), authored * 0.5);
         assert_eq!(sun(hdr), linear * 0.5);
-        assert_eq!(legacy.fog_colour, authored.extend(1.0));
         assert_eq!(hdr.fog_colour, linear.extend(1.0));
-        assert_eq!(legacy_clouds.unwrap().cloud[1], authored.extend(0.5));
         assert_eq!(hdr_clouds.unwrap().cloud[1], linear.extend(0.5));
     }
 }

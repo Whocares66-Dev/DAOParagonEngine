@@ -1,7 +1,7 @@
 //! Figure framing and the portrait lighting rig.
 
 use super::Aim;
-use crate::render::frame_space::linearize_unclamped_if_hdr;
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::material::{character::DaoCharacterParams, static_mesh::PointLight};
 use crate::transforms::head_transform;
 use crate::vector::{ToCore, ToGlam};
@@ -104,7 +104,7 @@ pub(crate) fn read_rig(mut commands: Commands, install: Option<Res<Install>>, ri
     let mut lights = [(Vec3::ZERO, 0.0, Vec3::ZERO); 3];
     if let Some(rig) = layout(&format!("{PORTRAIT_LIGHT_RIG}.mmh")) {
         for (slot, lamp) in lights.iter_mut().zip(rig.lamps.iter().filter(|l| l.affect_domain == 1)) {
-            let colour = linearize_unclamped_if_hdr(Vec3::from_array(lamp.colour));
+            let colour = srgb_to_linear_rgb(Vec3::from_array(lamp.colour));
             *slot = (colour, lamp.radius, Vec3::from_array(lamp.at));
         }
     }

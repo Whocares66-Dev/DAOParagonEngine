@@ -4,7 +4,7 @@
 //! (`render::dynamic_mesh`), as the game fills its particle pool's one buffer each frame (#400).
 
 use crate::render::dynamic_mesh::VertexWrites;
-use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::material::{effects::ATTRIBUTE_VFX_BINORMAL, effects::ATTRIBUTE_VFX_FRAME};
 use crate::vector::ToGlam;
 use bevy::camera::primitives::Aabb;
@@ -43,12 +43,8 @@ const UNUSED_TANGENT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 const UNUSED_BINORMAL: [f32; 3] = [0.0, 1.0, 0.0];
 
 /// Particle age maps supply authored RGB. Alpha controls both blending and distortion strength.
-pub(in crate::render) fn vertex_colour(colour: Vec4, hdr: bool) -> Vec4 {
-    if hdr {
-        srgb_to_linear_rgb(colour.truncate()).extend(colour.w)
-    } else {
-        colour
-    }
+pub(in crate::render) fn vertex_colour(colour: Vec4) -> Vec4 {
+    srgb_to_linear_rgb(colour.truncate()).extend(colour.w)
 }
 
 /// The triangles of `quads` quads, each over its own four corners.
@@ -158,7 +154,6 @@ pub(crate) fn write_quads(
     let normals = clear_vec3(&mut normals.1);
     let tangents = clear_vec4(&mut tangents.1);
     let binormals = clear_vec3(&mut binormals.1);
-    let hdr = !vanilla_gamma_enabled();
     for quad in quads {
         let (normal, tangent, binormal) = facing(&quad);
         for v in quad.corners {
@@ -166,7 +161,7 @@ pub(crate) fn write_quads(
             positions.push(v.at.to_array());
             uvs.push([u, across]);
             frames.push([frame, alternate]);
-            colours.push(vertex_colour(Vec4::from_array(v.colour), hdr).to_array());
+            colours.push(vertex_colour(Vec4::from_array(v.colour)).to_array());
             normals.push(normal.to_array());
             tangents.push(tangent.to_array());
             binormals.push(binormal.to_array());
@@ -207,10 +202,9 @@ mod tests {
     use paragon_core::rendering::emitter::fill::{Corner, Quad};
 
     #[test]
-    fn particle_vertex_colour_matches_gamma_and_hdr_frame_space() {
+    fn particle_vertex_colour_decodes_rgb_and_preserves_alpha() {
         let authored = Vec4::new(0.04045, 0.5, 1.5, 0.35);
-        assert_eq!(vertex_colour(authored, false), authored);
-        let linear = vertex_colour(authored, true);
+        let linear = vertex_colour(authored);
         assert!(linear.abs_diff_eq(Vec4::new(0.003_130_805, 0.214_041_14, 2.537_155_2, 0.35), 5e-7));
         assert_eq!(linear.w, authored.w);
     }

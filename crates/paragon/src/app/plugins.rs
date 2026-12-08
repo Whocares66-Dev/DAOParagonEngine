@@ -40,9 +40,6 @@ pub(super) fn add_engine_plugins(app: &mut App) {
             // polled.
             .disable::<bevy::gilrs::GilrsPlugin>()
             .set(bevy::log::LogPlugin {
-                // Bevy warns once that a 3D camera's request for the sRGB compositing space resolves to linear;
-                // frame_space.rs sets it right after.
-                filter: format!("{},bevy_render::view::composition=error", bevy::log::DEFAULT_FILTER),
                 // PARAGON_LOG_JSON=<file>: the log as JSON lines too, whole, for paragon/log (#86).
                 custom_layer: log_json::layer,
                 ..default()
@@ -122,7 +119,6 @@ pub(super) fn add_game_plugins(app: &mut App, game: &std::path::Path) {
         .add_plugins(render::screenshot::ScreenshotPlugin)
         .add_plugins((
             ui::hud::HudPlugin,
-            render::frame_space::FrameSpacePlugin,
             ui::video::VideoPlugin,
             creature::face::FacePlugin,
             ui::loadscreen::LoadScreenPlugin,

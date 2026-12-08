@@ -72,10 +72,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (zenith > 0.0015708) {
         let f = saturate(exp(-(d.z * d.z * d.z) / (0.0636620 * zenith)));
         let cap = 1.0 - material.fog.x;
-        @if(DAO_HDR_FRAME)
         colour = mix_hdr_fog(lin, material.fog_colour.rgb, 1.0 - f * cap);
-        @if(!DAO_HDR_FRAME)
-        colour = lin + f * cap * (material.fog_colour.rgb - lin);
     }
 
     // The disc, along the way to the sun (Sky.vsh's TEXCOORD2 from mml_vSkyParams[5..8]).

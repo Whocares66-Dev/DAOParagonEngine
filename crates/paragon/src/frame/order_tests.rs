@@ -131,7 +131,6 @@ fn game_app() -> App {
         .add_plugins(crate::render::screenshot::ScreenshotPlugin)
         .add_plugins((
             crate::ui::hud::HudPlugin,
-            crate::render::frame_space::FrameSpacePlugin,
             crate::ui::video::VideoPlugin,
             crate::creature::face::FacePlugin,
             crate::ui::loadscreen::LoadScreenPlugin,

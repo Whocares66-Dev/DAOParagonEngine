@@ -5,7 +5,6 @@ use super::{
     abi::{GpuFrame, GpuInput},
     mesh::mesh_room,
 };
-use crate::render::frame_space::vanilla_gamma_enabled;
 use crate::render::vfx::emitter::{EmitterSim, fill::vertex_colour};
 use crate::vector::{ToCore, ToGlam};
 use bevy::camera::primitives::Aabb;
@@ -151,7 +150,6 @@ impl GpuVfx {
         let mut pad = LEAST_BOX_PAD;
         let fade_scale = if tangents { 1.0 } else { frame.scale };
         let color_multiplier = Vec4::from_array(live.colour);
-        let hdr = !vanilla_gamma_enabled();
         if particles.is_empty() {
             state.slots.clear();
             if let Some(update) = self.updates.get_mut(&mesh_id) {
@@ -189,7 +187,7 @@ impl GpuVfx {
                 input.normal = p.axes.normal.glam().extend(f32::from(tangents));
                 input.color = Vec4::from_array(color) * color_multiplier;
                 input.color.w *= opacity;
-                input.color = vertex_colour(input.color.map(|channel| channel.clamp(0.0, 1.0)), hdr);
+                input.color = vertex_colour(input.color.map(|channel| channel.clamp(0.0, 1.0)));
 
                 // Component-wise extents of an oriented rectangle, without building its vertices.
                 let extent = (p.axes.a * (x * scale)).glam().abs() + (p.axes.b * (y * scale)).glam().abs();

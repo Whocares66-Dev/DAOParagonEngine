@@ -1,6 +1,5 @@
 //! Offscreen figure targets and readback shared by portraits and paperdolls.
 
-use crate::render::frame_space::vanilla_gamma_enabled;
 use crate::render::material::character::DaoCharacter;
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
@@ -54,8 +53,7 @@ pub(crate) fn figure_meshes(
     (count, count != 0 && settled)
 }
 
-/// The camera's output contains sRGB bytes in either mode. In HDR the final blit encodes the linear,
-/// tone-mapped image through the sRGB attachment. Vanilla gamma stores the shader output directly.
+/// Offscreen sRGB attachment storing the tone-mapped linear HDR render as sRGB bytes.
 pub(crate) fn gamma_target(images: &mut Assets<Image>, width: u32, height: u32) -> Handle<Image> {
     let mut image = Image::new_uninit(
         Extent3d {
@@ -64,34 +62,21 @@ pub(crate) fn gamma_target(images: &mut Assets<Image>, width: u32, height: u32) 
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        target_format(vanilla_gamma_enabled()),
+        TextureFormat::Rgba8UnormSrgb,
         default(),
     );
     image.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
     images.add(image)
 }
 
-fn target_format(vanilla_gamma: bool) -> TextureFormat {
-    if vanilla_gamma {
-        TextureFormat::Rgba8Unorm
-    } else {
-        TextureFormat::Rgba8UnormSrgb
-    }
-}
-
-/// Camera components paired with [`gamma_target`]. The caller adds `Hdr` in HDR mode for a linear
+/// Camera components paired with [`gamma_target`]. The caller adds `Hdr` for a linear
 /// `Rgba16Float` main pass.
 pub(crate) fn figure_camera(image: &Handle<Image>, fov: f32, near: f32, far: f32) -> impl Bundle {
-    let (tonemapping, dither) = if vanilla_gamma_enabled() {
-        (Tonemapping::None, DebandDither::Disabled)
-    } else {
-        (Tonemapping::SomewhatBoringDisplayTransform, DebandDither::Enabled)
-    };
     (
         Camera3d::default(),
         RenderTarget::Image(image.clone().into()),
-        tonemapping,
-        dither,
+        Tonemapping::SomewhatBoringDisplayTransform,
+        DebandDither::Enabled,
         Projection::Perspective(PerspectiveProjection {
             fov: fov.to_radians(),
             near,
@@ -142,15 +127,9 @@ mod tests {
         let tonemapping = camera.get::<Tonemapping>().unwrap();
         let dither = camera.get::<DebandDither>().unwrap();
 
-        if vanilla_gamma_enabled() {
-            assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
-            assert_eq!(*tonemapping, Tonemapping::None);
-            assert_eq!(*dither, DebandDither::Disabled);
-        } else {
-            assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
-            assert_eq!(*tonemapping, Tonemapping::SomewhatBoringDisplayTransform);
-            assert_eq!(*dither, DebandDither::Enabled);
-        }
+        assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
+        assert_eq!(*tonemapping, Tonemapping::SomewhatBoringDisplayTransform);
+        assert_eq!(*dither, DebandDither::Enabled);
         assert!(
             image
                 .texture_descriptor

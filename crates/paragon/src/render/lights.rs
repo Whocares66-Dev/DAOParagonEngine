@@ -11,7 +11,7 @@
 //!    dynamic group chosen, and its dynamic register bound on a copy of its material while a light is held;
 //! 4. [`flicker_statics`]: each flickering lamp updates its shared entry in the scene light buffer.
 
-use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::vector::ToCore;
 use crate::world::level::lights::LevelLights;
 use bevy::prelude::*;
@@ -52,23 +52,14 @@ pub struct EffectLit<M: Material> {
     own: Handle<M>,
 }
 
-pub(crate) fn uniform_rgb_in_mode(rgb: Vec3, vanilla_gamma: bool) -> Vec3 {
-    if vanilla_gamma {
-        rgb
-    } else {
-        // Light and VFX uniforms can use signed values.
-        let linear = srgb_to_linear_rgb(rgb.abs());
-        Vec3::new(
-            linear.x.copysign(rgb.x),
-            linear.y.copysign(rgb.y),
-            linear.z.copysign(rgb.z),
-        )
-    }
-}
-
-/// Authored RGB in the frame's working space.
+/// Authored RGB decoded into linear light, preserving signed values for lights and VFX uniforms.
 pub(crate) fn uniform_rgb(rgb: Vec3) -> Vec3 {
-    uniform_rgb_in_mode(rgb, vanilla_gamma_enabled())
+    let linear = srgb_to_linear_rgb(rgb.abs());
+    Vec3::new(
+        linear.x.copysign(rgb.x),
+        linear.y.copysign(rgb.y),
+        linear.z.copysign(rgb.z),
+    )
 }
 
 /// Convert RGB while preserving alpha or any unrelated scalar packed into w.
@@ -76,8 +67,8 @@ pub(crate) fn uniform_rgba(rgba: Vec4) -> Vec4 {
     uniform_rgb(rgba.truncate()).extend(rgba.w)
 }
 
-fn light_colour(rgba: Vec4, factor: f32, vanilla_gamma: bool) -> Vec4 {
-    (uniform_rgb_in_mode(rgba.truncate(), vanilla_gamma) * factor).extend(rgba.w)
+fn light_colour(rgba: Vec4, factor: f32) -> Vec4 {
+    (uniform_rgb(rgba.truncate()) * factor).extend(rgba.w)
 }
 
 pub struct SceneLightsPlugin;

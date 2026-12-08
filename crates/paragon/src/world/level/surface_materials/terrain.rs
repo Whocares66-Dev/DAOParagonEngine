@@ -1,5 +1,5 @@
 use super::{fog_uniforms, parameter_vectors, sun_uniforms};
-use crate::render::frame_space::{linearize_unclamped_if_hdr, vanilla_gamma_enabled};
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::material::vector;
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::Loader;
@@ -59,10 +59,10 @@ impl Loader<'_> {
             // ChooseForLevel 0x00464310, which chooses the ambient group only then), and every terrain draw of the
             // unmodified game has it 0 (the Fade's, frame_capture 2026-10-23, #206: the room layouts' (0.24, 0.29,
             // 0.18) on its props alone).
-            ambient: linearize_unclamped_if_hdr(tint_add.truncate()).extend(1.0),
+            ambient: srgb_to_linear_rgb(tint_add.truncate()).extend(1.0),
             // Terrain2.vsh's v1 is c4 + mml_vTintAddValue, added after the lightmap (c4 is 0, below).
             specular: parameter_vectors(object, "mml_vspecularcolor")
-                .map(|colour| linearize_unclamped_if_hdr(colour.truncate()).extend(colour.w)),
+                .map(|colour| srgb_to_linear_rgb(colour.truncate()).extend(colour.w)),
             model: Vec4::new(
                 paragon_core::rendering::material_instance::TerrainModel::of(&object.pixel_shader)
                     .map_or(0.0, |m| m as u32 as f32),
@@ -126,7 +126,7 @@ impl Loader<'_> {
         } else if atlas.is_empty() {
             None
         } else {
-            self.image_or_none(&atlas, !vanilla_gamma_enabled(), object.sampler("mml_tlightmap"))
+            self.image_or_none(&atlas, true, object.sampler("mml_tlightmap"))
         }
         .unwrap_or(missing);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
@@ -136,7 +136,7 @@ impl Loader<'_> {
             // object whose owner's flags hold 0x10000 (`ChooseLightsOf` 0x004654E0, the test at 0x00465533), which
             // `CreateMaterialInstance` sets for the prop category alone, and a vista's category sets 0x800 (Vista.mat:
             // RenderClass "Opaque, Vista"); not captured for a vista.
-            ambient: linearize_unclamped_if_hdr(tint_add.truncate()).extend(1.0),
+            ambient: srgb_to_linear_rgb(tint_add.truncate()).extend(1.0),
             opacity: Vec4::new(
                 parameter("mml_fopacitymultiplier")
                     .and_then(|v| v.trim().parse().ok())

@@ -14,9 +14,7 @@
 //! every detail draws the rows here (noted on #358).
 
 use crate::render::frame::FramePlan;
-use crate::render::frame_space::vanilla_gamma_enabled;
-use crate::render::state::hdr_frame_shader_def;
-use bevy::asset::{AssetEventSystems, embedded_asset};
+use bevy::asset::embedded_asset;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::tonemapping::tonemapping;
 use bevy::ecs::schedule::ScheduleConfigs;
@@ -27,10 +25,9 @@ use bevy::render::render_resource::{Extent3d, TextureFormat, TextureView};
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::view::ViewTarget;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
-use bevy::shader::{Shader, ShaderDefVal};
 use paragon_core::rendering::frame_effects::effect_file::TargetSize;
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 mod pipelines;
 mod plan;
@@ -136,7 +133,6 @@ impl Plugin for FrameDrawPlugin {
         embedded_asset!(app, "shaders/dao_frame.wesl");
         embedded_asset!(app, "shaders/dao_dof.wesl");
         embedded_asset!(app, "shaders/dao_frame_compute.wgsl");
-        embedded_asset!(app, "shaders/dao_frame_compute_hdr.wgsl");
         app.add_plugins(ExtractResourcePlugin::<FadeMasks>::default())
             .add_systems(Startup, load_masks);
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -155,24 +151,6 @@ impl Plugin for FrameDrawPlugin {
                 ),
             )
             .add_systems(Core3d, frame_effect_systems());
-        app.add_systems(PostUpdate, specialize_tree_shader.before(AssetEventSystems));
-    }
-}
-
-/// SpeedTree specializes its vertex layout separately from the DAO material state.
-fn specialize_tree_shader(assets: Res<AssetServer>, mut shaders: ResMut<Assets<Shader>>) {
-    static FRAME_DEFS: LazyLock<[ShaderDefVal; 2]> =
-        LazyLock::new(|| [hdr_frame_shader_def(false), hdr_frame_shader_def(true)]);
-    let Some(tree) = assets.get_handle::<Shader>("embedded://paragon/render/shaders/dao_tree.wesl") else {
-        return;
-    };
-    let frame_def = &FRAME_DEFS[usize::from(!vanilla_gamma_enabled())];
-    if shaders
-        .get(&tree)
-        .is_some_and(|shader| !shader.shader_defs.contains(frame_def))
-        && let Some(mut shader) = shaders.get_mut(&tree)
-    {
-        shader.shader_defs.push(frame_def.clone());
     }
 }
 

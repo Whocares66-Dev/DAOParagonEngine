@@ -1,5 +1,5 @@
 use super::{fog_uniforms, sun_uniforms};
-use crate::render::frame_space::linearize_unclamped_if_hdr;
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::material::{
     static_mesh::{DaoStatic, DaoStaticParams, STATIC_INSTANCES, StaticInstance},
     vector,
@@ -122,12 +122,12 @@ impl Loader<'_> {
 
         let variant = object.static_variant().unwrap_or(StaticVariant::Opaque);
         let mut params = DaoStaticParams {
-            ambient: linearize_unclamped_if_hdr(ambient).extend(1.0),
+            ambient: srgb_to_linear_rgb(ambient).extend(1.0),
             ..default()
         };
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
-            params.tint = linearize_unclamped_if_hdr(tint.truncate()).extend(tint.w);
+            params.tint = srgb_to_linear_rgb(tint.truncate()).extend(tint.w);
         }
         if let Some(falloff) = parameter("mml_vfalloffparams").and_then(vector) {
             params.falloff = falloff;

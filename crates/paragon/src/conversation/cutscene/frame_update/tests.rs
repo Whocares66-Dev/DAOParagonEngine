@@ -80,7 +80,7 @@ fn cutscene_animatic_requests_movie_once_and_finishes_the_cut() {
 #[test]
 fn cutscene_fog_override_uses_frame_space_once() {
     use crate::conversation::cutscene::picture::set_fog_override;
-    use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+    use crate::render::frame_space::srgb_to_linear_rgb;
     use crate::render::render_path::{FogRecord, SetFogOverride};
     use paragon_formats::cutscene::Fog;
 
@@ -102,11 +102,7 @@ fn cutscene_fog_override_uses_frame_space_once() {
         update_player(&mut playing, 0.5, &mut rules),
         PlayerUpdate::Step { .. }
     ));
-    let expected = if vanilla_gamma_enabled() {
-        authored
-    } else {
-        srgb_to_linear_rgb(authored)
-    };
+    let expected = srgb_to_linear_rgb(authored);
 
     let mut app = App::new();
     app.add_message::<SetFogOverride>()

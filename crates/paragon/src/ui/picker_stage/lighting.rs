@@ -1,7 +1,7 @@
 //! Stage lights and atmosphere on the clones, plus the party entry tint.
 
 use super::{PickerClone, pose::PickerPose};
-use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+use crate::render::frame_space::srgb_to_linear_rgb;
 use bevy::prelude::*;
 
 /// The stage's lights on the figures' character materials: the three figure lights of the stage level's `_lc` layout
@@ -26,9 +26,8 @@ pub(super) fn lighting(
     if figures.is_empty() {
         return;
     }
-    let vanilla_gamma = vanilla_gamma_enabled();
     // StageSet supplies ambient and fills through uniform_rgb, and fog through area_look.
-    // Both paths use frame_space at load time, so only the authored entry tint needs decoding here.
+    // Both paths decode into linear light at load time, so only the authored entry tint needs decoding here.
     let mut lights = [(Vec3::ZERO, 0.0, Vec3::ZERO); 3];
     for (slot, light) in lights.iter_mut().zip(&set.fills) {
         *slot = *light;
@@ -39,7 +38,7 @@ pub(super) fn lighting(
     for (figure, pose) in &figures {
         let state = pose.map_or(0, |p| p.state);
         // RefreshTint replaces both RGB and alpha. Convert the authored RGB once for the whole clone.
-        let tint = entry_tint(state, vanilla_gamma);
+        let tint = entry_tint(state);
         for part in children.iter_descendants(figure) {
             if let Ok(handle) = materials.get(part)
                 && let Some(mut material) = characters.get_mut(&handle.0)
@@ -68,7 +67,7 @@ pub(super) fn lighting(
     }
 }
 
-fn entry_tint(state: i32, vanilla_gamma: bool) -> Vec4 {
+fn entry_tint(state: i32) -> Vec4 {
     use paragon_core::game::party::picker_entry::refresh_tint;
     use paragon_core::rendering::scene_object::ObjectTint;
 
@@ -80,12 +79,11 @@ fn entry_tint(state: i32, vanilla_gamma: bool) -> Vec4 {
         state,
     );
     paragon_core::physics::object_node::set_tint_color(&mut authored);
-    tint_in_frame(authored, vanilla_gamma)
+    tint_in_frame(authored)
 }
 
-fn tint_in_frame([r, g, b, alpha]: [f32; 4], vanilla_gamma: bool) -> Vec4 {
-    let rgb = Vec3::new(r, g, b);
-    if vanilla_gamma { rgb } else { srgb_to_linear_rgb(rgb) }.extend(alpha)
+fn tint_in_frame([r, g, b, alpha]: [f32; 4]) -> Vec4 {
+    srgb_to_linear_rgb(Vec3::new(r, g, b)).extend(alpha)
 }
 
 #[cfg(test)]
@@ -95,12 +93,8 @@ mod tests {
     #[test]
     fn entry_tint_decodes_rgb_and_preserves_alpha_in_hdr() {
         let authored = [-0.0, 0.5, 1.5, 0.85];
-        let vanilla = tint_in_frame(authored, true);
-        assert_eq!(vanilla.to_array().map(f32::to_bits), authored.map(f32::to_bits));
-
-        let hdr = tint_in_frame(authored, false);
-        assert_eq!(hdr.truncate(), srgb_to_linear_rgb(vanilla.truncate()));
-        assert_eq!(hdr.w.to_bits(), vanilla.w.to_bits());
-        assert_ne!(hdr.truncate(), vanilla.truncate());
+        let hdr = tint_in_frame(authored);
+        assert_eq!(hdr.truncate(), srgb_to_linear_rgb(Vec3::new(-0.0, 0.5, 1.5)));
+        assert_eq!(hdr.w.to_bits(), authored[3].to_bits());
     }
 }

@@ -1,7 +1,6 @@
 //! Per-Object light selection and character material bindings.
 
-use super::{FigureLit, light_colour, uniform_rgb_in_mode};
-use crate::render::frame_space::vanilla_gamma_enabled;
+use super::{FigureLit, light_colour, uniform_rgb};
 use crate::render::material::character::{CharacterLightData, DaoCharacter};
 use crate::render::material::static_mesh::PointLight;
 use crate::render::render_path::{PathMaterials, Vanilla};
@@ -244,20 +243,18 @@ pub(super) fn fill_figures(
     meshes: Query<(&PathMaterials, Option<&MeshMaterial3d<DaoCharacter>>)>,
     mut materials: ResMut<Assets<DaoCharacter>>,
     mut points: Local<Vec<PointLight>>,
-    mut vanilla_gamma: Local<Option<bool>>,
 ) {
     let (Some(lights), Ok(root)) = (lights, roots.single()) else {
         return;
     };
     let scene = &lights.scene;
-    let vanilla_gamma = *vanilla_gamma.get_or_insert_with(vanilla_gamma_enabled);
     let dt = time.delta_secs();
     let sun = scene.manager.sun();
     let sun_direction = crate::coords::to_bevy(sun.direction.glam())
         .normalize_or_zero()
         .extend(1.0);
     let [r, g, b, a] = sun.figure_colour;
-    let sun_rgb = uniform_rgb_in_mode(Vec3::new(r, g, b), vanilla_gamma);
+    let sun_rgb = uniform_rgb(Vec3::new(r, g, b));
     for figure in &visible.bodies {
         let Ok((lit, mut bounds)) = objects.get_mut(figure.object) else {
             continue;
@@ -275,7 +272,7 @@ pub(super) fn fill_figures(
         state.update(scene, &body, subset, dt);
         let (sun_colour, sun_direction) = match scene.low_detail_figure_sun(&body, subset) {
             Some(fallback) => (
-                light_colour(Vec4::from_array(fallback.colour), 1.0, vanilla_gamma),
+                light_colour(Vec4::from_array(fallback.colour), 1.0),
                 crate::coords::to_bevy(fallback.direction.glam())
                     .normalize_or_zero()
                     .extend(1.0),
@@ -300,12 +297,7 @@ pub(super) fn fill_figures(
             Some(PointLight {
                 position: root.transform_point(light.place.glam()),
                 reach: point.radius,
-                colour: light_colour(
-                    Vec4::from_array(light.colour()),
-                    point.flicker * point.intensity,
-                    vanilla_gamma,
-                )
-                .truncate(),
+                colour: light_colour(Vec4::from_array(light.colour()), point.flicker * point.intensity).truncate(),
             })
         }));
         for part in &visible.meshes[figure.meshes.clone()] {

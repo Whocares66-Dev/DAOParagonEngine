@@ -1,5 +1,4 @@
 use super::dress::{Pair, Parts, dress};
-use crate::render::frame_space::{as_stored, vanilla_gamma_enabled};
 use crate::render::material::character::DaoCharacter;
 use crate::ui::portrait::{Rig, copy_of, figure_camera, figure_meshes, gamma_target, light, stand_in_light, unpadded};
 use crate::vector::ToGlam;
@@ -241,13 +240,13 @@ pub(crate) fn char_gen_screenshot(
                     order: -4,
                     // The scene is drawn only while its draw flag is up.
                     is_active: false,
-                    clear_color: as_stored(Color::srgba(red, green, blue, alpha)).into(),
+                    clear_color: Color::srgba(red, green, blue, alpha).into(),
                     ..default()
                 },
+                Hdr,
                 view,
                 RenderLayers::layer(SCREENSHOT_LAYER),
             ))
-            .insert_if(Hdr, || !vanilla_gamma_enabled())
             .id();
         let light_entity = commands.spawn((stand_in_light(SCREENSHOT_LAYER), view)).id();
         screenshot.made = Some(ScreenshotMade {

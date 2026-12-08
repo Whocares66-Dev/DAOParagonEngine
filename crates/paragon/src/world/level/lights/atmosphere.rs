@@ -1,5 +1,4 @@
-use crate::render::frame_space::vanilla_gamma_enabled;
-use crate::render::lights::uniform_rgb_in_mode;
+use crate::render::lights::uniform_rgb;
 use crate::render::render_path::AreaLook;
 use bevy::prelude::*;
 use paragon_assets::LevelLayout;
@@ -36,10 +35,6 @@ pub(in crate::world::level) fn area_look(layout: &LevelLayout) -> AreaLook {
 /// layout's sunlight fields, which no script id writes; the water's own fog intensity and cap are floats the fog's do
 /// not reach after the load.
 pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> AreaLook {
-    area_look_in_mode(layout, sets, vanilla_gamma_enabled())
-}
-
-fn area_look_in_mode(layout: &LevelLayout, sets: &[(i32, [f32; 3])], vanilla_gamma: bool) -> AreaLook {
     let live = |name: &str| {
         let authored = layout.atmosphere(name);
         if sets.is_empty() {
@@ -55,7 +50,7 @@ fn area_look_in_mode(layout: &LevelLayout, sets: &[(i32, [f32; 3])], vanilla_gam
         terrain @ SceneLayout::Terrain(_) => {
             let got = sun_of(&terrain, STRAIGHT_DOWN);
             let direction = Vec3::from_array(got.direction.to_array());
-            let rgb = |c: [f32; 4]| uniform_rgb_in_mode(Vec4::from_array(c).truncate(), vanilla_gamma);
+            let rgb = |c: [f32; 4]| uniform_rgb(Vec4::from_array(c).truncate());
             (
                 Some((direction, rgb(got.level_colour))),
                 Some((direction, rgb(got.figure_colour))),
@@ -63,14 +58,14 @@ fn area_look_in_mode(layout: &LevelLayout, sets: &[(i32, [f32; 3])], vanilla_gam
         }
         _ => (None, None),
     };
-    // AreaLook is shared by initial draws and live atmosphere updates. Store its fog RGB in the draw space.
+    // AreaLook is shared by initial draws and live atmosphere updates. Store its fog RGB in linear light.
     let fog = match (
         live("AtmoFogColor").as_deref(),
         live("AtmoFogIntensity").as_deref(),
         live("AtmoFogCap"),
     ) {
         (Some([r, g, b, ..]), Some([intensity, ..]), cap) if *intensity > 0.0 => Some((
-            uniform_rgb_in_mode(Vec3::new(*r, *g, *b), vanilla_gamma),
+            uniform_rgb(Vec3::new(*r, *g, *b)),
             *intensity,
             cap.as_deref().and_then(|c| c.first().copied()).unwrap_or(1.0),
         )),
@@ -88,7 +83,6 @@ fn area_look_in_mode(layout: &LevelLayout, sets: &[(i32, [f32; 3])], vanilla_gam
         &|name| live(name).map(Cow::into_owned),
         Vec3::from_array(layout.sun_direction),
         !layout.sky_dome.is_empty(),
-        vanilla_gamma,
     );
     let sky = (!layout.sky_dome.is_empty()).then_some(water_sky);
     AreaLook {
@@ -104,7 +98,7 @@ fn area_look_in_mode(layout: &LevelLayout, sets: &[(i32, [f32; 3])], vanilla_gam
 
 #[cfg(test)]
 mod live_atmosphere_tests {
-    use super::{area_look_in_mode, area_look_live};
+    use super::area_look_live;
     use crate::world::level::lights::layout::probe_irradiance;
     use crate::world::level::surface_materials::{fog_uniforms, sun_uniforms};
     use bevy::prelude::*;
@@ -120,18 +114,13 @@ mod live_atmosphere_tests {
             ],
             ..Default::default()
         };
-        let (legacy, legacy_fog) = fog_uniforms(area_look_in_mode(&layout, &[], true).fog).unwrap();
-        let (hdr, hdr_fog) = fog_uniforms(area_look_in_mode(&layout, &[], false).fog).unwrap();
-        assert_eq!(
-            legacy.to_array().map(f32::to_bits),
-            [0.35_f32, 0.25, 0.28, 0.25].map(f32::to_bits)
-        );
+        let (hdr, hdr_fog) = fog_uniforms(area_look_live(&layout, &[]).fog).unwrap();
         assert!(
             hdr.truncate()
                 .abs_diff_eq(Vec3::new(0.100482, 0.050876, 0.063724), 1e-6)
         );
-        assert_eq!(hdr.w, legacy.w);
-        assert_eq!(hdr_fog, legacy_fog);
+        assert_eq!(hdr.w, 0.25);
+        assert_eq!(hdr_fog, Vec4::new(0.25, 1.0, 0.0, 0.0));
     }
 
     #[test]
@@ -143,12 +132,8 @@ mod live_atmosphere_tests {
             sun_colour_char: Some([0.25, 0.5, 1.0, 1.0]),
             ..Default::default()
         };
-        let legacy = area_look_in_mode(&layout, &[], true);
-        let hdr = area_look_in_mode(&layout, &[], false);
-        let (legacy_direction, legacy_colour) = sun_uniforms(legacy.sun).unwrap();
-        let (direction, colour) = sun_uniforms(hdr.sun).unwrap();
-        assert_eq!(direction, legacy_direction);
-        assert_eq!(legacy_colour, Vec4::new(0.5, 0.25, 2.0, 1.0));
+        let hdr = area_look_live(&layout, &[]);
+        let (_, colour) = sun_uniforms(hdr.sun).unwrap();
         assert!(
             colour.abs_diff_eq(Vec4::new(0.21404114, 0.05087609, 4.953846, 1.0), 1e-5),
             "{colour:?}"
@@ -164,8 +149,7 @@ mod live_atmosphere_tests {
         baked[3] = -0.15;
         baked[15] = 0.4;
         baked[31] = 0.25;
-        assert_eq!(probe_irradiance(baked, true), baked);
-        let hdr = probe_irradiance(baked, false);
+        let hdr = probe_irradiance(baked);
         let mean = hdr[15] + hdr[0] / 3.0;
         assert!((mean - 0.21404114).abs() < 1e-6);
         assert!((hdr[3] / hdr[0] + 0.5).abs() < 1e-6);

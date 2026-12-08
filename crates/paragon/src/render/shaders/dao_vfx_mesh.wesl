@@ -71,10 +71,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let tinted = tex * material.external_colour;
         let kept = max(in.fog, material.misc.x);
         let fog = material.fog_colour.rgb;
-        @if(DAO_HDR_FRAME)
         let rgb = mix_hdr_fog(tinted.rgb * material.user_colour.rgb, fog, kept);
-        @if(!DAO_HDR_FRAME)
-        let rgb = kept * (tinted.rgb * material.user_colour.rgb - fog) + fog;
         // The fresnel fade: x = |invert - n.v| - end, signed square over (start - end)^2, saturated.
         let facing = dot(normalize(in.normal), normalize(in.to_eye));
         let distance = abs(material.family.x - facing) - material.misc.w;

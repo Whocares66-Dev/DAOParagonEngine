@@ -24,15 +24,6 @@ const LUMA: vec3<f32> = vec3<f32>(0.2125, 0.7154, 0.0721);
 const BLUR_WEIGHTS: array<f32, 7> = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
 const TAU: f32 = 6.2831853;
 
-// The display gamma shader imports these names.
-fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
-    return linear_to_srgb_extended(c);
-}
-
-fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
-    return srgb_to_linear_extended(c);
-}
-
 fn value(i: u32) -> f32 {
     return values.v[i / 4u][i % 4u];
 }
@@ -42,19 +33,12 @@ fn frame_at(uv: vec2<f32>, s: sampler) -> vec3<f32> {
 }
 
 fn out(c: vec3<f32>) -> vec4<f32> {
-    @if(DAO_HDR_FRAME)
     return vec4<f32>(c, 1.0);
-    @if(!DAO_HDR_FRAME)
-    return vec4<f32>(saturate(c), 1.0);
 }
 
-// GenerateAppliedLightMask (IlluminationMaskMult; fBrightness, fContrast): the frame scaled by its luma and the effect's
-// brightness and contrast, point-sampled into the half-size LightMask; the 8-bit target clamps. The whole texel is
-// scaled, alpha with it (`mul r0, r0, r1.x`, illuminationmaskmult.psh's listing): the back buffer's alpha (below 1 on
-// cut-outs, SpeedTree leaves, hair and under a blend; DAOLib dev/FRAME_EFFECTS.md, "The back buffer's alpha in vanilla")
-// picks the blur's centre tap and weighs FinalComp's SRCALPHA blend, so it thins the glow there.
-// The HDR path receives the brightness offset in linear light. Keep this helper in sync with the compute mask.
-@if(DAO_HDR_FRAME)
+// GenerateAppliedLightMask (IlluminationMaskMult; fBrightness, fContrast): the frame scaled by its energy and the
+// effect's linear brightness offset and contrast, point-sampled into the half-size LightMask. The whole texel is
+// scaled, alpha with it (`mul r0, r0, r1.x`, illuminationmaskmult.psh's listing). Keep in sync with dao_frame_compute.wgsl.
 fn hdr_bloom_mask(c: vec4<f32>, brightness: f32, contrast: f32) -> vec4<f32> {
     let rgb = max(c.rgb, vec3<f32>(0.0));
     let energy = max(dot(rgb, LUMA), 0.6 * max(rgb.r, max(rgb.g, rgb.b)));
@@ -66,14 +50,7 @@ fn hdr_bloom_mask(c: vec4<f32>, brightness: f32, contrast: f32) -> vec4<f32> {
 @fragment
 fn bloom_mask(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let c = textureSample(source, point_sampler, in.uv);
-    @if(DAO_HDR_FRAME)
     return hdr_bloom_mask(c, value(0u), value(1u));
-    @if(!DAO_HDR_FRAME)
-    let mask_rgb = c.rgb;
-    @if(!DAO_HDR_FRAME)
-    let mask = c * (dot(mask_rgb, LUMA) + value(0u)) * (1.0 + value(1u));
-    @if(!DAO_HDR_FRAME)
-    return saturate(mask);
 }
 
 // TwoPassBlurBloom7: seven taps a fBlurWidth over the window apart, each a seventh; the centre
@@ -105,10 +82,7 @@ fn bloom_vblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn bloom_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let mask = textureSample(source, linear_sampler, in.uv);
-    @if(DAO_HDR_FRAME)
     return vec4<f32>(mask.rgb, mask.a * mask.a * value(0u));
-    @if(!DAO_HDR_FRAME)
-    return vec4<f32>(mask.rgb, mask.a * value(0u));
 }
 
 // RadialBlur (fBlurSize, fWindowWidth, fWindowHeight): seven taps stepping toward the centre (outward for a negative
@@ -188,26 +162,20 @@ fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let t = saturate(x / fade);
     let original = textureSample(extra, point_sampler, in.uv).rgb;
     let blurred = textureSample(source, linear_sampler, in.uv).rgb;
-    @if(DAO_HDR_FRAME) {
-        let original_srgb = linear_to_srgb_extended(original);
-        let blurred_srgb = linear_to_srgb_extended(blurred);
-        return out(srgb_to_linear_extended(mix(original_srgb, hsl(blurred_srgb), t)));
-    }
-    @if(!DAO_HDR_FRAME)
-    return out(original + t * (hsl(blurred) - original));
+    let original_srgb = linear_to_srgb_extended(original);
+    let blurred_srgb = linear_to_srgb_extended(blurred);
+    return out(srgb_to_linear_extended(mix(original_srgb, hsl(blurred_srgb), t)));
 }
 
 // White-preserving rotated AgX-style gamut inset and exact inverse outset (column-major).
 // Below the highlight knee `AGX_OUTSET * AGX_INSET` is the exact identity; above the knee,
 // channel compression rotates bright red through golden-yellow toward white (never salmon/pink),
 // bright blue through ice-cyan toward white (never ACES purple), and green/neutral cleanly to white.
-@if(DAO_HDR_FRAME)
 const AGX_INSET: mat3x3<f32> = mat3x3<f32>(
     vec3<f32>(0.84000000, 0.07500000, 0.02200000),
     vec3<f32>(0.13500000, 0.84000000, 0.13800000),
     vec3<f32>(0.02500000, 0.08500000, 0.84000000),
 );
-@if(DAO_HDR_FRAME)
 const AGX_OUTSET: mat3x3<f32> = mat3x3<f32>(
     vec3<f32>(1.20800146, -0.10642502, -0.01415402),
     vec3<f32>(-0.19141880, 1.22746542, -0.19664168),
@@ -215,7 +183,6 @@ const AGX_OUTSET: mat3x3<f32> = mat3x3<f32>(
 );
 
 // Smooth rational highlight compression in linear light above `start`, matching identity below it.
-@if(DAO_HDR_FRAME)
 fn compress_highlight(v: vec3<f32>, start: f32) -> vec3<f32> {
     let d = 1.0 - start;
     let rolled = 1.0 - (d * d) / (max(v, vec3<f32>(start)) + d - start);
@@ -223,7 +190,6 @@ fn compress_highlight(v: vec3<f32>, start: f32) -> vec3<f32> {
 }
 
 // Pure linear-light AgX highlight compression normalized by the pre-linearized area white point.
-@if(DAO_HDR_FRAME)
 fn tonemap_linear(linear: vec3<f32>, white_lin: vec3<f32>) -> vec3<f32> {
     const START: f32 = 0.50;
     let scale = max(white_lin, vec3<f32>(0.001));
@@ -232,7 +198,6 @@ fn tonemap_linear(linear: vec3<f32>, white_lin: vec3<f32>) -> vec3<f32> {
     return clamp(AGX_OUTSET * rolled, vec3<f32>(0.0), vec3<f32>(1.0)) * scale;
 }
 
-@if(DAO_HDR_FRAME)
 fn lift_shadows(linear: vec3<f32>) -> vec3<f32> {
     let luma = dot(linear, LUMA);
     let stops = log2(max(luma, 1.0 / 4096.0));
@@ -241,44 +206,33 @@ fn lift_shadows(linear: vec3<f32>) -> vec3<f32> {
 }
 
 // HSLMatrix.psh (da_hsvmatrix), from elgara-agent's decompilation (DAOElgaraShaders,
-// build/scratch/hlsl-work/hslmatrix.psh.fxo.hlsl): each channel a row of the colour matrix dotted with (r, g, b, 1), then
-// looked up in the area's curve, a 256 by 1 texture sampled at v = 0.5, linear and clamped; its alpha unchanged.
-// In HDR, linear tonemapping runs before the sRGB HSL/curve lookup, and the curve texture is uploaded as Rgba8UnormSrgb
-// so hardware decodes the graded output straight back into linear light.
+// build/scratch/hlsl-work/hslmatrix.psh.fxo.hlsl): linear tonemapping runs before the sRGB HSL/curve
+// lookup, and the curve texture is uploaded as Rgba8UnormSrgb so hardware decodes the graded output
+// straight back into linear light.
 @fragment
 fn grade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let input = textureSample(source, linear_sampler, in.uv);
-    @if(DAO_HDR_FRAME)
     let m = hsl(linear_to_srgb_extended(tonemap_linear(lift_shadows(input.rgb), values.v[5].xyz)));
-    @if(!DAO_HDR_FRAME)
-    let m = hsl(input.rgb);
     let curve = vec3<f32>(
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.r, 0.5), 0.0).r,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.g, 0.5), 0.0).g,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.b, 0.5), 0.0).b,
     );
-    @if(DAO_HDR_FRAME)
     return vec4<f32>(curve, input.a);
-    @if(!DAO_HDR_FRAME)
-    return vec4<f32>(saturate(curve), input.a);
 }
 
 // LinearFade.psh (fDeltaT, fTimeToFade, vStartColour, vEndColour; its fxc listing): the start colour to the end, by the
-// time over the fade, saturated.
+// time over the fade, decoded into linear light.
 @fragment
 fn color_fade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let t = saturate(value(0u) / value(1u));
     let from_colour = vec4<f32>(value(2u), value(3u), value(4u), value(5u));
     let to_colour = vec4<f32>(value(6u), value(7u), value(8u), value(9u));
     let colour = from_colour + t * (to_colour - from_colour);
-    @if(DAO_HDR_FRAME)
     return vec4<f32>(srgb_to_linear_extended(colour.rgb), saturate(colour.a));
-    @if(!DAO_HDR_FRAME)
-    return colour;
 }
 
 // The same linear highlight roll-off for a view with no area grade.
-@if(DAO_HDR_FRAME)
 @fragment
 fn highlight_shoulder(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let colour = textureLoad(source, vec2<i32>(in.position.xy), 0);

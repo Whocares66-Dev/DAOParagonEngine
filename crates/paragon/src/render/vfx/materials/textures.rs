@@ -2,7 +2,7 @@
 
 use super::ensure_ext;
 use crate::render::vfx::asset::EffectLibrary;
-use crate::world::level::pictures::{decode_color_as_srgb, read_image};
+use crate::world::level::pictures::read_image;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
@@ -22,7 +22,7 @@ impl EffectLibrary {
             .find(|t| t.slot.eq_ignore_ascii_case("mml_tdiffuse") || t.slot.eq_ignore_ascii_case("mml_tdecal"))
             .map(|t| t.resource)
             .ok_or_else(|| format!("{object}.mao has no decal"))?;
-        self.image(install, images, &texture, decode_color_as_srgb())
+        self.image(install, images, &texture, true)
             .ok_or_else(|| format!("{object}.mao: {texture} not read"))
     }
 

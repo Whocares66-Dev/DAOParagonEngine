@@ -3,7 +3,6 @@
 use crate::movement::ground::walk_scene;
 use crate::movement::walk::LevelGrid;
 use crate::movement::walkgrid::SceneOf;
-use crate::render::frame_space::as_stored;
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelName, Walker};
@@ -74,7 +73,7 @@ pub fn read_grid(
         Name::new("walk grid overlay"),
         Mesh3d(meshes.add(overlay_mesh(&grid))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: as_stored(Color::srgba(0.2, 0.9, 0.3, 0.35)),
+            base_color: Color::srgba(0.2, 0.9, 0.3, 0.35),
             alpha_mode: AlphaMode::Blend,
             unlit: true,
             double_sided: true,
@@ -292,13 +291,13 @@ pub(super) fn draw_route(route: Res<Route>, mut gizmos: Gizmos) {
         gizmos.sphere(
             Isometry3d::from_translation(bevy_space(start.extend(0.0) + lift)),
             0.25,
-            as_stored(Color::srgb(1.0, 0.8, 0.1)),
+            Color::srgb(1.0, 0.8, 0.1),
         );
     }
     if route.path.len() >= 2 {
         gizmos.linestrip(
             route.path.iter().map(|p| bevy_space(*p + lift)),
-            as_stored(Color::srgb(1.0, 0.6, 0.1)),
+            Color::srgb(1.0, 0.6, 0.1),
         );
     }
 }

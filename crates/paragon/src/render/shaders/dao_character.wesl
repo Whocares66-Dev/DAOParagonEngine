@@ -348,9 +348,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     let diffuse_of = tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green);
     let highlight_of = tm[3].rgb * green + tm[5].rgb * noise + tm[7].rgb * (1.0 - green);
     // The packed alpha and primary highlight strength are authored as sRGB intensities.
-    var specular = vec3<f32>(packed.a, material.hair.x, 0.0);
-    @if(DAO_HDR_FRAME)
-    specular = srgb_to_linear_extended(specular);
+    let specular = srgb_to_linear_extended(vec3<f32>(packed.a, material.hair.x, 0.0));
     var colour = (diffuse + ambient) * diffuse_of + specular.x * (first * specular.y + second * highlight_of);
     colour = tint_divide(colour, material.tint);
     colour = remote(colour, n, v, in.uv);

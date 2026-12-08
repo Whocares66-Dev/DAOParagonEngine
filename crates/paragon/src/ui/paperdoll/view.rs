@@ -1,6 +1,5 @@
 use super::dress::{Pair, Parts, dress};
 use super::target::{FigureTarget, SIZE};
-use crate::render::frame_space::{as_stored, vanilla_gamma_enabled};
 use crate::render::material::character::DaoCharacter;
 use crate::ui::gui::SharedTree;
 use crate::ui::portrait::{Rig, aim, copy_of, figure_camera, figure_meshes, gamma_target, light, stand_in_light};
@@ -144,14 +143,14 @@ pub(super) fn paperdoll(
                 figure_camera(&handle, FOV, NEAR, FAR),
                 Camera {
                     order: -3,
-                    clear_color: as_stored(Color::BLACK).into(),
+                    clear_color: Color::BLACK.into(),
                     ..default()
                 },
+                Hdr,
                 Transform::default(),
                 RenderLayers::layer(LAYER),
                 Rig,
             ))
-            .insert_if(Hdr, || !vanilla_gamma_enabled())
             .id();
         let light_entity = commands.spawn((stand_in_light(LAYER), Transform::default(), Rig)).id();
         view.made = Some(Made {

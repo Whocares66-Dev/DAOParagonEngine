@@ -14,10 +14,6 @@ use paragon_core::rendering::scene_object::ObjectBounds;
 /// Keep light choice and fades in DAO's space. Only the colours sent to the GPU need decoding.
 fn draw_registers(state: &LightState, manager: &LightManager, base_sun: [f32; 4]) -> Registers {
     let mut registers = state.registers(|id| manager.light(id));
-    if vanilla_gamma_enabled() {
-        return registers;
-    }
-
     let [dynamic, statics, ..] = state.held();
     for (held, draw) in [(dynamic, &mut registers.dynamic), (statics, &mut registers.statics)] {
         // Match the core register builder's filtering and multiplication order.
@@ -27,16 +23,16 @@ fn draw_registers(state: &LightState, manager: &LightManager, base_sun: [f32; 4]
             Some((node.colour(), point.flicker * point.intensity * slot.weight()))
         });
         for (lit, (base, factor)) in draw.iter_mut().zip(points) {
-            lit.colour = light_colour(Vec4::from_array(base), factor, false).to_array();
+            lit.colour = light_colour(Vec4::from_array(base), factor).to_array();
         }
     }
 
     let base = Vec4::from_array(base_sun);
     // With a black layout sun, the low-detail fallback register may hold a lamp's unweighted colour.
     let colour = if base.truncate() == Vec3::ZERO {
-        light_colour(Vec4::from_array(registers.sun.colour), 1.0, false)
+        light_colour(Vec4::from_array(registers.sun.colour), 1.0)
     } else {
-        light_colour(base, state.sun_share(), false)
+        light_colour(base, state.sun_share())
     };
     registers.sun.colour = colour.to_array();
     registers
@@ -147,24 +143,15 @@ fn frame(app: &mut App, seconds: f32) {
 #[test]
 fn light_uniforms_preserve_signed_headroom() {
     let authored = Vec3::new(-2.0, -0.0, 2.0);
-    let linear = uniform_rgb_in_mode(authored, false);
+    let linear = uniform_rgb(authored);
     assert!(linear.abs_diff_eq(Vec3::new(-4.953846, 0.0, 4.953846), 1e-5));
     assert_eq!(linear.y.to_bits(), (-0.0_f32).to_bits());
-    assert_eq!(
-        uniform_rgb_in_mode(authored, true).to_array().map(f32::to_bits),
-        authored.to_array().map(f32::to_bits)
-    );
 }
 
 #[test]
 fn point_light_scales_the_decoded_colour_and_preserves_alpha() {
     let base = Vec4::new(0.5, 0.25, 2.0, 0.75);
-    let legacy = light_colour(base, 0.5, true);
-    let hdr = light_colour(base, 0.5, false);
-    assert_eq!(
-        legacy.to_array().map(f32::to_bits),
-        [0.25_f32, 0.125, 1.0, 0.75].map(f32::to_bits)
-    );
+    let hdr = light_colour(base, 0.5);
     assert!(hdr.abs_diff_eq(Vec4::new(0.10702057, 0.025438045, 2.476923, 0.75), 1e-6));
 }
 
@@ -195,7 +182,7 @@ fn figure_sun_share_multiplies_the_draw_space_colour() {
     manager.choose_for_figure(&mut state, &body, Some(0), 0.0);
     assert_eq!(state.sun_share(), 0.1);
     let draw = draw_registers(&state, &manager, colour);
-    let expected = light_colour(Vec4::from_array(colour), 0.1, vanilla_gamma_enabled());
+    let expected = light_colour(Vec4::from_array(colour), 0.1);
     assert_eq!(draw.sun.colour, expected.to_array());
 }
 
@@ -227,7 +214,7 @@ fn level_dynamic_register_matches_the_first_held_point_through_its_fade() {
                 Vec4::from_array(lit.colour),
             ]
         });
-        assert_eq!(dynamic_register(&state, manager, &root, &mut None), expected);
+        assert_eq!(dynamic_register(&state, manager, &root), expected);
     }
 }
 

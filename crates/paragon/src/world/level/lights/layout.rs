@@ -1,5 +1,4 @@
-use crate::render::frame_space::vanilla_gamma_enabled;
-use crate::render::lights::{uniform_rgb, uniform_rgb_in_mode};
+use crate::render::lights::uniform_rgb;
 use crate::vector::ToCore;
 use crate::world::level::quat;
 use bevy::prelude::*;
@@ -71,19 +70,17 @@ pub(in crate::world::level) fn draw_lamp(lamp: &LevelLamp) -> crate::render::mat
 /// channel's spherical mean (Mww + trace(Mxyz)/3) and preserve its relative directional lobes.
 /// The gamma-era bake has no colour-space metadata, and decoding each signed coefficient
 /// independently would change the directions and cancellation represented by the matrix.
-pub(super) fn probe_irradiance(mut coefficients: [f32; 48], vanilla_gamma: bool) -> [f32; 48] {
-    if !vanilla_gamma {
-        let (rgb, _) = coefficients.as_chunks_mut::<16>();
-        let mean = Vec3::from_array(std::array::from_fn(|i| {
-            let m = &rgb[i];
-            m[15] + (m[0] + m[5] + m[10]) / 3.0
-        }));
-        let linear = uniform_rgb_in_mode(mean, false);
-        for (m, (mean, linear)) in rgb.iter_mut().zip(mean.to_array().into_iter().zip(linear.to_array())) {
-            let scale = if mean == 0.0 { 1.0 / 12.92 } else { linear / mean };
-            for coefficient in m {
-                *coefficient *= scale;
-            }
+pub(super) fn probe_irradiance(mut coefficients: [f32; 48]) -> [f32; 48] {
+    let (rgb, _) = coefficients.as_chunks_mut::<16>();
+    let mean = Vec3::from_array(std::array::from_fn(|i| {
+        let m = &rgb[i];
+        m[15] + (m[0] + m[5] + m[10]) / 3.0
+    }));
+    let linear = uniform_rgb(mean);
+    for (m, (mean, linear)) in rgb.iter_mut().zip(mean.to_array().into_iter().zip(linear.to_array())) {
+        let scale = if mean == 0.0 { 1.0 / 12.92 } else { linear / mean };
+        for coefficient in m {
+            *coefficient *= scale;
         }
     }
     coefficients
@@ -159,12 +156,11 @@ pub(in crate::world::level) fn room_lights(
         }
         // Every probe stays (0x0058E725): an inline list is taken as it is, even all zeros (a cube and a black
         // ambient). A probe without one (the .mtx it names, 0x0055FCB0) is not read yet: no shipped layout has one.
-        let vanilla_gamma = vanilla_gamma_enabled();
         probes.reserve(layout.probes.len());
         for probe in layout.probes {
             probes.push(LevelProbe {
                 at: matrix.transform_point3(Vec3::from_array(probe.at)),
-                irradiance: probe_irradiance(probe.irradiance, vanilla_gamma),
+                irradiance: probe_irradiance(probe.irradiance),
                 cube: probe.cube,
                 room: room_id,
             });

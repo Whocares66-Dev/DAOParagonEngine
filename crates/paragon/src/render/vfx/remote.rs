@@ -4,7 +4,7 @@
 
 use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::playing::VisualEffect;
-use crate::world::level::pictures::{decode_color_as_srgb, read_image};
+use crate::world::level::pictures::read_image;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use std::cell::Cell;
@@ -120,15 +120,15 @@ pub(crate) fn remote_materials(
         let file = asset.remote_decal_file();
         let decal = match decals.get(file) {
             Some(decal) => decal,
-            None => decals.entry(file.to_owned()).or_insert_with(|| {
-                match read_image(&install.0, file, decode_color_as_srgb()) {
+            None => decals
+                .entry(file.to_owned())
+                .or_insert_with(|| match read_image(&install.0, file, true) {
                     Ok(image) => images.add(image),
                     Err(e) => {
                         warn!("remote material decal {file}: {e}");
                         defaults.white.clone()
                     }
-                }
-            }),
+                }),
         };
         // The effect's own colour (RM.owner + 0x2D4) is taken as white, its default.
         let rmp = crate::render::material::character::provide_remote_material_params(Some(&remote), None);

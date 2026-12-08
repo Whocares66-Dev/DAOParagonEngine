@@ -1,9 +1,8 @@
 //! What a level's meshes are drawn with and how the camera is set up (dev/FEASIBILITY.md, "Decisions"): the game's
 //! shaders ported family by family, each mesh carrying its [`Vanilla`] material ([`PathMaterials`]), which is put on
 //! the entity as the mesh's `MeshMaterial3d` (the game's shader where its family is ported, Bevy's own material
-//! otherwise). The forward camera uses HDR by default and supports an 8-bit gamma comparison mode.
+//! otherwise). The forward camera renders in linear HDR.
 
-use crate::render::frame_space::vanilla_gamma_enabled;
 use crate::render::material::character::DaoCharacter;
 use crate::render::material::distortion::DaoDistortion;
 use crate::render::material::sky::{DaoClouds, DaoCloudsParams, DaoSky, DaoSkyParams};
@@ -11,7 +10,7 @@ use crate::render::material::static_mesh::{DaoStatic, StaticInstance};
 use crate::render::material::terrain::{DaoTerrain, DaoVista};
 use crate::render::material::tree::DaoTree;
 use crate::render::material::water::{DaoFlowingWater, DaoLava, DaoWater};
-use bevy::camera::{CameraMainTextureUsages, CompositingSpace, Hdr};
+use bevy::camera::{CameraMainTextureUsages, Hdr};
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::light::ShadowFilteringMethod;
 use bevy::prelude::*;
@@ -359,23 +358,15 @@ fn occlusion_culling_enabled() -> bool {
         .map_or(true, |value| value != "0" && !value.eq_ignore_ascii_case("false"))
 }
 
-fn set_camera_frame_space(camera: &mut EntityCommands, vanilla_gamma: bool) {
-    if vanilla_gamma {
-        camera
-            .remove::<Hdr>()
-            .insert((CompositingSpace::Srgb, Tonemapping::None, DebandDither::Disabled));
-    } else {
-        // DAO rolls off highlights before Bevy's linear pass, which applies native dithering.
-        camera
-            .remove::<CompositingSpace>()
-            .insert((Hdr, Tonemapping::Linear, DebandDither::Enabled));
-    }
+fn set_camera_frame_space(camera: &mut EntityCommands) {
+    // DAO rolls off highlights in linear light before Bevy's linear pass applies native dithering.
+    camera.insert((Hdr, Tonemapping::Linear, DebandDither::Enabled));
 }
 
 fn set_up_cameras(mut commands: Commands, added: Query<Entity, Added<PathCamera>>) {
     for camera in &added {
         let mut camera = commands.entity(camera);
-        set_camera_frame_space(&mut camera, vanilla_gamma_enabled());
+        set_camera_frame_space(&mut camera);
         camera.insert((
             CameraMainTextureUsages::default().with(TextureUsages::COPY_DST),
             game_msaa(),
@@ -398,27 +389,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn camera_uses_analytic_hdr_tonemapping_or_vanilla_srgb() {
+    fn camera_uses_linear_hdr_with_dithering() {
         let mut world = World::new();
         let camera = world.spawn(Camera3d::default()).id();
-
-        for vanilla in [false, true, false] {
-            set_camera_frame_space(&mut world.commands().entity(camera), vanilla);
-            world.flush();
-            let camera = world.entity(camera);
-            assert_eq!(camera.contains::<Hdr>(), !vanilla);
-            assert_eq!(
-                camera.get::<CompositingSpace>(),
-                vanilla.then_some(&CompositingSpace::Srgb)
-            );
-            let (tonemapping, dither) = if vanilla {
-                (Tonemapping::None, DebandDither::Disabled)
-            } else {
-                (Tonemapping::Linear, DebandDither::Enabled)
-            };
-            assert_eq!(camera.get::<Tonemapping>(), Some(&tonemapping));
-            assert_eq!(camera.get::<DebandDither>(), Some(&dither));
-        }
+        set_camera_frame_space(&mut world.commands().entity(camera));
+        world.flush();
+        let camera = world.entity(camera);
+        assert!(camera.contains::<Hdr>());
+        assert_eq!(camera.get::<Tonemapping>(), Some(&Tonemapping::Linear));
+        assert_eq!(camera.get::<DebandDither>(), Some(&DebandDither::Enabled));
     }
 
     /// Fixture: the area's fog intensity.
