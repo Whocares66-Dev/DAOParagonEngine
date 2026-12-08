@@ -1,0 +1,86 @@
+use super::builder::{Builder, Node};
+use super::creature::write_creature;
+use super::item::write_items;
+
+use crate::save::journal::SavedPlot;
+use crate::save::labels as l;
+use crate::save::party::{SavedParty, SavedStoredItem};
+
+pub(super) fn write_party(b: &mut Builder, n: Node, p: &SavedParty) {
+    b.put_u32(n, l::OBJECT_ID, p.id);
+    let pool_nodes = b.alloc_struct_list(n, l::POOL_MEMBERS, p.pool.len());
+    for (node, member) in pool_nodes.zip(&p.pool) {
+        write_creature(b, node, member);
+    }
+    if let Some(items) = &p.backpack {
+        write_items(b, n, l::BACKPACK, items);
+    }
+    if let Some(items) = &p.plot_items {
+        write_items(b, n, l::PLOT_ITEMS, items);
+    }
+    if let Some(v) = p.money {
+        b.put_i32(n, l::MONEY, v);
+    }
+    if let Some(v) = p.max_items {
+        b.put_i32(n, l::MAX_ITEMS, v);
+    }
+    if let Some(recipes) = &p.recipes {
+        b.put_i32_list(n, l::CRAFTING_RECIPES, recipes);
+    }
+    b.put_u32(n, l::SELECTED, p.selected);
+    b.put_i32(n, l::PICKER_GUI, p.picker_gui_status);
+    let app_nodes = b.alloc_struct_list(n, l::APPROVALS, p.approval.len());
+    for (node, &(follower, level)) in app_nodes.zip(&p.approval) {
+        b.put_i32(node, l::APPROVAL_ID, follower);
+        b.put_i32(node, l::APPROVAL_LEVEL, level);
+        match p.approval_desc.iter().find(|&&(f, _)| f == follower) {
+            Some(&(_, sr)) => b.put_tlk(node, l::APPROVAL_DESC, sr, None),
+            None => b.unset(node, l::APPROVAL_DESC),
+        }
+    }
+    if let Some(v) = p.leader {
+        b.put_u32(n, l::LEADER, v);
+    }
+    let stored_nodes = b.alloc_struct_list(n, l::ITEM_STORAGE, p.stored_items.len());
+    for (node, item) in stored_nodes.zip(&p.stored_items) {
+        write_stored_item(b, node, *item);
+    }
+    let new_nodes = b.alloc_struct_list(n, l::NEW_ITEMS, p.new_items.len());
+    for (node, &id) in new_nodes.zip(&p.new_items) {
+        b.put_u32(node, l::NEW_ITEM_ID, id);
+    }
+    if let Some(v) = p.auto_level_default {
+        b.put_bool(n, l::AUTO_LEVEL_DEFAULT, v);
+    }
+    if let Some(v) = p.quickbar_locked {
+        b.put_bool(n, l::QUICKBAR_LOCKED, v);
+    }
+    if let Some(v) = p.hold_positions {
+        b.put_bool(n, l::HOLD_POSITIONS, v);
+    }
+    b.put_opt_unset_bool(n, l::RUN_IN_DRIVE_MODE, p.run_in_drive_mode);
+    b.put_opt_unset_u8(n, l::BACKPACK_SORT, p.backpack_sort.map(|v| v as u8));
+    b.put_opt_unset_f32(n, l::QBAR_EXPANSION, p.quickbar_expand);
+    if let Some(pm) = b.inline_child(n, l::PLOT_MANAGER) {
+        let plot_nodes = b.alloc_struct_list(pm, l::PLOT_LIST, p.plots.len());
+        for (node, plot) in plot_nodes.zip(&p.plots) {
+            write_plot(b, node, plot);
+        }
+        b.put_str_list(pm, l::UNREAD_CODEX, &p.unread_codex);
+    }
+    b.put_u32_list(n, l::SEEN_LINES, &p.seen_lines);
+}
+
+fn write_stored_item(b: &mut Builder, n: Node, s: SavedStoredItem) {
+    b.put_u32(n, l::ST_ITEM, s.item);
+    b.put_u32(n, l::ST_OWNER, s.owner);
+    b.put_u32(n, l::ST_SLOT, s.slot);
+    b.put_u32(n, l::ST_WEAPONSET, s.weapon_set);
+}
+
+fn write_plot(b: &mut Builder, n: Node, plot: &SavedPlot) {
+    b.put_str(n, l::PLOT_GUID, &plot.guid);
+    for (i, &word) in plot.words.iter().enumerate() {
+        b.put_u32(n, l::PLOT_FLAGS_1 + i as u32, word);
+    }
+}
