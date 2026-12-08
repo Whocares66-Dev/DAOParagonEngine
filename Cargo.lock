@@ -5194,6 +5194,7 @@ dependencies = [
  "paragon-data",
  "paragon-formats",
  "paragon-gui",
+ "paragon-plugin",
  "rodio",
  "serde",
  "serde_json",
