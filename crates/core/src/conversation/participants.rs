@@ -222,7 +222,7 @@ pub fn bind_object(
         if !list.bind_participant(object) {
             return false;
         }
-        world.bark_clears.push(BarkClear::of(object, false));
+        world.bark_clears_mut().0.push(BarkClear::of(object, false));
     }
     bind_effects(world, scripts, object)
 }

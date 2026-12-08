@@ -151,8 +151,8 @@ pub(crate) fn remove_from_area(game: &mut Game<'_>, creature: u32) -> bool {
     // CALL 0x006B6E81; `Clear` is idempotent, so a request already waiting for the same creature (its destructor's) is
     // the same one.
     let clear = crate::conversation::ambient::BarkClear::of(creature, true);
-    if !game.world.bark_clears.contains(&clear) {
-        game.world.bark_clears.push(clear);
+    if !game.world.bark_clears().0.contains(&clear) {
+        game.world.bark_clears_mut().0.push(clear);
     }
     game.world.tell(PathCleared { creature }); // CALL 0x006B6E93
     let in_area = game

@@ -145,7 +145,7 @@ fn party_item_added(game: &mut Game<'_>, item: u32) {
     if game.world.backpack_entries(party) as i32 >= game.world.max_slots(party) {
         game.world.party_state_mut().inventory_full = true;
     }
-    let flags = game.world.inventory_flags;
+    let flags = game.world.inventory_flags().0;
     if flags & NO_EVENTS == 0 {
         raise_to_controlled(game, InventoryEvent::Added, item);
         if flags & NO_ALERT == 0 && game.world.game_mode_controller().mode() != GameMode::Loading {
@@ -180,7 +180,7 @@ fn raise_to_controlled(game: &mut Game<'_>, event: InventoryEvent, item: u32) {
 /// The removal also writes the flags' bit 0x20 ([`REMOVED_EVENT_FLAG`]) into the event's flag 0
 /// (0x00763301..0x00763311), before its int 0.
 pub(crate) fn raise_inventory_event(game: &mut Game<'_>, event: InventoryEvent, recipient: u32, item: u32) {
-    let flags = game.world.inventory_flags;
+    let flags = game.world.inventory_flags().0;
     let kind = event.kind();
     if flags & NO_EVENTS != 0
         || equipment::is_made(game.world, item)

@@ -466,7 +466,7 @@ impl World {
 ///   [`crate::game::combat::projectile_manager::clear_projectiles`]): one in flight lands nothing in the area arrived
 ///   at;
 /// - every running bark ended, each with its conversation's end action (`CAmbientDialogManager::Clear(-1, 1, 1)`, the
-///   pushes at 0x006C5E94 to 0x006C5E98): asked of the bark manager through [`crate::world::WorldState::bark_clears`];
+///   pushes at 0x006C5E94 to 0x006C5E98): asked of the bark manager through [`crate::world::resources::BarkClears`];
 /// - the GUI told (its slot +0x12C): no rule of the world's.
 ///
 /// In the exe this comes before the party leaves the area (the arrival's step, 0x006C73C0), so a bark's end action runs
@@ -480,8 +480,8 @@ pub fn reset_world_for_load(game: &mut crate::game::Game<'_>) {
         of: None,
         cancel_fade: true,
     };
-    if !game.world.bark_clears.contains(&every_bark) {
-        game.world.bark_clears.push(every_bark);
+    if !game.world.bark_clears().0.contains(&every_bark) {
+        game.world.bark_clears_mut().0.push(every_bark);
     }
 }
 
@@ -522,13 +522,13 @@ mod reset_world_for_load_tests {
     #[test]
     fn a_transition_within_the_list_ends_every_running_bark() {
         let (mut w, _) = world_with_party();
-        w.bark_clears.clear();
+        w.bark_clears_mut().0.clear();
         super::reset_world_for_load(&mut crate::scripting::delivery::functions(&mut w).game);
         let every_bark = BarkClear {
             of: None,
             cancel_fade: true,
         };
-        assert_eq!(w.bark_clears, [every_bark]);
+        assert_eq!(w.bark_clears().0, [every_bark]);
         assert!(
             every_bark.takes(12345, &[]),
             "a bark between two others than the party is ended too"

@@ -504,9 +504,9 @@ pub fn tick_scene(world: &mut World, dt: f32, game_dt: f32) {
     changes.sort_unstable_by_key(|&(id, _)| id);
     for (id, on) in changes {
         if on {
-            world.visible_order.push(id);
+            world.visible_objects_mut().0.push(id);
         } else {
-            world.visible_order.retain(|&listed| listed != id);
+            world.visible_objects_mut().0.retain(|&listed| listed != id);
         }
     }
 }

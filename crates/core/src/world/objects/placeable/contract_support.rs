@@ -84,7 +84,8 @@ pub(crate) fn events(w: &mut World, kind: i32) -> Vec<EventData> {
 
 /// The events of `kind` queued and not yet due or taken, in the order queued.
 pub(crate) fn queued(w: &World, kind: i32) -> Vec<EventData> {
-    w.queue
+    w.event_queue()
+        .0
         .iter()
         .filter(|q| q.1.event.kind == kind)
         .map(|q| q.1.event.clone())

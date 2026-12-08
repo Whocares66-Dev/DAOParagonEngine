@@ -33,7 +33,8 @@ pub fn queue(world: &mut World, id: u32, delay_ms: i32) {
 /// none if there is none (a destroy refused or already delivered leaves the flag set and no event).
 pub fn due_at(world: &World, id: u32) -> Option<i64> {
     world
-        .queue
+        .event_queue()
+        .0
         .iter()
         .filter(|(to, q, ..)| *to == id && q.event.plain == Some(DESTROY_EVENT))
         .map(|(_, q, ..)| q.at)

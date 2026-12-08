@@ -159,13 +159,15 @@ impl World {
     /// so it stays for the drain.
     pub fn stack_uses_due(&mut self) {
         let now = self.world_ms();
-        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(_, q, _, off)| {
-            q.event
-                .plain
-                .is_some_and(|id| id != LOCATION_EVENT && id != destroy::DESTROY_EVENT && id != NAMED_SCRIPT_EVENT)
-                && (off.is_some() || q.at <= now)
-        });
-        self.queue = kept;
+        let (due, kept): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.event_queue_mut().0)
+                .into_iter()
+                .partition(|(_, q, _, off)| {
+                    q.event.plain.is_some_and(|id| {
+                        id != LOCATION_EVENT && id != destroy::DESTROY_EVENT && id != NAMED_SCRIPT_EVENT
+                    }) && (off.is_some() || q.at <= now)
+                });
+        self.event_queue_mut().0 = kept;
         for (target, q, ..) in due {
             if q.event.kind == 0x10 && self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {
                 self.with_installed_tables(|f| crate::game::items::inventory::consume_one(&mut f.game, target));
@@ -215,11 +217,11 @@ impl World {
     /// How many events are waiting, and the events queued since: a load drops those its own
     /// restoring raised (the engine's restore sends none).
     pub fn queue_len(&self) -> usize {
-        self.queue.len()
+        self.event_queue().0.len()
     }
 
     pub fn truncate_queue(&mut self, len: usize) {
-        self.queue.truncate(len);
+        self.event_queue_mut().0.truncate(len);
     }
 
     /// Every object's id in the order the world's pass updates them (`World_Update` 0x0064B010): the creatures the
@@ -257,7 +259,7 @@ impl World {
     /// The events waiting, each with the object it is delivered to, in the list's order, the front first (the next
     /// delivered): what a save writes (`AIMaster::Save`, 0x0064A9D0).
     pub fn pending_events(&self) -> Vec<(u32, &Queued)> {
-        self.queue.iter().map(|(to, q, ..)| (*to, q)).collect()
+        self.event_queue().0.iter().map(|(to, q, ..)| (*to, q)).collect()
     }
 
     /// `AIMaster::WriteEventQueue` (0x0064A9D0): every queued event, whatever its id, one record each in the list's
@@ -274,7 +276,8 @@ impl World {
     /// ([`Self::insert_later`]) that pair's day and the milliseconds that make its count up, negative or a day's and
     /// more as the exe holds them.
     pub fn write_event_queue(&self) -> Vec<WrittenEvent<'_>> {
-        self.queue
+        self.event_queue()
+            .0
             .iter()
             .map(|(to, q, caller, off)| {
                 let id = q.event.plain.unwrap_or(SCRIPT_EVENT);
@@ -307,7 +310,7 @@ impl World {
     #[cfg(test)]
     pub(crate) fn take_due_for_test(&mut self) -> Vec<(u32, EventData)> {
         let mut given = self.take_raised_now();
-        given.extend(self.queue.drain(..).map(|(to, q, ..)| (to, q.event)));
+        given.extend(self.event_queue_mut().0.drain(..).map(|(to, q, ..)| (to, q.event)));
         given
     }
 
@@ -316,8 +319,8 @@ impl World {
     /// [`Self::next_due_to`] takes them.
     #[cfg(test)]
     pub(crate) fn next_given_to(&mut self) -> Option<(u32, Queued)> {
-        if !self.raised_now.is_empty() {
-            return Some(self.raised_now.remove(0));
+        if !self.script_delivery().raised_now.is_empty() {
+            return Some(self.script_delivery_mut().raised_now.remove(0));
         }
         self.next_due_to()
     }
@@ -326,7 +329,12 @@ impl World {
     /// the events waiting, each with the object it goes to.
     #[cfg(test)]
     pub(crate) fn given_events(&self) -> Vec<(u32, &Queued)> {
-        let mut given: Vec<(u32, &Queued)> = self.raised_now.iter().map(|(to, q)| (*to, q)).collect();
+        let mut given: Vec<(u32, &Queued)> = self
+            .script_delivery()
+            .raised_now
+            .iter()
+            .map(|(to, q)| (*to, q))
+            .collect();
         given.extend(self.pending_events());
         given
     }
@@ -364,8 +372,9 @@ impl World {
     /// The last event queued to `to`, taken back off the queue where it is of `kind`, for a test.
     #[cfg(test)]
     pub(crate) fn take_last_queued(&mut self, to: u32, kind: i32) -> Option<Queued> {
-        let i = self.queue.iter().rposition(|(t, ..)| *t == to)?;
-        (self.queue[i].1.event.plain.is_none() && self.queue[i].1.event.kind == kind).then(|| self.queue.remove(i).1)
+        let i = self.event_queue().0.iter().rposition(|(t, ..)| *t == to)?;
+        (self.event_queue().0[i].1.event.plain.is_none() && self.event_queue().0[i].1.event.kind == kind)
+            .then(|| self.event_queue_mut().0.remove(i).1)
     }
 
     /// `AIMaster::AddEventDeltaTime` (0x0064ACE0) with its delay as the exe takes it, whole days and milliseconds
@@ -468,12 +477,13 @@ impl World {
         let at = if off.is_some() {
             0
         } else {
-            self.queue
+            self.event_queue()
+                .0
                 .iter()
                 .rposition(|(_, q, _, other)| other.is_none() && q.at < queued.at)
                 .map_or(0, |earlier| earlier + 1)
         };
-        self.queue.insert(at, (to, queued, caller, off));
+        self.event_queue_mut().0.insert(at, (to, queued, caller, off));
     }
 
     /// `AddEventNow` (0x0064A630; the client master's 0x00649E40): the new event goes after every queued event of its
@@ -483,11 +493,12 @@ impl World {
     /// new event's own are within one: its delay has none, so its time of day is the world timer's.
     fn insert_now(&mut self, to: u32, queued: Queued, caller: u32) {
         let at = self
-            .queue
+            .event_queue()
+            .0
             .iter()
             .position(|(_, q, _, off)| off.is_none() && q.at > queued.at)
-            .unwrap_or(self.queue.len());
-        self.queue.insert(at, (to, queued, caller, None));
+            .unwrap_or(self.event_queue().0.len());
+        self.event_queue_mut().0.insert(at, (to, queued, caller, None));
     }
 
     /// An event read back from a save, appended in file order (`AIMaster::Load` 0x0064AAD0 reads the list 0x40F6
@@ -496,7 +507,7 @@ impl World {
     /// the exe's do. Its caller is the event's creator; [`World::load`] gives the record's own.
     pub fn queue_restored(&mut self, to: u32, queued: Queued) {
         let caller = queued.event.creator;
-        self.queue.push((to, queued, caller, None)); // AIEventList::PushBack, CALL 0x0064ABD9
+        self.event_queue_mut().0.push((to, queued, caller, None)); // AIEventList::PushBack, CALL 0x0064ABD9
     }
 
     /// `AIMaster::Load` (0x0064AAD0): a save's AI event list (field 0x40F6) read back element by element in file order,
@@ -536,7 +547,7 @@ impl World {
             if SAVED_PLAIN_EVENTS.contains(&record.id) {
                 if self.restore_plain_event(record.id, record.caller, record.target, at) {
                     kept += 1;
-                    if let Some(last) = self.queue.last_mut() {
+                    if let Some(last) = self.event_queue_mut().0.last_mut() {
                         last.3 = off;
                     }
                 }
@@ -557,7 +568,7 @@ impl World {
             }
             // The record's caller (field 0x40F9, which `CAIEvent::ReadBaseFromSave` 0x0079BF60 reads into the
             // node's +0xC for every id), and its day where its milliseconds are outside a day.
-            if let Some(last) = self.queue.last_mut() {
+            if let Some(last) = self.event_queue_mut().0.last_mut() {
                 (last.2, last.3) = (record.caller, off);
             }
             kept += 1;
@@ -567,7 +578,8 @@ impl World {
 
     /// Whether an event of this kind waits in the queue (a load ends its game mode when its last event has run).
     pub fn has_queued(&self, kind: i32) -> bool {
-        self.queue
+        self.event_queue()
+            .0
             .iter()
             .any(|(_, q, ..)| q.event.plain.is_none() && q.event.kind == kind)
     }
@@ -578,12 +590,15 @@ impl World {
     #[cfg(test)]
     pub(crate) fn destroy_due(&mut self) {
         let now = self.world_ms();
-        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(to, q, ..)| {
-            q.event.plain == Some(destroy::DESTROY_EVENT)
-                && q.at <= now
-                && self.get(*to).is_none_or(|o| o.kind != ObjectType::AreaOfEffect)
-        });
-        self.queue = kept;
+        let (due, kept): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.event_queue_mut().0)
+                .into_iter()
+                .partition(|(to, q, ..)| {
+                    q.event.plain == Some(destroy::DESTROY_EVENT)
+                        && q.at <= now
+                        && self.get(*to).is_none_or(|o| o.kind != ObjectType::AreaOfEffect)
+                });
+        self.event_queue_mut().0 = kept;
         for (id, ..) in due {
             destroy::deliver(self, id);
         }
@@ -629,7 +644,7 @@ impl World {
             self.load_step_pause(None); // GameModeLoading::Update's AreaLoadSteps, CALL 0x006C9705
             return None;
         };
-        let (to, queued, ..) = self.queue.remove(at);
+        let (to, queued, ..) = self.event_queue_mut().0.remove(at);
         Some(match queued.event.plain {
             // An engine event is the creature handler's own and runs no script, in the queue's order (0x006A2633).
             Some(LOCATION_EVENT) => {
@@ -661,10 +676,12 @@ impl World {
             return None; // AIMaster::UpdateObjects returns at the stopped byte, 0x0064B01C
         }
         let front = self
-            .queue
+            .event_queue()
+            .0
             .iter()
             .position(|(_, q, ..)| !self.world_map_holds(q.event.kind))?; // load step 7, 0x006C91F2
         // A time whose milliseconds are outside a day compares -2, which is not above 0: due (`SETLE`, 0x0064A894).
-        (self.queue[front].3.is_some() || self.queue[front].1.at <= self.world_ms()).then_some(front)
+        (self.event_queue().0[front].3.is_some() || self.event_queue().0[front].1.at <= self.world_ms())
+            .then_some(front)
     }
 }

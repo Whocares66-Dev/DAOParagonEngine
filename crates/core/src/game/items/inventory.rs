@@ -904,7 +904,7 @@ pub(crate) fn find_location_for_or_invalid(world: &World, tables: &dyn Data, to:
 /// where the count is at or past it and it is not [`NO_ITEM_LIMIT`] (0x007CA8C1-0x007CA8CF), so another negative
 /// limit, as a load may give (0x007CA990), refuses everything but a stack.
 fn can_add(world: &World, tables: &dyn Data, to: u32, item: u32) -> bool {
-    if world.inventory_flags & (NO_CAN_ADD | NO_WRAPPER_CHECK) != 0 {
+    if world.inventory_flags().0 & (NO_CAN_ADD | NO_WRAPPER_CHECK) != 0 {
         return true;
     }
     let max = world.max_slots(to);
@@ -1043,10 +1043,10 @@ fn put_back(world: &mut World, pack: u32, item: u32, at: usize, stack: i32, grou
 /// `body` run with the bits `bits` or'd into the global item flags, which are put back after.
 /// It takes the game because it runs its body's rules, which run scripts.
 pub(crate) fn with_flags<R>(game: &mut Game<'_>, bits: u32, body: impl FnOnce(&mut Game<'_>) -> R) -> R {
-    let flags = game.world.inventory_flags;
-    game.world.inventory_flags |= bits;
+    let flags = game.world.inventory_flags().0;
+    game.world.inventory_flags_mut().0 |= bits;
     let out = body(game);
-    game.world.inventory_flags = flags;
+    game.world.inventory_flags_mut().0 = flags;
     out
 }
 

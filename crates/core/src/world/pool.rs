@@ -139,7 +139,7 @@ impl World {
         {
             return false;
         }
-        self.pools.push(AreaPool {
+        self.creature_pools_mut().pools.push(AreaPool {
             area,
             name: key,
             slots: vec![EMPTY_SLOT; size as usize],
@@ -151,7 +151,8 @@ impl World {
     /// pool of it.
     pub fn pool(&self, area: u32, name: &str) -> Option<&[u32]> {
         let key = pool_key(name);
-        self.pools
+        self.creature_pools()
+            .pools
             .iter()
             .find(|p| p.area == area && p.name == key)
             .map(|p| p.slots.as_slice())
@@ -197,17 +198,22 @@ impl World {
             return;
         };
         let key = pool_key(&name);
-        let at = if let Some(at) = self.pools.iter().position(|p| p.area == area && p.name == key) {
+        let at = if let Some(at) = self
+            .creature_pools()
+            .pools
+            .iter()
+            .position(|p| p.area == area && p.name == key)
+        {
             at
         } else {
-            self.pools.push(AreaPool {
+            self.creature_pools_mut().pools.push(AreaPool {
                 area,
                 name: key,
                 slots: Vec::new(),
             });
-            self.pools.len() - 1
+            self.creature_pools().pools.len() - 1
         };
-        let slots = &mut self.pools[at].slots;
+        let slots = &mut self.creature_pools_mut().pools[at].slots;
         if !slots.contains(&id) {
             slots.push(id);
         }
@@ -227,7 +233,7 @@ impl World {
     /// order the area's `StringMap` lists them ([`string_map_order`]), by its key (the node's string at +0x8, copied at
     /// 0x0068762A), with its empty slots' indices.
     pub(crate) fn empty_pool_slots(&self, area: u32) -> Vec<(String, Vec<usize>)> {
-        let pools: Vec<&AreaPool> = self.pools.iter().filter(|p| p.area == area).collect();
+        let pools: Vec<&AreaPool> = self.creature_pools().pools.iter().filter(|p| p.area == area).collect();
         let keys: Vec<String> = pools.iter().map(|p| p.name.clone()).collect();
         string_map_order(&keys) // CALL 0x005CB4B3 in 0x005CB460 (`StringMap::Insert`) is the insert it models
             .into_iter()
@@ -250,6 +256,7 @@ impl World {
     pub(crate) fn fill_pool_slot(&mut self, area: u32, name: &str, index: usize, id: u32) {
         let key = pool_key(name);
         if let Some(slot) = self
+            .creature_pools_mut()
             .pools
             .iter_mut()
             .find(|p| p.area == area && p.name == key)

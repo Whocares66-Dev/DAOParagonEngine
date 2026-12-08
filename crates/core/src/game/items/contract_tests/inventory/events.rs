@@ -41,7 +41,7 @@ fn an_inventory_event_names_no_target_and_the_removal_says_the_flags_bit_0x20() 
         let chest = g.chest();
         let sword = g.loose("sword");
         if bit {
-            g.w.inventory_flags |= REMOVED_EVENT_FLAG;
+            g.w.inventory_flags_mut().0 |= REMOVED_EVENT_FLAG;
         }
         g.with(|f| crate::game::items::inventory::add_item(&mut f.game, sword, chest));
         g.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword));
@@ -86,7 +86,7 @@ impl Silent {
 }
 
 const SILENT: [Silent; 3] = [
-    Silent::new("the flag 0x2", |g, _, _| g.w.inventory_flags |= NO_EVENTS),
+    Silent::new("the flag 0x2", |g, _, _| g.w.inventory_flags_mut().0 |= NO_EVENTS),
     Silent::new("made ammunition", |g, _, item| g.data(item).made = true),
     Silent::new("the event switched off", |g, chest, _| {
         g.w.set_event_enabled(chest, ADDED, false);

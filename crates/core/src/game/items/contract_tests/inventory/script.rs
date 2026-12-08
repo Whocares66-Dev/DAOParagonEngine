@@ -522,8 +522,8 @@ fn an_inventory_command_puts_the_item_flags_back() {
     for Flagged { case, run } in FLAGGED {
         let mut g = Bench::new();
         let (c, chest) = (g.stranger(), g.chest());
-        g.w.inventory_flags = NO_ALERT;
+        g.w.inventory_flags_mut().0 = NO_ALERT;
         run(&mut g, c, chest);
-        assert_eq!(g.w.inventory_flags, NO_ALERT, "{case}");
+        assert_eq!(g.w.inventory_flags().0, NO_ALERT, "{case}");
     }
 }

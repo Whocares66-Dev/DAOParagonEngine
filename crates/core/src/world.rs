@@ -5,11 +5,10 @@
 
 use crate::math::Vec3;
 use crate::random::Randoms;
-use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::state::object::ObjectType;
 use crate::world::state::timer::WorldClock;
-use std::collections::HashMap;
+use resources::*;
 
 pub mod area;
 pub mod area_index;
@@ -32,6 +31,7 @@ pub mod placement;
 pub mod plots;
 pub(crate) mod pool;
 pub mod properties;
+pub mod resources;
 pub mod rooms;
 pub mod state;
 pub mod told;
@@ -45,56 +45,22 @@ pub const TRAINING_UNPAUSE: i32 = 1069;
 /// B2). It is the Bevy world itself, made transparent so that a host holding the Bevy world reaches the same rules by a
 /// cast ([`World::from_ecs_mut`]), never by a copy. Each object is an entity, found by its id through
 /// [`Objects`](crate::world::state::object_table::Objects) ([`World::get`]); what the world keeps besides its objects
-/// is one resource, [`WorldState`], which `World` dereferences to, so the rules read `world.areas` as before, and its
-/// clock another, [`WorldClock`] ([`World::clock`]); each concern that has left the state is a resource of its own,
+/// includes [`WorldState`], which `World` dereferences to, and its clock, [`WorldClock`] ([`World::clock`]). Other
+/// concerns are resources of their own,
 /// reached through its accessors (the interface, [`World::interface`]; the mode controller,
 /// [`World::game_mode_controller`]; ...).
 #[repr(transparent)]
 pub struct World(bevy_ecs::world::World);
 
-/// What the world keeps besides its entities, one resource of the Bevy world under [`World`] (reached through `World`'s
-/// `Deref` and `DerefMut`). The concerns of its fields leave it one by one as their areas become the ECS's own (#532).
+/// The module's object identities and the queues the host still accesses directly, reached through [`World`]'s
+/// `Deref` and `DerefMut`.
 #[derive(Debug, bevy_ecs::resource::Resource)]
 pub struct WorldState {
     pub(crate) module: u32,
-    /// What each area keeps of the objects in it, by the area's id (`CCArea`'s lists, teams and creature tree:
-    /// [`crate::world::area_objects::Area`]).
-    pub(crate) areas: std::collections::BTreeMap<u32, crate::world::area_objects::Area>,
-    /// The events waiting: the order queued, the object each is delivered to, the event, and its caller (`CAIEvent`
-    /// +0xC, the third argument of `AIMaster::AddEventDeltaTime` 0x0064ACE0: the object that queued it, which is not
-    /// always the event's creator, and which a save writes as field 0x40F9). The last is set for an event whose due
-    /// time the exe keeps with milliseconds outside a day (`WorldTimer::AddTime` 0x00A35B90 for a delay that takes the
-    /// time of day below 0; a save's record read so): the day of that pair, whose milliseconds are then the event's
-    /// count less that day's. `CompareTimes` (0x00A35BE0) answers -2 with such a time on either side, so the queue's
-    /// walks pass it by and the drain takes it as due (world/state/ai_master.rs, `insert_later`).
-    queue: Vec<(u32, Queued, u32, Option<i32>)>,
-    /// The next command sequence number to give (`CommandPool::New` 0x007468C0; the handler's word +0x48).
-    next_command: u16,
     hero: u32,
     pub(crate) party: u32,
-    /// The hostiles dialogue mode deactivated (GameModeDialog +0x1B8), to be activated as it is left.
-    dialog_deactivated: Vec<u32>,
-    /// `ClientAIMaster`'s id list (app+0xC4): the objects set visible and not yet faded out, in the order each was put
-    /// on it.
-    visible_order: Vec<u32>,
     /// The clip events raised and not yet handed out (`Animation::AnimationManager`'s list; animation/clip_events.rs).
     pub clip_events: crate::animation::clip_events::ClipEvents,
-    /// Objects listening to another's events: (target, listener, event type).
-    listeners: Vec<(u32, u32, i32)>,
-    /// How deep plot scripts are asking one another (world/plots/flags.rs).
-    pub(crate) plot_depth: u32,
-    /// The prototypes of a creature's properties (`s_defaultProperties`), the tables' once read
-    /// ([`crate::world::properties::definitions`]).
-    pub(crate) property_definitions: std::sync::Arc<crate::world::properties::definitions::Definitions>,
-    /// Whether the definitions tables have been read (once).
-    pub(crate) property_tables_read: bool,
-    /// Whether table 0x10E's party-wide rows are in `party_properties` (read once a hero is set up).
-    pub(crate) party_rows_loaded: bool,
-    /// The party-wide properties (ids 2000 and up, `s_partyProperties`): one set for the whole game, by id less 2000.
-    pub(crate) party_properties: Vec<Option<crate::world::properties::property::Property>>,
-    /// The walkers the last leave answered (the loop over +0x2F4 in `Leave` 0x006910D0): the host sets each one's wait
-    /// to run out ([`crate::ai::in_way::Blocked::release`], through [`World::take_released_walkers`]).
-    pub(crate) released_walkers: Vec<u32>,
     /// What a sync-align's rate asked of the creature's animation base and root motion, for the host to carry out
     /// ([`crate::animation::sync_align::SyncRequest`]).
     pub sync_requests: Vec<crate::animation::sync_align::SyncRequest>,
@@ -102,50 +68,6 @@ pub struct WorldState {
     /// and the trees `CCCreature::EnterCombat` (0x006ABA40) and `LeaveCombat` (0x006ABBF0) play and set inside the
     /// script's call ([`crate::game::combat::combat_state`]), which the host does at each creature's next turn.
     pub combat_body: Vec<(u32, crate::game::combat::combat_state::BodyChange)>,
-    /// The creatures' updates called out of the pass's order (`CCCreature::Update` 0x006BE4B0 through the creature's
-    /// slot 0x15C, as `Conversation::SendAmbientContinue` 0x007F26F0 calls it at 0x007F27B3), each with the time its
-    /// `ObjectTimer` read at the call: the world pass runs them whole before its levels' walk
-    /// ([`crate::world_update::take_owed`](crate::frame::take_owed)).
-    pub(crate) owed_updates: Vec<crate::frame::Owed>,
-    /// The barks asked to end (`CAmbientDialogManager::Clear` 0x006FF8E0) by the world's side: `ClearAmbientDialogs`,
-    /// an object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant.
-    /// The barks are [`crate::conversation::ambient::AmbientDialogs`]'s, which ends each one a request takes, in order,
-    /// and takes the list. The exe ends them inside each call (`Clear` runs `EndEntry` 0x006FF020 for each bark it
-    /// takes: the conversation deleted, its end action run); here the manager is the app's (its `Barks` resource) and
-    /// an end runs a conversation's walk (a [`crate::conversation::walk::Talk`]: the install's scripts and conversation
-    /// files), which the asking callers, `World::destroy` first among them, do not hold, so the list is an order the
-    /// barks carry out at their own frame (`clear_asked`, before their update). The manager's rules are core's already;
-    /// what a `Game` lacks to end the barks inside the call is the manager itself and the conversation files
-    /// ([`crate::conversation::Files`]): the list goes when a `Game` holds both (#350 family 1).
-    pub bark_clears: Vec<crate::conversation::ambient::BarkClear>,
-
-    /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
-    pools: Vec<pool::AreaPool>,
-    /// Whether an area's load has reached its step 5 (PRELOADEXIT delivered), where `CreatePoolCreatures` runs
-    /// (0x006C9186).
-    pub(crate) pools_due: bool,
-    /// Each area's list by its resref and its tag, lowercase: the campaign's tree (the host's).
-    area_lists: HashMap<String, String>,
-    /// The running campaign's .cif package list, as the .cif gives it (`IsPackageLoaded`).
-    packages: Vec<String>,
-    /// The engine's global inventory flags (0x00C371B4) as an add runs under them: 0x2 no INVENTORY_ADDED, 0x4 no
-    /// "Items received" alert, 0x10 no capacity test, 0x400 events at once (DAOLib dev/ITEMS.md). Paragon reads 0x4
-    /// alone from here (`Functions::add_item`); 0 outside an add.
-    pub(crate) inventory_flags: u32,
-    /// The script machine the world's own calls run events with ([`crate::scripting::delivery::ScriptHost`]); none in a
-    /// world that has no scripts.
-    pub(crate) script_host: Option<crate::scripting::delivery::InstalledScriptHost>,
-    /// What the deliveries at once made through `script_host` ran and printed, until the host takes it
-    /// ([`World::take_delivered_now`]).
-    pub(crate) delivered_now: crate::scripting::events::Dispatched,
-    /// The game's diagnostics noted in this world since the host last took them ([`crate::game::Game::note`],
-    /// [`World::take_notes`]): what rules said for the developer, apart from what scripts printed.
-    notes: Vec<String>,
-    /// Every delivery at once as it was raised (the object, the event with its own script), for a test to read.
-    #[cfg(test)]
-    pub(crate) raised_now: Vec<(u32, Queued)>,
-    /// A saved game's load, held from the reading of the save until its party is placed ([`crate::save::game_load`]).
-    pub(crate) game_load: Option<crate::save::game_load::GameLoad>,
 }
 
 impl WorldState {
@@ -171,39 +93,11 @@ impl Default for WorldState {
     fn default() -> Self {
         Self {
             module: OBJECT_INVALID,
-            areas: Default::default(),
-            queue: Vec::new(),
-            // `CSCommandHandler::CSCommandHandler` (0x00746840) starts the word at 1 (0x0074689C), so the first command
-            // is 1.
-            next_command: 1,
             hero: OBJECT_INVALID,
             party: OBJECT_INVALID,
-            plot_depth: 0,
-            listeners: Vec::new(),
-            dialog_deactivated: Vec::new(),
-            visible_order: Vec::new(),
             clip_events: Default::default(),
-            property_definitions: crate::world::properties::definitions::without_tables(),
-            property_tables_read: false,
-            party_rows_loaded: false,
-            party_properties: crate::world::properties::definitions::party_list_without_tables(),
-            released_walkers: Vec::new(),
             sync_requests: Vec::new(),
             combat_body: Vec::new(),
-            owed_updates: Vec::new(),
-            bark_clears: Vec::new(),
-
-            pools: Vec::new(),
-            pools_due: false,
-            area_lists: HashMap::new(),
-            packages: Vec::new(),
-            inventory_flags: 0,
-            script_host: None,
-            delivered_now: crate::scripting::events::Dispatched::default(),
-            notes: Vec::new(),
-            #[cfg(test)]
-            raised_now: Vec::new(),
-            game_load: None,
         }
     }
 }
@@ -317,6 +211,25 @@ impl std::fmt::Debug for World {
             .field("tag_index", self.tag_index())
             .field("effect_events", self.effect_events())
             .field("state", &**self)
+            .field("areas", self.ecs().resource::<AreaObjects>())
+            .field("event_queue", self.ecs().resource::<EventQueue>())
+            .field("command_sequence", self.ecs().resource::<CommandSequence>())
+            .field("dialog_deactivated", self.ecs().resource::<DialogDeactivated>())
+            .field("visible_order", self.ecs().resource::<VisibleOrder>())
+            .field("event_listeners", self.ecs().resource::<EventListeners>())
+            .field("plot_depth", self.ecs().resource::<PlotDepth>())
+            .field("property_definitions", self.ecs().resource::<PropertyDefinitions>())
+            .field("party_properties", self.ecs().resource::<PartyProperties>())
+            .field("released_walkers", self.ecs().resource::<ReleasedWalkers>())
+            .field("owed_updates", self.ecs().resource::<OwedUpdates>())
+            .field("bark_clears", self.ecs().resource::<BarkClears>())
+            .field("creature_pools", self.ecs().resource::<CreaturePools>())
+            .field("area_list_index", self.ecs().resource::<AreaListIndex>())
+            .field("module_packages", self.ecs().resource::<ModulePackages>())
+            .field("inventory_flags", self.ecs().resource::<InventoryFlags>())
+            .field("script_delivery", self.ecs().resource::<ScriptDelivery>())
+            .field("notes", self.ecs().resource::<WorldNotes>())
+            .field("game_load", self.ecs().resource::<PendingGameLoad>())
             .field("plots", self.plots())
             .field("party_state", self.party_state())
             .field("conversation_state", self.conversation_state())
@@ -340,11 +253,25 @@ impl std::fmt::Debug for World {
     }
 }
 
-/// What a concern that has left [`WorldState`] for a resource of its own does as a world is installed (`None`: its
-/// default put in) or moved into a Bevy world (`Some(made)`: the made world's taken, [`World::take_resource`]).
-type Concern = fn(&mut bevy_ecs::world::World, Option<&mut World>);
+struct Concern {
+    install_or_move: fn(&mut bevy_ecs::world::World, Option<&mut World>),
+    replace_with_state: bool,
+}
 
-fn concern<R>(ecs: &mut bevy_ecs::world::World, made: Option<&mut World>)
+impl Concern {
+    const fn new<R>(replace_with_state: bool) -> Self
+    where
+        R: bevy_ecs::resource::Resource<Mutability = bevy_ecs::component::Mutable> + Default,
+    {
+        Self {
+            install_or_move: install_or_move::<R>,
+            replace_with_state,
+        }
+    }
+}
+
+/// Install a resource's default or transfer its value from the prepared world.
+fn install_or_move<R>(ecs: &mut bevy_ecs::world::World, made: Option<&mut World>)
 where
     R: bevy_ecs::resource::Resource<Mutability = bevy_ecs::component::Mutable> + Default,
 {
@@ -358,33 +285,53 @@ where
 
 /// Every concern that has left [`WorldState`] for a resource of its own, which [`World::install`] makes and
 /// [`World::move_into`] carries.
-const CONCERNS: [Concern; 26] = [
-    concern::<crate::gui::Interface>,
-    concern::<crate::world::worldmap::WorldMap>,
-    concern::<crate::game_modes::game_mode_controller::GameModeController>,
-    concern::<crate::input::InputState>,
-    concern::<crate::rendering::frame_effects::FrameEffects>,
-    concern::<crate::save::marks::SaveMarks>,
-    concern::<crate::world::area_list::ModuleLists>,
-    concern::<crate::ai::ai_slice::SliceState>,
-    concern::<crate::game::combat::attack::swing_row::CombatAnimPicker>,
-    concern::<crate::game::combat::attack::combat_anim_table::DeathblowAnimTable>,
-    concern::<crate::game::chanters::ChanterBoardKept>,
-    concern::<crate::world::plots::Plots>,
-    concern::<crate::game::party::PartyData>,
-    concern::<crate::conversation::state::ConversationState>,
-    concern::<crate::world::state::death_effect::Deaths>,
-    concern::<crate::game::combat::perception::Tracking>,
-    concern::<crate::ai::pathfinding::area_grids::AreaGrids>,
-    concern::<crate::world::creature::group_hostility::GroupHostility>,
-    concern::<crate::game_modes::game_mode_loading::GameModeLoading>,
-    concern::<crate::game_modes::enter_leave::ModeStates>,
-    concern::<crate::world::area::creature_tree::SceneCreatures>,
-    concern::<crate::world::module::TagIndex>,
-    concern::<crate::game::effects::Running>,
-    concern::<Randoms>,
-    concern::<crate::game::performing::LayoutOrigin>,
-    concern::<crate::game_modes::game_mode_controller::CutscenesAsked>,
+const CONCERNS: &[Concern] = &[
+    Concern::new::<crate::gui::Interface>(false),
+    Concern::new::<crate::world::worldmap::WorldMap>(false),
+    Concern::new::<crate::game_modes::game_mode_controller::GameModeController>(false),
+    Concern::new::<crate::input::InputState>(false),
+    Concern::new::<crate::rendering::frame_effects::FrameEffects>(false),
+    Concern::new::<crate::save::marks::SaveMarks>(false),
+    Concern::new::<crate::world::area_list::ModuleLists>(false),
+    Concern::new::<crate::ai::ai_slice::SliceState>(false),
+    Concern::new::<crate::game::combat::attack::swing_row::CombatAnimPicker>(false),
+    Concern::new::<crate::game::combat::attack::combat_anim_table::DeathblowAnimTable>(false),
+    Concern::new::<crate::game::chanters::ChanterBoardKept>(false),
+    Concern::new::<crate::world::plots::Plots>(false),
+    Concern::new::<crate::game::party::PartyData>(false),
+    Concern::new::<crate::conversation::state::ConversationState>(false),
+    Concern::new::<crate::world::state::death_effect::Deaths>(false),
+    Concern::new::<crate::game::combat::perception::Tracking>(false),
+    Concern::new::<crate::ai::pathfinding::area_grids::AreaGrids>(false),
+    Concern::new::<crate::world::creature::group_hostility::GroupHostility>(false),
+    Concern::new::<crate::game_modes::game_mode_loading::GameModeLoading>(false),
+    Concern::new::<crate::game_modes::enter_leave::ModeStates>(false),
+    Concern::new::<crate::world::area::creature_tree::SceneCreatures>(false),
+    Concern::new::<crate::world::module::TagIndex>(false),
+    Concern::new::<crate::game::effects::Running>(false),
+    Concern::new::<Randoms>(false),
+    Concern::new::<crate::game::performing::LayoutOrigin>(false),
+    Concern::new::<crate::game_modes::game_mode_controller::CutscenesAsked>(false),
+    // These resources follow the same replacement policy as WorldState on module unload.
+    Concern::new::<AreaObjects>(true),
+    Concern::new::<EventQueue>(true),
+    Concern::new::<CommandSequence>(true),
+    Concern::new::<DialogDeactivated>(true),
+    Concern::new::<VisibleOrder>(true),
+    Concern::new::<EventListeners>(true),
+    Concern::new::<PlotDepth>(true),
+    Concern::new::<PropertyDefinitions>(true),
+    Concern::new::<PartyProperties>(true),
+    Concern::new::<ReleasedWalkers>(true),
+    Concern::new::<OwedUpdates>(true),
+    Concern::new::<BarkClears>(true),
+    Concern::new::<CreaturePools>(true),
+    Concern::new::<AreaListIndex>(true),
+    Concern::new::<ModulePackages>(true),
+    Concern::new::<InventoryFlags>(true),
+    Concern::new::<ScriptDelivery>(true),
+    Concern::new::<WorldNotes>(true),
+    Concern::new::<PendingGameLoad>(true),
 ];
 
 impl World {
@@ -417,7 +364,7 @@ impl World {
         ecs.insert_resource(WorldState::default());
         ecs.insert_resource(WorldClock::default());
         for concern in CONCERNS {
-            concern(ecs, None);
+            (concern.install_or_move)(ecs, None);
         }
         told::register(ecs);
         let world = Self::from_ecs_mut(ecs);
@@ -456,9 +403,16 @@ impl World {
         **world = std::mem::take(&mut *self);
         *world.clock_mut() = std::mem::take(self.clock_mut());
         for concern in CONCERNS {
-            concern(&mut world.0, Some(&mut self));
+            (concern.install_or_move)(&mut world.0, Some(&mut self));
         }
         world
+    }
+
+    /// Replace the module's extracted state alongside its remaining `WorldState`.
+    pub(crate) fn replace_module_concerns(&mut self, made: &mut Self) {
+        for concern in CONCERNS.iter().filter(|c| c.replace_with_state) {
+            (concern.install_or_move)(&mut self.0, Some(made));
+        }
     }
 
     /// `made`'s resource `R` in place of this world's (put in where this world has none yet), `made` left with `R`'s
@@ -485,9 +439,7 @@ impl World {
         &mut self.0
     }
 
-    /// This world with its state changed by `set`: what a struct literal over a default world was when the state was
-    /// the world's own fields (`World { pools_due: true, ..World::default() }` is `World::default().with(|s|
-    /// s.pools_due = true)`).
+    /// This world with its remaining [`WorldState`] changed by `set`.
     pub fn with(mut self, set: impl FnOnce(&mut WorldState)) -> Self {
         let state: &mut WorldState = &mut self;
         set(state);
@@ -596,12 +548,12 @@ impl World {
 
     /// The diagnostics noted since the last call, in order, for the host's log.
     pub fn take_notes(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.notes)
+        std::mem::take(&mut self.notes_mut().0)
     }
 
     /// A diagnostic noted ([`crate::game::Game::note`]).
     pub(crate) fn add_note(&mut self, line: String) {
-        self.notes.push(line);
+        self.notes_mut().0.push(line);
     }
 
     /// `Random`'s next number below `below`, from the world's generator, which goes on from one script run to the next.
@@ -762,6 +714,185 @@ mod tests {
         schedule.add_systems(borrow_concerns);
         schedule.run(&mut ecs);
         assert_eq!(ecs.resource::<Running>().last_id, 42);
+    }
+
+    fn seed_module_concerns(world: &mut World, marker: u32) {
+        use crate::scripting::delivery::{NoScripts, ScriptHost};
+        use crate::scripting::events::{EventData, Queued};
+        use crate::world::game::Data;
+
+        struct Host;
+        impl ScriptHost for Host {
+            fn with(&self, run: &mut dyn FnMut(&mut dyn crate::scripting::events::Scripts, Option<&dyn Data>)) {
+                run(&mut NoScripts, None);
+            }
+        }
+
+        let queued = Queued {
+            at: i64::from(marker),
+            event: EventData::new(39),
+            script: None,
+        };
+        let ecs = world.ecs_mut();
+        ecs.resource_mut::<AreaObjects>().0.insert(marker, Default::default());
+        ecs.resource_mut::<EventQueue>()
+            .0
+            .push((marker, queued.clone(), marker, Some(1)));
+        ecs.resource_mut::<CommandSequence>().0 = marker as u16;
+        ecs.resource_mut::<DialogDeactivated>().0.push(marker);
+        ecs.resource_mut::<VisibleOrder>().0.push(marker);
+        ecs.resource_mut::<EventListeners>().0.push((marker, marker, 39));
+        ecs.resource_mut::<PlotDepth>().0 = marker;
+        ecs.resource_mut::<PropertyDefinitions>().tables_read = true;
+        let mut party = ecs.resource_mut::<PartyProperties>();
+        party.rows_loaded = true;
+        party.properties[0].as_mut().unwrap().set_base(marker as f32, 0.0);
+        ecs.resource_mut::<ReleasedWalkers>().0.push(marker);
+        ecs.resource_mut::<OwedUpdates>().0.push(crate::frame::Owed {
+            id: marker,
+            ms: 3.0,
+            perceives: true,
+        });
+        ecs.resource_mut::<BarkClears>()
+            .0
+            .push(crate::conversation::ambient::BarkClear::of(marker, true));
+        ecs.resource_mut::<CreaturePools>().due = true;
+        ecs.resource_mut::<AreaListIndex>()
+            .0
+            .insert("area".to_owned(), marker.to_string());
+        ecs.resource_mut::<ModulePackages>().0.push(marker.to_string());
+        ecs.resource_mut::<InventoryFlags>().0 = marker;
+        let mut delivery = ecs.resource_mut::<ScriptDelivery>();
+        delivery.delivered.log.push(marker.to_string());
+        delivery.raised_now.push((marker, queued));
+        ecs.resource_mut::<WorldNotes>().0.push(marker.to_string());
+        world.set_script_host(std::sync::Arc::new(Host));
+        world.hold_for_game_load(Vec::new(), marker);
+        world.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
+        assert!(world.create_pool(marker, "creature", 1));
+    }
+
+    fn assert_module_concerns(world: &World, marker: Option<u32>) {
+        let ecs = world.ecs();
+        let seeded = marker.is_some();
+        let marks = marker.as_slice();
+        let strings: Vec<_> = marks.iter().map(u32::to_string).collect();
+        assert_eq!(
+            ecs.resource::<AreaObjects>()
+                .0
+                .keys()
+                .filter(|&&id| (10_000..20_000).contains(&id))
+                .copied()
+                .collect::<Vec<_>>(),
+            marks
+        );
+        assert_eq!(
+            ecs.resource::<EventQueue>()
+                .0
+                .iter()
+                .map(|(to, q, caller, day)| (*to, q.at, *caller, *day))
+                .collect::<Vec<_>>(),
+            marks
+                .iter()
+                .map(|&id| (id, i64::from(id), id, Some(1)))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(ecs.resource::<CommandSequence>().0, marker.map_or(1, |id| id as u16));
+        assert_eq!(ecs.resource::<DialogDeactivated>().0, marks);
+        assert_eq!(
+            ecs.resource::<VisibleOrder>()
+                .0
+                .iter()
+                .filter(|&&id| (10_000..20_000).contains(&id))
+                .copied()
+                .collect::<Vec<_>>(),
+            marks
+        );
+        assert_eq!(
+            ecs.resource::<EventListeners>().0,
+            marks.iter().map(|&id| (id, id, 39)).collect::<Vec<_>>()
+        );
+        assert_eq!(ecs.resource::<PlotDepth>().0, marker.unwrap_or_default());
+        assert_eq!(ecs.resource::<PropertyDefinitions>().tables_read, seeded);
+        let party = ecs.resource::<PartyProperties>();
+        assert_eq!(party.rows_loaded, seeded);
+        assert_eq!(
+            party.properties[0].as_ref().unwrap().base(),
+            marker.unwrap_or_default() as f32
+        );
+        assert_eq!(ecs.resource::<ReleasedWalkers>().0, marks);
+        assert_eq!(
+            ecs.resource::<OwedUpdates>()
+                .0
+                .iter()
+                .map(|owes| owes.id)
+                .collect::<Vec<_>>(),
+            marks
+        );
+        assert_eq!(
+            ecs.resource::<BarkClears>().0,
+            marks
+                .iter()
+                .map(|&id| crate::conversation::ambient::BarkClear::of(id, true))
+                .collect::<Vec<_>>()
+        );
+        let pools = ecs.resource::<CreaturePools>();
+        assert_eq!(pools.due, seeded);
+        assert_eq!(pools.pools.len(), marks.len());
+        if let Some(id) = marker {
+            assert_eq!(world.pool(id, "creature").map(<[_]>::len), Some(1));
+        }
+        assert_eq!(ecs.resource::<AreaListIndex>().0.get("area"), strings.first());
+        assert_eq!(ecs.resource::<ModulePackages>().0, strings);
+        assert_eq!(ecs.resource::<InventoryFlags>().0, marker.unwrap_or_default());
+        let delivery = ecs.resource::<ScriptDelivery>();
+        assert_eq!(delivery.host.is_some(), seeded);
+        assert_eq!(delivery.delivered.log, strings);
+        assert_eq!(
+            delivery
+                .raised_now
+                .iter()
+                .filter(|(id, _)| (10_000..20_000).contains(id))
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>(),
+            marks
+        );
+        assert_eq!(ecs.resource::<WorldNotes>().0, strings);
+        assert_eq!(ecs.resource::<PendingGameLoad>().0.is_some(), seeded);
+    }
+
+    #[test]
+    fn module_concerns_are_installed_moved_and_replaced_on_unload() {
+        const OLD: u32 = 10_001;
+        const MADE: u32 = 10_002;
+        const NEXT: u32 = 10_003;
+
+        let mut ecs = bevy_ecs::world::World::new();
+        let installed = World::install(&mut ecs);
+        assert_module_concerns(installed, None);
+        seed_module_concerns(installed, OLD);
+
+        let mut made = World::default();
+        seed_module_concerns(&mut made, MADE);
+        let world = made.move_into(&mut ecs);
+        assert_module_concerns(world, Some(MADE));
+
+        let mut next = World::default();
+        seed_module_concerns(&mut next, NEXT);
+        world.unload_module(next);
+        assert_module_concerns(world, Some(NEXT));
+
+        world.unload_module(World::default());
+        assert_module_concerns(world, None);
+    }
+
+    #[test]
+    fn a_module_moved_into_a_bare_world_registers_its_concerns() {
+        const MADE: u32 = 10_001;
+        let mut made = World::default();
+        seed_module_concerns(&mut made, MADE);
+        let mut ecs = bevy_ecs::world::World::new();
+        assert_module_concerns(made.move_into(&mut ecs), Some(MADE));
     }
 
     fn seed_extracted_concerns(world: &mut World, marker: u32) {

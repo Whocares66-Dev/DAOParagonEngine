@@ -43,12 +43,12 @@ impl World {
     /// `selected` is the save's selected creature, `OBJECT_INVALID` where it had none.
     pub fn hold_for_game_load(&mut self, events: Vec<ReadEvent>, selected: u32) {
         let selected = (selected != crate::scripting::value::OBJECT_INVALID).then_some(selected);
-        self.game_load = Some(GameLoad { events, selected });
+        self.pending_game_load_mut().0 = Some(GameLoad { events, selected });
     }
 
     /// Whether a saved game's load is held, read and waiting for its area to be built.
     pub fn game_load_held(&self) -> bool {
-        self.game_load.is_some()
+        self.pending_game_load().0.is_some()
     }
 
     /// The party placed in `area` (`GameModeLoading::PlaceParty` 0x006C73C0), with what a save's load or a list swap
@@ -63,7 +63,7 @@ impl World {
     /// the party is placed (0x006C8DFC), once the area's own creatures are listed in silence, so the party's arrival is
     /// heard. Answers how many saved events the queue took back.
     pub fn place_party_after_load(&mut self, area: u32, arrive: impl FnOnce(&mut Self)) -> usize {
-        let Some(load) = self.game_load.take() else {
+        let Some(load) = self.pending_game_load_mut().0.take() else {
             if self.save_marks().any_built_from_tree() {
                 let party = crate::game::party::membership::travelling(self);
                 let own: Vec<u32> = self

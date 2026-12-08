@@ -457,7 +457,7 @@ fn a_rune_detached_goes_to_the_partys_backpack_quietly() {
         !crate::gui::interface_queues::take_items_alert(&mut b.w),
         "no items alert"
     );
-    assert_eq!(b.w.inventory_flags, 0);
+    assert_eq!(b.w.inventory_flags().0, 0);
     assert_eq!(added(&b).len(), before.len() + 1);
     assert_eq!(added(&b).last(), Some(&hero));
 }
@@ -474,7 +474,7 @@ fn a_detach_the_partys_inventory_cannot_add_leaves_the_rune_in_its_slot() {
     b.data(sword).runes = vec![rune, OBJECT_INVALID];
     assert!(!b.with(|f| crate::game::items::runes::detach_rune(&mut f.game, sword, 0)));
     assert_eq!(b.data(sword).runes, [rune, OBJECT_INVALID]);
-    assert_eq!(b.w.inventory_flags, 0);
+    assert_eq!(b.w.inventory_flags().0, 0);
 }
 
 /// When a script adds an item as a sub item or removes one, the item script commands shall immediately attach or detach

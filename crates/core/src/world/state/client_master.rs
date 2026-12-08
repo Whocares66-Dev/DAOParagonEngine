@@ -37,15 +37,15 @@ impl World {
         let Some(c) = self.model_state_mut(id) else { return };
         let Some(on) = c.scene.relist() else { return };
         if on {
-            self.visible_order.push(id);
+            self.visible_objects_mut().0.push(id);
         } else {
-            self.visible_order.retain(|&v| v != id);
+            self.visible_objects_mut().0.retain(|&v| v != id);
         }
     }
 
     /// The objects on `ClientAIMaster`'s id list, in the order they were put on it.
     pub fn visible_order(&self) -> &[u32] {
-        &self.visible_order
+        &self.visible_objects().0
     }
 
     /// The seconds the creature's client update (slot 0x160, `CCCreature::UpdateClient` 0x006BD4D0) runs with this

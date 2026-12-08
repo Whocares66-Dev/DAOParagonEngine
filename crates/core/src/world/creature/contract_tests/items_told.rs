@@ -79,7 +79,7 @@ fn a_removal_is_told_to_a_member_or_with_no_party() {
         }
         let h = holder(&mut w, area, c.who);
         let item = carried(&mut w, h, false);
-        let flags = w.inventory_flags;
+        let flags = w.inventory_flags().0;
         crate::game::items::inventory::take_item(&mut crate::scripting::delivery::functions(&mut w).game, item);
         assert_eq!(
             !told_of(&w, EVENT_INVENTORY_REMOVED, item).is_empty(),
@@ -87,7 +87,7 @@ fn a_removal_is_told_to_a_member_or_with_no_party() {
             "{}",
             c.name
         );
-        assert_eq!(w.inventory_flags, flags, "{}: the flags put back", c.name);
+        assert_eq!(w.inventory_flags().0, flags, "{}: the flags put back", c.name);
     }
 }
 
@@ -118,7 +118,7 @@ fn an_add_is_told_to_an_active_member_alone() {
         let h = holder(&mut w, area, c.who);
         let controlled = crate::game::party::selection::controlled(w.party_state());
         let item = loose_item(&mut w);
-        let flags = w.inventory_flags;
+        let flags = w.inventory_flags().0;
         crate::game::items::inventory::add_item(&mut crate::scripting::delivery::functions(&mut w).game, item, h);
         let told = told_of(&w, EVENT_INVENTORY_ADDED, item);
         let expected: Vec<u32> = match (c.told, c.to_controlled) {
@@ -128,6 +128,6 @@ fn an_add_is_told_to_an_active_member_alone() {
         };
         assert_eq!(told, expected, "{}", c.name);
         assert!(w.backpack(h).contains(&item), "{}: placed all the same", c.name);
-        assert_eq!(w.inventory_flags, flags, "{}: the flags put back", c.name);
+        assert_eq!(w.inventory_flags().0, flags, "{}: the flags put back", c.name);
     }
 }

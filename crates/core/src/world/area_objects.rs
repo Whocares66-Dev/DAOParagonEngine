@@ -188,7 +188,7 @@ fn carry_by_x(ids: &mut [u32], x_of: &dyn Fn(u32) -> Option<f32>) {
 impl World {
     /// What `area` keeps of its objects, none for an area nothing ever entered.
     pub fn area_lists(&self, area: u32) -> Option<&Area> {
-        self.areas.get(&area)
+        self.area_objects().0.get(&area)
     }
 
     /// Whether `object` is on its area's waiting lists ([`World::add_waiting`]), made by the area's read and not yet
@@ -196,13 +196,13 @@ impl World {
     /// 0x00699670, stored at 0x006998D6) until `CCObject::SetLocation` (0x00696F90) gives it the area's.
     pub(crate) fn is_waiting(&self, object: u32) -> bool {
         self.place(object)
-            .and_then(|o| self.areas.get(&o.area))
+            .and_then(|o| self.area_objects().0.get(&o.area))
             .is_some_and(|a| a.waiting_placeables.contains(&object) || a.waiting_creatures.contains(&object))
     }
 
     /// What `area` keeps, made empty where nothing entered it yet.
     pub(crate) fn area_entry(&mut self, area: u32) -> &mut Area {
-        self.areas.entry(area).or_default()
+        self.area_objects_mut().0.entry(area).or_default()
     }
 
     /// The area's objects in ascending x (+0x690), carried to where each stands now: the list the searches walk outward
@@ -210,7 +210,7 @@ impl World {
     /// over an area. Of equal x, the one that entered later comes first; one moved onto another's x stays on the side
     /// it came from.
     pub fn objects_by_x(&self, area: u32) -> Vec<u32> {
-        let Some(a) = self.areas.get(&area) else {
+        let Some(a) = self.area_objects().0.get(&area) else {
             return Vec::new();
         };
         let mut ids = a.by_x.clone();
@@ -220,18 +220,18 @@ impl World {
 
     /// The area's mobile objects in the order they entered (+0x680).
     pub fn mobile_objects(&self, area: u32) -> &[u32] {
-        self.areas.get(&area).map_or(&[], Area::mobiles)
+        self.area_objects().0.get(&area).map_or(&[], Area::mobiles)
     }
 
     /// Each area's x list carried to its objects' places as they stand, once a frame (the exe carries one object at
     /// each of its moves), so that an object later moved onto another's x is compared from where it was here.
     pub fn carry_areas_by_x(&mut self) {
         // The lists are taken out for the pass, so the objects' places are read where they stand.
-        let mut areas = std::mem::take(&mut self.areas);
+        let mut areas = std::mem::take(&mut self.area_objects_mut().0);
         for a in areas.values_mut() {
             carry_by_x(&mut a.by_x, &|id| self.place(id).map(|o| o.position.x));
         }
-        self.areas = areas;
+        self.area_objects_mut().0 = areas;
     }
 
     /// `object` taken out of the area it is in and put in `area`'s lists and team, with no event and no SPAWN: what the
@@ -267,9 +267,9 @@ impl World {
             return;
         }
         // The area's lists are taken out for the join, so the objects' places are read where they stand.
-        let mut lists = self.areas.remove(&area).unwrap_or_default();
+        let mut lists = self.area_objects_mut().0.remove(&area).unwrap_or_default();
         lists.join(object, kind, x, &|id| self.place(id).map(|o| o.position.x));
-        self.areas.insert(area, lists);
+        self.area_objects_mut().0.insert(area, lists);
     }
 
     /// `object` taken off `area`'s lists, its team and, a creature, the creature tree's leaf
@@ -280,7 +280,7 @@ impl World {
             self.remove_from_creature_tree(object, area);
         }
         self.remove_from_team(object, area);
-        if let Some(a) = self.areas.get_mut(&area) {
+        if let Some(a) = self.area_objects_mut().0.get_mut(&area) {
             a.leave(object);
         }
     }
@@ -290,16 +290,16 @@ impl World {
         if let Some(area) = self.place(object).map(|o| o.area) {
             self.leave_lists(object, area);
         }
-        self.areas.remove(&object);
+        self.area_objects_mut().0.remove(&object);
     }
 
     /// An object given another id (a load's rekey): the lists that hold it, and the area's own where it is one, follow.
     pub(crate) fn rekey_in_area(&mut self, old: u32, new: u32) {
-        for a in self.areas.values_mut() {
+        for a in self.area_objects_mut().0.values_mut() {
             a.rekey(old, new);
         }
-        if let Some(a) = self.areas.remove(&old) {
-            self.areas.insert(new, a);
+        if let Some(a) = self.area_objects_mut().0.remove(&old) {
+            self.area_objects_mut().0.insert(new, a);
         }
     }
 
@@ -437,7 +437,7 @@ impl World {
         let Some(kind) = self.get(object).map(|o| o.kind) else {
             return;
         };
-        if let Some(a) = self.areas.get_mut(&area) {
+        if let Some(a) = self.area_objects_mut().0.get_mut(&area) {
             a.teams.remove(kind.type_byte(), team, object);
         }
     }
@@ -519,7 +519,7 @@ impl World {
     /// answers).
     pub fn enter_waiting_objects(&mut self, areas: &[u32], data: &dyn Data) {
         for &area in areas {
-            let Some(a) = self.areas.get_mut(&area) else {
+            let Some(a) = self.area_objects_mut().0.get_mut(&area) else {
                 continue;
             };
             let placeables = std::mem::take(&mut a.waiting_placeables);

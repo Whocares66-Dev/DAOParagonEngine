@@ -304,7 +304,7 @@ impl World {
         let Some(at) = self.place(creature).map(|o| o.position) else {
             return;
         };
-        if let Some(tree) = self.areas.get_mut(&area).and_then(|a| a.tree.as_mut()) {
+        if let Some(tree) = self.area_objects_mut().0.get_mut(&area).and_then(|a| a.tree.as_mut()) {
             tree.remove(creature, at);
         }
     }

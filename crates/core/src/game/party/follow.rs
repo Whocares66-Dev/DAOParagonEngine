@@ -944,7 +944,11 @@ pub(crate) fn follow_update(game: &mut Game<'_>, ground: Option<Ground>) {
 
 /// The sides swapped (0x0062EB50), at most once in 0.26 s, the next plan put off a second.
 pub fn flip_sides(world: &mut World) {
-    let state = &mut world.party_state_mut().follow;
+    flip_formation(&mut world.party_state_mut().follow);
+}
+
+/// Flip the formation in the party's follow record when its cooldown has elapsed.
+pub fn flip_formation(state: &mut FollowState) {
     if state.since_flip > FLIP_EVERY {
         state.swapped = !state.swapped;
         state.timer = -PERIOD;

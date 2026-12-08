@@ -333,7 +333,7 @@ fn dispatch_within(
         // Step 5 goes on with `CreatePoolCreatures` for the controlled creature's area (0x006C9186, after the world
         // update and the list's scripts): the pools its scripts opened (`CreatePool`, loading mode only) get their
         // creatures.
-        if matches!(kind, 39 | 43) && std::mem::take(&mut world.pools_due) {
+        if matches!(kind, 39 | 43) && std::mem::take(&mut world.creature_pools_mut().due) {
             let area = world
                 .object(selection::controlled(world.party_state()))
                 .and(world.place(selection::controlled(world.party_state())))
@@ -345,7 +345,7 @@ fn dispatch_within(
         }
         if matches!(kind, 38 | 42) && world.get(target).is_some_and(|o| o.kind == ObjectType::Area) {
             world.module_lists_mut().list_scripts.preload_ran();
-            world.pools_due = true;
+            world.creature_pools_mut().due = true;
         }
         deliver(world, scripts, data, &mut done, target, queued);
     }

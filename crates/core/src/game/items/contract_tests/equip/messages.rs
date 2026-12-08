@@ -15,7 +15,7 @@ fn the_interface_equips_in_the_active_set_as_the_player() {
     let mut b = Bench::new();
     let c = b.stranger();
     b.switch_to(c, SET_1);
-    b.w.inventory_flags = NO_MERGE;
+    b.w.inventory_flags_mut().0 = NO_MERGE;
     let sword = b.loose("sword");
     b.heard();
     assert!(
@@ -30,7 +30,7 @@ fn the_interface_equips_in_the_active_set_as_the_player() {
     let heard = b.heard();
     let equips: Vec<_> = heard.iter().filter(|h| h.event == EQUIP).collect();
     assert_eq!((equips.len(), equips[0].int1), (1, 1), "the player's equip");
-    assert_eq!(b.w.inventory_flags, NO_MERGE);
+    assert_eq!(b.w.inventory_flags().0, NO_MERGE);
 }
 
 /// If the interface equips an id that is no item, or the slot refuses the item, then the creature shall move nothing
@@ -200,7 +200,7 @@ fn a_drop_destroys_a_worn_item_telling_its_removal_at_once() {
     let hero = b.quickbar();
     let sword = b.loose("sword");
     assert!(b.equip(hero, sword, MAIN, ACTIVE));
-    b.w.inventory_flags = NO_NEW_MARK;
+    b.w.inventory_flags_mut().0 = NO_NEW_MARK;
     let before = b.quickbar_cursor(hero);
     assert!(
         b.with(|f| crate::game::items::drop_item_gui(&mut f.game, hero, sword))
@@ -209,7 +209,7 @@ fn a_drop_destroys_a_worn_item_telling_its_removal_at_once() {
     assert!(b.slot(hero, MAIN).is_none() && b.w.get(sword).is_none());
     assert_eq!(b.quickbar_cursor(hero), before + 1);
     assert_eq!(
-        (b.w.inventory_flags, b.w.inventory_flags & DELIVER_NOW),
+        (b.w.inventory_flags().0, b.w.inventory_flags().0 & DELIVER_NOW),
         (NO_NEW_MARK, 0)
     );
 }

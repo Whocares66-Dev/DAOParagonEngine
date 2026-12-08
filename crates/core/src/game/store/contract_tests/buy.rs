@@ -285,13 +285,13 @@ fn a_purchase_puts_the_inventory_flags_back() {
             fill_pack(&mut s);
         }
         let sword = s.world_first(store);
-        s.b.w.inventory_flags = crate::game::items::NO_MERGE;
+        s.b.w.inventory_flags_mut().0 = crate::game::items::NO_MERGE;
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, sword, 1))
                 .is_ok(),
             !full
         );
-        assert_eq!(s.b.w.inventory_flags, crate::game::items::NO_MERGE, "full {full}");
+        assert_eq!(s.b.w.inventory_flags().0, crate::game::items::NO_MERGE, "full {full}");
     }
 }
 

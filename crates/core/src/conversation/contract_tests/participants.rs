@@ -65,7 +65,7 @@ impl Scripts for Watch {
 
     fn deliver_now(&mut self, world: &mut World, receiver: u32, event: EventData) {
         let commands = world.orders(event.creator).map_or(0, |o| o.commands.len());
-        let bark_clears = world.bark_clears.len();
+        let bark_clears = world.bark_clears().0.len();
         self.told.push(Told {
             to: receiver,
             event,

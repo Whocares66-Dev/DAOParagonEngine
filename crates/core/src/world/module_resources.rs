@@ -6,7 +6,7 @@ impl World {
     /// The running campaign's `CampaignCIFPackagesList` (ModuleResourceManager +0x84, filled by LoadModuleResources
     /// 0x005FCE80 at 0x005FD8E1; DAOLib dev/script_commands/item_prop.md).
     pub fn set_packages(&mut self, packages: impl IntoIterator<Item = String>) {
-        self.packages = packages.into_iter().collect();
+        self.module_packages_mut().0 = packages.into_iter().collect();
     }
 
     /// `ModuleResourceManager::IsPackageLoaded` (0x005FBC10): whether any entry of the campaign's package list (the
@@ -14,7 +14,7 @@ impl World {
     /// `String::ToLowerAscii` (0x004C3970, at 0x005FBC4D and 0x005FBCCE: A to Z only, other letters as they are) and
     /// compared whole (`operator==` 0x004C0DE0). An empty list answers false (0x005FBC68).
     pub fn is_package_loaded(&self, name: &str) -> bool {
-        self.packages.iter().any(|p| p.eq_ignore_ascii_case(name))
+        self.module_packages().0.iter().any(|p| p.eq_ignore_ascii_case(name))
     }
 }
 

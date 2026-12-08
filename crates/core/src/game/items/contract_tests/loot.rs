@@ -443,14 +443,14 @@ fn a_take_puts_the_inventory_flags_back() {
         let (hero, chest) = (s.hero, s.chest);
         let in_chest = s.b.give(chest, "sword", 1);
         let in_pack = s.b.give(hero, "sword", 1);
-        s.b.w.inventory_flags = flags;
+        s.b.w.inventory_flags_mut().0 = flags;
         s.b.with_printed(|f| match take {
             Take::All => crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest),
             Take::One => crate::game::items::loot::acquire_item(&mut f.game, hero, in_chest),
             Take::Containers => container_acquire_item(&mut f.game, chest, in_pack),
             Take::NoItem => container_acquire_item(&mut f.game, chest, 99_999),
         });
-        assert_eq!(s.b.w.inventory_flags, flags, "{case}");
+        assert_eq!(s.b.w.inventory_flags().0, flags, "{case}");
     }
 }
 
@@ -873,7 +873,7 @@ fn an_emptied_containers_destroy_is_queued_behind_the_removal() {
             h.container.die_when_empty = true;
         }
         let item = s.b.give(bag, "sword", 1);
-        s.b.w.inventory_flags = 0;
+        s.b.w.inventory_flags_mut().0 = 0;
         let before = s.b.w.pending_events().len();
         s.b.with(|f| crate::game::items::inventory::remove_item(&mut f.game, item, 1));
         let to_bag: Vec<(i32, Option<i32>)> =

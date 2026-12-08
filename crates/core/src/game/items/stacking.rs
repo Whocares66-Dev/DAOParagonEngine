@@ -182,7 +182,7 @@ pub(crate) fn merge_onto_stacks(world: &mut World, tables: &dyn Data, to: u32, i
 /// (`Add`'s walk skips the item's own index, 0x00762240's loop). Answers the stack that took the last of it, none where
 /// something is left for the caller to place.
 pub(super) fn merge_onto(world: &mut World, tables: &dyn Data, to: u32, item: u32) -> Option<u32> {
-    if world.inventory_flags & NO_MERGE != 0 {
+    if world.inventory_flags().0 & NO_MERGE != 0 {
         return None;
     }
     let entries = super::inventory::ListItemLocation::of(records(world, tables), to, item).entries();

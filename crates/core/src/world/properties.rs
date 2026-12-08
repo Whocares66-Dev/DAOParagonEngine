@@ -41,6 +41,7 @@ use crate::world::properties::definitions::Definitions;
 use crate::world::properties::property::{Kind, Property};
 use crate::world::properties::set::CreatureProperties;
 use crate::world::properties::set::List;
+use crate::world::resources::{PartyProperties, PropertyDefinitions};
 use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
@@ -98,22 +99,8 @@ impl World {
     pub fn property(&self, object: u32, id: i32, value: PropertyValue) -> f32 {
         let Some(o) = self.properties(object) else { return 0.0 };
         match List::of(id) {
-            Some((List::Party, index)) => self.party_value(index, value),
+            Some((List::Party, index)) => self.party_properties().value_at(index, value),
             _ => o.value(id, value),
-        }
-    }
-
-    /// A party-wide property's value: a simple property's, with no engine share (the set has no owner, so `Evaluate`
-    /// answers 0, 0x0079C5B9); 0 for an id past the set.
-    fn party_value(&self, index: usize, value: PropertyValue) -> f32 {
-        let Some(Some(p)) = self.party_properties.get(index) else {
-            return 0.0;
-        };
-        match value {
-            PropertyValue::Total => p.total(0.0),
-            PropertyValue::Base => p.base(),
-            PropertyValue::Current => p.current(),
-            PropertyValue::Modifier => p.modifier(),
         }
     }
 
@@ -123,7 +110,7 @@ impl World {
         match List::of(id) {
             Some((List::Party, index)) => {
                 if self.get(object).is_some() {
-                    self.set_party_value(index, value, to);
+                    self.party_properties_mut().set_at(index, value, to);
                 }
             }
             _ => {
@@ -134,25 +121,20 @@ impl World {
         }
     }
 
-    /// A write to the party-wide set: a total or a base sets the base (`CreatureProperties::SetBase` 0x0066C870); its
-    /// simple properties keep no modifier or current.
-    fn set_party_value(&mut self, index: usize, value: PropertyValue, to: f32) {
-        if let Some(Some(p)) = self.party_properties.get_mut(index)
-            && matches!(value, PropertyValue::Total | PropertyValue::Base)
-        {
-            p.set_base(to, 0.0);
-        }
-    }
-
     /// The kind of a property as `GetCreaturePropertyType` answers it; none for an id with no property, or before the
     /// tables are read.
     pub(crate) fn property_kind(&self, object: u32, id: i32) -> Option<Kind> {
-        if !self.property_definitions.tables_read() {
+        if !self.property_definitions().definitions.tables_read() {
             return None;
         }
         let o = self.properties(object)?;
         match List::of(id)? {
-            (List::Party, index) => self.party_properties.get(index)?.as_ref().map(Property::kind),
+            (List::Party, index) => self
+                .party_properties()
+                .properties
+                .get(index)?
+                .as_ref()
+                .map(Property::kind),
             _ => o.kind(id),
         }
     }
@@ -166,18 +148,18 @@ impl World {
         for (_, mut properties) in query.iter_mut(ecs) {
             properties.use_definitions(definitions.clone());
         }
-        self.property_definitions = definitions;
-        self.party_properties = Vec::new();
-        self.party_rows_loaded = false;
+        self.property_definitions_mut().definitions = definitions;
+        self.party_properties_mut().properties = Vec::new();
+        self.party_properties_mut().rows_loaded = false;
     }
 
     /// For tests: the definitions of the rows given, the party-wide set made from the rows of ids 2000 and up.
     #[cfg(test)]
     pub(crate) fn set_property_rows(&mut self, rows: definitions::Rows) {
         self.install_property_definitions(Arc::new(Definitions::from_rows(&rows)));
-        self.party_properties = definitions::party_list(&rows);
-        self.party_rows_loaded = true;
-        self.property_tables_read = true;
+        self.party_properties_mut().properties = definitions::party_list(&rows);
+        self.party_properties_mut().rows_loaded = true;
+        self.property_definitions_mut().tables_read = true;
     }
 
     /// A field of an object's property stored as given, nothing clamped, as a save's read stores it; a total is not
@@ -185,7 +167,7 @@ impl World {
     pub fn store_property(&mut self, object: u32, id: i32, value: PropertyValue, to: f32) {
         match List::of(id) {
             Some((List::Party, index)) => {
-                if let Some(Some(p)) = self.party_properties.get_mut(index) {
+                if let Some(Some(p)) = self.party_properties_mut().properties.get_mut(index) {
                     p.store(value, to);
                 }
             }
@@ -377,13 +359,61 @@ pub fn refresh_creature_attribute(world: &World, creature: u32, id: i32) -> Crea
     }
 }
 
+impl PartyProperties {
+    /// Read a party-wide property by its script id.
+    pub fn value(&self, id: i32, value: PropertyValue) -> f32 {
+        match List::of(id) {
+            Some((List::Party, index)) => self.value_at(index, value),
+            _ => 0.0,
+        }
+    }
+
+    /// Set a party-wide property's base by its script id.
+    pub fn set_base(&mut self, id: i32, to: f32) {
+        if let Some((List::Party, index)) = List::of(id) {
+            self.set_at(index, PropertyValue::Base, to);
+        }
+    }
+
+    /// A party-wide property's value: a simple property's, with no engine share (the set has no owner, so `Evaluate`
+    /// answers 0, 0x0079C5B9); 0 for an id past the set.
+    fn value_at(&self, index: usize, value: PropertyValue) -> f32 {
+        let Some(Some(p)) = self.properties.get(index) else {
+            return 0.0;
+        };
+        match value {
+            PropertyValue::Total => p.total(0.0),
+            PropertyValue::Base => p.base(),
+            PropertyValue::Current => p.current(),
+            PropertyValue::Modifier => p.modifier(),
+        }
+    }
+
+    /// A write to the party-wide set: a total or a base sets the base (`CreatureProperties::SetBase` 0x0066C870); its
+    /// simple properties keep no modifier or current.
+    fn set_at(&mut self, index: usize, value: PropertyValue, to: f32) {
+        if let Some(Some(p)) = self.properties.get_mut(index)
+            && matches!(value, PropertyValue::Total | PropertyValue::Base)
+        {
+            p.set_base(to, 0.0);
+        }
+    }
+}
+
+impl PropertyDefinitions {
+    /// The ids of creature properties read from the rules tables.
+    pub fn property_ids(&self) -> Vec<i32> {
+        if !self.definitions.tables_read() {
+            return Vec::new();
+        }
+        self.definitions.own_ids().collect()
+    }
+}
+
 /// The ids of the own properties every creature has, as read from the tables (none before): a creature's mirror in the
 /// interface holds each.
 pub fn property_ids(world: &World) -> Vec<i32> {
-    if !world.property_definitions.tables_read() {
-        return Vec::new();
-    }
-    world.property_definitions.own_ids().collect()
+    world.property_definitions().property_ids()
 }
 
 /// What a creature's animation set is asked, for the host that has its figure to do in order: an
@@ -402,17 +432,17 @@ pub enum TreeOrder {
 /// starts (`CreatureProperties::LoadDefinitions` 0x007964F0), so a host's reading of a creature's properties sees the
 /// kinds, the limits and the engine links from the first frame.
 pub fn read_property_tables(world: &mut World, tables: &dyn Data) {
-    if !world.property_tables_read {
-        world.property_tables_read = true;
+    if !world.property_definitions().tables_read {
+        world.property_definitions_mut().tables_read = true;
         let rows = definitions::read_creature_rows(tables);
         if !rows.is_empty() {
             world.install_property_definitions(Arc::new(Definitions::from_rows(&rows)));
         }
     }
     let hero_set_up = world.is_hero(world.hero());
-    if world.property_definitions.tables_read() && !world.party_rows_loaded && hero_set_up {
-        world.party_properties = definitions::party_list(&definitions::read_party_rows(tables));
-        world.party_rows_loaded = true;
+    if world.property_definitions().definitions.tables_read() && !world.party_properties().rows_loaded && hero_set_up {
+        world.party_properties_mut().properties = definitions::party_list(&definitions::read_party_rows(tables));
+        world.party_properties_mut().rows_loaded = true;
     }
 }
 

@@ -466,10 +466,13 @@ fn barks_stand_still_outside_explore_and_combat() {
 #[test]
 fn a_clear_asked_before_a_bark_is_made_does_not_end_it() {
     let mut s = Stage::new(bark_lines());
-    s.world.bark_clears.push(BarkClear::script(OBJECT_INVALID));
+    s.world.bark_clears_mut().0.push(BarkClear::script(OBJECT_INVALID));
     s.begin();
     assert!(s.barks.entry(s.owner).is_some(), "made after the clear");
-    assert!(s.world.bark_clears.is_empty(), "the clear done as the bark was made");
+    assert!(
+        s.world.bark_clears().0.is_empty(),
+        "the clear done as the bark was made"
+    );
     s.with(|_, barks, talk| barks.clear_asked(talk));
     s.barks(0.0, &|_| None);
     assert!(s.barks.entry(s.owner).is_some(), "the bark lives on");
@@ -484,8 +487,8 @@ fn clear_ambient_dialogs_ends_a_creatures_barks_or_all() {
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(c)]);
     call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(OBJECT_INVALID)]);
-    let [one, all] = w.bark_clears[..] else {
-        panic!("{:?}", w.bark_clears)
+    let [one, all] = w.bark_clears().0[..] else {
+        panic!("{:?}", w.bark_clears().0)
     };
     assert_eq!((one, all), (BarkClear::of(c, true), BarkClear::script(OBJECT_INVALID)));
     assert!(one.cancel_fade && all.cancel_fade, "the flag 1 at 0x0065111E");
@@ -547,11 +550,11 @@ fn a_destroyed_or_departed_creatures_barks_end() {
     let (mut w, area) = crate::test_support::world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     w.destroy(c);
-    assert_eq!(w.bark_clears, [BarkClear::of(c, true)], "destroyed");
-    w.bark_clears.clear();
+    assert_eq!(w.bark_clears().0, [BarkClear::of(c, true)], "destroyed");
+    w.bark_clears_mut().0.clear();
     let hero = w.hero();
     crate::scripting::events::controlled_exits_area(&mut w, &mut NoScripts, None);
-    assert!(w.bark_clears.contains(&BarkClear::of(hero, true)), "left its area");
+    assert!(w.bark_clears().0.contains(&BarkClear::of(hero, true)), "left its area");
 }
 
 /// When barks are cleared, the bark manager shall end them in the map's order, by bucket and each bucket's owners

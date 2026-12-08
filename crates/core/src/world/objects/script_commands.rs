@@ -501,7 +501,7 @@ pub(crate) fn deactivate_hostiles(game: &mut Game<'_>) {
         });
         if hostile {
             set_active(game, id, false);
-            game.world.dialog_deactivated.push(id);
+            game.world.deactivated_dialog_objects_mut().0.push(id);
         }
     }
 }
@@ -509,7 +509,7 @@ pub(crate) fn deactivate_hostiles(game: &mut Game<'_>) {
 /// Dialogue mode left (Leave 0x006910D0 -> ReactivateHostiles 0x0068F7A0): every listed object that still exists is
 /// activated ([`set_active`], its effects resumed inside the call), dead or not, hostile or not, and the list emptied.
 pub(crate) fn reactivate_hostiles(game: &mut Game<'_>) {
-    for id in std::mem::take(&mut game.world.dialog_deactivated) {
+    for id in std::mem::take(&mut game.world.deactivated_dialog_objects_mut().0) {
         if game.world.get(id).is_some() {
             set_active(game, id, true);
         }
@@ -1319,7 +1319,7 @@ mod hostiles_tests {
         w.ask_and_take(GameMode::Dialog, true);
         deactivate(&mut w);
         assert!(!active(&w, c));
-        assert_eq!(w.dialog_deactivated, [c]);
+        assert_eq!(w.deactivated_dialog_objects().0, [c]);
     }
 
     /// The byte read is the cached IsHostile (+0x4E8, JZ at 0x0068F74C): a creature grouped friendly and then made
@@ -1332,7 +1332,7 @@ mod hostiles_tests {
         assert!(!w.creature_data(friend).hostility.is_hostile);
         deactivate(&mut w);
         assert!(active(&w, friend));
-        assert!(w.dialog_deactivated.is_empty());
+        assert!(w.deactivated_dialog_objects().0.is_empty());
     }
 
     /// IsDead (slot 0x1D0) nonzero, the JNZ at 0x0068F734: a dead hostile is left active and unlisted.
@@ -1343,7 +1343,7 @@ mod hostiles_tests {
         w.set_dead_for_test(dead, true);
         deactivate(&mut w);
         assert!(active(&w, dead));
-        assert!(w.dialog_deactivated.is_empty());
+        assert!(w.deactivated_dialog_objects().0.is_empty());
     }
 
     /// `CCObject::IsActive` false (JZ at 0x0068F75B): a hostile already inactive, or active with a deactivation
@@ -1356,7 +1356,7 @@ mod hostiles_tests {
         w.set_active(inactive, false);
         w.activity_mut(pending).unwrap().deactivating = true;
         deactivate(&mut w);
-        assert!(w.dialog_deactivated.is_empty());
+        assert!(w.deactivated_dialog_objects().0.is_empty());
         assert!(!active(&w, inactive));
         let p = w.activity(pending).unwrap();
         assert!(p.active && p.deactivating);
@@ -1371,7 +1371,7 @@ mod hostiles_tests {
         let c = grouped(&mut w, area, 1);
         deactivate(&mut w);
         assert!(active(&w, p));
-        assert_eq!(w.dialog_deactivated, [c], "the walk goes on past it");
+        assert_eq!(w.deactivated_dialog_objects().0, [c], "the walk goes on past it");
     }
 
     /// The push follows slot 0x140 whatever it did: a hostile party member, kept active by `SetActive`'s party
@@ -1386,7 +1386,7 @@ mod hostiles_tests {
         crate::game::combat::perception::cache_hostility(&mut w, ally);
         deactivate(&mut w);
         assert!(active(&w, ally));
-        assert_eq!(w.dialog_deactivated, [ally]);
+        assert_eq!(w.deactivated_dialog_objects().0, [ally]);
     }
 
     /// The walk is `ClientAIMaster`'s order (GetNext 0x0071C190), not the ids'; each push appends after what the list
@@ -1397,13 +1397,13 @@ mod hostiles_tests {
         let a = grouped(&mut w, area, 1);
         let b = grouped(&mut w, area, 1);
         let c = grouped(&mut w, area, 1);
-        w.visible_order.retain(|&v| v != a);
-        w.visible_order.push(a);
+        w.visible_objects_mut().0.retain(|&v| v != a);
+        w.visible_objects_mut().0.push(a);
         deactivate(&mut w);
-        assert_eq!(w.dialog_deactivated, [b, c, a]);
+        assert_eq!(w.deactivated_dialog_objects().0, [b, c, a]);
         let d = grouped(&mut w, area, 1);
         deactivate(&mut w);
-        assert_eq!(w.dialog_deactivated, [b, c, a, d]);
+        assert_eq!(w.deactivated_dialog_objects().0, [b, c, a, d]);
     }
 
     /// Only `ClientAIMaster`'s list (app+0xC4) is walked: a hostile not on it stays active and unlisted.
@@ -1411,10 +1411,10 @@ mod hostiles_tests {
     fn deactivate_hostiles_0x0068f6b0_walks_only_the_masters_list() {
         let (mut w, area) = scene();
         let off = grouped(&mut w, area, 1);
-        w.visible_order.retain(|&v| v != off);
+        w.visible_objects_mut().0.retain(|&v| v != off);
         deactivate(&mut w);
         assert!(active(&w, off));
-        assert!(w.dialog_deactivated.is_empty());
+        assert!(w.deactivated_dialog_objects().0.is_empty());
     }
 }
 

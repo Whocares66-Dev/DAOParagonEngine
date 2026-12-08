@@ -24,7 +24,9 @@ use crate::animation::look_at::{
     Slot2, Which, attack_slot, eyes_of, pick, set_target_slot, update_look_at,
 };
 use crate::conversation::cutscene::actor_realign::Realign;
+use crate::game::end_shared::LoadedShots;
 use crate::math::{Quat, Vec3};
+use crate::random::Randoms;
 use crate::world::World;
 
 /// How a cut holds the creature's look-at (0x007F2460 binds it, 0x007F2800 lets it go).
@@ -313,9 +315,12 @@ impl LookAt {
     /// entry's end clears it (`EndEntry` 0x006FF10D, 0x006FF12E), and a conversation deleted clears each participant's
     /// (0x007F108A).
     pub fn take_writes(&mut self, world: &World, me: u32) {
-        let Some(writes) = world.look_at_written(me) else {
-            return;
-        };
+        if let Some(writes) = world.look_at_written(me) {
+            self.apply_writes(me, writes);
+        }
+    }
+
+    fn apply_writes(&mut self, me: u32, writes: &LookAtWrites) {
         if writes.eye_offset_released {
             self.aim.release_offset();
             self.line_held = false;
@@ -328,86 +333,12 @@ impl LookAt {
     /// Step 1 of the frame: what was written to the look-at since the last update, in the order the exe's callers make
     /// their writes (the module's head).
     pub fn hear(&mut self, world: &World, heard: &Heard) {
-        // The stance: the eyes and head off in the combat trees (`SetCombatTrees` 0x006A7F30); a loaded shot's
-        // alternate set, which has the body on (`LookAt::Apply` 0x006CA990), as the projectile load wrote it
-        // (0x006B72DD).
-        self.parts.switches.set_parts_for_combat(heard.combat_trees);
-        let shots = heard.object.and_then(|o| world.loaded_shots(o));
-        self.parts.switches.loaded = shots.is_some_and(|s| s.look_loaded);
-        if let Some(shots) = shots {
-            self.parts.switches.alternate = shots.look_parts;
-        }
-        // `Actor::Reset` (0x007D8920) at a cut's teardown, before the creature is let go: unless the cut's conversation
-        // lists it, the look-at to neutral and off (`ResetToNeutralNoRestart` 0x006CAB40 at 0x007D8AE5) and its clips
-        // begun again where the parts are (`StartPartClips` 0x006C9EF0 at 0x007D8AEC).
-        if let Some(participant) = heard.actor_reset
-            && crate::conversation::cutscene::actor_realign::resets_look_at_at_cut_end(true, participant)
-        {
-            self.aim.reset_to_neutral_no_restart(&mut self.parts);
-            self.parts.start_part_clips();
-        }
-        // ResumeLookAt's callers: a command's end (`EndShared` 0x00746900), a play's slot 0x114 (`CCObject::Play`
-        // 0x0069B3D0), the end of a conversation for each participant (CALL at 0x007F1091) and a cut's letting go
-        // (0x007F2800).
-        let written = heard.object.and_then(|o| world.look_at_written(o));
-        let mut resume = written.is_some_and(|w| w.resumes > 0);
-        // Slot 1 at a line with no cut: the speaker and its partner each the other's (`ShowLine`
-        // 0x0068E60A-0x0068E6EB); a speaker who is its own partner is given none (`SetTargetSlot` 0x006CA950). The line
-        // clears their eye offset and keeps it so (0x0068E694 to 0x0068E6E4) until the conversation's end lets it go.
-        let was_held = self.line_held;
-        match (heard.line, heard.object) {
-            (Some((speaker, other)), Some(me)) if me == speaker => {
-                self.conversation = set_target_slot(me, other);
-                self.line_held = self.conversation.is_some();
-            }
-            (Some((speaker, other)), Some(me)) if me == other => {
-                self.conversation = set_target_slot(me, speaker);
-                self.line_held = self.conversation.is_some();
-            }
-            _ => {}
-        }
-        resume |= was_held && !self.line_held;
-        if self.line_held {
-            self.aim.hold_clear_offset();
-        }
-        if was_held && !self.line_held {
-            self.aim.release_offset();
-        }
-        if let (Some(me), Some(written)) = (heard.object, written) {
-            self.take_writes(world, me);
-            // `LookAt::Disable` (0x006C9E60: a twitch queued at 0x006AB8D7, a pause at 0x0069F5AC) and `LookAt::Enable`
-            // (0x006CAB00: a resume at 0x0069F5B6, a revival at 0x006B369D), each in the order it was called.
-            for &on in &written.switches {
-                if on {
-                    self.aim.enable(&mut self.parts);
-                } else {
-                    self.aim.disable();
-                }
-            }
-            // `CCCreature::SetLookAtEnabled` (0x0069EA50), a script's.
-            for &enabled in &written.asked {
-                self.aim.set_look_at_enabled(enabled, &mut self.parts);
-            }
-        }
-        // Bound by a cut: back to neutral at once (`ResetToNeutral` 0x006CAB90 at 0x007F25CB) and its own update off;
-        // let go (the cut over, and its conversation): from neutral at a multiplier of 1 (0x007F2AB2), then resumed
-        // (CALL 0x006A0040 at 0x007F2AE9).
-        match self.cut {
-            Cut::Free if heard.acting => {
-                self.cut = Cut::Bound { track: None };
-                self.aim.reset_to_neutral(&mut self.parts);
-            }
-            Cut::Bound { .. } if !heard.acting && !heard.talking => {
-                self.cut = Cut::Free;
-                self.aim.reset_to_neutral(&mut self.parts);
-                self.parts.set_turn_speed_multiplier(1.0);
-                resume = true;
-            }
-            _ => {}
-        }
-        if resume {
-            self.resume(heard);
-        }
+        hear_look_at(
+            self,
+            heard,
+            heard.object.and_then(|o| world.loaded_shots(o)),
+            heard.object.and_then(|o| world.look_at_written(o)),
+        );
     }
 
     /// Whether a cut binds the creature and acts it this frame: its look-at is placed and turned by the cut alone.
@@ -452,140 +383,31 @@ impl LookAt {
     /// Step 3 of the frame (`LookAt::Update` 0x006CAD80, its `Apply` at 0x006CB30A): the target chosen and the parts
     /// turned.
     pub fn look(&mut self, world: &mut World, frame: &Look) {
-        // A cut's head tracking begins with a Resume (0x007D0D00), whatever the last row disabled.
-        let tracking = match (self.cut, frame.track) {
-            (Cut::Bound { track }, Some(t)) => {
-                if track != Some(t.start) {
-                    self.aim.enable(&mut self.parts);
-                }
-                Some(t)
-            }
-            _ => None,
-        };
-        let bound = self.is_bound();
-        let step = update_look_at(
-            self.aim.is_updating(),
-            frame.dead,
-            frame.far,
-            self.aim.mode == Mode::Automatic && self.aim.is_aimed(),
-            self.aim.mode == Mode::Returning,
-        );
-        let mut dt = frame.dt;
-        // A near owner's update ends, whatever its mode, in the multiplier's draw and `SetTargetPosition` (0x006CB1AB
-        // to 0x006CB2FC, [`Glance::acquire`]); a bound creature's own update does not run (+0x16C clear, 0x006CADB4).
-        let mut acquire = false;
-        let mut hold = false;
-        let mut keep_target = false;
-        let mut stepped = false;
-        let target = match step {
-            LookStep::Hold => {
-                hold = true;
-                None
-            }
-            // A far owner, automatic and aimed: its target cleared and applied for 9999 s, to neutral (0x006CADE8).
-            LookStep::Snap => {
-                dt = FAR_SNAP_SECONDS;
-                None
-            }
-            LookStep::Neutral => {
-                acquire = !bound;
-                None
-            }
-            // Off (mode 0): `LookAt::Apply` does nothing (0x006CA996), the parts where they are.
-            LookStep::Run if self.aim.mode == Mode::Off => {
-                acquire = !bound;
-                hold = true;
-                None
-            }
-            // A cut's head tracking (0x007D0D00): from its start at the action's speed as the multiplier, toward the
-            // target actor's eyes with no test of range or side, neutral with none; turned by the steps the cut's
-            // update took (`LookAt::Apply` CALL 0x007D0E9A), not by the frame's time, so with none taken it holds where
-            // it is.
-            LookStep::Run if bound => {
-                stepped = true;
-                hold = frame.cut_steps.is_empty();
-                if let Some(track) = tracking {
-                    if self.cut
-                        != (Cut::Bound {
-                            track: Some(track.start),
-                        })
-                    {
-                        self.cut = Cut::Bound {
-                            track: Some(track.start),
-                        };
-                        self.parts.set_turn_speed_multiplier(track.speed);
-                        // Its first update with no target: the neutral itself (`SetNeutralOffset(0, 0)`, CALL
-                        // 0x007D0D6D).
-                        if track.eyes.is_none() {
-                            self.aim.set_neutral_offset(0.0, 0.0);
-                        }
-                    }
-                    track.eyes
-                } else {
-                    // A tracking whose last update fell within the frame took its steps toward the target it set then,
-                    // which the aim still holds.
-                    keep_target = true;
-                    None
-                }
-            }
-            LookStep::Run => {
-                acquire = true;
-                self.choose(world, frame)
-            }
-        };
-        if acquire {
-            let globals = self.globals;
-            self.glance
-                .acquire(&mut self.aim, &mut self.parts, target, &globals, world.random_mut());
-        }
-        if hold {
-            return;
-        }
-        // The aim makes the rotation (`RecomputeTargetRotation` 0x006CA250); the parts in the engine's order, the body,
-        // the head and the eyes, each handed what the one before left. Returning ends in off once what the parts left
-        // of the aim is neutral (`Apply`'s tail 0x006CAA59).
-        if !acquire && !keep_target {
-            self.aim.set_target_position(target);
-        }
-        let frame_step = [dt];
-        let steps: &[f32] = if stepped { frame.cut_steps } else { &frame_step };
-        self.aim.apply_steps(&mut self.parts, steps);
+        world
+            .ecs_mut()
+            .resource_scope(|ecs, mut random: bevy_ecs::change_detection::Mut<Randoms>| {
+                update_look_at_frame(self, frame, &mut random, |slots| {
+                    target_eyes(World::from_ecs(ecs), frame.object, slots)
+                });
+            });
     }
 
-    /// The glance decided and the target chosen (`LookAt::Update` 0x006CAD80's mode 1 block): the glance roll for any
-    /// but the controlled creature (`CMP EBX, EAX` at 0x006CAF1F), then the four slots' objects' eyes in order, the
-    /// attack target refilled from the combat target (`FillAttackTargetSlot` 0x006CACD0, which fills the aim info every
-    /// candidate's eyes are asked with, 0x006CAD18); a candidate gone, or a stealthed creature, fails.
-    fn choose(&mut self, world: &mut World, frame: &Look) -> Option<Vec3> {
+    fn choose(
+        &mut self,
+        frame: &Look,
+        random: &mut Randoms,
+        resolve_eyes: impl FnOnce([Option<u32>; 3]) -> [Option<Vec3>; 4],
+    ) -> Option<Vec3> {
         let globals = self.globals;
         self.glance.decide(
             frame.dt,
             frame.object == Some(frame.player),
             frame.player,
             &globals,
-            world.random_mut(),
+            random,
         );
-        let filled: AttackSlot = frame
-            .object
-            .map_or_else(AttackSlot::default, |me| attack_slot(world, me));
-        let world = &*world;
-        let place = |id: Option<u32>| {
-            let id = id.filter(|&t| t != crate::scripting::value::OBJECT_INVALID)?;
-            world.get(id)?;
-            let stealthed = world.creature(id).is_some_and(|c| c.concealment.stealthed());
-            (!stealthed).then(|| eyes_of(world, id, Some(&filled.aim))).flatten()
-        };
-        pick(
-            frame.eye,
-            frame.forward,
-            [
-                place(filled.slot),
-                place(self.conversation),
-                place(self.cursor),
-                place(self.glance.target),
-            ],
-            globals.slot_limits(),
-        )
+        let eyes = resolve_eyes([self.conversation, self.cursor, self.glance.target]);
+        pick(frame.eye, frame.forward, eyes, globals.slot_limits())
     }
 
     /// `CCCreature::UpdateLookAt` (0x0069EAF0) for a look-at its owner updates, the party picker's stage clone
@@ -610,6 +432,207 @@ impl LookAt {
         let rest = self.parts.apply(rotation, dt);
         self.aim.finish_apply(rest);
     }
+}
+
+/// Apply the writes and loaded projectile state to a look-at for this frame.
+pub fn hear_look_at(look: &mut LookAt, heard: &Heard, shots: Option<&LoadedShots>, written: Option<&LookAtWrites>) {
+    // The stance: the eyes and head off in the combat trees (`SetCombatTrees` 0x006A7F30); a loaded shot's
+    // alternate set, which has the body on (`LookAt::Apply` 0x006CA990), as the projectile load wrote it
+    // (0x006B72DD).
+    look.parts.switches.set_parts_for_combat(heard.combat_trees);
+    look.parts.switches.loaded = shots.is_some_and(|s| s.look_loaded);
+    if let Some(shots) = shots {
+        look.parts.switches.alternate = shots.look_parts;
+    }
+    // `Actor::Reset` (0x007D8920) at a cut's teardown, before the creature is let go: unless the cut's conversation
+    // lists it, the look-at to neutral and off (`ResetToNeutralNoRestart` 0x006CAB40 at 0x007D8AE5) and its clips
+    // begun again where the parts are (`StartPartClips` 0x006C9EF0 at 0x007D8AEC).
+    if let Some(participant) = heard.actor_reset
+        && crate::conversation::cutscene::actor_realign::resets_look_at_at_cut_end(true, participant)
+    {
+        look.aim.reset_to_neutral_no_restart(&mut look.parts);
+        look.parts.start_part_clips();
+    }
+    // ResumeLookAt's callers: a command's end (`EndShared` 0x00746900), a play's slot 0x114 (`CCObject::Play`
+    // 0x0069B3D0), the end of a conversation for each participant (CALL at 0x007F1091) and a cut's letting go
+    // (0x007F2800).
+    let mut resume = written.is_some_and(|w| w.resumes > 0);
+    // Slot 1 at a line with no cut: the speaker and its partner each the other's (`ShowLine`
+    // 0x0068E60A-0x0068E6EB); a speaker who is its own partner is given none (`SetTargetSlot` 0x006CA950). The line
+    // clears their eye offset and keeps it so (0x0068E694 to 0x0068E6E4) until the conversation's end lets it go.
+    let was_held = look.line_held;
+    match (heard.line, heard.object) {
+        (Some((speaker, other)), Some(me)) if me == speaker => {
+            look.conversation = set_target_slot(me, other);
+            look.line_held = look.conversation.is_some();
+        }
+        (Some((speaker, other)), Some(me)) if me == other => {
+            look.conversation = set_target_slot(me, speaker);
+            look.line_held = look.conversation.is_some();
+        }
+        _ => {}
+    }
+    resume |= was_held && !look.line_held;
+    if look.line_held {
+        look.aim.hold_clear_offset();
+    }
+    if was_held && !look.line_held {
+        look.aim.release_offset();
+    }
+    if let (Some(me), Some(written)) = (heard.object, written) {
+        look.apply_writes(me, written);
+        // `LookAt::Disable` (0x006C9E60: a twitch queued at 0x006AB8D7, a pause at 0x0069F5AC) and `LookAt::Enable`
+        // (0x006CAB00: a resume at 0x0069F5B6, a revival at 0x006B369D), each in the order it was called.
+        for &on in &written.switches {
+            if on {
+                look.aim.enable(&mut look.parts);
+            } else {
+                look.aim.disable();
+            }
+        }
+        // `CCCreature::SetLookAtEnabled` (0x0069EA50), a script's.
+        for &enabled in &written.asked {
+            look.aim.set_look_at_enabled(enabled, &mut look.parts);
+        }
+    }
+    // Bound by a cut: back to neutral at once (`ResetToNeutral` 0x006CAB90 at 0x007F25CB) and its own update off;
+    // let go (the cut over, and its conversation): from neutral at a multiplier of 1 (0x007F2AB2), then resumed
+    // (CALL 0x006A0040 at 0x007F2AE9).
+    match look.cut {
+        Cut::Free if heard.acting => {
+            look.cut = Cut::Bound { track: None };
+            look.aim.reset_to_neutral(&mut look.parts);
+        }
+        Cut::Bound { .. } if !heard.acting && !heard.talking => {
+            look.cut = Cut::Free;
+            look.aim.reset_to_neutral(&mut look.parts);
+            look.parts.set_turn_speed_multiplier(1.0);
+            resume = true;
+        }
+        _ => {}
+    }
+    if resume {
+        look.resume(heard);
+    }
+}
+
+/// Choose and apply the look-at's rotation using the random stream. Resolve the candidates lazily,
+/// after the glance roll, in attack, conversation, cursor and glance order.
+pub fn update_look_at_frame(
+    look: &mut LookAt,
+    frame: &Look,
+    random: &mut Randoms,
+    resolve_eyes: impl FnOnce([Option<u32>; 3]) -> [Option<Vec3>; 4],
+) {
+    // A cut's head tracking begins with a Resume (0x007D0D00), whatever the last row disabled.
+    let tracking = match (look.cut, frame.track) {
+        (Cut::Bound { track }, Some(t)) => {
+            if track != Some(t.start) {
+                look.aim.enable(&mut look.parts);
+            }
+            Some(t)
+        }
+        _ => None,
+    };
+    let bound = look.is_bound();
+    let step = update_look_at(
+        look.aim.is_updating(),
+        frame.dead,
+        frame.far,
+        look.aim.mode == Mode::Automatic && look.aim.is_aimed(),
+        look.aim.mode == Mode::Returning,
+    );
+    let mut dt = frame.dt;
+    // A near owner's update ends, whatever its mode, in the multiplier's draw and `SetTargetPosition` (0x006CB1AB
+    // to 0x006CB2FC, [`Glance::acquire`]); a bound creature's own update does not run (+0x16C clear, 0x006CADB4).
+    let mut acquire = false;
+    let mut hold = false;
+    let mut keep_target = false;
+    let mut stepped = false;
+    let target = match step {
+        LookStep::Hold => {
+            hold = true;
+            None
+        }
+        // A far owner, automatic and aimed: its target cleared and applied for 9999 s, to neutral (0x006CADE8).
+        LookStep::Snap => {
+            dt = FAR_SNAP_SECONDS;
+            None
+        }
+        LookStep::Neutral => {
+            acquire = !bound;
+            None
+        }
+        // Off (mode 0): `LookAt::Apply` does nothing (0x006CA996), the parts where they are.
+        LookStep::Run if look.aim.mode == Mode::Off => {
+            acquire = !bound;
+            hold = true;
+            None
+        }
+        // A cut's head tracking (0x007D0D00): from its start at the action's speed as the multiplier, toward the
+        // target actor's eyes with no test of range or side, neutral with none; turned by the steps the cut's
+        // update took (`LookAt::Apply` CALL 0x007D0E9A), not by the frame's time, so with none taken it holds where
+        // it is.
+        LookStep::Run if bound => {
+            stepped = true;
+            hold = frame.cut_steps.is_empty();
+            if let Some(track) = tracking {
+                if look.cut
+                    != (Cut::Bound {
+                        track: Some(track.start),
+                    })
+                {
+                    look.cut = Cut::Bound {
+                        track: Some(track.start),
+                    };
+                    look.parts.set_turn_speed_multiplier(track.speed);
+                    // Its first update with no target: the neutral itself (`SetNeutralOffset(0, 0)`, CALL
+                    // 0x007D0D6D).
+                    if track.eyes.is_none() {
+                        look.aim.set_neutral_offset(0.0, 0.0);
+                    }
+                }
+                track.eyes
+            } else {
+                // A tracking whose last update fell within the frame took its steps toward the target it set then,
+                // which the aim still holds.
+                keep_target = true;
+                None
+            }
+        }
+        LookStep::Run => {
+            acquire = true;
+            look.choose(frame, random, resolve_eyes)
+        }
+    };
+    if acquire {
+        let globals = look.globals;
+        look.glance
+            .acquire(&mut look.aim, &mut look.parts, target, &globals, random);
+    }
+    if hold {
+        return;
+    }
+    // The aim makes the rotation (`RecomputeTargetRotation` 0x006CA250); the parts in the engine's order, the body,
+    // the head and the eyes, each handed what the one before left. Returning ends in off once what the parts left
+    // of the aim is neutral (`Apply`'s tail 0x006CAA59).
+    if !acquire && !keep_target {
+        look.aim.set_target_position(target);
+    }
+    let frame_step = [dt];
+    let steps: &[f32] = if stepped { frame.cut_steps } else { &frame_step };
+    look.aim.apply_steps(&mut look.parts, steps);
+}
+
+fn target_eyes(world: &World, owner: Option<u32>, slots: [Option<u32>; 3]) -> [Option<Vec3>; 4] {
+    let filled = owner.map_or_else(AttackSlot::default, |me| attack_slot(world, me));
+    let [conversation, cursor, glance] = slots;
+    [filled.slot, conversation, cursor, glance].map(|id| {
+        let id = id.filter(|&t| t != crate::scripting::value::OBJECT_INVALID)?;
+        world.get(id)?;
+        let stealthed = world.creature(id).is_some_and(|c| c.concealment.stealthed());
+        (!stealthed).then(|| eyes_of(world, id, Some(&filled.aim))).flatten()
+    })
 }
 
 /// The writes the look-ats take, let go once every look-at has heard them (drained without waking what watches the

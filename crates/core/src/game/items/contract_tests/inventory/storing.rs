@@ -223,7 +223,7 @@ fn restore_follower_inventory_puts_back_an_item_the_slot_would_refuse() {
     assert!(g.equip_item(c, boots, BOOTS, -1));
     g.call(c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
     g.data(boots).damaged = true;
-    g.w.inventory_flags = NO_ALERT;
+    g.w.inventory_flags_mut().0 = NO_ALERT;
     g.call(c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
     assert_eq!(
         g.slot(c, BOOTS),

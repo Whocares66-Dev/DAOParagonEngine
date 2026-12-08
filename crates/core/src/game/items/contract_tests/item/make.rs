@@ -28,7 +28,7 @@ fn create_item_on_object_with_no_template_makes_nothing() {
             .is_none()
     );
     assert!(b.w.standing(chest).unwrap().interaction.interactive);
-    assert_eq!(b.w.inventory_flags, 0);
+    assert_eq!(b.w.inventory_flags().0, 0);
 }
 
 /// When CreateItemOnObject asks for a count above 1, the item script commands shall immediately make full stacks of the

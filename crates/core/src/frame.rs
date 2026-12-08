@@ -559,7 +559,7 @@ pub fn update_out_of_turn(world: &mut World, id: u32) {
         return;
     }
     let ms = world.slice_mut().object_timer_update(id);
-    world.owed_updates.push(Owed {
+    world.owed_updates_mut().0.push(Owed {
         id,
         ms,
         perceives: !dialogue,
@@ -711,7 +711,7 @@ impl UpdateRun {
 /// called: the host runs each whole ([`UpdateRun::owed`]) once the pass is begun and before it takes its first
 /// creature.
 pub fn take_owed(world: &mut World) -> Vec<Owed> {
-    std::mem::take(&mut world.owed_updates)
+    std::mem::take(&mut world.owed_updates_mut().0)
 }
 
 /// [`ambient_part`] of an owed update: its blocks decided (the head was passed at the call; `None` only for a creature

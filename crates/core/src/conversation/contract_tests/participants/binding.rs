@@ -173,7 +173,7 @@ fn a_first_bind_through_the_conversation_ends_the_creatures_barks_first() {
         } else {
             Vec::new()
         };
-        assert_eq!(w.bark_clears, want, "{case}");
+        assert_eq!(w.bark_clears().0, want, "{case}");
         assert_eq!(
             watch.enters_dialogue()[0].bark_clears,
             clears,
@@ -205,7 +205,7 @@ fn a_creature_is_bound_unless_its_conversation_holds_it_bound() {
         between(&mut w, &mut list, c);
         let active = w.activity(c).unwrap().active;
         w.orders_mut(c).unwrap().commands.push_back(command(false));
-        w.bark_clears.clear();
+        w.bark_clears_mut().0.clear();
         bind_object(&mut w, &mut watch, through.then_some(&mut list), c);
         assert_eq!(
             watch.enters_dialogue().len(),
@@ -213,7 +213,7 @@ fn a_creature_is_bound_unless_its_conversation_holds_it_bound() {
             "{case}: event 86"
         );
         assert_eq!(w.orders(c).unwrap().commands.is_empty(), binds, "{case}: the clear");
-        assert_eq!(w.bark_clears.is_empty(), !(binds && through), "{case}: the barks");
+        assert_eq!(w.bark_clears().0.is_empty(), !(binds && through), "{case}: the barks");
         assert_eq!(w.activity(c).unwrap().active, binds || active, "{case}: made active");
         if through {
             assert_eq!(list.bound_ids(), [c], "{case}: bound");

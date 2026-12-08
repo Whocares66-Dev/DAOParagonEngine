@@ -25,9 +25,12 @@
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::world::World;
+use crate::world::creature::records::Controller;
 use crate::world::game::Data;
 use crate::world::placement;
 use crate::world::state::object::ObjectType;
+use crate::world::state::object::model_state::ModelState;
+use crate::world::state::object::place::Place;
 use std::collections::HashMap;
 
 /// The step a capsule climbs: the float 0.5 at 0x00B0F28C, which 0x006B1ED0 stores at its descriptor's +0x2C
@@ -156,18 +159,29 @@ pub fn displacement(feet: Vec3, to: Vec2, ground_normal: Vec3, slide: &mut Slide
 pub fn apply_controller_interaction(world: &mut World, creature: u32, argument: u8) {
     let shown = world.model_state(creature).is_some_and(|m| m.scene.shown());
     if let Some(c) = world.creature_mut(creature) {
-        c.controller.included = Some(argument != 0 && shown);
+        apply_capsule_interaction(&mut c.controller, shown, argument);
     }
+}
+
+/// Apply the interaction flag to the creature's capsule record using its model's current visibility.
+pub fn apply_capsule_interaction(controller: &mut Controller, shown: bool, argument: u8) {
+    controller.included = Some(argument != 0 && shown);
 }
 
 /// `CCCreature::SetControllerInteractionCount` (0x0069EBB0): the count's low byte written (+0x778, `MOVZX EDX, AL` at
 /// 0x0069EBB4) and passed on to [`apply_controller_interaction`].
 pub fn set_controller_interaction_count(world: &mut World, creature: u32, count: i32) {
-    let low = count as u8;
+    let shown = world.model_state(creature).is_some_and(|m| m.scene.shown());
     if let Some(o) = world.creature_mut(creature) {
-        o.controller.interaction_count = i32::from(low);
+        set_capsule_interaction_count(&mut o.controller, shown, count);
     }
-    apply_controller_interaction(world, creature, low);
+}
+
+/// Set the capsule's interaction count and apply its low byte to collision inclusion.
+pub fn set_capsule_interaction_count(controller: &mut Controller, shown: bool, count: i32) {
+    let low = count as u8;
+    controller.interaction_count = i32::from(low);
+    apply_capsule_interaction(controller, shown, low);
 }
 
 /// `CCCreature::RefreshControllerInteraction` (0x0069EBD0): [`apply_controller_interaction`] with whether the count is
@@ -187,23 +201,18 @@ pub fn interaction_count(world: &World, creature: u32) -> i32 {
     world.creature(creature).map_or(0, |c| c.controller.interaction_count)
 }
 
-/// What the controller's creation applies (`RefreshControllerInteraction` 0x0069EBD0 at 0x006B21A4): the count above 0
-/// and the creature shown (+0x1AC, 0x0069EB77).
-fn controller_included_now(world: &World, creature: u32) -> bool {
-    interaction_count(world, creature) > 0 && world.model_state(creature).is_some_and(|m| m.scene.shown())
+/// The capsule's last applied inclusion flag, or its initial value based on its count and visibility.
+pub fn capsule_included(controller: &Controller, model: Option<&ModelState>) -> bool {
+    controller
+        .included
+        .unwrap_or_else(|| controller.interaction_count > 0 && model.is_some_and(|m| m.scene.shown()))
 }
 
-/// The controller's flag as last applied
-/// ([`Controller::included`](crate::world::creature::records::Controller::included)), or, before any call, what the
-/// controller's creation applies (`RefreshControllerInteraction` at 0x006B21A4). An object of another class has no
-/// controller: not included.
+/// Whether the creature's capsule participates in other creatures' sweeps.
 pub fn controller_included(world: &World, creature: u32) -> bool {
-    let Some(c) = world.creature(creature) else {
-        return false;
-    };
-    c.controller
-        .included
-        .unwrap_or_else(|| controller_included_now(world, creature))
+    world
+        .creature(creature)
+        .is_some_and(|c| capsule_included(&c.controller, world.model_state(creature)))
 }
 
 impl World {
@@ -320,20 +329,35 @@ pub fn no_capsule_move(
     if o.kind != ObjectType::Creature || placement::controller_stands(world, tables, creature) {
         return None;
     }
-    let from = world.place(creature)?.position;
+    let place = world.place(creature)?;
     let radius = crate::game::combat::attack::reach::per_space_of(tables, model.appearance);
     let lift = crate::world::objects::get_height(world, tables, creature, true);
-    if !scene.walk_line(from, target, radius, lift, world.grid_clearance(area)) {
-        return Some(from);
+    let Some(placed) = walk_without_capsule(scene, place, target, radius, lift, world.grid_clearance(area)) else {
+        return Some(place.position);
+    };
+    world.move_place(creature, Some(placed), None);
+    Some(placed)
+}
+
+/// Find the destination of a walk without a capsule. A blocked line leaves the caller's placement untouched.
+pub fn walk_without_capsule(
+    scene: &dyn crate::ai::pathfinding::placement::Scene,
+    place: &Place,
+    target: Vec3,
+    radius: f32,
+    lift: f32,
+    clearance: f32,
+) -> Option<Vec3> {
+    let from = place.position;
+    if !scene.walk_line(from, target, radius, lift, clearance) {
+        return None;
     }
     // SnapToGround(float*) (0x006A5DE0): the target's z made the creature's, then GroundHeight there.
-    let placed = Vec3::new(
+    Some(Vec3::new(
         target.x,
         target.y,
         scene.ground_height(Vec3::new(target.x, target.y, from.z)),
-    );
-    world.move_place(creature, Some(placed), None);
-    Some(placed)
+    ))
 }
 
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is

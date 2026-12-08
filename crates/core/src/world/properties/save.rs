@@ -42,7 +42,7 @@ pub fn write_to_save(world: &World, properties: &CreatureProperties, is_hero: bo
 
 /// The party-wide set as the hero's record keeps it (list 0x3FE0).
 pub fn party_properties_saved(world: &World) -> Vec<SavedProperty> {
-    saved_list(&world.party_properties)
+    saved_list(&world.party_properties().properties)
 }
 
 /// `CreatureProperties::Load` (0x00795E30): a creature's properties read from its saved record, each element handed to
@@ -68,7 +68,7 @@ pub fn load(world: &mut World, o: u32, own: &[SavedProperty], heroic: &[SavedPro
 /// A saved party-wide property read back into the one set: its base as read; an index past the set is skipped.
 pub fn restore_party_property(world: &mut World, saved: &SavedProperty) {
     let index = usize::try_from(saved.index).ok();
-    let party = &mut world.party_properties;
+    let party = &mut world.party_properties_mut().properties;
     if let Some(p) = index.and_then(|i| party.get_mut(i)).and_then(Option::as_mut) {
         p.read_saved(saved);
     }

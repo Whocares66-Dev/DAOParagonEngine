@@ -142,7 +142,7 @@ impl World {
         } else {
             String::new()
         };
-        let properties = CreatureProperties::new(self.property_definitions.clone());
+        let properties = CreatureProperties::new(self.property_definitions().definitions.clone());
         // Made as `CGameObjectArray::AddObject` lists it: an entity under its id, found by it from now on.
         self.0.spawn((
             ObjectId(id),
@@ -173,7 +173,7 @@ impl World {
         ));
         self.make_kind_part(id, kind);
         if kind.is_object() {
-            self.visible_order.push(id);
+            self.visible_objects_mut().0.push(id);
         }
         // Registered under its tag as it is made (`CGameObjectArray::AddObject`), and in the lists of the area it is
         // made in.
@@ -502,8 +502,8 @@ impl World {
         // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0,
         // 1)`).
         let clear = crate::conversation::ambient::BarkClear::of(id, true);
-        if !self.bark_clears.contains(&clear) {
-            self.bark_clears.push(clear);
+        if !self.bark_clears().0.contains(&clear) {
+            self.bark_clears_mut().0.push(clear);
         }
         // Its floaties go with it (`RemoveFloatiesOfOwner` 0x0063DD70, the floaty layer's `markers` for an object
         // gone), and its visual effects are stopped gracefully (`RemoveEffectsOfObject(id, true)` 0x0079EC20,
@@ -520,7 +520,7 @@ impl World {
         {
             self.tell(crate::audio::sound_set::ProjectStep::Unload(set.clone()));
         }
-        self.visible_order.retain(|&v| v != id);
+        self.visible_objects_mut().0.retain(|&v| v != id);
         // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another
         // made) has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived
         // from the links here (`carry_attached`) and so needs no step. Each object is changed alone, so the pass takes

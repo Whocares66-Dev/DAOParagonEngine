@@ -376,7 +376,10 @@ fn a_creature_removed_from_its_area_has_its_barks_cleared() {
             &mut crate::scripting::delivery::functions(&mut p.w).game,
             c,
         );
-        assert_eq!(p.w.bark_clears, [crate::conversation::ambient::BarkClear::of(c, true)]);
+        assert_eq!(
+            p.w.bark_clears().0,
+            [crate::conversation::ambient::BarkClear::of(c, true)]
+        );
     }
 }
 

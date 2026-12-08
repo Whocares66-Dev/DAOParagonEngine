@@ -252,12 +252,12 @@ fn closing_the_screen_raises_no_inventory_event() {
     set_mark(&mut s.b.w, sold, Sold);
     let bought = make(&mut s, "arrows", party, 5);
     set_mark(&mut s.b.w, bought, Bought);
-    s.b.w.inventory_flags = 0x1;
+    s.b.w.inventory_flags_mut().0 = 0x1;
     s.b.w.forget_told::<crate::gui::ItemsReceived>();
     let events = s.b.w.pending_events().len();
     close_bound(&mut s);
     assert_eq!(s.b.w.pending_events().len(), events);
-    assert_eq!(s.b.w.inventory_flags, 0x1);
+    assert_eq!(s.b.w.inventory_flags().0, 0x1);
     assert!(!crate::gui::interface_queues::items_alert_told(&s.b.w), "no notice");
 }
 

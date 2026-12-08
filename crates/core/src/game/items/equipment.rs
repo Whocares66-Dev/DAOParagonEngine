@@ -274,7 +274,7 @@ fn equipment_on_item_added_ammunition(game: &mut Game<'_>, creature: u32, item: 
 /// not use is not equipped. The exe ignores `Equip`'s answer (0x006A08D3 is followed by the end, 0x006A08EC): the item
 /// made is left unheld, held by no one and in no area, neither destroyed nor put anywhere.
 fn make_ammunition(game: &mut Game<'_>, base_item: i32, launcher: u32, creature: u32, set: i32) {
-    if game.world.inventory_flags & NO_AMMO != 0 {
+    if game.world.inventory_flags().0 & NO_AMMO != 0 {
         return;
     }
     let resource = bitm_base::default_resource(game.tables(), base_item);
@@ -363,7 +363,7 @@ pub(crate) fn shot_fired(game: &mut Game<'_>, creature: u32) {
 /// slot, no event but UNEQUIP. Nothing under the global flag 0x200 (0x006A5D0E), the flag a weapon-set switch holds, so
 /// made ammunition stays in its slot then.
 pub(super) fn destroy_made_ammo(game: &mut Game<'_>, creature: u32, set: i32) {
-    if game.world.inventory_flags & NO_AMMO != 0 {
+    if game.world.inventory_flags().0 & NO_AMMO != 0 {
         return;
     }
     if let Some(ammo) = in_slot(game.world, creature, SLOT_RANGEDAMMO, set)
@@ -660,7 +660,7 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
     }
     // EQUIP's int 1 is bit 7 of the global inventory flags (0x006C194B); UNEQUIP carries the slot alone.
     let e = if kind == EVENT_EQUIP {
-        let screen_equip = game.world.inventory_flags & EQUIP_EVENT_FLAG != 0;
+        let screen_equip = game.world.inventory_flags().0 & EQUIP_EVENT_FLAG != 0;
         crate::scripting::event_types::equip::on_item_equipped(creature, item, slot, screen_equip)
     } else {
         crate::scripting::event_types::unequip::on_item_unequipped(creature, item, slot)
@@ -1013,7 +1013,7 @@ fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32
     // `Equipment::CanAdd` (0x007970D0) asks `CanEquipItemInSlot` (0x006AF630, with the creature's use test) of the slot
     // before the item moves, unless the global flags hold 0x100 (the wrappers' bypass); `CCCreature::Equip` 0x006BC7F0
     // does not set it, so the inventory screen and EquipItem refuse an item the creature cannot use.
-    if game.world.inventory_flags & NO_WRAPPER_CHECK == 0
+    if game.world.inventory_flags().0 & NO_WRAPPER_CHECK == 0
         && can_equip_item_in_slot(game, creature, item, slot) != EQUIP_OK
     {
         return None;
@@ -1078,7 +1078,7 @@ fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32
 /// of the stack with the record's merged byte set (0x0076235D, 0x007623D9), so it runs no on-equip (0x00797D4A: the
 /// stack is worn already) and only its ammunition step. Whether the item merged.
 fn merged_into_occupant(game: &mut Game<'_>, creature: u32, item: u32, occupant: u32, set: i32) -> bool {
-    if game.world.inventory_flags & NO_MERGE != 0 {
+    if game.world.inventory_flags().0 & NO_MERGE != 0 {
         return false;
     }
     match stacking::merge_stack(game.world, game.tables(), occupant, item) {

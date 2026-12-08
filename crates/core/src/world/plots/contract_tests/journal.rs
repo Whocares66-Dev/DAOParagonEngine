@@ -455,7 +455,8 @@ fn completing_a_quest_queues_event_98_with_its_name() {
             .collect();
         assert_eq!(completions(&w), want, "{}", case.name);
         let completed = w
-            .queue
+            .event_queue()
+            .0
             .iter()
             .filter(|q| q.1.event.kind == crate::world::plots::told::PLOT_COMPLETED);
         assert!(

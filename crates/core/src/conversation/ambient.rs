@@ -125,7 +125,7 @@ impl BarkClear {
     ///   made.
     /// - `HasParticipant` (0x007F0930) false for a conversation being deleted (+0x94): `EndEntry` (0x006FF020) takes
     ///   the entry off the map before it deletes its conversation, and the clears an end action asks for wait in
-    ///   `World::bark_clears` until the next entry's turn or the next bark made ([`AmbientDialogs::clear_asked`]).
+    ///   `BarkClears` until the next entry's turn or the next bark made ([`AmbientDialogs::clear_asked`]).
     pub fn ended(&self, live: &[ActiveBark], buckets: &BarkBuckets) -> Vec<usize> {
         let mut ended: Vec<usize> = (0..live.len())
             .filter(|&i| self.takes(live[i].owner, live[i].participants))
@@ -607,11 +607,11 @@ impl AmbientDialogs {
         }
     }
 
-    /// The clears the world asked for (`World::bark_clears`: ClearAmbientDialogs, an object destroyed, a creature taken
+    /// The clears the world asked for (`BarkClears`: ClearAmbientDialogs, an object destroyed, a creature taken
     /// out of its area, a cut's first bind of a participant), each in turn, paused or not: `Clear` is its callers', not
     /// the update's.
     pub fn clear_asked(&mut self, talk: &mut Talk<'_>) {
-        for clear in std::mem::take(&mut talk.world.bark_clears) {
+        for clear in std::mem::take(&mut talk.world.bark_clears_mut().0) {
             self.clear(talk, clear);
         }
     }

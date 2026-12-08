@@ -520,7 +520,7 @@ impl World {
     /// The walkers the dialogue mode's leave let go, for the host to set each one's wait to run out
     /// ([`crate::ai::in_way::Blocked::release`]).
     pub fn take_released_walkers(&mut self) -> Vec<u32> {
-        std::mem::take(&mut self.released_walkers)
+        std::mem::take(&mut self.released_walkers_mut().0)
     }
 
     /// `GameModeDialog::MarkFinished` (0x0068D810): the dialogue mode's finished byte (+0x2BC) set, which the mode's

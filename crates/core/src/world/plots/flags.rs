@@ -124,7 +124,7 @@ fn run_plot_script(
     old: bool,
     owner: u32,
 ) -> bool {
-    if game.world.plot_depth >= DEPTH {
+    if game.world.plot_depth().0 >= DEPTH {
         game.print(format!("plot {}: flag {flag} asked {DEPTH} deep, not run", plot.resref));
         return true;
     }
@@ -140,9 +140,9 @@ fn run_plot_script(
         .data
         .set_ints(vec![0, flag, value.into(), old.into(), defined.into(), plot.entry_type]);
     event.data.set_objects(vec![owner]);
-    game.world.plot_depth += 1;
+    game.world.plot_depth_mut().0 += 1;
     let answer = run_for_answer(game, &plot.script, caller, event);
-    game.world.plot_depth -= 1;
+    game.world.plot_depth_mut().0 -= 1;
     match answer {
         Ok(answer) => answer != 0,
         Err(error) => {

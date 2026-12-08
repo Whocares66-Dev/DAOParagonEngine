@@ -730,7 +730,7 @@ fn a_creature_put_in_another_area_ends_its_barks_and_path() {
         Vec3::ZERO,
         None,
     );
-    assert!(w.bark_clears.contains(&BarkClear::of(c, true)));
+    assert!(w.bark_clears().0.contains(&BarkClear::of(c, true)));
     assert_eq!(w.told::<PathCleared>(), [PathCleared { creature: c }]);
     assert_eq!(
         w.sync_requests,

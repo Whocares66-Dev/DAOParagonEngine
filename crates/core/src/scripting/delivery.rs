@@ -130,7 +130,7 @@ impl World {
         let at = self.world_ms();
         let delivery = Queued { at, event, script };
         #[cfg(test)]
-        self.raised_now.push((to, delivery.clone()));
+        self.script_delivery_mut().raised_now.push((to, delivery.clone()));
         let ran = self.with_script_machine(|world, scripts, data| {
             let mut ran = Dispatched::default();
             match scripts {
@@ -139,8 +139,8 @@ impl World {
             }
             ran
         });
-        if self.script_host.is_some() {
-            self.delivered_now.absorb(ran);
+        if self.script_delivery().host.is_some() {
+            self.script_delivery_mut().delivered.absorb(ran);
         }
     }
 
@@ -156,7 +156,7 @@ impl World {
                 let answer = run(&mut functions);
                 (answer, functions.game.take_printed())
             };
-            world.delivered_now.log.append(&mut printed);
+            world.script_delivery_mut().delivered.log.append(&mut printed);
             answer
         })
     }
@@ -175,7 +175,7 @@ impl World {
                 let answer = run(&mut functions);
                 (answer, functions.game.take_printed())
             };
-            world.delivered_now.log.append(&mut printed);
+            world.script_delivery_mut().delivered.log.append(&mut printed);
             answer
         })
     }
@@ -183,7 +183,7 @@ impl World {
     /// Calls `run` with the installed machine's rules tables, none where no machine is installed or it does not answer:
     /// for a reader that holds the world only to read it (a save's writer).
     pub fn with_tables<T>(&self, run: impl for<'a> FnOnce(Option<&'a (dyn Data + 'a)>) -> T) -> T {
-        let Some(host) = self.script_host.clone() else {
+        let Some(host) = self.script_delivery().host.clone() else {
             return run(None);
         };
         let mut run = Some(run);
@@ -206,7 +206,7 @@ impl World {
         &mut self,
         run: impl for<'a> FnOnce(&'a mut Self, Option<&'a mut (dyn Scripts + 'a)>, Option<&'a (dyn Data + 'a)>) -> T,
     ) -> T {
-        let Some(host) = self.script_host.clone() else {
+        let Some(host) = self.script_delivery().host.clone() else {
             return run(self, None, None);
         };
         let mut run = Some(run);
@@ -226,24 +226,24 @@ impl World {
 
     /// Installs the script machine the world's own calls deliver events with.
     pub fn set_script_host(&mut self, host: Arc<dyn ScriptHost>) {
-        self.script_host = Some(InstalledScriptHost(host));
+        self.script_delivery_mut().host = Some(InstalledScriptHost(host));
     }
 
     /// Whether a script machine is installed.
     pub fn has_script_host(&self) -> bool {
-        self.script_host.is_some()
+        self.script_delivery().host.is_some()
     }
 
     /// What the deliveries made now through the installed machine ran and printed since the last call, for the
     /// host's log.
     pub(crate) fn take_delivered_now(&mut self) -> Dispatched {
-        std::mem::take(&mut self.delivered_now)
+        std::mem::take(&mut self.script_delivery_mut().delivered)
     }
 
     /// The deliveries made now since the last call (the object, the event), for a test.
     #[cfg(test)]
     pub(crate) fn take_raised_now(&mut self) -> Vec<(u32, EventData)> {
-        std::mem::take(&mut self.raised_now)
+        std::mem::take(&mut self.script_delivery_mut().raised_now)
             .into_iter()
             .map(|(to, q)| (to, q.event))
             .collect()

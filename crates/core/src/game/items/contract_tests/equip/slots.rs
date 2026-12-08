@@ -366,12 +366,12 @@ fn the_item_an_equip_puts_out_is_not_marked_new_and_the_flags_come_back() {
     let hero = b.w.hero();
     let old = b.loose("sword");
     assert!(b.equip(hero, old, MAIN, ACTIVE));
-    b.w.inventory_flags = NO_MERGE;
+    b.w.inventory_flags_mut().0 = NO_MERGE;
     let new = b.loose("sword");
     assert!(b.equip(hero, new, MAIN, ACTIVE));
     assert!(b.in_pack(hero, old));
     assert!(!b.data(old).newly_acquired);
-    assert_eq!(b.w.inventory_flags, NO_MERGE);
+    assert_eq!(b.w.inventory_flags().0, NO_MERGE);
 }
 
 /// What a script hands EquipItem or UnequipItem as an argument.
@@ -528,12 +528,12 @@ fn a_backpack_that_refuses_leaves_the_unequip_undone() {
 fn an_unequip_marks_nothing_new_and_puts_the_flags_back() {
     let mut b = Bench::new();
     let hero = b.w.hero();
-    b.w.inventory_flags = NO_CAN_ADD;
+    b.w.inventory_flags_mut().0 = NO_CAN_ADD;
     let sword = b.loose("sword");
     assert!(b.unequip(hero, sword));
     assert!(b.in_pack(hero, sword));
     assert!(!b.data(sword).newly_acquired);
-    assert_eq!(b.w.inventory_flags, NO_CAN_ADD);
+    assert_eq!(b.w.inventory_flags().0, NO_CAN_ADD);
 }
 
 /// Whose equip or unequip, and which of the two: the actor is the hero (a member of the active party) or a creature

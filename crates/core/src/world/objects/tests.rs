@@ -488,10 +488,10 @@ fn creature_destructor_0x006bafe0_ends_its_barks() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    world.bark_clears.clear();
+    world.bark_clears_mut().0.clear();
     world.destroy(c);
     let clear = crate::conversation::ambient::BarkClear::of(c, true);
-    assert_eq!(world.bark_clears.iter().filter(|b| **b == clear).count(), 1);
+    assert_eq!(world.bark_clears().0.iter().filter(|b| **b == clear).count(), 1);
 }
 
 /// `~CCCreature` (0x006BAFE0) removes the creature's visual effects with `stopGracefully` false (`PUSH EBX`, zero, at

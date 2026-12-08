@@ -97,23 +97,34 @@ pub const FLIP_SIDE_ANGLE: f32 = 90.0;
 /// the one caller (`PlayerSteering::ApplySteering` 0x007636A0) steers the controlled creature, which a game without a
 /// party does not have.
 pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: Steer) {
+    steer_formation(&mut world.party_state_mut().follow, creature_facing, steer);
+    if let Some(command) = world.orders_mut(object).and_then(|orders| steer_orders(orders, steer)) {
+        commands::queue::queue_command_back(world, object, command, ADD_BEHAVIOUR);
+    }
+}
+
+/// Update the party formation for a creature's steering heading.
+pub fn steer_formation(state: &mut follow::FollowState, creature_facing: f32, steer: Steer) {
     let facing = crate::math::angle::wrap_degrees(
         creature_facing,
         steering::STEERING_WRAP_MIN,
         steering::STEERING_WRAP_MAX,
     );
     if (facing - steer.heading).abs() > FLIP_SIDE_ANGLE {
-        follow::flip_sides(world);
+        follow::flip_formation(state);
     }
-    let finished = world.finished(object);
-    let Some(o) = world.orders_mut(object) else { return };
-    if let Some(c) = o.current.as_mut().filter(|c| c.kind == DRIVE) {
-        if !finished {
+}
+
+/// Refresh the drive in progress, or return a drive command to queue with [`ADD_BEHAVIOUR`].
+/// A finished drive absorbs steering until its command ends.
+pub fn steer_orders(orders: &mut commands::queue::Orders, steer: Steer) -> Option<CommandData> {
+    if let Some(c) = orders.current.as_mut().filter(|c| c.kind == DRIVE) {
+        if !orders.sub_actions.is_empty() {
             c.floats = vec![steer.heading, steer.facing, steer.yaw];
             c.set_flag(FLAG_RUN, steer.run);
             c.set_flag(FLAG_REFRESHED, true);
         }
-        return;
+        return None;
     }
     let mut command = CommandData {
         kind: DRIVE,
@@ -123,7 +134,7 @@ pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: 
     command.set_flag(FLAG_STARTED, false);
     command.set_flag(FLAG_RUN, steer.run);
     command.player_issued = true;
-    commands::queue::queue_command_back(world, object, command, ADD_BEHAVIOUR);
+    Some(command)
 }
 
 /// What a frame's drive asks of the host.

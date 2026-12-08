@@ -93,11 +93,12 @@ impl Functions<'_> {
     // ClearAmbientDialogs 0x006510F0: handler (DAOLib dev/script_commands)
     pub(crate) fn clear_ambient_dialogs(&mut self, m: &mut Machine) -> Result<(), String> {
         // `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0): the manager's `Clear(id, id == -1, 1)` (after the pop's
-        // success test at 0x00651115, call at 0x00651129), its barks the host's (`World::bark_clears`), then 1.
+        // success test at 0x00651115, call at 0x00651129), its barks the host's (`BarkClears`), then 1.
         let id = m.pop_object()?;
         self.game
             .world
-            .bark_clears
+            .bark_clears_mut()
+            .0
             .push(crate::conversation::ambient::BarkClear::script(id));
         m.push(Value::Int(1));
         Ok(())

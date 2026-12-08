@@ -44,7 +44,7 @@ impl World {
     /// The campaign's area lists (the host's, from its .cif): each area's resref and tag with the
     /// list (the tree's top-level group) it belongs to. Areas already added take theirs.
     pub fn set_area_lists(&mut self, areas: impl IntoIterator<Item = (String, String)>) {
-        self.area_lists = areas.into_iter().map(|(a, l)| (a.to_ascii_lowercase(), l)).collect();
+        self.area_list_index_mut().0 = areas.into_iter().map(|(a, l)| (a.to_ascii_lowercase(), l)).collect();
         let lists: Vec<(u32, String)> = self
             .objects()
             .filter(|o| o.kind == ObjectType::Area)
@@ -64,7 +64,7 @@ impl World {
     /// campaign's areas (`set_area_lists`, each by its tag and resref) and the areas made, the tag compared without
     /// case (the engine's area map is keyed by tag).
     pub fn module_has_area(&self, tag: &str) -> bool {
-        self.area_lists.contains_key(&tag.to_ascii_lowercase())
+        self.area_list_index().0.contains_key(&tag.to_ascii_lowercase())
             || self
                 .objects()
                 .any(|o| o.kind == ObjectType::Area && o.tag.eq_ignore_ascii_case(tag))
@@ -93,7 +93,7 @@ impl World {
     }
 
     pub(super) fn list_named(&self, area: &str) -> Option<String> {
-        self.area_lists.get(&area.to_ascii_lowercase()).cloned()
+        self.area_list_index().0.get(&area.to_ascii_lowercase()).cloned()
     }
 
     /// The party entered an area: its list becomes the current one (none for an area of no known

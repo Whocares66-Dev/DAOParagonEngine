@@ -151,7 +151,7 @@ impl World {
             self.tell(ShowRoofsForScene { restore: true });
         }
         host.delete_conversation(self);
-        self.released_walkers = self.conversation_state_mut().keep_out.leave();
+        self.released_walkers_mut().0 = self.conversation_state_mut().keep_out.leave();
         self.mode_states_mut().dialog.leaving = false;
         if self.mode_states().dialog.was_paused {
             self.set_paused(true);

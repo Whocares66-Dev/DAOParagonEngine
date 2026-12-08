@@ -356,7 +356,7 @@ impl World {
     pub(crate) fn make_unshown(&mut self, id: u32) {
         let Some(m) = self.model_state_mut(id) else { return };
         m.scene = crate::world::objects::scene::Scene::gone();
-        self.visible_order.retain(|&v| v != id);
+        self.visible_objects_mut().0.retain(|&v| v != id);
     }
 
     /// An object's area as the script's GetArea (0x00655000) answers it: the object found by `GetObjectById`, and its
@@ -400,19 +400,20 @@ impl World {
     /// record per type in the target (`FindEventEntry` 0x00697350, sorted by type) with the listeners' ids in order;
     /// one list of (target, listener, type) in registration order is the same delivery order.
     pub fn listen(&mut self, target: u32, listener: u32, kind: i32) {
-        self.listeners.push((target, listener, kind));
+        self.event_listeners_mut().0.push((target, listener, kind));
     }
 
     /// Every registration of the listener for the type taken off (`CCObject::UnregisterEventListener` 0x006983A0: the
     /// type's record found by `FindEventEntry` 0x00697350 and every copy of the id removed from it; no record or no
     /// such listener does nothing, and an emptied record stays, which a flat list does not need).
     pub fn unlisten(&mut self, target: u32, listener: u32, kind: i32) {
-        self.listeners.retain(|l| *l != (target, listener, kind));
+        self.event_listeners_mut().0.retain(|l| *l != (target, listener, kind));
     }
 
     /// Who listens to a target's events of a type.
     pub fn listeners_of(&self, target: u32, kind: i32) -> Vec<u32> {
-        self.listeners
+        self.event_listeners()
+            .0
             .iter()
             .filter(|(t, _, k)| *t == target && *k == kind)
             .map(|(_, l, _)| *l)

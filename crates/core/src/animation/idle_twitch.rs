@@ -23,6 +23,7 @@
 
 use crate::game::commands::{CommandData, PLAY_ANIMATION};
 use crate::gui::GameMode;
+use crate::random::Randoms;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -272,13 +273,11 @@ fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &
     if countdown.is_none() {
         let (base, hostile) = base(world);
         // `rand()` is drawn for one not hostile alone (0x006C20E9); a hostile's offset is its row's (0x006C20F9).
-        let rand = if hostile { 0 } else { world.random_mut().crt_rand() };
-        let offset = load_offset_ms(data, hostile, rand);
-        *countdown = Some(countdown_ms(base, world.random_mut().crt_rand(), offset));
+        *countdown = Some(initial_countdown(data, base, hostile, world.random_mut()).0);
     }
     if frame.command_ended {
         let (base, _) = base(world);
-        *countdown = Some(countdown_ms(base, world.random_mut().crt_rand(), 0));
+        *countdown = Some(reset_countdown(base, world.random_mut()).0);
     }
     if world.get(object).is_none() {
         return;
@@ -286,10 +285,7 @@ fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &
     // The tests in the exe's order, each returning (0x006AB708 to 0x006AB793): out of combat by the combat state
     // (0x006A2580), not by the stance (a drawn creature keeps the combat trees); the pause the base animation; no
     // command.
-    let idle = !world.creature(object).is_some_and(|c| c.combat.is_in_combat())
-        && frame.playing == Some(crate::game::performing::PAUSE_ROW) // GetPlayingAnimation 0x006956B0 == 1, at 0x006AB71F
-        && world.orders(object).is_some_and(|q| q.current.is_none() && q.commands.is_empty());
-    if !idle {
+    if !can_tick_countdown(world.creature(object), world.orders(object), frame.playing) {
         return;
     }
     // Below AI level 2, a party member within 50 m on the ground (`CCParty::FindMemberWithinRange2D` 0x00630120, CALL
@@ -302,9 +298,10 @@ fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &
     if !near {
         return;
     }
-    let left = countdown.unwrap_or(0) - frame.elapsed_ms;
-    *countdown = Some(left);
-    if left > 0 {
+    let mut clock = TwitchCountdown(countdown.unwrap_or(0));
+    let expired = tick_countdown(&mut clock, frame.elapsed_ms);
+    *countdown = Some(clock.0);
+    if !expired {
         return;
     }
     let Some(o) = world.creature(object) else { return };
@@ -332,7 +329,37 @@ fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &
     }
     // Every path out of the expired countdown reloads it last (0x006AB8E0), so its draw follows the pick's.
     let (base, _) = base(world);
-    *countdown = Some(countdown_ms(base, world.random_mut().crt_rand(), 0));
+    *countdown = Some(reset_countdown(base, world.random_mut()).0);
+}
+
+/// Roll the countdown at creature creation, including its initial load offset.
+pub fn initial_countdown(data: &dyn Data, base: i32, hostile: bool, random: &mut Randoms) -> TwitchCountdown {
+    let offset_draw = if hostile { 0 } else { random.crt_rand() };
+    let offset = load_offset_ms(data, hostile, offset_draw);
+    TwitchCountdown(countdown_ms(base, random.crt_rand(), offset))
+}
+
+/// Roll the countdown after a command ends or an idle twitch is attempted.
+pub fn reset_countdown(base: i32, random: &mut Randoms) -> TwitchCountdown {
+    TwitchCountdown(countdown_ms(base, random.crt_rand(), 0))
+}
+
+/// Whether the creature's combat, animation and orders let its idle countdown run.
+/// The caller also checks range for creatures at low AI levels.
+pub fn can_tick_countdown(
+    creature: Option<&crate::game::combat::CreatureData>,
+    orders: Option<&crate::game::commands::queue::Orders>,
+    playing: Option<i32>,
+) -> bool {
+    !creature.is_some_and(|c| c.combat.is_in_combat())
+        && playing == Some(crate::game::performing::PAUSE_ROW)
+        && orders.is_some_and(|q| q.current.is_none() && q.commands.is_empty())
+}
+
+/// Advance the idle countdown by the creature's elapsed milliseconds and report whether it is due.
+pub fn tick_countdown(countdown: &mut TwitchCountdown, elapsed_ms: i32) -> bool {
+    countdown.0 -= elapsed_ms;
+    countdown.0 <= 0
 }
 
 #[cfg(test)]

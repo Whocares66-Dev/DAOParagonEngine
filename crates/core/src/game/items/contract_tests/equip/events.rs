@@ -16,7 +16,7 @@ fn an_equip_tells_the_creature_the_slot_and_the_interface_bit() {
         let mut b = Bench::new();
         let c = b.stranger();
         let sword = b.loose("sword");
-        b.w.inventory_flags |= flags;
+        b.w.inventory_flags_mut().0 |= flags;
         assert!(b.equip(c, sword, slot, ACTIVE), "{case}");
         let heard = b.heard();
         let equips: Vec<_> = heard.iter().filter(|h| h.event == EQUIP).collect();
@@ -39,7 +39,7 @@ fn an_unequip_tells_the_creature_the_slot_alone() {
     let sword = b.loose("sword");
     assert!(b.equip(c, sword, OFF_HAND, ACTIVE));
     b.heard();
-    b.w.inventory_flags |= EQUIP_EVENT_FLAG;
+    b.w.inventory_flags_mut().0 |= EQUIP_EVENT_FLAG;
     assert!(b.unequip(c, sword));
     let heard = b.heard();
     let unequips: Vec<_> = heard.iter().filter(|h| h.event == UNEQUIP).collect();

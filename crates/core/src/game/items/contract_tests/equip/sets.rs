@@ -131,7 +131,7 @@ fn a_switch_raises_no_inventory_event_and_puts_the_flags_back() {
     let [old, new] = [b.loose("sword"), b.loose("sword")];
     assert!(b.equip(member, old, MAIN, SET_0) && b.equip(member, new, MAIN, SET_1));
     while b.w.next_given_to().is_some() {}
-    b.w.inventory_flags = NO_ALERT;
+    b.w.inventory_flags_mut().0 = NO_ALERT;
     b.switch_to(member, SET_1);
     let kinds: Vec<i32> = std::iter::from_fn(|| b.w.next_given_to())
         .map(|(_, q)| q.event.kind)
@@ -140,7 +140,7 @@ fn a_switch_raises_no_inventory_event_and_puts_the_flags_back() {
         !kinds.contains(&EVENT_INVENTORY_ADDED) && !kinds.contains(&EVENT_INVENTORY_REMOVED),
         "{kinds:?}"
     );
-    assert_eq!(b.w.inventory_flags, NO_ALERT);
+    assert_eq!(b.w.inventory_flags().0, NO_ALERT);
 }
 
 /// When a launcher is switched out and back, the equipment shall keep the same made ammunition and make none for the

@@ -747,11 +747,20 @@ pub fn get_model_placement(
 /// 0x006CAD80, LookAt.cpp:722). Of the install's 486 placeable models 278 have hook 1 and one (plc_dummystraw_01_0)
 /// hook 5; the rest have none and give their origin.
 pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) -> Option<Vec3> {
-    let (_, at, model) = (world.get(object)?, world.place(object)?, world.model_state(object)?);
+    world.get(object)?;
+    Some(eyes_from_model(world.place(object)?, world.model_state(object)?, aim))
+}
+
+/// The target's eye position from its placement and model components.
+pub fn eyes_from_model(
+    at: &crate::world::state::object::place::Place,
+    model: &crate::world::state::object::model_state::ModelState,
+    aim: Option<&AimInfo>,
+) -> Vec3 {
     let pose = ModelPose::of(&model.posed);
     // The flat unit direction of its facing (`Vector3::FromAngle` 0x004EAE30 of `ToAngle`'s degrees).
     let facing = Vec3::from_angle(at.facing());
-    Some(object_eye_placement(Some(&pose), at.position, facing, None, aim).position)
+    object_eye_placement(Some(&pose), at.position, facing, None, aim).position
 }
 
 /// What `LookAt::FillAttackTargetSlot` (0x006CACD0) makes of a creature's attack-target slot (slot 0): `slot` the
@@ -770,9 +779,22 @@ pub fn attack_slot(world: &crate::world::World, creature: u32) -> AttackSlot {
         return AttackSlot::default();
     };
     let projectile = loaded.queue.first().and_then(|&id| world.projectile(id));
+    attack_slot_from_target(
+        creature,
+        world.creature(creature).and_then(|c| c.combat.attack_target()),
+        projectile,
+    )
+}
+
+/// Fill the attack slot from the combat target and the projectile at the front of the loaded shots queue.
+pub fn attack_slot_from_target(
+    creature: u32,
+    target: Option<u32>,
+    projectile: Option<&crate::game::effects::projectiles::Projectile>,
+) -> AttackSlot {
     match projectile {
         None => AttackSlot {
-            slot: world.creature(creature).and_then(|c| c.combat.attack_target()),
+            slot: target,
             aim: AimInfo::default(),
         },
         Some(p) if p.target != crate::scripting::value::OBJECT_INVALID => AttackSlot {
