@@ -252,7 +252,15 @@ pub(crate) fn raise_update_events(world: &mut World, ms: f32) {
     let order = if world.slice().has_pass() {
         world.slice().order().to_vec()
     } else {
-        world.ids()
+        let ecs = world.ecs_mut();
+        let mut query = ecs.query::<(
+            &crate::world::state::object_table::ObjectId,
+            &crate::game::combat::CreatureData,
+        )>();
+        let mut creatures: Vec<_> = query.iter(ecs).map(|(id, _)| id.0).collect();
+        // The no-pass fallback visits creatures by ObjectId, independently of ECS storage order.
+        creatures.sort_unstable();
+        creatures
     };
     for id in order {
         let Some(turn) = crate::frame::turn_of(world, id) else {
@@ -284,7 +292,7 @@ const AMBIENT_RANGE_SQUARED: f32 = 2500.0;
 /// dead. A member id that is no creature (`CClientExoApp::GetCreatureById` 0x005D58C0 answers null, 0x0063018E) is
 /// passed over.
 pub fn member_within_range_2d(world: &World, at: Vec3, range_squared: f32) -> Option<u32> {
-    crate::game::party::membership::members(world).into_iter().find(|&m| {
+    world.party_state().membership.active().iter().copied().find(|&m| {
         world.get(m).zip(world.place(m)).is_some_and(|(m, m_place)| {
             // 0x0063018C `TEST EAX, EAX; JZ`: no creature by that id, the next member.
             if m.kind != ObjectType::Creature {
@@ -1832,6 +1840,22 @@ mod tests {
         });
         let from: Vec<u32> = w.take_due_events_for_test().iter().map(|e| e.creator).collect();
         assert_eq!(from, [hero, m, stranger]);
+    }
+
+    #[test]
+    fn no_pass_update_events_follow_object_ids_despite_ecs_insertion_order() {
+        let mut w = World::default();
+        let area = w.place(w.hero()).unwrap().area;
+        for id in [900, 300, 700] {
+            assert_eq!(w.add_as(Some(id), ObjectType::Creature, "", "", area, Vec3::ZERO), id);
+            w.creature_data_mut(id).heartbeat = Some(0.5);
+        }
+        assert!(!w.slice().has_pass());
+        for _ in 0..2 {
+            raise_update_events(&mut w, 1000.0);
+            let from: Vec<_> = w.take_due_events_for_test().iter().map(|event| event.creator).collect();
+            assert_eq!(from, [300, 700, 900]);
+        }
     }
 
     /// The party byte (+0xC95) is the statue block's: a statue keeps what it had when it became one.

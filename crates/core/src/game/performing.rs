@@ -513,11 +513,10 @@ pub fn waiting_commands(world: &World, object: u32) -> usize {
 /// normalised in 3-D (`Vector3::Normalized`, CALL 0x006AAF88: (1, 0, 0) where they stand within a millimetre), against
 /// the target's orientation vector (+0x130) by `Vector3::AngleBetween` (CALL 0x006AAF99), which takes both on the
 /// ground. More than 30 refuses (0x006AAFB4); a NaN does not.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn evade_faces(target: Vec3, attacker: Vec3, orientation: Vec3) -> bool {
     let (Vec3 { x: ax, y: ay, z: az }, Vec3 { x: tx, y: ty, z: tz }) = (attacker, target);
     let to = Vec3::new(ax - tx, ay - ty, az - tz).normalized(); // CALL 0x006AAF88
-    !(orientation.angle_between(to) > EVADE_FACING)
+    orientation.angle_between(to).partial_cmp(&EVADE_FACING) != Some(std::cmp::Ordering::Greater)
 }
 
 /// Evade v1 (181) or v2 (176) by the parity of rand() (0x006AAFBA to 0x006AAFD2): 176 on an even draw whatever the
@@ -1240,22 +1239,26 @@ pub fn due_tree_orders(c: &mut crate::game::combat::CreatureData) -> Vec<crate::
 
 /// A creature with no figure has nothing to show and its blend tree changes are dropped: every object not in `drawn`.
 pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
-    for id in world.ids() {
-        if !drawn.contains(&id)
-            && let Some(o) = world.creature_mut(id)
-        {
-            o.blend_tree_changes.clear();
-            // What a figure made later is built by, its ability trees and wield trees included
-            // ([`crate::animation::trees::built_trees`]), is not kept: but the last move of the trees at a draw or a
-            // sheathe is, as the arrangement the list is left in.
-            let last = o
-                .tree_orders
-                .iter()
-                .rposition(|t| matches!(t, crate::world::properties::TreeOrder::WeaponTrees { .. }));
-            let kept = last.map(|at| o.tree_orders.swap_remove(at));
-            o.tree_orders.clear();
-            o.tree_orders.extend(kept);
-        }
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(
+        &crate::world::state::object_table::ObjectId,
+        &mut crate::game::combat::CreatureData,
+    )>();
+    let mut creatures: Vec<_> = query.iter_mut(ecs).filter(|(id, _)| !drawn.contains(&id.0)).collect();
+    // Keep the old ascending ObjectId visit order without looking up each creature again.
+    creatures.sort_unstable_by_key(|(id, _)| id.0);
+    for (_, mut o) in creatures {
+        o.blend_tree_changes.clear();
+        // What a figure made later is built by, its ability trees and wield trees included
+        // ([`crate::animation::trees::built_trees`]), is not kept: but the last move of the trees at a draw or a
+        // sheathe is, as the arrangement the list is left in.
+        let last = o
+            .tree_orders
+            .iter()
+            .rposition(|t| matches!(t, crate::world::properties::TreeOrder::WeaponTrees { .. }));
+        let kept = last.map(|at| o.tree_orders.swap_remove(at));
+        o.tree_orders.clear();
+        o.tree_orders.extend(kept);
     }
 }
 
@@ -1466,6 +1469,13 @@ mod tests {
     /// Fixture: the base item rows of [`EVADE_TABLES`].
     const BOW: i32 = 10;
     const SWORD: i32 = 13;
+
+    #[test]
+    fn evade_facing_refuses_only_angles_greater_than_the_limit() {
+        assert!(evade_faces(Vec3::ZERO, Vec3::X, Vec3::X));
+        assert!(!evade_faces(Vec3::ZERO, Vec3::X, Vec3::Y));
+        assert!(evade_faces(Vec3::ZERO, Vec3::X, Vec3::new(f32::NAN, 0.0, 0.0)));
+    }
 
     /// `PlayMissEvadeReaction` (0x006AAE20) over [`EVADE_TABLES`], the target having Evade v1's clip.
     fn evades(w: &mut World, attacker: u32, target: u32, random: impl FnOnce() -> u32) -> Option<i32> {
@@ -2301,6 +2311,46 @@ mod tests {
         world.creature_data_mut(c).tree_orders = vec![order(0, "a")];
         drop_undrawn_blend_trees(&mut world, &HashSet::new());
         assert!(world.creature_data(c).tree_orders.is_empty());
+    }
+
+    #[test]
+    fn undrawn_trees_keep_only_the_last_weapon_order_in_any_ecs_order() {
+        use crate::world::properties::TreeOrder;
+
+        for ids in [[900, 300, 700], [300, 700, 900]] {
+            let mut world = World::default();
+            let area = world.module();
+            let orders = vec![
+                TreeOrder::WeaponTrees { equip: true },
+                TreeOrder::Apply {
+                    kind: 0,
+                    name: "ability".into(),
+                },
+                TreeOrder::WeaponTrees { equip: false },
+                TreeOrder::Apply {
+                    kind: 2,
+                    name: "ability".into(),
+                },
+            ];
+            for id in ids {
+                assert_eq!(
+                    world.add_as(Some(id), ObjectType::Creature, "", "", area, Vec3::ZERO),
+                    id
+                );
+                world.creature_data_mut(id).tree_orders = orders.clone();
+            }
+            let drawn = HashSet::from([700]);
+            for _ in 0..2 {
+                drop_undrawn_blend_trees(&mut world, &drawn);
+                for id in [300, 900] {
+                    assert_eq!(
+                        world.creature_data(id).tree_orders,
+                        [TreeOrder::WeaponTrees { equip: false }]
+                    );
+                }
+                assert_eq!(world.creature_data(700).tree_orders, orders);
+            }
+        }
     }
 
     /// The cache answers for the arrangement the list is in: a row loaded for one is not another's, and after a change

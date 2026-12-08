@@ -353,10 +353,56 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = Some(data);
         // Every creature's rings as its model's build makes them, centred where it stands now (the client update's).
-        for id in f.game.world.ids() {
+        let ecs = f.game.world.ecs_mut();
+        let mut query = ecs.query::<(
+            &crate::world::state::object_table::ObjectId,
+            &crate::game::combat::CreatureData,
+        )>();
+        let mut creatures: Vec<_> = query.iter(ecs).map(|(id, _)| id.0).collect();
+        creatures.sort_unstable();
+        for id in creatures {
             crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables(), id);
         }
         within_approach_range(f.game.world, f.game.tables(), hero, point, facing, false)
+    }
+
+    #[test]
+    fn rings_are_built_in_object_id_order_despite_ecs_insertion_order() {
+        #[derive(Default)]
+        struct RingReads(std::cell::RefCell<Vec<i32>>);
+
+        impl Data for RingReads {
+            fn m2da_float(&self, _table: i32, column: &str, row: i32, _file: &str) -> Option<f32> {
+                if column == "MeleeRingOffset" {
+                    self.0.borrow_mut().push(row);
+                }
+                None
+            }
+        }
+
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.module();
+        for id in [900, 300, 700] {
+            assert_eq!(w.add_as(Some(id), ObjectType::Creature, "", "", area, Vec3::ZERO), id);
+        }
+        // Use each id as its appearance so table reads expose the helper's actual visit order.
+        let ecs = w.ecs_mut();
+        let mut query = ecs.query::<(
+            &crate::world::state::object_table::ObjectId,
+            &crate::game::combat::CreatureData,
+            &mut crate::world::state::object::model_state::ModelState,
+        )>();
+        let mut expected = Vec::new();
+        for (id, _, mut model) in query.iter_mut(ecs) {
+            model.appearance = id.0 as i32;
+            expected.push(id.0 as i32);
+        }
+        assert!(expected.windows(2).any(|pair| pair[0] > pair[1]));
+        expected.sort_unstable();
+        let data = RingReads::default();
+        asked(&mut w, &data, hero, Vec3::ZERO, false);
+        assert_eq!(*data.0.borrow(), expected);
     }
 
     /// `IsWithinCombatApproachRange` (0x006A8380): in combat, a melee fighter within 1.5 m beyond both radii of its
