@@ -3,6 +3,8 @@
 use super::{MouseButtons, Pointer};
 use crate::scripting::Draws;
 use bevy::prelude::*;
+use paragon_core::world::World as RulesWorld;
+use paragon_core::world::state::object::ObjectType;
 use paragon_core::world::state::object_table::Objects;
 
 /// The select button's drag box (DAOLib dev/PARTY.md "Box selection", "In detail"; b6602c8, read statically): a drag
@@ -14,29 +16,31 @@ use paragon_core::world::state::object_table::Objects;
 /// never deselects). Under 4 pixels it is a click (hud.rs `pick`). The outline is GraphicsStructures::SelectionBox, an
 /// opaque gold (0xFF, 0xCC, 0x00) screen-space rectangle (the GUI system keeps it at +0xDC, made by its constructor
 /// 0x00524240 with the arguments 255, 204, 0, 255 and given out by `GUISystem::GetSelectionBox` 0x00524650). The rule
-/// is the core's `DragSelect::update_drag_select` (`UpdateDragSelect` 0x00712450). Inferred (#169): the colour's
+/// follows core's `DragSelect::update_drag_select` (`UpdateDragSelect` 0x00712450). Inferred (#169): the colour's
 /// channel order. The gate at slot 0x40 of the camera controller ([[app+0x114]+0x60], 0x0071248A) is not ported: the
 /// explore controller's answers true, and `drag_box` runs in the explore and combat modes alone.
 #[derive(Resource, Default)]
 pub struct DragBox {
     /// The box select's state, its points in the window's pixels as `AxisPair(CursorPosition)` gives them.
-    select: paragon_core::gui::explore_drag_select::DragSelect,
+    start: Option<[i32; 2]>,
+    dragging: bool,
+    members: Vec<u32>,
+    marked: bool,
     /// The interface took the press this hold began with, so the game's input never saw it: the hold is not a drag's
     /// until the button is up (the exe's GUI input context keeps the press from the explore mode's `IsDown`, #253).
     interface_hold: bool,
-    projected: bevy::platform::collections::HashMap<u32, [i32; 2]>,
 }
 
 impl DragBox {
     /// The members inside the box while the drag lasts (the list 0x00712450 keeps at 0x00C36018 and marks with each
     /// creature's +0x430 through 0x0070C900, for the glow: glow.rs).
     pub fn inside(&self) -> &[u32] {
-        self.select.inside()
+        if self.marked { &self.members } else { &[] }
     }
 
     /// A box being dragged (the dragging flag 0x00C35E75): the input's `DragSelectMode` (contexts.rs).
     pub fn dragging(&self) -> bool {
-        self.select.dragging()
+        self.dragging
     }
 }
 
@@ -76,31 +80,29 @@ pub(crate) struct DragFrame<'w, 's> {
 }
 
 /// The drag box's outline on the screen.
-pub(crate) type DragOutlines<'w, 's> =
-    Query<'w, 's, (Entity, &'static mut Node, &'static mut Visibility), With<DragOutline>>;
+pub(crate) type DragOutlines<'w, 's> = Query<'w, 's, (&'static mut Node, &'static mut Visibility), With<DragOutline>>;
 
-/// The box's input and projections. Core owns the drag state and applies its selection on release.
+/// Update the selection box and apply the party's selection on release.
 pub(crate) fn drag_box(
     frame: Option<DragFrame>,
     object_table: Option<Res<Objects>>,
     mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
     input: Option<Res<paragon_core::input::InputState>>,
-    mut drag: Option<ResMut<DragBox>>,
-    mut outlines: DragOutlines,
+    mut access: ParamSet<(&World, (Option<ResMut<DragBox>>, DragOutlines))>,
+    mut members: Local<Vec<u32>>,
     mut commands: Commands,
 ) {
     use paragon_core::input::tables::NumberedInput;
 
-    let (Some(_), Some(mode), Some(input), Some(drag)) = (object_table, mode, input, &mut drag) else {
+    let (drag, mut outlines) = access.p1();
+    let (Some(_), Some(mode), Some(input), Some(mut drag)) = (object_table, mode, input, drag) else {
         return;
     };
     // The mode's leave hides the box (0x0071160B). Only explore and combat can start one.
     if !mode.mode().is_explore_or_combat() {
-        if drag.select.has_start() {
-            drag.select = Default::default();
-            drag.interface_hold = false;
-            drag.projected.clear();
-            if let Ok((_, _, mut shown)) = outlines.single_mut() {
+        if drag.start.is_some() {
+            *drag = DragBox::default();
+            if let Ok((_, mut shown)) = outlines.single_mut() {
                 *shown = Visibility::Hidden;
             }
         }
@@ -121,61 +123,87 @@ pub(crate) fn drag_box(
     }
     // A hold taken by the interface never becomes the game's drag. Aiming only prevents a new start.
     let held =
-        down && !drag.interface_hold && (drag.select.has_start() || (!f.gui.0 && !input.aim.is_in_targeting_mode()));
-    if !held && !drag.select.has_start() && !drag.select.dragging() {
-        if let Ok((_, _, mut shown)) = outlines.single_mut() {
+        down && !drag.interface_hold && (drag.start.is_some() || (!f.gui.0 && !input.aim.is_in_targeting_mode()));
+    if !held && drag.start.is_none() && !drag.dragging {
+        if let Ok((_, mut shown)) = outlines.single_mut() {
             *shown = Visibility::Hidden;
         }
         return;
     }
 
-    drag.projected.clear();
-    if held
-        && drag.select.dragging()
-        && let Some((camera, eye)) = f.cameras.iter().find(|(c, _)| c.is_active)
-    {
-        drag.projected
-            .extend(f.party.membership.active().iter().copied().filter_map(|id| {
+    let rebuild = held && drag.dragging;
+    if !held {
+        if drag.dragging && !drag.members.is_empty() {
+            let selected = drag.members.clone();
+            commands.queue(move |world: &mut World| {
+                paragon_core::game::party::selection::set_selection_list(
+                    RulesWorld::from_ecs_mut(world),
+                    &selected,
+                    true,
+                );
+            });
+        }
+        drag.start = None;
+        drag.dragging = false;
+        drag.marked = false;
+    } else if let Some(start) = drag.start {
+        if !drag.dragging {
+            drag.dragging = cursor[0].wrapping_sub(start[0]).wrapping_abs().wrapping_mul(2) > 7;
+        }
+    } else {
+        drag.start = (cursor != [-1, -1]).then_some(cursor);
+    }
+    let corners = drag.start.filter(|_| drag.dragging).map(|[x, y]| {
+        (
+            [x.min(cursor[0]), y.min(cursor[1])],
+            [x.max(cursor[0]), y.max(cursor[1])],
+        )
+    });
+    if rebuild && let Some(([lx, ly], [hx, hy])) = corners {
+        let world = RulesWorld::from_ecs(access.p0());
+        let camera = f.cameras.iter().find(|(c, _)| c.is_active);
+        members.clear();
+        members.extend(f.party.membership.active().iter().copied().filter(|&id| {
+            if world.creature_dead(id) {
+                return false;
+            }
+            if inclusive
+                && f.party.selection.ids().contains(&id)
+                && world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
+            {
+                return true;
+            }
+            let point = camera.and_then(|(camera, eye)| {
                 let place = f.creatures.get(f.objects.entity(id)?).ok()?;
                 let point = camera.world_to_viewport(eye, place.translation()).ok()?;
-                Some((id, f.pointer.pixel(point).as_ivec2().to_array()))
-            }));
+                Some(f.pointer.pixel(point).as_ivec2())
+            });
+            point.is_some_and(|point| lx <= point.x && point.x < hx && ly <= point.y && point.y < hy)
+        }));
     }
-    let outline = outlines.single().ok().map(|(entity, _, _)| entity);
-    let scale = f.pointer.scale_factor();
-    commands.queue(move |world: &mut World| {
-        let corners = world.resource_scope(|world, mut drag: Mut<DragBox>| {
-            let DragBox { select, projected, .. } = &mut *drag;
-            // A release applies the party's selection through the core object graph.
-            select.update_drag_select(
-                paragon_core::world::World::from_ecs_mut(world),
-                held,
-                cursor,
-                inclusive,
-                |id| projected.get(&id).copied(),
-            )
-        });
-        let Some(outline) = outline else {
-            return;
-        };
-        if let Some(([lx, ly], [hx, hy])) = corners {
-            let low = Vec2::new(lx as f32, ly as f32) / scale;
-            let high = Vec2::new(hx as f32, hy as f32) / scale;
-            if let Some(mut node) = world.get_mut::<Node>(outline) {
-                node.left = Val::Px(low.x);
-                node.top = Val::Px(low.y);
-                node.width = Val::Px(high.x - low.x);
-                node.height = Val::Px(high.y - low.y);
-            }
-        }
-        if let Some(mut visibility) = world.get_mut::<Visibility>(outline) {
-            *visibility = if corners.is_some() {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            };
-        }
-    });
+    let (drag, mut outlines) = access.p1();
+    if rebuild
+        && corners.is_some()
+        && let Some(mut drag) = drag
+    {
+        std::mem::swap(&mut drag.members, &mut members);
+        drag.marked = true;
+    }
+    let Ok((mut node, mut visibility)) = outlines.single_mut() else {
+        return;
+    };
+    if let Some(([lx, ly], [hx, hy])) = corners {
+        let scale = f.pointer.scale_factor();
+        let low = Vec2::new(lx as f32, ly as f32) / scale;
+        let high = Vec2::new(hx as f32, hy as f32) / scale;
+        node.left = Val::Px(low.x);
+        node.top = Val::Px(low.y);
+        node.width = Val::Px(high.x - low.x);
+        node.height = Val::Px(high.y - low.y);
+        *visibility = Visibility::Visible;
+    } else {
+        *visibility = Visibility::Hidden;
+    }
 }
 #[cfg(test)]
 mod tests {

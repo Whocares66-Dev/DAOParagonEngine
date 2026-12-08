@@ -37,7 +37,6 @@ pub struct NearFade {
     #[deref]
     list: paragon_core::camera::near_fade::NearFade<Entity>,
     hits: Vec<Entity>,
-    written: Vec<(u32, f32)>,
 }
 
 /// Whether a posed body overlaps the camera sphere (0x006C4130 over 0x0082E980), through CPU PhysX (#306).
@@ -110,17 +109,20 @@ pub fn overlap_sphere<'a, O>(
 /// `fade_corpses`, which takes the materials): while it runs the object's fade written here is not drawn.
 ///
 /// New body parts are deferred until the end of the pass, so they are read on the next frame. Fade writes use
-/// commands because core keeps both the alpha and its client visibility list private. The overlap and write
-/// buffers keep their capacity across frames.
+/// the core scene API so its fade and visibility order are updated together.
 pub(super) fn fade_near(
     mut shapes: NearShapes,
     pass: NearPass,
     object_table: Option<Res<Objects>>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
-    near: Option<ResMut<NearFade>>,
+    mut near: ParamSet<(&World, Option<ResMut<NearFade>>)>,
     mut read: Local<HashMap<String, Arc<Vec<paragon_assets::PhysicsShape>>>>,
+    mut fades: Local<Vec<(Entity, Option<u32>, f32)>>,
 ) {
-    let (Some(_), Some(install), Some(mut near)) = (object_table, &shapes.install, near) else {
+    let (Some(_), Some(install)) = (object_table, &shapes.install) else {
+        return;
+    };
+    let Some(mut state) = near.p1() else {
         return;
     };
     // A figure with no parts is given none, so it is not looked at again.
@@ -140,7 +142,7 @@ pub(super) fn fade_near(
         return;
     };
     let mode = controller.mode();
-    near.hits.clear();
+    state.hits.clear();
     if !matches!(
         mode,
         paragon_core::gui::GameMode::FlyCam
@@ -159,43 +161,46 @@ pub(super) fn fade_near(
                 Some((of.0, shape, to_level * global.affine() * *local))
             })
         });
-        overlap_sphere(&mut near.hits, bodies, eye, NEAR_FADE_RADIUS, NEAR_FADE_MASK);
+        overlap_sphere(&mut state.hits, bodies, eye, NEAR_FADE_RADIUS, NEAR_FADE_MASK);
     }
-    if near.targets.is_empty() && near.hits.is_empty() {
+    if state.targets.is_empty() && state.hits.is_empty() {
         return;
     }
+    let NearFade { list, hits } = &mut *state;
+    list.set_near_fade_target(1.0, None);
+    for &entity in hits.iter() {
+        list.set_near_fade_target(NEAR_FADE_ALPHA, Some(entity));
+    }
+
     let step = time.delta_secs().min(MANAGER_STEP) * NEAR_FADE_RATE;
-    shapes.commands.queue(move |world: &mut World| {
-        world.resource_scope(|world, mut near: Mut<NearFade>| {
-            let NearFade { list, hits, written } = &mut *near;
-            list.set_near_fade_target(1.0, None);
-            for &entity in hits.iter() {
-                list.set_near_fade_target(NEAR_FADE_ALPHA, Some(entity));
-            }
-            // The core rule takes an owned hit buffer. Step the same targets here using the retained hits.
-            let script = RulesWorld::from_ecs(world);
-            list.targets.retain(|&entity, target| {
-                let id = world.get::<Draws>(entity).and_then(|draws| draws.id(world));
-                let was = id.map_or(1.0, |id| get_object_fade(script, id));
-                let alpha = if was > *target {
-                    let down = was - step;
-                    if down > *target { down } else { *target }
-                } else {
-                    let up = was + step;
-                    if up < *target { up } else { *target }
-                };
-                if let Some(id) = id {
-                    written.push((id, alpha));
+    let world = near.p0();
+    let script = RulesWorld::from_ecs(world);
+    fades.extend(world.resource::<NearFade>().targets.iter().map(|(&entity, &target)| {
+        let id = pass.drawings.get(entity).ok().and_then(|draws| draws.id_in(&pass.ids));
+        let was = id.map_or(1.0, |id| get_object_fade(script, id));
+        let alpha = if was > target {
+            let down = was - step;
+            if down > target { down } else { target }
+        } else {
+            let up = was + step;
+            if up < target { up } else { target }
+        };
+        (entity, id, alpha)
+    }));
+    let Some(mut state) = near.p1() else { return };
+    for (entity, id, alpha) in fades.drain(..) {
+        if alpha == 1.0 {
+            state.targets.remove(&entity);
+        }
+        if let Some(id) = id {
+            shapes.commands.queue(move |world: &mut World| {
+                let script = RulesWorld::from_ecs_mut(world);
+                if get_object_fade(script, id) != alpha {
+                    set_object_fade(script, id, alpha);
                 }
-                alpha != 1.0
             });
-            for (id, alpha) in written.drain(..) {
-                if get_object_fade(RulesWorld::from_ecs(world), id) != alpha {
-                    set_object_fade(RulesWorld::from_ecs_mut(world), id, alpha);
-                }
-            }
-        });
-    });
+        }
+    }
 }
 
 /// What the near fade gives the figures that have no parts yet: the install's physics shapes, found under each figure.
@@ -212,6 +217,8 @@ pub(super) struct NearShapes<'w, 's> {
 /// What the near fade's pass reads: the clock, the camera, the figures' parts posed, the level's root, the objects.
 #[derive(SystemParam)]
 pub(super) struct NearPass<'w, 's> {
+    drawings: Query<'w, 's, &'static Draws>,
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     time: Option<Res<'w, Time<Real>>>,
     game: Option<Res<'w, crate::camera::GameCamera>>,
     figures: Query<'w, 's, (&'static crate::creature::figure::FigureOf, &'static BodyShapes)>,

@@ -149,9 +149,7 @@ pub(crate) fn update_look_at(
         if let Some(id) = object.filter(|_| !model.is_some_and(|m| m.scene.listed())) {
             // Core exposes the writes-only path through the world for figures outside the client list.
             if written.is_some() {
-                f.commands.queue(move |world: &mut World| {
-                    rules_take_writes(world, figure, id);
-                });
+                f.commands.run_system_cached_with(take_writes, (figure, id));
             }
             continue;
         }
@@ -281,12 +279,15 @@ pub(crate) fn update_look_at(
     }
 }
 
-fn rules_take_writes(world: &mut World, figure: Entity, id: u32) {
+fn take_writes(In((figure, id)): In<(Entity, u32)>, mut access: ParamSet<(&World, Query<&mut LookAt>)>) {
+    let world = access.p0();
     let Some(mut look) = world.get::<LookAt>(figure).map(|f| f.look.clone()) else {
         return;
     };
     look.take_writes(paragon_core::world::World::from_ecs(world), id);
-    world.get_mut::<LookAt>(figure).unwrap().look = look;
+    if let Ok(mut figure) = access.p1().get_mut(figure) {
+        figure.look = look;
+    }
 }
 
 #[derive(SystemParam)]

@@ -472,10 +472,16 @@ mod tests {
     /// there is a controller; without one (the free camera) it starts a metre ahead of the eye.
     #[test]
     fn the_arrow_starts_from_the_controllers_pivot() {
+        use bevy::camera::CameraProjection;
+
         let mut camera = Camera::default();
-        #[allow(deprecated)] // Bevy's own camera projection: reversed, infinite.
-        let clip_from_view = Mat4::perspective_infinite_reverse_rh(1.0, 4.0 / 3.0, 0.1);
-        camera.computed.clip_from_view = clip_from_view;
+        camera.computed.clip_from_view = PerspectiveProjection {
+            fov: 1.0,
+            aspect_ratio: 4.0 / 3.0,
+            near: 0.1,
+            ..default()
+        }
+        .get_clip_from_view();
         // The eye at the origin looking down -z, the level's axes Bevy's, and one side of the view: x = 1, its inside
         // toward -x.
         let view = |pivot| View {

@@ -14,6 +14,7 @@
 //! - While an ability is aimed: `PerformAbilityOnTargetUnderCursorMessage` (0x007116C0) on the select button's release,
 //!   `CancelAbilityTargetingMessage` (0x00711AC0) on the act button's release and Escape.
 
+use crate::audio::gamesound::InterfaceSounds;
 use crate::input::KeyMessage;
 use crate::input::controls::{GroundClick, MouseButtons, UnderCursor};
 use crate::scripting::rules;
@@ -57,7 +58,7 @@ pub(crate) fn handle(
     install: Option<Res<crate::world::level::Install>>,
     object_table: Option<Res<Objects>>,
     frame: Option<ClickFrame>,
-    sounds: Option<Res<crate::audio::gamesound::InterfaceSounds>>,
+    sounds: Option<Res<InterfaceSounds>>,
 ) {
     let Some(mut frame) = frame.filter(|_| install.is_some() && object_table.is_some() && sounds.is_some()) else {
         return;
@@ -69,10 +70,12 @@ pub(crate) fn handle(
         if released_by(message, *frame.buttons).is_some_and(|button| frame.gui.took_press(button)) {
             continue;
         }
-        if matches!(
+        if message == KeyMessage::CancelAbilityTargeting {
+            // A GUI-mode aim can be canceled and an earlier click may have replaced it.
+            commands.run_system_cached(cancel_aim);
+        } else if matches!(
             message,
-            KeyMessage::CancelAbilityTargeting
-                | KeyMessage::PreMoveCharacterToLocation
+            KeyMessage::PreMoveCharacterToLocation
                 | KeyMessage::MoveCharacterToLocation
                 | KeyMessage::PerformPrimaryActionUnderCursor
                 | KeyMessage::SelectPartyMemberUnderCursor { .. }
@@ -85,17 +88,13 @@ pub(crate) fn handle(
     }
 }
 
+fn cancel_aim(mut input: ResMut<InputState>, sounds: Res<InterfaceSounds>) {
+    let (row, column) = input.aim.cancel();
+    sounds.push(row, column);
+}
+
 /// Apply each click before the next. A click can run NSS and change the mode, selection or aim seen by later clicks.
 fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portrait: Option<u32>) {
-    // An aim begun in the GUI mode lives on there (`GameModeGUI::PerformAbility` 0x00718110), and Escape cancels
-    // it.
-    if message == KeyMessage::CancelAbilityTargeting {
-        let (row, column) = world.resource_mut::<InputState>().aim.cancel();
-        world
-            .resource::<crate::audio::gamesound::InterfaceSounds>()
-            .push(row, column);
-        return;
-    }
     if !world.resource::<GameModeController>().mode().is_explore_or_combat() {
         return;
     }
@@ -108,7 +107,7 @@ fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portr
                 _ => None,
             };
             match RulesWorld::from_ecs_mut(world).move_character_to_location(record) {
-                MoveClick::Click => world.resource::<crate::audio::gamesound::InterfaceSounds>().push(
+                MoveClick::Click => world.resource::<InterfaceSounds>().push(
                     paragon_core::game::party::follow::CLICK_SOUND_INDEX,
                     paragon_core::game::party::follow::CLICK_SOUND,
                 ),

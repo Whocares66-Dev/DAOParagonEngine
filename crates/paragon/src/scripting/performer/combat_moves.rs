@@ -2,10 +2,10 @@
 
 use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::{InstallData, as_data};
-use crate::scripting::objects::{Naming, drawing_in, named_in};
+use crate::scripting::objects::{Naming, named_in};
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::stops::hard_stop;
-use crate::scripting::{Draws, rules};
+use crate::scripting::{Draws, ObjectDrawings};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::play::AdditivePlay;
@@ -233,20 +233,22 @@ pub(in crate::scripting) fn evade(
         if let Some(attacker) = named_in(&objects, naming)
             && let Some(target) = performer.evade_for.take()
         {
-            commands.queue(move |world: &mut World| queue_evade(world, attacker, target, now));
+            commands.run_system_cached_with(queue_evade, (attacker, target, now));
         }
     }
 }
 
-fn queue_evade(world: &mut World, attacker: u32, target: u32, now: f32) {
-    let rules = rules::rules(world);
-    if rules.creature_dead(target) || rules.update_held(target) {
-        return;
-    }
-    let Some(entity) = drawing_in(world, target) else {
+fn queue_evade(
+    In((attacker, target, now)): In<(u32, u32, f32)>,
+    mut commands: Commands,
+    drawings: ObjectDrawings,
+    performers: Query<&Performer>,
+    install: Option<Res<crate::world::level::Install>>,
+) {
+    let Some(entity) = drawings.entity(target) else {
         return;
     };
-    let Some(performer) = world.get::<Performer>(entity) else {
+    let Ok(performer) = performers.get(entity) else {
         return;
     };
     // A creature without an evade node resolves the row to its pause.
@@ -254,20 +256,27 @@ fn queue_evade(world: &mut World, attacker: u32, target: u32, now: f32) {
         return;
     }
     let mut rng = performer.rng;
-    let install = crate::world::level::Install::of(world);
-    let data = InstallData::of(install.as_deref());
-    let mut functions = paragon_core::scripting::delivery::functions(rules::rules_mut(world));
-    functions.game.tables = as_data(data.as_ref());
-    let evaded =
-        paragon_core::game::performing::play_miss_evade_reaction(&mut functions, attacker, target, true, || {
-            paragon_core::game::performing::xorshift(&mut rng)
-        });
-    if let Some(mut performer) = world.get_mut::<Performer>(entity) {
-        performer.rng = rng;
-    }
-    if let Some(row) = evaded {
-        info!("{now:.2} s: object {target} evades {attacker} (row {row})");
-    }
+    let install = install.map(|i| i.0.clone());
+    commands.queue(move |world: &mut World| {
+        // Queueing an evade clears the current command through the core command lifecycle.
+        let rules = paragon_core::world::World::from_ecs_mut(world);
+        if rules.creature_dead(target) || rules.update_held(target) {
+            return;
+        }
+        let data = InstallData::of(install.as_deref());
+        let mut functions = paragon_core::scripting::delivery::functions(rules);
+        functions.game.tables = as_data(data.as_ref());
+        let evaded =
+            paragon_core::game::performing::play_miss_evade_reaction(&mut functions, attacker, target, true, || {
+                paragon_core::game::performing::xorshift(&mut rng)
+            });
+        if let Some(mut performer) = world.get_mut::<Performer>(entity) {
+            performer.rng = rng;
+        }
+        if let Some(row) = evaded {
+            info!("{now:.2} s: object {target} evades {attacker} (row {row})");
+        }
+    });
 }
 
 /// What `Conversation::BindLookAt` (0x007F2460) does to a creature a cut binds besides the look-at: `HardStop` (the
@@ -311,7 +320,7 @@ mod figure_tests {
         use paragon_core::game::performing::UNEQUIP_ROW;
         for (row, combat, trees_off) in [(108, 0, false), (UNEQUIP_ROW, 1, false), (UNEQUIP_ROW, 0, true)] {
             let mut app = App::new();
-            rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+            crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
             app.add_systems(Update, additive_animations);
             let (entity, id) = creature(&mut app);
             set(&mut app, id, "combat_state", combat);

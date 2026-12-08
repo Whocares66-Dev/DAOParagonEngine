@@ -1,14 +1,25 @@
-use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta};
-use bevy::ecs::world::DeferredWorld;
+use bevy::ecs::{query::QueryData, system::SystemParam};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::audio::movement_sound_state::{self, MovementSoundHost, VegetationSound};
+use paragon_core::ai::pathfinding::area_grids::AreaGrids;
+use paragon_core::audio::emitters::{body_emitter_at, emitters_take_reverb};
+use paragon_core::audio::materials::{set_sound_materials, vegetation, vegetation_of};
+use paragon_core::audio::movement_sound_state::{EmitterReverb, MovementSoundState, VegetationSound};
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game::creature_update::{movement_sound_gait, should_play_movement_sound, update_vegetation_sound};
+use paragon_core::game::party::{PartyData, selection::controlled};
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
+use paragon_core::random::Randoms;
+use paragon_core::rendering::model_lod_level::{ModelLevel, NO_MODEL_LEVEL};
+use paragon_core::world::area::apr_base_height;
+use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState, place::Place};
 use paragon_core::world::state::object_table::Objects;
 
 use super::emitters::{Voices, game_at};
 use super::play_event;
 use crate::audio::mixer::{Listener, Mixer};
 use crate::scripting::install_data::InstallData;
-use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Install;
 
@@ -20,44 +31,29 @@ pub(crate) struct TurnFrame<'w, 's> {
     walkers: Query<'w, 's, &'static crate::world::level::hero::Walker>,
 }
 
-/// The hosts sampled before any of their turns are applied to core's movement-sound state and CRT stream.
-#[derive(Default)]
-pub(crate) struct MovementSoundTurns(Vec<(u32, f32, MovementSoundHost, bool)>);
-
-impl SystemBuffer for MovementSoundTurns {
-    fn apply(&mut self, _meta: &SystemMeta, world: &mut World) {
-        apply_movement_sound_turns(world, &mut self.0);
-    }
-
-    fn queue(&mut self, _meta: &SystemMeta, mut world: DeferredWorld) {
-        if self.0.is_empty() {
-            return;
-        }
-        let mut turns = std::mem::take(&mut self.0);
-        world
-            .commands()
-            .queue(move |world: &mut World| apply_movement_sound_turns(world, &mut turns));
-    }
+/// The core components and resources used by each creature's movement-sound turn.
+#[derive(SystemParam)]
+pub(crate) struct MovementSoundTurns<'w, 's> {
+    mode: Res<'w, GameModeController>,
+    party: Res<'w, PartyData>,
+    grids: Res<'w, AreaGrids>,
+    objects: Query<'w, 's, &'static Object>,
+    creatures: Query<'w, 's, SoundCreature>,
+    random: ResMut<'w, Randoms>,
+    rustles: MessageWriter<'w, VegetationSound>,
+    reverbs: MessageWriter<'w, EmitterReverb>,
+    commands: Commands<'w, 's>,
+    new_states: Local<'s, HashMap<Entity, MovementSoundState>>,
 }
 
-fn apply_movement_sound_turns(world: &mut World, turns: &mut Vec<(u32, f32, MovementSoundHost, bool)>) {
-    if turns.is_empty() {
-        return;
-    }
-    let Some(install) = Install::of(world).filter(|_| rules::has_rules(world)) else {
-        turns.clear();
-        return;
-    };
-    let data = InstallData::new(&install, None);
-    // The core turns walk the creature, its area and the walk grid and may attach movement sound state.
-    // Keep each creature's two calls together so they draw from the CRT stream in client-pass order.
-    let rules = paragon_core::world::World::from_ecs_mut(world);
-    for (id, dt, host, moved) in turns.drain(..) {
-        movement_sound_state::update_movement_sound_state(rules, &data, id, dt, host);
-        if moved {
-            movement_sound_state::position_changed(rules, &data, id, host.place);
-        }
-    }
+#[derive(QueryData)]
+#[query_data(mutable)]
+struct SoundCreature {
+    creature: &'static CreatureData,
+    place: Option<&'static Place>,
+    model: Option<&'static ModelState>,
+    level: Option<&'static ModelLevel>,
+    state: Option<&'static mut MovementSoundState>,
 }
 
 /// The movement sounds' part of each creature's client update, in the client pass's order (the gate's, its
@@ -83,27 +79,102 @@ pub(crate) fn movement_sound_turns(
     object_table: Option<Res<Objects>>,
     frame: super::TurnFrame,
     mut voices: Option<ResMut<Voices>>,
-    mut pending: Deferred<super::MovementSoundTurns>,
+    sound: Option<super::MovementSoundTurns>,
 ) {
     let _phase = paragon_assets::profile::phase("sys creature_sound::movement_sound_turns");
     let Some(mut client) = client else { return };
     let turns = client.turns.drain(..);
-    if install.is_none() || object_table.is_none() {
+    let (Some(install), Some(table), Some(mut sound)) = (install, object_table, sound) else {
         return;
-    }
-    pending.0.extend(turns.filter_map(|(entity, id, dt)| {
-        let place = game_at(&crate::transforms::world_transform(&frame.transforms, entity)?).core();
-        let mover_state = frame.walkers.get(entity).map_or(0, |w| w.sound_state());
-        let host = MovementSoundHost {
-            place,
-            animation: Some(place),
-            mover_state,
+    };
+    let data = InstallData::new(&install.0, None);
+    let mode = sound.mode.mode();
+    let controlled = controlled(&sound.party);
+    for (drawing, id, dt) in turns {
+        let Some(transform) = crate::transforms::world_transform(&frame.transforms, drawing) else {
+            continue;
         };
+        let place = game_at(&transform).core();
+        let mover_state = frame.walkers.get(drawing).map_or(0, |w| w.sound_state());
         let moved = voices
             .as_deref_mut()
-            .is_some_and(|voices| voices.0.entry(entity).or_default().heard_at.replace(place) != Some(place));
-        Some((id, dt, host, moved))
-    }));
+            .is_some_and(|voices| voices.0.entry(drawing).or_default().heard_at.replace(place) != Some(place));
+        let Some(entity) = table.entity(id) else { continue };
+        let Ok(parts) = sound.creatures.get_mut(entity) else {
+            continue;
+        };
+        let area = parts.place.and_then(|p| {
+            let area = sound.objects.get(table.entity(p.area)?).ok()?;
+            (area.kind == ObjectType::Area).then_some(p.area)
+        });
+        let grid = area
+            .and_then(|area| sound.grids.get(area))
+            .filter(|g| g.columns > 0 && g.rows > 0);
+        let cell_sound = |at: CoreVec3| grid.map(|g| g.sound_byte(CoreVec2::new(at.x, at.y)));
+        let mut state = parts
+            .state
+            .as_deref()
+            .copied()
+            .or_else(|| sound.new_states.get(&entity).copied())
+            .unwrap_or_default();
+        let mut rustle = |state: &mut MovementSoundState, position, random: &mut Randoms| {
+            let Some(materials) = parts
+                .model
+                .and_then(|model| set_sound_materials(&data, parts.creature, model))
+            else {
+                return;
+            };
+            let level = parts.level.map_or(NO_MODEL_LEVEL, |level| level.0);
+            let allowed = should_play_movement_sound(&materials.size, level, mode);
+            if let Some(path) = update_vegetation_sound(
+                &mut state.rustle,
+                position,
+                vegetation_of(state.surface),
+                random,
+                allowed,
+                |row| vegetation(&data, &materials, row),
+            ) {
+                sound.rustles.write(VegetationSound {
+                    creature: id,
+                    path,
+                    at: position,
+                });
+            }
+        };
+        if mode.is_dialog_or_cutscene() && area.is_some() {
+            state.surface = cell_sound(place).unwrap_or(state.surface);
+            rustle(&mut state, place, &mut sound.random);
+        }
+        let height = match (parts.place, parts.model) {
+            (Some(_), Some(model)) if sound.objects.get(entity).is_ok_and(|o| o.kind == ObjectType::Creature) => parts
+                .creature
+                .appearance_height
+                .unwrap_or_else(|| apr_base_height(&data, model.appearance, parts.creature.identity.gender)),
+            _ => 0.0,
+        };
+        let random = &mut *sound.random;
+        if state.reverb.update(dt, || random.crt_rand()) && emitters_take_reverb(area.is_some(), id == controlled) {
+            sound.reverbs.write(EmitterReverb {
+                creature: id,
+                at: body_emitter_at(place, Some(height)),
+            });
+        }
+        state.gait = movement_sound_gait(mover_state, state.gait, dt);
+        if moved {
+            if area.is_some() {
+                state.surface = cell_sound(place).unwrap_or(0);
+            }
+            rustle(&mut state, place, &mut sound.random);
+        }
+        if let Some(mut current) = parts.state {
+            *current = state;
+        } else {
+            sound.new_states.insert(entity, state);
+        }
+    }
+    for (entity, state) in sound.new_states.drain() {
+        sound.commands.entity(entity).try_insert(state);
+    }
 }
 
 /// The vegetation's rustles the creatures' turns told (core's [`VegetationSound`], `PlayOneShot` 0x006A5644 in

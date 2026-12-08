@@ -5,12 +5,14 @@ use crate::movement::ground::Ground;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::world::level::{Install, LevelName, ShownArea};
+use bevy::ecs::system::Command;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::game::party::PartyData;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::GameMode;
 use paragon_core::world::objects::door::door_blocks_sight;
+use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::resources::AreaObjects;
 use paragon_core::world::rooms::{Door, FADE_SECONDS, collect_doors, update_room_visibility};
 use paragon_core::world::state::object::{Object, ObjectType};
@@ -55,9 +57,7 @@ pub(super) fn prepare_rooms(
                     lists(connects),
                 ));
                 // This core entry point marks the area's private dirty flag before the visibility pass.
-                commands.queue(move |world: &mut World| {
-                    paragon_core::world::World::from_ecs_mut(world).mark_rooms_changed(area);
-                });
+                commands.queue(MarkRoomsChanged(area));
             }
             let party = party.as_ref().filter(|p| !p.membership.active().is_empty());
             if let Some(party) = party.filter(|_| !ground.chunked() && !vis.sees.is_empty()) {
@@ -93,6 +93,16 @@ pub(super) fn prepare_rooms(
     }
     if input.rooms != *rooms {
         std::mem::swap(&mut input.rooms, &mut *rooms);
+    }
+}
+
+struct MarkRoomsChanged(u32);
+
+impl Command for MarkRoomsChanged {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        paragon_core::world::World::from_ecs_mut(world).mark_rooms_changed(self.0);
     }
 }
 
@@ -166,7 +176,7 @@ pub(super) fn hide_unseen_objects(
     party: Res<RoomParty>,
     ground: Option<Res<Ground>>,
     drawings: Query<&Draws>,
-    objects: Query<&Object>,
+    objects: Query<(&Object, Option<&Placeable>)>,
     mut hidden: Local<HashSet<u32>>,
 ) {
     let (Some(_), Some(ground)) = (party.area, ground) else {
@@ -180,12 +190,11 @@ pub(super) fn hide_unseen_objects(
     let rules = paragon_core::world::World::from_ecs(world);
     hidden.clear();
     hidden.extend(drawings.iter().filter_map(|drawn| {
-        let object = objects.get(drawn.0).ok()?;
+        let (object, placeable) = objects.get(drawn.0).ok()?;
         if matches!(object.kind, ObjectType::Creature | ObjectType::Placeable) {
             return None;
         }
-        let rooms = rules
-            .placeable(object.id)
+        let rooms = placeable
             .map(|p| (p.rooms.room_1, p.rooms.room_2))
             .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
         vis.unseen(rooms, || ground.room_of(rules, object.id))

@@ -1,7 +1,6 @@
 use super::PlaceableRest;
 use crate::scripting::{Draws, rules};
-use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta, SystemParam};
-use bevy::ecs::world::DeferredWorld;
+use bevy::ecs::system::{Command, SystemParam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use std::sync::Arc;
@@ -46,8 +45,8 @@ pub(super) fn placeable_looks(
         mut graphs,
         mut placeables,
         mut kinds,
-        mut ended,
     }: Looks,
+    mut ended: Local<Vec<u32>>,
 ) {
     // The placeables whose animation ended this frame: `CCPlaceable::OnAnimEventAnimationDone` (0x0074D200) runs for
     // each.
@@ -77,7 +76,7 @@ pub(super) fn placeable_looks(
                 player.stop(transition);
                 player.play(idle).repeat();
                 shown.transition = None;
-                ended.ids.push(object);
+                ended.push(object);
             }
             continue;
         }
@@ -135,7 +134,7 @@ pub(super) fn placeable_looks(
         // (+0x6CC) is cleared as the animation's end would (0x0074D200) rather than left to keep the placeable from
         // being picked.
         if (from.is_some() && transition.is_none()) || (first && placeable.transition_playing()) {
-            ended.ids.push(object);
+            ended.push(object);
         }
         commands.entity(entity).insert((
             player,
@@ -147,43 +146,29 @@ pub(super) fn placeable_looks(
             },
         ));
     }
-    if !ended.ids.is_empty() {
-        ended.install = Some(install.0.clone());
+    if !ended.is_empty() {
+        commands.queue(FinishedAnimations {
+            ids: std::mem::take(&mut *ended),
+            install: install.0.clone(),
+        });
     }
 }
 
-#[derive(Default)]
 struct FinishedAnimations {
     ids: Vec<u32>,
-    install: Option<Arc<paragon_assets::Index>>,
+    install: Arc<paragon_assets::Index>,
 }
 
-impl SystemBuffer for FinishedAnimations {
-    fn apply(&mut self, _meta: &SystemMeta, world: &mut World) {
-        if let Some(install) = self.install.take() {
-            finish_animations(world, &install, self.ids.drain(..));
-        }
-    }
+impl Command for FinishedAnimations {
+    type Out = ();
 
-    fn queue(&mut self, _meta: &SystemMeta, mut world: DeferredWorld) {
-        if let Some(install) = self.install.take() {
-            let ids = std::mem::take(&mut self.ids);
-            world
-                .commands()
-                .queue(move |world: &mut World| finish_animations(world, &install, ids));
+    fn apply(self, world: &mut World) {
+        // The completion rule clears private transition flags and can fade and queue a dead placeable for removal.
+        let data = crate::scripting::install_data::InstallData::new(&self.install, None);
+        let rules = paragon_core::world::World::from_ecs_mut(world);
+        for id in self.ids {
+            paragon_core::world::objects::placeable::placeable_animation_done(rules, Some(&data), id);
         }
-    }
-}
-
-fn finish_animations(world: &mut World, install: &paragon_assets::Index, ids: impl IntoIterator<Item = u32>) {
-    // The core completion rule clears transition flags and can fade and queue a dead placeable for removal.
-    let data = crate::scripting::install_data::InstallData::new(install, None);
-    for id in ids {
-        paragon_core::world::objects::placeable::placeable_animation_done(
-            paragon_core::world::World::from_ecs_mut(world),
-            Some(&data),
-            id,
-        );
     }
 }
 
@@ -208,5 +193,4 @@ pub(super) struct Looks<'w, 's> {
         ),
     >,
     kinds: Local<'s, HashMap<i32, Option<(String, Option<String>)>>>,
-    ended: Deferred<'s, FinishedAnimations>,
 }

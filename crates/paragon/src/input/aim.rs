@@ -112,13 +112,15 @@ pub fn perform_ability(
                     .and_then(|c| c.number())
                     .map(|n| n as f32)
             };
-            world
-                .ecs_mut()
-                .resource_scope(|ecs, mut interface: Mut<paragon_core::gui::Interface>| {
-                    ecs.resource_mut::<paragon_core::input::InputState>()
-                        .aim
-                        .begin_targeting(&mut interface, &cell, ability, caster, item, target_type);
-                });
+            let ecs = world.ecs_mut();
+            let mut state = bevy::ecs::system::SystemState::<(
+                ResMut<paragon_core::gui::Interface>,
+                ResMut<paragon_core::input::InputState>,
+            )>::new(ecs);
+            let (mut interface, mut input) = state.get_mut(ecs).expect("targeting resources");
+            input
+                .aim
+                .begin_targeting(&mut interface, &cell, ability, caster, item, target_type);
             info!("aiming ability {ability}");
         }
         Order::Nothing => {}
