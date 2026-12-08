@@ -1,6 +1,8 @@
 //! The drawing of placed objects: a placeable's model and a creature's figure where they are placed, a creature's
 //! clips, and what the scripts make after the load.
 
+use std::sync::Arc;
+
 use crate::render::material::{
     DefaultTextures,
     static_mesh::{DaoStatic, SceneLights, StaticInstances},
@@ -20,7 +22,9 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_set::Sampling;
+use paragon_core::game::performing::{CASTS, DEATHS, DRAWS, OVERLAYS, TRANSITIONS, TWITCHES, UPPER};
 use paragon_core::rendering::lights::node::{Body, RoomLights};
+use paragon_core::world::WorldState;
 use paragon_core::world::state::object::ObjectType;
 use paragon_data::tables::Tables;
 
@@ -61,17 +65,14 @@ impl Drop for Drawing<'_, '_, '_, '_> {
 impl Drawing<'_, '_, '_, '_> {
     pub(super) fn place(&mut self, name: String, at: &crate::world::area::Placed) -> Entity {
         let entity = self.commands.spawn_empty().id();
-        self.place_into(entity, name, at)
+        self.place_into(entity, name, Transform::from_translation(at.at).with_rotation(at.turn))
     }
 
     /// An entity made already put where an object is placed, under the root.
-    fn place_into(&mut self, entity: Entity, name: String, at: &crate::world::area::Placed) -> Entity {
-        self.commands.entity(entity).insert((
-            Name::new(name),
-            Transform::from_translation(at.at).with_rotation(at.turn),
-            Visibility::default(),
-            ChildOf(self.root),
-        ));
+    fn place_into(&mut self, entity: Entity, name: String, transform: Transform) -> Entity {
+        self.commands
+            .entity(entity)
+            .insert((Name::new(name), transform, Visibility::default(), ChildOf(self.root)));
         entity
     }
 
@@ -79,13 +80,6 @@ impl Drawing<'_, '_, '_, '_> {
     /// above its place), its nearest probe, the area's ambient.
     fn lighting_at(&self, at: Vec3) -> ObjectLighting {
         object_lighting(self.loader, self.lights, at, self.ambient)
-    }
-
-    /// A placeable's model where it is placed; none for one with no model. The entity and the
-    /// meshes drawn.
-    fn draw_placeable(&mut self, placed: &crate::world::area::Placed) -> Option<(Entity, usize)> {
-        let model = crate::world::area::placeable_model(self.loader.install, &placed.template)?;
-        Some(self.draw_placeable_as(placed, &model))
     }
 
     /// A placeable drawn as the model named (a body bag's corpse model, `draw_made`).
@@ -101,9 +95,24 @@ impl Drawing<'_, '_, '_, '_> {
     /// (`lighting_at`, through [`level_choice`]), by a material that holds the whole sun for every object drawn with
     /// it: the state's eased share of the sun is not kept, so the index that would shade it is not either.
     pub(super) fn draw_placeable_as(&mut self, placed: &crate::world::area::Placed, model: &str) -> (Entity, usize) {
-        let model = model.to_owned();
-        let entity = self.place(format!("placeable {}", placed.template), placed);
-        let lighting = self.lighting_at(placed.at);
+        let entity = self.commands.spawn_empty().id();
+        self.draw_placeable_into(
+            entity,
+            &placed.template,
+            Transform::from_translation(placed.at).with_rotation(placed.turn),
+            model,
+        )
+    }
+
+    fn draw_placeable_into(
+        &mut self,
+        entity: Entity,
+        template: &str,
+        transform: Transform,
+        model: &str,
+    ) -> (Entity, usize) {
+        let entity = self.place_into(entity, format!("placeable {template}"), transform);
+        let lighting = self.lighting_at(transform.translation);
         let mut own = Assembly::default();
         // Its nodes animated by it (a door's leaf, a chest's lid: rigid nodes its state's clips move,
         // doors.rs), their rest translations kept for the clips' offsets.
@@ -113,7 +122,7 @@ impl Drawing<'_, '_, '_, '_> {
             self.commands,
             self.bindposes,
             entity,
-            &model,
+            model,
             &lighting,
             Some(entity),
             &mut own,
@@ -121,7 +130,7 @@ impl Drawing<'_, '_, '_, '_> {
         );
         self.commands
             .entity(entity)
-            .insert(crate::world::doors::PlaceableRest(own.translations.clone()));
+            .insert(crate::world::doors::PlaceableRest(own.translations));
         (entity, drawn)
     }
 
@@ -142,17 +151,33 @@ impl Drawing<'_, '_, '_, '_> {
         placed: &crate::world::area::Placed,
         look: Option<&paragon_assets::Look>,
     ) -> (Entity, Creature) {
-        let entity = self.place_into(entity, format!("creature {}", placed.template), placed);
+        self.draw_figure(
+            entity,
+            &placed.template,
+            Transform::from_translation(placed.at).with_rotation(placed.turn),
+            look,
+        )
+    }
+
+    pub(super) fn draw_figure(
+        &mut self,
+        entity: Entity,
+        template: &str,
+        transform: Transform,
+        look: Option<&paragon_assets::Look>,
+    ) -> (Entity, Creature) {
+        let entity = self.place_into(entity, format!("creature {template}"), transform);
+        let at = transform.translation;
         let lighting = match self.lights {
-            Some(lights) => lights.for_figure(placed.at + Vec3::Z, self.ambient, self.fills_from),
-            None => self.lighting_at(placed.at),
+            Some(lights) => lights.for_figure(at + Vec3::Z, self.ambient, self.fills_from),
+            None => self.lighting_at(at),
         };
         let built = spawn_creature(
             self.loader,
             self.commands,
             self.bindposes,
             entity,
-            &placed.template,
+            template,
             look,
             &lighting,
             Some(entity),
@@ -166,6 +191,10 @@ impl Drawing<'_, '_, '_, '_> {
     /// A creature's clips and its Performer and Walker, for the commands the scripts give it;
     /// whether it plays an ambient pattern.
     pub(super) fn animate_creature(&mut self, entity: Entity, placed: &crate::world::area::Placed, built: &Creature) {
+        self.animate_figure(entity, placed.at, placed.turn, built);
+    }
+
+    pub(super) fn animate_figure(&mut self, entity: Entity, at: Vec3, turn: Quat, built: &Creature) {
         let _phase = paragon_assets::profile::phase("animate_creature (self)");
         let install = self.loader.install;
         // Animated by its trees, a humanoid or not (the rat, the wolves, the wisps), where it has
@@ -177,15 +206,16 @@ impl Drawing<'_, '_, '_, '_> {
         // area's cache, which the rows a creature fetches later take theirs from too (`creature::anim::figure_clip`).
         // Made on the pool (a pure function of the clip, the rest and the clip's events file), under a handle reserved
         // now.
-        let shared = self.loader.shared.clone();
+        let shared = &self.loader.shared;
+        let mut clip_rest = None;
         // The clips that are not the normal tree's by their own flags (AnimationIsAdditive, AnimationIsOverride): the
         // additive and override layers' (creature::anim::Layers).
         let mut sampled: HashMap<AssetId<AnimationClip>, Sampling> = HashMap::default();
-        let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
-            let clip = paragon_data::animation_clips::read_clip(install, &name).ok()?;
+        let mut make = |name: &str| -> Option<(Handle<AnimationClip>, f32)> {
+            let clip = paragon_data::animation_clips::read_clip(install, name).ok()?;
             let sampling = Sampling::of(clip.additive, clip.is_override);
             let key = crate::creature::anim::ClipKey::new(
-                &name,
+                name,
                 &clip,
                 &built.rest,
                 built.animation_scale,
@@ -194,8 +224,10 @@ impl Drawing<'_, '_, '_, '_> {
             let length = clip.length;
             let made = self.cache.get_or_make(key, length, || {
                 let handle = self.clips.reserve_handle();
-                self.names.insert(&handle, &name, length);
-                let (rest, install) = (built.rest.clone(), shared.clone());
+                self.names.insert(&handle, name, length);
+                let name = name.to_owned();
+                let rest = Arc::clone(clip_rest.get_or_insert_with(|| Arc::new(built.rest.clone())));
+                let install = Arc::clone(shared);
                 let scale = built.animation_scale;
                 let waiting = crate::world::pool::spawn(move || {
                     paragon_assets::profile::on_pool(|| {
@@ -228,10 +260,14 @@ impl Drawing<'_, '_, '_, '_> {
         );
         let clip_of = |id: i32| install.anim_clip(appearance, built.gender, id);
         let pause_file_name = clip_of(1);
-        let pause = pause_file_name.clone().and_then(&mut make);
+        let pause = pause_file_name.as_deref().and_then(&mut make);
         // Its other clips, in the order of their rows in `ids`.
-        let mut chosen = Vec::new();
-        let mut ids = Vec::new();
+        let swings = crate::scripting::attack::swings(install);
+        let row_count =
+            swings.len() + CASTS.len() + DEATHS.len() + TWITCHES.len() + OVERLAYS.len() + DRAWS.len() + UPPER.len();
+        // Walk, combat pause and run, run, two leans, and six strafes follow the rows.
+        let mut chosen = Vec::with_capacity(row_count + TRANSITIONS.len() + 12);
+        let mut ids = Vec::with_capacity(row_count);
         // Its combat stance: its combat trees' pause and run (anim_base rows 1 and 70), where they
         // differ from exploring's.
         let combat_of = |id: i32| install.anim_clip_combat(appearance, built.gender, id);
@@ -260,29 +296,31 @@ impl Drawing<'_, '_, '_, '_> {
         let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
         let combat_pause = tree_in(fighting, 1)
             .or_else(|| combat_of(1))
-            .filter(|f| Some(f) != clip_of(1).as_ref())
+            .filter(|f| Some(f) != pause_file_name.as_ref())
+            .as_deref()
             .and_then(&mut make);
-        let combat_run = combat_of(70).and_then(&mut make);
+        let combat_run = combat_of(70).as_deref().and_then(&mut make);
         // #34: the run cycle, its trees' runf (anim_base row 70), for the moves that run.
-        let run = clip_of(70).and_then(&mut make);
+        let run = clip_of(70).as_deref().and_then(&mut make);
         // The walk cycle, for the moves its commands ask: its trees' walkf (anim_base row 56),
         // else the humanoid one; kept apart from the animations by row.
         let walk = clip_of(56)
+            .as_deref()
             .and_then(&mut make)
-            .or_else(|| make("mov.walkf.ani".to_owned()));
+            .or_else(|| make("mov.walkf.ani"));
         // S5: the swings of its attack commands (scripting/attack.rs), anim_combat's Attack v1 and Miss
         // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
         // S5: the conjures and casts of its abilities (scripting/abilities.rs).
         // sf-creatures: and its death (scripting/death.rs, `die`).
         let mut other_files: Vec<(i32, u64, String)> = Vec::new();
-        let mut cast_events = HashMap::default();
-        for id in crate::scripting::attack::swings(install)
+        let mut cast_events = HashMap::with_capacity(CASTS.len());
+        for id in swings
             .iter()
             .copied()
-            .chain(paragon_core::game::performing::CASTS)
-            .chain(paragon_core::game::performing::DEATHS)
-            .chain(paragon_core::game::performing::TWITCHES)
-            .chain(paragon_core::game::performing::OVERLAYS)
+            .chain(CASTS)
+            .chain(DEATHS)
+            .chain(TWITCHES)
+            .chain(OVERLAYS)
         {
             // An ability's clip is the creature's own: core's lookup falls back to the pause where its trees have
             // none (the rat's and the stone golem's have no cast), and the engine plays nothing then, so no
@@ -290,43 +328,33 @@ impl Drawing<'_, '_, '_, '_> {
             let file = paragon_core::game::performing::own_clip(id, file_in(base, id), pause_file_name.as_deref());
             // A row several trees have is another clip as the list is moved (`SetCombatTrees` 0x006A7F30,
             // `UpdateWeaponTrees` 0x006A56B0: a dual wielder's die), kept for each arrangement it differs in.
-            for set in &built.arrangements[1..] {
+            for (set, &stamp) in built.arrangements[1..].iter().zip(&stamps[1..]) {
                 let other = paragon_core::game::performing::own_clip(id, file_in(set, id), pause_file_name.as_deref());
                 if other != file
                     && let Some(other) = other
                 {
-                    other_files.push((id, set.stamp(), other));
+                    other_files.push((id, stamp, other));
                 }
             }
-            if paragon_core::game::performing::CASTS.contains(&id)
+            if CASTS.contains(&id)
                 && let Some(file) = &file
             {
                 cast_events.insert(id, crate::scripting::abilities::cast_events(install, file));
             }
-            if let Some(made) = file.and_then(&mut make) {
+            if let Some(made) = file.as_deref().and_then(&mut make) {
                 chosen.push(made);
                 ids.push(id);
             }
         }
         // Its draw and its sheathing (anim_combat 100, 101, and 177, 178 while fighting) in the tree of
         // its weapon set, with the events that move its weapons (scripting/performer.rs's `move_weapons`).
-        let mut draw_events = HashMap::default();
-        for row in paragon_core::game::performing::DRAWS {
+        // The moving draw and sheathe use the upper body's equip and unequip rows in the overlay tree.
+        let mut draw_events = HashMap::with_capacity(DRAWS.len() + UPPER.len());
+        for row in DRAWS.into_iter().chain(UPPER) {
             let Some(file) = tree_in(base, row) else {
                 continue;
             };
-            if let Some(made) = make(file.clone()) {
-                chosen.push(made);
-                ids.push(row);
-                draw_events.insert(row, crate::scripting::performer::weapons::weapon_events(install, &file));
-            }
-        }
-        // The moving draw and sheathe: the upper body's equip and unequip (108, 109) in the weapon set's overlay tree.
-        for row in paragon_core::game::performing::UPPER {
-            let Some(file) = tree_in(base, row) else {
-                continue;
-            };
-            if let Some(made) = make(file.clone()) {
+            if let Some(made) = make(&file) {
                 chosen.push(made);
                 ids.push(row);
                 draw_events.insert(row, crate::scripting::performer::weapons::weapon_events(install, &file));
@@ -344,9 +372,9 @@ impl Drawing<'_, '_, '_, '_> {
             chosen.push(c);
             chosen.len() - 1
         });
-        let mut stop_ids = Vec::new();
-        for row in paragon_core::game::performing::TRANSITIONS {
-            if let Some(made) = clip_of(row).and_then(&mut make) {
+        let mut stop_ids = Vec::with_capacity(TRANSITIONS.len());
+        for row in TRANSITIONS {
+            if let Some(made) = clip_of(row).as_deref().and_then(&mut make) {
                 chosen.push(made);
                 stop_ids.push((row, chosen.len() - 1));
             }
@@ -356,7 +384,10 @@ impl Drawing<'_, '_, '_, '_> {
             chosen.len() - 1
         });
         // The run's lean clips (0x00A6A9A0 asks the trees for anims 66 and 65).
-        let lean_at = match (clip_of(66).and_then(&mut make), clip_of(65).and_then(&mut make)) {
+        let lean_at = match (
+            clip_of(66).as_deref().and_then(&mut make),
+            clip_of(65).as_deref().and_then(&mut make),
+        ) {
             (Some(left), Some(right)) => {
                 chosen.push(left);
                 chosen.push(right);
@@ -376,7 +407,7 @@ impl Drawing<'_, '_, '_, '_> {
                 .into_iter()
                 .enumerate()
             {
-                let Some(made) = install.tree_node_clip(&tree, name).and_then(&mut make) else {
+                let Some(made) = install.tree_node_clip(&tree, name).as_deref().and_then(&mut make) else {
                     break 'strafe None;
                 };
                 chosen.push(made);
@@ -385,9 +416,9 @@ impl Drawing<'_, '_, '_, '_> {
             Some(at)
         };
         // The rows the list's arrangement changes, after every row the figure keeps by its place.
-        let mut other_rows: Vec<(i32, u64, usize)> = Vec::new();
+        let mut other_rows = Vec::with_capacity(other_files.len());
         for (id, stamp, file) in other_files {
-            if let Some(made) = make(file) {
+            if let Some(made) = make(&file) {
                 chosen.push(made);
                 other_rows.push((id, stamp, chosen.len() - 1));
             }
@@ -411,8 +442,7 @@ impl Drawing<'_, '_, '_, '_> {
                 (h, sampling)
             }),
         );
-        let mut draw =
-            crate::creature::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
+        let mut draw = crate::creature::ambient::Draw((u64::from(at.x.to_bits()) << 32) ^ u64::from(at.y.to_bits()));
         let mut player = AnimationPlayer::default();
         let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared);
         // A body's first rows (`AnimBase::AnimBase` 0x00A60B50) with the trees its model was built with (`BuildModel`
@@ -437,15 +467,11 @@ impl Drawing<'_, '_, '_, '_> {
             .seek_to(start.max(0.0));
         // Its clips by animation for the commands it is given: its pause (row 1) where its trees have one, and the
         // others.
-        let clips_by_id = pause_length
-            .map(|length| (1, (pause_node, length)))
-            .into_iter()
-            .chain(
-                ids.iter()
-                    .zip(nodes.iter().zip(&lengths))
-                    .map(|(&id, (&node, &length))| (id, (node, length))),
-            )
-            .collect();
+        let clips_by_id = pause_length.map(|length| (1, (pause_node, length))).into_iter().chain(
+            ids.iter()
+                .zip(nodes.iter().zip(&lengths))
+                .map(|(&id, (&node, &length))| (id, (node, length))),
+        );
         // Its speeds (apr_base, as MovementAnimController::LoadAppearance 0x00A6B2B0 read them): it walks at
         // Game_WalkSpeed, its cycle covering Anim_WalkSpeed.
         // The speed with a move target is not `LoadAppearance`'s: `GetSpeed` (0x00A63120) reads Game_CbtStrFSpeed
@@ -464,8 +490,7 @@ impl Drawing<'_, '_, '_, '_> {
         performer.clips.follow(base, |_, _| None);
         // A row the figure was built with is its clip in each arrangement that finds the same file; the rows that
         // differ come after, for theirs.
-        let clips_by_id: HashMap<i32, (AnimationNodeIndex, f32)> = clips_by_id;
-        for (&row, &clip) in &clips_by_id {
+        for (row, clip) in clips_by_id {
             for &stamp in &stamps {
                 performer.clips.insert_for(stamp, row, clip);
             }
@@ -517,7 +542,7 @@ impl Drawing<'_, '_, '_, '_> {
                     clip_speed,
                     run_speed,
                     run_clip_speed,
-                    orientation: crate::vector::orientation_of(placed.turn),
+                    orientation: crate::vector::orientation_of(turn),
                     ..Default::default()
                 },
                 run: run_at.map(|i| nodes[i]),
@@ -539,7 +564,7 @@ impl Drawing<'_, '_, '_, '_> {
             appearance,
             built.gender,
             &built.look_bones,
-            placed.at.x.to_bits() ^ placed.at.y.to_bits().rotate_left(13),
+            at.x.to_bits() ^ at.y.to_bits().rotate_left(13),
         ) {
             self.commands.entity(built.figure).insert(look);
         }
@@ -560,10 +585,7 @@ pub fn corpse_model_of(
     install: &paragon_assets::Index,
     placeable: Option<&paragon_core::world::objects::placeable::Placeable>,
 ) -> Option<String> {
-    if placeable.map_or(0, |h| h.container.is_body_bag) != 0 {
-        return None;
-    }
-    let appearance = placeable.map(|h| h.container.body_bag_appearance).filter(|&a| a != 0)?;
+    let appearance = corpse_appearance(placeable)?;
     Some(
         install
             .worksheet_cell(2, appearance, "CorpseModel")
@@ -572,6 +594,11 @@ pub fn corpse_model_of(
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| paragon_core::world::doors::BONE_PILE_MODEL.to_owned()),
     )
+}
+
+fn corpse_appearance(placeable: Option<&paragon_core::world::objects::placeable::Placeable>) -> Option<i32> {
+    let container = &placeable?.container;
+    (container.is_body_bag == 0 && container.body_bag_appearance != 0).then_some(container.body_bag_appearance)
 }
 
 /// The creatures and placeables the scripts made in the area shown after its load (CreateObject,
@@ -586,6 +613,7 @@ pub fn draw_made(
     };
     let MadeRead {
         world,
+        state,
         shown,
         shown_area,
         roots,
@@ -593,20 +621,25 @@ pub fn draw_made(
         ids,
         table,
     } = read;
-    if !crate::scripting::rules::has_rules(world) {
-        return;
-    }
     let (Some(_), Some(area_object), Ok(root)) = (&shown.0, shown_area.0, roots.single()) else {
         return;
     };
     let install = &install.0;
-    let w = crate::scripting::rules::rules(world);
+    let w = paragon_core::world::World::from_ecs(world);
+    let TriedModels {
+        root: tried_root,
+        models,
+        drawn,
+        gone,
+        made,
+    } = &mut *tried;
+    drawn.clear();
+    gone.clear();
+    made.clear();
     // Such a bag drawn as nothing before (no model while its corpse lay there) is drawn again with it.
-    let mut drawn = std::collections::HashSet::new();
-    let mut gone = Vec::new();
     for (entity, o, usable) in &objects {
         let Some(id) = o.id_in(&ids) else { continue };
-        if !usable && w.get(id).is_some() && corpse_model_of(install, w.placeable(id)).is_some() {
+        if !usable && w.get(id).is_some() && corpse_appearance(w.placeable(id)).is_some() {
             gone.push(entity);
         } else {
             drawn.insert(id);
@@ -614,56 +647,47 @@ pub fn draw_made(
     }
     // An object drawn now is not "tried": when it is let go (redraw_changed: a shape taken, and taken back) it is drawn
     // again. Only an object that came out as nothing stays tried, so as not to be tried every frame.
-    tried.models.retain(|id, _| !drawn.contains(id));
+    models.retain(|id, _| !drawn.contains(id));
     // A level shown again (a new root) has everything to draw anew.
-    if tried.root != Some(root) {
-        tried.root = Some(root);
-        tried.models.clear();
+    if *tried_root != Some(root) {
+        *tried_root = Some(root);
+        models.clear();
     }
-    let hero = w.hero();
-    let made: Vec<_> = table
-        .iter()
-        .filter(|(id, _)| *id != hero && !drawn.contains(id))
-        .filter_map(|(id, _)| {
-            let o = w.get(id)?;
-            let place = w.place(id)?;
-            if place.area != area_object || o.resref.is_empty() {
-                return None;
-            }
-            let creature = match o.kind {
-                ObjectType::Creature => true,
-                ObjectType::Placeable => false,
-                _ => return None,
-            };
-            let model = (!creature).then(|| corpse_model_of(install, w.placeable(id))).flatten();
-            let name = model.as_deref().unwrap_or(&o.resref);
-            let tried = tried.models.entry(id).or_default();
-            if tried.contains(name) {
-                return None;
-            }
-            tried.insert(name.to_owned());
-            let look = creature.then(|| creature_look(install, w, id)).flatten();
-            let placed = crate::world::area::Placed {
-                template: o.resref.clone(),
-                tag: o.tag.clone(),
-                at: place.position.glam(),
-                turn: Quat::from_rotation_z(place.facing().to_radians()),
-                active: w.activity(id).is_some_and(|a| a.active),
-                vars: Vec::new(),
-                floats: Vec::new(),
-                texts: Vec::new(),
-                importance: None,
-                weapons_drawn: false,
-                state: 0,
-                rooms: (-1, -1),
-                map_note: None,
-                fields: Default::default(),
-                reactions: Default::default(),
-                saved: None,
-            };
-            Some((id, placed, creature, model, look))
-        })
-        .collect();
+    let hero = state.hero();
+    made.extend(
+        table
+            .iter()
+            .filter(|(id, _)| *id != hero && !drawn.contains(id))
+            .filter_map(|(id, _)| {
+                let o = w.get(id)?;
+                let place = w.place(id)?;
+                if place.area != area_object || o.resref.is_empty() {
+                    return None;
+                }
+                let creature = match o.kind {
+                    ObjectType::Creature => true,
+                    ObjectType::Placeable => false,
+                    _ => return None,
+                };
+                let model = (!creature).then(|| corpse_model_of(install, w.placeable(id))).flatten();
+                let name = model.as_deref().unwrap_or(&o.resref);
+                let tried = models.entry(id).or_default();
+                if tried.contains(name) {
+                    return None;
+                }
+                tried.insert(name.to_owned());
+                Some(MadeObject {
+                    id,
+                    template: o.resref.clone(),
+                    transform: Transform::from_translation(place.position.glam())
+                        .with_rotation(Quat::from_rotation_z(place.facing().to_radians())),
+                    active: w.activity(id).is_some_and(|a| a.active),
+                    creature,
+                    model,
+                    look: creature.then(|| creature_look(install, w, id)).flatten(),
+                })
+            }),
+    );
     let Some(MadeDraw {
         mut commands,
         definitions,
@@ -679,7 +703,7 @@ pub fn draw_made(
     else {
         return;
     };
-    for entity in gone {
+    for entity in gone.drain(..) {
         commands.entity(entity).despawn();
     }
     if made.is_empty() {
@@ -693,8 +717,8 @@ pub fn draw_made(
         // Each creature's files made ready on the pool while those before it are drawn.
         loader.prepare_creatures(
             made.iter()
-                .filter(|(_, _, creature, _, _)| *creature)
-                .map(|(_, placed, _, _, look)| (placed.template.clone(), look.clone())),
+                .filter(|object| object.creature)
+                .map(|object| (object.template.clone(), object.look.clone())),
         );
         let mut d = Drawing {
             loader: &mut loader,
@@ -710,50 +734,54 @@ pub fn draw_made(
             root,
             made_clips: Vec::new(),
         };
-        for (id, placed, creature, model, look) in made {
-            let entity = if let Some(model) = model {
-                let (entity, _) = d.draw_placeable_as(&placed, &model);
+        for MadeObject {
+            id,
+            template,
+            transform,
+            active,
+            creature,
+            model,
+            look,
+        } in made.drain(..)
+        {
+            let entity = d.commands.spawn_empty().id();
+            if creature {
+                let (_, built) = d.draw_figure(entity, &template, transform, look.as_ref());
+                d.animate_figure(entity, transform.translation, transform.rotation, &built);
+            } else if let Some(model) = model.or_else(|| crate::world::area::placeable_model(install, &template)) {
+                d.draw_placeable_into(entity, &template, transform, &model);
                 d.commands.entity(entity).insert(crate::world::interact::Usable);
                 modelled.push(id);
-                entity
-            } else if creature {
-                let (entity, built) = d.draw_creature(&placed, look.as_ref());
-                d.animate_creature(entity, &placed, &built);
-                entity
             } else {
-                match d.draw_placeable(&placed) {
-                    Some((entity, _)) => {
-                        d.commands.entity(entity).insert(crate::world::interact::Usable);
-                        modelled.push(id);
-                        entity
-                    }
-                    // Drawn as nothing, but known, so as not to be tried again.
-                    None => d.place(format!("placeable {}", placed.template), &placed),
-                }
-            };
+                // Drawn as nothing, but known, so as not to be tried again.
+                d.place_into(entity, format!("placeable {template}"), transform);
+            }
             d.commands
                 .entity(entity)
                 .queue(crate::scripting::objects::drawing_of(id));
-            if !placed.active {
+            if !active {
                 d.commands.entity(entity).insert(Visibility::Hidden);
             }
             info!(
                 "drawn as made: {} {}",
                 if creature { "creature" } else { "placeable" },
-                placed.template
+                template
             );
         }
     }
     if !modelled.is_empty() {
         let install = install.clone();
         commands.queue(move |world: &mut World| {
-            for id in modelled {
-                crate::scripting::install_data::with_install_data(
-                    crate::scripting::rules::rules_mut(world),
-                    &install,
-                    |f| f.on_model_ready(id, false),
-                );
-            }
+            world.resource_mut::<WorldState>().set_changed();
+            crate::scripting::install_data::with_install_data(
+                paragon_core::world::World::from_ecs_mut(world),
+                &install,
+                |f| {
+                    for id in modelled {
+                        f.on_model_ready(id, false);
+                    }
+                },
+            );
         });
     }
 }
@@ -763,12 +791,26 @@ pub fn draw_made(
 pub struct TriedModels {
     root: Option<Entity>,
     models: std::collections::HashMap<u32, std::collections::HashSet<String>>,
+    drawn: std::collections::HashSet<u32>,
+    gone: Vec<Entity>,
+    made: Vec<MadeObject>,
+}
+
+struct MadeObject {
+    id: u32,
+    template: String,
+    transform: Transform,
+    active: bool,
+    creature: bool,
+    model: Option<String>,
+    look: Option<paragon_assets::Look>,
 }
 
 /// What [`draw_made`] reads before it draws: the level shown, its area's object and the objects drawn.
 #[derive(SystemParam)]
 pub struct MadeRead<'w, 's> {
     world: &'w World,
+    state: Res<'w, WorldState>,
     table: Res<'w, paragon_core::world::state::object_table::Objects>,
     ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     shown: Res<'w, AreaToShow>,

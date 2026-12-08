@@ -3,7 +3,6 @@
 
 use crate::render::material::DefaultTextures;
 use crate::render::render_path::{AreaLight, AreaLook};
-use crate::world::area::Placed;
 use crate::world::level::creature_spawn::{ClipRest, ClipTree, spawn_creature};
 use crate::world::level::drawing::{DrawAssets, Drawing};
 use crate::world::level::hero::Walker;
@@ -13,27 +12,6 @@ use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use paragon_core::world::state::{activity::Activity, object::Object};
-
-fn placed_figure(template: &str, tag: &str, at: Vec3, turn: Quat, active: bool) -> Placed {
-    Placed {
-        template: template.into(),
-        tag: tag.into(),
-        at,
-        turn,
-        active,
-        vars: Vec::new(),
-        floats: Vec::new(),
-        texts: Vec::new(),
-        importance: None,
-        weapons_drawn: false,
-        state: 0,
-        rooms: (-1, -1),
-        map_note: None,
-        fields: Default::default(),
-        reactions: Default::default(),
-        saved: None,
-    }
-}
 
 /// A cutscene's figures (cutscene.rs's `Figure`: an actor with no creature of the area's) drawn into
 /// their own entities, each from its template assembled and animated as an area's creature is, or as
@@ -83,7 +61,7 @@ pub fn draw_figures(
             continue;
         }
         figure.drawn = true;
-        let placed = placed_figure(&figure.template, &figure.template, figure.at, figure.turn, true);
+        let transform = Transform::from_translation(figure.at).with_rotation(figure.turn);
         // A figure of a template wears what its actor keeps on of that template's items (Actor::Bind's unmapped branch:
         // LoadFromCreatureTemplate, then ClearUnmaskedSlots, at 0x007E3928; the file's 255 keeps them all).
         let look = (figure.inventory != 255)
@@ -95,32 +73,24 @@ pub fn draw_figures(
                     .retain(|item| paragon_core::animation::character::cut_keeps(inventory, item.slot));
                 look
             });
-        let (entity, built) = d.draw_creature_into(entity, &placed, look.as_ref());
+        let (entity, built) = d.draw_figure(entity, &figure.template, transform, look.as_ref());
         // The scale its actor's bind gives the model (Actor::Bind 0x007E36B0, the model's slot 0xAC at 0x007E3B5F).
         if let Some(scale) = figure.scale {
-            d.commands.entity(entity).insert(
-                Transform::from_translation(figure.at)
-                    .with_rotation(figure.turn)
-                    .with_scale(Vec3::splat(scale)),
-            );
+            d.commands
+                .entity(entity)
+                .insert(transform.with_scale(Vec3::splat(scale)));
         }
-        d.animate_creature(entity, &placed, &built);
+        d.animate_figure(entity, transform.translation, transform.rotation, &built);
         info!("cutscene figure {}: {} meshes", figure.template, built.drawn);
     }
     // A creature a cut's actor dressed otherwise (`redraw_worn`), its figure drawn again on the entity the cut holds,
     // where it stands. Its walker and pause are made anew: it is frozen with no commands, as the bind and the release
     // leave it.
     for (entity, redress, at, object) in &redressed {
-        let Ok((object, activity)) = objects.get(object.0) else {
+        let Ok((object, _)) = objects.get(object.0) else {
             continue;
         };
-        let placed = placed_figure(
-            &object.resref,
-            &object.tag,
-            at.translation,
-            at.rotation,
-            activity.is_some_and(|a| a.active),
-        );
+        let transform = Transform::from_translation(at.translation).with_rotation(at.rotation);
         // What it is doing goes through its new figure (as the hero's does, `refigure`): its commands, its walk, its
         // drawn state.
         let kept = doing.get_mut(entity).ok().map(|(mut p, mut w)| {
@@ -132,8 +102,8 @@ pub fn draw_figures(
                 std::mem::take(&mut *w),
             )
         });
-        let (entity, built) = d.draw_creature_into(entity, &placed, Some(&redress.0));
-        d.animate_creature(entity, &placed, &built);
+        let (entity, built) = d.draw_figure(entity, &object.resref, transform, Some(&redress.0));
+        d.animate_figure(entity, transform.translation, transform.rotation, &built);
         d.commands.entity(entity).remove::<Redress>();
         if let Some((performer, walker)) = kept {
             d.commands
@@ -152,9 +122,9 @@ pub fn draw_figures(
         } else {
             "default_player"
         };
-        let placed = placed_figure(template, "paperdoll", paper.at, paper.turn, true);
-        let (entity, built) = d.draw_creature_into(entity, &placed, paper.look.as_ref());
-        d.animate_creature(entity, &placed, &built);
+        let transform = Transform::from_translation(paper.at).with_rotation(paper.turn);
+        let (entity, built) = d.draw_figure(entity, template, transform, paper.look.as_ref());
+        d.animate_figure(entity, transform.translation, transform.rotation, &built);
         // The walker leaves it be (walk.rs): the stage turns it.
         d.commands
             .entity(built.figure)
@@ -217,24 +187,24 @@ pub fn draw_sitters(
         return;
     }
     let (mut loader, _) = assets.loader(&install.0, &definitions.0, &defaults, *look, None);
+    loader.probes.push(LevelProbe {
+        at: Vec3::ZERO,
+        irradiance: [0.0; 48],
+        cube: String::new(),
+        room: None,
+    });
+    let lighting = ObjectLighting {
+        lamps: Vec::new(),
+        ambient: Vec3::ZERO,
+        probe: Some(0),
+        owner_prop: false,
+    };
     for (entity, mut sitter) in &mut sitters {
         if sitter.drawn {
             continue;
         }
         sitter.drawn = true;
-        loader.probes.clear();
-        loader.probes.push(LevelProbe {
-            at: Vec3::ZERO,
-            irradiance: [0.0; 48],
-            cube: sitter.cube.clone(),
-            room: None,
-        });
-        let lighting = ObjectLighting {
-            lamps: Vec::new(),
-            ambient: Vec3::ZERO,
-            probe: Some(0),
-            owner_prop: false,
-        };
+        loader.probes[0].cube.clone_from(&sitter.cube);
         let built = spawn_creature(
             &mut loader,
             &mut commands,

@@ -7,6 +7,8 @@
 //! of the same until core read it. The head's own models are its morph's (the template's
 //! HeadMorph), filtered here by what the helmet leaves.
 
+use std::borrow::Cow;
+
 use crate::scripting::install_data::InstallData;
 use paragon_assets::{Index, Look, LookItem, Morph, Resolved};
 use paragon_core::animation::character::{
@@ -15,7 +17,7 @@ use paragon_core::animation::character::{
 };
 use paragon_core::rendering::model_node::{LodUndrawn, model_file_for_level};
 use paragon_data::tables::Tables;
-use paragon_formats::template::Template;
+use paragon_formats::template::{AppearanceData, InventoryEntry, Template};
 
 /// What a character is drawn with.
 #[derive(Debug, Default)]
@@ -76,26 +78,25 @@ pub fn worn_items(world: &paragon_core::world::World, creature: u32) -> Vec<Look
     let Some(o) = world.holdings(creature) else {
         return Vec::new();
     };
-    o.equipped
-        .iter()
-        .filter_map(|(slot, id)| {
-            let object = world.get(*id)?;
-            let item = world.item(*id)?;
-            // An item whose template was not read (an add-in's, enciphered) has no base item or variation to draw: it
-            // leaves its slot to the bare body, and a helmet that is not there hides no head (ItemData::no_template).
-            if item.no_template {
-                return None;
-            }
-            Some(LookItem {
-                slot: *slot,
-                template: object.resref.clone(),
-                base_item: item.base_item,
-                variation: item.variation,
-                material: item.material,
-                heraldry: item.heraldry,
-            })
+    let mut equipment = Vec::with_capacity(o.equipped.len());
+    equipment.extend(o.equipped.iter().filter_map(|(slot, id)| {
+        let object = world.get(*id)?;
+        let item = world.item(*id)?;
+        // An item whose template was not read (an add-in's, enciphered) has no base item or variation to draw: it
+        // leaves its slot to the bare body, and a helmet that is not there hides no head (ItemData::no_template).
+        if item.no_template {
+            return None;
+        }
+        Some(LookItem {
+            slot: *slot,
+            template: object.resref.clone(),
+            base_item: item.base_item,
+            variation: item.variation,
+            material: item.material,
+            heraldry: item.heraldry,
         })
-        .collect()
+    }));
+    equipment
 }
 
 /// The looks of a creature a save keeps, as its save has it wearing it: its template's in the armour and the active
@@ -103,15 +104,17 @@ pub fn worn_items(world: &paragon_core::world::World, creature: u32) -> Vec<Look
 /// none where it wears nothing or has no template. Anora in her disguise at den510 (`den400im_disguise`, in the save
 /// alone).
 pub fn saved_look(install: &Index, utc: &str, saved: &paragon_assets::save::SavedCreature) -> Option<Look> {
-    let equipment: Vec<LookItem> = saved
-        .equipment
-        .iter()
-        .filter(|item| !matches!(item.position[0] as i32, 0..=2) || item.position[1] as i32 == saved.equipment_set)
-        .map(|item| LookItem {
-            material: item.material,
-            ..LookItem::of_template(item.position[0] as i32, item.template.clone())
-        })
-        .collect();
+    let mut equipment = Vec::with_capacity(saved.equipment.len());
+    equipment.extend(
+        saved
+            .equipment
+            .iter()
+            .filter(|item| !matches!(item.position[0] as i32, 0..=2) || item.position[1] as i32 == saved.equipment_set)
+            .map(|item| LookItem {
+                material: item.material,
+                ..LookItem::of_template(item.position[0] as i32, item.template.clone())
+            }),
+    );
     (!equipment.is_empty())
         .then(|| template_look(install, utc, equipment))
         .flatten()
@@ -123,14 +126,16 @@ fn model_file(install: &Index, name: &str) -> Option<String> {
     if name.is_empty() {
         return None;
     }
-    let lod = format!("{name}_0");
-    if install.read(&format!("{lod}.mmh")).is_ok() {
-        Some(lod)
-    } else if install.read(&format!("{name}.mmh")).is_ok() {
-        Some(name.to_owned())
-    } else {
-        None
+    let mut file = format!("{name}_0.mmh");
+    if install.read(&file).is_ok() {
+        file.truncate(name.len() + 2);
+        return Some(file);
     }
+    file.truncate(name.len());
+    file.push_str(".mmh");
+    install.read(&file).ok()?;
+    file.truncate(name.len());
+    Some(file)
 }
 
 /// `AnimModelLods::ModelFileForLevel` (0x00A67BE0): the model file a part is drawn with at a level of detail (0 to
@@ -151,7 +156,7 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
         .read(&format!("{utc}.utc"))
         .map_err(|e| loud(&e, format!("{utc}.utc: {e}")))?;
     let resolved = Resolved::resolve(install, &bytes).map_err(|e| loud(&e, format!("{utc}: {e}")))?;
-    Ok(parts_of(install, &resolved))
+    Ok(parts_of(install, resolved))
 }
 
 /// Whether a creature's template is in the install, for a caller that assembles it if so. A template that is there
@@ -182,9 +187,9 @@ fn loud(error: &paragon_assets::Error, message: String) -> String {
 /// creation). The appearance's slots are set from the worn items (`SetSlotFromItem`, as `OnItemEquipped` calls it,
 /// 0x006C1801) and cleared as an item leaves (`ClearInventorySlot`, as `ClearUnmaskedSlots` calls it, 0x007CD1D7).
 pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, String> {
-    let look = &set_slot_from_item(install, look);
-    let resolved = Resolved::resolve_look(install, look).map_err(|e| loud(&e, format!("{look:?}: {e}")))?;
-    Ok(parts_of(install, &resolved))
+    let look = set_slot_from_item(install, look);
+    let resolved = Resolved::resolve_look(install, &look).map_err(|e| loud(&e, format!("{:?}: {e}", look.as_ref())))?;
+    Ok(parts_of(install, resolved))
 }
 
 /// The look with its body tint as the worn items leave it: a worn item whose template has a `BodyTintMask` gives the
@@ -192,28 +197,32 @@ pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, Str
 /// read from the item's GFF at 0x00B1BB00 and 0x00B1BAF4), and the creature's own return when it is taken off
 /// (`ClearInventorySlot` 0x007489C0 at 0x00748A1B): here the look's own are kept for it and the items' put over them
 /// (core's `body_tint_with_items`). An item that cannot be read has none.
-fn set_slot_from_item(install: &Index, look: &Look) -> Look {
-    let mut slots: Vec<&LookItem> = look.equipment.iter().collect();
-    slots.sort_by_key(|item| item.slot);
-    let tints = slots
-        .into_iter()
+fn set_slot_from_item<'a>(install: &Index, look: &'a Look) -> Cow<'a, Look> {
+    let mut file = String::new();
+    let tint = look
+        .equipment
+        .iter()
         .filter(|item| !item.template.is_empty())
         .filter_map(|item| {
-            let bytes = install.read(&format!("{}.uti", item.template)).ok()?;
-            let item = Template::parse(&bytes).ok()?.item();
-            // Each field read alone, a missing one keeping the item's own (`CCItem::ReadFields` 0x007572D0 reads each
-            // with the item's value for its default), which `CCItem::InitDefaults` (0x00752E90) makes 0.
-            Some((
-                item.body_tint().unwrap_or_default(),
-                item.body_tint_mask().unwrap_or_default(),
-            ))
-        });
-    let (body_tint, body_tint_mask) =
-        paragon_core::animation::character::body_tint_with_items((look.body_tint, look.body_tint_mask), tints);
-    Look {
-        body_tint,
-        body_tint_mask,
-        ..look.clone()
+            item.template.as_str().clone_into(&mut file);
+            file.push_str(".uti");
+            let bytes = install.read(&file).ok()?;
+            let template = Template::parse(&bytes).ok()?.item();
+            // A missing field has the initial value of zero. The last item with a mask in slot order wins.
+            let mask = template.body_tint_mask().unwrap_or_default();
+            (mask != 0).then(|| (item.slot, template.body_tint().unwrap_or_default(), mask))
+        })
+        .max_by_key(|&(slot, _, _)| slot);
+    if let Some((_, body_tint, body_tint_mask)) = tint
+        && (body_tint, body_tint_mask) != (look.body_tint, look.body_tint_mask)
+    {
+        Cow::Owned(Look {
+            body_tint,
+            body_tint_mask,
+            ..look.clone()
+        })
+    } else {
+        Cow::Borrowed(look)
     }
 }
 
@@ -239,9 +248,10 @@ pub fn worn_in_cut(creature: Option<&paragon_core::game::combat::CreatureData>, 
 /// DAOLib dev/CHARGEN.md), and what it has equipped (each slot's item's template); none before a
 /// race is chosen.
 pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
-    world.get(world.hero())?;
-    let creature = world.creature(world.hero())?;
-    let appearance = world.model_state(world.hero())?.appearance;
+    let hero = world.hero();
+    world.get(hero)?;
+    let creature = world.creature(hero)?;
+    let appearance = world.model_state(hero)?.appearance;
     (appearance > 0).then(|| Look {
         appearance,
         gender: paragon_core::world::creature::appearance::gender(Some(creature)),
@@ -262,7 +272,7 @@ pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
         tattoo: 0,
         head_rows: [1, 1, 1, 0xFF, 0xFF, 0xFF],
         equipment: {
-            let mut equipment = worn_items(world, world.hero());
+            let mut equipment = worn_items(world, hero);
             worn_in_cut(Some(creature), &mut equipment);
             equipment
         },
@@ -277,84 +287,75 @@ pub fn template_look(install: &Index, utc: &str, equipment: Vec<LookItem>) -> Op
     let file = Template::parse(&bytes).ok()?;
     let creature = file.creature();
     let look = creature.appearance_data();
-    let whole = |v: Option<i32>| v.unwrap_or(0);
-    let byte = |v: Option<u8>| i32::from(v.unwrap_or(0));
     let mut head_rows = [0xFFu8; 6];
-    for part in look
-        .iter()
-        .flat_map(paragon_formats::template::AppearanceData::part_list)
-    {
-        if let Some(row) = head_rows.get_mut(part.id() as usize) {
-            *row = part.part_variation().unwrap_or(0);
+    if let Some(look) = &look {
+        for part in look.part_list() {
+            if let Some(row) = head_rows.get_mut(part.id() as usize) {
+                *row = part.part_variation().unwrap_or(0);
+            }
         }
     }
     Some(Look {
-        appearance: whole(
-            look.as_ref()
-                .and_then(paragon_formats::template::AppearanceData::appearance_type),
-        ),
-        gender: byte(
-            look.as_ref()
-                .and_then(paragon_formats::template::AppearanceData::gender),
-        ),
-        head_morph: look
+        appearance: look
             .as_ref()
-            .and_then(paragon_formats::template::AppearanceData::head_morph)
+            .and_then(AppearanceData::appearance_type)
             .unwrap_or_default(),
-        hair_color: whole(
-            look.as_ref()
-                .and_then(paragon_formats::template::AppearanceData::hair_color),
-        ),
-        skin_tint: whole(
-            look.as_ref()
-                .and_then(paragon_formats::template::AppearanceData::skin_tint),
-        ),
-        eyes_color: whole(
-            look.as_ref()
-                .and_then(paragon_formats::template::AppearanceData::eyes_color),
-        ),
-        body_tint: whole(
-            look.as_ref()
-                .and_then(paragon_formats::template::AppearanceData::body_tint),
-        ),
-        body_tint_mask: whole(
-            look.as_ref()
-                .and_then(paragon_formats::template::AppearanceData::body_tint_mask),
-        ),
-        tattoo_tint: whole(
-            look.as_ref()
-                .and_then(paragon_formats::template::AppearanceData::tattoo_tint),
-        ),
-        tattoo: byte(
-            look.as_ref()
-                .and_then(paragon_formats::template::AppearanceData::tattoo),
-        ),
+        gender: i32::from(look.as_ref().and_then(AppearanceData::gender).unwrap_or_default()),
+        head_morph: look.as_ref().and_then(AppearanceData::head_morph).unwrap_or_default(),
+        hair_color: look.as_ref().and_then(AppearanceData::hair_color).unwrap_or_default(),
+        skin_tint: look.as_ref().and_then(AppearanceData::skin_tint).unwrap_or_default(),
+        eyes_color: look.as_ref().and_then(AppearanceData::eyes_color).unwrap_or_default(),
+        body_tint: look.as_ref().and_then(AppearanceData::body_tint).unwrap_or_default(),
+        body_tint_mask: look
+            .as_ref()
+            .and_then(AppearanceData::body_tint_mask)
+            .unwrap_or_default(),
+        tattoo_tint: look.as_ref().and_then(AppearanceData::tattoo_tint).unwrap_or_default(),
+        tattoo: i32::from(look.as_ref().and_then(AppearanceData::tattoo).unwrap_or_default()),
         head_rows,
         equipment: {
-            let started: std::collections::BTreeMap<i32, LookItem> = creature
-                .equip_item_list()
-                .iter()
-                .filter_map(|e| Some((e.id() as i32, LookItem::of_template(e.id() as i32, e.resource()?))))
-                .collect();
-            // What it wears now, and nothing else: the appearance is rebuilt from the equipment alone
-            // (RebuildAppearanceFromEquipment 0x006C1BF0, each slot SetSlotFromItem 0x00748DA0), so a slot the creature
-            // has no item in is bare whatever its template starts it in (Daveth's offhand dagger, which took the
-            // appearance's slot 4 from the quiver of his made ammunition, #423). Where the install cannot read an item
-            // (an add-in's are enciphered) its slot's template item stands in. With no equipment given it is the
-            // template's own.
+            // When worn items are supplied, the template's item is only a fallback for an unreadable item in the
+            // same slot. Empty resource names can be items the game made, such as ammunition.
+            let mut equipment = equipment;
             if equipment.is_empty() {
-                started.into_values().collect()
+                let started = creature.equip_item_list();
+                equipment.reserve(started.len());
+                equipment.extend(
+                    started
+                        .into_iter()
+                        .filter_map(|entry| Some(LookItem::of_template(entry.id() as i32, entry.resource()?))),
+                );
             } else {
-                let mut worn = std::collections::BTreeMap::new();
-                for item in equipment {
-                    if item.template.is_empty() || install.read(&format!("{}.uti", item.template)).is_ok() {
-                        worn.insert(item.slot, item);
-                    } else if let Some(own) = started.get(&item.slot) {
-                        worn.insert(item.slot, own.clone());
+                let mut started = None;
+                let mut file = String::new();
+                equipment.retain_mut(|item| {
+                    if item.template.is_empty() {
+                        return true;
                     }
-                }
-                worn.into_values().collect()
+                    item.template.as_str().clone_into(&mut file);
+                    file.push_str(".uti");
+                    if install.read(&file).is_ok() {
+                        return true;
+                    }
+                    let entries = started.get_or_insert_with(|| creature.equip_item_list());
+                    let fallback = entries
+                        .iter()
+                        .rev()
+                        .filter(|entry| entry.id() as i32 == item.slot)
+                        .find_map(InventoryEntry::resource);
+                    if let Some(template) = fallback {
+                        *item = LookItem::of_template(item.slot, template);
+                        true
+                    } else {
+                        false
+                    }
+                });
             }
+            // The last accepted entry for each slot wins, and the resolver receives slots in ascending order.
+            equipment.reverse();
+            equipment.sort_by_key(|item| item.slot);
+            equipment.dedup_by_key(|item| item.slot);
+            equipment
         },
     })
 }
@@ -368,11 +369,12 @@ fn text_cell(install: &Index, table: i32, row: i32, column: &str) -> Option<Stri
         .filter(|t| !t.is_empty())
 }
 
-fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
+fn parts_of(install: &Index, mut resolved: Resolved) -> CharacterParts {
     let mut parts = CharacterParts {
         appearance: Some(resolved.appearance),
         gender: resolved.gender,
-        head_tints: resolved.tints.clone(),
+        head_tints: std::mem::take(&mut resolved.tints),
+        weapons: Vec::with_capacity(resolved.weapons.len()),
         ..CharacterParts::default()
     };
     let model = |name: &str| {
@@ -430,12 +432,14 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     if let Some(found) = model(&resolved.neck) {
         parts.pieces.push(found);
     }
-    for weapon in &resolved.weapons {
+    for mut weapon in std::mem::take(&mut resolved.weapons) {
         if let Some(found) = model(&weapon.model) {
+            weapon.sheathed.make_ascii_lowercase();
+            weapon.drawn.make_ascii_lowercase();
             parts.weapons.push(WeaponPart {
                 model: found,
-                sheathed: weapon.sheathed.to_ascii_lowercase(),
-                drawn: weapon.drawn.to_ascii_lowercase(),
+                sheathed: weapon.sheathed,
+                drawn: weapon.drawn,
                 slot: weapon.slot,
                 tint: tint_of(weapon.material, weapon.tint_override),
                 // The slot's heraldry byte: the item's low byte (`SetSlotFromItem` 0x00748DA0).
@@ -472,8 +476,8 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     }
     // The head morph: always for a body of parts; for a creature of one model, as before, unless the morph named is a
     // .mop (see the one-model branch above).
-    if resolved.parts || !resolved.head_morph.to_ascii_lowercase().ends_with(".mop") {
-        head_morph(install, resolved, &mut parts);
+    if resolved.parts || !is_head_preset(&resolved.head_morph) {
+        head_morph(install, &resolved, &mut parts);
     }
     parts
 }
@@ -626,12 +630,21 @@ fn morph_bytes(install: &Index, name: &str) -> Result<Vec<u8>, paragon_assets::E
 /// through 0x00555820) lowercases a copy of the name (0x004C3970), looks for ".mor" in it (std::wstring::find,
 /// 0x004C0F70) and appends the global ".mor" (0x00C31D8C, built at 0x00ACF9E0) where it is not found. Some 680 of the
 /// campaign's templates name their morph bare (camp_bodahn's `dm_camp_bodahn`, camp_sandal's `dm_camp_sandal`).
-fn morph_file(name: &str) -> String {
-    if name.to_ascii_lowercase().contains(".mor") {
-        name.to_owned()
+fn morph_file(name: &str) -> Cow<'_, str> {
+    if name
+        .as_bytes()
+        .windows(4)
+        .any(|part| part.eq_ignore_ascii_case(b".mor"))
+    {
+        Cow::Borrowed(name)
     } else {
-        format!("{name}.mor")
+        Cow::Owned(format!("{name}.mor"))
     }
+}
+
+fn is_head_preset(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("mop"))
 }
 
 /// The head's morph: its parts' models (those the helmet leaves) and vertices.
@@ -640,58 +653,51 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
         // The head character creation made, by its name; a head preset (.mop, the hero's) is composed into its morph
         // (core's ComposeHead).
         let made = made_head_morph(&resolved.head_morph);
-        let preset = resolved.head_morph.to_ascii_lowercase().ends_with(".mop");
-        let file = if preset {
-            resolved.head_morph.clone()
-        } else {
-            morph_file(&resolved.head_morph)
-        };
+        let preset = is_head_preset(&resolved.head_morph);
         let read = match made {
             Some(made) => Ok(made),
-            None => morph_bytes(install, &file).and_then(|b| {
-                if preset {
-                    Morph::compose(install, &b)
-                } else {
-                    Morph::parse(&b)
-                }
-            }),
+            None if preset => install
+                .read(&resolved.head_morph)
+                .and_then(|bytes| Morph::compose(install, &bytes)),
+            None => morph_bytes(install, &morph_file(&resolved.head_morph)).and_then(|bytes| Morph::parse(&bytes)),
         };
         match read {
             Ok(mut morph) => {
                 // What the helmet leaves, by the morph's part slots: 0 the face, 1 the eyes, 2 the
                 // hair, 3 the beard, 5 the lashes. A full-face helmet leaves the eyes alone, the
                 // model made to sit inside it.
-                let slots: Vec<(usize, String)> = morph
-                    .parts
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(slot, part)| {
-                        if part.is_empty() {
-                            return None;
+                let mut next_slot = 0;
+                morph.parts.retain_mut(|part| {
+                    let slot = next_slot;
+                    next_slot += 1;
+                    if part.is_empty() {
+                        return false;
+                    }
+                    if resolved.full_face {
+                        if slot != 1 {
+                            return false;
                         }
-                        if resolved.full_face {
-                            if slot != 1 {
-                                return None;
-                            }
-                            let stem = part.strip_suffix("_0").unwrap_or(part);
-                            return Resolved::full_face_eyes(&stem.to_ascii_lowercase())
-                                .and_then(|eyes| model_file(install, &eyes))
-                                .map(|eyes| (slot, eyes));
+                        if part.ends_with("_0") {
+                            part.truncate(part.len() - 2);
                         }
-                        let kept = match slot {
-                            0 => resolved.face,
-                            2 => resolved.hair,
-                            3 => resolved.beard,
-                            5 => resolved.lashes,
-                            _ => true,
+                        part.make_ascii_lowercase();
+                        let Some(eyes) = Resolved::full_face_eyes(part).and_then(|eyes| model_file(install, &eyes))
+                        else {
+                            return false;
                         };
-                        kept.then(|| (slot, part.clone()))
-                    })
-                    .collect();
-                for (slot, part) in &slots {
-                    parts.lod_undrawn.head_part(*slot, part);
-                }
-                morph.parts = slots.into_iter().map(|(_, part)| part).collect();
+                        *part = eyes;
+                    } else if !match slot {
+                        0 => resolved.face,
+                        2 => resolved.hair,
+                        3 => resolved.beard,
+                        5 => resolved.lashes,
+                        _ => true,
+                    } {
+                        return false;
+                    }
+                    parts.lod_undrawn.head_part(slot, part);
+                    true
+                });
                 parts.head = Some(morph);
             }
             Err(e) => bevy::log::info!("{}: {e}", resolved.head_morph),
