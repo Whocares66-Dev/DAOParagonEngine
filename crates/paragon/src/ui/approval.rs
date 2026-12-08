@@ -65,34 +65,26 @@ pub(crate) struct Notices<'w, 's> {
 
 /// Each frame: the approval records as the world holds them, and the notices the scripts raised taken into the alerts.
 /// The rules are read, not written: the alerts are the tree's.
-pub fn refresh(
-    world: &World,
+pub(crate) fn refresh(
+    w: rules::Rules,
+    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     tree: Res<SharedTree>,
     talks: Res<Talks>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
     mut told: Notices,
 ) {
-    // The notices, read every frame (nearly always none), each kind in the order raised. The items' alert is one at a
-    // time (0x00628500(3)): any message of it raises it.
-    let notices: Vec<(u32, i32)> = told.approvals.read().map(|n| (n.follower, n.amount)).collect();
-    let items_received = told.items.read().count() > 0;
-    let level_ups: Vec<(u32, bool)> = told.level_ups.read().map(|n| (n.creature, n.set)).collect();
-    // The gold, tactics-slot and ability commands' alerts (paragon-core `AlertRequest`), in the order raised.
-    let requests: Vec<AlertRequest> = told.alerts.read().cloned().collect();
-    // SetPlotFlag's quest alerts and banners (paragon-core `journal_flag`), in the order raised.
-    let quest_notices: Vec<QuestNotice> = told.quests.read().cloned().collect();
-    let quest_banners: Vec<QuestBanner> = told.banners.read().cloned().collect();
-    // UpdateCodexEntry's alerts (paragon-core `update_codex_entry`), in the order raised.
-    let codex_updates: Vec<CodexUpdate> = told.codex.read().cloned().collect();
-    let w = rules::rules(world);
     // The follower's name (`.ObjectID.Name`), read once a notice comes.
     let name = |id: u32| {
         w.get(id)
             .map_or_else(String::new, |o| o.name.get_text(|id| talks.string(id)))
     };
-    let approvals: Vec<ApprovalView> = paragon_core::game::party::approval::approval_records(w)
-        .iter()
-        .map(|r| ApprovalView {
+    let mut tree = tree.lock();
+    // Before the notices are taken in: they were raised on the party the world has now, whose container a new party's
+    // constructor built empty (`Tree::set_party`).
+    tree.set_party(w.party());
+    tree.approvals.clear();
+    tree.approvals.extend(w.party_state().approval.iter().map(|r| {
+        ApprovalView {
             id: r.follower,
             approval: r.approval,
             // The record's own description (its strref, kept through saves since #161).
@@ -101,38 +93,38 @@ pub fn refresh(
                 .filter(|&d| d > 0)
                 .and_then(|d| talks.string(d))
                 .unwrap_or_default(),
-        })
-        .collect();
-    let mut tree = tree.lock();
-    // Before the notices are taken in: they were raised on the party the world has now, whose container a new party's
-    // constructor built empty (`Tree::set_party`).
-    tree.set_party(w.party());
-    tree.approvals = approvals;
-    for (follower, amount) in notices {
+        }
+    }));
+    for &ApprovalNotice { follower, amount } in told.approvals.read() {
         info!("gui: approval notice {follower} {amount:+}");
         tree.alerts.add_approval_change(follower, name(follower), amount);
     }
-    if items_received {
+    if !told.items.is_empty() {
+        told.items.clear();
         tree.alerts.add_items_received(); // 0x00629620
     }
-    for (creature, set) in level_ups {
+    for &LevelUpNotice { creature, set } in told.level_ups.read() {
         tree.alerts.set_level_up(creature, set);
     }
     // The exe's callers of the alert functions: `AddMoney` 0x00629690, `AddTacticsSlotAlert` 0x00629870 and
     // `AddUberAbilityAlert` 0x006291C0 (the portrait is the creature's string, +0x4C0).
-    let mode = w.game_mode_controller().mode();
-    for r in requests {
-        match r {
+    let mode = controller.mode();
+    for r in told.alerts.read() {
+        match *r {
             AlertRequest::Money(amount) => tree.alerts.add_money(mode, amount),
             AlertRequest::TacticsSlots { creature, gained } => tree.alerts.add_tactics_slot_alert(creature, gained),
-            AlertRequest::UberNotification { kind, text, icon } => {
-                tree.alerts.uber_notification(kind, &text, &icon);
+            AlertRequest::UberNotification {
+                kind,
+                ref text,
+                ref icon,
+            } => {
+                tree.alerts.uber_notification(kind, text, icon);
             }
             AlertRequest::UberAbility {
                 creature,
                 ability,
                 name,
-                icon,
+                ref icon,
                 ability_type,
                 ..
             } => {
@@ -143,7 +135,7 @@ pub fn refresh(
                 let portrait = portraits.0.get(&creature).map(String::as_str);
                 // `AddUberAbilityAlert` 0x006291C0, called at 0x00669C12 (`AddAbility`'s third argument set)
                 tree.alerts
-                    .add_uber_ability_alert(creature, ability, ability_type, portrait, &text, &icon); // 0x00669C12
+                    .add_uber_ability_alert(creature, ability, ability_type, portrait, &text, icon); // 0x00669C12
             }
         }
     }
@@ -152,7 +144,7 @@ pub fn refresh(
         a.name = name(a.object);
     }
     // AddJournalAlert's mode test (0x00629CAE) is made with the mode SetPlotFlag raised the notice in, not the one now.
-    for n in quest_notices {
+    for n in told.quests.read() {
         info!(
             "gui: quest {} {} ({})",
             if n.completed { "completed" } else { "updated" },
@@ -162,12 +154,12 @@ pub fn refresh(
         tree.alerts
             .journal_alert(n.mode, &n.resref, &n.name, n.completed, false); // SetPlotFlag's calls, 0x007600A0, 0x007600F0
     }
-    for b in quest_banners {
+    for b in told.banners.read() {
         info!("gui: new quest {} ({}, priority {})", b.resref, b.name, b.priority);
         tree.alerts.uber_quest_alert(&b.resref, &b.name, b.priority);
     }
     // `AddCodexAlert(resref, 0)` (0x00629D00) and `AddUberCodexAlert(resref, name)` (0x006290E0).
-    for u in codex_updates {
+    for u in told.codex.read() {
         match u.alert {
             Some(paragon_core::world::codex::CodexAlert::Entry) => tree.alerts.codex_alert(mode, &u.resref, false),
             Some(paragon_core::world::codex::CodexAlert::Banner) => {

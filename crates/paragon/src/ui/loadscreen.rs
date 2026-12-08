@@ -28,12 +28,14 @@
 
 use crate::scripting::rules;
 use crate::world::level::{LevelRoot, module_events::ModuleLoaded};
-use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
-use paragon_core::gui::GameMode;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::scenes::SceneLeave;
+use paragon_core::gui::{GameMode, Interface};
+use paragon_core::save::marks::SaveMarks;
+use paragon_core::world::{WorldState, worldmap::WorldMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -164,8 +166,13 @@ impl LoadScreen {
 
 /// The engine's load mode (9) is under way for a load, not a save: a save's loading mode (kind 3) shows the Saving
 /// scene, not this one (saving.rs).
+#[cfg(feature = "remote")]
 pub fn load_mode(world: &paragon_core::world::World) -> bool {
-    world.game_mode_controller().mode() == GameMode::Loading && world.interface().loading_kind != 3
+    is_load(world.game_mode_controller().mode(), world.interface())
+}
+
+fn is_load(mode: GameMode, interface: &Interface) -> bool {
+    mode == GameMode::Loading && interface.loading_kind != 3
 }
 
 fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, With<Backdrop>>) {
@@ -181,89 +188,33 @@ fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, W
     }
 }
 
-/// What the load screen's frame reads and keeps of the app.
-#[derive(bevy::ecs::system::SystemParam)]
-struct RunFrame<'w, 's> {
-    screen: ResMut<'w, LoadScreen>,
-    talks: Res<'w, crate::conversation::dialogue::talks::Talks>,
-    module: Res<'w, ModuleLoaded>,
-    compiling: Res<'w, Compiling>,
-    roots: Query<'w, 's, (), With<LevelRoot>>,
-    meshes: Query<'w, 's, (), With<Mesh3d>>,
-    last_mode: Local<'s, GameMode>,
-    last_sent: Local<'s, bool>,
-}
-
-/// What [`run`] reads of the rules before it changes the screen.
-struct RulesSeen {
-    mode: GameMode,
-    loading: bool,
-    loaded_from_save: bool,
-    load_hint: Option<u32>,
-    world_map_asked: bool,
-    travel_state: u8,
-}
-
-/// What [`run`] tells the rules after it changed the screen: the hint taken, the world map's load screen as it was
-/// told, and whether the screen came down after.
-struct RulesTold {
-    hint_taken: bool,
-    world_map_load_screen: bool,
-    down: bool,
-}
-
 /// The load screen's frame. The load's kind chooses the world map as its screen where `SetLoadKind` (0x006C63F0) calls
-/// `UseWorldMapAsScreen`: CALLs 0x006C647A, 0x006C64AC and 0x006C64CF. Exclusive: the world map's load screen is told
-/// through the rules' world (`set_world_map_load_screen`); the rules are read first, the screen changed, then the rules
-/// told, in the order the frame made them.
-fn run(world: &mut World, frame: &mut SystemState<RunFrame>) {
-    if !rules::has_rules(world) {
+/// `UseWorldMapAsScreen`: CALLs 0x006C647A, 0x006C64AC and 0x006C64CF.
+fn run(
+    mut screen: ResMut<LoadScreen>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
+    module: Option<Res<ModuleLoaded>>,
+    compiling: Res<Compiling>,
+    roots: Query<(), With<LevelRoot>>,
+    meshes: Query<(), With<Mesh3d>>,
+    mut last_mode: Local<GameMode>,
+    mut last_sent: Local<bool>,
+    state: Option<Res<WorldState>>,
+    controller: Option<Res<GameModeController>>,
+    interface: Option<ResMut<Interface>>,
+    marks: Option<Res<SaveMarks>>,
+    world_map: Option<Res<WorldMap>>,
+    mut commands: Commands,
+) {
+    let (Some(talks), Some(module), Some(_), Some(controller), Some(mut interface), Some(marks), Some(world_map)) =
+        (talks, module, state, controller, interface, marks, world_map)
+    else {
         return;
-    }
-    let seen = {
-        let script = rules::rules(world);
-        RulesSeen {
-            mode: script.game_mode_controller().mode(),
-            loading: load_mode(script),
-            loaded_from_save: script.save_marks().loaded_from_save(),
-            load_hint: script.interface().load_hint,
-            world_map_asked: script.interface().loading_world_map_asked,
-            travel_state: script.world_map().travel_state().number(),
-        }
     };
-    let Ok(frame) = frame.get_mut(world) else {
-        return;
-    };
-    let told = run_screen(frame, &seen);
-    if told.hint_taken {
-        rules::rules_mut(world).interface_mut().load_hint = None;
-    }
-    // Load step 7 waits on the world map's movie only while the load's screen is the world map (+0x14C == 0x10) and its
-    // scene is up (GUIWorldMap +0xBC; 0x006C91F2, 0x006C9206): the script world holds POSTLOADEXIT under the same two
-    // tests. Told every frame, nearly always the same.
-    rules::rules_mut(world).set_world_map_load_screen(told.world_map_load_screen);
-    if told.down {
-        rules::rules_mut(world).set_world_map_load_screen(false);
-    }
-}
-
-/// [`run`]'s changes of the screen, from what the rules held at the frame's start.
-fn run_screen(frame: RunFrame, seen: &RulesSeen) -> RulesTold {
-    let RunFrame {
-        mut screen,
-        talks,
-        module,
-        compiling,
-        roots,
-        meshes,
-        mut last_mode,
-        mut last_sent,
-    } = frame;
-    let mode = seen.mode;
-    let loading = seen.loading;
-    let mut hint_taken = false;
+    let mode = controller.mode();
+    let loading = is_load(mode, &interface);
     // Begun: the load mode is entered (a saved game, a transition), or the module's first area of a new game is made.
-    if (loading && *last_mode != GameMode::Loading) || (module.sent && !*last_sent && !seen.loaded_from_save) {
+    if (loading && *last_mode != GameMode::Loading) || (module.sent && !*last_sent && !marks.loaded_from_save()) {
         screen.pending = true;
     }
     *last_mode = mode;
@@ -276,9 +227,7 @@ fn run_screen(frame: RunFrame, seen: &RulesSeen) -> RulesTold {
         screen.calm = 0;
         screen.since = Some(std::time::Instant::now());
         // SetLoadHint resolved its row when it was called (core); a text the talk table lacks leaves the earlier one.
-        // The hint is taken from the rules either way ([`run`]).
-        hint_taken = true;
-        if let Some(text) = seen.load_hint.and_then(|strref| talks.string(strref)) {
+        if let Some(text) = interface.load_hint.take().and_then(|strref| talks.string(strref)) {
             screen.hint = text;
         }
         // Only the Loading scene shows the hint; a hint a "?" is in is a missing string, which the movie ignores.
@@ -287,7 +236,11 @@ fn run_screen(frame: RunFrame, seen: &RulesSeen) -> RulesTold {
         // (WorldMap +0xA8 non-zero), called by `SetLoadKind` for the kinds 4, 5 and 7 alone (CALLs 0x006C647A,
         // 0x006C64AC, 0x006C64CF); the area load steps' kind that follows leaves the screen they chose (core's
         // `loading_world_map_asked`).
-        if paragon_core::gui::system::keeps_world_map_up(seen.world_map_asked, screen.world_map, seen.travel_state) {
+        if paragon_core::gui::system::keeps_world_map_up(
+            interface.loading_world_map_asked,
+            screen.world_map,
+            world_map.travel_state().number(),
+        ) {
             screen.kind = Kind::WorldMap;
         }
         screen.text = if screen.kind == Kind::Town && !screen.hint.contains('?') {
@@ -297,18 +250,24 @@ fn run_screen(frame: RunFrame, seen: &RulesSeen) -> RulesTold {
         };
         info!("load screen: {:?} up (hint {:?})", screen.kind, screen.text);
     }
-    let mut told = RulesTold {
-        hint_taken,
-        world_map_load_screen: screen.up && screen.kind == Kind::WorldMap && screen.world_map,
-        down: false,
-    };
-    if !screen.up {
-        return told;
+    // The world map exposes the load hold through its world API. The chain applies this before the backdrop runs.
+    if screen.up {
+        advance_outro(
+            &mut screen,
+            loading,
+            &compiling,
+            !roots.is_empty() && !meshes.is_empty(),
+        );
     }
+    let held = screen.up && screen.kind == Kind::WorldMap && screen.world_map;
+    commands.queue(move |world: &mut World| rules::rules_mut(world).set_world_map_load_screen(held));
+}
+
+fn advance_outro(screen: &mut LoadScreen, loading: bool, compiling: &Compiling, drew_level: bool) {
     let shown = screen.since.map_or(0.0, |t| t.elapsed().as_secs_f32());
     if !screen.outro {
         // The engine's own condition (the load mode over) and the draw's: a level with meshes, nothing compiling.
-        let ready = !loading && !roots.is_empty() && !meshes.is_empty() && compiling.0.load(Ordering::Relaxed) == 0;
+        let ready = !loading && drew_level && compiling.0.load(Ordering::Relaxed) == 0;
         screen.calm = if ready { screen.calm + 1 } else { 0 };
         if screen.calm >= CALM_FRAMES || shown > SHOWN_MOST {
             screen.outro = true;
@@ -321,10 +280,8 @@ fn run_screen(frame: RunFrame, seen: &RulesSeen) -> RulesTold {
     if screen.outro && (!screen.movie || !waits || screen.closed || shown > SHOWN_MOST + 5.0) {
         screen.up = false;
         screen.outro = false;
-        told.down = true;
         info!("load screen: down");
     }
-    told
 }
 
 #[cfg(test)]

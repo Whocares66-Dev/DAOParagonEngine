@@ -35,7 +35,7 @@ use paragon_gui::gfx::Image;
 use std::collections::HashMap;
 
 use paragon_core::gui::panels::map::{
-    AreaMap, Built, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT, MapView, MiniMapInfo,
+    AreaMap, Built, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT, MiniMapInfo,
     area_load_minimap, camera_orientation, layout_bounds, pins, shared_map_batch_due, update_shared_map_creatures,
 };
 use paragon_core::gui::panels::world_map::{TravelPoll, WorldMapView};
@@ -119,9 +119,7 @@ pub struct Batch {
     north: Option<(String, i32)>,
     /// The GUI system's accumulator (+0x158, core's `shared_map_batch_due`).
     since: f32,
-    /// The last batch built for each map scene, and the count of builds.
-    minimap: Built,
-    map: Built,
+    /// The count of map batch builds.
     serial: u64,
     /// Whether the full map was up last frame: its batch is built when it is shown (`GUIMap::OnShow` 0x0072F410).
     map_was_up: bool,
@@ -173,30 +171,31 @@ pub fn map_view(
     if front_end != 2 {
         return told;
     }
-    let layout = level.map_or_default(|l| l.0.clone());
+    let layout = level.as_deref().map_or("", |l| l.0.as_str());
     if layout.is_empty() {
         return told;
     }
     let hero = world.place(world.hero());
     let hero_area = hero.and_then(|h| world.get(h.area));
     // The area's resref (+0x80), which names the map's picture where the level has no `_mmi.gff`.
-    let resref = hero_area.map_or_default(|a| a.resref.clone());
+    let resref = hero_area.map_or("", |a| a.resref.as_str());
     if cache
         .as_ref()
         .is_none_or(|(l, r, m)| *l != layout || *r != resref || m.is_none())
     {
-        let map = area_map(&install.0, &layout, &resref);
-        *cache = Some((layout.clone(), resref, map));
+        let map = area_map(&install.0, layout, resref);
+        *cache = Some((layout.to_owned(), resref.to_owned(), map));
     }
-    let map = cache.as_ref().and_then(|(_, _, m)| m.clone()).unwrap_or_default();
+    let empty_map = AreaMap::default();
+    let map = cache.as_ref().and_then(|(_, _, m)| m.as_ref()).unwrap_or(&empty_map);
     // The fog: the grid of the player's area, the cell of the controlled creature marked as it changes (0x007C9D20).
     let tag = hero_area.map_or_default(|a| a.tag.to_ascii_lowercase());
     if !tag.is_empty() && (fog.tag != tag || fog.layout != layout || fog.grid.is_none() && !map.texture.is_empty()) {
         // The save tree's record of an area is what it kept before this session.
         let saved = |tag: &str| saves.as_deref().and_then(|t| t.area(tag)).map(|a| a.explored);
-        fog.grid = Grid::of_area(world, saved, &tag, &map);
+        fog.grid = Grid::of_area(world, saved, &tag, map);
         fog.tag = tag.clone();
-        fog.layout = layout;
+        layout.clone_into(&mut fog.layout);
         fog.version += 1;
     }
     let area = hero.map(|h| h.area);
@@ -223,7 +222,12 @@ pub fn map_view(
     let mut fogged = fog.fogged;
     // The mask, painted again while the full map is up and what it is made of has changed (the exe does it at each
     // update).
-    if map_up && fog.painted != Some((tag.clone(), fog.version)) {
+    if map_up
+        && fog
+            .painted
+            .as_ref()
+            .is_none_or(|(painted, version)| painted != &tag || *version != fog.version)
+    {
         fog.painted = Some((tag.clone(), fog.version));
         if fog.brush.is_none() {
             fog.brush = Some(
@@ -323,6 +327,7 @@ pub fn map_view(
     let shown_now = map_up && !batch.map_was_up;
     batch.map_was_up = map_up;
     let scale = tree.lock().minimap_scale;
+    let (mut minimap_batch, mut map_batch): (Option<Built>, Option<Built>) = (None, None);
     for (minimap, dt) in [(true, time.delta_secs()), (false, MAP_ON_SHOW_DT)] {
         if !minimap && !shown_now {
             continue;
@@ -333,13 +338,13 @@ pub fn map_view(
         // The icons' places are the creatures' (`MapIcon`, +0xD10), the build's from the last build of the frame or
         // else the world's, kept by [`world_map_view`]: the build reads no icon of the world's.
         let icons = told.icons.get_or_insert_with(|| world.map_icons());
-        let mut built = update_shared_map_creatures(world, &map, (pivot, look), step, scale, minimap, icons);
+        let mut built = update_shared_map_creatures(world, map, (pivot, look), step, scale, minimap, icons);
         batch.serial += 1;
         built.serial = batch.serial;
         if minimap {
-            batch.minimap = built;
+            minimap_batch = Some(built);
         } else {
-            batch.map = built;
+            map_batch = Some(built);
         }
     }
     let Fog { grid, .. } = &mut *fog;
@@ -365,21 +370,23 @@ pub fn map_view(
         &text,
     );
     told.notes_visible = notes_visible;
-    let view = MapView {
-        map,
-        north,
-        pivot,
-        minimap_batch: batch.minimap.clone(),
-        map_batch: batch.map.clone(),
-        givers,
-        destinations,
-        notes,
-        fogged: fog.fogged,
-    };
     let mut t = tree.lock();
-    if t.mapview != view {
-        t.mapview = view;
+    let view = &mut t.mapview;
+    if view.map != *map {
+        view.map.clone_from(map);
     }
+    view.north = north;
+    view.pivot = pivot;
+    if let Some(built) = minimap_batch {
+        view.minimap_batch = built;
+    }
+    if let Some(built) = map_batch {
+        view.map_batch = built;
+    }
+    view.givers = givers;
+    view.destinations = destinations;
+    view.notes = notes;
+    view.fogged = fog.fogged;
     told.screens_up = screens_up;
     told
 }

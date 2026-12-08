@@ -100,10 +100,10 @@ pub(crate) fn show(
         },
         ..PopupData::default()
     };
-    match &p.notice {
+    match p.notice {
         Some(n) => {
             data.labels[0] = text(n.label);
-            data.callbacks[0] = n.callback.clone();
+            data.callbacks[0] = n.callback;
         }
         None => {
             (data.labels, data.callbacks) = show_popup_buttons(p.kind, p.owner, |column| {

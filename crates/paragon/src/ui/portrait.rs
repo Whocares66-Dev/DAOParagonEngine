@@ -314,8 +314,8 @@ fn char_gen_save_info(
 }
 
 /// The hero's name as the scripts have it, empty where it has none: what a new hero folder is named from.
-fn name_of(hero: Option<&paragon_core::world::state::object::Object>) -> String {
-    hero.and_then(|h| h.name.text.clone()).unwrap_or_default()
+fn name_of(hero: Option<&paragon_core::world::state::object::Object>) -> &str {
+    hero.and_then(|h| h.name.text.as_deref()).unwrap_or_default()
 }
 
 /// The hero's folder made where it is new, its failure logged under `what`: whether it is there.
@@ -347,7 +347,7 @@ fn save_info_steps(
         w.game_mode_controller().mode() == paragon_core::gui::GameMode::CharGen,
         &mut named,
         &players,
-        || crate::save::savewrite::make_new_hero_folder_name(&players, &hero_name),
+        || crate::save::savewrite::make_new_hero_folder_name(&players, hero_name),
         |path| make_folder(path, "character file"),
     );
     Some((steps, named))
@@ -389,7 +389,7 @@ fn update_character_portrait(
     let written = paragon_core::gui::paperdoll::update_character_portrait(
         &mut folder.0,
         &players,
-        || crate::save::savewrite::make_new_hero_folder_name(&players, &hero_name),
+        || crate::save::savewrite::make_new_hero_folder_name(&players, hero_name),
         |path| make_folder(path, "character portrait"),
         true,
         picture.is_some(),
@@ -533,6 +533,7 @@ fn ask(
     meshes: Query<(), With<Mesh3d>>,
     mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize)>>,
     mut last_moves: Local<Vec<(u8, f32)>>,
+    mut members: Local<Vec<u32>>,
     stage: Option<ResMut<crate::ui::stage::Stage>>,
 ) {
     // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change, a new area's
@@ -566,34 +567,26 @@ fn ask(
             studio.asked.remove(&object);
         }
     }
-    let mut members: Vec<(u32, String)> = {
+    members.clear();
+    let (paper_up, moves) = {
         let tree = tree.lock();
-        // The bar's members and their summons, each joining the active party rendered (`CCParty::Add` 0x00637560 calls
-        // `UpdatePortrait`), and in camp the rest of the pool (`UpdatePortraitsForArea` 0x00631EB0 ->
-        // `UpdateInactivePortraits` 0x00631710), whose portraits the camp's screens show.
+        // The bar's members and summons, then the camp's pool and the party picker's followers.
         let pool = tree.pool_members.iter().filter(|_| tree.in_camp);
-        let mut subjects: Vec<(u32, String)> = Vec::new();
-        for m in tree.members.iter().chain(tree.summons.iter().flatten()).chain(pool) {
-            if !subjects.iter().any(|s| s.0 == m.id) {
-                subjects.push((m.id, m.tag.clone()));
-            }
+        members.extend(
+            tree.members
+                .iter()
+                .chain(tree.summons.iter().flatten())
+                .chain(pool)
+                .map(|m| m.id),
+        );
+        if let Some(picker) = &tree.picker {
+            members.extend(picker.names.keys().copied());
         }
-        // The party picker's followers, whose portraits its slots show (#147).
-        if let Some(p) = &tree.picker {
-            subjects.extend(
-                p.names
-                    .iter()
-                    .filter(|(id, _)| !subjects.iter().any(|s| s.0 == **id))
-                    .map(|(id, n)| (*id, n.1.clone()))
-                    .collect::<Vec<_>>(),
-            );
-        }
-        subjects
+        let paper_up = paper.iter().next().is_some() && tree.front_end == 1;
+        (paper_up, rendering_moves(paper_moves(&tree)))
     };
-    // Character creation's paperdoll, while it is up (a figure of its own, the portrait circle of its pages).
-    let paper_up = paper.iter().next().is_some() && tree.lock().front_end == 1;
     if paper_up {
-        members.push((PAPERDOLL, "paperdoll".into()));
+        members.push(PAPERDOLL);
     }
     // `Paperdoll.UpdatePortrait` (0x007BC6C0): the paper creature's portrait is rendered again, where there is one.
     if let Some(mut stage) = stage
@@ -612,16 +605,14 @@ fn ask(
     }
     // A portrait slider moved: the paper creature's portrait is rendered again (each SetPortrait* ends in
     // CCCreature::RenderPortrait; the Background's does not, 0x007FF450).
-    let moves = rendering_moves(paper_moves(&tree.lock()));
     if *last_moves != moves {
         *last_moves = moves;
         studio.asked.remove(&PAPERDOLL);
     }
-    for (id, _) in members {
-        if studio.asked.contains(&id) {
+    for &id in &*members {
+        if !studio.asked.insert(id) {
             continue;
         }
-        studio.asked.insert(id);
         let appearance = paper.iter().find(|_| id == PAPERDOLL).map_or_else(
             || rules.model_state(id).map_or(0, |o| o.appearance),
             |(_, p)| p.appearance,

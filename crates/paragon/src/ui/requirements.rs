@@ -61,7 +61,7 @@ pub(crate) fn ask_item_property_conditions(world: &mut World) {
             t.item_conditions.clear();
             return;
         }
-        let items: Vec<(u32, Vec<i32>)> = t
+        let items = t
             .backpack_items
             .iter()
             .chain(&t.plot_items)
@@ -73,19 +73,16 @@ pub(crate) fn ask_item_property_conditions(world: &mut World) {
                     .chain(t.outsider.as_ref())
                     .flat_map(|m| m.equipment.values()),
             )
-            .filter(|i| !i.restrictions.is_empty())
-            .map(|i| (i.id, i.restrictions.clone()))
-            .collect();
+            .filter(|i| !i.restrictions.is_empty());
+        let conditions = &t.item_conditions;
         let mut wanted = Vec::new();
         for member in t.members.iter().chain(t.outsider.as_ref()) {
-            for (item, properties) in &items {
-                for &property in properties {
-                    if t.item_conditions.contains_key(&(member.id, *item, property)) {
-                        continue;
-                    }
-                    wanted.push((member.id, *item, property));
-                }
-            }
+            wanted.extend(items.clone().flat_map(|item| {
+                item.restrictions.iter().filter_map(move |&property| {
+                    let key = (member.id, item.id, property);
+                    (!conditions.contains_key(&key)).then_some(key)
+                })
+            }));
         }
         wanted
     };

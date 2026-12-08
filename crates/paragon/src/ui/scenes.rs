@@ -45,7 +45,10 @@
 //! The hooks run in [`hooks`], a frame after the change at the earliest, where the engine runs them in the call that
 //! shows or closes: the one difference of timing, which no scene's hook reads (each reads the state the change left).
 
-use crate::ui::gui::{SharedTree, dispatch::Cx};
+use crate::ui::gui::{
+    SharedTree,
+    dispatch::{Cx, with_cx},
+};
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::{SCREENS, Screen};
 use paragon_core::gui::system::edges;
@@ -90,12 +93,12 @@ pub(crate) fn hooks(world: &mut World, mut was: Local<[bool; SCREENS.len()]>) {
     if !world.contains_resource::<crate::conversation::dialogue::talks::Talks>() {
         return;
     }
-    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+    let Some(tree) = world.get_resource::<SharedTree>() else {
         return;
     };
-    let now: Vec<bool> = {
+    let now = {
         let t = tree.lock();
-        SCREENS.iter().map(|s| t.up(*s)).collect()
+        SCREENS.map(|screen| t.up(screen))
     };
     let (gone, came) = edges(&mut *was, &now);
     for i in &gone {
@@ -104,32 +107,19 @@ pub(crate) fn hooks(world: &mut World, mut was: Local<[bool; SCREENS.len()]>) {
     for i in &came {
         info!("gui: scene {} shown", SCREENS[*i].name());
     }
-    let closed: Vec<Hook> = gone.into_iter().filter_map(|i| on_close(SCREENS[i])).collect();
-    let shown: Vec<Hook> = came.into_iter().filter_map(|i| on_show(SCREENS[i])).collect();
-    if closed.is_empty() && shown.is_empty() {
-        return;
+    let mut hooks = gone
+        .into_iter()
+        .filter_map(|i| on_close(SCREENS[i]))
+        .chain(came.into_iter().filter_map(|i| on_show(SCREENS[i])))
+        .peekable();
+    if hooks.peek().is_some() {
+        let tree = tree.clone();
+        with_cx(world, &tree, |cx| {
+            for hook in hooks {
+                hook(cx);
+            }
+        });
     }
-    world.try_resource_scope(|world, mut job: Mut<crate::ui::saves::SaveJob>| {
-        world.try_resource_scope(
-            |world, mut chargen: Mut<crate::ui::gui::chargen_messages::CharGenState>| {
-                crate::scripting::rules::with_scripts(world, |rules, install, cache, talks| {
-                    let Some(talks) = talks else { return };
-                    let mut cx = Cx {
-                        tree: &tree,
-                        world: rules,
-                        install,
-                        cache,
-                        talks,
-                        job: &mut job,
-                        chargen: &mut chargen,
-                    };
-                    for hook in closed.into_iter().chain(shown) {
-                        hook(&mut cx);
-                    }
-                });
-            },
-        );
-    });
 }
 
 #[cfg(test)]

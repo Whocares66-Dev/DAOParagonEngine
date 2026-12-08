@@ -8,7 +8,6 @@ use crate::ui::gui::item_views::flash_if_full;
 use crate::ui::gui::scene_host::book_message;
 use crate::ui::gui::screen_messages::{make_chains, screen_message};
 use crate::ui::gui::{Messages, SharedTree};
-use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::gui::system::changes_hero;
 
@@ -201,42 +200,40 @@ pub(crate) fn with_cx<T>(world: &mut World, tree: &SharedTree, call: impl FnOnce
         .flatten()
 }
 
-/// What the movies' asks read and write of the app besides the rules.
-#[derive(SystemParam)]
-pub(super) struct ActionFrame<'w, 's> {
-    input: ResMut<'w, crate::conversation::dialogue::DialogueInput>,
-    stage: ResMut<'w, crate::ui::stage::Stage>,
-    // The buttons' turn reads the graphics' frame time (+0x48, `RotatePaperdollLeftMessage` 0x007B2310), which a pause
-    // does not stop, as the interface's own (`drive`): character creation's mode turns the figure over the paused
-    // world.
-    time: Res<'w, Time<Real>>,
-    camera: MessageWriter<'w, crate::camera::CameraTarget>,
-    logged: Local<'s, std::collections::HashSet<String>>,
-    inputs: Res<'w, crate::input::Inputs>,
-}
-
 /// What the movies asked the engine to do. A click on a quickbar slot is `GameModeController.PerformAbility <ability>
 /// <creature> <item>`: aim.rs `perform_ability`, as the engine's `PerformAbilityMessage` handler (0x00711B50).
 /// Exclusive: each message is answered by the rules over the whole world (its scripts at once), between which the app's
 /// own answers are kept.
-pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
+pub(super) fn actions(world: &mut World, mut logged: Local<std::collections::HashSet<String>>) {
     if !super::scripts_ready(world)
         || !world.contains_resource::<Messages>()
         || !world.contains_resource::<SharedTree>()
         || !world.contains_resource::<crate::ui::saves::SaveJob>()
         || !world.contains_resource::<CharGenState>()
-        || frame.get_mut(world).is_err()
+        || !world.contains_resource::<crate::conversation::dialogue::DialogueInput>()
+        || !world.contains_resource::<crate::ui::stage::Stage>()
+        || !world.contains_resource::<Time<Real>>()
+        || !world.contains_resource::<bevy::prelude::Messages<crate::camera::CameraTarget>>()
+        || !world.contains_resource::<crate::input::Inputs>()
     {
         return;
     }
-    let messages = world.resource::<Messages>().clone();
+    let messages = world.resource::<Messages>();
+    if messages.0.lock().unwrap().is_empty() {
+        return;
+    }
+    let messages = messages.clone();
     let tree = world.resource::<SharedTree>().clone();
     // `MessageRegistry::DeliverPosted` 0x004D8380: the oldest first, and what is posted while one is delivered is
     // delivered in the same pass.
     while let Some(message) = paragon_gui::pointer::next_posted(&messages.0) {
-        if let Ok(mut f) = frame.get_mut(world) {
-            let dt = f.time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
-            if f.stage.message(&message, dt) {
+        // The paperdoll's turn uses the graphics' frame time, which runs through a pause (0x007B2310).
+        if let Some(time) = world.get_resource::<Time<Real>>() {
+            let dt = time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
+            if world
+                .get_resource_mut::<crate::ui::stage::Stage>()
+                .is_some_and(|mut stage| stage.message(&message, dt))
+            {
                 continue;
             }
         }
@@ -249,10 +246,9 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
         {
             // `PerformAbilityMessage` (ability, caster, item: the slot's SourceItem.ID, -1 or 0 for none), aim.rs.
             let word = |n: usize| args.split_whitespace().nth(n).and_then(|a| a.parse::<i64>().ok());
-            let force_self = frame.get_mut(world).is_ok_and(|f| {
-                f.inputs
-                    .is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget)
-            });
+            let force_self = world
+                .get_resource::<crate::input::Inputs>()
+                .is_some_and(|inputs| inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget));
             rules::with_scripts(world, |world, install, cache, talks| {
                 let caster = word(1)
                     .map(|c| c as u32)
@@ -314,16 +310,14 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
         {
             // `CenterOnObjectMessage` (0x0070C140): the object selected, the camera snapped to the controlled creature.
             let target = crate::ui::hud::center_on_object(rules::rules_mut(world), id as u32);
-            if let Ok(mut f) = frame.get_mut(world) {
-                f.camera.write(target);
-            }
+            world.write_message(target);
         } else if message.trim() == "GameModeController.SkipDialogMessage" {
             // The slideshow's click, Enter or Space (Slideshow.as's listener): `SkipDialogMessage`, the message the
             // Space binding sends (input_actions R140, 0x00892820), whose handler is
             // `GameModeDialog::HandleMessage_SkipDialogMessage` 0x0068DC10 (DAOLib dev/AUDIO.md): the line skipped, as
             // Space skips one.
-            if let Ok(mut f) = frame.get_mut(world) {
-                f.input.0 = Some(0);
+            if let Some(mut input) = world.get_resource_mut::<crate::conversation::dialogue::DialogueInput>() {
+                input.0 = Some(0);
             }
         } else if let Some(n) = message
             .strip_prefix("Conversation.SelectResponse ")
@@ -332,14 +326,15 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
             // A reply by its index; the movie's continue is the first of a line that has no reply (the vector's -1),
             // which the mode's `SelectResponseMessage` handler ignores unless the line shows "(Continue.)" (dialogue.rs
             // `choose`).
-            if let Ok(mut f) = frame.get_mut(world) {
-                f.input.0 = Some(n + 1);
+            if let Some(mut input) = world.get_resource_mut::<crate::conversation::dialogue::DialogueInput>() {
+                input.0 = Some(n + 1);
             }
-        } else if let Ok(mut f) = frame.get_mut(world) {
+        } else {
             // As the exe a message it has no class or receiver for comes to nothing; the log says which, once each.
-            let name = paragon_core::gui::panels::messages::name_of(&message).to_owned();
-            if f.logged.insert(name.clone()) {
-                if let Some(known) = paragon_core::gui::panels::messages::find(&name) {
+            let name = paragon_core::gui::panels::messages::name_of(&message);
+            if !logged.contains(name) {
+                logged.insert(name.to_owned());
+                if let Some(known) = paragon_core::gui::panels::messages::find(name) {
                     info!("gui: {name} ({}): no handler in Paragon: {message}", known.name);
                 } else {
                     info!("gui: unknown message {message}");

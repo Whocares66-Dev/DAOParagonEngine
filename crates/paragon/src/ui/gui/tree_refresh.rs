@@ -123,20 +123,21 @@ pub(super) fn refresh_tree(
         })
     });
     if let Some(area) = area
-        && area_names.0 != area.tag.to_ascii_lowercase()
+        && !area_names.0.eq_ignore_ascii_case(&area.tag)
     {
+        let tag = area.tag.to_ascii_lowercase();
         let name = install
             .0
-            .read(&format!("{}.are", area.tag.to_ascii_lowercase()))
+            .read(&format!("{tag}.are"))
             .ok()
             .and_then(|b| paragon_assets::Area::parse(&b).ok())
             .and_then(|a| a.name)
             .filter(|id| *id > 0)
             .and_then(|id| talks.string(id))
             .unwrap_or_default();
-        *area_names = (area.tag.to_ascii_lowercase(), name);
+        *area_names = (tag, name);
     }
-    tree.area = area_names.1.clone();
+    tree.area.clone_from(&area_names.1);
     tree.game_mode = w.game_mode_controller().mode();
     tree.saving_enabled = paragon_core::save::ask::saving_enabled(w);
     tree.completion = w.interface().completion;
@@ -365,7 +366,7 @@ pub(super) fn refresh_tree(
     // The bar `CCParty::RebuildBar` builds (0x00635B60), called at 0x0063623B by `SetPartyLeader` and at 0x006373B5 by
     // `OnSelectionChanged`.
     let bar = paragon_core::game::party::party_bar::party_bar(w); // 0x0063623B, 0x006373B5
-    let ids = bar.members.clone();
+    let ids = &bar.members;
     let data = crate::scripting::install_data::InstallData::new(&install.0, Some(&talks));
     let mut view = |id: u32| -> Option<Member> {
         let o = w.get(id)?;
@@ -713,16 +714,24 @@ pub(super) fn refreshed(
 
 /// `Refresh`'s write-back (0x007FB8CF, core's [`NewlyAcquiredShown`]): the items [`refresh_tree`] showed newly acquired
 /// made so in the world, right after the refresh that read them. A frame with none leaves the world unchanged.
-/// Exclusive: the write-back changes the rules' objects.
-pub(super) fn write_back_newly_acquired(world: &mut World) {
-    if !rules::has_rules(world)
-        || world
-            .get_resource::<NewlyAcquiredShown>()
-            .is_none_or(|shown| shown.0.is_empty())
-    {
+pub(super) fn write_back_newly_acquired(
+    shown: Option<ResMut<NewlyAcquiredShown>>,
+    objects: Option<Res<paragon_core::world::state::object_table::Objects>>,
+    mut items: Query<&mut paragon_core::game::items::ItemData>,
+) {
+    let (Some(mut shown), Some(objects)) = (shown, objects) else {
+        return;
+    };
+    if shown.0.is_empty() {
         return;
     }
-    world.resource_scope(|world, mut shown: Mut<NewlyAcquiredShown>| shown.write_back(rules::rules_mut(world)));
+    for entry in shown.0.drain(..).filter(|entry| entry.newly_acquired) {
+        if let Some(entity) = objects.entity(entry.id)
+            && let Ok(item) = items.get_mut(entity)
+        {
+            item.into_inner().newly_acquired = true;
+        }
+    }
 }
 
 /// A quickbar slot of an ability: its abi_base row's name, icon and the columns the movie reads.

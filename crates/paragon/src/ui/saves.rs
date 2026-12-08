@@ -791,10 +791,11 @@ pub fn run_jobs(world: &mut World) {
         let loaded = match crate::save::savegame::open(&name) {
             Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded),
             Err(e) => {
-                let talks = world.resource::<Talks>().clone();
-                rules::rules_mut(world)
-                    .interface_mut()
-                    .load_game_from_slot_unreadable(|id| talks.string(id));
+                world.resource_scope(|world, talks: Mut<Talks>| {
+                    rules::rules_mut(world)
+                        .interface_mut()
+                        .load_game_from_slot_unreadable(|id| talks.string(id));
+                });
                 Err(e)
             }
         };
@@ -881,10 +882,10 @@ pub fn write_picture_to(path: &std::path::Path, picture: Option<Vec<u8>>) {
 }
 
 fn refresh_world(world: &World) {
-    let tree = world.resource::<crate::ui::gui::SharedTree>().clone();
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    let talks = world.resource::<Talks>().clone();
-    refresh(&tree, rules::rules(world), &install, &talks, Choose::Keep); // DeleteSaveGame's CALL 0x006D174B
+    let tree = world.resource::<crate::ui::gui::SharedTree>();
+    let install = world.resource::<crate::world::level::Install>();
+    let talks = world.resource::<Talks>();
+    refresh(tree, rules::rules(world), &install.0, talks, Choose::Keep); // DeleteSaveGame's CALL 0x006D174B
 }
 
 /// A game loaded, by the load screen, the death screen's Load last save or the remote control (#159): every screen let

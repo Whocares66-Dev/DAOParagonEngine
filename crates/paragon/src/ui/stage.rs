@@ -223,17 +223,20 @@ fn open_creation(world: &mut World) {
     {
         return;
     }
-    let (Some(tree), Some(install)) = (
-        world.get_resource::<SharedTree>().cloned(),
-        world
-            .get_resource::<crate::world::level::Install>()
-            .map(|i| i.0.clone()),
+    let (Some(tree), Some(install), Some(stage)) = (
+        world.get_resource::<SharedTree>(),
+        world.get_resource::<crate::world::level::Install>(),
+        world.get_resource::<Stage>(),
     ) else {
         return;
     };
-    let open = open(&tree);
-    world.try_resource_scope(|world, mut stage: Mut<Stage>| {
-        if open && !stage.was_open {
+    let open = open(tree);
+    if open == stage.was_open {
+        return;
+    }
+    let install = install.0.clone();
+    world.resource_scope(|world, mut stage: Mut<Stage>| {
+        if open {
             // Creation opens: its paperdoll made anew (`GUICharGen::OnShow` 0x007354D0), then `Setup` (0x007BB890): the
             // camera placed at once, the figure at its mark as the waypoint has it (the shown area's waypoint
             // `char_chargen`, or that waypoint's place and turn as the area's file has them, `MARK` and `MARK_TURN`,
@@ -290,10 +293,10 @@ fn keep_figure(
     }
     let world = rules::rules(world);
     let look = crate::creature::character::hero_look(world);
-    if figures.iter().next().is_some_and(|(_, f)| f.look == look) {
-        return;
-    }
-    if let Some((old, _)) = figures.iter().next() {
+    if let Some((old, figure)) = figures.iter().next() {
+        if figure.look == look {
+            return;
+        }
         commands.entity(old).despawn();
     }
     let (appearance, gender) = match &look {
