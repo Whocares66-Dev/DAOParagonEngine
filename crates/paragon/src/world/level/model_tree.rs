@@ -6,7 +6,7 @@ use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::world::level::figure_materials::tint_mask_in_mode;
 use crate::world::level::lights::ObjectLighting;
-use crate::world::level::loader::Loader;
+use crate::world::level::loader::{Loader, ascii_lowercase};
 use crate::world::level::mesh::apply_morph_vertices;
 use crate::world::level::quat;
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
@@ -125,26 +125,26 @@ pub(super) fn spawn_model_tree(
     skeleton: bool,
 ) -> usize {
     let _phase = paragon_assets::profile::phase("spawn_model_tree (self)");
-    let Some(model) = loader.model(file) else {
+    let Some(model) = loader.draw_model(file) else {
         return 0;
     };
-    let (mesh_file, nodes, bones) = {
+    let nodes = {
         let _phase = paragon_assets::profile::phase("model nodes/bones (shim)");
-        (model.mesh_file(), model.nodes(), model.bones())
+        model.nodes()
     };
     // Its crust hooks' ids (MMHNodeCrustHookID), where it has any: what a crust effect's own hooks
     // follow (vfx.rs). The model reader doesn't give them; core's effect reader reads any model.
     let effect = if nodes.iter().any(|n| n.kind == "crst") {
         loader
             .install
-            .read(&format!("{}.mmh", file.to_ascii_lowercase()))
+            .read(&format!("{}.mmh", ascii_lowercase(file)))
             .and_then(|bytes| paragon_assets::Effect::parse(&bytes))
             .ok()
     } else {
         None
     };
     // The model's Object is flagged 0x10000 by any prop-class mesh, and the area's ambient reaches all of its meshes.
-    let owner_prop = loader.owner_prop(&nodes);
+    let owner_prop = model.owner_prop(loader);
     let flagged = (lighting.owner_prop != owner_prop).then(|| ObjectLighting {
         lamps: lighting.lamps.clone(),
         ambient: lighting.ambient,
@@ -152,46 +152,50 @@ pub(super) fn spawn_model_tree(
         owner_prop,
     });
     let lighting = flagged.as_ref().unwrap_or(lighting);
-    let file_key = file.to_ascii_lowercase();
+    let file_key = ascii_lowercase(file);
+    let part_tint = assembly.tints.get(file_key.as_ref());
+    let item_tint = assembly.item_tints.get(file_key.as_ref());
+    let item_slot = item_tint.and_then(|_| assembly.item_slots.get(file_key.as_ref()).copied());
     let has_node = |name: &str| nodes.iter().any(|x| x.name.eq_ignore_ascii_case(name));
     let mut spawned: Vec<(Entity, Mat4)> = Vec::with_capacity(nodes.len());
-    for node in &nodes {
+    for node in nodes {
         let local = Transform {
             translation: Vec3::from_array(node.translation),
             rotation: quat(node.rotation),
             scale: Vec3::splat(node.scale),
         };
-        let key = node.name.to_ascii_lowercase();
-        assembly.written.entry(key.clone()).or_insert_with(|| node.name.clone());
+        let key = ascii_lowercase(&node.name);
+        let key = key.as_ref();
+        assembly.written.entry_ref(key).or_insert_with(|| node.name.clone());
         if let Some(p) = node.parent {
             assembly
                 .parent_of
-                .entry(key.clone())
+                .entry_ref(key)
                 .or_insert_with(|| nodes[p].name.to_ascii_lowercase());
         }
         // The skin is bound to the bones' rest with the morph's offsets (the engine's rest, which
         // its skinning inverts), so an offset moves the pivot a clip turns a bone about, not the
         // vertices at rest: the morph's vertices are already where the face is.
         let posed = Transform {
-            translation: local.translation + assembly.offsets.get(&key).copied().unwrap_or_default(),
+            translation: local.translation + assembly.offsets.get(key).copied().unwrap_or_default(),
             ..local
         };
         let rest = node.parent.map_or(Mat4::IDENTITY, |p| spawned[p].1) * posed.to_matrix();
         if assembly.lower_head
             && node.bone.is_some()
-            && let Some(&shared) = assembly.face_bones.get(&key)
+            && let Some(&shared) = assembly.face_bones.get(key)
         {
             spawned.push((shared, rest));
             continue;
         }
         if !skeleton
             && node.bone.is_some()
-            && let Some(&shared) = assembly.bones.get(&key)
+            && let Some(&shared) = assembly.bones.get(key)
         {
             // A head part's bone rests where the head model has it, the morph's offset added.
             if assembly.head_part {
                 commands.entity(shared).insert(posed);
-                assembly.translations.insert(key, posed.translation);
+                assembly.translations.entry_ref(key).insert(posed.translation);
             }
             spawned.push((shared, rest));
             continue;
@@ -221,7 +225,7 @@ pub(super) fn spawn_model_tree(
             ));
         }
         if assembly.head_part {
-            assembly.face_bones.insert(key.clone(), entity.id());
+            assembly.face_bones.entry_ref(key).insert(entity.id());
         }
         if skeleton {
             if assembly.root.is_none()
@@ -232,16 +236,16 @@ pub(super) fn spawn_model_tree(
             {
                 assembly.root = Some(entity.id());
             }
-            assembly.translations.insert(key.clone(), posed.translation);
-            assembly.rest.insert(key.clone(), rest);
-            assembly.bones.insert(key, entity.id());
+            assembly.translations.entry_ref(key).insert(posed.translation);
+            assembly.rest.entry_ref(key).insert(rest);
+            assembly.bones.entry_ref(key).insert(entity.id());
         }
         spawned.push((entity.id(), rest));
     }
     let mut drawn = 0;
     for (i, (node, &(mesh_entity, mesh_rest))) in nodes.iter().zip(&spawned).enumerate() {
         if node.kind == "nclt"
-            && let Some(cloth) = model.cloth(i)
+            && let Some(cloth) = model.source.cloth(i)
         {
             if loader.spawn_cloth(&mut commands.entity(mesh_entity), &cloth, lighting) {
                 drawn += 1;
@@ -249,23 +253,24 @@ pub(super) fn spawn_model_tree(
             continue;
         }
         let Some(mesh) = &node.mesh else { continue };
-        let Some((mut handle, _, _)) = loader.chunk(&mesh_file, &mesh.chunk, false) else {
+        let Some((mut handle, _, _)) = loader.chunk(&model.mesh_file, &mesh.chunk, false) else {
             continue;
         };
         // The morph put on the mesh node (`apply_morph`, ObjectNodeMesh::ApplyMorph 0x0055B540, in its mode 0: a figure
         // is spawned anew, not unmorphed): its own parameters on the node's material instance (`apply_material_params`
         // 0x005696E0), and its places for the node where it has them, where they fit its chunk.
-        let node_key = node.name.to_ascii_lowercase();
+        let node_key = ascii_lowercase(&node.name);
+        let node_key = node_key.as_ref();
         let mut own = assembly
             .parameters
-            .get(&node_key)
+            .get(node_key)
             .map_or_else(Cow::default, Cow::Borrowed);
         // The head's setup writes its tint mask and colours over the morph's parameters.
         let (setup_mask, setup_colours) =
             setup_head_parts_on_node(&assembly.head_setup, &node.name, has_node, &mut own);
-        if assembly.places.get(&node_key).is_some_and(|p| !p.is_empty())
+        if !assembly.places.is_empty()
             && let Some(original) = loader.meshes.get(&handle)
-            && let Some(morphed) = apply_morph_vertices(&assembly.places, &node.name, original)
+            && let Some(morphed) = apply_morph_vertices(&assembly.places, node_key, original)
         {
             handle = loader.meshes.add(morphed);
         }
@@ -303,19 +308,20 @@ pub(super) fn spawn_model_tree(
         // for the stand-in material both paths draw them with, until those families are ported.
         // The morph's own parameters for the mesh node (`own`, above) come first (its tint array is the toolset's
         // baking of the tint files, alpha's pair the skin's), the part's tint file after.
+        // The map visits Vector4Array before Vector4, so the array wins when both have this name.
         let vector = |name: &str| {
-            [ParameterKind::Vector4Array, ParameterKind::Vector4]
-                .into_iter()
-                .find_map(|kind| {
-                    own.iter().find_map(|((k, n), value)| match value {
-                        MorphValue::Vectors(v) if *k == kind && n == name => Some(v.as_slice()),
-                        _ => None,
-                    })
-                })
+            own.iter().find_map(|((kind, key), value)| match value {
+                MorphValue::Vectors(v)
+                    if matches!(kind, ParameterKind::Vector4Array | ParameterKind::Vector4) && key == name =>
+                {
+                    Some(v.as_slice())
+                }
+                _ => None,
+            })
         };
         let tint = vector("mml_vtintmaskcolours")
             .map(convert::tint_of)
-            .or_else(|| assembly.tints.get(&file_key).copied())
+            .or(part_tint.copied())
             .or_else(|| {
                 // A morph-less head's part the setup wrote no colours on (a kind H's face with no tattoo): its
                 // material's own.
@@ -330,7 +336,7 @@ pub(super) fn spawn_model_tree(
                     tint,
                     facial_hair_colour: assembly
                         .facial_hair
-                        .get(&node_key)
+                        .get(node_key)
                         .copied()
                         .or_else(|| {
                             vector("g_vfacialhaircolour")
@@ -368,18 +374,8 @@ pub(super) fn spawn_model_tree(
         {
             materials.vanilla = Vanilla::Character(tinted);
         } else if let Vanilla::Character(made) = &materials.vanilla
-            && let item = assembly.item_tints.get(&file_key).filter(|_| {
-                tint_block_names(
-                    assembly.item_slots.get(&file_key).copied(),
-                    &nodes,
-                    &node.name,
-                )
-            }).or(assembly.weapon_tint.as_ref())
-            && let skin = if takes_morph_skin(&node.name, has_node) {
-                assembly.morph_skin.or(assembly.skin)
-            } else {
-                assembly.skin
-            }
+            && let item = item_tint.filter(|_| tint_block_names(item_slot, nodes, &node.name)).or(assembly.weapon_tint.as_ref())
+            && let skin = assembly.morph_skin.filter(|_| takes_morph_skin(&node.name, has_node)).or(assembly.skin)
             // The colours the head's setup gave the node (a whole model's `mesh1`, its body's block), set after any
             // item's block (the slot 0x18 call follows ApplyMaterialOverrides').
             && let setup_tint = tint.filter(|_| setup_colours)
@@ -442,6 +438,7 @@ pub(super) fn spawn_model_tree(
             }
         }
         let skin = skinned.then(|| {
+            let bones = model.bones();
             let mut joints = Vec::with_capacity(mesh.bones_used.len());
             let mut inverse = Vec::with_capacity(mesh.bones_used.len());
             for &bone in &mesh.bones_used {
@@ -550,11 +547,11 @@ pub(super) fn morph_node_parameters(read: paragon_assets::MorphParameters) -> Mo
 /// a family the vanilla path has (the Ch2 family, Face2.psh, Hair2.psh); a part with one that is not is drawn with its
 /// level 0 file at every distance.
 pub(super) fn lod_drawable(loader: &mut Loader, file: &str) -> bool {
-    let Some(model) = loader.model(file) else {
+    let Some(model) = loader.draw_model(file) else {
         return false;
     };
     model.nodes().iter().filter_map(|n| n.mesh.as_ref()).all(|mesh| {
-        let lower = mesh.material.to_ascii_lowercase();
+        let lower = ascii_lowercase(&mesh.material);
         let key = lower.strip_suffix(".mao").unwrap_or(&lower);
         loader.object(key).is_none_or(|o| {
             !matches!(o.vertex_shader.as_str(), "char2.vsh" | "hair2.vsh")

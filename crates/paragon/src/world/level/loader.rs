@@ -13,17 +13,18 @@ use crate::world::level::material_object::{MaterialObject, StaticKey};
 use crate::world::level::mesh::build_chunk;
 use crate::world::level::pictures::{Pending, put_pictures};
 use crate::world::level::prepared::Prepared;
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::{Equivalent, HashMap};
 use bevy::prelude::*;
-use paragon_assets::{Index, Materials, Model};
+use paragon_assets::{Index, LevelLayout, Materials, Model, Node, Room};
 use paragon_core::rendering::lights::node::{Body, PointLight as ScoredLight, RoomLights, point_score};
 use paragon_core::rendering::scene_object::{self, ObjectBounds};
-use std::sync::Arc;
+use std::borrow::Cow;
+use std::sync::{Arc, OnceLock};
 
 /// What a level's spawn reads more than once: each model, mesh chunk, material and texture once.
 #[derive(Default)]
 pub(super) struct Cache {
-    pub(super) models: HashMap<String, Option<Arc<Model>>>,
+    pub(super) models: HashMap<String, Option<Arc<DrawModel>>>,
     /// Each model's box as its blueprint holds it ([`Loader::model_box`]).
     boxes: HashMap<String, [[f32; 4]; 2]>,
     meshes: HashMap<String, Option<Arc<paragon_assets::Mesh>>>,
@@ -62,6 +63,91 @@ pub(super) struct Cache {
     pub(super) bakes: HashMap<String, Handle<Image>>,
     /// The creatures' files made ready on the pool ahead of their drawing ([`Loader::prepare_creatures`]).
     pub(super) prepared: Prepared,
+}
+
+/// The parsed model and the drawing data the asset shim builds from it on demand.
+pub(super) struct DrawModel {
+    pub(super) source: Arc<Model>,
+    pub(super) mesh_file: String,
+    nodes: OnceLock<Vec<Node>>,
+    bones: OnceLock<Vec<Option<usize>>>,
+    owner_prop: OnceLock<bool>,
+}
+
+impl DrawModel {
+    pub(super) fn nodes(&self) -> &[Node] {
+        self.nodes.get_or_init(|| self.source.nodes())
+    }
+
+    pub(super) fn bones(&self) -> &[Option<usize>] {
+        self.bones.get_or_init(|| self.source.bones())
+    }
+
+    pub(super) fn owner_prop(&self, loader: &mut Loader) -> bool {
+        *self.owner_prop.get_or_init(|| loader.owner_prop(self.nodes()))
+    }
+}
+
+pub(super) fn ascii_lowercase(name: &str) -> Cow<'_, str> {
+    if name.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(name.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(name)
+    }
+}
+
+pub(super) fn room_ids(layout: Option<&LevelLayout>) -> HashMap<Cow<'_, str>, i32> {
+    layout.map_or_default(|layout| {
+        layout
+            .rooms
+            .iter()
+            .map(|(id, file)| (ascii_lowercase(file), *id))
+            .collect()
+    })
+}
+
+pub(super) fn room_id(ids: &HashMap<Cow<'_, str>, i32>, file: &str) -> Option<i32> {
+    // The install index lists room files in ASCII lower case.
+    ids.get(file.strip_suffix(".rml").unwrap_or(file)).copied()
+}
+
+/// Decodes the rooms and any extra data the caller needs from their bytes on the compute pool.
+pub(super) fn read_rooms<T: Send + 'static>(
+    install: &Index,
+    level: &str,
+    extra: impl Fn(&[u8]) -> T + Sync,
+) -> Vec<(String, Result<(Room, T), paragon_assets::Error>)> {
+    let extra = &extra;
+    // Scoped tasks spawned directly by this closure return in submission order.
+    bevy::tasks::ComputeTaskPool::get().scope(|scope| {
+        for name in super::room_names(install, level) {
+            scope.spawn(async move {
+                let result = install.read(&name).and_then(|bytes| {
+                    let extra = extra(&bytes);
+                    Room::parse(&bytes).map(|room| (room, extra))
+                });
+                (name, result)
+            });
+        }
+    })
+}
+
+#[derive(Hash)]
+struct ChunkKey<'a>(&'a str, &'a str);
+
+impl Equivalent<(String, String)> for ChunkKey<'_> {
+    fn equivalent(&self, key: &(String, String)) -> bool {
+        self.0 == key.0 && self.1 == key.1
+    }
+}
+
+#[derive(Hash)]
+struct PreparedChunkKey<'a>(&'a str, &'a str, bool);
+
+impl Equivalent<(String, String, bool)> for PreparedChunkKey<'_> {
+    fn equivalent(&self, key: &(String, String, bool)) -> bool {
+        self.0 == key.0 && self.1 == key.1 && self.2 == key.2
+    }
 }
 
 /// A model, mesh file or chunk's mesh as read on the main thread or made ready on the pool, its error as text.
@@ -165,44 +251,60 @@ impl Loader<'_> {
     /// Waits for the pool's work and puts its pictures in the assets; a failed one leaves a black pixel and a warning.
     fn finish(&mut self) {
         let _phase = paragon_assets::profile::phase("waiting for the pool's pictures");
-        for Pending { handles, task } in std::mem::take(&mut self.pending) {
-            let ids: Vec<AssetId<Image>> = handles.iter().map(Handle::id).collect();
+        let mut ids = Vec::new();
+        for Pending { handles, task } in self.pending.drain(..) {
+            ids.clear();
+            ids.extend(handles.iter().map(Handle::id));
             put_pictures(self.images, self.picture_stats, &ids, task.made());
         }
     }
 
     pub(super) fn model(&mut self, name: &str) -> Option<Arc<Model>> {
-        let key = name.to_ascii_lowercase();
-        if let Some(found) = self.cache.models.get(&key) {
-            return found.clone();
-        }
-        let made = match self.cache.prepared.models.remove(&key) {
-            Some(made) => made,
-            None => read_model(self.install, &key),
-        };
-        let model = made
-            .map_err(|e| self.cache.missing.push(format!("{key}.mmh: {e}")))
-            .ok();
-        self.cache.models.insert(key, model.clone());
-        model
+        self.draw_model(name).map(|model| model.source.clone())
+    }
+
+    pub(super) fn draw_model(&mut self, name: &str) -> Option<Arc<DrawModel>> {
+        let key = ascii_lowercase(name);
+        let Cache {
+            models,
+            prepared,
+            missing,
+            ..
+        } = &mut self.cache;
+        models
+            .entry_ref(key.as_ref())
+            .or_insert_with(|| {
+                prepared
+                    .models
+                    .remove(key.as_ref())
+                    .unwrap_or_else(|| read_model(self.install, &key))
+                    .map(|source| {
+                        Arc::new(DrawModel {
+                            mesh_file: source.mesh_file(),
+                            source,
+                            nodes: OnceLock::new(),
+                            bones: OnceLock::new(),
+                            owner_prop: OnceLock::new(),
+                        })
+                    })
+                    .map_err(|e| missing.push(format!("{key}.mmh: {e}")))
+                    .ok()
+            })
+            .clone()
     }
 
     /// A model's box as its blueprint holds it: its file's last `bbox` as the readers meet it
     /// (`ModelHierarchyReader::ReadNodeBoundingBox` 0x0058D2F0, `paragon_formats::model`), the blueprint's zeros where
     /// the file has none or fails to read.
     pub(super) fn model_box(&mut self, name: &str) -> [[f32; 4]; 2] {
-        let key = name.to_ascii_lowercase();
-        if let Some(found) = self.cache.boxes.get(&key) {
-            return *found;
-        }
-        let read = self
-            .install
-            .read(&format!("{key}.mmh"))
-            .ok()
-            .and_then(|bytes| paragon_formats::model::read(&bytes).ok())
-            .map_or([[0.0; 4]; 2], |hierarchy| hierarchy.bounding_box);
-        self.cache.boxes.insert(key, read);
-        read
+        let key = ascii_lowercase(name);
+        *self.cache.boxes.entry_ref(key.as_ref()).or_insert_with(|| {
+            self.install
+                .read(&format!("{key}.mmh"))
+                .ok()
+                .and_then(|bytes| paragon_formats::model::read(&bytes).ok())
+                .map_or([[0.0; 4]; 2], |hierarchy| hierarchy.bounding_box)
+        })
     }
 
     /// The Object a model and the parts merged into it make (`ObjectBlueprint::Instantiate` 0x00568590): its box, the
@@ -213,51 +315,54 @@ impl Loader<'_> {
     pub(super) fn object_bounds(&mut self, models: &[String]) -> Option<ObjectBounds> {
         let (first, parts) = models.split_first()?;
         let blueprint = self.model_box(first);
-        let parts: Vec<[[f32; 4]; 2]> = parts.iter().map(|part| self.model_box(part)).collect();
+        let parts = parts.iter().map(|part| self.model_box(part));
         let mut bounds = ObjectBounds::instantiate(blueprint, parts);
         bounds.flags |= scene_object::FLAG_0X100;
         let prop = models
             .iter()
-            .any(|model| self.model(model).is_some_and(|read| self.owner_prop(&read.nodes())));
+            .any(|model| self.draw_model(model).is_some_and(|read| read.owner_prop(self)));
         if prop {
             bounds.flags |= scene_object::KEEPS_SPHERE;
         }
         Some(bounds)
     }
 
-    fn mesh_file(&mut self, name: &str) -> Option<Arc<paragon_assets::Mesh>> {
-        let mut key = name.to_ascii_lowercase();
-        if !key.ends_with(".msh") {
-            key.push_str(".msh");
-        }
-        if let Some(found) = self.cache.meshes.get(&key) {
-            return found.clone();
-        }
-        let made = match self.cache.prepared.meshes.remove(&key) {
-            Some(made) => made,
-            None => read_mesh(self.install, &key),
-        };
-        let mesh = made.map_err(|e| self.cache.missing.push(format!("{key}: {e}"))).ok();
-        self.cache.meshes.insert(key, mesh.clone());
-        mesh
-    }
-
     /// One chunk of a mesh file as a Bevy mesh (positions, normals, tangents, both texture
     /// coordinates), with its box.
     pub(super) fn chunk(&mut self, mesh_file: &str, chunk: &str, colours: bool) -> Option<(Handle<Mesh>, Vec3, Vec3)> {
-        let key = (mesh_file.to_ascii_lowercase(), chunk.to_ascii_lowercase());
-        if let Some(found) = self.cache.chunks.get(&key) {
-            return found.clone();
-        }
-        let built = self.mesh_file(mesh_file).and_then(|file| {
-            let made = match self
-                .cache
-                .prepared
-                .chunks
-                .remove(&(key.0.clone(), key.1.clone(), colours))
-            {
+        use bevy::platform::collections::hash_map::EntryRef;
+
+        let file = ascii_lowercase(mesh_file);
+        let name = ascii_lowercase(chunk);
+        let key = ChunkKey(&file, &name);
+        let Cache {
+            chunks,
+            meshes,
+            prepared,
+            missing,
+            ..
+        } = &mut self.cache;
+        let entry = match chunks.entry_ref(&key) {
+            EntryRef::Occupied(entry) => return entry.get().clone(),
+            EntryRef::Vacant(entry) => entry,
+        };
+        let resource = if file.ends_with(".msh") {
+            Cow::Borrowed(file.as_ref())
+        } else {
+            Cow::Owned(format!("{file}.msh"))
+        };
+        let mesh = meshes.entry_ref(resource.as_ref()).or_insert_with(|| {
+            prepared
+                .meshes
+                .remove(resource.as_ref())
+                .unwrap_or_else(|| read_mesh(self.install, &resource))
+                .map_err(|e| missing.push(format!("{resource}: {e}")))
+                .ok()
+        });
+        let built = mesh.as_deref().and_then(|mesh| {
+            let made = match prepared.chunks.remove(&PreparedChunkKey(&file, &name, colours)) {
                 Some(made) => made,
-                None => build_named_chunk(&file, chunk, colours),
+                None => build_named_chunk(mesh, chunk, colours),
             };
             made.map(|(mesh, low, high)| {
                 let _phase = paragon_assets::profile::phase("meshes.add");
@@ -265,9 +370,9 @@ impl Loader<'_> {
             })
         });
         if built.is_none() {
-            self.cache.missing.push(format!("{mesh_file}: chunk {chunk}"));
+            missing.push(format!("{mesh_file}: chunk {chunk}"));
         }
-        self.cache.chunks.insert(key, built.clone());
+        entry.insert_with_key((key.0.to_owned(), key.1.to_owned()), built.clone());
         built
     }
 }
@@ -275,6 +380,25 @@ impl Loader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn borrowed_chunk_keys_match_owned_keys_and_keep_prepared_colours_distinct() {
+        let file = ascii_lowercase("Test.MSH");
+        let chunk = ascii_lowercase("Chunk01");
+        let built: HashMap<_, _> = [(("test.msh".to_owned(), "chunk01".to_owned()), 1)]
+            .into_iter()
+            .collect();
+        assert_eq!(built.get(&ChunkKey(&file, &chunk)), Some(&1));
+
+        let mut prepared: HashMap<_, _> = [
+            (("test.msh".to_owned(), "chunk01".to_owned(), false), 2),
+            (("test.msh".to_owned(), "chunk01".to_owned(), true), 3),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(prepared.remove(&PreparedChunkKey(&file, &chunk, true)), Some(3));
+        assert_eq!(prepared.remove(&PreparedChunkKey(&file, &chunk, false)), Some(2));
+    }
 
     #[test]
     fn level_draws_keep_every_scoring_static_lamp_in_reachable_rooms() {

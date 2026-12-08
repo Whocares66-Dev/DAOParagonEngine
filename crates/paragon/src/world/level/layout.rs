@@ -4,46 +4,31 @@ use crate::render::material::{
     DefaultTextures,
     static_mesh::{DaoStatic, SceneLights as GpuSceneLights, StaticInstances},
 };
-use crate::render::render_path::{AreaLight, AreaLook, PathMaterials, Vanilla};
-use crate::render::state::Sampler;
-use crate::vector::ToCore;
+use crate::render::render_path::{AreaLight, AreaLook};
 use crate::world::level::drawing::StaticLevelLamps;
 use crate::world::level::lights::{
-    LevelBody, LevelChoice, LevelLights, ObjectLighting, RoomsLights, SceneLights, area_look, draw_lamp, light_subsets,
-    room_lights, scene_layout,
+    LevelLights, ObjectLighting, RoomsLights, SceneLights, area_look, draw_lamp, light_subsets, room_lights,
+    scene_layout,
 };
-use crate::world::level::loader::{Cache, Loader, static_lamps};
+use crate::world::level::loader::{Cache, Loader, ascii_lowercase, read_rooms, room_id, room_ids};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
-use crate::world::level::pictures::read_image;
-use crate::world::level::{GameDir, Install, LevelBounds, LevelName, LevelRoot, MaterialDefinitions, quat, room_names};
-use bevy::math::Rect;
+use crate::world::level::{GameDir, Install, LevelBounds, LevelName, LevelRoot, MaterialDefinitions};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
-use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_assets::{Index, LevelLayout, Room};
-use paragon_core::rendering::lights::node::{Body, RoomLights};
+use paragon_assets::LevelLayout;
+use paragon_core::rendering::lights::node::RoomLights;
 use std::f32::consts::FRAC_PI_2;
 use std::time::Instant;
 
-/// Which nodes of a placed room model, one bool a node in list order, are told its `EnvModelInstanceID` as their
-/// texture variant. `ApplyLightmapsOrTextureVariant` (0x00573380) gives the id to the model's new object only when the
-/// model has no atlas records and the id is not empty (0x005733A6); the object, whose variant is empty until then,
-/// tells its mesh nodes (`Object::SetTextureVariant` 0x005459E0, `set_texture_variant`).
-pub(super) fn variant_told(placed: &paragon_assets::Placed, nodes: &[paragon_assets::Node]) -> Vec<bool> {
-    let tell_meshes = tells_texture_variant(placed);
-    nodes.iter().map(|node| tell_meshes && node.mesh.is_some()).collect()
-}
+mod rooms;
+mod trees;
 
-fn tells_texture_variant(placed: &paragon_assets::Placed) -> bool {
+/// With no atlas records and a nonempty EnvModelInstanceID, the object tells its mesh nodes that texture variant
+/// (`ApplyLightmapsOrTextureVariant` 0x00573380, `Object::SetTextureVariant` 0x005459E0).
+pub(super) fn tells_texture_variant(placed: &paragon_assets::Placed) -> bool {
     placed.parts.is_empty() && !placed.instance_id.is_empty()
 }
-
-/// The EnvModelCutAwayOverride for which a room's model creation calls `Object::SetEnvModelCutAwayOverride` with false
-/// (0x0053A73D): none of the model's meshes cut away.
-const ENV_MODEL_CUT_AWAY_NONE: u8 = 1;
-/// The EnvModelCutAwayOverride for which it calls it with true (0x0053A745): all of the model's meshes cut away.
-const ENV_MODEL_CUT_AWAY_ALL: u8 = 2;
 
 pub fn spawn_level(
     mut commands: Commands,
@@ -148,7 +133,7 @@ pub fn spawn_level(
     *look = loader.look;
     // The area's world wind (core's `Wind::load_wind`, `ChunkManager::LoadWind` 0x005C8830): its file's cloth block,
     // which each cloth takes at its first update (render/cloth.rs), replacing the earlier area's.
-    let wind_name = level_layout.as_ref().map_or_default(|l| l.wind.to_ascii_lowercase());
+    let wind_name = level_layout.as_ref().map_or_default(|l| ascii_lowercase(&l.wind));
     commands.insert_resource(crate::render::cloth::LevelClothWind(
         paragon_core::physics::cloth_wind::world_wind(&wind_name, |w| {
             let file;
@@ -216,46 +201,31 @@ pub fn spawn_level(
     let lightmap_srgb = !crate::render::frame_space::vanilla_gamma_enabled();
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
     // Each room's number in the layout's room list, by its definition's name (rooms.rs).
-    let room_ids: HashMap<String, i32> = level_layout.as_ref().map_or_default(|l| {
-        l.rooms
-            .iter()
-            .map(|(id, file)| (file.to_ascii_lowercase(), *id))
-            .collect()
-    });
     let rooms_phase = paragon_assets::profile::phase("rooms read");
+    let room_ids = room_ids(level_layout.as_ref());
     let mut light_vis = HashMap::with_capacity(room_ids.len());
     let mut shadow_rooms = HashMap::with_capacity(room_ids.len());
-    let names = room_names(&install.0, &level.0);
-    let mut decoded = bevy::tasks::ComputeTaskPool::get().scope(|s| {
-        for (idx, name) in names.into_iter().enumerate() {
-            let index = &install.0;
-            s.spawn(async move {
-                let res = index.read(&name).and_then(|bytes| {
-                    let shadow = crate::render::shadow::dyn_shadow_of(&bytes);
-                    Room::parse(&bytes).map(|room| (room, shadow))
-                });
-                (idx, name, res)
-            });
-        }
-    });
-    decoded.sort_unstable_by_key(|(idx, _, _)| *idx);
-    let mut rooms = Vec::with_capacity(decoded.len());
+    let decoded = read_rooms(&install.0, &level.0, crate::render::shadow::dyn_shadow_of);
     let mut ids = Vec::with_capacity(decoded.len());
-    for (_, name, result) in decoded {
-        match result {
+    let rooms: Vec<_> = decoded
+        .into_iter()
+        .filter_map(|(name, result)| match result {
             Ok((room, shadow)) => {
-                // The install index lists room files in ASCII lower case.
-                let id = room_ids.get(name.strip_suffix(".rml").unwrap_or(&name)).copied();
+                let id = room_id(&room_ids, &name);
                 if let Some(id) = id {
                     light_vis.insert(id, room.light_vis());
                     shadow_rooms.extend(shadow.map(|s| (id, s)));
                 }
                 ids.push(id);
-                rooms.push((name, room));
+                Some((name, room))
             }
-            Err(e) => warn!("{name}: {e}"),
-        }
-    }
+            Err(e) => {
+                warn!("{name}: {e}");
+                None
+            }
+        })
+        .collect();
+    drop(room_ids);
 
     drop(rooms_phase);
     // Every room's lamps and ambient light first: an object near a room's edge is lit by the next
@@ -321,366 +291,37 @@ pub fn spawn_level(
         // bits 1 and 2 of the flags at 0x00C1E7E4 (0x00453935, 0x0045393D; the options' `Quality`, shadow.rs).
         commands.spawn((crate::render::shadow::vanilla_sun(Vec3::NEG_Z), ChildOf(world)));
     }
-    let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
-    let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-    // The rooms' animation trees, each read once for the models' default animations (room_anim.rs).
-    let mut room_trees = crate::world::room_anim::RoomTrees::default();
-    let mut cut_aways = Vec::new();
-    let mut entities: Vec<Entity> = Vec::new();
-    // Each node's place in the level, its parents' composed, for the lamps it is given.
-    let mut matrices: Vec<Mat4> = Vec::new();
-    for ((room_name, room), room_id) in rooms.iter().zip(ids) {
-        let (at, turn) = room.transform();
-        let turn = quat(turn);
-        let room_matrix = Mat4::from_rotation_translation(turn, Vec3::from_array(at));
-        let room_lighting = |loader: &Loader, body: LevelBody| {
-            let LevelBody {
-                centre,
-                radius,
-                room,
-                owner_prop,
-                ..
-            } = body;
-            let LevelChoice { probe, ambient, .. } = scene.level_choice(body);
-            ObjectLighting {
-                lamps: static_lamps(
-                    &loader.lamps,
-                    &static_rooms,
-                    &Body {
-                        centre: centre.core(),
-                        radius,
-                        room,
-                    },
-                ),
-                // ChooseForLevel fills the ambient group only for the prop-class Object flag 0x10000.
-                // The whole level's ambient list is scored without a room, distance or size test.
-                ambient: if owner_prop {
-                    override_ambient.unwrap_or(ambient)
-                } else {
-                    Vec3::ZERO
-                },
-                probe,
-                owner_prop,
-            }
-        };
-        let room_entity = commands
-            .spawn((
-                Name::new(room_name.clone()),
-                Transform {
-                    translation: Vec3::from_array(at),
-                    rotation: turn,
-                    ..default()
-                },
-                Visibility::default(),
-                ChildOf(world),
-            ))
-            .id();
-        if let Some(id) = room_id {
-            commands.entity(room_entity).insert(crate::world::rooms::RoomNode(id));
-        }
+    let rooms::RoomDraw {
+        placed_count,
+        drawn,
+        ported,
+        bounds: placed_bounds,
+    } = rooms::spawn(
+        &mut commands,
+        &mut loader,
+        world,
+        &rooms,
+        &ids,
+        &scene,
+        &static_rooms,
+        override_ambient,
+        lightmaps,
+        lightmap_srgb,
+    );
 
-        let models = {
-            let _phase = paragon_assets::profile::phase("room.models() (shim)");
-            room.models()
-        };
-        for placed in &models {
-            placed_count += 1;
-            // As core's level::InLevel places it, then into Bevy's space: (x, y, z) is (x, z, -y).
-            let p = turn * Vec3::from_array(placed.at) + Vec3::from_array(at);
-            let p = Vec3::new(p.x, p.z, -p.y);
-            (low, high) = (low.min(p), high.max(p));
-        }
-        // The records that get a model object, in the list's order (0x005CEA80).
-        let made = paragon_core::world::level_files::load_rml(models, |p| p.file.as_str(), |p| loader.model(&p.file));
-        for (mut placed, model) in made {
-            let placed_entity = commands
-                .spawn((
-                    Name::new(placed.file.clone()),
-                    Transform {
-                        translation: Vec3::from_array(placed.at),
-                        rotation: quat(placed.turn),
-                        scale: Vec3::splat(placed.scale),
-                    },
-                    Visibility::default(),
-                    ChildOf(room_entity),
-                ))
-                .id();
-            // For a scale other than 1 the game's world bounding sphere (core's `get_world_bounding_sphere`,
-            // 0x00545540) takes the stored box, already scaled by SetUniformScale (0x00545330), through the scale
-            // again, so its centre is scaled twice and its radius once (an exe fault, read only by culling); Bevy's
-            // culling is its own.
-            let placed_matrix = room_matrix
-                * Mat4::from_scale_rotation_translation(
-                    Vec3::splat(placed.scale),
-                    quat(placed.turn),
-                    Vec3::from_array(placed.at),
-                );
-            let (mesh_file, nodes) = {
-                let _phase = paragon_assets::profile::phase("model.nodes() (shim)");
-                (model.mesh_file(), model.nodes())
-            };
-            // The room model's EnvModelCutAwayOverride overrides its meshes' MMHMeshCutAway: room model creation
-            // (0x0053A510, 0x0053A737..0x0053A755) calls slot 0x148 (0x00546650) with false for 1 and true for
-            // 2, which sets every mesh's cut-away byte (+0x1C9) and the Object's flag bit 8; 0 leaves each mesh its own
-            // and the flag clear (DAOLib dev/CAMERA.md).
-            cut_aways.clear();
-            cut_aways.extend(nodes.iter().map(|n| n.mesh.as_ref().map(|m| m.cut_away)));
-            let mut emitters_cut_away = false;
-            if let Some(over) = match placed.cut_away_override {
-                ENV_MODEL_CUT_AWAY_NONE => Some(false),
-                ENV_MODEL_CUT_AWAY_ALL => Some(true),
-                _ => None,
-            } {
-                paragon_core::rendering::scene_camera::set_env_model_cut_away_override(
-                    over,
-                    &mut cut_aways,
-                    &mut emitters_cut_away,
-                );
-            }
-            // The engine's .rml loop has no filter on the model's kind (0x005CEA80): any placed model whose
-            // hierarchy has emitters plays them (vfx.rs skips the rest). Not ported: the loop's second list, the
-            // .rml's EnvScatterInstanceList (3365, read by World::ReadScatterObject 0x00A288E0 after the 3050 models),
-            // which is empty in all 3,526 shipped .rml (dev/exe_ledger.csv, 0x00A288E0).
-            commands.entity(placed_entity).insert(crate::render::vfx::RoomEffect {
-                model: placed.file.clone(),
-                scale: placed.scale,
-                params: std::mem::take(&mut placed.user_params),
-                cut_away: emitters_cut_away,
-            });
-            // The placed model's Object is flagged 0x10000 by any prop-class mesh (`ObjectLighting::owner_prop`).
-            let owner_prop = loader.owner_prop(&nodes);
-            // Its default animation: its nodes are driven by a player on the placed model's entity.
-            let room_animation = crate::world::room_anim::animation_of(&install.0, &placed, &mut room_trees);
-            let animated = room_animation.is_some();
-            if let Some(found) = room_animation {
-                commands
-                    .entity(placed_entity)
-                    .insert(crate::world::room_anim::RoomAnimation {
-                        clip: found.clip,
-                        speed: found.speed,
-                        looping: !found.no_loop,
-                        rest: nodes
-                            .iter()
-                            .map(|n| (n.name.to_ascii_lowercase(), Vec3::from_array(n.translation)))
-                            .collect(),
-                    });
-            }
-            entities.clear();
-            entities.reserve(nodes.len());
-            matrices.clear();
-            matrices.reserve(nodes.len());
-            let tell_meshes = tells_texture_variant(&placed);
-            for (node, cut_away) in nodes.iter().zip(&cut_aways) {
-                // The mesh node's cut-away byte, after the override.
-                let cut_away = *cut_away == Some(true);
-                let local = Mat4::from_scale_rotation_translation(
-                    Vec3::splat(node.scale),
-                    quat(node.rotation),
-                    Vec3::from_array(node.translation),
-                );
-                let matrix = node
-                    .parent
-                    .and_then(|p| matrices.get(p).copied())
-                    .unwrap_or(placed_matrix)
-                    * local;
-                matrices.push(matrix);
-                let parent = node
-                    .parent
-                    .and_then(|p| entities.get(p).copied())
-                    .unwrap_or(placed_entity);
-                let mut entity = commands.spawn((
-                    Name::new(node.name.clone()),
-                    Transform {
-                        translation: Vec3::from_array(node.translation),
-                        rotation: quat(node.rotation),
-                        scale: Vec3::splat(node.scale),
-                    },
-                    Visibility::default(),
-                    ChildOf(parent),
-                ));
-                if animated {
-                    entity.insert(crate::world::room_anim::driven_by(placed_entity, &node.name));
-                }
-                if let Some(mesh) = &node.mesh
-                    && let Some((handle, low, high)) = {
-                        let colours = loader.is_water(&mesh.material);
-                        loader.chunk(&mesh_file, &mesh.chunk, colours)
-                    }
-                {
-                    // A room's model is drawn without a skin.
-                    let handle = loader.unskinned(&handle);
-                    drawn += 1;
-                    let lighting_phase = paragon_assets::profile::phase("mesh node lighting");
-                    // ChooseForLevel's sphere: the chunk's bounds sphere, its centre put by the
-                    // node's matrix and its radius not scaled (lib-agent-2's lvlpick note). The .msh's
-                    // MeshBoundsSphere (8019) is the sphere through its box's corners about the box's
-                    // centre (core's model::Bounds, DAOLib #208), the box of the chunk's places: the
-                    // box of the positions here gives the same sphere.
-                    let centre = matrix.transform_point3((low + high) * 0.5);
-                    let radius = (high - low).length() * 0.5;
-                    // The lamps and the probe in the chunk's room: a room's mesh is of the room whose .rml placed it
-                    // (`CRoom::TakeInObjects` 0x005D2970 gives each model object of its placements the room,
-                    // 0x005D2A24: `Object::SetRoom`, whose nodes keep the room's id), as its layout's lamps are.
-                    let lighting = room_lighting(
-                        &loader,
-                        LevelBody {
-                            centre,
-                            radius,
-                            room: room_id,
-                            kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
-                            owner_prop,
-                        },
-                    );
-                    // The first record of the mesh's exact name (0x00548860 compares with 0x004C0DE0, case-sensitive,
-                    // in order); a mesh with none keeps its own material. Over the install's 154499 lookups in 6027
-                    // rooms the exact and the case-blind find never differ (examples/lightmap_case.rs).
-                    let part = lightmaps
-                        .then(|| loader.room_lightmap(&placed, mesh, tell_meshes))
-                        .flatten();
-                    drop(lighting_phase);
-                    let materials = loader.materials(&mesh.material, part.as_ref(), &lighting);
-                    let spawned = loader.is_drawn(&mesh.material);
-                    if matches!(materials.vanilla, Vanilla::Static(_)) {
-                        ported += 1;
-                    }
-                    // A distortion material's second pass is a second draw of the mesh. dadefaultsub.sub.xml
-                    // (subqueuefiles.erf) orders them: "Distortion_Diffuse" draws class distortion_diffuse `render pass
-                    // 1` (the mask) after staticgeomend and before the distortion composite, and TransparentGeometry
-                    // draws its `render pass 0` (the blended surface) after it, so the surface lies over the distorted
-                    // frame: the distortion child here (the transmissive phase) comes before the blended surface (the
-                    // transparent phase), as the game's.
-                    let distortion = loader.distortion_over(&mesh.material);
-                    if spawned {
-                        entity.insert((Mesh3d(handle.clone()), materials));
-                        if paragon_core::rendering::shadow_partition::casts_into_sun_maps(
-                            paragon_core::rendering::shadow_partition::CasterSource::Level,
-                            mesh.casts_shadow,
-                        ) {
-                            entity.insert(crate::render::shadow::CastsShadow);
-                        }
-                    }
-                    if let Some(distortion) = distortion.filter(|_| spawned) {
-                        info!("{}: {} drawn with its distortion pass too", node.name, mesh.material);
-                        let parent = entity.id();
-                        let mut over = commands.spawn((
-                            Name::new(format!("{} distortion", node.name)),
-                            Transform::default(),
-                            Visibility::default(),
-                            ChildOf(parent),
-                            Mesh3d(handle),
-                            PathMaterials {
-                                vanilla: Vanilla::Distortion(distortion),
-                                instance: None,
-                            },
-                        ));
-                        // The mask is a second draw of the one mesh node, whose cut-away byte is the overridden one.
-                        if cut_away {
-                            over.insert(crate::camera::cutoff::CutAway);
-                        }
-                        entity = commands.entity(parent);
-                    }
-                    if let Some(id) = room_id {
-                        entity.insert(crate::world::rooms::RoomMember(id));
-                    }
-                    if cut_away {
-                        entity.insert(crate::camera::cutoff::CutAway);
-                    }
-                    // Bevy's lightmap, for the stand-ins; the ported shader reads its own.
-                    let _phase = paragon_assets::profile::phase("mesh node lightmap");
-                    if let Some(part) = &part
-                        && let Some(atlas) = loader.image_or_none(&part.atlas, lightmap_srgb, Sampler::LINEAR_CLAMP)
-                    {
-                        let [u, v, su, sv] = part.offset_scale;
-                        entity.insert(crate::render::render_path::PathLightmap(Lightmap {
-                            image: atlas,
-                            uv_rect: Rect::new(u, v, u + su, v + sv),
-                            bicubic_sampling: false,
-                        }));
-                    }
-                } else if node.kind == "nclt"
-                    && let Some(cloth) = model.cloth(entities.len())
-                {
-                    // A banner or flag: the centre of its rest mesh in the level for the lamps it is given.
-                    let (low, high) = cloth.positions.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| {
-                        (l.min(Vec3::from_array(*p)), h.max(Vec3::from_array(*p)))
-                    });
-                    let centre = matrix.transform_point3((low + high) * 0.5);
-                    let radius = (high - low).length() * 0.5;
-                    let lighting = room_lighting(
-                        &loader,
-                        LevelBody {
-                            centre,
-                            radius,
-                            room: room_id,
-                            kind: paragon_core::rendering::lights::manager::RENDERABLE_CLOTH,
-                            owner_prop,
-                        },
-                    );
-                    if loader.spawn_cloth(&mut entity, &cloth, &lighting) {
-                        drawn += 1;
-                        if let Some(id) = room_id {
-                            entity.insert(crate::world::rooms::RoomMember(id));
-                        }
-                    }
-                }
-                entities.push(entity.id());
-            }
-        }
-    }
+    trees::spawn(
+        &mut commands,
+        &mut loader,
+        &game,
+        level_layout.as_ref(),
+        &rooms,
+        world,
+        &mut tree_materials,
+        &mut wind_counter,
+    );
 
-    // The rooms' SpeedTree trees and grass (trees.rs), baked by the game's DLL where not yet.
-    if let Some(layout) = &level_layout {
-        let _phase = paragon_assets::profile::phase("trees::spawn");
-        let install: &Index = loader.install;
-        let Loader {
-            meshes,
-            images,
-            defaults,
-            look,
-            ..
-        } = &mut loader;
-        let wind = images.add(crate::render::trees::wind_table(install, &game.0, layout));
-        let mut read: [HashMap<String, Option<Handle<Image>>>; 2] = Default::default();
-        let mut file = String::new();
-        let mut image = |name: &str, srgb: bool| -> Option<Handle<Image>> {
-            name.clone_into(&mut file);
-            file.make_ascii_lowercase();
-            file.push_str(".dds");
-            let read = &mut read[usize::from(srgb)];
-            if let Some(found) = read.get(file.as_str()) {
-                return found.clone();
-            }
-            let found = read_image(install, &file, srgb)
-                .map_err(|e| warn!("tree texture {file}: {e}"))
-                .ok()
-                .map(|i| images.add(i));
-            read.insert(file.clone(), found.clone());
-            found
-        };
-        let actors = crate::render::trees::spawn(
-            &mut commands,
-            install,
-            &game.0,
-            layout,
-            &rooms,
-            world,
-            look,
-            crate::render::trees::TreeAssets {
-                meshes,
-                trees: &mut tree_materials,
-                image: &mut image,
-                flat_normal: defaults.flat_normal.clone(),
-                wind,
-                counter: &mut wind_counter,
-            },
-        );
-        commands.insert_resource(crate::render::trees::TreeActors(actors));
-    } else {
-        commands.insert_resource(crate::render::trees::TreeActors::default());
-    }
-
-    if placed_count > 0 {
-        *bounds = LevelBounds { min: low, max: high };
+    if let Some(placed_bounds) = placed_bounds {
+        *bounds = placed_bounds;
     }
     let probe_cubes = (0..loader.probes.len())
         .map(|i| {

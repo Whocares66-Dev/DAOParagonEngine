@@ -7,17 +7,17 @@ use crate::render::material::{
 };
 use crate::render::state::Sampler;
 use crate::vector::ToCore;
-use crate::world::level::layout::variant_told;
+use crate::world::level::layout::tells_texture_variant;
 use crate::world::level::lights::{
     LevelBody, LevelChoice, ObjectLighting, RoomsLights, SceneLights, area_look, draw_lamp, room_lights,
 };
-use crate::world::level::loader::{Cache, Loader, static_lamps};
-use crate::world::level::{Install, MaterialDefinitions, bevy_space, quat, room_names};
+use crate::world::level::loader::{Cache, Loader, read_rooms, room_id, room_ids, static_lamps};
+use crate::world::level::{Install, MaterialDefinitions, bevy_space, quat};
 use bevy::math::Rect;
 use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_assets::{LevelLayout, Room};
+use paragon_assets::LevelLayout;
 use paragon_core::rendering::lights::node::{Body, RoomLights};
 
 /// A level drawn as a set beside the area (the party picker's stage, gui_picker_stage.rs): the figures' lights in
@@ -105,51 +105,33 @@ pub(crate) fn spawn_stage_set(
         cache: Cache::default(),
         pending: Vec::new(),
     };
-    let effects = layout.as_ref().map_or_default(|l| l.effects.clone());
-    let room_ids: HashMap<String, i32> = layout.map_or_default(|l| {
-        l.rooms
-            .into_iter()
-            .map(|(id, file)| (file.to_ascii_lowercase(), id))
-            .collect()
-    });
-    let id_of = |name: &str| {
-        room_ids
-            .get(&name.strip_suffix(".rml").unwrap_or(name).to_ascii_lowercase())
-            .copied()
-    };
-    let mut light_vis: HashMap<i32, Vec<i32>> = HashMap::default();
-    let rooms: Vec<(String, Room)> = room_names(&install.0, &level)
+    let room_ids = room_ids(layout.as_ref());
+    let mut light_vis = HashMap::with_capacity(room_ids.len());
+    let rooms: Vec<_> = read_rooms(&install.0, &level, |_| ())
         .into_iter()
-        .filter_map(
-            |name| match install.0.read(&name).and_then(|bytes| Room::parse(&bytes)) {
-                Ok(room) => {
-                    if let Some(id) = id_of(&name) {
-                        light_vis.insert(id, room.light_vis());
-                    }
-                    Some((name, room))
+        .filter_map(|(name, result)| match result {
+            Ok((room, ())) => {
+                let id = room_id(&room_ids, &name);
+                if let Some(id) = id {
+                    light_vis.insert(id, room.light_vis());
                 }
-                Err(e) => {
-                    warn!("{name}: {e}");
-                    None
-                }
-            },
-        )
-        .collect();
-    let mut fills = Vec::new();
-    let ambients: Vec<Option<Vec3>> = rooms
-        .iter()
-        .map(|(name, room)| {
-            room_lights(
-                &install.0,
-                room,
-                id_of(name),
-                &mut loader.lamps,
-                &mut fills,
-                &mut loader.probes,
-            )
+                Some((name, room, id))
+            }
+            Err(e) => {
+                warn!("{name}: {e}");
+                None
+            }
         })
         .collect();
-    let ambient = ambients.iter().flatten().next().copied().unwrap_or(Vec3::ZERO);
+    drop(room_ids);
+    let effects = layout.map_or_default(|l| l.effects);
+    let mut fills = Vec::new();
+    let mut ambient = None;
+    for (_, room, id) in &rooms {
+        let room_ambient = room_lights(&install.0, room, *id, &mut loader.lamps, &mut fills, &mut loader.probes);
+        ambient = ambient.or(room_ambient);
+    }
+    let ambient = ambient.unwrap_or(Vec3::ZERO);
     // The lamps' places are the materials' (the shader works in the world's space), so they move with the set.
     for lamp in &mut loader.lamps {
         lamp.at += offset;
@@ -203,85 +185,74 @@ pub(crate) fn spawn_stage_set(
             light_vis,
         },
     );
-    for (room_name, room) in &rooms {
-        let room_id = id_of(room_name);
+    let room_count = rooms.len();
+    let stage_matrix = Mat4::from_translation(offset);
+    let mut spawned = Vec::new();
+    for (room_name, room, room_id) in rooms {
         let (at, turn) = room.transform();
-        let room_matrix =
-            Mat4::from_translation(offset) * Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
+        let turn = quat(turn);
+        let room_matrix = stage_matrix * Mat4::from_rotation_translation(turn, Vec3::from_array(at));
         let room_entity = commands
             .spawn((
-                Name::new(room_name.clone()),
+                Name::new(room_name),
                 Transform {
                     translation: Vec3::from_array(at),
-                    rotation: quat(turn),
+                    rotation: turn,
                     ..default()
                 },
                 Visibility::default(),
                 ChildOf(set),
             ))
             .id();
-        for placed in room.models() {
-            let Some(model) = loader.model(&placed.file) else {
+        for mut placed in room.models() {
+            let Some(model) = loader.draw_model(&placed.file) else {
                 continue;
+            };
+            let transform = Transform {
+                translation: Vec3::from_array(placed.at),
+                rotation: quat(placed.turn),
+                scale: Vec3::splat(placed.scale),
             };
             let placed_entity = commands
                 .spawn((
                     Name::new(placed.file.clone()),
-                    Transform {
-                        translation: Vec3::from_array(placed.at),
-                        rotation: quat(placed.turn),
-                        scale: Vec3::splat(placed.scale),
-                    },
+                    transform,
                     Visibility::default(),
                     ChildOf(room_entity),
                 ))
                 .id();
             commands.entity(placed_entity).insert(crate::render::vfx::RoomEffect {
-                model: placed.file.clone(),
+                model: std::mem::take(&mut placed.file),
                 scale: placed.scale,
-                params: placed.user_params.clone(),
+                params: std::mem::take(&mut placed.user_params),
                 cut_away: false,
             });
-            let placed_matrix = room_matrix
-                * Mat4::from_scale_rotation_translation(
-                    Vec3::splat(placed.scale),
-                    quat(placed.turn),
-                    Vec3::from_array(placed.at),
-                );
-            let (mesh_file, nodes) = (model.mesh_file(), model.nodes());
-            let mut entities: Vec<Entity> = Vec::with_capacity(nodes.len());
-            let mut matrices: Vec<Mat4> = Vec::with_capacity(nodes.len());
-            let told = variant_told(&placed, &nodes);
-            for (node, &variant_told) in nodes.iter().zip(&told) {
-                let local = Mat4::from_scale_rotation_translation(
-                    Vec3::splat(node.scale),
-                    quat(node.rotation),
-                    Vec3::from_array(node.translation),
-                );
-                let matrix = node
+            let placed_matrix = room_matrix * transform.to_matrix();
+            let nodes = model.nodes();
+            spawned.clear();
+            spawned.reserve(nodes.len());
+            let variant_told = tells_texture_variant(&placed);
+            for node in nodes {
+                let local = Transform {
+                    translation: Vec3::from_array(node.translation),
+                    rotation: quat(node.rotation),
+                    scale: Vec3::splat(node.scale),
+                };
+                let (parent, parent_matrix) = node
                     .parent
-                    .and_then(|p| matrices.get(p).copied())
-                    .unwrap_or(placed_matrix)
-                    * local;
-                matrices.push(matrix);
-                let parent = node
-                    .parent
-                    .and_then(|p| entities.get(p).copied())
-                    .unwrap_or(placed_entity);
+                    .and_then(|p| spawned.get(p).copied())
+                    .unwrap_or((placed_entity, placed_matrix));
+                let matrix = parent_matrix * local.to_matrix();
                 let mut entity = commands.spawn((
                     Name::new(node.name.clone()),
-                    Transform {
-                        translation: Vec3::from_array(node.translation),
-                        rotation: quat(node.rotation),
-                        scale: Vec3::splat(node.scale),
-                    },
+                    local,
                     Visibility::default(),
                     ChildOf(parent),
                 ));
                 if let Some(mesh) = &node.mesh
                     && let Some((handle, low, high)) = {
                         let colours = loader.is_water(&mesh.material);
-                        loader.chunk(&mesh_file, &mesh.chunk, colours)
+                        loader.chunk(&model.mesh_file, &mesh.chunk, colours)
                     }
                 {
                     let handle = loader.unskinned(&handle);
@@ -333,13 +304,13 @@ pub(crate) fn spawn_stage_set(
                         }));
                     }
                 }
-                entities.push(entity.id());
+                spawned.push((entity.id(), matrix));
             }
         }
     }
     info!(
         "stage set {level}: {} rooms, {} lamps, {} figure lights",
-        rooms.len(),
+        room_count,
         loader.lamps.len(),
         fills.len()
     );
