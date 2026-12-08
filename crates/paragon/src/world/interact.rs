@@ -105,7 +105,7 @@ fn deliver_reports(world: &mut World, reports: &TriggerReports) {
 /// door's put-back on stay) and against the trigger twins of the placeables whose `placeable_types` row has a non-zero
 /// EnableCollisionEvent (`CCPlaceable::AddToScene` 0x0074F7A0 makes them, `PhysicsActor::CreateTriggerShapes`
 /// 0x00820120 with 0.2; the second branch: EVENT_TYPE_PLACEABLE_COLLISION, 77). Both under the mask last written over
-/// the placeable's shapes (`Ground::box_overlaps`). The edges and the rules on them are paragon_core's
+/// the placeable's shapes (`Ground::box_overlaps_into`). The edges and the rules on them are paragon_core's
 /// (`traps::TriggerReport`, `traps::on_trigger`).
 ///
 /// The report is made on the frames the physics scene takes a substep (`PhysicsStep`, the scene's fixed 1/30 s step,
@@ -124,6 +124,7 @@ fn trigger_report(
     objects: Option<Res<Objects>>,
     shapes: ReportShapes,
     mut state: Local<ReportState>,
+    mut boxes: Local<Vec<(u32, u32)>>,
     mut pending: Deferred<PendingReports>,
 ) {
     let (Some(install), Some(ground), Some(party), Some(objects)) = (install, ground, party, objects) else {
@@ -142,18 +143,17 @@ fn trigger_report(
         .and_then(|e| shapes.places.get(e).ok())
         .map(|p| p.area)
     {
-        let enabled = std::cell::RefCell::new(enabled);
         let placeable = |owner| {
             objects
                 .entity(owner)
                 .and_then(|e| shapes.objects.get(e).ok())
                 .is_some_and(|o| o.kind == ObjectType::Placeable)
         };
-        let twinned = |owner| {
+        let mut twinned = |owner| {
             let Some(model) = objects.entity(owner).and_then(|e| shapes.models.get(e).ok()) else {
                 return false;
             };
-            *enabled.borrow_mut().entry(model.appearance).or_insert_with(|| {
+            *enabled.entry(model.appearance).or_insert_with(|| {
                 install
                     .0
                     .table_cell("placeable_types.gda", model.appearance, "EnableCollisionEvent")
@@ -182,10 +182,12 @@ fn trigger_report(
                     above: whole.above,
                 };
                 let feet = place.position.to_array();
-                for (owner, number) in ground.box_overlaps(report, feet, 0.0, &placeable) {
+                ground.box_overlaps_into(report, feet, 0.0, &placeable, &mut boxes);
+                for &(owner, number) in &*boxes {
                     overlapping.insert((creature, owner, PlaceableShape::Own(number)));
                 }
-                for (owner, number) in ground.box_overlaps(report, feet, traps::TRIGGER_MARGIN, &twinned) {
+                ground.box_overlaps_into(report, feet, traps::TRIGGER_MARGIN, &mut twinned, &mut boxes);
+                for &(owner, number) in &*boxes {
                     overlapping.insert((creature, owner, PlaceableShape::Twin(number)));
                 }
             }

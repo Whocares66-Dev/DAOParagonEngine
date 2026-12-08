@@ -40,5 +40,6 @@ fn simulate_physics(world: &mut World) {
     let stopped =
         crate::scripting::rules::has_rules(world) && crate::scripting::rules::rules(world).world_clocks_stopped();
     let mut step = world.resource_mut::<PhysicsStep>();
-    step.substeps = step.clock.simulate(elapsed, stopped);
+    let substeps = step.bypass_change_detection().clock.simulate(elapsed, stopped);
+    step.map_unchanged(|step| &mut step.substeps).set_if_neq(substeps);
 }

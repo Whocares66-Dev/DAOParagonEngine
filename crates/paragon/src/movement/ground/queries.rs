@@ -8,6 +8,7 @@ use paragon_assets::{Geometry, Hit};
 use paragon_core::input::pick::SELECTION;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::physics::physics_scene::raycast_all_segment_casts;
+use paragon_core::world::placement::Controller;
 use std::collections::HashSet;
 
 /// The mask 0x0067CFA0 casts under for any flag but 0 (0x0067CFF0..0x0067D03A, DAOLib dev/PATHFINDING.md :636;
@@ -37,6 +38,9 @@ const PARTICLE_MASK: u32 = 0x20;
 const SPLAT_RAY: f32 = 1000.0;
 pub(super) const REACH: f32 = 100_000.0;
 
+// Keep the owned-set signature available even though the frame system uses caller-owned scratch.
+const _: fn(&Ground, Controller, [f32; 3], f32, &dyn Fn(u32) -> bool) -> HashSet<(u32, u32)> = Ground::box_overlaps;
+
 /// A controller's posed capsule for stateless PhysX queries (0x006B1600, DAOLib dev/COLLISION.md section 5).
 pub fn controller_geometry(placed: paragon_core::world::placement::Placed) -> Geometry {
     let c = placed.controller;
@@ -63,16 +67,44 @@ impl Ground {
     /// boxes alone).
     pub fn box_overlaps(
         &self,
-        capsule: paragon_core::world::placement::Controller,
+        capsule: Controller,
         feet: [f32; 3],
         margin: f32,
         wanted: &dyn Fn(u32) -> bool,
     ) -> HashSet<(u32, u32)> {
+        let mut found = HashSet::new();
+        self.for_each_box_overlap(capsule, feet, margin, wanted, |pair| {
+            found.insert(pair);
+        });
+        found
+    }
+
+    /// Replaces `out` with the hits of [`Self::box_overlaps`], retaining its capacity for the next query.
+    /// Hits are in scene traversal order and can repeat when an owner has multiple registered props.
+    pub fn box_overlaps_into(
+        &self,
+        capsule: Controller,
+        feet: [f32; 3],
+        margin: f32,
+        wanted: impl FnMut(u32) -> bool,
+        out: &mut Vec<(u32, u32)>,
+    ) {
+        out.clear();
+        self.for_each_box_overlap(capsule, feet, margin, wanted, |pair| out.push(pair));
+    }
+
+    fn for_each_box_overlap(
+        &self,
+        capsule: Controller,
+        feet: [f32; 3],
+        margin: f32,
+        mut wanted: impl FnMut(u32) -> bool,
+        mut visit: impl FnMut((u32, u32)),
+    ) {
         use paragon_core::game::traps::PLACEABLE_MASK;
         use paragon_core::physics::physics_actor::{shape_groups_mask, trigger_twin_half_extents};
-        let mut found = HashSet::new();
         let Ok(props) = self.0.props.lock() else {
-            return found;
+            return;
         };
         let creature = controller_geometry(paragon_core::world::placement::Placed {
             controller: capsule,
@@ -90,11 +122,10 @@ impl Ground {
                     half_extents: trigger_twin_half_extents(b.half_extents.core(), margin).to_array(),
                 };
                 if twin.overlaps(creature) {
-                    found.insert((prop.owner, number));
+                    visit((prop.owner, number));
                 }
             }
         }
-        found
     }
 
     /// A physics particle's sphere swept from `from` to `to` through the scene: its centre at the touch and the touch's

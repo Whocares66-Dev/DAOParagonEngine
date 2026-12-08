@@ -313,6 +313,20 @@ fn add_to_scene_0x0074f7a0_makes_trigger_twins_only_with_the_collision_event() {
     assert_eq!(twins(&|owner| owner == OWNER), [(OWNER, 0)].into());
 }
 
+#[test]
+fn box_overlaps_into_reuses_storage_and_replaces_previous_hits() {
+    let g = boxes_at(&[(OWNER, [0.0; 3]), (OWNER, [0.0; 3])]);
+    let mut hits = Vec::with_capacity(4);
+    let storage = hits.as_ptr();
+    g.box_overlaps_into(CAPSULE, [0.0; 3], 0.0, |_| true, &mut hits);
+    assert_eq!(hits, [(OWNER, 0), (OWNER, 0)]);
+    assert_eq!(g.box_overlaps(CAPSULE, [0.0; 3], 0.0, &|_| true), [(OWNER, 0)].into());
+
+    g.box_overlaps_into(CAPSULE, [0.0; 3], TRIGGER_MARGIN, |_| false, &mut hits);
+    assert!(hits.is_empty());
+    assert_eq!(hits.as_ptr(), storage);
+}
+
 /// 0x00839140: an object with no actor (the count 0 at 0x0083914C, or an empty array) makes no trigger: the
 /// placeable has no shapes and a creature where a box would be meets nothing.
 #[test]

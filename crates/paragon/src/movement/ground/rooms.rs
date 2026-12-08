@@ -46,11 +46,22 @@ impl Ground {
     /// the layout's list, whether or not a room's `.rml` was read), else the layout chunk (`GetLayoutChunk`
     /// 0x005CA100), whose id is [`paragon_core::world::rooms::LAYOUT_CHUNK`]. Always a room.
     pub fn room_at(&self, at: [f32; 3]) -> i32 {
+        use paragon_core::world::rooms::LAYOUT_CHUNK;
+
         if self.0.room_masks.is_empty() {
-            return paragon_core::world::rooms::LAYOUT_CHUNK;
+            return LAYOUT_CHUNK;
         }
-        let hits = self.0.collision.read().map_or_default(|c| c.room_hits(at));
-        paragon_core::world::rooms::room_from_hits(&hits, &|room| self.0.room_masks.contains_key(&room))
+        let Ok(collision) = self.0.collision.read() else {
+            return LAYOUT_CHUNK;
+        };
+        let Some(nearest) = collision.room_at(at) else {
+            return LAYOUT_CHUNK;
+        };
+        let known = |room| self.0.room_masks.contains_key(&room);
+        if known(nearest) {
+            return nearest;
+        }
+        paragon_core::world::rooms::room_from_hits(&collision.room_hits(at), &known)
     }
 
     /// Each room's `sees` and `connects` (rooms.rs).

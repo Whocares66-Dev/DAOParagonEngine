@@ -19,7 +19,14 @@ type StampController = MovementController<AnimationNodeIndex>;
 #[derive(Default)]
 struct StampScratch {
     sync: StampSync,
-    drawn: Vec<(Entity, u32, Option<StampController>)>,
+    drawn: Vec<DrawnStamp>,
+}
+
+struct DrawnStamp {
+    drawing: Entity,
+    body: Entity,
+    id: u32,
+    controller: Option<StampController>,
 }
 
 #[derive(SystemParam)]
@@ -30,8 +37,7 @@ pub struct StampFrame<'w, 's> {
     table: Option<Res<'w, Objects>>,
     ids: Query<'w, 's, &'static ObjectId>,
     bodies: Query<'w, 's, StampComponents>,
-    drawings: Query<'w, 's, (Entity, &'static Draws)>,
-    walkers: Query<'w, 's, &'static mut Walker>,
+    drawings: Query<'w, 's, (Entity, &'static Draws, Option<&'static mut Walker>)>,
     scratch: Local<'s, StampScratch>,
     cost: Option<ResMut<'w, StampCost>>,
     commands: Commands<'w, 's>,
@@ -58,8 +64,7 @@ pub fn sync(
         table,
         ids,
         bodies,
-        drawings,
-        mut walkers,
+        mut drawings,
         mut scratch,
         cost,
         mut commands,
@@ -71,36 +76,42 @@ pub fn sync(
     let area = area
         .and_then(|shown| shown.0)
         .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-    if grids.get(area).is_none() {
-        return;
-    }
-    let started = std::time::Instant::now();
-    // Creature stamps do not move the grid revision used by the placeables' ground copy.
-    let Some(grid) = grids.get_mut(area) else {
+    let Some(grid) = grids.get(area) else {
         return;
     };
-    let data = InstallData::new(&install.0, None);
+    let started = std::time::Instant::now();
     let StampScratch { sync, drawn } = &mut *scratch;
-    drawn.extend(drawings.iter().filter_map(|(entity, draws)| {
+    drawn.extend(drawings.iter_mut().filter_map(|(drawing, draws, walker)| {
         let id = ids.get(draws.0).ok()?.0;
-        let controller = walkers
-            .get_mut(entity)
-            .ok()
-            .map(|mut walker| std::mem::take(&mut walker.bypass_change_detection().controller));
-        Some((entity, id, controller))
+        let body = table.entity(id)?;
+        let controller = walker.map(|mut walker| std::mem::take(&mut walker.bypass_change_detection().controller));
+        Some(DrawnStamp {
+            drawing,
+            body,
+            id,
+            controller,
+        })
     }));
-    let placed = sync_stamps(
-        sync,
-        grid,
-        &data,
-        drawn.iter_mut().filter_map(|(_, id, controller)| {
-            let body = bodies.get(table.entity(*id)?).ok()?;
-            Some((*id, body, controller.as_mut()))
-        }),
-    );
-    for (entity, _, controller) in drawn.drain(..) {
-        if let Some(controller) = controller
-            && let Ok(mut walker) = walkers.get_mut(entity)
+    let placed = if !drawn.is_empty() || grid.stamped_creatures().next().is_some() {
+        // Creature stamps do not move the grid revision used by the placeables' ground copy.
+        let grid = grids
+            .get_mut(area)
+            .expect("the grid was found before staging its creatures");
+        let data = InstallData::new(&install.0, None);
+        sync_stamps(
+            sync,
+            grid,
+            &data,
+            drawn
+                .iter_mut()
+                .filter_map(|stamp| Some((stamp.id, bodies.get(stamp.body).ok()?, stamp.controller.as_mut()))),
+        )
+    } else {
+        0
+    };
+    for stamp in drawn.drain(..) {
+        if let Some(controller) = stamp.controller
+            && let Ok((_, _, Some(mut walker))) = drawings.get_mut(stamp.drawing)
         {
             walker.bypass_change_detection().controller = controller;
         }
