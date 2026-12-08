@@ -1,0 +1,202 @@
+//! Drag selection and its screen-space outline.
+
+use super::{MouseButtons, Pointer};
+use crate::scripting::{Draws, rules};
+use bevy::prelude::*;
+
+/// The select button's drag box (DAOLib dev/PARTY.md "Box selection", "In detail"; b6602c8, read statically): a drag
+/// begins once the pointer has moved 4 pixels across from the press (x only, no time test, in the close view as in the
+/// tactical); while it lasts the living members of the active party (+0x234, in its order; no controllable test) whose
+/// origin (+0x120), projected by the camera, is in the half-open rectangle are taken, one behind the camera never, and
+/// with Shift those already selected are kept, even off the screen. At the release a list that is not empty replaces
+/// the selection and control goes to its first member in the party's order; an empty one keeps the selection (a box
+/// never deselects). Under 4 pixels it is a click (hud.rs `pick`). The outline is GraphicsStructures::SelectionBox, an
+/// opaque gold (0xFF, 0xCC, 0x00) screen-space rectangle (the GUI system keeps it at +0xDC, made by its constructor
+/// 0x00524240 with the arguments 255, 204, 0, 255 and given out by `GUISystem::GetSelectionBox` 0x00524650). The rule
+/// is the core's `DragSelect::update_drag_select` (`UpdateDragSelect` 0x00712450). Inferred (#169): the colour's
+/// channel order. The gate at slot 0x40 of the camera controller ([[app+0x114]+0x60], 0x0071248A) is not ported: the
+/// explore controller's answers true, and `drag_box` runs in the explore and combat modes alone.
+#[derive(Resource, Default)]
+pub struct DragBox {
+    /// The box select's state, its points in the window's pixels as `AxisPair(CursorPosition)` gives them.
+    select: paragon_core::gui::explore_drag_select::DragSelect,
+    /// The interface took the press this hold began with, so the game's input never saw it: the hold is not a drag's
+    /// until the button is up (the exe's GUI input context keeps the press from the explore mode's `IsDown`, #253).
+    interface_hold: bool,
+    projected: bevy::platform::collections::HashMap<u32, [i32; 2]>,
+}
+
+impl DragBox {
+    /// The members inside the box while the drag lasts (the list 0x00712450 keeps at 0x00C36018 and marks with each
+    /// creature's +0x430 through 0x0070C900, for the glow: glow.rs).
+    pub fn inside(&self) -> &[u32] {
+        self.select.inside()
+    }
+
+    /// A box being dragged (the dragging flag 0x00C35E75): the input's `DragSelectMode` (contexts.rs).
+    pub fn dragging(&self) -> bool {
+        self.select.dragging()
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct DragOutline;
+
+/// The drag box's outline colour, red, green, blue: the arguments `GUISystem::GUISystem` 0x00524240 gives
+/// `SelectionBox::SelectionBox` 0x005551B0 (0xFF at 0x005243D8, 0xCC at 0x005243D3, 0 at 0x005243D2; the alpha 0xFF at
+/// 0x005243CD, opaque).
+pub const SELECTION_BOX_COLOUR: [u8; 3] = [0xFF, 0xCC, 0x00];
+
+pub(super) fn spawn_drag_outline(mut commands: Commands) {
+    let [red, green, blue] = SELECTION_BOX_COLOUR;
+    commands.spawn((
+        DragOutline,
+        Node {
+            position_type: PositionType::Absolute,
+            border: UiRect::all(Val::Px(1.0)),
+            ..default()
+        },
+        BorderColor::all(Color::srgb_u8(red, green, blue)),
+        Visibility::Hidden,
+    ));
+}
+
+/// What the drag box reads of the app: the buttons and inputs, the camera, and the drawn objects' places.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct DragFrame<'w, 's> {
+    buttons: Res<'w, MouseButtons>,
+    inputs: Res<'w, crate::input::Inputs>,
+    gui: Res<'w, crate::ui::hud::GuiTaken>,
+    pointer: Pointer<'w, 's>,
+    cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
+    creatures: Query<'w, 's, (&'static Draws, &'static GlobalTransform)>,
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
+    objects: crate::scripting::ObjectDrawings<'w, 's>,
+}
+
+/// The drag box's outline on the screen.
+pub(crate) type DragOutlines<'w, 's> =
+    Query<'w, 's, (Entity, &'static mut Node, &'static mut Visibility), With<DragOutline>>;
+
+/// The box's input and projections. Core owns the drag state and applies its selection on release.
+pub(crate) fn drag_box(
+    frame: Option<DragFrame>,
+    state: Option<Res<paragon_core::world::WorldState>>,
+    mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
+    input: Option<Res<paragon_core::input::InputState>>,
+    mut drag: Option<ResMut<DragBox>>,
+    mut outlines: DragOutlines,
+    mut commands: Commands,
+) {
+    use paragon_core::input::tables::NumberedInput;
+
+    let (Some(_), Some(mode), Some(input), Some(drag)) = (state, mode, input, &mut drag) else {
+        return;
+    };
+    // The mode's leave hides the box (0x0071160B). Only explore and combat can start one.
+    if !mode.mode().is_explore_or_combat() {
+        if drag.select.has_start() {
+            drag.select = Default::default();
+            drag.interface_hold = false;
+            drag.projected.clear();
+            if let Ok((_, _, mut shown)) = outlines.single_mut() {
+                *shown = Visibility::Hidden;
+            }
+        }
+        return;
+    }
+    let Some(f) = frame else {
+        return;
+    };
+    // The numbered cursor axes keep reporting in whole physical pixels while the drag is outside the window.
+    let (x, y) = f.inputs.axis_pair(NumberedInput::CursorPosition);
+    let cursor = [x, y];
+    let inclusive = f.inputs.is_down(NumberedInput::InclusiveDragSelect);
+    let down = inclusive || f.inputs.is_down(NumberedInput::DragSelect);
+    if !down {
+        drag.interface_hold = false;
+    } else if f.gui.took_press(f.buttons.select) {
+        drag.interface_hold = true;
+    }
+    // A hold taken by the interface never becomes the game's drag. Aiming only prevents a new start.
+    let held =
+        down && !drag.interface_hold && (drag.select.has_start() || (!f.gui.0 && !input.aim.is_in_targeting_mode()));
+    if !held && !drag.select.has_start() && !drag.select.dragging() {
+        if let Ok((_, _, mut shown)) = outlines.single_mut() {
+            *shown = Visibility::Hidden;
+        }
+        return;
+    }
+
+    drag.projected.clear();
+    if held
+        && drag.select.dragging()
+        && let Some((camera, eye)) = f.cameras.iter().find(|(c, _)| c.is_active)
+    {
+        drag.projected.extend(f.creatures.iter().filter_map(|(drawn, _)| {
+            let id = drawn.id_in(&f.ids)?;
+            let (_, place) = f.creatures.get(f.objects.entity(id)?).ok()?;
+            let point = camera.world_to_viewport(eye, place.translation()).ok()?;
+            Some((id, f.pointer.pixel(point).as_ivec2().to_array()))
+        }));
+    }
+    let outline = outlines.single().ok().map(|(entity, _, _)| entity);
+    let scale = f.pointer.scale_factor();
+    commands.queue(move |world: &mut World| {
+        let corners = world.resource_scope(|world, mut drag: Mut<DragBox>| {
+            let DragBox { select, projected, .. } = &mut *drag;
+            select.update_drag_select(rules::rules_mut(world), held, cursor, inclusive, |id| {
+                projected.get(&id).copied()
+            })
+        });
+        let Some(outline) = outline else {
+            return;
+        };
+        if let Some(([lx, ly], [hx, hy])) = corners {
+            let low = Vec2::new(lx as f32, ly as f32) / scale;
+            let high = Vec2::new(hx as f32, hy as f32) / scale;
+            if let Some(mut node) = world.get_mut::<Node>(outline) {
+                node.left = Val::Px(low.x);
+                node.top = Val::Px(low.y);
+                node.width = Val::Px(high.x - low.x);
+                node.height = Val::Px(high.y - low.y);
+            }
+        }
+        if let Some(mut visibility) = world.get_mut::<Visibility>(outline) {
+            *visibility = if corners.is_some() {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+        }
+    });
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `GUISystem::GUISystem` 0x00524240 makes the selection box with 0xFF, 0xCC, 0, 0xFF (0x005243CD-0x005243DF): the
+    /// drag box's outline is an opaque gold, and is hidden until a drag.
+    #[test]
+    fn gui_system_0x00524240_makes_the_selection_box_opaque_gold() {
+        use bevy::ecs::system::RunSystemOnce;
+        assert_eq!(SELECTION_BOX_COLOUR, [255, 204, 0]);
+        let mut world = bevy::ecs::world::World::new();
+        world.run_system_once(spawn_drag_outline).unwrap();
+        let mut outlines = world.query_filtered::<(&BorderColor, &Visibility), With<DragOutline>>();
+        let (border, visibility) = outlines.single(&world).unwrap();
+        assert_eq!(border.top, Color::srgba_u8(255, 204, 0, 255));
+        assert_eq!(border.left, Color::srgba_u8(255, 204, 0, 255));
+        assert_eq!(*visibility, Visibility::Hidden);
+    }
+
+    /// #253: the interface's press is the interface's release too, per button.
+    #[test]
+    fn the_interface_takes_the_press_it_took() {
+        let mut gui = crate::ui::hud::GuiTaken::default();
+        assert!(!gui.took_press(MouseButton::Left));
+        gui.1[0] = true;
+        assert!(gui.took_press(MouseButton::Left));
+        assert!(!gui.took_press(MouseButton::Right));
+    }
+}
