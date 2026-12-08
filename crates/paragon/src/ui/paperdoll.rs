@@ -37,6 +37,7 @@
 //! texture of a movie made before the figure is drawn into it, and a page with no figure, show the camera's clear or
 //! nothing (what the engine's target shows with nothing in it has no decompile).
 
+use crate::render::frame_space::{as_stored, vanilla_gamma_enabled};
 use crate::render::material::character::DaoCharacter;
 use crate::ui::gui::SharedTree;
 use crate::ui::portrait::{
@@ -44,6 +45,7 @@ use crate::ui::portrait::{
 };
 use crate::vector::ToGlam;
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::Hdr;
 use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
@@ -151,8 +153,8 @@ impl FigureTarget {
     }
 }
 
-/// In the render world: the camera's image into the movies' texture, as stored (both Rgba8Unorm, the bytes gamma as the
-/// movies' pictures are).
+/// Copy the camera's sRGB bytes into the movie's unorm bitmap. The GPU copy preserves the bytes
+/// between the sRGB and unorm variants of the same format.
 fn copy_figure(
     target: Res<FigureTarget>,
     images: Res<RenderAssets<GpuImage>>,
@@ -289,8 +291,6 @@ fn paperdoll(
     } = figures;
     // The camera and its light, made once; the camera's image is copied into the movies' texture (`copy_figure`).
     if view.made.is_none() {
-        // As the portraits' target (portrait.rs `gamma_target`): an sRGB target encoded the gamma values a second time,
-        // the figure washed out (#211).
         let handle = gamma_target(&mut images, SIZE.0, SIZE.1);
         target.set_figure(Some(handle.id()));
         let camera = commands
@@ -298,13 +298,14 @@ fn paperdoll(
                 figure_camera(&handle, FOV, NEAR, FAR),
                 Camera {
                     order: -3,
-                    clear_color: Color::BLACK.into(),
+                    clear_color: as_stored(Color::BLACK).into(),
                     ..default()
                 },
                 Transform::default(),
                 RenderLayers::layer(LAYER),
                 Rig,
             ))
+            .insert_if(Hdr, || !vanilla_gamma_enabled())
             .id();
         let light_entity = commands.spawn((stand_in_light(LAYER), Transform::default(), Rig)).id();
         view.made = Some(Made {
@@ -323,11 +324,11 @@ fn paperdoll(
         }
         return;
     };
-    let (all, settled) = figure_meshes(root, &children, &meshes, &materials, &standards);
+    let (mesh_count, settled) = figure_meshes(root, &children, &meshes, &materials, &standards);
     let stale = view
         .clone
         .as_ref()
-        .is_none_or(|c| c.member != member || c.source != root || c.meshes != all.len());
+        .is_none_or(|c| c.member != member || c.source != root || c.meshes != mesh_count);
     if stale && settled {
         if let Some(c) = view.clone.take() {
             commands.entity(c.entity).despawn();
@@ -337,13 +338,13 @@ fn paperdoll(
         view.clone = Some(Copied {
             member,
             source: root,
-            meshes: all.len(),
+            meshes: mesh_count,
             entity,
             dressed: false,
             aimed: false,
             materials: Vec::new(),
         });
-        info!("paperdoll: copy of {member}'s figure, {} meshes", all.len());
+        info!("paperdoll: copy of {member}'s figure, {mesh_count} meshes");
         return;
     }
     let Some(copy) = view.clone.as_mut() else { return };
@@ -657,11 +658,11 @@ pub(crate) fn char_gen_screenshot(
     }
     // The paper creature's figure, once it is drawn (every mesh has its material): one not yet photographed is.
     let drawn = papers.iter().next().and_then(|root| {
-        let (all, settled) = figure_meshes(root, &children, &meshes, &materials, &standards);
+        let (mesh_count, settled) = figure_meshes(root, &children, &meshes, &materials, &standards);
         let model = models
             .of(root)
             .and_then(crate::creature::model_lod::ModelLods::first_mesh);
-        settled.then_some((root, model, if model.is_some() { 0 } else { all.len() }))
+        settled.then_some((root, model, if model.is_some() { 0 } else { mesh_count }))
     });
     if let Some(figure) = drawn
         && screenshot.figure != Some(figure)
@@ -719,12 +720,13 @@ pub(crate) fn char_gen_screenshot(
                     order: -4,
                     // The scene is drawn only while its draw flag is up.
                     is_active: false,
-                    clear_color: Color::linear_rgba(red, green, blue, alpha).into(),
+                    clear_color: as_stored(Color::srgba(red, green, blue, alpha)).into(),
                     ..default()
                 },
                 view,
                 RenderLayers::layer(SCREENSHOT_LAYER),
             ))
+            .insert_if(Hdr, || !vanilla_gamma_enabled())
             .id();
         let light_entity = commands.spawn((stand_in_light(SCREENSHOT_LAYER), view)).id();
         screenshot.made = Some(ScreenshotMade {

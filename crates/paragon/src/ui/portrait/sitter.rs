@@ -1,0 +1,120 @@
+//! Preparing a portrait's subject and posing the offscreen figure.
+
+use super::{LAYER, PAPERDOLL, Rig};
+use crate::render::material::character::DaoCharacter;
+use crate::world::level::figures::Paperdoll;
+use bevy::camera::visibility::RenderLayers;
+use bevy::prelude::*;
+use paragon_assets::Clip;
+use std::collections::HashMap;
+
+/// What a subject's figure is drawn from: its template or model, and its looks (the hero's as the scripts have them,
+/// the paperdoll's own, another's as the world draws it, else its template's in what it wears).
+pub(crate) fn sitter_look(
+    install: &paragon_assets::Index,
+    world: &paragon_core::world::World,
+    member: u32,
+    paper: Option<&Paperdoll>,
+) -> (String, Option<paragon_assets::Look>) {
+    if member == PAPERDOLL {
+        return match paper.and_then(|p| p.look.clone()) {
+            Some(look) => ("paperdoll".into(), Some(look)),
+            None => (
+                "default_player".into(),
+                crate::creature::character::template_look(install, "default_player", Vec::new()),
+            ),
+        };
+    }
+    let resref = world.get(member).map_or_else(String::new, |o| o.resref.clone());
+    let look = if member == world.hero() {
+        crate::creature::character::hero_look(world)
+    } else {
+        crate::world::level::creature_spawn::creature_look(install, world, member)
+    }
+    .or_else(|| {
+        let o = world.get(member)?;
+        crate::creature::character::template_look(
+            install,
+            &o.resref,
+            crate::creature::character::worn_items(world, member),
+        )
+    });
+    (resref, look)
+}
+
+/// A copy of a figure for the book's paperdoll (gui::paperdoll.rs): its meshes, bones and materials, none of what moves
+/// it (no animation player, no look-at, no script object), put 1000 m aside, shown, on the portrait layer.
+pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut Transform, Without<Rig>>) -> Entity {
+    let clone = commands
+        .entity(root)
+        .clone_and_spawn_with_opt_in(|b| {
+            b.linked_cloning(true).allow::<(
+                Transform,
+                Visibility,
+                Name,
+                Mesh3d,
+                bevy::mesh::skinning::SkinnedMesh,
+                MeshMaterial3d<DaoCharacter>,
+                MeshMaterial3d<StandardMaterial>,
+                ChildOf,
+                Children,
+            )>();
+        })
+        .id();
+    let at = locals.get(root).map_or(Transform::IDENTITY, |t| *t);
+    commands.entity(clone).insert((
+        Transform {
+            translation: at.translation + Vec3::new(1000.0, 0.0, 0.0),
+            ..at
+        },
+        Visibility::Inherited,
+        RenderLayers::layer(LAYER),
+    ));
+    clone
+}
+
+/// The bones of the copy as a clip has them at a time (the portrait expression clip held at the row's Expression):
+/// rotations sampled, translations from the creature's rest.
+pub(super) fn pose(
+    clip: &Clip,
+    time: f32,
+    rest: Option<&crate::world::level::creature_spawn::ClipRest>,
+    bones: &HashMap<String, Entity>,
+    locals: &mut Query<&mut Transform, Without<Rig>>,
+) {
+    let time = time.clamp(0.0, clip.length);
+    for channel in &clip.channels {
+        let Some(&bone) = bones.get(&channel.node) else {
+            continue;
+        };
+        if channel.keys.is_empty() {
+            continue;
+        }
+        let at = channel
+            .keys
+            .iter()
+            .position(|(t, _)| *t >= time)
+            .unwrap_or(channel.keys.len() - 1);
+        let (before, after) = (channel.keys[at.saturating_sub(1)], channel.keys[at]);
+        let span = after.0 - before.0;
+        let f = if span > 1e-6 {
+            ((time - before.0) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let Ok(mut local) = locals.get_mut(bone) else { continue };
+        if channel.is_rotation {
+            let q = |k: [f32; 4]| Quat::from_xyzw(k[0], k[1], k[2], k[3]).normalize();
+            local.rotation = q(before.1).slerp(q(after.1), f);
+        } else if channel.what == "translation" {
+            let v = |k: [f32; 4]| Vec3::new(k[0], k[1], k[2]);
+            let base = rest.and_then(|r| r.0.get(&channel.node)).copied().unwrap_or(Vec3::ZERO);
+            // The figure's animation scale on the key, as on any clip it plays (`anim::bevy_clip_scaled`).
+            let scale = Vec3::from_array(paragon_core::animation::character::clip_translation_scale(
+                rest.map_or(Vec3::ONE, |r| r.1).to_array(),
+                clip.ignore_scale,
+            ));
+            local.translation = base + scale * v(before.1).lerp(v(after.1), f);
+        }
+    }
+}

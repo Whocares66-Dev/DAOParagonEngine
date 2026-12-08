@@ -22,12 +22,13 @@
 //! (oth999d: floor, three arches, the platform glow), its lamps and lightmaps, by level::spawn_stage_set, and its three
 //! figure lights light the clones (DAOLib dev/CHARGEN.md, "The stage the camera looks at"). The stage is the current
 //! area while the picker is up (0x00707040, `activate`): the frame takes its layout's effects and its grade, and the
-//! set and the clones its atmosphere's fog, the area's again at the close.
+//! set and the clones take its atmosphere's fog. The game camera supplies the frame's HDR or vanilla gamma path.
 //!
 //! The pan: `HandleMessage_PanCameraLeftMessage` (0x00765990) and `PanCameraRightMessage` (0x007659E0) are core's
 //! (`panels::party`), kept by the movie's message and made on the game's one rig by `camera`, which places the rig on
 //! the stage and runs its blends.
 
+use crate::render::frame_space::linearize_unclamped_if_hdr;
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
@@ -246,15 +247,19 @@ fn clone_looks(
         StageEntry, StageMark, StageMarks, create_stage_clone, sort_and_place_entries,
     };
 
-    let up = tree.lock().picker.is_some();
-    if !up || stage.made || root.single().is_err() {
+    let tree = tree.lock();
+    let Some(picker) = tree.picker.as_ref() else {
+        return CloneFrame { up: false, made: None };
+    };
+    let up = true;
+    if stage.made || root.single().is_err() {
         return CloneFrame { up, made: None };
     }
     let world = rules::rules(world);
     // The entries the opening built (`BuildEntries` 0x0076C170, core's `build_entries`): one for each creature of the
     // pool but a summoned one, the leader's marked the hero's (+0x10); the camera (0x007672C0) is placed from that
     // entry's clone.
-    let built = tree.lock().picker.as_ref().expect("the picker is up").entries.clone();
+    let built = &picker.entries;
     let heroes: Vec<u32> = built.iter().filter(|e| e.hero).map(|e| e.creature).collect();
     // Each entry's key, tag and stature, and the stage's marks (its waypoints: tag, place, the loaded quaternion's y
     // axis), for core's `sort_and_place_entries` (0x0076AE90) over the lists `StageMarks::gather` (0x0076CC90) files.
@@ -270,6 +275,7 @@ fn clone_looks(
             stature: i64::from(entry.stature),
         })
         .collect();
+    drop(tree);
     let area = crate::world::area::Area::read(&install.0, "char_stage").ok();
     let marks = StageMarks::gather(area.iter().flat_map(|a| a.waypoints.iter()).map(|m| StageMark {
         tag: m.tag.clone(),
@@ -430,11 +436,10 @@ fn reveal(
     mut commands: Commands,
 ) {
     for figure in &figures {
-        let parts: Vec<Entity> = children.iter_descendants(figure).collect();
-        if !parts.iter().any(|p| meshes.contains(*p)) {
+        if !children.iter_descendants(figure).any(|part| meshes.contains(part)) {
             continue;
         }
-        for part in parts {
+        for part in children.iter_descendants(figure) {
             // Each its own material (the clones drawn together share theirs): the entry's tint is the clone's alone.
             if let Ok(mut handle) = materials.get_mut(part)
                 && let Some(material) = characters.get(&handle.0).cloned()
@@ -605,14 +610,14 @@ impl PickerPose {
 /// `picker_state`).
 struct CloneState {
     tag: String,
-    creature_tag: Option<String>,
+    is_creature: bool,
+    blend_tree: String,
+    vfx: i32,
     state: i32,
 }
 
-/// What [`clone_states`] read for [`animate`]: the entries the opening built, the module's picker table, and each clone
-/// not yet posed whose object is there, by its figure.
+/// The module's picker table and the entry data for each clone waiting for its opening pose.
 struct CloneStates {
-    entries: Vec<paragon_core::gui::panels::party::PickerStageEntry>,
     table: String,
     of: std::collections::HashMap<Entity, CloneState>,
 }
@@ -623,29 +628,30 @@ fn clone_states(
     tree: Res<SharedTree>,
     figures: Query<(Entity, &PickerClone), (With<Revealed>, Without<PickerPose>)>,
 ) -> Option<CloneStates> {
-    let (chosen, locked, entries) = {
-        let t = tree.lock();
-        let picker = t.picker.as_ref()?;
-        (picker.chosen.clone(), picker.locked.clone(), picker.entries.clone())
-    };
+    if figures.is_empty() {
+        return None;
+    }
+    let tree = tree.lock();
+    let picker = tree.picker.as_ref()?;
     let world = rules::rules(world);
     let of = figures
         .iter()
         .filter_map(|(figure, PickerClone(id))| {
             let object = world.get(*id)?;
-            let creature = object.kind == paragon_core::world::state::object::ObjectType::Creature;
+            let entry = picker.entries.iter().find(|entry| entry.creature == *id);
             Some((
                 figure,
                 CloneState {
                     tag: object.tag.clone(),
-                    creature_tag: creature.then(|| object.tag.clone()),
-                    state: paragon_core::game_modes::screens::picker_state(world, &chosen, &locked, *id),
+                    is_creature: object.kind == paragon_core::world::state::object::ObjectType::Creature,
+                    blend_tree: entry.map_or_else(String::new, |entry| entry.blend_tree.clone()),
+                    vfx: entry.map_or(0, |entry| entry.vfx),
+                    state: paragon_core::game_modes::screens::picker_state(world, &picker.chosen, &picker.locked, *id),
                 },
             ))
         })
         .collect();
     Some(CloneStates {
-        entries,
         table: world.interface().party_picker_table.clone(),
         of,
     })
@@ -670,23 +676,20 @@ fn animate(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut commands: Commands,
 ) {
-    let Some(CloneStates { entries, table, of }) = read else {
+    let Some(CloneStates { table, mut of }) = read else {
         return;
     };
     for (figure, PickerClone(id), look, rest) in &figures {
-        let Some(object) = of.get(&figure) else { continue };
+        let Some(object) = of.remove(&figure) else { continue };
         // The entry's blend tree (`ApplyAnimationTree` at 0x0076C3FB) and effect row, as `BuildEntries` read them.
-        let mut row = entries
-            .iter()
-            .find(|e| e.creature == *id)
-            .map_or_else(Row::default, |e| Row {
-                blend_tree: e.blend_tree.clone(),
-                vfx: e.vfx,
-                ..Row::default()
-            });
+        let mut row = Row {
+            blend_tree: object.blend_tree,
+            vfx: object.vfx,
+            ..Row::default()
+        };
         // The poses' animations and sounds: `ReadEntryRows` (0x00767830), the creature's tag as it is (none where the
         // id is no creature, `GetCreatureById` at 0x00767989) in the module's table.
-        let tag = object.creature_tag.as_deref();
+        let tag = object.is_creature.then_some(object.tag.as_str());
         if let Some(read) = entry_row(&install.0, &table, tag) {
             row.add_animation = read.add_animation;
             row.remove_animation = read.remove_animation;
@@ -735,10 +738,24 @@ fn animate(
             .zip(events8)
             .filter(|(_, e)| !e.is_empty())
             .collect();
+        // `SetOpeningPoses` (0x00766AB0, core's `set_opening_poses`).
+        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+        let opening = paragon_core::game::party::picker_stage::set_opening_poses(
+            &data,
+            state,
+            row.add_animation,
+            row.remove_animation,
+        );
+        info!(
+            "party picker: stage: {} state {state}: opens in row {opening} of {:?}, clips {:?}",
+            object.tag,
+            row.blend_tree,
+            rows.iter().map(|r| r.0).collect::<Vec<_>>()
+        );
         let mut pose = PickerPose {
             id: *id,
             state,
-            row: row.clone(),
+            row,
             clips: rows
                 .iter()
                 .zip(&nodes)
@@ -751,21 +768,7 @@ fn animate(
             effect: None,
             crust_picked: None,
         };
-        // `SetOpeningPoses` (0x00766AB0, core's `set_opening_poses`).
-        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-        let opening = paragon_core::game::party::picker_stage::set_opening_poses(
-            &data,
-            state,
-            row.add_animation,
-            row.remove_animation,
-        );
         pose.play(opening, Blend::Instant);
-        info!(
-            "party picker: stage: {} state {state}: opens in row {opening} of {:?}, clips {:?}",
-            object.tag,
-            row.blend_tree,
-            rows.iter().map(|r| r.0).collect::<Vec<_>>()
-        );
         // The clone's bones are this figure's player's (its draw made them its targets).
         commands.entity(figure).insert((
             AnimationPlayer::default(),
@@ -788,23 +791,20 @@ fn pose_states(
     tree: Res<SharedTree>,
     figures: Query<(Entity, &PickerPose)>,
 ) -> Option<std::collections::HashMap<Entity, i32>> {
-    let (chosen, locked) = {
-        let t = tree.lock();
-        // A closing picker's update only waits (`GameModePartyPicker::Update` 0x0076C720, core's `runs`): the stage's
-        // area is not updated (`CCArea::Update` at 0x0076CC60), so the clones stand in the pose they had.
-        if !t.picker_phase.runs() {
-            return None;
-        }
-        let picker = t.picker.as_ref()?;
-        (picker.chosen.clone(), picker.locked.clone())
-    };
+    let tree = tree.lock();
+    // A closing picker's update only waits (`GameModePartyPicker::Update` 0x0076C720, core's `runs`).
+    if !tree.picker_phase.runs() {
+        return None;
+    }
+    let picker = tree.picker.as_ref()?;
     let world = rules::rules(world);
     Some(
         figures
             .iter()
-            .map(|(figure, pose)| {
-                let state = paragon_core::game_modes::screens::picker_state(world, &chosen, &locked, pose.id);
-                (figure, state)
+            .filter_map(|(figure, pose)| {
+                let state =
+                    paragon_core::game_modes::screens::picker_state(world, &picker.chosen, &picker.locked, pose.id);
+                (state != pose.state).then_some((figure, state))
             })
             .collect(),
     )
@@ -827,8 +827,8 @@ fn poses(
     let dt = time.delta_secs();
     let now = time.elapsed_secs_f64();
     for (figure, mut pose, mut player) in &mut figures {
-        let Some(&state) = states.get(&figure) else { continue };
         let before = pose.state;
+        let state = states.get(&figure).copied().unwrap_or(before);
         pose.state = state;
         let picked = |s: i32| matches!(s, 1 | 7);
         let sound = if picked(state) && !picked(before) {
@@ -1020,52 +1020,51 @@ fn lighting(
 ) {
     use paragon_core::game::party::picker_entry::refresh_tint;
     use paragon_core::rendering::scene_object::ObjectTint;
-    let tinted = |held: Vec4, state: i32| {
-        let mut tint = ObjectTint {
-            rgb: held.truncate().to_array(),
-            alpha: held.w,
-        };
-        let mut applied = refresh_tint(&mut tint, state);
-        paragon_core::physics::object_node::set_tint_color(&mut applied);
-        Vec4::from_array(applied)
-    };
     let Ok(set) = sets.single() else { return };
+    // StageSet already stores ambient, fills, and fog in the frame's working space.
     let mut lights = [(Vec3::ZERO, 0.0, Vec3::ZERO); 3];
     for (slot, light) in lights.iter_mut().zip(&set.fills) {
         *slot = *light;
     }
+    let (fog_colour, fog_cap, fog_enabled) = set.fog.map_or((Vec4::ZERO, 0.0, 0.0), |(colour, intensity, cap)| {
+        (colour.extend(intensity * intensity), 1.0 - cap, 1.0)
+    });
     for (figure, pose) in &figures {
-        // A figure without its pose yet is no entry in state 3: untinted, as an empty seat's state 0 gives.
         let state = pose.map_or(0, |p| p.state);
+        // RefreshTint replaces both RGB and alpha. Convert the authored RGB once for the whole clone.
+        let mut authored = refresh_tint(
+            &mut ObjectTint {
+                rgb: [0.0; 3],
+                alpha: 0.0,
+            },
+            state,
+        );
+        paragon_core::physics::object_node::set_tint_color(&mut authored);
+        let [r, g, b, alpha] = authored;
+        let tint = linearize_unclamped_if_hdr(Vec3::new(r, g, b)).extend(alpha);
         for part in children.iter_descendants(figure) {
             if let Ok(handle) = materials.get(part)
                 && let Some(mut material) = characters.get_mut(&handle.0)
             {
                 crate::ui::portrait::light(&mut material.params, &lights);
                 material.params.ambient = set.ambient.extend(material.params.ambient.w);
-                material.params.tint = tinted(material.params.tint, state);
-                // The stage scene's fog, not the area's the figure was copied from: the constants a character's
-                // material is made with (level.rs), the colour and the intensity squared, one less the cap, the flag;
-                // none, the flag off.
-                if let Some((colour, intensity, cap)) = set.fog {
-                    material.params.fog_colour = colour.extend(intensity * intensity);
-                    material.params.fog.x = 1.0 - cap;
-                    material.params.fog.y = 1.0;
-                } else {
-                    material.params.fog_colour = Vec4::ZERO;
-                    material.params.fog.x = 0.0;
-                    material.params.fog.y = 0.0;
-                }
+                material.params.tint = tint;
+                material.params.fog_colour = fog_colour;
+                material.params.fog.x = fog_cap;
+                material.params.fog.y = fog_enabled;
             }
             if let Ok(handle) = static_materials.get(part)
-                && let Some(held) = statics.get(&handle.0).map(|m| m.params.tint)
+                && let Some(material) = statics.get(&handle.0)
+                && (material.params.tint != tint
+                    || material.params.fog_colour != fog_colour
+                    || material.params.fog.x != fog_cap
+                    || material.params.fog.y != fog_enabled)
+                && let Some(mut material) = statics.get_mut(&handle.0)
             {
-                let tint = tinted(held, state);
-                if tint != held
-                    && let Some(mut material) = statics.get_mut(&handle.0)
-                {
-                    material.params.tint = tint;
-                }
+                material.params.tint = tint;
+                material.params.fog_colour = fog_colour;
+                material.params.fog.x = fog_cap;
+                material.params.fog.y = fog_enabled;
             }
         }
     }
