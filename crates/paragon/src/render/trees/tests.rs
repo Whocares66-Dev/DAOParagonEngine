@@ -709,6 +709,55 @@ fn create_materials_0x0052d870_a_part_without_a_material_gets_no_override() {
     assert_eq!(faded_alpha(&mut world, &parts[1..]), vec![0.5]);
 }
 
+#[test]
+fn billboard_light_refreshes_changed_and_new_materials_with_a_still_camera() {
+    use crate::render::material::tree::{DaoTree, TreePart};
+    use crate::render::render_path::PathCamera;
+
+    let mut app = App::new();
+    app.init_resource::<Assets<DaoTree>>()
+        .add_systems(Update, super::lod::tree_billboard_light);
+    let camera = app.world_mut().spawn((GlobalTransform::IDENTITY, PathCamera)).id();
+    let billboard = |sun_direction: Vec3| {
+        let mut material = DaoTree::default();
+        material.params.variant.x = TreePart::Billboard as u8 as f32;
+        material.params.sun_direction = sun_direction.extend(0.0);
+        material.params.sun_color.w = -1.0;
+        material
+    };
+    let weight = |app: &App, handle: &Handle<DaoTree>| {
+        app.world()
+            .resource::<Assets<DaoTree>>()
+            .get(handle)
+            .unwrap()
+            .params
+            .sun_color
+            .w
+    };
+    let first = app
+        .world_mut()
+        .resource_mut::<Assets<DaoTree>>()
+        .add(billboard(Vec3::X));
+    app.update();
+    assert_eq!(weight(&app, &first), 0.5);
+    app.update();
+
+    let second = {
+        let mut materials = app.world_mut().resource_mut::<Assets<DaoTree>>();
+        materials.get_mut(&first).unwrap().params.sun_direction = Vec3::Z.extend(0.0);
+        materials.add(billboard(Vec3::NEG_Z))
+    };
+    app.update();
+    assert_eq!(weight(&app, &first), 0.0);
+    assert_eq!(weight(&app, &second), 1.0);
+
+    *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() =
+        GlobalTransform::from(Transform::IDENTITY.looking_to(Vec3::Z, Vec3::Y));
+    app.update();
+    assert_eq!(weight(&app, &first), 1.0);
+    assert_eq!(weight(&app, &second), 0.0);
+}
+
 /// 0x0053136A..0x00531387: g_vLeafAngleScalars is (rock, rustle, 0, 0).
 #[test]
 fn the_leaf_angle_scalars_are_rock_rustle_0_0() {
@@ -792,7 +841,10 @@ fn wind_matrices_are_28_float4() {
     use super::wind::still_wind;
     use super::wind::wind_image;
     assert_eq!(WIND_TEXELS * 16, 0x1c0);
-    let table = wind_image(&pwnd(3)).expect("a well-formed table");
+    let bytes = pwnd(3);
+    let allocation = bytes.as_ptr();
+    let table = wind_image(bytes).expect("a well-formed table");
+    assert_eq!(table.data.as_ref().unwrap().as_ptr(), allocation);
     assert_eq!(table.texture_descriptor.size.width, 28);
     assert_eq!(still_wind().texture_descriptor.size.width, 28);
 }
@@ -803,7 +855,7 @@ fn instance_takes_its_wind_slot() {
     // 0x00531D00): the tag carries k, and the table's layer k is that wind's matrices.
     use super::wind::wind_image;
     use paragon_core::rendering::tree_lod::wind_tag;
-    let table = wind_image(&pwnd(1)).expect("a well-formed table");
+    let table = wind_image(pwnd(1)).expect("a well-formed table");
     for counter in 0..12u32 {
         let k = (wind_tag(counter, 0) >> 16) & 7;
         assert_eq!(k, counter % 5);
@@ -819,12 +871,12 @@ fn no_slot_array_still_gives_a_whole_table() {
     // is not a table is no table, and the still wind stands in, whole, for all five slots.
     use super::wind::still_wind;
     use super::wind::wind_image;
-    assert!(wind_image(b"").is_none());
-    assert!(wind_image(b"PWND").is_none());
-    assert!(wind_image(&pwnd(0)).is_none());
+    assert!(wind_image(Vec::new()).is_none());
+    assert!(wind_image(b"PWND".to_vec()).is_none());
+    assert!(wind_image(pwnd(0)).is_none());
     let mut short = pwnd(2);
     short.truncate(short.len() - 16);
-    assert!(wind_image(&short).is_none());
+    assert!(wind_image(short).is_none());
     let still = still_wind();
     let size = still.texture_descriptor.size;
     assert_eq!((size.width, size.height, size.depth_or_array_layers), (28, 1, 5));
@@ -835,7 +887,7 @@ fn matrix_m_is_rows_4m_to_4m_plus_3() {
     // Matrix m's 16 floats, row by row as stored, are rows 4m..4m+3 (0x00534F2F..0x00535048), every component
     // kept.
     use super::wind::wind_image;
-    let table = wind_image(&pwnd(1)).expect("a well-formed table");
+    let table = wind_image(pwnd(1)).expect("a well-formed table");
     for k in 0..5 {
         for m in 0..6 {
             for r in 0..4 {
@@ -869,7 +921,7 @@ fn each_sample_is_a_whole_set_of_rows() {
     // Each call rewrites all 28 rows in place (0x00534F03): a sample's rows are its own, none carried from
     // the one before.
     use super::wind::wind_image;
-    let table = wind_image(&pwnd(3)).expect("a well-formed table");
+    let table = wind_image(pwnd(3)).expect("a well-formed table");
     assert_eq!(table.texture_descriptor.size.height, 3);
     for s in 0..3 {
         for t in 0..24 {

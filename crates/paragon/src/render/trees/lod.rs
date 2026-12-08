@@ -54,28 +54,50 @@ impl LodValues {
 
     /// GetLodValues at `lod`, above 0, from the baker's samples: between two samples of the same
     /// levels their alphas and fade go linearly; across a change of level, the nearer sample's.
-    pub(super) fn at(samples: &[Self], lod: f32) -> Self {
-        let Some(last) = samples.len().checked_sub(1) else {
-            return Self::default();
-        };
+    fn sample(samples: &[Self], lod: f32) -> Option<LodSample<'_>> {
+        let last = samples.len().checked_sub(1)?;
         let s = (lod * samples.len() as f32 - 1.0).clamp(0.0, last as f32);
         let lo = s.floor() as usize;
         let hi = (lo + 1).min(last);
-        let (a, b, t) = (samples[lo], samples[hi], s - lo as f32);
-        if a.levels() != b.levels() {
-            return if t < 0.5 { a } else { b };
-        }
-        let mix = |x: f32, y: f32| x + (y - x) * t;
+        let (a, b, t) = (&samples[lo], &samples[hi], s - lo as f32);
+        Some(if a.levels() == b.levels() {
+            LodSample {
+                values: a,
+                blend: Some((b, t)),
+            }
+        } else {
+            LodSample {
+                values: if t < 0.5 { a } else { b },
+                blend: None,
+            }
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn at(samples: &[Self], lod: f32) -> Self {
+        let Some(sample) = Self::sample(samples, lod) else {
+            return Self::default();
+        };
         Self {
-            branch_alpha: mix(a.branch_alpha, b.branch_alpha),
-            frond_alpha: mix(a.frond_alpha, b.frond_alpha),
-            leaf_alphas: [
-                mix(a.leaf_alphas[0], b.leaf_alphas[0]),
-                mix(a.leaf_alphas[1], b.leaf_alphas[1]),
-            ],
-            billboard_fade: mix(a.billboard_fade, b.billboard_fade),
-            ..a
+            branch_alpha: sample.value(|v| v.branch_alpha),
+            frond_alpha: sample.value(|v| v.frond_alpha),
+            leaf_alphas: [0, 1].map(|k| sample.value(|v| v.leaf_alphas[k])),
+            billboard_fade: sample.value(|v| v.billboard_fade),
+            ..*sample.values
         }
+    }
+}
+
+struct LodSample<'a> {
+    values: &'a LodValues,
+    blend: Option<(&'a LodValues, f32)>,
+}
+
+impl LodSample<'_> {
+    /// Interpolate just the channel drawn by the current part.
+    fn value(&self, channel: impl Fn(&LodValues) -> f32) -> f32 {
+        let a = channel(self.values);
+        self.blend.map_or(a, |(b, t)| a + (channel(b) - a) * t)
     }
 }
 
@@ -137,7 +159,7 @@ impl TreeLevels {
             let fade = if level <= 0.0 {
                 1.0
             } else {
-                LodValues::at(&self.lods, level).billboard_fade
+                LodValues::sample(&self.lods, level).map_or(0.0, |sample| sample.value(|v| v.billboard_fade))
             };
             return (fade > 0.0).then_some((self.billboard.as_ref()?, fade));
         }
@@ -145,13 +167,18 @@ impl TreeLevels {
         if level < 0.001 {
             return None;
         }
-        let values = LodValues::at(&self.lods, level);
+        let default = LodValues::default();
+        let sample = LodValues::sample(&self.lods, level).unwrap_or(LodSample {
+            values: &default,
+            blend: None,
+        });
+        let values = sample.values;
         let meshes = self.meshes(slot);
         let (level, alpha) = match slot {
-            LodSlot::Branch => (values.branch, values.branch_alpha),
+            LodSlot::Branch => (values.branch, sample.value(|v| v.branch_alpha)),
             // 0x0052CD60 keeps the fronds' level one less than GetLodValues gives, 0 at least.
-            LodSlot::Frond => ((values.frond - 1).max(0), values.frond_alpha),
-            LodSlot::Leaf(k) | LodSlot::LeafMesh(k) => (values.leaves[k], values.leaf_alphas[k]),
+            LodSlot::Frond => ((values.frond - 1).max(0), sample.value(|v| v.frond_alpha)),
+            LodSlot::Leaf(k) | LodSlot::LeafMesh(k) => (values.leaves[k], sample.value(|v| v.leaf_alphas[k])),
             LodSlot::Billboard => return None,
         };
         // 0x00530C20 and 0x0052DE10: a level past the last is the last, one below 0 is not drawn.
@@ -215,10 +242,11 @@ fn tree_levels(
         });
 }
 
-/// Writes [`billboard_weight`] into each billboard material's `sun_color.w`, once a frame as the game does.
-fn tree_billboard_light(
+/// Updates each billboard material's `sun_color.w` from [`billboard_weight`] when the inputs may have changed.
+pub(super) fn tree_billboard_light(
     cameras: Query<&GlobalTransform, With<PathCamera>>,
     mut materials: ResMut<Assets<DaoTree>>,
+    mut last_forward: Local<Option<Vec2>>,
     mut stale: Local<Vec<(AssetId<DaoTree>, f32)>>,
 ) {
     let Some(camera) = cameras.iter().next() else {
@@ -227,7 +255,14 @@ fn tree_billboard_light(
     // Bevy's (x, y, z) is the game's (x, -z, y), the game being Z up; the material's sun_direction is the way the
     // light travels, the game's L toward the sun.
     let to_game = |v: Vec3| Vec3::new(v.x, -v.z, v.y);
-    let forward = to_game(*camera.forward()).core();
+    let forward = *camera.forward();
+    // Only the horizontal components enter billboard_weight. A material can change even with a still camera.
+    let horizontal = forward.xz();
+    if *last_forward == Some(horizontal) && !materials.is_changed() {
+        return;
+    }
+    *last_forward = Some(horizontal);
+    let forward = to_game(forward).core();
     stale.extend(
         materials
             .iter()
@@ -305,5 +340,9 @@ fn apply_tree_camera(
         _ => None,
     };
     let mode = mode.map_or(paragon_core::gui::GameMode::Invalid, |m| *m.get());
-    factor.set_camera_and_lod_factor(fov, mode);
+    let mut next = factor.0;
+    next.set_camera_and_lod_factor(fov, mode);
+    if factor.squared.to_bits() != next.squared.to_bits() {
+        factor.squared = next.squared;
+    }
 }

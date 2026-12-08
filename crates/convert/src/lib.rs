@@ -9,6 +9,16 @@ use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use paragon_assets::{Gff4, Picture};
+use std::borrow::Cow;
+
+/// The stored RGBA8 bytes are the same in both formats. The texture view decodes sRGB on sampling.
+fn rgba8_format(srgb: bool) -> TextureFormat {
+    if srgb {
+        TextureFormat::Rgba8UnormSrgb
+    } else {
+        TextureFormat::Rgba8Unorm
+    }
+}
 
 /// Halves a picture, each pixel the average of four (or two, along a side of one pixel), rounded to nearest.
 fn halve(width: u32, height: u32, rgba: &[u8], out: &mut [u8]) {
@@ -34,17 +44,40 @@ fn halve(width: u32, height: u32, rgba: &[u8], out: &mut [u8]) {
 /// A picture and its halvings down to a pixel, as one Bevy image of that many mips. `fix` is
 /// applied to each halving (a normal map's vectors made length 1 again).
 pub fn with_mips(picture: &Picture, format: TextureFormat, fix: impl Fn(&mut [u8])) -> Image {
-    let (mut w, mut h) = (picture.width, picture.height);
-    let mut capacity = picture.rgba.len();
+    mip_image(picture.width, picture.height, Cow::Borrowed(&picture.rgba), format, fix)
+}
+
+fn baked_srgb_image(picture: Picture) -> Image {
+    mip_image(
+        picture.width,
+        picture.height,
+        Cow::Owned(picture.rgba),
+        rgba8_format(true),
+        |_| {},
+    )
+}
+
+fn mip_image(width: u32, height: u32, rgba: Cow<'_, [u8]>, format: TextureFormat, fix: impl Fn(&mut [u8])) -> Image {
+    let (mut w, mut h) = (width, height);
+    let mut mip_bytes = 0;
     let mut mips = 1;
     while w > 1 || h > 1 {
         (w, h) = ((w / 2).max(1), (h / 2).max(1));
-        capacity += w as usize * h as usize * 4;
+        mip_bytes += w as usize * h as usize * 4;
         mips += 1;
     }
-    let mut data = Vec::with_capacity(capacity);
-    data.extend_from_slice(&picture.rgba);
-    (w, h) = (picture.width, picture.height);
+    let mut data = match rgba {
+        Cow::Borrowed(rgba) => {
+            let mut data = Vec::with_capacity(rgba.len() + mip_bytes);
+            data.extend_from_slice(rgba);
+            data
+        }
+        Cow::Owned(mut rgba) => {
+            rgba.reserve_exact(mip_bytes);
+            rgba
+        }
+    };
+    (w, h) = (width, height);
     let mut start = 0;
     while w > 1 || h > 1 {
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
@@ -59,8 +92,8 @@ pub fn with_mips(picture: &Picture, format: TextureFormat, fix: impl Fn(&mut [u8
     // Image::new checks the data against one level; the chain is set whole.
     let mut image = Image::new_uninit(
         Extent3d {
-            width: picture.width,
-            height: picture.height,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
@@ -132,7 +165,7 @@ pub fn tinted_hair(packed: &[u8], tint: &[Vec4; 10]) -> paragon_assets::Result<I
             alpha,
         ];
     }
-    Ok(with_mips(&picture, TextureFormat::Rgba8UnormSrgb, |_| {}))
+    Ok(baked_srgb_image(picture))
 }
 
 /// What Face's pixel shader colours a surface with besides its textures: the tint, and the morph's
@@ -211,7 +244,8 @@ pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> paragon_assets::
         emotions,
     };
     bake_face(&mut picture, &layers, look, true);
-    Ok(with_mips(&picture, TextureFormat::Rgba8UnormSrgb, |_| {}))
+    drop(layers);
+    Ok(baked_srgb_image(picture))
 }
 
 struct FaceLayers {
@@ -288,11 +322,7 @@ pub fn cube_image(cube: &paragon_assets::Cube, srgb: bool) -> Image {
             depth_or_array_layers: 6,
         },
         TextureDimension::D2,
-        if srgb {
-            TextureFormat::Rgba8UnormSrgb
-        } else {
-            TextureFormat::Rgba8Unorm
-        },
+        rgba8_format(srgb),
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.mip_level_count = pictures;
@@ -389,6 +419,14 @@ mod tests {
                 let actual = with_mips(&picture, TextureFormat::Rgba8UnormSrgb, fix);
                 assert_eq!(actual.texture_descriptor.mip_level_count, count);
                 assert_eq!(actual.data.unwrap(), expected, "{width}x{height}, corrected={correct}");
+                let mut rgba = Vec::with_capacity(expected.len());
+                rgba.extend_from_slice(&picture.rgba);
+                let allocation = rgba.as_ptr();
+                let actual = mip_image(width, height, Cow::Owned(rgba), TextureFormat::Rgba8UnormSrgb, fix);
+                assert_eq!(actual.texture_descriptor.mip_level_count, count);
+                let data = actual.data.unwrap();
+                assert_eq!(data.as_ptr(), allocation);
+                assert_eq!(data, expected, "{width}x{height}, corrected={correct}");
             }
         }
     }

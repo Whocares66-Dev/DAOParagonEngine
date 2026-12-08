@@ -61,27 +61,30 @@ pub fn wind_table(install: &Index, game: &Path, layout: &LevelLayout) -> Image {
                 warn!("wind baker: {}", String::from_utf8_lossy(&output.stdout).trim());
             }
         }
-        wind_image(&std::fs::read(&path).ok()?)
+        wind_image(std::fs::read(&path).ok()?)
     });
     table.unwrap_or_else(still_wind)
 }
 
 /// A baked wind file ("PWND", version 1, winds, samples, texels, then float4 texels) as the array texture.
-pub(super) fn wind_image(bytes: &[u8]) -> Option<Image> {
+pub(super) fn wind_image(mut bytes: Vec<u8>) -> Option<Image> {
+    const HEADER_LEN: usize = 20;
     let word = |at: usize| {
         bytes
             .get(at..at + 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     };
     let (winds, samples, texels) = (word(8)?, word(12)?, word(16)?);
-    let data = bytes.get(20..)?;
     if bytes.get(..4)? != b"PWND" || word(4)? != 1 || winds != 5 || texels != WIND_TEXELS || samples == 0 {
         return None;
     }
-    if data.len() != (winds * samples * texels) as usize * 16 {
+    let data_len = bytes.len() - HEADER_LEN;
+    if data_len != (winds * samples * texels) as usize * 16 {
         return None;
     }
-    Some(wind_array(samples, data.to_vec()))
+    bytes.copy_within(HEADER_LEN.., 0);
+    bytes.truncate(data_len);
+    Some(wind_array(samples, bytes))
 }
 
 fn wind_array(samples: u32, data: Vec<u8>) -> Image {
