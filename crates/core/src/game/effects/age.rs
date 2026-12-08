@@ -204,15 +204,21 @@ impl EffectData {
 /// Every holder's update in the pass's order, then every death's step: what a test of the effects runs in place of the
 /// whole frame ([`crate::frame`]).
 #[cfg(test)]
-pub(crate) fn expire_effects(functions: &mut crate::scripting::commands::Functions<'_>) {
-    for holder in functions.game.world.update_order() {
-        if crate::game::creature_update::object_updates(functions.game.world, holder) {
-            functions.game.world.update_object_timer(holder);
-            crate::game::effects::age::age_listed(&mut functions.game, holder);
+pub(crate) fn expire_effects_in(game: &mut crate::game::Game<'_>) {
+    for holder in game.world.update_order() {
+        if crate::game::creature_update::object_updates(game.world, holder) {
+            game.world.update_object_timer(holder);
+            crate::game::effects::age::age_listed(game, holder);
         }
     }
-    let dying: Vec<u32> = functions.game.world.deaths().dying.iter().map(|d| d.creature).collect();
+    let dying: Vec<u32> = game.world.deaths().dying.iter().map(|d| d.creature).collect();
     for creature in dying {
-        crate::game::effects::death::advance_death(&mut functions.game, creature);
+        crate::game::effects::death::advance_death(game, creature);
     }
+}
+
+/// Thin delegation for test callers outside `effects` that still pass `&mut Functions<'_>`.
+#[cfg(test)]
+pub(crate) fn expire_effects(functions: &mut crate::scripting::commands::Functions<'_>) {
+    expire_effects_in(&mut functions.game);
 }

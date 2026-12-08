@@ -54,14 +54,11 @@ impl Scripts for Watch {
     fn set_plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: bool, _: u32) {}
 
     fn release_look_at(&mut self, world: &mut World, creature: u32) -> Option<ReleaseShown> {
-        let ints = world
-            .script_state(creature)
-            .map(|o| o.locals.ints.clone())
-            .unwrap_or_default();
+        let ints = world.script_state(creature).map(|o| &o.locals.ints);
         self.released.push((
             creature,
-            ints.get(AMBIENT_SYSTEM_STATE).copied(),
-            ints.get(AMBIENT_ANIM_PATTERN).copied(),
+            ints.and_then(|m| m.get(AMBIENT_SYSTEM_STATE).copied()),
+            ints.and_then(|m| m.get(AMBIENT_ANIM_PATTERN).copied()),
         ));
         let_go_of(world, creature)
     }

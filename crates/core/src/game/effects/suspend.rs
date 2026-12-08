@@ -31,15 +31,13 @@
 use super::life::{Applying, Notify};
 use super::manager::{Callback, EffectFilter};
 use crate::game::Game;
-use crate::scripting::commands::Functions;
-use crate::scripting::delivery::through_functions;
 
 /// Runs `walk` with the holder's immediate byte (+5) set to 1, then 0 (not what it was):
 /// `SEffectsHolder::RemoveAllEffects` (0x007A171F, 0x007A1730) and the item visual removals (0x006748B1 and 0x006748BE,
 /// 0x00674953 and 0x00674978).
-pub(super) fn keeping(game: &mut Game<'_>, holder: u32, walk: impl FnOnce(&mut Functions<'_>)) {
+pub(super) fn keeping(game: &mut Game<'_>, holder: u32, walk: impl FnOnce(&mut Game<'_>)) {
     game.world.effect_events.keeping.push(holder);
-    through_functions(game, walk);
+    walk(game);
     game.world.effect_events.keeping.retain(|&h| h != holder);
 }
 
@@ -49,9 +47,9 @@ pub(super) fn keeping(game: &mut Game<'_>, holder: u32, walk: impl FnOnce(&mut F
 /// ([`set_effects_active`], [`set_equipped_items_effects_active`]) and a hand item's before its weapon model is rebuilt
 /// (`CallVisualSlot6`, `reapply_hand_item_effects`).
 pub(crate) fn remove_all_effects_keep(game: &mut Game<'_>, holder: u32) {
-    keeping(game, holder, |f| {
+    keeping(game, holder, |game| {
         super::manager::for_each_matching_effect(
-            &mut f.game,
+            game,
             holder,
             &EffectFilter::default(),
             Callback::RemoveKeep,

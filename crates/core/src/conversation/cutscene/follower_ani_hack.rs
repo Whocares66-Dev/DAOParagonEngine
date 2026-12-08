@@ -369,8 +369,7 @@ mod tests {
             lists
                 .iter()
                 .find(|(n, _)| *n == name)
-                .map(|(_, a)| a.iter().map(ToString::to_string).collect())
-                .unwrap_or_default()
+                .map_or_else(Vec::new, |(_, a)| a.iter().map(ToString::to_string).collect())
         })
     }
 

@@ -161,7 +161,9 @@ fn death_heard(creator: u32) -> Heard {
 /// The world's update of effects, as each object's update runs it, [`STEP`] seconds on, the recorder's script at hand.
 fn tick(w: &mut World, data: Option<&dyn Data>) {
     w.clock_mut().now += STEP;
-    rule_with(w, data, &mut recorder(), crate::game::effects::age::expire_effects);
+    rule_with(w, data, &mut recorder(), |f| {
+        crate::game::effects::age::expire_effects_in(&mut f.game);
+    });
 }
 
 /// A world with a killer and a living victim whose script is the recorder, both where their updates run.

@@ -38,7 +38,6 @@ use super::{
 };
 use crate::game::Game;
 use crate::game::data_arrays::{Flag, Int};
-use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -511,15 +510,13 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
         1 => {
             // Slot 0x124 (`SetCurrentHealth` 0x006A7DD0) with 0 and the flag 1: the health handler's death branch
             // applies the death effect unless the creature is immortal (combat.rs `health_changed`).
-            through_functions(game, |f| {
-                crate::world::creature::life::set_property(
-                    &mut f.game,
-                    o,
-                    crate::game::combat::HEALTH,
-                    crate::world::properties::CURRENT,
-                    0.0,
-                );
-            });
+            crate::world::creature::life::set_property(
+                game,
+                o,
+                crate::game::combat::HEALTH,
+                crate::world::properties::CURRENT,
+                0.0,
+            );
         }
         2 => {
             // `HasSimulateDeath(1)` (CALL 0x0079FD80 at 0x006BF7A6): a SimulateDeath with the spawn's flag.
@@ -536,9 +533,7 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
             }
         }
         -1 => {
-            through_functions(game, |f| {
-                crate::world::creature::life::remove_death_effects(&mut f.game, o);
-            }); // slot 0x54, CALL at 0x006BF83A
+            crate::world::creature::life::remove_death_effects(game, o); // slot 0x54, CALL at 0x006BF83A
             let filter = EffectFilter::default().require(Test::Type(TYPE_SIMULATE_DEATH));
             super::life::remove_matching_effects(game, o, filter, true); // CALL 0x007A0C90 at 0x006BF85D
         }
@@ -655,7 +650,5 @@ pub(crate) fn drop_dying_health(game: &mut Game<'_>, creature: u32) {
     if let Some(o) = game.world.properties_mut(creature) {
         o.store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
     }
-    through_functions(game, |f| {
-        crate::world::creature::life::health_changed(&mut f.game, creature, false, false);
-    });
+    crate::world::creature::life::health_changed(game, creature, false, false);
 }

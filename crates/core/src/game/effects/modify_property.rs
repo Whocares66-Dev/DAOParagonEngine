@@ -4,7 +4,6 @@
 
 use super::EffectData;
 use crate::game::Game;
-use crate::scripting::delivery::through_functions;
 
 /// effect_modify_property_h's `EFFECT_MODIFY_PROPERTY_ATTRIBUTE_ALL`: the six attributes, 1 to 6.
 pub(crate) const ALL_ATTRIBUTES: i32 = -1000;
@@ -28,16 +27,14 @@ pub(crate) fn modify_properties(game: &mut Game<'_>, object: u32, e: &EffectData
             vec![property]
         };
         for p in properties {
-            through_functions(game, |f| {
-                crate::world::creature::life::update_property_flagged(
-                    &mut f.game,
-                    object,
-                    p,
-                    crate::world::properties::MODIFIER,
-                    change,
-                    true,
-                );
-            });
+            crate::world::creature::life::update_property_flagged(
+                game,
+                object,
+                p,
+                crate::world::properties::MODIFIER,
+                change,
+                true,
+            );
         }
     }
 }

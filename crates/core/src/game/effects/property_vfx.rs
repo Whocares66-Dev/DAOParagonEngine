@@ -212,9 +212,9 @@ pub(crate) fn remove_property_effects(game: &mut Game<'_>, item: u32, creature: 
         *slot = -1;
     }
     let id = property_vfx_id(game.world, item, index);
-    super::suspend::keeping(game, item, |f| {
+    super::suspend::keeping(game, item, |game| {
         let filter = EffectFilter::default().require(Test::Id(id));
-        super::life::remove_matching_effects(&mut f.game, item, filter, true);
+        super::life::remove_matching_effects(game, item, filter, true);
     });
     set_property_vfx_id(game.world, item, index, -1);
     let property = crate::game::items::item_props::item_properties(game.world, item)
@@ -279,8 +279,8 @@ pub(crate) fn add_item_visual_effect(game: &mut Game<'_>, item: u32, vfx: i32) {
 /// (+0x158, made in `CCObject::CCObject`), so an effect stored while unequipped goes too. Not an item: nothing.
 pub(crate) fn remove_item_visual_effects(game: &mut Game<'_>, item: u32, id: Option<i32>) {
     if game.world.item(item).is_some() {
-        super::suspend::keeping(game, item, |f| {
-            super::life::remove_effects_where(&mut f.game, item, |e| {
+        super::suspend::keeping(game, item, |game| {
+            super::life::remove_effects_where(game, item, |e| {
                 e.kind == TYPE_VISUAL_EFFECT && id.is_none_or(|id| e.id == id)
             });
         });

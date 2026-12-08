@@ -580,7 +580,7 @@ fn update(w: &mut World, data: Option<&dyn Data>, holder: u32) -> Vec<String> {
 
 /// The frame's pass: what the scripts printed.
 fn frame(w: &mut World, data: Option<&dyn Data>) -> Vec<String> {
-    rule(w, data, super::age::expire_effects).1
+    rule(w, data, |f| super::age::expire_effects_in(&mut f.game)).1
 }
 
 // What a requirement reads.
