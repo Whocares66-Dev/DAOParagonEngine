@@ -5188,6 +5188,7 @@ dependencies = [
  "bevy",
  "cc",
  "chrono",
+ "naga",
  "paragon-assets",
  "paragon-convert",
  "paragon-core",

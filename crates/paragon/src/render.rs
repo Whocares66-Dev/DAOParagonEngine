@@ -19,6 +19,8 @@ pub(crate) mod material_fade;
 pub(crate) mod pillarbox;
 pub(crate) mod render_path;
 pub(crate) mod screenshot;
+#[cfg(test)]
+mod shader_validation;
 pub(crate) mod shadow;
 pub(crate) mod sky;
 pub(crate) mod state;
