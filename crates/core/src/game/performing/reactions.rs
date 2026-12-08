@@ -1,8 +1,11 @@
 //! Combat swing masks and evade reactions.
 
+use crate::game::commands::queue::Orders;
 use crate::game::commands::{ATTACK, CommandData};
 use crate::math::Vec3;
 use crate::world::World;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
 
 /// anim_combat's Evade v1 and v2 (rows 181 and 176): the target's block or dodge on a miss. The clip is the weapon
 /// style's (`rct_ow_block`, `rct_sw_block`, `rct_tw_block_v2`, `rct_dw_block`, else `rct_ev_v1`; lib-agent-2, anim2hit
@@ -111,32 +114,34 @@ pub fn play_miss_evade_reaction(
     if !has_evade {
         return None;
     }
-    let from = f.game.world.place(attacker)?.position;
-    // `HasRangedWeapon` (0x006A2AD0) asked before the target's object is borrowed: it reads and changes nothing, so the
-    // swing's test below has the same answer.
-    let ranged = crate::game::combat::attack::reach::has_ranged_weapon(&mut f.game, target);
-    f.game
-        .world
-        .get(target)
-        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;
-    let target_place = f.game.world.place(target)?;
-    let orders = f.game.world.orders(target)?;
+    let world = &*f.game.world;
+    let ecs = world.ecs();
+    let attacker_ref = ecs.get_entity(world.entity_of(attacker)?).ok()?;
+    let from = attacker_ref.get::<Place>()?.position;
+    let target_ref = ecs.get_entity(world.entity_of(target)?).ok()?;
+    target_ref.get::<Object>().filter(|o| o.kind == ObjectType::Creature)?;
+    let target_place = target_ref.get::<Place>()?;
+    let orders = target_ref.get::<Orders>()?;
     let (at, orientation, current) = (
         target_place.position,
         target_place.orientation,
         orders.current.as_ref().map(|c| c.kind),
     );
-    let swinging = orders.sub_actions.swinging().is_some_and(|(at, swing)| {
-        at == attacker
-            && !ranged // CALL 0x006A2AD0 at 0x006AAF07
-            && swing.hands.iter().all(|h| EVADE_FREE_RESULTS.contains(&h.result))
-    });
-    if !evade_allowed(current, waiting_commands(f.game.world, attacker), swinging) {
+    let allowed = match current {
+        None => attacker_ref.get::<Orders>().is_none_or(|o| o.commands.is_empty()),
+        Some(kind) if kind == ATTACK => orders.sub_actions.swinging().is_some_and(|(at_id, swing)| {
+            at_id == attacker
+                && swing.hands.iter().all(|h| EVADE_FREE_RESULTS.contains(&h.result))
+                // CALL 0x006A2AD0 at 0x006AAF07: only checked when actually swinging at this attacker.
+                && !crate::game::items::equipment::has_ranged_weapon(world, f.game.tables(), target)
+        }),
+        Some(_) => false,
+    };
+    if !allowed || !evade_faces(at, from, orientation) {
         return None;
     }
     // CALL 0x006A3DC0 at 0x006AAF5D
-    let reach = crate::game::combat::attack::reach::in_striking_reach(f.game.world, f.game.tables(), attacker, target);
-    if !reach || !evade_faces(at, from, orientation) {
+    if !crate::game::combat::attack::reach::in_striking_reach(world, f.game.tables(), attacker, target) {
         return None;
     }
     let row = evade_row(random()); // CALL 0x008E6A8E at 0x006AAFBF

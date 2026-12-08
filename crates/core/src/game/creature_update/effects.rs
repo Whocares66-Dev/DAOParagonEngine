@@ -1,5 +1,8 @@
+use crate::game::combat::CreatureData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::state::effects_holder::Effects;
+use bevy_ecs::entity::Entity;
 
 /// `CCCreature::MarkEffectsDirty` (0x0069EB30, the holder's slot 0x34): the creature's effects-dirty byte set, for the
 /// next [`refresh_pool_member_state`]. Nothing for an object that is no creature (a placeable's holder has no such byte
@@ -30,9 +33,25 @@ pub(super) const FLAG_EQUIPMENT_LOCK_SHIFT: u32 = 9;
 /// host by [`crate::game::party::selection::take_input_group_refreshes`]. The flags are those of the effects alone
 /// (`GetEffectsFlags` 0x00A64740 adds the appearance's default word, bits 0 and 1).
 pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) {
-    let Some(o) = world.creature_mut(id) else { return };
-    if !std::mem::take(&mut o.timers.effects_dirty) {
+    let Some(entity) = world.entity_of(id) else { return };
+    refresh_pool_member_state_entity(world, data, id, entity);
+}
+
+pub(super) fn refresh_pool_member_state_entity(
+    world: &mut World,
+    data: Option<&dyn crate::world::game::Data>,
+    id: u32,
+    entity: Entity,
+) {
+    if !world
+        .ecs()
+        .get::<CreatureData>(entity)
+        .is_some_and(|o| o.timers.effects_dirty)
+    {
         return;
+    }
+    if let Some(mut o) = world.ecs_mut().get_mut::<CreatureData>(entity) {
+        o.timers.effects_dirty = false;
     }
     if world.get(world.party()).is_none() || !crate::game::party::membership::in_pool(world, id) {
         return;
@@ -48,12 +67,22 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
     if let Some(bar) = world.interface_mut().quickbars.get_mut(&id) {
         bar.locked = flags >> FLAG_QUICKBAR_LOCK_SHIFT & 1 != 0;
     }
-    let Some(effects) = world.effects(id) else { return };
+    let Some(effects) = world.ecs().get::<Effects>(entity) else {
+        return;
+    };
     // The summon link is collected by its type alone (`CollectEffectsMatchingPattern` 0x00A64A80 with `TypeIs`): no
-    // validity asked.
-    let summoned = crate::game::effects::holder::is_summoned_creature(effects.with_invalid(), id);
-    let summoned_id = crate::game::effects::holder::summoned_creature_id(effects.with_invalid(), id);
-    let Some(c) = world.creature_mut(id) else { return };
+    // validity asked. A creature that is itself summoned cannot also hold a self-owned summon link, so the second
+    // scan is skipped when `summoned` is true.
+    let list = effects.with_invalid();
+    let summoned = crate::game::effects::holder::is_summoned_creature(list, id);
+    let summoned_id = if summoned {
+        None
+    } else {
+        crate::game::effects::holder::summoned_creature_id(list, id)
+    };
+    let Some(mut c) = world.ecs_mut().get_mut::<CreatureData>(entity) else {
+        return;
+    };
     c.gear.can_change_equipment = flags >> FLAG_EQUIPMENT_LOCK_SHIFT & 1 == 0;
     c.summon_link.is_summoned = summoned;
     c.summon_link.summoned_creature = Some(summoned_id.unwrap_or(OBJECT_INVALID));

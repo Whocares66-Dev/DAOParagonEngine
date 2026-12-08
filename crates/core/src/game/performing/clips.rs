@@ -34,7 +34,10 @@ pub const DEATHBLOW_DEFAULT_CAST: i32 = 107;
 #[derive(Clone, Debug)]
 pub struct ClipCache<N> {
     trees: TreeSet,
-    rows: HashMap<(i32, u64), (N, f32)>,
+    /// Rows for the current `trees.stamp()` arrangement (direct `i32` lookup and O(current) iteration).
+    current: HashMap<i32, (N, f32)>,
+    /// Rows cached for other `TreeSet::stamp()` arrangements (excluding `trees.stamp()`).
+    other_stamps: HashMap<u64, HashMap<i32, (N, f32)>>,
     /// Every row ever given or loaded, to find again after the list changes.
     known: HashSet<i32>,
     /// The clips made, by their file (a clip is made once, whatever rows and arrangements ask for it).
@@ -46,7 +49,8 @@ impl<N> Default for ClipCache<N> {
     fn default() -> Self {
         Self {
             trees: TreeSet::default(),
-            rows: HashMap::new(),
+            current: HashMap::new(),
+            other_stamps: HashMap::new(),
             known: HashSet::new(),
             files: HashMap::new(),
             combat_trees: false,
@@ -56,8 +60,14 @@ impl<N> Default for ClipCache<N> {
 
 impl<N: Copy> ClipCache<N> {
     pub fn new(rows: impl IntoIterator<Item = (i32, (N, f32))>) -> Self {
-        let mut cache = Self::default();
-        for (row, clip) in rows {
+        let iter = rows.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut cache = Self {
+            current: HashMap::with_capacity(lower),
+            known: HashSet::with_capacity(lower),
+            ..Self::default()
+        };
+        for (row, clip) in iter {
             cache.insert(row, clip);
         }
         cache
@@ -84,22 +94,30 @@ impl<N: Copy> ClipCache<N> {
     /// clip of the file `file_of` finds for it in the new list, where that clip has been made; a row whose file has not
     /// been made waits for its first load.
     pub fn follow(&mut self, trees: &TreeSet, file_of: impl Fn(&TreeSet, i32) -> Option<String>) {
-        if *trees == self.trees {
+        let old_stamp = self.trees.stamp();
+        let new_stamp = trees.stamp();
+        if old_stamp == new_stamp && *trees == self.trees {
             return;
         }
         self.learn_files(&file_of);
+        if new_stamp != old_stamp {
+            let prev = std::mem::take(&mut self.current);
+            if !prev.is_empty() {
+                self.other_stamps.insert(old_stamp, prev);
+            }
+            if let Some(next) = self.other_stamps.remove(&new_stamp) {
+                self.current = next;
+            }
+        }
         self.trees = trees.clone();
         self.find_rows(&file_of);
     }
 
     /// The clips the list now gives its known rows, by the files they are of.
     fn learn_files(&mut self, file_of: &impl Fn(&TreeSet, i32) -> Option<String>) {
-        let stamp = self.trees.stamp();
-        for &row in &self.known {
-            if let Some(clip) = self.rows.get(&(row, stamp))
-                && let Some(file) = file_of(&self.trees, row)
-            {
-                self.files.entry(file).or_insert(*clip);
+        for (&row, &clip) in &self.current {
+            if let Some(file) = file_of(&self.trees, row) {
+                self.files.entry(file).or_insert(clip);
             }
         }
     }
@@ -107,41 +125,52 @@ impl<N: Copy> ClipCache<N> {
     /// Each known row without a clip for the arrangement now takes the clip of the file the list finds it in, where
     /// that has been made; a row whose file has not been waits for its first load.
     fn find_rows(&mut self, file_of: &impl Fn(&TreeSet, i32) -> Option<String>) {
-        let stamp = self.trees.stamp();
+        if self.files.is_empty() || self.current.len() == self.known.len() {
+            return;
+        }
         for &row in &self.known {
-            if self.rows.contains_key(&(row, stamp)) {
+            if self.current.contains_key(&row) {
                 continue;
             }
             if let Some(clip) = file_of(&self.trees, row).and_then(|file| self.files.get(&file)) {
-                self.rows.insert((row, stamp), *clip);
+                self.current.insert(row, *clip);
             }
         }
     }
 
     /// A row's clip in the list's arrangement now.
     pub fn get(&self, row: &i32) -> Option<&(N, f32)> {
-        self.rows.get(&(*row, self.trees.stamp()))
+        self.current.get(row)
     }
 
     pub fn contains_key(&self, row: &i32) -> bool {
-        self.get(row).is_some()
+        self.current.contains_key(row)
     }
 
     /// A row's clip for the arrangement now (a row loaded, `load_row`, or given by the host).
     pub fn insert(&mut self, row: i32, clip: (N, f32)) {
-        self.insert_for(self.trees.stamp(), row, clip);
+        self.known.insert(row);
+        self.current.insert(row, clip);
     }
 
     /// A row's clip for an arrangement the list can be in (`TreeSet::stamp`): the figure's build makes each row's clip
     /// for the arrangements a draw, a sheathe and the combat trees put the list in.
     pub fn insert_for(&mut self, stamp: u64, row: i32, clip: (N, f32)) {
         self.known.insert(row);
-        self.rows.insert((row, stamp), clip);
+        if stamp == self.trees.stamp() {
+            self.current.insert(row, clip);
+        } else {
+            self.other_stamps.entry(stamp).or_default().insert(row, clip);
+        }
     }
 
     /// A clip made from a file, for whatever rows find that file.
     pub fn insert_file(&mut self, file: &str, clip: (N, f32)) {
-        self.files.insert(file.to_owned(), clip);
+        if let Some(existing) = self.files.get_mut(file) {
+            *existing = clip;
+        } else {
+            self.files.insert(file.to_owned(), clip);
+        }
     }
 
     /// The clip made from a file, if it has been.
@@ -151,11 +180,7 @@ impl<N: Copy> ClipCache<N> {
 
     /// The rows of the arrangement now.
     pub fn iter(&self) -> impl Iterator<Item = (&i32, &(N, f32))> {
-        let stamp = self.trees.stamp();
-        self.rows
-            .iter()
-            .filter(move |((_, s), _)| *s == stamp)
-            .map(|((row, _), clip)| (row, clip))
+        self.current.iter()
     }
 }
 
@@ -262,6 +287,10 @@ pub const CASTS: [i32; 12] = [244, 264, 246, 245, 265, 247, 290, 291, AIM, AIM_L
 /// 0x006AAE20 gate 2, DAOLib dev/ANIMATION.md "Evade / miss"), and its pause played as the evade cut its own swings
 /// short.
 pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<String> {
-    let own = !CASTS.contains(&row) && row != EVADE_V1 && row != EVADE_V2;
-    file.filter(|f| own || Some(f.as_str()) != pause)
+    let file = file?;
+    if Some(file.as_str()) == pause && (row == EVADE_V1 || row == EVADE_V2 || CASTS.contains(&row)) {
+        None
+    } else {
+        Some(file)
+    }
 }

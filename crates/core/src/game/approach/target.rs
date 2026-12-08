@@ -13,15 +13,9 @@ pub fn target_gone(dead: bool, allow_dead: bool, other_area: bool, itself: bool,
 /// there, is in another area than the walker (the area ids compared at 0x007A59F2) or is the walker itself. Either ends
 /// the approach with COMMAND_FAILED_TARGET_DESTROYED (-7), on whichever run finds it.
 pub(crate) fn elsewhere_or_itself(world: &World, walker: u32, target: u32) -> bool {
-    world.place(target).is_some_and(|t| {
-        target_gone(
-            false,
-            false,
-            Some(t.area) != world.place(walker).map(|o| o.area),
-            target == walker,
-            0.0,
-        )
-    })
+    world
+        .place(target)
+        .is_some_and(|t| target == walker || Some(t.area) != world.place(walker).map(|o| o.area))
 }
 
 /// `CSSubActionHandler::SetApproachGoal` (0x007A6CA0)'s branch: whether the goal is `ChooseAwayGoal`'s (0x007A5450,

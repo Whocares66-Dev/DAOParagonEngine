@@ -1,10 +1,25 @@
+use crate::game::combat::CreatureData;
 use crate::world::World;
-use crate::world::state::object::ObjectType;
+use crate::world::state::activity::Activity;
+use crate::world::state::object::{Object, ObjectType};
+use bevy_ecs::world::EntityRef;
 
 /// Whether `CCCreature::Update` runs for the creature at all: a creature in an AI level list (level 0 to 4), active,
 /// and not held by a conversation or a cut (`World::update_held`).
 pub(crate) fn updates(world: &World, id: u32) -> bool {
-    world.get(id).is_some_and(|o| o.kind == ObjectType::Creature) && eligible(world, id, true)
+    if world.update_skipped(id) {
+        return false;
+    }
+    let Some(entity) = world.entity_of(id) else {
+        return false;
+    };
+    let Ok(entity_ref) = world.ecs().get_entity(entity) else {
+        return false;
+    };
+    entity_ref
+        .get::<Object>()
+        .is_some_and(|o| o.kind == ObjectType::Creature)
+        && eligible(entity_ref, true)
 }
 
 /// Whether an object's update runs at all this frame: a creature's as [`updates`] says; a placeable's, a trigger's, an
@@ -12,15 +27,24 @@ pub(crate) fn updates(world: &World, id: u32) -> bool {
 /// 0x00752B40, `CCAreaOfEffectObject::Update` 0x007E4AF0) when it is active (`World_Update` 0x0064B010 skips +0x2C5
 /// clear) and the pass has taken it (or none is made).
 pub(crate) fn object_updates(world: &World, id: u32) -> bool {
-    world
-        .get(id)
-        .is_some_and(|o| eligible(world, id, o.kind == ObjectType::Creature))
+    if world.update_skipped(id) {
+        return false;
+    }
+    let Some(entity) = world.entity_of(id) else {
+        return false;
+    };
+    let Ok(entity_ref) = world.ecs().get_entity(entity) else {
+        return false;
+    };
+    entity_ref
+        .get::<Object>()
+        .is_some_and(|o| eligible(entity_ref, o.kind == ObjectType::Creature))
 }
 
-fn eligible(world: &World, id: u32, creature: bool) -> bool {
-    world.activity(id).is_some_and(|a| a.active)
-        && (!creature || crate::ai::ai_level::updated(world, id))
-        && !world.update_skipped(id)
+fn eligible(entity_ref: EntityRef<'_>, creature: bool) -> bool {
+    entity_ref
+        .get::<Activity>()
+        .is_some_and(|a| a.active && (!creature || a.ai_level.level >= 0))
 }
 
 /// The creature's byte +0xC95 (`CCCreature::GetPartyFlag`, `InPartyByte` 0x0069F140): set in the statue block of its
@@ -36,9 +60,17 @@ pub fn party_byte(world: &World, id: u32) -> bool {
 /// `crate::world_update::Turn` runs: the party byte refreshed ([`party_byte`]). 0x006BE7BC (the in-party attribute)
 /// `JNZ` or 0x006BE7D4 `CALL CCParty::IsNonPartyFollower` set 0x006BE7E8 `MOV byte [ESI+0xC95], AL`.
 pub(crate) fn refresh_party_byte(world: &mut World, id: u32) {
+    let Some(entity) = world.entity_of(id) else {
+        return;
+    };
     let on = crate::game::party::membership::in_party(world, id)
         || crate::game::party::membership::is_non_party_follower(world, id);
-    if let Some(o) = world.creature_mut(id) {
+    if world
+        .ecs()
+        .get::<CreatureData>(entity)
+        .is_some_and(|o| o.timers.party_byte != on)
+        && let Some(mut o) = world.ecs_mut().get_mut::<CreatureData>(entity)
+    {
         o.timers.party_byte = on;
     }
 }

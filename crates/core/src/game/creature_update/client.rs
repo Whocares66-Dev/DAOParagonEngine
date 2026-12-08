@@ -1,5 +1,7 @@
-use super::refresh_pool_member_state;
+use super::effects::refresh_pool_member_state_entity;
+use crate::game::combat::CreatureData;
 use crate::world::World;
+use bevy_ecs::entity::Entity;
 
 /// Whether the client update (slot 0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0), once past its throttle, gets into
 /// its `Combatant` (+0xBD4) = 0 block (`CMP [ESI+0xBD4], 0` / `JNZ` at 0x006BD600): the combat and target attributes,
@@ -33,10 +35,13 @@ pub fn client_update(
 ) -> bool {
     let woke = crate::world::creature::room_visibility::refresh_shown_in_room(world, id, darkness);
     crate::game::combat::melee_ring::update_melee_ring_centre(world, id);
-    let combatant_block = client_update_combatant_block(world, id);
-    if combatant_block {
-        refresh_shown_level(world, id);
-        refresh_pool_member_state(world, data, id);
+    let entity = world.entity_of(id);
+    let combatant_block = entity
+        .and_then(|e| world.ecs().get::<CreatureData>(e))
+        .is_some_and(|o| o.profile.combatant == 0);
+    if combatant_block && let Some(entity) = entity {
+        refresh_shown_level_entity(world, id, entity);
+        refresh_pool_member_state_entity(world, data, id, entity);
     }
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = data;
@@ -51,8 +56,18 @@ pub fn client_update(
 /// (element 15, its +0x78) made property 15's total. The interface's other copies are read from the properties
 /// themselves.
 pub fn refresh_shown_level(world: &mut World, id: u32) {
+    let Some(entity) = world.entity_of(id) else { return };
+    refresh_shown_level_entity(world, id, entity);
+}
+
+fn refresh_shown_level_entity(world: &mut World, id: u32, entity: Entity) {
     let level = world.property(id, LEVEL, crate::world::properties::TOTAL);
-    if let Some(o) = world.creature_mut(id) {
+    if world
+        .ecs()
+        .get::<CreatureData>(entity)
+        .is_some_and(|o| o.shown_level.to_bits() != level.to_bits())
+        && let Some(mut o) = world.ecs_mut().get_mut::<CreatureData>(entity)
+    {
         o.shown_level = level;
     }
 }

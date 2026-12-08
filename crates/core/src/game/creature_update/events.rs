@@ -1,6 +1,8 @@
+use crate::game::combat::CreatureData;
 use crate::math::Vec3;
 use crate::scripting::events::EventData;
 use crate::world::World;
+use crate::world::state::object::place::Place;
 
 /// script.ldf's `EVENT_TYPE_HEARTBEAT2` and `EVENT_TYPE_ROAM_DIST_EXCEEDED`.
 pub const HEARTBEAT2: i32 = crate::scripting::event_types::heartbeat2::KIND;
@@ -21,31 +23,40 @@ pub(crate) fn raise(world: &mut World, creature: u32, event: EventData) {
 /// beyond it and with the flag clear ROAM_DIST_EXCEEDED (97) is queued and the flag set, and the timer is zeroed before
 /// it counts the update. `ms` is the frame's, which a world with no pass gives. Run where the turn's statue block runs.
 pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
-    // The creature's own update time (`ObjectTimer` +8): all the frames since its last update.
-    let ms = world.update_ms(id, ms);
-    let Some(at) = world.place(id).map(|p| p.position) else {
+    let Some(entity) = world.entity_of(id) else { return };
+    let Ok(entity_ref) = world.ecs().get_entity(entity) else {
         return;
     };
-    let Some(c) = world.creature_mut(id) else { return };
-    let (radius, centre) = (c.roam_radius, c.roam.as_ref().map_or(Vec3::ZERO, |l| l.position));
-    if radius == 0.0 {
+    let Some(radius) = entity_ref
+        .get::<CreatureData>()
+        .map(|c| c.roam_radius)
+        .filter(|&r| r != 0.0)
+    else {
         return;
-    }
-    let t = &mut c.timers;
+    };
+    let Some(at) = entity_ref.get::<Place>().map(|p| p.position) else {
+        return;
+    };
+    // The creature's own update time (`ObjectTimer` +8): all the frames since its last update.
+    let ms = world.update_ms(id, ms);
+    let Some(mut c) = world.ecs_mut().get_mut::<CreatureData>(entity) else {
+        return;
+    };
     let mut out = false;
-    if t.roam_ms > ROAM_CHECK_MS {
+    if c.timers.roam_ms > ROAM_CHECK_MS {
+        let centre = c.roam.as_ref().map_or(Vec3::ZERO, |l| l.position);
         let d = centre.distance(at);
         // Only a radius below the distance is beyond it (0x006A2DAE `FCOMPP` / `TEST AH,0x5` / `JP`): an unordered
         // compare (a NaN radius or distance) clears the flag as within does.
         if radius.partial_cmp(&d) != Some(std::cmp::Ordering::Less) {
-            t.roam_out = false;
-        } else if !t.roam_out {
+            c.timers.roam_out = false;
+        } else if !c.timers.roam_out {
             out = true;
-            t.roam_out = true;
+            c.timers.roam_out = true;
         }
-        t.roam_ms = 0.0;
+        c.timers.roam_ms = 0.0;
     }
-    t.roam_ms += ms;
+    c.timers.roam_ms += ms;
     if out {
         raise(
             world,
@@ -59,9 +70,16 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
 /// update's seconds are added to +0xC9C and, once strictly past the interval, HEARTBEAT2 (81) is queued with that sum
 /// as its float 0 and the sum reset to 0. Run for every creature whose update runs (`crate::world_update::turn_of`).
 pub(crate) fn heartbeat(world: &mut World, id: u32, ms: f32) {
+    let Some(entity) = world.entity_of(id) else { return };
+    let Some(interval) = world
+        .ecs()
+        .get::<CreatureData>(entity)
+        .and_then(|o| o.heartbeat.filter(|i| *i > 0.0))
+    else {
+        return;
+    };
     let ms = world.update_ms(id, ms);
-    let Some(o) = world.creature_mut(id) else { return };
-    let Some(interval) = o.heartbeat.filter(|i| *i > 0.0) else {
+    let Some(mut o) = world.ecs_mut().get_mut::<CreatureData>(entity) else {
         return;
     };
     let t = &mut o.timers;

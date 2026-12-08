@@ -37,7 +37,10 @@ use crate::math::Vec3;
 use crate::scripting::events::{EventData, gated};
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::state::object::ObjectType;
+use crate::world::objects::placeable::Placeable;
+use crate::world::state::object::model_state::ModelState;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
 
 /// script.ldf's `EVENT_TYPE_TRAP_TRIGGERED`.
 pub const TRAP_TRIGGERED: i32 = 16;
@@ -61,9 +64,9 @@ pub const PLACEABLE_MASK: u32 = 0x04;
 /// is taken so (the caller sends no USE). A user that is not a creature, or a placeable with TrapFlag 0, is left to
 /// the use.
 pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
-    let trapped = world.placeable(target).is_some_and(|h| h.trap.flag == 1);
-    let creature = world.get(user).is_some_and(|u| u.kind == ObjectType::Creature);
-    if !trapped || !creature {
+    if !world.placeable(target).is_some_and(|h| h.trap.flag == 1)
+        || !world.get(user).is_some_and(|u| u.kind == ObjectType::Creature)
+    {
         return false;
     }
     if !gated(world, target, TRAP_TRIGGERED) {
@@ -128,18 +131,66 @@ impl TriggerReport {
     /// shapes overlap now. A frame on which the scene takes no substep (a pause among them) samples nothing and keeps
     /// what was inside: the host asks only on a substep.
     pub fn step(&mut self, overlapping: &HashSet<ShapePair>) -> TriggerReports {
-        let mut now: Vec<ShapePair> = overlapping.iter().copied().collect();
-        now.sort_unstable();
+        if overlapping.is_empty() {
+            self.inside.clear();
+            return TriggerReports::default();
+        }
+        if self.inside.is_empty() {
+            let mut entered: Vec<ShapePair> = overlapping.iter().copied().collect();
+            if entered.len() > 1 {
+                entered.sort_unstable();
+            }
+            self.inside.clone_from(overlapping);
+            return TriggerReports {
+                entered,
+                staying: Vec::new(),
+            };
+        }
         let mut reports = TriggerReports::default();
-        for pair in now {
+        for &pair in overlapping {
             if self.inside.contains(&pair) {
                 reports.staying.push(pair);
             } else {
                 reports.entered.push(pair);
             }
         }
-        self.inside.clone_from(overlapping);
+        if reports.entered.len() > 1 {
+            reports.entered.sort_unstable();
+        }
+        if reports.staying.len() > 1 {
+            reports.staying.sort_unstable();
+        }
+        if self.inside.len() != reports.staying.len() {
+            self.inside.retain(|pair| overlapping.contains(pair));
+        }
+        if !reports.entered.is_empty() {
+            self.inside.extend(reports.entered.iter().copied());
+        }
         reports
+    }
+}
+
+/// Inline buffer for placeables that raised a collision event during a single step, avoiding heap allocations for the
+/// typical case of a few overlapped placeables per substep.
+#[derive(Default)]
+struct RaisedPlaceables {
+    inline: [u32; 8],
+    inline_len: usize,
+    overflow: Vec<u32>,
+}
+
+impl RaisedPlaceables {
+    fn contains(&self, id: u32) -> bool {
+        self.inline[..self.inline_len].contains(&id) || self.overflow.contains(&id)
+    }
+
+    fn push(&mut self, id: u32) {
+        if self.inline_len < self.inline.len() {
+            self.inline[self.inline_len] = id;
+            self.inline_len += 1;
+        } else {
+            self.overflow.push(id);
+        }
     }
 }
 
@@ -150,7 +201,7 @@ impl TriggerReport {
 ///   (0x0074DAA0) lets it through ([`raise_placeable_collision`]);
 /// - a twin stayed in, and any leave: nothing.
 pub fn on_trigger(world: &mut World, tables: &dyn Data, reports: &TriggerReports) {
-    let mut raised = Vec::new();
+    let mut raised = RaisedPlaceables::default();
     for &(creature, placeable, shape) in &reports.entered {
         match shape {
             PlaceableShape::Own(_) => _ = controller_entered(world, creature, placeable, Vec3::ZERO),
@@ -170,9 +221,9 @@ pub fn on_trigger(world: &mut World, tables: &dyn Data, reports: &TriggerReports
 /// the byte ([`raise_placeable_collision_event`]). `CCPlaceable::AIUpdate` (0x0074D8C0) clears the byte each unpaused
 /// frame (`ClientAIMaster::Update` 0x0064A2D0), so within one step's reports a placeable raises once though two of its
 /// twins are entered together: `raised` holds the placeables whose byte this step set.
-fn raise_placeable_collision(world: &mut World, placeable: u32, creature: u32, raised: &mut Vec<u32>) {
+fn raise_placeable_collision(world: &mut World, placeable: u32, creature: u32, raised: &mut RaisedPlaceables) {
     let controlled = crate::game::party::selection::controlled(world.party_state());
-    if creature != controlled || raised.contains(&placeable) || !world.moving(creature) {
+    if creature != controlled || raised.contains(placeable) || !world.moving(creature) {
         return;
     }
     raised.push(placeable);
@@ -198,10 +249,27 @@ pub fn controller_entered(world: &mut World, creature: u32, placeable: u32, velo
 /// Whether the report's stay acts for this placeable (0x007E979A, 0x007E97A7): its BaseType a door's (+0x638 is 1) and
 /// its moving word clear (+0x6B0, [`crate::world::objects::placeable::Placeable::door_moving`]).
 pub fn still_door(world: &World, data: Option<&dyn Data>, placeable: u32) -> bool {
-    crate::world::objects::door::is_door(world, data, placeable)
-        && !world
-            .placeable(placeable)
-            .is_some_and(crate::world::objects::placeable::Placeable::door_moving)
+    let Some(entity) = world.entity_of(placeable) else {
+        return false;
+    };
+    let Ok(entity_ref) = world.ecs().get_entity(entity) else {
+        return false;
+    };
+    if entity_ref
+        .get::<Object>()
+        .is_none_or(|p| p.kind != ObjectType::Placeable)
+    {
+        return false;
+    }
+    let placeable_data = entity_ref.get::<Placeable>();
+    if placeable_data.is_some_and(Placeable::door_moving) {
+        return false;
+    }
+    let byte = placeable_data.and_then(|h| h.base_type).unwrap_or_else(|| {
+        let appearance = entity_ref.get::<ModelState>().map_or(0, |m| m.appearance);
+        data.map_or(0, |d| crate::tables::placeable_types::base_type(d, appearance))
+    });
+    (byte & 0xFF) == crate::world::objects::door::DOOR_BASE_TYPE
 }
 
 /// The report's stay (0x007E96B0, status bit 2 at 0x007E9740): while a creature's capsule stays in a shape of a door
@@ -215,23 +283,32 @@ pub fn still_door(world: &World, data: Option<&dyn Data>, placeable: u32) -> boo
 /// snap ran.
 pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, placeable: u32) -> bool {
     use crate::world::placement;
-    let Some(at) = world
-        .get(creature)
-        .filter(|c| c.kind == ObjectType::Creature)
-        .and(world.place(creature))
-        .map(|c| c.position)
-    else {
+    if world.game_mode_controller().mode() == crate::gui::GameMode::Loading {
+        return false;
+    }
+    let Some(entity) = world.entity_of(creature) else {
+        return false;
+    };
+    let Ok(entity_ref) = world.ecs().get_entity(entity) else {
+        return false;
+    };
+    if !entity_ref
+        .get::<Object>()
+        .is_some_and(|c| c.kind == ObjectType::Creature)
+    {
+        return false;
+    }
+    let Some(at) = entity_ref.get::<Place>().map(|c| c.position) else {
         return false;
     };
     if !still_door(world, Some(tables), placeable)
         || !placement::on_position_changed(world, tables, creature, at, at, true)
-        || world.game_mode_controller().mode() == crate::gui::GameMode::Loading
     {
         return false;
     }
     let landed = placement::snap_placement(world, tables, creature, at);
     if landed != at {
-        if let Some(c) = world.place_mut(creature) {
+        if let Some(mut c) = world.ecs_mut().get_mut::<Place>(entity) {
             c.position = landed;
         }
         world.after_set_location(creature); // kept for the host to move what shows it
@@ -267,4 +344,53 @@ pub fn raise_trap_triggered_event(world: &mut World, placeable: u32, object: u32
     // An event's vector is a location's position alone (`SetEventLocation` 0x006585F0 keeps no area or facing).
     e.data.set_vectors(vec![position]);
     world.add_event_now(e.target, e);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trigger_report_step_tracks_enter_stay_leave_and_reenter_in_sorted_order() {
+        let mut report = TriggerReport::default();
+        let a: ShapePair = (2, 10, PlaceableShape::Own(0));
+        let b: ShapePair = (1, 10, PlaceableShape::Twin(0));
+        let c: ShapePair = (3, 12, PlaceableShape::Own(1));
+
+        // Empty step on empty report.
+        assert_eq!(report.step(&HashSet::new()), TriggerReports::default());
+
+        // First non-empty step enters all in sorted order.
+        let r1 = report.step(&HashSet::from([a, b]));
+        assert_eq!(r1.entered, vec![b, a]);
+        assert!(r1.staying.is_empty());
+
+        // Steady-state step: all staying, none entered.
+        let r2 = report.step(&HashSet::from([a, b]));
+        assert!(r2.entered.is_empty());
+        assert_eq!(r2.staying, vec![b, a]);
+
+        // Partial leave + new enter.
+        let r3 = report.step(&HashSet::from([a, c]));
+        assert_eq!(r3.entered, vec![c]);
+        assert_eq!(r3.staying, vec![a]);
+
+        // Leave all, then re-enter.
+        let r4 = report.step(&HashSet::new());
+        assert_eq!(r4, TriggerReports::default());
+        let r5 = report.step(&HashSet::from([b]));
+        assert_eq!(r5.entered, vec![b]);
+        assert!(r5.staying.is_empty());
+    }
+
+    #[test]
+    fn raised_placeables_handles_inline_and_overflow_entries() {
+        let mut raised = RaisedPlaceables::default();
+        for id in 0..12 {
+            assert!(!raised.contains(id));
+            raised.push(id);
+            assert!(raised.contains(id));
+        }
+        assert!(!raised.contains(99));
+    }
 }

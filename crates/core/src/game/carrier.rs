@@ -13,6 +13,7 @@ use crate::game::combat::attack::turn_toward::TurnRun;
 use crate::math::{Vec2, Vec3};
 use crate::scripting::commands::Functions;
 use crate::world::World;
+use crate::world::state::object::place::Place;
 
 /// How the handler asks a clip to be blended in: the usual blend, or a TransitionTo's (the app's `BLEND` and
 /// `TRANSITION_BLEND`).
@@ -115,12 +116,13 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
     if way.length_squared() < TURN_NO_WAY_SQUARED {
         return TurnRun::Done;
     }
+    let mut orientation = host.orientation();
     let run = crate::game::combat::attack::turn_toward::turn_toward_run(
         f.game.world,
         f.game.tables(),
         object,
         way,
-        host.orientation().to_angle(),
+        orientation.to_angle(),
     );
     if run == TurnRun::Disabled {
         return run;
@@ -136,9 +138,17 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
         if !wait {
             host.turn_done();
         }
+        orientation = host.orientation();
     }
-    if let Some(o) = f.game.world.place_mut(object) {
-        o.orientation = host.orientation();
+    if let Some(entity) = f.game.world.entity_of(object)
+        && f.game
+            .world
+            .ecs()
+            .get::<Place>(entity)
+            .is_some_and(|o| o.orientation.to_array().map(f32::to_bits) != orientation.to_array().map(f32::to_bits))
+        && let Some(mut o) = f.game.world.ecs_mut().get_mut::<Place>(entity)
+    {
+        o.orientation = orientation;
     }
     run
 }

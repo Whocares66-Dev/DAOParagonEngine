@@ -1,7 +1,9 @@
+use crate::game::combat::CreatureData;
 use crate::math::Vec3;
 use crate::world::World;
-use crate::world::state::object::ObjectType;
-use crate::world::state::script_variables::Locals;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::script_variables::{Locals, ScriptState};
 
 /// sys_ambient_h's state bits.
 pub(super) const AMBIENT_ENABLED: i32 = 0x01;
@@ -25,16 +27,27 @@ fn state_flags(locals: &Locals) -> i32 {
 /// dead. A member id that is no creature (`CClientExoApp::GetCreatureById` 0x005D58C0 answers null, 0x0063018E) is
 /// passed over.
 pub fn member_within_range_2d(world: &World, at: Vec3, range_squared: f32) -> Option<u32> {
+    let ecs = world.ecs();
     world.party_state().membership.active().iter().copied().find(|&m| {
-        world.get(m).zip(world.place(m)).is_some_and(|(m, m_place)| {
-            // 0x0063018C `TEST EAX, EAX; JZ`: no creature by that id, the next member.
-            if m.kind != ObjectType::Creature {
-                return false;
-            }
-            // 0x00630120: `dx * dx + dy * dy + 0.0 < rangeSquared` (the update's 2500.0, 0x00B0FC58).
-            let (dx, dy) = (at.x - m_place.position.x, at.y - m_place.position.y);
-            dx * dx + dy * dy < range_squared
-        })
+        let Some(entity) = world.entity_of(m) else {
+            return false;
+        };
+        let Ok(entity_ref) = ecs.get_entity(entity) else {
+            return false;
+        };
+        // 0x0063018C `TEST EAX, EAX; JZ`: no creature by that id, the next member.
+        if !entity_ref
+            .get::<Object>()
+            .is_some_and(|o| o.kind == ObjectType::Creature)
+        {
+            return false;
+        }
+        let Some(m_place) = entity_ref.get::<Place>() else {
+            return false;
+        };
+        // 0x00630120: `dx * dx + dy * dy + 0.0 < rangeSquared` (the update's 2500.0, 0x00B0FC58).
+        let (dx, dy) = (at.x - m_place.position.x, at.y - m_place.position.y);
+        dx * dx + dy * dy < range_squared
     })
 }
 
@@ -66,13 +79,20 @@ pub fn ambient(
 ) {
     // Run where the turn's ambient flag is set ([`crate::world_update::Turn::ambient`]: 0x006BE5C2 `JNZ 0x006BE6D7`, in
     // the party; 0x006BE5EC `TEST CL, 0x1; SETG AL` ... `JZ 0x006BE6D7`, the state's ENABLED bit).
+    let Some(entity) = world.entity_of(id) else { return };
     let ms = world.update_ms(id, frame_ms);
-    let Some(at) = world.place(id).map(|p| p.position) else {
+    let Ok(mut entity_mut) = world.ecs_mut().get_entity_mut(entity) else {
         return;
     };
-    let Some(s) = world.script_state(id) else { return };
-    let state = state_flags(&s.locals);
-    let Some(c) = world.creature_mut(id) else { return };
+    let Some(at) = entity_mut.get::<Place>().map(|p| p.position) else {
+        return;
+    };
+    if !entity_mut.contains::<ScriptState>() {
+        return;
+    }
+    let Some(mut c) = entity_mut.get_mut::<CreatureData>() else {
+        return;
+    };
     // 0x006BE5FE-0x006BE610: +0xC84 += the ObjectTimer ms; 0x006BE616 `FCOMP [0x00B106AC]; TEST AH, 0x41; JNZ` past it
     // only strictly; 0x006BE62A-0x006BE62C zeroed; 0x006BE627 `TEST CL, 0x40` ... 0x006BE632 `JNZ` (RUNNING sends
     // none).
@@ -81,6 +101,7 @@ pub fn ambient(
         return;
     }
     c.timers.ambient_ms = 0.0;
+    let state = entity_mut.get::<ScriptState>().map_or(0, |s| state_flags(&s.locals));
     if state & AMBIENT_RUNNING != 0 {
         return;
     }
@@ -111,8 +132,10 @@ pub fn ambient_idle_row(
     loops: &dyn Fn(i32) -> bool,
     transition_to: &dyn Fn(i32) -> i32,
 ) -> Option<i32> {
-    world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
-    let locals = &world.script_state(creature)?.locals;
+    let entity = world.entity_of(creature)?;
+    let entity_ref = world.ecs().get_entity(entity).ok()?;
+    entity_ref.get::<Object>().filter(|o| o.kind == ObjectType::Creature)?;
+    let locals = &entity_ref.get::<ScriptState>()?.locals;
     let state = state_flags(locals);
     if state & AMBIENT_ENABLED == 0 || state & AMBIENT_SPAWNSTART == 0 {
         return None;

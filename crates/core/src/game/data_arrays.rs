@@ -57,10 +57,15 @@ impl From<DataArrays> for Lists {
 /// The setters' rule for an index taken as given (`usize`): the list grown to the index with `zero`, then the value
 /// put.
 fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
-    if list.len() <= index {
-        list.resize(index + 1, zero);
+    match index.cmp(&list.len()) {
+        std::cmp::Ordering::Less => list[index] = value,
+        std::cmp::Ordering::Equal => list.push(value),
+        std::cmp::Ordering::Greater => {
+            list.reserve(index + 1 - list.len());
+            list.resize(index, zero);
+            list.push(value);
+        }
     }
-    list[index] = value;
 }
 
 /// The setters' rule for an index a script gave (`i32`): -1 empties the list and loses the value; below -1 nothing.
@@ -345,9 +350,18 @@ impl Slot for ObjectsFrom {
         block.0.objects.get(self.0..).map_or_default(<[u32]>::to_vec)
     }
     fn set(self, block: &mut DataArrays, value: Vec<u32>) {
-        for (k, id) in value.into_iter().enumerate() {
-            put(&mut block.0.objects, self.0 + k, 0, id);
+        if value.is_empty() {
+            return;
         }
+        if self.0 == 0 && block.0.objects.len() <= value.len() {
+            block.0.objects = value;
+            return;
+        }
+        let end = self.0 + value.len();
+        if block.0.objects.len() < end {
+            block.0.objects.resize(end, 0);
+        }
+        block.0.objects[self.0..end].copy_from_slice(&value);
     }
 }
 
@@ -359,5 +373,32 @@ impl DataArrays {
     /// The value put at a declared place, by the setters' rule.
     pub fn set<S: Slot>(&mut self, slot: S, value: S::Value) {
         slot.set(self, value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn objects_from_set_preserves_prefix_and_tail_and_grows_with_zeros() {
+        let mut d = DataArrays::default();
+        let slot0 = ObjectsFrom::at(0);
+        d.set(slot0, vec![10, 20, 30]);
+        assert_eq!(d.objects(), &[10, 20, 30]);
+
+        // Overwriting a shorter prefix keeps trailing entries intact.
+        d.set(slot0, vec![1, 2]);
+        assert_eq!(d.objects(), &[1, 2, 30]);
+
+        // Empty write leaves list unchanged.
+        let slot5 = ObjectsFrom::at(5);
+        d.set(slot5, Vec::new());
+        assert_eq!(d.objects(), &[1, 2, 30]);
+
+        // Write past end fills gap with 0.
+        d.set(slot5, vec![50, 60]);
+        assert_eq!(d.objects(), &[1, 2, 30, 0, 0, 50, 60]);
+        assert_eq!(d.get(slot5), vec![50, 60]);
     }
 }

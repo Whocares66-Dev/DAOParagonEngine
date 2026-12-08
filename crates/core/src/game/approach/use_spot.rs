@@ -1,6 +1,9 @@
 use crate::math::{Vec2, Vec3};
 use crate::world::World;
-use crate::world::state::object::ObjectType;
+use crate::world::objects::door::DOOR_BASE_TYPE;
+use crate::world::objects::placeable::Placeable;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
 
 /// The reach of `CCPlaceable::InMeleeReach` (slot 33, 0x0074D0A0): within this of the placeable's centre (the float 1.0
 /// at 0x00B0F268, compared at 0x0074D109).
@@ -14,8 +17,7 @@ pub(super) const ON_SPOT: f32 = 1e-6;
 /// and d2 are 3D (the roots of x, y and z squared, 0x0074D0DC, the fourth lane not summed).
 pub fn in_melee_reach(centre: Vec3, walker: Vec3, spot: Vec3) -> bool {
     let d1 = walker.distance(centre);
-    let d2 = spot.distance(centre);
-    d1 <= MELEE_REACH || d2 >= d1 || spot.distance(walker) < ON_SPOT
+    d1 <= MELEE_REACH || spot.distance(centre) >= d1 || spot.distance(walker) < ON_SPOT
 }
 
 /// Slot 33's arrival of a use (0x0074D0A0, the later runs of ApproachMelee 0x007AA893): within 1.0 of the placeable's
@@ -25,10 +27,23 @@ pub fn in_melee_reach(centre: Vec3, walker: Vec3, spot: Vec3) -> bool {
 /// the byte +0x638 the host sets at the placeable's template load (`GetPlaceableBaseType` 0x0065EFC0,
 /// `placeable_types.BaseType`).
 pub(crate) fn use_arrived(world: &World, target: u32, here: Vec3, spot: Vec3) -> bool {
-    let (Some(o), Some(place)) = (world.get(target), world.place(target)) else {
+    let Some(entity) = world.entity_of(target) else {
         return false;
     };
-    if o.kind != ObjectType::Placeable || crate::world::objects::door::is_door(world, None, target) {
+    let Ok(entity_ref) = world.ecs().get_entity(entity) else {
+        return false;
+    };
+    let (Some(o), Some(place)) = (entity_ref.get::<Object>(), entity_ref.get::<Place>()) else {
+        return false;
+    };
+    if o.kind != ObjectType::Placeable {
+        return false;
+    }
+    let is_door = entity_ref
+        .get::<Placeable>()
+        .and_then(|h| h.base_type)
+        .is_some_and(|byte| (byte & 0xFF) == DOOR_BASE_TYPE);
+    if is_door {
         return false;
     }
     in_melee_reach(place.position, here, spot)
