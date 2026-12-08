@@ -200,7 +200,15 @@ fn a_world_pass_draw(_random: ResMut<paragon_core::random::Randoms>) {}
 #[test]
 fn every_system_taking_the_randoms_is_ordered_against_the_world_pass() {
     let mut app = game_app();
-    app.add_systems(Update, a_world_pass_draw.in_set(WorldPassSet));
+    // Place the stand-in draw directly before `world_frame` inside `WorldPassSet` so systems chained after
+    // `world_frame` within `WorldPassSet` (such as `play_rows`) are recognized as ordered while any system outside the
+    // pass without an edge to `WorldPassSet` still conflicts.
+    app.add_systems(
+        Update,
+        a_world_pass_draw
+            .in_set(WorldPassSet)
+            .before(crate::scripting::world_pass::world_frame),
+    );
     let pass = IntoSystem::into_system(a_world_pass_draw).system_type();
     let (takers, unordered) = app.world_mut().schedule_scope(Update, |world, schedule| {
         if let Err(error) = schedule.initialize(world) {

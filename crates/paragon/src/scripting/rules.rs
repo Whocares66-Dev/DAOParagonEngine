@@ -340,53 +340,6 @@ where
     Some(answer)
 }
 
-/// One component of each of `entities` held by `call` across a core call that needs the whole world, as [`body_scope`]
-/// holds one entity's: each taken out in place (its default left, change detection bypassed) and handed to `call` in
-/// the order of `entities`, none for an entity that has none; put back after without marking it changed, the call's
-/// writes being the host's own bookkeeping (the stamps' stops, the walk's frame). Where `call` despawned an entity, its
-/// component is dropped.
-pub(crate) fn bodies_scope<C, T>(
-    world: &mut World,
-    entities: &[Entity],
-    call: impl FnOnce(&mut World, &mut [Option<C>]) -> T,
-) -> T
-where
-    C: Component<Mutability = Mutable> + Default,
-{
-    bodies_scope_leaving(world, entities, |_| C::default(), call)
-}
-
-/// [`bodies_scope`] with what each component leaves in its place made of it by `left` (a body's rows leave its trees,
-/// which the rules ask).
-pub(crate) fn bodies_scope_leaving<C, T>(
-    world: &mut World,
-    entities: &[Entity],
-    left: impl Fn(&C) -> C,
-    call: impl FnOnce(&mut World, &mut [Option<C>]) -> T,
-) -> T
-where
-    C: Component<Mutability = Mutable>,
-{
-    let mut held: Vec<Option<C>> = entities
-        .iter()
-        .map(|&entity| {
-            world.get_mut::<C>(entity).map(|mut slot| {
-                let placeholder = left(&*slot);
-                std::mem::replace(slot.bypass_change_detection(), placeholder)
-            })
-        })
-        .collect();
-    let answer = call(world, &mut held);
-    for (&entity, held) in entities.iter().zip(held) {
-        if let Some(held) = held
-            && let Some(mut slot) = world.get_mut::<C>(entity)
-        {
-            *slot.bypass_change_detection() = held;
-        }
-    }
-    answer
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
