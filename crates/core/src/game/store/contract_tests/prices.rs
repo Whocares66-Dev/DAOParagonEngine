@@ -223,3 +223,22 @@ fn the_store_buys_within_its_money_and_its_most_for_a_sale() {
         assert_eq!(store.will_buy(SWORD, price), bought, "{case}");
     }
 }
+
+/// Prices use the CRT's signed conversion, then a wrapping integer multiplication.
+/// [GetSellPrice 0x007EB74A, 0x007EB760; GetBuyPrice 0x007EB7CA, 0x007EB7E0;
+/// _ftol2_sse CVTTSD2SI 0x008E3505]
+#[test]
+fn price_conversion_and_count_overflow_follow_x86_instructions() {
+    for (percent, cost, count, expected) in [
+        (200, i32::MAX, 1, i32::MIN),
+        (-200, i32::MAX, 1, i32::MIN),
+        (100, i32::MIN, 1, i32::MIN),
+        (200, i32::MAX, 2, 0),
+        (100, 1_500_000_000, 2, -1_294_967_296),
+        (-50, 3, 3, -3),
+    ] {
+        let store = terms(percent, percent);
+        assert_eq!(store.charges(cost, Unmarked, count), expected);
+        assert_eq!(store.pays(cost, Unmarked, count), expected);
+    }
+}

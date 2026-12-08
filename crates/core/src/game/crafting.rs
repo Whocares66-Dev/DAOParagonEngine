@@ -87,10 +87,7 @@ pub struct RecipeRow {
 /// Row `id` of crafting_recipes; none where the table has no such row.
 pub fn recipe_row(tables: &dyn Data, id: i32) -> Option<RecipeRow> {
     let skill = crafting_recipes::skill(tables, id)?;
-    let ingredients = crafting_recipes::ingredients(tables, id)
-        .into_iter()
-        .filter(|(_, count)| *count > 0)
-        .collect();
+    let ingredients = ingredients(tables, id);
     Some(RecipeRow {
         id,
         label: crafting_recipes::label(tables, id),
@@ -100,6 +97,14 @@ pub fn recipe_row(tables: &dyn Data, id: i32) -> Option<RecipeRow> {
         ingredients,
         product: crafting_recipes::item_created(tables, id),
     })
+}
+
+/// Positive ingredient columns in table order, shared by the screen and the inventory's craft.
+fn ingredients(tables: &dyn Data, id: i32) -> Vec<(String, i32)> {
+    crafting_recipes::ingredients(tables, id)
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .collect()
 }
 
 /// The screen's Create (`GUICrafting.CraftItem <recipe> <character>`): the craft, then EVENT_TYPE_CRAFT_ITEM delivered
@@ -134,7 +139,7 @@ pub fn backpack_count(world: &World, tables: &dyn Data, tag: &str) -> i32 {
                 1
             }
         })
-        .sum()
+        .fold(0, i32::wrapping_add)
 }
 
 /// One recipe made from the party's backpack (`Inventory::CraftRecipe` 0x0073FE00). False where nothing was made: a
@@ -144,20 +149,20 @@ fn craft_recipe(game: &mut Game<'_>, id: i32) -> bool {
     if !game.world.party_recipes().contains(&id) {
         return false;
     }
-    let Some(row) = recipe_row(game.tables(), id) else {
-        return false;
-    };
-    if row
-        .ingredients
+    // CraftRecipe reads only the ingredient columns and ItemCreated (0x0073FE97..0x0073FFCE),
+    // never Skill. A row the screen cannot display can still be crafted by a message.
+    let ingredients = ingredients(game.tables(), id);
+    if ingredients
         .iter()
         .any(|(tag, need)| backpack_count(game.world, game.tables(), tag) < *need)
     {
         return false;
     }
-    let Some(product) = crate::game::items::inventory::make_item(game, &row.product) else {
+    let template = crafting_recipes::item_created(game.tables(), id);
+    let Some(product) = crate::game::items::inventory::make_item(game, &template) else {
         return false;
     };
-    for (tag, need) in &row.ingredients {
+    for (tag, need) in &ingredients {
         use_up(game, tag, *need);
     }
     // The backpack's own add (`ItemLocation::AddItemFindingPlace` 0x00761940 at 0x0074014F), not the inventory's: the
@@ -180,13 +185,18 @@ fn use_up(game: &mut Game<'_>, tag: &str, count: i32) {
         else {
             break;
         };
-        if crate::game::items::stacking::stacks(game.world, game.tables(), item) {
+        let n = if crate::game::items::stacking::stacks(game.world, game.tables(), item) {
             let n = left.min(game.world.item(item).map_or(0, |d| d.stack));
-            left -= n;
-            crate::game::items::inventory::remove_item(game, item, n);
+            left = left.wrapping_sub(n);
+            n
         } else {
             left -= 1;
-            crate::game::items::inventory::remove_item(game, item, -1);
+            -1
+        };
+        // The location's Remove, not the script RemoveItem handler: even made ammunition is
+        // removed here (0x007400D9, 0x007400F7) and the returned item destroyed (0x00740113).
+        if let Some((Some(taken), _)) = crate::game::items::inventory::take_count(game, item, n) {
+            game.world.destroy(taken);
         }
     }
 }

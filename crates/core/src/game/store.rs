@@ -280,10 +280,18 @@ impl Store {
 /// same instructions). The per-unit product is truncated toward zero before the count (`_ftol2_sse` 0x008E34F0 at
 /// 0x007EB74A), so a cost of 1 at 50 percent is free and no rounding is made; the count's product is an integer one
 /// (`IMUL` 0x007EB760), a count below 1 counting as one. The per-unit product is the x87's `FILD`, `FDIV` by 100.0
-/// (0x00AED110) and `FIMUL` with no store to memory, at the game thread's 24-bit precision: each step an `f32`.
+/// (0x00AED110) and `FIMUL` with no store to memory. This retains the existing 24-bit precision
+/// assumption; the game thread's precision control remains unverified (items contracts, open issue L1).
 fn price(percent: i32, cost: i32, count: i32) -> i32 {
     let per_unit = percent as f32 / 100.0 * cost as f32;
-    (per_unit as i32).wrapping_mul(count.max(1))
+    // CVTTSD2SI at 0x008E3505 returns integer indefinite for an out-of-range price;
+    // Rust's float cast would instead saturate a positive overflow to i32::MAX.
+    let unit = if (i32::MIN as f32..2_147_483_648.0).contains(&per_unit) {
+        per_unit as i32
+    } else {
+        i32::MIN
+    };
+    unit.wrapping_mul(count.max(1))
 }
 
 /// A store's template stock entry (a `.utm`'s StoreList element): the item's template, the entry's StackSize where it

@@ -31,7 +31,6 @@ use crate::game::combat::is_creature;
 use crate::game::items::inventory;
 use crate::game::items::inventory::ListItemLocation;
 use crate::game::items::stacking;
-use crate::game::items::stacking::Removal;
 use crate::game::items::{DELIVER_NOW, NO_ALERT};
 use crate::world::World;
 use crate::world::game::Data;
@@ -53,17 +52,17 @@ pub fn buy(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
     if count < 2 || stacking::stacks(game.world, game.tables(), item) {
         return buy_lot(game, store, buyer, item, count);
     }
-    let (mut paid, mut bought) = (0, 0);
+    let (mut paid, mut bought) = (0_i32, 0);
     for one in same_group(game.world, game.tables(), store, item) {
         if game.world.item(one).is_some_and(|i| i.props.infinite) {
             // An endless item gives the whole rest, one at a time (0x007ED4A4), and ends the walk.
             while bought < count {
-                paid += buy_lot(game, store, buyer, one, 1)?;
+                paid = paid.wrapping_add(buy_lot(game, store, buyer, one, 1)?);
                 bought += 1;
             }
             return Ok(paid);
         }
-        paid += buy_lot(game, store, buyer, one, 1)?;
+        paid = paid.wrapping_add(buy_lot(game, store, buyer, one, 1)?);
         bought += 1;
         if bought >= count {
             break;
@@ -86,9 +85,9 @@ pub fn sell(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32)
     if count < 2 || stacking::stacks(game.world, game.tables(), item) {
         return sell_lot(game, store, seller, item, count);
     }
-    let (mut received, mut sold) = (0, 0);
+    let (mut received, mut sold) = (0_i32, 0);
     for one in same_group(game.world, game.tables(), holder, item) {
-        received += sell_lot(game, store, seller, one, 1)?;
+        received = received.wrapping_add(sell_lot(game, store, seller, one, 1)?);
         sold += 1;
         if sold >= count {
             break;
@@ -155,16 +154,10 @@ fn sell_lot(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32)
 }
 
 /// `count` of an item taken out of wherever it is (`ItemLocation::RemoveItemFromItsLocation` 0x00763040): the whole
-/// item, or a part split off as an item of its own ([`Removal::of`]: an endless item always gives a part); its owner
+/// item, or a part split off as an item of its own (an endless item always gives a part); its owner
 /// told. The item taken, out of every place; none where there is no item.
 fn take(game: &mut Game<'_>, item: u32, count: i32) -> Option<u32> {
-    let (stack, infinite) = game.world.item(item).map(|i| (i.stack, i.props.infinite))?;
-    let taken = match Removal::of(stack, infinite, count) {
-        Removal::Part(n) => stacking::split_off(game, item, n)?,
-        Removal::Whole => item,
-    };
-    inventory::take_item(game, taken);
-    Some(taken)
+    inventory::take_count(game, item, count)?.0
 }
 
 /// The items of the list `item` is in at `holder` whose stacking group is the item's, the item among them, in list

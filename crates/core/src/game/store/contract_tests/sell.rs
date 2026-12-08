@@ -327,3 +327,48 @@ fn a_refusal_ends_a_sell_messages_walk() {
     assert_eq!(s.b.w.backpack(hero), &list[1..]);
     assert_eq!((s.gold(), s.purse()), (10 - SWORD_COST, PURSE + SWORD_COST));
 }
+
+/// WillBuy checks the base-item lists and price limits without testing plot, droppable or
+/// stealable flags. The message may offer an item the movie omits.
+/// [0x007EBD00..0x007EBDAC; SellItem removal 0x007EC37E, move 0x007EC3D7]
+#[test]
+fn a_sale_does_not_filter_plot_or_loot_flags() {
+    for plot in [false, true] {
+        for stealable in [false, true] {
+            let mut s = paying_store(-1);
+            let (store, hero) = (s.store, s.hero);
+            let sword = s.b.give(hero, "sword", 1);
+            let item = s.b.w.item_mut(sword).unwrap();
+            item.plot = plot;
+            item.droppable = false;
+            item.stealable = stealable;
+            item.irremovable = true;
+            assert_eq!(
+                s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, sword, 1)),
+                Ok(SWORD_COST)
+            );
+            assert_eq!(s.b.owner(sword), store);
+            assert_eq!(mark(&s, sword), StoreMark::Sold);
+            assert_eq!(s.purse(), PURSE + SWORD_COST);
+        }
+    }
+}
+
+/// The handler keeps each completed sale when walking a group; copper totals use the same
+/// 32-bit arithmetic as Money::Add, including overflow. [0x007EC838..0x007EC848;
+/// Money::Add 0x007C9FF8; SellItem payout 0x007EC444]
+#[test]
+fn a_group_sale_wraps_the_total_copper_received() {
+    let mut s = paying_store(-1);
+    let (store, hero) = (s.store, s.hero);
+    let made = swords(&mut s, hero, &[7.0, 7.0]);
+    for &sword in &made {
+        s.b.w.item_mut(sword).unwrap().value = 1_500_000_000;
+    }
+    assert_eq!(
+        s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, made[0], 2)),
+        Ok(-1_294_967_296)
+    );
+    assert_eq!(s.purse(), PURSE.wrapping_add(-1_294_967_296));
+    assert_eq!(s.b.w.backpack(store).len(), 2);
+}

@@ -22,6 +22,7 @@ const STOCKED: bool = true;
 
 /// Recipe 1 (herbalism 1): 1 elfroot, 2 flasks and a trap trigger make a poultice; recipe 2 has no product. Elfroot,
 /// flasks and poultices stack (base 30, StackSize 99); a trap trigger (base 31) does not.
+/// Rows 3..=5 exercise a missing Skill cell, repeated tags, and nonpositive counts.
 struct Tables;
 
 /// The stackable base item of the fixture, and the base item that does not stack.
@@ -37,29 +38,45 @@ impl Data for Tables {
                 .eq_ignore_ascii_case("StackSize")
                 .then_some(if row == STACKING { STACK_SIZE } else { 1 });
         }
-        if table != TABLE_RECIPES || !(1..=2).contains(&row) {
+        if table != TABLE_RECIPES || !(1..=5).contains(&row) {
+            return None;
+        }
+        if row == 3 && column == "Skill" {
             return None;
         }
         Some(match column {
             "Skill" => 100061,
             "Type" => 3,
-            "Count1" => 1,
-            "Count2" => 2,
+            "Count1" => {
+                if row == 5 {
+                    -1
+                } else {
+                    1
+                }
+            }
+            "Count2" => {
+                if row == 5 {
+                    0
+                } else {
+                    2
+                }
+            }
             "Count3" => i32::from(row == 1),
             _ => 0,
         })
     }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        if table != TABLE_RECIPES || !(1..=2).contains(&row) {
+        if table != TABLE_RECIPES || !(1..=5).contains(&row) {
             return None;
         }
         Some(
             match (column, row) {
                 ("Label", _) => "Poultice",
                 ("Ingredient1", _) => "elfroot",
+                ("Ingredient2", 4) => "elfroot",
                 ("Ingredient2", _) => "flask",
                 ("Ingredient3", _) => "trigger",
-                ("ItemCreated", 1) => "poultice.uti",
+                ("ItemCreated", 1 | 3..=5) => "poultice.uti",
                 _ => "",
             }
             .into(),
@@ -420,4 +437,59 @@ fn a_recipe_item_is_learnt_once_and_leaves_no_item() {
     assert_eq!(b.w.party_recipes(), [1]);
     assert_eq!(b.w.backpack(party).len(), held);
     assert_eq!(b.w.pending_events().len(), queued);
+}
+
+/// CraftRecipe reads ingredient counts/tags and ItemCreated only; Skill is a screen requirement,
+/// not a requirement on the message. [0x0073FE97..0x0073FFCE; craft call 0x00726478]
+#[test]
+fn a_message_crafts_a_recipe_without_a_skill_cell() {
+    let (mut b, hero) = learnt(vec![3], Tables);
+    give(&mut b, "elfroot", 1);
+    give(&mut b, "flask", 2);
+    assert!(recipe_row(&Tables, 3).is_none());
+    assert!(craft(&mut b, 3, hero));
+    assert_eq!(counts(&mut b), [0, 0, 0, 1]);
+}
+
+/// Counts are checked independently before any ingredient is removed, then consumed in column
+/// order; duplicate tags are not combined. [0x0073FF81..0x0073FFA9, 0x00740087..0x00740141]
+#[test]
+fn duplicate_ingredient_tags_are_checked_separately() {
+    let (mut b, hero) = learnt(vec![4], Tables);
+    give(&mut b, "elfroot", 2);
+    assert!(craft(&mut b, 4, hero));
+    assert_eq!(counts(&mut b), [0, 0, 0, 1]);
+}
+
+/// Nonpositive counts skip both the availability check and removal.
+/// [0x0073FF81..0x0073FF86, 0x0074008B..0x0074008D]
+#[test]
+fn nonpositive_ingredients_do_not_require_items() {
+    let (mut b, hero) = learnt(vec![5], Tables);
+    assert!(craft(&mut b, 5, hero));
+    assert_eq!(counts(&mut b), [0, 0, 0, 1]);
+}
+
+/// The location removes and destroys an ingredient without the script RemoveItem handler's
+/// made-ammunition exemption. [0x007400D9, 0x007400F7, 0x00740113]
+#[test]
+fn crafting_removes_made_items_from_the_backpack() {
+    let (mut b, hero) = learnt(vec![1], Tables);
+    stock(&mut b);
+    let items = b.w.party_backpack();
+    let trigger = *items.last().unwrap();
+    b.w.item_mut(trigger).unwrap().made = true;
+    assert!(craft(&mut b, 1, hero));
+    assert_eq!(counts(&mut b), [0, 0, 0, 1]);
+    assert!(items.iter().all(|&item| b.w.get(item).is_none()));
+}
+
+/// CountByTag adds stack sizes with 32-bit ADD, not a checked host sum.
+/// [0x00761676, nonstackable increment 0x0076167A]
+#[test]
+fn backpack_ingredient_counts_wrap_at_32_bits() {
+    let (mut b, _) = learnt(vec![], Tables);
+    give(&mut b, "elfroot", i32::MAX);
+    give(&mut b, "elfroot", 1);
+    assert_eq!(counts(&mut b)[0], i32::MIN);
 }
