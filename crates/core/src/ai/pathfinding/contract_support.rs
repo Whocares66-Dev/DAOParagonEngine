@@ -996,11 +996,6 @@ impl Scene for Ground {
     }
 }
 
-/// The block `BlockOfCell` (0x00A49C70) puts a cell in on an open grid of `rows` by `columns` whose first level has
-/// blocks of `block_cells` a side, `level_columns` by `level_rows` of them; none off the grid. Read through
-/// `RegionOfCell` (0x00A4BA20), which answers region 0 for any cell of a block of exactly one entrance: each block in
-/// turn is given the one entrance, the others none.
-
 // The area's probe and line test: the creatures' discs, one segment tested, a probe's discs read.
 
 /// A creature's disc of 0.3 m, its id `id`, at (x, y).
