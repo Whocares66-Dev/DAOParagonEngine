@@ -7,16 +7,18 @@ use crate::world::level::creature_spawn::{ClipTree, DrawnAs};
 use crate::world::level::hero::{Player, Walker, spawn_character};
 use bevy::prelude::*;
 use paragon_core::game::combat::CreatureData;
+use paragon_core::game::items::ItemData;
 use paragon_core::game::items::list_item_location::Holdings;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object_table::Objects;
 
 /// A creature whose appearance the scripts changed (a shape taken, SetAppearanceType) let go, for
 /// draw_made to draw again from its appearance; the hero is redrawn in place (redraw_hero). A frame in which no object
 /// and no object's model state changed is skipped.
 pub fn redraw_changed(
     mut commands: Commands,
-    rules: rules::Rules,
+    objects: Query<(&Object, &ModelState)>,
     changed: Query<(), Or<(Changed<Object>, Changed<ModelState>)>>,
     creatures: Query<(Entity, &Draws, &DrawnAs), Without<Player>>,
 ) {
@@ -24,8 +26,7 @@ pub fn redraw_changed(
         return;
     }
     for (entity, object, drawn) in &creatures {
-        if let Some(o) = rules.drawn(*object)
-            && let Some(m) = rules.drawn_model_state(*object)
+        if let Ok((o, m)) = objects.get(object.0)
             && m.appearance > 0
             && m.appearance != drawn.0
         {
@@ -61,7 +62,9 @@ pub struct Redress(pub(super) paragon_assets::Look);
 pub fn redraw_worn(
     mut commands: Commands,
     install: Res<Install>,
-    world: &World,
+    objects: Query<(&Object, &ModelState, &Holdings, Option<&CreatureData>)>,
+    table: Res<Objects>,
+    items: Query<(&Object, &ItemData)>,
     changed: Query<
         (),
         Or<(
@@ -73,21 +76,16 @@ pub fn redraw_worn(
     >,
     creatures: Query<(Entity, &Draws, Option<&DrawnWorn>, Option<&DrawnHands>), (With<DrawnAs>, Without<Player>)>,
 ) {
-    use crate::creature::character::{template_look, worn_items};
+    use crate::creature::character::template_look;
     use paragon_core::animation::character::{cut_keeps, wears_otherwise};
     if changed.is_empty() {
         return;
     }
-    let world = rules::rules(world);
     for (entity, object, drawn, hands) in &creatures {
-        let (Some(o), Some(model), Some(worn)) = (
-            world.ecs().get::<Object>(object.0),
-            world.ecs().get::<ModelState>(object.0),
-            world.ecs().get::<Holdings>(object.0),
-        ) else {
+        let Ok((o, model, worn, creature)) = objects.get(object.0) else {
             continue;
         };
-        let now = world.ecs().get::<CreatureData>(object.0).and_then(|c| c.cut_worn);
+        let now = creature.and_then(|c| c.cut_worn);
         let was = drawn.and_then(|d| d.0);
         let held = DrawnHands(
             [0, 1]
@@ -112,7 +110,22 @@ pub fn redraw_worn(
         }
         // Its template in what it has equipped, whatever way it is drawn; a shape taken (no template's looks) is not
         // touched.
-        let Some(mut look) = template_look(&install.0, &o.resref, worn_items(world, o.id)) else {
+        let equipment = worn
+            .equipped
+            .iter()
+            .filter_map(|(slot, id)| {
+                let (object, item) = items.get(table.entity(*id)?).ok()?;
+                (!item.no_template).then(|| paragon_assets::LookItem {
+                    slot: *slot,
+                    template: object.resref.clone(),
+                    base_item: item.base_item,
+                    variation: item.variation,
+                    material: item.material,
+                    heraldry: item.heraldry,
+                })
+            })
+            .collect();
+        let Some(mut look) = template_look(&install.0, &o.resref, equipment) else {
             continue;
         };
         if model.appearance > 0 && model.appearance != look.appearance {
@@ -238,9 +251,7 @@ pub fn redraw_hero(world: &mut World) {
     // walked entity is made its drawing. So is one whose hero has another entity under the same id (a world moved in
     // keeps the ids, not the entities, and the old entity's despawn took the drawing's `Draws` off).
     let hero = rules::rules(world).hero();
-    let object = world
-        .get_resource::<paragon_core::world::state::object_table::Objects>()
-        .and_then(|table| table.entity(hero));
+    let object = world.get_resource::<Objects>().and_then(|table| table.entity(hero));
     let mut walked = world.query_filtered::<(Entity, Option<&Draws>), With<Player>>();
     let moved: Vec<Entity> = walked
         .iter(world)

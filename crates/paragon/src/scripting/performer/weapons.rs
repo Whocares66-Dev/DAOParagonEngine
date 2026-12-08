@@ -3,11 +3,13 @@
 use crate::creature::clipset::ClipSet;
 use crate::scripting::performer::combat_moves::play_overlay_animation;
 use crate::scripting::performer::{BLEND, Performer};
-use crate::scripting::{Draws, creature_clock, rules};
-use bevy::ecs::system::SystemState;
+use crate::scripting::{Draws, rules};
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::game::commands::CommandData;
+use paragon_core::world::state::object_table::ObjectId;
+use paragon_core::world::state::timer::WorldClock;
 
 /// A clip's events that move the weapons: 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL, each its time
 /// in seconds and id, by time; and its BlendStart (11), which fades an override layer out (`additive_animations`).
@@ -188,75 +190,44 @@ pub(crate) fn set_weapon_state(
 /// before the right's EquipR in a sword and shield's draw, the right's UnequipR first in its sheathe), and
 /// `hang_weapons` hangs the models by the bytes.
 ///
-/// Exclusive: the bytes are core's. The clips' progress is read and kept first, then the events reached raised on the
-/// objects, then the stance a finished overlay ends.
+/// The events update the object's hand bytes before a finished overlay decides whether to end its stance.
 pub(in crate::scripting) fn move_weapons(
-    world: &mut World,
-    creatures: &mut SystemState<(
-        Query<'static, 'static, (Entity, &'static Draws, &'static mut Performer)>,
-        Query<'static, 'static, &'static paragon_core::world::state::object_table::ObjectId>,
-    )>,
+    clock: Option<Res<WorldClock>>,
+    mut creatures: Query<(&Draws, &mut Performer)>,
+    ids: Query<&ObjectId>,
+    mut objects: Query<&mut CreatureData>,
 ) {
-    if !rules::has_rules(world) {
+    let Some(clock) = clock else {
         return;
-    }
-    let now = creature_clock(rules::rules(world));
-    // Each draw or sheathing under way: its creature's entity and object, the events its clip reached in this frame,
-    // and its row where the clip is over.
-    let mut reached = Vec::new();
-    {
-        let Ok((mut creatures, ids)) = creatures.get_mut(world) else {
-            return;
-        };
-        for (entity, draws, mut performer) in &mut creatures {
-            let Ok(&paragon_core::world::state::object_table::ObjectId(object)) = ids.get(draws.0) else {
-                continue;
-            };
-            let Some((began, row, mut fired)) = performer.drawing else {
-                continue;
-            };
-            let length = performer.clips.get(&row).map_or(0.0, |c| c.1);
-            let seen = now - began;
-            let events = performer.events.get(&row).cloned().unwrap_or_default();
-            let due: Vec<i32> = paragon_core::game::performing::events_due(&events, fired, seen)
-                .iter()
-                .map(|&(_, id)| id)
-                .collect();
-            fired += due.len();
-            performer.drawing = (seen < length).then_some((began, row, fired));
-            reached.push((entity, object, due, performer.drawing.is_none().then_some(row)));
+    };
+    let now = clock.now as f32;
+    for (draws, mut performer) in &mut creatures {
+        if ids.get(draws.0).is_err() {
+            continue;
         }
-    }
-    if reached.is_empty() {
-        return;
-    }
-    // The overlays over whose end takes the combat trees away.
-    let mut ended = Vec::new();
-    let w = rules::rules_mut(world);
-    for (entity, object, due, over) in reached {
-        if let Some(c) = w.creature_mut(object) {
-            for id in due {
+        let Some((began, row, fired)) = performer.drawing else {
+            continue;
+        };
+        let length = performer.clips.get(&row).map_or(0.0, |c| c.1);
+        let seen = now - began;
+        let events = performer.events.get(&row).map_or(&[][..], Vec::as_slice);
+        let due = paragon_core::game::performing::events_due(events, fired, seen);
+        let mut creature = objects.get_mut(draws.0).ok();
+        if let Some(c) = creature.as_deref_mut() {
+            for &(_, id) in due {
                 paragon_core::world::creature::drawn_weapons::equip_animation_event(c, id);
             }
         }
-        // The moving draw's or sheathe's overlay over: `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0) turns the
-        // combat trees off for the sheathe's 109 alone, out of combat with the weapons sheathed.
-        if let Some(row) = over {
-            let (state, unsheathed) = w.creature(object).map_or(
+        let fired = fired + due.len();
+        performer.drawing = (seen < length).then_some((began, row, fired));
+        if performer.drawing.is_none() {
+            let (state, unsheathed) = creature.as_deref().map_or(
                 (paragon_core::game::combat::combat_data::CombatState::Out, false),
-                |o| (o.combat.state(), o.combat.weapons_drawn()),
+                |c| (c.combat.state(), c.combat.weapons_drawn()),
             );
             if paragon_core::game::performing::finished_animation_ends_stance(row, state, unsheathed) {
-                ended.push(entity);
+                performer.stance_wanted = false;
             }
-        }
-    }
-    let Ok((mut creatures, _)) = creatures.get_mut(world) else {
-        return;
-    };
-    for entity in ended {
-        if let Ok((_, _, mut performer)) = creatures.get_mut(entity) {
-            performer.stance_wanted = false;
         }
     }
 }

@@ -20,11 +20,14 @@ use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::animation::{StepRows, animation_step_length, body_animation_loops};
+use paragon_core::game::combat::CreatureData;
 use paragon_core::game::effects::death::{DeathNotice, DeathPlay, DeathRestart};
 use paragon_core::game::performing::row_transition;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::ObjectId;
+use paragon_core::world::state::timer::WorldClock;
 
 /// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own, and the pass's own state, which
 /// the fade's end gives back (`MaterialStateOverride::End` 0x004F3200).
@@ -51,21 +54,16 @@ pub(super) fn fade_corpses(
 }
 
 /// [`fade_corpses`]'s reading of the rules: each decaying corpse's opacity, by its drawing.
-pub(super) fn corpse_fades(world: &World, creatures: Query<(Entity, &Draws)>) -> Vec<(Entity, f32)> {
-    if !rules::has_rules(world) {
-        return Vec::new();
-    }
-    let rules = rules::rules(world);
+pub(super) fn corpse_fades(
+    creatures: Query<(Entity, &Draws)>,
+    objects: Query<(&Object, &CreatureData, &ModelState)>,
+) -> Vec<(Entity, f32)> {
     creatures
         .iter()
         .filter_map(|(entity, draws)| {
-            let object = world.get::<Object>(draws.0)?;
-            let model = world.get::<ModelState>(draws.0)?;
-            // `ApplyFade` (0x00695080) gives the model the fade (`SetFade`'s alpha: 0 at the end, with its flag clear,
-            // 0x006BC670) times the alpha scale of the object's alpha effects (+0x198).
-            let alpha =
-                paragon_core::game::combat::decay::corpse_fade(rules, object.id).map(|f| f * model.fade_scale)?;
-            Some((entity, alpha))
+            let (_, creature, model) = objects.get(draws.0).ok()?;
+            // ApplyFade multiplies the stored corpse fade by the object's alpha-effects scale.
+            Some((entity, creature.decay.fade? * model.fade_scale))
         })
         .collect()
 }
@@ -133,29 +131,29 @@ pub(crate) struct ControllerOffAt(pub f32);
 /// The death clips' event 0x23 reached: the creature's controller is turned off (0x006A0DF0), and it is placed plainly
 /// from then.
 pub(super) fn controller_off(
-    world: &mut World,
-    due: &mut SystemState<(Commands, Query<(Entity, &Draws, &ControllerOffAt)>, Query<&ObjectId>)>,
+    clock: Option<Res<WorldClock>>,
+    mut commands: Commands,
+    creatures: Query<(Entity, &Draws, &ControllerOffAt)>,
+    mut objects: Query<(&Object, &mut CreatureData, Option<&mut Place>)>,
 ) {
-    if !rules::has_rules(world) {
+    let Some(clock) = clock else {
         return;
-    }
-    let now = creature_clock(rules::rules(world));
-    let mut off = Vec::new();
-    {
-        let Ok((mut commands, creatures, ids)) = due.get_mut(world) else {
-            return;
-        };
-        for (entity, draws, at) in &creatures {
-            if now >= at.0 {
-                off.extend(ids.get(draws.0).ok().map(|id| id.0));
-                commands.entity(entity).remove::<ControllerOffAt>();
+    };
+    let now = clock.now as f32;
+    for (entity, draws, at) in &creatures {
+        if now >= at.0 {
+            // DisableControllerCollision: no clip, manual placement and no controller interaction.
+            if let Ok((_, mut creature, place)) = objects.get_mut(draws.0) {
+                creature.root_motion.run_without_clip();
+                if let Some(mut place) = place {
+                    place.placement.manual = true;
+                }
+                creature.controller.interaction_count = 0;
+                creature.controller.included = Some(false);
             }
+            commands.entity(entity).remove::<ControllerOffAt>();
         }
     }
-    for object in off {
-        paragon_core::ai::movement::disable_controller_collision(rules::rules_mut(world), object);
-    }
-    due.apply(world);
 }
 
 /// A drawing whose creature's death hook was told ([`DeathNotice`]), for [`death_hooks`].
@@ -775,5 +773,58 @@ mod tests {
         fade(&mut world, part, 0.25);
         assert_eq!(handle(&world, part), Handle::default());
         assert!(world.get::<Fading>(part).is_none());
+    }
+}
+
+#[cfg(test)]
+mod controller_off_tests {
+    use super::{ControllerOffAt, controller_off};
+    use crate::scripting::{objects::spawn_drawing, rules};
+    use bevy::prelude::*;
+    use paragon_core::world::state::object::ObjectType;
+
+    /// The animation event must wait for its timestamp, then make the same controller and placement changes as core.
+    #[test]
+    fn the_controller_off_event_waits_until_due_and_matches_the_rule() {
+        let mut made = paragon_core::world::World::default();
+        let area = made.place(made.hero()).unwrap().area;
+        let creature = made.add(ObjectType::Creature, "dying", "", area, Default::default());
+        let reference = made.add(ObjectType::Creature, "reference", "", area, Default::default());
+        for id in [creature, reference] {
+            let c = made.creature_mut(id).unwrap();
+            c.controller.interaction_count = 7;
+            c.controller.included = Some(true);
+        }
+        paragon_core::ai::movement::disable_controller_collision(&mut made, reference);
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), made);
+        app.add_systems(Update, controller_off);
+        let drawing = spawn_drawing(app.world_mut(), creature, ControllerOffAt(2.0));
+        app.update();
+        assert!(app.world().get::<ControllerOffAt>(drawing).is_some());
+        assert_eq!(
+            rules::rules(app.world())
+                .creature(creature)
+                .unwrap()
+                .controller
+                .interaction_count,
+            7
+        );
+        rules::rules_mut(app.world_mut()).clock_mut().now = 2.0;
+        app.update();
+        assert!(app.world().get::<ControllerOffAt>(drawing).is_none());
+        let w = rules::rules(app.world());
+        let actual = w.creature(creature).unwrap();
+        let expected = w.creature(reference).unwrap();
+        assert_eq!(actual.root_motion.is_lunging(), expected.root_motion.is_lunging());
+        assert_eq!(
+            actual.controller.interaction_count,
+            expected.controller.interaction_count
+        );
+        assert_eq!(actual.controller.included, expected.controller.included);
+        assert_eq!(
+            w.place(creature).unwrap().placement.manual,
+            w.place(reference).unwrap().placement.manual
+        );
     }
 }

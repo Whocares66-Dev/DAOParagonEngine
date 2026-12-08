@@ -13,10 +13,18 @@ use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use crate::scripting::{Draws, rules};
 use crate::vector::{ToCore, ToGlam};
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::game::party::PartyData;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::world::doors::{facing_direction, patch_index};
+use paragon_core::world::objects::placeable::Placeable;
+use paragon_core::world::state::activity::Activity;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object_table::Objects;
 
 pub struct DoorsPlugin;
 
@@ -81,10 +89,9 @@ fn clip_of(
 
 /// Each drawn placeable plays what its state machine asks (`paragon_core::world::objects::placeable::Look`, the play
 /// calls of `ForScript_SetPlaceableState` 0x0074F9D0): a transition then the state's idle, or the idle at once. The end
-/// of a transition is told back (`OnAnimEventAnimationDone` 0x0074D200). Exclusive: the end told back is a rule over
-/// the whole world, run after the looks are played.
-fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
-    let Ok(Looks {
+/// of a transition is told back (`OnAnimEventAnimationDone` 0x0074D200) after all looks have been played.
+fn placeable_looks(
+    Looks {
         mut commands,
         install,
         rules,
@@ -92,22 +99,21 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
         mut graphs,
         mut placeables,
         mut kinds,
-    }) = looks.get_mut(world)
-    else {
-        return;
-    };
+    }: Looks,
+) {
     // The placeables whose animation ended this frame: `CCPlaceable::OnAnimEventAnimationDone` (0x0074D200) runs for
     // each.
     let mut ended: Vec<u32> = Vec::new();
     for (entity, drawn, rest, shown, player) in &mut placeables {
-        let (Some(o), Some(appearance), Some(placeable)) = (
+        let (Some(object), Some(model), Some(placeable)) = (
             rules.drawn(*drawn),
-            rules.drawn_model_state(*drawn).map(|m| m.appearance),
+            rules.drawn_model_state(*drawn),
             rules.drawn_placeable(*drawn),
         ) else {
             continue;
         };
-        let object = o.id;
+        let appearance = model.appearance;
+        let object = object.id;
         let Some((asked, look)) = placeable.look() else {
             continue;
         };
@@ -187,13 +193,19 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
             },
         ));
     }
-    let install = install.0.clone();
-    looks.apply(world);
     if !ended.is_empty() {
-        let data = crate::scripting::install_data::InstallData::new(&install, None);
-        for o in ended {
-            paragon_core::world::objects::placeable::placeable_animation_done(rules::rules_mut(world), Some(&data), o);
-        }
+        let install = install.0.clone();
+        // Completion can fade a dead placeable and queue its destruction through core's rules.
+        commands.queue(move |world: &mut World| {
+            let data = crate::scripting::install_data::InstallData::new(&install, None);
+            for o in ended {
+                paragon_core::world::objects::placeable::placeable_animation_done(
+                    rules::rules_mut(world),
+                    Some(&data),
+                    o,
+                );
+            }
+        });
     }
 }
 
@@ -254,9 +266,7 @@ pub fn use_spot(
         circle: paragon_core::world::doors::use_circle_radius(Some(&data), world.placeable(target), personal_space),
     };
     let facing = facing_direction(target_place.facing());
-    let state = world
-        .placeable(target)
-        .map_or(0, paragon_core::world::objects::placeable::Placeable::state);
+    let state = world.placeable(target).map_or(0, Placeable::state);
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the
     // spot's ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)`
     // (`eye`, the head node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6,
@@ -299,24 +309,68 @@ pub fn use_spot(
 
 /// The doors written again as a conversation or a cutscene begins or ends (`GameModeController::ShowRoofsForScene`
 /// 0x006403F0, which the two modes' entry and leaving call): core's `show_doors_for_scene` at each edge of the game
-/// mode's being a conversation or a cutscene. Exclusive: the doors' write is a rule over the whole world.
-pub(crate) fn show_doors_for_scene(world: &mut World, mut in_scene: Local<bool>) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let Some(install) = crate::world::level::Install::of(world) else {
+/// mode's being a conversation or a cutscene.
+pub(crate) fn show_doors_for_scene(
+    install: Option<Res<crate::world::level::Install>>,
+    mode: Option<Res<GameModeController>>,
+    party: Option<Res<PartyData>>,
+    table: Option<Res<Objects>>,
+    objects: Query<&Object>,
+    places: Query<&Place>,
+    mut doors: Query<(&Object, &Place, &Placeable, Option<&Activity>, &mut ModelState)>,
+    mut in_scene: Local<bool>,
+) {
+    use paragon_core::world::game::Data;
+    use paragon_core::world::state::object::ObjectType;
+    let (Some(install), Some(mode), Some(party), Some(table)) = (install, mode, party, table) else {
         return;
     };
     let now = matches!(
-        rules::rules(world).game_mode_controller().mode(),
+        mode.mode(),
         paragon_core::gui::GameMode::Dialog | paragon_core::gui::GameMode::Cutscene
     );
     if std::mem::replace(&mut *in_scene, now) == now {
         return;
     }
-    crate::scripting::install_data::with_install_data(rules::rules_mut(world), &install, |f| {
-        f.show_doors_for_scene(!now);
-    });
+    let controlled = paragon_core::game::party::selection::controlled(&party);
+    let Some(area) = table
+        .entity(controlled)
+        .and_then(|e| places.get(e).ok())
+        .map(|p| p.area)
+    else {
+        return;
+    };
+    if table
+        .entity(area)
+        .and_then(|e| objects.get(e).ok())
+        .is_none_or(|o| o.kind != ObjectType::Area)
+    {
+        return;
+    }
+    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+    for (object, place, placeable, activity, mut model) in &mut doors {
+        if place.area != area || object.kind != ObjectType::Placeable {
+            continue;
+        }
+        let base_type = placeable
+            .base_type
+            .unwrap_or_else(|| paragon_core::tables::placeable_types::base_type(&data, model.appearance))
+            & 0xFF;
+        if base_type != paragon_core::world::objects::door::DOOR_BASE_TYPE {
+            continue;
+        }
+        let blocks = activity.is_some_and(|a| a.active)
+            && data
+                .placeable_state(model.appearance, i32::from(placeable.state() as u16))
+                .map(paragon_core::world::objects::placeable::StateRow::from_cells)
+                .is_some_and(|row| row.blocks_sight());
+        // At entry doors are opaque; at exit their state supplies the open-door alpha again.
+        model.fade_scale = if !blocks && !now {
+            paragon_core::world::objects::door::OPEN_DOOR_ALPHA
+        } else {
+            1.0
+        };
+    }
 }
 
 /// Each drawn placeable's alpha read from the rules ([`fade_placeables`] gives it to the meshes): the scene's fade
