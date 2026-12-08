@@ -130,8 +130,9 @@ impl ModelLods {
 /// loaded (`RequestLodLikeCurrent` 0x00A68640 where it is 1): every level's files are spawned with the creature.
 ///
 /// Each swap calls core's `OnModelLoaded` after every level has been recorded and drawn.
-fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: LodFrame, mut swapped: Local<Vec<u32>>) {
+fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: LodFrame) {
     let Some(objects) = objects else { return };
+    let mut swapped = Vec::new();
     for (of, mut lods) in &mut frame.figures {
         let object = frame
             .draws
@@ -160,9 +161,7 @@ fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: Lo
         // Effects read `GetModelLodLevel` (0x00695DE0) from the script object.
         if let Some((_, entity)) = object {
             if let Ok(mut level) = frame.levels.get_mut(entity) {
-                if level.0 != lod as i32 {
-                    level.0 = lod as i32;
-                }
+                level.set_if_neq(ModelLevel(lod as i32));
             } else {
                 commands.entity(entity).insert(ModelLevel(lod as i32));
             }
@@ -186,20 +185,20 @@ fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: Lo
                 } else {
                     Visibility::Hidden
                 };
-                if *shown != next {
-                    *shown = next;
-                }
+                shown.set_if_neq(next);
             }
         }
     }
-    for object in swapped.drain(..) {
+    if !swapped.is_empty() {
         commands.queue(move |world: &mut World| {
             RulesWorld::from_ecs_mut(world).with_installed_tables(|f| {
-                paragon_core::world::creature::model_loaded::on_model_loaded(
-                    &mut f.game,
-                    object,
-                    paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED,
-                );
+                for object in swapped {
+                    paragon_core::world::creature::model_loaded::on_model_loaded(
+                        &mut f.game,
+                        object,
+                        paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED,
+                    );
+                }
             }); // CALL [+0x160] at 0x00A5D6A7
         });
     }

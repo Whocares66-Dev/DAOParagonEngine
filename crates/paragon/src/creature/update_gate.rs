@@ -46,8 +46,7 @@ use crate::scripting::Draws;
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::world::level::{Install, creature_spawn::DrawnAs};
 use bevy::ecs::change_detection::Tick;
-use bevy::ecs::system::{Deferred, SystemBuffer, SystemChangeTick, SystemMeta, SystemParam};
-use bevy::ecs::world::DeferredWorld;
+use bevy::ecs::system::{SystemChangeTick, SystemParam};
 use bevy::prelude::*;
 use paragon_core::ai::ai_slice::{SliceState, get_microseconds, secs_of_ms};
 use paragon_core::game::creature_throttle::{ThrottleStore, UpdateThrottle, byte_0xcfc_set};
@@ -55,7 +54,7 @@ use paragon_core::game::party::PartyData;
 use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState};
 use paragon_core::world::state::object_table::{ObjectId, Objects};
-use paragon_core::world::state::timer::{WorldClock, world_timer};
+use paragon_core::world::state::timer::{WorldClock, world_timer_advance};
 
 pub struct UpdateGatePlugin;
 
@@ -91,11 +90,17 @@ pub struct ClientAiMaster {
 
 /// The client app's world timer made at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30): the new-game date less the
 /// machine's `Clock::Microseconds` then, so the main menu's world time, and the gap a load from it gives, are
-/// vanilla's. Exclusive: the date is set over the rules' world (core's `world_timer`).
-fn start_world_timer(world: &mut World) {
-    if crate::scripting::rules::has_rules(world) {
-        world_timer(RulesWorld::from_ecs_mut(world), microseconds()); // CALL 0x00A35FA3
-    }
+/// vanilla's.
+fn start_world_timer(clock: Option<ResMut<WorldClock>>) {
+    let Some(mut clock) = clock else { return };
+    set_start_world_timer(&mut clock, microseconds()); // CALL 0x00A35FA3
+}
+
+/// `EC::WorldTimer::WorldTimer` (0x00A35F30): `SetDateTime` (the default timer offset) less the running total and
+/// `clock_us`, in whole milliseconds.
+fn set_start_world_timer(clock: &mut WorldClock, clock_us: i64) {
+    let total_ms = world_timer_advance(clock.now) / 1_000;
+    clock.timer_offset_ms = WorldClock::default().timer_offset_ms - total_ms as f64 - (clock_us / 1_000) as f64;
 }
 
 /// `Clock::Microseconds` as `EngineServices::GetMicroseconds` (0x004BFF40) reads it: `QueryPerformanceCounter`
@@ -147,168 +152,124 @@ impl UpdateGate {
     }
 }
 
-/// Read the drawing and throttle stores in parallel. The ordered client updates that follow can refresh
-/// effects through core's game functions, so they run together at this system's command flush.
+/// Scratch buffers reused across client passes so [`gate`] allocates nothing per frame.
+#[derive(Default)]
+pub(crate) struct GateScratch {
+    flags: Vec<u32>,
+    pass: Vec<(u32, Option<f32>)>,
+}
+
+/// Evaluate each creature's update gate in typed Bevy ECS, updating [`UpdateGate`], [`ClientAiMaster::turns`], and
+/// [`SliceState`]. Core's per-creature `client_update` callbacks run at this system's command flush in drawing order.
 pub(crate) fn gate(
-    mut pending: Deferred<PendingGate>,
+    mut commands: Commands,
     frame: Option<GateFrame>,
     stores: Stores,
-    clock: Option<Res<WorldClock>>,
     ticks: SystemChangeTick,
     mut previous: Local<Option<Tick>>,
+    mut scratch: Local<GateScratch>,
 ) {
-    let (Some(mut f), Some(clock)) = (frame, clock) else {
+    let Some(mut f) = frame else {
         return;
     };
     // Stores remain pending while required resources are absent, just as the old query state did.
     let last_run = previous.replace(ticks.this_run()).unwrap_or(ticks.last_run());
     // `ClientAIMaster::Update`'s timer, its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
-    pending.dt = Some(secs_of_ms(f.client.timer.update(clock.world_timer()) as f32));
-    pending.creatures.clear();
-    pending.creatures.extend(
-        f.creatures
-            .iter()
-            .filter_map(|(entity, draws, gate, figure, drawn, ring)| {
-                let object = f.ids.get(draws.0).ok()?.0;
-                let lods = figure.and_then(|fig| f.figures.get(fig.entity()).ok());
-                let drawn_view = |e: Entity| f.views.get(e).is_ok_and(|v| v.get());
-                let flag_0x20 = lods.is_some_and(|l| l.mesh_entities().any(drawn_view));
-                let apr_base = drawn.map_or(0, |d| d.0);
-                let ring_flag = lods.is_some()
-                    && !byte_0xcfc_set(true, flag_0x20, apr_base, false)
-                    && ring.is_some_and(|r| {
-                        let effect = r.effect();
-                        drawn_view(effect) || f.children.iter_descendants(effect).any(drawn_view)
-                    });
-                Some(Seen {
-                    entity,
-                    object,
-                    gated: gate,
-                    store: stores.get(draws.0).ok().and_then(|(_, store)| {
-                        store
-                            .last_changed()
-                            .is_newer_than(last_run, ticks.this_run())
-                            .then_some(*store)
-                    }),
-                    flagged: byte_0xcfc_set(lods.is_some(), flag_0x20, apr_base, ring_flag),
-                    lod: lods.map_or(-1, ModelLods::level),
-                })
-            }),
-    );
-}
-
-/// Drawing and throttle reads, with scratch space reused when the client pass flushes.
-#[derive(Default)]
-pub(crate) struct PendingGate {
-    dt: Option<f32>,
-    creatures: Vec<Seen>,
-    party: Vec<u32>,
-    flags: Vec<u32>,
-    pass: Vec<(u32, Option<f32>)>,
-}
-
-impl SystemBuffer for PendingGate {
-    fn apply(&mut self, _: &SystemMeta, world: &mut World) {
-        if let Some(dt) = self.dt.take() {
-            self.apply_gate(world, dt);
+    let dt = secs_of_ms(f.client.timer.update(f.clock.world_timer()) as f32);
+    let held = f.clock.world_held();
+    let party = f.party.membership.active();
+    f.client.turns.clear();
+    scratch.flags.clear();
+    scratch.pass.clear();
+    for (entity, draws, gate, figure, drawn, ring) in &mut f.creatures {
+        let Ok(&ObjectId(object)) = f.ids.get(draws.0) else {
+            continue;
+        };
+        let Some(obj_entity) = f.objects.entity(object) else {
+            continue;
+        };
+        let Ok((obj, model)) = f.object_state.get(obj_entity) else {
+            continue;
+        };
+        if obj.kind != ObjectType::Creature {
+            continue;
         }
-    }
-
-    fn queue(&mut self, _: &SystemMeta, mut world: DeferredWorld) {
-        if self.dt.is_some() {
-            let mut pending = std::mem::take(self);
-            world.commands().queue(move |world: &mut World| {
-                if let Some(dt) = pending.dt.take() {
-                    pending.apply_gate(world, dt);
-                }
+        let lods = figure.and_then(|fig| f.figures.get(fig.entity()).ok());
+        let drawn_view = |e: Entity| f.views.get(e).is_ok_and(|v| v.get());
+        let flag_0x20 = lods.is_some_and(|l| l.mesh_entities().any(drawn_view));
+        let apr_base = drawn.map_or(0, |d| d.0);
+        let ring_flag = lods.is_some()
+            && !byte_0xcfc_set(true, flag_0x20, apr_base, false)
+            && ring.is_some_and(|r| {
+                let effect = r.effect();
+                drawn_view(effect) || f.children.iter_descendants(effect).any(drawn_view)
             });
+        let flagged = byte_0xcfc_set(lods.is_some(), flag_0x20, apr_base, ring_flag);
+        if flagged {
+            scratch.flags.push(object);
         }
+        let Some(mut gate) = gate else {
+            commands.entity(entity).insert(UpdateGate::default());
+            continue;
+        };
+        let store = stores.get(draws.0).ok().and_then(|(_, store)| {
+            store
+                .last_changed()
+                .is_newer_than(last_run, ticks.this_run())
+                .then_some(*store)
+        });
+        let listed = model.is_some_and(|m| m.scene.listed());
+        let current = *gate;
+        let mut next = current;
+        if let Some(store) = store {
+            next.take_store(store); // SetVisible's store at 0x006AA8BC, SetShownInRoom's at 0x006A0EC0
+        }
+        let was_listed = next.listed;
+        next.dt = next.throttle.frame_dt(
+            dt,
+            held,
+            listed,
+            was_listed,
+            flagged,
+            party.contains(&object),
+            lods.map_or(-1, ModelLods::level),
+        );
+        next.listed = listed;
+        let runs = next.dt;
+        gate.set_if_neq(next);
+        scratch.pass.push((object, runs));
+        if let (Some(dt), false) = (runs, held) {
+            f.client.turns.push((entity, object, dt));
+        }
+    }
+    f.slice.set_flagged(scratch.flags.drain(..));
+    f.slice.set_client_pass(scratch.pass.drain(..));
+    if !f.client.turns.is_empty() {
+        commands.queue(run_client_updates);
     }
 }
 
-impl PendingGate {
-    /// Keep each creature's gate and core update interleaved in drawing order.
-    fn apply_gate(&mut self, world: &mut World, dt: f32) {
-        let install = Install::of(world);
-        let data = InstallData::of(install.as_deref());
-        let data = as_data(data.as_ref());
-        let held = world.resource::<WorldClock>().world_held();
-        self.party.clear();
-        self.party
-            .extend_from_slice(world.resource::<PartyData>().membership.active());
-        let mut turns = std::mem::take(&mut world.resource_mut::<ClientAiMaster>().turns);
-        turns.clear();
-        for seen in self.creatures.drain(..) {
-            let object = seen.object;
-            let Some(entity) = world.resource::<Objects>().entity(object) else {
-                continue;
-            };
-            if !world
-                .get::<Object>(entity)
-                .is_some_and(|o| o.kind == ObjectType::Creature)
-            {
-                continue;
-            }
-            if seen.flagged {
-                self.flags.push(object);
-            }
-            if !seen.gated {
-                if let Ok(mut creature) = world.get_entity_mut(seen.entity) {
-                    creature.insert(UpdateGate::default());
-                }
-                continue;
-            }
-            let listed = world.get::<ModelState>(entity).is_some_and(|m| m.scene.listed());
-            let Some(&gate) = world.get::<UpdateGate>(seen.entity) else {
-                continue;
-            };
-            let mut next = gate;
-            if let Some(store) = seen.store {
-                next.take_store(store); // SetVisible's store at 0x006AA8BC, SetShownInRoom's at 0x006A0EC0
-            }
-            let was_listed = next.listed;
-            next.dt = next.throttle.frame_dt(
-                dt,
-                held,
-                listed,
-                was_listed,
-                seen.flagged,
-                self.party.contains(&object),
-                seen.lod,
-            );
-            next.listed = listed;
-            let runs = next.dt;
-            if next != gate
-                && let Some(mut gate) = world.get_mut::<UpdateGate>(seen.entity)
-            {
-                *gate = next;
-            }
-            self.pass.push((object, runs));
-            // The update that runs (slot 0x160 past the throttle): core's rest of it, from the room the host finds it in.
-            if let (Some(dt), false) = (runs, held) {
-                turns.push((seen.entity, object, dt));
-                let room = crate::movement::ground::Ground::walk_of(world)
-                    .and_then(|g| g.room_of(RulesWorld::from_ecs(world), object));
-                let darkness = world
-                    .get_resource::<crate::world::rooms::RoomVisibility>()
-                    .map_or(Some(0.0), |r| r.darkness_of_room(room));
-                if paragon_core::game::creature_update::client_update(
-                    RulesWorld::from_ecs_mut(world),
-                    data,
-                    object,
-                    darkness,
-                ) && let Some(mut gate) = world.get_mut::<UpdateGate>(seen.entity)
-                {
-                    gate.wake();
-                }
-            }
+/// Run core's per-creature `client_update` for every creature that passed the throttle this frame, in drawing order.
+fn run_client_updates(world: &mut World) {
+    let install = Install::of(world);
+    let data = InstallData::of(install.as_deref());
+    let data = as_data(data.as_ref());
+    let turns = std::mem::take(&mut world.resource_mut::<ClientAiMaster>().turns);
+    for &(entity, object, _) in &turns {
+        // The update that runs (slot 0x160 past the throttle): core's rest of it, from the room the host finds it in.
+        let room = crate::movement::ground::Ground::walk_of(world)
+            .and_then(|g| g.room_of(RulesWorld::from_ecs(world), object));
+        let darkness = world
+            .get_resource::<crate::world::rooms::RoomVisibility>()
+            .map_or(Some(0.0), |r| r.darkness_of_room(room));
+        if paragon_core::game::creature_update::client_update(RulesWorld::from_ecs_mut(world), data, object, darkness)
+            && let Some(mut gate) = world.get_mut::<UpdateGate>(entity)
+        {
+            gate.wake();
         }
-        if let Some(mut client) = world.get_resource_mut::<ClientAiMaster>() {
-            client.turns = turns;
-        }
-        let mut slice = world.resource_mut::<SliceState>();
-        slice.set_flagged(self.flags.drain(..));
-        slice.set_client_pass(self.pass.drain(..));
+    }
+    if let Some(mut client) = world.get_resource_mut::<ClientAiMaster>() {
+        client.turns = turns;
     }
 }
 
@@ -316,37 +277,32 @@ impl PendingGate {
 /// entity holds it: the gate's own reading, whose changes are those since its last pass.
 pub(crate) type Stores<'w, 's> = Query<'w, 's, (&'static ObjectId, Ref<'static, ThrottleStore>)>;
 
-/// What the gate reads of the app: its own timer, and each creature's gate, drawing and the id of the object it draws.
+/// What the gate reads and writes of the app: its own timer, core's world resources, and each creature's gate, drawing
+/// and object components.
 #[derive(SystemParam)]
 pub(crate) struct GateFrame<'w, 's> {
     client: ResMut<'w, ClientAiMaster>,
+    clock: Res<'w, WorldClock>,
+    party: Res<'w, PartyData>,
+    objects: Res<'w, Objects>,
+    slice: ResMut<'w, SliceState>,
     creatures: Query<
         'w,
         's,
         (
             Entity,
             &'static Draws,
-            Has<UpdateGate>,
+            Option<&'static mut UpdateGate>,
             Option<&'static HasFigure>,
             Option<&'static DrawnAs>,
             Option<&'static crate::render::vfx::rings::Ring>,
         ),
     >,
-    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
+    ids: Query<'w, 's, &'static ObjectId>,
+    object_state: Query<'w, 's, (&'static Object, Option<&'static ModelState>)>,
     figures: Query<'w, 's, &'static ModelLods>,
     views: Query<'w, 's, &'static ViewVisibility>,
     children: Query<'w, 's, &'static Children>,
-}
-
-/// A creature as the gate read its drawing: whether it has a gate yet, its byte +0xCFC (`byte_0xcfc_set`), the level of
-/// detail drawn.
-struct Seen {
-    entity: Entity,
-    object: u32,
-    gated: bool,
-    store: Option<ThrottleStore>,
-    flagged: bool,
-    lod: i32,
 }
 
 #[cfg(test)]
@@ -414,5 +370,25 @@ mod tests {
         assert!(app.world().get::<UpdateGate>(drawing).unwrap().dt.is_some());
         app.update();
         assert!(app.world().get::<UpdateGate>(drawing).unwrap().dt.is_none());
+    }
+
+    /// `start_world_timer` initializes `WorldClock` identically to `paragon_core::world::state::timer::world_timer`
+    /// and is a no-op when no `WorldClock` resource is present.
+    #[test]
+    fn start_world_timer_matches_core_world_timer() {
+        let mut without_clock = App::new();
+        without_clock.add_systems(Startup, start_world_timer);
+        without_clock.update();
+
+        for clock_us in [0_i64, 360_000_000_000] {
+            let mut actual = WorldClock::default();
+            actual.now = 12.5;
+            set_start_world_timer(&mut actual, clock_us);
+
+            let mut expected = RulesWorld::default();
+            expected.clock_mut().now = 12.5;
+            paragon_core::world::state::timer::world_timer(&mut expected, clock_us);
+            assert_eq!(actual.world_timer(), expected.world_timer());
+        }
     }
 }
