@@ -2,12 +2,13 @@
 //! water, lava, and the stand-ins.
 
 use crate::render::material::{
-    static_mesh::DaoStatic, static_mesh::DaoStaticParams, static_mesh::PointLight as ObjectLight, vector,
+    static_mesh::{DaoStatic, DaoStaticParams, STATIC_INSTANCES, StaticInstance},
+    vector,
 };
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::world::level::bevy_space;
 use crate::world::level::lights::ObjectLighting;
-use crate::world::level::loader::Loader;
+use crate::world::level::loader::{Loader, gpu_lamp};
 use crate::world::level::material_object::{MaterialObject, StaticKey};
 use bevy::prelude::*;
 use paragon_assets::LightmapPart;
@@ -150,34 +151,27 @@ impl Loader<'_> {
         };
         // What the part has of its own (`StaticInstance`): its lightmap's place, its lamps (the shader works in Bevy's
         // space: the game's (x, y, z) is (x, z, -y)) and its probe's irradiance.
-        let mut row = crate::render::material::static_mesh::StaticInstance {
+        let mut row = StaticInstance {
             lightmap_offset_scale: Vec4::from_array(place),
             ..default()
         };
-        let lights: Vec<ObjectLight> = lighting
-            .lamps
-            .iter()
-            .map(|&i| {
-                let lamp = &self.lamps[i];
-                ObjectLight {
-                    position: bevy_space(lamp.at),
-                    reach: lamp.radius,
-                    colour: lamp.colour,
-                }
-            })
-            .collect();
-        row.set_lights(&lights);
         if let Some(probe) = lighting.probe.map(|i| &self.probes[i]) {
             for (rows, v) in row.irradiance.iter_mut().zip(probe.irradiance.as_chunks::<4>().0) {
                 *rows = Vec4::from_array(*v);
             }
         }
-        // The lamps of its registers that flicker: render/lights.rs `flicker_statics` gives the row their colours times
-        // the factor.
-        let fed_by = if lighting.lamps.iter().any(|&i| self.lamps[i].flicker.variation > 0.0) {
-            lighting.lamps.clone()
+        let tag = if let Some(first) = self.first_scene_light {
+            self.instances.add_indexed(
+                row,
+                lighting.lamps.iter().map(|&i| {
+                    first
+                        .checked_add(u32::try_from(i).expect("scene light index fits u32"))
+                        .expect("scene light index fits u32")
+                }),
+            )
         } else {
-            Vec::new()
+            let lights: Vec<_> = lighting.lamps.iter().map(|&i| gpu_lamp(&self.lamps[i])).collect();
+            self.instances.add(row, &lights, self.scene_lights)
         };
         let cache_key = StaticKey {
             object: key.to_owned(),
@@ -188,7 +182,7 @@ impl Loader<'_> {
                 .map_or_default(|i| self.probes[i].cube.to_ascii_lowercase()),
         };
         if let Some(found) = self.cache.statics.get(&cache_key) {
-            return (found.clone(), self.instances.add(row, fed_by));
+            return (found.clone(), tag);
         }
         let defaults = self.defaults;
         let mut texture = |slot: &str, fallback: &Handle<Image>| {
@@ -247,7 +241,7 @@ impl Loader<'_> {
         let reflection = self.probe_cube(lighting);
         let handle = self.statics.add(DaoStatic {
             params,
-            instances: crate::render::material::static_mesh::STATIC_INSTANCES,
+            instances: STATIC_INSTANCES,
             decal,
             lightmap,
             normal_map,
@@ -258,7 +252,7 @@ impl Loader<'_> {
             state: object.draw,
         });
         self.cache.statics.insert(cache_key, handle.clone());
-        (handle, self.instances.add(row, fed_by))
+        (handle, tag)
     }
 
     /// A terrain tile's ground (Terrain1, `shaders/dao_terrain.wesl`): the level's palette and

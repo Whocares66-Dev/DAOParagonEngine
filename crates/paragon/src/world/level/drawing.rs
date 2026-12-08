@@ -1,15 +1,18 @@
 //! The drawing of placed objects: a placeable's model and a creature's figure where they are placed, a creature's
 //! clips, and what the scripts make after the load.
 
-use crate::render::material::{DefaultTextures, static_mesh::DaoStatic};
+use crate::render::material::{
+    DefaultTextures,
+    static_mesh::{DaoStatic, SceneLights, StaticInstances},
+};
 use crate::render::render_path::{AreaLight, AreaLook};
-use crate::vector::ToGlam;
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::creature_spawn::{
     ClipRest, ClipTree, Creature, DrawnAs, EyeBind, creature_look, spawn_creature,
 };
 use crate::world::level::hero::{StrafeClips, Walker};
 use crate::world::level::lights::{LevelLights, ObjectLighting};
-use crate::world::level::loader::{Cache, Loader};
+use crate::world::level::loader::{Cache, Loader, static_lamps};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use crate::world::level::{AreaToShow, Install, LevelRoot, MaterialDefinitions, ShownArea};
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -17,6 +20,7 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_set::Sampling;
+use paragon_core::rendering::lights::node::{Body, RoomLights};
 use paragon_data::tables::Tables;
 
 /// What drawing a placed object takes: the loader, the commands and assets, the creatures' clips
@@ -73,15 +77,7 @@ impl Drawing<'_, '_, '_, '_> {
     /// An object's light: the lamps reaching a ball of a metre and a half about its middle (a metre
     /// above its place), its nearest probe, the area's ambient.
     fn lighting_at(&self, at: Vec3) -> ObjectLighting {
-        match self.lights {
-            Some(lights) => lights.for_object(at + Vec3::Z, 1.5, self.ambient),
-            None => ObjectLighting {
-                lamps: Vec::new(),
-                ambient: self.ambient,
-                probe: None,
-                owner_prop: false,
-            },
-        }
+        object_lighting(self.loader, self.lights, at, self.ambient)
     }
 
     /// A placeable's model where it is placed; none for one with no model. The entity and the
@@ -834,15 +830,7 @@ pub fn draw_models(
     }
     let (mut loader, _) = assets.loader(&install.0, &definitions.0, &defaults, *look, level_lights.as_deref());
     for (entity, drawn) in &added {
-        let lighting = match level_lights.as_deref() {
-            Some(lights) => lights.for_object(drawn.at + Vec3::Z, 1.5, light.ambient),
-            None => ObjectLighting {
-                lamps: Vec::new(),
-                ambient: light.ambient,
-                probe: None,
-                owner_prop: false,
-            },
-        };
+        let lighting = object_lighting(&loader, level_lights.as_deref(), drawn.at, light.ambient);
         let mut own = Assembly::default();
         spawn_model_tree(
             &mut loader,
@@ -858,13 +846,50 @@ pub fn draw_models(
     }
 }
 
+/// Room visibility and the lamp slice of the current level, shared with models drawn after load.
+#[derive(Resource)]
+pub(crate) struct StaticLevelLamps {
+    pub(crate) first: u32,
+    pub(super) count: usize,
+    pub(super) rooms: RoomLights,
+}
+
+fn object_lighting(loader: &Loader<'_>, lights: Option<&LevelLights>, at: Vec3, ambient: Vec3) -> ObjectLighting {
+    let centre = at + Vec3::Z;
+    let radius = 1.5;
+    let mut lighting = lights.map_or_else(
+        || ObjectLighting {
+            lamps: Vec::new(),
+            ambient,
+            probe: None,
+            owner_prop: false,
+        },
+        |lights| lights.for_object(centre, radius, ambient),
+    );
+    if let Some(level) = loader.level_static_lamps.filter(|_| lights.is_some()) {
+        let room = crate::movement::ground::walk_scene().map(|g| g.room_at(centre.to_array()));
+        lighting.lamps = static_lamps(
+            &loader.lamps[..level.count],
+            &level.rooms,
+            &Body {
+                centre: centre.core(),
+                radius,
+                room,
+            },
+        );
+    }
+    lighting
+}
+
 /// The asset stores a level's drawing adds to, as one system parameter.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct DrawAssets<'w> {
     pub(super) meshes: ResMut<'w, Assets<Mesh>>,
     pub(super) standard: ResMut<'w, Assets<StandardMaterial>>,
     pub(super) statics: ResMut<'w, Assets<DaoStatic>>,
-    pub(super) instances: ResMut<'w, crate::render::material::static_mesh::StaticInstances>,
+    pub(super) instances: ResMut<'w, StaticInstances>,
+    pub(super) scene_lights: ResMut<'w, SceneLights>,
+    pub(super) level_static_lamps: Option<Res<'w, StaticLevelLamps>>,
     pub(super) terrains: ResMut<'w, Assets<crate::render::material::terrain::DaoTerrain>>,
     pub(super) skies: ResMut<'w, Assets<crate::render::material::sky::DaoSky>>,
     pub(super) clouds: ResMut<'w, Assets<crate::render::material::sky::DaoClouds>>,
@@ -898,6 +923,9 @@ impl DrawAssets<'_> {
             standard: &mut self.standard,
             statics: &mut self.statics,
             instances: &mut self.instances,
+            scene_lights: &mut self.scene_lights,
+            first_scene_light: self.level_static_lamps.as_deref().map(|level| level.first),
+            level_static_lamps: self.level_static_lamps.as_deref(),
             terrains: &mut self.terrains,
             skies: &mut self.skies,
             clouds: &mut self.clouds,

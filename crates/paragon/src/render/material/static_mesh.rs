@@ -3,13 +3,16 @@
 use crate::render::material::TakesDynamicLight;
 use crate::render::state::Draw;
 use bevy::asset::RenderAssetUsages;
+use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
-use bevy::render::storage::ShaderBuffer;
+use bevy::render::Extract;
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_resource::{
+    AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntry, BufferId, ShaderType,
+};
+use bevy::render::renderer::{RenderDevice, RenderQueue};
+use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
 use bevy::shader::ShaderRef;
-
-/// Maximum local lights per static draw in the storage buffer.
-pub const MAX_STATIC_LIGHTS: usize = 16;
 
 /// A point light given to an object (g_vLightParams).
 #[derive(Clone, Copy, Debug, Default)]
@@ -71,215 +74,366 @@ impl Default for DaoStaticParams {
 /// lightmap place, lamps and room probe's irradiance are a row of a storage buffer, found by its `MeshTag`
 /// (`shaders/dao_static.wesl`'s `StaticInstance`). That the engine's provider reads these three from the drawn node is
 /// inferred (#169).
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StaticInstance {
     /// mml_vLightmapOffsetAndScale: u and v offset, u and v scale.
     pub lightmap_offset_scale: Vec4,
-    /// The point lights the engine chose for the object (g_vLightParams[0], [5], [7]): place and reach, then colour.
-    pub light_position_reach: [Vec4; MAX_STATIC_LIGHTS],
-    pub light_color: [Vec4; MAX_STATIC_LIGHTS],
     /// The room probe's irradiance: the red, green and blue matrices' rows (g_mLightParams).
     pub irradiance: [Vec4; 12],
-    /// x: the point lights given.
-    pub lamp_count: Vec4,
+    /// Offset and count in the shared light index buffer, followed by two padding words.
+    pub light_slice: UVec4,
 }
 
 impl Default for StaticInstance {
-    /// The lightmap whole, no lamps, no probe.
     fn default() -> Self {
         Self {
             lightmap_offset_scale: Vec4::new(0.0, 0.0, 1.0, 1.0),
-            light_position_reach: [Vec4::ZERO; MAX_STATIC_LIGHTS],
-            light_color: [Vec4::ZERO; MAX_STATIC_LIGHTS],
             irradiance: [Vec4::ZERO; 12],
-            lamp_count: Vec4::ZERO,
+            light_slice: UVec4::ZERO,
         }
     }
 }
 
 impl StaticInstance {
-    /// Lightmap, two arrays of local lights, twelve probe rows and the light count.
-    const BYTES: usize = (1 + 2 * MAX_STATIC_LIGHTS + 12 + 1) * 16;
-    /// Byte offset of `light_color[0]` inside a serialized row (`lightmap_offset_scale` + `light_position_reach`).
-    const LIGHT_COLOR_OFFSET: usize = (1 + MAX_STATIC_LIGHTS) * 16;
+    const BYTES: usize = 224;
 
-    /// Gives the object its lights, up to the storage buffer limit.
-    pub fn set_lights(&mut self, lights: &[PointLight]) {
-        let given = lights.len().min(MAX_STATIC_LIGHTS);
-        for (i, light) in lights.iter().take(given).enumerate() {
-            self.light_position_reach[i] = light.position.extend(light.reach);
-            self.light_color[i] = light.colour.extend(1.0);
+    fn to_bytes(self) -> [u8; Self::BYTES] {
+        let mut bytes = [0; Self::BYTES];
+        let (vectors, slice) = bytes.split_at_mut(208);
+        for (field, vector) in vectors
+            .as_chunks_mut::<16>()
+            .0
+            .iter_mut()
+            .zip(std::iter::once(self.lightmap_offset_scale).chain(self.irradiance))
+        {
+            field.copy_from_slice(&vec4_bytes(vector));
         }
-        self.lamp_count.x = given as f32;
-    }
-
-    fn write_at(&self, dst: &mut [u8]) {
-        let mut cursor = 0;
-        let mut put = |v: Vec4| {
-            for f in v.to_array() {
-                dst[cursor..cursor + 4].copy_from_slice(&f.to_ne_bytes());
-                cursor += 4;
-            }
-        };
-        put(self.lightmap_offset_scale);
-        for v in self.light_position_reach {
-            put(v);
+        for (dst, value) in slice.as_chunks_mut::<4>().0.iter_mut().zip(self.light_slice.to_array()) {
+            dst.copy_from_slice(&value.to_ne_bytes());
         }
-        for v in self.light_color {
-            put(v);
-        }
-        for v in self.irradiance {
-            put(v);
-        }
-        put(self.lamp_count);
+        bytes
     }
 }
 
-/// The buffer of every static mesh's [`StaticInstance`], found by the same handle in every [`DaoStatic`].
-pub const STATIC_INSTANCES: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("6c1d6d0a-2f5e-4d5b-9d0b-3a2d5c1e7f10");
+/// The shared GPU representation of a point light.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneLight {
+    pub pos_reach: Vec4,
+    pub color: Vec4,
+}
 
-/// Every static mesh's [`StaticInstance`] row, and which of them a flickering lamp feeds (render/lights.rs
-/// `flicker_statics`: the lamps of its registers in order): given at the level's load, uploaded as [`STATIC_INSTANCES`]
-/// when a row changed.
-///
-/// Serialized row bytes are maintained incrementally so per-frame lamp flickering patches only the changed 16-byte
-/// `light_color` slots instead of re-serializing every static mesh in the level.
-#[derive(Resource)]
-pub struct StaticInstances {
-    rows: Vec<StaticInstance>,
+impl From<PointLight> for SceneLight {
+    fn from(light: PointLight) -> Self {
+        Self {
+            pos_reach: light.position.extend(light.reach),
+            color: light.colour.extend(1.0),
+        }
+    }
+}
+
+impl SceneLight {
+    const BYTES: usize = 32;
+
+    fn to_bytes(self) -> [u8; Self::BYTES] {
+        let mut bytes = [0; Self::BYTES];
+        bytes[..16].copy_from_slice(&vec4_bytes(self.pos_reach));
+        bytes[16..].copy_from_slice(&vec4_bytes(self.color));
+        bytes
+    }
+}
+
+fn vec4_bytes(value: Vec4) -> [u8; 16] {
+    let mut bytes = [0; 16];
+    for (dst, component) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(value.to_array()) {
+        dst.copy_from_slice(&component.to_ne_bytes());
+    }
+    bytes
+}
+
+/// One row per static mesh, addressed by its mesh tag.
+pub const STATIC_INSTANCES: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("6c1d6d0a-2f5e-4d5b-9d0b-3a2d5c1e7f10");
+/// The scene's point lights, shared by every static mesh.
+pub const SCENE_LIGHTS: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("8b384e5e-be17-4fc0-88a2-5e3bea303748");
+/// The flat list of indices into the scene light buffer.
+pub const STATIC_LIGHT_INDICES: Handle<ShaderBuffer> =
+    bevy::asset::uuid_handle!("a61d239f-0810-4450-9a1a-cc9aa27e1041");
+
+/// Keep a stable GPU buffer size between power-of-two growth steps.
+struct StorageRows<const STRIDE: usize> {
     bytes: Vec<u8>,
-    feeds: Vec<(u32, Vec<usize>)>,
+    len: u32,
     dirty: bool,
 }
 
-impl Default for StaticInstances {
-    /// Row 0 is the default, what a mesh with no row of its own reads (tag 0).
-    fn default() -> Self {
-        let row0 = StaticInstance::default();
-        let mut bytes = vec![0u8; 64 * StaticInstance::BYTES];
-        row0.write_at(&mut bytes[..StaticInstance::BYTES]);
+impl<const STRIDE: usize> StorageRows<STRIDE> {
+    fn new(min_rows: usize) -> Self {
         Self {
-            rows: vec![row0],
-            bytes,
-            feeds: Vec::new(),
+            bytes: vec![0; min_rows * STRIDE],
+            len: 0,
             dirty: true,
         }
+    }
+
+    fn append(&mut self, rows: impl ExactSizeIterator<Item = [u8; STRIDE]>) -> u32 {
+        let start = self.len;
+        let count = u32::try_from(rows.len()).expect("storage row count fits u32");
+        if count == 0 {
+            return start;
+        }
+        self.len = start.checked_add(count).expect("storage row offset fits u32");
+        let needed = (self.len as usize).next_power_of_two() * STRIDE;
+        if self.bytes.len() < needed {
+            self.bytes.resize(needed, 0);
+        }
+        let occupied = &mut self.bytes[start as usize * STRIDE..self.len as usize * STRIDE];
+        for (dst, row) in occupied.as_chunks_mut::<STRIDE>().0.iter_mut().zip(rows) {
+            dst.copy_from_slice(&row);
+        }
+        self.dirty = true;
+        start
+    }
+
+    fn reset(&mut self, min_rows: usize) {
+        self.bytes.resize(min_rows * STRIDE, 0);
+        self.bytes.fill(0);
+        self.len = 0;
+        self.dirty = true;
+    }
+
+    fn upload(&mut self, buffers: &mut Assets<ShaderBuffer>, handle: &Handle<ShaderBuffer>) {
+        if !self.dirty {
+            return;
+        }
+        if let Some(mut existing) = buffers.get_mut(handle.id()) {
+            existing.clear();
+            existing.extend_from_slice(&self.bytes);
+        } else if let Err(e) = buffers.insert(
+            handle.id(),
+            ShaderBuffer::new(self.bytes.clone(), RenderAssetUsages::default()),
+        ) {
+            error!("static lighting buffer {}: {e}", handle.id());
+            return;
+        }
+        self.dirty = false;
+    }
+}
+
+#[derive(Resource)]
+pub struct SceneLights {
+    rows: StorageRows<{ SceneLight::BYTES }>,
+    revision: u64,
+}
+
+impl Default for SceneLights {
+    fn default() -> Self {
+        Self {
+            rows: StorageRows::new(1),
+            revision: 0,
+        }
+    }
+}
+
+impl SceneLights {
+    /// Appends a scene's lamps in their source order and returns the first GPU index.
+    pub fn append(&mut self, lights: impl ExactSizeIterator<Item = PointLight>) -> u32 {
+        self.rows.append(lights.map(|light| SceneLight::from(light).to_bytes()))
+    }
+
+    pub fn set_color(&mut self, index: u32, color: Vec4) {
+        assert!(index < self.rows.len, "scene light index out of range");
+        let offset = index as usize * SceneLight::BYTES + 16;
+        let dst = &mut self.rows.bytes[offset..offset + 16];
+        let bytes = vec4_bytes(color);
+        if dst != bytes {
+            dst.copy_from_slice(&bytes);
+            self.rows.dirty = true;
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.rows.reset(1);
+    }
+
+    fn upload(&mut self, buffers: &mut Assets<ShaderBuffer>) {
+        // Bevy clones a tracked buffer asset when it extracts it. Keep the asset's recovery data current
+        // in place and send same-size updates straight to the prepared GPU buffer.
+        if let Some(existing) = buffers.get_mut_untracked(SCENE_LIGHTS.id())
+            && existing.buffer_size() == self.rows.bytes.len() as u64
+        {
+            existing.clear();
+            existing.extend_from_slice(&self.rows.bytes);
+            self.rows.dirty = false;
+        } else {
+            self.rows.upload(buffers, &SCENE_LIGHTS);
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+}
+
+const MIN_INSTANCE_ROWS: usize = 64;
+
+/// Static draw rows and their slices of the shared light index buffer.
+#[derive(Resource)]
+pub struct StaticInstances {
+    rows: StorageRows<{ StaticInstance::BYTES }>,
+    indices: StorageRows<4>,
+}
+
+impl Default for StaticInstances {
+    fn default() -> Self {
+        let mut instances = Self {
+            rows: StorageRows::new(MIN_INSTANCE_ROWS),
+            indices: StorageRows::new(1),
+        };
+        instances.add_indexed(StaticInstance::default(), std::iter::empty());
+        instances
     }
 }
 
 impl StaticInstances {
-    fn patch_color_bytes(bytes: &mut [u8], row_index: usize, register: usize, colour: Vec4) {
-        let base = row_index * StaticInstance::BYTES + StaticInstance::LIGHT_COLOR_OFFSET + register * 16;
-        for (i, f) in colour.to_array().into_iter().enumerate() {
-            bytes[base + i * 4..base + (i + 1) * 4].copy_from_slice(&f.to_ne_bytes());
-        }
+    /// Gives a mesh a draw row referencing existing scene lights, returning its mesh tag.
+    pub fn add_indexed(
+        &mut self,
+        mut row: StaticInstance,
+        light_indices: impl IntoIterator<Item = u32, IntoIter: ExactSizeIterator>,
+    ) -> u32 {
+        let light_indices = light_indices.into_iter();
+        let count = u32::try_from(light_indices.len()).expect("light slice count fits u32");
+        let offset = self.indices.append(light_indices.map(u32::to_ne_bytes));
+        row.light_slice = UVec4::new(offset, count, 0, 0);
+        self.rows.append(std::iter::once(row.to_bytes()))
     }
 
-    /// Gives a mesh its row; `fed_by` the level's lamps of its registers where any of them flickers. The tag to set.
-    pub fn add(&mut self, row: StaticInstance, fed_by: Vec<usize>) -> u32 {
-        let at = self.rows.len() as u32;
-        self.rows.push(row);
-        let capacity = self.rows.len().next_power_of_two().max(64);
-        let needed = capacity * StaticInstance::BYTES;
-        if self.bytes.len() < needed {
-            self.bytes.resize(needed, 0);
-        }
-        let start = at as usize * StaticInstance::BYTES;
-        self.rows[at as usize].write_at(&mut self.bytes[start..start + StaticInstance::BYTES]);
-        if !fed_by.is_empty() {
-            self.feeds.push((at, fed_by));
-        }
-        self.dirty = true;
-        at
+    /// Gives a mesh its own lights, appended to the same scene buffer.
+    pub fn add(&mut self, row: StaticInstance, lights: &[PointLight], scene_lights: &mut SceneLights) -> u32 {
+        let start = scene_lights.append(lights.iter().copied());
+        let end = scene_lights.rows.len;
+        self.add_indexed(row, start..end)
     }
 
-    /// Updates each flickering row's colour registers in place without allocating a temporary `Vec` per mesh.
-    pub fn feed(&mut self, mut has_flicker: impl FnMut(&[usize]) -> bool, mut colour_of: impl FnMut(usize) -> Vec4) {
-        let Self {
-            rows,
-            bytes,
-            feeds,
-            dirty,
-        } = self;
-        for (at, fed_by) in feeds.iter() {
-            if !has_flicker(fed_by.as_slice()) {
-                continue;
-            }
-            let Some(row) = rows.get_mut(*at as usize) else {
-                continue;
-            };
-            for (register, &lamp) in fed_by.iter().take(MAX_STATIC_LIGHTS).enumerate() {
-                let colour = colour_of(lamp);
-                if row.light_color[register] != colour {
-                    row.light_color[register] = colour;
-                    Self::patch_color_bytes(bytes, *at as usize, register, colour);
-                    *dirty = true;
-                }
-            }
-        }
-    }
-
-    /// The buffer as the rows are now, padded to a power of two rows so that it keeps its size (a buffer of another
-    /// size is a new buffer and each material's bind group is made again; the same size is written in place).
-    pub(super) fn buffer(&mut self) -> ShaderBuffer {
-        self.dirty = false;
-        ShaderBuffer::new(self.bytes.clone(), RenderAssetUsages::default())
+    /// Start a new level after the old level's meshes have been despawned.
+    pub fn reset(&mut self) {
+        self.rows.reset(MIN_INSTANCE_ROWS);
+        self.indices.reset(1);
+        self.add_indexed(StaticInstance::default(), std::iter::empty());
     }
 }
 
-pub(super) fn upload_static_instances(
+pub(super) fn upload_static_lighting(
     mut instances: ResMut<StaticInstances>,
+    mut scene_lights: ResMut<SceneLights>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
-    if !instances.dirty {
-        return;
+    if instances.rows.dirty || instances.indices.dirty {
+        instances.rows.upload(&mut buffers, &STATIC_INSTANCES);
+        instances.indices.upload(&mut buffers, &STATIC_LIGHT_INDICES);
     }
-    if let Some(mut existing) = buffers.get_mut(STATIC_INSTANCES.id()) {
-        existing.clear();
-        existing.extend_from_slice(&instances.bytes);
-        instances.dirty = false;
-    } else if let Err(e) = buffers.insert(STATIC_INSTANCES.id(), instances.buffer()) {
-        error!("the static instances' buffer: {e}");
+    if scene_lights.rows.dirty {
+        scene_lights.upload(&mut buffers);
     }
 }
 
-/// static.mat's "Default" semantic, Static1.vsh and Static1.psh, and the variants of it
-/// ([`StaticVariant`]). Every texture is bound as stored
-/// (not sRGB): the shader works in the game's gamma space. Drawn under its pass's render state (`state`): the blend and
-/// the depth write are the state's, its alpha test the shader's (`params.alpha_test`).
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(Draw)]
-pub struct DaoStatic {
+pub(super) fn write_scene_lights(
+    lights: Extract<Res<SceneLights>>,
+    buffers: Res<RenderAssets<GpuShaderBuffer>>,
+    queue: Res<RenderQueue>,
+    mut last: Local<Option<(BufferId, u64)>>,
+) {
+    let Some(gpu) = buffers.get(SCENE_LIGHTS.id()) else {
+        return;
+    };
+    let current = (gpu.buffer.id(), lights.revision);
+    if *last != Some(current) && gpu.buffer.size() == lights.rows.bytes.len() as u64 {
+        let used = lights.rows.len as usize * SceneLight::BYTES;
+        if used > 0 {
+            queue.write_buffer(&gpu.buffer, 0, &lights.rows.bytes[..used]);
+        }
+        *last = Some(current);
+    }
+}
+
+// Keep the material's construction API and derive the bindings from the same field list.
+macro_rules! static_material {
+    ($($(#[$binding:meta])+ $field:ident: $ty:ty),+ $(,)?) => {
+        /// static.mat's "Default" semantic, Static1.vsh and Static1.psh and their variants.
+        #[derive(Asset, TypePath, Clone, Debug)]
+        pub struct DaoStatic {
+            $(pub $field: $ty,)+
+            pub state: Draw,
+        }
+
+        #[derive(AsBindGroup)]
+        pub struct DaoStaticBindings {
+            $($(#[$binding])+ $field: $ty,)+
+            #[storage(16, read_only, visibility(fragment))]
+            scene_lights: Handle<ShaderBuffer>,
+            #[storage(17, read_only, visibility(fragment))]
+            light_indices: Handle<ShaderBuffer>,
+        }
+
+        impl AsBindGroup for DaoStatic {
+            type Data = Draw;
+            type Param = <DaoStaticBindings as AsBindGroup>::Param;
+
+            fn label() -> &'static str {
+                "DaoStatic"
+            }
+
+            fn bind_group_data(&self) -> Draw {
+                self.state
+            }
+
+            fn build_bind_group(
+                &self,
+                layout: &BindGroupLayout,
+                render_device: &RenderDevice,
+                param: &mut SystemParamItem<'_, '_, Self::Param>,
+                force_no_bindless: bool,
+                output: &mut BindGroupBuilder,
+            ) -> Result<(), AsBindGroupError> {
+                DaoStaticBindings {
+                    $($field: self.$field.clone(),)+
+                    scene_lights: SCENE_LIGHTS,
+                    light_indices: STATIC_LIGHT_INDICES,
+                }
+                .build_bind_group(layout, render_device, param, force_no_bindless, output)
+            }
+
+            fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+                DaoStaticBindings::bind_group_layout_entries(render_device, force_no_bindless)
+            }
+        }
+    };
+}
+
+static_material! {
     #[uniform(0)]
-    pub params: DaoStaticParams,
-    /// [`STATIC_INSTANCES`], where each mesh's [`StaticInstance`] is.
-    #[storage(15, read_only)]
-    pub instances: Handle<ShaderBuffer>,
+    params: DaoStaticParams,
+    #[storage(15, read_only, visibility(fragment))]
+    instances: Handle<ShaderBuffer>,
     #[texture(1)]
     #[sampler(2)]
-    pub decal: Handle<Image>,
+    decal: Handle<Image>,
     #[texture(3)]
     #[sampler(4)]
-    pub lightmap: Handle<Image>,
+    lightmap: Handle<Image>,
     #[texture(5)]
     #[sampler(6)]
-    pub normal_map: Handle<Image>,
+    normal_map: Handle<Image>,
     #[texture(7)]
     #[sampler(8)]
-    pub specular_mask: Handle<Image>,
+    specular_mask: Handle<Image>,
     #[texture(9)]
     #[sampler(10)]
-    pub emissive_mask: Handle<Image>,
-    /// The object's room probe's reflection cube (smpCubemap0).
+    emissive_mask: Handle<Image>,
     #[texture(11, dimension = "cube")]
     #[sampler(12)]
-    pub reflection: Handle<Image>,
-    /// smpReliefMap (Static1_Relief): the height map, 1 at the surface and less as it goes in.
+    reflection: Handle<Image>,
     #[texture(13)]
     #[sampler(14)]
-    pub relief_map: Handle<Image>,
-    /// Its pass's render state (`render::state::draw`).
-    pub state: Draw,
+    relief_map: Handle<Image>,
 }
 
 draw_state!(DaoStatic);
@@ -306,66 +460,158 @@ impl TakesDynamicLight for DaoStatic {
 mod static_instance_tests {
     use super::*;
 
-    /// The serialized row matches the shader's storage layout, including both sixteen-light arrays.
+    fn word(bytes: &[u8], at: usize) -> u32 {
+        u32::from_ne_bytes(bytes[at..at + 4].try_into().unwrap())
+    }
+
     #[test]
-    fn a_row_is_laid_out_as_the_shader_reads_it() {
+    fn rust_and_wgsl_storage_layouts_match() {
+        use std::mem::{offset_of, size_of};
+
+        let shader = include_str!("../shaders/dao_static.wesl");
+        let (_, structs) = shader.split_once("struct StaticInstance").unwrap();
+        let (structs, _) = structs.split_once("@group").unwrap();
+        let module = naga::front::wgsl::parse_str(&format!("struct StaticInstance{structs}")).unwrap();
+        let check_layout = |name, expected_size, expected_fields: &[(&str, u32)]| {
+            let (_, ty) = module
+                .types
+                .iter()
+                .find(|(_, ty)| ty.name.as_deref() == Some(name))
+                .unwrap();
+            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("{name} must be a struct");
+            };
+            assert_eq!(*span as usize, expected_size);
+            assert_eq!(
+                members
+                    .iter()
+                    .map(|field| (field.name.as_deref().unwrap(), field.offset))
+                    .collect::<Vec<_>>(),
+                expected_fields
+            );
+        };
+        check_layout(
+            "StaticInstance",
+            224,
+            &[("lightmap_offset_scale", 0), ("irradiance", 16), ("light_slice", 208)],
+        );
+        check_layout("SceneLight", 32, &[("pos_reach", 0), ("color", 16)]);
+        assert_eq!(size_of::<StaticInstance>(), 224);
+        assert_eq!(offset_of!(StaticInstance, irradiance), 16);
+        assert_eq!(offset_of!(StaticInstance, light_slice), 208);
+        assert_eq!(size_of::<SceneLight>(), 32);
+        assert_eq!(offset_of!(SceneLight, color), 16);
+
         let mut row = StaticInstance {
             lightmap_offset_scale: Vec4::new(0.25, 0.5, 0.125, 0.0625),
+            light_slice: UVec4::new(0x0102_0304, 513, 0, 0),
             ..default()
         };
-        row.set_lights(&[PointLight {
-            position: Vec3::new(1.0, 2.0, 3.0),
-            reach: 4.0,
-            colour: Vec3::new(0.5, 0.25, 0.125),
-        }]);
         row.irradiance[11] = Vec4::splat(7.0);
-        let mut bytes = vec![0u8; StaticInstance::BYTES];
-        row.write_at(&mut bytes);
-        assert_eq!(bytes.len(), StaticInstance::BYTES);
-        let floats: Vec<f32> = bytes
-            .chunks(4)
-            .map(|c| f32::from_ne_bytes(c.try_into().unwrap()))
-            .collect();
-        assert_eq!(&floats[0..4], &[0.25, 0.5, 0.125, 0.0625]);
-        assert_eq!(&floats[4..8], &[1.0, 2.0, 3.0, 4.0]);
-        assert_eq!(&floats[4 * 17..4 * 18], &[0.5, 0.25, 0.125, 1.0]);
-        assert_eq!(&floats[4 * 44..4 * 45], &[7.0; 4]);
-        assert_eq!(floats[4 * 45], 1.0);
+        let bytes = row.to_bytes();
+        assert_eq!(&bytes[..16], &vec4_bytes(row.lightmap_offset_scale));
+        assert_eq!(&bytes[192..208], &vec4_bytes(row.irradiance[11]));
+        assert_eq!(word(&bytes, 208), 0x0102_0304);
+        assert_eq!(word(&bytes, 212), 513);
     }
 
     #[test]
-    fn lights_are_capped_at_sixteen_and_flicker_updates_the_last_slot() {
-        let lights: Vec<_> = (0..20)
-            .map(|i| PointLight {
-                position: Vec3::splat(i as f32),
-                reach: 10.0,
-                colour: Vec3::ONE,
-            })
-            .collect();
-        let mut row = StaticInstance::default();
-        row.set_lights(&lights);
-        assert_eq!(row.lamp_count.x, 16.0);
-        assert_eq!(row.light_position_reach[15], Vec4::new(15.0, 15.0, 15.0, 10.0));
+    fn indexed_and_ad_hoc_draws_keep_every_light() {
+        let count = 513;
+        let point = |i| PointLight {
+            position: Vec3::splat(i as f32),
+            reach: 10.0,
+            colour: Vec3::ONE,
+        };
+        let mut scene = SceneLights::default();
+        let first = scene.append((0..count).map(point));
         let mut instances = StaticInstances::default();
-        let index = instances.add(row, (0..16).collect());
-        instances.buffer();
-        instances.feed(|_| true, |_| Vec4::splat(0.5));
-        assert!(instances.dirty);
-        assert_eq!(instances.rows[index as usize].light_color[15], Vec4::splat(0.5));
-        for count in 0..=4 {
-            row.set_lights(&lights[..count]);
-            assert_eq!(row.lamp_count.x, count as f32);
+        let shared = instances.add_indexed(StaticInstance::default(), (first..first + count).rev());
+        let reused = instances.add_indexed(StaticInstance::default(), first..first + 4);
+        let dark = instances.add_indexed(StaticInstance::default(), []);
+        let lights: Vec<_> = (0..count).map(point).collect();
+        let ad_hoc = instances.add(StaticInstance::default(), &lights, &mut scene);
+
+        for (tag, offset, expected) in [
+            (shared, 0, count),
+            (reused, count, 4),
+            (dark, count + 4, 0),
+            (ad_hoc, count + 4, count),
+        ] {
+            let slice = tag as usize * StaticInstance::BYTES + 208;
+            assert_eq!(word(&instances.rows.bytes, slice), offset);
+            assert_eq!(word(&instances.rows.bytes, slice + 4), expected);
         }
+        for i in 0..count {
+            assert_eq!(word(&instances.indices.bytes, i as usize * 4), first + count - i - 1);
+            assert_eq!(
+                word(&instances.indices.bytes, (count + 4 + i) as usize * 4),
+                first + count + i
+            );
+            let row = (first + count + i) as usize * SceneLight::BYTES;
+            assert_eq!(word(&scene.rows.bytes, row), (i as f32).to_bits());
+        }
+        assert_eq!(scene.rows.len, 2 * count);
+        assert_eq!(instances.rows.bytes.len(), MIN_INSTANCE_ROWS * StaticInstance::BYTES);
+        assert_eq!(instances.indices.bytes.len() / 4, 2048);
+        assert_eq!(scene.rows.bytes.len() / SceneLight::BYTES, 2048);
     }
 
-    /// The buffer is padded to a power of two rows, so that adding a row to it does not make it a new buffer (each
-    /// material's bind group would be made again) until it is full.
     #[test]
-    fn the_buffer_keeps_its_size_while_rows_are_added() {
-        let mut instances = StaticInstances::default();
-        let before = instances.buffer().buffer_size();
-        instances.add(StaticInstance::default(), Vec::new());
-        assert_eq!(instances.buffer().buffer_size(), before);
-        assert_eq!(before as usize % StaticInstance::BYTES, 0);
+    fn flickering_one_light_only_updates_the_scene_buffer() {
+        let mut app = App::new();
+        app.init_resource::<Assets<ShaderBuffer>>()
+            .init_resource::<StaticInstances>()
+            .init_resource::<SceneLights>()
+            .add_systems(Update, upload_static_lighting);
+        let lights = [PointLight {
+            position: Vec3::X,
+            reach: 5.0,
+            colour: Vec3::ONE,
+        }; 3];
+        let first = app.world_mut().resource_mut::<SceneLights>().append(lights.into_iter());
+        let mut instances = app.world_mut().resource_mut::<StaticInstances>();
+        instances.add_indexed(StaticInstance::default(), [first, first + 1]);
+        instances.add_indexed(StaticInstance::default(), [first + 1, first + 2]);
+        app.update();
+
+        let before = |app: &App, handle: Handle<ShaderBuffer>| {
+            app.world()
+                .resource::<Assets<ShaderBuffer>>()
+                .get(handle.id())
+                .unwrap()
+                .cast_slice::<u8>()
+                .unwrap()
+                .to_vec()
+        };
+        let instances_changed = |app: &App| {
+            app.world()
+                .get_resource_ref::<StaticInstances>()
+                .unwrap()
+                .last_changed()
+        };
+        let instances_tick = instances_changed(&app);
+        let rows_before = before(&app, STATIC_INSTANCES);
+        let indices_before = before(&app, STATIC_LIGHT_INDICES);
+        let mut scene_before = before(&app, SCENE_LIGHTS);
+        let color = Vec4::new(0.25, 0.5, 0.75, 1.0);
+        let bytes = (first + 1) as usize * SceneLight::BYTES + 16;
+        scene_before[bytes..bytes + 16].copy_from_slice(&vec4_bytes(color));
+
+        app.world_mut()
+            .resource_mut::<SceneLights>()
+            .set_color(first + 1, color);
+        app.update();
+
+        assert_eq!(instances_changed(&app), instances_tick);
+        assert_eq!(before(&app, STATIC_INSTANCES), rows_before);
+        assert_eq!(before(&app, STATIC_LIGHT_INDICES), indices_before);
+        assert_eq!(before(&app, SCENE_LIGHTS), scene_before);
+        let revision = app.world().resource::<SceneLights>().revision;
+        app.world_mut()
+            .resource_mut::<SceneLights>()
+            .set_color(first + 1, color);
+        app.update();
+        assert_eq!(app.world().resource::<SceneLights>().revision, revision);
     }
 }

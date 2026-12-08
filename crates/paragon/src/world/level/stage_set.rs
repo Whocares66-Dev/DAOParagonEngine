@@ -1,18 +1,23 @@
 //! A level drawn as a set beside the area: the party picker's stage.
 
-use crate::render::material::{DefaultTextures, static_mesh::DaoStatic};
+use crate::render::material::{
+    DefaultTextures,
+    static_mesh::{DaoStatic, SceneLights as GpuSceneLights, StaticInstances},
+};
 use crate::render::state::Sampler;
+use crate::vector::ToCore;
 use crate::world::level::layout::variant_told;
 use crate::world::level::lights::{
     LevelBody, LevelChoice, ObjectLighting, RoomsLights, SceneLights, area_look, room_lights,
 };
-use crate::world::level::loader::{Cache, Loader};
+use crate::world::level::loader::{Cache, Loader, gpu_lamp, static_lamps};
 use crate::world::level::{Install, MaterialDefinitions, bevy_space, quat, room_names};
 use bevy::math::Rect;
 use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{LevelLayout, Room};
+use paragon_core::rendering::lights::node::{Body, RoomLights};
 
 /// A level drawn as a set beside the area (the party picker's stage, gui_picker_stage.rs): the figures' lights in
 /// Bevy's space (position, reach, colour) and the layout's ambient, for the figures the set is lit by; and what the
@@ -58,7 +63,8 @@ pub(crate) fn spawn_stage_set(
         ResMut<super::pictures::PictureStats>,
     ),
     mut images: ResMut<Assets<Image>>,
-    mut instances: ResMut<crate::render::material::static_mesh::StaticInstances>,
+    mut instances: ResMut<StaticInstances>,
+    mut scene_lights: ResMut<GpuSceneLights>,
 ) {
     let layout = install
         .0
@@ -77,6 +83,9 @@ pub(crate) fn spawn_stage_set(
         standard: &mut standard,
         statics: &mut statics,
         instances: &mut instances,
+        scene_lights: &mut scene_lights,
+        first_scene_light: None,
+        level_static_lamps: None,
         terrains: &mut terrains,
         skies: &mut skies,
         clouds: &mut clouds,
@@ -141,7 +150,6 @@ pub(crate) fn spawn_stage_set(
         .collect();
     let ambient = ambients.iter().flatten().next().copied().unwrap_or(Vec3::ZERO);
     // The lamps' places are the materials' (the shader works in the world's space), so they move with the set.
-    let local_lamps = loader.lamps.clone();
     for lamp in &mut loader.lamps {
         lamp.at += offset;
     }
@@ -168,6 +176,19 @@ pub(crate) fn spawn_stage_set(
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
     // The stage's light manager (its constructor 0x00464BE0), its rooms' lights joined, its lists' capacities by the
     // graphics detail (`ApplyQuality` 0x00462210). Its own sun is none: the area's shows.
+    let static_rooms = RoomLights::new(
+        light_vis
+            .iter()
+            .map(|(&room, visible)| (room, visible.clone()))
+            .collect(),
+    );
+    let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(gpu_lamp));
+    loader.scene_lights.append(fills.iter().map(|lamp| {
+        let mut light = gpu_lamp(lamp);
+        light.position = bevy_space(lamp.at + offset);
+        light
+    }));
+    loader.first_scene_light = Some(first_scene_light);
     let scene = SceneLights::new(
         crate::render::shadow::graphics_detail(),
         paragon_core::rendering::lights::sun::SceneLayout::None,
@@ -264,7 +285,7 @@ pub(crate) fn spawn_stage_set(
                     let handle = loader.unskinned(&handle);
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let radius = (high - low).length() * 0.5;
-                    let LevelChoice { lamps, probe, .. } = scene.level_choice(LevelBody {
+                    let LevelChoice { probe, .. } = scene.level_choice(LevelBody {
                         centre,
                         radius,
                         room: room_id,
@@ -272,7 +293,15 @@ pub(crate) fn spawn_stage_set(
                         owner_prop: false,
                     });
                     let lighting = ObjectLighting {
-                        lamps,
+                        lamps: static_lamps(
+                            &loader.lamps,
+                            &static_rooms,
+                            &Body {
+                                centre: centre.core(),
+                                radius,
+                                room: room_id,
+                            },
+                        ),
                         // As the area's room meshes: no ambient (see there).
                         ambient: Vec3::ZERO,
                         probe,
@@ -309,7 +338,14 @@ pub(crate) fn spawn_stage_set(
     info!(
         "stage set {level}: {} rooms, {} lamps, {} figure lights",
         rooms.len(),
-        local_lamps.len(),
+        loader.lamps.len(),
         fills.len()
     );
+    commands
+        .entity(set)
+        .insert(crate::render::lights::StageLampFlicker::new(
+            scene,
+            first_scene_light,
+            &loader.lamps,
+        ));
 }

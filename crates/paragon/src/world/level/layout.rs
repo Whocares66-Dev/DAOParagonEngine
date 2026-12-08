@@ -1,13 +1,18 @@
 //! The level's load: every room of its layout, each room's placed models and lamps, spawned under the root.
 
-use crate::render::material::{DefaultTextures, static_mesh::DaoStatic};
+use crate::render::material::{
+    DefaultTextures,
+    static_mesh::{DaoStatic, SceneLights as GpuSceneLights, StaticInstances},
+};
 use crate::render::render_path::{AreaLight, AreaLook, PathMaterials, Vanilla};
 use crate::render::state::Sampler;
+use crate::vector::ToCore;
+use crate::world::level::drawing::StaticLevelLamps;
 use crate::world::level::lights::{
     LevelBody, LevelChoice, LevelLights, ObjectLighting, RoomsLights, SceneLights, area_look, light_subsets,
     room_lights, scene_layout,
 };
-use crate::world::level::loader::{Cache, Loader};
+use crate::world::level::loader::{Cache, Loader, gpu_lamp, static_lamps};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use crate::world::level::pictures::read_image;
 use crate::world::level::{GameDir, Install, LevelBounds, LevelName, LevelRoot, MaterialDefinitions, quat, room_names};
@@ -17,6 +22,7 @@ use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{Index, LevelLayout, Room};
+use paragon_core::rendering::lights::node::{Body, RoomLights};
 use std::f32::consts::FRAC_PI_2;
 use std::time::Instant;
 
@@ -56,14 +62,15 @@ pub fn spawn_level(
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut statics: ResMut<Assets<DaoStatic>>,
-    (mut terrains, mut skies, mut waters, mut bindposes, mut tree_materials, game, mut instances): (
+    (mut terrains, mut skies, mut waters, mut bindposes, mut tree_materials, game, mut instances, mut scene_lights): (
         ResMut<Assets<crate::render::material::terrain::DaoTerrain>>,
         ResMut<Assets<crate::render::material::sky::DaoSky>>,
         ResMut<Assets<crate::render::material::water::DaoWater>>,
         ResMut<Assets<SkinnedMeshInverseBindposes>>,
         ResMut<Assets<crate::render::material::tree::DaoTree>>,
         Res<GameDir>,
-        ResMut<crate::render::material::static_mesh::StaticInstances>,
+        ResMut<StaticInstances>,
+        ResMut<GpuSceneLights>,
     ),
     mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
     (mut flows, mut lavas, mut clouds, mut vistas, mut distortions, mut picture_stats, mut wind_counter): (
@@ -84,6 +91,8 @@ pub fn spawn_level(
     // The light manager's lists' capacities by the graphics detail (its constructor 0x00464BE0 through `ApplyQuality`
     // 0x00462210).
     let detail = crate::render::shadow::graphics_detail();
+    instances.reset();
+    scene_lights.reset();
     let mut loader = Loader {
         install: &install.0,
         shared: install.0.clone(),
@@ -92,6 +101,9 @@ pub fn spawn_level(
         standard: &mut standard,
         statics: &mut statics,
         instances: &mut instances,
+        scene_lights: &mut scene_lights,
+        first_scene_light: None,
+        level_static_lamps: None,
         terrains: &mut terrains,
         skies: &mut skies,
         clouds: &mut clouds,
@@ -273,6 +285,15 @@ pub fn spawn_level(
     let override_ambient = std::env::var_os("PARAGON_AMBIENT").is_some().then_some(area.ambient);
     // The scene's light manager, the rooms' layout models' lights joined to it.
     let room_ambients: Vec<(Vec3, Option<i32>)> = ambients.iter().filter_map(|(a, id)| a.map(|a| (a, *id))).collect();
+    let static_rooms = RoomLights::new(
+        light_vis
+            .iter()
+            .map(|(&room, visible)| (room, visible.clone()))
+            .collect(),
+    );
+    let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(gpu_lamp));
+    loader.scene_lights.append(fills.iter().map(gpu_lamp));
+    loader.first_scene_light = Some(first_scene_light);
     let scene = SceneLights::new(
         detail,
         level_layout
@@ -478,7 +499,7 @@ pub fn spawn_level(
                     // The lamps and the probe in the chunk's room: a room's mesh is of the room whose .rml placed it
                     // (`CRoom::TakeInObjects` 0x005D2970 gives each model object of its placements the room,
                     // 0x005D2A24: `Object::SetRoom`, whose nodes keep the room's id), as its layout's lamps are.
-                    let LevelChoice { lamps, probe, ambient } = scene.level_choice(LevelBody {
+                    let LevelChoice { probe, ambient, .. } = scene.level_choice(LevelBody {
                         centre,
                         radius,
                         room: room_id,
@@ -486,7 +507,15 @@ pub fn spawn_level(
                         owner_prop,
                     });
                     let lighting = ObjectLighting {
-                        lamps,
+                        lamps: static_lamps(
+                            &loader.lamps,
+                            &static_rooms,
+                            &Body {
+                                centre: centre.core(),
+                                radius,
+                                room: room_id,
+                            },
+                        ),
                         // A room model's mesh is a level draw: ChooseForLevel (0x00464310, DAOLib dev/EFFECTS.md "What
                         // a draw takes") fills the ambient group only for an owner flagged 0x10000, which a mesh node
                         // of the prop class gives its Object (0x0055A050: `Loader::owner_prop`), so g_vLightParams[4]
@@ -578,15 +607,24 @@ pub fn spawn_level(
                         (l.min(Vec3::from_array(*p)), h.max(Vec3::from_array(*p)))
                     });
                     let centre = matrix.transform_point3((low + high) * 0.5);
-                    let LevelChoice { lamps, probe, ambient } = scene.level_choice(LevelBody {
+                    let radius = (high - low).length() * 0.5;
+                    let LevelChoice { probe, ambient, .. } = scene.level_choice(LevelBody {
                         centre,
-                        radius: (high - low).length() * 0.5,
+                        radius,
                         room: room_id,
                         kind: paragon_core::rendering::lights::manager::RENDERABLE_CLOTH,
                         owner_prop,
                     });
                     let lighting = ObjectLighting {
-                        lamps,
+                        lamps: static_lamps(
+                            &loader.lamps,
+                            &static_rooms,
+                            &Body {
+                                centre: centre.core(),
+                                radius,
+                                room: room_id,
+                            },
+                        ),
                         ambient: if owner_prop {
                             override_ambient.unwrap_or(ambient)
                         } else {
@@ -666,6 +704,11 @@ pub fn spawn_level(
             })
         })
         .collect();
+    commands.insert_resource(StaticLevelLamps {
+        first: first_scene_light,
+        count: loader.lamps.len(),
+        rooms: static_rooms,
+    });
     commands.insert_resource(LevelLights {
         scene,
         lamps: loader.lamps.clone(),

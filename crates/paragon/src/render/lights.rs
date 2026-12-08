@@ -9,18 +9,18 @@
 //!    world bounding sphere, its figure's room and light subset; its registers go into each of its meshes' materials;
 //! 3. [`light_level_meshes`]: while the level has dynamic lights (an effect's), each level mesh a camera sees has its
 //!    dynamic group chosen, and its dynamic register bound on a copy of its material while a light is held;
-//! 4. [`flicker_statics`]: the static meshes' instance rows take their lamps' flicker (their lamps were chosen as the
-//!    level loaded, world/level/lights.rs).
+//! 4. [`flicker_statics`]: each flickering lamp updates its shared entry in the scene light buffer.
 
 use crate::render::material::TakesDynamicLight;
 use crate::render::material::character::DaoCharacter;
 #[cfg(test)]
 use crate::render::material::character::DaoCharacterParams;
-use crate::render::material::static_mesh::{DaoStatic, StaticInstances};
+use crate::render::material::static_mesh::{DaoStatic, SceneLights as GpuSceneLights};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
-use crate::world::level::lights::LevelLights;
+use crate::world::level::drawing::StaticLevelLamps;
+use crate::world::level::lights::{LevelLights, SceneLights};
 use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
 use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
@@ -505,32 +505,65 @@ fn bind_dynamic_light<M: TakesDynamicLight>(
     }
 }
 
-/// The colour registers of the level's static meshes that a flickering lamp feeds (their rows of the instance buffer,
-/// the lamps of their registers in order): each lamp's colour times its flicker (`LightState::Fill` 0x0046B260).
-/// Lightmaps do not flicker: they are baked.
-fn flicker_statics(lights: Option<Res<LevelLights>>, mut instances: ResMut<StaticInstances>) {
-    let Some(lights) = lights else { return };
-    let flickers = |i: usize| lights.lamp(i).is_some_and(|lamp| lamp.flicker.variation > 0.0);
-    if !(0..lights.lamp_count()).any(flickers) {
-        return;
+fn flickered_color(scene: &SceneLights, index: usize, color: Vec3) -> Vec4 {
+    let flicker = scene
+        .lamp_id(index)
+        .and_then(|id| scene.manager.light(id))
+        .and_then(|light| light.point())
+        .map_or(1.0, |point| point.flicker);
+    (color * flicker).extend(1.0)
+}
+
+/// The stage has its own lamps and wave state, at a different offset in the same GPU buffer.
+#[derive(Component)]
+pub(crate) struct StageLampFlicker {
+    scene: SceneLights,
+    first: u32,
+    lamps: Vec<(usize, Vec3)>,
+}
+
+impl StageLampFlicker {
+    #[cfg(feature = "gui")]
+    pub(crate) fn new(scene: SceneLights, first: u32, lamps: &[crate::world::level::lights::LevelLamp]) -> Self {
+        Self {
+            scene,
+            first,
+            lamps: lamps
+                .iter()
+                .enumerate()
+                .filter(|(_, lamp)| lamp.flicker.variation > 0.0)
+                .map(|(index, lamp)| (index, lamp.colour))
+                .collect(),
+        }
     }
-    let manager = &lights.scene.manager;
-    let flicker_of = |i: usize| {
-        lights
-            .scene
-            .lamp_id(i)
-            .and_then(|id| manager.light(id))
-            .and_then(|light| light.point())
-            .map_or(1.0, |point| point.flicker)
-    };
-    instances.feed(
-        |fed_by| fed_by.iter().any(|&i| flickers(i)),
-        |i| {
-            lights
-                .lamp(i)
-                .map_or(Vec4::ZERO, |lamp| (lamp.colour * flicker_of(i)).extend(1.0))
-        },
-    );
+}
+
+/// Update each lamp once. Meshes continue to reference the same indices throughout the flicker.
+pub(super) fn flicker_statics(
+    lights: Option<Res<LevelLights>>,
+    level: Option<Res<StaticLevelLamps>>,
+    mut scene_lights: ResMut<GpuSceneLights>,
+    mut stages: Query<&mut StageLampFlicker>,
+    time: Res<Time>,
+) {
+    if let (Some(lights), Some(level)) = (lights, level) {
+        for index in 0..lights.lamp_count() {
+            if let Some(lamp) = lights.lamp(index)
+                && lamp.flicker.variation > 0.0
+            {
+                let at = level.first + u32::try_from(index).expect("scene light index fits u32");
+                scene_lights.set_color(at, flickered_color(&lights.scene, index, lamp.colour));
+            }
+        }
+    }
+    for mut stage in &mut stages {
+        let StageLampFlicker { scene, first, lamps } = &mut *stage;
+        scene.manager.advance_flicker(time.delta_secs());
+        for &(index, color) in &*lamps {
+            let at = *first + u32::try_from(index).expect("scene light index fits u32");
+            scene_lights.set_color(at, flickered_color(scene, index, color));
+        }
+    }
 }
 
 #[cfg(test)]

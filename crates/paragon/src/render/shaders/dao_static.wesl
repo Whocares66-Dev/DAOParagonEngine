@@ -9,6 +9,8 @@
 //    SM2_Static1.psh instruction for instruction. Default and Punch are SM2_Static3.psh and SM2_Static3_Alpha.psh at
 //    this level, whose lighting is SM2_Static3.vsh's (the half-lambert, one lamp), done per pixel as Static3's is.
 //
+// Every variant evaluates its full light slice from the shared scene buffers.
+//
 // Also, from the same listings of the game's own: Static1_Relief.psh and .vsh (static.mat's
 // "LOD1Relief": the uv is walked through smpReliefMap before anything is read, six steps of a
 // ray down the height map, the walk fading out between 2 and 9 m from the eye), Prop1_Punch.psh
@@ -74,19 +76,22 @@ struct DaoStatic {
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoStatic;
 
-// What the game sets per draw on the mesh drawn rather than on its material (material.rs's `StaticInstance`): a row of the
-// buffer, found by the mesh's tag.
+// Per-draw data, addressed by the mesh's tag.
 struct StaticInstance {
     lightmap_offset_scale: vec4<f32>, // mml_vLightmapOffsetAndScale: u and v offset, u and v scale
-    // The point lights the engine chose for this object: place and reach, colour
-    // (formerly DX9 constant registers; the storage buffer supports sixteen local lights).
-    light_position_reach: array<vec4<f32>, 16>,
-    light_color: array<vec4<f32>, 16>,
     // The probe's irradiance, rows of the red, then green, then blue matrix (g_mLightParams).
     irradiance: array<vec4<f32>, 12>,
-    lamp_count: vec4<f32>, // x: the point lights given
+    light_slice: vec4<u32>, // x: start in light_indices, y: count
 };
+
+struct SceneLight {
+    pos_reach: vec4<f32>,
+    color: vec4<f32>,
+};
+
 @group(constants::MATERIAL_BIND_GROUP) @binding(15) var<storage, read> instances: array<StaticInstance>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(16) var<storage, read> scene_lights: array<SceneLight>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> light_indices: array<u32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var decal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var decal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var lightmap_texture: texture_2d<f32>;
@@ -151,6 +156,20 @@ fn instance_irradiance(idx: u32, n: vec4<f32>) -> vec3<f32> {
     return vec3<f32>(r, g, b);
 }
 
+// Static3 and SM2 use the geometric normal for their diffuse lighting.
+fn geometric_lamps(light_slice: vec2<u32>, p: vec3<f32>, normal: vec3<f32>, sm2: bool) -> vec3<f32> {
+    var diffuse = vec3<f32>(0.0);
+    for (var i = 0u; i < light_slice.y; i++) {
+        let light_index = light_indices[light_slice.x + i];
+        let pos_reach = scene_lights[light_index].pos_reach;
+        let to_light = pos_reach.xyz - p;
+        let ndotl = dot(normal, normalize(to_light));
+        let brightness = select(saturate(ndotl), half_lambert_squared(ndotl), sm2);
+        diffuse += brightness * lamp_falloff(to_light, pos_reach.w) * scene_lights[light_index].color.rgb;
+    }
+    return diffuse;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let idx = get_tag(in.instance_index);
@@ -162,6 +181,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         return vec4<f32>(0.0, 0.0, 0.0, 1.0); // Black.psh
     }
+    let light_slice = instances[idx].light_slice.xy;
     let p = in.world_position.xyz;
     let to_eye = view.world_position - p;           // v4.xyz, the vertex shader's c17 - position
     let v = normalize(to_eye);
@@ -198,22 +218,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // the lightmap's alpha, times the diffuse texture; the tint is a lerp towards its colour. Static3_Alpha.psh
         // writes the texture's alpha times the opacity, not the opacity.
         let lm = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy);
-        var vertex = vec3<f32>(0.0);
+        let sun_dot = dot(geometric, -material.sun_direction.xyz);
+        let sun_diffuse = select(saturate(sun_dot), half_lambert_squared(sun_dot), sm2);
         let sun_on = select(0.0, 1.0, material.sun_direction.w > 0.0);
-        if (sm2) {
-            // SM2_Static3.vsh: the first lamp and the sun, each by the half-lambert squared.
-            if (instances[idx].lamp_count.x >= 1.0) {
-                let to_light = instances[idx].light_position_reach[0].xyz - p;
-                vertex += half_lambert_squared(dot(geometric, normalize(to_light))) * lamp_falloff(to_light, instances[idx].light_position_reach[0].w) * instances[idx].light_color[0].rgb;
-            }
-            vertex += half_lambert_squared(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb * sun_on;
-        } else {
-            for (var i = 0u; i < min(u32(instances[idx].lamp_count.x), 2u); i++) {
-                let to_light = instances[idx].light_position_reach[i].xyz - p;
-                vertex += saturate(dot(geometric, normalize(to_light))) * lamp_falloff(to_light, instances[idx].light_position_reach[i].w) * instances[idx].light_color[i].rgb;
-            }
-            vertex += saturate(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb * sun_on;
-        }
+        let vertex = geometric_lamps(light_slice, p, geometric, sm2) + sun_diffuse * material.sun_color.rgb * sun_on;
         var lit = (lm.rgb + material.ambient.rgb + lm.a * vertex) * decal.rgb;
         lit = mix(lit, material.tint.rgb, material.tint.a);
         let out_alpha = select(material.misc.x, alpha, variant == 9u);
@@ -227,11 +235,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // The SM2 listings of Static1, Static1_Alpha, Static1_Punch, Static1_Relief, Prop1, Prop1_Punch and PropAlpha1.
         let mask = textureSample(specular_texture, specular_sampler, uv);
         let power = mask.a * 255.0 + 1.0;
-        var lights = vec3<f32>(0.0);
-        if (instances[idx].lamp_count.x >= 1.0) {
-            let to_light = instances[idx].light_position_reach[0].xyz - p;
-            lights += half_lambert_squared(dot(geometric, normalize(to_light))) * lamp_falloff(to_light, instances[idx].light_position_reach[0].w) * instances[idx].light_color[0].rgb;
-        }
+        var lights = geometric_lamps(light_slice, p, geometric, true);
         if (material.sun_direction.w > 0.0) {
             lights += half_lambert_squared(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb;
         }
@@ -272,12 +276,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The point lights: cos^2 of a quarter turn over the reach, by N.L, and a Blinn highlight.
     var diffuse = vec3<f32>(0.0);
     var specular = vec3<f32>(0.0);
-    let count = min(u32(instances[idx].lamp_count.x), 16u);
-    for (var i = 0u; i < count; i++) {
-        let to_light = instances[idx].light_position_reach[i].xyz - p;
+    for (var i = 0u; i < light_slice.y; i++) {
+        let light_index = light_indices[light_slice.x + i];
+        let pos_reach = scene_lights[light_index].pos_reach;
+        let to_light = pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, instances[idx].light_position_reach[i].w);
-        let lit = blinn_phong_light(n, v, to_light / d, instances[idx].light_color[i].rgb, exponent);
+        let fall = lamp_falloff(to_light, pos_reach.w);
+        let lit = blinn_phong_light(n, v, to_light / d, scene_lights[light_index].color.rgb, exponent);
         diffuse += fall * lit.diffuse;
         // Static1_Fast.psh works out no highlight for the lamps.
         if (!fast) {

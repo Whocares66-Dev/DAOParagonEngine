@@ -7,7 +7,7 @@
 use crate::render::material::character::face_heads;
 use crate::render::material::effects::{DaoVfx, DaoVfxMesh};
 use crate::render::material::sky::{DaoClouds, DaoSky};
-use crate::render::material::static_mesh::{STATIC_INSTANCES, StaticInstances, upload_static_instances};
+use crate::render::material::static_mesh::{SceneLights, StaticInstances, upload_static_lighting, write_scene_lights};
 use crate::render::material::terrain::{DaoTerrain, DaoVista};
 use crate::render::material::tree::DaoTree;
 use crate::render::material::water::{DaoFlowingWater, DaoLava, DaoWater};
@@ -15,7 +15,7 @@ use crate::render::state::Draw;
 use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy::render::storage::ShaderBuffer;
+use bevy::render::{ExtractSchedule, RenderApp};
 
 /// Gives a material its pass's render state as the key its pipeline is specialised on (`state::Draw`, from
 /// `MaterialObject.state`): the material holds `state` and has `#[bind_group_data(Draw)]`; its `specialize` and
@@ -94,15 +94,7 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_vfx.wesl");
         embedded_asset!(app, "shaders/dao_vfx_mesh.wesl");
         embedded_asset!(app, "shaders/dao_tree.wesl");
-        app.init_resource::<StaticInstances>();
-        let buffer = app.world_mut().resource_mut::<StaticInstances>().buffer();
-        if let Err(e) = app
-            .world_mut()
-            .resource_mut::<Assets<ShaderBuffer>>()
-            .insert(STATIC_INSTANCES.id(), buffer)
-        {
-            error!("the static instances' buffer: {e}");
-        }
+        app.init_resource::<StaticInstances>().init_resource::<SceneLights>();
         app.add_plugins((
             MaterialPlugin::<DaoStatic>::default(),
             MaterialPlugin::<DaoCharacter>::default(),
@@ -117,10 +109,16 @@ impl Plugin for DaoMaterialPlugin {
             MaterialPlugin::<DaoVfxMesh>::default(),
             MaterialPlugin::<DaoTree>::default(),
         ))
-        .add_systems(PreStartup, make_defaults)
+        .add_systems(PreStartup, (make_defaults, upload_static_lighting))
         .add_systems(Startup, load_common_library)
-        .add_systems(PostUpdate, upload_static_instances)
+        .add_systems(
+            PostUpdate,
+            upload_static_lighting.after(crate::render::lights::flicker_statics),
+        )
         .add_systems(PostUpdate, face_heads.after(TransformSystems::Propagate));
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render.add_systems(ExtractSchedule, write_scene_lights);
+        }
     }
 }
 
@@ -356,6 +354,77 @@ fn fragment() -> @location(0) vec4<f32> {
         let compiled = cache.get(0, caller_id, &[]).unwrap();
         assert!(compiled.contains("fn fragment"));
         wgsl_parse::parse_str(&compiled).unwrap();
+    }
+
+    #[test]
+    fn static_fragment_links_and_validates_with_read_only_storage() {
+        use bevy::asset::Assets;
+        use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
+
+        let mut cache = ShaderCache::new((), |_, source, _| match source {
+            ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
+            _ => panic!("expected WGSL"),
+        });
+        let mut shaders = Assets::<Shader>::default();
+        // The fragment's inputs and view bindings are normally provided by Bevy's mesh pipeline.
+        for (path, source) in [
+            (
+                "embedded://bevy_pbr/render/forward_io.wesl",
+                r#"struct VertexOutput {
+                    @builtin(position) position: vec4<f32>,
+                    @location(0) world_position: vec4<f32>,
+                    @location(1) world_normal: vec3<f32>,
+                    @location(2) uv: vec2<f32>,
+                    @location(3) uv_b: vec2<f32>,
+                    @location(4) world_tangent: vec4<f32>,
+                    @location(6) @interpolate(flat) instance_index: u32,
+                };"#,
+            ),
+            (
+                "embedded://bevy_pbr/render/mesh_functions.wesl",
+                "fn get_tag(instance: u32) -> u32 { return instance; }",
+            ),
+            (
+                "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
+                r#"struct View { world_position: vec3<f32>, view_from_world: mat4x4<f32> };
+                   @group(0) @binding(0) var<uniform> view: View;"#,
+            ),
+            (
+                "embedded://paragon/render/shaders/dao_shadow.wesl",
+                "fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }",
+            ),
+            (
+                "embedded://paragon/render/shaders/dao_common.wesl",
+                include_str!("shaders/dao_common.wesl"),
+            ),
+        ] {
+            let shader = Shader::from_wesl(source, path);
+            cache.set_shader(shaders.add(shader.clone()).id(), shader);
+        }
+        let shader = Shader::from_wesl(
+            include_str!("shaders/dao_static.wesl"),
+            "embedded://paragon/render/shaders/dao_static.wesl",
+        );
+        let id = shaders.add(shader.clone()).id();
+        cache.set_shader(id, shader);
+        let wgsl = cache
+            .get(0, id, &[ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3)])
+            .unwrap();
+        let module =
+            naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+            .validate(&module)
+            .unwrap();
+
+        for binding in 15..=17 {
+            assert!(module.global_variables.iter().any(|(_, var)| {
+                var.binding == Some(naga::ResourceBinding { group: 3, binding })
+                    && var.space
+                        == naga::AddressSpace::Storage {
+                            access: naga::StorageAccess::LOAD,
+                        }
+            }));
+        }
     }
 
     /// A shader's `import paragon::<path>::<module>::<item>` is the embedded file `src/<path>/<module>.wesl`
