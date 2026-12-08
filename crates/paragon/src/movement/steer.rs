@@ -22,6 +22,9 @@ use paragon_core::game::party::PartyData;
 use paragon_core::input::tables::NumberedInput;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World as ScriptWorld;
+use paragon_core::world::state::effects_holder::Effects;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::timer::WorldClock;
 
@@ -96,22 +99,45 @@ pub(crate) struct Steering<'w, 's> {
     >,
 }
 
+/// Read-only rules components on the steered creature's object entity.
+type SteeredObject = (
+    Option<&'static Object>,
+    Option<&'static Effects>,
+    Option<&'static ModelState>,
+    Option<&'static Orders>,
+);
+
+/// Per-frame local steering state kept across updates.
+#[derive(Default)]
+pub(crate) struct SteeringLocals {
+    kept: PlayerSteering,
+    turning_camera: bool,
+    was_paused: bool,
+    steering_reset: bool,
+}
+
+/// Optional read-only rules resources consulted by [`drive_leader`].
+#[derive(SystemParam)]
+pub(crate) struct SteeringRules<'w, 's> {
+    objects: Query<'w, 's, SteeredObject>,
+    table: Option<Res<'w, Objects>>,
+    clock: Option<Res<'w, WorldClock>>,
+    party: Option<Res<'w, PartyData>>,
+    mode: Option<Res<'w, paragon_core::game_modes::game_mode_controller::GameModeController>>,
+    install: Option<Res<'w, crate::world::level::Install>>,
+}
+
 // GameModeExplore::UpdatePlayerSteering (0x0070BE60) gives the controlled walker its input.
 pub(crate) fn drive_leader(
     mut params: ParamSet<(&World, Option<Steering>)>,
-    orders: Query<&Orders>,
-    table: Option<Res<Objects>>,
-    clock: Option<Res<WorldClock>>,
-    party: Option<Res<PartyData>>,
-    mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
-    install: Option<Res<crate::world::level::Install>>,
+    rules: SteeringRules,
     mut commands: Commands,
-    mut kept: Local<PlayerSteering>,
-    mut turning_camera: Local<bool>,
-    mut was_paused: Local<bool>,
-    mut steering_reset: Local<bool>,
+    mut locals: Local<SteeringLocals>,
 ) {
-    let (Some(clock), Some(party), Some(mode)) = (clock, party, mode) else {
+    let locals = &mut *locals;
+    let (Some(clock), Some(party), Some(mode)) =
+        (rules.clock.as_deref(), rules.party.as_deref(), rules.mode.as_deref())
+    else {
         return;
     };
     let object = {
@@ -133,35 +159,54 @@ pub(crate) fn drive_leader(
             return;
         }
         if clock.paused() {
-            *was_paused = true;
+            locals.was_paused = true;
             return;
         }
-        if std::mem::take(&mut *was_paused) && PlayerSteering::ends_drive(kept.direction, walker.driven) {
-            walker.stop_if_no_input(kept.direction);
+        if std::mem::take(&mut locals.was_paused) && PlayerSteering::ends_drive(locals.kept.direction, walker.driven) {
+            walker.stop_if_no_input(locals.kept.direction);
         }
         drawn.and_then(|d| scene.ids.get(d.0).ok()).map(|id| id.0)
     };
-    // Health and effect flags use core's property and appearance rules. Orders can be read off the drawn entity.
+    // `creature_dead` reads core's private property current slot; effects and orders are read directly off ECS components.
     let (flags, driving) = if let Some(id) = object {
-        let script = ScriptWorld::from_ecs(params.p0());
-        if script.creature_dead(id) {
+        if ScriptWorld::from_ecs(params.p0()).creature_dead(id) {
             return;
         }
-        let data = InstallData::of(install.as_deref().map(|i| i.0.as_ref()));
-        (
-            paragon_core::game::effects::queries::effects_flags(script, as_data(data.as_ref()), id),
-            table
-                .as_ref()
-                .and_then(|table| table.entity(id))
-                .and_then(|entity| orders.get(entity).ok())
-                .is_some_and(|orders| {
-                    !orders.sub_actions.is_empty()
-                        && orders
-                            .current
-                            .as_ref()
-                            .is_some_and(|command| command.kind == drive::DRIVE)
-                }),
-        )
+        let state = rules
+            .table
+            .as_deref()
+            .and_then(|table| table.entity(id))
+            .and_then(|entity| rules.objects.get(entity).ok());
+        if let Some((obj, effects, model, orders)) = state {
+            let flags = obj
+                .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
+                .and(effects)
+                .map_or(0, |effects| {
+                    let base = if obj.is_some_and(|o| o.kind == ObjectType::Creature) {
+                        let data = InstallData::of(rules.install.as_deref().map(|i| i.0.as_ref()));
+                        model
+                            .and_then(|m| {
+                                as_data(data.as_ref()).and_then(|d| {
+                                    d.m2da_int(paragon_core::TABLE_APPEARANCE, "DefaultEffectFlags", m.appearance, "")
+                                })
+                            })
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    effects.valid().fold(base, |f, e| f | e.flags)
+                });
+            let driving = orders.is_some_and(|orders| {
+                !orders.sub_actions.is_empty()
+                    && orders
+                        .current
+                        .as_ref()
+                        .is_some_and(|command| command.kind == drive::DRIVE)
+            });
+            (flags, driving)
+        } else {
+            (0, false)
+        }
     } else {
         (0, false)
     };
@@ -171,7 +216,7 @@ pub(crate) fn drive_leader(
     };
     let explore_or_combat = mode.mode().is_explore_or_combat();
     if explore_or_combat {
-        *steering_reset = true;
+        locals.steering_reset = true;
     }
     let free_look = scene.inputs.is_down(NumberedInput::FreeLookMode);
     let look = explore_or_combat && scene.mouse.pressed(scene.buttons.act);
@@ -193,21 +238,23 @@ pub(crate) fn drive_leader(
     if trail != scene.game.rig.trail {
         scene.game.rig.trail = trail;
     }
-    let direction = kept.limit_turn_rate(unit, scene.time.delta_secs());
-    kept.keep_direction(direction, length);
+    let direction = locals.kept.limit_turn_rate(unit, scene.time.delta_secs());
+    locals.kept.keep_direction(direction, length);
     let camera = camera_angle(scene.game.yaw());
     let moving = walker.mover() != drive::Mover::Idle;
     let past = turns_to_camera(camera, walker.facing());
-    let turn = camera_latch(&mut turning_camera, *steering_reset, turning, past, moving).then_some(camera);
+    let turn = camera_latch(&mut locals.turning_camera, locals.steering_reset, turning, past, moving).then_some(camera);
     let steer = if direction == CoreVec3::ZERO {
         if PlayerSteering::update_ends_drive(direction, walker.driven, clock.world_clocks_stopped()) {
             stop_drive(&mut walker);
         }
         None
     } else {
-        kept.apply_steering((!free_look).then_some(camera), walker.driven)
+        locals
+            .kept
+            .apply_steering((!free_look).then_some(camera), walker.driven)
     };
-    kept.changed = false;
+    locals.kept.changed = false;
     if let Some(object) = object {
         if steer.is_none() && turn.is_none() && !driving {
             return;
@@ -367,7 +414,7 @@ mod tests {
         let mut camera = crate::camera::GameCamera::default();
         camera.set_on(true);
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        ScriptWorld::install(app.world_mut());
         app.insert_resource(camera)
             .insert_resource(crate::input::controls::MouseButtons {
                 act: MouseButton::Right,
@@ -424,7 +471,7 @@ mod tests {
     /// Fixture: the app with a creature in its world, alive or dead (health current 0), controlled and driven.
     fn with_creature(dead: bool) -> (App, Entity) {
         let mut app = app();
-        let script = rules::rules_mut(app.world_mut());
+        let script = ScriptWorld::from_ecs_mut(app.world_mut());
         let id = script.add(
             paragon_core::world::state::object::ObjectType::Creature,
             "c",
@@ -451,7 +498,8 @@ mod tests {
         let (mut app, entity) = with_creature(false);
         let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
         let drive_id = |world: &World| {
-            let order = rules::rules(world).orders(id).unwrap().current.as_ref().unwrap();
+            let creature = world.resource::<Objects>().entity(id).unwrap();
+            let order = world.get::<Orders>(creature).unwrap().current.as_ref().unwrap();
             assert_eq!(order.kind, drive::DRIVE);
             order.id
         };
@@ -495,10 +543,10 @@ mod tests {
             .world_mut()
             .spawn((Transform::default(), driven_walker(), Controlled))
             .id();
-        rules::rules_mut(app.world_mut()).set_held(true);
+        app.world_mut().resource_mut::<WorldClock>().set_held(true);
         app.update();
         assert_eq!(app.world().get::<Walker>(controlled).unwrap().motion, Motion::Moving);
-        rules::rules_mut(app.world_mut()).set_held(false);
+        app.world_mut().resource_mut::<WorldClock>().set_held(false);
         app.update();
         assert_eq!(app.world().get::<Walker>(controlled).unwrap().motion, Motion::Stopping);
     }

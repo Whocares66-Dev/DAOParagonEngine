@@ -103,9 +103,11 @@ impl Plugin for FollowPlugin {
 ///
 /// The keys' messages (input.rs: `SelectPartyMember1Inclusive`, Shift+F1, sends `SelectPartyMemberIndexMessage 0 1`),
 /// let through by the modes that take them (Input::RegisterInputMessages 0x006DC900).
-fn party_keys(input: Option<(Res<Objects>, MessageReader<KeyMessage>)>, mut commands: Commands) {
+fn party_keys(input: Option<(Res<Objects>, ResMut<PartyData>, MessageReader<KeyMessage>)>, mut commands: Commands) {
     use paragon_core::game::party::selection;
-    let Some((_, mut messages)) = input else { return };
+    let Some((_, mut party, mut messages)) = input else {
+        return;
+    };
     for &message in messages.read() {
         match message {
             KeyMessage::SelectPartyMember { index, inclusive } => commands.queue(move |world: &mut World| {
@@ -125,14 +127,12 @@ fn party_keys(input: Option<(Res<Objects>, MessageReader<KeyMessage>)>, mut comm
                     },
                 );
             }),
-            KeyMessage::ToggleHoldParty => commands.queue(|world: &mut World| {
-                let mut party = world.resource_mut::<PartyData>();
+            KeyMessage::ToggleHoldParty => {
                 party.hold = !party.hold;
-            }),
-            KeyMessage::ToggleRunWalk => commands.queue(|world: &mut World| {
-                let mut party = world.resource_mut::<PartyData>();
+            }
+            KeyMessage::ToggleRunWalk => {
                 party.run = !party.run;
-            }),
+            }
             _ => {}
         }
     }
@@ -290,6 +290,7 @@ struct FollowScene<'w, 's> {
 fn follow_party(
     scene: Option<FollowScene>,
     party: Option<ResMut<PartyData>>,
+    scripts: Option<(Res<crate::world::level::Install>, Res<crate::scripting::ScriptCache>)>,
     mut scratch_on_screen: Local<std::collections::HashSet<u32>>,
     mut scratch_motion: Local<std::collections::HashMap<u32, paragon_core::game::party::follow::Motion>>,
     mut commands: Commands,
@@ -332,6 +333,9 @@ fn follow_party(
     if *scratch_motion != party.motion {
         std::mem::swap(&mut party.motion, &mut *scratch_motion);
     }
+    if scripts.is_none() {
+        return;
+    }
     let seconds = scene.time.delta_secs();
     commands.queue(move |world: &mut World| {
         let grid = std::cell::OnceCell::new();
@@ -355,9 +359,9 @@ mod tests {
     #[test]
     fn the_mark_goes_to_the_drawing_seen() {
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        ScriptWorld::install(app.world_mut());
         app.add_message::<CameraTarget>().add_systems(Update, mark_controlled);
-        let hero = rules::rules(app.world()).hero();
+        let hero = app.world().resource::<paragon_core::world::ActiveHero>().0;
         let stale = spawn_drawing(
             app.world_mut(),
             hero,
@@ -433,9 +437,9 @@ mod tests {
     fn control_leaving_a_creature_stops_its_drive() {
         use paragon_core::ai::movement::Motion;
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        ScriptWorld::install(app.world_mut());
         app.add_message::<CameraTarget>().add_systems(Update, mark_controlled);
-        let hero = rules::rules(app.world()).hero();
+        let hero = app.world().resource::<paragon_core::world::ActiveHero>().0;
         let walking = |driven| Walker {
             controller: paragon_core::ai::movement::movement_controller::MovementController {
                 motion: Motion::Moving,

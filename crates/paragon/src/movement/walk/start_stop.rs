@@ -5,8 +5,6 @@ use crate::creature::root_motion::{GadTotals, RecordView, TransitionPlay};
 use crate::movement::transition::{ClipMotions, MvmtLock, SetOffset, SetTransition};
 use crate::movement::walk::walk_system::reaches_walker;
 use crate::scripting::performer::{MOVE_BLEND, Performer};
-#[cfg(test)]
-use crate::scripting::rules;
 use crate::world::level::{ClipTree, Install, Walker};
 use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
@@ -381,20 +379,17 @@ mod clear_transition_tests {
     /// and handed over; none held, nothing is), with `motion` as its root motion (none for no root motion) and a player
     /// playing the held clip's node beside no main clip.
     fn clear(held: Option<Held<AnimationNodeIndex>>, motion: Option<Record>) -> Cleared {
+        use crate::scripting::Draws;
+        use paragon_core::game::combat::CreatureData;
+        use paragon_core::world::state::object_table::ObjectId;
+
         let mut world = World::new();
-        let mut made = paragon_core::world::World::default();
-        let module = made.module();
-        let object = made.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "c",
-            "c",
-            module,
-            CoreVec3::ZERO,
-        );
+        world.init_resource::<Objects>();
+        let mut creature_data = CreatureData::default();
         if let Some(motion) = motion {
-            made.creature_mut(object).unwrap().root_motion = motion;
+            creature_data.root_motion = motion;
         }
-        rules::rules_into(&mut world, made);
+        let creature = world.spawn((ObjectId(1), creature_data)).id();
         let mut player = AnimationPlayer::default();
         player.start(node());
         let mut walker = Walker::default();
@@ -403,9 +398,9 @@ mod clear_transition_tests {
                 .anim
                 .set_mode(paragon_core::ai::movement::anim_controller::Mode::Transition(held));
         }
-        let entity = crate::scripting::objects::spawn_drawing(&mut world, object, (walker, player, ClipSet::new()));
+        let entity = world.spawn((Draws(creature), walker, player, ClipSet::new())).id();
         // The record as the system takes it: what the world holds as it runs.
-        let record = RecordView::of(&rules::rules(&world).creature(object).unwrap().root_motion);
+        let record = RecordView::of(&world.get::<CreatureData>(creature).unwrap().root_motion);
         world
             .run_system_once(
                 move |mut commands: Commands, mut walkers: Query<(&mut Walker, &AnimationPlayer, &mut ClipSet)>| {
@@ -424,7 +419,7 @@ mod clear_transition_tests {
                 },
             )
             .unwrap();
-        let runs = rules::rules(&world).creature(object).unwrap().root_motion.runs();
+        let runs = world.get::<CreatureData>(creature).unwrap().root_motion.runs();
         let entity = world.entity(entity);
         Cleared {
             root_motion: runs,
