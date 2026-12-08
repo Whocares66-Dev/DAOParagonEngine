@@ -1,0 +1,207 @@
+use super::*;
+use crate::scripting::rules;
+use paragon_core::game::commands::{CommandData, EXECUTE_EFFECT};
+use paragon_core::game::effects::animation::EFFECT_KNOCKDOWN;
+use paragon_core::game::effects::sync_pair::Released;
+use paragon_core::world::state::object::ObjectType;
+use paragon_core::world::state::timer::WorldClock;
+
+#[test]
+fn pose_impacts_match_core_queue_order_without_an_install() {
+    use paragon_core::game::combat::ability::animation_impact;
+    use paragon_core::scripting::events::{EventData, Queued};
+    let make = || {
+        let mut world = paragon_core::world::World::default();
+        let object = world.add(
+            ObjectType::Creature,
+            "caster",
+            "",
+            world.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        world.store_property(
+            object,
+            paragon_core::game::combat::HEALTH,
+            paragon_core::world::properties::PropertyValue::Current,
+            5.0,
+        );
+        let cast = &mut world.creature_mut(object).unwrap().cast;
+        cast.ability = 5;
+        cast.target = object;
+        world.add_command(
+            object,
+            CommandData {
+                kind: EXECUTE_EFFECT,
+                ..default()
+            },
+        );
+        assert!(paragon_core::game::effects::animation::begin_execute_effect(
+            &mut world, object
+        ));
+        world.add_event_now(object, EventData::new(10));
+        world.queue_to(
+            object,
+            Queued {
+                at: world.world_ms() + 5,
+                event: EventData::new(11),
+                script: None,
+            },
+        );
+        (world, object)
+    };
+    let (mut expected, object) = make();
+    for text in ["Left", "hit", ""] {
+        assert!(animation_impact(
+            &mut expected,
+            &paragon_core::game::NoTables,
+            object,
+            text
+        ));
+    }
+    let (made, id) = make();
+    assert_eq!(id, object);
+    let mut app = App::new();
+    rules::rules_into(app.world_mut(), made);
+    let index =
+        paragon_assets::Index::build(&std::env::temp_dir().join("paragon-empty-pose-install"), None, None).unwrap();
+    app.insert_resource(crate::world::level::Install(std::sync::Arc::new(index)))
+        .init_resource::<Assets<AnimationGraph>>()
+        .init_resource::<Assets<AnimationClip>>()
+        .init_resource::<crate::audio::creature_sound::ClipNames>()
+        .init_resource::<crate::creature::anim::ClipCache>()
+        .add_message::<Released>()
+        .add_systems(Update, effect_poses);
+    let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+    let now = app.world().resource::<WorldClock>().now as f32;
+    performer.pose = Some(Pose {
+        kind: EFFECT_KNOCKDOWN,
+        row: 148,
+        step_end: Some(now + 1.0),
+        ending: None,
+        clip: PoseClip::new(
+            vec![(0.0, "Left".into()), (0.0, "hit".into()), (0.0, String::new())],
+            1.0,
+            false,
+            now,
+        ),
+    });
+    performer.borrowed = Some("sync-tree".into());
+    let drawing = crate::scripting::objects::spawn_drawing(
+        app.world_mut(),
+        object,
+        (
+            performer,
+            AnimationPlayer::default(),
+            ClipSet::new(),
+            crate::world::level::Walker::default(),
+            AnimationGraphHandle::default(),
+            crate::world::level::ClipRest(default(), Vec3::ONE),
+            crate::world::level::ClipTree {
+                appearance: 0,
+                gender: 0,
+            },
+            Transform::IDENTITY,
+        ),
+    );
+    app.world_mut().write_message(Released {
+        holder: object,
+        tree: Some("sync-tree".into()),
+        pause: false,
+    });
+    for tick in 0..2 {
+        app.update();
+        let mut performer = app.world_mut().get_mut::<Performer>(drawing).unwrap();
+        if tick == 0 {
+            assert!(performer.borrowed.is_none());
+            performer.borrowed = Some("sync-tree".into());
+        } else {
+            assert_eq!(performer.borrowed.as_deref(), Some("sync-tree"));
+        }
+        let actual = rules::rules(app.world());
+        assert_eq!(
+            actual.creature(object).unwrap().cast.hits,
+            expected.creature(object).unwrap().cast.hits
+        );
+        let actual_events = actual.pending_events();
+        let expected_events = expected.pending_events();
+        assert_eq!(actual_events.len(), expected_events.len());
+        for ((actual_to, actual), (expected_to, expected)) in actual_events.into_iter().zip(expected_events) {
+            assert_eq!(
+                (actual_to, actual.at, &actual.event, &actual.script),
+                (expected_to, expected.at, &expected.event, &expected.script)
+            );
+        }
+    }
+}
+
+/// Starting the native effect command must preserve its sub-action, restart its pending death, and leave a
+/// command already under way alone on the next turn.
+#[test]
+fn effect_start_matches_core_and_runs_once() {
+    let mut expected = paragon_core::world::World::default();
+    let object = expected.add(
+        ObjectType::Creature,
+        "c",
+        "",
+        expected.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    expected.add_command(
+        object,
+        CommandData {
+            kind: EXECUTE_EFFECT,
+            ..default()
+        },
+    );
+    expected
+        .deaths_mut()
+        .dying
+        .push(paragon_core::world::state::death_effect::Dying {
+            creature: object,
+            killer: object,
+            due: None,
+        });
+    let mut app = App::new();
+    let mut made = paragon_core::world::World::default();
+    let actual = made.add(
+        ObjectType::Creature,
+        "c",
+        "",
+        made.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    assert_eq!(actual, object);
+    made.add_command(
+        object,
+        CommandData {
+            kind: EXECUTE_EFFECT,
+            ..default()
+        },
+    );
+    made.deaths_mut().dying = expected.deaths().dying.clone();
+    rules::rules_into(app.world_mut(), made);
+    app.insert_resource(crate::scripting::world_pass::PassCreature {
+        id: object,
+        ..default()
+    })
+    .add_systems(Update, begin_effect_command);
+    assert!(paragon_core::game::effects::animation::begin_execute_effect(
+        &mut expected,
+        object
+    ));
+    for _ in 0..2 {
+        app.update();
+        let actual = rules::rules(app.world());
+        assert_eq!(actual.deaths().dying, expected.deaths().dying);
+        let actual = actual.orders(object).unwrap();
+        let wanted = expected.orders(object).unwrap();
+        assert_eq!(
+            actual.current.as_ref().map(|c| c.id),
+            wanted.current.as_ref().map(|c| c.id)
+        );
+        assert_eq!(
+            actual.sub_actions.saved(actual.current.as_ref().unwrap()),
+            wanted.sub_actions.saved(wanted.current.as_ref().unwrap())
+        );
+    }
+}
