@@ -34,7 +34,10 @@ pub use bindings::{ActionKeys, Inputs};
 pub use paragon_core::input::bindings::KeyMessage;
 
 use crate::scripting::install_data::{InstallData, as_data};
+use crate::scripting::rules;
+use crate::world::level::Install;
 use bevy::prelude::*;
+use paragon_core::world::WorldState;
 
 /// The input's two steps, in `PreUpdate` after Bevy's input.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -106,14 +109,18 @@ impl Plugin for InputPlugin {
             )
             // `UserTogglePauseMessage` is handled as the input is dispatched (0x00412EB0), so the frame's world timer
             // and world pass already find the game paused (`FrameUpdate` 0x005D757E).
-            .add_systems(Update, user_pause.in_set(crate::frame::InputDispatchSet));
+            .add_systems(
+                Update,
+                user_pause
+                    .run_if(resource_exists::<Install>)
+                    .run_if(resource_exists::<WorldState>)
+                    .in_set(crate::frame::InputDispatchSet),
+            );
     }
 }
 
 mod game_mode_explore {
     use super::*;
-    use crate::scripting::rules;
-    use bevy::ecs::system::{SystemParam, SystemState};
 
     /// `GameModeExplore::Update` (0x00712F90, which combat's update runs too): first the aim's check and the
     /// post-cutscene filter's time (core's `update_explore_input`, by the mode's seconds, which the game's pause does
@@ -123,23 +130,38 @@ mod game_mode_explore {
     /// It only pauses (a held key does not toggle) and the world's training-mode refusal is of an unpause. Run in
     /// explore or combat alone (its run condition, crate::modes). Exclusive: the mode's update runs the rules over the
     /// whole world (the aim's check, the target marker).
-    pub(super) fn update(world: &mut World, frame: &mut SystemState<ExploreFrame>) {
+    pub(super) fn update(world: &mut World) {
         if !rules::has_rules(world) {
             return;
         }
-        let Ok(ExploreFrame { clock, inputs }) = frame.get(world) else {
+        let (Some(clock), Some(inputs)) = (
+            world.get_resource::<Time<crate::frame::Frame>>(),
+            world.get_resource::<Inputs>(),
+        ) else {
             return;
         };
         let seconds = clock.delta_secs();
         let pausing = paragon_core::input::target_mode_down(|input| inputs.is_down(input));
-        // With no install the aim's check and the filter's time wait, as no rule can read the tables.
-        rules::with_game(world, |f| {
-            paragon_core::input::explore::update_explore_input(f, seconds);
+        let updated = rules::with_scripts(world, |rules, install, cache, talks| {
+            crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
+                paragon_core::input::explore::update_explore_input(f, seconds);
+            });
+            update_target_and_pause(rules, Some(install), pausing);
         });
+        // The aim and filter wait for the script host. The rest of the update still runs.
+        if updated.is_none() {
+            let install = Install::of(world);
+            update_target_and_pause(rules::rules_mut(world), install.as_deref(), pausing);
+        }
+    }
+
+    fn update_target_and_pause(
+        rules: &mut paragon_core::world::World,
+        install: Option<&paragon_assets::Index>,
+        pausing: bool,
+    ) {
         // `UpdateSelectedTargetMarker` (0x00712700, called at 0x007130B5): the party's common attack target marked.
-        let install = crate::world::level::Install::of(world);
-        let data = InstallData::of(install.as_deref());
-        let rules = rules::rules_mut(world);
+        let data = InstallData::of(install);
         paragon_core::gui::explore_target_marker::update_selected_target_marker(rules, as_data(data.as_ref()));
         // The controlled creature's attack target kept as the pending target (+0xBC, 0x007130E4).
         rules.store_pending_target();
@@ -147,35 +169,60 @@ mod game_mode_explore {
             rules.set_paused(true);
         }
     }
-
-    /// What the explore mode's update reads of the app: the mode's clock and the inputs.
-    #[derive(SystemParam)]
-    pub(super) struct ExploreFrame<'w> {
-        clock: Res<'w, Time<crate::frame::Frame>>,
-        inputs: Res<'w, Inputs>,
-    }
 }
 
 /// `UserTogglePauseMessage` (`GameModeController::HandleMessage` 0x006403C0): `CClientExoApp::SetPaused(!paused, user)`
 /// (0x005D6740), one flag for the game whoever paused, which the game's clock follows at the next frame's head (the
 /// pause's sound event, `OnGamePause`, is ducking.rs's). The gate lets it through in the modes that take it. It is the
 /// one caller that passes byPlayer (0x006403C7): the world takes the unpause (or refuses it, in a training mode whose
-/// step does not wait for event 1069; the popup is refreshed from the world's list, not here). Exclusive: the pause's
-/// change runs the rules over the whole world (the mode told, the training's refusal).
-fn user_pause(
-    world: &mut World,
-    messages: &mut bevy::ecs::system::SystemState<MessageReader<'static, 'static, KeyMessage>>,
-) {
-    if !world.contains_resource::<crate::world::level::Install>() || !crate::scripting::rules::has_rules(world) {
-        return;
-    }
-    let Ok(mut messages) = messages.get_mut(world) else {
-        return;
-    };
+/// step does not wait for event 1069; the popup is refreshed from the world's list, not here). The training script
+/// can change the whole world, so apply the toggles through a command before the world pass.
+fn user_pause(mut commands: Commands, mut messages: MessageReader<KeyMessage>) {
     let toggles = messages.read().filter(|m| **m == KeyMessage::UserTogglePause).count();
-    for _ in 0..toggles {
-        let pause = !crate::scripting::rules::rules(world).paused();
-        crate::scripting::rules::with_game(world, |f| f.user_set_paused(pause));
-        info!("user pause: {}", crate::scripting::rules::rules(world).paused());
+    if toggles != 0 {
+        commands.queue(move |world: &mut World| {
+            if !rules::has_rules(world) {
+                return;
+            }
+            for _ in 0..toggles {
+                let pause = !rules::rules(world).paused();
+                rules::with_game(world, |f| f.user_set_paused(pause));
+                info!("user pause: {}", rules::rules(world).paused());
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::{FrameOrderPlugin, InputDispatchSet, WorldPassSet};
+    use paragon_core::world::state::timer::WorldClock;
+
+    #[test]
+    fn the_world_pass_sees_the_pause_from_the_same_frames_input() {
+        let mut app = App::new();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
+        let install = paragon_assets::Index::build(&path, None, None).unwrap();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_plugins(FrameOrderPlugin)
+            .insert_resource(Install(std::sync::Arc::new(install)))
+            .init_resource::<crate::scripting::ScriptCache>()
+            .add_message::<KeyMessage>()
+            .add_systems(Update, user_pause.in_set(InputDispatchSet))
+            .add_systems(
+                Update,
+                (|clock: Res<WorldClock>, mut ran: Local<bool>| {
+                    assert_eq!(clock.paused(), !*ran);
+                    *ran = true;
+                })
+                .in_set(WorldPassSet),
+            );
+
+        app.world_mut().write_message(KeyMessage::UserTogglePause);
+        app.world_mut().run_schedule(Update);
+        app.world_mut().write_message(KeyMessage::UserTogglePause);
+        app.world_mut().run_schedule(Update);
+        app.world_mut().run_schedule(Update);
     }
 }

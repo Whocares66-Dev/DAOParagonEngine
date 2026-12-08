@@ -33,9 +33,19 @@ pub(crate) fn node_named(
     children: &Query<&Children>,
     names: &Query<&Name>,
 ) -> Option<Entity> {
-    children
-        .iter_descendants(figure)
-        .find(|&node| names.get(node).is_ok_and(|n| n.as_str().eq_ignore_ascii_case(name)))
+    let matches = |&node: &Entity| names.get(node).is_ok_and(|n| n.as_str().eq_ignore_ascii_case(name));
+    let mut parent = figure;
+    while let Ok(nodes) = children.get(parent) {
+        // Each single-child level has just one candidate. A branch needs the breadth-first iterator.
+        let [node] = &**nodes else {
+            return children.iter_descendants(parent).find(matches);
+        };
+        if matches(node) {
+            return Some(*node);
+        }
+        parent = *node;
+    }
+    None
 }
 
 /// `CCCreature::HeadTransform` (0x006A1EF0): the world place of the figure's node named `head`, in Bevy's space, none
@@ -58,7 +68,7 @@ pub(crate) fn head_transform(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::ecs::system::SystemState;
+    use bevy::ecs::system::RunSystemOnce;
     use std::f32::consts::FRAC_PI_2;
 
     /// Fixture: where the figure stands in the game's frame, and the head node's height over the figure's place,
@@ -96,9 +106,13 @@ mod tests {
         let (figure, head) = figure_drawn_this_frame(&mut world);
         // Nothing has propagated: the head's GlobalTransform is still at the origin.
         assert_eq!(world.get::<GlobalTransform>(head).unwrap().translation(), Vec3::ZERO);
-        let mut state: SystemState<(Query<&Children>, Query<&Name>, TransformHelper)> = SystemState::new(&mut world);
-        let (children, names, transforms) = state.get(&world).unwrap();
-        let place = crate::coords::to_game(head_transform(figure, &children, &names, &transforms).unwrap());
+        let place = world
+            .run_system_once(
+                move |children: Query<&Children>, names: Query<&Name>, transforms: TransformHelper| {
+                    crate::coords::to_game(head_transform(figure, &children, &names, &transforms).unwrap())
+                },
+            )
+            .unwrap();
         let expected = MARK + Vec3::new(0.0, 0.0, NECK + HEAD_OVER_NECK);
         assert!(place.distance(expected) < 1e-4, "{place:?} against {expected}");
     }
@@ -110,9 +124,30 @@ mod tests {
         let mut world = World::new();
         let figure = world.spawn(Transform::from_translation(MARK)).id();
         world.spawn((Name::new("neck"), Transform::default(), ChildOf(figure)));
-        let mut state: SystemState<(Query<&Children>, Query<&Name>, TransformHelper)> = SystemState::new(&mut world);
-        let (children, names, transforms) = state.get(&world).unwrap();
-        assert!(head_transform(figure, &children, &names, &transforms).is_none());
+        let place = world
+            .run_system_once(
+                move |children: Query<&Children>, names: Query<&Name>, transforms: TransformHelper| {
+                    head_transform(figure, &children, &names, &transforms)
+                },
+            )
+            .unwrap();
+        assert!(place.is_none());
+    }
+
+    #[test]
+    fn a_shallower_named_node_wins_after_the_hierarchy_branches() {
+        let mut world = World::new();
+        let figure = world.spawn_empty().id();
+        let model = world.spawn(ChildOf(figure)).id();
+        let branch = world.spawn(ChildOf(model)).id();
+        world.spawn((Name::new("head"), ChildOf(branch)));
+        let head = world.spawn((Name::new("Head"), ChildOf(model))).id();
+        let found = world
+            .run_system_once(move |children: Query<&Children>, names: Query<&Name>| {
+                node_named(figure, "head", &children, &names)
+            })
+            .unwrap();
+        assert_eq!(found, Some(head));
     }
 
     /// The up-to-date read follows a move made since the last propagation (`UpdateTransforms` 0x00548ED0 remakes a
@@ -128,9 +163,11 @@ mod tests {
         app.world_mut().get_mut::<Transform>(figure).unwrap().translation = moved;
         let world = app.world_mut();
         let last = crate::coords::to_game(world.get::<GlobalTransform>(head).unwrap().translation());
-        let mut state: SystemState<TransformHelper> = SystemState::new(world);
-        let transforms = state.get(world).unwrap();
-        let now = crate::coords::to_game(world_transform(&transforms, head).unwrap().translation());
+        let now = world
+            .run_system_once(move |transforms: TransformHelper| {
+                crate::coords::to_game(world_transform(&transforms, head).unwrap().translation())
+            })
+            .unwrap();
         let height = Vec3::new(0.0, 0.0, NECK + HEAD_OVER_NECK);
         assert!(
             last.distance(MARK + height) < 1e-4,

@@ -274,16 +274,16 @@ mod tests {
         (roof, material)
     }
 
-    fn handle(world: &World, mesh: Entity) -> Handle<DaoStatic> {
+    fn handle(world: &World, mesh: Entity) -> &Handle<DaoStatic> {
         match &world.get::<PathMaterials>(mesh).unwrap().vanilla {
-            Vanilla::Static(h) => h.clone(),
+            Vanilla::Static(h) => h,
             _ => panic!("a static mesh"),
         }
     }
 
     /// The multiplier and the state the mesh is drawn with.
     fn drawn(world: &World, mesh: Entity) -> (f32, Draw) {
-        let m = world.resource::<Assets<DaoStatic>>().get(&handle(world, mesh)).unwrap();
+        let m = world.resource::<Assets<DaoStatic>>().get(handle(world, mesh)).unwrap();
         (m.params.misc.x, m.state)
     }
 
@@ -513,7 +513,7 @@ mod tests {
         assert_eq!(world.resource::<RoofFade>().shown, 1.0);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
         assert!(world.get::<CameraFaded>(roof).is_none());
-        assert_eq!(handle(&world, roof), material);
+        assert_eq!(handle(&world, roof), &material);
     }
 
     /// 0x004670E7-0x004670F5: a value equal to the one held walks nothing, so what a mesh has since been given stays.
@@ -583,7 +583,7 @@ mod tests {
         assert_eq!(world.resource::<RoofFade>().shown, 0.0);
         assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
         assert!(world.get::<CameraFaded>(wall).is_none());
-        assert_eq!(handle(&world, wall), material);
+        assert_eq!(handle(&world, wall), &material);
         assert_eq!(drawn(&world, wall), (1.0, Draw::opaque()));
     }
 
@@ -621,7 +621,7 @@ mod tests {
         assert_eq!(world.resource::<RoofFade>().shown, 0.0);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Hidden));
         assert!(world.get::<CameraFaded>(roof).is_none());
-        assert_eq!(handle(&world, roof), material);
+        assert_eq!(handle(&world, roof), &material);
         assert_eq!(drawn(&world, roof), (1.0, Draw::opaque()));
     }
 
@@ -650,7 +650,7 @@ mod tests {
         fade(&mut world);
         assert_eq!(world.resource::<RoofFade>().shown, 1.0);
         assert!(world.get::<CameraFaded>(roof).is_none());
-        assert_eq!(handle(&world, roof), material);
+        assert_eq!(handle(&world, roof), &material);
         assert_eq!(drawn(&world, roof), (1.0, Draw::opaque()));
     }
 
