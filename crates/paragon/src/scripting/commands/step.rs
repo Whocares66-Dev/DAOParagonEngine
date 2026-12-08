@@ -2,6 +2,8 @@
 
 mod host;
 
+use crate::audio::creature_sound::{ClipNames, NamedClips};
+use crate::creature::anim::ClipCache;
 use crate::creature::clipset::{ClipSet, rows_in};
 use crate::scripting::attack::MotionAsk;
 use crate::scripting::objects::Draws;
@@ -11,7 +13,7 @@ use crate::scripting::{ScriptTrace, creature_clock, rules, with_world_functions}
 use crate::vector::ToGlam;
 use crate::world::level::{ClipRest, ClipTree, Install, Walker};
 use bevy::ecs::query::QueryData;
-use bevy::ecs::system::SystemParam;
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 use host::{CommandBody, TargetFigure};
@@ -27,7 +29,12 @@ use paragon_core::world::state::object_table::ObjectId;
 /// creature's components ([`CommandBody`]), an attack's and a use's questions of the body answered within it. Then the
 /// projectiles the uses launched are made, the root motions the attacks asked for are put on their creatures, and the
 /// clips the interactions asked for on their partners.
-pub(crate) fn carry_out(world: &mut World, bodies: &mut QueryState<StepBody>, mut output: Local<super::StepOutput>) {
+pub(crate) fn carry_out(
+    world: &mut World,
+    bodies: &mut QueryState<StepBody>,
+    clips: &mut SystemState<StepClips<'static, 'static>>,
+    mut output: Local<super::StepOutput>,
+) {
     if !rules::has_rules(world)
         || !world.contains_resource::<Install>()
         || !world.contains_resource::<Messages<crate::audio::creature_sound::ProjectileSound>>()
@@ -51,11 +58,13 @@ pub(crate) fn carry_out(world: &mut World, bodies: &mut QueryState<StepBody>, mu
         shots,
         motions,
         launched,
+        lines,
         queue,
     } = &mut *output;
     shots.clear();
     motions.clear();
     launched.clear();
+    lines.clear();
     // A deathblow about to start reads its target's figure (`Commands::DeathblowStart` 0x00745E10: the target's
     // appearance and its playing animation, `GetPlayingAnimation` 0x006956B0), another creature's components: read
     // here, before stepping the queue. The command at its head is the one the step starts: no script runs
@@ -83,7 +92,13 @@ pub(crate) fn carry_out(world: &mut World, bodies: &mut QueryState<StepBody>, mu
             world.get::<PlayingRows>(holder)?;
             Some((body, object, holder))
         });
-    if let Some((body, object, holder)) = turn {
+    if let Some((body, object, holder)) = turn
+        && world.contains_resource::<Assets<AnimationGraph>>()
+        && world.contains_resource::<Assets<AnimationClip>>()
+        && world.contains_resource::<ClipNames>()
+        && world.contains_resource::<ClipCache>()
+        && world.contains_resource::<ScriptTrace>()
+    {
         let StepBodyReadOnlyItem {
             entity,
             at,
@@ -128,107 +143,82 @@ pub(crate) fn carry_out(world: &mut World, bodies: &mut QueryState<StepBody>, mu
         // Its milliseconds are those since its last update (ObjectTimer +8, 0x006FA1D0).
         let update_ms = world.resource::<SliceState>().update_ms(object, frame_ms);
         let ground = crate::movement::ground::Ground::walk_of(world).cloned();
-        let rest = rest.as_ref();
-        with_clips(world, |world, clips| {
-            let ClipsHeld {
-                graphs,
-                assets,
-                names,
-                cache: made,
-                trace,
-            } = clips;
-            rules::with_scripts(world, |rules, install, cache, talks| {
-                // The creature as the rules have it: its step reads its place and facing there (`here`,
-                // `forward`), and its controller turns from its orientation vector as the rules last left it (a
-                // script's facing set before its turn, #417).
-                let began_facing = rules.place(object).map(|place| {
-                    at.translation = place.position.glam();
-                    at.rotation = crate::vector::yaw_rotation(place.orientation);
-                    place.orientation
-                });
-                let Some((carrying, walker)) = movement else {
-                    if let Some(facing) = began_facing
-                        && let Some(mut walker) = rules.ecs_mut().get_mut::<Walker>(entity)
-                        && walker.orientation != facing
-                    {
-                        walker.orientation = facing;
-                    }
-                    return;
-                };
-                // A clip not fetched with the creature's is made for its figure's rest and scale.
-                let mut make = |file: &str, clip: &paragon_assets::Clip| {
-                    let rest = rest.expect("a figure with its rest");
-                    crate::creature::anim::figure_clip_in(
-                        &mut &mut *assets,
-                        &mut &mut *names,
-                        &mut &mut *made,
-                        install,
-                        file,
-                        clip,
-                        &rest.0,
-                        rest.1,
-                        crate::creature::anim::Marks::Raised,
-                    )
-                };
-                let mut host = CommandBody {
-                    holder,
-                    carrying,
-                    carrying_changed: false,
-                    walker_changed: false,
-                    at,
-                    walker,
-                    commands: queue,
-                    entity,
-                    clip_tree: clip_tree.as_ref(),
-                    install,
-                    talks,
-                    ground: ground.as_ref(),
-                    focus,
-                    trace,
-                    log,
-                    graphs,
-                    make_clip: &mut make,
-                    figure: graph.as_ref().filter(|_| rest.is_some()),
-                    blow_target,
-                    motions,
-                    shots,
-                    launched,
-                };
+        rules::with_scripts(world, |rules, install, cache, talks| {
+            // The creature as the rules have it: its step reads its place and facing there (`here`,
+            // `forward`), and its controller turns from its orientation vector as the rules last left it (a
+            // script's facing set before its turn, #417).
+            let began_facing = rules.place(object).map(|place| {
+                at.translation = place.position.glam();
+                at.rotation = crate::vector::yaw_rotation(place.orientation);
+                place.orientation
+            });
+            let Some((carrying, walker)) = movement else {
                 if let Some(facing) = began_facing
-                    && host.walker.orientation != facing
-                {
-                    host.walker.orientation = facing;
-                    host.walker_changed = true;
-                }
-                with_world_functions(rules, install, cache, talks, |f| {
-                    let mut cx = StepCx {
-                        game: &mut f.game,
-                        ctx: crate::scripting::route::Area::context(&scene, focus),
-                        object,
-                        now,
-                        frame_ms,
-                        update_ms,
-                    };
-                    step_commands(&mut cx, &mut host);
-                });
-                // A turn the step made of its controller's orientation vector is the creature's
-                // (`CCObject::SetOrientation` 0x00694CE0); its place is the rules' already (a jump's
-                // `SetPositionBase`). The drawing follows both (performer/places.rs `draw_places`).
-                if began_facing.is_some_and(|began| began != host.walker.orientation) {
-                    rules.move_place(object, None, Some(host.walker.orientation));
-                }
-                if host.walker_changed
                     && let Some(mut walker) = rules.ecs_mut().get_mut::<Walker>(entity)
+                    && walker.orientation != facing
                 {
-                    walker.controller = host.walker.controller;
+                    walker.orientation = facing;
                 }
-                if host.carrying_changed
-                    && let Some(mut performer) = rules.ecs_mut().get_mut::<Performer>(entity)
-                {
-                    performer.carrying = host.carrying;
-                }
-            })
+                return;
+            };
+            let mut host = CommandBody {
+                holder,
+                carrying,
+                carrying_changed: false,
+                walker_changed: false,
+                at,
+                walker,
+                commands: queue,
+                entity,
+                clip_tree: clip_tree.as_ref(),
+                install,
+                talks,
+                ground: ground.as_ref(),
+                focus,
+                lines,
+                log,
+                clips,
+                figure: graph.as_ref().zip(rest.as_ref()),
+                blow_target,
+                motions,
+                shots,
+                launched,
+            };
+            if let Some(facing) = began_facing
+                && host.walker.orientation != facing
+            {
+                host.walker.orientation = facing;
+                host.walker_changed = true;
+            }
+            with_world_functions(rules, install, cache, talks, |f| {
+                let mut cx = StepCx {
+                    game: &mut f.game,
+                    ctx: crate::scripting::route::Area::context(&scene, focus),
+                    object,
+                    now,
+                    frame_ms,
+                    update_ms,
+                };
+                step_commands(&mut cx, &mut host);
+            });
+            // A turn the step made of its controller's orientation vector is the creature's
+            // (`CCObject::SetOrientation` 0x00694CE0); its place is the rules' already (a jump's
+            // `SetPositionBase`). The drawing follows both (performer/places.rs `draw_places`).
+            if began_facing.is_some_and(|began| began != host.walker.orientation) {
+                rules.move_place(object, None, Some(host.walker.orientation));
+            }
+            if host.walker_changed
+                && let Some(mut walker) = rules.ecs_mut().get_mut::<Walker>(entity)
+            {
+                walker.controller = host.walker.controller;
+            }
+            if host.carrying_changed
+                && let Some(mut performer) = rules.ecs_mut().get_mut::<Performer>(entity)
+            {
+                performer.carrying = host.carrying;
+            }
         });
+        write_trace(world, lines);
     }
     // The projectiles the uses launched, made at their casters' hold nodes by core (`launch_ability_projectile`), heard
     // leaving.
@@ -248,6 +238,7 @@ pub(crate) struct StepOutput {
     shots: Vec<crate::audio::creature_sound::ProjectileSound>,
     motions: Vec<MotionAsk>,
     launched: Vec<(u32, paragon_core::game::cast::use_ability::Launched)>,
+    lines: Vec<String>,
     /// Commands recorded during the turn and applied after core releases the world.
     queue: CommandQueue,
 }
@@ -343,39 +334,20 @@ fn apply_motions(
     }
 }
 
-/// What a clip made within the step is put in, and the trace its lines go to, held apart from the app's world for the
-/// step.
-struct ClipsHeld<'a> {
-    graphs: &'a mut Assets<AnimationGraph>,
-    assets: &'a mut Assets<AnimationClip>,
-    names: &'a mut crate::audio::creature_sound::ClipNames,
-    cache: &'a mut crate::creature::anim::ClipCache,
-    trace: &'a mut ScriptTrace,
+/// Animation data borrowed together when a deathblow asks for additional rows.
+#[derive(SystemParam)]
+pub(crate) struct StepClips<'w, 's> {
+    graphs: ResMut<'w, Assets<AnimationGraph>>,
+    clips: NamedClips<'w>,
+    performers: Query<'w, 's, &'static mut Performer>,
 }
 
-/// [`ClipsHeld`] scoped out of the app's world for `call`, and put back after; none where one is missing.
-fn with_clips<T>(world: &mut World, call: impl FnOnce(&mut World, ClipsHeld<'_>) -> T) -> Option<T> {
-    world
-        .try_resource_scope(|world, mut graphs: Mut<Assets<AnimationGraph>>| {
-            world.try_resource_scope(|world, mut assets: Mut<Assets<AnimationClip>>| {
-                world.try_resource_scope(|world, mut names: Mut<crate::audio::creature_sound::ClipNames>| {
-                    world.try_resource_scope(|world, mut cache: Mut<crate::creature::anim::ClipCache>| {
-                        world.try_resource_scope(|world, mut trace: Mut<ScriptTrace>| {
-                            let held = ClipsHeld {
-                                graphs: &mut graphs,
-                                assets: &mut assets,
-                                names: &mut names,
-                                cache: &mut cache,
-                                trace: &mut trace,
-                            };
-                            call(world, held)
-                        })
-                    })
-                })
-            })
-        })
-        .flatten()
-        .flatten()
-        .flatten()
-        .flatten()
+fn write_trace(world: &mut World, lines: &mut Vec<String>) {
+    if lines.is_empty() {
+        return;
+    }
+    let mut trace = world.resource_mut::<ScriptTrace>();
+    for line in lines.drain(..) {
+        trace.push(line);
+    }
 }

@@ -1,17 +1,7 @@
-//! The seam between the app and the rules' world (#532, plan-b2c steps S1 and SW): every way a system or a helper of
-//! the app reaches core's world, named once. The rules' world is the app's own Bevy world: `World::install` put its
-//! object table and state there (the script plugin's build), each object an entity, and core's `World` is a cast of the
-//! whole app world:
-//!
-//! - Systems can take the resources they need directly, such as the active module, hero or party ID, the clock,
-//!   or the party's data.
-//! - [`Rules`], the read view for systems that look up objects by ID or read party data.
-//! - [`rules`] and [`rules_mut`], core's world in an exclusive system or a `&World` reader (core's `World::from_ecs`),
-//!   and [`has_rules`], whether there is one.
-//! - [`with_scripts`] and [`with_game`], the one maker of a script call's parts and of core's `Functions` over them:
-//!   the install, the scripts read so far ([`ScriptCache`]) and the talk tables.
-//! - [`rules_into`], a world made beside (a test's, the campaign's at the start) made the app's, and [`unload_module`],
-//!   the next module's world in place of the one held (a load, a new game); each counted in [`RulesReplaced`].
+//! Access to the rules in the app's Bevy world. Systems can query the objects and resources directly or use
+//! [`Rules`] to look up objects by ID and read party data. Core operations that span the world use [`rules`]
+//! and [`rules_mut`]. [`with_scripts`] and [`with_game`] supply the install, shared script cache, and talk tables.
+//! [`rules_into`] installs the initial world, and [`unload_module`] replaces it on a load or a new game.
 
 use super::{ScriptCache, with_world_functions};
 use crate::conversation::dialogue::talks::Talks;
@@ -234,19 +224,17 @@ fn replaced(app: &mut World) {
     count.0 = count.0.wrapping_add(1);
 }
 
-/// `call` given core's world with the parts a script call is made with: the install, the scripts read so far and the
-/// talk tables where they are loaded. None where the app has no
-/// install, no script cache or no rules' world: no rule that needs them runs.
+/// Call core with the install, shared script cache and available talk tables. The install, cache and rules are required.
 pub(crate) fn with_scripts<T>(
     world: &mut World,
     call: impl FnOnce(&mut paragon_core::world::World, &paragon_assets::Index, &mut ScriptCache, Option<&Talks>) -> T,
 ) -> Option<T> {
-    let install = world.get_resource::<crate::world::level::Install>()?.0.clone();
-    // A clone of the cache shares its scripts (one `Arc`): what the call reads is kept for the next.
-    let mut cache = world.get_resource::<ScriptCache>()?.clone();
     if !has_rules(world) {
         return None;
     }
+    let install = crate::world::level::Install::of(world)?;
+    // A clone of the cache shares its scripts: what the call reads is kept for the next.
+    let mut cache = world.get_resource::<ScriptCache>()?.clone();
     let talks = world.get_resource::<Talks>().cloned();
     Some(call(rules_mut(world), &install, &mut cache, talks.as_ref()))
 }
@@ -267,9 +255,11 @@ pub(crate) fn with_game<T>(
 /// 0x00698CD0, `SetVisible` 0x0069A950): the install's tables where the app has the install, else those of the machine
 /// installed in the rules' world (none in a test's app).
 pub(crate) fn with_tables<T>(world: &mut World, call: impl FnOnce(&mut paragon_core::game::Game<'_>) -> T) -> T {
-    match crate::world::level::Install::of(world) {
-        Some(install) => super::install_data::with_install_data(rules_mut(world), &install, |f| call(&mut f.game)),
-        None => rules_mut(world).with_installed_tables(|f| call(&mut f.game)),
+    let install = crate::world::level::Install::of(world);
+    let rules = rules_mut(world);
+    match install {
+        Some(install) => super::install_data::with_install_data(rules, &install, |f| call(&mut f.game)),
+        None => rules.with_installed_tables(|f| call(&mut f.game)),
     }
 }
 
@@ -375,6 +365,6 @@ mod tests {
         });
         assert_eq!(tables, Some(true));
         assert_eq!(rules(app.world()).clock().now, 2.0 * SET_AT);
-        assert!(app.world().contains_resource::<Talks>(), "the talk tables put back");
+        assert!(app.world().contains_resource::<Talks>());
     }
 }

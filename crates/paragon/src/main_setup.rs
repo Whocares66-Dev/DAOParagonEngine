@@ -16,6 +16,8 @@ use crate::{
 };
 use bevy::prelude::*;
 use diagnostics::{ProcessStart, add_start_marks, load_report};
+use paragon_core::game_modes::game_mode_controller::{GameModeController, NoHost};
+use paragon_core::world::World as RulesWorld;
 use plugins::{add_engine_plugins, add_game_plugins};
 use start::{Start, area_grade, read_area, read_install, read_materials, script_world, warm_up};
 use std::path::PathBuf;
@@ -124,18 +126,16 @@ pub(super) fn build_app() -> Result<App, String> {
 /// (`GameModeController::Update` 0x00641F90, the switch at its head), so the area is built in the loading mode with the
 /// from-a-save mark set, as a load from the game's own screens builds it. With no load asked for, nothing waits and
 /// nothing changes. The switch is published as the frame's head publishes its own ([`modes::publish_switch`]).
-fn take_the_load(world: &mut World) {
-    if !scripting::rules::rules(world)
-        .game_mode_controller()
-        .has_loading_request()
-    {
+fn take_the_load(controller: Res<GameModeController>, mut commands: Commands) {
+    if !controller.has_loading_request() {
         return;
     }
-    let switch = scripting::rules::rules_mut(world)
-        .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
-    if let Some(switch) = switch {
-        modes::publish_switch(world, switch);
-    }
+    // The startup chain applies this command before building the level and its area.
+    commands.queue(|world: &mut World| {
+        if let Some(switch) = RulesWorld::from_ecs_mut(world).update_game_mode(&mut NoHost) {
+            modes::publish_switch(world, switch);
+        }
+    });
 }
 
 /// Where the game starts: a loaded game's hero where the save left it, facing as it did, its module's events and its
@@ -165,5 +165,27 @@ fn insert_start(app: &mut App, loaded: Option<save::savegame::LoadedGame>, start
         app.world_mut().resource_mut::<camera::GameCamera>().set_on(true);
         // The start-up movies ([Movies] 0 to 9 of DragonAge.ini unless DisableIntroMovies), before the menu.
         ui::video::start_up(app.world_mut());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::gui::{GameMode, Interface, mode_effects::LoadKind};
+
+    #[test]
+    fn startup_publishes_the_save_load_before_building_the_level() {
+        let mut rules = RulesWorld::default();
+        rules.ask_game_load();
+        let mut app = App::new();
+        scripting::rules::rules_into(app.world_mut(), rules);
+        app.add_plugins(modes::ModesPlugin);
+
+        let before_level = |mode: Res<State<GameMode>>, interface: Res<Interface>| {
+            assert_eq!(*mode.get(), GameMode::Loading);
+            assert_eq!(interface.loading_kind, LoadKind::GameLoad as i32);
+        };
+        app.add_systems(Startup, (take_the_load, before_level).chain());
+        app.world_mut().run_schedule(Startup);
     }
 }

@@ -2,6 +2,7 @@
 
 use super::{CommandBody, RulesWorld};
 use crate::creature::clipset::ClipSet;
+use crate::scripting::ScriptTrace;
 use crate::scripting::abilities::{Caster, Host};
 use crate::scripting::attack::Shown;
 use crate::scripting::performer::Performer;
@@ -122,6 +123,10 @@ macro_rules! with_carrier {
         let Some(mut animation) = CarrierAnimation::read($game.world, $step.entity, $step.holder) else {
             return;
         };
+        // Keep command and carrier lines in the order they were produced. The carrier host takes
+        // a mutable trace while its rules can still access the world.
+        super::super::write_trace($game.world.ecs_mut(), $step.lines);
+        let mut trace = std::mem::take(&mut *$game.world.ecs_mut().resource_mut::<ScriptTrace>());
         animation.performer.carrying.blocked = $step.carrying.blocked;
         let mut caster = Caster {
             at: &$step.at,
@@ -140,7 +145,7 @@ macro_rules! with_carrier {
                 ms: $ms,
                 install: $step.install,
                 talks: $step.talks,
-                trace: $step.trace,
+                trace: &mut trace,
                 log: $step.log,
                 body: &mut caster,
                 own: $own,
@@ -150,6 +155,7 @@ macro_rules! with_carrier {
             next_changed: &mut animation.next_changed,
         };
         $run($game, &mut carrier);
+        *$game.world.ecs_mut().resource_mut::<ScriptTrace>() = trace;
         let blocked = animation.performer.carrying.blocked;
         if blocked != $step.carrying.blocked {
             $step.carrying.blocked = blocked;

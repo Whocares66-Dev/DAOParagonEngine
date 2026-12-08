@@ -19,7 +19,7 @@ use crate::render::grade::AreaGradeSetting;
 use crate::save::savegame::{SaveTree, area_overlay};
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::play_rows::LoopingRows;
-use crate::scripting::{ScriptCache, rules, with_world_functions};
+use crate::scripting::{ScriptCache, with_world_functions};
 use crate::world::area::{Area, Fixtures, KeptAreas};
 use crate::world::level::module_events::{ModuleLoaded, send_module_events};
 use crate::world::level::{AreaToShow, Install, LevelRoot, ShownArea, WarmUp};
@@ -87,7 +87,7 @@ pub fn spawn_area(
             let mut grid = std::mem::take(&mut *load.grid);
             let install = load.install.0.clone();
             commands.queue(move |world: &mut World| {
-                install_level_grid(rules::rules_mut(world), &mut grid, &install, None);
+                install_level_grid(RulesWorld::from_ecs_mut(world), &mut grid, &install, None);
             });
         }
         return;
@@ -113,11 +113,9 @@ pub fn spawn_area(
     let install = load.install.0.clone();
     let cache = load.cache.clone();
     commands.queue(move |world: &mut World| {
-        world.resource_scope(|world, shown: Mut<AreaToShow>| {
-            if let Some(area) = &shown.0 {
-                load_area(rules::rules_mut(world), root, area, kept, &install, &cache);
-            }
-        });
+        if let Some(area) = world.resource::<AreaToShow>().0.clone() {
+            load_area(RulesWorld::from_ecs_mut(world), root, &area, kept, &install, &cache);
+        }
     });
 }
 

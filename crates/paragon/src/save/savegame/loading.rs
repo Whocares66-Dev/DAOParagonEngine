@@ -13,6 +13,7 @@ use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::game_modes::game_mode_loading::LoadingRequest;
 use paragon_core::gui::mode_effects::{self, LoadFailure};
 use paragon_core::gui::{GameMode, Interface, ModeData, PregameData};
+use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 
@@ -250,16 +251,18 @@ fn start_from_save(world: &mut World, loaded: LoadedGame) -> Result<(), String> 
 /// module and goes to the pregame mode, which shows the start menu; DAOLib dev/GUI.md).
 #[cfg(feature = "gui")]
 pub fn start_over(world: &mut World) -> Result<(), String> {
+    use crate::conversation::dialogue::open_conversation::Dialogue;
     use crate::world::level::{
         AreaToShow, GameDir, Install, LevelBounds, LevelName, LevelRoot, ModuleLoaded, Paperdoll, Player, StartAt,
     };
     let install = world.resource::<Install>().0.clone();
     let area = Area::read(&install, "char_stage")?;
-    world.resource_scope(
-        |world, mut dialogue: Mut<crate::conversation::dialogue::open_conversation::Dialogue>| {
-            dialogue.stop(world);
-        },
-    );
+    if world.resource::<Dialogue>().mode.holds_conversation() {
+        // Stopping can release participants and run the ended conversation's action against the old world.
+        let mut dialogue = std::mem::take(&mut *world.resource_mut::<Dialogue>());
+        dialogue.stop(world);
+        *world.resource_mut::<Dialogue>() = dialogue;
+    }
     crate::conversation::dialogue::open_conversation::let_go_requests(world);
     if let Err(e) = world.run_system_cached(crate::conversation::cutscene::loading::let_go_line) {
         warn!("start menu: the line's cut: {e}");
@@ -326,6 +329,8 @@ fn spawn_scene(world: &mut World, operation: &str) -> Result<(), String> {
 /// 0x006FBEE0 destroys each area with its contents: core's `drop_area_list`). The area shown gives its audio from the
 /// audio host, another area of the list its load's audio; the rooms seen are each area's own. Answers the tags written.
 pub fn leave_areas(world: &mut World, areas: &[u32]) -> Vec<String> {
+    use crate::world::area::{Fixtures, KeptAreas};
+
     // The shown area's audio is taken while the areas kept still name its sound objects.
     let shown = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
     let shown_audio = crate::save::capture::audio_state::AudioNow::of(world);
@@ -333,30 +338,29 @@ pub fn leave_areas(world: &mut World, areas: &[u32]) -> Vec<String> {
     // (`CCObject::SaveToStruct` 0x00697EE0, 0x00697FB2): a creature seated in an area left sits when it comes back
     // (#571).
     let looping = crate::save::capture::object_records::LoopingNow::of(world);
-    let mut fixtures = world
-        .remove_resource::<crate::world::area::Fixtures>()
-        .unwrap_or_default();
-    let mut kept = world
-        .remove_resource::<crate::world::area::KeptAreas>()
-        .unwrap_or_default();
-    let mut tree = world.remove_resource::<SaveTree>().unwrap_or_default();
+    world.init_resource::<Fixtures>();
+    world.init_resource::<KeptAreas>();
+    world.init_resource::<SaveTree>();
     let mut left = Vec::new();
-    let objects = world.resource::<Objects>();
     for &area in areas {
-        if !objects
+        if !world
+            .resource::<Objects>()
             .entity(area)
             .and_then(|entity| world.get::<Object>(entity))
             .is_some_and(|a| a.kind == ObjectType::Area)
         {
             continue;
         }
-        let Some(mut saved) =
-            crate::save::capture::area_record::area_of(rules::rules(world), area, &fixtures, &|_, _| None)
-        else {
+        let Some(mut saved) = crate::save::capture::area_record::area_of(
+            RulesWorld::from_ecs(world),
+            area,
+            world.resource::<Fixtures>(),
+            &|_, _| None,
+        ) else {
             continue;
         };
         if !saved.whole
-            && let Some(before) = tree.area(&saved.tag)
+            && let Some(before) = world.resource::<SaveTree>().area(&saved.tag)
         {
             crate::save::capture::audio_state::keep_audio(&mut saved, &before);
         }
@@ -364,26 +368,30 @@ pub fn leave_areas(world: &mut World, areas: &[u32]) -> Vec<String> {
             if let Some(audio) = &shown_audio {
                 audio.apply(&mut saved);
             }
-        } else if let Some(kept) = kept.0.get(&area) {
+        } else if let Some(kept) = world.resource::<KeptAreas>().0.get(&area) {
             crate::save::capture::audio_state::AudioNow::of_kept(world, kept).apply(&mut saved);
         }
         looping.apply_area(&mut saved);
         let (created, placeables) = (saved.creatures.len(), saved.placeables.len());
         let tag = saved.tag.clone();
-        tree.write(saved);
+        world.resource_mut::<SaveTree>().write(saved);
         info!("area {tag} left: {created} creatures and {placeables} placeables written to the save tree");
         left.push(tag);
     }
     // Then the list dropped, every area of it destroyed with its objects (core's `drop_area_list`, step 5); its
     // triggers' shapes and what was kept of it go with them.
     // Core tears down commands, effects and area membership, including script-side exit events.
-    let gone = paragon_core::world::transition::drop_area_list(paragon_core::world::World::from_ecs_mut(world), areas);
+    let gone = paragon_core::world::transition::drop_area_list(RulesWorld::from_ecs_mut(world), areas);
     info!("area list left: {} objects let go", gone.len());
+    let mut fixtures = world.resource_mut::<Fixtures>();
     for id in &gone {
         fixtures.triggers.remove(id);
     }
     for area in areas {
         fixtures.areas.remove(area);
+    }
+    let mut kept = world.resource_mut::<KeptAreas>();
+    for area in areas {
         kept.0.remove(area);
     }
     // Nor is a row kept for a creature let go: its struct in the tree holds it.
@@ -392,9 +400,6 @@ pub fn leave_areas(world: &mut World, areas: &[u32]) -> Vec<String> {
             rows.0.forget(*id);
         }
     }
-    world.insert_resource(tree);
-    world.insert_resource(fixtures);
-    world.insert_resource(kept);
     left
 }
 
@@ -403,6 +408,7 @@ mod tests {
     use super::*;
     use crate::vector::ToCore;
     use paragon_assets::save::Save;
+    use paragon_core::world::ActiveHero;
     use std::sync::Arc;
 
     /// A new game's first transition leaves no area (the hero is in none): the save tree must still be there for the
@@ -470,10 +476,8 @@ mod tests {
         world.insert_resource(crate::world::level::Install(install));
         world.insert_resource(crate::world::level::GameDir(std::env::temp_dir()));
         rules::rules_into(&mut world, paragon_core::world::World::default());
-        let (ids, hero) = {
-            let w = rules::rules(&world);
-            (w.ids(), w.hero())
-        };
+        let objects: Vec<_> = world.resource::<Objects>().iter().collect();
+        let hero = world.resource::<ActiveHero>().0;
         let level = world.spawn(crate::world::level::LevelRoot).id();
         let save = Save::from_parts(
             paragon_assets::save::SavedCampaign {
@@ -493,9 +497,8 @@ mod tests {
             story: Default::default(),
         })));
         load_routine(&mut world);
-        let w = rules::rules(&world);
-        assert_eq!(w.ids(), ids);
-        assert_eq!(w.hero(), hero);
+        assert_eq!(world.resource::<Objects>().iter().collect::<Vec<_>>(), objects);
+        assert_eq!(world.resource::<ActiveHero>().0, hero);
         assert!(world.get_entity(level).is_ok(), "the level shown stands");
         assert_eq!(
             world.resource::<Interface>().loading_error,

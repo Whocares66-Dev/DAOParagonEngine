@@ -1,13 +1,14 @@
 //! Answer the command rules with the creature’s body and the level scene.
 
 mod carrier;
+use super::StepClips;
 use crate::creature::clipset::{ClipSet, PAUSE_ROW};
-use crate::scripting::ScriptTrace;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::{BLEND, MOVE_BLEND, Performer};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Walker;
 use bevy::animation::graph::AnimationNodeIndex;
+use bevy::ecs::system::SystemState;
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 use paragon_core::ai::movement::movement_controller::MovementController;
@@ -38,15 +39,11 @@ pub(super) struct CommandBody<'a> {
     pub(super) talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     pub(super) ground: Option<&'a crate::movement::ground::Ground>,
     pub(super) focus: Option<paragon_core::math::Vec3>,
-    pub(super) trace: &'a mut ScriptTrace,
+    pub(super) lines: &'a mut Vec<String>,
     /// PARAGON_SCRIPT_TRACE: the trace's lines logged too.
     pub(super) log: bool,
-    /// What a clip not fetched with the creature's is made with ([`CommandHost::fetch_clips`]): the animation graphs,
-    /// the maker of a file's clip for the figure's rest and scale, and the figure's own graph, where it has one and a
-    /// rest pose.
-    pub(super) graphs: &'a mut Assets<AnimationGraph>,
-    pub(super) make_clip: &'a mut dyn FnMut(&str, &paragon_assets::Clip) -> Handle<AnimationClip>,
-    pub(super) figure: Option<&'a AnimationGraphHandle>,
+    pub(super) clips: &'a mut SystemState<StepClips<'static, 'static>>,
+    pub(super) figure: Option<(&'a AnimationGraphHandle, &'a crate::world::level::ClipRest)>,
     /// The target of the deathblow at its queue's head, as its figure shows it.
     pub(super) blow_target: Option<TargetFigure>,
     /// What the step asks of another creature's body, done once the turn's own components are let go: an interaction's
@@ -339,20 +336,45 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         /// The most rows of a chain made ready: a clip and what it hands on to, as far as core's `death_chain_lengths`
         /// walks.
         const CHAIN_ROWS: usize = 6;
-        let (Some(graph), Some(tree), Some(mut performer)) = (
-            self.figure,
-            self.clip_tree,
-            world.ecs_mut().get_mut::<Performer>(self.entity),
-        ) else {
+        let (Some((graph, rest)), Some(tree)) = (self.figure, self.clip_tree) else {
             return;
+        };
+        let Ok(StepClips {
+            mut graphs,
+            clips,
+            mut performers,
+        }) = self.clips.get_mut(world.ecs_mut())
+        else {
+            return;
+        };
+        let Ok(mut performer) = performers.get_mut(self.entity) else {
+            return;
+        };
+        let crate::audio::creature_sound::NamedClips {
+            mut assets,
+            mut names,
+            mut cache,
+        } = clips;
+        let mut make = |file: &str, clip: &paragon_assets::Clip| {
+            crate::creature::anim::figure_clip_in(
+                &mut assets,
+                &mut names,
+                &mut cache,
+                self.install,
+                file,
+                clip,
+                &rest.0,
+                rest.1,
+                crate::creature::anim::Marks::Raised,
+            )
         };
         let data = InstallData::new(self.install, None);
         let mut at = row;
         for _ in 0..CHAIN_ROWS {
             crate::scripting::performer::clips::load_row_with(
                 self.install,
-                self.graphs,
-                self.make_clip,
+                &mut graphs,
+                &mut make,
                 graph,
                 *tree,
                 &mut performer,
@@ -446,7 +468,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn say(&mut self, line: String) {
-        self.trace.push(line);
+        self.lines.push(line);
     }
 
     fn log(&mut self, line: &str) {
