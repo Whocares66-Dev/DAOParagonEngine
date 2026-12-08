@@ -7,7 +7,11 @@ use crate::save::savegame::{LoadedGame, SaveTree};
 use crate::scripting::rules;
 use crate::world::area::Area;
 use bevy::prelude::*;
-use paragon_core::world::state::object::ObjectType;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::game_modes::game_mode_loading::LoadingRequest;
+use paragon_core::gui::{GameMode, Interface, ModeData};
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 
 /// A saved game loaded into the running game (the remote control's `paragon/load`): the save opened and its load asked
 /// for ([`load_opened`]); the loading mode's routine ([`load_routine`]) makes the rest.
@@ -41,15 +45,23 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
             &paragon_assets::language(),
         );
         let talks = world.resource::<crate::conversation::dialogue::talks::Talks>().clone();
-        rules::rules_mut(world)
-            .interface_mut()
+        world
+            .resource_mut::<Interface>()
             .module_missing(module, Some(&add_ins), |id| talks.string(id));
         return Err(format!("save {name}: its module {module} cannot be opened"));
     }
     let area = save.campaign.entry_area.clone();
     world.insert_resource(PendingLoad(Some(loaded)));
-    rules::rules_mut(world).ask_game_load();
+    ask_loading(
+        world.resource_mut::<GameModeController>(),
+        LoadingRequest::Game { from_save: true },
+    );
     Ok(area)
+}
+
+/// File a forced loading request for the mode controller to take.
+pub(crate) fn ask_loading(mut controller: Mut<GameModeController>, request: LoadingRequest) {
+    controller.set_game_mode(GameMode::Loading, true, Some(ModeData::Loading(request)));
 }
 
 /// The saved game read and waiting for the loading mode's routine ([`load_routine`]).
@@ -62,7 +74,7 @@ pub struct PendingLoad(pub Option<LoadedGame>);
 /// level, walk grid, objects and the hero: steps 0x11 to 0x17, which end in the area's load steps). A load that cannot
 /// be made fails to the front end (`FailLoad` 0x006C5A60).
 pub fn load_routine(world: &mut bevy::ecs::world::World) {
-    let kind = rules::rules(world).interface().loading_kind;
+    let kind = world.resource::<Interface>().loading_kind;
     if kind == paragon_core::gui::mode_effects::LoadKind::NewGame as i32 {
         new_game_routine(world);
         return;
@@ -142,7 +154,7 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     let save = &loaded.save;
     let mut area = Area::read(&install, &save.campaign.entry_area)?;
     // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
-    let detail = rules::rules(world).interface().graphics_detail_level;
+    let detail = world.resource::<Interface>().graphics_detail_level;
     if let Some(saved) = save.area(&area.tag) {
         overlay_area(&mut area, &saved, detail);
     } else {
@@ -293,12 +305,18 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
         .unwrap_or_default();
     let mut tree = world.remove_resource::<SaveTree>().unwrap_or_default();
     let mut left = Vec::new();
-    let w = rules::rules(world);
+    let objects = world.resource::<Objects>();
     for &area in areas {
-        if !w.get(area).is_some_and(|a| a.kind == ObjectType::Area) {
+        if !objects
+            .entity(area)
+            .and_then(|entity| world.get::<Object>(entity))
+            .is_some_and(|a| a.kind == ObjectType::Area)
+        {
             continue;
         }
-        let Some(mut saved) = crate::save::capture::area_record::area_of(w, area, &fixtures, &|_, _| None) else {
+        let Some(mut saved) =
+            crate::save::capture::area_record::area_of(rules::rules(world), area, &fixtures, &|_, _| None)
+        else {
             continue;
         };
         if !saved.whole
@@ -392,11 +410,10 @@ mod tests {
         assert_eq!(leave_areas(&mut bevy_world, &[area_id]), ["tst_area"]);
         let tree = bevy_world.resource::<SaveTree>();
         assert_eq!(tree.area("tst_area").expect("written").stores.len(), 1);
-        let w = rules::rules(&bevy_world);
         assert!(
-            w.ids()
-                .into_iter()
-                .all(|id| w.get(id).is_none_or(|o| o.kind != ObjectType::Store)),
+            bevy_world.resource::<Objects>().iter().all(|(_, entity)| bevy_world
+                .get::<Object>(entity)
+                .is_none_or(|o| o.kind != ObjectType::Store)),
             "the store is let go with its area {area_id}"
         );
     }
@@ -444,7 +461,7 @@ mod tests {
         assert_eq!(w.hero(), hero);
         assert!(world.get_entity(level).is_ok(), "the level shown stands");
         assert_eq!(
-            w.interface().loading_error,
+            world.resource::<Interface>().loading_error,
             paragon_core::gui::mode_effects::FAIL_LOAD_AREA
         );
     }

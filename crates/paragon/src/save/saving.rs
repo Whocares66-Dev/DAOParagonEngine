@@ -5,7 +5,7 @@
 //!
 //! In order, each frame of [`run`]:
 //! 1. a save asked for ([`ask`]: the proxy's answer, then `BeginSave`'s PRESAVE run at once, then core's
-//!    `World::ask_save`) waits as a mode request until the controller's update takes it (a script's cutscene holds it
+//!    loading request) waits until the controller's update takes it (a script's cutscene holds it
 //!    back);
 //! 2. the loading mode takes it or drops it (its `AcceptData`, in the controller's take); taken, the clock is paused
 //!    and the frame's picture asked for, the world without the interface (`crate::ui::picture`: the engine's deferred
@@ -23,7 +23,12 @@
 
 use crate::scripting::rules;
 use bevy::prelude::*;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::game_modes::game_mode_loading::LoadingRequest;
+use paragon_core::gui::{Interface, ModeData};
 use paragon_core::save::ask::{SaveAsked, SaveKind};
+#[cfg(any(feature = "gui", feature = "remote"))]
+use paragon_core::world::{WorldState, state::object::Object, state::object_table::Objects};
 #[cfg(feature = "gui")]
 use std::sync::{Arc, Mutex};
 
@@ -144,7 +149,10 @@ pub fn ask_ignoring_gate(world: &mut World, what: SaveAsk) -> bool {
     let asked = what.asked.clone();
     saving.asked = Some(what);
     raise_module_presave(world);
-    rules::rules_mut(world).ask_save(asked); // SetGameMode(9, 1, data), 0x005D7FC0
+    crate::save::savegame::loading::ask_loading(
+        world.resource_mut::<GameModeController>(),
+        LoadingRequest::Save(asked),
+    ); // SetGameMode(9, 1, data), 0x005D7FC0
     true
 }
 
@@ -203,11 +211,13 @@ fn take(world: &mut World) {
     if world.resource::<Saving>().asked.is_none() {
         return;
     }
-    let script = rules::rules_mut(world);
-    if script.save_worker_mut().is_none() {
-        if !script.save_asked()
-            && let Some(what) = world.resource_mut::<Saving>().asked.take()
-        {
+    if rules::rules_mut(world).save_worker_mut().is_none() {
+        let queued = world
+            .resource::<GameModeController>()
+            .requests()
+            .iter()
+            .any(|r| matches!(&r.data, Some(ModeData::Loading(LoadingRequest::Save(_)))));
+        if !queued && let Some(what) = world.resource_mut::<Saving>().asked.take() {
             warn!("save: {} refused by the loading mode", what.file);
         }
         return;
@@ -250,7 +260,7 @@ fn write(world: &mut World, run: &Run) {
     } else {
         write_das(world, run);
     }
-    crate::save::profile::write(rules::rules(world).interface());
+    crate::save::profile::write(world.resource::<Interface>());
 }
 
 /// A save of the original's format in Paragon's own folder, with the picture the screens show beside it (`screen.dds`
@@ -312,8 +322,12 @@ pub fn quicksave_ignoring_gate(world: &mut World) -> bool {
 /// The quicksave's file, named for the hero.
 #[cfg(any(feature = "gui", feature = "remote"))]
 fn quicksave_file(world: &World) -> String {
-    let w = rules::rules(world);
-    let character = w.get(w.hero()).map_or("", |h| h.name.text.as_deref().unwrap_or(&h.tag));
+    let hero = world.resource::<WorldState>().hero();
+    let character = world
+        .resource::<Objects>()
+        .entity(hero)
+        .and_then(|entity| world.get::<Object>(entity))
+        .map_or("", |h| h.name.text.as_deref().unwrap_or(&h.tag));
     paragon_core::gui::panels::saves::quicksave_name(character)
 }
 
@@ -321,12 +335,17 @@ fn quicksave_file(world: &World) -> String {
 mod tests {
     use super::*;
     use paragon_core::gui::GameMode;
+    use paragon_core::save::marks::SaveMarks;
+    use paragon_core::world::state::timer::WorldClock;
 
     /// An app in explore with a save's resources and no install (the module's presave runs no script without one).
     fn app_world() -> World {
         let mut world = World::new();
         let mut script = paragon_core::world::World::default();
-        script.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+        script
+            .ecs_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Explore);
         rules::rules_into(&mut world, script);
         world.insert_resource(crate::scripting::ScriptCache::default());
         world.insert_resource(Saving::default());
@@ -384,22 +403,31 @@ mod tests {
         ] {
             let mut world = app_world();
             assert!(ask_ignoring_gate(&mut world, what(kind)));
-            assert_eq!(rules::rules(&world).game_mode_controller().mode(), GameMode::Explore);
-            assert!(!rules::rules(&world).paused());
+            assert_eq!(world.resource::<GameModeController>().mode(), GameMode::Explore);
+            assert!(!world.resource::<WorldClock>().paused());
             rules::rules_mut(&mut world).update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
             let mut last = Schedule::new(Last);
             last.add_systems(advance_save);
             last.run(&mut world);
-            let w = rules::rules(&world);
-            assert_eq!(w.game_mode_controller().mode(), GameMode::Loading, "{kind:?}");
-            assert!(w.save_marks().writing(), "{kind:?}: a save is being written");
+            assert_eq!(
+                world.resource::<GameModeController>().mode(),
+                GameMode::Loading,
+                "{kind:?}"
+            );
+            assert!(
+                world.resource::<SaveMarks>().writing(),
+                "{kind:?}: a save is being written"
+            );
             let saving = world.resource::<Saving>();
             assert_eq!(saving.run.as_ref().map(|r| &r.asked), Some(&what(kind).asked));
             assert!(
                 !saving.screen.up,
                 "{kind:?}: the screenshot frame keeps the screen hidden"
             );
-            assert!(w.paused(), "{kind:?}: the take pauses the game");
+            assert!(
+                world.resource::<WorldClock>().paused(),
+                "{kind:?}: the take pauses the game"
+            );
             last.run(&mut world);
             assert!(
                 world.resource::<Saving>().screen.up,

@@ -21,6 +21,10 @@ use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::ecs::query::QueryFilter;
 use bevy::prelude::*;
 use paragon_core::gui::{Interface, mode_effects::LoadKind};
+use paragon_core::world::area_list::ModuleLists;
+use paragon_core::world::resources::AreaListIndex;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 
 pub struct TransitionPlugin;
 
@@ -133,10 +137,13 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
     // from its templates.
     // The screen the engine shows: LightLoading when the area is in the list in memory (state 5), Loading when another
     // list is swapped in (state 4; 0x006C7080).
-    let w = rules::rules(world);
-    let current_list = w.current_list();
-    let next_list = w.list_of(tag);
-    let same_list = paragon_core::world::transition::same_list(current_list, next_list.as_deref());
+    let current_list = world.resource::<ModuleLists>().current_list.as_deref();
+    let next_list = world
+        .resource::<AreaListIndex>()
+        .0
+        .get(&tag.to_ascii_lowercase())
+        .map(String::as_str);
+    let same_list = paragon_core::world::transition::same_list(current_list, next_list);
     info!("area transition: list {current_list:?} to {next_list:?}");
     world.resource_mut::<crate::ui::loadscreen::LoadScreen>().next = if same_list {
         crate::ui::loadscreen::Kind::Light
@@ -185,18 +192,21 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
             .with_installed_tables(|f| paragon_core::game_modes::game_mode_loading::reset_world_for_load(&mut f.game));
     }
     // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
-    let detail = rules::rules(world).interface().graphics_detail_level;
-    let kept = {
-        let w = rules::rules(world);
-        paragon_core::world::transition::area_named(w, &area.tag).and_then(|id| {
-            let k = world.resource::<crate::world::area::KeptAreas>().0.get(&id)?;
-            Some(k.area.clone())
+    let detail = world.resource::<Interface>().graphics_detail_level;
+    // The object table walks in id order, so the first matching area has the lowest id.
+    let kept = world
+        .resource::<Objects>()
+        .iter()
+        .find(|&(_, entity)| {
+            world
+                .get::<Object>(entity)
+                .is_some_and(|o| o.kind == ObjectType::Area && o.tag.eq_ignore_ascii_case(&area.tag))
         })
-    };
+        .and_then(|(id, _)| world.resource::<crate::world::area::KeptAreas>().0.get(&id));
     if let Some(kept) = kept {
         // An area of the list in memory: shown as its load read it, its objects as they are, the rooms seen in it its
         // own.
-        area = kept;
+        area = kept.area.clone();
         info!("area {} entered as the list in memory keeps it", area.tag);
     } else if let Some(saved) = world.resource::<crate::save::savegame::SaveTree>().area(&area.tag) {
         crate::save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
@@ -269,17 +279,15 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
     let data = InstallData::of(install.as_deref());
     let tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
     let ground = crate::movement::ground::Ground::walk_of(world).cloned();
-    let played;
-    {
-        let script = rules::rules_mut(world);
-        let (at, turn) = start;
-        let arrival = paragon_core::world::transition::Arrival {
-            at: at.core(),
-            right: (turn * Vec3::X).core(),
-            ahead: (turn * Vec3::Y).core(),
-            facing: turn.to_euler(EulerRot::ZYX).0.to_degrees(),
-        };
-        played = paragon_core::world::transition::place_party(script, arrival, |script, member, spot| {
+    let (at, turn) = start;
+    let arrival = paragon_core::world::transition::Arrival {
+        at: at.core(),
+        right: (turn * Vec3::X).core(),
+        ahead: (turn * Vec3::Y).core(),
+        facing: turn.to_euler(EulerRot::ZYX).0.to_degrees(),
+    };
+    let played =
+        paragon_core::world::transition::place_party(rules::rules_mut(world), arrival, |script, member, spot| {
             let grid = crate::movement::walk::shown_grid_in(script.ecs())?;
             // `GetSafeLocation` about the slot as the arrival asks it (`GameModeLoading`, PlaceParty 0x006C73C0):
             // within 20 m, the member's movement path (IsLocationSafe's radius and ray, its own controller passing),
@@ -298,13 +306,12 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
                 | paragon_core::world::placement::SafeSearch::Nothing => None,
             }
         });
-        // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650); the swap's steps
-        // 0xD and 0xE set none and unpause the game (`UpdateAreaListSwap` 0x006C8800).
-        if same_list {
-            script.set_loading_lod();
-        } else {
-            script.update_area_list_swap_end();
-        }
+    // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650); the swap's steps
+    // 0xD and 0xE set none and unpause the game (`UpdateAreaListSwap` 0x006C8800).
+    if same_list {
+        world.resource_mut::<Interface>().loading_lod = true;
+    } else {
+        rules::rules_mut(world).update_area_list_swap_end();
     }
     // The pool's members in the party play the pause row (`CCCreature::Play(1, 1.0, 0x00AFF63C, 1)`, PlaceParty
     // 0x006C7511).

@@ -2,20 +2,23 @@
 
 use crate::save::savegame::saved_objects::{apply_creature, item_of, restore_quickbars, set_vars};
 use bevy::prelude::*;
-use paragon_assets::save::{Save, SavedCreature};
+use paragon_assets::save::{Save, SavedCreature, SavedParty};
 use paragon_core::conversation::state::ConversationState;
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game::items::ItemData;
 use paragon_core::game::party::PartyData;
 use paragon_core::gui::Interface;
 use paragon_core::scripting::commands::Functions;
 use paragon_core::world::World;
 use paragon_core::world::plots::Plots;
 use paragon_core::world::state::death_effect::Deaths;
-use paragon_core::world::state::object::ObjectType;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::timer::WorldClock;
 
 /// The save's version struct carries the cheat flag (16007), which SetCheatUsedFlag (0x00643570) sets.
-fn restore_cheat(world: &mut World, save: &Save) {
-    world.ecs_mut().resource_mut::<Interface>().cheat_used = save.cheat_used;
+fn restore_cheat(interface: &mut Interface, save: &Save) {
+    interface.cheat_used = save.cheat_used;
 }
 
 /// The player's map settings from the save's PlayerChar (`CCPlayer::LoadFromSavegame` 0x0069DBB0): with its MapZoom
@@ -23,17 +26,16 @@ fn restore_cheat(world: &mut World, save: &Save) {
 /// as a byte, any but 0 true (`setnz` at 0x0069DCAB, set at 0x0069DCB1). PLYR's template (54) holds both, so a save of
 /// the original always has them; one of Paragon's own from before carries a new party's, which the load's own
 /// `CreateParty` (0x0069D200) left.
-fn restore_map_settings(world: &mut World, save: &Save) {
-    let mut interface = world.ecs_mut().resource_mut::<Interface>();
+fn restore_map_settings(interface: &mut Interface, save: &Save) {
     interface.map_zoom = save.map_zoom;
     interface.legend_visible = save.map_legend;
 }
 
 /// The corpse decay's total time as the save kept it (SavegameCreatureTimeBeforeDecay, ms; what script command 702
 /// set); a save with none leaves the world's default.
-fn restore_decay(world: &mut World, save: &Save) {
+fn restore_decay(mut deaths: Mut<Deaths>, save: &Save) {
     if let Some(ms) = save.campaign.creature_time_before_decay {
-        world.ecs_mut().resource_mut::<Deaths>().decay.total_ms = f64::from(ms);
+        deaths.decay.total_ms = f64::from(ms);
     }
 }
 
@@ -103,9 +105,10 @@ fn module_made(
 ) -> World {
     let mut world = crate::scripting::world_of_campaign(game, install);
     let (now, frame_clock) = clocks;
-    world.ecs_mut().resource_mut::<WorldClock>().now = now;
+    let mut clock = world.ecs_mut().resource_mut::<WorldClock>();
+    clock.now = now;
     if let Some(total) = frame_clock {
-        world.set_frame_clock(total);
+        clock.set_frame_clock(total);
     }
     world.restore_module_id(save.campaign.id); // CALL 0x006C7AB6
     world
@@ -127,7 +130,7 @@ fn read_counters(world: &mut World, save: &Save) {
     }
     // The effect counter (SavegameEffectStartingID 16626), so new effects number on from the restored ones.
     paragon_core::game::effects::restore_effect_counter(world, save.next_effect_id);
-    restore_cheat(world, save);
+    restore_cheat(&mut world.ecs_mut().resource_mut::<Interface>(), save);
 }
 
 /// Step 8, `CCModule::Load` (0x00605430) through `CCModule::ReadFromSave` (0x005FF8B0): the module's variables, the
@@ -188,7 +191,7 @@ fn read_module_state(
     // The world map's struct (`WorldMap::ReadFromSave` 0x00701250, called by `CCModule::ReadFromSave` 0x005FF8B0 at
     // 0x005FFB01), then `ApplyLoadedMaps`' setting of the maps again.
     world.read_world_map_from_save(&paragon_data::world_maps::saved_world_map(&save.campaign));
-    restore_decay(world, save);
+    restore_decay(world.ecs_mut().resource_mut::<Deaths>(), save);
     // A Paragon save from before the bar (no set saved) kept that build's default, false, not a script's choice: it
     // takes ArmyControl's constructor default instead (enabled, 0x006FD5C2).
     let set = save.campaign.plot_actions_set;
@@ -235,7 +238,7 @@ fn read_hero(
     crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
         restore_hero(f, hero, &save.hero);
     });
-    restore_map_settings(world, save);
+    restore_map_settings(&mut world.ecs_mut().resource_mut::<Interface>(), save);
 }
 
 /// Step 0x10, `CCParty::Load` (0x00637D50): the lines seen, the pool's creatures, the leader with the selection kept
@@ -254,17 +257,17 @@ fn read_party(
         .lines_spoken
         .extend(save.party.seen_lines.iter().copied());
     let (hero, party) = (world.hero(), world.party());
-    let saved_plots: Vec<_> = save.party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
     crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
         let h = &save.hero;
         // The pool: each member where it was, in the party or out of it.
         let mut barred = Vec::with_capacity(save.party.pool.len() + 1);
         barred.push((hero, h));
         for m in &save.party.pool {
+            let tag = if m.tag.is_empty() { &m.template } else { &m.tag };
             let id = f.game.world.add_as(
                 Some(m.id),
                 ObjectType::Creature,
-                &paragon_core::world::area::names(&m.template, &m.tag).1,
+                tag,
                 &m.template,
                 paragon_core::scripting::value::OBJECT_INVALID,
                 paragon_core::math::Vec3::from_array(m.position),
@@ -293,14 +296,18 @@ fn read_party(
                 // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at
                 // 0x00748CB9), the save's laid over it by `apply_creature`, and its perception range
                 // (`CCCreatureStats::LoadFromTemplate` 0x0071F520), which no save holds.
-                if let Some(c) = f.game.world.creature_mut(id) {
-                    c.morph_name = paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
-                    if let Some(range) = template.perception_range {
-                        c.perception.set_range(range);
+                let ecs = f.game.world.ecs_mut();
+                if let Some(entity) = ecs.resource::<Objects>().entity(id) {
+                    if let Some(mut c) = ecs.get_mut::<CreatureData>(entity) {
+                        c.morph_name =
+                            paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
+                        if let Some(range) = template.perception_range {
+                            c.perception.set_range(range);
+                        }
                     }
-                }
-                if let Some(o) = f.game.world.get_mut(id) {
-                    paragon_core::world::area::load_template_dialog(o, &template.dialog);
+                    if let Some(mut o) = ecs.get_mut::<Object>(entity) {
+                        paragon_core::world::area::load_template_dialog(&mut o, &template.dialog);
+                    }
                 }
             }
             // Joining the pool first, so that its items go where a pool member's go.
@@ -320,14 +327,14 @@ fn read_party(
         let leader = if f.game.world.get(save.party.leader).is_some() {
             save.party.leader
         } else {
-            f.game.world.party_state().leader
+            f.game.world.ecs().resource::<PartyData>().leader
         };
         paragon_core::game::party::selection::restore_selected(
             f.game.world,
             paragon_core::scripting::value::OBJECT_INVALID,
             leader,
         );
-        f.load_plots_from_save(&saved_plots, &save.party.unread_codex);
+        restore_plots(f, &save.party);
         restore_inventory(f, party, &save.party);
         // The quick bars, once the backpack their items are used from is back.
         for (id, c) in barred {
@@ -363,6 +370,11 @@ fn read_party(
     });
 }
 
+fn restore_plots(f: &mut Functions<'_>, party: &SavedParty) {
+    let plots: Vec<_> = party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
+    f.load_plots_from_save(&plots, &party.unread_codex);
+}
+
 /// The hero's saved creature laid over the hero: its follower state, its record, its event script.
 fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     // The hero's follower state as saved (SavegamePartyMembers 16203, as any creature's: each creature's restore
@@ -393,7 +405,7 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
 
 /// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70), handed to core's `inventory_load`:
 /// the backpack, the plot items, the purse and the recipes.
-fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &paragon_assets::save::SavedParty) {
+fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &SavedParty) {
     let backpack: Vec<_> = saved.backpack.iter().map(item_of).collect();
     let plot_items: Vec<_> = saved.plot_items.iter().map(item_of).collect();
     // DAOLib's record does not say whether the recipe list was there; each caller loads into a new party, whose list is
@@ -442,9 +454,8 @@ pub fn import_hero(
         true
     };
     let load_party = |w: &mut World| {
-        let saved_plots: Vec<_> = save.party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
         crate::scripting::install_data::with_install_data(w, install, |f| {
-            f.load_plots_from_save(&saved_plots, &save.party.unread_codex);
+            restore_plots(f, &save.party);
         });
         let party = w.party();
         crate::scripting::with_world_functions(w, install, &cache, Some(talks), |f| {
@@ -499,7 +510,9 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &paragon_assets::save
         party.stored_items.insert(s.item, at);
     }
     for &id in &p.new_items {
-        if let Some(item) = world.item_mut(id) {
+        if let Some(entity) = ecs.resource::<Objects>().entity(id)
+            && let Some(mut item) = ecs.get_mut::<ItemData>(entity)
+        {
             item.newly_acquired = true;
         }
     }
@@ -749,14 +762,14 @@ mod tests {
     fn the_cheat_flag_survives_a_save_and_a_load() {
         let mut save = empty_save();
         let mut world = World::default();
-        restore_cheat(&mut world, &save);
+        restore_cheat(&mut world.ecs_mut().resource_mut::<Interface>(), &save);
         assert!(!world.interface().cheat_used);
         world.interface_mut().cheat_used = true;
         save.cheat_used = world.interface().cheat_used;
         let json = serde_json::to_string(&save).unwrap();
         let read: Save = serde_json::from_str(&json).unwrap();
         let mut again = World::default();
-        restore_cheat(&mut again, &read);
+        restore_cheat(&mut again.ecs_mut().resource_mut::<Interface>(), &read);
         assert!(again.interface().cheat_used);
         // A save of Paragon's before the field: the key is absent.
         let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -770,10 +783,10 @@ mod tests {
     fn the_saved_decay_total_is_restored() {
         let mut save = empty_save();
         let mut world = World::default();
-        restore_decay(&mut world, &save);
+        restore_decay(world.ecs_mut().resource_mut::<Deaths>(), &save);
         assert_eq!(world.deaths().decay.total_ms, 60_000.0);
         save.campaign.creature_time_before_decay = Some(90_000);
-        restore_decay(&mut world, &save);
+        restore_decay(world.ecs_mut().resource_mut::<Deaths>(), &save);
         assert_eq!(world.deaths().decay.total_ms, 90_000.0);
     }
 
