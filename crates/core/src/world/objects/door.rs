@@ -3,7 +3,7 @@
 //!
 //! Whether a door blocks is asked live ([`door_blocks`], `CCPlaceable::DoorBlocks` 0x0074BCC0: active, and its state's
 //! BlockVis). Its collision and its fade are written only at three moments, by `UpdateDoorCollision` (0x0074E850,
-//! [`Functions::update_door_collision`]):
+//! [`update_door_collision`]):
 //! 1. a state change in an area (`ForScript_SetPlaceableState` 0x0074F9D0, the placeable's state machine);
 //! 2. its model's entry to the scene (`AddToScene` 0x0074F7A0, which the host's drawing makes as the model is ready,
 //!    [`Functions::on_model_ready`]);
@@ -13,6 +13,7 @@
 //! Between them an alpha effect may write the same fade scale, and keeps it until the next. The door's physics shapes
 //! are the host's (`crates/paragon`'s `movement/ground.rs`), which follows [`door_blocks`] each frame.
 
+use crate::game::Game;
 use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::world::World;
@@ -45,61 +46,54 @@ pub fn door_blocks(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
         && state_row(world, data, o, Some(state)).is_some_and(|row| row.blocks_sight())
 }
 
-impl Functions<'_> {
-    /// `CCPlaceable::UpdateDoorCollision(inScene)` (0x0074E850), for a door only: its fade scale (the object's one,
-    /// `SetFadeScale` through the holder's slot 0x5C) becomes [`OPEN_DOOR_ALPHA`] when it does not block and either
-    /// `in_scene` is set or the game is in neither a conversation nor a cutscene, else 1.0. The collision the same
-    /// answer gives (`SetCollisionBlocking` 0x0074D350) is the host's physics.
-    pub(crate) fn update_door_collision(&mut self, o: u32, in_scene: bool) {
-        if !is_door(self.game.world, self.game.tables, o) {
-            return;
-        }
-        let blocks = door_blocks(self.game.world, self.game.tables, o);
-        let scene_mode = matches!(
-            self.game.world.game_mode_controller().mode(),
-            GameMode::Dialog | GameMode::Cutscene
-        );
-        let open = !blocks && (in_scene || !scene_mode);
-        if let Some(p) = self.game.world.model_state_mut(o) {
-            p.fade_scale = if open { OPEN_DOOR_ALPHA } else { 1.0 };
+fn is_scene_mode(world: &World) -> bool {
+    matches!(
+        world.game_mode_controller().mode(),
+        GameMode::Dialog | GameMode::Cutscene
+    )
+}
+
+/// `CCPlaceable::UpdateDoorCollision(inScene)` (0x0074E850), for a door only: its fade scale (the object's one,
+/// `SetFadeScale` through the holder's slot 0x5C) becomes [`OPEN_DOOR_ALPHA`] when it does not block and either
+/// `in_scene` is set or the game is in neither a conversation nor a cutscene, else 1.0. The collision the same
+/// answer gives (`SetCollisionBlocking` 0x0074D350) is the host's physics.
+pub(crate) fn update_door_collision(game: &mut Game<'_>, o: u32, in_scene: bool) {
+    if !is_door(game.world, game.tables, o) {
+        return;
+    }
+    let blocks = door_blocks(game.world, game.tables, o);
+    let scene_mode = is_scene_mode(game.world);
+    let open = !blocks && (in_scene || !scene_mode);
+    if let Some(p) = game.world.model_state_mut(o) {
+        p.fade_scale = if open { OPEN_DOOR_ALPHA } else { 1.0 };
+    }
+}
+
+/// `GameModeController::ShowRoofsForScene(restore)` (0x006403F0), the doors' side: every placeable of the
+/// controlled creature's area has its door collision and fade written again, with `in_scene` set only when the
+/// scene ends (`restore`) while the mode is still a conversation or a cutscene: so a door is drawn opaque through a
+/// scene and by its state after it. The host calls this as a conversation or a cutscene begins (`restore` false)
+/// and ends (true).
+pub fn show_doors_for_scene(game: &mut Game<'_>, restore: bool) {
+    let scene_mode = is_scene_mode(game.world);
+    let area = crate::game::party::player::controlled_area(game.world);
+    if game
+        .world
+        .get(area)
+        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Area)
+    {
+        return;
+    }
+    for o in game.world.ids() {
+        if game.world.placeable(o).is_some() && game.world.place(o).is_some_and(|p| p.area == area) {
+            update_door_collision(game, o, scene_mode && restore);
         }
     }
+}
 
-    /// `GameModeController::ShowRoofsForScene(restore)` (0x006403F0), the doors' side: every placeable of the
-    /// controlled creature's area has its door collision and fade written again, with `in_scene` set only when the
-    /// scene ends (`restore`) while the mode is still a conversation or a cutscene: so a door is drawn opaque through a
-    /// scene and by its state after it. The host calls this as a conversation or a cutscene begins (`restore` false)
-    /// and ends (true).
+impl Functions<'_> {
     pub fn show_doors_for_scene(&mut self, restore: bool) {
-        let scene_mode = matches!(
-            self.game.world.game_mode_controller().mode(),
-            GameMode::Dialog | GameMode::Cutscene
-        );
-        let area = crate::game::party::player::controlled_area(self.game.world);
-        if self
-            .game
-            .world
-            .get(area)
-            .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Area)
-        {
-            return;
-        }
-        let placeables: Vec<u32> = self
-            .game
-            .world
-            .ids()
-            .into_iter()
-            .filter(|&id| {
-                self.game
-                    .world
-                    .placeable(id)
-                    .zip(self.game.world.place(id))
-                    .is_some_and(|(_, p_place)| p_place.area == area)
-            })
-            .collect();
-        for o in placeables {
-            self.update_door_collision(o, scene_mode && restore);
-        }
+        show_doors_for_scene(&mut self.game, restore);
     }
 }
 

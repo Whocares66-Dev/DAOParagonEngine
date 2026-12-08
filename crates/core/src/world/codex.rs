@@ -5,7 +5,7 @@
 //! What happens, in order: the journal is made with its sections ([`Codex::from_plot_types`]); the plots' load gives
 //! each codex plot its locked article and sorts the codex, numbering the articles from 1 across the sections
 //! (saves.rs); a flag set TRUE with text unlocks its article and marks it unread, telling the module with event 100 and
-//! raising an alert unless the plot is a tutorial ([`Functions::update_codex_entry`], from told.rs); a load unlocks the
+//! raising an alert unless the plot is a tutorial ([`update_codex_entry`], from told.rs); a load unlocks the
 //! articles from the flags alone, unread where the save says; the player's reading clears the marks.
 //!
 //! It stands for `Journal::Journal` 0x006F6350 (the sections), `Journal::AddCodexEntry` 0x006F4150,
@@ -16,7 +16,7 @@
 //! loading mode; `AddUberCodexAlert` 0x006290E0) are the interface's: an update tells them to the host
 //! ([`crate::world::World::tell`]).
 
-use crate::scripting::commands::Functions;
+use crate::game::Game;
 use crate::scripting::events::EventData;
 
 /// The event `UpdateCodexEntry` queues to the module (the type stored at CScriptEvent +0, 0x006F45xx: 100), string 0
@@ -319,44 +319,41 @@ impl Codex {
     }
 }
 
-impl Functions<'_> {
-    /// `Journal::UpdateCodexEntry` whole (0x006F42D0): the codex updated, and with `notify` the event 100 queued to the
-    /// module (`AddEventDeltaTime(0, 0, module, module, 10, event)`, 0x006F4xxx) with the resref, whether the entry was
-    /// just unlocked, the entry's name string id and the text's. The alert it asks for is returned for the host to
-    /// raise. The exe sends the event only when the client app's +0x1AC is set (unread; here: a module exists).
-    pub fn update_codex_entry(
-        &mut self,
-        resref: &str,
-        flag: usize,
-        text: u32,
-        updated: bool,
-        notify: bool,
-        uber: bool,
-    ) -> Option<CodexUpdate> {
-        let update = self
-            .game
-            .world
-            .plots_mut()
-            .journal
-            .codex
-            .update_entry(resref, flag, text, updated, notify, uber)?;
-        // `AddCodexAlert` does nothing in game mode 9 (the loading mode, 0x00629D00); the banner has no such test.
-        let loading = self.game.world.game_mode_controller().mode() == crate::gui::GameMode::Loading;
-        if update.alert == Some(CodexAlert::Banner) || (update.alert.is_some() && !loading) {
-            self.game.world.tell(update.clone());
-        }
-        if notify {
-            let module = self.game.world.module();
-            let mut e = EventData::new(CODEX_UPDATED_EVENT);
-            e.creator = module;
-            e.target = module;
-            e.data.set_strings(vec![resref.to_owned()]);
-            e.data
-                .set_ints(vec![i32::from(update.was_locked), update.name as i32, text as i32]);
-            self.game.world.add_event_now(module, e);
-        }
-        Some(update)
+/// `Journal::UpdateCodexEntry` whole (0x006F42D0): the codex updated, and with `notify` the event 100 queued to the
+/// module (`AddEventDeltaTime(0, 0, module, module, 10, event)`, 0x006F4xxx) with the resref, whether the entry was
+/// just unlocked, the entry's name string id and the text's. The alert it asks for is returned for the host to
+/// raise. The exe sends the event only when the client app's +0x1AC is set (unread; here: a module exists).
+pub fn update_codex_entry(
+    game: &mut Game<'_>,
+    resref: &str,
+    flag: usize,
+    text: u32,
+    updated: bool,
+    notify: bool,
+    uber: bool,
+) -> Option<CodexUpdate> {
+    let update = game
+        .world
+        .plots_mut()
+        .journal
+        .codex
+        .update_entry(resref, flag, text, updated, notify, uber)?;
+    // `AddCodexAlert` does nothing in game mode 9 (the loading mode, 0x00629D00); the banner has no such test.
+    let loading = game.world.game_mode_controller().mode() == crate::gui::GameMode::Loading;
+    if update.alert == Some(CodexAlert::Banner) || (update.alert.is_some() && !loading) {
+        game.world.tell(update.clone());
     }
+    if notify {
+        let module = game.world.module();
+        let mut e = EventData::new(CODEX_UPDATED_EVENT);
+        e.creator = module;
+        e.target = module;
+        e.data.set_strings(vec![resref.to_owned()]);
+        e.data
+            .set_ints(vec![i32::from(update.was_locked), update.name as i32, text as i32]);
+        game.world.add_event_now(module, e);
+    }
+    Some(update)
 }
 
 #[cfg(test)]
@@ -619,7 +616,7 @@ mod tests {
         let mut w = world_with_entry();
         let before = w.plots().journal.codex.clone();
         assert_eq!(
-            crate::scripting::delivery::functions(&mut w).update_codex_entry("cod_none", 0, 5, true, true, true),
+            update_codex_entry(&mut Game::new(&mut w, None, None), "cod_none", 0, 5, true, true, true),
             None
         );
         assert_eq!(w.plots().journal.codex, before);
@@ -653,9 +650,7 @@ mod tests {
     #[test]
     fn update_codex_entry_without_notify_raises_nothing() {
         let mut w = world_with_entry();
-        let u = crate::scripting::delivery::functions(&mut w)
-            .update_codex_entry("cod_a", 0, 5, true, false, true)
-            .unwrap();
+        let u = update_codex_entry(&mut Game::new(&mut w, None, None), "cod_a", 0, 5, true, false, true).unwrap();
         assert_eq!(u.alert, None);
         assert!(w.told::<CodexUpdate>().is_empty());
         assert!(codex_events(&w).is_empty());
@@ -667,9 +662,9 @@ mod tests {
     fn update_codex_entry_an_open_entry_gets_the_plain_alert() {
         for uber in [false, true] {
             let mut w = world_with_entry();
-            let mut f = crate::scripting::delivery::functions(&mut w);
-            f.update_codex_entry("cod_a", 0, 5, false, false, false);
-            let u = f.update_codex_entry("cod_a", 1, 6, true, true, uber).unwrap();
+            let mut game = Game::new(&mut w, None, None);
+            update_codex_entry(&mut game, "cod_a", 0, 5, false, false, false);
+            let u = update_codex_entry(&mut game, "cod_a", 1, 6, true, true, uber).unwrap();
             assert!(!u.was_locked);
             assert_eq!(u.alert, Some(CodexAlert::Entry));
             assert_eq!(w.told::<CodexUpdate>(), [u]);
@@ -683,9 +678,7 @@ mod tests {
     fn update_codex_entry_a_locked_entry_gets_the_banner_only_with_uber() {
         for (uber, alert) in [(true, CodexAlert::Banner), (false, CodexAlert::Entry)] {
             let mut w = world_with_entry();
-            let u = crate::scripting::delivery::functions(&mut w)
-                .update_codex_entry("cod_a", 0, 5, true, true, uber)
-                .unwrap();
+            let u = update_codex_entry(&mut Game::new(&mut w, None, None), "cod_a", 0, 5, true, true, uber).unwrap();
             assert!(u.was_locked);
             assert_eq!(u.alert, Some(alert));
             assert_eq!((u.resref.as_str(), u.name), ("cod_a", 10));
@@ -698,7 +691,7 @@ mod tests {
     #[test]
     fn update_codex_entry_queues_the_event_to_the_module_now() {
         let mut w = world_with_entry();
-        crate::scripting::delivery::functions(&mut w).update_codex_entry("cod_a", 0, 5, true, true, false);
+        update_codex_entry(&mut Game::new(&mut w, None, None), "cod_a", 0, 5, true, true, false);
         let module = w.module();
         let [(to, q)]: [(u32, Queued); 1] = codex_events(&w).try_into().expect("one event");
         assert_eq!(to, module);
@@ -712,9 +705,9 @@ mod tests {
     #[test]
     fn update_codex_entry_fills_the_event_with_resref_unlock_name_and_text() {
         let mut w = world_with_entry();
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        f.update_codex_entry("cod_a", 0, 5, true, true, false);
-        f.update_codex_entry("cod_a", 1, 6, true, true, false);
+        let mut game = Game::new(&mut w, None, None);
+        update_codex_entry(&mut game, "cod_a", 0, 5, true, true, false);
+        update_codex_entry(&mut game, "cod_a", 1, 6, true, true, false);
         let events = codex_events(&w);
         assert_eq!(events.len(), 2);
         let mut ints: Vec<Vec<i32>> = events.iter().map(|(_, q)| q.event.data.ints().to_vec()).collect();
@@ -735,15 +728,13 @@ mod tests {
             w
         };
         let mut w = loading();
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        f.update_codex_entry("cod_a", 0, 5, true, true, false);
-        f.update_codex_entry("cod_a", 1, 6, true, true, false);
+        let mut game = Game::new(&mut w, None, None);
+        update_codex_entry(&mut game, "cod_a", 0, 5, true, true, false);
+        update_codex_entry(&mut game, "cod_a", 1, 6, true, true, false);
         assert!(w.told::<CodexUpdate>().is_empty());
         assert_eq!(codex_events(&w).len(), 2);
         let mut w = loading();
-        let u = crate::scripting::delivery::functions(&mut w)
-            .update_codex_entry("cod_a", 0, 5, true, true, true)
-            .unwrap();
+        let u = update_codex_entry(&mut Game::new(&mut w, None, None), "cod_a", 0, 5, true, true, true).unwrap();
         assert_eq!(w.told::<CodexUpdate>(), [u]);
     }
 

@@ -19,7 +19,7 @@
 //! door and whether it is removed when dead are the install's ([`PlaceableTypes`]).
 
 use crate::ai::pathfinding::placeable_patch::WalkPatch;
-use crate::scripting::commands::Functions;
+use crate::game::Game;
 use crate::world::World;
 use crate::world::doors::{facing_direction, patch_index};
 use crate::world::objects::placeable::Placeable;
@@ -195,49 +195,36 @@ impl World {
     }
 }
 
-impl Functions<'_> {
-    /// `CCPlaceable::AddToScene` (0x0074F7A0), its walk grid's part: where the collision mask is still the
-    /// constructor's -1 and the model has a physics object, the mask becomes the object's groups mask and the current
-    /// state's patch is stamped (0x0074F867), with no test of activity. A placeable whose type has no model keeps -1.
-    pub(crate) fn add_to_scene_walk_patch(&mut self, o: u32) {
-        let Some(appearance) = self
-            .game
-            .world
-            .placeable(o)
-            .and(self.game.world.model_state(o))
-            .map(|m| m.appearance)
-        else {
-            return;
-        };
-        let Some(mask) = self.game.tables.and_then(|d| d.placeable_groups_mask(appearance)) else {
-            return;
-        };
-        let first = self
-            .game
-            .world
-            .placeable_mut(o)
-            .is_some_and(|p| p.take_collision_mask(mask));
-        if first {
-            self.game.world.apply_current_walk_patch(o, PatchWrite::Stamp);
-        }
-    }
+fn placeable_appearance(world: &World, o: u32) -> Option<i32> {
+    world.placeable(o)?;
+    Some(world.model_state(o)?.appearance)
+}
 
-    /// `CCPlaceable::SetCurrentHealth` (0x0074E8E0), its walk grid's part: a health below 1 for a type removed when
-    /// dead lifts the current state's patch (0x0074E91D), before the health is stored, so a placeable already dead has
-    /// none to lift and one alive loses it.
-    pub(crate) fn lift_walk_patch_at_death(&mut self, o: u32, health: i32) {
-        let Some(appearance) = self
-            .game
-            .world
-            .placeable(o)
-            .and(self.game.world.model_state(o))
-            .map(|m| m.appearance)
-        else {
-            return;
-        };
-        if health < 1 && crate::world::objects::placeable::removed_when_dead(self.game.tables, appearance) {
-            self.game.world.apply_current_walk_patch(o, PatchWrite::Lift);
-        }
+/// `CCPlaceable::AddToScene` (0x0074F7A0), its walk grid's part: where the collision mask is still the
+/// constructor's -1 and the model has a physics object, the mask becomes the object's groups mask and the current
+/// state's patch is stamped (0x0074F867), with no test of activity. A placeable whose type has no model keeps -1.
+pub(crate) fn add_to_scene_walk_patch(game: &mut Game<'_>, o: u32) {
+    let Some(appearance) = placeable_appearance(game.world, o) else {
+        return;
+    };
+    let Some(mask) = game.tables.and_then(|d| d.placeable_groups_mask(appearance)) else {
+        return;
+    };
+    let first = game.world.placeable_mut(o).is_some_and(|p| p.take_collision_mask(mask));
+    if first {
+        game.world.apply_current_walk_patch(o, PatchWrite::Stamp);
+    }
+}
+
+/// `CCPlaceable::SetCurrentHealth` (0x0074E8E0), its walk grid's part: a health below 1 for a type removed when
+/// dead lifts the current state's patch (0x0074E91D), before the health is stored, so a placeable already dead has
+/// none to lift and one alive loses it.
+pub(crate) fn lift_walk_patch_at_death(game: &mut Game<'_>, o: u32, health: i32) {
+    let Some(appearance) = placeable_appearance(game.world, o) else {
+        return;
+    };
+    if health < 1 && crate::world::objects::placeable::removed_when_dead(game.tables, appearance) {
+        game.world.apply_current_walk_patch(o, PatchWrite::Lift);
     }
 }
 

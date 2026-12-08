@@ -27,8 +27,10 @@
 //! 0x00700B90 and `RaisePreTransitionEvent` 0x00700830, `RaisePostTransitionEvent` 0x007008D0,
 //! `ForScript_WorldMapCompleteRandomEncounter` 0x00700A60, `HandleMessage_WorldMapClosedMessage` 0x00700610.
 
+use crate::game::Game;
 use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
+use crate::scripting::delivery;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -99,7 +101,7 @@ impl WorldMap {
 impl World {
     /// The click: [`Functions::world_map_travel`] with the world's own script machine.
     pub fn world_map_travel(&mut self, from_area: &str, index: usize) -> bool {
-        crate::scripting::delivery::functions(self).world_map_travel(from_area, index)
+        world_map_travel(&mut Game::new(self, None, None), from_area, index)
     }
 
     /// `WorldMapStartTravelling` (`WorldMap::StartTravelling` 0x00700990), in its order: the encounter's area and
@@ -112,25 +114,27 @@ impl World {
         let encounter = !area.is_empty() && !waypoint.is_empty();
         let destination = self.world_map().last_clicked_pin;
         self.build_travel_path(destination, encounter, start);
-        self.world_map_mut().journey.state = if encounter {
+        let map = self.world_map_mut();
+        map.journey.state = if encounter {
             TravelState::ToEncounter
         } else {
             TravelState::ToDestination
         };
-        self.world_map_mut().open_screen();
+        map.open_screen();
     }
 
     /// `ScriptBackend::ForScript_WorldMapCompleteRandomEncounter` (0x00700A60): the journey goes on to the destination,
     /// and the map is asked up again (`OpenPrimaryWorldMap`). No test that an encounter was under way; the stored area
     /// and waypoint stay.
     pub fn world_map_complete_random_encounter(&mut self) {
-        self.world_map_mut().journey.state = TravelState::ToDestination;
-        self.world_map_mut().open_screen();
+        let map = self.world_map_mut();
+        map.journey.state = TravelState::ToDestination;
+        map.open_screen();
     }
 
     /// The movie's pre-transition: [`Functions::world_map_pre_transition`] with the world's own script machine.
     pub fn world_map_pre_transition(&mut self) -> bool {
-        crate::scripting::delivery::functions(self).world_map_pre_transition()
+        world_map_pre_transition(&mut Game::new(self, None, None))
     }
 
     /// Step 2 of an area load (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, the CALL at 0x006C8FE1): with the world map
@@ -150,7 +154,7 @@ impl World {
 
     /// The movie's close: [`Functions::world_map_closed`] with the world's own script machine.
     pub fn world_map_closed(&mut self, kind: i32) {
-        crate::scripting::delivery::functions(self).world_map_closed(kind);
+        world_map_closed(&mut Game::new(self, None, None), kind);
     }
 
     /// Whether the loading screen is the world map (`GameModeLoading` +0x14C is 0x10, tested at 0x006C8FBA): the load's
@@ -172,9 +176,9 @@ impl World {
             return None;
         }
         let wm = self.world_map();
-        let (_, map) = wm.primary()?;
+        let (map_id, map) = wm.primary()?;
         let destination = wm.pin(*map.pins.get(index)?)?;
-        let from = wm.primary().and_then(|(id, _)| wm.first_pin_of_area(id, from_area));
+        let from = wm.first_pin_of_area(map_id, from_area);
         let from_pin = from.and_then(|id| wm.pin(id));
         // `RaiseBeginTravelEvent` 0x007006F0 stores only the target (0x0070076A): the creator stays invalid.
         let mut event = EventData::new(BEGIN_TRAVEL);
@@ -224,10 +228,11 @@ impl World {
     /// cancel), the module its creator (0x00700696). With the scene gone the screen is down and there is no movie to
     /// wait on.
     fn end_journey(&mut self, kind: i32) -> EventData {
-        self.world_map_mut().journey.transition_begun = false;
-        self.world_map_mut().journey.state = TravelState::Idle;
-        self.world_map_mut().close_screen();
-        self.world_map_mut().load_hold.forget_movie();
+        let map = self.world_map_mut();
+        map.journey.transition_begun = false;
+        map.journey.state = TravelState::Idle;
+        map.close_screen();
+        map.load_hold.forget_movie();
         let module = self.module();
         let mut event = EventData::new(WORLD_MAP_CLOSED);
         event.creator = module;
@@ -237,40 +242,52 @@ impl World {
     }
 }
 
+/// The movie's `AreaTransition <area> <index>` (`GameModeGUI::HandleMessage_AreaTransitionMessage` 0x007180E0):
+/// BEGIN_TRAVEL delivered to the module, its script run before this returns (`AIMaster::DeliverNow`, the CALL at
+/// 0x00700812), so the travel it starts is under way when the message's handler returns. False where nothing was
+/// raised: another mode than the GUI's, no primary map, or no pin at the index.
+pub fn world_map_travel(game: &mut Game<'_>, from_area: &str, index: usize) -> bool {
+    let Some(event) = game.world.begin_travel_event(from_area, index) else {
+        return false;
+    };
+    let module = game.world.module();
+    delivery::through_functions(game, |f| f.run_event_script(module, event));
+    true
+}
+
+/// The movie's `WorldMapPreTransition` (0x00700B90): the journey's transition begun and, on the way to the
+/// destination, PRETRANSITION (92) delivered to the module with no arguments, the module its target and no creator
+/// (`RaisePreTransitionEvent` 0x00700830, `AIMaster::DeliverNow` at 0x007008AE). Every message acts; true always
+/// (the handler's answer).
+pub fn world_map_pre_transition(game: &mut Game<'_>) -> bool {
+    if game.world.begin_transition() {
+        let module = game.world.module();
+        let mut event = EventData::new(PRE_TRANSITION);
+        event.creator = OBJECT_INVALID;
+        event.target = module;
+        delivery::through_functions(game, |f| f.run_event_script(module, event));
+    }
+    true
+}
+
+/// The movie's `WorldMapClosed <n>` (0x00700610): the journey ended and WORLD_MAP_CLOSED delivered to the module
+/// (`AIMaster::DeliverNow` at 0x007006C6).
+pub fn world_map_closed(game: &mut Game<'_>, kind: i32) {
+    let event = game.world.end_journey(kind);
+    let module = game.world.module();
+    delivery::through_functions(game, |f| f.run_event_script(module, event));
+}
+
 impl Functions<'_> {
-    /// The movie's `AreaTransition <area> <index>` (`GameModeGUI::HandleMessage_AreaTransitionMessage` 0x007180E0):
-    /// BEGIN_TRAVEL delivered to the module, its script run before this returns (`AIMaster::DeliverNow`, the CALL at
-    /// 0x00700812), so the travel it starts is under way when the message's handler returns. False where nothing was
-    /// raised: another mode than the GUI's, no primary map, or no pin at the index.
     pub fn world_map_travel(&mut self, from_area: &str, index: usize) -> bool {
-        let Some(event) = self.game.world.begin_travel_event(from_area, index) else {
-            return false;
-        };
-        let module = self.game.world.module();
-        self.run_event_script(module, event);
-        true
+        world_map_travel(&mut self.game, from_area, index)
     }
 
-    /// The movie's `WorldMapPreTransition` (0x00700B90): the journey's transition begun and, on the way to the
-    /// destination, PRETRANSITION (92) delivered to the module with no arguments, the module its target and no creator
-    /// (`RaisePreTransitionEvent` 0x00700830, `AIMaster::DeliverNow` at 0x007008AE). Every message acts; true always
-    /// (the handler's answer).
     pub fn world_map_pre_transition(&mut self) -> bool {
-        if self.game.world.begin_transition() {
-            let module = self.game.world.module();
-            let mut event = EventData::new(PRE_TRANSITION);
-            event.creator = OBJECT_INVALID;
-            event.target = module;
-            self.run_event_script(module, event);
-        }
-        true
+        world_map_pre_transition(&mut self.game)
     }
 
-    /// The movie's `WorldMapClosed <n>` (0x00700610): the journey ended and WORLD_MAP_CLOSED delivered to the module
-    /// (`AIMaster::DeliverNow` at 0x007006C6).
     pub fn world_map_closed(&mut self, kind: i32) {
-        let event = self.game.world.end_journey(kind);
-        let module = self.game.world.module();
-        self.run_event_script(module, event);
+        world_map_closed(&mut self.game, kind);
     }
 }

@@ -2,8 +2,11 @@
 //! use points, its body bag's visibility, its container's answers. Its state machine is [`super::placeable`], a door's
 //! collision and fade [`super::door`].
 
-use super::placeable::{placeable_action, state_of};
+use super::door;
+use super::placeable::{for_script_set_placeable_state, placeable_action, state_of};
+use super::walk_patch;
 use crate::ai::ai_level;
+use crate::game::Game;
 use crate::game::effects::projectiles;
 use crate::game::effects::shimmer;
 use crate::game::party::selection;
@@ -21,117 +24,124 @@ use crate::world::interact;
 use crate::world::objects::script_commands;
 use crate::world::state::object::ObjectType;
 
+/// `CCPlaceable::RefreshActionLabels` (0x0074C760): the two texts the pointer shows for the actions its state
+/// offers (`GetAction` 0 and 1), kept in the placeable's strings as `action_label` and `action_label_2`. Each is
+/// the text of its row of placeable_interactions (table 100): the `StrRef` (the `DisabledStrRef` for the first when
+/// `enabled` is clear) when that is set, else "?" and the row's `Label` (`DisabledLabel` likewise); an action of 0
+/// leaves its label empty. The second always reads the enabled columns. Nothing happens without the rules.
+pub fn refresh_action_labels(game: &mut Game<'_>, o: u32, enabled: bool) {
+    let Some(data) = game.tables else { return };
+    let label = |id: i32, strref: &str, name: &str| -> String {
+        if id == 0 {
+            return String::new();
+        }
+        match data.m2da_int(100, strref, id, "").filter(|&s| s != 0) {
+            Some(s) => data.string(s).unwrap_or_default(),
+            None => format!("?{}", data.m2da_string(100, name, id, "").unwrap_or_default()),
+        }
+    };
+    let (first, second) = (
+        placeable_action(game.world, game.tables, o, 0),
+        placeable_action(game.world, game.tables, o, 1),
+    );
+    let (s0, l0) = if enabled {
+        ("StrRef", "Label")
+    } else {
+        ("DisabledStrRef", "DisabledLabel")
+    };
+    let texts = (label(first, s0, l0), label(second, "StrRef", "Label"));
+    if let Some(p) = game.world.placeable_mut(o) {
+        p.labels.primary_action.text = Some(texts.0);
+        p.labels.secondary_action.text = Some(texts.1);
+    }
+}
+
+/// `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back (`OnModelReadyCallback` 0x007520E0)
+/// with whether it failed: a failed one does nothing. Else the model is placed at the placeable's place (+0x120,
+/// 0x00752007) and turned by its loaded quaternion (+0x140, 0x00752015,
+/// [`crate::world::state::object::place::Place::rotation`]) and given its type's `BlendTree` (placeable_types, hash
+/// 0x70F463FA, AnimBase slot 0x8C at 0x00752068): the host's drawing. Then the stored state is applied again with
+/// the instant flag (0x00752076, [`for_script_set_placeable_state`]), the use points are collected
+/// (`CollectNodePoints` 0x00751EA0 at 0x0075207D, [`collect_node_points`]), the activity is set to what
+/// `IsActive` answers (slot 0x140 at 0x00752096, `CCPlaceable::SetActive` 0x0074F200: `CCObject::SetActive`
+/// 0x00698CD0, [`crate::world::objects::script_commands::set_active`], which clears a deactivation pending and so
+/// leaves such a placeable inactive, then the walk patch) and the top height stored (+0x6C8, `GetModelTopHeight`
+/// 0x0074CC80, which [`super::get_height`] answers from the model's being made). The model-ready byte +0x6D4 it
+/// sets is read by nothing but the copy (0x007525A4).
+///
+/// The model's entry to the scene (`AddToScene` 0x0074F7A0) comes with it: its collision mask taken and its patch
+/// stamped the first time ([`walk_patch::add_to_scene_walk_patch`]) before the state is applied and the activity
+/// set, so an inactive placeable's stamp is lifted again by its `SetActive(0)`; its door collision and fade last.
+pub fn on_model_ready(game: &mut Game<'_>, o: u32, failed: bool) {
+    if failed {
+        return;
+    }
+    walk_patch::add_to_scene_walk_patch(game, o);
+    let Some(state) = game.world.get(o).map(|_| state_of(game.world.placeable(o))) else {
+        return;
+    };
+    // 0x00752071 `PUSH 0x1`: at once.
+    for_script_set_placeable_state(game, o, state, true);
+    collect_node_points(game, o); // 0x0075207D
+    if let Some(active) = game
+        .world
+        .activity(o)
+        .map(crate::world::state::activity::Activity::is_active)
+    {
+        // 0x00752096: the whole `SetActive`, not the byte alone.
+        script_commands::set_active(game, o, active);
+    }
+    // The model's entry to the scene (`AddToScene` 0x0074F7A0), which the host's drawing makes with its readiness:
+    // its last act is the door's collision and fade (`UpdateDoorCollision(0)`).
+    door::update_door_collision(game, o, false);
+}
+
+/// `CCPlaceable::CollectNodePoints` (0x00751EA0), run once as the placeable's model is made (`OnModelReady`
+/// 0x00751FB0 at 0x0075207D, the model by then placed at +0x120 and turned by +0x140): each use-point node of the
+/// model (`GetUsePointCount`, the model object's slot 0x128 at 0x00751EF1, then `GetUsePointNode`, slot 0x12C at
+/// 0x00751F1F, for each index in turn) gives its world translation and w (the node's slot 0x10 at 0x00751F2D,
+/// `ObjectNode::UpdateAndGetWorldTranslation` 0x0055DE20: the fourth column of its world matrix), and
+/// [`node_point`] of that is added to the placeable's list (+0x698, `push_back` at 0x00751F8B). The list is not
+/// emptied first, so a model made again adds its points after the ones held.
+///
+/// The nodes are the host's ([`crate::world::game::Data::use_points`], in the model's frame), put through the
+/// placement the model was just given: the placeable's place and loaded quaternion.
+///
+/// Left: a use-point node below a node the state's animation moves is taken where the model file rests it; the code
+/// read does not settle the pose the model object holds when its transforms are updated here (0x0055DE32).
+pub(crate) fn collect_node_points(game: &mut Game<'_>, o: u32) {
+    let Some(appearance) = game.world.model_state(o).map(|p| p.appearance) else {
+        return;
+    };
+    let nodes = game.tables.map_or_default(|d| d.use_points(appearance));
+    let Some(at) = game.world.place(o) else { return };
+    let placed = Mat4::from_quaternion_translation(at.rotation, at.position);
+    // The placeable's own list: `CollectNodePoints` is a `CCPlaceable` method, called only for one.
+    let Some(placeable) = game.world.placeable_mut(o) else {
+        return;
+    };
+    placeable.use_points.extend(
+        nodes
+            .into_iter()
+            .map(|Vec3 { x, y, z }| node_point(placed.multiply_vector4([x, y, z, 1.0]))),
+    );
+}
+
+pub(crate) fn object_field_word(world: &World, o: u32, key: &str, default: i32) -> i32 {
+    world.object_field(o, key).and_then(|v| v.word()).unwrap_or(default)
+}
+
 impl Functions<'_> {
-    /// `CCPlaceable::RefreshActionLabels` (0x0074C760): the two texts the pointer shows for the actions its state
-    /// offers (`GetAction` 0 and 1), kept in the placeable's strings as `action_label` and `action_label_2`. Each is
-    /// the text of its row of placeable_interactions (table 100): the `StrRef` (the `DisabledStrRef` for the first when
-    /// `enabled` is clear) when that is set, else "?" and the row's `Label` (`DisabledLabel` likewise); an action of 0
-    /// leaves its label empty. The second always reads the enabled columns. Nothing happens without the rules.
     pub fn refresh_action_labels(&mut self, o: u32, enabled: bool) {
-        let Some(data) = self.game.tables else { return };
-        let label = |id: i32, strref: &str, name: &str| -> String {
-            if id == 0 {
-                return String::new();
-            }
-            match data.m2da_int(100, strref, id, "").filter(|&s| s != 0) {
-                Some(s) => data.string(s).unwrap_or_default(),
-                None => format!("?{}", data.m2da_string(100, name, id, "").unwrap_or_default()),
-            }
-        };
-        let (first, second) = (
-            placeable_action(self.game.world, self.game.tables, o, 0),
-            placeable_action(self.game.world, self.game.tables, o, 1),
-        );
-        let (s0, l0) = if enabled {
-            ("StrRef", "Label")
-        } else {
-            ("DisabledStrRef", "DisabledLabel")
-        };
-        let texts = (label(first, s0, l0), label(second, "StrRef", "Label"));
-        if let Some(p) = self.game.world.placeable_mut(o) {
-            p.labels.primary_action.text = Some(texts.0);
-            p.labels.secondary_action.text = Some(texts.1);
-        }
+        refresh_action_labels(&mut self.game, o, enabled);
     }
 
-    /// `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back (`OnModelReadyCallback` 0x007520E0)
-    /// with whether it failed: a failed one does nothing. Else the model is placed at the placeable's place (+0x120,
-    /// 0x00752007) and turned by its loaded quaternion (+0x140, 0x00752015,
-    /// [`crate::world::state::object::place::Place::rotation`]) and given its type's `BlendTree` (placeable_types, hash
-    /// 0x70F463FA, AnimBase slot 0x8C at 0x00752068): the host's drawing. Then the stored state is applied again with
-    /// the instant flag (0x00752076, [`Functions::for_script_set_placeable_state`]), the use points are collected
-    /// (`CollectNodePoints` 0x00751EA0 at 0x0075207D, [`Functions::collect_node_points`]), the activity is set to what
-    /// `IsActive` answers (slot 0x140 at 0x00752096, `CCPlaceable::SetActive` 0x0074F200: `CCObject::SetActive`
-    /// 0x00698CD0, [`crate::world::objects::script_commands::set_active`], which clears a deactivation pending and so
-    /// leaves such a placeable inactive, then the walk patch) and the top height stored (+0x6C8, `GetModelTopHeight`
-    /// 0x0074CC80, which [`super::get_height`] answers from the model's being made). The model-ready byte +0x6D4 it
-    /// sets is read by nothing but the copy (0x007525A4).
-    ///
-    /// The model's entry to the scene (`AddToScene` 0x0074F7A0) comes with it: its collision mask taken and its patch
-    /// stamped the first time ([`Functions::add_to_scene_walk_patch`]) before the state is applied and the activity
-    /// set, so an inactive placeable's stamp is lifted again by its `SetActive(0)`; its door collision and fade last.
     pub fn on_model_ready(&mut self, o: u32, failed: bool) {
-        if failed {
-            return;
-        }
-        self.add_to_scene_walk_patch(o);
-        let Some(state) = self.game.world.get(o).map(|_| state_of(self.game.world.placeable(o))) else {
-            return;
-        };
-        // 0x00752071 `PUSH 0x1`: at once.
-        self.for_script_set_placeable_state(o, state, true);
-        self.collect_node_points(o); // 0x0075207D
-        if let Some(active) = self
-            .game
-            .world
-            .activity(o)
-            .map(crate::world::state::activity::Activity::is_active)
-        {
-            // 0x00752096: the whole `SetActive`, not the byte alone.
-            script_commands::set_active(&mut self.game, o, active);
-        }
-        // The model's entry to the scene (`AddToScene` 0x0074F7A0), which the host's drawing makes with its readiness:
-        // its last act is the door's collision and fade (`UpdateDoorCollision(0)`).
-        self.update_door_collision(o, false);
-    }
-
-    /// `CCPlaceable::CollectNodePoints` (0x00751EA0), run once as the placeable's model is made (`OnModelReady`
-    /// 0x00751FB0 at 0x0075207D, the model by then placed at +0x120 and turned by +0x140): each use-point node of the
-    /// model (`GetUsePointCount`, the model object's slot 0x128 at 0x00751EF1, then `GetUsePointNode`, slot 0x12C at
-    /// 0x00751F1F, for each index in turn) gives its world translation and w (the node's slot 0x10 at 0x00751F2D,
-    /// `ObjectNode::UpdateAndGetWorldTranslation` 0x0055DE20: the fourth column of its world matrix), and
-    /// [`node_point`] of that is added to the placeable's list (+0x698, `push_back` at 0x00751F8B). The list is not
-    /// emptied first, so a model made again adds its points after the ones held.
-    ///
-    /// The nodes are the host's ([`crate::world::game::Data::use_points`], in the model's frame), put through the
-    /// placement the model was just given: the placeable's place and loaded quaternion.
-    ///
-    /// Left: a use-point node below a node the state's animation moves is taken where the model file rests it; the code
-    /// read does not settle the pose the model object holds when its transforms are updated here (0x0055DE32).
-    pub(crate) fn collect_node_points(&mut self, o: u32) {
-        let Some(appearance) = self.game.world.model_state(o).map(|p| p.appearance) else {
-            return;
-        };
-        let nodes = self.game.tables.map_or_default(|d| d.use_points(appearance));
-        let Some(at) = self.game.world.place(o) else { return };
-        let placed = Mat4::from_quaternion_translation(at.rotation, at.position);
-        // The placeable's own list: `CollectNodePoints` is a `CCPlaceable` method, called only for one.
-        let Some(placeable) = self.game.world.placeable_mut(o) else {
-            return;
-        };
-        placeable.use_points.extend(
-            nodes
-                .into_iter()
-                .map(|Vec3 { x, y, z }| node_point(placed.multiply_vector4([x, y, z, 1.0]))),
-        );
+        on_model_ready(&mut self.game, o, failed);
     }
 
     pub(crate) fn state_of(&self, o: u32, key: &str, default: i32) -> i32 {
-        self.game
-            .world
-            .object_field(o, key)
-            .and_then(|v| v.word())
-            .unwrap_or(default)
+        object_field_word(self.game.world, o, key, default)
     }
 }
 
@@ -231,90 +241,99 @@ pub const TREASURE_CATEGORY: &str = "placeable.container.treasure_category";
 /// A placeable's saved body-bag flag (+0x600, `SetIsBodyBag` 0x0074BD70; SaveToStruct 0x0074D600 writes it as field
 /// 0x40D9, non-zero as 1).
 pub const IS_BODY_BAG: &str = "placeable.container.is_body_bag";
-impl Functions<'_> {
-    /// Part of `CCPlaceable::SetCurrentHealth`: `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73): at health below
-    /// 1 a placeable with no items is made not interactive (`SetObjectInteractive(0)`), and one whose type is removed
-    /// when dead (`IsRemovedWhenDead` 0x0074D1B0) has its walk patch taken out
-    /// ([`Functions::lift_walk_patch_at_death`]) and its collision off, which the host reads from the health
-    /// ([`placeable_shapes`]); then the health is stored. Anything not a placeable keeps the plain value.
-    ///
-    /// The health is stored last (0x0074E92F), so `ApplyWalkPatch` (0x0074DBA0) tests the health before the call
-    /// (0x0074DBC3): a placeable already dead has no patch to take out, one alive loses it.
-    ///
-    /// A save's load hands the saved health to it too (`CCPlaceable::LoadFromStruct` 0x0074FE30, `SetCurrentHealth(v,
-    /// 1)` through slot 0x124), before the placeable enters its area: the lift then finds no grid
-    /// (`World::apply_walk_patch`'s waiting placeable).
-    pub fn set_placeable_current_health(&mut self, o: u32, health: i32) {
-        let Some(p) = self.game.world.get(o) else { return };
-        if p.kind == ObjectType::Placeable && health < 1 && self.game.world.holdings(o).is_none_or(is_inventory_empty) {
-            shimmer::set_object_interactive(&mut self.game, o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
-        }
-        self.lift_walk_patch_at_death(o, health); // CALL 0x0074DBA0 at 0x0074E91D
-        if let Some(h) = self.game.world.placeable_mut(o) {
-            h.durability.health = health;
-        }
+/// Part of `CCPlaceable::SetCurrentHealth`: `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73): at health below
+/// 1 a placeable with no items is made not interactive (`SetObjectInteractive(0)`), and one whose type is removed
+/// when dead (`IsRemovedWhenDead` 0x0074D1B0) has its walk patch taken out
+/// ([`walk_patch::lift_walk_patch_at_death`]) and its collision off, which the host reads from the health
+/// ([`placeable_shapes`]); then the health is stored. Anything not a placeable keeps the plain value.
+///
+/// The health is stored last (0x0074E92F), so `ApplyWalkPatch` (0x0074DBA0) tests the health before the call
+/// (0x0074DBC3): a placeable already dead has no patch to take out, one alive loses it.
+///
+/// A save's load hands the saved health to it too (`CCPlaceable::LoadFromStruct` 0x0074FE30, `SetCurrentHealth(v,
+/// 1)` through slot 0x124), before the placeable enters its area: the lift then finds no grid
+/// (`World::apply_walk_patch`'s waiting placeable).
+pub fn set_placeable_current_health(game: &mut Game<'_>, o: u32, health: i32) {
+    let Some(p) = game.world.get(o) else { return };
+    if p.kind == ObjectType::Placeable && health < 1 && game.world.holdings(o).is_none_or(is_inventory_empty) {
+        shimmer::set_object_interactive(game, o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
     }
+    walk_patch::lift_walk_patch_at_death(game, o, health); // CALL 0x0074DBA0 at 0x0074E91D
+    if let Some(h) = game.world.placeable_mut(o) {
+        h.durability.health = health;
+    }
+}
 
-    /// Part of `CCPlaceable::OnItemAdded`: `CCPlaceable::OnItemAdded` (0x0074BE00): after `ItemPossessor::OnItemAdded`
-    /// (0x00763390: the item's holder noted, INVENTORY_ADDED raised, both the caller's `inventory_event`) the placeable
-    /// is made interactive again (`CCObject::SetObjectInteractive(1)` 0x0069BA70: the byte, then its marker by its slot
-    /// 0x94), so a container that went quiet empty answers to a use once it holds something, and shows the marker where
-    /// its state offers the opening. Nothing for any other possessor.
-    pub(crate) fn placeable_on_item_added(&mut self, to: u32) {
-        if self.game.world.get(to).is_some_and(|p| p.kind == ObjectType::Placeable) {
-            shimmer::set_object_interactive(&mut self.game, to, true);
-        }
+/// Part of `CCPlaceable::OnItemAdded`: `CCPlaceable::OnItemAdded` (0x0074BE00): after `ItemPossessor::OnItemAdded`
+/// (0x00763390: the item's holder noted, INVENTORY_ADDED raised, both the caller's `inventory_event`) the placeable
+/// is made interactive again (`CCObject::SetObjectInteractive(1)` 0x0069BA70: the byte, then its marker by its slot
+/// 0x94), so a container that went quiet empty answers to a use once it holds something, and shows the marker where
+/// its state offers the opening. Nothing for any other possessor.
+pub(crate) fn placeable_on_item_added(game: &mut Game<'_>, to: u32) {
+    if game.world.get(to).is_some_and(|p| p.kind == ObjectType::Placeable) {
+        shimmer::set_object_interactive(game, to, true);
     }
 }
 
 impl Functions<'_> {
-    /// `CCPlaceable::OnAnimEventProjectileLoad` (0x00751410), the animation event "Projectile Load" of a placeable that
-    /// shoots: the first item of its inventory, in its order (`ItemIteratorHandle` 0x007641D0, the loop
-    /// 0x0075146F..0x007514D2), whose base item's bitm_base `Projectile` (column 0x15032BB, `CRules::GetInt` on table 6
-    /// at 0x007514B8) is not 0 gives the projectile: that prj_base row (+0x4A4), the placeable as its owner (+0x4BC),
-    /// the item's base item (+0x4B0) and its local `ITEM_CRUST` (well-known variable 10, `ForScript_GetLocalInt` at
-    /// 0x007514EB) as its crust (+0x4AC). It is put on the placeable's projectile queue (`CCObject::GetProjectileQueue`
-    /// 0x006984F0, the push at 0x0075156C; no look-at, which is a creature's) and added in the placeable's area
-    /// (`CCObject::GetArea` 0x00695CD0, `AddProjectile` 0x00679EA0 at 0x0075158C; `CProjectile::Start` 0x007E8700 takes
-    /// the controlled creature's where that is none, `Functions::add_projectile`). Its id, none where no item has a
-    /// projectile: nothing is made.
-    ///
-    /// The function writes no target, point or source and does not launch it (+0x448 stays the constructor's 0): it is
-    /// held, not flown (`crate::game::effects::projectiles::fly_projectiles`), until a launch pops the queue. Left to
-    /// their own ports: the placeable's animation event that calls this (the host raises only a placeable's sound
-    /// events) and its launch.
+    pub fn set_placeable_current_health(&mut self, o: u32, health: i32) {
+        set_placeable_current_health(&mut self.game, o, health);
+    }
+
+    pub(crate) fn placeable_on_item_added(&mut self, to: u32) {
+        placeable_on_item_added(&mut self.game, to);
+    }
+}
+
+/// `CCPlaceable::OnAnimEventProjectileLoad` (0x00751410), the animation event "Projectile Load" of a placeable that
+/// shoots: the first item of its inventory, in its order (`ItemIteratorHandle` 0x007641D0, the loop
+/// 0x0075146F..0x007514D2), whose base item's bitm_base `Projectile` (column 0x15032BB, `CRules::GetInt` on table 6
+/// at 0x007514B8) is not 0 gives the projectile: that prj_base row (+0x4A4), the placeable as its owner (+0x4BC),
+/// the item's base item (+0x4B0) and its local `ITEM_CRUST` (well-known variable 10, `ForScript_GetLocalInt` at
+/// 0x007514EB) as its crust (+0x4AC). It is put on the placeable's projectile queue (`CCObject::GetProjectileQueue`
+/// 0x006984F0, the push at 0x0075156C; no look-at, which is a creature's) and added in the placeable's area
+/// (`CCObject::GetArea` 0x00695CD0, `AddProjectile` 0x00679EA0 at 0x0075158C; `CProjectile::Start` 0x007E8700 takes
+/// the controlled creature's where that is none, `Functions::add_projectile`). Its id, none where no item has a
+/// projectile: nothing is made.
+///
+/// The function writes no target, point or source and does not launch it (+0x448 stays the constructor's 0): it is
+/// held, not flown (`crate::game::effects::projectiles::fly_projectiles`), until a launch pops the queue. Left to
+/// their own ports: the placeable's animation event that calls this (the host raises only a placeable's sound
+/// events) and its launch.
+pub fn placeable_on_anim_event_projectile_load(game: &mut Game<'_>, o: u32) -> Option<u32> {
+    let p = game.world.holdings(o)?;
+    let (item, base_item, kind) = p.inventory.iter().find_map(|&item| {
+        let base = game.world.item(item)?.base_item;
+        let row = bitm_base::projectile(game.tables(), base);
+        (row != 0).then_some((item, base, row))
+    })?;
+    let crust = game
+        .world
+        .script_state(item)
+        .and_then(|i| i.locals.ints.get("ITEM_CRUST").copied())
+        .unwrap_or(0);
+    // Its own area (`GetArea`); the start takes the controlled creature's where that is none (`add_projectile`).
+    let area = game
+        .world
+        .place(o)
+        .map_or(crate::scripting::value::OBJECT_INVALID, |p| p.area);
+    // The constructor's source: nothing here writes it; the start hangs the model on its owner's hold node
+    // (`AttachToHoldNode` 0x007E6F70, the host's).
+    let source = crate::game::effects::projectiles::CONSTRUCTED_SOURCE;
+    let id = projectiles::add_projectile(game.world, game.tables, kind, area, source, |p| {
+        p.owner = o;
+        p.base_item = base_item;
+        p.crust = crust;
+    });
+    if let Some(p) = game.world.loaded_shots_mut(o) {
+        p.queue.push(id);
+    }
+    Some(id)
+}
+
+impl Functions<'_> {
     pub fn placeable_on_anim_event_projectile_load(&mut self, o: u32) -> Option<u32> {
-        let p = self.game.world.holdings(o)?;
-        let (item, kind) = p.inventory.iter().find_map(|&item| {
-            let base = self.game.world.item(item)?.base_item;
-            let row = bitm_base::projectile(self.game.tables(), base);
-            (row != 0).then_some((item, row))
-        })?;
-        let crust = self
-            .game
-            .world
-            .script_state(item)
-            .and_then(|i| i.locals.ints.get("ITEM_CRUST").copied())
-            .unwrap_or(0);
-        let base_item = self.game.world.item(item).map_or(0, |i| i.base_item);
-        // Its own area (`GetArea`); the start takes the controlled creature's where that is none (`add_projectile`).
-        let area = self
-            .game
-            .world
-            .place(o)
-            .map_or(crate::scripting::value::OBJECT_INVALID, |p| p.area);
-        // The constructor's source: nothing here writes it; the start hangs the model on its owner's hold node
-        // (`AttachToHoldNode` 0x007E6F70, the host's).
-        let source = crate::game::effects::projectiles::CONSTRUCTED_SOURCE;
-        let id = projectiles::add_projectile(self.game.world, self.game.tables, kind, area, source, |p| {
-            p.owner = o;
-            p.base_item = base_item;
-            p.crust = crust;
-        });
-        if let Some(p) = self.game.world.loaded_shots_mut(o) {
-            p.queue.push(id);
-        }
-        Some(id)
+        placeable_on_anim_event_projectile_load(&mut self.game, o)
     }
 }
 
@@ -815,7 +834,7 @@ pub fn placeable_shapes(
 /// `AnimTypeHasFlag` (0x005CA610): whether an animation row's `Type` has a bit, as the loop test asks it.
 #[cfg(test)]
 mod anim_type_flag_tests {
-    use crate::world::objects::placeables::anim_type_has_flag;
+    use super::anim_type_has_flag;
 
     /// An Animations table (worksheet 0) whose `Type` is 1 at row 0, 3 at row 5, 0 at row 6 and 4 at row 7; worksheet 1
     /// gives `Type` 1 at row 9; there is nothing else.
