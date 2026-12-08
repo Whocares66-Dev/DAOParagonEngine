@@ -45,7 +45,7 @@ pub(super) fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
         let text = |name: &str| param_str(params.as_ref(), name).unwrap_or("").to_owned();
         let args: Vec<paragon_gui::player::ExternalValue> = param(params.as_ref(), "args")
             .and_then(Value::as_array)
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .map(|v| match v {
                         Value::Bool(b) => paragon_gui::player::ExternalValue::Bool(*b),
@@ -54,8 +54,7 @@ pub(super) fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
                         _ => paragon_gui::player::ExternalValue::Null,
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let value =
             crate::ui::gui::remote_hooks::invoke(world, &text("movie"), &text("object"), &text("method"), &args);
         return Ok(json!({ "value": value }));

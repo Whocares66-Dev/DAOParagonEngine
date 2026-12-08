@@ -63,8 +63,7 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         let character = {
             let w = rules::rules(world);
             w.get(w.hero())
-                .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
-                .unwrap_or_default()
+                .map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
         };
         // The manual save's message carries its slot; the autosave's is the proxy's (+0x7C), given here.
         let manual = kind == "manual";
