@@ -14,7 +14,7 @@ const GROUP_FRIENDLY: u32 = 2;
 /// The group table (`AIMaster`'s `GroupHostility`, its rows at +0): each row by its group, the rows and each row's list
 /// in ascending order of the groups as unsigned (`FindOrCreateHostilityRow` 0x0064BF00 files a row by a binary search,
 /// `HostilityRow::AddHostileGroup` 0x0064BC00 a group by its place in the sorted list, a group held already left).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::resource::Resource)]
 pub struct GroupHostility {
     rows: BTreeMap<u32, BTreeSet<u32>>,
 }
@@ -68,13 +68,13 @@ impl GroupHostility {
 impl World {
     /// Whether two groups are hostile ([`GroupHostility::hostile`], `GetGroupHostility` 0x0064B9A0).
     pub fn hostile(&self, a: i32, b: i32) -> bool {
-        self.hostility.hostile(a as u32, b as u32)
+        self.group_hostility().hostile(a as u32, b as u32)
     }
 
     /// `SetGroupHostility` of two groups to `value` (1 hostile, any other not; [`GroupHostility::set`]); true where the
     /// table was asked to change, for the caller to refresh perception.
     pub fn set_group_hostility(&mut self, a: i32, b: i32, value: i32) -> bool {
-        self.hostility.set(a as u32, b as u32, value)
+        self.group_hostility_mut().set(a as u32, b as u32, value)
     }
 
     /// The table as the save keeps it (SavegameGroupList, `GroupHostility::SaveHostility`, its template `Save`
@@ -82,7 +82,7 @@ impl World {
     /// as 0x4043, every group of its list as the list 0x4044, an empty row too), here in the model the writers lay over
     /// their format. A row a load gave a group not below its own keeps it and writes it.
     pub fn saved_hostility_rows(&self) -> Vec<(i32, Vec<i32>)> {
-        self.hostility
+        self.group_hostility()
             .rows
             .iter()
             .map(|(&group, row)| (group as i32, row.iter().map(|&g| g as i32).collect()))
@@ -96,9 +96,9 @@ impl World {
     /// that group, which no hostility test asks of it. The exe pushes each row at the end (0x0064C3AA), in the save's
     /// order, which its writer made ascending; two saved rows of one group are one row here.
     pub fn restore_hostility(&mut self, rows: &[(i32, Vec<i32>)]) {
-        self.hostility.rows.clear();
+        self.group_hostility_mut().rows.clear();
         for (group, listed) in rows {
-            let row = self.hostility.rows.entry(*group as u32).or_default();
+            let row = self.group_hostility_mut().rows.entry(*group as u32).or_default();
             row.extend(listed.iter().map(|&g| g as u32));
         }
     }

@@ -422,11 +422,11 @@ mod game_modes_tests {
         );
         w.ask_and_take(GameMode::Dialog, true);
         // As `BeginConversation` leaves the mode.
-        w.modes.dialog.began = true;
+        w.mode_states_mut().dialog.began = true;
         w.input_mut().modes.activate(Slot::GameMode, Group::GameModeDialog);
         w.leave_dialogue();
         assert_eq!(w.take_told::<ShowRoofsForScene>(), [shown(true)]);
-        assert!(!w.modes.dialog.began);
+        assert!(!w.mode_states().dialog.began);
         assert_ne!(w.input().modes.slot(Slot::GameMode), Some(Group::GameModeDialog.into()));
     }
 

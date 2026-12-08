@@ -155,7 +155,7 @@ impl Screen {
 /// shown (`ShowRoofsForScene(false)`, [`crate::game_modes::roof_fade::ShowRoofsForScene`]). The movements are the
 /// host's ([`DialogueMode::take_entry_acts`]).
 pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conversation: &Conversation) {
-    talk.world.modes.dialog.owner = Some(conversation.owner());
+    talk.world.mode_states_mut().dialog.owner = Some(conversation.owner());
     talk.world.plots_mut().journal.begin_conversation();
     talk.scripts.with_game(talk.world, &mut |game| {
         crate::world::objects::script_commands::deactivate_hostiles(game);
@@ -167,9 +167,9 @@ pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conve
             .modes
             .activate(Slot::GameMode, Group::GameModeDialog);
     }
-    talk.world.modes.dialog.began = true;
+    talk.world.mode_states_mut().dialog.began = true;
     screen.lockout = Lockout::default();
-    talk.world.modes.dialog.finished = false;
+    talk.world.mode_states_mut().dialog.finished = false;
     let world = &mut *talk.world;
     let owner = conversation.owner();
     let controlled = crate::game::party::selection::controlled(world.party_state());
@@ -501,7 +501,7 @@ impl DialogueMode {
             if let Played::BecameBark { line } = conversation.play_start_line(talk, None, barks) {
                 barks.start_ambient(talk, conversation, line);
             }
-            talk.world.modes.dialog.owner = None;
+            talk.world.mode_states_mut().dialog.owner = None;
             return false;
         }
         self.accepted = Some((conversation, request.forced));
@@ -525,7 +525,7 @@ impl DialogueMode {
             conversation.play_start_line(talk, Some(screen), barks)
         });
         if played == Some(Played::Ends) {
-            talk.world.modes.dialog.owner = None;
+            talk.world.mode_states_mut().dialog.owner = None;
         }
     }
 
@@ -559,7 +559,7 @@ impl DialogueMode {
             return;
         };
         self.screen.reset();
-        talk.world.modes.dialog.owner = None;
+        talk.world.mode_states_mut().dialog.owner = None;
         talk.world.mark_dialogue_finished();
         barks.start_ambient(talk, conversation, line);
     }

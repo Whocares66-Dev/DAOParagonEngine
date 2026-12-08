@@ -2619,7 +2619,7 @@ pub(super) fn held_vector(w: &World, id: u32) -> Option<Vec3> {
 
 /// Whether `o` is in `area`'s scene (the creatures the area's scene holds).
 pub(super) fn in_area_scene(w: &World, area: u32, o: u32) -> bool {
-    w.scene_creatures.of(area).contains(&o)
+    w.scene_creatures().of(area).contains(&o)
 }
 
 /// The objects the host has been told were placed since the last look, in the order of their ids, taken.

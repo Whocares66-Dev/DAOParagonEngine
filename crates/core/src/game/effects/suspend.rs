@@ -36,9 +36,9 @@ use crate::game::Game;
 /// `SEffectsHolder::RemoveAllEffects` (0x007A171F, 0x007A1730) and the item visual removals (0x006748B1 and 0x006748BE,
 /// 0x00674953 and 0x00674978).
 pub(super) fn keeping(game: &mut Game<'_>, holder: u32, walk: impl FnOnce(&mut Game<'_>)) {
-    game.world.effect_events.keeping.push(holder);
+    game.world.effect_events_mut().keeping.push(holder);
     walk(game);
-    game.world.effect_events.keeping.retain(|&h| h != holder);
+    game.world.effect_events_mut().keeping.retain(|&h| h != holder);
 }
 
 /// Suspends a holder's effects: step 1 of the module's head (`SEffectsHolder::RemoveAllEffects` 0x007A1710, through

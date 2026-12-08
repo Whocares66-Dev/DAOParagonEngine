@@ -340,7 +340,7 @@ fn only_the_dialogue_mode_is_marked_finished() {
     update(&mut w, 1.0);
     assert_eq!(mode(&w), GameMode::Movie, "the movie still plays");
     ask_conversation(&mut w);
-    assert!(!w.modes.dialog.finished);
+    assert!(!w.mode_states().dialog.finished);
 }
 
 /// The movie's ducking stop, as the movie mode asks it.

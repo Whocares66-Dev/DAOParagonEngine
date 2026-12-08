@@ -241,7 +241,7 @@ pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, po
                 && game.world.model_state(object).is_some_and(|m| m.scene.shown())
                 && game.world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
             if shown {
-                game.world.scene_creatures.join(area, object);
+                game.world.scene_creatures_mut().join(area, object);
             }
         }
         // `CCArea::AddObjectToTeam` (CALL at 0x0069703B), whether or not the object was taken out.

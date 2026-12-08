@@ -32,11 +32,16 @@ impl World {
     /// animation cache (`AnimationManager::FlushCache` 0x0080E2E0, slot 0x54 at 0x005D6B1B). The time-in-modes
     /// telemetry (`SendTimeInModesTelemetry` 0x00694390): no online service.
     pub fn unload_module(&mut self, mut made: Self) {
-        let loading_mode = std::mem::take(&mut self.loading_mode);
         self.replace_objects(&mut made);
         crate::world::told::replace(self.ecs_mut(), made.ecs_mut());
         **self = std::mem::take(&mut *made);
         let gone_clock = std::mem::replace(self.clock_mut(), std::mem::take(made.clock_mut()));
+        self.take_resource::<crate::ai::pathfinding::area_grids::AreaGrids>(&mut made);
+        self.take_resource::<crate::world::creature::group_hostility::GroupHostility>(&mut made);
+        self.take_resource::<crate::game_modes::enter_leave::ModeStates>(&mut made);
+        self.take_resource::<crate::world::area::creature_tree::SceneCreatures>(&mut made);
+        self.take_resource::<crate::world::module::TagIndex>(&mut made);
+        self.take_resource::<crate::game::effects::Running>(&mut made);
         self.take_resource::<crate::world::plots::Plots>(&mut made);
         self.take_resource::<crate::game::party::PartyData>(&mut made);
         self.take_resource::<crate::conversation::state::ConversationState>(&mut made);
@@ -76,7 +81,6 @@ impl World {
         // stays in the mode it was in (the pregame mode whose enter unloads, or the loading mode of a saved game's
         // load, with the load's kind, state and marks), and so does the save proxy's saving flag. The controller and
         // the marks stay as they stood; the made world's are dropped with it.
-        self.loading_mode = loading_mode;
         let ui = self.interface_mut();
         (
             ui.loading_kind,

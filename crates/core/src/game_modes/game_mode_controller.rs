@@ -531,7 +531,7 @@ impl World {
     pub fn mark_dialogue_finished(&mut self) -> bool {
         let dialog = self.game_mode_controller().current == GameMode::Dialog;
         if dialog {
-            self.modes.dialog.finished = true;
+            self.mode_states_mut().dialog.finished = true;
         }
         dialog
     }
@@ -571,7 +571,7 @@ impl World {
         if self.game_mode_controller().current != GameMode::Gui {
             return false;
         }
-        self.modes.gui.finished = true;
+        self.mode_states_mut().gui.finished = true;
         true
     }
 
@@ -583,8 +583,8 @@ impl World {
     pub fn mode_finished(&self) -> bool {
         let ui = self.interface();
         match self.game_mode_controller().current {
-            GameMode::Gui => self.modes.gui.finished,
-            GameMode::Dialog => self.modes.dialog.finished,
+            GameMode::Gui => self.mode_states().gui.finished,
+            GameMode::Dialog => self.mode_states().dialog.finished,
             GameMode::Cutscene => self.conversation_state().cutscene_mode.is_finished(),
             GameMode::Movie => !ui.movie.active,
             GameMode::CharGen => ui.chargen.finished,
@@ -600,7 +600,7 @@ impl World {
     pub fn mode_interruptible(&self) -> bool {
         let ui = self.interface();
         match self.game_mode_controller().current {
-            GameMode::Gui => !self.modes.gui.finished,
+            GameMode::Gui => !self.mode_states().gui.finished,
             GameMode::Pregame => true,
             GameMode::CharGen => ui.chargen.is_interruptible(),
             GameMode::Loading => ui.loading.is_interruptible(),

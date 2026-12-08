@@ -29,7 +29,7 @@ pub(crate) fn units_equal_no_case(a: &[u16], b: &[u16]) -> bool {
 /// (taken out, 0x00600270, and put back), and taken out as it is destroyed; a list swap destroys the old list's areas
 /// and objects, so the index holds what is in memory: the current list's areas and their objects, the party pool and
 /// what it holds, the module. The party object is never in it (`ForScript_GetObjectByTag` 0x005FF450 never answers it).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
 pub struct TagIndex {
     entries: Vec<(Vec<u16>, u32)>,
 }
@@ -100,12 +100,12 @@ impl World {
     /// module's tag index (`CCModule::ForScript_GetObjectByTag` 0x005FF450), so the latest registered first, whatever
     /// its type, area or activity; none past the last of the tag.
     pub fn by_tag(&self, tag: &str, nth: usize) -> Option<u32> {
-        self.tag_index.under(tag).nth(nth)
+        self.tag_index().under(tag).nth(nth)
     }
 
     /// Every object [`World::by_tag`] finds with a tag, in its order.
     pub fn tagged(&self, tag: &str) -> Vec<u32> {
-        self.tag_index.under(tag).collect()
+        self.tag_index().under(tag).collect()
     }
 
     /// `CCModule::GetObjectIdByTag` (0x005FF580): the `skip`th object (from 0) of type `kind` found by its tag without
@@ -115,7 +115,7 @@ impl World {
     /// before the key is never reached, nor one past an entry of another tag. An entry of another type is passed over
     /// and the walk goes on (0x005FF6CC); one of the type counts `skip` down (0x005FF6D5).
     pub fn get_object_id_by_tag(&self, tag: &str, kind: ObjectType, skip: usize) -> Option<u32> {
-        let (key, entries) = self.tag_index.from(tag);
+        let (key, entries) = self.tag_index().from(tag);
         entries
             .iter()
             .take_while(|e| units_equal_no_case(&e.0, &key))
@@ -134,16 +134,16 @@ impl World {
     /// taken out where it was and put in ahead of every other of its tag. The party is never registered.
     pub fn register(&mut self, id: u32) {
         // The index is taken out for the call, so the object's tag is read where it stands.
-        let mut index = std::mem::take(&mut self.tag_index);
+        let mut index = std::mem::take(self.tag_index_mut());
         index.remove(id);
         if let Some(o) = self.get(id).filter(|o| o.kind != ObjectType::Party) {
             index.insert(&o.tag, id);
         }
-        self.tag_index = index;
+        *self.tag_index_mut() = index;
     }
 
     /// An object destroyed leaves the tag index.
     pub(crate) fn unregister(&mut self, id: u32) {
-        self.tag_index.remove(id);
+        self.tag_index_mut().remove(id);
     }
 }

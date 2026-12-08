@@ -94,7 +94,7 @@ impl LoadingRequest {
 
 /// What the loading mode keeps of the request it took, for its routine: the arrival point (`GameModeLoading`'s
 /// `ArrivalPoint`) and the save the worker writes (the state's slot +8, kind +0xC and name, here the worker itself).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
 pub struct GameModeLoading {
     arrival: Option<ArrivalPoint>,
     save: Option<SaveWorker>,
@@ -197,12 +197,12 @@ impl World {
             }
             LoadingRequest::Save(asked) => {
                 self.save_marks_mut().save_accepted();
-                self.loading_mode.save = Some(SaveWorker::new(asked));
+                self.loading_mode_mut().save = Some(SaveWorker::new(asked));
                 // The worker's step 1 pauses the game (`SetPaused(1, 0)` at the head of `GameModeLoading::Worker`
                 // 0x006C6520, made each frame of its wait: the first makes the change), in the frame it is accepted.
                 self.set_paused(true);
             }
-            LoadingRequest::AreaTransition(arrival) => self.loading_mode.arrival = Some(arrival),
+            LoadingRequest::AreaTransition(arrival) => self.loading_mode_mut().arrival = Some(arrival),
         }
         true
     }
@@ -218,7 +218,7 @@ impl World {
             LoadKind::GameLoad | LoadKind::NewGame => Some(LoadRoutine::GameLoad),
             LoadKind::Save => Some(LoadRoutine::Save),
             LoadKind::AreaTransition => Some(LoadRoutine::AreaTransition(
-                self.loading_mode.arrival.clone().unwrap_or_default(),
+                self.loading_mode().arrival.clone().unwrap_or_default(),
             )),
             LoadKind::AreaLoadSteps => Some(LoadRoutine::AreaLoadSteps),
             LoadKind::AreaListSwap | LoadKind::LightLoading => None,
@@ -227,14 +227,14 @@ impl World {
 
     /// The save the loading mode writes, while it is at it.
     pub fn save_worker_mut(&mut self) -> Option<&mut SaveWorker> {
-        self.loading_mode.save.as_mut()
+        self.loading_mode_mut().save.as_mut()
     }
 
     /// The save written ([`SaveWorker::finish`]): the game unpaused, whatever the pause was before (step 11's
     /// `SetPaused(0, 0)` of `GameModeLoading::Worker` 0x006C6520, before its `SetLoadKind(1)`), the worker let go and
     /// the game handed back.
     pub fn finish_save(&mut self) {
-        if let Some(worker) = self.loading_mode.save.take() {
+        if let Some(worker) = self.loading_mode_mut().save.take() {
             self.set_paused(false);
             worker.finish(self);
         }

@@ -666,7 +666,7 @@ pub fn start_line_of_text(texts: impl IntoIterator<Item = Option<u32>>, strref: 
 /// ([`dialogue_mode::DialogueMode::leave`]); a line the aborted dialogue goes on to show in the same call (the abort
 /// made by its own line's clear of its speaker's barks) is shown over the reset in the exe too.
 pub fn abort_conversation(world: &mut World, scripts: &mut dyn Scripts) {
-    let owner = world.modes.dialog.owner.take();
+    let owner = world.mode_states_mut().dialog.owner.take();
     if let Some(owner) = owner.filter(|&o| is_creature(world, o)) {
         scripts.with_game(world, &mut |game| {
             crate::game::effects::suspend::resume_effects(game, owner);

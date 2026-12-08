@@ -162,7 +162,7 @@ impl Functions<'_> {
         // is done; here that is the raise's own flag (`Running::valid`), set too while a raise is running.
         let valid = m.pop_int()? != 0;
         if life::current_effect(self.game.world, m.caller).is_some() {
-            if let Some(v) = self.game.world.effect_events.valid.as_mut() {
+            if let Some(v) = self.game.world.effect_events_mut().valid.as_mut() {
                 *v = valid;
             }
             if let Some(e) = self
@@ -1291,14 +1291,14 @@ mod tests {
             let (mut w, area) = world();
             let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
             with_event(&mut w, me, EVENT_APPLY, vec![applied()]);
-            w.effect_events.valid = Some(true);
+            w.effect_events_mut().valid = Some(true);
             let before = current(&mut w, me).remove(0);
             assert_eq!(call(&mut w, me, IS_EFFECT_VALID, &[before]), [I(1)]);
             call(&mut w, me, SET_IS_CURRENT_EFFECT_VALID, &[I(0)]);
             let after = current(&mut w, me).remove(0);
             assert!(effect_or_null(&after).is_some_and(|e| e.invalid));
             assert_eq!(call(&mut w, me, IS_EFFECT_VALID, &[after]), [I(0)]);
-            assert_eq!(w.effect_events.valid, Some(false));
+            assert_eq!(w.effect_events().valid, Some(false));
         }
     }
 
@@ -1343,10 +1343,10 @@ mod tests {
         fn setiscurrenteffectvalid_0x00660580_false_marks_the_apply_events_effect_invalid() {
             let (mut w, area) = world();
             let me = applying(&mut w, area);
-            w.effect_events.valid = Some(true);
+            w.effect_events_mut().valid = Some(true);
             set(&mut w, me, 0);
             assert_eq!(invalid(&w, me), Some(true));
-            assert_eq!(w.effect_events.valid, Some(false));
+            assert_eq!(w.effect_events().valid, Some(false));
             let copy = call(&mut w, me, GET_CURRENT_EFFECT, &[]);
             let e = one_effect(&copy);
             assert!(e.invalid && e.id == 42);
@@ -1359,11 +1359,11 @@ mod tests {
             for value in [1, 2, -1] {
                 let (mut w, area) = world();
                 let me = applying(&mut w, area);
-                w.effect_events.valid = Some(true);
+                w.effect_events_mut().valid = Some(true);
                 set(&mut w, me, 0);
                 set(&mut w, me, value);
                 assert_eq!(invalid(&w, me), Some(false), "{value}");
-                assert_eq!(w.effect_events.valid, Some(true), "{value}");
+                assert_eq!(w.effect_events().valid, Some(true), "{value}");
             }
         }
 
@@ -1382,14 +1382,14 @@ mod tests {
         fn setiscurrenteffectvalid_0x00660580_writes_nothing_in_another_event_or_none() {
             let (mut w, area) = world();
             let me = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            w.effect_events.valid = Some(true);
+            w.effect_events_mut().valid = Some(true);
             set(&mut w, me, 0);
-            assert_eq!(w.effect_events.valid, Some(true));
+            assert_eq!(w.effect_events().valid, Some(true));
             for kind in [EVENT_APPLY - 1, EVENT_REMOVE + 1, 10] {
                 with_event(&mut w, me, kind, vec![applied()]);
                 set(&mut w, me, 0);
                 assert_eq!(invalid(&w, me), Some(false), "event {kind}");
-                assert_eq!(w.effect_events.valid, Some(true), "event {kind}");
+                assert_eq!(w.effect_events().valid, Some(true), "event {kind}");
             }
         }
 
@@ -1404,14 +1404,14 @@ mod tests {
             let module = w.module();
             let map = w.add(ObjectType::Map, "m", "m", module, Vec3::ZERO);
             let pin = w.add(ObjectType::MapPatch, "p", "p", module, Vec3::ZERO);
-            w.effect_events.valid = Some(true);
+            w.effect_events_mut().valid = Some(true);
             for o in [party, map, pin] {
                 with_event(&mut w, o, EVENT_APPLY, vec![applied()]);
                 set(&mut w, o, 0);
                 assert_eq!(invalid(&w, o), Some(false), "{o}");
             }
             set(&mut w, 9999, 0);
-            assert_eq!(w.effect_events.valid, Some(true));
+            assert_eq!(w.effect_events().valid, Some(true));
         }
 
         /// `CMP AL,0x4` at 0x006605E8 (the area's event, +0x3C4), `CMP AL,0x3` at 0x00660601 (the module's, +0x390): an
@@ -1433,9 +1433,9 @@ mod tests {
             let (mut w, area) = world();
             let me = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             with_event(&mut w, me, EVENT_APPLY, Vec::new());
-            w.effect_events.valid = Some(true);
+            w.effect_events_mut().valid = Some(true);
             set(&mut w, me, 0);
-            assert_eq!(w.effect_events.valid, Some(true));
+            assert_eq!(w.effect_events().valid, Some(true));
         }
 
         /// No raise running (the event handed on later): the effect is marked all the same, and the script's
@@ -1444,7 +1444,7 @@ mod tests {
         fn setiscurrenteffectvalid_0x00660580_marks_the_effect_outside_a_raise() {
             let (mut w, area) = world();
             let me = applying(&mut w, area);
-            assert_eq!(w.effect_events.valid, None);
+            assert_eq!(w.effect_events().valid, None);
             set(&mut w, me, 0);
             assert_eq!(invalid(&w, me), Some(true));
             let copy = call(&mut w, me, GET_CURRENT_EFFECT, &[]);
@@ -1891,14 +1891,14 @@ mod tests {
         fn get_local_effect_0x00657670_no_variable_is_a_new_type_zero_effect() {
             let (mut w, area) = world();
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            let last = w.effect_events.last_id;
+            let last = w.effect_events().last_id;
             let v = get(&mut w, c, "NONE");
             assert_ne!(v, null_effect());
             assert_eq!(ask(&mut w, IS_EFFECT_VALID, v.clone()), I(0));
             assert_eq!(ask(&mut w, GET_EFFECT_TYPE, v.clone()), I(0));
             assert_eq!(ask(&mut w, GET_EFFECT_ID, v.clone()), I(0));
             assert_eq!(ask(&mut w, GET_EFFECT_CREATOR, v), O(OBJECT_INVALID));
-            assert_eq!(w.effect_events.last_id, last, "no effect id taken");
+            assert_eq!(w.effect_events().last_id, last, "no effect id taken");
         }
 
         /// The copy (`CGameEffect_copy` 0x00A65130 at 0x00703263) takes every field: id, type, duration type and
@@ -2294,9 +2294,9 @@ mod tests {
             let a = one_effect(&effect(&mut w, hero, 1)).id;
             let b = one_effect(&effect(&mut w, hero, 2)).id;
             assert_eq!(b, a + 1);
-            let last = w.effect_events.last_id;
+            let last = w.effect_events().last_id;
             assert_eq!(one_effect(&effect(&mut w, hero, 0)).id, 0);
-            assert_eq!(w.effect_events.last_id, last);
+            assert_eq!(w.effect_events().last_id, last);
         }
 
         /// SetCreatorFromObjectId (0x0079F410): an area of effect as caller makes its own creator (+0x4AC) the

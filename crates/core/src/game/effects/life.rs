@@ -162,8 +162,8 @@ pub(super) enum Applied {
 /// saves the one before and restores it, so an effect applied from inside another's handler has its
 /// own. None while no effect event runs: then `SetIsCurrentEffectValid` marks only the effect of the
 /// caller's own current event, which no raise reads.
-#[derive(Debug, Default)]
-pub(crate) struct Running {
+#[derive(Debug, Default, bevy_ecs::resource::Resource)]
+pub struct Running {
     pub(crate) valid: Option<bool>,
     /// The effects whose REMOVE_EFFECT is running (holder, id): a handler removing its own effect
     /// again raises nothing more.
@@ -462,7 +462,7 @@ pub(super) fn end_effect(game: &mut Game<'_>, holder: u32, id: i32, notify: Noti
 /// Not ported: the undo (a removal answering other than 1 puts the invalid mark back, 0x007A0AD8); every removal
 /// the exe installs, and the scripted path, answers 1.
 pub(super) fn end_listed_effect(game: &mut Game<'_>, holder: u32, id: i32, at: usize, notify: Notify) -> Walked {
-    if game.world.effect_events.removing.contains(&(holder, id)) {
+    if game.world.effect_events().removing.contains(&(holder, id)) {
         return Walked::Keep;
     }
     let Some(at) = place_of(game.world, holder, id, at) else {
@@ -482,7 +482,7 @@ pub(super) fn end_listed_effect(game: &mut Game<'_>, holder: u32, id: i32, at: u
     e.invalid = true;
     remove(game, holder, id, at, notify);
     crate::game::creature_update::mark_effects_dirty(game.world, holder); // the holder's slot 0x34, 0x007A0ABE
-    if game.world.effect_events.keeping.contains(&holder) {
+    if game.world.effect_events().keeping.contains(&holder) {
         Walked::Drop
     } else {
         Walked::Keep
@@ -564,14 +564,14 @@ fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, mu
 /// off, 0x007A0874, then `RemoveVisualEffect` at 0x007A08C0 either way).
 pub(super) fn raise_remove_effect(game: &mut Game<'_>, holder: u32, e: &EffectData, at: usize, notify: Notify) {
     if notify == Notify::Told {
-        game.world.effect_events.removing.push((holder, e.id));
+        game.world.effect_events_mut().removing.push((holder, e.id));
         raise_effect_event(
             game,
             holder,
             e,
             crate::scripting::event_types::remove_effect::removing(e.clone()),
         );
-        game.world.effect_events.removing.retain(|&r| r != (holder, e.id));
+        game.world.effect_events_mut().removing.retain(|&r| r != (holder, e.id));
     }
     visuals::stop_listed(game.world, holder, e.id, at);
 }
@@ -597,18 +597,18 @@ pub(crate) fn drop_ended_effect(world: &mut World, holder: u32, id: i32) {
 /// run and the effect does not hold.
 pub(super) fn raise_effect_event(game: &mut Game<'_>, object: u32, effect: &EffectData, event: EventData) -> bool {
     let kind = event.kind;
-    if game.world.effect_events.depth >= DEPTH {
+    if game.world.effect_events().depth >= DEPTH {
         game.note(format!(
             "effect {} ({}) on {object}: event {kind} raised {DEPTH} deep, not run",
             effect.id, effect.kind
         ));
         return false;
     }
-    let previous = game.world.effect_events.valid.replace(true);
-    game.world.effect_events.depth += 1;
+    let previous = game.world.effect_events_mut().valid.replace(true);
+    game.world.effect_events_mut().depth += 1;
     let result = crate::scripting::delivery::run_on_object(game, object, event);
-    game.world.effect_events.depth -= 1;
-    let valid = std::mem::replace(&mut game.world.effect_events.valid, previous).unwrap_or(true);
+    game.world.effect_events_mut().depth -= 1;
+    let valid = std::mem::replace(&mut game.world.effect_events_mut().valid, previous).unwrap_or(true);
     if let Err(error) = result {
         game.note(format!(
             "effect {} ({}) on {object}: event {kind}: {error}",

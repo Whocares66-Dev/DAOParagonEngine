@@ -98,7 +98,7 @@ fn a_loaded_world_numbers_new_objects_and_effects_on_from_the_save() {
     let made = w.add(ObjectType::Creature, "new", "", OBJECT_INVALID, Vec3::ZERO);
     assert!(made > 5000, "{made:x}");
     crate::game::effects::restore_effect_counter(&mut w, 77);
-    assert_eq!(w.effect_events.last_id, 76, "the next effect is 77");
+    assert_eq!(w.effect_events().last_id, 76, "the next effect is 77");
 }
 
 /// If a save's file fails the GFF V4.0 PC header test, then the save proxy shall never begin its load. [SaveGame::Read

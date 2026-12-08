@@ -40,7 +40,7 @@ pub struct PathfinderMover {
 
 /// The walk grids of the areas whose layouts are read, by area id, and what the install says of the placeable types
 /// that stamp them.
-#[derive(Default)]
+#[derive(Default, bevy_ecs::resource::Resource)]
 pub struct AreaGrids {
     grids: BTreeMap<u32, WalkGrid>,
     /// The placeable types' patches and removal at death, as the host read them with the grid.
@@ -96,32 +96,30 @@ impl AreaGrids {
     }
 }
 
-impl crate::world::WorldState {
+impl World {
     /// The count of stamps the grids' copies follow ([`AreaGrids::revision`]).
     pub fn walk_grid_revision(&self) -> u64 {
-        self.walk_grids.revision()
+        self.area_grids().revision()
     }
-}
 
-impl World {
     /// The walk grid of `area`, none where the map holds no grid for it.
     pub fn walk_grid(&self, area: u32) -> Option<&WalkGrid> {
-        self.walk_grids.get(area)
+        self.area_grids().get(area)
     }
 
     /// The walk grid of `area` to write.
     pub fn walk_grid_mut(&mut self, area: u32) -> Option<&mut WalkGrid> {
-        self.walk_grids.get_mut(area)
+        self.area_grids_mut().get_mut(area)
     }
 
     /// The pathfinder's mover as the last search left it ([`PathfinderMover`]).
     pub fn pathfinder_mover(&self) -> PathfinderMover {
-        self.walk_grids.mover
+        self.area_grids().mover
     }
 
     /// A search leaves its mover in the pathfinder ([`PathfinderMover`]).
     pub(crate) fn set_pathfinder_mover(&mut self, mover: PathfinderMover) {
-        self.walk_grids.mover = mover;
+        self.area_grids_mut().mover = mover;
     }
 
     /// `Pathfinding::World::CanWalkStraight` (0x00A46710) and `CanWalkStraightInArea` (0x00A46760): the straight walk
@@ -129,8 +127,8 @@ impl World {
     /// 0x00A46728-0x00A4674E, 0x00A46771-0x00A46799) with the two flags as passed, for the pathfinder's mover as the
     /// last search left it ([`PathfinderMover`]), not the asker's.
     pub fn can_walk_straight(&self, area: u32, from: Vec3, to: Vec3, flag_a: bool, ignore_counter: bool) -> bool {
-        let m = self.walk_grids.mover;
-        self.walk_grids
+        let m = self.area_grids().mover;
+        self.area_grids()
             .get(area)
             .is_some_and(|g| g.straight_walk(from, to, m.size, m.class, flag_a, ignore_counter))
     }
@@ -139,7 +137,7 @@ impl World {
     /// `area`'s grid (+0x34, [`WalkGrid::clearance`]) where the map holds one with columns and rows, else
     /// [`NO_GRID_CLEARANCE`]: the climb `CCArea::WalkSegment` (0x00685790) allows each segment of a walk line.
     pub fn grid_clearance(&self, area: u32) -> f32 {
-        self.walk_grids
+        self.area_grids()
             .get(area)
             .filter(|g| g.columns > 0 && g.rows > 0)
             .map_or(NO_GRID_CLEARANCE, |g| g.clearance)
@@ -149,18 +147,18 @@ impl World {
     /// 0x0073EA80 pass it to `AreaGridMap::Find`).
     pub fn walk_grid_of(&self, object: u32) -> Option<&WalkGrid> {
         let area = self.place(object)?.area;
-        self.walk_grids.get(area)
+        self.area_grids().get(area)
     }
 
     /// The walk grid of the area `object` is in, to write.
     pub fn walk_grid_of_mut(&mut self, object: u32) -> Option<&mut WalkGrid> {
         let area = self.place(object)?.area;
-        self.walk_grids.get_mut(area)
+        self.area_grids_mut().get_mut(area)
     }
 
     /// `f` over the walk grid of `object`'s area beside the scripts' random streams, for a search that draws from both
     /// (the away goal's candidates, a path's end repairs): the streams are held out of the world for the call
-    /// (`resource_scope`), so the grid, in the rules' state, is borrowed beside them.
+    /// (`resource_scope`), so the grids resource is borrowed beside them.
     pub(crate) fn with_walk_grid_and_random<R>(
         &mut self,
         object: u32,
@@ -169,8 +167,8 @@ impl World {
         let area = self.place(object).map(|o| o.area);
         self.ecs_mut()
             .resource_scope(|ecs, random: bevy_ecs::change_detection::Mut<crate::random::Randoms>| {
-                let state = ecs.resource_mut::<crate::world::WorldState>().into_inner();
-                f(area.and_then(|a| state.walk_grids.get_mut(a)), random.into_inner())
+                let grids = ecs.resource_mut::<AreaGrids>().into_inner();
+                f(area.and_then(|a| grids.get_mut(a)), random.into_inner())
             })
     }
 
@@ -179,7 +177,7 @@ impl World {
     /// effect, stamp it as the exe's did into a grid that was there from the area's load on
     /// ([`World::restore_walk_patches`]): a grid read again starts with no stamp.
     pub fn set_walk_grid(&mut self, area: u32, grid: WalkGrid, types: Arc<dyn PlaceableTypes>) {
-        self.walk_grids.insert(area, grid, types);
+        self.area_grids_mut().insert(area, grid, types);
         self.restore_walk_patches(area);
         crate::game::combat::aoe::count_areas_of_effect_on_walk_grid(self, area);
     }

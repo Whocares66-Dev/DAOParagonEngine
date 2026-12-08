@@ -464,7 +464,7 @@ pub(super) fn stop_listed(world: &mut World, holder: u32, id: i32, at: usize) {
 /// it is while a holder is emptied or suspended and while an item's visual effects are taken off it. For [`stop`],
 /// and for an effect the list has dropped with its visual still made.
 pub(super) fn stop_picture(world: &mut World, holder: u32, id: i32) {
-    let immediate = world.effect_events.keeping.contains(&holder);
+    let immediate = world.effect_events().keeping.contains(&holder);
     world.tell(VisualOrder::Visual(Order::Stop { holder, id, immediate }));
 }
 

@@ -195,7 +195,7 @@ impl World {
         // A creature entering an area is placed (SetLocation 0x00696F90 runs UpdateAILevel), and is in its area's scene
         // at once (a controller made with it joins the scene's list then, not at the next frame's rebuild).
         if kind == ObjectType::Creature {
-            self.scene_creatures.join(area, id);
+            self.scene_creatures_mut().join(area, id);
             crate::ai::ai_level::update_ai_level(self, id);
         }
         id
@@ -254,7 +254,7 @@ impl World {
         self.0.entity_mut(entity).insert(ObjectId(new));
         self.0.resource_mut::<Objects>().ids.reserve(new);
         self.slice_mut().rekey(old, new);
-        self.tag_index.rekey(old, new);
+        self.tag_index_mut().rekey(old, new);
         self.rekey_in_area(old, new);
         let state = &mut **self;
         for slot in [&mut state.hero, &mut state.module, &mut state.party] {

@@ -374,7 +374,7 @@ pub fn obstacles(
     // The area's scene's creatures as the frame's rebuild found them (perception.rs's `SceneCreatures`), not a walk
     // over the world: `Controller::move` meets the controllers of the mover's own scene.
     world
-        .scene_creatures
+        .scene_creatures()
         .of(area)
         .iter()
         .copied()

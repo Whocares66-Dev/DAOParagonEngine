@@ -209,7 +209,7 @@ pub struct EffectData {
 /// (0x00C1CF10) as it stands, the id the next effect made takes unless it is -1. A new game's is 1 (the counter's
 /// initial value in the exe's data).
 pub fn effect_counter(world: &World) -> i32 {
-    world.effect_events.last_id.wrapping_add(1)
+    world.effect_events().last_id.wrapping_add(1)
 }
 
 /// The effect counter put back from a save, as the load stores the field's own value (`GetRawDword` into
@@ -217,7 +217,7 @@ pub fn effect_counter(world: &World) -> i32 {
 /// effect made takes `next`, so it does not number from 1 beside the restored effects under their saved ids. A counter
 /// of 0 is kept, and gives the id 0.
 pub fn restore_effect_counter(world: &mut World, next: i32) {
-    world.effect_events.last_id = next.wrapping_sub(1);
+    world.effect_events_mut().last_id = next.wrapping_sub(1);
 }
 
 /// The id after `last`, as the effect's constructor takes it from the counter (0x00A65321..0x00A65334: the counter, 1
@@ -239,7 +239,7 @@ pub(crate) fn new_effect(world: &mut World, tables: Option<&dyn Data>, kind: i32
     let id = if kind == 0 {
         0
     } else {
-        let running = &mut world.effect_events;
+        let running = world.effect_events_mut();
         running.last_id = following(running.last_id);
         running.last_id
     };

@@ -222,7 +222,7 @@ impl CreatureTree {
 /// whose controllers `Controller::move` (0x10005FC0, nxcharacter.dll) walks for a mover's sweep
 /// ([`crate::ai::movement::obstacles`]), so a mover's obstacles are its area's and no scan of the world. Whether each
 /// has a controller and blocks is asked live there.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, bevy_ecs::resource::Resource)]
 pub struct SceneCreatures(std::collections::HashMap<u32, Vec<u32>>);
 
 impl SceneCreatures {
@@ -259,7 +259,7 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
     for creatures in scenes.values_mut() {
         creatures.sort_unstable();
     }
-    world.scene_creatures = SceneCreatures(scenes);
+    *world.scene_creatures_mut() = SceneCreatures(scenes);
     let Some(area) = world
         .place(crate::game::party::selection::controlled(world.party_state()))
         .map(|o| o.area)

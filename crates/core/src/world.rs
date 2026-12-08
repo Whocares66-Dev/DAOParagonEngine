@@ -60,11 +60,6 @@ pub struct WorldState {
     /// What each area keeps of the objects in it, by the area's id (`CCArea`'s lists, teams and creature tree:
     /// [`crate::world::area_objects::Area`]).
     pub(crate) areas: std::collections::BTreeMap<u32, crate::world::area_objects::Area>,
-    /// The module's tag index (`CCModule` +0x198): every tagged object, kept sorted by tag
-    /// ([`crate::world::module::TagIndex`]).
-    pub(crate) tag_index: crate::world::module::TagIndex,
-    /// Each area's creatures as the same rebuild found them (`SceneCreatures`): a walker's sweep meets its area's.
-    pub(crate) scene_creatures: crate::world::area::creature_tree::SceneCreatures,
     /// The events waiting: the order queued, the object each is delivered to, the event, and its caller (`CAIEvent`
     /// +0xC, the third argument of `AIMaster::AddEventDeltaTime` 0x0064ACE0: the object that queued it, which is not
     /// always the event's creator, and which a save writes as field 0x40F9). The last is set for an event whose due
@@ -77,9 +72,6 @@ pub struct WorldState {
     next_command: u16,
     hero: u32,
     pub(crate) party: u32,
-    /// The loading mode's own state: the arrival point and the save its routine works on
-    /// ([`crate::game_modes::game_mode_loading::GameModeLoading`]).
-    pub(crate) loading_mode: crate::game_modes::game_mode_loading::GameModeLoading,
     /// The hostiles dialogue mode deactivated (GameModeDialog +0x1B8), to be activated as it is left.
     dialog_deactivated: Vec<u32>,
     /// `ClientAIMaster`'s id list (app+0xC4): the objects set visible and not yet faded out, in the order each was put
@@ -91,14 +83,6 @@ pub struct WorldState {
     listeners: Vec<(u32, u32, i32)>,
     /// How deep plot scripts are asking one another (world/plots/flags.rs).
     pub(crate) plot_depth: u32,
-    /// The group table: which groups are hostile to which (world/creature/group_hostility.rs).
-    hostility: crate::world::creature::group_hostility::GroupHostility,
-    /// The areas' walk grids (`Pathfinding::World`'s `AreaGridMap`): read and written where each rule acts
-    /// ([`crate::ai::pathfinding::area_grids`]).
-    pub(crate) walk_grids: crate::ai::pathfinding::area_grids::AreaGrids,
-    /// The effect events being run at once (effects.rs): the applied effect's validity, the
-    /// effects being removed, how deep.
-    pub(crate) effect_events: crate::game::effects::life::Running,
     /// The prototypes of a creature's properties (`s_defaultProperties`), the tables' once read
     /// ([`crate::world::properties::definitions`]).
     pub(crate) property_definitions: std::sync::Arc<crate::world::properties::definitions::Definitions>,
@@ -111,9 +95,6 @@ pub struct WorldState {
     /// The walkers the last leave answered (the loop over +0x2F4 in `Leave` 0x006910D0): the host sets each one's wait
     /// to run out ([`crate::ai::in_way::Blocked::release`], through [`World::take_released_walkers`]).
     pub(crate) released_walkers: Vec<u32>,
-    /// The dialogue and GUI modes' own bytes their enter and leave read and the controller's take asks
-    /// ([`crate::game_modes::enter_leave::ModeStates`]).
-    pub(crate) modes: crate::game_modes::enter_leave::ModeStates,
     /// What a sync-align's rate asked of the creature's animation base and root motion, for the host to carry out
     /// ([`crate::animation::sync_align::SyncRequest`]).
     pub sync_requests: Vec<crate::animation::sync_align::SyncRequest>,
@@ -191,8 +172,6 @@ impl Default for WorldState {
         Self {
             module: OBJECT_INVALID,
             areas: Default::default(),
-            tag_index: Default::default(),
-            scene_creatures: Default::default(),
             queue: Vec::new(),
             // `CSCommandHandler::CSCommandHandler` (0x00746840) starts the word at 1 (0x0074689C), so the first command
             // is 1.
@@ -204,16 +183,11 @@ impl Default for WorldState {
             dialog_deactivated: Vec::new(),
             visible_order: Vec::new(),
             clip_events: Default::default(),
-            loading_mode: Default::default(),
-            hostility: Default::default(),
-            walk_grids: Default::default(),
-            effect_events: Default::default(),
             property_definitions: crate::world::properties::definitions::without_tables(),
             property_tables_read: false,
             party_rows_loaded: false,
             party_properties: crate::world::properties::definitions::party_list_without_tables(),
             released_walkers: Vec::new(),
-            modes: Default::default(),
             sync_requests: Vec::new(),
             combat_body: Vec::new(),
             owed_updates: Vec::new(),
@@ -335,6 +309,13 @@ impl std::fmt::Debug for World {
             .field("movement", &movement)
             .field("trigger_outlines", &trigger_outlines)
             .field("animation_scene", &animation_scene)
+            .field("area_grids", self.area_grids())
+            .field("group_hostility", self.group_hostility())
+            .field("loading_mode", self.loading_mode())
+            .field("mode_states", self.mode_states())
+            .field("scene_creatures", self.scene_creatures())
+            .field("tag_index", self.tag_index())
+            .field("effect_events", self.effect_events())
             .field("state", &**self)
             .field("plots", self.plots())
             .field("party_state", self.party_state())
@@ -377,7 +358,7 @@ where
 
 /// Every concern that has left [`WorldState`] for a resource of its own, which [`World::install`] makes and
 /// [`World::move_into`] carries.
-const CONCERNS: [Concern; 19] = [
+const CONCERNS: [Concern; 26] = [
     concern::<crate::gui::Interface>,
     concern::<crate::world::worldmap::WorldMap>,
     concern::<crate::game_modes::game_mode_controller::GameModeController>,
@@ -394,6 +375,13 @@ const CONCERNS: [Concern; 19] = [
     concern::<crate::conversation::state::ConversationState>,
     concern::<crate::world::state::death_effect::Deaths>,
     concern::<crate::game::combat::perception::Tracking>,
+    concern::<crate::ai::pathfinding::area_grids::AreaGrids>,
+    concern::<crate::world::creature::group_hostility::GroupHostility>,
+    concern::<crate::game_modes::game_mode_loading::GameModeLoading>,
+    concern::<crate::game_modes::enter_leave::ModeStates>,
+    concern::<crate::world::area::creature_tree::SceneCreatures>,
+    concern::<crate::world::module::TagIndex>,
+    concern::<crate::game::effects::Running>,
     concern::<Randoms>,
     concern::<crate::game::performing::LayoutOrigin>,
     concern::<crate::game_modes::game_mode_controller::CutscenesAsked>,
@@ -522,6 +510,88 @@ impl World {
     /// [`World::clock`], to change it.
     pub fn clock_mut(&mut self) -> &mut WorldClock {
         self.0.resource_mut::<WorldClock>().into_inner()
+    }
+
+    /// The world's areas’ walk grids and pathfinding state, stored as an independent Bevy resource.
+    pub fn area_grids(&self) -> &crate::ai::pathfinding::area_grids::AreaGrids {
+        self.0.resource::<crate::ai::pathfinding::area_grids::AreaGrids>()
+    }
+
+    /// [`World::area_grids`], to change it.
+    pub fn area_grids_mut(&mut self) -> &mut crate::ai::pathfinding::area_grids::AreaGrids {
+        self.0
+            .resource_mut::<crate::ai::pathfinding::area_grids::AreaGrids>()
+            .into_inner()
+    }
+
+    /// The world's group hostility table, stored as an independent Bevy resource.
+    pub fn group_hostility(&self) -> &crate::world::creature::group_hostility::GroupHostility {
+        self.0
+            .resource::<crate::world::creature::group_hostility::GroupHostility>()
+    }
+
+    /// [`World::group_hostility`], to change it.
+    pub fn group_hostility_mut(&mut self) -> &mut crate::world::creature::group_hostility::GroupHostility {
+        self.0
+            .resource_mut::<crate::world::creature::group_hostility::GroupHostility>()
+            .into_inner()
+    }
+
+    /// The world's loading mode’s arrival point and save worker, stored as an independent Bevy resource.
+    pub fn loading_mode(&self) -> &crate::game_modes::game_mode_loading::GameModeLoading {
+        self.0
+            .resource::<crate::game_modes::game_mode_loading::GameModeLoading>()
+    }
+
+    /// [`World::loading_mode`], to change it.
+    pub fn loading_mode_mut(&mut self) -> &mut crate::game_modes::game_mode_loading::GameModeLoading {
+        self.0
+            .resource_mut::<crate::game_modes::game_mode_loading::GameModeLoading>()
+            .into_inner()
+    }
+
+    /// The world's dialogue and GUI mode state, stored as an independent Bevy resource.
+    pub fn mode_states(&self) -> &crate::game_modes::enter_leave::ModeStates {
+        self.0.resource::<crate::game_modes::enter_leave::ModeStates>()
+    }
+
+    /// [`World::mode_states`], to change it.
+    pub fn mode_states_mut(&mut self) -> &mut crate::game_modes::enter_leave::ModeStates {
+        self.0
+            .resource_mut::<crate::game_modes::enter_leave::ModeStates>()
+            .into_inner()
+    }
+
+    /// The world's scene creatures by area, stored as an independent Bevy resource.
+    pub fn scene_creatures(&self) -> &crate::world::area::creature_tree::SceneCreatures {
+        self.0.resource::<crate::world::area::creature_tree::SceneCreatures>()
+    }
+
+    /// [`World::scene_creatures`], to change it.
+    pub fn scene_creatures_mut(&mut self) -> &mut crate::world::area::creature_tree::SceneCreatures {
+        self.0
+            .resource_mut::<crate::world::area::creature_tree::SceneCreatures>()
+            .into_inner()
+    }
+
+    /// The world's module tag index, stored as an independent Bevy resource.
+    pub fn tag_index(&self) -> &crate::world::module::TagIndex {
+        self.0.resource::<crate::world::module::TagIndex>()
+    }
+
+    /// [`World::tag_index`], to change it.
+    pub fn tag_index_mut(&mut self) -> &mut crate::world::module::TagIndex {
+        self.0.resource_mut::<crate::world::module::TagIndex>().into_inner()
+    }
+
+    /// The world's nested effect event state and effect id counter, stored as an independent Bevy resource.
+    pub fn effect_events(&self) -> &crate::game::effects::Running {
+        self.0.resource::<crate::game::effects::Running>()
+    }
+
+    /// [`World::effect_events`], to change it.
+    pub fn effect_events_mut(&mut self) -> &mut crate::game::effects::Running {
+        self.0.resource_mut::<crate::game::effects::Running>().into_inner()
     }
 
     /// The diagnostics noted since the last call, in order, for the host's log.
@@ -654,6 +724,117 @@ mod tests {
         assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
         assert_eq!(world.module_lists().module_name, MADE_MODULE);
         assert_eq!(world.chanter_board().as_ref().map(|b| b.id), Some(MADE_BOARD));
+    }
+
+    /// All extracted concerns are installed before object creation and can be borrowed independently
+    /// by Bevy systems, without borrowing WorldState.
+    #[test]
+    fn extracted_concerns_are_installed_as_independent_resources() {
+        use crate::ai::pathfinding::area_grids::AreaGrids;
+        use crate::game::effects::Running;
+        use crate::game_modes::enter_leave::ModeStates;
+        use crate::game_modes::game_mode_loading::GameModeLoading;
+        use crate::world::area::creature_tree::SceneCreatures;
+        use crate::world::creature::group_hostility::GroupHostility;
+        use crate::world::module::TagIndex;
+
+        fn borrow_concerns(
+            grids: bevy_ecs::system::Res<AreaGrids>,
+            hostility: bevy_ecs::system::Res<GroupHostility>,
+            _loading: bevy_ecs::system::Res<GameModeLoading>,
+            modes: bevy_ecs::system::Res<ModeStates>,
+            scenes: bevy_ecs::system::Res<SceneCreatures>,
+            _tags: bevy_ecs::system::Res<TagIndex>,
+            mut effects: bevy_ecs::system::ResMut<Running>,
+        ) {
+            assert_eq!(grids.revision(), 0);
+            assert!(hostility.hostile(0, 1));
+            assert!(!modes.dialog.finished);
+            assert!(scenes.of(123).is_empty());
+            effects.last_id = 42;
+        }
+
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        // With WorldState removed, a system can still use every extracted resource.
+        ecs.remove_resource::<WorldState>();
+        let mut schedule = bevy_ecs::schedule::Schedule::default();
+        schedule.add_systems(borrow_concerns);
+        schedule.run(&mut ecs);
+        assert_eq!(ecs.resource::<Running>().last_id, 42);
+    }
+
+    fn seed_extracted_concerns(world: &mut World, marker: u32) {
+        use crate::game_modes::game_mode_loading::{ArrivalPoint, LoadingRequest};
+
+        for _ in 0..marker {
+            world.area_grids_mut().changed();
+        }
+        world.restore_hostility(&[(marker as i32, vec![0])]);
+        assert!(world.accept_loading(LoadingRequest::AreaTransition(ArrivalPoint {
+            area: format!("area_{marker}"),
+            waypoint: format!("waypoint_{marker}"),
+            caller: marker,
+        })));
+        world.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
+        world.mode_states_mut().dialog.owner = Some(marker);
+        world.mode_states_mut().gui.finished = true;
+        world.scene_creatures_mut().join(123, marker);
+        let module = world.module();
+        world.retag(module, &format!("module_{marker}"));
+        world.effect_events_mut().valid = Some(false);
+        world.effect_events_mut().last_id = marker as i32;
+    }
+
+    fn assert_extracted_concerns(world: &World, marker: u32, loading_marker: u32) {
+        use crate::game_modes::game_mode_loading::{ArrivalPoint, LoadRoutine};
+
+        assert_eq!(world.area_grids().revision(), u64::from(marker));
+        assert_eq!(world.saved_hostility_rows(), [(marker as i32, vec![0])]);
+        assert_eq!(
+            world.loading_routine(),
+            Some(LoadRoutine::AreaTransition(ArrivalPoint {
+                area: format!("area_{loading_marker}"),
+                waypoint: format!("waypoint_{loading_marker}"),
+                caller: loading_marker,
+            }))
+        );
+        assert_eq!(world.mode_states().dialog.owner, Some(marker));
+        assert!(world.mode_states().gui.finished);
+        assert_eq!(world.scene_creatures().of(123), [marker]);
+        assert_eq!(world.by_tag(&format!("module_{marker}"), 0), Some(world.module()));
+        assert_eq!(world.effect_events().valid, Some(false));
+        assert_eq!(world.effect_events().last_id, marker as i32);
+    }
+
+    /// Every extracted resource replaces the destination's state, including when the destination
+    /// has never had a rules world installed.
+    #[test]
+    fn extracted_concerns_move_into_bare_and_installed_worlds() {
+        for installed in [false, true] {
+            let mut made = World::default();
+            seed_extracted_concerns(&mut made, 7);
+            let mut ecs = bevy_ecs::world::World::new();
+            if installed {
+                seed_extracted_concerns(World::install(&mut ecs), 3);
+            }
+            let world = made.move_into(&mut ecs);
+            assert_extracted_concerns(world, 7, 7);
+            assert!(world.tagged("module_3").is_empty());
+        }
+    }
+
+    /// Module replacement transfers module concerns while retaining the application's loading
+    /// mode and its arrival point, just as before these concerns left WorldState.
+    #[test]
+    fn extracted_concerns_follow_module_unload_lifetimes() {
+        let mut world = World::default();
+        seed_extracted_concerns(&mut world, 3);
+        let mut made = World::default();
+        seed_extracted_concerns(&mut made, 7);
+        world.unload_module(made);
+        assert_extracted_concerns(&world, 7, 3);
+        assert!(world.tagged("module_3").is_empty());
     }
 
     /// `ReturnToStartMenu` (0x005DD310): with bShowCredits and a module, the module's name is what its credits are

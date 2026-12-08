@@ -1245,7 +1245,7 @@ pub fn refresh_melee_ring(world: &mut World, tables: &dyn Data, owner: u32, wall
     let area = world.place(owner).map(|o| o.area);
     // The owner's area's grid (`AreaGridMap::Find` 0x00A486A0 in 0x00A46FC0, 0x00A471E0 and 0x00A473A0), as it stands
     // now.
-    let grid = area.and_then(|a| world.walk_grids.get(a));
+    let grid = area.and_then(|a| world.area_grids().get(a));
     let ring_clear = |c: Vec2, r: f32| grid.is_some_and(|g| g.is_free_with(c, r, false, false));
     let wedge_clear = |t: [Vec2; 3]| grid.is_some_and(|g| g.triangle_clear(t));
     let cell_height = |at: Vec2| grid.map_or(0.0, |g| g.cell_height(at));

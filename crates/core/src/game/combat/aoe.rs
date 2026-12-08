@@ -900,7 +900,7 @@ fn count_on_walk_grid(world: &mut World, aoe: u32) {
         return;
     }
     grid.mark_area_of_effect(aoe, at, a.radius, |p| a.contains(at, p));
-    world.walk_grids.changed();
+    world.area_grids_mut().changed();
 }
 
 /// The walk grid's part of its removal from its area (slot 64, `RemoveFromArea` 0x007E5670, 0x007E56BB..0x007E573D):
@@ -914,7 +914,7 @@ fn give_back_on_walk_grid(world: &mut World, aoe: u32) {
         return;
     }
     grid.unmark_area_of_effect(aoe);
-    world.walk_grids.changed();
+    world.area_grids_mut().changed();
 }
 
 /// A grid read again for `area` ([`World::set_walk_grid`]): every stationary area of effect already in it counted as

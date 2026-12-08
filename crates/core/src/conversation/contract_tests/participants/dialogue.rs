@@ -153,10 +153,10 @@ fn an_abort_resumes_the_owners_effects() {
         ("reset (-1)", None, false),
     ] {
         w.creature_mut(npc).unwrap().timers.effects_dirty = false;
-        w.modes.dialog.owner = owner;
+        w.mode_states_mut().dialog.owner = owner;
         abort_conversation(&mut w, &mut Watch::default());
         assert_eq!(w.creature(npc).unwrap().timers.effects_dirty, resumed, "{case}");
-        assert_eq!(w.modes.dialog.owner, None, "{case}: the owner reset");
+        assert_eq!(w.mode_states().dialog.owner, None, "{case}: the owner reset");
     }
 }
 
@@ -217,7 +217,7 @@ fn a_bark_that_was_a_dialogue_ends_the_dialogue_open_at_its_end() {
         s.world.creature(newer).unwrap().timers.effects_dirty,
         "the newer dialogue's owner resumed"
     );
-    assert!(s.world.modes.dialog.finished, "the mode marked finished");
+    assert!(s.world.mode_states().dialog.finished, "the mode marked finished");
     s.take();
     assert_eq!(s.game_mode(), GameMode::Explore);
     assert_eq!(
@@ -242,12 +242,16 @@ fn a_bark_ended_by_a_dialogues_first_line_leaves_the_dialogue_on() {
     assert_eq!(s.book.ran("end").len(), 1, "the bark ended by the line's clear");
     assert!(s.barks.entry(owner).is_none());
     assert_eq!(
-        s.world.modes.dialog.owner,
+        s.world.mode_states().dialog.owner,
         Some(owner),
         "the dialogue's begin made its owner the mode's"
     );
     assert_eq!(
-        (s.game_mode(), s.mode.shown_line(), s.world.modes.dialog.finished),
+        (
+            s.game_mode(),
+            s.mode.shown_line(),
+            s.world.mode_states().dialog.finished
+        ),
         (GameMode::Dialog, Some(0), false)
     );
     s.take();

@@ -74,7 +74,7 @@ impl World {
     /// grid as `StampPatch` finds it: the grid is found by the object's area id (`AreaGridMap::Find` at its head),
     /// which is not yet set.
     pub(crate) fn apply_walk_patch(&mut self, placeable: u32, state: i32, write: PatchWrite) {
-        let Some(types) = self.walk_grids.types() else { return };
+        let Some(types) = self.area_grids().types() else { return };
         if self.is_waiting(placeable) {
             return;
         }
@@ -96,14 +96,14 @@ impl World {
             return;
         };
         let (at, facing, area) = (place.position.xy(), facing_direction(place.facing()), place.area);
-        let Some(grid) = self.walk_grids.get_mut(area) else {
+        let Some(grid) = self.area_grids_mut().get_mut(area) else {
             return;
         };
         match write {
             PatchWrite::Stamp => grid.stamp(&patch, at, facing),
             PatchWrite::Lift => grid.unstamp(&patch, at, facing),
         }
-        self.walk_grids.changed();
+        self.area_grids_mut().changed();
     }
 
     /// The patch of the state the placeable is in now, applied: what its entry, its activation and its removal write.
@@ -136,7 +136,7 @@ impl World {
     /// now, every cell of the patch's rectangle one more or one less, whatever kind the cell is. Neither the collision
     /// mask nor the health is asked: a trap on a model that never stamps its kinds is counted all the same.
     pub(crate) fn count_trap_patch(&mut self, placeable: u32, write: PatchWrite) {
-        let Some(types) = self.walk_grids.types() else { return };
+        let Some(types) = self.area_grids().types() else { return };
         let (Some(_), Some(place), Some(model)) =
             (self.get(placeable), self.place(placeable), self.model_state(placeable))
         else {
@@ -147,14 +147,14 @@ impl World {
             return;
         };
         let (at, facing, area) = (place.position.xy(), facing_direction(place.facing()), place.area);
-        let Some(grid) = self.walk_grids.get_mut(area) else {
+        let Some(grid) = self.area_grids_mut().get_mut(area) else {
             return;
         };
         match write {
             PatchWrite::Stamp => grid.count_patch(&patch, at, facing),
             PatchWrite::Lift => grid.uncount_patch(&patch, at, facing),
         }
-        self.walk_grids.changed();
+        self.area_grids_mut().changed();
     }
 
     /// `CCPlaceable::ForScript_SetTrapDetected(detected, force)` (0x0074FBD0): nothing for the flag the trap has unless

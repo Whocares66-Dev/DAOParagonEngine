@@ -535,7 +535,7 @@ impl World {
                 self.join_lists(object, area);
                 self.add_to_team(object);
                 if kind == ObjectType::Creature {
-                    self.scene_creatures.join(area, object);
+                    self.scene_creatures_mut().join(area, object);
                     ai_level::update_ai_level(self, object);
                 }
             }

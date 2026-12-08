@@ -23,7 +23,7 @@ use crate::gui::GameMode;
 use crate::world::World;
 
 /// The state the dialogue and GUI modes keep between their enter and their leave.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, bevy_ecs::resource::Resource)]
 pub struct ModeStates {
     pub(crate) dialog: DialogModeState,
     pub(crate) gui: GuiModeState,
@@ -123,10 +123,10 @@ impl World {
     /// (`ClearType2EffectVisualsInArea` 0x007F2FF0 at 0x0068FED0); then the pause found kept and the game unpaused
     /// (`SetPaused(0, 0)` at the enter's end), so a conversation runs unpaused.
     fn dialogue_mode_enter(&mut self, host: &mut dyn FrameHost) {
-        self.modes.dialog.finished = false;
+        self.mode_states_mut().dialog.finished = false;
         host.enter_dialogue(self);
         self.clear_current_area_type2_visuals(host);
-        self.modes.dialog.was_paused = self.paused();
+        self.mode_states_mut().dialog.was_paused = self.paused();
         self.set_paused(false);
     }
 
@@ -137,7 +137,7 @@ impl World {
     /// and its participants given back), the walkers kept out of its circle let go, the leaving byte cleared
     /// (0x006913BA), and the pause the enter found put back (`SetPaused(1, 0)`).
     fn dialogue_mode_leave(&mut self, host: &mut dyn FrameHost) {
-        self.modes.dialog.leaving = true;
+        self.mode_states_mut().dialog.leaving = true;
         {
             let mut f = crate::scripting::delivery::functions(self);
             f.game.tables = host.data();
@@ -145,15 +145,15 @@ impl World {
         }
         // Under the `began` byte (cleared there): the mode's input group taken (`DeactivateDialogInputMode`) and the
         // roofs given back (`ShowRoofsForScene(true)`); the camera rig's place put back is the host's.
-        if std::mem::take(&mut self.modes.dialog.began) {
+        if std::mem::take(&mut self.mode_states_mut().dialog.began) {
             use crate::input::{modes::Slot, tables::Group};
             self.input_mut().modes.deactivate(Slot::GameMode, Group::GameModeDialog);
             self.tell(ShowRoofsForScene { restore: true });
         }
         host.delete_conversation(self);
         self.released_walkers = self.conversation_state_mut().keep_out.leave();
-        self.modes.dialog.leaving = false;
-        if self.modes.dialog.was_paused {
+        self.mode_states_mut().dialog.leaving = false;
+        if self.mode_states().dialog.was_paused {
             self.set_paused(true);
         }
     }
@@ -192,7 +192,7 @@ impl World {
     /// 0x00718870) and the game paused (`SetPaused(1, 0)` at 0x0071887E). The default character's selection and the
     /// screen's show are the host's, on the mode entered.
     fn gui_mode_enter(&mut self) {
-        self.modes.gui.finished = false;
+        self.mode_states_mut().gui.finished = false;
         self.interface_mut().gui_was_paused = self.paused();
         self.set_paused(true);
     }

@@ -106,6 +106,8 @@ impl World {
     /// 0x007F26F0 at 0x007F27B3) asks this, flags included
     /// ([`crate::world_update::update_out_of_turn`](crate::frame::update_out_of_turn)).
     pub fn is_participant(&self, o: u32) -> bool {
-        !self.modes.dialog.leaving && !self.conversation_state().ending && (self.is_frozen(o) || self.is_scene_bound(o))
+        !self.mode_states().dialog.leaving
+            && !self.conversation_state().ending
+            && (self.is_frozen(o) || self.is_scene_bound(o))
     }
 }
