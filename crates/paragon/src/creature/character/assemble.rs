@@ -1,0 +1,284 @@
+use std::borrow::Cow;
+
+use paragon_assets::{Index, Look, Morph, Resolved};
+use paragon_core::animation::character::{
+    apply_heraldry, build_appearance_model_takes_head, get_model_kind, load_slot_tints,
+};
+use paragon_core::rendering::model_node::{LodUndrawn, model_file_for_level};
+use paragon_data::tables::Tables;
+
+use super::look::set_slot_from_item;
+use super::morph::{made_head_morph, morph_bytes};
+use super::{CharacterParts, WeaponPart};
+use crate::scripting::install_data::InstallData;
+
+/// A model's file name for a resolved name: with the level of detail's "_0" where that file is
+/// there, else as it is.
+fn model_file(install: &Index, name: &str) -> Option<String> {
+    if name.is_empty() {
+        return None;
+    }
+    let mut file = format!("{name}_0.mmh");
+    if install.read(&file).is_ok() {
+        file.truncate(name.len() + 2);
+        return Some(file);
+    }
+    file.truncate(name.len());
+    file.push_str(".mmh");
+    install.read(&file).ok()?;
+    file.truncate(name.len());
+    Some(file)
+}
+
+/// `AnimModelLods::ModelFileForLevel` (0x00A67BE0): the model file a part is drawn with at a level of detail (0 to
+/// 3), from the file it is drawn with at 0 (as [`model_file`] found it; the engine is given the name without its
+/// level). None, the engine's -1 with an empty file name, where the name is empty or the holder's list for the level
+/// has it (`undrawn`: a head's eyes and lashes at 2 and 3). Else `<name>_<k>.mmh` is tried for each k of the level's
+/// fallback order (g_modelLodOrder, 0x00B03B98: 0 1 2 3; 1 0 2 3; 2 1 0 3; 3 2 1 0) and the first there taken, else
+/// `<name>` where `<name>.mmh` is there, else `<name>_0`: a part with no file of its own at that level (a sword's
+/// `w_lsw_ls03a` has `_0` alone) is drawn with the one it has. The level the engine answers is the file's (0 for the
+/// last two).
+pub fn lod_file(install: &Index, undrawn: &LodUndrawn, at_lod0: &str, lod: usize) -> Option<String> {
+    model_file_for_level(undrawn, at_lod0, lod, |file| install.has(file))
+}
+
+/// The models a creature's template (`.utc`, no extension) is drawn with.
+pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
+    let bytes = install
+        .read(&format!("{utc}.utc"))
+        .map_err(|e| loud(&e, format!("{utc}.utc: {e}")))?;
+    let resolved = Resolved::resolve(install, &bytes).map_err(|e| loud(&e, format!("{utc}: {e}")))?;
+    Ok(parts_of(install, resolved))
+}
+
+/// Whether a creature's template is in the install, for a caller that assembles it if so. A template that is there
+/// but could not be read (core's `ReadError`) is not absent: it is logged as an error and counts as present, so the
+/// assembly that follows fails with it rather than the creature being drawn without its look.
+pub fn has_template(install: &Index, utc: &str) -> bool {
+    match install.read(&format!("{utc}.utc")) {
+        Ok(_) => true,
+        Err(e) if e.is_read_error() => {
+            bevy::log::error!("{utc}.utc: {e}");
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// The message of a failed assembly, logged as an error when it is a file that could not be read (`ReadError`): the
+/// creature then has no look at all, never a quietly partial one (an item's .uti unread left a hero without his
+/// armour).
+fn loud(error: &paragon_assets::Error, message: String) -> String {
+    if error.is_read_error() {
+        bevy::log::error!("{message}");
+    }
+    message
+}
+
+/// The models a creature is drawn with from its template's fields as the scripts left them (the hero after character
+/// creation). The appearance's slots are set from the worn items (`SetSlotFromItem`, as `OnItemEquipped` calls it,
+/// 0x006C1801) and cleared as an item leaves (`ClearInventorySlot`, as `ClearUnmaskedSlots` calls it, 0x007CD1D7).
+pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, String> {
+    let look = set_slot_from_item(install, look);
+    let resolved = Resolved::resolve_look(install, &look).map_err(|e| loud(&e, format!("{:?}: {e}", look.as_ref())))?;
+    Ok(parts_of(install, resolved))
+}
+
+/// A text cell of a merged table, none where it is empty.
+fn text_cell(install: &Index, table: i32, row: i32, column: &str) -> Option<String> {
+    install
+        .worksheet_cell(table, row, column)
+        .ok()
+        .and_then(|c| c.text().map(str::to_owned))
+        .filter(|t| !t.is_empty())
+}
+
+fn parts_of(install: &Index, mut resolved: Resolved) -> CharacterParts {
+    let mut parts = CharacterParts {
+        appearance: Some(resolved.appearance),
+        gender: resolved.gender,
+        head_tints: std::mem::take(&mut resolved.tints),
+        weapons: Vec::with_capacity(resolved.weapons.len()),
+        ..CharacterParts::default()
+    };
+    let model = |name: &str| {
+        let found = model_file(install, name);
+        if found.is_none() && !name.is_empty() {
+            bevy::log::info!("no model {name}");
+        }
+        found
+    };
+    // The tint file an item's material or tint override names, from the merged tables an add-in's rows are in.
+    let tint_of = |material: i32, tint_override: i32| -> Option<String> {
+        load_slot_tints(material, tint_override, |table, row| {
+            text_cell(install, table, row, "TintFile")
+        })
+    };
+    if resolved.parts {
+        // Resolve each body part and the helmet once: collect both its model and its slot's item tint
+        // (body slots 0..2 in order, helmet slot 5; BodyModels 0x0074B8D0; DAOLib #214 / issue #102).
+        for (i, name) in resolved.body.iter().enumerate() {
+            let Some(found) = model(name) else {
+                continue;
+            };
+            if let Some(Some((material, tint_override))) = resolved.body_items.get(i)
+                && let Some(tint) = tint_of(*material, *tint_override)
+            {
+                parts.tints.push((found.clone(), tint, Some(i)));
+            }
+            if i == 0 {
+                parts.skeleton = Some(found);
+            } else {
+                parts.pieces.push(found);
+            }
+        }
+        if let Some(found) = model(&resolved.helmet) {
+            if let Some((material, tint_override)) = resolved.helmet_item
+                && let Some(tint) = tint_of(material, tint_override)
+            {
+                parts.tints.push((found.clone(), tint, Some(5)));
+            }
+            parts.pieces.push(found);
+        }
+    } else {
+        // One model, its head morph's parts over it where it has one and is a hybrid (h; the classroom's children); not
+        // a head preset, the hero's, which is a humanoid's (the hero in a bear's shape). Its body tint (BodyTint's row
+        // of body_tints) is its `mesh1` node's, given by the head's setup (core's `setup_head_parts`, 0x006BFCD0; the
+        // giant spiders of the storage caves are tinted yellow-green by T3_GSP_B01 where their texture alone is brown):
+        // no item's block is its (the list handed to ApplyMaterialOverrides is empty).
+        parts.skeleton = model(&resolved.model);
+    }
+    // The neck, under the head, for both kinds: a body of parts (P) and a whole body with a head of parts (H, the
+    // darkspawn: DAOLib #216, 0x006C0DE0); a creature of one model has none.
+    if let Some(found) = model(&resolved.neck) {
+        parts.pieces.push(found);
+    }
+    for mut weapon in std::mem::take(&mut resolved.weapons) {
+        if let Some(found) = model(&weapon.model) {
+            weapon.sheathed.make_ascii_lowercase();
+            weapon.drawn.make_ascii_lowercase();
+            parts.weapons.push(WeaponPart {
+                model: found,
+                sheathed: weapon.sheathed,
+                drawn: weapon.drawn,
+                slot: weapon.slot,
+                tint: tint_of(weapon.material, weapon.tint_override),
+                // The slot's heraldry byte: the item's low byte (`SetSlotFromItem` 0x00748DA0).
+                heraldry: apply_heraldry(weapon.heraldry as u8, |table, row| {
+                    text_cell(install, table, row, "HeraldryFile")
+                }),
+            });
+        }
+    }
+    if parts.skeleton.is_none() && resolved.parts {
+        bevy::log::info!("no chest part");
+    }
+    // A head of parts for a hybrid (h) and a humanoid of parts (p) alone; a creature of one model (s, w) is that model
+    // and nothing over it (core's `build_appearance_model_takes_head`, 0x006C0DE0).
+    let kind = get_model_kind(&InstallData::new(install, None), resolved.appearance);
+    if !build_appearance_model_takes_head(kind) {
+        return parts;
+    }
+    // A creature without a head morph: its head's parts from its template (core's Head, from
+    // the PartList), each the helmet leaves: face, eyes, hair, beard.
+    if resolved.head_morph.is_empty() {
+        let kept = [
+            resolved.face && !resolved.full_face,
+            true,
+            resolved.hair,
+            resolved.beard,
+        ];
+        for (slot, (name, keep)) in resolved.head_models.iter().zip(kept).enumerate() {
+            if keep && let Some(found) = model(name) {
+                parts.lod_undrawn.head_part(slot, &found);
+                parts.pieces.push(found);
+            }
+        }
+    }
+    // The head morph: always for a body of parts; for a creature of one model, as before, unless the morph named is a
+    // .mop (see the one-model branch above).
+    if resolved.parts || !is_head_preset(&resolved.head_morph) {
+        head_morph(install, &resolved, &mut parts);
+    }
+    parts
+}
+
+/// The morph resource a HeadMorph names: the name as it is where it holds ".mor" anywhere (in any case), else the name
+/// with ".mor" after it. The engine's morph load (0x0057A260, ID 8943, reached from the head's morph getter 0x0074A7C0
+/// through 0x00555820) lowercases a copy of the name (0x004C3970), looks for ".mor" in it (std::wstring::find,
+/// 0x004C0F70) and appends the global ".mor" (0x00C31D8C, built at 0x00ACF9E0) where it is not found. Some 680 of the
+/// campaign's templates name their morph bare (camp_bodahn's `dm_camp_bodahn`, camp_sandal's `dm_camp_sandal`).
+pub(super) fn morph_file(name: &str) -> Cow<'_, str> {
+    if name
+        .as_bytes()
+        .windows(4)
+        .any(|part| part.eq_ignore_ascii_case(b".mor"))
+    {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(format!("{name}.mor"))
+    }
+}
+
+fn is_head_preset(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("mop"))
+}
+
+/// The head's morph: its parts' models (those the helmet leaves) and vertices.
+fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) {
+    if !resolved.head_morph.is_empty() {
+        // The head character creation made, by its name; a head preset (.mop, the hero's) is composed into its morph
+        // (core's ComposeHead).
+        let made = made_head_morph(&resolved.head_morph);
+        let preset = is_head_preset(&resolved.head_morph);
+        let read = match made {
+            Some(made) => Ok(made),
+            None if preset => install
+                .read(&resolved.head_morph)
+                .and_then(|bytes| Morph::compose(install, &bytes)),
+            None => morph_bytes(install, &morph_file(&resolved.head_morph)).and_then(|bytes| Morph::parse(&bytes)),
+        };
+        match read {
+            Ok(mut morph) => {
+                // What the helmet leaves, by the morph's part slots: 0 the face, 1 the eyes, 2 the
+                // hair, 3 the beard, 5 the lashes. A full-face helmet leaves the eyes alone, the
+                // model made to sit inside it.
+                let mut next_slot = 0;
+                morph.parts.retain_mut(|part| {
+                    let slot = next_slot;
+                    next_slot += 1;
+                    if part.is_empty() {
+                        return false;
+                    }
+                    if resolved.full_face {
+                        if slot != 1 {
+                            return false;
+                        }
+                        if part.ends_with("_0") {
+                            part.truncate(part.len() - 2);
+                        }
+                        part.make_ascii_lowercase();
+                        let Some(eyes) = Resolved::full_face_eyes(part).and_then(|eyes| model_file(install, &eyes))
+                        else {
+                            return false;
+                        };
+                        *part = eyes;
+                    } else if !match slot {
+                        0 => resolved.face,
+                        2 => resolved.hair,
+                        3 => resolved.beard,
+                        5 => resolved.lashes,
+                        _ => true,
+                    } {
+                        return false;
+                    }
+                    parts.lod_undrawn.head_part(slot, part);
+                    true
+                });
+                parts.head = Some(morph);
+            }
+            Err(e) => bevy::log::info!("{}: {e}", resolved.head_morph),
+        }
+    }
+}
