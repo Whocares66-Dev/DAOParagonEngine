@@ -25,6 +25,7 @@ pub struct WalkPlugin;
 
 impl Plugin for WalkPlugin {
     fn build(&self, app: &mut App) {
+        let spawn_hero = std::env::var_os("PARAGON_NO_CHARACTER").is_none();
         app.init_resource::<Route>()
             .init_resource::<LevelGrid>()
             .init_resource::<ClipMotions>()
@@ -38,7 +39,7 @@ impl Plugin for WalkPlugin {
                         .after(crate::world::level::spawn_level)
                         .before(crate::world::level::area_contents::spawn_area),
                     crate::world::level::spawn_character
-                        .run_if(|| std::env::var_os("PARAGON_NO_CHARACTER").is_none())
+                        .run_if(move || spawn_hero)
                         .after(crate::world::level::area_contents::spawn_area),
                     route_to_walker,
                 )

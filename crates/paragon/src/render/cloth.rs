@@ -108,6 +108,7 @@ pub struct Sheet {
     stretch: Vec<(usize, usize, f32)>,
     bend: Vec<(usize, usize, f32)>,
     indices: Vec<u32>,
+    normals: Vec<Vec3>,
 }
 
 /// What stands for the vertices inside the object's shapes: those within [`HELD_BAND`] of the highest in the game's z
@@ -170,12 +171,19 @@ impl Sheet {
             stretch,
             bend,
             indices: indices.to_vec(),
+            normals: vec![Vec3::ZERO; rest.len()],
         }
     }
 
     /// The vertex normals of the sheet as it lies, area weighted.
     pub fn normals(&self) -> Vec<Vec3> {
         let mut normals = vec![Vec3::ZERO; self.places.len()];
+        self.fill_normals(&mut normals);
+        normals
+    }
+
+    fn fill_normals(&self, normals: &mut [Vec3]) {
+        normals.fill(Vec3::ZERO);
         for t in self.indices.as_chunks::<3>().0 {
             let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
             let n = (self.places[b] - self.places[a]).cross(self.places[c] - self.places[a]);
@@ -183,7 +191,9 @@ impl Sheet {
             normals[b] += n;
             normals[c] += n;
         }
-        normals.into_iter().map(|n| n.normalize_or(Vec3::Z)).collect()
+        for n in normals {
+            *n = n.normalize_or(Vec3::Z);
+        }
     }
 
     /// One step: verlet over gravity and the cloth's external acceleration, which is the wind's vector, the same on
@@ -264,6 +274,7 @@ pub struct ClothNode {
     /// Whether its simulation is on (+0x447): on from the constructor (0x00564EB0, at 0x00564FF3), switched by a cut's
     /// TogglePhysics on the model's cloth ([`set_cloth_simulation_in_tree`]).
     simulating: bool,
+    attributes: Vec<(bevy::mesh::MeshVertexAttribute, bevy::mesh::VertexAttributeValues)>,
 }
 
 /// `GraphicsStructures::Object::SetClothSimulationInTree` (0x005429E0): every cloth node under `root`, `root` itself
@@ -324,6 +335,10 @@ impl ClothNode {
             far: false,
             in_view: true,
             simulating: true,
+            attributes: vec![
+                (Mesh::ATTRIBUTE_POSITION, Vec::<[f32; 3]>::new().into()),
+                (Mesh::ATTRIBUTE_NORMAL, Vec::<[f32; 3]>::new().into()),
+            ],
         }
     }
 
@@ -379,6 +394,7 @@ fn simulate_cloth(
     let eye = cameras.iter().next();
     let dt = time.delta_secs();
     let to_game = root.affine().inverse();
+    let mut active = Vec::new();
     for (mut cloth, node, shown) in &mut cloths {
         let world_from_node = Mat4::from(to_game) * node.to_matrix();
         let sheet_born = cloth.sheet.is_none();
@@ -417,54 +433,78 @@ fn simulate_cloth(
             }
         }
         let runs = cloth_runs(cloth.simulating, shown.get(), cloth.in_view, cloth.far);
-        let mut moved = sheet_born;
+        let mut blow = Vec3::ZERO;
         if runs {
-            // The wind runs once a frame on the frame's time and is handed to the cloth for its steps
-            // (0x00563BD8-0x00563CF2); a sheet with no vertices leaves before it (0x00563BF8).
+            // Keep all shared random draws in the original query order, even with zero substeps.
             let has_vertices = !cloth.sheet.as_ref().expect("sheet").places.is_empty();
-            let blow = match cloth.wind.as_mut() {
+            blow = match cloth.wind.as_mut() {
                 Some(train) if has_vertices => {
                     train.update(dt, &mut random.0);
                     train.get_wind_vector().glam()
                 }
                 _ => Vec3::ZERO,
             };
-            // The sheet is the physics scene's cloth and is solved on its substeps alone (`PhysicsScene::Simulate`
-            // 0x0082CCC0, the fixed 1/30 s of its constructor 0x0082DA80).
-            for _ in 0..physics.substeps {
-                let solver = cloth.solver;
-                cloth.sheet.as_mut().expect("sheet").step(MAX_TIMESTEP, &solver, blow);
-                moved = true;
+        }
+        let steps = if runs { physics.substeps } else { 0 };
+        if sheet_born || steps > 0 {
+            active.push((cloth, node.to_matrix().inverse() * root.to_matrix(), blow, steps));
+        }
+    }
+    if active.len() >= 2 {
+        bevy::tasks::ComputeTaskPool::get().scope(|scope| {
+            for (cloth, local, blow, steps) in &mut active {
+                scope.spawn(async move {
+                    cloth.solve(*local, *blow, *steps);
+                });
             }
+        });
+    } else if let Some((cloth, local, blow, steps)) = active.first_mut() {
+        cloth.solve(*local, *blow, *steps);
+    }
+    // Mesh writes stay ordered, including when two nodes share a mesh handle.
+    for (mut cloth, _, _, _) in active {
+        let cloth = &mut *cloth;
+        writes.write_reusing(&mut meshes, &cloth.mesh, &mut cloth.attributes, None);
+    }
+}
+
+impl ClothNode {
+    fn solve(&mut self, local_from_game: Mat4, blow: Vec3, steps: u32) {
+        let sheet = self.sheet.as_mut().expect("sheet");
+        for _ in 0..steps {
+            sheet.step(MAX_TIMESTEP, &self.solver, blow);
         }
-        if !moved {
-            continue;
+        let mut normals = std::mem::take(&mut sheet.normals);
+        sheet.fill_normals(&mut normals);
+        let local = Mat3::from_mat4(local_from_game);
+        for ((attribute, values), is_normal) in self.attributes.iter_mut().zip([false, true]) {
+            if !matches!(values, bevy::mesh::VertexAttributeValues::Float32x3(_)) {
+                *values = Vec::<[f32; 3]>::new().into();
+            }
+            let bevy::mesh::VertexAttributeValues::Float32x3(values) = values else {
+                unreachable!()
+            };
+            values.clear();
+            if is_normal {
+                values.extend(normals.iter().map(|n| (local * *n).normalize_or(Vec3::Y).to_array()));
+            } else {
+                values.extend(
+                    sheet
+                        .places
+                        .iter()
+                        .map(|p| local_from_game.transform_point3(*p).to_array()),
+                );
+            }
+            debug_assert_eq!(
+                attribute.id,
+                if is_normal {
+                    Mesh::ATTRIBUTE_NORMAL.id
+                } else {
+                    Mesh::ATTRIBUTE_POSITION.id
+                }
+            );
         }
-        let local_from_game = node.to_matrix().inverse() * root.to_matrix();
-        let sheet = cloth.sheet.as_ref().expect("sheet");
-        let places: Vec<[f32; 3]> = sheet
-            .places
-            .iter()
-            .map(|p| local_from_game.transform_point3(*p).to_array())
-            .collect();
-        let normals: Vec<[f32; 3]> = {
-            let local = Mat3::from_mat4(local_from_game);
-            sheet
-                .normals()
-                .iter()
-                .map(|n| (local * *n).normalize_or(Vec3::Y).to_array())
-                .collect()
-        };
-        // Over the mesh's own buffer, its vertex count and indices the rest mesh's (#400).
-        writes.write(
-            &mut meshes,
-            &cloth.mesh,
-            vec![
-                (Mesh::ATTRIBUTE_POSITION, places.into()),
-                (Mesh::ATTRIBUTE_NORMAL, normals.into()),
-            ],
-            None,
-        );
+        sheet.normals = normals;
     }
 }
 

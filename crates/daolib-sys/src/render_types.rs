@@ -18,7 +18,7 @@ use paragon_formats::material_state as sta;
 use paragon_formats::submission_program as sub;
 use paragon_formats::{anb, ctab, dds, erf, mao as fmt_mao, mesh as fmt_mesh, model as fmt_model};
 
-use crate::{Error, Result, mip_skip, profile};
+use crate::{Error, Result, mip_skip, profile, skipped_side};
 
 /// A float as C's `%.9g` writes it (the shim's `snprintf`): nine significant digits, which give a float back whole,
 /// the trailing zeros dropped, the exponent's form below 1e-4 and from 1e9.
@@ -599,29 +599,6 @@ impl Mao {
     }
 }
 
-/// The side the loader's mip skip leaves of a DDS file's largest picture, as `Picture::decode`'s `side_most` (0: the
-/// largest, nothing skipped). The block-compressed loader stops dropping while a halved side is not a multiple of 4
-/// (0x0084BFA0's loop; an uncompressed file is taken alike, INFERRED: that loader, 0x0084B0xx's variants, is unread).
-fn skipped_side(dds: &[u8], skip: u32) -> u32 {
-    let word = |at: usize| {
-        dds.get(at..at + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    };
-    let (Some(height), Some(width)) = (word(12), word(16)) else {
-        return 0;
-    };
-    let mut side = height.max(width);
-    let (mut h, mut w) = (height, width);
-    for _ in 0..skip {
-        let (nh, nw) = (h / 2, w / 2);
-        if nh == 0 || nw == 0 || nh % 4 != 0 || nw % 4 != 0 {
-            break;
-        }
-        (h, w, side) = (nh, nw, nh.max(nw));
-    }
-    if (h, w) == (height, width) { 0 } else { side }
-}
-
 /// A texture's picture decoded to plain pixels: rows of red, green, blue, alpha from the top.
 #[derive(Clone, Debug)]
 pub struct Picture {
@@ -661,12 +638,9 @@ impl Cube {
         // As many pictures a face as the face with fewest has.
         let pictures = cube.faces.iter().map(Vec::len).min().unwrap_or(0);
         let side = if pictures == 0 { 0 } else { cube.faces[0][0].width };
-        let faces = std::array::from_fn(|face| {
-            cube.faces[face][..pictures]
-                .iter()
-                .map(|image| image.rgba.clone())
-                .collect()
-        });
+        let faces = cube
+            .faces
+            .map(|face| face.into_iter().take(pictures).map(|image| image.rgba).collect());
         Ok(Self { side, faces })
     }
 }
@@ -819,7 +793,7 @@ pub struct SemanticState {
 /// the file when asked for.
 struct Archive {
     directory: erf::Directory,
-    file: Mutex<File>,
+    file: File,
 }
 
 impl Archive {
@@ -837,19 +811,14 @@ impl Archive {
         file.seek(SeekFrom::Start(0)).ok()?;
         file.read_exact(&mut whole).ok()?;
         let directory = erf::Directory::read(&whole).ok()?;
-        directory.readable().then(|| Self {
-            directory,
-            file: Mutex::new(file),
-        })
+        directory.readable().then_some(Self { directory, file })
     }
 
     /// An entry's bytes by its name, in any case; none where there is no such entry or its bytes do not read.
     fn read(&self, name: &str) -> Option<Vec<u8>> {
         let entry = self.directory.find(name)?;
         let mut bytes = vec![0u8; usize::try_from(entry.size).ok()?];
-        let mut file = self.file.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        file.seek(SeekFrom::Start(u64::from(entry.offset))).ok()?;
-        file.read_exact(&mut bytes).ok()?;
+        crate::install::read_exact_at(&self.file, u64::from(entry.offset), &mut bytes).ok()?;
         Some(bytes)
     }
 }
@@ -859,9 +828,21 @@ impl Archive {
 type Cache<T> = Mutex<HashMap<String, Option<Arc<T>>>>;
 
 /// The cached value of `key`, made by `make` at its first asking.
-fn cached<T>(cache: &Cache<T>, key: String, make: impl FnOnce() -> Option<T>) -> Option<Arc<T>> {
+fn cached<T>(cache: &Cache<T>, key: &str, make: impl FnOnce() -> Option<T>) -> Option<Arc<T>> {
+    let lower;
+    let key = if key.bytes().any(|b| b.is_ascii_uppercase()) {
+        lower = key.to_ascii_lowercase();
+        lower.as_str()
+    } else {
+        key
+    };
     let mut cache = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    cache.entry(key).or_insert_with(|| make().map(Arc::new)).clone()
+    if let Some(found) = cache.get(key) {
+        return found.clone();
+    }
+    let value = make().map(Arc::new);
+    cache.insert(key.to_owned(), value.clone());
+    value
 }
 
 /// An install's material definitions (`packages/core/data/materials.erf`), with the render states (`states.erf`), the
@@ -891,11 +872,12 @@ fn loads_of<'a>(exists: Option<&'a dyn Fn(&str) -> bool>) -> impl Fn(&Technique)
             if shader.is_empty() {
                 return false;
             }
-            let resource = format!("{shader}.fxo");
+            let mut resource = format!("{shader}.fxo");
             if resource.len() > 0x20 || !sta::valid_resource_name(&resource) {
                 return false;
             }
-            exists(&resource.to_ascii_lowercase())
+            resource.make_ascii_lowercase();
+            exists(&resource)
         };
         technique
             .passes
@@ -981,7 +963,7 @@ impl Materials {
     /// A definition by the name an object gives ("Static.mat"; the archive keeps "static.mat.xml"), read once; none
     /// where the archive has none or the text has no Material.
     fn definition_of(&self, name: &str) -> Option<Arc<Definition>> {
-        cached(&self.definitions, name.to_ascii_lowercase(), || {
+        cached(&self.definitions, name, || {
             mat::read(&self.archive.read(&format!("{name}.xml"))?)
         })
     }
@@ -1001,9 +983,7 @@ impl Materials {
     fn read_state(&self, name: &str) -> Option<Arc<sta::State>> {
         let states = self.states.as_ref()?;
         let file = sta::file_name_for(name);
-        cached(&self.state_files, file.to_ascii_lowercase(), || {
-            sta::read(&states.read(&file)?)
-        })
+        cached(&self.state_files, &file, || sta::read(&states.read(&file)?))
     }
 
     /// The constant table of a shader a pass names ("Static1.psh"), read from its compiled file in shaders.erf by the
@@ -1017,8 +997,7 @@ impl Materials {
         if file.len() > 0x20 || !sta::valid_resource_name(&file) {
             return None;
         }
-        let file = file.to_ascii_lowercase();
-        cached(&self.shader_tables, file.clone(), || ctab::read(&shaders.read(&file)?))
+        cached(&self.shader_tables, &file, || ctab::read(&shaders.read(&file)?))
     }
 
     /// The render state a pass draws under, given its state file's name ("Clouds.sta"): the defaults' values with the
@@ -1101,10 +1080,9 @@ impl Materials {
         nul_free(definition)?;
         nul_free(semantic)?;
         let loads = loads_of(exists);
-        let file = format!("{definition}.xml");
         let def = self
             .definition_or_missing(definition)
-            .ok_or_else(|| Error(format!("no definition {file}")))?;
+            .ok_or_else(|| Error(format!("no definition {definition}.xml")))?;
         // A .mao's DefaultSemantic is taken only where the material has a semantic of that name (FindSemantic,
         // 0x00503140: last to first, without case); otherwise, or where none is named, the material's own default
         // (the one named exactly "Default", else the first: AddSemantic 0x00503520). dev/MATERIALS.md, "Semantics".
@@ -1112,12 +1090,17 @@ impl Materials {
         let wanted = if named.is_some() { semantic } else { "" };
         let chosen = named
             .or_else(|| def.default_semantic())
-            .ok_or_else(|| Error(format!("no semantic in {file}")))?;
+            .ok_or_else(|| Error(format!("no semantic in {definition}.xml")))?;
         let detail = self.detail();
         // The technique the engine draws (SelectTechnique, core #298): shader model 3, the graphics detail.
         let pass = mat::select_technique(&def, wanted, detail, true, &loads)
             .and_then(|technique| technique.passes.get(index as usize))
-            .ok_or_else(|| Error(format!("no technique with pass {index} in {file} {}", chosen.name)))?;
+            .ok_or_else(|| {
+                Error(format!(
+                    "no technique with pass {index} in {definition}.xml {}",
+                    chosen.name
+                ))
+            })?;
         // The internal parameters of the pass, which the engine fills.
         let mut parameters: Vec<PassParameter> = pass
             .parameters

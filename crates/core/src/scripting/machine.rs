@@ -171,21 +171,62 @@ pub struct Instruction {
     pub op: Op,
 }
 
+const INVALID_TARGET: u32 = u32::MAX;
+
 /// A compiled script's instructions, in order.
 #[derive(Debug)]
 pub struct Script {
     pub name: String,
     code: Vec<Instruction>,
-    at: HashMap<u32, usize>,
+    /// Pre-resolved target instruction index for jump/store-state instructions (`INVALID_TARGET` if invalid or unused).
+    targets: Vec<u32>,
 }
 
 impl Script {
     pub fn new(name: impl Into<String>, code: Vec<Instruction>) -> Self {
-        let at = code.iter().enumerate().map(|(i, c)| (c.offset, i)).collect();
+        let sorted = code.windows(2).all(|w| w[0].offset < w[1].offset);
+        let at_map = (!sorted).then(|| {
+            code.iter()
+                .enumerate()
+                .map(|(i, c)| (c.offset, i))
+                .collect::<HashMap<u32, usize>>()
+        });
+        let resolve = |from: u32, by: i32| -> u32 {
+            let Ok(target) = u32::try_from(i64::from(from) + i64::from(by)) else {
+                return INVALID_TARGET;
+            };
+            let idx = if let Some(map) = &at_map {
+                map.get(&target).copied()
+            } else {
+                code.binary_search_by_key(&target, |c| c.offset).ok()
+            };
+            idx.and_then(|i| u32::try_from(i).ok())
+                .filter(|&i| i != INVALID_TARGET)
+                .unwrap_or(INVALID_TARGET)
+        };
+        let targets = code
+            .iter()
+            .map(|c| match &c.op {
+                Op::Jmp(by) | Op::Jsr(by) | Op::Jz(by) | Op::Jnz(by) => resolve(c.offset, *by),
+                Op::StoreState { resume, .. } => resolve(c.offset, i32::from(*resume)),
+                _ => INVALID_TARGET,
+            })
+            .collect();
         Self {
             name: name.into(),
             code,
-            at,
+            targets,
+        }
+    }
+
+    /// Resolves the precomputed jump target for instruction `at`, or formats the invalid-jump error.
+    fn target(&self, at: usize, from: u32, by: i32) -> Result<usize, String> {
+        let idx = self.targets[at];
+        if idx != INVALID_TARGET {
+            Ok(idx as usize)
+        } else {
+            let target = i64::from(from) + i64::from(by);
+            Err(format!("a jump to {target}, no instruction there"))
         }
     }
 
@@ -563,19 +604,27 @@ impl Machine {
     /// `StackPopString` (0x00A2F4C0): the top cell's tag must be 5, a string (`CMP [cell type],5` at 0x00A2F4E7); any
     /// other, a resource's 0x60 included, fails the pop and the script with it (-639), the stack untouched.
     pub fn pop_string(&mut self) -> Result<Arc<str>, String> {
-        self.pop_typed("a string", |v| match v {
-            Value::String(s) => Some(s.clone()),
-            _ => None,
-        })
+        match self.stack.last() {
+            Some(Value::String(_)) => match self.stack.pop() {
+                Some(Value::String(s)) => Ok(s),
+                _ => unreachable!(),
+            },
+            Some(top) => Err(format!("a string wanted, {top:?} found")),
+            None => Err("the stack is empty".to_owned()),
+        }
     }
 
     /// `StackPopResource` (0x00A2F5F0): the top cell's tag must be 0x60, a resource (`CMP [cell type],0x60` and the
     /// `JNZ` at 0x00A2F61B); a string's 5 fails the pop and the script with it (-639), the stack untouched.
     pub fn stack_pop_resource(&mut self) -> Result<Arc<str>, String> {
-        self.pop_typed("a resource", |v| match v {
-            Value::Resource(s) => Some(s.clone()),
-            _ => None,
-        })
+        match self.stack.last() {
+            Some(Value::Resource(_)) => match self.stack.pop() {
+                Some(Value::Resource(s)) => Ok(s),
+                _ => unreachable!(),
+            },
+            Some(top) => Err(format!("a resource wanted, {top:?} found")),
+            None => Err("the stack is empty".to_owned()),
+        }
     }
 
     pub fn pop_object(&mut self) -> Result<u32, String> {
@@ -604,8 +653,10 @@ impl Machine {
 
     fn execute(&mut self, script: &Arc<Script>, mut at: usize, host: &mut dyn Host) -> Result<(), Error> {
         self.script.clone_from(&script.name);
+        let mut spent = SPENT.get();
         loop {
             let Some(instruction) = script.code.get(at) else {
+                SPENT.set(spent);
                 return Err(Self::fail(
                     script,
                     script.code.last().map_or(0, |c| c.offset),
@@ -615,28 +666,34 @@ impl Machine {
             // One count for the outermost run and all inside it, added before the instruction and tested at once
             // (0x00A3029B): the instruction that brings it to the limit is not run. A nested run that ends so leaves
             // the count there, and the run that started it fails at its own next instruction.
-            let spent = SPENT.get() + 1;
-            SPENT.set(spent);
+            spent += 1;
             if spent >= BUDGET {
+                SPENT.set(spent);
                 return Err(Self::fail(
                     script,
                     instruction.offset,
                     "out of instructions (a loop?) (-632)",
                 ));
             }
-            match self.step(script, at, host) {
+            match self.step(script, at, instruction, &mut spent, host) {
                 Ok(Some(next)) => at = next,
-                Ok(None) => return Ok(()),
-                Err(what) => return Err(Self::fail(script, instruction.offset, &what)),
+                Ok(None) => {
+                    SPENT.set(spent);
+                    return Ok(());
+                }
+                Err(what) => {
+                    SPENT.set(spent);
+                    return Err(Self::fail(script, instruction.offset, what));
+                }
             }
         }
     }
 
-    fn fail(script: &Script, offset: u32, what: &str) -> Error {
+    fn fail(script: &Script, offset: u32, what: impl Into<String>) -> Error {
         Error {
             script: script.name.clone(),
             offset,
-            what: what.to_owned(),
+            what: what.into(),
         }
     }
 
@@ -659,17 +716,15 @@ impl Machine {
             .ok_or_else(|| format!("base pointer offset {offset} is outside the stack"))
     }
 
-    fn jump(script: &Script, from: u32, by: i32) -> Result<usize, String> {
-        let target = i64::from(from) + i64::from(by);
-        u32::try_from(target)
-            .ok()
-            .and_then(|t| script.at.get(&t).copied())
-            .ok_or_else(|| format!("a jump to {target}, no instruction there"))
-    }
-
     /// One instruction: the next to run, or None when the outermost call has returned.
-    fn step(&mut self, script: &Arc<Script>, at: usize, host: &mut dyn Host) -> Result<Option<usize>, String> {
-        let instruction = &script.code[at];
+    fn step(
+        &mut self,
+        script: &Arc<Script>,
+        at: usize,
+        instruction: &Instruction,
+        spent: &mut u64,
+        host: &mut dyn Host,
+    ) -> Result<Option<usize>, String> {
         let next = at + 1;
         match &instruction.op {
             Op::CpDownSp { offset, size } => {
@@ -686,20 +741,19 @@ impl Machine {
             // id may be 0 or 1's).
             Op::SelfObject => self.stack.push(Value::Object(self.caller)),
             Op::Const(value) => self.stack.push(value.clone()),
-            Op::Action { command, args } => host.call(self, *command, *args)?,
+            Op::Action { command, args } => {
+                SPENT.set(*spent);
+                let res = host.call(self, *command, *args);
+                *spent = SPENT.get();
+                res?;
+            }
             Op::LogAnd => self.ints(|a, b| i32::from(a != 0 && b != 0))?,
             Op::LogOr => self.ints(|a, b| i32::from(a != 0 || b != 0))?,
             Op::IncOr => self.ints(|a, b| a | b)?,
             Op::ExcOr => self.ints(|a, b| a ^ b)?,
             Op::BoolAnd => self.ints(|a, b| a & b)?,
-            Op::Equal(pair) => {
-                let same = self.same(*pair)?;
-                self.stack.push(Value::Int(i32::from(same)));
-            }
-            Op::NotEqual(pair) => {
-                let same = self.same(*pair)?;
-                self.stack.push(Value::Int(i32::from(!same)));
-            }
+            Op::Equal(pair) => self.push_same(*pair, false)?,
+            Op::NotEqual(pair) => self.push_same(*pair, true)?,
             Op::Geq(pair) => self.compare(*pair, std::cmp::Ordering::is_ge)?,
             Op::Gt(pair) => self.compare(*pair, std::cmp::Ordering::is_gt)?,
             Op::Lt(pair) => self.compare(*pair, std::cmp::Ordering::is_lt)?,
@@ -713,27 +767,32 @@ impl Machine {
             Op::Mul(pair) => self.arithmetic(*pair, Arith::Mul)?,
             Op::Div(pair) => self.arithmetic(*pair, Arith::Div)?,
             Op::Mod => {
-                let b = self.pop_int()?;
-                let a = self.pop_int()?;
-                // MOD's divisor is tested before the IDIV (`TEST ECX,ECX; JZ 0x00A31BD8` at 0x00A316BA).
-                if b == 0 {
-                    return Err(DIVISION_BY_ZERO.into());
+                if let [.., Value::Int(a), Value::Int(b)] = self.stack.as_mut_slice() {
+                    let (lhs, rhs) = (*a, *b);
+                    // MOD's divisor is tested before the IDIV (`TEST ECX,ECX; JZ 0x00A31BD8` at 0x00A316BA).
+                    if rhs == 0 {
+                        self.stack.truncate(self.stack.len() - 2);
+                        return Err(DIVISION_BY_ZERO.into());
+                    }
+                    *a = lhs.wrapping_rem(rhs);
+                    self.stack.pop();
+                } else {
+                    let b = self.pop_int()?;
+                    let a = self.pop_int()?;
+                    if b == 0 {
+                        return Err(DIVISION_BY_ZERO.into());
+                    }
+                    self.stack.push(Value::Int(a.wrapping_rem(b)));
                 }
-                self.stack.push(Value::Int(a.wrapping_rem(b)));
             }
-            Op::Neg(Kind::Int) => {
-                let a = self.pop_int()?;
-                self.stack.push(Value::Int(a.wrapping_neg()));
-            }
-            Op::Neg(Kind::Float) => {
-                let a = self.pop_float()?;
-                self.stack.push(Value::Float(-a));
-            }
+            Op::Neg(Kind::Int) => self.mutate_top_int(i32::wrapping_neg)?,
+            Op::Neg(Kind::Float) => match self.stack.last_mut() {
+                Some(Value::Float(a)) => *a = -*a,
+                Some(top) => return Err(format!("a float wanted, {top:?} found")),
+                None => return Err("the stack is empty".to_owned()),
+            },
             Op::Neg(kind) => return Err(format!("NEG of {kind:?}")),
-            Op::Comp => {
-                let a = self.pop_int()?;
-                self.stack.push(Value::Int(!a));
-            }
+            Op::Comp => self.mutate_top_int(|a| !a)?,
             // MOVSP (`RunScriptChunk` 0x00A301B0) is `Truncate(sp - (-offset >> 2))`, and `Truncate` (0x00A2F390) does
             // nothing where the count asked for is not below the stack's: an operand above 0 leaves the stack as it is.
             Op::MovSp(offset) => {
@@ -742,30 +801,33 @@ impl Machine {
                     self.stack.truncate(keep);
                 }
             }
-            Op::Jmp(by) => return Self::jump(script, instruction.offset, *by).map(Some),
+            Op::Jmp(by) => return script.target(at, instruction.offset, *by).map(Some),
             Op::Jsr(by) => {
                 // `PushReturnAddress` 0x00A2D180 stores the address, then answers whether the depth is still below
                 // 0x80; JSR ends the run with -638 when it is not (`JZ 0x00A31BBA` at 0x00A30A75).
                 self.calls.push(next);
-                let depth = RETURNS.get() + 1;
-                RETURNS.set(depth);
+                let depth = RETURNS.with(|c| {
+                    let d = c.get() + 1;
+                    c.set(d);
+                    d
+                });
                 if depth >= RETURNS_MAX {
                     return Err(format!("{RETURNS_MAX} return addresses (-638)"));
                 }
-                return Self::jump(script, instruction.offset, *by).map(Some);
+                return script.target(at, instruction.offset, *by).map(Some);
             }
             Op::Jz(by) => {
                 if self.pop_int()? == 0 {
-                    return Self::jump(script, instruction.offset, *by).map(Some);
+                    return script.target(at, instruction.offset, *by).map(Some);
                 }
             }
             Op::Jnz(by) => {
                 if self.pop_int()? != 0 {
-                    return Self::jump(script, instruction.offset, *by).map(Some);
+                    return script.target(at, instruction.offset, *by).map(Some);
                 }
             }
             Op::Retn => {
-                RETURNS.set(RETURNS.get().saturating_sub(1)); // `PopReturnAddress` 0x00A2D140
+                RETURNS.with(|c| c.set(c.get().saturating_sub(1))); // `PopReturnAddress` 0x00A2D140
                 return Ok(self.calls.pop());
             }
             Op::Destruct {
@@ -779,18 +841,19 @@ impl Machine {
                     .checked_sub(usize::from(*size / 4))
                     .ok_or("DESTRUCT past the stack")?;
                 let from = start + usize::from(*keep_offset / 4);
-                let kept: Vec<Value> = self
-                    .stack
-                    .get(from..from + usize::from(*keep_size / 4))
-                    .ok_or("DESTRUCT keeps past the stack")?
-                    .to_vec();
-                self.stack.truncate(start);
-                self.stack.extend(kept);
+                let keep = usize::from(*keep_size / 4);
+                let end = from + keep;
+                if end > self.stack.len() {
+                    return Err("DESTRUCT keeps past the stack".into());
+                }
+                if keep == 0 {
+                    self.stack.truncate(start);
+                } else {
+                    self.stack.truncate(end);
+                    self.stack.drain(start..from);
+                }
             }
-            Op::Not => {
-                let a = self.pop_int()?;
-                self.stack.push(Value::Int(i32::from(a == 0)));
-            }
+            Op::Not => self.mutate_top_int(|a| i32::from(a == 0))?,
             Op::DecISp(offset) => self.add_to(self.cell_from_top(*offset)?, -1),
             Op::IncISp(offset) => self.add_to(self.cell_from_top(*offset)?, 1),
             Op::CpDownBp { offset, size } => {
@@ -819,7 +882,7 @@ impl Machine {
             }
             Op::StoreState { resume, bp, sp } => {
                 // Only kept: the frame is made when the command pops it ([`Machine::stack_pop_command`]).
-                let resume = Self::jump(script, instruction.offset, i32::from(*resume))?;
+                let resume = script.target(at, instruction.offset, i32::from(*resume))?;
                 self.state = Some(StoredState {
                     script: script.clone(),
                     resume,
@@ -831,7 +894,10 @@ impl Machine {
             Op::WaitFor => {
                 let seconds = self.pop_float()?;
                 let state = self.stack_pop_command()?; // 0x00A31A07
-                host.wait_for(seconds, state)?;
+                SPENT.set(*spent);
+                let res = host.wait_for(seconds, state);
+                *spent = SPENT.get();
+                res?;
                 // The implementer took the frame (0x00A31AF4 clears the byte at +0x1758): the run keeps nothing on the
                 // stack.
                 self.delayed = true;
@@ -902,6 +968,18 @@ impl Machine {
         Ok(Some(next))
     }
 
+    /// Mutates the top `Value::Int` cell in place without popping and re-pushing.
+    fn mutate_top_int(&mut self, f: impl FnOnce(i32) -> i32) -> Result<(), String> {
+        match self.stack.last_mut() {
+            Some(Value::Int(a)) => {
+                *a = f(*a);
+                Ok(())
+            }
+            Some(top) => Err(format!("an int wanted, {top:?} found")),
+            None => Err("the stack is empty".to_owned()),
+        }
+    }
+
     /// CPDOWNSP and CPDOWNBP (`op` in the error): the top `size` bytes copied over the cells from `to` on.
     fn copy_down(&mut self, to: usize, size: u16, op: &str) -> Result<(), String> {
         let cells = usize::from(size / 4);
@@ -910,23 +988,41 @@ impl Machine {
             .len()
             .checked_sub(cells)
             .ok_or_else(|| format!("{op} past the stack"))?;
-        for i in 0..cells {
-            self.stack[to + i] = self.stack[from + i].clone();
+        if cells == 1 {
+            self.stack[to] = self.stack[from].clone();
+        } else if to + cells <= from {
+            let (dst, src) = self.stack.split_at_mut(from);
+            dst[to..to + cells].clone_from_slice(&src[..cells]);
+        } else {
+            for i in 0..cells {
+                self.stack[to + i] = self.stack[from + i].clone();
+            }
         }
         Ok(())
     }
 
     /// CPTOPSP and CPTOPBP (`op` in the error): a copy of the `size` bytes from the cell `from` on pushed.
     fn copy_top(&mut self, from: usize, size: u16, op: &str) -> Result<(), String> {
-        let end = from + usize::from(size / 4);
+        let cells = usize::from(size / 4);
+        let end = from + cells;
         if end > self.stack.len() {
             return Err(format!("{op} past the stack"));
         }
-        self.stack.extend_from_within(from..end);
+        if cells == 1 {
+            self.stack.push(self.stack[from].clone());
+        } else {
+            self.stack.extend_from_within(from..end);
+        }
         Ok(())
     }
 
     fn ints(&mut self, f: impl Fn(i32, i32) -> i32) -> Result<(), String> {
+        if let [.., Value::Int(a), Value::Int(b)] = self.stack.as_mut_slice() {
+            let rhs = *b;
+            *a = f(*a, rhs);
+            self.stack.pop();
+            return Ok(());
+        }
         let b = self.pop_int()?;
         let a = self.pop_int()?;
         self.stack.push(Value::Int(f(a, b)));
@@ -942,10 +1038,11 @@ impl Machine {
         }
     }
 
-    /// Pops two operands and says whether they are equal, as EQUAL and NEQUAL compare them (0x00A30B18 to 0x00A30C1D):
-    /// cell by cell from the top down, each by its own tag ([`same_cell`]), stopping at the first pair that differs
-    /// (`CMP BL,1; JNZ` at 0x00A30B18), so a cell the comparison cannot take ends the run only when it is reached.
-    fn same(&mut self, pair: Pair) -> Result<bool, String> {
+    /// Pops two operands and pushes whether they are equal (or unequal when `invert`), as EQUAL and NEQUAL compare
+    /// them (0x00A30B18 to 0x00A30C1D): cell by cell from the top down, each by its own tag ([`same_cell`]), stopping at
+    /// the first pair that differs (`CMP BL,1; JNZ` at 0x00A30B18), so a cell the comparison cannot take ends the run
+    /// only when it is reached.
+    fn push_same(&mut self, pair: Pair, invert: bool) -> Result<(), String> {
         let cells = match pair {
             Pair::Structs(bytes) => usize::from(bytes / 4),
             Pair::VectorVector => 3,
@@ -956,16 +1053,26 @@ impl Machine {
             .len()
             .checked_sub(cells * 2)
             .ok_or("a comparison past the stack")?;
-        let (a, b) = self.stack[start..].split_at(cells);
-        let mut same = true;
-        for (a, b) in a.iter().zip(b).rev() {
-            if !same_cell(a, b)? {
-                same = false;
-                break;
-            }
+        if cells == 0 {
+            self.stack.push(Value::Int(i32::from(!invert)));
+            return Ok(());
         }
-        self.stack.truncate(start);
-        Ok(same)
+        let same = if cells == 1 {
+            same_cell(&self.stack[start], &self.stack[start + 1])?
+        } else {
+            let (a, b) = self.stack[start..].split_at(cells);
+            let mut same = true;
+            for (a, b) in a.iter().zip(b).rev() {
+                if !same_cell(a, b)? {
+                    same = false;
+                    break;
+                }
+            }
+            same
+        };
+        self.stack[start] = Value::Int(i32::from(same ^ invert));
+        self.stack.truncate(start + 1);
+        Ok(())
     }
 
     /// Pops two numbers and pushes how they order by `f`. Two floats with a NaN among them are unordered, and every
@@ -973,18 +1080,30 @@ impl Machine {
     /// 0x00A311E6, 0x00A31203, 0x00A311BF) so that the unordered case, C0, C2 and C3 all set, takes the push of 0
     /// (0x00A30EDC's `JNP`, 0x00A3120A's `JNE`, 0x00A311C6's `JE` not taken), and the run goes on.
     fn compare(&mut self, pair: Pair, f: impl Fn(std::cmp::Ordering) -> bool) -> Result<(), String> {
-        let order = match pair {
-            Pair::IntInt => {
+        let order = match (pair, self.stack.as_mut_slice()) {
+            (Pair::IntInt, [.., Value::Int(a), Value::Int(b)]) => {
+                *a = i32::from(f((*a).cmp(b)));
+                self.stack.pop();
+                return Ok(());
+            }
+            (Pair::FloatFloat, [.., Value::Float(a), Value::Float(b)]) => {
+                let ans = i32::from((*a).partial_cmp(b).is_some_and(f));
+                let len = self.stack.len();
+                self.stack[len - 2] = Value::Int(ans);
+                self.stack.pop();
+                return Ok(());
+            }
+            (Pair::IntInt, _) => {
                 let b = self.pop_int()?;
                 let a = self.pop_int()?;
                 Some(a.cmp(&b))
             }
-            Pair::FloatFloat => {
+            (Pair::FloatFloat, _) => {
                 let b = self.pop_float()?;
                 let a = self.pop_float()?;
                 a.partial_cmp(&b)
             }
-            other => return Err(format!("an order of {other:?}")),
+            (other, _) => return Err(format!("an order of {other:?}")),
         };
         self.stack.push(Value::Int(i32::from(order.is_some_and(f))));
         Ok(())
@@ -993,16 +1112,23 @@ impl Machine {
     fn arithmetic(&mut self, pair: Pair, op: Arith) -> Result<(), String> {
         match pair {
             Pair::IntInt => {
+                if let [.., Value::Int(a), Value::Int(b)] = self.stack.as_mut_slice() {
+                    let (lhs, rhs) = (*a, *b);
+                    match op.ints(lhs, rhs) {
+                        Ok(v) => {
+                            *a = v;
+                            self.stack.pop();
+                            return Ok(());
+                        }
+                        Err(e) => {
+                            self.stack.truncate(self.stack.len() - 2);
+                            return Err(e.into());
+                        }
+                    }
+                }
                 let b = self.pop_int()?;
                 let a = self.pop_int()?;
-                let v = match op {
-                    Arith::Add => a.wrapping_add(b),
-                    Arith::Sub => a.wrapping_sub(b),
-                    Arith::Mul => a.wrapping_mul(b),
-                    // `TEST ECX,ECX; JZ 0x00A31BD8` at 0x00A313A2, before the IDIV.
-                    Arith::Div if b == 0 => return Err(DIVISION_BY_ZERO.into()),
-                    Arith::Div => a.wrapping_div(b),
-                };
+                let v = op.ints(a, b)?;
                 self.stack.push(Value::Int(v));
             }
             Pair::FloatFloat | Pair::IntFloat | Pair::FloatInt => {
@@ -1021,7 +1147,17 @@ impl Machine {
             Pair::StringString if op == Arith::Add => {
                 let b = self.pop_string()?;
                 let a = self.pop_string()?;
-                self.stack.push(Value::String(Arc::from(format!("{a}{b}"))));
+                let joined = if a.is_empty() {
+                    b
+                } else if b.is_empty() {
+                    a
+                } else {
+                    let mut out = String::with_capacity(a.len() + b.len());
+                    out.push_str(&a);
+                    out.push_str(&b);
+                    Arc::from(out)
+                };
+                self.stack.push(Value::String(joined));
             }
             Pair::VectorVector if matches!(op, Arith::Add | Arith::Sub) => {
                 let b = self.pop_vector()?;
@@ -1065,6 +1201,17 @@ enum Arith {
 }
 
 impl Arith {
+    fn ints(self, a: i32, b: i32) -> Result<i32, &'static str> {
+        Ok(match self {
+            Self::Add => a.wrapping_add(b),
+            Self::Sub => a.wrapping_sub(b),
+            Self::Mul => a.wrapping_mul(b),
+            // `TEST ECX,ECX; JZ 0x00A31BD8` at 0x00A313A2, before the IDIV.
+            Self::Div if b == 0 => return Err(DIVISION_BY_ZERO),
+            Self::Div => a.wrapping_div(b),
+        })
+    }
+
     fn floats(self, a: f32, b: f32) -> f32 {
         match self {
             Self::Add => a + b,

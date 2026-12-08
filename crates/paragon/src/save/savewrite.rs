@@ -265,10 +265,13 @@ pub fn write_slot(
         )
     });
     let file: std::ffi::OsString = match (&base_das, &wrote) {
-        (_, Some(wrote)) => Path::new(&wrote.das)
-            .file_name()
+        (_, Some(wrote)) => wrote
+            .das
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|s| !s.is_empty())
             .ok_or("the save has no file name")?
-            .to_owned(),
+            .into(),
         (Some(das), None) => das.file_name().ok_or("the base save has no file name")?.to_owned(),
         (None, None) => format!("{}.das", save_file_stem(name)).into(),
     };
@@ -277,7 +280,17 @@ pub fn write_slot(
         write_synced(&staging.join(format!("{}.met", file.to_string_lossy())), &met)?;
         // The hero's picture, over any there, its failure not looked at (`SaveGame::Write` 0x00646607).
         if let Some(wrote) = &wrote {
-            let _ = std::fs::copy(&wrote.picture.0, &wrote.picture.1);
+            let from = if cfg!(windows) {
+                PathBuf::from(&wrote.picture.0)
+            } else {
+                PathBuf::from(wrote.picture.0.replace('\\', "/"))
+            };
+            let to = if cfg!(windows) {
+                PathBuf::from(&wrote.picture.1)
+            } else {
+                PathBuf::from(wrote.picture.1.replace('\\', "/"))
+            };
+            let _ = std::fs::copy(from, to);
         }
         // The picture of the slot and the character's, from a base of the profile's, which the load screen shows (a
         // save of Paragon's own writes its own).

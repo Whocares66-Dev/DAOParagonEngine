@@ -26,7 +26,12 @@ use ruffle_render_wgpu::target::{RenderTarget, RenderTargetFrame};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+
+fn replay_all() -> bool {
+    static REPLAY_ALL: OnceLock<bool> = OnceLock::new();
+    *REPLAY_ALL.get_or_init(|| std::env::var_os("PARAGON_GUI_REPLAY").is_some())
+}
 
 /// What the movies' players and the render world share: whether the movies are drawn over the frame, the picture they
 /// are drawn into, and their command buffers on their way to the render world.
@@ -108,7 +113,7 @@ impl Layers {
     pub fn set(&self, on: bool, blank: bool, device: &wgpu::Device, size: (u32, u32), origin: u32) {
         let mut inner = self.0.lock().unwrap();
         inner.on = on;
-        inner.replay_all = std::env::var_os("PARAGON_GUI_REPLAY").is_some();
+        inner.replay_all = replay_all();
         inner.blank = blank;
         inner.origin = origin;
         let fits = inner.picture.as_ref().is_some_and(|p| (p.width(), p.height()) == size);
@@ -211,21 +216,18 @@ impl Layers {
     /// At extraction (the main world stopped): this frame's buffers, in the movies' order, for the render world.
     pub fn extract(&self) {
         let mut inner = self.0.lock().unwrap();
+        let inner = &mut *inner;
         let mut buffers = Vec::new();
-        let mut players = Vec::new();
-        for (place, (player, buffer)) in inner
-            .recorded
-            .iter_mut()
-            .enumerate()
-            .filter_map(|(place, recorded)| recorded.take().map(|r| (place, r)))
-        {
+        for (place, recorded) in inner.recorded.iter_mut().enumerate() {
+            let Some((player, buffer)) = recorded.take() else {
+                continue;
+            };
             // A kept picture shown again has no frame handed on: nothing to give back.
             if !matches!(buffer, Layer::Kept { buffer: None, .. }) {
-                players.push(player);
+                inner.in_flight.push(player);
             }
             buffers.push((place, buffer));
         }
-        inner.in_flight.extend(players);
         let (picture, blank) = (inner.picture.clone().filter(|_| inner.on), inner.blank && inner.on);
         let origin = inner.origin;
         inner.extracted = Some(Extracted {
@@ -263,8 +265,9 @@ impl Layers {
     /// dropped), so the players can use their belts again.
     pub fn finish_frame(&self) {
         let mut inner = self.0.lock().unwrap();
+        let inner = &mut *inner;
         inner.extracted = None;
-        for player in std::mem::take(&mut inner.in_flight) {
+        for player in inner.in_flight.drain(..) {
             *inner.done.entry(player).or_default() += 1;
         }
     }

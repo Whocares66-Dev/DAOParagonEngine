@@ -43,18 +43,27 @@ impl VertexWrites {
         &mut self,
         meshes: &mut Assets<Mesh>,
         id: impl Into<AssetId<Mesh>>,
-        attributes: Vec<(MeshVertexAttribute, VertexAttributeValues)>,
+        mut attributes: Vec<(MeshVertexAttribute, VertexAttributeValues)>,
+        indices: Option<Indices>,
+    ) -> bool {
+        self.write_reusing(meshes, id, &mut attributes, indices)
+    }
+
+    /// Swap the mesh's previous attribute buffers back into the caller's scratch storage.
+    pub(crate) fn write_reusing(
+        &mut self,
+        meshes: &mut Assets<Mesh>,
+        id: impl Into<AssetId<Mesh>>,
+        attributes: &mut [(MeshVertexAttribute, VertexAttributeValues)],
         indices: Option<Indices>,
     ) -> bool {
         let id = id.into();
         let Some(mesh) = meshes.get(id) else { return false };
-        if keeps_shape(mesh, &attributes, indices.as_ref()) {
+        if keeps_shape(mesh, attributes, indices.as_ref()) {
             let Some(mesh) = meshes.get_mut_untracked(id) else {
                 return false;
             };
-            for (attribute, values) in attributes {
-                mesh.insert_attribute(attribute, values);
-            }
+            swap_attributes(mesh, attributes);
             self.0.push(VertexWrite {
                 mesh: id,
                 vertex_size: mesh.get_vertex_size(),
@@ -65,9 +74,7 @@ impl VertexWrites {
         let Some(mut mesh) = meshes.get_mut(id) else {
             return false;
         };
-        for (attribute, values) in attributes {
-            mesh.insert_attribute(attribute, values);
-        }
+        swap_attributes(&mut mesh, attributes);
         if let Some(indices) = indices {
             mesh.insert_indices(indices);
         }
@@ -75,6 +82,19 @@ impl VertexWrites {
         // this frame would land over it.
         self.0.retain(|w| w.mesh != id);
         false
+    }
+}
+
+fn swap_attributes(mesh: &mut Mesh, attributes: &mut [(MeshVertexAttribute, VertexAttributeValues)]) {
+    for (attribute, values) in attributes {
+        if let Some(previous) = mesh.attribute_mut(attribute.id) {
+            std::mem::swap(previous, values);
+        } else {
+            mesh.insert_attribute(
+                *attribute,
+                std::mem::replace(values, VertexAttributeValues::Float32(Vec::new())),
+            );
+        }
     }
 }
 

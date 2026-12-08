@@ -5,6 +5,8 @@
 //! - [`saved_world_map`] and [`write_saved_world_map`]: the world map's fields of a save's campaign, as DAOLib's reader
 //!   gives them (parallel lists by map tag and pin tag), turned into core's one record and back.
 
+use std::collections::{HashMap, HashSet};
+
 use daolib_sys::Gff4;
 use daolib_sys::save::{SavedCampaign, SavedWorldMapMap};
 use paragon_core::world::worldmap::maps::{MapDef, PinDef, TrailDef};
@@ -115,6 +117,24 @@ fn read_map(install: &daolib_sys::Index, name: &str) -> Result<MapDef, String> {
 /// the older JSON form has no list of the pins active once: a pin not "not active" is taken as having been active, so
 /// it does not flash again.
 pub fn saved_world_map(c: &SavedCampaign) -> SavedWorldMap {
+    // `find` took the first duplicate; keep that value for both parallel value lists.
+    let mut last_states = HashMap::with_capacity(c.world_map_pin_last_states.len());
+    for (map, tag, state) in &c.world_map_pin_last_states {
+        last_states.entry((map.as_str(), tag.as_str())).or_insert(*state);
+    }
+    let mut names = HashMap::with_capacity(c.world_map_pin_names.len());
+    for (map, tag, name) in &c.world_map_pin_names {
+        names.entry((map.as_str(), tag.as_str())).or_insert(*name);
+    }
+    let flashing: HashSet<_> = c
+        .world_map_flashing
+        .iter()
+        .map(|(m, t)| (m.as_str(), t.as_str()))
+        .collect();
+    let activated: Option<HashSet<_>> = c
+        .world_map_activated
+        .as_ref()
+        .map(|list| list.iter().map(|(m, t)| (m.as_str(), t.as_str())).collect());
     let pins_of = |map: &str| -> Vec<SavedPin> {
         c.world_map_pins
             .iter()
@@ -122,22 +142,13 @@ pub fn saved_world_map(c: &SavedCampaign) -> SavedWorldMap {
             .map(|(_, tag, status)| SavedPin {
                 tag: tag.clone(),
                 status: PinStatus(*status),
-                last_state: PinStatus(
-                    c.world_map_pin_last_states
-                        .iter()
-                        .find(|(m, t, _)| m == map && t == tag)
-                        .map_or(0, |(.., s)| *s),
-                ),
-                recently_activated: c.world_map_flashing.iter().any(|(m, t)| m == map && t == tag),
-                activated_once: Some(match &c.world_map_activated {
-                    Some(list) => list.iter().any(|(m, t)| m == map && t == tag),
+                last_state: PinStatus(*last_states.get(&(map, tag.as_str())).unwrap_or(&0)),
+                recently_activated: flashing.contains(&(map, tag.as_str())),
+                activated_once: Some(match &activated {
+                    Some(list) => list.contains(&(map, tag.as_str())),
                     None => PinStatus(*status) != PinStatus::NOT_ACTIVE,
                 }),
-                name: c
-                    .world_map_pin_names
-                    .iter()
-                    .find(|(m, t, _)| m == map && t == tag)
-                    .map(|(.., strref)| *strref),
+                name: names.get(&(map, tag.as_str())).copied(),
             })
             .collect()
     };
@@ -218,6 +229,29 @@ mod tests {
     use super::{saved_world_map, write_saved_world_map};
     use daolib_sys::save::SavedCampaign;
     use paragon_core::world::worldmap::PinStatus;
+
+    #[test]
+    fn duplicate_pin_values_keep_the_first_and_membership_uses_any_match() {
+        let campaign = SavedCampaign {
+            world_map_pins: vec![("m".into(), "p".into(), 2), ("other".into(), "p".into(), 1)],
+            world_map_pin_last_states: vec![("m".into(), "p".into(), 3), ("m".into(), "p".into(), 5)],
+            world_map_pin_names: vec![("m".into(), "p".into(), 7), ("m".into(), "p".into(), 8)],
+            world_map_flashing: vec![("m".into(), "p".into()), ("m".into(), "p".into())],
+            world_map_activated: Some(vec![("m".into(), "p".into()), ("m".into(), "p".into())]),
+            ..Default::default()
+        };
+        let saved = saved_world_map(&campaign);
+        let pin = &saved.maps[0].pins[0];
+        assert_eq!(pin.last_state, PinStatus(3));
+        assert_eq!(pin.name, Some(7));
+        assert!(pin.recently_activated);
+        assert_eq!(pin.activated_once, Some(true));
+        let other = &saved.maps[1].pins[0];
+        assert_eq!(other.last_state, PinStatus(0));
+        assert_eq!(other.name, None);
+        assert!(!other.recently_activated);
+        assert_eq!(other.activated_once, Some(false));
+    }
 
     /// A Paragon save of the older JSON form kept no list of the pins active once: a pin not "not active" is taken as
     /// having been active, so it does not flash again; a save with the list takes it as it is.

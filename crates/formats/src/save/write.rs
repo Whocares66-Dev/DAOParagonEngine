@@ -1331,7 +1331,8 @@ fn write_sound(b: &mut Builder, n: Node, s: &SavedSound) {
     b.put_f32(n, l::SOUND_OX, s.orientation[0]);
     b.put_f32(n, l::SOUND_OY, s.orientation[1]);
     b.put_f32(n, l::SOUND_OZ, s.orientation[2]);
-    b.put_f32(n, l::SOUND_OW, s.orientation[3]);
+    // 0x420D (`SOUND_OW`): `SaveToStruct` (0x007C2A32) always writes `1.0` (`fld1`) whatever the sound holds.
+    b.put_f32(n, l::SOUND_OW, 1.0);
     b.put_f32(n, l::SOUND_VOLUME, s.volume);
     b.put_f32(n, l::SOUND_PITCH, s.pitch);
     b.put_i32(n, l::SOUND_FADE_IN, s.fade_in_ms);

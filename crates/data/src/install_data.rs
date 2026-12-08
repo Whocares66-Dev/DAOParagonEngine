@@ -524,10 +524,11 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     /// Appearance Data/Appearance_Type, a placeable's Appearance) and its perception range
     /// (ranges.gda's PrimaryRange at its PerceptionClass).
     fn object_template(&self, resref: &str) -> Option<paragon_core::world::game::ObjectTemplate> {
-        let t = crate::templates::template_script(self.install, resref)?;
         let bytes = self.install.read(resref).ok()?;
         let creature = resref.ends_with(".utc");
         let file = Template::parse(&bytes).ok()?;
+        let kind = resref.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+        let t = crate::templates::script_from_template(self.install, &file, &kind)?;
         // Each kind by paragon-formats' typed view.
         let (tag, appearance) = if creature {
             let c = file.creature();
@@ -604,9 +605,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
             heraldry: byte(item.heraldry()),
             ability: item.ability_id().unwrap_or(-1),
             script: item.script().unwrap_or_default(),
-            locals: crate::templates::template_script(self.install, &name)
-                .map(|t| t.locals)
-                .unwrap_or_default(),
+            locals: crate::templates::locals_of(&item.var_table()),
             properties,
             on_hit,
             crafting_recipe: item.crafting_recipe_id().unwrap_or(0),

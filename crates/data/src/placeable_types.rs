@@ -133,12 +133,22 @@ impl InstallPlaceableTypes {
 
 impl paragon_core::world::objects::walk_patch::PlaceableTypes for InstallPlaceableTypes {
     fn walk_patches(&self, appearance: i32) -> Option<Arc<Vec<WalkPatch>>> {
-        let Ok(mut read) = self.patches.lock() else {
-            return patches_of(&self.install, appearance);
-        };
-        read.entry(appearance)
-            .or_insert_with(|| patches_of(&self.install, appearance))
-            .clone()
+        match self.patches.lock() {
+            Ok(read) => {
+                if let Some(patches) = read.get(&appearance) {
+                    return patches.clone();
+                }
+            }
+            Err(error) => {
+                drop(error);
+                return patches_of(&self.install, appearance);
+            }
+        }
+        let patches = patches_of(&self.install, appearance);
+        match self.patches.lock() {
+            Ok(mut read) => read.entry(appearance).or_insert(patches).clone(),
+            Err(_) => patches,
+        }
     }
 
     fn removed_when_dead(&self, appearance: i32) -> bool {

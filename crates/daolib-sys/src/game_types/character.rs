@@ -25,8 +25,7 @@ struct Trees(Mutex<HashMap<String, Option<Arc<anb::Tree>>>>);
 fn tree_named(index: &Index, name: &str) -> Option<Arc<anb::Tree>> {
     let name = name.to_ascii_lowercase();
     let trees = index.kept(Trees::default);
-    let mut held = trees.0.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(found) = held.get(&name) {
+    if let Some(found) = trees.0.lock().unwrap_or_else(PoisonError::into_inner).get(&name) {
         return found.clone();
     }
     let bytes = if index.has(&name) {
@@ -35,8 +34,13 @@ fn tree_named(index: &Index, name: &str) -> Option<Arc<anb::Tree>> {
         None
     };
     let slot = bytes.and_then(|bytes| anb::read(&bytes).ok()).map(Arc::new);
-    held.insert(name, slot.clone());
-    slot
+    trees
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(name)
+        .or_insert(slot)
+        .clone()
 }
 
 /// The tree a female creature takes in place of one (core's `anb::FemaleTree`, 0x006A1470): its name up to its last dot,

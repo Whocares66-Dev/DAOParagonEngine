@@ -289,7 +289,11 @@ fn glow_colours(
     aimed: Res<crate::input::aim::AimArea>,
     install: Res<crate::world::level::Install>,
     objects: Query<(Entity, &Draws, Option<&Glowing>)>,
+    glowing: Query<(), With<Glowing>>,
 ) -> Vec<(Entity, Vec3, Option<Vec3>)> {
+    if !glow.key && glow.hover.is_none() && drag.inside().is_empty() && aimed.inside.is_empty() && glowing.is_empty() {
+        return Vec::new();
+    }
     let w = rules::rules(world);
     // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs).
     objects

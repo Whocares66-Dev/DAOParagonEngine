@@ -44,6 +44,7 @@ pub(crate) struct EmitterSim {
     /// The entity drawing its quads, under the level's root.
     pub(crate) mesh_entity: Entity,
     pub(crate) mesh: Handle<Mesh>,
+    pub(crate) scratch: fill::QuadScratch,
 }
 
 impl std::ops::Deref for EmitterSim {
@@ -69,6 +70,7 @@ impl EmitterSim {
             splat_mesh: None,
             mesh_entity: Entity::PLACEHOLDER,
             mesh: Handle::default(),
+            scratch: Default::default(),
         }
     }
 }
@@ -251,10 +253,18 @@ impl ParticleScene for crate::movement::ground::Ground {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct PlaceTeleport(pub Entity);
 
+#[derive(Default)]
+struct EmitterScratch {
+    teleported: Vec<Entity>,
+    shapes: Vec<WorldShape>,
+    followed: Vec<WorldShape>,
+}
+
 /// What an emitter's drawing writes, and what moves it.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct EmitterDraw<'w, 's> {
     budget: ResMut<'w, QuadBudget>,
+    scratch: Local<'s, EmitterScratch>,
     mesh_materials: ResMut<'w, Assets<DaoVfxMesh>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     /// The quads and splats written over their meshes' buffers (#400).
@@ -331,13 +341,20 @@ pub(crate) fn simulate_emitters(
         bounds,
         teleports,
         quality,
+        scratch,
     } = &mut draw;
     let lod_distances = paragon_core::rendering::shadow_maps::emitter_lod_distances(
         quality
             .as_ref()
             .map_or(paragon_core::rendering::shadow_maps::DETAIL_MOST, |q| q.0.detail()),
     );
-    let teleported: Vec<Entity> = teleports.read().map(|t| t.0).collect();
+    let EmitterScratch {
+        teleported,
+        shapes: world_shapes,
+        followed: followed_shapes,
+    } = &mut **scratch;
+    teleported.clear();
+    teleported.extend(teleports.read().map(|t| t.0));
     budget.next_frame();
     let scene = ground
         .as_deref()
@@ -358,8 +375,16 @@ pub(crate) fn simulate_emitters(
         // The Object's emit bit, which the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin).
         let emit = !silent.contains(&effect_entity);
         let level_shape = |b: &BoundShape| -> Option<WorldShape> { Some(world_shape(in_level(b.node)? * b.local, b)) };
-        let world_shapes: Vec<WorldShape> = effect.shapes.iter().filter_map(level_shape).collect();
-        let followed_shapes: Vec<WorldShape> = effect.followed.iter().filter_map(level_shape).collect();
+        world_shapes.clear();
+        followed_shapes.clear();
+        if effect.emitters.iter().any(|sim| {
+            asset
+                .emitter(sim.item())
+                .is_some_and(|e| e.attachment.is_some() && e.spawn_volume.is_none())
+        }) {
+            world_shapes.extend(effect.shapes.iter().filter_map(level_shape));
+            followed_shapes.extend(effect.followed.iter().filter_map(level_shape));
+        }
         let seen = effect_seen(effect, frusta.single().ok(), &globals);
         // The cutoff's walk (0x004670C0) sets the emitters' opacity to the scene's cutoff for an owner with Object flag
         // bit 8 (DAOLib dev/CAMERA.md, "The cutoff").
@@ -384,7 +409,7 @@ pub(crate) fn simulate_emitters(
                         .collect(),
                 )
             };
-            if let Some(shapes) = attachment_shapes(emitter, &world_shapes, crust_bone, &followed_shapes) {
+            if let Some(shapes) = attachment_shapes(emitter, world_shapes, crust_bone, followed_shapes) {
                 sim.bind_shapes(shapes);
             }
             // A node that is gone (a hook on a part taken off) leaves nothing to draw from: its last quads are hidden.
@@ -465,7 +490,7 @@ pub(crate) fn simulate_emitters(
             let written = sim
                 .sim
                 .fill(emitter, &frame, &mut budget.0)
-                .and_then(|quads| write_quads(&sim.mesh, quads, meshes, writes));
+                .and_then(|quads| write_quads(&sim.mesh, quads, meshes, writes, &mut sim.scratch));
             // The emitter sorts as one, by the centre of its quads (#380); an Aabb set only when it moves, or Bevy
             // extracts the mesh anew each frame.
             if let Some((aabb, _)) = written

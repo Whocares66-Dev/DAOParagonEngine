@@ -129,17 +129,28 @@ impl Kept {
 
     /// A table file by its name ("apr_base.gda", any case), read the first time it is asked for.
     fn file(&self, index: &Index, name: &str) -> Option<Arc<File>> {
-        let mut files = self.files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        files
-            .entry(name.to_ascii_lowercase())
-            .or_insert_with_key(|name| {
-                let table = gda::Table::parse(index.read(name).ok()?).ok()?;
-                Some(Arc::new(File {
-                    id_column: table.find_column(gda::ID),
-                    table: Arc::new(table),
-                    rows: OnceLock::new(),
-                }))
-            })
+        let name = name.to_ascii_lowercase();
+        if let Some(file) = self
+            .files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&name)
+        {
+            return file.clone();
+        }
+        let file = (|| {
+            let table = gda::Table::parse(index.read(&name).ok()?).ok()?;
+            Some(Arc::new(File {
+                id_column: table.find_column(gda::ID),
+                table: Arc::new(table),
+                rows: OnceLock::new(),
+            }))
+        })();
+        self.files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(name)
+            .or_insert(file)
             .clone()
     }
 

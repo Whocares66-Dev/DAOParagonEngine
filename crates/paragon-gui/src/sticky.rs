@@ -147,6 +147,11 @@ impl<V> Sticky<V> {
         taken
     }
 
+    /// Whether no variables are currently kept.
+    pub fn is_empty(&self) -> bool {
+        self.by_path.is_empty()
+    }
+
     /// The paths that have variables kept (their order is not seen: the hash is only looked up).
     pub fn paths(&self) -> Vec<String> {
         self.by_path.keys().cloned().collect()

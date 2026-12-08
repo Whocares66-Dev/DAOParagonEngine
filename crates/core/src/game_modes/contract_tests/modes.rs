@@ -140,6 +140,8 @@ fn entering_a_mode_sets_clears_or_leaves_the_saving_flag() {
         Saving { entered: Loading, from: Explore, after: Some(false) },
         Saving { entered: Movie, from: Explore, after: Some(false) },
         Saving { entered: Gui, from: Explore, after: None },
+        Saving { entered: FlyCam, from: Explore, after: None },
+        Saving { entered: Fixed, from: Explore, after: None },
         Saving { entered: CharGen, from: Explore, after: None },
         Saving { entered: PartyPicker, from: Explore, after: None },
     ];
@@ -401,4 +403,254 @@ fn a_start_up_movie_returns_to_the_start_menu_once() {
             assert_eq!(mode(&w), GameMode::Pregame, "{case}");
         }
     }
+}
+
+/// When `Explore` or `Combat` is entered, the explore mode shall immediately reset the colour fade's hold timer so a
+/// fade under way is held anew for 2 s from its current value; entering another mode shall leave the fade's count as
+/// it stood. [GameModeExplore::Enter 0x0070E820 at 0x0070E8DF; GameModeCombat::Enter 0x0076E5B0]
+#[test]
+fn entering_explore_or_combat_resets_the_colour_fade() {
+    for (entered, start) in [
+        (GameMode::Combat, GameMode::Explore),
+        (GameMode::Explore, GameMode::Combat),
+    ] {
+        let mut w = world_in(start);
+        w.frame_effects_mut().set_colour_fade(1.0);
+        // Step past the 2 s hold so the fade has started dropping (1.0 - (2.5 - 2.0) * 0.5 = 0.75).
+        w.frame_effects_mut().explore_colour_fade(2.5);
+        assert_eq!(w.frame_effects().colour_fade(), 0.75);
+        enter(&mut w, entered);
+        // After re-entering Explore or Combat, the 2 s hold starts over from 0.75.
+        w.frame_effects_mut().explore_colour_fade(1.5);
+        assert_eq!(w.frame_effects().colour_fade(), 0.75, "{entered:?}: hold reset");
+        w.frame_effects_mut().explore_colour_fade(1.0);
+        assert_eq!(w.frame_effects().colour_fade(), 0.5, "{entered:?}: drops after 2 s");
+    }
+
+    let mut w = world();
+    w.frame_effects_mut().set_colour_fade(1.0);
+    w.frame_effects_mut().explore_colour_fade(2.5);
+    assert_eq!(w.frame_effects().colour_fade(), 0.75);
+    enter(&mut w, GameMode::Gui);
+    w.frame_effects_mut().explore_colour_fade(0.5);
+    assert_eq!(w.frame_effects().colour_fade(), 0.5, "GUI's enter kept the timer");
+}
+
+/// When `Explore` or `Combat` is left, the tutorials shall be turned off except into `Gui` or a save (`Loading` kind
+/// 3); when `Gui` is left, the tutorials shall be turned off unless entering `Explore` or `Combat`.
+/// [GameModeExplore::Leave 0x00711480; GameModeCombat::Leave 0x0076E630; GameModeGUI::Leave 0x007188C0 at 0x0071898D]
+#[test]
+fn leaving_explore_combat_or_gui_moves_the_tutorials() {
+    use crate::save::ask::{SaveAsked, SaveKind};
+
+    for start in [GameMode::Explore, GameMode::Combat] {
+        for (case, next, enabled) in [
+            ("into Gui", GameMode::Gui, true),
+            ("into Dialog", GameMode::Dialog, false),
+            ("into Cutscene", GameMode::Cutscene, false),
+            ("into Fixed", GameMode::Fixed, false),
+            ("into Pregame", GameMode::Pregame, false),
+            ("into Movie", GameMode::Movie, false),
+            ("into PartyPicker", GameMode::PartyPicker, false),
+        ] {
+            let mut w = world_in(start);
+            w.interface_mut().tutorials.enabled = true;
+            enter(&mut w, next);
+            assert_eq!(w.interface().tutorials.enabled, enabled, "{start:?} {case}");
+        }
+
+        let mut w = world_in(start);
+        w.interface_mut().tutorials.enabled = true;
+        w.ask_save(SaveAsked {
+            kind: SaveKind::Quick,
+            slot: 1,
+            description: String::new(),
+        });
+        update(&mut w, 1.0);
+        if start == GameMode::Explore {
+            assert_eq!(mode(&w), GameMode::Loading);
+            assert!(w.interface().tutorials.enabled, "Explore into save keeps tutorials");
+        } else {
+            // GameModeLoading::AcceptData (0x006C6D90) refuses a save when the standing base mode is Combat.
+            assert_eq!(mode(&w), GameMode::Combat);
+            assert!(w.interface().tutorials.enabled, "Combat refused save keeps tutorials");
+        }
+    }
+
+    for (case, next, enabled) in [
+        ("Gui into Explore", GameMode::Explore, true),
+        ("Gui into Combat", GameMode::Combat, true),
+        ("Gui into Dialog", GameMode::Dialog, false),
+        ("Gui into PartyPicker", GameMode::PartyPicker, false),
+        ("Gui into Fixed", GameMode::Fixed, false),
+    ] {
+        let mut w = world_in(GameMode::Gui);
+        w.interface_mut().tutorials.enabled = true;
+        if next.is_base() {
+            w.ask_mode(next, true);
+            w.finish_gui_mode();
+            w.update_game_mode(&mut NoHost);
+            assert_eq!(mode(&w), next, "{case}");
+        } else {
+            enter(&mut w, next);
+        }
+        assert_eq!(w.interface().tutorials.enabled, enabled, "{case}");
+    }
+}
+
+/// When `Fixed` is requested and entered, it shall file in the base slot, keep the saving flag unchanged, activate its
+/// input group, take requests at the next update without finishing, and report `Fixed` to `GetGameMode`.
+/// [GameModeFixed::IsBaseMode 0x004137C0; Enter 0x0076D1F0; Leave 0x0076D270; GameModeController::SetGameMode
+/// 0x006414A0]
+#[test]
+fn the_fixed_mode_is_a_base_mode_that_takes_requests_and_leaves_saving_unchanged() {
+    use crate::input::{modes::Slot, tables::Group};
+
+    assert!(GameMode::Fixed.is_base());
+    assert!(!GameMode::Fixed.runs_world());
+    assert!(GameMode::Fixed.updates_module());
+
+    for saving_before in [false, true] {
+        let mut w = world();
+        w.interface_mut().saving_flag = saving_before;
+        w.set_game_mode(GameMode::Fixed, false);
+        assert_eq!(w.game_mode_controller().base_request_mode(), GameMode::Fixed);
+        assert!(waiting(&w).is_empty(), "base modes are never queued");
+        assert_eq!(w.interface().saving_flag, saving_before, "request keeps saving");
+        update(&mut w, 1.0);
+        assert_eq!(mode(&w), GameMode::Fixed);
+        assert_eq!(w.game_mode_controller().script_mode(), GameMode::Fixed);
+        assert_eq!(w.interface().saving_flag, saving_before, "enter keeps saving");
+        assert_eq!(w.input().modes.slot(Slot::GameMode), Some(Group::GameModeFixed.into()));
+        assert!(w.takes_request_now() && w.takes_base_request_now());
+
+        // Leaving Fixed deactivates GameModeFixed.
+        enter(&mut w, GameMode::Explore);
+        assert_eq!(
+            w.input().modes.slot(Slot::GameMode),
+            Some(Group::GameModeExplore.into())
+        );
+    }
+
+    // Contrast FlyCam: GetGameMode (`script_mode`) returns the previous mode instead of FlyCam.
+    let mut w = world_in(GameMode::Combat);
+    enter(&mut w, GameMode::FlyCam);
+    assert_eq!(mode(&w), GameMode::FlyCam);
+    assert_eq!(w.game_mode_controller().script_mode(), GameMode::Combat);
+}
+
+/// When `Gui` is entered, it shall immediately pause the game, clear its finished byte, activate `GameModeGUI`, and be
+/// interruptible until `SetFinished` is called; outside `Gui`, `SetFinished` shall do nothing.
+/// [GameModeGUI::Enter 0x007187D0; SetFinished 0x00717BA0; IsFinished 0x00718730; IsInterruptible 0x00718740]
+#[test]
+fn entering_the_gui_mode_pauses_clears_finished_and_becomes_interruptible() {
+    use crate::input::{modes::Slot, tables::Group};
+
+    let mut w = world();
+    assert!(!w.paused());
+    assert!(!w.finish_gui_mode(), "SetFinished outside Gui is a no-op");
+
+    enter(&mut w, GameMode::Gui);
+    assert!(w.paused(), "GameModeGUI::Enter pauses immediately");
+    assert!(!w.mode_finished());
+    assert!(w.mode_interruptible());
+    assert_eq!(w.input().modes.slot(Slot::GameMode), Some(Group::GameModeGUI.into()));
+
+    // A queued request interrupts open Gui, whereas a base request waits.
+    w.set_game_mode(GameMode::Combat, false);
+    assert!(!w.takes_base_request_now());
+    w.set_game_mode(GameMode::Movie, false);
+    assert!(w.takes_request_now());
+
+    // Finish Gui, then re-enter: Enter clears the finished flag.
+    w.game_mode_controller_mut().clear_requests();
+    assert!(w.finish_gui_mode());
+    assert!(w.mode_finished());
+    assert!(!w.mode_interruptible());
+    update(&mut w, 1.0);
+    assert_eq!(mode(&w), GameMode::Combat);
+
+    enter(&mut w, GameMode::Gui);
+    assert!(!w.mode_finished(), "re-enter clears finished");
+    assert!(w.mode_interruptible());
+}
+
+/// When the front end (`Pregame`) is entered, it shall disable saving, activate `GameModePregame`, discard waiting
+/// requests, and remain interruptible; `ReturnToStartMenu` shall unpause immediately and carry credits data only when
+/// asked. [GameModePregame::Enter 0x0064CB50; IsInterruptible 0x004137C0; CClientExoApp::ReturnToStartMenu 0x005DD310]
+#[test]
+fn the_front_end_enters_interruptible_without_saving_and_return_to_start_menu_unpauses() {
+    use crate::gui::mode_effects::{
+        CreditEntry, credits_file_name, handle_message_refresh_credit_entries_message,
+        handle_message_show_credits_message, return_to_start_menu_credits_name,
+    };
+    use crate::input::{modes::Slot, tables::Group};
+
+    let mut w = world();
+    assert!(w.set_paused(true));
+    w.module_lists_mut().module_name = "My Campaign".into();
+    w.return_to_start_menu(false);
+    assert!(!w.paused(), "ReturnToStartMenu unpauses immediately");
+    assert_eq!(
+        w.pregame_asked().map(|d| (d.scene, d.credits_module.clone())),
+        Some((-1, None))
+    );
+
+    w.set_game_mode(GameMode::Movie, false);
+    update(&mut w, 1.0);
+    assert_eq!(mode(&w), GameMode::Pregame);
+    assert!(waiting(&w).is_empty(), "Pregame clears queued requests");
+    assert!(!w.interface().saving_flag);
+    assert!(!w.mode_finished());
+    assert!(w.mode_interruptible());
+    assert_eq!(
+        w.input().modes.slot(Slot::GameMode),
+        Some(Group::GameModePregame.into())
+    );
+
+    // With credits=true, ReturnToStartMenu sets scene 62 and keeps the module's name.
+    w.return_to_start_menu(true);
+    assert_eq!(
+        w.pregame_asked().map(|d| (d.scene, d.credits_module.clone())),
+        Some((62, Some("My Campaign".into())))
+    );
+    assert_eq!(credits_file_name("My Campaign", "en-us"), "mycampaign_en-us.cre");
+    assert_eq!(
+        return_to_start_menu_credits_name(Some("My Campaign"), "en-us", |f| f == "mycampaign_en-us.cre"),
+        "mycampaign_en-us.cre"
+    );
+    assert_eq!(
+        return_to_start_menu_credits_name(Some("My Campaign"), "en-us", |_| false),
+        "dao_en-us.cre"
+    );
+
+    let entries = handle_message_refresh_credit_entries_message(
+        "DAO",
+        &[("Awakening", "Awakening"), ("No Credits", "None")],
+        "en-us",
+        |f| f == "awakening_en-us.cre",
+    );
+    assert_eq!(
+        entries,
+        [
+            CreditEntry {
+                title: "DAO".into(),
+                file_name: "dao_en-us.cre".into(),
+            },
+            CreditEntry {
+                title: "Awakening".into(),
+                file_name: "awakening_en-us.cre".into(),
+            },
+        ]
+    );
+    assert_eq!(
+        handle_message_show_credits_message(&entries, 0),
+        Some(("dao_en-us.cre", false))
+    );
+    assert_eq!(
+        handle_message_show_credits_message(&entries, 1),
+        Some(("awakening_en-us.cre", true))
+    );
+    assert_eq!(handle_message_show_credits_message(&entries, 2), None);
+    assert_eq!(handle_message_show_credits_message(&entries, -1), None);
 }

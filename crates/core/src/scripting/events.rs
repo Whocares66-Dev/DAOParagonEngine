@@ -5,6 +5,7 @@
 //! perhaps to another script, and the dispatcher hands each due event to its target's script,
 //! which handles it or passes it on (`HandleEvent`, usually to `rules_core`).
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::game::combat::aoe;
@@ -121,12 +122,10 @@ pub fn run_event(
         .game
         .world
         .script_state_mut(target)
-        .map(|o| o.current_event.replace(event.clone()));
-    let previous = functions.event.replace(event);
+        .map(|o| o.current_event.replace(event));
     let mut machine = Machine::default();
     machine.caller = target;
     let result = machine.run(script, functions);
-    functions.event = previous;
     if let (Some(held), Some(o)) = (held, functions.game.world.script_state_mut(target)) {
         o.current_event = held;
     }
@@ -155,6 +154,30 @@ pub(crate) fn gated(world: &World, object: u32, kind: i32) -> bool {
 /// COMMAND_COMPLETE and ITEM_ONHIT, to rules_core whatever the object's script); else the event's own (`own`: the
 /// wstring at the event's +0x2C, which `DELAYEVENT` 0x00657F30 sets from its scriptname argument at 0x00658020; used
 /// when its length, +0x40, is not 0); else the object's (+0x26C). Empty for none.
+/// Borrows the event script name where possible (`own` or the object's own script) to avoid
+/// heap allocation on the hot dispatch path.
+fn resolve_event_script<'a>(
+    world: &'a World,
+    data: Option<&dyn Data>,
+    object: u32,
+    kind: i32,
+    own: Option<&'a str>,
+) -> Cow<'a, str> {
+    if let Some(script) = data
+        .and_then(|d| d.m2da_string(ENGINE_EVENTS, "Script", kind, ""))
+        .filter(|s| !s.is_empty())
+    {
+        return Cow::Owned(script);
+    }
+    if let Some(own) = own.filter(|s| !s.is_empty()) {
+        return Cow::Borrowed(own);
+    }
+    match world.script_state(object) {
+        Some(o) if !o.script.is_empty() => Cow::Borrowed(&o.script),
+        _ => Cow::Borrowed(""),
+    }
+}
+
 pub(crate) fn event_script(
     world: &World,
     data: Option<&dyn Data>,
@@ -162,11 +185,7 @@ pub(crate) fn event_script(
     kind: i32,
     own: Option<&str>,
 ) -> String {
-    data.and_then(|d| d.m2da_string(ENGINE_EVENTS, "Script", kind, ""))
-        .filter(|s| !s.is_empty())
-        .or_else(|| own.filter(|s| !s.is_empty()).map(str::to_owned))
-        .or_else(|| world.script_state(object).map(|o| o.script.clone()))
-        .unwrap_or_default()
+    resolve_event_script(world, data, object, kind, own).into_owned()
 }
 
 /// Delivers every queued event due by the world's time, in the order they fall due (and queued),
@@ -465,7 +484,10 @@ pub(crate) fn deliver(
     // for an object with no handler, neither a `CCObject` (its slot 0x18 cast, 0x0064A91D, answers none) nor an area
     // (type 4, 0x0064A95F) nor the module (type 3): the party, a world map or a pin falls through to the same free
     // (0x0064A9BF).
-    if world.get(target).is_none_or(|o| !o.kind.has_script_state()) {
+    let Some(obj) = world.get(target) else {
+        return;
+    };
+    if !obj.kind.has_script_state() {
         return;
     }
     if queued.event.plain == Some(crate::world::state::ai_master::NAMED_SCRIPT_EVENT) {
@@ -479,23 +501,27 @@ pub(crate) fn deliver(
     // over, there is no switched-off test, the event's target is left as it came, and no listeners are told after. Only
     // `CCObject`'s delivery does those. The add-ins' scripts the module runs after its own (0x005FEB00's loop over
     // +0x26C) are not run: add-ins last (the ledger's note for 0x005FEB00).
-    let own_script_alone = world
-        .get(target)
-        .is_some_and(|o| matches!(o.kind, ObjectType::Area | ObjectType::Module));
-    let name = if own_script_alone {
-        world.script_state(target).map(|o| o.script.clone()).unwrap_or_default()
-    } else {
-        event_script(world, data, target, kind, queued.script.as_deref())
-    };
-    let gate = !own_script_alone && gated(world, target, kind); // CALL 0x00698633 in 0x006985F0
-    if gate || name.is_empty() {
+    let own_script_alone = matches!(obj.kind, ObjectType::Area | ObjectType::Module);
+    if !own_script_alone && gated(world, target, kind) {
+        // CALL 0x00698633 in 0x006985F0
         return;
     }
-    let mut event = queued.event;
-    if !own_script_alone && event.target == OBJECT_INVALID {
-        event.target = target;
+    let name = if own_script_alone {
+        Cow::Borrowed(world.script_state(target).map_or("", |o| o.script.as_str()))
+    } else {
+        resolve_event_script(world, data, target, kind, queued.script.as_deref())
+    };
+    if name.is_empty() {
+        return;
     }
-    run_logged(world, scripts, data, done, &name, target, event);
+    if let Some(script) = load_for_log(scripts, done, &name, target, kind) {
+        let name = name.into_owned();
+        let mut event = queued.event;
+        if !own_script_alone && event.target == OBJECT_INVALID {
+            event.target = target;
+        }
+        run_loaded(world, scripts, data, done, name, &script, target, event);
+    }
     if !own_script_alone {
         tell_listeners(world, scripts, data, done, target, kind); // CALL 0x006986B8 in 0x006985F0
     }
@@ -528,10 +554,13 @@ pub(crate) fn event_handler_runs_named_script(
     object: u32,
     event: EventData,
 ) {
-    let Some(name) = event.data.strings().first().filter(|s| !s.is_empty()).cloned() else {
+    let Some(name) = event.data.strings().first().filter(|s| !s.is_empty()) else {
         return;
     };
-    run_logged(world, scripts, data, done, &name, object, event);
+    if let Some(script) = load_for_log(scripts, done, name, object, event.kind) {
+        let name = name.to_owned();
+        run_loaded(world, scripts, data, done, name, &script, object, event);
+    }
 }
 
 /// The listeners' part of `CCObject::DeliverEventScript` (0x006985F0) once the object's own script has run: each
@@ -552,17 +581,19 @@ fn tell_listeners(
 ) {
     let mut next = 0;
     while let Some(listener) = next_listener(world, target, kind, &mut next) {
-        let mut heard = EventData::new(LISTENER);
-        heard.creator = target;
         if let Some(ObjectType::Area | ObjectType::Module) = world.get(listener).map(|o| o.kind) {
-            let name = world
-                .script_state(listener)
-                .map(|o| o.script.clone())
-                .unwrap_or_default();
-            if !name.is_empty() {
-                run_logged(world, scripts, data, done, &name, listener, heard);
+            let name = world.script_state(listener).map_or("", |o| o.script.as_str());
+            if !name.is_empty()
+                && let Some(script) = load_for_log(scripts, done, name, listener, LISTENER)
+            {
+                let name = name.to_owned();
+                let mut heard = EventData::new(LISTENER);
+                heard.creator = target;
+                run_loaded(world, scripts, data, done, name, &script, listener, heard);
             }
         } else {
+            let mut heard = EventData::new(LISTENER);
+            heard.creator = target;
             let at = world.world_ms();
             let queued = Queued {
                 at,
@@ -590,27 +621,39 @@ pub(crate) fn next_listener(world: &World, object: u32, kind: i32, next: &mut us
     }
 }
 
-/// Runs one event's script on an object for `dispatch`, what it printed and how it ended kept.
-fn run_logged(
+/// Loads `name` for `runner`, recording a log entry if missing.
+fn load_for_log(
+    scripts: &mut dyn Scripts,
+    done: &mut Dispatched,
+    name: &str,
+    runner: u32,
+    kind: i32,
+) -> Option<Arc<Script>> {
+    let loaded = scripts.load(name);
+    if loaded.is_none() {
+        done.log.push(format!("no script {name} for event {kind} of {runner}"));
+    }
+    loaded
+}
+
+/// Runs a loaded script on `runner` for `dispatch`, recording its print log and run result.
+fn run_loaded(
     world: &mut World,
     scripts: &mut dyn Scripts,
     data: Option<&dyn Data>,
     done: &mut Dispatched,
-    name: &str,
+    name: String,
+    script: &Arc<Script>,
     runner: u32,
     event: EventData,
 ) {
     let kind = event.kind;
-    let Some(script) = scripts.load(name) else {
-        done.log.push(format!("no script {name} for event {kind} of {runner}"));
-        return;
-    };
     let mut functions = crate::scripting::delivery::functions(world);
     functions.game.scripts = Some(scripts);
     functions.game.tables = data;
-    let result = run_event(&mut functions, &script, runner, event);
+    let result = run_event(&mut functions, script, runner, event);
     done.log.append(&mut functions.game.take_printed());
-    done.ran.push((name.to_owned(), runner, kind, result));
+    done.ran.push((name, runner, kind, result));
 }
 
 // The area's EXIT and ENTER on the controlled creature's leaving and arriving, the party taken out of its area and the

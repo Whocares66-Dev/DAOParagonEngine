@@ -22,7 +22,7 @@ use paragon_formats::{addins, erf, gff4, xml};
 /// Maximum worker threads used when scanning archive directories in parallel.
 const MAX_READERS: usize = 16;
 /// Number of archive file handles kept open in the LRU read cache.
-const OPEN_KEPT: usize = 8;
+const OPEN_KEPT: usize = 32;
 /// Upper cap on a single resource size (1 GiB); anything larger indicates a damaged directory.
 const LARGEST_RESOURCE: u32 = 1 << 30;
 /// Sentinel archive index for a loose file on disk.
@@ -559,7 +559,11 @@ impl InstallIndex {
     }
 
     fn find(&self, name: &str) -> Option<&[CopyRecord]> {
-        self.resources.get(&name.to_ascii_lowercase()).map(Vec::as_slice)
+        if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            self.resources.get(&name.to_ascii_lowercase()).map(Vec::as_slice)
+        } else {
+            self.resources.get(name).map(Vec::as_slice)
+        }
     }
 
     fn where_is(&self, copy: &CopyRecord) -> &str {
@@ -1230,7 +1234,7 @@ fn read_some_at(file: &File, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
     file.seek_read(buf, offset)
 }
 
-fn read_exact_at(file: &File, mut offset: u64, mut buf: &mut [u8]) -> io::Result<()> {
+pub(crate) fn read_exact_at(file: &File, mut offset: u64, mut buf: &mut [u8]) -> io::Result<()> {
     while !buf.is_empty() {
         let n = read_some_at(file, offset, buf)?;
         if n == 0 {

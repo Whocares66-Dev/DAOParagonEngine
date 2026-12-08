@@ -13,11 +13,7 @@ use std::sync::Arc;
 #[derive(Default)]
 pub(super) struct Prepared {
     /// Each creature asked for: its template or model, its looks, and the pool's work on it.
-    asked: Vec<(
-        String,
-        Option<daolib_sys::Look>,
-        crate::world::pool::Waiting<PreparedCreature>,
-    )>,
+    asked: HashMap<(String, Option<daolib_sys::Look>), crate::world::pool::Waiting<PreparedCreature>>,
     /// By the keys of [`Cache::models`] and [`Cache::meshes`], and of [`Cache::chunks`] with whether it takes colours.
     pub(super) models: HashMap<String, Made<Arc<Model>>>,
     pub(super) meshes: HashMap<String, Made<Arc<daolib_sys::Mesh>>>,
@@ -111,20 +107,15 @@ impl Loader<'_> {
         creatures: impl IntoIterator<Item = (String, Option<daolib_sys::Look>)>,
     ) {
         for (file, look) in creatures {
-            if self
-                .cache
-                .prepared
-                .asked
-                .iter()
-                .any(|(f, l, _)| *f == file && *l == look)
-            {
+            let key = (file, look);
+            if self.cache.prepared.asked.contains_key(&key) {
                 continue;
             }
-            let (install, f, l) = (self.shared.clone(), file.clone(), look.clone());
+            let (install, f, l) = (self.shared.clone(), key.0.clone(), key.1.clone());
             let waiting = crate::world::pool::spawn(move || {
                 daolib_sys::profile::on_pool(|| prepare_creature(&install, &f, l.as_ref()))
             });
-            self.cache.prepared.asked.push((file, look, waiting));
+            self.cache.prepared.asked.insert(key, waiting);
         }
     }
 
@@ -136,13 +127,10 @@ impl Loader<'_> {
         look: Option<&daolib_sys::Look>,
     ) -> Option<Option<Result<crate::creature::character::CharacterParts, String>>> {
         let prepared = &mut self.cache.prepared;
-        let at = prepared
-            .asked
-            .iter()
-            .position(|(f, l, _)| f == file && l.as_ref() == look)?;
+        let waiting = prepared.asked.remove(&(file.to_owned(), look.cloned()))?;
         let made = {
             let _phase = daolib_sys::profile::phase("waiting for the prepared creature");
-            prepared.asked.remove(at).2.wait()?
+            waiting.wait()?
         };
         for (key, model) in made.models {
             prepared.models.entry(key).or_insert(model);

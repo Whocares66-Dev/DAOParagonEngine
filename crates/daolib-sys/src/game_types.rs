@@ -47,10 +47,25 @@ impl Tables {
 
     /// A table file by its name ("apr_base.gda", any case), read the first time it is asked for.
     pub(crate) fn file(&self, index: &Index, name: &str) -> Option<Arc<gda::Table>> {
-        let mut files = self.files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        files
-            .entry(name.to_ascii_lowercase())
-            .or_insert_with_key(|name| Some(Arc::new(gda::Table::parse(index.read(name).ok()?).ok()?)))
+        let name = name.to_ascii_lowercase();
+        if let Some(found) = self
+            .files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&name)
+        {
+            return found.clone();
+        }
+        let table = index
+            .read(&name)
+            .ok()
+            .and_then(|bytes| gda::Table::parse(&*bytes).ok())
+            .map(Arc::new);
+        self.files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(name)
+            .or_insert(table)
             .clone()
     }
 

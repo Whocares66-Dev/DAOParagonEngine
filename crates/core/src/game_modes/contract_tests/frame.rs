@@ -207,37 +207,44 @@ fn the_frames_clock_advances_before_the_switch() {
     assert_eq!(w.clock().now, 2.0, "held from then");
 }
 
-/// Whenever the current mode is Loading, GUI or PartyPicker, a mode's base update shall never update the module (the
-/// plot actions' cooldowns); in Explore, Dialog and Cutscene it shall, by the frame's seconds.
-/// [GameMode::Update 0x00694640: the module at 0x006946AC, slot 0x50 at 0x006946B9; UpdateCooldowns 0x006FC7B0]
+/// Whenever the current mode is Invalid, Loading, GUI or PartyPicker, a mode's update shall never reach
+/// `CCModule::Update` (the plot actions' cooldowns); in every other mode (`Explore`, `Combat`, `Dead`, `Dialog`,
+/// `Cutscene`, `FlyCam`, `Fixed`, `Pregame`, `Movie`, `CharGen`) the frame's `ModeUpdate` step shall update the module
+/// by the frame's seconds after the objects' pass, even when the mode runs no world.
+/// [GameModeController::Update 0x00641F90: slot +0x20 at 0x00641FEA; GameMode::Update 0x00694640: the module at
+/// 0x006946AC, slot 0x50 at 0x006946B9; UpdateCooldowns 0x006FC7B0]
 #[test]
 fn the_module_is_updated_only_where_the_mode_allows() {
     use GameMode::*;
 
-    let mut w = world();
+    let mut w = hero_listed(world());
     let hero = w.hero();
     w.party_state_mut().selection.put(&[hero]);
     w.plots_mut().actions.load_table([(1, 1)]);
     // Only a shown action counts down (UpdateCooldowns 0x006FC7B0 walks the shown list, 0x006FC7F2).
     w.plots_mut().actions.set_state(1, 1);
     w.plots_mut().actions.set_set(1);
-    w.plots_mut().actions.set_plot_action_cooldown(1, 10.0, 7, 0, 0, "");
+    w.plots_mut().actions.set_plot_action_cooldown(1, 30.0, 7, 0, 0, "");
     for Runs { current, runs } in [
         Runs {
-            current: Loading,
-            runs: false,
-        },
-        Runs {
-            current: Gui,
-            runs: false,
-        },
-        Runs {
-            current: PartyPicker,
+            current: Invalid,
             runs: false,
         },
         Runs {
             current: Explore,
             runs: true,
+        },
+        Runs {
+            current: Combat,
+            runs: true,
+        },
+        Runs {
+            current: Dead,
+            runs: true,
+        },
+        Runs {
+            current: Gui,
+            runs: false,
         },
         Runs {
             current: Dialog,
@@ -247,11 +254,191 @@ fn the_module_is_updated_only_where_the_mode_allows() {
             current: Cutscene,
             runs: true,
         },
+        Runs {
+            current: FlyCam,
+            runs: true,
+        },
+        Runs {
+            current: Fixed,
+            runs: true,
+        },
+        Runs {
+            current: Pregame,
+            runs: true,
+        },
+        Runs {
+            current: Loading,
+            runs: false,
+        },
+        Runs {
+            current: Movie,
+            runs: true,
+        },
+        Runs {
+            current: CharGen,
+            runs: true,
+        },
+        Runs {
+            current: PartyPicker,
+            runs: false,
+        },
     ] {
-        w.game_mode_controller_mut().set_mode_for_test(current);
+        if current == Loading {
+            w.ask_game_load();
+            w.update_game_mode(&mut NoHost);
+        } else {
+            w.game_mode_controller_mut().set_mode_for_test(current);
+        }
         let before = w.plots().actions.cooldowns[&1].remaining;
-        crate::scripting::delivery::functions(&mut w).update_module(1.0);
+        let mut at_step = None;
+        let mut host = Passes::default();
+        frame(&mut w, &mut host, &mut |w, id| {
+            if id == hero {
+                at_step = Some(w.plots().actions.cooldowns[&1].remaining);
+            }
+        });
+        if let Some(step_val) = at_step {
+            assert_eq!(step_val, before, "{current:?}: not before objects' step");
+        }
         let after = w.plots().actions.cooldowns[&1].remaining;
-        assert_eq!(before - after, if runs { 1.0 } else { 0.0 }, "{current:?}");
+        let expected = if runs { FRAME } else { 0.0 };
+        assert!(
+            ((before - after) - expected).abs() < 1e-6,
+            "{current:?}: delta {}, expected {expected}",
+            before - after
+        );
+    }
+}
+
+/// When the frame runs `ModeUpdate`, the explore mode's colour fade shall advance only in `Explore` and `Combat`, after
+/// the objects' pass; in every other mode the colour fade value stays unchanged.
+/// [GameModeExplore::Update 0x00712F90 at 0x0071318F..0x00713238; GameModeCombat::Update 0x0076E6C0]
+#[test]
+fn the_explore_colour_fade_steps_in_mode_update_only_for_explore_and_combat() {
+    use GameMode::*;
+
+    const HOLD_AND_FADE: f32 = 2.5;
+    for current in [
+        Invalid,
+        Explore,
+        Combat,
+        Dead,
+        Gui,
+        Dialog,
+        Cutscene,
+        FlyCam,
+        Fixed,
+        Pregame,
+        Loading,
+        Movie,
+        CharGen,
+        PartyPicker,
+    ] {
+        let mut w = hero_listed(world());
+        let hero = w.hero();
+        match current {
+            Loading => {
+                w.ask_game_load();
+                w.update_game_mode(&mut NoHost);
+            }
+            Movie => {
+                w.play_movie("intro.bik");
+                w.update_game_mode(&mut NoHost);
+            }
+            other => w.game_mode_controller_mut().set_mode_for_test(other),
+        }
+        w.frame_effects_mut().set_colour_fade(1.0);
+        let mut at_step = None;
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        crate::frame::walk_frame(
+            &mut f,
+            &mut NoHost,
+            0.0,
+            HOLD_AND_FADE,
+            &crate::frame::OpenHost,
+            &mut |f, part| {
+                if matches!(part, crate::frame::HostPart::Step(turn) if turn.id == hero) {
+                    at_step = Some(f.game.world.frame_effects().colour_fade());
+                }
+            },
+        );
+        if let Some(step_val) = at_step {
+            assert_eq!(step_val, 1.0, "{current:?}: fade unchanged during objects' step");
+        }
+        let expected = if current.is_explore_or_combat() { 0.75 } else { 1.0 };
+        assert_eq!(w.frame_effects().colour_fade(), expected, "{current:?}");
+    }
+}
+
+/// Whenever the current mode is `Dialog` or `Cutscene`, `GameMode::Update`'s tail shall update LOD only while no movie
+/// plays; in `Loading` only while its LOD gate is set; and in every other mode always.
+/// [GameMode::Update 0x00694640 at 0x00694659; GameModeDialog::ShouldUpdateLod 0x00692200;
+/// GameModeLoading::ShouldUpdateLod 0x006C58E0; Stub::ReturnTrue 0x004137C0]
+#[test]
+fn the_lod_pass_runs_only_where_the_modes_slot_allows() {
+    use GameMode::*;
+
+    for mode in [
+        Explore,
+        Combat,
+        Dead,
+        Gui,
+        FlyCam,
+        Fixed,
+        Pregame,
+        Movie,
+        CharGen,
+        PartyPicker,
+    ] {
+        for movie_playing in [false, true] {
+            for loading_lod in [false, true] {
+                assert!(
+                    mode.should_update_lod(movie_playing, loading_lod),
+                    "{mode:?} movie={movie_playing} lod={loading_lod}"
+                );
+            }
+        }
+    }
+    for scene in [Dialog, Cutscene] {
+        for loading_lod in [false, true] {
+            assert!(scene.should_update_lod(false, loading_lod), "{scene:?} no movie");
+            assert!(!scene.should_update_lod(true, loading_lod), "{scene:?} movie playing");
+        }
+    }
+    for movie_playing in [false, true] {
+        assert!(!Loading.should_update_lod(movie_playing, false), "loading gate off");
+        assert!(Loading.should_update_lod(movie_playing, true), "loading gate on");
+    }
+}
+
+/// Across every mode, perception and ambient barks shall run only in `Explore` and `Combat`, the resting look shall
+/// follow the camera only in `Explore`, and the floaty layer shall update in every mode except `Loading`.
+/// [GameModeExplore::RunsPerception 0x0070B690; RunsAmbientDialog 0x0070B6A0; UpdateLookAtOffset 0x0070B7D0;
+/// CClientExoApp::UpdateGUI 0x005D5460 at 0x005D5492]
+#[test]
+fn the_modes_slots_gate_perception_barks_floaty_layer_and_resting_look() {
+    use GameMode::*;
+
+    for mode in [
+        Invalid,
+        Explore,
+        Combat,
+        Dead,
+        Gui,
+        Dialog,
+        Cutscene,
+        FlyCam,
+        Fixed,
+        Pregame,
+        Loading,
+        Movie,
+        CharGen,
+        PartyPicker,
+    ] {
+        let explore_or_combat = matches!(mode, Explore | Combat);
+        assert_eq!(mode.perceives(), explore_or_combat, "perceives {mode:?}");
+        assert_eq!(mode.ambient_barks(), explore_or_combat, "barks {mode:?}");
+        assert_eq!(mode.updates_look_at_offset(), mode == Explore, "look_at {mode:?}");
+        assert_eq!(mode.floaty_layer_updates(), mode != Loading, "floaty {mode:?}");
     }
 }

@@ -466,16 +466,19 @@ pub(crate) fn advance_effects(
             arm_bursts(&mut effect.emitters, &asset, name);
         }
         // The active clips, heaviest last as the tree's list has them: the cessation over the fading duration.
-        let mut active: Vec<(&PhaseClip, f32, f32)> = Vec::with_capacity(2);
+        let mut active = [None; 2];
+        let mut active_len = 0;
         if let (Some(l), Some(clip)) = (&effect.leaving, clip_of_phase(&asset, Phase::Duration)) {
-            active.push((clip, clip.quantised(l.time % clip.length), l.weight));
+            active[active_len] = Some((clip, clip.quantised(l.time % clip.length), l.weight));
+            active_len += 1;
         }
         if let Some(clip) = clip_of_phase(&asset, effect.life.phase())
             && effect.weight > 0.0
         {
-            active.push((clip, clip.quantised(effect.time), effect.weight));
+            active[active_len] = Some((clip, clip.quantised(effect.time), effect.weight));
+            active_len += 1;
         }
-        for &(clip, _, _) in &active {
+        for &(clip, _, _) in active[..active_len].iter().flatten() {
             for c in &clip.channels {
                 if !effect.bound.contains(&(c.item, c.parameter)) {
                     effect.bound.push((c.item, c.parameter));
@@ -498,11 +501,11 @@ pub(crate) fn advance_effects(
                 continue;
             }
             let rest = rest_value(&effect, item, parameter);
-            let keyed: Vec<_> = active
-                .iter()
-                .map(|&(clip, t, w)| (clip.value(item, parameter, t), w, clip.sampling))
-                .collect();
-            let value = channel_value(parameter, rest, &keyed);
+            let mut keyed = [(None, 0.0, paragon_core::animation::clip_set::Sampling::Normal); 2];
+            for (key, &(clip, t, w)) in keyed.iter_mut().zip(active[..active_len].iter().flatten()) {
+                *key = (clip.value(item, parameter, t), w, clip.sampling);
+            }
+            let value = channel_value(parameter, rest, &keyed[..active_len]);
             if let Some(ExportValue::Node(field)) = field {
                 let Some(&first) = effect.nodes.get(item) else {
                     continue;

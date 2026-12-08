@@ -1323,6 +1323,7 @@ pub(crate) fn spawn_effect(
                 (entity, mesh)
             });
             emitters.push(EmitterSim {
+                scratch: Default::default(),
                 sim: paragon_core::rendering::emitter::sim::EmitterSim::new(
                     i,
                     copy,

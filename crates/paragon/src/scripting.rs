@@ -803,7 +803,6 @@ impl Plugin for ScriptPlugin {
                         .chain()
                         .after(world_pass::world_frame)
                         .before(crate::frame::ModeUpdateSet),
-                    trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),
                     corpse_fades.pipe(fade_corpses),
                     // FrameUpdate's tail (0x005D7560), after the mode's update, whose clip events (the game speed) are
                     // read first: the scale of the frame, before `FrameStep`; and `LodManager::Update` (0x00619060)
@@ -838,6 +837,9 @@ impl Plugin for ScriptPlugin {
                 PostUpdate,
                 body_overlay::step_weight.before(crate::creature::clipset::advance),
             );
+        if std::env::var_os("PARAGON_ANIM_TRACE").is_some() {
+            app.add_systems(Update, trace_clips);
+        }
     }
 }
 

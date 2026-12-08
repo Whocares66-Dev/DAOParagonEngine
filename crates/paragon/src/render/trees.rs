@@ -123,20 +123,32 @@ fn baked_trees(install: &Index, game: &Path, names: &[String]) -> HashMap<String
     if !missing.is_empty() {
         bake(&dir, game, &missing);
     }
-    keys.into_iter()
-        .filter_map(|(name, key)| {
+    // Scope completion order is unspecified, so put results in input-indexed slots and
+    // report errors/insert into the map in the original order (including duplicate names).
+    let mut decoded: Vec<_> = keys.iter().map(|_| None).collect();
+    bevy::tasks::ComputeTaskPool::get().scope(|scope| {
+        for ((_, key), slot) in keys.iter().zip(&mut decoded) {
             let path = dir.join(format!("{key}.ptree"));
-            match std::fs::read(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|b| Baked::read(&b))
-            {
+            scope.spawn(async move {
+                *slot = Some(
+                    std::fs::read(path)
+                        .map_err(|e| e.to_string())
+                        .and_then(|b| Baked::read(&b)),
+                );
+            });
+        }
+    });
+    keys.into_iter()
+        .zip(decoded)
+        .filter_map(
+            |((name, key), decoded)| match decoded.expect("scoped decode completed") {
                 Ok(baked) => Some((name, baked)),
                 Err(e) => {
-                    warn!("tree {name} ({}): {e}", path.display());
+                    warn!("tree {name} ({}): {e}", dir.join(format!("{key}.ptree")).display());
                     None
                 }
-            }
-        })
+            },
+        )
         .collect()
 }
 
@@ -835,26 +847,29 @@ fn tree_levels(
     };
     let eye = eye.translation();
     let scale = factor.squared;
-    for (lod, at, mut mesh, mut visibility, mut tag) in &mut parts {
-        let d2 = at.translation().distance_squared(eye);
-        let (near2, far2) = (lod.near2 * scale, lod.far2 * scale);
-        let level = 1.0 - ((d2 - near2) / (far2 - near2)).clamp(0.0, 1.0);
-        match lod.levels.part(lod.slot, level) {
-            Some((handle, value)) => {
-                if mesh.0 != *handle {
-                    mesh.0 = handle.clone();
+    // Camera/LOD reads are shared; each part writes only its own components.
+    parts
+        .par_iter_mut()
+        .for_each(|(lod, at, mut mesh, mut visibility, mut tag)| {
+            let d2 = at.translation().distance_squared(eye);
+            let (near2, far2) = (lod.near2 * scale, lod.far2 * scale);
+            let level = 1.0 - ((d2 - near2) / (far2 - near2)).clamp(0.0, 1.0);
+            match lod.levels.part(lod.slot, level) {
+                Some((handle, value)) => {
+                    if mesh.0 != *handle {
+                        mesh.0 = handle.clone();
+                    }
+                    visibility.set_if_neq(Visibility::Inherited);
+                    let packed = lod_tag(value) | lod.wind;
+                    if tag.value != packed {
+                        tag.value = packed;
+                    }
                 }
-                visibility.set_if_neq(Visibility::Inherited);
-                let packed = lod_tag(value) | lod.wind;
-                if tag.value != packed {
-                    tag.value = packed;
+                None => {
+                    visibility.set_if_neq(Visibility::Hidden);
                 }
             }
-            None => {
-                visibility.set_if_neq(Visibility::Hidden);
-            }
-        }
-    }
+        });
 }
 
 /// The wind matrices' counter, never reset (0x00C31868).

@@ -7,7 +7,7 @@ use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::material::{effects::ATTRIBUTE_VFX_BINORMAL, effects::ATTRIBUTE_VFX_FRAME};
 use crate::vector::ToGlam;
 use bevy::camera::primitives::Aabb;
-use bevy::mesh::Indices;
+use bevy::mesh::{Indices, MeshVertexAttribute, VertexAttributeValues};
 use bevy::prelude::*;
 use paragon_core::rendering::emitter::fill as rules;
 
@@ -73,6 +73,23 @@ fn facing(quad: &rules::Quad) -> (Vec3, Vec4, Vec3) {
     (normal, tangent.extend(1.0), tangent.cross(normal))
 }
 
+/// Double-buffered with the mesh's attributes so steady-state fills retain their capacity.
+pub(crate) struct QuadScratch([(MeshVertexAttribute, VertexAttributeValues); 7]);
+
+impl Default for QuadScratch {
+    fn default() -> Self {
+        Self([
+            (Mesh::ATTRIBUTE_POSITION, Vec::<[f32; 3]>::new().into()),
+            (Mesh::ATTRIBUTE_UV_0, Vec::<[f32; 2]>::new().into()),
+            (ATTRIBUTE_VFX_FRAME, Vec::<[f32; 2]>::new().into()),
+            (Mesh::ATTRIBUTE_COLOR, Vec::<[f32; 4]>::new().into()),
+            (Mesh::ATTRIBUTE_NORMAL, Vec::<[f32; 3]>::new().into()),
+            (Mesh::ATTRIBUTE_TANGENT, Vec::<[f32; 4]>::new().into()),
+            (ATTRIBUTE_VFX_BINORMAL, Vec::<[f32; 3]>::new().into()),
+        ])
+    }
+}
+
 /// An emitter's quads written into its mesh, the quads it holds past them collapsed. Returns the quads' bounds and how
 /// many were written, or none where there is nothing to draw: the bounds are the emitter's place for the transparent
 /// sort, which orders emitters farthest first, per emitter (DAOLib EFFECTS.md, "Sorting"; #380).
@@ -81,22 +98,65 @@ pub(crate) fn write_quads(
     quads: Vec<rules::Quad>,
     meshes: &mut Assets<Mesh>,
     writes: &mut VertexWrites,
+    scratch: &mut QuadScratch,
 ) -> Option<(Aabb, usize)> {
     let held = meshes.get(mesh)?.count_vertices() / CORNERS;
     let n = quads.len();
     let room = room_for(n, held);
     let vertices = room * CORNERS;
-    let (mut positions, mut uvs, mut frames, mut colours) = (
-        Vec::with_capacity(vertices),
-        Vec::with_capacity(vertices),
-        Vec::with_capacity(vertices),
-        Vec::with_capacity(vertices),
-    );
-    let (mut normals, mut tangents, mut binormals) = (
-        Vec::with_capacity(vertices),
-        Vec::with_capacity(vertices),
-        Vec::with_capacity(vertices),
-    );
+    if n == 0 {
+        return None;
+    }
+    let [positions, uvs, frames, colours, normals, tangents, binormals] = &mut scratch.0;
+    if !matches!(positions.1, VertexAttributeValues::Float32x3(_)) {
+        positions.1 = Vec::<[f32; 3]>::new().into();
+    }
+    let VertexAttributeValues::Float32x3(positions) = &mut positions.1 else {
+        unreachable!()
+    };
+    positions.clear();
+    if !matches!(uvs.1, VertexAttributeValues::Float32x2(_)) {
+        uvs.1 = Vec::<[f32; 2]>::new().into();
+    }
+    let VertexAttributeValues::Float32x2(uvs) = &mut uvs.1 else {
+        unreachable!()
+    };
+    uvs.clear();
+    if !matches!(frames.1, VertexAttributeValues::Float32x2(_)) {
+        frames.1 = Vec::<[f32; 2]>::new().into();
+    }
+    let VertexAttributeValues::Float32x2(frames) = &mut frames.1 else {
+        unreachable!()
+    };
+    frames.clear();
+    if !matches!(colours.1, VertexAttributeValues::Float32x4(_)) {
+        colours.1 = Vec::<[f32; 4]>::new().into();
+    }
+    let VertexAttributeValues::Float32x4(colours) = &mut colours.1 else {
+        unreachable!()
+    };
+    colours.clear();
+    if !matches!(normals.1, VertexAttributeValues::Float32x3(_)) {
+        normals.1 = Vec::<[f32; 3]>::new().into();
+    }
+    let VertexAttributeValues::Float32x3(normals) = &mut normals.1 else {
+        unreachable!()
+    };
+    normals.clear();
+    if !matches!(tangents.1, VertexAttributeValues::Float32x4(_)) {
+        tangents.1 = Vec::<[f32; 4]>::new().into();
+    }
+    let VertexAttributeValues::Float32x4(tangents) = &mut tangents.1 else {
+        unreachable!()
+    };
+    tangents.clear();
+    if !matches!(binormals.1, VertexAttributeValues::Float32x3(_)) {
+        binormals.1 = Vec::<[f32; 3]>::new().into();
+    }
+    let VertexAttributeValues::Float32x3(binormals) = &mut binormals.1 else {
+        unreachable!()
+    };
+    binormals.clear();
     for quad in quads {
         let (normal, tangent, binormal) = facing(&quad);
         for v in quad.corners {
@@ -120,20 +180,7 @@ pub(crate) fn write_quads(
     binormals.resize(vertices, UNUSED_BINORMAL);
     // The triangles stay while the mesh holds the same quads: given only when it is given more.
     let indices = (room != held).then(|| Indices::U32(quad_indices(room)));
-    writes.write(
-        meshes,
-        mesh,
-        vec![
-            (Mesh::ATTRIBUTE_POSITION, positions.into()),
-            (Mesh::ATTRIBUTE_UV_0, uvs.into()),
-            (ATTRIBUTE_VFX_FRAME, frames.into()),
-            (Mesh::ATTRIBUTE_COLOR, colours.into()),
-            (Mesh::ATTRIBUTE_NORMAL, normals.into()),
-            (Mesh::ATTRIBUTE_TANGENT, tangents.into()),
-            (ATTRIBUTE_VFX_BINORMAL, binormals.into()),
-        ],
-        indices,
-    );
+    writes.write_reusing(meshes, mesh, &mut scratch.0, indices);
     Some((bounds, n))
 }
 
@@ -194,12 +241,13 @@ mod tests {
                 .with_inserted_indices(Indices::U32(quad_indices(1))),
         );
         let mut in_place = Vec::new();
+        let mut scratch = QuadScratch::default();
         for (i, &count) in counts.iter().enumerate() {
             let quads = (0..count)
                 .map(|k| quad_at(Vec3::new(10.0 * (k + 1) as f32, i as f32, 0.0)))
                 .collect();
             let mut writes = VertexWrites::default();
-            write_quads(&mesh, quads, &mut meshes, &mut writes).unwrap();
+            write_quads(&mesh, quads, &mut meshes, &mut writes, &mut scratch).unwrap();
             in_place.push(!writes.0.is_empty());
         }
         let m = meshes.get(&mesh).unwrap();
@@ -247,7 +295,16 @@ mod tests {
     fn no_quads_write_nothing() {
         let mut meshes = Assets::<Mesh>::default();
         let mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
-        assert!(write_quads(&mesh, Vec::new(), &mut meshes, &mut VertexWrites::default()).is_none());
+        assert!(
+            write_quads(
+                &mesh,
+                Vec::new(),
+                &mut meshes,
+                &mut VertexWrites::default(),
+                &mut QuadScratch::default()
+            )
+            .is_none()
+        );
     }
 
     /// A sprite's quad carries its particle's axes to the distortion's vertex as stored; a ribbon's (no normal) are

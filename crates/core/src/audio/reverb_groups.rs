@@ -145,13 +145,13 @@ impl ReverbGroups {
     /// from; see [`blend`].
     pub fn update_fade(&mut self, dt: f32) -> Vec<(usize, f64)> {
         let mut sent = Vec::new();
-        for g in 1..REVERB_GROUPS {
-            if self.remaining[g] <= 0.0 {
+        for (g, slot) in self.remaining.iter_mut().enumerate().skip(1) {
+            if *slot <= 0.0 {
                 continue;
             }
-            let remaining = (f64::from(self.remaining[g]) - f64::from(dt) / f64::from(REVERB_BLEND_S)) as f32;
-            self.remaining[g] = if remaining <= 0.0 { 0.0 } else { remaining };
-            sent.push((g, 1.0 - f64::from(self.remaining[g])));
+            let remaining = (f64::from(*slot) - f64::from(dt) / f64::from(REVERB_BLEND_S)) as f32;
+            *slot = if remaining <= 0.0 { 0.0 } else { remaining };
+            sent.push((g, 1.0 - f64::from(*slot)));
         }
         sent
     }

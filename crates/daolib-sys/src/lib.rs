@@ -397,9 +397,9 @@ pub fn mip_skip() -> u32 {
 }
 
 /// The side the loader's mip skip leaves of a DDS file's largest picture, as `Picture::decode`'s `side_most` (0: the
-/// largest, nothing skipped).
-#[cfg_attr(not(test), allow(dead_code))]
-fn skipped_side(dds: &[u8], skip: u32) -> u32 {
+/// largest, nothing skipped). The block-compressed loader stops dropping while a halved side is not a multiple of 4
+/// (0x0084BFA0's loop; an uncompressed file is taken alike, INFERRED: that loader, 0x0084B0xx's variants, is unread).
+pub(crate) fn skipped_side(dds: &[u8], skip: u32) -> u32 {
     let word = |at: usize| {
         dds.get(at..at + 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))

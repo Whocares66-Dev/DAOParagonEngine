@@ -279,10 +279,10 @@ fn build_app() -> Result<App, String> {
     if daolib_sys::profile::enabled() {
         add_start_marks(&mut app);
     }
-    app.add_systems(
-        Update,
-        screenshot_and_quit.run_if(|| std::env::var_os("PARAGON_SCREENSHOT").is_some()),
-    );
+    if let Some(screenshot) = ScreenshotConfig::from_env() {
+        app.insert_resource(screenshot);
+    }
+    app.add_systems(Update, screenshot_and_quit.run_if(resource_exists::<ScreenshotConfig>));
     Ok(app)
 }
 
@@ -614,7 +614,14 @@ fn add_engine_plugins(app: &mut App) {
     .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true })
     .insert_resource(Platform::from_options(&ui::options::load()))
     .add_systems(First, ((on_window_message, pump_messages).chain(), on_activate_app))
-    .add_systems(Update, (make_window_position, start_device_window).chain());
+    .add_systems(
+        Update,
+        (
+            make_window_position.run_if(not(resource_exists::<WindowPositioned>)),
+            start_device_window.run_if(not(resource_exists::<DeviceWindowStarted>)),
+        )
+            .chain(),
+    );
 }
 
 /// The game's plugins, in the order the frame's systems are added in.
@@ -773,6 +780,14 @@ pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
     }
 }
 
+/// Marker inserted once [`make_window_position`] has centred the primary window.
+#[derive(Resource)]
+struct WindowPositioned;
+
+/// Marker inserted once [`start_device_window`] has set the primary window's display mode.
+#[derive(Resource)]
+struct DeviceWindowStarted;
+
 /// `MakeWindow` (0x00413B10)'s place for the primary window ([`paragon_core::app::platform::make_window_position`]),
 /// set once winit has made the window: its outer size (the client and the frame and title bar winit gave it, as
 /// `AdjustWindowRectEx` gives the exe's) centred on the primary monitor, the desktop window's client rectangle. Bevy's
@@ -780,13 +795,10 @@ pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
 /// its frame on the screen's left edge and its last columns off the right, where the screen's edge pan (`ReadInput`
 /// 0x007EE515) could not reach them (#496).
 fn make_window_position(
-    mut placed: Local<bool>,
+    mut commands: Commands,
     mut primary: Query<(Entity, &mut Window), With<PrimaryWindow>>,
     _main_thread: bevy::ecs::system::NonSendMarker,
 ) {
-    if *placed {
-        return;
-    }
     let Ok((entity, mut window)) = primary.single_mut() else {
         return;
     };
@@ -799,7 +811,7 @@ fn make_window_position(
     let Some((desktop, outer)) = sizes else {
         return;
     };
-    *placed = true;
+    commands.insert_resource(WindowPositioned);
     let [x, y] = paragon_core::app::platform::make_window_position(desktop, outer);
     window.position = bevy::window::WindowPosition::At(IVec2::new(x, y));
 }
@@ -818,18 +830,15 @@ fn make_window_position(
 /// the mode, `ChangeDisplaySettingsExW`, and the window over the whole display): the full-screen style
 /// `ApplyWindowStyle` (0x00869BD0) sets, WS_POPUP | WS_VISIBLE | WS_SYSMENU (0x90080000).
 fn start_device_window(
-    mut started: Local<bool>,
+    mut commands: Commands,
     platform: Res<Platform>,
     mut primary: Query<&mut Window, With<PrimaryWindow>>,
     monitor: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
 ) {
-    if *started {
-        return;
-    }
     let (Ok(mut window), Ok(monitor)) = (primary.single_mut(), monitor.single()) else {
         return;
     };
-    *started = true;
+    commands.insert_resource(DeviceWindowStarted);
     let asked = paragon_core::gui::panels::options::DisplayMode {
         width: window.resolution.physical_width(),
         height: window.resolution.physical_height(),
@@ -997,6 +1006,9 @@ fn on_window_message(
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
     primary: Query<Entity, With<PrimaryWindow>>,
 ) {
+    if moved.is_empty() && resized.is_empty() && focused.is_empty() {
+        return;
+    }
     let mut messages = Vec::new();
     messages.extend(moved.read().map(|m| (m.window, WindowMessage::Move)));
     messages.extend(resized.read().map(|m| (m.window, WindowMessage::Size)));
@@ -1120,24 +1132,41 @@ fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
     ));
 }
 
+/// Startup configuration for taking a screenshot and quitting (`PARAGON_SCREENSHOT`, `PARAGON_SCREENSHOT_DELAY`).
+#[derive(Resource)]
+struct ScreenshotConfig {
+    path: String,
+    delay: f32,
+}
+
+impl ScreenshotConfig {
+    fn from_env() -> Option<Self> {
+        std::env::var_os("PARAGON_SCREENSHOT")?;
+        let path = std::env::var("PARAGON_SCREENSHOT").unwrap_or_default();
+        let delay = std::env::var("PARAGON_SCREENSHOT_DELAY")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(8.0);
+        Some(Self { path, delay })
+    }
+}
+
 /// Saves a frame once the shaders have compiled (Bevy builds pipelines in the background and draws
 /// nothing with one not ready: a frame taken early shows some materials and not others), then quits.
 /// PARAGON_SCREENSHOT_DELAY is the wait in seconds, 8 unless said.
 fn screenshot_and_quit(
     mut commands: Commands,
     time: Res<Time<Real>>,
+    config: Res<ScreenshotConfig>,
     mut taken: Local<Option<f32>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let delay: f32 = std::env::var("PARAGON_SCREENSHOT_DELAY")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(8.0);
     let now = time.elapsed_secs();
     match *taken {
-        None if now >= delay => {
-            let path = std::env::var("PARAGON_SCREENSHOT").unwrap_or_default();
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+        None if now >= config.delay => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(config.path.clone()));
             *taken = Some(now);
         }
         Some(at) if now >= at + 1.0 => {

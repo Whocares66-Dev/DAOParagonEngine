@@ -170,12 +170,9 @@ pub fn spawn_level(
         .id();
 
     // The sky dome, drawn by Sky.mat about the eye (sky.rs's follow_eye keeps it there).
-    if let Some(dome) = install
-        .0
-        .read(&format!("{}.arl", level.0))
-        .and_then(|b| LevelLayout::parse(&b))
-        .ok()
-        .map(|l| l.sky_dome)
+    if let Some(dome) = level_layout
+        .as_ref()
+        .map(|l| l.sky_dome.as_str())
         .filter(|d| !d.is_empty())
     {
         let entity = commands
@@ -199,7 +196,7 @@ pub fn spawn_level(
             &mut commands,
             &mut bindposes,
             entity,
-            &dome,
+            dome,
             &lighting,
             None,
             &mut own,
@@ -208,38 +205,45 @@ pub fn spawn_level(
     }
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
     // Each room's number in the layout's room list, by its definition's name (rooms.rs).
-    let room_ids: HashMap<String, i32> = install
-        .0
-        .read(&format!("{}.arl", level.0))
-        .and_then(|b| LevelLayout::parse(&b))
+    let room_ids: HashMap<String, i32> = level_layout
+        .as_ref()
         .map(|l| {
             l.rooms
-                .into_iter()
-                .map(|(id, file)| (file.to_ascii_lowercase(), id))
+                .iter()
+                .map(|(id, file)| (file.to_ascii_lowercase(), *id))
                 .collect()
         })
         .unwrap_or_default();
     let rooms_phase = daolib_sys::profile::phase("rooms read");
     let mut light_vis: HashMap<i32, Vec<i32>> = HashMap::default();
     let mut shadow_rooms = HashMap::default();
-    let rooms: Vec<(String, Room)> = room_names(&install.0, &level.0)
+    let names = room_names(&install.0, &level.0);
+    let mut decoded = bevy::tasks::ComputeTaskPool::get().scope(|s| {
+        for (idx, name) in names.into_iter().enumerate() {
+            let index = &install.0;
+            s.spawn(async move {
+                let res = index.read(&name).and_then(|bytes| {
+                    let shadow = crate::render::shadow::dyn_shadow_of(&bytes);
+                    Room::parse(&bytes).map(|room| (room, shadow))
+                });
+                (idx, name, res)
+            });
+        }
+    });
+    decoded.sort_unstable_by_key(|(idx, _, _)| *idx);
+    let rooms: Vec<(String, Room)> = decoded
         .into_iter()
-        .filter_map(|name| {
-            match install.0.read(&name).and_then(|bytes| {
-                let shadow = crate::render::shadow::dyn_shadow_of(&bytes);
-                Room::parse(&bytes).map(|room| (room, shadow))
-            }) {
-                Ok((room, shadow)) => {
-                    if let Some(&id) = room_ids.get(&name.strip_suffix(".rml").unwrap_or(&name).to_ascii_lowercase()) {
-                        light_vis.insert(id, room.light_vis());
-                        shadow_rooms.extend(shadow.map(|s| (id, s)));
-                    }
-                    Some((name, room))
+        .filter_map(|(_, name, res)| match res {
+            Ok((room, shadow)) => {
+                if let Some(&id) = room_ids.get(&name.strip_suffix(".rml").unwrap_or(&name).to_ascii_lowercase()) {
+                    light_vis.insert(id, room.light_vis());
+                    shadow_rooms.extend(shadow.map(|s| (id, s)));
                 }
-                Err(e) => {
-                    warn!("{name}: {e}");
-                    None
-                }
+                Some((name, room))
+            }
+            Err(e) => {
+                warn!("{name}: {e}");
+                None
             }
         })
         .collect();

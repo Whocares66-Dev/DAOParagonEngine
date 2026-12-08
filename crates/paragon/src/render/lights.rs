@@ -13,8 +13,10 @@
 //!    level loaded, world/level/lights.rs).
 
 use crate::render::material::TakesDynamicLight;
-use crate::render::material::character::{DaoCharacter, DaoCharacterParams};
-use crate::render::material::static_mesh::{DaoStatic, PointLight, StaticInstances};
+use crate::render::material::character::DaoCharacter;
+#[cfg(test)]
+use crate::render::material::character::DaoCharacterParams;
+use crate::render::material::static_mesh::{DaoStatic, StaticInstances};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
@@ -189,16 +191,19 @@ fn light_figures(
         }
         // The figure the mesh is a part of (the creature, or the hero, it is or is under) and the Object it is a node
         // of.
-        let line: Vec<Entity> = std::iter::once(entity).chain(parents.iter_ancestors(entity)).collect();
-        let Some(figure) = line.iter().copied().find(|e| figures.contains(*e)) else {
-            continue;
-        };
-        let object = line
-            .iter()
-            .copied()
-            .take_while(|e| *e != figure)
-            .find(|e| objects.contains(*e))
-            .unwrap_or(figure);
+        let mut nearest_object = None;
+        let mut figure = None;
+        for ancestor in std::iter::once(entity).chain(parents.iter_ancestors(entity)) {
+            if figures.contains(ancestor) {
+                figure = Some(ancestor);
+                break;
+            }
+            if nearest_object.is_none() && objects.contains(ancestor) {
+                nearest_object = Some(ancestor);
+            }
+        }
+        let Some(figure) = figure else { continue };
+        let object = nearest_object.unwrap_or(figure);
         let part = by_object.entry(object).or_insert_with(|| ObjectMeshes {
             figure,
             meshes: Vec::new(),
@@ -306,14 +311,11 @@ fn fill_figures(
             let Vanilla::Character(vanilla) = &path.vanilla else {
                 continue;
             };
-            let mut handles = vec![vanilla.clone()];
+            fill_figure(&mut materials, vanilla, &registers, &lights, root);
             if let Some(bound) = bound
                 && bound.0 != *vanilla
             {
-                handles.push(bound.0.clone());
-            }
-            for handle in handles {
-                fill_figure(&mut materials, &handle, &registers, &lights, root);
+                fill_figure(&mut materials, &bound.0, &registers, &lights, root);
             }
         }
     }
@@ -343,53 +345,54 @@ fn fill_figure(
     root: &GlobalTransform,
 ) {
     let Some(material) = materials.get(handle) else { return };
-    let mut params: DaoCharacterParams = material.params.clone();
-    params.ambient.w = AMBIENT_W;
-    params.light_position_reach = [Vec4::ZERO; 4];
-    params.light_color = [Vec4::ZERO; 4];
-    let statics: Vec<PointLight> = registers
-        .statics
-        .iter()
-        .map(|lit| {
-            let [position, colour] = registers_of(lit, root);
-            PointLight {
-                position: position.truncate(),
-                reach: position.w,
-                colour: colour.truncate(),
-            }
-        })
-        .collect();
-    params.set_lights(&statics);
-    params.dynamic_light = registers
+    let params = &material.params;
+    let mut ambient = params.ambient;
+    ambient.w = AMBIENT_W;
+    let mut positions = [Vec4::ZERO; 4];
+    let mut colours = [Vec4::ZERO; 4];
+    for ((position, colour), lit) in positions.iter_mut().zip(&mut colours).zip(&registers.statics) {
+        let [p, c] = registers_of(lit, root);
+        *position = p;
+        *colour = c.truncate().extend(1.0);
+    }
+    let mut misc = params.misc;
+    misc.z = registers.statics.len().min(4) as f32;
+    let dynamic = registers
         .dynamic
         .first()
         .map_or([Vec4::ZERO; 2], |lit| registers_of(lit, root));
-    params.sun_color = Vec4::from_array(registers.sun.colour);
-    params.sun_direction = crate::coords::to_bevy(registers.sun.direction.glam())
+    let sun_colour = Vec4::from_array(registers.sun.colour);
+    let sun_direction = crate::coords::to_bevy(registers.sun.direction.glam())
         .normalize_or_zero()
         .extend(1.0);
     let probe = registers.probe.and_then(|id| lights.scene.probe_index(id));
     let irradiance = probe
         .and_then(|i| lights.probes.get(i))
         .map_or(&NO_IRRADIANCE, |p| &p.irradiance);
-    for (row, v) in params.irradiance.iter_mut().zip(irradiance.as_chunks().0) {
-        *row = Vec4::from_array(*v);
-    }
+    let irradiance: [Vec4; 12] = std::array::from_fn(|i| Vec4::from_slice(&irradiance[i * 4..i * 4 + 4]));
     let cube = probe
         .and_then(|i| lights.probe_cubes.get(i))
         .unwrap_or(&lights.black_cube)
         .clone();
-    let changed = params.ambient != material.params.ambient
-        || params.light_position_reach != material.params.light_position_reach
-        || params.light_color != material.params.light_color
-        || params.misc != material.params.misc
-        || params.dynamic_light != material.params.dynamic_light
-        || params.sun_color != material.params.sun_color
-        || params.sun_direction != material.params.sun_direction
-        || params.irradiance != material.params.irradiance
+    let changed = ambient != params.ambient
+        || positions != params.light_position_reach
+        || colours != params.light_color
+        || misc != params.misc
+        || dynamic != params.dynamic_light
+        || sun_colour != params.sun_color
+        || sun_direction != params.sun_direction
+        || irradiance != params.irradiance
         || cube != material.reflection;
     if changed && let Some(mut material) = materials.get_mut(handle) {
-        material.params = params;
+        let params = &mut material.params;
+        params.ambient = ambient;
+        params.light_position_reach = positions;
+        params.light_color = colours;
+        params.misc = misc;
+        params.dynamic_light = dynamic;
+        params.sun_color = sun_colour;
+        params.sun_direction = sun_direction;
+        params.irradiance = irradiance;
         material.reflection = cube;
     }
 }

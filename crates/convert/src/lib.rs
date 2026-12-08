@@ -11,9 +11,8 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use daolib_sys::{Gff4, Picture};
 
 /// Halves a picture, each pixel the average of four (or two, along a side of one pixel), rounded to nearest.
-fn halve(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
-    let (w, h) = ((width / 2).max(1), (height / 2).max(1));
-    let mut out = vec![0u8; (w * h * 4) as usize];
+fn halve(width: u32, height: u32, rgba: &[u8], out: &mut [u8]) {
+    let w = (width / 2).max(1);
     let (width, height) = (width as usize, height as usize);
     for (y, row) in out.chunks_exact_mut(w as usize * 4).enumerate() {
         // The second row and column of a pair are the first again where the side is one pixel.
@@ -30,22 +29,32 @@ fn halve(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
             }
         }
     }
-    (w, h, out)
 }
 
 /// A picture and its halvings down to a pixel, as one Bevy image of that many mips. `fix` is
 /// applied to each halving (a normal map's vectors made length 1 again).
 pub fn with_mips(picture: &Picture, format: TextureFormat, fix: impl Fn(&mut [u8])) -> Image {
     let (mut w, mut h) = (picture.width, picture.height);
-    let mut level = picture.rgba.clone();
-    let mut data = level.clone();
+    let mut capacity = picture.rgba.len();
     let mut mips = 1;
     while w > 1 || h > 1 {
-        let (nw, nh, mut next) = halve(w, h, &level);
-        fix(&mut next);
-        data.extend_from_slice(&next);
-        (w, h, level) = (nw, nh, next);
+        (w, h) = ((w / 2).max(1), (h / 2).max(1));
+        capacity += w as usize * h as usize * 4;
         mips += 1;
+    }
+    let mut data = Vec::with_capacity(capacity);
+    data.extend_from_slice(&picture.rgba);
+    (w, h) = (picture.width, picture.height);
+    let mut start = 0;
+    while w > 1 || h > 1 {
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let end = data.len();
+        data.resize(end + nw as usize * nh as usize * 4, 0);
+        let (previous, next) = data.split_at_mut(end);
+        halve(w, h, &previous[start..], next);
+        fix(next);
+        start = end;
+        (w, h) = (nw, nh);
     }
     // Image::new checks the data against one level; the chain is set whole.
     let mut image = Image::new_uninit(
@@ -194,26 +203,60 @@ pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> daolib_sys::Resu
     let emotions = textures
         .emotions
         .map(|e| e.and_then(|b| Picture::decode(b, false).ok()));
+    let layers = FaceLayers {
+        mask,
+        age,
+        stubble,
+        tattoo,
+        emotions,
+    };
+    bake_face(&mut picture, &layers, look, true);
+    Ok(with_mips(&picture, TextureFormat::Rgba8UnormSrgb, |_| {}))
+}
+
+struct FaceLayers {
+    mask: Picture,
+    age: Option<Picture>,
+    stubble: Option<Picture>,
+    tattoo: Option<Picture>,
+    emotions: [Option<Picture>; 2],
+}
+
+fn bake_face(picture: &mut Picture, layers: &FaceLayers, look: &FaceLook, direct: bool) {
+    let FaceLayers {
+        mask,
+        age,
+        stubble,
+        tattoo,
+        emotions,
+    } = layers;
     let tint = &look.tint;
     let (width, height) = (picture.width as f32, picture.height as f32);
     for (i, px) in picture.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (u, v) = (
-            ((i as u32 % picture.width) as f32 + 0.5) / width,
-            ((i as u32 / picture.width) as f32 + 0.5) / height,
-        );
-        let [m0, m1] = [0, 1].map(|e| emotions[e].as_ref().map_or(Vec4::ZERO, |p| texel(p, u, v)));
+        let sample = |p: &Picture| {
+            if direct && p.width == picture.width && p.height == picture.height {
+                Vec4::from_array(std::array::from_fn(|c| f32::from(p.rgba[i * 4 + c]) / 255.0))
+            } else {
+                let (u, v) = (
+                    ((i as u32 % picture.width) as f32 + 0.5) / width,
+                    ((i as u32 / picture.width) as f32 + 0.5) / height,
+                );
+                texel(p, u, v)
+            }
+        };
+        let [m0, m1] = [0, 1].map(|e| emotions[e].as_ref().map_or(Vec4::ZERO, sample));
         let decal = Vec4::from_array(px.map(f32::from)) / 255.0;
         let aged = (m0.dot(look.age[0]) + m1.dot(look.age[1]) + look.age[2].w).min(1.0);
-        let base = age.as_ref().map_or(decal, |a| decal.lerp(texel(a, u, v), aged));
-        let m = texel(&mask, u, v);
+        let base = age.as_ref().map_or(decal, |a| decal.lerp(sample(a), aged));
+        let m = sample(mask);
         let skin = Vec3::ONE.lerp(tint[8].truncate(), m.w);
         let mut colour = base.truncate() * skin;
-        if let Some(t) = &tattoo {
-            colour = tattooed(colour, texel(t, u, v), &look.tattoo);
+        if let Some(t) = tattoo {
+            colour = tattooed(colour, sample(t), &look.tattoo);
         }
         let mut hair = 0.0;
-        if let Some(s) = &stubble {
-            let s = texel(s, u, v);
+        if let Some(s) = stubble {
+            let s = sample(s);
             let brows = m1.truncate().dot(Vec3::ONE).clamp(0.0, 1.0);
             let [brow, beard] = look.facial_hair_weights.map(|w| s.dot(w));
             hair = (beard + (brow - beard) * brows).clamp(0.0, 1.0);
@@ -231,7 +274,6 @@ pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> daolib_sys::Resu
             strength.round() as u8,
         ];
     }
-    Ok(with_mips(&picture, TextureFormat::Rgba8UnormSrgb, |_| {}))
 }
 
 /// A probe's reflection cube (core's dds::DecodeCube) as a cube image: six layers in Direct3D's
@@ -252,12 +294,19 @@ pub fn cube_image(cube: &daolib_sys::Cube) -> Image {
     );
     image.texture_descriptor.mip_level_count = pictures;
     // Layer by layer, each layer's pictures largest first (Bevy's default order).
-    image.data = Some(
-        cube.faces
-            .iter()
-            .flat_map(|face| face.iter().take(pictures as usize).flatten().copied())
-            .collect(),
-    );
+    let capacity = cube
+        .faces
+        .iter()
+        .flat_map(|face| face.iter().take(pictures as usize))
+        .map(Vec::len)
+        .sum();
+    let mut data = Vec::with_capacity(capacity);
+    for face in &cube.faces {
+        for level in face.iter().take(pictures as usize) {
+            data.extend_from_slice(level);
+        }
+    }
+    image.data = Some(data);
     image.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
         dimension: Some(bevy::render::render_resource::TextureViewDimension::Cube),
         ..default()
@@ -272,6 +321,90 @@ pub fn cube_image(cube: &daolib_sys::Cube) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn picture(width: u32, height: u32, seed: u32) -> Picture {
+        let mut state = seed;
+        Picture {
+            width,
+            height,
+            rgba: (0..width * height * 4)
+                .map(|_| {
+                    state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (state >> 24) as u8
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn mip_chains_match_separate_level_reference() {
+        for (width, height) in [(1, 1), (1, 17), (19, 1), (7, 5), (32, 16), (2, 2)] {
+            let picture = picture(width, height, 12345);
+            for correct in [false, true] {
+                let fix = |pixels: &mut [u8]| {
+                    if correct {
+                        // Make the next level depend on the corrected preceding level, including its alpha.
+                        for pixel in pixels.as_chunks_mut::<4>().0 {
+                            pixel[0] = 255 - pixel[0];
+                            pixel[3] /= 2;
+                        }
+                    }
+                };
+                let mut expected = picture.rgba.clone();
+                let (mut w, mut h, mut level) = (width, height, picture.rgba.clone());
+                let mut count = 1;
+                while w > 1 || h > 1 {
+                    let (nw, nh, mut next) = halve_plainly(w, h, &level);
+                    fix(&mut next);
+                    expected.extend_from_slice(&next);
+                    (w, h, level) = (nw, nh, next);
+                    count += 1;
+                }
+                let actual = with_mips(&picture, TextureFormat::Rgba8UnormSrgb, fix);
+                assert_eq!(actual.texture_descriptor.mip_level_count, count);
+                assert_eq!(actual.data.unwrap(), expected, "{width}x{height}, corrected={correct}");
+            }
+        }
+    }
+
+    #[test]
+    fn face_direct_sampling_matches_general_sampling_rgba() {
+        let look = FaceLook {
+            tint: std::array::from_fn(|i| Vec4::new(0.1, 0.2, 0.3, 0.4) * (i + 1) as f32),
+            facial_hair_colour: Vec3::new(0.2, 0.1, 0.3),
+            facial_hair_weights: [Vec4::new(0.1, 0.2, 0.3, 0.4), Vec4::new(0.4, 0.1, 0.2, 0.3)],
+            age: [Vec4::splat(0.1); 6],
+            tattoo: [Vec4::splat(0.3); 5],
+        };
+        for (width, height) in [(1, 1), (1, 17), (19, 1), (7, 5), (32, 16), (257, 3)] {
+            for mixed_sizes in [false, true] {
+                for overlays in [false, true] {
+                    let layer = |seed| {
+                        if mixed_sizes && seed % 2 == 0 {
+                            picture(width + 2, height + 1, seed)
+                        } else {
+                            picture(width, height, seed)
+                        }
+                    };
+                    let layers = FaceLayers {
+                        mask: layer(1),
+                        age: overlays.then(|| layer(2)),
+                        stubble: overlays.then(|| layer(3)),
+                        tattoo: overlays.then(|| layer(4)),
+                        emotions: [overlays.then(|| layer(5)), overlays.then(|| layer(6))],
+                    };
+                    let mut fast = picture(width, height, 99);
+                    let mut general = fast.clone();
+                    bake_face(&mut fast, &layers, &look, true);
+                    bake_face(&mut general, &layers, &look, false);
+                    assert_eq!(
+                        fast.rgba, general.rgba,
+                        "{width}x{height}, mixed={mixed_sizes}, overlays={overlays}"
+                    );
+                }
+            }
+        }
+    }
 
     /// The tattoo's labels 14000, 14001, 14002 and 14006 (TintFile::Load 0x00749600 into the block's +0x4C, +0x5C,
     /// +0x6C, +0x3C) are vectors 2, 4, 6 and 8 of a read tint; a label outside the ten has none.
@@ -338,11 +471,10 @@ mod tests {
         };
         for (width, height) in [(8, 8), (7, 5), (1, 9), (9, 1), (1, 1), (2, 1), (16, 4), (3, 3)] {
             let rgba: Vec<u8> = (0..width * height * 4).map(|_| next()).collect();
-            assert_eq!(
-                halve(width, height, &rgba),
-                halve_plainly(width, height, &rgba),
-                "{width}x{height}"
-            );
+            let (w, h, expected) = halve_plainly(width, height, &rgba);
+            let mut actual = vec![0; (w * h * 4) as usize];
+            halve(width, height, &rgba, &mut actual);
+            assert_eq!(actual, expected, "{width}x{height}");
         }
     }
 }

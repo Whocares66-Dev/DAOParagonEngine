@@ -29,9 +29,14 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use url::{ParseError, Url};
+
+fn debug_enabled() -> bool {
+    static DEBUG: OnceLock<bool> = OnceLock::new();
+    *DEBUG.get_or_init(|| std::env::var_os("PARAGON_GUI_DEBUG").is_some())
+}
 
 pub use crate::bridge::Init as InitValue;
 pub use ruffle_core::external::Value as ExternalValue;
@@ -333,7 +338,7 @@ struct External(Rc<Shared>);
 
 impl ExternalInterfaceProvider for External {
     fn call_method(&self, _context: &mut ruffle_core::context::UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
-        if std::env::var_os("PARAGON_GUI_DEBUG").is_some() && !name.starts_with("dao") {
+        if !name.starts_with("dao") && debug_enabled() {
             eprintln!("gui external {name} {args:?}");
         }
         // The bridge's own question: the last fscommand's answer.
@@ -427,7 +432,7 @@ impl NavigatorBackend for Navigator {
         let url = request.url().to_owned();
         let name = url.rsplit('/').next().unwrap_or("").to_owned();
         let data = (self.files)(&url);
-        if std::env::var_os("PARAGON_GUI_DEBUG").is_some() {
+        if debug_enabled() {
             eprintln!("gui fetch {url}: {}", data.as_ref().map_or(-1, |d| d.len() as i64));
         }
         Box::pin(async move {
@@ -562,7 +567,7 @@ impl Gui {
             .with_autoplay(true)
             .with_quality(quality())
             .build();
-        if std::env::var_os("PARAGON_GUI_DEBUG").is_some() {
+        if debug_enabled() {
             eprintln!(
                 "gui {name}: {}",
                 player.lock().unwrap().renderer_mut().debug_info().replace('\n', "; ")
@@ -648,6 +653,9 @@ impl Gui {
     /// a path that resolves after it did not (Ruffle has no hook on a clip's creation) is the clip made. The variables
     /// not permanent are dropped as they are set; a permanent one is set again for the next clip made there.
     fn apply_sticky(&mut self) {
+        if self.sticky.is_empty() {
+            return;
+        }
         for path in self.sticky.paths() {
             if !self.resolves(&path) {
                 self.appeared.remove(&path);

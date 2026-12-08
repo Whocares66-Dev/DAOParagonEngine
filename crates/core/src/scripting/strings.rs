@@ -29,8 +29,18 @@ fn unsigned(n: i32) -> usize {
 /// `ForScript_InsertString` (0x004C25D0): `s` put into `dest` before unit `at`, where `at` is not past the end
 /// (compared unsigned: a negative position is a huge one); past it `dest` stays as it is, with no failure.
 pub(crate) fn insert_string(dest: &str, s: &str, at: i32) -> String {
-    let d = units(dest);
     let at = unsigned(at);
+    if dest.is_ascii() && s.is_ascii() {
+        if at > dest.len() {
+            return dest.to_owned();
+        }
+        let mut out = String::with_capacity(dest.len() + s.len());
+        out.push_str(&dest[..at]);
+        out.push_str(s);
+        out.push_str(&dest[at..]);
+        return out;
+    }
+    let d = units(dest);
     if at > d.len() {
         return dest.to_owned();
     }
@@ -42,6 +52,10 @@ pub(crate) fn insert_string(dest: &str, s: &str, at: i32) -> String {
 
 /// `StringRight` (0x00650030): the last `min(n, len)` units, `n` unsigned, so a negative count gives the whole string.
 pub(crate) fn string_right(s: &str, n: i32) -> String {
+    if s.is_ascii() {
+        let n = unsigned(n).min(s.len());
+        return s[s.len() - n..].to_owned();
+    }
     let u = units(s);
     let n = unsigned(n).min(u.len());
     from_units(&u[u.len() - n..])
@@ -49,6 +63,9 @@ pub(crate) fn string_right(s: &str, n: i32) -> String {
 
 /// `StringLeft` (0x00650170): the first `min(n, len)` units, `n` unsigned.
 pub(crate) fn string_left(s: &str, n: i32) -> String {
+    if s.is_ascii() {
+        return s[..unsigned(n).min(s.len())].to_owned();
+    }
     let u = units(s);
     from_units(&u[..unsigned(n).min(u.len())])
 }
@@ -59,8 +76,14 @@ pub(crate) fn string_left(s: &str, n: i32) -> String {
 /// empty string the function made first (`CMP ECX, EAX; JA` at 0x004C3294..0x004C32A2 passes over the copy); it is
 /// the engine's own checked wrapper, not the library's `substr`, and throws nothing.
 pub(crate) fn sub_string(s: &str, start: i32, count: i32) -> String {
-    let u = units(s);
     let start = unsigned(start);
+    if s.is_ascii() {
+        if start > s.len() {
+            return String::new();
+        }
+        return s[start..start + unsigned(count).min(s.len() - start)].to_owned();
+    }
+    let u = units(s);
     if start > u.len() {
         return String::new();
     }
@@ -72,8 +95,17 @@ pub(crate) fn sub_string(s: &str, start: i32, count: i32) -> String {
 /// (`std::wstring::find` 0x004C0F70 answers -1 past the end, then its search 0x004C03F0 returns the start (its param_3)
 /// for a length-0 `sub` not past the end).
 pub(crate) fn find_sub_string(s: &str, sub: &str, start: i32) -> i32 {
-    let (u, sub) = (units(s), units(sub));
     let start = unsigned(start);
+    if s.is_ascii() && sub.is_ascii() {
+        if start > s.len() {
+            return -1;
+        }
+        if sub.is_empty() {
+            return start as i32;
+        }
+        return s[start..].find(sub).map_or(-1, |i| (start + i) as i32);
+    }
+    let (u, sub) = (units(s), units(sub));
     if start > u.len() {
         return -1;
     }
@@ -86,9 +118,12 @@ pub(crate) fn find_sub_string(s: &str, sub: &str, start: i32) -> i32 {
         .map_or(-1, |i| (start + i) as i32)
 }
 
-/// What C's `isspace` skips before a number.
-fn is_space(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
+/// Skips leading C `isspace` ASCII bytes (`' '`, `'\t'`, `'\n'`, `'\v'`, `'\f'`, `'\r'`).
+fn trim_c_spaces(mut b: &[u8]) -> &[u8] {
+    while let [b' ' | b'\t' | b'\n' | 0x0b | 0x0c | 0x0d, rest @ ..] = b {
+        b = rest;
+    }
+    b
 }
 
 /// The base `atol` (0x008E53AC) passes the CRT's `strtol` (0x008E53AC pushes 0xA).
@@ -97,20 +132,23 @@ const ATOL_BASE: u32 = 10;
 /// The sign, value and overflow of a number as the CRT's integer parsers read it: with base 0, `0x` or `0X` hex, else a
 /// leading `0` octal, else decimal; with base 10, decimal; as far as digits go.
 fn crt_integer(s: &str, base: u32) -> (bool, u64, bool) {
-    let s = s.trim_start_matches(is_space);
-    let (negative, s) = match s.chars().next() {
-        Some('-') => (true, &s[1..]),
-        Some('+') => (false, &s[1..]),
-        _ => (false, s),
+    let b = trim_c_spaces(s.as_bytes());
+    let (negative, b) = match b {
+        [b'-', rest @ ..] => (true, rest),
+        [b'+', rest @ ..] => (false, rest),
+        _ => (false, b),
     };
-    let (radix, digits) = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        _ if base != 0 => (base, s),
-        Some(rest) => (16, rest),
-        None if s.starts_with('0') => (8, s),
-        None => (10, s),
+    let (radix, digits) = if base != 0 {
+        (base, b)
+    } else {
+        match b {
+            [b'0', b'x' | b'X', rest @ ..] => (16, rest),
+            [b'0', ..] => (8, b),
+            _ => (10, b),
+        }
     };
     let (mut value, mut overflow) = (0u64, false);
-    for d in digits.chars().map_while(|c| c.to_digit(radix)) {
+    for d in digits.iter().map_while(|&c| (c as char).to_digit(radix)) {
         match value
             .checked_mul(u64::from(radix))
             .and_then(|v| v.checked_add(u64::from(d)))
@@ -168,8 +206,8 @@ pub(crate) fn wcstoul(s: &str) -> u32 {
 /// no digits gives 0, trailing junk is ignored, the C locale's point. Open, on #169: whether this CRT reads an `inf` or
 /// `nan` word. Left: its 25-digit mantissa and the 80-bit rounding before the float (dev/ledger_notes.csv, 0x0064f830).
 pub fn wcstod_f32(s: &str) -> f32 {
-    let s = s.trim_start_matches(is_space);
-    let b = s.as_bytes();
+    let b = trim_c_spaces(s.as_bytes());
+    let s = &s[s.len() - b.len()..];
     let mut end = usize::from(matches!(b.first(), Some(b'+' | b'-')));
     let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
     let whole = digits(end);
@@ -182,18 +220,29 @@ pub fn wcstod_f32(s: &str) -> f32 {
     if whole + fraction == 0 {
         return 0.0;
     }
-    if matches!(b.get(end), Some(b'e' | b'E' | b'd' | b'D')) {
+    let mut d_exp = None;
+    if let Some(&exp_char @ (b'e' | b'E' | b'd' | b'D')) = b.get(end) {
         let sign = usize::from(matches!(b.get(end + 1), Some(b'+' | b'-')));
         let exponent = digits(end + 1 + sign);
         if exponent > 0 {
+            if matches!(exp_char, b'd' | b'D') {
+                d_exp = Some(end);
+            }
             end += 1 + sign + exponent;
         }
     }
-    // Rust's parser takes `e` alone.
-    s[..end]
-        .replace(['d', 'D'], "e")
-        .parse::<f64>()
-        .map_or(0.0, |d| d as f32)
+    // Rust's parser takes `e` alone; rewrite a `d`/`D` exponent on the stack in the common case.
+    let parsed = match d_exp {
+        None => s[..end].parse::<f64>(),
+        Some(exp) if end <= 128 => {
+            let mut buf = [0u8; 128];
+            buf[..end].copy_from_slice(&b[..end]);
+            buf[exp] = b'e';
+            std::str::from_utf8(&buf[..end]).unwrap_or("").parse::<f64>()
+        }
+        Some(_) => s[..end].replace(['d', 'D'], "e").parse::<f64>(),
+    };
+    parsed.map_or(0.0, |d| d as f32)
 }
 
 /// The CRT's `%f` of a float widened to a double (`ECString::Format` with `L"%f %f %f"`, the CALL at 0x0064FA6F): the
@@ -277,7 +326,7 @@ mod tests {
     /// `String::WideToLong` (0x004C0990) is `_wcstoul(text, &end, 0)` (0x004C09BD), base 0 pushed at 0x004C09B5.
     #[test]
     fn wide_to_long_0x004c0990_reads_as_wcstoul_base_0() {
-        let rows: [(&str, &str, u32); 24] = [
+        let rows: [(&str, &str, u32); 26] = [
             ("decimal text is its unsigned value", "255", 255),
             (
                 "the greatest unsigned long, not clamped as a long",
@@ -310,6 +359,8 @@ mod tests {
             ("a - negates modulo 2^32", "-1", u32::MAX),
             ("a - negates modulo 2^32: 255", "-255", 0xFFFF_FF01),
             ("a - negates hex", "-0x10", 0xFFFF_FFF0),
+            ("a -0 stays 0", "-0", 0),
+            ("negating u32::MAX modulo 2^32 yields 1", "-4294967295", 1),
             ("past 32 bits the greatest", "4294967296", u32::MAX),
             ("past 32 bits the greatest whatever the sign", "-4294967296", u32::MAX),
             ("far past 32 bits the greatest", "99999999999999999999999", u32::MAX),
@@ -328,5 +379,74 @@ mod tests {
         assert_eq!(wcstol(""), 0);
         assert_ne!(wcstol("1"), 0);
         assert_ne!(wcstol("0x10"), 0);
+    }
+
+    #[test]
+    fn wcstol_reads_base_0_and_clamps_to_i32_bounds() {
+        let rows: [(&str, i32); 23] = [
+            ("", 0),
+            ("   \t\n\u{b}\u{c}\r", 0),
+            ("+", 0),
+            ("-", 0),
+            ("abc", 0),
+            ("0x", 0),
+            ("0xz", 0),
+            (" \t\n\u{b}\u{c}\r-42rest", -42),
+            ("+077", 63),
+            ("08", 0),
+            ("-010", -8),
+            ("0x1Fg", 31),
+            ("-0X10", -16),
+            ("12.9", 12),
+            ("2147483647", i32::MAX),
+            ("2147483648", i32::MAX),
+            ("-2147483648", i32::MIN),
+            ("-2147483649", i32::MIN),
+            ("0x7fffffff", i32::MAX),
+            ("0x80000000", i32::MAX),
+            ("-0x80000000", i32::MIN),
+            ("-0x80000001", i32::MIN),
+            ("99999999999999999999999", i32::MAX),
+        ];
+        for (text, want) in rows {
+            assert_eq!(wcstol(text), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn wcstod_f32_parses_prefixes_exponents_and_edge_cases() {
+        let rows: [(&str, f32); 25] = [
+            ("", 0.0),
+            (" \t\n\u{b}\u{c}\r", 0.0),
+            ("+", 0.0),
+            ("-", 0.0),
+            (".", 0.0),
+            ("+.", 0.0),
+            ("-.", 0.0),
+            ("abc", 0.0),
+            ("e5", 0.0),
+            (".e5", 0.0),
+            (" \t\n\u{b}\u{c}\r+3.5abc", 3.5),
+            (".5", 0.5),
+            ("5.", 5.0),
+            ("-12.25", -12.25),
+            ("1.5e2", 150.0),
+            ("1.5E-2", 0.015),
+            ("1.5d2", 150.0),
+            ("-2.5D-1", -0.25),
+            (".5d+2", 50.0),
+            ("1.5e", 1.5),
+            ("1.5e+", 1.5),
+            ("1.5d-x", 1.5),
+            ("1.2.3", 1.2),
+            ("1e40", f32::INFINITY),
+            ("-1e40", f32::NEG_INFINITY),
+        ];
+        for (text, want) in rows {
+            assert_eq!(wcstod_f32(text), want, "{text:?}");
+        }
+        assert_eq!(wcstod_f32("-0.0").to_bits(), (-0.0f32).to_bits());
+        let long = format!("0.{}1d152", "0".repeat(150));
+        assert_eq!(wcstod_f32(&long), 10.0);
     }
 }

@@ -405,6 +405,9 @@ fn begin(
     rigs: Query<(), With<FaceRig>>,
     playing: Query<(Entity, &FacePlay)>,
 ) {
+    if cancels.is_empty() && hushes.is_empty() && speaks.is_empty() {
+        return;
+    }
     // StopVO: `StopAnimation(0, 1)` (slot 0x1C, CALL EAX at 0x00A5D396), then `CancelFadeOut` (slot 0x20) where its
     // resetFace is set (0x00A5D39D to 0x00A5D3AB), which ends the fade: the face is left as it was last put on.
     let cancelled: Vec<VoiceSlot> = cancels.read().map(|c| c.0).collect();
@@ -498,6 +501,7 @@ fn clock(
     mut playing: Query<(Entity, &mut FacePlay)>,
     mut starts: MessageWriter<StartVoice>,
     mut restarts: MessageWriter<RestartVoice>,
+    mut bones_scratch: Local<Vec<HandedBone>>,
 ) {
     let now = time.elapsed_secs_f64();
     for (of, mut rig) in &mut rigs {
@@ -537,9 +541,10 @@ fn clock(
                 // always evaluates.
                 let t = face_time(play.instance.local_time(), play.end);
                 if let Some(face) = rig.actor.evaluate(&play.set, play.anim, t) {
-                    let bones: Vec<HandedBone> = face.bones.iter().map(handed).collect();
+                    bones_scratch.clear();
+                    bones_scratch.extend(face.bones.iter().map(handed));
                     let frame = FaceFrame {
-                        bones: &bones,
+                        bones: &bones_scratch,
                         emotions: &face.emotions,
                     };
                     rig.pose.apply_pose(shown, now, w, Some(frame), tick == Tick::Finished);

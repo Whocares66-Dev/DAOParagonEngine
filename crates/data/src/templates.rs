@@ -69,7 +69,12 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
     }
     let bytes = install.read(template).ok()?;
     let file = Template::parse(&bytes).ok()?;
-    match kind.as_str() {
+    script_from_template(install, &file, &kind)
+}
+
+/// Reads script state from the same parsed template used for its other fields.
+pub(crate) fn script_from_template(install: &Index, file: &Template<'_>, kind: &str) -> Option<TemplateScript> {
+    match kind {
         "utc" => Some(creature_script(install, &file.creature())),
         // An item's template carries a VarTable and nothing else of what the script world takes.
         "uti" => Some(TemplateScript::of_script(
@@ -92,7 +97,7 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
 /// A VarTable's variables as the game's scripts read them (`ScriptVariableTable::ReadFromGff3` 0x00704240, read by
 /// paragon-formats' [`VarEntry::value`]): by name, an entry without a name, or of a type the template loader sets
 /// nothing for or that no template of the install holds, left out.
-fn locals_of(entries: &[VarEntry<'_>]) -> paragon_core::world::state::script_variables::Locals {
+pub(crate) fn locals_of(entries: &[VarEntry<'_>]) -> paragon_core::world::state::script_variables::Locals {
     declared(entries.iter().filter_map(|e| Some((e.name()?, e.value()?))))
 }
 

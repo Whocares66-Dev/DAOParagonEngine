@@ -267,6 +267,8 @@ pub struct LookAt {
     /// Its owner updated it this frame ([`LookAt::update_by_owner`]) and its parts' clips are yet to be drawn on the
     /// bones ([`LookAt::write_by_owner`]).
     owner_updated: bool,
+    /// Reusable per-part delta map for [`Self::write`] to avoid per-frame heap allocations.
+    scratch: HashMap<Entity, Quat>,
 }
 
 /// The look-at of a creature drawn with these bones (by name in lower case): the three parts' settings from the look_at
@@ -353,6 +355,7 @@ pub fn make(
         written: HashMap::default(),
         by_owner: false,
         owner_updated: false,
+        scratch: HashMap::default(),
     })
 }
 
@@ -393,6 +396,7 @@ impl LookAt {
             written: HashMap::default(),
             by_owner: false,
             owner_updated: false,
+            scratch: HashMap::default(),
         }
     }
 }
@@ -445,20 +449,24 @@ impl LookAt {
     /// The parts' clips' deltas put on the bones, each over what the animation left there: where a bone still holds
     /// what was written last, the delta that was is taken off first.
     fn write<F: bevy::ecs::query::QueryFilter>(&mut self, bones: &mut Query<&mut Transform, F>) {
-        let mut deltas_now = deltas(&self.head, self.look.part(Which::Head));
-        deltas_now.extend(deltas(&self.eyes, self.look.part(Which::Eyes)));
-        deltas_now.extend(deltas(&self.body, self.look.part(Which::Body)));
-        for (bone, delta) in deltas_now {
-            let Ok(mut transform) = bones.get_mut(bone) else {
-                continue;
-            };
-            let base = match self.written.get(&bone) {
-                Some((out, last)) if transform.rotation == *out => last.inverse() * *out,
-                _ => transform.rotation,
-            };
-            let out = delta * base;
-            transform.rotation = out;
-            self.written.insert(bone, (out, delta));
+        for (clips, which) in [
+            (&self.head, Which::Head),
+            (&self.eyes, Which::Eyes),
+            (&self.body, Which::Body),
+        ] {
+            accumulate_deltas(clips, self.look.part(which), &mut self.scratch);
+            for (bone, delta) in self.scratch.drain() {
+                let Ok(mut transform) = bones.get_mut(bone) else {
+                    continue;
+                };
+                let base = match self.written.get(&bone) {
+                    Some((out, last)) if transform.rotation == *out => last.inverse() * *out,
+                    _ => transform.rotation,
+                };
+                let out = delta * base;
+                transform.rotation = out;
+                self.written.insert(bone, (out, delta));
+            }
         }
     }
 
@@ -493,13 +501,16 @@ fn sample(keys: &[(f32, Quat)], t: f32) -> Quat {
     }
 }
 
-/// The rotation a part's clips add at a yaw and pitch: the yaw the time in the clips (-45 degrees at
+/// The rotation a part's clips add at a yaw and pitch into `out`: the yaw the time in the clips (-45 degrees at
 /// their start to +45 at their end, from 1/30 s), the pitch the weights of the up or the down clip
 /// and the centre's the rest.
-fn deltas(clips: &Clips, part: &Controller) -> Vec<(Entity, Quat)> {
-    let time = part.clip_time();
+fn accumulate_deltas(clips: &Clips, part: &Controller, out: &mut HashMap<Entity, Quat>) {
+    out.clear();
     let weights = part.pose().weights;
-    let mut out: HashMap<Entity, Quat> = HashMap::default();
+    if weights.iter().all(|&w| w <= 0.0) {
+        return;
+    }
+    let time = part.clip_time();
     for (set, weight) in clips.set.iter().zip(weights) {
         if weight <= 0.0 {
             continue;
@@ -510,7 +521,6 @@ fn deltas(clips: &Clips, part: &Controller) -> Vec<(Entity, Quat)> {
             *entry = compose_additive_rotation(entry.core(), sample(keys, time).core(), weight).glam();
         }
     }
-    out.into_iter().collect()
 }
 
 /// The conversation's pair at a line with no cut: its speaker and the controlled creature, each the other's slot 1
