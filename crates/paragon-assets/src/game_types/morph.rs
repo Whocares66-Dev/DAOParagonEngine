@@ -3,6 +3,7 @@
 
 use crate::{Error, Index, Result, profile};
 use paragon_formats::{gff4, gff4_writer, head_preset, mesh, model, morph};
+use std::borrow::Cow;
 
 /// A head's morph (`.mor`): the head models it is made for, and its mesh nodes' vertices placed
 /// again (in their chunk's order; x, y, z, w).
@@ -46,22 +47,27 @@ impl Morph {
         let mut bones = Vec::new();
         let mut parameters = Vec::new();
         for node in parsed.nodes {
-            let has_places = !node.places.is_empty();
-            if has_places {
-                meshes.push((node.name.clone(), node.places));
+            let has_parameters = !(node.textures.is_empty() && node.vectors.is_empty() && node.floats.is_empty());
+            let mut name = node.name;
+            let mut geometry_name = || {
+                if has_parameters {
+                    name.clone()
+                } else {
+                    std::mem::take(&mut name)
+                }
+            };
+            if !node.places.is_empty() {
+                meshes.push((geometry_name(), node.places));
             } else if node.position.iter().any(|&v| v != 0.0) {
-                bones.push((node.name.clone(), node.position));
+                bones.push((geometry_name(), node.position));
             }
-            let textures: Vec<(String, String)> = node.textures.into_iter().map(|t| (t.name, t.texture)).collect();
-            let vectors: Vec<(String, Vec<[f32; 4]>)> = node.vectors.into_iter().map(|v| (v.name, v.values)).collect();
-            let floats: Vec<(String, f32)> = node.floats.into_iter().map(|f| (f.name, f.value)).collect();
-            if !textures.is_empty() || !vectors.is_empty() || !floats.is_empty() {
+            if has_parameters {
                 parameters.push((
-                    node.name,
+                    name,
                     MorphParameters {
-                        textures,
-                        vectors,
-                        floats,
+                        textures: node.textures.into_iter().map(|t| (t.name, t.texture)).collect(),
+                        vectors: node.vectors.into_iter().map(|v| (v.name, v.values)).collect(),
+                        floats: node.floats.into_iter().map(|f| (f.name, f.value)).collect(),
                     },
                 ));
             }
@@ -150,10 +156,8 @@ fn write_morph(m: &morph::Morph) -> Vec<u8> {
         ],
     );
     w.string(root, 2, &m.name);
-    let part_refs: Vec<&str> = m.parts.iter().map(String::as_str).collect();
-    w.strings(root, 23000, &part_refs);
-    let tint_refs: Vec<&str> = m.tints.iter().map(String::as_str).collect();
-    w.strings(root, 23001, &tint_refs);
+    w.strings(root, 23000, &m.parts);
+    w.strings(root, 23001, &m.tints);
 
     let node_slots = w.structs(root, 23002, m.nodes.len());
     for (slot, node) in node_slots.into_iter().zip(&m.nodes) {
@@ -163,8 +167,7 @@ fn write_morph(m: &morph::Morph) -> Vec<u8> {
         }
         w.u32(slot, 8013, node.places.len() as u32);
         if !node.places.is_empty() {
-            let flat: Vec<f32> = node.places.iter().flat_map(|v| *v).collect();
-            w.floats(slot, 8024, &flat);
+            w.floats(slot, 8024, node.places.as_flattened());
         }
         let tex_slots = w.structs(slot, 23004, node.textures.len());
         for (ts, t) in tex_slots.into_iter().zip(&node.textures) {
@@ -175,8 +178,7 @@ fn write_morph(m: &morph::Morph) -> Vec<u8> {
         for (vs, v) in vec_slots.into_iter().zip(&node.vectors) {
             w.string(vs, 2, &v.name);
             if !v.values.is_empty() {
-                let flat: Vec<f32> = v.values.iter().flat_map(|q| *q).collect();
-                w.floats(vs, 17, &flat);
+                w.floats(vs, 17, v.values.as_flattened());
             }
         }
         let flt_slots = w.structs(slot, 23006, node.floats.len());
@@ -222,7 +224,7 @@ impl HeadPreset {
         if self.preset.parts.len() <= slot {
             self.preset.parts.resize(slot + 1, String::new());
         }
-        self.preset.parts[slot] = model.to_owned();
+        model.clone_into(&mut self.preset.parts[slot]);
     }
 
     /// A tint file by its slot ("" for none).
@@ -231,7 +233,7 @@ impl HeadPreset {
         if self.preset.tints.len() <= slot {
             self.preset.tints.resize(slot + 1, String::new());
         }
-        self.preset.tints[slot] = tint.to_owned();
+        tint.clone_into(&mut self.preset.tints[slot]);
     }
 
     /// A material value, a component of a node's parameter's vectors (`index / 4` the vector).
@@ -261,7 +263,7 @@ impl HeadPreset {
             .iter_mut()
             .find(|t| t.node == node && t.parameter == parameter)
         {
-            existing.texture = texture.to_owned();
+            texture.clone_into(&mut existing.texture);
         } else {
             self.preset.textures.push(head_preset::Texture {
                 node: node.to_owned(),
@@ -340,7 +342,7 @@ impl MorphConfig {
             reader.cuts[r].resize(reader.hairs[r].len(), 0);
         }
         reader.for_all.iter_mut().for_each(one_empty);
-        let mut lists = Vec::new();
+        let mut lists = Vec::with_capacity(Self::RACES.len() * Self::BY_RACE.len() + Self::FOR_ALL.len());
         for race_gender in 0..6u8 {
             let r = usize::from(race_gender);
             lists.push((
@@ -396,15 +398,8 @@ struct MorphConfigReader {
     for_all: [Vec<String>; 11],
 }
 
-fn lookup_keyword<'a>(attributes: &'a [(String, String)], key: &str) -> Option<&'a str> {
-    attributes
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(key))
-        .map(|(_, value)| value.as_str())
-}
-
 impl MorphConfigReader {
-    fn handle_element(&mut self, name: &str, attributes: &[(String, String)]) {
+    fn handle_element(&mut self, name: &str, resource_name: Option<&str>, hair_cut: Option<&str>) {
         let before = self.stack.len();
         let top = self.stack.last().copied();
         let is = |keyword: &str| name.eq_ignore_ascii_case(keyword);
@@ -439,7 +434,7 @@ impl MorphConfigReader {
         if self.stack.last() != Some(&MORPH_RESOURCE) {
             return;
         }
-        let Some(value) = lookup_keyword(attributes, "name") else {
+        let Some(name) = resource_name else {
             return;
         };
         let mut above = self.stack.iter().rev().skip(1).copied();
@@ -448,22 +443,28 @@ impl MorphConfigReader {
         if parent <= MORPH_LAST_RACE {
             let race = parent as usize;
             match grandparent {
-                MORPH_HEADS => self.heads[race].push(value.to_owned()),
-                MORPH_BEARDS => self.beards[race].push(value.to_owned()),
+                MORPH_HEADS => self.heads[race].push(xml_unescape(name).into_owned()),
+                MORPH_BEARDS => self.beards[race].push(xml_unescape(name).into_owned()),
                 MORPH_HAIRS => {
-                    let cut = lookup_keyword(attributes, "cut").unwrap_or_default();
+                    let cut = xml_unescape(hair_cut.unwrap_or_default());
                     if cut.is_empty() {
-                        self.hairs[race].push(value.to_owned());
+                        self.hairs[race].push(xml_unescape(name).into_owned());
                     }
-                    for digit in cut.chars().filter(|c| MORPH_CUT_DIGITS.contains(c)) {
-                        self.hairs[race].push(value.to_owned());
-                        self.cuts[race].push(u32::from(digit) - u32::from('0'));
+                    let mut digits = cut.chars().filter(|c| MORPH_CUT_DIGITS.contains(c));
+                    if let Some(last) = digits.next_back() {
+                        let name = xml_unescape(name);
+                        for digit in digits {
+                            self.hairs[race].push(name.as_ref().to_owned());
+                            self.cuts[race].push(u32::from(digit) - u32::from('0'));
+                        }
+                        self.hairs[race].push(name.into_owned());
+                        self.cuts[race].push(u32::from(last) - u32::from('0'));
                     }
                 }
                 _ => {}
             }
         } else if (MORPH_FOR_ALL..=MORPH_LAST_LIST).contains(&parent) {
-            self.for_all[(parent - MORPH_FOR_ALL) as usize].push(value.to_owned());
+            self.for_all[(parent - MORPH_FOR_ALL) as usize].push(xml_unescape(name).into_owned());
         }
     }
 
@@ -472,44 +473,35 @@ impl MorphConfigReader {
     }
 }
 
-fn morph_config_text(bytes: &[u8]) -> String {
+fn morph_config_text(bytes: &[u8]) -> Cow<'_, str> {
     let utf16 = |little: bool, body: &[u8]| {
-        let units: Vec<u16> = body
-            .as_chunks::<{ size_of::<u16>() }>()
-            .0
-            .iter()
-            .map(|p| {
-                if little {
-                    u16::from_le_bytes([p[0], p[1]])
-                } else {
-                    u16::from_be_bytes([p[0], p[1]])
-                }
-            })
-            .collect();
-        String::from_utf16_lossy(&units)
+        let read_unit = if little { u16::from_le_bytes } else { u16::from_be_bytes };
+        let units = body.as_chunks::<2>().0;
+        let mut text = String::with_capacity(units.len());
+        text.extend(
+            char::decode_utf16(units.iter().copied().map(read_unit)).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+        );
+        Cow::Owned(text)
     };
-    let mut unit = [0; 1];
-    let mark: u16 = BYTE_ORDER_MARK.encode_utf16(&mut unit)[0];
-    if let Some(rest) = bytes.strip_prefix(&mark.to_le_bytes()) {
+    if let Some(rest) = bytes.strip_prefix(b"\xFF\xFE") {
         return utf16(true, rest);
     }
-    if let Some(rest) = bytes.strip_prefix(&mark.to_be_bytes()) {
+    if let Some(rest) = bytes.strip_prefix(b"\xFE\xFF") {
         return utf16(false, rest);
     }
     match bytes {
         [_, 0, ..] => utf16(true, bytes),
         [0, _, ..] => utf16(false, bytes),
-        _ => {
-            let text = String::from_utf8_lossy(bytes);
-            text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(&text).to_owned()
-        }
+        _ => String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)),
     }
 }
 
-const BYTE_ORDER_MARK: char = '\u{FEFF}';
 const XML_HEX_RADIX: u32 = 16;
 
-fn xml_unescape(raw: &str) -> String {
+fn xml_unescape(raw: &str) -> Cow<'_, str> {
+    if !raw.contains('&') {
+        return Cow::Borrowed(raw);
+    }
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
     while let Some(at) = rest.find('&') {
@@ -540,7 +532,7 @@ fn xml_unescape(raw: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    Cow::Owned(out)
 }
 
 fn xml_elements(text: &str, reader: &mut MorphConfigReader) -> Result<()> {
@@ -580,7 +572,8 @@ fn xml_elements(text: &str, reader: &mut MorphConfigReader) -> Result<()> {
             return Err(bad("a tag without a name"));
         }
         s = &s[name_end..];
-        let mut attributes = Vec::new();
+        let mut resource_name = None;
+        let mut hair_cut = None;
         let closed = loop {
             s = s.trim_start();
             if let Some(after) = s.strip_prefix("/>") {
@@ -598,10 +591,14 @@ fn xml_elements(text: &str, reader: &mut MorphConfigReader) -> Result<()> {
             let quote = quote.ok_or_else(|| bad("an attribute value without quotes"))?;
             let body = &value[1..];
             let close = body.find(quote).ok_or_else(|| bad("an unclosed attribute value"))?;
-            attributes.push((key.to_owned(), xml_unescape(&body[..close])));
+            if resource_name.is_none() && key.eq_ignore_ascii_case("name") {
+                resource_name = Some(&body[..close]);
+            } else if hair_cut.is_none() && key.eq_ignore_ascii_case("cut") {
+                hair_cut = Some(&body[..close]);
+            }
             s = &body[close + 1..];
         };
-        reader.handle_element(name, &attributes);
+        reader.handle_element(name, resource_name, hair_cut);
         if closed {
             reader.handle_end_element();
         }

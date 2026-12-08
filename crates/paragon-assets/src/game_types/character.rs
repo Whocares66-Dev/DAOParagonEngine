@@ -4,6 +4,7 @@
 use crate::{Index, Result, profile};
 use paragon_formats::character::{self, Item, Slot};
 use paragon_formats::{anb, gda, gff3, m2da, template};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -14,6 +15,7 @@ const ITEMS: i32 = 6;
 
 /// The most bytes a clip's file name had through the shim's buffer, its NUL included.
 const CLIP_CAPACITY: usize = 256;
+const TREE_SLOTS: usize = 7;
 
 /// The animation trees read of one install, kept on it ([`Index::kept`]): each by its file's name in lower case, none
 /// where there is none or it is no tree.
@@ -23,9 +25,18 @@ struct Trees(Mutex<HashMap<String, Option<Arc<anb::Tree>>>>);
 /// An animation tree by its file's name (any case), kept on the index once read; none where there is none. A read that
 /// fails is asked for again, not kept as absent.
 fn tree_named(index: &Index, name: &str) -> Option<Arc<anb::Tree>> {
-    let name = name.to_ascii_lowercase();
+    let name = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(name.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(name)
+    };
     let trees = index.kept(Trees::default);
-    if let Some(found) = trees.0.lock().unwrap_or_else(PoisonError::into_inner).get(&name) {
+    if let Some(found) = trees
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(name.as_ref())
+    {
         return found.clone();
     }
     let bytes = if index.has(&name) {
@@ -38,7 +49,7 @@ fn tree_named(index: &Index, name: &str) -> Option<Arc<anb::Tree>> {
         .0
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .entry(name)
+        .entry(name.into_owned())
         .or_insert(slot)
         .clone()
 }
@@ -70,12 +81,16 @@ fn merged_text(table: &m2da::Merged, row: i64, column: &str) -> String {
 
 /// The node of an animation's row in the first of some trees that has its AnimName (core's `anb::ClipOf` without
 /// replacements); none where the row is missing or no tree has the node.
-fn clip_of<'t>(animations: &m2da::Merged, animation: i64, trees: &'t [Arc<anb::Tree>]) -> Option<&'t anb::Node> {
+fn clip_of<'t>(
+    animations: &m2da::Merged,
+    animation: i64,
+    trees: &'t [Option<Arc<anb::Tree>>],
+) -> Option<&'t anb::Node> {
     let row = taken(animations, animation)?;
     let Some(gda::Cell::Text(name)) = cell_of(animations, row, "AnimName") else {
         return None;
     };
-    trees.iter().find_map(|tree| tree.find(&name))
+    trees.iter().flatten().find_map(|tree| tree.find(&name))
 }
 
 /// The clip `CCObject::Play` (0x0069B3D0) shows for a row asked of a creature: the row's own node in its trees
@@ -84,7 +99,7 @@ fn clip_of<'t>(animations: &m2da::Merged, animation: i64, trees: &'t [Arc<anb::T
 fn play_clip_of<'t>(
     animations: &m2da::Merged,
     animation: i64,
-    trees: &'t [Arc<anb::Tree>],
+    trees: &'t [Option<Arc<anb::Tree>>],
     own: bool,
 ) -> Option<&'t anb::Node> {
     if let Some(node) = clip_of(animations, animation, trees) {
@@ -108,8 +123,8 @@ fn anim_trees_of(
     appearance: i32,
     gender: i32,
     combat: bool,
-) -> Vec<Arc<anb::Tree>> {
-    const EXPLORING: [&str; 7] = [
+) -> [Option<Arc<anb::Tree>>; TREE_SLOTS] {
+    const EXPLORING: [&str; TREE_SLOTS] = [
         "OverrideTree",
         "AmbientOverride",
         "ModelTree",
@@ -118,7 +133,7 @@ fn anim_trees_of(
         "CombatModelTree",
         "CombatMoveTree",
     ];
-    const FIGHTING: [&str; 7] = [
+    const FIGHTING: [&str; TREE_SLOTS] = [
         "OverrideTree",
         "CombatModelTree",
         "CombatMoveTree",
@@ -127,22 +142,24 @@ fn anim_trees_of(
         "OverlayTree",
         "AmbientOverride",
     ];
+    let Some(row) = taken(appearances, i64::from(appearance)) else {
+        return Default::default();
+    };
     let columns = if combat { FIGHTING } else { EXPLORING };
-    columns
-        .iter()
-        .filter_map(|column| {
-            let name = merged_text(appearances, i64::from(appearance), column);
-            if name.is_empty() {
-                return None;
-            }
-            let female = if gender == 2 {
-                tree_named(index, &female_tree(&name))
-            } else {
-                None
-            };
-            female.or_else(|| tree_named(index, &name))
-        })
-        .collect()
+    columns.map(|column| {
+        let Some(gda::Cell::Text(name)) = cell_of(appearances, row, column) else {
+            return None;
+        };
+        if name.is_empty() {
+            return None;
+        }
+        let female = if gender == 2 {
+            tree_named(index, &female_tree(&name))
+        } else {
+            None
+        };
+        female.or_else(|| tree_named(index, &name))
+    })
 }
 
 /// A clip's file as the shim handed it out: none for a node without one, or one too long for its buffer.
@@ -159,7 +176,7 @@ impl Index {
         }
         let tables = super::Tables::of(self);
         let animations = tables.worksheet(self, ANIMATIONS)?;
-        let trees = [tree_named(self, tree)?];
+        let trees = [Some(tree_named(self, tree)?)];
         clip_file(clip_of(animations, i64::from(animation), &trees)?)
     }
 
@@ -211,7 +228,7 @@ impl Index {
         let appearances = tables.worksheet(self, APPEARANCES)?;
         let animations = tables.worksheet(self, ANIMATIONS)?;
         let trees = anim_trees_of(self, appearances, appearance, gender, false);
-        if trees.is_empty() {
+        if trees.iter().all(Option::is_none) {
             return None;
         }
         // The shim answered the flags as an int: -2 for no trees, a negative one for no node.
@@ -230,7 +247,7 @@ impl Index {
         }
         let tables = super::Tables::of(self);
         let animations = tables.worksheet(self, ANIMATIONS)?;
-        let trees = [tree_named(self, tree)?];
+        let trees = [Some(tree_named(self, tree)?)];
         // The shim answered the flags as an int: -1 for a missing tree, i32::MIN for no node.
         match clip_of(animations, i64::from(animation), &trees).map_or(i32::MIN, |node| node.flags as i32) {
             -1 => None,
@@ -365,15 +382,32 @@ pub struct Resolved {
 /// The name the resolver is given for ammunition made for a launcher, which has no template.
 const MADE_AMMO: &str = "made ammunition";
 
-/// An item template's bytes by its name without its extension: the copy the game takes.
-fn uti_of(index: &Index, item: &str) -> Option<Vec<u8>> {
-    index.read(&format!("{item}.uti")).ok()
+struct ItemTemplate {
+    item: Option<Item>,
+    heraldry: i32,
 }
 
-/// What an item template says of the item's looks (core's `character::ItemOf`).
-fn item_named(index: &Index, item: &str) -> Option<Item> {
-    let bytes = uti_of(index, item)?;
-    character::item_of(&gff3::File::parse(&bytes).ok()?)
+/// The launcher check, the resolver and the heraldry lookup can ask for the same template during one load.
+struct ItemTemplates<'a> {
+    index: &'a Index,
+    loaded: HashMap<String, ItemTemplate>,
+}
+
+impl ItemTemplates<'_> {
+    fn get(&mut self, name: &str) -> Option<&ItemTemplate> {
+        if !self.loaded.contains_key(name) {
+            let bytes = self.index.read(&format!("{name}.uti")).ok()?;
+            let template = template::Template::parse(&bytes).ok()?;
+            self.loaded.insert(
+                name.to_owned(),
+                ItemTemplate {
+                    item: character::item_of(template.file()),
+                    heraldry: template.item().heraldry().map_or(0, i32::from),
+                },
+            );
+        }
+        self.loaded.get(name)
+    }
 }
 
 impl Resolved {
@@ -423,23 +457,28 @@ impl Resolved {
     /// template is the item's and whose fields go over it.
     fn of(index: &Index, mut creature: character::Template, looks: Option<&[LookItem]>) -> Result<Self> {
         let tables = super::Tables::of(index);
+        let mut templates = ItemTemplates {
+            index,
+            loaded: HashMap::new(),
+        };
         let look_of = |item: &str| -> Option<&LookItem> {
             let looks = looks.filter(|_| item != MADE_AMMO)?;
             looks.get(item.parse::<usize>().ok()?)
         };
-        let item_of = |item: &str, made_ammo: &Option<Item>| -> Option<Item> {
+        // Made ammunition is an item of a base item alone (CCItem::CCItem in MakeAmmunition 0x006A0750).
+        let can_make_ammo = |look: &LookItem| look.template.is_empty() && look.base_item > 0;
+        let item_of = |item: &str, made_ammo: Option<&Item>, templates: &mut ItemTemplates<'_>| -> Option<Item> {
             if item == MADE_AMMO {
-                return made_ammo.clone();
+                return made_ammo.cloned();
             }
-            let Some(look) = look_of(item) else {
-                return item_named(index, item);
+            let look = look_of(item);
+            let made = templates
+                .get(look.map_or(item, |look| look.template.as_str()))
+                .and_then(|entry| entry.item.clone());
+            let Some(look) = look else {
+                return made;
             };
-            let mut made = item_named(index, &look.template);
-            // Made ammunition is an item of a base item alone (CCItem::CCItem in MakeAmmunition 0x006A0750).
-            if made.is_none() && look.template.is_empty() && look.base_item > 0 {
-                made = Some(Item::default());
-            }
-            let mut made = made?;
+            let mut made = made.or_else(|| can_make_ammo(look).then(Item::default))?;
             if look.base_item > 0 {
                 made.base_item = look.base_item;
             }
@@ -471,7 +510,7 @@ impl Resolved {
         };
         if let Some(main) = in_slot(&creature, character::INVENTORY_MAIN)
             && in_slot(&creature, character::INVENTORY_AMMO).is_none()
-            && let Some(launcher) = item_of(&creature.equipment[main].item, &made_ammo)
+            && let Some(launcher) = item_of(&creature.equipment[main].item, made_ammo.as_ref(), &mut templates)
         {
             let ammo = number_of(ITEMS, launcher.base_item, "Ammo").unwrap_or(0);
             if ammo > 0 {
@@ -491,13 +530,29 @@ impl Resolved {
         }
         // A weapon's heraldry (0x00748DA0 copies the item's +0x46C into the appearance's slot): of the entry core took
         // for the slot, an off-hand item before ammunition (core's EquippedIn).
-        let heraldry_of = |slot: Slot| -> i32 {
+        let resolved = character::resolve(
+            &creature,
+            |item| item_of(item, made_ammo.as_ref(), &mut templates),
+            |table| tables.worksheet(index, i32::try_from(table).ok()?),
+        )
+        .ok_or_else(|| super::error("the template's appearance has no row of apr_base"))?;
+        let mut heraldry_of = |slot: Slot| -> i32 {
             let mut found: Option<&character::Equipped> = None;
             for equipped in &creature.equipment {
-                if character::slot_of(equipped.inventory_slot) == Some(slot)
-                    && item_of(&equipped.item, &made_ammo).is_some()
-                    && (found.is_none() || equipped.inventory_slot == character::INVENTORY_OFFHAND)
-                {
+                if character::slot_of(equipped.inventory_slot) != Some(slot) {
+                    continue;
+                }
+                let name = equipped.item.as_str();
+                let look = look_of(name);
+                let present = if name == MADE_AMMO {
+                    made_ammo.is_some()
+                } else {
+                    templates
+                        .get(look.map_or(name, |look| look.template.as_str()))
+                        .is_some_and(|entry| entry.item.is_some())
+                        || look.is_some_and(can_make_ammo)
+                };
+                if present && (found.is_none() || equipped.inventory_slot == character::INVENTORY_OFFHAND) {
                     found = Some(equipped);
                 }
             }
@@ -506,36 +561,30 @@ impl Resolved {
             if let Some(look) = look.filter(|look| look.heraldry >= 0) {
                 return look.heraldry;
             }
-            let bytes = uti_of(index, look.map_or(&found.item, |look| &look.template));
-            let item = bytes.as_deref().and_then(|bytes| template::Template::parse(bytes).ok());
-            item.and_then(|item| item.item().heraldry()).map_or(0, i32::from)
+            templates
+                .get(look.map_or(found.item.as_str(), |look| look.template.as_str()))
+                .map_or(0, |entry| entry.heraldry)
         };
-        let resolved = character::resolve(
-            &creature,
-            |item| item_of(item, &made_ammo),
-            |table| tables.worksheet(index, i32::try_from(table).ok()?),
-        )
-        .ok_or_else(|| super::error("the template's appearance has no row of apr_base"))?;
-        let head = &resolved.head;
-        let tints = &resolved.tints;
+        let head = resolved.head;
+        let tints = resolved.tints;
         let pair = |item: &Item| (item.material, item.tint_override);
+        let (body, body_items) = resolved
+            .body
+            .into_iter()
+            .map(|part| (part.model, part.item.as_ref().map(pair)))
+            .unzip();
         Ok(Self {
             parts: resolved.parts,
             appearance: creature.appearance,
             gender: i32::from(creature.gender),
-            model: resolved.model.clone(),
-            prefix: resolved.prefix.clone(),
-            head_morph: resolved.head_morph.clone(),
-            body: resolved.body.iter().map(|part| part.model.clone()).collect(),
-            body_items: resolved.body.iter().map(|part| part.item.as_ref().map(pair)).collect(),
-            neck: head.neck.clone(),
-            head_models: [
-                head.face_model.clone(),
-                head.eyes_model.clone(),
-                head.hair_model.clone(),
-                head.beard_model.clone(),
-            ],
-            helmet: head.helmet.clone(),
+            model: resolved.model,
+            prefix: resolved.prefix,
+            head_morph: resolved.head_morph,
+            body,
+            body_items,
+            neck: head.neck,
+            head_models: [head.face_model, head.eyes_model, head.hair_model, head.beard_model],
+            helmet: head.helmet,
             helmet_item: head.helmet_item.as_ref().map(pair),
             full_face: head.full_face,
             face: head.face,
@@ -543,21 +592,21 @@ impl Resolved {
             beard: head.beard,
             lashes: head.lashes,
             tints: [
-                tints.skin.clone(),
-                tints.hair.clone(),
-                tints.eyes.clone(),
-                tints.tattoo.clone(),
-                tints.tattoo_mask.clone(),
-                tints.body.clone(),
-                tints.body_mask.clone(),
+                tints.skin,
+                tints.hair,
+                tints.eyes,
+                tints.tattoo,
+                tints.tattoo_mask,
+                tints.body,
+                tints.body_mask,
             ],
             weapons: resolved
                 .weapons
-                .iter()
+                .into_iter()
                 .map(|weapon| ResolvedWeapon {
-                    model: weapon.model.clone(),
-                    sheathed: weapon.sheathed.clone(),
-                    drawn: weapon.drawn.clone(),
+                    model: weapon.model,
+                    sheathed: weapon.sheathed,
+                    drawn: weapon.drawn,
                     sheathed_offset: if weapon.sheathed_offset { weapon.offset } else { 0.0 },
                     drawn_offset: if weapon.drawn_offset { weapon.offset } else { 0.0 },
                     material: weapon.item.material,
