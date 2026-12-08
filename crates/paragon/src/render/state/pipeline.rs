@@ -87,7 +87,10 @@ fn fragment(@location(0) colour: vec3<f32>, @location(1) to_eye: vec3<f32>) -> @
         cache.set_shader(id, caller);
         for hdr in [false, true] {
             let wgsl = cache.get(0, id, &[hdr_frame_shader_def(hdr)]).unwrap();
-            assert_eq!(wgsl.contains("fog_t * fog_t"), hdr);
+            assert_eq!(
+                wgsl.contains("srgb_to_linear_extended(mix(linear_to_srgb_extended(colour)"),
+                hdr
+            );
             assert_eq!(wgsl.contains("kept * (colour - fog_colour.rgb)"), !hdr);
             assert_eq!(wgsl.contains("return max(colour, vec3<f32>(0.0))"), hdr);
             assert_eq!(wgsl.contains("saturate(colour / divisor)"), !hdr);
@@ -98,14 +101,32 @@ fn fragment(@location(0) colour: vec3<f32>, @location(1) to_eye: vec3<f32>) -> @
                 .unwrap();
         }
 
-        let wall = 0.015;
-        let fog = 0.60;
+        let to_srgb = |c: f32| {
+            if c <= 0.003_130_8 {
+                12.92 * c
+            } else {
+                1.055 * c.max(0.0).powf(1.0 / 2.4) - 0.055
+            }
+        };
+        let to_linear = |c: f32| {
+            if c <= 0.040_45 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).max(0.0).powf(2.4)
+            }
+        };
+        let wall_srgb = 0.13;
+        let fog_srgb = 0.60;
         let blend = |kept: f32| {
             let amount = 1.0 - kept;
-            wall + amount * amount * (fog - wall)
+            let wall_lin = to_linear(wall_srgb);
+            let fog_lin = to_linear(fog_srgb);
+            to_srgb(to_linear(
+                to_srgb(wall_lin) + amount * (to_srgb(fog_lin) - to_srgb(wall_lin)),
+            ))
         };
-        assert_eq!(blend(1.0), wall);
-        assert_eq!(blend(0.0), fog);
-        assert!((blend(0.85) - 0.028_162_5).abs() < 1e-7);
+        assert!((blend(1.0) - wall_srgb).abs() < 1e-6);
+        assert!((blend(0.0) - fog_srgb).abs() < 1e-6);
+        assert!((blend(0.85) - (wall_srgb + 0.15 * (fog_srgb - wall_srgb))).abs() < 1e-6);
     }
 }
