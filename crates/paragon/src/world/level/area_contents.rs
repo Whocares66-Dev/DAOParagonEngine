@@ -1,9 +1,13 @@
 //! An area's load on its level: its objects made in the script world, its placeables and creatures spawned.
 
+use crate::camera::CameraTarget;
+use crate::render::frame::AreaFrameEffects;
+use crate::render::grade::AreaGradeSetting;
 use crate::render::material::DefaultTextures;
 use crate::render::render_path::{AreaLight, AreaLook};
 use crate::save::savegame::{SaveTree, SavedObject, area_overlay, saved_objects};
 use crate::scripting::install_data::{InstallData, with_install_data};
+use crate::scripting::performer::play_rows::LoopingRows;
 use crate::scripting::{ScriptCache, rules, with_world_functions};
 use crate::vector::ToCore;
 use crate::world::area::{Area, Fixtures, KeptArea, KeptAreas, Placed, Trigger, TriggerShape};
@@ -17,8 +21,15 @@ use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use paragon_assets::Index;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::gui::{GameMode, Interface, mode_effects::LoadKind};
+use paragon_core::rendering::frame_effects::FrameEffects;
+use paragon_core::save::marks::SaveMarks;
 use paragon_core::world::area as core_area;
-use paragon_core::world::state::object::ObjectType;
+use paragon_core::world::objects::trigger::TriggerOutline;
+use paragon_core::world::resources::PendingGameLoad;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 use std::sync::Arc;
 
 /// What the area places, on its level: its placeables by their models and its active creatures
@@ -71,7 +82,15 @@ fn load_area(world: &mut World, draw: &mut SystemState<AreaDraw>, root: Option<E
     // (`CSAreaList::LoadAreas` 0x006FABB0) and kept until the list is dropped (0x006FBEE0), so a transition within the
     // list finds its objects made (`draw_made` draws them). Another list's area is built from the save tree's struct
     // (transition.rs), as a first visit is from its file, under the ids the tree kept.
-    let kept_area = paragon_core::world::transition::area_named(rules::rules(world), &area.tag)
+    let kept_area = world
+        .resource::<Objects>()
+        .iter()
+        .find(|&(_, entity)| {
+            world
+                .get::<Object>(entity)
+                .is_some_and(|object| object.kind == ObjectType::Area && object.tag.eq_ignore_ascii_case(&area.tag))
+        })
+        .map(|(id, _)| id)
         .filter(|id| world.resource::<KeptAreas>().0.contains_key(id));
     // The module's load, as the engine raises it (lib-agent-2, 0x00605430), before any area of the list is made (the
     // game load's step 8, ahead of its step 0x11): MODULE_LOAD (20) and, for a new game, MODULE_START (19), to the
@@ -85,8 +104,8 @@ fn load_area(world: &mut World, draw: &mut SystemState<AreaDraw>, root: Option<E
         world.resource_mut::<ModuleLoaded>().sent = true;
         // A clone of the cache shares its scripts: what the calls read is kept.
         let cache = world.resource::<ScriptCache>().clone();
+        let from_save = world.resource::<SaveMarks>().loaded_from_save();
         let w = rules::rules_mut(world);
-        let from_save = w.save_marks().loaded_from_save();
         send_module_events(w, from_save, &install, &cache, None); // CALL 0x00605430 at 0x006C7B83
         // The game load's step 0xB, once a load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER (and DEATH).
         if !paragon_core::game::party::player::load_from_savegame(w) {
@@ -103,7 +122,7 @@ fn load_area(world: &mut World, draw: &mut SystemState<AreaDraw>, root: Option<E
     let kept_outlines = kept_area.and_then(|id| world.resource::<KeptAreas>().0.get(&id).map(|k| k.outlines.clone()));
     if let Some(outlines) = kept_outlines {
         // Its script triggers' outlines, the regions a creature is sought in while it is shown (aoe.rs `regions_at`).
-        rules::rules_mut(world).set_trigger_outlines(outlines);
+        install_outlines(world, outlines);
         info!("area {}: entered as the list in memory keeps it", area.tag);
     } else {
         // Each creature's looks, a save's where a save keeps it (`character::saved_look`), and its files made ready on
@@ -118,7 +137,7 @@ fn load_area(world: &mut World, draw: &mut SystemState<AreaDraw>, root: Option<E
         // step 9): the one shown drawn, the others' objects made and none drawn; then every area's waiting placeables
         // and creatures entered with their SPAWNs, in the list's order, before the area's load events (step 0xB,
         // `IsAnyObjectLoading` 0x006C6EE0, core's `World::enter_waiting_objects`).
-        let detail = rules::rules(world).interface().graphics_detail_level;
+        let detail = world.resource::<Interface>().graphics_detail_level;
         let to_build = paragon_core::world::transition::areas_to_build(rules::rules(world), &area.tag); // CALL 0x006C8D5F
         let mut built = Vec::new();
         let cache = world.resource::<ScriptCache>().clone();
@@ -157,8 +176,10 @@ fn load_area(world: &mut World, draw: &mut SystemState<AreaDraw>, root: Option<E
                 );
                 // The area's script triggers and their outlines, which a creature's regions are sought among (aoe.rs
                 // `regions_at`).
-                rules::rules_mut(world).set_trigger_outlines(made.outlines.clone());
-                keep_area(world, area_object, area.clone(), made);
+                install_outlines(world, made.outlines.clone());
+                world
+                    .run_system_cached_with(keep_area, (area_object, area.clone(), made))
+                    .expect("keep the shown area");
             } else if let Some(other_object) = build_unshown_area(world, &install, &cache, &tag, detail) {
                 built.push(other_object);
             }
@@ -176,13 +197,13 @@ fn load_area(world: &mut World, draw: &mut SystemState<AreaDraw>, root: Option<E
     };
     world.resource_mut::<ShownArea>().0 = Some(area_object);
     // The hero in it, and its area list the current one, which GetObjectByTag searches (World::by_tag).
-    let w = rules::rules_mut(world);
-    paragon_core::world::area::enter_area(w, area_object);
-    if w.game_load_held() {
-        paragon_core::game::party::membership::adopt_party(w, area_object);
+    let rules = rules::rules_mut(world);
+    core_area::enter_area(rules, area_object);
+    if rules.ecs().resource::<PendingGameLoad>().0.is_some() {
+        paragon_core::game::party::membership::adopt_party(rules, area_object);
         // The load's worker leaves the loading mode's LOD gate set (0x006C65C6): the saved game's load runs in the mode
         // the controller entered for its request.
-        w.set_loading_lod();
+        world.resource_mut::<Interface>().loading_lod = true;
     }
     // After the creatures' SPAWNs: the hero ENTERs the area, then the area's load steps follow.
     // The module's ENTER is the game load's (`CCPlayer::LoadFromSavegame` 0x0069DBB0, with the module's events above),
@@ -194,22 +215,9 @@ fn load_area(world: &mut World, draw: &mut SystemState<AreaDraw>, root: Option<E
     // `CameraRig::Update` 0x006C4C60 at 0x006C613D. The layout's walk grid the area's, its objects stamped on it,
     // before the load steps' scripts run.
     install_grid(world, &install, Some(area_object));
-    if rules::rules_mut(world).begin_area_load_steps() {
-        world.write_message(crate::camera::CameraTarget::Entered);
-    }
-    // The area's frame effects, made once at its first showing (`CCArea::ApplyAreaDataGrade` 0x0067AFD0): before the
-    // arrival selects them and its scripts can name them.
-    world.resource_scope(|world, layout_effects: Mut<crate::render::frame::AreaFrameEffects>| {
-        world.resource_scope(|world, grade: Mut<crate::render::grade::AreaGradeSetting>| {
-            crate::render::frame::load_area(
-                rules::rules_mut(world).frame_effects_mut(),
-                &area.tag,
-                &layout_effects.0,
-                grade.0.as_ref(),
-                &install,
-            );
-        });
-    });
+    world
+        .run_system_cached_with(begin_arrival, (area.tag.as_str(), install.as_ref()))
+        .expect("begin area arrival");
     // The start menu's stage: no module is loaded under the pregame mode, so its area hears nothing until New Game's
     // load (savegame::loading::new_game_routine) places the party and runs its load steps.
     if world.resource::<ModuleLoaded>().held {
@@ -259,7 +267,8 @@ fn build_unshown_area(
         Some(saved) => area_overlay::overlay_area(&mut other, &saved, detail), // CALL 0x0068B383
         None => other.select_creatures(detail),                                // CALL 0x00688691
     }
-    let other_object = make_area_object(rules::rules_mut(world), &other); // CALL 0x006FAD72
+    let rules = rules::rules_mut(world);
+    let other_object = make_area_object(rules, &other); // CALL 0x006FAD72
     let looks = creature_looks_of(install, &other);
     let models = placeable_models(install, &other);
     let env = ContentsEnv {
@@ -267,13 +276,58 @@ fn build_unshown_area(
         script_cache: cache,
         area_object: other_object,
     };
-    let (made, _) = make_area_contents(rules::rules_mut(world), &env, &other, &looks, &models, None);
+    let (made, _) = make_area_contents(rules, &env, &other, &looks, &models, None);
     info!(
         "area list: {} built with {} placeables and {} creatures, not shown",
         other.tag, made.placeables, made.creatures
     );
-    keep_area(world, other_object, other, made);
+    world
+        .run_system_cached_with(keep_area, (other_object, other, made))
+        .expect("keep the unshown area");
     Some(other_object)
+}
+
+/// Begin the loading mode's arrival and register the area's effects before its arrival scripts can name them.
+fn begin_arrival(
+    (InRef(tag), InRef(install)): (InRef<str>, InRef<Index>),
+    mut modes: ResMut<GameModeController>,
+    mut interface: ResMut<Interface>,
+    mut camera: MessageWriter<CameraTarget>,
+    layout_effects: Res<AreaFrameEffects>,
+    grade: Res<AreaGradeSetting>,
+    mut effects: ResMut<FrameEffects>,
+) {
+    if modes.mode() == GameMode::Loading {
+        // AreaLoadSteps is the load kind that begins a fade (World::begin_area_load_steps).
+        interface.loading_kind = LoadKind::AreaLoadSteps as i32;
+        if modes.set_game_mode(GameMode::Explore, true, None) {
+            interface.saving_flag = false;
+        }
+        camera.write(CameraTarget::Entered);
+    }
+    crate::render::frame::load_area(&mut effects, tag, &layout_effects.0, grade.0.as_ref(), install);
+}
+
+/// Replace the walked triggers before the waiting objects enter the area.
+fn install_outlines(world: &mut World, outlines: Vec<(u32, Vec<paragon_core::math::Vec2>)>) {
+    fn replace(
+        In(outlines): In<Vec<(u32, Vec<paragon_core::math::Vec2>)>>,
+        walked: Query<Entity, With<TriggerOutline>>,
+        objects: Res<Objects>,
+        mut commands: Commands,
+    ) {
+        for entity in &walked {
+            commands.entity(entity).remove::<TriggerOutline>();
+        }
+        for (id, outline) in outlines {
+            if let Some(entity) = objects.entity(id) {
+                commands.entity(entity).insert(TriggerOutline(outline));
+            }
+        }
+    }
+    world
+        .run_system_cached_with(replace, outlines)
+        .expect("replace area trigger outlines");
 }
 
 /// The layout's walk grid handed to the rules for `area` (none for a level shown alone), the level's grid held out of
@@ -304,17 +358,17 @@ pub struct AreaDraw<'w, 's> {
 pub type AreaLoad<'w> = (
     Res<'w, Install>,
     Res<'w, AreaToShow>,
-    Res<'w, crate::render::frame::AreaFrameEffects>,
-    Res<'w, crate::render::grade::AreaGradeSetting>,
+    Res<'w, AreaFrameEffects>,
+    Res<'w, AreaGradeSetting>,
     Res<'w, ModuleLoaded>,
     Res<'w, ShownArea>,
     Res<'w, ScriptCache>,
     Res<'w, Fixtures>,
     Res<'w, KeptAreas>,
     Res<'w, SaveTree>,
-    Res<'w, Messages<crate::camera::CameraTarget>>,
+    Res<'w, Messages<CameraTarget>>,
     Res<'w, crate::movement::walk::LevelGrid>,
-    Res<'w, crate::scripting::performer::play_rows::LoopingRows>,
+    Res<'w, LoopingRows>,
 );
 
 /// The drawing of the area shown carried between its turns, the rules changed between them: the loader's files read and
@@ -340,16 +394,12 @@ impl Pen {
         area: &crate::world::area::Area,
         creature_looks: &[Option<paragon_assets::Look>],
     ) -> Option<Self> {
+        let mut params = draw.get_mut(world).ok()?;
         let (lamps, fills_from, probes) = {
-            let AreaDraw {
-                level_lights,
-                mut clips,
-                ..
-            } = draw.get_mut(world).ok()?;
             // The list's clips made anew: the cache's are let go with the areas whose figures held them
             // (`anim::ClipCache`).
-            clips.cache.clear();
-            level_lights.as_ref().map_or_else(
+            params.clips.cache.clear();
+            params.level_lights.as_ref().map_or_else(
                 || (Vec::new(), 0, Vec::new()),
                 |lights| {
                     let (lamps, fills_from) = lights.lamps_and_fills();
@@ -366,14 +416,14 @@ impl Pen {
             probes,
             fills_from,
         };
-        pen.draw(world, draw, install, |d| {
+        pen.turn(params, install, false, |d| {
             d.loader.prepare_creatures(
                 area.creatures
                     .iter()
                     .zip(creature_looks)
                     .map(|(placed, look)| (placed.template.clone(), look.clone())),
             );
-        })?;
+        });
         Some(pen)
     }
 
@@ -385,24 +435,25 @@ impl Pen {
         install: &Arc<Index>,
         call: impl FnOnce(&mut Drawing<'_, '_, '_, '_>) -> T,
     ) -> Option<T> {
-        self.turn(world, draw, install, false, call)
+        Some(self.turn(draw.get_mut(world).ok()?, install, false, call))
     }
 
     /// The drawing ended: the pool's clips and pictures waited for and put in the assets.
     fn finish(mut self, world: &mut World, draw: &mut SystemState<AreaDraw>, install: &Arc<Index>) {
-        self.turn(world, draw, install, true, |_| ());
+        if let Ok(params) = draw.get_mut(world) {
+            self.turn(params, install, true, |_| ());
+        }
     }
 
     /// One turn of the drawing; at the `last`, what is under way on the pool is put in the assets as the drawing and
     /// its loader end (their `Drop`s).
     fn turn<T>(
         &mut self,
-        world: &mut World,
-        draw: &mut SystemState<AreaDraw>,
+        params: AreaDraw<'_, '_>,
         install: &Arc<Index>,
         last: bool,
         call: impl FnOnce(&mut Drawing<'_, '_, '_, '_>) -> T,
-    ) -> Option<T> {
+    ) -> T {
         let AreaDraw {
             mut commands,
             definitions,
@@ -414,7 +465,7 @@ impl Pen {
             mut bindposes,
             mut clips,
             mut graphs,
-        } = draw.get_mut(world).ok()?;
+        } = params;
         let (mut loader, _) = assets.loader(install, &definitions.0, &defaults, *look, None);
         loader.lamps = std::mem::take(&mut self.lamps);
         loader.probes = std::mem::take(&mut self.probes);
@@ -443,7 +494,7 @@ impl Pen {
             self.lamps = std::mem::take(&mut loader.lamps);
             self.probes = std::mem::take(&mut loader.probes);
         }
-        Some(answer)
+        answer
     }
 }
 
@@ -644,18 +695,18 @@ fn creature_appearance(install: &Index, template: &str, look: Option<&paragon_as
 
 /// An area's load kept: its triggers' shapes for the saves, its file for its showing and its audio ([`KeptAreas`]), and
 /// its restored creatures' saved looping rows until they are drawn.
-fn keep_area(world: &mut World, area_object: u32, area: Area, made: MadeObjects) {
-    let looping = &mut world
-        .resource_mut::<crate::scripting::performer::play_rows::LoopingRows>()
-        .into_inner()
-        .0;
-    for &(object, row) in &made.looping {
-        looping.keep(object, row);
+fn keep_area(
+    In((area_object, area, made)): In<(u32, Area, MadeObjects)>,
+    mut looping: ResMut<LoopingRows>,
+    mut fixtures: ResMut<Fixtures>,
+    mut kept: ResMut<KeptAreas>,
+) {
+    for (object, row) in made.looping {
+        looping.0.keep(object, row);
     }
-    let mut fixtures = world.resource_mut::<Fixtures>();
     fixtures.areas.insert(area_object);
     fixtures.triggers.extend(made.triggers);
-    world.resource_mut::<KeptAreas>().0.insert(
+    kept.0.insert(
         area_object,
         KeptArea {
             area,
@@ -1289,6 +1340,22 @@ mod tests {
     const DOOR_OPEN: i32 = 2;
     /// The door's health as saved: placeable_types' Health of its type (row 7), whole.
     const DOOR_HEALTH: f32 = 100.0;
+
+    #[test]
+    fn installing_outlines_replaces_the_walked_triggers_immediately() {
+        let mut world = World::new();
+        world.init_resource::<Objects>();
+        let old = world.spawn(TriggerOutline(Vec::new())).id();
+        let new = world
+            .spawn(paragon_core::world::state::object_table::ObjectId(400))
+            .id();
+        let outline = vec![paragon_core::math::Vec2::new(1.0, 2.0)];
+
+        install_outlines(&mut world, vec![(400, outline.clone()), (401, outline.clone())]);
+
+        assert!(world.get::<TriggerOutline>(old).is_none());
+        assert_eq!(world.get::<TriggerOutline>(new).unwrap().0, outline);
+    }
 
     /// The ids of `area`'s placeables, made in a world of their own as the area's load makes them
     /// ([`make_area_contents`], none drawn), whose type is a door (`placeable_types` BaseType 1).
