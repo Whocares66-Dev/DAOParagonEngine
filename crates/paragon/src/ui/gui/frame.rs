@@ -10,7 +10,7 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::ViewTarget;
 use bevy::window::PrimaryWindow;
 use paragon_gui::layers::Layer;
-use paragon_gui::player::Device;
+use paragon_gui::player::{Device, wgpu};
 
 /// In the render world: Bevy's GPU handles, once, for the main world's players.
 pub(super) fn share_device(
@@ -68,9 +68,8 @@ pub(super) fn finish_layers(shared: Res<Shared>) {
     shared.0.layers.finish_frame();
 }
 
-/// Whether the movies are drawn over the game's frame this frame (#179): with the vanilla path's view up, whose frame
-/// is the game's 8-bit gamma back buffer (frame_space.rs). Else (no view) each movie is laid over the frame by its
-/// node.
+/// Whether the movies are drawn over the game's frame this frame (#179). With no active game view, each movie is
+/// laid over the frame by its node.
 pub(super) fn over_frame(
     shared: Res<Shared>,
     views: Query<&Camera, With<crate::render::frame::GameFrameEffects>>,
@@ -111,24 +110,40 @@ pub(super) fn over_frame(
     }
 }
 
-/// In the vanilla view, after its frame effects and grade: the movies drawn over the frame, in their order, as the
-/// engine's GUI pass draws each movie's view into the back buffer (paragon-gui's layers.rs). The frame is copied into
-/// the movies' picture (black while a loading screen keeps the world from being drawn), their command buffers follow,
-/// and the picture is copied back into the frame, which Bevy's last blit then takes to the window as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameEncoding {
+    SrgbBytes,
+    LinearHdr,
+}
+
+impl FrameEncoding {
+    pub(crate) fn for_format(format: wgpu::TextureFormat) -> Option<Self> {
+        match format {
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => Some(Self::SrgbBytes),
+            wgpu::TextureFormat::Rgba16Float => Some(Self::LinearHdr),
+            _ => None,
+        }
+    }
+}
+
+/// After tonemapping and Bevy UI, draw the movies in gamma space over the game's frame. Ruffle's replay and kept
+/// layers both target the same Rgba8Unorm picture, preserving the game's blends with the scene. Bevy still owns the
+/// final blit to the window, and the display gamma pass can still run after the movies.
 pub(crate) fn interface_over_frame(
     view: ViewQuery<&ViewTarget, With<crate::render::frame::GameFrameEffects>>,
     shared: Res<Shared>,
     mut ctx: RenderContext,
+    mut encode: Local<Option<SrgbBlit>>,
+    mut decode: Local<Option<SrgbBlit>>,
 ) {
-    use paragon_gui::player::wgpu;
     let target = view.into_inner();
     let Some(over) = shared.0.layers.take() else { return };
     let frame: &wgpu::Texture = target.main_texture();
     let size = over.picture.size();
-    if over.origin + size.width > frame.width()
-        || size.height > frame.height()
-        || frame.format() != wgpu::TextureFormat::Rgba8Unorm
-    {
+    let Some(encoding) = FrameEncoding::for_format(frame.format()) else {
+        return;
+    };
+    if over.origin.saturating_add(size.width) > frame.width() || size.height > frame.height() {
         return;
     }
     // The kept pictures' command buffers draw into their movies' own textures, nothing of the picture: all go first, so
@@ -144,10 +159,9 @@ pub(crate) fn interface_over_frame(
     // The interface's rectangle of the frame: all of it unless pillarboxed (0x005273B0).
     let mut place = frame.as_image_copy();
     place.origin.x = over.origin;
-    let encoder = ctx.command_encoder();
     if over.blank {
         let view = over.picture.create_view(&Default::default());
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("paragon interface: black under the loading screen"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &view,
@@ -161,7 +175,18 @@ pub(crate) fn interface_over_frame(
             ..Default::default()
         });
     } else {
-        encoder.copy_texture_to_texture(place, over.picture.as_image_copy(), size);
+        match encoding {
+            FrameEncoding::SrgbBytes => {
+                ctx.command_encoder()
+                    .copy_texture_to_texture(place, over.picture.as_image_copy(), size);
+            }
+            FrameEncoding::LinearHdr => {
+                let picture_view = over.picture.create_view(&Default::default());
+                encode
+                    .get_or_insert_with(|| SrgbBlit::encode(ctx.render_device()))
+                    .draw(&mut ctx, target.main_texture_view(), &picture_view, over.origin, size);
+            }
+        }
     }
     for (_, layer) in over.buffers {
         match layer {
@@ -169,6 +194,290 @@ pub(crate) fn interface_over_frame(
             Layer::Kept { picture, .. } => over.blend.lay(ctx.command_encoder(), &over.picture, &picture),
         }
     }
-    let encoder = ctx.command_encoder();
-    encoder.copy_texture_to_texture(over.picture.as_image_copy(), place, size);
+    match encoding {
+        FrameEncoding::SrgbBytes => {
+            ctx.command_encoder()
+                .copy_texture_to_texture(over.picture.as_image_copy(), place, size);
+        }
+        FrameEncoding::LinearHdr => {
+            let picture_view = over.picture.create_view(&Default::default());
+            decode
+                .get_or_insert_with(|| SrgbBlit::new(ctx.render_device(), false))
+                .draw(&mut ctx, &picture_view, target.main_texture_view(), over.origin, size);
+        }
+    }
+}
+
+const SRGB_BLIT_SHADER: &str = r"
+@group(0) @binding(0) var source: texture_2d<f32>;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) origin_x: i32,
+}
+
+@vertex
+fn vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) origin_x: u32) -> VertexOutput {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    return VertexOutput(vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0), i32(origin_x));
+}
+
+@fragment
+fn encode(in: VertexOutput) -> @location(0) vec4<f32> {
+    let value = textureLoad(source, vec2<i32>(in.position.xy) + vec2<i32>(in.origin_x, 0), 0);
+    let rgb = saturate(value.rgb);
+    let srgb = select(1.055 * pow(rgb, vec3<f32>(1.0 / 2.4)) - 0.055, rgb * 12.92,
+                      rgb <= vec3<f32>(0.0031308));
+    return vec4<f32>(srgb, value.a);
+}
+
+@fragment
+fn decode(in: VertexOutput) -> @location(0) vec4<f32> {
+    let value = textureLoad(source, vec2<i32>(in.position.xy) - vec2<i32>(in.origin_x, 0), 0);
+    let rgb = value.rgb;
+    let linear = select(pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb / 12.92,
+                        rgb <= vec3<f32>(0.04045));
+    return vec4<f32>(linear, value.a);
+}
+";
+
+/// Transfers between the post-tonemap linear frame and the gamma bytes used by Ruffle and save pictures.
+pub(crate) struct SrgbBlit {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    encode: bool,
+}
+
+impl SrgbBlit {
+    pub(crate) fn encode(device: &RenderDevice) -> Self {
+        Self::new(device, true)
+    }
+
+    fn new(device: &RenderDevice, encode: bool) -> Self {
+        let device = device.wgpu_device();
+        let label = Some("paragon interface sRGB transfer");
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label,
+            source: wgpu::ShaderSource::Wgsl(SRGB_BLIT_SHADER.into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label,
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let (entry_point, format) = if encode {
+            ("encode", wgpu::TextureFormat::Rgba8Unorm)
+        } else {
+            ("decode", wgpu::TextureFormat::Rgba16Float)
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label,
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vertex"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                targets: &[Some(format.into())],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self {
+            pipeline,
+            layout,
+            encode,
+        }
+    }
+
+    pub(crate) fn draw(
+        &self,
+        ctx: &mut RenderContext,
+        source: &wgpu::TextureView,
+        destination: &wgpu::TextureView,
+        origin: u32,
+        size: wgpu::Extent3d,
+    ) {
+        let label = Some("paragon interface sRGB transfer");
+        let group = ctx
+            .render_device()
+            .wgpu_device()
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label,
+                layout: &self.layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(source),
+                }],
+            });
+        let mut pass = ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
+            label,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: destination,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: if self.encode {
+                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                    } else {
+                        wgpu::LoadOp::Load
+                    },
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        if !self.encode {
+            pass.set_scissor_rect(origin, 0, size.width, size.height);
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        // Pass the pillarbox offset to the shader as the first instance.
+        pass.draw(0..3, origin..origin + 1);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use bevy::render::renderer::PendingCommandBuffers;
+    use bevy::tasks::{ComputeTaskPool, TaskPool, block_on};
+
+    #[test]
+    fn compositor_uses_gamma_bytes_for_rgba8_and_transfers_linear_hdr() {
+        use wgpu::TextureFormat::*;
+        assert_eq!(FrameEncoding::for_format(Rgba8Unorm), Some(FrameEncoding::SrgbBytes));
+        assert_eq!(
+            FrameEncoding::for_format(Rgba8UnormSrgb),
+            Some(FrameEncoding::SrgbBytes)
+        );
+        assert_eq!(FrameEncoding::for_format(Rgba16Float), Some(FrameEncoding::LinearHdr));
+        assert_eq!(FrameEncoding::for_format(Bgra8UnormSrgb), None);
+    }
+
+    pub(crate) fn test_device() -> Option<(RenderDevice, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = block_on(instance.request_adapter(&Default::default())) else {
+            eprintln!("Skipping GPU assertions because wgpu found no adapter");
+            return None;
+        };
+        let (device, queue) = block_on(adapter.request_device(&Default::default())).unwrap();
+        Some((RenderDevice::new(device), queue))
+    }
+
+    pub(crate) fn submit(device: &RenderDevice, queue: &wgpu::Queue, mut schedule: Schedule) -> World {
+        ComputeTaskPool::get_or_init(TaskPool::new);
+        let mut world = World::new();
+        world.insert_resource(device.clone());
+        world.init_resource::<PendingCommandBuffers>();
+        schedule.run(&mut world);
+        queue.submit(world.resource_mut::<PendingCommandBuffers>().finish());
+        world
+    }
+
+    pub(crate) fn texture(device: &RenderDevice, format: wgpu::TextureFormat, width: u32) -> wgpu::Texture {
+        device.wgpu_device().create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    }
+
+    #[test]
+    fn hdr_transfer_preserves_the_gamma_pixels_and_pillarbox() {
+        let Some((device, queue)) = test_device() else { return };
+        let frame = texture(&device, wgpu::TextureFormat::Rgba16Float, 3);
+        let composited = texture(&device, wgpu::TextureFormat::Rgba16Float, 3);
+        let movie = texture(&device, wgpu::TextureFormat::Rgba8Unorm, 1);
+        let output = texture(&device, wgpu::TextureFormat::Rgba8Unorm, 3);
+        // A blue pillar on each side of a linear RGBA (0.25, 0.5, 1.0, 0.25) pixel.
+        let pillar = [0u16, 0, 0x3c00, 0x3c00];
+        let middle = [0x3400u16, 0x3800, 0x3c00, 0x3400];
+        let pixels: Vec<_> = [pillar, middle, pillar]
+            .into_iter()
+            .flatten()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        queue.write_texture(
+            frame.as_image_copy(),
+            &pixels,
+            wgpu::TexelCopyBufferLayout::default(),
+            frame.size(),
+        );
+        let blue: Vec<_> = pillar.into_iter().flat_map(u16::to_le_bytes).collect();
+        queue.write_texture(
+            composited.as_image_copy(),
+            &blue.repeat(3),
+            Default::default(),
+            composited.size(),
+        );
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 12,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let buffer = readback.clone();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(move |mut ctx: RenderContext| {
+            let frame_view = frame.create_view(&Default::default());
+            let composited_view = composited.create_view(&Default::default());
+            let movie_view = movie.create_view(&Default::default());
+            let output_view = output.create_view(&Default::default());
+            let encode = SrgbBlit::encode(ctx.render_device());
+            let decode = SrgbBlit::new(ctx.render_device(), false);
+            encode.draw(&mut ctx, &frame_view, &movie_view, 1, movie.size());
+            decode.draw(&mut ctx, &movie_view, &composited_view, 1, movie.size());
+            encode.draw(&mut ctx, &composited_view, &output_view, 0, output.size());
+            ctx.command_encoder().copy_texture_to_buffer(
+                output.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: Default::default(),
+                },
+                output.size(),
+            );
+        });
+        submit(&device, &queue, schedule);
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |result| result.unwrap());
+        device.wgpu_device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_eq!(
+            &*slice.get_mapped_range().unwrap(),
+            &[0, 0, 255, 255, 137, 188, 255, 64, 0, 0, 255, 255]
+        );
+    }
 }

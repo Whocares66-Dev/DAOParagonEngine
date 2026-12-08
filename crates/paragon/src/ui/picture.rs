@@ -3,16 +3,16 @@
 //! 0x006C6520's state 10 at 0x006C6BC0: `SaveLoadProxy::ScreenshotPath` 0x006CB7A0's `screen.dds`), and
 //! `IGraphicsInternal::EndFrame` 0x00528BB0 takes it in the GUI pass after the scene and the vignette and before
 //! `DisplayMovies` 0x00528640 and `DrawGuiMovies` 0x005287B0, clearing the flag (+0x154) so that the movies are drawn
-//! on the frame that follows it. Here the frame the vanilla view has made (frame_space.rs steps 1 to 4, the 8-bit gamma
-//! values the game's back buffer holds, before the Gamma ramp, which the game applies in hardware) is copied out ahead
-//! of the interface's movies ([`capture`], before `interface_over_frame`), read back once the frame is submitted
-//! ([`read_back`]) and made a DDS ([`crate::ui::saves::dds_of`]).
+//! on the frame that follows it. Here the frame is captured before the interface's movies and the display gamma ramp.
+//! HDR frames are already tonemapped at that point. Both paths are read back as sRGB bytes and made into a DDS
+//! ([`crate::ui::saves::dds_of`]).
 
+use crate::ui::gui::frame::{FrameEncoding, SrgbBlit};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    Buffer, BufferDescriptor, BufferUsages, Extent3d, MapMode, TexelCopyBufferInfo, TexelCopyBufferLayout,
-    TextureFormat,
+    Buffer, BufferDescriptor, BufferUsages, Extent3d, MapMode, TexelCopyBufferInfo, TexelCopyBufferLayout, Texture,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::view::ViewTarget;
@@ -20,8 +20,7 @@ use bevy::render::{RenderApp, RenderSystems};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// The bytes of a pixel of the frame: A8R8G8B8, the format of the back buffer `EndFrame` (0x00528BB0) takes the
-/// screenshot of.
+/// The bytes per pixel of the RGBA8 readback, in either render path.
 const PIXEL_BYTES: usize = 4;
 
 /// Where a picture's DDS goes.
@@ -76,28 +75,69 @@ impl Plugin for PicturePlugin {
     }
 }
 
-/// The vanilla view's frame as it is before the movies are laid over it, copied into a buffer.
+/// The game view's frame as it is before the movies are laid over it, copied into a buffer.
 fn capture(
     view: ViewQuery<&ViewTarget, With<crate::render::frame::GameFrameEffects>>,
     picture: Res<Picture>,
     mut ctx: RenderContext,
+    mut encode: Local<Option<SrgbBlit>>,
 ) {
     let mut state = picture.0.lock().unwrap();
-    let Some(destination) = state.asked.take() else { return };
-    let frame = view.into_inner().main_texture();
-    if frame.format() != TextureFormat::Rgba8Unorm {
+    let target = view.into_inner();
+    let frame = target.main_texture();
+    let Some(encoding) = FrameEncoding::for_format(frame.format()) else {
         return;
-    }
-    let (width, height) = (frame.width(), frame.height());
-    let row = RenderDevice::align_copy_bytes_per_row(width as usize * PIXEL_BYTES) as u32;
+    };
+    let Some(destination) = state.asked.take() else { return };
+    state.copied = Some(copy_frame(
+        &mut ctx,
+        &mut encode,
+        frame,
+        target.main_texture_view(),
+        encoding,
+        destination,
+    ));
+}
+
+fn copy_frame(
+    ctx: &mut RenderContext,
+    encode: &mut Option<SrgbBlit>,
+    frame: &Texture,
+    frame_view: &TextureView,
+    encoding: FrameEncoding,
+    destination: Destination,
+) -> FrameCopy {
+    let size = frame.size();
+    let srgb = match encoding {
+        FrameEncoding::SrgbBytes => None,
+        FrameEncoding::LinearHdr => {
+            let texture = ctx.render_device().create_texture(&TextureDescriptor {
+                label: Some("paragon save picture sRGB"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let texture_view = texture.create_view(&Default::default());
+            encode
+                .get_or_insert_with(|| SrgbBlit::encode(ctx.render_device()))
+                .draw(ctx, frame_view, &texture_view, 0, size);
+            Some(texture)
+        }
+    };
+    let source = srgb.as_ref().unwrap_or(frame);
+    let row = RenderDevice::align_copy_bytes_per_row(size.width as usize * PIXEL_BYTES) as u32;
     let buffer = ctx.render_device().create_buffer(&BufferDescriptor {
         label: Some("paragon save picture"),
-        size: u64::from(row) * u64::from(height),
+        size: u64::from(row) * u64::from(size.height),
         usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
     ctx.command_encoder().copy_texture_to_buffer(
-        frame.as_image_copy(),
+        source.as_image_copy(),
         TexelCopyBufferInfo {
             buffer: &buffer,
             layout: TexelCopyBufferLayout {
@@ -106,19 +146,15 @@ fn capture(
                 rows_per_image: None,
             },
         },
-        Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
+        size,
     );
-    state.copied = Some(FrameCopy {
+    FrameCopy {
         buffer,
-        width,
-        height,
+        width: size.width,
+        height: size.height,
         row,
         destination,
-    });
+    }
 }
 
 /// After the frame is submitted: the copy's buffer asked to map, and read once it has (Bevy polls the device each
@@ -158,11 +194,63 @@ fn read_back(picture: Res<Picture>) {
                 height: copy.height,
                 depth_or_array_layers: 1,
             },
-            bevy::render::render_resource::TextureDimension::D2,
+            TextureDimension::D2,
             bytes,
             TextureFormat::Rgba8UnormSrgb,
             bevy::asset::RenderAssetUsages::default(),
         );
         *copy.destination.lock().unwrap() = crate::ui::saves::dds_of(&image);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::gui::frame::tests::{submit, test_device, texture};
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_gui::player::wgpu;
+
+    #[test]
+    fn captures_matching_dds_colors_from_hdr_and_srgb_frames() {
+        let Some((device, queue)) = test_device() else { return };
+        let srgb = [137, 188, 255, 64];
+        // Linear half floats (0.25, 0.5, 1.0, 0.25), representing the already tonemapped frame.
+        let hdr = [0x3400u16, 0x3800, 0x3c00, 0x3400].map(u16::to_le_bytes);
+        for (format, pixels) in [
+            (TextureFormat::Rgba16Float, hdr.as_flattened()),
+            (TextureFormat::Rgba8Unorm, srgb.as_slice()),
+            (TextureFormat::Rgba8UnormSrgb, srgb.as_slice()),
+        ] {
+            let frame = texture(&device, format, 1);
+            queue.write_texture(
+                frame.as_image_copy(),
+                pixels,
+                wgpu::TexelCopyBufferLayout::default(),
+                frame.size(),
+            );
+            let picture = Picture::default();
+            let destination = Destination::default();
+            let captured = picture.clone();
+            let output = destination.clone();
+            let mut schedule = Schedule::default();
+            schedule.add_systems(move |mut ctx: RenderContext| {
+                captured.0.lock().unwrap().copied = Some(copy_frame(
+                    &mut ctx,
+                    &mut None,
+                    &Texture::from(frame.clone()),
+                    &TextureView::from(frame.create_view(&Default::default())),
+                    FrameEncoding::for_format(format).unwrap(),
+                    output.clone(),
+                ));
+            });
+            let mut world = submit(&device, &queue, schedule);
+            world.insert_resource(picture);
+            world.run_system_once(read_back).unwrap();
+            device.wgpu_device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            world.run_system_once(read_back).unwrap();
+            let dds = destination.lock().unwrap().take().unwrap();
+            assert_eq!(&dds[..4], b"DDS ");
+            assert_eq!(&dds[128..132], &[255, 188, 137, 255], "{format:?}");
+        }
     }
 }
