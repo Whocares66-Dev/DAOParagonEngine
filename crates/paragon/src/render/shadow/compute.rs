@@ -18,8 +18,12 @@ impl Plugin for ShadowBlurPlugin {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
+        let opt_in = std::env::var_os("PARAGON_SHADOW_COMPUTE").is_some();
         render_app
-            .init_resource::<BlurSettings>()
+            .insert_resource(BlurSettings {
+                opt_in,
+                ..Default::default()
+            })
             .init_resource::<NearShadowCover>()
             .add_systems(ExtractSchedule, extract_settings)
             .add_systems(RenderStartup, init_pipelines)
@@ -38,6 +42,7 @@ impl Plugin for ShadowBlurPlugin {
 struct BlurSettings {
     size: u32,
     enabled: bool,
+    opt_in: bool,
 }
 
 fn extract_settings(
@@ -46,9 +51,10 @@ fn extract_settings(
     quality: Extract<Option<Res<Quality>>>,
 ) {
     settings.size = map.size as u32;
-    settings.enabled = quality
-        .as_ref()
-        .is_some_and(|q| q.0.maps().is_some_and(|m| m.near_blurred));
+    settings.enabled = settings.opt_in
+        && quality
+            .as_ref()
+            .is_some_and(|q| q.0.maps().is_some_and(|m| m.near_blurred));
 }
 
 #[derive(Resource)]

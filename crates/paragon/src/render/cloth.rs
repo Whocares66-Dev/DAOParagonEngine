@@ -392,7 +392,7 @@ fn simulate_cloth(
     mut compute_frames: Option<ResMut<compute::ClothComputeFrames>>,
 ) {
     if let Some(frames) = compute_frames.as_mut() {
-        frames.0.clear();
+        frames.frames.clear();
     }
     let Ok(root) = roots.single() else {
         return;
@@ -454,9 +454,12 @@ fn simulate_cloth(
         let steps = if runs { physics.substeps } else { 0 };
         if sheet_born || steps > 0 {
             if let Some(frames) = compute_frames.as_mut()
+                && frames.enabled
                 && let Some(sheet) = cloth.sheet.as_ref()
             {
-                frames.0.push(compute::Frame::new(sheet, &cloth.solver, blow, steps));
+                frames
+                    .frames
+                    .push(compute::Frame::new(sheet, &cloth.solver, blow, steps));
             }
             active.push((cloth, node.to_matrix().inverse() * root.to_matrix(), blow, steps));
         }

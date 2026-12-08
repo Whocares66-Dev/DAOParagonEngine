@@ -177,7 +177,10 @@ impl Frame {
 }
 
 #[derive(Resource, Default, Clone)]
-pub(super) struct ClothComputeFrames(pub Vec<Frame>);
+pub(super) struct ClothComputeFrames {
+    pub(super) enabled: bool,
+    pub(super) frames: Vec<Frame>,
+}
 
 #[derive(Resource)]
 pub(super) struct ClothComputePipelines {
@@ -203,6 +206,7 @@ pub(super) fn install(app: &mut App) {
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
+    let enabled = std::env::var_os("PARAGON_GPU_CLOTH").is_some();
     render_app
         .init_resource::<ClothComputeFrames>()
         .init_resource::<ClothGpuSheets>()
@@ -217,7 +221,10 @@ pub(super) fn install(app: &mut App) {
                     .after(prepare_sheets),
             ),
         );
-    app.init_resource::<ClothComputeFrames>();
+    app.insert_resource(ClothComputeFrames {
+        enabled,
+        frames: Vec::new(),
+    });
 }
 
 fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<PipelineCache>) {
@@ -249,7 +256,12 @@ fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<P
 }
 
 fn extract_frames(mut frames: ResMut<ClothComputeFrames>, source: Extract<Res<ClothComputeFrames>>) {
-    frames.0.clone_from(&source.0);
+    frames.enabled = source.enabled;
+    if source.enabled {
+        frames.frames.clone_from(&source.frames);
+    } else if !frames.frames.is_empty() {
+        frames.frames.clear();
+    }
 }
 
 fn prepare_sheets(
@@ -261,11 +273,14 @@ fn prepare_sheets(
     mut sheets: ResMut<ClothGpuSheets>,
 ) {
     sheets.0.clear();
+    if frames.frames.is_empty() {
+        return;
+    }
     let Some(pipelines) = pipelines else {
         return;
     };
     let layout = cache.get_bind_group_layout(&pipelines.layout);
-    for frame in frames.0.iter().filter(|f| !f.particles.is_empty()) {
+    for frame in frames.frames.iter().filter(|f| !f.particles.is_empty()) {
         let mut uniforms = DynamicUniformBuffer::<ClothUniforms>::new_with_alignment(u64::from(
             device.limits().min_uniform_buffer_offset_alignment.max(256),
         ));
