@@ -17,7 +17,9 @@ use bevy::prelude::*;
 use paragon_core::conversation::cutscene::cutscene_player::PlayerUpdate;
 use paragon_core::conversation::cutscene::follower_ani_hack::release_rows;
 use paragon_core::conversation::state::ConversationState;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::sound::SoundRequest;
+use paragon_core::gui::{GameMode, Interface};
 use paragon_formats::cutscene::Kind;
 
 /// What the skip reads of the app beside the rules: the keys, and the remote control's choice.
@@ -132,6 +134,29 @@ struct CutMedia<'w, 's> {
     conversation: ResMut<'w, ConversationState>,
 }
 
+#[derive(SystemParam)]
+pub(super) struct Animatics<'w> {
+    interface: ResMut<'w, Interface>,
+    modes: ResMut<'w, GameModeController>,
+    sounds: MessageWriter<'w, SoundRequest>,
+}
+
+impl Animatics<'_> {
+    fn play(&mut self, name: &str) {
+        if self.interface.movie.disabled {
+            return;
+        }
+        // The player includes the movie extension. PlayMovie queues it, files the mode, and starts ducking.
+        self.interface.movies.push(name.to_owned());
+        if self.modes.set_game_mode(GameMode::Movie, false, None) {
+            self.interface.saving_flag = false;
+        }
+        self.sounds
+            .write(SoundRequest::Engine(paragon_core::audio::ducking::ON_MOVIE));
+        self.interface.movie.active = true;
+    }
+}
+
 /// The clock moved on, the actors placed and their clips weighted; a script's cutscene finished at its end. This is
 /// `GameModeCutscene::Update` (0x00692C60): the player's update by the frame clock's seconds (the mode's,
 /// `Time<`[`crate::frame::Frame`]`>`: neither the game's pause nor the world's hold nor its time scale touches them),
@@ -141,7 +166,8 @@ struct CutMedia<'w, 's> {
 /// the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `SceneBound`.
 pub(super) fn update(
     mut commands: Commands,
-    cutscenes: Option<Res<Cutscenes>>,
+    cutscenes: Option<ResMut<Cutscenes>>,
+    animatics: Option<Animatics>,
     ready: Option<(
         Res<paragon_core::world::WorldState>,
         Res<crate::world::level::Install>,
@@ -153,12 +179,40 @@ pub(super) fn update(
         Res<Dialogue>,
     )>,
 ) {
-    if ready.is_some() && cutscenes.is_some_and(|cuts| cuts.playing.is_some()) {
+    let (Some((_, _, _, time, _, _, shown, _)), Some(mut cutscenes)) = (ready, cutscenes) else {
+        return;
+    };
+    let Some(playing) = cutscenes.bypass_change_detection().playing.as_mut() else {
+        return;
+    };
+    // A cut with an animatic only hands off to the movie mode. It never steps its actors.
+    let Some(mut animatics) = animatics.filter(|_| !playing.cut.movie.is_empty()) else {
         commands.queue(step_cut);
+        return;
+    };
+    let area_shown = shown.0.is_some();
+    match playing
+        .player
+        .update_with_movie(time.delta_secs(), |name| animatics.play(name))
+    {
+        PlayerUpdate::Movie => {
+            info!("cutscene {}: plays its movie {}", playing.name, playing.cut.movie);
+            cutscenes.set_changed();
+        }
+        PlayerUpdate::Over if playing.line.is_none() => {
+            commands.queue(move |world: &mut World| {
+                let mut later = CommandQueue::default();
+                world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
+                    finish_script_cut(world, &mut cutscenes, &mut later, area_shown);
+                });
+                later.apply(world);
+            });
+        }
+        _ => {}
     }
 }
 
-// Playing::update and visibility effects still take the core world. The finish can also run the end script.
+// The actor timeline and visibility effects take the core world. The finish can also run the end script.
 fn step_cut(world: &mut World) {
     let mut later = CommandQueue::default();
     world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
@@ -292,18 +346,7 @@ fn finish_script_cut(world: &mut World, cutscenes: &mut Cutscenes, later: &mut C
     if cutscenes.playing.as_ref().is_some_and(|playing| playing.line.is_none())
         && let Some(done) = cutscenes.playing.take()
     {
-        seam::with_scripts(world, |state, install, cache, talks| {
-            finish(
-                later,
-                done,
-                &mut cutscenes.finished,
-                state,
-                install,
-                cache,
-                talks,
-                area_shown,
-            );
-        });
+        finish(later, done, &mut cutscenes.finished, world, area_shown);
     }
 }
 
@@ -770,6 +813,61 @@ mod tests {
     use paragon_core::conversation::cutscene::actions::ActionKind;
     use paragon_core::world::state::object::ObjectType;
     use paragon_formats::cutscene::{Actor, Cutscene};
+
+    #[test]
+    fn cutscene_animatic_requests_movie_once_and_finishes_the_cut() {
+        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
+        let install = std::sync::Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap());
+        for disabled in [false, true] {
+            let mut app = App::new();
+            seam::rules_into(app.world_mut(), paragon_core::world::World::default());
+            app.insert_resource(crate::world::level::Install(install.clone()))
+                .insert_resource(crate::world::level::AreaToShow(None))
+                .insert_resource(crate::audio::Voices(std::sync::Arc::new(crate::audio::Silent)))
+                .init_resource::<ScriptCache>()
+                .init_resource::<Time<crate::frame::Frame>>()
+                .init_resource::<crate::ui::video::Movies>()
+                .init_resource::<Dialogue>()
+                .init_resource::<Cutscenes>()
+                .add_systems(Update, update);
+            let world = app.world_mut();
+            world.resource_mut::<Interface>().movie.disabled = disabled;
+            world
+                .resource_mut::<GameModeController>()
+                .set_mode_for_test(GameMode::Cutscene);
+            let mut cut = cut_of(CUT_RUN_TIME, Vec::new());
+            cut.movie = "animatic".to_owned();
+            world.resource_mut::<Cutscenes>().playing = Some(play(cut));
+
+            app.update();
+            let world = app.world();
+            let interface = world.resource::<Interface>();
+            assert_eq!(interface.movie.active, !disabled);
+            assert_eq!(interface.movies.len(), usize::from(!disabled));
+            if !disabled {
+                assert_eq!(interface.movies, ["animatic.bik"]);
+                assert_eq!(
+                    world.resource::<GameModeController>().requests()[0].mode,
+                    GameMode::Movie
+                );
+            }
+            let cuts = world.resource::<Cutscenes>();
+            let playing = cuts.playing.as_ref().unwrap();
+            assert!(playing.player.is_over());
+            assert_eq!(playing.stepped, f32::NEG_INFINITY);
+            assert!(cuts.finished.is_none());
+
+            app.update();
+            let world = app.world();
+            let cuts = world.resource::<Cutscenes>();
+            assert!(cuts.playing.is_none());
+            assert!(cuts.finished.is_some());
+            assert_eq!(
+                world.resource::<GameModeController>().requests().len(),
+                usize::from(!disabled)
+            );
+        }
+    }
 
     #[test]
     fn cutscene_fog_override_uses_frame_space_once() {

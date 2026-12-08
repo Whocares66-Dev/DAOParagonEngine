@@ -1,7 +1,7 @@
 //! The cutscene of a conversation's line: the line followed, its replies held.
 
-use crate::conversation::cutscene::binding::{Drawings, bind, release};
-use crate::conversation::cutscene::loading::{read_cut, read_line_cut};
+use crate::conversation::cutscene::binding::{Drawings, bind};
+use crate::conversation::cutscene::loading::{read_cut, read_line_cut, release_line};
 use crate::conversation::cutscene::stage::set_stage_by_tag;
 use crate::conversation::cutscene::{Cutscenes, LineKey, Playing};
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
@@ -11,8 +11,13 @@ use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
-use paragon_core::conversation::participants::{admit, erase, release_effects};
+use paragon_core::conversation::dialog_participant::Frozen;
+use paragon_core::conversation::participants::release_effects;
 use paragon_core::conversation::state::ConversationState;
+use paragon_core::game::party::PartyData;
+use paragon_core::world::WorldState;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object_table::Objects;
 use paragon_formats::conversation::Cut;
 
 /// A line's cut made ready to bind, and what its making read of the rules.
@@ -32,7 +37,7 @@ pub(super) fn follow_dialogue(
     mut started: Local<Option<LineKey>>,
     mut shown_line: Local<Option<LineKey>>,
     ready: Option<(
-        Res<paragon_core::world::WorldState>,
+        Res<WorldState>,
         Res<crate::world::level::Install>,
         Res<ScriptCache>,
         Res<crate::world::level::AreaToShow>,
@@ -78,13 +83,7 @@ pub(super) fn follow_dialogue(
                 world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
                     if release_old && let Some(old) = cutscenes.playing.take() {
                         dialogue.set_camera_offset(old.offset);
-                        release(
-                            &mut later,
-                            old,
-                            seam::rules_mut(world),
-                            dialogue.participants_mut(),
-                            None,
-                        );
+                        release_line(world, &mut later, old, dialogue.participants_mut());
                     }
                     if try_cut || stage_new_line {
                         follow_with(
@@ -114,6 +113,11 @@ fn remember_line(key: &mut Option<LineKey>, file: &str, at: u32) {
     }
 }
 
+fn position(world: &World, id: u32) -> Option<paragon_core::math::Vec3> {
+    let entity = world.resource::<Objects>().entity(id)?;
+    world.get::<Place>(entity).map(|place| place.position)
+}
+
 fn follow_with(
     world: &mut World,
     dialogue: &mut Dialogue,
@@ -127,8 +131,7 @@ fn follow_with(
         return;
     };
     let speaker_tag = line.speaker.as_deref().unwrap_or_default();
-    let rules = seam::rules(world);
-    let speaker = paragon_core::conversation::tags::speaker_of(rules, owner, speaker_tag);
+    let speaker = paragon_core::conversation::tags::speaker_of(seam::rules(world), owner, speaker_tag);
     let mut line_cut = None;
     if try_cut {
         let install = world.resource::<crate::world::level::Install>();
@@ -152,12 +155,11 @@ fn follow_with(
         };
         match cut {
             Ok(cut) => {
-                let place = |id: u32| rules.place(id).map(|o| o.position.glam());
                 // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the
                 // speaker's place faces it (SetStageByTag 0x007D2AA0).
-                let hero =
-                    place(paragon_core::game::party::membership::leader(rules.party_state())).unwrap_or(Vec3::ZERO);
-                let speaker_place = place(speaker);
+                let leader = paragon_core::game::party::membership::leader(world.resource::<PartyData>());
+                let hero = position(world, leader).unwrap_or_default().glam();
+                let speaker_place = position(world, speaker).map(ToGlam::glam);
                 // `GameModeDialog::ShowLine`'s CALL to `SetStageByTag` (0x0068E584).
                 let set_stage = set_stage_by_tag(
                     &cut.stage,
@@ -276,32 +278,44 @@ fn follow_with(
     // (0x0068E250) adds the line's speaker and the camera partner (GetCameraPartner 0x0068D270), then removes the
     // marked participants and releases all the rest (0x007F12E0, 0x007F0870). The ones it adds are frozen from then.
     if stage_new_line && cutscenes.playing.is_none() {
-        let state = seam::rules(world);
         let partner = paragon_core::game_modes::staging::partner_is(
-            paragon_core::game::party::selection::controlled(state.party_state()),
+            paragon_core::game::party::selection::controlled(world.resource::<PartyData>()),
             owner,
-            state.hero(),
+            world.resource::<WorldState>().hero(),
             paragon_core::scripting::value::OBJECT_INVALID,
         );
         // The box walkers are kept out of: the speaker's place and the camera partner's, widened by a metre (`ShowLine`
         // 0x0068E250, 0x0068E9C0-0x0068EA77: set where the speaker is there, and the partner).
-        if let (Some(speaker), Some(partner)) = (state.place(speaker), state.place(partner)) {
-            let (speaker, partner) = (speaker.position, partner.position);
+        if let (Some(speaker), Some(partner)) = (position(world, speaker), position(world, partner)) {
             world
                 .resource_mut::<ConversationState>()
                 .keep_out
                 .around(speaker, partner);
         }
         if let Some(participants) = dialogue.participants_mut() {
-            let state = seam::rules_mut(world);
-            admit(state, participants, speaker);
-            admit(state, participants, partner);
+            for id in [speaker, partner] {
+                participants.add_participant(id);
+                if let Some(entity) = world.resource::<Objects>().entity(id)
+                    && let Ok(mut entity) = world.get_entity_mut(entity)
+                    && !entity.contains::<Frozen>()
+                {
+                    entity.insert(Frozen);
+                }
+            }
             let (mut released, erased) = participants.remove_marked();
             released.extend(participants.release_all(false));
-            seam::with_scripts(world, |state, install, cache, talks| {
-                release_effects(state, &mut Installed { install, cache, talks }, &released);
-                erase(state, &erased);
-            });
+            if !released.is_empty() {
+                seam::with_scripts(world, |state, install, cache, talks| {
+                    release_effects(state, &mut Installed { install, cache, talks }, &released);
+                });
+            }
+            for id in erased {
+                if let Some(entity) = world.resource::<Objects>().entity(id)
+                    && let Ok(mut entity) = world.get_entity_mut(entity)
+                {
+                    entity.remove::<Frozen>();
+                }
+            }
         }
     }
 }

@@ -18,6 +18,7 @@ use paragon_core::conversation::cutscene::actor::DEFAULT_HEIGHT;
 use paragon_core::conversation::cutscene::cutscene_player::loads;
 use paragon_core::conversation::cutscene::follower_ani_hack::AniHacks;
 use paragon_core::conversation::cutscene::follower_ani_hack::apply_follower_ani_hack;
+use paragon_core::conversation::participants::Participants;
 use paragon_core::conversation::scene_objects;
 use paragon_core::conversation::state::ConversationState;
 use paragon_core::game::party::PartyData;
@@ -144,7 +145,7 @@ pub(crate) fn load(
             commands.queue(move |world: &mut World| {
                 let mut later = CommandQueue::default();
                 if let Some(old) = old {
-                    release(&mut later, old, ScriptWorld::from_ecs_mut(world), None, None);
+                    release_line(world, &mut later, old, None);
                 }
                 bind_requested(world, stem, request.pairs, cut, &mut later);
                 later.apply(world);
@@ -155,11 +156,10 @@ pub(crate) fn load(
             // Core owns the private finished flag. Complete its transition after releasing the old line.
             commands.queue(move |world: &mut World| {
                 let mut later = CommandQueue::default();
-                let script = ScriptWorld::from_ecs_mut(world);
                 if let Some(old) = old {
-                    release(&mut later, old, script, None, None);
+                    release_line(world, &mut later, old, None);
                 }
-                script.mark_cutscene_finished();
+                seam::rules_mut(world).mark_cutscene_finished();
                 later.apply(world);
             });
         }
@@ -229,25 +229,24 @@ pub(super) fn finish(
     queue: &mut CommandQueue,
     playing: Playing,
     finished: &mut Option<Playing>,
-    world: &mut paragon_core::world::World,
-    install: &paragon_assets::Index,
-    cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::talks::Talks>,
+    world: &mut World,
     area_shown: bool,
 ) {
-    if world.mark_cutscene_finished() {
+    if seam::rules_mut(world).mark_cutscene_finished() {
         *finished = Some(playing);
         return;
     }
-    CutsceneEnd {
-        queue,
-        playing: Some(playing),
-        install,
-        cache,
-        talks,
-        area_shown,
-    }
-    .end_cutscene(world);
+    seam::with_scripts(world, |world, install, cache, talks| {
+        CutsceneEnd {
+            queue,
+            playing: Some(playing),
+            install,
+            cache,
+            talks,
+            area_shown,
+        }
+        .end_cutscene(world);
+    });
 }
 
 /// `GameModeCutscene::Leave` (0x00692450) from the player's teardown to its end script, as the controller's switch
@@ -312,9 +311,18 @@ pub fn let_go_line(mut commands: Commands, cutscenes: Option<ResMut<Cutscenes>>,
 fn queue_release(commands: &mut Commands, old: Playing) {
     commands.queue(move |world: &mut World| {
         let mut later = CommandQueue::default();
-        release(&mut later, old, ScriptWorld::from_ecs_mut(world), None, None);
+        release_line(world, &mut later, old, None);
         later.apply(world);
     });
+}
+
+pub(super) fn release_line(
+    world: &mut World,
+    later: &mut CommandQueue,
+    playing: Playing,
+    participants: Option<&mut Participants>,
+) {
+    release(later, playing, ScriptWorld::from_ecs_mut(world), participants, None);
 }
 
 /// Each actor's clips made ready once it is drawn: its animations' clips from the cut's own blend

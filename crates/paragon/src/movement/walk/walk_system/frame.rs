@@ -1,7 +1,7 @@
 //! Gather walkers and step their controllers in movement order.
 
 use super::animation::WalkerAnimation;
-use super::{controller_move, leave};
+use super::{CapsuleStep, controller_move, leave};
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::RecordView;
 use crate::movement::ground::Ground;
@@ -16,11 +16,12 @@ use bevy::ecs::world::{CommandQueue, DeferredWorld};
 use bevy::prelude::*;
 use paragon_core::ai::movement::frame_step::Frame;
 use paragon_core::ai::movement::frame_update::Updated;
-use paragon_core::ai::movement::{Motion, controller_ms};
+use paragon_core::ai::movement::{Motion, controller_ms, obstacles};
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::game::Data;
+use paragon_core::world::placement;
 use paragon_core::world::state::movement_controller::{MoveDirection, MovementOff, Moving};
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
@@ -129,8 +130,7 @@ impl SystemBuffer for WalkPass {
 }
 
 impl WalkPass {
-    // The capsule API updates the core world directly. Keep that operation ordered with the controller reads,
-    // so a sweep and the next walker's aim see the places left by the earlier walkers.
+    // Keep the place writes ordered with the controller reads so each sweep and aim sees where earlier walkers landed.
     fn step(&mut self, world: &mut World) {
         let Some(input) = self.frame.take() else {
             return;
@@ -367,17 +367,52 @@ fn walk_one(
     let feet = match (frame.ground, object) {
         // Its controller (0x006B1ED0's capsule, by its appearance and whether it is in the active party): walls,
         // placeables and the other creatures stop it or turn it along them, and its place is the capsule's.
-        (Some(g), Some(o)) => controller_move(
-            g,
-            RulesWorld::from_ecs_mut(world),
-            frame.data.map(|d| d as &dyn Data),
-            o,
-            &frame.position_overrides,
-            at.translation,
-            next,
-            walker,
-            gated_dt,
-        ),
+        (Some(ground), Some(object)) => {
+            let data = frame.data.map(|data| data as &dyn Data);
+            let tables = data.unwrap_or(&paragon_core::game::NoTables);
+            let rules = RulesWorld::from_ecs(world);
+            if placement::controller_stands(rules, tables, object) {
+                let capsule = placement::controller_of(rules, tables, object);
+                let others = obstacles(rules, tables, object, &frame.position_overrides, next.core());
+                let manual = rules.place(object).is_some_and(|place| place.placement.manual);
+                CapsuleStep {
+                    ground,
+                    capsule,
+                    others: &others,
+                    walker,
+                    dt: gated_dt,
+                }
+                .move_to(at.translation, next, manual, |feet| {
+                    // A dying creature can still stand in its capsule after it stops qualifying for a ground snap.
+                    if !placement::has_controller(rules, tables, object) {
+                        return feet;
+                    }
+                    let direction = rules
+                        .moving(object)
+                        .then(|| rules.move_direction(object).unwrap_or_default());
+                    placement::snap_ground(
+                        tables,
+                        feet,
+                        direction,
+                        |ground| placement::placement_overlaps(rules, tables, object, ground),
+                        || placement::safe_probe(rules, tables, object, false),
+                    )
+                })
+            } else {
+                // The legacy capsuleless branch applies an accepted walk line through core's placement API.
+                controller_move(
+                    ground,
+                    RulesWorld::from_ecs_mut(world),
+                    data,
+                    object,
+                    &frame.position_overrides,
+                    at.translation,
+                    next,
+                    walker,
+                    gated_dt,
+                )
+            }
+        }
         // A walker outside the script world (a level shown alone) takes the ray.
         (Some(g), None) => next.extend(g.walk_height(at.translation.to_array(), [next.x, next.y])),
         (None, _) => {
