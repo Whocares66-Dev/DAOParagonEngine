@@ -6,8 +6,8 @@ use bevy::prelude::{Handle, Image, Res, With, default};
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
     BindGroup, BindGroupEntries, BufferId, ComputePassDescriptor, LoadOp, Operations, PipelineCache,
-    RenderPassColorAttachment, RenderPassDescriptor, StoreOp, TextureAspect, TextureFormat, TextureId, TextureUsages,
-    TextureView, TextureViewDescriptor, TextureViewId,
+    RenderPassColorAttachment, RenderPassDescriptor, StoreOp, TextureAspect, TextureId, TextureUsages, TextureView,
+    TextureViewDescriptor, TextureViewId,
 };
 use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::texture::GpuImage;
@@ -33,11 +33,10 @@ pub(super) struct DispatchCache {
     compute_groups: Vec<Option<(GroupKey, BindGroup)>>,
 }
 
-/// The depth buffer's depth as a view the effect reads, where it was made to be read (main.rs gives the camera
-/// TEXTURE_BINDING) and holds the samples the shader declares (the vanilla camera's four).
+/// The depth-only view for DoF. The pipeline binds either single-sample or multisampled depth.
 fn depth_view(depth: &ViewDepthStencilTexture) -> Option<TextureView> {
     let texture = depth.texture();
-    (texture.sample_count() > 1 && texture.usage().contains(TextureUsages::TEXTURE_BINDING)).then(|| {
+    texture.usage().contains(TextureUsages::TEXTURE_BINDING).then(|| {
         texture.create_view(&TextureViewDescriptor {
             label: Some("dao_dof_depth"),
             aspect: TextureAspect::DepthOnly,
@@ -64,6 +63,7 @@ pub(crate) fn frame_effects(
     let format = target.main_texture_format();
     let mut dispatch = pipelines.dispatch.lock().expect("frame dispatch cache");
     let depth_id = depth.texture().id();
+    let depth_msaa = depth.texture().sample_count() > 1;
     if dispatch.depth.as_ref().is_none_or(|(id, _)| *id != depth_id) {
         dispatch.depth = Some((depth_id, depth_view(depth)));
     }
@@ -76,8 +76,6 @@ pub(crate) fn frame_effects(
     groups.resize_with(plan.steps.len(), || None);
     compute_groups.resize_with(plan.steps.len(), || None);
     let buffer = pipelines.values.buffer().expect("uniform binding has a buffer").id();
-    let frame_layout = cache.get_bind_group_layout(&pipelines.frame_layout);
-    let dof_layout = cache.get_bind_group_layout(&pipelines.dof_layout);
     let image = |handle: Option<&Handle<Image>>| handle.and_then(|h| images.get(h)).map(|g| &g.texture_view);
     let view_of = |texture: &Texture| -> Option<&TextureView> {
         match texture {
@@ -109,13 +107,16 @@ pub(crate) fn frame_effects(
                 let (Some(first), Some(second)) = (view_of(&draw.inputs[0]), view_of(&draw.inputs[1])) else {
                     continue;
                 };
-                let into = match &draw.into {
-                    Surface::BackBuffer => target.main_texture_view(),
+                let (into, output) = match &draw.into {
+                    Surface::BackBuffer => (target.main_texture_view(), None),
                     Surface::Target(name) => match targets.0.get(name) {
-                        Some(t) => &t.view,
+                        Some(t) => (&t.view, Some(t)),
                         None => continue,
                     },
                 };
+                let format = output.map_or(format, |output| output.format);
+                let multisampled_depth = semantic.family == Family::Dof && depth_msaa;
+                let pipeline_key = (draw.semantic, format, multisampled_depth);
                 let key = GroupKey {
                     family: semantic.family,
                     inputs: [first.id(), second.id()],
@@ -127,15 +128,14 @@ pub(crate) fn frame_effects(
                     buffer,
                     output: None,
                 };
-                if let Surface::Target(name) = &draw.into
-                    && let Some(output) = targets.0.get(name)
-                    && output.format == TextureFormat::Rgba8Unorm
+                if let Some(output) = output
+                    && let Some(compute) = pipelines.compute.get(&output.format)
                     && first.id() != output.view.id()
                     && second.id() != output.view.id()
                     && let Some(workgroup) = semantic.workgroup_size()
                     && let Some(pipeline) = pipelines
                         .compute_ids
-                        .get(&draw.semantic)
+                        .get(&pipeline_key)
                         .and_then(|id| cache.get_compute_pipeline(*id))
                     && (semantic.family == Family::Frame || depth.is_some())
                 {
@@ -145,11 +145,8 @@ pub(crate) fn frame_effects(
                     };
                     let cached = &mut compute_groups[at];
                     if cached.as_ref().is_none_or(|(previous, _)| *previous != key) {
-                        let layout = match semantic.family {
-                            Family::Frame => &pipelines.compute_frame_layout,
-                            Family::Dof => &pipelines.compute_dof_layout,
-                        };
-                        let layout = cache.get_bind_group_layout(layout);
+                        let layout =
+                            cache.get_bind_group_layout(compute.layouts.get(semantic.family, multisampled_depth));
                         let group = match semantic.family {
                             Family::Frame => ctx.render_device().create_bind_group(
                                 "dao_frame_compute_group",
@@ -192,17 +189,19 @@ pub(crate) fn frame_effects(
                 }
                 let Some(pipeline) = pipelines
                     .ids
-                    .get(&(draw.semantic, format))
+                    .get(&pipeline_key)
                     .and_then(|id| cache.get_render_pipeline(*id))
                 else {
                     continue;
                 };
                 let cached = &mut groups[at];
                 if cached.as_ref().is_none_or(|(previous, _)| *previous != key) {
+                    let layout =
+                        cache.get_bind_group_layout(pipelines.layouts.get(semantic.family, multisampled_depth));
                     let group = match semantic.family {
                         Family::Frame => ctx.render_device().create_bind_group(
                             "dao_frame_group",
-                            &frame_layout,
+                            &layout,
                             &BindGroupEntries::sequential((
                                 first,
                                 second,
@@ -215,7 +214,7 @@ pub(crate) fn frame_effects(
                             let Some(depth) = depth else { continue };
                             ctx.render_device().create_bind_group(
                                 "dao_dof_group",
-                                &dof_layout,
+                                &layout,
                                 &BindGroupEntries::sequential((
                                     first,
                                     second,

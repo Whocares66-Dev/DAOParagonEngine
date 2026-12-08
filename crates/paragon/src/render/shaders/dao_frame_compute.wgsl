@@ -1,4 +1,5 @@
 // Compute equivalents of dao_frame.wesl and dao_dof.wesl. UVs are output pixel centres.
+// Keep both storage-format variants in sync.
 // All sampling has explicit LOD; all lanes participate in shared-memory loads and barriers.
 struct PassValues {
     v: array<vec4<f32>, 6>,
@@ -9,7 +10,9 @@ struct PassValues {
 @group(0) @binding(3) var linear_sampler: sampler;
 @group(0) @binding(4) var<uniform> values: PassValues;
 @group(0) @binding(5) var destination: texture_storage_2d<rgba8unorm, write>;
+// Each downsample entry point uses one of these depth views at binding 6.
 @group(0) @binding(6) var depth: texture_depth_multisampled_2d;
+@group(0) @binding(6) var depth_single: texture_depth_2d;
 const LUMA: vec3<f32> = vec3<f32>(0.2125, 0.7154, 0.0721);
 const WEIGHTS: array<f32, 7> = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
 
@@ -123,31 +126,60 @@ fn dof_hblur(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invoca
 fn dof_vblur(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
     blur(id.xy, lane, vec2<f32>(0.0, 1.0), 3u);
 }
-fn distance_at(uv: vec2<f32>, near: f32, focal_plane: f32) -> f32 {
-    let size = vec2<i32>(textureDimensions(depth));
-    let at = clamp(vec2<i32>(floor(uv * vec2<f32>(size))), vec2<i32>(0), size - 1);
-    let d = textureLoad(depth, at, 0);
+fn depth_pixel(uv: vec2<f32>, size: vec2<u32>) -> vec2<i32> {
+    return clamp(vec2<i32>(floor(uv * vec2<f32>(size))), vec2<i32>(0), vec2<i32>(size) - 1);
+}
+
+fn distance_from_depth(d: f32, near: f32, focal_plane: f32) -> f32 {
     if d <= 0.0 {
         return focal_plane;
     }
     return min(near / d, focal_plane);
 }
 
-
-@compute @workgroup_size(8, 8, 1)
-fn dof_downsample(@builtin(global_invocation_id) id: vec3<u32>) {
-    let texel = 1.0 / vec2<f32>(textureDimensions(depth));
+fn downsample_uvs(coord: vec2<u32>, size: vec2<u32>) -> array<vec2<f32>, 4> {
+    let texel = 1.0 / vec2<f32>(size);
     let taps = array<vec2<f32>, 4>(vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, -0.5), vec2<f32>(1.0, -0.5));
+    var uvs: array<vec2<f32>, 4>;
+    for (var k = 0; k < 4; k++) {
+        uvs[k] = uv_at(coord) + taps[k] * texel;
+    }
+    return uvs;
+}
+
+fn store_downsample(coord: vec2<u32>, uvs: array<vec2<f32>, 4>, depths: vec4<f32>) {
     let near = value(1u) - value(2u);
     let scale = 1.0 / max(value(0u), 0.001);
     var colour = vec3<f32>(0.0);
     var coc = 0.0;
     for (var k = 0; k < 4; k++) {
-        let at = uv_at(id.xy) + taps[k] * texel;
-        colour += textureSampleLevel(source, point_sampler, at, 0.0).rgb;
-        coc = max(coc, saturate((near - distance_at(at, value(4u), value(3u))) * scale));
+        colour += textureSampleLevel(source, point_sampler, uvs[k], 0.0).rgb;
+        let distance = distance_from_depth(depths[k], value(4u), value(3u));
+        coc = max(coc, saturate((near - distance) * scale));
     }
-    store(id.xy, vec4<f32>(colour * 0.25, coc));
+    store(coord, vec4<f32>(colour * 0.25, coc));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn dof_downsample(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = textureDimensions(depth);
+    let uvs = downsample_uvs(id.xy, size);
+    var depths = vec4<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        depths[k] = textureLoad(depth, depth_pixel(uvs[k], size), 0);
+    }
+    store_downsample(id.xy, uvs, depths);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn dof_downsample_single(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = textureDimensions(depth_single);
+    let uvs = downsample_uvs(id.xy, size);
+    var depths = vec4<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        depths[k] = textureLoad(depth_single, depth_pixel(uvs[k], size), 0);
+    }
+    store_downsample(id.xy, uvs, depths);
 }
 
 @compute @workgroup_size(8, 8, 1)

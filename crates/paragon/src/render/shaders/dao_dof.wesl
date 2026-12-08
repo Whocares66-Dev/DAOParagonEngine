@@ -3,7 +3,7 @@
 // twopassblurcocvertical.psh.asm with horizontalblur.vsh.asm and verticalblur.vsh.asm, smallblur.vsh.asm and
 // smallblur.psh.asm, composedof.vsh.asm and composedof.psh.asm; the passes, targets and their parameters are
 // da_dof.ffx.xml's, the states ComposeDoF, DownsampledCoC, GaussianBlurCoC and SmallBlur: every sample a point sample).
-// In the game's gamma space, as the frame is (dao_frame.wesl).
+// Colour follows the frame's compositing space (dao_frame.wesl).
 //
 // The game's scene shaders write the distance from the camera into a second target (oC1: saturate(view depth over
 // g_fFocalPlane), packed into three bytes); the effect decodes it back to `depth x g_fFocalPlane`, a metre. Paragon
@@ -24,7 +24,10 @@ struct PassValues {
 
 @group(0) @binding(0) var first: texture_2d<f32>;    // the frame, or the stage's input
 @group(0) @binding(1) var second: texture_2d<f32>;   // the downsampled circle (the vertical blur), the blurred circle (the composition)
+@if(DAO_DOF_MSAA)
 @group(0) @binding(2) var depth: texture_depth_multisampled_2d;
+@if(!DAO_DOF_MSAA)
+@group(0) @binding(2) var depth: texture_depth_2d;
 @group(0) @binding(3) var point_sampler: sampler;
 @group(0) @binding(4) var<uniform> values: PassValues;
 

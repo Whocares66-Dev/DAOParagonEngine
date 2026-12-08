@@ -21,7 +21,7 @@ use bevy::core_pipeline::tonemapping::tonemapping;
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_resource::binding_types::{
-    sampler, texture_2d, texture_depth_2d_multisampled, texture_storage_2d, uniform_buffer,
+    sampler, texture_2d, texture_depth_2d, texture_depth_2d_multisampled, texture_storage_2d, uniform_buffer,
 };
 use bevy::render::render_resource::{
     BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation, BlendState,
@@ -31,9 +31,9 @@ use bevy::render::render_resource::{
     TextureFormat, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor,
 };
 use bevy::render::renderer::{RenderDevice, RenderQueue};
-use bevy::render::view::ViewTarget;
+use bevy::render::view::{Msaa, ViewTarget};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
-use bevy::shader::Shader;
+use bevy::shader::{Shader, ShaderDefVal};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -133,6 +133,7 @@ impl Plugin for FrameDrawPlugin {
         embedded_asset!(app, "shaders/dao_frame.wesl");
         embedded_asset!(app, "shaders/dao_dof.wesl");
         embedded_asset!(app, "shaders/dao_frame_compute.wgsl");
+        embedded_asset!(app, "shaders/dao_frame_compute_hdr.wgsl");
         app.add_plugins(ExtractResourcePlugin::<FadeMasks>::default())
             .add_systems(Startup, load_masks);
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -168,14 +169,34 @@ fn extract_plan(
     };
 }
 
+struct FrameLayouts {
+    frame: BindGroupLayoutDescriptor,
+    dof: BindGroupLayoutDescriptor,
+    dof_msaa: BindGroupLayoutDescriptor,
+}
+
+impl FrameLayouts {
+    fn get(&self, family: Family, multisampled_depth: bool) -> &BindGroupLayoutDescriptor {
+        match (family, multisampled_depth) {
+            (Family::Frame, _) => &self.frame,
+            (Family::Dof, false) => &self.dof,
+            (Family::Dof, true) => &self.dof_msaa,
+        }
+    }
+}
+
+struct FrameCompute {
+    layouts: FrameLayouts,
+    shader: Handle<Shader>,
+}
+
+type PipelineKey = (usize, TextureFormat, bool);
+
 #[derive(Resource)]
 pub(crate) struct FramePipelines {
-    frame_layout: BindGroupLayoutDescriptor,
-    dof_layout: BindGroupLayoutDescriptor,
-    compute_frame_layout: BindGroupLayoutDescriptor,
-    compute_dof_layout: BindGroupLayoutDescriptor,
-    compute_shader: Handle<Shader>,
-    compute_ids: HashMap<usize, CachedComputePipelineId>,
+    layouts: FrameLayouts,
+    compute: HashMap<TextureFormat, FrameCompute>,
+    compute_ids: HashMap<PipelineKey, CachedComputePipelineId>,
     point: Sampler,
     linear: Sampler,
     /// A texture a pass doesn't read.
@@ -183,7 +204,7 @@ pub(crate) struct FramePipelines {
     frame_shader: Handle<Shader>,
     dof_shader: Handle<Shader>,
     vertex: bevy::render::render_resource::VertexState,
-    ids: HashMap<(usize, TextureFormat), CachedRenderPipelineId>,
+    ids: HashMap<PipelineKey, CachedRenderPipelineId>,
     values: DynamicUniformBuffer<PassValues>,
     /// Each draw's offset into `values`, by its place in the plan's steps.
     offsets: Vec<u32>,
@@ -210,37 +231,66 @@ fn init_pipelines(
             ),
         ),
     );
-    let dof_layout = BindGroupLayoutDescriptor::new(
-        "dao_dof_layout",
-        &BindGroupLayoutEntries::sequential(
-            ShaderStages::FRAGMENT,
+    let dof_layout = |depth| {
+        BindGroupLayoutDescriptor::new(
+            "dao_dof_layout",
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (
+                    colour(),
+                    colour(),
+                    depth,
+                    sampler(SamplerBindingType::Filtering),
+                    uniform_buffer::<PassValues>(true),
+                ),
+            ),
+        )
+    };
+    let compute = [
+        (
+            TextureFormat::Rgba8Unorm,
+            "embedded://paragon/render/shaders/dao_frame_compute.wgsl",
+        ),
+        (
+            TextureFormat::Rgba16Float,
+            "embedded://paragon/render/shaders/dao_frame_compute_hdr.wgsl",
+        ),
+    ]
+    .into_iter()
+    .map(|(format, path)| {
+        let entries = BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
             (
                 colour(),
                 colour(),
-                texture_depth_2d_multisampled(),
+                sampler(SamplerBindingType::Filtering),
                 sampler(SamplerBindingType::Filtering),
                 uniform_buffer::<PassValues>(true),
+                texture_storage_2d(format, StorageTextureAccess::WriteOnly),
             ),
-        ),
-    );
-    let compute_entries = BindGroupLayoutEntries::sequential(
-        ShaderStages::COMPUTE,
+        );
+        let dof_layout = |depth| {
+            let mut dof_entries = entries.to_vec();
+            dof_entries.extend_from_slice(&BindGroupLayoutEntries::with_indices(
+                ShaderStages::COMPUTE,
+                ((6, depth),),
+            ));
+            BindGroupLayoutDescriptor::new("dao_dof_compute_layout", &dof_entries)
+        };
+        let layouts = FrameLayouts {
+            frame: BindGroupLayoutDescriptor::new("dao_frame_compute_layout", &entries),
+            dof: dof_layout(texture_depth_2d()),
+            dof_msaa: dof_layout(texture_depth_2d_multisampled()),
+        };
         (
-            colour(),
-            colour(),
-            sampler(SamplerBindingType::Filtering),
-            sampler(SamplerBindingType::Filtering),
-            uniform_buffer::<PassValues>(true),
-            texture_storage_2d(TextureFormat::Rgba8Unorm, StorageTextureAccess::WriteOnly),
-        ),
-    );
-    let compute_frame_layout = BindGroupLayoutDescriptor::new("dao_frame_compute_layout", &compute_entries);
-    let mut dof_entries = compute_entries.to_vec();
-    dof_entries.extend_from_slice(&BindGroupLayoutEntries::with_indices(
-        ShaderStages::COMPUTE,
-        ((6, texture_depth_2d_multisampled()),),
-    ));
-    let compute_dof_layout = BindGroupLayoutDescriptor::new("dao_dof_compute_layout", &dof_entries);
+            format,
+            FrameCompute {
+                layouts,
+                shader: assets.load(path),
+            },
+        )
+    })
+    .collect();
     // Clamped at the edges, point and linear as the effects' states say.
     let point = device.create_sampler(&SamplerDescriptor {
         mag_filter: FilterMode::Nearest,
@@ -269,11 +319,12 @@ fn init_pipelines(
         })
         .create_view(&TextureViewDescriptor::default());
     commands.insert_resource(FramePipelines {
-        frame_layout,
-        dof_layout,
-        compute_frame_layout,
-        compute_dof_layout,
-        compute_shader: assets.load("embedded://paragon/render/shaders/dao_frame_compute.wgsl"),
+        layouts: FrameLayouts {
+            frame: frame_layout,
+            dof: dof_layout(texture_depth_2d()),
+            dof_msaa: dof_layout(texture_depth_2d_multisampled()),
+        },
+        compute,
         compute_ids: HashMap::new(),
         point,
         linear,
@@ -312,43 +363,53 @@ fn blend_of(blend: Blend) -> Option<BlendState> {
     }
 }
 
-/// Each semantic's pipeline for the frame's format, which the targets share: the game's A8R8G8B8, gamma values as
-/// stored.
+/// The named targets use the view's color format. DoF pipelines also specialize for its depth texture.
 fn prepare_pipelines(
     mut pipelines: ResMut<FramePipelines>,
     cache: Res<PipelineCache>,
-    views: Query<&ViewTarget, With<crate::render::frame::GameFrameEffects>>,
+    views: Query<(&ViewTarget, &Msaa), With<crate::render::frame::GameFrameEffects>>,
 ) {
-    for view in &views {
+    for (view, msaa) in &views {
         let format = view.main_texture_format();
         for (at, semantic) in SEMANTICS.iter().enumerate() {
-            if semantic.workgroup_size().is_some() && !pipelines.compute_ids.contains_key(&at) {
-                let layout = match semantic.family {
-                    Family::Frame => pipelines.compute_frame_layout.clone(),
-                    Family::Dof => pipelines.compute_dof_layout.clone(),
+            let multisampled_depth = semantic.family == Family::Dof && msaa.samples() > 1;
+            let key = (at, format, multisampled_depth);
+            if semantic.workgroup_size().is_some()
+                && !pipelines.compute_ids.contains_key(&key)
+                && let Some(compute) = pipelines.compute.get(&format)
+            {
+                let entry = match (semantic.entry, multisampled_depth) {
+                    ("dof_downsample", false) => "dof_downsample_single",
+                    (entry, _) => entry,
                 };
                 let id = cache.queue_compute_pipeline(ComputePipelineDescriptor {
-                    label: Some(format!("dao_compute_{}", semantic.entry).into()),
-                    layout: vec![layout],
-                    shader: pipelines.compute_shader.clone(),
-                    entry_point: Some(semantic.entry.into()),
+                    label: Some(format!("dao_compute_{entry}_{format:?}").into()),
+                    layout: vec![compute.layouts.get(semantic.family, multisampled_depth).clone()],
+                    shader: compute.shader.clone(),
+                    entry_point: Some(entry.into()),
                     ..default()
                 });
-                pipelines.compute_ids.insert(at, id);
+                pipelines.compute_ids.insert(key, id);
             }
-            if pipelines.ids.contains_key(&(at, format)) {
+            if pipelines.ids.contains_key(&key) {
                 continue;
             }
-            let (layout, shader) = match semantic.family {
-                Family::Frame => (pipelines.frame_layout.clone(), pipelines.frame_shader.clone()),
-                Family::Dof => (pipelines.dof_layout.clone(), pipelines.dof_shader.clone()),
+            let layout = pipelines.layouts.get(semantic.family, multisampled_depth).clone();
+            let shader = match semantic.family {
+                Family::Frame => pipelines.frame_shader.clone(),
+                Family::Dof => pipelines.dof_shader.clone(),
             };
+            let shader_defs = vec![
+                ShaderDefVal::Bool("DAO_HDR_FRAME".into(), format == TextureFormat::Rgba16Float),
+                ShaderDefVal::Bool("DAO_DOF_MSAA".into(), multisampled_depth),
+            ];
             let descriptor = RenderPipelineDescriptor {
                 label: Some(format!("dao_frame_{}", semantic.entry).into()),
                 layout: vec![layout],
                 vertex: pipelines.vertex.clone(),
                 fragment: Some(FragmentState {
                     shader,
+                    shader_defs,
                     entry_point: Some(semantic.entry.into()),
                     targets: vec![Some(ColorTargetState {
                         format,
@@ -360,7 +421,7 @@ fn prepare_pipelines(
                 ..default()
             };
             let id = cache.queue_render_pipeline(descriptor);
-            pipelines.ids.insert((at, format), id);
+            pipelines.ids.insert(key, id);
         }
     }
 }
@@ -410,8 +471,58 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compute_shader_parses() {
-        wgsl_parse::parse_str(include_str!("shaders/dao_frame_compute.wgsl")).expect("portable frame compute WGSL");
+    fn compute_shader_variants_match_the_dispatch_and_storage_formats() {
+        let shaders = [
+            (
+                include_str!("shaders/dao_frame_compute.wgsl"),
+                naga::StorageFormat::Rgba8Unorm,
+            ),
+            (
+                include_str!("shaders/dao_frame_compute_hdr.wgsl"),
+                naga::StorageFormat::Rgba16Float,
+            ),
+        ];
+        for (shader, format) in shaders {
+            let module = naga::front::wgsl::parse_str(shader).expect("Naga parses frame compute WGSL");
+            let (_, output) = module
+                .global_variables
+                .iter()
+                .find(|(_, var)| var.binding == Some(naga::ResourceBinding { group: 0, binding: 5 }))
+                .expect("frame compute output binding");
+            assert_eq!(
+                module.types[output.ty].inner,
+                naga::TypeInner::Image {
+                    dim: naga::ImageDimension::D2,
+                    arrayed: false,
+                    class: naga::ImageClass::Storage {
+                        format,
+                        access: naga::StorageAccess::STORE
+                    },
+                }
+            );
+            for (semantic, (width, height)) in SEMANTICS
+                .iter()
+                .filter_map(|semantic| semantic.workgroup_size().map(|group| (semantic, group)))
+            {
+                assert!(
+                    module.entry_points.iter().any(|entry| {
+                        entry.name == semantic.entry
+                            && entry.stage == naga::ShaderStage::Compute
+                            && entry.workgroup_size == [width, height, 1]
+                    }),
+                    "missing or mismatched compute entry {}",
+                    semantic.entry
+                );
+            }
+            assert!(
+                module
+                    .entry_points
+                    .iter()
+                    .any(|entry| entry.name == "dof_downsample_single"
+                        && entry.stage == naga::ShaderStage::Compute
+                        && entry.workgroup_size == [8, 8, 1])
+            );
+        }
     }
 
     #[test]
@@ -467,8 +578,16 @@ mod tests {
             "the mask samples the whole texel, alpha included: {body}"
         );
         assert!(
-            body.contains("return saturate(c * (dot(c.rgb, LUMA) + value(0u)) * (1.0 + value(1u)));"),
-            "the texel is scaled whole and clamped as the 8-bit target clamps: {body}"
+            body.contains("let mask = c * (dot(c.rgb, LUMA) + value(0u)) * (1.0 + value(1u));"),
+            "the whole texel is scaled by the mask: {body}"
+        );
+        assert!(
+            body.contains("return saturate(mask);"),
+            "vanilla mode clamps the whole texel: {body}"
+        );
+        assert!(
+            body.contains("return vec4<f32>(max(mask.rgb, vec3<f32>(0.0)), saturate(mask.a));"),
+            "HDR keeps highlights above one and bounds the blend weight: {body}"
         );
     }
 

@@ -46,14 +46,7 @@ impl FrameTargets {
                 sample_count: 1,
                 dimension: TextureDimension::D2,
                 format,
-                usage: TextureUsages::RENDER_ATTACHMENT
-                    | TextureUsages::TEXTURE_BINDING
-                    | TextureUsages::COPY_DST
-                    | if format == TextureFormat::Rgba8Unorm {
-                        TextureUsages::STORAGE_BINDING
-                    } else {
-                        TextureUsages::empty()
-                    },
+                usage: target_usage(format),
                 view_formats: &[],
             });
             let target_view = texture.create_view(&TextureViewDescriptor::default());
@@ -68,5 +61,31 @@ impl FrameTargets {
                 },
             );
         }
+    }
+}
+
+fn target_usage(format: TextureFormat) -> TextureUsages {
+    let mut usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    if matches!(format, TextureFormat::Rgba8Unorm | TextureFormat::Rgba16Float) {
+        usage |= TextureUsages::STORAGE_BINDING;
+    }
+    usage
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hdr_and_vanilla_frame_targets_support_storage_writes() {
+        for format in [TextureFormat::Rgba16Float, TextureFormat::Rgba8Unorm] {
+            assert!(target_usage(format).contains(
+                TextureUsages::STORAGE_BINDING
+                    | TextureUsages::RENDER_ATTACHMENT
+                    | TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::COPY_DST
+            ));
+        }
+        assert!(!target_usage(TextureFormat::Rgba8UnormSrgb).contains(TextureUsages::STORAGE_BINDING));
     }
 }

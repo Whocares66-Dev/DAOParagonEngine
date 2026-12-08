@@ -1,9 +1,9 @@
 // The game's frame effects (frame.rs, frame_draw.rs): its semantics' shaders, ported from lib-agent-2's reading of them
 // (DAOLib dev/FRAME_EFFECTS.md, from vanilla's shaders.erf and patch002.erf through `fxc /dumpbin`: IlluminationMaskMult,
 // TwoPassBlurBloom7 with HorizontalBlur7 and VerticalBlur7, BloomBlend, RadialBlur, FadeDistortion, TwoPassBlur with
-// HorizontalBlur and VerticalBlur, HSLMatrixFade, HSLMatrix, LinearFade). In the game's gamma space: the vanilla camera's
-// frame is the game's A8R8G8B8 back buffer, gamma values as stored (frame_space.rs), and so are the named targets; nothing here
-// converts. The last pass of the frame turns it linear once, for Bevy's sRGB output. A pass's blend is its pipeline's.
+// HorizontalBlur and VerticalBlur, HSLMatrixFade, HSLMatrix, LinearFade). The frame and its named targets share the
+// camera's color space. Vanilla mode operates on stored gamma values. HDR mode carries highlights to tone mapping.
+// A pass's blend is its pipeline's.
 //
 // The values come in the order of the pass's row in SEMANTICS (frame_draw.rs).
 
@@ -32,6 +32,9 @@ fn frame_at(uv: vec2<f32>, s: sampler) -> vec3<f32> {
 }
 
 fn out(c: vec3<f32>) -> vec4<f32> {
+    @if(DAO_HDR_FRAME)
+    return vec4<f32>(c, 1.0);
+    @if(!DAO_HDR_FRAME)
     return vec4<f32>(saturate(c), 1.0);
 }
 
@@ -43,7 +46,11 @@ fn out(c: vec3<f32>) -> vec4<f32> {
 @fragment
 fn bloom_mask(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let c = textureSample(source, point_sampler, in.uv);
-    return saturate(c * (dot(c.rgb, LUMA) + value(0u)) * (1.0 + value(1u)));
+    let mask = c * (dot(c.rgb, LUMA) + value(0u)) * (1.0 + value(1u));
+    @if(DAO_HDR_FRAME)
+    return vec4<f32>(max(mask.rgb, vec3<f32>(0.0)), saturate(mask.a));
+    @if(!DAO_HDR_FRAME)
+    return saturate(mask);
 }
 
 // TwoPassBlurBloom7: seven taps a fBlurWidth over the window apart, each a seventh; the centre
@@ -170,6 +177,10 @@ fn grade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.g, 0.5), 0.0).g,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.b, 0.5), 0.0).b,
     );
+    // The curve covers [0, 1]. Carry values above its upper endpoint through to tone mapping.
+    @if(DAO_HDR_FRAME)
+    return vec4<f32>(curve + max(m - vec3<f32>(1.0), vec3<f32>(0.0)), input.a);
+    @if(!DAO_HDR_FRAME)
     return vec4<f32>(saturate(curve), input.a);
 }
 

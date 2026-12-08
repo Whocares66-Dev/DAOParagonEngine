@@ -1,8 +1,9 @@
 //! What a level's meshes are drawn with and how the camera is set up (dev/FEASIBILITY.md, "Decisions"): the game's
 //! shaders ported family by family, each mesh carrying its [`Vanilla`] material ([`PathMaterials`]), which is put on
 //! the entity as the mesh's `MeshMaterial3d` (the game's shader where its family is ported, Bevy's own material
-//! otherwise), and the camera made the game's: its 8-bit gamma frame, forward, no tonemapping.
+//! otherwise). The forward camera uses HDR with ACES tonemapping by default and supports an 8-bit gamma comparison mode.
 
+use crate::render::frame_space::vanilla_gamma_enabled;
 use crate::render::material::character::DaoCharacter;
 use crate::render::material::distortion::DaoDistortion;
 use crate::render::material::sky::{DaoClouds, DaoCloudsParams, DaoSky, DaoSkyParams};
@@ -10,7 +11,7 @@ use crate::render::material::static_mesh::{DaoStatic, StaticInstance};
 use crate::render::material::terrain::{DaoTerrain, DaoVista};
 use crate::render::material::tree::DaoTree;
 use crate::render::material::water::{DaoFlowingWater, DaoLava, DaoWater};
-use bevy::camera::{CameraMainTextureUsages, CompositingSpace};
+use bevy::camera::{CameraMainTextureUsages, CompositingSpace, Hdr};
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::light::ShadowFilteringMethod;
 use bevy::prelude::*;
@@ -342,16 +343,25 @@ fn occlusion_culling_enabled() -> bool {
         .map_or(true, |value| value != "0" && !value.eq_ignore_ascii_case("false"))
 }
 
-/// The game's LDR frame, forward, no tonemapping.
+fn set_camera_frame_space(camera: &mut EntityCommands, vanilla_gamma: bool) {
+    if vanilla_gamma {
+        camera
+            .remove::<Hdr>()
+            .insert((CompositingSpace::Srgb, Tonemapping::None));
+    } else {
+        camera
+            .remove::<CompositingSpace>()
+            .insert((Hdr, Tonemapping::AcesFitted));
+    }
+}
+
 fn set_up_cameras(mut commands: Commands, added: Query<Entity, Added<PathCamera>>) {
     for camera in &added {
-        // The game's 8-bit gamma back buffer: Rgba8Unorm, blended as stored (frame_space.rs); the interface's
-        // movies are drawn over it and copied back into it (gui.rs, #179).
-        commands.entity(camera).insert((
+        let mut camera = commands.entity(camera);
+        set_camera_frame_space(&mut camera, vanilla_gamma_enabled());
+        camera.insert((
             CameraMainTextureUsages::default().with(TextureUsages::COPY_DST),
-            Tonemapping::None,
             bevy::render::view::DebandDither::Disabled,
-            CompositingSpace::Srgb,
             game_msaa(),
             ShadowFilteringMethod::Hardware2x2,
             // The game's frame effects, the grade among them (frame.rs).
@@ -360,10 +370,9 @@ fn set_up_cameras(mut commands: Commands, added: Query<Entity, Added<PathCamera>
         if occlusion_culling_enabled() {
             // Bevy 0.20's experimental/depth.rs selects a multisampled Hi-Z pipeline,
             // reducing all samples conservatively. prepass/node.rs copies depth to a
-            // texture with the same sample count (core_3d/mod.rs). Keep game_msaa():
-            // dao_dof.wesl reads the main depth as texture_depth_multisampled_2d.
+            // texture with the same sample count (core_3d/mod.rs).
             // Forward rendering is required; do not combine with DeferredPrepass.
-            commands.entity(camera).insert((DepthPrepass, OcclusionCulling));
+            camera.insert((DepthPrepass, OcclusionCulling));
         }
     }
 }
@@ -371,6 +380,29 @@ fn set_up_cameras(mut commands: Commands, added: Query<Entity, Added<PathCamera>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_uses_hdr_with_aces_or_vanilla_srgb_without_tonemapping() {
+        let mut world = World::new();
+        let camera = world.spawn(Camera3d::default()).id();
+
+        for vanilla in [false, true] {
+            set_camera_frame_space(&mut world.commands().entity(camera), vanilla);
+            world.flush();
+            let camera = world.entity(camera);
+            assert_eq!(camera.contains::<Hdr>(), !vanilla);
+            assert_eq!(
+                camera.get::<CompositingSpace>(),
+                vanilla.then_some(&CompositingSpace::Srgb)
+            );
+            let tonemapping = if vanilla {
+                Tonemapping::None
+            } else {
+                Tonemapping::AcesFitted
+            };
+            assert_eq!(camera.get::<Tonemapping>(), Some(&tonemapping));
+        }
+    }
 
     /// Fixture: the area's fog intensity.
     const AREA_INTENSITY: f32 = 0.5;

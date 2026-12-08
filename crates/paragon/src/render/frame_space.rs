@@ -1,43 +1,25 @@
-//! The vanilla path's 3D pass in the game's gamma space (#104), and the one account of the frame's colour, in order:
+//! The scene camera uses Bevy's linear HDR target and tone maps after the frame effects and vignette.
+//! Bevy's UI pass and the player's display gamma ramp follow tone mapping, before the output blit.
 //!
-//! 1. the 3D draws, in gamma space, into the 8-bit `Rgba8Unorm` frame, clamped per blend (below);
-//! 2. the frame effects of the area's end of frame (frame.rs, frame_draw.rs), the grade among them (grade.rs,
-//!    da_hsvmatrix), then da_dof and the blurs after it;
-//! 3. the vignette (vignette.rs);
-//! 4. Bevy's UI nodes (the Bink movies, the load screen, the stand-ins);
-//! 5. the interface's movies (ui/gui.rs, `interface_over_frame`);
-//! 6. the player's Gamma ramp (display_gamma.rs), the last thing before present;
-//! 7. Bevy's blit, which turns the frame linear once for the sRGB swap chain.
-//!
-//! This file is step 1 and the format of the whole; grade.rs is a matrix and a curve of step 2, display_gamma.rs
-//! step 6.
-//!
-//! The game draws into an 8-bit A8R8G8B8 back buffer with no sRGB conversion: its blend units add
-//! and lerp the stored gamma values, and clamp to [0, 1] after every blend. So the vanilla camera's
-//! main texture is `Rgba8Unorm` holding gamma values, the ported shaders write their colours as
-//! they are (no `gamma_to_linear`), the frame effects, the grade among them (frame_draw.rs), read and
-//! write them so, and Bevy's last blit turns the frame linear once for the sRGB swap chain.
-//!
-//! The clamp: an 8-bit unorm target is exact per blend, as the game's is, where a float target
-//! would let an additive stack run past 1 and clamp only where the effects first read it (right
-//! for add-only stacks, wrong where an alpha blend follows an add that went over). Bevy 0.20 has
-//! the format behind `CompositingSpace::Srgb` (`Rgba8Unorm`, with the clear colour as stored), so
-//! the camera asks for it (render_path.rs). Bevy resolves that request to linear for a 3D camera
-//! ("3d render paths write linear values") and its upscaling blit would then not decode the
-//! frame; [`keep_gamma`] gives the vanilla view the space it asked for after Bevy's resolution, so
-//! the blit decodes it (SRGB_TO_LINEAR) as it is meant to. The 8-bit banding is the game's own.
-//!
-//! What Bevy draws itself in this pass writes a colour's linear components into the gamma target as they are: the
-//! StandardMaterials of the meshes no ported family draws are made unlit over textures as stored (level.rs), and
-//! Paragon's own debug draws (the route's gizmos, the walk-grid overlay, the sphere a projectile is drawn as where
-//! prj_base names no model) give their colours through [`as_stored`],
-//! so the frame holds the gamma values their colours say (#113).
+//! In vanilla gamma mode the 3D camera draws directly into an 8-bit `Rgba8Unorm` target. As in the game's
+//! A8R8G8B8 back buffer, the blend units operate on stored gamma values and clamp after each blend.
+//! Bevy resolves 3D cameras to linear by default. For the comparison path, [`keep_gamma`] restores the requested
+//! sRGB compositing space so the final blit decodes the stored values for the sRGB swap chain.
 
 use crate::render::frame::GameFrameEffects;
 use bevy::camera::CompositingSpace;
 use bevy::prelude::*;
 use bevy::render::view::{ResolveCompositingSpaces, ResolvedCompositingSpace};
 use bevy::render::{Render, RenderApp, RenderSystems};
+
+/// Enables the original 8-bit gamma-space render path for comparison runs.
+pub fn vanilla_gamma_enabled() -> bool {
+    vanilla_gamma_requested(std::env::var("PARAGON_VANILLA_GAMMA").ok().as_deref())
+}
+
+fn vanilla_gamma_requested(value: Option<&str>) -> bool {
+    matches!(value, Some("1" | "true"))
+}
 
 pub struct FrameSpacePlugin;
 
@@ -50,7 +32,8 @@ impl Plugin for FrameSpacePlugin {
             Render,
             keep_gamma
                 .in_set(RenderSystems::CreateViews)
-                .after(ResolveCompositingSpaces),
+                .after(ResolveCompositingSpaces)
+                .run_if(vanilla_gamma_enabled),
         );
     }
 }
@@ -63,11 +46,18 @@ fn keep_gamma(mut views: Query<&mut ResolvedCompositingSpace, With<GameFrameEffe
     }
 }
 
-/// A colour for one of Bevy's own pipelines (a gizmo, an unlit StandardMaterial) drawing into the gamma frame: its sRGB
-/// components given as linear ones, since those pipelines write the linear components into the target unconverted. The
-/// frame then holds the colour's gamma values, as a ported shader's would, and the last blit shows the colour as given.
+/// Supplies Bevy's own pipelines with gamma components as stored values in vanilla mode.
 pub(crate) fn as_stored(color: impl Into<Color>) -> Color {
-    let gamma = color.into().to_srgba();
+    let color = color.into();
+    if vanilla_gamma_enabled() {
+        gamma_as_linear(color)
+    } else {
+        color
+    }
+}
+
+fn gamma_as_linear(color: Color) -> Color {
+    let gamma = color.to_srgba();
     Color::linear_rgba(gamma.red, gamma.green, gamma.blue, gamma.alpha)
 }
 
@@ -75,12 +65,23 @@ pub(crate) fn as_stored(color: impl Into<Color>) -> Color {
 mod tests {
     use super::*;
 
+    #[test]
+    fn hdr_is_default_and_vanilla_gamma_is_opt_in() {
+        assert!(!vanilla_gamma_requested(None));
+        for option in ["", "0", "false"] {
+            assert!(!vanilla_gamma_requested(Some(option)));
+        }
+        for option in ["1", "true"] {
+            assert!(vanilla_gamma_requested(Some(option)));
+        }
+    }
+
     /// What the gamma frame stores for a colour is its sRGB components, alpha untouched: the linear components Bevy's
     /// pipelines write are those.
     #[test]
     fn as_stored_writes_the_srgb_components() {
         let given = Color::srgba(0.2, 0.9, 0.3, 0.35);
-        let written = as_stored(given).to_linear();
+        let written = gamma_as_linear(given).to_linear();
         let expected = given.to_srgba();
         assert_eq!(
             [written.red, written.green, written.blue, written.alpha],
@@ -92,6 +93,6 @@ mod tests {
     #[test]
     fn a_colour_as_given_would_land_darker() {
         let given = Color::srgb(0.6, 0.7, 1.0);
-        assert!(given.to_linear().red < as_stored(given).to_linear().red);
+        assert!(given.to_linear().red < gamma_as_linear(given).to_linear().red);
     }
 }
