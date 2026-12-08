@@ -179,10 +179,51 @@ impl Area {
 /// its own, an equal x never passed (`ResortObjectByX` 0x0067F660, one object's move; a stable sort by x gives the same
 /// order when one object moved). An id no object answers keeps its place.
 fn carry_by_x(ids: &mut [u32], x_of: &dyn Fn(u32) -> Option<f32>) {
+    // The owned read usually follows the frame's carry. Skip the sort if the positions still agree with it.
+    if ids.iter().copied().map(x_of).is_sorted_by(|a, b| match (a, b) {
+        (Some(a), Some(b)) => a.total_cmp(b).is_le(),
+        _ => false,
+    }) {
+        return;
+    }
     ids.sort_by(|&a, &b| match (x_of(a), x_of(b)) {
         (Some(a), Some(b)) => a.total_cmp(&b),
         _ => std::cmp::Ordering::Equal,
     });
+}
+
+#[derive(Default, bevy_ecs::resource::Resource)]
+struct XOrderScratch(Vec<XOrderEntry>);
+
+struct XOrderEntry {
+    id: u32,
+    x: f32,
+    original_index: usize,
+}
+
+impl XOrderScratch {
+    fn carry(&mut self, ids: &mut [u32], x_of: impl Fn(u32) -> Option<f32>) {
+        self.0.clear();
+        for (original_index, &id) in ids.iter().enumerate() {
+            let Some(x) = x_of(id) else {
+                // Keep the existing comparator's behavior when an id has no position.
+                carry_by_x(ids, &x_of);
+                return;
+            };
+            self.0.push(XOrderEntry { id, x, original_index });
+        }
+        if self.0.is_sorted_by(|a, b| a.x.total_cmp(&b.x).is_le()) {
+            return;
+        }
+        // The old index breaks ties exactly as a stable sort would.
+        self.0.sort_unstable_by(|a, b| {
+            a.x.total_cmp(&b.x)
+                .then_with(|| a.original_index.cmp(&b.original_index))
+        });
+        for (id, entry) in ids.iter_mut().zip(&self.0) {
+            *id = entry.id;
+        }
+    }
 }
 
 impl World {
@@ -226,12 +267,14 @@ impl World {
     /// Each area's x list carried to its objects' places as they stand, once a frame (the exe carries one object at
     /// each of its moves), so that an object later moved onto another's x is compared from where it was here.
     pub fn carry_areas_by_x(&mut self) {
+        let mut scratch = std::mem::take(self.ecs_mut().get_resource_or_init::<XOrderScratch>().into_inner());
         // The lists are taken out for the pass, so the objects' places are read where they stand.
         let mut areas = std::mem::take(&mut self.area_objects_mut().0);
         for a in areas.values_mut() {
-            carry_by_x(&mut a.by_x, &|id| self.place(id).map(|o| o.position.x));
+            scratch.carry(&mut a.by_x, |id| self.place(id).map(|o| o.position.x));
         }
         self.area_objects_mut().0 = areas;
+        *self.ecs_mut().resource_mut::<XOrderScratch>() = scratch;
     }
 
     /// `object` taken out of the area it is in and put in `area`'s lists and team, with no event and no SPAWN: what the
@@ -557,6 +600,18 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::scripting::events::SPAWN;
+
+    #[test]
+    fn the_frame_carry_keeps_equal_x_entries_in_their_previous_order() {
+        let positions = [f32::NAN, 1.0, 0.0, -0.0, 1.0, f32::NAN, -1.0];
+        let mut ids = [0, 4, 2, 3, 1, 5, 6];
+        let mut scratch = XOrderScratch::default();
+        let x_of = |id| Some(positions[id as usize]);
+        scratch.carry(&mut ids, x_of);
+        assert_eq!(ids, [6, 3, 2, 4, 1, 0, 5]);
+        scratch.carry(&mut ids, x_of);
+        assert_eq!(ids, [6, 3, 2, 4, 1, 0, 5]);
+    }
 
     /// The SPAWN events queued, each as (the object it is queued to, the event's creator, the event's target).
     fn spawns(w: &mut World) -> Vec<(u32, u32, u32)> {

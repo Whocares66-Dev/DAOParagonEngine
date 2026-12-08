@@ -39,7 +39,9 @@ use crate::world::state::activity::Activity;
 use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
+use bevy_ecs::query::QueryState;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use crate::game::combat;
 use crate::game::combat::hostile_to;
@@ -53,6 +55,14 @@ use crate::world::World;
 use crate::world::area::creature_tree::{RoomsSeen, creatures_near_into, rebuild_creature_trees};
 use crate::world::game::Data;
 
+mod hostility;
+mod tracking;
+
+pub use hostility::cache_hostility;
+pub(crate) use hostility::{group, group_changed, group_hostility_changed};
+use tracking::tracked;
+pub use tracking::{Survival, Tracking, refresh_survival};
+
 /// script.ldf's `EVENT_TYPE_PERCEPTION_APPEAR` and `_DISAPPEAR`.
 pub const APPEAR: i32 = crate::scripting::event_types::perception::APPEAR;
 pub const DISAPPEAR: i32 = crate::scripting::event_types::perception::DISAPPEAR;
@@ -62,6 +72,9 @@ pub const DISAPPEAR: i32 = crate::scripting::event_types::perception::DISAPPEAR;
 /// range at where the template has no PerceptionClass (its `ReadFieldBYTE` 0x0071F5D3 answers the class it was given,
 /// the row pushed at 0x0071F5F5).
 pub const PERCEPTION_CLASS_CONSTRUCTED: i32 = 9;
+
+/// Base ability id for the four Survival ranks, 100051 to 100054.
+pub(crate) const SURVIVAL_ABILITY: i32 = 100_050;
 
 /// How far one already perceived stays perceived, whatever the perception range, with no line of sight asked
 /// (`IsStillPerceived` 0x006A8D60 with its second argument 1: the float 60.0 against the ground distance).
@@ -150,11 +163,6 @@ impl Perception {
         self.pending.push(id);
     }
 
-    /// The pending list taken whole, in its order (0x006B8A65; emptied by 0x005198D0).
-    fn take_pending(&mut self) -> Vec<u32> {
-        std::mem::take(&mut self.pending)
-    }
-
     /// The countdown lowered by an update's milliseconds, where it runs (above 0); whether the check is now due, 0 or
     /// below (0x006B8A36, the due byte +0xC3C at 0x006B8A57).
     fn count_down(&mut self, ms: f32) -> bool {
@@ -220,9 +228,29 @@ pub(crate) fn perceives_hostiles(world: &World, o: u32) -> bool {
 /// tracking.
 #[derive(Clone, Debug)]
 pub struct PerceptionFrame {
-    candidates: Vec<u32>,
+    candidates: Arc<Vec<u32>>,
     frame_ms: f32,
     tracking: Survival,
+}
+
+#[derive(bevy_ecs::resource::Resource)]
+struct CandidateCache {
+    query: QueryState<(
+        &'static ObjectId,
+        &'static Object,
+        &'static Activity,
+        &'static CreatureProperties,
+    )>,
+    ids: Arc<Vec<u32>>,
+}
+
+impl bevy_ecs::world::FromWorld for CandidateCache {
+    fn from_world(ecs: &mut bevy_ecs::world::World) -> Self {
+        Self {
+            query: ecs.query(),
+            ids: Arc::default(),
+        }
+    }
 }
 
 /// The head of a frame's perception: the creature trees rebuilt before the creatures' updates and in every mode
@@ -243,15 +271,28 @@ pub fn begin_perception(
     }
     let tracking = world.tracking().survival;
     let ecs = world.ecs_mut();
-    let mut query = ecs.query::<(&ObjectId, &Object, &Activity, &CreatureProperties)>();
-    let mut candidates: Vec<u32> = query
-        .iter(ecs)
-        .filter(|(_, object, activity, properties)| {
-            object.kind == ObjectType::Creature && activity.active && properties.current(combat::HEALTH) as i32 > 0
-        })
-        .map(|(id, ..)| id.0)
-        .collect();
-    candidates.sort_unstable();
+    ecs.get_resource_or_init::<CandidateCache>();
+    let candidates = ecs.resource_scope(|ecs, cache: bevy_ecs::change_detection::Mut<CandidateCache>| {
+        let CandidateCache { query, ids } = cache.into_inner();
+        // Reuse the buffer once the previous frame is dropped. A retained frame keeps its own snapshot.
+        if Arc::get_mut(ids).is_none() {
+            *ids = Arc::default();
+        }
+        let candidates = Arc::make_mut(ids);
+        candidates.clear();
+        candidates.extend(
+            query
+                .iter(ecs)
+                .filter(|(_, object, activity, properties)| {
+                    object.kind == ObjectType::Creature
+                        && activity.active
+                        && properties.current(combat::HEALTH) as i32 > 0
+                })
+                .map(|(id, ..)| id.0),
+        );
+        candidates.sort_unstable();
+        Arc::clone(ids)
+    });
     Some(PerceptionFrame {
         candidates,
         frame_ms,
@@ -314,13 +355,22 @@ pub fn perceive_one(world: &mut World, frame: &PerceptionFrame, perceiver: u32, 
 /// now. One lost in this same update gets its APPEAR and then its DISAPPEAR. A reaction override (SetReactionOverride,
 /// ResetReaction) puts nothing on the list, so it is announced by no event.
 fn announce_hostility_changes(world: &mut World, perceiver: u32) {
-    let pending = world
-        .creature_mut(perceiver)
-        .map_or_default(|p| p.perception.take_pending());
-    for o in pending {
+    let Some(perception) = world.creature_mut(perceiver).map(|p| &mut p.perception) else {
+        return;
+    };
+    if perception.pending.is_empty() {
+        return;
+    }
+    // Take the list whole, in its order (0x006B8A65; emptied by 0x005198D0).
+    let mut pending = std::mem::take(&mut perception.pending);
+    for o in pending.drain(..) {
         if combat::is_creature(world, o) {
             send_perception_appear(world, perceiver, o, true, false);
         }
+    }
+    // These events are queued for a later drain, so the pending list is still empty.
+    if let Some(p) = world.creature_mut(perceiver) {
+        p.perception.pending = pending;
     }
 }
 
@@ -413,12 +463,12 @@ fn find_newcomers(
         world.tracking_mut().tracked.clear();
     }
     creatures_near_into(world, area, (senses.rooms)(world, perceiver), at, query_range, met);
-    if let Some(me) = world.creature(perceiver) {
-        met.retain(|&o| o != perceiver && !me.perception.perceives(o));
-    }
     let mut stealth = false;
-    for o in met.drain(..).filter(|o| frame.candidates.binary_search(o).is_ok()) {
-        if o == perceiver || world.creature(perceiver).is_some_and(|p| p.perception.perceives(o)) {
+    for o in met.drain(..) {
+        if o == perceiver
+            || world.creature(perceiver).is_some_and(|p| p.perception.perceives(o))
+            || frame.candidates.binary_search(&o).is_err()
+        {
             continue;
         }
         let Some(x) = world.place(o) else { continue };
@@ -637,259 +687,34 @@ pub(crate) fn trigger_perception(world: &mut World, perceiver: u32, other: u32) 
     add_perceived(world, perceiver, other, true);
 }
 
-/// An object's group (`GetGroupId`): -1 where none is given (`CCObject` constructor 0x00699670, +0x3C0).
-pub(crate) fn group(world: &World, id: u32) -> i32 {
-    world.standing(id).map_or(-1, |o| o.allegiance.group)
-}
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+    use crate::test_support;
+    use crate::world::rooms::RoomMask;
 
-/// `other` put on `perceiver`'s pending list ([`Perception::announce_again`]).
-fn put_pending(world: &mut World, perceiver: u32, other: u32) {
-    if let Some(p) = world.creature_mut(perceiver) {
-        p.perception.announce_again(other);
-    }
-}
+    #[test]
+    fn a_retained_frame_keeps_its_candidates_when_the_next_frame_starts() {
+        let (mut world, area) = test_support::world();
+        let id = test_support::creature(&mut world, area, 1, Vec3::ZERO);
+        test_support::set_health(&mut world, id, 10.0);
+        world.activity_mut(id).unwrap().active = true;
+        let view = |_: &World, _, _| true;
+        let rooms = |_: &World, _| RoomMask::ALL;
 
-/// Two groups' hostility changed (SetGroupHostility 0x0064C060, then `AIMaster::RefreshPerceptionForGroupChange`
-/// 0x0064B750): each creature in the controlled creature's area of one group queues those it perceives of the other
-/// ([`queue_perceived_of_group`]). Creatures in other areas are not told, and none is where the controlled creature's
-/// area id names no area (`GetAreaById` 0x005D5960, the JZ at 0x0064B782). The area's creature list (+0x680) is walked
-/// as the world's creatures of that area: a visit writes only the visited creature's own pending list and cached
-/// IsHostile, which no other visit reads.
-pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
-    let area = world
-        .place(selection::controlled(world.party_state()))
-        .map(|o| o.area)
-        .filter(|&area| world.get(area).is_some_and(|o| o.kind == ObjectType::Area));
-    let Some(area) = area else { return };
-    let ecs = world.ecs_mut();
-    let mut query = ecs.query::<(&ObjectId, &Object, &Place)>();
-    let mut creatures: Vec<_> = query
-        .iter(ecs)
-        .filter(|(_, object, place)| object.kind == ObjectType::Creature && place.area == area)
-        .map(|(id, _, _)| id.0)
-        .collect();
-    creatures.sort_unstable();
-    for id in creatures {
-        let other = match group(world, id) {
-            g if g == a => b,
-            g if g == b => a,
-            _ => continue,
-        };
-        queue_perceived_of_group(world, id, other);
-    }
-}
+        let first = begin_perception(&mut world, &view, &rooms).unwrap();
+        assert_eq!(first.candidates.as_slice(), [id]);
+        let next = test_support::creature(&mut world, area, 1, Vec3::ZERO);
+        test_support::set_health(&mut world, next, 10.0);
+        world.activity_mut(next).unwrap().active = true;
+        world.activity_mut(id).unwrap().active = false;
+        let second = begin_perception(&mut world, &view, &rooms).unwrap();
+        assert_eq!(first.candidates.as_slice(), [id]);
+        assert_eq!(second.candidates.as_slice(), [next]);
+        drop(second);
 
-/// `CCCreature::QueuePerceivedOfGroup` (0x006B8470): `creature` puts on its pending list each creature it perceives
-/// (still a creature, 0x006B84AE) of group `of`, in ascending id; then, where `of` is the party's group (0x006B84F0),
-/// its cached IsHostile (+0x4E8, 0x006B8531) becomes its hostility to that group, its override counted
-/// (`IsCreatureHostileToGroup` 0x0064B9E0).
-fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32) {
-    let Some(me) = world.creature(creature) else { return };
-    let queued: Vec<u32> = me
-        .perception
-        .perceived()
-        .filter(|&p| combat::is_creature(world, p) && group(world, p) == of)
-        .collect();
-    for p in queued {
-        put_pending(world, creature, p);
-    }
-    if of == crate::game::party::membership::PARTY_GROUP {
-        let hostile = combat::hostile_to_group(world, of, creature);
-        if let Some(o) = world.creature_mut(creature) {
-            o.hostility.is_hostile = hostile;
-        }
-    }
-}
-
-/// The creature's cached IsHostile (+0x4E8, the attribute named u"IsHostile", 0x00B10298), as
-/// `CCCreature::OnGroupChanged` (0x006B8250) writes it: the party's group's hostility to the creature's own group, by
-/// the matrix as it is at that moment. The other writer is the refresh of a group hostility change
-/// ([`queue_perceived_of_group`]). `OnGroupChanged`'s callers are `SetGroupId` (0x006B8450), `CCParty::Add` and the
-/// creature's load (`ReadFields` 0x006C0833, `RestoreState` 0x006A8B06): a host that gives a creature its group by a
-/// load calls this.
-pub fn cache_hostility(world: &mut World, creature: u32) {
-    let hostile = world.hostile(crate::game::party::membership::PARTY_GROUP, group(world, creature));
-    if let Some(o) = world.creature_mut(creature) {
-        o.hostility.is_hostile = hostile;
-    }
-}
-
-/// A creature's group changed from `old` (`CCCreature::OnGroupChanged` 0x006B8250, by the groups' matrix alone,
-/// overrides not consulted): it puts on its pending list each creature it perceives (still a creature, 0x006B82E1;
-/// ascending id) whose group's hostility to `old` and to the new group differ, wherever it stands; then, only where it
-/// is in an area (`GetArea`, 0x006B8352), each creature of the area's creature list (+0x680, in the list's order) that
-/// perceives it and whose group's hostility differs puts it on its own.
-pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
-    cache_hostility(world, creature);
-    let Some(me) = world.creature(creature) else { return };
-    let new = group(world, creature);
-    let differs = |g: i32| world.hostile(g, old) != world.hostile(g, new);
-    let mine: Vec<u32> = me
-        .perception
-        .perceived()
-        .filter(|&p| combat::is_creature(world, p) && differs(group(world, p)))
-        .collect();
-    let theirs: Vec<u32> = world.area(creature).map_or_else(Vec::new, |area| {
-        world
-            .mobile_objects(area)
-            .iter()
-            .copied()
-            .filter(|&id| {
-                world.creature(id).is_some_and(|c| c.perception.perceives(creature)) && differs(group(world, id))
-            })
-            .collect()
-    });
-    if let Some(p) = world.creature_mut(creature) {
-        for id in mine {
-            p.perception.announce_again(id);
-        }
-    }
-    for id in theirs {
-        put_pending(world, id, creature);
-    }
-}
-
-/// Whether the party's tracking holds `o` (the newcomers' loop of `0x006B8540`, 0x006B87A2-0x006B8820): a Trackable
-/// creature (+0xB94, default 1) whose level as the interface last showed it (`Attributes[15]`, the Total at +0x78 of
-/// the creature's element 15, truncated: 0x006B87DD) is at most the party's threshold (+0x428, 0x006B87EE), or, still
-/// Trackable, a darkspawn (race 7, 0x006B8805) with Sense Darkspawn (flag 0x20, 0x006B880F). The level is that of every
-/// creature, not a party member's alone: `AIUpdate` (0x006BD4D0) refreshes the interface's copy of every combatant
-/// creature it updates ([`crate::game::creature_update::client_update`]), and one it never updated shows 0.
-fn tracked(world: &World, s: &Survival, o: u32) -> bool {
-    let Some(x) = world.creature(o) else { return false };
-    let trackable = x.concealment.trackable != 0;
-    let level = x.shown_level as i32;
-    trackable && (level <= s.detect || (s.darkspawn && x.identity.race == RACE_DARKSPAWN))
-}
-
-// The party's tracking: the numbers the party's Survival skill gives, which the leader's newcomer search consults.
-/// survival.gda (table 112, DetectLevel and Range by the party's best Survival rank, the row) and ranges.gda (table
-/// 134) row 16, SurvivalMaxRng's PrimaryRange (0x45BD822C): the tables `0x00631F30` reads.
-const TABLE_SURVIVAL: i32 = 112;
-const TABLE_RANGES: i32 = 134;
-const SURVIVAL_MAX_RANGE_ROW: i32 = 16;
-/// Abilities 100051 to 100054, the Survival ranks 1 to 4, and Sense Darkspawn (`ABILITY_SKILL_SENSE_DARKSPAWN`).
-pub(crate) const SURVIVAL_ABILITY: i32 = 100_050;
-const SENSE_DARKSPAWN: i32 = 4050;
-/// `RACE_DARKSPAWN`.
-const RACE_DARKSPAWN: i32 = 7;
-
-/// The party's tracking (party +0x414..0x430, as `0x00631F30` stores it: DAOLib dev/COMBAT.md, "Who is tracked", "The
-/// Survival table" and "When 0x00631F30 runs", 00b2d6e). It is stored, not derived: it is worked out again only
-/// where the exe works it out, by [`refresh_survival`] at the party's add and remove (0x006377AD, 0x00637990), at the
-/// death and revive of a creature that `IsInParty` (the health handler, 0x006BC533 and 0x006BC5C5), and at
-/// `AddAbility` and `RemoveAbility` (0x0071EB7F, 0x0071F002). No other call exists in .text: not a level-up's, so the
-/// level it holds (+0x428) is the one of that moment, and not an area change's nor the load's party placement.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Survival {
-    /// The best Survival rank (party +0x414), 0 to 4.
-    pub rank: i32,
-    /// The Level a Trackable creature tracked has at most (+0x428: the best level plus survival.gda's `DetectLevel`);
-    /// -1 with no Survival.
-    pub detect: i32,
-    /// The leader's perception range in metres (+0x42C: `Range` * PrimaryRange / 100 in double, stored as a float); 0
-    /// for none.
-    pub range: f32,
-    /// Sense Darkspawn (flag 0x20, kept by the packing's `and 0xE0`), and Survival 4's flag 0x10 (APPEAR every update):
-    /// survival.gda's `Stealth` column. 0x00631F30 packs the five u8 columns into +0x430 (0x006321F4-0x00632226):
-    /// Stealth 0x10, Level 0x08, SubType 0x04, Race 0x02, Hostility 0x01 (the hashes 0x7D392386, 0xA891EF11,
-    /// 0x59CC31ED, 0x79E65274, 0x0E855E11).
-    pub darkspawn: bool,
-    pub appear_every_update: bool,
-}
-
-impl Default for Survival {
-    /// A new party (the constructor's zeros): no rank, nothing tracked.
-    fn default() -> Self {
-        Self {
-            rank: 0,
-            detect: -1,
-            range: 0.0,
-            darkspawn: false,
-            appear_every_update: false,
-        }
-    }
-}
-
-/// `0x00631F30`: the party's tracking worked out again from its active members and stored ([`Tracking::survival`]). The
-/// best rank is the highest of abilities 100051 to 100054 among the living members it keeps, the best level a maximum
-/// of their property 15 (`Attributes[15]`, truncated: 0x00632008-0x0063203E); the row of survival.gda is that rank, and
-/// row 1 with no rank where a member has Sense Darkspawn (0x00632128-0x00632141). Thresholds and range are the tables',
-/// read at each call (0x006320F2..0x006321B3: `bestLevel + DetectLevel`, 0x006321E2; `Range * PrimaryRange / 100` on
-/// the x87 stack, stored as a float, 0x0063222C..0x00632236); PrimaryRange is 0.0 where the cell is absent (the local's
-/// `FLDZ`, 0x006320E1), and where the row is absent (locals the exe leaves unset; the game ships every row) nothing is
-/// tracked.
-pub fn refresh_survival(world: &mut World, data: &dyn Data) {
-    let (mut rank, mut max_level, mut darkspawn) = (0, 0, false);
-    for m in membership::members(world) {
-        if world.creature_dead(m) {
-            continue;
-        }
-        let Some(o) = world.abilities(m) else { continue };
-        if let Some(r) = (1..=4).rev().find(|r| o.holds(SURVIVAL_ABILITY + r)) {
-            rank = rank.max(r);
-        }
-        max_level = max_level.max(world.property(m, combat::LEVEL_PROPERTY, crate::world::properties::TOTAL) as i32);
-        darkspawn |= o.holds(SENSE_DARKSPAWN);
-    }
-    // Without a rank the tracked set is emptied (0x00632097 on: `std::set::clear` of party +0x418).
-    if rank < 1 {
-        world.tracking_mut().tracked.clear();
-    }
-    let row = rank.max(i32::from(darkspawn));
-    let cells = (row > 0)
-        .then(|| {
-            Some((
-                data.m2da_int(TABLE_SURVIVAL, "Range", row, "")?,
-                data.m2da_int(TABLE_SURVIVAL, "DetectLevel", row, "")?,
-                data.m2da_int(TABLE_SURVIVAL, "Stealth", row, "").unwrap_or(0) != 0,
-            ))
-        })
-        .flatten();
-    let primary = data
-        .m2da_float(TABLE_RANGES, "PrimaryRange", SURVIVAL_MAX_RANGE_ROW, "")
-        .unwrap_or(0.0);
-    world.tracking_mut().survival = Survival {
-        rank,
-        detect: match cells {
-            Some((_, detect, _)) if rank > 0 => detect.saturating_add(max_level),
-            _ => -1,
-        },
-        range: cells.map_or(0.0, |(percent, ..)| {
-            (f64::from(percent) * f64::from(primary) / PERCENT) as f32
-        }),
-        darkspawn,
-        appear_every_update: rank > 0 && cells.is_some_and(|(.., stealth)| stealth),
-    };
-}
-
-/// What survival.gda's `Range` is a percentage of: the double 100.0 at 0x00AED110 the product is divided by
-/// (0x00632230).
-const PERCENT: f64 = 100.0;
-
-/// The party's tracking as the world keeps it (`CCParty` +0x414..+0x430): what [`refresh_survival`] last stored and the
-/// creatures tracked that the leader does not perceive. One resource of the Bevy world under [`World`], the tracking's
-/// concern of what `WorldState` held (#532, the objects' plan, section 3). The rules reach it through
-/// [`World::tracking`] and [`World::tracking_mut`], a host through `Res<Tracking>`; a new party starts its tracking and
-/// its tracked creatures afresh (`CreateParty` 0x0069D200), a world moved in or a module unloaded brings its own.
-#[derive(Clone, Debug, Default, PartialEq, bevy_ecs::resource::Resource)]
-pub struct Tracking {
-    /// The party's tracking as `0x00631F30` last stored it (party +0x414..0x430).
-    pub survival: Survival,
-    /// The creatures the party's tracking holds that its leader does not perceive (the set at party +0x418, which
-    /// `0x006B8540` clears and fills, and `0x00631F30` clears without Survival).
-    pub tracked: Vec<u32>,
-}
-
-impl World {
-    /// The party's tracking ([`Tracking`]).
-    pub fn tracking(&self) -> &Tracking {
-        self.ecs().resource::<Tracking>()
-    }
-
-    /// [`World::tracking`], to change it.
-    pub fn tracking_mut(&mut self) -> &mut Tracking {
-        self.ecs_mut().resource_mut::<Tracking>().into_inner()
+        let third = begin_perception(&mut world, &view, &rooms).unwrap();
+        assert_eq!(third.candidates.as_slice(), [next]);
     }
 }
 
