@@ -9,7 +9,7 @@ use crate::world::World;
 /// its flag is clear, 0x007123A5: a point not in front of the camera, which is in no box), is in the box between the
 /// drag's `start` (`s_dragSelectStart` 0x00C36010) and the `cursor` (`AxisPair(CursorPosition)` at 0x0071224C): its
 /// left and top the two points' least, its width and height their spans (0x00712251-0x00712297), half-open
-/// ([`crate::camera::contains_point_with_margin`] with no margin, 0x007123B4). With `inclusive` (input 49,
+/// (integer `ContainsPointWithMargin` with no margin, 0x007123B4). With `inclusive` (input 49,
 /// `InclusiveDragSelect`: IsDown at 0x0071220F) those already selected are taken too (`ForScript_IsControlled`
 /// 0x007123D0, a vector-contains on the selection), wherever they are. The host marks each one for the glow
 /// (`SetDragSelectHighlight` 0x0070C900). The list is the answer: the caller's is replaced, as the exe clears it first
@@ -19,30 +19,24 @@ use crate::world::World;
 /// element for an index past the list (0x00712319), the index being under the list's own size (0x00712425); the skip of
 /// a member id with no creature (0x00712330), [`crate::game::party::membership::members`] holding only creatures that
 /// exist.
-fn rebuild_drag_selection(
+fn rebuild_drag_selection_into(
     world: &World,
     start: [i32; 2],
     cursor: [i32; 2],
     project: impl Fn(u32) -> Option<[i32; 2]>,
     inclusive: bool,
-) -> Vec<u32> {
-    let corner = [start[0].min(cursor[0]), start[1].min(cursor[1])];
-    let size = [
-        (start[0].max(cursor[0]) - corner[0]) as f32,
-        (start[1].max(cursor[1]) - corner[1]) as f32,
-    ];
-    let corner = [corner[0] as f32, corner[1] as f32];
-    // The exe's test is all in ints; whole numbers keep the floats' sums as exact.
-    let in_box = |m| {
-        project(m).is_some_and(|[x, y]| {
-            crate::camera::contains_point_with_margin(corner, size, [x as f32, y as f32], [0.0; 2])
-        })
-    };
-    let selected = crate::game::party::selection::selection(world);
-    crate::game::party::membership::members(world)
-        .into_iter()
-        .filter(|&m| !world.creature_dead(m) && (in_box(m) || (inclusive && selected.contains(&m))))
-        .collect()
+    list: &mut Vec<u32>,
+) {
+    let (corner, end) = drag_select_corners(start, cursor);
+    // ContainsPointWithMargin (0x0070A9B0) uses signed ints, so keep whole pixels exact.
+    let in_box = |m| project(m).is_some_and(|[x, y]| corner[0] <= x && x < end[0] && corner[1] <= y && y < end[1]);
+    let party = world.party_state();
+    let selected = party.selection.ids();
+    list.clear();
+    list.extend(party.membership.active().iter().copied().filter(|&m| {
+        !world.creature_dead(m)
+            && (in_box(m) || (inclusive && selected.contains(&m) && crate::game::combat::is_creature(world, m)))
+    }));
 }
 
 /// The most twice the select hold's horizontal distance from its start may be without a box (`UpdateDragSelect`
@@ -59,7 +53,7 @@ const DRAG_SELECT_BEGIN: i32 = 7;
 /// Left: the moved flag 0x00C35E76 it clears (0x0070BDBC), read only to set itself (0x007126B4-0x007126DF); the null
 /// box test (0x0070BDD5), its one caller having returned on a null box (0x00712470).
 fn begin_drag_select(start: [i32; 2], cursor: [i32; 2]) -> bool {
-    (cursor[0] - start[0]).abs() * 2 > DRAG_SELECT_BEGIN
+    cursor[0].wrapping_sub(start[0]).wrapping_abs().wrapping_mul(2) > DRAG_SELECT_BEGIN
 }
 
 /// The drag box's corners while it lasts (`UpdateDragSelect` 0x00712450, 0x0071267C-0x007126BF, handed
@@ -80,23 +74,12 @@ const NO_DRAG_START: [i32; 2] = [-1, -1];
 /// The explore mode's box select between frames (`GameModeExplore`'s statics): the drag's start (`s_dragSelectStart`
 /// 0x00C36010), the dragging flag (`s_dragSelecting` 0x00C35E75), the list (`s_dragSelection` 0x00C36018) and whether
 /// its members' drag-select byte (+0x430, `SetDragSelectHighlight` 0x0070C900) is set.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DragSelect {
-    start: [i32; 2],
+    start: Option<[i32; 2]>,
     dragging: bool,
     list: Vec<u32>,
     marked: bool,
-}
-
-impl Default for DragSelect {
-    fn default() -> Self {
-        Self {
-            start: NO_DRAG_START,
-            dragging: false,
-            list: Vec::new(),
-            marked: false,
-        }
-    }
 }
 
 impl DragSelect {
@@ -110,14 +93,14 @@ impl DragSelect {
         if self.marked { &self.list } else { &[] }
     }
 
-    /// Whether the hold has a start (the start not [`NO_DRAG_START`]).
+    /// Whether the hold has a start (a cursor other than [`NO_DRAG_START`]).
     pub fn has_start(&self) -> bool {
-        self.start != NO_DRAG_START
+        self.start.is_some()
     }
 
     /// One frame of `GameModeExplore::UpdateDragSelect` (0x00712450), given whether `DragSelect` (input 0x30) or
     /// `InclusiveDragSelect` (0x31) is `held`, the `cursor` (`AxisPair(CursorPosition)`, input 0x2B), whether the
-    /// inclusive input is down and the members' screen pixels (`project`, for [`rebuild_drag_selection`]). Answers the
+    /// inclusive input is down and the members' screen pixels (`project`, for [`rebuild_drag_selection_into`]). Answers the
     /// box's corners where it is shown this frame (visible byte +0x78 set, 0x00712668), `None` where hidden
     /// (0x00712625).
     ///
@@ -144,23 +127,29 @@ impl DragSelect {
         if !self.dragging {
             if !held {
                 self.marked = false;
-                self.start = NO_DRAG_START;
-            } else if !self.has_start() {
-                self.start = cursor;
-            } else if begin_drag_select(self.start, cursor) {
-                self.dragging = true;
+                self.start = None;
+            } else if let Some(start) = self.start {
+                if begin_drag_select(start, cursor) {
+                    self.dragging = true;
+                }
+            } else {
+                self.start = (cursor != NO_DRAG_START).then_some(cursor);
             }
         } else if held {
-            self.list = rebuild_drag_selection(world, self.start, cursor, project, inclusive);
+            if let Some(start) = self.start {
+                rebuild_drag_selection_into(world, start, cursor, project, inclusive, &mut self.list);
+            }
             self.marked = true;
         } else {
             self.marked = false;
             set_selection_list(world, &self.list, true);
             self.dragging = false;
-            self.start = NO_DRAG_START;
+            self.start = None;
             return None;
         }
-        self.dragging.then(|| drag_select_corners(self.start, cursor))
+        self.start
+            .filter(|_| self.dragging)
+            .map(|start| drag_select_corners(start, cursor))
     }
 }
 
@@ -168,6 +157,18 @@ impl DragSelect {
 mod tests {
     use super::*;
     use crate::game::party::tests_support::party_of_three;
+
+    fn rebuild_drag_selection(
+        world: &World,
+        start: [i32; 2],
+        cursor: [i32; 2],
+        project: impl Fn(u32) -> Option<[i32; 2]>,
+        inclusive: bool,
+    ) -> Vec<u32> {
+        let mut list = Vec::new();
+        rebuild_drag_selection_into(world, start, cursor, project, inclusive, &mut list);
+        list
+    }
 
     /// 0x00712589: the box begins once twice the horizontal distance exceeds 7, 4 pixels either way across. 0x0071258C:
     /// three pixels across (twice is 6) is no drag, and the vertical distance is never read (0x0071257A).
@@ -507,6 +508,25 @@ mod tests {
         assert_eq!(
             rebuild_drag_selection(&w, [10, 20], [90, 120], seen_at(&inside), false),
             [a, b]
+        );
+    }
+
+    #[test]
+    fn integer_box_edges_remain_exact_beyond_float_pixel_precision() {
+        let (w, hero, a, b) = party_of_three();
+        let edge = 1 << 24;
+        let points = [
+            (hero, [edge + 1, edge + 1]),
+            (a, [edge + 3, edge + 1]),
+            (b, [edge, edge]),
+        ];
+        assert_eq!(
+            rebuild_drag_selection(&w, [edge + 1, edge + 1], [edge + 3, edge + 3], seen_at(&points), false),
+            [hero]
+        );
+        assert_eq!(
+            rebuild_drag_selection(&w, [i32::MIN, i32::MIN], [i32::MAX, i32::MAX], seen_at(&points), false),
+            [hero, a, b]
         );
     }
 

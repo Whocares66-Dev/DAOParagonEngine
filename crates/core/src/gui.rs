@@ -512,7 +512,8 @@ pub struct Interface {
     pub post_campaign_save_asked: bool,
     /// The kind of the loading request the loading mode (GM_LOADING, 9) runs, which is also its state: 2 a saved game's
     /// load, 3 saving, 7 an area transition or character creation's end, 8 a new game (`GameModeLoadingData`, DAOLib
-    /// dev/LOAD_EVENTS.md "A request's kind"); 0 for none. DoAutoSave's gate reads it ([`may_autosave`]).
+    /// dev/LOAD_EVENTS.md "A request's kind"); 0 for none. Kept as an integer for existing host and game-mode
+    /// callers that read and assign this public field; GUI rules use [`Self::load_kind`] to interpret it.
     pub loading_kind: i32,
     /// Whether the kind that chose the load's screen had `SetLoadKind` (0x006C63F0) call `UseWorldMapAsScreen`
     /// (0x006C6060): the kinds 4, 5 and 7 do, the kinds 2, 3 and 8 set their own screen instead. The area load steps'
@@ -582,6 +583,13 @@ impl crate::world::World {
 pub const TARGET_REQUIRED_COLOUR: u32 = 0x00ff_1493;
 
 impl Interface {
+    /// The loading routine selected by the public engine value. Zero and values with no Update case (including
+    /// the completed-arrival kind 1) have no routine, as `GameModeLoading::Update` (0x006C9680) dispatches only 2..=8.
+    /// Decode on access so assignments through the compatible public field cannot leave typed state stale.
+    pub fn load_kind(&self) -> Option<mode_effects::LoadKind> {
+        mode_effects::LoadKind::from_i32(self.loading_kind)
+    }
+
     /// The script's sets on `area`'s live atmosphere: [`Self::atmosphere`] where it is that area's, none for any other
     /// area (whose live block is its layout's own).
     pub fn atmosphere_of(&self, area: Option<u32>) -> &[(i32, [f32; 3])] {
@@ -707,7 +715,7 @@ pub fn may_autosave(world: &crate::world::World) -> bool {
     }
     // IsLoading, CALL 0x00640070 at 0x006CB760.
     // The kind, `GetLoadKind` 0x006C58D0 through slot +0x34; 2 and 3 refused (`CMP AX` at 0x006CB782, 0x006CB788).
-    let kind = LoadKind::from_i32(ui.loading_kind);
+    let kind = ui.load_kind();
     world.game_mode_controller().mode() != GameMode::Loading
         || !matches!(kind, Some(LoadKind::GameLoad | LoadKind::Save))
 }
@@ -808,3 +816,31 @@ pub const PHYSICS_DISABLED: &str = "PHYSICS_DISABLED";
 /// `ForScript_SetLocalString` (DAOLib dev/COMBAT.md, "CREATURE_SPAWN_DEAD and PHYSICS_DISABLED in the engine": the
 /// names registered at 0x004E85D8 to 0x004E8700, id 15 `RUNSCRIPT_VAR`).
 pub const RUNSCRIPT_VAR: &str = "RUNSCRIPT_VAR";
+
+#[cfg(test)]
+mod load_kind_tests {
+    use super::{Interface, mode_effects::LoadKind};
+
+    #[test]
+    fn typed_kind_tracks_public_field_writes_and_unknown_values() {
+        let mut ui = Interface::default();
+        assert_eq!(ui.load_kind(), None);
+        for kind in [
+            LoadKind::GameLoad,
+            LoadKind::Save,
+            LoadKind::AreaListSwap,
+            LoadKind::LightLoading,
+            LoadKind::AreaLoadSteps,
+            LoadKind::AreaTransition,
+            LoadKind::NewGame,
+        ] {
+            ui.loading_kind = kind as i32;
+            assert_eq!(ui.load_kind(), Some(kind));
+        }
+        for raw in [0, 1, -1, 9, i32::MIN, i32::MAX] {
+            ui.loading_kind = raw;
+            assert_eq!(ui.load_kind(), None);
+            assert_eq!(ui.loading_kind, raw);
+        }
+    }
+}

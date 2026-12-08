@@ -155,7 +155,21 @@ pub fn gui_inventory_on_show(
     if let Some(up) = shown.filter(|up| up.id == container) {
         return up.has_plot_items;
     }
-    let count = |filter| refresh(items.to_vec(), filter, known_recipes, 0, grouping_off).len();
+    // Sorting changes no count. Walk borrowed items with Refresh's filtering and run grouping instead.
+    let count = |filter: ItemFilter| {
+        let mut last = None;
+        items
+            .iter()
+            .rev()
+            .filter(|i| filter.accepts(i) && !(i.base_item == BASE_ITEM_RECIPE && known_recipes.contains(&i.recipe)))
+            .filter(|i| {
+                let group = i.stacking_group;
+                let new_entry = grouping_off || group == 0 || last != Some(group);
+                last = Some(group);
+                new_entry
+            })
+            .count()
+    };
     count(ItemFilter::Plot) == count(ItemFilter::All)
 }
 
@@ -415,6 +429,43 @@ mod tests {
         ];
         let out = refresh(plots, ItemFilter::from_key(6), &[], 1, false);
         assert_eq!((ids(&out), sizes(&out)), (vec![4, 2], vec![1, 2]));
+    }
+
+    #[test]
+    fn container_plot_count_matches_refresh_across_filtered_group_runs() {
+        // Filtering can join separated runs, and mixed plot flags within a run can make
+        // the counts equal even when some underlying items are not plot items.
+        let choices = [
+            item(1, 0),
+            item(2, 4),
+            plot(3, 4),
+            plot(4, 9),
+            ItemView {
+                base_item: BASE_ITEM_RECIPE,
+                recipe: 5,
+                ..plot(5, 4)
+            },
+        ];
+        for n in 0..625 {
+            let mut code = n;
+            let items: Vec<_> = (0..4)
+                .map(|_| {
+                    let item = choices[code % choices.len()].clone();
+                    code /= choices.len();
+                    item
+                })
+                .collect();
+            for grouping_off in [false, true] {
+                for known in [&[][..], &[5][..]] {
+                    let count = |filter| refresh(items.clone(), filter, known, 0, grouping_off).len();
+                    assert_eq!(
+                        gui_inventory_on_show(None, 1, &items, known, grouping_off),
+                        count(ItemFilter::Plot) == count(ItemFilter::All),
+                        "case {n}, grouping_off {grouping_off}, known {known:?}"
+                    );
+                }
+            }
+        }
     }
 
     /// A folded item that is newly acquired (+0x620, 0x007FB848) makes the entry's own item newly acquired in the world

@@ -5,7 +5,7 @@ use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Functions of systems Paragon does not have, by number and argument count: their arguments taken, nothing done,
 /// nothing returned. A creature's quickbars as its stats' party data keeps them (DAOLib
@@ -15,7 +15,7 @@ use std::collections::HashMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Quickbar {
     /// (bar, slot) to the slot's one record.
-    pub slots: HashMap<(i32, i32), QuickSlot>,
+    pub slots: BTreeMap<(i32, i32), QuickSlot>,
     pub current: i32,
     pub locked: bool,
     /// The ability instances' `Error` (AbilityInstance +0x88, its `IsError` +0x78 being it other than -1), by the
@@ -41,7 +41,7 @@ impl Default for Quickbar {
     /// The party data's constructor (0x0062E4D0): dirty, so the first rebuild runs.
     fn default() -> Self {
         Self {
-            slots: HashMap::new(),
+            slots: BTreeMap::new(),
             current: 0,
             locked: false,
             errors: HashMap::new(),
@@ -75,10 +75,10 @@ impl Quickbar {
 
     /// The current bar's slots in the bar's order (a `std::map` by slot number, walked from its first by the refresh
     /// 0x0071D1B0 and the publish 0x0071D2B0): the order is the round-robin's, so it is kept.
-    fn current_slots(&self) -> Vec<(i32, i32)> {
-        let mut keys: Vec<(i32, i32)> = self.slots.keys().filter(|(b, _)| *b == self.current).copied().collect();
-        keys.sort_unstable();
-        keys
+    fn current_slots(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.slots
+            .range((self.current, i32::MIN)..=(self.current, i32::MAX))
+            .map(|(&key, _)| key)
     }
 }
 
@@ -171,7 +171,7 @@ pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
         .quickbars
         .get(&o)
         .filter(|b| b.dirty)
-        .map(Quickbar::current_slots)
+        .map(|bar| bar.current_slots().collect::<Vec<_>>())
     else {
         return;
     };
@@ -227,7 +227,7 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
         .interface()
         .quickbars
         .get(&o)
-        .map_or(0, |b| b.current_slots().len()) as u32;
+        .map_or(0, |b| b.current_slots().count()) as u32;
     let next = if cursor < count.wrapping_sub(1) {
         cursor + 1
     } else {
@@ -363,9 +363,8 @@ pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
             .filter(|i| i.kind == ObjectType::Item)
             .map_or("", |i| i.tag.as_str());
         crate::game::combat::ability::find_instance_for(world, data, o, ability, asked)?;
-        let tag = crate::game::party::item_abilities::instance_of(world, o, ability, asked)
-            .map(|i| i.tag.clone())
-            .unwrap_or_default();
+        let tag =
+            crate::game::party::item_abilities::instance_of(world, o, ability, asked).map_or_default(|i| i.tag.clone());
         Some((ability, tag))
     };
     let Some(bar) = world.interface().quickbars.get(&o) else {
@@ -406,7 +405,14 @@ pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
 /// (+0x64) and the record marked changed where it differs from the one kept before (+0x68). Whether it may be used is
 /// not kept: the reason is what is shown.
 fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
-    let Some(keys) = f.game.world.interface().quickbars.get(&o).map(Quickbar::current_slots) else {
+    let Some(keys) = f
+        .game
+        .world
+        .interface()
+        .quickbars
+        .get(&o)
+        .map(|bar| bar.current_slots().collect::<Vec<_>>())
+    else {
         return;
     };
     for (n, key) in keys.into_iter().enumerate() {
@@ -444,7 +450,7 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
     let Some(bar) = f.game.world.interface().quickbars.get(&o) else {
         return;
     };
-    if bar.current_slots().iter().any(|k| bar.slots[k].changed) {
+    if bar.current_slots().any(|k| bar.slots[&k].changed) {
         refresh_quickslot_usable(f, o, None);
     }
     let world: &World = f.game.world;
@@ -455,8 +461,7 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
     // empty tag) has its instance from its ability list, an item's is one of the creature's item-ability instances.
     let found: Vec<((i32, String), i32)> = bar
         .current_slots()
-        .iter()
-        .map(|key| &bar.slots[key])
+        .map(|key| &bar.slots[&key])
         .filter(|s| {
             s.tag.is_empty() || crate::game::party::item_abilities::instance_of(world, o, s.ability, &s.tag).is_some()
         })
@@ -801,10 +806,8 @@ pub fn save_quickbars(world: &World, id: u32) -> Vec<SavedQuickslot> {
     let Some(bars) = world.interface().quickbars.get(&id) else {
         return Vec::new();
     };
-    let mut slots: Vec<_> = bars.slots.iter().collect();
-    slots.sort_unstable_by_key(|(key, _)| **key);
-    slots
-        .into_iter()
+    bars.slots
+        .iter()
         .map(|(&(bar, number), s)| {
             // The copies, rewritten from the item while it exists (0x0062D760).
             let live = s.is_item().then(|| world.get(s.item)).flatten();
@@ -1273,8 +1276,7 @@ mod tests {
                 .party_state()
                 .item_abilities
                 .get(&self.hero)
-                .map(|l| l.iter().map(|i| (i.tag.clone(), i.item)).collect())
-                .unwrap_or_default()
+                .map_or_default(|l| l.iter().map(|i| (i.tag.clone(), i.item)).collect())
         }
 
         fn queued_uses(&self) -> usize {
